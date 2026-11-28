@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { overlayScrollbars } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import Modal from "../shared/Modal.svelte";
   import { DocsRequestError, executeDocsRequest, type DocsAPI } from "../../api/docs/api";
@@ -254,7 +255,7 @@
     {:else}
       <section class="changes">
         <h3 class="section-title">Files included</h3>
-        <ul class="file-list">
+        <ul class="file-list" {@attach overlayScrollbars({ axis: "both" })}>
           {#each status.preview.changes as change (`${change.status}:${change.old_path ?? ""}:${change.path}`)}
             <li class="file-row">
               <span class={`file-status file-status--${change.status}`}>{change.status}</span>

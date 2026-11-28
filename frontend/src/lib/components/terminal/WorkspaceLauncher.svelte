@@ -9,7 +9,7 @@
 </script>
 
 <script lang="ts">
-  import { formatRelativeTime, Spinner } from "@kenn-io/kit-ui";
+  import { formatRelativeTime, overlayScrollbars, Spinner } from "@kenn-io/kit-ui";
   import HistoryIcon from "@lucide/svelte/icons/history";
   import XIcon from "@lucide/svelte/icons/x";
   import type {
@@ -96,7 +96,7 @@
   }
 </script>
 
-<section class={["workspace-launcher", readonly && "readonly"]} aria-label="Session launcher">
+<section class={["workspace-launcher", readonly && "readonly"]} aria-label="Session launcher" {@attach overlayScrollbars({ axis: "both" })}>
   {#snippet launchCards(targets: LaunchTarget[], resumable = false)}
     <div class="launch-grid">
       {#each targets as target (target.key)}

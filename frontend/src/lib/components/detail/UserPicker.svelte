@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Avatar, Button, SearchInput } from "@kenn-io/kit-ui";
+  import { Avatar, Button, overlayScrollbars, SearchInput } from "@kenn-io/kit-ui";
   import CheckIcon from "@lucide/svelte/icons/check";
   import EraserIcon from "@lucide/svelte/icons/eraser";
   import XIcon from "@lucide/svelte/icons/x";
@@ -49,6 +49,7 @@
   }: Props = $props();
 
   let query = $state("");
+  let pickerEl = $state<HTMLDivElement>();
 
   const selectedNames = $derived(new Set(selected.map((name) => name.toLowerCase())));
   // Selected users always appear in the list even when they are not in
@@ -87,7 +88,7 @@
   }
 </script>
 
-<div class="user-picker kit-popover-card" role="dialog" aria-label={title}>
+<div bind:this={pickerEl} class="user-picker kit-popover-card" role="dialog" aria-label={title}>
   <div class="user-picker__header">
     <div class="user-picker__title">
       <strong>{title}</strong>
@@ -147,7 +148,7 @@
     </div>
   {/if}
 
-  <div class="user-picker__list" role="menu" aria-label="Users">
+  <div class="user-picker__list" role="menu" aria-label="Users" {@attach overlayScrollbars({ axis: "both", host: pickerEl })}>
     {#each listedUsers as username (username.toLowerCase())}
       {@const isSelected = selectedNames.has(username.toLowerCase())}
       {@const avatarURL = avatarUrlForUser?.(username) ?? ""}

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Chip, PageHeader } from "@kenn-io/kit-ui";
+  import { Chip, overlayScrollbars, PageHeader } from "@kenn-io/kit-ui";
   import type { ChipSize, ChipTone } from "@kenn-io/kit-ui";
   import DesignSystemTabbedPanelDemo from "./DesignSystemTabbedPanelDemo.svelte";
   import DesignSystemTypeaheadDemo from "./DesignSystemTypeaheadDemo.svelte";
@@ -25,7 +25,7 @@
 </script>
 
 
-<div class="design-system-page">
+<div class="design-system-page" {@attach overlayScrollbars({ axis: "both" })}>
   <div class="page-shell">
     <PageHeader
       title="Design system"

@@ -8,6 +8,7 @@
   import { getStores, getNavigate, getSidebar, getHostState } from "../../context.js";
   import {
     FilterDropdown,
+    overlayScrollbars,
     ScrollBox,
     showListTop,
     SidebarToggle,
@@ -402,7 +403,7 @@
 
 {#snippet selectedDiffFiles(_pr: PullRequest, prSelected: boolean)}
   {#if showSelectedDiffSidebar && prSelected && _getDetailTab() === "files"}
-    <div class="diff-files-wrap">
+    <div class="diff-files-wrap" {@attach overlayScrollbars({ axis: "y" })}>
       <DiffSidebar showCommits={false} />
     </div>
   {/if}
@@ -580,7 +581,7 @@
     {/if}
   </ScrollBox>
   {#if needsFallbackFileList}
-    <div class="diff-files-wrap">
+    <div class="diff-files-wrap" {@attach overlayScrollbars({ axis: "y" })}>
                   <DiffSidebar showCommits={false} />
                 </div>
   {/if}

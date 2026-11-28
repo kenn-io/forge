@@ -7,7 +7,7 @@
 </script>
 
 <script lang="ts">
-  import { Checkbox, IconButton } from "@kenn-io/kit-ui";
+  import { Checkbox, IconButton, overlayScrollbars } from "@kenn-io/kit-ui";
   import GitPullRequestIcon from "@lucide/svelte/icons/git-pull-request";
   import GitPullRequestClosedIcon from "@lucide/svelte/icons/git-pull-request-closed";
   import GitMergeIcon from "@lucide/svelte/icons/git-merge";
@@ -123,7 +123,7 @@
   });
 </script>
 
-<div class="workspace-targets">
+<div class="workspace-targets" {@attach overlayScrollbars({ axis: "both" })}>
   <GroupedSidebarSection label="Targets" count={visibleTargets.length} {collapsed} onclick={() => { collapsed = !collapsed; }}>
     {#snippet actions()}
       <Checkbox label="Show closed" bind:checked={showClosed} />

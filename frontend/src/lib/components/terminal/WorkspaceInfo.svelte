@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { CopyButton, IconButton } from "@kenn-io/kit-ui";
+  import { CopyButton, IconButton, overlayScrollbars } from "@kenn-io/kit-ui";
   import InfoIcon from "@lucide/svelte/icons/info";
   import { untrack } from "svelte";
   import { pushModalFrame } from "../../stores/keyboard/modal-stack.svelte.js";
@@ -55,6 +55,7 @@
       role="dialog"
       aria-label="Workspace info"
       tabindex="-1"
+      {@attach overlayScrollbars({ axis: "both" })}
       {@attach (node) => {
         const cleanup = mountTerminalPopover(node, anchor!);
         node.focus();

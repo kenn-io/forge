@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { overlayScrollbars } from "@kenn-io/kit-ui";
   import { onMount } from "svelte";
   import { getStores } from "../context.js";
   import DiffSidebar from "./diff/DiffSidebar.svelte";
@@ -40,7 +41,7 @@
 <div class="commit-diff-panel">
   <DiffToolbar showScopePicker={false} showRichPreview={false} showFileJump={true} />
   <div class="files-layout">
-    <aside class="files-sidebar" aria-label="Changed files">
+    <aside class="files-sidebar" aria-label="Changed files" {@attach overlayScrollbars({ axis: "y" })}>
       <DiffSidebar showCommits={false} resetKey={commitSha} />
     </aside>
     <div class="files-main">

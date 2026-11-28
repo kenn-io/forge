@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { autoReposition, Button, floatingPopoverStyle } from "@kenn-io/kit-ui";
+  import { autoReposition, Button, floatingPopoverStyle, overlayScrollbars } from "@kenn-io/kit-ui";
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import GitCommitHorizontalIcon from "@lucide/svelte/icons/git-commit-horizontal";
   import { getStores } from "../../context.js";
@@ -145,7 +145,7 @@
           {commitsError}
         </div>
       {:else if commits && commits.length > 0}
-        <div class="diff-scope-picker__list">
+        <div class="diff-scope-picker__list" {@attach overlayScrollbars({ axis: "y", host: menuEl })}>
           {#each commits as commit (commit.sha)}
             <CommitListItem
               {commit}

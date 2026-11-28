@@ -12,7 +12,7 @@
   import MinusIcon from "@lucide/svelte/icons/minus";
   import HelpCircleIcon from "@lucide/svelte/icons/circle-help";
   import type { CICheck } from "../../api/types.js";
-  import { Chip } from "@kenn-io/kit-ui";
+  import { Chip, overlayScrollbars } from "@kenn-io/kit-ui";
   import CITokenCluster, { composeAriaLabel } from "../shared/CITokenCluster.svelte";
   import {
     parseCIChecks,
@@ -282,7 +282,7 @@
             <div class="loading-placeholder">Detail not yet loaded</div>
           {/if}
         {:else if bucketed.all.length > 0}
-          <div class="ci-checks">
+          <div class="ci-checks" {@attach overlayScrollbars({ axis: "both" })}>
             <div class="ci-summary">
               {bucketed.all.length} checks{#if bucketed.longestCompletedDurationSeconds !== undefined}
                 <!-- eslint-disable-next-line svelte/no-useless-mustaches -->

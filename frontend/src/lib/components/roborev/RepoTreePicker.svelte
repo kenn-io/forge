@@ -1,7 +1,7 @@
 <script lang="ts">
 import * as roborevAPI from "../../api/roborev/generated/client.js";
 
-  import { Button, SearchInput } from "@kenn-io/kit-ui";
+  import { Button, overlayScrollbars, SearchInput } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import { onDestroy } from "svelte";
   import { getAppRuntime } from "../../app/runtime-context.js";
@@ -267,7 +267,7 @@ import * as roborevAPI from "../../api/roborev/generated/client.js";
           ariaLabel="Filter repos"
         />
       </div>
-      <div class="dropdown-list">
+      <div class="dropdown-list" {@attach overlayScrollbars({ axis: "y" })}>
         <button
           class="dropdown-item"
           class:active={!selectedRepo}

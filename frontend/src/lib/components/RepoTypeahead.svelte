@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button } from "@kenn-io/kit-ui";
+  import { Button, overlayScrollbars } from "@kenn-io/kit-ui";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import FolderGit2Icon from "@lucide/svelte/icons/folder-git-2";
   import TrashIcon from "@lucide/svelte/icons/trash-2";
@@ -698,7 +698,7 @@
       </ul>
 
       <!-- kit-ui-check-ignore: checkable provider tree requires hierarchical tri-state rows rather than the kit's flat single-select options -->
-      <ul class="typeahead-repo-list" role="listbox" aria-label="Repositories">
+      <ul class="typeahead-repo-list" role="listbox" aria-label="Repositories" {@attach overlayScrollbars({ axis: "y" })}>
         {#each rows as row, i (row.node.id)}
           <RepoTreeNode
             kind={row.node.kind}

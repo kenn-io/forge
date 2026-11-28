@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { IconButton } from "@kenn-io/kit-ui";
+  import { IconButton, overlayScrollbars } from "@kenn-io/kit-ui";
   import XIcon from "@lucide/svelte/icons/x";
   import { untrack } from "svelte";
   import { pushModalFrame } from "../../stores/keyboard/modal-stack.svelte.js";
@@ -86,7 +86,7 @@
           <XIcon size={16} aria-hidden="true" />
         </IconButton>
       </header>
-      <div class="launcher-body">
+      <div class="launcher-body" {@attach overlayScrollbars({ axis: "y", host: panel })}>
         <WorkspaceLauncher
           {launchTargets}
           {sessions}

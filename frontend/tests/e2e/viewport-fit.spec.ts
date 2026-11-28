@@ -1,7 +1,6 @@
 import { expect, test } from "@playwright/test";
 
 import { mockApi } from "./support/mockApi";
-import { authoredScrollbarWidths } from "../support/scrollbarStyles";
 
 test.beforeEach(async ({ page }) => {
   await mockApi(page);
@@ -142,7 +141,7 @@ test("settings navigation stacks on phone-width viewports", async ({ page }) => 
     });
 });
 
-test("app scroll panes use browser-native scrollbar styling", async ({ page, browserName }) => {
+test("app scroll panes use zero-gutter overlay scrollbars", async ({ page }) => {
   // Short viewport plus the tall Workspaces panel so the settings panel
   // overflows its scroll pane.
   await page.setViewportSize({ width: 1280, height: 420 });
@@ -155,19 +154,17 @@ test("app scroll panes use browser-native scrollbar styling", async ({ page, bro
     .click();
   const pane = page.locator(".kit-settings__scroll");
   await expect(pane).toBeVisible();
+  await expect(pane).toHaveAttribute("data-kit-overlay-scroll-viewport", "");
   await expect.poll(() => pane.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
-  const scrollbarStyles = await pane.evaluate((element) => ({
-    color: getComputedStyle(element).scrollbarColor,
+  await expect(page.locator(".kit-settings__content > .kit-scrollbar--y")).toHaveCount(1);
+
+  const scrollbarState = await pane.evaluate((element) => ({
     width: getComputedStyle(element).scrollbarWidth,
-    webkitWidth: getComputedStyle(element, "::-webkit-scrollbar").width,
+    gutterWidth: element.offsetWidth - element.clientWidth,
   }));
 
-  expect(scrollbarStyles.color).toBe("auto");
-  expect(await authoredScrollbarWidths(pane)).toEqual([]);
-  if (browserName === "chromium") {
-    expect(scrollbarStyles.width).toBe("auto");
-    expect(scrollbarStyles.webkitWidth).toBe("auto");
-  }
+  expect(scrollbarState.width).toBe("none");
+  expect(scrollbarState.gutterWidth).toBe(0);
 
   await expect(
     page.evaluate(() => {

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { SearchInput, Tabs, Typeahead, type TypeaheadOption } from "@kenn-io/kit-ui";
+  import { overlayScrollbars, SearchInput, Tabs, Typeahead, type TypeaheadOption } from "@kenn-io/kit-ui";
   import { Effect, Exit } from "effect";
   import { onDestroy, untrack } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
@@ -770,7 +770,7 @@
       {:else if selectedBlob.binary}
         <div class="repo-browser__state">Binary file cannot be previewed</div>
       {:else if viewMode === "preview" && selectedIsMarkdown}
-        <article class="repo-browser__markdown">
+        <article class="repo-browser__markdown" {@attach overlayScrollbars({ axis: "both" })}>
           <DocMarkdownView
             source={selectedBlob.content}
             options={markdownOptions(selectedBlob.path)}
@@ -780,7 +780,7 @@
           />
         </article>
       {:else}
-        <div class="repo-browser__source repo-browser__source--pierre">
+        <div class="repo-browser__source repo-browser__source--pierre" {@attach overlayScrollbars({ axis: "both" })}>
           <PierreFileContents path={selectedBlob.path} contents={selectedBlob.content} />
         </div>
       {/if}
@@ -801,7 +801,7 @@
         <span>History</span>
         <span>{store.getFileHistory().length}</span>
       </header>
-      <div class="repo-browser__history-list">
+      <div class="repo-browser__history-list" {@attach overlayScrollbars({ axis: "both" })}>
         {#each store.getFileHistory() as commit (commit.sha)}
           <button
             type="button"
@@ -814,7 +814,7 @@
         {/each}
       </div>
       {#if selectedCommitDetail}
-        <section class="repo-browser__commit-detail" aria-label="Selected commit">
+        <section class="repo-browser__commit-detail" aria-label="Selected commit" {@attach overlayScrollbars({ axis: "both" })}>
           <div class="repo-browser__commit-sha">{selectedCommitDetail.sha.slice(0, 12)}</div>
           <h2>{selectedCommitDetail.subject}</h2>
           <p>

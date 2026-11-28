@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { SplitResizeHandle } from "@kenn-io/kit-ui";
+  import { overlayScrollbars, SplitResizeHandle } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import { untrack } from "svelte";
   import { getAppRuntime } from "../../app/runtime-context.js";
@@ -195,6 +195,7 @@
         class="files-sidebar"
         aria-label="Changed files"
         style:--diff-file-tree-width={`${fileTreeWidth}px`}
+        {@attach overlayScrollbars({ axis: "y" })}
       >
         <DiffSidebar
           showCommits={false}

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { dismissable, StatusDot } from "@kenn-io/kit-ui";
+  import { dismissable, overlayScrollbars, StatusDot } from "@kenn-io/kit-ui";
   import type { RelayActivity, RelayStatus } from "../../api/generated/models/index.js";
   import { localDateTimeLabel } from "../../utils/time.js";
 
@@ -41,7 +41,7 @@
     {status.incompatible ? "Relay incompatible" : "Relay"}
   </button>
   {#if open}
-    <div class="relay-popover kit-popover-card" role="dialog" aria-label="Recent relay activity">
+    <div class="relay-popover kit-popover-card" role="dialog" aria-label="Recent relay activity" {@attach overlayScrollbars({ axis: "y" })}>
       <h2>Recent relay activity</h2>
       {#if status.incompatible}
         <p class="relay-error" role="alert">Forge cannot read the relay's message format. Ask the relay administrator to check that Forge and the relay run compatible versions. Normal syncing continues.</p>

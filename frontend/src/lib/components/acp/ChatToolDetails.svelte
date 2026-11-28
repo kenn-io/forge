@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Disclosure, Spinner } from "@kenn-io/kit-ui";
+  import { Disclosure, overlayScrollbars, Spinner } from "@kenn-io/kit-ui";
   import Terminal from "@lucide/svelte/icons/terminal";
   import ChatContentBlock from "./ChatContentBlock.svelte";
   import { isInlineMediaContent, lineDiff, stripAnsi } from "./chat-content.js";
@@ -44,7 +44,7 @@
       {@const line = diffLine(item.path)}
       <figure class="diff">
         <figcaption><code title={item.path ?? undefined}>{shortPath(item.path)}{line != null ? `:${line}` : ""}</code>{item.oldText == null ? " · new file" : ""}</figcaption>
-        <ol aria-label={`Changes to ${item.path ?? "file"}`} {@attach preserveContentScroll(contentScroll, message.id, ["diff", item.path ?? "", index])}>
+        <ol aria-label={`Changes to ${item.path ?? "file"}`} {@attach preserveContentScroll(contentScroll, message.id, ["diff", item.path ?? "", index])} {@attach overlayScrollbars({ axis: "both" })}>
           {#each lineDiff(item.oldText, item.newText) as line, lineIndex (lineIndex)}
             {#if line.kind === "gap"}
               <li class="gap" aria-label="Unchanged lines hidden">…</li>
@@ -63,22 +63,22 @@
       {#if item.output}
         <figure class="terminal-output">
           <figcaption><Terminal size={12} aria-hidden="true" />Output{@render exit(item.exitCode)}</figcaption>
-          <pre aria-label="Command output" {@attach preserveContentScroll(contentScroll, message.id, ["terminal", item.terminalId ?? "", index])}>{stripAnsi(item.output)}</pre>
+          <pre aria-label="Command output" {@attach preserveContentScroll(contentScroll, message.id, ["terminal", item.terminalId ?? "", index])} {@attach overlayScrollbars({ axis: "both" })}>{stripAnsi(item.output)}</pre>
         </figure>
       {:else if item.exitCode != null}
         <span class="terminal"><Terminal size={12} aria-hidden="true" />No output{@render exit(item.exitCode)}</span>
       {/if}
     {:else if item.content?.type === "text"}
-      <pre class="output" {@attach preserveContentScroll(contentScroll, message.id, ["content", index])}>{item.content.text ?? ""}</pre>
+      <pre class="output" {@attach preserveContentScroll(contentScroll, message.id, ["content", index])} {@attach overlayScrollbars({ axis: "both" })}>{item.content.text ?? ""}</pre>
     {:else if item.content}
       <ChatContentBlock content={item.content} />
     {/if}
   {/each}
   {#if message.rawInput}
-    <Disclosure variant="plain" class="raw" title="Raw input" open={rawInputOpen} ontoggle={(open) => onRawToggle("input", open)}><pre {@attach preserveContentScroll(contentScroll, message.id, ["raw-input"])}>{message.rawInput}</pre></Disclosure>
+    <Disclosure variant="plain" class="raw" title="Raw input" open={rawInputOpen} ontoggle={(open) => onRawToggle("input", open)}><pre {@attach preserveContentScroll(contentScroll, message.id, ["raw-input"])} {@attach overlayScrollbars({ axis: "both" })}>{message.rawInput}</pre></Disclosure>
   {/if}
   {#if message.rawOutput}
-    <Disclosure variant="plain" class="raw" title="Raw output" open={rawOutputOpen} ontoggle={(open) => onRawToggle("output", open)}><pre {@attach preserveContentScroll(contentScroll, message.id, ["raw-output"])}>{message.rawOutput}</pre></Disclosure>
+    <Disclosure variant="plain" class="raw" title="Raw output" open={rawOutputOpen} ontoggle={(open) => onRawToggle("output", open)}><pre {@attach preserveContentScroll(contentScroll, message.id, ["raw-output"])} {@attach overlayScrollbars({ axis: "both" })}>{message.rawOutput}</pre></Disclosure>
   {/if}
 </div>
 

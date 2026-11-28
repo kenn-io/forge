@@ -1,9 +1,10 @@
 <script lang="ts">
+  import { overlayScrollbars } from "@kenn-io/kit-ui";
   import { getStores } from "../../context.js";
   const stores = getStores();
 </script>
 
-<div class="prompt-viewer">
+<div class="prompt-viewer" {@attach overlayScrollbars({ axis: "y" })}>
   {#if stores.roborevReview?.getPrompt()}
     <pre class="prompt-text">{stores.roborevReview.getPrompt()}</pre>
   {:else}

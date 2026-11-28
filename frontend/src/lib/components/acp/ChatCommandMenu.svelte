@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { overlayScrollbars } from "@kenn-io/kit-ui";
   import type { AgentCommand } from "./chat-types.js";
 
   let { id, commands, active, onpick }: {
@@ -17,7 +18,7 @@
 <!-- Focus stays in the composer: it owns the keyboard and points at the
      highlighted row with aria-activedescendant. -->
 <!-- kit-ui-check-ignore: slash commands apply only to the draft's first token and stay hidden when nothing matches; kit MentionTextarea opens on any word-boundary trigger (paths like " /tmp") and shows an empty state -->
-<ul class="command-menu kit-popover-card" {id} role="listbox" aria-label="Slash commands">
+<ul class="command-menu kit-popover-card" {id} role="listbox" aria-label="Slash commands" {@attach overlayScrollbars({ axis: "y" })}>
   {#each commands as command, index (command.name)}
     <li
       id={`${id}-${index}`}
@@ -50,8 +51,6 @@
     max-height: min(18rem, 40vh);
     overflow-y: auto;
     overscroll-behavior: contain;
-    scrollbar-width: thin;
-    scrollbar-color: var(--border-default) transparent;
     margin: 0;
     padding: var(--space-1);
     list-style: none;

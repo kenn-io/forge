@@ -301,6 +301,25 @@ describe("ActivityThreaded collapse", () => {
     expect(label?.textContent).toBe("acme/widgets");
   });
 
+  it("uses the provider-qualified repo chip color for item and branch rows even with platform_repo_id", () => {
+    const repoWithId = {
+      ...activityItem("repo-src").repo,
+      platform_repo_id: 42,
+    };
+    const { container } = render(ActivityThreaded, {
+      props: {
+        items: [activityItem("pr-1", { repo: repoWithId }), branchActivityItem("br-1", { repo: repoWithId })],
+        onSelectItem: undefined,
+      },
+    });
+
+    const chips = Array.from(container.querySelectorAll(".repo-chip.repo-tag"));
+    expect(chips).toHaveLength(2);
+    for (const chip of chips) {
+      expect(chip.getAttribute("style")).toContain("var(--accent-coral, #f34e3f)");
+    }
+  });
+
   it("renders branch activity as top-level rows interleaved with item threads", async () => {
     rollUpCommits.value = true;
 

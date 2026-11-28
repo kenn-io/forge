@@ -10,7 +10,7 @@
   import WorkspaceIndicator from "../shared/WorkspaceIndicator.svelte";
   import AgentStatusIndicator from "../shared/AgentStatusIndicator.svelte";
   import SidebarTitlePopover from "./SidebarTitlePopover.svelte";
-  import { repoIdentityKey } from "../../utils/repo-label.js";
+  import { repoColorKey } from "../../utils/repo-label.js";
   import { effectiveActivity } from "../../utils/effective-activity.js";
 
   const { issues, activity } = getStores();
@@ -52,7 +52,7 @@
   }
 
   const labels = $derived(issue.labels ?? []);
-  const repoColorKey = $derived(repoIdentityKey({
+  const colorKey = $derived(repoColorKey({
     provider: issue.repo.provider,
     platformHost: issue.repo.platform_host,
     owner: issue.repo.owner,
@@ -88,7 +88,7 @@
   <div class="meta-row">
     <span class="meta-left">
       {#if showRepo}
-        <span class="repo-name" style={`color: ${hashColor(repoColorKey)}`} title={repoLabel}>{repoLabel}</span>
+        <span class="repo-name" style={`color: ${hashColor(colorKey)}`} title={repoLabel}>{repoLabel}</span>
         <RepoPrivateIcon isPrivate={issue.repo.private} />
         <span class="meta-sep">·</span>
       {/if}

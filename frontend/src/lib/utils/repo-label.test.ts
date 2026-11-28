@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { createRepoLabelFormatter, repoIdentityKey } from "./repo-label.js";
+import { createRepoLabelFormatter, repoColorKey, repoIdentityKey } from "./repo-label.js";
 
 const repos = [
   {
@@ -146,5 +146,15 @@ describe("repo labels", () => {
 
     expect(repoIdentityKey(original)).toBe(repoIdentityKey(renamed));
     expect(repoIdentityKey(original)).not.toBe(repoIdentityKey(replacement));
+  });
+
+  it("derives the same color key with or without a repository ID while distinguishing providers and hosts", () => {
+    const withoutId = repos[0]!;
+    const withId = { ...repos[0]!, repositoryKey: { kind: "id" as const, id: 42 } };
+
+    expect(repoColorKey(withId)).toBe("github|github.com|acme/widgets");
+    expect(repoColorKey(withId)).toBe(repoColorKey(withoutId));
+    expect(repoColorKey(withoutId)).not.toBe(repoColorKey({ ...withoutId, provider: "gitea" }));
+    expect(repoColorKey(withoutId)).not.toBe(repoColorKey(repos[2]!));
   });
 });

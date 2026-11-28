@@ -312,6 +312,43 @@ describe("PullItem repository label", () => {
       hashColor("github|github.com|acme/widgets"),
     );
   });
+
+  it("colors the table repo chip from the same provider-qualified key even when platform_repo_id is present", () => {
+    const pr = mkPR({
+      repo: {
+        provider: "github",
+        platform_host: "github.com",
+        platform_repo_id: 42,
+        owner: "acme",
+        name: "widgets",
+        repo_path: "acme/widgets",
+      },
+    });
+    render(PullItem, {
+      props: {
+        pr,
+        selected: false,
+        showRepo: true,
+        repoLabel: "widgets",
+        table: true,
+        onclick: () => {},
+      },
+      context: new Map<symbol, unknown>([
+        [
+          STORES_KEY,
+          {
+            pulls: { togglePRStar: vi.fn(), isTablePartShown: () => true },
+            settings: { getWorkspaceSettings: () => ({ show_agent_status_in_lists: false }) },
+            activity: { getUseWorkspaceActivityForRecency: () => false },
+          },
+        ],
+        [HOST_STATE_KEY, {}],
+      ]),
+    });
+
+    const chipStyle = document.querySelector(".repo-chip.repo-tag")?.getAttribute("style") ?? "";
+    expect(chipStyle).toContain("var(--accent-coral, #f34e3f)");
+  });
 });
 
 describe("PullItem status indicators", () => {

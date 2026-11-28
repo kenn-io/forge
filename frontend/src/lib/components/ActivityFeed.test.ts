@@ -832,6 +832,24 @@ describe("ActivityFeed compact mode", () => {
     expect(container.textContent).not.toContain("acme/widgets");
   });
 
+  it("uses the provider-qualified repo chip color in flat table rows even with platform_repo_id", () => {
+    items.value = [
+      activityItem("with-id", {
+        repo: {
+          ...activityItem("repo-src").repo,
+          platform_repo_id: 42,
+        },
+      }),
+    ];
+
+    const { container } = render(ActivityFeed, {
+      props: { compact: false },
+    });
+
+    const chip = container.querySelector(".activity-row .repo-chip.repo-tag");
+    expect(chip?.getAttribute("style")).toContain("var(--accent-coral, #f34e3f)");
+  });
+
   it("keeps hidden-org flat activity repo labels distinguishable", () => {
     hideOrgName.value = true;
     items.value = [

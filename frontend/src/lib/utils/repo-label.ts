@@ -97,6 +97,18 @@ export function repoIdentityKey(repo: RepoLabelIdentity): string {
     : [...prefix, repoPath(repo)].join("|");
 }
 
+// Excludes provider numeric/UUID keys so surfaces carrying verified repository
+// keys and surfaces carrying only route identity hash to the same chip color.
+export function repoColorKey(repo: RepoLabelIdentity): string {
+  return repoIdentityKey({
+    provider: repo.provider,
+    platformHost: repo.platformHost,
+    owner: repo.owner,
+    name: repo.name,
+    repoPath: repo.repoPath,
+  });
+}
+
 function hostNeeded(hostsByRepoPath: ReadonlyMap<string, ReadonlySet<string>>, path: string): boolean {
   return (hostsByRepoPath.get(path)?.size ?? 0) > 1;
 }

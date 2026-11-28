@@ -26,6 +26,7 @@
   import { latestActivityAt } from "../utils/effective-activity.js";
   import {
     createRepoLabelFormatter,
+    repoColorKey,
     type RepoLabelIdentity,
   } from "../utils/repo-label.js";
   import ItemKindChip from "./shared/ItemKindChip.svelte";
@@ -834,7 +835,7 @@
             <ItemTableCells
               repo={grouping.getGroupByRepo() ? undefined : {
                 label: repoLabel(entryRepoIdentity(entry)),
-                colorKey: `${entry.repoOwner}/${entry.repoName}`,
+                colorKey: repoColorKey(entryRepoIdentity(entry)),
                 isPrivate: entryRepoPrivate(entry),
               }}
               author={branchRowAuthor(row)}
@@ -886,7 +887,7 @@
           <ItemTableCells
             repo={grouping.getGroupByRepo() ? undefined : {
               label: repoLabel(entryRepoIdentity(entry)),
-              colorKey: `${itemGroup.repoOwner}/${itemGroup.repoName}`,
+              colorKey: repoColorKey(entryRepoIdentity(entry)),
               isPrivate: entryRepoPrivate(entry),
             }}
             author={itemGroup.itemAuthor}

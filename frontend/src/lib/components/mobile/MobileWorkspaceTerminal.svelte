@@ -16,12 +16,14 @@
   import MoreHorizontalIcon from "@lucide/svelte/icons/ellipsis";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
+  import SendIcon from "@lucide/svelte/icons/send";
   import SpaceIcon from "@lucide/svelte/icons/space";
   import SquareIcon from "@lucide/svelte/icons/square";
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
+  import ZapIcon from "@lucide/svelte/icons/zap";
   import { Deferred, Effect, Option, Stream } from "effect";
   import { tick, untrack } from "svelte";
-  import type { RuntimeSession, TerminalSettings as TerminalSettingsType } from "../../api/types.js";
+  import type { QuickAction, RuntimeSession, TerminalSettings as TerminalSettingsType } from "../../api/types.js";
   import { apiErrorMessage } from "../../api/runtime.js";
   import { ApiProblemError } from "../../api/effect-errors.js";
   import { ProblemCodes } from "../../api/problems.js";
@@ -44,7 +46,14 @@
     pendingWorkspaceLaunch,
     type WorkspaceLaunchClaim,
   } from "../../stores/workspace-create-pending.svelte.js";
-  import { quickActionLaunches, quickActionWorkspaceKey } from "../../stores/workspace-quick-actions.js";
+  import {
+    quickActionLaunches,
+    quickActionTarget,
+    quickActionWorkspaceKey,
+    runQuickActionInSession,
+    runWorkspaceQuickAction,
+    sortQuickActionsByLabel,
+  } from "../../stores/workspace-quick-actions.js";
   import { showFlash } from "../../stores/flash.svelte.js";
   import { pushModalFrame } from "../../stores/keyboard/modal-stack.svelte.js";
   import {
@@ -55,6 +64,7 @@
     requestSessionFocus,
     sendSessionKey,
     sendSessionPastedInput,
+    sendSessionPrompt,
     sessionHostKey,
     type SessionHostKey,
   } from "../../stores/session-host.svelte.js";
@@ -147,6 +157,7 @@
   let deleteForce = $state(false);
   let deletingWorkspace = $state(false);
   let launchSheetOpen = $state(false);
+  let quickActionsSheetOpen = $state(false);
   let terminalOptionsOpen = $state(false);
   let terminalOptionsSaving = $state(false);
   let terminalSettingsDialogOpen = $state(false);
@@ -172,6 +183,9 @@
   );
   const pendingLaunch = $derived(pendingWorkspaceLaunch(workspaceId, hostKey));
   const quickActionLaunch = $derived(quickActionLaunches.get(quickActionWorkspaceKey(workspaceId, hostKey)));
+  const quickActionBusy = $derived(quickActionLaunches.has(quickActionWorkspaceKey(workspaceId, hostKey)));
+  const supportsHandoff = $derived(hostKey === undefined || hostKey.startsWith("devbox:"));
+  const sortedQuickActions = $derived(sortQuickActionsByLabel(settingsStore.getQuickActions()));
   const startingTargetKey = $derived(pendingLaunch?.targetKey ?? quickActionLaunch?.targetKey ?? launchingTarget);
   const startingTargetLabel = $derived(launchTargets.find((target) => target.key === startingTargetKey)?.label ?? startingTargetKey);
   let sessionSelectionExplicit = $state(false);
@@ -220,6 +234,30 @@
   }
 
   const selectedChat = $derived(selectedSession?.runtimeSession?.kind === "acp");
+  // Shells never take quick-action prompts as input; an ACP chat (even parked,
+  // since its first message starts its agent) or a running terminal agent does.
+  const quickActionTargetSession = $derived.by((): RuntimeSession | null => {
+    const session = selectedSession?.runtimeSession;
+    if (!session) return null;
+    if (session.kind === "acp") {
+      return session.status === "running" || session.status === "parked" ? session : null;
+    }
+    if (session.kind === "agent" && session.status === "running" && supportsHandoff) {
+      return session;
+    }
+    return null;
+  });
+  const visibleQuickActions = $derived(
+    quickActionTargetSession !== null
+      ? sortedQuickActions
+      : supportsHandoff
+        ? sortedQuickActions.filter((action) => quickActionTarget(action, launchTargets)?.available === true)
+        : [],
+  );
+
+  function quickActionPromptPreview(prompt: string): string {
+    return prompt.split(/\r?\n|\r/).map((line) => line.trim()).find((line) => line !== "") ?? "";
+  }
 
   function pooledHostKey(session: MobileTerminalSession): SessionHostKey {
     return sessionHostKey(workspaceId, hostKey, session.key, session.generation);
@@ -552,6 +590,7 @@
     inputError = null;
     composerOpen = false;
     specialKeysOpen = false;
+    quickActionsSheetOpen = false;
     terminalOptionsOpen = false;
     saveMobileWorkspaceSession(workspaceId, hostKey, selectedSessionKey);
     requestSessionFocusForSelection();
@@ -726,6 +765,41 @@
     launchSheetOpen = true;
   }
 
+  function openQuickActionsSheet(): void {
+    if (terminalOptionsSaving) return;
+    terminalOptionsOpen = false;
+    quickActionsSheetOpen = true;
+  }
+
+  function sendQuickActionToCurrentSession(action: QuickAction): void {
+    const session = quickActionTargetSession;
+    if (!session || !usableWorkspace || !selectedHostKey) return;
+    quickActionsSheetOpen = false;
+    if (session.kind === "acp") {
+      if (!sendSessionPrompt(selectedHostKey, action.prompt)) {
+        showFlash(`"${action.label}" was not sent: ${session.label} is not connected.`, { tone: "danger" });
+      }
+      return;
+    }
+    const id = workspaceId;
+    const activeHostKey = hostKey;
+    const targetHostKey = selectedHostKey;
+    runQuickActionInSession(appRuntime, id, action, session, activeHostKey, () => {
+      if (workspaceId === id && hostKey === activeHostKey && selectedHostKey === targetHostKey) {
+        requestSessionFocus(targetHostKey, { soft: true });
+      }
+    });
+  }
+
+  function launchQuickAction(action: QuickAction): void {
+    if (
+      !usableWorkspace || !supportsHandoff || quickActionBusy ||
+      launchingTarget !== null || stoppingSession !== null || pendingLaunch !== null
+    ) return;
+    quickActionsSheetOpen = false;
+    runWorkspaceQuickAction(appRuntime, workspaceId, usableWorkspace.item_type, action, hostKey);
+  }
+
   function promptStopSelectedSession(): void {
     if (selectedSession?.runtimeSession && !stoppingSession && !launchingTarget) {
       terminalOptionsOpen = false;
@@ -860,6 +934,11 @@
   });
 
   $effect(() => {
+    if (!quickActionsSheetOpen) return;
+    return untrack(() => pushModalFrame("mobile-workspace-quick-actions", []));
+  });
+
+  $effect(() => {
     const activeWorkspaceId = workspaceId;
     const activeHostKey = hostKey;
     const activeTarget: WorkspaceRuntimeTarget = {
@@ -880,6 +959,7 @@
     composerOpen = false;
     specialKeysOpen = false;
     launchSheetOpen = false;
+    quickActionsSheetOpen = false;
     terminalOptionsOpen = false;
     terminalOptionsSaving = false;
     terminalSettingsDialogOpen = false;
@@ -1199,6 +1279,24 @@
           <span><PlusIcon size="18" strokeWidth="2" aria-hidden="true" />{selectedChat ? "New session" : "New terminal"}</span>
           <small>Launch a shell or configured agent.</small>
         </button>
+        {#if visibleQuickActions.length > 0}
+          <button
+            type="button"
+            disabled={terminalOptionsSaving || (quickActionTargetSession === null && (quickActionBusy || launchingTarget !== null || stoppingSession !== null || pendingLaunch !== null))}
+            onclick={openQuickActionsSheet}
+          >
+            <span><ZapIcon size="18" strokeWidth="2" aria-hidden="true" />Quick actions</span>
+            <small>
+              {#if quickActionTargetSession && supportsHandoff}
+                Send a prompt to {quickActionTargetSession.label} or launch a new session.
+              {:else if quickActionTargetSession}
+                Send a prompt to {quickActionTargetSession.label}.
+              {:else}
+                Launch an agent with a preset prompt.
+              {/if}
+            </small>
+          </button>
+        {/if}
       </div>
 
       {#if selectedSession?.runtimeSession}
@@ -1272,6 +1370,81 @@
           </button>
         {/each}
         {#if availableLaunchTargets.length === 0}<p>No launch targets are available for this workspace.</p>{/if}
+      </div>
+    </div>
+  </Modal>
+{/if}
+
+{#if quickActionsSheetOpen}
+  <Modal
+    title="Quick actions"
+    ariaLabel="Quick actions"
+    closeLabel="Close quick actions"
+    width="min(100%, 38rem)"
+    maxWidth="100%"
+    onclose={() => (quickActionsSheetOpen = false)}
+  >
+    <div class="mobile-terminal-sheet">
+      {#if quickActionTargetSession}
+        <p class="mobile-terminal-sheet__hint">
+          {#if supportsHandoff}
+            Send to {quickActionTargetSession.label}, or launch a new session.
+          {:else}
+            Send to {quickActionTargetSession.label}.
+          {/if}
+        </p>
+      {:else}
+        <small class="mobile-terminal-sheet__branch">{workspace?.git_head_ref ?? workspaceId}</small>
+      {/if}
+      <div class="mobile-terminal-sheet__targets">
+        {#each visibleQuickActions as action (action.label)}
+          {@const target = quickActionTarget(action, launchTargets)}
+          {@const preview = quickActionPromptPreview(action.prompt)}
+          {#if quickActionTargetSession}
+            <div class="mobile-terminal-sheet__quick-row">
+              <button
+                type="button"
+                class="mobile-terminal-sheet__quick-send"
+                aria-label={`Send ${action.label} to ${quickActionTargetSession.label}`}
+                disabled={!usableWorkspace}
+                onclick={() => sendQuickActionToCurrentSession(action)}
+              >
+                <strong>
+                  <SendIcon size="15" strokeWidth="2" aria-hidden="true" />
+                  <span>{action.label}</span>
+                </strong>
+                {#if preview}<small>{preview}</small>{/if}
+              </button>
+              {#if supportsHandoff && target?.available}
+                <button
+                  type="button"
+                  class="mobile-terminal-sheet__quick-launch"
+                  aria-label={`Launch ${action.label} in new ${target.label} session`}
+                  title={`Launch new ${target.label} session`}
+                  disabled={!usableWorkspace || quickActionBusy || launchingTarget !== null || stoppingSession !== null || pendingLaunch !== null}
+                  onclick={() => launchQuickAction(action)}
+                >
+                  <PlusIcon size="13" strokeWidth="2.2" aria-hidden="true" />
+                  <LaunchTargetName {target} label={target.label} iconSize={14} fallbackIcon loading={quickActionLaunch?.targetKey === action.agent} />
+                </button>
+              {/if}
+            </div>
+          {:else if target}
+            <button
+              type="button"
+              aria-label={action.label}
+              disabled={!usableWorkspace || quickActionBusy || launchingTarget !== null || stoppingSession !== null || pendingLaunch !== null}
+              onclick={() => launchQuickAction(action)}
+            >
+              <span>
+                <strong><LaunchTargetName {target} label={action.label} iconSize={16} fallbackIcon /></strong>
+                <small>{preview ? `${target.label} · ${preview}` : target.label}</small>
+              </span>
+              {#if quickActionLaunch?.targetKey === action.agent}<Spinner size={16} />{:else}<PlusIcon size="18" aria-hidden="true" />{/if}
+            </button>
+          {/if}
+        {/each}
+        {#if visibleQuickActions.length === 0}<p>No quick actions are available for this workspace.</p>{/if}
       </div>
     </div>
   </Modal>
@@ -1359,15 +1532,26 @@
   :global(.kit-modal-panel:has(.mobile-terminal-sheet)), :global(.kit-modal-panel:has(.mobile-terminal-options-sheet)) { max-height: 78vh; border-bottom: 0; border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
   :global(.kit-modal-body:has(> .mobile-terminal-sheet)) { padding: 0 0 max(1rem, env(safe-area-inset-bottom)); }
   .mobile-terminal-sheet__branch { display: block; overflow: hidden; padding: 0.625rem 0.875rem; color: var(--text-muted); border-bottom: thin solid var(--border-muted); font-family: var(--font-mono); font-size: var(--font-size-sm); text-overflow: ellipsis; white-space: nowrap; }
+  .mobile-terminal-sheet__hint { margin: 0; padding: 0.625rem 0.875rem; color: var(--text-muted); border-bottom: thin solid var(--border-muted); font-size: var(--font-size-sm); }
   .mobile-terminal-sheet__targets { display: grid; padding: 0 0.875rem; }
   .mobile-terminal-sheet__targets > button { min-height: 4rem; display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.5rem 0; border: 0; border-bottom: thin solid var(--border-muted); color: var(--text-primary); background: transparent; font: inherit; text-align: left; }
   .mobile-terminal-sheet__targets > button span { min-width: 0; display: flex; flex-direction: column; gap: 0.125rem; }
-  .mobile-terminal-sheet__targets small { color: var(--text-muted); font-size: var(--font-size-sm); }
+  .mobile-terminal-sheet__targets small { overflow: hidden; color: var(--text-muted); font-size: var(--font-size-sm); text-overflow: ellipsis; white-space: nowrap; }
   .mobile-terminal-sheet__targets p { color: var(--text-muted); font-size: var(--font-size-md); }
+  .mobile-terminal-sheet__quick-row { min-width: 0; display: flex; align-items: center; gap: var(--space-3); border-bottom: thin solid var(--border-muted); }
+  .mobile-terminal-sheet__quick-send { flex: 1 1 auto; min-width: 0; min-height: 4rem; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: var(--space-1); padding: 0.5rem 0; border: 0; background: transparent; color: var(--text-primary); font: inherit; text-align: left; }
+  .mobile-terminal-sheet__quick-send strong { max-width: 100%; display: inline-flex; align-items: center; gap: var(--space-2); color: var(--text-primary); font-weight: 650; }
+  .mobile-terminal-sheet__quick-send strong > :global(svg) { flex: 0 0 auto; color: var(--accent-blue); }
+  .mobile-terminal-sheet__quick-send strong > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mobile-terminal-sheet__quick-send small { max-width: 100%; }
+  .mobile-terminal-sheet__quick-launch { --launch-target-gap: var(--space-2); flex: 0 0 auto; max-width: 9rem; min-height: 2.75rem; display: inline-flex; align-items: center; gap: var(--space-1); padding: 0 0.625rem; border: thin solid var(--border-default); border-radius: var(--radius-md); color: var(--text-secondary); background: var(--bg-inset); font: inherit; font-size: var(--font-size-sm); font-weight: 600; }
+  .mobile-terminal-sheet__quick-launch > :global(svg) { flex: 0 0 auto; color: var(--text-muted); }
+  .mobile-terminal-sheet__quick-send:disabled, .mobile-terminal-sheet__quick-launch:disabled, .mobile-terminal-options-sheet__actions > button:disabled { opacity: var(--opacity-disabled); }
   :global(.kit-modal-body:has(> .mobile-terminal-options-sheet)) { padding: 0; }
   .mobile-terminal-options-sheet { display: grid; gap: 0; padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
   .mobile-terminal-options-sheet__actions { padding: 0 0.875rem; border-bottom: thin solid var(--border-muted); }
   .mobile-terminal-options-sheet__actions > button { width: 100%; min-height: 4rem; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 0.125rem; padding: 0.5rem 0; color: var(--text-primary); border: 0; background: transparent; font: inherit; text-align: left; }
+  .mobile-terminal-options-sheet__actions > button + button { border-top: thin solid var(--border-muted); }
   .mobile-terminal-options-sheet__actions span { display: inline-flex; align-items: center; gap: 0.625rem; font-weight: 650; }
   .mobile-terminal-options-sheet__actions small, .mobile-terminal-options-sheet__danger small { color: var(--text-muted); font-size: var(--font-size-sm); }
   .mobile-terminal-options-sheet__settings { padding: 1rem 0.875rem 0; }

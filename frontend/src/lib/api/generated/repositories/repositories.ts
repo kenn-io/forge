@@ -59,6 +59,8 @@ import type {
   ListRepoBrowserTreePathParameters,
   ListRepoLabelsOnHostPathParameters,
   ListRepoLabelsPathParameters,
+  ListRepoSecurityAlertsOnHostPathParameters,
+  ListRepoSecurityAlertsPathParameters,
   RepoBrowserBlobResponse,
   RepoBrowserCommitResponse,
   RepoBrowserHistoryResponse,
@@ -70,6 +72,7 @@ import type {
   RepoPreviewRequest,
   RepoPreviewResponse,
   RepoResponse,
+  RepoSecurityAlertsResponse,
   RepoSummaryResponse,
   RepositoryWebURLResponse,
   ResolveItemResponse,
@@ -586,6 +589,31 @@ export const resolveRepoItemOnHost = async (
   );
 };
 
+export const getListRepoSecurityAlertsOnHostUrl = ({
+  platformHost,
+  provider,
+  owner,
+  name,
+}: ListRepoSecurityAlertsOnHostPathParameters) => {
+  return `/host/${encodeURIComponent(String(platformHost))}/repo/${encodeURIComponent(String(provider))}/${encodeURIComponent(String(owner))}/${encodeURIComponent(String(name))}/security-alerts`;
+};
+
+/**
+ * @summary List repository security alerts
+ */
+export const listRepoSecurityAlertsOnHost = async (
+  { platformHost, provider, owner, name }: ListRepoSecurityAlertsOnHostPathParameters,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<RepoSecurityAlertsResponse> => {
+  return orvalFetch<RepoSecurityAlertsResponse>(
+    getListRepoSecurityAlertsOnHostUrl({ platformHost, provider, owner, name }),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export const getGetRepoWebUrlOnHostUrl = (
   { platformHost, provider, owner, name }: GetRepoWebUrlOnHostPathParameters,
   params?: GetRepoWebUrlOnHostParams,
@@ -1078,6 +1106,23 @@ export const resolveRepoItem = async (
   return orvalFetch<ResolveItemResponse>(getResolveRepoItemUrl({ provider, owner, name, number }, params), {
     ...options,
     method: "POST",
+  });
+};
+
+export const getListRepoSecurityAlertsUrl = ({ provider, owner, name }: ListRepoSecurityAlertsPathParameters) => {
+  return `/repo/${encodeURIComponent(String(provider))}/${encodeURIComponent(String(owner))}/${encodeURIComponent(String(name))}/security-alerts`;
+};
+
+/**
+ * @summary List repository security alerts
+ */
+export const listRepoSecurityAlerts = async (
+  { provider, owner, name }: ListRepoSecurityAlertsPathParameters,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<RepoSecurityAlertsResponse> => {
+  return orvalFetch<RepoSecurityAlertsResponse>(getListRepoSecurityAlertsUrl({ provider, owner, name }), {
+    ...options,
+    method: "GET",
   });
 };
 

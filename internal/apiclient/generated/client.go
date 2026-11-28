@@ -7128,6 +7128,38 @@ func (o *ResolveRepoItemOnHostRequestOptions) GetHeader() (map[string]string, er
 	return nil, nil
 }
 
+// ListRepoSecurityAlertsOnHostRequestOptions is the options needed to make a request to ListRepoSecurityAlertsOnHost.
+type ListRepoSecurityAlertsOnHostRequestOptions struct {
+	PathParams *ListRepoSecurityAlertsOnHostPath
+}
+
+// GetPathParams returns the path params as a map.
+func (o *ListRepoSecurityAlertsOnHostRequestOptions) GetPathParams() (map[string]any, error) {
+	params, err := paramcodec.Map(o.PathParams)
+	if err != nil {
+		return nil, err
+	}
+	for key, value := range params {
+		params[key] = url.PathEscape(fmt.Sprint(value))
+	}
+	return params, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *ListRepoSecurityAlertsOnHostRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *ListRepoSecurityAlertsOnHostRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *ListRepoSecurityAlertsOnHostRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // UpdateRepoUIVisibilityOnHostRequestOptions is the options needed to make a request to UpdateRepoUIVisibilityOnHost.
 type UpdateRepoUIVisibilityOnHostRequestOptions struct {
 	PathParams *UpdateRepoUIVisibilityOnHostPath
@@ -10908,6 +10940,38 @@ func (o *ResolveRepoItemRequestOptions) GetHeader() (map[string]string, error) {
 	return nil, nil
 }
 
+// ListRepoSecurityAlertsRequestOptions is the options needed to make a request to ListRepoSecurityAlerts.
+type ListRepoSecurityAlertsRequestOptions struct {
+	PathParams *ListRepoSecurityAlertsPath
+}
+
+// GetPathParams returns the path params as a map.
+func (o *ListRepoSecurityAlertsRequestOptions) GetPathParams() (map[string]any, error) {
+	params, err := paramcodec.Map(o.PathParams)
+	if err != nil {
+		return nil, err
+	}
+	for key, value := range params {
+		params[key] = url.PathEscape(fmt.Sprint(value))
+	}
+	return params, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *ListRepoSecurityAlertsRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *ListRepoSecurityAlertsRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *ListRepoSecurityAlertsRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // UpdateRepoUIVisibilityRequestOptions is the options needed to make a request to UpdateRepoUIVisibility.
 type UpdateRepoUIVisibilityRequestOptions struct {
 	PathParams *UpdateRepoUIVisibilityPath
@@ -13506,6 +13570,7 @@ type ClientInterface interface {
 	GetMarkdownMediaOnHostWithResponse(ctx context.Context, options *GetMarkdownMediaOnHostRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetMarkdownMediaOnHostResp, error)
 	RefreshRepoOnHostWithResponse(ctx context.Context, options *RefreshRepoOnHostRequestOptions, reqEditors ...runtime.RequestEditorFn) (*RefreshRepoOnHostResp, error)
 	ResolveRepoItemOnHostWithResponse(ctx context.Context, options *ResolveRepoItemOnHostRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ResolveRepoItemOnHostResp, error)
+	ListRepoSecurityAlertsOnHostWithResponse(ctx context.Context, options *ListRepoSecurityAlertsOnHostRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListRepoSecurityAlertsOnHostResp, error)
 	UpdateRepoUIVisibilityOnHostWithResponse(ctx context.Context, options *UpdateRepoUIVisibilityOnHostRequestOptions, reqEditors ...runtime.RequestEditorFn) (*UpdateRepoUIVisibilityOnHostResp, error)
 	GetRepoWebURLOnHostWithResponse(ctx context.Context, options *GetRepoWebURLOnHostRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetRepoWebURLOnHostResp, error)
 	CreateRepoWorkspaceOnHostWithResponse(ctx context.Context, options *CreateRepoWorkspaceOnHostRequestOptions, reqEditors ...runtime.RequestEditorFn) (*CreateRepoWorkspaceOnHostResp, error)
@@ -13630,6 +13695,7 @@ type ClientInterface interface {
 	GetMarkdownMediaWithResponse(ctx context.Context, options *GetMarkdownMediaRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetMarkdownMediaResp, error)
 	RefreshRepoWithResponse(ctx context.Context, options *RefreshRepoRequestOptions, reqEditors ...runtime.RequestEditorFn) (*RefreshRepoResp, error)
 	ResolveRepoItemWithResponse(ctx context.Context, options *ResolveRepoItemRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ResolveRepoItemResp, error)
+	ListRepoSecurityAlertsWithResponse(ctx context.Context, options *ListRepoSecurityAlertsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListRepoSecurityAlertsResp, error)
 	UpdateRepoUIVisibilityWithResponse(ctx context.Context, options *UpdateRepoUIVisibilityRequestOptions, reqEditors ...runtime.RequestEditorFn) (*UpdateRepoUIVisibilityResp, error)
 	GetRepoWebURLWithResponse(ctx context.Context, options *GetRepoWebURLRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetRepoWebURLResp, error)
 	CreateRepoWorkspaceWithResponse(ctx context.Context, options *CreateRepoWorkspaceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*CreateRepoWorkspaceResp, error)
@@ -28650,6 +28716,74 @@ func (c *Client) ResolveRepoItemOnHostWithResponse(ctx context.Context, options 
 	}
 }
 
+// ListRepoSecurityAlertsOnHost List repository security alerts
+func (c *Client) ListRepoSecurityAlertsOnHostWithResponse(ctx context.Context, options *ListRepoSecurityAlertsOnHostRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListRepoSecurityAlertsOnHostResp, error) {
+	var err error
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/host/{platform_host}/repo/{provider}/{owner}/{name}/security-alerts",
+		Method:     "GET",
+		Options:    options,
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/host/{platform_host}/repo/{provider}/{owner}/{name}/security-alerts")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &ListRepoSecurityAlertsOnHostResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
+		problem := new(ListRepoSecurityAlertsOnHostErrorResponse)
+		if err := json.Unmarshal(resp.Content, problem); err != nil {
+			return out, fmt.Errorf("decode API error response: %w", err)
+		}
+		out.Error = problem
+	}
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(ListRepoSecurityAlertsOnHostResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "ListRepoSecurityAlertsOnHostResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(ListRepoSecurityAlertsOnHostErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "ListRepoSecurityAlertsOnHostErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
 // UpdateRepoUIVisibilityOnHost Update repository UI visibility
 func (c *Client) UpdateRepoUIVisibilityOnHostWithResponse(ctx context.Context, options *UpdateRepoUIVisibilityOnHostRequestOptions, reqEditors ...runtime.RequestEditorFn) (*UpdateRepoUIVisibilityOnHostResp, error) {
 	var err error
@@ -36991,6 +37125,74 @@ func (c *Client) ResolveRepoItemWithResponse(ctx context.Context, options *Resol
 					ContentType:   resp.Headers.Get("Content-Type"),
 					ContentLength: len(bodyBytes),
 					TargetType:    "ResolveRepoItemErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// ListRepoSecurityAlerts List repository security alerts
+func (c *Client) ListRepoSecurityAlertsWithResponse(ctx context.Context, options *ListRepoSecurityAlertsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListRepoSecurityAlertsResp, error) {
+	var err error
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/repo/{provider}/{owner}/{name}/security-alerts",
+		Method:     "GET",
+		Options:    options,
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/repo/{provider}/{owner}/{name}/security-alerts")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &ListRepoSecurityAlertsResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
+		problem := new(ListRepoSecurityAlertsErrorResponse)
+		if err := json.Unmarshal(resp.Content, problem); err != nil {
+			return out, fmt.Errorf("decode API error response: %w", err)
+		}
+		out.Error = problem
+	}
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(ListRepoSecurityAlertsResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "ListRepoSecurityAlertsResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(ListRepoSecurityAlertsErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "ListRepoSecurityAlertsErrorResponse",
 					Body:          bodyBytes,
 					Err:           err,
 				}
@@ -46987,6 +47189,21 @@ func (c *Client) ResolveRepoItemOnHostRaw(ctx context.Context, httpClient *http.
 	return httpClient.Do(req)
 }
 
+// ListRepoSecurityAlertsOnHostRaw returns an unread response. The caller must close its body.
+func (c *Client) ListRepoSecurityAlertsOnHostRaw(ctx context.Context, httpClient *http.Client, options *ListRepoSecurityAlertsOnHostRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/host/{platform_host}/repo/{provider}/{owner}/{name}/security-alerts",
+		Method:     "GET",
+		Options:    options,
+	}
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return httpClient.Do(req)
+}
+
 // UpdateRepoUIVisibilityOnHostRaw returns an unread response. The caller must close its body.
 func (c *Client) UpdateRepoUIVisibilityOnHostRaw(ctx context.Context, httpClient *http.Client, options *UpdateRepoUIVisibilityOnHostRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
@@ -49054,6 +49271,21 @@ func (c *Client) ResolveRepoItemRaw(ctx context.Context, httpClient *http.Client
 		Method:        "POST",
 		Options:       options,
 		QueryEncoding: queryEncoding,
+	}
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return httpClient.Do(req)
+}
+
+// ListRepoSecurityAlertsRaw returns an unread response. The caller must close its body.
+func (c *Client) ListRepoSecurityAlertsRaw(ctx context.Context, httpClient *http.Client, options *ListRepoSecurityAlertsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/repo/{provider}/{owner}/{name}/security-alerts",
+		Method:     "GET",
+		Options:    options,
 	}
 	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 	if err != nil {
@@ -54655,6 +54887,22 @@ func NewResolveRepoItemOnHostRequest(ctx context.Context, baseURL string, option
 	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 }
 
+// NewListRepoSecurityAlertsOnHostRequest constructs a typed request for a caller-owned transport.
+func NewListRepoSecurityAlertsOnHostRequest(ctx context.Context, baseURL string, options *ListRepoSecurityAlertsOnHostRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
+	apiClient, err := runtime.NewAPIClient(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	c := NewClient(apiClient)
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/host/{platform_host}/repo/{provider}/{owner}/{name}/security-alerts",
+		Method:     "GET",
+		Options:    options,
+	}
+	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+}
+
 // NewUpdateRepoUIVisibilityOnHostRequest constructs a typed request for a caller-owned transport.
 func NewUpdateRepoUIVisibilityOnHostRequest(ctx context.Context, baseURL string, options *UpdateRepoUIVisibilityOnHostRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
 	apiClient, err := runtime.NewAPIClient(baseURL)
@@ -56850,6 +57098,22 @@ func NewResolveRepoItemRequest(ctx context.Context, baseURL string, options *Res
 		Method:        "POST",
 		Options:       options,
 		QueryEncoding: queryEncoding,
+	}
+	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+}
+
+// NewListRepoSecurityAlertsRequest constructs a typed request for a caller-owned transport.
+func NewListRepoSecurityAlertsRequest(ctx context.Context, baseURL string, options *ListRepoSecurityAlertsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
+	apiClient, err := runtime.NewAPIClient(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	c := NewClient(apiClient)
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/repo/{provider}/{owner}/{name}/security-alerts",
+		Method:     "GET",
+		Options:    options,
 	}
 	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 }
@@ -60368,6 +60632,13 @@ type ResolveRepoItemOnHostPath struct {
 	Number       int64  `json:"number"`
 }
 
+type ListRepoSecurityAlertsOnHostPath struct {
+	Provider     string `json:"provider"`
+	PlatformHost string `json:"platform_host"`
+	Owner        string `json:"owner"`
+	Name         string `json:"name"`
+}
+
 type UpdateRepoUIVisibilityOnHostPath struct {
 	Provider     string `json:"provider"`
 	PlatformHost string `json:"platform_host"`
@@ -61055,6 +61326,12 @@ type ResolveRepoItemPath struct {
 	Owner    string `json:"owner"`
 	Name     string `json:"name"`
 	Number   int64  `json:"number"`
+}
+
+type ListRepoSecurityAlertsPath struct {
+	Provider string `json:"provider"`
+	Owner    string `json:"owner"`
+	Name     string `json:"name"`
 }
 
 type UpdateRepoUIVisibilityPath struct {
@@ -63348,6 +63625,10 @@ type ResolveRepoItemOnHostResponse = ResolveItemResponse
 
 type ResolveRepoItemOnHostErrorResponse = ProblemError
 
+type ListRepoSecurityAlertsOnHostResponse = RepoSecurityAlertsResponse
+
+type ListRepoSecurityAlertsOnHostErrorResponse = ProblemError
+
 type UpdateRepoUIVisibilityOnHostResponse = SettingsResponse
 
 type UpdateRepoUIVisibilityOnHostErrorResponse = ProblemError
@@ -63807,6 +64088,10 @@ type RefreshRepoErrorResponse = ProblemError
 type ResolveRepoItemResponse = ResolveItemResponse
 
 type ResolveRepoItemErrorResponse = ProblemError
+
+type ListRepoSecurityAlertsResponse = RepoSecurityAlertsResponse
+
+type ListRepoSecurityAlertsErrorResponse = ProblemError
 
 type UpdateRepoUIVisibilityResponse = SettingsResponse
 
@@ -66150,6 +66435,15 @@ type ResolveRepoItemOnHostResp struct {
 	ApplicationProblemPlusJSONDefault *ResolveRepoItemOnHostErrorResponse
 }
 
+type ListRepoSecurityAlertsOnHostResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	Error                             *ListRepoSecurityAlertsOnHostErrorResponse
+	JSON200                           *ListRepoSecurityAlertsOnHostResponse
+	ApplicationProblemPlusJSONDefault *ListRepoSecurityAlertsOnHostErrorResponse
+}
+
 type UpdateRepoUIVisibilityOnHostResp struct {
 	HTTPResponse                      *http.Response
 	Body                              []byte
@@ -67263,6 +67557,15 @@ type ResolveRepoItemResp struct {
 	Error                             *ResolveRepoItemErrorResponse
 	JSON200                           *ResolveRepoItemResponse
 	ApplicationProblemPlusJSONDefault *ResolveRepoItemErrorResponse
+}
+
+type ListRepoSecurityAlertsResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	Error                             *ListRepoSecurityAlertsErrorResponse
+	JSON200                           *ListRepoSecurityAlertsResponse
+	ApplicationProblemPlusJSONDefault *ListRepoSecurityAlertsErrorResponse
 }
 
 type UpdateRepoUIVisibilityResp struct {
@@ -71690,6 +71993,65 @@ type RepoResponse struct {
 	Operations              RepoOperations               `json:"operations"`
 }
 
+type RepoSecurityAlertResponse struct {
+	AdvisoryID             *string                           `json:"advisory_id,omitempty"`
+	CreatedAt              *string                           `json:"created_at,omitempty"`
+	CveID                  *string                           `json:"cve_id,omitempty"`
+	ExternalID             string                            `json:"external_id"`
+	FixAvailable           bool                              `json:"fix_available"`
+	Identifiers            []SecurityAlertIdentifierResponse `json:"identifiers"`
+	Kind                   string                            `json:"kind"`
+	ManifestPath           *string                           `json:"manifest_path,omitempty"`
+	PackageEcosystem       *string                           `json:"package_ecosystem,omitempty"`
+	PackageName            *string                           `json:"package_name,omitempty"`
+	PatchedVersion         *string                           `json:"patched_version,omitempty"`
+	ScannerID              string                            `json:"scanner_id"`
+	ScannerName            string                            `json:"scanner_name"`
+	Severity               string                            `json:"severity"`
+	State                  string                            `json:"state"`
+	Title                  string                            `json:"title"`
+	UpdatedAt              *string                           `json:"updated_at,omitempty"`
+	VulnerableVersionRange *string                           `json:"vulnerable_version_range,omitempty"`
+	WebURL                 *string                           `json:"web_url,omitempty"`
+}
+
+type RepoSecurityAlertsResponse struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema  *string                     `json:"$schema,omitempty"`
+	Alerts  []RepoSecurityAlertResponse `json:"alerts"`
+	Summary RepoSecuritySummaryResponse `json:"summary"`
+}
+
+type RepoSecurityScannerStatusResponse struct {
+	Kind            string  `json:"kind"`
+	LastAttemptedAt *string `json:"last_attempted_at,omitempty"`
+	LastSyncedAt    *string `json:"last_synced_at,omitempty"`
+	OpenCount       int64   `json:"open_count"`
+	ScannerID       string  `json:"scanner_id"`
+	ScannerName     string  `json:"scanner_name"`
+	Source          string  `json:"source"`
+	Status          string  `json:"status"`
+	StatusReason    *string `json:"status_reason,omitempty"`
+}
+
+type RepoSecuritySummaryResponse struct {
+	CriticalCount     int64                               `json:"critical_count"`
+	DistinctCveCount  int64                               `json:"distinct_cve_count"`
+	FixAvailableCount int64                               `json:"fix_available_count"`
+	HighCount         int64                               `json:"high_count"`
+	HighestSeverity   *string                             `json:"highest_severity,omitempty"`
+	LastSyncedAt      *string                             `json:"last_synced_at,omitempty"`
+	LowCount          int64                               `json:"low_count"`
+	MediumCount       int64                               `json:"medium_count"`
+	OpenCount         int64                               `json:"open_count"`
+	Partial           bool                                `json:"partial"`
+	Scanners          []RepoSecurityScannerStatusResponse `json:"scanners"`
+	Stale             bool                                `json:"stale"`
+	Status            string                              `json:"status"`
+	StatusReason      *string                             `json:"status_reason,omitempty"`
+	UnknownCount      int64                               `json:"unknown_count"`
+}
+
 type RepoSummaryAuthorResponse struct {
 	ItemCount int64  `json:"item_count"`
 	Login     string `json:"login"`
@@ -71741,6 +72103,7 @@ type RepoSummaryResponse struct {
 	RecentIssues         []RepoSummaryIssueResponse       `json:"recent_issues"`
 	Releases             []RepoSummaryReleaseResponse     `json:"releases"`
 	Repo                 RepoRefResponse                  `json:"repo"`
+	Security             *RepoSecuritySummaryResponse     `json:"security,omitempty"`
 	TimelineUpdatedAt    *string                          `json:"timeline_updated_at,omitempty"`
 	WebURL               *string                          `json:"web_url,omitempty"`
 }
@@ -71936,6 +72299,11 @@ type SealSpokePreparationInputBody struct {
 	PreparationDigest    string  `json:"preparation_digest"`
 	ProtocolVersion      int64   `json:"protocol_version"`
 	ReceiptsDigest       string  `json:"receipts_digest"`
+}
+
+type SecurityAlertIdentifierResponse struct {
+	Type  string `json:"type"`
+	Value string `json:"value"`
 }
 
 type SessionInfo struct {

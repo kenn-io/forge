@@ -164,6 +164,7 @@ type RepoSuffix =
   | "/markdown-image"
   | "/markdown-media"
   | "/refresh"
+  | "/security-alerts"
   | "/ui-visibility"
   | "/worktree-base"
   | "/workspaces"

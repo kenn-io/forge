@@ -3,16 +3,19 @@
   import { Avatar, Button, Chip } from "@kenn-io/kit-ui";
   import { operationGate } from "../detail/operation-gates.js";
   import { Card, formatRelativeTime, type ChipTone } from "@kenn-io/kit-ui";
-  import { ExternalLinkIcon, FolderTreeIcon } from "../../icons.js";
+  import { ExternalLinkIcon, FolderTreeIcon, ShieldAlertIcon, ShieldCheckIcon } from "../../icons.js";
   import ProviderIcon from "../provider/ProviderIcon.svelte";
   import RepoMetricGrid from "./RepoMetricGrid.svelte";
   import RoborevIcon from "./RoborevIcon.svelte";
   import {
     displayReleaseName,
+    formatRepoSecurityBreakdown,
     isStaleRelease,
     localDateTimeLabel,
     repoKey,
     repoStateKey,
+    securityHasData,
+    securityStatusLabel,
     shouldShowPlatformHost,
     staleReleaseReason,
     type RepoMetric,
@@ -37,6 +40,7 @@
     onviewrepo: () => void;
     onopencomposer: () => void;
     onopenissue: (number: number) => void;
+    onopensecurity?: () => void;
   }
 
   let {
@@ -48,6 +52,7 @@
     onviewrepo,
     onopencomposer,
     onopenissue,
+    onopensecurity,
   }: Props = $props();
 
   const key = $derived(repoKey(summary));
@@ -81,6 +86,36 @@
     if (!release) return "muted";
     if (staleRelease) return "danger";
     return release.prerelease ? "warning" : "success";
+  });
+  const security = $derived(summary.security);
+  const securityAvailable = $derived(securityHasData(security));
+  const securityText = $derived.by(() => {
+    if (!security) return "Security: Not synced";
+    if (securityHasData(security) && security.open_count > 0) {
+      return formatRepoSecurityBreakdown(security);
+    }
+    if (security.status === "available") return "0 vulnerabilities";
+    return `Security: ${securityStatusLabel(security)}`;
+  });
+  const securityTooltip = $derived.by(() => {
+    if (!security) return "Security alerts have not synced yet.";
+    const parts: string[] = [];
+    if (security.status_reason) parts.push(security.status_reason);
+    if (security.last_synced_at) {
+      parts.push(`Last updated ${localDateTimeLabel(security.last_synced_at)}`);
+    }
+    return parts.join(" · ") || securityText;
+  });
+  const securityTone: "danger" | "warning" | "success" | "muted" = $derived.by(() => {
+    if (!security) return "muted";
+    if (securityHasData(security)) {
+      if (security.critical_count > 0 || security.high_count > 0) return "danger";
+      if (security.open_count > 0 || security.stale || security.partial) return "warning";
+      return "success";
+    }
+    if (security.status === "permission_denied") return "warning";
+    if (security.status === "error") return "danger";
+    return "muted";
   });
   let cardElement: HTMLElement | undefined = $state();
   let hoveredTimelinePoint = $state<TimelinePoint | null>(null);
@@ -260,6 +295,51 @@
   </div>
 
   <RepoMetricGrid {metrics} compact />
+
+  {#if security}
+    <section class="repo-card__security" aria-label="Security alerts">
+      <button
+        type="button"
+        class={[
+          "repo-card__security-button",
+          `repo-card__security-button--${securityTone}`,
+        ]}
+        title={securityTooltip}
+        onclick={() => onopensecurity?.()}
+      >
+        <span class="repo-card__security-main">
+          {#if securityAvailable && security.open_count === 0}
+            <ShieldCheckIcon size="14" aria-hidden="true" />
+          {:else}
+            <ShieldAlertIcon size="14" aria-hidden="true" />
+          {/if}
+          <span class="repo-card__security-summary">{securityText}</span>
+        </span>
+        <span class="repo-card__security-badges">
+          {#if securityAvailable && security.distinct_cve_count > 0}
+            <Chip size="xs" tone="danger" uppercase={false}>
+              {security.distinct_cve_count} {security.distinct_cve_count === 1 ? "CVE" : "CVEs"}
+            </Chip>
+          {/if}
+          {#if securityAvailable && security.fix_available_count > 0}
+            <Chip size="xs" tone="success" uppercase={false}>
+              Fix available
+            </Chip>
+          {/if}
+          {#if security.stale}
+            <Chip size="xs" tone="warning" uppercase={false}>
+              Stale
+            </Chip>
+          {/if}
+          {#if security.partial}
+            <Chip size="xs" tone="warning" uppercase={false}>
+              Partial
+            </Chip>
+          {/if}
+        </span>
+      </button>
+    </section>
+  {/if}
 
   <section class="repo-card__release" aria-label="Latest release">
     <div class="repo-card__release-head">
@@ -476,6 +556,56 @@
   .repo-card__actions {
     flex-shrink: 0;
     gap: 8px;
+  }
+
+  .repo-card__security {
+    border-bottom: 1px solid var(--border-muted);
+  }
+
+  .repo-card__security-button {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    padding: 8px 14px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: var(--font-size-xs);
+    text-align: left;
+  }
+
+  .repo-card__security-button:hover {
+    background: var(--bg-surface-hover);
+  }
+
+  .repo-card__security-main,
+  .repo-card__security-badges {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+  }
+
+  .repo-card__security-summary {
+    font-weight: 600;
+  }
+
+  .repo-card__security-button--danger .repo-card__security-main {
+    color: var(--accent-red);
+  }
+
+  .repo-card__security-button--warning .repo-card__security-main {
+    color: var(--accent-amber);
+  }
+
+  .repo-card__security-button--success .repo-card__security-main {
+    color: var(--accent-green);
+  }
+
+  .repo-card__security-button--muted .repo-card__security-main {
+    color: var(--text-muted);
   }
 
   .repo-card__release {

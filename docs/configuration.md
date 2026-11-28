@@ -320,6 +320,23 @@ repositories keep using the PAT route until that snapshot is refreshed. Revoked
 App access can return 404, and Forge does not retry that response with a PAT
 because 404 can also mean a missing or private repository.
 
+### Security alerts permissions
+
+Forge syncs open repository security alerts (starting with GitHub Dependabot
+alerts) into the **Repositories** overview through its normal sync loop.
+
+- **Fine-grained personal access tokens and GitHub Apps** require repository
+  permission **Dependabot alerts: read** (`vulnerability_alerts: read`). New
+  Apps created with `kenn-forge github-app create` request this permission by
+  default; for existing Apps, enable **Dependabot alerts: read-only** in the
+  App's GitHub settings and accept the permission update on each installation.
+- **Classic personal access tokens** require the `security_events` scope (or
+  `public_repo` when accessing only public repositories).
+- **Dependabot alerts must be enabled** on the repository in GitHub. When
+  permissions are missing, alerts are disabled, sync has not yet succeeded, or a
+  provider has no security scanner configured, Forge surfaces that state
+  explicitly rather than showing zero vulnerabilities.
+
 ## Airplane mode
 
 To pause automatic background sync after any running update finishes, turn on

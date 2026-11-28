@@ -35,6 +35,9 @@ func (d *DB) ListRepoSummaries(ctx context.Context) ([]RepoSummary, error) {
 	if err := d.loadRepoSummaryIssues(ctx, summaryByRepoID); err != nil {
 		return nil, err
 	}
+	if err := d.loadRepoSummarySecurity(ctx, summaryByRepoID); err != nil {
+		return nil, err
+	}
 
 	return summaries, nil
 }

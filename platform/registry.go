@@ -321,6 +321,19 @@ func (r *Registry) NotificationMutator(kind Kind, host string) (NotificationMuta
 	return mutator, nil
 }
 
+func (r *Registry) SecurityScannerReader(kind Kind, host string) (SecurityScannerReader, error) {
+	provider, err := r.Provider(kind, host)
+	if err != nil {
+		return nil, err
+	}
+
+	reader, ok := provider.(SecurityScannerReader)
+	if !ok || !provider.Capabilities().ReadSecurityAlerts {
+		return nil, UnsupportedCapability(kind, host, "read_security_alerts")
+	}
+	return reader, nil
+}
+
 func (r *Registry) CIReader(kind Kind, host string) (CIReader, error) {
 	provider, err := r.Provider(kind, host)
 	if err != nil {

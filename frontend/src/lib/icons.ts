@@ -9,6 +9,8 @@ export { default as PaperclipIcon } from "@lucide/svelte/icons/paperclip";
 export { default as RefreshIcon } from "@lucide/svelte/icons/refresh-ccw";
 export { default as SearchIcon } from "@lucide/svelte/icons/search";
 export { default as SettingsIcon } from "@lucide/svelte/icons/settings";
+export { default as ShieldAlertIcon } from "@lucide/svelte/icons/shield-alert";
+export { default as ShieldCheckIcon } from "@lucide/svelte/icons/shield-check";
 export { default as SidebarToggleIcon } from "@lucide/svelte/icons/panel-left-open";
 export { default as SpinnerIcon } from "@lucide/svelte/icons/loader-circle";
 export { default as SunIcon } from "@lucide/svelte/icons/sun";

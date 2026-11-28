@@ -31,6 +31,7 @@ type Handlers struct {
 	GetRepoCommitDiff                       func(ctx context.Context, input *activityapi.GetRepoCommitDiffInput) (*activityapi.GetRepoCommitDiffOutput, error)
 	GetRepoCommitDiffOnHost                 func(ctx context.Context, input *activityapi.GetRepoCommitDiffHostInput) (*activityapi.GetRepoCommitDiffOutput, error)
 	ListRepoLabels                          func(ctx context.Context, input *itemapi.GetRepoInput) (*itemapi.ListRepoLabelsOutput, error)
+	ListRepoSecurityAlerts                  func(ctx context.Context, input *itemapi.GetRepoInput) (*itemapi.ListRepoSecurityAlertsOutput, error)
 	ResolveItem                             func(ctx context.Context, input *itemapi.ResolveItemInput) (*itemapi.ResolveItemOutput, error)
 	SyncIssue                               func(ctx context.Context, input *itemapi.SyncIssueInput) (*itemapi.SyncIssueOutput, error)
 	SyncPR                                  func(ctx context.Context, input *itemapi.RepoNumberInput) (*itemapi.SyncPROutput, error)

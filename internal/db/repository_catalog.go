@@ -630,6 +630,8 @@ var repositoryOwnedColumns = []struct{ table, column string }{
 	{"forge_notification_items", "repo_id"},
 	{"forge_projects", "repo_id"},
 	{"forge_repo_overviews", "repo_id"},
+	{"forge_repo_security_alerts", "repo_id"},
+	{"forge_repo_security_scans", "repo_id"},
 	{"forge_stacks", "repo_id"},
 	{"forge_starred_items", "repo_id"},
 	{"forge_worklist_items", "repo_id"},

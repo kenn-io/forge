@@ -129,6 +129,7 @@ func (s *Syncer) syncRepoResolving(ctx context.Context, repo RepoRef, resolved *
 	}
 
 	s.syncRepoLabelCatalog(ctx, repo, repoID)
+	s.syncRepoSecurity(ctx, repo, repoID)
 
 	syncErr := s.indexSyncRepo(ctx, repo, repoID, cloneFetchOK)
 	if err := s.markClosedLinkedNotificationsDone(ctx); err != nil {

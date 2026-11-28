@@ -83,6 +83,7 @@ func TestRoutedClientExplicitlyImplementsOwnerBearingClientMethods(t *testing.T)
 		{file: "../../platform/github/native_stacks.go", name: "NativeStackClient"},
 		{file: "../../platform/github/landing_evidence.go", name: "LandingAPI"},
 		{file: "../../platform/github/client.go", name: "ListETagStore"},
+		{file: "../../platform/github/security.go", name: "DependabotAlertAPI"},
 	}
 	files := token.NewFileSet()
 	routerFile, err := parser.ParseFile(files, "auth_router.go", nil, 0)

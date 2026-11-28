@@ -1340,6 +1340,18 @@ func (c *RoutedClient) ListRepoLabels(ctx context.Context, owner, repo string) (
 	return labels.ListRepoLabels(ctx, owner, repo)
 }
 
+func (c *RoutedClient) ListOpenDependabotAlerts(ctx context.Context, owner, repo string) ([]*gh.DependabotAlert, error) {
+	client, err := c.routeForRepoContext(ctx, owner, repo)
+	if err != nil {
+		return nil, err
+	}
+	alerts, ok := client.(platformgithub.DependabotAlertAPI)
+	if !ok {
+		return nil, platform.UnsupportedCapability(platform.KindGitHub, c.routes.host, "read_security_alerts")
+	}
+	return alerts.ListOpenDependabotAlerts(ctx, owner, repo)
+}
+
 func (c *RoutedClient) ReplaceIssueLabels(ctx context.Context, owner, repo string, number int, names []string) ([]*gh.Label, error) {
 	client, err := c.routeForRepoContext(ctx, owner, repo)
 	if err != nil {

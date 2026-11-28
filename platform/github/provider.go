@@ -165,6 +165,7 @@ func (p *Provider) Capabilities() platform.Capabilities {
 	_, directViewer := p.client.(ViewerAPI)
 	_, mergeQueue := p.client.(MergeQueueAPI)
 	_, updateBranch := p.client.(BranchUpdateAPI)
+	_, dependabot := p.client.(DependabotAlertAPI)
 	_, routedViewer := p.client.(interface {
 		AuthenticatedViewerLoginForRepo(context.Context, string, string) (string, error)
 	})
@@ -181,6 +182,7 @@ func (p *Provider) Capabilities() platform.Capabilities {
 		ReadMarkdownMedia:     markdownMedia,
 		ReadAuthenticatedUser: directViewer || routedViewer,
 		ReadNotifications:     true,
+		ReadSecurityAlerts:    dependabot,
 		ReadWorkflows:         workflows,
 		ReadWorkflowRuns:      workflowRuns,
 		WorkflowDispatch:      workflowDispatch,
@@ -2030,6 +2032,7 @@ var (
 	_ platform.ReviewMutator                     = (*Provider)(nil)
 	_ platform.ReviewSuggestionApplier           = (*Provider)(nil)
 	_ platform.ReviewerMutator                   = (*Provider)(nil)
+	_ platform.SecurityScannerReader             = (*Provider)(nil)
 	_ platform.StateMutator                      = (*Provider)(nil)
 	_ platform.SynchronousMergeMutator           = (*Provider)(nil)
 	_ platform.ThreadReplier                     = (*Provider)(nil)

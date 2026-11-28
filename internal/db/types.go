@@ -553,6 +553,61 @@ type RepoSummary struct {
 	Overview             RepoOverview
 	ActiveAuthors        []RepoActivityAuthor
 	RecentIssues         []RepoIssueHeadline
+	Security             RepoSecuritySummary
+}
+
+type RepoSecurityScan struct {
+	RepoID          int64
+	ScannerID       string
+	ScannerName     string
+	ScannerKind     string
+	ScannerSource   string
+	Status          string
+	StatusReason    string
+	OpenCount       int
+	LastSyncedAt    *time.Time
+	LastAttemptedAt time.Time
+}
+
+type RepoSecurityAlert struct {
+	RepoID                 int64
+	ScannerID              string
+	ScannerName            string
+	ExternalID             string
+	Kind                   string
+	State                  string
+	Severity               string
+	Title                  string
+	CVEID                  string
+	AdvisoryID             string
+	Identifiers            []platform.SecurityAlertIdentifier
+	PackageName            string
+	PackageEcosystem       string
+	ManifestPath           string
+	VulnerableVersionRange string
+	PatchedVersion         string
+	FixAvailable           bool
+	WebURL                 string
+	CreatedAt              *time.Time
+	UpdatedAt              *time.Time
+}
+
+type RepoSecuritySummary struct {
+	Status            string
+	StatusReason      string
+	Stale             bool
+	Partial           bool
+	OpenCount         int
+	CriticalCount     int
+	HighCount         int
+	MediumCount       int
+	LowCount          int
+	UnknownCount      int
+	HighestSeverity   string
+	DistinctCVECount  int
+	FixAvailableCount int
+	LastSyncedAt      *time.Time
+	Scanners          []RepoSecurityScan
 }
 
 type RepoOverview struct {

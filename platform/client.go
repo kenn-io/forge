@@ -458,3 +458,15 @@ type NotificationReader interface {
 type NotificationMutator interface {
 	MarkNotificationThreadRead(ctx context.Context, threadID string) error
 }
+
+// SecurityScannerReader exposes one or more provider-native security scanners
+// (for example GitHub Dependabot alerts or code scanning). Each scanner has a
+// stable ID and kind so findings from distinct sources stay distinguishable.
+type SecurityScannerReader interface {
+	SecurityScanners() []SecurityScannerDescriptor
+	ListOpenSecurityAlerts(
+		ctx context.Context,
+		ref RepoRef,
+		scannerID string,
+	) ([]SecurityAlert, error)
+}

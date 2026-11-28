@@ -15,7 +15,7 @@ import (
 // check runs, combined status, workflow runs, base branch rules and protection,
 // repository identity, releases, tags, and labels.
 var revalidatedPathPattern = regexp.MustCompile(
-	`^(?:/api/v3)?/(?:repositories/\d+|repos/[^/]+/[^/]+/(?:commits/[^/]+/(?:check-runs|status)|actions/runs|rules/branches/.+|branches/.+|releases|tags|labels))$`,
+	`^(?:/api/v3)?/(?:repositories/\d+|repos/[^/]+/[^/]+/(?:commits/[^/]+/(?:check-runs|status)|actions/runs|rules/branches/.+|branches/.+|releases|tags|labels|dependabot/alerts))$`,
 )
 
 const (

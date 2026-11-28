@@ -65,6 +65,8 @@ type CaptureCase = {
     | "code-reviewer"
     | "code-reviewer-agent-launch"
     | "repository-source"
+    | "repository-security"
+    | "repository-security-modal"
     | "workspace-codex-session"
     | "workspace-pr-details"
     | "mobile-workspace-session"
@@ -90,6 +92,25 @@ type CaptureCase = {
 async function openCodexLaunchMenu(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Create Workspace options" }).click();
   await expect(page.getByRole("menuitem", { name: "Codex" })).toBeVisible();
+}
+
+async function showRepositorySecurityOverview(page: Page): Promise<void> {
+  await page.locator(".repo-page__sort-dropdown").getByRole("button", { name: "Name" }).click();
+  await page.locator(".kit-filter-dropdown__panel").getByRole("button", { name: "Security severity" }).click();
+  await expect(page.locator(".repo-card").first()).toContainText("4 vulnerabilities");
+}
+
+async function showRepositorySecurityModal(page: Page): Promise<void> {
+  await showRepositorySecurityOverview(page);
+  const widgetsCard = page
+    .locator(".repo-card")
+    .filter({ has: page.getByRole("button", { name: /acme\s*\/\s*widgets/ }) })
+    .first();
+  await widgetsCard.getByRole("button", { name: /4 vulnerabilities/ }).click();
+  const dialog = page.getByRole("dialog", { name: /Security alerts for acme\/widgets/ });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText("CVE-2026-1042");
+  await expect(dialog.getByText(/Loading security alerts/i)).toHaveCount(0);
 }
 
 async function registerSyntheticDocsFolder(page: Page, baseURL: string): Promise<void> {
@@ -536,6 +557,54 @@ const cases: CaptureCase[] = [
     loadingText: /Loading repository|Loading file|Loading history/i,
     description:
       "Repository source browser in dark mode with the selected branch, file tree, rendered Markdown, and file history.",
+  },
+  {
+    name: "repository-security",
+    theme: "light",
+    path: "/repos",
+    readySelector: ".repo-page",
+    readyText: "Open vulnerabilities",
+    requiredSelector: ".repo-card",
+    loadingText: /Loading repositories/i,
+    afterReady: showRepositorySecurityOverview,
+    description:
+      "Repositories overview sorted by Security severity with the Open vulnerabilities counter, Security filter menu, per-repository vulnerability breakdowns, and explicit unavailable states.",
+  },
+  {
+    name: "repository-security",
+    theme: "dark",
+    path: "/repos",
+    readySelector: ".repo-page",
+    readyText: "Open vulnerabilities",
+    requiredSelector: ".repo-card",
+    loadingText: /Loading repositories/i,
+    afterReady: showRepositorySecurityOverview,
+    description:
+      "Repositories overview in dark mode sorted by Security severity with the Open vulnerabilities counter, Security filter menu, per-repository vulnerability breakdowns, and explicit unavailable states.",
+  },
+  {
+    name: "repository-security-modal",
+    theme: "light",
+    path: "/repos",
+    readySelector: ".repo-page",
+    readyText: "Open vulnerabilities",
+    requiredSelector: ".repo-card",
+    loadingText: /Loading repositories/i,
+    afterReady: showRepositorySecurityModal,
+    description:
+      "Repository security alerts modal showing severity badges, CVE and GHSA identifiers, scanner source, affected package and manifest path, and patched versions.",
+  },
+  {
+    name: "repository-security-modal",
+    theme: "dark",
+    path: "/repos",
+    readySelector: ".repo-page",
+    readyText: "Open vulnerabilities",
+    requiredSelector: ".repo-card",
+    loadingText: /Loading repositories/i,
+    afterReady: showRepositorySecurityModal,
+    description:
+      "Repository security alerts modal in dark mode showing severity badges, CVE and GHSA identifiers, scanner source, affected package and manifest path, and patched versions.",
   },
   {
     name: "docs-workspace",

@@ -1036,6 +1036,188 @@ func seedAssigneeReviewerFixture(
 	return nil
 }
 
+func seedSecurityAlertsFixture(ctx context.Context, database *db.DB) error {
+	now := time.Date(2026, 4, 28, 12, 0, 0, 0, time.UTC)
+	createdEarly := now.Add(-72 * time.Hour)
+	createdRecent := now.Add(-12 * time.Hour)
+
+	if repo, err := database.GetRepoByIdentity(
+		ctx, db.GitHubRepoIdentity("github.com", "acme", "widgets"),
+	); err != nil {
+		return fmt.Errorf("get widgets repo: %w", err)
+	} else if repo != nil {
+		syncedAt := now
+		scan := db.RepoSecurityScan{
+			RepoID:          repo.ID,
+			ScannerID:       platformgithub.ScannerIDDependabot,
+			ScannerName:     "GitHub Dependabot",
+			ScannerKind:     string(platform.SecurityAlertKindDependency),
+			ScannerSource:   string(platform.KindGitHub),
+			Status:          "ok",
+			LastSyncedAt:    &syncedAt,
+			LastAttemptedAt: now,
+		}
+		alerts := []db.RepoSecurityAlert{
+			{
+				RepoID:                 repo.ID,
+				ScannerID:              platformgithub.ScannerIDDependabot,
+				ScannerName:            "GitHub Dependabot",
+				ExternalID:             "42",
+				Kind:                   string(platform.SecurityAlertKindDependency),
+				State:                  "open",
+				Severity:               string(platform.SecurityAlertSeverityCritical),
+				Title:                  "HTTP/2 rapid reset allows denial of service in net/http2",
+				CVEID:                  "CVE-2026-1042",
+				AdvisoryID:             "GHSA-42xx-99yy-11zz",
+				Identifiers:            []platform.SecurityAlertIdentifier{{Type: "CVE", Value: "CVE-2026-1042"}, {Type: "GHSA", Value: "GHSA-42xx-99yy-11zz"}},
+				PackageName:            "golang.org/x/net",
+				PackageEcosystem:       "go",
+				ManifestPath:           "go.mod",
+				VulnerableVersionRange: "< 0.34.0",
+				PatchedVersion:         "0.34.0",
+				FixAvailable:           true,
+				WebURL:                 "https://github.com/acme/widgets/security/dependabot/42",
+				CreatedAt:              &createdRecent,
+				UpdatedAt:              &now,
+			},
+			{
+				RepoID:                 repo.ID,
+				ScannerID:              platformgithub.ScannerIDDependabot,
+				ScannerName:            "GitHub Dependabot",
+				ExternalID:             "39",
+				Kind:                   string(platform.SecurityAlertKindDependency),
+				State:                  "open",
+				Severity:               string(platform.SecurityAlertSeverityHigh),
+				Title:                  "JWT signature verification bypass on malformed header",
+				CVEID:                  "CVE-2026-0891",
+				AdvisoryID:             "GHSA-88aa-77bb-66cc",
+				Identifiers:            []platform.SecurityAlertIdentifier{{Type: "CVE", Value: "CVE-2026-0891"}, {Type: "GHSA", Value: "GHSA-88aa-77bb-66cc"}},
+				PackageName:            "github.com/example/jwt-auth",
+				PackageEcosystem:       "go",
+				ManifestPath:           "go.mod",
+				VulnerableVersionRange: "< 5.2.1",
+				PatchedVersion:         "5.2.1",
+				FixAvailable:           true,
+				WebURL:                 "https://github.com/acme/widgets/security/dependabot/39",
+				CreatedAt:              &createdEarly,
+				UpdatedAt:              &now,
+			},
+			{
+				RepoID:                 repo.ID,
+				ScannerID:              platformgithub.ScannerIDDependabot,
+				ScannerName:            "GitHub Dependabot",
+				ExternalID:             "35",
+				Kind:                   string(platform.SecurityAlertKindDependency),
+				State:                  "open",
+				Severity:               string(platform.SecurityAlertSeverityHigh),
+				Title:                  "Improper path normalization in static file handler",
+				CVEID:                  "CVE-2026-0710",
+				AdvisoryID:             "GHSA-55cc-44dd-33ee",
+				Identifiers:            []platform.SecurityAlertIdentifier{{Type: "CVE", Value: "CVE-2026-0710"}, {Type: "GHSA", Value: "GHSA-55cc-44dd-33ee"}},
+				PackageName:            "acme-http-router",
+				PackageEcosystem:       "npm",
+				ManifestPath:           "web/package-lock.json",
+				VulnerableVersionRange: "< 2.8.4",
+				PatchedVersion:         "2.8.4",
+				FixAvailable:           true,
+				WebURL:                 "https://github.com/acme/widgets/security/dependabot/35",
+				CreatedAt:              &createdEarly,
+				UpdatedAt:              &now,
+			},
+			{
+				RepoID:                 repo.ID,
+				ScannerID:              platformgithub.ScannerIDDependabot,
+				ScannerName:            "GitHub Dependabot",
+				ExternalID:             "31",
+				Kind:                   string(platform.SecurityAlertKindDependency),
+				State:                  "open",
+				Severity:               string(platform.SecurityAlertSeverityMedium),
+				Title:                  "Regular expression backtracking in header parser",
+				AdvisoryID:             "GHSA-11aa-22bb-33cc",
+				Identifiers:            []platform.SecurityAlertIdentifier{{Type: "GHSA", Value: "GHSA-11aa-22bb-33cc"}},
+				PackageName:            "header-parse-util",
+				PackageEcosystem:       "npm",
+				ManifestPath:           "web/package-lock.json",
+				VulnerableVersionRange: "<= 1.4.2",
+				FixAvailable:           false,
+				WebURL:                 "https://github.com/acme/widgets/security/dependabot/31",
+				CreatedAt:              &createdEarly,
+				UpdatedAt:              &now,
+			},
+		}
+		if err := database.SaveRepoSecurityScan(ctx, repo.ID, scan, alerts); err != nil {
+			return fmt.Errorf("save widgets security scan: %w", err)
+		}
+	}
+
+	if repo, err := database.GetRepoByIdentity(
+		ctx, db.GitHubRepoIdentity("github.com", "acme", "tools"),
+	); err != nil {
+		return fmt.Errorf("get tools repo: %w", err)
+	} else if repo != nil {
+		syncedAt := now
+		scan := db.RepoSecurityScan{
+			RepoID:          repo.ID,
+			ScannerID:       platformgithub.ScannerIDDependabot,
+			ScannerName:     "GitHub Dependabot",
+			ScannerKind:     string(platform.SecurityAlertKindDependency),
+			ScannerSource:   string(platform.KindGitHub),
+			Status:          "ok",
+			LastSyncedAt:    &syncedAt,
+			LastAttemptedAt: now,
+		}
+		alerts := []db.RepoSecurityAlert{
+			{
+				RepoID:                 repo.ID,
+				ScannerID:              platformgithub.ScannerIDDependabot,
+				ScannerName:            "GitHub Dependabot",
+				ExternalID:             "12",
+				Kind:                   string(platform.SecurityAlertKindDependency),
+				State:                  "open",
+				Severity:               string(platform.SecurityAlertSeverityHigh),
+				Title:                  "Path traversal while extracting symlinks from tar archive",
+				CVEID:                  "CVE-2026-0512",
+				AdvisoryID:             "GHSA-99pp-88qq-77rr",
+				Identifiers:            []platform.SecurityAlertIdentifier{{Type: "CVE", Value: "CVE-2026-0512"}, {Type: "GHSA", Value: "GHSA-99pp-88qq-77rr"}},
+				PackageName:            "archive-tar",
+				PackageEcosystem:       "npm",
+				ManifestPath:           "package-lock.json",
+				VulnerableVersionRange: "< 7.5.1",
+				PatchedVersion:         "7.5.1",
+				FixAvailable:           true,
+				WebURL:                 "https://github.com/acme/tools/security/dependabot/12",
+				CreatedAt:              &createdEarly,
+				UpdatedAt:              &now,
+			},
+		}
+		if err := database.SaveRepoSecurityScan(ctx, repo.ID, scan, alerts); err != nil {
+			return fmt.Errorf("save tools security scan: %w", err)
+		}
+	}
+
+	if repo, err := database.GetRepoByIdentity(
+		ctx, db.GitHubRepoIdentity("github.com", "acme", "archived"),
+	); err != nil {
+		return fmt.Errorf("get archived repo: %w", err)
+	} else if repo != nil {
+		scan := db.RepoSecurityScan{
+			RepoID:          repo.ID,
+			ScannerID:       platformgithub.ScannerIDDependabot,
+			ScannerName:     "GitHub Dependabot",
+			ScannerKind:     string(platform.SecurityAlertKindDependency),
+			ScannerSource:   string(platform.KindGitHub),
+			Status:          "disabled",
+			StatusReason:    "Dependabot alerts are disabled for this repository",
+			LastAttemptedAt: now,
+		}
+		if err := database.SaveRepoSecurityScan(ctx, repo.ID, scan, nil); err != nil {
+			return fmt.Errorf("save archived security scan: %w", err)
+		}
+	}
+
+	return nil
+}
+
 func seedGitLabReadOnlyCapabilityFixture(
 	ctx context.Context,
 	database *db.DB,
@@ -1692,6 +1874,9 @@ func buildAppState(
 	}
 	if err := seedGitLabReadOnlyCapabilityFixture(ctx, database, gitLabCloneURL); err != nil {
 		return nil, fmt.Errorf("seed gitlab capability fixture: %w", err)
+	}
+	if err := seedSecurityAlertsFixture(ctx, database); err != nil {
+		return nil, fmt.Errorf("seed security alerts fixture: %w", err)
 	}
 
 	// Run stack detection so seeded stacked chains are discoverable

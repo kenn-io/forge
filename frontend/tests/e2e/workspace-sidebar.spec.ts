@@ -640,6 +640,7 @@ async function installControllableTerminalWebSockets(
       onopen: ((event: Event) => void) | null = null;
       protocol = "";
       readyState = ControllableTerminalWebSocket.OPEN;
+      readonly sent: string[] = [];
       readonly url: string;
 
       constructor(url: string | URL) {
@@ -675,7 +676,9 @@ async function installControllableTerminalWebSockets(
         this.onclose?.(closed);
       }
 
-      send(): void {}
+      send(data?: unknown): void {
+        if (typeof data === "string") this.sent.push(data);
+      }
     }
 
     Object.defineProperty(window, "__kenn_forgeControllableTerminalSockets", {
@@ -1255,6 +1258,225 @@ for (const { session, options } of [
     await expect(page).toHaveURL(/\/m\/workspaces$/);
   });
 }
+
+test("phone sends a quick action prompt to the open ACP chat or launches a new session", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await installControllableTerminalWebSockets(page, { acpState: acpChatState });
+  await setupTerminalMocks(page, {
+    runtime: {
+      launch_targets: [
+        { key: "codex-acp", label: "Workspace Chat", kind: "acp", available: true },
+        { key: "helper", label: "Helper", kind: "agent", available: true },
+      ],
+      sessions: [acpChatSession],
+    },
+  });
+  await page.route("**/api/v1/settings", async (route) => {
+    if (route.request().method() !== "GET") {
+      await route.fallback();
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ...mockSettings,
+        quick_actions: [
+          {
+            label: "Review PR",
+            agent: "missing",
+            prompt: "Review this pull request for regressions and edge cases.\nList concrete findings.",
+          },
+          {
+            label: "Fix CI",
+            agent: "helper",
+            prompt: "Inspect the failing CI checks and fix the root cause.",
+          },
+        ],
+      }),
+    });
+  });
+
+  const handoffRequests: Array<Record<string, unknown>> = [];
+  await page.route("**/api/v1/workspaces/ws-123/runtime/agent-handoffs", async (route) => {
+    const body = route.request().postDataJSON() as Record<string, unknown>;
+    handoffRequests.push(body);
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        session: {
+          key: "ws-123:helper",
+          workspace_id: "ws-123",
+          target_key: "helper",
+          label: "Helper",
+          kind: "agent",
+          status: "running",
+          created_at: "2026-04-10T12:05:00Z",
+        },
+        initial_message: { state: "delivered", target_key: "helper", message_bytes: 53 },
+      }),
+    });
+  });
+
+  await page.goto("/m/workspaces/local/ws-123");
+  await expect(
+    page.getByLabel("Assistant").getByText("Added a bounded retry with backoff and a test for the give-up path."),
+  ).toBeVisible();
+
+  await page.getByRole("button", { name: "Chat options" }).click();
+  const chatOptions = page.getByRole("dialog", { name: "Chat options" });
+  await expect(chatOptions).toBeVisible();
+  await chatOptions.getByRole("button", { name: /Quick actions/ }).click();
+
+  const quickActions = page.getByRole("dialog", { name: "Quick actions" });
+  await expect(quickActions).toBeVisible();
+  await expect(quickActions.getByRole("button", { name: "Send Review PR to Workspace Chat" })).toBeVisible();
+  await expect(quickActions.getByRole("button", { name: "Send Fix CI to Workspace Chat" })).toBeVisible();
+  await expect(quickActions.getByRole("button", { name: "Launch Fix CI in new Helper session" })).toBeVisible();
+  await expect(quickActions.getByRole("button", { name: /Launch Review PR/ })).toHaveCount(0);
+
+  // Phone layout guard: zero horizontal overflow and buttons stay inside the viewport.
+  const layout = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    innerWidth: window.innerWidth,
+  }));
+  expect(layout.scrollWidth).toBeLessThanOrEqual(layout.innerWidth);
+  const launchBox = await quickActions
+    .getByRole("button", { name: "Launch Fix CI in new Helper session" })
+    .boundingBox();
+  expect(launchBox).not.toBeNull();
+  expect(launchBox!.x + launchBox!.width).toBeLessThanOrEqual(390);
+
+  await quickActions.getByRole("button", { name: "Send Review PR to Workspace Chat" }).click();
+  await expect(quickActions).toBeHidden();
+
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const sockets = (
+          window as unknown as {
+            __kenn_forgeControllableTerminalSockets: Array<{ url: string; sent: string[] }>;
+          }
+        ).__kenn_forgeControllableTerminalSockets;
+        const chatSocket = sockets.find(({ url }) => new URL(url).searchParams.get("protocol") === "acp");
+        return (chatSocket?.sent ?? []).map((raw) => JSON.parse(raw) as { type: string; text?: string });
+      }),
+    )
+    .toContainEqual(
+      expect.objectContaining({
+        type: "prompt",
+        text: "Review this pull request for regressions and edge cases.\nList concrete findings.",
+      }),
+    );
+
+  // Launching a quick action in a new session still works from the same sheet.
+  await page.getByRole("button", { name: "Chat options" }).click();
+  await page
+    .getByRole("dialog", { name: "Chat options" })
+    .getByRole("button", { name: /Quick actions/ })
+    .click();
+  await page
+    .getByRole("dialog", { name: "Quick actions" })
+    .getByRole("button", { name: "Launch Fix CI in new Helper session" })
+    .click();
+  await expect
+    .poll(() => handoffRequests)
+    .toEqual([
+      {
+        target_key: "helper",
+        message: "Inspect the failing CI checks and fix the root cause.",
+      },
+    ]);
+});
+
+test("phone quick actions truncate long prompt previews without clipping the launch icon on a shell", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await installControllableTerminalWebSockets(page);
+  await setupTerminalMocks(page, {
+    runtime: {
+      launch_targets: [{ key: "helper", label: "Helper", kind: "agent", available: true }],
+      sessions: [],
+    },
+  });
+  const longPrompt =
+    "Investigate every failing check across the full build, inspect the regression in detail, add focused tests, and verify the fix locally before pushing.";
+  await page.route("**/api/v1/settings", async (route) => {
+    if (route.request().method() !== "GET") {
+      await route.fallback();
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ...mockSettings,
+        quick_actions: [{ label: "Fix CI thoroughly across all checks", agent: "helper", prompt: longPrompt }],
+      }),
+    });
+  });
+
+  const handoffRequests: Array<Record<string, unknown>> = [];
+  await page.route("**/api/v1/workspaces/ws-123/runtime/agent-handoffs", async (route) => {
+    handoffRequests.push(route.request().postDataJSON() as Record<string, unknown>);
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        session: {
+          key: "ws-123:helper",
+          workspace_id: "ws-123",
+          target_key: "helper",
+          label: "Helper",
+          kind: "agent",
+          status: "running",
+          created_at: "2026-04-10T12:05:00Z",
+        },
+        initial_message: { state: "delivered", target_key: "helper", message_bytes: longPrompt.length },
+      }),
+    });
+  });
+
+  await page.goto("/m/workspaces/local/ws-123");
+  await expect(page.getByRole("combobox", { name: /Terminal session/ })).toHaveText("Workspace");
+
+  await page.getByRole("button", { name: "Terminal options" }).click();
+  await page
+    .getByRole("dialog", { name: "Terminal options" })
+    .getByRole("button", { name: /Quick actions/ })
+    .click();
+
+  const quickActions = page.getByRole("dialog", { name: "Quick actions" });
+  await expect(quickActions).toBeVisible();
+  const actionButton = quickActions.getByRole("button", { name: "Fix CI thoroughly across all checks" });
+  await expect(actionButton).toBeVisible();
+
+  const metrics = await page.evaluate(() => {
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Quick actions"]');
+    const body = dialog?.querySelector<HTMLElement>(".kit-modal-body");
+    return {
+      docScrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+      bodyScrollWidth: body?.scrollWidth ?? 0,
+      bodyClientWidth: body?.clientWidth ?? 0,
+    };
+  });
+  expect(metrics.docScrollWidth).toBeLessThanOrEqual(metrics.innerWidth);
+  expect(metrics.bodyScrollWidth).toBeLessThanOrEqual(metrics.bodyClientWidth);
+
+  const buttonBox = await actionButton.boundingBox();
+  const launchIconBox = await actionButton.locator("> svg").boundingBox();
+  expect(buttonBox).not.toBeNull();
+  expect(launchIconBox).not.toBeNull();
+  expect(buttonBox!.x + buttonBox!.width).toBeLessThanOrEqual(390);
+  expect(launchIconBox!.x + launchIconBox!.width).toBeLessThanOrEqual(390);
+  expect(launchIconBox!.width).toBeGreaterThanOrEqual(16);
+
+  await actionButton.click();
+  await expect.poll(() => handoffRequests).toEqual([{ target_key: "helper", message: longPrompt }]);
+});
 
 test("chat messages stay put when a new message makes the conversation scroll", async ({
   baseURL,

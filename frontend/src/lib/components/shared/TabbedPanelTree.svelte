@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tablistKeyTarget } from "./tablist-keyboard.js";
-  import { SplitResizeHandle, StatusDot, type SplitResizeEvent } from "@kenn-io/kit-ui";
+  import { overlayScrollbars, SplitResizeHandle, StatusDot, type SplitResizeEvent } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import { onDestroy, untrack, type Snippet } from "svelte";
   import type { AppExecution } from "../../app/runtime.js";
@@ -648,6 +648,7 @@
       class={["tabbed-panel-tabs", { "drag-sorting": draggedTabKey !== null }]}
       tabindex="-1"
       aria-label={tablistLabel}
+      {@attach overlayScrollbars({ axis: "x", visibility: "never" })}
       ondragover={handleTabStripDragOver}
       ondragleave={handleTabStripDragLeave}
       ondrop={(event) => dropIntoLeaf(event, node.id)}
@@ -752,6 +753,7 @@
           ]}
           data-pane-key={tabKey}
           role="presentation"
+          {@attach scrollPanels ? overlayScrollbars({ axis: "y" }) : undefined}
         >
           {@render renderTab(tabKey, paneVisible(tabKey))}
         </div>
@@ -1079,7 +1081,6 @@
     min-height: 30px;
     background: var(--bg-inset);
     overflow-x: auto;
-    scrollbar-width: none;
   }
 
   .tabbed-panel-tabs::after {
@@ -1094,11 +1095,6 @@
 
   .tabbed-panel-tabs.drag-sorting {
     cursor: grabbing;
-  }
-
-  .tabbed-panel-tabs::-webkit-scrollbar {
-    width: 0;
-    height: 0;
   }
 
   .tabbed-panel-tab {
@@ -1336,7 +1332,6 @@
   .tabbed-panel-tab-panel.scrollable {
     overflow-x: hidden;
     overflow-y: auto;
-    scrollbar-gutter: stable;
   }
 
   .tabbed-panel-tab-panel.active {

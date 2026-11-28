@@ -3,7 +3,7 @@
   import FolderIcon from "@lucide/svelte/icons/folder";
   import FolderOpen from "@lucide/svelte/icons/folder-open";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
-  import { Button, Card, Checkbox, IconButton, TextInput } from "@kenn-io/kit-ui";
+  import { Button, Card, Checkbox, IconButton, overlayScrollbars, TextInput } from "@kenn-io/kit-ui";
   import { SelectDropdown } from "@kenn-io/kit-ui";
   import { Effect, Option } from "effect";
   import { showFlash } from "../../stores/flash.svelte.js";
@@ -337,7 +337,7 @@
         </Button>
       </div>
 
-      <ul class="picker-list" aria-label="Subfolders">
+      <ul class="picker-list" aria-label="Subfolders" {@attach overlayScrollbars({ axis: "y" })}>
         {#if browseError}
           <li class="picker-msg error">{browseError}</li>
         {:else if loadingBrowse && entries.length === 0}

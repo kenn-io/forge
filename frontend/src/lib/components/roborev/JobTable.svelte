@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { EmptyState, TableHeaderCell, type SortDirection } from "@kenn-io/kit-ui";
+  import { EmptyState, overlayScrollbars, TableHeaderCell, type SortDirection } from "@kenn-io/kit-ui";
   import { getStores } from "../../context.js";
   import { isPanelParent } from "../../utils/roborev-panel.js";
   import JobRow from "./JobRow.svelte";
@@ -30,6 +30,8 @@
     { key: "enqueued_at", label: "Queued" },
   ];
 
+  let theadEl = $state<HTMLTableSectionElement>();
+
   function directionFor(key: SortColumn): SortDirection | null {
     if (jobsStore?.getSortColumn() !== key) return null;
     return jobsStore.getSortDirection();
@@ -38,9 +40,9 @@
 
 <!-- Scrollable regions need keyboard access. -->
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-<div class="table-wrapper" role="region" aria-label="Review jobs" tabindex="0">
+<div class="table-wrapper" role="region" aria-label="Review jobs" tabindex="0" {@attach overlayScrollbars({ axis: "both", insetTop: () => theadEl })}>
   <table class="job-table">
-    <thead>
+    <thead bind:this={theadEl}>
       <tr>
         {#each columns as col (col.key)}
           <TableHeaderCell
@@ -148,10 +150,9 @@
 </div>
 
 <style>
-  /* Tables scroll both axes in narrow hosts (640px workspace sidebar), so
-     this stays a native scroller instead of the vertical-only ScrollBox:
-     hiding the native bars would drop the horizontal affordance, and a
-     nested x-scroller would detach the sticky thead from the scrollport. */
+  /* Tables scroll both axes in narrow hosts (640px workspace sidebar) while
+     keeping the sticky thead attached to the scrollport and controls below the
+     rows inside the same scroller. */
   .table-wrapper {
     overflow: auto;
     flex: 1;

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { autoReposition, Button, Checkbox, dismissable, floatingPopoverStyle, SearchInput } from "@kenn-io/kit-ui";
+  import { autoReposition, Button, Checkbox, dismissable, floatingPopoverStyle, overlayScrollbars, SearchInput } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import { onDestroy, untrack } from "svelte";
   import { executeGeneratedApiRequest } from "../../api/generated-api.js";
@@ -210,7 +210,7 @@
     {#if error}<div class="item-search-message" role="alert">{error} <Button size="sm" onclick={() => searchItems(query)}>Retry</Button></div>{/if}
     {#if loading}<div class="item-search-message" role="status">Loading PRs and issues…</div>{/if}
     <!-- kit-ui-check-ignore: same toolbar popover exception as the combobox above -->
-    <div id={listID} class="item-search-results" role="listbox" aria-label="PRs and issues" aria-busy={loading}>
+    <div id={listID} class="item-search-results" role="listbox" aria-label="PRs and issues" aria-busy={loading} {@attach overlayScrollbars({ axis: "y" })}>
       {#if !loading}
         {#each rows as option, index (option.key)}
           <button

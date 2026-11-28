@@ -6,7 +6,7 @@
   import { getStores } from "../../context.js";
   import type { AppExecution } from "../../app/runtime.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
-  import { Card, IconButton, SearchInput, floatingPopoverStyle } from "@kenn-io/kit-ui";
+  import { Card, IconButton, overlayScrollbars, SearchInput, floatingPopoverStyle } from "@kenn-io/kit-ui";
 
   interface Props {
     disabled?: boolean;
@@ -223,7 +223,7 @@
           />
         </div>
         <!-- kit-ui-check-ignore: same command-style picker exception as the combobox above; kit Typeahead cannot preserve its active-file keyboard contract -->
-        <div id="changed-files-listbox" class="file-jump-list" role="listbox" aria-label="Jump to file">
+        <div id="changed-files-listbox" class="file-jump-list" role="listbox" aria-label="Jump to file" {@attach overlayScrollbars({ axis: "y" })}>
           {#each filteredFiles as file, index (file.path)}
             {@const dir = directory(file.path)}
             <button

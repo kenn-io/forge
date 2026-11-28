@@ -8,7 +8,7 @@
   import type { ModalFrameAction } from "../../stores/keyboard/keyspec.js";
   import { getStores } from "../../context.js";
   import ItemStateChip from "../shared/ItemStateChip.svelte";
-  import { formatRelativeTime, SegmentedControl, TextInput } from "@kenn-io/kit-ui";
+  import { formatRelativeTime, overlayScrollbars, SegmentedControl, TextInput } from "@kenn-io/kit-ui";
   import Modal from "../shared/Modal.svelte";
   import type { Issue, PullRequest } from "../../api/types.js";
   import {
@@ -566,7 +566,7 @@
         {/snippet}
       </TextInput>
     <div class="palette-body">
-      <div class="palette-list">
+      <div class="palette-list" {@attach overlayScrollbars({ axis: "y" })}>
         {#if parsed.scope === "reserved"}
           <div class="palette-row palette-row-disabled">
             Repo and workspace search land in v2. Try
@@ -710,7 +710,7 @@
           {/if}
         {/if}
       </div>
-      <div class="palette-preview">
+      <div class="palette-preview" {@attach overlayScrollbars({ axis: "y" })}>
         {#if highlighted === null}
           <div class="preview-empty">Highlight a result to preview it</div>
         {:else if highlighted.kind === "command"}

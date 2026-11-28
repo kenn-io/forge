@@ -69,7 +69,7 @@
     searchKataReferences,
   } from "./lib/api/kata/integration.js";
   import { createDocsAPI } from "./lib/api/docs/api.js";
-  import { FlashBanner, Spinner } from "@kenn-io/kit-ui";
+  import { FlashBanner, overlayScrollbars, Spinner } from "@kenn-io/kit-ui";
   import { showFlash } from "./lib/stores/flash.svelte.js";
   import { isSafeExternalHTTPURL } from "./lib/utils/safe-external-url.js";
   import { initItemRefHandler } from "./lib/utils/itemRefHandler.js";
@@ -1270,6 +1270,7 @@
     this={phone ? "div" : "main"}
     class="focus-layout"
     class:focus-layout--phone={phone}
+    {@attach phone ? undefined : overlayScrollbars({ axis: "y" })}
   >
     {#if providerUnavailable()}
       {@render providerUnavailableState()}

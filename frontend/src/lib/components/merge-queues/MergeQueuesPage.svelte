@@ -4,6 +4,7 @@
     Chip,
     EmptyState,
     FilterDropdown,
+    overlayScrollbars,
     SearchInput,
     Spinner,
     formatRelativeTime,
@@ -443,7 +444,7 @@
       </div>
     </header>
 
-    <div class="merge-queues__body">
+    <div class="merge-queues__body" {@attach overlayScrollbars({ axis: "y" })}>
       {#if loaded && loadError !== null}
         <p class="merge-queues__error" role="alert">{loadError}</p>
       {/if}

@@ -15,7 +15,7 @@
   import DiffReviewDraftInlineComment from "./DiffReviewDraftInlineComment.svelte";
   import DiffReviewThreadInlineComment from "./DiffReviewThreadInlineComment.svelte";
   import DiffRichPreview from "./DiffRichPreview.svelte";
-  import { CopyButton, DiffStats, IconButton } from "@kenn-io/kit-ui";
+  import { CopyButton, DiffStats, IconButton, overlayScrollbars } from "@kenn-io/kit-ui";
   import ArrowDown from "@lucide/svelte/icons/arrow-down";
   import ArrowUp from "@lucide/svelte/icons/arrow-up";
   import {
@@ -656,7 +656,7 @@
     </span>
   </div>
   {#if !collapsed}
-    <div class="file-content">
+    <div class="file-content" {@attach overlayScrollbars({ axis: "x" })}>
       {#if showRichPreview}
         {#key richPreviewKey}
           <DiffRichPreview

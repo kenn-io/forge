@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { IconButton, autoReposition, dismissable, floatingPopoverStyle } from "@kenn-io/kit-ui";
+  import { IconButton, autoReposition, dismissable, floatingPopoverStyle, overlayScrollbars } from "@kenn-io/kit-ui";
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import { tick } from "svelte";
 
@@ -91,6 +91,7 @@
       style={panelStyle}
       role="menu"
       aria-label={`Configure ${repoLabel}`}
+      {@attach overlayScrollbars({ axis: "y" })}
     >
       <li>
         <button type="button" role="menuitem" onclick={editLocalClone}>

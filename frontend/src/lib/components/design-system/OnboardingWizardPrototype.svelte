@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Card, Checkbox, SearchInput } from "@kenn-io/kit-ui";
+  import { Card, Checkbox, overlayScrollbars, SearchInput } from "@kenn-io/kit-ui";
   import CircleCheckIcon from "@lucide/svelte/icons/circle-check";
   import CircleDashedIcon from "@lucide/svelte/icons/circle-dashed";
   import GitPullRequestIcon from "@lucide/svelte/icons/git-pull-request";
@@ -179,7 +179,7 @@
           />
         </label>
 
-        <div class="repo-list" aria-label="GitHub repositories">
+        <div class="repo-list" aria-label="GitHub repositories" {@attach overlayScrollbars({ axis: "both" })}>
           {#each visibleRepositories as repository (repository.name)}
             <Checkbox
               class={selected.includes(repository.name) ? "repo-row selected" : "repo-row"}
@@ -526,7 +526,7 @@
     cursor: pointer;
   }
 
-  .repo-list :global(.kit-checkbox.repo-row:last-child) {
+  .repo-list :global(.kit-checkbox.repo-row:last-of-type) {
     border-bottom: 0;
   }
 

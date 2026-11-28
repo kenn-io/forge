@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Card, CopyButton } from "@kenn-io/kit-ui";
+  import { Card, CopyButton, overlayScrollbars } from "@kenn-io/kit-ui";
   import type { Snippet } from "svelte";
 
   interface Props {
@@ -17,6 +17,11 @@
 
   function toggleCollapsed(): void {
     collapsed = !collapsed;
+  }
+  function attachCardScrollbars(wrap: HTMLDivElement): void | (() => void) {
+    const card = wrap.querySelector<HTMLElement>(".detail-description-card");
+    if (!card) return undefined;
+    return overlayScrollbars({ axis: "y", host: wrap })(card);
   }
 </script>
 
@@ -49,7 +54,7 @@
       {/if}
     </div>
   </div>
-  <div class="detail-description__card-wrap">
+  <div class="detail-description__card-wrap" {@attach attachCardScrollbars}>
     <Card
       level="inset"
       padding="none"

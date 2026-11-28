@@ -5,6 +5,7 @@
   import {
     Button,
     Checkbox,
+    overlayScrollbars,
     PageHeader,
     SearchInput,
     Spinner,
@@ -646,7 +647,7 @@
       </div>
     </aside>
 
-    <main class="onboarding-main">
+    <main class="onboarding-main" {@attach overlayScrollbars({ axis: "both" })}>
       {#if activeStep === "auth"}
         <div class="step-heading">
           <PageHeader
@@ -691,7 +692,7 @@
           />
         </label>
 
-        <div class="repo-list" aria-label="GitHub repositories" aria-busy={repositoriesLoading}>
+        <div class="repo-list" aria-label="GitHub repositories" aria-busy={repositoriesLoading} {@attach overlayScrollbars({ axis: "y" })}>
           {#if repositoriesLoading}
             <div class="center-state" role="status"><Spinner size={16} /> Loading repositories</div>
           {:else if repositoryError}
@@ -1133,7 +1134,7 @@
     border-bottom: 1px solid var(--border-muted);
   }
 
-  .repo-list :global(.kit-checkbox.repo-row:last-child) {
+  .repo-list :global(.kit-checkbox.repo-row:last-of-type) {
     border-bottom: 0;
   }
 

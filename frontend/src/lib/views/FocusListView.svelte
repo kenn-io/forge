@@ -5,6 +5,7 @@
   import type { Attachment } from "svelte/attachments";
   import {
     FilterDropdown,
+    overlayScrollbars,
     ScrollBox,
     StatusDot,
     type MenuAnchorPoint,
@@ -502,7 +503,7 @@
     </div>
   {/if}
   {#if phonePresentation}
-    <div id="focus-list-filters" class="filter-bar" class:filter-bar--expanded={filtersExpanded}>
+    <div id="focus-list-filters" class="filter-bar" class:filter-bar--expanded={filtersExpanded} {@attach overlayScrollbars({ axis: "y" })}>
       {#if filtersExpanded}
         {#if showRepoSelector}
           <div class="mobile-repo-filter">

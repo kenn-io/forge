@@ -3,7 +3,7 @@
   import ErrorShown from "../shared/ErrorShown.svelte";
   import { reportWorkspaceOpenError, reportWorkspaceOpened } from "../../app/telemetry.js";
   import { documentVisible } from "../../browser/document-visible.svelte.js";
-  import { Modal, SelectDropdown, Spinner, type SelectDropdownOption } from "@kenn-io/kit-ui";
+  import { Modal, overlayScrollbars, SelectDropdown, Spinner, type SelectDropdownOption } from "@kenn-io/kit-ui";
   import ArrowDownIcon from "@lucide/svelte/icons/arrow-down";
   import MobileNavMenu from "./MobileNavMenu.svelte";
   import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
@@ -1026,7 +1026,7 @@
     <ErrorShown kind="workspace_opened" scope={quickActionWorkspaceKey(workspaceId, hostKey)} shown={visible} />
     <div class="mobile-workspace-terminal__state error">
       <strong>{hostKey ? `Fleet · ${hostKey}` : "Workspace unavailable"}</strong>
-      <span class="mobile-workspace-terminal__detail">{loadError}</span>
+      <span class="mobile-workspace-terminal__detail" {@attach overlayScrollbars({ axis: "y" })}>{loadError}</span>
       <button type="button" onclick={() => {
         loadError = null;
         appRuntime.runCommand(loadWorkspaceAndRuntime(), {
@@ -1050,8 +1050,8 @@
       {#if workspace.status === "creating" && startingTargetKey}
         <Spinner size={18} /><span role="status">Preparing worktree…</span>
       {/if}
-      {#if workspace.error_message}<span class="mobile-workspace-terminal__detail">{workspace.error_message}</span>{/if}
-      {#if runtimeError}<span class="mobile-workspace-terminal__detail">{runtimeError}</span>{/if}
+      {#if workspace.error_message}<span class="mobile-workspace-terminal__detail" {@attach overlayScrollbars({ axis: "y" })}>{workspace.error_message}</span>{/if}
+      {#if runtimeError}<span class="mobile-workspace-terminal__detail" {@attach overlayScrollbars({ axis: "y" })}>{runtimeError}</span>{/if}
       {#if workspace.status === "error"}
         {#if !retryingSetup}<ErrorShown kind="workspace_opened" scope={quickActionWorkspaceKey(workspaceId, hostKey)} shown={visible} />{/if}
         <button type="button" disabled={retryingSetup} onclick={retryWorkspaceSetup}>
@@ -1106,7 +1106,7 @@
             <ChevronDownIcon size="16" aria-hidden="true" />
           </button>
           {#if specialKeysOpen}
-            <div class="mobile-workspace-terminal__special-keys" role="group" aria-label="Special terminal keys">
+            <div class="mobile-workspace-terminal__special-keys" role="group" aria-label="Special terminal keys" {@attach overlayScrollbars({ axis: "x", visibility: "never" })}>
               <button type="button" aria-label="Escape" onclick={() => sendSpecialKey("Escape")}>Esc</button>
               <button type="button" onclick={() => sendSpecialKey("Tab")}>Tab</button>
               <button type="button" aria-label="Arrow left" onclick={() => sendSpecialKey("ArrowLeft")}>
@@ -1336,8 +1336,7 @@
   .mobile-workspace-terminal__special-keys-toggle { display: inline-flex; align-items: center; justify-content: center; padding: 0; color: var(--text-secondary); background: var(--bg-inset); }
   .mobile-workspace-terminal__special-keys-toggle[aria-expanded="true"] { color: var(--accent-blue); border-color: var(--accent-blue); background: color-mix(in srgb, var(--accent-blue) 12%, var(--bg-inset)); }
   .mobile-workspace-terminal__send { padding: 0 1rem; color: var(--text-on-accent); border-color: var(--accent-blue); background: var(--accent-blue); font-weight: 700; }
-  .mobile-workspace-terminal__special-keys { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(8, minmax(2.75rem, 1fr)); gap: 0.125rem; overflow-x: auto; scrollbar-width: none; }
-  .mobile-workspace-terminal__special-keys::-webkit-scrollbar { display: none; }
+  .mobile-workspace-terminal__special-keys { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(8, minmax(2.75rem, 1fr)); gap: 0.125rem; overflow-x: auto; }
   .mobile-workspace-terminal__special-keys button { min-width: 2.75rem; min-height: 2.75rem; display: inline-flex; align-items: center; justify-content: center; padding: 0; color: var(--text-primary); border: thin solid var(--border-default); border-radius: var(--radius-sm); background: var(--bg-inset); font: inherit; font-family: var(--font-mono); font-size: var(--font-size-sm); font-weight: 650; }
   .mobile-workspace-terminal__special-keys button:active { border-color: var(--accent-blue); background: color-mix(in srgb, var(--accent-blue) 16%, var(--bg-inset)); }
   .mobile-workspace-terminal__composer-handle { grid-column: 1 / -1; width: 100%; min-height: 1.5rem; display: flex; align-items: center; justify-content: center; gap: 0.375rem; padding: 0; color: var(--text-muted); border: 0; background: transparent; touch-action: none; }

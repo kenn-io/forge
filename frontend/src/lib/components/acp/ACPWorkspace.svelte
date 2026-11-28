@@ -9,7 +9,7 @@
   import ListPlus from "@lucide/svelte/icons/list-plus";
   import ChatOptionMenu from "./ChatOptionMenu.svelte";
   import ChatSessionOptions from "./ChatSessionOptions.svelte";
-  import { Button, Card, Spinner, Tooltip } from "@kenn-io/kit-ui";
+  import { Button, Card, overlayScrollbars, Spinner, Tooltip } from "@kenn-io/kit-ui";
   import { AlertIcon } from "../../icons.js";
   import { kbdGlyph } from "../keyboard/useKbdLabel.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
@@ -570,7 +570,7 @@
   style:--font-size-acp={`${appearance.font_size}px`}
   style:--acp-font-family={appearance.font_family || undefined}
   style:--font-mono={appearance.font_family || undefined}>
-  <div class="conversation" bind:this={scroll} onscroll={onConversationScroll}>
+  <div class="conversation" bind:this={scroll} onscroll={onConversationScroll} {@attach overlayScrollbars({ axis: "both", host: section })}>
     <!-- The log is not live: streamed blocks would be read piecemeal. The
          region below announces the finished reply once the turn ends. -->
     <div class="messages" role="log" aria-label="Conversation" aria-live="off" aria-busy={chatState?.busy ?? false}>
@@ -640,7 +640,7 @@
   {#if chatState?.error}
     <div class="error" role="alert">
       <p>{chatState.error}{#if chatState.errorCode != null}{" "}<span class="error-code">ACP {chatState.errorCode}</span>{/if}</p>
-      {#if chatState.errorData}<pre>{chatState.errorData}</pre>{/if}
+      {#if chatState.errorData}<pre {@attach overlayScrollbars({ axis: "both" })}>{chatState.errorData}</pre>{/if}
       <Button size="sm" surface="soft" disabled={!connected || disabled} onclick={() => connection?.send({ type: "dismiss_error" })}>Dismiss error</Button>
     </div>
   {/if}
@@ -790,9 +790,7 @@
   .chat-notice :global(.kit-tooltip-trigger) { align-items: center; justify-content: center; }
   .chat-notice__text { margin: 0; }
   .chat-notice__text + .chat-notice__text { margin-top: var(--space-3); }
-  /* Reserve the scrollbar's width up front so the centered messages do not
-     shift left when a new message first makes the conversation scroll. */
-  .conversation { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; overscroll-behavior: contain; container: acp-conversation / inline-size; }
+  .conversation { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; container: acp-conversation / inline-size; }
   .messages { display: flex; flex-direction: column; gap: var(--space-6); max-width: var(--acp-column); margin: 0 auto; padding: var(--space-6); overflow-wrap: anywhere; }
   .empty { color: var(--text-secondary); }
   /* Appears only once a load takes long enough to notice, so a fast one does

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
-  import { Button, Chip, EmptyState, IconButton, Spinner, formatRelativeTime, type ChipTone } from "@kenn-io/kit-ui";
+  import { Button, Chip, EmptyState, IconButton, overlayScrollbars, Spinner, formatRelativeTime, type ChipTone } from "@kenn-io/kit-ui";
   import type { PREvent } from "../../api/types.js";
   import type { PRRoborevTimeline } from "../../stores/roborev/pr-timeline.svelte.js";
   import { localDateTimeLabel } from "../../utils/time.js";
@@ -61,7 +61,7 @@
   }
 </script>
 
-<div class="roborev-timeline" data-testid="roborev-timeline">
+<div class="roborev-timeline" data-testid="roborev-timeline" {@attach overlayScrollbars({ axis: "both" })}>
   <div class="roborev-timeline__header">
     <span class="roborev-timeline__count">
       {#if entries.length > 0}{entries.length} {entries.length === 1 ? "review" : "reviews"}{/if}

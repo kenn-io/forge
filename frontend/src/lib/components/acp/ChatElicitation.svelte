@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
-  import { Button, Checkbox, TextInput } from "@kenn-io/kit-ui";
+  import { Button, Checkbox, overlayScrollbars, TextInput } from "@kenn-io/kit-ui";
   import type { Elicitation } from "./chat-types.js";
   import {
     canSubmit,
@@ -155,7 +155,7 @@
                slot is as tall as the tallest one and picking an option only
                changes which preview is visible; the form below never moves. -->
           {#if previews.length}
-            <div class="preview">
+            <div class="preview" {@attach overlayScrollbars({ axis: "both" })}>
               {#each previews as choice (choice.value)}
                 {@const shown = picked[0] === choice.value}
                 <pre

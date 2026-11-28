@@ -5,6 +5,7 @@
     FilterDropdown,
     formatRelativeTime,
     IconButton,
+    overlayScrollbars,
     ScrollBox,
     SegmentedControl,
     SidebarToggle,
@@ -377,7 +378,7 @@
     {#if recipeOpen}
       <!-- A long recipe scrolls, so it needs keyboard access. -->
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-      <div class="worklist-recipe" role="region" aria-label="Recipe" tabindex="0">{worklist.recipe}</div>
+      <div class="worklist-recipe" role="region" aria-label="Recipe" tabindex="0" {@attach overlayScrollbars({ axis: "y" })}>{worklist.recipe}</div>
     {/if}
     {#if selection.active}
       <div class="worklist-selection-bar">

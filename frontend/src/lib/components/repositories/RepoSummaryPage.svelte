@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { Effect } from "effect";
   import { pollWhileVisible } from "../../effect/poll-while-visible.js";
-  import { FilterDropdown, PageHeader } from "@kenn-io/kit-ui";
+  import { FilterDropdown, overlayScrollbars, PageHeader } from "@kenn-io/kit-ui";
   import { getStores } from "../../context.js";
   import type { ProviderRouteRef } from "../../api/provider-routes.js";
   import { buildIssueRoute, buildRepoBrowserRoute } from "../../routes.js";
@@ -553,7 +553,7 @@
   });
 </script>
 
-<section class="repo-page">
+<section class="repo-page" {@attach overlayScrollbars({ axis: "y" })}>
   <div class="repo-page__header">
     <PageHeader title="Repositories" description="Summary of your tracked GitHub repositories" />
     <RepoMetricGrid metrics={overviewMetrics} strip />

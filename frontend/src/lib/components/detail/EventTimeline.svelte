@@ -33,6 +33,7 @@
     CommentCard,
     HarnessIcon,
     IconButton,
+    overlayScrollbars,
     Modal,
     Timeline,
     TimelineItem,
@@ -2358,7 +2359,7 @@
       <p class="delete-confirmation__message">
         Delete {deleteTarget.Author || "Unknown"}'s comment?
       </p>
-      <blockquote>{commentExcerpt(deleteTarget.Body)}</blockquote>
+      <blockquote {@attach overlayScrollbars({ axis: "both" })}>{commentExcerpt(deleteTarget.Body)}</blockquote>
       <p class="delete-confirmation__hint">This cannot be undone.</p>
       {#if deleteError}
         <p class="delete-confirmation__error" role="alert">{deleteError}</p>

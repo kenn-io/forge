@@ -1,6 +1,6 @@
 <script lang="ts">
   import RepoPrivateIcon from "../shared/RepoPrivateIcon.svelte";
-  import { Chip, formatRelativeTime, IconButton } from "@kenn-io/kit-ui";
+  import { Chip, formatRelativeTime, IconButton, overlayScrollbars } from "@kenn-io/kit-ui";
   import CheckIcon from "@lucide/svelte/icons/check";
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
@@ -69,7 +69,7 @@
   {#if !collapsed}
     <!-- Long notes scroll inside the strip so the detail pane keeps its room. -->
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <div class="worklist-context-body" id={bodyId} role="region" aria-label="Item notes" tabindex="0">
+    <div class="worklist-context-body" id={bodyId} role="region" aria-label="Item notes" tabindex="0" {@attach overlayScrollbars({ axis: "y" })}>
       {#if item.note}
         <p class="worklist-context-note">{item.note}</p>
       {/if}

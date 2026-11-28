@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Checkbox, TextInput } from "@kenn-io/kit-ui";
-  import { Button, Chip } from "@kenn-io/kit-ui";
+  import { Button, Chip, overlayScrollbars } from "@kenn-io/kit-ui";
   import { ExternalLinkIcon } from "../../icons.js";
   import CommentEditor from "../detail/CommentEditor.svelte";
   import Modal from "../shared/Modal.svelte";
@@ -124,7 +124,7 @@
         </Button>
       </header>
 
-      <div class="issue-modal__body">
+      <div class="issue-modal__body" {@attach overlayScrollbars({ axis: "y" })}>
         <label class="issue-modal__field">
           <span>Title</span>
           <TextInput

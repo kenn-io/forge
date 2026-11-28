@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { overlayScrollbars } from "@kenn-io/kit-ui";
   import type { HeadingEntry } from "./DocMarkdownView.svelte";
 
   interface Props {
@@ -15,7 +16,7 @@
   let baseLevel = $derived(headings.length === 0 ? 1 : Math.min(...headings.map((h) => h.level)));
 </script>
 
-<aside class="doc-outline" aria-label="Document outline">
+<aside class="doc-outline" aria-label="Document outline" {@attach overlayScrollbars({ axis: "both" })}>
   <h3 class="outline-heading">On this page</h3>
   {#if headings.length === 0}
     <p class="muted">No headings.</p>

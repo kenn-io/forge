@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { dismissable } from "@kenn-io/kit-ui";
+  import { dismissable, overlayScrollbars } from "@kenn-io/kit-ui";
   import type {
     LocalSyncCeilingStatus,
     RateLimitHostStatus,
@@ -128,6 +128,7 @@
   role="dialog"
   aria-label="API quota and local sync ceiling"
   bind:this={popoverEl}
+  {@attach overlayScrollbars({ axis: "y" })}
 >
   <div class="popover-header">Provider quota</div>
 

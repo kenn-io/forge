@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { SearchInput } from "@kenn-io/kit-ui";
+  import { overlayScrollbars, SearchInput } from "@kenn-io/kit-ui";
   import CheckIcon from "@lucide/svelte/icons/check";
   import EraserIcon from "@lucide/svelte/icons/eraser";
   import XIcon from "@lucide/svelte/icons/x";
@@ -37,6 +37,7 @@
   }: Props = $props();
 
   let query = $state("");
+  let pickerEl = $state<HTMLDivElement>();
 
   const selectedNames = $derived(new Set(selectedLabels.map((label) => label.name)));
   const filteredLabels = $derived.by(() => {
@@ -63,7 +64,7 @@
   }
 </script>
 
-<div class="label-picker kit-popover-card" role="dialog" aria-label="Edit labels">
+<div bind:this={pickerEl} class="label-picker kit-popover-card" role="dialog" aria-label="Edit labels">
   <div class="label-picker__header">
     <div class="label-picker__title">
       <strong>Edit labels</strong>
@@ -107,7 +108,7 @@
     <div class="label-picker__error" role="alert">{error}</div>
   {/if}
 
-  <div class="label-picker__list" role="menu" aria-label="Repository labels">
+  <div class="label-picker__list" role="menu" aria-label="Repository labels" {@attach overlayScrollbars({ axis: "both", host: pickerEl })}>
     {#each filteredLabels as label (label.name)}
       {@const selected = selectedNames.has(label.name)}
       <button

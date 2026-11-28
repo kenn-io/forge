@@ -1271,14 +1271,11 @@ test("chat messages stay put when a new message makes the conversation scroll", 
     await setupTerminalMocks(page, { runtime: { ...workspaceRuntime, sessions: [acpChatSession] } });
 
     await page.goto("/terminal/ws-123");
-    // An operating system set to overlay scrollbars gives them no layout
-    // width, so there would be no shift to guard against. A styled scrollbar
-    // takes its width on every machine.
-    await page.addStyleTag({ content: ".conversation::-webkit-scrollbar { width: 12px; }" });
     await page.getByRole("tab", { name: "Workspace Chat" }).click();
     const firstMessage = page.getByLabel("Assistant").first();
     await expect(firstMessage).toBeVisible();
     const scroller = page.locator(".conversation");
+    await expect(scroller).toHaveAttribute("data-kit-overlay-scroll-viewport", "");
     await expect.poll(() => scroller.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(false);
     const shortBox = await firstMessage.boundingBox();
 
@@ -1297,13 +1294,14 @@ test("chat messages stay put when a new message makes the conversation scroll", 
       lastMessageId: "entry-59",
     });
     await expect(page.getByLabel("Assistant").getByText("Message 59", { exact: true }).first()).toBeVisible();
+    await expect(page.locator(".acp-workspace > .kit-scrollbar--y")).toHaveCount(1);
 
     const metrics = await scroller.evaluate((element: HTMLElement) => ({
       scrolls: element.scrollHeight > element.clientHeight,
       scrollbarWidth: element.offsetWidth - element.clientWidth,
     }));
     expect(metrics.scrolls).toBe(true);
-    expect(metrics.scrollbarWidth).toBeGreaterThan(0);
+    expect(metrics.scrollbarWidth).toBe(0);
     expect((await firstMessage.boundingBox())?.x).toBe(shortBox?.x);
   } finally {
     await browser.close();

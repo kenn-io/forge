@@ -1390,6 +1390,94 @@ test("phone sends a quick action prompt to the open ACP chat or launches a new s
     ]);
 });
 
+test("phone quick actions truncate long prompt previews without clipping the launch icon on a shell", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await installControllableTerminalWebSockets(page);
+  await setupTerminalMocks(page, {
+    runtime: {
+      launch_targets: [{ key: "helper", label: "Helper", kind: "agent", available: true }],
+      sessions: [],
+    },
+  });
+  const longPrompt =
+    "Investigate every failing check across the full build, inspect the regression in detail, add focused tests, and verify the fix locally before pushing.";
+  await page.route("**/api/v1/settings", async (route) => {
+    if (route.request().method() !== "GET") {
+      await route.fallback();
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ...mockSettings,
+        quick_actions: [{ label: "Fix CI thoroughly across all checks", agent: "helper", prompt: longPrompt }],
+      }),
+    });
+  });
+
+  const handoffRequests: Array<Record<string, unknown>> = [];
+  await page.route("**/api/v1/workspaces/ws-123/runtime/agent-handoffs", async (route) => {
+    handoffRequests.push(route.request().postDataJSON() as Record<string, unknown>);
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        session: {
+          key: "ws-123:helper",
+          workspace_id: "ws-123",
+          target_key: "helper",
+          label: "Helper",
+          kind: "agent",
+          status: "running",
+          created_at: "2026-04-10T12:05:00Z",
+        },
+        initial_message: { state: "delivered", target_key: "helper", message_bytes: longPrompt.length },
+      }),
+    });
+  });
+
+  await page.goto("/m/workspaces/local/ws-123");
+  await expect(page.getByRole("combobox", { name: /Terminal session/ })).toHaveText("Workspace");
+
+  await page.getByRole("button", { name: "Terminal options" }).click();
+  await page
+    .getByRole("dialog", { name: "Terminal options" })
+    .getByRole("button", { name: /Quick actions/ })
+    .click();
+
+  const quickActions = page.getByRole("dialog", { name: "Quick actions" });
+  await expect(quickActions).toBeVisible();
+  const actionButton = quickActions.getByRole("button", { name: "Fix CI thoroughly across all checks" });
+  await expect(actionButton).toBeVisible();
+
+  const metrics = await page.evaluate(() => {
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Quick actions"]');
+    const body = dialog?.querySelector<HTMLElement>(".kit-modal-body");
+    return {
+      docScrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+      bodyScrollWidth: body?.scrollWidth ?? 0,
+      bodyClientWidth: body?.clientWidth ?? 0,
+    };
+  });
+  expect(metrics.docScrollWidth).toBeLessThanOrEqual(metrics.innerWidth);
+  expect(metrics.bodyScrollWidth).toBeLessThanOrEqual(metrics.bodyClientWidth);
+
+  const buttonBox = await actionButton.boundingBox();
+  const launchIconBox = await actionButton.locator("> svg").boundingBox();
+  expect(buttonBox).not.toBeNull();
+  expect(launchIconBox).not.toBeNull();
+  expect(buttonBox!.x + buttonBox!.width).toBeLessThanOrEqual(390);
+  expect(launchIconBox!.x + launchIconBox!.width).toBeLessThanOrEqual(390);
+  expect(launchIconBox!.width).toBeGreaterThanOrEqual(16);
+
+  await actionButton.click();
+  await expect.poll(() => handoffRequests).toEqual([{ target_key: "helper", message: longPrompt }]);
+});
+
 test("chat messages stay put when a new message makes the conversation scroll", async ({
   baseURL,
   browserName,

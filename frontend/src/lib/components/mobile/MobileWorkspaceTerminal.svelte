@@ -1533,10 +1533,12 @@
   :global(.kit-modal-body:has(> .mobile-terminal-sheet)) { padding: 0 0 max(1rem, env(safe-area-inset-bottom)); }
   .mobile-terminal-sheet__branch { display: block; overflow: hidden; padding: 0.625rem 0.875rem; color: var(--text-muted); border-bottom: thin solid var(--border-muted); font-family: var(--font-mono); font-size: var(--font-size-sm); text-overflow: ellipsis; white-space: nowrap; }
   .mobile-terminal-sheet__hint { margin: 0; padding: 0.625rem 0.875rem; color: var(--text-muted); border-bottom: thin solid var(--border-muted); font-size: var(--font-size-sm); }
-  .mobile-terminal-sheet__targets { display: grid; padding: 0 0.875rem; }
-  .mobile-terminal-sheet__targets > button { min-height: 4rem; display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.5rem 0; border: 0; border-bottom: thin solid var(--border-muted); color: var(--text-primary); background: transparent; font: inherit; text-align: left; }
-  .mobile-terminal-sheet__targets > button span { min-width: 0; display: flex; flex-direction: column; gap: 0.125rem; }
-  .mobile-terminal-sheet__targets small { overflow: hidden; color: var(--text-muted); font-size: var(--font-size-sm); text-overflow: ellipsis; white-space: nowrap; }
+  .mobile-terminal-sheet__targets { display: grid; grid-template-columns: minmax(0, 1fr); padding: 0 0.875rem; }
+  .mobile-terminal-sheet__targets > button { width: 100%; min-width: 0; min-height: 4rem; display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); padding: 0.5rem 0; border: 0; border-bottom: thin solid var(--border-muted); color: var(--text-primary); background: transparent; font: inherit; text-align: left; }
+  .mobile-terminal-sheet__targets > button > span { min-width: 0; display: flex; flex-direction: column; gap: 0.125rem; }
+  .mobile-terminal-sheet__targets > button > :global(svg) { flex: 0 0 auto; }
+  .mobile-terminal-sheet__targets > button strong { min-width: 0; max-width: 100%; display: flex; }
+  .mobile-terminal-sheet__targets small { max-width: 100%; overflow: hidden; color: var(--text-muted); font-size: var(--font-size-sm); text-overflow: ellipsis; white-space: nowrap; }
   .mobile-terminal-sheet__targets p { color: var(--text-muted); font-size: var(--font-size-md); }
   .mobile-terminal-sheet__quick-row { min-width: 0; display: flex; align-items: center; gap: var(--space-3); border-bottom: thin solid var(--border-muted); }
   .mobile-terminal-sheet__quick-send { flex: 1 1 auto; min-width: 0; min-height: 4rem; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: var(--space-1); padding: 0.5rem 0; border: 0; background: transparent; color: var(--text-primary); font: inherit; text-align: left; }

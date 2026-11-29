@@ -46,8 +46,9 @@ func savedToolStatuses(t *testing.T, recordPath string) map[string]string {
 // update and saturate the disk.
 func TestACPSaveWritesWhatChangedNotTheTranscript(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		recordPath := filepath.Join(t.TempDir(), "session.json")
 		agent, peer := newScriptedACP(t)
-		agent.recordPath = filepath.Join(t.TempDir(), "session.json")
+		agent.recordPath = recordPath
 		require.NoError(t, agent.Prompt("work", ACPSender{Kind: ACPSenderUser}))
 		acpUpdate(t, agent, acpsdk.SessionUpdate{ToolCall: &acpsdk.SessionUpdateToolCall{
 			ToolCallId: "big", Title: string(bytes.Repeat([]byte("x"), 4<<20)),
@@ -82,8 +83,9 @@ func TestACPSaveWritesWhatChangedNotTheTranscript(t *testing.T) {
 // journal is folded into a new snapshot once it outgrows the old one.
 func TestACPSavedChatReadsBackAfterJournalAndCompaction(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		recordPath := filepath.Join(t.TempDir(), "session.json")
 		agent, peer := newScriptedACP(t)
-		agent.recordPath = filepath.Join(t.TempDir(), "session.json")
+		agent.recordPath = recordPath
 		require.NoError(t, agent.Prompt("work", ACPSender{Kind: ACPSenderUser}))
 		output := string(bytes.Repeat([]byte("y"), 300<<10))
 		for _, id := range []string{"one", "two", "three", "four", "five"} {
@@ -116,8 +118,9 @@ func TestACPSavedChatReadsBackAfterJournalAndCompaction(t *testing.T) {
 // it, so the save after a failure writes a full snapshot instead.
 func TestACPSaveAfterAFailedAppendKeepsEverything(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		recordPath := filepath.Join(t.TempDir(), "session.json")
 		agent, peer := newScriptedACP(t)
-		agent.recordPath = filepath.Join(t.TempDir(), "session.json")
+		agent.recordPath = recordPath
 		require.NoError(t, agent.Prompt("work", ACPSender{Kind: ACPSenderUser}))
 		// One append succeeds, so the failing one appends to a started
 		// journal rather than starting it over.
@@ -146,8 +149,9 @@ func TestACPSaveAfterAFailedAppendKeepsEverything(t *testing.T) {
 // the save has happened, even when the removal fails.
 func TestACPSnapshotSaveSucceedsWhenTheOldJournalStays(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		recordPath := filepath.Join(t.TempDir(), "session.json")
 		agent, _ := newScriptedACP(t)
-		agent.recordPath = filepath.Join(t.TempDir(), "session.json")
+		agent.recordPath = recordPath
 		journal := acpJournalPath(agent.recordPath)
 		require.NoError(t, os.Mkdir(journal, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(journal, "keep"), nil, 0o600))
@@ -166,8 +170,9 @@ func TestACPSnapshotSaveSucceedsWhenTheOldJournalStays(t *testing.T) {
 // after the new snapshot replace it rather than append behind that record.
 func TestACPSavesAfterASnapshotReplaceAnOldJournal(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		recordPath := filepath.Join(t.TempDir(), "session.json")
 		agent, peer := newScriptedACP(t)
-		agent.recordPath = filepath.Join(t.TempDir(), "session.json")
+		agent.recordPath = recordPath
 		require.NoError(t, agent.Prompt("work", ACPSender{Kind: ACPSenderUser}))
 		// The state a snapshot whose journal removal failed leaves behind.
 		stale, err := json.Marshal(acpJournalRecord{Base: "old"})
@@ -229,8 +234,9 @@ func TestACPJournalSkipsWhatACrashLeftBehind(t *testing.T) {
 // Disk persistence must not hold a.mu: a slow journal write or snapshot
 // compaction during streaming must never block RequestPermission or Updates.
 func TestACPRequestPermissionAndUpdatesDoNotWaitOnPersistWrite(t *testing.T) {
+	recordPath := filepath.Join(t.TempDir(), "session.json")
 	agent, peer := newScriptedACP(t)
-	agent.recordPath = filepath.Join(t.TempDir(), "session.json")
+	agent.recordPath = recordPath
 	require.NoError(t, agent.Prompt("work", ACPSender{Kind: ACPSenderUser}))
 
 	initial, err := agent.Updates(0)
@@ -317,8 +323,9 @@ func TestACPRequestPermissionAndUpdatesDoNotWaitOnPersistWrite(t *testing.T) {
 // cleared, so an early SessionUpdate appends only its own entry instead of
 // rewriting a large Sending prompt into the journal.
 func TestACPSessionUpdateDuringSendingDoesNotRewriteSendingPayload(t *testing.T) {
+	recordPath := filepath.Join(t.TempDir(), "session.json")
 	agent, peer := newScriptedACP(t)
-	agent.recordPath = filepath.Join(t.TempDir(), "session.json")
+	agent.recordPath = recordPath
 	require.NoError(t, agent.Prompt("seed", ACPSender{Kind: ACPSenderUser}))
 	peer.endTurn(acpsdk.StopReasonEndTurn)
 	require.Eventually(t, func() bool { return !publishedACPState(t, agent).Busy }, 2*time.Second, 5*time.Millisecond)

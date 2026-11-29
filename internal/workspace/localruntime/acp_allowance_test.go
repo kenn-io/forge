@@ -91,6 +91,8 @@ func (p *scriptedPeer) endTurn(stopReason acpsdk.StopReason) {
 	p.answer(acpsdk.AgentMethodSessionPrompt, fmt.Sprintf(`{"stopReason":%q}`, stopReason))
 }
 
+// Create any temporary save directory before this fixture so its cleanup waits
+// for background saves before Go removes the directory. Cleanups run in reverse order.
 func newScriptedACP(t *testing.T) (*ACP, *scriptedPeer) {
 	t.Helper()
 	peerReader, peerWriter := io.Pipe()
@@ -169,8 +171,9 @@ func advance(d time.Duration) {
 // left behind; a turn clock that outlived its turn would fail the test.
 func TestACPAllowanceCancelsAnExhaustedTurnOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		recordPath := filepath.Join(t.TempDir(), "session.json")
 		agent, peer := newScriptedACP(t)
-		agent.recordPath = filepath.Join(t.TempDir(), "session.json")
+		agent.recordPath = recordPath
 		require.NoError(t, agent.Command(ACPCommand{Type: "supervise", Supervisor: "coordinator"}))
 		require.NoError(t, agent.Command(ACPCommand{Type: "prompt", Text: "work", ID: "bounded", Generation: 1, AllowanceMillis: 2000}))
 
@@ -365,8 +368,9 @@ func TestACPSubagentPermissionBlocksTheTurn(t *testing.T) {
 // allowance can no longer cancel it.
 func TestACPTakeoverDisarmsTheAllowance(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		recordPath := filepath.Join(t.TempDir(), "session.json")
 		agent, peer := newScriptedACP(t)
-		agent.recordPath = filepath.Join(t.TempDir(), "session.json")
+		agent.recordPath = recordPath
 		require.NoError(t, agent.Command(ACPCommand{Type: "supervise", Supervisor: "coordinator"}))
 		require.NoError(t, agent.Command(ACPCommand{Type: "prompt", Text: "work", ID: "bounded", Generation: 1, AllowanceMillis: 2000}))
 
@@ -469,8 +473,9 @@ func TestACPNewTurnClockStartsFromZero(t *testing.T) {
 // when the turn ends.
 func TestACPTurnClockSavesPeriodically(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		recordPath := filepath.Join(t.TempDir(), "session.json")
 		agent, peer := newScriptedACP(t)
-		agent.recordPath = filepath.Join(t.TempDir(), "session.json")
+		agent.recordPath = recordPath
 		require.NoError(t, agent.Prompt("work", ACPSender{Kind: ACPSenderUser}))
 		saved := func() int64 { return readSavedSession(t, agent.recordPath).State.Turns[0].ActiveMillis }
 

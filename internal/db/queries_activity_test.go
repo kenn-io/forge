@@ -3260,7 +3260,7 @@ func TestListActivitySubjectsNewestDay(t *testing.T) { //nolint:tparallel // sub
 				return &ActivitySubjectCursor{ActivityAt: s.activityAtRaw, RepoID: s.Subject.Key.RepoID, ItemType: s.Subject.Key.ItemType, ItemNumber: number}
 			}
 		}
-		t.Fatalf("no subject %d", number)
+		require.Failf(t, "subject not found", "no subject %d", number)
 		return nil
 	}
 	// The cursor at now fixes the split exactly on the tied rows.
@@ -3282,6 +3282,7 @@ func TestListActivitySubjectsNewestDay(t *testing.T) { //nolint:tparallel // sub
 		{"nil since", ListActivitySubjectsOpts{Before: atNow, Limit: 1}, []string{"pr:7"}, 1},
 		{"unparseable cursor", ListActivitySubjectsOpts{Since: new(time.Date(-1, 1, 1, 0, 0, 0, 0, time.UTC)), Before: &ActivitySubjectCursor{ActivityAt: "not a time"}, Limit: 1}, nil, 1},
 		{"search", ListActivitySubjectsOpts{Since: &month, Before: atNow, Search: "ten days", Limit: 1}, []string{"pr:4"}, 1},
+		//nolint:forbidigo // This case exercises a non-UTC since value.
 		{"non-UTC since", ListActivitySubjectsOpts{Since: new(now.Add(-25 * time.Hour).In(time.FixedZone("", 14*60*60))), Before: atNow, Limit: 50}, nil, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

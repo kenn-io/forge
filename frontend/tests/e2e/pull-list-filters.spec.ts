@@ -335,3 +335,82 @@ test("a changing PR count leaves the open filter menu and its trigger in place",
   expect(await trigger.boundingBox()).toEqual(triggerBefore);
   expect(await panel.boundingBox()).toEqual(panelBefore);
 });
+
+test("PR filters persist across page reload and clear on reset", async ({ page }) => {
+  await mockPulls(page);
+  await page.goto("/pulls");
+
+  const rows = page.locator(".pr-list-row");
+  await expect(rows).toHaveCount(4);
+
+  await openPrFilters(page);
+  const panel = page.locator(".kit-filter-dropdown__panel");
+  const draft = panel.locator(".kit-filter-dropdown__item", { hasText: "Draft" });
+  await draft.click();
+  await draft.click();
+  await panel.getByRole("button", { name: "Passing CI" }).click();
+
+  const labelsRow = panel.getByRole("button", { name: /^Labels/ });
+  await labelsRow.click();
+  const flyout = page.getByRole("dialog", { name: "Labels" });
+  await flyout.getByRole("button", { name: /^bug/ }).click();
+  await page.keyboard.press("Escape");
+
+  // Also toggle Closed state (in toolbar or compact menu) and Starred.
+  const closedButton = page.locator(".state-toggle .state-btn", { hasText: "Closed" });
+  if (await closedButton.isVisible()) {
+    await closedButton.click();
+  } else {
+    await panel.getByRole("button", { name: "Closed" }).click();
+  }
+  await page.locator(".star-filter-btn").click();
+
+  await expect(rows).toHaveText([/Approved review queue/]);
+
+  const reloadedQuery = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return (
+      request.method() === "GET" &&
+      url.pathname === "/api/v1/pulls" &&
+      url.searchParams.get("state") === "closed" &&
+      url.searchParams.get("starred") === "true" &&
+      url.searchParams.get("attributes") === "not_draft,passed_ci" &&
+      url.searchParams.getAll("labels").includes("bug")
+    );
+  });
+  await page.reload();
+  await reloadedQuery;
+
+  await expect(rows).toHaveText([/Approved review queue/]);
+  await expect(page.locator(".star-filter-btn")).toHaveClass(/star-filter-btn--active/);
+
+  await openPrFilters(page);
+  const panelAfterReload = page.locator(".kit-filter-dropdown__panel");
+  await expect(panelAfterReload.locator(".kit-filter-dropdown__item", { hasText: "Draft" })).toHaveAccessibleName(
+    /, left out of results$/,
+  );
+  await expect(panelAfterReload.getByRole("button", { name: "Passing CI" })).toHaveAttribute("aria-pressed", "true");
+  await expect(panelAfterReload.getByRole("button", { name: /^Labels/ })).toContainText("1 req");
+
+  await panelAfterReload.getByRole("button", { name: /^(Clear filters|Reset view)$/ }).click();
+  const openButton = page.locator(".state-toggle .state-btn", { hasText: "Open" });
+  if (await openButton.isVisible()) {
+    await openButton.click();
+  }
+  await expect(rows).toHaveCount(4);
+
+  const clearedQuery = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return (
+      request.method() === "GET" &&
+      url.pathname === "/api/v1/pulls" &&
+      url.searchParams.get("state") === "open" &&
+      !url.searchParams.has("starred") &&
+      !url.searchParams.has("attributes") &&
+      url.searchParams.getAll("labels").length === 0
+    );
+  });
+  await page.reload();
+  await clearedQuery;
+  await expect(rows).toHaveCount(4);
+});

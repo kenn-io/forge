@@ -24,7 +24,13 @@ import {
   toggleFilterInSections,
   type PullAttributeFilter,
 } from "../utils/pull-attributes.js";
-import { cycleLabelFilter as cycleLabel, labelFilterParams, type LabelFilters } from "../utils/label-filter.js";
+import {
+  cycleLabelFilter as cycleLabel,
+  labelFilterKey,
+  labelFilterParams,
+  type LabelFilterEntry,
+  type LabelFilters,
+} from "../utils/label-filter.js";
 import { showFlash } from "./flash.svelte.js";
 import { PullsWorkflow, type FetchPullResult } from "./pulls-workflow.js";
 import { ProviderMutations, providerMutationFailureMessage } from "./ordered-mutations.js";
@@ -87,6 +93,89 @@ export type PullListLayout = "rows" | "table";
 /** The parts of a PR table row a person can hide. The title, number, and merge state always show. */
 export const PULL_TABLE_PARTS = ["repo", "author", "labels", "ci", "review", "stack", "star", "when"] as const;
 export type PullTablePart = (typeof PULL_TABLE_PARTS)[number];
+
+export const PULL_FILTERS_STORAGE_KEY = "kenn-forge:filters:pulls";
+
+const VALID_PULL_STATES = new Set(["open", "closed", "all"]);
+const VALID_PULL_ATTRIBUTES = new Set<string>(PULL_ATTRIBUTE_SECTIONS.flat());
+
+interface PersistedPullFilters {
+  readonly state: string;
+  readonly starred: boolean;
+  readonly attributes: PullAttributeFilter[];
+  readonly labels: LabelFilters;
+}
+
+function normalizePersistedAttributes(value: unknown): PullAttributeFilter[] {
+  if (!Array.isArray(value)) return [];
+  let result: PullAttributeFilter[] = [];
+  for (const item of value) {
+    if (typeof item !== "string" || !VALID_PULL_ATTRIBUTES.has(item)) continue;
+    const filter = item as PullAttributeFilter;
+    const siblings = PULL_ATTRIBUTE_SECTIONS.find((section) => section.includes(filter)) ?? [];
+    result = [...result.filter((existing) => !siblings.includes(existing)), filter];
+  }
+  return result;
+}
+
+function normalizePersistedLabels(value: unknown): LabelFilters {
+  const filters = new Map<string, LabelFilterEntry>();
+  if (!Array.isArray(value)) return filters;
+  for (const item of value) {
+    if (typeof item !== "object" || item === null) continue;
+    const { name, mode } = item as Record<string, unknown>;
+    if (typeof name === "string" && name.trim() !== "" && (mode === "require" || mode === "exclude")) {
+      filters.set(labelFilterKey(name), { name, mode });
+    }
+  }
+  return filters;
+}
+
+function readPullFilters(): PersistedPullFilters {
+  const defaults: PersistedPullFilters = {
+    state: "open",
+    starred: false,
+    attributes: [],
+    labels: new Map(),
+  };
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(PULL_FILTERS_STORAGE_KEY) ?? "null");
+    if (typeof raw !== "object" || raw === null) return defaults;
+    const candidate = raw as Record<string, unknown>;
+    return {
+      state:
+        typeof candidate.state === "string" && VALID_PULL_STATES.has(candidate.state)
+          ? candidate.state
+          : defaults.state,
+      starred: candidate.starred === true,
+      attributes: normalizePersistedAttributes(candidate.attributes),
+      labels: normalizePersistedLabels(candidate.labels),
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+function writePullFilters(filters: PersistedPullFilters): void {
+  try {
+    const hasCustomState = filters.state !== "open" && VALID_PULL_STATES.has(filters.state);
+    if (!hasCustomState && !filters.starred && filters.attributes.length === 0 && filters.labels.size === 0) {
+      localStorage.removeItem(PULL_FILTERS_STORAGE_KEY);
+      return;
+    }
+    localStorage.setItem(
+      PULL_FILTERS_STORAGE_KEY,
+      JSON.stringify({
+        ...(hasCustomState && { state: filters.state }),
+        ...(filters.starred && { starred: true }),
+        ...(filters.attributes.length > 0 && { attributes: filters.attributes }),
+        ...(filters.labels.size > 0 && { labels: [...filters.labels.values()] }),
+      }),
+    );
+  } catch {
+    // Keep the view usable when browser storage is unavailable.
+  }
+}
 
 export function createPullsStore(opts: PullsStoreOptions) {
   const runtime = opts.runtime;
@@ -196,21 +285,32 @@ export function createPullsStore(opts: PullsStoreOptions) {
 
   // --- state ---
 
+  const persistedFilters = readPullFilters();
+
   // List responses are only ever replaced, never mutated, so skip deep proxies.
   let pulls = $state.raw<PullRequest[]>([]);
   let loading = $state(false);
   let listCapped = $state(false);
   let storeError = $state<string | null>(null);
-  let attributeFilters = $state<PullAttributeFilter[]>([]);
-  let labelFilters = $state.raw<LabelFilters>(new Map());
-  let filterStarred = $state(false);
+  let attributeFilters = $state<PullAttributeFilter[]>(persistedFilters.attributes);
+  let labelFilters = $state.raw<LabelFilters>(persistedFilters.labels);
+  let filterStarred = $state(persistedFilters.starred);
   let involvesMe = $state(readInvolvesMeFilter("pulls"));
   let unassigned = $state(readUnassignedFilter("pulls"));
-  let filterState = $state<string>("open");
+  let filterState = $state<string>(persistedFilters.state);
   let searchQuery = $state<string | undefined>(undefined);
   let selectedPR = $state<PullSelection | null>(null);
   let activeListParams: PullsParams | undefined;
   const paging = createListPaging();
+
+  function persistFilters(): void {
+    writePullFilters({
+      state: filterState,
+      starred: filterStarred,
+      attributes: attributeFilters,
+      labels: labelFilters,
+    });
+  }
 
   // --- reads ---
 
@@ -322,6 +422,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
 
   function setFilterStarred(v: boolean): void {
     filterStarred = v;
+    persistFilters();
   }
 
   function getInvolvesMe(): TriFilter {
@@ -348,6 +449,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
 
   function setFilterState(s: string): void {
     filterState = s;
+    persistFilters();
   }
 
   /** Returns PRs in display order: grouped by repo or flat chronological. */
@@ -413,6 +515,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
 
   function applyAttributeFilters(next: PullAttributeFilter[]): void {
     attributeFilters = next;
+    persistFilters();
     loadPulls(activeListParams);
   }
 
@@ -427,12 +530,14 @@ export function createPullsStore(opts: PullsStoreOptions) {
 
   function cycleLabelFilter(name: string): void {
     labelFilters = cycleLabel(labelFilters, name);
+    persistFilters();
     loadPulls(activeListParams);
   }
 
   function clearLabelFilters(): void {
     if (labelFilters.size === 0) return;
     labelFilters = new Map();
+    persistFilters();
     loadPulls(activeListParams);
   }
 

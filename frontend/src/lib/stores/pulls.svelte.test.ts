@@ -9,6 +9,7 @@ import { makeGeneratedClient } from "../testing/generated-client.js";
 import { GeneratedProblemResponse } from "../api/runtime.js";
 import {
   createPullsStore as createRuntimePullsStore,
+  PULL_FILTERS_STORAGE_KEY,
   type PullsStore,
   type PullsStoreOptions,
 } from "./pulls.svelte.js";
@@ -285,6 +286,82 @@ describe("pulls store display order", () => {
     store.setInvolvesMe(undefined);
     expect(store.getInvolvesMe()).toBeUndefined();
     expect(localStorage.getItem(involvesMeFilterStorageKey("pulls"))).toBeNull();
+  });
+
+  it("persists state, starred, attribute, and label filters across reload and clears storage at defaults", async () => {
+    const get = vi.fn(async () => []);
+    const store = createPullsStore({ client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }) });
+
+    store.setFilterState("closed");
+    store.setFilterStarred(true);
+    store.cycleAttributeFilter("draft", "not_draft");
+    store.cycleAttributeFilter("draft", "not_draft");
+    store.toggleAttributeFilter("passed_ci");
+    store.cycleLabelFilter("Bug");
+    store.cycleLabelFilter("Docs");
+    store.cycleLabelFilter("Docs");
+    await vi.waitFor(() => expect(store.isLoading()).toBe(false));
+
+    get.mockClear();
+    const reloaded = createPullsStore({ client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }) });
+    expect(reloaded.getFilterState()).toBe("closed");
+    expect(reloaded.getFilterStarred()).toBe(true);
+    expect(reloaded.getAttributeFilters()).toEqual(["not_draft", "passed_ci"]);
+    expect([...reloaded.getLabelFilters().values()]).toEqual([
+      { name: "Bug", mode: "require" },
+      { name: "Docs", mode: "exclude" },
+    ]);
+
+    await loadPulls(reloaded);
+    expect(get).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        state: "closed",
+        starred: true,
+        attributes: "not_draft,passed_ci",
+        labels: ["Bug"],
+        exclude_labels: ["Docs"],
+      }),
+      expect.anything(),
+    );
+
+    reloaded.setFilterState("open");
+    reloaded.setFilterStarred(false);
+    reloaded.clearAttributeFilters();
+    reloaded.clearLabelFilters();
+    await vi.waitFor(() => expect(reloaded.isLoading()).toBe(false));
+    expect(localStorage.getItem(PULL_FILTERS_STORAGE_KEY)).toBeNull();
+  });
+
+  it("normalizes corrupt or conflicting stored pull filters", () => {
+    const get = vi.fn(async () => []);
+
+    localStorage.setItem(PULL_FILTERS_STORAGE_KEY, "{not valid json");
+    const fromCorrupt = createPullsStore({ client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }) });
+    expect(fromCorrupt.getFilterState()).toBe("open");
+    expect(fromCorrupt.getFilterStarred()).toBe(false);
+    expect(fromCorrupt.getAttributeFilters()).toEqual([]);
+    expect(fromCorrupt.getLabelFilters().size).toBe(0);
+
+    localStorage.setItem(
+      PULL_FILTERS_STORAGE_KEY,
+      JSON.stringify({
+        state: "bogus",
+        starred: "yes",
+        attributes: ["draft", "not_draft", "unknown_attr", "passed_ci", "failed_ci", "approved", "approved"],
+        labels: [
+          { name: "Bug", mode: "require" },
+          { name: "bug", mode: "exclude" },
+          { name: "   ", mode: "require" },
+          { name: "docs", mode: "invalid" },
+          null,
+        ],
+      }),
+    );
+    const normalized = createPullsStore({ client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }) });
+    expect(normalized.getFilterState()).toBe("open");
+    expect(normalized.getFilterStarred()).toBe(false);
+    expect(normalized.getAttributeFilters()).toEqual(["not_draft", "failed_ci", "approved"]);
+    expect([...normalized.getLabelFilters().values()]).toEqual([{ name: "bug", mode: "exclude" }]);
   });
 
   it("aborts a list request when its query changes", async () => {

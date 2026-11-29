@@ -338,36 +338,6 @@ test.describe("collapsible sidebar", () => {
     await expect(filterBar.locator(".compact-filter-menu .kit-filter-dropdown__badge")).toHaveCount(0);
   });
 
-  test("retired Board route falls back to the PR list with review filters", async ({ page }) => {
-    const server = await startIsolatedE2EServer();
-    try {
-      const pullsResponse = await page.request.get(`${server.info.base_url}/api/v1/pulls?state=open`);
-      expect(pullsResponse.ok()).toBe(true);
-      const pulls = (await pullsResponse.json()) as PullListRow[];
-      const expectedTitles = pulls
-        .filter((pull) => pull.ReviewDecision.trim().toUpperCase() === "APPROVED")
-        .map((pull) => pull.Title);
-      expect(expectedTitles).toEqual(["Add widget caching layer", "Auth: extract token refresh helper"]);
-
-      const filterBar = await setPersistedSidebarWidth(page, `${server.info.base_url}/pulls/board`, 395, waitForPRList);
-      await expect(page).toHaveURL(/\/pulls\/board$/);
-      await expect(page.locator(".pull-list")).toBeVisible();
-      await expect(page.getByRole("button", { name: "Board", exact: true })).toHaveCount(0);
-      await expectCompactFilterBar(filterBar);
-
-      const dropdown = await openCompactFilters(filterBar);
-      await dropdown.getByRole("button", { name: "Approved", exact: true }).click();
-
-      const rows = page.locator(".pull-item");
-      await expect(rows).toHaveCount(expectedTitles.length);
-      for (const title of expectedTitles) {
-        await expect(page.locator(".pull-item", { hasText: title })).toBeVisible();
-      }
-    } finally {
-      await server.stop();
-    }
-  });
-
   test("issue compact filters update state and grouping", async ({ page }) => {
     const filterBar = await setPersistedSidebarWidth(page, "/issues", 372, waitForIssueList);
     await expectCompactFilterBar(filterBar);

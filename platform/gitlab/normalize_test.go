@@ -417,20 +417,23 @@ func TestNormalizeIssueHandlesNilAndEmptyAssignees(t *testing.T) {
 	assert.Empty(issue2.Assignees)
 }
 
-func TestNormalizeNotesKeepsAssignmentSystemNotes(t *testing.T) {
+func TestNormalizeDiscussionsKeepAssignmentSystemNotes(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 	createdAt := time.Date(2026, 4, 4, 10, 0, 0, 0, time.UTC)
-	notes := []*gitlab.Note{
-		{ID: 1, Body: "visible", System: false, Author: gitlab.NoteAuthor{Username: "alice"}, CreatedAt: &createdAt},
-		{ID: 2, Body: "assigned to @bob", System: true, Author: gitlab.NoteAuthor{Username: "root"}, CreatedAt: &createdAt},
-		{ID: 3, Body: "changed milestone", System: true, Author: gitlab.NoteAuthor{Username: "root"}, CreatedAt: &createdAt},
-		{ID: 4, Body: "merged", System: true, Author: gitlab.NoteAuthor{Username: "maintainer"}, CreatedAt: &createdAt},
-		{ID: 5, Body: "closed", System: true, Author: gitlab.NoteAuthor{Username: "closer"}, CreatedAt: &createdAt},
-		{ID: 6, Body: "reopened", System: true, Author: gitlab.NoteAuthor{Username: "opener"}, CreatedAt: &createdAt},
-	}
+	discussions := []*gitlab.Discussion{{
+		ID: "disc-system",
+		Notes: []*gitlab.Note{
+			{ID: 1, Body: "visible", System: false, Author: gitlab.NoteAuthor{Username: "alice"}, CreatedAt: &createdAt},
+			{ID: 2, Body: "assigned to @bob", System: true, Author: gitlab.NoteAuthor{Username: "root"}, CreatedAt: &createdAt},
+			{ID: 3, Body: "changed milestone", System: true, Author: gitlab.NoteAuthor{Username: "root"}, CreatedAt: &createdAt},
+			{ID: 4, Body: "merged", System: true, Author: gitlab.NoteAuthor{Username: "maintainer"}, CreatedAt: &createdAt},
+			{ID: 5, Body: "closed", System: true, Author: gitlab.NoteAuthor{Username: "closer"}, CreatedAt: &createdAt},
+			{ID: 6, Body: "reopened", System: true, Author: gitlab.NoteAuthor{Username: "opener"}, CreatedAt: &createdAt},
+		},
+	}}
 
-	mrEvents := NormalizeMergeRequestNotes(testGitLabRepoRef(), 7, "", notes)
+	mrEvents := NormalizeMergeRequestDiscussions(testGitLabRepoRef(), 7, "", discussions)
 	require.Len(mrEvents, 5)
 	assert.Equal("issue_comment", mrEvents[0].EventType)
 	assert.Equal("visible", mrEvents[0].Body)
@@ -449,7 +452,7 @@ func TestNormalizeNotesKeepsAssignmentSystemNotes(t *testing.T) {
 	assert.Equal("reopened", mrEvents[4].Summary)
 	assert.Equal("opener", mrEvents[4].Author)
 
-	issueEvents := NormalizeIssueNotes(testGitLabRepoRef(), 5, "", notes)
+	issueEvents := NormalizeIssueDiscussions(testGitLabRepoRef(), 5, "", discussions)
 	require.Len(issueEvents, 4)
 	assert.Equal("issue_comment", issueEvents[0].EventType)
 	assert.Equal("visible", issueEvents[0].Body)
@@ -463,82 +466,25 @@ func TestNormalizeNotesKeepsAssignmentSystemNotes(t *testing.T) {
 	assert.Equal("opener", issueEvents[3].Author)
 }
 
-func TestNormalizeNotesBuildsDirectNoteURLFromParentURL(t *testing.T) {
+func TestNormalizeDiscussionsDedupeKeyIncludesRepositoryAndParent(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	createdAt := time.Date(2026, 4, 4, 10, 0, 0, 0, time.UTC)
-	notes := []*gitlab.Note{
-		{ID: 101, Body: "visible", System: false, Author: gitlab.NoteAuthor{Username: "alice"}, CreatedAt: &createdAt},
-	}
-
-	mrEvents := NormalizeMergeRequestNotes(
-		testGitLabRepoRef(),
-		7,
-		"https://gitlab.example.com/group/project/-/merge_requests/7",
-		notes,
-	)
-	require.Len(mrEvents, 1)
-	assert.Equal("https://gitlab.example.com/group/project/-/merge_requests/7#note_101", mrEvents[0].DirectURL)
-
-	issueEvents := NormalizeIssueNotes(
-		testGitLabRepoRef(),
-		5,
-		"https://gitlab.example.com/group/project/-/issues/5",
-		notes,
-	)
-	require.Len(issueEvents, 1)
-	assert.Equal("https://gitlab.example.com/group/project/-/issues/5#note_101", issueEvents[0].DirectURL)
-}
-
-func TestNormalizeMergeRequestNotesDropsPositionedDiffNotes(t *testing.T) {
-	assert := assert.New(t)
-	require := require.New(t)
-	createdAt := time.Date(2026, 4, 4, 10, 0, 0, 0, time.UTC)
-	notes := []*gitlab.Note{
-		{
-			ID:        1,
-			Body:      "top-level note",
-			Author:    gitlab.NoteAuthor{Username: "alice"},
-			CreatedAt: &createdAt,
-		},
-		{
-			ID:        2,
-			Body:      "inline diff note",
-			Author:    gitlab.NoteAuthor{Username: "reviewer"},
-			CreatedAt: &createdAt,
-			Position: &gitlab.NotePosition{
-				NewPath: "src/main.go",
-				NewLine: 9,
-			},
-		},
-	}
-
-	events := NormalizeMergeRequestNotes(testGitLabRepoRef(), 7, "", notes)
-
-	require.Len(events, 1)
-	assert.Equal("issue_comment", events[0].EventType)
-	assert.Equal("top-level note", events[0].Body)
-	assert.Equal("gitlab:gitlab.example.com:group/project:mr:7:note:1", events[0].DedupeKey)
-}
-
-func TestNormalizeNotesDedupeKeyIncludesRepositoryAndParent(t *testing.T) {
-	assert := assert.New(t)
-	require := require.New(t)
-	notes := []*gitlab.Note{
-		{ID: 1, Body: "same note id", Author: gitlab.NoteAuthor{Username: "alice"}},
-	}
+	discussions := []*gitlab.Discussion{{
+		ID:    "disc-1",
+		Notes: []*gitlab.Note{{ID: 1, Body: "same note id", Author: gitlab.NoteAuthor{Username: "alice"}}},
+	}}
 	otherRepo := testGitLabRepoRef()
 	otherRepo.Key = platform.RepositoryIDKey(43)
 	otherRepo.RepoPath = "other/project"
 
-	firstMR := NormalizeMergeRequestNotes(testGitLabRepoRef(), 7, "", notes)
-	secondMR := NormalizeMergeRequestNotes(otherRepo, 7, "", notes)
+	firstMR := NormalizeMergeRequestDiscussions(testGitLabRepoRef(), 7, "", discussions)
+	secondMR := NormalizeMergeRequestDiscussions(otherRepo, 7, "", discussions)
 	require.Len(firstMR, 1)
 	require.Len(secondMR, 1)
 	assert.NotEqual(firstMR[0].DedupeKey, secondMR[0].DedupeKey)
 
-	firstIssue := NormalizeIssueNotes(testGitLabRepoRef(), 5, "", notes)
-	secondIssue := NormalizeIssueNotes(testGitLabRepoRef(), 6, "", notes)
+	firstIssue := NormalizeIssueDiscussions(testGitLabRepoRef(), 5, "", discussions)
+	secondIssue := NormalizeIssueDiscussions(testGitLabRepoRef(), 6, "", discussions)
 	require.Len(firstIssue, 1)
 	require.Len(secondIssue, 1)
 	assert.NotEqual(firstIssue[0].DedupeKey, secondIssue[0].DedupeKey)

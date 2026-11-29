@@ -28,21 +28,9 @@ const kataIntegration = vi.hoisted(() => ({
   launch: vi.fn(),
 }));
 
-const appSurfaceProps = vi.hoisted(() => ({
-  palette: null as Record<string, unknown> | null,
-  docs: null as Record<string, unknown> | null,
-  provider: null as Record<string, unknown> | null,
+vi.mock("./lib/Provider.svelte", async () => ({
+  default: (await import("./lib/testing/AppProviderMock.svelte")).default,
 }));
-
-vi.mock("./lib/Provider.svelte", async () => {
-  const ProviderMock = (await import("./lib/testing/AppProviderMock.svelte")).default;
-  return {
-    default: (anchor: Parameters<typeof ProviderMock>[0], props: Parameters<typeof ProviderMock>[1]) => {
-      appSurfaceProps.provider = props as Record<string, unknown>;
-      return ProviderMock(anchor, props);
-    },
-  };
-});
 vi.mock("./lib/views/PRListView.svelte", async () => ({
   default: (await import("./lib/testing/AppNavigationContextProbe.svelte")).default,
 }));
@@ -81,15 +69,9 @@ vi.mock("./lib/components/layout/AppHeader.svelte", async () => ({
 vi.mock("./lib/components/layout/StatusBar.svelte", async () => ({
   default: (await import("./lib/testing/AppViewStub.svelte")).default,
 }));
-vi.mock("./lib/components/keyboard/Palette.svelte", async () => {
-  const Stub = (await import("./lib/testing/AppViewStub.svelte")).default;
-  return {
-    default: (anchor: Parameters<typeof Stub>[0], props: Parameters<typeof Stub>[1]) => {
-      appSurfaceProps.palette = props;
-      return Stub(anchor, props);
-    },
-  };
-});
+vi.mock("./lib/components/keyboard/Palette.svelte", async () => ({
+  default: (await import("./lib/testing/AppViewStub.svelte")).default,
+}));
 vi.mock("./lib/components/keyboard/Cheatsheet.svelte", async () => ({
   default: (await import("./lib/testing/AppViewStub.svelte")).default,
 }));
@@ -118,12 +100,8 @@ vi.mock("./lib/features/docs/DocsFeature.svelte", async () => {
     featureImports.failDocsOnce = false;
     throw new Error("docs chunk unavailable");
   }
-  const Feature = (await import("./lib/testing/AppDocsFeatureMock.svelte")).default;
   return {
-    default: (anchor: Parameters<typeof Feature>[0], props: Parameters<typeof Feature>[1]) => {
-      appSurfaceProps.docs = props as Record<string, unknown>;
-      return Feature(anchor, props);
-    },
+    default: (await import("./lib/testing/AppDocsFeatureMock.svelte")).default,
   };
 });
 vi.mock("./lib/features/docs/DocsFeature.svelte?retry", async () => {
@@ -226,9 +204,6 @@ describe("App feature routes", () => {
     featureImports.failDocsOnce = false;
     startup.autoReady = true;
     startup.readyCallbacks = [];
-    appSurfaceProps.palette = null;
-    appSurfaceProps.docs = null;
-    appSurfaceProps.provider = null;
     kataIntegration.search.mockResolvedValue([]);
     kataIntegration.resolveReference.mockRejectedValue(new Error("reference not resolved"));
     kataIntegration.launch.mockResolvedValue({ available: false, reason: "browser_unavailable" });

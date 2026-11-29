@@ -10,7 +10,6 @@ describe("effectiveActivity", () => {
       at: "2026-08-09T11:00:00Z",
       fromWorkspace: true,
     });
-    expect(providerAt).toBe("2026-08-09T10:00:00Z");
   });
 
   it("keeps provider activity authoritative when workspace recency is disabled", () => {

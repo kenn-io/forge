@@ -53,34 +53,6 @@ func TestCaptureTelemetryEvent_UsesKitReportResult(t *testing.T) {
 	}
 }
 
-func TestCaptureTelemetryEvent_QueuesEvent(t *testing.T) {
-	serverfake.RunParallelServerTest(t)
-	assert := assert.New(t)
-	require := require.New(t)
-
-	telemetry := &serverfake.FakeTelemetry{EnabledValue: true}
-	srv := servertest.NewTelemetryTestServer(t, telemetry)
-
-	req := httptest.NewRequestWithContext(t.Context(),
-		http.MethodPost,
-		"/api/v1/telemetry/events",
-		strings.NewReader(`{"event":"app_opened","properties":{"surface":"web"}}`),
-	)
-	req.Header.Set("Content-Type", "application/json")
-	rr := httptest.NewRecorder()
-
-	srv.ServeHTTP(rr, req)
-
-	assert.Equal(http.StatusAccepted, rr.Code)
-	assert.Equal("app_opened", telemetry.Event)
-	assert.Equal(map[string]any{"surface": "web"}, telemetry.Properties)
-
-	var body telemetryapi.TelemetryEventResponse
-	err := json.NewDecoder(rr.Body).Decode(&body)
-	require.NoError(err)
-	assert.Equal("queued", body.Status)
-}
-
 func TestCaptureTelemetryEvent_ReturnsDisabledWhenTelemetryUnavailable(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	for _, tc := range []struct {

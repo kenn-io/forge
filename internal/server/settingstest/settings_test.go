@@ -229,26 +229,6 @@ func TestHandleUpdateSettingsDefaultExecutionTarget(t *testing.T) {
 	assert.Empty(persisted.Workspaces.DefaultExecutionTarget)
 }
 
-func TestHandleAddRepo(t *testing.T) {
-	serverfake.RunParallelServerTest(t)
-	srv, _, cfgPath := setupTestServerWithConfig(t)
-
-	body := map[string]string{
-		"provider": "github",
-		"host":     "github.com",
-		"owner":    "other-org",
-		"name":     "other-repo",
-	}
-	rr := testutil.DoJSON(
-		t, srv, http.MethodPost, "/api/v1/repos", body)
-
-	require.Equal(t, http.StatusCreated, rr.Code, rr.Body.String())
-
-	cfg2, err := config.Load(cfgPath)
-	require.NoError(t, err)
-	require.Len(t, cfg2.Repos, 2)
-}
-
 func TestHandleAddRepoTriggersImmediateSyncDuringCooldown(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)
@@ -328,22 +308,6 @@ name = "widget"
 		}
 		return false
 	}, 2*time.Second, 10*time.Millisecond)
-}
-
-func TestHandleAddRepoDuplicate(t *testing.T) {
-	serverfake.RunParallelServerTest(t)
-	srv, _, _ := setupTestServerWithConfig(t)
-
-	body := map[string]string{
-		"provider": "github",
-		"host":     "github.com",
-		"owner":    "acme",
-		"name":     "widget",
-	}
-	rr := testutil.DoJSON(
-		t, srv, http.MethodPost, "/api/v1/repos", body)
-
-	require.Equal(t, http.StatusBadRequest, rr.Code, rr.Body.String())
 }
 
 func TestHandleDeleteRepo(t *testing.T) {

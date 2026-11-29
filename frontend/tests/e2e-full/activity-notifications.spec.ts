@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { startIsolatedE2EServer, startIsolatedE2EServerWithOptions } from "./support/e2eServer";
+import { startIsolatedE2EServer } from "./support/e2eServer";
 
 // Notifications no longer have a dedicated inbox; they are merged into
 // the Activity feed as rows labelled by their reason, with a

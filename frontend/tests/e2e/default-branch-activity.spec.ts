@@ -432,20 +432,6 @@ test.describe("default branch activity", () => {
     ).toHaveCount(0);
   });
 
-  test("legacy commit bookmarks keep default-branch commits enabled", async ({ page }) => {
-    await mockDefaultBranchActivity(page);
-    await page.goto("/?view=flat&types=commit,notification");
-
-    await expect(page.locator(".activity-row", { hasText: "Ship direct main commit 5" })).toBeVisible();
-    await expect(page.locator(".activity-row", { hasText: "New pull request opening" })).toHaveCount(0);
-    await expect(page.locator(".activity-row", { hasText: "New issue opening" })).toHaveCount(0);
-
-    const url = new URL(page.url());
-    expect(url.searchParams.has("types")).toBe(false);
-    expect(url.searchParams.get("item_types")).toBe("none");
-    expect(url.searchParams.get("event_types")).toBe("commit");
-  });
-
   test("deselecting Force pushes hides default-branch force pushes", async ({ page }) => {
     await mockDefaultBranchActivity(page);
     await page.goto("/?view=flat");

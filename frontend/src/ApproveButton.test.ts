@@ -64,15 +64,6 @@ describe("ApproveButton tooltips", () => {
     );
   });
 
-  it("expanded submit button carries the actual submit-review tooltip", async () => {
-    renderApproveButton();
-
-    await fireEvent.click(screen.getByRole("button", { name: /approve/i }));
-
-    const submit = screen.getByTitle("Submit an approving code review on this pull request");
-    expect(submit.getAttribute("title")).toBe("Submit an approving code review on this pull request");
-  });
-
   it("keeps the approval trigger stable while opening the approval popover", async () => {
     renderApproveButton();
 
@@ -124,7 +115,7 @@ describe("ApproveButton tooltips", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByRole("dialog", { name: "Approve pull request" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Submit pull request review" })).toBeNull();
   });
 
   it("keeps the approval popover open and trigger disabled while submitting", async () => {

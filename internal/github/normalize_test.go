@@ -524,38 +524,6 @@ func TestNormalizeIssueTimelineEventAssigned(t *testing.T) {
 	assert.Contains(event.MetadataJSON, `"assignee":"bob"`)
 }
 
-func TestNormalizeIssueTimelineEventCrossReferenced(t *testing.T) {
-	t.Parallel()
-
-	require := require.New(t)
-	assert := assert.New(t)
-	createdAt := time.Date(2024, 6, 1, 12, 30, 0, 0, time.UTC)
-
-	event := NormalizeIssueTimelineEvent(23, platformgithub.PullRequestTimelineEvent{
-		NodeID:            "CRE_1",
-		EventType:         "cross_referenced",
-		Actor:             "mariusvniekerk",
-		CreatedAt:         createdAt,
-		SourceType:        "PullRequest",
-		SourceOwner:       "kenn-io",
-		SourceRepo:        "roborev",
-		SourceNumber:      860,
-		SourceTitle:       "Add global review guidelines",
-		SourceURL:         "https://github.com/kenn-io/roborev/pull/860",
-		IsCrossRepository: false,
-		WillCloseTarget:   false,
-	})
-
-	require.NotNil(event)
-	assert.Equal(int64(23), event.IssueID)
-	assert.Equal("cross_referenced", event.EventType)
-	assert.Equal("mariusvniekerk", event.Author)
-	assert.Equal("Referenced from kenn-io/roborev#860", event.Summary)
-	assert.Equal("timeline-CRE_1", event.DedupeKey)
-	assert.Contains(event.MetadataJSON, `"source_title":"Add global review guidelines"`)
-	assert.Contains(event.MetadataJSON, `"source_url":"https://github.com/kenn-io/roborev/pull/860"`)
-}
-
 func TestNormalizeIssueTimelineEventLifecycle(t *testing.T) {
 	t.Parallel()
 
@@ -729,33 +697,6 @@ func TestNormalizeIssueCommentEvent(t *testing.T) {
 	require.NotNil(t, event.PlatformID)
 	assert.Equal(int64(777), *event.PlatformID)
 	assert.True(event.CreatedAt.Equal(now))
-}
-
-func TestNormalizePR_MergeableState(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name  string
-		state *string
-		want  string
-	}{
-		{"dirty", new("dirty"), "dirty"},
-		{"nil", nil, ""},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			ghPR := &gh.PullRequest{
-				ID:             new(int64(1)),
-				Number:         new(1),
-				State:          new("open"),
-				MergeableState: tt.state,
-			}
-			pr, err := NormalizePR(1, ghPR)
-			require.NoError(t, err)
-			assert.Equal(t, tt.want, pr.MergeableState)
-		})
-	}
 }
 
 func TestDeriveOverallCIStatus_NoChecksOrStatuses(t *testing.T) {

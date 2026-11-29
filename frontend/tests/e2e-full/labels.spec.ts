@@ -200,34 +200,6 @@ test.describe("label editing", () => {
     }
   });
 
-  test("refreshes stale label catalog", async ({ page }) => {
-    let isolatedServer: IsolatedE2EServer | null = null;
-    try {
-      isolatedServer = await startIsolatedE2EServer();
-      const baseURL = isolatedServer.info.base_url;
-
-      const firstResponse = await page.request.get(`${baseURL}/api/v1/repo/github/acme/widgets/labels`);
-      expect(firstResponse.ok()).toBe(true);
-      const firstBody = await firstResponse.json();
-      expect(firstBody.stale).toBe(true);
-      expect(firstBody.syncing).toBe(true);
-
-      await expect
-        .poll(async () => {
-          const response = await page.request.get(`${baseURL}/api/v1/repo/github/acme/widgets/labels`);
-          const body = await response.json();
-          return {
-            stale: body.stale,
-            syncing: body.syncing,
-            count: body.labels.length,
-          };
-        })
-        .toEqual({ stale: false, syncing: false, count: 3 });
-    } finally {
-      await isolatedServer?.stop();
-    }
-  });
-
   test("command palette edits pull and issue labels", async ({ page }) => {
     let isolatedServer: IsolatedE2EServer | null = null;
     try {

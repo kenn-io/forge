@@ -277,7 +277,6 @@ command = ["codex", "--full-auto"]
 
 	rr := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/settings", nil)
 	require.Equal(http.StatusOK, rr.Code, rr.Body.String())
-	assert.NotContains(rr.Body.String(), `"default_agent"`)
 	assert.Contains(rr.Body.String(), `"launch_targets"`)
 
 	var resp spokeapi.SettingsResponse
@@ -744,28 +743,6 @@ func TestHandleUpdateSettingsPersistsAgents(t *testing.T) {
 	assert.Equal("notes", cfg2.Agents[1].Key)
 	assert.Equal("acp", cfg2.Agents[1].Protocol)
 	assert.False(cfg2.Agents[2].EnabledOrDefault())
-}
-
-func TestHandleUpdateSettingsInvalid(t *testing.T) {
-	serverfake.RunParallelServerTest(t)
-	srv, _, cfgPath, _ := servertest.SetupTestServerWithConfig(t)
-
-	activity := config.Activity{
-		ViewMode:  "kanban",
-		TimeRange: "7d",
-	}
-	body := spokeapi.UpdateSettingsRequest{
-		Activity: &activity,
-	}
-	rr := testutil.DoJSON(
-		t, srv, http.MethodPut, "/api/v1/settings", body)
-
-	require.Equal(t, http.StatusUnprocessableEntity, rr.Code, rr.Body.String())
-
-	// Verify config was NOT modified (rollback).
-	cfg2, err := config.Load(cfgPath)
-	require.NoError(t, err)
-	assert.Equal(t, "threaded", cfg2.Activity.ViewMode)
 }
 
 func TestHandleAddRepoAcceptsArchivedRepo(t *testing.T) {

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { mockPullFixture } from "../../src/test/mockApiFetch";
 import { mockApi, mockSettings as defaultSettings } from "./support/mockApi";
 
 const REPO = {
@@ -295,6 +296,77 @@ test.describe("threaded activity columns", () => {
     expect(restyled.length).toBeGreaterThan(0);
     // Each row is several elements, so restyling every row would touch hundreds.
     expect(Math.max(...restyled)).toBeLessThan(rows);
+  });
+
+  test("uses the same repo chip color across the PRs table and Activity threaded/flat views", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await mockSettings(page);
+    const repoWithId = { ...REPO, platform_repo_id: 42 };
+    const pull = {
+      ...mockPullFixture(42),
+      Title: "Align repo chip colors",
+      repo: { ...mockPullFixture(42).repo, platform_repo_id: 42 },
+    };
+    await page.route("**/api/v1/pulls**", async (route) => {
+      if (new URL(route.request().url()).pathname !== "/api/v1/pulls") return route.fallback();
+      await route.fulfill({ json: [pull] });
+    });
+    await mockActivity(page, [
+      {
+        ...itemEvent({
+          id: "evt-color-pr",
+          number: 42,
+          type: "comment",
+          author: "alice",
+          authorName: "Alice",
+          createdAt: "2026-04-27T12:00:00Z",
+          title: pull.Title,
+        }),
+        repo: repoWithId,
+      },
+      {
+        ...branchCommit({
+          id: "evt-color-branch",
+          author: "alice",
+          authorName: "Alice",
+          createdAt: "2026-04-27T11:55:00Z",
+          bodyPreview: "Direct main commit",
+          sha: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+        }),
+        repo: repoWithId,
+      },
+    ]);
+    await page.addInitScript(() => {
+      localStorage.setItem("kenn-forge:pullListLayout", "table");
+      localStorage.setItem("kenn-forge:groupingMode", "flat");
+      localStorage.setItem("kenn-forge-sidebar-width", "900");
+    });
+
+    const readChipColors = async (selector: string) =>
+      page
+        .locator(selector)
+        .first()
+        .evaluate((el) => {
+          const style = getComputedStyle(el);
+          return { color: style.color, backgroundColor: style.backgroundColor };
+        });
+
+    await page.goto("/pulls");
+    await expect(page.locator(".pull-item--table .repo-chip").first()).toBeVisible();
+    const prChip = await readChipColors(".pull-item--table .repo-chip");
+
+    await page.goto("/?view=threaded");
+    await expect(page.locator(".item-row:not(.branch-activity-row) .repo-chip").first()).toBeVisible();
+    const threadedItemChip = await readChipColors(".item-row:not(.branch-activity-row) .repo-chip");
+    const threadedBranchChip = await readChipColors(".branch-activity-row .repo-chip");
+
+    await page.goto("/?view=flat");
+    await expect(page.locator(".activity-row .repo-chip").first()).toBeVisible();
+    const flatChip = await readChipColors(".activity-row .repo-chip");
+
+    expect(threadedItemChip).toEqual(prChip);
+    expect(threadedBranchChip).toEqual(prChip);
+    expect(flatChip).toEqual(prChip);
   });
 
   for (const width of [320, 360]) {

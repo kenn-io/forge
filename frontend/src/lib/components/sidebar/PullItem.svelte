@@ -11,7 +11,7 @@
   import PullStatusIcons from "../shared/PullStatusIcons.svelte";
   import AgentStatusIndicator from "../shared/AgentStatusIndicator.svelte";
   import SidebarTitlePopover from "./SidebarTitlePopover.svelte";
-  import { repoIdentityKey } from "../../utils/repo-label.js";
+  import { repoColorKey } from "../../utils/repo-label.js";
   import { effectiveActivity } from "../../utils/effective-activity.js";
 
   const { pulls, activity } = getStores();
@@ -99,7 +99,7 @@
   };
 
   const labels = $derived(pr.labels ?? []);
-  const repoColorKey = $derived(repoIdentityKey({
+  const colorKey = $derived(repoColorKey({
     provider: pr.repo.provider,
     platformHost: pr.repo.platform_host,
     owner: pr.repo.owner,
@@ -160,7 +160,7 @@
     <ItemTableCells
       repo={showRepo && pulls.isTablePartShown("repo") ? {
         label: pr.repo.name,
-        colorKey: repoColorKey,
+        colorKey,
         isPrivate: pr.repo.private,
         title: `${pr.repo.platform_host}/${pr.repo.repo_path || `${pr.repo.owner}/${pr.repo.name}`}`,
       } : undefined}
@@ -192,7 +192,7 @@
     <div class="meta-row">
       <span class="meta-left">
         {#if showRepo}
-          <span class="repo-name" style={`color: ${hashColor(repoColorKey)}`} title={repoLabel}>{repoLabel}</span>
+          <span class="repo-name" style={`color: ${hashColor(colorKey)}`} title={repoLabel}>{repoLabel}</span>
           <RepoPrivateIcon isPrivate={pr.repo.private} />
           <span class="meta-sep">·</span>
         {/if}

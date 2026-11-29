@@ -43,6 +43,7 @@
   } from "../utils/time.js";
   import {
     createRepoLabelFormatter,
+    repoColorKey,
     type RepoLabelIdentity,
   } from "../utils/repo-label.js";
   import { Chip, type ChipTone } from "@kenn-io/kit-ui";
@@ -677,7 +678,7 @@
             {@const rep = isCollapsedActivityRow(row) ? row.representative : row}
             {@const repo = {
               label: repoLabel(rep),
-              colorKey: `${rep.repo_owner}/${rep.repo_name}`,
+              colorKey: repoColorKey(activityRepoIdentity(rep)),
               isPrivate: rep.repo.private,
             }}
             <!-- svelte-ignore a11y_click_events_have_key_events -->

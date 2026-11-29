@@ -17,8 +17,9 @@ import (
 // generation the coordinator holds.
 func supervisedACP(t *testing.T) (*ACP, uint64) {
 	t.Helper()
+	recordPath := filepath.Join(t.TempDir(), "session.json")
 	agent := newDetachedACP(t)
-	agent.recordPath = filepath.Join(t.TempDir(), "session.json")
+	agent.recordPath = recordPath
 	require.NoError(t, agent.Command(ACPCommand{Type: "supervise", Supervisor: "coordinator"}))
 	supervision := publishedACPState(t, agent).Supervision
 	require.NotNil(t, supervision)
@@ -368,8 +369,9 @@ func TestACPTakenOverChatContinuesWhenTheAgentCannotReload(t *testing.T) {
 // Every prompt tells the agent who sent it under _meta.forge, since ACP has
 // no notion of several senders.
 func TestACPPromptsNameTheirSenderToTheAgent(t *testing.T) {
+	recordPath := filepath.Join(t.TempDir(), "session.json")
 	agent, peer := newScriptedACP(t)
-	agent.recordPath = filepath.Join(t.TempDir(), "session.json")
+	agent.recordPath = recordPath
 	require.NoError(t, agent.Command(ACPCommand{Type: "prompt", Text: "mine", ID: "ui"}))
 	peer.endTurn(acpsdk.StopReasonEndTurn)
 	require.Eventually(t, func() bool { return !publishedACPState(t, agent).Busy }, time.Second, time.Millisecond)
@@ -532,8 +534,9 @@ func TestACPQueuedCoordinatorPromptRunsAfterSupervisionEnds(t *testing.T) {
 // Ending supervision while a coordinator's queued prompt is being sent leaves
 // it sent; only its allowance is dropped.
 func TestACPTakeoverDuringAQueuedWriteLeavesItSent(t *testing.T) {
+	recordPath := filepath.Join(t.TempDir(), "session.json")
 	agent, peer := newScriptedACP(t)
-	agent.recordPath = filepath.Join(t.TempDir(), "session.json")
+	agent.recordPath = recordPath
 	require.NoError(t, agent.Command(ACPCommand{Type: "supervise", Supervisor: "coordinator"}))
 	require.NoError(t, agent.Command(ACPCommand{Type: "prompt", Text: "work", ID: "running", Generation: 1}))
 	require.NoError(t, agent.Command(ACPCommand{Type: "prompt", Text: "next", ID: "c1", Generation: 1, AllowanceMillis: 60000}))

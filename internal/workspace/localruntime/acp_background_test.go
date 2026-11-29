@@ -70,10 +70,11 @@ func acpTerminalExit(t *testing.T, agent *ACP, id string) {
 
 func TestACPWorksWhileABackgroundCommandRunsAndTheTurnItStarts(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		recordPath := filepath.Join(t.TempDir(), "chat.json")
 		agent, peer := newScriptedACP(t)
 		// A saved, loadable session is what lets an idle chat park.
 		agent.loadSession = true
-		agent.recordPath = filepath.Join(t.TempDir(), "chat.json")
+		agent.recordPath = recordPath
 		require.True(t, acpParkable(agent))
 		require.NoError(t, agent.Prompt("run the tests in the background", ACPSender{Kind: ACPSenderUser}))
 		acpTerminalCall(t, agent, "bg")
@@ -130,9 +131,10 @@ func acpCodexCommandExit(t *testing.T, agent *ACP, id string) {
 
 func TestACPWorksWhileACodexCommandOutlivesItsTurn(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		recordPath := filepath.Join(t.TempDir(), "chat.json")
 		agent, peer := newScriptedACP(t)
 		agent.loadSession = true
-		agent.recordPath = filepath.Join(t.TempDir(), "chat.json")
+		agent.recordPath = recordPath
 		require.NoError(t, agent.Prompt("push the branch", ACPSender{Kind: ACPSenderUser}))
 		acpCodexCommand(t, agent, "push")
 		acpCodexCommand(t, agent, "quick")

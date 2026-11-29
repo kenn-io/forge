@@ -765,7 +765,36 @@ func (d *DB) ListActivitySubjects(
 	return listActivitySubjectsWithQueryer(ctx, d.roStmts, opts)
 }
 
+// listActivitySubjectsWithQueryer reads the newest day first and returns that
+// read when it fills the page, since every other row sorts below the cut.
+// A short page rereads the whole window rather than joining two reads, which a
+// sync between them could make disagree. Search, measured slower when split,
+// and a non-UTC Since, which SQL compares as text, read once.
 func listActivitySubjectsWithQueryer(
+	ctx context.Context, queryer queryer, opts ListActivitySubjectsOpts,
+) ([]ActivitySubject, error) {
+	hi := time.Now().UTC()
+	if opts.Before != nil {
+		before, err := parseDBTime(opts.Before.ActivityAt)
+		if err != nil {
+			return queryActivitySubjects(ctx, queryer, opts)
+		}
+		hi = before
+	}
+	cut := hi.Add(-24 * time.Hour)
+	if opts.Search != "" || opts.Since == nil || !opts.Since.Before(cut) || opts.Since.Location() != time.UTC {
+		return queryActivitySubjects(ctx, queryer, opts)
+	}
+	recent := opts
+	recent.Since = &cut
+	subjects, err := queryActivitySubjects(ctx, queryer, recent)
+	if err != nil || len(subjects) >= activityLimit(opts.Limit) {
+		return subjects, err
+	}
+	return queryActivitySubjects(ctx, queryer, opts)
+}
+
+func queryActivitySubjects(
 	ctx context.Context, queryer queryer, opts ListActivitySubjectsOpts,
 ) ([]ActivitySubject, error) {
 	limit := opts.Limit

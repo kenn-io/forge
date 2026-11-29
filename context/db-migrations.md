@@ -1,10 +1,12 @@
 # Database Migrations
 
 Use this document before creating, editing, reviewing, or validating database
-schema migrations.
-
-- **Shipped migrations are immutable.** A migration has shipped when it exists on `origin/main`, a tag or release branch, or a production database; correct it with a new forward migration.
-- **Each PR introduces at most one migration.** Amend a PR-local migration in place instead of stacking fix-ups.
+schema migrations in `internal/db/migrations/` (`NNNNNN_description.{up,down}.sql`).
+Shared migration policy (direct forward migrations, shipped-migration
+immutability, one migration per PR amended in place, no unshipped compatibility
+shims, live-database isolation, and structural-only SQL constraints) lives in
+`CONSTITUTION.md` (`kenn-io/constitution`) and `db-migration-discipline`. This
+document covers Forge-specific mechanics.
 
 ## History Checks
 
@@ -13,8 +15,6 @@ schema migrations.
 - In GitHub's synthetic PR merge checkout it compares against the merge's first parent, so
   target-branch migrations added after the PR opened count as inherited, not new
   (`tools/migrationhistorycheck/main.go::pullRequestComparisonRef`).
-- Refresh tags and release branches before deciding a migration is PR-local; when
-  uncertain, treat it as immutable.
 - Two PRs can each pass and still merge the same migration number, which stops
   golang-migrate from loading any migration.
 - The commit hook checks only staged migrations, so it cannot see a number main takes
@@ -28,22 +28,18 @@ schema migrations.
 
 ## Rules
 
-- Applying a PR-local migration to a resettable local or preview database does not make it immutable; reset that database after rewriting the migration.
-- Do not add compatibility columns, dual-read/write paths, repair gates, or backfills for schema states that have never shipped. Amend the PR-local migration and current code paths directly.
 - Keep `.down.sql` honest: if data cleanup is one-way, say so and undo only reversible schema artifacts.
 - Retiring manual kanban states authorizes discarding their values and metadata for
   PRs and issues; it does not authorize changing provider lifecycle, automerge,
   merge queues, or unrelated user data.
 - Validate migrations through `db.Open()` and application-level tests; do not test `golang-migrate` internals.
 - Do not add fill, repair, or validation triggers as a shortcut around fixing write paths or rebuilding a SQLite table when a real schema invariant is required.
-- Do not add SQL `CHECK` constraints to enforce application invariants;
-  express them in Go types and write-path validation (maintainer decision,
-  `internal/db/types.go::ActiveRepo`).
 - SQLite `CHECK` accepts a `NULL` result; assert `IS NOT NULL` before validating a
   conditionally required nullable value
   (`internal/db/migrations/000048_kata_issue_links.up.sql:16`).
 - Kit `sqlcheck` is disabled because existing `CHECK` constraints are intentional
-  (`.golangci.overlay.yml`).
+  (`.golangci.overlay.yml`; new application invariants still live in Go types and
+  write-path validation, `internal/db/types.go::ActiveRepo`).
 - A SQLite parent-table rebuild must drop and recreate dependent triggers, and
   foreign keys must be disabled before golang-migrate starts its transaction
   (`internal/db/migrations.go::runRepositoryCatalogMigration`).
@@ -105,4 +101,3 @@ preparation boundary.
 - [ ] Foreign-key child rows are moved or merged before parent rows are deleted, unless the product decision deletes the parent and its owned state as one unit.
 - [ ] Unique-index conflicts are handled intentionally: true duplicates are deleted, non-duplicate children are preserved.
 - [ ] `PRAGMA integrity_check` and `PRAGMA foreign_key_check` are clean on migrated test data.
-- [ ] Any real-data validation uses a copy or SQLite backup, never the live database.

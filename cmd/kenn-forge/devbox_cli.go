@@ -103,10 +103,12 @@ func newDevboxCommand(run serve.Runner) *cobra.Command {
 }
 
 func runDevboxGitHub(ctx context.Context, command *cobra.Command, socket, repository string, args []string) error {
-	if args[0] != "pr" || !strings.Contains(" create edit comment view list checks close reopen ready ", " "+args[1]+" ") {
+	const supportedCommands = " create edit comment view list checks close reopen ready "
+	const authorCommands = " close reopen ready "
+	if args[0] != "pr" || !strings.Contains(supportedCommands, " "+args[1]+" ") {
 		return errors.New("supported GitHub commands: pr create, edit, comment, view, list, checks, close, reopen, ready")
 	}
-	checkAuthor := strings.Contains(" close reopen ready ", " "+args[1]+" ")
+	checkAuthor := strings.Contains(authorCommands, " "+args[1]+" ")
 	selector, repo, actionFlags := "", "", []string(nil)
 	if checkAuthor {
 		var help bool

@@ -423,6 +423,7 @@ func TestACPReloadOfSessionTheAgentNeverStored(t *testing.T) {
 }
 
 func testACPReloadsSavedSession(t *testing.T, sessions, noticeText string, park bool) {
+	t.Helper()
 	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
 	t.Setenv("KENN_FORGE_ACP_FIXTURE", "1")
 	dir := t.TempDir()
@@ -1039,7 +1040,7 @@ func TestACPRestoreReportsAnOwnerThatListensButNeverAnswers(t *testing.T) {
 	serve(late)
 
 	// Allow scheduling overhead while requiring each start to use one attach timeout.
-	watchdog := time.After(acpAttachTimeout + 10*time.Second) //nolint:kennlint // deadlinetest: a start must end within one attach timeout
+	watchdog := time.After(acpAttachTimeout + 10*time.Second)
 	for name, restored := range map[string]<-chan error{"late": restoredLate, "listening": restoredListening} {
 		select {
 		case err := <-restored:

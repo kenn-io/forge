@@ -2,7 +2,7 @@ package httpapi
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"log/slog"
 	"strings"
 
@@ -14,7 +14,7 @@ import (
 
 func NormalizeImportPlatform(provider, host string) (platform.Kind, string, error) {
 	if strings.TrimSpace(provider) == "" {
-		return "", "", fmt.Errorf("provider is required")
+		return "", "", errors.New("provider is required")
 	}
 	kind, err := platform.NormalizeKind(provider)
 	if err != nil {

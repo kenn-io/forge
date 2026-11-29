@@ -223,7 +223,7 @@ func TestCommentVisibilityRefreshPreservesActorType(t *testing.T) {
 
 // An instance exports recent pulls for each of its repositories in turn, so a
 // read that walks the whole event table costs the store's size every time.
-func TestRecentPullSnapshotEventReadsUseIndexes(t *testing.T) { //nolint:tparallel // subtests share the seeded database and its planner statistics.
+func TestRecentPullSnapshotEventReadsUseIndexes(t *testing.T) {
 	database := openTestDB(t)
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	role := "MEMBER"

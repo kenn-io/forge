@@ -603,6 +603,9 @@ func sendToT3CodeThread(ctx context.Context, thread string, command localruntime
 	if errors.Is(err, exec.ErrNotFound) {
 		return errors.New("t3 isn't on the Forge daemon's PATH, so Forge can't send this prompt to the agent's T3 Code thread")
 	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return errors.New("T3 Code didn't answer in time. Check that T3 Code is running, then send again")
+	}
 	if message := strings.TrimSpace(string(output)); message != "" {
 		return fmt.Errorf("T3 Code: %s", message)
 	}

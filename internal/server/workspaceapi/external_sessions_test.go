@@ -582,6 +582,15 @@ func TestT3CodeDeliveryFailuresSayWhatToFix(t *testing.T) {
 		assert.EqualError(t, f.handler.deliverToExternalAgent(t.Context(), session, prompt),
 			"T3 Code: Thread is archived and cannot receive messages.")
 	})
+	t.Run("T3 Code does not answer", func(t *testing.T) {
+		bin := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(bin, "t3"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755))
+		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+		defer cancel()
+		assert.EqualError(t, f.handler.deliverToExternalAgent(ctx, session, prompt),
+			"T3 Code didn't answer in time. Check that T3 Code is running, then send again")
+	})
 }
 
 func TestChatStaysReadOnlyWithoutAHerdrPaneAndStartsNothingWhileAgentRuns(t *testing.T) {

@@ -84,6 +84,14 @@ func TestWorkspaceDetailSessionPlacement(t *testing.T) {
 	})
 }
 
+func TestWorkspaceAdoptExternalAgentsIsOptIn(t *testing.T) {
+	cfg, _ := roundTripConfigString(t, "[workspaces]\n")
+	assert.False(t, cfg.Workspaces.AdoptExternalAgents)
+	cfg, saved := roundTripConfigString(t, "[workspaces]\nadopt_external_agents = true\n")
+	assert.True(t, cfg.Workspaces.AdoptExternalAgents)
+	assert.True(t, saved.Workspaces.AdoptExternalAgents)
+}
+
 func TestWorkspaceIdleRuntimeStopHours(t *testing.T) {
 	cfg, saved := roundTripConfigString(t, "[workspaces]\nidle_runtime_stop_hours = 12\n")
 	assert.Equal(t, 12, cfg.Workspaces.IdleRuntimeStopHours)

@@ -74,6 +74,10 @@ back to TOML.
 
 - `airplane_mode` is a false-by-default, node-local preference applied without restart; spoke
   settings never overwrite it with the hub's value (`internal/server/settingsapi/settings_handlers.go::SplitSettingsUpdate`).
+- `workspaces.adopt_external_agents` is a false-by-default, TOML-only, hot-reloaded gate on
+  giving agents started outside Forge a workspace; off, hooks record no new external sessions
+  and the pass adopts none, while chats already following an agent keep working
+  (`internal/server/workspaceapi/external_sessions.go::Handler.runExternalAgentSessionPass`).
 - `activity.use_workspace_activity_for_recency` is one global PR, Issue, and Activity opt-in,
   intentionally false by default and hot-reloaded (`internal/server/streamapi/server.go::PullConfigSnapshot`).
 - `detail.initial_timeline_entry_limit` is a global PR/issue preference; omitted or zero means 50,

@@ -153,26 +153,6 @@ func (p HubReadOnlyPolicy) Apply(result map[string]HostOperationAvailability, re
 	}
 }
 
-// HostKeyedPolicy resolves a per-host policy from the host key before the
-// standard Apply pass. A hub uses it to suppress operations it cannot route
-// to a specific host — enrolled members take writes over the federation
-// proxies, but a host the hub has no route to is read-only.
-// Enrichment consults ForHost when the policy implements it; the returned
-// policy's Apply runs as usual.
-type HostKeyedPolicy interface {
-	AvailabilityPolicy
-	ForHost(hostKey string) AvailabilityPolicy
-}
-
-// policyForHost resolves the effective policy for a remote host.
-func policyForHost(policy AvailabilityPolicy, hostKey string) AvailabilityPolicy {
-	keyed, ok := policy.(HostKeyedPolicy)
-	if !ok {
-		return policy
-	}
-	return keyed.ForHost(hostKey)
-}
-
 // DefaultMutationOps lists the write operations a read-only hub suppresses.
 func DefaultMutationOps() []string {
 	return []string{

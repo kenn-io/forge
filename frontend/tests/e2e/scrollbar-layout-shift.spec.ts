@@ -49,7 +49,7 @@ test("pull request column stays put when an opened chip panel makes the conversa
 
   const opened = await scrollMetrics(scroller);
   expect(opened.scrolls).toBe(true);
-  expect(opened.scrollbarWidth).toBeGreaterThan(0);
+  expect(opened.scrollbarWidth).toBe(0);
   expect((await heading.boundingBox())?.x).toBe(closedBox?.x);
 });
 
@@ -71,7 +71,7 @@ test("issue column stays put when collapsing the description stops the conversat
   await expect(heading).toBeVisible();
   const expanded = await scrollMetrics(scroller);
   expect(expanded.scrolls).toBe(true);
-  expect(expanded.scrollbarWidth).toBeGreaterThan(0);
+  expect(expanded.scrollbarWidth).toBe(0);
   const expandedBox = await heading.boundingBox();
 
   await page.getByRole("button", { name: "Collapse description" }).click();

@@ -3,7 +3,7 @@
   import { workspaceAuthorOptions, workspaceMatchesAuthor } from "../terminal/workspace-author-filter.js";
   import QuerySearchInput from "../shared/QuerySearchInput.svelte";
   import MobileNavMenu from "./MobileNavMenu.svelte";
-  import { copyToClipboard, DiffStats, formatRelativeTime, formatTimestamp, Modal, Spinner, StatusDot, Toggle, Typeahead, type StatusDotStatus } from "@kenn-io/kit-ui";
+  import { copyToClipboard, DiffStats, formatRelativeTime, formatTimestamp, Modal, overlayScrollbars, Spinner, StatusDot, Toggle, Typeahead, type StatusDotStatus } from "@kenn-io/kit-ui";
   import { buildCanonicalProviderItemURL } from "../../utils/item-reference.js";
   import MoreHorizontalIcon from "@lucide/svelte/icons/ellipsis";
   import PlusIcon from "@lucide/svelte/icons/plus";
@@ -530,7 +530,7 @@
     </div>
   {/if}
 
-  <div class="mobile-workspace-list__scroll">
+  <div class="mobile-workspace-list__scroll" {@attach overlayScrollbars({ axis: "y" })}>
     {#if listStatus !== "loaded" && workspaces.length === 0}
       <div class="mobile-workspace-list__state">
         <Spinner size={18} />

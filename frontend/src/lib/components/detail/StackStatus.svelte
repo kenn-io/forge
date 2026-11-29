@@ -16,7 +16,7 @@
     buildPullRequestRoute,
     type PullRequestRouteRef,
   } from "../../routes.js";
-  import { Chip } from "@kenn-io/kit-ui";
+  import { Chip, overlayScrollbars } from "@kenn-io/kit-ui";
   import ItemStateChip from "../shared/ItemStateChip.svelte";
   import type { StoreInstances } from "../../types.js";
 
@@ -295,7 +295,7 @@
 
     {#if showPanel && expanded}
       <div class="stack-collapse">
-        <div class="stack-panel">
+        <div class="stack-panel" {@attach overlayScrollbars({ axis: "both" })}>
           <div class="stack-summary">{summary}</div>
           <div class="stack-rows">
             {#each displayMembers as member, i (member.number)}

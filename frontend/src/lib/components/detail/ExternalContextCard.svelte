@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Card, Chip, Disclosure } from "@kenn-io/kit-ui";
+  import { Button, Card, Chip, Disclosure, overlayScrollbars } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import { untrack } from "svelte";
   import type { ExternalContextAction } from "../../api/generated/models/externalContextAction.js";
@@ -124,7 +124,7 @@
           <Disclosure variant="plain" bind:open>
             {#snippet summary()}Details: <span>{context.card?.summary}</span>{/snippet}
             <div class="context-details">
-              <div class="markdown-body"><MarkdownHtml raw={context.card.markdown} options={{ interactiveTasks: false }} /></div>
+              <div class="markdown-body" {@attach overlayScrollbars({ axis: "both" })}><MarkdownHtml raw={context.card.markdown} options={{ interactiveTasks: false }} /></div>
               {#if bodyActions.length}
                 <div class="context-actions">
                   {#each bodyActions as action (action.id)}{@render actionControl(action)}{/each}

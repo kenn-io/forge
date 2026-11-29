@@ -147,7 +147,7 @@
   :global(.filter-input) { flex: 1; min-width: 220px; }
   :global(.toggle-filter) { white-space: nowrap; }
   :global(.toggle-filter .kit-checkbox__label) { color: var(--text-secondary); }
-  :global(.table-wrap) { overflow: auto; }
+  :global(.table-wrap) { overflow: hidden; }
   :global(.table-wrap .kit-table) { font-size: var(--font-size-sm); }
   :global(.table-wrap th.select-col) { width: 52px; }
   td { padding: 8px 10px; border-bottom: 1px solid var(--border-muted); text-align: left; vertical-align: middle; }

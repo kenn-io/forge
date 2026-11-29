@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Checkbox, NumberInput, SearchInput } from "@kenn-io/kit-ui";
+  import { Checkbox, NumberInput, overlayScrollbars, SearchInput } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import Modal from "../shared/Modal.svelte";
   import { onDestroy, untrack } from "svelte";
@@ -613,7 +613,7 @@
             </button>
           {/if}
         {:else if filteredLocalMonospaceFonts.length > 0}
-          <div class="font-list local">
+          <div class="font-list local" {@attach overlayScrollbars({ axis: "y" })}>
             {#each filteredLocalMonospaceFonts as font (font.family)}
               <button
                 class="font-option"

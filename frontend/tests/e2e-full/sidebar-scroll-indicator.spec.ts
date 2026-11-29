@@ -1,7 +1,5 @@
 import { expect, test, type Locator } from "@playwright/test";
 
-import { authoredScrollbarWidths } from "../support/scrollbarStyles";
-
 async function constrainScrollArea(scrollArea: Locator): Promise<void> {
   await scrollArea.locator("..").evaluate((node) => {
     const root = node as HTMLElement;
@@ -10,7 +8,7 @@ async function constrainScrollArea(scrollArea: Locator): Promise<void> {
   });
 }
 
-test("grouped rail uses native scrollbars with sticky content", async ({ page, browserName }) => {
+test("grouped rail uses zero-gutter overlay scrollbars with sticky content", async ({ page }) => {
   await page.goto("/pulls");
   await expect(page.locator(".pull-item").first()).toBeVisible();
 
@@ -18,20 +16,18 @@ test("grouped rail uses native scrollbars with sticky content", async ({ page, b
   const stickyHeader = scrollArea.locator(".sidebar-group-header").first();
   await constrainScrollArea(scrollArea);
 
-  const initialGeometry = await scrollArea.evaluate((node) => ({
+  await expect(scrollArea).toHaveAttribute("data-kit-overlay-scroll-viewport", "");
+  await expect(scrollArea.locator("..").locator("> .kit-scrollbar--y")).toHaveCount(1);
+
+  const initialGeometry = await scrollArea.evaluate((node: HTMLElement) => ({
     clientHeight: node.clientHeight,
     scrollHeight: node.scrollHeight,
-    scrollbarColor: getComputedStyle(node).scrollbarColor,
+    gutterWidth: node.offsetWidth - node.clientWidth,
     scrollbarWidth: getComputedStyle(node).scrollbarWidth,
-    webkitWidth: getComputedStyle(node, "::-webkit-scrollbar").width,
   }));
   expect(initialGeometry.scrollHeight).toBeGreaterThan(initialGeometry.clientHeight);
-  expect(initialGeometry.scrollbarColor).toBe("auto");
-  expect(await authoredScrollbarWidths(scrollArea)).toEqual([]);
-  if (browserName === "chromium") {
-    expect(initialGeometry.scrollbarWidth).toBe("auto");
-    expect(initialGeometry.webkitWidth).toBe("auto");
-  }
+  expect(initialGeometry.gutterWidth).toBe(0);
+  expect(initialGeometry.scrollbarWidth).toBe("none");
   await expect(stickyHeader).toBeVisible();
 
   await scrollArea.focus();
@@ -39,7 +35,7 @@ test("grouped rail uses native scrollbars with sticky content", async ({ page, b
   await expect.poll(() => scrollArea.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
 });
 
-test("grouped rails share labeled native scroll regions", async ({ page, browserName }) => {
+test("grouped rails share labeled overlay scroll regions", async ({ page }) => {
   const rails = [
     { path: "/pulls", label: "Pull requests" },
     { path: "/issues", label: "Issues" },
@@ -52,14 +48,13 @@ test("grouped rails share labeled native scroll regions", async ({ page, browser
     const scrollArea = scope.getByRole("region", { name: rail.label, exact: true });
     await expect(scrollArea).toBeVisible();
     await expect(scrollArea).toHaveAttribute("tabindex", "0");
-    await expect(scrollArea.locator("..").locator(".kit-scrollbox__indicator")).toHaveCount(0);
-    const scrollbarStyles = await scrollArea.evaluate((node) => ({
-      color: getComputedStyle(node).scrollbarColor,
+    await expect(scrollArea).toHaveAttribute("data-kit-overlay-scroll-viewport", "");
+    const scrollbarStyles = await scrollArea.evaluate((node: HTMLElement) => ({
       width: getComputedStyle(node).scrollbarWidth,
+      gutterWidth: node.offsetWidth - node.clientWidth,
     }));
-    expect(scrollbarStyles.color).toBe("auto");
-    expect(await authoredScrollbarWidths(scrollArea)).toEqual([]);
-    if (browserName === "chromium") expect(scrollbarStyles.width).toBe("auto");
+    expect(scrollbarStyles.width).toBe("none");
+    expect(scrollbarStyles.gutterWidth).toBe(0);
   }
 });
 

@@ -43,7 +43,7 @@
   import { effectiveDocsFolderDaemon } from "./folderDaemon";
   import { buildWikilinkCompletionSource } from "./wikilinkCompletion";
   import { SelectDropdown, type SelectDropdownOption } from "@kenn-io/kit-ui";
-  import { IconButton } from "@kenn-io/kit-ui";
+  import { IconButton, overlayScrollbars } from "@kenn-io/kit-ui";
   import type { AppExecution, AppServices } from "../../app/runtime.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import {
@@ -1736,7 +1736,7 @@
             {/if}
           </div>
         {:else}
-          <div class="doc-scroll">
+          <div class="doc-scroll" {@attach overlayScrollbars({ axis: "both" })}>
             <DocMarkdownView
               source={docContent}
               options={{

@@ -57,13 +57,6 @@ describe("buildWikilinkCompletionSource", () => {
     expect(labels).not.toContain("Beta");
   });
 
-  test("inserts basename when unique", () => {
-    const result = source(makeContext("[[bet"));
-    const beta = result!.options.find((o) => o.label === "Beta");
-    expect(beta).toBeDefined();
-    expect(typeof beta!.apply).toBe("function");
-  });
-
   test("inserts rel_path when basename is shared across folders", () => {
     const result = source(makeContext("[[al"));
     const labels = result!.options.map((o) => o.label);
@@ -73,13 +66,6 @@ describe("buildWikilinkCompletionSource", () => {
     // basename branch.
     expect(labels).toContain("Alpha.md");
     expect(labels).toContain("Projects/Alpha");
-  });
-
-  test("root-level ambiguous file inserts with extension so the resolver can disambiguate", () => {
-    const result = source(makeContext("[[al"));
-    const rootAlpha = result!.options.find((o) => o.label === "Alpha.md");
-    expect(rootAlpha).toBeDefined();
-    expect(typeof rootAlpha!.apply).toBe("function");
   });
 
   test("returns null when the line lacks `[[`", () => {

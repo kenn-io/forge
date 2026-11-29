@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, IconButton } from "@kenn-io/kit-ui";
+  import { Button, IconButton, overlayScrollbars } from "@kenn-io/kit-ui";
   import SendIcon from "@lucide/svelte/icons/send";
   import TrashIcon from "@lucide/svelte/icons/trash-2";
   import { getStores } from "../../context.js";
@@ -72,7 +72,7 @@
         <TrashIcon size={14} />
       </IconButton>
     </div>
-    <div class="draft-list">
+    <div class="draft-list" {@attach overlayScrollbars({ axis: "y" })}>
       {#each comments as comment (comment.id)}
         <DiffReviewDraftTrayItem
           {comment}

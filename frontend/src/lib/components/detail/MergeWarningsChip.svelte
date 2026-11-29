@@ -13,7 +13,7 @@
   import InfoIcon from "@lucide/svelte/icons/info";
   import ListChecksIcon from "@lucide/svelte/icons/list-checks";
   import ShieldAlertIcon from "@lucide/svelte/icons/shield-alert";
-  import { Chip } from "@kenn-io/kit-ui";
+  import { Chip, overlayScrollbars } from "@kenn-io/kit-ui";
 
   interface Props {
     warnings: MergeWarningEntry[];
@@ -82,7 +82,7 @@
 
     {#if expanded}
       <div class="merge-warnings-collapse">
-        <div class="merge-warnings-panel" role="region" aria-label="Merge warnings">
+        <div class="merge-warnings-panel" role="region" aria-label="Merge warnings" {@attach overlayScrollbars({ axis: "both" })}>
           {#each warnings as warning, index (`${index}-${warning.kind}`)}
             {@const row = rowIcons[warning.kind]}
             <div class="merge-warning-line">

@@ -20,8 +20,7 @@ describe("pierre-worker-pool", () => {
     class TestWorker {}
     (globalThis as { Worker?: unknown }).Worker = TestWorker;
 
-    const { diffTokenizeMaxLineLength, PierreDiffWorkerPool, PierreDiffWorkerPoolLive } =
-      await import("./pierre-worker-pool.js");
+    const { PierreDiffWorkerPool, PierreDiffWorkerPoolLive } = await import("./pierre-worker-pool.js");
 
     await Effect.runPromise(
       Effect.gen(function* () {
@@ -44,7 +43,7 @@ describe("pierre-worker-pool", () => {
         totalASTLRUCacheSize: 200,
       }),
       expect.objectContaining({
-        tokenizeMaxLineLength: diffTokenizeMaxLineLength,
+        tokenizeMaxLineLength: 180,
       }),
     );
     expect(terminate).toHaveBeenCalledOnce();

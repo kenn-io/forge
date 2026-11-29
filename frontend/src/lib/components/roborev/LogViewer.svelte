@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { StatusDot } from "@kenn-io/kit-ui";
+  import { overlayScrollbars, StatusDot } from "@kenn-io/kit-ui";
   import { getStores } from "../../context.js";
 
   interface Props {
@@ -62,6 +62,7 @@
   <div
     class="log-container"
     bind:this={container}
+    {@attach overlayScrollbars({ axis: "y" })}
   >
     {#if logStore}
       {#each lines as line, index (`${line.ts}:${index}`)}

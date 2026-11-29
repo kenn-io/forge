@@ -119,27 +119,14 @@ func TestArchiveUpdatedMergeRequestsStopAfterOverlappedWatermark(t *testing.T) {
 
 type archiveFakeTransport struct {
 	*fakeTransport
-	issuePages           map[int][]IssueDTO
-	pullPages            map[int][]PullRequestDTO
-	issueLast            int
-	issueOptions         []ArchiveListOptions
-	pullOptions          []ArchiveListOptions
-	issueRequests        []int
-	requests             int
-	comments             []CommentDTO
-	issueCommentPages    map[int][]CommentDTO
-	pullCommentPages     map[int][]CommentDTO
-	commentPage          map[int]Page
-	issueCommentRequests []int
-	pullCommentRequests  []int
-	reviews              []ReviewDTO
-	reviewPage           Page
-	reviewPages          map[int][]ReviewDTO
-	reviewPageMap        map[int]Page
-	reviewRequests       []int
-	commits              []CommitDTO
-	pullPage             map[int]Page
-	issueErr             error
+	issuePages    map[int][]IssueDTO
+	pullPages     map[int][]PullRequestDTO
+	issueLast     int
+	issueOptions  []ArchiveListOptions
+	pullOptions   []ArchiveListOptions
+	issueRequests []int
+	requests      int
+	pullPage      map[int]Page
 }
 
 func (t *archiveFakeTransport) ListIssuesPage(_ context.Context, _ platform.RepoRef, opts ArchiveListOptions) ([]IssueDTO, Page, error) {
@@ -153,37 +140,4 @@ func (t *archiveFakeTransport) ListPullRequestsPage(_ context.Context, _ platfor
 	t.requests++
 	t.pullOptions = append(t.pullOptions, opts)
 	return t.pullPages[opts.Page], t.pullPage[opts.Page], nil
-}
-
-func (t *archiveFakeTransport) ListPullRequestComments(_ context.Context, _ platform.RepoRef, _ int, opts PageOptions) ([]CommentDTO, Page, error) {
-	t.requests++
-	t.pullCommentRequests = append(t.pullCommentRequests, opts.Page)
-	if t.pullCommentPages != nil {
-		return t.pullCommentPages[opts.Page], t.commentPage[opts.Page], nil
-	}
-	return t.comments, Page{}, nil
-}
-
-func (t *archiveFakeTransport) ListIssueComments(_ context.Context, _ platform.RepoRef, _ int, opts PageOptions) ([]CommentDTO, Page, error) {
-	t.requests++
-	t.issueCommentRequests = append(t.issueCommentRequests, opts.Page)
-	return t.issueCommentPages[opts.Page], t.commentPage[opts.Page], nil
-}
-
-func (t *archiveFakeTransport) ListPullRequestReviews(_ context.Context, _ platform.RepoRef, _ int, opts PageOptions) ([]ReviewDTO, Page, error) {
-	t.requests++
-	t.reviewRequests = append(t.reviewRequests, opts.Page)
-	if t.reviewPages != nil {
-		return t.reviewPages[opts.Page], t.reviewPageMap[opts.Page], nil
-	}
-	return t.reviews, t.reviewPage, nil
-}
-
-func (t *archiveFakeTransport) ListPullRequestCommits(context.Context, platform.RepoRef, int, PageOptions) ([]CommitDTO, Page, error) {
-	t.requests++
-	return t.commits, Page{}, nil
-}
-
-func (t *archiveFakeTransport) GetIssue(context.Context, platform.RepoRef, int) (IssueDTO, error) {
-	return IssueDTO{}, t.issueErr
 }

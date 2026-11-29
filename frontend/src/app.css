@@ -80,12 +80,6 @@
   --font-mono: "MesloLGS NF", "SF Mono", Menlo, Consolas, monospace;
 }
 
-/* kit's themes.css tints scrollbars under every named theme; Forge's scroll
-   panes keep browser-native scrollbars (tests/e2e/viewport-fit.spec.ts). */
-:root[data-kit-theme] {
-  scrollbar-color: auto;
-}
-
 /* kit's SplitResizeHandle sits at z-index 1, below xterm's canvas and
    scrollbar layers (up to 11), which would swallow the handle's grab margin
    beside a terminal. Lift it above them and below kit popovers. :root and

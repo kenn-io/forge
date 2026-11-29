@@ -758,14 +758,6 @@ func TestResolveProviderReposUsesProviderRegistryForGitLab(t *testing.T) {
 	}}, repos)
 }
 
-func TestDefaultProviderFactoriesRegisterForgejoAndGitea(t *testing.T) {
-	factories := defaultProviderFactories()
-
-	assert := assert.New(t)
-	assert.Contains(factories, string(platform.KindForgejo))
-	assert.Contains(factories, string(platform.KindGitea))
-}
-
 func TestConfigureCloneTransportPolicyUsesExactProviderIdentity(t *testing.T) {
 	clones := gitclone.New(t.TempDir(), nil)
 	configureCloneTransportPolicy(clones, &config.Config{

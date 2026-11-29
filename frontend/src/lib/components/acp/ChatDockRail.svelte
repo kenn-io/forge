@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Spinner } from "@kenn-io/kit-ui";
+  import { overlayScrollbars, Spinner } from "@kenn-io/kit-ui";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import Circle from "@lucide/svelte/icons/circle";
   import CircleCheck from "@lucide/svelte/icons/circle-check";
@@ -52,7 +52,7 @@
      the running turn never pushes the draft out of view. -->
 <div class="rail">
   {#if shown === "plan"}
-    <ol class="panel" id={`${id}-plan`} aria-label="Plan">
+    <ol class="panel" id={`${id}-plan`} aria-label="Plan" {@attach overlayScrollbars({ axis: "y" })}>
       {#each plan as entry, index (index)}
         <li class={`plan-entry status-${entry.status}`}>
           <span class="plan-icon" aria-hidden="true">
@@ -66,7 +66,7 @@
       {/each}
     </ol>
   {:else if shown === "subagents"}
-    <ul class="panel" id={`${id}-subagents`} aria-label="Running sub-agents">
+    <ul class="panel" id={`${id}-subagents`} aria-label="Running sub-agents" {@attach overlayScrollbars({ axis: "y" })}>
       {#each subagents as subagent (subagent.toolCallId)}
         <li class="row">
           <span class="row-text" title={subagent.title}>{subagent.title}</span>
@@ -76,7 +76,7 @@
     </ul>
   {:else if shown === "queue"}
     <div class="panel" id={`${id}-queue`}>
-      <ol aria-label="Queued messages">
+      <ol aria-label="Queued messages" {@attach overlayScrollbars({ axis: "y" })}>
         {#each queue as queued, index (queued.id)}
           <li class="row">
             {#if queued.sender?.kind === "coordinator"}<span class="row-sender" title={senderLabel(queued.sender)}>Coordinator{#if queued.sender.name}<span class="row-sender-name">{` ${queued.sender.name}`}</span>{/if}</span>{/if}
@@ -158,7 +158,6 @@
     gap: var(--space-1);
     max-height: 9rem;
     overflow-y: auto;
-    scrollbar-width: thin;
     margin: 0;
     padding: 0 var(--space-3);
     list-style: none;
@@ -172,6 +171,9 @@
   }
   .panel ol {
     padding: 0;
+  }
+  div.panel {
+    overflow: visible;
   }
   .plan-entry,
   .row {

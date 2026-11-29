@@ -10,9 +10,14 @@ test("suggests an opened untracked repository in Settings", async ({ page }) => 
       route.fulfill({ contentType: "text/html", body: "Provider destination" }),
     );
     await page.goto(`${base}/pulls/github/acme/widgets/1`);
-    const recorded = page.waitForResponse(
-      (response) => response.url().endsWith("/api/v1/repos/untracked-opens") && response.request().method() === "POST",
-    );
+    // Opening the initial tracked PR also records a visit at this endpoint.
+    // Wait for the clicked repository before Settings reads its suggestions.
+    const recorded = page.waitForResponse((response) => {
+      const request = response.request();
+      if (!response.url().endsWith("/api/v1/repos/untracked-opens") || request.method() !== "POST") return false;
+      const body = request.postDataJSON();
+      return body.provider === "github" && body.owner === "other" && body.name === "repo" && body.number === 77;
+    });
     await page.getByRole("link", { name: /External follow-up PR other\/repo#77/ }).click();
     expect((await recorded).ok()).toBe(true);
 

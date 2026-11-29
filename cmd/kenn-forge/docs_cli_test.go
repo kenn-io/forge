@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -260,19 +259,6 @@ func TestRunCLIDocsCommandsManageFolders(t *testing.T) {
 	cfg, err := config.Load(cfgPath)
 	require.NoError(err)
 	assert.Empty(cfg.DocFolders)
-}
-
-func TestRunDocsCLIRejectsUnknownSubcommand(t *testing.T) {
-	err := runDocsCLI([]string{"bogus"}, io.Discard)
-
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unknown command")
-}
-
-func TestRunDocsCLIShowsHelpForMissingSubcommand(t *testing.T) {
-	err := runDocsCLI(nil, io.Discard)
-
-	require.NoError(t, err)
 }
 
 func TestDocsCLIExpandHome(t *testing.T) {

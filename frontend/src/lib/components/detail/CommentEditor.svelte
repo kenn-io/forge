@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { overlayScrollbars } from "@kenn-io/kit-ui";
   import { Effect, Exit } from "effect";
   import { onMount } from "svelte";
   import Document from "@tiptap/extension-document";
@@ -226,6 +227,7 @@
   function createSuggestionRenderer() {
     let menuElement: HTMLDivElement | null = null;
     let listElement: HTMLUListElement | null = null;
+    let cleanupScrollbars: (() => void) | void = undefined;
     let selectedIndex = 0;
     let currentProps: SuggestionProps<SuggestionItem, SuggestionItem> | null = null;
     let listenersAttached = false;
@@ -240,6 +242,8 @@
         window.removeEventListener("scroll", handleViewportChange, true);
         listenersAttached = false;
       }
+      cleanupScrollbars?.();
+      cleanupScrollbars = undefined;
       menuElement?.remove();
       menuElement = null;
       listElement = null;
@@ -259,6 +263,7 @@
       listElement.className = "comment-editor-menu-list";
       menuElement.appendChild(listElement);
       document.body.appendChild(menuElement);
+      cleanupScrollbars = overlayScrollbars({ axis: "y" })(menuElement);
 
       if (!listenersAttached) {
         window.addEventListener("resize", handleViewportChange);

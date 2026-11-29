@@ -388,6 +388,37 @@ Resolution is deliberately exact (`internal/server/kata/workspace.go::Handler.re
   canonical paths.
 - The active sidebar polls every five seconds, and hook receipt fails open.
 
+## External Agent Sessions
+
+- An agent Forge did not launch reports through the same hooks. Once its worktree holds an open pull
+  request's head, matched by provider identity and branch or SHA, it gets a workspace on that worktree
+  (`internal/server/workspaceapi/external_sessions.go::Handler.adoptExternalSession`).
+- A session that ended without a workspace stays adoptable for an hour, since its pull request may
+  sync after the agent exits; then it is forgotten (maintainer decision).
+- Each chat view opens its own mirror, so state shared across views lives on the handler: prompts
+  typed into the pane are remembered by submission ID so a reconnect's resend is typed once and never
+  runs in the agent that continues the session, and a view follows a Forge-run agent another view
+  started.
+- Hooks record whether the agent was prompted. A chat that read no transcript cannot tell, so a
+  handoff whose load finds no session fails for a prompted agent instead of starting a new one.
+- Forge writes nothing to that checkout: no clone, branch, upstream, or head ref. Deleting the workspace
+  keeps the worktree and branch, never stops the agent, and the session is not adopted again.
+- Its chat is the ACP view following the agent's transcript, never a terminal. Input is typed into the
+  agent's Herdr pane; without one the chat is read-only until exit. Herdr stays optional, behind its CLI.
+- A session whose latest hook came from a T3 Code thread (`T3CODE_THREAD_ID`) is T3 Code's for good:
+  prompts go to the thread through `t3 thread send`, and no exit hands it to Forge, since T3 Code ends an
+  idle thread's agent and resumes the session on its next turn. T3 Code builds thread history only from
+  turns it runs, so a Forge-run agent on the session would leave the thread incomplete (maintainer
+  decision). Stop stays in T3 Code, and the chat hides its Stop button (`stopElsewhere`; maintainer
+  decision): T3 Code's CLI has no stop, and its MCP interrupt needs an OAuth client. The chat shows the
+  notice T3 Code adds to prompts sent through its tools, since its format is undocumented (maintainer
+  decision). `t3` must be on the daemon's `PATH`; Forge does not search T3 Code's versioned install
+  folders (maintainer decision).
+- A session has one process: a Forge-run agent loads it only after SessionEnd or once the recorded
+  process identity is gone, and anything unknown reads as still running.
+- Only Claude and Codex transcripts are read; other agents' chats stay empty until Forge loads the
+  session, whose replay then becomes the transcript.
+
 ## Diff Scopes
 
 - Diffs compare against local `HEAD`, the pushed branch, or the merge target, which exists only when
@@ -524,7 +555,8 @@ shift between refreshes.
 
 ## Non-Goals
 
-- Represent arbitrary worktrees discovered on a host machine.
+- Represent arbitrary worktrees discovered on a host machine; an external workspace needs an agent
+  session and an open pull request.
 - Mirror an external workspace tree or host inventory.
 - Serve as a generic Git automation API outside kenn-forge's workspace lifecycle.
 

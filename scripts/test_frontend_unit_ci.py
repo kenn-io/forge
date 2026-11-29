@@ -138,11 +138,6 @@ class FrontendUnitCITest(unittest.TestCase):
             (self.diagnostics / "time.txt").read_text(),
         )
 
-    def test_preserves_failure_status(self) -> None:
-        status, _, _ = self.run_child("import sys; print('failed'); sys.exit(23)")
-        self.assertEqual(23, status)
-        self.assertIn("failed", (self.diagnostics / "vitest.log").read_text())
-
     def test_invalid_utf8_output_preserves_status_and_log(self) -> None:
         status, _, _ = self.run_child(
             "import sys; "

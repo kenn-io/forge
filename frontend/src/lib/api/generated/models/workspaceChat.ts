@@ -28,6 +28,8 @@ export interface WorkspaceChat {
   errorData?: string;
   /** The chat's agent has exited; no other field is present. */
   exited: boolean;
+  externalAwaitingInput?: boolean;
+  externalReadOnly?: boolean;
   lastMessageId?: string;
   messageCount?: number;
   /** @minimum 0 */
@@ -45,6 +47,7 @@ export interface WorkspaceChat {
   steering?: boolean;
   steeringSupported?: boolean;
   steers?: ACPQueuedPrompt[];
+  stopElsewhere?: boolean;
   stopping?: boolean;
   supervision?: ACPSupervision;
   turns?: ACPTurnRecord[];

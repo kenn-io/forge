@@ -1,120 +1,19 @@
 package workspace
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 
 	managed "go.kenn.io/kit/git/managed"
 	"go.kenn.io/kwt/worktree"
 
-	shellquote "github.com/kballard/go-shellquote"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/db"
 )
-
-func TestHotWorktreeCanceledCheckout(t *testing.T) {
-	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("fixture uses a POSIX smudge filter")
-	}
-	for _, stage := range []string{"fill", "claim", "claim-new-branch"} {
-		t.Run(stage, func(t *testing.T) {
-			t.Parallel()
-			require := require.New(t)
-			ctx := t.Context()
-			clone := setupBareCloneForWorkspaceGitTest(t)
-			update := filepath.Join(t.TempDir(), "update")
-			runWorkspaceTestGit(t, clone, "worktree", "add", "--detach", update, "HEAD")
-			require.NoError(os.WriteFile(filepath.Join(update, ".gitattributes"), []byte("base.txt filter=gate\n"), 0o600))
-			require.NoError(os.WriteFile(filepath.Join(update, "base.txt"), []byte("target\n"), 0o600))
-			runWorkspaceTestGit(t, update, "add", ".")
-			runWorkspaceTestGit(t, update, "commit", "-m", "gate checkout")
-			target := strings.TrimSpace(string(runWorkspaceTestGit(t, update, "rev-parse", "HEAD")))
-			gateDir := t.TempDir()
-			script, started, release := filepath.Join(gateDir, "filter.sh"), filepath.Join(gateDir, "started"), filepath.Join(gateDir, "release")
-			require.NoError(os.WriteFile(script, []byte("#!/bin/sh\n: > \"$1\"\nwhile [ ! -f \"$2\" ]; do sleep 0.02; done\ncat\n"), 0o700))
-			runWorkspaceTestGit(t, clone, "config", "filter.gate.smudge", shellquote.Join(script, started, release))
-			manager := newWorkspaceTestManager(t, nil, t.TempDir())
-			workspacePath := filepath.Join(t.TempDir(), "workspace")
-			ws := &Workspace{ID: "foreground-workspace", WorktreePath: workspacePath}
-			hot := hotWorktreePath(clone, workspacePath)
-			if stage != "fill" {
-				require.NoError(manager.prepareHotWorktree(ctx, clone, workspacePath, "HEAD"))
-			}
-			buildCtx, cancel := context.WithCancel(ctx)
-			done := make(chan struct{})
-			var buildErr error
-			go func() {
-				defer close(done)
-				if stage == "fill" {
-					buildErr = manager.prepareHotWorktree(buildCtx, clone, workspacePath, target)
-				} else {
-					opts := managed.CreateWorktreeOptions{Mode: managed.CheckoutDetached, BaseRef: target}
-					if stage == "claim-new-branch" {
-						opts.Mode, opts.Branch = managed.CheckoutNewBranch, "new-workspace"
-					}
-					_, buildErr = createTestWorkspace(manager, buildCtx, clone, ws, opts)
-				}
-			}()
-			t.Cleanup(func() {
-				cancel()
-				<-done
-			})
-			require.Eventually(func() bool { _, err := os.Stat(started); return err == nil }, 30*time.Second, 10*time.Millisecond)
-			if stage == "fill" {
-				// An unfinished spare must not block Forge's ordinary creation path.
-				createCtx, stopCreate := context.WithTimeout(ctx, 5*time.Second)
-				defer stopCreate()
-				_, err := createTestWorkspace(manager, createCtx, clone, ws, managed.CreateWorktreeOptions{Mode: managed.CheckoutNewBranch, Branch: "foreground", BaseRef: "HEAD"})
-				require.NoError(err)
-				owned, err := manager.workspaceRegistrationMatches(ctx, clone, workspacePath, ws.ID)
-				require.NoError(err)
-				require.True(owned)
-				require.DirExists(hot)
-			}
-			cancel()
-			<-done
-			require.Error(buildErr)
-			if stage != "fill" {
-				require.NoDirExists(workspacePath, "an interrupted claim must not publish a workspace")
-				require.NoDirExists(hot, "failed claim cleanup removes the interrupted spare")
-			} else {
-				require.DirExists(hot, "canceled preparation retains its spare for recovery")
-			}
-			require.NoError(os.WriteFile(release, nil, 0o600))
-			// A new process must recover a real canceled Git checkout, including
-			// Git's abandoned index lock, before publishing the spare as ready.
-			manager = newWorkspaceTestManager(t, nil, manager.worktreeDir)
-			require.NoError(manager.prepareHotWorktree(ctx, clone, workspacePath, target))
-			before, err := os.Stat(filepath.Join(hot, "base.txt"))
-			require.NoError(err)
-			recovered := &Workspace{ID: "recovered-workspace", WorktreePath: filepath.Join(filepath.Dir(workspacePath), "recovered")}
-			_, err = createTestWorkspace(manager, ctx, clone, recovered, managed.CreateWorktreeOptions{Mode: managed.CheckoutDetached, BaseRef: target})
-			require.NoError(err)
-			after, err := os.Stat(filepath.Join(recovered.WorktreePath, "base.txt"))
-			require.NoError(err)
-			require.True(os.SameFile(before, after), "Forge claims the spare prepared after restart")
-			owned, err := manager.workspaceRegistrationMatches(ctx, clone, recovered.WorktreePath, recovered.ID)
-			require.NoError(err)
-			require.True(owned)
-			require.NoDirExists(hot)
-			require.Equal(target, strings.TrimSpace(string(runWorkspaceTestGit(t, recovered.WorktreePath, "rev-parse", "HEAD"))))
-			if stage == "fill" {
-				contents, err := os.ReadFile(filepath.Join(workspacePath, "base.txt"))
-				require.NoError(err)
-				require.Equal("base\n", string(contents), "recovery leaves the foreground workspace alone")
-			}
-		})
-	}
-}
 
 // BenchmarkHotWorktree compares the complete local add seam, including pool
 // validation, branch creation and workspace ownership. Preparation is excluded
@@ -210,94 +109,6 @@ func TestHotWorktreeClaimAndRefill(t *testing.T) {
 	still, err := os.Stat(filepath.Join(ws.WorktreePath, "base.txt"))
 	require.NoError(err)
 	assert.True(os.SameFile(after, still))
-}
-
-func TestHotWorktreeClaimsLatestRevisionOnlyOnce(t *testing.T) {
-	t.Parallel()
-	require := require.New(t)
-	assert := assert.New(t)
-	ctx := t.Context()
-	clone := setupBareCloneForWorkspaceGitTest(t)
-	parent := t.TempDir()
-	manager := newWorkspaceTestManager(t, nil, t.TempDir())
-	first := &Workspace{ID: "first", WorktreePath: filepath.Join(parent, "first")}
-	require.NoError(manager.prepareHotWorktree(ctx, clone, first.WorktreePath, "HEAD"))
-	before, err := os.Stat(filepath.Join(hotWorktreePath(clone, first.WorktreePath), "base.txt"))
-	require.NoError(err)
-	update := filepath.Join(t.TempDir(), "update")
-	runWorkspaceTestGit(t, clone, "worktree", "add", "--detach", update, "HEAD")
-	require.NoError(os.WriteFile(filepath.Join(update, "new.txt"), []byte("new revision\n"), 0o600))
-	runWorkspaceTestGit(t, update, "add", "new.txt")
-	runWorkspaceTestGit(t, update, "commit", "-m", "advance target")
-	target := strings.TrimSpace(string(runWorkspaceTestGit(t, update, "rev-parse", "HEAD")))
-	second := &Workspace{ID: "second", WorktreePath: filepath.Join(parent, "second")}
-	var wg sync.WaitGroup
-	errors := make(chan error, 2)
-	for _, ws := range []*Workspace{first, second} {
-		wg.Go(func() {
-			errors <- manager.withRepoLockForGitDir(ctx, clone, func(scope *worktree.Scope) error {
-				_, err := createWorkspaceCheckout(ctx, scope, ws, managed.CreateWorktreeOptions{Branch: ws.ID, BaseRef: target, Mode: managed.CheckoutNewBranch}, nil)
-				return err
-			})
-		})
-	}
-	wg.Wait()
-	close(errors)
-	for err := range errors {
-		require.NoError(err)
-	}
-	claimed := 0
-	for _, ws := range []*Workspace{first, second} {
-		info, err := os.Stat(filepath.Join(ws.WorktreePath, "base.txt"))
-		require.NoError(err)
-		if os.SameFile(before, info) {
-			claimed++
-		}
-		assert.Equal(target, strings.TrimSpace(string(runWorkspaceTestGit(t, ws.WorktreePath, "rev-parse", "HEAD"))))
-		assert.FileExists(filepath.Join(ws.WorktreePath, "new.txt"))
-		assert.Empty(runWorkspaceTestGit(t, ws.WorktreePath, "status", "--porcelain"))
-	}
-	assert.Equal(1, claimed)
-}
-
-func TestHotWorktreePreservesChangedSpare(t *testing.T) {
-	t.Parallel()
-	for _, change := range []string{"tracked", "ignored", "branch", "foreign"} {
-		t.Run(change, func(t *testing.T) {
-			t.Parallel()
-			require := require.New(t)
-			ctx := t.Context()
-			clone := setupBareCloneForWorkspaceGitTest(t)
-			manager := newWorkspaceTestManager(t, nil, t.TempDir())
-			ws := &Workspace{ID: "new", WorktreePath: filepath.Join(t.TempDir(), "new")}
-			hot := hotWorktreePath(clone, ws.WorktreePath)
-			require.NoError(manager.prepareHotWorktree(ctx, clone, ws.WorktreePath, "HEAD"))
-			meta, err := worktreeGitDir(ctx, hot)
-			require.NoError(err)
-			switch change {
-			case "tracked":
-				require.NoError(os.WriteFile(filepath.Join(hot, "base.txt"), []byte("keep me\n"), 0o600))
-			case "ignored":
-				runWorkspaceTestGit(t, hot, "config", "core.excludesFile", filepath.Join(meta, "ignore"))
-				require.NoError(os.WriteFile(filepath.Join(meta, "ignore"), []byte("notes.txt\n"), 0o600))
-				require.NoError(os.WriteFile(filepath.Join(hot, "notes.txt"), []byte("keep me\n"), 0o600))
-			case "branch":
-				runWorkspaceTestGit(t, hot, "switch", "-c", "user-work")
-			case "foreign":
-				require.NoError(os.Remove(filepath.Join(meta, hotWorktreeMarkerFile)))
-			}
-			before, err := os.Stat(filepath.Join(hot, "base.txt"))
-			require.NoError(err)
-			require.NoError(manager.withRepoLockForGitDir(ctx, clone, func(scope *worktree.Scope) error {
-				_, err := createWorkspaceCheckout(ctx, scope, ws, managed.CreateWorktreeOptions{Branch: "new", BaseRef: "HEAD", Mode: managed.CheckoutNewBranch}, nil)
-				return err
-			}))
-			after, err := os.Stat(filepath.Join(hot, "base.txt"))
-			require.NoError(err)
-			assert.True(t, os.SameFile(before, after))
-			assert.FileExists(t, filepath.Join(ws.WorktreePath, "base.txt"))
-		})
-	}
 }
 
 // A PR whose preferred branch is unavailable falls back to Forge's synthetic

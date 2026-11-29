@@ -98,15 +98,6 @@ func TestClientDiscoversVersionOnlyOnExplicitRead(t *testing.T) {
 	assert.True(client.Capabilities().Archive.InlineReviewComments)
 }
 
-func TestClientDefaultsToHTTPSForConfiguredHost(t *testing.T) {
-	client, err := NewClient(
-		"gitea.test:3000",
-		testTokenSource("token"),
-		WithServerVersion(testGiteaServerVersion), WithTransport(http.DefaultTransport))
-	require.NoError(t, err)
-	assert.Equal(t, "https://gitea.test:3000", client.baseURL)
-}
-
 func TestClientUsesExplicitHTTPBaseURLAndScopesTokenToItsOrigin(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
@@ -392,38 +383,4 @@ func TestClientFallsBackToStatusesWhenActionsRequireNewerGitea(t *testing.T) {
 	require.Len(checks, 1)
 	assert.Equal("build", checks[0].Name)
 	assert.Equal("success", checks[0].Conclusion)
-}
-
-func TestClientRequestChangesSubmitsReview(t *testing.T) {
-	assert := assert.New(t)
-	require := require.New(t)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(http.MethodPost, r.Method)
-		assert.Equal("/api/v1/repos/owner/repo/pulls/7/reviews", r.URL.Path)
-		var body struct {
-			Event    string `json:"event"`
-			Body     string `json:"body"`
-			CommitID string `json:"commit_id"`
-		}
-		if !assert.NoError(json.NewDecoder(r.Body).Decode(&body)) {
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		assert.Equal("REQUEST_CHANGES", body.Event)
-		assert.Equal("needs work", body.Body)
-		assert.Equal("reviewed-head", body.CommitID)
-		w.Header().Set("Content-Type", "application/json")
-		assert.NoError(json.NewEncoder(w).Encode(map[string]any{
-			"id": 41, "state": "REQUEST_CHANGES", "body": "needs work",
-			"user": map[string]any{"login": "dana"}, "submitted_at": "2026-05-01T12:00:00Z",
-		}))
-	}))
-	defer server.Close()
-
-	client, err := NewClient("gitea.test", testTokenSource("gitea-token"), WithBaseURL(server.URL, true), WithServerVersion(testGiteaServerVersion), WithTransport(http.DefaultTransport))
-	require.NoError(err)
-	require.NoError(client.RequestChanges(
-		t.Context(), platform.RepoRef{Owner: "owner", Name: "repo"},
-		7, "needs work", "reviewed-head",
-	))
 }

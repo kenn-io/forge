@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Modal, SearchInput, SelectDropdown } from "@kenn-io/kit-ui";
+  import { Button, Modal, overlayScrollbars, SearchInput, SelectDropdown } from "@kenn-io/kit-ui";
   import { untrack } from "svelte";
 
   import type { KataDaemonResponse, KataIssueReference } from "../../api/generated/models/index.js";
@@ -212,7 +212,7 @@
     {:else if query.trim() !== "" && references.length === 0 && !error}
       <p class="muted">No matching Kata issues.</p>
     {:else if references.length > 0}
-      <div class="reference-list" aria-label="Kata issue results">
+      <div class="reference-list" aria-label="Kata issue results" {@attach overlayScrollbars({ axis: "y" })}>
         {#each references as reference (reference.uid)}
           <button
             type="button"

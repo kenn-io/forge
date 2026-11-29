@@ -1,4 +1,4 @@
-import { dismissFlash } from "../../stores/flash.svelte.js";
+import { dismissFlash, getFlash } from "../../stores/flash.svelte.js";
 import { startTestTelemetry } from "../../testing/telemetry.js";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { Effect } from "effect";
@@ -12,6 +12,7 @@ import { getInlineWorkspaceController, resetWorkspaceHostForTest } from "../../s
 const coreActions = vi.hoisted(() => vi.fn(async (_body: unknown, _options?: unknown) => ({ status: "queued" })));
 
 const mocks = vi.hoisted(() => ({
+  quickActions: [] as QuickAction[],
   runtimeClient: {
     getWorkspace: vi.fn(),
     getWorkspaceRuntime: vi.fn(),
@@ -36,6 +37,7 @@ vi.mock("../../context.js", async (importOriginal) => {
     getStores: () => ({
       events,
       settings: {
+        getQuickActions: () => mocks.quickActions,
         getTerminalSettings: () => ({
           font_family: "",
           font_size: 14,
@@ -55,7 +57,7 @@ import {
   quickActionWorkspaces,
   quickActionLaunches,
 } from "../../stores/workspace-quick-actions.js";
-import type { RuntimeSession } from "../../api/types.js";
+import type { QuickAction, RuntimeSession } from "../../api/types.js";
 import MobileWorkspaceTerminal from "./MobileWorkspaceTerminal.svelte";
 import MobileWorkspaceTerminalTestHarness from "./MobileWorkspaceTerminalTestHarness.svelte";
 import type { WorkspaceEventsNotification } from "../../stores/events.svelte.js";
@@ -67,7 +69,7 @@ import {
   queueWorkspaceLaunch,
   resetWorkspaceCreatePendingForTest,
 } from "../../stores/workspace-create-pending.svelte.js";
-import { resetSessionHostForTest } from "../../stores/session-host.svelte.js";
+import { registerSessionPrompt, resetSessionHostForTest, sessionHostKey } from "../../stores/session-host.svelte.js";
 
 const workspace = {
   id: "ws-a",
@@ -104,6 +106,7 @@ const workspaceRef = { id: "ws-a", status: "ready" };
 describe("MobileWorkspaceTerminal", () => {
   beforeEach(async () => {
     coreActions.mockClear();
+    mocks.quickActions = [];
     for (const mock of Object.values(mocks.runtimeClient)) mock.mockReset();
     mocks.runtimeClient.getWorkspace.mockResolvedValue(workspace);
     mocks.runtimeClient.getWorkspaceRuntime.mockResolvedValue(runtime);
@@ -988,5 +991,254 @@ describe("MobileWorkspaceTerminal", () => {
 
     await waitFor(() => expect(onMissing).toHaveBeenCalledOnce());
     expect(controller.effectiveWorkspaceRef(identity, workspaceRef)).toEqual(workspaceRef);
+  });
+
+  describe("quick actions", () => {
+    const acpSession: RuntimeSession = {
+      key: "chat-a",
+      workspace_id: "ws-a",
+      target_key: "chat",
+      label: "Chat agent",
+      kind: "acp",
+      display_region: "workflow",
+      status: "running",
+      created_at: workspace.created_at,
+    };
+
+    const terminalAgentSession: RuntimeSession = {
+      key: "helper-a",
+      workspace_id: "ws-a",
+      target_key: "helper",
+      label: "Helper",
+      kind: "agent",
+      display_region: "workflow",
+      status: "running",
+      created_at: workspace.created_at,
+    };
+
+    it("hides Quick actions in options when none are configured", async () => {
+      mocks.runtimeClient.getWorkspaceRuntime.mockResolvedValue({ ...runtime, sessions: [acpSession] });
+      render(MobileWorkspaceTerminal, { props });
+
+      await fireEvent.click(await screen.findByRole("button", { name: "Chat options" }));
+      const options = await screen.findByRole("dialog", { name: "Chat options" });
+      expect(within(options).queryByRole("button", { name: /Quick actions/ })).toBeNull();
+    });
+
+    it.each(["running", "parked"] as const)(
+      "sends a quick action prompt to an open %s ACP chat even when its configured agent is unavailable",
+      async (status) => {
+        const session = { ...acpSession, status };
+        mocks.quickActions = [
+          { label: "Review", agent: "missing", prompt: "\nReview this change\nCheck edge cases." },
+          { label: "Fix CI", agent: "helper", prompt: "Inspect failing checks." },
+        ];
+        mocks.runtimeClient.getWorkspaceRuntime.mockResolvedValue({ ...runtime, sessions: [session] });
+        const sendPrompt = vi.fn(() => true);
+        const unregister = registerSessionPrompt(
+          sessionHostKey("ws-a", undefined, session.key, session.created_at),
+          sendPrompt,
+        );
+        try {
+          render(MobileWorkspaceTerminal, { props });
+          await fireEvent.click(await screen.findByRole("button", { name: "Chat options" }));
+          await fireEvent.click(
+            within(await screen.findByRole("dialog", { name: "Chat options" })).getByRole("button", {
+              name: /Quick actions/,
+            }),
+          );
+
+          const sheet = within(await screen.findByRole("dialog", { name: "Quick actions" }));
+          const sendButtons = sheet.getAllByRole("button", { name: /^Send / });
+          expect(sendButtons.map((button) => button.getAttribute("aria-label"))).toEqual([
+            "Send Fix CI to Chat agent",
+            "Send Review to Chat agent",
+          ]);
+          expect(sheet.getByText("Review this change")).toBeTruthy();
+          expect(sheet.getByRole("button", { name: "Launch Fix CI in new Helper session" })).toBeTruthy();
+          expect(sheet.queryByRole("button", { name: /Launch Review/ })).toBeNull();
+
+          await fireEvent.click(sheet.getByRole("button", { name: "Send Review to Chat agent" }));
+          expect(sendPrompt).toHaveBeenCalledExactlyOnceWith("\nReview this change\nCheck edge cases.");
+          expect(screen.queryByRole("dialog", { name: "Quick actions" })).toBeNull();
+          expect(mocks.runtimeClient.launchWorkspaceAgentHandoff).not.toHaveBeenCalled();
+        } finally {
+          unregister();
+        }
+      },
+    );
+
+    it("reports an error flash when the open ACP chat is not connected", async () => {
+      mocks.quickActions = [{ label: "Review", agent: "helper", prompt: "Review this change" }];
+      mocks.runtimeClient.getWorkspaceRuntime.mockResolvedValue({ ...runtime, sessions: [acpSession] });
+      render(MobileWorkspaceTerminal, { props });
+
+      await fireEvent.click(await screen.findByRole("button", { name: "Chat options" }));
+      await fireEvent.click(
+        within(await screen.findByRole("dialog", { name: "Chat options" })).getByRole("button", {
+          name: /Quick actions/,
+        }),
+      );
+      await fireEvent.click(
+        within(await screen.findByRole("dialog", { name: "Quick actions" })).getByRole("button", {
+          name: "Send Review to Chat agent",
+        }),
+      );
+
+      expect(getFlash()?.message).toBe('"Review" was not sent: Chat agent is not connected.');
+    });
+
+    it("launches a quick action in a new session while an ACP chat is open and switches to it", async () => {
+      const launched: RuntimeSession = {
+        ...terminalAgentSession,
+        key: "helper-new",
+        label: "Helper",
+      };
+      mocks.quickActions = [{ label: "Fix CI", agent: "helper", prompt: "Inspect failing checks." }];
+      mocks.runtimeClient.getWorkspaceRuntime.mockResolvedValue({ ...runtime, sessions: [acpSession] });
+      mocks.runtimeClient.launchWorkspaceAgentHandoff.mockResolvedValue({
+        session: launched,
+        initial_message: { state: "delivered", target_key: "helper", message_bytes: 23 },
+      });
+      render(MobileWorkspaceTerminal, { props });
+
+      await fireEvent.click(await screen.findByRole("button", { name: "Chat options" }));
+      await fireEvent.click(
+        within(await screen.findByRole("dialog", { name: "Chat options" })).getByRole("button", {
+          name: /Quick actions/,
+        }),
+      );
+      mocks.runtimeClient.getWorkspaceRuntime.mockResolvedValue({ ...runtime, sessions: [acpSession, launched] });
+      await fireEvent.click(
+        within(await screen.findByRole("dialog", { name: "Quick actions" })).getByRole("button", {
+          name: "Launch Fix CI in new Helper session",
+        }),
+      );
+
+      await waitFor(() =>
+        expect(mocks.runtimeClient.launchWorkspaceAgentHandoff).toHaveBeenCalledExactlyOnceWith(
+          { id: "ws-a" },
+          { target_key: "helper", message: "Inspect failing checks." },
+          expect.anything(),
+        ),
+      );
+      expect(await screen.findByRole("button", { name: "Terminal options" })).toBeTruthy();
+    });
+
+    it("keeps sending to the open ACP chat available while another quick action launch is in flight", async () => {
+      mocks.quickActions = [{ label: "Fix CI", agent: "helper", prompt: "Inspect failing checks." }];
+      mocks.runtimeClient.getWorkspaceRuntime.mockResolvedValue({ ...runtime, sessions: [acpSession] });
+      quickActionLaunches.set("ws-a", { targetKey: "helper" });
+      const sendPrompt = vi.fn(() => true);
+      const unregister = registerSessionPrompt(
+        sessionHostKey("ws-a", undefined, acpSession.key, acpSession.created_at),
+        sendPrompt,
+      );
+      try {
+        render(MobileWorkspaceTerminal, { props });
+        await fireEvent.click(await screen.findByRole("button", { name: "Chat options" }));
+        const options = within(await screen.findByRole("dialog", { name: "Chat options" }));
+        const quickButton = options.getByRole("button", { name: /Quick actions/ });
+        expect(quickButton.hasAttribute("disabled")).toBe(false);
+        await fireEvent.click(quickButton);
+
+        const sheet = within(await screen.findByRole("dialog", { name: "Quick actions" }));
+        expect(
+          sheet.getByRole("button", { name: "Launch Fix CI in new Helper session" }).hasAttribute("disabled"),
+        ).toBe(true);
+        await fireEvent.click(sheet.getByRole("button", { name: "Send Fix CI to Chat agent" }));
+        expect(sendPrompt).toHaveBeenCalledExactlyOnceWith("Inspect failing checks.");
+      } finally {
+        unregister();
+      }
+    });
+
+    it("sends to a Fleet peer ACP chat without offering handoff launches", async () => {
+      const fleetSession: RuntimeSession = { ...acpSession, key: "fleet-chat", label: "Fleet Chat" };
+      mocks.quickActions = [{ label: "Review", agent: "helper", prompt: "Review this change" }];
+      mocks.runtimeClient.getFleetWorkspace.mockResolvedValue({ ...workspace, fleet_host_key: "peer-one" });
+      mocks.runtimeClient.getFleetWorkspaceRuntime.mockResolvedValue({ ...runtime, sessions: [fleetSession] });
+      const sendPrompt = vi.fn(() => true);
+      const unregister = registerSessionPrompt(
+        sessionHostKey("ws-a", "peer-one", fleetSession.key, fleetSession.created_at),
+        sendPrompt,
+      );
+      try {
+        render(MobileWorkspaceTerminal, { props: { ...props, hostKey: "peer-one" } });
+        await fireEvent.click(await screen.findByRole("button", { name: "Chat options" }));
+        await fireEvent.click(
+          within(await screen.findByRole("dialog", { name: "Chat options" })).getByRole("button", {
+            name: /Quick actions/,
+          }),
+        );
+        const sheet = within(await screen.findByRole("dialog", { name: "Quick actions" }));
+        expect(sheet.queryByRole("button", { name: /^Launch / })).toBeNull();
+        await fireEvent.click(sheet.getByRole("button", { name: "Send Review to Fleet Chat" }));
+        expect(sendPrompt).toHaveBeenCalledExactlyOnceWith("Review this change");
+      } finally {
+        unregister();
+      }
+    });
+
+    it("sends a quick action prompt to a running terminal agent through the handoff endpoint", async () => {
+      mocks.quickActions = [{ label: "Review", agent: "other", prompt: "Review this change" }];
+      mocks.runtimeClient.getWorkspaceRuntime.mockResolvedValue({ ...runtime, sessions: [terminalAgentSession] });
+      mocks.runtimeClient.launchWorkspaceAgentHandoff.mockResolvedValue({
+        session: terminalAgentSession,
+        initial_message: { state: "delivered", target_key: "helper", message_bytes: 18 },
+      });
+      render(MobileWorkspaceTerminal, { props });
+
+      await fireEvent.click(await screen.findByRole("button", { name: "Terminal options" }));
+      await fireEvent.click(
+        within(await screen.findByRole("dialog", { name: "Terminal options" })).getByRole("button", {
+          name: /Quick actions/,
+        }),
+      );
+      await fireEvent.click(
+        within(await screen.findByRole("dialog", { name: "Quick actions" })).getByRole("button", {
+          name: "Send Review to Helper",
+        }),
+      );
+
+      await waitFor(() =>
+        expect(mocks.runtimeClient.launchWorkspaceAgentHandoff).toHaveBeenCalledExactlyOnceWith(
+          { id: "ws-a" },
+          { session_key: "helper-a", message: "Review this change" },
+          expect.anything(),
+        ),
+      );
+    });
+
+    it("offers only launchable quick actions on the base shell and never sends prompts to the shell", async () => {
+      mocks.quickActions = [
+        { label: "Review", agent: "helper", prompt: "Review this change" },
+        { label: "Ghost", agent: "missing", prompt: "Unavailable agent prompt" },
+      ];
+      mocks.runtimeClient.launchWorkspaceAgentHandoff.mockResolvedValue({
+        session: terminalAgentSession,
+        initial_message: { state: "delivered", target_key: "helper", message_bytes: 18 },
+      });
+      render(MobileWorkspaceTerminal, { props });
+
+      await fireEvent.click(await screen.findByRole("button", { name: "Terminal options" }));
+      await fireEvent.click(
+        within(await screen.findByRole("dialog", { name: "Terminal options" })).getByRole("button", {
+          name: /Quick actions/,
+        }),
+      );
+      const sheet = within(await screen.findByRole("dialog", { name: "Quick actions" }));
+      expect(sheet.queryByRole("button", { name: /^Send / })).toBeNull();
+      expect(sheet.queryByRole("button", { name: "Ghost" })).toBeNull();
+      await fireEvent.click(sheet.getByRole("button", { name: "Review" }));
+
+      await waitFor(() =>
+        expect(mocks.runtimeClient.launchWorkspaceAgentHandoff).toHaveBeenCalledExactlyOnceWith(
+          { id: "ws-a" },
+          { target_key: "helper", message: "Review this change" },
+          expect.anything(),
+        ),
+      );
+    });
   });
 });

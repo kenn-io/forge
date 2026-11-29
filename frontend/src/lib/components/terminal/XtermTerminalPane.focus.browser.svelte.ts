@@ -337,4 +337,82 @@ describe("XtermTerminalPane focus", () => {
       dialog.remove();
     }
   });
+
+  it("does not let a queued soft focus steal focus from a combobox opened during async init", async () => {
+    const target = document.createElement("div");
+    target.style.width = "600px";
+    target.style.height = "400px";
+    target.tabIndex = -1;
+    document.body.appendChild(target);
+    const combobox = document.createElement("button");
+    combobox.setAttribute("role", "combobox");
+    combobox.setAttribute("aria-haspopup", "listbox");
+    combobox.setAttribute("aria-expanded", "true");
+    document.body.appendChild(combobox);
+
+    const props = $state({
+      runtime,
+      websocketPath: "/api/v1/workspaces/ws-1/runtime/sessions/s1/attach",
+      active: true,
+      autoFocus: false,
+    });
+    const component = mount(XtermTerminalPaneTestHarness, {
+      target,
+      props,
+      context: new Map([[STORES_KEY, { settings: createSettingsStore() }]]),
+    });
+    try {
+      // Flush Svelte's mount binding while xterm is still waiting on async font
+      // readiness, queue a soft focus, then move focus to an open combobox
+      // before startup completes.
+      flushSync();
+      expect(target.querySelector(".xterm-helper-textarea")).toBeNull();
+      expect(component.focus({ soft: true })).toBe(true);
+      combobox.focus();
+      expect(document.activeElement).toBe(combobox);
+
+      await vi.waitFor(() => {
+        expect(target.querySelector(".xterm-helper-textarea")).not.toBeNull();
+      });
+      expect(document.activeElement).toBe(combobox);
+    } finally {
+      unmount(component);
+      target.remove();
+      combobox.remove();
+    }
+  });
+
+  it("honors a queued soft focus when focus stayed on the terminal wrapper during async init", async () => {
+    const target = document.createElement("div");
+    target.style.width = "600px";
+    target.style.height = "400px";
+    target.tabIndex = -1;
+    document.body.appendChild(target);
+
+    const props = $state({
+      runtime,
+      websocketPath: "/api/v1/workspaces/ws-1/runtime/sessions/s1/attach",
+      active: true,
+      autoFocus: false,
+    });
+    const component = mount(XtermTerminalPaneTestHarness, {
+      target,
+      props,
+      context: new Map([[STORES_KEY, { settings: createSettingsStore() }]]),
+    });
+    try {
+      flushSync();
+      expect(target.querySelector(".xterm-helper-textarea")).toBeNull();
+      expect(component.focus({ soft: true })).toBe(true);
+      target.focus();
+      expect(document.activeElement).toBe(target);
+
+      await vi.waitFor(() => {
+        expect(document.activeElement).toBe(target.querySelector(".xterm-helper-textarea"));
+      });
+    } finally {
+      unmount(component);
+      target.remove();
+    }
+  });
 });

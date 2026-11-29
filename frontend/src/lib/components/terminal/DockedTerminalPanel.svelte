@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Effect } from "effect";
   import { tick, untrack, type Snippet } from "svelte";
-  import { SplitResizeHandle, type SplitResizeEvent } from "@kenn-io/kit-ui";
+  import { overlayScrollbars, SplitResizeHandle, type SplitResizeEvent } from "@kenn-io/kit-ui";
   import { clearActiveTabbedPanelDrag, startTabbedPanelTabDrag } from "../shared/tabbed-panel-drag.js";
   import type { RuntimeSession } from "../../api/types.js";
   import PlusIcon from "@lucide/svelte/icons/plus";
@@ -447,7 +447,7 @@
         {/if}
       </div>
       {#if showSelector}
-        <div class="terminal-selector" aria-label="Terminal selector">
+        <div class="terminal-selector" aria-label="Terminal selector" {@attach overlayScrollbars({ axis: "both" })}>
           {#each sessions as session (session.key)}
             <button
               draggable={!disabled}

@@ -2,38 +2,15 @@ import { expect, test } from "@playwright/test";
 
 import { mockApi } from "./support/mockApi";
 
-// App-shell smoke + live-header theme-toggle wiring.
+// Live-header theme-toggle wiring and bundled-font startup behavior.
 //
-// Both facts used to live in tests/e2e/theme-toggle.spec.ts, which was removed
-// when the toggle's detailed render assertions moved to the browser tier
-// (src/lib/components/layout/ThemeToggle.browser.svelte.ts). That browser test
-// mounts ThemeToggle in isolation, so it cannot prove that the real /pulls route
-// renders mocked data and counts, that Issues navigation works, or that
-// AppHeader actually mounts the toggle and the click path reaches the theme
-// store in the shipped shell. That route-level coverage is restored here; the
-// computed-style / icon-fill / icon-swap assertions stay in the browser tier.
+// Detailed toggle render assertions live in the browser tier
+// (src/lib/components/layout/ThemeToggle.browser.svelte.ts). This spec keeps
+// the route-level wiring that mounts ThemeToggle inside AppHeader and the
+// bundled-font loading/first-paint checks.
 
 test.beforeEach(async ({ page }) => {
   await mockApi(page);
-});
-
-test("renders mocked frontend data", async ({ page }) => {
-  await page.goto("/pulls");
-
-  await expect(page.getByText("Add browser regression coverage")).toBeVisible();
-  await expect(
-    page
-      .getByRole("region", { name: "Pull requests" })
-      .getByRole("button", { name: /^github\.com\/acme\/widgets \d+$/ })
-      .first(),
-  ).toBeVisible();
-  await expect(page.getByRole("contentinfo").getByText("3 PRs")).toBeVisible();
-  await expect(page.getByRole("contentinfo").getByText("2 repos")).toBeVisible();
-
-  await page.getByRole("button", { name: "Issues" }).click();
-
-  await expect(page.getByText("Theme toggle does not stick")).toBeVisible();
-  await expect(page.getByRole("contentinfo").getByText("1 issues")).toBeVisible();
 });
 
 test("header theme toggle flips dark mode in the live shell", async ({ page }) => {

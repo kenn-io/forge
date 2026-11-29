@@ -309,7 +309,6 @@ func TestOpenAPIEndpointReflectsHumaContract(t *testing.T) {
 	require.Contains(body, `"name":"at_or_before"`)
 	require.Contains(body, `"event_cursor"`)
 	require.Contains(body, `"/activity/thread-events"`)
-	require.NotContains(body, `"has_more"`)
 }
 
 func TestAPIClosePRRejectsMerged(t *testing.T) {

@@ -4,6 +4,7 @@
     Button,
     Chip,
     FilterDropdown,
+    overlayScrollbars,
     PageHeader,
     ScrollBox,
     showListTop,
@@ -361,6 +362,7 @@
   {:else}
     <div
       class="actions-layout"
+      {@attach overlayScrollbars({ axis: "both" })}
       class:actions-layout--with-rail={showRepositoryRail}
       bind:clientWidth={layoutWidth}
       style:--actions-rail-width={`${paneWidths.rail}px`}

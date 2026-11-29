@@ -10,7 +10,7 @@
 </script>
 
 <script lang="ts">
-  import { Button, Checkbox, SelectDropdown, type SelectDropdownOption } from "@kenn-io/kit-ui";
+  import { Button, Checkbox, overlayScrollbars, SelectDropdown, type SelectDropdownOption } from "@kenn-io/kit-ui";
   import type { WorkflowDefinitionResponse } from "../../api/generated/models/workflowDefinitionResponse.js";
   import type { WorkflowEnvironmentResponse } from "../../api/generated/models/workflowEnvironmentResponse.js";
   import type { OperationAvailability } from "../../api/types.js";
@@ -304,7 +304,7 @@
         </div>
       {/each}
 
-      {#if unavailableReason}<p class="notice notice--error notice--boxed" role="alert">{unavailableReason}</p>{/if}
+      {#if unavailableReason}<p class="notice notice--error notice--boxed" role="alert" {@attach overlayScrollbars({ axis: "both" })}>{unavailableReason}</p>{/if}
       <Button type="submit" size="sm" tone="workflow" surface="solid" disabled={controlsDisabled || explicitlyUnavailable || presentation.kind !== "idle"}>{pending || admitted ? "Running workflow…" : "Run workflow"}</Button>
     </form>
   {/if}

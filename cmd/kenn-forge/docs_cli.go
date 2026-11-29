@@ -13,16 +13,6 @@ import (
 	"go.kenn.io/forge/internal/docs"
 )
 
-func runDocsCLI(args []string, stdout io.Writer) error {
-	cmd := newDocsCommand(stdout)
-	cmd.SetOut(stdout)
-	cmd.SetErr(io.Discard)
-	cmd.SetArgs(normalizeSingleDashLongFlags(args))
-	cmd.SilenceErrors = true
-	cmd.SilenceUsage = true
-	return cmd.Execute()
-}
-
 func newDocsCommand(out io.Writer) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "docs",

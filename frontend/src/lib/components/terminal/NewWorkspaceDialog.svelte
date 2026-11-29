@@ -6,6 +6,7 @@
   import WorkspaceCreateSplitButton from "../workspace/WorkspaceCreateSplitButton.svelte";
   import {
     Button,
+    overlayScrollbars,
     SearchInput,
     SelectDropdown,
     type SelectDropdownOption,
@@ -839,7 +840,7 @@
       {:else if kataQuery.trim() !== "" && kataReferences.length === 0 && !error}
         <p class="field-message">No matching Kata issues.</p>
       {:else if kataReferences.length > 0}
-        <div class="kata-results" aria-label="Kata issue results">
+        <div class="kata-results" aria-label="Kata issue results" {@attach overlayScrollbars({ axis: "y" })}>
           {#each kataReferences as reference (`${reference.project_uid}:${reference.uid}`)}
             <button
               type="button"

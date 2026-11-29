@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { overlayScrollbars } from "@kenn-io/kit-ui";
   import { getStores } from "../../context.js";
   import CommitListItem from "./CommitListItem.svelte";
   import DiffScopeLabel from "./DiffScopeLabel.svelte";
@@ -70,7 +71,7 @@
   </div>
 
   {#if expanded}
-    <div class="commit-section__body">
+    <div class="commit-section__body" {@attach overlayScrollbars({ axis: "y" })}>
       {#if commitsLoading}
         <div class="commit-section__state">Loading...</div>
       {:else if commitsError}

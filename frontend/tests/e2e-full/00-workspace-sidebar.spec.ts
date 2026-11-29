@@ -5,11 +5,7 @@
 import { expect, request as playwrightRequest, test, type APIRequestContext } from "@playwright/test";
 import { createServer, request as httpRequest, type Server } from "node:http";
 import { networkInterfaces } from "node:os";
-import {
-  startIsolatedWorkspaceE2EServer,
-  startIsolatedWorkspaceE2EServerWithOptions,
-  type IsolatedE2EServer,
-} from "./support/e2eServer";
+import { startIsolatedWorkspaceE2EServer, type IsolatedE2EServer } from "./support/e2eServer";
 
 type WorkspaceStatusResponse = {
   id: string;

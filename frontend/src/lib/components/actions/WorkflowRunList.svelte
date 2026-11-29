@@ -111,7 +111,7 @@
 {/snippet}
 
 <div class="workflow-runs">
-  <Table ariaLabel="Workflow runs" zebra={false} class="workflow-runs__table">
+  <Table ariaLabel="Workflow runs" scroll="page" zebra={false} class="workflow-runs__table">
     {#snippet header()}
       <TableHeaderCell label="Run" sortable sortDirection={directionFor("run")} onsort={() => sortBy("run")} />
       <TableHeaderCell label="Branch" class="runs-col-branch" sortable sortDirection={directionFor("branch")} onsort={() => sortBy("branch")} />
@@ -205,9 +205,6 @@
 <style>
   .workflow-runs { container-type: inline-size; min-width: 0; }
 
-  /* The pane's ScrollBox owns scrolling, so the sticky header must resolve
-   * against it rather than the table's own wrapper. */
-  .workflow-runs :global(.workflow-runs__table) { overflow: visible; }
   .workflow-runs :global(.kit-table) { table-layout: fixed; }
 
   .workflow-runs :global(.runs-col-branch) { width: 20%; }

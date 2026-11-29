@@ -9,7 +9,7 @@
 </script>
 
 <script lang="ts">
-  import { SearchInput } from "@kenn-io/kit-ui";
+  import { overlayScrollbars, SearchInput } from "@kenn-io/kit-ui";
   import CheckIcon from "@lucide/svelte/icons/check";
   import MinusIcon from "@lucide/svelte/icons/minus";
   import DialogButton from "../shared/DialogButton.svelte";
@@ -121,7 +121,7 @@
     {#if error}
       <p class="membership__error" role="alert">{error}</p>
     {/if}
-    <div class="membership__list" role="group" aria-label={title}>
+    <div class="membership__list" role="group" aria-label={title} {@attach overlayScrollbars({ axis: "y" })}>
       {#each filtered as option (option.key)}
         {@const state = shownState(option.key)}
         <button

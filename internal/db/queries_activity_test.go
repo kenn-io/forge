@@ -3214,6 +3214,124 @@ func TestListActivityNewestDay(t *testing.T) { //nolint:tparallel // subtests sh
 	}
 }
 
+func TestListActivitySubjectsNewestDay(t *testing.T) { //nolint:tparallel // subtests share the seeded activity database and prepared-query fixture.
+	t.Parallel()
+	d := openTestDB(t)
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Second)
+	cut := now.Add(-24 * time.Hour)
+	repo := insertTestRepo(t, d, "alice", "alpha")
+	insertTestMRWithOptions(t, d, testMR(repo, 1, withMRAuthor("alice"), withMRActivity(now.Add(-time.Hour))))
+	insertTestMR(t, d, repo, 2, "Two hours", now.Add(-2*time.Hour))
+	insertTestMR(t, d, repo, 3, "Three days", now.Add(-3*24*time.Hour))
+	insertTestMRWithOptions(t, d, testMR(repo, 4, withMRAuthor("alice"), withMRTitle("Ten days"), withMRActivity(now.Add(-10*24*time.Hour))))
+	insertTestMR(t, d, repo, 5, "At cut", cut)
+	insertTestIssue(t, d, repo, 5, "Tied at cut", cut)
+	raisedPR := insertTestMR(t, d, repo, 7, "Raised by comment", now.Add(-20*24*time.Hour))
+	require.NoError(t, d.UpsertMREvents(ctx, []MREvent{{
+		MergeRequestID: raisedPR, EventType: "issue_comment", Author: "reviewer",
+		CreatedAt: now.Add(-30 * time.Minute), DedupeKey: "raised-comment",
+	}}))
+	insertTestIssue(t, d, repo, 8, "Raised by notification", now.Add(-20*24*time.Hour))
+	notifiedAt := now.Add(-40 * time.Minute)
+	require.NoError(t, d.UpsertNotifications(ctx, []Notification{{
+		Platform: "github", PlatformHost: "github.com", PlatformNotificationID: "raised-issue",
+		RepoOwner: "alice", RepoName: "alpha", SubjectType: "Issue", SubjectTitle: "Raised by notification",
+		ItemNumber: new(8), ItemType: "issue", ItemAuthor: "author", Reason: "mention", Unread: true,
+		SourceUpdatedAt: notifiedAt, SyncedAt: notifiedAt,
+	}}))
+	insertTestMR(t, d, repo, 9, "Under a day", now.Add(-23*time.Hour))
+	insertTestIssue(t, d, repo, 10, "At now", now)
+
+	keys := func(subjects []ActivitySubject) []string {
+		var out []string
+		for _, s := range subjects {
+			out = append(out, fmt.Sprintf("%s:%d", s.Subject.Key.ItemType, s.Subject.Key.ItemNumber))
+		}
+		return out
+	}
+	month := now.Add(-30 * 24 * time.Hour)
+
+	all, err := queryActivitySubjects(ctx, d.roStmts, ListActivitySubjectsOpts{Limit: 50})
+	require.NoError(t, err)
+	cursorAt := func(number int) *ActivitySubjectCursor {
+		for _, s := range all {
+			if s.Subject.Key.ItemNumber == number {
+				return &ActivitySubjectCursor{ActivityAt: s.activityAtRaw, RepoID: s.Subject.Key.RepoID, ItemType: s.Subject.Key.ItemType, ItemNumber: number}
+			}
+		}
+		require.Failf(t, "subject not found", "no subject %d", number)
+		return nil
+	}
+	// The cursor at now fixes the split exactly on the tied rows.
+	atNow := cursorAt(10)
+	for _, tc := range []struct {
+		name  string
+		opts  ListActivitySubjectsOpts
+		keys  []string
+		reads int
+	}{
+		{"no cursor", ListActivitySubjectsOpts{Since: &month, Limit: 2}, []string{"issue:10", "pr:7"}, 1},
+		{"exclude notification recency", ListActivitySubjectsOpts{Since: &month, Before: atNow, Limit: 4, ExcludeNotificationRecency: true}, []string{"pr:7", "pr:1", "pr:2", "pr:9"}, 1},
+		{"workspace filter", ListActivitySubjectsOpts{Since: &month, Before: atNow, Limit: 3, PullAttributes: []string{"has_workspace"}, WorkspaceItems: []RepoItemNumber{{RepoID: repo, Number: 1}}}, []string{"issue:8", "pr:1", "issue:5"}, 1},
+		{"tie split at the cut", ListActivitySubjectsOpts{Since: &month, Before: atNow, Limit: 6}, []string{"pr:7", "issue:8", "pr:1", "pr:2", "pr:9", "pr:5"}, 1},
+		{"sparse day", ListActivitySubjectsOpts{Since: &month, Before: atNow, Limit: 8}, []string{"pr:7", "issue:8", "pr:1", "pr:2", "pr:9", "pr:5", "issue:5", "pr:3"}, 2},
+		{"sparse by author", ListActivitySubjectsOpts{Since: &month, Before: atNow, Author: "alice", Limit: 2}, []string{"pr:1", "pr:4"}, 2},
+		{"older page", ListActivitySubjectsOpts{Since: &month, Before: cursorAt(2), Limit: 2}, []string{"pr:9", "pr:5"}, 1},
+		{"short window", ListActivitySubjectsOpts{Since: new(now.Add(-12 * time.Hour)), Before: atNow, Limit: 50}, []string{"pr:7", "issue:8", "pr:1", "pr:2"}, 1},
+		{"nil since", ListActivitySubjectsOpts{Before: atNow, Limit: 1}, []string{"pr:7"}, 1},
+		{"unparseable cursor", ListActivitySubjectsOpts{Since: new(time.Date(-1, 1, 1, 0, 0, 0, 0, time.UTC)), Before: &ActivitySubjectCursor{ActivityAt: "not a time"}, Limit: 1}, nil, 1},
+		{"search", ListActivitySubjectsOpts{Since: &month, Before: atNow, Search: "ten days", Limit: 1}, []string{"pr:4"}, 1},
+		//nolint:forbidigo // This case exercises a non-UTC since value.
+		{"non-UTC since", ListActivitySubjectsOpts{Since: new(now.Add(-25 * time.Hour).In(time.FixedZone("", 14*60*60))), Before: atNow, Limit: 50}, nil, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			want, err := queryActivitySubjects(ctx, d.roStmts, tc.opts)
+			require.NoError(t, err)
+			q := &activityRecordingQueryer{queryer: d.roStmts, t: t, ro: d.ReadDB()}
+			got, err := listActivitySubjectsWithQueryer(ctx, q, tc.opts)
+			require.NoError(t, err)
+			assert.Equal(t, want, got)
+			if tc.keys != nil {
+				assert.Equal(t, tc.keys, keys(got))
+			}
+			assert.Len(t, q.args, tc.reads)
+			if tc.name == "unparseable cursor" {
+				require.NotEmpty(t, q.args)
+				assert.Contains(t, q.args[0], *tc.opts.Since)
+			}
+			if tc.name == "no cursor" || tc.name == "exclude notification recency" || tc.name == "workspace filter" || tc.name == "sparse by author" {
+				require.NotEmpty(t, q.args)
+				foundCut := false
+				for _, arg := range q.args[0] {
+					if bound, ok := arg.(time.Time); ok && bound.Sub(cut).Abs() < time.Minute {
+						foundCut = true
+					}
+				}
+				assert.True(t, foundCut, "query should include the newest-day cut")
+			}
+		})
+	}
+
+	t.Run("pages across the cut match one read", func(t *testing.T) {
+		want, err := queryActivitySubjects(ctx, d.roStmts, ListActivitySubjectsOpts{Since: &month, Before: atNow, Limit: 50})
+		require.NoError(t, err)
+		var got []ActivitySubject
+		opts := ListActivitySubjectsOpts{Since: &month, Before: atNow, Limit: 3}
+		for {
+			page, err := listActivitySubjectsWithQueryer(ctx, d.roStmts, opts)
+			require.NoError(t, err)
+			got = append(got, page...)
+			if len(page) < opts.Limit {
+				break
+			}
+			last := page[len(page)-1]
+			opts.Before = &ActivitySubjectCursor{ActivityAt: last.activityAtRaw, RepoID: last.Subject.Key.RepoID, ItemType: last.Subject.Key.ItemType, ItemNumber: last.Subject.Key.ItemNumber}
+		}
+		assert.Equal(t, keys(want), keys(got))
+	})
+}
+
 func TestActivityOlderReadAvoidsCursorORPlan(t *testing.T) { //nolint:tparallel // subtests share the seeded activity database and prepared-query fixture.
 	t.Parallel()
 	d := openTestDB(t)
@@ -3243,10 +3361,12 @@ type activityRecordingQueryer struct {
 	t     *testing.T
 	ro    *sql.DB
 	plans [][]string
+	args  [][]any
 }
 
 func (q *activityRecordingQueryer) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
 	q.plans = append(q.plans, explainQueryPlan(q.t, q.ro, query, args...))
+	q.args = append(q.args, args)
 	return q.queryer.QueryContext(ctx, query, args...)
 }
 

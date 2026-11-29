@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
 	"time"
 
 	"go.kenn.io/forge/internal/db"
@@ -28,18 +29,47 @@ func (s *Syncer) RegisterSecurityScanner(scanner security.Scanner) error {
 	return s.securityRegistry.Register(scanner)
 }
 
+func (s *Syncer) existingRepoClonePath(ctx context.Context, repo RepoRef) string {
+	if s == nil || s.clones == nil {
+		return ""
+	}
+	cloneCtx := withCloneRepositoryIdentity(ctx, repo)
+	platformName := string(repoPlatform(repo))
+	if clonePath, err := s.clones.ClonePathForContext(
+		cloneCtx, platformName, repoHost(repo), repo.Owner, repo.Name,
+	); err == nil {
+		if info, statErr := os.Stat(clonePath); statErr == nil && info.IsDir() {
+			return clonePath
+		}
+	}
+	clones, err := s.clones.ClonesForContext(cloneCtx, platformName)
+	if err != nil {
+		return ""
+	}
+	for _, clone := range clones {
+		if info, statErr := os.Stat(clone.Path); statErr == nil && info.IsDir() {
+			return clone.Path
+		}
+	}
+	return ""
+}
+
 func (s *Syncer) syncRepoSecurity(ctx context.Context, repo RepoRef, repoID int64) {
 	if s == nil || s.securityRegistry == nil || s.db == nil {
 		return
 	}
 	target := security.Target{
-		RepoID: repoID,
-		Repo:   platformRepoRef(repo),
+		RepoID:    repoID,
+		Repo:      platformRepoRef(repo),
+		ClonePath: s.existingRepoClonePath(ctx, repo),
 	}
 	runs := s.securityRegistry.ScanRepository(ctx, target)
 	for _, run := range runs {
-		if ctx.Err() != nil || syncBudgetWait(run.Result.Err) {
+		if ctx.Err() != nil {
 			return
+		}
+		if syncBudgetWait(run.Result.Err) {
+			continue
 		}
 		attemptedAt := run.Result.ScannedAt.UTC()
 		if attemptedAt.IsZero() {

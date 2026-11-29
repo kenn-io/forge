@@ -1,8 +1,10 @@
 package github
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 
@@ -210,4 +212,47 @@ func TestNormalizeDependabotAlertsExcludesNonOpen(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.Equal(t, "1", got[0].ExternalID)
 	assert.Equal(t, platform.SecurityAlertSeverityHigh, got[0].Severity)
+}
+
+func TestClientListOpenDependabotAlertsBeyondFiftyPages(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+
+	const totalPages = 52
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		page := 1
+		if after := r.URL.Query().Get("after"); after != "" {
+			parsed, err := strconv.Atoi(after)
+			if !assert.NoError(err) {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			page = parsed
+		}
+		if page < totalPages {
+			w.Header().Set("Link", fmt.Sprintf(`<%s/repos/acme/widgets/dependabot/alerts?state=open&per_page=100&after=%d>; rel="next"`, server.URL, page+1))
+		}
+		_, _ = fmt.Fprintf(w, `[{"number":%d,"state":"open","security_advisory":{"summary":"Alert %d","severity":"low"}}]`, page, page)
+	}))
+	defer server.Close()
+
+	httpClient := server.Client()
+	client, err := NewClient(ClientConfig{
+		Host:          "github.example.test",
+		Read:          httpClient,
+		Write:         httpClient,
+		Notifications: httpClient,
+		Clock:         time.Now,
+		APIBase:       server.URL + "/",
+	})
+	require.NoError(err)
+
+	alerts, err := client.ListOpenDependabotAlerts(t.Context(), "acme", "widgets")
+	require.NoError(err)
+	require.Len(alerts, totalPages)
+	assert.Equal(1, alerts[0].GetNumber())
+	assert.Equal(totalPages, alerts[totalPages-1].GetNumber())
 }

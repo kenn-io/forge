@@ -1603,6 +1603,16 @@ describe("RepoSummaryPage", () => {
                 fix_available: true,
                 web_url: "https://github.com/acme/alpha/security/dependabot/1",
               },
+              {
+                scanner_id: "custom_local_scanner",
+                scanner_name: "",
+                kind: "dependency",
+                external_id: "2",
+                state: "open",
+                severity: "high",
+                title: "Outdated transitive dependency",
+                fix_available: false,
+              },
             ],
           },
           error: undefined,
@@ -1640,5 +1650,9 @@ describe("RepoSummaryPage", () => {
     expect(dialog.textContent).toContain("go/golang.org/x/net");
     expect(dialog.textContent).toContain("go.mod");
     expect(dialog.textContent).toContain("Fix: 0.25.0");
+    const alertRows = dialog.querySelectorAll(".security-modal__alert-row");
+    expect(alertRows).toHaveLength(2);
+    expect(alertRows[0]?.textContent).toContain("GitHub Dependabot");
+    expect(alertRows[1]?.textContent).toContain("custom_local_scanner");
   });
 });

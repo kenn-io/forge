@@ -17,8 +17,6 @@ const (
 	// ScannerIDDependabot identifies GitHub's native Dependabot alerts scanner.
 	ScannerIDDependabot   = "github_dependabot"
 	ScannerNameDependabot = "GitHub Dependabot"
-
-	maxDependabotAlertPages = 50
 )
 
 // DependabotAlertAPI is the optional GitHub client surface for listing open
@@ -42,7 +40,10 @@ func (c *Client) ListOpenDependabotAlerts(
 
 	var all []*gh.DependabotAlert
 	seenCursors := make(map[string]struct{})
-	for pageNum := 1; pageNum <= maxDependabotAlertPages; pageNum++ {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		alerts, resp, err := c.gh.Dependabot.ListRepoAlerts(ctx, owner, repo, opts)
 		c.trackRate(resp)
 		if err != nil {
@@ -50,7 +51,7 @@ func (c *Client) ListOpenDependabotAlerts(
 		}
 		all = append(all, alerts...)
 		if resp == nil {
-			break
+			return all, nil
 		}
 		if resp.After != "" {
 			if _, repeated := seenCursors[resp.After]; repeated {
@@ -72,14 +73,6 @@ func (c *Client) ListOpenDependabotAlerts(
 			continue
 		}
 		return all, nil
-	}
-
-	return nil, &platform.Error{
-		Code:         platform.ErrCodePageLimit,
-		Provider:     platform.KindGitHub,
-		PlatformHost: c.platformHost,
-		Capability:   ScannerIDDependabot,
-		Err:          fmt.Errorf("dependabot alerts for %s/%s exceeded %d pages", owner, repo, maxDependabotAlertPages),
 	}
 }
 

@@ -194,7 +194,7 @@ describe("repo security summaries", () => {
       fix_available_count: 1,
       scanners: [],
     });
-    const manyHigh = summaryWithSecurity("beta", {
+    const manyHigh = summaryWithSecurity("gamma", {
       status: "available",
       stale: false,
       partial: false,
@@ -209,7 +209,7 @@ describe("repo security summaries", () => {
       fix_available_count: 2,
       scanners: [],
     });
-    const fewHigh = summaryWithSecurity("gamma", {
+    const fewHigh = summaryWithSecurity("beta", {
       status: "available",
       stale: false,
       partial: false,
@@ -255,7 +255,7 @@ describe("repo security summaries", () => {
 
     expect(formatRepoSecurityBreakdown(critical.security!)).toBe("2 vulnerabilities · 1 critical · 1 high");
     const sorted = [denied, clean, fewHigh, manyHigh, critical].sort(compareRepoSecurity);
-    expect(sorted.map((s) => s.name)).toEqual(["alpha", "beta", "gamma", "delta", "epsilon"]);
+    expect(sorted.map((s) => s.name)).toEqual(["alpha", "gamma", "beta", "delta", "epsilon"]);
   });
 
   it("filters by vulnerabilities, CVE, fix availability, and multi-select severities", () => {

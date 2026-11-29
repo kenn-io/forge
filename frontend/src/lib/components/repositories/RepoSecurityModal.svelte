@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Effect } from "effect";
-  import { Button, Card, Chip, formatRelativeTime, type ChipTone } from "@kenn-io/kit-ui";
+  import { Button, Card, Chip, formatRelativeTime, overlayScrollbars, type ChipTone } from "@kenn-io/kit-ui";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { executeGeneratedApiRequest } from "../../api/generated-api.js";
   import {
@@ -182,7 +182,7 @@
       </div>
     </header>
 
-    <div class="security-modal__body">
+    <div class="security-modal__body" {@attach overlayScrollbars({ axis: "y" })}>
       {#if effectiveSummary}
         <Card level="default" padding="sm" class="security-modal__overview">
           <div class="security-modal__overview-main">
@@ -276,6 +276,11 @@
                   <Chip size="xs" tone="muted" uppercase={false}>
                     {securityAlertKindLabel(alert.kind)}
                   </Chip>
+                  {#if alert.scanner_name || alert.scanner_id}
+                    <Chip size="xs" tone="muted" uppercase={false}>
+                      {alert.scanner_name || alert.scanner_id}
+                    </Chip>
+                  {/if}
                   {#if alert.web_url}
                     <a
                       class="security-modal__alert-title"

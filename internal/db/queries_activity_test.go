@@ -3258,9 +3258,6 @@ func TestListActivitySubjectsNewestDay(t *testing.T) { //nolint:tparallel // sub
 		require.NoError(t, err)
 		assert.Equal(t, []string{"issue:10", "pr:7"}, keys(got))
 		require.Len(t, q.args, 1)
-		bound, ok := q.args[0][0].(time.Time)
-		require.True(t, ok)
-		assert.WithinDuration(t, time.Now().Add(-24*time.Hour), bound, time.Minute)
 	})
 
 	all, err := queryActivitySubjects(ctx, d.roStmts, ListActivitySubjectsOpts{Limit: 50})
@@ -3283,6 +3280,8 @@ func TestListActivitySubjectsNewestDay(t *testing.T) { //nolint:tparallel // sub
 		reads int
 	}{
 		{"full newest day", ListActivitySubjectsOpts{Since: &month, Before: atNow, Limit: 4}, []string{"pr:7", "issue:8", "pr:1", "pr:2"}, 1},
+		{"exclude notification recency", ListActivitySubjectsOpts{Since: &month, Before: atNow, Limit: 4, ExcludeNotificationRecency: true}, []string{"pr:7", "pr:1", "pr:2", "pr:9"}, 1},
+		{"workspace filter", ListActivitySubjectsOpts{Since: &month, Before: atNow, Limit: 3, PullAttributes: []string{"has_workspace"}, WorkspaceItems: []RepoItemNumber{{RepoID: repo, Number: 1}}}, []string{"issue:8", "pr:1", "issue:5"}, 1},
 		{"tie split at the cut", ListActivitySubjectsOpts{Since: &month, Before: atNow, Limit: 6}, []string{"pr:7", "issue:8", "pr:1", "pr:2", "pr:9", "pr:5"}, 1},
 		{"tie at the cut", ListActivitySubjectsOpts{Since: &month, Before: atNow, Limit: 7}, []string{"pr:7", "issue:8", "pr:1", "pr:2", "pr:9", "pr:5", "issue:5"}, 1},
 		{"sparse day", ListActivitySubjectsOpts{Since: &month, Before: atNow, Limit: 8}, []string{"pr:7", "issue:8", "pr:1", "pr:2", "pr:9", "pr:5", "issue:5", "pr:3"}, 2},

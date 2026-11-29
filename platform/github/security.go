@@ -236,7 +236,7 @@ func NormalizeDependabotAlert(ref platform.RepoRef, alert *gh.DependabotAlert) (
 		case packageName != "" && number > 0:
 			title = fmt.Sprintf("Vulnerability in %s (#%d)", packageName, number)
 		case packageName != "":
-			title = fmt.Sprintf("Vulnerability in %s", packageName)
+			title = "Vulnerability in " + packageName
 		case number > 0:
 			title = fmt.Sprintf("Dependabot alert #%d", number)
 		default:

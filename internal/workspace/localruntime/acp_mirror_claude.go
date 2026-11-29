@@ -66,18 +66,20 @@ func claudeBlocks(content jsontext.Value) ([]claudeContentBlock, string) {
 
 func applyClaudeUser(offset int64, content jsontext.Value, transcript *acpMirrorTranscript) {
 	blocks, text := claudeBlocks(content)
+	var textBuilder strings.Builder
+	textBuilder.WriteString(text)
 	var images []ACPContent
 	for _, block := range blocks {
 		switch block.Type {
 		case "text":
-			text += block.Text
+			textBuilder.WriteString(block.Text)
 		case "image":
 			images = append(images, ACPContent{Type: "image", MimeType: block.Source.MediaType, Data: block.Source.Data})
 		case "tool_result":
 			transcript.finishTool(block.ToolUseID, block.IsError, claudeToolResultText(block.Content))
 		}
 	}
-	text = claudeUserText(text)
+	text = claudeUserText(textBuilder.String())
 	if text == "" && len(images) == 0 {
 		return
 	}
@@ -109,12 +111,14 @@ func claudeTagged(text, tag string) (string, bool) {
 
 func claudeToolResultText(content jsontext.Value) string {
 	blocks, text := claudeBlocks(content)
+	var textBuilder strings.Builder
+	textBuilder.WriteString(text)
 	for _, block := range blocks {
 		if block.Type == "text" {
-			text += block.Text
+			textBuilder.WriteString(block.Text)
 		}
 	}
-	return text
+	return textBuilder.String()
 }
 
 func applyClaudeAssistant(offset int64, messageID string, content jsontext.Value, transcript *acpMirrorTranscript) {

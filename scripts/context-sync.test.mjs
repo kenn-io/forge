@@ -74,7 +74,8 @@ test("context sync resolves valid relative markdown links", async (t) => {
   await writeFile(path.join(root, "context", "other.md"), "# Other\n");
   await writeFile(
     path.join(root, "context", "topic.md"),
-    "# Topic\n\nSee [`other.md`](./other.md#details), [Guide](../docs/guide.md), and [Docs](https://example.com/x.md).\n",
+    "# Topic\n\nSee [`other.md`](./other.md#details), [Guide](../docs/guide.md), " +
+      "[External](https://example.com/docs/missing-remote.md), and https://example.com/context/other-remote.md.\n",
   );
 
   const result = await execFile(scriptPath, ["--check"], { cwd: root, env });

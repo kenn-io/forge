@@ -49,7 +49,8 @@ check_refs() {
   local dir
   dir="$(dirname "$file")"
 
-  # Check repository-root path references (e.g. `context/foo.md`, `docs/bar.md`).
+  # Check repository-root path references (e.g. `context/foo.md`, `docs/bar.md`),
+  # ignoring external URLs whose paths happen to include `docs/` or `context/`.
   while IFS= read -r ref; do
     [ -n "$ref" ] || continue
     if [ ! -f "$root/$ref" ]; then
@@ -57,7 +58,8 @@ check_refs() {
       status=1
     fi
   done < <(
-    { grep -Eo '(context|docs)/[A-Za-z0-9._/-]+\.md' "$file" || true; } |
+    sed -E 's#[A-Za-z][A-Za-z0-9+.-]*://[^[:space:])>"'\''`]+##g' "$file" |
+      { grep -Eo '(context|docs)/[A-Za-z0-9._/-]+\.md' || true; } |
       sort -u
   )
 

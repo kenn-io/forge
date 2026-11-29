@@ -547,6 +547,10 @@ func TestACPTakeoverDuringAQueuedWriteLeavesItSent(t *testing.T) {
 
 	peer.endTurn(acpsdk.StopReasonEndTurn)
 	require.Eventually(t, func() bool { return len(publishedACPState(t, agent).Messages) == 2 }, time.Second, time.Millisecond)
+	// The message appears before its disk save. The turn lock waits for the
+	// queued sender to finish saving without performing the save for it.
+	agent.turnMu.Lock()
+	agent.turnMu.Unlock()
 	state := readSavedSession(t, agent.recordPath).State
 	assert.NotContains(t, state.Withdrawn, "c1", "a prompt the agent received is not withdrawn")
 	assert.Empty(t, state.Queue)

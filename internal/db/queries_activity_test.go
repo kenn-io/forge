@@ -3258,6 +3258,13 @@ func TestListActivitySubjectsNewestDay(t *testing.T) { //nolint:tparallel // sub
 		require.NoError(t, err)
 		assert.Equal(t, []string{"issue:10", "pr:7"}, keys(got))
 		require.Len(t, q.args, 1)
+		foundCut := false
+		for _, arg := range q.args[0] {
+			if bound, ok := arg.(time.Time); ok && bound.Sub(cut).Abs() < time.Minute {
+				foundCut = true
+			}
+		}
+		assert.True(t, foundCut, "query should include the newest-day cut")
 	})
 
 	all, err := queryActivitySubjects(ctx, d.roStmts, ListActivitySubjectsOpts{Limit: 50})

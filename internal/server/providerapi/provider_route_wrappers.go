@@ -149,6 +149,16 @@ func (s *Handlers) listRepoLabelsOnHost(ctx context.Context, input *getRepoHostI
 	return s.ListRepoLabels(ctx, &next)
 }
 
+func (s *Handlers) listRepoSecurityAlertsOnHost(ctx context.Context, input *getRepoHostInput) (*itemapi.ListRepoSecurityAlertsOutput, error) {
+	next := itemapi.GetRepoInput{
+		Provider:     input.Provider,
+		PlatformHost: input.PlatformHost,
+		Owner:        input.Owner,
+		Name:         input.Name,
+	}
+	return s.ListRepoSecurityAlerts(ctx, &next)
+}
+
 func (s *Handlers) getCommentAutocompleteOnHost(ctx context.Context, input *commentAutocompleteHostInput) (*itemapi.CommentAutocompleteOutput, error) {
 	next := itemapi.CommentAutocompleteInput{
 		Provider:     input.Provider,

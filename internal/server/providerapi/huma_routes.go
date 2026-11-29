@@ -59,6 +59,8 @@ func (s *Handlers) RegisterProviderRepoAPI(api huma.API) {
 		httpapi.DocumentOperation("get-repo-commit-diff-on-host", "Get repository commit diff", "Repositories"))
 	huma.Register(api, huma.Operation{OperationID: "list-repo-labels", Method: http.MethodGet, Path: repoPath + "/labels", DefaultStatus: http.StatusOK, Summary: "List repository labels", Tags: []string{"Repositories"}}, s.ListRepoLabels)
 	huma.Register(api, huma.Operation{OperationID: "list-repo-labels-on-host", Method: http.MethodGet, Path: hostRepoPath + "/labels", DefaultStatus: http.StatusOK, Summary: "List repository labels", Tags: []string{"Repositories"}}, s.listRepoLabelsOnHost)
+	huma.Register(api, huma.Operation{OperationID: "list-repo-security-alerts", Method: http.MethodGet, Path: repoPath + "/security-alerts", DefaultStatus: http.StatusOK, Summary: "List repository security alerts", Tags: []string{"Repositories"}}, s.ListRepoSecurityAlerts)
+	huma.Register(api, huma.Operation{OperationID: "list-repo-security-alerts-on-host", Method: http.MethodGet, Path: hostRepoPath + "/security-alerts", DefaultStatus: http.StatusOK, Summary: "List repository security alerts", Tags: []string{"Repositories"}}, s.listRepoSecurityAlertsOnHost)
 	huma.Get(api, repoPath+"/comment-autocomplete", s.GetCommentAutocomplete,
 		httpapi.DocumentOperation("get-comment-autocomplete", "Get comment autocomplete", "Repositories"))
 	huma.Get(api, hostRepoPath+"/comment-autocomplete", s.getCommentAutocompleteOnHost,

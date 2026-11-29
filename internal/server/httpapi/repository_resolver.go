@@ -290,6 +290,16 @@ func (r *RepositoryResolver) CapabilitiesForRepo(repo db.Repo) ProviderCapabilit
 	return r.Capabilities(ProviderKind(repo), ProviderHost(repo))
 }
 
+// HasSecurityAlertCapability reports whether the repository's live provider
+// advertises provider-native security alert scanning.
+func (r *RepositoryResolver) HasSecurityAlertCapability(repo db.Repo) bool {
+	if r == nil || r.providerCapabilities == nil {
+		return false
+	}
+	caps, err := r.providerCapabilities(ProviderKind(repo), ProviderHost(repo))
+	return err == nil && caps.ReadSecurityAlerts
+}
+
 // Capabilities returns only facts reported by the live provider registry. A
 // missing registry must not advertise operations the daemon cannot execute.
 func (r *RepositoryResolver) Capabilities(kind platform.Kind, host string) ProviderCapabilitiesResponse {

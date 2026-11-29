@@ -131,6 +131,14 @@ The URL records the repository, ref, path, and preview mode, so copied links
 and browser back/forward navigation restore the same view. Provider links take
 you back to the original repository when you need it.
 
+## Triage security vulnerabilities
+
+Open **Repos** to review **Open vulnerabilities** across your tracked
+repositories, filter by **Has vulnerabilities**, **Has CVE**, severity, or
+**Fix available**, sort by **Security severity**, and inspect individual open
+alerts from each repository card. See
+[Triage security vulnerabilities](workflows/repositories.md#triage-security-vulnerabilities).
+
 ## Work in local sessions
 
 Create a workspace from a pull request, issue, Kata task, or **New workspace**.

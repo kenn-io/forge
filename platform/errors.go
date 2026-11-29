@@ -9,8 +9,9 @@ import (
 type PlatformErrorCode string
 
 const (
-	RepositoryFeatureIssues        = "issues"
-	RepositoryFeatureMergeRequests = "merge_requests"
+	RepositoryFeatureIssues         = "issues"
+	RepositoryFeatureMergeRequests  = "merge_requests"
+	RepositoryFeatureSecurityAlerts = "security_alerts"
 )
 
 const (

@@ -20,11 +20,13 @@ const DefaultHomepageURL = "https://go.kenn.io/forge"
 //   - checks: check runs for refs
 //   - statuses: combined commit status
 //   - actions: workflow runs awaiting approval
+//   - vulnerability_alerts: open Dependabot vulnerability alerts
 //   - metadata: mandatory baseline for every GitHub App
 func DefaultPermissions() map[string]string {
 	return map[string]string{
 		"actions": "read", "checks": "read", "contents": "read",
-		"issues": "read", "metadata": "read", "pull_requests": "read", "statuses": "read",
+		"issues": "read", "metadata": "read", "pull_requests": "read",
+		"statuses": "read", "vulnerability_alerts": "read",
 	}
 }
 

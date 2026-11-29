@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { Effect } from "effect";
   import { pollWhileVisible } from "../../effect/poll-while-visible.js";
-  import { FilterDropdown, overlayScrollbars, PageHeader } from "@kenn-io/kit-ui";
+  import { Chip, FilterDropdown, overlayScrollbars, PageHeader } from "@kenn-io/kit-ui";
   import { getStores } from "../../context.js";
   import type { ProviderRouteRef } from "../../api/provider-routes.js";
   import { buildIssueRoute, buildRepoBrowserRoute } from "../../routes.js";
@@ -20,18 +20,27 @@
   import { navigate } from "../../stores/router.svelte.js";
   import RepoMetricGrid from "./RepoMetricGrid.svelte";
   import RepoPageState from "./RepoPageState.svelte";
+  import RepoSecurityModal from "./RepoSecurityModal.svelte";
   import RepoSummaryCard from "./RepoSummaryCard.svelte";
   import RepoIssueModal from "./RepoIssueModal.svelte";
   import {
+    ALL_SECURITY_SEVERITIES,
+    compareRepoSecurity,
+    matchesSecurityFilters,
     normalizeSummaries,
+    portfolioSecurityDetail,
+    portfolioSecurityTooltip,
     providerRepoStateKey,
     repoKey,
     repoStateKey,
+    securitySeverityLabel,
+    summarizePortfolioSecurity,
     isStaleRelease,
     type RepoFilter,
     type RepoMetric,
     type RepoSort,
     type RepoSummaryCard as RepoSummaryCardData,
+    type SecuritySeverity,
   } from "./repoSummary.js";
   import {
     loadRepoSummaryFilters,
@@ -60,6 +69,7 @@
   let loading = $state(true);
   let loadError = $state<string | null>(null);
   let composerSummary = $state<RepoSummaryCardData | null>(null);
+  let securityModalSummary = $state<RepoSummaryCardData | null>(null);
   let issueTitleByRepo = $state<Record<string, string>>({});
   let issueBodyByRepo = $state<Record<string, string>>({});
   let issueErrorByRepo = $state<
@@ -72,6 +82,10 @@
   let searchQuery = $state(initialFilters.searchQuery);
   let activeFilter = $state<RepoFilter>(initialFilters.activeFilter);
   let sortMode = $state<RepoSort>(initialFilters.sortMode);
+  let hasVulnerabilities = $state(initialFilters.hasVulnerabilities);
+  let hasCVE = $state(initialFilters.hasCVE);
+  let fixAvailable = $state(initialFilters.fixAvailable);
+  let selectedSeverities = $state<SecuritySeverity[]>(initialFilters.severities);
 
   const totals = $derived.by(() =>
     summaries.reduce(
@@ -85,6 +99,8 @@
       { openPRs: 0, openIssues: 0, draftPRs: 0, staleReleases: 0 },
     )
   );
+
+  const portfolioSecurity = $derived.by(() => summarizePortfolioSecurity(summaries));
 
   const overviewMetrics = $derived<RepoMetric[]>([
     {
@@ -111,6 +127,21 @@
       value: totals.staleReleases,
       tone: "red",
     },
+    {
+      label: "Open vulnerabilities",
+      value: portfolioSecurity.hasAnyData ? portfolioSecurity.openVulnerabilities : "—",
+      detail: portfolioSecurityDetail(portfolioSecurity, summaries.length),
+      title: portfolioSecurityTooltip(portfolioSecurity, summaries.length),
+      tone: portfolioSecurity.hasAnyData
+        ? portfolioSecurity.criticalCount > 0 || portfolioSecurity.highCount > 0
+          ? "red"
+          : portfolioSecurity.openVulnerabilities > 0
+            ? "amber"
+            : "neutral"
+        : "neutral",
+      active: hasVulnerabilities,
+      onclick: toggleHasVulnerabilities,
+    },
   ]);
 
   const sortOptions: { value: RepoSort; label: string }[] = [
@@ -119,7 +150,54 @@
     { value: "open-issues", label: "Open issues" },
     { value: "activity", label: "Recent activity" },
     { value: "stale", label: "Stale" },
+    { value: "security", label: "Security severity" },
   ];
+
+  const activeSecurityFilterCount = $derived(
+    (hasVulnerabilities ? 1 : 0) +
+      (hasCVE ? 1 : 0) +
+      (fixAvailable ? 1 : 0) +
+      selectedSeverities.length,
+  );
+
+  const securityFilterSections = $derived.by(() => [
+    {
+      label: "Conditions",
+      items: [
+        {
+          id: "has-vulnerabilities",
+          label: "Has vulnerabilities",
+          active: hasVulnerabilities,
+          closeOnSelect: false,
+          onSelect: toggleHasVulnerabilities,
+        },
+        {
+          id: "has-cve",
+          label: "Has CVE",
+          active: hasCVE,
+          closeOnSelect: false,
+          onSelect: toggleHasCVE,
+        },
+        {
+          id: "fix-available",
+          label: "Fix available",
+          active: fixAvailable,
+          closeOnSelect: false,
+          onSelect: toggleFixAvailable,
+        },
+      ],
+    },
+    {
+      label: "Severity",
+      items: ALL_SECURITY_SEVERITIES.map((severity) => ({
+        id: `severity-${severity}`,
+        label: securitySeverityLabel(severity),
+        active: selectedSeverities.includes(severity),
+        closeOnSelect: false,
+        onSelect: () => toggleSeverity(severity),
+      })),
+    },
+  ]);
 
   const sortDetail = $derived(
     sortOptions.find((option) => option.value === sortMode)?.label ?? "Name",
@@ -150,6 +228,16 @@
       if (activeFilter === "prs" && summary.open_pr_count === 0) return false;
       if (activeFilter === "issues" && summary.open_issue_count === 0) return false;
       if (activeFilter === "stale" && !isStaleRelease(summary)) return false;
+      if (
+        !matchesSecurityFilters(summary, {
+          hasVulnerabilities,
+          hasCVE,
+          fixAvailable,
+          severities: selectedSeverities,
+        })
+      ) {
+        return false;
+      }
       return true;
     });
 
@@ -165,6 +253,8 @@
         case "stale":
           return (b.commits_since_release ?? -1) - (a.commits_since_release ?? -1)
             || repoKey(a).localeCompare(repoKey(b));
+        case "security":
+          return compareRepoSecurity(a, b);
         case "name":
         default:
           return repoKey(a).localeCompare(repoKey(b));
@@ -394,11 +484,45 @@
     persistFilters();
   }
 
+  function toggleHasVulnerabilities(): void {
+    hasVulnerabilities = !hasVulnerabilities;
+    persistFilters();
+  }
+
+  function toggleHasCVE(): void {
+    hasCVE = !hasCVE;
+    persistFilters();
+  }
+
+  function toggleFixAvailable(): void {
+    fixAvailable = !fixAvailable;
+    persistFilters();
+  }
+
+  function toggleSeverity(severity: SecuritySeverity): void {
+    selectedSeverities = selectedSeverities.includes(severity)
+      ? selectedSeverities.filter((item) => item !== severity)
+      : ALL_SECURITY_SEVERITIES.filter((item) => item === severity || selectedSeverities.includes(item));
+    persistFilters();
+  }
+
+  function clearSecurityFilters(): void {
+    hasVulnerabilities = false;
+    hasCVE = false;
+    fixAvailable = false;
+    selectedSeverities = [];
+    persistFilters();
+  }
+
   function persistFilters(): void {
     saveRepoSummaryFilters({
       searchQuery,
       activeFilter,
       sortMode,
+      hasVulnerabilities,
+      hasCVE,
+      fixAvailable,
+      severities: selectedSeverities,
     });
   }
 
@@ -639,6 +763,19 @@
       </div>
 
       <div class="repo-page__sort">
+        <div class="repo-page__security-dropdown">
+          <FilterDropdown
+            label="Security"
+            title="Filter by security alerts"
+            active={activeSecurityFilterCount > 0}
+            showBadge={activeSecurityFilterCount > 0}
+            badgeCount={activeSecurityFilterCount}
+            sections={securityFilterSections}
+            resetLabel="Clear security filters"
+            onReset={clearSecurityFilters}
+            minWidth="210px"
+          />
+        </div>
         <div class="repo-page__sort-dropdown">
           <FilterDropdown
             label={sortDetail}
@@ -669,6 +806,63 @@
       </div>
     </div>
 
+    {#if activeSecurityFilterCount > 0}
+      <div class="repo-page__active-security-filters" aria-label="Active security filters">
+        {#if hasVulnerabilities}
+          <Chip
+            size="sm"
+            tone="info"
+            uppercase={false}
+            interactive
+            ariaLabel="Remove Has vulnerabilities filter"
+            onclick={toggleHasVulnerabilities}
+          >
+            Has vulnerabilities
+            {#snippet trailing()}<span aria-hidden="true">×</span>{/snippet}
+          </Chip>
+        {/if}
+        {#if hasCVE}
+          <Chip
+            size="sm"
+            tone="info"
+            uppercase={false}
+            interactive
+            ariaLabel="Remove Has CVE filter"
+            onclick={toggleHasCVE}
+          >
+            Has CVE
+            {#snippet trailing()}<span aria-hidden="true">×</span>{/snippet}
+          </Chip>
+        {/if}
+        {#if fixAvailable}
+          <Chip
+            size="sm"
+            tone="info"
+            uppercase={false}
+            interactive
+            ariaLabel="Remove Fix available filter"
+            onclick={toggleFixAvailable}
+          >
+            Fix available
+            {#snippet trailing()}<span aria-hidden="true">×</span>{/snippet}
+          </Chip>
+        {/if}
+        {#each selectedSeverities as severity (severity)}
+          <Chip
+            size="sm"
+            tone={severity === "critical" || severity === "high" ? "danger" : severity === "medium" ? "warning" : "info"}
+            uppercase={false}
+            interactive
+            ariaLabel={`Remove ${securitySeverityLabel(severity)} severity filter`}
+            onclick={() => toggleSeverity(severity)}
+          >
+            Severity: {securitySeverityLabel(severity)}
+            {#snippet trailing()}<span aria-hidden="true">×</span>{/snippet}
+          </Chip>
+        {/each}
+      </div>
+    {/if}
+
     {#if filteredSummaries.length === 0}
       <RepoPageState
         title="No repositories match"
@@ -687,6 +881,9 @@
             filterAndNavigate(summary, "/issues")}
           onviewrepo={() => viewRepo(summary)}
           onopencomposer={() => openComposer(summary)}
+          onopensecurity={() => {
+            securityModalSummary = summary;
+          }}
           onopenissue={(number) =>
             filterAndNavigate(
               summary,
@@ -721,6 +918,14 @@
       onacknowledgeoutcome={() => acknowledgeUnknownIssueOutcome(key)}
     />
   {/if}
+  {#if securityModalSummary}
+    <RepoSecurityModal
+      summary={securityModalSummary}
+      onclose={() => {
+        securityModalSummary = null;
+      }}
+    />
+  {/if}
 </section>
 
 <style>
@@ -736,15 +941,15 @@
 
   .repo-page__header {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(560px, 720px);
+    grid-template-columns: minmax(0, 1fr) minmax(600px, 780px);
     gap: var(--space-6);
     align-items: start;
   }
 
   .repo-page__toolbar {
     display: grid;
-    grid-template-columns: minmax(220px, 1fr) max-content max-content;
-    gap: 12px;
+    grid-template-columns: minmax(120px, 1fr) max-content max-content;
+    gap: var(--space-3);
     align-items: center;
   }
 
@@ -821,20 +1026,31 @@
 
   .repo-page__sort {
     justify-content: flex-end;
-    gap: 12px;
+    gap: var(--space-2);
     justify-self: end;
   }
 
+  .repo-page__security-dropdown :global(.kit-filter-dropdown__btn),
   .repo-page__sort-dropdown :global(.kit-filter-dropdown__btn) {
-    width: 148px;
     min-height: 34px;
-    padding: 0 12px;
+    padding: 0 10px;
     border-color: var(--border-default);
     border-radius: var(--radius-md);
     background: var(--bg-surface);
     box-shadow: var(--shadow-sm);
     color: var(--text-primary);
     font-size: var(--font-size-md);
+  }
+
+  .repo-page__sort-dropdown :global(.kit-filter-dropdown__btn) {
+    width: 148px;
+  }
+
+  .repo-page__active-security-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
   }
 
   .repo-page__sort-dropdown :global(.kit-filter-dropdown__trigger-label) {

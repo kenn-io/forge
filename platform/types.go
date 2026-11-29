@@ -643,6 +643,7 @@ type Capabilities struct {
 	ReadMarkdownMedia     bool
 	ReadAuthenticatedUser bool
 	ReadNotifications     bool
+	ReadSecurityAlerts    bool
 	ReadWorkflows         bool
 	ReadWorkflowRuns      bool
 	CommentMutation       bool

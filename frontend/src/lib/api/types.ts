@@ -56,6 +56,10 @@ import type {
   RepoOperations as GeneratedRepoOperations,
   RepoPreset as GeneratedRepoPreset,
   RepoResponse,
+  RepoSecurityAlertResponse,
+  RepoSecurityAlertsResponse,
+  RepoSecurityScannerStatusResponse,
+  RepoSecuritySummaryResponse,
   RepoSummaryAuthorResponse,
   RepoSummaryCommitPointResponse as GeneratedRepoSummaryCommitPointResponse,
   RepoSummaryIssueResponse,
@@ -82,6 +86,10 @@ import type {
 export type Repo = RepoResponse;
 export type RepoCatalog = RepoListItemResponse;
 export type RepoSummary = RepoSummaryResponse;
+export type RepoSecuritySummary = RepoSecuritySummaryResponse;
+export type RepoSecurityScannerStatus = RepoSecurityScannerStatusResponse;
+export type RepoSecurityAlert = RepoSecurityAlertResponse;
+export type RepoSecurityAlerts = RepoSecurityAlertsResponse;
 export type RepoSummaryAuthor = RepoSummaryAuthorResponse;
 export type RepoSummaryIssue = RepoSummaryIssueResponse;
 export type RepoSummaryCommitPointResponse = GeneratedRepoSummaryCommitPointResponse;

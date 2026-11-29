@@ -34,6 +34,10 @@ The generated files are:
 - `code-reviewer-agent-launch-dark.svg`
 - `repository-source-light.svg`
 - `repository-source-dark.svg`
+- `repository-security-light.svg`
+- `repository-security-dark.svg`
+- `repository-security-modal-light.svg`
+- `repository-security-modal-dark.svg`
 - `docs-workspace-light.svg`
 - `docs-workspace-dark.svg`
 - `workspace-codex-session-light.svg`
@@ -77,9 +81,11 @@ The mobile workspace capture opens the same synthetic Codex session at a
 workspace and sanitized transcript from the desktop capture.
 
 The repository source capture reads the seeded repository clone through the
-real source-browser routes. The Docs capture registers a temporary synthetic
-Markdown folder with the isolated server. Neither capture reads a developer
-worktree or personal notes folder.
+real source-browser routes. The repository security captures sort the seeded
+Repositories overview by Security severity and open the security alerts modal
+for `acme/widgets` using seeded Dependabot alert records. The Docs capture
+registers a temporary synthetic Markdown folder with the isolated server.
+Neither capture reads a developer worktree or personal notes folder.
 
 The visible Codex pane contains a short static transcript derived from a
 one-time real Codex run in a synthetic widget-cache repository. The capture

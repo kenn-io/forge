@@ -566,6 +566,7 @@ const config = {
       "@lucide/svelte/icons/space",
       "@lucide/svelte/icons/settings",
       "@lucide/svelte/icons/shield-alert",
+      "@lucide/svelte/icons/shield-check",
       "@lucide/svelte/icons/sparkles",
       "@lucide/svelte/icons/square",
       "@lucide/svelte/icons/star",

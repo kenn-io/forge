@@ -94,6 +94,36 @@ type RoborevConfiguredRepositoriesResponse struct {
 	Complete     bool                                  `json:"complete"`
 }
 
+type RepoSecurityScannerStatusResponse struct {
+	ScannerID       string `json:"scanner_id"`
+	ScannerName     string `json:"scanner_name"`
+	Kind            string `json:"kind"`
+	Source          string `json:"source"`
+	Status          string `json:"status"`
+	StatusReason    string `json:"status_reason,omitempty"`
+	OpenCount       int    `json:"open_count"`
+	LastSyncedAt    string `json:"last_synced_at,omitempty"`
+	LastAttemptedAt string `json:"last_attempted_at,omitempty"`
+}
+
+type RepoSecuritySummaryResponse struct {
+	Status            string                              `json:"status"`
+	StatusReason      string                              `json:"status_reason,omitempty"`
+	Stale             bool                                `json:"stale"`
+	Partial           bool                                `json:"partial"`
+	OpenCount         int                                 `json:"open_count"`
+	CriticalCount     int                                 `json:"critical_count"`
+	HighCount         int                                 `json:"high_count"`
+	MediumCount       int                                 `json:"medium_count"`
+	LowCount          int                                 `json:"low_count"`
+	UnknownCount      int                                 `json:"unknown_count"`
+	HighestSeverity   string                              `json:"highest_severity,omitempty"`
+	DistinctCVECount  int                                 `json:"distinct_cve_count"`
+	FixAvailableCount int                                 `json:"fix_available_count"`
+	LastSyncedAt      string                              `json:"last_synced_at,omitempty"`
+	Scanners          []RepoSecurityScannerStatusResponse `json:"scanners"`
+}
+
 type RepoSummaryResponse struct {
 	Repo                 httpapi.RepoRefResponse          `json:"repo"`
 	PlatformHost         string                           `json:"platform_host"`
@@ -117,6 +147,7 @@ type RepoSummaryResponse struct {
 	TimelineUpdatedAt    string                           `json:"timeline_updated_at,omitempty"`
 	ActiveAuthors        []RepoSummaryAuthorResponse      `json:"active_authors"`
 	RecentIssues         []RepoSummaryIssueResponse       `json:"recent_issues"`
+	Security             *RepoSecuritySummaryResponse     `json:"security,omitempty"`
 	Operations           httpapi.RepoOperations           `json:"operations"`
 }
 

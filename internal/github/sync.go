@@ -4,6 +4,7 @@ import (
 	"container/list"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"sync"
@@ -12,6 +13,7 @@ import (
 	"uuid"
 
 	"go.kenn.io/forge/internal/platformdb"
+	"go.kenn.io/forge/internal/security"
 
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/gitclone"
@@ -43,6 +45,7 @@ type pendingSyncRun struct {
 type Syncer struct {
 	clients                  *platform.Registry
 	directClients            *platform.Registry
+	securityRegistry         *security.Registry
 	db                       *db.DB
 	archiveRunner            archiveRunner
 	archiveLifecycle         archiveRepositoryLifecycle
@@ -380,6 +383,14 @@ func NewSyncerWithRegistry(
 	s.hostState.Store(&providerHostState{rateTrackers: rateTrackers, budgets: budgets})
 	s.directClients = registry
 	s.clients = registry.WithProviderGate(s.syncDisabledError)
+	secReg, err := security.NewRegistry()
+	if err != nil {
+		panic(fmt.Sprintf("create security scanner registry: %v", err))
+	}
+	secReg.RegisterSource(security.NewProviderScannerSource(func() *platform.Registry {
+		return s.clients
+	}))
+	s.securityRegistry = secReg
 	s.parallelism.Store(defaultParallelism)
 	s.fullSync.InstanceID = uuid.New()
 	initialFullSync := s.fullSync

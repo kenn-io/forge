@@ -3,6 +3,7 @@
  */
 import type { RepoOperations } from "./repoOperations.ts";
 import type { RepoRefResponse } from "./repoRefResponse.ts";
+import type { RepoSecuritySummaryResponse } from "./repoSecuritySummaryResponse.ts";
 import type { RepoSummaryAuthorResponse } from "./repoSummaryAuthorResponse.ts";
 import type { RepoSummaryCommitPointResponse } from "./repoSummaryCommitPointResponse.ts";
 import type { RepoSummaryIssueResponse } from "./repoSummaryIssueResponse.ts";
@@ -30,6 +31,7 @@ export interface RepoSummaryResponse {
   recent_issues: RepoSummaryIssueResponse[];
   releases: RepoSummaryReleaseResponse[];
   repo: RepoRefResponse;
+  security?: RepoSecuritySummaryResponse;
   timeline_updated_at?: string;
   web_url?: string;
 }

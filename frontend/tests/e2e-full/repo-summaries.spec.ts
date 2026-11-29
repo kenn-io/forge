@@ -337,4 +337,52 @@ test.describe("repository summaries", () => {
       await server.stop();
     }
   });
+
+  test("shows security vulnerability counters, filters, severity sort, and alert details", async ({ page }) => {
+    const server = await startIsolatedE2EServer();
+    try {
+      await page.goto(`${server.info.base_url}/repos`);
+
+      const openVulnsBtn = page.getByRole("button", { name: /Open vulnerabilities/ });
+      await expect(openVulnsBtn).toBeVisible();
+      await expect(openVulnsBtn).toContainText("5");
+
+      // Sort by security severity: acme/widgets (critical) precedes acme/tools (high)
+      await page.locator(".repo-page__sort-dropdown").getByRole("button", { name: "Name" }).click();
+      await page.locator(".kit-filter-dropdown__panel").getByRole("button", { name: "Security severity" }).click();
+
+      const cards = page.locator(".repo-card");
+      await expect(cards.nth(0)).toContainText("acme");
+      await expect(cards.nth(0)).toContainText("widgets");
+      await expect(cards.nth(0)).toContainText("4 vulnerabilities");
+      await expect(cards.nth(1)).toContainText("tools");
+      await expect(cards.nth(1)).toContainText("1 vulnerability");
+
+      // Clicking the summary counter filters down to repositories with open vulnerabilities
+      await openVulnsBtn.click();
+      await expect(cards).toHaveCount(2);
+
+      // Narrow further with Critical severity in the Security filter dropdown
+      await page
+        .locator(".repo-page__security-dropdown")
+        .getByRole("button", { name: /Security/ })
+        .click();
+      await page.locator(".kit-filter-dropdown__panel").getByRole("button", { name: "Critical" }).click();
+      await expect(cards).toHaveCount(1);
+      await expect(cards.first()).toContainText("widgets");
+
+      // Open the Security Alerts modal and inspect the critical CVE alert
+      await cards
+        .first()
+        .getByRole("button", { name: /4 vulnerabilities/ })
+        .click();
+      const dialog = page.getByRole("dialog", { name: /Security alerts for acme\/widgets/ });
+      await expect(dialog).toBeVisible();
+      await expect(dialog).toContainText("CVE-2026-1042");
+      await expect(dialog).toContainText("golang.org/x/net");
+      await expect(dialog).toContainText("0.34.0");
+    } finally {
+      await server.stop();
+    }
+  });
 });

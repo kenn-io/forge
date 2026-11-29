@@ -328,6 +328,8 @@ var ProviderRouteDeclarations = []ProviderRouteRule{
 	{OperationID: "list-repo-browser-tree-on-host", Owner: NodeLocal},
 	{OperationID: "list-repo-labels", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderRead},
 	{OperationID: "list-repo-labels-on-host", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderRead},
+	{OperationID: "list-repo-security-alerts", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderRead},
+	{OperationID: "list-repo-security-alerts-on-host", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderRead},
 	{OperationID: "list-repo-summaries", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderRead},
 	{OperationID: "list-untracked-repo-opens", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderRead},
 	{OperationID: "record-untracked-repo-open", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderWrite},

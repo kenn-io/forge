@@ -267,6 +267,7 @@ func (s *Server) wireHandlers() {
 	s.providerapi.GetRepoCommitDiff = s.activityapi.GetRepoCommitDiff
 	s.providerapi.GetRepoCommitDiffOnHost = s.activityapi.GetRepoCommitDiffOnHost
 	s.providerapi.ListRepoLabels = s.itemapi.ListRepoLabels
+	s.providerapi.ListRepoSecurityAlerts = s.itemapi.ListRepoSecurityAlerts
 	s.providerapi.ResolveItem = s.itemapi.ResolveItem
 	s.providerapi.SyncIssue = s.activityapi.SyncIssue
 	s.providerapi.SyncPR = s.itemapi.SyncPR

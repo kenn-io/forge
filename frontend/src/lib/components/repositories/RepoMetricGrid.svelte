@@ -20,6 +20,7 @@
         "repo-metrics--strip": strip,
       },
     ]}
+    style:--metric-columns={metrics.length}
   >
     {#each metrics as metric (metric.label)}
       {#if metric.onclick}
@@ -29,16 +30,28 @@
             "repo-metric",
             "repo-metric--action",
             `repo-metric--${metric.tone ?? "neutral"}`,
+            { "repo-metric--active": metric.active },
           ]}
+          title={metric.title}
+          aria-pressed={metric.active !== undefined ? metric.active : undefined}
           onclick={metric.onclick}
         >
           <span class="repo-metric__value">{metric.value}</span>
           <span class="repo-metric__label">{metric.label}</span>
+          {#if metric.detail}
+            <span class="repo-metric__detail">{metric.detail}</span>
+          {/if}
         </button>
       {:else}
-        <div class={["repo-metric", `repo-metric--${metric.tone ?? "neutral"}`]}>
+        <div
+          class={["repo-metric", `repo-metric--${metric.tone ?? "neutral"}`]}
+          title={metric.title}
+        >
           <span class="repo-metric__value">{metric.value}</span>
           <span class="repo-metric__label">{metric.label}</span>
+          {#if metric.detail}
+            <span class="repo-metric__detail">{metric.detail}</span>
+          {/if}
         </div>
       {/if}
     {/each}
@@ -61,7 +74,7 @@
   }
 
   .repo-metrics--compact {
-    grid-template-columns: repeat(5, minmax(54px, 1fr));
+    grid-template-columns: repeat(var(--metric-columns, 5), minmax(54px, 1fr));
     gap: 0;
     border-top: 1px solid var(--border-muted);
     border-bottom: 1px solid var(--border-muted);
@@ -72,7 +85,7 @@
   }
 
   .repo-metrics--strip {
-    grid-template-columns: repeat(5, minmax(92px, 1fr));
+    grid-template-columns: repeat(var(--metric-columns, 5), minmax(92px, 1fr));
     gap: 0;
   }
 
@@ -100,7 +113,7 @@
     border: 0;
     border-radius: 0;
     background: transparent;
-    padding: 14px 16px;
+    padding: 14px 14px;
   }
 
   .repo-metric--action {
@@ -110,6 +123,10 @@
 
   .repo-metric--action:hover {
     background: var(--bg-surface-hover);
+  }
+
+  .repo-metric--active {
+    background: color-mix(in srgb, var(--accent-blue) 10%, var(--bg-surface));
   }
 
   .repo-metrics--compact .repo-metric:not(:last-child) {
@@ -134,6 +151,14 @@
     color: var(--text-secondary);
     font-size: var(--font-size-sm);
     line-height: 1.2;
+  }
+
+  .repo-metric__detail {
+    display: block;
+    margin-top: 2px;
+    color: var(--text-muted);
+    font-size: var(--font-size-xs);
+    line-height: 1.15;
   }
 
   .repo-metrics--compact .repo-metric__label {

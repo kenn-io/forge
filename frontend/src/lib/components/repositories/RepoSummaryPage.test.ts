@@ -1459,4 +1459,200 @@ describe("RepoSummaryPage", () => {
       ).value,
     ).toBe("Draft issue body with @alice");
   });
+
+  it("surfaces vulnerability counters, security filters, severity sorting, and alert details", async () => {
+    mockGet.mockImplementation(async (path: string) => {
+      if (path === "/repos/summary") {
+        return {
+          data: [
+            {
+              ...repoSummaryFixture({
+                provider: "github",
+                platformHost: "github.com",
+                owner: "acme",
+                name: "alpha",
+              }),
+              default_platform_host: "github.com",
+              open_pr_count: 0,
+              security: {
+                status: "available",
+                stale: false,
+                partial: false,
+                open_count: 3,
+                critical_count: 1,
+                high_count: 2,
+                medium_count: 0,
+                low_count: 0,
+                unknown_count: 0,
+                highest_severity: "critical",
+                distinct_cve_count: 2,
+                fix_available_count: 1,
+                last_synced_at: "2026-05-01T12:00:00Z",
+                scanners: [
+                  {
+                    scanner_id: "github_dependabot",
+                    scanner_name: "GitHub Dependabot",
+                    kind: "dependency",
+                    source: "provider",
+                    status: "ok",
+                    open_count: 3,
+                    last_synced_at: "2026-05-01T12:00:00Z",
+                  },
+                ],
+              },
+            },
+            {
+              ...repoSummaryFixture({
+                provider: "github",
+                platformHost: "github.com",
+                owner: "acme",
+                name: "beta",
+              }),
+              open_pr_count: 2,
+              security: {
+                status: "available",
+                stale: false,
+                partial: false,
+                open_count: 1,
+                critical_count: 0,
+                high_count: 0,
+                medium_count: 1,
+                low_count: 0,
+                unknown_count: 0,
+                highest_severity: "medium",
+                distinct_cve_count: 0,
+                fix_available_count: 0,
+                last_synced_at: "2026-05-01T12:00:00Z",
+                scanners: [],
+              },
+            },
+            {
+              ...repoSummaryFixture({
+                provider: "gitlab",
+                platformHost: "gitlab.com",
+                owner: "group",
+                name: "gamma",
+              }),
+              security: {
+                status: "unsupported",
+                stale: false,
+                partial: false,
+                open_count: 0,
+                critical_count: 0,
+                high_count: 0,
+                medium_count: 0,
+                low_count: 0,
+                unknown_count: 0,
+                distinct_cve_count: 0,
+                fix_available_count: 0,
+                scanners: [],
+              },
+            },
+          ],
+          error: undefined,
+        };
+      }
+      if (path === "/repo/{provider}/{owner}/{name}/security-alerts") {
+        return {
+          data: {
+            summary: {
+              status: "available",
+              stale: false,
+              partial: false,
+              open_count: 3,
+              critical_count: 1,
+              high_count: 2,
+              medium_count: 0,
+              low_count: 0,
+              unknown_count: 0,
+              highest_severity: "critical",
+              distinct_cve_count: 2,
+              fix_available_count: 1,
+              last_synced_at: "2026-05-01T12:00:00Z",
+              scanners: [
+                {
+                  scanner_id: "github_dependabot",
+                  scanner_name: "GitHub Dependabot",
+                  kind: "dependency",
+                  source: "provider",
+                  status: "ok",
+                  open_count: 3,
+                  last_synced_at: "2026-05-01T12:00:00Z",
+                },
+              ],
+            },
+            alerts: [
+              {
+                scanner_id: "github_dependabot",
+                scanner_name: "GitHub Dependabot",
+                kind: "dependency",
+                external_id: "1",
+                state: "open",
+                severity: "critical",
+                title: "HTTP/2 request smuggling",
+                cve_id: "CVE-2026-1001",
+                advisory_id: "GHSA-aaaa-bbbb-cccc",
+                identifiers: [
+                  { type: "CVE", value: "CVE-2026-1001" },
+                  { type: "GHSA", value: "GHSA-aaaa-bbbb-cccc" },
+                ],
+                package_name: "golang.org/x/net",
+                package_ecosystem: "go",
+                manifest_path: "go.mod",
+                patched_version: "0.25.0",
+                fix_available: true,
+                web_url: "https://github.com/acme/alpha/security/dependabot/1",
+              },
+              {
+                scanner_id: "custom_local_scanner",
+                scanner_name: "",
+                kind: "dependency",
+                external_id: "2",
+                state: "open",
+                severity: "high",
+                title: "Outdated transitive dependency",
+                fix_available: false,
+              },
+            ],
+          },
+          error: undefined,
+        };
+      }
+      return { data: { repositories: [], complete: true }, error: undefined };
+    });
+
+    render(RepoSummaryPage);
+
+    await screen.findByRole("button", { name: /acme\s*\/\s*alpha/ });
+    const vulnCounter = screen.getByRole("button", { name: /4\s+Open vulnerabilities/ });
+    expect(vulnCounter.textContent).toContain("partial");
+    expect(screen.getByText("Security: Unsupported")).toBeTruthy();
+
+    // Clicking the summary counter filters to affected repositories (excludes gamma).
+    await fireEvent.click(vulnCounter);
+    expect(screen.getByRole("button", { name: /acme\s*\/\s*alpha/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /acme\s*\/\s*beta/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /group\s*\/\s*gamma/ })).toBeNull();
+
+    // Combining with Has CVE narrows to alpha even though alpha has 0 PRs.
+    await fireEvent.click(screen.getByRole("button", { name: /Security/ }));
+    await fireEvent.click(screen.getByRole("button", { name: "Has CVE" }));
+    expect(screen.getByRole("button", { name: /acme\s*\/\s*alpha/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /acme\s*\/\s*beta/ })).toBeNull();
+
+    // Clicking the repository security indicator opens the alert detail modal.
+    await fireEvent.click(screen.getByRole("button", { name: /3 vulnerabilities · 1 critical · 2 high/ }));
+    const dialog = await screen.findByRole("dialog", { name: /Security alerts for acme\/alpha/ });
+    await waitFor(() => {
+      expect(dialog.textContent).toContain("HTTP/2 request smuggling");
+    });
+    expect(dialog.textContent).toContain("CVE-2026-1001");
+    expect(dialog.textContent).toContain("go/golang.org/x/net");
+    expect(dialog.textContent).toContain("go.mod");
+    expect(dialog.textContent).toContain("Fix: 0.25.0");
+    const alertRows = dialog.querySelectorAll(".security-modal__alert-row");
+    expect(alertRows).toHaveLength(2);
+    expect(alertRows[0]?.textContent).toContain("GitHub Dependabot");
+    expect(alertRows[1]?.textContent).toContain("custom_local_scanner");
+  });
 });

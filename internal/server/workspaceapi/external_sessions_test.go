@@ -591,7 +591,7 @@ func TestT3CodeDeliveryFailuresSayWhatToFix(t *testing.T) {
 		ctx, cancel := context.WithDeadline(t.Context(), time.Now())
 		defer cancel()
 		assert.EqualError(t, sendToT3CodeThread(ctx, session.T3CodeThreadID, prompt),
-			"T3 Code didn't answer in time. Check that T3 Code is running, then send again")
+			"T3 Code didn't confirm it got this prompt in time. Check the T3 Code thread, including its queued messages, before you send it again")
 	})
 }
 

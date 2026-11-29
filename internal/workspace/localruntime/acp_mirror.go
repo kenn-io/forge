@@ -34,7 +34,9 @@ type ACPMirrorStatus struct {
 	Running bool
 	// Writable means Forge can type into the agent's terminal.
 	Writable bool
-	Busy     bool
+	// StopElsewhere means only the app that runs the agent can stop its reply.
+	StopElsewhere bool
+	Busy          bool
 	// AwaitingInput means the agent's turn waits for an approval or an answer
 	// given where the agent runs.
 	AwaitingInput bool
@@ -201,11 +203,13 @@ func (d *DormantACP) pollMirror() {
 	awaiting := busy && status.AwaitingInput
 	d.saved.mu.Lock()
 	defer d.saved.mu.Unlock()
+	stopElsewhere := status.Running && status.StopElsewhere
 	if d.saved.state.Busy != busy || d.saved.state.ExternalReadOnly != readOnly ||
-		d.saved.state.ExternalAwaitingInput != awaiting {
+		d.saved.state.ExternalAwaitingInput != awaiting || d.saved.state.StopElsewhere != stopElsewhere {
 		d.saved.state.Busy = busy
 		d.saved.state.ExternalReadOnly = readOnly
 		d.saved.state.ExternalAwaitingInput = awaiting
+		d.saved.state.StopElsewhere = stopElsewhere
 		d.saved.changedLocked()
 	}
 }

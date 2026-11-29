@@ -174,6 +174,8 @@ export const ChatStateSchema = Schema.Struct({
   // The mirrored agent's turn waits for an approval or an answer given where
   // that agent runs.
   externalAwaitingInput: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  // Only the app that runs the mirrored agent can stop its reply.
+  stopElsewhere: Schema.optional(Schema.NullOr(Schema.Boolean)),
   // Degraded but usable session start, such as Forge tools being unavailable.
   notices: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
   error: Schema.String,

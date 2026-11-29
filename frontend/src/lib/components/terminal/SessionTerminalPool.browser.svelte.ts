@@ -517,6 +517,55 @@ describe("SessionTerminalPool", () => {
     input.remove();
   });
 
+  it("declines a soft focus request while an open combobox trigger holds focus during attachment", async () => {
+    mountSession(agent);
+    mountPool();
+    const combobox = document.createElement("button");
+    combobox.setAttribute("role", "combobox");
+    combobox.setAttribute("aria-haspopup", "listbox");
+    combobox.setAttribute("aria-expanded", "true");
+    document.body.append(combobox);
+    combobox.focus();
+
+    showIn(agent, slotA);
+    requestSessionFocus(agent, { soft: true });
+    await waitForReparent();
+    const wrapper = wrapperFor(agent) as HTMLElement;
+    await vi.waitFor(() => expect(wrapper.inert).toBe(false), WAIT);
+    await waitForReparent();
+
+    expect(document.activeElement).toBe(combobox);
+    expect(consumeSessionFocus(agent)).toBe(false);
+    combobox.remove();
+  });
+
+  it("declines a soft focus request when the same trigger expands before focus lands", async () => {
+    mountSession(agent);
+    mountPool();
+    showIn(agent, slotA);
+    await waitForReparent();
+    const wrapper = wrapperFor(agent) as HTMLElement;
+    await vi.waitFor(() => expect(wrapper.inert).toBe(false), WAIT);
+
+    const combobox = document.createElement("button");
+    combobox.setAttribute("role", "combobox");
+    combobox.setAttribute("aria-haspopup", "listbox");
+    combobox.setAttribute("aria-expanded", "false");
+    document.body.append(combobox);
+    combobox.focus();
+
+    // The effect decides while the combobox is collapsed, then schedules focus
+    // after tick(). Opening the popup on the same focused element before tick()
+    // resolves must still prevent focus theft.
+    requestSessionFocus(agent, { soft: true });
+    flushSync();
+    combobox.setAttribute("aria-expanded", "true");
+    await waitForReparent();
+
+    expect(document.activeElement).toBe(combobox);
+    combobox.remove();
+  });
+
   it("keeps two sessions live at once", async () => {
     mountSession(agent);
     mountSession(shell);

@@ -37,19 +37,24 @@
   }: TerminalPaneProps = $props();
 
   let xtermPane = $state<XtermTerminalPane | null>(null);
-  let focusRequested = false;
+  let focusRequested: "explicit" | "soft" | null = null;
 
   function setTerminalPane(pane: XtermTerminalPane | null): void {
     xtermPane = pane;
-    if (pane && focusRequested) {
-      focusRequested = false;
-      pane.focus();
+    if (pane && focusRequested !== null) {
+      const requested = focusRequested;
+      focusRequested = null;
+      pane.focus({ soft: requested === "soft" });
     }
   }
 
-  export function focus(): void {
-    if (xtermPane) xtermPane.focus();
-    else focusRequested = true;
+  export function focus(opts?: { soft?: boolean }): void {
+    const soft = opts?.soft === true;
+    if (xtermPane) {
+      xtermPane.focus({ soft });
+      return;
+    }
+    if (focusRequested !== "explicit") focusRequested = soft ? "soft" : "explicit";
   }
 
   export function sendInput(data: string): boolean {

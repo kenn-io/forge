@@ -28,7 +28,7 @@
     type TerminalClipboardWriter,
   } from "./terminalClipboardWriter.js";
   import { buildTerminalFontFamily } from "./terminalFontFamily.js";
-  import { createInitialFocusIntent } from "./terminal-focus.js";
+  import { createInitialFocusIntent, focusIsSacred } from "./terminal-focus.js";
   import { supportsReplayBoundary } from "./terminalReplayBoundary.js";
   import {
     clearSharedTerminalTextureAtlas,
@@ -144,6 +144,7 @@
   let pointerOrigin: { clientX: number; clientY: number } | null = null;
   let lastTouchGesturePoint: { clientX: number; clientY: number } | null = null;
   let explicitFocusRequested = false;
+  let softFocusRequested = false;
   const encoder = new TextEncoder();
   let clipboardWriter: TerminalClipboardWriter | undefined;
   let mouseDragAutoscroll: TmuxMouseDragAutoscroll | undefined;
@@ -155,12 +156,15 @@
   // observe when focus moved during the wait.
   const focusIntent = createInitialFocusIntent();
 
-  export function focus(): void {
+  export function focus(opts?: { soft?: boolean }): void {
+    const soft = opts?.soft === true;
     if (terminal !== null) {
+      if (soft && focusIsSacred(document.activeElement)) return;
       terminal.focus();
       return;
     }
-    explicitFocusRequested = true;
+    if (soft) softFocusRequested = true;
+    else explicitFocusRequested = true;
   }
 
   /** The live xterm appearance; contrast is not observable through WebGL output. */
@@ -1378,8 +1382,20 @@
       // async, so creation autofocus only moves focus when the mount-time context
       // is still current and isn't a dialog/menu/input.
       const focusExplicitly = explicitFocusRequested;
+      const focusSoftly = softFocusRequested;
       explicitFocusRequested = false;
-      if (active && !disabled && (focusExplicitly || (autoFocus && focusIntent.shouldFocus()))) term.focus();
+      softFocusRequested = false;
+      const activeEl = document.activeElement;
+      const softFocusStillAvailable =
+        focusSoftly &&
+        !focusIsSacred(activeEl) &&
+        (activeEl === null ||
+          activeEl === document.body ||
+          activeEl.contains(containerEl) ||
+          containerEl.contains(activeEl));
+      if (active && !disabled && (focusExplicitly || softFocusStillAvailable || (autoFocus && focusIntent.shouldFocus()))) {
+        term.focus();
+      }
 
       term.onData((data: string) => {
         if (disabled) return;

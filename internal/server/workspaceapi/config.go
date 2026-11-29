@@ -20,6 +20,7 @@ type ConfigSnapshot struct {
 	RoborevInitManagedClones bool
 	IssueBranchSlug          bool
 	IdleRuntimeStopAfter     time.Duration
+	AdoptExternalAgents      bool
 }
 
 func cloneConfigSnapshot(snapshot ConfigSnapshot) ConfigSnapshot {
@@ -31,6 +32,7 @@ func cloneConfigSnapshot(snapshot ConfigSnapshot) ConfigSnapshot {
 		RoborevInitManagedClones: snapshot.RoborevInitManagedClones,
 		IssueBranchSlug:          snapshot.IssueBranchSlug,
 		IdleRuntimeStopAfter:     snapshot.IdleRuntimeStopAfter,
+		AdoptExternalAgents:      snapshot.AdoptExternalAgents,
 	}
 	for i := range snapshot.Agents {
 		out.Agents[i] = snapshot.Agents[i]

@@ -852,6 +852,9 @@ type Workspaces struct {
 	// IdleRuntimeStopHours stops a pty-owner workspace's idle agents and
 	// shells after this many hours with no viewer; zero disables it.
 	IdleRuntimeStopHours int `toml:"idle_runtime_stop_hours,omitempty" json:"-"`
+	// AdoptExternalAgents gives an agent started outside Forge a workspace once
+	// its worktree holds an open pull request's head.
+	AdoptExternalAgents bool `toml:"adopt_external_agents,omitempty" json:"-"`
 }
 
 func (w Workspaces) withDefaults() Workspaces {

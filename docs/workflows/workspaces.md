@@ -132,9 +132,18 @@ Forge can't clear it, the SessionEnd hook fails and names the file.
 
 ## Continue an agent you started elsewhere
 
-With hooks installed, an agent running in any terminal gets a workspace when its
-Git worktree holds the head of an open pull request. The workspace uses that
-worktree and shows the agent's conversation in its chat as it happens.
+This is off by default. To turn it on, add this to your config:
+
+```toml
+[workspaces]
+adopt_external_agents = true
+```
+
+With it on and hooks installed, an agent running in any terminal gets a
+workspace when its Git worktree holds the head of an open pull request. The
+workspace uses that worktree and shows the agent's conversation in its chat as
+it happens. Turning it off again stops new workspaces; chats that already
+follow an agent keep following it.
 
 - In a Herdr pane, you can type in either
   place and the other shows it. `herdr` must be on the Forge daemon's `PATH`.

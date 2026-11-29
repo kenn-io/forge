@@ -183,6 +183,11 @@ func (s *Handler) recordExternalAgentHook(ctx context.Context, agent string, inp
 	if saved != nil && saved.HandedOffAt != nil {
 		return nil
 	}
+	// With adoption off, Forge tracks no new sessions; ones it already follows
+	// keep reporting to their chats.
+	if saved == nil && !s.configSnapshot().AdoptExternalAgents {
+		return nil
+	}
 	id := externalSessionID{agent, sessionID}
 	// A session first seen at its end is recorded too: its pull request may
 	// still sync within the adoption window.
@@ -276,6 +281,7 @@ func (s *Handler) runExternalAgentSessionPass(ctx context.Context) {
 	}
 	// Running sessions come first, so a worktree's running agent gets its chat.
 	sessions = append(sessions, ended...)
+	adopt := s.configSnapshot().AdoptExternalAgents
 	for i := range sessions {
 		session := &sessions[i]
 		id := externalSessionID{session.Agent, session.SessionID}
@@ -283,7 +289,7 @@ func (s *Handler) runExternalAgentSessionPass(ctx context.Context) {
 			s.endExternalSession(ctx, id, *session)
 			continue
 		}
-		if session.WorkspaceID != "" || !s.externalSessions.startCheck(id) {
+		if !adopt || session.WorkspaceID != "" || !s.externalSessions.startCheck(id) {
 			continue
 		}
 		if err := s.adoptExternalSession(ctx, session, sessions); err != nil {

@@ -85,7 +85,10 @@ func newExternalSessionFixture(t *testing.T) *externalSessionFixture {
 		AgentActivity:      agentactivity.NewStore(activityRoot),
 		EnrichmentDisabled: true,
 	})
-	handler.ApplyConfig(ConfigSnapshot{KnownPlatformHosts: []projects.KnownPlatformHost{{Platform: "github", Host: "github.com"}}})
+	handler.ApplyConfig(ConfigSnapshot{
+		KnownPlatformHosts:  []projects.KnownPlatformHost{{Platform: "github", Host: "github.com"}},
+		AdoptExternalAgents: true,
+	})
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
 		defer cancel()
@@ -397,6 +400,23 @@ func TestExternalSessionsThatAreNotAdopted(t *testing.T) {
 		saved, err := f.database.GetExternalAgentSession(t.Context(), "claude", "launched")
 		require.NoError(t, err)
 		assert.Nil(t, saved)
+	})
+	t.Run("any session while adoption is off", func(t *testing.T) {
+		f := newExternalSessionFixture(t)
+		// Recorded while adoption was on, then adoption is turned off.
+		f.hook(t, "claude", "session-1", "UserPromptSubmit", runningAgentHeaders())
+		snapshot := f.handler.configSnapshot()
+		snapshot.AdoptExternalAgents = false
+		f.handler.ApplyConfig(snapshot)
+		f.hook(t, "claude", "session-2", "UserPromptSubmit", runningAgentHeaders())
+		f.openPull(t, "feature/login", f.head)
+		f.pass(t)
+		workspaces, err := f.database.ListWorkspaces(t.Context())
+		require.NoError(t, err)
+		assert.Empty(t, workspaces)
+		saved, err := f.database.GetExternalAgentSession(t.Context(), "claude", "session-2")
+		require.NoError(t, err)
+		assert.Nil(t, saved, "a session first seen while adoption is off is not tracked")
 	})
 	t.Run("a worktree that already belongs to a Forge workspace", func(t *testing.T) {
 		f := newExternalSessionFixture(t)

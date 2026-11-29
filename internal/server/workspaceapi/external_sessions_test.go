@@ -586,9 +586,11 @@ func TestT3CodeDeliveryFailuresSayWhatToFix(t *testing.T) {
 		bin := t.TempDir()
 		require.NoError(t, os.WriteFile(filepath.Join(bin, "t3"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755))
 		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+		// A deadline already past stands in for the 30-second limit running out,
+		// without racing the wall clock.
+		ctx, cancel := context.WithDeadline(t.Context(), time.Now())
 		defer cancel()
-		assert.EqualError(t, f.handler.deliverToExternalAgent(ctx, session, prompt),
+		assert.EqualError(t, sendToT3CodeThread(ctx, session.T3CodeThreadID, prompt),
 			"T3 Code didn't answer in time. Check that T3 Code is running, then send again")
 	})
 }

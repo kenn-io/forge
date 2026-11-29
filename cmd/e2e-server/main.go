@@ -3059,23 +3059,6 @@ func buildAppState(
 			return
 		}
 		if r.Method == http.MethodPost &&
-			r.URL.Path == "/__e2e/pr-ci-state/fail-refresh" {
-			if !fc.SetPullRequestCheckRunError(
-				"acme", "widgets", 1, errors.New("fixture CI refresh failed"),
-			) {
-				http.Error(w, "set fixture check error", http.StatusNotFound)
-				return
-			}
-
-			w.Header().Set("Content-Type", "application/json")
-			if err := json.MarshalWrite(w, map[string]string{
-				"status": "fail-refresh",
-			}); err != nil {
-				slog.Warn("write e2e response", "err", err)
-			}
-			return
-		}
-		if r.Method == http.MethodPost &&
 			r.URL.Path == "/__e2e/pr-ci-state/success" {
 			successPayload, err := json.Marshal([]db.CICheck{
 				{

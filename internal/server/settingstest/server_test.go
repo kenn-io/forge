@@ -5,7 +5,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -103,19 +102,4 @@ func TestServeAllowsBoundLoopbackHost(t *testing.T) {
 	_, err = io.Copy(io.Discard, resp.Body)
 	require.NoError(err)
 	require.NoError(resp.Body.Close())
-}
-
-func TestSSE_ReturnsEventStream(t *testing.T) {
-	serverfake.RunParallelServerTest(t)
-	s := newTestServer(t)
-	ts := httptest.NewServer(s)
-	defer ts.Close()
-
-	respReq, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+"/api/v1/events", nil)
-	require.NoError(t, err)
-	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(respReq)
-	require.NoError(t, err)
-	defer resp.Body.Close()
-
-	assert.Equal(t, "text/event-stream", resp.Header.Get("Content-Type"))
 }

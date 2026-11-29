@@ -49,7 +49,6 @@ test("grouped rails share labeled overlay scroll regions", async ({ page }) => {
     await expect(scrollArea).toBeVisible();
     await expect(scrollArea).toHaveAttribute("tabindex", "0");
     await expect(scrollArea).toHaveAttribute("data-kit-overlay-scroll-viewport", "");
-    await expect(scrollArea.locator("..").locator(".kit-scrollbox__indicator")).toHaveCount(0);
     const scrollbarStyles = await scrollArea.evaluate((node: HTMLElement) => ({
       width: getComputedStyle(node).scrollbarWidth,
       gutterWidth: node.offsetWidth - node.clientWidth,

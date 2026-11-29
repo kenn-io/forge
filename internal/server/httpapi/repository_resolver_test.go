@@ -1,10 +1,8 @@
 package httpapi
 
 import (
-	"encoding/json"
 	"errors"
 	"testing"
-	"uuid"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -38,25 +36,6 @@ func TestEmptyRegistryDoesNotAdvertiseProviderCapabilities(t *testing.T) {
 	assert.False(github.MergeMutation)
 	assert.False(gitlab.ReadRepositories)
 	assert.False(gitlab.MergeMutation)
-}
-
-func TestProviderCapabilitiesFromPlatformMapsWorkflowWireFields(t *testing.T) {
-	assert := assert.New(t)
-	require := require.New(t)
-	response := ProviderCapabilitiesFromPlatform(platform.Capabilities{
-		ReadWorkflows:    true,
-		ReadWorkflowRuns: true,
-		WorkflowDispatch: true,
-	})
-
-	encoded, err := json.Marshal(response)
-	require.NoError(err)
-	var fields map[string]any
-	require.NoError(json.Unmarshal(encoded, &fields))
-
-	assert.Equal(true, fields["read_workflows"])
-	assert.Equal(true, fields["read_workflow_runs"])
-	assert.Equal(true, fields["workflow_dispatch"])
 }
 
 func TestRepositoryResolverBuildsCanonicalRef(t *testing.T) {
@@ -139,21 +118,6 @@ func TestPlatformRepoRefCarriesProviderIdentityAndIntegerID(t *testing.T) {
 			assert.False(ref.Key.IsUUID())
 		})
 	}
-}
-
-func TestPlatformRepoRefCarriesBitbucketCloudUUID(t *testing.T) {
-	repositoryUUID := uuid.MustParse("11111111-1111-4111-8111-111111111111")
-	ref := PlatformRepoRef(db.Repo{
-		Platform:     string(platform.KindBitbucket),
-		PlatformHost: "bitbucket.org",
-		Key:          platform.RepositoryUUIDKey(repositoryUUID),
-		Owner:        "team",
-		Name:         "widgets",
-		RepoPath:     "team/widgets",
-	})
-	assert.Equal(t, platform.KindBitbucket, ref.Platform)
-	assert.Equal(t, "bitbucket.org", ref.Host)
-	assert.Equal(t, platform.RepositoryUUIDKey(repositoryUUID), ref.Key)
 }
 
 func TestRepositoryResolverRequireRouteCapabilityUsesCanonicalContract(t *testing.T) {

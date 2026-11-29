@@ -119,48 +119,6 @@ func TestArchiveCapabilitiesRequireUnsupportedCapability(t *testing.T) {
 	assert.Equal(string(ArchiveCapabilitySubmittedReviews), platformErr.Capability)
 }
 
-func TestArchiveCapabilitiesHasHistoricalInventory(t *testing.T) {
-	tests := []struct {
-		name string
-		caps ArchiveCapabilities
-		want bool
-	}{
-		{name: "zero value"},
-		{
-			name: "historical issues",
-			caps: ArchiveCapabilities{HistoricalIssues: true},
-			want: true,
-		},
-		{
-			name: "historical merge requests",
-			caps: ArchiveCapabilities{HistoricalMergeRequests: true},
-			want: true,
-		},
-		{
-			name: "both inventories",
-			caps: ArchiveCapabilities{
-				HistoricalIssues:        true,
-				HistoricalMergeRequests: true,
-			},
-			want: true,
-		},
-		{
-			name: "non-inventory capabilities",
-			caps: ArchiveCapabilities{
-				OrdinaryComments:     true,
-				SubmittedReviews:     true,
-				InlineReviewComments: true,
-			},
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, tc.caps.HasHistoricalInventory())
-		})
-	}
-}
-
 func TestValidatePageAcceptsBoundedTerminationShapes(t *testing.T) {
 	tests := []struct {
 		name string

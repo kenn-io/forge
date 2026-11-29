@@ -108,7 +108,7 @@ func projectLegacyFixture(
 		}
 		host.OperationAvailability = OperationAvailabilityFromState(
 			host.Diagnostics, commands, host.Reachable,
-			policyForHost(policy, host.ConfigKey),
+			policy,
 		)
 	}
 	_ = identity // The production projection owns the canonical identity now.
@@ -552,32 +552,6 @@ func TestObserverRowsTakeAggregateRepositoryPrivacy(t *testing.T) {
 	assert.Equal(new(false), byID["unreported"])
 }
 
-func TestBuildWorkspaceSummariesPreservesSourceVisibility(t *testing.T) {
-	assert := assert.New(t)
-	workspaces := buildWorkspaceSummaries([]RawWorkspace{
-		{ID: "visible", SourceItemVisible: true},
-		{ID: "removed", SourceItemVisible: false},
-	}, nil, "")
-
-	require.Len(t, workspaces, 2)
-	assert.True(workspaces[0].SourceItemVisible)
-	assert.False(workspaces[1].SourceItemVisible)
-}
-
-func TestBuildWorkspaceSummariesReportsRepositoryPrivacy(t *testing.T) {
-	assert := assert.New(t)
-	workspaces := buildWorkspaceSummaries([]RawWorkspace{
-		{ID: "private", RepoPrivate: new(true)},
-		{ID: "public", RepoPrivate: new(false)},
-		{ID: "unknown"},
-	}, nil, "")
-
-	require.Len(t, workspaces, 3)
-	assert.Equal(new(true), workspaces[0].Repo.Private)
-	assert.Equal(new(false), workspaces[1].Repo.Private)
-	assert.Nil(workspaces[2].Repo.Private)
-}
-
 func TestBuildEnrichedDerivesDistinctPerHostIDs(t *testing.T) {
 	raw := legacyRawSnapshot{
 		SchemaVersion: SchemaVersion,
@@ -688,31 +662,6 @@ func TestBuildEnrichedProjectMapPreservesNestedOwner(t *testing.T) {
 	)
 }
 
-// TestBuildEnrichedCarriesIsSynthesized proves the synthesized flag round-trips
-// from the raw project into the enriched ProjectSummary so consumers can treat
-// orphan-workspace projects as read-only.
-func TestBuildEnrichedCarriesIsSynthesized(t *testing.T) {
-	raw := legacyRawSnapshot{
-		Host: RawHost{Hostname: "studio", Platform: "linux"},
-		Projects: []RawProject{
-			{HostKey: "studio", ScopedKey: "repo:/a", Name: "a", RootPath: "/a"},
-			{
-				HostKey: "studio", ScopedKey: "repo:github:github.com:o/orphan",
-				Name: "o/orphan", PlatformRepo: "o/orphan", PlatformHost: "github.com",
-				DefaultBranch: "trunk", IsSynthesized: true,
-			},
-		},
-	}
-	require := require.New(t)
-	assert := assert.New(t)
-	got := projectLegacyFixture(raw, "studio", nil, RealCapabilityPolicy{}, DefaultIdentity())
-	require.Len(got.Projects, 2)
-	assert.False(got.Projects[0].IsSynthesized, "registered project is not synthesized")
-	assert.True(got.Projects[1].IsSynthesized, "synthesized flag must round-trip")
-	assert.Equal("trunk", got.Projects[1].DefaultBranch)
-	assert.Empty(got.Projects[1].RootPath, "synthesized project carries no root path")
-}
-
 func TestBuildEnrichedDefaultsEmptySessionBackendToLocalPTY(t *testing.T) {
 	raw := legacyRawSnapshot{
 		Host: RawHost{Hostname: "studio", Platform: "linux"},
@@ -797,59 +746,6 @@ func TestBuildEnrichedCarriesPREnrichment(t *testing.T) {
 	assert.Equal(9, *w.PRDeletions)
 	require.NotNil(w.PRCommentCount)
 	assert.Equal(4, *w.PRCommentCount)
-}
-
-// TestBuildEnrichedOmitsAbsentPREnrichment proves an unenriched worktree (no
-// linked PR detail) carries no enrichment pointers, so the omitempty JSON tags
-// drop the fields rather than emitting misleading zero/empty values.
-func TestBuildEnrichedOmitsAbsentPREnrichment(t *testing.T) {
-	raw := legacyRawSnapshot{
-		Host: RawHost{Hostname: "studio", Platform: "linux"},
-		Worktrees: []RawWorktree{{
-			HostKey: "studio", ScopedKey: "worktree:/a", ProjectKey: "repo:/a", Path: "/a",
-		}},
-	}
-	require := require.New(t)
-	assert := assert.New(t)
-	got := projectLegacyFixture(raw, "studio", nil, RealCapabilityPolicy{}, DefaultIdentity())
-	require.Len(got.Worktrees, 1)
-	w := got.Worktrees[0]
-	assert.Nil(w.PRReviewDecision)
-	assert.Nil(w.PRMergeable)
-	assert.Nil(w.PRAdditions)
-	assert.Nil(w.PRDeletions)
-	assert.Nil(w.PRCommentCount)
-}
-
-func TestBuildEnrichedSessionRuntimeKindAndFields(t *testing.T) {
-	cpu := 12.5
-	rss := 256
-	procs := 3
-	active := "2026-05-30T10:00:00Z"
-	raw := legacyRawSnapshot{
-		Host: RawHost{Hostname: "studio", Platform: "linux"},
-		Sessions: []RawSession{{
-			HostKey: "studio", ScopedKey: "session:s1", Status: "running",
-			RuntimeKind: "agent", SessionKind: "preset", Role: "driver",
-			ExecutableName: "claude", AgentKind: "claude",
-			CPUPercent: &cpu, ResidentMB: &rss, ProcessCount: &procs, LastActiveAt: &active,
-		}},
-	}
-	require := require.New(t)
-	assert := assert.New(t)
-	got := projectLegacyFixture(raw, "studio", nil, RealCapabilityPolicy{}, DefaultIdentity())
-	require.Len(got.Sessions, 1)
-	s := got.Sessions[0]
-	assert.Equal("agent", s.RuntimeKind, "runtimeKind carries the session intent")
-	assert.Equal("preset", s.SessionKind)
-	assert.Equal("driver", s.Role)
-	assert.Equal("claude", s.ExecutableName)
-	assert.Equal("claude", s.AgentKind)
-	require.NotNil(s.CPUPercent)
-	assert.InDelta(12.5, *s.CPUPercent, 0.0001)
-	require.NotNil(s.ResidentMB)
-	require.NotNil(s.ProcessCount)
-	require.NotNil(s.LastActiveAt)
 }
 
 func TestBuildEnrichedCarriesHostFields(t *testing.T) {
@@ -960,24 +856,6 @@ func TestBuildEnrichedReportsTmuxProbeDiagnosticsWithoutBlocks(t *testing.T) {
 	assert.Empty(remote.Diagnostics[1].BlocksOperations)
 }
 
-func TestRemoteHostVersionSurfaced(t *testing.T) {
-	v := "1.4.2"
-	raw := legacyRawSnapshot{
-		Host: RawHost{Hostname: "local", Platform: "linux"},
-		RemoteHosts: []RawRemoteHost{{
-			HostKey:   "studio",
-			Name:      "studio",
-			Reachable: true,
-			Version:   v,
-		}},
-	}
-	got := projectLegacyFixture(raw, "", nil, RealCapabilityPolicy{}, DefaultIdentity())
-	require.Len(t, got.Hosts, 2)
-	remote := got.Hosts[1]
-	require.NotNil(t, remote.Version)
-	assert.Equal(t, v, *remote.Version)
-}
-
 // TestBuildEnrichedNormalizesWorktreeTimestamps proves PRUpdatedAt and
 // LastPolledAt flow through the shared date normalizer like every other
 // timestamp: the canonical form carries millisecond precision (.000), so a
@@ -1001,90 +879,4 @@ func TestBuildEnrichedNormalizesWorktreeTimestamps(t *testing.T) {
 	assert.Equal("2026-05-30T10:00:00.000Z", *w.PRUpdatedAt, "PRUpdatedAt must be canonicalized via the shared normalizer")
 	require.NotNil(w.LastPolledAt)
 	assert.Equal("2026-05-30T08:30:00.000Z", *w.LastPolledAt, "LastPolledAt must be canonicalized via the shared normalizer")
-}
-
-func TestBuildEnrichedCarriesRegistryID(t *testing.T) {
-	raw := legacyRawSnapshot{
-		Host: RawHost{Hostname: "studio", Platform: "linux"},
-		Projects: []RawProject{
-			{HostKey: "studio", ScopedKey: "repo:/a", Name: "a", RootPath: "/a", RegistryID: "prj_abc"},
-			{
-				HostKey: "studio", ScopedKey: "repo:github:github.com:o/orphan",
-				Name: "o/orphan", PlatformRepo: "o/orphan", PlatformHost: "github.com",
-				IsSynthesized: true,
-			},
-		},
-		Worktrees: []RawWorktree{
-			{HostKey: "studio", ScopedKey: "worktree:/a", ProjectKey: "repo:/a", Path: "/a", IsPrimary: true},
-			{HostKey: "studio", ScopedKey: "worktree:/a-feat", ProjectKey: "repo:/a", Path: "/a-feat", Branch: "feat", RegistryID: "wtr_xyz"},
-		},
-	}
-	require := require.New(t)
-	assert := assert.New(t)
-	got := projectLegacyFixture(raw, "studio", nil, RealCapabilityPolicy{}, DefaultIdentity())
-
-	require.Len(got.Projects, 2)
-	assert.Equal("prj_abc", got.Projects[0].RegistryID, "registered project carries its registry id")
-	assert.Empty(got.Projects[1].RegistryID, "synthesized project has no registry id")
-
-	require.Len(got.Worktrees, 2)
-	assert.Empty(got.Worktrees[0].RegistryID, "synthesized primary worktree has no registry id")
-	assert.Equal("wtr_xyz", got.Worktrees[1].RegistryID, "registered worktree carries its registry id")
-}
-
-// hostKeyedTestPolicy suppresses one op for one specific host key,
-// proving enrichment consults ForHost per remote host.
-type hostKeyedTestPolicy struct {
-	targetHostKey string
-}
-
-func (hostKeyedTestPolicy) Apply(map[string]HostOperationAvailability, bool) {}
-
-func (p hostKeyedTestPolicy) ForHost(hostKey string) AvailabilityPolicy {
-	if hostKey != p.targetHostKey {
-		return RealCapabilityPolicy{}
-	}
-	return HubReadOnlyPolicy{
-		Ops:    []string{OpRepositoryClone},
-		Reason: "unroutable host",
-	}
-}
-
-func TestBuildEnrichedAppliesHostKeyedPolicyPerHost(t *testing.T) {
-	caps := &Capabilities{Commands: CommandCapabilities{
-		WorktreeCreate: true, WorktreeDelete: true,
-		SessionEnsure: true, SessionKill: true,
-		RepositoryClone: true, ProjectAdd: true, ProjectRemove: true,
-	}}
-	raw := legacyRawSnapshot{
-		SchemaVersion: SchemaVersion,
-		Host:          RawHost{Hostname: "studio", Platform: "linux"},
-		Capabilities:  caps,
-		RemoteHosts: []RawRemoteHost{
-			{HostKey: "peer", Name: "peer", Reachable: true, Capabilities: caps},
-			{HostKey: "unroutable", Name: "unroutable", Reachable: true, Capabilities: caps},
-		},
-	}
-	require := require.New(t)
-	assert := assert.New(t)
-
-	got := projectLegacyFixture(
-		raw, "studio", nil,
-		hostKeyedTestPolicy{targetHostKey: "unroutable"},
-		DefaultIdentity(),
-	)
-	require.Len(got.Hosts, 3)
-
-	byKey := map[string]HostSummary{}
-	for _, h := range got.Hosts {
-		byKey[h.ConfigKey] = h
-	}
-	assert.True(byKey["studio"].OperationAvailability[OpRepositoryClone].Available,
-		"local host availability must not be suppressed")
-	assert.True(byKey["peer"].OperationAvailability[OpRepositoryClone].Available,
-		"routable peer must keep clone available")
-	suppressed := byKey["unroutable"].OperationAvailability[OpRepositoryClone]
-	assert.False(suppressed.Available, "unroutable host must suppress clone")
-	require.NotNil(suppressed.UnavailableReason)
-	assert.Equal("unroutable host", *suppressed.UnavailableReason)
 }

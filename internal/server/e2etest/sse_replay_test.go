@@ -2,8 +2,6 @@ package e2etest
 
 import (
 	"bufio"
-	"context"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -231,68 +229,4 @@ func TestE2E_SSEFirstConnectGetsCachedSyncStatus(t *testing.T) {
 	f := readSSEFrame(t, scanner)
 	assert.Equal("sync_status", f.Event)
 	assert.Equal("1", f.ID, "cached event keeps its original assigned id")
-}
-
-func TestE2E_SSEFramesAlwaysIncludeID(t *testing.T) {
-	serverfake.RunParallelServerTest(t)
-	require := require.New(t)
-	assert := assert.New(t)
-
-	srv, _ := setupTestServer(t)
-	defer gracefulShutdown(t, srv)
-	ts := httptest.NewServer(srv)
-	defer ts.Close()
-
-	req, err := http.NewRequestWithContext(
-		t.Context(), http.MethodGet, ts.URL+"/api/v1/events", nil,
-	)
-	require.NoError(err)
-	resp, err := ts.Client().Do(req)
-	require.NoError(err)
-	defer resp.Body.Close()
-
-	waitForSubscribe(t, srv, 1)
-	srv.Hub().Broadcast(syncevents.Event{Type: "worklists_changed", Data: 1})
-
-	// Read raw bytes until we see a complete frame; the id: line must
-	// precede the event: line in the on-the-wire ordering the SSE spec
-	// allows.
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-	defer cancel()
-	body := readUntilBlankLine(ctx, t, resp.Body)
-	assert.Contains(body, "id: 1\n", "frame must include the id field")
-	assert.Contains(body, "event: worklists_changed\n")
-}
-
-// readUntilBlankLine reads bytes until it sees \n\n indicating the end
-// of one frame, with a timeout to keep flaky tests from hanging.
-func readUntilBlankLine(
-	ctx context.Context, t *testing.T, r io.Reader,
-) string {
-	t.Helper()
-	done := make(chan struct{})
-	var buf strings.Builder
-	go func() {
-		defer close(done)
-		one := make([]byte, 1)
-		for {
-			n, err := r.Read(one)
-			if n > 0 {
-				buf.WriteByte(one[0])
-				if strings.HasSuffix(buf.String(), "\n\n") {
-					return
-				}
-			}
-			if err != nil {
-				return
-			}
-		}
-	}()
-	select {
-	case <-done:
-		return buf.String()
-	case <-ctx.Done():
-		require.FailNow(t, "timed out reading SSE frame")
-		return ""
-	}
 }

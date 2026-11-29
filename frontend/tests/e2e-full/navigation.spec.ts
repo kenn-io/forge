@@ -1,7 +1,5 @@
 import { expect, test } from "@playwright/test";
 
-import { openSettingsPanel } from "./support/settingsPanel";
-
 // The activity-selection-restore flows, the legacy /mail fallthrough, and the
 // list-row -> detail-pane opens moved to the browser tier
 // (frontend/src/App.navigation.browser.svelte.ts). What stays here depends on the

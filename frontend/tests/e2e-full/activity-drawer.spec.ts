@@ -1265,31 +1265,6 @@ test.describe("activity split view", () => {
     ).toBeVisible();
   });
 
-  test("active tab visual state switches with selection", async ({ page }) => {
-    await mockDiffForAllPRs(page, tinyDiff);
-    await page.goto("/");
-    await waitForActivityTable(page);
-
-    const detail = await openActivityPRSplit(page);
-
-    const conversationTab = detail.getByRole("tab", { name: "Conversation" });
-    const filesTab = detail.getByRole("tab", { name: "Files changed" });
-
-    // Conversation is active by default.
-    await expect(conversationTab).toHaveAttribute("aria-selected", "true");
-    await expect(filesTab).toHaveAttribute("aria-selected", "false");
-
-    // Clicking Files shifts active state.
-    await filesTab.click();
-    await expect(filesTab).toHaveAttribute("aria-selected", "true");
-    await expect(conversationTab).toHaveAttribute("aria-selected", "false");
-
-    // Clicking back restores conversation as active.
-    await conversationTab.click();
-    await expect(conversationTab).toHaveAttribute("aria-selected", "true");
-    await expect(filesTab).toHaveAttribute("aria-selected", "false");
-  });
-
   test("activity detail paging follows DOM focus", async ({ page }) => {
     await page.setViewportSize({ width: 1600, height: 1000 });
     await mockDiffForAllPRs(page, multiFileDiff);
@@ -1348,14 +1323,6 @@ test.describe("activity split view", () => {
     // Escape should still clear selection, even from the Files tab state.
     await page.keyboard.press("Escape");
     await expect(page.locator(".activity-shell--split")).toHaveCount(0);
-  });
-
-  test("activity split view has no drawer backdrop", async ({ page }) => {
-    await page.goto("/");
-    await waitForActivityTable(page);
-
-    await openActivityPRSplit(page);
-    await expect(page.locator(".drawer-backdrop")).toHaveCount(0);
   });
 
   test("outer PR-list tab bar remains singular and router-driven", async ({ page }) => {

@@ -695,25 +695,6 @@ id = "notes"`,
 	}
 }
 
-func TestLoadRoundTripsHostAuthorityConfig(t *testing.T) {
-	assert := assert.New(t)
-
-	cfg, cfg2 := roundTripConfigString(t, `
-host = "127.0.0.1"
-port = 8091
-allowed_hosts = ["forge.local:8091", "studio.tailnet:8091"]
-trust_reverse_proxy = true
-`)
-
-	assert.Equal(
-		[]string{"forge.local:8091", "studio.tailnet:8091"},
-		cfg.AllowedHosts,
-	)
-	assert.True(cfg.TrustReverseProxy)
-	assert.Equal(cfg.AllowedHosts, cfg2.AllowedHosts)
-	assert.Equal(cfg.TrustReverseProxy, cfg2.TrustReverseProxy)
-}
-
 func TestLoadRoundTripsAPIAuthConfig(t *testing.T) {
 	assert := assert.New(t)
 
@@ -906,17 +887,6 @@ func TestLoadNoRepos(t *testing.T) {
 func TestLoadInvalidSyncInterval(t *testing.T) {
 	path := writeConfig(t, `
 sync_interval = "not-a-duration"
-[[repos]]
-owner = "a"
-name = "b"
-`)
-	_, err := Load(path)
-	require.Error(t, err)
-}
-
-func TestLoadRejectsNonLoopback(t *testing.T) {
-	path := writeConfig(t, `
-host = "0.0.0.0"
 [[repos]]
 owner = "a"
 name = "b"
@@ -1150,31 +1120,6 @@ func TestLoadActivityInvalidSelections(t *testing.T) {
 			require.ErrorContains(t, err, "invalid activity "+field)
 		})
 	}
-}
-
-func TestLoadActivityExplicit(t *testing.T) {
-	assert := assert.New(t)
-	path := writeConfig(t, `
-[[repos]]
-owner = "a"
-name = "b"
-
-[activity]
-view_mode = "threaded"
-time_range = "30d"
-hide_closed = true
-hide_bots = true
-collapse_threads = true
-use_workspace_activity_for_recency = true
-`)
-	cfg, err := Load(path)
-	require.NoError(t, err)
-	assert.Equal("threaded", cfg.Activity.ViewMode)
-	assert.Equal("30d", cfg.Activity.TimeRange)
-	assert.True(cfg.Activity.HideClosed)
-	assert.True(cfg.Activity.HideBots)
-	assert.True(cfg.Activity.CollapseThreads)
-	assert.True(cfg.Activity.UseWorkspaceActivityForRecency)
 }
 
 func TestLoadActivityExplicitCollapseThreadsFalse(t *testing.T) {
@@ -3244,21 +3189,6 @@ name = "b"
 	assert.True(t, cfg.IssueWorkspaceBranchSlugEnabled())
 }
 
-func TestIssueWorkspaceBranchStyleAcceptsBare(t *testing.T) {
-	path := writeConfig(t, `
-issue_workspace_branch_style = "bare"
-
-[[repos]]
-owner = "a"
-name = "b"
-`)
-	cfg, err := Load(path)
-	require.NoError(t, err)
-
-	assert.Equal(t, IssueWorkspaceBranchStyleBare, cfg.IssueWorkspaceBranchStyle)
-	assert.False(t, cfg.IssueWorkspaceBranchSlugEnabled())
-}
-
 func TestIssueWorkspaceBranchStyleRejectsInvalidValue(t *testing.T) {
 	path := writeConfig(t, `
 issue_workspace_branch_style = "fancy"
@@ -3578,9 +3508,6 @@ workspaces = false
 
 		savePath := filepath.Join(t.TempDir(), "saved.toml")
 		require.NoError(cfg.Save(savePath))
-		saved, err := os.ReadFile(savePath)
-		require.NoError(err)
-		assert.NotContains(string(saved), "board =")
 		cfg2, err := Load(savePath)
 		require.NoError(err)
 

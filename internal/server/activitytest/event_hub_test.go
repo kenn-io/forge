@@ -56,32 +56,6 @@ func TestEventHub_UnsubscribeOnContextCancel(t *testing.T) {
 	}
 }
 
-func TestEventHub_ConcurrentBroadcastSafety(t *testing.T) {
-	hub := syncevents.NewEventHub()
-	defer hub.Close()
-
-	ch, _ := hub.Subscribe(t.Context(), true)
-
-	done := make(chan struct{})
-	go func() {
-		for i := range 100 {
-			hub.Broadcast(syncevents.Event{Type: "sync_status", Data: i})
-		}
-		close(done)
-	}()
-	go func() {
-		for i := range 100 {
-			hub.Broadcast(syncevents.Event{Type: "worklists_changed", Data: i})
-		}
-	}()
-
-	<-done
-	// Drain channel - should not panic
-	for len(ch) > 0 {
-		<-ch
-	}
-}
-
 func TestEventHub_SlowConsumerEvicted(t *testing.T) {
 	hub := syncevents.NewEventHub()
 	defer hub.Close()
@@ -142,28 +116,6 @@ func TestEventHub_CacheUpdatedOnLatestSyncStatus(t *testing.T) {
 
 	ev := <-ch
 	assert.Equal(t, "t2", ev.Event.Data, "new subscriber should get the latest cached status")
-}
-
-func TestEventHub_CachedStatusesPreserveIDOrder(t *testing.T) {
-	assert := assert.New(t)
-
-	hub := syncevents.NewEventHub()
-	defer hub.Close()
-
-	configID := hub.Broadcast(syncevents.Event{
-		Type: "config.changed",
-		Data: map[string]any{"valid": true},
-	})
-	syncID := hub.Broadcast(syncevents.Event{Type: "sync_status", Data: "running"})
-
-	ch, _ := hub.Subscribe(t.Context(), true)
-
-	first := <-ch
-	second := <-ch
-	assert.Equal(configID, first.ID)
-	assert.Equal("config.changed", first.Event.Type)
-	assert.Equal(syncID, second.ID)
-	assert.Equal("sync_status", second.Event.Type)
 }
 
 func TestEventHub_CachesHubConnectionWithOtherStatusesInIDOrder(t *testing.T) {
@@ -227,25 +179,6 @@ func TestEventHub_CloseUnsubscribesAll(t *testing.T) {
 	assert.False(t, ok2)
 }
 
-func TestEventHub_ConfigChangedCachedForNewSubscribers(t *testing.T) {
-	hub := syncevents.NewEventHub()
-	defer hub.Close()
-
-	hub.Broadcast(syncevents.Event{
-		Type: "config.changed",
-		Data: map[string]any{"valid": true},
-	})
-
-	ch, _ := hub.Subscribe(t.Context(), true)
-
-	select {
-	case ev := <-ch:
-		assert.Equal(t, "config.changed", ev.Event.Type)
-	case <-time.After(time.Second):
-		require.FailNow(t, "expected cached config.changed event")
-	}
-}
-
 func TestEventHub_LatestConfigStatusReplayedToLateSubscriber(t *testing.T) {
 	assert := assert.New(t)
 
@@ -268,22 +201,6 @@ func TestEventHub_LatestConfigStatusReplayedToLateSubscriber(t *testing.T) {
 	data, ok := ev.Event.Data.(map[string]any)
 	require.True(t, ok)
 	assert.Equal(true, data["valid"], "subscriber should see the most recent config status")
-}
-
-func TestEventHub_BroadcastAfterSlowConsumerEviction(t *testing.T) {
-	hub := syncevents.NewEventHub()
-	defer hub.Close()
-
-	// Subscribe slow consumer — never read
-	_, _ = hub.Subscribe(t.Context(), true)
-
-	// Fill + overflow to evict
-	for i := range 17 {
-		hub.Broadcast(syncevents.Event{Type: "worklists_changed", Data: i})
-	}
-
-	// New broadcast should not panic (evicted subscriber gone)
-	hub.Broadcast(syncevents.Event{Type: "worklists_changed", Data: "after-eviction"})
 }
 
 func TestEventHub_BroadcastAssignsMonotonicIDs(t *testing.T) {

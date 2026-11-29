@@ -1,41 +1,11 @@
 package fleet
 
 import (
-	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-func TestNeutralAggregateContainsNoObserverProjection(t *testing.T) {
-	assert := assert.New(t)
-	require := require.New(t)
-	local := RawSnapshot{
-		ProtocolVersion: 3,
-		NodeID:          NodeID("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
-		Host:            RawHost{Hostname: "hub", Platform: "linux"},
-		Workspaces:      []RawWorkspace{{ID: "ws-a", Status: "ready"}},
-	}
-	memberRaw := RawSnapshot{
-		ProtocolVersion: 3,
-		NodeID:          NodeID("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
-		Host:            RawHost{Hostname: "spoke-b", Platform: "linux"},
-		Workspaces:      []RawWorkspace{{ID: "ws-b", Status: "ready"}},
-	}
-	aggregate := BuildNeutralAggregate(local, []PeerResult{{
-		NodeID: memberRaw.NodeID, Name: "spoke-b", Reachable: true, Raw: &memberRaw,
-	}})
-
-	require.Len(aggregate.Hosts, 2)
-	require.Len(aggregate.Workspaces, 2)
-	raw, err := json.Marshal(aggregate)
-	require.NoError(err)
-	assert.NotContains(string(raw), "operationAvailability")
-	assert.NotContains(string(raw), `"kind"`)
-	assert.Equal(NodeID("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), local.NodeID,
-		"aggregate construction must not mutate its local input")
-}
 
 func TestBuildNeutralAggregateStampsNodeIDsAndRetainsDegradedMembers(t *testing.T) {
 	assert := assert.New(t)

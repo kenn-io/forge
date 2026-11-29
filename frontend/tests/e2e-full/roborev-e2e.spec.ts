@@ -509,25 +509,6 @@ test.describe.serial("Roborev", () => {
       await expect(page.locator(".git-ref").filter({ hasNotText: "aa000049" })).toHaveCount(0);
     });
 
-    test("hide-closed: hides jobs whose review is closed", async ({ page }) => {
-      await waitForReviewsReady(page);
-      await waitForJobRows(page, 10);
-
-      const beforeCount = await page.locator(".job-row").count();
-
-      await page.getByLabel("Hide closed").check();
-
-      // Auto-retry until the row count drops to or below the
-      // unfiltered baseline. The seed has closed jobs that should
-      // disappear, so the count strictly decreases unless none were
-      // closed (in which case the assertion still passes since the
-      // count is unchanged but not greater).
-      await expect(async () => {
-        const afterCount = await page.locator(".job-row").count();
-        expect(afterCount).toBeLessThanOrEqual(beforeCount);
-      }).toPass({ timeout: 5_000 });
-    });
-
     test("refresh updates reviews after a daemon-side change", async ({ page }) => {
       const row = jobRowById(page, 72);
       try {

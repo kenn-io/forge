@@ -360,7 +360,6 @@ type fakeTransport struct {
 	userRepos   [][]RepositoryDTO
 	userRepoErr error
 	orgRepos    [][]RepositoryDTO
-	orgRepoErr  error
 	pulls       [][]PullRequestDTO
 	issues      [][]IssueDTO
 	releases    [][]ReleaseDTO
@@ -371,8 +370,6 @@ type fakeTransport struct {
 	mergeErr    error
 	comment     CommentDTO
 	pr          PullRequestDTO
-	prSequence  []PullRequestDTO
-	prErrSeq    []error
 	issue       IssueDTO
 	merge       MergeResultDTO
 	review      ReviewDTO
@@ -415,9 +412,6 @@ func (t *fakeTransport) ListOrgRepositories(
 	opts PageOptions,
 ) ([]RepositoryDTO, Page, error) {
 	t.orgRepoPages = append(t.orgRepoPages, opts.Page)
-	if t.orgRepoErr != nil {
-		return nil, Page{}, t.orgRepoErr
-	}
 	return pageFor(t.orgRepos, opts.Page)
 }
 
@@ -431,18 +425,6 @@ func (t *fakeTransport) ListOpenPullRequests(
 }
 
 func (t *fakeTransport) GetPullRequest(context.Context, platform.RepoRef, int) (PullRequestDTO, error) {
-	if len(t.prErrSeq) > 0 {
-		err := t.prErrSeq[0]
-		t.prErrSeq = t.prErrSeq[1:]
-		if err != nil {
-			return PullRequestDTO{}, err
-		}
-	}
-	if len(t.prSequence) > 0 {
-		pr := t.prSequence[0]
-		t.prSequence = t.prSequence[1:]
-		return pr, nil
-	}
 	return t.pr, nil
 }
 

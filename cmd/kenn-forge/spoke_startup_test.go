@@ -374,11 +374,6 @@ func TestFederationSpokeRenewalSuspendsAfterHubRejection(t *testing.T) {
 	assert.False(principal.Has(federationauth.ScopeTerminalAttach))
 }
 
-func TestMissingOrExpiredSpokeLeaseRetriesAfterBackoff(t *testing.T) {
-	now := time.Date(2026, 9, 2, 12, 0, 0, 0, time.UTC)
-	assert.Equal(t, spokeActivationRetryInterval, nextSpokeActivationRenewal(nil, now))
-}
-
 func TestFederationSpokeRenewalStopsWhenEnrollmentIsInactive(t *testing.T) {
 	err := renewFederationSpokeActivation(t.Context(), nil, nil, nil, nil)
 

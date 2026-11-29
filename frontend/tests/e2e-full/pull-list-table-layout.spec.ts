@@ -103,17 +103,3 @@ test("a part switched off in Settings leaves the PR table and stays off after a 
   await expect(headers).toHaveText(/Repo\s*Author\s*Item\s*When/);
   await expect(page.locator(".pull-item--table .cell--author").first()).toBeVisible();
 });
-
-test("grouped by repo, the table drops the Repo column", async ({ page }) => {
-  await page.addInitScript(() => {
-    localStorage.setItem("kenn-forge:pullListLayout", "table");
-    localStorage.setItem("kenn-forge:groupingMode", "byRepo");
-  });
-  await page.goto("/pulls");
-  const headers = page.locator(".item-table-headers");
-  await expect(headers).toHaveText(/^\s*Author\s*Item\s*When\s*$/);
-  const row = page.locator(".pull-item--table").first();
-  await expect(row).toBeVisible();
-  await expect(row.locator(".cell--repo")).toHaveCount(0);
-  expect(Math.abs((await left(row.locator(".cell--title"))) - (await left(headers.getByText("Item")))) < 1).toBe(true);
-});

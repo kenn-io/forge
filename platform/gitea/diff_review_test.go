@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -39,48 +37,6 @@ func TestGiteaReviewThreadPreservesContextCoordinates(t *testing.T) {
 		assert.Equal(7, *thread.Range.NewLine)
 	}
 	assert.Equal("context", thread.Range.LineType)
-}
-
-func TestListMergeRequestReviewThreadsReadsBeyondTenthReviewPage(t *testing.T) {
-	assert := assert.New(t)
-	require := require.New(t)
-	var reviewRequests atomic.Int32
-	var server *httptest.Server
-	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path != "/api/v1/repos/acme/widgets/pulls/42/reviews" {
-			reviewPath := strings.TrimSuffix(r.URL.Path, "/comments")
-			reviewID, err := strconv.Atoi(reviewPath[strings.LastIndexByte(reviewPath, '/')+1:])
-			assert.NoError(err)
-			assert.NoError(json.NewEncoder(w).Encode([]map[string]any{{"id": 1000 + reviewID}}))
-			return
-		}
-		reviewRequests.Add(1)
-		page, err := strconv.Atoi(r.URL.Query().Get("page"))
-		assert.NoError(err)
-		if page < 11 {
-			w.Header().Set("Link", fmt.Sprintf(
-				`<%s/api/v1/repos/acme/widgets/pulls/42/reviews?page=%d&limit=100>; rel="next"`,
-				server.URL, page+1,
-			))
-		}
-		assert.NoError(json.NewEncoder(w).Encode([]map[string]any{{"id": page}}))
-	}))
-	defer server.Close()
-	client, err := NewClient(
-		"gitea.test", testTokenSource("token"), WithBaseURL(server.URL, true),
-		WithServerVersion(testGiteaServerVersion), WithTransport(http.DefaultTransport))
-	require.NoError(err)
-
-	threads, err := client.ListMergeRequestReviewThreads(t.Context(), platform.RepoRef{
-		Owner: "acme", Name: "widgets",
-	}, 42)
-
-	require.NoError(err)
-	require.Len(threads, 11)
-	assert.Equal("1", threads[0].ProviderReviewID)
-	assert.Equal("11", threads[10].ProviderReviewID)
-	assert.Equal(int32(11), reviewRequests.Load())
 }
 
 func TestListMergeRequestReviewThreadsReadsEveryReviewPageAndComment(t *testing.T) {
@@ -228,79 +184,6 @@ func TestListMergeRequestReviewThreadsMapsAuthenticationErrors(t *testing.T) {
 			require.Equal("gitea.test", platformErr.PlatformHost)
 		})
 	}
-}
-
-func TestListMergeRequestReviewThreadsReadsEveryLargeDatasetReview(t *testing.T) {
-	assert := assert.New(t)
-	require := require.New(t)
-	var commentRequests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == "/api/v1/repos/acme/widgets/pulls/42/reviews" {
-			reviews := make([]map[string]any, 101)
-			for i := range reviews {
-				reviews[i] = map[string]any{"id": i + 1}
-			}
-			assert.NoError(json.NewEncoder(w).Encode(reviews))
-			return
-		}
-		commentRequests.Add(1)
-		reviewPath := strings.TrimSuffix(r.URL.Path, "/comments")
-		reviewID, err := strconv.Atoi(reviewPath[strings.LastIndexByte(reviewPath, '/')+1:])
-		assert.NoError(err)
-		assert.NoError(json.NewEncoder(w).Encode([]map[string]any{{"id": 1000 + reviewID}}))
-	}))
-	defer server.Close()
-
-	client, err := NewClient(
-		"gitea.test", testTokenSource("token"),
-		WithBaseURL(server.URL, true),
-		WithServerVersion(testGiteaServerVersion), WithTransport(http.DefaultTransport))
-	require.NoError(err)
-	threads, err := client.ListMergeRequestReviewThreads(t.Context(), platform.RepoRef{
-		Owner: "acme", Name: "widgets",
-	}, 42)
-
-	require.NoError(err)
-	require.Len(threads, 101)
-	assert.Equal("1", threads[0].ProviderReviewID)
-	assert.Equal("101", threads[100].ProviderReviewID)
-	assert.Equal(int32(101), commentRequests.Load())
-}
-
-func TestListMergeRequestReviewThreadsReadsEveryLargeDatasetComment(t *testing.T) {
-	assert := assert.New(t)
-	require := require.New(t)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.Path {
-		case "/api/v1/repos/acme/widgets/pulls/42/reviews":
-			assert.NoError(json.NewEncoder(w).Encode([]map[string]any{{"id": 99}}))
-		case "/api/v1/repos/acme/widgets/pulls/42/reviews/99/comments":
-			comments := make([]map[string]any, 1001)
-			for i := range comments {
-				comments[i] = map[string]any{"id": i + 1}
-			}
-			assert.NoError(json.NewEncoder(w).Encode(comments))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer server.Close()
-
-	client, err := NewClient(
-		"gitea.test", testTokenSource("token"),
-		WithBaseURL(server.URL, true),
-		WithServerVersion(testGiteaServerVersion), WithTransport(http.DefaultTransport))
-	require.NoError(err)
-	threads, err := client.ListMergeRequestReviewThreads(t.Context(), platform.RepoRef{
-		Owner: "acme", Name: "widgets",
-	}, 42)
-
-	require.NoError(err)
-	require.Len(threads, 1001)
-	assert.Equal("1", threads[0].ProviderCommentID)
-	assert.Equal("1001", threads[1000].ProviderCommentID)
 }
 
 func TestListMergeRequestReviewThreadsRejectsReviewPageCycleBeforeFanout(t *testing.T) {

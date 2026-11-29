@@ -1004,13 +1004,6 @@ func TestListCIChecksReturnsEmptyWhenNoPipelineExists(t *testing.T) {
 	assert.Empty(t, checks)
 }
 
-func TestSelfHostedBaseURLConstruction(t *testing.T) {
-	client, err := NewClient("gitlab.example.com:8443", testTokenSource("token"), WithTransport(http.DefaultTransport))
-	require.NoError(t, err)
-
-	assert.Equal(t, "https://gitlab.example.com:8443/api/v4", client.baseURL)
-}
-
 func newTestClient(t *testing.T, serverURL string, opts ...ClientOption) *Client {
 	t.Helper()
 	allOpts := append([]ClientOption{

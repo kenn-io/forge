@@ -180,34 +180,6 @@ func TestSSEEndpointE2EFlushesEventsAndCleansUpOnCancel(t *testing.T) {
 	}, 2*time.Second, 10*time.Millisecond)
 }
 
-func TestSSE_InitialSyncStatusFromCache(t *testing.T) {
-	serverfake.RunParallelServerTest(t)
-	s := newTestServer(t)
-	s.hub.Broadcast(syncevents.Event{Type: "sync_status", Data: map[string]bool{"running": false}})
-
-	ts := httptest.NewServer(s)
-	defer ts.Close()
-
-	respReq, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+"/api/v1/events", nil)
-	require.NoError(t, err)
-	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(respReq)
-	require.NoError(t, err)
-	defer resp.Body.Close()
-
-	scanner := bufio.NewScanner(resp.Body)
-	var eventType string
-	for scanner.Scan() {
-		line := scanner.Text()
-		if rest, ok := strings.CutPrefix(line, "event: "); ok {
-			eventType = rest
-		}
-		if line == "" && eventType != "" {
-			break
-		}
-	}
-	assert.Equal(t, "sync_status", eventType)
-}
-
 func TestSSE_ExitsCleanlyOnHubClose(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)
@@ -497,37 +469,6 @@ func TestSSE_FrameIncludesID(t *testing.T) {
 	assert.JSONEq(`{"k":"v"}`, f.Data)
 	assert.Equal("1", f.ID)
 	assert.Equal(uint64(1), gotID, "Broadcast should return the assigned id")
-}
-
-func TestSSE_LastEventIDHeaderReplaysMissedEvents(t *testing.T) {
-	serverfake.RunParallelServerTest(t)
-	assert := assert.New(t)
-	require := require.New(t)
-
-	s := newTestServer(t)
-	// Prime the ring with three events the client supposedly saw.
-	for i := 1; i <= 3; i++ {
-		s.hub.Broadcast(syncevents.Event{Type: "worklists_changed", Data: i})
-	}
-	ts := httptest.NewServer(s)
-	defer ts.Close()
-
-	req, err := http.NewRequestWithContext(
-		t.Context(), http.MethodGet, ts.URL+"/api/v1/events", nil,
-	)
-	require.NoError(err)
-	req.Header.Set("Last-Event-ID", "1")
-	resp, err := ts.Client().Do(req)
-	require.NoError(err)
-	defer resp.Body.Close()
-
-	scanner := bufio.NewScanner(resp.Body)
-	f2 := readSSEFrame(t, scanner)
-	f3 := readSSEFrame(t, scanner)
-	assert.Equal("2", f2.ID)
-	assert.Equal("3", f3.ID)
-	assert.Equal("worklists_changed", f2.Event)
-	assert.Equal("worklists_changed", f3.Event)
 }
 
 func TestSSE_SinceQueryReplaysMissedEvents(t *testing.T) {

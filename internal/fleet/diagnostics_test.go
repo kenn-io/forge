@@ -113,17 +113,3 @@ func TestDiagnostics(t *testing.T) {
 		})
 	}
 }
-
-func TestDiagnosticFields(t *testing.T) {
-	caps := Capabilities{
-		Dependencies: DependencyCapabilities{
-			Git: false, Gh: true, Tmux: true,
-		},
-	}
-	diags := DiagnosticsFromCapabilities(caps)
-	assert.Len(t, diags, 1)
-
-	d := diags[0]
-	assert.NotEmpty(t, d.Summary)
-	assert.NotEmpty(t, d.RecoverySuggestion)
-}

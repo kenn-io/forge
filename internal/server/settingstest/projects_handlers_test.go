@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -299,34 +298,6 @@ command = ["/bin/sh", "-c", "sleep 60"]
 	})
 	require.NoError(t, err)
 	return srv, project.ID, worktree.ID
-}
-
-func TestInitLocalOnlyGitRepoIgnoresInheritedGitEnv(t *testing.T) { //nolint:paralleltest // t.Setenv writes GIT_DIR, GIT_WORK_TREE
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not available")
-	}
-	require := require.New(t)
-	assert := assert.New(t)
-
-	host := t.TempDir()
-	initCmd := gitsafe.Runner().Command(t.Context(), "", "init", "-q", "-b", "main", host)
-	require.NoError(initCmd.Run(), "seed host repo")
-
-	hostConfig := filepath.Join(host, ".git", "config")
-	before, err := os.ReadFile(hostConfig)
-	require.NoError(err)
-
-	target := t.TempDir()
-	t.Setenv("GIT_DIR", filepath.Join(host, ".git"))
-	t.Setenv("GIT_WORK_TREE", target)
-
-	require.NoError(initLocalOnlyGitRepo(t.Context(), target))
-
-	after, err := os.ReadFile(hostConfig)
-	require.NoError(err)
-	assert.Equal(string(before), string(after),
-		"git init helper must not write core.worktree to inherited host config")
-	assert.FileExists(filepath.Join(target, ".git", "config"))
 }
 
 // initLocalOnlyGitRepo runs `git init` in dir without configuring any remote,

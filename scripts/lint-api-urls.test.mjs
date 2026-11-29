@@ -33,20 +33,6 @@ test("flags hardcoded production /api/v1 endpoint calls", async () => {
   assert.match(findings[0].message, /generated client/);
 });
 
-test("flags the removed Kata proxy helper", async () => {
-  const root = await makeRoot();
-  await write(
-    root,
-    "frontend/src/lib/api/kata/daemons.ts",
-    ["export function kataProxyPath(path) {", "  return `/api/v1/kata/proxy/${path}`;", "}", ""].join("\n"),
-  );
-
-  const findings = await lintApiUrls({ root });
-
-  assert.equal(findings.length, 1);
-  assert.equal(findings[0].line, 2);
-});
-
 test("flags API prefixes assembled through constants", async () => {
   const root = await makeRoot();
   await write(

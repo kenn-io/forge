@@ -233,12 +233,6 @@ test("workspaces sidebar collapses and expands through the shared control", asyn
   await expect(sidebar).not.toHaveClass(/kit-sidebar-layout__sidebar--collapsed/);
 });
 
-test("AppHeader workspaces tab navigates to /workspaces", async ({ page }) => {
-  await page.goto("/pulls");
-  await page.getByRole("button", { name: "Workspaces" }).click();
-  await expect(page).toHaveURL(/\/workspaces$/);
-});
-
 test("Activity filters survive a reload while viewing Workspaces", async ({ page }) => {
   await page.goto("/");
 

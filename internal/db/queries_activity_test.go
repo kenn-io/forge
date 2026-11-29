@@ -3252,21 +3252,6 @@ func TestListActivitySubjectsNewestDay(t *testing.T) { //nolint:tparallel // sub
 	}
 	month := now.Add(-30 * 24 * time.Hour)
 
-	t.Run("reads only the newest day when it fills the page", func(t *testing.T) {
-		q := &activityRecordingQueryer{queryer: d.roStmts, t: t, ro: d.ReadDB()}
-		got, err := listActivitySubjectsWithQueryer(ctx, q, ListActivitySubjectsOpts{Since: &month, Limit: 2})
-		require.NoError(t, err)
-		assert.Equal(t, []string{"issue:10", "pr:7"}, keys(got))
-		require.Len(t, q.args, 1)
-		foundCut := false
-		for _, arg := range q.args[0] {
-			if bound, ok := arg.(time.Time); ok && bound.Sub(cut).Abs() < time.Minute {
-				foundCut = true
-			}
-		}
-		assert.True(t, foundCut, "query should include the newest-day cut")
-	})
-
 	all, err := queryActivitySubjects(ctx, d.roStmts, ListActivitySubjectsOpts{Limit: 50})
 	require.NoError(t, err)
 	cursorAt := func(number int) *ActivitySubjectCursor {
@@ -3286,6 +3271,7 @@ func TestListActivitySubjectsNewestDay(t *testing.T) { //nolint:tparallel // sub
 		keys  []string
 		reads int
 	}{
+		{"no cursor", ListActivitySubjectsOpts{Since: &month, Limit: 2}, []string{"issue:10", "pr:7"}, 1},
 		{"exclude notification recency", ListActivitySubjectsOpts{Since: &month, Before: atNow, Limit: 4, ExcludeNotificationRecency: true}, []string{"pr:7", "pr:1", "pr:2", "pr:9"}, 1},
 		{"workspace filter", ListActivitySubjectsOpts{Since: &month, Before: atNow, Limit: 3, PullAttributes: []string{"has_workspace"}, WorkspaceItems: []RepoItemNumber{{RepoID: repo, Number: 1}}}, []string{"issue:8", "pr:1", "issue:5"}, 1},
 		{"tie split at the cut", ListActivitySubjectsOpts{Since: &month, Before: atNow, Limit: 6}, []string{"pr:7", "issue:8", "pr:1", "pr:2", "pr:9", "pr:5"}, 1},
@@ -3294,7 +3280,7 @@ func TestListActivitySubjectsNewestDay(t *testing.T) { //nolint:tparallel // sub
 		{"older page", ListActivitySubjectsOpts{Since: &month, Before: cursorAt(2), Limit: 2}, []string{"pr:9", "pr:5"}, 1},
 		{"short window", ListActivitySubjectsOpts{Since: new(now.Add(-12 * time.Hour)), Before: atNow, Limit: 50}, []string{"pr:7", "issue:8", "pr:1", "pr:2"}, 1},
 		{"nil since", ListActivitySubjectsOpts{Before: atNow, Limit: 1}, []string{"pr:7"}, 1},
-		{"unparseable cursor", ListActivitySubjectsOpts{Since: &month, Before: &ActivitySubjectCursor{ActivityAt: "not a time"}, Limit: 1}, nil, 1},
+		{"unparseable cursor", ListActivitySubjectsOpts{Since: new(time.Date(-1, 1, 1, 0, 0, 0, 0, time.UTC)), Before: &ActivitySubjectCursor{ActivityAt: "not a time"}, Limit: 1}, nil, 1},
 		{"search", ListActivitySubjectsOpts{Since: &month, Before: atNow, Search: "ten days", Limit: 1}, []string{"pr:4"}, 1},
 		{"non-UTC since", ListActivitySubjectsOpts{Since: new(now.Add(-25 * time.Hour).In(time.FixedZone("", 14*60*60))), Before: atNow, Limit: 50}, nil, 1},
 	} {
@@ -3309,6 +3295,20 @@ func TestListActivitySubjectsNewestDay(t *testing.T) { //nolint:tparallel // sub
 				assert.Equal(t, tc.keys, keys(got))
 			}
 			assert.Len(t, q.args, tc.reads)
+			if tc.name == "unparseable cursor" {
+				require.NotEmpty(t, q.args)
+				assert.Contains(t, q.args[0], *tc.opts.Since)
+			}
+			if tc.name == "no cursor" || tc.name == "exclude notification recency" || tc.name == "workspace filter" || tc.name == "sparse by author" {
+				require.NotEmpty(t, q.args)
+				foundCut := false
+				for _, arg := range q.args[0] {
+					if bound, ok := arg.(time.Time); ok && bound.Sub(cut).Abs() < time.Minute {
+						foundCut = true
+					}
+				}
+				assert.True(t, foundCut, "query should include the newest-day cut")
+			}
 		})
 	}
 

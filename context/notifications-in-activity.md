@@ -167,7 +167,6 @@ Notifications render in the Activity feed's threaded and flat layouts
   window. `done_at` hides a notification from the list API, not from the feed.
 - Windowed Activity subject and author reads seek the raise-only `activity_signal_at` bound. Every new Activity time source must raise it.
 - Activity event lists and cursors read the newest day first, then older rows when needed; thread reads, windows of 24 hours or less, and After cursors at or past the split read once.
-- Activity subject reads try the newest day first and reread the whole window when that page is short, returning one read's rows; Search, windows of 24 hours or less, and a non-UTC `since` read once.
 
 ## API Contract
 

@@ -46,6 +46,35 @@ describe("focusIsSacred", () => {
     document.body.appendChild(container);
     expect(focusIsSacred(child)).toBe(false);
   });
+
+  it("returns true for an expanded combobox or popup trigger", () => {
+    const combobox = document.createElement("button");
+    combobox.setAttribute("role", "combobox");
+    combobox.setAttribute("aria-haspopup", "listbox");
+    combobox.setAttribute("aria-expanded", "true");
+    document.body.appendChild(combobox);
+    expect(focusIsSacred(combobox)).toBe(true);
+
+    const menuTrigger = document.createElement("button");
+    menuTrigger.setAttribute("aria-haspopup", "menu");
+    menuTrigger.setAttribute("aria-expanded", "true");
+    document.body.appendChild(menuTrigger);
+    expect(focusIsSacred(menuTrigger)).toBe(true);
+  });
+
+  it("returns false for a collapsed combobox or popup trigger, or a plain expanded disclosure", () => {
+    const collapsedCombobox = document.createElement("button");
+    collapsedCombobox.setAttribute("role", "combobox");
+    collapsedCombobox.setAttribute("aria-haspopup", "listbox");
+    collapsedCombobox.setAttribute("aria-expanded", "false");
+    document.body.appendChild(collapsedCombobox);
+    expect(focusIsSacred(collapsedCombobox)).toBe(false);
+
+    const disclosure = document.createElement("button");
+    disclosure.setAttribute("aria-expanded", "true");
+    document.body.appendChild(disclosure);
+    expect(focusIsSacred(disclosure)).toBe(false);
+  });
 });
 
 describe("createInitialFocusIntent", () => {

@@ -170,14 +170,15 @@
               if (queuedRequest !== false && requested === false) return;
               if (
                 requested !== "explicit" &&
-                document.activeElement !== focusAtDecision &&
                 (focusIsSacred(document.activeElement) ||
-                  (document.activeElement !== null && document.activeElement !== document.body))
+                  (document.activeElement !== focusAtDecision &&
+                    document.activeElement !== null &&
+                    document.activeElement !== document.body))
               ) {
                 return;
               }
               const focusTerminal = () => {
-                terminalPane?.focus();
+                terminalPane?.focus({ soft: requested !== "explicit" });
                 if (!node.contains(document.activeElement)) node.focus();
               };
               if (requested === "explicit") focusTerminal();

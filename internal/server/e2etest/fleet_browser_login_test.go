@@ -439,8 +439,9 @@ func answerHubSiblingTickets(status int, reason string) func(*federatedForgesFix
 }
 
 // cutHubSiblingTicketReply makes the hub send the status and the start of a
-// body for sibling ticket requests, then either drop the connection or stall
-// past the spoke's short peer timeout.
+// body for sibling ticket requests, then either drop the connection at once or
+// stall past the spoke's short peer timeout and then drop it, so the reply
+// never completes.
 func cutHubSiblingTicketReply(
 	t *testing.T, status int, drop bool,
 ) func(*federatedForgesFixture) {
@@ -466,13 +467,17 @@ func cutHubSiblingTicketReply(
 			if err := http.NewResponseController(w).Flush(); err != nil {
 				return
 			}
-			if drop {
-				panic(http.ErrAbortHandler)
+			if !drop {
+				select {
+				case <-r.Context().Done():
+				case <-time.After(10 * time.Second):
+				}
 			}
-			select {
-			case <-r.Context().Done():
-			case <-time.After(10 * time.Second):
-			}
+			// Returning normally would let net/http end the chunked body.
+			// The spoke's TLS close sends close_notify, which ends this
+			// request's context, before it closes the socket, so the spoke
+			// could still read that ending and see a complete reply.
+			panic(http.ErrAbortHandler)
 		}))
 	}
 }

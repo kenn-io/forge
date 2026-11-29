@@ -765,11 +765,8 @@ func (d *DB) ListActivitySubjects(
 	return listActivitySubjectsWithQueryer(ctx, d.roStmts, opts)
 }
 
-// listActivitySubjectsWithQueryer reads the newest day first and returns that
-// read when it fills the page, since every other row sorts below the cut.
-// A short page rereads the whole window rather than joining two reads, which a
-// sync between them could make disagree. Search, measured slower when split,
-// and a non-UTC Since, which SQL compares as text, read once.
+// Rereads the whole window rather than joining two reads, which a sync between them could make disagree.
+// Search measured slower when split; SQL compares a non-UTC Since as text.
 func listActivitySubjectsWithQueryer(
 	ctx context.Context, queryer queryer, opts ListActivitySubjectsOpts,
 ) ([]ActivitySubject, error) {

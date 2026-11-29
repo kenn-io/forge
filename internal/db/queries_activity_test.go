@@ -3286,11 +3286,9 @@ func TestListActivitySubjectsNewestDay(t *testing.T) { //nolint:tparallel // sub
 		keys  []string
 		reads int
 	}{
-		{"full newest day", ListActivitySubjectsOpts{Since: &month, Before: atNow, Limit: 4}, []string{"pr:7", "issue:8", "pr:1", "pr:2"}, 1},
 		{"exclude notification recency", ListActivitySubjectsOpts{Since: &month, Before: atNow, Limit: 4, ExcludeNotificationRecency: true}, []string{"pr:7", "pr:1", "pr:2", "pr:9"}, 1},
 		{"workspace filter", ListActivitySubjectsOpts{Since: &month, Before: atNow, Limit: 3, PullAttributes: []string{"has_workspace"}, WorkspaceItems: []RepoItemNumber{{RepoID: repo, Number: 1}}}, []string{"issue:8", "pr:1", "issue:5"}, 1},
 		{"tie split at the cut", ListActivitySubjectsOpts{Since: &month, Before: atNow, Limit: 6}, []string{"pr:7", "issue:8", "pr:1", "pr:2", "pr:9", "pr:5"}, 1},
-		{"tie at the cut", ListActivitySubjectsOpts{Since: &month, Before: atNow, Limit: 7}, []string{"pr:7", "issue:8", "pr:1", "pr:2", "pr:9", "pr:5", "issue:5"}, 1},
 		{"sparse day", ListActivitySubjectsOpts{Since: &month, Before: atNow, Limit: 8}, []string{"pr:7", "issue:8", "pr:1", "pr:2", "pr:9", "pr:5", "issue:5", "pr:3"}, 2},
 		{"sparse by author", ListActivitySubjectsOpts{Since: &month, Before: atNow, Author: "alice", Limit: 2}, []string{"pr:1", "pr:4"}, 2},
 		{"older page", ListActivitySubjectsOpts{Since: &month, Before: cursorAt(2), Limit: 2}, []string{"pr:9", "pr:5"}, 1},

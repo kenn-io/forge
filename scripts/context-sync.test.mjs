@@ -62,6 +62,40 @@ test("context sync rejects unrouted context files", async (t) => {
   });
 });
 
+test("context sync resolves valid relative markdown links", async (t) => {
+  const { env, root } = await createContextRoot(t);
+  await mkdir(path.join(root, "docs"), { recursive: true });
+  await writeFile(path.join(root, "docs", "guide.md"), "# Guide\n");
+  await writeFile(
+    path.join(root, "AGENTS.md"),
+    "# Agent instructions\n\n| When working on | Read |\n| --- | --- |\n" +
+      "| Topic | `context/topic.md` |\n| Other | `context/other.md` |\n",
+  );
+  await writeFile(path.join(root, "context", "other.md"), "# Other\n");
+  await writeFile(
+    path.join(root, "context", "topic.md"),
+    "# Topic\n\nSee [`other.md`](./other.md#details), [Guide](../docs/guide.md), and [Docs](https://example.com/x.md).\n",
+  );
+
+  const result = await execFile(scriptPath, ["--check"], { cwd: root, env });
+
+  assert.match(result.stdout, /structural check passed/);
+});
+
+test("context sync rejects missing relative markdown links", async (t) => {
+  const { env, root } = await createContextRoot(t);
+  await writeFile(
+    path.join(root, "context", "topic.md"),
+    "# Topic\n\nSee [`missing.md`](./missing.md) and [Gone](../docs/gone.md#top).\n",
+  );
+
+  await assert.rejects(execFile(scriptPath, ["--check"], { cwd: root, env }), (error) => {
+    assert.match(error.stderr, /context\/topic\.md links to missing file: \.\/missing\.md/);
+    assert.match(error.stderr, /context\/topic\.md links to missing file: \.\.\/docs\/gone\.md/);
+    return true;
+  });
+});
+
 test("context sync rejects context files over the line budget", async (t) => {
   const { env, root } = await createContextRoot(t);
   const lines = Array.from({ length: 251 }, (_, i) => `- Rule ${i + 1}.`).join("\n") + "\n";

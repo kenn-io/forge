@@ -43,17 +43,57 @@ if [ -e "$root/AGENTS.md" ] && [ -e "$root/CLAUDE.md" ] &&
   status=1
 fi
 
-if [ -f "$root/CLAUDE.md" ]; then
+check_refs() {
+  local path="$1"
+  local file="$root/$path"
+  local dir
+  dir="$(dirname "$file")"
+
+  # Check repository-root path references (e.g. `context/foo.md`, `docs/bar.md`).
   while IFS= read -r ref; do
     [ -n "$ref" ] || continue
     if [ ! -f "$root/$ref" ]; then
-      printf 'context-sync: CLAUDE.md references missing context file: %s\n' "$ref" >&2
+      printf 'context-sync: %s references missing file: %s\n' "$path" "$ref" >&2
       status=1
     fi
   done < <(
-    grep -Eo '(context|docs)/[A-Za-z0-9._/-]+\.md' "$root/CLAUDE.md" |
+    { grep -Eo '(context|docs)/[A-Za-z0-9._/-]+\.md' "$file" || true; } |
       sort -u
   )
+
+  # Check local Markdown links resolved relative to the containing document.
+  while IFS= read -r link; do
+    [ -n "$link" ] || continue
+    # Strip optional link title, fragment, and query string.
+    local target="${link%%[[:space:]]*}"
+    target="${target#<}"
+    target="${target%>}"
+    target="${target%%#*}"
+    target="${target%%\?*}"
+    [ -n "$target" ] || continue
+    case "$target" in
+      *://*|mailto:*) continue ;;
+      *.md) ;;
+      *) continue ;;
+    esac
+    local resolved
+    case "$target" in
+      /*) resolved="$root$target" ;;
+      *) resolved="$dir/$target" ;;
+    esac
+    if [ ! -f "$resolved" ]; then
+      printf 'context-sync: %s links to missing file: %s\n' "$path" "$target" >&2
+      status=1
+    fi
+  done < <(
+    { grep -Eo '\]\([^)]+\)' "$file" || true; } |
+      sed -E 's/^\]\((.*)\)$/\1/' |
+      sort -u
+  )
+}
+
+if [ -f "$root/CLAUDE.md" ]; then
+  check_refs "CLAUDE.md"
 fi
 
 AGENTS_MAX_LINES=200
@@ -82,16 +122,7 @@ for file in "$root"/context/*.md; do
     printf 'context-sync: unrouted context file: %s\n' "$path" >&2
     status=1
   fi
-  while IFS= read -r ref; do
-    [ -n "$ref" ] || continue
-    if [ ! -f "$root/$ref" ]; then
-      printf 'context-sync: %s references missing file: %s\n' "$path" "$ref" >&2
-      status=1
-    fi
-  done < <(
-    grep -Eo '(context|docs)/[A-Za-z0-9._/-]+\.md' "$file" |
-      sort -u
-  )
+  check_refs "$path"
   check_line_budget "$path" "$CONTEXT_MAX_LINES"
 done
 

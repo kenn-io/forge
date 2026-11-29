@@ -47,10 +47,11 @@ for hub launch specs.
 - **Deletion admission (`DELETE /workspaces/{id}`):** CAS from `ready`,
   `error`, or `deletion_failed` (`BeginWorkspaceDeletion`); stable conflict
   codes (`worktreeDirty`, `workspaceSetupInProgress`,
-  `workspaceDeletionInProgress`). Offer force-delete only for dirty worktrees;
-  rollback/delete require a matching workspace-ID marker or live non-symlink
-  same-repo registration (preserve unrelated paths and keep the row if Git
-  cannot remove a live owned worktree).
+  `workspaceDeletionInProgress`). Offer force-delete only for dirty worktrees.
+  Setup rollback requires a matching workspace-ID marker (preserve unmarked or
+  mismatched roots); only explicit deletion may accept a live non-symlink
+  same-repo Git registration without a marker (preserve unrelated paths and
+  keep the row if Git cannot remove a live owned worktree).
 
 ## Agent Context, Handoffs, And External Sessions
 

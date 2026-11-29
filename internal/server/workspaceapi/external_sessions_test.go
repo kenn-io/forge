@@ -584,10 +584,11 @@ func TestT3CodeDeliveryFailuresSayWhatToFix(t *testing.T) {
 	})
 	t.Run("T3 Code does not answer", func(t *testing.T) {
 		bin := t.TempDir()
-		require.NoError(t, os.WriteFile(filepath.Join(bin, "t3"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755))
-		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-		// A deadline already past stands in for the 30-second limit running out,
-		// without racing the wall clock.
+		require.NoError(t, os.WriteFile(filepath.Join(bin, "t3"), []byte("#!/bin/sh\nexit 0\n"), 0o755))
+		t.Setenv("PATH", bin)
+		// With the deadline already past, t3 never starts: this checks only how an
+		// expired deadline maps to the message. A t3 killed mid-run needs a
+		// deadline that expires while it runs, which would race the wall clock.
 		ctx, cancel := context.WithDeadline(t.Context(), time.Now())
 		defer cancel()
 		assert.EqualError(t, sendToT3CodeThread(ctx, session.T3CodeThreadID, prompt),

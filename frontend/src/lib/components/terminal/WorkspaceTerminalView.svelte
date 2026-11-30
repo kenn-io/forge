@@ -74,6 +74,7 @@
     registerWorkspaceControls,
     registerWorkspaceLauncher,
     registerWorkspaceSessionLauncher,
+    publishHostedLaunchTargets,
     setWorkspaceControlsBusy,
     setWorkspaceSessionLaunchBusy,
   } from "../../stores/workspace-host.svelte.ts";
@@ -1186,6 +1187,15 @@
         registerWorkspaceLauncher(null);
         registerWorkspaceSessionLauncher(null);
       });
+  });
+
+  // The detail header launches into this workspace, so it offers this machine's agents.
+  $effect(() => {
+    if (!embeddedWorkspace) return;
+    const key = { workspaceId, hostKey: workspaceHostKey };
+    const targets = launchTargets;
+    untrack(() => publishHostedLaunchTargets(key, targets));
+    return () => untrack(() => publishHostedLaunchTargets(null));
   });
 
   // handleLaunch ignores a launch while one is starting, and a second queued launch
@@ -2772,7 +2782,7 @@
       });
     }).pipe(
       Effect.catch((failure) =>
-        Effect.sync(() => {
+        Effect.gen(function* () {
           recordWorkspaceSwitchPhase("runtime-request-end", id, hostKey, {
             error: true,
           });
@@ -2781,6 +2791,12 @@
             failure,
             "Runtime load failed",
           );
+          // Another machine sends this Forge no deletion events, so a missing
+          // workspace is confirmed by reading it. That read's 404 clears the
+          // item's link and pane; any other failure keeps them.
+          if (failure._tag === "ApiProblemError" && failure.problem.code === ProblemCodes.workspaceNotFound) {
+            yield* fetchWorkspaceProgram(id, hostKey);
+          }
           return null;
         }),
       ),
@@ -4706,6 +4722,28 @@
       return;
     }
     void loadEmptyLaunchTargets();
+  });
+
+  // A quick action can set this workspace up again on another machine, and no
+  // workspace event reaches this Forge when it does. Once each launch ends,
+  // including a launch whose agent started but whose prompt was not delivered,
+  // a view that has not seen the workspace ready reads it again, and keeps
+  // reading while setup runs, as a setup retry from this view does. A launch
+  // that ends before this view's own first read waits for that read.
+  let quickActionLaunchPending = false;
+  $effect(() => {
+    const launch = quickActionLaunches.get(quickActionWorkspaceKey(workspaceId, workspaceHostKey));
+    if (launch && !launch.session) {
+      quickActionLaunchPending = true;
+      return;
+    }
+    if (!quickActionLaunchPending || !workspaceLive) return;
+    quickActionLaunchPending = false;
+    if (workspace?.status === "ready") return;
+    untrack(() => {
+      requestWorkspace();
+      startPolling();
+    });
   });
 
   $effect(() => {

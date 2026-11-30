@@ -4590,6 +4590,43 @@ describe("WorkspaceTerminalView", () => {
   });
 
   it.each([
+    ["is gone", 404, 1],
+    ["still exists", 200, 0],
+  ])(
+    "confirms a remote workspace the runtime read reports missing, and reports it deleted only when it %s",
+    async (_case, workspaceStatus, deletions) => {
+      let workspaceReads = 0;
+      const notFound = { code: "workspaceNotFound", title: "Not Found", detail: "workspace not found", status: 404 };
+      mocks.getWorkspaceRuntime.mockResolvedValue(Response.json(notFound, { status: 404 }));
+      const fetchMock = vi.fn().mockImplementation((input: Request | URL | string, init?: RequestInit) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        const { pathname } = new URL(request.url);
+        if (request.method === "GET" && pathname === "/api/v1/fleet/hosts/member/workspaces/ws-1") {
+          workspaceReads++;
+          return Promise.resolve(
+            workspaceReads === 1 || workspaceStatus === 200
+              ? Response.json(workspaceResponse)
+              : Response.json(notFound, { status: 404 }),
+          );
+        }
+        return Promise.resolve(Response.json({}));
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      const onWorkspaceDeleted = vi.fn();
+
+      render(WorkspaceTerminalView, {
+        props: { workspaceId: "ws-1", workspaceHostKey: "member", onWorkspaceDeleted },
+      });
+
+      await waitFor(() => expect(workspaceReads).toBeGreaterThanOrEqual(2));
+      await waitFor(() => expect(onWorkspaceDeleted).toHaveBeenCalledTimes(deletions));
+      if (deletions > 0) {
+        expect(onWorkspaceDeleted).toHaveBeenCalledWith("ws-1", "member", workspaceItemIdentity);
+      }
+    },
+  );
+
+  it.each([
     ["workspaceSetupInProgress", "creating", "Setting up workspace..."],
     ["workspaceDeletionInProgress", "deleting", "Deleting workspace..."],
   ])("refreshes lifecycle state instead of offering force delete for %s", async (code, status, lifecycleMessage) => {
@@ -5121,6 +5158,70 @@ describe("WorkspaceTerminalView", () => {
     launchRequest.resolve(acpSession);
     expect(await screen.findByRole("textbox", { name: "Message agent" })).toBeTruthy();
     expect(screen.queryByText("Launching Codex...")).toBeNull();
+  });
+
+  it("reads a workspace that failed setup again once a quick action launch in it ends, until setup finishes", async () => {
+    const polls: Array<{ callback: () => void; delay: number | undefined }> = [];
+    capturePollingIntervals(polls);
+    const statuses = ["error", "creating", "ready"];
+    let details = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: Request | URL | string) => {
+        const url = input instanceof Request ? input.url : String(input);
+        const path = new URL(url, "http://localhost").pathname;
+        if (path.endsWith("/workspaces/ws-1")) {
+          details += 1;
+          return Response.json({ ...workspaceResponse, status: statuses[details - 1] ?? "ready" });
+        }
+        return Response.json({ workspaces: [] });
+      }),
+    );
+    render(WorkspaceTerminalView, { props: { workspaceId: "ws-1" } });
+    await screen.findByRole("button", { name: "Retry" });
+    expect(details).toBe(1);
+
+    // The launch's agent started but its prompt was not delivered, so the
+    // launch ends without a session.
+    quickActionLaunches.set("ws-1", { targetKey: "helper" });
+    await tick();
+    expect(details).toBe(1);
+    quickActionLaunches.delete("ws-1");
+    await waitFor(() => expect(details).toBe(2));
+    expect(await screen.findByText("Setting up workspace...")).toBeTruthy();
+    await waitFor(() => expect(polls).toHaveLength(1));
+    polls[0]?.callback();
+    await waitFor(() => expect(details).toBe(3));
+    await waitFor(() => expect(screen.queryByText("Setting up workspace...")).toBeNull());
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
+  it("reads the workspace again after its first read when a quick action launch ended before that read", async () => {
+    capturePollingIntervals([]);
+    const firstRead = deferred<Response>();
+    let details = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: Request | URL | string) => {
+        const url = input instanceof Request ? input.url : String(input);
+        const path = new URL(url, "http://localhost").pathname;
+        if (path.endsWith("/workspaces/ws-1")) {
+          details += 1;
+          return details === 1 ? firstRead.promise : Response.json({ ...workspaceResponse, status: "ready" });
+        }
+        return Response.json({ workspaces: [] });
+      }),
+    );
+    quickActionLaunches.set("ws-1", { targetKey: "helper" });
+    render(WorkspaceTerminalView, { props: { workspaceId: "ws-1" } });
+    await waitFor(() => expect(details).toBe(1));
+    quickActionLaunches.delete("ws-1");
+    await tick();
+    expect(details).toBe(1);
+
+    firstRead.resolve(Response.json({ ...workspaceResponse, status: "error" }));
+    await waitFor(() => expect(details).toBe(2));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Retry" })).toBeNull());
   });
 
   it.each(["creating", "deleting"])("handles delayed %s details after retry reaches ready", async (status) => {

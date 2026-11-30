@@ -24,6 +24,7 @@ import {
   toggleFilterInSections,
   type PullAttributeFilter,
 } from "../utils/pull-attributes.js";
+import { PULL_MENU_ATTRIBUTES } from "../components/shared/list-filter-menus.js";
 import {
   cycleLabelFilter as cycleLabel,
   labelFilterKey,
@@ -97,7 +98,7 @@ export type PullTablePart = (typeof PULL_TABLE_PARTS)[number];
 export const PULL_FILTERS_STORAGE_KEY = "kenn-forge:filters:pulls";
 
 const VALID_PULL_STATES = new Set(["open", "closed", "all"]);
-const VALID_PULL_ATTRIBUTES = new Set<string>(PULL_ATTRIBUTE_SECTIONS.flat());
+const VALID_PULL_ATTRIBUTES = new Set<string>(PULL_MENU_ATTRIBUTES);
 
 interface PersistedPullFilters {
   readonly state: string;

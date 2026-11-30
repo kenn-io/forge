@@ -347,7 +347,7 @@ describe("pulls store display order", () => {
       JSON.stringify({
         state: "bogus",
         starred: "yes",
-        attributes: ["draft", "not_draft", "unknown_attr", "passed_ci", "failed_ci", "approved", "approved"],
+        attributes: ["ready", "draft", "not_draft", "unknown_attr", "passed_ci", "failed_ci", "approved", "approved"],
         labels: [
           { name: "Bug", mode: "require" },
           { name: "bug", mode: "exclude" },
@@ -362,6 +362,20 @@ describe("pulls store display order", () => {
     expect(normalized.getFilterStarred()).toBe(false);
     expect(normalized.getAttributeFilters()).toEqual(["not_draft", "failed_ci", "approved"]);
     expect([...normalized.getLabelFilters().values()]).toEqual([{ name: "bug", mode: "exclude" }]);
+  });
+
+  it("drops stored attribute filters the PR menu cannot display or clear", async () => {
+    const draftPR = pull(1, "api", "2026-05-20T15:00:00Z", { IsDraft: true });
+    const readyPR = pull(2, "api", "2026-05-20T14:00:00Z", { IsDraft: false });
+    const get = vi.fn(async () => [draftPR, readyPR]);
+
+    localStorage.setItem(PULL_FILTERS_STORAGE_KEY, JSON.stringify({ attributes: ["ready"] }));
+    const store = createPullsStore({ client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }) });
+
+    expect(store.getAttributeFilters()).toEqual([]);
+    await loadPulls(store);
+    expect(get).toHaveBeenLastCalledWith({ state: "open" }, expect.anything());
+    expect(store.getFilteredPulls().map((pr) => pr.ID)).toEqual([1, 2]);
   });
 
   it("aborts a list request when its query changes", async () => {

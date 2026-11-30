@@ -228,6 +228,12 @@ const PULL_PICK_ONE: { title: string; options: { value: PullAttributeFilter; lab
   },
 ];
 
+/** Every attribute filter the PR list menu can display and clear. */
+export const PULL_MENU_ATTRIBUTES: readonly PullAttributeFilter[] = [
+  ...PULL_CONDITIONS.flatMap((condition) => [condition.value, condition.opposite]),
+  ...PULL_PICK_ONE.flatMap((section) => section.options.map((option) => option.value)),
+];
+
 /** The PR filters. The PR list and Activity both show exactly these. */
 export function pullFilterSections(target: PullFilterTarget): FilterSection[] {
   const { attributes } = target;

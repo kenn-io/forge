@@ -28,12 +28,12 @@
     "@types/jsdom": "30.0.0",
     "@types/node": "^26.0.0",
     "@types/react": "~19.3.0",
-    "@types/react-test-renderer": "19.3.0",
-    "jsdom": "31.0.0",
+    "@types/react-test-renderer": "19.3.1",
+    "jsdom": "31.0.1",
     "react-test-renderer": "19.3.0",
     "typescript": "6.0.3"
   },
-  "packageManager": "bun@1.4.4",
+  "packageManager": "bun@1.4.5",
   "patchedDependencies": {
     "react-native-webview@14.0.1": "patches/react-native-webview@14.0.1.patch"
   }

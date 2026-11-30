@@ -80,6 +80,7 @@ func TestRoutedClientExplicitlyImplementsOwnerBearingClientMethods(t *testing.T)
 		name string
 	}{
 		{file: "client.go", name: "Client"},
+		{file: "client.go", name: "TeamReader"},
 		{file: "../../platform/github/native_stacks.go", name: "NativeStackClient"},
 		{file: "../../platform/github/landing_evidence.go", name: "LandingAPI"},
 		{file: "../../platform/github/client.go", name: "ListETagStore"},
@@ -125,7 +126,7 @@ func TestRoutedClientExplicitlyImplementsOwnerBearingClientMethods(t *testing.T)
 						continue
 					}
 					fn, ok := field.Type.(*ast.FuncType)
-					if !ok || !functionHasParameterNamed(fn, "owner", "repo") {
+					if !ok || !functionHasParameterNamed(fn, "owner", "repo", "org") {
 						continue
 					}
 					if _, ok := routedMethods[field.Names[0].Name]; !ok {

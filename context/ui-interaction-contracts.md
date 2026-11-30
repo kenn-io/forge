@@ -50,7 +50,9 @@ for backend runtime rules.
   conflicts`, `Merge queued`, `Has workspace`, `From fork`, `Roborev findings`,
   `Bots`) are three-state (off/required/excluded) via `tri-filter.ts` (pick-one
   sections like CI stay two-state). `Labels` is a three-state flyout whose
-  choices stay anchored to the pre-label list scope.
+  choices stay anchored to the pre-label list scope. PR list filters (state,
+  starred, attributes, labels, `Involves me`, and `Unassigned`) persist
+  browser-locally (`pulls.svelte.ts::PULL_FILTERS_STORAGE_KEY`).
 - Repository pickers share the app's last successful catalog, honor
   server-authoritative `hidden_from_ui`, resolve selections by stable identity
   (never silently falling back to another repo on rename/missing), and preserve

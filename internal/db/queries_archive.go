@@ -1199,11 +1199,12 @@ func loadArchiveProgressCounts(
 					AND (next_retry_at IS NULL OR next_retry_at <= ?) THEN 1 ELSE 0 END) AS due_count,
 				SUM(CASE WHEN status IN ('pending', 'running', 'failed') THEN 1 ELSE 0 END) AS open_count
 			FROM forge_archive_dataset_progress
+			WHERE repo_id IN (%[1]s)
 			GROUP BY repo_id, item_type, item_number
 		) pp ON pp.repo_id = ai.repo_id AND pp.item_type = ai.item_type AND pp.item_number = ai.item_number
-		WHERE ai.repo_id IN (%s)
+		WHERE ai.repo_id IN (%[1]s)
 		GROUP BY ai.repo_id`, sqlPlaceholders(len(repoIDs))),
-		append([]any{formatDatasetProgressTime(now)}, archiveRepoIDArgs(repoIDs)...)...)
+		slices.Concat([]any{formatDatasetProgressTime(now)}, archiveRepoIDArgs(repoIDs), archiveRepoIDArgs(repoIDs))...)
 	if err != nil {
 		return nil, fmt.Errorf("count archive progress: %w", err)
 	}

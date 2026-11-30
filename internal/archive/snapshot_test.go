@@ -1,6 +1,7 @@
 package archive
 
 import (
+	"context"
 	"encoding/json/v2"
 	"fmt"
 	"slices"
@@ -944,4 +945,82 @@ func TestSnapshotAuthorActionWithoutRoleReportsGap(t *testing.T) {
 	require.Len(t, result.PullRequests, 1)
 	assert.Equal(t, &snapshot.SnapshotAction{Kind: "comment", Actor: "author", OccurredAt: now}, result.PullRequests[0].LastAuthorAction)
 	assert.Contains(t, result.PullRequests[0].Gaps, "actor_role_unknown")
+}
+
+func TestSnapshotCoverageCountsOnlyEachRepositorysArchive(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	database := dbtest.Open(t)
+	now := archiveTestTime()
+	first := archiveServiceRef(platform.KindGitHub, "github.test", "first")
+	second := archiveServiceRef(platform.KindGitHub, "github.test", "second")
+	firstID := archiveServiceSeedRepo(t, database, first)
+	secondID := archiveServiceSeedRepo(t, database, second)
+	registry, err := platform.NewRegistry(newArchiveServiceProvider(platform.KindGitHub, "github.test"))
+	require.NoError(err)
+	refs := []platform.RepoRef{first, second}
+	service := newArchiveTestService(t, database, registry, refs, nil, now)
+	requireEnsureConfigured(t, service, refs)
+	_, err = database.WriteDB().ExecContext(t.Context(), `
+		INSERT INTO forge_archive_items(repo_id,item_type,item_number,provider_item_id,provider_created_at,provider_updated_at,lifecycle_state)
+		VALUES (?1,'issue',1,'f1','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z','active'),
+			(?1,'issue',2,'f2','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z','active'),
+			(?1,'merge_request',3,'f3','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z','active'),
+			(?2,'issue',1,'s1','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z','active')`, firstID, secondID)
+	require.NoError(err)
+	_, err = database.WriteDB().ExecContext(t.Context(), `
+		INSERT INTO forge_archive_dataset_progress(repo_id,item_type,item_number,dataset,status,updated_at)
+		VALUES (?1,'issue',2,'comments','unsupported','2026-01-01T00:00:00Z'),
+			(?2,'issue',1,'comments','unsupported','2026-01-01T00:00:00Z')`, firstID, secondID)
+	require.NoError(err)
+
+	scoped, err := service.Snapshot(t.Context(), SnapshotOptions{Start: now.Add(-time.Hour), End: now, Repositories: []platform.RepoRef{second}})
+	require.NoError(err)
+	require.Len(scoped.Repositories, 1)
+	require.NotNil(scoped.Repositories[0].Coverage)
+	assert.Equal(t, 1, scoped.Repositories[0].Coverage.ArchivedItems)
+	assert.Equal(t, 1, scoped.Repositories[0].Coverage.UnsupportedItems)
+
+	all, err := service.Snapshot(t.Context(), SnapshotOptions{Start: now.Add(-time.Hour), End: now})
+	require.NoError(err)
+	require.Len(all.Repositories, 2)
+	byPath := map[string]*snapshot.SnapshotCoverage{}
+	for _, repo := range all.Repositories {
+		byPath[repo.Path] = repo.Coverage
+	}
+	require.NotNil(byPath["owner/first"])
+	require.NotNil(byPath["owner/second"])
+	assert.Equal(t, 3, byPath["owner/first"].ArchivedItems)
+	assert.Equal(t, 1, byPath["owner/first"].UnsupportedItems)
+	assert.Equal(t, 1, byPath["owner/second"].ArchivedItems)
+	assert.Equal(t, 1, byPath["owner/second"].UnsupportedItems)
+}
+
+func TestSnapshotWaitsForTheExportInFlight(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	_, service, _, now := newPullScopeSnapshotFixture(t)
+	options := SnapshotOptions{Start: now.Add(-time.Hour), End: now}
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	firstDone := make(chan error, 1)
+	go func() {
+		_, err := service.snapshot(t.Context(), options, func() error {
+			close(entered)
+			<-release
+			return nil
+		})
+		firstDone <- err
+	}()
+	<-entered
+
+	waiting, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond) //nolint:kennlint // deadlinetest: shows the second export does not start; the first holds the export slot until release
+	defer cancel()
+	_, err := service.Snapshot(waiting, options)
+	require.ErrorIs(err, context.DeadlineExceeded, "a second export must queue while the first holds its read transaction")
+
+	close(release)
+	require.NoError(<-firstDone)
+	_, err = service.Snapshot(t.Context(), options)
+	require.NoError(err, "the export slot is free once the first export finishes")
 }

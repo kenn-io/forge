@@ -53,6 +53,12 @@ func (s *Service) snapshot(ctx context.Context, opts SnapshotOptions, afterCover
 	if len(refs) == 0 {
 		return result, ErrEmptyReportScope
 	}
+	select {
+	case s.snapshotSlots <- struct{}{}:
+	case <-ctx.Done():
+		return result, ctx.Err()
+	}
+	defer func() { <-s.snapshotSlots }()
 	tx, err := s.db.ReadDB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return result, err
@@ -71,14 +77,7 @@ func (s *Service) snapshot(ctx context.Context, opts SnapshotOptions, afterCover
 	}
 	repos := map[int64]db.Repo{}
 	repoIDs := []int64{}
-	coverage, err := db.LoadArchiveReportRepositories(ctx, tx, nil, result.ObservedAt)
-	if err != nil {
-		return result, err
-	}
-	coverageByID := map[int64]db.ArchiveReportRepositoryRow{}
-	for _, row := range coverage {
-		coverageByID[row.RepoID] = row
-	}
+	repoPositions := map[int64]int{}
 	for _, ref := range refs {
 		repo, err := db.LoadArchiveSnapshotRepository(ctx, tx, platformdb.DBRepoIdentity(ref))
 		if err != nil {
@@ -106,16 +105,21 @@ func (s *Service) snapshot(ctx context.Context, opts SnapshotOptions, afterCover
 		repoIDs = append(repoIDs, repo.ID)
 		record := snapshot.SnapshotRepository{ID: snapshotRepositoryID(*repo), Provider: repo.Platform, Host: repo.PlatformHost, Path: repo.RepoPath, DefaultBranch: repo.DefaultBranch, LastSyncAt: repo.LastSyncCompletedAt, SyncError: repo.LastSyncError}
 		record.ProviderID, record.BitbucketRepositoryUUID = repo.Key.Wire()
-		if row, ok := coverageByID[repo.ID]; ok {
-			value := snapshot.SnapshotCoverage(reportCoverage(row))
-			record.Coverage = &value
-		}
+		repoPositions[repo.ID] = len(result.Repositories)
 		result.Repositories = append(result.Repositories, record)
 	}
 	for _, found := range selected {
 		if !found {
 			return result, ErrSnapshotScope
 		}
+	}
+	coverage, err := db.LoadArchiveSnapshotCoverage(ctx, tx, repoIDs, result.ObservedAt)
+	if err != nil {
+		return result, err
+	}
+	for _, row := range coverage {
+		value := snapshot.SnapshotCoverage(reportCoverage(row))
+		result.Repositories[repoPositions[row.RepoID]].Coverage = &value
 	}
 	if afterCoverage != nil {
 		if err := afterCoverage(); err != nil {

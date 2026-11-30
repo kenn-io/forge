@@ -108,7 +108,17 @@ type Service struct {
 
 	reposMu sync.Mutex
 	repos   *resolvedRepositoryCache
+
+	// snapshotSlots bounds concurrent snapshot exports. Each export holds a
+	// read connection for its whole transaction, and the read pool is
+	// shared with interactive reads, so unbounded exports could take every
+	// connection and stall short reads behind them.
+	snapshotSlots chan struct{}
 }
+
+// maxConcurrentSnapshots leaves most of the read pool free for interactive
+// reads while snapshot exports queue behind one another.
+const maxConcurrentSnapshots = 1
 
 // resolvedRepositoryCache remembers the worker's resolved configured
 // repositories so an idle pass performs no repository resolution queries.
@@ -149,6 +159,7 @@ func NewService(
 		admission: admission, configured: configured, retries: retries, clock: clock,
 		scheduler:           NewScheduler(),
 		maintenanceInterval: 5 * time.Minute,
+		snapshotSlots:       make(chan struct{}, maxConcurrentSnapshots),
 	}
 	if items, ok := configured.(ItemSyncer); ok {
 		service.items = items

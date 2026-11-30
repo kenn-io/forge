@@ -96,6 +96,35 @@ func LoadArchiveReportRepositories(
 		}
 		return nil, &ArchiveRepoStateNotFoundError{RepoIDs: missing}
 	}
+	return loadArchiveReportRepositoryRows(ctx, tx, states, now)
+}
+
+// LoadArchiveSnapshotCoverage loads coverage for the given repositories only.
+// A repository without archive state has no coverage and is left out.
+func LoadArchiveSnapshotCoverage(
+	ctx context.Context,
+	tx *sql.Tx,
+	repoIDs []int64,
+	now time.Time,
+) ([]ArchiveReportRepositoryRow, error) {
+	repoIDs = normalizedArchiveRepoIDs(repoIDs)
+	// listArchiveRepoStates reads every repository when given no IDs.
+	if len(repoIDs) == 0 {
+		return []ArchiveReportRepositoryRow{}, nil
+	}
+	states, err := listArchiveRepoStates(ctx, tx, repoIDs)
+	if err != nil {
+		return nil, err
+	}
+	return loadArchiveReportRepositoryRows(ctx, tx, states, now)
+}
+
+func loadArchiveReportRepositoryRows(
+	ctx context.Context,
+	tx *sql.Tx,
+	states []ArchiveRepoState,
+	now time.Time,
+) ([]ArchiveReportRepositoryRow, error) {
 	if len(states) == 0 {
 		return []ArchiveReportRepositoryRow{}, nil
 	}

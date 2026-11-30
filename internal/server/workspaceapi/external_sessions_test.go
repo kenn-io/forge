@@ -651,7 +651,7 @@ func TestUnpromptedEmptySessionDoesNotGetAChat(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, workspaces, "a session waits for its first prompt before adoption")
 
-	f.hook(t, "claude", "real", "UserPromptSubmit", t3CodeHeaders())
+	f.hookWith(t, "claude", "real", "UserPromptSubmit", map[string]any{"transcript_path": missingTranscript}, t3CodeHeaders())
 	f.pass(t)
 	ws, rows := f.adopted(t)
 	require.Len(t, rows, 1)

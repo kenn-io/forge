@@ -1486,25 +1486,25 @@ func (d *DB) UpsertMergeRequestSnapshotWithLabels(
 	return d.UpsertMergeRequestSnapshotWithLabelsAndEventMetadata(ctx, mr, nil)
 }
 
-// MREventMetadataComputer derives metadata_json replacements (keyed by event
+// MRCommitEventMetadataComputer derives metadata_json replacements (keyed by event
 // dedupe key) from a transaction's own view of a merge request's stored
 // commit events. The parent snapshot upsert invokes it inside the snapshot
 // transaction, so the computation runs against event rows no concurrent
 // round can shift and its results land atomically with the snapshot.
-type MREventMetadataComputer func(mergeRequestID int64, events []MREvent) map[string]string
+type MRCommitEventMetadataComputer func(mergeRequestID int64, events []MREvent) map[string]string
 
 // UpsertMergeRequestSnapshotWithLabelsAndEventMetadata applies a parent
 // snapshot. terminalEventMetadata, when non-nil, runs inside the snapshot transaction on
 // the accepted round that takes the merge request out of the open state (the
 // stored row was open, the incoming snapshot is not): it receives the
-// transaction's view of the stored events and its returned metadata lands with
+// transaction's view of the stored commit events and its returned metadata lands with
 // the terminal state — together or not at all, computed from data no
 // concurrent writer can change underneath it. Non-transition rounds and
 // rejected snapshots never invoke it.
 func (d *DB) UpsertMergeRequestSnapshotWithLabelsAndEventMetadata(
 	ctx context.Context,
 	mr *MergeRequest,
-	terminalEventMetadata MREventMetadataComputer,
+	terminalEventMetadata MRCommitEventMetadataComputer,
 ) (int64, int64, bool, error) {
 	release, err := d.lockMergeRequestSnapshot(
 		ctx, mr.RepoID, mr.Number,

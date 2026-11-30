@@ -145,7 +145,7 @@ func (s *Syncer) terminalLivenessComputer(
 	ctx context.Context,
 	repo RepoRef,
 	mr *db.MergeRequest,
-) db.MREventMetadataComputer {
+) db.MRCommitEventMetadataComputer {
 	if mr == nil || mr.State == db.MergeRequestStateOpen ||
 		mr.PlatformHeadSHA == "" || s.clones == nil {
 		return nil

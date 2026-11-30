@@ -1146,19 +1146,11 @@ func (s *Handler) editComment(ctx context.Context, input *editCommentInput) (*ed
 	platformEvent.MergeRequestNumber = input.Number
 
 	event := platformdb.DBMREvent(mrID, platformEvent)
-	existingEvents, err := s.db.ListMREvents(ctx, mrID)
+	existing, err := s.db.HiddenMRCommentMetadata(ctx, mrID, input.CommentID)
 	if err != nil {
 		return nil, httpapi.Internal("load existing comment metadata failed")
 	}
-	for _, existing := range existingEvents {
-		if existing.EventType == "issue_comment" && existing.PlatformID != nil &&
-			*existing.PlatformID == input.CommentID {
-			event.MetadataJSON = platformdb.PreserveProviderHiddenMetadata(
-				existing.MetadataJSON, event.MetadataJSON,
-			)
-			break
-		}
-	}
+	event.MetadataJSON = platformdb.PreserveProviderHiddenMetadata(existing[input.CommentID], event.MetadataJSON)
 	if err := s.db.UpsertMREvents(ctx, []db.MREvent{event}); err != nil {
 		return nil, httpapi.Internal("persist edited comment failed")
 	}

@@ -1761,7 +1761,7 @@ func TestAPIEditPrCommentUpdatesGitHubAndLocalTimeline(t *testing.T) {
 		MetadataJSON:   `{"provider_hidden":true,"provider_hidden_reason":"OFF_TOPIC"}`,
 		CreatedAt:      createdAt,
 		DedupeKey:      "comment-9876",
-	}}))
+	}, {MergeRequestID: mrID, EventType: "commit", Body: "unrelated", CreatedAt: createdAt.Add(-time.Minute), DedupeKey: "commit"}}))
 
 	req := httptest.NewRequestWithContext(t.Context(),
 		http.MethodPatch,
@@ -1774,7 +1774,7 @@ func TestAPIEditPrCommentUpdatesGitHubAndLocalTimeline(t *testing.T) {
 	srv.ServeHTTP(rec, req)
 
 	require.Equal(http.StatusOK, rec.Code)
-	events, err := database.ListMREvents(t.Context(), mrID)
+	events, err := database.ListMREventsOfType(t.Context(), mrID, "issue_comment")
 	require.NoError(err)
 	require.Len(events, 1)
 	assert.Equal("edited body", events[0].Body)

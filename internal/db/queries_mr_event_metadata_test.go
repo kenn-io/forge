@@ -39,7 +39,7 @@ func seedMetadataTestMR(t *testing.T, database *DB) (int64, int64, int64) {
 func assertMetadataTestEvent(t *testing.T, database *DB, mrID int64, wantMetadata string) {
 	t.Helper()
 	assert := assert.New(t)
-	events, err := database.ListMREvents(t.Context(), mrID)
+	events, err := database.ListMREventsOfType(t.Context(), mrID, "commit")
 	require.NoError(t, err)
 	require.Len(t, events, 1)
 	event := events[0]
@@ -161,6 +161,8 @@ func TestParentSnapshotComputesTerminalEventMetadataInTransaction(t *testing.T) 
 	assert.Equal(0, invocations)
 	assertMetadataTestEvent(t, database, mrID, `{"commit_order_key":1}`)
 
+	require.NoError(t, database.UpsertMREvents(ctx, []MREvent{{MergeRequestID: mrID, EventType: "issue_comment", Body: "unrelated", CreatedAt: now, DedupeKey: "comment"}}))
+
 	// The accepted transition runs the computation inside the snapshot
 	// transaction and lands state and metadata together.
 	assert.True(upsert(MergeRequestStateClosed, "real close", now.Add(time.Minute)))
@@ -217,4 +219,43 @@ func TestMarkDetailFetchedEventMetadataUpdates(t *testing.T) {
 		require.NoError(database.ReadDB().QueryRowContext(ctx, `SELECT commit_author FROM forge_mr_events WHERE merge_request_id = ? AND dedupe_key = 'commit-1'`, mrID).Scan(&author))
 		assert.Equal(tc.author, author)
 	}
+}
+
+func TestFilteredMREventReads(t *testing.T) {
+	t.Parallel()
+	database := openTestDB(t)
+	ctx := t.Context()
+	_, mrID, _ := seedMetadataTestMR(t, database)
+	now := time.Date(2026, 8, 5, 11, 0, 0, 0, time.UTC)
+	ids := []int64{11, 12, 13, 14, 15}
+	events := []MREvent{
+		{MergeRequestID: mrID, PlatformID: &ids[0], EventType: "issue_comment", MetadataJSON: `{"provider_hidden":true,"provider_hidden_reason":"OFF_TOPIC"}`, CreatedAt: now, DedupeKey: "hidden"},
+		{MergeRequestID: mrID, PlatformID: &ids[1], EventType: "issue_comment", MetadataJSON: `{"provider_hidden":false}`, CreatedAt: now, DedupeKey: "visible"},
+		{MergeRequestID: mrID, PlatformID: &ids[2], EventType: "issue_comment", MetadataJSON: `{invalid`, CreatedAt: now, DedupeKey: "invalid"},
+		{MergeRequestID: mrID, PlatformID: &ids[3], EventType: "merged", MetadataJSON: `{"provider_hidden":true}`, CreatedAt: now, DedupeKey: "merged"},
+		{MergeRequestID: mrID, EventType: "issue_comment", MetadataJSON: `{"provider_hidden":true}`, CreatedAt: now, DedupeKey: "no-id"},
+		{MergeRequestID: mrID, PlatformID: &ids[4], EventType: "commit", Body: "newer commit", CreatedAt: now, DedupeKey: "commit-2"},
+	}
+	require.NoError(t, database.UpsertMREvents(ctx, events))
+
+	all, err := database.ListMREvents(ctx, mrID)
+	require.NoError(t, err)
+	commits, err := database.ListMREventsOfType(ctx, mrID, "commit")
+	require.NoError(t, err)
+	require.Len(t, commits, 2)
+	assert.Equal(t, "commit-2", commits[0].DedupeKey)
+	assert.Equal(t, "commit-1", commits[1].DedupeKey)
+	for _, commit := range commits {
+		assert.Contains(t, all, commit)
+	}
+
+	hidden, err := database.HiddenMRCommentMetadata(ctx, mrID, 0)
+	require.NoError(t, err)
+	assert.Equal(t, map[int64]string{ids[0]: events[0].MetadataJSON}, hidden)
+	hidden, err = database.HiddenMRCommentMetadata(ctx, mrID, ids[0])
+	require.NoError(t, err)
+	assert.Equal(t, map[int64]string{ids[0]: events[0].MetadataJSON}, hidden)
+	hidden, err = database.HiddenMRCommentMetadata(ctx, mrID, ids[1])
+	require.NoError(t, err)
+	assert.Empty(t, hidden)
 }

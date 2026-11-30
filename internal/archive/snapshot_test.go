@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1023,4 +1024,88 @@ func TestSnapshotWaitsForTheExportInFlight(t *testing.T) {
 	require.NoError(<-firstDone)
 	_, err = service.Snapshot(t.Context(), options)
 	require.NoError(err, "the export slot is free once the first export finishes")
+}
+
+// signalingSource reports each configured-repository lookup, which a
+// snapshot makes before it waits for an export slot.
+type signalingSource struct {
+	refs    []platform.RepoRef
+	lookups chan struct{}
+}
+
+func (s signalingSource) ConfiguredRepositories(context.Context) ([]platform.RepoRef, error) {
+	s.lookups <- struct{}{}
+	return s.refs, nil
+}
+
+type settableClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *settableClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *settableClock) Set(now time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = now
+}
+
+func TestQueuedSnapshotIncludesPullRequestsClosedWhileWaiting(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	database := dbtest.Open(t)
+	requested := archiveTestTime()
+	ref := archiveServiceRef(platform.KindGitHub, "github.test", "project")
+	repoID := archiveServiceSeedRepo(t, database, ref)
+	registry, err := platform.NewRegistry(newArchiveServiceProvider(ref.Platform, ref.Host))
+	require.NoError(err)
+	clock := &settableClock{now: requested}
+	source := signalingSource{refs: []platform.RepoRef{ref}, lookups: make(chan struct{}, 2)}
+	service, err := NewService(database, registry, nil, source, nil, clock)
+	require.NoError(err)
+	_, err = database.UpsertMergeRequest(t.Context(), &db.MergeRequest{RepoID: repoID, PlatformID: 1, Number: 1, Title: "Closes while queued", State: db.MergeRequestStateOpen, CreatedAt: requested.Add(-time.Hour), UpdatedAt: requested})
+	require.NoError(err)
+	options := SnapshotOptions{Start: requested.Add(-time.Hour), End: requested, PullRequestScope: "recently_closed"}
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	firstDone := make(chan error, 1)
+	go func() {
+		_, err := service.snapshot(t.Context(), options, func() error {
+			close(entered)
+			<-release
+			return nil
+		})
+		firstDone <- err
+	}()
+	<-source.lookups
+	<-entered
+	type outcome struct {
+		result snapshot.ArchiveSnapshot
+		err    error
+	}
+	queued := make(chan outcome, 1)
+	go func() {
+		result, err := service.Snapshot(t.Context(), options)
+		queued <- outcome{result, err}
+	}()
+	<-source.lookups
+
+	merged := requested.Add(time.Minute)
+	_, err = database.UpsertMergeRequest(t.Context(), &db.MergeRequest{RepoID: repoID, PlatformID: 1, Number: 1, Title: "Closes while queued", State: db.MergeRequestStateMerged, CreatedAt: requested.Add(-time.Hour), UpdatedAt: merged, MergedAt: &merged})
+	require.NoError(err)
+	clock.Set(requested.Add(2 * time.Minute))
+	close(release)
+	require.NoError(<-firstDone)
+
+	got := <-queued
+	require.NoError(got.err)
+	require.Equal(requested.Add(2*time.Minute), got.result.ObservedAt)
+	require.Len(got.result.PullRequests, 1, "a pull request merged while the export waited stays in the recently closed export")
+	require.Equal("merged", got.result.PullRequests[0].State)
 }

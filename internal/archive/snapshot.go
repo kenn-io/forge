@@ -36,7 +36,7 @@ func (s *Service) Snapshot(ctx context.Context, opts SnapshotOptions) (snapshot.
 
 func (s *Service) snapshot(ctx context.Context, opts SnapshotOptions, afterCoverage func() error) (snapshot.ArchiveSnapshot, error) {
 	start, end := opts.Start, opts.End
-	result := snapshot.ArchiveSnapshot{ExportSchema: snapshot.Schema, ObservedAt: s.now().UTC(), Start: start.UTC(), End: end.UTC(), IssueScope: opts.IssueScope, PullRequestScope: opts.PullRequestScope, Repositories: []snapshot.SnapshotRepository{}, PullRequests: []snapshot.SnapshotPullRequest{}, Issues: []snapshot.SnapshotItem{}, Relations: []snapshot.SnapshotRelation{}}
+	result := snapshot.ArchiveSnapshot{ExportSchema: snapshot.Schema, Start: start.UTC(), End: end.UTC(), IssueScope: opts.IssueScope, PullRequestScope: opts.PullRequestScope, Repositories: []snapshot.SnapshotRepository{}, PullRequests: []snapshot.SnapshotPullRequest{}, Issues: []snapshot.SnapshotItem{}, Relations: []snapshot.SnapshotRelation{}}
 	if opts.PullRequestScope != "" && opts.PullRequestScope != "recently_closed" {
 		return result, errors.New("unsupported snapshot pull request scope")
 	}
@@ -59,6 +59,9 @@ func (s *Service) snapshot(ctx context.Context, opts SnapshotOptions, afterCover
 		return result, ctx.Err()
 	}
 	defer func() { <-s.snapshotSlots }()
+	// Observe after the wait for a slot: the recently closed window ends at
+	// this time, so an earlier one would drop pull requests closed meanwhile.
+	result.ObservedAt = s.now().UTC()
 	tx, err := s.db.ReadDB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return result, err

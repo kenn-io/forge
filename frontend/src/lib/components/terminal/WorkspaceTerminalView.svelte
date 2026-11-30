@@ -14,7 +14,7 @@
     runWorkspaceQuickAction,
   } from "../../stores/workspace-quick-actions.js";
   import { EmptyState, IconButton, Spinner } from "@kenn-io/kit-ui";
-  import { Context, Deferred, Duration, Effect, Fiber, Option, Schedule, Schema, Stream } from "effect";
+  import { Context, Deferred, Duration, Effect, Fiber, Option, Schema, Stream } from "effect";
   import PlayIcon from "@lucide/svelte/icons/play";
   import SearchIcon from "@lucide/svelte/icons/search";
   import { onDestroy, tick, untrack } from "svelte";
@@ -74,6 +74,7 @@
     registerWorkspaceControls,
     registerWorkspaceLauncher,
     registerWorkspaceSessionLauncher,
+    publishHostedLaunchTargets,
     setWorkspaceControlsBusy,
     setWorkspaceSessionLaunchBusy,
   } from "../../stores/workspace-host.svelte.ts";
@@ -1186,6 +1187,15 @@
         registerWorkspaceLauncher(null);
         registerWorkspaceSessionLauncher(null);
       });
+  });
+
+  // The detail header launches into this workspace, so it offers this machine's agents.
+  $effect(() => {
+    if (!embeddedWorkspace) return;
+    const key = { workspaceId, hostKey: workspaceHostKey };
+    const targets = launchTargets;
+    untrack(() => publishHostedLaunchTargets(key, targets));
+    return () => untrack(() => publishHostedLaunchTargets(null));
   });
 
   // handleLaunch ignores a launch while one is starting, and a second queued launch
@@ -2671,9 +2681,6 @@
         syncSidebarTabForWorkspace(nextWorkspace);
         loadError = null;
 
-        if (nextWorkspace.status !== "creating") {
-          stopPolling();
-        }
         if (nextWorkspace.status === "ready") {
           startRuntimePolling();
           if (!hasAppliedRuntimeFor(id, hostKey) && pendingWorkspaceLaunch(id, hostKey)?.phase !== "queued") {
@@ -2689,8 +2696,10 @@
         Effect.sync(() => {
           recordWorkspaceSwitchPhase("workspace-request-end", id, hostKey, { error: true });
           if (!isCurrentWorkspace(id, hostKey)) return null;
-          const gone = workspaceLive && failure._tag === "ApiProblemError" && failure.problem.status === 404;
-          if (failure._tag === "ApiProblemError" && failure.problem.status === 404) {
+          const missing = failure._tag === "ApiProblemError" && failure.problem.status === 404 &&
+            (hostKey === undefined || failure.problem.code === ProblemCodes.workspaceNotFound);
+          const gone = workspaceLive && missing;
+          if (missing) {
             handleWorkspaceGone(id, hostKey);
           }
           loadError = { message: workspaceReadFailureMessage(failure), report: !gone };
@@ -2772,7 +2781,7 @@
       });
     }).pipe(
       Effect.catch((failure) =>
-        Effect.sync(() => {
+        Effect.gen(function* () {
           recordWorkspaceSwitchPhase("runtime-request-end", id, hostKey, {
             error: true,
           });
@@ -2781,6 +2790,12 @@
             failure,
             "Runtime load failed",
           );
+          // Another machine sends this Forge no deletion events, so a missing
+          // workspace is confirmed by reading it. That read's 404 clears the
+          // item's link and pane; any other failure keeps them.
+          if (failure._tag === "ApiProblemError" && failure.problem.code === ProblemCodes.workspaceNotFound) {
+            yield* fetchWorkspaceProgram(id, hostKey);
+          }
           return null;
         }),
       ),
@@ -3083,7 +3098,6 @@
           if (!isCurrentWorkspace(id, hostKey) || state.workspace.id !== id) return false;
           yield* Effect.sync(() => {
             workspace = state.workspace;
-            if (state.workspace.status === "creating") startPolling();
             clearRuntimeMutationPending(state);
           });
           if (state.workspace.status === "creating") yield* fetchWorkspaceProgram(id, hostKey);
@@ -4051,12 +4065,13 @@
     const id = workspaceId;
     const hostKey = workspaceHostKey;
     const execution = appRuntime.runCommand(
-      Stream.fromSchedule(Schedule.spaced("3 seconds")).pipe(
-        Stream.runForEach(() =>
+      pollWhileVisible(
+        Effect.suspend(() =>
           isCurrentWorkspace(id, hostKey)
             ? fetchWorkspaceProgram(id, hostKey).pipe(Effect.asVoid)
             : Effect.void,
         ),
+        "3 seconds",
       ),
       {
         operation: "workspace.details.poll",
@@ -4640,8 +4655,7 @@
           // Its sessions mount only after a runtime read, so keep polling the
           // runtime rather than leave their panes waiting for good.
           const shown = loaded ?? (workspaceLive ? workspace : null);
-          if (loaded?.status === "creating") startPolling();
-          else if (shown?.status === "ready") startRuntimePolling();
+          if (shown?.status === "ready") startRuntimePolling();
         });
         yield* Fiber.join(eventFiber);
       }),
@@ -4706,6 +4720,39 @@
       return;
     }
     void loadEmptyLaunchTargets();
+  });
+
+  // Ready workspaces check for deletion through runtime polling. Other remote
+  // states have no runtime poll or local deletion event, so check the workspace
+  // directly while the pane or its controls are visible.
+  const shouldPollWorkspace = $derived(
+    workspaceLive && (workspaceHostKey === undefined
+      ? workspace?.status === "creating"
+      : interactionVisible && workspace?.status !== "ready"),
+  );
+  $effect(() => {
+    if (!shouldPollWorkspace) return;
+    startPolling();
+    return stopPolling;
+  });
+
+  // A quick action can set this workspace up again on another machine, and no
+  // workspace event reaches this Forge when it does. Once each launch ends,
+  // including a launch whose agent started but whose prompt was not delivered,
+  // a view that has not seen the workspace ready reads it again, and keeps
+  // reading while setup runs, as a setup retry from this view does. A launch
+  // that ends before this view's own first read waits for that read.
+  let quickActionLaunchPending = false;
+  $effect(() => {
+    const launch = quickActionLaunches.get(quickActionWorkspaceKey(workspaceId, workspaceHostKey));
+    if (launch && !launch.session) {
+      quickActionLaunchPending = true;
+      return;
+    }
+    if (!quickActionLaunchPending || !workspaceLive) return;
+    quickActionLaunchPending = false;
+    if (workspace?.status === "ready") return;
+    untrack(requestWorkspace);
   });
 
   $effect(() => {

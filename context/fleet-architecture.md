@@ -46,6 +46,16 @@ enrollment and peer bearers         internal/federation, internal/federationauth
   keep distinct bot commit identity and human supervisor identity; revoking one
   supervisor requires rotating the shared bearer.
 
+## Workspaces Beside Items
+
+- The pane beside a PR or issue can show a workspace on any machine. Item detail
+  lists local workspaces. Fleet snapshots discover remote workspaces, and the pane
+  keeps a remote link until a local workspace replaces it or the remote one is deleted.
+- Quick actions on a linked remote workspace launch on its owning machine. A
+  workspace-not-found or setup conflict can trigger recovery on that machine.
+  The devbox proxy preserves the worker's not-found response. The launch queue
+  is keyed by item and host so a queued action can use a replacement workspace.
+
 ## Transport Trust Boundary And Browser Sign-In
 
 - Supported fleets run over private ingress (e.g. tailnet), but HTTPS and

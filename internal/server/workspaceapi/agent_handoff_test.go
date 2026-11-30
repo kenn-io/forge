@@ -503,6 +503,29 @@ func TestAgentHandoffReportsWorkspaceSetupFailure(t *testing.T) {
 	assert.Empty(fixture.handler.runtime.ListSessions("ws-runtime-token"))
 }
 
+func TestAgentHandoffRefusesWorkspaceBeingDeleted(t *testing.T) {
+	t.Parallel()
+	for _, status := range []string{"deleting", "deletion_failed"} {
+		t.Run(status, func(t *testing.T) {
+			t.Parallel()
+			assert := assert.New(t)
+			fixture := newAgentHandoffFixture(t, status)
+			want := "workspace is being deleted"
+			if status == "deletion_failed" {
+				failure := "cleanup failed"
+				require.NoError(t, fixture.database.UpdateWorkspaceStatus(t.Context(), "ws-runtime-token", status, &failure))
+				want = "workspace deletion failed: cleanup failed. Retry deletion from Workspaces"
+			}
+
+			response := fixture.post(t, map[string]any{"target_key": "codex", "message": "hi"})
+			assert.Equal(http.StatusConflict, response.Code, response.Body.String())
+			assert.Contains(response.Body.String(), string(httpapi.CodeWorkspaceDeletionInProgress))
+			assert.Contains(response.Body.String(), want)
+			assert.Empty(fixture.handler.runtime.ListSessions("ws-runtime-token"))
+		})
+	}
+}
+
 func TestAgentHandoffTimesOutWhileWorkspaceNeverBecomesReady(t *testing.T) {
 	t.Parallel()
 	assert := assert.New(t)

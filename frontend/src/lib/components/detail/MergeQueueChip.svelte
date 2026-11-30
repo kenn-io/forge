@@ -108,8 +108,7 @@
   const group = $derived.by(() => {
     const groups = groupMergeQueues(repoPulls);
     if (queueBranch) {
-      const byBranch = groups.find((candidate) => candidate.branch === queueBranch);
-      if (byBranch) return byBranch;
+      return groups.find((candidate) => candidate.branch === queueBranch);
     }
     if (number !== undefined) {
       const byNumber = groups.find(

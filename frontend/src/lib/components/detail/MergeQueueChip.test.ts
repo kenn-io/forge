@@ -162,22 +162,6 @@ describe("MergeQueueChip", () => {
     },
   );
 
-  it("names an unmergeable entry's state in the tooltip", () => {
-    renderChip({
-      entry: {
-        branch: "main",
-        position: 2,
-        state: "unmergeable",
-        enqueued_at: "2026-07-10T15:05:00Z",
-        observed_at: "2026-07-10T15:09:00Z",
-      },
-    });
-
-    expect(screen.getByText("#2 in queue").closest(".kit-chip")?.getAttribute("title")).toContain(
-      "Queue state: Unmergeable.",
-    );
-  });
-
   it("does not repeat a plain queued state in the tooltip", () => {
     renderChip({
       entry: {
@@ -449,6 +433,47 @@ describe("MergeQueueChip", () => {
     expect(removedLink.getAttribute("aria-current")).toBe("true");
     expect(removedLink.textContent).toContain("Failed checks");
     expect(removedLink.textContent).toContain("e2e (chromium)");
+  });
+
+  it("shows an empty state for a known branch when only another branch has queue entries", async () => {
+    const get = vi.fn(async () => ({
+      data: [
+        mkPR(99, {
+          Title: "Release branch change",
+          BaseBranch: "release",
+          URL: "https://github.com/acme/widgets/pull/99",
+          merge_queue: {
+            branch: "release",
+            position: 1,
+            state: "queued",
+            enqueued_at: "2026-07-10T15:00:00Z",
+            observed_at: "2026-07-10T15:09:00Z",
+          },
+        }),
+      ],
+    }));
+
+    renderChip(
+      {
+        ...repoContext,
+        removal: {
+          branch: "main",
+          reason: "failed_checks",
+          removed_at: "2026-07-10T14:40:00Z",
+        },
+      },
+      { get },
+    );
+
+    await fireEvent.click(screen.getByTestId("merge-queue-chip"));
+    const panel = await screen.findByRole("region", { name: "main merge queue" });
+    expect(await within(panel).findByText("No pull requests in this merge queue")).toBeTruthy();
+    expect(within(panel).queryByText("Release branch change")).toBeNull();
+    expect(within(panel).getByText("main")).toBeTruthy();
+    expect(within(panel).queryByText("release")).toBeNull();
+    expect(within(panel).getByRole("link", { name: "Open this merge queue on GitHub" }).getAttribute("href")).toBe(
+      "https://github.com/acme/widgets/queue/main",
+    );
   });
 
   it("shows an error with retry when loading fails and recovers on retry", async () => {

@@ -1,29 +1,122 @@
-import { cleanup, render, screen } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
+import { Effect } from "effect";
+import type { ComponentProps } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-
+import type { GeneratedClient } from "../../api/generated-api.js";
+import type { PullRequest } from "../../api/types.js";
+import type { OwnedAppRuntime } from "../../app/runtime.js";
+import { NAVIGATE_KEY, STORES_KEY } from "../../context.js";
+import { makeTestAppRuntime } from "../../testing/effect-layers.js";
+import { makeGeneratedClientFromRouteMocks } from "../../testing/test/route-mock-client.js";
 import MergeQueueChip from "./MergeQueueChip.svelte";
+import MergeQueueChipTestHarness from "./MergeQueueChipTestHarness.svelte";
+
+const runtimes = new Set<OwnedAppRuntime>();
+
+const repoContext = {
+  provider: "github",
+  platformHost: "github.com",
+  repoPath: "acme/widgets",
+  number: 12,
+  baseBranch: "main",
+  pullURL: "https://github.com/acme/widgets/pull/12",
+};
+
+function mkPR(number: number, overrides: Partial<PullRequest> = {}): PullRequest {
+  return {
+    ID: number,
+    Number: number,
+    Title: `Change ${number}`,
+    Author: "octocat",
+    AuthorDisplayName: "",
+    BaseBranch: "main",
+    ReviewDecision: "",
+    CIChecksJSON: "",
+    MergeableState: "clean",
+    URL: `https://github.com/acme/widgets/pull/${number}`,
+    repo_owner: "acme",
+    repo_name: "widgets",
+    repo: {
+      provider: "github",
+      platform_host: "github.com",
+      owner: "acme",
+      name: "widgets",
+      repo_path: "acme/widgets",
+    },
+    ...overrides,
+  } as PullRequest;
+}
+
+function renderChip(
+  chipProps: ComponentProps<typeof MergeQueueChip>,
+  options: {
+    readonly get?: ReturnType<typeof vi.fn>;
+    readonly navigate?: ReturnType<typeof vi.fn>;
+    readonly eventSubscribers?: Set<(event: { type: string }) => void>;
+    readonly syncSubscribers?: Set<() => void>;
+  } = {},
+) {
+  const get = options.get ?? vi.fn(async () => ({ data: [] }));
+  const navigate = options.navigate ?? vi.fn();
+  const client = makeGeneratedClientFromRouteMocks({
+    GET: (...args: unknown[]) => get(...args),
+  }) as unknown as GeneratedClient;
+  const runtime = makeTestAppRuntime(client);
+  runtimes.add(runtime);
+
+  const stores: Record<string, unknown> = {};
+  if (options.eventSubscribers) {
+    const subscribers = options.eventSubscribers;
+    stores.events = {
+      subscribeWorkspaceEvents: (subscriber: (event: { type: string }) => void) => {
+        subscribers.add(subscriber);
+        return () => subscribers.delete(subscriber);
+      },
+    };
+  }
+  if (options.syncSubscribers) {
+    const subscribers = options.syncSubscribers;
+    stores.sync = {
+      subscribeSyncComplete: (subscriber: () => void) => {
+        subscribers.add(subscriber);
+        return () => subscribers.delete(subscriber);
+      },
+    };
+  }
+
+  const rendered = render(MergeQueueChipTestHarness, {
+    props: { runtime, chipProps },
+    context: new Map<symbol, unknown>([
+      [STORES_KEY, stores],
+      [NAVIGATE_KEY, navigate],
+    ]),
+  });
+
+  return { ...rendered, get, navigate };
+}
 
 describe("MergeQueueChip", () => {
   beforeEach(() => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-07-10T15:10:00Z"));
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     cleanup();
+    await Promise.all(Array.from(runtimes, (runtime) => Effect.runPromise(runtime.disposeEffect)));
+    runtimes.clear();
     vi.useRealTimers();
   });
 
   it("shows only the queue position, with the queue state, enqueue time, and ETA in the tooltip", () => {
-    render(MergeQueueChip, {
-      props: {
-        entry: {
-          position: 2,
-          state: "awaiting_checks",
-          enqueued_at: "2026-07-10T15:05:00Z",
-          estimated_time_to_merge_seconds: 720,
-          observed_at: "2026-07-10T15:09:00Z",
-        },
+    renderChip({
+      entry: {
+        branch: "main",
+        position: 2,
+        state: "awaiting_checks",
+        enqueued_at: "2026-07-10T15:05:00Z",
+        estimated_time_to_merge_seconds: 720,
+        observed_at: "2026-07-10T15:09:00Z",
       },
     });
 
@@ -36,15 +129,13 @@ describe("MergeQueueChip", () => {
   });
 
   it("names the branch an unmergeable entry cannot merge into", () => {
-    render(MergeQueueChip, {
-      props: {
-        entry: {
-          branch: "main",
-          position: 2,
-          state: "unmergeable",
-          enqueued_at: "2026-07-10T15:05:00Z",
-          observed_at: "2026-07-10T15:09:00Z",
-        },
+    renderChip({
+      entry: {
+        branch: "main",
+        position: 2,
+        state: "unmergeable",
+        enqueued_at: "2026-07-10T15:05:00Z",
+        observed_at: "2026-07-10T15:09:00Z",
       },
     });
 
@@ -55,14 +146,13 @@ describe("MergeQueueChip", () => {
   it.each(["queued", "awaiting_checks", "mergeable", "unmergeable", "locked", "waiting_for_capacity"])(
     "keeps the %s queue state calm, as the provider's own header does",
     (state) => {
-      render(MergeQueueChip, {
-        props: {
-          entry: {
-            position: 2,
-            state,
-            enqueued_at: "2026-07-10T15:05:00Z",
-            observed_at: "2026-07-10T15:09:00Z",
-          },
+      renderChip({
+        entry: {
+          branch: "main",
+          position: 2,
+          state,
+          enqueued_at: "2026-07-10T15:05:00Z",
+          observed_at: "2026-07-10T15:09:00Z",
         },
       });
 
@@ -73,14 +163,13 @@ describe("MergeQueueChip", () => {
   );
 
   it("names an unmergeable entry's state in the tooltip", () => {
-    render(MergeQueueChip, {
-      props: {
-        entry: {
-          position: 2,
-          state: "unmergeable",
-          enqueued_at: "2026-07-10T15:05:00Z",
-          observed_at: "2026-07-10T15:09:00Z",
-        },
+    renderChip({
+      entry: {
+        branch: "main",
+        position: 2,
+        state: "unmergeable",
+        enqueued_at: "2026-07-10T15:05:00Z",
+        observed_at: "2026-07-10T15:09:00Z",
       },
     });
 
@@ -90,14 +179,13 @@ describe("MergeQueueChip", () => {
   });
 
   it("does not repeat a plain queued state in the tooltip", () => {
-    render(MergeQueueChip, {
-      props: {
-        entry: {
-          position: 3,
-          state: "queued",
-          enqueued_at: "2026-07-10T15:05:00Z",
-          observed_at: "2026-07-10T15:09:00Z",
-        },
+    renderChip({
+      entry: {
+        branch: "main",
+        position: 3,
+        state: "queued",
+        enqueued_at: "2026-07-10T15:05:00Z",
+        observed_at: "2026-07-10T15:09:00Z",
       },
     });
 
@@ -105,14 +193,13 @@ describe("MergeQueueChip", () => {
   });
 
   it("humanizes an unrecognized provider state in the tooltip", () => {
-    render(MergeQueueChip, {
-      props: {
-        entry: {
-          position: 4,
-          state: "waiting_for_capacity",
-          enqueued_at: "2026-07-10T15:05:00Z",
-          observed_at: "2026-07-10T15:09:00Z",
-        },
+    renderChip({
+      entry: {
+        branch: "main",
+        position: 4,
+        state: "waiting_for_capacity",
+        enqueued_at: "2026-07-10T15:05:00Z",
+        observed_at: "2026-07-10T15:09:00Z",
       },
     });
 
@@ -122,14 +209,13 @@ describe("MergeQueueChip", () => {
   });
 
   it("renders nothing for an entry Forge just enqueued before sync observes its position", () => {
-    const { container } = render(MergeQueueChip, {
-      props: {
-        entry: {
-          position: 0,
-          state: "queued",
-          enqueued_at: "2026-07-10T15:09:00Z",
-          observed_at: "2026-07-10T15:09:00Z",
-        },
+    const { container } = renderChip({
+      entry: {
+        branch: "main",
+        position: 0,
+        state: "queued",
+        enqueued_at: "2026-07-10T15:09:00Z",
+        observed_at: "2026-07-10T15:09:00Z",
       },
     });
 
@@ -137,10 +223,8 @@ describe("MergeQueueChip", () => {
   });
 
   it("shows a danger chip with the humanized reason when the queue removed the pull request", () => {
-    render(MergeQueueChip, {
-      props: {
-        removal: { removed_at: "2026-07-10T14:10:00Z", reason: "branch_protection_failure" },
-      },
+    renderChip({
+      removal: { branch: "main", removed_at: "2026-07-10T14:10:00Z", reason: "branch_protection_failure" },
     });
 
     const chip = screen.getByText("Removed from queue").closest(".kit-chip");
@@ -150,13 +234,12 @@ describe("MergeQueueChip", () => {
   });
 
   it("names the failed merge group checks in the removal tooltip", () => {
-    render(MergeQueueChip, {
-      props: {
-        removal: {
-          removed_at: "2026-07-10T14:10:00Z",
-          reason: "failed_checks",
-          failed_checks: [{ name: "unit tests", url: "https://ci.example.com/3" }, { name: "ci/external" }],
-        },
+    renderChip({
+      removal: {
+        branch: "main",
+        removed_at: "2026-07-10T14:10:00Z",
+        reason: "failed_checks",
+        failed_checks: [{ name: "unit tests", url: "https://ci.example.com/3" }, { name: "ci/external" }],
       },
     });
 
@@ -165,8 +248,325 @@ describe("MergeQueueChip", () => {
   });
 
   it("renders nothing without queue state", () => {
-    const { container } = render(MergeQueueChip, { props: {} });
+    const { container } = renderChip({});
 
     expect(container.querySelector(".kit-chip")).toBeNull();
+  });
+
+  it("expands on click to load and show the branch's merge queue in queue order, and collapses on a second click", async () => {
+    const get = vi.fn(async () => ({
+      data: [
+        mkPR(12, {
+          Title: "Second in line",
+          merge_queue: {
+            branch: "main",
+            position: 2,
+            state: "awaiting_checks",
+            enqueued_at: "2026-07-10T15:05:00Z",
+            observed_at: "2026-07-10T15:09:00Z",
+          },
+        }),
+        mkPR(11, {
+          Title: "Front of queue",
+          Author: "mona",
+          AuthorDisplayName: "Mona",
+          merge_queue: {
+            branch: "main",
+            position: 1,
+            state: "mergeable",
+            enqueued_at: "2026-07-10T15:00:00Z",
+            observed_at: "2026-07-10T15:09:00Z",
+            estimated_time_to_merge_seconds: 300,
+          },
+        }),
+        mkPR(99, {
+          Title: "Other branch queue",
+          BaseBranch: "release/1.x",
+          merge_queue: {
+            branch: "release/1.x",
+            position: 1,
+            state: "queued",
+            enqueued_at: "2026-07-10T15:01:00Z",
+            observed_at: "2026-07-10T15:09:00Z",
+          },
+        }),
+      ],
+    }));
+
+    renderChip(
+      {
+        ...repoContext,
+        entry: {
+          branch: "main",
+          position: 2,
+          state: "awaiting_checks",
+          enqueued_at: "2026-07-10T15:05:00Z",
+          observed_at: "2026-07-10T15:09:00Z",
+        },
+      },
+      { get },
+    );
+
+    expect(get).not.toHaveBeenCalled();
+
+    const trigger = screen.getByTestId("merge-queue-chip");
+    await fireEvent.click(trigger);
+
+    const panel = await screen.findByRole("region", { name: "main merge queue" });
+    const list = await within(panel).findByRole("list", { name: "Queued pull requests" });
+    expect(get).toHaveBeenCalledWith(
+      "/pulls",
+      expect.objectContaining({
+        params: { query: { state: "open", attributes: "merge_queue", repo: "github|github.com/acme/widgets" } },
+      }),
+    );
+
+    const rows = within(list).getAllByRole("link");
+    expect(rows.map((row) => row.textContent?.replace(/\s+/g, " ").trim())).toEqual([
+      "1 #11 Front of queue Ready to merge Mona · 10m ago · merges in about 5 min",
+      "2 #12 Second in line Awaiting checks octocat · 5m ago",
+    ]);
+    expect(rows[0]?.getAttribute("aria-current")).toBeNull();
+    expect(rows[1]?.getAttribute("aria-current")).toBe("true");
+    expect(within(panel).queryByText("Other branch queue")).toBeNull();
+    expect(within(panel).getByText("2 queued")).toBeTruthy();
+    expect(within(panel).getByRole("link", { name: "Open this merge queue on GitHub" }).getAttribute("href")).toBe(
+      "https://github.com/acme/widgets/queue/main",
+    );
+
+    await fireEvent.click(trigger);
+    expect(screen.queryByRole("region", { name: "main merge queue" })).toBeNull();
+  });
+
+  it("navigates when clicking another queued PR, ignores clicks on the current PR, and opens All queues", async () => {
+    const onmembernavigate = vi.fn(() => true);
+    const get = vi.fn(async () => ({
+      data: [
+        mkPR(11, {
+          Title: "Front of queue",
+          merge_queue: {
+            branch: "main",
+            position: 1,
+            state: "mergeable",
+            enqueued_at: "2026-07-10T15:00:00Z",
+            observed_at: "2026-07-10T15:09:00Z",
+          },
+        }),
+        mkPR(12, {
+          Title: "Current PR",
+          merge_queue: {
+            branch: "main",
+            position: 2,
+            state: "queued",
+            enqueued_at: "2026-07-10T15:05:00Z",
+            observed_at: "2026-07-10T15:09:00Z",
+          },
+        }),
+      ],
+    }));
+
+    const { navigate } = renderChip(
+      {
+        ...repoContext,
+        entry: {
+          branch: "main",
+          position: 2,
+          state: "queued",
+          enqueued_at: "2026-07-10T15:05:00Z",
+          observed_at: "2026-07-10T15:09:00Z",
+        },
+        onmembernavigate,
+      },
+      { get },
+    );
+
+    await fireEvent.click(screen.getByTestId("merge-queue-chip"));
+    const panel = await screen.findByRole("region", { name: "main merge queue" });
+
+    await fireEvent.click(await within(panel).findByRole("link", { name: /Current PR/ }));
+    expect(onmembernavigate).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+
+    await fireEvent.click(within(panel).getByRole("link", { name: /Front of queue/ }));
+    expect(onmembernavigate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: "github",
+        platformHost: "github.com",
+        owner: "acme",
+        name: "widgets",
+        repoPath: "acme/widgets",
+        number: 11,
+      }),
+    );
+
+    await fireEvent.click(within(panel).getByRole("link", { name: "All queues" }));
+    expect(navigate).toHaveBeenCalledWith("/queues");
+  });
+
+  it("expands the Removed from queue chip to show queued and removed pull requests", async () => {
+    const get = vi.fn(async () => ({
+      data: [
+        mkPR(11, {
+          Title: "Still queued",
+          merge_queue: {
+            branch: "main",
+            position: 1,
+            state: "awaiting_checks",
+            enqueued_at: "2026-07-10T15:00:00Z",
+            observed_at: "2026-07-10T15:09:00Z",
+          },
+        }),
+        mkPR(12, {
+          Title: "Kicked out",
+          merge_queue_removal: {
+            branch: "main",
+            reason: "failed_checks",
+            removed_at: "2026-07-10T14:40:00Z",
+            failed_checks: [{ name: "e2e (chromium)", url: "https://ci.example/run/1" }],
+          },
+        }),
+      ],
+    }));
+
+    renderChip(
+      {
+        ...repoContext,
+        removal: {
+          branch: "main",
+          reason: "failed_checks",
+          removed_at: "2026-07-10T14:40:00Z",
+          failed_checks: [{ name: "e2e (chromium)", url: "https://ci.example/run/1" }],
+        },
+      },
+      { get },
+    );
+
+    await fireEvent.click(screen.getByTestId("merge-queue-chip"));
+    const panel = await screen.findByRole("region", { name: "main merge queue" });
+    expect(await within(panel).findByText("1 queued · 1 removed")).toBeTruthy();
+    expect(within(panel).getByRole("link", { name: /Still queued/ })).toBeTruthy();
+    const removedLink = within(panel).getByRole("link", { name: /Kicked out/ });
+    expect(removedLink.getAttribute("aria-current")).toBe("true");
+    expect(removedLink.textContent).toContain("Failed checks");
+    expect(removedLink.textContent).toContain("e2e (chromium)");
+  });
+
+  it("shows an error with retry when loading fails and recovers on retry", async () => {
+    const get = vi
+      .fn()
+      .mockResolvedValueOnce({
+        error: { status: 500, detail: "Queue query failed" },
+        response: new Response(null, { status: 500 }),
+      })
+      .mockResolvedValueOnce({
+        data: [
+          mkPR(12, {
+            Title: "Recovered entry",
+            merge_queue: {
+              branch: "main",
+              position: 1,
+              state: "queued",
+              enqueued_at: "2026-07-10T15:05:00Z",
+              observed_at: "2026-07-10T15:09:00Z",
+            },
+          }),
+        ],
+      });
+
+    renderChip(
+      {
+        ...repoContext,
+        entry: {
+          branch: "main",
+          position: 1,
+          state: "queued",
+          enqueued_at: "2026-07-10T15:05:00Z",
+          observed_at: "2026-07-10T15:09:00Z",
+        },
+      },
+      { get },
+    );
+
+    await fireEvent.click(screen.getByTestId("merge-queue-chip"));
+    expect(await screen.findByText("Queue query failed")).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("link", { name: /Recovered entry/ })).toBeTruthy();
+  });
+
+  it("refreshes the open panel on data_changed events and skips fetches while collapsed", async () => {
+    const eventSubscribers = new Set<(event: { type: string }) => void>();
+    const get = vi
+      .fn()
+      .mockResolvedValueOnce({
+        data: [
+          mkPR(12, {
+            Title: "Initial title",
+            merge_queue: {
+              branch: "main",
+              position: 2,
+              state: "queued",
+              enqueued_at: "2026-07-10T15:05:00Z",
+              observed_at: "2026-07-10T15:09:00Z",
+            },
+          }),
+        ],
+      })
+      .mockResolvedValueOnce({
+        data: [
+          mkPR(12, {
+            Title: "Updated title",
+            merge_queue: {
+              branch: "main",
+              position: 1,
+              state: "mergeable",
+              enqueued_at: "2026-07-10T15:05:00Z",
+              observed_at: "2026-07-10T15:10:00Z",
+            },
+          }),
+        ],
+      });
+
+    renderChip(
+      {
+        ...repoContext,
+        entry: {
+          branch: "main",
+          position: 2,
+          state: "queued",
+          enqueued_at: "2026-07-10T15:05:00Z",
+          observed_at: "2026-07-10T15:09:00Z",
+        },
+      },
+      { get, eventSubscribers },
+    );
+
+    for (const subscriber of eventSubscribers) subscriber({ type: "data_changed" });
+    expect(get).not.toHaveBeenCalled();
+
+    await fireEvent.click(screen.getByTestId("merge-queue-chip"));
+    expect(await screen.findByRole("link", { name: /Initial title/ })).toBeTruthy();
+
+    for (const subscriber of eventSubscribers) subscriber({ type: "data_changed" });
+    await waitFor(() => expect(screen.getByRole("link", { name: /Updated title/ })).toBeTruthy());
+  });
+
+  it("reports toggle callback values and leaves expansion to the parent when controlled", async () => {
+    const ontoggle = vi.fn();
+    renderChip({
+      ...repoContext,
+      entry: {
+        branch: "main",
+        position: 2,
+        state: "queued",
+        enqueued_at: "2026-07-10T15:05:00Z",
+        observed_at: "2026-07-10T15:09:00Z",
+      },
+      ontoggle,
+    });
+
+    await fireEvent.click(screen.getByTestId("merge-queue-chip"));
+    expect(ontoggle).toHaveBeenCalledWith(true);
+    expect(screen.queryByRole("region", { name: "main merge queue" })).toBeNull();
   });
 });

@@ -8,7 +8,8 @@ const pierreMock = vi.hoisted(() => ({
   cleanUp: vi.fn(),
 }));
 
-vi.mock("@pierre/diffs", () => ({
+vi.mock("@pierre/diffs", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@pierre/diffs")>()),
   File: class {
     setOptions(...args: unknown[]) {
       return pierreMock.setOptions(...args);
@@ -56,5 +57,18 @@ describe("PierreFileContents", () => {
 
     expect(fallback.textContent).toBe("export const value = 1;\n");
     expect(pierreMock.cleanUp).toHaveBeenCalled();
+  });
+
+  it("picks the .m grammar from the file text", async () => {
+    render(AppRuntimeHarness, {
+      props: {
+        component: PierreFileContents,
+        path: "area.m",
+        contents: "% Compute the area\nfunction a = area(r)\n  a = pi * r^2;\nend\n",
+      },
+    });
+
+    await vi.waitFor(() => expect(pierreMock.render).toHaveBeenCalled());
+    expect(pierreMock.render.mock.lastCall?.[0]).toMatchObject({ file: { name: "area.m", lang: "matlab" } });
   });
 });

@@ -5,6 +5,7 @@
   import { onMount, untrack } from "svelte";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { observeMutation } from "../../browser/observers.js";
+  import { fileLanguage } from "../../components/diff/file-language.js";
 
   const runtime = getAppRuntime();
 
@@ -26,6 +27,7 @@
     name: path,
     contents,
     cacheKey: fileContentsCacheKey(path, contents),
+    lang: fileLanguage(path, contents),
   });
 
   const options = $derived.by<FileOptions<undefined, undefined>>(() => ({

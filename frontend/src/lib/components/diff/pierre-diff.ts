@@ -1,6 +1,7 @@
-import { getFiletypeFromFileName, parsePatchFiles, processFile } from "@pierre/diffs";
+import { parsePatchFiles, processFile } from "@pierre/diffs";
 import type { FileContents, FileDiffMetadata, ThemeTypes } from "@pierre/diffs";
 import type { DiffFile } from "../../api/types.js";
+import { fileLanguage } from "./file-language.js";
 import { syntaxHighlightingDisabledForAutomation } from "./pierre-worker-pool.js";
 
 interface ParsePierreFileDiffOptions {
@@ -193,7 +194,7 @@ function withRenderMetadata(
             file.patch,
             `${syntheticPatchFiles.has(file) ? "synthetic" : "provider"}-diff:${file.status}:${file.old_path || ""}`,
           )),
-    lang: meta.lang ?? getFiletypeFromFileName(file.path),
+    lang: meta.lang ?? fileLanguage(file.path, [...meta.deletionLines, ...meta.additionLines].join("")),
   };
 }
 

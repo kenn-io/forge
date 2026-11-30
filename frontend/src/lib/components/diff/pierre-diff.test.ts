@@ -534,6 +534,12 @@ new file mode 100644
     expect(parsed?.lang).toBe("objective-c");
   });
 
+  it("highlights .m files with Wolfram comments in the diff as Wolfram", () => {
+    const parsed = parsePierreFileDiff(makeFile("Geometry.m", "+(* Area of a circle *)"));
+
+    expect(parsed?.lang).toBe("wolfram");
+  });
+
   it("quotes synthetic patch paths that can be parsed as patch control text", () => {
     expect(patchPath("a/src/normal.ts")).toBe("a/src/normal.ts");
     expect(patchPath("a/src/evil\n--- a/forged")).toBe('"a/src/evil\\n--- a/forged"');

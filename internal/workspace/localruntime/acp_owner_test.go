@@ -82,6 +82,48 @@ func TestACPAttachmentDrainsCommandReplyBeforeNaturalExit(t *testing.T) {
 	assert.Equal(t, 7, attachment.ExitCode())
 }
 
+// exitedChat stands in for a chat whose agent exited and whose viewers have
+// drained.
+type exitedChat struct {
+	ACPChat
+	done chan struct{}
+}
+
+func (c exitedChat) Done() <-chan struct{} { return c.done }
+func (exitedChat) ExitCode() int           { return 7 }
+func (exitedChat) Parked() bool            { return false }
+
+// A runtime read attaches the workspace's chats. One can land after a chat's
+// session saw its agent exit but before the exit is recorded. The read must
+// leave the session for the exit to be recorded; otherwise the daemon never
+// sees the chat exit and serves it from its saved session forever.
+func TestRestoreDuringChatExitKeepsTheExit(t *testing.T) {
+	require := require.New(t)
+	manager := NewManager(Options{ACPSessionsDir: t.TempDir()})
+	t.Cleanup(manager.Shutdown)
+	done := make(chan struct{})
+	close(done)
+	info := SessionInfo{
+		Key: "chat", WorkspaceID: "workspace", TargetKey: "chat", Kind: LaunchTargetACP, Status: SessionStatusRunning,
+	}
+	s := &session{info: info, acp: exitedChat{done: done}, done: make(chan struct{})}
+	manager.mu.Lock()
+	manager.storeSessionLocked(info.Key, s)
+	manager.mu.Unlock()
+
+	// watchSession's first step: the session reports how it ended.
+	exited := s.watch()
+	err := manager.RestoreRuntimeSessions(t.Context(), []RestoredRuntimeSession{{
+		WorkspaceID: info.WorkspaceID, SessionKey: info.Key, TargetKey: info.TargetKey,
+		Kind: LaunchTargetACP, AttachOnly: true,
+	}})
+	require.ErrorIs(err, ErrACPNotRunning)
+	// watchSession's next step records the exit.
+	require.True(manager.removeExitedSession(exited, s), "the read took the exiting session")
+	require.True(manager.Exited(info.Key))
+	require.Empty(manager.ListSessions(info.WorkspaceID))
+}
+
 func TestStopDormantACPStopsChatWhoseOwnerDied(t *testing.T) {
 	require := require.New(t)
 	manager := newACPTestManager(t, Options{ACPSessionsDir: t.TempDir()})

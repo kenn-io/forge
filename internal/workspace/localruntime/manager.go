@@ -2300,9 +2300,10 @@ func (m *Manager) runningSession(
 		return nil
 	}
 	info := s.snapshot()
+	// Only watch sets another status, and its watcher removes the session
+	// next while recording the exit. Removing it here would lose that exit.
 	if info.Status != SessionStatusRunning &&
 		info.Status != SessionStatusStarting {
-		delete(sessions, key)
 		return nil
 	}
 	// drainOutput closes outputClosed as soon as the PTY hits EOF,

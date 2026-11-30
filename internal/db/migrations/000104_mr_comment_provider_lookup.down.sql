@@ -1,1 +1,0 @@
-DROP INDEX idx_mr_comment_provider_lookup;

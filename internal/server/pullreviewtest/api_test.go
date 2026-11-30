@@ -1733,6 +1733,7 @@ func TestAPIEditPrCommentUpdatesGitHubAndLocalTimeline(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 	commentID := int64(9876)
+	otherCommentID := int64(9877)
 	createdAt := time.Date(2026, 4, 29, 12, 0, 0, 0, time.UTC)
 	mock := &serverfake.MockGH{
 		EditIssueCommentFn: func(_ context.Context, owner, repo string, gotCommentID int64, body string) (*gh.IssueComment, error) {
@@ -1761,7 +1762,7 @@ func TestAPIEditPrCommentUpdatesGitHubAndLocalTimeline(t *testing.T) {
 		MetadataJSON:   `{"provider_hidden":true,"provider_hidden_reason":"OFF_TOPIC"}`,
 		CreatedAt:      createdAt,
 		DedupeKey:      "comment-9876",
-	}, {MergeRequestID: mrID, EventType: "commit", Body: "unrelated", CreatedAt: createdAt.Add(-time.Minute), DedupeKey: "commit"}}))
+	}, {MergeRequestID: mrID, PlatformID: &otherCommentID, EventType: "issue_comment", MetadataJSON: `{"provider_hidden":true,"provider_hidden_reason":"ABUSE"}`, CreatedAt: createdAt.Add(-time.Second), DedupeKey: "comment-9877"}, {MergeRequestID: mrID, EventType: "commit", Body: "unrelated", CreatedAt: createdAt.Add(-time.Minute), DedupeKey: "commit"}}))
 
 	req := httptest.NewRequestWithContext(t.Context(),
 		http.MethodPatch,
@@ -1776,12 +1777,13 @@ func TestAPIEditPrCommentUpdatesGitHubAndLocalTimeline(t *testing.T) {
 	require.Equal(http.StatusOK, rec.Code)
 	events, err := database.ListMREventsOfType(t.Context(), mrID, "issue_comment")
 	require.NoError(err)
-	require.Len(events, 1)
+	require.Len(events, 2)
 	assert.Equal("edited body", events[0].Body)
 	assert.Equal("maintainer", events[0].Author)
 	assert.JSONEq(`{"provider_hidden":true,"provider_hidden_reason":"OFF_TOPIC"}`, events[0].MetadataJSON)
 	require.NotNil(events[0].PlatformID)
 	assert.Equal(commentID, *events[0].PlatformID)
+	assert.JSONEq(`{"provider_hidden":true,"provider_hidden_reason":"ABUSE"}`, events[1].MetadataJSON)
 }
 
 func TestAPIEditPrCommentRejectsCommentFromDifferentPR(t *testing.T) {

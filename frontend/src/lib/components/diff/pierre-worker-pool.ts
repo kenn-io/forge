@@ -1,5 +1,13 @@
 import { Context, Effect, Layer } from "effect";
+import { setCustomExtension } from "@pierre/diffs";
 import { WorkerPoolManager } from "@pierre/diffs/worker";
+
+// Pierre maps .m to Wolfram. Diffs and the repository browser pick the .m
+// grammar from the file text (see file-language.ts); this default covers any
+// other render that gets the grammar from the filename. The worker pool
+// forwards custom mappings to its workers, and the app layer imports this
+// module at startup, so the mapping is set before any file renders.
+setCustomExtension("m", "objective-c");
 
 export const diffTokenizeMaxLineLength = 180;
 

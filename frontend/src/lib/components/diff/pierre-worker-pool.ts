@@ -1,5 +1,12 @@
 import { Context, Effect, Layer } from "effect";
+import { setCustomExtension } from "@pierre/diffs";
 import { WorkerPoolManager } from "@pierre/diffs/worker";
+
+// Pierre maps .m to Wolfram, so Objective-C implementation files in diffs and
+// the repository browser got the wrong grammar. The worker pool forwards
+// custom mappings to its workers. The app layer imports this module at
+// startup, so the mapping is set before any file renders.
+setCustomExtension("m", "objective-c");
 
 export const diffTokenizeMaxLineLength = 180;
 

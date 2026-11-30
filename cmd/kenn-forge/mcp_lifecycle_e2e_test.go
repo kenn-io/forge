@@ -107,6 +107,21 @@ func TestDaemonServesMCPEndpointThroughLifecycleE2E(t *testing.T) {
 	)
 	require.NoError(session.Close())
 
+	// The stdio relay connects to the same running daemon over stdin/stdout
+	// without spawning a second daemon or requiring a shell token variable.
+	stdioCmd := procutil.Command(bin, "mcp", "serve", "--config", cfgPath)
+	stdioCmd.Env = append(os.Environ(), mcpTokenEnvironment+"=")
+	stdioClient := mcp.NewClient(&mcp.Implementation{Name: "lifecycle-stdio-test", Version: "test"}, nil)
+	stdioSession, err := stdioClient.Connect(t.Context(), &mcp.CommandTransport{Command: stdioCmd}, nil)
+	require.NoError(err)
+	stdioResult, err := stdioSession.CallTool(
+		t.Context(), &mcp.CallToolParams{Name: "kenn_forge_list_repos"},
+	)
+	require.NoError(err)
+	require.NotNil(stdioResult)
+	assert.False(stdioResult.IsError)
+	require.NoError(stdioSession.Close())
+
 	require.NoError(serve.Process.Signal(syscall.SIGTERM))
 	require.NoError(serve.Wait())
 	stopped = true

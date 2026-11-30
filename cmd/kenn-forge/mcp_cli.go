@@ -100,7 +100,7 @@ Use "kenn-forge quickstart" for HTTP API request examples and output formats.`,
 	)
 	quickstart.Flags().BoolVar(&asJSON, "json", false, "render output as JSON")
 	quickstart.Flags().DurationVar(&timeout, "timeout", 5*time.Second, "daemon request timeout")
-	cmd.AddCommand(quickstart, newMCPStatusCommand(stdout, load))
+	cmd.AddCommand(quickstart, newMCPStatusCommand(stdout, load), newMCPServeCommand(load))
 	return cmd
 }
 

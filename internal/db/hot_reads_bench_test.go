@@ -311,6 +311,7 @@ func BenchmarkPullSyncEventReads(b *testing.B) {
 			for _, query := range []string{
 				`SELECT * FROM forge_mr_events WHERE merge_request_id = 1 AND event_type = 'commit' ORDER BY created_at DESC`,
 				`SELECT platform_id, metadata_json FROM forge_mr_events WHERE merge_request_id = 1 AND event_type = 'issue_comment' AND platform_id IS NOT NULL AND json_valid(metadata_json) AND json_extract(metadata_json, '$.provider_hidden') = 1`,
+				`SELECT platform_id, metadata_json FROM forge_mr_events WHERE merge_request_id = 1 AND event_type = 'issue_comment' AND platform_id IS NOT NULL AND json_valid(metadata_json) AND json_extract(metadata_json, '$.provider_hidden') = 1 AND platform_id = 1`,
 			} {
 				func() {
 					rows, err := d.ReadDB().QueryContext(ctx, "EXPLAIN QUERY PLAN "+query)

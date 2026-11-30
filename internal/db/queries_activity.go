@@ -397,6 +397,10 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 	if opts.Since == nil || opts.ParentItemNumber != 0 {
 		parentJoin = "JOIN"
 	}
+	mrEventIndex := ""
+	if opts.Since != nil && opts.ParentItemNumber != 0 {
+		mrEventIndex = "INDEXED BY idx_mr_events_created"
+	}
 	fromSQL := fmt.Sprintf(`
 		FROM (
 			SELECT 'new_pr' AS activity_type,
@@ -469,7 +473,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 			       NULL, NULL,
 			       '',
 			       ''%[6]s
-			FROM forge_mr_events e
+			FROM forge_mr_events e %[9]s
 			JOIN forge_repos r ON e.repo_id = r.id AND r.lifecycle_state = 'active'
 			%[8]s forge_merge_requests p ON e.merge_request_id = p.id AND p.repo_id = e.repo_id
 			WHERE e.event_type IN (
@@ -547,7 +551,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 		) unified
 		%[2]s`,
 		branchCommitIdentityMaxBytes, where, notificationUnion,
-		searchNamedColumn, searchEmptyColumn, searchPRColumn, searchBranchColumn, parentJoin)
+		searchNamedColumn, searchEmptyColumn, searchPRColumn, searchBranchColumn, parentJoin, mrEventIndex)
 
 	queryArgs := make([]any, 0, len(notificationArgs)+len(args))
 	queryArgs = append(queryArgs, notificationArgs...)

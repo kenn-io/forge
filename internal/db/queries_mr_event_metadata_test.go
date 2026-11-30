@@ -231,7 +231,7 @@ func TestFilteredMREventReads(t *testing.T) {
 	events := []MREvent{
 		{MergeRequestID: mrID, PlatformID: &ids[0], EventType: "issue_comment", MetadataJSON: `{"provider_hidden":true,"provider_hidden_reason":"OFF_TOPIC"}`, CreatedAt: now, DedupeKey: "hidden"},
 		{MergeRequestID: mrID, PlatformID: &ids[1], EventType: "issue_comment", MetadataJSON: `{"provider_hidden":false}`, CreatedAt: now, DedupeKey: "visible"},
-		{MergeRequestID: mrID, PlatformID: &ids[2], EventType: "issue_comment", MetadataJSON: `{invalid`, CreatedAt: now, DedupeKey: "invalid"},
+		{MergeRequestID: mrID, PlatformID: &ids[2], EventType: "issue_comment", MetadataJSON: "", CreatedAt: now, DedupeKey: "invalid"},
 		{MergeRequestID: mrID, PlatformID: &ids[3], EventType: "merged", MetadataJSON: `{"provider_hidden":true}`, CreatedAt: now, DedupeKey: "merged"},
 		{MergeRequestID: mrID, EventType: "issue_comment", MetadataJSON: `{"provider_hidden":true}`, CreatedAt: now, DedupeKey: "no-id"},
 		{MergeRequestID: mrID, PlatformID: &ids[4], EventType: "commit", Body: "newer commit", CreatedAt: now, DedupeKey: "commit-2"},

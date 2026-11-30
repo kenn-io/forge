@@ -83,8 +83,6 @@ DEV_CLONE_FRONTEND_PORT ?= 5175
 GOTESTSUM := go tool gotestsum --format pkgname-and-test-fails --jsonfile
 GO_TEST_P ?= 4
 GO_TEST_P_FLAG := $(if $(GO_TEST_P),-p $(GO_TEST_P),)
-GO_TEST_PACKAGES ?= ./...
-GO_TEST_JSON_DIR ?= tmp
 
 # Ensure go:embed has at least one file (no-op if frontend is built)
 ensure-embed-dir:
@@ -394,9 +392,8 @@ dev-ephemeral-stop:
 	fi
 
 # Run tests
-test: ensure-embed-dir
-	@mkdir -p "$(GO_TEST_JSON_DIR)"
-	$(GOTESTSUM)="$(GO_TEST_JSON_DIR)/test-output.json" -- $(GO_TEST_P_FLAG) $(GO_TEST_PACKAGES) -shuffle=on
+test: ensure-embed-dir ensure-tmp-dir
+	$(GOTESTSUM)=tmp/test-output.json -- $(GO_TEST_P_FLAG) ./... -shuffle=on
 
 # Run fast tests only
 test-short: ensure-embed-dir ensure-tmp-dir

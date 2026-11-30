@@ -1330,26 +1330,3 @@ func TestSyncMRForRepoComputesCommitLivenessWithTimeline(t *testing.T) {
 	assert.True(seenB[h.b1], "replacement commit b1 must be persisted by the round")
 	assert.True(seenB[h.b2], "replacement commit b2 must be persisted by the round")
 }
-
-func TestReplacePRCommentsPreservesStoredVisibility(t *testing.T) {
-	fixture := setupCommitLivenessFixture(t)
-	ctx := t.Context()
-	commentID := int64(42)
-	now := time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC)
-	require.NoError(t, fixture.database.UpsertMREvents(ctx, []db.MREvent{
-		{MergeRequestID: fixture.mrID, PlatformID: &commentID, EventType: "issue_comment", MetadataJSON: `{"provider_hidden":true,"provider_hidden_reason":"ABUSE"}`, CreatedAt: now, DedupeKey: "issue_comment:42"},
-		{MergeRequestID: fixture.mrID, EventType: "commit", Body: strings.Repeat("x", 4096), CreatedAt: now, DedupeKey: "commit"},
-	}))
-	mr, err := fixture.database.GetMergeRequestByRepoIDAndNumber(ctx, fixture.repoID, 1)
-	require.NoError(t, err)
-	require.NotNil(t, mr)
-	body := "updated"
-	applied, err := fixture.syncer.replacePRCommentEvents(ctx, fixture.repo, 1, fixture.mrID, mr.SnapshotRevision, []*gh.IssueComment{{ID: &commentID, Body: &body, CreatedAt: makeTimestamp(now)}}, nil, nil)
-	require.NoError(t, err)
-	require.True(t, applied)
-	events, err := fixture.database.ListMREventsOfType(ctx, fixture.mrID, "issue_comment")
-	require.NoError(t, err)
-	require.Len(t, events, 1)
-	assert.Equal(t, body, events[0].Body)
-	assert.JSONEq(t, `{"provider_hidden":true,"provider_hidden_reason":"ABUSE"}`, events[0].MetadataJSON)
-}

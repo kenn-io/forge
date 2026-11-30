@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	gh "github.com/google/go-github/v93/github"
 	"github.com/shurcooL/githubv4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -135,4 +136,35 @@ func snapshotRevisions(t *testing.T, database *db.DB, repoID int64, itemType db.
 	revisions, err := database.SnapshotRevisions(t.Context(), repoID, itemType)
 	require.NoError(t, err)
 	return revisions
+}
+
+func TestReplacePRCommentsPreservesStoredVisibility(t *testing.T) {
+	ctx := t.Context()
+	database := openTestDB(t)
+	repo := RepoRef{Owner: "owner", Name: "repo", PlatformHost: "github.com"}
+	repoID, err := reposeed.Seed(ctx, database, verifiedGitHubRepoIdentity("github.com", "owner", "repo"))
+	require.NoError(t, err)
+	now := time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC)
+	parent, err := NormalizePR(repoID, buildOpenPR(1, now))
+	require.NoError(t, err)
+	mrID, err := database.UpsertMergeRequest(ctx, parent)
+	require.NoError(t, err)
+	syncer := NewSyncer(nil, database, nil, []RepoRef{repo}, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	commentID := int64(42)
+	require.NoError(t, database.UpsertMREvents(ctx, []db.MREvent{
+		{MergeRequestID: mrID, PlatformID: &commentID, EventType: "issue_comment", MetadataJSON: `{"provider_hidden":true,"provider_hidden_reason":"ABUSE"}`, CreatedAt: now, DedupeKey: "issue_comment:42"},
+	}))
+	mr, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 1)
+	require.NoError(t, err)
+	require.NotNil(t, mr)
+	body := "updated"
+	applied, err := syncer.replacePRCommentEvents(ctx, repo, 1, mrID, mr.SnapshotRevision, []*gh.IssueComment{{ID: &commentID, Body: &body, CreatedAt: makeTimestamp(now)}}, nil, nil)
+	require.NoError(t, err)
+	require.True(t, applied)
+	events, err := database.ListMREventsOfType(ctx, mrID, "issue_comment")
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	assert.Equal(t, body, events[0].Body)
+	assert.JSONEq(t, `{"provider_hidden":true,"provider_hidden_reason":"ABUSE"}`, events[0].MetadataJSON)
 }

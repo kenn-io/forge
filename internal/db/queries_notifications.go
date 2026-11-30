@@ -404,7 +404,7 @@ func (d *DB) FilterNotificationIDs(ctx context.Context, ids []int64, repos []Not
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	where, args, err := notificationWhere(ListNotificationsOpts{State: "all", Repos: repos})
+	where, args, _, err := notificationWhere(ListNotificationsOpts{State: "all", Repos: repos})
 	if err != nil {
 		return nil, err
 	}
@@ -437,7 +437,8 @@ func lookupNotificationRepoIDTx(ctx context.Context, tx *sql.Tx, platform, host,
 	return 0, false, fmt.Errorf("lookup notification repo: %w", err)
 }
 
-func notificationWhere(opts ListNotificationsOpts) (string, []any, error) {
+func notificationWhere(opts ListNotificationsOpts) (string, []any, string, error) {
+	platform := ""
 	clauses := []string{}
 	args := []any{}
 	if len(opts.Repos) > 0 {
@@ -449,7 +450,7 @@ func notificationWhere(opts ListNotificationsOpts) (string, []any, error) {
 			}
 			platform, err := canonicalizeRequiredNotificationPlatform(repo.Platform)
 			if err != nil {
-				return "", nil, err
+				return "", nil, "", err
 			}
 			repos = append(repos, NotificationRepoFilter{Platform: platform, PlatformHost: host, RepoOwner: owner, RepoName: name})
 		}
@@ -458,7 +459,7 @@ func notificationWhere(opts ListNotificationsOpts) (string, []any, error) {
 		} else {
 			payload, err := json.Marshal(repos)
 			if err != nil {
-				return "", nil, fmt.Errorf("encode notification repos: %w", err)
+				return "", nil, "", fmt.Errorf("encode notification repos: %w", err)
 			}
 			tracked := `rr.lifecycle_state = 'active'
 				AND (rr.platform, rr.platform_host, rr.owner_key, rr.name_key) IN (
@@ -489,9 +490,10 @@ func notificationWhere(opts ListNotificationsOpts) (string, []any, error) {
 		)`)
 	}
 	if opts.Platform != "" {
-		platform, err := canonicalizeRequiredNotificationPlatform(opts.Platform)
+		var err error
+		platform, err = canonicalizeRequiredNotificationPlatform(opts.Platform)
 		if err != nil {
-			return "", nil, err
+			return "", nil, "", err
 		}
 		clauses = append(clauses, "n.platform = ?")
 		args = append(args, platform)
@@ -558,7 +560,7 @@ func notificationWhere(opts ListNotificationsOpts) (string, []any, error) {
 		like := "%" + strings.ToLower(search) + "%"
 		args = append(args, like, like, like, search)
 	}
-	return strings.Join(clauses, " AND "), args, nil
+	return strings.Join(clauses, " AND "), args, platform, nil
 }
 
 func notificationOrder(sort string) string {
@@ -594,7 +596,7 @@ func normalizedNotificationLimit(limit int) int {
 }
 
 func (d *DB) ListNotifications(ctx context.Context, opts ListNotificationsOpts) ([]Notification, error) {
-	where, args, err := notificationWhere(opts)
+	where, args, _, err := notificationWhere(opts)
 	if err != nil {
 		return nil, err
 	}
@@ -638,16 +640,12 @@ const notificationSummaryGroup = `
 
 func notificationSummaryStatement(opts ListNotificationsOpts) (string, []any, error) {
 	opts.State = "all"
-	where, args, err := notificationWhere(opts)
+	where, args, platform, err := notificationWhere(opts)
 	if err != nil {
 		return "", nil, err
 	}
 	group := fmt.Sprintf(notificationSummaryGroup, where)
 	if opts.Platform != "" && opts.PlatformHost != "" && opts.RepoOwner != "" && opts.RepoName != "" {
-		platform, err := canonicalizeRequiredNotificationPlatform(opts.Platform)
-		if err != nil {
-			return "", nil, err
-		}
 		host, owner, name := canonicalRepoIdentifier(opts.PlatformHost, opts.RepoOwner, opts.RepoName)
 		linked := where + ` AND n.repo_id IN (SELECT rr.id FROM forge_repos rr WHERE rr.lifecycle_state = 'active' AND rr.owner_key = ? AND rr.name_key = ?)`
 		legacy := where + ` AND n.repo_id IS NULL AND n.platform = ? AND n.platform_host = ? AND n.repo_owner = ? AND n.repo_name = ?`

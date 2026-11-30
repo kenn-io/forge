@@ -309,7 +309,7 @@ func TestNotificationSummaryUsesCoveringIndex(t *testing.T) {
 	plan = strings.Join(explainQueryPlan(t, d.ro, query, args...), " | ")
 	assert.Contains(t, plan, "USING COVERING INDEX idx_forge_notification_items_summary")
 
-	opts.Platform, opts.PlatformHost, opts.RepoOwner, opts.RepoName = "github", "github.com", "acme", "widget"
+	opts.Platform, opts.PlatformHost, opts.RepoOwner, opts.RepoName = " GitHub ", "github.com", "acme", "widget"
 	for _, count := range []int{0, 3600} {
 		var extra []Notification
 		for i := range count {
@@ -802,7 +802,7 @@ func TestNotificationRepoScopeUsesUncorrelatedRepoSubqueries(t *testing.T) {
 	for _, name := range []string{"widget", "tools", "gadget"} {
 		repos = append(repos, NotificationRepoFilter{Platform: "github", PlatformHost: "github.com", RepoOwner: "acme", RepoName: name})
 	}
-	where, args, err := notificationWhere(ListNotificationsOpts{State: "all", Repos: repos})
+	where, args, _, err := notificationWhere(ListNotificationsOpts{State: "all", Repos: repos})
 	require.NoError(err)
 	plan := explainQueryPlan(t, d.ReadDB(), "SELECT n.id FROM forge_notification_items n WHERE "+where, args...)
 	assert.NotEmpty(plan)

@@ -41,9 +41,9 @@ require (
 	github.com/testcontainers/testcontainers-go/modules/compose v0.44.0
 	github.com/yuin/goldmark/v2 v2.1.16
 	gitlab.com/gitlab-org/api/client-go/v3 v3.40.2
-	go.kenn.io/kata v0.23.0
-	go.kenn.io/kit v0.59.0
-	go.kenn.io/kwt v0.9.6
+	go.kenn.io/kata v0.24.0
+	go.kenn.io/kit v0.61.0
+	go.kenn.io/kwt v0.10.0
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.72.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/sdk v1.47.0

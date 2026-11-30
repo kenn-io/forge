@@ -423,23 +423,22 @@ func (s *Syncer) publishMonotonicProgress(
 	if int(done) > state.total {
 		return
 	}
-	for {
-		cur := state.maxShown.Load()
-		if done <= cur {
-			return
-		}
-		if state.maxShown.CompareAndSwap(cur, done) {
-			progress := fmt.Sprintf("%d/%d", done, state.total)
-			if int(done) == state.total {
-				progress = detailPhaseProgress
-			}
-			s.publishStatus(&SyncStatus{
-				Running:  true,
-				Progress: progress,
-			})
-			return
-		}
+	// Claim the count and publish it under the same lock. Otherwise an
+	// earlier worker can publish after a later one and regress the status.
+	s.statusMu.Lock()
+	defer s.statusMu.Unlock()
+	if done <= state.maxShown.Load() {
+		return
 	}
+	state.maxShown.Store(done)
+	progress := fmt.Sprintf("%d/%d", done, state.total)
+	if int(done) == state.total {
+		progress = detailPhaseProgress
+	}
+	s.publishStatusLocked(&SyncStatus{
+		Running:  true,
+		Progress: progress,
+	})
 }
 
 // RunOnce performs a single sync pass across all configured repos.

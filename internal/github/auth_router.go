@@ -1581,7 +1581,7 @@ func (c *RoutedClient) ListOrgTeams(ctx context.Context, org string) ([]*gh.Team
 	}
 	api, ok := client.(TeamReader)
 	if !ok {
-		return nil, fmt.Errorf("GitHub team reads unavailable")
+		return nil, errors.New("GitHub team reads unavailable")
 	}
 	return api.ListOrgTeams(ctx, org)
 }
@@ -1593,7 +1593,7 @@ func (c *RoutedClient) ListTeamRepositories(ctx context.Context, org, slug strin
 	}
 	api, ok := client.(TeamReader)
 	if !ok {
-		return nil, fmt.Errorf("GitHub team reads unavailable")
+		return nil, errors.New("GitHub team reads unavailable")
 	}
 	return api.ListTeamRepositories(ctx, org, slug)
 }

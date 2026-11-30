@@ -85,7 +85,21 @@ request timeout. Token contents never appear in the output. For client
 configuration and restart guidance, run `kenn-forge mcp quickstart`.
 
 For Claude Code and Codex, use `kenn-forge agent setup` instead of the manual
-steps below. For other MCP clients, configure the HTTP URL by hand. Clients
+steps below. For MCP clients that speak stdio or cannot export
+`KENN_FORGE_API_TOKEN`, use the stdio relay:
+
+```sh
+kenn-forge mcp serve
+```
+
+`kenn-forge mcp serve` relays newline-delimited JSON-RPC over stdin and stdout
+to the running Forge daemon's `/mcp` endpoint. It discovers the active listener
+and reads `auth_token` from disk automatically (without starting a daemon,
+opening SQLite, or binding a port), and re-discovers after daemon restarts. Pass
+`--config` to target another Forge config file or `--timeout` to adjust the
+per-request timeout.
+
+For other MCP clients, configure the HTTP URL by hand. Clients
 that accept a JSON server catalog typically use a shape like this:
 
 ```json

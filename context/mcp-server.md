@@ -84,6 +84,10 @@ discovery                           runtime record `mcp_listen_addr`; `/api/ping
   (`internal/server/settings_handlers.go::Server.buildLocalSettingsResponse`).
 - `kenn-forge mcp quickstart` is the canonical agent discovery path; it exposes token paths and
   environment placeholders, never bearer contents (`cmd/kenn-forge/mcp_cli.go::newMCPCommand`).
+- `kenn-forge mcp serve` is a thin stdio-to-HTTP relay to the running daemon's `/mcp` endpoint; it
+  discovers the active URL and reads `auth_token` from disk on demand (re-discovering on connection
+  failure or 401 without following redirects) and never starts a daemon, database, watcher, or
+  listener (`cmd/kenn-forge/mcp_serve.go::newMCPServeCommand`).
 - The companion listener serves only `/mcp` over stateless Streamable HTTP. Auth follows
   `[api].require_auth`; it requires a direct loopback peer and authority, no forwarding headers, and
   any Origin to be same-origin (`internal/server/mcpapi/mcp_http.go::NewMCPHTTPGuard`).

@@ -1,1 +1,1 @@
-DROP INDEX idx_forge_notification_items_summary;
+DROP INDEX IF EXISTS idx_forge_notification_items_summary;

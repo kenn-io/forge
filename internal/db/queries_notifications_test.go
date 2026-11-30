@@ -291,15 +291,46 @@ func TestNotificationSummaryUsesCoveringIndex(t *testing.T) {
 		notifications = append(notifications, n)
 	}
 	require.NoError(t, d.UpsertNotifications(t.Context(), notifications))
-	require.NoError(t, d.Optimize(t.Context()))
-	where, args, err := notificationWhere(ListNotificationsOpts{State: "all", Repos: []NotificationRepoFilter{
+	_, err = d.rw.ExecContext(t.Context(), `UPDATE forge_notification_items SET repo_id = NULL, done_at = '2026-05-01T10:00:00Z' WHERE platform_notification_id = 'thread-0'`)
+	require.NoError(t, err)
+	opts := ListNotificationsOpts{State: "all", Repos: []NotificationRepoFilter{
 		{Platform: "github", PlatformHost: "github.com", RepoOwner: "acme", RepoName: "widget"},
 		{Platform: "github", PlatformHost: "github.com", RepoOwner: "acme", RepoName: "other"},
-	}})
+	}}
+	filtered := opts
+	filtered.Platform, filtered.PlatformHost, filtered.RepoOwner, filtered.RepoName = "github", "github.com", "acme", "widget"
+	query, args, err := notificationSummaryStatement(filtered)
 	require.NoError(t, err)
-	plan := strings.Join(explainQueryPlan(t, d.ro, fmt.Sprintf(notificationSummaryQuery, where), args...), " | ")
+	plan := strings.Join(explainQueryPlan(t, d.ro, query, args...), " | ")
+	assert.Equal(t, 2, strings.Count(plan, "SEARCH n USING COVERING INDEX idx_forge_notification_items_summary"), plan)
+	require.NoError(t, d.Optimize(t.Context()))
+	query, args, err = notificationSummaryStatement(opts)
+	require.NoError(t, err)
+	plan = strings.Join(explainQueryPlan(t, d.ro, query, args...), " | ")
 	assert.Contains(t, plan, "USING COVERING INDEX idx_forge_notification_items_summary")
-	assert.NotContains(t, plan, "TEMP B-TREE FOR GROUP BY")
+
+	opts.Platform, opts.PlatformHost, opts.RepoOwner, opts.RepoName = "github", "github.com", "acme", "widget"
+	for _, count := range []int{0, 3600} {
+		var extra []Notification
+		for i := range count {
+			n := notificationFixture(fmt.Sprintf("extra-%d", i), "mention", time.Now().UTC())
+			n.RepoID = &otherID
+			n.RepoName = "other"
+			extra = append(extra, n)
+		}
+		require.NoError(t, d.UpsertNotifications(t.Context(), extra))
+		require.NoError(t, d.Optimize(t.Context()))
+		query, args, err := notificationSummaryStatement(opts)
+		require.NoError(t, err)
+		plan := strings.Join(explainQueryPlan(t, d.ro, query, args...), " | ")
+		assert.Equal(t, 2, strings.Count(plan, "SEARCH n USING COVERING INDEX idx_forge_notification_items_summary"), plan)
+		assert.NotContains(t, plan, "SCAN n", plan)
+		summary, err := d.NotificationSummary(t.Context(), opts)
+		require.NoError(t, err)
+		assert.Equal(t, 199, summary.TotalActive)
+		assert.Equal(t, 1, summary.Done)
+		assert.Equal(t, 200, summary.ByRepo["github.com/acme/widget"])
+	}
 }
 
 func TestNotificationsReadQueuesWithoutDone(t *testing.T) {

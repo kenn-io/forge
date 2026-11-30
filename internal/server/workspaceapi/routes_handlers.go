@@ -3318,7 +3318,7 @@ func workspaceRuntimeLaunchError(err error) error {
 	if errors.Is(err, tokenauth.ErrMissingToken) || errors.Is(err, ptyowner.ErrCommandLineTooLong) {
 		return httpapi.BadRequest(httpapi.CodeBadRequest, msg, nil)
 	}
-	if errors.Is(err, localruntime.ErrACPSessionInUse) {
+	if errors.Is(err, localruntime.ErrACPSessionInUse) || errors.Is(err, localruntime.ErrACPSessionHeldExternally) {
 		return httpapi.Conflict(httpapi.CodeConflict, msg, nil)
 	}
 	if strings.Contains(msg, "is not an ACP agent") {

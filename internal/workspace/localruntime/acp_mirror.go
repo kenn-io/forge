@@ -28,9 +28,9 @@ func (r ACPMirrorRefusalError) Error() string { return string(r) }
 // ErrACPMirrorReadOnly refuses input to a mirrored agent Forge cannot type to.
 const ErrACPMirrorReadOnly = ACPMirrorRefusalError("this agent runs in a terminal Forge can't type into; use that terminal until it exits")
 
-// errACPMirrorStillRunning refuses a handoff when an external agent still holds
+// ErrACPMirrorStillRunning refuses a handoff when an external agent still holds
 // the session under the handoff lock.
-const errACPMirrorStillRunning = ACPMirrorRefusalError("this agent is still running outside Forge")
+const ErrACPMirrorStillRunning = ACPMirrorRefusalError("this agent is still running outside Forge")
 
 // ACPMirrorStatus is what the daemon knows about a mirrored agent right now.
 type ACPMirrorStatus struct {
@@ -110,7 +110,7 @@ func (m *Manager) MirrorACP(mirror ACPMirror) *DormantACP {
 			}
 		}
 		if mirror.Status().Running {
-			return nil, errACPMirrorStillRunning
+			return nil, ErrACPMirrorStillRunning
 		}
 		if err := m.saveMirroredSession(dormant, mirror); err != nil {
 			return nil, err

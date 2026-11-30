@@ -147,11 +147,12 @@ func (d *DB) ListActiveExternalAgentSessions(ctx context.Context) ([]ExternalAge
 	return d.listExternalAgentSessions(ctx, `handed_off_at IS NULL AND (ended_at IS NULL OR t3code_thread_id != '')`)
 }
 
-// ListEndedUnadoptedExternalAgentSessions returns sessions that ended at or
-// after since without a workspace, oldest first. Their pull request may sync
-// after the agent exits.
+// ListEndedUnadoptedExternalAgentSessions returns non-T3 Code sessions that
+// ended at or after since without a workspace, oldest first. Their pull request
+// may sync after the agent exits. Ended T3 Code sessions are returned by
+// ListActiveExternalAgentSessions.
 func (d *DB) ListEndedUnadoptedExternalAgentSessions(ctx context.Context, since time.Time) ([]ExternalAgentSession, error) {
-	return d.listExternalAgentSessions(ctx, `ended_at >= ? AND workspace_id = '' AND handed_off_at IS NULL`, since.UTC())
+	return d.listExternalAgentSessions(ctx, `ended_at >= ? AND workspace_id = '' AND t3code_thread_id = '' AND handed_off_at IS NULL`, since.UTC())
 }
 
 func (d *DB) listExternalAgentSessions(ctx context.Context, where string, args ...any) ([]ExternalAgentSession, error) {

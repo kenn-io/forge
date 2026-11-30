@@ -147,12 +147,10 @@ func (d *mirrorDeliveries) chat(key string) *mirrorChatDeliveries {
 // resend that arrived while an attempt for the same ID was already in flight
 // receives that attempt's outcome without running send a second time.
 func (d *mirrorDeliveries) deliver(key, id string, send func() error) error {
-	chat := d.chat(key)
 	if id == "" {
-		chat.sendMu.Lock()
-		defer chat.sendMu.Unlock()
 		return send()
 	}
+	chat := d.chat(key)
 	chat.mu.Lock()
 	if _, ok := chat.sent[id]; ok {
 		chat.mu.Unlock()
@@ -326,15 +324,7 @@ func (s *Handler) runExternalAgentSessionPass(ctx context.Context) {
 	}
 	// Running and T3 Code-owned sessions come first, so a worktree's active
 	// agent keeps its chat even while T3 Code's idle agent process is stopped.
-	seen := make(map[externalSessionID]struct{}, len(sessions))
-	for _, session := range sessions {
-		seen[externalSessionID{session.Agent, session.SessionID}] = struct{}{}
-	}
-	for _, session := range ended {
-		if _, ok := seen[externalSessionID{session.Agent, session.SessionID}]; !ok {
-			sessions = append(sessions, session)
-		}
-	}
+	sessions = append(sessions, ended...)
 	adopt := s.configSnapshot().AdoptExternalAgents
 	for i := range sessions {
 		session := &sessions[i]
@@ -690,10 +680,6 @@ func sendToT3CodeThread(ctx context.Context, thread string, command localruntime
 	return fmt.Errorf("T3 Code: %w", err)
 }
 
-// errExternalSessionStillHeld refuses handing off a session to a Forge-run
-// agent while T3 Code or another external process still holds it.
-const errExternalSessionStillHeld = localruntime.ACPMirrorRefusalError("this agent is still running outside Forge")
-
 // startMirroredChat starts a Forge-run agent on the session once its external
 // agent has exited, and records that Forge now holds it.
 func (s *Handler) startMirroredChat(
@@ -704,7 +690,7 @@ func (s *Handler) startMirroredChat(
 		return nil, fmt.Errorf("read external agent session: %w", err)
 	}
 	if current == nil || current.T3CodeThreadID != "" || (current.EndedAt == nil && !externalProcessGone(*current)) {
-		return nil, errExternalSessionStillHeld
+		return nil, localruntime.ErrACPMirrorStillRunning
 	}
 	target, ok := s.externalChatTarget(session.Agent)
 	if !ok {

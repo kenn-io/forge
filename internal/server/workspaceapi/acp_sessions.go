@@ -124,7 +124,7 @@ func (s *Handler) heldWorkspaceChats(ctx context.Context, workspaceID, worktreeP
 			continue
 		}
 		if session.WorkspaceID == workspaceID || sameOrSubdirWorkspace(session.CWD, worktreePath) {
-			chats.Mirrored = append(chats.Mirrored, session.SessionID)
+			chats.External = append(chats.External, session.SessionID)
 		}
 	}
 	return chats, nil
@@ -140,7 +140,7 @@ func sameOrSubdirWorkspace(cwd, worktreePath string) bool {
 	if err != nil {
 		return false
 	}
-	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func canonicalExternalPath(path string) (string, error) {
@@ -152,11 +152,10 @@ func canonicalExternalPath(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	clean := filepath.Clean(abs)
-	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
-		return filepath.Clean(resolved), nil
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		return resolved, nil
 	}
-	return clean, nil
+	return abs, nil
 }
 
 func acpSessionsError(err error) error {

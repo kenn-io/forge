@@ -586,7 +586,7 @@ func TestMirrorRefusesHandoffWhenAgentResumesBeforeLock(t *testing.T) {
 	})
 
 	err := chat.Command(ACPCommand{Type: "prompt", ID: "p1", Text: "continue"})
-	require.ErrorIs(t, err, errACPMirrorStillRunning)
+	require.ErrorIs(t, err, ErrACPMirrorStillRunning)
 	assert.Zero(t, starts.Load())
 	assert.Nil(t, chat.Live())
 	assert.NoFileExists(t, manager.acpSessionPath("chat"))

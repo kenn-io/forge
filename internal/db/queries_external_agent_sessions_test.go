@@ -140,6 +140,16 @@ func TestListActiveExternalAgentSessionsIncludesIdleT3CodeThreads(t *testing.T) 
 	}
 	assert.Equal(t, []string{"running", "idle-t3"}, ids)
 
+	// Ended unadopted T3 Code rows belong only to ListActiveExternalAgentSessions
+	// so callers do not see duplicates when combining both lists.
+	endedUnadopted, err := database.ListEndedUnadoptedExternalAgentSessions(ctx, time.Now().Add(-time.Hour))
+	require.NoError(err)
+	endedIDs := make([]string, 0, len(endedUnadopted))
+	for _, session := range endedUnadopted {
+		endedIDs = append(endedIDs, session.SessionID)
+	}
+	assert.Equal(t, []string{"ended"}, endedIDs)
+
 	// Cleanup must keep idle T3 Code threads even past the non-T3 adoption
 	// window so Forge never forgets ownership and offers to resume them.
 	require.NoError(database.DeleteEndedUnadoptedExternalAgentSessions(ctx, time.Now().Add(time.Hour)))

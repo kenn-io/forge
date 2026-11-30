@@ -717,12 +717,21 @@ func TestT3CodeSessionStaysHeldAgainstResume(t *testing.T) {
 		f.pass(t)
 		ws, rows := f.adopted(t)
 		f.hook(t, "claude", "session-1", "SessionEnd", t3CodeHeaders())
-		require.NoError(t, f.database.DeleteWorkspaceRuntimeSession(t.Context(), ws.ID, rows[0].SessionKey))
 
-		chats, err := f.handler.heldWorkspaceChats(t.Context(), ws.ID, ws.WorktreePath)
-		require.NoError(t, err)
-		_, err = f.handler.runtime.ResumeACPSession(t.Context(), ws.ID, ws.WorktreePath, "claude-chat", "session-1", chats, nil)
-		require.ErrorIs(t, err, localruntime.ErrACPSessionInUse)
+		// While the mirrored chat tab is still open, resume reports the open chat.
+		_, err := f.handler.launchWorkspaceRuntimeService(t.Context(), ws.ID, "claude-chat", "", "", nil, "session-1")
+		problem, ok := errors.AsType[*httpapi.ProblemError](err)
+		require.True(t, ok, "expected conflict problem, got %v", err)
+		assert.Equal(t, http.StatusConflict, problem.Status)
+		assert.Contains(t, problem.Detail, localruntime.ErrACPSessionInUse.Error())
+
+		// After closing the mirrored chat tab, resume reports external ownership.
+		require.NoError(t, f.database.DeleteWorkspaceRuntimeSession(t.Context(), ws.ID, rows[0].SessionKey))
+		_, err = f.handler.launchWorkspaceRuntimeService(t.Context(), ws.ID, "claude-chat", "", "", nil, "session-1")
+		problem, ok = errors.AsType[*httpapi.ProblemError](err)
+		require.True(t, ok, "expected conflict problem, got %v", err)
+		assert.Equal(t, http.StatusConflict, problem.Status)
+		assert.Contains(t, problem.Detail, localruntime.ErrACPSessionHeldExternally.Error())
 	})
 
 	t.Run("when unadopted in an existing workspace subdirectory", func(t *testing.T) {
@@ -740,10 +749,11 @@ func TestT3CodeSessionStaysHeldAgainstResume(t *testing.T) {
 		f.hookWith(t, "claude", "session-2", "UserPromptSubmit", map[string]any{"cwd": sub}, t3CodeHeaders())
 		f.hookWith(t, "claude", "session-2", "SessionEnd", map[string]any{"cwd": sub}, t3CodeHeaders())
 
-		chats, err := f.handler.heldWorkspaceChats(t.Context(), "ws-forge", f.worktree)
-		require.NoError(t, err)
-		_, err = f.handler.runtime.ResumeACPSession(t.Context(), "ws-forge", f.worktree, "claude-chat", "session-2", chats, nil)
-		require.ErrorIs(t, err, localruntime.ErrACPSessionInUse)
+		_, err := f.handler.launchWorkspaceRuntimeService(t.Context(), "ws-forge", "claude-chat", "", "", nil, "session-2")
+		problem, ok := errors.AsType[*httpapi.ProblemError](err)
+		require.True(t, ok, "expected conflict problem, got %v", err)
+		assert.Equal(t, http.StatusConflict, problem.Status)
+		assert.Contains(t, problem.Detail, localruntime.ErrACPSessionHeldExternally.Error())
 	})
 }
 
@@ -761,7 +771,7 @@ func TestStartMirroredChatRefusesSessionsHeldOutsideForge(t *testing.T) {
 	session, err := f.database.GetExternalAgentSession(t.Context(), "claude", "session-1")
 	require.NoError(t, err)
 	_, err = f.handler.startMirroredChat(t.Context(), ws, rows[0], *session)
-	require.ErrorIs(t, err, errExternalSessionStillHeld)
+	require.ErrorIs(t, err, localruntime.ErrACPMirrorStillRunning)
 	_, err = f.handler.runtime.ACP(ws.ID, rows[0].SessionKey)
 	require.Error(t, err)
 }
@@ -839,6 +849,42 @@ func TestConcurrentResendDuringFailedDeliveryDoesNotRunTwice(t *testing.T) {
 		handled, err := deliveries.delivered("chat-1", "p1")
 		assert.True(t, handled)
 		assert.NoError(t, err)
+	})
+}
+
+// Cancel commands pass an empty submission ID and bypass prompt serialization
+// so stopping a mirrored agent never blocks behind a stalled prompt delivery.
+func TestMirrorCancelDoesNotBlockBehindStalledPrompt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var deliveries mirrorDeliveries
+		started := make(chan struct{})
+		release := make(chan struct{})
+
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			_ = deliveries.deliver("chat-1", "p1", func() error {
+				close(started)
+				<-release
+				return nil
+			})
+		})
+		<-started
+
+		cancelDone := make(chan error, 1)
+		wg.Go(func() {
+			cancelDone <- deliveries.deliver("chat-1", "", func() error { return nil })
+		})
+		synctest.Wait()
+
+		select {
+		case err := <-cancelDone:
+			require.NoError(t, err)
+		default:
+			require.FailNow(t, "cancel blocked behind stalled prompt delivery")
+		}
+
+		close(release)
+		wg.Wait()
 	})
 }
 

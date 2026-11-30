@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -298,7 +299,7 @@ func BenchmarkActivityInvolvesMeHotPullRequest(b *testing.B) {
 // reads used during synchronization and comment editing.
 func BenchmarkPullSyncEventReads(b *testing.B) {
 	for _, count := range []int{10000, 100000} {
-		b.Run(fmt.Sprint(count), func(b *testing.B) {
+		b.Run(strconv.Itoa(count), func(b *testing.B) {
 			path := seedHotReadDatabase(b, 1, 1, count)
 			d := openHotReadDB(b, path, hotReadVariants()[3])
 			ctx := b.Context()
@@ -311,16 +312,18 @@ func BenchmarkPullSyncEventReads(b *testing.B) {
 				`SELECT * FROM forge_mr_events WHERE merge_request_id = 1 AND event_type = 'commit' ORDER BY created_at DESC`,
 				`SELECT platform_id, metadata_json FROM forge_mr_events WHERE merge_request_id = 1 AND event_type = 'issue_comment' AND platform_id IS NOT NULL AND json_valid(metadata_json) AND json_extract(metadata_json, '$.provider_hidden') = 1`,
 			} {
-				rows, err := d.ReadDB().QueryContext(ctx, "EXPLAIN QUERY PLAN "+query)
-				require.NoError(b, err)
-				for rows.Next() {
-					var id, parent, unused int
-					var detail string
-					require.NoError(b, rows.Scan(&id, &parent, &unused, &detail))
-					b.Log(detail)
-				}
-				require.NoError(b, rows.Err())
-				require.NoError(b, rows.Close())
+				func() {
+					rows, err := d.ReadDB().QueryContext(ctx, "EXPLAIN QUERY PLAN "+query)
+					require.NoError(b, err)
+					defer rows.Close()
+					for rows.Next() {
+						var id, parent, unused int
+						var detail string
+						require.NoError(b, rows.Scan(&id, &parent, &unused, &detail))
+						b.Log(detail)
+					}
+					require.NoError(b, rows.Err())
+				}()
 			}
 			var mrID int64
 			require.NoError(b, d.ReadDB().QueryRowContext(ctx, `SELECT id FROM forge_merge_requests LIMIT 1`).Scan(&mrID))

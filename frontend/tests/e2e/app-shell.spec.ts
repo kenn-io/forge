@@ -34,6 +34,46 @@ test("header theme toggle flips dark mode in the live shell", async ({ page }) =
   await expect(root).not.toHaveClass(/dark/);
 });
 
+// The root canvas shows wherever the body has not painted yet (resizes,
+// view switches, repaints). If index.html's pre-paint color outranks or
+// drifts from the theme canvas, those moments flash a second shade.
+test("root canvas matches the body background in every theme", async ({ page }) => {
+  const backgrounds = () =>
+    page.evaluate(() => ({
+      root: getComputedStyle(document.documentElement).backgroundColor,
+      body: getComputedStyle(document.body).backgroundColor,
+    }));
+  const themes = [
+    { label: "light", colorScheme: "light", stored: {} },
+    { label: "dark", colorScheme: "dark", stored: {} },
+    { label: "high-contrast dark", colorScheme: "dark", stored: { "kenn-forge-theme-high-contrast": "true" } },
+    { label: "e-reader", colorScheme: "dark", stored: { "kenn-forge-theme-name": "e-reader" } },
+  ] as const;
+
+  for (const theme of themes) {
+    await page.emulateMedia({ colorScheme: theme.colorScheme });
+    await page.goto("/");
+    await page.evaluate((stored) => {
+      localStorage.clear();
+      for (const [key, value] of Object.entries(stored)) localStorage.setItem(key, value);
+    }, theme.stored);
+    await page.reload();
+    await expect(page.getByTitle("Toggle theme")).toBeVisible();
+
+    const { root, body } = await backgrounds();
+    expect(body, theme.label).not.toBe("rgba(0, 0, 0, 0)");
+    expect(root, theme.label).toBe(body);
+  }
+
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  await page.getByTitle("Toggle theme").click();
+  await expect(page.locator("html")).toHaveClass(/dark/);
+  const toggled = await backgrounds();
+  expect(toggled.root).toBe(toggled.body);
+});
+
 test("loads bundled Inter and MesloLGS NF fonts across themes", async ({ page }) => {
   await page.goto("/pulls");
   await expect(page.getByText("Add browser regression coverage")).toBeVisible();

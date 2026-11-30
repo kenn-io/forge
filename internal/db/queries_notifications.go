@@ -620,6 +620,20 @@ func (d *DB) ListNotifications(ctx context.Context, opts ListNotificationsOpts) 
 	return notifications, rows.Err()
 }
 
+const notificationSummaryQuery = `SELECT g.reason,
+	COALESCE(r.platform_host || '/' || r.owner_key || '/' || r.name_key,
+		g.platform_host || '/' || g.repo_owner || '/' || g.repo_name),
+	g.count, g.active, g.unread, g.done
+FROM (
+	SELECT n.repo_id, n.platform, n.platform_host, n.repo_owner, n.repo_name, n.reason,
+		COUNT(*) AS count,
+		SUM(CASE WHEN n.done_at IS NULL THEN 1 ELSE 0 END) AS active,
+		SUM(CASE WHEN n.done_at IS NULL AND n.unread = 1 THEN 1 ELSE 0 END) AS unread,
+		SUM(CASE WHEN n.done_at IS NOT NULL THEN 1 ELSE 0 END) AS done
+	FROM forge_notification_items n WHERE %s
+	GROUP BY n.repo_id, n.platform, n.platform_host, n.repo_owner, n.repo_name, n.reason
+) g LEFT JOIN forge_repos r ON r.id = g.repo_id`
+
 func (d *DB) NotificationSummary(ctx context.Context, opts ListNotificationsOpts) (NotificationSummary, error) {
 	opts.State = "all"
 	where, args, err := notificationWhere(opts)
@@ -627,43 +641,26 @@ func (d *DB) NotificationSummary(ctx context.Context, opts ListNotificationsOpts
 		return NotificationSummary{}, err
 	}
 	summary := NotificationSummary{ByReason: map[string]int{}, ByRepo: map[string]int{}}
-	row := d.roQueryRowContext(ctx, "SELECT\n\t\tCOALESCE(SUM(CASE WHEN n.done_at IS NULL THEN 1 ELSE 0 END), 0),\n\t\tCOALESCE(SUM(CASE WHEN n.done_at IS NULL AND n.unread = 1 THEN 1 ELSE 0 END), 0),\n\t\tCOALESCE(SUM(CASE WHEN n.done_at IS NOT NULL THEN 1 ELSE 0 END), 0)\n\t\tFROM forge_notification_items n WHERE "+where, args...)
-	if err := row.Scan(&summary.TotalActive, &summary.Unread, &summary.Done); err != nil {
-		return summary, fmt.Errorf("notification summary totals: %w", err)
-	}
-	if err := scanNotificationCounts(ctx, d.roStmts, fmt.Sprintf("SELECT n.reason, COUNT(*) FROM forge_notification_items n WHERE %s GROUP BY n.reason", where), args, summary.ByReason); err != nil {
-		return summary, err
-	}
 	// Linked rows group under their canonical route so renames don't split
 	// counts between old and new names; cached fields serve unlinked rows.
-	if err := scanNotificationCounts(ctx, d.roStmts, fmt.Sprintf(`SELECT
-		COALESCE(
-			r.platform_host || '/' || r.owner_key || '/' || r.name_key,
-			n.platform_host || '/' || n.repo_owner || '/' || n.repo_name
-		), COUNT(*)
-		FROM forge_notification_items n
-		LEFT JOIN forge_repos r ON r.id = n.repo_id
-		WHERE %s GROUP BY 1`, where), args, summary.ByRepo); err != nil {
-		return summary, err
-	}
-	return summary, nil
-}
-
-func scanNotificationCounts(ctx context.Context, q queryer, query string, args []any, out map[string]int) error {
-	rows, err := q.QueryContext(ctx, query, args...)
+	rows, err := d.roQueryContext(ctx, fmt.Sprintf(notificationSummaryQuery, where), args...)
 	if err != nil {
-		return fmt.Errorf("notification summary counts: %w", err)
+		return summary, fmt.Errorf("notification summary: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var key string
-		var count int
-		if err := rows.Scan(&key, &count); err != nil {
-			return fmt.Errorf("scan notification count: %w", err)
+		var reason, repo string
+		var count, active, unread, done int
+		if err := rows.Scan(&reason, &repo, &count, &active, &unread, &done); err != nil {
+			return summary, fmt.Errorf("scan notification summary: %w", err)
 		}
-		out[key] = count
+		summary.TotalActive += active
+		summary.Unread += unread
+		summary.Done += done
+		summary.ByReason[reason] += count
+		summary.ByRepo[repo] += count
 	}
-	return rows.Err()
+	return summary, rows.Err()
 }
 
 func (d *DB) MarkNotificationsDone(ctx context.Context, ids []int64, doneAt time.Time, markRead bool) ([]int64, error) {

@@ -1,6 +1,9 @@
 package db
 
 import (
+	"database/sql"
+	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -265,6 +268,35 @@ func TestNotificationSummaryIgnoresListState(t *testing.T) {
 		"comment":          1,
 		"review_requested": 1,
 	}, summary.ByReason)
+}
+
+func TestNotificationSummaryUsesCoveringIndex(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "upgrade.db")
+	openAtVersionForTest(t, path, 103, func(*sql.DB) {})
+	d, err := Open(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, d.Close()) })
+	repoID := seedNotificationRepo(t, d)
+	otherID, err := seedTestRepo(t.Context(), d, GitHubRepoIdentity("github.com", "acme", "other"))
+	require.NoError(t, err)
+	var notifications []Notification
+	for i := range 400 {
+		n := notificationFixture(fmt.Sprintf("thread-%d", i), "mention", time.Now().UTC())
+		if i%2 == 0 {
+			n.RepoID = &repoID
+		} else {
+			n.RepoID = &otherID
+			n.RepoName = "other"
+		}
+		notifications = append(notifications, n)
+	}
+	require.NoError(t, d.UpsertNotifications(t.Context(), notifications))
+	require.NoError(t, d.Optimize(t.Context()))
+	where, args, err := notificationWhere(ListNotificationsOpts{State: "all"})
+	require.NoError(t, err)
+	plan := strings.Join(explainQueryPlan(t, d.ro, fmt.Sprintf(notificationSummaryQuery, where), args...), " | ")
+	assert.Contains(t, plan, "USING COVERING INDEX idx_forge_notification_items_summary")
+	assert.NotContains(t, plan, "TEMP B-TREE FOR GROUP BY")
 }
 
 func TestNotificationsReadQueuesWithoutDone(t *testing.T) {

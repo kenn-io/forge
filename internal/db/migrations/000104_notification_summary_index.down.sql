@@ -1,0 +1,1 @@
+DROP INDEX idx_forge_notification_items_summary;

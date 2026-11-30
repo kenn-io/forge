@@ -1092,6 +1092,87 @@ describe("createRepoBrowserStore", () => {
     expect(store.isBlobLoading()).toBe(false);
     expect(store.getError()).toBe("git object not found");
   });
+
+  it("loads tree and initial file concurrently with refs when opening an explicit commit ref", async () => {
+    const commitSha = "a".repeat(40);
+    const refsDeferred = deferredResponse();
+    const base = testClient();
+    const client = {
+      GET: vi.fn((path: string, options?: TestGetOptions) => {
+        const url = testURL(path, options);
+        if (url === "/repo/github/acme/widgets/browser/refs?repo_path=acme%2Fwidgets") {
+          return refsDeferred.promise;
+        }
+        if (
+          url === `/repo/github/acme/widgets/browser/tree?repo_path=acme%2Fwidgets&ref_type=commit&ref_sha=${commitSha}`
+        ) {
+          return Promise.resolve({
+            data: {
+              repo,
+              ref: { type: "commit", name: "", sha: commitSha, stale: false },
+              entries: [{ path: "README.md", type: "blob", size: 12 }],
+              truncated: false,
+            },
+            response: new Response(null, { status: 200 }),
+          });
+        }
+        if (
+          url ===
+          `/repo/github/acme/widgets/browser/blob?repo_path=acme%2Fwidgets&ref_type=commit&ref_sha=${commitSha}&path=README.md`
+        ) {
+          return Promise.resolve(blobResponse("README.md", "# Commit snapshot\n"));
+        }
+        if (
+          url ===
+          `/repo/github/acme/widgets/browser/history?repo_path=acme%2Fwidgets&ref_type=commit&ref_sha=${commitSha}&path=README.md`
+        ) {
+          return Promise.resolve(historyResponse("README.md", "commit snapshot"));
+        }
+        if (
+          url ===
+          `/repo/github/acme/widgets/browser/last-changed?repo_path=acme%2Fwidgets&ref_type=commit&ref_sha=${commitSha}&path=README.md`
+        ) {
+          return Promise.resolve({
+            data: {
+              repo,
+              ref: { type: "commit", name: "", sha: commitSha, stale: false },
+              commits: { "README.md": commit("commit snapshot") },
+            },
+            response: new Response(null, { status: 200 }),
+          });
+        }
+        return base.GET(path, options);
+      }),
+    } as unknown as TestClient;
+    const store = createTestRepoBrowserStore(client);
+
+    const pending = runStoreEffect(
+      store.loadRepo(repo, {
+        ref: { type: "commit", name: "", sha: commitSha, stale: false },
+      }),
+    );
+
+    await vi.waitFor(() => {
+      expect(store.getBlob()?.content).toBe("# Commit snapshot\n");
+    });
+    expect(store.getRefs()).toEqual([]);
+
+    refsDeferred.resolve({
+      data: {
+        repo,
+        refs: [{ type: "branch", name: "main", sha: "main-sha", stale: false }],
+        default_ref: { type: "branch", name: "main", sha: "main-sha", stale: false },
+      },
+      response: new Response(null, { status: 200 }),
+    });
+    await pending;
+
+    expect(store.getRefs().map((ref) => ref.name)).toEqual(["main"]);
+    expect(store.getDefaultRef()?.name).toBe("main");
+    expect(store.getSelectedRef()).toEqual({ type: "commit", name: "", sha: commitSha, stale: false });
+    expect(store.getBlob()?.content).toBe("# Commit snapshot\n");
+    expect(store.isLoading()).toBe(false);
+  });
 });
 
 function testURL(path: string, options?: TestGetOptions): string {

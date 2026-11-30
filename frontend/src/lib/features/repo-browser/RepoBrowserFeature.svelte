@@ -175,12 +175,13 @@
     if (nextRepoLoadKey !== repoLoadKey && nextRepoLoadKey !== repoLoadAliasKey) {
       repoLoadKey = nextRepoLoadKey;
       repoLoadAliasKey = "";
-      loadRoute(route);
+      untrack(() => loadRoute(route));
       return;
     }
     const currentPath = untrack(() => store.getSelectedPath());
     if (route.path && route.path !== currentPath) {
-      syncRoutePath(route.path);
+      const nextPath = route.path;
+      untrack(() => syncRoutePath(nextPath));
     }
     const nextMode = routeViewMode(route);
     const currentMode = untrack(() => store.getViewMode());

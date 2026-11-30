@@ -126,6 +126,141 @@ func TestEnsureRepoBrowserCloneDoesNotFetchTagsForExistingClone(t *testing.T) {
 	assert.NotContains(refs, RepoBrowserRef{Type: RepoBrowserRefTag, Name: "v1.0.0", SHA: mainSHA})
 }
 
+func TestEnsureRepoBrowserCloneSkipsPullRefsAndFetchesOnce(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	dir := t.TempDir()
+	remote := filepath.Join(dir, "remote.git")
+	commitTestRun(t, dir, "git", "init", "--bare", "--initial-branch=main", remote)
+
+	work := filepath.Join(dir, "work")
+	commitTestRun(t, dir, "git", "clone", remote, work)
+	commitTestRun(t, work, "git", "config", "user.email", "alice@example.com")
+	commitTestRun(t, work, "git", "config", "user.name", "Alice")
+	require.NoError(os.WriteFile(filepath.Join(work, "README.md"), []byte("# Widgets\n"), 0o644))
+	commitTestRun(t, work, "git", "add", ".")
+	commitTestRun(t, work, "git", "commit", "-m", "initial")
+	mainSHA := gitSHA(t, work, "HEAD")
+	commitTestRun(t, work, "git", "push", "origin", "main")
+
+	commitTestRun(t, work, "git", "checkout", "-b", "release")
+	require.NoError(os.WriteFile(filepath.Join(work, "release.txt"), []byte("release\n"), 0o644))
+	commitTestRun(t, work, "git", "add", ".")
+	commitTestRun(t, work, "git", "commit", "-m", "release branch")
+	releaseSHA := gitSHA(t, work, "HEAD")
+	commitTestRun(t, work, "git", "push", "origin", "HEAD:refs/heads/release")
+
+	// Lightweight tag on main and annotated tag on an unbranched commit.
+	commitTestRun(t, work, "git", "tag", "v1.0.0", mainSHA)
+	commitTestRun(t, work, "git", "checkout", "--detach", mainSHA)
+	require.NoError(os.WriteFile(filepath.Join(work, "tagged-only.txt"), []byte("tagged\n"), 0o644))
+	commitTestRun(t, work, "git", "add", ".")
+	commitTestRun(t, work, "git", "commit", "-m", "tagged only")
+	taggedOnlySHA := gitSHA(t, work, "HEAD")
+	commitTestRun(t, work, "git", "tag", "-a", "v1.1.0", "-m", "annotated release", taggedOnlySHA)
+	commitTestRun(t, work, "git", "push", "origin", "refs/tags/v1.0.0", "refs/tags/v1.1.0")
+
+	// PR-only commit that is not reachable from any branch or tag.
+	commitTestRun(t, work, "git", "checkout", "--detach", mainSHA)
+	require.NoError(os.WriteFile(filepath.Join(work, "pr-only.txt"), []byte("pr only\n"), 0o644))
+	commitTestRun(t, work, "git", "add", ".")
+	commitTestRun(t, work, "git", "commit", "-m", "pr only")
+	prOnlySHA := gitSHA(t, work, "HEAD")
+	commitTestRun(t, work, "git", "push", "origin", "HEAD:refs/pull/1/head")
+
+	routes := &callbackRepoBrowserRouteResolver{}
+	mgr := New(filepath.Join(dir, "clones"), routes)
+	repo := RepoBrowserRepoRef{
+		Provider:  "github",
+		Host:      "github.com",
+		Owner:     "acme",
+		Name:      "widgets",
+		RepoPath:  "acme/widgets",
+		RemoteURL: remote,
+	}
+
+	require.NoError(mgr.EnsureRepoBrowserClone(t.Context(), repo))
+	assert.Equal(int64(1), routes.calls.Load(), "initial browser clone should run a single networked git clone")
+
+	refs, defaultRef, truncated, err := mgr.ListRepoBrowserRefs(t.Context(), repo, "")
+	require.NoError(err)
+	assert.False(truncated)
+	assert.Equal(RepoBrowserRef{Type: RepoBrowserRefBranch, Name: "main", SHA: mainSHA}, defaultRef)
+	assert.Contains(refs, RepoBrowserRef{Type: RepoBrowserRefBranch, Name: "main", SHA: mainSHA})
+	assert.Contains(refs, RepoBrowserRef{Type: RepoBrowserRefBranch, Name: "release", SHA: releaseSHA})
+	assert.Contains(refs, RepoBrowserRef{Type: RepoBrowserRefTag, Name: "v1.0.0", SHA: mainSHA})
+	assert.Contains(refs, RepoBrowserRef{Type: RepoBrowserRefTag, Name: "v1.1.0", SHA: taggedOnlySHA})
+
+	resolvedTagCommit, err := mgr.ResolveRepoBrowserRef(t.Context(), repo, RepoBrowserRef{
+		Type: RepoBrowserRefCommit,
+		SHA:  taggedOnlySHA,
+	})
+	require.NoError(err)
+	assert.Equal(taggedOnlySHA, resolvedTagCommit.SHA)
+
+	clonePath, err := mgr.repoBrowserClonePath(repo)
+	require.NoError(err)
+	pullRefsOut, err := mgr.git(t.Context(), clonePath, "for-each-ref", "refs/pull")
+	require.NoError(err)
+	assert.Empty(strings.TrimSpace(string(pullRefsOut)))
+	_, err = mgr.ResolveRepoBrowserRef(t.Context(), repo, RepoBrowserRef{
+		Type: RepoBrowserRefCommit,
+		SHA:  prOnlySHA,
+	})
+	require.ErrorIs(err, ErrNotFound)
+
+	fetchOut, err := mgr.git(t.Context(), clonePath, "config", "--get-all", "remote.origin.fetch")
+	require.NoError(err)
+	assert.Equal([]string{remoteTrackingRefspec}, strings.Fields(string(fetchOut)))
+
+	// A subsequent refresh picks up new branches and tags without fetching refs/pull/*.
+	commitTestRun(t, work, "git", "checkout", "-b", "next", mainSHA)
+	require.NoError(os.WriteFile(filepath.Join(work, "next.txt"), []byte("next\n"), 0o644))
+	commitTestRun(t, work, "git", "add", ".")
+	commitTestRun(t, work, "git", "commit", "-m", "next branch")
+	nextSHA := gitSHA(t, work, "HEAD")
+	commitTestRun(t, work, "git", "tag", "v2.0.0", nextSHA)
+	commitTestRun(t, work, "git", "push", "origin", "HEAD:refs/heads/next", "refs/tags/v2.0.0")
+	commitTestRun(t, work, "git", "push", "origin", prOnlySHA+":refs/pull/2/head")
+
+	require.NoError(mgr.RefreshRepoBrowserClone(t.Context(), repo))
+	refs, _, _, err = mgr.ListRepoBrowserRefs(t.Context(), repo, "main")
+	require.NoError(err)
+	assert.Contains(refs, RepoBrowserRef{Type: RepoBrowserRefBranch, Name: "next", SHA: nextSHA})
+	assert.Contains(refs, RepoBrowserRef{Type: RepoBrowserRefTag, Name: "v2.0.0", SHA: nextSHA})
+
+	pullRefsOut, err = mgr.git(t.Context(), clonePath, "for-each-ref", "refs/pull")
+	require.NoError(err)
+	assert.Empty(strings.TrimSpace(string(pullRefsOut)))
+}
+
+func TestRefreshRepoBrowserClonePrunesLegacyPullRefs(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	mgr, repo, work := setupRepoBrowserTestRepo(t)
+	mainSHA := gitSHA(t, work, "main")
+
+	clonePath, err := mgr.repoBrowserClonePath(repo)
+	require.NoError(err)
+	_, err = mgr.git(t.Context(), clonePath, "config", "--add", "remote.origin.fetch", pullRefspec)
+	require.NoError(err)
+	_, err = mgr.git(t.Context(), clonePath, "update-ref", "refs/pull/42/head", mainSHA)
+	require.NoError(err)
+
+	require.NoError(mgr.EnsureRepoBrowserClone(t.Context(), repo))
+	fetchOut, err := mgr.git(t.Context(), clonePath, "config", "--get-all", "remote.origin.fetch")
+	require.NoError(err)
+	assert.Equal([]string{remoteTrackingRefspec}, strings.Fields(string(fetchOut)))
+
+	require.NoError(mgr.RefreshRepoBrowserClone(t.Context(), repo))
+	pullRefsOut, err := mgr.git(t.Context(), clonePath, "for-each-ref", "refs/pull")
+	require.NoError(err)
+	assert.Empty(strings.TrimSpace(string(pullRefsOut)))
+	fetchOut, err = mgr.git(t.Context(), clonePath, "config", "--get-all", "remote.origin.fetch")
+	require.NoError(err)
+	assert.Equal([]string{remoteTrackingRefspec}, strings.Fields(string(fetchOut)))
+}
+
 func TestRefreshRepoBrowserCloneRequiresGiteaHTTPAcknowledgement(t *testing.T) {
 	require := require.New(t)
 	root := t.TempDir()

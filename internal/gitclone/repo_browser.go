@@ -978,21 +978,18 @@ func (m *Manager) refreshRepoBrowserClone(
 			return nil, err
 		}
 		if !seeded {
-			err = m.cloneBare(
-				opCtx, repo.Provider, repo.Host, repo.Owner, repo.Name,
-				staging, repo.RemoteURL, nil,
-			)
+			err = m.cloneRepoBrowserBare(opCtx, repo, staging)
 		} else {
 			err = m.fetch(
 				opCtx, repo.Provider, repo.Host, repo.Owner, repo.Name, staging,
 			)
+			if err == nil {
+				err = m.fetchRepoBrowserTags(
+					opCtx, repo.Provider, repo.Host, repo.Owner, repo.Name, staging,
+				)
+			}
 		}
 		if err != nil {
-			return nil, m.discardRepoBrowserStaging(staging, err)
-		}
-		if err := m.fetchRepoBrowserTags(
-			opCtx, repo.Provider, repo.Host, repo.Owner, repo.Name, staging,
-		); err != nil {
 			return nil, m.discardRepoBrowserStaging(staging, err)
 		}
 		moved, err := m.publishRepoBrowserStaging(opCtx, repo, staging, dir)
@@ -1070,12 +1067,15 @@ func (m *Manager) prepareRepoBrowserStaging(
 	}
 	_, _ = m.git(ctx, staging, "config", "--unset-all", "remote.origin.fetch")
 	_, _ = m.git(ctx, staging, "config", "--unset", "remote.origin.mirror")
-	for _, refspec := range defaultRefspecs() {
+	for _, refspec := range repoBrowserRefspecs() {
 		if _, err := m.git(
 			ctx, staging, "config", "--add", "remote.origin.fetch", refspec,
 		); err != nil {
 			return fail(fmt.Errorf("add repo browser staging refspec %q: %w", refspec, err))
 		}
+	}
+	if err := m.deleteRepoBrowserPullRefs(ctx, staging); err != nil {
+		return fail(err)
 	}
 	return staging, true, nil
 }
@@ -1183,7 +1183,7 @@ func (m *Manager) RegisterExistingRepoBrowserClone(ctx context.Context, repo Rep
 			return false, err
 		}
 	}
-	m.ensureRefspecs(ctx, dir)
+	m.ensureRepoBrowserRefspecs(ctx, dir)
 	m.registerRepoBrowserRepo(repo)
 	return true, nil
 }
@@ -1217,8 +1217,148 @@ func (m *Manager) ensureRepoBrowserCloneLocal(ctx context.Context, repo RepoBrow
 			return err
 		}
 	}
-	m.ensureRefspecs(ctx, dir)
+	m.ensureRepoBrowserRefspecs(ctx, dir)
 	unlock()
+	return nil
+}
+
+func repoBrowserRefspecs() []string {
+	return []string{remoteTrackingRefspec}
+}
+
+func (m *Manager) cloneRepoBrowserBare(
+	ctx context.Context,
+	repo RepoBrowserRepoRef,
+	clonePath string,
+) error {
+	if err := os.MkdirAll(filepath.Dir(clonePath), 0o755); err != nil {
+		return fmt.Errorf("mkdir for repo browser clone: %w", err)
+	}
+	slog.Info("cloning bare repo", "path", clonePath)
+	_, err := retryTransient(ctx, "git clone --bare", func() ([]byte, error) {
+		if err := os.RemoveAll(clonePath); err != nil {
+			return nil, fmt.Errorf("cleanup partial clone: %w", err)
+		}
+		return m.gitCloneBare(
+			ctx, repo.Provider, repo.Host, repo.Owner, repo.Name,
+			clonePath, repo.RemoteURL, nil,
+		)
+	})
+	if err != nil {
+		return fmt.Errorf("git clone --bare: %w", err)
+	}
+
+	// Browser clones only browse branches, tags, and their commits.
+	// Omit pullRefspec so initial clones and refreshes never download
+	// historical refs/pull/*/head objects, and materialize origin tracking
+	// refs locally from the branches git clone --bare already fetched.
+	for _, refspec := range repoBrowserRefspecs() {
+		if _, err := m.git(ctx, clonePath,
+			"config", "--add", "remote.origin.fetch", refspec); err != nil {
+			return fmt.Errorf("add repo browser fetch refspec %q: %w", refspec, err)
+		}
+	}
+	return m.materializeRepoBrowserOriginRefs(ctx, clonePath)
+}
+
+func (m *Manager) materializeRepoBrowserOriginRefs(ctx context.Context, dir string) error {
+	out, err := m.git(ctx, dir, "for-each-ref", "--format=%(refname)%00%(objectname)", "refs/heads")
+	if err != nil {
+		return fmt.Errorf("list repo browser cloned branches: %w", err)
+	}
+	branches := make(map[string]bool)
+	var stdin bytes.Buffer
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if line == "" {
+			continue
+		}
+		refName, sha, ok := strings.Cut(line, "\x00")
+		if !ok || sha == "" {
+			continue
+		}
+		branch, ok := strings.CutPrefix(refName, "refs/heads/")
+		if !ok || branch == "" {
+			continue
+		}
+		branches[branch] = true
+		stdin.WriteString("update ")
+		stdin.WriteString(remoteBranchRef(branch))
+		stdin.WriteByte(0)
+		stdin.WriteString(sha)
+		stdin.WriteString("\x00\x00")
+	}
+	if stdin.Len() > 0 {
+		if _, err := m.gitWithInput(ctx, dir, stdin.Bytes(), "update-ref", "-z", "--stdin"); err != nil {
+			return fmt.Errorf("materialize repo browser origin refs: %w", err)
+		}
+	}
+	if headOut, err := m.git(ctx, dir, "symbolic-ref", "--quiet", "HEAD"); err == nil {
+		headRef := strings.TrimSpace(string(headOut))
+		if branch, ok := strings.CutPrefix(headRef, "refs/heads/"); ok && branches[branch] {
+			if _, err := m.git(ctx, dir,
+				"symbolic-ref", "refs/remotes/origin/HEAD", remoteBranchRef(branch),
+			); err != nil {
+				return fmt.Errorf("set repo browser origin HEAD: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
+func (m *Manager) ensureRepoBrowserRefspecs(ctx context.Context, clonePath string) {
+	out, _ := m.git(ctx, clonePath, "config", "--get-all", "remote.origin.fetch")
+	existing := make(map[string]bool)
+	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			existing[line] = true
+		}
+	}
+	for _, unwanted := range []string{legacyBranchRefspec, pullRefspec, gitlabMergeRequestRefspec} {
+		if !existing[unwanted] {
+			continue
+		}
+		if _, err := m.git(
+			ctx, clonePath,
+			"config", "--fixed-value", "--unset-all",
+			"remote.origin.fetch", unwanted,
+		); err != nil {
+			slog.Warn("failed to remove unwanted refspec from repo browser clone",
+				"path", clonePath, "refspec", unwanted, "err", err)
+		} else {
+			delete(existing, unwanted)
+		}
+	}
+	for _, refspec := range repoBrowserRefspecs() {
+		if existing[refspec] {
+			continue
+		}
+		if _, err := m.git(ctx, clonePath,
+			"config", "--add", "remote.origin.fetch", refspec); err != nil {
+			slog.Warn("failed to add refspec to repo browser clone",
+				"path", clonePath, "refspec", refspec, "err", err)
+		}
+	}
+}
+
+func (m *Manager) deleteRepoBrowserPullRefs(ctx context.Context, dir string) error {
+	out, err := m.git(ctx, dir, "for-each-ref", "--format=%(refname)", "refs/pull")
+	if err != nil {
+		return fmt.Errorf("list repo browser pull refs: %w", err)
+	}
+	var stdin bytes.Buffer
+	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+		if ref := strings.TrimSpace(line); ref != "" {
+			stdin.WriteString("delete ")
+			stdin.WriteString(ref)
+			stdin.WriteString("\x00\x00")
+		}
+	}
+	if stdin.Len() == 0 {
+		return nil
+	}
+	if _, err := m.gitWithInput(ctx, dir, stdin.Bytes(), "update-ref", "-z", "--stdin"); err != nil {
+		return fmt.Errorf("prune repo browser pull refs: %w", err)
+	}
 	return nil
 }
 

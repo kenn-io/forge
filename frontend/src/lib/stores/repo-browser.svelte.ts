@@ -158,6 +158,59 @@ export function createRepoBrowserStore() {
   ) {
     return Effect.gen(function* () {
       const workflow = yield* RepoBrowserWorkflow;
+      const explicitRef = initial?.ref;
+      const canLoadTreeConcurrently =
+        explicitRef !== undefined && (explicitRef.type === "commit" || Boolean(explicitRef.sha));
+      const refsRequest = executeGeneratedApiRequest("GET repository refs", (client, signal) =>
+        providerUsesHostRoute(nextRepo)
+          ? client.RepositoriesService.listRepoBrowserRefsOnHost(
+              { ...providerHostRouteParams(nextRepo) },
+              { repo_path: nextRepo.repoPath },
+              { signal },
+            )
+          : client.RepositoriesService.listRepoBrowserRefs(
+              { ...providerRouteParams(nextRepo) },
+              { repo_path: nextRepo.repoPath },
+              { signal },
+            ),
+      ).pipe(retryIdempotentRead);
+      const treeRequest = loadTree(workflow, owner, initial?.path ?? null, initial?.path ? "retain" : "fallback").pipe(
+        Effect.catch((failure) =>
+          active(owner).pipe(
+            Effect.andThen(
+              Effect.sync(() => {
+                error = readErrorMessage(failure, "failed to load repository tree");
+                clearTreeData();
+              }),
+            ),
+          ),
+        ),
+      );
+      const loadBody = canLoadTreeConcurrently
+        ? Effect.all(
+            [
+              refsRequest.pipe(
+                Effect.tap((response: RepoBrowserRefsResponse) =>
+                  active(owner).pipe(
+                    Effect.andThen(
+                      Effect.sync(() => {
+                        refs = response.refs ?? [];
+                        defaultRef = response.default_ref;
+                      }),
+                    ),
+                  ),
+                ),
+              ),
+              treeRequest,
+            ],
+            { concurrency: "unbounded", discard: true },
+          )
+        : refsRequest.pipe(
+            Effect.tap((response: RepoBrowserRefsResponse) =>
+              active(owner).pipe(Effect.andThen(Effect.sync(() => applyRefs(response, explicitRef)))),
+            ),
+            Effect.andThen(treeRequest),
+          );
       return yield* workflow.repo(
         owner,
         active(owner)
@@ -168,42 +221,14 @@ export function createRepoBrowserStore() {
                 loading = true;
                 error = null;
                 clearRepoData();
+                if (canLoadTreeConcurrently) {
+                  selectedRef = explicitRef;
+                }
               }),
             ),
           )
           .pipe(
-            Effect.andThen(
-              executeGeneratedApiRequest("GET repository refs", (client, signal) =>
-                providerUsesHostRoute(nextRepo)
-                  ? client.RepositoriesService.listRepoBrowserRefsOnHost(
-                      { ...providerHostRouteParams(nextRepo) },
-                      { repo_path: nextRepo.repoPath },
-                      { signal },
-                    )
-                  : client.RepositoriesService.listRepoBrowserRefs(
-                      { ...providerRouteParams(nextRepo) },
-                      { repo_path: nextRepo.repoPath },
-                      { signal },
-                    ),
-              ).pipe(retryIdempotentRead),
-            ),
-            Effect.tap((response: RepoBrowserRefsResponse) =>
-              active(owner).pipe(Effect.andThen(Effect.sync(() => applyRefs(response, initial?.ref)))),
-            ),
-            Effect.andThen(
-              loadTree(workflow, owner, initial?.path ?? null, initial?.path ? "retain" : "fallback").pipe(
-                Effect.catch((failure) =>
-                  active(owner).pipe(
-                    Effect.andThen(
-                      Effect.sync(() => {
-                        error = readErrorMessage(failure, "failed to load repository tree");
-                        clearTreeData();
-                      }),
-                    ),
-                  ),
-                ),
-              ),
-            ),
+            Effect.andThen(loadBody),
             Effect.tapError((failure) =>
               active(owner).pipe(
                 Effect.andThen(
@@ -358,6 +383,7 @@ export function createRepoBrowserStore() {
             Effect.tap(() => active(owner)),
             Effect.tap((response: RepoBrowserLastChangedResponse) =>
               Effect.sync(() => {
+                if (!selectedRef) return;
                 Object.assign(commits, response.commits ?? {});
                 lastChanged = { ...commits };
               }),

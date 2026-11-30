@@ -210,9 +210,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@v10.4.0
         with:
-          version: "0.13.6"
+          version: "0.13.9"
           enable-cache: false
 
       - name: Restore Bun package cache
@@ -276,7 +276,7 @@ jobs:
       - name: Setup Vite+
         uses: voidzero-dev/setup-vp@v1.22.0
         with:
-          version: "1.5.0"
+          version: "1.7.0"
           node-version-file: package.json
           cache: false
           run-install: false
@@ -284,9 +284,9 @@ jobs:
       - name: Install root dependencies
         run: kit-retry 3 5 vp install
 
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@v10.4.0
         with:
-          version: "0.13.6"
+          version: "0.13.9"
           enable-cache: false
 
       - name: Build the website and documentation
@@ -322,7 +322,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -339,7 +339,7 @@ jobs:
       - name: Setup Vite+
         uses: voidzero-dev/setup-vp@v1.22.0
         with:
-          version: "1.5.0"
+          version: "1.7.0"
           node-version-file: package.json
           cache: false
           run-install: false
@@ -364,7 +364,7 @@ jobs:
         run: ./node_modules/.bin/vp run -w check
 
       # MISE_ENV matches the Go test jobs so both restore the same tool cache.
-      - uses: jdx/mise-action@v5.2.7
+      - uses: jdx/mise-action@v5.3.0
         if: matrix.lane != 'frontend'
         with:
           cache_save: ${{ github.ref == 'refs/heads/main' }}
@@ -423,7 +423,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -435,7 +435,7 @@ jobs:
 
       # glab and fj back the provider CLI credential tests, which skip when
       # the binary is absent and would otherwise never run in CI.
-      - uses: jdx/mise-action@v5.2.7
+      - uses: jdx/mise-action@v5.3.0
         with:
           cache_save: ${{ github.ref == 'refs/heads/main' }}
         env:
@@ -555,7 +555,7 @@ jobs:
       - name: Setup Vite+
         uses: voidzero-dev/setup-vp@v1.22.0
         with:
-          version: "1.5.0"
+          version: "1.7.0"
           node-version-file: package.json
           cache: false
           run-install: false
@@ -603,7 +603,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -749,7 +749,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -872,7 +872,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -1077,7 +1077,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -1094,7 +1094,7 @@ jobs:
       - name: Setup Vite+
         uses: voidzero-dev/setup-vp@v1.22.0
         with:
-          version: "1.5.0"
+          version: "1.7.0"
           node-version-file: package.json
           cache: false
           run-install: false
@@ -1155,7 +1155,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -1406,7 +1406,7 @@ jobs:
           chmod +x "$PWD/cmd/e2e-server/e2e-server"
           echo "PLAYWRIGHT_E2E_SERVER_BINARY=$PWD/cmd/e2e-server/e2e-server" >> "$GITHUB_ENV"
 
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -1423,7 +1423,7 @@ jobs:
       - name: Setup Vite+
         uses: voidzero-dev/setup-vp@v1.22.0
         with:
-          version: "1.5.0"
+          version: "1.7.0"
           node-version-file: package.json
           cache: false
           run-install: false

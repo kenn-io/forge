@@ -67,10 +67,16 @@ for hub launch specs.
 - **Quick actions / handoffs (`POST .../runtime/agent-handoffs`):** validate
   inputs before waiting, use shared `agenthandoff.Deliver` pacing/retry, run on
   server-owned context (cancelled before HTTP drain), and deliver once to a
-  named `session_key` without launching a second runtime.
-- **Agent hooks (`codexhooks`, Kit profiles):** Kit owns hook config mutation
-  and normalization; never enable auto-approval. Reuse Codex approvals only for
-  identical hook hashes in sibling worktrees.
+  named `session_key` without launching a second runtime. Native prompt
+  arguments (Claude `--`, `agy --prompt-interactive`) are recorded as delivered
+  so startup dialogs cannot consume them and retries never paste them twice.
+- **Agent hooks and trust (`codexhooks`, `localruntime/agy.go`, Kit profiles):**
+  Kit owns hook config mutation and normalization; never enable auto-approval.
+  Reuse Codex approvals only for identical hook hashes in sibling worktrees.
+  Reuse `agy` workspace trust via a session-only `--settings` override without
+  mutating `~/.gemini/antigravity-cli/settings.json`; sibling trust reuse is
+  opt-in (`WithSiblingTrustReuse`) and never inherits from parent directories or
+  applies to fork/unknown-head PRs.
 - **External agent sessions (`external_sessions.go`):** non-Forge agents
   reporting hooks get an adopted workspace once their worktree matches an open
   PR head (sessions exiting without a workspace stay adoptable 1 hour). Forge

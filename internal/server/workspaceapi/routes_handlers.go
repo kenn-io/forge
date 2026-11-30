@@ -2891,7 +2891,13 @@ func (s *Handler) launchWorkspaceRuntimeService(
 		}
 		session, err = s.runtime.ResumeACPSession(ctx, summary.ID, summary.WorktreePath, targetKey, acpSessionID, chats, acpOptions)
 	} else {
-		session, err = s.runtime.LaunchWithInitialMessage(ctx, summary.ID, summary.WorktreePath, targetKey, initialMessage, acpOptions)
+		var launchOpts []localruntime.LaunchOption
+		if kind := mrHeadRepoKind(summary.ItemType, summary.MRHeadRepo); kind != mrHeadRepoKindFork && kind != mrHeadRepoKindUnknown {
+			launchOpts = append(launchOpts, localruntime.WithSiblingTrustReuse())
+		}
+		session, err = s.runtime.LaunchWithInitialMessage(
+			ctx, summary.ID, summary.WorktreePath, targetKey, initialMessage, acpOptions, launchOpts...,
+		)
 	}
 	if err != nil {
 		return localruntime.SessionInfo{}, workspaceRuntimeLaunchError(err)

@@ -240,6 +240,9 @@ func TestFilteredMREventReads(t *testing.T) {
 
 	all, err := database.ListMREvents(ctx, mrID)
 	require.NoError(t, err)
+	emptyType, err := database.ListMREventsOfType(ctx, mrID, "")
+	require.Error(t, err)
+	assert.Nil(t, emptyType)
 	commits, err := database.ListMREventsOfType(ctx, mrID, "commit")
 	require.NoError(t, err)
 	require.Len(t, commits, 2)

@@ -83,9 +83,6 @@ type commitOrderAssigner struct {
 func newCommitOrderAssigner(events []db.MREvent) commitOrderAssigner {
 	assigner := commitOrderAssigner{bySHA: map[string]int{}}
 	for _, event := range events {
-		if event.EventType != "commit" {
-			continue
-		}
 		order := commitMetadataOrder(event.MetadataJSON)
 		if order == 0 && event.ID > 0 {
 			order = int(event.ID)

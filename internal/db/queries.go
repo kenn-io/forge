@@ -1486,12 +1486,12 @@ func (d *DB) UpsertMergeRequestSnapshotWithLabels(
 	return d.UpsertMergeRequestSnapshotWithLabelsAndEventMetadata(ctx, mr, nil)
 }
 
-// MRCommitEventMetadataComputer derives metadata_json replacements (keyed by event
+// MREventMetadataComputer derives metadata_json replacements (keyed by event
 // dedupe key) from a transaction's own view of a merge request's stored
 // commit events. The parent snapshot upsert invokes it inside the snapshot
 // transaction, so the computation runs against event rows no concurrent
 // round can shift and its results land atomically with the snapshot.
-type MRCommitEventMetadataComputer func(mergeRequestID int64, events []MREvent) map[string]string
+type MREventMetadataComputer func(mergeRequestID int64, events []MREvent) map[string]string
 
 // UpsertMergeRequestSnapshotWithLabelsAndEventMetadata applies a parent
 // snapshot. terminalEventMetadata, when non-nil, runs inside the snapshot transaction on
@@ -1504,7 +1504,7 @@ type MRCommitEventMetadataComputer func(mergeRequestID int64, events []MREvent) 
 func (d *DB) UpsertMergeRequestSnapshotWithLabelsAndEventMetadata(
 	ctx context.Context,
 	mr *MergeRequest,
-	terminalEventMetadata MRCommitEventMetadataComputer,
+	terminalEventMetadata MREventMetadataComputer,
 ) (int64, int64, bool, error) {
 	release, err := d.lockMergeRequestSnapshot(
 		ctx, mr.RepoID, mr.Number,
@@ -2677,8 +2677,11 @@ func (d *DB) ListMREvents(ctx context.Context, mrID int64) ([]MREvent, error) {
 	return listMREvents(ctx, d.roStmts, mrID, "")
 }
 
-// ListMREventsOfType returns events of one type ordered by created_at DESC.
+// ListMREventsOfType returns events of one non-empty type ordered by created_at DESC.
 func (d *DB) ListMREventsOfType(ctx context.Context, mrID int64, eventType string) ([]MREvent, error) {
+	if eventType == "" {
+		return nil, errors.New("mr event type is required")
+	}
 	return listMREvents(ctx, d.roStmts, mrID, eventType)
 }
 

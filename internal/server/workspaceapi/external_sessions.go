@@ -289,7 +289,7 @@ func (s *Handler) runExternalAgentSessionPass(ctx context.Context) {
 			s.endExternalSession(ctx, id, *session)
 			continue
 		}
-		if !adopt || session.WorkspaceID != "" || !s.externalSessions.startCheck(id) {
+		if !adopt || session.WorkspaceID != "" || !s.externalSessions.startCheck(id) || !externalSessionHasConversation(*session) {
 			continue
 		}
 		if err := s.adoptExternalSession(ctx, session, sessions); err != nil {
@@ -303,6 +303,13 @@ func (s *Handler) runExternalAgentSessionPass(ctx context.Context) {
 
 func externalProcessGone(session db.ExternalAgentSession) bool {
 	return agentprocess.Identity{PID: session.ProcessID, Start: session.ProcessStart}.Gone()
+}
+
+// externalSessionHasConversation reports whether session has received a prompt
+// or written conversation messages to its transcript, so an unprompted startup
+// or probe session does not create an empty chat.
+func externalSessionHasConversation(session db.ExternalAgentSession) bool {
+	return session.Prompted || localruntime.MirroredTranscriptHasMessages(session.Agent, session.TranscriptPath)
 }
 
 func (s *Handler) endExternalSession(ctx context.Context, id externalSessionID, session db.ExternalAgentSession) {
@@ -350,9 +357,16 @@ func (s *Handler) adoptExternalSession(
 		}
 		// A chat may have resumed the session from the picker while it waited,
 		// and two chats would drive the one conversation over each other.
-		chats, err := s.workspaceChats(ctx, ws.ID)
+		chats, mirrored, err := s.workspaceChatsWithMirrored(ctx, ws.ID)
 		if err != nil {
 			return err
+		}
+		// T3 Code ends an idle thread's agent process and resumes the session
+		// on the next turn, so its open chat still holds the workspace.
+		for _, other := range mirrored {
+			if other.HandedOffAt == nil && other.T3CodeThreadID != "" {
+				return nil
+			}
 		}
 		if held, err := s.runtime.ACPSessionHeld(ws.ID, session.SessionID, chats); err != nil || held {
 			return err

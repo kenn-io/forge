@@ -100,3 +100,10 @@ export function problemRetryAfter(problem: ProblemBody): Date | undefined {
   const parsed = new Date(retry);
   return Number.isNaN(parsed.getTime()) ? undefined : parsed;
 }
+
+// untrackedRepositoryMessage is the user-facing text for a repoNotFound
+// problem on an item read, such as a link that opens a pull request or
+// issue in a repository Forge does not track.
+export function untrackedRepositoryMessage(owner: string, name: string): string {
+  return `${owner}/${name} is not tracked in Forge. Add it under Settings → Repositories, then retry.`;
+}

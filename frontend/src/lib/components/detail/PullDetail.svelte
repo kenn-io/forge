@@ -376,10 +376,10 @@
     { id: "conversation", label: "Conversation" },
     { id: "files", label: "Files changed" },
   ];
-  let expandedPanel = $state<"ci" | "stack" | "merge" | "roborev" | null>(null);
+  let expandedPanel = $state<"ci" | "stack" | "merge" | "queue" | "roborev" | null>(null);
   let pullDetailScroller: HTMLDivElement | undefined = $state();
   let pullDetailScrollRestoreExecution: AppExecution<void, never> | undefined;
-  let keepStackExpandedOnRouteChange = false;
+  let keepExpandedPanelOnRouteChange: "stack" | "queue" | null = null;
   let timelineFilter = $state<PRTimelineFilterState>(
     loadPRTimelineFilter(),
   );
@@ -796,11 +796,13 @@
     // The generation bump above stops an in-flight create's finally from
     // resetting this; the new selection starts from a clean flag.
     wsCreating = false;
-    const keepStackExpanded = untrack(() => {
-      const keepExpanded = keepStackExpandedOnRouteChange &&
-        expandedPanel === "stack";
-      keepStackExpandedOnRouteChange = false;
-      return keepExpanded;
+    const preservedPanel = untrack(() => {
+      const keep = keepExpandedPanelOnRouteChange !== null &&
+        expandedPanel === keepExpandedPanelOnRouteChange
+        ? keepExpandedPanelOnRouteChange
+        : null;
+      keepExpandedPanelOnRouteChange = null;
+      return keep;
     });
     showMergeModal = false;
     confirmDequeue = false;
@@ -812,7 +814,7 @@
     headConflictContext = null;
     conflictReviewedHead = null;
     conflictRefreshError = null;
-    expandedPanel = keepStackExpanded ? "stack" : null;
+    expandedPanel = preservedPanel;
     untrack(() => roborevTimeline.reset());
     editingTitle = false;
     editingBody = false;
@@ -2727,7 +2729,23 @@
           expanded={expandedPanel === "merge"}
           ontoggle={(next) => { expandedPanel = next ? "merge" : null; }}
         />
-        <MergeQueueChip entry={detail.merge_queue} removal={detail.merge_queue_removal} />
+        <MergeQueueChip
+          entry={detail.merge_queue}
+          removal={detail.merge_queue_removal}
+          {provider}
+          {platformHost}
+          {repoPath}
+          {number}
+          baseBranch={pr.BaseBranch}
+          pullURL={pr.URL}
+          expanded={expandedPanel === "queue"}
+          ontoggle={(next) => { expandedPanel = next ? "queue" : null; }}
+          onmembernavigate={(ref) => {
+            keepExpandedPanelOnRouteChange = "queue";
+            expandedPanel = "queue";
+            return onStackMemberNavigate?.(ref);
+          }}
+        />
         <StackStatus
           {owner}
           {name}
@@ -2739,7 +2757,7 @@
           expanded={expandedPanel === "stack"}
           ontoggle={(next) => { expandedPanel = next ? "stack" : null; }}
           onmembernavigate={(ref) => {
-            keepStackExpandedOnRouteChange = true;
+            keepExpandedPanelOnRouteChange = "stack";
             expandedPanel = "stack";
             return onStackMemberNavigate?.(ref);
           }}

@@ -3990,6 +3990,78 @@ describe("PullDetail approvals", () => {
     expect(screen.queryByRole("link", { name: "ci/external" })).toBeNull();
   });
 
+  it("expands the merge queue list when clicking the queue position chip and navigates to another queued PR", async () => {
+    const detail = pullDetail();
+    detail.merge_request.BaseBranch = "main";
+    detail.merge_queue_target = { branch: "main", merge_method: "squash" };
+    detail.merge_queue = {
+      branch: "main",
+      position: 2,
+      state: "awaiting_checks",
+      enqueued_at: "2026-05-01T12:00:00Z",
+      observed_at: "2026-05-01T12:04:00Z",
+    };
+
+    const onStackMemberNavigate = vi.fn(() => true);
+    const runtimeGet = vi.fn(async (path: string) => {
+      if (path === "/pulls") {
+        return {
+          data: [
+            {
+              ...detail.merge_request,
+              ID: 10,
+              Number: 10,
+              Title: "Ahead in queue",
+              URL: "https://github.com/acme/widget/pull/10",
+              repo: detail.repo,
+              merge_queue: {
+                branch: "main",
+                position: 1,
+                state: "mergeable",
+                enqueued_at: "2026-05-01T11:55:00Z",
+                observed_at: "2026-05-01T12:04:00Z",
+              },
+            },
+            {
+              ...detail.merge_request,
+              repo: detail.repo,
+              merge_queue: detail.merge_queue,
+            },
+          ],
+        };
+      }
+      return { data: {} };
+    });
+
+    renderPullDetail(detail, undefined, undefined, {
+      runtimeClient: { GET: runtimeGet } as unknown as GeneratedClient,
+      detailProps: { onStackMemberNavigate },
+    });
+
+    const chip = await screen.findByTestId("merge-queue-chip");
+    expect(chip.textContent?.trim()).toBe("#2 in queue");
+    await fireEvent.click(chip);
+
+    const panel = await screen.findByRole("region", { name: "main merge queue" });
+    const list = await within(panel).findByRole("list", { name: "Queued pull requests" });
+    const rows = within(list).getAllByRole("link");
+    expect(rows.map((row) => row.textContent?.replace(/\s+/g, " ").trim())).toEqual([
+      expect.stringContaining("#10 Ahead in queue"),
+      expect.stringContaining(`#${detail.merge_request.Number} ${detail.merge_request.Title}`),
+    ]);
+    expect(rows[1]?.getAttribute("aria-current")).toBe("true");
+
+    await fireEvent.click(rows[0]!);
+    expect(onStackMemberNavigate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: "github",
+        owner: "acme",
+        name: "widget",
+        number: 10,
+      }),
+    );
+  });
+
   it.each(["failure", "failed", "error", "cancelled", "canceled", "timed_out"])(
     "warns before merging when aggregate CI is %s without check rows",
     async (status) => {

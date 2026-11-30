@@ -532,3 +532,32 @@ func TestMirrorFollowsAnAgentAnotherViewStarted(t *testing.T) {
 	defer live.mu.Unlock()
 	assert.Len(t, live.commands, 1)
 }
+
+func TestMirroredTranscriptHasMessages(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "missing.jsonl")
+	empty := filepath.Join(dir, "empty.jsonl")
+	require.NoError(t, os.WriteFile(empty, nil, 0o600))
+	claudeMeta := filepath.Join(dir, "claude-meta.jsonl")
+	require.NoError(t, os.WriteFile(claudeMeta, []byte(
+		`{"type":"user","isMeta":true,"message":{"role":"user","content":"init"}}`+"\n"+
+			`{"type":"user","isSidechain":true,"message":{"role":"user","content":"subagent"}}`+"\n"+
+			`{"type":"user","message":{"role":"user","content":"<local-command-stdout>ok</local-command-stdout>"}}`+"\n",
+	), 0o600))
+	claudeReal := filepath.Join(dir, "claude-real.jsonl")
+	require.NoError(t, os.WriteFile(claudeReal, []byte(claudeTranscriptFixture), 0o600))
+	codexMeta := filepath.Join(dir, "codex-meta.jsonl")
+	require.NoError(t, os.WriteFile(codexMeta, []byte(`{"type":"session_meta","payload":{}}`+"\n"), 0o600))
+	codexReal := filepath.Join(dir, "codex-real.jsonl")
+	require.NoError(t, os.WriteFile(codexReal, []byte(codexTranscriptFixture), 0o600))
+
+	assert.False(t, MirroredTranscriptHasMessages("claude", ""))
+	assert.False(t, MirroredTranscriptHasMessages("claude", missing))
+	assert.False(t, MirroredTranscriptHasMessages("claude", empty))
+	assert.False(t, MirroredTranscriptHasMessages("claude", claudeMeta))
+	assert.True(t, MirroredTranscriptHasMessages("claude", claudeReal))
+	assert.False(t, MirroredTranscriptHasMessages("codex", codexMeta))
+	assert.True(t, MirroredTranscriptHasMessages("codex", codexReal))
+	assert.False(t, MirroredTranscriptHasMessages("gemini", empty))
+	assert.True(t, MirroredTranscriptHasMessages("gemini", claudeMeta))
+}

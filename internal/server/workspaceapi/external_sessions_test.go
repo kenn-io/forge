@@ -584,6 +584,83 @@ func TestChatPromptGoesToTheAgentsT3CodeThreadEvenAfterItsProcessEnds(t *testing
 	assert.Nil(session.HandedOffAt)
 }
 
+// T3 Code ends an idle thread's agent process and resumes the session for the
+// next turn, so its chat still holds the workspace against other sessions in
+// the worktree until the chat is stopped.
+func TestT3CodeSessionStillHoldsWorkspaceAfterItsIdleProcessExits(t *testing.T) {
+	f := newExternalSessionFixture(t)
+	f.openPull(t, "feature/login", f.head)
+	f.hook(t, "claude", "primary", "UserPromptSubmit", t3CodeHeaders())
+	f.pass(t)
+	ws, rows := f.adopted(t)
+	require.Len(t, rows, 1)
+
+	// A nested agent that ran while the T3 Code agent was active stays in the
+	// ended adoption window after T3 Code ends its idle agent process.
+	f.hook(t, "claude", "nested", "UserPromptSubmit", runningAgentHeaders())
+	f.hook(t, "claude", "nested", "SessionEnd", nil)
+	f.hook(t, "claude", "primary", "SessionEnd", t3CodeHeaders())
+	f.pass(t)
+
+	_, rows = f.adopted(t)
+	assert.Len(t, rows, 1, "an idle T3 Code exit must not let a waiting session add a second chat")
+
+	// Another session started after the idle exit also does not add a second chat.
+	f.hook(t, "claude", "later", "UserPromptSubmit", t3CodeHeaders())
+	f.pass(t)
+	_, rows = f.adopted(t)
+	assert.Len(t, rows, 1, "a later session in the worktree must not add a second chat while the T3 Code chat stays open")
+
+	// Closing the T3 Code chat releases the workspace for the next session.
+	require.NoError(t, f.database.DeleteWorkspaceRuntimeSession(t.Context(), ws.ID, rows[0].SessionKey))
+	f.hook(t, "claude", "later", "PostToolUse", t3CodeHeaders())
+	f.pass(t)
+	_, rows = f.adopted(t)
+	assert.Len(t, rows, 1)
+	later, err := f.database.GetExternalAgentSession(t.Context(), "claude", "later")
+	require.NoError(t, err)
+	require.NotNil(t, later)
+	assert.Equal(t, ws.ID, later.WorkspaceID)
+}
+
+// A session that started and exited without a prompt or transcript messages
+// must not create an empty chat before or beside the real conversation.
+func TestUnpromptedEmptySessionDoesNotGetAChat(t *testing.T) {
+	f := newExternalSessionFixture(t)
+	f.openPull(t, "feature/login", f.head)
+	missingTranscript := filepath.Join(t.TempDir(), "missing.jsonl")
+	metaOnly := filepath.Join(t.TempDir(), "meta.jsonl")
+	require.NoError(t, os.WriteFile(metaOnly, []byte(`{"type":"user","isMeta":true,"message":{"role":"user","content":"init"}}`+"\n"), 0o600))
+
+	f.hookWith(t, "claude", "startup-only", "SessionStart", map[string]any{"source": "startup", "transcript_path": missingTranscript}, t3CodeHeaders())
+	f.pass(t)
+	f.hookWith(t, "claude", "startup-only", "SessionEnd", map[string]any{"transcript_path": missingTranscript}, t3CodeHeaders())
+	f.pass(t)
+	f.hookWith(t, "claude", "meta-only", "SessionStart", map[string]any{"source": "startup", "transcript_path": metaOnly}, t3CodeHeaders())
+	f.hookWith(t, "claude", "meta-only", "SessionEnd", map[string]any{"transcript_path": metaOnly}, t3CodeHeaders())
+	f.pass(t)
+
+	workspaces, err := f.database.ListWorkspaces(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, workspaces, "unprompted empty sessions must not create a workspace or empty chat")
+
+	// Once a session actually receives a prompt, it gets the workspace's single chat.
+	f.hookWith(t, "claude", "real", "SessionStart", map[string]any{"source": "startup", "transcript_path": missingTranscript}, t3CodeHeaders())
+	f.pass(t)
+	workspaces, err = f.database.ListWorkspaces(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, workspaces, "a session waits for its first prompt before adoption")
+
+	f.hook(t, "claude", "real", "UserPromptSubmit", t3CodeHeaders())
+	f.pass(t)
+	ws, rows := f.adopted(t)
+	require.Len(t, rows, 1)
+	realSession, err := f.database.GetExternalAgentSession(t.Context(), "claude", "real")
+	require.NoError(t, err)
+	require.NotNil(t, realSession)
+	assert.Equal(t, ws.ID, realSession.WorkspaceID)
+}
+
 func TestT3CodeDeliveryFailuresSayWhatToFix(t *testing.T) {
 	session := db.ExternalAgentSession{Agent: "claude", SessionID: "session-1", CWD: "/work", T3CodeThreadID: "mcp:5f0c1e2a-0b7d-4c1e-9a43-2d6f8e1b7c90"}
 	prompt := localruntime.ACPCommand{Type: "prompt", Text: "hello"}

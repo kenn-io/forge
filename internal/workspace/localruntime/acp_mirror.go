@@ -1,6 +1,7 @@
 package localruntime
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json/v2"
@@ -364,4 +365,44 @@ func newACPTranscriptReader(agent string) acpTranscriptReader {
 
 func acpTranscriptEntryID(offset int64, block int) string {
 	return fmt.Sprintf("transcript-%d-%d", offset, block)
+}
+
+// MirroredTranscriptHasMessages reports whether path holds at least one
+// conversation entry that a mirrored chat for agent would display. For an agent
+// without a transcript reader, any non-empty regular file counts.
+func MirroredTranscriptHasMessages(agent, path string) bool {
+	if path == "" {
+		return false
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		return false
+	}
+	reader := newACPTranscriptReader(agent)
+	if reader == nil {
+		return true
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	view := &ACP{}
+	transcript := acpMirrorTranscript{view: view}
+	br := bufio.NewReader(file)
+	var offset int64
+	for {
+		line, readErr := br.ReadBytes('\n')
+		trimmed := bytes.TrimRight(line, "\r\n")
+		if len(trimmed) > 0 {
+			reader.apply(offset, trimmed, &transcript)
+			if len(view.state.Messages) > 0 {
+				return true
+			}
+		}
+		offset += int64(len(line))
+		if readErr != nil {
+			return false
+		}
+	}
 }

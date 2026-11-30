@@ -114,9 +114,16 @@ type mirrorDeliveries struct {
 	chats map[string]*mirrorChatDeliveries
 }
 
+type mirrorInflight struct {
+	done chan struct{}
+	err  error
+}
+
 type mirrorChatDeliveries struct {
-	mu   sync.Mutex // one delivery at a time
-	sent map[string]struct{}
+	mu       sync.Mutex // guards sent and inflight
+	sendMu   sync.Mutex // one delivery at a time
+	sent     map[string]struct{}
+	inflight map[string]*mirrorInflight
 }
 
 func (d *mirrorDeliveries) chat(key string) *mirrorChatDeliveries {
@@ -127,41 +134,73 @@ func (d *mirrorDeliveries) chat(key string) *mirrorChatDeliveries {
 	}
 	chat := d.chats[key]
 	if chat == nil {
-		chat = &mirrorChatDeliveries{sent: make(map[string]struct{})}
+		chat = &mirrorChatDeliveries{
+			sent:     make(map[string]struct{}),
+			inflight: make(map[string]*mirrorInflight),
+		}
 		d.chats[key] = chat
 	}
 	return chat
 }
 
-// deliver runs send for a prompt with an ID not delivered yet.
+// deliver runs send for a prompt with an ID not delivered yet. A reconnect
+// resend that arrived while an attempt for the same ID was already in flight
+// receives that attempt's outcome without running send a second time.
 func (d *mirrorDeliveries) deliver(key, id string, send func() error) error {
+	chat := d.chat(key)
 	if id == "" {
+		chat.sendMu.Lock()
+		defer chat.sendMu.Unlock()
 		return send()
 	}
-	chat := d.chat(key)
 	chat.mu.Lock()
-	defer chat.mu.Unlock()
 	if _, ok := chat.sent[id]; ok {
+		chat.mu.Unlock()
 		return nil
 	}
-	if err := send(); err != nil {
-		return err
+	if call := chat.inflight[id]; call != nil {
+		chat.mu.Unlock()
+		<-call.done
+		return call.err
 	}
-	chat.sent[id] = struct{}{}
-	return nil
+	call := &mirrorInflight{done: make(chan struct{})}
+	chat.inflight[id] = call
+	chat.mu.Unlock()
+
+	chat.sendMu.Lock()
+	err := send()
+	chat.sendMu.Unlock()
+
+	chat.mu.Lock()
+	call.err = err
+	delete(chat.inflight, id)
+	if err == nil {
+		chat.sent[id] = struct{}{}
+	}
+	close(call.done)
+	chat.mu.Unlock()
+	return err
 }
 
-// delivered reports whether the prompt id reached the pane, waiting for a
-// delivery of it still in flight.
-func (d *mirrorDeliveries) delivered(key, id string) bool {
+// delivered reports whether the prompt id was already handled (delivered, or
+// finished while this caller waited for an in-flight delivery of it).
+func (d *mirrorDeliveries) delivered(key, id string) (bool, error) {
 	if id == "" {
-		return false
+		return false, nil
 	}
 	chat := d.chat(key)
 	chat.mu.Lock()
-	defer chat.mu.Unlock()
-	_, ok := chat.sent[id]
-	return ok
+	if _, ok := chat.sent[id]; ok {
+		chat.mu.Unlock()
+		return true, nil
+	}
+	if call := chat.inflight[id]; call != nil {
+		chat.mu.Unlock()
+		<-call.done
+		return true, call.err
+	}
+	chat.mu.Unlock()
+	return false, nil
 }
 
 // recordExternalAgentHook handles a hook event from an agent Forge did not
@@ -190,12 +229,18 @@ func (s *Handler) recordExternalAgentHook(ctx context.Context, agent string, inp
 	}
 	id := externalSessionID{agent, sessionID}
 	// A session first seen at its end is recorded too: its pull request may
-	// still sync within the adoption window.
+	// still sync within the adoption window. A bare SessionEnd without
+	// T3CODE_THREAD_ID never proves the session left T3 Code, so preserve any
+	// recorded T3 Code thread ownership across process exit.
+	t3CodeThread := strings.TrimSpace(input.T3CodeThread)
+	if hook.HookEventName == "SessionEnd" && t3CodeThread == "" && saved != nil && saved.T3CodeThreadID != "" {
+		t3CodeThread = saved.T3CodeThreadID
+	}
 	processID, _ := strconv.Atoi(input.AgentPID)
 	if err := s.db.RecordExternalAgentSession(ctx, db.ExternalAgentSession{
 		Agent: agent, SessionID: sessionID, CWD: hook.CWD, TranscriptPath: hook.TranscriptPath,
 		ProcessID: processID, ProcessStart: input.AgentStart,
-		HerdrPaneID: input.HerdrPane, HerdrSocketPath: input.HerdrSocket, T3CodeThreadID: input.T3CodeThread,
+		HerdrPaneID: input.HerdrPane, HerdrSocketPath: input.HerdrSocket, T3CodeThreadID: t3CodeThread,
 		Prompted: hookShowsPrompt(hook),
 	}); err != nil {
 		slog.Warn("record external agent session", "agent", agent, "err", err)
@@ -268,7 +313,7 @@ func (s *Handler) runExternalAgentSessionLoop(ctx context.Context) {
 // hook and adopts sessions whose worktree now holds an open pull request,
 // including sessions that ended recently, whose pull request may sync after.
 func (s *Handler) runExternalAgentSessionPass(ctx context.Context) {
-	sessions, err := s.db.ListRunningExternalAgentSessions(ctx)
+	sessions, err := s.db.ListActiveExternalAgentSessions(ctx)
 	if err != nil {
 		slog.Warn("list external agent sessions", "err", err)
 		return
@@ -279,8 +324,17 @@ func (s *Handler) runExternalAgentSessionPass(ctx context.Context) {
 		slog.Warn("list ended external agent sessions", "err", err)
 		return
 	}
-	// Running sessions come first, so a worktree's running agent gets its chat.
-	sessions = append(sessions, ended...)
+	// Running and T3 Code-owned sessions come first, so a worktree's active
+	// agent keeps its chat even while T3 Code's idle agent process is stopped.
+	seen := make(map[externalSessionID]struct{}, len(sessions))
+	for _, session := range sessions {
+		seen[externalSessionID{session.Agent, session.SessionID}] = struct{}{}
+	}
+	for _, session := range ended {
+		if _, ok := seen[externalSessionID{session.Agent, session.SessionID}]; !ok {
+			sessions = append(sessions, session)
+		}
+	}
 	adopt := s.configSnapshot().AdoptExternalAgents
 	for i := range sessions {
 		session := &sessions[i]
@@ -289,7 +343,9 @@ func (s *Handler) runExternalAgentSessionPass(ctx context.Context) {
 			s.endExternalSession(ctx, id, *session)
 			continue
 		}
-		if !adopt || session.WorkspaceID != "" || !s.externalSessions.startCheck(id) || !externalSessionHasConversation(*session) {
+		if !adopt || session.WorkspaceID != "" ||
+			(session.EndedAt != nil && session.EndedAt.Before(adoptableSince)) ||
+			!s.externalSessions.startCheck(id) || !externalSessionHasConversation(*session) {
 			continue
 		}
 		if err := s.adoptExternalSession(ctx, session, sessions); err != nil {
@@ -351,7 +407,9 @@ func (s *Handler) adoptExternalSession(
 	}
 	if !created {
 		for _, other := range running {
-			if other.WorkspaceID == ws.ID {
+			// An idle T3 Code session only holds the workspace while its chat
+			// is open. Check for that row below.
+			if other.WorkspaceID == ws.ID && (other.EndedAt == nil || other.T3CodeThreadID == "") {
 				return nil
 			}
 		}
@@ -505,7 +563,7 @@ func (s *Handler) mirroredWorkspaceChat(
 		Start: func() (localruntime.ACPChat, error) {
 			return s.startMirroredChat(background, ws, item, *session)
 		},
-		Delivered: func(id string) bool { return s.mirrorDeliveries.delivered(item.SessionKey, id) },
+		Delivered: func(id string) (bool, error) { return s.mirrorDeliveries.delivered(item.SessionKey, id) },
 		Live: func() localruntime.ACPChat {
 			live, err := s.runtime.ACP(ws.ID, item.SessionKey)
 			if err != nil {
@@ -632,11 +690,22 @@ func sendToT3CodeThread(ctx context.Context, thread string, command localruntime
 	return fmt.Errorf("T3 Code: %w", err)
 }
 
+// errExternalSessionStillHeld refuses handing off a session to a Forge-run
+// agent while T3 Code or another external process still holds it.
+const errExternalSessionStillHeld = localruntime.ACPMirrorRefusalError("this agent is still running outside Forge")
+
 // startMirroredChat starts a Forge-run agent on the session once its external
 // agent has exited, and records that Forge now holds it.
 func (s *Handler) startMirroredChat(
 	ctx context.Context, ws *db.Workspace, item db.WorkspaceRuntimeSession, session db.ExternalAgentSession,
 ) (localruntime.ACPChat, error) {
+	current, err := s.db.GetExternalAgentSession(ctx, session.Agent, session.SessionID)
+	if err != nil {
+		return nil, fmt.Errorf("read external agent session: %w", err)
+	}
+	if current == nil || current.T3CodeThreadID != "" || (current.EndedAt == nil && !externalProcessGone(*current)) {
+		return nil, errExternalSessionStillHeld
+	}
 	target, ok := s.externalChatTarget(session.Agent)
 	if !ok {
 		return nil, fmt.Errorf("To continue this session in Forge, add a chat agent in Settings whose key starts with %q, such as %s-chat.", session.Agent, session.Agent) //nolint:staticcheck // ST1005: the chat shows this text verbatim as a full sentence.
@@ -650,7 +719,7 @@ func (s *Handler) startMirroredChat(
 	}
 	// The chat's row is re-read under the runtime lock: a Stop that removed it
 	// must not see this write bring it back and the agent start anyway.
-	err := s.withWorkspaceACP(ctx, ws.ID, func(stored []db.WorkspaceRuntimeSession) error {
+	err = s.withWorkspaceACP(ctx, ws.ID, func(stored []db.WorkspaceRuntimeSession) error {
 		current, ok := storedChat(stored, item.SessionKey)
 		if !ok {
 			return localruntime.ErrSessionNotFound

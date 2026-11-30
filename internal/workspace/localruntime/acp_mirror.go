@@ -28,6 +28,10 @@ func (r ACPMirrorRefusalError) Error() string { return string(r) }
 // ErrACPMirrorReadOnly refuses input to a mirrored agent Forge cannot type to.
 const ErrACPMirrorReadOnly = ACPMirrorRefusalError("this agent runs in a terminal Forge can't type into; use that terminal until it exits")
 
+// errACPMirrorStillRunning refuses a handoff when an external agent still holds
+// the session under the handoff lock.
+const errACPMirrorStillRunning = ACPMirrorRefusalError("this agent is still running outside Forge")
+
 // ACPMirrorStatus is what the daemon knows about a mirrored agent right now.
 type ACPMirrorStatus struct {
 	// Running means the agent may still hold its session, so no second process
@@ -66,9 +70,11 @@ type ACPMirror struct {
 	// Live returns the Forge-run agent another viewer's chat started on the
 	// session, or nil while none runs.
 	Live func() ACPChat
-	// Delivered reports whether Deliver already typed the prompt with this
-	// submission ID into the agent's terminal.
-	Delivered func(id string) bool
+	// Delivered reports whether Deliver already handled the prompt with this
+	// submission ID, waiting for an in-flight delivery of it to finish. When
+	// handled is true, DormantACP returns err without invoking Deliver again or
+	// handing off to a new Forge-run agent.
+	Delivered func(id string) (bool, error)
 }
 
 type acpMirrorFollower struct {
@@ -102,6 +108,9 @@ func (m *Manager) MirrorACP(mirror ACPMirror) *DormantACP {
 			if live := mirror.Live(); live != nil {
 				return live, nil
 			}
+		}
+		if mirror.Status().Running {
+			return nil, errACPMirrorStillRunning
 		}
 		if err := m.saveMirroredSession(dormant, mirror); err != nil {
 			return nil, err
@@ -281,10 +290,13 @@ func (f *acpMirrorFollower) read() []acpTranscriptLine {
 }
 
 // command handles a command while the agent runs outside Forge.
-// delivered reports whether command is a prompt already typed into the agent's
-// terminal, which a reconnecting browser resends without knowing it arrived.
-func (f *acpMirrorFollower) delivered(command ACPCommand) bool {
-	return command.Type == "prompt" && f.source.Delivered != nil && f.source.Delivered(command.ID)
+// delivered reports whether command is a prompt already handled by Deliver
+// (or finished while this resend waited on an in-flight delivery).
+func (f *acpMirrorFollower) delivered(command ACPCommand) (bool, error) {
+	if command.Type != "prompt" || f.source.Delivered == nil {
+		return false, nil
+	}
+	return f.source.Delivered(command.ID)
 }
 
 func (f *acpMirrorFollower) command(command ACPCommand, status ACPMirrorStatus) error {

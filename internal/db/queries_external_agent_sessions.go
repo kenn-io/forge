@@ -140,6 +140,13 @@ func (d *DB) ListRunningExternalAgentSessions(ctx context.Context) ([]ExternalAg
 	return d.listExternalAgentSessions(ctx, `ended_at IS NULL AND handed_off_at IS NULL`)
 }
 
+// ListActiveExternalAgentSessions returns sessions whose outside host may still
+// hold them, oldest first: running sessions and T3 Code-owned sessions (whose
+// idle agent process T3 Code stops and resumes on the next turn).
+func (d *DB) ListActiveExternalAgentSessions(ctx context.Context) ([]ExternalAgentSession, error) {
+	return d.listExternalAgentSessions(ctx, `handed_off_at IS NULL AND (ended_at IS NULL OR t3code_thread_id != '')`)
+}
+
 // ListEndedUnadoptedExternalAgentSessions returns sessions that ended at or
 // after since without a workspace, oldest first. Their pull request may sync
 // after the agent exits.
@@ -221,12 +228,14 @@ func (d *DB) MarkExternalAgentSessionHandedOff(ctx context.Context, agent, sessi
 	return nil
 }
 
-// DeleteEndedUnadoptedExternalAgentSessions forgets sessions that ended before
-// endedBefore without a workspace.
+// DeleteEndedUnadoptedExternalAgentSessions forgets non-T3 Code sessions that
+// ended before endedBefore without a workspace. T3 Code stops idle agent
+// processes while still owning their threads, so their rows stay to keep Forge
+// from resuming them into a second agent.
 func (d *DB) DeleteEndedUnadoptedExternalAgentSessions(ctx context.Context, endedBefore time.Time) error {
 	_, err := d.rwExecContext(ctx, `
 		DELETE FROM forge_external_agent_sessions
-		WHERE ended_at < ? AND workspace_id = ''`, endedBefore.UTC())
+		WHERE ended_at < ? AND workspace_id = '' AND t3code_thread_id = ''`, endedBefore.UTC())
 	if err != nil {
 		return fmt.Errorf("delete ended external agent sessions: %w", err)
 	}

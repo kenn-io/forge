@@ -2886,7 +2886,7 @@ func (s *Handler) launchWorkspaceRuntimeService(
 	}
 	if acpSessionID != "" {
 		var chats localruntime.ACPWorkspaceChats
-		if chats, err = s.workspaceChats(ctx, summary.ID); err != nil {
+		if chats, err = s.heldWorkspaceChats(ctx, summary.ID, summary.WorktreePath); err != nil {
 			return localruntime.SessionInfo{}, err
 		}
 		session, err = s.runtime.ResumeACPSession(ctx, summary.ID, summary.WorktreePath, targetKey, acpSessionID, chats, acpOptions)

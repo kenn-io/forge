@@ -95,10 +95,11 @@ func (d *DormantACP) Command(command ACPCommand) error {
 		return live.Command(command)
 	}
 	if d.mirror != nil {
-		// The agent already has it, even when it exited since, so running it in
-		// the agent that continues the session would run it twice.
-		if d.mirror.delivered(command) {
-			return nil
+		// The agent already has it (or an in-flight attempt for this ID just
+		// finished while this resend waited), so running it again or handing
+		// off to a new agent would run it twice.
+		if handled, err := d.mirror.delivered(command); handled {
+			return err
 		}
 		if running := d.attachRunning(); running != nil {
 			return running.Command(command)

@@ -262,7 +262,7 @@ func TestExitedMirrorTakesADeliveredPromptWithoutStarting(t *testing.T) {
 		Key: "chat", Agent: "claude", SessionID: "session-1", TranscriptPath: path,
 		Status:    func() ACPMirrorStatus { return ACPMirrorStatus{} },
 		Start:     func() (ACPChat, error) { starts++; return &recordingChat{}, nil },
-		Delivered: func(id string) bool { return id == "p1" },
+		Delivered: func(id string) (bool, error) { return id == "p1", nil },
 	})
 
 	require.NoError(t, chat.Command(ACPCommand{Type: "prompt", ID: "p1", Text: "typed into the pane"}))
@@ -560,4 +560,34 @@ func TestMirroredTranscriptHasMessages(t *testing.T) {
 	assert.True(t, MirroredTranscriptHasMessages("codex", codexReal))
 	assert.False(t, MirroredTranscriptHasMessages("gemini", empty))
 	assert.True(t, MirroredTranscriptHasMessages("gemini", claudeMeta))
+}
+
+// If an external agent resumes between the initial status read and acquiring
+// the handoff lock, Forge refuses the handoff without writing a saved session
+// or starting a second agent.
+func TestMirrorRefusesHandoffWhenAgentResumesBeforeLock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	require.NoError(t, os.WriteFile(path, []byte(claudeTranscriptFixture), 0o600))
+	manager := newACPTestManager(t, Options{ACPSessionsDir: t.TempDir()})
+	var statusCalls atomic.Int32
+	var starts atomic.Int32
+	chat := manager.MirrorACP(ACPMirror{
+		Key: "chat", Agent: "claude", SessionID: "session-1", TranscriptPath: path,
+		Status: func() ACPMirrorStatus {
+			// Call 1: initial pollMirror in MirrorACP.
+			// Call 2: Command's pre-check sees the agent exited.
+			// Call 3+: under handoffLock, the external agent holds it again.
+			return ACPMirrorStatus{Running: statusCalls.Add(1) >= 3}
+		},
+		Start: func() (ACPChat, error) {
+			starts.Add(1)
+			return &recordingChat{}, nil
+		},
+	})
+
+	err := chat.Command(ACPCommand{Type: "prompt", ID: "p1", Text: "continue"})
+	require.ErrorIs(t, err, errACPMirrorStillRunning)
+	assert.Zero(t, starts.Load())
+	assert.Nil(t, chat.Live())
+	assert.NoFileExists(t, manager.acpSessionPath("chat"))
 }

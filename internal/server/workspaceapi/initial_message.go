@@ -293,6 +293,15 @@ func (s *Handler) startStoredChatForMessage(ctx context.Context, workspaceID, ke
 	if _, ok := storedChat(stored, key); !ok {
 		return nil
 	}
+	if s.db != nil {
+		external, err := s.db.GetExternalAgentSessionByRuntimeKey(ctx, key)
+		if err != nil {
+			return httpapi.Internal("read mirrored chat: " + err.Error())
+		}
+		if external != nil && external.HandedOffAt == nil {
+			return httpapi.Conflict(httpapi.CodeConflict, "a coordinator cannot send input to an agent running outside Forge", nil)
+		}
+	}
 	if _, err := s.startWorkspaceChat(ctx, &summary.Workspace, key); err != nil {
 		return httpapi.Conflict(httpapi.CodeConflict, "start chat agent: "+err.Error(), nil)
 	}

@@ -92,7 +92,7 @@ function renderChip(
     ]),
   });
 
-  return { ...rendered, get, navigate };
+  return { ...rendered, get, navigate, runtime };
 }
 
 describe("MergeQueueChip", () => {
@@ -574,6 +574,156 @@ describe("MergeQueueChip", () => {
 
     for (const subscriber of eventSubscribers) subscriber({ type: "data_changed" });
     await waitFor(() => expect(screen.getByRole("link", { name: /Updated title/ })).toBeTruthy());
+  });
+
+  it("shares an in-flight read across repeated update events, refreshes after completion, and aborts on close", async () => {
+    const eventSubscribers = new Set<(event: { type: string }) => void>();
+    const syncSubscribers = new Set<() => void>();
+    const first = Promise.withResolvers<{ data: PullRequest[] }>();
+    const signals: AbortSignal[] = [];
+    const get = vi
+      .fn()
+      .mockImplementationOnce((_path: string, opts?: { signal?: AbortSignal }) => {
+        if (opts?.signal) signals.push(opts.signal);
+        return first.promise;
+      })
+      .mockImplementationOnce((_path: string, opts?: { signal?: AbortSignal }) => {
+        if (opts?.signal) signals.push(opts.signal);
+        return Promise.resolve({
+          data: [
+            mkPR(12, {
+              Title: "Refreshed after completion",
+              merge_queue: {
+                branch: "main",
+                position: 1,
+                state: "mergeable",
+                enqueued_at: "2026-07-10T15:05:00Z",
+                observed_at: "2026-07-10T15:10:00Z",
+              },
+            }),
+          ],
+        });
+      })
+      .mockImplementationOnce((_path: string, opts?: { signal?: AbortSignal }) => {
+        if (opts?.signal) signals.push(opts.signal);
+        return new Promise(() => undefined);
+      });
+
+    renderChip(
+      {
+        ...repoContext,
+        entry: {
+          branch: "main",
+          position: 2,
+          state: "queued",
+          enqueued_at: "2026-07-10T15:05:00Z",
+          observed_at: "2026-07-10T15:09:00Z",
+        },
+      },
+      { get, eventSubscribers, syncSubscribers },
+    );
+
+    const trigger = screen.getByTestId("merge-queue-chip");
+    await fireEvent.click(trigger);
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+
+    for (const subscriber of eventSubscribers) subscriber({ type: "data_changed" });
+    for (const subscriber of syncSubscribers) subscriber();
+    for (const subscriber of eventSubscribers) subscriber({ type: "open" });
+
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(signals[0]?.aborted).toBe(false);
+
+    first.resolve({
+      data: [
+        mkPR(12, {
+          Title: "Delayed initial load",
+          merge_queue: {
+            branch: "main",
+            position: 2,
+            state: "queued",
+            enqueued_at: "2026-07-10T15:05:00Z",
+            observed_at: "2026-07-10T15:09:00Z",
+          },
+        }),
+      ],
+    });
+    expect(await screen.findByRole("link", { name: /Delayed initial load/ })).toBeTruthy();
+
+    for (const subscriber of eventSubscribers) subscriber({ type: "data_changed" });
+    expect(await screen.findByRole("link", { name: /Refreshed after completion/ })).toBeTruthy();
+    expect(get).toHaveBeenCalledTimes(2);
+
+    for (const subscriber of syncSubscribers) subscriber();
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(3));
+    expect(signals[2]?.aborted).toBe(false);
+
+    await fireEvent.click(trigger);
+    await waitFor(() => expect(signals[2]?.aborted).toBe(true));
+  });
+
+  it("aborts the previous repository read when switching to another repository while expanded", async () => {
+    const signals: AbortSignal[] = [];
+    const get = vi
+      .fn()
+      .mockImplementationOnce((_path: string, opts?: { signal?: AbortSignal }) => {
+        if (opts?.signal) signals.push(opts.signal);
+        return new Promise(() => undefined);
+      })
+      .mockImplementationOnce((_path: string, opts?: { signal?: AbortSignal }) => {
+        if (opts?.signal) signals.push(opts.signal);
+        return Promise.resolve({
+          data: [
+            mkPR(20, {
+              Title: "Other repo queue entry",
+              URL: "https://github.com/acme/gadgets/pull/20",
+              repo_owner: "acme",
+              repo_name: "gadgets",
+              repo: {
+                provider: "github",
+                platform_host: "github.com",
+                owner: "acme",
+                name: "gadgets",
+                repo_path: "acme/gadgets",
+              },
+              merge_queue: {
+                branch: "main",
+                position: 1,
+                state: "queued",
+                enqueued_at: "2026-07-10T15:05:00Z",
+                observed_at: "2026-07-10T15:09:00Z",
+              },
+            }),
+          ],
+        });
+      });
+
+    const entry = {
+      branch: "main",
+      position: 1,
+      state: "queued",
+      enqueued_at: "2026-07-10T15:05:00Z",
+      observed_at: "2026-07-10T15:09:00Z",
+    };
+    const { rerender, runtime } = renderChip({ ...repoContext, entry, expanded: true }, { get });
+
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+    expect(signals[0]?.aborted).toBe(false);
+
+    await rerender({
+      runtime,
+      chipProps: {
+        ...repoContext,
+        repoPath: "acme/gadgets",
+        number: 20,
+        pullURL: "https://github.com/acme/gadgets/pull/20",
+        entry,
+        expanded: true,
+      },
+    });
+
+    await waitFor(() => expect(signals[0]?.aborted).toBe(true));
+    expect(await screen.findByRole("link", { name: /Other repo queue entry/ })).toBeTruthy();
   });
 
   it("reports toggle callback values and leaves expansion to the parent when controlled", async () => {

@@ -9,7 +9,7 @@
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import ExternalLinkIcon from "@lucide/svelte/icons/external-link";
   import { Effect } from "effect";
-  import { onDestroy, untrack } from "svelte";
+  import { untrack } from "svelte";
 
   import type { ApiProblemError, TransientTransportError } from "../../api/effect-errors.js";
   import { executeGeneratedApiRequest } from "../../api/generated-api.js";
@@ -18,9 +18,10 @@
   import { retryIdempotentRead } from "../../api/retry-policy.js";
   import { apiErrorMessage } from "../../api/runtime.js";
   import type { PullRequest } from "../../api/types.js";
-  import type { AppExecution } from "../../app/runtime.js";
+  import type { AppServices } from "../../app/runtime.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { getNavigate, getStores } from "../../context.js";
+  import { makeLatestSharedRead } from "../../effect/latest-shared-read.js";
   import {
     buildMergeQueuesRoute,
     buildPullRequestRoute,
@@ -80,7 +81,7 @@
   let loadedRepoFilter = $state("");
   let loadError = $state<{ readonly repo: string; readonly message: string } | null>(null);
   let lastFetchedKey = "";
-  let queueExecution: AppExecution<void, ReadError> | null = null;
+  let readQueue: ((requestedRepo: string) => void) | null = null;
 
   const canExpand = $derived(Boolean(provider && repoPath));
   const repoFilter = $derived.by(() => {
@@ -154,10 +155,8 @@
       : "Could not reach Forge to load merge queue.";
   }
 
-  function fetchQueue(requestedRepo: string): void {
-    if (!requestedRepo) return;
-    queueExecution?.interrupt();
-    const program = executeGeneratedApiRequest("GET /pulls merge queue", (client, signal) =>
+  function listQueuedPulls(requestedRepo: string) {
+    return executeGeneratedApiRequest("GET /pulls merge queue", (client, signal) =>
       client.PullRequestsService.listPulls(
         { state: "open", attributes: "merge_queue", repo: requestedRepo },
         { signal },
@@ -165,25 +164,74 @@
     ).pipe(
       retryIdempotentRead,
       Effect.map((result) => result ?? []),
-      Effect.match({
-        onSuccess: (result) => {
-          if (requestedRepo !== repoFilter) return;
-          pulls = result;
-          loadedRepoFilter = requestedRepo;
-          loadError = null;
-        },
-        onFailure: (failure) => {
-          if (requestedRepo !== repoFilter) return;
-          loadError = { repo: requestedRepo, message: readErrorMessage(failure) };
-        },
-      }),
     );
-    queueExecution = runtime.runCommand(program, {
-      operation: "merge-queue-chip.read",
-      safeContext: { surface: "merge-queue-chip", repo: requestedRepo },
-      onFailure: () => undefined,
-    });
   }
+
+  $effect(() => {
+    const isExpanded = canExpand && expanded;
+    if (!isExpanded) return;
+    const lifecycle = untrack(() =>
+      runtime.runCommand(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const reads = yield* makeLatestSharedRead<PullRequest[], ReadError, AppServices>();
+            const triggerRead = (requestedRepo: string): void => {
+              if (!requestedRepo) return;
+              runtime.runCommand(
+                reads.read(requestedRepo, listQueuedPulls(requestedRepo)).pipe(
+                  Effect.match({
+                    onSuccess: (result) => {
+                      if (requestedRepo !== repoFilter) return;
+                      pulls = result;
+                      loadedRepoFilter = requestedRepo;
+                      loadError = null;
+                    },
+                    onFailure: (failure) => {
+                      if (requestedRepo !== repoFilter) return;
+                      loadError = { repo: requestedRepo, message: readErrorMessage(failure) };
+                    },
+                  }),
+                ),
+                {
+                  operation: "merge-queue-chip.read",
+                  safeContext: { surface: "merge-queue-chip", repo: requestedRepo },
+                  onFailure: () => undefined,
+                },
+              );
+            };
+            yield* Effect.acquireRelease(
+              Effect.sync(() => {
+                readQueue = triggerRead;
+                const unsubEvents = stores.events?.subscribeWorkspaceEvents?.((event) => {
+                  if (event.type === "data_changed" || event.type === "open") {
+                    triggerRead(repoFilter);
+                  }
+                });
+                const unsubSync = stores.sync?.subscribeSyncComplete?.(() => {
+                  triggerRead(repoFilter);
+                });
+                return () => {
+                  unsubEvents?.();
+                  unsubSync?.();
+                  readQueue = null;
+                };
+              }),
+              (cleanup) => Effect.sync(cleanup),
+            );
+            yield* Effect.never;
+          }),
+        ),
+        {
+          operation: "merge-queue-chip.lifecycle",
+          safeContext: { surface: "merge-queue-chip" },
+          onFailure: () => undefined,
+        },
+      ),
+    );
+    return () => {
+      lifecycle.interrupt();
+    };
+  });
 
   $effect(() => {
     const currentRepo = repoFilter;
@@ -191,32 +239,14 @@
     const isExpanded = canExpand && expanded;
     if (!isExpanded) {
       lastFetchedKey = "";
-      queueExecution?.interrupt();
-      queueExecution = null;
       return;
     }
     untrack(() => {
       if (loadedRepoFilter !== currentRepo || lastFetchedKey !== currentRefreshKey) {
         lastFetchedKey = currentRefreshKey;
-        fetchQueue(currentRepo);
+        readQueue?.(currentRepo);
       }
     });
-    const unsubEvents = stores.events?.subscribeWorkspaceEvents?.((event) => {
-      if (event.type === "data_changed" || event.type === "open") {
-        fetchQueue(currentRepo);
-      }
-    });
-    const unsubSync = stores.sync?.subscribeSyncComplete?.(() => {
-      fetchQueue(currentRepo);
-    });
-    return () => {
-      unsubEvents?.();
-      unsubSync?.();
-    };
-  });
-
-  onDestroy(() => {
-    queueExecution?.interrupt();
   });
 
   function toggleExpanded(): void {
@@ -320,7 +350,7 @@
       {:else if !loaded && currentError !== null}
         <div class="merge-queue-panel__state" role="alert">
           <span>{currentError}</span>
-          <Button size="sm" onclick={() => fetchQueue(repoFilter)}>Retry</Button>
+          <Button size="sm" onclick={() => readQueue?.(repoFilter)}>Retry</Button>
         </div>
       {:else if !group || (group.entries.length === 0 && group.removals.length === 0)}
         <div class="merge-queue-panel__state">No pull requests in this merge queue</div>

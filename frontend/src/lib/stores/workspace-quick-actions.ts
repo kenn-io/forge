@@ -370,6 +370,12 @@ export function runWorkspaceQuickAction(
   );
 }
 
+export function workspaceDeletionQuickActionReason(status: string | undefined): string | undefined {
+  if (status === "deletion_failed") return "workspace deletion failed. Retry deletion from Workspaces";
+  if (status === "deleting") return "its workspace is being deleted";
+  return undefined;
+}
+
 /**
  * Starts a quick action in a workspace another machine returned for an item.
  * One whose setup failed is set up again first, as the item list does; one
@@ -381,8 +387,8 @@ export function startReturnedWorkspaceQuickAction(
   hostKey: string,
   leaf?: WorkspaceRuntimeLaunchLeaf,
 ): ReturnType<typeof launchWorkspaceQuickAction> {
-  if (workspace.status === "deleting" || workspace.status === "deletion_failed") {
-    const reason = "its workspace is being deleted";
+  const reason = workspaceDeletionQuickActionReason(workspace.status);
+  if (reason) {
     return Effect.succeed({ type: "failed", reason, message: `"${action.label}" could not start: ${reason}` });
   }
   if (workspace.status === "error") return retryWorkspaceQuickAction(workspace.id, action, hostKey, leaf);

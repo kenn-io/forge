@@ -14,7 +14,7 @@
     runWorkspaceQuickAction,
   } from "../../stores/workspace-quick-actions.js";
   import { EmptyState, IconButton, Spinner } from "@kenn-io/kit-ui";
-  import { Context, Deferred, Duration, Effect, Fiber, Option, Schedule, Schema, Stream } from "effect";
+  import { Context, Deferred, Duration, Effect, Fiber, Option, Schema, Stream } from "effect";
   import PlayIcon from "@lucide/svelte/icons/play";
   import SearchIcon from "@lucide/svelte/icons/search";
   import { onDestroy, tick, untrack } from "svelte";
@@ -2681,9 +2681,6 @@
         syncSidebarTabForWorkspace(nextWorkspace);
         loadError = null;
 
-        if (nextWorkspace.status !== "creating") {
-          stopPolling();
-        }
         if (nextWorkspace.status === "ready") {
           startRuntimePolling();
           if (!hasAppliedRuntimeFor(id, hostKey) && pendingWorkspaceLaunch(id, hostKey)?.phase !== "queued") {
@@ -2699,8 +2696,10 @@
         Effect.sync(() => {
           recordWorkspaceSwitchPhase("workspace-request-end", id, hostKey, { error: true });
           if (!isCurrentWorkspace(id, hostKey)) return null;
-          const gone = workspaceLive && failure._tag === "ApiProblemError" && failure.problem.status === 404;
-          if (failure._tag === "ApiProblemError" && failure.problem.status === 404) {
+          const missing = failure._tag === "ApiProblemError" && failure.problem.status === 404 &&
+            (hostKey === undefined || failure.problem.code === ProblemCodes.workspaceNotFound);
+          const gone = workspaceLive && missing;
+          if (missing) {
             handleWorkspaceGone(id, hostKey);
           }
           loadError = { message: workspaceReadFailureMessage(failure), report: !gone };
@@ -3099,7 +3098,6 @@
           if (!isCurrentWorkspace(id, hostKey) || state.workspace.id !== id) return false;
           yield* Effect.sync(() => {
             workspace = state.workspace;
-            if (state.workspace.status === "creating") startPolling();
             clearRuntimeMutationPending(state);
           });
           if (state.workspace.status === "creating") yield* fetchWorkspaceProgram(id, hostKey);
@@ -4067,12 +4065,13 @@
     const id = workspaceId;
     const hostKey = workspaceHostKey;
     const execution = appRuntime.runCommand(
-      Stream.fromSchedule(Schedule.spaced("3 seconds")).pipe(
-        Stream.runForEach(() =>
+      pollWhileVisible(
+        Effect.suspend(() =>
           isCurrentWorkspace(id, hostKey)
             ? fetchWorkspaceProgram(id, hostKey).pipe(Effect.asVoid)
             : Effect.void,
         ),
+        "3 seconds",
       ),
       {
         operation: "workspace.details.poll",
@@ -4656,8 +4655,7 @@
           // Its sessions mount only after a runtime read, so keep polling the
           // runtime rather than leave their panes waiting for good.
           const shown = loaded ?? (workspaceLive ? workspace : null);
-          if (loaded?.status === "creating") startPolling();
-          else if (shown?.status === "ready") startRuntimePolling();
+          if (shown?.status === "ready") startRuntimePolling();
         });
         yield* Fiber.join(eventFiber);
       }),
@@ -4724,6 +4722,20 @@
     void loadEmptyLaunchTargets();
   });
 
+  // Ready workspaces check for deletion through runtime polling. Other remote
+  // states have no runtime poll or local deletion event, so check the workspace
+  // directly while the pane or its controls are visible.
+  const shouldPollWorkspace = $derived(
+    workspaceLive && (workspaceHostKey === undefined
+      ? workspace?.status === "creating"
+      : interactionVisible && workspace?.status !== "ready"),
+  );
+  $effect(() => {
+    if (!shouldPollWorkspace) return;
+    startPolling();
+    return stopPolling;
+  });
+
   // A quick action can set this workspace up again on another machine, and no
   // workspace event reaches this Forge when it does. Once each launch ends,
   // including a launch whose agent started but whose prompt was not delivered,
@@ -4740,10 +4752,7 @@
     if (!quickActionLaunchPending || !workspaceLive) return;
     quickActionLaunchPending = false;
     if (workspace?.status === "ready") return;
-    untrack(() => {
-      requestWorkspace();
-      startPolling();
-    });
+    untrack(requestWorkspace);
   });
 
   $effect(() => {

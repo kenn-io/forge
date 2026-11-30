@@ -8,6 +8,7 @@ import { getFlashes, dismissFlash } from "./flash.svelte.js";
 import { runLinkedRemoteItemQuickAction, runQuickActionOnItems } from "./bulk-quick-action.js";
 import {
   createdWorkspaceRef,
+  markWorkspaceIdDeleted,
   recordWorkspaceCreated,
   resetWorkspaceCreatePendingForTest,
 } from "./workspace-create-pending.svelte.js";
@@ -271,7 +272,10 @@ it("creates on the fleet member the saved default names, or reports it unavailab
   }
 });
 
-it("refuses the existing workspace another machine reports while it is being deleted", async () => {
+it.each([
+  ["deleting", "its workspace is being deleted"],
+  ["deletion_failed", "workspace deletion failed. Retry deletion from Workspaces"],
+])("reports a remote workspace in %s without starting an agent", async (status, reason) => {
   const api = createMockApiFetch();
   const pulls: PullRequest[] = await (await api.fetch("/api/v1/pulls")).json();
   const pull = pulls[0]!;
@@ -293,7 +297,7 @@ it("refuses the existing workspace another machine reports while it is being del
           workspaces: [
             {
               id: "ws-going",
-              status: "deletion_failed",
+              status,
               fleet_host_key: node,
               item_type: "pull_request",
               item_number: pull.Number,
@@ -326,7 +330,7 @@ it("refuses the existing workspace another machine reports while it is being del
     );
     await vi.waitFor(() =>
       expect(getFlashes()).toEqual([
-        expect.objectContaining({ tone: "danger", message: expect.stringContaining("its workspace is being deleted") }),
+        expect.objectContaining({ tone: "danger", message: expect.stringContaining(reason) }),
       ]),
     );
     expect(handoffs).toEqual([]);
@@ -409,6 +413,64 @@ it("launches in a workspace this session created on another machine, and asks th
       "/api/v1/devboxes/compute-a/workspaces/ws-remote/retry",
       "/api/v1/devboxes/compute-a/workspaces/ws-remote/runtime/agent-handoffs",
     ]);
+  } finally {
+    await Effect.runPromise(runtime.disposeEffect);
+    for (const flash of getFlashes()) dismissFlash(flash.id);
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([
+  {
+    saved: { id: "ws-remote", hostKey: "devbox:compute-a" },
+    rowDeleted: false,
+    handoff: "/api/v1/workspaces/ws-row/runtime/agent-handoffs",
+  },
+  {
+    saved: { id: "ws-remote", hostKey: "devbox:compute-a" },
+    rowDeleted: true,
+    handoff: "/api/v1/devboxes/compute-a/workspaces/ws-remote/runtime/agent-handoffs",
+  },
+  { saved: { id: "ws-local" }, rowDeleted: false, handoff: "/api/v1/workspaces/ws-local/runtime/agent-handoffs" },
+])("routes a row quick action through $handoff", async ({ saved, rowDeleted, handoff }) => {
+  const api = createMockApiFetch();
+  const [pull]: PullRequest[] = await (await api.fetch("/api/v1/pulls")).json();
+  const item = pull!;
+  recordWorkspaceCreated(
+    {
+      provider: item.repo.provider,
+      platformHost: item.repo.platform_host,
+      owner: item.repo.owner,
+      name: item.repo.name,
+      repoPath: item.repo.repo_path,
+      number: item.Number,
+      itemType: "pull",
+    },
+    { ...saved, status: "ready" },
+  );
+  if (rowDeleted) markWorkspaceIdDeleted("ws-row");
+  const posts: string[] = [];
+  const mixed = createMockApiFetch([
+    ({ method, url }) => {
+      if (method !== "POST") return undefined;
+      posts.push(url.pathname);
+      return Response.json({
+        session: { key: "runtime-1", target_key: "helper" },
+        initial_message: { state: "delivered", target_key: "helper", message_bytes: 18 },
+      });
+    },
+  ]);
+  vi.stubGlobal("fetch", mixed.fetch);
+  const runtime = makeAppRuntime();
+  try {
+    runQuickActionOnItems(
+      runtime,
+      [{ kind: "pull", item: { ...item, workspace: { id: "ws-row", status: "ready" } } }],
+      { label: "Review", agent: "helper", prompt: "Review this change" },
+      "",
+    );
+    await vi.waitFor(() => expect(getFlashes()).toEqual([expect.objectContaining({ tone: "success" })]));
+    expect(posts).toEqual([handoff]);
   } finally {
     await Effect.runPromise(runtime.disposeEffect);
     for (const flash of getFlashes()) dismissFlash(flash.id);

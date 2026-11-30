@@ -17,6 +17,7 @@ import {
   createdWorkspaceRef,
   endWorkspaceCreate,
   isWorkspaceCreatePending,
+  isWorkspaceIdDeleted,
   pendingWorkspaceReplacement,
   recordWorkspaceCreated,
   resolveControllerlessWorkspaceRef,
@@ -27,6 +28,7 @@ import {
   reportQuickAction,
   retryWorkspaceQuickAction,
   startReturnedWorkspaceQuickAction,
+  workspaceDeletionQuickActionReason,
   type QuickActionOutcome,
 } from "./workspace-quick-actions.js";
 import {
@@ -88,9 +90,14 @@ function resolveDefaultTarget(defaultTarget: string): Effect.Effect<ResolvedTarg
  */
 export function itemQuickActionWorkspace(target: ListItemTarget): WorkspaceRefLite | null {
   const identity = itemIdentity(target);
-  return (
-    pendingWorkspaceReplacement(identity) ?? resolveControllerlessWorkspaceRef(identity, target.item.workspace ?? null)
-  );
+  const replacing = pendingWorkspaceReplacement(identity);
+  if (replacing) return replacing;
+  const row = target.item.workspace;
+  const effective = resolveControllerlessWorkspaceRef(identity, row);
+  // List rows only carry local workspaces. A live local row wins over a
+  // remembered remote workspace, even before its detail has reconciled.
+  if (row?.id && effective?.hostKey !== undefined && !isWorkspaceIdDeleted(row.id)) return row;
+  return effective;
 }
 
 function itemWorkspaceRequest({ kind, item }: ListItemTarget): ItemWorkspaceRequest {
@@ -274,9 +281,8 @@ function runOnItem(
   }
   if (isWorkspaceCreatePending(identity)) return failedOutcome("a workspace is already being created");
   if (existing?.id) {
-    if (existing.status === "deleting" || existing.status === "deletion_failed") {
-      return failedOutcome("its workspace is being deleted");
-    }
+    const deletionReason = workspaceDeletionQuickActionReason(existing.status);
+    if (deletionReason) return failedOutcome(deletionReason);
     // A workspace whose setup failed is set up again; the handoff waits for
     // it to be ready, so the action is not silently skipped on every run.
     if (existing.status === "error") return retryWorkspaceQuickAction(existing.id, action);

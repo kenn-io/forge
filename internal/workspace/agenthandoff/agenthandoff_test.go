@@ -51,17 +51,23 @@ func TestWaitForWorkspaceReportsSetupFailureWithMessage(t *testing.T) {
 }
 
 func TestWaitForWorkspaceStopsOnDeletion(t *testing.T) {
-	for _, status := range []string{"deleting", "deletion_failed"} {
-		t.Run(status, func(t *testing.T) {
+	for _, tc := range []struct {
+		name, status, detail, want string
+	}{
+		{"in progress", "deleting", "", "workspace is being deleted"},
+		{"failed", "deletion_failed", "", "workspace deletion failed"},
+		{"failed with diagnostics", "deletion_failed", " cleanup failed ", "workspace deletion failed: cleanup failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
 			err := Poller{Interval: time.Hour}.WaitForWorkspace(
 				t.Context(), func(context.Context) (WorkspaceState, error) {
 					calls++
-					return WorkspaceState{Status: status}, nil
+					return WorkspaceState{Status: tc.status, ErrorMessage: tc.detail}, nil
 				},
 			)
 
-			require.ErrorIs(t, err, ErrWorkspaceDeleting)
+			require.EqualError(t, err, tc.want)
 			assert.Equal(t, 1, calls)
 		})
 	}

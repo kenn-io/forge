@@ -199,12 +199,15 @@ describe("quick-action launch serialization", () => {
     const hostKey = "b".repeat(32);
     const action = { label: "Review", agent: "chat", prompt: "Review this change" };
 
-    for (const status of ["deleting", "deletion_failed"]) {
+    for (const [status, reason] of [
+      ["deleting", "its workspace is being deleted"],
+      ["deletion_failed", "workspace deletion failed. Retry deletion from Workspaces"],
+    ] as const) {
       runReturnedWorkspaceQuickAction(runtime, { id: "ws-going", status }, "pull_request", action, hostKey);
       await vi.waitFor(() => expect(getFlashes()).toHaveLength(1));
       expect(getFlashes()[0]).toMatchObject({
         tone: "danger",
-        message: '"Review" could not start: its workspace is being deleted',
+        message: `"Review" could not start: ${reason}`,
       });
       dismissFlash();
     }

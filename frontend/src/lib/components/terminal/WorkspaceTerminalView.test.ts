@@ -26,7 +26,10 @@ import {
   pendingWorkspaceLaunch,
   promoteWorkspaceCreateLaunch,
   queueWorkspaceLaunch,
+  recordDiscoveredWorkspace,
+  recordWorkspaceCreated,
   resetWorkspaceCreatePendingForTest,
+  resolveControllerlessWorkspaceRef,
 } from "../../stores/workspace-create-pending.svelte.js";
 import type { WorkspaceItemIdentity } from "../../workspace-inline.js";
 import {
@@ -328,6 +331,7 @@ import {
   getInlineWorkspaceController,
   hostedWorkspaceLauncher,
   hostedWorkspaceControls,
+  notifyWorkspaceDeleted,
   workspaceControlsBusy,
   resetWorkspaceHostForTest,
 } from "../../stores/workspace-host.svelte.ts";
@@ -4587,6 +4591,52 @@ describe("WorkspaceTerminalView", () => {
       ).toBe(true);
     });
     await waitFor(() => expect(onWorkspaceDeleted).toHaveBeenCalledWith("ws-1", "member", workspaceItemIdentity));
+  });
+
+  it.each([
+    ["discovered", "deleting", "Deleting workspace..."],
+    ["discovered", "error", "Workspace setup failed"],
+    ["created", "error", "Workspace setup failed"],
+    ["discovered", "deletion_failed", "Workspace deletion failed."],
+  ])("clears a %s remote workspace confirmed missing while %s", async (source, status, message) => {
+    const polls: Array<{ callback: () => void; delay: number | undefined }> = [];
+    capturePollingIntervals(polls);
+    const ref = { id: "ws-1", hostKey: "member", status };
+    if (source === "created") recordWorkspaceCreated(workspaceItemIdentity, ref);
+    else recordDiscoveredWorkspace(workspaceItemIdentity, ref);
+    const details = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ ...workspaceResponse, status }))
+      .mockResolvedValueOnce(
+        Response.json({ code: "notFound", status: 404, detail: "fleet host not found" }, { status: 404 }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({ code: "workspaceNotFound", status: 404, detail: "workspace not found" }, { status: 404 }),
+      );
+    const fetchMock = vi.mocked(fetch);
+    const fallback = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((input, init) =>
+      fetchPath(input) === "/api/v1/fleet/hosts/member/workspaces/ws-1" ? details() : fallback(input, init),
+    );
+    const onWorkspaceDeleted = vi.fn(notifyWorkspaceDeleted);
+    render(WorkspaceTerminalView, { props: { workspaceId: "ws-1", workspaceHostKey: "member", onWorkspaceDeleted } });
+
+    expect(await screen.findByText(message, { exact: true })).toBeTruthy();
+    await waitFor(() => expect(polls).toHaveLength(1));
+    const firstPoll = polls[0]!.callback;
+    firstPoll();
+    await waitFor(() => expect(polls[0]!.callback).not.toBe(firstPoll));
+    expect(onWorkspaceDeleted).not.toHaveBeenCalled();
+    expect(screen.getByText(message, { exact: true })).toBeTruthy();
+    if (status === "error")
+      expect(screen.getByRole<HTMLButtonElement>("button", { name: "Retry" }).disabled).toBe(false);
+    if (status === "deletion_failed")
+      expect(screen.getByRole<HTMLButtonElement>("button", { name: "Force delete workspace" }).disabled).toBe(false);
+    expect(resolveControllerlessWorkspaceRef(workspaceItemIdentity, null)).toEqual(ref);
+
+    polls[0]!.callback();
+    await waitFor(() => expect(onWorkspaceDeleted).toHaveBeenCalledWith("ws-1", "member", workspaceItemIdentity));
+    expect(resolveControllerlessWorkspaceRef(workspaceItemIdentity, null)).toBeNull();
   });
 
   it.each([

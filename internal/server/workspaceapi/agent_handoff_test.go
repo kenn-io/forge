@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -266,6 +268,121 @@ func TestClaudeHandoffProvidesPromptAtLaunchWithoutTypingIntoStartupDialogs(t *t
 	require.NoError(err)
 	assert.Equal(result.InitialMessage, repeated)
 	assert.Empty(fixture.owner.pty.written())
+}
+
+func TestAgyHandoffProvidesPromptAndRespectsForkTrustBoundary(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+	dir := t.TempDir()
+	worktreesRoot := filepath.Join(dir, "worktrees")
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		worktreesRoot = filepath.Join(resolved, "worktrees")
+	}
+	home := t.TempDir()
+	repoDir := filepath.Join(worktreesRoot, "github", "github.com", "acme", "widget")
+	deletedSibling := filepath.Join(repoDir, "pr-1")
+	sameRepoWT := filepath.Join(repoDir, "pr-2")
+	forkWT := filepath.Join(repoDir, "pr-3")
+	unknownHeadWT := filepath.Join(repoDir, "pr-4")
+	require.NoError(os.MkdirAll(sameRepoWT, 0o755))
+	require.NoError(os.MkdirAll(forkWT, 0o755))
+	require.NoError(os.MkdirAll(unknownHeadWT, 0o755))
+
+	cfgDir := filepath.Join(home, ".gemini", "antigravity-cli")
+	require.NoError(os.MkdirAll(cfgDir, 0o700))
+	// Include ancestor directories alongside the deleted sibling to verify that
+	// trusted parents never bypass the fork or unknown-head PR trust boundary.
+	settingsBytes, err := json.Marshal(map[string]any{
+		"trustedWorkspaces": []string{worktreesRoot, repoDir, deletedSibling},
+	})
+	require.NoError(err)
+	require.NoError(os.WriteFile(filepath.Join(cfgDir, "settings.json"), settingsBytes, 0o600))
+
+	homeKey := "HOME"
+	if runtime.GOOS == "windows" {
+		homeKey = "USERPROFILE"
+	}
+	database := dbtest.Open(t)
+	owner := newInitialMessagePTYOwner()
+	owner.setEmitBracketedPaste(false)
+	rt := localruntime.NewManager(localruntime.Options{
+		WorktreeRoots: []string{worktreesRoot},
+		Targets: []localruntime.LaunchTarget{{
+			Key: "agy", Kind: localruntime.LaunchTargetAgent, Available: true,
+			Command: []string{"agy", "--model", "model-a"},
+			Env:     map[string]string{homeKey: home},
+		}},
+		PtyOwnerRuntime: owner,
+	})
+	t.Cleanup(rt.Shutdown)
+	handler := New(Deps{
+		DB: database, Workspaces: workspacetest.NewManager(t, database, worktreesRoot),
+		Runtime: rt,
+	})
+	handler.agentHandoffPollInterval = 10 * time.Millisecond
+	handler.agentHandoffTimeout = 2 * time.Second
+
+	require.NoError(database.InsertWorkspace(t.Context(), &db.Workspace{
+		ID: "ws-same-repo", Platform: "github", PlatformHost: "github.com",
+		RepoOwner: "acme", RepoName: "widget",
+		ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: 2, ItemKey: "pr:2",
+		GitHeadRef: "feature", WorkspaceBranch: "feature", WorktreePath: sameRepoWT, Status: "ready",
+	}))
+	forkURL := "https://github.com/contributor/widget.git"
+	require.NoError(database.InsertWorkspace(t.Context(), &db.Workspace{
+		ID: "ws-fork", Platform: "github", PlatformHost: "github.com",
+		RepoOwner: "acme", RepoName: "widget",
+		ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: 3, ItemKey: "pr:3",
+		GitHeadRef: "fork-branch", MRHeadRepo: &forkURL,
+		WorkspaceBranch: "fork-branch", WorktreePath: forkWT, Status: "ready",
+	}))
+	unknownHead := ""
+	require.NoError(database.InsertWorkspace(t.Context(), &db.Workspace{
+		ID: "ws-unknown-head", Platform: "github", PlatformHost: "github.com",
+		RepoOwner: "acme", RepoName: "widget",
+		ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: 4, ItemKey: "pr:4",
+		GitHeadRef: "unknown-branch", MRHeadRepo: &unknownHead,
+		WorkspaceBranch: "unknown-branch", WorktreePath: unknownHeadWT, Status: "ready",
+	}))
+
+	const message = "--review this PR\nDon't skip edge cases."
+	sameResult, err := handler.LaunchWorkspaceAgentHandoffService(t.Context(), WorkspaceAgentHandoffRequest{
+		WorkspaceID: "ws-same-repo", TargetKey: "agy", Message: message,
+	})
+	require.NoError(err)
+	wantSettings, err := json.Marshal(struct {
+		TrustedWorkspaces []string `json:"trustedWorkspaces"`
+	}{TrustedWorkspaces: []string{sameRepoWT}})
+	require.NoError(err)
+	assert.Equal([]string{
+		"agy", "--model", "model-a", "--prompt-interactive=" + message, "--settings", string(wantSettings),
+	}, owner.command)
+	assert.Empty(owner.pty.written())
+	assert.Equal(initialMessageDelivered, sameResult.InitialMessage.State)
+	repeated, err := handler.SubmitInitialMessageService(t.Context(), InitialMessageRequest{
+		WorkspaceID: "ws-same-repo", RuntimeSessionKey: sameResult.Session.Key,
+		TargetKey: "agy", Message: message,
+	})
+	require.NoError(err)
+	assert.Equal(sameResult.InitialMessage, repeated)
+	assert.Empty(owner.pty.written())
+
+	forkResult, err := handler.LaunchWorkspaceAgentHandoffService(t.Context(), WorkspaceAgentHandoffRequest{
+		WorkspaceID: "ws-fork", TargetKey: "agy", Message: message,
+	})
+	require.NoError(err)
+	assert.Equal([]string{"agy", "--model", "model-a", "--prompt-interactive=" + message}, owner.command,
+		"fork PR must keep native prompt delivery without inheriting sibling or parent trust")
+	assert.Equal(initialMessageDelivered, forkResult.InitialMessage.State)
+
+	unknownResult, err := handler.LaunchWorkspaceAgentHandoffService(t.Context(), WorkspaceAgentHandoffRequest{
+		WorkspaceID: "ws-unknown-head", TargetKey: "agy", Message: message,
+	})
+	require.NoError(err)
+	assert.Equal([]string{"agy", "--model", "model-a", "--prompt-interactive=" + message}, owner.command,
+		"unknown-head PR must keep native prompt delivery without inheriting sibling or parent trust")
+	assert.Equal(initialMessageDelivered, unknownResult.InitialMessage.State)
 }
 
 func TestAgentHandoffReportsOversizedCommandAsBadRequest(t *testing.T) {

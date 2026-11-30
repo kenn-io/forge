@@ -29,6 +29,7 @@ import (
 	ptyownerruntime "go.kenn.io/forge/internal/ptyowner/runtime"
 	"go.kenn.io/forge/internal/ptysize"
 	"go.kenn.io/forge/internal/runtimelock"
+	"go.kenn.io/forge/internal/testutil/gitsafe"
 	"go.kenn.io/forge/internal/testutil/processjob"
 	"go.kenn.io/forge/internal/testutil/testsignal"
 	"go.kenn.io/forge/internal/testutil/testtmux"
@@ -70,7 +71,7 @@ func TestMain(m *testing.M) {
 			fmt.Fprintf(os.Stderr, "cleanup private test tmux servers: %v\n", cleanupErr)
 		},
 	)
-	code := m.Run()
+	code := gitsafe.RunIsolatedMain(m)
 	if cleanupErr := runCleanup(); cleanupErr != nil {
 		fmt.Fprintf(os.Stderr, "cleanup private test tmux servers: %v\n", cleanupErr)
 		if code == 0 {

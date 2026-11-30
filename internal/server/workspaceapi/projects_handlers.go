@@ -1557,7 +1557,7 @@ func (s *Handler) launchProjectWorktreeRuntimeSession(
 	}
 
 	scope := projectWorktreeRuntimeScope(worktree.ID)
-	session, err := s.runtime.Launch(ctx, scope, worktree.Path, targetKey)
+	session, err := s.runtime.Launch(ctx, scope, worktree.Path, targetKey, localruntime.WithSiblingTrustReuse())
 	if err != nil {
 		return nil, projectWorktreeRuntimeLaunchError(err)
 	}

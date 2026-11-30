@@ -909,6 +909,10 @@ func newServer(
 		if cfg != nil && cfg.DataDir != "" {
 			acpPreferencesPath = filepath.Join(cfg.DataDir, "acp-preferences.json")
 		}
+		worktreeRoots := []string{options.WorktreeDir}
+		if options.ExecutionWorker && cfg != nil && cfg.ExecutionWorker.WorktreeDir != "" {
+			worktreeRoots = append(worktreeRoots, cfg.ExecutionWorker.WorktreeDir)
+		}
 		s.runtime = localruntime.NewManager(localruntime.Options{
 			TmuxEnvironmentDir: filepath.Join(filepath.Dir(options.WorktreeDir), "tmux-env"),
 			AgentActivityDir:   agentActivityDir(options.WorktreeDir),
@@ -918,6 +922,7 @@ func newServer(
 			ACPPreferencesPath: acpPreferencesPath,
 			ACPSessionsDir:     filepath.Join(filepath.Dir(ptyOwnerDir), "acp-sessions"),
 			ParkedDir:          filepath.Join(filepath.Dir(ptyOwnerDir), "parked-runtimes"),
+			WorktreeRoots:      worktreeRoots,
 
 			TerminalAgentMCPToken: terminalAgentMCPToken(options),
 			// A host notices a replaced agent only where it can list the

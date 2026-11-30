@@ -182,6 +182,11 @@ type Options struct {
 	// KnownPtyOwnerSessionKeys returns durable session keys that may no longer
 	// have an in-memory attachment after a server restart.
 	KnownPtyOwnerSessionKeys func(context.Context, string) ([]string, error)
+	// WorktreeRoots are Forge-managed worktree roots whose per-repository
+	// directories partition worktrees by repository identity. Used to reuse
+	// Antigravity workspace trust across sibling worktrees even after earlier
+	// ones have been deleted.
+	WorktreeRoots []string
 	// DetachSessionsForServerRestart marks shutdown-driven attachment loss as
 	// recoverable so terminal bridges do not report a natural process exit.
 	// Normal shutdown behavior is unchanged unless the caller opts in.
@@ -241,6 +246,7 @@ type Manager struct {
 	onSessionExit     func(SessionInfo)
 	ptyOwnerRuntime   ptyownerruntime.Owner
 	knownSessionKeys  func(context.Context, string) ([]string, error)
+	worktreeRoots     []string
 	detachForRestart  bool
 	startLocks        map[string]*sync.Mutex
 	handoffLocks      map[string]*sync.Mutex
@@ -406,6 +412,7 @@ func NewManager(options Options) *Manager {
 		onSessionExit:     options.OnSessionExit,
 		ptyOwnerRuntime:   options.PtyOwnerRuntime,
 		knownSessionKeys:  options.KnownPtyOwnerSessionKeys,
+		worktreeRoots:     dedupeStrings(options.WorktreeRoots),
 		detachForRestart:  options.DetachSessionsForServerRestart,
 		startLocks:        make(map[string]*sync.Mutex),
 		handoffLocks:      make(map[string]*sync.Mutex),
@@ -445,33 +452,60 @@ func maxByteSliceLen(slices [][]byte) int {
 	return maxLen
 }
 
+// LaunchOption customizes a single workspace runtime launch.
+type LaunchOption func(*launchConfig)
+
+type launchConfig struct {
+	allowSiblingTrust bool
+}
+
+// WithSiblingTrustReuse opts a launch in to carrying existing Antigravity
+// workspace trust from sibling worktrees of the same repository. Callers must
+// omit it for external fork or unknown-head PR workspaces.
+func WithSiblingTrustReuse() LaunchOption {
+	return func(cfg *launchConfig) {
+		cfg.allowSiblingTrust = true
+	}
+}
+
+func resolveLaunchConfig(opts []LaunchOption) launchConfig {
+	var cfg launchConfig
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	return cfg
+}
+
 func (m *Manager) Launch(
 	ctx context.Context,
 	workspaceID string,
 	cwd string,
 	targetKey string,
+	opts ...LaunchOption,
 ) (SessionInfo, error) {
-	return m.launch(ctx, workspaceID, cwd, targetKey, nil, "", "", "", nil, nil)
+	return m.launch(ctx, workspaceID, cwd, targetKey, nil, "", "", "", nil, nil, resolveLaunchConfig(opts))
 }
 
-// LaunchWithInitialMessage uses Claude's native prompt argument so startup
-// dialogs cannot consume the prompt or its submit keystroke. Other targets
-// still need their prompt delivered through SubmitInitialMessage.
+// LaunchWithInitialMessage uses native CLI prompt arguments (Claude, agy) so
+// startup dialogs cannot consume the prompt or its submit keystroke. Other
+// targets still need their prompt delivered through SubmitInitialMessage.
 // acpOptions are ACP session options for this chat only, applied over the
 // remembered ones; other target kinds refuse them.
 func (m *Manager) LaunchWithInitialMessage(
-	ctx context.Context, workspaceID, cwd, targetKey, message string, acpOptions map[string]string,
+	ctx context.Context, workspaceID, cwd, targetKey, message string, acpOptions map[string]string, opts ...LaunchOption,
 ) (SessionInfo, error) {
-	return m.launch(ctx, workspaceID, cwd, targetKey, nil, "", "", message, acpOptions, nil)
+	return m.launch(ctx, workspaceID, cwd, targetKey, nil, "", "", message, acpOptions, nil, resolveLaunchConfig(opts))
 }
 
 // Resume launches the saved conversation under its original runtime key.
 // It never submits an opening prompt or falls back to a new conversation.
 func (m *Manager) Resume(ctx context.Context, restored RestoredRuntimeSession, agent, sessionID string) (SessionInfo, error) {
-	return m.launch(ctx, restored.WorkspaceID, restored.CWD, restored.TargetKey, &restored, agent, sessionID, "", nil, nil)
+	return m.launch(ctx, restored.WorkspaceID, restored.CWD, restored.TargetKey, &restored, agent, sessionID, "", nil, nil, launchConfig{})
 }
 
-func (m *Manager) launch(ctx context.Context, workspaceID, cwd, targetKey string, restored *RestoredRuntimeSession, agent, sessionID, initialMessage string, acpOptions map[string]string, resume *acpImport) (SessionInfo, error) {
+func (m *Manager) launch(ctx context.Context, workspaceID, cwd, targetKey string, restored *RestoredRuntimeSession, agent, sessionID, initialMessage string, acpOptions map[string]string, resume *acpImport, launchCfg launchConfig) (SessionInfo, error) {
 	slog.Debug(
 		"runtime launch requested",
 		"workspace_id", workspaceID,
@@ -523,10 +557,9 @@ func (m *Manager) launch(ctx context.Context, workspaceID, cwd, targetKey string
 	case target.Kind != LaunchTargetPlainShell:
 		return SessionInfo{}, fmt.Errorf("target %q is not an agent or shell", targetKey)
 	}
-	initialMessageProvided := initialMessage != "" && target.Kind == LaunchTargetAgent &&
-		strings.TrimSuffix(filepath.Base(target.Command[0]), ".exe") == "claude"
-	if initialMessageProvided {
-		target.Command = append(target.Command, "--", initialMessage)
+	initialMessageProvided := false
+	if initialMessage != "" && target.Kind == LaunchTargetAgent {
+		target.Command, initialMessageProvided = appendNativeInitialMessage(target.Command, initialMessage)
 	}
 
 	if err := m.ensureOpen(); err != nil {
@@ -564,10 +597,17 @@ func (m *Manager) launch(ctx context.Context, workspaceID, cwd, targetKey string
 		label = restored.Label
 	}
 	if target.Kind == LaunchTargetAgent {
-		// Approval reuse reads the Codex home the agent itself will use.
+		// Approval and trust reuse read the agent home the agent itself will use.
 		env := procutil.MergeEnvironment(SessionEnvironment(os.Environ(), m.currentStripEnvVars()), target.Env)
 		if err := codexhooks.ReuseApprovals(ctx, target.Command, env, cwd); err != nil {
 			slog.Warn("reuse Codex hook approvals", "workspace_id", workspaceID, "err", err)
+		}
+		if updated, err := reuseAgyWorkspaceTrust(
+			ctx, target.Command, env, cwd, m.worktreeRoots, launchCfg.allowSiblingTrust,
+		); err != nil {
+			slog.Warn("reuse Antigravity workspace trust", "workspace_id", workspaceID, "err", err)
+		} else {
+			target.Command = updated
 		}
 	}
 

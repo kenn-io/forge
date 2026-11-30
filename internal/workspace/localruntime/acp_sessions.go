@@ -133,7 +133,7 @@ func (m *Manager) ListACPSessions(ctx context.Context, workspaceID, cwd, targetK
 // transcript. It never falls back to a new session, and refuses a session a
 // chat of the workspace holds; see heldACPSessions.
 func (m *Manager) ResumeACPSession(ctx context.Context, workspaceID, cwd, targetKey, sessionID string, chats ACPWorkspaceChats, acpOptions map[string]string) (SessionInfo, error) {
-	return m.launch(ctx, workspaceID, cwd, targetKey, nil, "", "", "", acpOptions, &acpImport{sessionID: sessionID, chats: chats})
+	return m.launch(ctx, workspaceID, cwd, targetKey, nil, "", "", "", acpOptions, &acpImport{sessionID: sessionID, chats: chats}, launchConfig{})
 }
 
 // acpImport is an agent session a new chat resumes, with the chats of its

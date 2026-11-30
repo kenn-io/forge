@@ -95,8 +95,10 @@ func (a *ACP) endTurnRecordLocked(stopReason string, err error) {
 // before the owner stopped; later steers had not been sent yet.
 func (a *ACP) restoreSubmissionsLocked(saved ACPState) {
 	queue, withdrawn, uncertain := partitionSteers(saved.Steers, true)
-	a.state.Withdrawn = append(saved.Withdrawn, withdrawn...)
-	a.state.Uncertain = append(saved.Uncertain, uncertain...)
+	a.state.Withdrawn = saved.Withdrawn
+	a.state.Withdrawn = append(a.state.Withdrawn, withdrawn...)
+	a.state.Uncertain = saved.Uncertain
+	a.state.Uncertain = append(a.state.Uncertain, uncertain...)
 	var restored []ACPQueuedPrompt
 	if sending := saved.Sending; sending != nil &&
 		!slices.ContainsFunc(a.state.Queue, func(queued ACPQueuedPrompt) bool { return queued.ID == sending.ID }) {

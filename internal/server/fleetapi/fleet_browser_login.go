@@ -6,7 +6,6 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -243,7 +242,7 @@ func (h *Handler) requestSiblingBrowserLoginTicket(
 	}
 	baseURL, err := federation.CanonicalOrigin(body.BaseURL)
 	if err != nil || baseURL != body.BaseURL {
-		return browserLoginTicket{}, "", fmt.Errorf("hub returned an invalid sibling origin")
+		return browserLoginTicket{}, "", errors.New("hub returned an invalid sibling origin")
 	}
 	return ticket, baseURL, nil
 }

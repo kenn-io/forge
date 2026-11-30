@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"maps"
 	"net/url"
@@ -80,7 +81,7 @@ func (c *Config) RuntimeSources() map[string]string {
 func parseRuntimePort(value string) (int, error) {
 	port, err := strconv.Atoi(value)
 	if err != nil || port < 1 || port > 65535 {
-		return 0, fmt.Errorf("KENN_FORGE_PORT must be an integer between 1 and 65535")
+		return 0, errors.New("KENN_FORGE_PORT must be an integer between 1 and 65535")
 	}
 	return port, nil
 }
@@ -122,7 +123,7 @@ func (c *Config) applyRuntimeOverrides(meta toml.MetaData, flags Overrides) erro
 	if c.roborevAuthKey != "" {
 		tokenauth.RegisterKnownSecret(c.roborevAuthKey)
 		if _, err := hex.DecodeString(c.roborevAuthKey); err != nil || len(c.roborevAuthKey) != 64 || strings.ToLower(c.roborevAuthKey) != c.roborevAuthKey {
-			return fmt.Errorf("KENN_FORGE_ROBOREV_AUTH_KEY must contain exactly 64 lowercase hexadecimal characters")
+			return errors.New("KENN_FORGE_ROBOREV_AUTH_KEY must contain exactly 64 lowercase hexadecimal characters")
 		}
 	}
 	return c.validateRuntimeRoborevEndpoint()
@@ -137,12 +138,12 @@ func (c *Config) validateRuntimeRoborevEndpoint() error {
 	endpoint, err := url.Parse(c.Roborev.Endpoint)
 	if err != nil || endpoint.Hostname() == "" || (endpoint.Scheme != "http" && endpoint.Scheme != "https") {
 		if fromEnv {
-			return fmt.Errorf("KENN_FORGE_ROBOREV_ENDPOINT must be an absolute HTTP or HTTPS URL")
+			return errors.New("KENN_FORGE_ROBOREV_ENDPOINT must be an absolute HTTP or HTTPS URL")
 		}
-		return fmt.Errorf("KENN_FORGE_ROBOREV_AUTH_KEY requires an explicit absolute HTTP or HTTPS Roborev endpoint")
+		return errors.New("KENN_FORGE_ROBOREV_AUTH_KEY requires an explicit absolute HTTP or HTTPS Roborev endpoint")
 	}
 	if keyed && (endpoint.User != nil || endpoint.ForceQuery || endpoint.RawQuery != "" || strings.Contains(c.Roborev.Endpoint, "#")) {
-		return fmt.Errorf("a Roborev endpoint used with KENN_FORGE_ROBOREV_AUTH_KEY must not contain userinfo, a query, or a fragment")
+		return errors.New("a Roborev endpoint used with KENN_FORGE_ROBOREV_AUTH_KEY must not contain userinfo, a query, or a fragment")
 	}
 	return nil
 }

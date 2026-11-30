@@ -3,7 +3,6 @@ package security
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"go.kenn.io/forge/platform"
@@ -92,27 +91,21 @@ func classifyProviderScanError(
 ) (ScanStatus, string) {
 	switch {
 	case errors.Is(err, platform.ErrRepositoryFeatureDisabled):
-		return StatusDisabled, fmt.Sprintf("%s alerts are disabled for this repository.", desc.Name)
+		return StatusDisabled, desc.Name + " alerts are disabled for this repository."
 	case errors.Is(err, platform.ErrPermissionDenied):
 		if kind == platform.KindGitHub && desc.ID == "github_dependabot" {
-			return StatusPermissionDenied, fmt.Sprintf(
-				"%s access denied. Fine-grained tokens and GitHub Apps require Dependabot alerts: read permission (classic tokens require security_events).",
-				desc.Name,
-			)
+			return StatusPermissionDenied, desc.Name + " access denied. Fine-grained tokens and GitHub Apps require Dependabot alerts: read permission (classic tokens require security_events)."
 		}
-		return StatusPermissionDenied, fmt.Sprintf("%s access denied by provider credentials.", desc.Name)
+		return StatusPermissionDenied, desc.Name + " access denied by provider credentials."
 	case errors.Is(err, platform.ErrUnsupportedCapability):
-		return StatusUnsupported, fmt.Sprintf("%s is not supported by this provider.", desc.Name)
+		return StatusUnsupported, desc.Name + " is not supported by this provider."
 	case errors.Is(err, platform.ErrRateLimited):
-		return StatusError, fmt.Sprintf("%s sync deferred by provider rate limit.", desc.Name)
+		return StatusError, desc.Name + " sync deferred by provider rate limit."
 	case errors.Is(err, platform.ErrNotFound):
 		if kind == platform.KindGitHub && desc.ID == "github_dependabot" {
-			return StatusPermissionDenied, fmt.Sprintf(
-				"%s alerts endpoint was not accessible. Check repository access and Dependabot alerts: read permission.",
-				desc.Name,
-			)
+			return StatusPermissionDenied, desc.Name + " alerts endpoint was not accessible. Check repository access and Dependabot alerts: read permission."
 		}
-		return StatusError, fmt.Sprintf("%s alerts endpoint returned not found.", desc.Name)
+		return StatusError, desc.Name + " alerts endpoint returned not found."
 	default:
 		return StatusError, err.Error()
 	}

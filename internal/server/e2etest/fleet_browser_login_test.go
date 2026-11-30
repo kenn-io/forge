@@ -445,6 +445,7 @@ func answerHubSiblingTickets(status int, reason string) func(*federatedForgesFix
 func cutHubSiblingTicketReply(
 	t *testing.T, status int, drop bool,
 ) func(*federatedForgesFixture) {
+	t.Helper()
 	return func(fixture *federatedForgesFixture) {
 		nodeA := fixture.NodeA
 		spokeConfig := federatedSpokeConfig(fixture.Hub)

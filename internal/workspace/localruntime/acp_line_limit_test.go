@@ -80,6 +80,7 @@ func (a *lineLimitAgent) write(line string) {
 // connectLineLimitAgent connects an SDK client to a scripted agent, reading
 // the agent through wrap.
 func connectLineLimitAgent(t *testing.T, wrap func(io.Reader) io.Reader) (*acpsdk.ClientSideConnection, *lineLimitClient, *lineLimitAgent) {
+	t.Helper()
 	// The kernel pipe buffers what the client sends, so a cancel the SDK sends
 	// after a timed-out request does not block on an agent that is not reading.
 	toAgentRead, toAgentWrite, err := os.Pipe()
@@ -190,6 +191,7 @@ func TestACPLineLimitRoutesOversizedMessagesInAnyMemberOrder(t *testing.T) {
 		agent.write(`{"jsonrpc":"2.0","id":` + string(request["id"]) + `,"result":{"stopReason":"end_turn"}}`)
 	}
 	prompt := func(t *testing.T, conn *acpsdk.ClientSideConnection) <-chan error {
+		t.Helper()
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 		t.Cleanup(cancel)
 		return promptAsync(ctx, conn)

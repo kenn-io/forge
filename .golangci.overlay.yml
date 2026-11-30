@@ -14,9 +14,6 @@ linters:
       disable:
         - shadow
         - fieldalignment
-    nolintlint:
-      # Disabled analyzers still have historical //nolint markers.
-      allow-unused: true
     usetesting:
       # Unix-socket fixtures need a short /tmp root; t.TempDir() is too long.
       os-temp-dir: false
@@ -49,15 +46,6 @@ linters:
           # Schema CHECK constraints are an intentional SQLite invariant
           # (context/db-migrations.md). Historical migrations are immutable.
           disable: [sqlcheck]
-  disable:
-    # kenn-io/forge#1152. unconvert, thelper, usestdlibvars, perfsprint,
-    # mirror, and gocritic. Almost all of the hits are in api_test.go.
-    - unconvert
-    - thelper
-    - usestdlibvars
-    - perfsprint
-    - mirror
-    - gocritic
   exclusions:
     rules:
       - linters:

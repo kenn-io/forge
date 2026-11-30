@@ -292,7 +292,10 @@ func TestNotificationSummaryUsesCoveringIndex(t *testing.T) {
 	}
 	require.NoError(t, d.UpsertNotifications(t.Context(), notifications))
 	require.NoError(t, d.Optimize(t.Context()))
-	where, args, err := notificationWhere(ListNotificationsOpts{State: "all"})
+	where, args, err := notificationWhere(ListNotificationsOpts{State: "all", Repos: []NotificationRepoFilter{
+		{Platform: "github", PlatformHost: "github.com", RepoOwner: "acme", RepoName: "widget"},
+		{Platform: "github", PlatformHost: "github.com", RepoOwner: "acme", RepoName: "other"},
+	}})
 	require.NoError(t, err)
 	plan := strings.Join(explainQueryPlan(t, d.ro, fmt.Sprintf(notificationSummaryQuery, where), args...), " | ")
 	assert.Contains(t, plan, "USING COVERING INDEX idx_forge_notification_items_summary")

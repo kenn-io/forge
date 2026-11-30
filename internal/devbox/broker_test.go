@@ -413,14 +413,18 @@ func TestBrokerAdmissionAndCredentialProtocol(t *testing.T) {
 }
 
 type serviceFixture struct {
-	broker         *Broker
-	uid            uint32
-	humanChecks    atomic.Int32
-	repositoryID   atomic.Int64
-	tokenID        atomic.Int64
-	mintedPerms    atomic.Value
-	contentsMinted atomic.Int32
-	workflows      atomic.Value
+	broker              *Broker
+	uid                 uint32
+	developerUID        uint32
+	humanChecks         atomic.Int32
+	forkLookups         atomic.Int32
+	installationLookups atomic.Int32
+	tokensMinted        atomic.Int32
+	repositoryID        atomic.Int64
+	tokenID             atomic.Int64
+	mintedPerms         atomic.Value
+	contentsMinted      atomic.Int32
+	workflows           atomic.Value
 }
 
 func TestBrokerForkLookupRetainsTokenAfterBadGateway(t *testing.T) {
@@ -506,7 +510,7 @@ var serviceRepositoryIDs = map[string]int64{"project-a": 42, "project-b": 43, "p
 
 func newServiceAccountFixture(t *testing.T) *serviceFixture {
 	t.Helper()
-	fixture := &serviceFixture{uid: 2001}
+	fixture := &serviceFixture{uid: 2001, developerUID: 2002}
 	fixture.repositoryID.Store(42)
 	fixture.workflows.Store("")
 	idOf := func(name string) int64 {
@@ -520,15 +524,24 @@ func newServiceAccountFixture(t *testing.T) *serviceFixture {
 		name, isRepo := strings.CutPrefix(r.URL.Path, "/repos/example-org/")
 		switch {
 		case strings.HasPrefix(r.URL.Path, "/repos/contributor-a/"):
+			fixture.forkLookups.Add(1)
 			assert.Equal(t, "Bearer fixture-lookup-token", r.Header.Get("Authorization"))
 			writeForkMetadataFixture(w, strings.TrimPrefix(r.URL.Path, "/repos/contributor-a/"), "")
+		case r.URL.Path == "/user/1234":
+			_, _ = fmt.Fprint(w, `{"id":1234,"login":"developer-a"}`)
+		case r.URL.Path == "/orgs/example-org/members/developer-a":
+			w.WriteHeader(http.StatusNoContent)
+		case strings.HasSuffix(r.URL.Path, "/collaborators/developer-a/permission"):
+			_, _ = fmt.Fprint(w, `{"permission":"write"}`)
 		case r.URL.Path == "/app/installations/23":
+			fixture.installationLookups.Add(1)
 			permissions := "{}"
 			if grant := fixture.workflows.Load().(string); grant != "" {
 				permissions = fmt.Sprintf(`{"workflows":%q}`, grant)
 			}
 			_, _ = fmt.Fprintf(w, `{"id":23,"app_id":17,"account":{"id":99,"login":"example-org"},"repository_selection":"selected","permissions":%s}`, permissions)
 		case r.URL.Path == "/app/installations/23/access_tokens":
+			fixture.tokensMinted.Add(1)
 			var request githubapp.InstallationTokenRequest
 			if !assert.NoError(t, json.UnmarshalRead(r.Body, &request)) {
 				return
@@ -579,7 +592,7 @@ func newServiceAccountFixture(t *testing.T) *serviceFixture {
 		Accounts: []Account{{
 			UID: fixture.uid, GitHubUserID: 5555, Login: "example-app[bot]", Service: true,
 			WriteRepositoryIDs: []int64{42}, ReadRepositoryIDs: []int64{43},
-		}},
+		}, {UID: fixture.developerUID, GitHubUserID: 1234, Login: "developer-a"}},
 	})
 	require.NoError(t, err)
 	fixture.broker.base, err = url.Parse(api.URL + "/")
@@ -675,16 +688,51 @@ func TestBrokerServiceAccountRejectsAnotherOrganizationsRepository(t *testing.T)
 	require.ErrorContains(t, err, "not admitted")
 }
 
-func TestBrokerServiceAccountForkUsesUpstreamGrant(t *testing.T) {
+func TestBrokerServiceAccountRefusesContributorForks(t *testing.T) {
 	fixture := newServiceAccountFixture(t)
-	credential, err := fixture.broker.Credential(t.Context(), fixture.uid,
+	// project-a is the service account's writable upstream, so only the fork
+	// owner keeps the upstream grant from reaching the fork.
+	for _, profile := range []string{"git", "push", "pr"} {
+		credential, err := fixture.broker.Credential(t.Context(), fixture.uid,
+			CredentialRequest{Repository: "contributor-a/project-a", Profile: profile})
+		require.ErrorContains(t, err, "repository is not admitted for this service account", profile)
+		assert.Nil(t, credential, profile)
+	}
+	require.ErrorContains(t, fixture.broker.Erase(t.Context(), fixture.uid, "contributor-a/project-a"),
+		"repository is not admitted for this service account")
+	assert.Zero(t, fixture.forkLookups.Load(), "service accounts make no fork lookup")
+	assert.Zero(t, fixture.installationLookups.Load(), "service accounts make no installation lookup")
+	assert.Zero(t, fixture.tokensMinted.Load(), "service accounts mint no token for a fork")
+}
+
+func TestBrokerServiceAccountForkEraseKeepsUpstreamCredentials(t *testing.T) {
+	fixture := newServiceAccountFixture(t)
+	request := CredentialRequest{Repository: "example-org/project-a", Profile: "git"}
+	_, err := fixture.broker.Credential(t.Context(), fixture.uid, request)
+	require.NoError(t, err)
+	before := fixture.tokensMinted.Load()
+	require.ErrorContains(t, fixture.broker.Erase(t.Context(), fixture.uid, "contributor-a/project-a"),
+		"repository is not admitted for this service account")
+	_, err = fixture.broker.Credential(t.Context(), fixture.uid, request)
+	require.NoError(t, err)
+	assert.Equal(t, before, fixture.tokensMinted.Load(), "a refused fork erase keeps the upstream tokens cached")
+}
+
+func TestBrokerDeveloperForkUsesUpstreamGrant(t *testing.T) {
+	fixture := newServiceAccountFixture(t)
+	credential, err := fixture.broker.Credential(t.Context(), fixture.developerUID,
 		CredentialRequest{Repository: "contributor-a/project-a", Profile: "git"})
 	require.NoError(t, err)
 	assert.Equal(t, int64(142), credential.RepositoryID)
 	assert.True(t, credential.Writable)
-	_, err = fixture.broker.Credential(t.Context(), fixture.uid,
-		CredentialRequest{Repository: "contributor-a/project-c", Profile: "git"})
-	require.ErrorContains(t, err, "repository is not admitted for this service account")
+	assert.Equal(t, int32(1), fixture.forkLookups.Load())
+	before := fixture.tokensMinted.Load()
+	require.NoError(t, fixture.broker.Erase(t.Context(), fixture.developerUID, "contributor-a/project-a"))
+	assert.Equal(t, int32(2), fixture.forkLookups.Load(), "developer fork erase resolves the upstream")
+	_, err = fixture.broker.Credential(t.Context(), fixture.developerUID,
+		CredentialRequest{Repository: "contributor-a/project-a", Profile: "git"})
+	require.NoError(t, err)
+	assert.Equal(t, before+2, fixture.tokensMinted.Load(), "developer fork erase evicts the upstream tokens")
 }
 
 func TestBrokerServiceAccountReadsOnlyItsReadRepositories(t *testing.T) {

@@ -9,12 +9,15 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"os"
 	"os/signal"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -149,6 +152,14 @@ func newMCPStdioRelay(
 	timeout time.Duration,
 	discover mcpTargetDiscoverer,
 ) *mcpStdioRelay {
+	// Disable keep-alives on loopback so a restarted daemon produces a clean
+	// dial error instead of failing mid-write on a stale pooled socket.
+	transport := &http.Transport{
+		DisableKeepAlives: true,
+		DialContext: (&net.Dialer{
+			Timeout: 30 * time.Second,
+		}).DialContext,
+	}
 	return &mcpStdioRelay{
 		stdin:    stdin,
 		stdout:   stdout,
@@ -156,7 +167,7 @@ func newMCPStdioRelay(
 		timeout:  timeout,
 		discover: discover,
 		client: &http.Client{
-			Transport: tracing.HTTPTransport(nil),
+			Transport: tracing.HTTPTransport(transport),
 			// Never follow redirects so the bearer token cannot leave the discovered origin.
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
@@ -254,23 +265,44 @@ func (r *mcpStdioRelay) forward(
 	if err != nil {
 		return err
 	}
-	resp, err := r.doPost(ctx, target, payload, protocolVersion)
-	// Re-discover once if a cached endpoint failed before serving (e.g. daemon
-	// restarted on a new port or rotated its auth token).
-	if cached && ctx.Err() == nil && (err != nil || (resp != nil && resp.StatusCode == http.StatusUnauthorized)) {
-		if resp != nil {
-			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, mcpServeMaxErrorBytes))
-			_ = resp.Body.Close()
+	resp, connected, err := r.doPost(ctx, target, payload, protocolVersion)
+	if cached && ctx.Err() == nil {
+		switch {
+		case err != nil && !connected && isDialError(err):
+			// TCP dial failed before any request bytes were sent (e.g. daemon
+			// restarted on a new port); re-discover and retry once.
+			fresh, rediscoverErr := r.refreshTarget(ctx, target)
+			if rediscoverErr != nil {
+				return rediscoverErr
+			}
+			target = fresh
+			resp, connected, err = r.doPost(ctx, target, payload, protocolVersion)
+		case err != nil:
+			// The connection may already have delivered the request before failing;
+			// do not replay it. The error path below discards the cached target.
+		case resp != nil && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusNotFound):
+			// Auth or route rejection happens before the MCP handler runs; refresh
+			// the cached target and retry once only if discovery returned a new target.
+			fresh, rediscoverErr := r.refreshTarget(ctx, target)
+			if rediscoverErr != nil {
+				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, mcpServeMaxErrorBytes))
+				_ = resp.Body.Close()
+				return rediscoverErr
+			}
+			if fresh != target {
+				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, mcpServeMaxErrorBytes))
+				_ = resp.Body.Close()
+				target = fresh
+				resp, connected, err = r.doPost(ctx, target, payload, protocolVersion)
+			}
 		}
-		fresh, rediscoverErr := r.refreshTarget(ctx, target)
-		if rediscoverErr != nil {
-			return rediscoverErr
-		}
-		target = fresh
-		resp, err = r.doPost(ctx, target, payload, protocolVersion)
 	}
 	if err != nil {
-		return fmt.Errorf("contact Forge MCP endpoint: %w", err)
+		r.invalidateTarget(target)
+		if connected {
+			return fmt.Errorf("kenn-forge MCP connection failed after sending request (outcome uncertain): %w", err)
+		}
+		return fmt.Errorf("contact kenn-forge MCP endpoint: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -313,10 +345,14 @@ func (r *mcpStdioRelay) doPost(
 	target mcpRelayTarget,
 	payload []byte,
 	protocolVersion string,
-) (*http.Response, error) {
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, target.endpoint, bytes.NewReader(payload))
+) (*http.Response, bool, error) {
+	var gotConn atomic.Bool
+	reqCtx := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GotConn: func(httptrace.GotConnInfo) { gotConn.Store(true) },
+	})
+	httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, target.endpoint, bytes.NewReader(payload))
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "application/json, text/event-stream")
@@ -327,7 +363,13 @@ func (r *mcpStdioRelay) doPost(
 	if target.requireAuth && target.token != "" && strings.EqualFold(reqOrigin, target.origin) {
 		httpReq.Header.Set("Authorization", "Bearer "+target.token)
 	}
-	return r.client.Do(httpReq)
+	resp, err := r.client.Do(httpReq)
+	return resp, gotConn.Load(), err
+}
+
+func isDialError(err error) bool {
+	opErr, ok := errors.AsType[*net.OpError](err)
+	return ok && opErr.Op == "dial"
 }
 
 func (r *mcpStdioRelay) forwardJSONResponse(
@@ -431,6 +473,14 @@ func (r *mcpStdioRelay) currentTarget(ctx context.Context) (mcpRelayTarget, bool
 	r.target = &discovered
 	r.mu.Unlock()
 	return discovered, false, nil
+}
+
+func (r *mcpStdioRelay) invalidateTarget(stale mcpRelayTarget) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.target != nil && *r.target == stale {
+		r.target = nil
+	}
 }
 
 func (r *mcpStdioRelay) refreshTarget(ctx context.Context, stale mcpRelayTarget) (mcpRelayTarget, error) {

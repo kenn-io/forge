@@ -516,3 +516,281 @@ func TestMCPServeRejectsNonPositiveTimeout(t *testing.T) {
 		})
 	}
 }
+
+func TestMCPServeDoesNotReplayAfterPostConnectFailure(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+
+	var srv1Executions atomic.Int32
+	srv1 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, err := io.ReadAll(r.Body)
+		if !assert.NoError(err) {
+			http.Error(w, "read failed", http.StatusInternalServerError)
+			return
+		}
+		msg, err := jsonrpc.DecodeMessage(raw)
+		if !assert.NoError(err) {
+			http.Error(w, "decode failed", http.StatusBadRequest)
+			return
+		}
+		req, ok := msg.(*jsonrpc.Request)
+		if !assert.True(ok) {
+			http.Error(w, "not a request", http.StatusBadRequest)
+			return
+		}
+		if req.Method == "tools/call" {
+			// Simulate a daemon crash after executing a mutating tool and before
+			// writing HTTP response headers.
+			srv1Executions.Add(1)
+			if hj, ok := w.(http.Hijacker); ok {
+				if conn, _, hijackErr := hj.Hijack(); hijackErr == nil {
+					_ = conn.Close()
+					return
+				}
+			}
+			return
+		}
+		reply, err := jsonrpc.EncodeMessage(&jsonrpc.Response{ID: req.ID, Result: []byte(`{"server":"v1"}`)})
+		if !assert.NoError(err) {
+			http.Error(w, "encode failed", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(reply)
+	}))
+	t.Cleanup(srv1.Close)
+
+	var srv2Hits atomic.Int32
+	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv2Hits.Add(1)
+		raw, err := io.ReadAll(r.Body)
+		if !assert.NoError(err) {
+			http.Error(w, "read failed", http.StatusInternalServerError)
+			return
+		}
+		msg, err := jsonrpc.DecodeMessage(raw)
+		if !assert.NoError(err) {
+			http.Error(w, "decode failed", http.StatusBadRequest)
+			return
+		}
+		req, ok := msg.(*jsonrpc.Request)
+		if !assert.True(ok) {
+			http.Error(w, "not a request", http.StatusBadRequest)
+			return
+		}
+		reply, err := jsonrpc.EncodeMessage(&jsonrpc.Response{ID: req.ID, Result: []byte(`{"server":"v2"}`)})
+		if !assert.NoError(err) {
+			http.Error(w, "encode failed", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(reply)
+	}))
+	t.Cleanup(srv2.Close)
+
+	var mu sync.Mutex
+	activeURL := srv1.URL + "/mcp"
+	var discoveries atomic.Int32
+
+	clientToRelayR, clientToRelayW := io.Pipe()
+	relayToClientR, relayToClientW := io.Pipe()
+
+	cmd := newMCPCommand(io.Discard, func(_ context.Context, _ string, _ time.Duration) (mcpQuickstartInfo, error) {
+		discoveries.Add(1)
+		mu.Lock()
+		endpoint := activeURL
+		mu.Unlock()
+		return daemonMCPQuickstart(mcpSettingsInfo{Enabled: true, ActiveURL: endpoint}, ""), nil
+	})
+	cmd.SetIn(clientToRelayR)
+	cmd.SetOut(relayToClientW)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs([]string{"serve"})
+
+	relayDone := make(chan error, 1)
+	go func() {
+		defer func() { _ = relayToClientW.Close() }()
+		relayDone <- cmd.ExecuteContext(t.Context())
+	}()
+
+	clientConn, err := (&mcp.IOTransport{Reader: relayToClientR, Writer: clientToRelayW}).Connect(t.Context())
+	require.NoError(err)
+
+	// 1. Prime cached target against srv1.
+	id1, err := jsonrpc.MakeID("req-1")
+	require.NoError(err)
+	require.NoError(clientConn.Write(t.Context(), &jsonrpc.Request{ID: id1, Method: "ping"}))
+	msg1, err := clientConn.Read(t.Context())
+	require.NoError(err)
+	resp1, ok := msg1.(*jsonrpc.Response)
+	require.True(ok)
+	require.NoError(resp1.Error)
+
+	// Switch discovery to srv2 before the post-connect drop so any replay would
+	// visibly hit srv2 or re-hit srv1.
+	mu.Lock()
+	activeURL = srv2.URL + "/mcp"
+	mu.Unlock()
+
+	// 2. Mutating call executes on srv1 and drops before headers: must NOT replay.
+	id2, err := jsonrpc.MakeID("req-2")
+	require.NoError(err)
+	require.NoError(clientConn.Write(t.Context(), &jsonrpc.Request{
+		ID:     id2,
+		Method: "tools/call",
+		Params: []byte(`{"name":"kenn_forge_spawn_workspace_with_agent"}`),
+	}))
+	msg2, err := clientConn.Read(t.Context())
+	require.NoError(err)
+	resp2, ok := msg2.(*jsonrpc.Response)
+	require.True(ok)
+	require.Error(resp2.Error)
+	assert.Contains(resp2.Error.Error(), "outcome uncertain")
+	assert.Equal(int32(1), srv1Executions.Load())
+	assert.Equal(int32(0), srv2Hits.Load())
+
+	// 3. Subsequent request re-discovers srv2 because the failed cached target was discarded.
+	id3, err := jsonrpc.MakeID("req-3")
+	require.NoError(err)
+	require.NoError(clientConn.Write(t.Context(), &jsonrpc.Request{ID: id3, Method: "ping"}))
+	msg3, err := clientConn.Read(t.Context())
+	require.NoError(err)
+	resp3, ok := msg3.(*jsonrpc.Response)
+	require.True(ok)
+	require.NoError(resp3.Error)
+	assert.Contains(string(resp3.Result), `"v2"`)
+	assert.Equal(int32(1), srv2Hits.Load())
+	assert.Equal(int32(2), discoveries.Load())
+
+	require.NoError(clientConn.Close())
+	require.NoError(<-relayDone)
+}
+
+func TestMCPServeRecoversAfterSamePortBasePathChange(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+
+	var mu sync.RWMutex
+	activePath := "/mcp"
+	discoveredPath := "/mcp"
+	var oldPathHits atomic.Int32
+	var newPathHits atomic.Int32
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.RLock()
+		wantPath := activePath
+		mu.RUnlock()
+		switch r.URL.Path {
+		case "/mcp":
+			oldPathHits.Add(1)
+		case "/forge/mcp":
+			newPathHits.Add(1)
+		}
+		if r.URL.Path != wantPath {
+			http.NotFound(w, r)
+			return
+		}
+		raw, err := io.ReadAll(r.Body)
+		if !assert.NoError(err) {
+			http.Error(w, "read failed", http.StatusInternalServerError)
+			return
+		}
+		msg, err := jsonrpc.DecodeMessage(raw)
+		if !assert.NoError(err) {
+			http.Error(w, "decode failed", http.StatusBadRequest)
+			return
+		}
+		req, ok := msg.(*jsonrpc.Request)
+		if !assert.True(ok) {
+			http.Error(w, "not a request", http.StatusBadRequest)
+			return
+		}
+		reply, err := jsonrpc.EncodeMessage(&jsonrpc.Response{
+			ID:     req.ID,
+			Result: fmt.Appendf(nil, `{"path":%q}`, r.URL.Path),
+		})
+		if !assert.NoError(err) {
+			http.Error(w, "encode failed", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(reply)
+	}))
+	t.Cleanup(server.Close)
+
+	var discoveries atomic.Int32
+	clientToRelayR, clientToRelayW := io.Pipe()
+	relayToClientR, relayToClientW := io.Pipe()
+
+	cmd := newMCPCommand(io.Discard, func(_ context.Context, _ string, _ time.Duration) (mcpQuickstartInfo, error) {
+		discoveries.Add(1)
+		mu.RLock()
+		path := discoveredPath
+		mu.RUnlock()
+		return daemonMCPQuickstart(mcpSettingsInfo{Enabled: true, ActiveURL: server.URL + path}, ""), nil
+	})
+	cmd.SetIn(clientToRelayR)
+	cmd.SetOut(relayToClientW)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs([]string{"serve"})
+
+	relayDone := make(chan error, 1)
+	go func() {
+		defer func() { _ = relayToClientW.Close() }()
+		relayDone <- cmd.ExecuteContext(t.Context())
+	}()
+
+	clientConn, err := (&mcp.IOTransport{Reader: relayToClientR, Writer: clientToRelayW}).Connect(t.Context())
+	require.NoError(err)
+
+	// 1. Initial call caches /mcp on the shared port.
+	id1, err := jsonrpc.MakeID("req-1")
+	require.NoError(err)
+	require.NoError(clientConn.Write(t.Context(), &jsonrpc.Request{ID: id1, Method: "ping"}))
+	msg1, err := clientConn.Read(t.Context())
+	require.NoError(err)
+	resp1, ok := msg1.(*jsonrpc.Response)
+	require.True(ok)
+	require.NoError(resp1.Error)
+	assert.Contains(string(resp1.Result), `"/mcp"`)
+
+	// 2. Daemon restarts on the same port with base_path = "/forge/": /mcp now returns 404.
+	mu.Lock()
+	activePath = "/forge/mcp"
+	discoveredPath = "/forge/mcp"
+	mu.Unlock()
+
+	id2, err := jsonrpc.MakeID("req-2")
+	require.NoError(err)
+	require.NoError(clientConn.Write(t.Context(), &jsonrpc.Request{ID: id2, Method: "ping"}))
+	msg2, err := clientConn.Read(t.Context())
+	require.NoError(err)
+	resp2, ok := msg2.(*jsonrpc.Response)
+	require.True(ok)
+	require.NoError(resp2.Error)
+	assert.Contains(string(resp2.Result), `"/forge/mcp"`)
+	assert.Equal(int32(2), oldPathHits.Load())
+	assert.Equal(int32(1), newPathHits.Load())
+	assert.Equal(int32(2), discoveries.Load())
+
+	// 3. When a cached route returns 404 and discovery still advertises the same URL,
+	// refresh runs once but the rejected request is not replayed.
+	mu.Lock()
+	activePath = "/elsewhere/mcp"
+	mu.Unlock()
+
+	id3, err := jsonrpc.MakeID("req-3")
+	require.NoError(err)
+	require.NoError(clientConn.Write(t.Context(), &jsonrpc.Request{ID: id3, Method: "ping"}))
+	msg3, err := clientConn.Read(t.Context())
+	require.NoError(err)
+	resp3, ok := msg3.(*jsonrpc.Response)
+	require.True(ok)
+	require.Error(resp3.Error)
+	assert.Contains(resp3.Error.Error(), "404")
+	assert.Equal(int32(2), newPathHits.Load())
+	assert.Equal(int32(3), discoveries.Load())
+
+	require.NoError(clientConn.Close())
+	require.NoError(<-relayDone)
+}

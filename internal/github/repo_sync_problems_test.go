@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -121,6 +122,28 @@ func TestSyncReportsTheDetailPhaseAfterEveryRepositoryIsIndexed(t *testing.T) {
 	assert.True(t, lastRunning.Running)
 	assert.Equal(t, detailPhaseProgress, lastRunning.Progress,
 		"the bar must not stay on the last index count while details refresh")
+}
+
+func TestConcurrentSyncProgressEndsInTheDetailPhase(t *testing.T) {
+	syncer := NewSyncer(nil, nil, nil, nil, time.Minute, nil, nil)
+	// Exercise competing completions without repository I/O narrowing the
+	// window between claiming a progress count and publishing its status.
+	for range 10000 {
+		var maxShown atomic.Int32
+		state := &runState{maxShown: &maxShown, total: 2}
+		start := make(chan struct{})
+		var workers sync.WaitGroup
+		for done := int32(1); done <= 2; done++ {
+			workers.Go(func() {
+				<-start
+				syncer.publishMonotonicProgress(state, done)
+			})
+		}
+		close(start)
+		workers.Wait()
+		require.Equal(t, detailPhaseProgress, syncer.Status().Progress,
+			"an earlier completion must not overwrite the detail phase")
+	}
 }
 
 func TestRepoSyncFailureFollowsARenameResolvedDuringThePass(t *testing.T) {

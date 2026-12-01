@@ -1491,7 +1491,7 @@ func TestSettingsRestart(t *testing.T) {
 				opts.Restart = func() { calls++ }
 			}
 			srv, _, _, _ := setupTestServerWithConfigContentAndOptions(t, serverfake.DefaultTestConfigContent, &serverfake.MockGH{}, opts)
-			req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/v1/settings/restart", nil)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://127.0.0.1/api/v1/settings/restart", nil)
 			rec := httptest.NewRecorder()
 			srv.ServeHTTP(rec, req)
 			if enabled {
@@ -1517,7 +1517,7 @@ func TestSettingsRestartRejectsBusyMCPPort(t *testing.T) {
 	_, err = fmt.Fprintf(f, "\n[mcp]\nenabled = true\nport = %d\n", listener.Addr().(*net.TCPAddr).Port)
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
-	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/v1/settings/restart", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://127.0.0.1/api/v1/settings/restart", nil)
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
 
@@ -1532,7 +1532,7 @@ func TestSettingsRestartRejectsInvalidSavedConfig(t *testing.T) {
 	opts := ServerOptions{HostCheckAllowLoopbackAnyPort: true, Restart: func() { calls++ }}
 	srv, _, cfgPath, _ := setupTestServerWithConfigContentAndOptions(t, serverfake.DefaultTestConfigContent, &serverfake.MockGH{}, opts)
 	require.NoError(t, os.WriteFile(cfgPath, []byte("port = = [\n"), 0o600))
-	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/v1/settings/restart", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://127.0.0.1/api/v1/settings/restart", nil)
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusConflict, rec.Code)

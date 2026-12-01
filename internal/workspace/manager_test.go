@@ -3564,6 +3564,12 @@ func TestAddAndRefreshPRWorktreeFastForwardLocalBaseBranch(t *testing.T) {
 	runWorkspaceTestGit(t, remote, "update-ref", "refs/heads/main", secondBaseSHA)
 	runWorkspaceTestGit(t, remote, "update-server-info")
 
+	lock := filepath.Join(localRepo, ".git", "refs", "remotes", "origin", "main.lock")
+	require.NoError(os.WriteFile(lock, nil, 0o644))
+	_, err = refreshTestWorktree(mgr, t.Context(), localRepo, originRemoteName, ws, launchSpec, false)
+	require.Error(err)
+	assert.FileExists(lock)
+	require.NoError(os.Remove(lock))
 	_, err = refreshTestWorktree(mgr,
 		t.Context(), localRepo, originRemoteName, ws, launchSpec, false,
 	)
@@ -3619,10 +3625,13 @@ func TestAddAndRefreshPRWorktreeRecoverForcePushedBaseBranch(t *testing.T) {
 	runWorkspaceTestGit(t, cloneDir, "update-ref", "refs/heads/main", localSHA)
 	runWorkspaceTestGit(t, remote, "update-ref", "refs/heads/main", originalSHA)
 	runWorkspaceTestGit(t, remote, "update-server-info")
+	lock := filepath.Join(cloneDir, "refs", "remotes", "origin", "main.lock")
+	require.NoError(os.WriteFile(lock, nil, 0o644))
 	localFile := filepath.Join(ws.WorktreePath, "local.txt")
 	require.NoError(os.WriteFile(localFile, []byte("uncommitted work\n"), 0o600))
 	_, err = refreshTestWorktree(mgr, t.Context(), cloneDir, originRemoteName, ws, launchSpec, true)
 	require.NoError(err)
+	assert.NoFileExists(lock)
 	assert.Equal(originalSHA, strings.TrimSpace(string(runWorkspaceTestGit(t, cloneDir, "rev-parse", "main"))))
 	assert.Equal(localSHA, strings.TrimSpace(string(runWorkspaceTestGit(
 		t, cloneDir, "rev-parse", "refs/kenn-forge/base-backups/"+localSHA,

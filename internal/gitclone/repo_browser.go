@@ -1468,7 +1468,7 @@ func (m *Manager) fetchRepoBrowserBranches(
 	}
 	args = append(args, "origin", remoteTrackingRefspec)
 	_, err := retryTransient(ctx, "git fetch repo browser branches", func() ([]byte, error) {
-		return withCloneWorktreeLock(ctx, clonePath, func() ([]byte, error) {
+		return withFetchLock(ctx, clonePath, func(ctx context.Context) ([]byte, error) {
 			return m.gitNetworked(
 				ctx, m.readSourceForRepo(repo.Provider, repo.Host, repo.Owner, repo.Name),
 				repo.Provider, repo.Host, clonePath, nil, args...,
@@ -1518,7 +1518,7 @@ func (m *Manager) fetchRepoBrowserTags(
 	// workspace tags under refs/tags/*, and general clone refreshes deliberately
 	// fetch with --no-tags so sync/diff hot paths stay decoupled from tags.
 	_, err := retryTransient(ctx, "git fetch repo browser tags", func() ([]byte, error) {
-		return withCloneWorktreeLock(ctx, clonePath, func() ([]byte, error) {
+		return withFetchLock(ctx, clonePath, func(ctx context.Context) ([]byte, error) {
 			return m.gitNetworked(
 				ctx, m.readSourceForRepo(platform, host, owner, name), platform, host, clonePath, nil,
 				"fetch", "--no-tags", "origin", repoBrowserTagRefspec,

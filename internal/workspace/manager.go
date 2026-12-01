@@ -2223,7 +2223,7 @@ func (m *Manager) refreshExistingWorkspaceWorktree(
 ) (bool, error) {
 	if err := m.fetchWorkspaceBase(
 		ctx, commonDir, ws.Platform, ws.PlatformHost,
-		ws.RepoOwner, ws.RepoName, remote, false,
+		ws.RepoOwner, ws.RepoName, remote, false, managedClone,
 	); err != nil {
 		return false, err
 	}
@@ -2234,7 +2234,7 @@ func (m *Manager) refreshExistingWorkspaceWorktree(
 		return false, nil
 	}
 	fetchErr := m.fetchWorkspaceMergeRequestHeadRef(
-		ctx, commonDir, remote, ws, launchSpec,
+		ctx, commonDir, remote, ws, launchSpec, managedClone,
 	)
 	if fetchErr != nil {
 		if ws.MRHeadRepo != nil {
@@ -3034,7 +3034,7 @@ func (m *Manager) addWorktree(
 			if err := m.fetchWorkspaceBase(
 				ctx, gitDir.path, ws.Platform, ws.PlatformHost,
 				ws.RepoOwner, ws.RepoName,
-				gitDir.remote, workspaceUsesOriginHead(ws),
+				gitDir.remote, workspaceUsesOriginHead(ws), false,
 			); err != nil {
 				return err
 			}
@@ -3116,7 +3116,7 @@ func (m *Manager) addWorktreeLocked(
 	mergeRequestHeadRefFetched := false
 	if ws.MRHeadRepo != nil {
 		if err := m.fetchWorkspaceMergeRequestHeadRef(
-			ctx, gitDir.path, gitDir.remote, ws, fetchOptions.launchSpec,
+			ctx, gitDir.path, gitDir.remote, ws, fetchOptions.launchSpec, !gitDir.localBase,
 		); err != nil {
 			return "", fmt.Errorf("fetch merge request head ref: %w", err)
 		}
@@ -3137,7 +3137,7 @@ func (m *Manager) addWorktreeLocked(
 	useMergeRequestHeadRef := mergeRequestHeadRefFetched
 	if !useMergeRequestHeadRef {
 		fetchHeadErr = m.fetchWorkspaceMergeRequestHeadRef(
-			ctx, gitDir.path, gitDir.remote, ws, fetchOptions.launchSpec,
+			ctx, gitDir.path, gitDir.remote, ws, fetchOptions.launchSpec, !gitDir.localBase,
 		)
 		useMergeRequestHeadRef = fetchHeadErr == nil
 	}
@@ -5409,6 +5409,7 @@ func (m *Manager) fetchWorkspaceBase(
 	dir, platformName, platformHost, owner, name string,
 	remote string,
 	requireRemoteHead bool,
+	managedClone bool,
 ) error {
 	run := runGitWithoutHooks
 	if m.clones != nil {
@@ -5424,7 +5425,27 @@ func (m *Manager) fetchWorkspaceBase(
 			return nil
 		}
 	}
+	if managedClone {
+		fetchRun := workspaceFetchRecovery(run, dir)
+		baseRun := run
+		run = func(ctx context.Context, dir string, args ...string) error {
+			if len(args) > 2 && args[2] == "fetch" {
+				return fetchRun(ctx, dir, args...)
+			}
+			return baseRun(ctx, dir, args...)
+		}
+	}
 	return fetchWorkspaceBaseWithGit(ctx, run, dir, remote, requireRemoteHead)
+}
+
+// workspaceFetchRecovery runs inside the managed clone's repository lock.
+func workspaceFetchRecovery(run func(context.Context, string, ...string) error, commonDir string) func(context.Context, string, ...string) error {
+	return func(ctx context.Context, dir string, args ...string) error {
+		_, err := gitclone.WithFetchLockRecoveryLocked(ctx, commonDir, func(fetchCtx context.Context) ([]byte, error) {
+			return nil, run(fetchCtx, dir, args...)
+		})
+		return err
+	}
 }
 
 // RefreshWorkspaceMergeRequestHeadRef re-fetches the merge-request head ref
@@ -5465,7 +5486,7 @@ func (m *Manager) RefreshWorkspaceMergeRequestHeadRef(
 		return m.withCurrentManagedCloneOrigin(
 			ctx, commonDir, prov.localBase, ws, launchSpec, func() error {
 				return m.fetchWorkspaceMergeRequestHeadRef(
-					ctx, commonDir, prov.remote, ws, launchSpec,
+					ctx, commonDir, prov.remote, ws, launchSpec, !prov.localBase,
 				)
 			},
 		)
@@ -5478,6 +5499,7 @@ func (m *Manager) fetchWorkspaceMergeRequestHeadRef(
 	remote string,
 	ws *Workspace,
 	launchSpec *WorkspaceLaunchSpec,
+	managedClone bool,
 ) error {
 	run := runGitWithoutHooks
 	runFork := run
@@ -5506,6 +5528,10 @@ func (m *Manager) fetchWorkspaceMergeRequestHeadRef(
 			}
 			return nil
 		}
+	}
+	if managedClone {
+		run = workspaceFetchRecovery(run, dir)
+		runFork = workspaceFetchRecovery(runFork, dir)
 	}
 	return fetchWorkspaceMergeRequestHeadRefWithGit(
 		ctx, run, runFork, dir, remote, ws, launchSpec,

@@ -49,6 +49,15 @@ type ACPMirrorStatus struct {
 	// TranscriptPath is the transcript the agent last reported, which a hook
 	// may supply only after the chat opened.
 	TranscriptPath string
+	// TranscriptEndOffset, when non-nil, caps how many bytes of TranscriptPath
+	// the mirror reads so detached history stays frozen across reloads.
+	TranscriptEndOffset *int64
+	// Unlinked means the external link broke permanently; the chat stays as
+	// frozen read-only history and Follow stops polling.
+	Unlinked bool
+	// ReadOnlyError overrides ErrACPMirrorReadOnly when a non-writable mirror
+	// refuses a command.
+	ReadOnlyError error
 	// Prompted means the agent received a prompt, so the session it continues
 	// in holds a conversation even when the chat read none.
 	Prompted bool
@@ -110,7 +119,10 @@ func (m *Manager) MirrorACP(mirror ACPMirror) *DormantACP {
 				return live, nil
 			}
 		}
-		if mirror.Status().Running {
+		if status := mirror.Status(); status.Running {
+			if status.Unlinked && status.ReadOnlyError != nil {
+				return nil, status.ReadOnlyError
+			}
 			return nil, ErrACPMirrorStillRunning
 		}
 		if err := m.saveMirroredSession(dormant, mirror); err != nil {
@@ -164,9 +176,12 @@ func (m *Manager) PrepareMirroredACP(ctx context.Context, targetKey, workspaceID
 	return err
 }
 
-// Follow keeps a mirror's chat current until ctx ends or its agent starts,
-// here or in another viewer's chat.
+// Follow keeps a mirror's chat current until ctx ends, its agent starts, or
+// its external link breaks permanently.
 func (d *DormantACP) Follow(ctx context.Context) {
+	if d.pollMirror() {
+		return
+	}
 	ticker := time.NewTicker(acpMirrorPollInterval)
 	defer ticker.Stop()
 	for {
@@ -179,7 +194,9 @@ func (d *DormantACP) Follow(ctx context.Context) {
 			if d.attachRunning() != nil {
 				return
 			}
-			d.pollMirror()
+			if d.pollMirror() {
+				return
+			}
 		}
 	}
 }
@@ -205,33 +222,38 @@ func (d *DormantACP) attachRunning() ACPChat {
 	return d.live
 }
 
-// pollMirror applies what the agent wrote since the last read and its status.
-func (d *DormantACP) pollMirror() {
+// pollMirror applies what the agent wrote since the last read and its status,
+// returning true once the external link is permanently broken.
+func (d *DormantACP) pollMirror() bool {
 	status := d.mirror.source.Status()
-	d.pollMirrorTranscript(status.TranscriptPath)
+	d.pollMirrorTranscript(status.TranscriptPath, status.TranscriptEndOffset)
 	readOnly := status.Running && !status.Writable
 	busy := status.Running && status.Busy
 	awaiting := busy && status.AwaitingInput
+	stopElsewhere := status.Running && status.StopElsewhere
+	unlinked := status.Unlinked
 	d.saved.mu.Lock()
 	defer d.saved.mu.Unlock()
-	stopElsewhere := status.Running && status.StopElsewhere
 	if d.saved.state.Busy != busy || d.saved.state.ExternalReadOnly != readOnly ||
-		d.saved.state.ExternalAwaitingInput != awaiting || d.saved.state.StopElsewhere != stopElsewhere {
+		d.saved.state.ExternalAwaitingInput != awaiting || d.saved.state.StopElsewhere != stopElsewhere ||
+		d.saved.state.ExternalUnlinked != unlinked {
 		d.saved.state.Busy = busy
 		d.saved.state.ExternalReadOnly = readOnly
 		d.saved.state.ExternalAwaitingInput = awaiting
 		d.saved.state.StopElsewhere = stopElsewhere
+		d.saved.state.ExternalUnlinked = unlinked
 		d.saved.changedLocked()
 	}
+	return unlinked
 }
 
-func (d *DormantACP) pollMirrorTranscript(reported string) {
+func (d *DormantACP) pollMirrorTranscript(reported string, maxOffset *int64) {
 	d.mirror.readMu.Lock()
 	defer d.mirror.readMu.Unlock()
 	if d.mirror.path == "" {
 		d.mirror.path = reported
 	}
-	lines := d.mirror.read()
+	lines := d.mirror.read(maxOffset)
 	if len(lines) == 0 {
 		return
 	}
@@ -251,12 +273,19 @@ type acpTranscriptLine struct {
 
 // read returns the complete lines the agent appended since the last read. A
 // transcript that is missing, or not a regular file, reads as nothing yet.
-func (f *acpMirrorFollower) read() []acpTranscriptLine {
+func (f *acpMirrorFollower) read(maxOffset *int64) []acpTranscriptLine {
 	if f.reader == nil || f.path == "" {
 		return nil
 	}
 	info, err := os.Stat(f.path)
-	if err != nil || !info.Mode().IsRegular() || info.Size() == f.offset {
+	if err != nil || !info.Mode().IsRegular() {
+		return nil
+	}
+	limit := info.Size()
+	if maxOffset != nil && *maxOffset < limit {
+		limit = *maxOffset
+	}
+	if limit <= f.offset {
 		return nil
 	}
 	file, err := os.Open(f.path)
@@ -267,7 +296,7 @@ func (f *acpMirrorFollower) read() []acpTranscriptLine {
 	if _, err := file.Seek(f.offset, io.SeekStart); err != nil {
 		return nil
 	}
-	data, err := io.ReadAll(file)
+	data, err := io.ReadAll(io.LimitReader(file, limit-f.offset))
 	if err != nil {
 		return nil
 	}
@@ -306,9 +335,15 @@ func (f *acpMirrorFollower) command(command ACPCommand, status ACPMirrorStatus) 
 	case "dismiss_error":
 		return nil
 	default:
+		if status.Unlinked && status.ReadOnlyError != nil {
+			return status.ReadOnlyError
+		}
 		return ACPMirrorRefusalError(fmt.Sprintf("%q is not available while this agent runs outside Forge", command.Type))
 	}
 	if !status.Writable {
+		if status.ReadOnlyError != nil {
+			return status.ReadOnlyError
+		}
 		return ErrACPMirrorReadOnly
 	}
 	if command.SenderKind() != ACPSenderUser {

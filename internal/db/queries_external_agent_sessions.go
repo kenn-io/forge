@@ -39,19 +39,35 @@ type ExternalAgentSession struct {
 	RuntimeSessionKey string
 	// HandedOffAt is when the session moved into a Forge-run agent in its chat.
 	HandedOffAt *time.Time
+	// T3CodeUnlinked is true when the session's T3 Code thread link was broken
+	// (by deleting its Forge workspace or settling the thread in T3 Code).
+	T3CodeUnlinked bool
+	// UnlinkedTranscriptBytes caps how much of TranscriptPath the read-only
+	// chat reads after its T3 Code thread link broke, keeping its history
+	// frozen even if the thread is later unsettled and appends more turns.
+	UnlinkedTranscriptBytes *int64
 }
 
-const externalAgentSessionColumns = `agent, session_id, cwd, transcript_path, process_id, process_start,
-	herdr_pane_id, herdr_socket_path, t3code_thread_id, prompted, first_seen_at, ended_at, workspace_id,
-	runtime_session_key, handed_off_at`
+const externalAgentSessionSelect = `
+	SELECT s.agent, s.session_id, s.cwd, s.transcript_path, s.process_id, s.process_start,
+	       s.herdr_pane_id, s.herdr_socket_path, s.t3code_thread_id, s.prompted, s.first_seen_at,
+	       s.ended_at, s.workspace_id, s.runtime_session_key, s.handed_off_at,
+	       s.unlinked_transcript_bytes,
+	       CASE WHEN u.t3code_thread_id IS NOT NULL THEN 1 ELSE 0 END
+	FROM forge_external_agent_sessions s
+	LEFT JOIN forge_unlinked_t3code_threads u
+	  ON s.t3code_thread_id != '' AND u.t3code_thread_id = s.t3code_thread_id`
 
 func scanExternalAgentSession(scanner interface{ Scan(...any) error }) (ExternalAgentSession, error) {
 	var session ExternalAgentSession
 	var ended, handedOff sql.NullTime
+	var unlinkedBytes sql.NullInt64
+	var unlinked int
 	err := scanner.Scan(
 		&session.Agent, &session.SessionID, &session.CWD, &session.TranscriptPath,
 		&session.ProcessID, &session.ProcessStart, &session.HerdrPaneID, &session.HerdrSocketPath,
 		&session.T3CodeThreadID, &session.Prompted, &session.FirstSeenAt, &ended, &session.WorkspaceID, &session.RuntimeSessionKey, &handedOff,
+		&unlinkedBytes, &unlinked,
 	)
 	if err != nil {
 		return ExternalAgentSession{}, err
@@ -65,6 +81,11 @@ func scanExternalAgentSession(scanner interface{ Scan(...any) error }) (External
 		at := handedOff.Time.UTC()
 		session.HandedOffAt = &at
 	}
+	if unlinkedBytes.Valid {
+		size := unlinkedBytes.Int64
+		session.UnlinkedTranscriptBytes = &size
+	}
+	session.T3CodeUnlinked = unlinked != 0
 	return session, nil
 }
 
@@ -137,14 +158,14 @@ func (d *DB) MarkExternalAgentProcessEnded(
 // oldest first, so a worktree's first agent is considered before any agent it
 // started.
 func (d *DB) ListRunningExternalAgentSessions(ctx context.Context) ([]ExternalAgentSession, error) {
-	return d.listExternalAgentSessions(ctx, `ended_at IS NULL AND handed_off_at IS NULL`)
+	return d.listExternalAgentSessions(ctx, `s.ended_at IS NULL AND s.handed_off_at IS NULL`)
 }
 
 // ListActiveExternalAgentSessions returns sessions whose outside host may still
 // hold them, oldest first: running sessions and T3 Code-owned sessions (whose
 // idle agent process T3 Code stops and resumes on the next turn).
 func (d *DB) ListActiveExternalAgentSessions(ctx context.Context) ([]ExternalAgentSession, error) {
-	return d.listExternalAgentSessions(ctx, `handed_off_at IS NULL AND (ended_at IS NULL OR t3code_thread_id != '')`)
+	return d.listExternalAgentSessions(ctx, `s.handed_off_at IS NULL AND (s.ended_at IS NULL OR s.t3code_thread_id != '')`)
 }
 
 // ListEndedUnadoptedExternalAgentSessions returns non-T3 Code sessions that
@@ -152,15 +173,20 @@ func (d *DB) ListActiveExternalAgentSessions(ctx context.Context) ([]ExternalAge
 // may sync after the agent exits. Ended T3 Code sessions are returned by
 // ListActiveExternalAgentSessions.
 func (d *DB) ListEndedUnadoptedExternalAgentSessions(ctx context.Context, since time.Time) ([]ExternalAgentSession, error) {
-	return d.listExternalAgentSessions(ctx, `ended_at >= ? AND workspace_id = '' AND t3code_thread_id = '' AND handed_off_at IS NULL`, since.UTC())
+	return d.listExternalAgentSessions(ctx, `s.ended_at >= ? AND s.workspace_id = '' AND s.t3code_thread_id = '' AND s.handed_off_at IS NULL`, since.UTC())
+}
+
+// ListExternalAgentSessionsByT3CodeThread returns every recorded session
+// associated with the given T3 Code thread, oldest first.
+func (d *DB) ListExternalAgentSessionsByT3CodeThread(ctx context.Context, threadID string) ([]ExternalAgentSession, error) {
+	return d.listExternalAgentSessions(ctx, `s.t3code_thread_id = ?`, threadID)
 }
 
 func (d *DB) listExternalAgentSessions(ctx context.Context, where string, args ...any) ([]ExternalAgentSession, error) {
-	rows, err := d.roQueryContext(ctx, `
-		SELECT `+externalAgentSessionColumns+`
-		FROM forge_external_agent_sessions
+	rows, err := d.roQueryContext(ctx,
+		externalAgentSessionSelect+`
 		WHERE `+where+`
-		ORDER BY first_seen_at, agent, session_id`, args...)
+		ORDER BY s.first_seen_at, s.agent, s.session_id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list external agent sessions: %w", err)
 	}
@@ -181,18 +207,18 @@ func (d *DB) listExternalAgentSessions(ctx context.Context, where string, args .
 
 // GetExternalAgentSession returns one session, or nil when none is saved.
 func (d *DB) GetExternalAgentSession(ctx context.Context, agent, sessionID string) (*ExternalAgentSession, error) {
-	return d.oneExternalAgentSession(ctx, `agent = ? AND session_id = ?`, agent, sessionID)
+	return d.oneExternalAgentSession(ctx, `s.agent = ? AND s.session_id = ?`, agent, sessionID)
 }
 
 // GetExternalAgentSessionByRuntimeKey returns the session a chat mirrors, or
 // nil when the chat mirrors none.
 func (d *DB) GetExternalAgentSessionByRuntimeKey(ctx context.Context, key string) (*ExternalAgentSession, error) {
-	return d.oneExternalAgentSession(ctx, `runtime_session_key = ?`, key)
+	return d.oneExternalAgentSession(ctx, `s.runtime_session_key = ?`, key)
 }
 
 func (d *DB) oneExternalAgentSession(ctx context.Context, where string, args ...any) (*ExternalAgentSession, error) {
 	session, err := scanExternalAgentSession(d.roQueryRowContext(ctx,
-		`SELECT `+externalAgentSessionColumns+` FROM forge_external_agent_sessions WHERE `+where, args...))
+		externalAgentSessionSelect+` WHERE `+where, args...))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -239,6 +265,59 @@ func (d *DB) DeleteEndedUnadoptedExternalAgentSessions(ctx context.Context, ende
 		WHERE ended_at < ? AND workspace_id = '' AND t3code_thread_id = ''`, endedBefore.UTC())
 	if err != nil {
 		return fmt.Errorf("delete ended external agent sessions: %w", err)
+	}
+	return nil
+}
+
+// UnlinkT3CodeThread permanently marks a T3 Code thread's Forge bridge link as
+// broken. Repeated calls are no-ops and preserve the original unlinked_at.
+func (d *DB) UnlinkT3CodeThread(ctx context.Context, threadID string, at time.Time) error {
+	if threadID == "" {
+		return nil
+	}
+	_, err := d.rwExecContext(ctx, `
+		INSERT OR IGNORE INTO forge_unlinked_t3code_threads (t3code_thread_id, unlinked_at)
+		VALUES (?, ?)`,
+		threadID, at.UTC(),
+	)
+	if err != nil {
+		return fmt.Errorf("unlink t3code thread: %w", err)
+	}
+	return nil
+}
+
+// IsT3CodeThreadUnlinked reports whether threadID's Forge bridge link has been
+// permanently broken.
+func (d *DB) IsT3CodeThreadUnlinked(ctx context.Context, threadID string) (bool, error) {
+	if threadID == "" {
+		return false, nil
+	}
+	var exists int
+	err := d.roQueryRowContext(ctx, `
+		SELECT 1 FROM forge_unlinked_t3code_threads WHERE t3code_thread_id = ?`,
+		threadID,
+	).Scan(&exists)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("check unlinked t3code thread: %w", err)
+	}
+	return true, nil
+}
+
+// SetExternalAgentSessionTranscriptLimit freezes how many bytes of the
+// session's transcript file a detached read-only mirror may read. Once set,
+// later calls leave the original limit unchanged.
+func (d *DB) SetExternalAgentSessionTranscriptLimit(ctx context.Context, agent, sessionID string, bytes int64) error {
+	_, err := d.rwExecContext(ctx, `
+		UPDATE forge_external_agent_sessions
+		SET unlinked_transcript_bytes = ?
+		WHERE agent = ? AND session_id = ? AND unlinked_transcript_bytes IS NULL`,
+		bytes, agent, sessionID,
+	)
+	if err != nil {
+		return fmt.Errorf("set external agent session transcript limit: %w", err)
 	}
 	return nil
 }

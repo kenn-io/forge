@@ -634,3 +634,56 @@ func TestMirrorRefusesHandoffWhenAgentResumesBeforeLock(t *testing.T) {
 	assert.Nil(t, chat.Live())
 	assert.NoFileExists(t, manager.acpSessionPath("chat"))
 }
+
+// Once an external link breaks permanently, the mirror freezes its transcript
+// at the captured byte offset, marks the chat read-only and unlinked, refuses
+// commands with the caller's error without handing off, and stops Follow.
+func TestUnlinkedMirrorFreezesTranscriptRefusesInputAndStopsFollowing(t *testing.T) {
+	firstTurn := `{"type":"user","timestamp":"2026-01-02T03:04:05Z","message":{"role":"user","content":"Before settle"}}` + "\n"
+	secondTurn := `{"type":"user","timestamp":"2026-01-02T03:05:05Z","message":{"role":"user","content":"After unsettle"}}` + "\n"
+	limit := int64(len(firstTurn))
+	const refusal = ACPMirrorRefusalError("this T3 Code thread was settled")
+
+	_, chat, fixture, path := newMirrorFixture(t, "claude", firstTurn+secondTurn, ACPMirrorStatus{
+		Running:             true,
+		Writable:            false,
+		Unlinked:            true,
+		ReadOnlyError:       refusal,
+		TranscriptEndOffset: &limit,
+	})
+
+	state := dormantState(t, chat)
+	assert.True(t, state.ExternalReadOnly)
+	assert.True(t, state.ExternalUnlinked)
+	assert.False(t, state.Busy)
+	require.Len(t, state.Messages, 1)
+	assert.Equal(t, "Before settle", state.Messages[0].Text)
+
+	require.ErrorIs(t, chat.Command(ACPCommand{Type: "prompt", ID: "p1", Text: "try sending"}), refusal)
+	require.ErrorIs(t, chat.Command(ACPCommand{Type: "config", ID: "model", Value: "fast"}), refusal)
+	assert.Empty(t, fixture.delivered)
+	assert.Zero(t, fixture.starts)
+
+	// Follow must return immediately for an unlinked mirror without waiting
+	// for context cancellation.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		chat.Follow(t.Context())
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		require.FailNow(t, "Follow did not exit for an unlinked mirror")
+	}
+
+	// Appending more lines to the transcript file must not appear even if
+	// pollMirror runs again.
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	require.NoError(t, err)
+	_, err = file.WriteString(secondTurn)
+	require.NoError(t, err)
+	require.NoError(t, file.Close())
+	chat.pollMirror()
+	assert.Len(t, dormantState(t, chat).Messages, 1)
+}

@@ -580,7 +580,12 @@ func TestChatPromptGoesToTheAgentsT3CodeThreadEvenAfterItsProcessEnds(t *testing
 	}})
 	bin := t.TempDir()
 	record := filepath.Join(bin, "record")
-	script := "#!/bin/sh\n{ for arg; do printf '%s\\n' \"$arg\"; done; printf 'stdin=%s\\n' \"$(cat)\"; } >> " + record + "\n"
+	script := `#!/bin/sh
+if [ "$1" = "thread" ] && [ "$2" = "show" ]; then
+  printf '{"thread":{"settled":false}}\n'
+  exit 0
+fi
+{ for arg; do printf '%s\n' "$arg"; done; printf 'stdin=%s\n' "$(cat)"; } >> ` + record + "\n"
 	require.NoError(t, os.WriteFile(filepath.Join(bin, "t3"), []byte(script), 0o755))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	f.openPull(t, "feature/login", f.head)
@@ -704,7 +709,12 @@ func TestBareSessionEndKeepsT3CodeOwnership(t *testing.T) {
 	}})
 	bin := t.TempDir()
 	record := filepath.Join(bin, "record")
-	script := "#!/bin/sh\n{ for arg; do printf '%s\\n' \"$arg\"; done; printf 'stdin=%s\\n' \"$(cat)\"; } >> " + record + "\n"
+	script := `#!/bin/sh
+if [ "$1" = "thread" ] && [ "$2" = "show" ]; then
+  printf '{"thread":{"settled":false}}\n'
+  exit 0
+fi
+{ for arg; do printf '%s\n' "$arg"; done; printf 'stdin=%s\n' "$(cat)"; } >> ` + record + "\n"
 	require.NoError(t, os.WriteFile(filepath.Join(bin, "t3"), []byte(script), 0o755))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	f.openPull(t, "feature/login", f.head)
@@ -1341,6 +1351,222 @@ func TestDeletingAnAdoptedWorkspaceKeepsTheWorktreeAndStaysDeleted(t *testing.T)
 	workspaces, err := f.database.ListWorkspaces(t.Context())
 	require.NoError(t, err)
 	assert.Empty(workspaces, "the session came back after its workspace was deleted")
+}
+
+// writeFakeT3CLI writes a fake `t3` binary that reads `true`/`false` from
+// settledFile for `t3 thread show` and records every `t3 thread send` call.
+func writeFakeT3CLI(t *testing.T, settledFile, sendRecord string) string {
+	t.Helper()
+	bin := t.TempDir()
+	script := `#!/bin/sh
+if [ "$1" = "thread" ] && [ "$2" = "show" ]; then
+  settled=$(cat ` + settledFile + `)
+  printf '{"thread":{"settled":%s}}\n' "$settled"
+  exit 0
+fi
+{ for arg; do printf '%s\n' "$arg"; done; printf 'stdin=%s\n' "$(cat)"; } >> ` + sendRecord + "\n"
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "t3"), []byte(script), 0o755))
+	return bin
+}
+
+// Deleting an adopted T3 Code workspace permanently breaks the thread's bridge
+// link, so neither the original session nor a new session in the same thread
+// creates another Forge workspace.
+func TestDeletingAdoptedT3CodeWorkspaceBreaksLink(t *testing.T) {
+	assert := assert.New(t)
+	f := newExternalSessionFixture(t)
+	settledFile := filepath.Join(t.TempDir(), "settled")
+	sendRecord := filepath.Join(t.TempDir(), "sends")
+	require.NoError(t, os.WriteFile(settledFile, []byte("false"), 0o600))
+	t.Setenv("PATH", writeFakeT3CLI(t, settledFile, sendRecord)+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	f.openPull(t, "feature/login", f.head)
+	f.hook(t, "claude", "session-1", "UserPromptSubmit", t3CodeHeaders())
+	f.pass(t)
+	ws, _ := f.adopted(t)
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/api/v1/workspaces/"+ws.ID, nil)
+	recorder := httptest.NewRecorder()
+	f.mux.ServeHTTP(recorder, req)
+	require.Equal(t, http.StatusNoContent, recorder.Code, recorder.Body.String())
+
+	unlinked, err := f.database.IsT3CodeThreadUnlinked(t.Context(), t3CodeHeaders()["X-Kenn-Forge-T3code-Thread"])
+	require.NoError(t, err)
+	assert.True(unlinked)
+
+	// Both the original session and a brand-new session on the same T3 Code
+	// thread must stay unlinked and never create a new workspace.
+	f.hook(t, "claude", "session-1", "PostToolUse", t3CodeHeaders())
+	f.hook(t, "claude", "session-2", "UserPromptSubmit", t3CodeHeaders())
+	f.pass(t)
+
+	workspaces, err := f.database.ListWorkspaces(t.Context())
+	require.NoError(t, err)
+	assert.Empty(workspaces, "deleting the workspace broke the T3 Code thread link")
+	s2, err := f.database.GetExternalAgentSession(t.Context(), "claude", "session-2")
+	require.NoError(t, err)
+	require.NotNil(t, s2)
+	assert.True(s2.T3CodeUnlinked)
+	assert.Empty(s2.WorkspaceID)
+}
+
+// Settling a T3 Code thread permanently breaks the bridge link: the Forge
+// workspace and chat stay as frozen read-only history, prompts and Forge
+// handoff/resume are refused, and unsettling the thread never renews the link.
+func TestSettlingT3CodeThreadBreaksLinkAndUnsettlingDoesNotRenew(t *testing.T) {
+	assert := assert.New(t)
+	f := newExternalSessionFixture(t)
+	f.handler.runtime.UpdateTargets([]localruntime.LaunchTarget{{
+		Key: "claude-chat", Label: "Claude chat", Kind: localruntime.LaunchTargetACP, Command: []string{"claude-agent-acp"}, Available: true,
+	}})
+	settledFile := filepath.Join(t.TempDir(), "settled")
+	sendRecord := filepath.Join(t.TempDir(), "sends")
+	require.NoError(t, os.WriteFile(settledFile, []byte("false"), 0o600))
+	t.Setenv("PATH", writeFakeT3CLI(t, settledFile, sendRecord)+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	f.openPull(t, "feature/login", f.head)
+	f.hook(t, "claude", "session-1", "UserPromptSubmit", t3CodeHeaders())
+	f.pass(t)
+	ws, rows := f.adopted(t)
+	key := rows[0].SessionKey
+
+	f.hook(t, "claude", "session-1", "PostToolUse", t3CodeHeaders())
+	chat, err := f.handler.openWorkspaceChat(t.Context(), ws.ID, key)
+	require.NoError(t, err)
+	state := chatState(t, chat)
+	assert.False(state.ExternalReadOnly)
+	assert.False(state.ExternalUnlinked)
+	assert.True(state.Busy)
+	require.Len(t, state.Messages, 2)
+
+	// Settle the thread in T3 Code and run a pass.
+	require.NoError(t, os.WriteFile(settledFile, []byte("true"), 0o600))
+	f.pass(t)
+
+	// Workspace and chat stay in Forge, activity clears, and the chat becomes
+	// read-only unlinked history.
+	stillHere, err := f.database.GetWorkspace(t.Context(), ws.ID)
+	require.NoError(t, err)
+	require.NotNil(t, stillHere)
+	assert.Empty(f.handler.agentActivity.LiveReportsForWorkspace(ws.WorktreePath, []string{key}))
+
+	chat, err = f.handler.openWorkspaceChat(t.Context(), ws.ID, key)
+	require.NoError(t, err)
+	state = chatState(t, chat)
+	assert.True(state.ExternalReadOnly)
+	assert.True(state.ExternalUnlinked)
+	assert.False(state.Busy)
+	require.Len(t, state.Messages, 2)
+
+	require.ErrorIs(t, chat.Command(localruntime.ACPCommand{Type: "prompt", ID: "p1", Text: "after settle"}), errT3CodeUnlinked)
+	assert.NoFileExists(sendRecord, "settled thread must never receive t3 thread send")
+	_, err = f.handler.runtime.ACP(ws.ID, key)
+	require.Error(t, err, "settled thread must never hand off to a Forge-run agent")
+
+	// Unsettle the thread in T3 Code, append a new turn to the transcript, and
+	// report hooks for both the original session and a new session in the thread.
+	require.NoError(t, os.WriteFile(settledFile, []byte("false"), 0o600))
+	file, err := os.OpenFile(f.transcript, os.O_APPEND|os.O_WRONLY, 0o600)
+	require.NoError(t, err)
+	_, err = file.WriteString(`{"type":"user","timestamp":"2026-01-02T04:00:00Z","message":{"role":"user","content":"After unsettle"}}` + "\n")
+	require.NoError(t, err)
+	require.NoError(t, file.Close())
+
+	f.hook(t, "claude", "session-1", "UserPromptSubmit", t3CodeHeaders())
+	f.hook(t, "claude", "session-1", "PostToolUse", t3CodeHeaders())
+	f.hook(t, "claude", "session-2", "UserPromptSubmit", t3CodeHeaders())
+	f.pass(t)
+
+	// Unsettling must not renew the link: no new activity, no new messages in
+	// the frozen chat, no second chat tab, and prompts remain refused.
+	assert.Empty(f.handler.agentActivity.LiveReportsForWorkspace(ws.WorktreePath, []string{key}))
+	_, rows = f.adopted(t)
+	assert.Len(rows, 1, "unsettling must not adopt a new session from the unlinked thread")
+
+	chat, err = f.handler.openWorkspaceChat(t.Context(), ws.ID, key)
+	require.NoError(t, err)
+	state = chatState(t, chat)
+	assert.True(state.ExternalReadOnly)
+	assert.True(state.ExternalUnlinked)
+	assert.False(state.Busy)
+	assert.Len(state.Messages, 2, "unsettling must not resume tailing into the detached chat")
+	require.ErrorIs(t, chat.Command(localruntime.ACPCommand{Type: "prompt", ID: "p2", Text: "after unsettle"}), errT3CodeUnlinked)
+	assert.NoFileExists(sendRecord)
+
+	// Neither session from the unlinked T3 Code thread can be resumed into a
+	// Forge-run agent while T3 Code owns them.
+	for _, sessionID := range []string{"session-1", "session-2"} {
+		_, err = f.handler.launchWorkspaceRuntimeService(t.Context(), ws.ID, "claude-chat", "", "", nil, sessionID)
+		problem, ok := errors.AsType[*httpapi.ProblemError](err)
+		require.True(t, ok, "expected conflict for %s, got %v", sessionID, err)
+		assert.Equal(http.StatusConflict, problem.Status)
+	}
+}
+
+// Sending a prompt right after a thread is settled (before the periodic pass
+// polls T3 Code) breaks the link immediately and never calls `t3 thread send`.
+func TestPromptRefusedAndLinkBrokenWhenT3CodeThreadSettledBeforePass(t *testing.T) {
+	assert := assert.New(t)
+	f := newExternalSessionFixture(t)
+	settledFile := filepath.Join(t.TempDir(), "settled")
+	sendRecord := filepath.Join(t.TempDir(), "sends")
+	require.NoError(t, os.WriteFile(settledFile, []byte("false"), 0o600))
+	t.Setenv("PATH", writeFakeT3CLI(t, settledFile, sendRecord)+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	f.openPull(t, "feature/login", f.head)
+	f.hook(t, "claude", "session-1", "UserPromptSubmit", t3CodeHeaders())
+	f.pass(t)
+	ws, rows := f.adopted(t)
+	key := rows[0].SessionKey
+
+	// Settle without running f.pass(t).
+	require.NoError(t, os.WriteFile(settledFile, []byte("true"), 0o600))
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
+		"/api/v1/workspaces/"+ws.ID+"/runtime/sessions/"+key+"/chat/commands",
+		strings.NewReader(`{"type":"prompt","text":"too late","id":"p1"}`))
+	req.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	f.mux.ServeHTTP(recorder, req)
+
+	assert.Equal(http.StatusConflict, recorder.Code, recorder.Body.String())
+	assert.Contains(recorder.Body.String(), `"reason":"external_agent"`)
+	assert.NoFileExists(sendRecord, "t3 thread send must not run on a settled thread")
+
+	unlinked, err := f.database.IsT3CodeThreadUnlinked(t.Context(), t3CodeHeaders()["X-Kenn-Forge-T3code-Thread"])
+	require.NoError(t, err)
+	assert.True(unlinked)
+}
+
+// A T3 Code thread that is already settled before its pull request syncs is
+// never adopted, and unsettling it afterwards does not adopt it.
+func TestAlreadySettledT3CodeThreadIsNotAdoptedEvenAfterUnsettle(t *testing.T) {
+	assert := assert.New(t)
+	f := newExternalSessionFixture(t)
+	settledFile := filepath.Join(t.TempDir(), "settled")
+	sendRecord := filepath.Join(t.TempDir(), "sends")
+	require.NoError(t, os.WriteFile(settledFile, []byte("true"), 0o600))
+	t.Setenv("PATH", writeFakeT3CLI(t, settledFile, sendRecord)+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	f.openPull(t, "feature/login", f.head)
+	f.hook(t, "claude", "session-1", "UserPromptSubmit", t3CodeHeaders())
+	f.pass(t)
+
+	workspaces, err := f.database.ListWorkspaces(t.Context())
+	require.NoError(t, err)
+	assert.Empty(workspaces)
+	unlinked, err := f.database.IsT3CodeThreadUnlinked(t.Context(), t3CodeHeaders()["X-Kenn-Forge-T3code-Thread"])
+	require.NoError(t, err)
+	assert.True(unlinked)
+
+	// Unsettling the thread afterwards must not adopt it.
+	require.NoError(t, os.WriteFile(settledFile, []byte("false"), 0o600))
+	f.hook(t, "claude", "session-1", "PostToolUse", t3CodeHeaders())
+	f.pass(t)
+
+	workspaces, err = f.database.ListWorkspaces(t.Context())
+	require.NoError(t, err)
+	assert.Empty(workspaces)
 }
 
 // Herdr's argument handling and pane targeting are its own, so delivery runs

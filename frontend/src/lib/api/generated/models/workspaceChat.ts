@@ -30,6 +30,7 @@ export interface WorkspaceChat {
   exited: boolean;
   externalAwaitingInput?: boolean;
   externalReadOnly?: boolean;
+  externalUnlinked?: boolean;
   lastMessageId?: string;
   messageCount?: number;
   /** @minimum 0 */

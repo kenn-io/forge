@@ -88,10 +88,14 @@ func TestBudgetTransportForegroundHasNoHeaderTimeout(t *testing.T) {
 func TestBudgetTransportBackgroundBodyStreamsUntilClosed(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var requestCtx context.Context
+		var closedAfterCancel bool
 		reader, writer := io.Pipe()
 		transport := WrapSyncBudgetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			requestCtx = req.Context()
-			return &http.Response{StatusCode: http.StatusOK, Body: reader}, nil
+			return &http.Response{StatusCode: http.StatusOK, Body: &observedCloseBody{
+				ReadCloser: reader,
+				onClose:    func() { closedAfterCancel = req.Context().Err() == context.Canceled },
+			}}, nil
 		}), nil)
 		req, err := http.NewRequestWithContext(withBackgroundResponseTimeout(t.Context()), http.MethodGet, "https://example.com", nil)
 		require.NoError(t, err)
@@ -109,9 +113,20 @@ func TestBudgetTransportBackgroundBodyStreamsUntilClosed(t *testing.T) {
 		require.Equal(t, "aaaaaaaaaa", string(body))
 		require.NoError(t, requestCtx.Err())
 		require.NoError(t, resp.Body.Close())
+		require.True(t, closedAfterCancel, "the request must be canceled before closing its body")
 		require.ErrorIs(t, requestCtx.Err(), context.Canceled)
 		require.NoError(t, req.Context().Err())
 	})
+}
+
+type observedCloseBody struct {
+	io.ReadCloser
+	onClose func()
+}
+
+func (b *observedCloseBody) Close() error {
+	b.onClose()
+	return b.ReadCloser.Close()
 }
 
 func TestBudgetTransport_CountsSyncContext(t *testing.T) {

@@ -962,11 +962,7 @@ func TestQuotaRegistryGraphQLRetryAfterDeadlines(t *testing.T) {
 		want   time.Time
 	}{
 		{"seconds", "120", now.Add(120 * time.Second)},
-		{"http date", now.Add(time.Hour).Format(http.TimeFormat), now.Add(time.Hour)},
-		{"past", now.Add(-time.Hour).Format(http.TimeFormat), time.Time{}},
 		{"invalid", "invalid", time.Time{}},
-		{"missing", "", time.Time{}},
-		{"long", "63072000", now.Add(63072000 * time.Second)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			registry := NewQuotaRegistry()

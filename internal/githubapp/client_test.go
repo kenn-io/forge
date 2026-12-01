@@ -167,6 +167,11 @@ func TestStatusErrorRetryDeadline(t *testing.T) {
 			want:   now.Add(90 * time.Second),
 		},
 		{
+			name:   "retry after date",
+			header: http.Header{"Retry-After": {now.Add(time.Hour).Format(http.TimeFormat)}},
+			want:   now.Add(time.Hour),
+		},
+		{
 			name:   "rate limit reset",
 			header: rateResetHeader,
 			want:   now.Add(10 * time.Minute),

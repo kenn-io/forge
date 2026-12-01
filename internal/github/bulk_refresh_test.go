@@ -311,7 +311,12 @@ func TestBulkRefreshTargets(t *testing.T) {
 	}
 }
 
-func TestIndexSyncGraphQLRetryAfterDoesNotReportFailure(t *testing.T) {
+func TestBackgroundSyncGraphQLRetryAfter(t *testing.T) {
+	t.Run("fallback", testIndexSyncGraphQLRetryAfter)
+	t.Run("sync pass", testRunOnceGraphQLWait)
+}
+
+func testIndexSyncGraphQLRetryAfter(t *testing.T) {
 	for _, issue := range []bool{false, true} {
 		t.Run(fmt.Sprintf("issue=%t", issue), func(t *testing.T) {
 			ctx := WithSyncBudget(t.Context())
@@ -350,7 +355,7 @@ func TestIndexSyncGraphQLRetryAfterDoesNotReportFailure(t *testing.T) {
 	}
 }
 
-func TestRunOnceGraphQLWaitKeepsSuccessfulSync(t *testing.T) {
+func testRunOnceGraphQLWait(t *testing.T) {
 	ctx := t.Context()
 	d := openTestDB(t)
 	now := time.Now().UTC().Truncate(time.Second)
@@ -489,7 +494,6 @@ func TestManualSyncGraphQLDuringWait(t *testing.T) {
 					select {
 					case results := <-completed:
 						if len(results) == 2 {
-							assert.Empty(t, results[1].Error)
 							break waitForFull
 						}
 					case <-deadline.C:

@@ -1476,6 +1476,13 @@ func TestClosedTimelineBotLogin(t *testing.T) {
 }
 
 func TestGraphQLRetryAfterPausesBackgroundReads(t *testing.T) {
+	t.Run("rate limited", testGraphQLRateLimited)
+	for _, issue := range []bool{false, true} {
+		t.Run(fmt.Sprintf("query error issue=%t", issue), func(t *testing.T) { testGraphQLQueryError(t, issue) })
+	}
+}
+
+func testGraphQLRateLimited(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	registry := NewQuotaRegistry()
 	registry.SetClock(func() time.Time { return now })
@@ -1500,7 +1507,7 @@ func TestGraphQLRetryAfterPausesBackgroundReads(t *testing.T) {
 	assert.NotContains(t, logs.String(), "retrying with smaller page")
 }
 
-func TestGraphQLQueryErrorRetriesSmallerPage(t *testing.T) {
+func testGraphQLQueryError(t *testing.T, issue bool) {
 	var pages []int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
@@ -1517,12 +1524,21 @@ func TestGraphQLQueryErrorRetriesSmallerPage(t *testing.T) {
 			_, _ = io.WriteString(w, `{"errors":[{"message":"query too complex"}]}`)
 			return
 		}
-		_, _ = io.WriteString(w, `{"data":{"repository":{"pullRequests":{"totalCount":0,"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}`)
+		connection := "pullRequests"
+		if issue {
+			connection = "issues"
+		}
+		_, _ = fmt.Fprintf(w, `{"data":{"repository":{"%s":{"totalCount":0,"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}`, connection)
 	}))
 	defer server.Close()
 	fetcher := NewGraphQLFetcher(testTokenSource("token"), "github.com", nil, nil,
 		WithGraphQLEndpointForTesting(server.URL), WithGraphQLQuotaAccounting(NewQuotaRegistry(), quotaTestApp))
-	_, err := fetcher.FetchRepoPRs(WithSyncBudget(t.Context()), "owner", "repo", false)
+	var err error
+	if issue {
+		_, err = fetcher.FetchRepoIssues(WithSyncBudget(t.Context()), "owner", "repo")
+	} else {
+		_, err = fetcher.FetchRepoPRs(WithSyncBudget(t.Context()), "owner", "repo", false)
+	}
 	require.NoError(t, err)
 	assert.Equal(t, []int{10, 5}, pages)
 }

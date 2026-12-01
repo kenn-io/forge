@@ -32,6 +32,14 @@ const (
 var migrationFiles embed.FS
 
 func runMigrations(rw *sql.DB) (int, error) {
+	return runMigrationsWithDriver(rw, nil)
+}
+
+// runMigrationsWithDriver keeps the startup path while letting tests pause it at a driver boundary.
+func runMigrationsWithDriver(
+	rw *sql.DB,
+	wrapDriver func(migratedb.Driver) migratedb.Driver,
+) (int, error) {
 	sourceDriver, err := iofs.New(migrationFiles, "migrations")
 	if err != nil {
 		return migratedb.NilVersion, fmt.Errorf("load embedded migrations: %w", err)
@@ -130,7 +138,11 @@ func runMigrations(rw *sql.DB) (int, error) {
 		}
 	}
 
-	m, err := migrate.NewWithInstance("iofs", sourceDriver, "sqlite", &cleanOnCommitDriver{Driver: databaseDriver})
+	migrationDriver := migratedb.Driver(&cleanOnCommitDriver{Driver: databaseDriver})
+	if wrapDriver != nil {
+		migrationDriver = wrapDriver(migrationDriver)
+	}
+	m, err := migrate.NewWithInstance("iofs", sourceDriver, "sqlite", migrationDriver)
 	if err != nil {
 		return migratedb.NilVersion, wrapMigrationError(fmt.Errorf("create migrator: %w", err))
 	}

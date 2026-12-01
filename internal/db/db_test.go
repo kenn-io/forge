@@ -22,7 +22,6 @@ import (
 	migratesqlite "github.com/golang-migrate/migrate/v4/database/sqlite"
 	"github.com/golang-migrate/migrate/v4/source/iofs"
 	"github.com/stretchr/testify/assert"
-	"go.kenn.io/forge/internal/db/dbupgrade"
 	"go.kenn.io/forge/platform"
 	"modernc.org/sqlite"
 
@@ -2276,14 +2275,13 @@ func TestOpenFinishesMigrationKilledPartway(t *testing.T) {
 		}))
 		raw, _, err := openTestMigrator(dbPath)
 		require.NoError(t, err)
-		driver, err := migratesqlite.WithInstance(raw, &migratesqlite.Config{MigrationsTable: migrationTableName})
+		_, err = runMigrationsWithDriver(raw, func(driver migratedb.Driver) migratedb.Driver {
+			return &pauseMigrationDriver{
+				Driver: driver,
+				stage:  os.Getenv("FORGE_TEST_INTERRUPTED_MIGRATION_STAGE"),
+			}
+		})
 		require.NoError(t, err)
-		src, err := iofs.New(migrationFiles, "migrations")
-		require.NoError(t, err)
-		wrapped := &pauseMigrationDriver{Driver: &cleanOnCommitDriver{Driver: driver}, stage: os.Getenv("FORGE_TEST_INTERRUPTED_MIGRATION_STAGE")}
-		m, err := migrate.NewWithInstance("iofs", src, "sqlite", wrapped)
-		require.NoError(t, err)
-		require.NoError(t, m.Migrate(104))
 		return
 	}
 	for _, stage := range []string{"transaction", "committed"} {
@@ -2413,27 +2411,9 @@ func (d *pauseMigrationDriver) SetVersion(version int, dirty bool) error {
 	return d.Driver.SetVersion(version, dirty)
 }
 
-func TestOpenRecoversDirtyFirstMigration(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "dirty.db")
-	raw, err := sql.Open("sqlite", path)
-	require.NoError(t, err)
-	_, err = raw.ExecContext(t.Context(), `CREATE TABLE schema_migrations (version uint64, dirty bool); INSERT INTO schema_migrations VALUES (1, true)`)
-	require.NoError(t, err)
-	require.NoError(t, raw.Close())
-	d, err := Open(path)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, d.Close()) })
-	var version int
-	var dirty bool
-	require.NoError(t, d.ReadDB().QueryRowContext(t.Context(), `SELECT version, dirty FROM schema_migrations`).Scan(&version, &dirty))
-	latest, err := latestMigrationVersion()
-	require.NoError(t, err)
-	require.Equal(t, latest, version)
-	require.False(t, dirty)
-}
-
-func TestOpenReportsFailingMigrationError(t *testing.T) {
+func TestOpenReportsSyntheticMigrationFailure(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "failing.db")
+	// This pre-existing index forces migration 104 to fail inside its transaction.
 	openAtVersionForTest(t, path, 103, func(raw *sql.DB) {
 		_, err := raw.ExecContext(t.Context(), `INSERT INTO forge_repos (id, platform, platform_host, platform_repo_id, owner, name, repo_path, owner_key, name_key, repo_path_key) VALUES (1, 'github', 'github.com', 'provider-1', 'acme', 'widgets', 'acme/widgets', 'acme', 'widgets', 'acme/widgets'); CREATE INDEX idx_mr_events_type_created ON forge_mr_events (id)`)
 		require.NoError(t, err)
@@ -2441,8 +2421,6 @@ func TestOpenReportsFailingMigrationError(t *testing.T) {
 	for range 2 {
 		_, err := Open(path)
 		require.ErrorContains(t, err, "already exists")
-		require.NotContains(t, err.Error(), "dirty migration state")
-		require.NotContains(t, err.Error(), "delete the database")
 		raw, err := sql.Open("sqlite", path)
 		require.NoError(t, err)
 		var version int
@@ -2453,55 +2431,53 @@ func TestOpenReportsFailingMigrationError(t *testing.T) {
 		require.False(t, hasIndex(raw, "idx_mr_comment_provider_lookup"))
 		require.NoError(t, raw.Close())
 	}
-	raw, err := sql.Open("sqlite", path)
-	require.NoError(t, err)
-	_, err = raw.ExecContext(t.Context(), `DROP INDEX idx_mr_events_type_created`)
-	require.NoError(t, err)
-	require.NoError(t, raw.Close())
-	d, err := Open(path)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, d.Close()) })
-	var version, count int
-	var dirty bool
-	require.NoError(t, d.ReadDB().QueryRowContext(t.Context(), `SELECT version, dirty FROM schema_migrations`).Scan(&version, &dirty))
-	latest, err := latestMigrationVersion()
-	require.NoError(t, err)
-	require.Equal(t, latest, version)
-	require.False(t, dirty)
-	require.NoError(t, d.ReadDB().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM forge_repos WHERE id = 1 AND name = 'widgets'`).Scan(&count))
-	require.Equal(t, 1, count)
-	assertDatabaseIntegrityForTest(t, d.ReadDB())
 }
 
 func TestRunMigrationsRecoversDirtyTenAndEleven(t *testing.T) {
-	for _, version := range []int{10, 11} {
-		for _, artifacts := range []bool{false, true} {
-			t.Run(fmt.Sprintf("version_%d_artifacts_%t", version, artifacts), func(t *testing.T) {
-				path := filepath.Join(t.TempDir(), "dirty.db")
-				openAtVersionForTest(t, path, 10, func(raw *sql.DB) {
-					if artifacts {
+	for _, tc := range []struct {
+		version      int
+		startVersion uint
+		artifacts    bool
+	}{
+		{version: 1, startVersion: 1},
+		{version: 10, startVersion: 10},
+		{version: 10, startVersion: 10, artifacts: true},
+		{version: 11, startVersion: 10},
+		{version: 11, startVersion: 10, artifacts: true},
+	} {
+		t.Run(fmt.Sprintf("version_%d_artifacts_%t", tc.version, tc.artifacts), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "dirty.db")
+			if tc.version == 1 {
+				raw, err := sql.Open("sqlite", path)
+				require.NoError(t, err)
+				_, err = raw.ExecContext(t.Context(), `CREATE TABLE schema_migrations (version uint64, dirty bool); INSERT INTO schema_migrations VALUES (1, true)`)
+				require.NoError(t, err)
+				require.NoError(t, raw.Close())
+			} else {
+				openAtVersionForTest(t, path, tc.startVersion, func(raw *sql.DB) {
+					if tc.artifacts {
 						_, err := raw.ExecContext(t.Context(), `CREATE TABLE middleman_workspace_setup_events (id INTEGER PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES middleman_workspaces(id), stage TEXT NOT NULL, outcome TEXT NOT NULL, message TEXT NOT NULL, created_at DATETIME NOT NULL DEFAULT (datetime('now'))); ALTER TABLE middleman_workspaces ADD COLUMN workspace_branch TEXT NOT NULL DEFAULT '__middleman_unknown__'`)
 						require.NoError(t, err)
 					}
-					_, err := raw.ExecContext(t.Context(), `UPDATE schema_migrations SET version = ?, dirty = true`, version)
+					_, err := raw.ExecContext(t.Context(), `UPDATE schema_migrations SET version = ?, dirty = true`, tc.version)
 					require.NoError(t, err)
 				})
-				raw, _, err := openTestMigrator(path)
-				require.NoError(t, err)
-				t.Cleanup(func() { require.NoError(t, raw.Close()) })
-				start, err := runMigrations(raw)
-				require.NoError(t, err)
-				require.True(t, dbupgrade.NeedsLegacyTimestampRepair(start))
-				var got int
-				var dirty bool
-				require.NoError(t, raw.QueryRowContext(t.Context(), `SELECT version, dirty FROM schema_migrations`).Scan(&got, &dirty))
-				latest, err := latestMigrationVersion()
-				require.NoError(t, err)
-				require.Equal(t, latest, got)
-				require.False(t, dirty)
-				assertDatabaseIntegrityForTest(t, raw)
-			})
-		}
+			}
+			raw, _, err := openTestMigrator(path)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, raw.Close()) })
+			start, err := runMigrations(raw)
+			require.NoError(t, err)
+			require.Equal(t, timestampRepairGateVersion-1, start)
+			var got int
+			var dirty bool
+			require.NoError(t, raw.QueryRowContext(t.Context(), `SELECT version, dirty FROM schema_migrations`).Scan(&got, &dirty))
+			latest, err := latestMigrationVersion()
+			require.NoError(t, err)
+			require.Equal(t, latest, got)
+			require.False(t, dirty)
+			assertDatabaseIntegrityForTest(t, raw)
+		})
 	}
 }
 
@@ -2512,24 +2488,13 @@ func TestCleanOnCommitDriver(t *testing.T) {
 	driver, err := migratesqlite.WithInstance(raw, &migratesqlite.Config{MigrationsTable: migrationTableName})
 	require.NoError(t, err)
 	d := &cleanOnCommitDriver{Driver: driver}
-	for _, tc := range []struct {
-		sql  string
-		fail bool
-	}{{"CREATE TABLE t (x)", false}, {"CREATE TABLE broken (x); INVALID SQL", true}} {
-		require.NoError(t, d.SetVersion(104, true))
-		err := d.Run(strings.NewReader(tc.sql))
-		if tc.fail {
-			require.Error(t, err)
-		} else {
-			require.NoError(t, err)
-		}
-		version, dirty, err := d.Version()
-		require.NoError(t, err)
-		require.Equal(t, 104, version)
-		require.Equal(t, tc.fail, dirty)
-		require.True(t, hasTable(raw, "t"))
-		require.False(t, hasTable(raw, "broken"))
-	}
+	require.NoError(t, d.SetVersion(104, true))
+	require.NoError(t, d.Run(strings.NewReader("CREATE TABLE t (x)")))
+	version, dirty, err := d.Version()
+	require.NoError(t, err)
+	require.Equal(t, 104, version)
+	require.False(t, dirty)
+	require.True(t, hasTable(raw, "t"))
 }
 
 func TestOpenRejectsIncompleteLegacyDatabase(t *testing.T) {

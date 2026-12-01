@@ -233,29 +233,13 @@ func (r *providerHostRecovery) retry(ctx context.Context, key string, next time.
 			return
 		}
 		failure := classifyProviderStartFailure(err, r.now())
-		next = time.Time{}
-		if failure.transient {
-			next = nextProviderStartAttempt(r.now(), failure, failures)
-		}
-		if !r.markRetryFailure(ctx, key, failure, next, err) || !failure.transient {
+		if !failure.transient {
+			r.markUnavailable(key, failure, time.Time{}, err)
 			return
 		}
+		next = nextProviderStartAttempt(r.now(), failure, failures)
+		r.markUnavailable(key, failure, next, err)
 	}
-}
-
-// markRetryFailure serializes the outage update with account connections.
-func (r *providerHostRecovery) markRetryFailure(ctx context.Context, key string, failure providerStartFailure, next time.Time, cause error) bool {
-	kind, host := splitProviderHostKey(key)
-	marked := false
-	err := r.withConfig(ctx, func(*config.Config) error {
-		if _, err := r.syncer.Registry().Provider(platform.Kind(kind), host); err == nil {
-			return nil
-		}
-		r.markUnavailable(key, failure, next, cause)
-		marked = true
-		return nil
-	})
-	return err == nil && marked
 }
 
 func (r *providerHostRecovery) markUnavailable(
@@ -315,27 +299,7 @@ func (r *providerHostRecovery) start(ctx context.Context, key string) error {
 	return nil
 }
 
-func (r *providerHostRecovery) publish(ctx context.Context, cfg *config.Config, key string) (result error) {
-	// Resolving a candidate updates shared sources. Restore existing descriptors
-	// if any later step prevents the candidate from being published.
-	previous := make(map[tokenauth.Key]tokenauth.Descriptor)
-	for _, plan := range cfg.ProviderTokenSources() {
-		for _, desc := range []tokenauth.Descriptor{plan.Descriptor, plan.ArchiveDescriptor} {
-			if providerHostKey(desc.Key.Platform, desc.Key.Host) != key {
-				continue
-			}
-			if source, ok := r.set.Get(desc.Key); ok {
-				previous[desc.Key] = source.Descriptor()
-			}
-		}
-	}
-	defer func() {
-		if result != nil {
-			for _, desc := range previous {
-				r.set.Upsert(desc)
-			}
-		}
-	}()
+func (r *providerHostRecovery) publish(ctx context.Context, cfg *config.Config, key string) error {
 	kind, host := splitProviderHostKey(key)
 	if _, err := r.syncer.Registry().Provider(platform.Kind(kind), host); err == nil {
 		return nil

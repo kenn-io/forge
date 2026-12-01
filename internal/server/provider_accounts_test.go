@@ -36,6 +36,8 @@ func TestConnectProviderAccountPublishesSavedConfig(t *testing.T) {
 
 func TestConnectProviderAccountRestoresConfigOnPublicationFailure(t *testing.T) {
 	srv, _, path, _ := setupTestServerWithConfig(t)
+	srv.SetProviderAccountConnector(nil, func(context.Context, *config.Config, string, string) error { return nil }, nil)
+	require.NoError(t, srv.connectProviderAccount(t.Context(), "forgejo", "code.example.org", "/tokens/old"))
 	before, err := config.Load(path)
 	require.NoError(t, err)
 	srv.SetProviderAccountConnector(nil, func(context.Context, *config.Config, string, string) error {
@@ -46,6 +48,7 @@ func TestConnectProviderAccountRestoresConfigOnPublicationFailure(t *testing.T) 
 	require.NoError(t, err)
 	require.Equal(t, before.Platforms, after.Platforms)
 	require.Equal(t, before.Platforms, srv.cfg.Platforms)
+	require.Equal(t, "/tokens/old", after.Platforms[len(after.Platforms)-1].TokenFile)
 	require.False(t, srv.bootCfgSnapshot.RestartRequiredFor(before))
 }
 

@@ -14262,6 +14262,24 @@ paths:
       tags:
         - Accounts
   /accounts/github/device:
+    delete:
+      operationId: cancel-github-device
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeviceStatus"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      summary: Cancel GitHub sign in
+      tags:
+        - Accounts
     get:
       operationId: get-github-device
       responses:

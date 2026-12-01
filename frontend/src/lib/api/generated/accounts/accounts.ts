@@ -75,6 +75,20 @@ export const connectAccount = async (
   });
 };
 
+export const getCancelGithubDeviceUrl = () => {
+  return `/accounts/github/device`;
+};
+
+/**
+ * @summary Cancel GitHub sign in
+ */
+export const cancelGithubDevice = async (options?: Parameters<typeof orvalFetch>[1]): Promise<DeviceStatus> => {
+  return orvalFetch<DeviceStatus>(getCancelGithubDeviceUrl(), {
+    ...options,
+    method: "DELETE",
+  });
+};
+
 export const getGetGithubDeviceUrl = () => {
   return `/accounts/github/device`;
 };

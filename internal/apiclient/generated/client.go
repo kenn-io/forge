@@ -13510,6 +13510,7 @@ func NewDefaultClient(baseURL string, opts ...runtime.APIClientOption) (*Client,
 type ClientInterface interface {
 	ListAccountsWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListAccountsResp, error)
 	ConnectAccountWithResponse(ctx context.Context, options *ConnectAccountRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ConnectAccountResp, error)
+	CancelGithubDeviceWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*CancelGithubDeviceResp, error)
 	GetGithubDeviceWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetGithubDeviceResp, error)
 	StartGithubDeviceWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*StartGithubDeviceResp, error)
 	ListWorkflowRunsWithResponse(ctx context.Context, options *ListWorkflowRunsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListWorkflowRunsResp, error)
@@ -14100,6 +14101,73 @@ func (c *Client) ConnectAccountWithResponse(ctx context.Context, options *Connec
 					ContentType:   resp.Headers.Get("Content-Type"),
 					ContentLength: len(bodyBytes),
 					TargetType:    "ConnectAccountErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// CancelGithubDevice Cancel GitHub sign in
+func (c *Client) CancelGithubDeviceWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*CancelGithubDeviceResp, error) {
+	var err error
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/accounts/github/device",
+		Method:     "DELETE",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/accounts/github/device")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &CancelGithubDeviceResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
+		problem := new(CancelGithubDeviceErrorResponse)
+		if err := json.Unmarshal(resp.Content, problem); err != nil {
+			return out, fmt.Errorf("decode API error response: %w", err)
+		}
+		out.Error = problem
+	}
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(CancelGithubDeviceResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "CancelGithubDeviceResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(CancelGithubDeviceErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "CancelGithubDeviceErrorResponse",
 					Body:          bodyBytes,
 					Err:           err,
 				}
@@ -44206,6 +44274,20 @@ func (c *Client) ConnectAccountRaw(ctx context.Context, httpClient *http.Client,
 	return httpClient.Do(req)
 }
 
+// CancelGithubDeviceRaw returns an unread response. The caller must close its body.
+func (c *Client) CancelGithubDeviceRaw(ctx context.Context, httpClient *http.Client, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/accounts/github/device",
+		Method:     "DELETE",
+	}
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return httpClient.Do(req)
+}
+
 // GetGithubDeviceRaw returns an unread response. The caller must close its body.
 func (c *Client) GetGithubDeviceRaw(ctx context.Context, httpClient *http.Client, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
@@ -51842,6 +51924,21 @@ func NewConnectAccountRequest(ctx context.Context, baseURL string, options *Conn
 		Method:      "POST",
 		Options:     options,
 		ContentType: "application/json",
+	}
+	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+}
+
+// NewCancelGithubDeviceRequest constructs a typed request for a caller-owned transport.
+func NewCancelGithubDeviceRequest(ctx context.Context, baseURL string, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
+	apiClient, err := runtime.NewAPIClient(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	c := NewClient(apiClient)
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/accounts/github/device",
+		Method:     "DELETE",
 	}
 	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 }
@@ -64185,6 +64282,10 @@ type ConnectAccountResponse = ConnectOutputBody
 
 type ConnectAccountErrorResponse = ProblemError
 
+type CancelGithubDeviceResponse = DeviceStatus
+
+type CancelGithubDeviceErrorResponse = ProblemError
+
 type GetGithubDeviceResponse = DeviceStatus
 
 type GetGithubDeviceErrorResponse = ProblemError
@@ -65849,6 +65950,15 @@ type ConnectAccountResp struct {
 	Error                             *ConnectAccountErrorResponse
 	JSON200                           *ConnectAccountResponse
 	ApplicationProblemPlusJSONDefault *ConnectAccountErrorResponse
+}
+
+type CancelGithubDeviceResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	Error                             *CancelGithubDeviceErrorResponse
+	JSON200                           *CancelGithubDeviceResponse
+	ApplicationProblemPlusJSONDefault *CancelGithubDeviceErrorResponse
 }
 
 type GetGithubDeviceResp struct {

@@ -55,6 +55,7 @@ func (h *Handler) Register(api huma.API) {
 	huma.Post(api, "/accounts", h.connect, httpapi.DocumentOperation("connect-account", "Connect a provider account", "Accounts"))
 	huma.Post(api, "/accounts/github/device", h.startDevice, httpapi.DocumentOperation("start-github-device", "Start GitHub sign in", "Accounts"))
 	huma.Get(api, "/accounts/github/device", h.getDevice, httpapi.DocumentOperation("get-github-device", "Get GitHub sign in status", "Accounts"))
+	huma.Delete(api, "/accounts/github/device", h.cancelDevice, httpapi.DocumentOperation("cancel-github-device", "Cancel GitHub sign in", "Accounts"))
 }
 
 func (h *Handler) list(context.Context, *struct{}) (*listOutput, error) {
@@ -73,6 +74,10 @@ func (h *Handler) connect(ctx context.Context, input *connectInput) (*connectOut
 }
 
 func (h *Handler) save(ctx context.Context, kind, host, token string) (*connectOutput, error) {
+	return h.saveWithDevice(ctx, kind, host, token, nil)
+}
+
+func (h *Handler) saveWithDevice(ctx context.Context, kind, host, token string, flow *DeviceFlow) (*connectOutput, error) {
 	host = strings.TrimSpace(host)
 	if host == "" || strings.Contains(host, "://") || strings.Contains(host, "/") {
 		return nil, httpapi.Validation("body.host", "Enter a hostname and optional port without a scheme or path")
@@ -111,6 +116,14 @@ func (h *Handler) save(ctx context.Context, kind, host, token string) (*connectO
 		_ = os.Remove(path)
 		return nil, httpapi.Internal("save provider token")
 	}
+	if flow != nil {
+		flow.mu.Lock()
+		defer flow.mu.Unlock()
+	}
+	if err := ctx.Err(); err != nil {
+		_ = os.Remove(path)
+		return nil, err
+	}
 	if err := h.Connect(ctx, kind, host, path); err != nil {
 		_ = os.Remove(path)
 		var problem huma.StatusError
@@ -118,6 +131,10 @@ func (h *Handler) save(ctx context.Context, kind, host, token string) (*connectO
 			return nil, problem
 		}
 		return nil, httpapi.Internal("could not start provider")
+	}
+	if flow != nil {
+		flow.state = deviceStatus{State: "connected", Login: login}
+		flow.cancel = nil
 	}
 	out := &connectOutput{}
 	out.Body.Kind, out.Body.Host, out.Body.Login = kind, host, login

@@ -14,10 +14,11 @@ import (
 const githubClientID = ""
 
 type DeviceFlow struct {
-	mu     sync.Mutex
-	cancel context.CancelFunc
-	state  deviceStatus
-	Config *oauth2.Config
+	mu         sync.Mutex
+	cancel     context.CancelFunc
+	state      deviceStatus
+	generation uint64
+	Config     *oauth2.Config
 }
 
 type deviceStatus struct {
@@ -38,6 +39,8 @@ func (h *Handler) startDevice(ctx context.Context, _ *struct{}) (*deviceStartOut
 	flow := &h.Device
 	flow.mu.Lock()
 	defer flow.mu.Unlock()
+	flow.generation++
+	generation := flow.generation
 	if flow.cancel != nil {
 		flow.cancel()
 		flow.cancel = nil
@@ -67,9 +70,9 @@ func (h *Handler) startDevice(ctx context.Context, _ *struct{}) (*deviceStartOut
 		token, err := cfg.DeviceAccessToken(pollCtx, auth)
 		status := deviceStatus{State: "failed", Reason: "GitHub sign in failed"}
 		if err == nil {
-			result, saveErr := h.save(pollCtx, "github", "github.com", token.AccessToken)
+			_, saveErr := h.saveWithDevice(pollCtx, "github", "github.com", token.AccessToken, flow)
 			if saveErr == nil {
-				status = deviceStatus{State: "connected", Login: result.Body.Login}
+				return
 			} else {
 				var problem *httpapi.ProblemError
 				if errors.As(saveErr, &problem) && problem.Detail == identityMismatchMessage {
@@ -91,7 +94,7 @@ func (h *Handler) startDevice(ctx context.Context, _ *struct{}) (*deviceStartOut
 		}
 		flow.mu.Lock()
 		defer flow.mu.Unlock()
-		if pollCtx.Err() != context.Canceled {
+		if flow.generation == generation && pollCtx.Err() != context.Canceled {
 			flow.state = status
 			flow.cancel = nil
 		}
@@ -107,5 +110,17 @@ func (h *Handler) startDevice(ctx context.Context, _ *struct{}) (*deviceStartOut
 func (h *Handler) getDevice(context.Context, *struct{}) (*deviceStatusOutput, error) {
 	h.Device.mu.Lock()
 	defer h.Device.mu.Unlock()
+	return &deviceStatusOutput{Body: h.Device.state}, nil
+}
+
+func (h *Handler) cancelDevice(context.Context, *struct{}) (*deviceStatusOutput, error) {
+	h.Device.mu.Lock()
+	defer h.Device.mu.Unlock()
+	if h.Device.cancel != nil {
+		h.Device.generation++
+		h.Device.cancel()
+		h.Device.cancel = nil
+		h.Device.state = deviceStatus{State: "cancelled"}
+	}
 	return &deviceStatusOutput{Body: h.Device.state}, nil
 }

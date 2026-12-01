@@ -198,3 +198,56 @@ func TestAccountHTTPResponsesOmitToken(t *testing.T) {
 		require.NotContains(t, res.Body.String(), "example-secret")
 	}
 }
+
+func TestCancelGitHubDevicePreventsCredentialSave(t *testing.T) {
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/device" {
+			_, _ = io.WriteString(w, `{"device_code":"device-secret","user_code":"ABCD-1234","verification_uri":"https://example.org/device","expires_in":30,"interval":1}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"access_token":"device-token","token_type":"bearer"}`)
+	}))
+	defer provider.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	var wg sync.WaitGroup
+	defer func() { cancel(); wg.Wait() }()
+	entered, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	defer releaseOnce.Do(func() { close(release) })
+	dir := t.TempDir()
+	connected := false
+	h := &Handler{
+		List: func() ([]Account, string) { return nil, dir },
+		Validate: func(context.Context, string, string, string) (string, error) {
+			close(entered)
+			<-release
+			return "user", nil
+		},
+		Connect:       func(context.Context, string, string, string) error { connected = true; return nil },
+		RunBackground: func(fn func(context.Context)) bool { wg.Add(1); go func() { defer wg.Done(); fn(ctx) }(); return true },
+		Device:        DeviceFlow{Config: &oauth2.Config{ClientID: "test-client", Endpoint: oauth2.Endpoint{DeviceAuthURL: provider.URL + "/device", TokenURL: provider.URL + "/token", AuthStyle: oauth2.AuthStyleInParams}}},
+	}
+	_, err := h.startDevice(t.Context(), nil)
+	require.NoError(t, err)
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("device validation did not start")
+	}
+	mux := http.NewServeMux()
+	h.Register(humago.New(mux, huma.DefaultConfig("test", "1")))
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodDelete, "/accounts/github/device", nil))
+	require.Equal(t, http.StatusOK, response.Code)
+	require.Contains(t, response.Body.String(), `"cancelled"`)
+	releaseOnce.Do(func() { close(release) })
+	wg.Wait()
+	require.False(t, connected)
+	files, err := os.ReadDir(filepath.Join(dir, "provider-tokens"))
+	require.NoError(t, err)
+	require.Empty(t, files)
+	status, err := h.getDevice(t.Context(), nil)
+	require.NoError(t, err)
+	require.Equal(t, "cancelled", status.Body.State)
+}

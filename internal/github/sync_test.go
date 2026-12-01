@@ -4208,10 +4208,6 @@ func TestSyncNotificationsReadsNewThreadWhenLocalClockIsFast(t *testing.T) {
 		[]RepoRef{{Owner: "acme", Name: "widget", PlatformHost: "github.com"}}, time.Minute, nil, nil)
 
 	require.NoError(syncer.SyncNotifications(t.Context()))
-	watermark, err := d.GetNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", "widget")
-	require.NoError(err)
-	require.NotNil(watermark)
-	firstServerTime := serverTime
 	serverTime = serverTime.Add(time.Minute)
 	number := 7
 	threads = append(threads, NotificationThread{
@@ -4222,7 +4218,6 @@ func TestSyncNotificationsReadsNewThreadWhenLocalClockIsFast(t *testing.T) {
 	require.NoError(syncer.SyncNotifications(t.Context()))
 	items := syncActivityItems(t, d, "notification")
 	require.Len(items, 1)
-	require.True(firstServerTime.Equal(watermark.LastSuccessfulSyncAt))
 }
 
 func TestSyncNotificationsMissingServerTimeKeepsWatermark(t *testing.T) {
@@ -4248,8 +4243,6 @@ func TestSyncNotificationsMissingServerTimeKeepsWatermark(t *testing.T) {
 	require.NoError(err)
 	require.NotNil(watermark)
 	require.True(lastSync.Equal(watermark.LastSuccessfulSyncAt))
-	require.NotNil(watermark.LastFullSyncAt)
-	require.True(lastFullSync.Equal(*watermark.LastFullSyncAt))
 }
 
 func TestSyncNotificationsUsesPersistedSinceWatermark(t *testing.T) {

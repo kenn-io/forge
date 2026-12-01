@@ -44,14 +44,15 @@
 
 <style>
   .accounts { display: grid; justify-items: start; width: 100%; gap: var(--space-4); }
-  .account { display: grid; width: 100%; grid-template-columns: minmax(6rem, 1fr) minmax(0, 2fr) minmax(0, 1fr) auto; gap: var(--space-3); align-items: center; padding-block: var(--space-3); border-bottom: 1px solid var(--border-muted); }
+  .account { display: grid; width: 100%; grid-template-columns: minmax(6rem, 1fr) minmax(0, 2fr) minmax(0, 1fr) 6rem; gap: var(--space-3); align-items: center; padding-block: var(--space-3); border-bottom: 1px solid var(--border-muted); }
   .account span { color: var(--text-muted); }
+  .account .status { color: var(--accent-yellow); }
   .account .ready { color: var(--accent-green); }
   .host, .status { min-width: 0; overflow-wrap: anywhere; }
   .account-action { grid-column: 4; }
   .source { grid-column: 1 / -1; font-size: var(--font-size-sm); }
   @media (max-width: 640px) {
-    .account { grid-template-columns: minmax(0, 1fr) auto; }
+    .account { grid-template-columns: minmax(0, 1fr) 6rem; }
     .host { grid-column: 1; }
     .status { grid-column: 1; }
     .account-action { grid-column: 2; grid-row: 1 / 4; }

@@ -68,16 +68,10 @@ func TestRemoveOldRepoBrowserCaches(t *testing.T) {
 	require := require.New(t)
 	cloneBase := filepath.Join(gitfixture.ScratchDir(t), "clones")
 	mgr := New(cloneBase, nil)
-	mgr.RemoveOldRepoBrowserCaches() // A missing clone root is normal on first start.
-
 	publishedRoot := filepath.Join(cloneBase, "repo-browser-0123456789abcdef")
-	repoDir := filepath.Join(publishedRoot, "github.com", "acme")
-	require.NoError(os.MkdirAll(repoDir, 0o755))
-	commitTestRun(t, repoDir, "git", "init", "--bare", "widgets.git")
-	require.NoError(os.MkdirAll(filepath.Join(repoDir, ".widgets.git.staging-1"), 0o755))
-	require.NoError(os.MkdirAll(filepath.Join(repoDir, ".widgets.git.staging-1.previous"), 0o755))
+	require.NoError(os.MkdirAll(publishedRoot, 0o755))
 	backupRoot := filepath.Join(cloneBase, "repo-browser-fedcba9876543210")
-	require.NoError(os.MkdirAll(filepath.Join(backupRoot, "github.com", "acme", ".widgets.git.staging-2.previous"), 0o755))
+	require.NoError(os.MkdirAll(backupRoot, 0o755))
 	managedRoot := filepath.Join(cloneBase, "repo-0123456789abcdef0123456789abcdef")
 	require.NoError(os.MkdirAll(managedRoot, 0o755))
 

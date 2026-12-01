@@ -674,7 +674,6 @@ func TestRepoBrowserStartupRemovesOldBrowserCaches(t *testing.T) {
 	oldRoot := filepath.Join(cloneBase, "repo-browser-0123456789abcdef")
 	require.NoError(os.MkdirAll(oldRoot, 0o755))
 	clones := gitclone.New(cloneBase, nil)
-	t.Cleanup(clones.Wait)
 	syncer := ghclient.NewSyncer(nil, database, nil, nil, time.Minute, nil, nil)
 	t.Cleanup(syncer.Stop)
 	srv := server.New(database, syncer, nil, "/", nil, server.ServerOptions{

@@ -684,9 +684,9 @@ type quotaTransport struct {
 
 func (t *quotaTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	resource := quotaResourceFromContext(req.Context(), t.resource)
-	if resource == QuotaResourceGraphQL && IsSyncBudgetContext(req.Context()) {
+	if resource == QuotaResourceGraphQL && IsSyncBudgetContext(req.Context()) && req.Context().Value(userRefreshKey{}) == nil {
 		if until := t.registry.graphQLWait(t.identity); !until.IsZero() {
-			return nil, &platform.Error{Code: platform.ErrCodeRateLimited, Provider: platform.KindGitHub, ResetAt: &until}
+			return nil, &platform.Error{Code: platform.ErrCodeRateLimited, Provider: platform.KindGitHub, PlatformHost: t.identity.Host, ResetAt: &until}
 		}
 	}
 	guardedReq, reservation, allowed := reserveArchiveProviderAttempt(

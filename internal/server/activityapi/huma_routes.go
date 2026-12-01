@@ -648,7 +648,7 @@ func (s *Handlers) SyncIssue(ctx context.Context, input *itemapi.SyncIssueInput)
 	}
 	if input.IfChanged {
 		if httpapi.ProviderKind(repo.Repo) == platform.KindGitHub {
-			err = (*s.Syncer).SyncIssueOnProvider(ghclient.WithSyncBudget(ctx), httpapi.ProviderKind(repo.Repo), httpapi.ProviderHost(repo.Repo), repo.Owner, repo.Name, input.Number, ghclient.IssueSyncOptions{PagePoll: true})
+			err = (*s.Syncer).SyncIssueOnProvider(ghclient.WithUserRefresh(ghclient.WithSyncBudget(ctx)), httpapi.ProviderKind(repo.Repo), httpapi.ProviderHost(repo.Repo), repo.Owner, repo.Name, input.Number, ghclient.IssueSyncOptions{PagePoll: true})
 		}
 	} else {
 		err = (*s.Syncer).SyncIssueOnProvider(ctx, httpapi.ProviderKind(repo.Repo), httpapi.ProviderHost(repo.Repo), repo.Owner, repo.Name, input.Number)

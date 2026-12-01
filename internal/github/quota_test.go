@@ -931,6 +931,9 @@ func TestQuotaTransportGraphQLRetryAfter(t *testing.T) {
 			resp, err = a.RoundTrip(req)
 			if tc.blocked {
 				require.ErrorIs(t, err, platform.ErrRateLimited)
+				var rateErr *platform.Error
+				require.ErrorAs(t, err, &rateErr)
+				assert.Equal(t, quotaTestApp.Host, rateErr.PlatformHost)
 				assert.Equal(t, 1, calls)
 			} else {
 				require.NoError(t, err)
@@ -941,6 +944,10 @@ func TestQuotaTransportGraphQLRetryAfter(t *testing.T) {
 			require.NoError(t, resp.Body.Close())
 			unmarkedReq := req.WithContext(t.Context())
 			resp, err = a.RoundTrip(unmarkedReq)
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+			refreshReq := req.WithContext(WithUserRefresh(req.Context()))
+			resp, err = a.RoundTrip(refreshReq)
 			require.NoError(t, err)
 			require.NoError(t, resp.Body.Close())
 		})

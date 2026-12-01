@@ -2,8 +2,15 @@ package github
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -15,6 +22,7 @@ import (
 	"go.kenn.io/forge/internal/activityrelay"
 	"go.kenn.io/forge/internal/archive"
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/githubapp"
 	"go.kenn.io/forge/internal/platformdb"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/testutil/reposeed"
@@ -192,21 +200,94 @@ func TestArchiveRecordsSilentProvidersWhileOtherHostsProgress(t *testing.T) { //
 	}
 }
 
-type silentTokenSource struct{}
-
-func (silentTokenSource) Token(ctx context.Context) (string, error) {
-	<-ctx.Done()
-	return "", ctx.Err()
-}
-func (silentTokenSource) Invalidate(string)                {}
-func (silentTokenSource) Descriptor() tokenauth.Descriptor { return tokenauth.Descriptor{} }
-
-func TestBackgroundTokenResolutionTimesOut(t *testing.T) { //nolint:paralleltest // Changes the background timeout.
+func TestRunOnceReportsSilentAppTokenMintWhileHealthyRepoSyncs(t *testing.T) { //nolint:paralleltest // Changes the background timeout and default transport.
 	shortenBackgroundResponseTimeout(t)
-	client, err := NewClient(silentTokenSource{}, "github.com", nil, nil, WithBaseURLForTesting("http://127.0.0.1:1"))
+	backgroundResponseTimeout = 10 * time.Second
+	entered := make(chan string, 1)
+	mintStarted := make(chan struct{})
+	var mintStartOnce sync.Once
+	mintEnded := make(chan struct{})
+	var mintEndOnce sync.Once
+	healthyStarted := make(chan struct{}, 1)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		mintStartOnce.Do(func() { close(mintStarted) })
+		select {
+		case entered <- r.URL.Path:
+		default:
+		}
+		<-r.Context().Done()
+		mintEndOnce.Do(func() { close(mintEnded) })
+	}))
+	t.Cleanup(server.Close)
+	previousTransport := http.DefaultTransport
+	http.DefaultTransport = server.Client().Transport
+	t.Cleanup(func() { http.DefaultTransport = previousTransport })
+
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
-	_, err = client.GetRepository(withBackgroundResponseTimeout(t.Context()), "acme", "widget")
-	require.ErrorContains(t, err, "no provider response headers")
+	keyPath := filepath.Join(t.TempDir(), "app.pem")
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
+	require.NoError(t, os.WriteFile(keyPath, keyPEM, 0o600))
+	serverURL, err := url.Parse(server.URL)
+	require.NoError(t, err)
+	host := serverURL.Host
+	source := tokenauth.NewManagedSource(tokenauth.Descriptor{
+		Key:        tokenauth.Key{Platform: "github", Host: host},
+		Candidates: []tokenauth.Candidate{{Kind: tokenauth.SourceKindGitHubApp, Host: host, AppID: 77, InstallationID: 42, FilePath: keyPath}},
+	}, tokenauth.Options{GitHubApp: func(ctx context.Context, candidate tokenauth.Candidate) (string, time.Time, error) {
+		return githubapp.MintInstallationToken(ctx, candidate.Host, candidate.AppID, candidate.FilePath, candidate.InstallationID)
+	}})
+	client, err := NewClient(source, host, nil, nil, WithBaseURLForTesting(server.URL))
+	require.NoError(t, err)
+	healthy := &mockClient{listOpenPRsFn: func(ctx context.Context, _, _ string) ([]*gh.PullRequest, error) {
+		select {
+		case <-mintStarted:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		select {
+		case healthyStarted <- struct{}{}:
+		default:
+		}
+		return nil, nil
+	}}
+	repos := []RepoRef{{Owner: "acme", Name: "silent", PlatformHost: host}, {Owner: "acme", Name: "healthy", PlatformHost: "github.com"}}
+	syncer := NewSyncer(map[string]Client{host: client, "github.com": healthy}, openTestDB(t), nil, repos, time.Minute, nil, nil)
+	syncer.SetParallelism(2)
+	var results []RepoSyncResult
+	syncer.SetOnSyncCompleted(func(got []RepoSyncResult) { results = got })
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	done := make(chan struct{})
+	go func() { defer close(done); syncer.RunOnce(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+	select {
+	case path := <-entered:
+		require.Equal(t, "/api/v3/app/installations/42/access_tokens", path)
+	case <-ctx.Done():
+		stacktest.Dump(t)
+		require.FailNow(t, "installation token request did not start")
+	}
+	select {
+	case <-healthyStarted:
+	case <-done:
+		require.FailNow(t, "sync ended before the healthy repository started")
+	case <-ctx.Done():
+		stacktest.Dump(t)
+		require.FailNow(t, "healthy repository did not start")
+	}
+	select {
+	case <-mintEnded:
+		require.FailNow(t, "token request ended before the healthy repository started")
+	default:
+	}
+	<-done
+	cancel()
+
+	require.Contains(t, syncer.Status().LastError, "no provider response headers")
+	require.Len(t, syncer.Status().RepoErrors, 1)
+	require.Len(t, results, 2)
+	require.Contains(t, results[0].Error, "no provider response headers")
+	require.Empty(t, results[1].Error)
 }
 
 func TestRunOnceStartsLiveSyncWhileArchivedRefreshRuns(t *testing.T) {

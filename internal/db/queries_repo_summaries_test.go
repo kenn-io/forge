@@ -279,6 +279,18 @@ func TestListRepoSummariesHidesRemovedUpstreamItems(t *testing.T) {
 	for _, summary := range summaries {
 		assert.Equal(summary.OpenPRCount, openCounts[summary.Repo.ID], summary.Repo.Name)
 	}
+
+	_, err = d.execContext(t.Context(), `UPDATE forge_merge_requests SET author = 'bob' WHERE repo_id = ? AND number = 6`, repoA)
+	require.NoError(err)
+	_, err = d.execContext(t.Context(), `DELETE FROM forge_issues WHERE repo_id = ? AND number = 5`, repoA)
+	require.NoError(err)
+	_, err = d.execContext(t.Context(), `DELETE FROM forge_repos WHERE id = ?`, repoB)
+	require.NoError(err)
+	assertRepoAuthorCounts(t, d)
+	summaries, err = d.ListRepoSummaries(t.Context())
+	require.NoError(err)
+	require.Len(summaries, 2)
+	assert.Equal([]RepoActivityAuthor{{Login: "bob", ItemCount: 4}, {Login: "alice", ItemCount: 2}, {Login: "carol", ItemCount: 1}}, summaries[0].ActiveAuthors)
 }
 
 func TestRepoSummaryQueryPlans(t *testing.T) { //nolint:tparallel // subtests share the seeded repository-summary database and optimized query-plan fixture.
@@ -315,6 +327,11 @@ func TestRepoSummaryQueryPlans(t *testing.T) { //nolint:tparallel // subtests sh
 			plan := strings.Join(details, "\n")
 			for _, index := range query.indexes {
 				assert.Contains(plan, index)
+			}
+			if query.name == "authors" {
+				assert.Contains(plan, "forge_repo_author_counts")
+				assert.NotContains(plan, "SCAN forge_merge_requests")
+				assert.NotContains(plan, "SCAN forge_issues")
 			}
 		})
 	}

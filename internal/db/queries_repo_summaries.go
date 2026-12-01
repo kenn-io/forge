@@ -450,9 +450,7 @@ func parseRepoReleasesJSON(value string) ([]RepoRelease, error) {
 
 const repoSummaryAuthorsQuery = `
 	WITH counts AS (
-	  SELECT repo_id, author, COUNT(*) AS n FROM forge_merge_requests WHERE author <> '' GROUP BY repo_id, author
-	  UNION ALL
-	  SELECT repo_id, author, COUNT(*) FROM forge_issues WHERE author <> '' GROUP BY repo_id, author
+	  SELECT repo_id, author, item_count AS n FROM forge_repo_author_counts
 	  UNION ALL
 	  SELECT mr.repo_id, mr.author, -COUNT(*) FROM forge_archive_items ai
 	  JOIN forge_merge_requests mr ON mr.repo_id = ai.repo_id AND mr.number = ai.item_number

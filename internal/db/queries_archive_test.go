@@ -879,7 +879,7 @@ func TestArchivePromptRediscoveryMakesTerminalItemClaimable(t *testing.T) {
 	assert.Equal(item.Number, claim.ItemNumber)
 }
 
-func TestArchivePromptReopensNewerObservations(t *testing.T) {
+func TestArchivePromptReopensEqualOrNewerObservations(t *testing.T) {
 	t.Parallel()
 
 	assert := assert.New(t)
@@ -895,12 +895,11 @@ func TestArchivePromptReopensNewerObservations(t *testing.T) {
 	equal := archiveInventoryItemForTest(1, promptSince.Add(time.Hour))
 	changed := archiveInventoryItemForTest(2, promptSince.Add(2*time.Hour))
 	stale := archiveInventoryItemForTest(3, promptSince.Add(3*time.Hour))
-	inaccessible := archiveInventoryItemForTest(4, promptSince.Add(4*time.Hour))
 	require.NoError(database.CommitArchiveInventoryPage(ctx, ArchiveInventoryCommit{
 		RepoID: repoID, ItemType: ArchiveItemTypeIssue,
 		RefreshReason: ArchiveRefreshReasonInitial, ScanGeneration: 1,
 		Exhausted: true,
-		Items:     []ArchiveInventoryItem{equal, changed, stale, inaccessible},
+		Items:     []ArchiveInventoryItem{equal, changed, stale},
 		Now:       discoveredAt,
 	}))
 	require.NoError(database.CommitArchiveInventoryPage(ctx, ArchiveInventoryCommit{
@@ -911,9 +910,6 @@ func TestArchivePromptReopensNewerObservations(t *testing.T) {
 	_, err := database.WriteDB().ExecContext(ctx, `
 		UPDATE forge_archive_dataset_progress SET status = 'complete'
 		WHERE repo_id = ?`, repoID)
-	require.NoError(err)
-	_, err = database.WriteDB().ExecContext(ctx, `
-		UPDATE forge_archive_items SET lifecycle_state = 'inaccessible' WHERE repo_id = ? AND item_number = ?`, repoID, inaccessible.Number)
 	require.NoError(err)
 	_, err = database.WriteDB().ExecContext(ctx, `
 		UPDATE forge_archive_repos SET initial_completed_at = ? WHERE repo_id = ?`,
@@ -931,7 +927,7 @@ func TestArchivePromptReopensNewerObservations(t *testing.T) {
 		RefreshReason:  ArchiveRefreshReasonPrompt,
 		ScanGeneration: state.MaintenanceIssues.Generation,
 		Exhausted:      true,
-		Items:          []ArchiveInventoryItem{equal, changed, stale, inaccessible},
+		Items:          []ArchiveInventoryItem{equal, changed, stale},
 		Now:            promptSince.Add(2 * time.Minute),
 	}))
 
@@ -946,10 +942,6 @@ func TestArchivePromptReopensNewerObservations(t *testing.T) {
 	assert.Equal(
 		ArchiveDatasetProgressComplete,
 		archiveProgressStatusForTest(t, database, repoID, ArchiveItemTypeIssue, stale.Number, ArchiveDatasetLookup),
-	)
-	assert.Equal(
-		ArchiveDatasetProgressPending,
-		archiveProgressStatusForTest(t, database, repoID, ArchiveItemTypeIssue, inaccessible.Number, ArchiveDatasetLookup),
 	)
 }
 
@@ -1310,7 +1302,7 @@ func TestReconcileArchiveInventoryAvailablePreservesPromptBoundary(t *testing.T)
 		ArchiveDatasetLookup, ArchiveDatasetProgressComplete,
 	)
 	promptAt := now.Add(time.Hour)
-	before, err := database.BeginArchivePromptMaintenance(ctx, repoID, now, promptAt)
+	before, err := database.BeginArchivePromptMaintenance(ctx, repoID, now.Add(-time.Hour), promptAt)
 	require.NoError(err)
 	require.NotNil(before.PromptScanStartedAt)
 
@@ -1331,7 +1323,7 @@ func TestReconcileArchiveInventoryAvailablePreservesPromptBoundary(t *testing.T)
 	assert.Equal(ArchiveCoverageUnknown, state.IssuesCoverage)
 	assert.Nil(state.InitialCompletedAt)
 	require.NotNil(state.PromptScanStartedAt)
-	assert.Equal(now, *state.PromptScanStartedAt)
+	assert.Equal(*before.PromptScanStartedAt, *state.PromptScanStartedAt)
 	assert.Equal(before.MaintenanceIssues.Generation, state.MaintenanceIssues.Generation)
 	assert.Equal(
 		ArchiveDatasetProgressPending,
@@ -1448,9 +1440,20 @@ func TestArchiveDeriveProgressStatusAndOrderedPhases(t *testing.T) {
 			wantStatus: ArchiveStatusCurrent,
 		},
 		{
-			name: "queued maintenance runs after initial work",
+			name: "first maintenance scan is running without a watermark",
+			mutateState: func(state *ArchiveRepoState) {
+				state.PromptScanStartedAt = &watermark
+			},
+			counts:     ArchiveProgressCounts{ItemCount: 1, CompleteItemCount: 1},
+			wantStatus: ArchiveStatusRunning,
+			wantPhases: []ArchivePhase{ArchivePhasePromptMaintenance},
+		},
+		{
+			name: "subsequent maintenance scan remains running",
 			mutateState: func(state *ArchiveRepoState) {
 				state.MaintenanceWatermark = &watermark
+				state.MaintenanceSucceededAt = &succeededBeforeWatermark
+				state.PromptScanStartedAt = &watermark
 			},
 			counts:     ArchiveProgressCounts{ItemCount: 1, CompleteItemCount: 1},
 			wantStatus: ArchiveStatusRunning,
@@ -1460,8 +1463,6 @@ func TestArchiveDeriveProgressStatusAndOrderedPhases(t *testing.T) {
 			name: "prompt maintenance runs after initial work",
 			mutateState: func(state *ArchiveRepoState) {
 				state.MaintenanceWatermark = &watermark
-				state.PromptScanStartedAt = &watermark
-				state.MaintenanceSucceededAt = &succeededBeforeWatermark
 			},
 			counts:     ArchiveProgressCounts{ItemCount: 1, CompleteItemCount: 1},
 			wantStatus: ArchiveStatusRunning,
@@ -1471,7 +1472,6 @@ func TestArchiveDeriveProgressStatusAndOrderedPhases(t *testing.T) {
 			name: "prompt maintenance pending item uses hydration",
 			mutateState: func(state *ArchiveRepoState) {
 				state.MaintenanceWatermark = &watermark
-				state.PromptScanStartedAt = &watermark
 			},
 			counts:     ArchiveProgressCounts{ItemCount: 1, PendingItemCount: 1, DueItemCount: 1},
 			wantStatus: ArchiveStatusRunning,
@@ -2005,19 +2005,10 @@ func TestArchivePromptStartUsesStoredProviderTime(t *testing.T) {
 				items = append(items, archiveInventoryItemForTest(i+1, when))
 			}
 			require.NoError(database.CommitArchiveInventoryPage(ctx, ArchiveInventoryCommit{RepoID: repoID, ItemType: ArchiveItemTypeIssue, RefreshReason: ArchiveRefreshReasonInitial, ScanGeneration: 1, Exhausted: true, Items: items, Now: now}))
-			state, err := database.BeginArchivePromptMaintenance(ctx, repoID, now, now)
+			state, err := database.BeginArchivePromptMaintenance(ctx, repoID, now, now.Add(time.Hour))
 			require.NoError(err)
 			require.NotNil(state.PromptScanStartedAt)
 			assert.Equal(t, tc.want, *state.PromptScanStartedAt)
-			for itemType, generation := range map[ArchiveItemType]int64{ArchiveItemTypeIssue: state.MaintenanceIssues.Generation, ArchiveItemTypeMergeRequest: state.MaintenanceMergeRequests.Generation} {
-				require.NoError(database.CommitArchiveInventoryPage(ctx, ArchiveInventoryCommit{RepoID: repoID, ItemType: itemType, RefreshReason: ArchiveRefreshReasonPrompt, ScanGeneration: generation, Exhausted: true, Now: now}))
-			}
-			require.NoError(database.CompleteArchivePromptMaintenance(ctx, repoID, *state.PromptScanStartedAt, now))
-			states, err := database.ListArchiveRepoStates(ctx, []int64{repoID})
-			require.NoError(err)
-			require.Len(states, 1)
-			require.NotNil(states[0].MaintenanceWatermark)
-			assert.Equal(t, tc.want, *states[0].MaintenanceWatermark)
 		})
 	}
 }

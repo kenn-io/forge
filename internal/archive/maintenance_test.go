@@ -62,7 +62,8 @@ func TestPromptMaintenanceCommitsPagesBeforeAdvancingScanWatermark(t *testing.T)
 		t.Context(), repoID, db.ArchiveItemTypeMergeRequest, 2, db.ArchiveDatasetLookup,
 	)
 	require.NoError(err)
-	assert.Equal(db.ArchiveDatasetProgressPending, boundary.Status)
+	assert.Equal(db.ArchiveDatasetProgressPending, boundary.Status,
+		"inclusive boundary items must refresh for coarse provider timestamps")
 }
 
 func TestPromptMaintenanceFailureRetainsPriorWatermarkAndCommittedPages(t *testing.T) {

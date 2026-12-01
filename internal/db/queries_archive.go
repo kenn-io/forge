@@ -1310,8 +1310,7 @@ func archiveBudgetDeferred(state ArchiveRepoState, now time.Time) bool {
 }
 
 func archiveMaintenanceOutstanding(state ArchiveRepoState) bool {
-	return state.PromptScanStartedAt != nil ||
-		(state.MaintenanceWatermark != nil && state.MaintenanceSucceededAt == nil)
+	return state.PromptScanStartedAt != nil || (state.MaintenanceWatermark != nil && state.MaintenanceSucceededAt == nil)
 }
 
 func archiveHasPartialCoverage(state ArchiveRepoState, counts ArchiveProgressCounts) bool {
@@ -1521,7 +1520,8 @@ func commitArchiveInventoryItemTx(
 // archiveInventoryItemNeedsRefreshTx compares a prompt observation with the
 // transaction-current inventory evidence. New items are seeded pending by the
 // caller. Existing items are reopened when a terminal item reappears or the
-// provider reports evidence at least as recent as the stored timestamp.
+// provider reports equal or newer evidence. Equal timestamps cannot prove
+// stasis because provider timestamps may have second-level granularity.
 func archiveInventoryItemNeedsRefreshTx(
 	ctx context.Context,
 	tx *sql.Tx,

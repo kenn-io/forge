@@ -653,7 +653,8 @@ func notificationSummaryStatement(opts ListNotificationsOpts) (string, []any, er
 		allArgs := append([]any{}, args...)
 		allArgs = append(allArgs, owner, name)
 		allArgs = append(allArgs, args...)
-		args = append(allArgs, platform, host, owner, name)
+		allArgs = append(allArgs, platform, host, owner, name)
+		args = allArgs
 	}
 	return fmt.Sprintf(notificationSummaryQuery, group), args, nil
 }

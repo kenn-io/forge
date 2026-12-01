@@ -393,13 +393,21 @@ func (s *Syncer) syncNotificationsForIdentity(
 		if pageNumber == 1 {
 			lastModified = page.LastModified
 			syncedAt = page.ServerTime
-			// Older passes stored local time, so move their lower bound back by
-			// the observed clock difference before listing the inbox.
-			if since != nil && !syncedAt.IsZero() && !adjustedSince && startedAt.Sub(syncedAt) > notificationSyncSinceOverlap {
-				value := since.Add(-startedAt.Sub(syncedAt))
-				since, firstParticipating, pageNumber = &value, nil, 0
-				adjustedSince = true
-				continue
+			// Older passes stored local time. Correct their lower bound for
+			// clock skew or a watermark still ahead after the clock is fixed.
+			if since != nil && !syncedAt.IsZero() && !adjustedSince {
+				value := *since
+				if skew := startedAt.Sub(syncedAt); skew > notificationSyncSinceOverlap {
+					value = value.Add(-skew)
+				}
+				if since.After(syncedAt) && syncedAt.Add(-notificationSyncSinceOverlap).Before(value) {
+					value = syncedAt.Add(-notificationSyncSinceOverlap)
+				}
+				if value.Before(*since) {
+					since, firstParticipating, pageNumber = &value, nil, 0
+					adjustedSince = true
+					continue
+				}
 			}
 		}
 		for _, thread := range page.Threads {

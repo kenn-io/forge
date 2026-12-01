@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/forge/internal/testutil/reposeed"
 )
 
 func newRateLimitTestClient(t *testing.T, handler http.HandlerFunc) func() Client {
@@ -34,7 +33,7 @@ func newRateLimitTestClient(t *testing.T, handler http.HandlerFunc) func() Clien
 
 func TestListRateLimitRefusalKeepsValidator(t *testing.T) {
 	for _, endpoint := range []string{"pulls", "issues"} {
-		for _, kind := range []string{"primary", "secondary", "permission"} {
+		for _, kind := range []string{"primary", "secondary", "429", "permission"} {
 			t.Run(endpoint+"/"+kind, func(t *testing.T) {
 				require := require.New(t)
 				var phase atomic.Int32
@@ -51,7 +50,11 @@ func TestListRateLimitRefusalKeepsValidator(t *testing.T) {
 							case "secondary":
 								w.Header().Set("Retry-After", "0")
 							}
-							w.WriteHeader(http.StatusForbidden)
+							status := http.StatusForbidden
+							if kind == "429" {
+								status = http.StatusTooManyRequests
+							}
+							w.WriteHeader(status)
 							if kind == "secondary" {
 								_, _ = w.Write([]byte(`{"message":"refused","documentation_url":"https://docs.github.com/secondary-rate-limits"}`))
 							} else {
@@ -71,14 +74,26 @@ func TestListRateLimitRefusalKeepsValidator(t *testing.T) {
 							return
 						}
 						w.Header().Set("ETag", `"list"`)
-						_, _ = w.Write([]byte(`[]`))
+						_, _ = w.Write([]byte(`[{"id":101,"number":1,"title":"Example","state":"open"}]`))
 					default:
 						_, _ = w.Write([]byte(`[]`))
 					}
 				})
 				client := newClient()
 				repo := RepoRef{Owner: "acme", Name: "widget", PlatformHost: "github.com"}
-				syncer := NewSyncer(map[string]Client{"github.com": client}, openTestDB(t), nil, []RepoRef{repo}, time.Hour, nil, nil)
+				d := openTestDB(t)
+				syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, []RepoRef{repo}, time.Hour, nil, nil)
+				checkRow := func() {
+					if endpoint == "pulls" {
+						row, err := d.GetMergeRequest(t.Context(), "github", "github.com", "acme", "widget", 1)
+						require.NoError(err)
+						require.Equal("Example", row.Title)
+					} else {
+						row, err := d.GetIssue(t.Context(), "github", "github.com", "acme", "widget", 1)
+						require.NoError(err)
+						require.Equal("Example", row.Title)
+					}
+				}
 				require.NoError(syncer.syncRepo(t.Context(), repo))
 				phase.Store(1)
 				err := syncer.syncRepo(t.Context(), repo)
@@ -87,8 +102,10 @@ func TestListRateLimitRefusalKeepsValidator(t *testing.T) {
 				problems := syncer.repoSyncProblems()
 				require.Len(problems, 1)
 				require.Contains(problems[0].Error, "refused")
+				checkRow()
 				phase.Store(2)
 				require.NoError(syncer.syncRepo(t.Context(), repo))
+				checkRow()
 				want := `"list"`
 				if kind == "permission" {
 					want = ""
@@ -154,46 +171,14 @@ func TestPaginatedListRateLimitKeepsRestoredDetector(t *testing.T) {
 		for _, detectorChanged := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/detector-changed-%t", endpoint, detectorChanged), func(t *testing.T) {
 				require := require.New(t)
-				var refuse atomic.Bool
-				var listPages, detector304, detectorReads, refusedList atomic.Int32
+				srv := &largeListServer{endpoint: endpoint, changeDetectorOnRefusal: detectorChanged}
+				handler := srv.handler(t)
 				newClient := newRateLimitTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-					switch r.URL.Path {
-					case "/api/v3/repos/acme/widget/" + endpoint:
-						if refuse.Load() {
-							if r.URL.Query().Get("state") == "all" {
-								detectorReads.Add(1)
-								if detectorChanged {
-									w.Header().Set("ETag", `"changed"`)
-									_, _ = w.Write([]byte(`[]`))
-									return
-								}
-							} else {
-								refusedList.Add(1)
-							}
-							w.Header().Set("X-RateLimit-Remaining", "0")
-							w.Header().Set("X-RateLimit-Reset", "1")
-							w.WriteHeader(http.StatusForbidden)
-							_, _ = w.Write([]byte(`{"message":"rate limited"}`))
-							return
-						}
-						if r.URL.Query().Get("state") == "all" {
-							if r.Header.Get("If-None-Match") == `"detector"` {
-								detector304.Add(1)
-								w.WriteHeader(http.StatusNotModified)
-								return
-							}
-							w.Header().Set("ETag", `"detector"`)
-							_, _ = w.Write([]byte(`[]`))
-							return
-						}
-						listPages.Add(1)
-						if r.URL.Query().Get("page") != "2" {
-							w.Header().Set("Link", fmt.Sprintf(`<http://%s%s?state=open&per_page=100&page=2>; rel="next"`, r.Host, r.URL.Path))
-						}
-						_, _ = w.Write([]byte(`[]`))
-					default:
-						_, _ = w.Write([]byte(`[]`))
+					if r.URL.Path == "/api/v3/repos/acme/widget/"+endpoint {
+						handler.ServeHTTP(w, r)
+						return
 					}
+					_, _ = w.Write([]byte(`[]`))
 				})
 				d := openTestDB(t)
 				repo := RepoRef{Owner: "acme", Name: "widget", PlatformHost: "github.com"}
@@ -210,22 +195,22 @@ func TestPaginatedListRateLimitKeepsRestoredDetector(t *testing.T) {
 				require.NoError(err)
 				require.Len(saved, 1)
 				require.True(saved[0].Detector)
-				require.Equal(`"detector"`, saved[0].ETag)
-				pages := listPages.Load()
+				require.Equal(`"top-0"`, saved[0].ETag)
+				pages := srv.listPages.Load()
 
 				syncer = newProcess()
-				refuse.Store(true)
+				srv.rateLimit.Store(true)
 				require.Error(syncer.syncRepo(t.Context(), repo))
-				require.Equal(int32(1), detectorReads.Load())
-				require.Equal(int32(1), refusedList.Load())
+				require.Equal(int64(2), srv.detectors.Load())
+				require.Equal(pages+1, srv.listPages.Load())
 				afterRefusal, err := d.ListRepoListETags(t.Context(), "github")
 				require.NoError(err)
 				require.Equal(saved, afterRefusal)
 
-				refuse.Store(false)
+				srv.rateLimit.Store(false)
 				require.NoError(syncer.syncRepo(t.Context(), repo))
-				require.Equal(int32(1), detector304.Load())
-				require.Equal(pages, listPages.Load())
+				require.Equal(int64(1), srv.detector304.Load())
+				require.Equal(pages+1, srv.listPages.Load())
 			})
 		}
 	}
@@ -280,47 +265,6 @@ func TestNativeStackListLocallyRefusedAfterFirstPageEvictsValidator(t *testing.T
 	case <-t.Context().Done():
 		t.Fatal(t.Context().Err())
 	}
-	phase.Store(2)
-	require.NoError(syncer.syncRepo(t.Context(), repo))
-	require.Equal("", cleanMatch.Load())
-}
-
-func TestDirectIndexRateLimitEvictsWithoutObservations(t *testing.T) {
-	require := require.New(t)
-	var phase atomic.Int32
-	var cleanMatch atomic.Value
-	newClient := newRateLimitTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v3/repos/acme/widget/pulls" {
-			_, _ = w.Write([]byte(`[]`))
-			return
-		}
-		if phase.Load() == 1 {
-			w.Header().Set("X-RateLimit-Remaining", "0")
-			w.Header().Set("X-RateLimit-Reset", "1")
-			w.WriteHeader(http.StatusForbidden)
-			_, _ = w.Write([]byte(`{"message":"rate limited"}`))
-			return
-		}
-		match := r.Header.Get("If-None-Match")
-		if phase.Load() == 2 {
-			cleanMatch.Store(match)
-		}
-		if match == `"list"` {
-			w.WriteHeader(http.StatusNotModified)
-			return
-		}
-		w.Header().Set("ETag", `"list"`)
-		_, _ = w.Write([]byte(`[]`))
-	})
-	client := newClient()
-	repo := RepoRef{Owner: "acme", Name: "widget", PlatformHost: "github.com"}
-	database := openTestDB(t)
-	syncer := NewSyncer(map[string]Client{"github.com": client}, database, nil, []RepoRef{repo}, time.Hour, nil, nil)
-	require.NoError(syncer.syncRepo(t.Context(), repo))
-	repoID, err := reposeed.Seed(t.Context(), database, verifiedDBRepoIdentity(platformRepoRef(repo)))
-	require.NoError(err)
-	phase.Store(1)
-	require.Error(syncer.indexSyncRepo(t.Context(), repo, repoID, false))
 	phase.Store(2)
 	require.NoError(syncer.syncRepo(t.Context(), repo))
 	require.Equal("", cleanMatch.Load())

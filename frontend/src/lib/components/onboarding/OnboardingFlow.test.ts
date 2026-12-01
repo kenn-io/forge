@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { Effect } from "effect";
 import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -964,6 +964,28 @@ describe("OnboardingFlow", () => {
 
     expect(screen.getByText("Code forge configured")).toBeTruthy();
     expect(screen.queryByText("Checking code forge")).toBeNull();
+  });
+
+  it("leaves the provider prompt to the current step while no code forge is ready", () => {
+    mocks.tooling.value = {
+      git: { available: true, version: "2.50" },
+      gh: { available: true, authenticated: false, host: "github.com" },
+      glab: { available: false, authenticated: false },
+    };
+    renderFlow(storeFixture().stores);
+
+    const sidebar = within(screen.getByRole("complementary", { name: "Setup progress" }));
+    expect(sidebar.getByRole("listitem", { name: "Code forge: current" })).toBeTruthy();
+    expect(sidebar.queryByText("Code forge setup needed")).toBeNull();
+    expect(sidebar.queryByText("Choose a provider to continue")).toBeNull();
+  });
+
+  it("reports an available code forge in the setup sidebar", () => {
+    renderFlow(storeFixture().stores);
+
+    const sidebar = within(screen.getByRole("complementary", { name: "Setup progress" }));
+    expect(sidebar.getByText("Code forge available")).toBeTruthy();
+    expect(sidebar.getByText("github.com · @maintainer")).toBeTruthy();
   });
 
   it("discovers and configures repositories for the authenticated GitHub host", async () => {

@@ -12,7 +12,6 @@
     StatusDot,
     formatRelativeTime,
   } from "@kenn-io/kit-ui";
-  import AlertTriangleIcon from "@lucide/svelte/icons/alert-triangle";
   import CircleCheckIcon from "@lucide/svelte/icons/circle-check";
   import CircleDashedIcon from "@lucide/svelte/icons/circle-dashed";
   import GitPullRequestIcon from "@lucide/svelte/icons/git-pull-request";
@@ -624,27 +623,24 @@
         {/each}
       </ol>
 
-      <div class="identity" class:identity-ready={ghReady || hasConfiguredRepos}>
-        {#if hasConfiguredRepos}
-          <CircleCheckIcon size={16} aria-hidden="true" />
-          <div><strong>Code forge configured</strong><span>Repositories ready</span></div>
-        {:else if tooling === undefined}
-          <Spinner size={14} label="Checking code forge tooling" />
-          <div><strong>Checking code forge</strong><span>Local tooling</span></div>
-        {:else if ghReady}
-          <CircleCheckIcon size={16} aria-hidden="true" />
-          <div>
-            <strong>Code forge available</strong>
-            <span>{githubLabel}</span>
-          </div>
-        {:else}
-          <AlertTriangleIcon size={16} aria-hidden="true" />
-          <div>
-            <strong>Code forge setup needed</strong>
-            <span>Choose a provider to continue</span>
-          </div>
-        {/if}
-      </div>
+      <!-- Without a ready forge the current step already asks for a provider, so the sidebar adds nothing. -->
+      {#if hasConfiguredRepos || ghReady || tooling === undefined}
+        <div class="identity" class:identity-ready={ghReady}>
+          {#if hasConfiguredRepos}
+            <CircleCheckIcon size={16} aria-hidden="true" />
+            <div><strong>Code forge configured</strong><span>Repositories ready</span></div>
+          {:else if tooling === undefined}
+            <Spinner size={14} label="Checking code forge tooling" />
+            <div><strong>Checking code forge</strong><span>Local tooling</span></div>
+          {:else}
+            <CircleCheckIcon size={16} aria-hidden="true" />
+            <div>
+              <strong>Code forge available</strong>
+              <span>{githubLabel}</span>
+            </div>
+          {/if}
+        </div>
+      {/if}
     </aside>
 
     <main class="onboarding-main" {@attach overlayScrollbars({ axis: "both" })}>
@@ -1013,11 +1009,13 @@
   }
 
   .identity {
-    margin-top: auto;
+    margin-top: var(--space-6);
+    padding-top: var(--space-5);
+    border-top: 1px solid var(--border-muted);
     display: flex;
     gap: var(--space-3);
     align-items: flex-start;
-    color: var(--accent-yellow);
+    color: var(--text-muted);
   }
 
   .identity div {

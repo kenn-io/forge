@@ -40,7 +40,10 @@ describe("settings sidebar search", () => {
     await vi.waitFor(() => expect(navLabels()).toEqual(["Visible modes"]), WAIT);
     await expect.element(page.getByRole("heading", { name: "Visible modes", exact: true })).toBeVisible();
 
-    for (const [section, title] of [["settings-modes", "Visible modes"], ["settings-appearance", "Appearance"]]) {
+    for (const [section, title] of [
+      ["settings-modes", "Visible modes"],
+      ["settings-appearance", "Appearance"],
+    ]) {
       mounted.unmount();
       mounted = await mountBrowserApp(`/settings?section=${section}`);
       await expect.element(page.getByRole("heading", { name: title, exact: true })).toBeVisible();

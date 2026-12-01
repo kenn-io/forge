@@ -448,11 +448,11 @@ func notificationWhere(opts ListNotificationsOpts) (string, []any, string, error
 			if owner == "" || name == "" {
 				continue
 			}
-			platform, err := canonicalizeRequiredNotificationPlatform(repo.Platform)
+			repoPlatform, err := canonicalizeRequiredNotificationPlatform(repo.Platform)
 			if err != nil {
 				return "", nil, "", err
 			}
-			repos = append(repos, NotificationRepoFilter{Platform: platform, PlatformHost: host, RepoOwner: owner, RepoName: name})
+			repos = append(repos, NotificationRepoFilter{Platform: repoPlatform, PlatformHost: host, RepoOwner: owner, RepoName: name})
 		}
 		if len(repos) == 0 {
 			clauses = append(clauses, "0 = 1")

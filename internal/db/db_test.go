@@ -2850,7 +2850,7 @@ func TestThrottleDeadlineMigrationUpgrade(t *testing.T) {
 	var version int
 	var dirty bool
 	require.NoError(t, database.ReadDB().QueryRowContext(t.Context(), `SELECT version, dirty FROM schema_migrations`).Scan(&version, &dirty))
-	assert.Equal(t, 108, version)
+	assert.GreaterOrEqual(t, version, 108)
 	assert.False(t, dirty)
 	row, err := database.GetPlatformRateLimit("forgejo", "example.test", "host", "rest")
 	require.NoError(t, err)

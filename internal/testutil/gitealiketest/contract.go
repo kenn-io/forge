@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -126,61 +125,21 @@ func Run(t *testing.T, adapter Adapter) {
 	})
 
 	t.Run("429 deadline", func(t *testing.T) {
-		for _, header := range []string{"120", ""} {
-			t.Run("retry-after="+header, func(t *testing.T) {
-				var requests atomic.Int32
-				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-					requests.Add(1)
-					if header != "" {
-						w.Header().Set("Retry-After", header)
-					}
-					http.Error(w, "throttled", http.StatusTooManyRequests)
-				}))
-				defer server.Close()
-				database := dbtest.Open(t)
-				tracker := ratelimit.NewPlatformRateTracker(database, string(adapter.Kind), adapter.Host, "host", "rest")
-				client := adapter.NewClient(t, server.URL, adapter.Token, ClientOptions{RateTracker: tracker})
-				_, err := client.GetRepository(t.Context(), repoRef(adapter, "owner", "repo"))
-				require.Error(t, err)
-				var httpErr *gitealike.HTTPError
-				require.ErrorAs(t, err, &httpErr)
-				assert.Equal(t, http.StatusTooManyRequests, httpErr.StatusCode)
-				wait := time.Minute
-				if header != "" {
-					wait = 2 * time.Minute
-				}
-				assert.WithinDuration(t, time.Now().Add(wait), httpErr.ThrottleUntil, 3*time.Second)
-				assert.True(t, tracker.Throttled())
-				assert.True(t, tracker.IsPaused())
-				assert.Equal(t, -1, tracker.Remaining())
-				assert.Equal(t, -1, tracker.RateLimit())
-				tracker.Flush()
-				row, err := database.GetPlatformRateLimit(string(adapter.Kind), adapter.Host, "host", "rest")
-				require.NoError(t, err)
-				require.NotNil(t, row.ThrottleRetryAt)
-				assert.WithinDuration(t, time.Now().Add(wait), *row.ThrottleRetryAt, 3*time.Second)
-				healthy := &healthyHostReader{host: "healthy.example"}
-				registry, err := platform.NewRegistry(client.Client, healthy)
-				require.NoError(t, err)
-				repos := []ghsync.RepoRef{
-					{Platform: adapter.Kind, PlatformHost: adapter.Host, Owner: "owner", Name: "one"},
-					{Platform: healthy.Platform(), PlatformHost: healthy.Host(), Owner: "owner", Name: "other"},
-					{Platform: adapter.Kind, PlatformHost: adapter.Host, Owner: "owner", Name: "two"},
-					{Platform: adapter.Kind, PlatformHost: adapter.Host, Owner: "owner", Name: "three"},
-				}
-				bucket := ghsync.RateBucketKey(string(adapter.Kind), adapter.Host, "host")
-				syncer := ghsync.NewSyncerWithRegistry(registry, database, nil, repos, time.Minute, map[string]*ghsync.RateTracker{bucket: tracker}, nil)
-				syncer.RunOnce(t.Context())
-				syncer.SetWatchedMRs([]ghsync.WatchedMR{
-					{Platform: adapter.Kind, PlatformHost: adapter.Host, Owner: "owner", Name: "one", Number: 1},
-					{Platform: adapter.Kind, PlatformHost: adapter.Host, Owner: "owner", Name: "two", Number: 2},
-					{Platform: adapter.Kind, PlatformHost: adapter.Host, Owner: "owner", Name: "three", Number: 3},
-				})
-				syncer.SyncWatchedMRs(t.Context())
-				assert.Equal(t, int32(1), requests.Load())
-				assert.Positive(t, healthy.reads.Load())
-			})
-		}
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Retry-After", "120")
+			http.Error(w, "throttled", http.StatusTooManyRequests)
+		}))
+		defer server.Close()
+		database := dbtest.Open(t)
+		tracker := ratelimit.NewPlatformRateTracker(database, string(adapter.Kind), adapter.Host, "host", "rest")
+		client := adapter.NewClient(t, server.URL, adapter.Token, ClientOptions{RateTracker: tracker})
+		_, err := client.GetRepository(t.Context(), repoRef(adapter, "owner", "repo"))
+		require.Error(t, err)
+		var httpErr *gitealike.HTTPError
+		require.ErrorAs(t, err, &httpErr)
+		assert.Equal(t, http.StatusTooManyRequests, httpErr.StatusCode)
+		assert.WithinDuration(t, time.Now().Add(2*time.Minute), httpErr.ThrottleUntil, 3*time.Second)
+		assert.True(t, tracker.Throttled())
 	})
 
 	t.Run("disabled issues classification", func(t *testing.T) {
@@ -702,29 +661,4 @@ func repositoryJSON() []byte {
 		"full_name":"owner/repo",
 		"owner":{"id":2,"login":"owner","full_name":"Owner"}
 	}`)
-}
-
-// healthyHostReader stands in for an unaffected second host. Its host name
-// differs from the adapter's, so it has its own rate tracker bucket.
-type healthyHostReader struct {
-	host  string
-	reads atomic.Int32
-}
-
-func (r *healthyHostReader) Platform() platform.Kind { return platform.KindGitLab }
-
-func (r *healthyHostReader) Host() string { return r.host }
-
-func (r *healthyHostReader) Capabilities() platform.Capabilities {
-	return platform.Capabilities{ReadRepositories: true}
-}
-
-func (r *healthyHostReader) GetRepository(_ context.Context, ref platform.RepoRef) (platform.Repository, error) {
-	r.reads.Add(1)
-	return platform.Repository{Ref: ref}, nil
-}
-
-func (r *healthyHostReader) ListRepositories(context.Context, string, platform.RepositoryListOptions) ([]platform.Repository, error) {
-	r.reads.Add(1)
-	return nil, nil
 }

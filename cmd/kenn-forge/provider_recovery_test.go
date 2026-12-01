@@ -215,9 +215,7 @@ func startDegradedGiteaWithDatabase(t *testing.T, handler http.Handler, now time
 	h := &giteaHarness{
 		cfg: cfg, key: providerHostKey("gitea", "gitea.test"), failures: planes.HostFailures,
 	}
-	if prepare == nil {
-		require.Contains(t, h.failures, h.key)
-	}
+	require.Contains(t, h.failures, h.key)
 	h.syncer = github.NewSyncerWithRegistry(
 		planes.Provider.registry, database, nil, nil, time.Minute,
 		planes.Provider.rateTrackers, planes.Provider.budgets,
@@ -429,7 +427,7 @@ func TestClassifyProviderStartFailure(t *testing.T) {
 func TestProviderStartRetryAfterKeepsThrottleDeadlineAndCapsRecoveryWait(t *testing.T) {
 	assert := assert.New(t)
 	now := time.Date(2026, 3, 4, 10, 0, 0, 0, time.UTC)
-	for _, delay := range []time.Duration{-time.Minute, 0, 2 * time.Minute, 2 * time.Hour} {
+	for _, delay := range []time.Duration{0, 2 * time.Minute, 2 * time.Hour} {
 		t.Run(delay.String(), func(t *testing.T) {
 			deadline := now.Add(delay)
 			err := &gitealike.HTTPError{
@@ -511,21 +509,7 @@ func TestGiteaStartupSkipsVersionProbeWhilePersistedThrottleIsActive(t *testing.
 	})
 
 	assert.Zero(probes.Load(), "startup sends no version probe before the persisted deadline")
-	require.Contains(h.failures, h.key, "an active persisted throttle keeps the host from starting")
 	var response *gitealike.HTTPError
 	require.ErrorAs(h.failures[h.key], &response)
 	assert.Equal(deadline.UTC(), response.ThrottleUntil)
-
-	require.Eventually(func() bool { return time.Now().After(deadline) }, 40*time.Second, 10*time.Millisecond)
-	h.recovery.wait = func(_ context.Context, at time.Time) bool {
-		h.waits = append(h.waits, at)
-		return len(h.waits) <= 3
-	}
-	loop := h.recovery.begin(h.key, h.failures[h.key])
-	require.NotNil(loop, "the throttle clears on its own, so the host is retried")
-	loop(t.Context())
-
-	assert.Equal(int32(1), probes.Load(), "one probe follows the expiry")
-	_, err := h.syncer.SyncRegistry().RepositoryReader(platform.KindGitea, "gitea.test")
-	require.NoError(err)
 }

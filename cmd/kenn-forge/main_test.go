@@ -505,13 +505,13 @@ func TestRepeatedDeferredDiscoveryStartsKeepOneOwnerPerHost(t *testing.T) {
 			name = "startup"
 		}
 		t.Run(name, func(t *testing.T) {
-			require := require.New(t)
-			assert := assert.New(t)
+			req := require.New(t)
+			check := assert.New(t)
 			database := dbtest.Open(t)
-			throttle := 5 * time.Second
+			throttle := 750 * time.Millisecond
 			deadline := time.Now().Add(throttle)
 			if startup {
-				require.NoError(database.UpsertPlatformRateLimit("forgejo", "paused.example", "host", "rest", 0, time.Now(), -1, -1, nil, &deadline))
+				req.NoError(database.UpsertPlatformRateLimit("forgejo", "paused.example", "host", "rest", 0, time.Now(), -1, -1, nil, &deadline))
 			}
 			tracker := ghclient.NewPlatformRateTracker(database, "forgejo", "paused.example", "host", "rest")
 			key := ghclient.RateBucketKey("forgejo", "paused.example", "host")
@@ -543,38 +543,65 @@ func TestRepeatedDeferredDiscoveryStartsKeepOneOwnerPerHost(t *testing.T) {
 			)
 			t.Cleanup(syncer.Stop)
 			srv := server.New(database, syncer, nil, "/", cfg, server.ServerOptions{})
-			t.Cleanup(func() { require.NoError(srv.Shutdown(context.Background())) })
+			t.Cleanup(func() { req.NoError(srv.Shutdown(context.Background())) })
 			loops := newBackgroundLoopHandle(t.Context())
-			t.Cleanup(func() { require.NoError(loops.Stop(context.Background())) })
+			t.Cleanup(func() { req.NoError(loops.Stop(context.Background())) })
 
 			if startup {
-				require.NoError(initializeProviderRepositories(t.Context(), srv, syncer, database, nil, loops))
+				req.NoError(initializeProviderRepositories(t.Context(), srv, syncer, database, nil, loops))
 			} else {
 				resolveStartedProviderHost(t.Context(), srv, syncer, database, platform.KindForgejo, "paused.example", loops)
 			}
-			require.Len(syncer.TrackedRepos(), 2, "healthy-host matches remain tracked before the pause expires")
-			require.True(tracker.Throttled())
-			// More starts of the same host while it stays deferred must not
-			// add owners.
+			req.Len(syncer.TrackedRepos(), 2, "healthy-host matches remain tracked before the pause expires")
+			req.True(tracker.Throttled())
 			resolveStartedProviderHost(t.Context(), srv, syncer, database, platform.KindForgejo, "paused.example", loops)
 			resolveStartedProviderHost(t.Context(), srv, syncer, database, platform.KindForgejo, "paused.example", loops)
-			require.NoError(initializeProviderRepositories(t.Context(), srv, syncer, database, nil, loops))
-			require.True(tracker.Throttled())
+			req.NoError(initializeProviderRepositories(t.Context(), srv, syncer, database, nil, loops))
+			req.True(tracker.Throttled())
 
-			require.Eventually(func() bool { return len(syncer.TrackedRepos()) == 4 }, 15*time.Second, 10*time.Millisecond)
-			require.Eventually(func() bool { return time.Now().After(deadline.Add(200 * time.Millisecond)) }, 15*time.Second, 10*time.Millisecond)
-			require.NoError(loops.Stop(context.Background()))
+			req.Eventually(func() bool { return len(syncer.TrackedRepos()) == 4 }, 15*time.Second, 10*time.Millisecond)
+			deadline = tracker.ThrottleUntil()
+			req.Eventually(func() bool { return time.Now().After(deadline.Add(100 * time.Millisecond)) }, 15*time.Second, 10*time.Millisecond)
 
 			var names []string
 			for _, repo := range syncer.TrackedRepos() {
 				names = append(names, repo.Name)
 			}
-			assert.ElementsMatch([]string{"one", "two", "three", "four"}, names)
+			check.ElementsMatch([]string{"one", "two", "three", "four"}, names)
 			wantLists := int32(1)
 			if !startup {
-				wantLists = 2 // the throttled first read, then one after expiry
+				wantLists = 2
 			}
-			assert.Equal(wantLists, paused.lists.Load(), "one owner reads the paused host once after expiry")
+			check.Equal(wantLists, paused.lists.Load(), "one owner reads the paused host once after expiry")
+
+			if startup {
+				t.Run("waits for an extended deadline", func(t *testing.T) {
+					require := require.New(t)
+					assert := assert.New(t)
+					firstDeadline := time.Now().Add(time.Second)
+					tracker.UpdateFromRate(platform.Rate{ThrottleUntil: firstDeadline})
+					var waits []time.Time
+					secondDeadline := time.Time{}
+					wait := func(ctx context.Context, at time.Time) bool {
+						waits = append(waits, at)
+						if len(waits) == 1 {
+							secondDeadline = at.Add(2 * time.Second)
+							tracker.UpdateFromRate(platform.Rate{ThrottleUntil: secondDeadline})
+						}
+						return waitUntil(ctx, at)
+					}
+					retryDeferredProviderDiscovery(
+						t.Context(), providerHostKey("forgejo", "paused.example"),
+						srv, syncer, database, nil, loops, wait,
+					)
+					require.Len(waits, 2, "the later deadline is checked before discovery")
+					assert.True(waits[1].After(waits[0]))
+					assert.Equal(secondDeadline, waits[1])
+					assert.Equal(wantLists+1, paused.lists.Load())
+					assert.Len(syncer.TrackedRepos(), 4)
+				})
+			}
+			req.NoError(loops.Stop(context.Background()))
 		})
 	}
 }

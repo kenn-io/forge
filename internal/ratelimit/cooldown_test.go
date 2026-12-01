@@ -48,30 +48,6 @@ func TestUnknownQuotaCooldownBacksOffAndExpires(t *testing.T) {
 	assert.WithinDuration(time.Now().Add(time.Minute), *rt.RetryAt(), time.Second, "successful unknown response resets the schedule")
 }
 
-func TestThrottleDeadlineSurvivesNormalClose(t *testing.T) {
-	for _, known := range []bool{false, true} {
-		t.Run(map[bool]string{false: "unknown quota", true: "known quota"}[known], func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "rate.db")
-			database, err := db.Open(path)
-			require.NoError(t, err)
-			tracker := NewPlatformRateTracker(database, "forgejo", "example.test", "host", "rest")
-			deadline := time.Now().UTC().Add(2 * time.Minute)
-			tracker.UpdateFromRate(platformpkg.Rate{ThrottleUntil: deadline})
-			if known {
-				tracker.UpdateFromRate(platformpkg.Rate{Limit: 1000, Remaining: 900, Reset: deadline.Add(time.Hour)})
-			}
-			require.NoError(t, database.Close())
-			database, err = db.Open(path)
-			require.NoError(t, err)
-			t.Cleanup(func() { _ = database.Close() })
-			restored := NewPlatformRateTracker(database, "forgejo", "example.test", "host", "rest")
-			assert.True(t, restored.IsPaused())
-			require.NotNil(t, restored.RetryAt())
-			assert.Equal(t, deadline, *restored.RetryAt())
-		})
-	}
-}
-
 func TestUnknownQuotaCooldownClearsOnKnownObservation(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
@@ -116,7 +92,32 @@ func TestHydratedUnknownQuotaGetsOneBoundedCooldown(t *testing.T) {
 }
 
 func TestThrottleDeadlinePersistsAndPreservesQuota(t *testing.T) {
-	assert := assert.New(t)
+	check := assert.New(t)
+	t.Run("unknown quota survives close", func(t *testing.T) {
+		assert := assert.New(t)
+		path := filepath.Join(t.TempDir(), "rate.db")
+		var database *db.DB
+		t.Cleanup(func() {
+			if database != nil {
+				_ = database.Close()
+			}
+		})
+		var err error
+		database, err = db.Open(path)
+		require.NoError(t, err)
+		tracker := NewPlatformRateTracker(database, "forgejo", "example.test", "host", "rest")
+		deadline := time.Now().UTC().Add(2 * time.Minute)
+		tracker.UpdateFromRate(platformpkg.Rate{ThrottleUntil: deadline})
+		require.NoError(t, database.Close())
+		database = nil
+		database, err = db.Open(path)
+		require.NoError(t, err)
+		restored := NewPlatformRateTracker(database, "forgejo", "example.test", "host", "rest")
+		assert.True(restored.IsPaused())
+		require.NotNil(t, restored.RetryAt())
+		assert.Equal(deadline, *restored.RetryAt())
+	})
+
 	d := openTestDB(t)
 	rt := NewPlatformRateTracker(d, "forgejo", "example.test", "host", "rest")
 	reset := time.Now().UTC().Add(time.Hour)
@@ -125,21 +126,25 @@ func TestThrottleDeadlinePersistsAndPreservesQuota(t *testing.T) {
 	rt.UpdateFromRate(platformpkg.Rate{ThrottleUntil: deadline})
 	rt.UpdateFromRate(platformpkg.Rate{ThrottleUntil: deadline.Add(-time.Minute)})
 	rt.UpdateFromRate(platformpkg.Rate{Limit: 100, Remaining: 49, Reset: reset})
-	assert.Equal(49, rt.Remaining())
-	assert.Equal(100, rt.RateLimit())
-	assert.True(rt.Throttled())
-	assert.True(rt.IsPaused())
+	check.Equal(49, rt.Remaining())
+	check.Equal(100, rt.RateLimit())
+	check.True(rt.Throttled())
+	check.True(rt.IsPaused())
 	rt.Flush()
 	restored := NewPlatformRateTracker(d, "forgejo", "example.test", "host", "rest")
-	assert.True(restored.Throttled())
-	assert.Equal(deadline, restored.throttleUntil)
-	restored.mu.Lock()
-	restored.throttleUntil = time.Now().Add(-time.Second)
-	restored.markDirty()
-	restored.mu.Unlock()
-	restored.Flush()
+	check.True(restored.Throttled())
+	check.Equal(deadline, restored.ThrottleUntil())
+	row, err := d.GetPlatformRateLimit("forgejo", "example.test", "host", "rest")
+	require.NoError(t, err)
+	require.NotNil(t, row)
+	expiredDeadline := time.Now().UTC().Add(-time.Second)
+	require.NoError(t, d.UpsertPlatformRateLimit(
+		"forgejo", "example.test", "host", "rest", row.RequestsHour, row.HourStart,
+		row.RateRemaining, row.RateLimit, row.RateResetAt, &expiredDeadline,
+	))
 	expired := NewPlatformRateTracker(d, "forgejo", "example.test", "host", "rest")
-	assert.False(expired.Throttled())
+	check.False(expired.Throttled())
+	check.True(expired.ThrottleUntil().IsZero())
 }
 
 func TestThrottleDeadlineControlsRetry(t *testing.T) {

@@ -4,6 +4,8 @@ import type { ActivityItem, ActivitySubject, WorkspaceActivitySubject } from "..
 import { type LabelFilters } from "../../utils/label-filter.js";
 
 const activityState = vi.hoisted(() => ({
+  page: "activity",
+  pulls: [] as { State: string; repo: typeof repo }[],
   items: [] as ActivityItem[],
   itemActivity: [] as ActivitySubject[],
   workspaceActivity: [] as WorkspaceActivitySubject[],
@@ -29,7 +31,7 @@ vi.mock("../../app/runtime-context.js", () => ({
 
 vi.mock("../../stores/router.svelte.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../stores/router.svelte.ts")>()),
-  getPage: () => "activity",
+  getPage: () => activityState.page,
   navigate: vi.fn(),
 }));
 
@@ -50,8 +52,8 @@ vi.mock("../../context.js", () => ({
       isActivityCapped: () => activityState.activityCapped,
       isItemActivityCapped: () => activityState.itemActivityCapped,
     },
-    pulls: { getFilteredPulls: () => [] },
-    issues: { getFilteredIssues: () => [] },
+    pulls: { getFilteredPulls: () => activityState.pulls, getFilterState: () => "open", isListCapped: () => true },
+    issues: { getFilteredIssues: () => [], getIssueFilterState: () => "open", isIssueListCapped: () => false },
     settings: { getAirplaneMode: () => false },
     sync: {
       getSyncState: () => ({
@@ -117,6 +119,8 @@ function activityItem(itemType: "pr" | "issue", itemNumber: number, itemState = 
 
 describe("StatusBar Activity counts", () => {
   beforeEach(() => {
+    activityState.page = "activity";
+    activityState.pulls = [];
     activityState.items = [];
     activityState.itemActivity = [];
     activityState.workspaceActivity = [];
@@ -134,6 +138,14 @@ describe("StatusBar Activity counts", () => {
   });
 
   afterEach(() => cleanup());
+
+  it("marks capped open pull and repository counts", () => {
+    activityState.page = "pulls";
+    activityState.pulls = Array.from({ length: 200 }, () => ({ State: "open", repo }));
+    render(StatusBar);
+    expect(screen.getByText("200+ PRs")).toBeTruthy();
+    expect(screen.getByText("1+ repos")).toBeTruthy();
+  });
 
   it("counts open parent-only subjects from the authoritative snapshot", () => {
     activityState.itemActivity = [parentSubject("pr", 7), parentSubject("issue", 8), parentSubject("pr", 9, "merged")];

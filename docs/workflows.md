@@ -45,9 +45,10 @@ Open **PRs** and select a pull request. Its detail view brings together the
 description, discussion, CI status, branch state, review state, changed files,
 and provider actions.
 
-In the PRs and Issues sidebars, **Closed** and **All** load the 200 most
-recently active items. More items load as you scroll, with **Retry** if a
-request fails, and browser-only filters apply to the loaded rows.
+In the PR sidebar, **Open**, **Closed**, and **All** load the 200 most recently
+active items. In the Issues sidebar, **Closed** and **All** do the same. More
+items load as you scroll, with **Retry** if a request fails. Browser-only filters
+apply to the loaded rows.
 
 Use the **View** menu to filter the timeline or compact rows, and open the file
 tree for line-by-line review. Hover or focus any link to a tracked pull request

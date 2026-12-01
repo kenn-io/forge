@@ -232,7 +232,7 @@ func (s *Syncer) drainRelayQueue(ctx context.Context, queue *relayQueue) {
 			if !s.SyncEnabled() {
 				continue
 			}
-			err := s.refreshRelayHint(WithSyncBudget(ctx), hint)
+			err := s.refreshRelayHint(WithSyncBudget(withBackgroundResponseTimeout(ctx)), hint)
 			if err != nil && ctx.Err() == nil && !isReportedGitAccessFailure(err) {
 				slog.Warn("relay refresh failed", "repository_id", hint.RepositoryID, "target", hint.Target, "number", hint.Number, "err", err)
 			}

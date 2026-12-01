@@ -1,6 +1,7 @@
 package github
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/activityrelay"
 	"go.kenn.io/forge/internal/archive"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/platformdb"
@@ -16,6 +18,132 @@ import (
 	"go.kenn.io/forge/platform"
 	"go.kenn.io/forge/platform/gitlab"
 )
+
+func TestWatchedRefreshRetriesAfterSilentGitHub(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.
+	previous := backgroundResponseTimeout
+	backgroundResponseTimeout = 50 * time.Millisecond //nolint:kennlint // deadlinetest: exercise a silent provider without a two-minute wait.
+	t.Cleanup(func() { backgroundResponseTimeout = previous })
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		<-r.Context().Done()
+	}))
+	t.Cleanup(server.Close)
+	client, err := NewClient(testTokenSource("token"), "github.com", nil, nil, WithBaseURLForTesting(server.URL))
+	require.NoError(t, err)
+	syncer := NewSyncer(map[string]Client{"github.com": client}, openTestDB(t), nil,
+		[]RepoRef{{Owner: "acme", Name: "widget", PlatformHost: "github.com"}}, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	syncer.SetWatchInterval(time.Nanosecond)
+	syncer.SetWatchedMRs([]WatchedMR{{Owner: "acme", Name: "widget", Number: 7}})
+	syncer.syncWatchedMRs(t.Context())
+	firstCalls := calls.Load()
+	require.Positive(t, firstCalls)
+	syncer.syncWatchedMRs(t.Context())
+	require.Greater(t, calls.Load(), firstCalls)
+}
+
+func TestWatchedRefreshRetriesAfterSilentGitLab(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.
+	previous := backgroundResponseTimeout
+	backgroundResponseTimeout = 50 * time.Millisecond //nolint:kennlint // deadlinetest: exercise a silent provider without a two-minute wait.
+	t.Cleanup(func() { backgroundResponseTimeout = previous })
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		<-r.Context().Done()
+	}))
+	t.Cleanup(server.Close)
+	client, err := gitlab.NewClient("gitlab.example.com", testTokenSource("token"),
+		gitlab.WithBaseURLForTesting(server.URL+"/api/v4"), gitlab.WithoutRetriesForTesting(),
+		gitlab.WithTransport(WrapSyncBudgetTransport(http.DefaultTransport, nil)))
+	require.NoError(t, err)
+	registry, err := NewProviderRegistry(nil, client)
+	require.NoError(t, err)
+	repo := RepoRef{Platform: platform.KindGitLab, PlatformHost: "gitlab.example.com", Owner: "group", Name: "project", RepoPath: "group/project"}
+	syncer := NewSyncerWithRegistry(registry, openTestDB(t), nil, []RepoRef{repo}, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	syncer.SetWatchInterval(time.Nanosecond)
+	syncer.SetWatchedMRs([]WatchedMR{{Platform: platform.KindGitLab, PlatformHost: "gitlab.example.com", Owner: "group", Name: "project", Number: 7}})
+	syncer.syncWatchedMRs(t.Context())
+	firstCalls := calls.Load()
+	require.Positive(t, firstCalls)
+	syncer.syncWatchedMRs(t.Context())
+	require.Greater(t, calls.Load(), firstCalls)
+}
+
+func TestRelayRefreshContinuesAfterSilentGitHub(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.
+	previous := backgroundResponseTimeout
+	backgroundResponseTimeout = 50 * time.Millisecond //nolint:kennlint // deadlinetest: exercise a silent provider without a two-minute wait.
+	t.Cleanup(func() { backgroundResponseTimeout = previous })
+	entered := make(chan struct{}, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		entered <- struct{}{}
+		<-r.Context().Done()
+	}))
+	t.Cleanup(server.Close)
+	database := openTestDB(t)
+	_, err := reposeed.Seed(t.Context(), database, db.RepoIdentity{Platform: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(1), Owner: "acme", Name: "widget"})
+	require.NoError(t, err)
+	client, err := NewClient(testTokenSource("token"), "github.com", nil, nil, WithBaseURLForTesting(server.URL))
+	require.NoError(t, err)
+	repo := RepoRef{Platform: platform.KindGitHub, PlatformHost: "github.com", Key: platform.RepositoryIDKey(1), Owner: "acme", Name: "widget"}
+	syncer := NewSyncer(map[string]Client{"github.com": client}, database, nil, []RepoRef{repo}, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	ctx, cancel := context.WithCancel(t.Context())
+	queue := &relayQueue{signal: make(chan struct{}, 1)}
+	done := make(chan struct{})
+	go func() { defer close(done); syncer.drainRelayQueue(ctx, queue) }()
+	t.Cleanup(func() { cancel(); <-done })
+	hint := activityrelay.Hint{Provider: "github", Host: "github.com", RepositoryID: 1, Target: activityrelay.Repository}
+	queue.push(hint)
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second): //nolint:kennlint // deadlinetest: fail if the worker does not issue the request.
+		t.Fatal("first relay request did not start")
+	}
+	queue.push(hint)
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second): //nolint:kennlint // deadlinetest: fail if the first request holds the queue.
+		t.Fatal("relay queue did not reach the second request")
+	}
+}
+
+func TestNotificationReadPropagationRetriesAfterSilentGitHub(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.
+	previous := backgroundResponseTimeout
+	backgroundResponseTimeout = 50 * time.Millisecond //nolint:kennlint // deadlinetest: exercise a silent provider without a two-minute wait.
+	t.Cleanup(func() { backgroundResponseTimeout = previous })
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		<-r.Context().Done()
+	}))
+	t.Cleanup(server.Close)
+	database := openTestDB(t)
+	repoID, err := reposeed.Seed(t.Context(), database, verifiedGitHubRepoIdentity("github.com", "acme", "widget"))
+	require.NoError(t, err)
+	now := time.Now().UTC()
+	queued := now.Add(-time.Minute)
+	number := 7
+	require.NoError(t, database.UpsertNotifications(t.Context(), []db.Notification{{
+		Platform: "github", PlatformHost: "github.com", PlatformNotificationID: "thread-1",
+		RepoID: &repoID, RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest",
+		SubjectTitle: "Review", WebURL: "https://github.com/acme/widget/pull/7",
+		ItemNumber: &number, ItemType: "pr", Reason: "mention", SourceUpdatedAt: queued,
+		SyncedAt: now, SourceAckQueuedAt: &queued,
+	}}))
+	client, err := NewClient(testTokenSource("token"), "github.com", nil, nil, WithBaseURLForTesting(server.URL))
+	require.NoError(t, err)
+	syncer := NewSyncer(map[string]Client{"github.com": client}, database, nil, nil, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	require.NoError(t, syncer.ProcessQueuedNotificationReadsForAllHosts(t.Context(), 10))
+	require.Positive(t, calls.Load())
+	items, err := database.ListNotifications(t.Context(), db.ListNotificationsOpts{State: "all"})
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	require.Contains(t, items[0].SourceAckError, "no provider response headers")
+	require.NotNil(t, items[0].SourceAckNextAttemptAt)
+}
 
 func TestNotificationSyncRetriesAfterSilentGitHub(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.
 	previous := backgroundResponseTimeout

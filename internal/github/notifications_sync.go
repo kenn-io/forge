@@ -1231,6 +1231,7 @@ func notificationReadRateLimitNextAttempt(err error, now time.Time) (time.Time, 
 }
 
 func (s *Syncer) ProcessQueuedNotificationReadsForAllHosts(ctx context.Context, batchSize int) error {
+	ctx = withBackgroundResponseTimeout(ctx)
 	var errs []error
 	for _, entry := range s.notificationClients() {
 		if err := s.ProcessQueuedNotificationReads(ctx, entry.platform, entry.host, batchSize); err != nil {

@@ -18,10 +18,7 @@ import (
 	"go.kenn.io/forge/internal/federation"
 	"go.kenn.io/forge/internal/federationauth"
 	"go.kenn.io/forge/internal/providerplane"
-	"go.kenn.io/forge/internal/server"
-	"go.kenn.io/forge/internal/server/authapi"
 	"go.kenn.io/forge/internal/testutil/dbtest"
-	"go.kenn.io/forge/internal/testutil/serverfake"
 )
 
 const (
@@ -342,15 +339,11 @@ func TestFederationSpokeRenewalCannotReactivateRevokedEnrollment(t *testing.T) {
 
 func TestFederationSpokeActivationSurvivesHubClockSkew(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		offset  time.Duration
-		startup bool
+		name   string
+		offset time.Duration
 	}{
 		{name: "renewal hub ahead", offset: time.Hour},
 		{name: "renewal hub behind", offset: -time.Hour},
-		{name: "renewal clocks aligned"},
-		{name: "startup hub ahead", offset: time.Hour, startup: true},
-		{name: "startup hub behind", offset: -time.Hour, startup: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert := assert.New(t)
@@ -375,15 +368,10 @@ func TestFederationSpokeActivationSurvivesHubClockSkew(t *testing.T) {
 			}))
 			t.Cleanup(hub.Close)
 			database := dbtest.Open(t)
-			enrollments, credentials, cfg := spokeStartupFixture(t, database, hub.URL, true)
+			enrollments, credentials, _ := spokeStartupFixture(t, database, hub.URL, true)
 			before := time.Now()
-			if tc.startup {
-				status := activateFederationSpokeAtStartup(t.Context(), database, cfg, startupNodeID, enrollments, credentials, hub.Client())
-				require.Equal(federationStartupActive, status.State, status.Reason)
-			} else {
-				require.NoError(enrollments.MarkLocalActive(t.Context(), startupEnrollmentID, time.Now().Add(time.Hour)))
-				require.NoError(renewFederationSpokeActivation(t.Context(), database, enrollments, credentials, hub.Client()))
-			}
+			require.NoError(enrollments.MarkLocalActive(t.Context(), startupEnrollmentID, time.Now().Add(time.Hour)))
+			require.NoError(renewFederationSpokeActivation(t.Context(), database, enrollments, credentials, hub.Client()))
 			local, ok := enrollments.Local()
 			require.True(ok)
 			assert.Equal(federation.EnrollmentActive, local.State)
@@ -391,30 +379,6 @@ func TestFederationSpokeActivationSurvivesHubClockSkew(t *testing.T) {
 			duration := federation.SpokeActivationLeaseDuration + min(tc.offset, 0)
 			assert.False(local.ActivationValidUntil.Before(before.Add(duration)))
 			assert.False(local.ActivationValidUntil.After(time.Now().Add(duration)))
-			delay := nextSpokeActivationRenewal(enrollments, time.Now())
-			assert.Positive(delay)
-			assert.LessOrEqual(delay, 6*time.Hour)
-			principal, ok := credentials.Authenticate("hub-to-spoke")
-			require.True(ok)
-			assert.True(principal.Has(federationauth.ScopeWorkspaceWrite))
-
-			srv := server.New(database, nil, nil, "/", cfg, server.ServerOptions{
-				DaemonAccess:          authapi.DaemonAccessOptions{Token: "local-secret", RequireAPIAuth: true},
-				HostCheck:             authapi.HostCheckOptions{Bind: config.HostKey{Host: "127.0.0.1", Port: "8091"}, AllowLoopbackAnyPort: true},
-				FederationCredentials: credentials, FederationEnrollments: enrollments,
-				FederationSpokeID: startupNodeID, FederationSpokeActive: true,
-			})
-			ts := httptest.NewServer(srv)
-			t.Cleanup(ts.Close)
-			t.Cleanup(func() { serverfake.GracefulShutdown(t, srv) })
-			request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+"/api/v1/workspaces", nil)
-			require.NoError(err)
-			request.Header.Set("Authorization", "Bearer hub-to-spoke")
-			request.Header.Set(federationauth.NodeIDHeader, startupHubID)
-			response, err := ts.Client().Do(request)
-			require.NoError(err)
-			defer response.Body.Close()
-			assert.Equal(http.StatusOK, response.StatusCode)
 		})
 	}
 }

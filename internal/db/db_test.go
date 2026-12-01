@@ -2793,11 +2793,12 @@ func TestMigration92ActivitySignalRoundTrip(t *testing.T) {
 				if signal == "author" {
 					reason = "author"
 				}
-				require.NoError(d.UpsertNotifications(ctx, []Notification{{
-					Platform: "github", PlatformHost: "github.com", PlatformNotificationID: fmt.Sprintf("%s-%d", kind, number),
-					RepoOwner: "example", RepoName: "widget", ItemNumber: &number, ItemType: kind,
-					Reason: reason, SourceUpdatedAt: recent, SyncedAt: recent,
-				}}))
+				_, err := d.rwExecContext(ctx, `INSERT INTO forge_notification_items
+					(platform, platform_host, platform_notification_id, repo_id, repo_owner, repo_name,
+					 subject_type, subject_title, item_number, item_type, reason, source_updated_at, synced_at)
+					VALUES ('github', 'github.com', ?, ?, 'example', 'widget', '', '', ?, ?, ?, ?, ?)`,
+					fmt.Sprintf("%s-%d", kind, number), repoID, number, kind, reason, recent, recent)
+				require.NoError(err)
 			}
 			if signal == "legacy" {
 				_, err := d.rwExecContext(ctx, "UPDATE forge_notification_items SET repo_id = NULL WHERE item_number = ?", number)

@@ -250,6 +250,8 @@ func (s *Handler) recordExternalAgentHook(ctx context.Context, agent string, inp
 			return nil
 		}
 		s.externalSessions.forget(id)
+	} else if isT3CodeSubagentThread(t3CodeThread) {
+		s.externalSessions.forget(id)
 	} else {
 		s.externalSessions.markDue(id, hook)
 	}
@@ -333,7 +335,7 @@ func (s *Handler) runExternalAgentSessionPass(ctx context.Context) {
 			s.endExternalSession(ctx, id, *session)
 			continue
 		}
-		if !adopt || session.WorkspaceID != "" ||
+		if !adopt || session.WorkspaceID != "" || isT3CodeSubagentThread(session.T3CodeThreadID) ||
 			(session.EndedAt != nil && session.EndedAt.Before(adoptableSince)) ||
 			!s.externalSessions.startCheck(id) ||
 			localruntime.MirroredTranscriptIsRoborev(session.Agent, session.TranscriptPath) ||
@@ -387,6 +389,9 @@ func (s *Handler) endExternalSession(ctx context.Context, id externalSessionID, 
 func (s *Handler) adoptExternalSession(
 	ctx context.Context, session *db.ExternalAgentSession, running []db.ExternalAgentSession,
 ) error {
+	if isT3CodeSubagentThread(session.T3CodeThreadID) {
+		return nil
+	}
 	match, err := s.workspacePRMonitor.FindExternalWorktreePR(ctx, session.CWD, func(remote string) *db.PlatformIdentity {
 		return projects.ParseRemoteURLWithKnownPlatforms(remote, s.knownProjectPlatformHosts())
 	})
@@ -585,11 +590,12 @@ func (s *Handler) mirrorStatus(
 	// T3 Code ends an idle thread's agent process and resumes the session for
 	// the thread's next turn, so an exit there never hands the session to Forge.
 	t3Code := current.T3CodeThreadID != ""
+	t3Subagent := isT3CodeSubagentThread(current.T3CodeThreadID)
 	if !t3Code && (current.EndedAt != nil || externalProcessGone(*current)) {
 		return localruntime.ACPMirrorStatus{TranscriptPath: current.TranscriptPath, Prompted: current.Prompted}
 	}
 	status := localruntime.ACPMirrorStatus{
-		Running: true, Writable: current.HerdrPaneID != "" || t3Code, StopElsewhere: t3Code,
+		Running: true, Writable: !t3Subagent && (current.HerdrPaneID != "" || t3Code), StopElsewhere: t3Code,
 		TranscriptPath: current.TranscriptPath, Prompted: current.Prompted,
 	}
 	for _, report := range s.agentActivity.LiveReportsForWorkspace(ws.WorktreePath, []string{item.SessionKey}) {
@@ -652,10 +658,25 @@ func (s *Handler) deliverToExternalAgent(
 // messages.
 const errT3CodeStop = localruntime.ACPMirrorRefusalError("this agent runs in a T3 Code thread; stop its reply in T3 Code")
 
+// errT3CodeSubagent refuses sending prompts to a T3 Code child/subagent thread:
+// sending to a finished child thread starts a new subagent task on its parent.
+const errT3CodeSubagent = localruntime.ACPMirrorRefusalError("this agent ran as a T3 Code subagent; continue in its parent thread in T3 Code")
+
+// isT3CodeSubagentThread reports whether threadID names a T3 Code child thread
+// (a delegated task or provider subagent).
+func isT3CodeSubagentThread(threadID string) bool {
+	threadID = strings.TrimSpace(threadID)
+	return strings.HasPrefix(threadID, "thread:delegated-task:") ||
+		strings.HasPrefix(threadID, "thread:subagent:")
+}
+
 // sendToT3CodeThread gives a prompt to a T3 Code thread through T3 Code's CLI,
 // which signs in on its own. T3 Code runs it as the thread's next turn, so the
 // thread and the agent's transcript both record it.
 func sendToT3CodeThread(ctx context.Context, thread string, command localruntime.ACPCommand) error {
+	if isT3CodeSubagentThread(thread) {
+		return errT3CodeSubagent
+	}
 	if command.Type != "prompt" {
 		return errT3CodeStop
 	}

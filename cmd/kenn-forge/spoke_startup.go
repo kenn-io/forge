@@ -38,7 +38,6 @@ const (
 	spokeActivationAttempts         = 3
 	spokeActivationRenewalInterval  = 6 * time.Hour
 	spokeActivationRetryInterval    = time.Minute
-	spokeActivationClockSkew        = 5 * time.Minute
 )
 
 var (
@@ -337,12 +336,14 @@ func validateAndActivateFederationSpoke(
 	}
 	now := time.Now().UTC()
 	validUntil := active.ActivationValidUntil.UTC()
-	if !validUntil.After(now) || validUntil.After(
-		now.Add(federation.SpokeActivationLeaseDuration+spokeActivationClockSkew),
-	) {
+	if !validUntil.After(now) {
 		return time.Time{}, fmt.Errorf(
 			"%w: response has an invalid lease", errHubActivationInvalid,
 		)
+	}
+	// The hub's clock may differ, so bound trust using the spoke's clock.
+	if limit := now.Add(federation.SpokeActivationLeaseDuration); validUntil.After(limit) {
+		validUntil = limit
 	}
 	return validUntil, nil
 }

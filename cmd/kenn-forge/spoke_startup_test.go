@@ -337,6 +337,62 @@ func TestFederationSpokeRenewalCannotReactivateRevokedEnrollment(t *testing.T) {
 	assert.False(principal.Has(federationauth.ScopeTerminalAttach))
 }
 
+func TestFederationSpokeActivationSurvivesHubClockSkew(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		offset  time.Duration
+		startup bool
+	}{
+		{name: "renewal hub ahead", offset: time.Hour},
+		{name: "renewal hub behind", offset: -time.Hour},
+		{name: "startup hub ahead", offset: time.Hour, startup: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert := assert.New(t)
+			require := require.New(t)
+			hub := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v1/federation/identity":
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"node_id": startupHubID, "protocol_version": federation.ProtocolVersion,
+					})
+				case "/api/v1/federation/enrollments/" + startupEnrollmentID + "/activate":
+					_ = json.NewEncoder(w).Encode(federation.Enrollment{
+						ID: startupEnrollmentID, NodeID: startupNodeID, HubID: startupHubID,
+						ProtocolVersion:        federation.ProtocolVersion,
+						ActivationLeaseVersion: federation.ActivationLeaseVersion,
+						State:                  federation.EnrollmentActive,
+						ActivationValidUntil:   time.Now().Add(federation.SpokeActivationLeaseDuration + tc.offset),
+					})
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(hub.Close)
+			database := dbtest.Open(t)
+			enrollments, credentials, cfg := spokeStartupFixture(t, database, hub.URL, true)
+			before := time.Now()
+			if tc.startup {
+				status := activateFederationSpokeAtStartup(t.Context(), database, cfg, startupNodeID, enrollments, credentials, hub.Client())
+				require.Equal(federationStartupActive, status.State, status.Reason)
+			} else {
+				require.NoError(enrollments.MarkLocalActive(t.Context(), startupEnrollmentID, time.Now().Add(time.Hour)))
+				require.NoError(renewFederationSpokeActivation(t.Context(), database, enrollments, credentials, hub.Client()))
+			}
+			local, ok := enrollments.Local()
+			require.True(ok)
+			assert.Equal(federation.EnrollmentActive, local.State)
+			assert.True(local.ActivationValidUntil.After(time.Now()))
+			duration := federation.SpokeActivationLeaseDuration + min(tc.offset, 0)
+			assert.False(local.ActivationValidUntil.Before(before.Add(duration)))
+			assert.False(local.ActivationValidUntil.After(time.Now().Add(duration)))
+			principal, ok := credentials.Authenticate("hub-to-spoke")
+			require.True(ok)
+			assert.True(principal.Has(federationauth.ScopeWorkspaceWrite))
+		})
+	}
+}
+
 func TestFederationSpokeRenewalSuspendsAfterHubRejection(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

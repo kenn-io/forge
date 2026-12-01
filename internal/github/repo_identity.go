@@ -14,80 +14,23 @@ import (
 	"go.kenn.io/forge/platform"
 )
 
-// excludeArchivedRepos drops provider-archived repositories from a live sync
-// pass. Archived repos stay tracked in s.repos for archive collection and
-// API surfaces; only live polling skips them.
-// reconcileArchivedRepos refreshes provider metadata for archived
-// tracked refs so an upstream unarchive is observed during normal
-// sync passes. Refs the provider still reports archived (or whose
-// metadata refresh fails) stay excluded from the pass; refs that
-// resolved unarchived rejoin it with fresh metadata. Refs in
-// credential buckets the pass would not dispatch — throttled,
-// reserve-exhausted, or deferred by next-sync-after — are deferred
-// without a provider call: the refresh must not spend sync budget a
-// live repository's dispatch would be denied. Eligibility is read
-// before the pass refreshes rate-limit snapshots, so a gate that has
-// recovered upstream defers the refresh by at most one pass.
-func (s *Syncer) reconcileArchivedRepos(
-	ctx context.Context,
-	repos []RepoRef,
-	eligibility map[string]bool,
-	bypassRepos []RepoRef,
-	bypassEligibility map[string]bool,
-) []RepoRef {
+// refreshArchivedRepo refreshes a tracked archived repository's metadata.
+func (s *Syncer) refreshArchivedRepo(ctx context.Context, repo RepoRef) (RepoRef, bool, error) {
 	ctx = WithSyncSpendKind(ctx, SyncSpendDiscovery)
-	live := make([]RepoRef, 0, len(repos))
-	skipped := make([]string, 0)
-	for _, repo := range repos {
-		if !repo.Archived {
-			live = append(live, repo)
-			continue
-		}
-		if ctx.Err() != nil {
-			skipped = append(skipped, repo.Owner+"/"+repo.Name)
-			continue
-		}
-		bucket, err := s.bucketKeyForRepo(repo, false)
-		eligible := eligibility[bucket]
-		if !eligible && repoMatchesAnyIntent(repo, bypassRepos) {
-			eligible = bypassEligibility[bucket]
-		}
-		if err != nil || !eligible {
-			skipped = append(skipped, repo.Owner+"/"+repo.Name)
-			continue
-		}
-		resolved, repoID, snapshot, err := s.reconcileRepoIdentityObservation(ctx, repo, true)
-		if err != nil {
-			slog.Debug("archived repo metadata refresh failed",
-				"repo", repo.Owner+"/"+repo.Name, "err", err,
-			)
-			skipped = append(skipped, repo.Owner+"/"+repo.Name)
-			continue
-		}
-		if resolved.Archived {
-			// Live sync never refreshes an archived repository's settings,
-			// so record the privacy this snapshot already reported.
-			if snapshot != nil && snapshot.Private != nil {
-				if err := s.db.UpdateRepoProviderObservation(
-					ctx, repoID, db.RepoProviderMetadata{Private: snapshot.Private}, nil, nil,
-				); err != nil {
-					slog.Warn("record archived repo privacy",
-						"repo", repo.Owner+"/"+repo.Name, "err", err,
-					)
-				}
+	resolved, repoID, snapshot, err := s.reconcileRepoIdentityObservation(ctx, repo, true)
+	if err != nil {
+		return repo, false, err
+	}
+	if resolved.Archived {
+		if snapshot != nil && snapshot.Private != nil {
+			if err := s.db.UpdateRepoProviderObservation(ctx, repoID, db.RepoProviderMetadata{Private: snapshot.Private}, nil, nil); err != nil {
+				slog.Warn("record archived repo privacy", "repo", repo.Owner+"/"+repo.Name, "err", err)
 			}
-			skipped = append(skipped, repo.Owner+"/"+repo.Name)
-			continue
 		}
-		slog.Info("repo unarchived upstream; resuming live sync",
-			"repo", resolved.Owner+"/"+resolved.Name,
-		)
-		live = append(live, resolved)
+		return resolved, false, nil
 	}
-	if len(skipped) > 0 {
-		slog.Debug("skipping archived repos in live sync", "repos", skipped)
-	}
-	return live
+	slog.Info("repo unarchived upstream; resuming live sync", "repo", resolved.Owner+"/"+resolved.Name)
+	return resolved, true, nil
 }
 
 func (s *Syncer) syncRepoIdentity(

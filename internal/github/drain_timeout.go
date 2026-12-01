@@ -50,3 +50,12 @@ func (s *Syncer) recordDrainTimeouts(ctx context.Context, state *runState) {
 		return true
 	})
 }
+
+func repoTimedOut(ctx context.Context, err error) bool {
+	first, ok := ctx.Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error])
+	if !ok {
+		return false
+	}
+	timeout := first.Load()
+	return timeout != nil && errors.Is(err, *timeout)
+}

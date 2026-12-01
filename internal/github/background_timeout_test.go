@@ -5,10 +5,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	gh "github.com/google/go-github/v93/github"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/activityrelay"
 	"go.kenn.io/forge/internal/archive"
@@ -16,6 +18,7 @@ import (
 	"go.kenn.io/forge/internal/platformdb"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/testutil/reposeed"
+	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
 	"go.kenn.io/forge/platform/gitlab"
 	"go.kenn.io/kit/stacktest"
@@ -187,4 +190,59 @@ func TestArchiveRecordsSilentProvidersWhileOtherHostsProgress(t *testing.T) { //
 			}
 		})
 	}
+}
+
+type silentTokenSource struct{}
+
+func (silentTokenSource) Token(ctx context.Context) (string, error) {
+	<-ctx.Done()
+	return "", ctx.Err()
+}
+func (silentTokenSource) Invalidate(string)                {}
+func (silentTokenSource) Descriptor() tokenauth.Descriptor { return tokenauth.Descriptor{} }
+
+func TestBackgroundTokenResolutionTimesOut(t *testing.T) { //nolint:paralleltest // Changes the background timeout.
+	shortenBackgroundResponseTimeout(t)
+	client, err := NewClient(silentTokenSource{}, "github.com", nil, nil, WithBaseURLForTesting("http://127.0.0.1:1"))
+	require.NoError(t, err)
+	_, err = client.GetRepository(withBackgroundResponseTimeout(t.Context()), "acme", "widget")
+	require.ErrorContains(t, err, "no provider response headers")
+}
+
+func TestRunOnceStartsLiveSyncWhileArchivedRefreshRuns(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	client := &mockClient{getRepositoryFn: func(ctx context.Context, owner, name string) (*gh.Repository, error) {
+		if name == "frozen" {
+			close(entered)
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		id := testRepoID(owner, name)
+		return &gh.Repository{ID: &id, Name: &name, Owner: &gh.User{Login: &owner}, Archived: new(name == "frozen")}, nil
+	}}
+	repos := []RepoRef{{Owner: "acme", Name: "frozen", Archived: true}, {Owner: "acme", Name: "live"}}
+	syncer := NewSyncer(map[string]Client{"github.com": client}, openTestDB(t), nil, repos, time.Minute, nil, nil)
+	syncer.SetParallelism(2)
+	done := make(chan struct{})
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() { defer close(done); syncer.RunOnce(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		releaseOnce.Do(func() { close(release) })
+		<-done
+	})
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		stacktest.Dump(t)
+		require.FailNow(t, "archived refresh did not start")
+	}
+	require.Eventually(t, client.listOpenPRsCalled.Load, 10*time.Second, 10*time.Millisecond)
+	releaseOnce.Do(func() { close(release) })
+	<-done
 }

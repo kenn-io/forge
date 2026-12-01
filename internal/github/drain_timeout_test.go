@@ -26,7 +26,7 @@ func testProviderTimeout(t *testing.T, mode string) {
 		if strings.Contains(p, "/healthy") || p == "/api/v3/repositories/2" {
 			healthyRequests.Add(1)
 		}
-		shouldStall := mode == "identity" && strings.HasSuffix(p, "/repos/acme/silent") ||
+		shouldStall := (mode == "identity" || mode == "archived") && strings.HasSuffix(p, "/repos/acme/silent") ||
 			mode == "optional" && strings.HasSuffix(p, "/silent/releases") ||
 			mode == "detail" && strings.HasSuffix(p, "/silent/pulls/1") ||
 			mode == "comment" && strings.HasSuffix(p, "/silent/issues/1/comments")
@@ -73,7 +73,13 @@ func testProviderTimeout(t *testing.T, mode string) {
 		require.NoError(t, err)
 	}
 	repos := []RepoRef{{Owner: "acme", Name: "silent", PlatformHost: "github.com"}, {Owner: "acme", Name: "healthy", PlatformHost: "github.com"}}
+	if mode == "archived" {
+		repos[0].Archived = true
+	}
 	syncer := NewSyncer(map[string]Client{"github.com": client}, database, nil, repos, time.Minute, nil, testBudget(1000))
+	syncer.SetParallelism(2)
+	var results []RepoSyncResult
+	syncer.SetOnSyncCompleted(func(got []RepoSyncResult) { results = got })
 	t.Cleanup(syncer.Stop)
 	syncer.RunOnce(t.Context())
 	require.EqualValues(t, 1, silentCalls.Load())
@@ -82,6 +88,10 @@ func testProviderTimeout(t *testing.T, mode string) {
 	require.Equal(t, "acme/silent", syncer.Status().RepoErrors[0].Repository)
 	message := "no provider response headers"
 	require.Contains(t, syncer.Status().LastError, message)
+	if mode == "archived" {
+		require.Len(t, results, 2)
+		require.Contains(t, results[0].Error, message)
+	}
 	if mode == "optional" {
 		require.Contains(t, syncer.Status().RepoErrors[0].Error, "list open PRs")
 		require.Contains(t, syncer.Status().RepoErrors[0].Error, "skipped after earlier timeout")
@@ -91,7 +101,7 @@ func testProviderTimeout(t *testing.T, mode string) {
 	require.NotNil(t, healthy)
 	require.NotNil(t, healthy.LastSyncCompletedAt)
 	require.Empty(t, healthy.LastSyncError)
-	if mode != "identity" {
+	if mode != "identity" && mode != "archived" {
 		stall.Store(false)
 		syncer.RunOnce(t.Context())
 		require.Empty(t, syncer.Status().RepoErrors)
@@ -101,7 +111,7 @@ func testProviderTimeout(t *testing.T, mode string) {
 
 func TestRunOnceReportsProviderTimeouts(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.
 	shortenBackgroundResponseTimeout(t)
-	for _, mode := range []string{"identity", "optional", "detail", "comment"} {
+	for _, mode := range []string{"identity", "optional", "detail", "comment", "archived"} {
 		t.Run(mode, func(t *testing.T) {
 			testProviderTimeout(t, mode)
 		})

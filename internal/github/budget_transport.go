@@ -322,26 +322,36 @@ func (t *budgetTransport) RoundTrip(
 			return nil, newSyncBudgetExhaustedError(resetAt)
 		}
 	}
-	var resp *http.Response
-	var err error
-	if req.Context().Value(backgroundResponseTimeoutKey{}) != nil {
-		ctx, cancel := context.WithCancel(req.Context())
-		resp, err = platform.DoWithHeaderTimeout(t.base.RoundTrip, req.WithContext(ctx), backgroundResponseTimeout, "provider")
-		if err != nil {
-			cancel()
-			if req.Context().Err() == nil && errors.Is(err, context.DeadlineExceeded) {
-				recordRepoResponseTimeout(req.Context(), err)
-			}
-		} else {
-			resp.Body = &backgroundResponseBody{ReadCloser: resp.Body, cancel: cancel, timeout: backgroundResponseTimeout, ctx: req.Context()}
-		}
-	} else {
-		resp, err = t.base.RoundTrip(req)
-	}
+	resp, err := roundTripWithBackgroundTimeout(t.base, req)
+
 	if counted && resp != nil && resp.StatusCode == http.StatusNotModified {
 		t.budget.refundKind(window, 1, kind)
 	}
 	return resp, err
+}
+
+// responseTimeoutTransport bounds authentication as well as the provider request.
+type responseTimeoutTransport struct{ base http.RoundTripper }
+
+func (t responseTimeoutTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return roundTripWithBackgroundTimeout(t.base, req)
+}
+
+func roundTripWithBackgroundTimeout(base http.RoundTripper, req *http.Request) (*http.Response, error) {
+	if req.Context().Value(backgroundResponseTimeoutKey{}) == nil {
+		return base.RoundTrip(req)
+	}
+	ctx, cancel := context.WithCancel(req.Context())
+	resp, err := platform.DoWithHeaderTimeout(base.RoundTrip, req.WithContext(ctx), backgroundResponseTimeout, "provider")
+	if err != nil {
+		cancel()
+		if req.Context().Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+			recordRepoResponseTimeout(req.Context(), err)
+		}
+		return nil, err
+	}
+	resp.Body = &backgroundResponseBody{ReadCloser: resp.Body, cancel: cancel, timeout: backgroundResponseTimeout, ctx: req.Context()}
+	return resp, nil
 }
 
 // backgroundResponseBody bounds each wait for body bytes, not the time spent

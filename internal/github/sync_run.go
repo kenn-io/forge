@@ -177,8 +177,10 @@ type runState struct {
 	// heuristic) to decide whether the run was canceled, so a
 	// misbehaving syncRepo that ignores ctx and returns success
 	// cannot mask cancellation.
-	canceled *atomic.Bool
-	total    int
+	canceled        *atomic.Bool
+	total           atomic.Int32
+	archivedPending atomic.Int32
+	joined          []*RepoRef
 	// results is a preallocated slice indexed by repo position so
 	// OnSyncCompleted receives results in the configured repo order
 	// regardless of worker completion order. Each index is written
@@ -198,8 +200,9 @@ type runState struct {
 // repoWork pairs a repo with its index in the configured repo list
 // so workers can write results to the correct preallocated slot.
 type repoWork struct {
-	index int
-	repo  RepoRef
+	index    int
+	repo     RepoRef
+	archived bool
 }
 
 func (s *Syncer) recordRunError(
@@ -261,6 +264,30 @@ func (s *Syncer) runWorker(
 			state.canceled.Store(true)
 			return
 		}
+		repoCtx, observed := withListETagObservations(withDrainRepoTimeout(withUserRefreshForRepo(ctx, repo), repo))
+		var archivedErr error
+		if item.archived {
+			resolved, unarchived, err := s.refreshArchivedRepo(repoCtx, repo)
+			if ctx.Err() != nil {
+				state.canceled.Store(true)
+				return
+			}
+			if !unarchived && !repoTimedOut(repoCtx, err) {
+				if err != nil {
+					slog.Debug("archived repo metadata refresh failed", "repo", repo.Owner+"/"+repo.Name, "err", err)
+				}
+				s.finishArchived(state)
+				continue
+			}
+			state.total.Add(1)
+			state.joined[item.index] = &resolved
+			s.finishArchived(state)
+			repo = resolved
+			state.results[item.index] = repoResult(repo)
+			if err != nil {
+				archivedErr = fmt.Errorf("resolve repo identity %s/%s: %w", repo.Owner, repo.Name, err)
+			}
+		}
 		bucket, bucketErr := s.bucketKeyForRepo(repo, false)
 		if bucketErr != nil {
 			errMessage := bucketErr.Error()
@@ -279,7 +306,7 @@ func (s *Syncer) runWorker(
 		// began, and holding a worker for up to an hour would let one spent
 		// credential occupy the whole pool while repositories on healthy
 		// credentials wait behind it. The next pass re-admits this one.
-		if s.backgroundReserveExhausted(repo, QuotaResourceREST, false) {
+		if archivedErr == nil && s.backgroundReserveExhausted(repo, QuotaResourceREST, false) {
 			state.results[item.index].Error = "skipped: rate limit throttled"
 			if state.exhausted != nil {
 				state.exhausted.Store(bucket, struct{}{})
@@ -288,7 +315,7 @@ func (s *Syncer) runWorker(
 			s.publishMonotonicProgress(state, done)
 			continue
 		}
-		if rt := s.hosts().rateTrackers[bucket]; rt != nil {
+		if rt := s.hosts().rateTrackers[bucket]; rt != nil && archivedErr == nil {
 			if backoff, wait := rt.ShouldBackoff(); backoff {
 				s.publishStatus(&SyncStatus{
 					Running:  true,
@@ -307,8 +334,10 @@ func (s *Syncer) runWorker(
 		nativeResultKey := repoFailKey(repo)
 		s.nativeStackResults.Delete(nativeResultKey)
 		resolved := repo
-		repoCtx, observed := withListETagObservations(withDrainRepoTimeout(withUserRefreshForRepo(ctx, repo), repo))
-		err := s.syncRepoResolving(repoCtx, repo, &resolved)
+		err := archivedErr
+		if err == nil {
+			err = s.syncRepoResolving(repoCtx, repo, &resolved)
+		}
 		if nativeResult, ok := s.nativeStackResults.LoadAndDelete(nativeResultKey); ok {
 			state.results[item.index].GitHubNativeStacks = nativeResult.(*GitHubNativeStackSyncResult)
 		}
@@ -430,25 +459,43 @@ const detailPhaseProgress = "refreshing details"
 func (s *Syncer) publishMonotonicProgress(
 	state *runState, done int32,
 ) {
-	if int(done) > state.total {
-		return
-	}
 	// Claim the count and publish it under the same lock. Otherwise an
 	// earlier worker can publish after a later one and regress the status.
 	s.statusMu.Lock()
 	defer s.statusMu.Unlock()
-	if done <= state.maxShown.Load() {
+	pending := state.archivedPending.Load()
+	total := state.total.Load()
+	if done > total || done <= state.maxShown.Load() {
 		return
 	}
 	state.maxShown.Store(done)
-	progress := fmt.Sprintf("%d/%d", done, state.total)
-	if int(done) == state.total {
+	progress := fmt.Sprintf("%d/%d", done, total)
+	if done == total && pending == 0 {
 		progress = detailPhaseProgress
 	}
 	s.publishStatusLocked(&SyncStatus{
 		Running:  true,
 		Progress: progress,
 	})
+}
+
+func (s *Syncer) finishArchived(state *runState) {
+	s.statusMu.Lock()
+	defer s.statusMu.Unlock()
+	if state.archivedPending.Add(-1) == 0 {
+		done := state.completed.Load()
+		if done > 0 && done == state.total.Load() && done == state.maxShown.Load() {
+			s.publishStatusLocked(&SyncStatus{Running: true, Progress: detailPhaseProgress})
+		}
+	}
+}
+
+func repoResult(r RepoRef) RepoSyncResult {
+	host := r.PlatformHost
+	if host == "" {
+		host = "github.com"
+	}
+	return RepoSyncResult{Platform: repoPlatform(r), Owner: r.Owner, Name: r.Name, PlatformHost: host}
 }
 
 // RunOnce performs a single sync pass across all configured repos.
@@ -620,23 +667,13 @@ func (s *Syncer) runOnceWithSlot(
 	if bypassNextSyncAfter {
 		nextAfter = nil
 	}
-	// Computed over the selected set before still-archived refs drop
-	// out, so buckets holding only archived repositories keep an entry
-	// for the cadence advance below.
-	archivedEligibility := s.repoEligibility(repos, nextAfter)
-	archivedBypassEligibility := s.repoEligibility(
-		selectRepos(repos, bypassRepos), nil,
-	)
-	repos = s.reconcileArchivedRepos(
-		ctx,
-		repos,
-		archivedEligibility,
-		bypassRepos,
-		archivedBypassEligibility,
-	)
 	repos = prioritizeRepos(repos, priorityRepos)
-
-	total := len(repos)
+	total := 0
+	for _, repo := range repos {
+		if !repo.Archived {
+			total++
+		}
+	}
 	s.publishStatus(&SyncStatus{
 		Running:  true,
 		Progress: fmt.Sprintf("0/%d", total),
@@ -644,21 +681,13 @@ func (s *Syncer) runOnceWithSlot(
 	slog.Info("sync started", "repos", total)
 	s.resetPendingCommentSyncs()
 
-	workers := min(max(int(s.parallelism.Load()), 1), total)
+	workers := min(max(int(s.parallelism.Load()), 1), len(repos))
 
 	work := make(chan repoWork)
-	results := make([]RepoSyncResult, total)
+	results := make([]RepoSyncResult, len(repos))
+	joined := make([]*RepoRef, len(repos))
 	for i, r := range repos {
-		host := r.PlatformHost
-		if host == "" {
-			host = "github.com"
-		}
-		results[i] = RepoSyncResult{
-			Platform:     repoPlatform(r),
-			Owner:        r.Owner,
-			Name:         r.Name,
-			PlatformHost: host,
-		}
+		results[i] = repoResult(r)
 	}
 
 	if rateLimitSnapshotCtx.Err() == nil {
@@ -699,10 +728,20 @@ func (s *Syncer) runOnceWithSlot(
 		lastErrorCeilingKey:     &lastErrorCeilingKey,
 		lastErrorCeilingResetAt: &lastErrorCeilingResetAt,
 		canceled:                &canceled,
-		total:                   total,
+		joined:                  joined,
 		results:                 results,
 		repoHooks:               &repoHooks,
 		exhausted:               &sync.Map{},
+	}
+	state.total.Store(int32(total))
+	for _, r := range repos {
+		if !r.Archived {
+			continue
+		}
+		bucket, err := s.bucketKeyForRepo(r, false)
+		if err == nil && (cadenceEligibleBuckets[bucket] || repoMatchesAnyIntent(r, bypassRepos) && bypassEligibleBuckets[bucket]) {
+			state.archivedPending.Add(1)
+		}
 	}
 	for range workers {
 		wg.Go(func() {
@@ -711,51 +750,77 @@ func (s *Syncer) runOnceWithSlot(
 	}
 
 dispatch:
-	for i, r := range repos {
-		bucket, err := s.bucketKeyForRepo(r, false)
-		if err != nil {
-			s.recordRunError(state, r, err, err.Error())
-			s.observeRepoFailure(ctx, r, err)
-			s.recordRepoSync(r, err)
-			results[i].Error = err.Error()
-			done := completed.Add(1)
-			s.publishMonotonicProgress(state, done)
-			continue
-		}
-		eligible := cadenceEligibleBuckets[bucket]
-		if !eligible && repoMatchesAnyIntent(r, bypassRepos) {
-			eligible = bypassEligibleBuckets[bucket]
-			if eligible {
-				eligibleBuckets[bucket] = true
+	for _, archived := range []bool{false, true} {
+		for i, r := range repos {
+			if r.Archived != archived {
+				continue
 			}
-		}
-		if !eligible {
-			results[i].Error = "skipped: rate limit throttled"
-			done := completed.Add(1)
-			s.publishMonotonicProgress(state, done)
-			continue
-		}
-		activeRepos = append(activeRepos, r)
-		// Check ctx before entering the select. Go's select picks
-		// pseudo-randomly when both branches are ready, so a naked
-		// `select { case work <- r: case <-ctx.Done(): }` can still
-		// hand a repo to a ready worker after the run has been
-		// canceled. The pre-check biases the loop toward cancel so
-		// the dispatch reliably stops once ctx is done.
-		if ctx.Err() != nil {
-			canceled.Store(true)
-			break dispatch
-		}
-		item := repoWork{index: i, repo: r}
-		select {
-		case work <- item:
-		case <-ctx.Done():
-			canceled.Store(true)
-			break dispatch
+			bucket, err := s.bucketKeyForRepo(r, false)
+			if err != nil {
+				if r.Archived {
+					continue
+				}
+				s.recordRunError(state, r, err, err.Error())
+				s.observeRepoFailure(ctx, r, err)
+				s.recordRepoSync(r, err)
+				results[i].Error = err.Error()
+				done := completed.Add(1)
+				s.publishMonotonicProgress(state, done)
+				continue
+			}
+			eligible := cadenceEligibleBuckets[bucket]
+			if !eligible && repoMatchesAnyIntent(r, bypassRepos) {
+				eligible = bypassEligibleBuckets[bucket]
+				if eligible {
+					eligibleBuckets[bucket] = true
+				}
+			}
+			if !eligible {
+				if r.Archived {
+					continue
+				}
+				results[i].Error = "skipped: rate limit throttled"
+				done := completed.Add(1)
+				s.publishMonotonicProgress(state, done)
+				continue
+			}
+			if !r.Archived {
+				activeRepos = append(activeRepos, r)
+			}
+			// Check ctx before entering the select. Go's select picks
+			// pseudo-randomly when both branches are ready, so a naked
+			// `select { case work <- r: case <-ctx.Done(): }` can still
+			// hand a repo to a ready worker after the run has been
+			// canceled. The pre-check biases the loop toward cancel so
+			// the dispatch reliably stops once ctx is done.
+			if ctx.Err() != nil {
+				canceled.Store(true)
+				break dispatch
+			}
+			item := repoWork{index: i, repo: r, archived: r.Archived}
+			select {
+			case work <- item:
+			case <-ctx.Done():
+				canceled.Store(true)
+				break dispatch
+			}
 		}
 	}
 	close(work)
 	wg.Wait()
+	filtered := results[:0]
+	for i, r := range repos {
+		if r.Archived {
+			if joined[i] == nil {
+				continue
+			}
+			if !joined[i].Archived {
+				activeRepos = append(activeRepos, *joined[i])
+			}
+		}
+		filtered = append(filtered, results[i])
+	}
+	results = filtered
 
 	// Detail drain: fetch full details for highest-priority items
 	// within the per-host budget. Runs after index scan completes.
@@ -811,15 +876,7 @@ dispatch:
 				cadenceEligibleBuckets[bucket] = false
 			}
 		}
-		// Archived-only buckets are absent from eligibleBuckets — their
-		// refs dropped out before it was computed — but an attempted
-		// archived refresh must advance the bucket's cadence gate too,
-		// or the refresh would rerun every base interval regardless of
-		// throttle factor. The post-reconciliation value wins for
-		// buckets present in both maps.
-		advance := maps.Clone(archivedEligibility)
-		maps.Copy(advance, cadenceEligibleBuckets)
-		s.advanceNextSync(advance, s.nextSyncAfter, s.interval, startedAt)
+		s.advanceNextSync(cadenceEligibleBuckets, s.nextSyncAfter, s.interval, startedAt)
 	}
 
 	slog.Info("sync complete", "repos", total)

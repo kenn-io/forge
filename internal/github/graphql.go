@@ -555,7 +555,7 @@ func NewGraphQLFetcher(
 		AllowedOrigin:       endpoint,
 		TokenContext:        githubCredentialContext,
 	}
-	var base http.RoundTripper = authRT
+	var base http.RoundTripper = responseTimeoutTransport{base: authRT}
 	if rateTracker != nil {
 		base = &graphqlRateTransport{
 			base:        base,

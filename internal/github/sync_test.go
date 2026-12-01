@@ -6945,8 +6945,8 @@ func TestRunWorkerBailsOnCanceledCtx(t *testing.T) {
 		errMu:     &errMu,
 		lastErr:   &lastErr,
 		canceled:  &canceled,
-		total:     3,
-		results:   make([]RepoSyncResult, 3),
+
+		results: make([]RepoSyncResult, 3),
 	}
 	syncer.runWorker(ctx, work, state)
 
@@ -17581,10 +17581,9 @@ func TestSyncerEssentialIdentityReadKeepsArchiveSeedingOptional(t *testing.T) {
 			syncer.SetArchiveService(service)
 
 			if preflight {
-				bucket, err := syncer.bucketKeyForRepo(repos[0], false)
+				_, unarchived, err := syncer.refreshArchivedRepo(t.Context(), repos[0])
 				require.NoError(t, err)
-				live := syncer.reconcileArchivedRepos(t.Context(), repos, map[string]bool{bucket: true}, nil, nil)
-				assert.Equal(repos[1:], live)
+				assert.False(unarchived)
 			} else {
 				require.NoError(t, syncer.syncRepo(t.Context(), repos[0]))
 			}

@@ -44,7 +44,7 @@ func TestArchiveStartRetriesRepositoryBlockedByOldGitLabServer(t *testing.T) {
 				page = 2
 			}
 			if supportsKeyset.Load() && page < 2 {
-				w.Header().Set("Link", fmt.Sprintf(`<https://gitlab.example.com/api/v4/projects/42/issues?cursor=page-%d>; rel="next"`, page+2))
+				w.Header().Set("Link", fmt.Sprintf(`<https://gitlab.example.com/api/v4/projects/42/issues?pagination=keyset&cursor=page-%d>; rel="next"`, page+2))
 			}
 			issues := make([]map[string]any, 100)
 			for i := range issues {

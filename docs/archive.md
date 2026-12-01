@@ -67,7 +67,7 @@ Both `start` and `pause` are idempotent, and starting the same scope resumes you
 
 Forge has no manual cursor reset. Invalid cursors, page limits, access loss, and contract errors block only the affected scope.
 
-After you restore access, pause the affected scope, then start that same scope to retry its archive.
+If the provider rejected your credentials, restore access, pause the affected scope, then start the same scope to retry. This retry covers authentication failures only; other blocks need their own fix.
 
 ## Report
 

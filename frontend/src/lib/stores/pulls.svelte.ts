@@ -301,6 +301,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
   let filterState = $state<string>(persistedFilters.state);
   let searchQuery = $state<string | undefined>(undefined);
   let selectedPR = $state<PullSelection | null>(null);
+  let selectedWasLoaded = false;
   let activeListParams: PullsParams | undefined;
   const paging = createListPaging(true);
 
@@ -486,7 +487,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
       return;
     }
     const idx = getNavigationIndex(list, sel);
-    if (idx < 0 && listCapped && !getPulls().some((pull) => pullMatchesSelection(pull, sel))) return;
+    if (idx < 0 && listCapped && !selectedWasLoaded) return;
     const next = list[idx + 1];
     if (next !== undefined) {
       selectPRFromPull(next);
@@ -577,6 +578,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
       number,
     };
     const changed = untrack(() => JSON.stringify(selectedPR) !== JSON.stringify(selection));
+    if (changed) selectedWasLoaded = getPulls().some((pull) => pullMatchesSelection(pull, selection));
     // A manual collapse lasts for this visit, not a later navigation back to the same PR.
     if (changed) untrack(() => (selectionVersion += 1));
     selectedPR = selection;
@@ -800,6 +802,8 @@ export function createPullsStore(opts: PullsStoreOptions) {
   }
 
   function applyPage(query: PullsParams, result: readonly PullRequest[], params?: PullsParams): void {
+    const selection = selectedPR;
+    if (selection !== null && result.some((pull) => pullMatchesSelection(pull, selection))) selectedWasLoaded = true;
     pulls = reuseUnchanged(pulls, result, (item) => item.ID);
     listCapped = query.limit !== undefined && result.length === query.limit;
     paging.apply(query, params);

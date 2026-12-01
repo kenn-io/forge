@@ -125,6 +125,18 @@ describe("pulls store display order", () => {
     await vi.waitFor(() => expect(store.isLoading()).toBe(false));
   });
 
+  it("navigates after a selected open pull leaves a capped list", async () => {
+    const rows = Array.from({ length: 201 }, (_, index) => pull(index + 1, "api", "2026-05-20T15:00:00Z"));
+    const get = vi.fn(async () => rows.slice(0, 200));
+    const store = createPullsStore({ client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }) });
+    store.selectPR("acme", "api", 1, "github", "github.com", "acme/api");
+    await loadPulls(store);
+    get.mockResolvedValueOnce(rows.slice(1));
+    await loadPulls(store);
+    store.selectNextPR();
+    expect(store.getSelectedPR()?.number).toBe(2);
+  });
+
   it("keeps the grown page during polls and reconciliation", async () => {
     const rows = Array.from({ length: 450 }, (_, index) => pull(index + 1, "api", "2026-05-20T15:00:00Z"));
     const get = vi.fn(async (query?: PullsParams) => rows.slice(0, query?.limit));

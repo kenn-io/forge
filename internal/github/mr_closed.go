@@ -142,7 +142,7 @@ func (s *Syncer) filterDuplicateMergedLifecycleEvents(
 	if !slices.ContainsFunc(events, isAuthoredMergedLifecycleEvent) {
 		return events, nil
 	}
-	existing, err := s.db.ListMREvents(ctx, mrID)
+	existing, err := s.db.ListMREventsOfType(ctx, mrID, "merged")
 	if err != nil {
 		return nil, err
 	}

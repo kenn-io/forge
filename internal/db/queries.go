@@ -1488,7 +1488,7 @@ func (d *DB) UpsertMergeRequestSnapshotWithLabels(
 
 // MREventMetadataComputer derives metadata_json replacements (keyed by event
 // dedupe key) from a transaction's own view of a merge request's stored
-// events. The parent snapshot upsert invokes it inside the snapshot
+// commit events. The parent snapshot upsert invokes it inside the snapshot
 // transaction, so the computation runs against event rows no concurrent
 // round can shift and its results land atomically with the snapshot.
 type MREventMetadataComputer func(mergeRequestID int64, events []MREvent) map[string]string
@@ -1497,7 +1497,7 @@ type MREventMetadataComputer func(mergeRequestID int64, events []MREvent) map[st
 // snapshot. terminalEventMetadata, when non-nil, runs inside the snapshot transaction on
 // the accepted round that takes the merge request out of the open state (the
 // stored row was open, the incoming snapshot is not): it receives the
-// transaction's view of the stored events and its returned metadata lands with
+// transaction's view of the stored commit events and its returned metadata lands with
 // the terminal state — together or not at all, computed from data no
 // concurrent writer can change underneath it. Non-transition rounds and
 // rejected snapshots never invoke it.
@@ -1539,7 +1539,7 @@ func (d *DB) UpsertMergeRequestSnapshotWithLabelsAndEventMetadata(
 		if err != nil || !accepted || !terminalTransition {
 			return err
 		}
-		events, err := listMREvents(ctx, tx, id)
+		events, err := listMREvents(ctx, tx, id, "commit")
 		if err != nil {
 			return err
 		}
@@ -2597,6 +2597,34 @@ func (d *DB) MRCommentEventExists(
 	return exists, nil
 }
 
+// HiddenMRCommentMetadata returns hidden comment metadata, optionally for one provider ID.
+func (d *DB) HiddenMRCommentMetadata(ctx context.Context, mrID, platformID int64) (map[int64]string, error) {
+	query := `SELECT platform_id, metadata_json FROM forge_mr_events
+		WHERE merge_request_id = ? AND event_type = 'issue_comment'
+		AND platform_id IS NOT NULL AND json_valid(metadata_json)
+		AND json_extract(metadata_json, '$.provider_hidden') = 1`
+	args := []any{mrID}
+	if platformID != 0 {
+		query += ` AND platform_id = ?`
+		args = append(args, platformID)
+	}
+	rows, err := d.roQueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list hidden mr comment metadata: %w", err)
+	}
+	defer rows.Close()
+	metadata := make(map[int64]string)
+	for rows.Next() {
+		var id int64
+		var value string
+		if err := rows.Scan(&id, &value); err != nil {
+			return nil, fmt.Errorf("scan hidden mr comment metadata: %w", err)
+		}
+		metadata[id] = value
+	}
+	return metadata, rows.Err()
+}
+
 // ReplaceMRCommentEvents atomically replaces provider issue-comment events and
 // their parent merge request's derived comment count.
 func (d *DB) ReplaceMRCommentEvents(
@@ -2646,20 +2674,33 @@ func replaceMRCommentEventsTx(
 
 // ListMREvents returns all events for a merge request ordered by created_at DESC.
 func (d *DB) ListMREvents(ctx context.Context, mrID int64) ([]MREvent, error) {
-	return listMREvents(ctx, d.roStmts, mrID)
+	return listMREvents(ctx, d.roStmts, mrID, "")
+}
+
+// ListMREventsOfType returns events of one non-empty type ordered by created_at DESC.
+func (d *DB) ListMREventsOfType(ctx context.Context, mrID int64, eventType string) ([]MREvent, error) {
+	if eventType == "" {
+		return nil, errors.New("mr event type is required")
+	}
+	return listMREvents(ctx, d.roStmts, mrID, eventType)
 }
 
 // listMREvents reads a merge request's events through the supplied queryer, so
 // in-transaction callers (terminal liveness finalization) see the same rows
 // their transaction will update.
-func listMREvents(ctx context.Context, q queryer, mrID int64) ([]MREvent, error) {
-	rows, err := q.QueryContext(ctx, `
+func listMREvents(ctx context.Context, q queryer, mrID int64, eventType string) ([]MREvent, error) {
+	query := `
 		SELECT id, merge_request_id, platform_id, platform_external_id, event_type, author, summary, body,
 		       metadata_json, created_at, dedupe_key, direct_url, thread_id, position_json, resolvable, resolved
 		FROM forge_mr_events
-		WHERE merge_request_id = ?
-		ORDER BY created_at DESC`, mrID,
-	)
+		WHERE merge_request_id = ?`
+	args := []any{mrID}
+	if eventType != "" {
+		query += ` AND event_type = ?`
+		args = append(args, eventType)
+	}
+	query += ` ORDER BY created_at DESC`
+	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list mr events: %w", err)
 	}

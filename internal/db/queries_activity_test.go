@@ -3499,7 +3499,11 @@ func TestActivityEventsSeekTheWindow(t *testing.T) {
 	opts.ParentRepoID, opts.ParentItemType, opts.ParentItemNumber = repoID, "pr", 12
 	fromSQL, args = activityEventsQuery(opts)
 	plan = strings.Join(explainQueryPlan(t, d.ReadDB(), "SELECT created_at, source, source_id "+fromSQL, args...), "\n")
-	assert.Contains(plan, "idx_mr_events_created (merge_request_id=? AND created_at>?)")
+	assert.True(
+		strings.Contains(plan, "SEARCH e USING INDEX idx_mr_events_created (merge_request_id=? AND created_at>?)") ||
+			strings.Contains(plan, "SEARCH e USING INDEX idx_mr_events_type_created (merge_request_id=? AND event_type=? AND created_at>?)"),
+		"events must seek the pull request and time window: %s", plan,
+	)
 }
 
 func TestActivityCommitIdentityQueryPlan(t *testing.T) {

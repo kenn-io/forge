@@ -83,9 +83,6 @@ type commitOrderAssigner struct {
 func newCommitOrderAssigner(events []db.MREvent) commitOrderAssigner {
 	assigner := commitOrderAssigner{bySHA: map[string]int{}}
 	for _, event := range events {
-		if event.EventType != "commit" {
-			continue
-		}
 		order := commitMetadataOrder(event.MetadataJSON)
 		if order == 0 && event.ID > 0 {
 			order = int(event.ID)
@@ -115,7 +112,7 @@ func (a *commitOrderAssigner) apply(event *db.MREvent, listOrder int) {
 }
 
 func (s *Syncer) commitOrderAssigner(ctx context.Context, mrID int64) (commitOrderAssigner, error) {
-	events, err := s.db.ListMREvents(ctx, mrID)
+	events, err := s.db.ListMREventsOfType(ctx, mrID, "commit")
 	if err != nil {
 		return commitOrderAssigner{}, err
 	}
@@ -219,7 +216,7 @@ func (s *Syncer) computeCommitLiveness(
 	if s.clones == nil || headSHA == "" {
 		return nil
 	}
-	stored, err := s.db.ListMREvents(ctx, mrID)
+	stored, err := s.db.ListMREventsOfType(ctx, mrID, "commit")
 	if err != nil {
 		slog.Warn("commit liveness: list events failed",
 			"repo", repo.Owner+"/"+repo.Name, "mr", mrID, "err", err)

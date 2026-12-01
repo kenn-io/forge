@@ -524,16 +524,13 @@ func (s *Syncer) storedPRCommentVisibility(
 	mrID int64,
 ) (map[int64]platformgithub.CommentVisibility, error) {
 	visibility := make(map[int64]platformgithub.CommentVisibility)
-	existing, err := s.db.ListMREvents(ctx, mrID)
+	existing, err := s.db.HiddenMRCommentMetadata(ctx, mrID, 0)
 	if err != nil {
 		return nil, fmt.Errorf("list existing PR comments before visibility-preserving replacement: %w", err)
 	}
-	for _, event := range existing {
-		if event.EventType != "issue_comment" || event.PlatformID == nil {
-			continue
-		}
-		if state, ok := commentVisibilityFromMetadata(event.MetadataJSON); ok {
-			visibility[*event.PlatformID] = state
+	for id, metadata := range existing {
+		if state, ok := commentVisibilityFromMetadata(metadata); ok {
+			visibility[id] = state
 		}
 	}
 	return visibility, nil

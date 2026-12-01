@@ -2,7 +2,10 @@ package server
 
 import (
 	"context"
+	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 
 	"go.kenn.io/forge/internal/server/settingsapi"
 
@@ -20,7 +23,32 @@ func (s *Server) setActiveWorktree(
 	return &struct{}{}, nil
 }
 
+func (s *Server) restartServer(ctx context.Context, _ *struct{}) (*struct{}, error) {
+	if s.options.Restart == nil {
+		return nil, huma.NewError(http.StatusNotImplemented, "Restart Forge the way you started it.")
+	}
+	s.cfgMu.Lock()
+	addr, shared := s.cfg.MCPListenAddr(), s.cfg.MCPSharesMainListener()
+	s.cfgMu.Unlock()
+	active, _ := url.Parse(s.options.MCPURL)
+	if addr != "" && !shared && (active == nil || active.Host != addr) {
+		listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
+		if err != nil {
+			return nil, huma.Error409Conflict(fmt.Sprintf("Cannot listen on the MCP port: %v. Choose another port before restarting.", err))
+		}
+		if err := listener.Close(); err != nil {
+			return nil, huma.Error500InternalServerError("Could not check the MCP port.", err)
+		}
+	}
+	s.options.Restart()
+	return &struct{}{}, nil
+}
+
 func (s *Server) registerSettingsAPI(api huma.API) {
+	huma.Register(api, huma.Operation{
+		OperationID: "restart-server", Method: http.MethodPost, Path: "/settings/restart",
+		DefaultStatus: http.StatusAccepted, Summary: "Restart Forge", Tags: []string{"Settings"},
+	}, s.restartServer)
 	huma.Register(api, huma.Operation{
 		OperationID: "test-acp-agent",
 		Method:      http.MethodPost,

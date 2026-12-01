@@ -554,6 +554,20 @@ export const updateRepoPreset = async (
   });
 };
 
+export const getRestartServerUrl = () => {
+  return `/settings/restart`;
+};
+
+/**
+ * @summary Restart Forge
+ */
+export const restartServer = async (options?: Parameters<typeof orvalFetch>[1]): Promise<void> => {
+  return orvalFetch<void>(getRestartServerUrl(), {
+    ...options,
+    method: "POST",
+  });
+};
+
 export const getUnsetStarredUrl = (params: UnsetStarredParams) => {
   const normalizedParams = new URLSearchParams();
 

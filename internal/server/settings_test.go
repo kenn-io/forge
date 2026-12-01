@@ -1480,3 +1480,46 @@ func TestHubAppliesSyncBudgetFromSpoke(t *testing.T) {
 	require.NoError(err)
 	require.Equal(1800, persisted.SyncBudgetPerHour)
 }
+
+func TestSettingsRestart(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("enabled=%t", enabled), func(t *testing.T) {
+			calls := 0
+			opts := ServerOptions{HostCheckAllowLoopbackAnyPort: true}
+			if enabled {
+				opts.Restart = func() { calls++ }
+			}
+			srv, _, _, _ := setupTestServerWithConfigContentAndOptions(t, serverfake.DefaultTestConfigContent, &serverfake.MockGH{}, opts)
+			req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/v1/settings/restart", nil)
+			rec := httptest.NewRecorder()
+			srv.ServeHTTP(rec, req)
+			if enabled {
+				require.Equal(t, http.StatusAccepted, rec.Code)
+				require.Equal(t, 1, calls)
+			} else {
+				require.Equal(t, http.StatusNotImplemented, rec.Code)
+				require.Contains(t, rec.Body.String(), "Restart Forge the way you started it.")
+			}
+		})
+	}
+}
+
+func TestSettingsRestartReportsOtherListenErrors(t *testing.T) {
+	calls := 0
+	opts := ServerOptions{HostCheckAllowLoopbackAnyPort: true, Restart: func() { calls++ }}
+	srv, _, _, _ := setupTestServerWithConfigContentAndOptions(t, serverfake.DefaultTestConfigContent, &serverfake.MockGH{}, opts)
+	enabled := true
+	srv.cfg.MCP.Enabled = &enabled
+	srv.cfg.MCP.Port = 65536
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/v1/settings/restart", nil)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+
+	assert.Equal(t, http.StatusConflict, rec.Code)
+	assert.Contains(t, rec.Body.String(), "Cannot listen on the MCP port:")
+	assert.Contains(t, rec.Body.String(), "invalid port")
+	assert.Contains(t, rec.Body.String(), "65536")
+	assert.Contains(t, rec.Body.String(), "Choose another port before restarting.")
+	assert.NotContains(t, rec.Body.String(), "port is in use")
+	assert.Zero(t, calls)
+}

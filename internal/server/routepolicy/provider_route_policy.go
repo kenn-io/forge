@@ -228,6 +228,7 @@ var ProviderRouteDeclarations = []ProviderRouteRule{
 	{OperationID: "get-kata-launch-target", Owner: NodeLocal},
 	{OperationID: "get-kata-project-mappings", Owner: NodeLocal},
 	{OperationID: "get-local-settings", Owner: NodeLocal},
+	{OperationID: "restart-server", Owner: NodeLocal},
 	{OperationID: "get-markdown-image", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderRead},
 	{OperationID: "get-markdown-image-on-host", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderRead},
 	{OperationID: "get-markdown-media", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderRead, Streaming: true},

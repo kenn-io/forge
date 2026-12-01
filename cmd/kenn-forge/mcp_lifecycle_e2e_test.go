@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -233,4 +234,88 @@ func TestDaemonServesMCPOnSharedBackendPortE2E(t *testing.T) {
 	defer response.Body.Close()
 	require.NoError(json.NewDecoder(response.Body).Decode(&ping))
 	assert.Equal("http://"+appAddr+"/mcp", ping.MCPURL)
+}
+
+func TestSettingsRestartAppliesSavedMCPPortE2E(t *testing.T) {
+	bin := buildForge(t)
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "data")
+	require.NoError(t, os.MkdirAll(dataDir, 0o700))
+	cfgPath := filepath.Join(root, "config.toml")
+	appPort, mcpPort := reserveAdjacentPorts(t)
+	writeMinimalConfig(t, cfgPath, dataDir, appPort)
+	serve := procutil.CommandContext(context.WithoutCancel(t.Context()), bin, "serve", "--config", cfgPath)
+	serve.Stdout, serve.Stderr = os.Stderr, os.Stderr
+	serve.Env = append(os.Environ(), "KENN_FORGE_LOG_LEVEL=warn")
+	require.NoError(t, serve.Start())
+	t.Cleanup(func() {
+		assert.NoError(t, serve.Process.Kill())
+		_ = serve.Wait()
+		for _, port := range []int{appPort, mcpPort} {
+			addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+			assert.Eventually(t, func() bool {
+				ln, err := (&net.ListenConfig{}).Listen(context.WithoutCancel(t.Context()), "tcp", addr)
+				if err != nil {
+					return false
+				}
+				return ln.Close() == nil
+			}, 5*time.Second, 50*time.Millisecond, "listener %s not released", addr)
+		}
+	})
+	base := fmt.Sprintf("http://127.0.0.1:%d", appPort)
+	client := &http.Client{Timeout: time.Second}
+	require.Eventually(t, func() bool {
+		resp, err := client.Get(base + "/api/v1/settings/local")
+		if err != nil {
+			return false
+		}
+		defer resp.Body.Close()
+		return resp.StatusCode == http.StatusOK
+	}, 30*time.Second, 100*time.Millisecond)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPut, base+"/api/v1/settings", strings.NewReader(fmt.Sprintf(`{"mcp":{"enabled":true,"port":%d}}`, mcpPort)))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.NoError(t, resp.Body.Close())
+	occupied, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(mcpPort)))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = occupied.Close() })
+	req, err = http.NewRequestWithContext(t.Context(), http.MethodPost, base+"/api/v1/settings/restart", nil)
+	require.NoError(t, err)
+	resp, err = client.Do(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusConflict, resp.StatusCode)
+	require.NoError(t, resp.Body.Close())
+	resp, err = client.Get(base + "/api/v1/settings/local")
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.NoError(t, resp.Body.Close())
+	require.NoError(t, occupied.Close())
+	req, err = http.NewRequestWithContext(t.Context(), http.MethodPost, base+"/api/v1/settings/restart", nil)
+	require.NoError(t, err)
+	resp, err = client.Do(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusAccepted, resp.StatusCode)
+	require.NoError(t, resp.Body.Close())
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(mcpPort))
+	require.Eventually(t, func() bool {
+		status, err := runtimelock.Read(dataDir)
+		return err == nil && status.Metadata != nil && status.Metadata.MCPListenAddr == addr
+	}, 30*time.Second, 100*time.Millisecond)
+	status, err := runtimelock.Read(dataDir)
+	require.NoError(t, err)
+	require.Equal(t, serve.Process.Pid, status.Metadata.PID)
+	mcpClient := mcp.NewClient(&mcp.Implementation{Name: "restart-test", Version: "test"}, nil)
+	var session *mcp.ClientSession
+	require.Eventually(t, func() bool {
+		var err error
+		session, err = mcpClient.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: "http://" + addr + "/mcp"}, nil)
+		return err == nil
+	}, 30*time.Second, 100*time.Millisecond)
+	defer session.Close()
+	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "kenn_forge_list_repos"})
+	require.NoError(t, err)
+	require.False(t, result.IsError)
 }

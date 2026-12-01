@@ -29894,6 +29894,21 @@ paths:
       summary: Update repository preset
       tags:
         - Settings
+  /settings/restart:
+    post:
+      operationId: restart-server
+      responses:
+        "202":
+          description: Accepted
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      summary: Restart Forge
+      tags:
+        - Settings
   /snapshot:
     get:
       operationId: get-snapshot

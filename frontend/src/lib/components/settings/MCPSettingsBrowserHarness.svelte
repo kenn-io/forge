@@ -19,4 +19,4 @@
   });
 </script>
 
-<MCPSettings {mcp} {onUpdate} />
+<MCPSettings {mcp} {onUpdate} onRestarted={(settings) => onUpdate(settings.mcp)} />

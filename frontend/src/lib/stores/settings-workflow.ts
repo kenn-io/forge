@@ -1,4 +1,4 @@
-import { Context, Data, Effect, Layer, Option, Ref } from "effect";
+import { Context, Data, Effect, Layer, Option, Ref, Schedule, Stream } from "effect";
 import type {
   AddRepoInputBody,
   Agent,
@@ -40,6 +40,7 @@ export type RepoPreset = GeneratedRepoPreset;
 export type RepoPresetRepository = GeneratedRepoPresetRepository;
 type SettingsCommand =
   | { readonly _tag: "AwaitWrites" }
+  | { readonly _tag: "Restart" }
   | { readonly _tag: "Partial"; readonly request: () => UpdateSettingsRequest }
   | { readonly _tag: "Fleet"; readonly request: FleetSettingsUpdate }
   | { readonly _tag: "CreateRepoPreset"; readonly preset: RepoPreset }
@@ -111,7 +112,10 @@ export class SettingsMutationStateUncertainError extends Data.TaggedError("Setti
   readonly reconciliationFailure: SettingsTransportError;
 }> {}
 
+export class SettingsRestartTimeout extends Data.TaggedError("SettingsRestartTimeout")<{}> {}
+
 export type SettingsError =
+  | SettingsRestartTimeout
   | SettingsTransportError
   | CommandQueueClosed
   | RepoPromotionRollbackError
@@ -128,6 +132,7 @@ export class SettingsWorkflow extends Context.Service<
   SettingsWorkflow,
   {
     readonly readLocal: Effect.Effect<SettingsSnapshot, SettingsError>;
+    readonly restart: Effect.Effect<SettingsSnapshot, SettingsError>;
     readonly testACP: (
       command: string[],
       disableForgeTools: boolean,
@@ -436,6 +441,12 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
       }
       return yield* Effect.gen(function* () {
         switch (command._tag) {
+          case "Restart": {
+            yield* api
+              .execute("POST /settings/restart", (signal) => api.client.SettingsService.restartServer({ signal }))
+              .pipe(Effect.catchTag("TransientTransportError", () => Effect.void));
+            return { _tag: "WritesFinished" } as const;
+          }
           case "Partial": {
             const request = yield* Effect.sync(command.request);
             const settings = yield* runRecoverableSettingsMutation(
@@ -721,7 +732,30 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
               : Effect.die(new Error(`Settings command ${command._tag} returned ${result._tag}`)),
           ),
         );
+    const restart = queue.submit({ _tag: "Restart" }).pipe(
+      Effect.andThen(
+        Stream.fromEffectSchedule(
+          readLocal.pipe(
+            Effect.map(Option.some),
+            Effect.catch(() => Effect.succeed(Option.none<SettingsSnapshot>())),
+          ),
+          Schedule.spaced("750 millis"),
+        ).pipe(
+          Stream.filter(Option.isSome),
+          Stream.map((snapshot) => snapshot.value),
+          Stream.filter((snapshot) => !snapshot.mcp.restart_required),
+          Stream.runHead,
+          Effect.timeoutOption("4 minutes"),
+          Effect.flatMap((result) =>
+            Option.isNone(result) || Option.isNone(result.value)
+              ? Effect.fail(new SettingsRestartTimeout())
+              : Effect.succeed(result.value.value),
+          ),
+        ),
+      ),
+    );
     return {
+      restart,
       // Order after accepted saves, but let page teardown cancel the network read.
       readLocal: queue.submit({ _tag: "AwaitWrites" }).pipe(Effect.andThen(readLocal)),
       testACP: (command, disableForgeTools, env) =>
@@ -781,6 +815,8 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
 
 export function settingsErrorMessage(failure: SettingsError): string {
   switch (failure._tag) {
+    case "SettingsRestartTimeout":
+      return "Couldn't confirm Forge restarted. Check its log or try again.";
     case "ApiProblemError":
       return failure.problem.detail ?? failure.problem.title ?? "Failed to save settings";
     case "CommandQueueClosed":

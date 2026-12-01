@@ -1,5 +1,6 @@
 import { afterEach, assert, it, vi } from "@effect/vitest";
 import { Effect, Fiber, Layer } from "effect";
+import { TestClock } from "effect/testing";
 import { GeneratedApiLive } from "../api/generated-api.js";
 import type {
   SettingsResponse as GeneratedSettingsResponse,
@@ -26,6 +27,144 @@ const SettingsTestLayer = Layer.provideMerge(SettingsWorkflowLive, StartupTestLa
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+it.layer(SettingsTestLayer, { excludeTestServices: true })("restart", (it) => {
+  it.effect("restarts once and waits for the saved settings to become active", () =>
+    Effect.gen(function* () {
+      const settings = makeSettings();
+      let posts = 0;
+      let reads = 0;
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        if (request.method === "POST") {
+          posts++;
+          assert.strictEqual(new URL(request.url).pathname, "/api/v1/settings/restart");
+          return new Response(null, { status: 202 });
+        }
+        reads++;
+        return Response.json({ ...settings, mcp: { ...settings.mcp, restart_required: reads < 2 } });
+      });
+      const workflow = yield* SettingsWorkflow;
+      const result = yield* workflow.restart;
+      assert.strictEqual(posts, 1);
+      assert.strictEqual(reads, 2);
+      assert.isFalse(result.mcp.restart_required);
+    }),
+  );
+  it.effect("allows other saves while waiting for Forge to restart", () =>
+    Effect.gen(function* () {
+      const settings = makeSettings();
+      let releaseRead = () => {};
+      let markReadStarted = () => {};
+      const readStarted = new Promise<void>((resolve) => {
+        markReadStarted = resolve;
+      });
+      const readGate = new Promise<void>((resolve) => {
+        releaseRead = resolve;
+      });
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        if (request.method === "POST") return new Response(null, { status: 202 });
+        if (request.method === "PUT") return Response.json(settings);
+        markReadStarted();
+        await readGate;
+        return Response.json({ ...settings, mcp: { ...settings.mcp, restart_required: false } });
+      });
+      const workflow = yield* SettingsWorkflow;
+      const restarting = yield* Effect.forkChild(workflow.restart);
+      yield* Effect.promise(() => readStarted);
+      try {
+        const saved = yield* workflow.persist(() => ({ terminal: { font_size: 14 } }));
+        assert.deepStrictEqual(saved, settings);
+      } finally {
+        releaseRead();
+      }
+      yield* Fiber.join(restarting);
+    }),
+  );
+  it.effect("reconnects when the restart response is lost", () =>
+    Effect.gen(function* () {
+      const settings = makeSettings();
+      let posts = 0;
+      let reads = 0;
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        if (request.method === "POST") {
+          posts++;
+          throw new TypeError("response lost");
+        }
+        reads++;
+        return Response.json({ ...settings, mcp: { ...settings.mcp, restart_required: reads < 2 } });
+      });
+      const workflow = yield* SettingsWorkflow;
+      const result = yield* workflow.restart;
+      assert.strictEqual(posts, 1);
+      assert.strictEqual(reads, 2);
+      assert.isFalse(result.mcp.restart_required);
+    }),
+  );
+  it.effect(
+    "continues polling after a transient read error",
+    () =>
+      Effect.gen(function* () {
+        const settings = makeSettings();
+        let posts = 0;
+        let reads = 0;
+        vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+          const request = input instanceof Request ? input : new Request(input, init);
+          if (request.method === "POST") {
+            posts++;
+            return new Response(null, { status: 202 });
+          }
+          reads++;
+          if (reads <= 3) throw new TypeError("connection lost");
+          return Response.json({ ...settings, mcp: { ...settings.mcp, restart_required: reads === 4 } });
+        });
+        const workflow = yield* SettingsWorkflow;
+        const result = yield* workflow.restart;
+        assert.strictEqual(posts, 1);
+        assert.strictEqual(reads, 5);
+        assert.isFalse(result.mcp.restart_required);
+      }),
+    10000,
+  );
+});
+
+it.layer(SettingsTestLayer, { buildPerTest: true })("restart timeout", (it) => {
+  it.effect("reports a timeout when Forge has not returned after four minutes", () =>
+    Effect.gen(function* () {
+      let posts = 0;
+      let markReadStarted = () => {};
+      const readStarted = new Promise<void>((resolve) => {
+        markReadStarted = resolve;
+      });
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        if (request.method === "POST") {
+          posts++;
+          return new Response(null, { status: 202 });
+        }
+        markReadStarted();
+        return new Promise<Response>((_resolve, reject) => {
+          request.signal.addEventListener("abort", () => reject(request.signal.reason), { once: true });
+        });
+      });
+      const workflow = yield* SettingsWorkflow;
+      const restart = yield* Effect.forkChild(Effect.flip(workflow.restart));
+      yield* Effect.promise(() => readStarted);
+      yield* TestClock.adjust("239 seconds");
+      assert.isUndefined(restart.pollUnsafe());
+      yield* TestClock.adjust("1 second");
+      const failure = yield* Fiber.join(restart);
+      assert.strictEqual(failure._tag, "SettingsRestartTimeout");
+      assert.strictEqual(
+        settingsErrorMessage(failure),
+        "Couldn't confirm Forge restarted. Check its log or try again.",
+      );
+      assert.strictEqual(posts, 1);
+    }),
+  );
 });
 
 it.layer(SettingsTestLayer)("ordered settings writes", (it) => {

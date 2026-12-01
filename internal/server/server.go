@@ -97,6 +97,7 @@ type (
 )
 
 type ServerOptions struct {
+	Restart                            func()
 	Devboxes                           *devbox.Connections
 	ExecutionWorker                    bool
 	DaemonAccess                       authapi.DaemonAccessOptions

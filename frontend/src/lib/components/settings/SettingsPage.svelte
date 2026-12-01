@@ -420,6 +420,9 @@
               onUpdate={(mcp) => {
                 settings = { ...settings!, mcp };
               }}
+              onRestarted={(snapshot) => {
+                settings = { ...settings!, mcp: snapshot.mcp, fleet: snapshot.fleet };
+              }}
             />
               {/if}
             </SettingsSection>

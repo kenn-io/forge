@@ -13757,6 +13757,7 @@ type ClientInterface interface {
 	CreateRepoPresetWithResponse(ctx context.Context, options *CreateRepoPresetRequestOptions, reqEditors ...runtime.RequestEditorFn) (*CreateRepoPresetResp, error)
 	DeleteRepoPresetWithResponse(ctx context.Context, options *DeleteRepoPresetRequestOptions, reqEditors ...runtime.RequestEditorFn) (*DeleteRepoPresetResp, error)
 	UpdateRepoPresetWithResponse(ctx context.Context, options *UpdateRepoPresetRequestOptions, reqEditors ...runtime.RequestEditorFn) (*UpdateRepoPresetResp, error)
+	RestartServerWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*RestartServerResp, error)
 	GetSnapshotWithResponse(ctx context.Context, options *GetSnapshotRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetSnapshotResp, error)
 	GetSnapshotAggregateWithResponse(ctx context.Context, options *GetSnapshotAggregateRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetSnapshotAggregateResp, error)
 	GetSnapshotRawWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetSnapshotRawResp, error)
@@ -39126,6 +39127,59 @@ func (c *Client) UpdateRepoPresetWithResponse(ctx context.Context, options *Upda
 	}
 }
 
+// RestartServer Restart Forge
+func (c *Client) RestartServerWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*RestartServerResp, error) {
+	var err error
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/settings/restart",
+		Method:     "POST",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/settings/restart")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &RestartServerResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
+		problem := new(RestartServerErrorResponse)
+		if err := json.Unmarshal(resp.Content, problem); err != nil {
+			return out, fmt.Errorf("decode API error response: %w", err)
+		}
+		out.Error = problem
+	}
+	switch resp.StatusCode {
+	case 202:
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(RestartServerErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "RestartServerErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
 // GetSnapshot Read the workspace snapshot
 func (c *Client) GetSnapshotWithResponse(ctx context.Context, options *GetSnapshotRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetSnapshotResp, error) {
 	var err error
@@ -49834,6 +49888,20 @@ func (c *Client) UpdateRepoPresetRaw(ctx context.Context, httpClient *http.Clien
 	return httpClient.Do(req)
 }
 
+// RestartServerRaw returns an unread response. The caller must close its body.
+func (c *Client) RestartServerRaw(ctx context.Context, httpClient *http.Client, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/settings/restart",
+		Method:     "POST",
+	}
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return httpClient.Do(req)
+}
+
 // GetSnapshotRaw returns an unread response. The caller must close its body.
 func (c *Client) GetSnapshotRaw(ctx context.Context, httpClient *http.Client, options *GetSnapshotRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
@@ -57705,6 +57773,21 @@ func NewUpdateRepoPresetRequest(ctx context.Context, baseURL string, options *Up
 	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 }
 
+// NewRestartServerRequest constructs a typed request for a caller-owned transport.
+func NewRestartServerRequest(ctx context.Context, baseURL string, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
+	apiClient, err := runtime.NewAPIClient(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	c := NewClient(apiClient)
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/settings/restart",
+		Method:     "POST",
+	}
+	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+}
+
 // NewGetSnapshotRequest constructs a typed request for a caller-owned transport.
 func NewGetSnapshotRequest(ctx context.Context, baseURL string, options *GetSnapshotRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
 	apiClient, err := runtime.NewAPIClient(baseURL)
@@ -64361,6 +64444,8 @@ type UpdateRepoPresetResponse = SettingsResponse
 
 type UpdateRepoPresetErrorResponse = ProblemError
 
+type RestartServerErrorResponse = ProblemError
+
 type GetSnapshotResponse = Snapshot
 
 type GetSnapshotErrorResponse = ProblemError
@@ -67980,6 +68065,14 @@ type UpdateRepoPresetResp struct {
 	Error                             *UpdateRepoPresetErrorResponse
 	JSON200                           *UpdateRepoPresetResponse
 	ApplicationProblemPlusJSONDefault *UpdateRepoPresetErrorResponse
+}
+
+type RestartServerResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	Error                             *RestartServerErrorResponse
+	ApplicationProblemPlusJSONDefault *RestartServerErrorResponse
 }
 
 type GetSnapshotResp struct {

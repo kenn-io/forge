@@ -164,6 +164,8 @@ func main() {
 	os.Exit(runMain())
 }
 
+var errRestartRequested = errors.New("restart requested")
+
 func runMain() int {
 	closeLog, err := configureLogging(os.Stderr)
 	if err != nil {
@@ -380,9 +382,14 @@ func detachRuntimeSessionsForRestart(executionWorker bool) bool {
 }
 
 func run(opts serve.Options) error {
-	return runWithTelemetry(context.Background(), opts, func(opts telemetry.Options) telemetry.Client {
-		return telemetry.NewReporterOrDisabled(opts)
-	})
+	for {
+		err := runWithTelemetry(context.Background(), opts, func(opts telemetry.Options) telemetry.Client {
+			return telemetry.NewReporterOrDisabled(opts)
+		})
+		if !errors.Is(err, errRestartRequested) {
+			return err
+		}
+	}
 }
 
 func runWithTelemetry(parent context.Context, opts serve.Options, newReporter func(telemetry.Options) telemetry.Client) error {
@@ -437,6 +444,8 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 		syscall.SIGINT,
 		syscall.SIGTERM,
 	)
+	ctx, cancelRestart := context.WithCancelCause(ctx)
+	defer cancelRestart(nil)
 	stopSignalsOnce := sync.OnceFunc(stopSignals)
 	defer stopSignalsOnce()
 
@@ -745,6 +754,9 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 
 	if ctx.Err() != nil {
 		slog.Info("shutting down")
+		if errors.Is(context.Cause(ctx), errRestartRequested) {
+			return errRestartRequested
+		}
 		return nil
 	}
 
@@ -930,6 +942,7 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 		database, syncer, cloneMgr, assets,
 		cfg, configPath, server.ServerOptions{
 			ExecutionWorker:                  cfg.ExecutionWorker.Enabled,
+			Restart:                          func() { cancelRestart(errRestartRequested) },
 			Devboxes:                         devboxConnections,
 			DaemonAccess:                     daemonAccess,
 			FederationCredentials:            federationCredentials,
@@ -1052,6 +1065,9 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 	select {
 	case <-ctx.Done():
 		slog.Info("shutting down")
+		if errors.Is(context.Cause(ctx), errRestartRequested) {
+			return errRestartRequested
+		}
 		return nil
 	case err := <-profilerSrvDone(profilerSrv):
 		return fmt.Errorf("profiler: %w", err)

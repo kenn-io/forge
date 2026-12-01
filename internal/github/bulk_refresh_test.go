@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -347,4 +348,58 @@ func TestIndexSyncGraphQLRetryAfterRetainsWait(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRunOnceGraphQLRetryAfterAcrossRepositories(t *testing.T) {
+	ctx := t.Context()
+	d := openTestDB(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	registry := NewQuotaRegistry()
+	registry.SetClock(func() time.Time { return now })
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			w.Header().Set("Retry-After", "120")
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		var request struct {
+			Query string `json:"query"`
+		}
+		if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&request)) {
+			return
+		}
+		connection := "pullRequests"
+		if strings.Contains(request.Query, "issues(first:") {
+			connection = "issues"
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"data":{"repository":{"%s":{"totalCount":0,"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}`, connection)
+	}))
+	t.Cleanup(server.Close)
+	var repos []RepoRef
+	for _, name := range []string{"repo-a", "repo-b", "repo-c"} {
+		repo := RepoRef{Owner: "owner", Name: name, PlatformHost: "github.com", Key: platform.RepositoryIDKey(testRepoID("owner", name))}
+		_, err := reposeed.Seed(ctx, d, db.RepoIdentity{Platform: "github", PlatformHost: repo.PlatformHost, Key: repo.Key, Owner: repo.Owner, Name: repo.Name})
+		require.NoError(t, err)
+		repos = append(repos, repo)
+	}
+	mock := &detailTrackingClient{}
+	mock.openPRs = []*gh.PullRequest{buildOpenPR(1, now)}
+	fetcher := NewGraphQLFetcher(testTokenSource("token"), "github.com", nil, nil,
+		WithGraphQLEndpointForTesting(server.URL), WithGraphQLQuotaAccounting(registry, quotaTestApp))
+	syncer := NewSyncer(map[string]Client{"github.com": mock}, d, nil, repos, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	syncer.SetParallelism(1)
+	syncer.SetFetchers(map[string]*GraphQLFetcher{"github.com": fetcher})
+	syncer.RunOnce(ctx)
+	assert.EqualValues(t, 1, calls.Load())
+	for _, repo := range repos {
+		pr, err := d.GetMergeRequest(ctx, "github", "github.com", repo.Owner, repo.Name, 1)
+		require.NoError(t, err)
+		require.NotNil(t, pr, "REST index should preserve %s", repo.Name)
+	}
+	now = now.Add(121 * time.Second)
+	syncer.runOnce(ctx, true, nil, nil)
+	assert.Greater(t, calls.Load(), int32(1))
 }

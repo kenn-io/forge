@@ -93,36 +93,36 @@ describe("pulls store display order", () => {
     expect(get).toHaveBeenLastCalledWith(expected, expect.anything());
   });
 
-  it.each([
-    { name: "starts a load across repository groups", scrolling: false, changeSelection: false },
-    { name: "joins a scroll load", scrolling: true, changeSelection: false },
-    { name: "keeps a changed selection during a scroll load", scrolling: true, changeSelection: true },
-  ])("$name", async ({ scrolling, changeSelection }) => {
-    const rows = Array.from({ length: 202 }, (_, index) =>
-      pull(index + 1, index === 0 || index === 200 ? "api" : "web", "2026-05-20T15:00:00Z"),
+  it("loads more open pulls on request", async () => {
+    const rows = Array.from({ length: 201 }, (_, index) => pull(index + 1, "api", "2026-05-20T15:00:00Z"));
+    const get = vi.fn(async (query?: PullsParams) => rows.slice(0, query?.limit));
+    const store = createPullsStore({ client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }) });
+    await loadPulls(store);
+    store.loadMorePulls();
+    await vi.waitFor(() => expect(store.getPulls()).toHaveLength(201));
+    expect(get).toHaveBeenLastCalledWith({ state: "open", limit: 400 }, expect.anything());
+  });
+
+  it("keeps an unloaded selection and navigates from a filtered loaded selection", async () => {
+    const rows = Array.from({ length: 200 }, (_, index) =>
+      pull(index + 1, "api", "2026-05-20T15:00:00Z", { IsDraft: index === 1 }),
     );
     const reply = Promise.withResolvers<PullRequest[]>();
-    const get = vi.fn(async (query?: PullsParams) =>
-      query?.limit === 400 ? reply.promise : rows.slice(0, query?.limit),
-    );
-    const store = createPullsStore({
-      client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }),
-      getGroupByRepo: () => true,
-    });
+    const get = vi.fn(async () => rows);
+    const store = createPullsStore({ client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }) });
     await loadPulls(store);
-    store.selectPR("acme", "web", 200, "github", "github.com", "acme/web");
-    if (scrolling) {
-      store.loadMorePulls();
-      await vi.waitFor(() => expect(store.isLoadingMore()).toBe(true));
-    }
-    const onSelected = vi.fn();
-    store.selectNextPR(onSelected);
-    expect(onSelected).not.toHaveBeenCalled();
-    if (changeSelection) store.selectPR("acme", "web", 10, "github", "github.com", "acme/web");
-    reply.resolve(rows);
-    await vi.waitFor(() => expect(store.getPulls()).toHaveLength(202));
-    expect(store.getSelectedPR()?.number).toBe(changeSelection ? 10 : 201);
-    expect(onSelected).toHaveBeenCalledTimes(changeSelection ? 0 : 1);
+    store.selectPR("acme", "api", 201, "github", "github.com", "acme/api");
+    store.selectNextPR();
+    store.selectPrevPR();
+    expect(store.getSelectedPR()?.number).toBe(201);
+
+    store.selectPR("acme", "api", 1, "github", "github.com", "acme/api");
+    get.mockImplementationOnce(() => reply.promise);
+    store.setAttributeFilters(["draft"]);
+    store.selectNextPR();
+    expect(store.getSelectedPR()?.number).toBe(2);
+    reply.resolve([rows[1]!]);
+    await vi.waitFor(() => expect(store.isLoading()).toBe(false));
   });
 
   it("keeps the grown page during polls and reconciliation", async () => {

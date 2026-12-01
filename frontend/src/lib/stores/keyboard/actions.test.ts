@@ -106,17 +106,6 @@ describe("defaultActions", () => {
     window.history.replaceState(null, "", "/");
   });
 
-  it("routes to the selected pull when next selection completes", () => {
-    const selectNextPR = vi.fn<(callback: () => void) => void>();
-    setStoreInstances(() => ({ pulls: { selectNextPR, getSelectedPR: () => selected } }) as never);
-    navigate("/pulls/github/octo/repo/2");
-
-    command("go.next").handler(ctx("pulls"));
-    expect(locationPath()).toBe("/pulls/github/octo/repo/2");
-    selectNextPR.mock.calls[0]![0]();
-    expect(locationPath()).toBe("/pulls/github/octo/repo/1");
-  });
-
   it("keeps the Pull requests list command palette-only", () => {
     window.history.replaceState(null, "", "/issues");
     const action = command("nav.pulls.list");

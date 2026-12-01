@@ -896,6 +896,8 @@ func TestUpsertNotificationsReadAfterQueuedAttempt(t *testing.T) {
 		{name: "failed read and unchanged empty comment URL in same second", sent: true, sameSecond: true},
 		{name: "failed read and changed comment URL in same second", sent: true, unread: true, sameSecond: true, changedURL: true},
 		{name: "unread changed comment URL in same second", sent: true, unread: true, sameSecond: true, changedURL: true, remoteUnread: true},
+		{name: "unread changed comment URL before send", unread: true, sameSecond: true, changedURL: true, remoteUnread: true},
+		{name: "upstream read changed comment URL before send", sameSecond: true, changedURL: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require := require.New(t)
@@ -920,7 +922,9 @@ func TestUpsertNotificationsReadAfterQueuedAttempt(t *testing.T) {
 				require.True(started)
 			}
 			nextAttempt := queuedAt.Add(time.Minute)
-			require.NoError(d.MarkNotificationAckPropagationResult(t.Context(), items[0].ID, &queuedAt, now, nil, "timeout", &nextAttempt))
+			if tc.sent || !tc.sameSecond {
+				require.NoError(d.MarkNotificationAckPropagationResult(t.Context(), items[0].ID, &queuedAt, now, nil, "timeout", &nextAttempt))
+			}
 			remote := notificationFixture("mention", "mention", now.Add(30*time.Second))
 			if tc.sameSecond {
 				remote.SourceUpdatedAt = now
@@ -945,7 +949,14 @@ func TestUpsertNotificationsReadAfterQueuedAttempt(t *testing.T) {
 				assert.Nil(items[0].SourceAckLastAttemptAt)
 				assert.Nil(items[0].SourceAckNextAttemptAt)
 			}
-			if tc.unread {
+			if tc.unread && !tc.sent {
+				_, err = d.QueueNotificationIDsRead(t.Context(), []int64{items[0].ID}, queuedAt.Add(time.Minute))
+				require.NoError(err)
+				items, err = d.ListNotifications(t.Context(), ListNotificationsOpts{State: "unread"})
+				require.NoError(err)
+				assert.Empty(items)
+			}
+			if tc.unread && tc.sent {
 				remote.Unread = false
 				require.NoError(d.UpsertNotifications(t.Context(), []Notification{remote}))
 				items, err = d.ListNotifications(t.Context(), ListNotificationsOpts{State: "unread"})

@@ -211,8 +211,8 @@ func upsertNotificationsTx(ctx context.Context, tx *sql.Tx, notifications []Noti
 		// A changed comment URL can reveal new activity within the same provider second.
 		result, err := tx.ExecContext(ctx, `UPDATE forge_notification_items SET source_ack_generation_at = NULL, source_ack_queued_at = NULL, source_ack_synced_at = NULL,
 			source_ack_error = '', source_ack_attempts = 0, source_ack_last_attempt_at = NULL, source_ack_next_attempt_at = NULL, done_at = NULL, done_reason = ''
-			WHERE platform = ? AND platform_host = ? AND platform_notification_id = ? AND source_ack_uncertain != 0 AND source_ack_queued_at IS NOT NULL
-			AND source_updated_at = ? AND ? != '' AND subject_latest_comment_url != ?`, n.Platform, n.PlatformHost, n.PlatformNotificationID, n.SourceUpdatedAt, n.SubjectLatestCommentURL, n.SubjectLatestCommentURL)
+			WHERE platform = ? AND platform_host = ? AND platform_notification_id = ? AND source_ack_queued_at IS NOT NULL AND (source_ack_uncertain != 0 OR ?)
+			AND source_updated_at = ? AND ? != '' AND subject_latest_comment_url != ?`, n.Platform, n.PlatformHost, n.PlatformNotificationID, n.Unread, n.SourceUpdatedAt, n.SubjectLatestCommentURL, n.SubjectLatestCommentURL)
 		if err != nil {
 			return fmt.Errorf("reopen notification %s acknowledgement: %w", n.PlatformNotificationID, err)
 		}

@@ -527,37 +527,49 @@ func TestArchiveStartFullPromotesDiscoveryAndPreservesResumedProgress(t *testing
 	t.Parallel()
 
 	assert := assert.New(t)
-	require := newRequire(t)
+	req := require.New(t)
 	d := openTestDB(t)
 	ctx := t.Context()
 	now := archiveTestTime()
 	repoID := insertTestRepo(t, d, "acme", "widget")
-	require.NoError(d.EnsureDiscoveryArchives(ctx, []int64{repoID}, now))
+	transientRepoID := insertTestRepo(t, d, "acme", "transient")
+	req.NoError(d.EnsureDiscoveryArchives(ctx, []int64{repoID, transientRepoID}, now))
 	_, err := d.WriteDB().ExecContext(ctx, `
 		UPDATE forge_archive_repos
 		SET maintenance_watermark = ?,
 			last_error_code = 'repository_blocked', last_error_detail = 'retry me', next_retry_at = NULL
 		WHERE repo_id = ?`, now.Add(-time.Hour), repoID)
-	require.NoError(err)
+	req.NoError(err)
+	_, err = d.WriteDB().ExecContext(ctx, `
+		UPDATE forge_archive_repos
+		SET last_error_code = 'transient', last_error_detail = 'retry me', next_retry_at = ?
+		WHERE repo_id = ?`, now.Add(time.Hour), transientRepoID)
+	req.NoError(err)
 	_, err = d.WriteDB().ExecContext(ctx, `
 		UPDATE forge_archive_repo_scans
 		SET next_cursor = 'issues-next', status = 'running', page_count = 1
 		WHERE repo_id = ? AND scan = 'issue_inventory'`, repoID)
-	require.NoError(err)
+	req.NoError(err)
 	_, err = d.WriteDB().ExecContext(ctx, `
 		UPDATE forge_archive_repo_scans
 		SET next_cursor = 'mrs-next', status = 'running', page_count = 1
 		WHERE repo_id = ? AND scan = 'merge_request_inventory'`, repoID)
-	require.NoError(err)
+	req.NoError(err)
 	insertArchiveItemForTest(t, d, repoID, ArchiveItemTypeIssue, 7, now.Add(-2*time.Hour))
 	insertArchiveItemForTest(t, d, repoID, ArchiveItemTypeMergeRequest, 8, now.Add(-time.Hour))
 	insertArchiveProgressForTest(t, d, repoID, ArchiveItemTypeIssue, 7, ArchiveDatasetLookup, ArchiveDatasetProgressComplete)
 	insertArchiveProgressForTest(t, d, repoID, ArchiveItemTypeMergeRequest, 8, ArchiveDatasetLookup, ArchiveDatasetProgressFailed)
 
-	require.NoError(d.StartFullArchives(ctx, []int64{repoID}, now.Add(2*time.Hour)))
+	req.NoError(d.StartFullArchives(ctx, []int64{repoID, transientRepoID}, now.Add(2*time.Hour)))
+	transientStates, err := d.ListArchiveRepoStates(ctx, []int64{transientRepoID})
+	req.NoError(err)
+	req.Len(transientStates, 1)
+	assert.Nil(transientStates[0].LastErrorCode)
+	assert.Nil(transientStates[0].LastErrorDetail)
+	assert.Nil(transientStates[0].NextRetryAt)
 	states, err := d.ListArchiveRepoStates(ctx, []int64{repoID})
-	require.NoError(err)
-	require.Len(states, 1)
+	req.NoError(err)
+	req.Len(states, 1)
 	state := states[0]
 	assert.Equal(ArchiveCollectionModeFull, state.CollectionMode)
 	assert.Equal(ArchiveOperatorStateActive, state.OperatorState)
@@ -578,17 +590,17 @@ func TestArchiveStartFullPromotesDiscoveryAndPreservesResumedProgress(t *testing
 		SET operator_state = 'paused', maintenance_succeeded_at = ?,
 			last_error_code = 'repository_blocked', last_error_detail = 'detail', next_retry_at = NULL
 		WHERE repo_id = ?`, now.Add(3*time.Hour), repoID)
-	require.NoError(err)
+	req.NoError(err)
 	_, err = d.WriteDB().ExecContext(ctx, `
 		UPDATE forge_archive_repo_scans SET status = 'complete'
 		WHERE repo_id = ? AND scan = 'issue_inventory'`, repoID)
-	require.NoError(err)
+	req.NoError(err)
 	_, err = d.WriteDB().ExecContext(ctx,
 		`UPDATE forge_archive_dataset_progress SET status = 'complete' WHERE repo_id = ?`, repoID)
-	require.NoError(err)
-	require.NoError(d.StartFullArchives(ctx, []int64{repoID}, now.Add(5*time.Hour)))
+	req.NoError(err)
+	req.NoError(d.StartFullArchives(ctx, []int64{repoID}, now.Add(5*time.Hour)))
 	resumed, err := d.ListArchiveRepoStates(ctx, []int64{repoID})
-	require.NoError(err)
+	req.NoError(err)
 	assert.Equal(ArchiveOperatorStateActive, resumed[0].OperatorState)
 	assert.True(resumed[0].IssueInventory.Complete())
 	assert.Equal(now.Add(3*time.Hour), *resumed[0].MaintenanceSucceededAt)

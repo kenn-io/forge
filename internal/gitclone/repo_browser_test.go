@@ -2,10 +2,8 @@ package gitclone
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
-	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -211,9 +209,9 @@ func TestEnsureRepoBrowserCloneSkipsPullRefsAndFetchesOnce(t *testing.T) {
 
 	fetchOut, err := mgr.git(t.Context(), clonePath, "config", "--get-all", "remote.origin.fetch")
 	require.NoError(err)
-	assert.Equal([]string{remoteTrackingRefspec}, strings.Fields(string(fetchOut)))
+	assert.Equal(defaultRefspecs(), strings.Fields(string(fetchOut)))
 
-	// A subsequent refresh picks up new branches and tags without fetching refs/pull/*.
+	// A subsequent browser refresh picks up new branches and tags without fetching refs/pull/*.
 	commitTestRun(t, work, "git", "checkout", "-b", "next", mainSHA)
 	require.NoError(os.WriteFile(filepath.Join(work, "next.txt"), []byte("next\n"), 0o644))
 	commitTestRun(t, work, "git", "add", ".")
@@ -232,33 +230,188 @@ func TestEnsureRepoBrowserCloneSkipsPullRefsAndFetchesOnce(t *testing.T) {
 	pullRefsOut, err = mgr.git(t.Context(), clonePath, "for-each-ref", "refs/pull")
 	require.NoError(err)
 	assert.Empty(strings.TrimSpace(string(pullRefsOut)))
+
+	// A normal EnsureClone later fetches refs/pull/* into the same bare clone.
+	require.NoError(mgr.EnsureClone(t.Context(), repo.Provider, repo.Host, repo.Owner, repo.Name, repo.RemoteURL))
+	pullRefsOut, err = mgr.git(t.Context(), clonePath, "for-each-ref", "--format=%(refname)", "refs/pull")
+	require.NoError(err)
+	assert.Contains(string(pullRefsOut), "refs/pull/1/head")
+	assert.Contains(string(pullRefsOut), "refs/pull/2/head")
 }
 
-func TestRefreshRepoBrowserClonePrunesLegacyPullRefs(t *testing.T) {
+func TestEnsureRepoBrowserCloneReusesExistingMainClone(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
-	mgr, repo, work := setupRepoBrowserTestRepo(t)
-	mainSHA := gitSHA(t, work, "main")
+	dir := t.TempDir()
+	remote := filepath.Join(dir, "remote.git")
+	commitTestRun(t, dir, "git", "init", "--bare", "--initial-branch=main", remote)
 
+	work := filepath.Join(dir, "work")
+	commitTestRun(t, dir, "git", "clone", remote, work)
+	commitTestRun(t, work, "git", "config", "user.email", "alice@example.com")
+	commitTestRun(t, work, "git", "config", "user.name", "Alice")
+	require.NoError(os.WriteFile(filepath.Join(work, "README.md"), []byte("# Existing\n"), 0o644))
+	commitTestRun(t, work, "git", "add", ".")
+	commitTestRun(t, work, "git", "commit", "-m", "initial")
+	mainSHA := gitSHA(t, work, "HEAD")
+	commitTestRun(t, work, "git", "push", "origin", "main")
+
+	clonesDir := filepath.Join(dir, "clones")
+	key := providerplatform.RepositoryIDKey(4242)
+	idCtx := WithRepositoryIdentity(t.Context(), providerplatform.RepositoryIdentity{
+		Provider:     "github",
+		PlatformHost: "github.com",
+		Key:          key,
+	})
+	seedMgr := New(clonesDir, nil)
+	require.NoError(seedMgr.EnsureClone(idCtx, "github", "github.com", "acme", "widgets", remote))
+	mainPath, err := seedMgr.ClonePathForContext(idCtx, "github", "github.com", "acme", "widgets")
+	require.NoError(err)
+
+	routes := &callbackRepoBrowserRouteResolver{}
+	mgr := New(clonesDir, routes)
+	repo := RepoBrowserRepoRef{
+		Provider:  "github",
+		Host:      "github.com",
+		Owner:     "acme",
+		Name:      "widgets",
+		RepoPath:  "acme/widgets",
+		Key:       key,
+		RemoteURL: remote,
+	}
+
+	// An unvisited main clone is not registered for scheduled browser tag refreshes.
+	registered, err := mgr.RegisterExistingRepoBrowserClone(t.Context(), repo)
+	require.NoError(err)
+	assert.False(registered)
+
+	// Opening the repo browser reuses the existing main clone with zero networked Git calls.
+	require.NoError(mgr.EnsureRepoBrowserClone(t.Context(), repo))
+	assert.Equal(int64(0), routes.calls.Load())
+
+	browserPath, err := mgr.repoBrowserClonePath(repo)
+	require.NoError(err)
+	assert.Equal(mainPath, browserPath)
+
+	blob, err := mgr.ReadRepoBrowserBlob(
+		t.Context(), repo,
+		RepoBrowserRef{Type: RepoBrowserRefCommit, SHA: mainSHA},
+		"README.md",
+	)
+	require.NoError(err)
+	assert.Equal("# Existing\n", blob.Content)
+
+	// Once visited in the browser, startup seeding registers it for refresh.
+	restarted := New(clonesDir, nil)
+	registered, err = restarted.RegisterExistingRepoBrowserClone(t.Context(), repo)
+	require.NoError(err)
+	assert.True(registered)
+}
+
+func TestEnsureRepoBrowserCloneMaterializesMissingOriginRefs(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	dir := t.TempDir()
+	remote := filepath.Join(dir, "remote.git")
+	commitTestRun(t, dir, "git", "init", "--bare", "--initial-branch=main", remote)
+
+	work := filepath.Join(dir, "work")
+	commitTestRun(t, dir, "git", "clone", remote, work)
+	commitTestRun(t, work, "git", "config", "user.email", "alice@example.com")
+	commitTestRun(t, work, "git", "config", "user.name", "Alice")
+	require.NoError(os.WriteFile(filepath.Join(work, "README.md"), []byte("# Bare\n"), 0o644))
+	commitTestRun(t, work, "git", "add", ".")
+	commitTestRun(t, work, "git", "commit", "-m", "initial")
+	mainSHA := gitSHA(t, work, "HEAD")
+	commitTestRun(t, work, "git", "push", "origin", "main")
+
+	clonesDir := filepath.Join(dir, "clones")
+	routes := &callbackRepoBrowserRouteResolver{}
+	mgr := New(clonesDir, routes)
+	repo := RepoBrowserRepoRef{
+		Provider:  "github",
+		Host:      "github.com",
+		Owner:     "acme",
+		Name:      "widgets",
+		RepoPath:  "acme/widgets",
+		RemoteURL: remote,
+	}
 	clonePath, err := mgr.repoBrowserClonePath(repo)
 	require.NoError(err)
-	_, err = mgr.git(t.Context(), clonePath, "config", "--add", "remote.origin.fetch", pullRefspec)
-	require.NoError(err)
-	_, err = mgr.git(t.Context(), clonePath, "update-ref", "refs/pull/42/head", mainSHA)
-	require.NoError(err)
+	require.NoError(os.MkdirAll(filepath.Dir(clonePath), 0o755))
+	// Seed a plain bare clone with only refs/heads/* (no refs/remotes/origin/*).
+	commitTestRun(t, dir, "git", "clone", "--bare", remote, clonePath)
 
 	require.NoError(mgr.EnsureRepoBrowserClone(t.Context(), repo))
-	fetchOut, err := mgr.git(t.Context(), clonePath, "config", "--get-all", "remote.origin.fetch")
-	require.NoError(err)
-	assert.Equal([]string{remoteTrackingRefspec}, strings.Fields(string(fetchOut)))
+	assert.Equal(int64(0), routes.calls.Load())
 
-	require.NoError(mgr.RefreshRepoBrowserClone(t.Context(), repo))
-	pullRefsOut, err := mgr.git(t.Context(), clonePath, "for-each-ref", "refs/pull")
+	refs, defRef, truncated, err := mgr.ListRepoBrowserRefs(t.Context(), repo, "")
 	require.NoError(err)
-	assert.Empty(strings.TrimSpace(string(pullRefsOut)))
-	fetchOut, err = mgr.git(t.Context(), clonePath, "config", "--get-all", "remote.origin.fetch")
+	assert.False(truncated)
+	assert.Equal(RepoBrowserRef{Type: RepoBrowserRefBranch, Name: "main", SHA: mainSHA}, defRef)
+	assert.Contains(refs, defRef)
+
+	// Deleting refs/remotes/origin/HEAD (as if remote set-head failed transiently)
+	// is repaired locally without overwriting existing origin tracking refs.
+	commitTestRun(t, clonePath, "git", "symbolic-ref", "-d", "refs/remotes/origin/HEAD")
+	require.NoError(mgr.EnsureRepoBrowserClone(t.Context(), repo))
+	assert.Equal(int64(0), routes.calls.Load())
+
+	_, defRef, _, err = mgr.ListRepoBrowserRefs(t.Context(), repo, "")
 	require.NoError(err)
-	assert.Equal([]string{remoteTrackingRefspec}, strings.Fields(string(fetchOut)))
+	assert.Equal(RepoBrowserRef{Type: RepoBrowserRefBranch, Name: "main", SHA: mainSHA}, defRef)
+}
+
+func TestEnsureRepoBrowserCloneUnshallowsShallowMainClone(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	dir := t.TempDir()
+	remote := filepath.Join(dir, "remote.git")
+	commitTestRun(t, dir, "git", "init", "--bare", "--initial-branch=main", remote)
+
+	work := filepath.Join(dir, "work")
+	commitTestRun(t, dir, "git", "clone", remote, work)
+	commitTestRun(t, work, "git", "config", "user.email", "alice@example.com")
+	commitTestRun(t, work, "git", "config", "user.name", "Alice")
+	for i := 1; i <= 4; i++ {
+		require.NoError(os.WriteFile(filepath.Join(work, "README.md"), fmt.Appendf(nil, "v%d\n", i), 0o644))
+		commitTestRun(t, work, "git", "add", ".")
+		commitTestRun(t, work, "git", "commit", "-m", fmt.Sprintf("commit %d", i))
+	}
+	commitTestRun(t, work, "git", "push", "origin", "main")
+
+	routes := &callbackRepoBrowserRouteResolver{}
+	mgr := New(filepath.Join(dir, "clones"), routes)
+	repo := RepoBrowserRepoRef{
+		Provider:  "github",
+		Host:      "github.com",
+		Owner:     "acme",
+		Name:      "widgets",
+		RepoPath:  "acme/widgets",
+		Key:       providerplatform.RepositoryIDKey(5151),
+		RemoteURL: remote,
+	}
+	clonePath, err := mgr.repoBrowserClonePath(repo)
+	require.NoError(err)
+	require.NoError(os.MkdirAll(filepath.Dir(clonePath), 0o755))
+	commitTestRun(t, dir, "git", "clone", "--bare", "--depth=1", "--no-local", remote, clonePath)
+	commitTestRun(t, clonePath, "git", "update-ref", "refs/remotes/origin/main", "refs/heads/main")
+	require.FileExists(filepath.Join(clonePath, "shallow"))
+
+	require.NoError(mgr.EnsureRepoBrowserClone(t.Context(), repo))
+	assert.NoFileExists(filepath.Join(clonePath, "shallow"))
+
+	history, err := mgr.RepoBrowserFileHistory(
+		t.Context(), repo,
+		RepoBrowserRef{Type: RepoBrowserRefBranch, Name: "main"},
+		"README.md",
+	)
+	require.NoError(err)
+	assert.Len(history, 4)
+
+	callsAfterUnshallow := routes.calls.Load()
+	require.NoError(mgr.EnsureRepoBrowserClone(t.Context(), repo))
+	assert.Equal(callsAfterUnshallow, routes.calls.Load())
 }
 
 func TestRefreshRepoBrowserCloneRequiresGiteaHTTPAcknowledgement(t *testing.T) {
@@ -340,7 +493,7 @@ func TestRefreshRepoBrowserClonesUsesSeededExistingClones(t *testing.T) {
 	assert.Equal(updatedSHA, resolved.SHA)
 }
 
-func TestRepoBrowserReadContinuesWhileStagingRefreshFetches(t *testing.T) {
+func TestRepoBrowserReadContinuesWhileRefreshFetches(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
 	mgr, repo, initialSHA, _ := setupRepoBrowserPendingUpdateTest(t)
@@ -359,31 +512,13 @@ func TestRepoBrowserReadContinuesWhileStagingRefreshFetches(t *testing.T) {
 	}()
 	<-routes.started
 
-	readWaiting := make(chan struct{})
-	var waitingOnce sync.Once
-	restarted.repoBrowserReadWaitingForTest = func(string) {
-		waitingOnce.Do(func() { close(readWaiting) })
-	}
-	type readResult struct {
-		blob RepoBrowserBlob
-		err  error
-	}
-	readDone := make(chan readResult, 1)
-	go func() {
-		blob, err := restarted.ReadRepoBrowserBlob(
-			t.Context(), repo,
-			RepoBrowserRef{Type: RepoBrowserRefBranch, Name: "main"},
-			"README.md",
-		)
-		readDone <- readResult{blob: blob, err: err}
-	}()
-	select {
-	case result := <-readDone:
-		require.NoError(result.err)
-		assert.Equal("# Widgets\n", result.blob.Content)
-	case <-readWaiting:
-		require.Fail("read waited for unpublished staging refresh")
-	}
+	blob, err := restarted.ReadRepoBrowserBlob(
+		t.Context(), repo,
+		RepoBrowserRef{Type: RepoBrowserRefBranch, Name: "main"},
+		"README.md",
+	)
+	require.NoError(err)
+	assert.Equal("# Widgets\n", blob.Content)
 	_, err = restarted.ReadRepoBrowserBlob(
 		t.Context(), repo,
 		RepoBrowserRef{Type: RepoBrowserRefBranch, Name: "main"},
@@ -401,69 +536,7 @@ func TestRepoBrowserReadContinuesWhileStagingRefreshFetches(t *testing.T) {
 	assert.NotEqual(initialSHA, resolved.SHA)
 }
 
-func TestRepoBrowserPublicationWaitsForAdmittedReader(t *testing.T) {
-	require := require.New(t)
-	assert := assert.New(t)
-	mgr, repo, work := setupRepoBrowserTestRepo(t)
-
-	require.NoError(os.WriteFile(filepath.Join(work, "README.md"), []byte("# Updated\n"), 0o644))
-	commitTestRun(t, work, "git", "add", ".")
-	commitTestRun(t, work, "git", "commit", "-m", "update readme")
-	commitTestRun(t, work, "git", "push", "origin", "main")
-
-	readAdmitted := make(chan struct{})
-	releaseRead := make(chan struct{})
-	// Only the first admitted reader parks; sync.Once would also block the
-	// refresh's own staging read until the parked reader returns.
-	var admitted atomic.Bool
-	mgr.repoBrowserAfterReadLockForTest = func(string) {
-		if admitted.CompareAndSwap(false, true) {
-			close(readAdmitted)
-			<-releaseRead
-		}
-	}
-	type readResult struct {
-		blob RepoBrowserBlob
-		err  error
-	}
-	readDone := make(chan readResult, 1)
-	go func() {
-		blob, err := mgr.ReadRepoBrowserBlob(
-			t.Context(), repo,
-			RepoBrowserRef{Type: RepoBrowserRefBranch, Name: "main"},
-			"README.md",
-		)
-		readDone <- readResult{blob: blob, err: err}
-	}()
-	<-readAdmitted
-
-	refreshDone := make(chan error, 1)
-	go func() {
-		refreshDone <- mgr.RefreshRepoBrowserClone(t.Context(), repo)
-	}()
-	barrier := mgr.repoBrowserCloneBarrier(repo)
-	require.Eventually(func() bool {
-		barrier.mu.Lock()
-		defer barrier.mu.Unlock()
-		return barrier.waitingWriters > 0
-	}, 10*time.Second, 5*time.Millisecond, "publication never queued behind the admitted reader")
-	close(releaseRead)
-
-	oldRead := <-readDone
-	require.NoError(oldRead.err)
-	assert.Equal("# Widgets\n", oldRead.blob.Content)
-	require.NoError(<-refreshDone)
-
-	newRead, err := mgr.ReadRepoBrowserBlob(
-		t.Context(), repo,
-		RepoBrowserRef{Type: RepoBrowserRefBranch, Name: "main"},
-		"README.md",
-	)
-	require.NoError(err)
-	assert.Equal("# Updated\n", newRead.Content)
-}
-
-func TestRepoBrowserFetchErrorsLeavePublishedCloneUnchanged(t *testing.T) {
+func TestRepoBrowserFetchErrorsLeaveExistingCloneReadable(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		offlineCall int64
@@ -477,14 +550,13 @@ func TestRepoBrowserFetchErrorsLeavePublishedCloneUnchanged(t *testing.T) {
 			mgr, repo, work := setupRepoBrowserTestRepo(t)
 			repo.Key = providerplatform.RepositoryIDKey(1001)
 			require.NoError(mgr.EnsureRepoBrowserClone(t.Context(), repo))
-			clonePath, err := mgr.repoBrowserClonePath(repo)
-			require.NoError(err)
-			before := repoBrowserCloneSnapshot(t, clonePath)
 
 			require.NoError(os.WriteFile(filepath.Join(work, "ONLY_B.md"), []byte("only repository B\n"), 0o644))
 			commitTestRun(t, work, "git", "add", ".")
 			commitTestRun(t, work, "git", "commit", "-m", "replace route with repository B")
 			commitTestRun(t, work, "git", "push", "origin", "main")
+			commitTestRun(t, work, "git", "tag", "v2.0.0", "HEAD")
+			commitTestRun(t, work, "git", "push", "origin", "refs/tags/v2.0.0")
 
 			remoteOffline := repo.RemoteURL + ".offline"
 			var offlineOnce sync.Once
@@ -498,7 +570,6 @@ func TestRepoBrowserFetchErrorsLeavePublishedCloneUnchanged(t *testing.T) {
 			restarted := New(mgr.baseDir, routes)
 
 			require.Error(restarted.RefreshRepoBrowserClone(t.Context(), repo))
-			assert.Equal(before, repoBrowserCloneSnapshot(t, clonePath))
 			blob, err := restarted.ReadRepoBrowserBlob(
 				t.Context(), repo,
 				RepoBrowserRef{Type: RepoBrowserRefBranch, Name: "main"},
@@ -506,58 +577,21 @@ func TestRepoBrowserFetchErrorsLeavePublishedCloneUnchanged(t *testing.T) {
 			)
 			require.NoError(err)
 			assert.Equal("# Widgets\n", blob.Content)
-			_, err = restarted.ReadRepoBrowserBlob(
-				t.Context(), repo,
-				RepoBrowserRef{Type: RepoBrowserRefBranch, Name: "main"},
-				"ONLY_B.md",
-			)
-			require.ErrorIs(err, ErrNotFound)
+			if tc.offlineCall == 1 {
+				_, err = restarted.ReadRepoBrowserBlob(
+					t.Context(), repo,
+					RepoBrowserRef{Type: RepoBrowserRefBranch, Name: "main"},
+					"ONLY_B.md",
+				)
+				require.ErrorIs(err, ErrNotFound)
+			} else {
+				refs, _, _, err := restarted.ListRepoBrowserRefs(t.Context(), repo, "main")
+				require.NoError(err)
+				for _, ref := range refs {
+					assert.NotEqual("v2.0.0", ref.Name)
+				}
+			}
 		})
-	}
-}
-
-func TestRepoBrowserPublicationFailureRestoresPublishedClone(t *testing.T) {
-	require := require.New(t)
-	assert := assert.New(t)
-	mgr, repo, initialSHA, _ := setupRepoBrowserPendingUpdateTest(t)
-	clonePath, err := mgr.repoBrowserClonePath(repo)
-	require.NoError(err)
-	before := repoBrowserCloneSnapshot(t, clonePath)
-	publishErr := errors.New("publish staging failed")
-	mgr.publishRepoBrowserStagingForTest = func(string, string) error { return publishErr }
-
-	require.ErrorIs(mgr.RefreshRepoBrowserClone(t.Context(), repo), publishErr)
-	assert.Equal(before, repoBrowserCloneSnapshot(t, clonePath))
-	resolved, err := mgr.ResolveRepoBrowserRef(t.Context(), repo, RepoBrowserRef{
-		Type: RepoBrowserRefBranch,
-		Name: "main",
-	})
-	require.NoError(err)
-	assert.Equal(initialSHA, resolved.SHA)
-}
-
-func TestRepoBrowserBarrierReadAdmissionHonorsContextCancellation(t *testing.T) {
-	barrier := newRepoBrowserBarrier()
-	require.NoError(t, barrier.lockWrite(t.Context()))
-	t.Cleanup(barrier.unlockWrite)
-	ctx, cancel := context.WithCancel(t.Context())
-	waiting := make(chan struct{})
-	done := make(chan error, 1)
-	go func() {
-		err := barrier.lockRead(ctx, func() { close(waiting) })
-		if err == nil {
-			barrier.unlockRead()
-		}
-		done <- err
-	}()
-	<-waiting
-	cancel()
-
-	select {
-	case err := <-done:
-		require.ErrorIs(t, err, context.Canceled)
-	case <-time.After(5 * time.Second):
-		require.FailNow(t, "repo browser read did not abandon blocked barrier admission")
 	}
 }
 
@@ -1098,40 +1132,4 @@ func repoBrowserMainRef(t *testing.T, mgr *Manager, repo RepoBrowserRepoRef) Rep
 	_, ref, err := mgr.resolveRepoBrowserDefaultBranch(t.Context(), repo, "main")
 	require.NoError(t, err)
 	return RepoBrowserRef{Type: RepoBrowserRefBranch, Name: "main", SHA: ref}
-}
-
-func repoBrowserCloneSnapshot(t *testing.T, root string) map[string]string {
-	t.Helper()
-	snapshot := make(map[string]string)
-	require.NoError(t, filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		switch {
-		case entry.IsDir():
-			snapshot[rel] = "dir:" + info.Mode().String()
-		case info.Mode()&os.ModeSymlink != 0:
-			target, err := os.Readlink(path)
-			if err != nil {
-				return err
-			}
-			snapshot[rel] = "link:" + target
-		default:
-			data, err := os.ReadFile(path)
-			if err != nil {
-				return err
-			}
-			snapshot[rel] = fmt.Sprintf("file:%s:%x", info.Mode(), sha256.Sum256(data))
-		}
-		return nil
-	}))
-	return snapshot
 }

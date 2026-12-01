@@ -187,6 +187,8 @@ func TestRunOnceRecordsLaterProviderTimeout(t *testing.T) { //nolint:paralleltes
 			_, _ = w.Write([]byte(`{"id":1,"name":"silent","full_name":"acme/silent","owner":{"login":"acme"}}`))
 		case "/api/v3/repos/acme/healthy", "/api/v3/repositories/2":
 			_, _ = w.Write([]byte(`{"id":2,"name":"healthy","full_name":"acme/healthy","owner":{"login":"acme"}}`))
+		case "/api/v3/repos/acme/silent/pulls/1":
+			_, _ = w.Write([]byte(`{"id":11,"number":1,"title":"PR","state":"open","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z","head":{"sha":"head","ref":"head"},"base":{"sha":"base","ref":"main"}}`))
 		default:
 			_, _ = w.Write([]byte(`[]`))
 		}
@@ -195,8 +197,13 @@ func TestRunOnceRecordsLaterProviderTimeout(t *testing.T) { //nolint:paralleltes
 	client, err := NewClient(testTokenSource("token"), "github.com", nil, nil, WithBaseURLForTesting(server.URL))
 	require.NoError(t, err)
 	database := openTestDB(t)
+	repoID, err := reposeed.Seed(t.Context(), database, db.RepoIdentity{Platform: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(1), Owner: "acme", Name: "silent"})
+	require.NoError(t, err)
+	now := time.Now().UTC()
+	_, err = database.UpsertMergeRequest(t.Context(), &db.MergeRequest{RepoID: repoID, Number: 1, PlatformID: 11, State: "open", Title: "PR", CreatedAt: now, UpdatedAt: now, LastActivityAt: now})
+	require.NoError(t, err)
 	syncer := NewSyncer(map[string]Client{"github.com": client}, database, nil,
-		[]RepoRef{{Owner: "acme", Name: "silent", PlatformHost: "github.com"}, {Owner: "acme", Name: "healthy", PlatformHost: "github.com"}}, time.Minute, nil, nil)
+		[]RepoRef{{Owner: "acme", Name: "silent", PlatformHost: "github.com"}, {Owner: "acme", Name: "healthy", PlatformHost: "github.com"}}, time.Minute, nil, testBudget(1000))
 	t.Cleanup(syncer.Stop)
 	syncer.RunOnce(t.Context())
 	require.EqualValues(t, 1, silentCalls.Load())

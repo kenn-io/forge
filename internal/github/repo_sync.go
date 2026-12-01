@@ -59,8 +59,11 @@ func (s *Syncer) syncRepo(ctx context.Context, repo RepoRef) error {
 // resolved once identity resolution succeeds. The pass snapshot can name a
 // route the provider has since renamed.
 func (s *Syncer) syncRepoResolving(ctx context.Context, repo RepoRef, resolved *RepoRef) error {
-	var responseTimeout atomic.Pointer[error]
-	ctx = context.WithValue(ctx, repoResponseTimeoutKey{}, &responseTimeout)
+	responseTimeout, ok := ctx.Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error])
+	if !ok {
+		responseTimeout = &atomic.Pointer[error]{}
+		ctx = context.WithValue(ctx, repoResponseTimeoutKey{}, responseTimeout)
+	}
 	ctx = WithSyncSpendKind(ctx, SyncSpendDiscovery)
 	resolvedRef, repoID, resolvedRepo, err := s.reconcileRepoIdentityObservation(ctx, repo, true)
 	if err != nil {

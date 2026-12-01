@@ -307,7 +307,7 @@ func (s *Syncer) runWorker(
 		nativeResultKey := repoFailKey(repo)
 		s.nativeStackResults.Delete(nativeResultKey)
 		resolved := repo
-		repoCtx, observed := withListETagObservations(withUserRefreshForRepo(ctx, repo))
+		repoCtx, observed := withListETagObservations(withDrainRepoTimeout(withUserRefreshForRepo(ctx, repo), repo))
 		err := s.syncRepoResolving(repoCtx, repo, &resolved)
 		if nativeResult, ok := s.nativeStackResults.LoadAndDelete(nativeResultKey); ok {
 			state.results[item.index].GitHubNativeStacks = nativeResult.(*GitHubNativeStackSyncResult)
@@ -688,6 +688,7 @@ func (s *Syncer) runOnceWithSlot(
 	// hook has written its result.
 	defer repoHooks.Wait()
 
+	ctx, drainTimeouts := withDrainTimeouts(ctx)
 	state := &runState{
 		completed:               &completed,
 		maxShown:                &maxShown,
@@ -755,7 +756,6 @@ dispatch:
 	close(work)
 	wg.Wait()
 
-	ctx, drainTimeouts := withDrainTimeouts(ctx)
 	// Detail drain: fetch full details for highest-priority items
 	// within the per-host budget. Runs after index scan completes.
 	if !canceled.Load() && ctx.Err() == nil {

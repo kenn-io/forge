@@ -371,6 +371,7 @@ func (s *Syncer) syncNotificationsForIdentity(
 	participating := map[string]bool{}
 	lastModified := ""
 	var syncedAt time.Time
+	adjustedSince := false
 	for pageNumber := 1; ; pageNumber++ {
 		var page platformgithub.NotificationPage
 		if pageNumber == 1 && firstParticipating != nil {
@@ -392,9 +393,12 @@ func (s *Syncer) syncNotificationsForIdentity(
 		if pageNumber == 1 {
 			lastModified = page.LastModified
 			syncedAt = page.ServerTime
-			if since != nil && !syncedAt.IsZero() && !since.Before(syncedAt) {
-				value := syncedAt.Add(-notificationSyncSinceOverlap)
+			// Older passes stored local time, so move their lower bound back by
+			// the observed clock difference before listing the inbox.
+			if since != nil && !syncedAt.IsZero() && !adjustedSince && startedAt.Sub(syncedAt) > notificationSyncSinceOverlap {
+				value := since.Add(-startedAt.Sub(syncedAt))
 				since, firstParticipating, pageNumber = &value, nil, 0
+				adjustedSince = true
 				continue
 			}
 		}

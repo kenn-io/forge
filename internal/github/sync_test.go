@@ -4254,7 +4254,42 @@ func TestSyncNotificationsRecoversFutureWatermark(t *testing.T) {
 	require.NoError(syncer.SyncNotifications(t.Context()))
 	require.Len(requests, 3)
 	require.True(requests[0].Since.Equal(serverTime))
-	require.True(requests[1].Since.Equal(serverTime.Add(-notificationSyncSinceOverlap)))
+	require.WithinDuration(serverTime.Add(-notificationSyncSinceOverlap), *requests[1].Since, time.Second)
+	require.Len(syncActivityItems(t, d, "notification"), 1)
+}
+
+func TestSyncNotificationsRecoversEarlierMentionAfterUpgrade(t *testing.T) {
+	require := require.New(t)
+	d := openTestDB(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	serverTime := now.Add(-10 * time.Minute)
+	_, err := reposeed.Seed(t.Context(), d, verifiedGitHubRepoIdentity("github.com", "acme", "widget"))
+	require.NoError(err)
+	require.NoError(d.UpdateNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", "widget", serverTime, &now))
+	number := 7
+	updatedAt := serverTime.Add(-6 * time.Minute)
+	var requests []NotificationListOptions
+	client := &conditionalNotificationClient{
+		mockClient: &mockClient{},
+		listNotificationPageFn: func(_ context.Context, opts NotificationListOptions, _ string) (platformgithub.NotificationPage, error) {
+			require.NotNil(opts.Since)
+			requests = append(requests, opts)
+			page := platformgithub.NotificationPage{ServerTime: serverTime}
+			if !opts.Participating && updatedAt.After(*opts.Since) {
+				page.Threads = []NotificationThread{{
+					ID: "thread-7", RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest",
+					SubjectTitle: "Review", WebURL: "https://github.com/acme/widget/pull/7",
+					ItemNumber: &number, ItemType: "pr", Reason: "mention", Unread: true, UpdatedAt: updatedAt,
+				}}
+			}
+			return page, nil
+		},
+	}
+	syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil,
+		[]RepoRef{{Owner: "acme", Name: "widget", PlatformHost: "github.com"}}, time.Minute, nil, nil)
+	require.NoError(syncer.SyncNotifications(t.Context()))
+	require.Len(requests, 3)
+	require.WithinDuration(serverTime.Add(-15*time.Minute), *requests[1].Since, time.Second)
 	require.Len(syncActivityItems(t, d, "notification"), 1)
 }
 

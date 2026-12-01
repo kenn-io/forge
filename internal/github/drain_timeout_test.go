@@ -27,7 +27,8 @@ func testProviderTimeout(t *testing.T, mode string) {
 		if strings.Contains(p, "/healthy") || p == "/api/v3/repositories/2" {
 			healthyRequests.Add(1)
 		}
-		shouldStall := mode == "overview" && strings.HasSuffix(p, "/silent/releases") ||
+		shouldStall := mode == "identity" && strings.HasSuffix(p, "/repos/acme/silent") ||
+			mode == "overview" && strings.HasSuffix(p, "/silent/releases") ||
 			mode == "detail" && strings.HasSuffix(p, "/silent/pulls/1") ||
 			strings.HasPrefix(mode, "comment") && strings.HasSuffix(p, "/silent/issues/1/comments")
 		if stall.Load() && shouldStall {
@@ -59,6 +60,9 @@ func testProviderTimeout(t *testing.T, mode string) {
 	database := openTestDB(t)
 	repoID, err := reposeed.Seed(t.Context(), database, db.RepoIdentity{Platform: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(1), Owner: "acme", Name: "silent"})
 	require.NoError(t, err)
+	if mode == "identity" {
+		require.NoError(t, database.UpdateRepoSyncCompleted(t.Context(), repoID, time.Now().Add(-time.Hour), ""))
+	}
 	now := time.Now().UTC()
 	fetched := now.Add(-time.Hour)
 	pr := &db.MergeRequest{RepoID: repoID, Number: 1, PlatformID: 11, State: "open", Title: "PR", CreatedAt: now, UpdatedAt: now, LastActivityAt: now}
@@ -101,6 +105,9 @@ func testProviderTimeout(t *testing.T, mode string) {
 	require.NoError(t, err)
 	require.NotNil(t, repo.LastSyncCompletedAt)
 	require.Contains(t, repo.LastSyncError, message)
+	if mode == "identity" {
+		require.Contains(t, repo.LastSyncError, "resolve repo identity acme/silent")
+	}
 	if mode == "overview" {
 		require.Contains(t, repo.LastSyncError, "list open PRs")
 		require.Contains(t, repo.LastSyncError, "skipped after earlier timeout")
@@ -118,7 +125,7 @@ func testProviderTimeout(t *testing.T, mode string) {
 
 func TestRunOnceReportsProviderTimeouts(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.
 	shortenBackgroundResponseTimeout(t)
-	for _, mode := range []string{"overview", "detail", "comment PR", "comment issue"} {
+	for _, mode := range []string{"identity", "overview", "detail", "comment PR", "comment issue"} {
 		t.Run(mode, func(t *testing.T) {
 			testProviderTimeout(t, mode)
 		})

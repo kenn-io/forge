@@ -65,7 +65,19 @@ func (s *Syncer) syncRepoResolving(ctx context.Context, repo RepoRef, resolved *
 	ctx = WithSyncSpendKind(ctx, SyncSpendDiscovery)
 	resolvedRef, repoID, resolvedRepo, err := s.reconcileRepoIdentityObservation(ctx, repo, true)
 	if err != nil {
-		return fmt.Errorf("resolve repo identity %s/%s: %w", repo.Owner, repo.Name, err)
+		err = fmt.Errorf("resolve repo identity %s/%s: %w", repo.Owner, repo.Name, err)
+		if first := ctx.Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error]).Load(); first != nil && errors.Is(err, *first) && ctx.Err() == nil {
+			if tracked, ok := s.trackedRepoByIdentity(repoPlatform(repo), repo.Owner, repo.Name, repoHost(repo)); ok {
+				repo = tracked
+			}
+			stored, dbErr := s.db.GetRepoByIdentity(ctx, platformdb.DBRepoIdentity(platformRepoRef(repo)))
+			if dbErr != nil {
+				slog.Error("find repo for aborted sync", "repo", repo.Owner+"/"+repo.Name, "err", dbErr)
+			} else if stored != nil {
+				s.recordAbortedRepoSync(ctx, repo, stored.Row().ID, err)
+			}
+		}
+		return err
 	}
 	repo = resolvedRef
 	if resolved != nil {

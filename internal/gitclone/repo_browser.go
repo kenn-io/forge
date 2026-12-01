@@ -921,6 +921,15 @@ func (m *Manager) refreshRepoBrowserClone(
 		if err != nil {
 			return nil, err
 		}
+		if !shallow {
+			current, err := m.repoBrowserRefsCurrent(opCtx, repo, dir)
+			if err != nil {
+				return nil, err
+			}
+			if current {
+				return nil, markRepoBrowserClone(dir)
+			}
+		}
 		if err := m.fetchRepoBrowserBranches(opCtx, repo, dir, shallow); err != nil {
 			return nil, err
 		}
@@ -947,6 +956,54 @@ func (m *Manager) refreshRepoBrowserClone(
 	}
 	m.registerRepoBrowserRepo(repo)
 	return nil
+}
+
+func (m *Manager) repoBrowserRefsCurrent(ctx context.Context, repo RepoBrowserRepoRef, dir string) (bool, error) {
+	if err := m.validateConfiguredRemoteNetwork(ctx, repo.Provider, repo.Host, dir, "origin"); err != nil {
+		return false, fmt.Errorf("git ls-remote repo browser refs: %w", err)
+	}
+	out, err := retryTransient(ctx, "git ls-remote repo browser refs", func() ([]byte, error) {
+		return m.gitNetworked(ctx, m.readSourceForRepo(repo.Provider, repo.Host, repo.Owner, repo.Name),
+			repo.Provider, repo.Host, dir, nil, "ls-remote", "--symref", "origin", "HEAD", "refs/heads/*", "refs/tags/*")
+	})
+	if err != nil {
+		return false, fmt.Errorf("git ls-remote repo browser refs: %w", err)
+	}
+	local, err := m.snapshotCloneRefs(ctx, dir, "refs/remotes/origin", repoBrowserTagRefNamespace)
+	if err != nil {
+		return false, err
+	}
+	branches := make(map[string]string)
+	var head string
+	for line := range strings.SplitSeq(strings.TrimSuffix(string(out), "\n"), "\n") {
+		value, name, ok := strings.Cut(line, "\t")
+		if !ok {
+			continue
+		}
+		switch {
+		case name == "HEAD" && strings.HasPrefix(value, "ref: refs/heads/"):
+			head = "refs/remotes/origin/" + strings.TrimPrefix(value, "ref: refs/heads/")
+		case strings.HasPrefix(name, "refs/heads/"):
+			branches["refs/remotes/origin/"+strings.TrimPrefix(name, "refs/heads/")] = value
+		case strings.HasPrefix(name, "refs/tags/") && !strings.HasSuffix(name, "^{}"):
+			if local[repoBrowserTagRefPrefix+strings.TrimPrefix(name, "refs/tags/")].objectName != value {
+				return false, nil
+			}
+		}
+	}
+	_, headAdvertised := branches[head]
+	for name, state := range local {
+		if strings.HasPrefix(name, "refs/remotes/origin/") && name != "refs/remotes/origin/HEAD" {
+			if branches[name] != state.objectName {
+				return false, nil
+			}
+			delete(branches, name)
+		}
+	}
+	if headAdvertised && local["refs/remotes/origin/HEAD"].symref != head {
+		return false, nil
+	}
+	return len(branches) == 0, nil
 }
 
 func (m *Manager) RefreshRepoBrowserClones(ctx context.Context) {

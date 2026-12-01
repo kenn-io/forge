@@ -272,7 +272,7 @@ func TestNotificationSummaryIgnoresListState(t *testing.T) {
 
 func TestNotificationSummaryUsesCoveringIndex(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "upgrade.db")
-	openAtVersionForTest(t, path, 103, func(*sql.DB) {})
+	openAtVersionForTest(t, path, 104, func(*sql.DB) {})
 	d, err := Open(path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, d.Close()) })

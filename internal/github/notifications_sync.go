@@ -870,9 +870,9 @@ func (s *Syncer) ProcessQueuedNotificationReads(ctx context.Context, kind platfo
 		}
 		if advanced {
 			// New activity arrived since the read was queued. Refresh local
-			// state from the upstream thread, preserving its read/unread flag
-			// so a thread the user already read upstream is not resurrected,
-			// and skip the mark-read so we never ack unseen activity.
+			// state from the upstream thread and skip the mark-read. Persistence
+			// preserves the upstream read state unless an earlier failed attempt
+			// may have read this newer activity.
 			if err := s.persistOrReopenNotificationAck(
 				ctx, host, notification, remote, false,
 			); err != nil {

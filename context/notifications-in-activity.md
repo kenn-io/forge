@@ -79,6 +79,8 @@ Bulk actions are local-first; GitHub read-state propagation is asynchronous.
 - After successful propagation, a stale `unread=true` payload no newer than the acknowledged
   generation must preserve local read state. Newer unread activity clears propagation state and
   reactivates the row.
+- After a failed propagation attempt, treat a newer thread reported read as unread: the failed
+  request may have reached GitHub and marked unseen activity read.
 - Read acknowledgements address the thread by global ID, so they outlive route renames. Linked
   rows without a current route stay queued but must not starve routable acknowledgements in the
   bounded batch (`internal/db/queries_notifications.go::DB.ListQueuedNotificationAcks`).

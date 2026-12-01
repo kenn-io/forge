@@ -208,6 +208,21 @@ func upsertNotificationsTx(ctx context.Context, tx *sql.Tx, notifications []Noti
 		} else if found {
 			repoID = &id
 		}
+		if !n.Unread {
+			// A failed acknowledgement may have reached the provider and read newer activity.
+			var reopen bool
+			err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+				SELECT 1 FROM forge_notification_items
+				WHERE platform = ? AND platform_host = ? AND platform_notification_id = ?
+				AND source_ack_queued_at IS NOT NULL AND source_ack_synced_at IS NULL
+				AND source_ack_attempts > 0
+				AND ? > COALESCE(source_ack_generation_at, source_ack_queued_at)
+			)`, n.Platform, n.PlatformHost, n.PlatformNotificationID, n.SourceUpdatedAt).Scan(&reopen)
+			if err != nil {
+				return fmt.Errorf("check notification %s acknowledgement: %w", n.PlatformNotificationID, err)
+			}
+			n.Unread = reopen
+		}
 
 		_, err := tx.ExecContext(ctx, `
 				INSERT INTO forge_notification_items (

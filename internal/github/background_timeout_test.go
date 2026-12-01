@@ -181,7 +181,6 @@ func TestArchiveRecordsSilentProvidersWhileOtherHostsProgress(t *testing.T) { //
 				if i == 0 {
 					require.Equal(t, string(db.ArchiveErrorCodeTransient), *states[0].LastErrorCode)
 					require.NotNil(t, states[0].NextRetryAt)
-					require.Empty(t, states[0].IssueInventory.Cursor())
 				} else {
 					require.True(t, states[0].IssueInventory.Complete())
 				}

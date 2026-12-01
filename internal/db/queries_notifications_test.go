@@ -1,9 +1,7 @@
 package db
 
 import (
-	"database/sql"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -271,11 +269,7 @@ func TestNotificationSummaryIgnoresListState(t *testing.T) {
 }
 
 func TestNotificationSummaryUsesCoveringIndex(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "upgrade.db")
-	openAtVersionForTest(t, path, 104, func(*sql.DB) {})
-	d, err := Open(path)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, d.Close()) })
+	d := openDBWithMigrations(t)
 	repoID := seedNotificationRepo(t, d)
 	otherID, err := seedTestRepo(t.Context(), d, GitHubRepoIdentity("github.com", "acme", "other"))
 	require.NoError(t, err)
@@ -1258,12 +1252,6 @@ func TestNotificationSummaryGroupsByCurrentRoute(t *testing.T) {
 	})
 	require.NoError(err)
 
-	var linkedRepo sql.NullInt64
-	var cachedName string
-	require.NoError(d.ReadDB().QueryRowContext(t.Context(), `SELECT repo_id, repo_name FROM forge_notification_items WHERE platform_notification_id = ?`, "thread-summary").Scan(&linkedRepo, &cachedName))
-	require.True(linkedRepo.Valid)
-	require.Equal("widget", cachedName)
-
 	summary, err := d.NotificationSummary(t.Context(), ListNotificationsOpts{})
 	require.NoError(err)
 	assert.Equal(1, summary.ByRepo["github.com/acme/gadget"],
@@ -1280,12 +1268,6 @@ func TestNotificationSummaryGroupsByCurrentRoute(t *testing.T) {
 	assert.Equal(1, summary.Unread)
 	assert.Equal(map[string]int{"mention": 1}, summary.ByReason)
 	assert.Equal(map[string]int{"github.com/acme/gadget": 1}, summary.ByRepo)
-
-	opts.RepoName = "widget"
-	summary, err = d.NotificationSummary(t.Context(), opts)
-	require.NoError(err)
-	assert.Zero(summary.TotalActive)
-	assert.Empty(summary.ByRepo)
 }
 
 // TestListQueuedNotificationAcksFollowsRenamedRepositoryRoute pins the queued

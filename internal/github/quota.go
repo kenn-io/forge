@@ -146,19 +146,7 @@ func (r *QuotaRegistry) observeGraphQLWait(identity IdentityKey, header http.Hea
 	defer r.mu.Unlock()
 	// Only Retry-After sets this cooldown, not the primary quota reset.
 	err := githubapp.StatusError{StatusCode: status, Header: http.Header{"Retry-After": header.Values("Retry-After")}}
-	now := r.now()
-	until := err.RetryDeadline(now)
-	if seconds, parseErr := strconv.ParseInt(strings.TrimSpace(header.Get("Retry-After")), 10, 64); parseErr == nil {
-		if seconds <= 0 {
-			return
-		}
-		if seconds > int64(time.Hour/time.Second) {
-			until = now.Add(time.Hour)
-		}
-	}
-	if until.After(now.Add(time.Hour)) {
-		until = now.Add(time.Hour)
-	}
+	until := err.RetryDeadline(r.now())
 	key := newQuotaKey(identity, QuotaResourceGraphQL)
 	if until.After(r.waits[key]) {
 		r.waits[key] = until
@@ -696,7 +684,7 @@ type quotaTransport struct {
 
 func (t *quotaTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	resource := quotaResourceFromContext(req.Context(), t.resource)
-	if resource == QuotaResourceGraphQL && IsSyncBudgetContext(req.Context()) && req.Context().Value(userRefreshKey{}) == nil {
+	if resource == QuotaResourceGraphQL && IsSyncBudgetContext(req.Context()) {
 		if until := t.registry.graphQLWait(t.identity); !until.IsZero() {
 			return nil, &platform.Error{Code: platform.ErrCodeRateLimited, Provider: platform.KindGitHub, ResetAt: &until}
 		}

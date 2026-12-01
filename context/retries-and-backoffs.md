@@ -35,8 +35,8 @@ cadence loops are intentionally separate.
 
 - Rate-limit gates wait for quota resets or an observed-throttling cooldown; they
   never retry mutations automatically.
-- GitHub GraphQL `Retry-After` pauses background sync reads on that credential for at most one hour;
-  UI refreshes retain their timing (`internal/github/quota.go::quotaTransport.RoundTrip`).
+- GitHub GraphQL `Retry-After` pauses reads carrying the sync-budget marker on that credential;
+  unmarked reads retain their timing (`internal/github/quota.go::quotaTransport.RoundTrip`).
 - Never wrap rate-limit paths in `backoff.Retry`, `RetryAfterError`, or a new retry
   abstraction unless a separate design changes rate-limit policy.
 - Unknown-quota exhaustion uses one capped local cooldown shared by sync and action

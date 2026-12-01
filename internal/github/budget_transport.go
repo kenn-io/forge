@@ -187,13 +187,6 @@ func WithSyncBudget(ctx context.Context) context.Context {
 	return context.WithValue(ctx, syncBudgetKey{}, true)
 }
 
-type userRefreshKey struct{}
-
-// WithUserRefresh marks refresh work requested by the UI while retaining its sync budget.
-func WithUserRefresh(ctx context.Context) context.Context {
-	return context.WithValue(ctx, userRefreshKey{}, true)
-}
-
 func IsSyncBudgetContext(ctx context.Context) bool {
 	_, ok := ctx.Value(syncBudgetKey{}).(bool)
 	return ok

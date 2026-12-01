@@ -47,7 +47,7 @@ export function problemCapability(problem: ProblemBody): string | undefined {
 }
 
 export function problemMissingCredential(problem: ProblemBody): { provider: string; host: string } | undefined {
-  if (problem.code !== ProblemCodes.missing_credential) return undefined;
+  if (problem.code !== ProblemCodes.missingCredential) return undefined;
   const provider = problem.details?.["provider"];
   const host = problem.details?.["platformHost"];
   if (provider === "github" && host !== "github.com") return undefined;

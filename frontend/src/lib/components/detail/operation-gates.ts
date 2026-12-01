@@ -58,7 +58,7 @@ export function displayedCapabilities(
   fallback: ProviderCapabilities,
 ): ProviderCapabilities {
   const unavailable = Object.values(repo?.operations ?? {}).some(
-    (op: OperationAvailability | undefined) => op?.code === "provider_unavailable",
+    (op: OperationAvailability | undefined) => op?.code === "provider_unavailable" || op?.code === "missingCredential",
   );
   if (unavailable) return fallback;
   return repo?.capabilities ?? fallback;

@@ -140,20 +140,20 @@ describe("problemMissingCredential", () => {
   it("returns the provider and host for a missing credential", () => {
     expect(
       problemMissingCredential({
-        code: ProblemCodes.missing_credential,
+        code: ProblemCodes.missingCredential,
         details: { provider: "forgejo", platformHost: "code.example.org" },
       }),
     ).toEqual({ provider: "forgejo", host: "code.example.org" });
     expect(problemMissingCredential({ code: ProblemCodes.badRequest })).toBeUndefined();
     expect(
       problemMissingCredential({
-        code: ProblemCodes.missing_credential,
+        code: ProblemCodes.missingCredential,
         details: { provider: "bitbucket", platformHost: "bitbucket.org" },
       }),
     ).toBeUndefined();
     expect(
       problemMissingCredential({
-        code: ProblemCodes.missing_credential,
+        code: ProblemCodes.missingCredential,
         details: { provider: "github", platformHost: "ghe.example.org" },
       }),
     ).toBeUndefined();

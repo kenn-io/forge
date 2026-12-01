@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -31,6 +32,32 @@ func TestConnectProviderAccountPublishesSavedConfig(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "/tokens/account", loaded.Platforms[len(loaded.Platforms)-1].TokenFile)
 	require.False(t, srv.bootCfgSnapshot.RestartRequiredFor(loaded))
+}
+
+func TestConnectProviderAccountRestoresConfigOnPublicationFailure(t *testing.T) {
+	srv, _, path, _ := setupTestServerWithConfig(t)
+	before, err := config.Load(path)
+	require.NoError(t, err)
+	srv.SetProviderAccountConnector(nil, func(context.Context, *config.Config, string, string) error {
+		return errors.New("provider start failed")
+	}, nil)
+	require.Error(t, srv.connectProviderAccount(t.Context(), "forgejo", "code.example.org", "/tokens/new"))
+	after, err := config.Load(path)
+	require.NoError(t, err)
+	require.Equal(t, before.Platforms, after.Platforms)
+	require.Equal(t, before.Platforms, srv.cfg.Platforms)
+	require.False(t, srv.bootCfgSnapshot.RestartRequiredFor(before))
+}
+
+func TestValidateProviderAccountDoesNotHoldConfigLock(t *testing.T) {
+	srv, _, _, _ := setupTestServerWithConfig(t)
+	srv.SetProviderAccountConnector(func(context.Context, *config.Config, string, string, string) (string, error) {
+		require.True(t, srv.cfgMu.TryLock())
+		srv.cfgMu.Unlock()
+		return "user", nil
+	}, nil, nil)
+	_, err := srv.validateProviderAccount(t.Context(), "forgejo", "code.example.org", "token")
+	require.NoError(t, err)
 }
 
 func TestProviderAccountsRouteIsWired(t *testing.T) {

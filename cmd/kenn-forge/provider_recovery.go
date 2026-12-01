@@ -183,6 +183,19 @@ func (r *providerHostRecovery) validateAccount(ctx context.Context, cfg *config.
 		if err != nil {
 			return "", err
 		}
+		if router := r.syncer.GitHubRouters()[host]; router != nil {
+			route, err := router.Fallback()
+			if err != nil {
+				return "", err
+			}
+			identity, _, err := r.resolver.ResolvePAT(ctx, host, accountTokenSource(token))
+			if err != nil {
+				return "", err
+			}
+			if route.WriteIdentity != identity.Key {
+				return "", github.ErrIdentityChanged
+			}
+		}
 		return user.GetLogin(), nil
 	}
 	resolver, ok := client.provider.(platform.AuthenticatedUserResolver)
@@ -290,7 +303,38 @@ func (r *providerHostRecovery) start(ctx context.Context, key string) error {
 	return nil
 }
 
-func (r *providerHostRecovery) publish(ctx context.Context, cfg *config.Config, key string) error {
+func (r *providerHostRecovery) publish(ctx context.Context, cfg *config.Config, key string) (result error) {
+	// Resolving a candidate updates shared sources. Restore existing descriptors
+	// if any later step prevents the candidate from being published.
+	previous := make(map[tokenauth.Key]tokenauth.Descriptor)
+	for _, plan := range cfg.ProviderTokenSources() {
+		for _, desc := range []tokenauth.Descriptor{plan.Descriptor, plan.ArchiveDescriptor} {
+			if providerHostKey(desc.Key.Platform, desc.Key.Host) != key {
+				continue
+			}
+			if source, ok := r.set.Get(desc.Key); ok {
+				previous[desc.Key] = source.Descriptor()
+			}
+		}
+	}
+	defer func() {
+		if result != nil {
+			for _, desc := range previous {
+				r.set.Upsert(desc)
+			}
+		}
+	}()
+	kind, host := splitProviderHostKey(key)
+	if _, err := r.syncer.Registry().Provider(platform.Kind(kind), host); err == nil {
+		sources, _, err := providerTokenSources(ctx, cfg, r.set, false, true, key)
+		if err != nil {
+			return err
+		}
+		if sources[key] == nil {
+			return fmt.Errorf("resolve provider host %s: %w", key, tokenauth.ErrMissingToken)
+		}
+		return nil
+	}
 	// Degraded resolution matches startup: broken archive credentials leave
 	// the ordinary host usable.
 	sources, failures, err := providerTokenSources(ctx, cfg, r.set, true, true, key)
@@ -309,7 +353,6 @@ func (r *providerHostRecovery) publish(ctx context.Context, cfg *config.Config, 
 	if err != nil {
 		return err
 	}
-	kind, host := splitProviderHostKey(key)
 	if err := r.syncer.AddProviderHost(platform.Kind(kind), host, github.ProviderHostWiring{
 		Providers:            control.registry.Providers(),
 		RateTrackers:         control.rateTrackers,

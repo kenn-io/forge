@@ -120,7 +120,7 @@ describe("RepoImportModal", () => {
 
   it("offers sign in when the provider has no credential", async () => {
     preview.mockRejectedValue({
-      code: "missing_credential",
+      code: "missingCredential",
       detail: "No credential",
       details: { provider: "github", platformHost: "github.com" },
     });

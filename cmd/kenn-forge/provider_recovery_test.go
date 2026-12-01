@@ -285,6 +285,27 @@ func TestRecoveredGiteaHostUsesTokenRotatedDuringOutage(t *testing.T) {
 	require.NoError(err, "the host starts with the token the reloaded config names")
 }
 
+func TestRenewReadyGiteaHostUpdatesLiveCredential(t *testing.T) {
+	t.Setenv("GITEA_TOKEN", "old-token")
+	t.Setenv("GITEA_ROTATED_TOKEN", "new-token")
+	h := startDegradedGitea(t, giteaVersionAfterOutage("old-token"), time.Now())
+	require.NoError(t, h.recovery.start(t.Context(), h.key))
+	before, err := h.syncer.Registry().Provider(platform.KindGitea, "gitea.test")
+	require.NoError(t, err)
+	candidate := configreload.CloneReloadedConfig(h.cfg)
+	candidate.Platforms[0].TokenEnv = "GITEA_ROTATED_TOKEN"
+	require.NoError(t, h.recovery.publish(t.Context(), &candidate, h.key))
+	after, err := h.syncer.Registry().Provider(platform.KindGitea, "gitea.test")
+	require.NoError(t, err)
+	require.Same(t, before, after)
+	desc := candidate.ProviderTokenSources()[0].Descriptor
+	source, ok := h.recovery.set.Get(desc.Key)
+	require.True(t, ok)
+	token, err := source.Token(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, "new-token", token)
+}
+
 func TestRecoveredHostStaysDownWhenStartupSettingsChanged(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)

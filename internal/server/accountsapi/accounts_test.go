@@ -17,6 +17,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/server/httpapi"
 	"golang.org/x/oauth2"
 )
 
@@ -59,6 +60,56 @@ func TestConnectAccountStoresOnlyValidatedToken(t *testing.T) {
 	data, err = os.ReadFile(savedPath)
 	require.NoError(t, err)
 	require.Equal(t, "valid-token", string(data))
+}
+
+func TestFailedConnectionPreservesPreviousToken(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "provider-tokens"), 0o700))
+	oldPath := filepath.Join(dir, "provider-tokens", "forgejo-code.example.org-old.token")
+	require.NoError(t, os.WriteFile(oldPath, []byte("old-token"), 0o600))
+	h := &Handler{
+		List: func() ([]Account, string) {
+			return []Account{{Kind: "forgejo", Host: "code.example.org", Ready: false}}, dir
+		},
+		Validate: func(context.Context, string, string, string) (string, error) { return "user", nil },
+		Connect:  func(context.Context, string, string, string) error { return errors.New("publication failed") },
+	}
+	_, err := h.save(t.Context(), "forgejo", "code.example.org", "new-token")
+	require.Error(t, err)
+	old, err := os.ReadFile(oldPath)
+	require.NoError(t, err)
+	require.Equal(t, "old-token", string(old))
+	files, err := os.ReadDir(filepath.Join(dir, "provider-tokens"))
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	require.Equal(t, filepath.Base(oldPath), files[0].Name())
+}
+
+func TestConnectAccountReplacesReadyCredential(t *testing.T) {
+	dir := t.TempDir()
+	var saved string
+	h := &Handler{
+		List: func() ([]Account, string) {
+			return []Account{{Kind: "forgejo", Host: "code.example.org", Ready: true}}, dir
+		},
+		Validate: func(context.Context, string, string, string) (string, error) { return "user", nil },
+		Connect:  func(_ context.Context, _, _, path string) error { saved = path; return nil },
+	}
+	_, err := h.save(t.Context(), "forgejo", "code.example.org", "new-token")
+	require.NoError(t, err)
+	token, err := os.ReadFile(saved)
+	require.NoError(t, err)
+	require.Equal(t, "new-token", string(token))
+}
+
+func TestConnectAccountRejectsHostScheme(t *testing.T) {
+	h := &Handler{}
+	_, err := h.save(t.Context(), "forgejo", "https://code.example.org", "token")
+	require.Error(t, err)
+	var problem *httpapi.ProblemError
+	require.ErrorAs(t, err, &problem)
+	require.Equal(t, "body.host", problem.Details["field"])
+	require.Contains(t, problem.Detail, "scheme")
 }
 
 func TestGitHubDeviceFlow(t *testing.T) {

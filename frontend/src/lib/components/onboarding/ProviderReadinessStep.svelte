@@ -19,18 +19,17 @@
   }
   let { tooling, onContinueGitHub, onGithubConnected, onChooseRepositories }: Props = $props();
   let expanded = $state("");
-  let connected = $state<Record<string, { host: string; login: string }>>({});
-  const ghReady = $derived(githubAccount(tooling).ready || !!connected.github);
+  let connected = $state<Record<string, { kind: string; host: string; login: string }>>({});
+  const ghReady = $derived(githubAccount(tooling).ready || !!connected["github/github.com"]);
   const providers = repoImportProviders.filter((provider) => provider.id !== "bitbucket");
   onMount(() => {
     let active = true;
     void listAccounts().then(({ accounts }) => {
       if (!active) return;
       for (const account of accounts) {
-        if (account.kind === "github" && account.host !== "github.com") continue;
-        if (account.ready && !connected[account.kind]) connected[account.kind] = { host: account.host, login: "" };
+        if (account.ready) connected[`${account.kind}/${account.host}`] = { kind: account.kind, host: account.host, login: "" };
       }
-      if (connected.github) onGithubConnected();
+      if (connected["github/github.com"]) onGithubConnected();
     }).catch(() => {});
     return () => { active = false; };
   });
@@ -39,8 +38,8 @@
 <div class="provider-readiness">
   <div class="provider-statuses" role="list" aria-label="Code forge readiness">
     {#each providers as provider (provider.id)}
-      {@const account = connected[provider.id]}
-      {@const ready = provider.id === "github" ? ghReady : !!account}
+      {@const accounts = Object.values(connected).filter((account) => account.kind === provider.id)}
+      {@const ready = provider.id === "github" ? ghReady : accounts.length > 0}
       <div class="provider-row" role="listitem">
         <ProviderIcon provider={provider.id} size={20} />
         <div class="provider-copy">
@@ -48,12 +47,21 @@
             <strong>{provider.label}</strong>
             <span class:provider-status--ready={ready} class:provider-status--attention={!ready} class="provider-status">{ready ? "Ready" : tooling === undefined ? "Checking" : "Needs attention"}</span>
           </div>
+          {#each accounts as account (account.host)}
+            <span>{account.host}{account.login ? ` · @${account.login}` : ""}</span>
+            {#if provider.id !== "github" || account.host !== "github.com"}<Button onclick={() => onChooseRepositories(provider.id, account.host)}>Choose repositories</Button>{/if}
+          {/each}
           {#if ready}
-            <span>{account?.host || provider.defaultHost}{account?.login ? ` · @${account.login}` : ""}</span>
-            {#if provider.id !== "github" && account}<Button onclick={() => onChooseRepositories(provider.id, account.host)}>Choose repositories</Button>{/if}
+            {#if provider.id !== "github"}
+              {#if expanded === provider.id}
+                <ProviderConnect provider={provider.id} onCancel={() => { expanded = ""; }} onConnected={(host, login) => { connected[`${provider.id}/${host}`] = { kind: provider.id, host, login }; expanded = ""; }} />
+              {:else}
+                <Button onclick={() => { expanded = provider.id; }}>Connect another</Button>
+              {/if}
+            {/if}
           {:else if provider.id === "github" || expanded === provider.id}
             <ProviderConnect provider={provider.id} onCancel={() => { expanded = ""; }} onConnected={(host, login) => {
-              connected[provider.id] = { host, login };
+              connected[`${provider.id}/${host}`] = { kind: provider.id, host, login };
               expanded = "";
               if (provider.id === "github") onGithubConnected();
             }} />

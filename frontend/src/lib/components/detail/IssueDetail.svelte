@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CredentialRecovery from "../accounts/CredentialRecovery.svelte";
   import RepoPrivateIcon from "../shared/RepoPrivateIcon.svelte";
   import ErrorShown from "../shared/ErrorShown.svelte";
   import { reportWorkspaceOpenError } from "../../app/telemetry.js";
@@ -1414,6 +1415,7 @@
     <ScrollBox label="Issue conversation">
     <div class="issue-detail">
       <div class="issue-detail-content">
+      <CredentialRecovery provider={detail.repo?.provider ?? provider} host={detail.repo?.platform_host ?? platformHost ?? "github.com"} operations={repoOperations} onConnected={refreshDetail} />
       {#if detailLoadError}
         <div class="detail-load-error" data-testid="detail-load-error">
           {detailMismatch ? "Couldn't load this issue:" : "Couldn't refresh this issue. Showing previously loaded content:"}

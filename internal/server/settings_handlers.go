@@ -58,6 +58,8 @@ func (s *Server) buildLocalSettingsResponse(
 	tmuxCommand := s.cfg.TmuxCommand()
 	notificationSettings := spokeapi.NotificationsSettingsResponse{Mode: s.cfg.Notifications.Mode(), RestartRequired: s.cfg.NotificationPollingEnabled() != s.bootCfgSnapshot.NotificationPollingEnabled || s.cfg.Notifications.SyncInterval != s.bootCfgSnapshot.NotificationSyncInterval}
 	fleetSettings := s.settingsapi.BuildFleetSettingsResponseLocked()
+	bootMCP := s.bootCfgSnapshot.MCP
+	bootRequireAuth := s.bootCfgSnapshot.RequireAuth
 	s.cfgMu.Unlock()
 	launchTargets := localruntime.ResolveLaunchTargets(agents, tmuxCommand, nil)
 	if launchTargets == nil {
@@ -128,9 +130,9 @@ func (s *Server) buildLocalSettingsResponse(
 			Enabled:            mcpEnabled,
 			Port:               mcp.Port,
 			DiffCacheMB:        mcp.DiffCacheMB,
-			RestartRequired:    !reflect.DeepEqual(mcp, s.bootCfgSnapshot.MCP) || mcpURL != s.options.MCPURL,
+			RestartRequired:    !reflect.DeepEqual(mcp, bootMCP) || mcpURL != s.options.MCPURL,
 			ActiveURL:          s.options.MCPURL,
-			ActiveRequiresAuth: s.bootCfgSnapshot.RequireAuth,
+			ActiveRequiresAuth: bootRequireAuth,
 		},
 		Roborev: spokeapi.RoborevSettingsResponse{
 			InitManagedClones: roborev.InitManagedClones,
@@ -201,13 +203,10 @@ func (s *Server) validateProviderAccount(ctx context.Context, kind, host, token 
 	if s.providerAccountValidate == nil {
 		return "", httpapi.ServiceUnavailable("provider connection is unavailable")
 	}
-	var login string
-	err := s.WithConfig(ctx, func(cfg *config.Config) error {
-		var err error
-		login, err = s.providerAccountValidate(ctx, cfg, kind, host, token)
-		return err
-	})
-	return login, err
+	s.cfgMu.Lock()
+	cfg := configreload.CloneReloadedConfig(s.cfg)
+	s.cfgMu.Unlock()
+	return s.providerAccountValidate(ctx, &cfg, kind, host, token)
 }
 
 func (s *Server) connectProviderAccount(ctx context.Context, kind, host, tokenPath string) error {
@@ -217,6 +216,7 @@ func (s *Server) connectProviderAccount(ctx context.Context, kind, host, tokenPa
 	s.configReloadMu.Lock()
 	s.cfgMu.Lock()
 	candidate := configreload.CloneReloadedConfig(s.cfg)
+	previous := configreload.CloneReloadedConfig(s.cfg)
 	candidate.SetPlatformTokenFile(kind, host, tokenPath)
 	if err := candidate.Validate(); err != nil {
 		s.cfgMu.Unlock()
@@ -234,13 +234,19 @@ func (s *Server) connectProviderAccount(ctx context.Context, kind, host, tokenPa
 		s.configReloadMu.Unlock()
 		return httpapi.Internal("save config: " + err.Error())
 	}
-	s.cfg.Platforms = candidate.Platforms
 	s.cfgMu.Unlock()
 	err := s.providerAccountPublish(ctx, &candidate, kind, host)
 	if err == nil {
 		s.cfgMu.Lock()
-		s.bootCfgSnapshot = snapshot
+		s.cfg.Platforms = candidate.Platforms
+		s.bootCfgSnapshot.ProviderHosts = snapshot.ProviderHosts
+		s.bootCfgSnapshot.PlatformTransports = snapshot.PlatformTransports
+		s.bootCfgSnapshot.GitHubCredentialRoutes = snapshot.GitHubCredentialRoutes
+		s.bootCfgSnapshot.GitHubArchiveCredentialRoutes = snapshot.GitHubArchiveCredentialRoutes
+		s.configreload.UpdateTokenSourcesForReload(&candidate)
 		s.cfgMu.Unlock()
+	} else if restoreErr := previous.Save(s.cfgPath); restoreErr != nil {
+		err = httpapi.Internal("could not restore config after provider start failed")
 	}
 	s.configReloadMu.Unlock()
 	if err != nil {

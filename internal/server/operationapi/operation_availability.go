@@ -278,8 +278,9 @@ func ProviderUnavailable(repo db.Repo, outage ghclient.ProviderHostOutage) httpa
 		label = meta.Label
 	}
 	reason := fmt.Sprintf("%s on %s is unavailable: %s", label, httpapi.ProviderHost(repo), outage.Reason)
-	if outage.Reason == "no credential is available" {
-		return httpapi.OperationAvailability{Code: AvailabilityCodeProviderUnavailable, UnavailableReason: reason + ". Connect it in Settings > Accounts"}
+	connectable := kind == platform.KindGitLab || kind == platform.KindForgejo || kind == platform.KindGitea || (kind == platform.KindGitHub && httpapi.ProviderHost(repo) == platform.DefaultGitHubHost)
+	if outage.Reason == "no credential is available" && connectable {
+		return httpapi.OperationAvailability{Code: "missingCredential", UnavailableReason: reason}
 	}
 	if outage.RetryAt.IsZero() {
 		return httpapi.OperationAvailability{

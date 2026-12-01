@@ -3,6 +3,7 @@
 </script>
 
 <script lang="ts">
+  import CredentialRecovery from "../accounts/CredentialRecovery.svelte";
   import RepoPrivateIcon from "../shared/RepoPrivateIcon.svelte";
   import { getCommentNavigation } from "../../stores/router.svelte.js";
   import { Effect } from "effect";
@@ -2593,6 +2594,7 @@
       detail.repo?.name ?? name,
     )}
     <div class="pull-detail-wrap">
+      <CredentialRecovery provider={detail.repo?.provider ?? provider} host={detail.repo?.platform_host ?? platformHost ?? "github.com"} operations={repoOperations} onConnected={() => refetchDetailForIdentity($state.snapshot(itemIdentity))} />
       {#if detailLoadError}
         <div class="detail-load-error" data-testid="detail-load-error">
           {detailMismatch ? "Couldn't load this pull request:" : "Couldn't refresh this pull request. Showing previously loaded content:"}

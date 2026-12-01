@@ -1326,6 +1326,8 @@ func (s *Server) bootstrapScript() string {
 // ProviderHostRestartRequired reports whether cfg changed a setting that wires
 // the provider host at startup.
 func (s *Server) ProviderHostRestartRequired(cfg *config.Config, platformName, host string) bool {
+	s.cfgMu.Lock()
+	defer s.cfgMu.Unlock()
 	return s.bootCfgSnapshot.ProviderHostRestartRequired(cfg, platformName, host)
 }
 

@@ -10,7 +10,6 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/server/httpapi"
-	"go.kenn.io/kit/atomicfile"
 )
 
 type Account struct {
@@ -71,17 +70,19 @@ func (h *Handler) connect(ctx context.Context, input *connectInput) (*connectOut
 }
 
 func (h *Handler) save(ctx context.Context, kind, host, token string) (*connectOutput, error) {
+	host = strings.TrimSpace(host)
+	if host == "" || strings.Contains(host, "://") || strings.Contains(host, "/") {
+		return nil, httpapi.Validation("body.host", "Enter a hostname and optional port without a scheme or path")
+	}
 	host, err := config.NormalizePlatformHost(kind, host)
 	token = strings.TrimSpace(token)
-	if err != nil || host == "" || token == "" {
-		return nil, httpapi.BadRequest(httpapi.CodeBadRequest, "host and token are required", nil)
+	if err != nil {
+		return nil, httpapi.Validation("body.host", "Enter a valid hostname and optional port")
 	}
-	accounts, dataDir := h.List()
-	for _, account := range accounts {
-		if account.Kind == kind && account.Host == host && account.Ready {
-			return nil, httpapi.Conflict(httpapi.CodeConflict, "already connected", nil)
-		}
+	if token == "" {
+		return nil, httpapi.Validation("body.token", "Enter a token")
 	}
+	_, dataDir := h.List()
 	login, err := h.Validate(ctx, kind, host, token)
 	if err != nil {
 		return nil, httpapi.BadRequest(httpapi.CodeBadRequest, "provider rejected the account or could not be reached", nil)
@@ -90,11 +91,22 @@ func (h *Handler) save(ctx context.Context, kind, host, token string) (*connectO
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, httpapi.Internal("create token directory")
 	}
-	path := filepath.Join(dir, kind+"-"+strings.ReplaceAll(host, ":", "_")+".token")
-	if err := atomicfile.WriteFile(path, []byte(token), atomicfile.WithPrivate()); err != nil {
+	file, err := os.CreateTemp(dir, kind+"-"+strings.ReplaceAll(host, ":", "_")+"-*.token")
+	if err != nil {
+		return nil, httpapi.Internal("save provider token")
+	}
+	path := file.Name()
+	if _, err := file.WriteString(token); err != nil {
+		_ = file.Close()
+		_ = os.Remove(path)
+		return nil, httpapi.Internal("save provider token")
+	}
+	if err := file.Close(); err != nil {
+		_ = os.Remove(path)
 		return nil, httpapi.Internal("save provider token")
 	}
 	if err := h.Connect(ctx, kind, host, path); err != nil {
+		_ = os.Remove(path)
 		var problem huma.StatusError
 		if errors.As(err, &problem) {
 			return nil, problem

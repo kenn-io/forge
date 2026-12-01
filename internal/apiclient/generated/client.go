@@ -60271,7 +60271,7 @@ const (
 	ProblemErrorCodeHubUnavailable                ProblemErrorCode = "hubUnavailable"
 	ProblemErrorCodeInternalError                 ProblemErrorCode = "internalError"
 	ProblemErrorCodeIssueNotFound                 ProblemErrorCode = "issueNotFound"
-	ProblemErrorCodeMissingCredential             ProblemErrorCode = "missing_credential"
+	ProblemErrorCodeMissingCredential             ProblemErrorCode = "missingCredential"
 	ProblemErrorCodeMutationOutcomeUnknown        ProblemErrorCode = "mutationOutcomeUnknown"
 	ProblemErrorCodeNotFound                      ProblemErrorCode = "notFound"
 	ProblemErrorCodePayloadTooLarge               ProblemErrorCode = "payloadTooLarge"

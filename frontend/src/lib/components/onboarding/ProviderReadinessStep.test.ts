@@ -54,6 +54,22 @@ describe("ProviderReadinessStep", () => {
     expect(callbacks.onChooseRepositories).toHaveBeenCalledWith("forgejo", "code.example.org");
   });
 
+  it("selects repositories separately for each connected host", async () => {
+    vi.mocked(listAccounts).mockResolvedValueOnce({
+      accounts: [
+        { kind: "forgejo", host: "one.example.org", ready: true },
+        { kind: "forgejo", host: "two.example.org", ready: true },
+      ],
+    });
+    render(ProviderReadinessStep, { props: { ...callbacks, tooling } });
+    const buttons = await screen.findAllByRole("button", { name: "Choose repositories" });
+    expect(buttons).toHaveLength(2);
+    await fireEvent.click(buttons[0]!);
+    await fireEvent.click(buttons[1]!);
+    expect(callbacks.onChooseRepositories).toHaveBeenCalledWith("forgejo", "one.example.org");
+    expect(callbacks.onChooseRepositories).toHaveBeenCalledWith("forgejo", "two.example.org");
+  });
+
   it("does not treat an enterprise GitHub account as github.com sign in", async () => {
     vi.mocked(listAccounts).mockResolvedValueOnce({
       accounts: [{ kind: "github", host: "ghe.example.org", ready: true }],

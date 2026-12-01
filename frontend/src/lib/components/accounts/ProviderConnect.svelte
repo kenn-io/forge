@@ -7,10 +7,11 @@
   interface Props {
     provider: string;
     initialHost?: string;
+    fixedHost?: boolean;
     onConnected: (host: string, login: string) => void;
     onCancel?: () => void;
   }
-  let { provider, initialHost, onConnected, onCancel }: Props = $props();
+  let { provider, initialHost, fixedHost = false, onConnected, onCancel }: Props = $props();
   let host = $state(untrack(() => initialHost || repoImportProvider(provider).defaultHost));
   let token = $state("");
   let busy = $state(false);
@@ -75,9 +76,10 @@
     {:else}
       <Button tone="info" surface="solid" disabled={busy} onclick={signIn}>{error ? "Try again" : "Sign in with GitHub"}</Button>
     {/if}
+    {#if onCancel && fixedHost}<Button onclick={onCancel}>Cancel</Button>{/if}
   {:else}
     <div class="fields">
-      <label>Host <TextInput block bind:value={host} disabled={busy} placeholder={repoImportProvider(provider).defaultHost} /></label>
+      <label>Host <TextInput block bind:value={host} disabled={busy || fixedHost} placeholder={repoImportProvider(provider).defaultHost} /></label>
       <label>Token <TextInput block type="password" bind:value={token} disabled={busy} /></label>
       <Button disabled={busy || !host || !token} onclick={connect}>{#if busy}<Spinner size={13} />{/if} Connect</Button>
       {#if onCancel}<Button disabled={busy} onclick={onCancel}>Cancel</Button>{/if}

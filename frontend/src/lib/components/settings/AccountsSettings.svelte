@@ -9,6 +9,7 @@
   let accounts = $state<Account[]>([]);
   let selected = $state("github");
   let adding = $state(false);
+  let updating = $state<Account | undefined>();
   let error = $state("");
   const options: SelectDropdownOption[] = repoImportProviders.filter((p) => p.id !== "bitbucket").map((p) => ({ value: p.id, label: p.label }));
   async function refresh(): Promise<void> {
@@ -20,10 +21,18 @@
 
 <div class="accounts">
   {#each accounts as account (`${account.kind}/${account.host}`)}
-    <div class="account"><strong>{repoImportProvider(account.kind).label}</strong><span>{account.host}</span><span>{account.ready ? "Ready" : account.reason || "Needs attention"}</span></div>
+    <div class="account"><strong>{repoImportProvider(account.kind).label}</strong><span>{account.host}</span><span>{account.ready ? "Ready" : account.reason || "Needs attention"}</span>
+      {#if ["gitlab", "forgejo", "gitea"].includes(account.kind) || (account.kind === "github" && account.host === "github.com")}
+        <Button onclick={() => { adding = false; updating = account; }}>Update connection</Button>
+      {/if}
+    </div>
   {/each}
   {#if error}<p role="alert">{error}</p>{/if}
-  {#if adding}
+  {#if updating}
+    {#key `${updating.kind}/${updating.host}`}
+      <ProviderConnect provider={updating.kind} initialHost={updating.host} fixedHost onCancel={() => { updating = undefined; }} onConnected={() => { updating = undefined; void refresh(); }} />
+    {/key}
+  {:else if adding}
     <SelectDropdown options={options} value={selected} onchange={(value) => { selected = value; }} />
     {#key selected}<ProviderConnect provider={selected} onCancel={() => { adding = false; }} onConnected={() => { adding = false; void refresh(); }} />{/key}
   {:else}

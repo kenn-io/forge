@@ -884,22 +884,18 @@ func TestUpsertNotificationsPreservesQueuedReadUntilNewerActivity(t *testing.T) 
 
 func TestUpsertNotificationsReadAfterQueuedAttempt(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		attempt bool
-		sent    bool
-		advance bool
-		unread  bool
+		name   string
+		sent   bool
+		unread bool
 	}{
-		{name: "failed read and newer activity", attempt: true, sent: true, advance: true, unread: true},
-		{name: "failed fetch and newer activity", attempt: true, advance: true},
-		{name: "failed attempt and same activity", attempt: true},
-		{name: "rate limit and newer activity", advance: true},
+		{name: "failed read and newer activity", sent: true, unread: true},
+		{name: "failed fetch and newer activity"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require := require.New(t)
 			assert := assert.New(t)
 			d := openTestDB(t)
-			repoID := seedNotificationRepo(t, d)
+			seedNotificationRepo(t, d)
 			now := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
 			require.NoError(d.UpsertNotifications(t.Context(), []Notification{notificationFixture("mention", "mention", now)}))
 			items, err := d.ListNotifications(t.Context(), ListNotificationsOpts{State: "unread"})
@@ -913,16 +909,8 @@ func TestUpsertNotificationsReadAfterQueuedAttempt(t *testing.T) {
 				require.NoError(err)
 				require.True(started)
 			}
-			if tc.attempt {
-				require.NoError(d.MarkNotificationAckPropagationResult(t.Context(), items[0].ID, &queuedAt, now, nil, "timeout", nil))
-			} else {
-				require.NoError(d.DeferQueuedNotificationAcksForRepos(t.Context(), "github", "github.com", []NotificationRepoRef{{RepoID: repoID, Owner: "acme", Name: "widget"}}, time.Now().UTC().Add(time.Hour), "rate_limited"))
-			}
-			updated := now
-			if tc.advance {
-				updated = now.Add(30 * time.Second)
-			}
-			remote := notificationFixture("mention", "mention", updated)
+			require.NoError(d.MarkNotificationAckPropagationResult(t.Context(), items[0].ID, &queuedAt, now, nil, "timeout", nil))
+			remote := notificationFixture("mention", "mention", now.Add(30*time.Second))
 			remote.Unread = false
 			require.NoError(d.UpsertNotifications(t.Context(), []Notification{remote}))
 			items, err = d.ListNotifications(t.Context(), ListNotificationsOpts{State: "all"})

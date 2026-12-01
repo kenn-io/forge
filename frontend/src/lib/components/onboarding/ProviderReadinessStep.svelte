@@ -93,7 +93,7 @@
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     gap: var(--space-4);
-    align-items: center;
+    align-items: start;
     padding: var(--space-5);
     border-bottom: 1px solid var(--border-muted);
   }

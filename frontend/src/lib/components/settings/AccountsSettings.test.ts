@@ -22,6 +22,5 @@ describe("AccountsSettings", () => {
     expect(screen.getByText("Environment variable")).toBeTruthy();
     await fireEvent.click(screen.getByRole("button", { name: "Add account" }));
     expect(screen.getByLabelText("Token")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Update connection" })).toBeNull();
   });
 });

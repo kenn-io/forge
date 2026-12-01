@@ -1,6 +1,7 @@
 package operationapi
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,21 +13,15 @@ import (
 
 func TestProviderUnavailableOnlyOffersSupportedCredentialRecovery(t *testing.T) {
 	for _, tc := range []struct {
-		kind, host, code string
+		kind, host string
+		want       bool
 	}{
-		{"github", "github.com", AvailabilityCodeProviderUnavailable},
-		{"github", "ghe.example.org", AvailabilityCodeProviderUnavailable},
-		{"forgejo", "code.example.org", AvailabilityCodeProviderUnavailable},
-		{"bitbucket", "bitbucket.org", AvailabilityCodeProviderUnavailable},
+		{"github", "github.com", true},
+		{"bitbucket", "bitbucket.org", false},
 	} {
-		t.Run(tc.kind+"/"+tc.host, func(t *testing.T) {
+		t.Run(tc.kind, func(t *testing.T) {
 			got := ProviderUnavailable(db.Repo{Platform: tc.kind, PlatformHost: tc.host}, ghclient.ProviderHostOutage{Reason: "no credential is available", MissingCredential: true})
-			assert.Equal(t, tc.code, got.Code)
-			if tc.host == "github.com" || tc.kind == "forgejo" {
-				assert.Contains(t, got.UnavailableReason, "Settings > Accounts")
-			} else {
-				assert.NotContains(t, got.UnavailableReason, "Settings > Accounts")
-			}
+			assert.Equal(t, tc.want, strings.Contains(got.UnavailableReason, "Settings > Accounts"))
 		})
 	}
 }

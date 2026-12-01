@@ -129,15 +129,17 @@ describe("RepoImportModal", () => {
     preview.mockRejectedValue({
       code: "missingCredential",
       detail: "No credential",
-      details: { provider: "github", platformHost: "github.com" },
+      details: { provider: "forgejo", platformHost: "code.example.org" },
     });
     renderRepoImportModal({ open: true, onClose: vi.fn(), onImported: vi.fn() });
     await fireEvent.input(screen.getByLabelText("Repository pattern"), { target: { value: "example/*" } });
     await fireEvent.click(screen.getByRole("button", { name: "Preview" }));
-    const connect = await screen.findByRole("button", { name: "Connect GitHub" });
+    const connect = await screen.findByRole("button", { name: "Connect Forgejo" });
     expect(screen.getByRole("alert").contains(connect)).toBe(true);
     await fireEvent.click(connect);
-    expect(screen.getByLabelText("Token")).toBeTruthy();
+    const host = screen.getAllByLabelText("Host")[1] as HTMLInputElement;
+    expect(host.value).toBe("code.example.org");
+    expect(host.disabled).toBe(true);
   });
 
   it("previews rows and defaults selectable rows to selected", async () => {

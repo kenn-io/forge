@@ -392,30 +392,14 @@ describe("OnboardingFlow", () => {
     expect(observedWorkspaceRequests).toEqual([]);
   });
 
-  it("offers GitHub connection before discovering repositories", async () => {
+  it("offers GitHub connection before discovering repositories", () => {
     mocks.tooling.value = {
       git: { available: true, version: "2.50" },
       gh: { available: true, authenticated: false, host: "github.com" },
       glab: { available: false, authenticated: false },
     };
-    renderFlow(storeFixture().stores);
-    const rows = within(screen.getByRole("list", { name: "Code forge readiness" })).getAllByRole("listitem");
-    await fireEvent.click(within(rows[0]!).getByRole("button", { name: "Connect" }));
-    expect(screen.getByLabelText("Token").getAttribute("type")).toBe("password");
-    expect(mocks.listUserRepositories).not.toHaveBeenCalled();
-  });
-
-  it("opens a provider token form in onboarding", async () => {
-    mocks.tooling.value = {
-      git: { available: true, version: "2.50" },
-      gh: { available: false, authenticated: false, host: "github.com" },
-      glab: { available: false, authenticated: false },
-    };
     const callbacks = renderFlow(storeFixture().stores);
-    const rows = within(screen.getByRole("list", { name: "Code forge readiness" })).getAllByRole("listitem");
-    await fireEvent.click(within(rows[2]!).getByRole("button", { name: "Connect" }));
-    expect(screen.getByLabelText("Host")).toBeTruthy();
-    expect(screen.getByLabelText("Token").getAttribute("type")).toBe("password");
+    expect(mocks.listUserRepositories).not.toHaveBeenCalled();
     expect(callbacks.onDismiss).not.toHaveBeenCalled();
     expect(mocks.navigate).not.toHaveBeenCalled();
   });

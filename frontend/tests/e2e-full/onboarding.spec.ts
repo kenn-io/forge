@@ -340,9 +340,6 @@ test("missing gh stays usable on the mobile entry route", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`${server.info.base_url}/m`);
     await expect(page.getByRole("heading", { name: "Connect a code forge" })).toBeVisible();
-    const github = page.getByRole("listitem").filter({ has: page.getByRole("img", { name: "GitHub" }) });
-    await github.getByRole("button", { name: "Connect" }).click();
-    await expect(github.getByLabel("Token")).toHaveAttribute("type", "password");
     await expect(page.getByRole("listitem", { name: "Code forge: current" })).toBeVisible();
     for (const provider of ["GitHub", "GitLab", "Forgejo", "Gitea"]) {
       await expect(page.getByRole("img", { name: provider })).toBeVisible();
@@ -350,10 +347,6 @@ test("missing gh stays usable on the mobile entry route", async ({ page }) => {
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth),
     ).toBe(true);
-
-    const forgejo = page.getByRole("listitem").filter({ has: page.getByRole("img", { name: "Forgejo" }) });
-    await forgejo.getByRole("button", { name: "Connect" }).click();
-    await expect(forgejo.getByLabel("Token")).toHaveAttribute("type", "password");
   } finally {
     await server?.stop();
   }

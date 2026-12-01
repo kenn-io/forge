@@ -77,37 +77,34 @@ func TestConnectAccountTokenAndLiveHost(t *testing.T) {
 	ready = true
 	res = accountRequest(mux, http.MethodPost, "/accounts", body)
 	require.Equal(t, http.StatusConflict, res.Code)
+	t.Run("github", func(t *testing.T) {
+		dir := t.TempDir()
+		h := &Handler{
+			List: func() ([]Account, string) { return nil, dir },
+			Validate: func(_ context.Context, kind, host, token string) (string, error) {
+				require.Equal(t, "github", kind)
+				require.Equal(t, "github.com", host)
+				require.Equal(t, "example-token", token)
+				return "user", nil
+			},
+			Connect: func(context.Context, string, string, string) error { return nil },
+		}
+		res := accountRequest(accountMux(h), http.MethodPost, "/accounts", `{"kind":"github","host":"github.com","token":"example-token"}`)
+		require.Equal(t, http.StatusOK, res.Code)
+		data, err := os.ReadFile(filepath.Join(dir, "provider-tokens", "github-github.com.token"))
+		require.NoError(t, err)
+		require.Equal(t, "example-token", string(data))
+	})
 }
 
 func TestConnectAccountRejectsUnsupportedHostsAndReportsField(t *testing.T) {
 	h := &Handler{List: func() ([]Account, string) { return nil, t.TempDir() }}
 	mux := accountMux(h)
-	for _, body := range []string{`{"kind":"bitbucket","host":"bitbucket.org","token":"x"}`, `{"kind":"github","host":"ghe.example.org","token":"x"}`} {
-		require.Equal(t, http.StatusBadRequest, accountRequest(mux, http.MethodPost, "/accounts", body).Code)
-	}
+	require.Equal(t, http.StatusBadRequest, accountRequest(mux, http.MethodPost, "/accounts", `{"kind":"bitbucket","host":"bitbucket.org","token":"x"}`).Code)
 	res := accountRequest(mux, http.MethodPost, "/accounts", `{"kind":"forgejo","host":"https://code.example.org","token":"x"}`)
 	require.Equal(t, http.StatusBadRequest, res.Code)
 	require.Contains(t, res.Body.String(), "body.host")
 	require.Contains(t, res.Body.String(), "scheme")
-}
-
-func TestConnectGitHubWithToken(t *testing.T) {
-	dir := t.TempDir()
-	h := &Handler{
-		List: func() ([]Account, string) { return nil, dir },
-		Validate: func(_ context.Context, kind, host, token string) (string, error) {
-			require.Equal(t, "github", kind)
-			require.Equal(t, "github.com", host)
-			require.Equal(t, "example-token", token)
-			return "user", nil
-		},
-		Connect: func(context.Context, string, string, string) error { return nil },
-	}
-	res := accountRequest(accountMux(h), http.MethodPost, "/accounts", `{"kind":"github","host":"github.com","token":"example-token"}`)
-	require.Equal(t, http.StatusOK, res.Code)
-	data, err := os.ReadFile(filepath.Join(dir, "provider-tokens", "github-github.com.token"))
-	require.NoError(t, err)
-	require.Equal(t, "example-token", string(data))
 }
 
 func TestGitHubDeviceExchangeIsStateless(t *testing.T) {

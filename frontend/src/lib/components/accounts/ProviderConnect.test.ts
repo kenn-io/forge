@@ -1,3 +1,4 @@
+import { tick } from "svelte";
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import ProviderConnect from "./ProviderConnectTestHarness.svelte";
@@ -44,7 +45,7 @@ describe("ProviderConnect", () => {
       interval: 1,
       expires_in: 900,
     });
-    await Promise.resolve();
+    await tick();
     expect(onCancel).toHaveBeenCalled();
     expect(screen.queryByText("ABCD-1234")).toBeNull();
     expect(exchangeGithubDevice).not.toHaveBeenCalled();
@@ -75,9 +76,10 @@ describe("ProviderConnect", () => {
     );
   });
 
-  it("stops polling when pending sign in is cancelled", async () => {
+  it.each(["cancel", "unmount"])("stops a pending grant on %s", async (action) => {
+    vi.useFakeTimers();
     vi.mocked(startGithubDevice).mockResolvedValue({
-      user_code: "ABCD-1234",
+      user_code: "ABCD",
       verification_uri: "https://github.com/login/device",
       device_code: "device",
       interval: 1,
@@ -85,64 +87,61 @@ describe("ProviderConnect", () => {
     });
     vi.mocked(exchangeGithubDevice).mockResolvedValue({ state: "pending" });
     const onCancel = vi.fn();
-    render(ProviderConnect, { props: { provider: "github", githubSignIn: true, onConnected: vi.fn(), onCancel } });
+    const view = render(ProviderConnect, {
+      props: { provider: "github", githubSignIn: true, onConnected: vi.fn(), onCancel },
+    });
     await fireEvent.click(screen.getByRole("button", { name: "Sign in with GitHub" }));
-    await screen.findByText("ABCD-1234");
-    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(onCancel).toHaveBeenCalled();
-    await new Promise((resolve) => setTimeout(resolve, 1200));
+    await tick();
+    expect(screen.getByText("ABCD")).toBeTruthy();
+    if (action === "cancel") {
+      await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(onCancel).toHaveBeenCalled();
+    } else view.unmount();
+    await vi.advanceTimersByTimeAsync(2000);
     expect(exchangeGithubDevice).not.toHaveBeenCalled();
   });
 
   it.each(["denied", "expired"])("reports a %s device grant", async (state) => {
+    vi.useFakeTimers();
     vi.mocked(startGithubDevice).mockResolvedValue({
       user_code: "ABCD",
       verification_uri: "https://github.com/login/device",
       device_code: "device",
-      interval: 0.05,
+      interval: 1,
       expires_in: 900,
     });
     vi.mocked(exchangeGithubDevice).mockResolvedValue({ state });
     render(ProviderConnect, { props: { provider: "github", githubSignIn: true, onConnected: vi.fn() } });
     await fireEvent.click(screen.getByRole("button", { name: "Sign in with GitHub" }));
-    expect((await screen.findByRole("alert")).textContent).toContain(state);
+    await tick();
+    await vi.advanceTimersByTimeAsync(1000);
+    await tick();
+    expect(screen.getByRole("alert").textContent).toContain(state);
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
     expect(connectAccount).not.toHaveBeenCalled();
   });
 
-  it("interrupts a pending grant when unmounted", async () => {
-    vi.mocked(startGithubDevice).mockResolvedValue({
-      user_code: "ABCD",
-      verification_uri: "https://github.com/login/device",
-      device_code: "device",
-      interval: 0.1,
-      expires_in: 900,
-    });
-    const view = render(ProviderConnect, { props: { provider: "github", githubSignIn: true, onConnected: vi.fn() } });
-    await fireEvent.click(screen.getByRole("button", { name: "Sign in with GitHub" }));
-    await screen.findByText("ABCD");
-    view.unmount();
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    expect(exchangeGithubDevice).not.toHaveBeenCalled();
-  });
-
   it("uses the longer interval returned by GitHub", async () => {
+    vi.useFakeTimers();
     vi.mocked(startGithubDevice).mockResolvedValue({
       user_code: "ABCD",
       verification_uri: "https://github.com/login/device",
       device_code: "device",
-      interval: 0.05,
+      interval: 1,
       expires_in: 900,
     });
     vi.mocked(exchangeGithubDevice)
-      .mockResolvedValueOnce({ state: "slowDown", interval: 0.3 })
+      .mockResolvedValueOnce({ state: "slowDown", interval: 3 })
       .mockResolvedValue({ state: "pending" });
     const view = render(ProviderConnect, { props: { provider: "github", githubSignIn: true, onConnected: vi.fn() } });
     await fireEvent.click(screen.getByRole("button", { name: "Sign in with GitHub" }));
-    await waitFor(() => expect(exchangeGithubDevice).toHaveBeenCalledTimes(1));
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await tick();
+    await vi.advanceTimersByTimeAsync(1000);
     expect(exchangeGithubDevice).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(exchangeGithubDevice).toHaveBeenCalledTimes(2));
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(exchangeGithubDevice).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(exchangeGithubDevice).toHaveBeenCalledTimes(2);
     view.unmount();
   });
 });

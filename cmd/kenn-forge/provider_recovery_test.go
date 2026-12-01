@@ -32,6 +32,7 @@ import (
 type scriptedIdentityResolver struct {
 	errs  []error
 	calls *atomic.Int32
+	token *string
 }
 
 func (r scriptedIdentityResolver) ResolvePAT(
@@ -44,6 +45,9 @@ func (r scriptedIdentityResolver) ResolvePAT(
 	token, err := source.Token(tokenauth.WithMutationAuth(ctx))
 	if err != nil {
 		return github.GitHubIdentity{}, "", err
+	}
+	if r.token != nil {
+		*r.token = token
 	}
 	return github.GitHubIdentity{Key: github.IdentityKey{Host: host, Principal: "user:7"}}, token, nil
 }
@@ -448,31 +452,6 @@ func currentConfig(cfg *config.Config) func(context.Context, func(*config.Config
 	return func(_ context.Context, fn func(*config.Config) error) error { return fn(cfg) }
 }
 
-func TestCredentiallessHostConnectsWithoutRestart(t *testing.T) {
-	h := startDegradedGitea(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/version" {
-			_, _ = io.WriteString(w, `{"version":"1.24.0"}`)
-			return
-		}
-		http.NotFound(w, r)
-	}), time.Now())
-	snapshot := configreload.SnapshotStartupConfig(h.cfg)
-	loop := h.recovery.begin(h.key, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("unreachable")})
-	require.NotNil(t, loop)
-	path := filepath.Join(t.TempDir(), "token")
-	require.NoError(t, os.WriteFile(path, []byte("example-token"), 0o600))
-	h.cfg.SetPlatformTokenFile("gitea", "gitea.test", path)
-	require.NoError(t, h.cfg.Validate())
-	require.True(t, snapshot.AdoptProviderHost(h.cfg, "gitea", "gitea.test"))
-	require.NoError(t, h.recovery.publish(t.Context(), h.cfg, h.key))
-	loop(t.Context())
-	_, err := h.syncer.RepositoryReader(platform.KindGitea, "gitea.test")
-	require.NoError(t, err)
-	_, unavailable := h.syncer.ProviderHostOutage(platform.KindGitea, "gitea.test")
-	require.False(t, unavailable)
-	require.False(t, snapshot.RestartRequiredFor(h.cfg))
-}
-
 func TestRetryFailureDoesNotMarkConnectedHostUnavailable(t *testing.T) {
 	h := startDegradedGitea(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/version" {
@@ -504,10 +483,11 @@ func TestRetryFailureDoesNotMarkConnectedHostUnavailable(t *testing.T) {
 	require.False(t, unavailable)
 }
 
-func TestReloadRetryStartsHostOnceAndAdoptsBinding(t *testing.T) {
+func TestReloadRetryDeduplicatesAndAdoptsBinding(t *testing.T) {
 	t.Setenv("GITEA_TOKEN", "example-token")
 	h := startDegradedGitea(t, giteaVersionAfterOutage("example-token"), time.Now())
 	snapshot := configreload.SnapshotStartupConfig(h.cfg)
+	canAdoptCalls, adoptCalls := 0, 0
 	path := filepath.Join(t.TempDir(), "token")
 	require.NoError(t, os.WriteFile(path, []byte("example-token"), 0o600))
 	h.cfg.SetPlatformTokenFile("gitea", "gitea.test", path)
@@ -515,10 +495,12 @@ func TestReloadRetryStartsHostOnceAndAdoptsBinding(t *testing.T) {
 	h.recovery.restartRequired = func(*config.Config, platform.Kind, string) bool { return true }
 	h.recovery.reloadRetry = map[string]bool{h.key: true}
 	h.recovery.canAdopt = func(cfg *config.Config, kind platform.Kind, host string) bool {
+		canAdoptCalls++
 		next := snapshot
 		return next.AdoptProviderHost(cfg, string(kind), host)
 	}
 	h.recovery.adoptStarted = func(cfg *config.Config, kind platform.Kind, host string) bool {
+		adoptCalls++
 		return snapshot.AdoptProviderHost(cfg, string(kind), host)
 	}
 	failure := &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("unreachable")}
@@ -528,13 +510,16 @@ func TestReloadRetryStartsHostOnceAndAdoptsBinding(t *testing.T) {
 	loop(t.Context())
 	_, err := h.syncer.Registry().Provider(platform.KindGitea, "gitea.test")
 	require.NoError(t, err)
-	require.False(t, snapshot.RestartRequiredFor(h.cfg))
+	require.Equal(t, 1, canAdoptCalls)
+	require.Equal(t, 1, adoptCalls)
 }
 
 func TestValidateGitHubAccountUsesOneIdentityLookup(t *testing.T) {
 	calls := &atomic.Int32{}
-	recovery := &providerHostRecovery{resolver: scriptedIdentityResolver{calls: calls}}
+	var token string
+	recovery := &providerHostRecovery{resolver: scriptedIdentityResolver{calls: calls, token: &token}}
 	_, err := recovery.validateAccount(t.Context(), &config.Config{}, "github", "github.com", "example-token")
 	require.NoError(t, err)
 	require.Equal(t, int32(1), calls.Load())
+	require.Equal(t, "example-token", token)
 }

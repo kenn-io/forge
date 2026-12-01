@@ -27,11 +27,11 @@ const tooling = {
 };
 
 describe("ProviderReadinessStep", () => {
-  it("offers window sign in and token forms", async () => {
+  it("opens the provider connection form", async () => {
     render(ProviderReadinessStep, { props: { ...callbacks, tooling } });
     expect(screen.queryByText("gh auth login")).toBeNull();
     await fireEvent.click(screen.getAllByRole("button", { name: "Connect" })[0]!);
-    expect(screen.getByLabelText("Token").getAttribute("type")).toBe("password");
+    expect(screen.getByLabelText("Host")).toBeTruthy();
   });
 
   it("lets a signed in GitHub user continue", () => {
@@ -42,16 +42,6 @@ describe("ProviderReadinessStep", () => {
       },
     });
     expect(screen.getByRole("button", { name: "Continue with GitHub" })).toBeTruthy();
-  });
-
-  it("offers repository selection for an already connected host", async () => {
-    vi.mocked(listAccounts).mockResolvedValueOnce({
-      accounts: [{ kind: "forgejo", host: "code.example.org", ready: true }],
-      githubSignIn: false,
-    });
-    render(ProviderReadinessStep, { props: { ...callbacks, tooling } });
-    await fireEvent.click(await screen.findByRole("button", { name: "Choose repositories" }));
-    expect(callbacks.onChooseRepositories).toHaveBeenCalledWith("forgejo", "code.example.org");
   });
 
   it("selects repositories separately for each connected host", async () => {

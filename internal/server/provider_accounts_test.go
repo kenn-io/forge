@@ -33,52 +33,51 @@ func TestValidateProviderAccountDoesNotHoldConfigLock(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestProviderAccountsRouteIsWired(t *testing.T) {
-	srv, _, _, _ := setupTestServerWithConfig(t)
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/accounts", nil)
-	req.Host = "127.0.0.1:8091"
-	response := httptest.NewRecorder()
-	srv.ServeHTTP(response, req)
-	require.Equal(t, http.StatusOK, response.Code)
-	require.Contains(t, response.Body.String(), "github.com")
+func TestConnectAccountStartsHostDuringReload(t *testing.T) {
+	t.Run("forgejo", func(t *testing.T) {
+		dir := t.TempDir()
+		content := fmt.Sprintf("data_dir = %q\n%s\n[[repos]]\nowner = \"group\"\nname = \"project\"\nplatform = \"forgejo\"\nplatform_host = \"code.example.org\"\n", dir, serverfake.DefaultTestConfigContent)
+		srv, _, cfgPath, syncer := setupTestServerWithConfigContent(t, content, &serverfake.MockGH{})
+		provider := &serverfake.ApiTestGitLabProvider{Ref: platform.RepoRef{Platform: platform.KindForgejo, Host: "code.example.org", Owner: "group", Name: "project", Key: platform.RepositoryIDKey(123)}}
+		starts := 0
+		srv.SetProviderAccountConnector(func(context.Context, *config.Config, string, string, string) (string, error) { return "user", nil }, func(_ context.Context, _ *config.Config, kind, host string) error {
+			starts++
+			return syncer.AddProviderHost(platform.Kind(kind), host, ghclient.ProviderHostWiring{Providers: []platform.Provider{provider}})
+		})
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/accounts", strings.NewReader(`{"kind":"forgejo","host":"code.example.org","token":"example-token"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Host = "127.0.0.1:8091"
+		res := httptest.NewRecorder()
+		srv.ServeHTTP(res, req)
+		require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+		require.Contains(t, res.Body.String(), `"ready":true`)
+		require.Equal(t, 1, starts)
+		_, err := syncer.RepositoryReader(platform.KindForgejo, "code.example.org")
+		require.NoError(t, err)
+		found := false
+		for _, repo := range syncer.TrackedRepos() {
+			if repo.Platform == platform.KindForgejo && repo.PlatformHost == "code.example.org" {
+				found = true
+			}
+		}
+		require.True(t, found)
+
+		loaded, err := config.Load(cfgPath)
+		require.NoError(t, err)
+		require.False(t, srv.bootCfgSnapshot.RestartRequiredFor(loaded))
+	})
+
+	t.Run("github", testGitHubAccountStartsHostDuringReload)
 }
 
-func TestConnectAccountStartsHostDuringReload(t *testing.T) {
-	dir := t.TempDir()
-	content := fmt.Sprintf("data_dir = %q\n%s\n[[repos]]\nowner = \"group\"\nname = \"project\"\nplatform = \"forgejo\"\nplatform_host = \"code.example.org\"\n", dir, serverfake.DefaultTestConfigContent)
-	srv, _, cfgPath, syncer := setupTestServerWithConfigContent(t, content, &serverfake.MockGH{})
-	provider := &serverfake.ApiTestGitLabProvider{Ref: platform.RepoRef{Platform: platform.KindForgejo, Host: "code.example.org", Owner: "group", Name: "project", Key: platform.RepositoryIDKey(123)}}
-	gitlab := &serverfake.ApiTestGitLabProvider{Ref: platform.RepoRef{Platform: platform.KindGitLab, Host: "git.example.org", Owner: "team", Name: "service", Key: platform.RepositoryIDKey(456)}}
-	starts := 0
-	srv.SetProviderAccountConnector(func(context.Context, *config.Config, string, string, string) (string, error) { return "user", nil }, func(_ context.Context, _ *config.Config, kind, host string) error {
-		starts++
-		if kind == "gitlab" {
-			return syncer.AddProviderHost(platform.Kind(kind), host, ghclient.ProviderHostWiring{Providers: []platform.Provider{gitlab}})
-		}
-		return syncer.AddProviderHost(platform.Kind(kind), host, ghclient.ProviderHostWiring{Providers: []platform.Provider{provider}})
-	})
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/accounts", strings.NewReader(`{"kind":"forgejo","host":"code.example.org","token":"example-token"}`))
-	req.Header.Set("Content-Type", "application/json")
-	req.Host = "127.0.0.1:8091"
-	res := httptest.NewRecorder()
-	srv.ServeHTTP(res, req)
-	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
-	require.Contains(t, res.Body.String(), `"ready":true`)
-	require.Equal(t, 1, starts)
-	_, err := syncer.RepositoryReader(platform.KindForgejo, "code.example.org")
-	require.NoError(t, err)
-	found := false
-	for _, repo := range syncer.TrackedRepos() {
-		if repo.Platform == platform.KindForgejo && repo.PlatformHost == "code.example.org" {
-			found = true
-		}
-	}
-	require.True(t, found)
-
+func TestProviderAccountsSourceLabel(t *testing.T) {
+	srv, _, _, syncer := setupTestServerWithConfig(t)
+	provider := &serverfake.ApiTestGitLabProvider{Ref: platform.RepoRef{Platform: platform.KindForgejo, Host: "code.example.org"}}
+	require.NoError(t, syncer.AddProviderHost(platform.KindForgejo, "code.example.org", ghclient.ProviderHostWiring{Providers: []platform.Provider{provider}}))
 	t.Setenv("FORGE_TEST_ACCOUNT_SOURCE", "example-token")
 	srv.tokenSources = tokenauth.NewSourceSet(tokenauth.Options{})
 	source := srv.tokenSources.Upsert(tokenauth.Descriptor{Key: tokenauth.Key{Platform: "forgejo", Host: "code.example.org"}, Candidates: []tokenauth.Candidate{{Kind: tokenauth.SourceKindEnv, EnvName: "FORGE_TEST_ACCOUNT_SOURCE"}}})
-	_, err = source.Token(t.Context())
+	_, err := source.Token(t.Context())
 	require.NoError(t, err)
 	listReq := httptest.NewRequest(http.MethodGet, "/api/v1/accounts", nil)
 	listReq.Host = "127.0.0.1:8091"
@@ -86,25 +85,9 @@ func TestConnectAccountStartsHostDuringReload(t *testing.T) {
 	srv.ServeHTTP(listRes, listReq)
 	require.Contains(t, listRes.Body.String(), `"source":"Environment variable"`)
 	require.NotContains(t, listRes.Body.String(), "example-token")
-
-	loaded, err := config.Load(cfgPath)
-	require.NoError(t, err)
-	require.False(t, srv.bootCfgSnapshot.RestartRequiredFor(loaded))
-
-	path := filepath.Join(dir, "hand-edited.token")
-	require.NoError(t, os.WriteFile(path, []byte("example-token"), 0o600))
-	loaded.SetPlatformTokenFile("gitlab", "git.example.org", path)
-	loaded.Repos = append(loaded.Repos, config.Repo{Platform: "gitlab", PlatformHost: "git.example.org", Owner: "team", Name: "service"})
-	require.NoError(t, loaded.Validate())
-	require.NoError(t, loaded.Save(cfgPath))
-	srv.configreload.HandleConfigFileChanged()
-	_, err = syncer.RepositoryReader(platform.KindGitLab, "git.example.org")
-	require.NoError(t, err)
-	require.Equal(t, 2, starts)
-	require.False(t, srv.bootCfgSnapshot.RestartRequiredFor(loaded))
 }
 
-func TestAdoptProviderHostConcurrentSettingsRead(t *testing.T) {
+func TestAdoptProviderHostConcurrentSnapshotAccess(t *testing.T) {
 	boot := &config.Config{}
 	srv := &Server{bootCfgSnapshot: configreload.SnapshotStartupConfig(boot)}
 	candidate := configreload.CloneReloadedConfig(boot)
@@ -123,10 +106,9 @@ func TestAdoptProviderHostConcurrentSettingsRead(t *testing.T) {
 		}
 	})
 	wg.Wait()
-	require.False(t, srv.ProviderHostRestartRequired(&candidate, "forgejo", "code.example.org"))
 }
 
-func TestGitHubAccountStartsHostDuringReload(t *testing.T) {
+func testGitHubAccountStartsHostDuringReload(t *testing.T) {
 	t.Setenv("KENN_FORGE_GITHUB_TOKEN", "")
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.toml")

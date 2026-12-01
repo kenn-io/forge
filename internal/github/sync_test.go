@@ -2368,16 +2368,15 @@ func TestSyncNotificationsContinuesAfterRepoErrorOnSameHost(t *testing.T) {
 		"a healthy repository must advance its watermark despite a failing sibling on the host")
 	assert.False(widgetWatermark.LastSuccessfulSyncAt.IsZero())
 
-	// Even if both repositories have recent watermarks, the partial pass must
-	// not let the next pass trust them before recovery completes.
+	// A partial pass leaves the next pass able to retry with the watermarks.
 	recent := time.Now().UTC()
 	require.NoError(database.UpdateNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", "broken", recent, &recent))
 	broken = false
 	requests = nil
 	require.NoError(syncer.SyncNotifications(t.Context()))
 	require.Len(requests, 2)
-	assert.Nil(requests[0].Since)
-	assert.Nil(requests[1].Since)
+	assert.NotNil(requests[0].Since)
+	assert.NotNil(requests[1].Since)
 }
 
 func TestSyncNotificationsSkipsArchivedRepos(t *testing.T) {
@@ -4258,7 +4257,7 @@ func TestSyncNotificationsRecoversOldFastClockWatermarks(t *testing.T) {
 	thread := NotificationThread{
 		ID: "thread-7", RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest",
 		SubjectTitle: "Review", WebURL: "https://github.com/acme/widget/pull/7",
-		ItemNumber: &number, ItemType: "pr", Reason: "mention", Unread: true, UpdatedAt: serverTime.Add(-6 * time.Minute),
+		ItemNumber: &number, ItemType: "pr", Reason: "mention", Unread: true, UpdatedAt: serverTime.Add(-4 * time.Minute),
 	}
 	var requests []NotificationListOptions
 	var validators []string
@@ -4277,24 +4276,66 @@ func TestSyncNotificationsRecoversOldFastClockWatermarks(t *testing.T) {
 	syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, repos, time.Minute, nil, nil)
 	require.NoError(syncer.SyncNotifications(t.Context()))
 	require.Len(syncActivityItems(t, d, "notification"), 1)
-	require.Len(requests, 2)
-	require.Nil(requests[0].Since)
-	require.Nil(requests[1].Since)
+	require.Len(requests, 3)
+	require.True(requests[0].Since.After(serverTime))
+	require.True(requests[1].Since.Equal(serverTime.Add(-notificationSyncSinceOverlap)))
+	require.True(requests[2].Since.Equal(*requests[1].Since))
 
 	requests = nil
 	require.NoError(syncer.SyncNotifications(t.Context()))
 	require.Len(requests, 2)
 	require.NotNil(requests[0].Since)
 	require.NotNil(requests[1].Since)
-	require.True(thread.UpdatedAt.Before(*requests[1].Since))
 
 	requests = nil
 	syncer = NewSyncer(map[string]Client{"github.com": client}, d, nil, repos, time.Minute, nil, nil)
 	require.NoError(syncer.SyncNotifications(t.Context()))
 	require.Len(requests, 2)
-	require.Nil(requests[0].Since)
-	require.Nil(requests[1].Since)
-	require.Equal([]string{"", "", "", "", "", ""}, validators)
+	require.NotNil(requests[0].Since)
+	require.NotNil(requests[1].Since)
+	require.Equal([]string{"", "", "", "", "", "", ""}, validators)
+}
+
+func TestSyncNotificationsRecoversFutureWatermarkWithLargeInbox(t *testing.T) {
+	require := require.New(t)
+	d := openTestDB(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	serverTime := now.Add(-10 * time.Minute)
+	var repos []RepoRef
+	for _, name := range []string{"gadget", "widget"} {
+		_, err := reposeed.Seed(t.Context(), d, verifiedGitHubRepoIdentity("github.com", "acme", name))
+		require.NoError(err)
+		require.NoError(d.UpdateNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", name, now, &now))
+		repos = append(repos, RepoRef{Owner: "acme", Name: name, PlatformHost: "github.com"})
+	}
+	budget := testBudget(50)["github.com"]
+	number := 7
+	updatedAt := serverTime.Add(-time.Minute)
+	var requests []NotificationListOptions
+	client := &conditionalNotificationClient{
+		mockClient: &mockClient{budget: budget},
+		listNotificationPageFn: func(_ context.Context, opts NotificationListOptions, _ string) (platformgithub.NotificationPage, error) {
+			budget.Spend(1)
+			requests = append(requests, opts)
+			page := platformgithub.NotificationPage{ServerTime: serverTime}
+			if opts.Participating && opts.Since == nil {
+				page.HasNext = opts.Page < 60
+			} else if !opts.Participating && !updatedAt.After(serverTime) && (opts.Since == nil || updatedAt.After(*opts.Since)) {
+				page.Threads = []NotificationThread{{
+					ID: "thread-7", RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest",
+					SubjectTitle: "Review", WebURL: "https://github.com/acme/widget/pull/7",
+					ItemNumber: &number, ItemType: "pr", Reason: "mention", Unread: true, UpdatedAt: updatedAt,
+				}}
+			}
+			return page, nil
+		},
+	}
+	syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, repos, time.Minute, nil, map[string]*SyncBudget{"github.com": budget})
+	require.NoError(syncer.SyncNotifications(t.Context()))
+	require.Len(requests, 3)
+	require.True(requests[0].Since.After(serverTime))
+	require.True(requests[1].Since.Equal(serverTime.Add(-notificationSyncSinceOverlap)))
+	require.Len(syncActivityItems(t, d, "notification"), 1)
 }
 
 func TestSyncNotificationsReorderedReposKeepValidator(t *testing.T) {

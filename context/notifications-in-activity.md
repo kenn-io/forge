@@ -111,7 +111,7 @@ Bulk actions are local-first; GitHub read-state propagation is asynchronous.
   limit. Full syncs stay unconditional because read-state changes may not move the validator.
 - Incremental passes send the validator only from the last pass that advanced every member
   repository's watermark; a 304 then skips identity checks and listing.
-- After startup or a change to an identity's tracked repositories, run a full listing before trusting stored watermarks, even if GitHub omits Last-Modified.
+- If a stored watermark puts `since` ahead of GitHub's response Date, retry from five minutes before that Date.
 - Advance the incremental watermark using GitHub's Date from the first listing; a missing or invalid Date leaves the pass and watermark unchanged. The hourly full-sync timer uses Forge's clock.
 - GraphQL has no notification API.
 - Paginate notification lists until the provider reports no next page, never with a fixed page

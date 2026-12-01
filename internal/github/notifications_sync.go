@@ -293,10 +293,11 @@ func (s *Syncer) syncNotificationsForIdentity(
 	startedAt time.Time,
 ) error {
 	platformName := string(kind)
-	// A missing completed pass can mean the stored watermark predates
-	// server-time watermarks. Read the full list before trusting it.
 	validator, recovered := s.notificationValidator(bucket, repos)
-	fullSync := !recovered
+	if !recovered {
+		validator = ""
+	}
+	fullSync := false
 	var since *time.Time
 	for _, repo := range repos {
 		watermark, err := s.db.GetNotificationSyncWatermark(
@@ -398,6 +399,11 @@ func (s *Syncer) syncNotificationsForIdentity(
 			syncedAt = page.ServerTime
 			if syncedAt.IsZero() {
 				return errors.Join(append(repoErrs, fmt.Errorf("list notifications on %s: missing or invalid response Date", host))...)
+			}
+			if since != nil && since.After(syncedAt) {
+				value := syncedAt.Add(-notificationSyncSinceOverlap)
+				since, firstParticipating, pageNumber = &value, nil, 0
+				continue
 			}
 		}
 		for _, thread := range page.Threads {

@@ -1065,6 +1065,45 @@ func TestArchiveHydrationBudgetDeferralKeepsWorkPending(t *testing.T) {
 }
 
 func TestArchivePauseStartRechecksAuthentication(t *testing.T) {
+	t.Run("inventory access restored", func(t *testing.T) {
+		t.Parallel()
+		database := dbtest.Open(t)
+		ref := archiveServiceRef(platform.KindGitHub, "github.test", "repo")
+		repoID := archiveServiceSeedRepo(t, database, ref)
+		provider := newArchiveServiceProvider(ref.Platform, ref.Host)
+		provider.issueInventoryErr = platform.ErrPermissionDenied
+		registry, err := platform.NewRegistry(provider)
+		require.NoError(t, err)
+		service := newArchiveTestService(t, database, registry, []platform.RepoRef{ref}, nil, archiveTestTime())
+		requireEnsureConfigured(t, service, []platform.RepoRef{ref})
+		_, err = service.Start(t.Context(), []platform.RepoRef{ref})
+		require.NoError(t, err)
+		require.ErrorIs(t, service.RunEligible(t.Context()), platform.ErrPermissionDenied)
+		states, err := database.ListArchiveRepoStates(t.Context(), []int64{repoID})
+		require.NoError(t, err)
+		require.Len(t, states, 1)
+		require.NotNil(t, states[0].LastErrorCode)
+		assert.Equal(t, string(db.ArchiveErrorCodeAuthentication), *states[0].LastErrorCode)
+		provider.issueInventoryErr = nil
+		require.NoError(t, service.RunEligible(t.Context()))
+		assert.Len(t, provider.issueInventoryCursors, 1)
+		_, err = service.Pause(t.Context(), []platform.RepoRef{ref})
+		require.NoError(t, err)
+		_, err = service.Start(t.Context(), []platform.RepoRef{ref})
+		require.NoError(t, err)
+		require.NoError(t, service.RunEligible(t.Context()))
+		states, err = database.ListArchiveRepoStates(t.Context(), []int64{repoID})
+		require.NoError(t, err)
+		require.Len(t, states, 1)
+		assert.Nil(t, states[0].LastErrorCode)
+		assert.True(t, states[0].IssueInventory.Complete())
+		assert.Len(t, provider.issueInventoryCursors, 2)
+		var itemCount int
+		require.NoError(t, database.ReadDB().QueryRowContext(t.Context(), `
+			SELECT COUNT(*) FROM forge_archive_items WHERE repo_id = ? AND item_type = 'issue'`, repoID).Scan(&itemCount))
+		assert.Equal(t, 1, itemCount)
+	})
+
 	for name, restored := range map[string]bool{"access restored": true, "still refused": false} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

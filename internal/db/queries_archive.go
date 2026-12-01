@@ -102,7 +102,7 @@ func (d *DB) ReconcileDiscoveryArchives(ctx context.Context, repoIDs []int64, no
 }
 
 // StartFullArchives promotes or resumes selected archives, retrying repository
-// blocks once. The provider can block the repository again if the cause remains.
+// blocks in discovery or paused states. The provider can block them again.
 func (d *DB) StartFullArchives(ctx context.Context, repoIDs []int64, now time.Time) error {
 	repoIDs = normalizedArchiveRepoIDs(repoIDs)
 	now = now.UTC()

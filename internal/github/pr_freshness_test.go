@@ -691,7 +691,7 @@ func TestDetailDrainSkipsFreshnessProbeAfterRepoTimeout(t *testing.T) {
 	h.syncer.SetRepos(repos)
 	ctx, _ := withDrainTimeouts(WithSyncBudget(t.Context()))
 	repoCtx := withDrainRepoTimeout(ctx, timedOut)
-	timeout := context.DeadlineExceeded
+	timeout := fmt.Errorf("no provider response headers within 2m0s: %w", context.DeadlineExceeded)
 	repoCtx.Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error]).Store(&timeout)
 
 	h.syncer.drainDetailQueue(ctx, map[string]bool{h.bucket: true}, repos)

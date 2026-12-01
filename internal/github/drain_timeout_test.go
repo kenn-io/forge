@@ -29,7 +29,7 @@ func testProviderTimeout(t *testing.T, mode string) {
 		}
 		shouldStall := (mode == "overview" || mode == "overview body") && strings.HasSuffix(p, "/silent/releases") ||
 			mode == "detail" && strings.HasSuffix(p, "/silent/pulls/1") ||
-			mode == "comment" && strings.HasSuffix(p, "/silent/issues/1/comments")
+			strings.HasPrefix(mode, "comment") && strings.HasSuffix(p, "/silent/issues/1/comments")
 		if stall.Load() && shouldStall {
 			silentCalls.Add(1)
 			if mode == "overview body" {
@@ -67,17 +67,25 @@ func testProviderTimeout(t *testing.T, mode string) {
 	now := time.Now().UTC()
 	fetched := now.Add(-time.Hour)
 	pr := &db.MergeRequest{RepoID: repoID, Number: 1, PlatformID: 11, State: "open", Title: "PR", CreatedAt: now, UpdatedAt: now, LastActivityAt: now}
-	if mode == "comment" {
+	if strings.HasPrefix(mode, "comment") {
 		pr.DetailFetchedAt = &fetched
 	}
 	_, err = database.UpsertMergeRequest(t.Context(), pr)
 	require.NoError(t, err)
+	if mode == "comment issue" {
+		_, err = database.UpsertIssue(t.Context(), &db.Issue{RepoID: repoID, Number: 1, PlatformID: 12, State: "open", Title: "Issue", CreatedAt: now, UpdatedAt: now, LastActivityAt: now, DetailFetchedAt: &fetched})
+		require.NoError(t, err)
+	}
 	repos := []RepoRef{{Owner: "acme", Name: "silent", PlatformHost: "github.com"}, {Owner: "acme", Name: "healthy", PlatformHost: "github.com"}}
 	syncer := NewSyncer(map[string]Client{"github.com": client}, database, nil, repos, time.Minute, nil, testBudget(1000))
 	t.Cleanup(syncer.Stop)
-	if mode == "comment" {
+	if strings.HasPrefix(mode, "comment") {
 		ctx, timeouts := withDrainTimeouts(withBackgroundResponseTimeout(t.Context()))
-		syncer.queuePRCommentSync(repos[0], repoID, 1, &fetched)
+		if mode == "comment issue" {
+			syncer.queueIssueCommentSync(repos[0], repoID, 1, &fetched)
+		} else {
+			syncer.queuePRCommentSync(repos[0], repoID, 1, &fetched)
+		}
 		syncer.drainPendingCommentSyncs(ctx, map[string]bool{"github.com": true})
 		require.EqualValues(t, 1, silentCalls.Load())
 		entry, ok := timeouts.Load(repoFailKey(repos[0]))
@@ -118,7 +126,7 @@ func testProviderTimeout(t *testing.T, mode string) {
 
 func TestRunOnceReportsProviderTimeouts(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.
 	shortenBackgroundResponseTimeout(t)
-	for _, mode := range []string{"overview", "overview body", "detail", "comment"} {
+	for _, mode := range []string{"overview", "overview body", "detail", "comment PR", "comment issue"} {
 		t.Run(mode, func(t *testing.T) {
 			testProviderTimeout(t, mode)
 		})

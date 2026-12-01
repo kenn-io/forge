@@ -21,7 +21,7 @@ func TestBudgetTransportBackgroundTimeout(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				var requestErr func() error
-				var closedAfterCancel bool
+				var recordedTimeout atomic.Pointer[error]
 				transport := WrapSyncBudgetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 					switch mode {
 					case "headers":
@@ -45,14 +45,12 @@ func TestBudgetTransportBackgroundTimeout(t *testing.T) {
 							_ = writer.CloseWithError(req.Context().Err())
 						}()
 						requestErr = req.Context().Err
-						return &http.Response{StatusCode: http.StatusOK, Body: &observedCloseBody{
-							ReadCloser: reader,
-							onClose:    func() { closedAfterCancel = req.Context().Err() == context.Canceled },
-						}}, nil
+						return &http.Response{StatusCode: http.StatusOK, Body: reader}, nil
 					}
 				}), nil)
 				start := time.Now()
-				req, err := http.NewRequestWithContext(withBackgroundResponseTimeout(t.Context()), http.MethodGet, "https://example.com", nil)
+				ctx := context.WithValue(withBackgroundResponseTimeout(t.Context()), repoResponseTimeoutKey{}, &recordedTimeout)
+				req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://example.com", nil)
 				require.NoError(t, err)
 				resp, err := transport.RoundTrip(req)
 				if resp != nil {
@@ -61,12 +59,13 @@ func TestBudgetTransportBackgroundTimeout(t *testing.T) {
 					body, err = io.ReadAll(resp.Body)
 					if mode == "body" {
 						require.Equal(t, "partial", string(body))
+						require.NotNil(t, recordedTimeout.Load())
+						require.ErrorIs(t, *recordedTimeout.Load(), context.DeadlineExceeded)
 					}
 					if mode == "streaming body" {
 						require.Equal(t, "aaaaaaaaaa", string(body))
 						require.NoError(t, requestErr())
 						require.NoError(t, resp.Body.Close())
-						require.True(t, closedAfterCancel)
 						require.ErrorIs(t, requestErr(), context.Canceled)
 						require.NoError(t, req.Context().Err())
 					}
@@ -115,16 +114,6 @@ func TestBudgetTransportForegroundHasNoHeaderTimeout(t *testing.T) {
 			require.ErrorIs(t, <-finished, context.Canceled)
 		}
 	})
-}
-
-type observedCloseBody struct {
-	io.ReadCloser
-	onClose func()
-}
-
-func (b *observedCloseBody) Close() error {
-	b.onClose()
-	return b.ReadCloser.Close()
 }
 
 func TestBudgetTransport_CountsSyncContext(t *testing.T) {

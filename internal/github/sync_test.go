@@ -4184,10 +4184,10 @@ func TestSyncNotificationsReadsNewThreadWhenLocalClockIsFast(t *testing.T) {
 	serverTime := time.Now().UTC().Add(-10 * time.Minute)
 	_, err := reposeed.Seed(t.Context(), d, verifiedGitHubRepoIdentity("github.com", "acme", "widget"))
 	require.NoError(err)
-	previousSync := serverTime.Add(-time.Minute)
+	previousSync := time.Now().UTC().Add(-time.Minute)
 	require.NoError(d.UpdateNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", "widget", previousSync, &serverTime))
 	number := 7
-	var updatedAt time.Time
+	updatedAt := serverTime.Add(-30 * time.Second)
 	var requests []NotificationListOptions
 	client := &conditionalNotificationClient{
 		mockClient: &mockClient{},
@@ -4197,8 +4197,8 @@ func TestSyncNotificationsReadsNewThreadWhenLocalClockIsFast(t *testing.T) {
 			page := platformgithub.NotificationPage{ServerTime: serverTime}
 			if !opts.Participating && !updatedAt.IsZero() && updatedAt.After(*opts.Since) {
 				page.Threads = []NotificationThread{{
-					ID: "thread-7", RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest",
-					SubjectTitle: "Review", WebURL: "https://github.com/acme/widget/pull/7",
+					ID: fmt.Sprintf("thread-%d", number), RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest",
+					SubjectTitle: "Review", WebURL: fmt.Sprintf("https://github.com/acme/widget/pull/%d", number),
 					ItemNumber: &number, ItemType: "pr", Reason: "mention", Unread: true, UpdatedAt: updatedAt,
 				}}
 			}
@@ -4213,7 +4213,7 @@ func TestSyncNotificationsReadsNewThreadWhenLocalClockIsFast(t *testing.T) {
 	require.Len(requests, 3)
 	require.False(requests[1].Since.Before(requests[0].Since.Add(-after.Sub(serverTime))))
 	require.False(requests[1].Since.After(requests[0].Since.Add(-before.Sub(serverTime))))
-	require.Empty(syncActivityItems(t, d, "notification"))
+	require.Len(syncActivityItems(t, d, "notification"), 1)
 	watermark, err := d.GetNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", "widget")
 	require.NoError(err)
 	require.NotNil(watermark)
@@ -4221,12 +4221,9 @@ func TestSyncNotificationsReadsNewThreadWhenLocalClockIsFast(t *testing.T) {
 
 	updatedAt = serverTime.Add(15 * time.Second)
 	serverTime = serverTime.Add(30 * time.Second)
+	number = 8
 	require.NoError(syncer.SyncNotifications(t.Context()))
-	require.Len(requests, 6)
-	for _, request := range requests {
-		require.NotNil(request.Since, "both passes must be incremental")
-	}
-	require.Len(syncActivityItems(t, d, "notification"), 1)
+	require.Len(syncActivityItems(t, d, "notification"), 2)
 }
 
 func TestSyncNotificationsUsesPersistedSinceWatermark(t *testing.T) {

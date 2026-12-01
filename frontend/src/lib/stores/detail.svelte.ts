@@ -25,6 +25,7 @@ import {
   problemConflictContext,
   problemConflictReason,
   problemRetryAfter,
+  untrackedRepositoryMessage,
   type ConflictReason,
   type ProblemBody,
 } from "../api/problems.js";
@@ -163,10 +164,10 @@ function apiErrorMessage(error: { detail?: string; title?: string }, fallback: s
   return `${message}; retry at ${localRetryTime}`;
 }
 
-function detailReadErrorMessage(error: ApiProblemError | TransientTransportError): string {
+function detailReadErrorMessage(error: ApiProblemError | TransientTransportError, owner: string, name: string): string {
   if (error._tag === "ApiProblemError") {
     if (error.problem.code === ProblemCodes.repoNotFound) {
-      return "This repository is not available in Forge. Add it under Settings → Repositories, then retry.";
+      return untrackedRepositoryMessage(owner, name);
     }
     if (error.problem.code === ProblemCodes.pullNotFound) {
       return "This pull request is not available from the provider.";
@@ -1384,7 +1385,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
       },
       onFailure: (failure) => {
         if (gen !== syncGeneration) return;
-        storeError = detailReadErrorMessage(failure);
+        storeError = detailReadErrorMessage(failure, owner, name);
       },
     });
     currentLoad.execution = execution;
@@ -1476,7 +1477,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
     runtime.runCommand(program, {
       operation: "refresh pull request detail",
       safeContext: { owner, name, number },
-      onFailure: (failure) => invokeMutationFailure(callbacks.onFailure, detailReadErrorMessage(failure)),
+      onFailure: (failure) => invokeMutationFailure(callbacks.onFailure, detailReadErrorMessage(failure, owner, name)),
     });
   }
 
@@ -1660,7 +1661,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
     runtime.runCommand(program, {
       operation: "synchronize pull request detail",
       safeContext: { owner, name, number },
-      onFailure: (failure) => invokeMutationFailure(callbacks.onFailure, detailReadErrorMessage(failure)),
+      onFailure: (failure) => invokeMutationFailure(callbacks.onFailure, detailReadErrorMessage(failure, owner, name)),
     });
   }
 
@@ -1725,7 +1726,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
       operation: "refresh pull request CI checks",
       safeContext: { owner, name, number },
       onFailure: (failure) => {
-        const message = detailReadErrorMessage(failure);
+        const message = detailReadErrorMessage(failure, owner, name);
         showFlash(message, { tone: "danger" });
         invokeMutationFailure(callbacks.onFailure, message);
       },
@@ -2889,7 +2890,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
     }).pipe(
       Effect.catch((failure) =>
         Effect.sync(() => {
-          showFlash(detailReadErrorMessage(failure), { tone: "danger" });
+          showFlash(detailReadErrorMessage(failure, ref.owner, ref.name), { tone: "danger" });
           return false;
         }),
       ),

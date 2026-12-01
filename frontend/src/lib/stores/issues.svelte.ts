@@ -18,6 +18,7 @@ import type {
   UnsetStarredParams,
 } from "../api/types.js";
 import { retryIdempotentRead } from "../api/retry-policy.js";
+import { ProblemCodes, untrackedRepositoryMessage } from "../api/problems.js";
 import {
   canonicalProvider,
   providerDefaultHost,
@@ -121,6 +122,17 @@ function readErrorMessage(error: ApiProblemError | TransientTransportError): str
     return apiErrorMessage(error.problem, "failed to load issues");
   }
   return "Could not reach Kenn Forge";
+}
+
+function issueDetailReadErrorMessage(
+  error: ApiProblemError | TransientTransportError,
+  owner: string,
+  name: string,
+): string {
+  if (error._tag === "ApiProblemError" && error.problem.code === ProblemCodes.repoNotFound) {
+    return untrackedRepositoryMessage(owner, name);
+  }
+  return readErrorMessage(error);
 }
 
 export function createIssuesStore(opts: IssuesStoreOptions) {
@@ -1103,7 +1115,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
       },
       onFailure: (failure) => {
         if (generation !== issueSyncGeneration) return;
-        detailError = readErrorMessage(failure);
+        detailError = issueDetailReadErrorMessage(failure, owner, name);
         detailLoading = false;
       },
     });

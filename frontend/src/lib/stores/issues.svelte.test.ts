@@ -384,6 +384,25 @@ describe("createIssuesStore", () => {
     await vi.waitFor(() => expect(record).toHaveBeenCalledTimes(1));
   });
 
+  it("names the untracked repository when the issue read reports it missing", async () => {
+    const problem = { code: "repoNotFound", status: 404, title: "Not found", detail: "repo not found" };
+    const get = vi
+      .fn()
+      .mockRejectedValue(new GeneratedProblemResponse(problem, Response.json(problem, { status: 404 })));
+    const store = createIssuesStore({
+      client: makeGeneratedClient({
+        IssuesService: { getIssue: get },
+        RepositoriesService: { recordUntrackedRepoOpen: vi.fn(async () => undefined) },
+      }),
+    });
+    await loadIssueDetail(store, "acme", "widget", 7, { provider: "github", repoPath: "acme/widget", sync: false });
+    await vi.waitFor(() =>
+      expect(store.getIssueDetailError()).toBe(
+        "acme/widget is not tracked in Forge. Add it under Settings → Repositories, then retry.",
+      ),
+    );
+  });
+
   it("does not install a response from a different repository", async () => {
     const store = createIssuesStore({
       client: mockClient({ GET: vi.fn().mockResolvedValue({ data: issueDetail() }) }),

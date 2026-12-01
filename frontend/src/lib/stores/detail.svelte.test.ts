@@ -598,7 +598,7 @@ describe("createDetailStore", () => {
 
     expect(store.getDetail()).toBeNull();
     expect(store.getDetailError()).toBe(
-      "This repository is not available in Forge. Add it under Settings → Repositories, then retry.",
+      "acme/widget is not tracked in Forge. Add it under Settings → Repositories, then retry.",
     );
   });
 

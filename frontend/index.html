@@ -9,16 +9,17 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Forge</title>
     <style>
-      /* Critical theme colors inlined to prevent flash before app.css loads */
-      html {
+      /* Critical theme colors inlined to prevent flash before app.css loads.
+         :where() keeps these below app.css's html rule so the root canvas
+         follows the theme's --bg-primary once styles load. */
+      :where(html) {
         background: #e5e4e0;
       }
-      html.dark {
-        background: #151618;
+      :where(html.dark) {
+        background: #0f1012;
         color-scheme: dark;
       }
-      html[data-kit-theme="e-reader"],
-      html[data-kit-theme="e-reader-color"] {
+      :where(html[data-kit-theme="e-reader"], html[data-kit-theme="e-reader-color"]) {
         background: #fff;
         color-scheme: light;
       }

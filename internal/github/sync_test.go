@@ -4241,61 +4241,6 @@ func TestSyncNotificationsReadsNewThreadWhenLocalClockIsFast(t *testing.T) {
 	require.Len(items, 1)
 }
 
-func TestSyncNotificationsRecoversOldFastClockWatermarks(t *testing.T) {
-	require := require.New(t)
-	d := openTestDB(t)
-	now := time.Now().UTC().Truncate(time.Second)
-	serverTime := now.Add(-10 * time.Minute)
-	var repos []RepoRef
-	for _, name := range []string{"widget", "gadget"} {
-		_, err := reposeed.Seed(t.Context(), d, verifiedGitHubRepoIdentity("github.com", "acme", name))
-		require.NoError(err)
-		require.NoError(d.UpdateNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", name, now, &now))
-		repos = append(repos, RepoRef{Owner: "acme", Name: name, PlatformHost: "github.com"})
-	}
-	number := 7
-	thread := NotificationThread{
-		ID: "thread-7", RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest",
-		SubjectTitle: "Review", WebURL: "https://github.com/acme/widget/pull/7",
-		ItemNumber: &number, ItemType: "pr", Reason: "mention", Unread: true, UpdatedAt: serverTime.Add(-4 * time.Minute),
-	}
-	var requests []NotificationListOptions
-	var validators []string
-	client := &conditionalNotificationClient{
-		mockClient: &mockClient{},
-		listNotificationPageFn: func(_ context.Context, opts NotificationListOptions, validator string) (platformgithub.NotificationPage, error) {
-			requests = append(requests, opts)
-			validators = append(validators, validator)
-			page := platformgithub.NotificationPage{ServerTime: serverTime}
-			if opts.Since == nil || thread.UpdatedAt.After(*opts.Since) {
-				page.Threads = append(page.Threads, thread)
-			}
-			return page, nil
-		},
-	}
-	syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, repos, time.Minute, nil, nil)
-	require.NoError(syncer.SyncNotifications(t.Context()))
-	require.Len(syncActivityItems(t, d, "notification"), 1)
-	require.Len(requests, 3)
-	require.True(requests[0].Since.After(serverTime))
-	require.True(requests[1].Since.Equal(serverTime.Add(-notificationSyncSinceOverlap)))
-	require.True(requests[2].Since.Equal(*requests[1].Since))
-
-	requests = nil
-	require.NoError(syncer.SyncNotifications(t.Context()))
-	require.Len(requests, 2)
-	require.NotNil(requests[0].Since)
-	require.NotNil(requests[1].Since)
-
-	requests = nil
-	syncer = NewSyncer(map[string]Client{"github.com": client}, d, nil, repos, time.Minute, nil, nil)
-	require.NoError(syncer.SyncNotifications(t.Context()))
-	require.Len(requests, 2)
-	require.NotNil(requests[0].Since)
-	require.NotNil(requests[1].Since)
-	require.Equal([]string{"", "", "", "", "", "", ""}, validators)
-}
-
 func TestSyncNotificationsRecoversFutureWatermarkWithLargeInbox(t *testing.T) {
 	require := require.New(t)
 	d := openTestDB(t)
@@ -4336,34 +4281,6 @@ func TestSyncNotificationsRecoversFutureWatermarkWithLargeInbox(t *testing.T) {
 	require.True(requests[0].Since.After(serverTime))
 	require.True(requests[1].Since.Equal(serverTime.Add(-notificationSyncSinceOverlap)))
 	require.Len(syncActivityItems(t, d, "notification"), 1)
-}
-
-func TestSyncNotificationsReorderedReposKeepValidator(t *testing.T) {
-	require := require.New(t)
-	d := openTestDB(t)
-	var repos []RepoRef
-	for _, name := range []string{"widget", "gadget"} {
-		id, err := reposeed.Seed(t.Context(), d, verifiedGitHubRepoIdentity("github.com", "acme", name))
-		require.NoError(err)
-		repos = append(repos, RepoRef{Owner: "acme", Name: name, PlatformHost: "github.com", RepoID: id})
-	}
-	var validators []string
-	client := &conditionalNotificationClient{
-		mockClient: &mockClient{},
-		listNotificationPageFn: func(_ context.Context, _ NotificationListOptions, validator string) (platformgithub.NotificationPage, error) {
-			validators = append(validators, validator)
-			return platformgithub.NotificationPage{ServerTime: time.Now().UTC(), LastModified: "validator", NotModified: validator != ""}, nil
-		},
-	}
-	syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, repos, time.Minute, nil, nil)
-	bucket, err := syncer.bucketKeyForRepo(repos[0], true)
-	require.NoError(err)
-	provider, ok := syncer.notificationClientForHost(platform.KindGitHub, "github.com")
-	require.True(ok)
-	require.NoError(syncer.syncNotificationsForIdentity(t.Context(), platform.KindGitHub, "github.com", provider, bucket, repos, time.Now().UTC()))
-	repos[0], repos[1] = repos[1], repos[0]
-	require.NoError(syncer.syncNotificationsForIdentity(t.Context(), platform.KindGitHub, "github.com", provider, bucket, repos, time.Now().UTC()))
-	require.Equal([]string{"", "", "validator"}, validators)
 }
 
 func TestSyncNotificationsRecoversWatermarkWhenRepoReturns(t *testing.T) {

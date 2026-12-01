@@ -316,6 +316,11 @@ func TestRepoSummaryQueryPlans(t *testing.T) { //nolint:tparallel // subtests sh
 			for _, index := range query.indexes {
 				assert.Contains(plan, index)
 			}
+			if query.name == "authors" {
+				assert.Contains(plan, "forge_repo_author_counts")
+				assert.NotContains(plan, "SCAN forge_merge_requests")
+				assert.NotContains(plan, "SCAN forge_issues")
+			}
 		})
 	}
 }

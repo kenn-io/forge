@@ -63,6 +63,7 @@ schema migrations in `internal/db/migrations/` (`NNNNNN_description.{up,down}.sq
   `ADD COLUMN` or Go-side repair; an impossible version/schema combination must fail.
 - Do not add migration triggers, defaults, or repair hooks to compensate for insert
   paths that omit newly required columns; update every current-schema insert.
+- `forge_repo_author_counts` is derived from merge requests and issues; recreate its triggers when rebuilding either item table.
 - Do not "downgrade" a current test database by editing `schema_migrations` or dropping
   schema artifacts. Historical shapes belong only in migration tests that build them
   directly, never in query, API, or UI tests.

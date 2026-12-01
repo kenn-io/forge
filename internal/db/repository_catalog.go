@@ -629,6 +629,7 @@ var repositoryOwnedColumns = []struct{ table, column string }{
 	{"forge_mr_events", "repo_id"},
 	{"forge_notification_items", "repo_id"},
 	{"forge_projects", "repo_id"},
+	{"forge_repo_author_counts", "repo_id"},
 	{"forge_repo_overviews", "repo_id"},
 	{"forge_repo_security_alerts", "repo_id"},
 	{"forge_repo_security_scans", "repo_id"},
@@ -651,6 +652,10 @@ func mergeDuplicateRepositoryTx(
 	ctx context.Context, tx *sql.Tx, duplicateID, targetID int64,
 ) error {
 	for _, owned := range repositoryOwnedColumns {
+		// Item moves maintain these derived rows, including items that cannot move.
+		if owned.table == "forge_repo_author_counts" {
+			continue
+		}
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE OR IGNORE `+owned.table+` SET `+owned.column+` = ? WHERE `+owned.column+` = ?`,
 			targetID, duplicateID,

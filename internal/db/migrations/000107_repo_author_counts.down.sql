@@ -1,0 +1,7 @@
+DROP TRIGGER IF EXISTS forge_merge_requests_author_counts_insert;
+DROP TRIGGER IF EXISTS forge_merge_requests_author_counts_delete;
+DROP TRIGGER IF EXISTS forge_merge_requests_author_counts_update;
+DROP TRIGGER IF EXISTS forge_issues_author_counts_insert;
+DROP TRIGGER IF EXISTS forge_issues_author_counts_delete;
+DROP TRIGGER IF EXISTS forge_issues_author_counts_update;
+DROP TABLE IF EXISTS forge_repo_author_counts;

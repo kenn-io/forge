@@ -964,6 +964,7 @@ func TestCompleteGitHubRepositoryConversionMergesDuplicateNodeIDs(t *testing.T) 
 	insertTestIssueWithOptions(t, d, testIssue(keptID, 2))
 	insertTestIssueWithOptions(t, d, testIssue(duplicateID, 2))
 	insertTestIssueWithOptions(t, d, testIssue(duplicateID, 3))
+	insertTestMR(t, d, duplicateID, 3, "Moved pull", baseTime())
 	insertLaunchSpecForTest(t, d, "ws-duplicate", duplicateID, `{
 		"repository":{"provider":"github","platform_host":"github.com","platform_repo_id":0}}`)
 
@@ -999,6 +1000,7 @@ func TestCompleteGitHubRepositoryConversionMergesDuplicateNodeIDs(t *testing.T) 
 	).Scan(&workspaceRepoID, &specRepoID))
 	assert.Equal(keptID, workspaceRepoID)
 	assert.EqualValues(1001, specRepoID)
+	assertRepoAuthorCounts(t, d)
 }
 
 func seedRetiredDuplicateWithConflictingWorkspace(t *testing.T, d *DB) (keptID, duplicateID, mrID, issueID int64) {
@@ -1012,7 +1014,7 @@ func seedRetiredDuplicateWithConflictingWorkspace(t *testing.T, d *DB) (keptID, 
 	insertTestMR(t, d, keptID, 12, "Kept pull", baseTime())
 	mrID = insertTestMR(t, d, duplicateID, 12, "Duplicate pull", baseTime())
 	insertTestIssue(t, d, keptID, 12, "Kept issue", baseTime())
-	issueID = insertTestIssue(t, d, duplicateID, 12, "Duplicate issue", baseTime())
+	issueID = insertTestIssueWithOptions(t, d, testIssue(duplicateID, 12, withIssueAuthor("other-author")))
 	require.NoError(d.UpsertMREvents(ctx, []MREvent{{MergeRequestID: mrID, EventType: "issue_comment", Author: "alice", CreatedAt: baseTime().Add(time.Minute), DedupeKey: "comment"}}))
 	require.NoError(d.UpsertIssueEvents(ctx, []IssueEvent{{IssueID: issueID, EventType: "issue_comment", Author: "alice", CreatedAt: baseTime().Add(time.Minute), DedupeKey: "comment"}}))
 
@@ -1044,6 +1046,7 @@ func TestCompleteGitHubRepositoryConversionRetiresDuplicateWithConflictingWorksp
 	require.NoError(d.ReadDB().QueryRowContext(ctx, `SELECT e.repo_id, i.repo_id FROM forge_issue_events e JOIN forge_issues i ON i.id = e.issue_id WHERE i.id = ?`, issueID).Scan(&eventRepo, &parentRepo))
 	assert.Equal(keptID, eventRepo)
 	assert.Equal(duplicateID, parentRepo)
+	assertRepoAuthorCounts(t, d)
 }
 
 func TestRepositoryOwnedColumnsCoverEveryRepositoryReference(t *testing.T) {

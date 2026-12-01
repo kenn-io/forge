@@ -10,6 +10,22 @@ export interface SettingsPanelMeta {
 
 export const SETTINGS_PANELS: SettingsPanelMeta[] = [
   {
+    id: "settings-appearance",
+    label: "Appearance",
+    title: "Appearance",
+    group: "General",
+    description: "Color theme, contrast, and PR list layout on this device",
+    keywords: "theme light dark system contrast e-reader eink e-ink color pr pull request list layout table rows",
+  },
+  {
+    id: "settings-modes",
+    label: "Visible modes",
+    title: "Visible modes",
+    group: "General",
+    description: "Modes shown in the app header",
+    keywords: "visible modes navigation tabs prs issues docs kata actions github workflows release dispatch",
+  },
+  {
     id: "settings-repositories",
     label: "Repositories",
     title: "Repositories",
@@ -91,22 +107,6 @@ export const SETTINGS_PANELS: SettingsPanelMeta[] = [
     group: "Workspace",
     description: "Remote hosts and fleet membership",
     keywords: "fleet federation hub spokes https enrollment membership",
-  },
-  {
-    id: "settings-modes",
-    label: "Visible modes",
-    title: "Visible modes",
-    group: "Navigation",
-    description: "Modes shown in the app header",
-    keywords: "visible modes navigation tabs prs issues docs kata actions github workflows release dispatch",
-  },
-  {
-    id: "settings-appearance",
-    label: "Appearance",
-    title: "Appearance",
-    group: "Navigation",
-    description: "Color theme, contrast, and PR list layout on this device",
-    keywords: "theme light dark system contrast e-reader eink e-ink color pr pull request list layout table rows",
   },
   {
     id: "settings-mcp",

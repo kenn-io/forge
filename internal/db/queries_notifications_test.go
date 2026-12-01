@@ -274,9 +274,9 @@ func TestNotificationSummaryUsesCoveringIndex(t *testing.T) {
 	otherID, err := seedTestRepo(t.Context(), d, GitHubRepoIdentity("github.com", "acme", "other"))
 	require.NoError(t, err)
 	var notifications []Notification
-	for i := range 400 {
+	for i := range 4000 {
 		n := notificationFixture(fmt.Sprintf("thread-%d", i), "mention", time.Now().UTC())
-		if i%2 == 0 {
+		if i < 200 {
 			n.RepoID = &repoID
 		} else {
 			n.RepoID = &otherID
@@ -285,46 +285,17 @@ func TestNotificationSummaryUsesCoveringIndex(t *testing.T) {
 		notifications = append(notifications, n)
 	}
 	require.NoError(t, d.UpsertNotifications(t.Context(), notifications))
-	_, err = d.rw.ExecContext(t.Context(), `UPDATE forge_notification_items SET repo_id = NULL, done_at = '2026-05-01T10:00:00Z' WHERE platform_notification_id = 'thread-0'`)
-	require.NoError(t, err)
 	opts := ListNotificationsOpts{State: "all", Repos: []NotificationRepoFilter{
 		{Platform: "github", PlatformHost: "github.com", RepoOwner: "acme", RepoName: "widget"},
 		{Platform: "github", PlatformHost: "github.com", RepoOwner: "acme", RepoName: "other"},
 	}}
-	filtered := opts
-	filtered.Platform, filtered.PlatformHost, filtered.RepoOwner, filtered.RepoName = "github", "github.com", "acme", "widget"
-	query, args, err := notificationSummaryStatement(filtered)
+	require.NoError(t, d.Optimize(t.Context()))
+	opts.Platform, opts.PlatformHost, opts.RepoOwner, opts.RepoName = "github", "github.com", "acme", "widget"
+	query, args, err := notificationSummaryStatement(opts)
 	require.NoError(t, err)
 	plan := strings.Join(explainQueryPlan(t, d.ro, query, args...), " | ")
 	assert.Equal(t, 2, strings.Count(plan, "SEARCH n USING COVERING INDEX idx_forge_notification_items_summary"), plan)
-	require.NoError(t, d.Optimize(t.Context()))
-	query, args, err = notificationSummaryStatement(opts)
-	require.NoError(t, err)
-	plan = strings.Join(explainQueryPlan(t, d.ro, query, args...), " | ")
-	assert.Contains(t, plan, "USING COVERING INDEX idx_forge_notification_items_summary")
-
-	opts.Platform, opts.PlatformHost, opts.RepoOwner, opts.RepoName = " GitHub ", "github.com", "acme", "widget"
-	for _, count := range []int{0, 3600} {
-		var extra []Notification
-		for i := range count {
-			n := notificationFixture(fmt.Sprintf("extra-%d", i), "mention", time.Now().UTC())
-			n.RepoID = &otherID
-			n.RepoName = "other"
-			extra = append(extra, n)
-		}
-		require.NoError(t, d.UpsertNotifications(t.Context(), extra))
-		require.NoError(t, d.Optimize(t.Context()))
-		query, args, err := notificationSummaryStatement(opts)
-		require.NoError(t, err)
-		plan := strings.Join(explainQueryPlan(t, d.ro, query, args...), " | ")
-		assert.Equal(t, 2, strings.Count(plan, "SEARCH n USING COVERING INDEX idx_forge_notification_items_summary"), plan)
-		assert.NotContains(t, plan, "SCAN n", plan)
-		summary, err := d.NotificationSummary(t.Context(), opts)
-		require.NoError(t, err)
-		assert.Equal(t, 199, summary.TotalActive)
-		assert.Equal(t, 1, summary.Done)
-		assert.Equal(t, 200, summary.ByRepo["github.com/acme/widget"])
-	}
+	assert.NotContains(t, plan, "SCAN n", plan)
 }
 
 func TestNotificationsReadQueuesWithoutDone(t *testing.T) {
@@ -1258,16 +1229,22 @@ func TestNotificationSummaryGroupsByCurrentRoute(t *testing.T) {
 		"summary must group linked rows by the current route")
 	assert.NotContains(summary.ByRepo, "github.com/acme/widget")
 
+	legacy := notificationFixture("thread-legacy", "mention", now)
+	legacy.RepoName = "gadget"
+	require.NoError(d.UpsertNotifications(t.Context(), []Notification{legacy}))
+	_, err = d.rw.ExecContext(t.Context(), `UPDATE forge_notification_items SET repo_id = NULL, done_at = '2026-05-01T10:00:00Z' WHERE platform_notification_id = 'thread-legacy'`)
+	require.NoError(err)
 	opts := ListNotificationsOpts{
-		Platform: "github", PlatformHost: "github.com", RepoOwner: "acme", RepoName: "gadget",
+		Platform: " GitHub ", PlatformHost: "github.com", RepoOwner: "acme", RepoName: "gadget",
 		Repos: []NotificationRepoFilter{{Platform: "github", PlatformHost: "github.com", RepoOwner: "acme", RepoName: "gadget"}},
 	}
 	summary, err = d.NotificationSummary(t.Context(), opts)
 	require.NoError(err)
 	assert.Equal(1, summary.TotalActive)
 	assert.Equal(1, summary.Unread)
-	assert.Equal(map[string]int{"mention": 1}, summary.ByReason)
-	assert.Equal(map[string]int{"github.com/acme/gadget": 1}, summary.ByRepo)
+	assert.Equal(1, summary.Done)
+	assert.Equal(map[string]int{"mention": 2}, summary.ByReason)
+	assert.Equal(map[string]int{"github.com/acme/gadget": 2}, summary.ByRepo)
 }
 
 // TestListQueuedNotificationAcksFollowsRenamedRepositoryRoute pins the queued

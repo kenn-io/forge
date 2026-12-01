@@ -208,6 +208,20 @@ func upsertNotificationsTx(ctx context.Context, tx *sql.Tx, notifications []Noti
 		} else if found {
 			repoID = &id
 		}
+		// A changed comment URL can reveal new activity within the same provider second.
+		result, err := tx.ExecContext(ctx, `UPDATE forge_notification_items SET source_ack_generation_at = NULL, source_ack_queued_at = NULL, done_at = NULL, done_reason = ''
+			WHERE platform = ? AND platform_host = ? AND platform_notification_id = ? AND source_ack_uncertain != 0 AND source_ack_queued_at IS NOT NULL
+			AND source_updated_at = ? AND ? != '' AND subject_latest_comment_url != ?`, n.Platform, n.PlatformHost, n.PlatformNotificationID, n.SourceUpdatedAt, n.SubjectLatestCommentURL, n.SubjectLatestCommentURL)
+		if err != nil {
+			return fmt.Errorf("reopen notification %s acknowledgement: %w", n.PlatformNotificationID, err)
+		}
+		changed, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("check reopened notification %s: %w", n.PlatformNotificationID, err)
+		}
+		if changed > 0 {
+			n.Unread = true
+		}
 		if !n.Unread {
 			// A failed acknowledgement may have reached the provider and read newer activity.
 			var reopen bool
@@ -219,20 +233,10 @@ func upsertNotificationsTx(ctx context.Context, tx *sql.Tx, notifications []Noti
 			if err != nil {
 				return fmt.Errorf("check notification %s acknowledgement: %w", n.PlatformNotificationID, err)
 			}
-			if reopen {
-				// Equal provider timestamps can hide a later comment. Clear the
-				// generation when a changed or missing comment URL leaves doubt.
-				_, err = tx.ExecContext(ctx, `UPDATE forge_notification_items SET source_ack_generation_at = NULL, source_ack_queued_at = NULL, done_at = NULL, done_reason = ''
-					WHERE platform = ? AND platform_host = ? AND platform_notification_id = ? AND source_ack_queued_at IS NOT NULL
-					AND source_updated_at = ? AND (? = '' OR subject_latest_comment_url != ?)`, n.Platform, n.PlatformHost, n.PlatformNotificationID, n.SourceUpdatedAt, n.SubjectLatestCommentURL, n.SubjectLatestCommentURL)
-				if err != nil {
-					return fmt.Errorf("reopen notification %s acknowledgement: %w", n.PlatformNotificationID, err)
-				}
-			}
 			n.Unread = reopen
 		}
 
-		_, err := tx.ExecContext(ctx, `
+		_, err = tx.ExecContext(ctx, `
 				INSERT INTO forge_notification_items (
 					platform, platform_host, platform_notification_id, repo_id, repo_owner, repo_name,
 					subject_type, subject_title, subject_url, subject_latest_comment_url, web_url,

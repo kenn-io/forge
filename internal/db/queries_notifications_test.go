@@ -884,16 +884,18 @@ func TestUpsertNotificationsPreservesQueuedReadUntilNewerActivity(t *testing.T) 
 
 func TestUpsertNotificationsReadAfterQueuedAttempt(t *testing.T) {
 	for _, tc := range []struct {
-		name       string
-		sent       bool
-		unread     bool
-		sameSecond bool
-		changedURL bool
+		name         string
+		sent         bool
+		unread       bool
+		sameSecond   bool
+		changedURL   bool
+		remoteUnread bool
 	}{
 		{name: "failed read and newer activity", sent: true, unread: true},
 		{name: "failed fetch and newer activity"},
-		{name: "failed read and missing comment URL in same second", sent: true, unread: true, sameSecond: true},
+		{name: "failed read and unchanged empty comment URL in same second", sent: true, sameSecond: true},
 		{name: "failed read and changed comment URL in same second", sent: true, unread: true, sameSecond: true, changedURL: true},
+		{name: "unread changed comment URL in same second", sent: true, unread: true, sameSecond: true, changedURL: true, remoteUnread: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require := require.New(t)
@@ -925,13 +927,17 @@ func TestUpsertNotificationsReadAfterQueuedAttempt(t *testing.T) {
 			if tc.changedURL {
 				remote.SubjectLatestCommentURL = "https://api.github.com/repos/acme/widget/issues/comments/2"
 			}
-			remote.Unread = false
+			remote.Unread = tc.remoteUnread
 			require.NoError(d.UpsertNotifications(t.Context(), []Notification{remote}))
 			items, err = d.ListNotifications(t.Context(), ListNotificationsOpts{State: "all"})
 			require.NoError(err)
 			require.Len(items, 1)
 			assert.Equal(tc.unread, items[0].Unread)
-			assert.Nil(items[0].SourceAckQueuedAt)
+			if tc.sameSecond && !tc.changedURL {
+				assert.NotNil(items[0].SourceAckQueuedAt)
+			} else {
+				assert.Nil(items[0].SourceAckQueuedAt)
+			}
 		})
 	}
 }

@@ -79,11 +79,8 @@ func TestFailedRepoSyncDoesNotSaveListValidators(t *testing.T) {
 	d := openTestDB(t)
 
 	var failIssues atomic.Bool
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
+	newClient := newRateLimitTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/api/v3/repos/acme/widget":
-			_, _ = w.Write([]byte(`{"id":42,"name":"widget","full_name":"acme/widget","owner":{"login":"acme"},"default_branch":"main"}`))
 		case "/api/v3/repos/acme/widget/pulls":
 			w.Header().Set("ETag", `"pulls"`)
 			_, _ = w.Write([]byte(`[]`))
@@ -97,11 +94,8 @@ func TestFailedRepoSyncDoesNotSaveListValidators(t *testing.T) {
 		default:
 			_, _ = w.Write([]byte(`[]`))
 		}
-	}))
-	t.Cleanup(server.Close)
-	client, err := NewClient(testTokenSource("token"), "github.com", nil, nil,
-		WithBaseURLForTesting(server.URL))
-	require.NoError(err)
+	})
+	client := newClient()
 	repo := RepoRef{Owner: "acme", Name: "widget", PlatformHost: "github.com"}
 	syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, []RepoRef{repo}, time.Hour, nil, nil)
 

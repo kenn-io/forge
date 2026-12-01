@@ -1,6 +1,7 @@
 package github
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/db"
+	platformgithub "go.kenn.io/forge/platform/github"
 )
 
 func newRateLimitTestClient(t *testing.T, handler http.HandlerFunc) func() Client {
@@ -101,6 +103,10 @@ func newLargeListSyncer(t *testing.T, srv *largeListServer, d *db.DB, repo RepoR
 			handler.ServeHTTP(w, r)
 			return
 		}
+		if r.URL.Path == "/api/v3/rate_limit" {
+			_, _ = w.Write([]byte(`{"resources":{"core":{"limit":5000,"remaining":5000,"reset":1}}}`))
+			return
+		}
 		_, _ = w.Write([]byte(`[]`))
 	})
 	client := newClient()
@@ -135,22 +141,19 @@ func TestPaginatedListQuotaSpentAfterFirstPageEvictsValidator(t *testing.T) {
 	require := require.New(t)
 	srv := &largeListServer{}
 	repo := RepoRef{Owner: "acme", Name: "widget", PlatformHost: "github.com"}
-	_, syncer := newLargeListSyncer(t, srv, openTestDB(t), repo)
+	client, syncer := newLargeListSyncer(t, srv, openTestDB(t), repo)
 	require.NoError(syncer.syncRepo(t.Context(), repo))
 	require.NoError(syncer.syncRepo(t.Context(), repo))
 
-	reset := time.Now().Add(2 * time.Second).Truncate(time.Second)
+	reset := time.Now().Add(time.Hour)
 	srv.generation.Add(1)
 	srv.quotaReset.Store(reset.Unix())
 	require.ErrorContains(syncer.syncRepo(t.Context(), repo), "not making remote request")
 	srv.quotaReset.Store(0)
-	timer := time.NewTimer(time.Until(reset.Add(time.Second)))
-	defer timer.Stop()
-	select {
-	case <-timer.C:
-	case <-t.Context().Done():
-		t.Fatal(t.Context().Err())
-	}
+	_, err := client.(interface {
+		GetRateLimitSnapshot(context.Context) (*platformgithub.RateLimitSnapshot, error)
+	}).GetRateLimitSnapshot(t.Context())
+	require.NoError(err)
 
 	pages := srv.listPages.Load()
 	require.NoError(syncer.syncRepo(t.Context(), repo))

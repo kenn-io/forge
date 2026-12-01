@@ -21,14 +21,15 @@ import (
 // rateLimit refuses every read; quotaReset makes page 1 spend the last of
 // the quota until that Unix time.
 type largeListServer struct {
-	generation  atomic.Int64
-	failList    atomic.Bool
-	failPage2   atomic.Bool
-	rateLimit   atomic.Bool
-	quotaReset  atomic.Int64
-	listPages   atomic.Int64
-	detectors   atomic.Int64
-	detector304 atomic.Int64
+	generation     atomic.Int64
+	failList       atomic.Bool
+	failPage2      atomic.Bool
+	rateLimitPage2 atomic.Bool
+	rateLimit      atomic.Bool
+	quotaReset     atomic.Int64
+	listPages      atomic.Int64
+	detectors      atomic.Int64
+	detector304    atomic.Int64
 }
 
 func (s *largeListServer) handler(t *testing.T) http.Handler {
@@ -80,6 +81,13 @@ func (s *largeListServer) handler(t *testing.T) http.Handler {
 		}
 		if s.failPage2.Load() {
 			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		if s.rateLimitPage2.Load() {
+			w.Header().Set("X-RateLimit-Remaining", "0")
+			w.Header().Set("X-RateLimit-Reset", "1")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"message":"rate limited"}`))
 			return
 		}
 		_, _ = w.Write([]byte(`[{"id":102,"number":2,"state":"open"}]`))
@@ -197,6 +205,9 @@ func TestFailedLaterPageCannotLeaveTheDetectorVouching(t *testing.T) {
 	}{
 		{name: "provider error", fail: func(srv *largeListServer, _ *SyncBudget, restore bool) {
 			srv.failPage2.Store(!restore)
+		}},
+		{name: "rate limit", fail: func(srv *largeListServer, _ *SyncBudget, restore bool) {
+			srv.rateLimitPage2.Store(!restore)
 		}},
 		{name: "budget refusal", fail: func(_ *largeListServer, budget *SyncBudget, restore bool) {
 			if restore {

@@ -95,7 +95,7 @@ func (s *Syncer) RunNotificationSync(ctx context.Context) error {
 	if !s.BeginNotificationSync() {
 		return nil
 	}
-	err := s.SyncNotifications(ctx)
+	err := s.SyncNotifications(withBackgroundResponseTimeout(ctx))
 	s.FinishNotificationSync(err)
 	// Nudge listeners (the SSE hub) even on a partial error: a run that
 	// errored on one host can still have inserted rows for another, and the

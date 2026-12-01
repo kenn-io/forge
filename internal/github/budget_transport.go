@@ -2,6 +2,8 @@ package github
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"sync/atomic"
@@ -316,7 +318,13 @@ func (t *budgetTransport) RoundTrip(
 	var resp *http.Response
 	var err error
 	if req.Context().Value(backgroundResponseTimeoutKey{}) != nil {
-		resp, err = platform.DoWithHeaderTimeout(t.base.RoundTrip, req, backgroundResponseTimeout, "provider")
+		ctx, cancel := context.WithCancel(req.Context())
+		resp, err = platform.DoWithHeaderTimeout(t.base.RoundTrip, req.WithContext(ctx), backgroundResponseTimeout, "provider")
+		if err != nil {
+			cancel()
+		} else {
+			resp.Body = &backgroundResponseBody{ReadCloser: resp.Body, cancel: cancel, timeout: backgroundResponseTimeout}
+		}
 	} else {
 		resp, err = t.base.RoundTrip(req)
 	}
@@ -324,4 +332,26 @@ func (t *budgetTransport) RoundTrip(
 		t.budget.refundKind(window, 1, kind)
 	}
 	return resp, err
+}
+
+// backgroundResponseBody bounds each wait for body bytes, not the time spent
+// processing them, so a page that continues to arrive can take any length.
+type backgroundResponseBody struct {
+	io.ReadCloser
+	cancel  context.CancelFunc
+	timeout time.Duration
+}
+
+func (b *backgroundResponseBody) Read(p []byte) (int, error) {
+	wait := time.AfterFunc(b.timeout, b.cancel)
+	n, err := b.ReadCloser.Read(p)
+	if !wait.Stop() {
+		return n, fmt.Errorf("no provider response body data within %s: %w", b.timeout, context.DeadlineExceeded)
+	}
+	return n, err
+}
+
+func (b *backgroundResponseBody) Close() error {
+	b.cancel()
+	return b.ReadCloser.Close()
 }

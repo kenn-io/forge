@@ -69,17 +69,44 @@ func TestBudgetTransportBackgroundBodyStreamsUntilClosed(t *testing.T) {
 		resp, err := transport.RoundTrip(req)
 		require.NoError(t, err)
 		go func() {
-			time.Sleep(10 * time.Minute)
-			_, _ = writer.Write([]byte("complete"))
+			for range 10 {
+				time.Sleep(time.Minute)
+				_, _ = writer.Write([]byte("a"))
+			}
 			_ = writer.Close()
 		}()
 		body, err := io.ReadAll(resp.Body)
 		require.NoError(t, err)
-		require.Equal(t, "complete", string(body))
+		require.Equal(t, "aaaaaaaaaa", string(body))
 		require.NoError(t, requestCtx.Err())
 		require.NoError(t, resp.Body.Close())
 		require.ErrorIs(t, requestCtx.Err(), context.Canceled)
 		require.NoError(t, req.Context().Err())
+	})
+}
+
+func TestBudgetTransportBackgroundBodyStall(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reader, writer := io.Pipe()
+		transport := WrapSyncBudgetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			go func() {
+				_, _ = writer.Write([]byte("partial"))
+				<-req.Context().Done()
+				_ = writer.CloseWithError(req.Context().Err())
+			}()
+			return &http.Response{StatusCode: http.StatusOK, Body: reader}, nil
+		}), nil)
+		req, err := http.NewRequestWithContext(withBackgroundResponseTimeout(t.Context()), http.MethodGet, "https://example.com", nil)
+		require.NoError(t, err)
+		resp, err := transport.RoundTrip(req)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		start := time.Now()
+		body, err := io.ReadAll(resp.Body)
+		require.Equal(t, "partial", string(body))
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.NotErrorIs(t, err, context.Canceled)
+		require.Equal(t, 2*time.Minute, time.Since(start))
 	})
 }
 

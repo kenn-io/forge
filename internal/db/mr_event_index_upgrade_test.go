@@ -2,6 +2,7 @@ package db
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -19,10 +20,13 @@ func TestMREventReadIndexesUpgradeFrom103(t *testing.T) {
 	previous, err := OpenPreparedForTest(path)
 	require.NoError(t, err)
 	_, mrID, _ := seedMetadataTestMR(t, previous)
-	commentID := int64(42)
+	commentID, invalidID := int64(42), int64(43)
 	require.NoError(t, previous.UpsertMREvents(ctx, []MREvent{{
 		MergeRequestID: mrID, PlatformID: &commentID, EventType: "issue_comment",
 		MetadataJSON: `{"provider_hidden":true}`, CreatedAt: time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC), DedupeKey: "hidden",
+	}, {
+		MergeRequestID: mrID, PlatformID: &invalidID, EventType: "issue_comment",
+		MetadataJSON: `{invalid`, CreatedAt: time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC), DedupeKey: "invalid",
 	}}))
 	require.NoError(t, previous.Close())
 
@@ -38,5 +42,8 @@ func TestMREventReadIndexesUpgradeFrom103(t *testing.T) {
 	hidden, err := database.HiddenMRCommentMetadata(ctx, mrID, commentID)
 	require.NoError(t, err)
 	assert.Equal(t, map[int64]string{commentID: `{"provider_hidden":true}`}, hidden)
+	events, err := database.ListMREvents(ctx, mrID)
+	require.NoError(t, err)
+	assert.True(t, slices.ContainsFunc(events, func(event MREvent) bool { return event.DedupeKey == "invalid" && event.MetadataJSON == `{invalid` }))
 	assertDatabaseIntegrityForTest(t, database.ReadDB())
 }

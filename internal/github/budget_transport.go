@@ -361,7 +361,6 @@ func (b *backgroundResponseBody) Read(p []byte) (int, error) {
 		if b.ctx.Err() == nil {
 			recordRepoResponseTimeout(b.ctx, err)
 		}
-		return n, err
 	}
 	return n, err
 }

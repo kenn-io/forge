@@ -32,8 +32,8 @@ func withDrainRepoTimeout(ctx context.Context, repo RepoRef) context.Context {
 	return context.WithValue(ctx, repoResponseTimeoutKey{}, &value.(*drainTimeout).first)
 }
 
-func (s *Syncer) recordDrainTimeouts(ctx context.Context, timeouts *sync.Map, state *runState, repos []RepoRef) {
-	timeouts.Range(func(key, value any) bool {
+func (s *Syncer) recordDrainTimeouts(ctx context.Context, timeouts *sync.Map, state *runState) {
+	timeouts.Range(func(_, value any) bool {
 		entry := value.(*drainTimeout)
 		timeout := entry.first.Load()
 		if timeout == nil {
@@ -43,11 +43,6 @@ func (s *Syncer) recordDrainTimeouts(ctx context.Context, timeouts *sync.Map, st
 		repo := entry.repo
 		s.recordRepoSync(repo, err)
 		s.recordRunError(state, repo, err, err.Error())
-		for i, candidate := range repos {
-			if repoFailKey(candidate) == key.(string) {
-				state.results[i].Error = err.Error()
-			}
-		}
 		if tracked, ok := s.trackedRepoByIdentity(repoPlatform(repo), repo.Owner, repo.Name, repoHost(repo)); ok {
 			repo = tracked
 		}

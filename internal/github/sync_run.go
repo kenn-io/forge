@@ -776,7 +776,7 @@ dispatch:
 		s.drainPendingCommentSyncs(ctx, eligibleBuckets)
 	}
 	if !canceled.Load() && ctx.Err() == nil {
-		s.recordDrainTimeouts(ctx, drainTimeouts, state, repos)
+		s.recordDrainTimeouts(ctx, drainTimeouts, state)
 		s.finishSyncPass(pass)
 	}
 

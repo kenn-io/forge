@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"go.kenn.io/forge/githubapp"
 	"go.kenn.io/forge/platform"
 )
 
@@ -63,6 +64,7 @@ type quotaReservation struct {
 type QuotaRegistry struct {
 	mu           sync.RWMutex
 	pools        map[quotaKey]QuotaPool
+	waits        map[quotaKey]time.Time
 	reservations map[quotaReservationKey]int
 	now          func() time.Time
 }
@@ -117,8 +119,37 @@ func compareQuotaWindow(observed, current time.Time) int {
 func NewQuotaRegistry() *QuotaRegistry {
 	return &QuotaRegistry{
 		pools:        make(map[quotaKey]QuotaPool),
+		waits:        make(map[quotaKey]time.Time),
 		reservations: make(map[quotaReservationKey]int),
 		now:          time.Now,
+	}
+}
+
+func (r *QuotaRegistry) graphQLWait(identity IdentityKey) time.Time {
+	if r == nil || identity.Principal == "" {
+		return time.Time{}
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	until := r.waits[newQuotaKey(identity, QuotaResourceGraphQL)]
+	if until.After(r.now()) {
+		return until
+	}
+	return time.Time{}
+}
+
+func (r *QuotaRegistry) observeGraphQLWait(identity IdentityKey, header http.Header, status int) {
+	if r == nil || identity.Principal == "" || header.Get("Retry-After") == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	// Only Retry-After sets this cooldown, not the primary quota reset.
+	err := githubapp.StatusError{StatusCode: status, Header: http.Header{"Retry-After": header.Values("Retry-After")}}
+	until := err.RetryDeadline(r.now())
+	key := newQuotaKey(identity, QuotaResourceGraphQL)
+	if until.After(r.waits[key]) {
+		r.waits[key] = until
 	}
 }
 
@@ -653,6 +684,11 @@ type quotaTransport struct {
 
 func (t *quotaTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	resource := quotaResourceFromContext(req.Context(), t.resource)
+	if resource == QuotaResourceGraphQL && IsSyncBudgetContext(req.Context()) {
+		if until := t.registry.graphQLWait(t.identity); !until.IsZero() {
+			return nil, &platform.Error{Code: platform.ErrCodeRateLimited, Provider: platform.KindGitHub, ResetAt: &until}
+		}
+	}
 	guardedReq, reservation, allowed := reserveArchiveProviderAttempt(
 		req, t.registry, t.identity, resource,
 	)
@@ -671,6 +707,9 @@ func (t *quotaTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return resp, err
 	}
 	header = resp.Header
+	if resource == QuotaResourceGraphQL && (resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests) {
+		t.registry.observeGraphQLWait(t.identity, header, resp.StatusCode)
+	}
 	t.registry.ObserveHeaders(
 		t.identity,
 		resource,

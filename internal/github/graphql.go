@@ -661,7 +661,7 @@ func (g *GraphQLFetcher) fetchRepoPRs(ctx context.Context, owner, name string, n
 			ctx, owner, name, topLevelPageSize, false, nodeIDs, full,
 		)
 	}
-	if errors.Is(err, platform.ErrSyncBudgetExhausted) {
+	if errors.Is(err, platform.ErrSyncBudgetExhausted) || errors.Is(err, platform.ErrRateLimited) {
 		return nil, err
 	}
 	if err != nil {
@@ -825,7 +825,7 @@ func (g *GraphQLFetcher) fetchRepoIssues(ctx context.Context, owner, name string
 	result, err := g.fetchRepoIssuesWithPageSize(
 		ctx, owner, name, repoKey, topLevelPageSize, nodeIDs, full,
 	)
-	if errors.Is(err, platform.ErrSyncBudgetExhausted) {
+	if errors.Is(err, platform.ErrSyncBudgetExhausted) || errors.Is(err, platform.ErrRateLimited) {
 		return nil, err
 	}
 	if err != nil {

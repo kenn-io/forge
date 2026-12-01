@@ -78,7 +78,10 @@ func TestBudgetTransportBackgroundTimeout(t *testing.T) {
 					if mode == "headers" {
 						require.NotNil(t, recordedTimeout.Load())
 						require.ErrorIs(t, *recordedTimeout.Load(), context.DeadlineExceeded)
-						_, err = transport.RoundTrip(req)
+						resp, err = transport.RoundTrip(req)
+						if resp != nil {
+							defer resp.Body.Close()
+						}
 						require.ErrorContains(t, err, "skipped after earlier timeout")
 					}
 				}
@@ -550,7 +553,7 @@ func TestBudgetTransportSkipsLocalDebitForProviderReservedAttempts(t *testing.T)
 type delayedEOFReader struct{}
 
 func (delayedEOFReader) Read([]byte) (int, error) {
-	time.Sleep(backgroundResponseTimeout)
+	time.Sleep(backgroundResponseTimeout) //nolint:kennlint // sleeptest: called inside a synctest bubble to race EOF with the timeout.
 	synctest.Wait()
 	return 0, io.EOF
 }

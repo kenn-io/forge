@@ -6104,15 +6104,32 @@ func (d *DB) DeleteWorkspaceRuntimeSessions(
 	return nil
 }
 
-// DeleteWorkspace removes a workspace by ID.
+// DeleteWorkspace removes a workspace by ID and permanently unlinks any
+// T3 Code threads that were adopted into it.
 func (d *DB) DeleteWorkspace(
 	ctx context.Context, id string,
 ) error {
-	_, err := d.execContext(ctx,
-		`DELETE FROM forge_workspaces WHERE id = ?`, id,
-	)
+	tx, err := d.rw.BeginTx(ctx, nil)
 	if err != nil {
+		return fmt.Errorf("begin delete workspace: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `
+		INSERT OR IGNORE INTO forge_unlinked_t3code_threads (t3code_thread_id, unlinked_at)
+		SELECT DISTINCT t3code_thread_id, ?
+		FROM forge_external_agent_sessions
+		WHERE workspace_id = ? AND t3code_thread_id != ''`,
+		time.Now().UTC(), id,
+	); err != nil {
+		return fmt.Errorf("unlink t3code threads for workspace: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM forge_workspaces WHERE id = ?`, id,
+	); err != nil {
 		return fmt.Errorf("delete workspace: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit delete workspace: %w", err)
 	}
 	return nil
 }

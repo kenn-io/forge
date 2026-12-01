@@ -84,7 +84,10 @@ for hub launch specs.
   `T3CODE_THREAD_ID` stay T3 Code-owned (route prompts via `t3 thread send`,
   hide Stop, never hand off to Forge); T3 Code subagent threads
   (`thread:delegated-task:`, `thread:subagent:`) stay held against resume but
-  are never adopted or messaged. Agents launched by Roborev
+  are never adopted or messaged. Deleting an adopted workspace or settling a
+  T3 Code thread permanently breaks its link (`forge_unlinked_t3code_threads`),
+  leaving settled chats as frozen read-only history; unsettling never renews
+  the link. Agents launched by Roborev
   (`ROBOREV_AGENT_HOOK_SUPPRESS` or `CLAUDE_CODE_ENTRYPOINT=roborev`, plus
   Roborev-tagged Claude/Codex transcripts) stay quiet in `agent-hook` and are
   never adopted.

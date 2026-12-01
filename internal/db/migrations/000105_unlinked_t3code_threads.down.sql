@@ -1,0 +1,4 @@
+DROP INDEX forge_external_agent_sessions_workspace_id_idx;
+DROP INDEX forge_external_agent_sessions_t3code_thread_idx;
+ALTER TABLE forge_external_agent_sessions DROP COLUMN unlinked_transcript_bytes;
+DROP TABLE forge_unlinked_t3code_threads;

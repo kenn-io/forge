@@ -115,20 +115,39 @@ func (m *Manager) ListRepoBrowserRefs(
 	if err != nil {
 		return nil, RepoBrowserRef{}, false, err
 	}
-	out, err := m.git(ctx, dir,
+	// List branches before browser tags so repositories with >= RepoBrowserRefLimit
+	// tags never crowd out branches under the shared response cap.
+	branchOut, err := m.git(ctx, dir,
 		"for-each-ref",
 		"--count="+strconv.Itoa(RepoBrowserRefLimit+1),
 		"--exclude=refs/remotes/origin/HEAD",
 		"--sort=refname",
 		"--format=%(refname)%00%(objectname)%00%(*objectname)",
 		"refs/remotes/origin",
-		repoBrowserTagRefNamespace,
 	)
 	if err != nil {
-		return nil, RepoBrowserRef{}, false, fmt.Errorf("list repo browser refs: %w", err)
+		return nil, RepoBrowserRef{}, false, fmt.Errorf("list repo browser branches: %w", err)
 	}
-	refs := parseRepoBrowserRefs(out)
-	refs, truncated := capRepoBrowserRefs(refs)
+	refs, truncated := capRepoBrowserRefs(parseRepoBrowserRefs(branchOut))
+	if !truncated {
+		remaining := RepoBrowserRefLimit - len(refs)
+		tagOut, err := m.git(ctx, dir,
+			"for-each-ref",
+			"--count="+strconv.Itoa(remaining+1),
+			"--sort=refname",
+			"--format=%(refname)%00%(objectname)%00%(*objectname)",
+			repoBrowserTagRefNamespace,
+		)
+		if err != nil {
+			return nil, RepoBrowserRef{}, false, fmt.Errorf("list repo browser tags: %w", err)
+		}
+		tagRefs := parseRepoBrowserRefs(tagOut)
+		if len(tagRefs) > remaining {
+			truncated = true
+			tagRefs = tagRefs[:remaining]
+		}
+		refs = append(refs, tagRefs...)
+	}
 	sort.Slice(refs, func(i, j int) bool {
 		if refs[i].Type != refs[j].Type {
 			return refs[i].Type < refs[j].Type

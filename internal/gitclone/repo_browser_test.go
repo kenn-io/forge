@@ -504,6 +504,48 @@ func TestRepoBrowserRefreshPreservesLocalWorkspaceTags(t *testing.T) {
 	require.Error(err, "browser tag refresh must not write remote-only tags into refs/tags/*")
 }
 
+func TestListRepoBrowserRefsKeepsBranchesWhenTagsExceedLimit(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	mgr, repo, work := setupRepoBrowserTestRepo(t)
+	mainSHA := gitSHA(t, work, "main")
+
+	clonePath, err := mgr.repoBrowserClonePath(repo)
+	require.NoError(err)
+
+	// Add a second branch plus more than RepoBrowserRefLimit browser tags so
+	// tags outnumber the shared cap.
+	var stdin strings.Builder
+	fmt.Fprintf(&stdin, "update refs/remotes/origin/release\x00%s\x00\x00", mainSHA)
+	for i := range RepoBrowserRefLimit + 5 {
+		fmt.Fprintf(&stdin, "update %sv%04d\x00%s\x00\x00", repoBrowserTagRefPrefix, i, mainSHA)
+	}
+	_, err = mgr.gitWithInput(t.Context(), clonePath, []byte(stdin.String()), "update-ref", "-z", "--stdin")
+	require.NoError(err)
+
+	refs, defRef, truncated, err := mgr.ListRepoBrowserRefs(t.Context(), repo, "main")
+	require.NoError(err)
+	assert.True(truncated)
+	assert.Len(refs, RepoBrowserRefLimit)
+	assert.Equal(RepoBrowserRef{Type: RepoBrowserRefBranch, Name: "main", SHA: mainSHA}, defRef)
+	assert.Contains(refs, RepoBrowserRef{Type: RepoBrowserRefBranch, Name: "main", SHA: mainSHA})
+	assert.Contains(refs, RepoBrowserRef{Type: RepoBrowserRefBranch, Name: "release", SHA: mainSHA})
+
+	var branchCount, tagCount int
+	for _, ref := range refs {
+		switch ref.Type {
+		case RepoBrowserRefBranch:
+			branchCount++
+		case RepoBrowserRefTag:
+			tagCount++
+		case RepoBrowserRefCommit:
+			require.Failf("unexpected commit ref", "ref=%+v", ref)
+		}
+	}
+	assert.Equal(2, branchCount)
+	assert.Equal(RepoBrowserRefLimit-2, tagCount)
+}
+
 func TestEnsureRepoBrowserCloneUnshallowsShallowMainClone(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)

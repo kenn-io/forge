@@ -112,6 +112,7 @@ export function createRepoBrowserStore() {
   let viewMode = $state<RepoBrowserViewMode>(loadViewMode());
   let loading = $state(false);
   let refsLoading = $state(false);
+  let refsError = $state<string | null>(null);
   let blobLoading = $state(false);
   let error = $state<string | null>(null);
 
@@ -198,6 +199,7 @@ export function createRepoBrowserStore() {
                         refs = response.refs ?? [];
                         defaultRef = response.default_ref;
                         refsLoading = false;
+                        refsError = null;
                       }),
                     ),
                   ),
@@ -206,9 +208,11 @@ export function createRepoBrowserStore() {
                   active(owner).pipe(
                     Effect.andThen(
                       Effect.sync(() => {
+                        const message = readErrorMessage(failure, "failed to load repository refs");
                         refsLoading = false;
+                        refsError = message;
                         if (tree.length === 0 && !blob && !error) {
-                          error = readErrorMessage(failure, "failed to load repository refs");
+                          error = message;
                         }
                       }),
                     ),
@@ -251,6 +255,7 @@ export function createRepoBrowserStore() {
                 repo = nextRepo;
                 loading = true;
                 refsLoading = true;
+                refsError = null;
                 error = null;
                 clearRepoData();
                 if (canLoadTreeConcurrently) {
@@ -265,7 +270,9 @@ export function createRepoBrowserStore() {
               active(owner).pipe(
                 Effect.andThen(
                   Effect.sync(() => {
-                    error = readErrorMessage(failure, "failed to load repository refs");
+                    const message = readErrorMessage(failure, "failed to load repository refs");
+                    error = message;
+                    refsError = message;
                     clearRepoData();
                     loading = false;
                     refsLoading = false;
@@ -710,6 +717,7 @@ export function createRepoBrowserStore() {
     getViewMode: () => viewMode,
     isLoading: () => loading,
     isRefsLoading: () => refsLoading,
+    getRefsError: () => refsError,
     isBlobLoading: () => blobLoading,
     getError: () => error,
     setFileCategoryFilter,

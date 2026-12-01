@@ -187,7 +187,7 @@ func (r *providerHostRecovery) validateAccount(ctx context.Context, cfg *config.
 	}
 	resolver, ok := client.provider.(platform.AuthenticatedUserResolver)
 	if !ok {
-		return "", fmt.Errorf("provider does not support account lookup")
+		return "", errors.New("provider does not support account lookup")
 	}
 	return resolver.AuthenticatedUser(ctx, platform.RepoRef{})
 }

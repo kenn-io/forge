@@ -365,7 +365,7 @@ func githubAppSplitHosts(cfg *config.Config) []string {
 	return hosts
 }
 
-func (s StartupConfigSnapshot) RestartRequiredFor(cfg *config.Config) bool {
+func (s *StartupConfigSnapshot) RestartRequiredFor(cfg *config.Config) bool {
 	if cfg == nil {
 		return true
 	}
@@ -373,12 +373,13 @@ func (s StartupConfigSnapshot) RestartRequiredFor(cfg *config.Config) bool {
 	// TokenEnvNames is the boot baseline for runtime strip-env
 	// accumulation, not a startup binding: token env changes hot-reload
 	// through the token sources, so they must not flag a restart.
-	s.TokenEnvNames = nil
+	current := *s
+	current.TokenEnvNames = nil
 	candidate.TokenEnvNames = nil
 	// Reflect-deep-equal handles slice and pointer comparison correctly
 	// here; the snapshot owns its own slices so external mutation cannot
 	// blur the comparison.
-	return !reflect.DeepEqual(s, candidate)
+	return !reflect.DeepEqual(current, candidate)
 }
 
 // providerHostBinding is the part of the snapshot that wires one provider
@@ -391,7 +392,7 @@ type providerHostBinding struct {
 	AppSplit         bool
 }
 
-func (s StartupConfigSnapshot) providerHostBinding(platformName, host string) providerHostBinding {
+func (s *StartupConfigSnapshot) providerHostBinding(platformName, host string) providerHostBinding {
 	matches := func(key tokenauth.Key) bool {
 		return key.Platform == platformName && strings.EqualFold(key.Host, host)
 	}
@@ -425,10 +426,11 @@ func (s StartupConfigSnapshot) providerHostBinding(platformName, host string) pr
 // ProviderHostRestartRequired reports whether cfg changed a setting that
 // wires the provider host at startup. Reloads keep such a change from taking
 // effect until restart, so a host that starts late must not apply it either.
-func (s StartupConfigSnapshot) ProviderHostRestartRequired(cfg *config.Config, platformName, host string) bool {
+func (s *StartupConfigSnapshot) ProviderHostRestartRequired(cfg *config.Config, platformName, host string) bool {
+	candidate := SnapshotStartupConfig(cfg)
 	return !reflect.DeepEqual(
 		s.providerHostBinding(platformName, host),
-		SnapshotStartupConfig(cfg).providerHostBinding(platformName, host),
+		candidate.providerHostBinding(platformName, host),
 	)
 }
 

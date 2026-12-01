@@ -105,8 +105,7 @@ func (h *Handler) save(ctx context.Context, kind, host, token string) (*connectO
 		return nil, httpapi.Internal("save provider token")
 	}
 	if err := h.Connect(ctx, kind, host, path); err != nil {
-		var problem huma.StatusError
-		if errors.As(err, &problem) {
+		if problem, ok := errors.AsType[huma.StatusError](err); ok {
 			return nil, problem
 		}
 		return nil, httpapi.Internal("could not save provider settings")

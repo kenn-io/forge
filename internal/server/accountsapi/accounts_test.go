@@ -15,6 +15,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
 )
@@ -25,8 +26,9 @@ func accountMux(h *Handler) *http.ServeMux {
 	return mux
 }
 
-func accountRequest(mux *http.ServeMux, method, path, body string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(method, path, strings.NewReader(body))
+func accountRequest(t *testing.T, mux *http.ServeMux, method, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	res := httptest.NewRecorder()
 	mux.ServeHTTP(res, req)
@@ -52,13 +54,13 @@ func TestConnectAccountTokenAndLiveHost(t *testing.T) {
 		},
 	}
 	mux := accountMux(h)
-	res := accountRequest(mux, http.MethodPost, "/accounts", `{"kind":"forgejo","host":"code.example.org","token":"bad"}`)
+	res := accountRequest(t, mux, http.MethodPost, "/accounts", `{"kind":"forgejo","host":"code.example.org","token":"bad"}`)
 	require.Equal(t, http.StatusBadRequest, res.Code)
 	_, err := os.Stat(filepath.Join(dir, "provider-tokens"))
 	require.True(t, os.IsNotExist(err))
 	body := `{"kind":"forgejo","host":"code.example.org","token":"valid-token"}`
 	for range 2 {
-		res = accountRequest(mux, http.MethodPost, "/accounts", body)
+		res = accountRequest(t, mux, http.MethodPost, "/accounts", body)
 		require.Equal(t, http.StatusOK, res.Code)
 		require.NotContains(t, res.Body.String(), "valid-token")
 	}
@@ -75,7 +77,7 @@ func TestConnectAccountTokenAndLiveHost(t *testing.T) {
 		require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 	}
 	ready = true
-	res = accountRequest(mux, http.MethodPost, "/accounts", body)
+	res = accountRequest(t, mux, http.MethodPost, "/accounts", body)
 	require.Equal(t, http.StatusConflict, res.Code)
 	t.Run("github", func(t *testing.T) {
 		dir := t.TempDir()
@@ -89,7 +91,7 @@ func TestConnectAccountTokenAndLiveHost(t *testing.T) {
 			},
 			Connect: func(context.Context, string, string, string) error { return nil },
 		}
-		res := accountRequest(accountMux(h), http.MethodPost, "/accounts", `{"kind":"github","host":"github.com","token":"example-token"}`)
+		res := accountRequest(t, accountMux(h), http.MethodPost, "/accounts", `{"kind":"github","host":"github.com","token":"example-token"}`)
 		require.Equal(t, http.StatusOK, res.Code)
 		data, err := os.ReadFile(filepath.Join(dir, "provider-tokens", "github-github.com.token"))
 		require.NoError(t, err)
@@ -100,8 +102,8 @@ func TestConnectAccountTokenAndLiveHost(t *testing.T) {
 func TestConnectAccountRejectsUnsupportedHostsAndReportsField(t *testing.T) {
 	h := &Handler{List: func() ([]Account, string) { return nil, t.TempDir() }}
 	mux := accountMux(h)
-	require.Equal(t, http.StatusBadRequest, accountRequest(mux, http.MethodPost, "/accounts", `{"kind":"bitbucket","host":"bitbucket.org","token":"x"}`).Code)
-	res := accountRequest(mux, http.MethodPost, "/accounts", `{"kind":"forgejo","host":"https://code.example.org","token":"x"}`)
+	require.Equal(t, http.StatusBadRequest, accountRequest(t, mux, http.MethodPost, "/accounts", `{"kind":"bitbucket","host":"bitbucket.org","token":"x"}`).Code)
+	res := accountRequest(t, mux, http.MethodPost, "/accounts", `{"kind":"forgejo","host":"https://code.example.org","token":"x"}`)
 	require.Equal(t, http.StatusBadRequest, res.Code)
 	require.Contains(t, res.Body.String(), "body.host")
 	require.Contains(t, res.Body.String(), "scheme")
@@ -115,15 +117,15 @@ func TestGitHubDeviceExchangeIsStateless(t *testing.T) {
 			_, _ = io.WriteString(w, `{"device_code":"device-secret","user_code":"ABCD-1234","verification_uri":"https://example.org/device","expires_in":900,"interval":5}`)
 			return
 		}
-		require.NoError(t, r.ParseForm())
-		require.Equal(t, "device-secret", r.Form.Get("device_code"))
-		require.Equal(t, "urn:ietf:params:oauth:grant-type:device_code", r.Form.Get("grant_type"))
+		assert.NoError(t, r.ParseForm())
+		assert.Equal(t, "device-secret", r.Form.Get("device_code"))
+		assert.Equal(t, "urn:ietf:params:oauth:grant-type:device_code", r.Form.Get("grant_type"))
 		_, _ = io.WriteString(w, response)
 	}))
 	defer provider.Close()
 	h := &Handler{List: func() ([]Account, string) { return nil, t.TempDir() }, Device: DeviceFlow{Config: &oauth2.Config{ClientID: "test-client", Endpoint: oauth2.Endpoint{DeviceAuthURL: provider.URL + "/device", TokenURL: provider.URL + "/token", AuthStyle: oauth2.AuthStyleInParams}}}}
 	mux := accountMux(h)
-	start := accountRequest(mux, http.MethodPost, "/accounts/github/device", "")
+	start := accountRequest(t, mux, http.MethodPost, "/accounts/github/device", "")
 	require.Equal(t, http.StatusOK, start.Code)
 	require.Contains(t, start.Body.String(), "device-secret")
 	for _, tc := range []struct {
@@ -133,7 +135,7 @@ func TestGitHubDeviceExchangeIsStateless(t *testing.T) {
 		{`{"error":"authorization_pending"}`, "pending", 0}, {`{"error":"slow_down","interval":10}`, "slowDown", 10}, {`{"error":"access_denied"}`, "denied", 0}, {`{"error":"expired_token"}`, "expired", 0}, {`{"access_token":"example-token","token_type":"bearer"}`, "connected", 0},
 	} {
 		response = tc.response
-		res := accountRequest(mux, http.MethodPost, "/accounts/github/device/token", `{"device_code":"device-secret"}`)
+		res := accountRequest(t, mux, http.MethodPost, "/accounts/github/device/token", `{"device_code":"device-secret"}`)
 		require.Equal(t, http.StatusOK, res.Code)
 		var got struct {
 			State       string `json:"state"`
@@ -152,6 +154,6 @@ func TestGitHubDeviceExchangeIsStateless(t *testing.T) {
 func TestGitHubSignInUnavailableWithoutClientID(t *testing.T) {
 	h := &Handler{List: func() ([]Account, string) { return nil, t.TempDir() }}
 	mux := accountMux(h)
-	require.Contains(t, accountRequest(mux, http.MethodGet, "/accounts", "").Body.String(), `"githubSignIn":false`)
-	require.Equal(t, http.StatusServiceUnavailable, accountRequest(mux, http.MethodPost, "/accounts/github/device", "").Code)
+	require.Contains(t, accountRequest(t, mux, http.MethodGet, "/accounts", "").Body.String(), `"githubSignIn":false`)
+	require.Equal(t, http.StatusServiceUnavailable, accountRequest(t, mux, http.MethodPost, "/accounts/github/device", "").Code)
 }

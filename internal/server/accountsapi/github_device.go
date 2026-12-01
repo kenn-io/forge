@@ -79,7 +79,7 @@ func (h *Handler) exchangeDevice(ctx context.Context, input *deviceExchangeInput
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
-	client := http.DefaultClient
+	client := &http.Client{Timeout: 30 * time.Second}
 	if configured, ok := ctx.Value(oauth2.HTTPClient).(*http.Client); ok && configured != nil {
 		client = configured
 	}

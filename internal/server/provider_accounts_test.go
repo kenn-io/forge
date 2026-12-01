@@ -44,7 +44,7 @@ func TestConnectAccountStartsHostDuringReload(t *testing.T) {
 			starts++
 			return syncer.AddProviderHost(platform.Kind(kind), host, ghclient.ProviderHostWiring{Providers: []platform.Provider{provider}})
 		})
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/accounts", strings.NewReader(`{"kind":"forgejo","host":"code.example.org","token":"example-token"}`))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/accounts", strings.NewReader(`{"kind":"forgejo","host":"code.example.org","token":"example-token"}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.Host = "127.0.0.1:8091"
 		res := httptest.NewRecorder()
@@ -69,7 +69,7 @@ func TestProviderAccountsSourceLabel(t *testing.T) {
 	source := srv.tokenSources.Upsert(tokenauth.Descriptor{Key: tokenauth.Key{Platform: "forgejo", Host: "code.example.org"}, Candidates: []tokenauth.Candidate{{Kind: tokenauth.SourceKindEnv, EnvName: "FORGE_TEST_ACCOUNT_SOURCE"}}})
 	_, err := source.Token(t.Context())
 	require.NoError(t, err)
-	listReq := httptest.NewRequest(http.MethodGet, "/api/v1/accounts", nil)
+	listReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/accounts", nil)
 	listReq.Host = "127.0.0.1:8091"
 	listRes := httptest.NewRecorder()
 	srv.ServeHTTP(listRes, listReq)
@@ -121,12 +121,12 @@ func testGitHubAccountStartsHostDuringReload(t *testing.T) {
 	srv.SetProviderAccountConnector(func(context.Context, *config.Config, string, string, string) (string, error) { return "user", nil }, func(_ context.Context, _ *config.Config, kind, host string) error {
 		return syncer.AddProviderHost(platform.Kind(kind), host, ghclient.ProviderHostWiring{Providers: []platform.Provider{provider}})
 	})
-	listReq := httptest.NewRequest(http.MethodGet, "/api/v1/accounts", nil)
+	listReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/accounts", nil)
 	listReq.Host = "127.0.0.1:8091"
 	listRes := httptest.NewRecorder()
 	srv.ServeHTTP(listRes, listReq)
 	require.Contains(t, listRes.Body.String(), `"ready":false`)
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/accounts", strings.NewReader(`{"kind":"github","host":"github.com","token":"example-token"}`))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/accounts", strings.NewReader(`{"kind":"github","host":"github.com","token":"example-token"}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Host = "127.0.0.1:8091"
 	res := httptest.NewRecorder()

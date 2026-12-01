@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1504,22 +1505,36 @@ func TestSettingsRestart(t *testing.T) {
 	}
 }
 
-func TestSettingsRestartReportsOtherListenErrors(t *testing.T) {
+func TestSettingsRestartRejectsBusyMCPPort(t *testing.T) {
 	calls := 0
 	opts := ServerOptions{HostCheckAllowLoopbackAnyPort: true, Restart: func() { calls++ }}
-	srv, _, _, _ := setupTestServerWithConfigContentAndOptions(t, serverfake.DefaultTestConfigContent, &serverfake.MockGH{}, opts)
-	enabled := true
-	srv.cfg.MCP.Enabled = &enabled
-	srv.cfg.MCP.Port = 65536
+	srv, _, cfgPath, _ := setupTestServerWithConfigContentAndOptions(t, serverfake.DefaultTestConfigContent, &serverfake.MockGH{}, opts)
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	f, err := os.OpenFile(cfgPath, os.O_APPEND|os.O_WRONLY, 0)
+	require.NoError(t, err)
+	_, err = fmt.Fprintf(f, "\n[mcp]\nenabled = true\nport = %d\n", listener.Addr().(*net.TCPAddr).Port)
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
 	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/v1/settings/restart", nil)
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
 
 	assert.Equal(t, http.StatusConflict, rec.Code)
 	assert.Contains(t, rec.Body.String(), "Cannot listen on the MCP port:")
-	assert.Contains(t, rec.Body.String(), "invalid port")
-	assert.Contains(t, rec.Body.String(), "65536")
 	assert.Contains(t, rec.Body.String(), "Choose another port before restarting.")
-	assert.NotContains(t, rec.Body.String(), "port is in use")
 	assert.Zero(t, calls)
+}
+
+func TestSettingsRestartRejectsInvalidSavedConfig(t *testing.T) {
+	calls := 0
+	opts := ServerOptions{HostCheckAllowLoopbackAnyPort: true, Restart: func() { calls++ }}
+	srv, _, cfgPath, _ := setupTestServerWithConfigContentAndOptions(t, serverfake.DefaultTestConfigContent, &serverfake.MockGH{}, opts)
+	require.NoError(t, os.WriteFile(cfgPath, []byte("port = = [\n"), 0o600))
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/v1/settings/restart", nil)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusConflict, rec.Code)
+	require.Zero(t, calls)
 }

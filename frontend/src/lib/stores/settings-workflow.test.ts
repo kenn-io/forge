@@ -30,6 +30,22 @@ afterEach(() => {
 });
 
 it.layer(SettingsTestLayer, { excludeTestServices: true })("restart", (it) => {
+  it.effect("waits for a Fleet-only restart to apply", () =>
+    Effect.gen(function* () {
+      const settings = makeSettings();
+      let reads = 0;
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        if (request.method === "POST") return new Response(null, { status: 202 });
+        reads++;
+        return Response.json({ ...settings, fleet: { ...settings.fleet, restart_required: reads < 2 } });
+      });
+      const workflow = yield* SettingsWorkflow;
+      const result = yield* workflow.restart;
+      assert.strictEqual(reads, 2);
+      assert.isFalse(result.fleet.restart_required);
+    }),
+  );
   it.effect("restarts once and waits for the saved settings to become active", () =>
     Effect.gen(function* () {
       const settings = makeSettings();

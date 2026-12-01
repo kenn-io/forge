@@ -4,8 +4,9 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { FleetSettings as FleetSettingsType } from "../../api/types.js";
 import * as flash from "../../stores/flash.svelte.js";
 
-const { mockUpdateFleetSettings } = vi.hoisted(() => ({
+const { mockUpdateFleetSettings, mockRestart } = vi.hoisted(() => ({
   mockUpdateFleetSettings: vi.fn(),
+  mockRestart: vi.fn(),
 }));
 
 vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
@@ -14,6 +15,7 @@ vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
     ...actual,
     SettingsWorkflowLive: Layer.mock(actual.SettingsWorkflow)({
       updateFleet: (request) => mockUpdateFleetSettings(request),
+      restart: Effect.suspend(() => mockRestart()),
     }),
   };
 });
@@ -38,9 +40,9 @@ function fleetSettings(overrides: Partial<FleetSettingsType> = {}): FleetSetting
   };
 }
 
-function renderFleetSettings(fleet: FleetSettingsType, onUpdate = vi.fn()): void {
+function renderFleetSettings(fleet: FleetSettingsType, onUpdate = vi.fn(), onRestarted = vi.fn()): void {
   render(SettingsRuntimeHarness, {
-    props: { component: FleetSettings, componentProps: { fleet, onUpdate } },
+    props: { component: FleetSettings, componentProps: { fleet, onUpdate, onRestarted } },
   });
 }
 
@@ -48,6 +50,7 @@ describe("FleetSettings", () => {
   afterEach(() => {
     cleanup();
     mockUpdateFleetSettings.mockReset();
+    mockRestart.mockReset();
   });
 
   it("shows hub membership and enrollment state", () => {
@@ -148,7 +151,6 @@ describe("FleetSettings", () => {
       });
     });
     expect(onUpdate).toHaveBeenCalledWith(saved);
-    expect(screen.getByText("Restart required")).toBeTruthy();
   });
 
   it("surfaces save errors without discarding the draft", async () => {

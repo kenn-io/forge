@@ -743,7 +743,7 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
         ).pipe(
           Stream.filter(Option.isSome),
           Stream.map((snapshot) => snapshot.value),
-          Stream.filter((snapshot) => !snapshot.mcp.restart_required),
+          Stream.filter((snapshot) => !snapshot.mcp.restart_required && !snapshot.fleet.restart_required),
           Stream.runHead,
           Effect.timeoutOption("4 minutes"),
           Effect.flatMap((result) =>

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 
+	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/server/settingsapi"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -27,21 +28,33 @@ func (s *Server) restartServer(ctx context.Context, _ *struct{}) (*struct{}, err
 	if s.options.Restart == nil {
 		return nil, huma.NewError(http.StatusNotImplemented, "Restart Forge the way you started it.")
 	}
+	if err := s.checkRestartConfig(ctx); err != nil {
+		return nil, err
+	}
+	s.options.Restart()
+	return &struct{}{}, nil
+}
+
+func (s *Server) checkRestartConfig(ctx context.Context) error {
 	s.cfgMu.Lock()
-	addr, shared := s.cfg.MCPListenAddr(), s.cfg.MCPSharesMainListener()
+	overrides := s.cfg.RuntimeOverrides()
 	s.cfgMu.Unlock()
+	cfg, err := config.LoadWithOverrides(s.cfgPath, overrides)
+	if err != nil {
+		return huma.Error409Conflict("Cannot load saved settings. Fix the config before restarting.", err)
+	}
+	addr, shared := cfg.MCPListenAddr(), cfg.MCPSharesMainListener()
 	active, _ := url.Parse(s.options.MCPURL)
 	if addr != "" && !shared && (active == nil || active.Host != addr) {
 		listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
 		if err != nil {
-			return nil, huma.Error409Conflict(fmt.Sprintf("Cannot listen on the MCP port: %v. Choose another port before restarting.", err))
+			return huma.Error409Conflict(fmt.Sprintf("Cannot listen on the MCP port: %v. Choose another port before restarting.", err))
 		}
 		if err := listener.Close(); err != nil {
-			return nil, huma.Error500InternalServerError("Could not check the MCP port.", err)
+			return huma.Error500InternalServerError("Could not check the MCP port.", err)
 		}
 	}
-	s.options.Restart()
-	return &struct{}{}, nil
+	return nil
 }
 
 func (s *Server) registerSettingsAPI(api huma.API) {

@@ -10,6 +10,7 @@ const {
   setAirplaneMode,
   persistSettings,
   restartSettings,
+  updateFleet,
   setDetailSettings,
   setLaunchTargets,
   setQuickActions,
@@ -20,6 +21,7 @@ const {
   setAirplaneMode: vi.fn(),
   persistSettings: vi.fn(),
   restartSettings: vi.fn(),
+  updateFleet: vi.fn(),
   setDetailSettings: vi.fn(),
   setLaunchTargets: vi.fn(),
   setQuickActions: vi.fn(),
@@ -75,6 +77,7 @@ vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
       readLocal: Effect.suspend(() => loadLocalSettings()),
       persist: (request) => persistSettings(request),
       restart: Effect.suspend(() => restartSettings()),
+      updateFleet: (request) => updateFleet(request),
     }),
   };
 });
@@ -147,6 +150,7 @@ describe("SettingsPage", () => {
     setAirplaneMode.mockReset();
     persistSettings.mockReset();
     restartSettings.mockReset();
+    updateFleet.mockReset();
     setLaunchTargets.mockReset();
     setQuickActions.mockReset();
     setDetailSettings.mockReset();
@@ -208,6 +212,28 @@ describe("SettingsPage", () => {
     expect(screen.queryByText("Restart required")).toBeNull();
     await fireEvent.click(screen.getByRole("button", { name: /^Sync/ }));
     expect(((await screen.findByLabelText("Hourly sync budget")) as HTMLInputElement).value).toBe("2400");
+  });
+
+  it("offers restart after saving Fleet settings and clears the banner", async () => {
+    const settings = makeSettings();
+    const savedFleet = { ...settings.fleet, enabled: true, restart_required: true };
+    const restarted = {
+      ...settings,
+      fleet: { ...savedFleet, restart_required: false },
+      mcp: { ...settings.mcp, enabled: true, active_url: "http://127.0.0.1:9093/mcp" },
+    };
+    loadSettings.mockReturnValue(Effect.succeed(settings));
+    updateFleet.mockReturnValue(Effect.succeed(savedFleet));
+    restartSettings.mockReturnValue(Effect.succeed(restarted));
+    render(SettingsRuntimeHarness, { props: { component: SettingsPage, componentProps: {} } });
+    await fireEvent.click(await screen.findByRole("button", { name: /^Fleet federation/ }));
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Enable fleet federation" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Save fleet federation" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Restart now" }));
+    await waitFor(() => expect(screen.queryByText("Restart required")).toBeNull());
+    expect(restartSettings).toHaveBeenCalledOnce();
+    await fireEvent.click(screen.getByRole("button", { name: /^MCP companion/ }));
+    expect(await screen.findByText("http://127.0.0.1:9093/mcp")).toBeTruthy();
   });
 
   it("keeps hub-owned panels unavailable when a spoke's settings lack the hub's values", async () => {

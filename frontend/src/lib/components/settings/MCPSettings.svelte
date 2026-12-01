@@ -24,6 +24,7 @@
   const runtime = getAppRuntime();
   // svelte-ignore state_referenced_locally
   let currentMCP = $state(mcp);
+  $effect(() => { currentMCP = mcp; });
   let saving = $state(false);
   let restarting = $state(false);
   // svelte-ignore state_referenced_locally

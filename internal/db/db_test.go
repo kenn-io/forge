@@ -2837,3 +2837,25 @@ func TestMigration92ActivitySignalRoundTrip(t *testing.T) {
 	raw = migrateToVersionForTest(t, path, 92)
 	require.NoError(raw.Close())
 }
+
+func TestThrottleDeadlineMigrationUpgrade(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "upgrade.db")
+	raw := migrateToVersionForTest(t, path, 105)
+	_, err := raw.ExecContext(t.Context(), `INSERT INTO forge_rate_limits (platform, platform_host, rate_principal, api_type, requests_hour, hour_start, rate_remaining, rate_limit) VALUES ('forgejo', 'example.test', 'host', 'rest', 3, ?, 50, 100)`, time.Now().UTC())
+	require.NoError(t, err)
+	require.NoError(t, raw.Close())
+	database, err := Open(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	row, err := database.GetPlatformRateLimit("forgejo", "example.test", "host", "rest")
+	require.NoError(t, err)
+	require.NotNil(t, row)
+	assert.Equal(t, 50, row.RateRemaining)
+	assert.Nil(t, row.ThrottleRetryAt)
+	deadline := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
+	require.NoError(t, database.UpsertPlatformRateLimit("forgejo", "example.test", "host", "rest", row.RequestsHour, row.HourStart, row.RateRemaining, row.RateLimit, row.RateResetAt, &deadline))
+	row, err = database.GetPlatformRateLimit("forgejo", "example.test", "host", "rest")
+	require.NoError(t, err)
+	require.NotNil(t, row.ThrottleRetryAt)
+	assert.Equal(t, deadline, *row.ThrottleRetryAt)
+}

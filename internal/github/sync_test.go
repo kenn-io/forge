@@ -23178,3 +23178,30 @@ func TestWorkerSkipsHostThrottledDuringPass(t *testing.T) {
 	assert.Empty(t, syncer.reconcileArchivedRepos(t.Context(), []RepoRef{archived}, map[string]bool{bucket: true}, nil, nil))
 	assert.Equal(t, int32(1), slow.getRepositoryCalls.Load())
 }
+
+func TestWatchedSyncSkipsHostThrottledDuringPass(t *testing.T) {
+	d := openTestDB(t)
+	tracker := NewPlatformRateTracker(d, "forgejo", "slow.example", "host", "rest")
+	slow := &syncTestRepositoryReadProvider{syncTestReadProvider: &syncTestReadProvider{syncTestProvider: syncTestProvider{kind: platform.KindForgejo, host: "slow.example"}}}
+	slow.getRepositoryFn = func(context.Context, platform.RepoRef) (platform.Repository, error) {
+		tracker.UpdateFromRate(platform.Rate{ThrottleUntil: time.Now().Add(10 * time.Minute)})
+		return platform.Repository{}, errors.New("rate limited")
+	}
+	registry, err := platform.NewRegistry(slow)
+	require.NoError(t, err)
+	repos := []RepoRef{
+		{Platform: platform.KindForgejo, PlatformHost: "slow.example", Owner: "owner", Name: "one"},
+		{Platform: platform.KindForgejo, PlatformHost: "slow.example", Owner: "owner", Name: "two"},
+		{Platform: platform.KindForgejo, PlatformHost: "slow.example", Owner: "owner", Name: "three"},
+	}
+	bucket := RateBucketKey("forgejo", "slow.example", "host")
+	syncer := NewSyncerWithRegistry(registry, d, nil, repos, time.Minute, map[string]*RateTracker{bucket: tracker}, nil)
+	var watched []WatchedMR
+	for _, repo := range repos {
+		watched = append(watched, WatchedMR{Platform: repo.Platform, PlatformHost: repo.PlatformHost, Owner: repo.Owner, Name: repo.Name, Number: 1})
+	}
+	syncer.SetWatchedMRs(watched)
+	syncer.SyncWatchedMRs(t.Context())
+	assert.True(t, tracker.Throttled())
+	assert.Equal(t, int32(1), slow.getRepositoryCalls.Load())
+}

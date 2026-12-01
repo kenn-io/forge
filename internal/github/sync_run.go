@@ -56,6 +56,13 @@ func (s *Syncer) triggerRun(
 
 type userRefreshReposKey struct{}
 
+func withUserRefreshForRepo(ctx context.Context, repo RepoRef) context.Context {
+	if repos, ok := ctx.Value(userRefreshReposKey{}).([]RepoRef); ok && repoMatchesAnyIntent(repo, repos) {
+		return WithUserRefresh(ctx)
+	}
+	return ctx
+}
+
 func (s *Syncer) triggerRunWithCadence(
 	ctx context.Context,
 	bypassNextSyncAfter bool,
@@ -300,11 +307,7 @@ func (s *Syncer) runWorker(
 		nativeResultKey := repoFailKey(repo)
 		s.nativeStackResults.Delete(nativeResultKey)
 		resolved := repo
-		repoCtx := ctx
-		if refreshRepos, ok := ctx.Value(userRefreshReposKey{}).([]RepoRef); ok && repoMatchesAnyIntent(repo, refreshRepos) {
-			repoCtx = WithUserRefresh(repoCtx)
-		}
-		repoCtx, observed := withListETagObservations(repoCtx)
+		repoCtx, observed := withListETagObservations(withUserRefreshForRepo(ctx, repo))
 		err := s.syncRepoResolving(repoCtx, repo, &resolved)
 		if nativeResult, ok := s.nativeStackResults.LoadAndDelete(nativeResultKey); ok {
 			state.results[item.index].GitHubNativeStacks = nativeResult.(*GitHubNativeStackSyncResult)

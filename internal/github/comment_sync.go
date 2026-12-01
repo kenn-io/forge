@@ -186,7 +186,7 @@ func (s *Syncer) drainPendingCommentSyncs(
 			eligibleHosts[bucket] = false
 			continue
 		}
-		refreshCtx := ctx
+		refreshCtx := withUserRefreshForRepo(ctx, item.repo)
 		client, err := s.clientFor(item.repo)
 		if err != nil {
 			slog.Warn("comment refresh: resolve client failed",
@@ -247,7 +247,7 @@ func (s *Syncer) drainPendingCommentSyncs(
 			eligibleHosts[bucket] = false
 			continue
 		}
-		refreshCtx := ctx
+		refreshCtx := withUserRefreshForRepo(ctx, item.repo)
 		client, err := s.clientFor(item.repo)
 		if err != nil {
 			slog.Warn("comment refresh: resolve client failed",

@@ -174,8 +174,10 @@ func TestRunOnceRecordsLaterProviderTimeout(t *testing.T) { //nolint:paralleltes
 	t.Cleanup(func() { backgroundResponseTimeout = previous })
 	var stall atomic.Bool
 	stall.Store(true)
+	var silentCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v3/repos/acme/silent/releases" && stall.Load() {
+		if stall.Load() && r.URL.Path != "/api/v3/repos/acme/silent" && len(r.URL.Path) >= len("/api/v3/repos/acme/silent/") && r.URL.Path[:len("/api/v3/repos/acme/silent/")] == "/api/v3/repos/acme/silent/" {
+			silentCalls.Add(1)
 			<-r.Context().Done()
 			return
 		}
@@ -197,6 +199,7 @@ func TestRunOnceRecordsLaterProviderTimeout(t *testing.T) { //nolint:paralleltes
 		[]RepoRef{{Owner: "acme", Name: "silent", PlatformHost: "github.com"}, {Owner: "acme", Name: "healthy", PlatformHost: "github.com"}}, time.Minute, nil, nil)
 	t.Cleanup(syncer.Stop)
 	syncer.RunOnce(t.Context())
+	require.EqualValues(t, 1, silentCalls.Load())
 	problems := syncer.Status().RepoErrors
 	require.Len(t, problems, 1)
 	require.Equal(t, "acme/silent", problems[0].Repository)

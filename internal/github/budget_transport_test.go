@@ -534,3 +534,20 @@ func TestBudgetTransportSkipsLocalDebitForProviderReservedAttempts(t *testing.T)
 	assert.Equal(1, budget.Spent())
 	assert.Equal(1, budget.ArchiveSpent())
 }
+
+type eofAfterCancelReader struct{ done <-chan struct{} }
+
+func (r eofAfterCancelReader) Read([]byte) (int, error) {
+	<-r.done
+	return 0, io.EOF
+}
+func (r eofAfterCancelReader) Close() error { return nil }
+
+func TestBackgroundBodyPreservesCompletedRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		body := &backgroundResponseBody{ReadCloser: eofAfterCancelReader{ctx.Done()}, cancel: cancel, timeout: time.Second, ctx: t.Context()}
+		_, err := body.Read(make([]byte, 1))
+		require.ErrorIs(t, err, io.EOF)
+	})
+}

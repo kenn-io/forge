@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"sync"
@@ -148,6 +149,7 @@ func (s *Syncer) probeFreshness(ctx context.Context, targets []freshnessTarget, 
 		ctx     context.Context
 		refs    []PullRequestFreshnessRef
 		keys    map[PullRequestFreshnessRef]string
+		repos   map[PullRequestFreshnessRef]RepoRef
 	}
 	var groups []*group
 	type groupKey struct {
@@ -168,7 +170,7 @@ func (s *Syncer) probeFreshness(ctx context.Context, targets []freshnessTarget, 
 		key := groupKey{fetcher, groupCtx.Value(userRefreshKey{}) != nil}
 		g, ok := byFetcher[key]
 		if !ok {
-			g = &group{fetcher: fetcher, ctx: groupCtx, keys: make(map[PullRequestFreshnessRef]string)}
+			g = &group{fetcher: fetcher, ctx: groupCtx, keys: make(map[PullRequestFreshnessRef]string), repos: make(map[PullRequestFreshnessRef]RepoRef)}
 			byFetcher[key] = g
 			groups = append(groups, g)
 		}
@@ -177,12 +179,18 @@ func (s *Syncer) probeFreshness(ctx context.Context, targets []freshnessTarget, 
 			continue
 		}
 		g.keys[ref] = target.key
+		g.repos[ref] = repo
 		g.refs = append(g.refs, ref)
 	}
 	out := make(map[string]PullRequestFreshness)
 	for _, g := range groups {
 		fingerprints, err := g.fetcher.fetchFreshness(g.ctx, g.refs, fields, complete)
 		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+				for _, repo := range g.repos {
+					recordRepoResponseTimeout(withDrainRepoTimeout(ctx, repo), err)
+				}
+			}
 			logSyncFailure(ctx, slog.LevelDebug, "pull request freshness probe failed", err,
 				"host", g.fetcher.host, "pull_requests", len(g.refs),
 			)

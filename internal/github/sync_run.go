@@ -755,6 +755,7 @@ dispatch:
 	close(work)
 	wg.Wait()
 
+	ctx, drainTimeouts := withDrainTimeouts(ctx)
 	// Detail drain: fetch full details for highest-priority items
 	// within the per-host budget. Runs after index scan completes.
 	if !canceled.Load() && ctx.Err() == nil {
@@ -775,6 +776,7 @@ dispatch:
 		s.drainPendingCommentSyncs(ctx, eligibleBuckets)
 	}
 	if !canceled.Load() && ctx.Err() == nil {
+		s.recordDrainTimeouts(ctx, drainTimeouts, state, repos)
 		s.finishSyncPass(pass)
 	}
 

@@ -293,6 +293,11 @@ func archiveAttemptProviderReserved(ctx context.Context) bool {
 func (t *budgetTransport) RoundTrip(
 	req *http.Request,
 ) (*http.Response, error) {
+	if first, ok := req.Context().Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error]); ok {
+		if err := first.Load(); err != nil {
+			return nil, *err
+		}
+	}
 	if !ConsumeArchiveAttemptAllowance(req.Context()) {
 		return nil, platform.ErrArchiveAttemptBudget
 	}
@@ -351,7 +356,7 @@ type backgroundResponseBody struct {
 func (b *backgroundResponseBody) Read(p []byte) (int, error) {
 	wait := time.AfterFunc(b.timeout, b.cancel)
 	n, err := b.ReadCloser.Read(p)
-	if !wait.Stop() {
+	if !wait.Stop() && err != nil && !errors.Is(err, io.EOF) {
 		err = fmt.Errorf("no provider response body data within %s: %w", b.timeout, context.DeadlineExceeded)
 		if b.ctx.Err() == nil {
 			recordRepoResponseTimeout(b.ctx, err)

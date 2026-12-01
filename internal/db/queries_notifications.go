@@ -404,7 +404,7 @@ func (d *DB) FilterNotificationIDs(ctx context.Context, ids []int64, repos []Not
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	where, args, err := notificationWhere(ListNotificationsOpts{State: "all", Repos: repos})
+	where, args, _, err := notificationWhere(ListNotificationsOpts{State: "all", Repos: repos})
 	if err != nil {
 		return nil, err
 	}
@@ -437,7 +437,8 @@ func lookupNotificationRepoIDTx(ctx context.Context, tx *sql.Tx, platform, host,
 	return 0, false, fmt.Errorf("lookup notification repo: %w", err)
 }
 
-func notificationWhere(opts ListNotificationsOpts) (string, []any, error) {
+func notificationWhere(opts ListNotificationsOpts) (string, []any, string, error) {
+	platform := ""
 	clauses := []string{}
 	args := []any{}
 	if len(opts.Repos) > 0 {
@@ -447,18 +448,18 @@ func notificationWhere(opts ListNotificationsOpts) (string, []any, error) {
 			if owner == "" || name == "" {
 				continue
 			}
-			platform, err := canonicalizeRequiredNotificationPlatform(repo.Platform)
+			repoPlatform, err := canonicalizeRequiredNotificationPlatform(repo.Platform)
 			if err != nil {
-				return "", nil, err
+				return "", nil, "", err
 			}
-			repos = append(repos, NotificationRepoFilter{Platform: platform, PlatformHost: host, RepoOwner: owner, RepoName: name})
+			repos = append(repos, NotificationRepoFilter{Platform: repoPlatform, PlatformHost: host, RepoOwner: owner, RepoName: name})
 		}
 		if len(repos) == 0 {
 			clauses = append(clauses, "0 = 1")
 		} else {
 			payload, err := json.Marshal(repos)
 			if err != nil {
-				return "", nil, fmt.Errorf("encode notification repos: %w", err)
+				return "", nil, "", fmt.Errorf("encode notification repos: %w", err)
 			}
 			tracked := `rr.lifecycle_state = 'active'
 				AND (rr.platform, rr.platform_host, rr.owner_key, rr.name_key) IN (
@@ -489,9 +490,10 @@ func notificationWhere(opts ListNotificationsOpts) (string, []any, error) {
 		)`)
 	}
 	if opts.Platform != "" {
-		platform, err := canonicalizeRequiredNotificationPlatform(opts.Platform)
+		var err error
+		platform, err = canonicalizeRequiredNotificationPlatform(opts.Platform)
 		if err != nil {
-			return "", nil, err
+			return "", nil, "", err
 		}
 		clauses = append(clauses, "n.platform = ?")
 		args = append(args, platform)
@@ -558,7 +560,7 @@ func notificationWhere(opts ListNotificationsOpts) (string, []any, error) {
 		like := "%" + strings.ToLower(search) + "%"
 		args = append(args, like, like, like, search)
 	}
-	return strings.Join(clauses, " AND "), args, nil
+	return strings.Join(clauses, " AND "), args, platform, nil
 }
 
 func notificationOrder(sort string) string {
@@ -594,7 +596,7 @@ func normalizedNotificationLimit(limit int) int {
 }
 
 func (d *DB) ListNotifications(ctx context.Context, opts ListNotificationsOpts) ([]Notification, error) {
-	where, args, err := notificationWhere(opts)
+	where, args, _, err := notificationWhere(opts)
 	if err != nil {
 		return nil, err
 	}
@@ -620,50 +622,69 @@ func (d *DB) ListNotifications(ctx context.Context, opts ListNotificationsOpts) 
 	return notifications, rows.Err()
 }
 
-func (d *DB) NotificationSummary(ctx context.Context, opts ListNotificationsOpts) (NotificationSummary, error) {
+const notificationSummaryQuery = `SELECT g.reason,
+	COALESCE(r.platform_host || '/' || r.owner_key || '/' || r.name_key,
+		g.platform_host || '/' || g.repo_owner || '/' || g.repo_name),
+	g.active, g.unread, g.done
+FROM (
+	%s
+) g LEFT JOIN forge_repos r ON r.id = g.repo_id`
+
+const notificationSummaryGroup = `
+	SELECT n.repo_id, n.platform, n.platform_host, n.repo_owner, n.repo_name, n.reason,
+		SUM(CASE WHEN n.done_at IS NULL THEN 1 ELSE 0 END) AS active,
+		SUM(CASE WHEN n.done_at IS NULL AND n.unread = 1 THEN 1 ELSE 0 END) AS unread,
+		SUM(CASE WHEN n.done_at IS NOT NULL THEN 1 ELSE 0 END) AS done
+	FROM forge_notification_items n WHERE %s
+	GROUP BY n.repo_id, n.platform, n.platform_host, n.repo_owner, n.repo_name, n.reason`
+
+func notificationSummaryStatement(opts ListNotificationsOpts) (string, []any, error) {
 	opts.State = "all"
-	where, args, err := notificationWhere(opts)
+	where, args, platform, err := notificationWhere(opts)
+	if err != nil {
+		return "", nil, err
+	}
+	group := fmt.Sprintf(notificationSummaryGroup, where)
+	if opts.Platform != "" && opts.PlatformHost != "" && opts.RepoOwner != "" && opts.RepoName != "" {
+		host, owner, name := canonicalRepoIdentifier(opts.PlatformHost, opts.RepoOwner, opts.RepoName)
+		linked := where + ` AND n.repo_id IN (SELECT rr.id FROM forge_repos rr WHERE rr.lifecycle_state = 'active' AND rr.owner_key = ? AND rr.name_key = ?)`
+		legacy := where + ` AND n.repo_id IS NULL AND n.platform = ? AND n.platform_host = ? AND n.repo_owner = ? AND n.repo_name = ?`
+		group = fmt.Sprintf(notificationSummaryGroup, linked) + " UNION ALL " + fmt.Sprintf(notificationSummaryGroup, legacy)
+		allArgs := append([]any{}, args...)
+		allArgs = append(allArgs, owner, name)
+		allArgs = append(allArgs, args...)
+		allArgs = append(allArgs, platform, host, owner, name)
+		args = allArgs
+	}
+	return fmt.Sprintf(notificationSummaryQuery, group), args, nil
+}
+
+func (d *DB) NotificationSummary(ctx context.Context, opts ListNotificationsOpts) (NotificationSummary, error) {
+	query, args, err := notificationSummaryStatement(opts)
 	if err != nil {
 		return NotificationSummary{}, err
 	}
 	summary := NotificationSummary{ByReason: map[string]int{}, ByRepo: map[string]int{}}
-	row := d.roQueryRowContext(ctx, "SELECT\n\t\tCOALESCE(SUM(CASE WHEN n.done_at IS NULL THEN 1 ELSE 0 END), 0),\n\t\tCOALESCE(SUM(CASE WHEN n.done_at IS NULL AND n.unread = 1 THEN 1 ELSE 0 END), 0),\n\t\tCOALESCE(SUM(CASE WHEN n.done_at IS NOT NULL THEN 1 ELSE 0 END), 0)\n\t\tFROM forge_notification_items n WHERE "+where, args...)
-	if err := row.Scan(&summary.TotalActive, &summary.Unread, &summary.Done); err != nil {
-		return summary, fmt.Errorf("notification summary totals: %w", err)
-	}
-	if err := scanNotificationCounts(ctx, d.roStmts, fmt.Sprintf("SELECT n.reason, COUNT(*) FROM forge_notification_items n WHERE %s GROUP BY n.reason", where), args, summary.ByReason); err != nil {
-		return summary, err
-	}
 	// Linked rows group under their canonical route so renames don't split
 	// counts between old and new names; cached fields serve unlinked rows.
-	if err := scanNotificationCounts(ctx, d.roStmts, fmt.Sprintf(`SELECT
-		COALESCE(
-			r.platform_host || '/' || r.owner_key || '/' || r.name_key,
-			n.platform_host || '/' || n.repo_owner || '/' || n.repo_name
-		), COUNT(*)
-		FROM forge_notification_items n
-		LEFT JOIN forge_repos r ON r.id = n.repo_id
-		WHERE %s GROUP BY 1`, where), args, summary.ByRepo); err != nil {
-		return summary, err
-	}
-	return summary, nil
-}
-
-func scanNotificationCounts(ctx context.Context, q queryer, query string, args []any, out map[string]int) error {
-	rows, err := q.QueryContext(ctx, query, args...)
+	rows, err := d.roQueryContext(ctx, query, args...)
 	if err != nil {
-		return fmt.Errorf("notification summary counts: %w", err)
+		return summary, fmt.Errorf("notification summary: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var key string
-		var count int
-		if err := rows.Scan(&key, &count); err != nil {
-			return fmt.Errorf("scan notification count: %w", err)
+		var reason, repo string
+		var active, unread, done int
+		if err := rows.Scan(&reason, &repo, &active, &unread, &done); err != nil {
+			return summary, fmt.Errorf("scan notification summary: %w", err)
 		}
-		out[key] = count
+		summary.TotalActive += active
+		summary.Unread += unread
+		summary.Done += done
+		summary.ByReason[reason] += active + done
+		summary.ByRepo[repo] += active + done
 	}
-	return rows.Err()
+	return summary, rows.Err()
 }
 
 func (d *DB) MarkNotificationsDone(ctx context.Context, ids []int64, doneAt time.Time, markRead bool) ([]int64, error) {

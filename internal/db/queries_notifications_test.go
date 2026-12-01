@@ -886,10 +886,12 @@ func TestUpsertNotificationsReadAfterQueuedAttempt(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		attempt bool
+		sent    bool
 		advance bool
 		unread  bool
 	}{
-		{name: "failed attempt and newer activity", attempt: true, advance: true, unread: true},
+		{name: "failed read and newer activity", attempt: true, sent: true, advance: true, unread: true},
+		{name: "failed fetch and newer activity", attempt: true, advance: true},
 		{name: "failed attempt and same activity", attempt: true},
 		{name: "rate limit and newer activity", advance: true},
 	} {
@@ -906,6 +908,11 @@ func TestUpsertNotificationsReadAfterQueuedAttempt(t *testing.T) {
 			queuedAt := now.Add(time.Minute)
 			_, err = d.QueueNotificationIDsRead(t.Context(), []int64{items[0].ID}, queuedAt)
 			require.NoError(err)
+			if tc.sent {
+				started, err := d.StartNotificationAckPropagation(t.Context(), items[0].ID, &queuedAt, now)
+				require.NoError(err)
+				require.True(started)
+			}
 			if tc.attempt {
 				require.NoError(d.MarkNotificationAckPropagationResult(t.Context(), items[0].ID, &queuedAt, now, nil, "timeout", nil))
 			} else {

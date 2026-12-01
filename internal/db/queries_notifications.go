@@ -214,10 +214,8 @@ func upsertNotificationsTx(ctx context.Context, tx *sql.Tx, notifications []Noti
 			err := tx.QueryRowContext(ctx, `SELECT EXISTS (
 				SELECT 1 FROM forge_notification_items
 				WHERE platform = ? AND platform_host = ? AND platform_notification_id = ?
-				AND ((source_ack_uncertain = 1 AND (source_ack_queued_at IS NOT NULL OR unread = 1))
-				 OR (source_ack_queued_at IS NOT NULL AND source_ack_synced_at IS NULL
-				 AND source_ack_attempts > 0 AND ? > COALESCE(source_ack_generation_at, source_ack_queued_at)))
-			)`, n.Platform, n.PlatformHost, n.PlatformNotificationID, n.SourceUpdatedAt).Scan(&reopen)
+				AND source_ack_uncertain = 1 AND (source_ack_queued_at IS NOT NULL OR unread = 1)
+			)`, n.Platform, n.PlatformHost, n.PlatformNotificationID).Scan(&reopen)
 			if err != nil {
 				return fmt.Errorf("check notification %s acknowledgement: %w", n.PlatformNotificationID, err)
 			}
@@ -247,12 +245,6 @@ func upsertNotificationsTx(ctx context.Context, tx *sql.Tx, notifications []Noti
 					item_type = excluded.item_type,
 					item_author = excluded.item_author,
 					reason = excluded.reason,
-					source_ack_uncertain = CASE
-						WHEN excluded.unread = 1 AND forge_notification_items.source_ack_queued_at IS NOT NULL
-						 AND forge_notification_items.source_ack_attempts > 0
-						 AND excluded.source_updated_at > COALESCE(forge_notification_items.source_ack_generation_at, forge_notification_items.source_ack_queued_at) THEN 1
-						ELSE forge_notification_items.source_ack_uncertain
-					END,
 					unread = CASE
 						WHEN excluded.unread = 1
 						 AND forge_notification_items.source_ack_generation_at IS NOT NULL

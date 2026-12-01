@@ -3623,7 +3623,7 @@ func TestRunNotificationSyncFiresCompletionHook(t *testing.T) {
 }
 
 func TestNotificationLostMarkReadResponse(t *testing.T) {
-	for _, path := range []string{"retry", "sync", "in-flight sync", "in-flight unchanged sync", "read again in flight", "done again in flight"} {
+	for _, path := range []string{"retry", "sync", "same-second retry", "same-second sync", "same-second changed-url retry", "same-second changed-url sync", "same-second read again in flight", "in-flight sync", "in-flight unchanged sync", "read again in flight", "done again in flight"} {
 		t.Run(path, func(t *testing.T) {
 			require := require.New(t)
 			assert := assert.New(t)
@@ -3632,15 +3632,25 @@ func TestNotificationLostMarkReadResponse(t *testing.T) {
 			require.NoError(err)
 			now := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
 			newer := now.Add(2 * time.Minute)
+			if strings.HasPrefix(path, "same-second") {
+				newer = now
+			}
 			if path == "read again in flight" || path == "done again in flight" {
 				newer = now.Add(3 * time.Minute)
 			}
+			if path == "same-second read again in flight" {
+				newer = now.Add(2 * time.Minute)
+			}
 			number := 7
+			commentURL := ""
+			if strings.Contains(path, "changed-url") {
+				commentURL = "https://api.github.com/repos/acme/widget/issues/comments/1"
+			}
 			require.NoError(d.UpsertNotifications(t.Context(), []db.Notification{{
 				Platform: "github", PlatformHost: "github.com", PlatformNotificationID: "thread-1", RepoID: &repoID,
 				RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest", SubjectTitle: "Please review",
 				WebURL: "https://github.com/acme/widget/pull/7", ItemNumber: &number, ItemType: "pr",
-				Reason: "mention", Unread: true, SourceUpdatedAt: now, SyncedAt: now,
+				Reason: "mention", Unread: true, SourceUpdatedAt: now, SyncedAt: now, SubjectLatestCommentURL: commentURL,
 			}}))
 			items, err := d.ListNotifications(t.Context(), db.ListNotificationsOpts{State: "unread"})
 			require.NoError(err)
@@ -3648,18 +3658,21 @@ func TestNotificationLostMarkReadResponse(t *testing.T) {
 			queuedAt := now.Add(time.Minute)
 			_, err = d.MarkNotificationsDone(t.Context(), []int64{items[0].ID}, queuedAt, true)
 			require.NoError(err)
-			thread := NotificationThread{ID: "thread-1", RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest", SubjectTitle: "Please review", WebURL: "https://github.com/acme/widget/pull/7", ItemNumber: &number, ItemType: "pr", Reason: "mention", Unread: true, UpdatedAt: now}
+			thread := NotificationThread{ID: "thread-1", RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest", SubjectTitle: "Please review", WebURL: "https://github.com/acme/widget/pull/7", ItemNumber: &number, ItemType: "pr", Reason: "mention", Unread: true, UpdatedAt: now, SubjectLatestCommentURL: commentURL}
 			marks := 0
 			var syncer *Syncer
 			mc := &mockClient{
 				getNotificationThreadFn: func(context.Context, string) (NotificationThread, error) { return thread, nil },
 				markNotificationThreadReadFn: func(context.Context, string) error {
 					marks++
-					if path == "read again in flight" || path == "done again in flight" {
+					if marks > 1 {
+						return nil
+					}
+					if path == "read again in flight" || path == "done again in flight" || path == "same-second read again in flight" {
 						thread.UpdatedAt = now.Add(2 * time.Minute)
 						thread.Unread = true
 						require.NoError(syncer.SyncNotifications(t.Context()))
-						if path == "read again in flight" {
+						if path != "done again in flight" {
 							_, err = d.QueueNotificationIDsRead(t.Context(), []int64{items[0].ID}, time.Now().UTC())
 						} else {
 							_, err = d.MarkNotificationsDone(t.Context(), []int64{items[0].ID}, time.Now().UTC(), true)
@@ -3667,6 +3680,9 @@ func TestNotificationLostMarkReadResponse(t *testing.T) {
 						require.NoError(err)
 					}
 					thread.Unread = false
+					if commentURL != "" {
+						thread.SubjectLatestCommentURL = "https://api.github.com/repos/acme/widget/issues/comments/2"
+					}
 					if path == "in-flight unchanged sync" {
 						require.NoError(syncer.SyncNotifications(t.Context()))
 					}
@@ -3685,7 +3701,7 @@ func TestNotificationLostMarkReadResponse(t *testing.T) {
 			syncer.SetOnNotificationSyncComplete(func() { refreshes++ })
 			require.NoError(syncer.ProcessQueuedNotificationReads(t.Context(), platform.KindGitHub, "github.com", 10))
 			require.Equal(1, marks)
-			if path == "retry" {
+			if path == "retry" || strings.HasSuffix(path, "retry") {
 				_, err = d.WriteDB().ExecContext(t.Context(), `UPDATE forge_notification_items SET source_ack_next_attempt_at = NULL WHERE id = ?`, items[0].ID)
 				require.NoError(err)
 				require.NoError(syncer.ProcessQueuedNotificationReads(t.Context(), platform.KindGitHub, "github.com", 10))
@@ -3700,7 +3716,7 @@ func TestNotificationLostMarkReadResponse(t *testing.T) {
 			assert.Nil(unread[0].SourceAckQueuedAt)
 			assert.Nil(unread[0].DoneAt)
 			assert.Equal(1, marks)
-			if path != "retry" {
+			if path != "retry" && !strings.HasPrefix(path, "same-second") {
 				return
 			}
 			require.NoError(syncer.SyncNotifications(t.Context()))
@@ -3709,6 +3725,7 @@ func TestNotificationLostMarkReadResponse(t *testing.T) {
 			require.Len(unread, 1)
 			_, err = d.QueueNotificationIDsRead(t.Context(), []int64{unread[0].ID}, time.Now().UTC())
 			require.NoError(err)
+			require.NoError(syncer.ProcessQueuedNotificationReads(t.Context(), platform.KindGitHub, "github.com", 10))
 			require.NoError(syncer.SyncNotifications(t.Context()))
 			unread, err = d.ListNotifications(t.Context(), db.ListNotificationsOpts{State: "unread"})
 			require.NoError(err)
@@ -3717,7 +3734,7 @@ func TestNotificationLostMarkReadResponse(t *testing.T) {
 	}
 }
 
-func TestNotificationRefusedMarkReadPreservesUpstreamRead(t *testing.T) {
+func TestNotificationFailedMarkReadPreservesUncertainty(t *testing.T) {
 	response := func(status int) *http.Response {
 		return &http.Response{StatusCode: status, Request: httptest.NewRequestWithContext(t.Context(), http.MethodPatch, "https://api.github.com/notifications/threads/thread-1", nil)}
 	}
@@ -3725,13 +3742,9 @@ func TestNotificationRefusedMarkReadPreservesUpstreamRead(t *testing.T) {
 		name         string
 		errors       []error
 		fetchTimeout bool
-		wantError    bool
 		unread       bool
 	}{
-		{name: "rate limit", errors: []error{&gh.RateLimitError{Response: response(http.StatusForbidden)}}, wantError: true},
-		{name: "forbidden", errors: []error{&gh.ErrorResponse{Response: response(http.StatusForbidden)}}},
 		{name: "server error", errors: []error{&gh.ErrorResponse{Response: response(http.StatusBadGateway)}}, unread: true},
-		{name: "timeout then forbidden", errors: []error{context.DeadlineExceeded, &gh.ErrorResponse{Response: response(http.StatusForbidden)}}, unread: true},
 		{name: "fetch timeout", fetchTimeout: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -3779,11 +3792,7 @@ func TestNotificationRefusedMarkReadPreservesUpstreamRead(t *testing.T) {
 			}
 			for range tc.errors {
 				err = syncer.ProcessQueuedNotificationReads(t.Context(), platform.KindGitHub, "github.com", 10)
-				if tc.wantError {
-					require.Error(err)
-				} else {
-					require.NoError(err)
-				}
+				require.NoError(err)
 				_, err = d.WriteDB().ExecContext(t.Context(), `UPDATE forge_notification_items SET source_ack_next_attempt_at = NULL WHERE id = ?`, items[0].ID)
 				require.NoError(err)
 			}

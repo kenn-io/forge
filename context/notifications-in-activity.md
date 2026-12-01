@@ -81,7 +81,7 @@ Bulk actions are local-first; GitHub read-state propagation is asynchronous.
   reactivates the row.
 - Record a possible read before sending it. If newer activity appears while its result is
   uncertain, keep it unread across syncs until the user marks it read in Forge. A local read
-  does not clear uncertainty; a confirmed send or a definite refusal of the only send does.
+  does not clear uncertainty; a confirmed send does.
 - Read acknowledgements address the thread by global ID, so they outlive route renames. Linked
   rows without a current route stay queued but must not starve routable acknowledgements in the
   bounded batch (`internal/db/queries_notifications.go::DB.ListQueuedNotificationAcks`).

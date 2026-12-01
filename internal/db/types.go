@@ -1101,6 +1101,7 @@ type Notification struct {
 	SourceAckQueuedAt        *time.Time
 	SourceAckSyncedAt        *time.Time
 	SourceAckGenerationAt    *time.Time
+	SourceAckUncertain       bool
 	SourceAckError           string
 	SourceAckAttempts        int
 	SourceAckLastAttemptAt   *time.Time

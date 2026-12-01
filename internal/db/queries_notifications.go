@@ -112,7 +112,7 @@ func scanNotification(scanner interface{ Scan(dest ...any) error }) (Notificatio
 		&n.SubjectType, &n.SubjectTitle, &n.SubjectURL, &n.SubjectLatestCommentURL, &n.WebURL,
 		&itemNumber, &n.ItemType, &n.ItemAuthor, &n.Reason, &unread, &participating,
 		&sourceUpdatedAt, &lastRead, &syncedAt, &doneAt, &n.DoneReason,
-		&queuedAt, &readSyncedAt, &readGenerationAt, &n.SourceAckError, &n.SourceAckAttempts, &lastAttemptAt, &nextAttemptAt,
+		&queuedAt, &readSyncedAt, &readGenerationAt, &n.SourceAckError, &n.SourceAckAttempts, &lastAttemptAt, &nextAttemptAt, &n.SourceAckUncertain,
 	)
 	if err != nil {
 		return Notification{}, err
@@ -180,7 +180,7 @@ const notificationSelectColumns = `n.id, n.platform, n.platform_host, n.platform
 	n.item_number, n.item_type, n.item_author, n.reason, n.unread, n.participating,
 	n.source_updated_at, n.source_last_acknowledged_at, n.synced_at, n.done_at, n.done_reason,
 	n.source_ack_queued_at, n.source_ack_synced_at, n.source_ack_generation_at, n.source_ack_error, n.source_ack_attempts,
-	n.source_ack_last_attempt_at, n.source_ack_next_attempt_at`
+	n.source_ack_last_attempt_at, n.source_ack_next_attempt_at, n.source_ack_uncertain`
 
 func (d *DB) UpsertNotifications(ctx context.Context, notifications []Notification) error {
 	if len(notifications) == 0 {
@@ -218,6 +218,16 @@ func upsertNotificationsTx(ctx context.Context, tx *sql.Tx, notifications []Noti
 			)`, n.Platform, n.PlatformHost, n.PlatformNotificationID).Scan(&reopen)
 			if err != nil {
 				return fmt.Errorf("check notification %s acknowledgement: %w", n.PlatformNotificationID, err)
+			}
+			if reopen {
+				// Equal provider timestamps can hide a later comment. Clear the
+				// generation when a changed or missing comment URL leaves doubt.
+				_, err = tx.ExecContext(ctx, `UPDATE forge_notification_items SET source_ack_generation_at = NULL, source_ack_queued_at = NULL, done_at = NULL, done_reason = ''
+					WHERE platform = ? AND platform_host = ? AND platform_notification_id = ? AND source_ack_queued_at IS NOT NULL
+					AND source_updated_at = ? AND (? = '' OR subject_latest_comment_url != ?)`, n.Platform, n.PlatformHost, n.PlatformNotificationID, n.SourceUpdatedAt, n.SubjectLatestCommentURL, n.SubjectLatestCommentURL)
+				if err != nil {
+					return fmt.Errorf("reopen notification %s acknowledgement: %w", n.PlatformNotificationID, err)
+				}
 			}
 			n.Unread = reopen
 		}
@@ -973,9 +983,8 @@ func (d *DB) NotificationAckPropagationCurrent(ctx context.Context, id int64, qu
 }
 
 // StartNotificationAckPropagation records that the provider may apply the read.
-// Value 2 means this is the only uncertain send; 1 also covers an earlier send.
 func (d *DB) StartNotificationAckPropagation(ctx context.Context, id int64, queuedAt *time.Time, sourceUpdatedAt time.Time) (bool, error) {
-	result, err := d.execContext(ctx, `UPDATE forge_notification_items SET source_ack_uncertain = CASE WHEN source_ack_uncertain = 0 THEN 2 ELSE 1 END
+	result, err := d.execContext(ctx, `UPDATE forge_notification_items SET source_ack_uncertain = 1
 		WHERE id = ? AND source_ack_queued_at = ? AND source_updated_at = ?
 		AND source_ack_synced_at IS NULL AND source_ack_error != 'max_attempts_exceeded'`, id, nullableNotificationTime(queuedAt), canonicalUTCTime(sourceUpdatedAt))
 	if err != nil {
@@ -983,16 +992,6 @@ func (d *DB) StartNotificationAckPropagation(ctx context.Context, id int64, queu
 	}
 	rows, err := result.RowsAffected()
 	return rows != 0, err
-}
-
-// RejectNotificationAckPropagation clears uncertainty only when this refused
-// request is the only send that could have reached the provider.
-func (d *DB) RejectNotificationAckPropagation(ctx context.Context, id int64) error {
-	_, err := d.execContext(ctx, `UPDATE forge_notification_items SET source_ack_uncertain = 0 WHERE id = ? AND source_ack_uncertain = 2`, id)
-	if err != nil {
-		return fmt.Errorf("record notification ack refusal: %w", err)
-	}
-	return nil
 }
 
 func (d *DB) MarkNotificationAckPropagationResult(ctx context.Context, id int64, queuedAt *time.Time, sourceUpdatedAt time.Time, syncedAt *time.Time, errText string, nextAttemptAt *time.Time) error {

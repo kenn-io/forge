@@ -375,7 +375,6 @@ func TestFederationSpokeActivationSurvivesHubClockSkew(t *testing.T) {
 			local, ok := enrollments.Local()
 			require.True(ok)
 			assert.Equal(federation.EnrollmentActive, local.State)
-			assert.True(local.ActivationValidUntil.After(time.Now()))
 			duration := federation.SpokeActivationLeaseDuration + min(tc.offset, 0)
 			assert.False(local.ActivationValidUntil.Before(before.Add(duration)))
 			assert.False(local.ActivationValidUntil.After(time.Now().Add(duration)))

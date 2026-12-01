@@ -2158,11 +2158,6 @@ func (m *mockClient) ListNotifications(ctx context.Context, opts NotificationLis
 	return nil, false, nil
 }
 
-func (m *mockClient) ListNotificationPage(ctx context.Context, opts NotificationListOptions, _ string) (platformgithub.NotificationPage, error) {
-	threads, hasNext, err := m.ListNotifications(ctx, opts)
-	return platformgithub.NotificationPage{Threads: threads, HasNext: hasNext, ServerTime: time.Now().UTC()}, err
-}
-
 func (m *mockClient) GetNotificationThread(ctx context.Context, threadID string) (NotificationThread, error) {
 	m.trackCall()
 	if m.getNotificationThreadFn != nil {
@@ -4183,11 +4178,53 @@ func TestRepoProviderObservationRetainsUnknownSettingsAndRepairsFromCompleteSnap
 	assert.False(stored.AllowRebaseMerge)
 }
 
+func TestSyncNotificationsReadsNewThreadWhenLocalClockIsFast(t *testing.T) {
+	require := require.New(t)
+	d := openTestDB(t)
+	serverTime := time.Now().UTC().Add(-10 * time.Minute).Truncate(time.Second)
+	lastFullSync := time.Now().UTC()
+	var repos []RepoRef
+	for _, name := range []string{"gadget", "widget"} {
+		_, err := reposeed.Seed(t.Context(), d, verifiedGitHubRepoIdentity("github.com", "acme", name))
+		require.NoError(err)
+		require.NoError(d.UpdateNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", name, serverTime, &lastFullSync))
+		repos = append(repos, RepoRef{Owner: "acme", Name: name, PlatformHost: "github.com"})
+	}
+	var threads []NotificationThread
+	client := &conditionalNotificationClient{
+		mockClient: &mockClient{},
+		listNotificationPageFn: func(_ context.Context, opts NotificationListOptions, _ string) (platformgithub.NotificationPage, error) {
+			require.NotNil(opts.Since)
+			page := platformgithub.NotificationPage{ServerTime: serverTime}
+			for _, thread := range threads {
+				if thread.UpdatedAt.After(*opts.Since) {
+					page.Threads = append(page.Threads, thread)
+				}
+			}
+			return page, nil
+		},
+	}
+	syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, repos, time.Minute, nil, nil)
+	require.NoError(syncer.SyncNotifications(t.Context()))
+	watermark, err := d.GetNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", "widget")
+	require.NoError(err)
+	require.True(serverTime.Equal(watermark.LastSuccessfulSyncAt))
+	serverTime = serverTime.Add(time.Minute)
+	number := 7
+	threads = append(threads, NotificationThread{
+		ID: "thread-7", RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest",
+		SubjectTitle: "Review", WebURL: "https://github.com/acme/widget/pull/7",
+		ItemNumber: &number, ItemType: "pr", Reason: "mention", Unread: true, UpdatedAt: serverTime,
+	})
+	require.NoError(syncer.SyncNotifications(t.Context()))
+	require.Len(syncActivityItems(t, d, "notification"), 1)
+}
+
 func TestSyncNotificationsRecoversFutureWatermark(t *testing.T) {
 	require := require.New(t)
 	d := openTestDB(t)
 	now := time.Now().UTC().Truncate(time.Second)
-	serverTime := now.Add(-10 * time.Minute)
+	serverTime := now.Add(-5 * time.Minute)
 	var repos []RepoRef
 	for _, name := range []string{"gadget", "widget"} {
 		_, err := reposeed.Seed(t.Context(), d, verifiedGitHubRepoIdentity("github.com", "acme", name))
@@ -4216,52 +4253,9 @@ func TestSyncNotificationsRecoversFutureWatermark(t *testing.T) {
 	syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, repos, time.Minute, nil, nil)
 	require.NoError(syncer.SyncNotifications(t.Context()))
 	require.Len(requests, 3)
-	require.True(requests[0].Since.After(serverTime))
+	require.True(requests[0].Since.Equal(serverTime))
 	require.True(requests[1].Since.Equal(serverTime.Add(-notificationSyncSinceOverlap)))
 	require.Len(syncActivityItems(t, d, "notification"), 1)
-}
-
-func TestSyncNotificationsStoresServerTime(t *testing.T) {
-	serverTime := time.Now().UTC().Add(-10 * time.Minute).Truncate(time.Second)
-	for _, tc := range []struct {
-		name       string
-		serverTime time.Time
-		wantError  bool
-	}{
-		{name: "date present", serverTime: serverTime},
-		{name: "date missing", wantError: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			require := require.New(t)
-			d := openTestDB(t)
-			_, err := reposeed.Seed(t.Context(), d, verifiedGitHubRepoIdentity("github.com", "acme", "widget"))
-			require.NoError(err)
-			lastSync := serverTime.Add(-2 * time.Hour)
-			lastFullSync := time.Now().UTC()
-			require.NoError(d.UpdateNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", "widget", lastSync, &lastFullSync))
-			client := &conditionalNotificationClient{
-				mockClient: &mockClient{},
-				listNotificationPageFn: func(_ context.Context, _ NotificationListOptions, _ string) (platformgithub.NotificationPage, error) {
-					return platformgithub.NotificationPage{ServerTime: tc.serverTime}, nil
-				},
-			}
-			syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil,
-				[]RepoRef{{Owner: "acme", Name: "widget", PlatformHost: "github.com"}}, time.Minute, nil, nil)
-
-			err = syncer.SyncNotifications(t.Context())
-			want := tc.serverTime
-			if tc.wantError {
-				require.ErrorContains(err, "missing or invalid response Date")
-				want = lastSync
-			} else {
-				require.NoError(err)
-			}
-			watermark, err := d.GetNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", "widget")
-			require.NoError(err)
-			require.NotNil(watermark)
-			require.True(want.Equal(watermark.LastSuccessfulSyncAt))
-		})
-	}
 }
 
 func TestSyncNotificationsUsesPersistedSinceWatermark(t *testing.T) {
@@ -23119,7 +23113,7 @@ func TestSyncNotificationsListsOncePerIdentityAndSkipsUnchangedInbox(t *testing.
 				return platformgithub.NotificationPage{NotModified: true}, nil
 			}
 			if opts.Participating {
-				return platformgithub.NotificationPage{LastModified: lastModified, ServerTime: time.Now().UTC()}, nil
+				return platformgithub.NotificationPage{LastModified: lastModified}, nil
 			}
 			var threads []NotificationThread
 			for _, name := range []string{"widget", "gadget", "untracked"} {
@@ -23161,18 +23155,6 @@ func TestSyncNotificationsListsOncePerIdentityAndSkipsUnchangedInbox(t *testing.
 		"an unchanged inbox costs one conditional request")
 	assert.Equal(readsAfterFirstPass, repositoryReads.Load(),
 		"an unchanged inbox skips repository identity checks")
-
-	repos := []RepoRef{
-		{Owner: "acme", Name: "widget", PlatformHost: "github.com"},
-		{Owner: "acme", Name: "gadget", PlatformHost: "github.com"},
-	}
-	syncer.SetRepos(repos[:1])
-	require.NoError(syncer.SyncNotifications(t.Context()))
-	syncer.SetRepos(repos)
-	validators = nil
-	require.NoError(syncer.SyncNotifications(t.Context()))
-	require.NotEmpty(validators)
-	assert.Empty(validators[0], "a returning repository requires an unconditional listing")
 }
 
 func TestRefreshRepoSettingsFollowsProviderPrivacyChanges(t *testing.T) {

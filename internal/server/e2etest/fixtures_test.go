@@ -314,11 +314,6 @@ func (m *mockGH) ListNotifications(ctx context.Context, opts ghclient.Notificati
 	return nil, false, nil
 }
 
-func (m *mockGH) ListNotificationPage(ctx context.Context, opts ghclient.NotificationListOptions, _ string) (platformgithub.NotificationPage, error) {
-	threads, hasNext, err := m.ListNotifications(ctx, opts)
-	return platformgithub.NotificationPage{Threads: threads, HasNext: hasNext, ServerTime: time.Now().UTC()}, err
-}
-
 func (m *mockGH) GetNotificationThread(ctx context.Context, threadID string) (ghclient.NotificationThread, error) {
 	if m.getNotificationThreadFn != nil {
 		return m.getNotificationThreadFn(ctx, threadID)

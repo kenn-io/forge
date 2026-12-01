@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"sort"
 	"strconv"
 	"strings"
@@ -332,7 +331,7 @@ func (s *Syncer) syncNotificationsForIdentity(
 	// stay unconditional because they exist to observe read-state changes a
 	// validator may not reflect.
 	var firstParticipating *platformgithub.NotificationPage
-	if ifModifiedSince := s.notificationValidator(bucket, repos); !fullSync && ifModifiedSince != "" {
+	if ifModifiedSince := s.notificationValidator(bucket); !fullSync && ifModifiedSince != "" {
 		page, err := lister(ctx, NotificationListOptions{
 			All: true, Participating: true, Since: since, Page: 1,
 		}, ifModifiedSince)
@@ -393,10 +392,7 @@ func (s *Syncer) syncNotificationsForIdentity(
 		if pageNumber == 1 {
 			lastModified = page.LastModified
 			syncedAt = page.ServerTime
-			if syncedAt.IsZero() {
-				return errors.Join(append(repoErrs, fmt.Errorf("list notifications on %s: missing or invalid response Date", host))...)
-			}
-			if since != nil && since.After(syncedAt) {
+			if since != nil && !syncedAt.IsZero() && !since.Before(syncedAt) {
 				value := syncedAt.Add(-notificationSyncSinceOverlap)
 				since, firstParticipating, pageNumber = &value, nil, 0
 				continue
@@ -412,6 +408,9 @@ func (s *Syncer) syncNotificationsForIdentity(
 		}
 	}
 
+	if syncedAt.IsZero() {
+		syncedAt = startedAt
+	}
 	for pageNumber := 1; ; pageNumber++ {
 		if err := s.ensureNotificationBudget(lead, client, 1); err != nil {
 			return errors.Join(append(repoErrs, err)...)
@@ -447,10 +446,10 @@ func (s *Syncer) syncNotificationsForIdentity(
 			complete = false
 		}
 	}
-	// Record completion only when every repository in the group advanced;
-	// otherwise a later pass could skip threads a failed repository missed.
-	if complete {
-		s.setNotificationValidator(bucket, lastModified, repos)
+	// Record the validator only when every repository in the group advanced;
+	// otherwise a later 304 could skip threads a failed repository missed.
+	if complete && lastModified != "" {
+		s.setNotificationValidator(bucket, lastModified)
 	}
 	return errors.Join(repoErrs...)
 }
@@ -588,35 +587,19 @@ func notificationPageListerFor(client notificationClient, lead RepoRef) notifica
 	}
 }
 
-type notificationPass struct {
-	validator string
-	repos     map[string]int64
-}
-
-func (s *Syncer) notificationValidator(bucket string, repos []RepoRef) string {
+func (s *Syncer) notificationValidator(bucket string) string {
 	s.notificationSyncMu.RLock()
 	defer s.notificationSyncMu.RUnlock()
-	if pass, ok := s.notificationValidators[bucket]; ok && maps.Equal(pass.repos, notificationRepoIDs(repos)) {
-		return pass.validator
-	}
-	return ""
+	return s.notificationValidators[bucket]
 }
 
-func (s *Syncer) setNotificationValidator(bucket, lastModified string, repos []RepoRef) {
+func (s *Syncer) setNotificationValidator(bucket, lastModified string) {
 	s.notificationSyncMu.Lock()
 	defer s.notificationSyncMu.Unlock()
 	if s.notificationValidators == nil {
-		s.notificationValidators = map[string]notificationPass{}
+		s.notificationValidators = map[string]string{}
 	}
-	s.notificationValidators[bucket] = notificationPass{validator: lastModified, repos: notificationRepoIDs(repos)}
-}
-
-func notificationRepoIDs(repos []RepoRef) map[string]int64 {
-	ids := make(map[string]int64, len(repos))
-	for _, repo := range repos {
-		ids[notificationRepoKey(string(repoPlatform(repo)), repo.PlatformHost, repo.Owner, repo.Name)] = repo.RepoID
-	}
-	return ids
+	s.notificationValidators[bucket] = lastModified
 }
 
 // ensureNotificationBudget checks both ceilings for an operation that can spend

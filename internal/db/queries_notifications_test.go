@@ -890,6 +890,8 @@ func TestUpsertNotificationsReadAfterQueuedAttempt(t *testing.T) {
 		sameSecond   bool
 		changedURL   bool
 		remoteUnread bool
+		readAgain    bool
+		doneAgain    bool
 	}{
 		{name: "failed read and newer activity", sent: true, unread: true},
 		{name: "failed fetch and newer activity"},
@@ -898,6 +900,8 @@ func TestUpsertNotificationsReadAfterQueuedAttempt(t *testing.T) {
 		{name: "failed read and changed comment URL in same second", sent: true, unread: true, sameSecond: true, changedURL: true},
 		{name: "unread changed comment URL before send", unread: true, sameSecond: true, changedURL: true, remoteUnread: true},
 		{name: "upstream read changed comment URL before send", sameSecond: true, changedURL: true},
+		{name: "read again in flight", sent: true, unread: true, readAgain: true},
+		{name: "done again in flight", sent: true, unread: true, readAgain: true, doneAgain: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require := require.New(t)
@@ -914,7 +918,7 @@ func TestUpsertNotificationsReadAfterQueuedAttempt(t *testing.T) {
 			require.NoError(err)
 			require.Len(items, 1)
 			queuedAt := now.Add(time.Minute)
-			if tc.changedURL {
+			if tc.changedURL || tc.readAgain {
 				_, err = d.MarkNotificationsDone(t.Context(), []int64{items[0].ID}, queuedAt, true)
 			} else {
 				_, err = d.QueueNotificationIDsRead(t.Context(), []int64{items[0].ID}, queuedAt)
@@ -926,7 +930,7 @@ func TestUpsertNotificationsReadAfterQueuedAttempt(t *testing.T) {
 				require.True(started)
 			}
 			nextAttempt := queuedAt.Add(time.Minute)
-			if tc.sent || (!tc.sameSecond && !tc.remoteUnread) {
+			if !tc.readAgain && (tc.sent || (!tc.sameSecond && !tc.remoteUnread)) {
 				require.NoError(d.MarkNotificationAckPropagationResult(t.Context(), items[0].ID, &queuedAt, now, nil, "timeout", &nextAttempt))
 			}
 			remote := notificationFixture("mention", "mention", now.Add(30*time.Second))
@@ -938,11 +942,30 @@ func TestUpsertNotificationsReadAfterQueuedAttempt(t *testing.T) {
 				remote.SubjectLatestCommentURL = "https://api.github.com/repos/acme/widget/issues/comments/2"
 			}
 			remote.Unread = tc.remoteUnread
+			if tc.readAgain {
+				remote.Unread = true
+				require.NoError(d.UpsertNotifications(t.Context(), []Notification{remote}))
+				if tc.doneAgain {
+					_, err = d.MarkNotificationsDone(t.Context(), []int64{items[0].ID}, now.Add(4*time.Minute), true)
+				} else {
+					_, err = d.QueueNotificationIDsRead(t.Context(), []int64{items[0].ID}, now.Add(4*time.Minute))
+				}
+				require.NoError(err)
+				remote.SourceUpdatedAt = now.Add(3 * time.Minute)
+				remote.Unread = false
+			}
 			require.NoError(d.UpsertNotifications(t.Context(), []Notification{remote}))
+			if tc.readAgain {
+				require.NoError(d.MarkNotificationAckPropagationResult(t.Context(), items[0].ID, &queuedAt, now, nil, "timeout", nil))
+			}
 			items, err = d.ListNotifications(t.Context(), ListNotificationsOpts{State: "all"})
 			require.NoError(err)
 			require.Len(items, 1)
 			assert.Equal(tc.unread, items[0].Unread)
+			if tc.readAgain {
+				assert.Equal(remote.SourceUpdatedAt, items[0].SourceUpdatedAt)
+				assert.Nil(items[0].DoneAt)
+			}
 			if tc.sameSecond && !tc.changedURL {
 				assert.NotNil(items[0].SourceAckQueuedAt)
 			} else {
@@ -982,45 +1005,6 @@ func TestUpsertNotificationsReadAfterQueuedAttempt(t *testing.T) {
 				require.NoError(err)
 				assert.Empty(items)
 			}
-		})
-	}
-	for _, path := range []string{"read again in flight", "done again in flight"} {
-		t.Run(path, func(t *testing.T) {
-			require := require.New(t)
-			assert := assert.New(t)
-			d := openTestDB(t)
-			seedNotificationRepo(t, d)
-			now := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
-			original := notificationFixture("mention", "mention", now)
-			require.NoError(d.UpsertNotifications(t.Context(), []Notification{original}))
-			items, err := d.ListNotifications(t.Context(), ListNotificationsOpts{State: "unread"})
-			require.NoError(err)
-			require.Len(items, 1)
-			queuedAt := now.Add(time.Minute)
-			_, err = d.MarkNotificationsDone(t.Context(), []int64{items[0].ID}, queuedAt, true)
-			require.NoError(err)
-			started, err := d.StartNotificationAckPropagation(t.Context(), items[0].ID, &queuedAt, now)
-			require.NoError(err)
-			require.True(started)
-			remote := original
-			remote.SourceUpdatedAt = now.Add(2 * time.Minute)
-			require.NoError(d.UpsertNotifications(t.Context(), []Notification{remote}))
-			if path == "done again in flight" {
-				_, err = d.MarkNotificationsDone(t.Context(), []int64{items[0].ID}, now.Add(4*time.Minute), true)
-			} else {
-				_, err = d.QueueNotificationIDsRead(t.Context(), []int64{items[0].ID}, now.Add(4*time.Minute))
-			}
-			require.NoError(err)
-			remote.SourceUpdatedAt = now.Add(3 * time.Minute)
-			remote.Unread = false
-			require.NoError(d.UpsertNotifications(t.Context(), []Notification{remote}))
-			require.NoError(d.MarkNotificationAckPropagationResult(t.Context(), items[0].ID, &queuedAt, now, nil, "timeout", nil))
-			items, err = d.ListNotifications(t.Context(), ListNotificationsOpts{State: "unread"})
-			require.NoError(err)
-			require.Len(items, 1)
-			assert.Equal(remote.SourceUpdatedAt, items[0].SourceUpdatedAt)
-			assert.Nil(items[0].SourceAckQueuedAt)
-			assert.Nil(items[0].DoneAt)
 		})
 	}
 }

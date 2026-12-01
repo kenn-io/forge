@@ -14,7 +14,7 @@ import (
 
 func TestListRateLimitRefusalKeepsValidator(t *testing.T) {
 	for _, endpoint := range []string{"pulls", "issues"} {
-		for _, kind := range []string{"primary", "permission"} {
+		for _, kind := range []string{"primary", "secondary", "429", "permission"} {
 			t.Run(endpoint+"/"+kind, func(t *testing.T) {
 				require := require.New(t)
 				var phase atomic.Int32
@@ -23,12 +23,23 @@ func TestListRateLimitRefusalKeepsValidator(t *testing.T) {
 					switch r.URL.Path {
 					case "/api/v3/repos/acme/widget/" + endpoint:
 						if phase.Load() == 1 {
-							if kind == "primary" {
+							switch kind {
+							case "primary":
 								w.Header().Set("X-RateLimit-Remaining", "0")
 								w.Header().Set("X-RateLimit-Reset", "1")
+							case "secondary":
+								w.Header().Set("Retry-After", "0")
 							}
-							w.WriteHeader(http.StatusForbidden)
-							_, _ = w.Write([]byte(`{"message":"refused"}`))
+							status := http.StatusForbidden
+							if kind == "429" {
+								status = http.StatusTooManyRequests
+							}
+							w.WriteHeader(status)
+							if kind == "secondary" {
+								_, _ = w.Write([]byte(`{"message":"refused","documentation_url":"https://docs.github.com/secondary-rate-limits"}`))
+							} else {
+								_, _ = w.Write([]byte(`{"message":"refused"}`))
+							}
 							return
 						}
 						match := r.Header.Get("If-None-Match")

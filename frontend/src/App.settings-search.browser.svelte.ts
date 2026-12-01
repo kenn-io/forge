@@ -43,7 +43,7 @@ describe("settings sidebar search", () => {
     for (const [section, title] of [
       ["settings-modes", "Visible modes"],
       ["settings-appearance", "Appearance"],
-    ]) {
+    ] as const) {
       mounted.unmount();
       mounted = await mountBrowserApp(`/settings?section=${section}`);
       await expect.element(page.getByRole("heading", { name: title, exact: true })).toBeVisible();

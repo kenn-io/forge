@@ -16,20 +16,49 @@ import (
 	"go.kenn.io/forge/platform"
 )
 
-func TestBudgetTransportBackgroundHeaderTimeout(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		transport := WrapSyncBudgetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
-			<-req.Context().Done()
-			return nil, req.Context().Err()
-		}), nil)
-		start := time.Now()
-		req, err := http.NewRequestWithContext(withBackgroundResponseTimeout(t.Context()), http.MethodGet, "https://example.com", nil)
-		require.NoError(t, err)
-		_, err = transport.RoundTrip(req)
-		require.ErrorIs(t, err, context.DeadlineExceeded)
-		require.NotErrorIs(t, err, context.Canceled)
-		require.Equal(t, 2*time.Minute, time.Since(start))
-	})
+func TestBudgetTransportBackgroundTimeout(t *testing.T) { //nolint:tparallel // Each subtest uses its own synctest bubble.
+	for _, mode := range []string{"headers", "body", "completed body"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				transport := WrapSyncBudgetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+					switch mode {
+					case "headers":
+						<-req.Context().Done()
+						return nil, req.Context().Err()
+					case "completed body":
+						return &http.Response{StatusCode: http.StatusOK, Body: eofAfterCancelReader{req.Context().Done()}}, nil
+					default:
+						reader, writer := io.Pipe()
+						go func() {
+							_, _ = writer.Write([]byte("partial"))
+							<-req.Context().Done()
+							_ = writer.CloseWithError(req.Context().Err())
+						}()
+						return &http.Response{StatusCode: http.StatusOK, Body: reader}, nil
+					}
+				}), nil)
+				start := time.Now()
+				req, err := http.NewRequestWithContext(withBackgroundResponseTimeout(t.Context()), http.MethodGet, "https://example.com", nil)
+				require.NoError(t, err)
+				resp, err := transport.RoundTrip(req)
+				if resp != nil {
+					defer resp.Body.Close()
+					var body []byte
+					body, err = io.ReadAll(resp.Body)
+					if mode == "body" {
+						require.Equal(t, "partial", string(body))
+					}
+				}
+				if mode == "completed body" {
+					require.NoError(t, err)
+				} else {
+					require.ErrorIs(t, err, context.DeadlineExceeded)
+					require.NotErrorIs(t, err, context.Canceled)
+				}
+				require.Equal(t, 2*time.Minute, time.Since(start))
+			})
+		})
+	}
 }
 
 func TestBudgetTransportForegroundHasNoHeaderTimeout(t *testing.T) {
@@ -82,31 +111,6 @@ func TestBudgetTransportBackgroundBodyStreamsUntilClosed(t *testing.T) {
 		require.NoError(t, resp.Body.Close())
 		require.ErrorIs(t, requestCtx.Err(), context.Canceled)
 		require.NoError(t, req.Context().Err())
-	})
-}
-
-func TestBudgetTransportBackgroundBodyStall(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		reader, writer := io.Pipe()
-		transport := WrapSyncBudgetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
-			go func() {
-				_, _ = writer.Write([]byte("partial"))
-				<-req.Context().Done()
-				_ = writer.CloseWithError(req.Context().Err())
-			}()
-			return &http.Response{StatusCode: http.StatusOK, Body: reader}, nil
-		}), nil)
-		req, err := http.NewRequestWithContext(withBackgroundResponseTimeout(t.Context()), http.MethodGet, "https://example.com", nil)
-		require.NoError(t, err)
-		resp, err := transport.RoundTrip(req)
-		require.NoError(t, err)
-		defer resp.Body.Close()
-		start := time.Now()
-		body, err := io.ReadAll(resp.Body)
-		require.Equal(t, "partial", string(body))
-		require.ErrorIs(t, err, context.DeadlineExceeded)
-		require.NotErrorIs(t, err, context.Canceled)
-		require.Equal(t, 2*time.Minute, time.Since(start))
 	})
 }
 
@@ -542,12 +546,3 @@ func (r eofAfterCancelReader) Read([]byte) (int, error) {
 	return 0, io.EOF
 }
 func (r eofAfterCancelReader) Close() error { return nil }
-
-func TestBackgroundBodyPreservesCompletedRead(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		body := &backgroundResponseBody{ReadCloser: eofAfterCancelReader{ctx.Done()}, cancel: cancel, timeout: time.Second, ctx: t.Context()}
-		_, err := body.Read(make([]byte, 1))
-		require.ErrorIs(t, err, io.EOF)
-	})
-}

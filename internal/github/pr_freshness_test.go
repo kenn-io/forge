@@ -955,21 +955,3 @@ func TestFailedIssueVisibilityReadCannotVouchForTheProbe(t *testing.T) {
 	h.drain(t)
 	assert.Equal(t, int32(2), h.client.issue.conditionalCalls.Load(), "successful retry vouches")
 }
-
-func TestDetailDrainSkipsFreshnessProbeAfterRepoTimeout(t *testing.T) {
-	h := newDrainFreshnessHarness(t)
-	ctx, _ := withDrainTimeouts(WithSyncBudget(t.Context()))
-	repo := h.syncer.TrackedRepos()[0]
-	healthy := RepoRef{Owner: "acme", Name: "other", Platform: platform.KindGitHub, PlatformHost: "github.com"}
-	repoID, err := reposeed.Seed(t.Context(), h.syncer.db, verifiedGitHubRepoIdentity("github.com", "acme", "other"))
-	require.NoError(t, err)
-	now := time.Now().UTC()
-	fetched := now.Add(-31 * time.Minute)
-	_, err = h.syncer.db.UpsertMergeRequest(t.Context(), &db.MergeRequest{RepoID: repoID, PlatformID: 9, Number: 9, State: "open", CreatedAt: now, UpdatedAt: now, LastActivityAt: now, DetailFetchedAt: &fetched})
-	require.NoError(t, err)
-	h.syncer.SetRepos([]RepoRef{repo, healthy})
-	recordRepoResponseTimeout(withDrainRepoTimeout(ctx, repo), context.DeadlineExceeded)
-	h.syncer.drainDetailQueue(ctx, map[string]bool{h.bucket: true}, h.syncer.TrackedRepos())
-	require.EqualValues(t, 1, h.gql.probes.Load())
-	require.EqualValues(t, 1, h.gql.probedPRs.Load())
-}

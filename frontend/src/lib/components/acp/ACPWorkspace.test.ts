@@ -1314,6 +1314,23 @@ describe("ACPWorkspace chat status and transcript", () => {
     expect(screen.queryByRole("button", { name: "Stop reply" })).toBeNull();
   });
 
+  it("tells people to continue in T3 Code when a T3 Code chat is read-only", async () => {
+    await openChat(
+      {
+        connected: false,
+        dormant: true,
+        externalReadOnly: true,
+        stopElsewhere: true,
+        messages: [{ role: "assistant", text: "Evaluation finished" }],
+      },
+      { status: "parked" },
+    );
+    const composer = screen.getByRole("textbox", { name: "Message agent" }) as HTMLTextAreaElement;
+    expect(composer.disabled).toBe(true);
+    expect(composer.placeholder).toBe("Continue this in T3 Code");
+    expect(screen.queryByRole("button", { name: "Stop reply" })).toBeNull();
+  });
+
   it("says when an agent running outside Forge waits for an answer in its terminal", async () => {
     await openChat(
       {

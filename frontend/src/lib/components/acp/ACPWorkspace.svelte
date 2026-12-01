@@ -164,7 +164,17 @@
   const queuePaused = $derived(!!chatState?.queuePaused);
   const childCounts = $derived(subagentChildCounts(chatState?.messages ?? []));
   const subagents = $derived(runningSubagents(chatState?.messages ?? [], childCounts));
-  const composerPlaceholder = $derived(chatState?.externalReadOnly ? "Running in another terminal" : !running ? `Ask ${label}…` : steeringSupported ? "Steer the reply, or queue a follow-up…" : "Queue a follow-up…");
+  const composerPlaceholder = $derived(
+    chatState?.externalReadOnly
+      ? chatState.stopElsewhere
+        ? "Continue this in T3 Code"
+        : "Running in another terminal"
+      : !running
+        ? `Ask ${label}…`
+        : steeringSupported
+          ? "Steer the reply, or queue a follow-up…"
+          : "Queue a follow-up…",
+  );
   const queueShortcutLabel = kbdGlyph({ key: "Enter", alt: true });
   // An idle chat reports nothing. Replying and background work are announced
   // but not shown: their spinner is the only thing on screen.

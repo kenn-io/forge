@@ -389,9 +389,6 @@ func (s *Handler) endExternalSession(ctx context.Context, id externalSessionID, 
 func (s *Handler) adoptExternalSession(
 	ctx context.Context, session *db.ExternalAgentSession, running []db.ExternalAgentSession,
 ) error {
-	if isT3CodeSubagentThread(session.T3CodeThreadID) {
-		return nil
-	}
 	match, err := s.workspacePRMonitor.FindExternalWorktreePR(ctx, session.CWD, func(remote string) *db.PlatformIdentity {
 		return projects.ParseRemoteURLWithKnownPlatforms(remote, s.knownProjectPlatformHosts())
 	})
@@ -665,7 +662,6 @@ const errT3CodeSubagent = localruntime.ACPMirrorRefusalError("this agent ran as 
 // isT3CodeSubagentThread reports whether threadID names a T3 Code child thread
 // (a delegated task or provider subagent).
 func isT3CodeSubagentThread(threadID string) bool {
-	threadID = strings.TrimSpace(threadID)
 	return strings.HasPrefix(threadID, "thread:delegated-task:") ||
 		strings.HasPrefix(threadID, "thread:subagent:")
 }

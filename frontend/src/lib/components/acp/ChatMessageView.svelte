@@ -2,22 +2,64 @@
 <script module lang="ts">
   import {
     createMarkdownRenderer,
+    escapeHtml,
     type MarkdownRenderer,
   } from "@kenn-io/kit-ui/utils/markdown"
+  import { isImageContent, isVideoContent, mediaDataURL } from "./chat-content.js"
+  import type { ChatContent } from "./chat-types.js"
   import {
     buildItemReferenceLink,
     parseKnownProviderItemURL,
     type ProviderContext,
   } from "../../utils/item-reference.js"
 
-  const markdown = createMarkdownRenderer()
-  function chatRenderers(contexts: readonly ProviderContext[]): {
+  type InlineMediaMap = Readonly<Record<string, ChatContent>>
+
+  const LOCAL_MEDIA_ATTR = "data-local-media"
+
+  function isLocalMediaHref(href: string): boolean {
+    if (!href || href.startsWith("//")) return false
+    if (href.startsWith("/")) return true
+    if (/^file:\/\//i.test(href)) return true
+    return /^[A-Za-z]:[/\\]/.test(href)
+  }
+
+  // Tag local Markdown image destinations so DOMPurify keeps their lookup key
+  // (even for file:// and Windows drive paths) and decorate() can swap in the
+  // execution-host-resolved data URL without mutating message.text.
+  const markdown = createMarkdownRenderer({
+    allowedAttributes: [LOCAL_MEDIA_ATTR],
+    extensions: [
+      {
+        name: "image",
+        renderer(token) {
+          const href = typeof token["href"] === "string" ? token["href"] : ""
+          if (!isLocalMediaHref(href)) return false
+          const alt = Array.isArray(token["tokens"])
+            ? this.parser.parseInline(token["tokens"], this.parser.textRenderer)
+            : typeof token["text"] === "string"
+              ? token["text"]
+              : ""
+          const title =
+            typeof token["title"] === "string" && token["title"]
+              ? ` title="${escapeHtml(token["title"])}"`
+              : ""
+          const src = href.startsWith("/") ? ` src="${escapeHtml(href)}"` : ""
+          return `<img${src} ${LOCAL_MEDIA_ATTR}="${escapeHtml(href)}" alt="${escapeHtml(alt)}"${title}>`
+        },
+      },
+    ],
+  })
+  function chatRenderers(
+    contexts: readonly ProviderContext[],
+    inlineMedia?: InlineMediaMap,
+  ): {
     complete: MarkdownRenderer
     streaming: MarkdownRenderer
   } {
     const complete: MarkdownRenderer = {
-      render: async (source) => decorate(await markdown.render(source), contexts),
-      renderSync: (source) => decorate(markdown.renderSync(source), contexts),
+      render: async (source) => decorate(await markdown.render(source), contexts, inlineMedia),
+      renderSync: (source) => decorate(markdown.renderSync(source), contexts, inlineMedia),
     }
     return {
       complete,
@@ -30,11 +72,54 @@
   // Kit owns parsing, sanitization and prose styling. Add link destinations
   // on hover and focusable table scrolling for narrow layouts. Pull request
   // and issue links become item references that open in Forge; other links
-  // open a browser tab.
-  function decorate(html: string, contexts: readonly ProviderContext[]): string {
+  // open a browser tab. Local Markdown media destinations are replaced with
+  // host-resolved payloads.
+  function decorate(
+    html: string,
+    contexts: readonly ProviderContext[],
+    inlineMedia?: InlineMediaMap,
+  ): string {
     const container = document.createElement("template")
     container.innerHTML = html
     const fragment = container.content
+    for (const image of fragment.querySelectorAll(`img[${LOCAL_MEDIA_ATTR}]`)) {
+      const key = image.getAttribute(LOCAL_MEDIA_ATTR) ?? ""
+      image.removeAttribute(LOCAL_MEDIA_ATTR)
+      const media = inlineMedia && Object.hasOwn(inlineMedia, key) ? inlineMedia[key] : undefined
+      if (!media) continue
+      if (isImageContent(media)) {
+        const src = mediaDataURL(media, "image")
+        if (src) image.setAttribute("src", src)
+        continue
+      }
+      if (isVideoContent(media)) {
+        const src = mediaDataURL(media, "video")
+        if (!src) continue
+        const label = image.getAttribute("alt")?.trim() || media.name || "Video from agent"
+        const frame = document.createElement("span")
+        frame.className = "markdown-video-frame"
+        const video = document.createElement("video")
+        video.className = "markdown-video"
+        video.setAttribute("controls", "")
+        video.setAttribute("src", src)
+        video.setAttribute("aria-label", label)
+        video.setAttribute("data-file-name", label)
+        frame.append(video)
+        image.replaceWith(frame)
+        continue
+      }
+      if (media.type === "audio") {
+        const src = mediaDataURL(media, "audio")
+        if (!src) continue
+        const label = image.getAttribute("alt")?.trim() || media.name || "Audio from agent"
+        const audio = document.createElement("audio")
+        audio.className = "chat-inline-audio"
+        audio.setAttribute("controls", "")
+        audio.setAttribute("src", src)
+        audio.setAttribute("aria-label", label)
+        image.replaceWith(audio)
+      }
+    }
     for (const table of fragment.querySelectorAll("table")) {
       const scroll = document.createElement("div")
       scroll.className = "table-scroll"
@@ -94,6 +179,7 @@
         provider: repo.provider,
         platformHost: repo.platform_host,
       })),
+      message.inlineMedia ?? undefined,
     ),
   )
   let copied = $state(false)
@@ -372,6 +458,16 @@
     max-width: 100%;
     overflow-x: auto;
     margin-block: var(--space-4);
+  }
+  .message-body :global(.markdown .markdown-video-frame) {
+    display: block;
+    width: min(48rem, 100%);
+    margin-block: var(--space-3);
+  }
+  .message-body :global(.markdown video.markdown-video),
+  .message-body :global(.markdown .chat-inline-audio) {
+    display: block;
+    max-width: 100%;
   }
   .message-body :global(.markdown table) {
     display: table;

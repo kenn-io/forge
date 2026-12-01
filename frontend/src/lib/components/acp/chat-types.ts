@@ -70,6 +70,9 @@ export const ChatMessageSchema = Schema.Struct({
   // The host left out this tool call's input, output, and non-inline content;
   // a toolDetails command returns them.
   detailsOmitted: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  // Local media files referenced from Markdown in text, resolved by the chat
+  // socket on the execution host, keyed by their Markdown destination.
+  inlineMedia: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, ChatContentSchema))),
 });
 export type ChatMessage = typeof ChatMessageSchema.Type;
 // ACP tool calls without a reported status have not started yet.

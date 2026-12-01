@@ -227,6 +227,10 @@ type ACPMessage struct {
 	// DetailsOmitted marks a tool call whose details the chat socket left out
 	// of an opening state or history page. The owner never sets it.
 	DetailsOmitted bool `json:"detailsOmitted,omitempty" doc:"The chat socket left out this tool call's input, output, and non-inline content; a toolDetails command returns them."`
+	// InlineMedia holds local media files referenced from Markdown in Text,
+	// resolved on the execution host by the chat socket, keyed by their
+	// Markdown destination. The owner never sets it.
+	InlineMedia map[string]ACPContent `json:"inlineMedia,omitempty" doc:"Local media files referenced from Markdown in text, keyed by their Markdown destination, resolved by the chat socket."`
 }
 type ACPPermissionOption struct {
 	OptionID string `json:"optionId"`

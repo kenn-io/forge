@@ -1785,6 +1785,59 @@ describe("ACPWorkspace rich content", () => {
     },
   );
 
+  it("renders host-resolved local Markdown media while keeping copied text clean", async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const markdown = [
+      "![Panel preview](/tmp/panel.png)",
+      "![File URI preview](file:///tmp/panel.png)",
+      "![Spaced preview](</tmp/my shot.png>)",
+      "![Demo clip](/tmp/demo.mp4)",
+      "![Voice note](/tmp/note.wav)",
+      "![Unsafe media](/tmp/bad.html)",
+    ].join("\n\n");
+    await openChat({
+      messages: [
+        {
+          role: "assistant",
+          text: markdown,
+          inlineMedia: {
+            "/tmp/panel.png": { type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" },
+            "file:///tmp/panel.png": { type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" },
+            "/tmp/my shot.png": { type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" },
+            "/tmp/demo.mp4": { type: "resource", mimeType: "video/mp4", data: "AAAAIGZ0eXA=", name: "demo.mp4" },
+            "/tmp/note.wav": { type: "audio", mimeType: "audio/wav", data: "UklGRg==", name: "note.wav" },
+            "/tmp/bad.html": { type: "image", mimeType: "text/html", data: "PGI+" },
+          },
+        },
+      ],
+    });
+
+    for (const alt of ["Panel preview", "File URI preview", "Spaced preview"]) {
+      const image = await screen.findByRole("img", { name: alt });
+      expect(image.getAttribute("src")).toBe("data:image/png;base64,iVBORw0KGgo=");
+      expect(image.hasAttribute("data-local-media")).toBe(false);
+    }
+
+    const video = document.querySelector<HTMLVideoElement>(".markdown-video-frame > video.markdown-video");
+    expect(video).toBeTruthy();
+    expect(video?.getAttribute("src")).toBe("data:video/mp4;base64,AAAAIGZ0eXA=");
+    expect(video?.getAttribute("aria-label")).toBe("Demo clip");
+    expect(video?.hasAttribute("controls")).toBe(true);
+
+    const audio = document.querySelector<HTMLAudioElement>("audio.chat-inline-audio");
+    expect(audio).toBeTruthy();
+    expect(audio?.getAttribute("src")).toBe("data:audio/wav;base64,UklGRg==");
+    expect(audio?.getAttribute("aria-label")).toBe("Voice note");
+    expect(audio?.hasAttribute("controls")).toBe(true);
+
+    const unsafeImage = screen.getByRole("img", { name: "Unsafe media" });
+    expect(unsafeImage.getAttribute("src")).not.toContain("data:text/html");
+
+    await fireEvent.click(screen.getByRole("button", { name: "Copy message" }));
+    expect(writeText).toHaveBeenCalledWith(markdown);
+  });
+
   it("renders images from data and opens them in the image viewer", async () => {
     await openChat({
       messages: [assistant({ type: "image", mimeType: "image/png", data: "iVBORw0KGgo=", title: "Chart" })],

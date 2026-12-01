@@ -320,6 +320,121 @@ func TestEnsureCloneWaitsForConcurrentColdRepoBrowserClone(t *testing.T) {
 	assert.Equal("from pr\n", string(prBlobOut))
 }
 
+func TestEnsureCloneWaitsAcrossBackToBackBranchesOnlyFlights(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	dir := t.TempDir()
+	remote := filepath.Join(dir, "remote.git")
+	commitTestRun(t, dir, "git", "init", "--bare", "--initial-branch=main", remote)
+
+	work := filepath.Join(dir, "work")
+	commitTestRun(t, dir, "git", "clone", remote, work)
+	commitTestRun(t, work, "git", "config", "user.email", "alice@example.com")
+	commitTestRun(t, work, "git", "config", "user.name", "Alice")
+	require.NoError(os.WriteFile(filepath.Join(work, "README.md"), []byte("# Base\n"), 0o644))
+	commitTestRun(t, work, "git", "add", ".")
+	commitTestRun(t, work, "git", "commit", "-m", "initial")
+	mainSHA := gitSHA(t, work, "HEAD")
+	commitTestRun(t, work, "git", "push", "origin", "main")
+
+	commitTestRun(t, work, "git", "checkout", "--detach", mainSHA)
+	require.NoError(os.WriteFile(filepath.Join(work, "pr_only.txt"), []byte("from pr\n"), 0o644))
+	commitTestRun(t, work, "git", "add", ".")
+	commitTestRun(t, work, "git", "commit", "-m", "pr only commit")
+	prOnlySHA := gitSHA(t, work, "HEAD")
+	commitTestRun(t, work, "git", "push", "origin", prOnlySHA+":refs/pull/1/head")
+
+	routes := &blockingRepoBrowserRouteResolver{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	mgr := New(filepath.Join(dir, "clones"), routes)
+	repo := RepoBrowserRepoRef{
+		Provider:  "github",
+		Host:      "github.com",
+		Owner:     "acme",
+		Name:      "widgets",
+		RepoPath:  "acme/widgets",
+		RemoteURL: remote,
+	}
+	namespace := cloneNamespaceForContext(t.Context(), repo.Provider)
+	key := ensureCloneKey(namespace, repo.Host, repo.Owner, repo.Name)
+
+	browserDone := make(chan error, 1)
+	go func() {
+		browserDone <- mgr.EnsureRepoBrowserClone(t.Context(), repo)
+	}()
+	<-routes.started
+
+	flight2Started := make(chan struct{})
+	flight2Release := make(chan struct{})
+	flight2Done := make(chan error, 1)
+	var validateCalls atomic.Int64
+
+	ensureDone := make(chan error, 1)
+	go func() {
+		ensureDone <- mgr.EnsureCloneValidated(
+			t.Context(), repo.Provider, repo.Host, repo.Owner, repo.Name, repo.RemoteURL,
+			func(context.Context) error {
+				// Call 1 runs before joining flight 1; call 2 runs at flight 1
+				// completion before release; call 3 runs right after flight 1
+				// releases and before the retry enters the next flight.
+				if validateCalls.Add(1) == 3 {
+					go func() {
+						_, _, err := mgr.awaitEnsureCloneFlight(t.Context(), key, func() error {
+							close(flight2Started)
+							<-flight2Release
+							return nil
+						}, nil, true)
+						flight2Done <- err
+					}()
+					<-flight2Started
+				}
+				return nil
+			},
+		)
+	}()
+
+	require.Eventually(func() bool {
+		mgr.ensureMu.Lock()
+		defer mgr.ensureMu.Unlock()
+		flight := mgr.ensureFlights[key]
+		return flight != nil && flight.branchesOnly && flight.waiters == 2
+	}, 5*time.Second, 10*time.Millisecond)
+
+	close(routes.release)
+	require.NoError(<-browserDone)
+
+	// EnsureCloneValidated now joins the second branchesOnly flight.
+	<-flight2Started
+	require.Eventually(func() bool {
+		mgr.ensureMu.Lock()
+		defer mgr.ensureMu.Unlock()
+		flight := mgr.ensureFlights[key]
+		return flight != nil && flight.branchesOnly && flight.waiters == 2
+	}, 5*time.Second, 10*time.Millisecond)
+
+	select {
+	case err := <-ensureDone:
+		require.Failf("EnsureCloneValidated returned while second branchesOnly flight was still active", "err=%v", err)
+	default:
+	}
+
+	close(flight2Release)
+	require.NoError(<-flight2Done)
+	require.NoError(<-ensureDone)
+
+	clonePath, err := mgr.repoBrowserClonePath(repo)
+	require.NoError(err)
+	pullSHAOut, err := mgr.git(t.Context(), clonePath, "show-ref", "--verify", "--hash", "refs/pull/1/head")
+	require.NoError(err)
+	assert.Equal(prOnlySHA, strings.TrimSpace(string(pullSHAOut)))
+
+	prBlobOut, err := mgr.git(t.Context(), clonePath, "show", prOnlySHA+":pr_only.txt")
+	require.NoError(err)
+	assert.Equal("from pr\n", string(prBlobOut))
+}
+
 func TestEnsureRepoBrowserCloneReusesExistingMainClone(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)

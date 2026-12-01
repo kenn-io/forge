@@ -592,25 +592,30 @@ func (m *Manager) ensureCloneInNamespaceValidated(
 		}
 		return nil
 	}
-	started, flight, err := m.awaitEnsureCloneFlight(ctx, key, run, validate, false)
-	if err == nil && !started && refresh && flight.branchesOnly {
-		// This caller joined a cold browser clone that skipped refs/pull/*.
-		// Wait for that flight to release, then run the normal full fetch.
-		if err := waitEnsureCloneFlightReleased(ctx, flight); err != nil {
-			return err
+	retriedValidation := false
+	for {
+		started, flight, err := m.awaitEnsureCloneFlight(ctx, key, run, validate, false)
+		if err == nil {
+			if !started && refresh && flight.branchesOnly {
+				// This caller joined a cold browser clone that skipped refs/pull/*.
+				// Wait for that flight to release, then retry until a full fetch runs.
+				if err := waitEnsureCloneFlightReleased(ctx, flight); err != nil {
+					return err
+				}
+				if err := validateEnsureCloneCaller(ctx, validate); err != nil {
+					return err
+				}
+				continue
+			}
+			return nil
 		}
-		if err := validateEnsureCloneCaller(ctx, validate); err != nil {
-			return err
-		}
-		started, flight, err = m.awaitEnsureCloneFlight(ctx, key, run, validate, false)
-	}
-	if err != nil {
-		if started {
+		if started || retriedValidation {
 			return err
 		}
 		if _, ok := errors.AsType[*cloneValidationError](err); !ok {
 			return err
 		}
+		retriedValidation = true
 		// The starter's route lost ownership and its failed validation
 		// removed the fetched clone, but this caller's route may still own
 		// the path. Wait for every joined caller to finish validation, then
@@ -621,11 +626,7 @@ func (m *Manager) ensureCloneInNamespaceValidated(
 		if err := validateEnsureCloneCaller(ctx, validate); err != nil {
 			return err
 		}
-		if _, _, err := m.awaitEnsureCloneFlight(ctx, key, run, validate, false); err != nil {
-			return err
-		}
 	}
-	return nil
 }
 
 type cloneRefState struct {

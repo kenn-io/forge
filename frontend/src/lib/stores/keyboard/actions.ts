@@ -386,8 +386,7 @@ export const defaultActions: Action[] = [
     priority: 0,
     when: onPullsList,
     handler: () => {
-      stores().pulls.selectNextPR();
-      navigateToSelectedPR();
+      stores().pulls.selectNextPR(navigateToSelectedPR);
     },
   },
   {

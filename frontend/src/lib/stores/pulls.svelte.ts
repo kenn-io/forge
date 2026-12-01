@@ -302,7 +302,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
   let searchQuery = $state<string | undefined>(undefined);
   let selectedPR = $state<PullSelection | null>(null);
   let activeListParams: PullsParams | undefined;
-  const paging = createListPaging();
+  const paging = createListPaging(true);
 
   function persistFilters(): void {
     writePullFilters({
@@ -474,7 +474,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
     return stack ? list.findIndex((pr) => pr.ID === stack.members[0]?.ID) : -1;
   }
 
-  function selectNextPR(): void {
+  function selectNextPR(onSelected?: () => void): void {
     const list = getDisplayOrderPRs();
     if (list.length === 0) return;
     const sel = selectedPR;
@@ -482,6 +482,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
       const first = list[0];
       if (first !== undefined) {
         selectPRFromPull(first);
+        onSelected?.();
       }
       return;
     }
@@ -489,6 +490,25 @@ export function createPullsStore(opts: PullsStoreOptions) {
     const next = list[idx + 1];
     if (next !== undefined) {
       selectPRFromPull(next);
+      onSelected?.();
+    } else if (idx >= 0 && paging.loadMore(listCapped)) {
+      const loaded = new Set(list.map((pull) => pull.ID));
+      runtime.runCommand(
+        loadPullsEffect().pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              if (selectedPR !== sel) return;
+              const updated = getDisplayOrderPRs();
+              const nextPull = updated.find((pull) => !loaded.has(pull.ID));
+              if (nextPull !== undefined) {
+                selectPRFromPull(nextPull);
+                onSelected?.();
+              }
+            }),
+          ),
+        ),
+        { operation: "load more pull requests", safeContext: {}, onFailure: () => {} },
+      );
     }
   }
 

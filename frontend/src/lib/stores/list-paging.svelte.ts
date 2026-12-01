@@ -3,11 +3,12 @@ import type { ListProblem } from "@kenn-io/kit-ui";
 interface ListQuery {
   state?: string;
   limit?: number;
+  attributes?: string;
 }
 
 const PAGE_SIZE = 200;
 
-export function createListPaging() {
+export function createListPaging(pageOpen = false) {
   let page = $state.raw({ key: "", want: PAGE_SIZE, got: PAGE_SIZE });
   let problem = $state<ListProblem | null>(null);
 
@@ -18,7 +19,11 @@ export function createListPaging() {
         page = { key, want: PAGE_SIZE, got: PAGE_SIZE };
         problem = null;
       }
-      if (query.state !== "open") return { ...query, limit: page.want };
+      if (
+        query.state !== "open" ||
+        (pageOpen && !query.attributes?.split(",").some((a) => a === "has_workspace" || a === "no_workspace"))
+      )
+        return { ...query, limit: page.want };
     }
     return query;
   }

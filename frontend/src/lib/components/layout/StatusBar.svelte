@@ -133,7 +133,7 @@
   }
 
   const globalCounts = $derived.by((): StatusCounts => {
-    const pullsCapped = !isWorkspacePage(getPage()) && pulls.getFilterState() === "all" && pulls.isListCapped();
+    const pullsCapped = !isWorkspacePage(getPage()) && ["open", "all"].includes(pulls.getFilterState()) && pulls.isListCapped();
     const issuesCapped = !isWorkspacePage(getPage()) && issues.getIssueFilterState() === "all" && issues.isIssueListCapped();
     const repos = new Set<string>();
     for (const pr of openPulls) repos.add(repoKey(pr));

@@ -4226,6 +4226,14 @@ func TestSyncNotificationsReadsNewThreadWhenLocalClockIsFast(t *testing.T) {
 	require.Len(syncActivityItems(t, d, "notification"), 2)
 }
 
+func TestCorrectedNotificationSincePreservesOverlapAfterClockSkew(t *testing.T) {
+	serverTime := time.Now().UTC()
+	since := serverTime.Add(9 * time.Minute)
+	corrected := correctedNotificationSince(&since, serverTime.Add(10*time.Minute), serverTime)
+	require.NotNil(t, corrected)
+	assert.True(t, serverTime.Add(-notificationSyncSinceOverlap).Equal(*corrected))
+}
+
 func TestSyncNotificationsRecoversFutureWatermarkAfterClockCorrection(t *testing.T) {
 	require := require.New(t)
 	d := openTestDB(t)

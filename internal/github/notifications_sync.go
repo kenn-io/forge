@@ -393,21 +393,10 @@ func (s *Syncer) syncNotificationsForIdentity(
 		if pageNumber == 1 {
 			lastModified = page.LastModified
 			syncedAt = page.ServerTime
-			// Older passes stored local time. Correct their lower bound for
-			// clock skew or a watermark still ahead after the clock is fixed.
-			if since != nil && !syncedAt.IsZero() && !adjustedSince {
-				value := *since
-				if skew := startedAt.Sub(syncedAt); skew > notificationSyncSinceOverlap {
-					value = value.Add(-skew)
-				}
-				if since.After(syncedAt) && syncedAt.Add(-notificationSyncSinceOverlap).Before(value) {
-					value = syncedAt.Add(-notificationSyncSinceOverlap)
-				}
-				if value.Before(*since) {
-					since, firstParticipating, pageNumber = &value, nil, 0
-					adjustedSince = true
-					continue
-				}
+			if value := correctedNotificationSince(since, startedAt, syncedAt); value != nil && !adjustedSince {
+				since, firstParticipating, pageNumber = value, nil, 0
+				adjustedSince = true
+				continue
 			}
 		}
 		for _, thread := range page.Threads {
@@ -464,6 +453,28 @@ func (s *Syncer) syncNotificationsForIdentity(
 		s.setNotificationValidator(bucket, lastModified)
 	}
 	return errors.Join(repoErrs...)
+}
+
+// correctedNotificationSince returns a lower bound moved back for a saved
+// watermark that older passes stored in local time, or nil when none is
+// needed. It undoes a local clock running ahead of GitHub and, when the bound
+// is still ahead of GitHub after the clock is fixed, resets it to the usual
+// overlap before GitHub's time.
+func correctedNotificationSince(since *time.Time, startedAt, serverTime time.Time) *time.Time {
+	if since == nil || serverTime.IsZero() {
+		return nil
+	}
+	value := *since
+	if skew := startedAt.Sub(serverTime); skew > notificationSyncSinceOverlap {
+		value = value.Add(-skew)
+	}
+	if since.After(serverTime) && serverTime.Add(-notificationSyncSinceOverlap).Before(value) {
+		value = serverTime.Add(-notificationSyncSinceOverlap)
+	}
+	if !value.Before(*since) {
+		return nil
+	}
+	return &value
 }
 
 // persistNotificationPage writes one host-wide page under each verified

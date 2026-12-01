@@ -725,13 +725,13 @@ func TestT3CodeSessionStaysHeldAgainstResume(t *testing.T) {
 		assert.Equal(t, http.StatusConflict, problem.Status)
 		assert.Contains(t, problem.Detail, localruntime.ErrACPSessionInUse.Error())
 
-		// After closing the mirrored chat tab, resume reports external ownership.
+		// After closing the mirrored chat tab, resume reports T3 Code ownership.
 		require.NoError(t, f.database.DeleteWorkspaceRuntimeSession(t.Context(), ws.ID, rows[0].SessionKey))
 		_, err = f.handler.launchWorkspaceRuntimeService(t.Context(), ws.ID, "claude-chat", "", "", nil, "session-1")
 		problem, ok = errors.AsType[*httpapi.ProblemError](err)
 		require.True(t, ok, "expected conflict problem, got %v", err)
 		assert.Equal(t, http.StatusConflict, problem.Status)
-		assert.Contains(t, problem.Detail, localruntime.ErrACPSessionHeldExternally.Error())
+		assert.Equal(t, "this session belongs to T3 Code; continue it there", problem.Detail)
 	})
 
 	t.Run("when unadopted in an existing workspace subdirectory", func(t *testing.T) {
@@ -753,7 +753,27 @@ func TestT3CodeSessionStaysHeldAgainstResume(t *testing.T) {
 		problem, ok := errors.AsType[*httpapi.ProblemError](err)
 		require.True(t, ok, "expected conflict problem, got %v", err)
 		assert.Equal(t, http.StatusConflict, problem.Status)
-		assert.Contains(t, problem.Detail, localruntime.ErrACPSessionHeldExternally.Error())
+		assert.Equal(t, "this session belongs to T3 Code; continue it there", problem.Detail)
+	})
+
+	t.Run("non-T3 external session does not name T3 Code", func(t *testing.T) {
+		f := newExternalSessionFixture(t)
+		f.handler.runtime.UpdateTargets([]localruntime.LaunchTarget{{
+			Key: "claude-chat", Label: "Claude chat", Kind: localruntime.LaunchTargetACP, Command: []string{"claude-agent-acp"}, Available: true,
+		}})
+		require.NoError(t, f.database.InsertWorkspace(t.Context(), &db.Workspace{
+			ID: "ws-forge", Platform: "github", PlatformHost: "github.com", RepoOwner: "acme", RepoName: "widget",
+			RepoID: f.repoID, ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: 42, GitHeadRef: "feature/login",
+			WorkspaceBranch: "feature/login", WorktreePath: f.worktree, TmuxSession: "forge-ws-forge", Status: "ready",
+		}))
+		f.hook(t, "claude", "session-3", "UserPromptSubmit", nil)
+
+		_, err := f.handler.launchWorkspaceRuntimeService(t.Context(), "ws-forge", "claude-chat", "", "", nil, "session-3")
+		problem, ok := errors.AsType[*httpapi.ProblemError](err)
+		require.True(t, ok, "expected conflict problem, got %v", err)
+		assert.Equal(t, http.StatusConflict, problem.Status)
+		assert.Equal(t, localruntime.ErrACPSessionHeldExternally.Error(), problem.Detail)
+		assert.NotContains(t, problem.Detail, "T3 Code")
 	})
 }
 

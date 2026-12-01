@@ -26,13 +26,13 @@ type ACPAgentSession struct {
 
 // ACPWorkspaceChats names the chats and external sessions that hold native ACP
 // sessions for a workspace. Keys are stored Forge chats, Mirrored are native
-// sessions followed by open mirrored chats in the workspace, and External are
-// active sessions owned outside Forge (such as T3 Code threads) without an
-// open chat tab in the workspace.
+// sessions followed by open mirrored chats in the workspace, and External maps
+// active sessions owned outside Forge (without an open chat tab in the
+// workspace) to their owner name when known (such as "T3 Code").
 type ACPWorkspaceChats struct {
 	Keys     []string
 	Mirrored []string
-	External []string
+	External map[string]string
 }
 
 // ErrACPCannotListSessions reports an agent that offers no session list.
@@ -42,9 +42,19 @@ var ErrACPCannotListSessions = errors.New("this agent cannot list its sessions")
 // holds. Two chats would drive the one session over each other.
 var ErrACPSessionInUse = errors.New("a chat in this workspace already has this session open")
 
-// ErrACPSessionHeldExternally reports an agent session still owned by T3 Code
-// or another program outside Forge, without an open chat in the workspace.
-var ErrACPSessionHeldExternally = errors.New("this session is still owned outside Forge; continue it there")
+// ErrACPSessionHeldExternally reports an agent session owned outside Forge,
+// without an open chat in the workspace.
+var ErrACPSessionHeldExternally = errors.New("this session belongs to another program outside Forge; continue it there")
+
+type acpExternalHoldError struct{ owner string }
+
+func (e acpExternalHoldError) Error() string {
+	return fmt.Sprintf("this session belongs to %s; continue it there", e.owner)
+}
+
+func (e acpExternalHoldError) Is(target error) bool {
+	return target == ErrACPSessionHeldExternally
+}
 
 // acpTarget returns a configured ACP target that can start.
 func (m *Manager) acpTarget(targetKey string) (LaunchTarget, error) {
@@ -110,7 +120,7 @@ func (m *Manager) ListACPSessions(ctx context.Context, workspaceID, cwd, targetK
 		}
 		for _, info := range page.Sessions {
 			id := string(info.SessionId)
-			if id == "" || held[id] || slices.Contains(chats.External, id) {
+			if _, extHeld := chats.External[id]; id == "" || held[id] || extHeld {
 				continue
 			}
 			session := ACPAgentSession{SessionID: id}
@@ -171,7 +181,10 @@ func (m *Manager) importACPLaunchCommand(ctx context.Context, target LaunchTarge
 	if held[resume.sessionID] {
 		return launchCommand{}, ErrACPSessionInUse
 	}
-	if slices.Contains(resume.chats.External, resume.sessionID) {
+	if owner, ok := resume.chats.External[resume.sessionID]; ok {
+		if owner != "" {
+			return launchCommand{}, acpExternalHoldError{owner: owner}
+		}
 		return launchCommand{}, ErrACPSessionHeldExternally
 	}
 	sessionID := resume.sessionID
@@ -201,11 +214,11 @@ func (m *Manager) importACPLaunchCommand(ctx context.Context, target LaunchTarge
 	return launch, nil
 }
 
-// ACPSessionHeld reports whether a chat of workspaceID or an active external
-// host holds the agent session sessionID; see heldACPSessions.
+// ACPSessionHeld reports whether a chat of workspaceID holds the agent session
+// sessionID; see heldACPSessions.
 func (m *Manager) ACPSessionHeld(workspaceID, sessionID string, chats ACPWorkspaceChats) (bool, error) {
 	held, err := m.heldACPSessions(workspaceID, chats)
-	return held[sessionID] || slices.Contains(chats.External, sessionID), err
+	return held[sessionID], err
 }
 
 // endACPImport ends a resumed chat's pending mark. By then the chat runs, so

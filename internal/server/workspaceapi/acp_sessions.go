@@ -124,7 +124,14 @@ func (s *Handler) heldWorkspaceChats(ctx context.Context, workspaceID, worktreeP
 			continue
 		}
 		if session.WorkspaceID == workspaceID || sameOrSubdirWorkspace(session.CWD, worktreePath) {
-			chats.External = append(chats.External, session.SessionID)
+			if chats.External == nil {
+				chats.External = make(map[string]string)
+			}
+			if session.T3CodeThreadID != "" {
+				chats.External[session.SessionID] = "T3 Code"
+			} else if _, ok := chats.External[session.SessionID]; !ok {
+				chats.External[session.SessionID] = ""
+			}
 		}
 	}
 	return chats, nil

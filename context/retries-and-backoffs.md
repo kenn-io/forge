@@ -14,6 +14,7 @@ cadence loops are intentionally separate.
 
 ## Transient retry
 
+- Background provider requests wait up to two minutes for response headers; bodies may stream without a time limit.
 - Transient retry goes through `internal/retry`, only for idempotent operations,
   and only for errors the caller's classifier marks transient (`internal/retry/retry.go`).
 - Never stack transient retry on paths that already retry, such as the

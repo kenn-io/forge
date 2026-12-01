@@ -586,6 +586,7 @@ func (s *Syncer) runOnceWithSlot(
 		}
 	}()
 
+	ctx = withBackgroundResponseTimeout(ctx)
 	rateLimitSnapshotCtx := ctx
 	if bypassNextSyncAfter {
 		ctx = withRepositoryFeatureCooldownBypass(

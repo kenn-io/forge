@@ -2,17 +2,86 @@ package github
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/platform"
 )
+
+func TestBudgetTransportBackgroundHeaderTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		transport := WrapSyncBudgetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			<-req.Context().Done()
+			return nil, req.Context().Err()
+		}), nil)
+		start := time.Now()
+		req, err := http.NewRequestWithContext(withBackgroundResponseTimeout(t.Context()), http.MethodGet, "https://example.com", nil)
+		require.NoError(t, err)
+		_, err = transport.RoundTrip(req)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.NotErrorIs(t, err, context.Canceled)
+		require.Equal(t, 2*time.Minute, time.Since(start))
+	})
+}
+
+func TestBudgetTransportForegroundHasNoHeaderTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, ctx := range []context.Context{t.Context(), WithSyncBudget(t.Context())} {
+			ctx, cancel := context.WithCancel(ctx)
+			finished := make(chan error, 1)
+			transport := WrapSyncBudgetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				<-req.Context().Done()
+				return nil, req.Context().Err()
+			}), nil)
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://example.com", nil)
+			require.NoError(t, err)
+			go func() { _, err := transport.RoundTrip(req); finished <- err }()
+			time.Sleep(10 * time.Minute)
+			select {
+			case err := <-finished:
+				t.Fatalf("request finished early: %v", err)
+			default:
+			}
+			cancel()
+			require.ErrorIs(t, <-finished, context.Canceled)
+		}
+	})
+}
+
+func TestBudgetTransportBackgroundBodyStreamsUntilClosed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var requestCtx context.Context
+		reader, writer := io.Pipe()
+		transport := WrapSyncBudgetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			requestCtx = req.Context()
+			return &http.Response{StatusCode: http.StatusOK, Body: reader}, nil
+		}), nil)
+		req, err := http.NewRequestWithContext(withBackgroundResponseTimeout(t.Context()), http.MethodGet, "https://example.com", nil)
+		require.NoError(t, err)
+		resp, err := transport.RoundTrip(req)
+		require.NoError(t, err)
+		go func() {
+			time.Sleep(10 * time.Minute)
+			_, _ = writer.Write([]byte("complete"))
+			_ = writer.Close()
+		}()
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		require.Equal(t, "complete", string(body))
+		require.NoError(t, requestCtx.Err())
+		require.NoError(t, resp.Body.Close())
+		require.ErrorIs(t, requestCtx.Err(), context.Canceled)
+		require.NoError(t, req.Context().Err())
+	})
+}
 
 func TestBudgetTransport_CountsSyncContext(t *testing.T) {
 	t.Parallel()

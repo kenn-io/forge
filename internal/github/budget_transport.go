@@ -15,7 +15,14 @@ type (
 	archiveSyncBudgetKey                 struct{}
 	archiveAttemptAllowanceKey           struct{}
 	archiveProviderAttemptReservationKey struct{}
+	backgroundResponseTimeoutKey         struct{}
 )
+
+var backgroundResponseTimeout = 2 * time.Minute
+
+func withBackgroundResponseTimeout(ctx context.Context) context.Context {
+	return context.WithValue(ctx, backgroundResponseTimeoutKey{}, true)
+}
 
 // archiveAttemptAllowance is a shared, mutable counter of the provider capacity
 // an admitted archive request is still allowed to consume. Headerless providers
@@ -262,9 +269,6 @@ func (e *syncBudgetExhaustedError) Unwrap() error {
 }
 
 func WrapSyncBudgetTransport(base http.RoundTripper, budget *SyncBudget) http.RoundTripper {
-	if budget == nil {
-		return base
-	}
 	return &budgetTransport{base: base, budget: budget}
 }
 
@@ -288,7 +292,7 @@ func (t *budgetTransport) RoundTrip(
 	if !ConsumeArchiveAttemptAllowance(req.Context()) {
 		return nil, platform.ErrArchiveAttemptBudget
 	}
-	counted := IsSyncBudgetContext(req.Context())
+	counted := t.budget != nil && IsSyncBudgetContext(req.Context())
 	archive := IsArchiveSyncBudgetContext(req.Context())
 	if archive && archiveAttemptProviderReserved(req.Context()) {
 		counted = false
@@ -309,7 +313,13 @@ func (t *budgetTransport) RoundTrip(
 			return nil, newSyncBudgetExhaustedError(resetAt)
 		}
 	}
-	resp, err := t.base.RoundTrip(req)
+	var resp *http.Response
+	var err error
+	if req.Context().Value(backgroundResponseTimeoutKey{}) != nil {
+		resp, err = platform.DoWithHeaderTimeout(t.base.RoundTrip, req, backgroundResponseTimeout, "provider")
+	} else {
+		resp, err = t.base.RoundTrip(req)
+	}
 	if counted && resp != nil && resp.StatusCode == http.StatusNotModified {
 		t.budget.refundKind(window, 1, kind)
 	}

@@ -189,7 +189,7 @@ func (s *Syncer) Admit(
 		}
 		return archive.AdmissionResult{RetryAt: &retryAt, Detail: "archive surplus budget unavailable"}, nil
 	}
-	requestCtx := WithArchiveSyncBudget(ctx)
+	requestCtx := withBackgroundResponseTimeout(WithArchiveSyncBudget(ctx))
 	completeGitealikeMR := itemType == db.ArchiveItemTypeMergeRequest &&
 		(ref.Platform == platform.KindGitea || ref.Platform == platform.KindForgejo)
 	if !completeGitealikeMR {

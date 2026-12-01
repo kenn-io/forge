@@ -1,7 +1,6 @@
 package github
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -28,9 +27,7 @@ func testProviderTimeout(t *testing.T, mode string) {
 			healthyRequests.Add(1)
 		}
 		shouldStall := mode == "identity" && strings.HasSuffix(p, "/repos/acme/silent") ||
-			mode == "overview" && strings.HasSuffix(p, "/silent/releases") ||
-			mode == "detail" && strings.HasSuffix(p, "/silent/pulls/1") ||
-			strings.HasPrefix(mode, "comment") && strings.HasSuffix(p, "/silent/issues/1/comments")
+			mode == "optional" && strings.HasSuffix(p, "/silent/releases")
 		if stall.Load() && shouldStall {
 			silentCalls.Add(1)
 			select {
@@ -58,42 +55,11 @@ func testProviderTimeout(t *testing.T, mode string) {
 	client, err := NewClient(testTokenSource("token"), "github.com", nil, nil, WithBaseURLForTesting(server.URL))
 	require.NoError(t, err)
 	database := openTestDB(t)
-	repoID, err := reposeed.Seed(t.Context(), database, db.RepoIdentity{Platform: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(1), Owner: "acme", Name: "silent"})
+	_, err = reposeed.Seed(t.Context(), database, db.RepoIdentity{Platform: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(1), Owner: "acme", Name: "silent"})
 	require.NoError(t, err)
-	if mode == "identity" {
-		require.NoError(t, database.UpdateRepoSyncCompleted(t.Context(), repoID, time.Now().Add(-time.Hour), ""))
-	}
-	now := time.Now().UTC()
-	fetched := now.Add(-time.Hour)
-	pr := &db.MergeRequest{RepoID: repoID, Number: 1, PlatformID: 11, State: "open", Title: "PR", CreatedAt: now, UpdatedAt: now, LastActivityAt: now}
-	if strings.HasPrefix(mode, "comment") {
-		pr.DetailFetchedAt = &fetched
-	}
-	_, err = database.UpsertMergeRequest(t.Context(), pr)
-	require.NoError(t, err)
-	if mode == "comment issue" {
-		_, err = database.UpsertIssue(t.Context(), &db.Issue{RepoID: repoID, Number: 1, PlatformID: 12, State: "open", Title: "Issue", CreatedAt: now, UpdatedAt: now, LastActivityAt: now, DetailFetchedAt: &fetched})
-		require.NoError(t, err)
-	}
 	repos := []RepoRef{{Owner: "acme", Name: "silent", PlatformHost: "github.com"}, {Owner: "acme", Name: "healthy", PlatformHost: "github.com"}}
 	syncer := NewSyncer(map[string]Client{"github.com": client}, database, nil, repos, time.Minute, nil, testBudget(1000))
 	t.Cleanup(syncer.Stop)
-	if strings.HasPrefix(mode, "comment") {
-		ctx, timeouts := withDrainTimeouts(withBackgroundResponseTimeout(t.Context()))
-		if mode == "comment issue" {
-			syncer.queueIssueCommentSync(repos[0], repoID, 1, &fetched)
-		} else {
-			syncer.queuePRCommentSync(repos[0], repoID, 1, &fetched)
-		}
-		syncer.drainPendingCommentSyncs(ctx, map[string]bool{"github.com": true})
-		require.EqualValues(t, 1, silentCalls.Load())
-		entry, ok := timeouts.Load(repoFailKey(repos[0]))
-		require.True(t, ok)
-		first := entry.(*drainTimeout).first.Load()
-		require.NotNil(t, first)
-		require.ErrorIs(t, *first, context.DeadlineExceeded)
-		return
-	}
 	syncer.RunOnce(t.Context())
 	require.EqualValues(t, 1, silentCalls.Load())
 	require.Positive(t, healthyRequests.Load())
@@ -101,16 +67,9 @@ func testProviderTimeout(t *testing.T, mode string) {
 	require.Equal(t, "acme/silent", syncer.Status().RepoErrors[0].Repository)
 	message := "no provider response headers"
 	require.Contains(t, syncer.Status().LastError, message)
-	repo, err := database.GetRepoByIdentity(t.Context(), db.RepoIdentity{Platform: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(1), Owner: "acme", Name: "silent"})
-	require.NoError(t, err)
-	require.NotNil(t, repo.LastSyncCompletedAt)
-	require.Contains(t, repo.LastSyncError, message)
-	if mode == "identity" {
-		require.Contains(t, repo.LastSyncError, "resolve repo identity acme/silent")
-	}
-	if mode == "overview" {
-		require.Contains(t, repo.LastSyncError, "list open PRs")
+	if mode == "optional" {
 		require.Contains(t, syncer.Status().RepoErrors[0].Error, "list open PRs")
+		require.Contains(t, syncer.Status().RepoErrors[0].Error, "skipped after earlier timeout")
 	}
 	healthy, err := database.GetRepoByIdentity(t.Context(), db.RepoIdentity{Platform: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(2), Owner: "acme", Name: "healthy"})
 	require.NoError(t, err)
@@ -124,7 +83,7 @@ func testProviderTimeout(t *testing.T, mode string) {
 
 func TestRunOnceReportsProviderTimeouts(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.
 	shortenBackgroundResponseTimeout(t)
-	for _, mode := range []string{"identity", "overview", "detail"} {
+	for _, mode := range []string{"identity", "optional"} {
 		t.Run(mode, func(t *testing.T) {
 			testProviderTimeout(t, mode)
 		})
@@ -146,13 +105,4 @@ func TestRunOnceReportsProviderTimeouts(t *testing.T) { //nolint:paralleltest //
 		syncer.RunOnce(t.Context())
 		require.Contains(t, syncer.Status().LastError, "no provider response headers")
 	})
-}
-
-func TestCommentDrainRecordsProviderTimeouts(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.
-	shortenBackgroundResponseTimeout(t)
-	for _, mode := range []string{"comment PR", "comment issue"} {
-		t.Run(mode, func(t *testing.T) {
-			testProviderTimeout(t, mode)
-		})
-	}
 }

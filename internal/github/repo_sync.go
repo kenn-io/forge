@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"sync/atomic"
 	"time"
 
 	"go.kenn.io/forge/internal/platformdb"
@@ -59,22 +58,10 @@ func (s *Syncer) syncRepo(ctx context.Context, repo RepoRef) error {
 // resolved once identity resolution succeeds. The pass snapshot can name a
 // route the provider has since renamed.
 func (s *Syncer) syncRepoResolving(ctx context.Context, repo RepoRef, resolved *RepoRef) error {
-	if _, ok := ctx.Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error]); !ok {
-		ctx = context.WithValue(ctx, repoResponseTimeoutKey{}, &atomic.Pointer[error]{})
-	}
 	ctx = WithSyncSpendKind(ctx, SyncSpendDiscovery)
 	resolvedRef, repoID, resolvedRepo, err := s.reconcileRepoIdentityObservation(ctx, repo, true)
 	if err != nil {
-		err = fmt.Errorf("resolve repo identity %s/%s: %w", repo.Owner, repo.Name, err)
-		if first := ctx.Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error]).Load(); first != nil && errors.Is(err, *first) && ctx.Err() == nil {
-			stored, dbErr := s.db.GetRepoByIdentity(ctx, platformdb.DBRepoIdentity(platformRepoRef(repo)))
-			if dbErr != nil {
-				slog.Error("find repo for aborted sync", "repo", repo.Owner+"/"+repo.Name, "err", dbErr)
-			} else if stored != nil {
-				s.recordAbortedRepoSync(ctx, repo, stored.Row().ID, err)
-			}
-		}
-		return err
+		return fmt.Errorf("resolve repo identity %s/%s: %w", repo.Owner, repo.Name, err)
 	}
 	repo = resolvedRef
 	if resolved != nil {

@@ -675,30 +675,6 @@ func (h *drainFreshnessHarness) drain(t *testing.T) {
 	h.syncer.drainDetailQueue(WithSyncBudget(t.Context()), map[string]bool{h.bucket: true}, h.syncer.TrackedRepos())
 }
 
-func TestDetailDrainSkipsFreshnessProbeAfterRepoTimeout(t *testing.T) {
-	h := newDrainFreshnessHarness(t)
-	repos := h.syncer.TrackedRepos()
-	timedOut := RepoRef{Owner: "acme", Name: "silent", Platform: platform.KindGitHub, PlatformHost: "github.com"}
-	repoID, err := reposeed.Seed(t.Context(), h.syncer.db, verifiedDBRepoIdentity(platformRepoRef(timedOut)))
-	require.NoError(t, err)
-	now := time.Now().UTC()
-	_, err = h.syncer.db.UpsertMergeRequest(t.Context(), &db.MergeRequest{
-		RepoID: repoID, PlatformID: 9, Number: 9, State: "open", MergeableState: "clean",
-		CreatedAt: now, UpdatedAt: now, LastActivityAt: now, DetailFetchedAt: &now, CIHadPending: true,
-	})
-	require.NoError(t, err)
-	repos = append(repos, timedOut)
-	h.syncer.SetRepos(repos)
-	ctx, _ := withDrainTimeouts(WithSyncBudget(t.Context()))
-	repoCtx := withDrainRepoTimeout(ctx, timedOut)
-	timeout := fmt.Errorf("no provider response headers within 2m0s: %w", context.DeadlineExceeded)
-	repoCtx.Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error]).Store(&timeout)
-
-	h.syncer.drainDetailQueue(ctx, map[string]bool{h.bucket: true}, repos)
-	require.EqualValues(t, 1, h.gql.probes.Load())
-	require.EqualValues(t, 2, h.gql.probedPRs.Load(), "only the healthy repository's PR and issue are probed")
-}
-
 func TestDetailDrainSkipsChildReadsForUnchangedActiveItems(t *testing.T) {
 	for _, nearCeiling := range []bool{false, true} {
 		name := "ample budget"

@@ -333,7 +333,6 @@ func (s *Syncer) runWorker(
 				slog.Error("sync repo failed", "repo", repoName, "err", err)
 			}
 			s.recordRunError(state, repo, err, errStr)
-			recordWorkerTimeout(ctx, repo, err)
 			// Each index is written by exactly one worker. The partial
 			// typing requires the whole error to be the partial failure:
 			// a partial joined with any other failure is hard.
@@ -689,7 +688,7 @@ func (s *Syncer) runOnceWithSlot(
 	// hook has written its result.
 	defer repoHooks.Wait()
 
-	ctx, drainTimeouts := withDrainTimeouts(ctx)
+	ctx = withDrainTimeouts(ctx)
 	state := &runState{
 		completed:               &completed,
 		maxShown:                &maxShown,
@@ -777,7 +776,6 @@ dispatch:
 		s.drainPendingCommentSyncs(ctx, eligibleBuckets)
 	}
 	if !canceled.Load() && ctx.Err() == nil {
-		s.recordDrainTimeouts(ctx, drainTimeouts, state)
 		s.finishSyncPass(pass)
 	}
 

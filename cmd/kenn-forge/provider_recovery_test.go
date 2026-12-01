@@ -433,9 +433,8 @@ func TestProviderStartRetryAfterKeepsThrottleDeadlineAndCapsRecoveryWait(t *test
 		t.Run(delay.String(), func(t *testing.T) {
 			deadline := now.Add(delay)
 			err := &gitealike.HTTPError{
-				StatusCode:         http.StatusTooManyRequests,
-				ThrottleUntil:      deadline,
-				RetryAfterExplicit: true,
+				StatusCode:    http.StatusTooManyRequests,
+				ThrottleUntil: deadline,
 			}
 			failure := classifyProviderStartFailure(err, now)
 			assert.True(failure.transient)

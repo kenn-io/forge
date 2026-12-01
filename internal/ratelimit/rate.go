@@ -258,22 +258,20 @@ func (rt *RateTracker) advanceLocalCooldown(now time.Time) {
 func (rt *RateTracker) ShouldBackoff() (bool, time.Duration) {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	now := time.Now()
-	deadline := rt.throttleUntil
 	if !rt.localRetryAt.IsZero() {
-		if rt.localRetryAt.After(deadline) {
-			deadline = rt.localRetryAt
+		wait := time.Until(rt.localRetryAt)
+		if wait <= 0 {
+			return false, 0
 		}
-	} else if rt.remaining == 0 {
-		if rt.resetAt == nil {
-			if fallback := now.Add(time.Minute); fallback.After(deadline) {
-				deadline = fallback
-			}
-		} else if rt.resetAt.After(deadline) {
-			deadline = *rt.resetAt
-		}
+		return true, wait
 	}
-	wait := deadline.Sub(now)
+	if rt.remaining != 0 {
+		return false, 0
+	}
+	if rt.resetAt == nil {
+		return true, 60 * time.Second
+	}
+	wait := time.Until(*rt.resetAt)
 	if wait <= 0 {
 		return false, 0
 	}

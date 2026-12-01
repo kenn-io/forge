@@ -465,8 +465,8 @@ func defaultProviderFactories() map[string]providerFactory {
 
 // probeServerVersion asks a Forgejo or Gitea host for its version unless a
 // server-directed throttle, including one persisted before a restart, is still
-// active. The returned error carries that deadline as an explicit Retry-After,
-// so recovery waits for it and then probes once.
+// active. The returned error carries that deadline into the capped startup
+// retry schedule; the tracker keeps probes paused until it expires.
 func probeServerVersion(
 	ctx context.Context,
 	client interface {
@@ -476,9 +476,8 @@ func probeServerVersion(
 ) (string, error) {
 	if tracker != nil && tracker.Throttled() {
 		return "", &gitealike.HTTPError{
-			StatusCode:         http.StatusTooManyRequests,
-			ThrottleUntil:      tracker.ThrottleUntil(),
-			RetryAfterExplicit: true,
+			StatusCode:    http.StatusTooManyRequests,
+			ThrottleUntil: tracker.ThrottleUntil(),
 		}
 	}
 	return client.ServerVersion(ctx)

@@ -475,10 +475,10 @@ func forgejoHTTPError(resp *forgejosdk.Response, err error) error {
 		return nil
 	}
 	if resp != nil && resp.Response != nil {
-		until, explicit := gitealike.RetryDeadline(resp.Response, time.Now())
+		rate, _ := gitealike.RateFromResponse(resp.Response, time.Now())
 		return &gitealike.HTTPError{
 			StatusCode: resp.StatusCode, Err: err,
-			ThrottleUntil: until, RetryAfterExplicit: explicit,
+			ThrottleUntil: rate.ThrottleUntil,
 		}
 	}
 	return err

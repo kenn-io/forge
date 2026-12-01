@@ -43,6 +43,7 @@ func TestRateFromResponse(t *testing.T) {
 	}{
 		{"ordinary", http.StatusOK, http.Header{}, false, 0, time.Time{}},
 		{"bare", http.StatusTooManyRequests, http.Header{}, true, 0, now.Add(time.Minute)},
+		{"invalid", http.StatusTooManyRequests, http.Header{"Retry-After": {"bad"}}, true, 0, now.Add(time.Minute)},
 		{"zero", http.StatusTooManyRequests, http.Header{"Retry-After": {"0"}}, true, 0, now},
 		{"quota", http.StatusTooManyRequests, http.Header{"Retry-After": {"120"}, "X-Ratelimit-Limit": {"5000"}, "X-Ratelimit-Remaining": {"23"}, "X-Ratelimit-Reset": {"1800000000"}}, true, 5000, now.Add(2 * time.Minute)},
 	} {
@@ -51,37 +52,6 @@ func TestRateFromResponse(t *testing.T) {
 			assert.Equal(t, tc.ok, ok)
 			assert.Equal(t, tc.limit, rate.Limit)
 			assert.Equal(t, tc.until, rate.ThrottleUntil)
-		})
-	}
-}
-
-func TestRetryDeadlineUsesDefaultOnlyWithoutValidHeader(t *testing.T) {
-	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
-	for _, tc := range []struct {
-		name     string
-		header   string
-		want     time.Time
-		explicit bool
-	}{{
-		name: "explicit seconds", header: "120",
-		want: now.Add(2 * time.Minute), explicit: true,
-	}, {
-		name: "invalid header", header: "bad",
-		want: now.Add(time.Minute),
-	}, {
-		name: "missing header", want: now.Add(time.Minute),
-	}} {
-		t.Run(tc.name, func(t *testing.T) {
-			response := &http.Response{
-				StatusCode: http.StatusTooManyRequests,
-				Header:     make(http.Header),
-			}
-			if tc.header != "" {
-				response.Header.Set("Retry-After", tc.header)
-			}
-			until, explicit := RetryDeadline(response, now)
-			assert.Equal(t, tc.want, until)
-			assert.Equal(t, tc.explicit, explicit)
 		})
 	}
 }

@@ -328,11 +328,10 @@ type ActionRunDTO struct {
 }
 
 type HTTPError struct {
-	StatusCode         int
-	Message            string
-	Err                error
-	ThrottleUntil      time.Time
-	RetryAfterExplicit bool
+	StatusCode    int
+	Message       string
+	Err           error
+	ThrottleUntil time.Time
 }
 
 func (e *HTTPError) Error() string {

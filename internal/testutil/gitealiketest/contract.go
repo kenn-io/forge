@@ -142,6 +142,14 @@ func Run(t *testing.T, adapter Adapter) {
 				client := adapter.NewClient(t, server.URL, adapter.Token, ClientOptions{RateTracker: tracker})
 				_, err := client.GetRepository(t.Context(), repoRef(adapter, "owner", "repo"))
 				require.Error(t, err)
+				var httpErr *gitealike.HTTPError
+				require.ErrorAs(t, err, &httpErr)
+				assert.Equal(t, http.StatusTooManyRequests, httpErr.StatusCode)
+				wait := time.Minute
+				if header != "" {
+					wait = 2 * time.Minute
+				}
+				assert.WithinDuration(t, time.Now().Add(wait), httpErr.ThrottleUntil, 3*time.Second)
 				assert.True(t, tracker.Throttled())
 				assert.True(t, tracker.IsPaused())
 				assert.Equal(t, -1, tracker.Remaining())
@@ -150,10 +158,6 @@ func Run(t *testing.T, adapter Adapter) {
 				row, err := database.GetPlatformRateLimit(string(adapter.Kind), adapter.Host, "host", "rest")
 				require.NoError(t, err)
 				require.NotNil(t, row.ThrottleRetryAt)
-				wait := time.Minute
-				if header != "" {
-					wait = 2 * time.Minute
-				}
 				assert.WithinDuration(t, time.Now().Add(wait), *row.ThrottleRetryAt, 3*time.Second)
 				healthy := &healthyHostReader{host: "healthy.example"}
 				registry, err := platform.NewRegistry(client.Client, healthy)

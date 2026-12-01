@@ -55,7 +55,7 @@ cadence loops are intentionally separate.
   failed items awaiting their own retry (`internal/db/queries_archive.go::deriveArchiveProgress`).
 
 - A provider host that failed to start waits for the provider's reset time when one is given
-  (capped at one hour), otherwise 30 seconds doubling to 15 minutes. An explicit future 429 Retry-After is uncapped; an elapsed one uses the doubling wait. One loop per host prevents overlapping attempts (`cmd/kenn-forge/provider_recovery.go::nextProviderStartAttempt`).
+  (capped at one hour), otherwise 30 seconds doubling to 15 minutes. An elapsed 429 Retry-After uses the doubling wait. One loop per host prevents overlapping attempts (`cmd/kenn-forge/provider_recovery.go::nextProviderStartAttempt`).
 
 ## Scheduling cadence
 

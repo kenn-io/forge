@@ -919,7 +919,8 @@ func TestUpsertNotificationsReadAfterQueuedAttempt(t *testing.T) {
 				require.NoError(err)
 				require.True(started)
 			}
-			require.NoError(d.MarkNotificationAckPropagationResult(t.Context(), items[0].ID, &queuedAt, now, nil, "timeout", nil))
+			nextAttempt := queuedAt.Add(time.Minute)
+			require.NoError(d.MarkNotificationAckPropagationResult(t.Context(), items[0].ID, &queuedAt, now, nil, "timeout", &nextAttempt))
 			remote := notificationFixture("mention", "mention", now.Add(30*time.Second))
 			if tc.sameSecond {
 				remote.SourceUpdatedAt = now
@@ -937,6 +938,13 @@ func TestUpsertNotificationsReadAfterQueuedAttempt(t *testing.T) {
 				assert.NotNil(items[0].SourceAckQueuedAt)
 			} else {
 				assert.Nil(items[0].SourceAckQueuedAt)
+			}
+			if tc.changedURL {
+				assert.Empty(items[0].SourceAckError)
+				assert.Zero(items[0].SourceAckAttempts)
+				assert.Nil(items[0].SourceAckLastAttemptAt)
+				assert.Nil(items[0].SourceAckNextAttemptAt)
+				assert.True(items[0].SourceAckUncertain)
 			}
 		})
 	}

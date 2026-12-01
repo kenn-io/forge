@@ -1647,6 +1647,163 @@ func TestResumingUnlinkedT3CodeSessionOutsideT3CodeKeepsChatFrozen(t *testing.T)
 	assert.Nil(saved.HandedOffAt)
 }
 
+// Settling a T3 Code thread before its agent exits (or when process identity is
+// unknown) must not block a different session in the same checkout from joining
+// that workspace, while keeping the settled session itself held against resume.
+func TestSettledT3CodeSessionWithoutPIDDoesNotBlockNewSessionInWorkspace(t *testing.T) {
+	assert := assert.New(t)
+	f := newExternalSessionFixture(t)
+	f.handler.runtime.UpdateTargets([]localruntime.LaunchTarget{{
+		Key: "claude-chat", Label: "Claude chat", Kind: localruntime.LaunchTargetACP, Command: []string{"claude-agent-acp"}, Available: true,
+	}})
+	settledFile := filepath.Join(t.TempDir(), "settled")
+	sendRecord := filepath.Join(t.TempDir(), "sends")
+	require.NoError(t, os.WriteFile(settledFile, []byte("false"), 0o600))
+	t.Setenv("PATH", writeFakeT3CLI(t, settledFile, sendRecord)+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	f.openPull(t, "feature/login", f.head)
+	// Report without PID/start headers so externalProcessGone cannot detect exit.
+	noPIDT3Headers := map[string]string{
+		"X-Kenn-Forge-T3code-Thread": "mcp:5f0c1e2a-0b7d-4c1e-9a43-2d6f8e1b7c90",
+	}
+	f.hook(t, "claude", "session-1", "UserPromptSubmit", noPIDT3Headers)
+	f.pass(t)
+	ws, rows := f.adopted(t)
+	require.Len(t, rows, 1)
+
+	// Settle thread A while session-1 has no Recorded EndedAt and unknown PID.
+	require.NoError(t, os.WriteFile(settledFile, []byte("true"), 0o600))
+	f.pass(t)
+
+	// A separate agent session in the same checkout must be adopted into the
+	// existing workspace rather than blocked forever by the disconnected chat.
+	f.hook(t, "claude", "session-other", "UserPromptSubmit", runningAgentHeaders())
+	f.pass(t)
+
+	_, rows = f.adopted(t)
+	assert.Len(rows, 2, "a new session must be able to join the workspace after the previous T3 Code thread settled")
+	other, err := f.database.GetExternalAgentSession(t.Context(), "claude", "session-other")
+	require.NoError(t, err)
+	require.NotNil(t, other)
+	assert.Equal(ws.ID, other.WorkspaceID)
+
+	// The settled T3 Code session itself must remain held against resume.
+	_, err = f.handler.launchWorkspaceRuntimeService(t.Context(), ws.ID, "claude-chat", "", "", nil, "session-1")
+	problem, ok := errors.AsType[*httpapi.ProblemError](err)
+	require.True(t, ok, "expected conflict resuming settled session-1, got %v", err)
+	assert.Equal(http.StatusConflict, problem.Status)
+}
+
+// Deleting a workspace while `t3 thread show` is in flight must prevent both
+// recreating the deleted workspace for another session on that thread and
+// delivering a prompt to the unlinked thread.
+func TestWorkspaceDeleteDuringT3CodeStatusCheckBlocksAdoptionAndDelivery(t *testing.T) {
+	writeBlockingT3CLI := func(t *testing.T, startedFile, releaseFile, sendRecord string) string {
+		t.Helper()
+		bin := t.TempDir()
+		script := `#!/bin/sh
+if [ "$1" = "thread" ] && [ "$2" = "show" ]; then
+  : > ` + startedFile + `
+  while [ ! -f ` + releaseFile + ` ]; do
+    sleep 0.01
+  done
+  printf '{"thread":{"settled":false}}\n'
+  exit 0
+fi
+printf 'sent\n' >> ` + sendRecord + "\n"
+		require.NoError(t, os.WriteFile(filepath.Join(bin, "t3"), []byte(script), 0o755))
+		return bin
+	}
+
+	t.Run("adoption does not recreate deleted workspace", func(t *testing.T) {
+		f := newExternalSessionFixture(t)
+		dir := t.TempDir()
+		settledFile := filepath.Join(dir, "settled")
+		sendRecord := filepath.Join(dir, "sends")
+		require.NoError(t, os.WriteFile(settledFile, []byte("false"), 0o600))
+		origPATH := os.Getenv("PATH")
+		t.Setenv("PATH", writeFakeT3CLI(t, settledFile, sendRecord)+string(os.PathListSeparator)+origPATH)
+
+		f.openPull(t, "feature/login", f.head)
+		f.hook(t, "claude", "session-1", "UserPromptSubmit", t3CodeHeaders())
+		f.pass(t)
+		ws, _ := f.adopted(t)
+
+		// Record a second unadopted session on the same thread, then block `t3 thread show`.
+		f.hook(t, "claude", "session-2", "UserPromptSubmit", t3CodeHeaders())
+		started := filepath.Join(dir, "started")
+		release := filepath.Join(dir, "release")
+		t.Setenv("PATH", writeBlockingT3CLI(t, started, release, sendRecord)+string(os.PathListSeparator)+origPATH)
+
+		s2, err := f.database.GetExternalAgentSession(t.Context(), "claude", "session-2")
+		require.NoError(t, err)
+		require.NotNil(t, s2)
+		done := make(chan error, 1)
+		go func() {
+			done <- f.handler.adoptExternalSession(t.Context(), s2, []db.ExternalAgentSession{*s2})
+		}()
+
+		require.Eventually(t, func() bool {
+			_, statErr := os.Stat(started)
+			return statErr == nil
+		}, 5*time.Second, 10*time.Millisecond)
+
+		// Delete the workspace while `t3 thread show` is blocked.
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/api/v1/workspaces/"+ws.ID, nil)
+		recorder := httptest.NewRecorder()
+		f.mux.ServeHTTP(recorder, req)
+		require.Equal(t, http.StatusNoContent, recorder.Code, recorder.Body.String())
+
+		require.NoError(t, os.WriteFile(release, []byte("go"), 0o600))
+		require.NoError(t, <-done)
+
+		workspaces, err := f.database.ListWorkspaces(t.Context())
+		require.NoError(t, err)
+		assert.Empty(t, workspaces, "adoption completing after workspace delete must not recreate the workspace")
+	})
+
+	t.Run("delivery refuses prompt after workspace delete during status check", func(t *testing.T) {
+		f := newExternalSessionFixture(t)
+		dir := t.TempDir()
+		settledFile := filepath.Join(dir, "settled")
+		sendRecord := filepath.Join(dir, "sends")
+		require.NoError(t, os.WriteFile(settledFile, []byte("false"), 0o600))
+		origPATH := os.Getenv("PATH")
+		t.Setenv("PATH", writeFakeT3CLI(t, settledFile, sendRecord)+string(os.PathListSeparator)+origPATH)
+
+		f.openPull(t, "feature/login", f.head)
+		f.hook(t, "claude", "session-1", "UserPromptSubmit", t3CodeHeaders())
+		f.pass(t)
+		ws, _ := f.adopted(t)
+
+		started := filepath.Join(dir, "started")
+		release := filepath.Join(dir, "release")
+		t.Setenv("PATH", writeBlockingT3CLI(t, started, release, sendRecord)+string(os.PathListSeparator)+origPATH)
+
+		s1, err := f.database.GetExternalAgentSession(t.Context(), "claude", "session-1")
+		require.NoError(t, err)
+		require.NotNil(t, s1)
+		done := make(chan error, 1)
+		go func() {
+			done <- f.handler.deliverToExternalAgent(t.Context(), *s1, localruntime.ACPCommand{Type: "prompt", ID: "p1", Text: "too late"})
+		}()
+
+		require.Eventually(t, func() bool {
+			_, statErr := os.Stat(started)
+			return statErr == nil
+		}, 5*time.Second, 10*time.Millisecond)
+
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/api/v1/workspaces/"+ws.ID, nil)
+		recorder := httptest.NewRecorder()
+		f.mux.ServeHTTP(recorder, req)
+		require.Equal(t, http.StatusNoContent, recorder.Code, recorder.Body.String())
+
+		require.NoError(t, os.WriteFile(release, []byte("go"), 0o600))
+		require.ErrorIs(t, <-done, errT3CodeUnlinked)
+		assert.NoFileExists(t, sendRecord, "t3 thread send must not run after workspace delete unlinked the thread")
+	})
+}
+
 // A T3 Code thread that is already settled before its pull request syncs is
 // never adopted, and unsettling it afterwards does not adopt it.
 func TestAlreadySettledT3CodeThreadIsNotAdoptedEvenAfterUnsettle(t *testing.T) {

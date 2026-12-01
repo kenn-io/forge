@@ -543,6 +543,14 @@ func (s *Handler) adoptExternalSession(
 		} else if err != nil && !errors.Is(err, exec.ErrNotFound) && ctx.Err() == nil {
 			slog.Warn("check t3code thread settled state before adoption", "thread_id", session.T3CodeThreadID, "err", err)
 		}
+		// Deleting the workspace while `t3 thread show` runs unlinks the thread;
+		// recheck before adopting into or recreating a workspace.
+		if unlinked, err := s.db.IsT3CodeThreadUnlinked(ctx, session.T3CodeThreadID); err != nil {
+			return err
+		} else if unlinked {
+			markSessionsUnlinked(running, session.T3CodeThreadID)
+			return nil
+		}
 	}
 	ws, created, err := s.externalWorkspace(ctx, match)
 	if err != nil || ws == nil {
@@ -551,8 +559,8 @@ func (s *Handler) adoptExternalSession(
 	if !created {
 		for _, other := range running {
 			// An idle T3 Code session only holds the workspace while its chat
-			// is open. Check for that row below.
-			if other.WorkspaceID == ws.ID && (other.EndedAt == nil || other.T3CodeThreadID == "") {
+			// is open. Disconnected sessions never hold the workspace.
+			if other.WorkspaceID == ws.ID && !other.T3CodeUnlinked && (other.EndedAt == nil || other.T3CodeThreadID == "") {
 				return nil
 			}
 		}
@@ -873,6 +881,13 @@ func (s *Handler) deliverToT3CodeThread(ctx context.Context, thread string, comm
 		if unlinkErr := s.unlinkT3CodeThread(ctx, thread); unlinkErr != nil {
 			slog.Warn("unlink settled t3code thread", "thread_id", thread, "err", unlinkErr)
 		}
+		return errT3CodeUnlinked
+	}
+	// Deleting the workspace while `t3 thread show` runs unlinks the thread;
+	// recheck before delivering the prompt.
+	if unlinked, err := s.db.IsT3CodeThreadUnlinked(ctx, thread); err != nil {
+		return err
+	} else if unlinked {
 		return errT3CodeUnlinked
 	}
 	return sendToT3CodeThread(ctx, thread, command.Text)

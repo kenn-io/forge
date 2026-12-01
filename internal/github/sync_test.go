@@ -3735,16 +3735,13 @@ func TestNotificationLostMarkReadResponse(t *testing.T) {
 }
 
 func TestNotificationFailedMarkReadPreservesUncertainty(t *testing.T) {
-	response := func(status int) *http.Response {
-		return &http.Response{StatusCode: status, Body: http.NoBody, Request: httptest.NewRequestWithContext(t.Context(), http.MethodPatch, "https://api.github.com/notifications/threads/thread-1", nil)}
-	}
 	for _, tc := range []struct {
 		name         string
 		errors       []error
 		fetchTimeout bool
 		unread       bool
 	}{
-		{name: "server error", errors: []error{&gh.ErrorResponse{Response: response(http.StatusBadGateway)}}, unread: true},
+		{name: "server error", errors: []error{&gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusBadGateway, Body: http.NoBody, Request: httptest.NewRequestWithContext(t.Context(), http.MethodPatch, "https://api.github.com/notifications/threads/thread-1", nil)}}}, unread: true},
 		{name: "fetch timeout", fetchTimeout: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

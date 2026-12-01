@@ -87,6 +87,8 @@ type backgroundLoopHandle struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
+	mu     sync.Mutex
+	owned  map[string]struct{}
 }
 
 type notificationLoopSettings struct {
@@ -194,6 +196,27 @@ func (h *backgroundLoopHandle) start(run func(context.Context)) {
 		if h.ctx.Err() == nil {
 			run(h.ctx)
 		}
+	})
+}
+
+// startOwned runs a loop for key unless a live loop already owns it.
+func (h *backgroundLoopHandle) startOwned(key string, run func(context.Context)) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if _, ok := h.owned[key]; ok {
+		return
+	}
+	if h.owned == nil {
+		h.owned = make(map[string]struct{})
+	}
+	h.owned[key] = struct{}{}
+	h.start(func(ctx context.Context) {
+		defer func() {
+			h.mu.Lock()
+			delete(h.owned, key)
+			h.mu.Unlock()
+		}()
+		run(ctx)
 	})
 }
 

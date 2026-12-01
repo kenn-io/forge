@@ -312,24 +312,45 @@ func (s *Service) seedArchiveRepository(ctx context.Context, ref platform.RepoRe
 			return stored.Repository.ID, nil
 		}
 	}
-	// Unknown to the catalog: the provider decides the repository (by ID
-	// when the configuration pins one) and its current route.
-	reader, err := s.registry.RepositoryReader(ref.Platform, ref.Host)
+	resolved, err := s.readArchiveRepository(ctx, ref, identity)
 	if err != nil {
-		return 0, fmt.Errorf("resolve archive repository %s: %w", archiveRepoIdentityKey(ref), err)
-	}
-	resolved, err := reader.GetRepository(ctx, ref)
-	if err != nil {
-		return 0, fmt.Errorf("resolve archive repository %s: %w", archiveRepoIdentityKey(ref), err)
-	}
-	if !identity.Key.IsZero() && resolved.Ref.Key != identity.Key {
-		return 0, fmt.Errorf("resolve archive repository %s: %w", archiveRepoIdentityKey(ref), db.ErrRepositoryIdentityChanged)
+		return 0, err
 	}
 	entry, err := s.db.ObserveRepository(ctx, platformdb.DBRepositoryIdentity(resolved))
 	if err != nil {
 		return 0, fmt.Errorf("seed archive repository %s: %w", archiveRepoIdentityKey(ref), err)
 	}
 	return entry.Repository.ID, nil
+}
+
+// HostThrottleChecker is implemented by an Admission that can tell whether a
+// ref's provider host is inside a server-directed throttle.
+type HostThrottleChecker interface {
+	ArchiveHostThrottled(platform.RepoRef) bool
+}
+
+// readArchiveRepository asks the provider to decide a repository unknown to
+// the catalog (by ID when the configuration pins one) and its current route.
+// A host inside a server-directed throttle is not read; discovery resumes
+// seeding once the pause expires.
+func (s *Service) readArchiveRepository(
+	ctx context.Context, ref platform.RepoRef, identity db.RepoIdentity,
+) (platform.Repository, error) {
+	if host, ok := s.admission.(HostThrottleChecker); ok && host.ArchiveHostThrottled(ref) {
+		return platform.Repository{}, fmt.Errorf("resolve archive repository %s: provider host is throttled", archiveRepoIdentityKey(ref))
+	}
+	reader, err := s.registry.RepositoryReader(ref.Platform, ref.Host)
+	if err != nil {
+		return platform.Repository{}, fmt.Errorf("resolve archive repository %s: %w", archiveRepoIdentityKey(ref), err)
+	}
+	resolved, err := reader.GetRepository(ctx, ref)
+	if err != nil {
+		return platform.Repository{}, fmt.Errorf("resolve archive repository %s: %w", archiveRepoIdentityKey(ref), err)
+	}
+	if !identity.Key.IsZero() && resolved.Ref.Key != identity.Key {
+		return platform.Repository{}, fmt.Errorf("resolve archive repository %s: %w", archiveRepoIdentityKey(ref), db.ErrRepositoryIdentityChanged)
+	}
+	return resolved, nil
 }
 
 // RetryAuthentication makes credential-blocked repositories eligible after a

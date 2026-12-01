@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -25,6 +26,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/forge/internal/archive"
 	"go.kenn.io/forge/internal/cli/serve"
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/db"
@@ -553,6 +555,181 @@ func testDeferredWildcardDiscovery(t *testing.T, startup bool) {
 	assert.ElementsMatch(t, []string{"one", "two", "three", "four"}, names)
 }
 
+// atomicDiscoveryReader counts reads without a data race, so a duplicate
+// discovery owner shows up as an extra count instead of a race report. When
+// throttleOnFirstList is set, its first list answers with a short throttle.
+type atomicDiscoveryReader struct {
+	mainTestRepositoryReader
+	tracker            *ghclient.RateTracker
+	listed             []platform.Repository
+	throttleOnFirst    time.Duration
+	gets, lists, first atomic.Int32
+}
+
+func (r *atomicDiscoveryReader) GetRepository(ctx context.Context, ref platform.RepoRef) (platform.Repository, error) {
+	r.gets.Add(1)
+	return r.mainTestRepositoryReader.GetRepository(ctx, ref)
+}
+
+func (r *atomicDiscoveryReader) ListRepositories(ctx context.Context, owner string, opts platform.RepositoryListOptions) ([]platform.Repository, error) {
+	r.lists.Add(1)
+	if r.throttleOnFirst > 0 && r.first.Add(1) == 1 {
+		r.tracker.UpdateFromRate(platform.Rate{ThrottleUntil: time.Now().Add(r.throttleOnFirst)})
+		return nil, errors.New("rate limited")
+	}
+	if r.listed != nil {
+		return r.listed, nil
+	}
+	return r.mainTestRepositoryReader.ListRepositories(ctx, owner, opts)
+}
+
+func TestRepeatedDeferredDiscoveryStartsKeepOneOwnerPerHost(t *testing.T) {
+	for _, startup := range []bool{true, false} {
+		name := "late start"
+		if startup {
+			name = "startup"
+		}
+		t.Run(name, func(t *testing.T) {
+			require := require.New(t)
+			assert := assert.New(t)
+			database := dbtest.Open(t)
+			throttle := 5 * time.Second
+			deadline := time.Now().Add(throttle)
+			if startup {
+				require.NoError(database.UpsertPlatformRateLimit("forgejo", "paused.example", "host", "rest", 0, time.Now(), -1, -1, nil, &deadline))
+			}
+			tracker := ghclient.NewPlatformRateTracker(database, "forgejo", "paused.example", "host", "rest")
+			key := ghclient.RateBucketKey("forgejo", "paused.example", "host")
+			paused := &atomicDiscoveryReader{
+				mainTestRepositoryReader: mainTestRepositoryReader{kind: platform.KindForgejo, host: "paused.example"},
+				tracker:                  tracker,
+				listed: []platform.Repository{
+					{Ref: platform.RepoRef{Platform: platform.KindForgejo, Host: "paused.example", Owner: "acme", Name: "one", Key: platform.RepositoryIDKey(1)}},
+					{Ref: platform.RepoRef{Platform: platform.KindForgejo, Host: "paused.example", Owner: "acme", Name: "two", Key: platform.RepositoryIDKey(2)}},
+				},
+			}
+			if !startup {
+				paused.throttleOnFirst = throttle
+			}
+			healthy := &atomicDiscoveryReader{
+				mainTestRepositoryReader: mainTestRepositoryReader{kind: platform.KindGitea, host: "healthy.example"},
+				listed: []platform.Repository{
+					{Ref: platform.RepoRef{Platform: platform.KindGitea, Host: "healthy.example", Owner: "acme", Name: "three", Key: platform.RepositoryIDKey(3)}},
+					{Ref: platform.RepoRef{Platform: platform.KindGitea, Host: "healthy.example", Owner: "acme", Name: "four", Key: platform.RepositoryIDKey(4)}},
+				},
+			}
+			cfg := &config.Config{Host: "127.0.0.1", Port: 8091, Repos: []config.Repo{
+				{Platform: "forgejo", PlatformHost: "paused.example", Owner: "acme", Name: "*"},
+				{Platform: "gitea", PlatformHost: "healthy.example", Owner: "acme", Name: "*"},
+			}}
+			syncer := ghclient.NewSyncerWithRegistry(
+				mustProviderRegistry(t, nil, paused, healthy), database, nil, nil, time.Hour,
+				map[string]*ghclient.RateTracker{key: tracker}, nil,
+			)
+			t.Cleanup(syncer.Stop)
+			srv := server.New(database, syncer, nil, "/", cfg, server.ServerOptions{})
+			t.Cleanup(func() { require.NoError(srv.Shutdown(context.Background())) })
+			loops := newBackgroundLoopHandle(t.Context())
+			t.Cleanup(func() { require.NoError(loops.Stop(context.Background())) })
+
+			if startup {
+				require.NoError(initializeProviderRepositories(t.Context(), srv, syncer, database, nil, loops))
+			} else {
+				resolveStartedProviderHost(t.Context(), srv, syncer, database, platform.KindForgejo, "paused.example", loops)
+			}
+			require.True(tracker.Throttled())
+			// More starts of the same host while it stays deferred must not
+			// add owners.
+			resolveStartedProviderHost(t.Context(), srv, syncer, database, platform.KindForgejo, "paused.example", loops)
+			resolveStartedProviderHost(t.Context(), srv, syncer, database, platform.KindForgejo, "paused.example", loops)
+			require.NoError(initializeProviderRepositories(t.Context(), srv, syncer, database, nil, loops))
+			require.True(tracker.Throttled())
+
+			require.Eventually(func() bool { return len(syncer.TrackedRepos()) == 4 }, 15*time.Second, 10*time.Millisecond)
+			require.Eventually(func() bool { return time.Now().After(deadline.Add(200 * time.Millisecond)) }, 15*time.Second, 10*time.Millisecond)
+			require.NoError(loops.Stop(context.Background()))
+
+			var names []string
+			for _, repo := range syncer.TrackedRepos() {
+				names = append(names, repo.Name)
+			}
+			assert.ElementsMatch([]string{"one", "two", "three", "four"}, names)
+			wantLists := int32(1)
+			if !startup {
+				wantLists = 2 // the throttled first read, then one after expiry
+			}
+			assert.Equal(wantLists, paused.lists.Load(), "one owner reads the paused host once after expiry")
+		})
+	}
+}
+
+func TestStartupSkipsArchiveSeedingReadsOnThrottledHost(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	database := dbtest.Open(t)
+	tracker := ghclient.NewPlatformRateTracker(database, "gitea", "paused.example", "host", "rest")
+	key := ghclient.RateBucketKey("gitea", "paused.example", "host")
+	var pausedGets, healthyGets atomic.Int32
+	paused := &throttlingGetReader{
+		mainTestRepositoryReader: mainTestRepositoryReader{kind: platform.KindGitea, host: "paused.example"},
+		tracker:                  tracker, gets: &pausedGets,
+	}
+	healthy := &throttlingGetReader{
+		mainTestRepositoryReader: mainTestRepositoryReader{kind: platform.KindGitea, host: "healthy.example"},
+		gets:                     &healthyGets,
+	}
+	registry := mustProviderRegistry(t, nil, paused, healthy)
+	cfg := &config.Config{Host: "127.0.0.1", Port: 8091, Repos: []config.Repo{
+		{Platform: "gitea", PlatformHost: "paused.example", Owner: "acme", Name: "one"},
+		{Platform: "gitea", PlatformHost: "paused.example", Owner: "acme", Name: "two"},
+		{Platform: "gitea", PlatformHost: "paused.example", Owner: "acme", Name: "three"},
+		{Platform: "gitea", PlatformHost: "healthy.example", Owner: "acme", Name: "ok"},
+	}}
+	syncer := ghclient.NewSyncerWithRegistry(
+		registry, database, nil, nil, time.Hour,
+		map[string]*ghclient.RateTracker{key: tracker}, nil,
+	)
+	t.Cleanup(syncer.Stop)
+	service, err := archive.NewService(database, registry, syncer, syncer, nil, nil)
+	require.NoError(err)
+	syncer.SetArchiveService(service)
+	srv := server.New(database, syncer, nil, "/", cfg, server.ServerOptions{})
+	t.Cleanup(func() { require.NoError(srv.Shutdown(context.Background())) })
+	loops := newBackgroundLoopHandle(t.Context())
+	t.Cleanup(func() { require.NoError(loops.Stop(context.Background())) })
+
+	require.NoError(initializeProviderRepositories(t.Context(), srv, syncer, database, nil, loops))
+
+	assert.Equal(int32(1), pausedGets.Load(), "the first read throttles the host; archive seeding adds none")
+	assert.Positive(healthyGets.Load(), "the healthy host still resolves")
+	var tracked []string
+	for _, repo := range syncer.TrackedRepos() {
+		tracked = append(tracked, repo.PlatformHost+"/"+repo.Name)
+	}
+	assert.ElementsMatch([]string{
+		"paused.example/one", "paused.example/two", "paused.example/three", "healthy.example/ok",
+	}, tracked)
+}
+
+// throttlingGetReader throttles its host on the first exact read, standing in
+// for a 429 answer, and counts every exact read.
+type throttlingGetReader struct {
+	mainTestRepositoryReader
+	tracker *ghclient.RateTracker
+	gets    *atomic.Int32
+}
+
+func (r *throttlingGetReader) GetRepository(ctx context.Context, ref platform.RepoRef) (platform.Repository, error) {
+	if r.gets.Add(1) == 1 && r.tracker != nil {
+		r.tracker.UpdateFromRate(platform.Rate{ThrottleUntil: time.Now().Add(time.Hour)})
+		return platform.Repository{}, errors.New("rate limited")
+	}
+	repo, err := r.mainTestRepositoryReader.GetRepository(ctx, ref)
+	repo.Ref.Key = platform.RepositoryIDKey(int64(len(ref.Host)*100 + len(ref.Name)))
+	repo.Ref.RepoPath = ref.Owner + "/" + ref.Name
+	return repo, err
+}
+
 func TestWaitForThrottleDeadlineRechecksAnExtendedDeadline(t *testing.T) {
 	require := require.New(t)
 	database := dbtest.Open(t)
@@ -670,7 +847,7 @@ func TestResolveProviderReposUsesCatalogWhileHostThrottled(t *testing.T) {
 					{Platform: string(kind), PlatformHost: "healthy.example", Owner: "acme", Name: "exact"},
 				}}
 				deferred := make(map[string]struct{})
-				repos := resolveProviderRepos(t.Context(), cfg, registry, database, nil, trackers, deferred)
+				repos := resolveProviderReposDeferring(t.Context(), cfg, registry, database, nil, trackers, deferred)
 				if active {
 					require.Contains(deferred, providerHostKey(string(kind), "paused.example"))
 				} else {

@@ -84,6 +84,18 @@ func (s *Syncer) ConfiguredRepositories(context.Context) ([]platform.RepoRef, er
 	return refs, nil
 }
 
+// ArchiveHostThrottled reports whether the ref's provider host is inside a
+// server-directed throttle, so archive seeding adds no reads to it.
+func (s *Syncer) ArchiveHostThrottled(ref platform.RepoRef) bool {
+	repo := RepoRef{Platform: ref.Platform, PlatformHost: ref.Host, Owner: ref.Owner, Name: ref.Name}
+	identity, err := s.archiveIdentityForRepo(repo)
+	if err != nil {
+		return false
+	}
+	tracker := s.hosts().rateTrackers[RateBucketKey(string(ref.Platform), identity.Host, identity.Principal)]
+	return tracker != nil && tracker.Throttled()
+}
+
 func (s *Syncer) Admit(
 	ctx context.Context,
 	ref platform.RepoRef,

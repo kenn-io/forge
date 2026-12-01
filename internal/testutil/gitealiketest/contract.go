@@ -155,10 +155,12 @@ func Run(t *testing.T, adapter Adapter) {
 					wait = 2 * time.Minute
 				}
 				assert.WithinDuration(t, time.Now().Add(wait), *row.ThrottleRetryAt, 3*time.Second)
-				registry, err := platform.NewRegistry(client.Client)
+				healthy := &healthyHostReader{host: "healthy.example"}
+				registry, err := platform.NewRegistry(client.Client, healthy)
 				require.NoError(t, err)
 				repos := []ghsync.RepoRef{
 					{Platform: adapter.Kind, PlatformHost: adapter.Host, Owner: "owner", Name: "one"},
+					{Platform: healthy.Platform(), PlatformHost: healthy.Host(), Owner: "owner", Name: "other"},
 					{Platform: adapter.Kind, PlatformHost: adapter.Host, Owner: "owner", Name: "two"},
 					{Platform: adapter.Kind, PlatformHost: adapter.Host, Owner: "owner", Name: "three"},
 				}
@@ -172,6 +174,7 @@ func Run(t *testing.T, adapter Adapter) {
 				})
 				syncer.SyncWatchedMRs(t.Context())
 				assert.Equal(t, int32(1), requests.Load())
+				assert.Positive(t, healthy.reads.Load())
 			})
 		}
 	})
@@ -695,4 +698,29 @@ func repositoryJSON() []byte {
 		"full_name":"owner/repo",
 		"owner":{"id":2,"login":"owner","full_name":"Owner"}
 	}`)
+}
+
+// healthyHostReader stands in for an unaffected second host. Its host name
+// differs from the adapter's, so it has its own rate tracker bucket.
+type healthyHostReader struct {
+	host  string
+	reads atomic.Int32
+}
+
+func (r *healthyHostReader) Platform() platform.Kind { return platform.KindGitLab }
+
+func (r *healthyHostReader) Host() string { return r.host }
+
+func (r *healthyHostReader) Capabilities() platform.Capabilities {
+	return platform.Capabilities{ReadRepositories: true}
+}
+
+func (r *healthyHostReader) GetRepository(_ context.Context, ref platform.RepoRef) (platform.Repository, error) {
+	r.reads.Add(1)
+	return platform.Repository{Ref: ref}, nil
+}
+
+func (r *healthyHostReader) ListRepositories(context.Context, string, platform.RepositoryListOptions) ([]platform.Repository, error) {
+	r.reads.Add(1)
+	return nil, nil
 }

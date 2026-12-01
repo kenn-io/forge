@@ -1061,12 +1061,12 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 func initializeProviderRepositories(ctx context.Context, srv *server.Server, syncer *ghclient.Syncer, database *db.DB, routers map[string]*ghclient.HostRouter, loops *backgroundLoopHandle) error {
 	deferred := make(map[string]struct{})
 	if err := srv.InitializeProviderRepositories(ctx, func(resolveCtx context.Context, current *config.Config) []ghclient.RepoRef {
-		return resolveProviderRepos(resolveCtx, current, syncer.SyncRegistry(), database, routers, syncer.RateTrackers(), deferred)
+		return resolveProviderReposDeferring(resolveCtx, current, syncer.SyncRegistry(), database, routers, syncer.RateTrackers(), deferred)
 	}); err != nil {
 		return err
 	}
 	for host := range deferred {
-		loops.start(func(discoveryCtx context.Context) {
+		loops.startOwned(host, func(discoveryCtx context.Context) {
 			retryDeferredProviderDiscovery(discoveryCtx, host, syncer.RateTrackers(), srv, syncer, database, routers)
 		})
 	}
@@ -1311,7 +1311,6 @@ func resolveProviderRepos(
 	database *db.DB,
 	githubRouters map[string]*ghclient.HostRouter,
 	trackers map[string]*ghclient.RateTracker,
-	deferred ...map[string]struct{},
 ) []ghclient.RepoRef {
 	set := ghclient.NewExpandedRepoSet()
 	for _, raw := range cfg.Repos {
@@ -1333,9 +1332,6 @@ func resolveProviderRepos(
 			)
 		}
 		if skipDiscovery || err != nil {
-			if len(deferred) > 0 && !cfg.AirplaneMode && tracker != nil && (skipDiscovery || tracker.Throttled()) {
-				deferred[0][providerHostKey(raw.PlatformOrDefault(), raw.PlatformHostOrDefault())] = struct{}{}
-			}
 			if err != nil {
 				slog.Warn("resolve configured repo", "err", err)
 			}
@@ -1369,6 +1365,28 @@ func resolveProviderRepos(
 		}
 	}
 	return set.Refs()
+}
+
+// resolveProviderReposDeferring resolves like resolveProviderRepos and records
+// each host that is still throttled afterward, so one loop per host can
+// rediscover its wildcards once the pause ends.
+func resolveProviderReposDeferring(
+	ctx context.Context,
+	cfg *config.Config,
+	registry *platform.Registry,
+	database *db.DB,
+	githubRouters map[string]*ghclient.HostRouter,
+	trackers map[string]*ghclient.RateTracker,
+	deferred map[string]struct{},
+) []ghclient.RepoRef {
+	repos := resolveProviderRepos(ctx, cfg, registry, database, githubRouters, trackers)
+	for _, raw := range cfg.Repos {
+		tracker := trackers[ghclient.RateBucketKey(raw.PlatformOrDefault(), raw.PlatformHostOrDefault(), "host")]
+		if !cfg.AirplaneMode && tracker != nil && tracker.Throttled() {
+			deferred[providerHostKey(raw.PlatformOrDefault(), raw.PlatformHostOrDefault())] = struct{}{}
+		}
+	}
+	return repos
 }
 
 func retryDeferredProviderDiscovery(

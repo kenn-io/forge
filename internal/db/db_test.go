@@ -2840,13 +2840,18 @@ func TestMigration92ActivitySignalRoundTrip(t *testing.T) {
 
 func TestThrottleDeadlineMigrationUpgrade(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "upgrade.db")
-	raw := migrateToVersionForTest(t, path, 105)
+	raw := migrateToVersionForTest(t, path, 107)
 	_, err := raw.ExecContext(t.Context(), `INSERT INTO forge_rate_limits (platform, platform_host, rate_principal, api_type, requests_hour, hour_start, rate_remaining, rate_limit) VALUES ('forgejo', 'example.test', 'host', 'rest', 3, ?, 50, 100)`, time.Now().UTC())
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
 	database, err := Open(path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	var version int
+	var dirty bool
+	require.NoError(t, database.ReadDB().QueryRowContext(t.Context(), `SELECT version, dirty FROM schema_migrations`).Scan(&version, &dirty))
+	assert.Equal(t, 108, version)
+	assert.False(t, dirty)
 	row, err := database.GetPlatformRateLimit("forgejo", "example.test", "host", "rest")
 	require.NoError(t, err)
 	require.NotNil(t, row)

@@ -392,6 +392,9 @@ func (s *Syncer) syncNotificationsForIdentity(
 		if pageNumber == 1 {
 			lastModified = page.LastModified
 			syncedAt = page.ServerTime
+			if syncedAt.IsZero() {
+				return errors.Join(append(repoErrs, fmt.Errorf("list notifications on %s: missing or invalid response Date", host))...)
+			}
 		}
 		for _, thread := range page.Threads {
 			if thread.ID != "" {
@@ -426,9 +429,6 @@ func (s *Syncer) syncNotificationsForIdentity(
 	}
 
 	complete := len(repoErrs) == 0
-	if syncedAt.IsZero() {
-		syncedAt = startedAt
-	}
 	for _, target := range targets {
 		if err := s.db.UpdateNotificationSyncWatermark(
 			ctx, platformName, host, target.repo.Owner, target.repo.Name,

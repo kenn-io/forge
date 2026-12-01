@@ -2158,6 +2158,11 @@ func (m *mockClient) ListNotifications(ctx context.Context, opts NotificationLis
 	return nil, false, nil
 }
 
+func (m *mockClient) ListNotificationPage(ctx context.Context, opts NotificationListOptions, _ string) (platformgithub.NotificationPage, error) {
+	threads, hasNext, err := m.ListNotifications(ctx, opts)
+	return platformgithub.NotificationPage{Threads: threads, HasNext: hasNext, ServerTime: time.Now().UTC()}, err
+}
+
 func (m *mockClient) GetNotificationThread(ctx context.Context, threadID string) (NotificationThread, error) {
 	m.trackCall()
 	if m.getNotificationThreadFn != nil {
@@ -4218,6 +4223,33 @@ func TestSyncNotificationsReadsNewThreadWhenLocalClockIsFast(t *testing.T) {
 	items := syncActivityItems(t, d, "notification")
 	require.Len(items, 1)
 	require.True(firstServerTime.Equal(watermark.LastSuccessfulSyncAt))
+}
+
+func TestSyncNotificationsMissingServerTimeKeepsWatermark(t *testing.T) {
+	require := require.New(t)
+	d := openTestDB(t)
+	_, err := reposeed.Seed(t.Context(), d, verifiedGitHubRepoIdentity("github.com", "acme", "widget"))
+	require.NoError(err)
+	lastSync := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
+	lastFullSync := lastSync
+	require.NoError(d.UpdateNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", "widget", lastSync, &lastFullSync))
+	client := &conditionalNotificationClient{
+		mockClient: &mockClient{},
+		listNotificationPageFn: func(_ context.Context, _ NotificationListOptions, _ string) (platformgithub.NotificationPage, error) {
+			return platformgithub.NotificationPage{}, nil
+		},
+	}
+	syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil,
+		[]RepoRef{{Owner: "acme", Name: "widget", PlatformHost: "github.com"}}, time.Minute, nil, nil)
+
+	err = syncer.SyncNotifications(t.Context())
+	require.ErrorContains(err, "missing or invalid response Date")
+	watermark, err := d.GetNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", "widget")
+	require.NoError(err)
+	require.NotNil(watermark)
+	require.True(lastSync.Equal(watermark.LastSuccessfulSyncAt))
+	require.NotNil(watermark.LastFullSyncAt)
+	require.True(lastFullSync.Equal(*watermark.LastFullSyncAt))
 }
 
 func TestSyncNotificationsUsesPersistedSinceWatermark(t *testing.T) {
@@ -23075,7 +23107,7 @@ func TestSyncNotificationsListsOncePerIdentityAndSkipsUnchangedInbox(t *testing.
 				return platformgithub.NotificationPage{NotModified: true}, nil
 			}
 			if opts.Participating {
-				return platformgithub.NotificationPage{LastModified: lastModified}, nil
+				return platformgithub.NotificationPage{LastModified: lastModified, ServerTime: time.Now().UTC()}, nil
 			}
 			var threads []NotificationThread
 			for _, name := range []string{"widget", "gadget", "untracked"} {

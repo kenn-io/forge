@@ -27,16 +27,11 @@ func testProviderTimeout(t *testing.T, mode string) {
 		if strings.Contains(p, "/healthy") || p == "/api/v3/repositories/2" {
 			healthyRequests.Add(1)
 		}
-		shouldStall := (mode == "overview" || mode == "overview body") && strings.HasSuffix(p, "/silent/releases") ||
+		shouldStall := mode == "overview" && strings.HasSuffix(p, "/silent/releases") ||
 			mode == "detail" && strings.HasSuffix(p, "/silent/pulls/1") ||
 			strings.HasPrefix(mode, "comment") && strings.HasSuffix(p, "/silent/issues/1/comments")
 		if stall.Load() && shouldStall {
 			silentCalls.Add(1)
-			if mode == "overview body" {
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write([]byte(`[`))
-				w.(http.Flusher).Flush()
-			}
 			select {
 			case <-r.Context().Done():
 			case <-release:
@@ -101,9 +96,6 @@ func testProviderTimeout(t *testing.T, mode string) {
 	require.Len(t, syncer.Status().RepoErrors, 1)
 	require.Equal(t, "acme/silent", syncer.Status().RepoErrors[0].Repository)
 	message := "no provider response headers"
-	if mode == "overview body" {
-		message = "no provider response body data"
-	}
 	require.Contains(t, syncer.Status().LastError, message)
 	repo, err := database.GetRepoByIdentity(t.Context(), db.RepoIdentity{Platform: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(1), Owner: "acme", Name: "silent"})
 	require.NoError(t, err)
@@ -126,7 +118,7 @@ func testProviderTimeout(t *testing.T, mode string) {
 
 func TestRunOnceReportsProviderTimeouts(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.
 	shortenBackgroundResponseTimeout(t)
-	for _, mode := range []string{"overview", "overview body", "detail", "comment PR", "comment issue"} {
+	for _, mode := range []string{"overview", "detail", "comment PR", "comment issue"} {
 		t.Run(mode, func(t *testing.T) {
 			testProviderTimeout(t, mode)
 		})

@@ -358,9 +358,7 @@ func (b *backgroundResponseBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
 	if !wait.Stop() && err != nil && !errors.Is(err, io.EOF) {
 		err = fmt.Errorf("no provider response body data within %s: %w", b.timeout, context.DeadlineExceeded)
-		if b.ctx.Err() == nil {
-			recordRepoResponseTimeout(b.ctx, err)
-		}
+		recordRepoResponseTimeout(b.ctx, err)
 	}
 	return n, err
 }

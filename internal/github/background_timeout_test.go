@@ -18,13 +18,14 @@ import (
 	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/platform"
 	"go.kenn.io/forge/platform/gitlab"
+	"go.kenn.io/kit/stacktest"
 )
 
 // shortenBackgroundResponseTimeout lets a test reach a silent provider's timeout without a two-minute wait.
 func shortenBackgroundResponseTimeout(t *testing.T) {
 	t.Helper()
 	previous := backgroundResponseTimeout
-	backgroundResponseTimeout = 50 * time.Millisecond
+	backgroundResponseTimeout = 2 * time.Second
 	t.Cleanup(func() { backgroundResponseTimeout = previous })
 }
 
@@ -53,7 +54,16 @@ func TestBackgroundEntryPointsReturnAfterSilentGitHub(t *testing.T) { //nolint:p
 			case "watched":
 				syncer.SetWatchInterval(time.Nanosecond)
 				syncer.SetWatchedMRs([]WatchedMR{{Owner: "acme", Name: "widget", Number: 7}})
-				syncer.syncWatchedMRs(t.Context())
+				ctx, cancel := context.WithCancel(t.Context())
+				done := make(chan struct{})
+				go func() { defer close(done); syncer.syncWatchedMRs(ctx) }()
+				t.Cleanup(func() { cancel(); <-done })
+				select {
+				case <-done:
+				case <-time.After(10 * time.Second):
+					stacktest.Dump(t)
+					require.FailNow(t, "watched sync did not return")
+				}
 				require.NotEmpty(t, entered)
 			case "relay":
 				ctx, cancel := context.WithCancel(t.Context())

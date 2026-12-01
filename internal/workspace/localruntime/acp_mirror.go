@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -417,4 +418,65 @@ func MirroredTranscriptHasMessages(agent, path string) bool {
 			return false
 		}
 	}
+}
+
+// MirroredTranscriptIsRoborev reports whether path carries roborev's transcript
+// provenance marker (Claude's entrypoint or Codex's session_meta thread_source).
+// This keeps automated roborev review sessions out of Forge workspaces even when
+// an older hook binary or stripped environment reports them.
+func MirroredTranscriptIsRoborev(agent, path string) bool {
+	if path == "" || (agent != "claude" && agent != "codex") {
+		return false
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		return false
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	br := bufio.NewReader(file)
+	const maxHeaderLines = 64
+	for range maxHeaderLines {
+		line, readErr := br.ReadBytes('\n')
+		trimmed := bytes.TrimSpace(line)
+		if len(trimmed) > 0 {
+			switch agent {
+			case "claude":
+				var rec struct {
+					Type       string `json:"type"`
+					Entrypoint string `json:"entrypoint"`
+				}
+				if json.Unmarshal(trimmed, &rec) == nil {
+					if entrypoint := strings.TrimSpace(rec.Entrypoint); entrypoint != "" {
+						return strings.EqualFold(entrypoint, "roborev")
+					}
+					if rec.Type == "user" || rec.Type == "assistant" {
+						return false
+					}
+				}
+			case "codex":
+				var rec struct {
+					Type    string `json:"type"`
+					Payload struct {
+						ThreadSource string `json:"thread_source"`
+					} `json:"payload"`
+				}
+				if json.Unmarshal(trimmed, &rec) == nil {
+					if rec.Type == "session_meta" {
+						return strings.EqualFold(strings.TrimSpace(rec.Payload.ThreadSource), "roborev")
+					}
+					if rec.Type == "event_msg" || rec.Type == "response_item" {
+						return false
+					}
+				}
+			}
+		}
+		if readErr != nil {
+			return false
+		}
+	}
+	return false
 }

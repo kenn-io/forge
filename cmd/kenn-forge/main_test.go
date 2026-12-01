@@ -58,6 +58,13 @@ func TestMain(m *testing.M) {
 			panic(err)
 		}
 	}
+	if os.Getenv("GO_WANT_HELPER_PROCESS") != "1" {
+		for _, name := range []string{roborevHookSuppressEnv, claudeEntrypointEnv} {
+			if err := os.Unsetenv(name); err != nil {
+				panic(err)
+			}
+		}
+	}
 	forgeBuildDir = filepath.Join(runtimeDir, "binaries")
 	if err := os.Mkdir(forgeBuildDir, 0o700); err != nil {
 		panic(err)

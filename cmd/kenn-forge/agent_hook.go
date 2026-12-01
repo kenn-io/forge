@@ -24,8 +24,10 @@ import (
 )
 
 const (
-	agentHookSource = "kenn-forge-agent-activity"
-	agentHookMarker = "--source " + agentHookSource
+	agentHookSource        = "kenn-forge-agent-activity"
+	agentHookMarker        = "--source " + agentHookSource
+	roborevHookSuppressEnv = "ROBOREV_AGENT_HOOK_SUPPRESS"
+	claudeEntrypointEnv    = "CLAUDE_CODE_ENTRYPOINT"
 )
 
 var errAgentHookResponse = errors.New("daemon failed to record agent hook")
@@ -49,15 +51,31 @@ func receiveAgentHook(
 	}
 	integration, err := agenthook.ParseAgent(agent)
 	if err == nil {
-		handler := agentHookRelay{
+		var handler agenthook.Handler = agentHookRelay{
 			agent:      integration,
 			configPath: configPath,
+		}
+		if insideRoborevAgent(integration) {
+			handler = agenthook.NoopHandler{}
 		}
 		if err := agenthook.Handle(ctx, integration, stdin, stdout, handler); errors.Is(err, errAgentHookResponse) {
 			return err
 		}
 	}
 	return nil
+}
+
+// insideRoborevAgent reports whether this hook runs inside an agent that
+// roborev launched for a review, synthesis, classification, or fix. Those
+// sessions are roborev's own work, so Forge hooks stay quiet rather than
+// reporting activity, injecting workspace context, or adopting them into
+// workspaces.
+func insideRoborevAgent(agent agenthook.Agent) bool {
+	if strings.TrimSpace(os.Getenv(roborevHookSuppressEnv)) != "" {
+		return true
+	}
+	return agent == agenthook.AgentClaude &&
+		strings.EqualFold(strings.TrimSpace(os.Getenv(claudeEntrypointEnv)), "roborev")
 }
 
 type agentHookRelay struct {

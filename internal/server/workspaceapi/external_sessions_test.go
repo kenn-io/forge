@@ -440,6 +440,33 @@ func TestExternalSessionsThatAreNotAdopted(t *testing.T) {
 		require.NoError(t, err)
 		assert.Len(t, workspaces, 1)
 	})
+	t.Run("a roborev Claude session", func(t *testing.T) {
+		f := newExternalSessionFixture(t)
+		require.NoError(t, os.WriteFile(f.transcript, []byte(
+			`{"type":"session-owner","sessionId":"review-claude"}`+"\n"+
+				`{"type":"attachment","entrypoint":"roborev","sessionId":"review-claude"}`+"\n"+
+				`{"type":"user","entrypoint":"roborev","message":{"role":"user","content":"Review this diff"}}`+"\n",
+		), 0o600))
+		f.openPull(t, "feature/login", f.head)
+		f.hook(t, "claude", "review-claude", "UserPromptSubmit", runningAgentHeaders())
+		f.pass(t)
+		workspaces, err := f.database.ListWorkspaces(t.Context())
+		require.NoError(t, err)
+		assert.Empty(t, workspaces)
+	})
+	t.Run("a roborev Codex session", func(t *testing.T) {
+		f := newExternalSessionFixture(t)
+		require.NoError(t, os.WriteFile(f.transcript, []byte(
+			`{"timestamp":"2026-01-02T03:04:05Z","type":"session_meta","payload":{"source":"exec","thread_source":"roborev"}}`+"\n"+
+				`{"timestamp":"2026-01-02T03:04:05Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"u1","content":[{"type":"Text","text":"Review this diff"}]}}}`+"\n",
+		), 0o600))
+		f.openPull(t, "feature/login", f.head)
+		f.hook(t, "codex", "review-codex", "UserPromptSubmit", runningAgentHeaders())
+		f.pass(t)
+		workspaces, err := f.database.ListWorkspaces(t.Context())
+		require.NoError(t, err)
+		assert.Empty(t, workspaces)
+	})
 }
 
 func TestAgentThatDiedWithoutSessionEndIsSeenAsGone(t *testing.T) {

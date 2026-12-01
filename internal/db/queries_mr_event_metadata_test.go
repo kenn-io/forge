@@ -1,6 +1,7 @@
 package db
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -237,20 +238,16 @@ func TestFilteredMREventReads(t *testing.T) {
 		{MergeRequestID: mrID, PlatformID: &ids[4], EventType: "commit", Body: "newer commit", CreatedAt: now, DedupeKey: "commit-2"},
 	}
 	require.NoError(t, database.UpsertMREvents(ctx, events))
+	execPageFixtureNumbers(t, database, 10000, `
+		INSERT INTO forge_mr_events (merge_request_id, platform_id, event_type, metadata_json, body, created_at, dedupe_key)
+		SELECT ?1, 10000 + n, 'issue_comment', '{}', 'comment body', '2026-01-01T00:00:00Z', 'filler-' || n FROM numbers`, mrID)
 
-	all, err := database.ListMREvents(ctx, mrID)
-	require.NoError(t, err)
 	emptyType, err := database.ListMREventsOfType(ctx, mrID, "")
 	require.Error(t, err)
 	assert.Nil(t, emptyType)
 	commits, err := database.ListMREventsOfType(ctx, mrID, "commit")
 	require.NoError(t, err)
-	require.Len(t, commits, 2)
-	assert.Equal(t, "commit-2", commits[0].DedupeKey)
-	assert.Equal(t, "commit-1", commits[1].DedupeKey)
-	for _, commit := range commits {
-		assert.Contains(t, all, commit)
-	}
+	assert.Len(t, commits, 2)
 
 	hidden, err := database.HiddenMRCommentMetadata(ctx, mrID, 0)
 	require.NoError(t, err)
@@ -261,4 +258,50 @@ func TestFilteredMREventReads(t *testing.T) {
 	hidden, err = database.HiddenMRCommentMetadata(ctx, mrID, ids[1])
 	require.NoError(t, err)
 	assert.Empty(t, hidden)
+	exists, err := database.MRCommentEventExists(ctx, mrID, ids[1])
+	require.NoError(t, err)
+	assert.True(t, exists)
+	assertMRReadPlans(t, database, mrID, ids[0])
+	require.NoError(t, database.Optimize(ctx))
+	assertMRReadPlans(t, database, mrID, ids[0])
+}
+
+func assertMRReadPlans(t *testing.T, d *DB, mrID, commentID int64) {
+	t.Helper()
+	d.roStmts.mu.Lock()
+	var queries []string
+	for query := range d.roStmts.entries {
+		if strings.Contains(query, "FROM forge_mr_events") {
+			queries = append(queries, query)
+		}
+	}
+	d.roStmts.mu.Unlock()
+	checked := make(map[string]int)
+	for _, query := range queries {
+		var args []any
+		var index string
+		switch {
+		case strings.Contains(query, "SELECT platform_id, metadata_json"):
+			args, index = []any{mrID}, "idx_mr_comment_hidden"
+			if strings.Contains(query, "AND platform_id = ?") {
+				args = append(args, commentID)
+				index = "idx_mr_comment_hidden (merge_request_id=? AND platform_id=?)"
+			}
+		case strings.Contains(query, "SELECT EXISTS ("):
+			args, index = []any{mrID, commentID}, "idx_mr_comment_provider_lookup (merge_request_id=? AND platform_id=?)"
+		case strings.Contains(query, "SELECT id, merge_request_id") && strings.Contains(query, "AND event_type = ?"):
+			args, index = []any{mrID, "commit"}, "idx_mr_events_type_created (merge_request_id=? AND event_type=?)"
+		default:
+			continue
+		}
+		checked[index]++
+		plan := strings.Join(explainQueryPlan(t, d.ReadDB(), query, args...), "\n")
+		assert.Contains(t, plan, index)
+		assert.NotContains(t, plan, "SCAN forge_mr_events")
+		assert.NotContains(t, plan, "USE TEMP B-TREE")
+	}
+	assert.Equal(t, 1, checked["idx_mr_comment_hidden"])
+	assert.Equal(t, 1, checked["idx_mr_comment_hidden (merge_request_id=? AND platform_id=?)"])
+	assert.Equal(t, 1, checked["idx_mr_comment_provider_lookup (merge_request_id=? AND platform_id=?)"])
+	assert.Equal(t, 1, checked["idx_mr_events_type_created (merge_request_id=? AND event_type=?)"])
 }

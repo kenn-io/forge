@@ -958,7 +958,10 @@ func TestQuotaTransportGraphQLRetryAfterDeadlines(t *testing.T) {
 		{"http date", now.Add(time.Hour).Format(http.TimeFormat), now.Add(time.Hour)},
 		{"past", now.Add(-time.Hour).Format(http.TimeFormat), time.Time{}},
 		{"invalid", "invalid", time.Time{}},
-		{"long", "63072000", now.Add(63072000 * time.Second)},
+		{"negative overflow", "-2000000000000", time.Time{}},
+		{"long", "63072000", now.Add(time.Hour)},
+		{"overflow", "2000000000000", now.Add(time.Hour)},
+		{"future date", now.Add(2 * time.Hour).Format(http.TimeFormat), now.Add(time.Hour)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			registry := NewQuotaRegistry()

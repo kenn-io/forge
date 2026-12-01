@@ -1530,6 +1530,24 @@ func TestGraphQLQueryErrorRetriesSmallerPage(t *testing.T) {
 	assert.Equal(t, []int{10, 5}, pages)
 }
 
+func TestGraphQLRetryAfterAllowsUserRefresh(t *testing.T) {
+	registry := NewQuotaRegistry()
+	registry.observeGraphQLWait(quotaTestApp, http.Header{"Retry-After": {"120"}}, http.StatusForbidden)
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"data":{"repository":{"pullRequests":{"totalCount":0,"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}`)
+	}))
+	defer server.Close()
+	fetcher := NewGraphQLFetcher(testTokenSource("token"), "github.com", nil, nil,
+		WithGraphQLEndpointForTesting(server.URL), WithGraphQLQuotaAccounting(registry, quotaTestApp))
+	ctx := WithUserRefresh(WithSyncBudget(t.Context()))
+	_, err := fetcher.FetchRepoPRs(ctx, "owner", "repo", false)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, calls.Load())
+}
+
 func TestGraphQLRetryAfterPausesClientTimeline(t *testing.T) {
 	registry := NewQuotaRegistry()
 	registry.observeGraphQLWait(quotaTestApp, http.Header{"Retry-After": {"120"}}, http.StatusForbidden)

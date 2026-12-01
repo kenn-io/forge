@@ -181,11 +181,17 @@ func reconcileArchiveProviderAttempt(
 }
 
 // WithSyncBudget marks a context so that HTTP calls made with
-// it count against the sync budget. Background sync entry points
-// (RunOnce, syncWatchedMRs) inject this; user-initiated server
-// handler paths do not.
+// it count against the sync budget. Background sync and UI-initiated
+// refreshes use it to account for provider calls.
 func WithSyncBudget(ctx context.Context) context.Context {
 	return context.WithValue(ctx, syncBudgetKey{}, true)
+}
+
+type userRefreshKey struct{}
+
+// WithUserRefresh marks refresh work requested by the UI while retaining its sync budget.
+func WithUserRefresh(ctx context.Context) context.Context {
+	return context.WithValue(ctx, userRefreshKey{}, true)
 }
 
 func IsSyncBudgetContext(ctx context.Context) bool {

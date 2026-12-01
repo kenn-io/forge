@@ -244,8 +244,8 @@ func (s *Syncer) SetOnStatusChange(fn func(status *SyncStatus)) {
 }
 
 // SetOnNotificationSyncComplete registers a callback invoked after each
-// notification sync run finishes. Register it before Start so it is never
-// assigned concurrently with a running sidecar sync.
+// notification sync run finishes or a queued read refreshes a notification.
+// Register it before Start so it is never assigned concurrently with a running sync.
 func (s *Syncer) SetOnNotificationSyncComplete(fn func()) {
 	s.onNotificationSyncComplete = fn
 }

@@ -1199,6 +1199,9 @@ func (s *Syncer) persistOrReopenNotificationAck(
 	committed, err := s.persistReopenedNotification(
 		ctx, host, notification, remote, forceUnread,
 	)
+	if committed && s.onNotificationSyncComplete != nil {
+		s.onNotificationSyncComplete()
+	}
 	if err != nil || committed {
 		return err
 	}

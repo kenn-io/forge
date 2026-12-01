@@ -3681,12 +3681,15 @@ func TestNotificationLostMarkReadResponse(t *testing.T) {
 				},
 			}
 			syncer = NewSyncer(map[string]Client{"github.com": mc}, d, nil, []RepoRef{{Owner: "acme", Name: "widget", PlatformHost: "github.com"}}, time.Minute, nil, nil)
+			refreshes := 0
+			syncer.SetOnNotificationSyncComplete(func() { refreshes++ })
 			require.NoError(syncer.ProcessQueuedNotificationReads(t.Context(), platform.KindGitHub, "github.com", 10))
 			require.Equal(1, marks)
 			if path == "retry" {
 				_, err = d.WriteDB().ExecContext(t.Context(), `UPDATE forge_notification_items SET source_ack_next_attempt_at = NULL WHERE id = ?`, items[0].ID)
 				require.NoError(err)
 				require.NoError(syncer.ProcessQueuedNotificationReads(t.Context(), platform.KindGitHub, "github.com", 10))
+				assert.Equal(1, refreshes)
 			} else {
 				require.NoError(syncer.SyncNotifications(t.Context()))
 			}

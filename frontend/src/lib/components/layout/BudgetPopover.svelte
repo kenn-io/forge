@@ -30,11 +30,35 @@
     });
   });
 
+  type QuotaEntryIdentity = {
+    platform_host?: string;
+    principal_label?: string;
+    provider?: string;
+    rate_principal?: string;
+  };
+
+  const LOCAL_GUARD_HINT = "Local guard for background refresh; provider quota above is separate.";
+  const QUOTA_SORT_OPTIONS: Intl.CollatorOptions = { sensitivity: "base", numeric: true };
+
+  // JSON objects from the Go server can serialize map keys in arbitrary order
+  // across refreshes. Sort both sections with the same key comparator so rows
+  // never jump during live updates and App sync limit matches Provider quota.
+  function compareQuotaEntries(
+    [keyA, a]: [string, QuotaEntryIdentity],
+    [keyB, b]: [string, QuotaEntryIdentity],
+  ): number {
+    return (
+      (a.platform_host || keyA).localeCompare(b.platform_host || keyB, undefined, QUOTA_SORT_OPTIONS) ||
+      (a.provider || "").localeCompare(b.provider || "", undefined, QUOTA_SORT_OPTIONS) ||
+      (a.principal_label || "").localeCompare(b.principal_label || "", undefined, QUOTA_SORT_OPTIONS) ||
+      (a.rate_principal || "").localeCompare(b.rate_principal || "", undefined, QUOTA_SORT_OPTIONS) ||
+      keyA.localeCompare(keyB, undefined, QUOTA_SORT_OPTIONS)
+    );
+  }
+
   // One entry per credential principal. GitHub meters each principal
   // separately, so a host with an App installation and a PAT shows two.
-  function poolEntries() {
-    return Object.entries(providerPools);
-  }
+  const poolEntries = $derived(Object.entries(providerPools).sort(compareQuotaEntries));
 
   function githubUserHandle(label: string): string {
     return label.startsWith("GitHub user ") ? label.slice("GitHub user ".length) : "";
@@ -101,9 +125,11 @@
 
   // Local ceilings are kenn-forge's own hourly guard, not GitHub quota, so
   // they render in their own section rather than beside the provider pools.
-  function ceilingEntries() {
-    return Object.entries(localCeilings).filter(([, ceiling]) => ceiling.limit > 0);
-  }
+  const ceilingEntries = $derived(
+    Object.entries(localCeilings)
+      .filter(([, ceiling]) => ceiling.limit > 0)
+      .sort(compareQuotaEntries),
+  );
 
   function ceilingRatio(value: number, limit: number): number {
     if (limit <= 0) return 0;
@@ -132,7 +158,7 @@
 >
   <div class="popover-header">Provider quota</div>
 
-  {#each poolEntries() as [poolKey, pool], i (poolKey)}
+  {#each poolEntries as [poolKey, pool], i (poolKey)}
     {@const userHandle = githubUserHandle(pool.principal_label)}
     {#if i > 0}
       <div class="popover-divider"></div>
@@ -196,12 +222,12 @@
     </div>
   {/each}
 
-  {#if ceilingEntries().length > 0}
+  {#if ceilingEntries.length > 0}
     <div class="popover-section-divider"></div>
     <div class="popover-header local-ceiling-header">App sync limit</div>
-    {#each ceilingEntries() as [key, ceiling] (key)}
+    {#each ceilingEntries as [key, ceiling] (key)}
       <div class="ceiling-section">
-        {#if ceilingEntries().length > 1}
+        {#if ceilingEntries.length > 1}
           {@const userHandle = githubUserHandle(ceiling.principal_label)}
           <div class="ceiling-identity">
             <span>{ceiling.platform_host || key}:</span>
@@ -212,7 +238,7 @@
             {/if}
           </div>
         {/if}
-        <div class="budget-row budget-row--ceiling">
+        <div class="budget-row budget-row--ceiling" title={LOCAL_GUARD_HINT}>
           <span class="row-label">Process guard</span>
           <span class="row-bar-cell">
             <span
@@ -242,15 +268,15 @@
               style:color={syncBudgetColor(ceiling.spent, ceiling.limit)}
             >{formatCompact(ceiling.spent)}</span> / {formatCompact(ceiling.limit)} <span class="row-unit">requests</span>
           </span>
-          <span class="row-note">
-            {#if ceiling.spent >= ceiling.limit}
+          {#if ceiling.spent >= ceiling.limit}
+            <span class="row-note">
               app sync paused · request limit reached{#if resetText(ceiling.reset_at)} · {resetText(ceiling.reset_at)}{/if}
-            {:else if backgroundRefreshPaused(ceiling)}
+            </span>
+          {:else if backgroundRefreshPaused(ceiling)}
+            <span class="row-note">
               background refresh paused · {formatCompact(Math.max(ceiling.limit - ceiling.spent, 0))} requests left before app sync pauses{#if resetText(ceiling.reset_at)} · {resetText(ceiling.reset_at)}{/if}
-            {:else}
-              Local guard for background refresh; provider quota above is separate.
-            {/if}
-          </span>
+            </span>
+          {/if}
         </div>
       </div>
     {/each}

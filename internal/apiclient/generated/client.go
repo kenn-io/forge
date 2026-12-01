@@ -73549,6 +73549,7 @@ type WorkspaceChat struct {
 	Exited                bool                   `json:"exited"`
 	ExternalAwaitingInput *bool                  `json:"externalAwaitingInput,omitempty"`
 	ExternalReadOnly      *bool                  `json:"externalReadOnly,omitempty"`
+	ExternalUnlinked      *bool                  `json:"externalUnlinked,omitempty"`
 	LastMessageID         *string                `json:"lastMessageId,omitempty"`
 	MessageCount          *int64                 `json:"messageCount,omitempty"`
 	MessageCursor         *int64                 `json:"messageCursor,omitempty"`

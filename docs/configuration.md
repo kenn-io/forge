@@ -699,6 +699,23 @@ unavailable, Forge never falls back to this Forge; instead, the page offers the
 machines that are available. See
 [Choose where new workspaces run](federated-fleet.md#choose-where-new-workspaces-run).
 
+### Adopting external agents
+
+By default, Forge tracks only workspaces you create inside Forge. To have Forge
+adopt an agent you started in an external terminal (including Herdr panes and
+T3 Code threads) once its Git worktree holds the head of an open pull request,
+enable `adopt_external_agents`:
+
+```toml
+[workspaces]
+adopt_external_agents = true
+```
+
+Deleting an adopted workspace removes only the Forge record and leaves the
+worktree, branch, and running agent intact. See
+[Continue an agent you started elsewhere](workflows/workspaces.md#continue-an-agent-you-started-elsewhere)
+for supported clients, `PATH` requirements, and session continuation rules.
+
 ## Workspace terminals and tmux
 
 Workspace terminals and agent sessions run on a dedicated tmux server using the

@@ -36,6 +36,7 @@ nav = [
     {"GitHub CLI shim" = "gh-shim.md"},
   ]},
   {"Archive" = "archive.md"},
+  {"Changelog" = "changelog.md"},
   {"Troubleshooting" = "troubleshooting.md"},
 ]
 

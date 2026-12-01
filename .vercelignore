@@ -6,6 +6,7 @@
 /docs/*
 !/docs/activity-relay.md
 !/docs/archive.md
+!/docs/changelog.md
 !/docs/commands.md
 !/docs/configuration.md
 !/docs/devboxes.md

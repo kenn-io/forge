@@ -88,34 +88,30 @@ type Manager struct {
 	// ensureWG tracks flight goroutines, which outlive their callers.
 	ensureWG sync.WaitGroup
 
-	repoBrowserRefreshSF singleflight.Group
-	repoBrowserMu        sync.Mutex
-	repoBrowserRepos     map[string]RepoBrowserRepoRef
+	repoBrowserRefreshSF   singleflight.Group
+	repoBrowserMu          sync.Mutex
+	repoBrowserRepos       map[string]RepoBrowserRepoRef
+	repoBrowserUnshallowed map[string]struct{}
 
 	// ancestryVisitBudget overrides maxAncestryVisits when positive; tests
 	// use it to exercise the budget without building enormous histories.
-	ancestryVisitBudget  int
-	repoBrowserBarrierMu sync.Mutex
-	repoBrowserBarriers  map[string]*repoBrowserBarrier
-	transportPolicyMu    sync.RWMutex
-	allowInsecureHTTP    map[string]struct{}
-	blockRemoteNetwork   bool
+	ancestryVisitBudget int
+	transportPolicyMu   sync.RWMutex
+	allowInsecureHTTP   map[string]struct{}
+	blockRemoteNetwork  bool
 
-	// Deterministic synchronization and failure-injection hooks for
-	// repository-browser concurrency tests and clone cleanup tests. Tests set
-	// these before starting goroutines.
-	repoBrowserReadWaitingForTest    func(string)
-	repoBrowserAfterReadLockForTest  func(string)
-	publishRepoBrowserStagingForTest func(string, string) error
-	removeCloneAsideForTest          func(string) error
+	// Deterministic failure-injection hook for clone cleanup tests. Tests set
+	// this before starting goroutines.
+	removeCloneAsideForTest func(string) error
 }
 
 type ensureCloneFlight struct {
-	done     chan struct{}
-	released chan struct{}
-	err      error
-	complete bool
-	waiters  int
+	done         chan struct{}
+	released     chan struct{}
+	err          error
+	complete     bool
+	branchesOnly bool
+	waiters      int
 }
 
 // cloneValidationError marks a slot whose fetch succeeded but whose
@@ -196,12 +192,12 @@ func requireCredentialSource(ctx context.Context, source tokenauth.Source, owner
 // means all operations proceed without auth.
 func New(baseDir string, routes RouteResolver) *Manager {
 	return &Manager{
-		baseDir:             baseDir,
-		routes:              routes,
-		ensureFlights:       make(map[string]*ensureCloneFlight),
-		repoBrowserRepos:    make(map[string]RepoBrowserRepoRef),
-		repoBrowserBarriers: make(map[string]*repoBrowserBarrier),
-		allowInsecureHTTP:   make(map[string]struct{}),
+		baseDir:                baseDir,
+		routes:                 routes,
+		ensureFlights:          make(map[string]*ensureCloneFlight),
+		repoBrowserRepos:       make(map[string]RepoBrowserRepoRef),
+		repoBrowserUnshallowed: make(map[string]struct{}),
+		allowInsecureHTTP:      make(map[string]struct{}),
 	}
 }
 
@@ -596,14 +592,30 @@ func (m *Manager) ensureCloneInNamespaceValidated(
 		}
 		return nil
 	}
-	started, flight, err := m.awaitEnsureCloneFlight(ctx, key, run, validate)
-	if err != nil {
-		if started {
+	retriedValidation := false
+	for {
+		started, flight, err := m.awaitEnsureCloneFlight(ctx, key, run, validate, false)
+		if err == nil {
+			if !started && refresh && flight.branchesOnly {
+				// This caller joined a cold browser clone that skipped refs/pull/*.
+				// Wait for that flight to release, then retry until a full fetch runs.
+				if err := waitEnsureCloneFlightReleased(ctx, flight); err != nil {
+					return err
+				}
+				if err := validateEnsureCloneCaller(ctx, validate); err != nil {
+					return err
+				}
+				continue
+			}
+			return nil
+		}
+		if started || retriedValidation {
 			return err
 		}
 		if _, ok := errors.AsType[*cloneValidationError](err); !ok {
 			return err
 		}
+		retriedValidation = true
 		// The starter's route lost ownership and its failed validation
 		// removed the fetched clone, but this caller's route may still own
 		// the path. Wait for every joined caller to finish validation, then
@@ -614,11 +626,7 @@ func (m *Manager) ensureCloneInNamespaceValidated(
 		if err := validateEnsureCloneCaller(ctx, validate); err != nil {
 			return err
 		}
-		if _, _, err := m.awaitEnsureCloneFlight(ctx, key, run, validate); err != nil {
-			return err
-		}
 	}
-	return nil
 }
 
 type cloneRefState struct {
@@ -882,8 +890,9 @@ func (m *Manager) removeCloneAside(clonePath string) error {
 func (m *Manager) awaitEnsureCloneFlight(
 	ctx context.Context, key string, run func() error,
 	validate func(context.Context) error,
+	branchesOnly bool,
 ) (bool, *ensureCloneFlight, error) {
-	flight, started := m.joinEnsureCloneFlight(key, run)
+	flight, started := m.joinEnsureCloneFlight(key, run, branchesOnly)
 	defer m.leaveEnsureCloneFlight(key, flight)
 	select {
 	case <-flight.done:
@@ -900,6 +909,7 @@ func (m *Manager) awaitEnsureCloneFlight(
 func (m *Manager) joinEnsureCloneFlight(
 	key string,
 	run func() error,
+	branchesOnly bool,
 ) (*ensureCloneFlight, bool) {
 	m.ensureMu.Lock()
 	if m.ensureFlights == nil {
@@ -914,7 +924,8 @@ func (m *Manager) joinEnsureCloneFlight(
 		return flight, false
 	}
 	flight := &ensureCloneFlight{
-		done: make(chan struct{}), released: make(chan struct{}), waiters: 1,
+		done: make(chan struct{}), released: make(chan struct{}),
+		branchesOnly: branchesOnly, waiters: 1,
 	}
 	m.ensureFlights[key] = flight
 	m.ensureMu.Unlock()

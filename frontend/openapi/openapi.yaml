@@ -12825,6 +12825,8 @@ components:
           type: boolean
         externalReadOnly:
           type: boolean
+        externalUnlinked:
+          type: boolean
         lastMessageId:
           type: string
         messageCount:

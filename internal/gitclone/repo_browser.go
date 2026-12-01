@@ -4,8 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -26,7 +24,6 @@ import (
 
 	"go.kenn.io/forge/internal/procutil"
 	"golang.org/x/sync/errgroup"
-	"golang.org/x/sync/semaphore"
 )
 
 const (
@@ -36,6 +33,10 @@ const (
 	RepoBrowserLastChangedBatchMax = 250
 	RepoBrowserLastChangedLogLimit = 500
 	RepoBrowserHistoryLimit        = 50
+	repoBrowserMarkerFile          = ".kenn-forge-repo-browser"
+	repoBrowserTagRefNamespace     = "refs/kenn-forge/repo-browser/tags"
+	repoBrowserTagRefPrefix        = repoBrowserTagRefNamespace + "/"
+	repoBrowserTagRefspec          = "+refs/tags/*:" + repoBrowserTagRefPrefix + "*"
 )
 
 var (
@@ -45,63 +46,6 @@ var (
 	ErrUnsupportedAsset = errors.New("unsupported repo browser asset type")
 	ErrCommitOutOfScope = errors.New("repo browser commit outside selected file history")
 )
-
-const repoBrowserBarrierCapacity int64 = 1 << 30
-
-// repoBrowserBarrier gives publications preference once queued so a steady
-// stream of browser reads cannot starve a validated clone swap. The weighted
-// semaphore also lets callers abandon admission when their context is canceled.
-type repoBrowserBarrier struct {
-	semaphore      *semaphore.Weighted
-	mu             sync.Mutex
-	waitingWriters int
-	writer         bool
-}
-
-func newRepoBrowserBarrier() *repoBrowserBarrier {
-	return &repoBrowserBarrier{semaphore: semaphore.NewWeighted(repoBrowserBarrierCapacity)}
-}
-
-func (b *repoBrowserBarrier) lockRead(ctx context.Context, waiting func()) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	b.mu.Lock()
-	queuedBehindWriter := b.writer || b.waitingWriters > 0
-	b.mu.Unlock()
-	if queuedBehindWriter && waiting != nil {
-		waiting()
-	}
-	return b.semaphore.Acquire(ctx, 1)
-}
-
-func (b *repoBrowserBarrier) unlockRead() {
-	b.semaphore.Release(1)
-}
-
-func (b *repoBrowserBarrier) lockWrite(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	b.mu.Lock()
-	b.waitingWriters++
-	b.mu.Unlock()
-	err := b.semaphore.Acquire(ctx, repoBrowserBarrierCapacity)
-	b.mu.Lock()
-	b.waitingWriters--
-	if err == nil {
-		b.writer = true
-	}
-	b.mu.Unlock()
-	return err
-}
-
-func (b *repoBrowserBarrier) unlockWrite() {
-	b.mu.Lock()
-	b.writer = false
-	b.mu.Unlock()
-	b.semaphore.Release(repoBrowserBarrierCapacity)
-}
 
 type RepoBrowserRefType string
 
@@ -167,29 +111,43 @@ func (m *Manager) ListRepoBrowserRefs(
 	repo RepoBrowserRepoRef,
 	defaultBranch string,
 ) ([]RepoBrowserRef, RepoBrowserRef, bool, error) {
-	unlock, err := m.lockRepoBrowserRead(ctx, repo)
-	if err != nil {
-		return nil, RepoBrowserRef{}, false, err
-	}
-	defer unlock()
 	dir, err := m.repoBrowserClonePath(repo)
 	if err != nil {
 		return nil, RepoBrowserRef{}, false, err
 	}
-	out, err := m.git(ctx, dir,
+	// List branches before browser tags so repositories with >= RepoBrowserRefLimit
+	// tags never crowd out branches under the shared response cap.
+	branchOut, err := m.git(ctx, dir,
 		"for-each-ref",
 		"--count="+strconv.Itoa(RepoBrowserRefLimit+1),
 		"--exclude=refs/remotes/origin/HEAD",
 		"--sort=refname",
 		"--format=%(refname)%00%(objectname)%00%(*objectname)",
 		"refs/remotes/origin",
-		"refs/tags",
 	)
 	if err != nil {
-		return nil, RepoBrowserRef{}, false, fmt.Errorf("list repo browser refs: %w", err)
+		return nil, RepoBrowserRef{}, false, fmt.Errorf("list repo browser branches: %w", err)
 	}
-	refs := parseRepoBrowserRefs(out)
-	refs, truncated := capRepoBrowserRefs(refs)
+	refs, truncated := capRepoBrowserRefs(parseRepoBrowserRefs(branchOut))
+	if !truncated {
+		remaining := RepoBrowserRefLimit - len(refs)
+		tagOut, err := m.git(ctx, dir,
+			"for-each-ref",
+			"--count="+strconv.Itoa(remaining+1),
+			"--sort=refname",
+			"--format=%(refname)%00%(objectname)%00%(*objectname)",
+			repoBrowserTagRefNamespace,
+		)
+		if err != nil {
+			return nil, RepoBrowserRef{}, false, fmt.Errorf("list repo browser tags: %w", err)
+		}
+		tagRefs := parseRepoBrowserRefs(tagOut)
+		if len(tagRefs) > remaining {
+			truncated = true
+			tagRefs = tagRefs[:remaining]
+		}
+		refs = append(refs, tagRefs...)
+	}
 	sort.Slice(refs, func(i, j int) bool {
 		if refs[i].Type != refs[j].Type {
 			return refs[i].Type < refs[j].Type
@@ -225,8 +183,8 @@ func parseRepoBrowserRefs(out []byte) []RepoBrowserRef {
 			if name != "" {
 				refs = append(refs, RepoBrowserRef{Type: RepoBrowserRefBranch, Name: name, SHA: sha})
 			}
-		case strings.HasPrefix(refName, "refs/tags/"):
-			name := strings.TrimPrefix(refName, "refs/tags/")
+		case strings.HasPrefix(refName, repoBrowserTagRefPrefix):
+			name := strings.TrimPrefix(refName, repoBrowserTagRefPrefix)
 			if name != "" {
 				refs = append(refs, RepoBrowserRef{Type: RepoBrowserRefTag, Name: name, SHA: sha})
 			}
@@ -247,11 +205,6 @@ func (m *Manager) ListRepoBrowserTree(
 	repo RepoBrowserRepoRef,
 	ref RepoBrowserRef,
 ) ([]RepoBrowserTreeEntry, bool, error) {
-	unlock, err := m.lockRepoBrowserRead(ctx, repo)
-	if err != nil {
-		return nil, false, err
-	}
-	defer unlock()
 	dir, sha, _, err := m.resolveRepoBrowserRef(ctx, repo, ref)
 	if err != nil {
 		return nil, false, err
@@ -360,11 +313,6 @@ func (m *Manager) ReadRepoBrowserBlob(
 	ref RepoBrowserRef,
 	pathName string,
 ) (RepoBrowserBlob, error) {
-	unlock, err := m.lockRepoBrowserRead(ctx, repo)
-	if err != nil {
-		return RepoBrowserBlob{}, err
-	}
-	defer unlock()
 	return m.readRepoBrowserBlob(ctx, repo, ref, pathName, false)
 }
 
@@ -374,11 +322,6 @@ func (m *Manager) ReadRepoBrowserAsset(
 	ref RepoBrowserRef,
 	pathName string,
 ) (RepoBrowserBlob, error) {
-	unlock, err := m.lockRepoBrowserRead(ctx, repo)
-	if err != nil {
-		return RepoBrowserBlob{}, err
-	}
-	defer unlock()
 	blob, err := m.readRepoBrowserBlob(ctx, repo, ref, pathName, true)
 	if err != nil {
 		return RepoBrowserBlob{}, err
@@ -489,11 +432,6 @@ func (m *Manager) RepoBrowserLastChanged(
 	ref RepoBrowserRef,
 	paths []string,
 ) (map[string]RepoBrowserCommit, error) {
-	unlock, err := m.lockRepoBrowserRead(ctx, repo)
-	if err != nil {
-		return nil, err
-	}
-	defer unlock()
 	if len(paths) > RepoBrowserLastChangedBatchMax {
 		return nil, ErrTooManyPaths
 	}
@@ -641,11 +579,6 @@ func (m *Manager) RepoBrowserFileHistory(
 	ref RepoBrowserRef,
 	pathName string,
 ) ([]RepoBrowserCommit, error) {
-	unlock, err := m.lockRepoBrowserRead(ctx, repo)
-	if err != nil {
-		return nil, err
-	}
-	defer unlock()
 	cleanPath, err := cleanRepoBrowserPath(pathName)
 	if err != nil {
 		return nil, err
@@ -683,11 +616,6 @@ func (m *Manager) RepoBrowserCommitDetail(
 	pathName string,
 	sha string,
 ) (RepoBrowserCommit, error) {
-	unlock, err := m.lockRepoBrowserRead(ctx, repo)
-	if err != nil {
-		return RepoBrowserCommit{}, err
-	}
-	defer unlock()
 	cleanPath, err := cleanRepoBrowserPath(pathName)
 	if err != nil {
 		return RepoBrowserCommit{}, err
@@ -767,11 +695,6 @@ func (m *Manager) ResolveRepoBrowserRef(
 	repo RepoBrowserRepoRef,
 	ref RepoBrowserRef,
 ) (RepoBrowserRef, error) {
-	unlock, err := m.lockRepoBrowserRead(ctx, repo)
-	if err != nil {
-		return RepoBrowserRef{}, err
-	}
-	defer unlock()
 	_, sha, stale, err := m.resolveRepoBrowserRef(ctx, repo, ref)
 	if err != nil {
 		return RepoBrowserRef{}, err
@@ -869,7 +792,7 @@ func (m *Manager) resolveRepoBrowserRef(
 		if strings.TrimSpace(ref.Name) == "" {
 			return "", "", false, fmt.Errorf("%w: empty tag", ErrNotFound)
 		}
-		sha, err = m.resolveExactRefInDir(ctx, dir, "refs/tags/"+ref.Name)
+		sha, err = m.resolveExactRefInDir(ctx, dir, repoBrowserTagRefPrefix+ref.Name)
 	case RepoBrowserRefCommit:
 		if !IsFullHexSHA(ref.SHA) {
 			return "", "", false, fmt.Errorf("%w: %s", ErrNotFound, ref.SHA)
@@ -884,41 +807,32 @@ func (m *Manager) resolveRepoBrowserRef(
 	return dir, sha, ref.SHA != "" && ref.SHA != sha, nil
 }
 
+func repoBrowserCloneContext(ctx context.Context, repo RepoBrowserRepoRef) context.Context {
+	if !repo.Key.IsZero() {
+		ctx = WithRepositoryIdentity(ctx, providerplatform.RepositoryIdentity{
+			Provider:     repo.Provider,
+			PlatformHost: repo.Host,
+			Key:          repo.Key,
+		})
+	}
+	if repo.RequireCredential {
+		ctx = WithRequiredCredential(ctx)
+	}
+	return ctx
+}
+
+func repoBrowserRepoKey(repo RepoBrowserRepoRef) string {
+	return strings.Join([]string{
+		strings.ToLower(strings.TrimSpace(repo.Provider)),
+		strings.ToLower(strings.TrimSpace(repo.Host)),
+		strings.Trim(strings.TrimSpace(repo.RepoPath), "/"),
+		repo.Key.String(),
+	}, "\x00")
+}
+
 func (m *Manager) repoBrowserClonePath(repo RepoBrowserRepoRef) (string, error) {
-	return m.ClonePathInNamespace(repoBrowserCloneNamespace(repo), repo.Host, repo.Owner, repo.Name)
-}
-
-func (m *Manager) repoBrowserCloneBarrier(repo RepoBrowserRepoRef) *repoBrowserBarrier {
-	namespace := repoBrowserCloneNamespace(repo)
-	m.repoBrowserBarrierMu.Lock()
-	defer m.repoBrowserBarrierMu.Unlock()
-	if m.repoBrowserBarriers == nil {
-		m.repoBrowserBarriers = make(map[string]*repoBrowserBarrier)
-	}
-	barrier := m.repoBrowserBarriers[namespace]
-	if barrier == nil {
-		barrier = newRepoBrowserBarrier()
-		m.repoBrowserBarriers[namespace] = barrier
-	}
-	return barrier
-}
-
-func (m *Manager) lockRepoBrowserRead(
-	ctx context.Context, repo RepoBrowserRepoRef,
-) (func(), error) {
-	namespace := repoBrowserCloneNamespace(repo)
-	barrier := m.repoBrowserCloneBarrier(repo)
-	if err := barrier.lockRead(ctx, func() {
-		if hook := m.repoBrowserReadWaitingForTest; hook != nil {
-			hook(namespace)
-		}
-	}); err != nil {
-		return nil, err
-	}
-	if hook := m.repoBrowserAfterReadLockForTest; hook != nil {
-		hook(namespace)
-	}
-	return barrier.unlockRead, nil
+	ctx := repoBrowserCloneContext(context.Background(), repo)
+	return m.ClonePathForContext(ctx, repo.Provider, repo.Host, repo.Owner, repo.Name)
 }
 
 func (m *Manager) EnsureRepoBrowserClone(ctx context.Context, repo RepoBrowserRepoRef) error {
@@ -952,16 +866,14 @@ func (m *Manager) refreshRepoBrowserClone(
 	repo RepoBrowserRepoRef,
 	mode repoBrowserRefreshWorkMode,
 ) error {
-	if repo.RequireCredential {
-		ctx = WithRequiredCredential(ctx)
-	}
+	ctx = repoBrowserCloneContext(ctx, repo)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	namespace := repoBrowserCloneNamespace(repo)
 	if err := m.validateRepoBrowserRemote(repo, repo.RemoteURL); err != nil {
 		return err
 	}
+	namespace := cloneNamespaceForContext(ctx, repo.Provider)
 	dir, err := m.ClonePathInNamespace(namespace, repo.Host, repo.Owner, repo.Name)
 	if err != nil {
 		return err
@@ -973,34 +885,55 @@ func (m *Manager) refreshRepoBrowserClone(
 			ensureCloneTimeout,
 		)
 		defer cancel()
-		staging, seeded, err := m.prepareRepoBrowserStaging(opCtx, repo, dir)
+		m.ensureMu.Lock()
+		_, active := m.ensureFlights[key]
+		_, statErr := os.Stat(filepath.Join(dir, "HEAD"))
+		m.ensureMu.Unlock()
+		if active || os.IsNotExist(statErr) {
+			if err := m.ensureRepoBrowserColdFlight(opCtx, repo, dir, key, mode); err != nil {
+				return nil, err
+			}
+			// If we joined an in-flight general clone, fetch tags too so
+			// scheduled refreshes always pick up new tags.
+			if active {
+				if err := m.validateRepoBrowserExistingOrigin(opCtx, repo, dir); err != nil {
+					return nil, err
+				}
+				if err := m.fetchRepoBrowserTags(
+					opCtx, repo.Provider, repo.Host, repo.Owner, repo.Name, dir,
+				); err != nil {
+					return nil, err
+				}
+			}
+			if err := markRepoBrowserClone(dir); err != nil {
+				return nil, err
+			}
+			return nil, nil
+		}
+		if statErr != nil {
+			return nil, statErr
+		}
+		if err := m.validateRepoBrowserExistingOrigin(opCtx, repo, dir); err != nil {
+			return nil, err
+		}
+		m.ensureRefspecs(opCtx, dir)
+		shallow, err := isShallowClone(dir)
 		if err != nil {
 			return nil, err
 		}
-		if !seeded {
-			err = m.cloneBare(
-				opCtx, repo.Provider, repo.Host, repo.Owner, repo.Name,
-				staging, repo.RemoteURL, nil,
-			)
-		} else {
-			err = m.fetch(
-				opCtx, repo.Provider, repo.Host, repo.Owner, repo.Name, staging,
-			)
+		if err := m.fetchRepoBrowserBranches(opCtx, repo, dir, shallow); err != nil {
+			return nil, err
 		}
-		if err != nil {
-			return nil, m.discardRepoBrowserStaging(staging, err)
+		if shallow {
+			m.markRepoBrowserUnshallowed(key)
 		}
 		if err := m.fetchRepoBrowserTags(
-			opCtx, repo.Provider, repo.Host, repo.Owner, repo.Name, staging,
+			opCtx, repo.Provider, repo.Host, repo.Owner, repo.Name, dir,
 		); err != nil {
-			return nil, m.discardRepoBrowserStaging(staging, err)
+			return nil, err
 		}
-		moved, err := m.publishRepoBrowserStaging(opCtx, repo, staging, dir)
-		if err != nil {
-			if moved {
-				return nil, err
-			}
-			return nil, m.discardRepoBrowserStaging(staging, err)
+		if err := markRepoBrowserClone(dir); err != nil {
+			return nil, err
 		}
 		return nil, nil
 	}
@@ -1014,132 +947,6 @@ func (m *Manager) refreshRepoBrowserClone(
 	}
 	m.registerRepoBrowserRepo(repo)
 	return nil
-}
-
-func (m *Manager) prepareRepoBrowserStaging(
-	ctx context.Context,
-	repo RepoBrowserRepoRef,
-	published string,
-) (string, bool, error) {
-	if err := os.MkdirAll(filepath.Dir(published), 0o755); err != nil {
-		return "", false, fmt.Errorf("mkdir repo browser staging parent: %w", err)
-	}
-	staging, err := os.MkdirTemp(
-		filepath.Dir(published), "."+filepath.Base(published)+".staging-",
-	)
-	if err != nil {
-		return "", false, fmt.Errorf("create repo browser staging path: %w", err)
-	}
-	if err := os.Remove(staging); err != nil {
-		return "", false, fmt.Errorf("prepare repo browser staging path: %w", err)
-	}
-	fail := func(reason error) (string, bool, error) {
-		if cleanupErr := os.RemoveAll(staging); cleanupErr != nil {
-			return "", false, errors.Join(
-				reason,
-				fmt.Errorf("remove unpublished repo browser staging clone: %w", cleanupErr),
-			)
-		}
-		return "", false, reason
-	}
-
-	unlock, err := m.lockRepoBrowserRead(ctx, repo)
-	if err != nil {
-		return fail(err)
-	}
-	defer unlock()
-	if _, err := os.Stat(filepath.Join(published, "HEAD")); err != nil {
-		if os.IsNotExist(err) {
-			return staging, false, nil
-		}
-		return fail(err)
-	}
-	if out, err := m.git(ctx, published, "config", "--get", "remote.origin.url"); err == nil {
-		if err := m.validateRepoBrowserRemote(repo, strings.TrimSpace(string(out))); err != nil {
-			return fail(err)
-		}
-	}
-	if _, err := m.git(
-		ctx, filepath.Dir(published),
-		"clone", "--mirror", "--no-hardlinks", published, staging,
-	); err != nil {
-		return fail(fmt.Errorf("seed repo browser staging clone: %w", err))
-	}
-	if _, err := m.git(ctx, staging, "config", "remote.origin.url", repo.RemoteURL); err != nil {
-		return fail(fmt.Errorf("set repo browser staging origin: %w", err))
-	}
-	_, _ = m.git(ctx, staging, "config", "--unset-all", "remote.origin.fetch")
-	_, _ = m.git(ctx, staging, "config", "--unset", "remote.origin.mirror")
-	for _, refspec := range defaultRefspecs() {
-		if _, err := m.git(
-			ctx, staging, "config", "--add", "remote.origin.fetch", refspec,
-		); err != nil {
-			return fail(fmt.Errorf("add repo browser staging refspec %q: %w", refspec, err))
-		}
-	}
-	return staging, true, nil
-}
-
-func (m *Manager) discardRepoBrowserStaging(staging string, reason error) error {
-	if cleanupErr := os.RemoveAll(staging); cleanupErr != nil {
-		return errors.Join(
-			reason,
-			fmt.Errorf("remove unpublished repo browser staging clone: %w", cleanupErr),
-		)
-	}
-	return reason
-}
-
-func (m *Manager) publishRepoBrowserStaging(
-	ctx context.Context,
-	repo RepoBrowserRepoRef,
-	staging string,
-	published string,
-) (bool, error) {
-	barrier := m.repoBrowserCloneBarrier(repo)
-	if err := barrier.lockWrite(ctx); err != nil {
-		return false, err
-	}
-	previous := staging + ".previous"
-	hadPrevious := false
-	if err := os.Rename(published, previous); err != nil { //nolint:forbidigo // directory move
-		if !errors.Is(err, os.ErrNotExist) {
-			barrier.unlockWrite()
-			return false, fmt.Errorf("move published repo browser clone aside: %w", err)
-		}
-	} else {
-		hadPrevious = true
-	}
-	publish := os.Rename //nolint:forbidigo // directory move
-	if injected := m.publishRepoBrowserStagingForTest; injected != nil {
-		publish = injected
-	}
-	if err := publish(staging, published); err != nil {
-		var restoreErr error
-		if hadPrevious {
-			restoreErr = os.Rename(previous, published) //nolint:forbidigo // directory move
-		}
-		barrier.unlockWrite()
-		return false, errors.Join(
-			fmt.Errorf("publish repo browser staging clone: %w", err),
-			wrapOptionalError("restore published repo browser clone", restoreErr),
-		)
-	}
-	barrier.unlockWrite()
-	if !hadPrevious {
-		return true, nil
-	}
-	if err := os.RemoveAll(previous); err != nil {
-		return true, fmt.Errorf("remove previous repo browser clone: %w", err)
-	}
-	return true, nil
-}
-
-func wrapOptionalError(message string, err error) error {
-	if err == nil {
-		return nil
-	}
-	return fmt.Errorf("%s: %w", message, err)
 }
 
 func (m *Manager) RefreshRepoBrowserClones(ctx context.Context) {
@@ -1158,6 +965,7 @@ func (m *Manager) RefreshRepoBrowserClones(ctx context.Context) {
 }
 
 func (m *Manager) RegisterExistingRepoBrowserClone(ctx context.Context, repo RepoBrowserRepoRef) (bool, error) {
+	ctx = repoBrowserCloneContext(ctx, repo)
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
@@ -1168,20 +976,18 @@ func (m *Manager) RegisterExistingRepoBrowserClone(ctx context.Context, repo Rep
 	if err != nil {
 		return false, err
 	}
-	unlock, err := m.lockRepoBrowserRead(ctx, repo)
-	if err != nil {
-		return false, err
-	}
-	defer unlock()
 	if _, err := os.Stat(filepath.Join(dir, "HEAD")); os.IsNotExist(err) {
 		return false, nil
 	} else if err != nil {
 		return false, err
 	}
-	if out, err := m.git(ctx, dir, "config", "--get", "remote.origin.url"); err == nil {
-		if err := m.validateRepoBrowserRemote(repo, strings.TrimSpace(string(out))); err != nil {
-			return false, err
-		}
+	if _, err := os.Stat(filepath.Join(dir, repoBrowserMarkerFile)); os.IsNotExist(err) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	if err := m.validateRepoBrowserExistingOrigin(ctx, repo, dir); err != nil {
+		return false, err
 	}
 	m.ensureRefspecs(ctx, dir)
 	m.registerRepoBrowserRepo(repo)
@@ -1189,43 +995,429 @@ func (m *Manager) RegisterExistingRepoBrowserClone(ctx context.Context, repo Rep
 }
 
 func (m *Manager) ensureRepoBrowserCloneLocal(ctx context.Context, repo RepoBrowserRepoRef) error {
+	ctx = repoBrowserCloneContext(ctx, repo)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	namespace := repoBrowserCloneNamespace(repo)
 	if err := m.validateRepoBrowserRemote(repo, repo.RemoteURL); err != nil {
 		return err
 	}
+	namespace := cloneNamespaceForContext(ctx, repo.Provider)
 	dir, err := m.ClonePathInNamespace(namespace, repo.Host, repo.Owner, repo.Name)
 	if err != nil {
 		return err
 	}
-	unlock, err := m.lockRepoBrowserRead(ctx, repo)
+	key := ensureCloneKey(namespace, repo.Host, repo.Owner, repo.Name)
+
+	m.ensureMu.Lock()
+	_, active := m.ensureFlights[key]
+	_, statErr := os.Stat(filepath.Join(dir, "HEAD"))
+	m.ensureMu.Unlock()
+
+	if !active && statErr == nil {
+		if err := m.validateRepoBrowserExistingOrigin(ctx, repo, dir); err != nil {
+			return err
+		}
+		m.ensureRefspecs(ctx, dir)
+		if err := m.ensureRepoBrowserOriginRefs(ctx, dir); err != nil {
+			return err
+		}
+		if err := m.ensureRepoBrowserUnshallowed(ctx, repo, dir, key); err != nil {
+			return err
+		}
+		return markRepoBrowserClone(dir)
+	}
+	if !active && !os.IsNotExist(statErr) {
+		return statErr
+	}
+	if err := m.ensureRepoBrowserColdFlight(ctx, repo, dir, key, repoBrowserRefreshDetachCaller); err != nil {
+		return err
+	}
+	if err := m.validateRepoBrowserExistingOrigin(ctx, repo, dir); err != nil {
+		return err
+	}
+	if err := m.ensureRepoBrowserOriginRefs(ctx, dir); err != nil {
+		return err
+	}
+	if err := m.ensureRepoBrowserUnshallowed(ctx, repo, dir, key); err != nil {
+		return err
+	}
+	return markRepoBrowserClone(dir)
+}
+
+func (m *Manager) ensureRepoBrowserColdFlight(
+	ctx context.Context,
+	repo RepoBrowserRepoRef,
+	dir, key string,
+	mode repoBrowserRefreshWorkMode,
+) error {
+	run := func() error {
+		opCtx, cancel := context.WithTimeout(
+			repoBrowserRefreshWorkParent(ctx, mode),
+			ensureCloneTimeout,
+		)
+		defer cancel()
+		if _, err := os.Stat(filepath.Join(dir, "HEAD")); err == nil {
+			if err := m.validateRepoBrowserExistingOrigin(opCtx, repo, dir); err != nil {
+				return err
+			}
+			m.ensureRefspecs(opCtx, dir)
+			return nil
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+		return m.cloneRepoBrowserCold(opCtx, repo, dir)
+	}
+	_, _, err := m.awaitEnsureCloneFlight(ctx, key, run, nil, true)
+	return err
+}
+
+func (m *Manager) cloneRepoBrowserCold(
+	ctx context.Context,
+	repo RepoBrowserRepoRef,
+	clonePath string,
+) error {
+	if err := os.MkdirAll(filepath.Dir(clonePath), 0o755); err != nil {
+		return fmt.Errorf("mkdir for repo browser clone: %w", err)
+	}
+	templateDir, err := userTemplateDir(ctx)
 	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(filepath.Join(dir, "HEAD")); os.IsNotExist(err) {
-		unlock()
-		return m.refreshRepoBrowserClone(ctx, repo, repoBrowserRefreshDetachCaller)
-	} else if err != nil {
-		unlock()
+	slog.Info("cloning bare repo", "path", clonePath)
+	_, err = retryTransient(ctx, "git clone --bare", func() ([]byte, error) {
+		if err := os.RemoveAll(clonePath); err != nil {
+			return nil, fmt.Errorf("cleanup partial clone: %w", err)
+		}
+		return m.gitCloneBare(
+			ctx, repo.Provider, repo.Host, repo.Owner, repo.Name,
+			clonePath, repo.RemoteURL, templateDir,
+		)
+	})
+	if err != nil {
+		return fmt.Errorf("git clone --bare: %w", err)
+	}
+
+	// Install the standard managed refspecs so later sync or workspace fetches
+	// populate refs/pull/*/head on demand, while materializing origin tracking
+	// refs locally so the initial browser open avoids a second networked fetch.
+	for _, refspec := range defaultRefspecs() {
+		if _, err := m.git(ctx, clonePath,
+			"config", "--add", "remote.origin.fetch", refspec); err != nil {
+			_ = os.RemoveAll(clonePath)
+			return fmt.Errorf("add fetch refspec %q: %w", refspec, err)
+		}
+	}
+	if err := m.materializeRepoBrowserOriginRefs(ctx, clonePath); err != nil {
+		_ = os.RemoveAll(clonePath)
 		return err
 	}
+	return nil
+}
+
+func (m *Manager) ensureRepoBrowserOriginRefs(ctx context.Context, dir string) error {
+	hasOrigin, err := m.hasRepoBrowserOriginRefs(ctx, dir)
+	if err != nil {
+		return err
+	}
+	hasOriginHead := false
+	if hasOrigin {
+		if _, err := m.git(ctx, dir, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"); err == nil {
+			hasOriginHead = true
+		}
+	}
+	needsTags, err := m.needsRepoBrowserTagMaterialization(ctx, dir)
+	if err != nil {
+		return err
+	}
+	if hasOrigin && hasOriginHead && !needsTags {
+		return nil
+	}
+	_, err = withCloneWorktreeLock(ctx, dir, func() ([]byte, error) {
+		hasOrigin, err := m.hasRepoBrowserOriginRefs(ctx, dir)
+		if err != nil {
+			return nil, err
+		}
+		if !hasOrigin {
+			if err := m.materializeRepoBrowserOriginRefs(ctx, dir); err != nil {
+				return nil, err
+			}
+			return nil, nil
+		}
+		if _, err := m.git(ctx, dir, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"); err != nil {
+			if err := m.materializeRepoBrowserOriginHead(ctx, dir); err != nil {
+				return nil, err
+			}
+		}
+		needsTags, err := m.needsRepoBrowserTagMaterialization(ctx, dir)
+		if err != nil {
+			return nil, err
+		}
+		if needsTags {
+			if err := m.materializeRepoBrowserTags(ctx, dir); err != nil {
+				return nil, err
+			}
+		}
+		return nil, nil
+	})
+	return err
+}
+
+func (m *Manager) hasRepoBrowserOriginRefs(ctx context.Context, dir string) (bool, error) {
+	return m.hasRefsUnder(ctx, dir, "refs/remotes/origin", "refs/remotes/origin/HEAD")
+}
+
+func (m *Manager) needsRepoBrowserTagMaterialization(ctx context.Context, dir string) (bool, error) {
+	hasBrowserTags, err := m.hasRefsUnder(ctx, dir, repoBrowserTagRefNamespace)
+	if err != nil || hasBrowserTags {
+		return false, err
+	}
+	return m.hasRefsUnder(ctx, dir, "refs/tags")
+}
+
+func (m *Manager) hasRefsUnder(
+	ctx context.Context,
+	dir string,
+	prefix string,
+	excludes ...string,
+) (bool, error) {
+	args := []string{"for-each-ref", "--count=1"}
+	for _, exclude := range excludes {
+		args = append(args, "--exclude="+exclude)
+	}
+	args = append(args, "--format=%(refname)", prefix)
+	out, err := m.git(ctx, dir, args...)
+	if err != nil {
+		return false, fmt.Errorf("check repo browser refs under %s: %w", prefix, err)
+	}
+	return strings.TrimSpace(string(out)) != "", nil
+}
+
+func (m *Manager) materializeRepoBrowserOriginRefs(ctx context.Context, dir string) error {
+	out, err := m.git(ctx, dir, "for-each-ref", "--format=%(refname)%00%(objectname)", "refs/heads")
+	if err != nil {
+		return fmt.Errorf("list repo browser cloned branches: %w", err)
+	}
+	var stdin bytes.Buffer
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if line == "" {
+			continue
+		}
+		refName, sha, ok := strings.Cut(line, "\x00")
+		if !ok || sha == "" {
+			continue
+		}
+		branch, ok := strings.CutPrefix(refName, "refs/heads/")
+		if !ok || branch == "" {
+			continue
+		}
+		stdin.WriteString("update ")
+		stdin.WriteString(remoteBranchRef(branch))
+		stdin.WriteByte(0)
+		stdin.WriteString(sha)
+		stdin.WriteString("\x00\x00")
+	}
+	if stdin.Len() > 0 {
+		if _, err := m.gitWithInput(ctx, dir, stdin.Bytes(), "update-ref", "-z", "--stdin"); err != nil {
+			return fmt.Errorf("materialize repo browser origin refs: %w", err)
+		}
+	}
+	if err := m.materializeRepoBrowserOriginHead(ctx, dir); err != nil {
+		return err
+	}
+	return m.materializeRepoBrowserTags(ctx, dir)
+}
+
+func (m *Manager) materializeRepoBrowserTags(ctx context.Context, dir string) error {
+	out, err := m.git(ctx, dir, "for-each-ref", "--format=%(refname)%00%(objectname)", "refs/tags")
+	if err != nil {
+		return fmt.Errorf("list repo browser cloned tags: %w", err)
+	}
+	var stdin bytes.Buffer
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if line == "" {
+			continue
+		}
+		refName, sha, ok := strings.Cut(line, "\x00")
+		if !ok || sha == "" {
+			continue
+		}
+		tag, ok := strings.CutPrefix(refName, "refs/tags/")
+		if !ok || tag == "" {
+			continue
+		}
+		stdin.WriteString("update ")
+		stdin.WriteString(repoBrowserTagRefPrefix + tag)
+		stdin.WriteByte(0)
+		stdin.WriteString(sha)
+		stdin.WriteString("\x00\x00")
+	}
+	if stdin.Len() > 0 {
+		if _, err := m.gitWithInput(ctx, dir, stdin.Bytes(), "update-ref", "-z", "--stdin"); err != nil {
+			return fmt.Errorf("materialize repo browser tags: %w", err)
+		}
+	}
+	return nil
+}
+
+func (m *Manager) materializeRepoBrowserOriginHead(ctx context.Context, dir string) error {
+	headOut, err := m.git(ctx, dir, "symbolic-ref", "--quiet", "HEAD")
+	if err != nil {
+		if code, ok := gitExitCode(err); ok && code == 1 {
+			return nil
+		}
+		return fmt.Errorf("read HEAD for repo browser origin HEAD: %w", err)
+	}
+	headRef := strings.TrimSpace(string(headOut))
+	branch, ok := strings.CutPrefix(headRef, "refs/heads/")
+	if !ok || branch == "" {
+		return nil
+	}
+	target := remoteBranchRef(branch)
+	if _, err := m.git(ctx, dir, "show-ref", "--verify", "--quiet", target); err != nil {
+		if isShowRefMissingError(err) {
+			return nil
+		}
+		return fmt.Errorf("verify repo browser origin HEAD target %s: %w", target, err)
+	}
+	if _, err := m.git(ctx, dir, "symbolic-ref", "refs/remotes/origin/HEAD", target); err != nil {
+		return fmt.Errorf("set repo browser origin HEAD: %w", err)
+	}
+	return nil
+}
+
+func (m *Manager) ensureRepoBrowserUnshallowed(
+	ctx context.Context,
+	repo RepoBrowserRepoRef,
+	dir, key string,
+) error {
+	shallow, err := isShallowClone(dir)
+	if err != nil || !shallow {
+		return err
+	}
+	if m.repoBrowserAlreadyUnshallowed(key) {
+		return nil
+	}
+	run := func() (any, error) {
+		opCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ensureCloneTimeout)
+		defer cancel()
+		stillShallow, err := isShallowClone(dir)
+		if err != nil || !stillShallow {
+			return nil, err
+		}
+		if err := m.fetchRepoBrowserBranches(opCtx, repo, dir, true); err != nil {
+			return nil, err
+		}
+		m.markRepoBrowserUnshallowed(key)
+		return nil, nil
+	}
+	select {
+	case res := <-m.repoBrowserRefreshSF.DoChan("unshallow\x00"+key, run):
+		return res.Err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (m *Manager) repoBrowserAlreadyUnshallowed(key string) bool {
+	m.repoBrowserMu.Lock()
+	defer m.repoBrowserMu.Unlock()
+	_, ok := m.repoBrowserUnshallowed[key]
+	return ok
+}
+
+func (m *Manager) markRepoBrowserUnshallowed(key string) {
+	m.repoBrowserMu.Lock()
+	defer m.repoBrowserMu.Unlock()
+	if m.repoBrowserUnshallowed == nil {
+		m.repoBrowserUnshallowed = make(map[string]struct{})
+	}
+	m.repoBrowserUnshallowed[key] = struct{}{}
+}
+
+func isShallowClone(dir string) (bool, error) {
+	_, err := os.Stat(filepath.Join(dir, "shallow"))
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func markRepoBrowserClone(dir string) error {
+	markerPath := filepath.Join(dir, repoBrowserMarkerFile)
+	if _, err := os.Stat(markerPath); err == nil {
+		return nil
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if err := os.WriteFile(markerPath, nil, 0o600); err != nil {
+		return fmt.Errorf("mark repo browser clone: %w", err)
+	}
+	return nil
+}
+
+func (m *Manager) validateRepoBrowserExistingOrigin(
+	ctx context.Context,
+	repo RepoBrowserRepoRef,
+	dir string,
+) error {
 	if out, err := m.git(ctx, dir, "config", "--get", "remote.origin.url"); err == nil {
 		if err := m.validateRepoBrowserRemote(repo, strings.TrimSpace(string(out))); err != nil {
-			unlock()
 			return err
 		}
 	}
-	m.ensureRefspecs(ctx, dir)
-	unlock()
+	return nil
+}
+
+func (m *Manager) fetchRepoBrowserBranches(
+	ctx context.Context,
+	repo RepoBrowserRepoRef,
+	clonePath string,
+	unshallow bool,
+) error {
+	if err := m.validateConfiguredRemoteNetwork(ctx, repo.Provider, repo.Host, clonePath, "origin"); err != nil {
+		return fmt.Errorf("git fetch repo browser branches: %w", err)
+	}
+	args := []string{"fetch", "--prune", "--no-tags"}
+	if unshallow {
+		args = append(args, "--unshallow")
+	}
+	args = append(args, "origin", remoteTrackingRefspec)
+	_, err := retryTransient(ctx, "git fetch repo browser branches", func() ([]byte, error) {
+		return withCloneWorktreeLock(ctx, clonePath, func() ([]byte, error) {
+			return m.gitNetworked(
+				ctx, m.readSourceForRepo(repo.Provider, repo.Host, repo.Owner, repo.Name),
+				repo.Provider, repo.Host, clonePath, nil, args...,
+			)
+		})
+	})
+	if err != nil {
+		return fmt.Errorf("git fetch repo browser branches: %w", err)
+	}
+	if empty, err := m.emptyCloneInDir(ctx, clonePath); err == nil && empty {
+		return nil
+	}
+	_, setHeadErr := retryTransient(ctx, "git remote set-head", func() ([]byte, error) {
+		return m.gitNetworked(
+			ctx, m.readSourceForRepo(repo.Provider, repo.Host, repo.Owner, repo.Name),
+			repo.Provider, repo.Host, clonePath, nil,
+			"remote", "set-head", "origin", "-a",
+		)
+	})
+	if setHeadErr != nil {
+		slog.Warn("failed to repair origin HEAD",
+			"path", clonePath, "err", setHeadErr)
+	}
 	return nil
 }
 
 func (m *Manager) registerRepoBrowserRepo(repo RepoBrowserRepoRef) {
 	m.repoBrowserMu.Lock()
 	defer m.repoBrowserMu.Unlock()
-	m.repoBrowserRepos[repoBrowserCloneNamespace(repo)] = repo
+	m.repoBrowserRepos[repoBrowserRepoKey(repo)] = repo
 }
 
 func (m *Manager) repoBrowserReposSnapshot() []RepoBrowserRepoRef {
@@ -1241,14 +1433,14 @@ func (m *Manager) repoBrowserReposSnapshot() []RepoBrowserRepoRef {
 func (m *Manager) fetchRepoBrowserTags(
 	ctx context.Context, platform, host, owner, name, clonePath string,
 ) error {
-	// Repo browser refs need current tag targets, but general clone refreshes
-	// deliberately fetch with --no-tags so sync/diff hot paths are not coupled
-	// to tag namespace size or moved-tag failures.
+	// Repo browser refs need current remote tag targets without touching local
+	// workspace tags under refs/tags/*, and general clone refreshes deliberately
+	// fetch with --no-tags so sync/diff hot paths stay decoupled from tags.
 	_, err := retryTransient(ctx, "git fetch repo browser tags", func() ([]byte, error) {
 		return withCloneWorktreeLock(ctx, clonePath, func() ([]byte, error) {
 			return m.gitNetworked(
 				ctx, m.readSourceForRepo(platform, host, owner, name), platform, host, clonePath, nil,
-				"fetch", "origin", "+refs/tags/*:refs/tags/*",
+				"fetch", "--no-tags", "origin", repoBrowserTagRefspec,
 			)
 		})
 	})
@@ -1263,23 +1455,6 @@ func (m *Manager) validateRepoBrowserRemote(repo RepoBrowserRepoRef, remoteURL s
 		return err
 	}
 	return m.validateRemoteTransport(repo.Provider, repo.Host, remoteURL)
-}
-
-func repoBrowserCloneNamespace(repo RepoBrowserRepoRef) string {
-	parts := []string{
-		strings.TrimSpace(repo.Provider),
-		strings.TrimSpace(repo.Host),
-		strings.Trim(strings.TrimSpace(repo.RepoPath), "/"),
-	}
-	// The stable provider identity partitions browser storage across route
-	// reuse: a replacement repository on a reused path must not serve the
-	// displaced repository's cached refs or SHA-addressable objects.
-	// Repositories without a verified identity keep path-scoped storage.
-	if !repo.Key.IsZero() {
-		parts = append(parts, repo.Key.String())
-	}
-	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
-	return "repo-browser-" + hex.EncodeToString(sum[:8])
 }
 
 func (m *Manager) resolveRepoBrowserDefaultBranch(

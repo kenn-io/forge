@@ -45,14 +45,22 @@ Open **PRs** and select a pull request. Its detail view brings together the
 description, discussion, CI status, branch state, review state, changed files,
 and provider actions.
 
-In the PRs and Issues sidebars, **Closed** and **All** load the 200 most
-recently active items. More items load as you scroll, with **Retry** if a
-request fails, and browser-only filters apply to the loaded rows.
+In the PR sidebar, **Open**, **Closed**, and **All** load the 200 most recently
+active items. In the Issues sidebar, **Closed** and **All** do the same. More
+items load as you scroll, with **Retry** if a request fails. Browser-only filters
+apply to the loaded rows.
 
 Use the **View** menu to filter the timeline or compact rows, and open the file
-tree for line-by-line review. You can comment, approve, mark ready, close,
-reopen, or merge when the provider and your credential allow it. Actions a
-provider does not support remain visible but unavailable.
+tree for line-by-line review. Hover or focus any link to a tracked pull request
+or issue in a description, comment, timeline, or chat to open a preview card
+with its state, review decision, CI checks, labels, and author across GitHub,
+GitLab, Forgejo, Gitea, and Bitbucket. PR list filters for state, Starred,
+labels, and PR condition and CI checks persist across reloads and new tabs in
+the same browser, while free-text search stays session-only.
+
+You can comment, approve, mark ready, convert to draft, close, reopen, or merge
+when the provider and your credential allow it. Actions a provider does not
+support remain visible but unavailable.
 
 To merge several pull requests at once, Shift- or Cmd/Ctrl-click them in the
 list, right-click, and choose **Merge**. Ready pull requests merge right away,
@@ -76,8 +84,11 @@ default until earlier members land.
 
 On GitHub.com repositories whose default branch uses a merge queue, **Add to
 merge queue** replaces the merge action, and both pull rows and the detail view
-show queue position and state. If the queue removes a pull request without
-merging it, the detail view keeps the reason until you queue it again.
+show queue position and state. Click a `#N in queue` or `Removed from queue`
+pill on a pull request to expand the merge queue list below the detail chips,
+step through queued pull requests while keeping the panel open, or jump to
+**Queues** or the provider's queue page. If the queue removes a pull request
+without merging it, the detail view keeps the reason until you queue it again.
 
 **Queues**, next to **PRs**, lists every merge queue in one place. For each
 repository and branch, it shows queued pull requests in order with their state
@@ -148,23 +159,31 @@ agent in one step, pick the agent from the create menu.
 New workspaces can start from any tracked repository. Pick a branch name or let
 Forge create one from the default branch.
 
-Workspaces use tmux-backed sessions for durable attachment. You can launch more
-shells or agents from the workspace header. Promote a session into the detail
-layout when you want it beside discussion or files.
+Workspaces support both native ACP agent chats and tmux-backed terminal
+sessions for durable attachment. You can launch more shells, terminal agents,
+or chats from the workspace header, or trigger a configured quick action from
+the lightning icon. Promote a session into the detail layout when you want it
+beside discussion or files. Even when your default execution machine is a fleet
+member or a devbox, pull request and issue workspace actions open the workspace
+beside the item on desktop.
 
-To show agent activity in workspace rows, install the lifecycle hooks:
+To show agent activity in workspace rows and register Forge's MCP server for
+Claude Code and Codex in one step, run:
 
 ```sh
-kenn-forge agent-hook install
+kenn-forge agent setup
 ```
 
-Add `--agent NAME` to install hooks for a single agent. Active work, approval
-requests, and input requests update while the sidebar is open. Hook reports
-stay active until the agent session ends or its terminal runtime is removed,
-after which terminal-based activity detection resumes.
+Active work, approval requests, and input requests update while the sidebar is
+open. To manage hooks separately without MCP, check hook status with
+`kenn-forge agent-hook status` or run `kenn-forge agent-hook install` (add
+`--dry-run` to preview changes or `--agent NAME` for a single agent). Hook
+reports stay active until the agent session ends or its terminal runtime is
+removed, after which terminal-based activity detection resumes.
 
-See [Work in local sessions](workflows/workspaces.md) for workspace types,
-session layouts, tmux attachment, phone use, deletion, and recovery.
+See [Work in local sessions](workflows/workspaces.md) for workspace types, ACP
+chats, session resume, external-agent adoption, tmux attachment, phone use,
+deletion, and recovery.
 
 ## Use Kata tasks
 

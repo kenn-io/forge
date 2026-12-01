@@ -124,18 +124,31 @@ remote Unix-like Forge host for that step.
 ## Use the main views
 
 - [**Activity**](workflows/activity.md). Scan recent cross-repository changes.
-- [**PRs**](workflows/code-reviewer.md). Review discussion, diffs, CI, and merge state.
+- [**PRs**](workflows/code-reviewer.md) and **Queues**. Review discussion, diffs, CI, merge queues, and merge state.
 - [**Issues**](workflows/issue-triager.md). Triage, comment, change state, or create a workspace.
-- [**Repos**](workflows/repositories.md). Browse configured source, refs, and file history.
-- [**Workspaces**](workflows/workspaces.md). Open local shells and configured agents.
+- [**Repos**](workflows/repositories.md). Track security vulnerabilities and browse configured source, refs, and file history.
+- [**Workspaces**](workflows/workspaces.md). Run ACP agent chats, durable tmux terminals, and one-click quick actions.
 - [**Worklists**](workflows/worklists.md). Work through agent-ranked pull requests and issues.
 - [**Docs**](workflows/docs.md). Read and edit registered Markdown folders.
-- [**Settings**](settings.md). Manage repositories, agents, modes, and app preferences.
+- [**Settings**](settings.md). Manage repositories, agents, quick actions, modes, and app preferences.
 
 Press `?` to see keyboard shortcuts for the current view.
 
-On a phone, open `/m` for Activity, PRs, Issues, and Workspaces in a
-touch-first layout. Docs and Kata-linked task detail remain desktop-first.
+On a phone (or in the Android app), open `/m` for Activity, PRs, Issues,
+Worklists, and Workspaces in a touch-first layout. Docs and Kata-linked task
+detail remain desktop-first.
+
+## Connect your coding agents
+
+Run one command to install lifecycle hooks for Claude Code and Codex and
+register Forge's [MCP companion](kenn-forge-mcp.md) when the daemon is running:
+
+```sh
+kenn-forge agent setup
+```
+
+Verify the setup with `kenn-forge agent setup --check`, or connect any stdio
+MCP client directly to the running daemon with `kenn-forge mcp serve`.
 
 ## Set up credentials manually
 

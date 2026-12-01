@@ -78,15 +78,46 @@ function clientWithPulls(data: PullRequest[]): GeneratedClient {
 }
 
 describe("pulls store display order", () => {
-  it.each(["closed", "all", "open"])("bounds the %s list unless it is open", async (state) => {
+  it.each([
+    { state: "closed", attribute: undefined, expected: { state: "closed", limit: 200 } },
+    { state: "all", attribute: undefined, expected: { state: "all", limit: 200 } },
+    { state: "open", attribute: undefined, expected: { state: "open", limit: 200 } },
+    { state: "open", attribute: "has_workspace", expected: { state: "open", attributes: "has_workspace" } },
+    { state: "open", attribute: "no_workspace", expected: { state: "open", attributes: "no_workspace" } },
+  ] as const)("requests the expected page for $state $attribute", async ({ state, attribute, expected }) => {
     const get = vi.fn(async () => []);
     const store = createPullsStore({ client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }) });
     store.setFilterState(state);
+    if (attribute !== undefined) store.setAttributeFilters([attribute]);
     await loadPulls(store);
-    expect(get).toHaveBeenLastCalledWith(
-      state === "open" ? { state: "open" } : { state, limit: 200 },
-      expect.anything(),
+    expect(get).toHaveBeenLastCalledWith(expected, expect.anything());
+  });
+
+  it.each(["unloaded", "filtered", "removed"])("navigates from a %s selection in a capped list", async (scenario) => {
+    const rows = Array.from({ length: 201 }, (_, index) =>
+      pull(index + 1, "api", "2026-05-20T15:00:00Z", { IsDraft: index === 1 }),
     );
+    const reply = Promise.withResolvers<PullRequest[]>();
+    const get = vi.fn(async () => rows.slice(0, 200));
+    const store = createPullsStore({ client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }) });
+    if (scenario === "removed") store.selectPR("acme", "api", 1, "github", "github.com", "acme/api");
+    await loadPulls(store);
+    if (scenario === "unloaded") store.selectPR("acme", "api", 201, "github", "github.com", "acme/api");
+    if (scenario === "filtered") {
+      store.selectPR("acme", "api", 1, "github", "github.com", "acme/api");
+      get.mockImplementationOnce(() => reply.promise);
+      store.setAttributeFilters(["draft"]);
+    }
+    if (scenario === "removed") {
+      get.mockResolvedValueOnce(rows.slice(1));
+      await loadPulls(store);
+    }
+    store.selectNextPR();
+    expect(store.getSelectedPR()?.number).toBe(scenario === "unloaded" ? 201 : 2);
+    if (scenario === "filtered") {
+      reply.resolve([rows[1]!]);
+      await vi.waitFor(() => expect(store.isLoading()).toBe(false));
+    }
   });
 
   it("keeps the grown page during polls and reconciliation", async () => {
@@ -374,7 +405,7 @@ describe("pulls store display order", () => {
 
     expect(store.getAttributeFilters()).toEqual([]);
     await loadPulls(store);
-    expect(get).toHaveBeenLastCalledWith({ state: "open" }, expect.anything());
+    expect(get).toHaveBeenLastCalledWith({ state: "open", limit: 200 }, expect.anything());
     expect(store.getFilteredPulls().map((pr) => pr.ID)).toEqual([1, 2]);
   });
 

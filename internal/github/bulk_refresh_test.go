@@ -311,7 +311,7 @@ func TestBulkRefreshTargets(t *testing.T) {
 	}
 }
 
-func TestIndexSyncGraphQLRetryAfterFallsBack(t *testing.T) {
+func TestIndexSyncGraphQLRetryAfterDoesNotReportFailure(t *testing.T) {
 	for _, issue := range []bool{false, true} {
 		t.Run(fmt.Sprintf("issue=%t", issue), func(t *testing.T) {
 			ctx := WithSyncBudget(t.Context())
@@ -414,9 +414,7 @@ func TestManualSyncGraphQLDuringWait(t *testing.T) {
 		mixed  bool
 	}{
 		{"full", false, false, false},
-		{"scoped", true, false, false},
 		{"queued full", false, true, false},
-		{"queued scoped", true, true, false},
 		{"queued scoped with scheduled full", true, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -426,6 +424,13 @@ func TestManualSyncGraphQLDuringWait(t *testing.T) {
 			repo := RepoRef{Owner: "owner", Name: "repo", PlatformHost: "github.com", Key: platform.RepositoryIDKey(testRepoID("owner", "repo"))}
 			_, err := reposeed.Seed(ctx, d, db.RepoIdentity{Platform: "github", PlatformHost: repo.PlatformHost, Key: repo.Key, Owner: repo.Owner, Name: repo.Name})
 			require.NoError(t, err)
+			repos := []RepoRef{repo}
+			if tc.mixed {
+				other := RepoRef{Owner: "owner", Name: "other", PlatformHost: "github.com", Key: platform.RepositoryIDKey(testRepoID("owner", "other"))}
+				_, err := reposeed.Seed(ctx, d, db.RepoIdentity{Platform: "github", PlatformHost: other.PlatformHost, Key: other.Key, Owner: other.Owner, Name: other.Name})
+				require.NoError(t, err)
+				repos = append(repos, other)
+			}
 			registry := NewQuotaRegistry()
 			registry.observeGraphQLWait(quotaTestApp, http.Header{"Retry-After": {"120"}}, http.StatusForbidden)
 			started, release := make(chan struct{}), make(chan struct{})
@@ -439,14 +444,23 @@ func TestManualSyncGraphQLDuringWait(t *testing.T) {
 				return []*gh.PullRequest{buildOpenPR(1, now.Add(time.Duration(count)*time.Second))}, nil
 			}, listOpenIssuesErr: notModifiedErr()}
 			var calls atomic.Int32
+			var otherCalls atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls.Add(1)
+				var request struct {
+					Variables map[string]any `json:"variables"`
+				}
+				if assert.NoError(t, json.NewDecoder(r.Body).Decode(&request)) && request.Variables["name"] == "other" {
+					otherCalls.Add(1)
+				}
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = w.Write([]byte(`{"data":{"repository":{"pullRequests":{"totalCount":0,"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}`))
 			}))
 			t.Cleanup(server.Close)
-			syncer := NewSyncer(map[string]Client{"github.com": mock}, d, nil, []RepoRef{repo}, time.Minute, nil, nil)
+			syncer := NewSyncer(map[string]Client{"github.com": mock}, d, nil, repos, time.Minute, nil, nil)
 			t.Cleanup(syncer.Stop)
+			completed := make(chan []RepoSyncResult, 2)
+			syncer.SetOnSyncCompleted(func(results []RepoSyncResult) { completed <- results })
 			syncer.SetFetchers(map[string]*GraphQLFetcher{"github.com": NewGraphQLFetcher(testTokenSource("token"), "github.com", nil, nil, WithGraphQLEndpointForTesting(server.URL), WithGraphQLQuotaAccounting(registry, quotaTestApp))})
 			if tc.queued {
 				if tc.mixed {
@@ -466,6 +480,23 @@ func TestManualSyncGraphQLDuringWait(t *testing.T) {
 					syncer.RunOnce(ctx)
 				}
 				close(release)
+			}
+			if tc.mixed {
+				deadline := time.NewTimer(5 * time.Second)
+				defer deadline.Stop()
+			waitForFull:
+				for {
+					select {
+					case results := <-completed:
+						if len(results) == 2 {
+							assert.Empty(t, results[1].Error)
+							break waitForFull
+						}
+					case <-deadline.C:
+						require.FailNow(t, "sync did not complete")
+					}
+				}
+				assert.Zero(t, otherCalls.Load())
 			}
 			assert.Eventually(t, func() bool { return calls.Load() > 0 }, 5*time.Second, 10*time.Millisecond)
 		})

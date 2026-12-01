@@ -905,7 +905,7 @@ func TestQuotaTransportGraphQLRetryAfter(t *testing.T) {
 		{"forbidden", http.StatusForbidden, "120", true},
 		{"too many requests", http.StatusTooManyRequests, "120", true},
 		{"ok", http.StatusOK, "120", true},
-		{"missing", http.StatusForbidden, "", false},
+		{"service unavailable", http.StatusServiceUnavailable, "120", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -965,12 +965,13 @@ func TestQuotaRegistryGraphQLRetryAfterDeadlines(t *testing.T) {
 		{"http date", now.Add(time.Hour).Format(http.TimeFormat), now.Add(time.Hour)},
 		{"past", now.Add(-time.Hour).Format(http.TimeFormat), time.Time{}},
 		{"invalid", "invalid", time.Time{}},
+		{"missing", "", time.Time{}},
 		{"long", "63072000", now.Add(63072000 * time.Second)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			registry := NewQuotaRegistry()
 			registry.SetClock(func() time.Time { return now })
-			registry.observeGraphQLWait(quotaTestApp, http.Header{"Retry-After": {tc.header}}, http.StatusForbidden)
+			registry.observeGraphQLWait(quotaTestApp, http.Header{"Retry-After": {tc.header}, "X-Ratelimit-Remaining": {"0"}, "X-Ratelimit-Reset": {strconv.FormatInt(now.Add(time.Hour).Unix(), 10)}}, http.StatusForbidden)
 			assert.Equal(t, tc.want, registry.graphQLWait(quotaTestApp))
 			if tc.name == "seconds" {
 				registry.observeGraphQLWait(quotaTestApp, http.Header{"Retry-After": {"30"}}, http.StatusTooManyRequests)

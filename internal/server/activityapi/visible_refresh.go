@@ -54,7 +54,7 @@ func (s *Handlers) RefreshVisiblePulls(
 		visible = append(visible, visiblePullWatchedMR(ref))
 	}
 	s.RunBackground(func(ctx context.Context) {
-		stale := syncer.StaleVisibleMRs(ghclient.WithUserRefresh(ghclient.WithSyncBudget(ctx)), focus, visible)
+		stale := syncer.StaleVisibleMRs(ghclient.WithSyncBudget(ctx), focus, visible)
 		for _, mr := range stale {
 			s.syncStaleVisiblePull(ctx, syncer, mr)
 		}
@@ -80,7 +80,7 @@ func (s *Handlers) syncStaleVisiblePull(ctx context.Context, syncer *ghclient.Sy
 		repo.Repo, stale.Number,
 		func(ctx context.Context) error {
 			defer close(done)
-			return syncer.SyncProbedMR(ghclient.WithUserRefresh(ghclient.WithSyncBudget(ctx)), kind, host, stale)
+			return syncer.SyncProbedMR(ghclient.WithSyncBudget(ctx), kind, host, stale)
 		},
 	) {
 		return

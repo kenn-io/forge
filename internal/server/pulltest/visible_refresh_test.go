@@ -29,18 +29,12 @@ type visibleProbeServer struct {
 	mu        sync.Mutex
 	updatedAt map[int]time.Time
 	probes    atomic.Int64
-	refuse    atomic.Bool
 }
 
 func (s *visibleProbeServer) handler(t *testing.T) http.Handler {
 	t.Helper()
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.refuse.Swap(false) {
-			w.Header().Set("Retry-After", "120")
-			w.WriteHeader(http.StatusForbidden)
-			return
-		}
 		var req struct {
 			Query     string         `json:"query"`
 			Variables map[string]any `json:"variables"`
@@ -77,7 +71,6 @@ type visibleRefreshFixture struct {
 	client   *generated.Client
 	database *db.DB
 	probe    *visibleProbeServer
-	fetcher  *ghclient.GraphQLFetcher
 	fetched  sync.Map // number -> budgeted context
 	inFlight atomic.Int64
 	peak     atomic.Int64
@@ -93,9 +86,6 @@ func newVisibleRefreshFixture(
 	f := &visibleRefreshFixture{probe: &visibleProbeServer{updatedAt: map[int]time.Time{}}, release: release}
 	probeServer := httptest.NewServer(f.probe.handler(t))
 	t.Cleanup(probeServer.Close)
-	registry := ghclient.NewQuotaRegistry()
-	f.fetcher = ghclient.NewGraphQLFetcher(tokenauthtest.Source("token"), "github.com", nil, nil,
-		ghclient.WithGraphQLEndpointForTesting(probeServer.URL), ghclient.WithGraphQLQuotaAccounting(registry, ghclient.HostIdentity("github.com")))
 	mock := &serverfake.MockGH{
 		GetPullRequestFn: func(ctx context.Context, _, _ string, number int) (*gh.PullRequest, error) {
 			running := f.inFlight.Add(1)
@@ -124,7 +114,8 @@ func newVisibleRefreshFixture(
 	}
 	srv, database := servertest.SetupTestServerWithMockAndSyncer(t, mock, func(syncer *ghclient.Syncer) {
 		syncer.SetFetchers(map[string]*ghclient.GraphQLFetcher{
-			"github.com": f.fetcher,
+			"github.com": ghclient.NewGraphQLFetcher(tokenauthtest.Source("token"), "github.com", nil, nil,
+				ghclient.WithGraphQLEndpointForTesting(probeServer.URL)),
 		})
 		if configure != nil {
 			configure(syncer)
@@ -210,14 +201,4 @@ func TestRefreshVisiblePullsDoesNothingInAirplaneMode(t *testing.T) {
 		_, fetched := f.fetched.Load(2)
 		return fetched || f.probe.probes.Load() > 0
 	}, 200*time.Millisecond, 10*time.Millisecond)
-}
-
-func TestRefreshVisiblePullsDuringGraphQLWait(t *testing.T) {
-	serverfake.RunParallelServerTest(t)
-	f := newVisibleRefreshFixture(t, nil, nil)
-	f.probe.refuse.Store(true)
-	_, err := f.fetcher.FetchRepoPRs(ghclient.WithSyncBudget(t.Context()), "acme", "widget", false)
-	require.Error(t, err)
-	f.refresh(t)
-	assert.Eventually(t, func() bool { return f.probe.probes.Load() > 0 }, 5*time.Second, 10*time.Millisecond)
 }

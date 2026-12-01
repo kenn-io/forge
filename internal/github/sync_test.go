@@ -3623,7 +3623,7 @@ func TestRunNotificationSyncFiresCompletionHook(t *testing.T) {
 }
 
 func TestNotificationLostMarkReadResponse(t *testing.T) {
-	for _, path := range []string{"retry", "sync", "same-second retry", "same-second sync", "same-second changed-url retry", "same-second changed-url sync", "same-second read again in flight", "in-flight sync", "in-flight unchanged sync", "read again in flight", "done again in flight"} {
+	for _, path := range []string{"retry", "same-second retry", "same-second changed-url retry", "read again at same time in flight", "in-flight sync", "read again in flight", "done again in flight"} {
 		t.Run(path, func(t *testing.T) {
 			require := require.New(t)
 			assert := assert.New(t)
@@ -3638,7 +3638,7 @@ func TestNotificationLostMarkReadResponse(t *testing.T) {
 			if path == "read again in flight" || path == "done again in flight" {
 				newer = now.Add(3 * time.Minute)
 			}
-			if path == "same-second read again in flight" {
+			if path == "read again at same time in flight" {
 				newer = now.Add(2 * time.Minute)
 			}
 			number := 7
@@ -3668,7 +3668,7 @@ func TestNotificationLostMarkReadResponse(t *testing.T) {
 					if marks > 1 {
 						return nil
 					}
-					if path == "read again in flight" || path == "done again in flight" || path == "same-second read again in flight" {
+					if path == "read again in flight" || path == "done again in flight" || path == "read again at same time in flight" {
 						thread.UpdatedAt = now.Add(2 * time.Minute)
 						thread.Unread = true
 						require.NoError(syncer.SyncNotifications(t.Context()))
@@ -3683,9 +3683,6 @@ func TestNotificationLostMarkReadResponse(t *testing.T) {
 					if commentURL != "" {
 						thread.SubjectLatestCommentURL = "https://api.github.com/repos/acme/widget/issues/comments/2"
 					}
-					if path == "in-flight unchanged sync" {
-						require.NoError(syncer.SyncNotifications(t.Context()))
-					}
 					thread.UpdatedAt = newer
 					if path == "in-flight sync" {
 						require.NoError(syncer.SyncNotifications(t.Context()))
@@ -3697,15 +3694,12 @@ func TestNotificationLostMarkReadResponse(t *testing.T) {
 				},
 			}
 			syncer = NewSyncer(map[string]Client{"github.com": mc}, d, nil, []RepoRef{{Owner: "acme", Name: "widget", PlatformHost: "github.com"}}, time.Minute, nil, nil)
-			refreshes := 0
-			syncer.SetOnNotificationSyncComplete(func() { refreshes++ })
 			require.NoError(syncer.ProcessQueuedNotificationReads(t.Context(), platform.KindGitHub, "github.com", 10))
 			require.Equal(1, marks)
 			if path == "retry" || strings.HasSuffix(path, "retry") {
 				_, err = d.WriteDB().ExecContext(t.Context(), `UPDATE forge_notification_items SET source_ack_next_attempt_at = NULL WHERE id = ?`, items[0].ID)
 				require.NoError(err)
 				require.NoError(syncer.ProcessQueuedNotificationReads(t.Context(), platform.KindGitHub, "github.com", 10))
-				assert.Equal(1, refreshes)
 			} else {
 				require.NoError(syncer.SyncNotifications(t.Context()))
 			}
@@ -3726,83 +3720,11 @@ func TestNotificationLostMarkReadResponse(t *testing.T) {
 			_, err = d.QueueNotificationIDsRead(t.Context(), []int64{unread[0].ID}, time.Now().UTC())
 			require.NoError(err)
 			require.NoError(syncer.ProcessQueuedNotificationReads(t.Context(), platform.KindGitHub, "github.com", 10))
+			assert.Equal(2, marks)
 			require.NoError(syncer.SyncNotifications(t.Context()))
 			unread, err = d.ListNotifications(t.Context(), db.ListNotificationsOpts{State: "unread"})
 			require.NoError(err)
 			assert.Empty(unread)
-		})
-	}
-}
-
-func TestNotificationFailedMarkReadPreservesUncertainty(t *testing.T) {
-	for _, tc := range []struct {
-		name         string
-		errors       []error
-		fetchTimeout bool
-		unread       bool
-	}{
-		{name: "server error", errors: []error{&gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusBadGateway, Body: http.NoBody, Request: httptest.NewRequestWithContext(t.Context(), http.MethodPatch, "https://api.github.com/notifications/threads/thread-1", nil)}}}, unread: true},
-		{name: "fetch timeout", fetchTimeout: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			require := require.New(t)
-			assert := assert.New(t)
-			d := openTestDB(t)
-			repoID, err := reposeed.Seed(t.Context(), d, verifiedGitHubRepoIdentity("github.com", "acme", "widget"))
-			require.NoError(err)
-			now := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
-			number := 7
-			require.NoError(d.UpsertNotifications(t.Context(), []db.Notification{{
-				Platform: "github", PlatformHost: "github.com", PlatformNotificationID: "thread-1", RepoID: &repoID,
-				RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest", SubjectTitle: "Please review",
-				ItemType: "pr", ItemNumber: &number, Unread: true, SourceUpdatedAt: now, SyncedAt: now,
-			}}))
-			items, err := d.ListNotifications(t.Context(), db.ListNotificationsOpts{State: "unread"})
-			require.NoError(err)
-			require.Len(items, 1)
-			_, err = d.QueueNotificationIDsRead(t.Context(), []int64{items[0].ID}, now.Add(time.Minute))
-			require.NoError(err)
-			thread := NotificationThread{ID: "thread-1", RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest", SubjectTitle: "Please review", ItemType: "pr", ItemNumber: &number, Unread: true, UpdatedAt: now}
-			calls, fetches := 0, 0
-			mc := &mockClient{
-				getNotificationThreadFn: func(context.Context, string) (NotificationThread, error) {
-					fetches++
-					if tc.fetchTimeout && fetches == 1 {
-						return NotificationThread{}, context.DeadlineExceeded
-					}
-					return thread, nil
-				},
-				markNotificationThreadReadFn: func(context.Context, string) error { err := tc.errors[calls]; calls++; return err },
-				listNotificationsFn: func(context.Context, NotificationListOptions) ([]NotificationThread, bool, error) {
-					return []NotificationThread{thread}, false, nil
-				},
-			}
-			syncer := NewSyncer(map[string]Client{"github.com": mc}, d, nil, []RepoRef{{Owner: "acme", Name: "widget", PlatformHost: "github.com"}}, time.Minute, nil, nil)
-			if tc.fetchTimeout {
-				require.NoError(syncer.ProcessQueuedNotificationReads(t.Context(), platform.KindGitHub, "github.com", 10))
-				assert.Zero(calls)
-				_, err = d.WriteDB().ExecContext(t.Context(), `UPDATE forge_notification_items SET source_ack_next_attempt_at = NULL WHERE id = ?`, items[0].ID)
-				require.NoError(err)
-				thread.Unread = false
-				thread.UpdatedAt = now.Add(2 * time.Minute)
-				require.NoError(syncer.ProcessQueuedNotificationReads(t.Context(), platform.KindGitHub, "github.com", 10))
-			}
-			for range tc.errors {
-				err = syncer.ProcessQueuedNotificationReads(t.Context(), platform.KindGitHub, "github.com", 10)
-				require.NoError(err)
-				_, err = d.WriteDB().ExecContext(t.Context(), `UPDATE forge_notification_items SET source_ack_next_attempt_at = NULL WHERE id = ?`, items[0].ID)
-				require.NoError(err)
-			}
-			require.Equal(len(tc.errors), calls)
-			thread.Unread = false
-			thread.UpdatedAt = now.Add(2 * time.Minute)
-			require.NoError(syncer.SyncNotifications(t.Context()))
-			items, err = d.ListNotifications(t.Context(), db.ListNotificationsOpts{State: "all"})
-			require.NoError(err)
-			require.Len(items, 1)
-			assert.Equal(tc.unread, items[0].Unread)
-			assert.Equal(now.Add(2*time.Minute), items[0].SourceUpdatedAt)
-			assert.Nil(items[0].SourceAckQueuedAt)
 		})
 	}
 }
@@ -4056,7 +3978,10 @@ func TestProcessQueuedNotificationReadsReopensRemoteActivityAfterPatchRace(t *te
 	}
 	syncer := NewSyncer(map[string]Client{"github.com": mc}, d, nil, nil, time.Minute, nil, nil)
 
+	refreshes := 0
+	syncer.SetOnNotificationSyncComplete(func() { refreshes++ })
 	require.NoError(syncer.ProcessQueuedNotificationReads(t.Context(), platform.KindGitHub, "github.com", 10))
+	assert.Equal(1, refreshes)
 
 	unread, err := d.ListNotifications(t.Context(), db.ListNotificationsOpts{State: "unread"})
 	require.NoError(err)

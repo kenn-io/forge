@@ -884,12 +884,16 @@ func TestUpsertNotificationsPreservesQueuedReadUntilNewerActivity(t *testing.T) 
 
 func TestUpsertNotificationsReadAfterQueuedAttempt(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		sent   bool
-		unread bool
+		name       string
+		sent       bool
+		unread     bool
+		sameSecond bool
+		changedURL bool
 	}{
 		{name: "failed read and newer activity", sent: true, unread: true},
 		{name: "failed fetch and newer activity"},
+		{name: "failed read and missing comment URL in same second", sent: true, unread: true, sameSecond: true},
+		{name: "failed read and changed comment URL in same second", sent: true, unread: true, sameSecond: true, changedURL: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require := require.New(t)
@@ -897,7 +901,11 @@ func TestUpsertNotificationsReadAfterQueuedAttempt(t *testing.T) {
 			d := openTestDB(t)
 			seedNotificationRepo(t, d)
 			now := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
-			require.NoError(d.UpsertNotifications(t.Context(), []Notification{notificationFixture("mention", "mention", now)}))
+			original := notificationFixture("mention", "mention", now)
+			if tc.changedURL {
+				original.SubjectLatestCommentURL = "https://api.github.com/repos/acme/widget/issues/comments/1"
+			}
+			require.NoError(d.UpsertNotifications(t.Context(), []Notification{original}))
 			items, err := d.ListNotifications(t.Context(), ListNotificationsOpts{State: "unread"})
 			require.NoError(err)
 			require.Len(items, 1)
@@ -911,6 +919,12 @@ func TestUpsertNotificationsReadAfterQueuedAttempt(t *testing.T) {
 			}
 			require.NoError(d.MarkNotificationAckPropagationResult(t.Context(), items[0].ID, &queuedAt, now, nil, "timeout", nil))
 			remote := notificationFixture("mention", "mention", now.Add(30*time.Second))
+			if tc.sameSecond {
+				remote.SourceUpdatedAt = now
+			}
+			if tc.changedURL {
+				remote.SubjectLatestCommentURL = "https://api.github.com/repos/acme/widget/issues/comments/2"
+			}
 			remote.Unread = false
 			require.NoError(d.UpsertNotifications(t.Context(), []Notification{remote}))
 			items, err = d.ListNotifications(t.Context(), ListNotificationsOpts{State: "all"})

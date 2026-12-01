@@ -54,7 +54,9 @@ triage, on each item in its own workspace. **Mark handled** marks the entire
 selection.
 
 Forge remembers the list and item you had open, and reopening **Worklists**
-returns you there.
+returns you there. On a phone, open `/m/worklists` to search items and apply
+the same **Filters** menu as desktop (including labels, Involves me, review
+state, CI, and conflicts) from the funnel button beside search.
 
 ## See what changed since the agent wrote the list
 

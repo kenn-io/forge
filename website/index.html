@@ -3,17 +3,17 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Kenn Forge — the agent workspace with code forge sync</title>
+    <title>Kenn Forge: the agent workspace with code forge sync</title>
     <meta
       name="description"
-      content="Kenn Forge is an integrated workspace for coding agents with local-first sync of pull requests, issues, and activity from GitHub, GitLab, Forgejo, and Gitea — everything opens instantly from local data. Triage, delegate, review, and merge in one console on your machine."
+      content="Kenn Forge pairs isolated Git worktrees for coding agents with local-first SQLite sync of pull requests, issues, diffs, merge queues, and activity across GitHub, GitLab, Forgejo, Gitea, and Bitbucket."
     />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="canonical" href="https://forge.kenn.io/" />
-    <meta property="og:title" content="Kenn Forge — the agent workspace with code forge sync" />
+    <meta property="og:title" content="Kenn Forge: the agent workspace with code forge sync" />
     <meta
       property="og:description"
-      content="Run coding agents in isolated worktree workspaces, with the pull requests, issues, and activity they're working on synced beside them. One binary, on your machine."
+      content="Run coding agents in isolated worktree workspaces with pull requests, issues, diffs, merge queues, and activity synced beside them in one local binary."
     />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://forge.kenn.io/" />
@@ -38,6 +38,7 @@
         <nav class="site-nav" aria-label="Primary navigation">
           <a href="/guide/">Guide</a>
           <a href="/docs/">Docs</a>
+          <a href="/docs/changelog/">Changelog</a>
           <a class="repo" href="https://github.com/kenn-io/forge">
             <svg viewBox="0 0 16 16" aria-hidden="true">
               <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" />
@@ -66,11 +67,12 @@
           </p>
           <h1>The agent workspace that <em>syncs with your code forge</em>.</h1>
           <p class="sub">
-            Kenn Forge runs coding agents in isolated worktree workspaces — and keeps
-            every pull request, issue, and discussion from GitHub, GitLab, Forgejo, and
-            Gitea synced into SQLite on your machine. Queues, diffs, and history open
-            instantly from local data, with no page loads between you and the next
-            decision. Triage, delegate, review, and merge from one console.
+            Kenn Forge pairs isolated Git worktrees for coding agents with a local SQLite
+            mirror of pull requests, issues, diffs, merge queues, and activity across
+            GitHub, GitLab, Forgejo, Gitea, and Bitbucket. Every queue and diff opens
+            straight from local disk. Run Claude Code, Codex, Antigravity, or your own CLI
+            in native chats or durable tmux terminals, supervise them from desktop or
+            phone, and merge in one console.
           </p>
           <div class="actions">
             <a class="button button-primary" data-download-current href="https://github.com/kenn-io/forge/releases">
@@ -78,7 +80,7 @@
             </a>
             <a class="button button-secondary" href="/guide/">Read the Guide</a>
           </div>
-          <p class="meta"><span data-version></span>Linux, macOS, and Windows · single binary · bring your own agents · your forge stays the source of truth</p>
+          <p class="meta"><span data-version></span>Linux, macOS, Windows, and Android · single binary · MIT License · bring your own agents</p>
           <figure class="shot">
             <button class="image-zoom" type="button" aria-label="Zoom: Activity with a selected pull request, live workspace, and coding-agent session">
               <img
@@ -95,10 +97,10 @@
         <div class="container">
           <h2><b>Built to close the loop.</b> From overnight activity to merged pull request:</h2>
           <ol>
-            <li>What changed overnight?<small>Comments, reviews, commits, and state changes across every repository, synced locally.</small></li>
-            <li>What can I hand to an agent?<small>One action creates a worktree workspace from a pull request or issue and launches the agent.</small></li>
-            <li>How are my agents doing?<small>Durable tmux sessions with lifecycle status — active work, approval requests, input requests.</small></li>
-            <li>What can I review and merge?<small>Full pull request detail with CI, branch state, changed files, and provider actions.</small></li>
+            <li>What changed overnight?<small>Comments, reviews, commits, merge queues, and Dependabot alerts across every repository, synced locally.</small></li>
+            <li>What should an agent pick up?<small>One click creates a worktree from a pull request or issue, launches an agent chat or terminal, and sends a preset prompt.</small></li>
+            <li>Where are my agents right now?<small>Live hooks show working, approval needed, input needed, and done across local workspaces, fleets, and devboxes.</small></li>
+            <li>What is ready to review and merge?<small>Full diffs, inline threads, Roborev review history, CI checks, link previews, and ordered pull request stacks in one layout.</small></li>
           </ol>
         </div>
       </section>
@@ -109,33 +111,33 @@
           <div class="grid">
             <article class="feature">
               <svg viewBox="0 0 28 28" aria-hidden="true"><rect x="3" y="4" width="22" height="20" rx="3" /><path d="M8 11l4 3.5L8 18M14 18h6" /></svg>
-              <h3>Agent workspaces, isolated by worktree</h3>
-              <p>Every workspace is a Git worktree with durable tmux sessions. Launch shells or coding agents in one step, run them in parallel, and pick any session back up later.</p>
+              <h3>Agent workspaces, chat and terminal</h3>
+              <p>Every workspace owns a Git worktree with native ACP agent chats and durable tmux terminals. Launch Claude Code, Codex, Antigravity, or custom agents with one-click quick actions, resume earlier CLI sessions, or adopt agents started outside Forge.</p>
             </article>
             <article class="feature">
               <svg viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="4" /><path d="M14 3v4M14 21v4M3 14h4M21 14h4M6.2 6.2l2.8 2.8M19 19l2.8 2.8M21.8 6.2 19 9M9 19l-2.8 2.8" /></svg>
-              <h3>The missing forge sync</h3>
-              <p>Pull requests, issues, and activity from GitHub, GitLab, Forgejo, and Gitea sync into SQLite on your machine. The whole backlog reads at local speed — no browser tabs, no spinners, no waiting on the forge's web UI.</p>
+              <h3>Local-first forge sync</h3>
+              <p>Pull requests, issues, commits, merge queues, and security alerts from GitHub, GitLab, Forgejo, Gitea, and Bitbucket sync into SQLite on your machine. Search by text or by meaning with local embeddings, even while offline.</p>
             </article>
             <article class="feature">
               <svg viewBox="0 0 28 28" aria-hidden="true"><circle cx="7" cy="6" r="3" /><circle cx="7" cy="22" r="3" /><circle cx="21" cy="22" r="3" /><path d="M7 9v10M21 19v-4a5 5 0 0 0-5-5h-3" /></svg>
-              <h3>Pull requests, end to end</h3>
-              <p>Description, discussion, CI, branch state, and changed files together. Review line by line, comment, approve, and merge — with stacked branches detected and ordered.</p>
-            </article>
-            <article class="feature">
-              <svg viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="3.2" /><circle cx="5" cy="5" r="2.6" /><circle cx="23" cy="5" r="2.6" /><circle cx="5" cy="23" r="2.6" /><circle cx="23" cy="23" r="2.6" /><path d="M7 7l4.6 4.6M21 7l-4.6 4.6M7 21l4.6-4.6M21 21l-4.6-4.6" /></svg>
-              <h3>Federated workspaces</h3>
-              <p>Connect Forge daemons into a hub-and-spoke fleet over authenticated HTTPS. The hub syncs your forges once and shows every workspace across your machines; each spoke keeps its agents, worktrees, and sessions local.</p>
+              <h3>Review, stacks, and merge queues</h3>
+              <p>Read descriptions, inline diffs, CI checks, Roborev findings, and hover link previews side by side. Merge stacked pull requests in order, track GitHub merge queues from one tab, and run bulk actions across selected rows.</p>
             </article>
             <article class="feature">
               <svg viewBox="0 0 28 28" aria-hidden="true"><ellipse cx="14" cy="6.5" rx="9" ry="3.5" /><path d="M5 6.5v15c0 1.9 4 3.5 9 3.5s9-1.6 9-3.5v-15M5 14c0 1.9 4 3.5 9 3.5s9-1.6 9-3.5" /></svg>
-              <h3>Local-first, by construction</h3>
-              <p>One binary serves the UI and owns the data on your machine. Works offline with no hosted service in the loop, so your forge stays the source of truth.</p>
+              <h3>Worklists and built-in MCP</h3>
+              <p>Connect agents over HTTP or the <code>kenn-forge mcp serve</code> stdio relay. Agents query your synced backlog, spin up workspaces, and build ranked Worklists with caveats and freshness tracking when new commits or CI results arrive.</p>
+            </article>
+            <article class="feature">
+              <svg viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="3.2" /><circle cx="5" cy="5" r="2.6" /><circle cx="23" cy="5" r="2.6" /><circle cx="5" cy="23" r="2.6" /><circle cx="23" cy="23" r="2.6" /><path d="M7 7l4.6 4.6M21 7l-4.6 4.6M7 21l4.6-4.6M21 21l-4.6-4.6" /></svg>
+              <h3>Fleets and remote devboxes</h3>
+              <p>Connect Forge daemons into a hub-and-spoke fleet over private HTTPS, or attach Linux devboxes with short-lived GitHub App credentials. Sync providers once on the hub while worktrees, agents, and sessions stay on the machine that runs them.</p>
             </article>
             <article class="feature">
               <svg viewBox="0 0 28 28" aria-hidden="true"><rect x="3" y="3" width="9" height="9" rx="2" /><rect x="16" y="3" width="9" height="9" rx="2" /><rect x="3" y="16" width="9" height="9" rx="2" /><rect x="16" y="16" width="9" height="9" rx="2" /></svg>
-              <h3>Beyond the queue</h3>
-              <p>Browse repository source with file history, follow Roborev review jobs, link Kata tasks, edit local Markdown docs, and give your agents the console over MCP.</p>
+              <h3>Desktop, phone, and your tools</h3>
+              <p>Supervise workspaces, worklists, and quick actions from your phone or the Android app. Browse repository source and Dependabot CVEs, inspect Roborev jobs, link Kata tasks, and edit local Markdown docs in one console.</p>
             </article>
           </div>
         </div>
@@ -148,6 +150,7 @@
           <span class="pill">GitLab</span>
           <span class="pill">Forgejo</span>
           <span class="pill">Gitea</span>
+          <span class="pill">Bitbucket</span>
         </div>
       </section>
 
@@ -157,9 +160,12 @@
             <div>
               <p class="eyebrow">Guide to Forge</p>
               <h2>See the whole loop in seven stops.</h2>
-              <p>A visual tour from the morning activity queue to merged pull request — each stop links into the operating docs.</p>
+              <p>Walk through a day in Forge from morning activity to merged pull request. Each stop links straight into the operating docs.</p>
             </div>
-            <a class="button button-primary" href="/guide/">Start the tour</a>
+            <div class="actions">
+              <a class="button button-primary" href="/guide/">Start the tour</a>
+              <a class="button button-secondary" href="/docs/changelog/">What's new</a>
+            </div>
           </div>
         </div>
       </section>
@@ -170,6 +176,7 @@
         <nav aria-label="Footer">
           <a href="/guide/">Guide</a>
           <a href="/docs/">Docs</a>
+          <a href="/docs/changelog/">Changelog</a>
           <a href="https://github.com/kenn-io/forge">GitHub</a>
         </nav>
         <p class="legal">

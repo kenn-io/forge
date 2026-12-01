@@ -182,10 +182,35 @@ kenn-forge docs add-folder --id project --daemon kata-main ~/project-docs
 kenn-forge docs remove-folder project
 ```
 
+## Connect agents and MCP
+
+Connect Claude Code and Codex to Forge hooks and the running daemon's MCP
+server in one step, or inspect and relay MCP directly:
+
+```sh
+kenn-forge agent setup
+kenn-forge agent setup --check
+kenn-forge agent setup --print
+kenn-forge mcp serve
+kenn-forge mcp status --json
+kenn-forge mcp quickstart
+```
+
+`agent setup` installs lifecycle hooks for installed agents and registers
+Forge's MCP endpoint when the daemon is running with MCP active. Pass
+`--agent NAME` to limit setup to one client.
+
+`mcp serve` relays newline-delimited JSON-RPC over stdin and stdout to the
+running Forge daemon's `/mcp` endpoint. It discovers the active listener and
+token file on its own, recovers after daemon restarts or token rotation, and
+accepts `--config` and `--timeout` without starting a daemon or opening SQLite.
+For client configuration and HTTP details, see
+[Kenn Forge MCP](kenn-forge-mcp.md).
+
 ## Install agent activity hooks
 
-To connect Claude Code and Codex to Forge, run `kenn-forge agent setup`. If
-you want to manage hooks without MCP registration, use `agent-hook`:
+If you want to manage lifecycle hooks separately from MCP registration, use
+`agent-hook`:
 
 ```sh
 kenn-forge agent-hook install

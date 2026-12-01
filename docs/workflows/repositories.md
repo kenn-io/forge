@@ -50,25 +50,42 @@ The **Repos** view summarizes open security alerts across tracked repositories
 so you can prioritize exposure even when no automated security pull request
 exists.
 
-- **Summary counter:** **Open vulnerabilities** in the top metric grid totals
+<figure class="workflow-shot">
+  <img class="workflow-shot__image workflow-shot__image--light" src="../assets/generated/repository-security-light.svg" alt="Forge Repositories overview sorted by Security severity with Open vulnerabilities summary and per-repository breakdowns in light mode">
+  <img class="workflow-shot__image workflow-shot__image--dark" src="../assets/generated/repository-security-dark.svg" alt="Forge Repositories overview sorted by Security severity with Open vulnerabilities summary and per-repository breakdowns in dark mode">
+  <figcaption>Sort by Security severity or filter by CVE, severity, and fix availability across all tracked repositories.</figcaption>
+</figure>
+
+- **Summary counter.** **Open vulnerabilities** in the top metric grid totals
   open alerts across the selected repository scope. Hover or focus it for the
   severity breakdown and affected repository count, or select it to filter the
   list down to repositories with open vulnerabilities. When some repositories
   are stale, disabled, unsupported, or missing access, the counter flags
   partial or unavailable coverage instead of showing an incomplete count as
   zero.
-- **Filter and sort:** Open the **Security** filter menu to combine **Has
+- **Filter and sort.** Open the **Security** filter menu to combine **Has
   vulnerabilities**, **Has CVE**, **Severity** (**Critical**, **High**,
   **Medium**, **Low**), and **Fix available** with the existing repository
   filters and search box. Choose **Security severity** in the sort menu to
   bring repositories with the highest-severity alerts and most open
   vulnerabilities to the top.
-- **Inspect open alerts:** Each repository card displays its open vulnerability
+- **Inspect open alerts.** Each repository card displays its open vulnerability
   count, severity breakdown, CVE and fix indicators, or an explicit status such
   as **No access**, **Disabled**, **Unsupported**, or **Not synced**. Select a
-  repository's vulnerability summary to inspect its open alerts—including
+  repository's vulnerability summary to inspect its open alerts, including
   severity, scanner source, CVE and GHSA identifiers, affected package and
   manifest path, patched version, and links to the provider.
 
+<figure class="workflow-shot">
+  <img class="workflow-shot__image workflow-shot__image--light" src="../assets/generated/repository-security-modal-light.svg" alt="Forge repository security alerts modal with severity badges, CVE and GHSA identifiers, affected packages, and patched versions in light mode">
+  <img class="workflow-shot__image workflow-shot__image--dark" src="../assets/generated/repository-security-modal-dark.svg" alt="Forge repository security alerts modal with severity badges, CVE and GHSA identifiers, affected packages, and patched versions in dark mode">
+  <figcaption>Inspect individual alerts with severity, CVE and GHSA identifiers, affected packages, and patched versions.</figcaption>
+</figure>
+
 For GitHub repositories, ensure your token or GitHub App grants Dependabot
 alert read access (see [Security alerts permissions](../configuration.md#security-alerts-permissions)).
+
+Repositories you open by link that are not tracked yet appear in an
+**Untracked repositories** section under **Repos** and **Settings →
+Repositories**, with open counts, last-opened times, and a one-click **Add**
+action.

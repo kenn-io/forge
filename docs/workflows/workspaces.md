@@ -1,8 +1,11 @@
 # Work in local sessions
 
 A Kenn Forge workspace ties a tracked repository and Git worktree to the shell
-and agent sessions doing the work. Create one from a pull request, provider
-issue, linked Kata issue, or **New workspace**.
+and coding-agent sessions doing the work. Each workspace supports both native
+**ACP agent chats** (structured conversation, tool output, model/mode selectors,
+and prompt history) and durable **tmux terminals** (shells or interactive CLI
+agents). Create a workspace from a pull request, provider issue, linked Kata
+issue, or **New workspace**.
 
 <figure class="workflow-shot">
   <img class="workflow-shot__image workflow-shot__image--light" src="../assets/generated/workspace-codex-session-light.svg" alt="Forge Workspaces with a pull request worktree and running Codex session in light mode">
@@ -52,10 +55,15 @@ The hub workspace list adds a node badge to every row so you can tell local and
 remote workspaces apart. A spoke shows only its local workspaces and creates
 new workspaces on itself.
 
-The workspace buttons on pull requests and issues create work on the Forge UI
-you opened. When you want a different execution machine, use the hub's **New
-workspace** dialog. See [Federated fleet](../federated-fleet.md) for the full
-ownership model and setup workflow.
+The workspace buttons and quick actions on pull requests and issues run on this
+Forge's default execution machine (configured under **Settings → Workspaces**
+or `workspaces.default_execution_target`), and open the workspace in the pane
+beside the item on desktop even when that machine is a fleet member or a
+devbox. The item finds that workspace again from any machine, tab, or reload;
+phone views still navigate to the workspace. When you want a different machine
+for one workspace, use **New workspace** and pick it in **Run on**. See
+[Federated fleet](../federated-fleet.md) for the full ownership model and setup
+workflow.
 
 ## Use the workspace view
 
@@ -91,6 +99,11 @@ messages. Sessions already open in a chat in the workspace are not listed. An
 agent that cannot list and reload its sessions says so instead of showing a
 list.
 
+Inside a chat composer, press `ArrowUp` when the input is empty to recall
+earlier prompts you sent in that chat, and `ArrowDown` to move forward again.
+Supervised chat clients such as Slack can also steer a turn they already
+started while the agent is still working.
+
 Forge enables application clipboard copying on its dedicated tmux server, with
 no system-wide tmux change required. If you configure a custom shared tmux
 server, enable `set-clipboard on` there to forward agent OSC 52 copies to the
@@ -124,7 +137,9 @@ existing hooks pick up changes, then review the updated Codex hooks in
 With hooks installed, the sidebar can show when an agent is working, waiting
 for approval, waiting for input, or done. Without fresh hook reports, Forge falls
 back to tmux activity. To manage hooks without MCP, run
-`kenn-forge agent-hook install`.
+`kenn-forge agent-hook status` to inspect registration state, or
+`kenn-forge agent-hook install` (add `--dry-run` to preview changes without
+writing files).
 
 On Windows, ending a conversation with `/clear` or exit clears its badge even
 if another program, such as a virus scanner, has the activity file open. If
@@ -202,5 +217,7 @@ running agents without stopping background sessions.
 </figure>
 
 The phone composer helps with software keyboards, while direct terminal input
-still works with a hardware keyboard. Pull request and issue links return to
-the same mobile workspace and selected session.
+still works with a hardware keyboard. Open the **Chat options** or **Terminal
+options** sheet to send a configured quick-action prompt to the active ACP chat
+or running agent, or to start a new session with a quick action. Pull request
+and issue links return to the same mobile workspace and selected session.

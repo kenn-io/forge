@@ -16,6 +16,10 @@ mobile-workspace-session-dark.svg
 mobile-workspace-session-light.svg
 pull-list-bulk-actions-dark.svg
 pull-list-bulk-actions-light.svg
+repository-security-dark.svg
+repository-security-light.svg
+repository-security-modal-dark.svg
+repository-security-modal-light.svg
 repository-source-dark.svg
 repository-source-light.svg
 settings-overview-dark.svg

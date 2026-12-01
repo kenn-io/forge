@@ -47,6 +47,10 @@ describe("settings sidebar search", () => {
     await vi.waitFor(() => expect(navLabels()).toEqual(["Visible modes"]), WAIT);
     await expect.element(page.getByRole("heading", { name: "Visible modes", exact: true })).toBeVisible();
 
+    search.value = "navigation";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    await vi.waitFor(() => expect(navLabels()).toEqual(["Appearance", "Visible modes"]), WAIT);
+
     for (const [section, title] of [
       ["settings-modes", "Visible modes"],
       ["settings-appearance", "Appearance"],

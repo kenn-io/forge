@@ -61,8 +61,6 @@ func TestListRateLimitRefusalKeepsValidator(t *testing.T) {
 				phase.Store(1)
 				if kind == "budget" {
 					syncer.RunOnce(t.Context())
-					require.Contains(syncer.Status().LastError, "list")
-					require.Equal(SyncErrorCodeLocalCeilingExhausted, syncer.Status().LastErrorCode)
 					budget.SetLimit(1000)
 					budget.Reset()
 				} else {

@@ -295,7 +295,7 @@ func (t *budgetTransport) RoundTrip(
 ) (*http.Response, error) {
 	if first, ok := req.Context().Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error]); ok {
 		if err := first.Load(); err != nil {
-			return nil, *err
+			return nil, fmt.Errorf("skipped after earlier timeout: %w", *err)
 		}
 	}
 	if !ConsumeArchiveAttemptAllowance(req.Context()) {

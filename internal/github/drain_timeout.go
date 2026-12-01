@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -13,8 +14,9 @@ import (
 type drainTimeoutsKey struct{}
 
 type drainTimeout struct {
-	repo  RepoRef
-	first atomic.Pointer[error]
+	repo     RepoRef
+	first    atomic.Pointer[error]
+	reported atomic.Pointer[error]
 }
 
 func withDrainTimeouts(ctx context.Context) (context.Context, *sync.Map) {
@@ -32,6 +34,21 @@ func withDrainRepoTimeout(ctx context.Context, repo RepoRef) context.Context {
 	return context.WithValue(ctx, repoResponseTimeoutKey{}, &value.(*drainTimeout).first)
 }
 
+func recordWorkerTimeout(ctx context.Context, repo RepoRef, err error) {
+	timeouts, ok := ctx.Value(drainTimeoutsKey{}).(*sync.Map)
+	if !ok {
+		return
+	}
+	value, ok := timeouts.Load(repoFailKey(repo))
+	if !ok {
+		return
+	}
+	entry := value.(*drainTimeout)
+	if first := entry.first.Load(); first != nil && errors.Is(err, *first) {
+		entry.reported.Store(&err)
+	}
+}
+
 func (s *Syncer) recordDrainTimeouts(ctx context.Context, timeouts *sync.Map, state *runState) {
 	timeouts.Range(func(_, value any) bool {
 		entry := value.(*drainTimeout)
@@ -41,8 +58,12 @@ func (s *Syncer) recordDrainTimeouts(ctx context.Context, timeouts *sync.Map, st
 		}
 		err := *timeout
 		repo := entry.repo
-		s.recordRepoSync(repo, err)
-		s.recordRunError(state, repo, err, err.Error())
+		if reported := entry.reported.Load(); reported != nil {
+			err = *reported
+		} else {
+			s.recordRepoSync(repo, err)
+			s.recordRunError(state, repo, err, err.Error())
+		}
 		if tracked, ok := s.trackedRepoByIdentity(repoPlatform(repo), repo.Owner, repo.Name, repoHost(repo)); ok {
 			repo = tracked
 		}

@@ -108,6 +108,11 @@ func testProviderTimeout(t *testing.T, mode string) {
 		require.NoError(t, err)
 		require.NotNil(t, repo.LastSyncCompletedAt)
 		require.Contains(t, repo.LastSyncError, message)
+		if mode == "overview" {
+			require.Contains(t, repo.LastSyncError, "list open PRs")
+			require.Contains(t, repo.LastSyncError, "skipped after earlier timeout")
+			require.Contains(t, syncer.Status().RepoErrors[0].Error, "list open PRs")
+		}
 	}
 	healthy, err := database.GetRepoByIdentity(t.Context(), db.RepoIdentity{Platform: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(2), Owner: "acme", Name: "healthy"})
 	require.NoError(t, err)

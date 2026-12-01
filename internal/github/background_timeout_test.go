@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/platform"
+	"go.kenn.io/forge/platform/gitlab"
 )
 
 // shortenBackgroundResponseTimeout lets a test reach a silent provider's timeout without a two-minute wait.
@@ -121,76 +123,112 @@ func TestNotificationSyncRetriesAfterSilentGitHub(t *testing.T) { //nolint:paral
 
 func TestArchiveRetriesSilentProvidersWhileOtherHostsProgress(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.
 	shortenBackgroundResponseTimeout(t)
-	var stall atomic.Bool
-	release := make(chan struct{})
-	silent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if stall.Load() {
-			select {
-			case <-r.Context().Done():
-			case <-release:
+	for _, kind := range []platform.Kind{platform.KindGitHub, platform.KindGitLab} {
+		t.Run(string(kind), func(t *testing.T) {
+			var stall atomic.Bool
+			release := make(chan struct{})
+			silent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if stall.Load() {
+					select {
+					case <-r.Context().Done():
+					case <-release:
+					}
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				if strings.HasSuffix(r.URL.Path, "/issues") || strings.HasSuffix(r.URL.Path, "/merge_requests") || strings.HasSuffix(r.URL.Path, "/pulls") {
+					_, _ = w.Write([]byte(`[]`))
+					return
+				}
+				if r.URL.Path == "/api/graphql" {
+					_, _ = w.Write([]byte(`{"data":{"repository":{"issues":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}`))
+					return
+				}
+				_, _ = w.Write([]byte(`{"id":1,"name":"silent","full_name":"acme/silent","owner":{"login":"acme"},"path":"silent","path_with_namespace":"acme/silent"}`))
+			}))
+			t.Cleanup(silent.Close)
+			t.Cleanup(func() { close(release) })
+			healthy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if strings.HasSuffix(r.URL.Path, "/pulls") {
+					_, _ = w.Write([]byte(`[]`))
+					return
+				}
+				if r.URL.Path != "/api/graphql" {
+					_, _ = w.Write([]byte(`{"id":2,"name":"healthy","full_name":"acme/healthy","owner":{"login":"acme"}}`))
+					return
+				}
+				_, _ = w.Write([]byte(`{"data":{"repository":{"issues":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}`))
+			}))
+			t.Cleanup(healthy.Close)
+			var failingProvider platform.Provider
+			host := "github.com"
+			if kind == platform.KindGitHub {
+				failingProvider = newArchiveTestGitHubProvider(t, silent.URL)
+			} else {
+				host = "gitlab.example.com"
+				client, err := gitlab.NewClient(host, testTokenSource("token"), gitlab.WithBaseURLForTesting(silent.URL+"/api/v4"), gitlab.WithTransport(WrapSyncBudgetTransport(http.DefaultTransport, nil)))
+				require.NoError(t, err)
+				failingProvider = client
 			}
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"id":1,"name":"silent","full_name":"acme/silent","owner":{"login":"acme"},"path":"silent","path_with_namespace":"acme/silent"}`))
-	}))
-	t.Cleanup(silent.Close)
-	t.Cleanup(func() { close(release) })
-	healthy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path != "/api/graphql" {
-			_, _ = w.Write([]byte(`{"id":2,"name":"healthy","full_name":"acme/healthy","owner":{"login":"acme"}}`))
-			return
-		}
-		_, _ = w.Write([]byte(`{"data":{"repository":{"issues":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}`))
-	}))
-	t.Cleanup(healthy.Close)
-	failingProvider := newArchiveTestGitHubProvider(t, silent.URL)
-	healthyClient, err := NewClient(testTokenSource("token"), "github.example.com", nil, nil, WithBaseURLForTesting(healthy.URL))
-	require.NoError(t, err)
-	healthyProvider := newTestGitHubProvider(t, "github.example.com", healthyClient)
-	registry, err := platform.NewRegistry(failingProvider, healthyProvider)
-	require.NoError(t, err)
-	refs := []platform.RepoRef{
-		{Platform: platform.KindGitHub, Host: "github.com", Owner: "acme", Name: "silent", RepoPath: "acme/silent", Key: platform.RepositoryIDKey(1)},
-		{Platform: platform.KindGitHub, Host: "github.example.com", Owner: "acme", Name: "healthy", RepoPath: "acme/healthy", Key: platform.RepositoryIDKey(2)},
-	}
-	database := dbtest.Open(t)
-	configured := make([]RepoRef, 0, len(refs))
-	for _, ref := range refs {
-		configured = append(configured, RepoRef{Platform: ref.Platform, PlatformHost: ref.Host, Owner: ref.Owner, Name: ref.Name, RepoPath: ref.RepoPath, Key: ref.Key})
-	}
-	trackers := map[string]*RateTracker{}
-	budgets := map[string]*SyncBudget{}
-	for _, ref := range refs {
-		key := RateBucketKey(string(ref.Platform), ref.Host, "host")
-		tracker := NewPlatformRateTracker(database, string(ref.Platform), ref.Host, "host", "rest")
-		tracker.UpdateFromRate(Rate{Limit: 5000, Remaining: 5000, Reset: time.Now().Add(time.Minute)})
-		trackers[key] = tracker
-		budgets[key] = NewSyncBudget(5000)
-	}
-	syncer := NewSyncerWithRegistry(registry, database, nil, configured, time.Minute, trackers, budgets)
-	service, err := archive.NewService(database, registry, syncer, syncer, nil, nil)
-	require.NoError(t, err)
-	requireEnsureConfigured(t, service, refs)
-	_, err = service.Start(t.Context(), refs)
-	require.NoError(t, err)
-	stall.Store(true)
-	err = service.RunEligible(t.Context())
-	require.ErrorContains(t, err, "no provider response headers")
-	for i, ref := range refs {
-		repo, err := database.GetRepoByIdentity(t.Context(), platformdb.DBRepoIdentity(ref))
-		require.NoError(t, err)
-		require.NotNil(t, repo)
-		states, err := database.ListArchiveRepoStates(t.Context(), []int64{repo.ID})
-		require.NoError(t, err)
-		require.Len(t, states, 1)
-		if i == 0 {
-			require.Equal(t, string(db.ArchiveErrorCodeTransient), *states[0].LastErrorCode)
-			require.NotNil(t, states[0].NextRetryAt)
-			require.Empty(t, states[0].IssueInventory.Cursor())
-		} else {
+			healthyClient, err := NewClient(testTokenSource("token"), "github.example.com", nil, nil, WithBaseURLForTesting(healthy.URL))
+			require.NoError(t, err)
+			healthyProvider := newTestGitHubProvider(t, "github.example.com", healthyClient)
+			registry, err := platform.NewRegistry(failingProvider, healthyProvider)
+			require.NoError(t, err)
+			refs := []platform.RepoRef{
+				{Platform: kind, Host: host, Owner: "acme", Name: "silent", RepoPath: "acme/silent", Key: platform.RepositoryIDKey(1)},
+				{Platform: platform.KindGitHub, Host: "github.example.com", Owner: "acme", Name: "healthy", RepoPath: "acme/healthy", Key: platform.RepositoryIDKey(2)},
+			}
+			database := dbtest.Open(t)
+			configured := make([]RepoRef, 0, len(refs))
+			for _, ref := range refs {
+				configured = append(configured, RepoRef{Platform: ref.Platform, PlatformHost: ref.Host, Owner: ref.Owner, Name: ref.Name, RepoPath: ref.RepoPath, Key: ref.Key})
+			}
+			trackers := map[string]*RateTracker{}
+			budgets := map[string]*SyncBudget{}
+			for _, ref := range refs {
+				key := RateBucketKey(string(ref.Platform), ref.Host, "host")
+				tracker := NewPlatformRateTracker(database, string(ref.Platform), ref.Host, "host", "rest")
+				tracker.UpdateFromRate(Rate{Limit: 5000, Remaining: 5000, Reset: time.Now().Add(time.Minute)})
+				trackers[key] = tracker
+				budgets[key] = NewSyncBudget(5000)
+			}
+			syncer := NewSyncerWithRegistry(registry, database, nil, configured, time.Minute, trackers, budgets)
+			now := time.Now().UTC()
+			service, err := archive.NewService(database, registry, syncer, syncer, nil, archiveLifecycleClock{now: func() time.Time { return now }})
+			require.NoError(t, err)
+			requireEnsureConfigured(t, service, refs)
+			_, err = service.Start(t.Context(), refs)
+			require.NoError(t, err)
+			stall.Store(true)
+			err = service.RunEligible(t.Context())
+			require.ErrorContains(t, err, "no provider response headers")
+			for i, ref := range refs {
+				repo, err := database.GetRepoByIdentity(t.Context(), platformdb.DBRepoIdentity(ref))
+				require.NoError(t, err)
+				require.NotNil(t, repo)
+				states, err := database.ListArchiveRepoStates(t.Context(), []int64{repo.ID})
+				require.NoError(t, err)
+				require.Len(t, states, 1)
+				if i == 0 {
+					require.Equal(t, string(db.ArchiveErrorCodeTransient), *states[0].LastErrorCode)
+					require.NotNil(t, states[0].NextRetryAt)
+					now = states[0].NextRetryAt.Add(time.Second)
+					require.Empty(t, states[0].IssueInventory.Cursor())
+				} else {
+					require.True(t, states[0].IssueInventory.Complete())
+				}
+			}
+			stall.Store(false)
+			require.NoError(t, service.RunEligible(t.Context()))
+			repo, err := database.GetRepoByIdentity(t.Context(), platformdb.DBRepoIdentity(refs[0]))
+			require.NoError(t, err)
+			states, err := database.ListArchiveRepoStates(t.Context(), []int64{repo.ID})
+			require.NoError(t, err)
+			require.Len(t, states, 1)
 			require.True(t, states[0].IssueInventory.Complete())
-		}
+			require.Nil(t, states[0].LastErrorCode)
+		})
 	}
 }

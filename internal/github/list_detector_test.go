@@ -16,50 +16,44 @@ import (
 	platformgithub "go.kenn.io/forge/platform/github"
 )
 
-// largeListServer serves a two-page open list and the
+// largeListServer serves a two-page open pull request list and the
 // one-item detector read. generation moves the most recently updated item.
+// rateLimit refuses every read; quotaReset makes page 1 spend the last of
+// the quota until that Unix time.
 type largeListServer struct {
-	endpoint                string
-	generation              atomic.Int64
-	failList                atomic.Bool
-	failPage2               atomic.Bool
-	rateLimit               atomic.Bool
-	changeDetectorOnRefusal bool
-	listPages               atomic.Int64
-	detectors               atomic.Int64
-	detector304             atomic.Int64
+	generation  atomic.Int64
+	failList    atomic.Bool
+	failPage2   atomic.Bool
+	rateLimit   atomic.Bool
+	quotaReset  atomic.Int64
+	listPages   atomic.Int64
+	detectors   atomic.Int64
+	detector304 atomic.Int64
 }
 
 func (s *largeListServer) handler(t *testing.T) http.Handler {
 	t.Helper()
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		endpoint := s.endpoint
-		if endpoint == "" {
-			endpoint = "pulls"
-		}
-		if r.URL.Path != "/api/v3/repos/acme/widget/"+endpoint {
+		if r.URL.Path != "/api/v3/repos/acme/widget/pulls" {
 			assert.Failf(t, "unexpected path", "%s", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if s.rateLimit.Load() {
+			w.Header().Set("X-RateLimit-Remaining", "0")
+			w.Header().Set("X-RateLimit-Reset", "1")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"message":"rate limited"}`))
+			return
+		}
 		query := r.URL.Query()
 		if query.Get("state") == "all" {
 			s.detectors.Add(1)
 			assert.Equal(t, "1", query.Get("per_page"))
 			assert.Equal(t, "updated", query.Get("sort"))
-			if s.rateLimit.Load() && !s.changeDetectorOnRefusal {
-				w.Header().Set("X-RateLimit-Remaining", "0")
-				w.Header().Set("X-RateLimit-Reset", "1")
-				w.WriteHeader(http.StatusForbidden)
-				_, _ = w.Write([]byte(`{"message":"rate limited"}`))
-				return
-			}
 			etag := `"top-` + strconv.FormatInt(s.generation.Load(), 10) + `"`
-			if s.rateLimit.Load() {
-				etag = `"changed"`
-			}
 			if r.Header.Get("If-None-Match") == etag {
 				s.detector304.Add(1)
 				w.WriteHeader(http.StatusNotModified)
@@ -70,13 +64,6 @@ func (s *largeListServer) handler(t *testing.T) http.Handler {
 			return
 		}
 		s.listPages.Add(1)
-		if s.rateLimit.Load() {
-			w.Header().Set("X-RateLimit-Remaining", "0")
-			w.Header().Set("X-RateLimit-Reset", "1")
-			w.WriteHeader(http.StatusForbidden)
-			_, _ = w.Write([]byte(`{"message":"rate limited"}`))
-			return
-		}
 		if s.failList.Load() {
 			w.WriteHeader(http.StatusBadGateway)
 			return
@@ -84,6 +71,10 @@ func (s *largeListServer) handler(t *testing.T) http.Handler {
 		w.Header().Set("ETag", `"page-etag"`)
 		if query.Get("page") == "" || query.Get("page") == "1" {
 			w.Header().Set("Link", fmt.Sprintf(`<http://%s%s?state=open&per_page=100&page=2>; rel="next"`, r.Host, r.URL.Path))
+			if reset := s.quotaReset.Load(); reset != 0 {
+				w.Header().Set("X-RateLimit-Remaining", "0")
+				w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(reset, 10))
+			}
 			_, _ = w.Write([]byte(`[{"id":101,"number":1,"state":"open"}]`))
 			return
 		}

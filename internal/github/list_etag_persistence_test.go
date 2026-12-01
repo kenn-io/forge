@@ -242,14 +242,9 @@ func TestPaginatedListValidatorSurvivesRestartOnlyWhenComplete(t *testing.T) {
 	d := openTestDB(t)
 
 	srv := &largeListServer{}
-	server := httptest.NewServer(srv.handler(t))
-	t.Cleanup(server.Close)
 	repo := RepoRef{Owner: "acme", Name: "widget", PlatformHost: "github.com"}
 	newProcess := func() (Client, *Syncer) {
-		client, err := NewClient(testTokenSource("token"), "github.com", nil, nil,
-			WithBaseURLForTesting(server.URL))
-		require.NoError(err)
-		return client, NewSyncer(map[string]Client{"github.com": client}, d, nil, []RepoRef{repo}, time.Hour, nil, nil)
+		return newLargeListSyncer(t, srv, d, repo)
 	}
 	syncOnce := func(client Client, syncer *Syncer) error {
 		syncCtx, observed := withListETagObservations(ctx)

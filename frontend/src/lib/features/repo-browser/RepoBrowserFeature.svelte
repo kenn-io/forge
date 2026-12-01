@@ -655,7 +655,7 @@
           placeholder="Search repository refs"
           triggerPrefix="Select repository ref:"
           emptyLabel={`No ${refPickerType === "branch" ? "branches" : "tags"} match`}
-          loading={refPickerSelectionInFlight}
+          loading={refPickerSelectionInFlight || store.isRefsLoading()}
           loadingLabel="Loading repository ref…"
           error={refPickerError}
           header={refPickerHeader}

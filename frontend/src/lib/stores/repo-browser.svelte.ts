@@ -111,6 +111,7 @@ export function createRepoBrowserStore() {
   let fileCategoryFilter = $state<DiffFileCategoryFilter>("all");
   let viewMode = $state<RepoBrowserViewMode>(loadViewMode());
   let loading = $state(false);
+  let refsLoading = $state(false);
   let blobLoading = $state(false);
   let error = $state<string | null>(null);
 
@@ -196,18 +197,48 @@ export function createRepoBrowserStore() {
                       Effect.sync(() => {
                         refs = response.refs ?? [];
                         defaultRef = response.default_ref;
+                        refsLoading = false;
+                      }),
+                    ),
+                  ),
+                ),
+                Effect.catch((failure) =>
+                  active(owner).pipe(
+                    Effect.andThen(
+                      Effect.sync(() => {
+                        refsLoading = false;
+                        if (tree.length === 0 && !blob && !error) {
+                          error = readErrorMessage(failure, "failed to load repository refs");
+                        }
                       }),
                     ),
                   ),
                 ),
               ),
-              treeRequest,
+              treeRequest.pipe(
+                Effect.tap(() =>
+                  active(owner).pipe(
+                    Effect.andThen(
+                      Effect.sync(() => {
+                        loading = false;
+                      }),
+                    ),
+                  ),
+                ),
+              ),
             ],
             { concurrency: "unbounded", discard: true },
           )
         : refsRequest.pipe(
             Effect.tap((response: RepoBrowserRefsResponse) =>
-              active(owner).pipe(Effect.andThen(Effect.sync(() => applyRefs(response, explicitRef)))),
+              active(owner).pipe(
+                Effect.andThen(
+                  Effect.sync(() => {
+                    applyRefs(response, explicitRef);
+                    refsLoading = false;
+                  }),
+                ),
+              ),
             ),
             Effect.andThen(treeRequest),
           );
@@ -219,6 +250,7 @@ export function createRepoBrowserStore() {
               Effect.sync(() => {
                 repo = nextRepo;
                 loading = true;
+                refsLoading = true;
                 error = null;
                 clearRepoData();
                 if (canLoadTreeConcurrently) {
@@ -236,11 +268,21 @@ export function createRepoBrowserStore() {
                     error = readErrorMessage(failure, "failed to load repository refs");
                     clearRepoData();
                     loading = false;
+                    refsLoading = false;
                   }),
                 ),
               ),
             ),
-            Effect.tap(() => active(owner).pipe(Effect.andThen(Effect.sync(() => (loading = false))))),
+            Effect.tap(() =>
+              active(owner).pipe(
+                Effect.andThen(
+                  Effect.sync(() => {
+                    loading = false;
+                    refsLoading = false;
+                  }),
+                ),
+              ),
+            ),
           ),
       );
     });
@@ -667,6 +709,7 @@ export function createRepoBrowserStore() {
     getFileCategoryCounts: (): DiffFileCategoryCounts => fileCategoryCounts,
     getViewMode: () => viewMode,
     isLoading: () => loading,
+    isRefsLoading: () => refsLoading,
     isBlobLoading: () => blobLoading,
     getError: () => error,
     setFileCategoryFilter,
@@ -694,6 +737,7 @@ export function createRepoBrowserStore() {
       if (owner !== activeOwner) return;
       yield* Effect.sync(() => {
         loading = false;
+        refsLoading = false;
         blobLoading = false;
       });
     });

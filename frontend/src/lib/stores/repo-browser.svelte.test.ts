@@ -1154,7 +1154,9 @@ describe("createRepoBrowserStore", () => {
 
     await vi.waitFor(() => {
       expect(store.getBlob()?.content).toBe("# Commit snapshot\n");
+      expect(store.isLoading()).toBe(false);
     });
+    expect(store.isRefsLoading()).toBe(true);
     expect(store.getRefs()).toEqual([]);
 
     refsDeferred.resolve({
@@ -1172,6 +1174,7 @@ describe("createRepoBrowserStore", () => {
     expect(store.getSelectedRef()).toEqual({ type: "commit", name: "", sha: commitSha, stale: false });
     expect(store.getBlob()?.content).toBe("# Commit snapshot\n");
     expect(store.isLoading()).toBe(false);
+    expect(store.isRefsLoading()).toBe(false);
   });
 });
 

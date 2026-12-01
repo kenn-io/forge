@@ -239,6 +239,87 @@ func TestEnsureRepoBrowserCloneSkipsPullRefsAndFetchesOnce(t *testing.T) {
 	assert.Contains(string(pullRefsOut), "refs/pull/2/head")
 }
 
+func TestEnsureCloneWaitsForConcurrentColdRepoBrowserClone(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	dir := t.TempDir()
+	remote := filepath.Join(dir, "remote.git")
+	commitTestRun(t, dir, "git", "init", "--bare", "--initial-branch=main", remote)
+
+	work := filepath.Join(dir, "work")
+	commitTestRun(t, dir, "git", "clone", remote, work)
+	commitTestRun(t, work, "git", "config", "user.email", "alice@example.com")
+	commitTestRun(t, work, "git", "config", "user.name", "Alice")
+	require.NoError(os.WriteFile(filepath.Join(work, "README.md"), []byte("# Base\n"), 0o644))
+	commitTestRun(t, work, "git", "add", ".")
+	commitTestRun(t, work, "git", "commit", "-m", "initial")
+	mainSHA := gitSHA(t, work, "HEAD")
+	commitTestRun(t, work, "git", "push", "origin", "main")
+
+	// Push a commit reachable only from refs/pull/1/head so the cold browser
+	// clone omits both the pull ref and its objects.
+	commitTestRun(t, work, "git", "checkout", "--detach", mainSHA)
+	require.NoError(os.WriteFile(filepath.Join(work, "pr_only.txt"), []byte("from pr\n"), 0o644))
+	commitTestRun(t, work, "git", "add", ".")
+	commitTestRun(t, work, "git", "commit", "-m", "pr only commit")
+	prOnlySHA := gitSHA(t, work, "HEAD")
+	commitTestRun(t, work, "git", "push", "origin", prOnlySHA+":refs/pull/1/head")
+
+	routes := &blockingRepoBrowserRouteResolver{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	mgr := New(filepath.Join(dir, "clones"), routes)
+	repo := RepoBrowserRepoRef{
+		Provider:  "github",
+		Host:      "github.com",
+		Owner:     "acme",
+		Name:      "widgets",
+		RepoPath:  "acme/widgets",
+		RemoteURL: remote,
+	}
+	namespace := cloneNamespaceForContext(t.Context(), repo.Provider)
+	key := ensureCloneKey(namespace, repo.Host, repo.Owner, repo.Name)
+
+	browserDone := make(chan error, 1)
+	go func() {
+		browserDone <- mgr.EnsureRepoBrowserClone(t.Context(), repo)
+	}()
+	<-routes.started
+
+	ensureDone := make(chan error, 1)
+	go func() {
+		ensureDone <- mgr.EnsureClone(t.Context(), repo.Provider, repo.Host, repo.Owner, repo.Name, repo.RemoteURL)
+	}()
+
+	require.Eventually(func() bool {
+		mgr.ensureMu.Lock()
+		defer mgr.ensureMu.Unlock()
+		flight := mgr.ensureFlights[key]
+		return flight != nil && flight.branchesOnly && flight.waiters == 2
+	}, 5*time.Second, 10*time.Millisecond)
+
+	select {
+	case err := <-ensureDone:
+		require.Failf("EnsureClone returned while cold browser clone was still blocked", "err=%v", err)
+	default:
+	}
+
+	close(routes.release)
+	require.NoError(<-browserDone)
+	require.NoError(<-ensureDone)
+
+	clonePath, err := mgr.repoBrowserClonePath(repo)
+	require.NoError(err)
+	pullSHAOut, err := mgr.git(t.Context(), clonePath, "show-ref", "--verify", "--hash", "refs/pull/1/head")
+	require.NoError(err)
+	assert.Equal(prOnlySHA, strings.TrimSpace(string(pullSHAOut)))
+
+	prBlobOut, err := mgr.git(t.Context(), clonePath, "show", prOnlySHA+":pr_only.txt")
+	require.NoError(err)
+	assert.Equal("from pr\n", string(prBlobOut))
+}
+
 func TestEnsureRepoBrowserCloneReusesExistingMainClone(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
@@ -351,15 +432,76 @@ func TestEnsureRepoBrowserCloneMaterializesMissingOriginRefs(t *testing.T) {
 	assert.Equal(RepoBrowserRef{Type: RepoBrowserRefBranch, Name: "main", SHA: mainSHA}, defRef)
 	assert.Contains(refs, defRef)
 
-	// Deleting refs/remotes/origin/HEAD (as if remote set-head failed transiently)
-	// is repaired locally without overwriting existing origin tracking refs.
+	// Advance refs/remotes/origin/main to a newer commit while leaving the
+	// stale local refs/heads/main behind, then delete refs/remotes/origin/HEAD
+	// (as if remote set-head failed transiently). Repair must restore
+	// refs/remotes/origin/HEAD without overwriting the newer tracked branch
+	// and without network calls.
+	require.NoError(os.WriteFile(filepath.Join(work, "README.md"), []byte("# Updated\n"), 0o644))
+	commitTestRun(t, work, "git", "add", ".")
+	commitTestRun(t, work, "git", "commit", "-m", "second commit")
+	secondSHA := gitSHA(t, work, "HEAD")
+	require.NotEqual(mainSHA, secondSHA)
+	commitTestRun(t, work, "git", "push", "origin", "main")
+	commitTestRun(t, clonePath, "git", "fetch", "--no-tags", "origin", "+refs/heads/main:refs/remotes/origin/main")
 	commitTestRun(t, clonePath, "git", "symbolic-ref", "-d", "refs/remotes/origin/HEAD")
+
 	require.NoError(mgr.EnsureRepoBrowserClone(t.Context(), repo))
 	assert.Equal(int64(0), routes.calls.Load())
 
 	_, defRef, _, err = mgr.ListRepoBrowserRefs(t.Context(), repo, "")
 	require.NoError(err)
-	assert.Equal(RepoBrowserRef{Type: RepoBrowserRefBranch, Name: "main", SHA: mainSHA}, defRef)
+	assert.Equal(RepoBrowserRef{Type: RepoBrowserRefBranch, Name: "main", SHA: secondSHA}, defRef)
+
+	localHeadOut, err := mgr.git(t.Context(), clonePath, "show-ref", "--verify", "--hash", "refs/heads/main")
+	require.NoError(err)
+	assert.Equal(mainSHA, strings.TrimSpace(string(localHeadOut)))
+}
+
+func TestRepoBrowserRefreshPreservesLocalWorkspaceTags(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	mgr, repo, work := setupRepoBrowserTestRepo(t)
+	initialSHA := gitSHA(t, work, "main")
+
+	// Simulate a maintainer creating a local workspace tag on the shared bare
+	// clone before remote moves or introduces the same tag name.
+	clonePath, err := mgr.repoBrowserClonePath(repo)
+	require.NoError(err)
+	commitTestRun(t, clonePath, "git", "update-ref", "refs/tags/v1.0.0", initialSHA)
+
+	require.NoError(os.WriteFile(filepath.Join(work, "release.txt"), []byte("v1\n"), 0o644))
+	commitTestRun(t, work, "git", "add", ".")
+	commitTestRun(t, work, "git", "commit", "-m", "release commit")
+	remoteSHA := gitSHA(t, work, "HEAD")
+	require.NotEqual(initialSHA, remoteSHA)
+	commitTestRun(t, work, "git", "tag", "v1.0.0", remoteSHA)
+	commitTestRun(t, work, "git", "tag", "-a", "v2.0.0", "-m", "annotated release", remoteSHA)
+	commitTestRun(t, work, "git", "push", "origin", "main", "refs/tags/v1.0.0", "refs/tags/v2.0.0")
+
+	require.NoError(mgr.RefreshRepoBrowserClone(t.Context(), repo))
+
+	// Browser sees remote tag targets for both lightweight and annotated tags.
+	refs, _, truncated, err := mgr.ListRepoBrowserRefs(t.Context(), repo, "main")
+	require.NoError(err)
+	assert.False(truncated)
+	assert.Contains(refs, RepoBrowserRef{Type: RepoBrowserRefTag, Name: "v1.0.0", SHA: remoteSHA})
+	assert.Contains(refs, RepoBrowserRef{Type: RepoBrowserRefTag, Name: "v2.0.0", SHA: remoteSHA})
+
+	resolved, err := mgr.ResolveRepoBrowserRef(t.Context(), repo, RepoBrowserRef{
+		Type: RepoBrowserRefTag,
+		Name: "v1.0.0",
+	})
+	require.NoError(err)
+	assert.Equal(remoteSHA, resolved.SHA)
+
+	// Shared workspace refs/tags/* remain untouched by browser refreshes.
+	localTagOut, err := mgr.git(t.Context(), clonePath, "show-ref", "--verify", "--hash", "refs/tags/v1.0.0")
+	require.NoError(err)
+	assert.Equal(initialSHA, strings.TrimSpace(string(localTagOut)))
+
+	_, err = mgr.git(t.Context(), clonePath, "show-ref", "--verify", "--quiet", "refs/tags/v2.0.0")
+	require.Error(err, "browser tag refresh must not write remote-only tags into refs/tags/*")
 }
 
 func TestEnsureRepoBrowserCloneUnshallowsShallowMainClone(t *testing.T) {

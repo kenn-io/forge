@@ -752,6 +752,112 @@ describe("RepoBrowserFeature", () => {
     expect(history.getAttribute("style")).toContain("width: 284px");
     expect(sidebar!.getAttribute("style")).toContain("width: 284px");
   });
+
+  it("renders commit-pinned file contents while refs are still pending", async () => {
+    const commitSha = "1234567890abcdef1234567890abcdef12345678";
+    let resolveRefs!: (value: unknown) => void;
+    const refsPromise = new Promise<unknown>((resolve) => {
+      resolveRefs = resolve;
+    });
+    const base = testClient();
+    const client = {
+      GET: vi.fn((path: string, options?: TestGetOptions) => {
+        const url = testURL(path, options);
+        if (url === "/repo/github/acme/widgets/browser/refs?repo_path=acme%2Fwidgets") {
+          return refsPromise;
+        }
+        if (
+          url === `/repo/github/acme/widgets/browser/tree?repo_path=acme%2Fwidgets&ref_type=commit&ref_sha=${commitSha}`
+        ) {
+          return Promise.resolve({
+            data: {
+              repo,
+              ref: { type: "commit", name: "", sha: commitSha, stale: false },
+              entries: [{ path: "README.md", type: "blob", size: 18 }],
+              truncated: false,
+            },
+            response: new Response(null, { status: 200 }),
+          });
+        }
+        if (
+          url ===
+          `/repo/github/acme/widgets/browser/blob?repo_path=acme%2Fwidgets&ref_type=commit&ref_sha=${commitSha}&path=README.md`
+        ) {
+          return Promise.resolve({
+            data: {
+              repo,
+              ref: { type: "commit", name: "", sha: commitSha, stale: false },
+              blob: {
+                path: "README.md",
+                sha: "commit-blob-sha",
+                size: 18,
+                media_type: "text/markdown; charset=utf-8",
+                encoding: "utf-8",
+                content: "# Commit snapshot\n",
+                binary: false,
+                too_large: false,
+              },
+            },
+            response: new Response(null, { status: 200 }),
+          });
+        }
+        if (
+          url ===
+          `/repo/github/acme/widgets/browser/history?repo_path=acme%2Fwidgets&ref_type=commit&ref_sha=${commitSha}&path=README.md`
+        ) {
+          return Promise.resolve(historyResponse("README.md"));
+        }
+        if (
+          url ===
+          `/repo/github/acme/widgets/browser/last-changed?repo_path=acme%2Fwidgets&ref_type=commit&ref_sha=${commitSha}&path=README.md`
+        ) {
+          return Promise.resolve(lastChangedResponse(commitSha));
+        }
+        return (base.GET as unknown as (p: string, o?: TestGetOptions) => Promise<unknown>)(path, options);
+      }),
+    } as unknown as GeneratedClient;
+    const onRouteChange = vi.fn();
+    render(RepoBrowserFeature, {
+      props: {
+        client,
+        route: {
+          ...route,
+          refType: "commit",
+          refName: "",
+          refSHA: commitSha,
+          path: undefined,
+          mode: "source",
+        },
+        onRouteChange,
+      },
+    });
+
+    expect(await screen.findByText("# Commit snapshot")).toBeTruthy();
+    expect(screen.queryByText("Loading")).toBeNull();
+
+    resolveRefs({
+      data: {
+        repo,
+        refs: [
+          { type: "branch", name: "main", sha: "main-sha", stale: false },
+          { type: "tag", name: "v1.0.0", sha: "tag-sha", stale: false },
+        ],
+        default_ref: { type: "branch", name: "main", sha: "main-sha", stale: false },
+      },
+      response: new Response(null, { status: 200 }),
+    });
+
+    await waitFor(() => {
+      expect(onRouteChange).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          refType: "commit",
+          refSHA: commitSha,
+          path: "README.md",
+        }),
+        { replace: true },
+      );
+    });
+  });
 });
 
 function scrolledHeadingIDs(scrollIntoView: ReturnType<typeof vi.fn>): string[] {

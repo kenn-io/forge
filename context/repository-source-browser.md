@@ -47,8 +47,9 @@ coherence, file history, previews, or refresh behavior.
 - First access reuses the existing managed bare clone (unshallowing once if a
   `shallow` boundary exists) or creates it on demand without waiting on
   `refs/pull/*`. Only browser-visited clones (marked on disk) refresh branches
-  and tags on the sync cadence, keeping tag fetches off the general clone hot
-  path (`internal/server/repobrowserapi/refresh.go::Handler.RunRefreshLoop`).
+  and browser-scoped tags (`refs/kenn-forge/repo-browser/tags/*`, leaving local
+  workspace `refs/tags/*` untouched) on the sync cadence, keeping tag fetches
+  off the general clone hot path (`internal/server/repobrowserapi/refresh.go::Handler.RunRefreshLoop`).
 - Initial, refreshed, adopted, and registered browser clones validate both the advertised URL and any
   persisted origin against the exact provider-host cleartext policy before authenticated Git runs
   (`internal/gitclone/repo_browser.go::Manager.validateRepoBrowserRemote`).

@@ -34,6 +34,9 @@ const (
 	RepoBrowserLastChangedLogLimit = 500
 	RepoBrowserHistoryLimit        = 50
 	repoBrowserMarkerFile          = ".kenn-forge-repo-browser"
+	repoBrowserTagRefNamespace     = "refs/kenn-forge/repo-browser/tags"
+	repoBrowserTagRefPrefix        = repoBrowserTagRefNamespace + "/"
+	repoBrowserTagRefspec          = "+refs/tags/*:" + repoBrowserTagRefPrefix + "*"
 )
 
 var (
@@ -119,7 +122,7 @@ func (m *Manager) ListRepoBrowserRefs(
 		"--sort=refname",
 		"--format=%(refname)%00%(objectname)%00%(*objectname)",
 		"refs/remotes/origin",
-		"refs/tags",
+		repoBrowserTagRefNamespace,
 	)
 	if err != nil {
 		return nil, RepoBrowserRef{}, false, fmt.Errorf("list repo browser refs: %w", err)
@@ -161,8 +164,8 @@ func parseRepoBrowserRefs(out []byte) []RepoBrowserRef {
 			if name != "" {
 				refs = append(refs, RepoBrowserRef{Type: RepoBrowserRefBranch, Name: name, SHA: sha})
 			}
-		case strings.HasPrefix(refName, "refs/tags/"):
-			name := strings.TrimPrefix(refName, "refs/tags/")
+		case strings.HasPrefix(refName, repoBrowserTagRefPrefix):
+			name := strings.TrimPrefix(refName, repoBrowserTagRefPrefix)
 			if name != "" {
 				refs = append(refs, RepoBrowserRef{Type: RepoBrowserRefTag, Name: name, SHA: sha})
 			}
@@ -770,7 +773,7 @@ func (m *Manager) resolveRepoBrowserRef(
 		if strings.TrimSpace(ref.Name) == "" {
 			return "", "", false, fmt.Errorf("%w: empty tag", ErrNotFound)
 		}
-		sha, err = m.resolveExactRefInDir(ctx, dir, "refs/tags/"+ref.Name)
+		sha, err = m.resolveExactRefInDir(ctx, dir, repoBrowserTagRefPrefix+ref.Name)
 	case RepoBrowserRefCommit:
 		if !IsFullHexSHA(ref.SHA) {
 			return "", "", false, fmt.Errorf("%w: %s", ErrNotFound, ref.SHA)
@@ -1098,10 +1101,18 @@ func (m *Manager) ensureRepoBrowserOriginRefs(ctx context.Context, dir string) e
 	if err != nil {
 		return err
 	}
+	hasOriginHead := false
 	if hasOrigin {
 		if _, err := m.git(ctx, dir, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"); err == nil {
-			return nil
+			hasOriginHead = true
 		}
+	}
+	needsTags, err := m.needsRepoBrowserTagMaterialization(ctx, dir)
+	if err != nil {
+		return err
+	}
+	if hasOrigin && hasOriginHead && !needsTags {
+		return nil
 	}
 	_, err = withCloneWorktreeLock(ctx, dir, func() ([]byte, error) {
 		hasOrigin, err := m.hasRepoBrowserOriginRefs(ctx, dir)
@@ -1109,23 +1120,56 @@ func (m *Manager) ensureRepoBrowserOriginRefs(ctx context.Context, dir string) e
 			return nil, err
 		}
 		if !hasOrigin {
-			return nil, m.materializeRepoBrowserOriginRefs(ctx, dir)
-		}
-		if _, err := m.git(ctx, dir, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"); err == nil {
+			if err := m.materializeRepoBrowserOriginRefs(ctx, dir); err != nil {
+				return nil, err
+			}
 			return nil, nil
 		}
-		return nil, m.materializeRepoBrowserOriginHead(ctx, dir)
+		if _, err := m.git(ctx, dir, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"); err != nil {
+			if err := m.materializeRepoBrowserOriginHead(ctx, dir); err != nil {
+				return nil, err
+			}
+		}
+		needsTags, err := m.needsRepoBrowserTagMaterialization(ctx, dir)
+		if err != nil {
+			return nil, err
+		}
+		if needsTags {
+			if err := m.materializeRepoBrowserTags(ctx, dir); err != nil {
+				return nil, err
+			}
+		}
+		return nil, nil
 	})
 	return err
 }
 
 func (m *Manager) hasRepoBrowserOriginRefs(ctx context.Context, dir string) (bool, error) {
-	out, err := m.git(ctx, dir,
-		"for-each-ref", "--count=1", "--exclude=refs/remotes/origin/HEAD",
-		"--format=%(refname)", "refs/remotes/origin",
-	)
+	return m.hasRefsUnder(ctx, dir, "refs/remotes/origin", "refs/remotes/origin/HEAD")
+}
+
+func (m *Manager) needsRepoBrowserTagMaterialization(ctx context.Context, dir string) (bool, error) {
+	hasBrowserTags, err := m.hasRefsUnder(ctx, dir, repoBrowserTagRefNamespace)
+	if err != nil || hasBrowserTags {
+		return false, err
+	}
+	return m.hasRefsUnder(ctx, dir, "refs/tags")
+}
+
+func (m *Manager) hasRefsUnder(
+	ctx context.Context,
+	dir string,
+	prefix string,
+	excludes ...string,
+) (bool, error) {
+	args := []string{"for-each-ref", "--count=1"}
+	for _, exclude := range excludes {
+		args = append(args, "--exclude="+exclude)
+	}
+	args = append(args, "--format=%(refname)", prefix)
+	out, err := m.git(ctx, dir, args...)
 	if err != nil {
-		return false, fmt.Errorf("check repo browser origin refs: %w", err)
+		return false, fmt.Errorf("check repo browser refs under %s: %w", prefix, err)
 	}
 	return strings.TrimSpace(string(out)) != "", nil
 }
@@ -1159,7 +1203,42 @@ func (m *Manager) materializeRepoBrowserOriginRefs(ctx context.Context, dir stri
 			return fmt.Errorf("materialize repo browser origin refs: %w", err)
 		}
 	}
-	return m.materializeRepoBrowserOriginHead(ctx, dir)
+	if err := m.materializeRepoBrowserOriginHead(ctx, dir); err != nil {
+		return err
+	}
+	return m.materializeRepoBrowserTags(ctx, dir)
+}
+
+func (m *Manager) materializeRepoBrowserTags(ctx context.Context, dir string) error {
+	out, err := m.git(ctx, dir, "for-each-ref", "--format=%(refname)%00%(objectname)", "refs/tags")
+	if err != nil {
+		return fmt.Errorf("list repo browser cloned tags: %w", err)
+	}
+	var stdin bytes.Buffer
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if line == "" {
+			continue
+		}
+		refName, sha, ok := strings.Cut(line, "\x00")
+		if !ok || sha == "" {
+			continue
+		}
+		tag, ok := strings.CutPrefix(refName, "refs/tags/")
+		if !ok || tag == "" {
+			continue
+		}
+		stdin.WriteString("update ")
+		stdin.WriteString(repoBrowserTagRefPrefix + tag)
+		stdin.WriteByte(0)
+		stdin.WriteString(sha)
+		stdin.WriteString("\x00\x00")
+	}
+	if stdin.Len() > 0 {
+		if _, err := m.gitWithInput(ctx, dir, stdin.Bytes(), "update-ref", "-z", "--stdin"); err != nil {
+			return fmt.Errorf("materialize repo browser tags: %w", err)
+		}
+	}
+	return nil
 }
 
 func (m *Manager) materializeRepoBrowserOriginHead(ctx context.Context, dir string) error {
@@ -1335,14 +1414,14 @@ func (m *Manager) repoBrowserReposSnapshot() []RepoBrowserRepoRef {
 func (m *Manager) fetchRepoBrowserTags(
 	ctx context.Context, platform, host, owner, name, clonePath string,
 ) error {
-	// Repo browser refs need current tag targets, but general clone refreshes
-	// deliberately fetch with --no-tags so sync/diff hot paths are not coupled
-	// to tag namespace size or moved-tag failures.
+	// Repo browser refs need current remote tag targets without touching local
+	// workspace tags under refs/tags/*, and general clone refreshes deliberately
+	// fetch with --no-tags so sync/diff hot paths stay decoupled from tags.
 	_, err := retryTransient(ctx, "git fetch repo browser tags", func() ([]byte, error) {
 		return withCloneWorktreeLock(ctx, clonePath, func() ([]byte, error) {
 			return m.gitNetworked(
 				ctx, m.readSourceForRepo(platform, host, owner, name), platform, host, clonePath, nil,
-				"fetch", "origin", "+refs/tags/*:refs/tags/*",
+				"fetch", "--no-tags", "origin", repoBrowserTagRefspec,
 			)
 		})
 	})

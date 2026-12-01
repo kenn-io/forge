@@ -666,6 +666,24 @@ func TestRepoBrowserCommitAcceptsOlderFileHistoryThroughHTTP(t *testing.T) {
 	assert.Equal("initial", body.Commit.Subject)
 }
 
+func TestRepoBrowserStartupRemovesOldBrowserCaches(t *testing.T) {
+	acquireRepoBrowserTestSlot(t)
+	require := require.New(t)
+	database := dbtest.Open(t)
+	cloneBase := filepath.Join(t.TempDir(), "clones")
+	oldRoot := filepath.Join(cloneBase, "repo-browser-0123456789abcdef")
+	require.NoError(os.MkdirAll(oldRoot, 0o755))
+	clones := gitclone.New(cloneBase, nil)
+	syncer := ghclient.NewSyncer(nil, database, nil, nil, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	srv := server.New(database, syncer, nil, "/", nil, server.ServerOptions{
+		Clones: clones, DisableWorkspaceBackgroundMonitors: true,
+	})
+	t.Cleanup(func() { gracefulShutdown(t, srv) })
+	_, err := os.Stat(oldRoot)
+	require.ErrorIs(err, os.ErrNotExist)
+}
+
 func TestRepoBrowserStartupRefreshSeedsExistingClone(t *testing.T) {
 	acquireRepoBrowserTestSlot(t)
 	require := require.New(t)

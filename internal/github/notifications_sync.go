@@ -370,6 +370,7 @@ func (s *Syncer) syncNotificationsForIdentity(
 
 	participating := map[string]bool{}
 	lastModified := ""
+	var syncedAt time.Time
 	for pageNumber := 1; ; pageNumber++ {
 		var page platformgithub.NotificationPage
 		if pageNumber == 1 && firstParticipating != nil {
@@ -390,6 +391,7 @@ func (s *Syncer) syncNotificationsForIdentity(
 		}
 		if pageNumber == 1 {
 			lastModified = page.LastModified
+			syncedAt = page.ServerTime
 		}
 		for _, thread := range page.Threads {
 			if thread.ID != "" {
@@ -424,10 +426,13 @@ func (s *Syncer) syncNotificationsForIdentity(
 	}
 
 	complete := len(repoErrs) == 0
+	if syncedAt.IsZero() {
+		syncedAt = startedAt
+	}
 	for _, target := range targets {
 		if err := s.db.UpdateNotificationSyncWatermark(
 			ctx, platformName, host, target.repo.Owner, target.repo.Name,
-			startedAt, watermarkLastFullSyncAt(target.watermark, startedAt, fullSync),
+			syncedAt, watermarkLastFullSyncAt(target.watermark, startedAt, fullSync),
 		); err != nil {
 			repoErrs = append(repoErrs, fmt.Errorf(
 				"store notification sync watermark for %s/%s on %s: %w",

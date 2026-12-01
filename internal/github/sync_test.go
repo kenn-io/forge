@@ -4178,6 +4178,48 @@ func TestRepoProviderObservationRetainsUnknownSettingsAndRepairsFromCompleteSnap
 	assert.False(stored.AllowRebaseMerge)
 }
 
+func TestSyncNotificationsReadsNewThreadWhenLocalClockIsFast(t *testing.T) {
+	require := require.New(t)
+	d := openTestDB(t)
+	_, err := reposeed.Seed(t.Context(), d, verifiedGitHubRepoIdentity("github.com", "acme", "widget"))
+	require.NoError(err)
+	serverTime := time.Now().UTC().Add(-10 * time.Minute).Truncate(time.Second)
+	lastFullSyncAt := time.Now().UTC()
+	require.NoError(d.UpdateNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", "widget", serverTime, &lastFullSyncAt))
+	var threads []NotificationThread
+	client := &conditionalNotificationClient{
+		mockClient: &mockClient{},
+		listNotificationPageFn: func(_ context.Context, opts NotificationListOptions, _ string) (platformgithub.NotificationPage, error) {
+			page := platformgithub.NotificationPage{ServerTime: serverTime}
+			for _, thread := range threads {
+				if opts.Since == nil || thread.UpdatedAt.After(*opts.Since) {
+					page.Threads = append(page.Threads, thread)
+				}
+			}
+			return page, nil
+		},
+	}
+	syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil,
+		[]RepoRef{{Owner: "acme", Name: "widget", PlatformHost: "github.com"}}, time.Minute, nil, nil)
+
+	require.NoError(syncer.SyncNotifications(t.Context()))
+	watermark, err := d.GetNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", "widget")
+	require.NoError(err)
+	require.NotNil(watermark)
+	firstServerTime := serverTime
+	serverTime = serverTime.Add(time.Minute)
+	number := 7
+	threads = append(threads, NotificationThread{
+		ID: "thread-7", RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest",
+		SubjectTitle: "Review", WebURL: "https://github.com/acme/widget/pull/7",
+		ItemNumber: &number, ItemType: "pr", Reason: "mention", Unread: true, UpdatedAt: serverTime,
+	})
+	require.NoError(syncer.SyncNotifications(t.Context()))
+	items := syncActivityItems(t, d, "notification")
+	require.Len(items, 1)
+	require.True(firstServerTime.Equal(watermark.LastSuccessfulSyncAt))
+}
+
 func TestSyncNotificationsUsesPersistedSinceWatermark(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)

@@ -620,38 +620,47 @@ func TestArchiveStartFullPromotesDiscoveryAndPreservesResumedProgress(t *testing
 
 func TestArchiveStartRetriesRepositoryBlockAndPreservesProgress(t *testing.T) {
 	t.Parallel()
-	for _, code := range []ArchiveErrorCode{ArchiveErrorCodeRepoBlocked, ArchiveErrorCodeAuthentication, ArchiveErrorCodeBudgetExhausted} {
-		t.Run(string(code), func(t *testing.T) {
-			t.Parallel()
-			require := require.New(t)
-			d := openTestDB(t)
-			ctx := t.Context()
-			now := archiveTestTime()
-			repoID := insertTestRepo(t, d, "acme", "widget")
-			require.NoError(d.EnsureDiscoveryArchives(ctx, []int64{repoID}, now))
-			require.NoError(d.StartFullArchives(ctx, []int64{repoID}, now))
-			_, err := d.WriteDB().ExecContext(ctx, `UPDATE forge_archive_repo_scans SET next_cursor = 'next', status = 'running', page_count = 1 WHERE repo_id = ? AND scan = 'issue_inventory'`, repoID)
-			require.NoError(err)
-			_, err = d.WriteDB().ExecContext(ctx, `UPDATE forge_archive_repos SET last_error_code = ?, last_error_detail = 'detail', next_retry_at = ? WHERE repo_id = ?`, code, now.Add(time.Hour), repoID)
-			require.NoError(err)
-			require.NoError(d.PauseArchives(ctx, []int64{repoID}, now))
-			before, err := d.ListArchiveRepoStates(ctx, []int64{repoID})
-			require.NoError(err)
-			require.NoError(d.StartFullArchives(ctx, []int64{repoID}, now))
-			after, err := d.ListArchiveRepoStates(ctx, []int64{repoID})
-			require.NoError(err)
-			require.Equal(before[0].IssueInventory, after[0].IssueInventory)
-			if code == ArchiveErrorCodeRepoBlocked {
-				require.Nil(after[0].LastErrorCode)
-				require.Nil(after[0].LastErrorDetail)
-				require.Nil(after[0].NextRetryAt)
-			} else {
-				require.Equal(before[0].LastErrorCode, after[0].LastErrorCode)
-				require.Equal(before[0].LastErrorDetail, after[0].LastErrorDetail)
-				require.Equal(before[0].NextRetryAt, after[0].NextRetryAt)
-			}
-		})
+	resume := func(t *testing.T, code ArchiveErrorCode) (ArchiveRepoState, ArchiveRepoState) {
+		t.Helper()
+		require := require.New(t)
+		d := openTestDB(t)
+		ctx := t.Context()
+		now := archiveTestTime()
+		repoID := insertTestRepo(t, d, "acme", "widget")
+		require.NoError(d.EnsureDiscoveryArchives(ctx, []int64{repoID}, now))
+		require.NoError(d.StartFullArchives(ctx, []int64{repoID}, now))
+		_, err := d.WriteDB().ExecContext(ctx, `UPDATE forge_archive_repo_scans SET next_cursor = 'next', status = 'running', page_count = 1 WHERE repo_id = ? AND scan = 'issue_inventory'`, repoID)
+		require.NoError(err)
+		_, err = d.WriteDB().ExecContext(ctx, `UPDATE forge_archive_repos SET last_error_code = ?, last_error_detail = 'detail', next_retry_at = ? WHERE repo_id = ?`, code, now.Add(time.Hour), repoID)
+		require.NoError(err)
+		require.NoError(d.PauseArchives(ctx, []int64{repoID}, now))
+		before, err := d.ListArchiveRepoStates(ctx, []int64{repoID})
+		require.NoError(err)
+		require.NoError(d.StartFullArchives(ctx, []int64{repoID}, now))
+		after, err := d.ListArchiveRepoStates(ctx, []int64{repoID})
+		require.NoError(err)
+		require.Equal(before[0].IssueInventory, after[0].IssueInventory)
+		return before[0], after[0]
 	}
+	t.Run("clears repository block", func(t *testing.T) {
+		t.Parallel()
+		_, after := resume(t, ArchiveErrorCodeRepoBlocked)
+		require.Nil(t, after.LastErrorCode)
+		require.Nil(t, after.LastErrorDetail)
+		require.Nil(t, after.NextRetryAt)
+	})
+	t.Run("keeps other blocks", func(t *testing.T) {
+		for _, code := range []ArchiveErrorCode{ArchiveErrorCodeAuthentication, ArchiveErrorCodeBudgetExhausted} {
+			t.Run(string(code), func(t *testing.T) {
+				t.Parallel()
+				before, after := resume(t, code)
+				require := require.New(t)
+				require.Equal(before.LastErrorCode, after.LastErrorCode)
+				require.Equal(before.LastErrorDetail, after.LastErrorDetail)
+				require.Equal(before.NextRetryAt, after.NextRetryAt)
+			})
+		}
+	})
 }
 
 func TestArchiveStartAndPauseAreAtomicAndIdempotent(t *testing.T) {

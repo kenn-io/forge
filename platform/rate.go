@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -32,6 +33,9 @@ func RetryAfter(header string, now time.Time) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	if seconds, err := strconv.ParseInt(value, 10, 64); err == nil {
+		if seconds < 0 || seconds > math.MaxInt64/int64(time.Second) {
+			return time.Time{}, false
+		}
 		return now.Add(time.Duration(seconds) * time.Second), true
 	}
 	at, err := http.ParseTime(value)

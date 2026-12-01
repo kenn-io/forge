@@ -292,10 +292,10 @@ func (s *Syncer) syncNotificationsForIdentity(
 	startedAt time.Time,
 ) error {
 	platformName := string(kind)
-	// A missing in-memory validator can mean the stored watermark predates
+	// A missing completed pass can mean the stored watermark predates
 	// server-time watermarks. Read the full list before trusting it.
-	validator := s.notificationValidator(bucket)
-	fullSync := validator == ""
+	validator, recovered := s.notificationValidator(bucket)
+	fullSync := !recovered
 	var since *time.Time
 	for _, repo := range repos {
 		watermark, err := s.db.GetNotificationSyncWatermark(
@@ -444,9 +444,9 @@ func (s *Syncer) syncNotificationsForIdentity(
 			complete = false
 		}
 	}
-	// Record the validator only when every repository in the group advanced;
-	// otherwise a later 304 could skip threads a failed repository missed.
-	if complete && lastModified != "" {
+	// Record completion only when every repository in the group advanced;
+	// otherwise a later pass could skip threads a failed repository missed.
+	if complete {
 		s.setNotificationValidator(bucket, lastModified)
 	}
 	return errors.Join(repoErrs...)
@@ -585,10 +585,11 @@ func notificationPageListerFor(client notificationClient, lead RepoRef) notifica
 	}
 }
 
-func (s *Syncer) notificationValidator(bucket string) string {
+func (s *Syncer) notificationValidator(bucket string) (string, bool) {
 	s.notificationSyncMu.RLock()
 	defer s.notificationSyncMu.RUnlock()
-	return s.notificationValidators[bucket]
+	validator, ok := s.notificationValidators[bucket]
+	return validator, ok
 }
 
 func (s *Syncer) setNotificationValidator(bucket, lastModified string) {

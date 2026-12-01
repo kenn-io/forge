@@ -65,7 +65,7 @@ kenn-forge archive pause --repo 'github|github.com/owner/repo'
 
 Both `start` and `pause` are idempotent, and starting the same scope resumes your durable progress.
 
-To retry a repository blocked by a provider error, pause it and then start it; `start` alone keeps the block.
+To retry a `repository_blocked` provider error on an active full archive, pause the repository and then start it. Starting a discovery archive also retries that error. Starting an active full archive alone keeps the block. Authentication failures and scan blocks remain blocked.
 
 Forge has no manual cursor reset. Invalid cursors, page limits, access loss, and contract errors block only the affected scope.
 

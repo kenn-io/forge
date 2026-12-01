@@ -45,7 +45,22 @@ func TestArchiveStartRetriesRepositoryBlockedByOldGitLabServer(t *testing.T) {
 						w.Header().Set("X-Next-Page", "2")
 						w.Header().Set("Link", `<https://gitlab.example.com/api/v4/projects/42/issues?page=2>; rel="next"`)
 					}
-					_, _ = w.Write([]byte(`[{"id":101,"iid":1,"title":"issue","state":"closed","created_at":"2025-01-01T00:00:00Z","updated_at":"2025-01-02T00:00:00Z"}]`))
+					page := 0
+					switch r.URL.Query().Get("cursor") {
+					case "page-2":
+						page = 1
+					case "page-3":
+						page = 2
+					}
+					if supportsKeyset.Load() && page < 2 {
+						w.Header().Set("Link", fmt.Sprintf(`<https://gitlab.example.com/api/v4/projects/42/issues?cursor=page-%d>; rel="next"`, page+2))
+					}
+					issues := make([]map[string]any, 100)
+					for i := range issues {
+						number := page*100 + i + 1
+						issues[i] = map[string]any{"id": number, "iid": number, "title": "issue", "state": "closed", "created_at": "2025-01-01T00:00:00Z", "updated_at": "2025-01-02T00:00:00Z"}
+					}
+					_ = json.NewEncoder(w).Encode(issues)
 				case strings.HasSuffix(r.URL.Path, "/merge_requests"):
 					_, _ = w.Write([]byte(`[]`))
 				default:
@@ -76,7 +91,14 @@ func TestArchiveStartRetriesRepositoryBlockedByOldGitLabServer(t *testing.T) {
 			_, err = service.Start(t.Context(), []platform.RepoRef{ref})
 			require.NoError(err)
 			if upgraded {
-				require.NoError(service.RunEligible(t.Context()))
+				for range 250 {
+					require.NoError(service.RunEligible(t.Context()))
+					states, err = database.ListArchiveRepoStates(t.Context(), []int64{repoID})
+					require.NoError(err)
+					if states[0].IssueInventory.Complete() {
+						break
+					}
+				}
 			} else {
 				require.Error(service.RunEligible(t.Context()))
 			}
@@ -87,7 +109,7 @@ func TestArchiveStartRetriesRepositoryBlockedByOldGitLabServer(t *testing.T) {
 				require.True(states[0].IssueInventory.Complete())
 				var count int
 				require.NoError(database.ReadDB().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM forge_archive_items WHERE repo_id = ? AND item_type = 'issue'`, repoID).Scan(&count))
-				require.Equal(1, count)
+				require.Equal(300, count)
 			} else {
 				require.Equal(string(db.ArchiveErrorCodeRepoBlocked), *states[0].LastErrorCode)
 				require.Equal(detail, *states[0].LastErrorDetail)

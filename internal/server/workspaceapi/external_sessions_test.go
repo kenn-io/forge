@@ -578,16 +578,10 @@ func TestChatPromptGoesToTheAgentsT3CodeThreadEvenAfterItsProcessEnds(t *testing
 	f.handler.runtime.UpdateTargets([]localruntime.LaunchTarget{{
 		Key: "claude-chat", Label: "Claude chat", Kind: localruntime.LaunchTargetACP, Command: []string{"claude-agent-acp"}, Available: true,
 	}})
-	bin := t.TempDir()
-	record := filepath.Join(bin, "record")
-	script := `#!/bin/sh
-if [ "$1" = "thread" ] && [ "$2" = "show" ]; then
-  printf '{"thread":{"settled":false}}\n'
-  exit 0
-fi
-{ for arg; do printf '%s\n' "$arg"; done; printf 'stdin=%s\n' "$(cat)"; } >> ` + record + "\n"
-	require.NoError(t, os.WriteFile(filepath.Join(bin, "t3"), []byte(script), 0o755))
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	settledFile := filepath.Join(t.TempDir(), "settled")
+	record := filepath.Join(t.TempDir(), "record")
+	require.NoError(t, os.WriteFile(settledFile, []byte("false"), 0o600))
+	t.Setenv("PATH", writeFakeT3CLI(t, settledFile, record)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	f.openPull(t, "feature/login", f.head)
 	f.hook(t, "claude", "session-1", "UserPromptSubmit", t3CodeHeaders())
 	f.pass(t)
@@ -707,16 +701,10 @@ func TestBareSessionEndKeepsT3CodeOwnership(t *testing.T) {
 	f.handler.runtime.UpdateTargets([]localruntime.LaunchTarget{{
 		Key: "claude-chat", Label: "Claude chat", Kind: localruntime.LaunchTargetACP, Command: []string{"claude-agent-acp"}, Available: true,
 	}})
-	bin := t.TempDir()
-	record := filepath.Join(bin, "record")
-	script := `#!/bin/sh
-if [ "$1" = "thread" ] && [ "$2" = "show" ]; then
-  printf '{"thread":{"settled":false}}\n'
-  exit 0
-fi
-{ for arg; do printf '%s\n' "$arg"; done; printf 'stdin=%s\n' "$(cat)"; } >> ` + record + "\n"
-	require.NoError(t, os.WriteFile(filepath.Join(bin, "t3"), []byte(script), 0o755))
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	settledFile := filepath.Join(t.TempDir(), "settled")
+	record := filepath.Join(t.TempDir(), "record")
+	require.NoError(t, os.WriteFile(settledFile, []byte("false"), 0o600))
+	t.Setenv("PATH", writeFakeT3CLI(t, settledFile, record)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	f.openPull(t, "feature/login", f.head)
 	f.hook(t, "claude", "session-1", "UserPromptSubmit", t3CodeHeaders())
 	f.pass(t)
@@ -957,11 +945,61 @@ func TestT3CodeDeliveryFailuresSayWhatToFix(t *testing.T) {
 	})
 	t.Run("T3 Code refuses the message", func(t *testing.T) {
 		bin := t.TempDir()
-		script := "#!/bin/sh\necho 'Thread is archived and cannot receive messages.' >&2\nexit 1\n"
+		script := `#!/bin/sh
+if [ "$1" = "thread" ] && [ "$2" = "show" ]; then
+  printf '{"thread":{"settled":false}}\n'
+  exit 0
+fi
+echo 'Thread is archived and cannot receive messages.' >&2
+exit 1
+`
 		require.NoError(t, os.WriteFile(filepath.Join(bin, "t3"), []byte(script), 0o755))
 		t.Setenv("PATH", bin)
 		assert.EqualError(t, f.handler.deliverToExternalAgent(t.Context(), session, prompt),
 			"T3 Code: Thread is archived and cannot receive messages.")
+	})
+	t.Run("settled check fails with non-zero exit", func(t *testing.T) {
+		bin := t.TempDir()
+		sendRecord := filepath.Join(bin, "sends")
+		script := `#!/bin/sh
+if [ "$1" = "thread" ] && [ "$2" = "show" ]; then
+  echo 'daemon unreachable' >&2
+  exit 1
+fi
+printf 'sent\n' >> ` + sendRecord + "\n"
+		require.NoError(t, os.WriteFile(filepath.Join(bin, "t3"), []byte(script), 0o755))
+		t.Setenv("PATH", bin)
+		err := f.handler.deliverToExternalAgent(t.Context(), session, prompt)
+		require.ErrorContains(t, err, "T3 Code didn't confirm thread status, so Forge didn't send this prompt")
+		require.ErrorContains(t, err, "daemon unreachable")
+		assert.NoFileExists(t, sendRecord, "t3 thread send must not run when settled check fails")
+	})
+	t.Run("settled check returns invalid JSON", func(t *testing.T) {
+		bin := t.TempDir()
+		sendRecord := filepath.Join(bin, "sends")
+		script := `#!/bin/sh
+if [ "$1" = "thread" ] && [ "$2" = "show" ]; then
+  printf 'not-json\n'
+  exit 0
+fi
+printf 'sent\n' >> ` + sendRecord + "\n"
+		require.NoError(t, os.WriteFile(filepath.Join(bin, "t3"), []byte(script), 0o755))
+		t.Setenv("PATH", bin)
+		err := f.handler.deliverToExternalAgent(t.Context(), session, prompt)
+		require.ErrorContains(t, err, "T3 Code didn't confirm thread status, so Forge didn't send this prompt")
+		assert.NoFileExists(t, sendRecord, "t3 thread send must not run when settled check returns invalid JSON")
+	})
+	t.Run("settled check times out before sending", func(t *testing.T) {
+		bin := t.TempDir()
+		sendRecord := filepath.Join(bin, "sends")
+		script := "#!/bin/sh\nprintf 'sent\\n' >> " + sendRecord + "\nexit 0\n"
+		require.NoError(t, os.WriteFile(filepath.Join(bin, "t3"), []byte(script), 0o755))
+		t.Setenv("PATH", bin)
+		ctx, cancel := context.WithDeadline(t.Context(), time.Now())
+		defer cancel()
+		err := f.handler.deliverToT3CodeThread(ctx, session.T3CodeThreadID, prompt)
+		require.EqualError(t, err, "T3 Code didn't answer in time, so Forge didn't send this prompt. Try again")
+		assert.NoFileExists(t, sendRecord, "t3 thread send must not run when settled check times out")
 	})
 	t.Run("T3 Code does not answer", func(t *testing.T) {
 		bin := t.TempDir()
@@ -972,7 +1010,7 @@ func TestT3CodeDeliveryFailuresSayWhatToFix(t *testing.T) {
 		// deadline that expires while it runs, which would race the wall clock.
 		ctx, cancel := context.WithDeadline(t.Context(), time.Now())
 		defer cancel()
-		assert.EqualError(t, sendToT3CodeThread(ctx, session.T3CodeThreadID, prompt),
+		assert.EqualError(t, sendToT3CodeThread(ctx, session.T3CodeThreadID, prompt.Text),
 			"T3 Code didn't confirm it got this prompt in time. Check the T3 Code thread, including its queued messages, before you send it again")
 	})
 }
@@ -1536,6 +1574,81 @@ func TestPromptRefusedAndLinkBrokenWhenT3CodeThreadSettledBeforePass(t *testing.
 	unlinked, err := f.database.IsT3CodeThreadUnlinked(t.Context(), t3CodeHeaders()["X-Kenn-Forge-T3code-Thread"])
 	require.NoError(t, err)
 	assert.True(unlinked)
+}
+
+// Resuming an unlinked T3 Code session outside T3 Code (for example in a Herdr
+// pane or plain terminal without the T3 Code header) must keep its Forge chat
+// frozen, refuse prompts without forwarding to Herdr, and never hand off to a
+// Forge-run agent after exit.
+func TestResumingUnlinkedT3CodeSessionOutsideT3CodeKeepsChatFrozen(t *testing.T) {
+	assert := assert.New(t)
+	f := newExternalSessionFixture(t)
+	f.handler.runtime.UpdateTargets([]localruntime.LaunchTarget{{
+		Key: "claude-chat", Label: "Claude chat", Kind: localruntime.LaunchTargetACP, Command: []string{"claude-agent-acp"}, Available: true,
+	}})
+	settledFile := filepath.Join(t.TempDir(), "settled")
+	sendRecord := filepath.Join(t.TempDir(), "sends")
+	require.NoError(t, os.WriteFile(settledFile, []byte("false"), 0o600))
+	bin := writeFakeT3CLI(t, settledFile, sendRecord)
+	herdrRecord := filepath.Join(bin, "herdr-sends")
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "herdr"), []byte("#!/bin/sh\nprintf 'herdr\\n' >> "+herdrRecord+"\n"), 0o755))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	f.openPull(t, "feature/login", f.head)
+	f.hook(t, "claude", "session-1", "UserPromptSubmit", t3CodeHeaders())
+	f.pass(t)
+	ws, rows := f.adopted(t)
+	key := rows[0].SessionKey
+
+	// Settle the thread in T3 Code to freeze the chat.
+	require.NoError(t, os.WriteFile(settledFile, []byte("true"), 0o600))
+	f.pass(t)
+
+	// Resume the same native session outside T3 Code (in Herdr, without any
+	// X-Kenn-Forge-T3code-Thread header) and append a new turn to its transcript.
+	file, err := os.OpenFile(f.transcript, os.O_APPEND|os.O_WRONLY, 0o600)
+	require.NoError(t, err)
+	_, err = file.WriteString(`{"type":"user","timestamp":"2026-01-02T05:00:00Z","message":{"role":"user","content":"Resumed outside T3 Code"}}` + "\n")
+	require.NoError(t, err)
+	require.NoError(t, file.Close())
+
+	herdrHeaders := runningAgentHeaders()
+	herdrHeaders["X-Kenn-Forge-Herdr-Pane"] = "w1:p1"
+	herdrHeaders["X-Kenn-Forge-Herdr-Socket"] = "/run/herdr.sock"
+	f.hook(t, "claude", "session-1", "UserPromptSubmit", herdrHeaders)
+	f.hook(t, "claude", "session-1", "PostToolUse", herdrHeaders)
+	f.pass(t)
+
+	assert.Empty(f.handler.agentActivity.LiveReportsForWorkspace(ws.WorktreePath, []string{key}))
+	chat, err := f.handler.openWorkspaceChat(t.Context(), ws.ID, key)
+	require.NoError(t, err)
+	state := chatState(t, chat)
+	assert.True(state.ExternalReadOnly)
+	assert.True(state.ExternalUnlinked)
+	assert.False(state.Busy)
+	assert.Len(state.Messages, 2, "resuming outside T3 Code must not unfreeze the transcript")
+
+	require.ErrorIs(t, chat.Command(localruntime.ACPCommand{Type: "prompt", ID: "p1", Text: "try herdr"}), errT3CodeUnlinked)
+	assert.NoFileExists(herdrRecord, "prompt must not forward to Herdr on an unlinked chat")
+	assert.NoFileExists(sendRecord)
+
+	// Even after the resumed external process exits, Forge must not hand off
+	// the unlinked chat to a Forge-run agent.
+	f.hook(t, "claude", "session-1", "SessionEnd", nil)
+	f.pass(t)
+	chat, err = f.handler.openWorkspaceChat(t.Context(), ws.ID, key)
+	require.NoError(t, err)
+	require.ErrorIs(t, chat.Command(localruntime.ACPCommand{Type: "prompt", ID: "p2", Text: "try handoff"}), errT3CodeUnlinked)
+	_, err = f.handler.runtime.ACP(ws.ID, key)
+	require.Error(t, err, "exiting after outside resume must not hand off an unlinked chat to Forge")
+
+	saved, err := f.database.GetExternalAgentSession(t.Context(), "claude", "session-1")
+	require.NoError(t, err)
+	require.NotNil(t, saved)
+	assert.True(saved.T3CodeUnlinked)
+	assert.Equal(t3CodeHeaders()["X-Kenn-Forge-T3code-Thread"], saved.T3CodeThreadID)
+	assert.Empty(saved.HerdrPaneID)
+	assert.Nil(saved.HandedOffAt)
 }
 
 // A T3 Code thread that is already settled before its pull request syncs is

@@ -53,7 +53,7 @@ const externalAgentSessionSelect = `
 	       s.herdr_pane_id, s.herdr_socket_path, s.t3code_thread_id, s.prompted, s.first_seen_at,
 	       s.ended_at, s.workspace_id, s.runtime_session_key, s.handed_off_at,
 	       s.unlinked_transcript_bytes,
-	       CASE WHEN u.t3code_thread_id IS NOT NULL THEN 1 ELSE 0 END
+	       CASE WHEN u.t3code_thread_id IS NOT NULL OR s.unlinked_transcript_bytes IS NOT NULL THEN 1 ELSE 0 END
 	FROM forge_external_agent_sessions s
 	LEFT JOIN forge_unlinked_t3code_threads u
 	  ON s.t3code_thread_id != '' AND u.t3code_thread_id = s.t3code_thread_id`
@@ -109,7 +109,13 @@ func (d *DB) RecordExternalAgentSession(ctx context.Context, session ExternalAge
 		    herdr_socket_path = excluded.herdr_socket_path,
 		    t3code_thread_id = excluded.t3code_thread_id,
 		    ended_at = NULL
-		WHERE handed_off_at IS NULL`,
+		WHERE handed_off_at IS NULL
+		  AND unlinked_transcript_bytes IS NULL
+		  AND NOT EXISTS (
+		      SELECT 1 FROM forge_unlinked_t3code_threads u
+		      WHERE forge_external_agent_sessions.t3code_thread_id != ''
+		        AND u.t3code_thread_id = forge_external_agent_sessions.t3code_thread_id
+		  )`,
 		session.Agent, session.SessionID, session.CWD, session.TranscriptPath,
 		session.ProcessID, session.ProcessStart, session.HerdrPaneID, session.HerdrSocketPath, session.T3CodeThreadID, session.Prompted,
 	)

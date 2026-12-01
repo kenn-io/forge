@@ -647,8 +647,7 @@ func TestUnlinkedMirrorFreezesTranscriptRefusesInputAndStopsFollowing(t *testing
 	_, chat, fixture, path := newMirrorFixture(t, "claude", firstTurn+secondTurn, ACPMirrorStatus{
 		Running:             true,
 		Writable:            false,
-		Unlinked:            true,
-		ReadOnlyError:       refusal,
+		UnlinkedError:       refusal,
 		TranscriptEndOffset: &limit,
 	})
 

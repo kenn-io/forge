@@ -34,6 +34,8 @@ const (
 	// t3CodeThreadRecheckInterval bounds how often Forge polls T3 Code to check
 	// whether a linked thread was settled.
 	t3CodeThreadRecheckInterval = 30 * time.Second
+	// t3CodeThreadCheckTimeout bounds one read-only `t3 thread show` status check.
+	t3CodeThreadCheckTimeout = 10 * time.Second
 	// externalDeliverTimeout bounds one Herdr or T3 Code CLI call.
 	externalDeliverTimeout = 30 * time.Second
 	// externalSessionAdoptionAfterExit is how long a session that ended without a
@@ -104,12 +106,6 @@ func (t *externalSessionTracker) startT3CodeCheck(threadID string) bool {
 	}
 	t.t3CodeCheckedAt[threadID] = time.Now()
 	return true
-}
-
-func (t *externalSessionTracker) forgetT3CodeThread(threadID string) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	delete(t.t3CodeCheckedAt, threadID)
 }
 
 func (t *externalSessionTracker) retainT3CodeThreads(keep map[string]struct{}) {
@@ -250,7 +246,8 @@ func (s *Handler) recordExternalAgentHook(ctx context.Context, agent string, inp
 		slog.Warn("read external agent session", "agent", agent, "err", err)
 		return nil
 	}
-	if saved != nil && saved.HandedOffAt != nil {
+	if saved != nil && (saved.HandedOffAt != nil || saved.T3CodeUnlinked) {
+		s.externalSessions.forget(externalSessionID{agent, sessionID})
 		return nil
 	}
 	// With adoption off, Forge tracks no new sessions; ones it already follows
@@ -267,8 +264,8 @@ func (s *Handler) recordExternalAgentHook(ctx context.Context, agent string, inp
 	if hook.HookEventName == "SessionEnd" && t3CodeThread == "" && saved != nil && saved.T3CodeThreadID != "" {
 		t3CodeThread = saved.T3CodeThreadID
 	}
-	unlinked := saved != nil && saved.T3CodeUnlinked
-	if !unlinked && t3CodeThread != "" {
+	unlinked := false
+	if t3CodeThread != "" {
 		if ok, err := s.db.IsT3CodeThreadUnlinked(ctx, t3CodeThread); err != nil {
 			slog.Warn("check unlinked t3code thread", "err", err)
 		} else {
@@ -394,48 +391,15 @@ func (s *Handler) runExternalAgentSessionPass(ctx context.Context) {
 }
 
 // checkLinkedT3CodeThreads checks whether any adopted T3 Code thread has been
-// settled in T3 Code (or lost its workspace before unlinking existed) and
-// permanently breaks its bridge link when so.
+// settled in T3 Code and permanently breaks its bridge link when so.
 func (s *Handler) checkLinkedT3CodeThreads(ctx context.Context, sessions []db.ExternalAgentSession) {
-	candidates := make(map[string][]string)
+	linked := make(map[string]struct{})
 	for i := range sessions {
 		session := &sessions[i]
 		if session.T3CodeThreadID == "" || session.T3CodeUnlinked || isT3CodeSubagentThread(session.T3CodeThreadID) || session.WorkspaceID == "" {
 			continue
 		}
-		candidates[session.T3CodeThreadID] = append(candidates[session.T3CodeThreadID], session.WorkspaceID)
-	}
-	if len(candidates) == 0 {
-		s.externalSessions.retainT3CodeThreads(nil)
-		return
-	}
-	workspaces, err := s.db.ListWorkspaces(ctx)
-	if err != nil {
-		slog.Warn("list workspaces for t3code link check", "err", err)
-		return
-	}
-	liveWorkspaces := make(map[string]struct{}, len(workspaces))
-	for i := range workspaces {
-		liveWorkspaces[workspaces[i].ID] = struct{}{}
-	}
-	linked := make(map[string]struct{}, len(candidates))
-	for threadID, workspaceIDs := range candidates {
-		hasLiveWorkspace := false
-		for _, wsID := range workspaceIDs {
-			if _, ok := liveWorkspaces[wsID]; ok {
-				hasLiveWorkspace = true
-				break
-			}
-		}
-		if !hasLiveWorkspace {
-			if err := s.unlinkT3CodeThread(ctx, threadID); err != nil {
-				slog.Warn("unlink t3code thread for deleted workspace", "thread_id", threadID, "err", err)
-				continue
-			}
-			markSessionsUnlinked(sessions, threadID)
-			continue
-		}
-		linked[threadID] = struct{}{}
+		linked[session.T3CodeThreadID] = struct{}{}
 	}
 	s.externalSessions.retainT3CodeThreads(linked)
 	for threadID := range linked {
@@ -496,7 +460,6 @@ func (s *Handler) unlinkT3CodeThread(ctx context.Context, threadID string) error
 	if err := s.db.UnlinkT3CodeThread(ctx, threadID, time.Now()); err != nil {
 		return err
 	}
-	s.externalSessions.forgetT3CodeThread(threadID)
 	broadcast := make(map[string]struct{})
 	for _, session := range sessions {
 		s.externalSessions.forget(externalSessionID{session.Agent, session.SessionID})
@@ -771,8 +734,7 @@ func (s *Handler) mirrorStatus(
 		return localruntime.ACPMirrorStatus{
 			Running:             true,
 			Writable:            false,
-			Unlinked:            true,
-			ReadOnlyError:       errT3CodeUnlinked,
+			UnlinkedError:       errT3CodeUnlinked,
 			TranscriptPath:      current.TranscriptPath,
 			TranscriptEndOffset: current.UnlinkedTranscriptBytes,
 			Prompted:            current.Prompted,
@@ -811,32 +773,13 @@ func (s *Handler) deliverToExternalAgent(
 	if err != nil {
 		return err
 	}
+	if current != nil && current.T3CodeUnlinked {
+		return errT3CodeUnlinked
+	}
 	// A T3 Code server started in a Herdr pane passes that pane to its agents,
 	// so the thread goes first.
 	if current != nil && current.T3CodeThreadID != "" {
-		if isT3CodeSubagentThread(current.T3CodeThreadID) {
-			return errT3CodeSubagent
-		}
-		if current.T3CodeUnlinked {
-			return errT3CodeUnlinked
-		}
-		if command.Type != "prompt" {
-			return errT3CodeStop
-		}
-		settled, err := checkT3CodeThreadSettled(ctx, current.T3CodeThreadID)
-		if errors.Is(err, exec.ErrNotFound) {
-			return errors.New("t3 isn't on the Forge daemon's PATH, so Forge can't send this prompt to the agent's T3 Code thread")
-		}
-		if errors.Is(err, context.DeadlineExceeded) {
-			return errors.New("T3 Code didn't confirm it got this prompt in time. Check the T3 Code thread, including its queued messages, before you send it again")
-		}
-		if err == nil && settled {
-			if unlinkErr := s.unlinkT3CodeThread(ctx, current.T3CodeThreadID); unlinkErr != nil {
-				slog.Warn("unlink settled t3code thread", "thread_id", current.T3CodeThreadID, "err", unlinkErr)
-			}
-			return errT3CodeUnlinked
-		}
-		return sendToT3CodeThread(ctx, current.T3CodeThreadID, command)
+		return s.deliverToT3CodeThread(ctx, current.T3CodeThreadID, command)
 	}
 	if current == nil || current.HerdrPaneID == "" {
 		return localruntime.ErrACPMirrorReadOnly
@@ -878,6 +821,8 @@ const errT3CodeSubagent = localruntime.ACPMirrorRefusalError("this agent ran as 
 // errT3CodeUnlinked refuses input once a T3 Code thread's bridge link broke.
 const errT3CodeUnlinked = localruntime.ACPMirrorRefusalError("this chat's T3 Code thread was settled; start a new chat in Forge to continue")
 
+var errT3CLINotFound = errors.New("t3 isn't on the Forge daemon's PATH, so Forge can't send this prompt to the agent's T3 Code thread")
+
 // isT3CodeSubagentThread reports whether threadID names a T3 Code child thread
 // (a delegated task or provider subagent).
 func isT3CodeSubagentThread(threadID string) bool {
@@ -886,9 +831,38 @@ func isT3CodeSubagentThread(threadID string) bool {
 		strings.HasPrefix(threadID, "thread:subagent:")
 }
 
+// deliverToT3CodeThread verifies thread is still unsettled, then sends command
+// through T3 Code's CLI. Any status-check failure fails closed so a settled
+// thread is never reopened.
+func (s *Handler) deliverToT3CodeThread(ctx context.Context, thread string, command localruntime.ACPCommand) error {
+	if isT3CodeSubagentThread(thread) {
+		return errT3CodeSubagent
+	}
+	if command.Type != "prompt" {
+		return errT3CodeStop
+	}
+	settled, err := checkT3CodeThreadSettled(ctx, thread)
+	if err != nil {
+		if errors.Is(err, exec.ErrNotFound) {
+			return errT3CLINotFound
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return errors.New("T3 Code didn't answer in time, so Forge didn't send this prompt. Try again")
+		}
+		return fmt.Errorf("T3 Code didn't confirm thread status, so Forge didn't send this prompt: %w", err)
+	}
+	if settled {
+		if unlinkErr := s.unlinkT3CodeThread(ctx, thread); unlinkErr != nil {
+			slog.Warn("unlink settled t3code thread", "thread_id", thread, "err", unlinkErr)
+		}
+		return errT3CodeUnlinked
+	}
+	return sendToT3CodeThread(ctx, thread, command.Text)
+}
+
 // checkT3CodeThreadSettled asks T3 Code's CLI whether thread is settled.
 func checkT3CodeThreadSettled(ctx context.Context, thread string) (bool, error) {
-	checkCtx, cancel := context.WithTimeout(ctx, externalDeliverTimeout)
+	checkCtx, cancel := context.WithTimeout(ctx, t3CodeThreadCheckTimeout)
 	defer cancel()
 	cmd := procutil.CommandContext(checkCtx, "t3", "thread", "show", "--json", "--messages", "0", "--", thread)
 	cmd.Env = localruntime.SessionEnvironment(os.Environ(), nil)
@@ -896,6 +870,11 @@ func checkT3CodeThreadSettled(ctx context.Context, thread string) (bool, error) 
 	if err != nil {
 		if errors.Is(checkCtx.Err(), context.DeadlineExceeded) {
 			return false, context.DeadlineExceeded
+		}
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
+			if message := strings.TrimSpace(string(exitErr.Stderr)); message != "" {
+				return false, fmt.Errorf("t3 thread show: %s", message)
+			}
 		}
 		return false, err
 	}
@@ -913,26 +892,20 @@ func checkT3CodeThreadSettled(ctx context.Context, thread string) (bool, error) 
 // sendToT3CodeThread gives a prompt to a T3 Code thread through T3 Code's CLI,
 // which signs in on its own. T3 Code runs it as the thread's next turn, so the
 // thread and the agent's transcript both record it.
-func sendToT3CodeThread(ctx context.Context, thread string, command localruntime.ACPCommand) error {
-	if isT3CodeSubagentThread(thread) {
-		return errT3CodeSubagent
-	}
-	if command.Type != "prompt" {
-		return errT3CodeStop
-	}
+func sendToT3CodeThread(ctx context.Context, thread, text string) error {
 	ctx, cancel := context.WithTimeout(ctx, externalDeliverTimeout)
 	defer cancel()
 	// The prompt goes on stdin, so text that starts with a dash is never read
 	// as a flag.
 	cmd := procutil.CommandContext(ctx, "t3", "thread", "send", "--", thread, "-")
-	cmd.Stdin = strings.NewReader(command.Text)
+	cmd.Stdin = strings.NewReader(text)
 	cmd.Env = localruntime.SessionEnvironment(os.Environ(), nil)
 	output, err := cmd.CombinedOutput()
 	if err == nil {
 		return nil
 	}
 	if errors.Is(err, exec.ErrNotFound) {
-		return errors.New("t3 isn't on the Forge daemon's PATH, so Forge can't send this prompt to the agent's T3 Code thread")
+		return errT3CLINotFound
 	}
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return errors.New("T3 Code didn't confirm it got this prompt in time. Check the T3 Code thread, including its queued messages, before you send it again")

@@ -1,6 +1,8 @@
 package db
 
 import (
+	"database/sql"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -199,6 +201,20 @@ func TestUnlinkT3CodeThreadAndDeleteWorkspaceBreakLink(t *testing.T) {
 	require.NotNil(s1.UnlinkedTranscriptBytes)
 	assert.Equal(int64(128), *s1.UnlinkedTranscriptBytes)
 
+	// Resuming an unlinked session outside T3 Code must keep its saved thread
+	// identity, frozen transcript limit, and unlinked status intact.
+	require.NoError(database.RecordExternalAgentSession(ctx, ExternalAgentSession{
+		Agent: "claude", SessionID: "s1", CWD: "/work/a", HerdrPaneID: "w9:p1", HerdrSocketPath: "/run/herdr.sock",
+	}))
+	s1AfterResume, err := database.GetExternalAgentSession(ctx, "claude", "s1")
+	require.NoError(err)
+	require.NotNil(s1AfterResume)
+	assert.True(s1AfterResume.T3CodeUnlinked)
+	assert.Equal(threadA, s1AfterResume.T3CodeThreadID)
+	assert.Empty(s1AfterResume.HerdrPaneID)
+	require.NotNil(s1AfterResume.UnlinkedTranscriptBytes)
+	assert.Equal(int64(128), *s1AfterResume.UnlinkedTranscriptBytes)
+
 	s1Later, err := database.GetExternalAgentSession(ctx, "claude", "s1-later")
 	require.NoError(err)
 	require.NotNil(s1Later)
@@ -232,4 +248,71 @@ func TestUnlinkT3CodeThreadAndDeleteWorkspaceBreakLink(t *testing.T) {
 	require.NoError(err)
 	require.NotNil(s2After)
 	assert.True(s2After.T3CodeUnlinked)
+}
+
+func TestUnlinkedT3CodeThreadsMigrationBackfillsDeletedWorkspaces(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := assert.New(t)
+	require := require.New(t)
+
+	const deletedThread = "mcp:11111111-2222-3333-4444-555555555555"
+	const liveThread = "mcp:66666666-7777-8888-9999-aaaaaaaaaaaa"
+	const unadoptedThread = "mcp:bbbbbbbb-cccc-dddd-eeee-ffffffffffff"
+
+	dbPath := filepath.Join(t.TempDir(), "forge.db")
+	openAtVersionForTest(t, dbPath, 104, func(raw *sql.DB) {
+		_, err := raw.ExecContext(ctx, `
+			INSERT INTO forge_repos (
+				id, platform, platform_host, platform_repo_id,
+				owner, name, repo_path, owner_key, name_key, repo_path_key, lifecycle_state
+			) VALUES (1, 'github', 'github.com', 101, 'org-a', 'project-a', 'org-a/project-a',
+				'org-a', 'project-a', 'org-a/project-a', 'active');
+			INSERT INTO forge_workspaces (
+				id, platform, platform_host, repo_owner, repo_name,
+				repo_owner_key, repo_name_key, repo_path_key, repo_id,
+				item_type, item_number, item_key, git_head_ref,
+				workspace_branch, worktree_path, tmux_session, status
+			) VALUES ('ws-live', 'github', 'github.com', 'org-a', 'project-a',
+				'org-a', 'project-a', 'org-a/project-a', 1,
+				'pull_request', 7, '7', 'feature', 'feature', '/tmp/ws-live', 'ws-live', 'ready');
+			INSERT INTO forge_external_agent_sessions
+				(agent, session_id, cwd, t3code_thread_id, workspace_id, runtime_session_key)
+			VALUES
+				('claude', 's-deleted', '/tmp/ws-gone', '`+deletedThread+`', 'ws-gone', 'key-gone'),
+				('claude', 's-live', '/tmp/ws-live', '`+liveThread+`', 'ws-live', 'key-live'),
+				('claude', 's-unadopted', '/tmp/ws-new', '`+unadoptedThread+`', '', ''),
+				('claude', 's-non-t3', '/tmp/ws-gone-2', '', 'ws-gone-2', 'key-gone-2');
+		`)
+		require.NoError(err)
+	})
+
+	database, err := Open(dbPath)
+	require.NoError(err)
+	t.Cleanup(func() { _ = database.Close() })
+
+	unlinkedDeleted, err := database.IsT3CodeThreadUnlinked(ctx, deletedThread)
+	require.NoError(err)
+	assert.True(unlinkedDeleted, "deleted workspace's T3 Code thread must be backfilled as unlinked")
+
+	unlinkedLive, err := database.IsT3CodeThreadUnlinked(ctx, liveThread)
+	require.NoError(err)
+	assert.False(unlinkedLive, "live workspace's T3 Code thread must stay linked")
+
+	unlinkedUnadopted, err := database.IsT3CodeThreadUnlinked(ctx, unadoptedThread)
+	require.NoError(err)
+	assert.False(unlinkedUnadopted, "unadopted T3 Code thread must stay linked")
+
+	var count int
+	require.NoError(database.roQueryRowContext(ctx, `SELECT COUNT(*) FROM forge_unlinked_t3code_threads`).Scan(&count))
+	assert.Equal(1, count, "only deleted-workspace T3 Code threads belong in forge_unlinked_t3code_threads")
+
+	var integrity string
+	require.NoError(database.roQueryRowContext(ctx, `PRAGMA integrity_check`).Scan(&integrity))
+	assert.Equal("ok", integrity)
+	rows, err := database.roQueryContext(ctx, `PRAGMA foreign_key_check`)
+	require.NoError(err)
+	defer rows.Close()
+	assert.False(rows.Next(), "foreign_key_check must report no violations")
+	require.NoError(rows.Err())
 }

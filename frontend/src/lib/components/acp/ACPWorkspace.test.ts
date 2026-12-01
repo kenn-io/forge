@@ -1329,7 +1329,7 @@ describe("ACPWorkspace chat status and transcript", () => {
     expect(screen.getByText("Final reply")).toBeTruthy();
     const composer = screen.getByRole("textbox", { name: "Message agent" }) as HTMLTextAreaElement;
     expect(composer.disabled).toBe(true);
-    expect(composer.placeholder).toBe("T3 Code thread settled");
+    expect(composer.placeholder).toBe("Disconnected from T3 Code. Start a new chat to continue");
     expect(screen.queryByRole("button", { name: "Stop reply" })).toBeNull();
   });
 

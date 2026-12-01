@@ -52,12 +52,10 @@ type ACPMirrorStatus struct {
 	// TranscriptEndOffset, when non-nil, caps how many bytes of TranscriptPath
 	// the mirror reads so detached history stays frozen across reloads.
 	TranscriptEndOffset *int64
-	// Unlinked means the external link broke permanently; the chat stays as
-	// frozen read-only history and Follow stops polling.
-	Unlinked bool
-	// ReadOnlyError overrides ErrACPMirrorReadOnly when a non-writable mirror
-	// refuses a command.
-	ReadOnlyError error
+	// UnlinkedError, when non-nil, means the external link broke permanently;
+	// the chat stays as frozen read-only history, commands are refused with
+	// this error, and Follow stops polling.
+	UnlinkedError error
 	// Prompted means the agent received a prompt, so the session it continues
 	// in holds a conversation even when the chat read none.
 	Prompted bool
@@ -119,10 +117,9 @@ func (m *Manager) MirrorACP(mirror ACPMirror) *DormantACP {
 				return live, nil
 			}
 		}
-		if status := mirror.Status(); status.Running {
-			if status.Unlinked && status.ReadOnlyError != nil {
-				return nil, status.ReadOnlyError
-			}
+		if status := mirror.Status(); status.UnlinkedError != nil {
+			return nil, status.UnlinkedError
+		} else if status.Running {
 			return nil, ErrACPMirrorStillRunning
 		}
 		if err := m.saveMirroredSession(dormant, mirror); err != nil {
@@ -227,11 +224,11 @@ func (d *DormantACP) attachRunning() ACPChat {
 func (d *DormantACP) pollMirror() bool {
 	status := d.mirror.source.Status()
 	d.pollMirrorTranscript(status.TranscriptPath, status.TranscriptEndOffset)
-	readOnly := status.Running && !status.Writable
+	unlinked := status.UnlinkedError != nil
+	readOnly := unlinked || (status.Running && !status.Writable)
 	busy := status.Running && status.Busy
 	awaiting := busy && status.AwaitingInput
 	stopElsewhere := status.Running && status.StopElsewhere
-	unlinked := status.Unlinked
 	d.saved.mu.Lock()
 	defer d.saved.mu.Unlock()
 	if d.saved.state.Busy != busy || d.saved.state.ExternalReadOnly != readOnly ||
@@ -335,15 +332,15 @@ func (f *acpMirrorFollower) command(command ACPCommand, status ACPMirrorStatus) 
 	case "dismiss_error":
 		return nil
 	default:
-		if status.Unlinked && status.ReadOnlyError != nil {
-			return status.ReadOnlyError
+		if status.UnlinkedError != nil {
+			return status.UnlinkedError
 		}
 		return ACPMirrorRefusalError(fmt.Sprintf("%q is not available while this agent runs outside Forge", command.Type))
 	}
+	if status.UnlinkedError != nil {
+		return status.UnlinkedError
+	}
 	if !status.Writable {
-		if status.ReadOnlyError != nil {
-			return status.ReadOnlyError
-		}
 		return ErrACPMirrorReadOnly
 	}
 	if command.SenderKind() != ACPSenderUser {

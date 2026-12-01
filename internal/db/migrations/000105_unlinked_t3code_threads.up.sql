@@ -18,3 +18,12 @@ CREATE INDEX forge_external_agent_sessions_t3code_thread_idx
 CREATE INDEX forge_external_agent_sessions_workspace_id_idx
     ON forge_external_agent_sessions (workspace_id)
     WHERE workspace_id != '';
+
+-- Backfill T3 Code threads whose adopted Forge workspace was deleted before
+-- this migration so they cannot be re-adopted on a later session.
+INSERT OR IGNORE INTO forge_unlinked_t3code_threads (t3code_thread_id)
+SELECT DISTINCT t3code_thread_id
+FROM forge_external_agent_sessions
+WHERE t3code_thread_id != ''
+  AND workspace_id != ''
+  AND workspace_id NOT IN (SELECT id FROM forge_workspaces);

@@ -82,7 +82,10 @@ for hub launch specs.
   PR head (sessions exiting without a workspace stay adoptable 1 hour). Forge
   never mutates that checkout or stops its agent on delete. Sessions with
   `T3CODE_THREAD_ID` stay T3 Code-owned (route prompts via `t3 thread send`,
-  hide Stop, never hand off to Forge).
+  hide Stop, never hand off to Forge). Agents launched by Roborev
+  (`ROBOREV_AGENT_HOOK_SUPPRESS` or `CLAUDE_CODE_ENTRYPOINT=roborev`, plus
+  Roborev-tagged Claude/Codex transcripts) stay quiet in `agent-hook` and are
+  never adopted.
 
 ## Hooks, Enrichment, And Diff Coherence
 

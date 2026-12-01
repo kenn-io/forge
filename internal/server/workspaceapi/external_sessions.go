@@ -335,7 +335,9 @@ func (s *Handler) runExternalAgentSessionPass(ctx context.Context) {
 		}
 		if !adopt || session.WorkspaceID != "" ||
 			(session.EndedAt != nil && session.EndedAt.Before(adoptableSince)) ||
-			!s.externalSessions.startCheck(id) || !externalSessionHasConversation(*session) {
+			!s.externalSessions.startCheck(id) ||
+			localruntime.MirroredTranscriptIsRoborev(session.Agent, session.TranscriptPath) ||
+			!externalSessionHasConversation(*session) {
 			continue
 		}
 		if err := s.adoptExternalSession(ctx, session, sessions); err != nil {

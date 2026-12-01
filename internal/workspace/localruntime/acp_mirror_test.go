@@ -562,6 +562,49 @@ func TestMirroredTranscriptHasMessages(t *testing.T) {
 	assert.True(t, MirroredTranscriptHasMessages("gemini", claudeMeta))
 }
 
+func TestMirroredTranscriptIsRoborev(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "missing.jsonl")
+	empty := filepath.Join(dir, "empty.jsonl")
+	require.NoError(t, os.WriteFile(empty, nil, 0o600))
+
+	claudeRoborev := filepath.Join(dir, "claude-roborev.jsonl")
+	require.NoError(t, os.WriteFile(claudeRoborev, []byte(
+		`{"type":"session-owner","sessionId":"r1"}`+"\n"+
+			`{"type":"queue-operation","operation":"enqueue","content":"# Code review"}`+"\n"+
+			`{"type":"attachment","entrypoint":"roborev","sessionId":"r1"}`+"\n"+
+			`{"type":"user","entrypoint":"roborev","message":{"role":"user","content":"Review this diff"}}`+"\n",
+	), 0o600))
+	claudeCLI := filepath.Join(dir, "claude-cli.jsonl")
+	require.NoError(t, os.WriteFile(claudeCLI, []byte(
+		`{"type":"attachment","entrypoint":"cli","sessionId":"c1"}`+"\n"+
+			`{"type":"user","entrypoint":"cli","message":{"role":"user","content":"Fix the bug"}}`+"\n",
+	), 0o600))
+	claudeUntagged := filepath.Join(dir, "claude-untagged.jsonl")
+	require.NoError(t, os.WriteFile(claudeUntagged, []byte(claudeTranscriptFixture), 0o600))
+
+	codexRoborev := filepath.Join(dir, "codex-roborev.jsonl")
+	require.NoError(t, os.WriteFile(codexRoborev, []byte(
+		`{"timestamp":"2026-01-02T03:04:05Z","type":"session_meta","payload":{"source":"exec","thread_source":"roborev"}}`+"\n"+
+			codexTranscriptFixture,
+	), 0o600))
+	codexCLI := filepath.Join(dir, "codex-cli.jsonl")
+	require.NoError(t, os.WriteFile(codexCLI, []byte(
+		`{"timestamp":"2026-01-02T03:04:05Z","type":"session_meta","payload":{"source":"cli","thread_source":"cli"}}`+"\n"+
+			codexTranscriptFixture,
+	), 0o600))
+
+	assert.False(t, MirroredTranscriptIsRoborev("claude", ""))
+	assert.False(t, MirroredTranscriptIsRoborev("claude", missing))
+	assert.False(t, MirroredTranscriptIsRoborev("claude", empty))
+	assert.True(t, MirroredTranscriptIsRoborev("claude", claudeRoborev))
+	assert.False(t, MirroredTranscriptIsRoborev("claude", claudeCLI))
+	assert.False(t, MirroredTranscriptIsRoborev("claude", claudeUntagged))
+	assert.True(t, MirroredTranscriptIsRoborev("codex", codexRoborev))
+	assert.False(t, MirroredTranscriptIsRoborev("codex", codexCLI))
+	assert.False(t, MirroredTranscriptIsRoborev("gemini", claudeRoborev))
+}
+
 // If an external agent resumes between the initial status read and acquiring
 // the handoff lock, Forge refuses the handoff without writing a saved session
 // or starting a second agent.

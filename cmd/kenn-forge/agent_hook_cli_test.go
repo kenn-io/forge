@@ -90,6 +90,85 @@ func TestAgentHookRunRelaysLifecyclePayloadToDaemon(t *testing.T) {
 	assert.JSONEq(payload, string(receivedPayload))
 }
 
+func TestAgentHookRunStaysQuietInsideRoborevAgents(t *testing.T) {
+	var requests int
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		w.Header().Set("Content-Type", "application/json")
+		_, err := io.WriteString(w, `{"hook_output":{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"workspace context"}}}`)
+		assert.NoError(t, err)
+	}))
+	t.Cleanup(daemon.Close)
+	dataDir := t.TempDir()
+	configPath := filepath.Join(t.TempDir(), "config.toml")
+	require.NoError(t, os.WriteFile(
+		configPath,
+		fmt.Appendf(nil, "data_dir = %q\n", filepath.ToSlash(dataDir)),
+		0o600,
+	))
+	lock, err := runtimelock.Acquire(t.Context(), dataDir)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = lock.Release() })
+	require.NoError(t, lock.WriteMetadata(runtimelock.Metadata{
+		ListenAddr: strings.TrimPrefix(daemon.URL, "http://"),
+	}))
+
+	claudePayload := `{"session_id":"review-1","cwd":"/tmp/worktree","hook_event_name":"SessionStart","source":"startup"}`
+	geminiPayload := `{"session_id":"review-2","cwd":"/tmp/worktree","hook_event_name":"BeforeTool","tool_name":"run_shell_command","tool_input":{"command":"true"}}`
+
+	t.Run("ROBOREV_AGENT_HOOK_SUPPRESS suppresses every agent hook", func(t *testing.T) {
+		requests = 0
+		t.Setenv("ROBOREV_AGENT_HOOK_SUPPRESS", "1")
+		t.Setenv("CLAUDE_CODE_ENTRYPOINT", "")
+		t.Setenv(agentactivity.RuntimeSessionKeyEnv, "runtime-1")
+
+		for _, tc := range []struct {
+			agent, payload string
+		}{
+			{agent: "claude", payload: claudePayload},
+			{agent: "gemini", payload: geminiPayload},
+		} {
+			var stdout bytes.Buffer
+			require.NoError(t, runAgentHookCLI([]string{
+				"run", "--agent", tc.agent, "--config", configPath,
+				"--source", "kenn-forge-agent-activity",
+			}, strings.NewReader(tc.payload), &stdout))
+			assert.JSONEq(t, `{}`, stdout.String())
+		}
+		assert.Zero(t, requests, "roborev-launched agent hooks must not reach the daemon")
+	})
+
+	t.Run("CLAUDE_CODE_ENTRYPOINT=roborev suppresses Claude hooks", func(t *testing.T) {
+		requests = 0
+		t.Setenv("ROBOREV_AGENT_HOOK_SUPPRESS", "")
+		t.Setenv("CLAUDE_CODE_ENTRYPOINT", "roborev")
+		t.Setenv(agentactivity.RuntimeSessionKeyEnv, "")
+
+		var stdout bytes.Buffer
+		require.NoError(t, runAgentHookCLI([]string{
+			"run", "--agent", "claude", "--config", configPath,
+			"--source", "kenn-forge-agent-activity",
+		}, strings.NewReader(claudePayload), &stdout))
+		assert.JSONEq(t, `{}`, stdout.String())
+		assert.Zero(t, requests, "Claude sessions started with CLAUDE_CODE_ENTRYPOINT=roborev must not reach the daemon")
+	})
+
+	t.Run("interactive Claude sessions still relay to the daemon", func(t *testing.T) {
+		requests = 0
+		t.Setenv("ROBOREV_AGENT_HOOK_SUPPRESS", "")
+		t.Setenv("CLAUDE_CODE_ENTRYPOINT", "cli")
+		t.Setenv(agentactivity.RuntimeSessionKeyEnv, "")
+
+		var stdout bytes.Buffer
+		require.NoError(t, runAgentHookCLI([]string{
+			"run", "--agent", "claude", "--config", configPath,
+			"--source", "kenn-forge-agent-activity",
+		}, strings.NewReader(claudePayload), &stdout))
+		assert.Contains(t, stdout.String(), "workspace context")
+		assert.Equal(t, 1, requests)
+	})
+}
+
 func TestAgentHookReportsWhatOnlyTheHookCanSeeAboutAnExternalAgent(t *testing.T) {
 	t.Setenv("HERDR_PANE_ID", "w1:p1")
 	t.Setenv("HERDR_SOCKET_PATH", "/run/herdr.sock")

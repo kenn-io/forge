@@ -10,7 +10,7 @@ import (
 
 func TestRepoAuthorCountsMigrationBackfillAndIssueDelete(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "upgrade.db")
-	openAtVersionForTest(t, path, 105, func(raw *sql.DB) {
+	openAtVersionForTest(t, path, 106, func(raw *sql.DB) {
 		_, err := raw.ExecContext(t.Context(), `
 INSERT INTO forge_repos (id, platform_repo_id, owner, name, repo_path, owner_key, name_key, repo_path_key) VALUES
  (1, 1001, 'example', 'a', 'example/a', 'example', 'a', 'example/a'),

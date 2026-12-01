@@ -936,7 +936,7 @@ func TestArchivePromptReopensNewerObservations(t *testing.T) {
 	}))
 
 	assert.Equal(
-		ArchiveDatasetProgressComplete,
+		ArchiveDatasetProgressPending,
 		archiveProgressStatusForTest(t, database, repoID, ArchiveItemTypeIssue, equal.Number, ArchiveDatasetLookup),
 	)
 	assert.Equal(
@@ -1439,9 +1439,28 @@ func TestArchiveDeriveProgressStatusAndOrderedPhases(t *testing.T) {
 			wantPhases: []ArchivePhase{ArchivePhaseHydration},
 		},
 		{
+			name: "completed maintenance with slow local clock is current",
+			mutateState: func(state *ArchiveRepoState) {
+				state.MaintenanceWatermark = &watermark
+				state.MaintenanceSucceededAt = &succeededBeforeWatermark
+			},
+			counts:     ArchiveProgressCounts{ItemCount: 1, CompleteItemCount: 1},
+			wantStatus: ArchiveStatusCurrent,
+		},
+		{
+			name: "queued maintenance runs after initial work",
+			mutateState: func(state *ArchiveRepoState) {
+				state.MaintenanceWatermark = &watermark
+			},
+			counts:     ArchiveProgressCounts{ItemCount: 1, CompleteItemCount: 1},
+			wantStatus: ArchiveStatusRunning,
+			wantPhases: []ArchivePhase{ArchivePhasePromptMaintenance},
+		},
+		{
 			name: "prompt maintenance runs after initial work",
 			mutateState: func(state *ArchiveRepoState) {
 				state.MaintenanceWatermark = &watermark
+				state.PromptScanStartedAt = &watermark
 				state.MaintenanceSucceededAt = &succeededBeforeWatermark
 			},
 			counts:     ArchiveProgressCounts{ItemCount: 1, CompleteItemCount: 1},
@@ -1452,7 +1471,7 @@ func TestArchiveDeriveProgressStatusAndOrderedPhases(t *testing.T) {
 			name: "prompt maintenance pending item uses hydration",
 			mutateState: func(state *ArchiveRepoState) {
 				state.MaintenanceWatermark = &watermark
-				state.MaintenanceSucceededAt = &succeededBeforeWatermark
+				state.PromptScanStartedAt = &watermark
 			},
 			counts:     ArchiveProgressCounts{ItemCount: 1, PendingItemCount: 1, DueItemCount: 1},
 			wantStatus: ArchiveStatusRunning,

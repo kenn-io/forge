@@ -1310,11 +1310,8 @@ func archiveBudgetDeferred(state ArchiveRepoState, now time.Time) bool {
 }
 
 func archiveMaintenanceOutstanding(state ArchiveRepoState) bool {
-	if state.MaintenanceWatermark == nil {
-		return false
-	}
-	return state.MaintenanceSucceededAt == nil ||
-		state.MaintenanceSucceededAt.Before(*state.MaintenanceWatermark)
+	return state.PromptScanStartedAt != nil ||
+		(state.MaintenanceWatermark != nil && state.MaintenanceSucceededAt == nil)
 }
 
 func archiveHasPartialCoverage(state ArchiveRepoState, counts ArchiveProgressCounts) bool {
@@ -1524,8 +1521,7 @@ func commitArchiveInventoryItemTx(
 // archiveInventoryItemNeedsRefreshTx compares a prompt observation with the
 // transaction-current inventory evidence. New items are seeded pending by the
 // caller. Existing items are reopened when a terminal item reappears or the
-// provider reports newer evidence. Equal timestamps can hide an update until
-// the provider reports a later timestamp.
+// provider reports evidence at least as recent as the stored timestamp.
 func archiveInventoryItemNeedsRefreshTx(
 	ctx context.Context,
 	tx *sql.Tx,
@@ -1555,7 +1551,7 @@ func archiveInventoryItemNeedsRefreshTx(
 		lifecycle == ArchiveLifecycleStateInaccessible {
 		return true, nil
 	}
-	return item.ProviderUpdatedAt.After(storedUpdatedAt), nil
+	return !item.ProviderUpdatedAt.Before(storedUpdatedAt), nil
 }
 
 // seedArchiveItemProgressTx creates the one progress row for an archive item.

@@ -99,16 +99,23 @@ func removeAbandonedRefLocks(ctx context.Context, dir string, paths []string) bo
 		changed time.Time
 	}
 	locks := make([]candidate, 0, len(paths))
+	var newest time.Time
 	for _, path := range paths {
 		info, err := os.Lstat(path)
 		if err != nil || !info.Mode().IsRegular() {
 			return false
 		}
 		changed, ok := lockChangeTime(info)
-		if !ok || changed.IsZero() || !noPossibleGitWriter(ctx, dir, changed) {
+		if !ok || changed.IsZero() {
 			return false
 		}
 		locks = append(locks, candidate{path, info, changed})
+		if changed.After(newest) {
+			newest = changed
+		}
+	}
+	if !noPossibleGitWriter(ctx, dir, newest) {
+		return false
 	}
 	for _, lock := range locks {
 		after, err := os.Lstat(lock.path)
@@ -139,13 +146,7 @@ func noPossibleGitWriter(ctx context.Context, dir string, changed time.Time) boo
 		if ctx.Err() != nil {
 			return false
 		}
-		p, err := process.NewProcessWithContext(ctx, pid)
-		if err != nil {
-			if errors.Is(err, process.ErrorProcessNotRunning) {
-				continue
-			}
-			return false
-		}
+		p := &process.Process{Pid: pid}
 		name, err := p.NameWithContext(ctx)
 		if err != nil || strings.TrimSpace(name) == "" || name == "." {
 			if gone(ctx, p) {
@@ -169,6 +170,12 @@ func noPossibleGitWriter(ctx context.Context, dir string, changed time.Time) boo
 		if time.UnixMilli(started).After(changed.Add(time.Second)) {
 			continue
 		}
+		if name == "git" && gitProcessIsObjectReader(ctx, p) {
+			continue
+		}
+		if name == "git" && gitCloneUsesOtherDestination(ctx, p, dir) {
+			continue
+		}
 		other, err := gitProcessUsesOtherRepository(ctx, p, dir)
 		if err != nil || !other {
 			if gone(ctx, p) {
@@ -181,7 +188,135 @@ func noPossibleGitWriter(ctx context.Context, dir string, changed time.Time) boo
 	return ctx.Err() == nil
 }
 
+// A clone with an explicit destination and no Git-directory override writes
+// its refs in that destination. Unknown clone options remain indeterminate.
+func gitCloneUsesOtherDestination(ctx context.Context, p *process.Process, dir string) bool {
+	args, err := p.CmdlineSliceWithContext(ctx)
+	if err != nil || len(args) == 0 {
+		return false
+	}
+	args = args[1:]
+	globalArgs, err := gitRepositoryOptions(args)
+	if err != nil {
+		return false
+	}
+	cwd, err := p.CwdWithContext(ctx)
+	if err != nil || cwd == "" {
+		return false
+	}
+	for i := 0; i < len(globalArgs); i++ {
+		var nextDir string
+		switch {
+		case globalArgs[i] == "-C":
+			i++
+			nextDir = globalArgs[i]
+		case strings.HasPrefix(globalArgs[i], "-C"):
+			nextDir = strings.TrimPrefix(globalArgs[i], "-C")
+		default:
+			return false
+		}
+		if filepath.IsAbs(nextDir) {
+			cwd = nextDir
+		} else {
+			cwd = filepath.Join(cwd, nextDir)
+		}
+	}
+	env, err := p.EnvironWithContext(ctx)
+	if err != nil {
+		return false
+	}
+	for _, value := range env {
+		key, _, _ := strings.Cut(value, "=")
+		switch strings.ToUpper(key) {
+		case "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE":
+			return false
+		}
+	}
+	for len(args) > 0 {
+		arg := args[0]
+		if !strings.HasPrefix(arg, "-") {
+			break
+		}
+		args = args[1:]
+		if arg == "-c" || arg == "-C" || arg == "--git-dir" || arg == "--work-tree" {
+			if len(args) == 0 {
+				return false
+			}
+			args = args[1:]
+		}
+	}
+	if len(args) == 0 || args[0] != "clone" {
+		return false
+	}
+	args = args[1:]
+	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		arg := args[0]
+		args = args[1:]
+		if arg == "--" {
+			break
+		}
+		switch arg {
+		case "--mirror", "--bare", "--no-local", "--local", "--no-hardlinks", "--quiet", "-q", "--verbose", "-v", "--no-checkout", "--no-tags", "--single-branch", "--no-single-branch":
+		default:
+			return false
+		}
+	}
+	if len(args) != 2 {
+		return false
+	}
+	destination := args[1]
+	if !filepath.IsAbs(destination) {
+		destination = filepath.Join(cwd, destination)
+	}
+	destination, err = filepath.EvalSymlinks(destination)
+	if err != nil {
+		return false
+	}
+	current, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return false
+	}
+	// A clone rooted at either path could create or replace the other.
+	for _, pair := range [][2]string{{destination, current}, {current, destination}} {
+		rel, err := filepath.Rel(pair[0], pair[1])
+		if err != nil {
+			return false
+		}
+		if rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))) {
+			return false
+		}
+	}
+	return true
+}
+
+// cat-file only reads objects, including its long-lived batch modes.
+func gitProcessIsObjectReader(ctx context.Context, p *process.Process) bool {
+	args, err := p.CmdlineSliceWithContext(ctx)
+	if err != nil || len(args) == 0 {
+		return false
+	}
+	args = args[1:]
+	if _, err := gitRepositoryOptions(args); err != nil {
+		return false
+	}
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "-C", "-c", "--git-dir", "--work-tree":
+			i++
+		default:
+			if !strings.HasPrefix(args[i], "-") {
+				return args[i] == "cat-file"
+			}
+		}
+	}
+	return false
+}
+
 func gone(ctx context.Context, p *process.Process) bool {
+	exists, err := process.PidExistsWithContext(ctx, p.Pid)
+	if err == nil && !exists {
+		return true
+	}
 	status, err := p.StatusWithContext(ctx)
 	if err == nil && slices.Contains(status, process.Zombie) {
 		return true
@@ -286,7 +421,7 @@ func gitRepositoryOptions(args []string) ([]string, error) {
 			}
 		case strings.HasPrefix(arg, "--git-dir=") || strings.HasPrefix(arg, "--work-tree=") || strings.HasPrefix(arg, "-C"):
 			result = append(result, arg)
-		case arg == "--no-optional-locks" || arg == "--no-pager" || arg == "-p" || arg == "--paginate" || arg == "-P" || arg == "--no-replace-objects" || arg == "--no-lazy-fetch" || arg == "--no-advice" || arg == "--exec-path" || strings.HasPrefix(arg, "--exec-path="):
+		case arg == "--no-optional-locks" || arg == "--no-pager" || arg == "-p" || arg == "--paginate" || arg == "-P" || arg == "--no-replace-objects" || arg == "--no-lazy-fetch" || arg == "--no-advice" || arg == "--exec-path" || strings.HasPrefix(arg, "--exec-path=") || arg == "--literal-pathspecs" || arg == "--glob-pathspecs" || arg == "--noglob-pathspecs" || arg == "--icase-pathspecs":
 			// This flag cannot change repository discovery.
 		default:
 			name, _, _ := strings.Cut(arg, "=")
@@ -305,9 +440,13 @@ func repositoryConfigOption(value string) (keep, known bool) {
 	switch {
 	case key == "core.worktree" || key == "core.bare" || key == "extensions.worktreeconfig" || key == "safe.directory":
 		return true, true
-	case strings.HasPrefix(key, "user.") || strings.HasPrefix(key, "color.") || strings.HasPrefix(key, "diff.") || strings.HasPrefix(key, "log.") || strings.HasPrefix(key, "format.") || strings.HasPrefix(key, "gc.") || strings.HasPrefix(key, "maintenance.") || strings.HasPrefix(key, "protocol.") || strings.HasPrefix(key, "hook.") || strings.HasPrefix(key, "http.") || strings.HasPrefix(key, "credential.") || key == "core.askpass" || key == "core.alternaterefscommand" || key == "core.fsmonitor" || key == "core.hookspath" || key == "core.quotepath" || key == "core.filemode" || key == "core.ignorecase" || key == "core.autocrlf" || key == "core.eol" || key == "core.safecrlf" || key == "core.pager" || key == "core.editor" || key == "core.abbrev" || key == "core.symlinks" || key == "core.trustctime" || key == "core.preloadindex" || key == "core.untrackedcache" || key == "safe.barerepository" || key == "submodule.recurse":
-		return false, true
-	default:
+	case strings.HasPrefix(key, "core.") || strings.HasPrefix(key, "extensions.") || strings.HasPrefix(key, "include.") || strings.HasPrefix(key, "includeif.") || strings.HasPrefix(key, "safe."):
+		switch key {
+		case "core.askpass", "core.alternaterefscommand", "core.fsmonitor", "core.hookspath", "core.quotepath", "core.filemode", "core.ignorecase", "core.autocrlf", "core.eol", "core.safecrlf", "core.pager", "core.editor", "core.abbrev", "core.symlinks", "core.trustctime", "core.preloadindex", "core.untrackedcache", "safe.barerepository":
+			return false, true
+		}
 		return false, false
+	default:
+		return false, true
 	}
 }

@@ -3640,6 +3640,17 @@ func TestAddAndRefreshPRWorktreeRecoverForcePushedBaseBranch(t *testing.T) {
 	contents, err := os.ReadFile(localFile)
 	require.NoError(err)
 	assert.Equal("uncommitted work\n", string(contents))
+
+	runWorkspaceTestGit(t, remote, "update-ref", "refs/pull/42/head", rewrittenSHA)
+	runWorkspaceTestGit(t, remote, "update-server-info")
+	headLock := filepath.Join(cloneDir, "refs", "pull", "42", "head.lock")
+	require.NoError(os.MkdirAll(filepath.Dir(headLock), 0o755))
+	require.NoError(os.WriteFile(headLock, nil, 0o644))
+	fetched, err := refreshTestWorktree(mgr, t.Context(), cloneDir, originRemoteName, ws, launchSpec, true)
+	require.NoError(err)
+	assert.True(fetched)
+	assert.NoFileExists(headLock)
+	assert.Equal(rewrittenSHA, strings.TrimSpace(string(runWorkspaceTestGit(t, cloneDir, "rev-parse", "refs/pull/42/head"))))
 }
 
 func TestFetchWorkspaceBaseConstrainsNegotiationTips(t *testing.T) {

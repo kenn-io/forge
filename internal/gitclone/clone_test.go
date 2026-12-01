@@ -3,6 +3,7 @@
 package gitclone
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -1665,7 +1666,7 @@ func TestIntegrationRecoveryIgnoresOlderGitInAnotherRepository(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(gate, "reference-transaction"), []byte(hook), 0o700))
 	done := make(chan error, 1)
 	go func() {
-		_, stderr, err := gitsafe.Runner().Run(ctx, other, nil, "-c", "user.name=Fixture", "-c", "core.hooksPath="+gate, "fetch", "origin")
+		_, stderr, err := gitsafe.Runner().Run(ctx, other, nil, "-c", "custom.option=value", "-c", "core.hooksPath="+gate, "fetch", "origin")
 		if err != nil {
 			err = fmt.Errorf("other fetch: %w: %s", err, stderr)
 		}
@@ -1708,7 +1709,7 @@ func TestIntegrationGitProcessRepositoryLocation(t *testing.T) {
 			case "config":
 				args = append(args, "-c", "core.quotepath=false")
 			case "unknown config":
-				args = append(args, "-c", "custom.unknown=value")
+				args = append(args, "-c", "core.unknown=value")
 			case "optional locks":
 				args = append(args, "--no-optional-locks")
 			case "no pager":
@@ -1775,4 +1776,40 @@ func TestIntegrationEnsureCloneRecoversMultipleReportedLocks(t *testing.T) {
 		assert.NoFileExists(t, filepath.Join(clone, "refs/remotes/origin", branch+".lock"))
 		assert.Equal(t, want, gitSHA(t, clone, "refs/remotes/origin/"+branch))
 	}
+}
+
+func TestIntegrationRecoveryIgnoresLiveObjectReader(t *testing.T) {
+	remote, work := setupTestRepo(t)
+	mgr := New(t.TempDir(), nil)
+	t.Cleanup(mgr.Wait)
+	ctx := t.Context()
+	require.NoError(t, mgr.EnsureClone(ctx, "github", "github.com", "acme", "widget", remote))
+	clone, err := mgr.ClonePath("github", "github.com", "acme", "widget")
+	require.NoError(t, err)
+	cmd := gitsafe.Runner().Command(ctx, clone, "cat-file", "--batch")
+	stdin, err := cmd.StdinPipe()
+	require.NoError(t, err)
+	stdout, err := cmd.StdoutPipe()
+	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	var once sync.Once
+	stop := func() { once.Do(func() { _ = stdin.Close() }) }
+	t.Cleanup(func() { stop(); <-done })
+	_, err = fmt.Fprintln(stdin, "HEAD")
+	require.NoError(t, err)
+	_, err = bufio.NewReader(stdout).ReadString('\n')
+	require.NoError(t, err)
+	want := commitAndPush(t, work, "new.txt", "new\n", "new")
+	lock := filepath.Join(clone, "refs/remotes/origin/main.lock")
+	require.NoError(t, os.WriteFile(lock, nil, 0o644))
+	err = mgr.EnsureClone(ctx, "github", "github.com", "acme", "widget", remote)
+	stop()
+	readerErr := <-done
+	done <- nil
+	require.NoError(t, err)
+	assert.NoError(t, readerErr)
+	assert.NoFileExists(t, lock)
+	assert.Equal(t, want, gitSHA(t, clone, "refs/remotes/origin/main"))
 }

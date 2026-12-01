@@ -14,11 +14,12 @@ func TestGitRepositoryOptions(t *testing.T) {
 		want    []string
 		invalid bool
 	}{
-		{"ignored globals", []string{"--no-pager", "-p", "--paginate", "-P", "--no-replace-objects", "--no-lazy-fetch", "--no-advice", "--exec-path=/tools", "--no-optional-locks", "status"}, nil, false},
+		{"ignored globals", []string{"--no-pager", "-p", "--paginate", "-P", "--no-replace-objects", "--no-lazy-fetch", "--no-advice", "--exec-path=/tools", "--no-optional-locks", "--literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs", "status"}, nil, false},
 		{"locations", []string{"-C", "/repo", "--git-dir=/git", "--work-tree", "/work", "-c", "core.worktree=/work", "-c", "user.name=Fixture", "fetch"}, []string{"-C", "/repo", "--git-dir=/git", "--work-tree", "/work", "-c", "core.worktree=/work"}, false},
 		{"harmless core settings", []string{"-c", "core.quotepath=false", "-c", "core.filemode=false", "-c", "core.autocrlf=input", "status"}, nil, false},
 		{"unknown core setting", []string{"-c", "core.unknown=value", "status"}, nil, true},
-		{"unknown config", []string{"-c", "custom.unknown=value", "status"}, nil, true},
+		{"custom config", []string{"-c", "custom.unknown=value", "status"}, nil, false},
+		{"config include", []string{"-c", "include.path=/config", "status"}, nil, true},
 		{"unknown global", []string{"--unknown-option=private-value", "status"}, nil, true},
 		{"incomplete location", []string{"-C"}, nil, true},
 	} {

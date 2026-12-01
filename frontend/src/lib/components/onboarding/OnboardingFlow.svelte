@@ -438,7 +438,7 @@
   }
 
   function configureAnotherProvider(): void {
-    navigate("/settings");
+    navigate("/settings?section=settings-repositories");
   }
 
   function continueWithGitHub(): void {

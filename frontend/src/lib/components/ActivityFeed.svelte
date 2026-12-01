@@ -521,7 +521,7 @@
     <ScrollBox label="Activity feed">
     <div class="table-container">
       <EmptyState title="No repositories configured.">
-        <button class="settings-link" onclick={() => navigate("/settings")}>Add one in Settings</button>
+        <button class="settings-link" onclick={() => navigate("/settings?section=settings-repositories")}>Add one in Settings</button>
       </EmptyState>
     </div>
     </ScrollBox>

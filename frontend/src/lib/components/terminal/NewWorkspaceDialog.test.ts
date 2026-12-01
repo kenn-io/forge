@@ -1326,7 +1326,7 @@ describe("NewWorkspaceDialog", () => {
     expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(true);
     await fireEvent.click(await screen.findByRole("button", { name: "Open Settings" }));
     expect(onClose).toHaveBeenCalledOnce();
-    expect(mockNavigate).toHaveBeenCalledWith("/settings");
+    expect(mockNavigate).toHaveBeenCalledWith("/settings?section=settings-repositories");
     await rerender({ open: false });
     mockGet.mockImplementation((path: string) =>
       path === "/repos" ? new Promise(() => {}) : Promise.resolve({ data: { hosts: [] } }),

@@ -536,7 +536,7 @@
   >
     {#if settings.isSettingsLoaded() && !settings.hasConfiguredRepos()}
       <p class="state-message">No repositories configured.<br />
-        <button class="settings-link" onclick={() => navigate("/settings")}>Add one in Settings</button></p>
+        <button class="settings-link" onclick={() => navigate("/settings?section=settings-repositories")}>Add one in Settings</button></p>
     {:else if pulls.isLoading() && pulls.getPulls().length === 0}
       <p class="state-message">Loading…</p>
     {:else if pulls.getError() !== null && pulls.getPulls().length === 0}
@@ -587,7 +587,7 @@
   {/if}
   <div class="sidebar-footer">
 
-    <button class="add-repo-link" onclick={() => navigate("/settings")}>
+    <button class="add-repo-link" onclick={() => navigate("/settings?section=settings-repositories")}>
       + Add repository
     </button>
 

@@ -7,13 +7,15 @@ category.
 <figure class="workflow-shot">
   <img class="workflow-shot__image workflow-shot__image--light" src="assets/generated/settings-overview-light.svg" alt="Forge Settings with the category menu and repository controls visible in light mode">
   <img class="workflow-shot__image workflow-shot__image--dark" src="assets/generated/settings-overview-dark.svg" alt="Forge Settings with the category menu and repository controls visible in dark mode">
-  <figcaption>Settings puts repository, workflow, workspace, and navigation choices in one searchable menu.</figcaption>
+  <figcaption>Settings puts general, repository, workflow, workspace, and system choices in one searchable menu.</figcaption>
 </figure>
 
 ## What you can change
 
 | Category | What it controls |
 | --- | --- |
+| Appearance | Choose the color theme and contrast, and show the desktop PR sidebar as two-line rows or as the table Activity uses, with Repo, Author, Item, and When columns and each pull request's status at the end of its Item cell. Sidebars 560px or narrower hide When and shorten Repo and Author to leave room for titles. Narrower sidebars, focus lists, and phone lists use two-line rows. Switches under **Shown in the PR table** hide the repository, author, labels, CI counts, review state, stack position, star, or time from the table. These choices apply only to the browser you set them in. |
+| Visible modes | Choose which pages appear in the app header. |
 | Repositories | Import repositories, review untracked repositories you opened by link with one-click Add, refresh tracking globs, choose local clones, and hide repositories from the app. |
 | Sync | Pause automatic background sync with airplane mode and adjust the hourly sync budget. Relay updates, item visits, and manual Sync remain available. |
 | Pull requests | Choose whether Forge may merge a pull request from the middle of a detected stack. |
@@ -23,8 +25,6 @@ category.
 | Workspace agents | Enable agents and edit the command, arguments, and environment used to launch each one. |
 | Quick actions | Create one-click agent launches with preset prompts and optional ACP model, mode, or effort choices. |
 | Fleet federation | Connect remote Forge hosts and control which sessions they share. |
-| Visible modes | Choose which pages appear in the app header. |
-| Appearance | Choose the color theme and contrast, and show the desktop PR sidebar as two-line rows or as the table Activity uses, with Repo, Author, Item, and When columns and each pull request's status at the end of its Item cell. Sidebars 560px or narrower hide When and shorten Repo and Author to leave room for titles. Narrower sidebars, focus lists, and phone lists use two-line rows. Switches under **Shown in the PR table** hide the repository, author, labels, CI counts, review state, stack position, star, or time from the table. These choices apply only to the browser you set them in. |
 
 Each form saves from its own panel, and you can switch between categories
 without losing unfinished edits. Repository actions such as add, refresh, and

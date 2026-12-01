@@ -26,6 +26,13 @@ describe("settings sidebar search", () => {
     mounted = null;
   });
 
+  it("opens repository settings from the pull list", async () => {
+    await page.viewport(1280, 900);
+    mounted = await mountBrowserApp("/pulls");
+    await page.getByRole("button", { name: "+ Add repository" }).click();
+    await expect.element(page.getByRole("heading", { name: "Repositories", exact: true })).toBeVisible();
+  });
+
   it("puts general settings first and opens the existing section links", async () => {
     await page.viewport(1280, 900);
     mounted = await mountBrowserApp("/settings");

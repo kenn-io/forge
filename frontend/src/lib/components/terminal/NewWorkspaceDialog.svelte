@@ -760,7 +760,7 @@
           </div>
         {:else if !reposLoading && repos.length === 0}
           <div class="field-hint">
-            <Button size="sm" onclick={() => { onClose(); navigate("/settings"); }}>Open Settings</Button>
+            <Button size="sm" onclick={() => { onClose(); navigate("/settings?section=settings-repositories"); }}>Open Settings</Button>
           </div>
         {/if}
       </div>

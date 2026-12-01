@@ -362,7 +362,7 @@
   <ScrollBox class="list-body" label="Issues" bind:viewport={listViewport}>
     {#if settings.isSettingsLoaded() && !settings.hasConfiguredRepos()}
       <p class="state-message">No repositories configured.<br />
-        <button class="settings-link" onclick={() => navigate("/settings")}>Add one in Settings</button></p>
+        <button class="settings-link" onclick={() => navigate("/settings?section=settings-repositories")}>Add one in Settings</button></p>
     {:else if issues.isIssuesLoading() && issues.getIssues().length === 0}
       <p class="state-message">Loading…</p>
     {:else if issues.getIssuesError() !== null && issues.getIssues().length === 0}
@@ -447,7 +447,7 @@
   </ScrollBox>
   <div class="sidebar-footer">
 
-    <button class="add-repo-link" onclick={() => navigate("/settings")}>
+    <button class="add-repo-link" onclick={() => navigate("/settings?section=settings-repositories")}>
       + Add repository
     </button>
 

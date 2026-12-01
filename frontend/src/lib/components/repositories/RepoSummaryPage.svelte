@@ -688,7 +688,7 @@
       title="No repositories configured"
       message="Add a repository in Settings before using the repository overview."
       actionLabel="Open Settings"
-      onaction={() => navigate("/settings")}
+      onaction={() => navigate("/settings?section=settings-repositories")}
     />
   {:else if loading}
     <RepoPageState

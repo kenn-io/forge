@@ -11,7 +11,7 @@ import (
 func TestNotificationAckUncertaintyMigration(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "notifications.db")
-	raw := migrateToVersionForTest(t, path, 104)
+	raw := migrateToVersionForTest(t, path, 105)
 	_, err := raw.ExecContext(ctx, `INSERT INTO forge_notification_items
 		(platform, platform_host, platform_notification_id, repo_owner, repo_name, subject_type, subject_title, reason, unread, source_updated_at, synced_at)
 		VALUES ('github', 'github.com', 'thread-1', 'example', 'widget', 'PullRequest', 'Review', 'mention', 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`)

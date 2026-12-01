@@ -964,6 +964,7 @@ func TestCompleteGitHubRepositoryConversionMergesDuplicateNodeIDs(t *testing.T) 
 	insertTestIssueWithOptions(t, d, testIssue(keptID, 2))
 	insertTestIssueWithOptions(t, d, testIssue(duplicateID, 2))
 	insertTestIssueWithOptions(t, d, testIssue(duplicateID, 3))
+	insertTestMR(t, d, duplicateID, 3, "Moved pull", baseTime())
 	insertLaunchSpecForTest(t, d, "ws-duplicate", duplicateID, `{
 		"repository":{"provider":"github","platform_host":"github.com","platform_repo_id":0}}`)
 

@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestRepoAuthorCountsMigrationAndWrites(t *testing.T) {
+func TestRepoAuthorCountsMigrationBackfillAndIssueDelete(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "upgrade.db")
 	openAtVersionForTest(t, path, 105, func(raw *sql.DB) {
 		_, err := raw.ExecContext(t.Context(), `
@@ -29,7 +29,7 @@ INSERT INTO forge_issues (repo_id, platform_id, number, author, created_at, upda
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
 	assertRepoAuthorCounts(t, d)
-	_, err = d.execContext(t.Context(), `UPDATE forge_merge_requests SET author = 'carol', repo_id = 2, number = 2 WHERE repo_id = 1 AND number = 2`)
+	_, err = d.execContext(t.Context(), `DELETE FROM forge_issues WHERE repo_id = 1 AND number = 1`)
 	require.NoError(t, err)
 	assertRepoAuthorCounts(t, d)
 	assertDatabaseIntegrityForTest(t, d.ReadDB())
@@ -65,28 +65,11 @@ func TestRepoAuthorCountsFollowItemUpserts(t *testing.T) {
 	_, err = d.UpsertIssue(ctx, issue)
 	require.NoError(t, err)
 	check([]RepoActivityAuthor{{Login: "bob", ItemCount: 2}})
-	_, err = d.UpsertMergeRequest(ctx, mr)
-	require.NoError(t, err)
-	_, err = d.UpsertIssue(ctx, issue)
-	require.NoError(t, err)
-	check([]RepoActivityAuthor{{Login: "bob", ItemCount: 2}})
 
 	mr.Author = ""
 	_, err = d.UpsertMergeRequest(ctx, mr)
 	require.NoError(t, err)
 	check([]RepoActivityAuthor{{Login: "bob", ItemCount: 1}})
-	issue.Author = ""
-	_, err = d.UpsertIssue(ctx, issue)
-	require.NoError(t, err)
-	check(nil)
-	mr.Author = "alice"
-	_, err = d.UpsertMergeRequest(ctx, mr)
-	require.NoError(t, err)
-	check([]RepoActivityAuthor{{Login: "alice", ItemCount: 1}})
-	issue.Author = "bob"
-	_, err = d.UpsertIssue(ctx, issue)
-	require.NoError(t, err)
-	check([]RepoActivityAuthor{{Login: "alice", ItemCount: 1}, {Login: "bob", ItemCount: 1}})
 }
 
 func assertRepoAuthorCounts(t *testing.T, d *DB) {

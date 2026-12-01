@@ -17,6 +17,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/stretchr/testify/require"
+	ghclient "go.kenn.io/forge/internal/github"
 	"go.kenn.io/forge/internal/server/httpapi"
 	"golang.org/x/oauth2"
 )
@@ -117,6 +118,7 @@ func TestGitHubDeviceFlow(t *testing.T) {
 		name, response, want string
 	}{
 		{"accepted", `{"access_token":"device-token","token_type":"bearer"}`, "connected"},
+		{"different account", `{"access_token":"device-token","token_type":"bearer"}`, "failed"},
 		{"denied", `{"error":"access_denied"}`, "denied"},
 		{"expired", `{"error":"expired_token"}`, "expired"},
 	} {
@@ -134,9 +136,17 @@ func TestGitHubDeviceFlow(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer func() { cancel(); wg.Wait() }()
 			dir := t.TempDir()
+			oldPath := filepath.Join(dir, "provider-tokens", "existing.token")
+			if tc.name == "different account" {
+				require.NoError(t, os.MkdirAll(filepath.Dir(oldPath), 0o700))
+				require.NoError(t, os.WriteFile(oldPath, []byte("existing-token"), 0o600))
+			}
 			h := &Handler{
 				List: func() ([]Account, string) { return nil, dir },
 				Validate: func(_ context.Context, _, _, token string) (string, error) {
+					if tc.name == "different account" {
+						return "", ghclient.ErrIdentityChanged
+					}
 					if token != "device-token" {
 						return "", errors.New("unexpected token")
 					}
@@ -153,6 +163,16 @@ func TestGitHubDeviceFlow(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, "pending", pending.Body.State)
 			require.Eventually(t, func() bool { status, _ := h.getDevice(t.Context(), nil); return status.Body.State == tc.want }, 5*time.Second, 20*time.Millisecond)
+			if tc.name == "different account" {
+				status, _ := h.getDevice(t.Context(), nil)
+				require.Equal(t, identityMismatchMessage, status.Body.Reason)
+				token, err := os.ReadFile(oldPath)
+				require.NoError(t, err)
+				require.Equal(t, "existing-token", string(token))
+				entries, err := os.ReadDir(filepath.Dir(oldPath))
+				require.NoError(t, err)
+				require.Len(t, entries, 1)
+			}
 		})
 	}
 }

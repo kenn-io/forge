@@ -9,8 +9,11 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/forge/internal/config"
+	ghclient "go.kenn.io/forge/internal/github"
 	"go.kenn.io/forge/internal/server/httpapi"
 )
+
+const identityMismatchMessage = "Sign in with the GitHub account already connected to this host"
 
 type Account struct {
 	Kind   string `json:"kind"`
@@ -85,6 +88,9 @@ func (h *Handler) save(ctx context.Context, kind, host, token string) (*connectO
 	_, dataDir := h.List()
 	login, err := h.Validate(ctx, kind, host, token)
 	if err != nil {
+		if errors.Is(err, ghclient.ErrIdentityChanged) {
+			return nil, httpapi.Conflict(httpapi.CodeConflict, identityMismatchMessage, nil)
+		}
 		return nil, httpapi.BadRequest(httpapi.CodeBadRequest, "provider rejected the account or could not be reached", nil)
 	}
 	dir := filepath.Join(dataDir, "provider-tokens")

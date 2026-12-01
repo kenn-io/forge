@@ -70,6 +70,11 @@ func (h *Handler) startDevice(ctx context.Context, _ *struct{}) (*deviceStartOut
 			result, saveErr := h.save(pollCtx, "github", "github.com", token.AccessToken)
 			if saveErr == nil {
 				status = deviceStatus{State: "connected", Login: result.Body.Login}
+			} else {
+				var problem *httpapi.ProblemError
+				if errors.As(saveErr, &problem) && problem.Detail == identityMismatchMessage {
+					status.Reason = identityMismatchMessage
+				}
 			}
 		} else if errors.Is(err, context.DeadlineExceeded) {
 			status = deviceStatus{State: "expired"}

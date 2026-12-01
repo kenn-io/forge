@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"go.kenn.io/forge/internal/platformdb"
@@ -897,6 +899,11 @@ func (s *Syncer) ProcessQueuedNotificationReads(ctx context.Context, kind platfo
 		}
 		markErr := markRead(ctx, notification.PlatformNotificationID)
 		if markErr != nil {
+			if notificationReadDefinitelyRefused(markErr) {
+				if err := s.db.RejectNotificationAckPropagation(ctx, notification.ID); err != nil {
+					return err
+				}
+			}
 			limited, deferErr := s.deferQueuedNotificationAckOnError(
 				ctx, kind, host, bucket, bucketRepos[bucket], notification, markErr,
 			)
@@ -949,6 +956,19 @@ func (s *Syncer) ProcessQueuedNotificationReads(ctx context.Context, kind platfo
 	// Healthy credentials finished their rows; still report the rate limit so
 	// the caller records the host's sync error rather than claiming success.
 	return rateLimitErr
+}
+
+func notificationReadDefinitelyRefused(err error) bool {
+	if _, ok := notificationReadRateLimitNextAttempt(err, time.Now().UTC()); ok {
+		return true
+	}
+	if errors.Is(err, syscall.ECONNREFUSED) {
+		return true
+	}
+	var response *gh.ErrorResponse
+	return errors.As(err, &response) && response.Response != nil &&
+		response.Response.StatusCode >= http.StatusBadRequest && response.Response.StatusCode < http.StatusInternalServerError &&
+		response.Response.StatusCode != http.StatusRequestTimeout
 }
 
 // ackRepoBuckets groups the repositories whose queued acknowledgements share a

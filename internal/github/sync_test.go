@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -3710,6 +3711,69 @@ func TestNotificationLostMarkReadResponse(t *testing.T) {
 			unread, err = d.ListNotifications(t.Context(), db.ListNotificationsOpts{State: "unread"})
 			require.NoError(err)
 			assert.Empty(unread)
+		})
+	}
+}
+
+func TestNotificationRefusedMarkReadPreservesUpstreamRead(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		errors []error
+		unread bool
+	}{
+		{name: "rate limit", errors: []error{&gh.RateLimitError{}}},
+		{name: "forbidden", errors: []error{&gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusForbidden}}}},
+		{name: "connection refused", errors: []error{syscall.ECONNREFUSED}},
+		{name: "request timeout", errors: []error{&gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusRequestTimeout}}}, unread: true},
+		{name: "server error", errors: []error{&gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusBadGateway}}}, unread: true},
+		{name: "timeout then forbidden", errors: []error{context.DeadlineExceeded, &gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusForbidden}}}, unread: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require := require.New(t)
+			assert := assert.New(t)
+			d := openTestDB(t)
+			repoID, err := reposeed.Seed(t.Context(), d, verifiedGitHubRepoIdentity("github.com", "acme", "widget"))
+			require.NoError(err)
+			now := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
+			number := 7
+			require.NoError(d.UpsertNotifications(t.Context(), []db.Notification{{
+				Platform: "github", PlatformHost: "github.com", PlatformNotificationID: "thread-1", RepoID: &repoID,
+				RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest", SubjectTitle: "Please review",
+				ItemType: "pr", ItemNumber: &number, Unread: true, SourceUpdatedAt: now, SyncedAt: now,
+			}}))
+			items, err := d.ListNotifications(t.Context(), db.ListNotificationsOpts{State: "unread"})
+			require.NoError(err)
+			require.Len(items, 1)
+			_, err = d.QueueNotificationIDsRead(t.Context(), []int64{items[0].ID}, now.Add(time.Minute))
+			require.NoError(err)
+			thread := NotificationThread{ID: "thread-1", RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest", SubjectTitle: "Please review", ItemType: "pr", ItemNumber: &number, Unread: true, UpdatedAt: now}
+			calls := 0
+			mc := &mockClient{
+				getNotificationThreadFn:      func(context.Context, string) (NotificationThread, error) { return thread, nil },
+				markNotificationThreadReadFn: func(context.Context, string) error { err := tc.errors[calls]; calls++; return err },
+				listNotificationsFn: func(context.Context, NotificationListOptions) ([]NotificationThread, bool, error) {
+					return []NotificationThread{thread}, false, nil
+				},
+			}
+			syncer := NewSyncer(map[string]Client{"github.com": mc}, d, nil, []RepoRef{{Owner: "acme", Name: "widget", PlatformHost: "github.com"}}, time.Minute, nil, nil)
+			for range tc.errors {
+				err = syncer.ProcessQueuedNotificationReads(t.Context(), platform.KindGitHub, "github.com", 10)
+				if tc.name == "rate limit" {
+					require.Error(err)
+				} else {
+					require.NoError(err)
+				}
+				_, err = d.WriteDB().ExecContext(t.Context(), `UPDATE forge_notification_items SET source_ack_next_attempt_at = NULL WHERE id = ?`, items[0].ID)
+				require.NoError(err)
+			}
+			require.Equal(len(tc.errors), calls)
+			thread.Unread = false
+			thread.UpdatedAt = now.Add(2 * time.Minute)
+			require.NoError(syncer.SyncNotifications(t.Context()))
+			items, err = d.ListNotifications(t.Context(), db.ListNotificationsOpts{State: "all"})
+			require.NoError(err)
+			require.Len(items, 1)
+			assert.Equal(tc.unread, items[0].Unread)
 		})
 	}
 }

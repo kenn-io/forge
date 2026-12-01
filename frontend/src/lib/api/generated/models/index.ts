@@ -1078,6 +1078,7 @@ export * from "./workspaceChatCommand.ts";
 export * from "./workspaceChatCommandContent.ts";
 export * from "./workspaceChatCommandType.ts";
 export * from "./workspaceChatMessage.ts";
+export * from "./workspaceChatMessageInlineMedia.ts";
 export * from "./workspaceDiffWatchResponse.ts";
 export * from "./workspaceKataMetadata.ts";
 export * from "./workspaceKataSummary.ts";

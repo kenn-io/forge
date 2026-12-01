@@ -6,6 +6,7 @@ import type { ACPSender } from "./aCPSender.ts";
 import type { ACPToolContent } from "./aCPToolContent.ts";
 import type { ACPToolLocation } from "./aCPToolLocation.ts";
 import type { ACPTurn } from "./aCPTurn.ts";
+import type { WorkspaceChatMessageInlineMedia } from "./workspaceChatMessageInlineMedia.ts";
 
 export interface WorkspaceChatMessage {
   content?: ACPContent;
@@ -16,6 +17,8 @@ export interface WorkspaceChatMessage {
   images?: ACPContent[];
   /** Position of the message in the whole transcript. A sent or steered user message is inserted before output that arrived while it was being sent, so later messages can move up by one; the inserted message carries its submissionId. */
   index: number;
+  /** Local media files referenced from Markdown in text, keyed by their Markdown destination, resolved by the chat socket. */
+  inlineMedia?: WorkspaceChatMessageInlineMedia;
   kind?: string;
   locations?: ACPToolLocation[];
   messageId?: string;

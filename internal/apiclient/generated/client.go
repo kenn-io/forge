@@ -73603,24 +73603,27 @@ type WorkspaceChatMessage struct {
 	Images         []ACPContent `json:"images,omitempty"`
 
 	// Index Position of the message in the whole transcript. A sent or steered user message is inserted before output that arrived while it was being sent, so later messages can move up by one; the inserted message carries its submissionId.
-	Index            int64             `json:"index"`
-	Kind             *string           `json:"kind,omitempty"`
-	Locations        []ACPToolLocation `json:"locations,omitempty"`
-	MessageID        *string           `json:"messageId,omitempty"`
-	ParentToolCallID *string           `json:"parentToolCallId,omitempty"`
-	PreviousID       string            `json:"previousId"`
-	RawInput         *string           `json:"rawInput,omitempty"`
-	RawOutput        *string           `json:"rawOutput,omitempty"`
-	Role             string            `json:"role"`
-	Sender           *ACPSender        `json:"sender,omitempty"`
-	Status           *string           `json:"status,omitempty"`
-	Subagent         *bool             `json:"subagent,omitempty"`
-	SubmissionID     *string           `json:"submissionId,omitempty"`
-	Text             string            `json:"text"`
-	ToolCallID       *string           `json:"toolCallId,omitempty"`
-	ToolContent      []ACPToolContent  `json:"toolContent,omitempty"`
-	Turn             *ACPTurn          `json:"turn,omitempty"`
-	Version          int64             `json:"version"`
+	Index int64 `json:"index"`
+
+	// InlineMedia Local media files referenced from Markdown in text, keyed by their Markdown destination, resolved by the chat socket.
+	InlineMedia      map[string]ACPContent `json:"inlineMedia,omitempty"`
+	Kind             *string               `json:"kind,omitempty"`
+	Locations        []ACPToolLocation     `json:"locations,omitempty"`
+	MessageID        *string               `json:"messageId,omitempty"`
+	ParentToolCallID *string               `json:"parentToolCallId,omitempty"`
+	PreviousID       string                `json:"previousId"`
+	RawInput         *string               `json:"rawInput,omitempty"`
+	RawOutput        *string               `json:"rawOutput,omitempty"`
+	Role             string                `json:"role"`
+	Sender           *ACPSender            `json:"sender,omitempty"`
+	Status           *string               `json:"status,omitempty"`
+	Subagent         *bool                 `json:"subagent,omitempty"`
+	SubmissionID     *string               `json:"submissionId,omitempty"`
+	Text             string                `json:"text"`
+	ToolCallID       *string               `json:"toolCallId,omitempty"`
+	ToolContent      []ACPToolContent      `json:"toolContent,omitempty"`
+	Turn             *ACPTurn              `json:"turn,omitempty"`
+	Version          int64                 `json:"version"`
 }
 
 type WorkspaceDiffWatchResponse struct {

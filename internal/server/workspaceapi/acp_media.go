@@ -5,10 +5,14 @@ import (
 	"encoding/base64"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"maps"
 	"net/url"
 	"path/filepath"
+	"runtime"
 	"strings"
 
+	"github.com/yuin/goldmark/v2/ast"
+	"github.com/yuin/goldmark/v2/parser"
 	"go.kenn.io/kit/fslink"
 
 	"go.kenn.io/forge/internal/mcpserver"
@@ -20,7 +24,9 @@ import (
 // without changing the references stored by the ACP owner.
 func acpMediaPreviews(data []byte) []byte {
 	// Skip JSON decoding frames that carry no resolvable media references.
-	if !bytes.Contains(data, []byte("resource_link")) && !bytes.Contains(data, []byte("kenn-forge:")) {
+	if !bytes.Contains(data, []byte("resource_link")) &&
+		!bytes.Contains(data, []byte("kenn-forge:")) &&
+		!bytes.Contains(data, []byte("![")) {
 		return data
 	}
 	var frame map[string]jsontext.Value
@@ -69,13 +75,125 @@ func acpMessageMediaPreviews(messages []localruntime.ACPMessage) bool {
 		if acpContentMediaPreview(messages[i].Content) {
 			changed = true
 		}
+		for j := range messages[i].Images {
+			if acpContentMediaPreview(&messages[i].Images[j]) {
+				changed = true
+			}
+		}
 		for j := range messages[i].ToolContent {
 			if acpContentMediaPreview(messages[i].ToolContent[j].Content) {
 				changed = true
 			}
 		}
+		if acpMarkdownMediaPreviews(&messages[i]) {
+			changed = true
+		}
 	}
 	return changed
+}
+
+// acpMarkdownMediaPreviews resolves local image, video, and audio paths
+// embedded in Markdown image syntax inside assistant and thought messages.
+// Message text is preserved verbatim so copying and saved transcripts stay
+// clean; resolved payloads travel in InlineMedia keyed by Markdown destination.
+func acpMarkdownMediaPreviews(message *localruntime.ACPMessage) bool {
+	if (message.Role != "assistant" && message.Role != "thought") || !strings.Contains(message.Text, "![") {
+		return false
+	}
+	source := []byte(message.Text)
+	doc := parser.New().Parse(source)
+	var seen map[string]struct{}
+	var resolved map[string]localruntime.ACPContent
+	_ = ast.Walk(doc, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		img, ok := node.(*ast.Image)
+		if !ok {
+			return ast.WalkContinue, nil
+		}
+		dest := img.Destination.Value(source)
+		if dest == "" {
+			return ast.WalkContinue, nil
+		}
+		if _, checked := seen[dest]; checked {
+			return ast.WalkContinue, nil
+		}
+		if seen == nil {
+			seen = make(map[string]struct{})
+		}
+		seen[dest] = struct{}{}
+		content, ok := acpResolveLocalMediaDestination(dest)
+		if !ok {
+			return ast.WalkContinue, nil
+		}
+		if resolved == nil {
+			resolved = make(map[string]localruntime.ACPContent)
+		}
+		resolved[dest] = content
+		return ast.WalkContinue, nil
+	})
+	if len(resolved) == 0 {
+		return false
+	}
+	if message.InlineMedia == nil {
+		message.InlineMedia = resolved
+	} else {
+		maps.Copy(message.InlineMedia, resolved)
+	}
+	return true
+}
+
+func acpResolveLocalMediaDestination(dest string) (localruntime.ACPContent, bool) {
+	// Protocol-relative URLs (//host/path) are network URLs, not local paths.
+	if strings.HasPrefix(dest, "//") {
+		return localruntime.ACPContent{}, false
+	}
+	if path, ok := acpFileURIPath(dest); ok {
+		content := localruntime.ACPContent{URI: path, Name: filepath.Base(path)}
+		if acpLocalMediaPreview(&content, path) {
+			return content, true
+		}
+		return localruntime.ACPContent{}, false
+	}
+	if !filepath.IsAbs(dest) {
+		return localruntime.ACPContent{}, false
+	}
+	content := localruntime.ACPContent{URI: dest, Name: filepath.Base(dest)}
+	if acpLocalMediaPreview(&content, dest) {
+		return content, true
+	}
+	if strings.Contains(dest, "%") {
+		if unescaped, err := url.PathUnescape(dest); err == nil && unescaped != dest && filepath.IsAbs(unescaped) {
+			content = localruntime.ACPContent{URI: unescaped, Name: filepath.Base(unescaped)}
+			if acpLocalMediaPreview(&content, unescaped) {
+				return content, true
+			}
+		}
+	}
+	return localruntime.ACPContent{}, false
+}
+
+func acpFileURIPath(raw string) (string, bool) {
+	if len(raw) < len("file://") || !strings.EqualFold(raw[:len("file://")], "file://") {
+		return "", false
+	}
+	uri, err := url.Parse(raw)
+	if err != nil || !strings.EqualFold(uri.Scheme, "file") {
+		return "", false
+	}
+	if uri.Host != "" && !strings.EqualFold(uri.Host, "localhost") {
+		return "", false
+	}
+	path := uri.Path
+	if runtime.GOOS == "windows" && len(path) >= 3 && path[0] == '/' &&
+		((path[1] >= 'A' && path[1] <= 'Z') || (path[1] >= 'a' && path[1] <= 'z')) && path[2] == ':' {
+		path = filepath.FromSlash(path[1:])
+	}
+	if !filepath.IsAbs(path) {
+		return "", false
+	}
+	return path, true
 }
 
 // acpContentMediaPreview resolves a local file reference into inline media:

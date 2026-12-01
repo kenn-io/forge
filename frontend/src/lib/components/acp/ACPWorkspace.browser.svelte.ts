@@ -473,6 +473,42 @@ describe("ACPWorkspace image output (browser)", () => {
       .toEqual([320, 320]);
     expect(host.querySelector('button[aria-controls$="-list"]')?.getAttribute("aria-expanded")).toBe("false");
   });
+
+  it("loads host-resolved local Markdown images in assistant messages", async () => {
+    await page.viewport(1000, 720);
+    const { host } = await renderChat(900);
+    const data = btoa(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="120"><rect width="320" height="120" fill="#16a34a"/></svg>',
+    );
+    socket.options!.onMessage(
+      encodeFixture({
+        messages: [
+          {
+            role: "assistant",
+            text: "![Local preview](/tmp/preview.svg)\n\n![File preview](file:///tmp/preview.svg)",
+            inlineMedia: {
+              "/tmp/preview.svg": { type: "image", mimeType: "image/svg+xml", data },
+              "file:///tmp/preview.svg": { type: "image", mimeType: "image/svg+xml", data },
+            },
+          },
+        ],
+        messageCursor: 1,
+        messageOffset: 0,
+        messageCount: 1,
+        configOptions: [],
+        configuring: false,
+        permissions: [],
+        busy: false,
+        connected: true,
+        error: "",
+      }),
+    );
+    await expect.element(page.getByRole("img", { name: "Local preview" })).toBeVisible();
+    await expect.element(page.getByRole("img", { name: "File preview" })).toBeVisible();
+    await expect
+      .poll(() => [...host.querySelectorAll<HTMLImageElement>("img")].map((image) => image.naturalWidth))
+      .toEqual([320, 320]);
+  });
 });
 
 describe("ACPWorkspace grouped activity (browser)", () => {

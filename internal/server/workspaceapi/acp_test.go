@@ -354,6 +354,72 @@ func TestACPChatServesReferencedImagesOnConnectAndReload(t *testing.T) {
 	}
 }
 
+func TestACPChatServesMarkdownLocalImagesAcrossSnapshotHistoryAndUpdates(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+	root := t.TempDir()
+	image := []byte(`<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60"><rect width="120" height="60" fill="green"/></svg>`)
+	path := filepath.Join(root, "preview.svg")
+	require.NoError(os.WriteFile(path, image, 0o600))
+	text := "Rendered output.\n\n![Panel preview](" + path + ")"
+	message := localruntime.ACPMessage{ID: "m1", Role: "assistant", Text: text}
+	snapshot, err := json.Marshal(localruntime.ACPState{Messages: []localruntime.ACPMessage{message}, Connected: true})
+	require.NoError(err)
+	history, err := json.Marshal(map[string]localruntime.ACPHistory{"history": {Offset: 0, Messages: []localruntime.ACPMessage{message}}})
+	require.NoError(err)
+	message.Version = 1
+	updateData, err := json.Marshal(map[string]localruntime.ACPChanges{"updates": {ACPState: localruntime.ACPState{Messages: []localruntime.ACPMessage{message}, MessageCursor: 1}}})
+	require.NoError(err)
+	chat := &imageReferenceChat{
+		snapshot: snapshot,
+		history:  history,
+		batches:  map[uint64]localruntime.ACPBatch{0: {Data: updateData, MessageCursor: 1}},
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { serveACP(w, r, chat) }))
+	defer server.Close()
+
+	conn, resp, dialErr := websocket.Dial(t.Context(), "ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	if dialErr != nil && resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	require.NoError(dialErr)
+	defer func() { _ = conn.CloseNow() }()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	wantData := base64.StdEncoding.EncodeToString(image)
+
+	// Initial snapshot passes through acpToolSummaries(acpMediaPreviews(...)).
+	_, data, err := conn.Read(ctx)
+	require.NoError(err)
+	var state localruntime.ACPState
+	require.NoError(json.Unmarshal(data, &state))
+	require.Len(state.Messages, 1)
+	assert.Equal(text, state.Messages[0].Text)
+	require.Contains(state.Messages[0].InlineMedia, path)
+	assert.Equal("image/svg+xml", state.Messages[0].InlineMedia[path].MimeType)
+	assert.Equal(wantData, state.Messages[0].InlineMedia[path].Data)
+
+	// History page passes through acpToolSummaries(acpMediaPreviews(...)).
+	require.NoError(conn.Write(ctx, websocket.MessageText, []byte(`{"type":"history","beforeId":"m2","limit":1}`)))
+	_, data, err = conn.Read(ctx)
+	require.NoError(err)
+	var page map[string]localruntime.ACPHistory
+	require.NoError(json.Unmarshal(data, &page))
+	require.Len(page["history"].Messages, 1)
+	assert.Equal(wantData, page["history"].Messages[0].InlineMedia[path].Data)
+
+	// Live update passes through acpMediaPreviews(...).
+	chat.notify()
+	_, data, err = conn.Read(ctx)
+	require.NoError(err)
+	var updates map[string]localruntime.ACPChanges
+	require.NoError(json.Unmarshal(data, &updates))
+	require.Len(updates["updates"].Messages, 1)
+	assert.Equal(wantData, updates["updates"].Messages[0].InlineMedia[path].Data)
+}
+
 func (c *stallingChat) Updates(uint64) (localruntime.ACPBatch, error) {
 	return localruntime.ACPBatch{}, nil
 }

@@ -49,16 +49,17 @@
             <strong>{provider.label}</strong>
             <span class:provider-status--ready={ready} class:provider-status--attention={!ready} class="provider-status">{ready ? "Ready" : tooling === undefined ? "Checking" : "Needs attention"}</span>
           </div>
-          {#each accounts as account (account.host)}
-            <span>{account.host}{account.login ? ` · @${account.login}` : ""}</span>
-            {#if provider.id !== "github" || account.host !== "github.com"}<Button onclick={() => onChooseRepositories(provider.id, account.host)}>Choose repositories</Button>{/if}
+          {#each accounts as account, index (account.host)}
+            <div class="account-actions">
+              <span>{account.host}{account.login ? ` · @${account.login}` : ""}</span>
+              {#if provider.id !== "github" || account.host !== "github.com"}<Button onclick={() => onChooseRepositories(provider.id, account.host)}>Choose repositories</Button>{/if}
+              {#if provider.id !== "github" && index === accounts.length - 1 && expanded !== provider.id}<Button onclick={() => { expanded = provider.id; }}>Connect another</Button>{/if}
+            </div>
           {/each}
           {#if ready}
             {#if provider.id !== "github"}
               {#if expanded === provider.id}
                 <ProviderConnect provider={provider.id} {githubSignIn} onCancel={() => { expanded = ""; }} onConnected={(host, login) => { connected[`${provider.id}/${host}`] = { kind: provider.id, host, login }; expanded = ""; }} />
-              {:else}
-                <Button onclick={() => { expanded = provider.id; }}>Connect another</Button>
               {/if}
             {/if}
           {:else if expanded === provider.id}
@@ -128,10 +129,19 @@
     color: var(--text-primary);
   }
 
-  .provider-copy > span {
+  .account-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
+    min-width: 0;
+  }
+
+  .account-actions span {
     color: var(--text-muted);
     font-size: var(--font-size-sm);
     line-height: 1.45;
+    overflow-wrap: anywhere;
   }
 
   .provider-status {

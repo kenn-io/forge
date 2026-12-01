@@ -22,11 +22,11 @@
 
 <div class="accounts">
   {#each accounts as account (`${account.kind}/${account.host}`)}
-    <div class="account"><strong>{repoImportProvider(account.kind).label}</strong><span>{account.host}</span><span>{account.ready ? "Ready" : account.reason || "Needs attention"}</span>
-      {#if account.ready && account.source}<span class="source">{account.source}</span>{/if}
+    <div class="account"><strong>{repoImportProvider(account.kind).label}</strong><span class="host">{account.host}</span><span class:ready={account.ready} class="status">{account.ready ? "Ready" : account.reason || "Needs attention"}</span>
       {#if !account.ready && (["gitlab", "forgejo", "gitea"].includes(account.kind) || (account.kind === "github" && account.host === "github.com"))}
-        <Button onclick={() => { adding = false; updating = account; }}>Connect</Button>
+        <div class="account-action"><Button onclick={() => { adding = false; updating = account; }}>Connect</Button></div>
       {/if}
+      {#if account.ready && account.source}<span class="source">{account.source}</span>{/if}
     </div>
   {/each}
   {#if error}<p role="alert">{error}</p>{/if}
@@ -43,8 +43,17 @@
 </div>
 
 <style>
-  .accounts { display: grid; justify-items: start; gap: var(--space-4); }
-  .account { display: flex; width: 100%; flex-wrap: wrap; gap: var(--space-3); align-items: baseline; padding: var(--space-3); border-bottom: 1px solid var(--border-muted); }
+  .accounts { display: grid; justify-items: start; width: 100%; gap: var(--space-4); }
+  .account { display: grid; width: 100%; grid-template-columns: minmax(6rem, 1fr) minmax(0, 2fr) minmax(0, 1fr) auto; gap: var(--space-3); align-items: center; padding-block: var(--space-3); border-bottom: 1px solid var(--border-muted); }
   .account span { color: var(--text-muted); }
-  .source { flex-basis: 100%; font-size: var(--font-size-sm); }
+  .account .ready { color: var(--accent-green); }
+  .host, .status { min-width: 0; overflow-wrap: anywhere; }
+  .account-action { grid-column: 4; }
+  .source { grid-column: 1 / -1; font-size: var(--font-size-sm); }
+  @media (max-width: 640px) {
+    .account { grid-template-columns: minmax(0, 1fr) auto; }
+    .host { grid-column: 1; }
+    .status { grid-column: 1; }
+    .account-action { grid-column: 2; grid-row: 1 / 4; }
+  }
 </style>

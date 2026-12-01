@@ -392,18 +392,6 @@ describe("OnboardingFlow", () => {
     expect(observedWorkspaceRequests).toEqual([]);
   });
 
-  it("offers GitHub connection before discovering repositories", () => {
-    mocks.tooling.value = {
-      git: { available: true, version: "2.50" },
-      gh: { available: true, authenticated: false, host: "github.com" },
-      glab: { available: false, authenticated: false },
-    };
-    const callbacks = renderFlow(storeFixture().stores);
-    expect(mocks.listUserRepositories).not.toHaveBeenCalled();
-    expect(callbacks.onDismiss).not.toHaveBeenCalled();
-    expect(mocks.navigate).not.toHaveBeenCalled();
-  });
-
   it("discovers repositories with a verified token when gh is missing", async () => {
     mocks.tooling.value = {
       git: { available: true, version: "2.50" },

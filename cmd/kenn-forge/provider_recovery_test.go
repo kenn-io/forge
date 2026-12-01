@@ -8,8 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
-	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -457,10 +455,6 @@ func TestReloadRetryDeduplicatesAndAdoptsBinding(t *testing.T) {
 	h := startDegradedGitea(t, giteaVersionAfterOutage("example-token"), time.Now())
 	snapshot := configreload.SnapshotStartupConfig(h.cfg)
 	canAdoptCalls, adoptCalls := 0, 0
-	path := filepath.Join(t.TempDir(), "token")
-	require.NoError(t, os.WriteFile(path, []byte("example-token"), 0o600))
-	h.cfg.SetPlatformTokenFile("gitea", "gitea.test", path)
-	require.NoError(t, h.cfg.Validate())
 	h.recovery.restartRequired = func(*config.Config, platform.Kind, string) bool { return true }
 	h.recovery.reloadRetry = map[string]bool{h.key: true}
 	h.recovery.canAdopt = func(cfg *config.Config, kind platform.Kind, host string) bool {

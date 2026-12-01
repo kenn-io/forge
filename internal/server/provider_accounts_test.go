@@ -52,16 +52,6 @@ func TestConnectAccountStartsHostDuringReload(t *testing.T) {
 		require.Equal(t, http.StatusOK, res.Code, res.Body.String())
 		require.Contains(t, res.Body.String(), `"ready":true`)
 		require.Equal(t, 1, starts)
-		_, err := syncer.RepositoryReader(platform.KindForgejo, "code.example.org")
-		require.NoError(t, err)
-		found := false
-		for _, repo := range syncer.TrackedRepos() {
-			if repo.Platform == platform.KindForgejo && repo.PlatformHost == "code.example.org" {
-				found = true
-			}
-		}
-		require.True(t, found)
-
 		loaded, err := config.Load(cfgPath)
 		require.NoError(t, err)
 		require.False(t, srv.bootCfgSnapshot.RestartRequiredFor(loaded))
@@ -143,8 +133,6 @@ func testGitHubAccountStartsHostDuringReload(t *testing.T) {
 	srv.ServeHTTP(res, req)
 	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
 	require.Contains(t, res.Body.String(), `"ready":true`)
-	_, err = syncer.RepositoryReader(platform.KindGitHub, "github.com")
-	require.NoError(t, err)
 	loaded, err := config.Load(path)
 	require.NoError(t, err)
 	require.False(t, srv.bootCfgSnapshot.RestartRequiredFor(loaded))

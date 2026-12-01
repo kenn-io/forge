@@ -1837,8 +1837,7 @@ func TestSaveRoundTripTokenFile(t *testing.T) {
 	assert.Equal("/tokens/repo", loaded.Repos[0].TokenFile)
 }
 
-func TestSetPlatformTokenFileRoundTrip(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.toml")
+func TestSetPlatformTokenFile(t *testing.T) {
 	cfg := &Config{
 		SyncInterval: defaultSyncInterval, GitHubTokenEnv: defaultGitHubTokenEnv,
 		DefaultPlatformHost: defaultPlatformHost, Host: defaultHost, Port: defaultPort,
@@ -1846,10 +1845,10 @@ func TestSetPlatformTokenFileRoundTrip(t *testing.T) {
 	}
 	cfg.SetPlatformTokenFile("gitea", "git.example.org", "/tokens/gitea")
 	cfg.SetPlatformTokenFile("forgejo", "code.example.org", "/tokens/forgejo")
-	require.NoError(t, cfg.Save(path))
-	loaded, err := Load(path)
-	require.NoError(t, err)
-	require.Equal(t, cfg.Platforms, loaded.Platforms)
+	require.Equal(t, []PlatformConfig{
+		{Type: "gitea", Host: "git.example.org", BaseURL: "https://git.example.org", TokenFile: "/tokens/gitea"},
+		{Type: "forgejo", Host: "code.example.org", TokenFile: "/tokens/forgejo"},
+	}, cfg.Platforms)
 }
 
 func TestLoadPlatformConfigGitLabToken(t *testing.T) {

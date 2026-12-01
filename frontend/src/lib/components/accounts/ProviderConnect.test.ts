@@ -14,44 +14,31 @@ describe("ProviderConnect", () => {
   beforeEach(() => vi.resetAllMocks());
   afterEach(() => vi.useRealTimers());
 
-  it("connects GitHub with a token when browser sign in is unavailable", async () => {
-    vi.mocked(connectAccount).mockResolvedValue({ kind: "github", host: "github.com", login: "user", ready: true });
+  it("connects a provider with a token", async () => {
+    vi.mocked(connectAccount).mockResolvedValue({
+      kind: "forgejo",
+      host: "code.example.org",
+      login: "user",
+      ready: true,
+    });
     const onConnected = vi.fn();
-    render(ProviderConnect, { props: { provider: "github", onConnected, onCancel: vi.fn() } });
+    render(ProviderConnect, { props: { provider: "forgejo", onConnected, onCancel: vi.fn() } });
     expect(screen.queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
+    await fireEvent.input(screen.getByLabelText("Host"), { target: { value: "code.example.org" } });
     const token = screen.getByLabelText("Token") as HTMLInputElement;
     expect(token.type).toBe("password");
     await fireEvent.input(token, { target: { value: "example-token" } });
     await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
-    await waitFor(() => expect(onConnected).toHaveBeenCalledWith("github.com", "user"));
+    await waitFor(() => expect(onConnected).toHaveBeenCalledWith("code.example.org", "user"));
+    expect(connectAccount).toHaveBeenCalledWith(
+      { kind: "forgejo", host: "code.example.org", token: "example-token" },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
     expect(token.value).toBe("");
   });
 
-  it("can cancel before a device code arrives", async () => {
-    let finish: (value: Awaited<ReturnType<typeof startGithubDevice>>) => void = () => {};
-    vi.mocked(startGithubDevice).mockReturnValue(
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-    );
-    const onCancel = vi.fn();
-    render(ProviderConnect, { props: { provider: "github", githubSignIn: true, onConnected: vi.fn(), onCancel } });
-    await fireEvent.click(screen.getByRole("button", { name: "Sign in with GitHub" }));
-    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    finish({
-      user_code: "ABCD-1234",
-      verification_uri: "https://github.com/login/device",
-      device_code: "device",
-      interval: 1,
-      expires_in: 900,
-    });
-    await tick();
-    expect(onCancel).toHaveBeenCalled();
-    expect(screen.queryByText("ABCD-1234")).toBeNull();
-    expect(exchangeGithubDevice).not.toHaveBeenCalled();
-  });
-
   it("exchanges the device code and saves the approved token", async () => {
+    vi.useFakeTimers();
     vi.mocked(startGithubDevice).mockResolvedValue({
       user_code: "ABCD-1234",
       verification_uri: "https://github.com/login/device",
@@ -64,8 +51,11 @@ describe("ProviderConnect", () => {
     const onConnected = vi.fn();
     render(ProviderConnect, { props: { provider: "github", githubSignIn: true, onConnected } });
     await fireEvent.click(screen.getByRole("button", { name: "Sign in with GitHub" }));
-    await screen.findByText("ABCD-1234");
-    await waitFor(() => expect(onConnected).toHaveBeenCalledWith("github.com", "user"), { timeout: 4000 });
+    await tick();
+    expect(screen.getByText("ABCD-1234")).toBeTruthy();
+    await vi.advanceTimersByTimeAsync(1000);
+    await tick();
+    expect(onConnected).toHaveBeenCalledWith("github.com", "user");
     expect(exchangeGithubDevice).toHaveBeenCalledWith(
       { device_code: "device" },
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
@@ -76,15 +66,25 @@ describe("ProviderConnect", () => {
     );
   });
 
-  it.each(["cancel", "unmount"])("stops a pending grant on %s", async (action) => {
+  it.each(["cancel", "unmount", "cancel before code"])("stops a pending grant on %s", async (action) => {
     vi.useFakeTimers();
-    vi.mocked(startGithubDevice).mockResolvedValue({
+    const response = {
       user_code: "ABCD",
       verification_uri: "https://github.com/login/device",
       device_code: "device",
       interval: 1,
       expires_in: 900,
-    });
+    };
+    let finish: (value: typeof response) => void = () => {};
+    if (action === "cancel before code") {
+      vi.mocked(startGithubDevice).mockReturnValue(
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+      );
+    } else {
+      vi.mocked(startGithubDevice).mockResolvedValue(response);
+    }
     vi.mocked(exchangeGithubDevice).mockResolvedValue({ state: "pending" });
     const onCancel = vi.fn();
     const view = render(ProviderConnect, {
@@ -92,11 +92,17 @@ describe("ProviderConnect", () => {
     });
     await fireEvent.click(screen.getByRole("button", { name: "Sign in with GitHub" }));
     await tick();
-    expect(screen.getByText("ABCD")).toBeTruthy();
-    if (action === "cancel") {
+    if (action !== "cancel before code") expect(screen.getByText("ABCD")).toBeTruthy();
+    if (action === "unmount") view.unmount();
+    else {
       await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
       expect(onCancel).toHaveBeenCalled();
-    } else view.unmount();
+    }
+    if (action === "cancel before code") {
+      finish(response);
+      await tick();
+      expect(screen.queryByText("ABCD")).toBeNull();
+    }
     await vi.advanceTimersByTimeAsync(2000);
     expect(exchangeGithubDevice).not.toHaveBeenCalled();
   });

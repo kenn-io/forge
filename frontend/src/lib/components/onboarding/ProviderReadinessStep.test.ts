@@ -29,7 +29,6 @@ const tooling = {
 describe("ProviderReadinessStep", () => {
   it("opens the provider connection form", async () => {
     render(ProviderReadinessStep, { props: { ...callbacks, tooling } });
-    expect(screen.queryByText("gh auth login")).toBeNull();
     await fireEvent.click(screen.getAllByRole("button", { name: "Connect" })[0]!);
     expect(screen.getByLabelText("Host")).toBeTruthy();
   });

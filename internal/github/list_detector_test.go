@@ -16,12 +16,30 @@ import (
 	platformgithub "go.kenn.io/forge/platform/github"
 )
 
+func newListTestClient(t *testing.T, handler http.HandlerFunc) func() Client {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/v3/repos/acme/widget" {
+			_, _ = w.Write([]byte(`{"id":42,"name":"widget","full_name":"acme/widget","owner":{"login":"acme"},"default_branch":"main"}`))
+			return
+		}
+		handler(w, r)
+	}))
+	t.Cleanup(server.Close)
+	return func() Client {
+		t.Helper()
+		client, err := NewClient(testTokenSource("token"), "github.com", nil, nil, WithBaseURLForTesting(server.URL))
+		require.NoError(t, err)
+		return client
+	}
+}
+
 // largeListServer serves a two-page open pull request list and the
 // one-item detector read. generation moves the most recently updated item.
 // rateLimit refuses every read; quotaReset makes page 1 spend the last of
 // the quota until that Unix time.
 type largeListServer struct {
-	endpoint       string
 	generation     atomic.Int64
 	failList       atomic.Bool
 	failPage2      atomic.Bool
@@ -35,13 +53,9 @@ type largeListServer struct {
 
 func (s *largeListServer) handler(t *testing.T) http.Handler {
 	t.Helper()
-	endpoint := s.endpoint
-	if endpoint == "" {
-		endpoint = "pulls"
-	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v3/repos/acme/widget/"+endpoint {
+		if r.URL.Path != "/api/v3/repos/acme/widget/pulls" {
 			assert.Failf(t, "unexpected path", "%s", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
 			return

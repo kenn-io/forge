@@ -79,7 +79,7 @@ func TestFailedRepoSyncDoesNotSaveListValidators(t *testing.T) {
 	d := openTestDB(t)
 
 	var failIssues atomic.Bool
-	newClient := newRateLimitTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+	newClient := newListTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v3/repos/acme/widget/pulls":
 			w.Header().Set("ETag", `"pulls"`)

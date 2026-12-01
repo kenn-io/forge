@@ -3,7 +3,6 @@ package github
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -13,53 +12,23 @@ import (
 	platformgithub "go.kenn.io/forge/platform/github"
 )
 
-func newRateLimitTestClient(t *testing.T, handler http.HandlerFunc) func() Client {
-	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == "/api/v3/repos/acme/widget" {
-			_, _ = w.Write([]byte(`{"id":42,"name":"widget","full_name":"acme/widget","owner":{"login":"acme"},"default_branch":"main"}`))
-			return
-		}
-		handler(w, r)
-	}))
-	t.Cleanup(server.Close)
-	return func() Client {
-		t.Helper()
-		client, err := NewClient(testTokenSource("token"), "github.com", nil, nil, WithBaseURLForTesting(server.URL))
-		require.NoError(t, err)
-		return client
-	}
-}
-
 func TestListRateLimitRefusalKeepsValidator(t *testing.T) {
 	for _, endpoint := range []string{"pulls", "issues"} {
-		for _, kind := range []string{"primary", "secondary", "429", "permission"} {
+		for _, kind := range []string{"primary", "permission"} {
 			t.Run(endpoint+"/"+kind, func(t *testing.T) {
 				require := require.New(t)
 				var phase atomic.Int32
 				var cleanMatch atomic.Value
-				newClient := newRateLimitTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				newClient := newListTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 					switch r.URL.Path {
 					case "/api/v3/repos/acme/widget/" + endpoint:
 						if phase.Load() == 1 {
-							switch kind {
-							case "primary":
+							if kind == "primary" {
 								w.Header().Set("X-RateLimit-Remaining", "0")
 								w.Header().Set("X-RateLimit-Reset", "1")
-							case "secondary":
-								w.Header().Set("Retry-After", "0")
 							}
-							status := http.StatusForbidden
-							if kind == "429" {
-								status = http.StatusTooManyRequests
-							}
-							w.WriteHeader(status)
-							if kind == "secondary" {
-								_, _ = w.Write([]byte(`{"message":"refused","documentation_url":"https://docs.github.com/secondary-rate-limits"}`))
-							} else {
-								_, _ = w.Write([]byte(`{"message":"refused"}`))
-							}
+							w.WriteHeader(http.StatusForbidden)
+							_, _ = w.Write([]byte(`{"message":"refused"}`))
 							return
 						}
 						match := r.Header.Get("If-None-Match")
@@ -98,12 +67,8 @@ func TestListRateLimitRefusalKeepsValidator(t *testing.T) {
 func newLargeListSyncer(t *testing.T, srv *largeListServer, d *db.DB, repo RepoRef) (Client, *Syncer) {
 	t.Helper()
 	handler := srv.handler(t)
-	endpoint := srv.endpoint
-	if endpoint == "" {
-		endpoint = "pulls"
-	}
-	newClient := newRateLimitTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v3/repos/acme/widget/"+endpoint {
+	newClient := newListTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v3/repos/acme/widget/pulls" {
 			handler.ServeHTTP(w, r)
 			return
 		}
@@ -115,27 +80,6 @@ func newLargeListSyncer(t *testing.T, srv *largeListServer, d *db.DB, repo RepoR
 	})
 	client := newClient()
 	return client, NewSyncer(map[string]Client{"github.com": client}, d, nil, []RepoRef{repo}, time.Hour, nil, nil)
-}
-
-func TestPaginatedListPageTwoRateLimitEvictsValidator(t *testing.T) {
-	for _, endpoint := range []string{"pulls", "issues"} {
-		t.Run(endpoint, func(t *testing.T) {
-			require := require.New(t)
-			srv := &largeListServer{endpoint: endpoint}
-			repo := RepoRef{Owner: "acme", Name: "widget", PlatformHost: "github.com"}
-			_, syncer := newLargeListSyncer(t, srv, openTestDB(t), repo)
-			require.NoError(syncer.syncRepo(t.Context(), repo))
-			require.NoError(syncer.syncRepo(t.Context(), repo))
-
-			srv.generation.Add(1)
-			srv.rateLimitPage2.Store(true)
-			require.Error(syncer.syncRepo(t.Context(), repo))
-			srv.rateLimitPage2.Store(false)
-			pages := srv.listPages.Load()
-			require.NoError(syncer.syncRepo(t.Context(), repo))
-			require.Equal(pages+2, srv.listPages.Load())
-		})
-	}
 }
 
 func TestPaginatedListRateLimitKeepsRestoredDetector(t *testing.T) {

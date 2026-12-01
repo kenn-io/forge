@@ -6,6 +6,7 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"path"
 	"strconv"
@@ -14,6 +15,7 @@ import (
 	"github.com/golang-migrate/migrate/v4"
 	migratedb "github.com/golang-migrate/migrate/v4/database"
 	migratesqlite "github.com/golang-migrate/migrate/v4/database/sqlite"
+	"github.com/golang-migrate/migrate/v4/source"
 	"github.com/golang-migrate/migrate/v4/source/iofs"
 )
 
@@ -21,7 +23,6 @@ const (
 	firstLegacySchemaVersion          = 1
 	latestLegacySchemaVersion         = 3
 	migrationTableName                = "schema_migrations"
-	recreateDatabaseInstruction       = "delete the database file and let kenn-forge recreate it"
 	timestampRepairGateVersion        = 10
 	workspaceSetupMigrationVersion    = 11
 	repositoryCatalogMigrationVersion = 45
@@ -62,10 +63,6 @@ func runMigrations(rw *sql.DB) (int, error) {
 		)
 	}
 
-	if dirty {
-		return migratedb.NilVersion, wrapMigrationError(errors.New("database is in a dirty migration state"))
-	}
-
 	if version == migratedb.NilVersion {
 		legacyVersion, hasLegacyVersion, err := readLegacySchemaVersion(rw)
 		if err != nil {
@@ -103,8 +100,19 @@ func runMigrations(rw *sql.DB) (int, error) {
 		}
 	}
 
+	dirtyTen := dirty && version == timestampRepairGateVersion
+	if dirty {
+		startVersion = timestampRepairGateVersion - 1
+		if !dirtyTen {
+			version, err = rollBackDirtyMigration(sourceDriver, databaseDriver, version)
+			if err != nil {
+				return migratedb.NilVersion, wrapMigrationError(err)
+			}
+		}
+	}
+
 	if version == timestampRepairGateVersion {
-		_, err := reconcileWorkspaceSetupMigrationVersion10(
+		repaired, err := reconcileWorkspaceSetupMigrationVersion10(
 			rw, databaseDriver,
 		)
 		if err != nil {
@@ -112,9 +120,17 @@ func runMigrations(rw *sql.DB) (int, error) {
 				fmt.Errorf("repair workspace migration state: %w", err),
 			)
 		}
+		if repaired {
+			version = workspaceSetupMigrationVersion
+		} else if dirtyTen {
+			version, err = rollBackDirtyMigration(sourceDriver, databaseDriver, version)
+			if err != nil {
+				return migratedb.NilVersion, wrapMigrationError(err)
+			}
+		}
 	}
 
-	m, err := migrate.NewWithInstance("iofs", sourceDriver, "sqlite", databaseDriver)
+	m, err := migrate.NewWithInstance("iofs", sourceDriver, "sqlite", &cleanOnCommitDriver{Driver: databaseDriver})
 	if err != nil {
 		return migratedb.NilVersion, wrapMigrationError(fmt.Errorf("create migrator: %w", err))
 	}
@@ -163,6 +179,27 @@ func runMigrations(rw *sql.DB) (int, error) {
 	}
 
 	return startVersion, nil
+}
+
+// cleanOnCommitDriver commits the clean marker in the migration transaction.
+type cleanOnCommitDriver struct{ migratedb.Driver }
+
+func (d *cleanOnCommitDriver) Run(r io.Reader) error {
+	return d.Driver.Run(io.MultiReader(r, strings.NewReader("\n;\nUPDATE "+migrationTableName+" SET dirty = false")))
+}
+
+func rollBackDirtyMigration(src source.Driver, database migratedb.Driver, version int) (int, error) {
+	prev, err := src.Prev(uint(version))
+	previous := migratedb.NilVersion
+	if err == nil {
+		previous = int(prev)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return migratedb.NilVersion, fmt.Errorf("find previous migration: %w", err)
+	}
+	if err := database.SetVersion(previous, false); err != nil {
+		return migratedb.NilVersion, fmt.Errorf("reset dirty migration version: %w", err)
+	}
+	return previous, nil
 }
 
 func runRepositoryCatalogMigration(
@@ -515,5 +552,5 @@ func readLegacySchemaVersion(db *sql.DB) (int, bool, error) {
 }
 
 func wrapMigrationError(err error) error {
-	return fmt.Errorf("database migration failed; %s: %w", recreateDatabaseInstruction, err)
+	return fmt.Errorf("database migration failed: %w", err)
 }

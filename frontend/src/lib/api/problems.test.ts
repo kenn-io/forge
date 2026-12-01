@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { isProblem, problemCapability, problemConflictReason, problemRetryAfter, ProblemCodes } from "./problems";
+import {
+  isProblem,
+  problemCapability,
+  problemMissingCredential,
+  problemConflictReason,
+  problemRetryAfter,
+  ProblemCodes,
+} from "./problems";
 
 describe("isProblem", () => {
   it("accepts a body with a known code", () => {
@@ -124,6 +131,30 @@ describe("problemRetryAfter", () => {
         code: ProblemCodes.rateLimited,
         type: "about:blank",
         details: { retryAfter: "not-a-date" },
+      }),
+    ).toBeUndefined();
+  });
+});
+
+describe("problemMissingCredential", () => {
+  it("returns the provider and host for a missing credential", () => {
+    expect(
+      problemMissingCredential({
+        code: ProblemCodes.missing_credential,
+        details: { provider: "forgejo", platformHost: "code.example.org" },
+      }),
+    ).toEqual({ provider: "forgejo", host: "code.example.org" });
+    expect(problemMissingCredential({ code: ProblemCodes.badRequest })).toBeUndefined();
+    expect(
+      problemMissingCredential({
+        code: ProblemCodes.missing_credential,
+        details: { provider: "bitbucket", platformHost: "bitbucket.org" },
+      }),
+    ).toBeUndefined();
+    expect(
+      problemMissingCredential({
+        code: ProblemCodes.missing_credential,
+        details: { provider: "github", platformHost: "ghe.example.org" },
       }),
     ).toBeUndefined();
   });

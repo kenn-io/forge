@@ -46,6 +46,18 @@ export function problemCapability(problem: ProblemBody): string | undefined {
   return typeof cap === "string" ? cap : undefined;
 }
 
+export function problemMissingCredential(problem: ProblemBody): { provider: string; host: string } | undefined {
+  if (problem.code !== ProblemCodes.missing_credential) return undefined;
+  const provider = problem.details?.["provider"];
+  const host = problem.details?.["platformHost"];
+  if (provider === "github" && host !== "github.com") return undefined;
+  return typeof provider === "string" &&
+    ["github", "gitlab", "forgejo", "gitea"].includes(provider) &&
+    typeof host === "string"
+    ? { provider, host }
+    : undefined;
+}
+
 // ConflictReason is the details.reason subtype carried by conflict
 // problems on head-bound mutations (merge, approve, review-suggestion
 // apply), per the head binding contract in context/provider-architecture.md

@@ -30,6 +30,10 @@ type ProviderRouteRule struct {
 // This table is intentionally exhaustive. A newly registered operation must
 // make an explicit ownership decision before the coverage gate passes.
 var ProviderRouteDeclarations = []ProviderRouteRule{
+	{OperationID: "list-accounts", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderRead},
+	{OperationID: "connect-account", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderWrite},
+	{OperationID: "start-github-device", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderWrite},
+	{OperationID: "get-github-device", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderRead},
 	{OperationID: "list-workspace-targets", Owner: NodeLocal},
 	{OperationID: "update-workspace-target", Owner: NodeLocal},
 	{OperationID: "update-fleet-workspace-target", Owner: NodeLocal},

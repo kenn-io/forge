@@ -62,6 +62,7 @@ components:
             - hubUnavailable
             - internalError
             - issueNotFound
+            - missing_credential
             - mutationOutcomeUnknown
             - notFound
             - payloadTooLarge

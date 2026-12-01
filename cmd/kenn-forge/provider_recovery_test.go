@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -444,4 +446,60 @@ func restartRequiredSince(boot *config.Config) func(*config.Config, platform.Kin
 // currentConfig stands in for the server's reload-locked configuration.
 func currentConfig(cfg *config.Config) func(context.Context, func(*config.Config) error) error {
 	return func(_ context.Context, fn func(*config.Config) error) error { return fn(cfg) }
+}
+
+func TestCredentiallessHostConnectsWithoutRestart(t *testing.T) {
+	h := startDegradedGitea(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/version" {
+			_, _ = io.WriteString(w, `{"version":"1.24.0"}`)
+			return
+		}
+		http.NotFound(w, r)
+	}), time.Now())
+	snapshot := configreload.SnapshotStartupConfig(h.cfg)
+	loop := h.recovery.begin(h.key, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("unreachable")})
+	require.NotNil(t, loop)
+	path := filepath.Join(t.TempDir(), "token")
+	require.NoError(t, os.WriteFile(path, []byte("example-token"), 0o600))
+	h.cfg.SetPlatformTokenFile("gitea", "gitea.test", path)
+	require.NoError(t, h.cfg.Validate())
+	require.True(t, snapshot.AdoptProviderHost(h.cfg, "gitea", "gitea.test"))
+	require.NoError(t, h.recovery.publish(t.Context(), h.cfg, h.key))
+	loop(t.Context())
+	_, err := h.syncer.RepositoryReader(platform.KindGitea, "gitea.test")
+	require.NoError(t, err)
+	_, unavailable := h.syncer.ProviderHostOutage(platform.KindGitea, "gitea.test")
+	require.False(t, unavailable)
+	require.False(t, snapshot.RestartRequiredFor(h.cfg))
+}
+
+func TestRetryFailureDoesNotMarkConnectedHostUnavailable(t *testing.T) {
+	h := startDegradedGitea(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/version" {
+			_, _ = io.WriteString(w, `{"version":"1.24.0"}`)
+			return
+		}
+		http.NotFound(w, r)
+	}), time.Now())
+	loop := h.recovery.begin(h.key, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("unreachable")})
+	require.NotNil(t, loop)
+	path := filepath.Join(t.TempDir(), "token")
+	require.NoError(t, os.WriteFile(path, []byte("example-token"), 0o600))
+	h.cfg.SetPlatformTokenFile("gitea", "gitea.test", path)
+	require.NoError(t, h.cfg.Validate())
+	h.recovery.restartRequired = func(*config.Config, platform.Kind, string) bool { return true }
+	calls := 0
+	h.recovery.withConfig = func(ctx context.Context, fn func(*config.Config) error) error {
+		calls++
+		if calls == 2 {
+			require.NoError(t, h.recovery.publish(ctx, h.cfg, h.key))
+		}
+		return fn(h.cfg)
+	}
+	loop(t.Context())
+	require.Equal(t, 2, calls)
+	_, err := h.syncer.RepositoryReader(platform.KindGitea, "gitea.test")
+	require.NoError(t, err)
+	_, unavailable := h.syncer.ProviderHostOutage(platform.KindGitea, "gitea.test")
+	require.False(t, unavailable)
 }

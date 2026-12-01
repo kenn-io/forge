@@ -110,6 +110,31 @@ func TestProviderHostRestartRequiredIsScopedToTheHost(t *testing.T) {
 	}
 }
 
+func TestAdoptProviderHost(t *testing.T) {
+	boot := &config.Config{}
+	snapshot := SnapshotStartupConfig(boot)
+	changed := CloneReloadedConfig(boot)
+	changed.SetPlatformTokenFile("forgejo", "code.example.org", "/tokens/forgejo")
+	changed.SetPlatformTokenFile("gitea", "git.example.org", "/tokens/gitea")
+	require.True(t, snapshot.AdoptProviderHost(&changed, "forgejo", "code.example.org"))
+	require.False(t, snapshot.ProviderHostRestartRequired(&changed, "forgejo", "code.example.org"))
+	require.True(t, snapshot.ProviderHostRestartRequired(&changed, "gitea", "git.example.org"))
+	require.True(t, snapshot.RestartRequiredFor(&changed))
+	require.True(t, snapshot.AdoptProviderHost(&changed, "gitea", "git.example.org"))
+	require.False(t, snapshot.RestartRequiredFor(&changed))
+}
+
+func TestAdoptProviderHostRejectsGitHubAppTopologyChange(t *testing.T) {
+	plain := &config.Config{Repos: []config.Repo{{Owner: "team", Name: "project"}}}
+	withApp := CloneReloadedConfig(plain)
+	withApp.GitHubApps = []config.GitHubAppConfig{{Host: "github.com", AppID: 1, PrivateKeyPath: "/keys/app.pem", InstallationID: 2, InstallationAccount: "team", RepositorySelection: "all"}}
+	before := SnapshotStartupConfig(plain)
+	after := SnapshotStartupConfig(&withApp)
+	require.NotEqual(t, before.providerHostBinding("github", "github.com").AppSplit, after.providerHostBinding("github", "github.com").AppSplit)
+	require.False(t, before.AdoptProviderHost(&withApp, "github", "github.com"))
+	require.False(t, after.AdoptProviderHost(plain, "github", "github.com"))
+}
+
 func TestEmbeddingsChangeRequiresRestart(t *testing.T) {
 	boot := &config.Config{}
 	snapshot := SnapshotStartupConfig(boot)

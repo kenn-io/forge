@@ -190,6 +190,69 @@ func (s *Server) mutateRepoPresets(
 	return s.settingsOutputResponse(ctx)
 }
 
+// SetProviderAccountConnector supplies the provider startup path to settings.
+func (s *Server) SetProviderAccountConnector(validate func(context.Context, *config.Config, string, string, string) (string, error), publish func(context.Context, *config.Config, string, string) error, started func(context.Context, string, string)) {
+	s.providerAccountValidate = validate
+	s.providerAccountPublish = publish
+	s.providerAccountStarted = started
+}
+
+func (s *Server) validateProviderAccount(ctx context.Context, kind, host, token string) (string, error) {
+	if s.providerAccountValidate == nil {
+		return "", httpapi.ServiceUnavailable("provider connection is unavailable")
+	}
+	var login string
+	err := s.WithConfig(ctx, func(cfg *config.Config) error {
+		var err error
+		login, err = s.providerAccountValidate(ctx, cfg, kind, host, token)
+		return err
+	})
+	return login, err
+}
+
+func (s *Server) connectProviderAccount(ctx context.Context, kind, host, tokenPath string) error {
+	if s.cfgPath == "" || s.providerAccountPublish == nil {
+		return httpapi.NotFound(httpapi.CodeSettingsUnavailable, "settings not available", nil)
+	}
+	s.configReloadMu.Lock()
+	s.cfgMu.Lock()
+	candidate := configreload.CloneReloadedConfig(s.cfg)
+	candidate.SetPlatformTokenFile(kind, host, tokenPath)
+	if err := candidate.Validate(); err != nil {
+		s.cfgMu.Unlock()
+		s.configReloadMu.Unlock()
+		return httpapi.BadRequest(httpapi.CodeBadRequest, err.Error(), nil)
+	}
+	snapshot := s.bootCfgSnapshot
+	if !snapshot.AdoptProviderHost(&candidate, kind, host) {
+		s.cfgMu.Unlock()
+		s.configReloadMu.Unlock()
+		return httpapi.Conflict(httpapi.CodeConflict, "provider settings require a restart", nil)
+	}
+	if err := candidate.Save(s.cfgPath); err != nil {
+		s.cfgMu.Unlock()
+		s.configReloadMu.Unlock()
+		return httpapi.Internal("save config: " + err.Error())
+	}
+	s.cfg.Platforms = candidate.Platforms
+	s.cfgMu.Unlock()
+	err := s.providerAccountPublish(ctx, &candidate, kind, host)
+	if err == nil {
+		s.cfgMu.Lock()
+		s.bootCfgSnapshot = snapshot
+		s.cfgMu.Unlock()
+	}
+	s.configReloadMu.Unlock()
+	if err != nil {
+		return err
+	}
+	s.toolingStatus.Invalidate()
+	if s.providerAccountStarted != nil {
+		s.providerAccountStarted(ctx, kind, host)
+	}
+	return nil
+}
+
 func (s *Server) createRepoPreset(
 	ctx context.Context, input *settingsapi.CreateRepoPresetInput,
 ) (*settingsapi.SettingsOutput, error) {

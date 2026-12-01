@@ -36,6 +36,7 @@
   import { SettingsWorkflow, settingsErrorMessage } from "../../stores/settings-workflow.js";
   import type { StoreInstances } from "../../types.js";
   import ProviderReadinessStep from "./ProviderReadinessStep.svelte";
+  import RepoImportModal from "../settings/RepoImportModal.svelte";
 
   type Phase = "repos" | "sync" | "pulls" | "workspace";
   type StepId = "auth" | Phase;
@@ -71,6 +72,9 @@
   let repositoryError = $state<string | null>(null);
   let providerConfirmed = $state(false);
   let ghVerified = $state(false);
+  let importOpen = $state(false);
+  let importProvider = $state("github");
+  let importHost = $state("github.com");
   let toolingRetrying = $state(false);
   let toolingRetryError = $state<string | null>(null);
   let repoLoadStarted = false;
@@ -662,6 +666,8 @@
           onContinueGitHub={() => void continueWithGitHub()}
           onCheckAgain={() => void retryTooling()}
           onOpenSettings={configureAnotherProvider}
+          onGithubConnected={() => { ghVerified = true; }}
+          onChooseRepositories={(provider, host) => { importProvider = provider; importHost = host; importOpen = true; }}
         />
       {:else if phase === "repos"}
         <div class="step-heading">
@@ -888,6 +894,8 @@
     </main>
   </div>
 </section>
+
+<RepoImportModal open={importOpen} initialProvider={importProvider} initialHost={importHost} onClose={() => { importOpen = false; }} onImported={(settings) => { stores.settings.setConfiguredRepos(settings.repos); stores.sync.refreshSyncStatus(); }} />
 
 <style>
   .onboarding {

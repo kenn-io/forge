@@ -331,6 +331,22 @@ components:
         force:
           type: boolean
       type: object
+    Account:
+      additionalProperties: false
+      properties:
+        host:
+          type: string
+        kind:
+          type: string
+        ready:
+          type: boolean
+        reason:
+          type: string
+      required:
+        - kind
+        - host
+        - ready
+      type: object
     ActionStatusBody:
       additionalProperties: false
       properties:
@@ -1949,6 +1965,48 @@ components:
         - registry
         - host_id
       type: object
+    ConnectInputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - /api/v1/schemas/ConnectInputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        host:
+          type: string
+        kind:
+          type: string
+        token:
+          type: string
+      required:
+        - kind
+        - host
+        - token
+      type: object
+    ConnectOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - /api/v1/schemas/ConnectOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        host:
+          type: string
+        kind:
+          type: string
+        login:
+          type: string
+      required:
+        - kind
+        - host
+        - login
+      type: object
     Connection:
       additionalProperties: false
       properties:
@@ -2433,6 +2491,47 @@ components:
         - initial_timeline_entry_limit
         - collapse_single_line_breaks
         - render_commit_messages_as_markdown
+      type: object
+    DeviceStartOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - /api/v1/schemas/DeviceStartOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        expiry:
+          format: date-time
+          type: string
+        user_code:
+          type: string
+        verification_uri:
+          type: string
+      required:
+        - user_code
+        - verification_uri
+        - expiry
+      type: object
+    DeviceStatus:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - /api/v1/schemas/DeviceStatus.json
+          format: uri
+          readOnly: true
+          type: string
+        login:
+          type: string
+        reason:
+          type: string
+        state:
+          type: string
+      required:
+        - state
       type: object
     DiffDescriptor:
       additionalProperties: false
@@ -5486,6 +5585,23 @@ components:
       required:
         - launch_targets
       type: object
+    ListOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - /api/v1/schemas/ListOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        accounts:
+          items:
+            $ref: "#/components/schemas/Account"
+          type: array
+      required:
+        - accounts
+      type: object
     ListProjectBranchesOutputBody:
       additionalProperties: false
       properties:
@@ -7098,6 +7214,7 @@ components:
             - hubUnavailable
             - internalError
             - issueNotFound
+            - missing_credential
             - mutationOutcomeUnknown
             - notFound
             - payloadTooLarge
@@ -14101,6 +14218,86 @@ info:
   version: 0.1.0
 openapi: 3.1.0
 paths:
+  /accounts:
+    get:
+      operationId: list-accounts
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      summary: List provider accounts
+      tags:
+        - Accounts
+    post:
+      operationId: connect-account
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConnectInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConnectOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      summary: Connect a provider account
+      tags:
+        - Accounts
+  /accounts/github/device:
+    get:
+      operationId: get-github-device
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeviceStatus"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      summary: Get GitHub sign in status
+      tags:
+        - Accounts
+    post:
+      operationId: start-github-device
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeviceStartOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      summary: Start GitHub sign in
+      tags:
+        - Accounts
   /actions/{provider}/{owner}/{name}/runs:
     get:
       operationId: list-workflow-runs

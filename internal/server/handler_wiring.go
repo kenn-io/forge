@@ -5,6 +5,7 @@ import (
 
 	roborevclient "go.kenn.io/forge/internal/apiclient/roborev"
 	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/forge/internal/server/accountsapi"
 	"go.kenn.io/forge/internal/server/activityapi"
 	"go.kenn.io/forge/internal/server/archiveapi"
 	"go.kenn.io/forge/internal/server/authapi"
@@ -290,6 +291,7 @@ func (s *Server) wireHandlers() {
 	s.streamapi.ReconnectStaleEvent = s.syncevents.ReconnectStaleEvent
 	s.syncevents.FederationEnabled = s.streamapi.FederationEnabled
 	s.syncevents.RunBackground = s.streamapi.RunBackground
+	s.accountsAPI = &accountsapi.Handler{List: s.providerAccounts, Validate: s.validateProviderAccount, Connect: s.connectProviderAccount, RunBackground: s.streamapi.RunBackground}
 }
 
 // wiredServer wires a hub built outside newServer, such as in tests. Such a

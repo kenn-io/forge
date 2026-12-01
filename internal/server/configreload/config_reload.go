@@ -431,6 +431,49 @@ func (s StartupConfigSnapshot) ProviderHostRestartRequired(cfg *config.Config, p
 	)
 }
 
+// AdoptProviderHost updates the startup binding for a host started at runtime.
+// A change to GitHub App topology still requires a restart.
+func (s *StartupConfigSnapshot) AdoptProviderHost(cfg *config.Config, platformName, host string) bool {
+	next := SnapshotStartupConfig(cfg)
+	oldBinding := s.providerHostBinding(platformName, host)
+	newBinding := next.providerHostBinding(platformName, host)
+	if oldBinding.AppSplit != newBinding.AppSplit {
+		return false
+	}
+	matches := func(key tokenauth.Key) bool {
+		return key.Platform == platformName && strings.EqualFold(key.Host, host)
+	}
+	s.ProviderHosts = append(slices.DeleteFunc(slices.Clone(s.ProviderHosts), matches), newBinding.Hosts...)
+	slices.SortFunc(s.ProviderHosts, func(a, b tokenauth.Key) int {
+		if c := strings.Compare(a.Platform, b.Platform); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Host, b.Host)
+	})
+	s.PlatformTransports = append(slices.DeleteFunc(slices.Clone(s.PlatformTransports), func(t startupPlatformTransport) bool {
+		return t.Platform == platformName && strings.EqualFold(t.Host, host)
+	}), newBinding.Transports...)
+	slices.SortFunc(s.PlatformTransports, func(a, b startupPlatformTransport) int {
+		if c := strings.Compare(a.Platform, b.Platform); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Host, b.Host)
+	})
+	mergeRoutes := func(current, replacement []tokenauth.Descriptor) []tokenauth.Descriptor {
+		current = append(slices.DeleteFunc(slices.Clone(current), func(d tokenauth.Descriptor) bool { return matches(d.Key) }), replacement...)
+		slices.SortFunc(current, func(a, b tokenauth.Descriptor) int {
+			if c := strings.Compare(a.Key.Host, b.Key.Host); c != 0 {
+				return c
+			}
+			return strings.Compare(a.Key.Scope, b.Key.Scope)
+		})
+		return current
+	}
+	s.GitHubCredentialRoutes = mergeRoutes(s.GitHubCredentialRoutes, newBinding.CredentialRoutes)
+	s.GitHubArchiveCredentialRoutes = mergeRoutes(s.GitHubArchiveCredentialRoutes, newBinding.ArchiveRoutes)
+	return true
+}
+
 // startConfigWatcher initializes the fsnotify-based watcher. It is a noop
 // when cfgPath is empty (tests that build a Server without persistence) or
 // when the parent directory of cfgPath does not exist on disk. The

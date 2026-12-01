@@ -392,54 +392,30 @@ describe("OnboardingFlow", () => {
     expect(observedWorkspaceRequests).toEqual([]);
   });
 
-  it("verifies a newly authenticated gh session through repository discovery", async () => {
+  it("offers GitHub sign in before discovering repositories", () => {
     mocks.tooling.value = {
       git: { available: true, version: "2.50" },
       gh: { available: true, authenticated: false, host: "github.com" },
       glab: { available: false, authenticated: false },
     };
     renderFlow(storeFixture().stores);
-
-    expect(screen.getByRole("heading", { name: "Connect a code forge" })).toBeTruthy();
-    expect(screen.getByText("gh auth login")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Sign in with GitHub" })).toBeTruthy();
     expect(mocks.listUserRepositories).not.toHaveBeenCalled();
-
-    await fireEvent.click(screen.getByRole("button", { name: "Check again" }));
-    await waitFor(() =>
-      expect(screen.getByRole("heading", { name: "Choose the repositories you maintain" })).toBeTruthy(),
-    );
-    expect(mocks.listUserRepositories).toHaveBeenCalledOnce();
   });
 
-  it("keeps enterprise GitHub recovery on the detected host", () => {
-    mocks.tooling.value = {
-      git: { available: true, version: "2.50" },
-      gh: { available: true, authenticated: false, host: "ghe.example.com" },
-      glab: { available: false, authenticated: false },
-    };
-    renderFlow(storeFixture().stores);
-
-    expect(screen.getByText("ghe.example.com")).toBeTruthy();
-    expect(screen.getByText("gh auth login --hostname ghe.example.com")).toBeTruthy();
-  });
-
-  it("opens repository settings for GitHub and other providers", async () => {
+  it("opens a provider token form in onboarding", async () => {
     mocks.tooling.value = {
       git: { available: true, version: "2.50" },
       gh: { available: false, authenticated: false, host: "github.com" },
-      glab: { available: true, authenticated: true, host: "gitlab.example.com", user: "maintainer" },
+      glab: { available: false, authenticated: false },
     };
     const callbacks = renderFlow(storeFixture().stores);
-
-    await fireEvent.click(screen.getByRole("button", { name: "Configure GitHub" }));
-    expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith("/settings?section=settings-repositories");
-    mocks.navigate.mockClear();
-
-    await fireEvent.click(screen.getByRole("button", { name: "Configure Forgejo" }));
-
+    const rows = within(screen.getByRole("list", { name: "Code forge readiness" })).getAllByRole("listitem");
+    await fireEvent.click(within(rows[2]!).getByRole("button", { name: "Connect" }));
+    expect(screen.getByLabelText("Host")).toBeTruthy();
+    expect(screen.getByLabelText("Token").getAttribute("type")).toBe("password");
     expect(callbacks.onDismiss).not.toHaveBeenCalled();
-    expect(callbacks.onComplete).not.toHaveBeenCalled();
-    expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith("/settings?section=settings-repositories");
+    expect(mocks.navigate).not.toHaveBeenCalled();
   });
 
   it("discovers repositories with a verified token when gh is missing", async () => {

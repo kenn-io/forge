@@ -19,14 +19,17 @@ const { preview, bulk } = vi.hoisted(() => ({
 vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../stores/settings-workflow.js")>();
   const { ApiProblemError } = await import("../../api/effect-errors.js");
+  const { isProblem } = await import("../../api/problems.js");
   const settingsFailure = (operation: string, cause: unknown) =>
     new ApiProblemError({
       operation,
-      problem: {
-        code: "upstreamError",
-        detail: cause instanceof Error ? cause.message : String(cause),
-        type: "about:blank",
-      },
+      problem: isProblem(cause)
+        ? cause
+        : {
+            code: "upstreamError",
+            detail: cause instanceof Error ? cause.message : String(cause),
+            type: "about:blank",
+          },
     });
   return {
     ...actual,
@@ -113,6 +116,19 @@ describe("RepoImportModal", () => {
     cleanup();
     preview.mockReset();
     bulk.mockReset();
+  });
+
+  it("offers sign in when the provider has no credential", async () => {
+    preview.mockRejectedValue({
+      code: "missing_credential",
+      detail: "No credential",
+      details: { provider: "github", platformHost: "github.com" },
+    });
+    renderRepoImportModal({ open: true, onClose: vi.fn(), onImported: vi.fn() });
+    await fireEvent.input(screen.getByLabelText("Repository pattern"), { target: { value: "example/*" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Connect GitHub" }));
+    expect(screen.getByRole("button", { name: "Sign in with GitHub" })).toBeTruthy();
   });
 
   it("previews rows and defaults selectable rows to selected", async () => {

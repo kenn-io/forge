@@ -156,6 +156,42 @@ type providerHostRecovery struct {
 	rateTrackers []*github.RateTracker
 }
 
+type accountTokenSource string
+
+func (s accountTokenSource) Token(context.Context) (string, error) { return string(s), nil }
+func (accountTokenSource) Invalidate(string)                       {}
+func (accountTokenSource) Descriptor() tokenauth.Descriptor        { return tokenauth.Descriptor{} }
+
+func (r *providerHostRecovery) validateAccount(ctx context.Context, cfg *config.Config, kind, host, token string) (string, error) {
+	factory := r.factories[kind]
+	if factory == nil {
+		return "", fmt.Errorf("unsupported provider %q", kind)
+	}
+	input := providerFactoryInput{host: host, tokenSource: accountTokenSource(token)}
+	for _, p := range cfg.Platforms {
+		if p.Type == kind && p.Host == host {
+			input.baseURL, input.allowInsecure = p.BaseURL, p.AllowInsecure
+			break
+		}
+	}
+	client, err := factory(ctx, input)
+	if err != nil {
+		return "", err
+	}
+	if client.githubClient != nil {
+		user, err := client.githubClient.GetUser(ctx, "")
+		if err != nil {
+			return "", err
+		}
+		return user.GetLogin(), nil
+	}
+	resolver, ok := client.provider.(platform.AuthenticatedUserResolver)
+	if !ok {
+		return "", fmt.Errorf("provider does not support account lookup")
+	}
+	return resolver.AuthenticatedUser(ctx, platform.RepoRef{})
+}
+
 // begin records host's start failure on the syncer. When the failure can
 // clear on its own it returns a loop that retries until the host starts.
 func (r *providerHostRecovery) begin(key string, err error) func(context.Context) {
@@ -184,13 +220,29 @@ func (r *providerHostRecovery) retry(ctx context.Context, key string, next time.
 			return
 		}
 		failure := classifyProviderStartFailure(err, r.now())
-		if !failure.transient {
-			r.markUnavailable(key, failure, time.Time{}, err)
+		next = time.Time{}
+		if failure.transient {
+			next = nextProviderStartAttempt(r.now(), failure, failures)
+		}
+		if !r.markRetryFailure(ctx, key, failure, next, err) || !failure.transient {
 			return
 		}
-		next = nextProviderStartAttempt(r.now(), failure, failures)
-		r.markUnavailable(key, failure, next, err)
 	}
+}
+
+// markRetryFailure serializes the outage update with account connections.
+func (r *providerHostRecovery) markRetryFailure(ctx context.Context, key string, failure providerStartFailure, next time.Time, cause error) bool {
+	kind, host := splitProviderHostKey(key)
+	marked := false
+	err := r.withConfig(ctx, func(*config.Config) error {
+		if _, err := r.syncer.Registry().Provider(platform.Kind(kind), host); err == nil {
+			return nil
+		}
+		r.markUnavailable(key, failure, next, cause)
+		marked = true
+		return nil
+	})
+	return err == nil && marked
 }
 
 func (r *providerHostRecovery) markUnavailable(
@@ -217,7 +269,12 @@ func (r *providerHostRecovery) markUnavailable(
 // running syncer.
 func (r *providerHostRecovery) start(ctx context.Context, key string) error {
 	kind, host := splitProviderHostKey(key)
+	alreadyStarted := false
 	if err := r.withConfig(ctx, func(cfg *config.Config) error {
+		if _, err := r.syncer.Registry().Provider(platform.Kind(kind), host); err == nil {
+			alreadyStarted = true
+			return nil
+		}
 		if r.restartRequired(cfg, platform.Kind(kind), host) {
 			return errProviderHostRestartRequired
 		}
@@ -227,7 +284,9 @@ func (r *providerHostRecovery) start(ctx context.Context, key string) error {
 	}
 	// Started outside withConfig: resolving repositories takes the reload
 	// lock itself.
-	r.onStarted(ctx, platform.Kind(kind), host)
+	if !alreadyStarted {
+		r.onStarted(ctx, platform.Kind(kind), host)
+	}
 	return nil
 }
 

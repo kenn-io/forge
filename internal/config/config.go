@@ -312,6 +312,19 @@ type PlatformConfig struct {
 	TokenFile     string `toml:"token_file,omitempty" json:"token_file,omitempty"`
 }
 
+// SetPlatformTokenFile records the credential source for a provider host.
+func (c *Config) SetPlatformTokenFile(kind, host, path string) {
+	for i := range c.Platforms {
+		p := &c.Platforms[i]
+		if p.Type == kind && strings.EqualFold(p.Host, host) {
+			p.TokenEnv = ""
+			p.TokenFile = path
+			return
+		}
+	}
+	c.Platforms = append(c.Platforms, PlatformConfig{Type: kind, Host: host, TokenFile: path})
+}
+
 // GitHubOwnerTokenConfig maps one exact GitHub resource owner to a PAT
 // source. The host defaults to github.com during validation.
 type GitHubOwnerTokenConfig struct {

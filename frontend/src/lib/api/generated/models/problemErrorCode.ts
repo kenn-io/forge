@@ -21,6 +21,7 @@ export const ProblemErrorCode = {
   hubUnavailable: "hubUnavailable",
   internalError: "internalError",
   issueNotFound: "issueNotFound",
+  missing_credential: "missing_credential",
   mutationOutcomeUnknown: "mutationOutcomeUnknown",
   notFound: "notFound",
   payloadTooLarge: "payloadTooLarge",

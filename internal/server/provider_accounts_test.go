@@ -1,0 +1,44 @@
+package server
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/config"
+)
+
+func TestConnectProviderAccountPublishesSavedConfig(t *testing.T) {
+	srv, _, path, _ := setupTestServerWithConfig(t)
+	var started bool
+	srv.SetProviderAccountConnector(nil, func(_ context.Context, cfg *config.Config, kind, host string) error {
+		require.Equal(t, "forgejo", kind)
+		require.Equal(t, "code.example.org", host)
+		require.Equal(t, "/tokens/account", cfg.Platforms[len(cfg.Platforms)-1].TokenFile)
+		return nil
+	}, func(ctx context.Context, _, _ string) {
+		started = true
+		require.NoError(t, srv.WithConfig(ctx, func(cfg *config.Config) error {
+			require.Equal(t, "/tokens/account", cfg.Platforms[len(cfg.Platforms)-1].TokenFile)
+			return nil
+		}))
+	})
+	require.NoError(t, srv.connectProviderAccount(t.Context(), "forgejo", "code.example.org", "/tokens/account"))
+	require.True(t, started)
+	loaded, err := config.Load(path)
+	require.NoError(t, err)
+	require.Equal(t, "/tokens/account", loaded.Platforms[len(loaded.Platforms)-1].TokenFile)
+	require.False(t, srv.bootCfgSnapshot.RestartRequiredFor(loaded))
+}
+
+func TestProviderAccountsRouteIsWired(t *testing.T) {
+	srv, _, _, _ := setupTestServerWithConfig(t)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/accounts", nil)
+	req.Host = "127.0.0.1:8091"
+	response := httptest.NewRecorder()
+	srv.ServeHTTP(response, req)
+	require.Equal(t, http.StatusOK, response.Code)
+	require.Contains(t, response.Body.String(), "github.com")
+}

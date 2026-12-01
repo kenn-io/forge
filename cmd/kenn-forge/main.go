@@ -916,17 +916,15 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 		if err := syncer.SetReposWithContext(ctx, repos, false); err != nil {
 			return fmt.Errorf("prepare archive repositories: %w", err)
 		}
-		if len(controlPlanes.HostFailures) > 0 {
-			hostRecovery = &providerHostRecovery{
-				database: database, set: tokenSources,
-				factories: defaultProviderFactories(), resolver: identityResolver,
-				syncer: syncer, quota: controlPlane.quotaRegistry,
-				git: controlPlanes.GitRoutes, now: time.Now, wait: waitUntil,
-			}
-			for key, err := range controlPlanes.HostFailures {
-				if loop := hostRecovery.begin(key, err); loop != nil {
-					hostRecoveryLoops = append(hostRecoveryLoops, loop)
-				}
+		hostRecovery = &providerHostRecovery{
+			database: database, set: tokenSources,
+			factories: defaultProviderFactories(), resolver: identityResolver,
+			syncer: syncer, quota: controlPlane.quotaRegistry,
+			git: controlPlanes.GitRoutes, now: time.Now, wait: waitUntil,
+		}
+		for key, err := range controlPlanes.HostFailures {
+			if loop := hostRecovery.begin(key, err); loop != nil {
+				hostRecoveryLoops = append(hostRecoveryLoops, loop)
 			}
 		}
 	}
@@ -1069,6 +1067,20 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 	} else if mcpListenAddr != "" {
 		srv.SetLocalMCPHandler(mainMCPGate.Wrap(mcpSrv.HTTPHandler()), mcpGuard)
 	}
+	if hostRecovery != nil {
+		hostRecovery.withConfig = srv.WithConfig
+		hostRecovery.restartRequired = func(current *config.Config, kind platform.Kind, host string) bool {
+			return srv.ProviderHostRestartRequired(current, string(kind), host)
+		}
+		hostRecovery.onStarted = func(runCtx context.Context, kind platform.Kind, host string) {
+			resolveStartedProviderHost(runCtx, srv, syncer, database, kind, host)
+		}
+		srv.SetProviderAccountConnector(hostRecovery.validateAccount, func(runCtx context.Context, current *config.Config, kind, host string) error {
+			return hostRecovery.publish(runCtx, current, providerHostKey(kind, host))
+		}, func(runCtx context.Context, kind, host string) {
+			hostRecovery.onStarted(runCtx, platform.Kind(kind), host)
+		})
+	}
 	switcher.Swap(srv)
 
 	if syncer != nil && !opts.DisableSync {
@@ -1080,17 +1092,8 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 			syncer.Start(runCtx)
 			retryProviderRepositories(runCtx, srv, syncer, database, pauseUntil)
 		})
-		if hostRecovery != nil {
-			hostRecovery.withConfig = srv.WithConfig
-			hostRecovery.restartRequired = func(current *config.Config, kind platform.Kind, host string) bool {
-				return srv.ProviderHostRestartRequired(current, string(kind), host)
-			}
-			hostRecovery.onStarted = func(runCtx context.Context, kind platform.Kind, host string) {
-				resolveStartedProviderHost(runCtx, srv, syncer, database, kind, host)
-			}
-			for _, loop := range hostRecoveryLoops {
-				backgroundLoops.start(loop)
-			}
+		for _, loop := range hostRecoveryLoops {
+			backgroundLoops.start(loop)
 		}
 	}
 

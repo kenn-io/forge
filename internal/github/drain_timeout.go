@@ -16,7 +16,7 @@ type drainTimeoutsKey struct{}
 type drainTimeout struct {
 	repo     RepoRef
 	first    atomic.Pointer[error]
-	reported atomic.Pointer[error]
+	reported atomic.Bool
 }
 
 func withDrainTimeouts(ctx context.Context) (context.Context, *sync.Map) {
@@ -45,7 +45,7 @@ func recordWorkerTimeout(ctx context.Context, repo RepoRef, err error) {
 	}
 	entry := value.(*drainTimeout)
 	if first := entry.first.Load(); first != nil && errors.Is(err, *first) {
-		entry.reported.Store(&err)
+		entry.reported.Store(true)
 	}
 }
 
@@ -53,17 +53,13 @@ func (s *Syncer) recordDrainTimeouts(ctx context.Context, timeouts *sync.Map, st
 	timeouts.Range(func(_, value any) bool {
 		entry := value.(*drainTimeout)
 		timeout := entry.first.Load()
-		if timeout == nil {
+		if timeout == nil || entry.reported.Load() {
 			return true
 		}
 		err := *timeout
 		repo := entry.repo
-		if reported := entry.reported.Load(); reported != nil {
-			err = *reported
-		} else {
-			s.recordRepoSync(repo, err)
-			s.recordRunError(state, repo, err, err.Error())
-		}
+		s.recordRepoSync(repo, err)
+		s.recordRunError(state, repo, err, err.Error())
 		if tracked, ok := s.trackedRepoByIdentity(repoPlatform(repo), repo.Owner, repo.Name, repoHost(repo)); ok {
 			repo = tracked
 		}

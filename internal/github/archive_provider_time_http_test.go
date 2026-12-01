@@ -53,7 +53,7 @@ func testArchiveFastClockPullRefresh(t *testing.T, kind platform.Kind) {
 					Query string `json:"query"`
 				}
 				if json.NewDecoder(r.Body).Decode(&request) != nil {
-					http.Error(w, "bad query", 400)
+					http.Error(w, "bad query", http.StatusBadRequest)
 					return
 				}
 				switch {

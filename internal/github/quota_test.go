@@ -950,3 +950,25 @@ func TestQuotaTransportGraphQLRetryAfterKeepsLaterDeadline(t *testing.T) {
 	registry.observeGraphQLWait(quotaTestApp, http.Header{"Retry-After": {"30"}}, http.StatusTooManyRequests)
 	assert.Equal(t, now.Add(120*time.Second), registry.graphQLWait(quotaTestApp))
 }
+
+func TestQuotaTransportGraphQLRetryAfterDeadlines(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name   string
+		header string
+		want   time.Time
+	}{
+		{"seconds", "120", now.Add(120 * time.Second)},
+		{"http date", now.Add(time.Hour).Format(http.TimeFormat), now.Add(time.Hour)},
+		{"past", now.Add(-time.Hour).Format(http.TimeFormat), time.Time{}},
+		{"invalid", "invalid", time.Time{}},
+		{"long", "63072000", now.Add(63072000 * time.Second)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			registry := NewQuotaRegistry()
+			registry.SetClock(func() time.Time { return now })
+			registry.observeGraphQLWait(quotaTestApp, http.Header{"Retry-After": {tc.header}}, http.StatusForbidden)
+			assert.Equal(t, tc.want, registry.graphQLWait(quotaTestApp))
+		})
+	}
+}

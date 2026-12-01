@@ -1497,11 +1497,16 @@ func TestGraphQLRetryAfterPausesBackgroundReads(t *testing.T) {
 	_, err = fetcher.FetchRepoIssues(ctx, "owner", "repo-b")
 	require.ErrorIs(t, err, platform.ErrRateLimited)
 	assert.EqualValues(t, 1, calls.Load())
-	_, _ = fetcher.FetchRepoIssues(t.Context(), "owner", "repo-b")
-	assert.Greater(t, calls.Load(), int32(1))
-	before := calls.Load()
-	now = now.Add(121 * time.Second)
+	now = now.Add(119 * time.Second)
+	_, err = fetcher.FetchRepoIssues(ctx, "owner", "repo-b")
+	require.ErrorIs(t, err, platform.ErrRateLimited)
+	assert.EqualValues(t, 1, calls.Load())
+	now = now.Add(time.Second)
 	_, _ = fetcher.FetchRepoIssues(ctx, "owner", "repo-b")
+	assert.Greater(t, calls.Load(), int32(1))
+	// An unmarked read is allowed even while the new refusal is in effect.
+	before := calls.Load()
+	_, _ = fetcher.FetchRepoIssues(t.Context(), "owner", "repo-b")
 	assert.Greater(t, calls.Load(), before)
 }
 

@@ -740,8 +740,21 @@ func TestAPIRepoResponseOperationsGateOnWriteTrackerWhenSplit(t *testing.T) {
 	assert.True(resp.Operations.MarkDraft.Available,
 		"REST write exhaustion must not gate GraphQL-backed draft conversion")
 
-	// PAT GraphQL budget exhausted: only the GraphQL mutation gates.
+	// A successful quota observation must not clear a server-directed pause.
+	throttle := time.Now().UTC().Add(2 * time.Minute).Truncate(time.Second)
+	writeRT.UpdateFromRate(platform.Rate{Limit: 5000, Remaining: 4000, Reset: resetAt, ThrottleUntil: throttle})
 	writeRT.UpdateFromRate(platform.Rate{Limit: 5000, Remaining: 4000, Reset: resetAt})
+	rr = testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/repo/github/acme/widget", nil)
+	require.Equal(http.StatusOK, rr.Code)
+	resp = itemapi.RepoResponse{}
+	require.NoError(json.NewDecoder(rr.Body).Decode(&resp))
+	assert.False(resp.Operations.MergePR.Available)
+	assert.Equal(operationapi.AvailabilityCodeRateLimited, resp.Operations.MergePR.Code)
+	assert.Equal(throttle.Format(time.RFC3339), resp.Operations.MergePR.RetryAt)
+
+	// PAT GraphQL budget exhausted: only the GraphQL mutation gates.
+	writeRT = ghclient.NewRateTracker(database, "github.com", "user:2", "rest_write")
+	syncer.SetWriteRateTrackers(map[string]*ghclient.RateTracker{key: writeRT})
 	writeGQLRT.UpdateFromRate(platform.Rate{Limit: 5000, Remaining: 0, Reset: resetAt})
 
 	rr = testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/repo/github/acme/widget", nil)

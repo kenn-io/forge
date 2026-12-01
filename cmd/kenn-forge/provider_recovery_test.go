@@ -416,7 +416,7 @@ func TestClassifyProviderStartFailure(t *testing.T) {
 func TestProviderStartRetryAfterIsHonoredWithoutCap(t *testing.T) {
 	assert := assert.New(t)
 	now := time.Date(2026, 3, 4, 10, 0, 0, 0, time.UTC)
-	for _, delay := range []time.Duration{0, 2 * time.Minute, 2 * time.Hour} {
+	for _, delay := range []time.Duration{-time.Minute, 0, 2 * time.Minute, 2 * time.Hour} {
 		t.Run(delay.String(), func(t *testing.T) {
 			deadline := now.Add(delay)
 			err := &gitealike.HTTPError{
@@ -426,7 +426,12 @@ func TestProviderStartRetryAfterIsHonoredWithoutCap(t *testing.T) {
 			}
 			failure := classifyProviderStartFailure(err, now)
 			assert.True(failure.transient)
-			assert.Equal(deadline, nextProviderStartAttempt(now, failure, 0))
+			if delay <= 0 {
+				assert.Equal(now.Add(providerStartRetryInitial), nextProviderStartAttempt(now, failure, 0))
+				assert.Equal(now.Add(2*providerStartRetryInitial), nextProviderStartAttempt(now, failure, 1))
+			} else {
+				assert.Equal(deadline, nextProviderStartAttempt(now, failure, 0))
+			}
 		})
 	}
 }

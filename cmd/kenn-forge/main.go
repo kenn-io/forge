@@ -1028,17 +1028,8 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 
 	if syncer != nil && !opts.DisableSync {
 		backgroundLoops.start(func(runCtx context.Context) {
-			deferred := make(map[string]struct{})
-			if err := srv.InitializeProviderRepositories(runCtx, func(resolveCtx context.Context, current *config.Config) []ghclient.RepoRef {
-				return resolveProviderRepos(resolveCtx, current, syncer.SyncRegistry(), database, startupRouters, syncer.RateTrackers(), deferred)
-			}); err != nil {
+			if err := initializeProviderRepositories(runCtx, srv, syncer, database, startupRouters, backgroundLoops); err != nil {
 				slog.Warn("initialize provider repositories", "err", err)
-			} else {
-				for host := range deferred {
-					backgroundLoops.start(func(discoveryCtx context.Context) {
-						retryDeferredProviderDiscovery(discoveryCtx, host, syncer.RateTrackers(), srv, syncer, database, startupRouters)
-					})
-				}
 			}
 			syncer.Start(runCtx)
 		})
@@ -1048,7 +1039,7 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 				return srv.ProviderHostRestartRequired(current, string(kind), host)
 			}
 			hostRecovery.onStarted = func(runCtx context.Context, kind platform.Kind, host string) {
-				resolveStartedProviderHost(runCtx, srv, syncer, database, kind, host)
+				resolveStartedProviderHost(runCtx, srv, syncer, database, kind, host, backgroundLoops)
 			}
 			for _, loop := range hostRecoveryLoops {
 				backgroundLoops.start(loop)
@@ -1067,6 +1058,21 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 	}
 }
 
+func initializeProviderRepositories(ctx context.Context, srv *server.Server, syncer *ghclient.Syncer, database *db.DB, routers map[string]*ghclient.HostRouter, loops *backgroundLoopHandle) error {
+	deferred := make(map[string]struct{})
+	if err := srv.InitializeProviderRepositories(ctx, func(resolveCtx context.Context, current *config.Config) []ghclient.RepoRef {
+		return resolveProviderRepos(resolveCtx, current, syncer.SyncRegistry(), database, routers, syncer.RateTrackers(), deferred)
+	}); err != nil {
+		return err
+	}
+	for host := range deferred {
+		loops.start(func(discoveryCtx context.Context) {
+			retryDeferredProviderDiscovery(discoveryCtx, host, syncer.RateTrackers(), srv, syncer, database, routers)
+		})
+	}
+	return nil
+}
+
 // resolveStartedProviderHost resolves the configured repositories again now
 // that a provider host started late, so its globs expand and its credential
 // aliases register. The next scheduled pass syncs them, which keeps airplane
@@ -1078,10 +1084,9 @@ func resolveStartedProviderHost(
 	database *db.DB,
 	kind platform.Kind,
 	host string,
+	backgroundLoops *backgroundLoopHandle,
 ) {
-	if err := srv.InitializeProviderRepositories(ctx, func(resolveCtx context.Context, current *config.Config) []ghclient.RepoRef {
-		return resolveProviderRepos(resolveCtx, current, syncer.SyncRegistry(), database, syncer.GitHubRouters(), syncer.RateTrackers())
-	}); err != nil {
+	if err := initializeProviderRepositories(ctx, srv, syncer, database, syncer.GitHubRouters(), backgroundLoops); err != nil {
 		slog.Warn("resolve repositories of started provider host", "platform", kind, "host", host, "err", err)
 	}
 }

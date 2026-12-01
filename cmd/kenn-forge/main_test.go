@@ -480,6 +480,79 @@ func (r discoveryCountingReader) ListRepositories(ctx context.Context, owner str
 	return r.mainTestRepositoryReader.ListRepositories(ctx, owner, opts)
 }
 
+type throttledDiscoveryReader struct {
+	discoveryCountingReader
+	tracker *ghclient.RateTracker
+	first   bool
+}
+
+func (r *throttledDiscoveryReader) ListRepositories(ctx context.Context, owner string, opts platform.RepositoryListOptions) ([]platform.Repository, error) {
+	if r.first {
+		r.first = false
+		r.tracker.UpdateFromRate(platform.Rate{ThrottleUntil: time.Now().Add(time.Second)})
+		return nil, errors.New("rate limited")
+	}
+	return r.discoveryCountingReader.ListRepositories(ctx, owner, opts)
+}
+
+func TestLateStartedHostRetriesWildcardDiscovery(t *testing.T) {
+	testDeferredWildcardDiscovery(t, false)
+}
+
+func TestStartupRetriesPersistedWildcardDiscovery(t *testing.T) {
+	testDeferredWildcardDiscovery(t, true)
+}
+
+func testDeferredWildcardDiscovery(t *testing.T, startup bool) {
+	database := dbtest.Open(t)
+	if startup {
+		deadline := time.Now().Add(time.Second)
+		require.NoError(t, database.UpsertPlatformRateLimit("forgejo", "paused.example", "host", "rest", 0, time.Now(), -1, -1, nil, &deadline))
+	}
+	tracker := ghclient.NewPlatformRateTracker(database, "forgejo", "paused.example", "host", "rest")
+	key := ghclient.RateBucketKey("forgejo", "paused.example", "host")
+	var gets, lists, healthyGets, healthyLists int
+	reader := &throttledDiscoveryReader{discoveryCountingReader: discoveryCountingReader{
+		mainTestRepositoryReader: mainTestRepositoryReader{kind: platform.KindForgejo, host: "paused.example"},
+		gets:                     &gets, lists: &lists,
+		listed: []platform.Repository{
+			{Ref: platform.RepoRef{Platform: platform.KindForgejo, Host: "paused.example", Owner: "acme", Name: "one", Key: platform.RepositoryIDKey(1)}},
+			{Ref: platform.RepoRef{Platform: platform.KindForgejo, Host: "paused.example", Owner: "acme", Name: "two", Key: platform.RepositoryIDKey(2)}},
+		},
+	}, tracker: tracker, first: !startup}
+	healthy := discoveryCountingReader{
+		mainTestRepositoryReader: mainTestRepositoryReader{kind: platform.KindGitea, host: "healthy.example"},
+		gets:                     &healthyGets, lists: &healthyLists,
+		listed: []platform.Repository{
+			{Ref: platform.RepoRef{Platform: platform.KindGitea, Host: "healthy.example", Owner: "acme", Name: "three", Key: platform.RepositoryIDKey(3)}},
+			{Ref: platform.RepoRef{Platform: platform.KindGitea, Host: "healthy.example", Owner: "acme", Name: "four", Key: platform.RepositoryIDKey(4)}},
+		},
+	}
+	registry := mustProviderRegistry(t, nil, reader, healthy)
+	cfg := &config.Config{Host: "127.0.0.1", Port: 8091, Repos: []config.Repo{
+		{Platform: "forgejo", PlatformHost: "paused.example", Owner: "acme", Name: "*"},
+		{Platform: "gitea", PlatformHost: "healthy.example", Owner: "acme", Name: "*"},
+	}}
+	syncer := ghclient.NewSyncerWithRegistry(registry, database, nil, nil, time.Hour, map[string]*ghclient.RateTracker{key: tracker}, nil)
+	t.Cleanup(syncer.Stop)
+	srv := server.New(database, syncer, nil, "/", cfg, server.ServerOptions{})
+	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.Background())) })
+	loops := newBackgroundLoopHandle(t.Context())
+	t.Cleanup(func() { require.NoError(t, loops.Stop(context.Background())) })
+	if startup {
+		require.NoError(t, initializeProviderRepositories(t.Context(), srv, syncer, database, nil, loops))
+	} else {
+		resolveStartedProviderHost(t.Context(), srv, syncer, database, platform.KindForgejo, "paused.example", loops)
+	}
+	require.Len(t, syncer.TrackedRepos(), 2)
+	require.Eventually(t, func() bool { return len(syncer.TrackedRepos()) == 4 }, 3*time.Second, 10*time.Millisecond)
+	var names []string
+	for _, repo := range syncer.TrackedRepos() {
+		names = append(names, repo.Name)
+	}
+	assert.ElementsMatch(t, []string{"one", "two", "three", "four"}, names)
+}
+
 func TestWaitForThrottleDeadlineRechecksAnExtendedDeadline(t *testing.T) {
 	require := require.New(t)
 	database := dbtest.Open(t)
@@ -505,6 +578,9 @@ func TestWaitForThrottleDeadlineRechecksAnExtendedDeadline(t *testing.T) {
 
 	require.True(didWait)
 	require.Equal([]time.Time{start.Add(2 * time.Minute), start.Add(3 * time.Minute)}, waits)
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	require.False(waitForThrottleDeadline(canceled, tracker, time.Now, waitUntil))
 }
 
 func TestResolveProviderHostReposRediscoversWildcardAndKeepsOtherHosts(t *testing.T) {

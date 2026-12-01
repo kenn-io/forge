@@ -58,7 +58,7 @@ func RateFromResponse(resp *http.Response, now time.Time) (platform.Rate, bool) 
 	if resp.StatusCode != http.StatusTooManyRequests {
 		return rate, ok
 	}
-	until, _ := RetryDeadline(resp, now)
+	until, _ := retryAfter(resp.Header, now)
 	rate.ThrottleUntil = until
 	return rate, true
 }
@@ -70,7 +70,11 @@ func RetryDeadline(resp *http.Response, now time.Time) (time.Time, bool) {
 	if resp == nil || resp.StatusCode != http.StatusTooManyRequests {
 		return time.Time{}, false
 	}
-	until, explicit := platform.RetryAfter(resp.Header.Get("Retry-After"), now)
+	return retryAfter(resp.Header, now)
+}
+
+func retryAfter(header http.Header, now time.Time) (time.Time, bool) {
+	until, explicit := platform.RetryAfter(header.Get("Retry-After"), now)
 	if !explicit {
 		until = now.Add(platform.DefaultThrottle)
 	}

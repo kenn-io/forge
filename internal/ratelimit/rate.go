@@ -258,20 +258,22 @@ func (rt *RateTracker) advanceLocalCooldown(now time.Time) {
 func (rt *RateTracker) ShouldBackoff() (bool, time.Duration) {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
+	now := time.Now()
+	deadline := rt.throttleUntil
 	if !rt.localRetryAt.IsZero() {
-		wait := time.Until(rt.localRetryAt)
-		if wait <= 0 {
-			return false, 0
+		if rt.localRetryAt.After(deadline) {
+			deadline = rt.localRetryAt
 		}
-		return true, wait
+	} else if rt.remaining == 0 {
+		if rt.resetAt == nil {
+			if fallback := now.Add(time.Minute); fallback.After(deadline) {
+				deadline = fallback
+			}
+		} else if rt.resetAt.After(deadline) {
+			deadline = *rt.resetAt
+		}
 	}
-	if rt.remaining != 0 {
-		return false, 0
-	}
-	if rt.resetAt == nil {
-		return true, 60 * time.Second
-	}
-	wait := time.Until(*rt.resetAt)
+	wait := deadline.Sub(now)
 	if wait <= 0 {
 		return false, 0
 	}
@@ -373,18 +375,23 @@ func (rt *RateTracker) ResetAt() *time.Time {
 	return &t
 }
 
-// RetryAt reports an active local cooldown deadline, otherwise the provider's
-// reset time. ResetAt remains the unmodified provider observation.
+// RetryAt reports the effective deadline for active gates. ResetAt remains the
+// unmodified provider observation.
 func (rt *RateTracker) RetryAt() *time.Time {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	if time.Now().Before(rt.localRetryAt) {
-		return new(rt.localRetryAt)
+	now := time.Now()
+	deadline := rt.throttleUntil
+	if rt.localRetryAt.After(now) && rt.localRetryAt.After(deadline) {
+		deadline = rt.localRetryAt
 	}
-	if rt.resetAt == nil {
+	if rt.resetAt != nil && (!deadline.After(now) || !rt.isQuotaStale() && rt.remaining <= RateReserveBuffer && rt.resetAt.After(deadline)) {
+		deadline = *rt.resetAt
+	}
+	if deadline.IsZero() || !deadline.After(now) && rt.resetAt == nil {
 		return nil
 	}
-	return new(*rt.resetAt)
+	return new(deadline)
 }
 
 // SetResetAtForTesting overrides the reset time for tests that need to exercise

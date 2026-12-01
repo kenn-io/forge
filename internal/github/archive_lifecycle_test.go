@@ -1467,19 +1467,23 @@ func TestArchiveAdmissionUsesThrottleAndQuotaDeadlines(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		remaining int
+		reset     time.Time
 		want      time.Time
 	}{{
 		name: "healthy quota waits only for throttle", remaining: 4999,
-		want: throttle,
+		reset: reset, want: throttle,
 	}, {
 		name: "blocked quota waits for later reset", remaining: RateReserveBuffer,
-		want: reset,
+		reset: reset, want: reset,
+	}, {
+		name: "blocked quota waits for later throttle", remaining: RateReserveBuffer,
+		reset: now.Add(time.Minute), want: throttle,
 	}} {
 		t.Run(tc.name, func(t *testing.T) {
 			key := RateBucketKey(string(ref.Platform), ref.Host, "host")
 			tracker := NewPlatformRateTracker(database, string(ref.Platform), ref.Host, "host", "rest")
 			tracker.UpdateFromRate(Rate{
-				Limit: 5000, Remaining: tc.remaining, Reset: reset,
+				Limit: 5000, Remaining: tc.remaining, Reset: tc.reset,
 				ThrottleUntil: throttle,
 			})
 			syncer := NewSyncerWithRegistry(

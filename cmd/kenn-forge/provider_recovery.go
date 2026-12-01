@@ -136,7 +136,7 @@ func providerUnreachable(err error) bool {
 // nextProviderStartAttempt is when to try a transient failure again: the
 // provider's reset time when it gave one, otherwise a doubling wait.
 func nextProviderStartAttempt(now time.Time, failure providerStartFailure, failures int) time.Time {
-	if failure.uncappedRetryAt {
+	if failure.uncappedRetryAt && failure.resetAt.After(now) {
 		return failure.resetAt
 	}
 	if failure.resetAt.After(now) {

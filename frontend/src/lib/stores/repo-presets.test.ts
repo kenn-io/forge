@@ -145,6 +145,14 @@ describe("selectionForTeamRepositories", () => {
       repositoryKey: { kind: "id", id: 1102 },
       repo_path: "acme/widgets",
     };
+    // Same host as the query, so only the provider comparison rejects it.
+    const otherProvider: RepoPresetCatalogEntry = {
+      value: "gitlab|github.com/acme/r42",
+      provider: "gitlab",
+      platform_host: "github.com",
+      repositoryKey: { kind: "id", id: 42 },
+      repo_path: "acme/r42",
+    };
 
     expect(
       selectionForTeamRepositories(
@@ -154,7 +162,8 @@ describe("selectionForTeamRepositories", () => {
           { platform_repo_id: 9999, repo_path: "acme/r9999" },
         ],
         "github.com",
-        [...catalog, enterprise],
+        // The enterprise entry comes first, so only the host comparison skips it.
+        [enterprise, otherProvider, ...catalog],
       ),
     ).toBe("github|github.com/acme/widgets");
     expect(

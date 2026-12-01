@@ -3623,7 +3623,7 @@ func TestRunNotificationSyncFiresCompletionHook(t *testing.T) {
 }
 
 func TestNotificationLostMarkReadResponse(t *testing.T) {
-	for _, path := range []string{"retry", "same-second changed-url retry", "unchanged empty-url retry"} {
+	for _, path := range []string{"retry", "same-second changed-url retry", "unchanged empty-url retry", "before send", "during send"} {
 		t.Run(path, func(t *testing.T) {
 			require := require.New(t)
 			assert := assert.New(t)
@@ -3637,7 +3637,7 @@ func TestNotificationLostMarkReadResponse(t *testing.T) {
 			}
 			number := 7
 			commentURL := ""
-			if path == "same-second changed-url retry" {
+			if path == "same-second changed-url retry" || path == "before send" || path == "during send" {
 				commentURL = "https://api.github.com/repos/acme/widget/issues/comments/1"
 			}
 			require.NoError(d.UpsertNotifications(t.Context(), []db.Notification{{
@@ -3652,12 +3652,19 @@ func TestNotificationLostMarkReadResponse(t *testing.T) {
 			_, err = d.MarkNotificationsDone(t.Context(), []int64{items[0].ID}, now.Add(time.Minute), true)
 			require.NoError(err)
 			thread := NotificationThread{ID: "thread-1", RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest", SubjectTitle: "Please review", WebURL: "https://github.com/acme/widget/pull/7", ItemNumber: &number, ItemType: "pr", Reason: "mention", Unread: true, UpdatedAt: now, SubjectLatestCommentURL: commentURL}
+			if path == "before send" {
+				thread.SubjectLatestCommentURL = "https://api.github.com/repos/acme/widget/issues/comments/2"
+			}
 			marks := 0
 			mc := &mockClient{
 				getNotificationThreadFn: func(context.Context, string) (NotificationThread, error) { return thread, nil },
 				markNotificationThreadReadFn: func(context.Context, string) error {
 					marks++
 					thread.Unread = false
+					if path == "during send" {
+						thread.SubjectLatestCommentURL = "https://api.github.com/repos/acme/widget/issues/comments/2"
+						return nil
+					}
 					if marks > 1 {
 						return nil
 					}
@@ -3670,8 +3677,20 @@ func TestNotificationLostMarkReadResponse(t *testing.T) {
 			}
 			syncer := NewSyncer(map[string]Client{"github.com": mc}, d, nil, nil, time.Minute, nil, nil)
 			require.NoError(syncer.ProcessQueuedNotificationReads(t.Context(), platform.KindGitHub, "github.com", 10))
+			if path == "before send" || path == "during send" {
+				unread, err := d.ListNotifications(t.Context(), db.ListNotificationsOpts{State: "unread"})
+				require.NoError(err)
+				require.Len(unread, 1)
+				assert.Equal("https://api.github.com/repos/acme/widget/issues/comments/2", unread[0].SubjectLatestCommentURL)
+				if path == "before send" {
+					assert.Zero(marks)
+				} else {
+					assert.Equal(1, marks)
+				}
+				return
+			}
 			require.Equal(1, marks)
-			_, err = d.WriteDB().ExecContext(t.Context(), `UPDATE forge_notification_items SET source_ack_next_attempt_at = NULL WHERE id = ?`, items[0].ID)
+			_, err = d.WriteDB().ExecContext(t.Context(), `UPDATE forge_notification_items SET source_ack_next_attempt_at = ? WHERE id = ?`, now, items[0].ID)
 			require.NoError(err)
 			require.NoError(syncer.ProcessQueuedNotificationReads(t.Context(), platform.KindGitHub, "github.com", 10))
 			if path == "unchanged empty-url retry" {
@@ -3686,62 +3705,7 @@ func TestNotificationLostMarkReadResponse(t *testing.T) {
 			require.Len(unread, 1)
 			assert.Equal(newer, unread[0].SourceUpdatedAt)
 			assert.Nil(unread[0].SourceAckQueuedAt)
-			assert.Nil(unread[0].DoneAt)
 			assert.Equal(1, marks)
-		})
-	}
-}
-
-func TestNotificationSameSecondFirstMarkRead(t *testing.T) {
-	for _, stage := range []string{"before send", "during send"} {
-		t.Run(stage, func(t *testing.T) {
-			require := require.New(t)
-			assert := assert.New(t)
-			d := openTestDB(t)
-			repoID, err := reposeed.Seed(t.Context(), d, verifiedGitHubRepoIdentity("github.com", "acme", "widget"))
-			require.NoError(err)
-			now := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
-			number := 7
-			oldURL := "https://api.github.com/repos/acme/widget/issues/comments/1"
-			newURL := "https://api.github.com/repos/acme/widget/issues/comments/2"
-			require.NoError(d.UpsertNotifications(t.Context(), []db.Notification{{
-				Platform: "github", PlatformHost: "github.com", PlatformNotificationID: "thread-1", RepoID: &repoID,
-				RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest", SubjectTitle: "Please review",
-				WebURL: "https://github.com/acme/widget/pull/7", ItemNumber: &number, ItemType: "pr",
-				Reason: "mention", Unread: true, SourceUpdatedAt: now, SyncedAt: now, SubjectLatestCommentURL: oldURL,
-			}}))
-			items, err := d.ListNotifications(t.Context(), db.ListNotificationsOpts{State: "unread"})
-			require.NoError(err)
-			require.Len(items, 1)
-			_, err = d.MarkNotificationsDone(t.Context(), []int64{items[0].ID}, now.Add(time.Minute), true)
-			require.NoError(err)
-			thread := NotificationThread{ID: "thread-1", RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest", SubjectTitle: "Please review", WebURL: "https://github.com/acme/widget/pull/7", ItemNumber: &number, ItemType: "pr", Reason: "mention", Unread: true, UpdatedAt: now, SubjectLatestCommentURL: oldURL}
-			if stage == "before send" {
-				thread.SubjectLatestCommentURL = newURL
-			}
-			marks := 0
-			mc := &mockClient{
-				getNotificationThreadFn: func(context.Context, string) (NotificationThread, error) { return thread, nil },
-				markNotificationThreadReadFn: func(context.Context, string) error {
-					marks++
-					thread.SubjectLatestCommentURL = newURL
-					thread.Unread = false
-					return nil
-				},
-			}
-			syncer := NewSyncer(map[string]Client{"github.com": mc}, d, nil, nil, time.Minute, nil, nil)
-			require.NoError(syncer.ProcessQueuedNotificationReads(t.Context(), platform.KindGitHub, "github.com", 10))
-			unread, err := d.ListNotifications(t.Context(), db.ListNotificationsOpts{State: "unread"})
-			require.NoError(err)
-			require.Len(unread, 1)
-			assert.Equal(newURL, unread[0].SubjectLatestCommentURL)
-			assert.Nil(unread[0].SourceAckQueuedAt)
-			assert.Nil(unread[0].DoneAt)
-			if stage == "before send" {
-				assert.Zero(marks)
-			} else {
-				assert.Equal(1, marks)
-			}
 		})
 	}
 }

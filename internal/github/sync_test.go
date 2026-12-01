@@ -3623,7 +3623,7 @@ func TestRunNotificationSyncFiresCompletionHook(t *testing.T) {
 }
 
 func TestNotificationLostMarkReadResponse(t *testing.T) {
-	for _, path := range []string{"retry", "same-second changed-url retry", "unchanged empty-url retry", "before send", "during send", "upstream read", "post-ack activity"} {
+	for _, path := range []string{"retry", "same-second changed-url retry", "unchanged-url retry", "before send", "during send", "upstream read", "post-ack activity"} {
 		t.Run(path, func(t *testing.T) {
 			require := require.New(t)
 			assert := assert.New(t)
@@ -3637,7 +3637,7 @@ func TestNotificationLostMarkReadResponse(t *testing.T) {
 			}
 			number := 7
 			commentURL := ""
-			if path == "same-second changed-url retry" || path == "before send" || path == "during send" {
+			if path == "same-second changed-url retry" || path == "unchanged-url retry" || path == "before send" || path == "during send" {
 				commentURL = "https://api.github.com/repos/acme/widget/issues/comments/1"
 			}
 			require.NoError(d.UpsertNotifications(t.Context(), []db.Notification{{
@@ -3689,7 +3689,7 @@ func TestNotificationLostMarkReadResponse(t *testing.T) {
 						return nil
 					}
 					thread.UpdatedAt = newer
-					if commentURL != "" {
+					if commentURL != "" && path != "unchanged-url retry" {
 						thread.SubjectLatestCommentURL = "https://api.github.com/repos/acme/widget/issues/comments/2"
 					}
 					return context.DeadlineExceeded
@@ -3733,7 +3733,7 @@ func TestNotificationLostMarkReadResponse(t *testing.T) {
 			_, err = d.WriteDB().ExecContext(t.Context(), `UPDATE forge_notification_items SET source_ack_next_attempt_at = ? WHERE id = ?`, now, items[0].ID)
 			require.NoError(err)
 			require.NoError(syncer.ProcessQueuedNotificationReads(t.Context(), platform.KindGitHub, "github.com", 10))
-			if path == "unchanged empty-url retry" {
+			if path == "unchanged-url retry" {
 				assert.Equal(2, marks)
 				unread, err := d.ListNotifications(t.Context(), db.ListNotificationsOpts{State: "unread"})
 				require.NoError(err)

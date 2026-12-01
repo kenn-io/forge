@@ -887,7 +887,6 @@ func (s *Syncer) ProcessQueuedNotificationReads(ctx context.Context, kind platfo
 		if !current {
 			continue
 		}
-		notification.SourceAckUncertain = true
 		markRead := client.MarkNotificationThreadRead
 		if routed, ok := client.(routedNotificationReadMarker); ok {
 			markRead = func(ctx context.Context, threadID string) error {
@@ -1123,7 +1122,7 @@ func (s *Syncer) fetchAdvancedNotificationThread(
 	if err != nil {
 		return NotificationThread{}, false, fmt.Errorf("get notification thread %s for %s: %w", notification.PlatformNotificationID, host, err)
 	}
-	if remote.UpdatedAt.After(notification.SourceUpdatedAt) || (remote.UpdatedAt.Equal(notification.SourceUpdatedAt) && (notification.SourceAckUncertain || remote.Unread) && remote.SubjectLatestCommentURL != "" && remote.SubjectLatestCommentURL != notification.SubjectLatestCommentURL) {
+	if remote.UpdatedAt.After(notification.SourceUpdatedAt) || (remote.UpdatedAt.Equal(notification.SourceUpdatedAt) && remote.SubjectLatestCommentURL != "" && remote.SubjectLatestCommentURL != notification.SubjectLatestCommentURL) {
 		return remote, true, nil
 	}
 	return NotificationThread{}, false, nil

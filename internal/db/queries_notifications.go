@@ -112,7 +112,7 @@ func scanNotification(scanner interface{ Scan(dest ...any) error }) (Notificatio
 		&n.SubjectType, &n.SubjectTitle, &n.SubjectURL, &n.SubjectLatestCommentURL, &n.WebURL,
 		&itemNumber, &n.ItemType, &n.ItemAuthor, &n.Reason, &unread, &participating,
 		&sourceUpdatedAt, &lastRead, &syncedAt, &doneAt, &n.DoneReason,
-		&queuedAt, &readSyncedAt, &readGenerationAt, &n.SourceAckError, &n.SourceAckAttempts, &lastAttemptAt, &nextAttemptAt, &n.SourceAckUncertain,
+		&queuedAt, &readSyncedAt, &readGenerationAt, &n.SourceAckError, &n.SourceAckAttempts, &lastAttemptAt, &nextAttemptAt,
 	)
 	if err != nil {
 		return Notification{}, err
@@ -180,7 +180,7 @@ const notificationSelectColumns = `n.id, n.platform, n.platform_host, n.platform
 	n.item_number, n.item_type, n.item_author, n.reason, n.unread, n.participating,
 	n.source_updated_at, n.source_last_acknowledged_at, n.synced_at, n.done_at, n.done_reason,
 	n.source_ack_queued_at, n.source_ack_synced_at, n.source_ack_generation_at, n.source_ack_error, n.source_ack_attempts,
-	n.source_ack_last_attempt_at, n.source_ack_next_attempt_at, n.source_ack_uncertain`
+	n.source_ack_last_attempt_at, n.source_ack_next_attempt_at`
 
 func (d *DB) UpsertNotifications(ctx context.Context, notifications []Notification) error {
 	if len(notifications) == 0 {

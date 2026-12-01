@@ -2,11 +2,18 @@ package github
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 )
 
 type drainTimeoutsKey struct{}
+
+type drainTimeout struct {
+	repo     RepoRef
+	first    atomic.Pointer[error]
+	reported atomic.Bool
+}
 
 func withDrainTimeouts(ctx context.Context) context.Context {
 	return context.WithValue(ctx, drainTimeoutsKey{}, &sync.Map{})
@@ -18,6 +25,28 @@ func withDrainRepoTimeout(ctx context.Context, repo RepoRef) context.Context {
 		return ctx
 	}
 	key := repoFailKey(repo)
-	value, _ := timeouts.LoadOrStore(key, &atomic.Pointer[error]{})
-	return context.WithValue(ctx, repoResponseTimeoutKey{}, value.(*atomic.Pointer[error]))
+	value, _ := timeouts.LoadOrStore(key, &drainTimeout{repo: repo})
+	return context.WithValue(ctx, repoResponseTimeoutKey{}, &value.(*drainTimeout).first)
+}
+
+func recordWorkerTimeout(ctx context.Context, repo RepoRef, err error) {
+	timeouts := ctx.Value(drainTimeoutsKey{}).(*sync.Map)
+	if value, ok := timeouts.Load(repoFailKey(repo)); ok {
+		entry := value.(*drainTimeout)
+		if first := entry.first.Load(); first != nil && errors.Is(err, *first) {
+			entry.reported.Store(true)
+		}
+	}
+}
+
+func (s *Syncer) recordDrainTimeouts(ctx context.Context, state *runState) {
+	timeouts := ctx.Value(drainTimeoutsKey{}).(*sync.Map)
+	timeouts.Range(func(_, value any) bool {
+		entry := value.(*drainTimeout)
+		if timeout := entry.first.Load(); timeout != nil && !entry.reported.Load() {
+			s.recordRepoSync(entry.repo, *timeout)
+			s.recordRunError(state, entry.repo, *timeout, (*timeout).Error())
+		}
+		return true
+	})
 }

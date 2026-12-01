@@ -19,7 +19,7 @@ func testProviderTimeout(t *testing.T, mode string) {
 	t.Helper()
 	var stall atomic.Bool
 	stall.Store(true)
-	var silentCalls, healthyRequests atomic.Int32
+	var targetCalls, silentCalls, healthyRequests atomic.Int32
 	release := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
@@ -27,7 +27,12 @@ func testProviderTimeout(t *testing.T, mode string) {
 			healthyRequests.Add(1)
 		}
 		shouldStall := mode == "identity" && strings.HasSuffix(p, "/repos/acme/silent") ||
-			mode == "optional" && strings.HasSuffix(p, "/silent/releases")
+			mode == "optional" && strings.HasSuffix(p, "/silent/releases") ||
+			mode == "detail" && strings.HasSuffix(p, "/silent/pulls/1") ||
+			mode == "comment" && strings.HasSuffix(p, "/silent/issues/1/comments")
+		if shouldStall {
+			targetCalls.Add(1)
+		}
 		if stall.Load() && shouldStall {
 			silentCalls.Add(1)
 			select {
@@ -55,8 +60,18 @@ func testProviderTimeout(t *testing.T, mode string) {
 	client, err := NewClient(testTokenSource("token"), "github.com", nil, nil, WithBaseURLForTesting(server.URL))
 	require.NoError(t, err)
 	database := openTestDB(t)
-	_, err = reposeed.Seed(t.Context(), database, db.RepoIdentity{Platform: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(1), Owner: "acme", Name: "silent"})
+	repoID, err := reposeed.Seed(t.Context(), database, db.RepoIdentity{Platform: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(1), Owner: "acme", Name: "silent"})
 	require.NoError(t, err)
+	now := time.Now().UTC()
+	if mode == "detail" || mode == "comment" {
+		pr := &db.MergeRequest{RepoID: repoID, Number: 1, PlatformID: 11, State: "open", Title: "PR", CreatedAt: now, UpdatedAt: now, LastActivityAt: now}
+		if mode == "comment" {
+			pr.UpdatedAt = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+			pr.DetailFetchedAt = &now
+		}
+		_, err = database.UpsertMergeRequest(t.Context(), pr)
+		require.NoError(t, err)
+	}
 	repos := []RepoRef{{Owner: "acme", Name: "silent", PlatformHost: "github.com"}, {Owner: "acme", Name: "healthy", PlatformHost: "github.com"}}
 	syncer := NewSyncer(map[string]Client{"github.com": client}, database, nil, repos, time.Minute, nil, testBudget(1000))
 	t.Cleanup(syncer.Stop)
@@ -76,14 +91,17 @@ func testProviderTimeout(t *testing.T, mode string) {
 	require.NotNil(t, healthy)
 	require.NotNil(t, healthy.LastSyncCompletedAt)
 	require.Empty(t, healthy.LastSyncError)
-	stall.Store(false)
-	syncer.RunOnce(t.Context())
-	require.Empty(t, syncer.Status().RepoErrors)
+	if mode != "identity" {
+		stall.Store(false)
+		syncer.RunOnce(t.Context())
+		require.Empty(t, syncer.Status().RepoErrors)
+		require.Greater(t, targetCalls.Load(), int32(1))
+	}
 }
 
 func TestRunOnceReportsProviderTimeouts(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.
 	shortenBackgroundResponseTimeout(t)
-	for _, mode := range []string{"identity", "optional"} {
+	for _, mode := range []string{"identity", "optional", "detail", "comment"} {
 		t.Run(mode, func(t *testing.T) {
 			testProviderTimeout(t, mode)
 		})

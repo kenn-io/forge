@@ -101,8 +101,10 @@ func (d *DB) ReconcileDiscoveryArchives(ctx context.Context, repoIDs []int64, no
 	return d.EnsureDiscoveryArchives(ctx, repoIDs, now)
 }
 
-// StartFullArchives atomically promotes discovery archives, resumes paused archives, or retries transient failures; authentication blocks clear on promotion or resume.
-// An active full archive blocked on authentication must be paused before start clears the block.
+// StartFullArchives atomically promotes discovery archives, resumes paused
+// archives, or retries transient failures. Promotion and resume clear
+// authentication blocks. An active full archive with an authentication block
+// must be paused before start clears it.
 func (d *DB) StartFullArchives(ctx context.Context, repoIDs []int64, now time.Time) error {
 	repoIDs = normalizedArchiveRepoIDs(repoIDs)
 	now = now.UTC()

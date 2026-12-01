@@ -536,7 +536,7 @@ func TestArchiveStartFullPromotesDiscoveryAndPreservesResumedProgress(t *testing
 	_, err := d.WriteDB().ExecContext(ctx, `
 		UPDATE forge_archive_repos
 		SET maintenance_watermark = ?,
-			last_error_code = 'transient', last_error_detail = 'retry me', next_retry_at = ?
+			last_error_code = 'authentication_failed', last_error_detail = 'retry me', next_retry_at = ?
 		WHERE repo_id = ?`, now.Add(-time.Hour), now.Add(time.Hour), repoID)
 	require.NoError(err)
 	_, err = d.WriteDB().ExecContext(ctx, `

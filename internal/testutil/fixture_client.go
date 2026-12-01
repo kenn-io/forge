@@ -97,6 +97,11 @@ func (c *FixtureClient) ListNotifications(
 	return out, false, nil
 }
 
+func (c *FixtureClient) ListNotificationPage(ctx context.Context, opts ghclient.NotificationListOptions, _ string) (platformgithub.NotificationPage, error) {
+	threads, hasNext, err := c.ListNotifications(ctx, opts)
+	return platformgithub.NotificationPage{Threads: threads, HasNext: hasNext, ServerTime: time.Now().UTC()}, err
+}
+
 func (c *FixtureClient) MarkNotificationThreadRead(
 	_ context.Context, threadID string,
 ) error {

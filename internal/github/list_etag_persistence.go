@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/telemetry"
 	"go.kenn.io/forge/platform"
 	platformgithub "go.kenn.io/forge/platform/github"
 )
@@ -87,6 +88,21 @@ func observeIncompleteList(ctx context.Context, u *url.URL) {
 	if observed, ok := ctx.Value(listETagObservationsKey{}).(*listETagObservations); ok {
 		observed.set(u, nil)
 	}
+}
+
+func listRefusedBeforeAnyPage(ctx context.Context, kind string, err error) bool {
+	observed, ok := ctx.Value(listETagObservationsKey{}).(*listETagObservations)
+	if !ok || syncFailureReason(err) != telemetry.SyncReasonRateLimited {
+		return false
+	}
+	observed.mu.Lock()
+	defer observed.mu.Unlock()
+	for resource := range observed.etags {
+		if strings.HasPrefix(resource, kind+"?") {
+			return false
+		}
+	}
+	return true
 }
 
 // seedListETags restores the list validators saved before a restart.

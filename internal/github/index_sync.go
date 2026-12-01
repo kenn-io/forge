@@ -62,12 +62,8 @@ func (s *Syncer) indexSyncRepo(
 	var attemptedScope failScope
 	var failedScope failScope
 	var disabledScope failScope
-	// Failures caused by the local budget refusing a list fetch before
-	// any wire attempt. They fail the cycle but must not evict list
-	// ETags: nothing upstream was touched, so the cached validators are
-	// still correct and eviction would only add unconditional-refetch
-	// spend to an already-exhausted window.
-	var budgetRefusedScope failScope
+	// List reads refused before any page arrived keep their validators.
+	var refusedListScope failScope
 	var partialCause error
 
 	preferNativeStacks := s.preferGitHubNativeStacks.Load() &&
@@ -135,7 +131,9 @@ func (s *Syncer) indexSyncRepo(
 				disabledScope |= failMR
 				mrListBlocked = true
 			} else {
-				s.markRepoFailed(repo, failMR)
+				if !listRefusedBeforeAnyPage(ctx, "pulls", err) {
+					s.markRepoFailed(repo, failMR)
+				}
 				// The queue read does not depend on the pull list, so a
 				// failing list must not freeze queue state.
 				s.refreshQueuedPullRequests(detailCtx, repo, repoID)
@@ -334,7 +332,7 @@ func (s *Syncer) indexSyncRepo(
 				issueListUnchanged = true
 			} else if errors.Is(issueListErr, platform.ErrSyncBudgetExhausted) {
 				failedScope |= failIssues
-				budgetRefusedScope |= failIssues
+				refusedListScope |= failIssues
 				partialCause = retainSyncFailureCause(partialCause, issueListErr)
 			} else if s.recordRepositoryFeatureDisabled(
 				repo, platform.RepositoryFeatureIssues, issueListErr,
@@ -346,6 +344,9 @@ func (s *Syncer) indexSyncRepo(
 					"err", issueListErr,
 				)
 				failedScope |= failIssues
+				if listRefusedBeforeAnyPage(ctx, "issues", issueListErr) {
+					refusedListScope |= failIssues
+				}
 				partialCause = retainSyncFailureCause(partialCause, issueListErr)
 			}
 		} else {
@@ -472,10 +473,10 @@ func (s *Syncer) indexSyncRepo(
 		mrProbe.clear()
 	}
 
-	if evictScope := failedScope &^ budgetRefusedScope; evictScope != 0 {
+	if evictScope := failedScope &^ refusedListScope; evictScope != 0 {
 		// One or more per-item steps failed. Record which paths
 		// failed so the next cycle forces an unconditional refetch
-		// only for the affected list endpoints. Budget-refused list
+		// only for the affected list endpoints. Refused list
 		// fetches are excluded: their cached validators are intact.
 		s.markRepoFailed(repo, evictScope)
 	}

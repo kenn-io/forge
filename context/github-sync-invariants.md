@@ -29,6 +29,7 @@ live in [`notifications-in-activity.md`](./notifications-in-activity.md).
   dormant open items get daily checks; closed history stays out of routine
   polling. On conflicted (`dirty`) PRs, only queued/running checks keep CI due.
 - **ETags and 304s:**
+  - A list refused by rate limiting before any page arrives keeps its validator; a refusal after a page arrives evicts it.
   - `304 Not Modified` does not spend sync budget, but child reads still do.
   - Multi-page open lists use a single-item detector
     (`state=all&sort=updated&per_page=1`) persisted in `forge_http_etags` only

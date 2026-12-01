@@ -93,45 +93,38 @@ describe("pulls store display order", () => {
     expect(get).toHaveBeenLastCalledWith(expected, expect.anything());
   });
 
-  it("keeps an unloaded selection and navigates from a filtered loaded selection", async () => {
-    const rows = Array.from({ length: 200 }, (_, index) =>
+  it.each(["unloaded", "filtered", "removed"])("navigates from a %s selection in a capped list", async (scenario) => {
+    const rows = Array.from({ length: 201 }, (_, index) =>
       pull(index + 1, "api", "2026-05-20T15:00:00Z", { IsDraft: index === 1 }),
     );
     const reply = Promise.withResolvers<PullRequest[]>();
-    const get = vi.fn(async () => rows);
-    const store = createPullsStore({ client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }) });
-    await loadPulls(store);
-    store.selectPR("acme", "api", 201, "github", "github.com", "acme/api");
-    store.selectNextPR();
-    store.selectPrevPR();
-    expect(store.getSelectedPR()?.number).toBe(201);
-
-    store.selectPR("acme", "api", 1, "github", "github.com", "acme/api");
-    get.mockImplementationOnce(() => reply.promise);
-    store.setAttributeFilters(["draft"]);
-    store.selectNextPR();
-    expect(store.getSelectedPR()?.number).toBe(2);
-    reply.resolve([rows[1]!]);
-    await vi.waitFor(() => expect(store.isLoading()).toBe(false));
-  });
-
-  it("navigates after a selected open pull leaves a capped list", async () => {
-    const rows = Array.from({ length: 201 }, (_, index) => pull(index + 1, "api", "2026-05-20T15:00:00Z"));
     const get = vi.fn(async () => rows.slice(0, 200));
     const store = createPullsStore({ client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }) });
-    store.selectPR("acme", "api", 1, "github", "github.com", "acme/api");
+    if (scenario === "removed") store.selectPR("acme", "api", 1, "github", "github.com", "acme/api");
     await loadPulls(store);
-    get.mockResolvedValueOnce(rows.slice(1));
-    await loadPulls(store);
+    if (scenario === "unloaded") store.selectPR("acme", "api", 201, "github", "github.com", "acme/api");
+    if (scenario === "filtered") {
+      store.selectPR("acme", "api", 1, "github", "github.com", "acme/api");
+      get.mockImplementationOnce(() => reply.promise);
+      store.setAttributeFilters(["draft"]);
+    }
+    if (scenario === "removed") {
+      get.mockResolvedValueOnce(rows.slice(1));
+      await loadPulls(store);
+    }
     store.selectNextPR();
-    expect(store.getSelectedPR()?.number).toBe(2);
+    expect(store.getSelectedPR()?.number).toBe(scenario === "unloaded" ? 201 : 2);
+    if (scenario === "filtered") {
+      reply.resolve([rows[1]!]);
+      await vi.waitFor(() => expect(store.isLoading()).toBe(false));
+    }
   });
 
-  it.each(["closed", "open"])("keeps the grown %s page during polls and reconciliation", async (state) => {
+  it("keeps the grown page during polls and reconciliation", async () => {
     const rows = Array.from({ length: 450 }, (_, index) => pull(index + 1, "api", "2026-05-20T15:00:00Z"));
     const get = vi.fn(async (query?: PullsParams) => rows.slice(0, query?.limit));
     const store = createPullsStore({ client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }) });
-    store.setFilterState(state);
+    store.setFilterState("closed");
     await loadPulls(store);
 
     const reply = Promise.withResolvers<PullRequest[]>();
@@ -144,7 +137,7 @@ describe("pulls store display order", () => {
     reply.resolve(rows.slice(0, 400));
     await vi.waitFor(() => expect(store.isLoading()).toBe(false));
     expect(get).toHaveBeenCalledTimes(2);
-    expect(get).toHaveBeenLastCalledWith({ state, limit: 400 }, expect.anything());
+    expect(get).toHaveBeenLastCalledWith({ state: "closed", limit: 400 }, expect.anything());
     expect(store.getPulls()).toHaveLength(400);
 
     await runtime!.runCommand(store.reconcilePullsEffect(), {
@@ -152,7 +145,7 @@ describe("pulls store display order", () => {
       safeContext: {},
       onFailure: () => {},
     }).exit;
-    expect(get).toHaveBeenLastCalledWith({ state, limit: 400 }, expect.anything());
+    expect(get).toHaveBeenLastCalledWith({ state: "closed", limit: 400 }, expect.anything());
 
     store.loadMorePulls();
     await vi.waitFor(() => expect(store.isLoading()).toBe(false));

@@ -405,3 +405,69 @@ func TestRunOnceGraphQLWaitKeepsSuccessfulSync(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, saved, 6)
 }
+
+func TestManualSyncGraphQLDuringWait(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		scoped bool
+		queued bool
+		mixed  bool
+	}{
+		{"full", false, false, false},
+		{"scoped", true, false, false},
+		{"queued full", false, true, false},
+		{"queued scoped", true, true, false},
+		{"queued scoped with scheduled full", true, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			d := openTestDB(t)
+			now := time.Now().UTC()
+			repo := RepoRef{Owner: "owner", Name: "repo", PlatformHost: "github.com", Key: platform.RepositoryIDKey(testRepoID("owner", "repo"))}
+			_, err := reposeed.Seed(ctx, d, db.RepoIdentity{Platform: "github", PlatformHost: repo.PlatformHost, Key: repo.Key, Owner: repo.Owner, Name: repo.Name})
+			require.NoError(t, err)
+			registry := NewQuotaRegistry()
+			registry.observeGraphQLWait(quotaTestApp, http.Header{"Retry-After": {"120"}}, http.StatusForbidden)
+			started, release := make(chan struct{}), make(chan struct{})
+			var lists atomic.Int32
+			mock := &mockClient{listOpenPRsFn: func(context.Context, string, string) ([]*gh.PullRequest, error) {
+				count := lists.Add(1)
+				if tc.queued && count == 1 {
+					close(started)
+					<-release
+				}
+				return []*gh.PullRequest{buildOpenPR(1, now.Add(time.Duration(count)*time.Second))}, nil
+			}, listOpenIssuesErr: notModifiedErr()}
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"data":{"repository":{"pullRequests":{"totalCount":0,"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}`))
+			}))
+			t.Cleanup(server.Close)
+			syncer := NewSyncer(map[string]Client{"github.com": mock}, d, nil, []RepoRef{repo}, time.Minute, nil, nil)
+			t.Cleanup(syncer.Stop)
+			syncer.SetFetchers(map[string]*GraphQLFetcher{"github.com": NewGraphQLFetcher(testTokenSource("token"), "github.com", nil, nil, WithGraphQLEndpointForTesting(server.URL), WithGraphQLQuotaAccounting(registry, quotaTestApp))})
+			if tc.queued {
+				if tc.mixed {
+					go syncer.runOnce(ctx, false, nil, []RepoRef{repo})
+				} else {
+					go syncer.RunOnce(ctx)
+				}
+				<-started
+			}
+			if tc.scoped {
+				require.True(t, syncer.TriggerRunForRepos(ctx, []RepoRef{repo}))
+			} else {
+				require.True(t, syncer.TriggerRun(ctx))
+			}
+			if tc.queued {
+				if tc.mixed {
+					syncer.RunOnce(ctx)
+				}
+				close(release)
+			}
+			assert.Eventually(t, func() bool { return calls.Load() > 0 }, 5*time.Second, 10*time.Millisecond)
+		})
+	}
+}

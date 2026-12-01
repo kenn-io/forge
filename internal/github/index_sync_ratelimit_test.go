@@ -98,8 +98,12 @@ func TestListRateLimitRefusalKeepsValidator(t *testing.T) {
 func newLargeListSyncer(t *testing.T, srv *largeListServer, d *db.DB, repo RepoRef) (Client, *Syncer) {
 	t.Helper()
 	handler := srv.handler(t)
+	endpoint := srv.endpoint
+	if endpoint == "" {
+		endpoint = "pulls"
+	}
 	newClient := newRateLimitTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v3/repos/acme/widget/pulls" {
+		if r.URL.Path == "/api/v3/repos/acme/widget/"+endpoint {
 			handler.ServeHTTP(w, r)
 			return
 		}
@@ -111,6 +115,27 @@ func newLargeListSyncer(t *testing.T, srv *largeListServer, d *db.DB, repo RepoR
 	})
 	client := newClient()
 	return client, NewSyncer(map[string]Client{"github.com": client}, d, nil, []RepoRef{repo}, time.Hour, nil, nil)
+}
+
+func TestPaginatedListPageTwoRateLimitEvictsValidator(t *testing.T) {
+	for _, endpoint := range []string{"pulls", "issues"} {
+		t.Run(endpoint, func(t *testing.T) {
+			require := require.New(t)
+			srv := &largeListServer{endpoint: endpoint}
+			repo := RepoRef{Owner: "acme", Name: "widget", PlatformHost: "github.com"}
+			_, syncer := newLargeListSyncer(t, srv, openTestDB(t), repo)
+			require.NoError(syncer.syncRepo(t.Context(), repo))
+			require.NoError(syncer.syncRepo(t.Context(), repo))
+
+			srv.generation.Add(1)
+			srv.rateLimitPage2.Store(true)
+			require.Error(syncer.syncRepo(t.Context(), repo))
+			srv.rateLimitPage2.Store(false)
+			pages := srv.listPages.Load()
+			require.NoError(syncer.syncRepo(t.Context(), repo))
+			require.Equal(pages+2, srv.listPages.Load())
+		})
+	}
 }
 
 func TestPaginatedListRateLimitKeepsRestoredDetector(t *testing.T) {

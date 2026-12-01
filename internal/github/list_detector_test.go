@@ -21,6 +21,7 @@ import (
 // rateLimit refuses every read; quotaReset makes page 1 spend the last of
 // the quota until that Unix time.
 type largeListServer struct {
+	endpoint       string
 	generation     atomic.Int64
 	failList       atomic.Bool
 	failPage2      atomic.Bool
@@ -34,9 +35,13 @@ type largeListServer struct {
 
 func (s *largeListServer) handler(t *testing.T) http.Handler {
 	t.Helper()
+	endpoint := s.endpoint
+	if endpoint == "" {
+		endpoint = "pulls"
+	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v3/repos/acme/widget/pulls" {
+		if r.URL.Path != "/api/v3/repos/acme/widget/"+endpoint {
 			assert.Failf(t, "unexpected path", "%s", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
 			return

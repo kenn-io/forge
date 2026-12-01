@@ -292,7 +292,10 @@ func (s *Syncer) syncNotificationsForIdentity(
 	startedAt time.Time,
 ) error {
 	platformName := string(kind)
-	fullSync := false
+	// A missing in-memory validator can mean the stored watermark predates
+	// server-time watermarks. Read the full list before trusting it.
+	validator := s.notificationValidator(bucket)
+	fullSync := validator == ""
 	var since *time.Time
 	for _, repo := range repos {
 		watermark, err := s.db.GetNotificationSyncWatermark(
@@ -331,7 +334,7 @@ func (s *Syncer) syncNotificationsForIdentity(
 	// stay unconditional because they exist to observe read-state changes a
 	// validator may not reflect.
 	var firstParticipating *platformgithub.NotificationPage
-	if ifModifiedSince := s.notificationValidator(bucket); !fullSync && ifModifiedSince != "" {
+	if ifModifiedSince := validator; !fullSync && ifModifiedSince != "" {
 		page, err := lister(ctx, NotificationListOptions{
 			All: true, Participating: true, Since: since, Page: 1,
 		}, ifModifiedSince)

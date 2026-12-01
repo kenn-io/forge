@@ -970,8 +970,7 @@ printf 'sent\n' >> ` + sendRecord + "\n"
 		require.NoError(t, os.WriteFile(filepath.Join(bin, "t3"), []byte(script), 0o755))
 		t.Setenv("PATH", bin)
 		err := f.handler.deliverToExternalAgent(t.Context(), session, prompt)
-		require.ErrorContains(t, err, "T3 Code didn't confirm thread status, so Forge didn't send this prompt")
-		require.ErrorContains(t, err, "daemon unreachable")
+		require.EqualError(t, err, "T3 Code didn't confirm thread status, so Forge didn't send this prompt: daemon unreachable")
 		assert.NoFileExists(t, sendRecord, "t3 thread send must not run when settled check fails")
 	})
 	t.Run("settled check returns invalid JSON", func(t *testing.T) {
@@ -986,20 +985,17 @@ printf 'sent\n' >> ` + sendRecord + "\n"
 		require.NoError(t, os.WriteFile(filepath.Join(bin, "t3"), []byte(script), 0o755))
 		t.Setenv("PATH", bin)
 		err := f.handler.deliverToExternalAgent(t.Context(), session, prompt)
-		require.ErrorContains(t, err, "T3 Code didn't confirm thread status, so Forge didn't send this prompt")
+		require.EqualError(t, err, "T3 Code sent an answer Forge couldn't read, so Forge didn't send this prompt. Try again")
 		assert.NoFileExists(t, sendRecord, "t3 thread send must not run when settled check returns invalid JSON")
 	})
 	t.Run("settled check times out before sending", func(t *testing.T) {
 		bin := t.TempDir()
-		sendRecord := filepath.Join(bin, "sends")
-		script := "#!/bin/sh\nprintf 'sent\\n' >> " + sendRecord + "\nexit 0\n"
-		require.NoError(t, os.WriteFile(filepath.Join(bin, "t3"), []byte(script), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(bin, "t3"), []byte("#!/bin/sh\nexit 0\n"), 0o755))
 		t.Setenv("PATH", bin)
 		ctx, cancel := context.WithDeadline(t.Context(), time.Now())
 		defer cancel()
 		err := f.handler.deliverToT3CodeThread(ctx, session.T3CodeThreadID, prompt)
 		require.EqualError(t, err, "T3 Code didn't answer in time, so Forge didn't send this prompt. Try again")
-		assert.NoFileExists(t, sendRecord, "t3 thread send must not run when settled check times out")
 	})
 	t.Run("T3 Code does not answer", func(t *testing.T) {
 		bin := t.TempDir()

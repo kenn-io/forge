@@ -275,19 +275,47 @@ func (d *DB) DeleteEndedUnadoptedExternalAgentSessions(ctx context.Context, ende
 	return nil
 }
 
+// ExternalAgentTranscriptLimit pairs an external agent session with the byte
+// length to freeze when its T3 Code thread unlinks.
+type ExternalAgentTranscriptLimit struct {
+	Agent     string
+	SessionID string
+	Bytes     int64
+}
+
 // UnlinkT3CodeThread permanently marks a T3 Code thread's Forge bridge link as
-// broken. Repeated calls are no-ops and preserve the original unlinked_at.
-func (d *DB) UnlinkT3CodeThread(ctx context.Context, threadID string, at time.Time) error {
+// broken and freezes each provided session's transcript byte limit in one
+// transaction. Repeated calls preserve the original unlinked_at and byte limit.
+func (d *DB) UnlinkT3CodeThread(
+	ctx context.Context, threadID string, at time.Time, limits ...ExternalAgentTranscriptLimit,
+) error {
 	if threadID == "" {
 		return nil
 	}
-	_, err := d.rwExecContext(ctx, `
+	tx, err := d.rw.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin unlink t3code thread: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, limit := range limits {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE forge_external_agent_sessions
+			SET unlinked_transcript_bytes = ?
+			WHERE agent = ? AND session_id = ? AND unlinked_transcript_bytes IS NULL`,
+			limit.Bytes, limit.Agent, limit.SessionID,
+		); err != nil {
+			return fmt.Errorf("freeze unlinked session transcript: %w", err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `
 		INSERT OR IGNORE INTO forge_unlinked_t3code_threads (t3code_thread_id, unlinked_at)
 		VALUES (?, ?)`,
 		threadID, at.UTC(),
-	)
-	if err != nil {
+	); err != nil {
 		return fmt.Errorf("unlink t3code thread: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit unlink t3code thread: %w", err)
 	}
 	return nil
 }
@@ -310,20 +338,4 @@ func (d *DB) IsT3CodeThreadUnlinked(ctx context.Context, threadID string) (bool,
 		return false, fmt.Errorf("check unlinked t3code thread: %w", err)
 	}
 	return true, nil
-}
-
-// SetExternalAgentSessionTranscriptLimit freezes how many bytes of the
-// session's transcript file a detached read-only mirror may read. Once set,
-// later calls leave the original limit unchanged.
-func (d *DB) SetExternalAgentSessionTranscriptLimit(ctx context.Context, agent, sessionID string, bytes int64) error {
-	_, err := d.rwExecContext(ctx, `
-		UPDATE forge_external_agent_sessions
-		SET unlinked_transcript_bytes = ?
-		WHERE agent = ? AND session_id = ? AND unlinked_transcript_bytes IS NULL`,
-		bytes, agent, sessionID,
-	)
-	if err != nil {
-		return fmt.Errorf("set external agent session transcript limit: %w", err)
-	}
-	return nil
 }

@@ -327,18 +327,15 @@ func (f *acpMirrorFollower) delivered(command ACPCommand) (bool, error) {
 }
 
 func (f *acpMirrorFollower) command(command ACPCommand, status ACPMirrorStatus) error {
+	if status.UnlinkedError != nil && command.Type != "dismiss_error" {
+		return status.UnlinkedError
+	}
 	switch command.Type {
 	case "prompt", "cancel":
 	case "dismiss_error":
 		return nil
 	default:
-		if status.UnlinkedError != nil {
-			return status.UnlinkedError
-		}
 		return ACPMirrorRefusalError(fmt.Sprintf("%q is not available while this agent runs outside Forge", command.Type))
-	}
-	if status.UnlinkedError != nil {
-		return status.UnlinkedError
 	}
 	if !status.Writable {
 		return ErrACPMirrorReadOnly

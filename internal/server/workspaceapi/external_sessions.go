@@ -443,6 +443,7 @@ func (s *Handler) unlinkT3CodeThread(ctx context.Context, threadID string) error
 	if err != nil {
 		return fmt.Errorf("list sessions for t3code thread: %w", err)
 	}
+	limits := make([]db.ExternalAgentTranscriptLimit, 0, len(sessions))
 	for _, session := range sessions {
 		if session.UnlinkedTranscriptBytes != nil {
 			continue
@@ -453,11 +454,13 @@ func (s *Handler) unlinkT3CodeThread(ctx context.Context, threadID string) error
 				size = info.Size()
 			}
 		}
-		if err := s.db.SetExternalAgentSessionTranscriptLimit(ctx, session.Agent, session.SessionID, size); err != nil {
-			slog.Warn("freeze unlinked session transcript", "agent", session.Agent, "err", err)
-		}
+		limits = append(limits, db.ExternalAgentTranscriptLimit{
+			Agent:     session.Agent,
+			SessionID: session.SessionID,
+			Bytes:     size,
+		})
 	}
-	if err := s.db.UnlinkT3CodeThread(ctx, threadID, time.Now()); err != nil {
+	if err := s.db.UnlinkT3CodeThread(ctx, threadID, time.Now(), limits...); err != nil {
 		return err
 	}
 	broadcast := make(map[string]struct{})
@@ -819,9 +822,20 @@ const errT3CodeStop = localruntime.ACPMirrorRefusalError("this agent runs in a T
 const errT3CodeSubagent = localruntime.ACPMirrorRefusalError("this agent ran as a T3 Code subagent; continue in its parent thread in T3 Code")
 
 // errT3CodeUnlinked refuses input once a T3 Code thread's bridge link broke.
-const errT3CodeUnlinked = localruntime.ACPMirrorRefusalError("this chat's T3 Code thread was settled; start a new chat in Forge to continue")
+const errT3CodeUnlinked = localruntime.ACPMirrorRefusalError("this chat is disconnected from T3 Code; start a new chat in Forge to continue")
 
 var errT3CLINotFound = errors.New("t3 isn't on the Forge daemon's PATH, so Forge can't send this prompt to the agent's T3 Code thread")
+
+type t3ThreadCheckError struct {
+	stderr string
+	err    error
+}
+
+func (e *t3ThreadCheckError) Error() string {
+	return "t3 thread show: " + e.stderr
+}
+
+func (e *t3ThreadCheckError) Unwrap() error { return e.err }
 
 // isT3CodeSubagentThread reports whether threadID names a T3 Code child thread
 // (a delegated task or provider subagent).
@@ -849,7 +863,11 @@ func (s *Handler) deliverToT3CodeThread(ctx context.Context, thread string, comm
 		if errors.Is(err, context.DeadlineExceeded) {
 			return errors.New("T3 Code didn't answer in time, so Forge didn't send this prompt. Try again")
 		}
-		return fmt.Errorf("T3 Code didn't confirm thread status, so Forge didn't send this prompt: %w", err)
+		if checkErr, ok := errors.AsType[*t3ThreadCheckError](err); ok && checkErr.stderr != "" {
+			return fmt.Errorf("T3 Code didn't confirm thread status, so Forge didn't send this prompt: %s", checkErr.stderr)
+		}
+		slog.Warn("check t3code thread settled state before delivery", "thread_id", thread, "err", err)
+		return errors.New("T3 Code sent an answer Forge couldn't read, so Forge didn't send this prompt. Try again")
 	}
 	if settled {
 		if unlinkErr := s.unlinkT3CodeThread(ctx, thread); unlinkErr != nil {
@@ -873,7 +891,7 @@ func checkT3CodeThreadSettled(ctx context.Context, thread string) (bool, error) 
 		}
 		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 			if message := strings.TrimSpace(string(exitErr.Stderr)); message != "" {
-				return false, fmt.Errorf("t3 thread show: %s", message)
+				return false, &t3ThreadCheckError{stderr: message, err: err}
 			}
 		}
 		return false, err

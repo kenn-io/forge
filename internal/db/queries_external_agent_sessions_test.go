@@ -183,12 +183,15 @@ func TestUnlinkT3CodeThreadAndDeleteWorkspaceBreakLink(t *testing.T) {
 	require.NoError(err)
 	assert.False(unlinked)
 
-	// Unlinking threadA marks both existing and later sessions on threadA
-	// unlinked without affecting threadB.
-	require.NoError(database.UnlinkT3CodeThread(ctx, threadA, time.Now()))
-	require.NoError(database.SetExternalAgentSessionTranscriptLimit(ctx, "claude", "s1", 128))
+	// Unlinking threadA freezes its transcript limit and marks both existing
+	// and later sessions on threadA unlinked without affecting threadB.
+	require.NoError(database.UnlinkT3CodeThread(ctx, threadA, time.Now(), ExternalAgentTranscriptLimit{
+		Agent: "claude", SessionID: "s1", Bytes: 128,
+	}))
 	// A second call must keep the original frozen byte limit.
-	require.NoError(database.SetExternalAgentSessionTranscriptLimit(ctx, "claude", "s1", 512))
+	require.NoError(database.UnlinkT3CodeThread(ctx, threadA, time.Now(), ExternalAgentTranscriptLimit{
+		Agent: "claude", SessionID: "s1", Bytes: 512,
+	}))
 
 	require.NoError(database.RecordExternalAgentSession(ctx, ExternalAgentSession{
 		Agent: "claude", SessionID: "s1-later", CWD: "/work/a", T3CodeThreadID: threadA,

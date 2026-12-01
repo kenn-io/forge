@@ -426,7 +426,7 @@ func TestClassifyProviderStartFailure(t *testing.T) {
 	}
 }
 
-func TestProviderStartRetryAfterIsHonoredWithoutCap(t *testing.T) {
+func TestProviderStartRetryAfterKeepsThrottleDeadlineAndCapsRecoveryWait(t *testing.T) {
 	assert := assert.New(t)
 	now := time.Date(2026, 3, 4, 10, 0, 0, 0, time.UTC)
 	for _, delay := range []time.Duration{-time.Minute, 0, 2 * time.Minute, 2 * time.Hour} {
@@ -439,11 +439,16 @@ func TestProviderStartRetryAfterIsHonoredWithoutCap(t *testing.T) {
 			}
 			failure := classifyProviderStartFailure(err, now)
 			assert.True(failure.transient)
+			assert.Equal(deadline, failure.resetAt, "the host throttle keeps the full provider deadline")
 			if delay <= 0 {
 				assert.Equal(now.Add(providerStartRetryInitial), nextProviderStartAttempt(now, failure, 0))
 				assert.Equal(now.Add(2*providerStartRetryInitial), nextProviderStartAttempt(now, failure, 1))
 			} else {
-				assert.Equal(deadline, nextProviderStartAttempt(now, failure, 0))
+				want := deadline
+				if delay > providerStartResetMax {
+					want = now.Add(providerStartResetMax)
+				}
+				assert.Equal(want, nextProviderStartAttempt(now, failure, 0))
 			}
 		})
 	}

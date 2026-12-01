@@ -33,7 +33,7 @@ test("the repositories page marks only the private repository", async ({ page })
 });
 
 test("settings marks private repositories and shows nothing for unknown privacy", async ({ page }) => {
-  await page.goto("/settings");
+  await page.goto("/settings?section=settings-repositories");
   const row = (name: string) => page.locator(".repo-row", { hasText: `acme/${name}` });
 
   await expect(row("tools").getByRole("img", lock)).toBeVisible();

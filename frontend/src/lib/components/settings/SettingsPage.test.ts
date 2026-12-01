@@ -294,7 +294,7 @@ describe("SettingsPage", () => {
     expect(await screen.findByText("Providers")).toBeTruthy();
     expect(screen.getByText("Workflow")).toBeTruthy();
     expect(screen.getByText("Workspace")).toBeTruthy();
-    expect(screen.getByText("Navigation")).toBeTruthy();
+    expect(screen.getByText("General")).toBeTruthy();
     expect(screen.getByText("System", { selector: ".kit-settings__group-title" })).toBeTruthy();
     expect(screen.queryByText("Hub policy")).toBeNull();
   });

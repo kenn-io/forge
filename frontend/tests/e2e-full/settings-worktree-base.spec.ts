@@ -44,7 +44,7 @@ test("local clone editor opens from the row gear and saves a valid path", async 
   git(localRepo, "init");
   git(localRepo, "remote", "add", "origin", "https://github.com/acme/widgets.git");
 
-  await page.goto(`${isolatedServer!.info.base_url}/settings`);
+  await page.goto(`${isolatedServer!.info.base_url}/settings?section=settings-repositories`);
   await page.locator(".settings-page").waitFor({ state: "visible", timeout: 10_000 });
 
   const row = page.locator(".repo-row", { hasText: "acme/widgets" });
@@ -96,7 +96,7 @@ test("local clone editor opens from the row gear and saves a valid path", async 
 });
 
 test("local clone editor keeps its draft open after a validation failure", async ({ page }) => {
-  await page.goto(`${isolatedServer!.info.base_url}/settings`);
+  await page.goto(`${isolatedServer!.info.base_url}/settings?section=settings-repositories`);
   await page.locator(".settings-page").waitFor({ state: "visible", timeout: 10_000 });
 
   const row = page.locator(".repo-row", { hasText: "acme/widgets" });

@@ -796,7 +796,7 @@ const cases: CaptureCase[] = [
   {
     name: "settings-overview",
     theme: "light",
-    path: "/settings",
+    path: "/settings?section=settings-repositories",
     readySelector: ".settings-page",
     readyText: "Repositories",
     requiredSelector: ".settings-panel:not([hidden])",
@@ -807,7 +807,7 @@ const cases: CaptureCase[] = [
   {
     name: "settings-overview",
     theme: "dark",
-    path: "/settings",
+    path: "/settings?section=settings-repositories",
     readySelector: ".settings-page",
     readyText: "Repositories",
     requiredSelector: ".settings-panel:not([hidden])",

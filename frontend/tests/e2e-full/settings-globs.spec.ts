@@ -40,7 +40,7 @@ test.afterEach(async () => {
 });
 
 test("settings shows glob match counts and refresh updates tracked repos", async ({ page }) => {
-  await page.goto(`${isolatedServer!.info.base_url}/settings`);
+  await page.goto(`${isolatedServer!.info.base_url}/settings?section=settings-repositories`);
 
   await page.locator(".settings-page").waitFor({ state: "visible", timeout: 10_000 });
   await expect(page.getByRole("button", { name: /^Select repository:/ })).not.toBeAttached();
@@ -71,7 +71,7 @@ test("settings shows glob match counts and refresh updates tracked repos", async
   await expect(page.getByRole("option", { name: /roborev-dev\/worker/ })).toBeVisible();
   await page.keyboard.press("Escape");
 
-  await page.goto(`${isolatedServer!.info.base_url}/settings`);
+  await page.goto(`${isolatedServer!.info.base_url}/settings?section=settings-repositories`);
   await page.locator(".settings-page").waitFor({ state: "visible", timeout: 10_000 });
   await row.getByRole("button", { name: "Refresh" }).click();
 
@@ -98,7 +98,7 @@ test("settings shows glob match counts and refresh updates tracked repos", async
 });
 
 test("settings imports a selected subset from a repository glob", async ({ page }) => {
-  await page.goto(`${isolatedServer!.info.base_url}/settings`);
+  await page.goto(`${isolatedServer!.info.base_url}/settings?section=settings-repositories`);
   await page.locator(".settings-page").waitFor({ state: "visible", timeout: 10_000 });
   await expect(page.getByRole("button", { name: /^Select repository:/ })).not.toBeAttached();
 
@@ -135,7 +135,7 @@ test("settings imports a selected subset from a repository glob", async ({ page 
   await expect(selector).toContainText("import-lab/api");
   await expect(selector).toHaveAttribute("aria-label", "Select repository: github/github.com/import-lab/api");
 
-  await page.goto(`${isolatedServer!.info.base_url}/settings`);
+  await page.goto(`${isolatedServer!.info.base_url}/settings?section=settings-repositories`);
   await page.locator(".settings-page").waitFor({ state: "visible", timeout: 10_000 });
   if (!api) throw new Error("settings-globs API context not initialized");
   const settingsResponse = await api.get("/api/v1/settings");
@@ -196,7 +196,7 @@ test("repository import reconciles a bulk add when the committed response is los
   );
 
   try {
-    await page.goto(`${isolatedServer!.info.base_url}/settings`);
+    await page.goto(`${isolatedServer!.info.base_url}/settings?section=settings-repositories`);
     await page.locator(".settings-page").waitFor({ state: "visible", timeout: 10_000 });
     await page.getByRole("button", { name: "Add repositories…" }).click();
     const dialog = page.getByRole("dialog", { name: "Add repositories" });
@@ -231,7 +231,7 @@ test("settings promotes a glob match to a persisted exact repo with a local clon
   git(localRepo, "init");
   git(localRepo, "remote", "add", "origin", "https://github.com/roborev-dev/kenn-forge.git");
 
-  await page.goto(`${isolatedServer!.info.base_url}/settings`);
+  await page.goto(`${isolatedServer!.info.base_url}/settings?section=settings-repositories`);
   await page.locator(".settings-page").waitFor({ state: "visible", timeout: 10_000 });
 
   const globRow = page.locator(".repo-row", { hasText: "roborev-dev/*" });
@@ -285,7 +285,7 @@ test("settings promotes a glob match to a persisted exact repo with a local clon
 });
 
 test("settings rolls back a promoted glob match when the local clone path is invalid", async ({ page }) => {
-  await page.goto(`${isolatedServer!.info.base_url}/settings`);
+  await page.goto(`${isolatedServer!.info.base_url}/settings?section=settings-repositories`);
   await page.locator(".settings-page").waitFor({ state: "visible", timeout: 10_000 });
 
   const globRow = page.locator(".repo-row", { hasText: "roborev-dev/*" });
@@ -360,7 +360,7 @@ test("settings keeps a surviving promoted repository visible when rollback fails
     { times: 1 },
   );
 
-  await page.goto(`${isolatedServer!.info.base_url}/settings`);
+  await page.goto(`${isolatedServer!.info.base_url}/settings?section=settings-repositories`);
   await page.locator(".settings-page").waitFor({ state: "visible", timeout: 10_000 });
   const globRow = page.locator(".repo-row", { hasText: "roborev-dev/*" });
   await globRow.getByRole("button", { name: "Promote glob repository roborev-dev/*" }).click();
@@ -546,7 +546,7 @@ test("repository import can hide forks and private repositories before adding", 
     });
   });
 
-  await page.goto(`${isolatedServer!.info.base_url}/settings`);
+  await page.goto(`${isolatedServer!.info.base_url}/settings?section=settings-repositories`);
   await page.locator(".settings-page").waitFor({ state: "visible", timeout: 10_000 });
 
   await page.getByRole("button", { name: "Add repositories…" }).click();
@@ -581,7 +581,7 @@ test("repository import can hide forks and private repositories before adding", 
 });
 
 test("repository import previews and adds Forgejo and Gitea repositories through the API", async ({ page }) => {
-  await page.goto(`${isolatedServer!.info.base_url}/settings`);
+  await page.goto(`${isolatedServer!.info.base_url}/settings?section=settings-repositories`);
   await page.locator(".settings-page").waitFor({ state: "visible", timeout: 10_000 });
   await page.getByRole("button", { name: "Add repositories…" }).click();
   const dialog = page.getByRole("dialog", { name: "Add repositories" });
@@ -685,7 +685,7 @@ test("repository import previews and adds Forgejo and Gitea repositories through
 });
 
 test("repository import traps keyboard focus inside the dialog", async ({ page }) => {
-  await page.goto(`${isolatedServer!.info.base_url}/settings`);
+  await page.goto(`${isolatedServer!.info.base_url}/settings?section=settings-repositories`);
   await page.locator(".settings-page").waitFor({ state: "visible", timeout: 10_000 });
 
   await page.getByRole("button", { name: "Add repositories…" }).click();
@@ -701,7 +701,7 @@ test("repository import traps keyboard focus inside the dialog", async ({ page }
 });
 
 test("repository import clears stale preview results after failed preview", async ({ page }) => {
-  await page.goto(`${isolatedServer!.info.base_url}/settings`);
+  await page.goto(`${isolatedServer!.info.base_url}/settings?section=settings-repositories`);
   await page.locator(".settings-page").waitFor({ state: "visible", timeout: 10_000 });
 
   await page.getByRole("button", { name: "Add repositories…" }).click();
@@ -775,7 +775,7 @@ test("repository import ignores older preview responses", async ({ page }) => {
     });
   });
 
-  await page.goto(`${isolatedServer!.info.base_url}/settings`);
+  await page.goto(`${isolatedServer!.info.base_url}/settings?section=settings-repositories`);
   await page.locator(".settings-page").waitFor({ state: "visible", timeout: 10_000 });
   await page.getByRole("button", { name: "Add repositories…" }).click();
   const dialog = page.getByRole("dialog", { name: "Add repositories" });

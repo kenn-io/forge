@@ -425,14 +425,14 @@ describe("OnboardingFlow", () => {
     const callbacks = renderFlow(storeFixture().stores);
 
     await fireEvent.click(screen.getByRole("button", { name: "Configure GitHub" }));
-    expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith("/settings");
+    expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith("/settings?section=settings-repositories");
     mocks.navigate.mockClear();
 
     await fireEvent.click(screen.getByRole("button", { name: "Configure Forgejo" }));
 
     expect(callbacks.onDismiss).not.toHaveBeenCalled();
     expect(callbacks.onComplete).not.toHaveBeenCalled();
-    expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith("/settings");
+    expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith("/settings?section=settings-repositories");
   });
 
   it("discovers repositories with a verified token when gh is missing", async () => {
@@ -1045,7 +1045,7 @@ describe("OnboardingFlow", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Configure repositories in Settings" }));
 
     expect(callbacks.onDismiss).not.toHaveBeenCalled();
-    expect(mocks.navigate).toHaveBeenCalledWith("/settings");
+    expect(mocks.navigate).toHaveBeenCalledWith("/settings?section=settings-repositories");
   });
 
   it("shows pull loading failures instead of an empty successful result", async () => {

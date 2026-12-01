@@ -26,6 +26,41 @@ describe("settings sidebar search", () => {
     mounted = null;
   });
 
+  it("opens repository settings from the pull list", async () => {
+    await page.viewport(1280, 900);
+    mounted = await mountBrowserApp("/pulls");
+    await page.getByRole("button", { name: "+ Add repository" }).click();
+    await expect.element(page.getByRole("heading", { name: "Repositories", exact: true })).toBeVisible();
+  });
+
+  it("puts general settings first and opens the existing section links", async () => {
+    await page.viewport(1280, 900);
+    mounted = await mountBrowserApp("/settings");
+    await vi.waitFor(() => expect(navLabels()).toHaveLength(13), WAIT);
+    expect(document.querySelector(".kit-settings__group-title")?.textContent?.trim()).toBe("General");
+    expect(navLabels().slice(0, 2)).toEqual(["Appearance", "Visible modes"]);
+    await expect.element(page.getByRole("heading", { name: "Appearance", exact: true })).toBeVisible();
+
+    const search = document.querySelector<HTMLInputElement>(".kit-settings__sidebar-header input[type='search']")!;
+    search.value = "visible modes";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    await vi.waitFor(() => expect(navLabels()).toEqual(["Visible modes"]), WAIT);
+    await expect.element(page.getByRole("heading", { name: "Visible modes", exact: true })).toBeVisible();
+
+    search.value = "navigation";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    await vi.waitFor(() => expect(navLabels()).toEqual(["Appearance", "Visible modes"]), WAIT);
+
+    for (const [section, title] of [
+      ["settings-modes", "Visible modes"],
+      ["settings-appearance", "Appearance"],
+    ] as const) {
+      mounted.unmount();
+      mounted = await mountBrowserApp(`/settings?section=${section}`);
+      await expect.element(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
+    }
+  });
+
   it("opens workspace behavior and terminal controls together", async () => {
     await page.viewport(1280, 900);
     mounted = await mountBrowserApp("/settings?section=settings-workspaces");

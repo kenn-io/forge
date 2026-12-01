@@ -597,11 +597,16 @@ func (d *DB) BeginArchivePromptMaintenance(
 		if started.Valid {
 			return nil
 		}
+		providerStart := time.Unix(0, 0).UTC()
+		err = tx.QueryRowContext(ctx, `SELECT provider_updated_at FROM forge_archive_items WHERE repo_id = ? ORDER BY provider_updated_at DESC LIMIT 1`, repoID).Scan(&providerStart)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("read archive provider boundary: %w", err)
+		}
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE forge_archive_repos
 			SET prompt_scan_started_at = ?, prompt_since = ?, updated_at = MAX(updated_at, ?)
 			WHERE repo_id = ?`,
-			scanStart.UTC(), since.UTC(), scanStart.UTC(), repoID); err != nil {
+			providerStart.UTC(), since.UTC(), scanStart.UTC(), repoID); err != nil {
 			return fmt.Errorf("begin archive prompt maintenance: %w", err)
 		}
 		for _, kind := range []ArchiveScanKind{ArchiveScanMaintenanceIssues, ArchiveScanMaintenanceMergeRequests} {
@@ -1519,8 +1524,8 @@ func commitArchiveInventoryItemTx(
 // archiveInventoryItemNeedsRefreshTx compares a prompt observation with the
 // transaction-current inventory evidence. New items are seeded pending by the
 // caller. Existing items are reopened when a terminal item reappears or the
-// provider reports equal or newer evidence. Equal timestamps cannot prove
-// stasis because provider timestamps may have second-level granularity.
+// provider reports newer evidence. Equal timestamps can hide an update until
+// the provider reports a later timestamp.
 func archiveInventoryItemNeedsRefreshTx(
 	ctx context.Context,
 	tx *sql.Tx,
@@ -1550,7 +1555,7 @@ func archiveInventoryItemNeedsRefreshTx(
 		lifecycle == ArchiveLifecycleStateInaccessible {
 		return true, nil
 	}
-	return !item.ProviderUpdatedAt.Before(storedUpdatedAt), nil
+	return item.ProviderUpdatedAt.After(storedUpdatedAt), nil
 }
 
 // seedArchiveItemProgressTx creates the one progress row for an archive item.

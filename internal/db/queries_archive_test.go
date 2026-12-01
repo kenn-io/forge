@@ -879,7 +879,7 @@ func TestArchivePromptRediscoveryMakesTerminalItemClaimable(t *testing.T) {
 	assert.Equal(item.Number, claim.ItemNumber)
 }
 
-func TestArchivePromptReopensEqualOrNewerObservations(t *testing.T) {
+func TestArchivePromptReopensNewerObservations(t *testing.T) {
 	t.Parallel()
 
 	assert := assert.New(t)
@@ -895,11 +895,12 @@ func TestArchivePromptReopensEqualOrNewerObservations(t *testing.T) {
 	equal := archiveInventoryItemForTest(1, promptSince.Add(time.Hour))
 	changed := archiveInventoryItemForTest(2, promptSince.Add(2*time.Hour))
 	stale := archiveInventoryItemForTest(3, promptSince.Add(3*time.Hour))
+	inaccessible := archiveInventoryItemForTest(4, promptSince.Add(4*time.Hour))
 	require.NoError(database.CommitArchiveInventoryPage(ctx, ArchiveInventoryCommit{
 		RepoID: repoID, ItemType: ArchiveItemTypeIssue,
 		RefreshReason: ArchiveRefreshReasonInitial, ScanGeneration: 1,
 		Exhausted: true,
-		Items:     []ArchiveInventoryItem{equal, changed, stale},
+		Items:     []ArchiveInventoryItem{equal, changed, stale, inaccessible},
 		Now:       discoveredAt,
 	}))
 	require.NoError(database.CommitArchiveInventoryPage(ctx, ArchiveInventoryCommit{
@@ -910,6 +911,9 @@ func TestArchivePromptReopensEqualOrNewerObservations(t *testing.T) {
 	_, err := database.WriteDB().ExecContext(ctx, `
 		UPDATE forge_archive_dataset_progress SET status = 'complete'
 		WHERE repo_id = ?`, repoID)
+	require.NoError(err)
+	_, err = database.WriteDB().ExecContext(ctx, `
+		UPDATE forge_archive_items SET lifecycle_state = 'inaccessible' WHERE repo_id = ? AND item_number = ?`, repoID, inaccessible.Number)
 	require.NoError(err)
 	_, err = database.WriteDB().ExecContext(ctx, `
 		UPDATE forge_archive_repos SET initial_completed_at = ? WHERE repo_id = ?`,
@@ -927,12 +931,12 @@ func TestArchivePromptReopensEqualOrNewerObservations(t *testing.T) {
 		RefreshReason:  ArchiveRefreshReasonPrompt,
 		ScanGeneration: state.MaintenanceIssues.Generation,
 		Exhausted:      true,
-		Items:          []ArchiveInventoryItem{equal, changed, stale},
+		Items:          []ArchiveInventoryItem{equal, changed, stale, inaccessible},
 		Now:            promptSince.Add(2 * time.Minute),
 	}))
 
 	assert.Equal(
-		ArchiveDatasetProgressPending,
+		ArchiveDatasetProgressComplete,
 		archiveProgressStatusForTest(t, database, repoID, ArchiveItemTypeIssue, equal.Number, ArchiveDatasetLookup),
 	)
 	assert.Equal(
@@ -942,6 +946,10 @@ func TestArchivePromptReopensEqualOrNewerObservations(t *testing.T) {
 	assert.Equal(
 		ArchiveDatasetProgressComplete,
 		archiveProgressStatusForTest(t, database, repoID, ArchiveItemTypeIssue, stale.Number, ArchiveDatasetLookup),
+	)
+	assert.Equal(
+		ArchiveDatasetProgressPending,
+		archiveProgressStatusForTest(t, database, repoID, ArchiveItemTypeIssue, inaccessible.Number, ArchiveDatasetLookup),
 	)
 }
 
@@ -1323,7 +1331,7 @@ func TestReconcileArchiveInventoryAvailablePreservesPromptBoundary(t *testing.T)
 	assert.Equal(ArchiveCoverageUnknown, state.IssuesCoverage)
 	assert.Nil(state.InitialCompletedAt)
 	require.NotNil(state.PromptScanStartedAt)
-	assert.Equal(promptAt, *state.PromptScanStartedAt)
+	assert.Equal(now, *state.PromptScanStartedAt)
 	assert.Equal(before.MaintenanceIssues.Generation, state.MaintenanceIssues.Generation)
 	assert.Equal(
 		ArchiveDatasetProgressPending,
@@ -1950,6 +1958,38 @@ func TestArchiveRepositoryWaitKeepsBlock(t *testing.T) {
 			require.NotNil(t, states[0].LastErrorDetail)
 			assert.Equal(t, string(tc.want)+" detail", *states[0].LastErrorDetail)
 			assert.Nil(t, states[0].NextRetryAt)
+		})
+	}
+}
+
+func TestArchivePromptStartUsesStoredProviderTime(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		times []time.Time
+		want  time.Time
+	}{
+		{name: "empty", want: time.Unix(0, 0).UTC()},
+		{name: "mixed precision", times: []time.Time{time.Date(2026, 1, 1, 0, 0, 1, 0, time.UTC), time.Date(2026, 1, 1, 0, 0, 1, 500000000, time.UTC)}, want: time.Date(2026, 1, 1, 0, 0, 1, 500000000, time.UTC)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			require := require.New(t)
+			database := openTestDB(t)
+			ctx := t.Context()
+			now := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+			repoID := insertTestRepo(t, database, "acme", "watermark")
+			require.NoError(database.EnsureDiscoveryArchives(ctx, []int64{repoID}, now))
+			require.NoError(database.StartFullArchives(ctx, []int64{repoID}, now))
+			items := make([]ArchiveInventoryItem, 0, len(tc.times))
+			for i, when := range tc.times {
+				items = append(items, archiveInventoryItemForTest(i+1, when))
+			}
+			require.NoError(database.CommitArchiveInventoryPage(ctx, ArchiveInventoryCommit{RepoID: repoID, ItemType: ArchiveItemTypeIssue, RefreshReason: ArchiveRefreshReasonInitial, ScanGeneration: 1, Exhausted: true, Items: items, Now: now}))
+			state, err := database.BeginArchivePromptMaintenance(ctx, repoID, now, now)
+			require.NoError(err)
+			require.NotNil(state.PromptScanStartedAt)
+			assert.Equal(t, tc.want, *state.PromptScanStartedAt)
 		})
 	}
 }

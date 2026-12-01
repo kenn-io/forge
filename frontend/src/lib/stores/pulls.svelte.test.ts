@@ -116,6 +116,27 @@ describe("pulls store display order", () => {
     expect(onSelected).toHaveBeenCalledOnce();
   });
 
+  it.each([false, true])("advances after a scroll load unless selection changes: %s", async (changeSelection) => {
+    const rows = Array.from({ length: 201 }, (_, index) => pull(index + 1, "api", "2026-05-20T15:00:00Z"));
+    const reply = Promise.withResolvers<PullRequest[]>();
+    const get = vi.fn(async (query?: PullsParams) =>
+      query?.limit === 400 ? reply.promise : rows.slice(0, query?.limit),
+    );
+    const store = createPullsStore({ client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }) });
+    await loadPulls(store);
+    store.selectPR("acme", "api", 200, "github", "github.com", "acme/api");
+    store.loadMorePulls();
+    await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    const onSelected = vi.fn();
+    store.selectNextPR(onSelected);
+    if (changeSelection) store.selectPR("acme", "api", 10, "github", "github.com", "acme/api");
+    reply.resolve(rows);
+    await vi.waitFor(() => expect(store.getPulls()).toHaveLength(201));
+    expect(store.getSelectedPR()?.number).toBe(changeSelection ? 10 : 201);
+    expect(onSelected).toHaveBeenCalledTimes(changeSelection ? 0 : 1);
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
   it("keeps the grown closed page during polls and reconciliation", async () => {
     const state = "closed";
     const rows = Array.from({ length: 450 }, (_, index) => pull(index + 1, "api", "2026-05-20T15:00:00Z"));

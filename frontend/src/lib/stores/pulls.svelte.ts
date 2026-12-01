@@ -491,7 +491,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
     if (next !== undefined) {
       selectPRFromPull(next);
       onSelected?.();
-    } else if (idx >= 0 && paging.loadMore(listCapped)) {
+    } else if (idx >= 0 && (paging.isLoadingMore() || paging.loadMore(listCapped))) {
       const loaded = new Set(list.map((pull) => pull.ID));
       runtime.runCommand(
         loadPullsEffect().pipe(

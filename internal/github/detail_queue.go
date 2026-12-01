@@ -135,7 +135,7 @@ func (s *Syncer) drainDetailQueue(
 			repo.Name = qi.RepoName
 			repo.PlatformHost = host
 		}
-		ctx := withDrainRepoTimeout(ctx, repo)
+		ctx = withDrainRepoTimeout(ctx, repo)
 		// The queue was built before the pass ran, so it can hold items
 		// for a repository the pass just published as archived. Detail
 		// work is live syncing; archived repos hydrate through the

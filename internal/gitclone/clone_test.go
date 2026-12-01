@@ -1445,12 +1445,14 @@ func TestIntegrationEnsureCloneTemplateBoundaries(t *testing.T) {
 	require.NoError(mgr.EnsureRepoBrowserClone(t.Context(), repo))
 	browser, err := mgr.repoBrowserClonePath(repo)
 	require.NoError(err)
-	assert.NoFileExists(filepath.Join(browser, "hooks", "pre-commit"))
+	assert.Equal(clone, browser)
 	// Neither existing managed clones nor browser refreshes read the template again.
 	require.NoError(os.WriteFile(filepath.Join(home, ".gitconfig"), []byte("[invalid\n"), 0o600))
 	require.NoError(mgr.EnsureClone(t.Context(), "github", "github.com", "acme", "widgets", source.Dir))
 	require.NoError(mgr.RefreshRepoBrowserClone(t.Context(), repo))
-	assert.NoFileExists(filepath.Join(browser, "hooks", "pre-commit"))
+	got, err = os.ReadFile(filepath.Join(browser, "hooks", "pre-commit"))
+	require.NoError(err)
+	assert.Equal("original template", string(got))
 	err = mgr.EnsureClone(t.Context(), "github", "github.com", "acme", "new-clone", source.Dir)
 	require.ErrorContains(err, "read user Git template directory")
 }

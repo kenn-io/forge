@@ -3,8 +3,6 @@ package server
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -725,14 +723,6 @@ func TestNodeCloneReadsRequireFreshDescriptorAndComputeLocally(t *testing.T) {
 		require.NoError(runErr, string(stderr))
 	}
 	seedNodeClone(nodeClone)
-	browserNamespaceInput := "github\x00github.com\x00acme/widgets\x00" + diffRepo.Key.String()
-	browserNamespaceSum := sha256.Sum256([]byte(browserNamespaceInput))
-	browserClone, err := nodeClones.ClonePathInNamespace(
-		"repo-browser-"+hex.EncodeToString(browserNamespaceSum[:8]),
-		"github.com", "acme", "widgets",
-	)
-	require.NoError(err)
-	seedNodeClone(browserClone)
 	nodeServer := New(nodeDB, nil, nil, "/", nodeConfig, ServerOptions{
 		FederationSpokeID:                  proxyTestNodeID,
 		FederationSpokeActive:              true,

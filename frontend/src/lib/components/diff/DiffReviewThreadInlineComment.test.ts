@@ -53,7 +53,9 @@ describe("DiffReviewThreadInlineComment", () => {
     const preview = document.querySelector<HTMLElement>(".diff-rich-preview");
     expect(preview).toBeTruthy();
 
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function getBoundingClientRect() {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function getBoundingClientRect(
+      this: HTMLElement,
+    ) {
       if (this.classList.contains("file-content")) {
         return { left: 0, right: 1000, width: 1000 } as DOMRect;
       }

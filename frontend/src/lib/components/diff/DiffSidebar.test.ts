@@ -17,6 +17,7 @@ function makeFile(path: string, status: DiffFile["status"] = "modified"): DiffFi
     old_path: path,
     status,
     is_binary: false,
+    is_generated: false,
     is_whitespace_only: false,
     additions: 1,
     deletions: 1,
@@ -28,6 +29,7 @@ function makeFile(path: string, status: DiffFile["status"] = "modified"): DiffFi
 function makeFilesResult(files: DiffFile[]): FilesResult {
   return {
     stale: false,
+    whitespace_only_count: 0,
     files,
   };
 }

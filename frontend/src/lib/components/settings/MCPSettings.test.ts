@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/svelte";
 import { Effect, Layer } from "effect";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { ApiProblemError } from "../../api/effect-errors.js";
@@ -20,7 +20,7 @@ vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
 });
 
 import MCPSettings from "./MCPSettings.svelte";
-import SettingsRuntimeHarness from "./SettingsRuntimeHarness.svelte";
+import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
 
 function mcpSettings(overrides: Partial<MCPSettingsType> = {}): MCPSettingsType {
   return {
@@ -32,9 +32,7 @@ function mcpSettings(overrides: Partial<MCPSettingsType> = {}): MCPSettingsType 
 }
 
 function renderMCPSettings(mcp: MCPSettingsType, onUpdate = vi.fn(), onRestarted = vi.fn()): void {
-  render(SettingsRuntimeHarness, {
-    props: { component: MCPSettings, componentProps: { mcp, onUpdate, onRestarted } },
-  });
+  renderWithAppRuntime(MCPSettings, { mcp, onUpdate, onRestarted });
 }
 
 describe("MCPSettings", () => {
@@ -49,9 +47,7 @@ describe("MCPSettings", () => {
     const onUpdate = vi.fn();
     const onRestarted = vi.fn();
     const initial = mcpSettings({ port: 8091 });
-    const view = render(SettingsRuntimeHarness, {
-      props: { component: MCPSettings, componentProps: { mcp: initial, onUpdate, onRestarted } },
-    });
+    const view = renderWithAppRuntime(MCPSettings, { mcp: initial, onUpdate, onRestarted });
     if (dirty) await fireEvent.input(screen.getByLabelText("Port"), { target: { value: "8093" } });
     const updated = mcpSettings({ enabled: true, port: 8092 });
     await view.rerender({ componentProps: { mcp: updated, onUpdate, onRestarted } });

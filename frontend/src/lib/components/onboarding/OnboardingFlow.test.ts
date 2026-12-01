@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/sve
 import { Effect } from "effect";
 import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { ApiProblemError } from "../../api/effect-errors.js";
 import type { PullRequest, SyncStatus } from "../../api/types.js";
 import { makeAppRuntime, type OwnedAppRuntime } from "../../app/runtime.js";
 import { createSettingsStore } from "../../stores/settings.svelte.js";
@@ -80,6 +81,8 @@ function configuredRepo() {
     name: "forge",
     repo_path: "acme/forge",
     is_glob: false,
+    hidden_from_ui: false,
+    issue_pr_references: false,
     matched_repo_count: 1,
   };
 }
@@ -181,6 +184,10 @@ function realSyncStore(fixture: ReturnType<typeof storeFixture>, initial?: SyncS
   if (initial) sync.setSyncStatus(initial);
   fixture.stores.sync = sync;
   return sync;
+}
+
+function loadFailure(detail: string): ApiProblemError {
+  return new ApiProblemError({ operation: "load pull requests", problem: { code: "internalError", detail } });
 }
 
 describe("OnboardingFlow", () => {
@@ -537,7 +544,7 @@ describe("OnboardingFlow", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Continue with PR #42" })).toBeTruthy(), {
       timeout: 5000,
     });
-    load.mockImplementationOnce(() => Effect.promise(() => pending.promise));
+    load.mockImplementationOnce(() => Effect.promise(() => pending.promise).pipe(Effect.as([])));
     sync.setSyncStatus({ running: true, last_run_at: "2026-08-02T12:01:00Z" });
     sync.setSyncStatus({ running: false, last_run_at: "2026-08-02T12:02:00Z" });
     await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
@@ -546,7 +553,7 @@ describe("OnboardingFlow", () => {
     pending.resolve();
     await waitFor(() => expect(screen.getByText("Deferred repository pull")).toBeTruthy());
     expect(screen.getByRole("button", { name: "Continue with PR #42" })).toBeTruthy();
-    load.mockImplementationOnce(() => Effect.fail(new Error("load failed")));
+    load.mockImplementationOnce(() => Effect.fail(loadFailure("load failed")));
     sync.setSyncStatus({ running: false, last_run_at: "2026-08-02T12:02:00.500Z" });
     await waitFor(() => expect(load).toHaveBeenCalledTimes(3));
     expect(screen.getByText("Deferred repository pull")).toBeTruthy();
@@ -563,7 +570,7 @@ describe("OnboardingFlow", () => {
     sync.setSyncStatus({ running: false, last_run_at: "2026-08-02T12:01:00Z" });
     vi.spyOn(sync, "triggerOnboardingSyncEffect").mockReturnValue(Effect.void);
     const load = vi.spyOn(fixture.stores.pulls, "loadPullsEffect");
-    load.mockImplementationOnce(() => Effect.fail(new Error("Could not load pull requests")));
+    load.mockImplementationOnce(() => Effect.fail(loadFailure("Could not load pull requests")));
     renderFlow(fixture.stores);
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Could not load pull requests"));
     sync.setSyncStatus({ running: true, last_run_at: "2026-08-02T12:01:00Z" });
@@ -585,7 +592,7 @@ describe("OnboardingFlow", () => {
     const load = vi.spyOn(fixture.stores.pulls, "loadPullsEffect");
     renderFlow(fixture.stores);
     await waitFor(() => expect(screen.getByRole("button", { name: "Continue with PR #42" })).toBeTruthy());
-    load.mockImplementationOnce(() => Effect.promise(() => pending.promise));
+    load.mockImplementationOnce(() => Effect.promise(() => pending.promise).pipe(Effect.as([])));
     sync.setSyncStatus({ running: true, last_run_at: "2026-08-02T12:01:00Z" });
     sync.setSyncStatus({ running: false, last_run_at: "2026-08-02T12:02:00Z" });
     await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
@@ -606,10 +613,11 @@ describe("OnboardingFlow", () => {
     let pulls = [pullRequest()];
     vi.spyOn(fixture.stores.pulls, "getPulls").mockImplementation(() => pulls);
     const load = vi.spyOn(fixture.stores.pulls, "loadPullsEffect");
-    load.mockImplementationOnce(() => Effect.promise(() => pending.promise));
+    load.mockImplementationOnce(() => Effect.promise(() => pending.promise).pipe(Effect.as([])));
     load.mockImplementation(() =>
       Effect.sync(() => {
         pulls = [{ ...pullRequest(), ID: 10, Number: 43, Title: "New pull" }];
+        return pulls;
       }),
     );
     renderFlow(fixture.stores);

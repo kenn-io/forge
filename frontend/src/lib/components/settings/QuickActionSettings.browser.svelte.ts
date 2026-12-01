@@ -1,4 +1,3 @@
-import type { Component } from "svelte";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { render } from "vitest-browser-svelte";
@@ -6,7 +5,9 @@ import { render } from "vitest-browser-svelte";
 import "../../../app.css";
 import type { LaunchTarget } from "../../api/types.js";
 import QuickActionSettings from "./QuickActionSettings.svelte";
-import SettingsRuntimeHarness from "./SettingsRuntimeHarness.svelte";
+import { appRuntimeHarness } from "../../../test/appRuntimeHarness.js";
+
+const Harness = appRuntimeHarness(QuickActionSettings);
 
 describe("QuickActionSettings summary rows (browser)", () => {
   it("keeps the action label visible beside a long agent name on a phone-width viewport", async () => {
@@ -20,9 +21,9 @@ describe("QuickActionSettings summary rows (browser)", () => {
       available: true,
       disabled_reason: "",
     };
-    await render(SettingsRuntimeHarness, {
+    await render(Harness, {
       props: {
-        component: QuickActionSettings as Component,
+        component: QuickActionSettings,
         componentProps: {
           quickActions: [{ label: "triage", agent: "custom", prompt: "triage this" }],
           launchTargets: [agent],
@@ -51,9 +52,9 @@ describe("QuickActionSettings summary rows (browser)", () => {
       available: true,
       disabled_reason: "",
     };
-    await render(SettingsRuntimeHarness, {
+    await render(Harness, {
       props: {
-        component: QuickActionSettings as Component,
+        component: QuickActionSettings,
         componentProps: { quickActions: [], launchTargets: [agent], onUpdate: vi.fn() },
       },
     });

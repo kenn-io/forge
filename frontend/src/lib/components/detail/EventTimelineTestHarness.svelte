@@ -7,7 +7,7 @@
   const { runtime, timelineProps, context }: {
     runtime: AppRuntime;
     timelineProps: ComponentProps<typeof EventTimeline>;
-    context?: Map<symbol, unknown>;
+    context?: Map<symbol, unknown> | undefined;
   } = $props();
 
   setAppRuntime(untrack(() => runtime));

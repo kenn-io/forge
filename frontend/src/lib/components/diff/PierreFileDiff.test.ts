@@ -15,25 +15,25 @@ type GlobalWithCSSStyleSheet = {
   };
 };
 
-let originalReplaceSync: unknown;
+let originalReplaceSync: ((text: string) => void) | undefined;
 let PierreFileDiff: typeof import("./PierreFileDiffRuntimeHarness.svelte").default;
 
 beforeAll(async () => {
-  originalReplaceSync = (globalThis as GlobalWithCSSStyleSheet).CSSStyleSheet?.prototype.replaceSync;
-  if ((globalThis as GlobalWithCSSStyleSheet).CSSStyleSheet?.prototype) {
-    (globalThis as GlobalWithCSSStyleSheet).CSSStyleSheet.prototype.replaceSync ??= function replaceSync(): void {};
+  const styleSheetPrototype = (globalThis as GlobalWithCSSStyleSheet).CSSStyleSheet?.prototype;
+  originalReplaceSync = styleSheetPrototype?.replaceSync;
+  if (styleSheetPrototype) {
+    styleSheetPrototype.replaceSync ??= function replaceSync(): void {};
   }
   ({ default: PierreFileDiff } = await import("./PierreFileDiffRuntimeHarness.svelte"));
 });
 
 afterAll(() => {
-  if (!(globalThis as GlobalWithCSSStyleSheet).CSSStyleSheet?.prototype) return;
+  const styleSheetPrototype = (globalThis as GlobalWithCSSStyleSheet).CSSStyleSheet?.prototype;
+  if (!styleSheetPrototype) return;
   if (originalReplaceSync) {
-    (globalThis as GlobalWithCSSStyleSheet).CSSStyleSheet.prototype.replaceSync = originalReplaceSync as (
-      text: string,
-    ) => void;
+    styleSheetPrototype.replaceSync = originalReplaceSync;
   } else {
-    delete (globalThis as GlobalWithCSSStyleSheet).CSSStyleSheet.prototype.replaceSync;
+    Reflect.deleteProperty(styleSheetPrototype, "replaceSync");
   }
 });
 
@@ -54,7 +54,7 @@ const pierre = (() => {
         hunkIndex: number;
       }
     | undefined;
-  let lastOptions: FileDiffOptions<unknown> | undefined;
+  let lastOptions: FileDiffOptions<unknown, undefined> | undefined;
   let lastVirtualizer: unknown;
   const cleanUp = () => {
     counts.cleanUp += 1;
@@ -97,7 +97,7 @@ const pierre = (() => {
   };
   let parsedMetadata = metadata;
   class FileDiff {
-    constructor(options?: FileDiffOptions<unknown>) {
+    constructor(options?: FileDiffOptions<unknown, undefined>) {
       lastOptions = options;
     }
     cleanUp = cleanUp;
@@ -108,7 +108,7 @@ const pierre = (() => {
     };
     getLineIndex = (lineNumber: number): [number, number] => [lineNumber, lineNumber];
     render = renderDiff;
-    setOptions = (options?: FileDiffOptions<unknown>) => {
+    setOptions = (options?: FileDiffOptions<unknown, undefined>) => {
       lastOptions = options;
     };
     setMetrics = () => {};
@@ -116,7 +116,7 @@ const pierre = (() => {
     setThemeType = () => {};
   }
   class VirtualizedFileDiff extends FileDiff {
-    constructor(options?: FileDiffOptions<unknown>, virtualizer?: unknown) {
+    constructor(options?: FileDiffOptions<unknown, undefined>, virtualizer?: unknown) {
       super(options);
       counts.virtualized += 1;
       lastVirtualizer = virtualizer;
@@ -218,6 +218,7 @@ function makeFile(): DiffFile {
     status: "modified",
     is_binary: false,
     is_whitespace_only: false,
+    is_generated: false,
     additions: 1,
     deletions: 1,
     patch: `diff --git a/src/foo.ts b/src/foo.ts

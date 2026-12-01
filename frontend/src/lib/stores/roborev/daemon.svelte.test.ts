@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "@effect/vitest"
 import { Effect } from "effect";
 import { makeRouteMockFetch, type RouteMockClient } from "../../testing/test/route-mock-client.js";
 import { type GeneratedClient } from "../../api/generated-api.js";
+import type { RoborevStatusResponse } from "../../api/generated/models/index.js";
 import type { OwnedAppRuntime } from "../../app/runtime.js";
 import { makeTestAppRuntime } from "../../testing/effect-layers.js";
 import { makeGeneratedClient } from "../../testing/generated-client.js";
@@ -14,7 +15,9 @@ function daemonStore(forgeClient: GeneratedClient, client: RouteMockClient) {
   return createDaemonStore({ client: makeRouteMockFetch(client), runtime });
 }
 
-function forgeClient(get: ReturnType<typeof vi.fn>): GeneratedClient {
+type HealthGet = (path: string, options?: unknown) => Promise<{ data: RoborevStatusResponse }>;
+
+function forgeClient(get: HealthGet): GeneratedClient {
   return makeGeneratedClient({
     RoborevService: {
       getRoborevStatus: async (options) => (await get("/roborev/status", options)).data,
@@ -58,7 +61,7 @@ describe("createDaemonStore", () => {
     }>((resolve) => {
       resolveHealth = resolve;
     });
-    const forgeGet = vi.fn().mockReturnValue(health);
+    const forgeGet = vi.fn<HealthGet>().mockReturnValue(health);
     const roborevGet = vi.fn().mockResolvedValue({
       data: {
         active_workers: 0,
@@ -75,7 +78,7 @@ describe("createDaemonStore", () => {
         version: "test",
       },
     });
-    const store = daemonStore(forgeClient(forgeGet), { GET: roborevGet } as unknown as RouteMockClient);
+    const store = daemonStore(forgeClient(forgeGet), { GET: roborevGet });
 
     const polling = startRefresh(store);
     store.checkHealth();
@@ -95,7 +98,7 @@ describe("createDaemonStore", () => {
   });
 
   it("reports availability before a stalled status read and aborts that read on stop", async () => {
-    const forgeGet = vi.fn().mockResolvedValue({
+    const forgeGet = vi.fn<HealthGet>().mockResolvedValue({
       data: {
         available: true,
         endpoint: "http://roborev:7373",
@@ -107,7 +110,7 @@ describe("createDaemonStore", () => {
       statusSignal = options?.signal;
       return new Promise(() => {});
     });
-    const store = daemonStore(forgeClient(forgeGet), { GET: roborevGet } as unknown as RouteMockClient);
+    const store = daemonStore(forgeClient(forgeGet), { GET: roborevGet });
 
     const polling = startRefresh(store);
     await vi.waitFor(() => {
@@ -161,7 +164,7 @@ describe("createDaemonStore", () => {
       },
     };
     const forgeGet = vi
-      .fn()
+      .fn<HealthGet>()
       .mockReturnValueOnce(oldHealth)
       .mockResolvedValueOnce(unavailable)
       .mockReturnValueOnce(currentHealth);
@@ -181,7 +184,7 @@ describe("createDaemonStore", () => {
         version: "test",
       },
     });
-    const store = daemonStore(forgeClient(forgeGet), { GET: roborevGet } as unknown as RouteMockClient);
+    const store = daemonStore(forgeClient(forgeGet), { GET: roborevGet });
 
     const oldPolling = startRefresh(store);
     expect(forgeGet).toHaveBeenCalledTimes(1);

@@ -23,6 +23,7 @@ const repository: RepoCatalog = {
   LastSyncCompletedAt: null,
   LastSyncError: "",
   CreatedAt: "2026-03-01T00:00:00Z",
+  OpenPRCount: 0,
 };
 
 const routeItem = {

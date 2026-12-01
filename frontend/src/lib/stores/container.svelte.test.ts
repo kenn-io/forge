@@ -29,7 +29,7 @@ describe("container observer", () => {
     let disconnectCount = 0;
     globalThis.ResizeObserver = class ResizeObserverStub {
       constructor(next: ResizeObserverCallback) {
-        callback = next;
+        callback = (entries) => next(entries, this);
       }
 
       disconnect(): void {

@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/sv
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { LaunchTarget } from "../../api/types.js";
 import WorkspaceCreateSplitButton from "./WorkspaceCreateSplitButtonRuntimeHarness.svelte";
+import { itemAt } from "../../testing/arrays.js";
 
 const targets: LaunchTarget[] = [
   {
@@ -89,7 +90,7 @@ describe("WorkspaceCreateSplitButton", () => {
     render(WorkspaceCreateSplitButton, {
       props: {
         label: "Create Workspace",
-        launchTargets: [...targets, { ...targets[0], key: "custom", label: "alpha agent" }],
+        launchTargets: [...targets, { ...itemAt(targets, 0), key: "custom", label: "alpha agent" }],
         onCreate,
       },
     });

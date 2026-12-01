@@ -1,46 +1,28 @@
 import { cleanup, render, screen, waitFor, within } from "@testing-library/svelte";
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import type { StackContextResponse } from "../../api/generated/models/stackContextResponse.js";
+import type { StackMemberResponse } from "../../api/generated/models/stackMemberResponse.js";
 import type { OwnedAppRuntime } from "../../app/runtime.js";
-import type { GeneratedClient } from "../../api/generated-api.js";
+import type { RouteMockClient } from "../../testing/test/route-mock-client.js";
 import { NAVIGATE_KEY, STORES_KEY } from "../../context.js";
 import { makeTestAppRuntime } from "../../testing/effect-layers.js";
 import StackStatusTestHarness from "./StackStatusTestHarness.svelte";
 
-interface StackMember {
-  number: number;
-  title: string;
-  state: string;
-  ci_status: string;
-  review_decision: string;
-  mergeable_state: string;
-  position: number;
-  is_draft: boolean;
-  base_branch: string;
-  blocked_by: number | null;
-}
-
-interface StackContext {
-  stack_id: number;
-  stack_name: string;
-  position: number;
-  size: number;
-  health: string;
-  members: StackMember[];
-}
+type StackMember = StackMemberResponse;
+type StackContext = StackContextResponse;
 
 function member(overrides: Partial<StackMember> & Pick<StackMember, "number" | "position">): StackMember {
   return {
-    number: overrides.number,
     title: `PR ${overrides.number}`,
     state: "open",
     ci_status: "success",
     review_decision: "APPROVED",
     mergeable_state: "",
-    position: overrides.position,
     is_draft: false,
     base_branch: "main",
     blocked_by: null,
+    reviewed_head_sha: "",
     ...overrides,
   };
 }
@@ -52,6 +34,7 @@ function stack(overrides: Partial<StackContext> = {}): StackContext {
     position: 2,
     size: 3,
     health: "blocked",
+    native: false,
     members: [
       member({ number: 1, position: 1, ci_status: "failure" }),
       member({ number: 2, position: 2, ci_status: "pending" }),
@@ -76,11 +59,11 @@ const runtimes = new Set<OwnedAppRuntime>();
 function renderStackStatus(
   initialStack: StackContext | null,
   options: {
-    readonly client?: GeneratedClient;
+    readonly client?: RouteMockClient;
     readonly sync?: { readonly subscribeSyncComplete: (callback: () => void) => () => void };
   } = {},
 ) {
-  const client = options.client ?? ({ GET: vi.fn(async () => ({ data: null })) } as unknown as GeneratedClient);
+  const client = options.client ?? { GET: vi.fn(async () => ({ data: null })) };
   const runtime = makeTestAppRuntime(client);
   runtimes.add(runtime);
   const rendered = render(StackStatusTestHarness, {
@@ -127,9 +110,9 @@ describe("StackStatus", () => {
       .fn()
       .mockImplementationOnce(() => first.promise)
       .mockResolvedValueOnce({ data: latest, response: new Response(null, { status: 200 }) });
-    let refresh = () => undefined;
+    let refresh: () => void = () => undefined;
     renderStackStatus(stack(), {
-      client: { GET: get } as unknown as GeneratedClient,
+      client: { GET: get },
       sync: {
         subscribeSyncComplete: (callback) => {
           refresh = callback;
@@ -224,7 +207,7 @@ describe("StackStatus", () => {
 
     expect(screen.getAllByText("Merged")).toHaveLength(1);
     const mergedLink = screen.getByRole("button", { name: `#${mergedNumber} PR ${mergedNumber}, Merged` });
-    const mergedRow = mergedLink.closest(".stack-row")!;
+    const mergedRow = mergedLink.closest<HTMLElement>(".stack-row")!;
     expect(within(mergedRow).getByText("Merged")).toBeTruthy();
     expect(within(mergedRow).queryByText(/CI|Approved|Conflicts/)).toBeNull();
     expect(screen.getByRole("button", { name: "Stacked: 2/3" }).getAttribute("aria-expanded")).toBe("true");

@@ -342,7 +342,7 @@ describe("WorkspaceLauncher", () => {
     expect(onQuickAction).toHaveBeenCalledWith(review);
     await rerender({ quickActionBusy: true });
     expect(reviewButton.disabled).toBe(true);
-    expect(screen.getByRole("button", { name: "Codex", exact: true }).hasAttribute("disabled")).toBe(false);
+    expect(screen.getByRole("button", { name: "Codex" }).hasAttribute("disabled")).toBe(false);
     await rerender({ quickActionBusy: false });
     expect(reviewButton.disabled).toBe(false);
   });

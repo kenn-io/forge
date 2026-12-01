@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/svelte";
 import { Effect, Layer } from "effect";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -22,16 +22,14 @@ vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
   };
 });
 
-import SettingsRuntimeHarness from "./SettingsRuntimeHarness.svelte";
+import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
 import SyncBudgetSettings from "./SyncBudgetSettings.svelte";
 
 const initial = { budget_per_hour: 500 };
 
 function renderSettings(props: Record<string, unknown> = {}) {
   const onUpdate = vi.fn();
-  render(SettingsRuntimeHarness, {
-    props: { component: SyncBudgetSettings, componentProps: { sync: initial, onUpdate, ...props } },
-  });
+  renderWithAppRuntime(SyncBudgetSettings, { sync: initial, onUpdate, ...props });
   const input = screen.getByRole("spinbutton", { name: "Hourly sync budget" }) as HTMLInputElement;
   return { input, onUpdate };
 }

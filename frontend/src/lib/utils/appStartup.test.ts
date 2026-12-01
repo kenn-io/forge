@@ -5,6 +5,7 @@ import { DEFAULT_TERMINAL_SETTINGS, type Settings, type TerminalSettings } from 
 import { TransientTransportError } from "../api/effect-errors.js";
 import { StartupWorkflow, type StartupSnapshot } from "../app/startup-workflow.js";
 import { makeStartupSnapshot } from "../../test/startupSnapshot.js";
+import { makeTestAppLayer } from "../testing/effect-layers.js";
 import { appStartupProgram } from "./appStartup.js";
 
 type LaunchTargets = NonNullable<StartupSnapshot["launch_targets"]>;
@@ -31,6 +32,8 @@ function makeStores(
   let workspaceSettings: Settings["workspaces"] = {
     auto_assign_on_create: false,
     default_sidebar_view: "diff",
+    detail_session_placement: "bottom",
+    show_agent_status_in_lists: false,
   };
   let roborevSettings: Settings["roborev"] = { init_managed_clones: false };
   return {
@@ -113,7 +116,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it.layer(SuccessfulStartup)("application startup hydration", (it) => {
+it.layer(Layer.merge(makeTestAppLayer(), SuccessfulStartup))("application startup hydration", (it) => {
   it.effect("owns sync polling and provider events for the startup lifetime", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -228,7 +231,7 @@ it.layer(SuccessfulStartup)("application startup hydration", (it) => {
   );
 });
 
-it.layer(FailedStartup)("application startup defaults", (it) => {
+it.layer(Layer.merge(makeTestAppLayer(), FailedStartup))("application startup defaults", (it) => {
   it.effect("continues with defaults after a settings failure", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -254,7 +257,7 @@ it.layer(FailedStartup)("application startup defaults", (it) => {
   );
 });
 
-it.layer(PendingStartup)("application startup interruption", (it) => {
+it.layer(Layer.merge(makeTestAppLayer(), PendingStartup))("application startup interruption", (it) => {
   it.effect("stops silently before post-startup side effects", () =>
     Effect.scoped(
       Effect.gen(function* () {

@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/svelte";
+import { screen } from "@testing-library/svelte";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const pierreMock = vi.hoisted(() => ({
@@ -30,7 +30,7 @@ vi.mock("@pierre/diffs", async (importOriginal) => ({
 }));
 
 import PierreFileContents from "./PierreFileContents.svelte";
-import AppRuntimeHarness from "../../../test/AppRuntimeHarness.svelte";
+import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
 
 describe("PierreFileContents", () => {
   beforeEach(() => {
@@ -45,13 +45,7 @@ describe("PierreFileContents", () => {
       throw new Error("render failed");
     });
 
-    render(AppRuntimeHarness, {
-      props: {
-        component: PierreFileContents,
-        path: "src/main.ts",
-        contents: "export const value = 1;\n",
-      },
-    });
+    renderWithAppRuntime(PierreFileContents, { path: "src/main.ts", contents: "export const value = 1;\n" });
 
     const fallback = await screen.findByTestId("repo-browser-plaintext-file-contents");
 
@@ -60,12 +54,9 @@ describe("PierreFileContents", () => {
   });
 
   it("picks the .m grammar from the file text", async () => {
-    render(AppRuntimeHarness, {
-      props: {
-        component: PierreFileContents,
-        path: "area.m",
-        contents: "% Compute the area\nfunction a = area(r)\n  a = pi * r^2;\nend\n",
-      },
+    renderWithAppRuntime(PierreFileContents, {
+      path: "area.m",
+      contents: "% Compute the area\nfunction a = area(r)\n  a = pi * r^2;\nend\n",
     });
 
     await vi.waitFor(() => expect(pierreMock.render).toHaveBeenCalled());

@@ -74,6 +74,7 @@
     shouldDeferMergeForCI,
     type MergeActionState,
     type MergeDialogContent,
+    type MergeWarningEntry,
   } from "./merge-policy.js";
   import { AdaptiveActionGrid, FitStages, copyToClipboard, formatRelativeTime } from "@kenn-io/kit-ui";
   import EventTimeline from "./EventTimeline.svelte";
@@ -148,7 +149,7 @@
   import { hasProviderReviews } from "../roborev/pr-review-timeline.js";
   import { createPRRoborevTimeline } from "../../stores/roborev/pr-timeline.svelte.js";
   import StackStatus from "./StackStatus.svelte";
-  import MergeWarningsChip, { type MergeWarningEntry } from "./MergeWarningsChip.svelte";
+  import MergeWarningsChip from "./MergeWarningsChip.svelte";
   import { providerDisplayLabel } from "../../api/provider-labels.js";
   import DiffSummaryChip from "./DiffSummaryChip.svelte";
   import PRSizeSparkline from "../shared/PRSizeSparkline.svelte";

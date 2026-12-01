@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { makeAppRuntime, type OwnedAppRuntime } from "../../app/runtime.js";
 import type { WorkspaceTarget } from "../../api/generated/models/workspaceTarget.js";
 import { repositoryIdKey } from "../../api/repository-key.js";
+import { providerCapabilities } from "../../testing/api-fixtures.js";
 import WorkspaceTargets from "./WorkspaceTargets.svelte";
 
 let runtime: OwnedAppRuntime;
@@ -29,6 +30,7 @@ it.each([
     owner: "acme",
     name: "widgets",
     repo_path: "acme/widgets",
+    capabilities: providerCapabilities(),
   };
   let targets = [
     {
@@ -130,6 +132,7 @@ it("names targets with their visible title, repository or daemon, and state", as
         owner: "acme",
         name,
         repo_path: `acme/${name}`,
+        capabilities: providerCapabilities(),
       },
     })),
     {
@@ -148,6 +151,7 @@ it("names targets with their visible title, repository or daemon, and state", as
         owner: "acme",
         name: "widgets",
         repo_path: "acme/widgets",
+        capabilities: providerCapabilities(),
       },
     },
     ...["work", "personal"].map((daemon_id): WorkspaceTarget => ({
@@ -193,6 +197,7 @@ it("refreshes a devbox target list after removal and discards an older response"
       owner: "acme",
       name: "widgets",
       repo_path: "acme/widgets",
+      capabilities: providerCapabilities(),
     },
   };
   let savedTargets = [target, { ...target, id: 2, number: 8, title: "Remaining issue" }];
@@ -238,6 +243,7 @@ it("marks only the target shown in the panel as current", async () => {
     owner: "acme",
     name,
     repo_path: `acme/${name}`,
+    capabilities: providerCapabilities(),
   });
   const base = { id: 1, number: 7, state: "open", source: "tracked", unavailable: false, url: "" } as const;
   const targets: WorkspaceTarget[] = [

@@ -6,8 +6,8 @@ import KataProjectMappingsSettings from "./KataProjectMappingsSettingsRuntimeHar
 
 const { mockPersistSettings, mockFetchKataDaemons, mockGetKataProjectMappings } = vi.hoisted(() => ({
   mockPersistSettings: vi.fn(),
-  mockFetchKataDaemons: vi.fn(),
-  mockGetKataProjectMappings: vi.fn(),
+  mockFetchKataDaemons: vi.fn<(signal?: AbortSignal) => Effect.Effect<unknown, unknown>>(),
+  mockGetKataProjectMappings: vi.fn<(daemonID?: string) => Effect.Effect<unknown, unknown>>(),
 }));
 
 vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
@@ -22,10 +22,9 @@ vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
 
 vi.mock("../../api/kata/integration.js", async () => {
   const { Effect } = await import("effect");
-  const asPromise = <T>(value: T) => (Effect.isEffect(value) ? Effect.runPromise(value) : value);
   return {
-    fetchKataDaemons: (...args: unknown[]) => asPromise(mockFetchKataDaemons(...args)),
-    getKataProjectMappings: (...args: unknown[]) => asPromise(mockGetKataProjectMappings(...args)),
+    fetchKataDaemons: (signal?: AbortSignal) => Effect.runPromise(mockFetchKataDaemons(signal)),
+    getKataProjectMappings: (daemonID?: string) => Effect.runPromise(mockGetKataProjectMappings(daemonID)),
   };
 });
 

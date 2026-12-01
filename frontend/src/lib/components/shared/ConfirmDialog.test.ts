@@ -1,9 +1,9 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, screen, waitFor } from "@testing-library/svelte";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
 import ConfirmDialog from "./ConfirmDialog.svelte";
 import { installOffsetParentStub, removeOffsetParentStub } from "../../../test/stubOffsetParent.js";
-import AppRuntimeHarness from "../../../test/AppRuntimeHarness.svelte";
+import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
 
 beforeAll(installOffsetParentStub);
 afterAll(removeOffsetParentStub);
@@ -11,17 +11,14 @@ afterAll(removeOffsetParentStub);
 afterEach(() => cleanup());
 
 function renderDialog() {
-  render(AppRuntimeHarness, {
-    props: {
-      component: ConfirmDialog,
-      open: true,
-      title: "Delete workspace?",
-      message: 'Delete workspace "Demo"?',
-      confirmLabel: "Delete workspace",
-      tone: "danger",
-      onCancel: vi.fn(),
-      onConfirm: vi.fn(),
-    },
+  renderWithAppRuntime(ConfirmDialog, {
+    open: true,
+    title: "Delete workspace?",
+    message: 'Delete workspace "Demo"?',
+    confirmLabel: "Delete workspace",
+    tone: "danger",
+    onCancel: vi.fn(),
+    onConfirm: vi.fn(),
   });
 }
 

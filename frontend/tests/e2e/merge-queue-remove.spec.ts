@@ -16,6 +16,7 @@ test("the in-queue merge button removes the pull request from the merge queue af
     detail.merge_queue_target = { branch: "main", merge_method: "squash" };
     if (queued) {
       detail.merge_queue = {
+        branch: "main",
         position: 3,
         state: "queued",
         enqueued_at: "2026-03-30T16:00:00Z",

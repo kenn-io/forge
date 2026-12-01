@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 
 import { Effect } from "effect";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import type { GeneratedClient } from "../api/generated-api.js";
+import { afterEach, describe, expect, it, vi, type Mock } from "vite-plus/test";
+import type { RouteMethod, RouteRequest } from "../testing/test/route-mock-client.js";
 import type { AppServices, OwnedAppRuntime } from "../app/runtime.js";
 import { makeTestAppRuntime } from "../testing/effect-layers.js";
 import { createRepoBrowserStore } from "./repo-browser.svelte.js";
@@ -15,15 +15,12 @@ const repo = {
   repoPath: "acme/widgets",
 };
 
-type TestClient = GeneratedClient;
-type TestGetOptions = {
-  params?: { path?: Record<string, string>; query?: Record<string, unknown> };
-  signal?: AbortSignal;
-};
+type TestGetOptions = RouteRequest;
+type TestClient = { readonly GET: Mock<RouteMethod> };
 
 function testClient(): TestClient {
   return {
-    GET: vi.fn(async (path: string, options?: TestGetOptions) => {
+    GET: vi.fn<RouteMethod>(async (path, options) => {
       const url = testURL(path, options);
       if (url === "/repo/github/acme/widgets/browser/refs?repo_path=acme%2Fwidgets") {
         return {
@@ -217,7 +214,7 @@ function testClient(): TestClient {
         response: new Response(null, { status: 404 }),
       };
     }),
-  } as unknown as TestClient;
+  };
 }
 
 let runtime: OwnedAppRuntime | undefined;
@@ -271,7 +268,7 @@ describe("createRepoBrowserStore", () => {
     const lastChangedBatches: string[][] = [];
     const base = testClient();
     const client = {
-      GET: vi.fn((path: string, options?: TestGetOptions) => {
+      GET: vi.fn<RouteMethod>((path, options) => {
         const url = testURL(path, options);
         if (
           url ===
@@ -314,7 +311,7 @@ describe("createRepoBrowserStore", () => {
         }
         return base.GET(path, options);
       }),
-    } as unknown as TestClient;
+    };
     const store = createTestRepoBrowserStore(client);
 
     await runStoreEffect(store.loadRepo(repo, { path: "src/file-250.ts" }));
@@ -332,7 +329,7 @@ describe("createRepoBrowserStore", () => {
     const base = testClient();
     const lastChanged = deferredResponse();
     const client = {
-      GET: vi.fn((path: string, options?: TestGetOptions) => {
+      GET: vi.fn<RouteMethod>((path, options) => {
         const url = testURL(path, options);
         if (
           url ===
@@ -342,7 +339,7 @@ describe("createRepoBrowserStore", () => {
         }
         return base.GET(path, options);
       }),
-    } as unknown as TestClient;
+    };
     const store = createTestRepoBrowserStore(client);
 
     await runStoreEffect(store.loadRepo(repo, { path: "src/app.ts" }));
@@ -386,7 +383,7 @@ describe("createRepoBrowserStore", () => {
     const readmeHistory = deferredResponse();
     let deferReadme = false;
     const client = {
-      GET: vi.fn((path: string, options?: TestGetOptions) => {
+      GET: vi.fn<RouteMethod>((path, options) => {
         const url = testURL(path, options);
         if (
           deferReadme &&
@@ -404,7 +401,7 @@ describe("createRepoBrowserStore", () => {
         }
         return base.GET(path, options);
       }),
-    } as unknown as TestClient;
+    };
     const store = createTestRepoBrowserStore(client);
     await runStoreEffect(store.loadRepo(repo));
 
@@ -426,7 +423,7 @@ describe("createRepoBrowserStore", () => {
     const base = testClient();
     const initialSignals: AbortSignal[] = [];
     const client = {
-      GET: vi.fn((path: string, options?: TestGetOptions) => {
+      GET: vi.fn<RouteMethod>((path, options) => {
         const url = testURL(path, options);
         if (
           url ===
@@ -442,7 +439,7 @@ describe("createRepoBrowserStore", () => {
         }
         return base.GET(path, options);
       }),
-    } as unknown as TestClient;
+    };
     const store = createTestRepoBrowserStore(client);
 
     const initialLoad = runStoreEffect(store.loadRepo(repo));
@@ -461,7 +458,7 @@ describe("createRepoBrowserStore", () => {
   it("keeps the loaded tree when the initial path read fails", async () => {
     const base = testClient();
     const client = {
-      GET: vi.fn((path: string, options?: TestGetOptions) => {
+      GET: vi.fn<RouteMethod>((path, options) => {
         const url = testURL(path, options);
         if (
           url ===
@@ -474,7 +471,7 @@ describe("createRepoBrowserStore", () => {
         }
         return base.GET(path, options);
       }),
-    } as unknown as TestClient;
+    };
     const store = createTestRepoBrowserStore(client);
 
     await runStoreEffect(store.loadRepo(repo));
@@ -496,7 +493,7 @@ describe("createRepoBrowserStore", () => {
     };
     const base = testClient();
     const client = {
-      GET: vi.fn((path: string, options?: TestGetOptions) => {
+      GET: vi.fn<RouteMethod>((path, options) => {
         const url = testURL(path, options);
         if (url === "/repo/github/acme/widgets/browser/refs?repo_path=acme%2Fwidgets") {
           firstSignal = options?.signal;
@@ -516,7 +513,7 @@ describe("createRepoBrowserStore", () => {
         }
         return base.GET(path, options);
       }),
-    } as unknown as TestClient;
+    };
     const store = createTestRepoBrowserStore(client);
 
     const firstLoad = runStoreEffect(store.loadRepo(repo));
@@ -539,7 +536,7 @@ describe("createRepoBrowserStore", () => {
     };
     const base = testClient();
     const client = {
-      GET: vi.fn((path: string, options?: TestGetOptions) => {
+      GET: vi.fn<RouteMethod>((path, options) => {
         const url = testURL(path, options);
         if (url === "/repo/github/acme/widgets/browser/refs?repo_path=acme%2Fwidgets") return staleRefs.promise;
         if (url === "/repo/github/acme/gadgets/browser/refs?repo_path=acme%2Fgadgets") {
@@ -550,7 +547,7 @@ describe("createRepoBrowserStore", () => {
         }
         return base.GET(path, options);
       }),
-    } as unknown as TestClient;
+    };
     runtime = makeTestAppRuntime(client);
     const rootStore = createRepoBrowserStore();
     const store = rootStore.mount();
@@ -585,7 +582,7 @@ describe("createRepoBrowserStore", () => {
     };
     const base = testClient();
     const client = {
-      GET: vi.fn((path: string, options?: TestGetOptions) => {
+      GET: vi.fn<RouteMethod>((path, options) => {
         const url = testURL(path, options);
         if (
           url ===
@@ -602,7 +599,7 @@ describe("createRepoBrowserStore", () => {
         }
         return base.GET(path, options);
       }),
-    } as unknown as TestClient;
+    };
     runtime = makeTestAppRuntime(client);
     const rootStore = createRepoBrowserStore();
     const stale = rootStore.mount();
@@ -630,7 +627,7 @@ describe("createRepoBrowserStore", () => {
   it("prefers a root README for a pathless repository load", async () => {
     const base = testClient();
     const client = {
-      GET: vi.fn((path: string, options?: TestGetOptions) => {
+      GET: vi.fn<RouteMethod>((path, options) => {
         const url = testURL(path, options);
         if (
           url ===
@@ -657,7 +654,7 @@ describe("createRepoBrowserStore", () => {
         }
         return base.GET(path, options);
       }),
-    } as unknown as TestClient;
+    };
     const store = createTestRepoBrowserStore(client);
 
     await runStoreEffect(store.loadRepo(repo));
@@ -669,7 +666,7 @@ describe("createRepoBrowserStore", () => {
     let requestSignal: AbortSignal | undefined;
     const base = testClient();
     const client = {
-      GET: vi.fn((path: string, options?: TestGetOptions) => {
+      GET: vi.fn<RouteMethod>((path, options) => {
         const url = testURL(path, options);
         if (url === "/repo/github/acme/widgets/browser/refs?repo_path=acme%2Fwidgets") {
           requestSignal = options?.signal;
@@ -681,7 +678,7 @@ describe("createRepoBrowserStore", () => {
         }
         return base.GET(path, options);
       }),
-    } as unknown as TestClient;
+    };
     const store = createTestRepoBrowserStore(client);
     const load = runStoreEffect(store.loadRepo(repo));
     await vi.waitFor(() => expect(requestSignal).toBeDefined());
@@ -696,7 +693,7 @@ describe("createRepoBrowserStore", () => {
     const base = testClient();
     const lastChanged = deferredResponse();
     const client = {
-      GET: vi.fn((path: string, options?: TestGetOptions) => {
+      GET: vi.fn<RouteMethod>((path, options) => {
         const url = testURL(path, options);
         if (
           url ===
@@ -706,7 +703,7 @@ describe("createRepoBrowserStore", () => {
         }
         return base.GET(path, options);
       }),
-    } as unknown as TestClient;
+    };
     const store = createTestRepoBrowserStore(client);
 
     const load = runStoreEffect(store.loadRepo(repo));
@@ -737,7 +734,7 @@ describe("createRepoBrowserStore", () => {
     const base = testClient();
     const lastChanged = deferredResponse();
     const client = {
-      GET: vi.fn((path: string, options?: TestGetOptions) => {
+      GET: vi.fn<RouteMethod>((path, options) => {
         const url = testURL(path, options);
         if (
           url ===
@@ -747,7 +744,7 @@ describe("createRepoBrowserStore", () => {
         }
         return base.GET(path, options);
       }),
-    } as unknown as TestClient;
+    };
     const store = createTestRepoBrowserStore(client);
 
     const load = runStoreEffect(store.loadRepo(repo));
@@ -775,7 +772,7 @@ describe("createRepoBrowserStore", () => {
     const srcHistory = deferredResponse();
     let deferSrc = false;
     const client = {
-      GET: vi.fn((path: string, options?: TestGetOptions) => {
+      GET: vi.fn<RouteMethod>((path, options) => {
         const url = testURL(path, options);
         if (
           deferSrc &&
@@ -793,7 +790,7 @@ describe("createRepoBrowserStore", () => {
         }
         return base.GET(path, options);
       }),
-    } as unknown as TestClient;
+    };
     const store = createTestRepoBrowserStore(client);
     await runStoreEffect(store.loadRepo(repo));
 
@@ -819,7 +816,7 @@ describe("createRepoBrowserStore", () => {
     const base = testClient();
     const slowCommit = deferredResponse();
     const client = {
-      GET: vi.fn((path: string, options?: TestGetOptions) => {
+      GET: vi.fn<RouteMethod>((path, options) => {
         const url = testURL(path, options);
         if (
           url ===
@@ -844,7 +841,7 @@ describe("createRepoBrowserStore", () => {
         }
         return base.GET(path, options);
       }),
-    } as unknown as TestClient;
+    };
     const store = createTestRepoBrowserStore(client);
     await runStoreEffect(store.loadRepo(repo));
 
@@ -864,7 +861,7 @@ describe("createRepoBrowserStore", () => {
   it("clears dependent state and reports errors when ref switching fails", async () => {
     const base = testClient();
     const client = {
-      GET: vi.fn((path: string, options?: TestGetOptions) => {
+      GET: vi.fn<RouteMethod>((path, options) => {
         const url = testURL(path, options);
         if (
           url ===
@@ -877,7 +874,7 @@ describe("createRepoBrowserStore", () => {
         }
         return base.GET(path, options);
       }),
-    } as unknown as TestClient;
+    };
     const store = createTestRepoBrowserStore(client);
     await runStoreEffect(store.loadRepo(repo));
     await runStoreEffect(store.selectPath("src/app.ts"));
@@ -901,7 +898,7 @@ describe("createRepoBrowserStore", () => {
     const srcBlob = deferredResponse();
     const srcHistory = deferredResponse();
     const client = {
-      GET: vi.fn((path: string, options?: TestGetOptions) => {
+      GET: vi.fn<RouteMethod>((path, options) => {
         const url = testURL(path, options);
         if (
           url ===
@@ -926,7 +923,7 @@ describe("createRepoBrowserStore", () => {
         }
         return base.GET(path, options);
       }),
-    } as unknown as TestClient;
+    };
     const store = createTestRepoBrowserStore(client);
     await runStoreEffect(store.loadRepo(repo));
 
@@ -957,7 +954,7 @@ describe("createRepoBrowserStore", () => {
     const base = testClient();
     const initialRef = { type: "branch" as const, name: "deleted", sha: "deleted-sha", stale: false };
     const client = {
-      GET: vi.fn((path: string, options?: TestGetOptions) => {
+      GET: vi.fn<RouteMethod>((path, options) => {
         const url = testURL(path, options);
         if (
           url ===
@@ -970,7 +967,7 @@ describe("createRepoBrowserStore", () => {
         }
         return base.GET(path, options);
       }),
-    } as unknown as TestClient;
+    };
     const store = createTestRepoBrowserStore(client);
 
     await runStoreEffect(store.loadRepo(repo, { ref: initialRef, path: "README.md" }));
@@ -1057,7 +1054,7 @@ describe("createRepoBrowserStore", () => {
     const missingBlob = deferredResponse();
     const missingHistory = deferredResponse();
     const client = {
-      GET: vi.fn((path: string, options?: TestGetOptions) => {
+      GET: vi.fn<RouteMethod>((path, options) => {
         const url = testURL(path, options);
         if (
           url ===
@@ -1073,7 +1070,7 @@ describe("createRepoBrowserStore", () => {
         }
         return base.GET(path, options);
       }),
-    } as unknown as TestClient;
+    };
     const store = createTestRepoBrowserStore(client);
     await runStoreEffect(store.loadRepo(repo));
 
@@ -1278,9 +1275,7 @@ function testURL(path: string, options?: TestGetOptions): string {
 }
 
 function requestedURLs(client: TestClient): string[] {
-  return (client.GET as unknown as { mock: { calls: Array<[string, TestGetOptions | undefined]> } }).mock.calls.map(
-    ([path, options]) => testURL(path, options),
-  );
+  return client.GET.mock.calls.map(([path, options]) => testURL(path, options));
 }
 
 function commit(subject: string) {

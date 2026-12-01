@@ -1,8 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { Effect, Layer } from "effect";
+import type { ComponentProps } from "svelte";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { DEFAULT_TERMINAL_SETTINGS } from "../../api/types.js";
-import type { RepoPreviewResponse, SettingsSnapshot } from "../../stores/settings-workflow.js";
+import type { RepoPreviewResponse } from "../../stores/settings-workflow.js";
 import RepoImportModalRuntimeHarness from "./RepoImportModalRuntimeHarness.svelte";
 import { makeStartupSnapshot } from "../../../test/startupSnapshot.js";
 import { installOffsetParentStub, removeOffsetParentStub } from "../../../test/stubOffsetParent.js";
@@ -44,11 +45,7 @@ vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
   };
 });
 
-function renderRepoImportModal(props: {
-  open: boolean;
-  onClose: () => void;
-  onImported: (settings: SettingsSnapshot) => void;
-}): void {
+function renderRepoImportModal(props: ComponentProps<typeof RepoImportModalRuntimeHarness>): void {
   render(RepoImportModalRuntimeHarness, { props });
 }
 

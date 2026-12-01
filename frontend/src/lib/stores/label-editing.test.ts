@@ -12,7 +12,7 @@ import {
   type IssuesStore,
   type IssuesStoreOptions,
 } from "./issues.svelte.js";
-import type { GeneratedClient } from "../api/generated-api.js";
+import type { RouteMockClient, RouteRequest } from "../testing/test/route-mock-client.js";
 import { makeTestAppRuntime } from "../testing/effect-layers.js";
 import type { Label } from "../api/types.js";
 import {
@@ -24,7 +24,7 @@ import {
 
 let runtime: OwnedAppRuntime | undefined;
 
-type TestIssuesStoreOptions = Omit<IssuesStoreOptions, "runtime"> & { readonly client: GeneratedClient };
+type TestIssuesStoreOptions = Omit<IssuesStoreOptions, "runtime"> & { readonly client: RouteMockClient };
 
 function createIssuesStore(options: TestIssuesStoreOptions) {
   const { client, ...storeOptions } = options;
@@ -37,7 +37,7 @@ async function loadIssueDetail(store: IssuesStore, ...args: Parameters<IssuesSto
   await vi.waitFor(() => expect(store.isIssueDetailLoading()).toBe(false));
 }
 
-type TestDetailStoreOptions = Omit<DetailStoreOptions, "runtime"> & { readonly client: GeneratedClient };
+type TestDetailStoreOptions = Omit<DetailStoreOptions, "runtime"> & { readonly client: RouteMockClient };
 
 function createDetailStore(options: TestDetailStoreOptions) {
   const { client, ...storeOptions } = options;
@@ -101,7 +101,7 @@ function membershipFixture(kind: "pull" | "issue") {
   const get = vi.fn<() => Promise<unknown>>(async () => ({ data: data() }));
   const put = vi.fn<() => Promise<unknown>>();
   const post = vi.fn<() => Promise<unknown>>();
-  const client = { GET: get, PUT: put, POST: post, DELETE: vi.fn() } as unknown as GeneratedClient;
+  const client = { GET: get, PUT: put, POST: post, DELETE: vi.fn() };
   const pull = kind === "pull" ? createDetailStore({ client }) : undefined;
   const issue = kind === "issue" ? createIssuesStore({ client }) : undefined;
   return {
@@ -165,7 +165,7 @@ describe("label editing stores", () => {
       PUT: vi.fn(() => put.promise),
       POST: vi.fn(),
       DELETE: vi.fn(),
-    } as unknown as GeneratedClient;
+    };
     const pull = kind === "pull" ? createDetailStore({ client }) : undefined;
     const issue = kind === "issue" ? createIssuesStore({ client }) : undefined;
     const load = () =>
@@ -338,7 +338,7 @@ describe("label editing stores", () => {
       POST: vi.fn(async () => ({ data: undefined })),
       PUT: vi.fn(() => put.promise),
       DELETE: vi.fn(),
-    } as unknown as GeneratedClient;
+    };
     const store = createDetailStore({ client });
     const settled = Promise.withResolvers<void>();
     await loadDetail(store, "octo", "repo", 1, { ...routeRef, sync: false });
@@ -385,7 +385,7 @@ describe("label editing stores", () => {
       POST: vi.fn(async () => ({ data: undefined })),
       PUT: vi.fn(() => put.promise),
       DELETE: vi.fn(),
-    } as unknown as GeneratedClient;
+    };
     const store = createIssuesStore({ client });
     const settled = Promise.withResolvers<void>();
     await loadIssueDetail(store, "octo", "repo", 2, routeRef);
@@ -426,7 +426,7 @@ describe("label editing stores", () => {
       POST: vi.fn(async () => ({ data: undefined })),
       PUT: vi.fn(async () => ({ data: { labels: [label("triage")] } })),
       DELETE: vi.fn(),
-    } as unknown as GeneratedClient;
+    };
     const store = createDetailStore({ client });
 
     await loadDetail(store, "octo", "repo", 1, { ...routeRef, sync: false });
@@ -444,20 +444,20 @@ describe("label editing stores", () => {
   it("does not apply stale pull label responses after provider navigation", async () => {
     const put = deferred<{ data: { labels: Label[] } }>();
     const client = {
-      GET: vi.fn(async (_path: string, options: { params?: { path?: { provider?: string } } }) => ({
+      GET: vi.fn(async (_path: string, options?: RouteRequest) => ({
         data: {
           repo_owner: "octo",
           repo_name: "repo",
           repo: {
-            provider: options.params?.path?.provider ?? "github",
-            platform_host: options.params?.path?.provider === "gitlab" ? "gitlab.example" : "github.com",
+            provider: options?.params?.path?.provider ?? "github",
+            platform_host: options?.params?.path?.provider === "gitlab" ? "gitlab.example" : "github.com",
             owner: "octo",
             name: "repo",
             repo_path: "octo/repo",
           },
           merge_request: {
             Number: 1,
-            labels: [label(options.params?.path?.provider === "gitlab" ? "gitlab-label" : "bug")],
+            labels: [label(options?.params?.path?.provider === "gitlab" ? "gitlab-label" : "bug")],
           },
           events: [],
         },
@@ -465,7 +465,7 @@ describe("label editing stores", () => {
       POST: vi.fn(async () => ({ data: undefined })),
       PUT: vi.fn(async () => put.promise),
       DELETE: vi.fn(),
-    } as unknown as GeneratedClient;
+    };
     const store = createDetailStore({ client });
 
     await loadDetail(store, "octo", "repo", 1, { ...routeRef, sync: false });
@@ -507,7 +507,7 @@ describe("label editing stores", () => {
       POST: vi.fn(async () => ({ data: undefined })),
       PUT: vi.fn(() => put.promise),
       DELETE: vi.fn(),
-    } as unknown as GeneratedClient;
+    };
     const store = createDetailStore({ client });
     const settled = Promise.withResolvers<void>();
     await loadDetail(store, "octo", "repo", 1, { ...routeRef, sync: false });
@@ -554,7 +554,7 @@ describe("label editing stores", () => {
       POST: vi.fn(async () => ({ data: synced })),
       PUT: vi.fn(() => put.promise),
       DELETE: vi.fn(),
-    } as unknown as GeneratedClient;
+    };
     const store = createDetailStore({ client });
     const settled = Promise.withResolvers<void>();
     await loadDetail(store, "octo", "repo", 1, { ...routeRef, sync: false });
@@ -614,7 +614,7 @@ describe("label editing stores", () => {
       POST: vi.fn(async () => ({ data: synced })),
       PUT: put,
       DELETE: vi.fn(),
-    } as unknown as GeneratedClient;
+    };
     const store = createDetailStore({ client });
     const firstSettled = Promise.withResolvers<void>();
     const secondSettled = Promise.withResolvers<void>();
@@ -666,7 +666,7 @@ describe("label editing stores", () => {
       POST: vi.fn(async () => ({ data: undefined })),
       PUT: vi.fn(async () => ({ data: { labels: [label("triage")] } })),
       DELETE: vi.fn(),
-    } as unknown as GeneratedClient;
+    };
     const store = createIssuesStore({ client });
 
     await loadIssueDetail(store, "octo", "repo", 2, routeRef);
@@ -684,20 +684,20 @@ describe("label editing stores", () => {
   it("does not apply stale issue label responses after provider navigation", async () => {
     const put = deferred<{ data: { labels: Label[] } }>();
     const client = {
-      GET: vi.fn(async (_path: string, options: { params?: { path?: { provider?: string } } }) => ({
+      GET: vi.fn(async (_path: string, options?: RouteRequest) => ({
         data: {
           repo_owner: "octo",
           repo_name: "repo",
           repo: {
-            provider: options.params?.path?.provider ?? "github",
-            platform_host: options.params?.path?.provider === "gitlab" ? "gitlab.example" : "github.com",
+            provider: options?.params?.path?.provider ?? "github",
+            platform_host: options?.params?.path?.provider === "gitlab" ? "gitlab.example" : "github.com",
             owner: "octo",
             name: "repo",
             repo_path: "octo/repo",
           },
           issue: {
             Number: 2,
-            labels: [label(options.params?.path?.provider === "gitlab" ? "gitlab-label" : "bug")],
+            labels: [label(options?.params?.path?.provider === "gitlab" ? "gitlab-label" : "bug")],
             UpdatedAt: "2026-05-15T12:00:00Z",
           },
           events: [],
@@ -706,7 +706,7 @@ describe("label editing stores", () => {
       POST: vi.fn(async () => ({ data: undefined })),
       PUT: vi.fn(async () => put.promise),
       DELETE: vi.fn(),
-    } as unknown as GeneratedClient;
+    };
     const store = createIssuesStore({ client });
 
     await loadIssueDetail(store, "octo", "repo", 2, routeRef);
@@ -751,7 +751,7 @@ describe("user assignment editing stores", () => {
       POST: vi.fn(async () => ({ data: undefined })),
       PUT: put,
       DELETE: vi.fn(),
-    } as unknown as GeneratedClient;
+    };
     const store = createDetailStore({ client });
     const firstSettled = Promise.withResolvers<void>();
     const secondSettled = Promise.withResolvers<void>();
@@ -804,7 +804,7 @@ describe("user assignment editing stores", () => {
       POST: vi.fn(async () => ({ data: undefined })),
       PUT: vi.fn(() => put.promise),
       DELETE: vi.fn(),
-    } as unknown as GeneratedClient;
+    };
     const store = createDetailStore({ client });
     const settled = Promise.withResolvers<void>();
     await loadDetail(store, "octo", "repo", 1, routeRef);
@@ -854,7 +854,7 @@ describe("user assignment editing stores", () => {
       POST: vi.fn(async () => ({ data: undefined })),
       PUT: vi.fn(() => put.promise),
       DELETE: vi.fn(),
-    } as unknown as GeneratedClient;
+    };
     const store = createIssuesStore({ client });
     const settled = Promise.withResolvers<void>();
     await loadIssueDetail(store, "octo", "repo", 2, routeRef);

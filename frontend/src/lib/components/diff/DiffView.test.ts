@@ -3,14 +3,12 @@ import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { DiffFile, DiffResult, FilesResult } from "../../api/types.js";
 import { makeAppRuntime, type OwnedAppRuntime } from "../../app/runtime.js";
-import type { GeneratedClient } from "../../api/generated-api.js";
 import { STORES_KEY } from "../../context.js";
 import { makeTestAppRuntime } from "../../testing/effect-layers.js";
 import {
   createDiffStore,
   type DiffScrollTarget,
   type DiffStore,
-  type DiffStoreOptions,
   type LoadWorkspaceDiffOptions,
   type WorkspaceDiffBase,
 } from "../../stores/diff.svelte.js";
@@ -46,6 +44,7 @@ function makeFile(path: string): DiffFile {
     old_path: path,
     status: "modified",
     is_binary: false,
+    is_generated: false,
     is_whitespace_only: false,
     additions: 1,
     deletions: 1,
@@ -86,6 +85,7 @@ function makeDiffStore(overrides: Partial<DiffStore> = {}): DiffStore {
   };
   const fileList: FilesResult = {
     stale: false,
+    whitespace_only_count: 0,
     files: [makeFile("a.ts"), makeFile("b.ts")],
   };
 
@@ -199,8 +199,8 @@ describe("DiffView", () => {
           response,
         };
       }),
-    } as unknown as NonNullable<DiffStoreOptions["client"]>;
-    runtime = makeTestAppRuntime(client as unknown as GeneratedClient);
+    };
+    runtime = makeTestAppRuntime(client);
     const diff = createDiffStore({ runtime });
     await loadWorkspaceDiff(diff, "ws-1", "head");
     const { getByText, queryByText } = renderDiffView(diff);
@@ -260,8 +260,8 @@ describe("DiffView", () => {
           response,
         };
       }),
-    } as unknown as NonNullable<DiffStoreOptions["client"]>;
-    runtime = makeTestAppRuntime(client as unknown as GeneratedClient);
+    };
+    runtime = makeTestAppRuntime(client);
     const diff = createDiffStore({ runtime });
     const { getByText, queryByText } = renderDiffView(diff);
     const initialLoad = loadWorkspaceDiff(diff, "ws-1", "head");
@@ -297,8 +297,8 @@ describe("DiffView", () => {
         );
         return { error: await response.clone().json(), response };
       }),
-    } as unknown as NonNullable<DiffStoreOptions["client"]>;
-    runtime = makeTestAppRuntime(client as unknown as GeneratedClient);
+    };
+    runtime = makeTestAppRuntime(client);
     const diff = createDiffStore({ runtime });
 
     await loadWorkspaceDiff(diff, "ws-1", "head");

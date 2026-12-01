@@ -346,7 +346,7 @@ describe("DocsWorkspace", () => {
     await screen.findByRole("heading", { name: /Welcome to Notes/ });
 
     await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-    await fireEvent.click(await screen.findByRole("button", { name: "Save", exact: true }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy());
   });

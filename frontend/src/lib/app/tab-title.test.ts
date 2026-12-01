@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { IssueDetail, PullDetail } from "../api/types.js";
 import { mockIssueFixture, mockPullFixture } from "../../test/mockApiFetch.js";
+import { providerCapabilities } from "../testing/api-fixtures.js";
 import { getRoute, replaceUrl } from "../stores/router.svelte.js";
 import { routeTabTitle } from "./tab-title.svelte.js";
 
@@ -43,12 +44,19 @@ describe("tab titles", () => {
   });
 
   it("uses matching details and labels loading or mismatched items", () => {
-    const repo = { provider: "github", platform_host: "github.com", repo_path: "owner/repo" };
+    const repo = {
+      provider: "github",
+      platform_host: "github.com",
+      repo_path: "owner/repo",
+      owner: "owner",
+      name: "repo",
+      capabilities: providerCapabilities(),
+    };
     const pull = {
       repo,
       repo_owner: "owner",
       repo_name: "repo",
-      merge_request: { ...mockPullFixture(42), Number: 1, Title: "Fix login" },
+      merge_request: { ...mockPullFixture(42), DetailFetchedAt: null, Number: 1, Title: "Fix login" },
       platform_host: "github.com",
       platform_head_sha: "",
       platform_base_sha: "",
@@ -66,7 +74,7 @@ describe("tab titles", () => {
       repo,
       repo_owner: "owner",
       repo_name: "repo",
-      issue: { ...mockIssueFixture(7), Number: 2, Title: "Broken login" },
+      issue: { ...mockIssueFixture(7), DetailFetchedAt: null, Number: 2, Title: "Broken login" },
       platform_host: "github.com",
       detail_loaded: true,
       events: [],
@@ -101,7 +109,7 @@ describe("tab titles", () => {
         },
       },
     ],
-  ])("names selected items on %s", (path, title, options) => {
+  ])("names selected items on %s", (path: string, title: string, options?: Parameters<typeof routeTabTitle>[1]) => {
     replaceUrl(path);
     expect(routeTabTitle(getRoute(), options)).toBe(title);
   });

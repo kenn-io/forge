@@ -1,9 +1,9 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
+import { cleanup, fireEvent, screen } from "@testing-library/svelte";
 import { clearActiveTabbedPanelDrag, readTabbedPanelTabDrag } from "../shared/tabbed-panel-drag.js";
 import { sessionPaneKey } from "../../stores/session-pane-key.js";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { ComponentProps } from "svelte";
-import AppRuntimeHarness from "../../../test/AppRuntimeHarness.svelte";
+import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
 import DockedTerminalPanelTestHarness from "./DockedTerminalPanelTestHarness.svelte";
 import { clearActiveTerminalDrag, readRuntimeSessionDrag } from "./terminal-drag";
 import { currentTerminalGeometryIntent, hasTerminalGeometryIntent } from "./terminalGeometryIntent.js";
@@ -32,7 +32,7 @@ const sessions = [
 ];
 
 function renderDockedTerminalPanel(props: ComponentProps<typeof DockedTerminalPanelTestHarness>) {
-  return render(AppRuntimeHarness, { props: { component: DockedTerminalPanelTestHarness, ...props } });
+  return renderWithAppRuntime(DockedTerminalPanelTestHarness, props);
 }
 
 describe("DockedTerminalPanel", () => {
@@ -190,12 +190,13 @@ describe("DockedTerminalPanel", () => {
     await vi.waitFor(() => expect(onInputActivate).toHaveBeenCalled());
 
     await view.rerender({
-      component: DockedTerminalPanelTestHarness,
-      sessions: [sessions[1]!],
-      tree: { type: "leaf", id: "leaf-b", sessionKey: sessions[1]!.key },
-      activeSessionKey: sessions[1]!.key,
-      onInputActivate,
-      onInputDeactivate,
+      componentProps: {
+        sessions: [sessions[1]!],
+        tree: { type: "leaf", id: "leaf-b", sessionKey: sessions[1]!.key },
+        activeSessionKey: sessions[1]!.key,
+        onInputActivate,
+        onInputDeactivate,
+      },
     });
 
     const panel = screen.getByRole("region", { name: "Terminal panel" });
@@ -252,10 +253,11 @@ describe("DockedTerminalPanel", () => {
     document.dispatchEvent(new Event("visibilitychange"));
 
     await view.rerender({
-      component: DockedTerminalPanelTestHarness,
-      sessions: [sessions[1]!],
-      tree: { type: "leaf", id: "leaf-b", sessionKey: sessions[1]!.key },
-      activeSessionKey: sessions[1]!.key,
+      componentProps: {
+        sessions: [sessions[1]!],
+        tree: { type: "leaf", id: "leaf-b", sessionKey: sessions[1]!.key },
+        activeSessionKey: sessions[1]!.key,
+      },
     });
     await new Promise((resolve) => setTimeout(resolve, 0));
 

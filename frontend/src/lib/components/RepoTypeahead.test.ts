@@ -1,20 +1,30 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { Repo, RepoPreset } from "../api/types.js";
 import { createSettingsStore } from "../stores/settings.svelte.js";
+import { repoResponse } from "../testing/api-fixtures.js";
 import { getGlobalRepo, setGlobalRepoPresetSelection } from "../stores/filter.svelte.js";
 import { dismissFlash, getFlash, getFlashes } from "../stores/flash.svelte.js";
 import { setWorkspaceRepoCatalog } from "../stores/workspace-repo-catalog.svelte.js";
 import RepoTypeahead from "./RepoTypeaheadRuntimeHarness.svelte";
 
 let settingsStore: ReturnType<typeof createSettingsStore>;
+type MockApiResult = {
+  data?: unknown;
+  error?:
+    | { type?: string; status?: number; code?: string; detail?: string | undefined; title?: string | undefined }
+    | undefined;
+  response?: Response | undefined;
+};
+type MockApiOptions = { signal?: AbortSignal | undefined; [option: string]: unknown };
+type MockApiMethod = (path: string, options?: MockApiOptions) => Promise<MockApiResult>;
 const apiMocks = vi.hoisted(() => ({
   client: {
-    GET: vi.fn(() => Promise.resolve({ data: [], error: undefined })),
-    POST: vi.fn(),
-    PUT: vi.fn(),
-    DELETE: vi.fn(),
+    GET: vi.fn<MockApiMethod>(() => Promise.resolve({ data: [], error: undefined })),
+    POST: vi.fn<MockApiMethod>(),
+    PUT: vi.fn<MockApiMethod>(),
+    DELETE: vi.fn<MockApiMethod>(),
   },
 }));
 
@@ -63,9 +73,7 @@ vi.mock("../api/generated/index.js", async (importOriginal) => {
   };
 });
 
-async function unwrapMockResult(result: unknown): Promise<unknown> {
-  if (typeof result !== "object" || result === null) return result;
-  const response = result as { data?: unknown; error?: { detail?: string; title?: string }; response?: Response };
+async function unwrapMockResult(response: MockApiResult): Promise<unknown> {
   if (response.error !== undefined) {
     const { GeneratedProblemResponse } = await import("../api/runtime.js");
     const status = response.response?.status ?? 500;
@@ -74,7 +82,7 @@ async function unwrapMockResult(result: unknown): Promise<unknown> {
         type: "about:blank",
         title: response.error.title ?? "Request failed",
         status,
-        detail: response.error.detail,
+        ...(response.error.detail === undefined ? {} : { detail: response.error.detail }),
         code: "internalError",
       },
       response.response ?? new Response(null, { status }),
@@ -83,9 +91,7 @@ async function unwrapMockResult(result: unknown): Promise<unknown> {
   return response.data;
 }
 
-const getRepos = apiMocks.client.GET as Mock<
-  (path: string, options?: { signal?: AbortSignal }) => Promise<{ data: Repo[]; error: undefined }>
->;
+const getRepos = apiMocks.client.GET;
 const putSettings = apiMocks.client.PUT;
 const postSettings = apiMocks.client.POST;
 const deleteSettings = apiMocks.client.DELETE;
@@ -139,6 +145,7 @@ describe("RepoTypeahead", () => {
   it("renders a selected repository as owner/name with its full identity available", () => {
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "example-labs",
@@ -181,6 +188,7 @@ describe("RepoTypeahead", () => {
 
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "import-lab",
@@ -208,6 +216,7 @@ describe("RepoTypeahead", () => {
       is_glob: false,
       matched_repo_count: 1,
       hidden_from_ui: false,
+      issue_pr_references: false,
       ...(reported === undefined ? {} : { private: reported }),
     });
     settingsStore.setConfiguredRepos([
@@ -247,6 +256,7 @@ describe("RepoTypeahead", () => {
   it("shows each repository's open pull request count beside it", async () => {
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         platform_repo_id: 1,
@@ -258,16 +268,17 @@ describe("RepoTypeahead", () => {
         hidden_from_ui: false,
       },
     ]);
-    const catalogRepo = (id: number, name: string, openPRCount: number) =>
-      ({
+    const catalogRepo = (id: number, name: string, openPRCount: number) => ({
+      ...repoResponse({
         ID: id,
         Platform: "github",
         PlatformHost: "github.com",
         PlatformRepoID: id,
         Owner: "import-lab",
         Name: name,
-        OpenPRCount: openPRCount,
-      }) as Repo;
+      }),
+      OpenPRCount: openPRCount,
+    });
     getRepos.mockResolvedValue({
       data: [catalogRepo(1, "busy", 3), catalogRepo(2, "quiet", 0)],
       error: undefined,
@@ -314,6 +325,7 @@ describe("RepoTypeahead", () => {
 
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "acme",
@@ -325,6 +337,7 @@ describe("RepoTypeahead", () => {
         hidden_from_ui: false,
       },
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "acme",
@@ -346,6 +359,7 @@ describe("RepoTypeahead", () => {
   it("omits hidden repositories returned by every catalog source", async () => {
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "acme",
@@ -372,6 +386,7 @@ describe("RepoTypeahead", () => {
     setWorkspaceRepoCatalog(
       [
         {
+          source_item_visible: true,
           id: "archive-workspace",
           created_at: "2026-08-13T00:00:00Z",
           git_head_ref: "main",
@@ -432,6 +447,7 @@ describe("RepoTypeahead", () => {
     getRepos.mockImplementationOnce(() => first).mockResolvedValueOnce({ data: replacement, error: undefined });
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "acme",
@@ -447,6 +463,7 @@ describe("RepoTypeahead", () => {
 
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "acme",
@@ -491,6 +508,7 @@ describe("RepoTypeahead", () => {
 
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "roborev-dev",
@@ -521,6 +539,7 @@ describe("RepoTypeahead", () => {
     const onchange = vi.fn();
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "import-lab",
@@ -531,6 +550,7 @@ describe("RepoTypeahead", () => {
         hidden_from_ui: false,
       },
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "import-lab",
@@ -573,6 +593,7 @@ describe("RepoTypeahead", () => {
     const onchange = vi.fn();
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "import-lab",
@@ -583,6 +604,7 @@ describe("RepoTypeahead", () => {
         hidden_from_ui: false,
       },
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "import-lab",
@@ -608,6 +630,7 @@ describe("RepoTypeahead", () => {
   it("filters to matching leaves while keeping their owner visible", async () => {
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "import-lab",
@@ -618,6 +641,7 @@ describe("RepoTypeahead", () => {
         hidden_from_ui: false,
       },
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "import-lab",
@@ -658,6 +682,7 @@ describe("RepoTypeahead", () => {
     // single-repo owner auto-flattens to one leaf and has no caret to toggle.
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "import-lab",
@@ -668,6 +693,7 @@ describe("RepoTypeahead", () => {
         hidden_from_ui: false,
       },
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "import-lab",
@@ -701,6 +727,7 @@ describe("RepoTypeahead", () => {
     const onchange = vi.fn();
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "import-lab",
@@ -711,6 +738,7 @@ describe("RepoTypeahead", () => {
         hidden_from_ui: false,
       },
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "import-lab",
@@ -754,6 +782,7 @@ describe("RepoTypeahead", () => {
 
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "roborev-dev",
@@ -799,6 +828,7 @@ describe("RepoTypeahead", () => {
     // single-repo owner auto-flattens to one leaf and has no caret to toggle.
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "import-lab",
@@ -809,6 +839,7 @@ describe("RepoTypeahead", () => {
         hidden_from_ui: false,
       },
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "import-lab",
@@ -858,6 +889,7 @@ describe("RepoTypeahead", () => {
     // should jump focus up to the owner row, per the keyboard contract.
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "import-lab",
@@ -868,6 +900,7 @@ describe("RepoTypeahead", () => {
         hidden_from_ui: false,
       },
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "import-lab",
@@ -911,6 +944,7 @@ describe("RepoTypeahead", () => {
     const onchange = vi.fn();
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "import-lab",
@@ -921,6 +955,7 @@ describe("RepoTypeahead", () => {
         hidden_from_ui: false,
       },
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "import-lab",
@@ -948,6 +983,7 @@ describe("RepoTypeahead", () => {
     const onchange = vi.fn();
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "acme",
@@ -958,6 +994,7 @@ describe("RepoTypeahead", () => {
         hidden_from_ui: false,
       },
       {
+        issue_pr_references: false,
         provider: "gitea",
         platform_host: "github.com",
         owner: "acme",
@@ -993,6 +1030,7 @@ describe("RepoTypeahead", () => {
     const onchange = vi.fn();
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "acme",
@@ -1003,6 +1041,7 @@ describe("RepoTypeahead", () => {
         hidden_from_ui: false,
       },
       {
+        issue_pr_references: false,
         provider: "gitea",
         platform_host: "github.com",
         owner: "acme",
@@ -1031,6 +1070,7 @@ describe("RepoTypeahead", () => {
     const onchange = vi.fn();
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "acme",
@@ -1058,6 +1098,7 @@ describe("RepoTypeahead", () => {
     const selected = "github|github.com/acme/api";
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "acme",
@@ -1092,6 +1133,7 @@ describe("RepoTypeahead", () => {
     const selected = "github|github.com/acme/api";
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "acme",
@@ -1117,6 +1159,7 @@ describe("RepoTypeahead", () => {
     const onchange = vi.fn();
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "acme",
@@ -1145,6 +1188,7 @@ describe("RepoTypeahead", () => {
     const onchange = vi.fn();
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "acme",
@@ -1186,6 +1230,7 @@ describe("RepoTypeahead", () => {
     const onchange = vi.fn();
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "acme",
@@ -1197,7 +1242,7 @@ describe("RepoTypeahead", () => {
         hidden_from_ui: false,
       },
     ]);
-    settingsStore.setRepoPresets([{ name: "Missing", repos: [presetRepo("acme/missing", "R_missing")] }]);
+    settingsStore.setRepoPresets([{ name: "Missing", repos: [presetRepo("acme/missing", 1999)] }]);
     render(RepoTypeahead, { props: { selected: "github|github.com/acme/api", onchange } });
 
     await fireEvent.click(screen.getByRole("button", { name: /acme\/api/i }));
@@ -1214,6 +1259,7 @@ describe("RepoTypeahead", () => {
     const web = "github|github.com/acme/web";
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "acme",
@@ -1225,6 +1271,7 @@ describe("RepoTypeahead", () => {
         hidden_from_ui: false,
       },
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "acme",
@@ -1253,6 +1300,7 @@ describe("RepoTypeahead", () => {
     const selected = "github|github.com/acme/api";
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "acme",
@@ -1293,6 +1341,7 @@ describe("RepoTypeahead", () => {
     const selected = "github|github.com/acme/api";
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "acme",
@@ -1333,6 +1382,7 @@ describe("RepoTypeahead", () => {
     const onchange = vi.fn();
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "acme",
@@ -1367,6 +1417,7 @@ describe("RepoTypeahead", () => {
     const selected = "github|github.com/acme/api";
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "acme",

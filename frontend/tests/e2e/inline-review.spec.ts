@@ -68,6 +68,7 @@ function pullDetail(
       MergedAt: null,
       ClosedAt: null,
       Starred: false,
+      DetailFetchedAt: "2026-03-30T14:00:00Z",
     },
     events: events ?? [
       {
@@ -165,7 +166,6 @@ function pullListItem(capabilities = baseCapabilities, provider = "github", plat
       owner: "acme",
       name: "widgets",
       capabilities,
-      ...(operations !== undefined && { operations }),
     },
   };
 }

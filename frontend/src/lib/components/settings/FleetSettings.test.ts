@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/svelte";
 import { Effect, Layer } from "effect";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { FleetSettings as FleetSettingsType } from "../../api/types.js";
@@ -17,7 +17,7 @@ vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
 });
 
 import FleetSettings from "./FleetSettings.svelte";
-import SettingsRuntimeHarness from "./SettingsRuntimeHarness.svelte";
+import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
 
 afterEach(() => {
   for (const item of flash.getFlashes()) flash.dismissFlash(item.id);
@@ -37,9 +37,7 @@ function fleetSettings(overrides: Partial<FleetSettingsType> = {}): FleetSetting
 }
 
 function renderFleetSettings(fleet: FleetSettingsType, onUpdate = vi.fn(), onRestarted = vi.fn()): void {
-  render(SettingsRuntimeHarness, {
-    props: { component: FleetSettings, componentProps: { fleet, onUpdate, onRestarted } },
-  });
+  renderWithAppRuntime(FleetSettings, { fleet, onUpdate, onRestarted });
 }
 
 describe("FleetSettings", () => {
@@ -52,9 +50,7 @@ describe("FleetSettings", () => {
     const initial = fleetSettings();
     const onUpdate = vi.fn();
     const onRestarted = vi.fn();
-    const view = render(SettingsRuntimeHarness, {
-      props: { component: FleetSettings, componentProps: { fleet: initial, onUpdate, onRestarted } },
-    });
+    const view = renderWithAppRuntime(FleetSettings, { fleet: initial, onUpdate, onRestarted });
     if (dirty) {
       await fireEvent.input(screen.getByLabelText("Member request timeout"), { target: { value: "7s" } });
     }

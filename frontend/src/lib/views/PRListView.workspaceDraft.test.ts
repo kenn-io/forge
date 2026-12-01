@@ -24,17 +24,19 @@ vi.mock("../app/runtime-context.js", () => ({
 // surviving a dock expand/collapse round trip — depends on PullDetail's own
 // `$state` staying mounted, which a stand-in component cannot exercise.
 import PRListView from "./PRListView.svelte";
+import { providerCapabilities } from "../testing/api-fixtures.js";
 
+const platformHost = "github.com";
 const selectedPR: PullRequestRouteRef = {
   provider: "github",
-  platformHost: "github.com",
+  platformHost,
   owner: "acme",
   name: "widgets",
   repoPath: "acme/widgets",
   number: 12,
 };
 
-const capabilities = {
+const capabilities = providerCapabilities({
   read_repositories: true,
   read_merge_requests: true,
   read_issues: true,
@@ -50,7 +52,7 @@ const capabilities = {
   ready_for_review: false,
   issue_mutation: false,
   label_mutation: false,
-};
+});
 
 function pullDetail(): PullDetail {
   return {
@@ -62,33 +64,22 @@ function pullDetail(): PullDetail {
     platform_base_sha: "base",
     platform_head_sha: "head",
     reviewed_head_sha: "head",
-    platform_host: selectedPR.platformHost,
+    head_repo_kind: "same_repo",
+    platform_host: platformHost,
     repo_owner: selectedPR.owner,
     repo_name: selectedPR.name,
     warnings: [],
     workflow_approval: {
+      checked: true,
       count: 0,
       required: false,
-      runs: [],
     },
     workspace: { id: "ws-1", status: "ready" },
     worktree_links: [],
     repo: {
-      ID: 1,
-      Owner: selectedPR.owner,
-      Name: selectedPR.name,
-      Host: selectedPR.platformHost ?? "",
-      PlatformHost: selectedPR.platformHost,
-      Platform: selectedPR.provider,
-      URL: `https://github.com/${selectedPR.repoPath}`,
-      DefaultBranch: "main",
-      IsArchived: false,
-      AllowSquashMerge: false,
-      AllowMergeCommit: false,
-      AllowRebaseMerge: false,
       capabilities,
       provider: selectedPR.provider,
-      platform_host: selectedPR.platformHost,
+      platform_host: platformHost,
       owner: selectedPR.owner,
       name: selectedPR.name,
       repo_path: selectedPR.repoPath,
@@ -123,6 +114,9 @@ function pullDetail(): PullDetail {
       MergedAt: null,
       ClosedAt: null,
       MergeableState: "clean",
+      MergeCommitSHA: "",
+      FilesChanged: null,
+      merge_rules: "",
       DetailFetchedAt: "2026-05-01T12:05:00Z",
       Starred: false,
       labels: [],

@@ -9,7 +9,7 @@ vi.mock("../generated/index.js", async () => {
     if (result.error !== undefined) {
       const problem = {
         code: "notFound" as const,
-        detail: result.error.detail,
+        ...(result.error.detail === undefined ? {} : { detail: result.error.detail }),
         status: 404,
         title: "Not found",
       };

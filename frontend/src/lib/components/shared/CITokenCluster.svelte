@@ -1,28 +1,5 @@
-<script module lang="ts">
-  import type { CIBucketedChecks, CIBucket } from "../../utils/ci-buckets.js";
-
-  type LabeledBucket = { key: CIBucket; singular: string; plural: string };
-  const ORDER: LabeledBucket[] = [
-    { key: "failed", singular: "failed check", plural: "failed checks" },
-    { key: "pending", singular: "pending check", plural: "pending checks" },
-    { key: "unknown", singular: "unknown check", plural: "unknown checks" },
-    { key: "passed", singular: "passed check", plural: "passed checks" },
-    { key: "skipped", singular: "skipped check", plural: "skipped checks" },
-  ];
-
-  export function composeAriaLabel(bucketed: CIBucketedChecks): string {
-    const parts = ORDER
-      .map(({ key, singular, plural }) => {
-        const n = bucketed[key].length;
-        if (n === 0) return null;
-        return `${n} ${n === 1 ? singular : plural}`;
-      })
-      .filter((p): p is string => p !== null);
-    return parts.length === 0 ? "CI: no checks" : `CI: ${parts.join(", ")}`;
-  }
-</script>
-
 <script lang="ts">
+  import type { CIBucketedChecks } from "../../utils/ci-buckets.js";
   import XIcon from "@lucide/svelte/icons/x";
   import CheckIcon from "@lucide/svelte/icons/check";
   import MinusIcon from "@lucide/svelte/icons/minus";

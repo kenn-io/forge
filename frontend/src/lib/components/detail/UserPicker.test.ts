@@ -93,7 +93,8 @@ describe("UserPicker", () => {
         title: "Edit reviewers",
         candidates: ["alice", "manual-user"],
         selected: [],
-        avatarUrlForUser: (username) => (username === "alice" ? "https://github.example/alice.png?size=40" : ""),
+        avatarUrlForUser: (username: string) =>
+          username === "alice" ? "https://github.example/alice.png?size=40" : "",
         ontoggle: vi.fn(),
         onclose: vi.fn(),
       },

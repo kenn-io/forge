@@ -96,12 +96,12 @@ describe("ActivitySettings", () => {
     mockPersistSettings.mockReturnValue(Effect.succeed({ activity: updated }));
     render(ActivitySettingsTestHarness, { props: { activity: initial, onUpdate: vi.fn() } });
 
-    await fireEvent.click(screen.getByRole("checkbox", { name: "Reviews", exact: true }));
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Reviews" }));
 
     await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
     expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ activity: updated });
     expect(mockHydrateDefaults).toHaveBeenCalledWith(updated);
-    expect((screen.getByRole("checkbox", { name: "Reviews", exact: true }) as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByRole("checkbox", { name: "Reviews" }) as HTMLInputElement).checked).toBe(false);
   });
 
   it("restores the previous activity defaults when saving fails", async () => {

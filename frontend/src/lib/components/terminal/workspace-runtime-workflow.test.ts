@@ -22,6 +22,7 @@ import {
   type WorkspaceRuntimeDeleteResult,
   type WorkspaceRuntimeMutationState,
   type WorkspaceRuntimePort,
+  type WorkspaceRuntimeTarget,
 } from "./workspace-runtime-workflow.js";
 
 const emptyRuntime: WorkspaceRuntimeState = {
@@ -81,6 +82,7 @@ describe("WorkspaceRuntimeWorkflow", () => {
         const readInterrupted = yield* Deferred.make<void>();
         const expired = yield* Ref.make(0);
         const port: WorkspaceRuntimePort = {
+          listAcpSessions: unusedPortMethod,
           read: () =>
             Deferred.succeed(readStarted, undefined).pipe(
               Effect.andThen(Effect.never),
@@ -152,6 +154,7 @@ describe("WorkspaceRuntimeWorkflow", () => {
         const calls = yield* Ref.make(0);
         const result = yield* Deferred.make<WorkspaceRuntimeState>();
         const port: WorkspaceRuntimePort = {
+          listAcpSessions: unusedPortMethod,
           read: () => Ref.update(calls, (count) => count + 1).pipe(Effect.andThen(Deferred.await(result))),
           launch: unusedPortMethod,
           rename: unusedPortMethod,
@@ -196,6 +199,7 @@ describe("WorkspaceRuntimeWorkflow", () => {
           ],
         };
         const port: WorkspaceRuntimePort = {
+          listAcpSessions: unusedPortMethod,
           read: () =>
             Ref.getAndUpdate(calls, (count) => count + 1).pipe(
               Effect.flatMap((count) => (count === 0 ? Deferred.await(firstResult) : Effect.succeed(freshRuntime))),
@@ -223,6 +227,7 @@ describe("WorkspaceRuntimeWorkflow", () => {
     Effect.scoped(
       Effect.gen(function* () {
         const port: WorkspaceRuntimePort = {
+          listAcpSessions: unusedPortMethod,
           read: () => Effect.never,
           launch: unusedPortMethod,
           rename: unusedPortMethod,
@@ -253,6 +258,7 @@ describe("WorkspaceRuntimeWorkflow", () => {
         const firstStates: WorkspaceRuntimeMutationState[] = [];
         const replacementStates: WorkspaceRuntimeMutationState[] = [];
         const port: WorkspaceRuntimePort = {
+          listAcpSessions: unusedPortMethod,
           read: () => Effect.succeed(emptyRuntime),
           launch: () => Deferred.await(launched),
           rename: unusedPortMethod,
@@ -311,6 +317,7 @@ describe("WorkspaceRuntimeWorkflow", () => {
         const deliveryStarted = yield* Deferred.make<void>();
         let settled = false;
         const port: WorkspaceRuntimePort = {
+          listAcpSessions: unusedPortMethod,
           read: () => Effect.succeed(emptyRuntime),
           launch: () => Deferred.await(launched),
           rename: unusedPortMethod,
@@ -357,6 +364,7 @@ describe("WorkspaceRuntimeWorkflow", () => {
         const uncertainPresented = yield* Deferred.make<void>();
         const settlements: string[] = [];
         const port: WorkspaceRuntimePort = {
+          listAcpSessions: unusedPortMethod,
           read: () =>
             Ref.updateAndGet(reads, (count) => count + 1).pipe(
               Effect.flatMap((count) =>
@@ -405,6 +413,7 @@ describe("WorkspaceRuntimeWorkflow", () => {
         const oldDeliveryInterrupted = yield* Deferred.make<void>();
         const replacementDelivered = yield* Deferred.make<void>();
         const port: WorkspaceRuntimePort = {
+          listAcpSessions: unusedPortMethod,
           read: () => Effect.succeed(emptyRuntime),
           launch: () => Deferred.await(launched),
           rename: unusedPortMethod,
@@ -456,6 +465,7 @@ describe("WorkspaceRuntimeWorkflow", () => {
         const replacementStates: WorkspaceRuntimeMutationState[] = [];
         let settled = false;
         const port: WorkspaceRuntimePort = {
+          listAcpSessions: unusedPortMethod,
           read: () => Effect.succeed(emptyRuntime),
           launch: () =>
             Deferred.await(failLaunch).pipe(
@@ -506,6 +516,7 @@ describe("WorkspaceRuntimeWorkflow", () => {
         const retainedStates: string[] = [];
         const replacementStates: string[] = [];
         const port: WorkspaceRuntimePort = {
+          listAcpSessions: unusedPortMethod,
           read: () => Effect.fail(TransientTransportError.make({ operation: "read runtime", cause: "offline" })),
           launch: unusedPortMethod,
           rename: unusedPortMethod,
@@ -557,6 +568,7 @@ describe("WorkspaceRuntimeWorkflow", () => {
         const failDelete = yield* Deferred.make<void>();
         const replacementStates: string[] = [];
         const port: WorkspaceRuntimePort = {
+          listAcpSessions: unusedPortMethod,
           read: () => Effect.succeed(emptyRuntime),
           launch: unusedPortMethod,
           rename: unusedPortMethod,
@@ -599,6 +611,7 @@ describe("WorkspaceRuntimeWorkflow", () => {
         const firstStates: WorkspaceRuntimeMutationState[] = [];
         const replacementStates: WorkspaceRuntimeMutationState[] = [];
         const port: WorkspaceRuntimePort = {
+          listAcpSessions: unusedPortMethod,
           read: () => Effect.succeed(emptyRuntime),
           launch: unusedPortMethod,
           rename: unusedPortMethod,
@@ -651,6 +664,7 @@ describe("WorkspaceRuntimeWorkflow", () => {
         const firstStates: WorkspaceRuntimeMutationState[] = [];
         const replacementStates: WorkspaceRuntimeMutationState[] = [];
         const port: WorkspaceRuntimePort = {
+          listAcpSessions: unusedPortMethod,
           read: () => Effect.succeed(emptyRuntime),
           launch: unusedPortMethod,
           rename: unusedPortMethod,
@@ -696,10 +710,11 @@ describe("WorkspaceRuntimeWorkflow", () => {
       Effect.gen(function* () {
         const deleted = yield* Deferred.make<Response>();
         const published = yield* Deferred.make<{
-          readonly target: { readonly workspaceId: string; readonly hostKey?: string };
+          readonly target: WorkspaceRuntimeTarget;
           readonly identity?: WorkspaceItemIdentity;
         }>();
         const port: WorkspaceRuntimePort = {
+          listAcpSessions: unusedPortMethod,
           read: () => Effect.succeed(emptyRuntime),
           launch: unusedPortMethod,
           rename: unusedPortMethod,
@@ -709,7 +724,8 @@ describe("WorkspaceRuntimeWorkflow", () => {
           delete: () => Deferred.await(deleted).pipe(Effect.map((response) => ({ response }))),
         };
         const workflow = yield* makeWorkspaceRuntimeWorkflow(port, {
-          publishDeleted: (target, identity) => Deferred.succeed(published, { target, identity }),
+          publishDeleted: (target, identity) =>
+            Deferred.succeed(published, { target, ...(identity === undefined ? {} : { identity }) }),
         });
         const target = { workspaceId: "ws-1" };
         yield* workflow.claimPresenter(target, "first", () => Effect.succeed(false));
@@ -734,6 +750,7 @@ describe("WorkspaceRuntimeWorkflow", () => {
         const firstStates: WorkspaceRuntimeMutationState[] = [];
         const replacementStates: WorkspaceRuntimeMutationState[] = [];
         const port: WorkspaceRuntimePort = {
+          listAcpSessions: unusedPortMethod,
           read: () => Effect.succeed(emptyRuntime),
           launch: unusedPortMethod,
           rename: unusedPortMethod,
@@ -785,6 +802,7 @@ describe("WorkspaceRuntimeWorkflow", () => {
         const stopSettled = yield* Deferred.make<void>();
         const states: WorkspaceRuntimeMutationState[] = [];
         const port: WorkspaceRuntimePort = {
+          listAcpSessions: unusedPortMethod,
           read: () => Effect.succeed(emptyRuntime),
           launch: unusedPortMethod,
           rename: unusedPortMethod,
@@ -830,6 +848,7 @@ describe("WorkspaceRuntimeWorkflow", () => {
         const readInterrupted = yield* Deferred.make<void>();
         const states: WorkspaceRuntimeMutationState[] = [];
         const port: WorkspaceRuntimePort = {
+          listAcpSessions: unusedPortMethod,
           read: () =>
             Deferred.succeed(readStarted, undefined).pipe(
               Effect.andThen(Effect.never),
@@ -872,6 +891,7 @@ describe("WorkspaceRuntimeWorkflow", () => {
         const presentationStarted = yield* Deferred.make<void>();
         const presentationInterrupted = yield* Deferred.make<void>();
         const port: WorkspaceRuntimePort = {
+          listAcpSessions: unusedPortMethod,
           read: () => Effect.succeed(emptyRuntime),
           launch: unusedPortMethod,
           rename: unusedPortMethod,
@@ -908,6 +928,7 @@ describe("WorkspaceRuntimeWorkflow", () => {
         const firstStates: WorkspaceRuntimeMutationState[] = [];
         const replacementStates: WorkspaceRuntimeMutationState[] = [];
         const port: WorkspaceRuntimePort = {
+          listAcpSessions: unusedPortMethod,
           read: () => Effect.succeed(emptyRuntime),
           launch: unusedPortMethod,
           rename: () => Deferred.await(renamed),
@@ -976,6 +997,7 @@ describe("WorkspaceRuntimeWorkflow", () => {
           layout: defaultTerminalLayout(),
         };
         const port: WorkspaceRuntimePort = {
+          listAcpSessions: unusedPortMethod,
           read: () => Effect.succeed(emptyRuntime),
           launch: () => Deferred.await(launched),
           rename: unusedPortMethod,
@@ -1037,6 +1059,7 @@ describe("WorkspaceRuntimeWorkflow", () => {
         const routeStates: WorkspaceRuntimeMutationState[] = [];
         const deleteStates: WorkspaceRuntimeMutationState[] = [];
         const port: WorkspaceRuntimePort = {
+          listAcpSessions: unusedPortMethod,
           read: () => Effect.succeed(emptyRuntime),
           launch: unusedPortMethod,
           rename: unusedPortMethod,
@@ -1103,6 +1126,7 @@ describe("WorkspaceRuntimeWorkflow", () => {
         const firstStates: WorkspaceRuntimeMutationState[] = [];
         const replacementStates: WorkspaceRuntimeMutationState[] = [];
         const port: WorkspaceRuntimePort = {
+          listAcpSessions: unusedPortMethod,
           read: () => Effect.succeed(emptyRuntime),
           launch: unusedPortMethod,
           rename: unusedPortMethod,
@@ -1163,6 +1187,7 @@ describe("WorkspaceRuntimeWorkflow", () => {
           display_region: "workflow",
         };
         const port: WorkspaceRuntimePort = {
+          listAcpSessions: unusedPortMethod,
           read: () => {
             reads += 1;
             return Effect.succeed({ ...emptyRuntime, sessions: [session] });
@@ -1216,6 +1241,7 @@ describe("WorkspaceRuntimeWorkflow", () => {
           display_region: "workflow",
         };
         const port: WorkspaceRuntimePort = {
+          listAcpSessions: unusedPortMethod,
           read: () => {
             reads += 1;
             if (reads === 1) {
@@ -1275,6 +1301,7 @@ describe("WorkspaceRuntimeWorkflow", () => {
           display_region: "workflow",
         };
         const port: WorkspaceRuntimePort = {
+          listAcpSessions: unusedPortMethod,
           read: () =>
             Effect.fail(TransientTransportError.make({ operation: "load workspace runtime", cause: "offline" })),
           launch: (_target, _targetKey, _region, acpSessionId) => {
@@ -1336,6 +1363,7 @@ describe("WorkspaceRuntimeWorkflow", () => {
           ],
         };
         const port: WorkspaceRuntimePort = {
+          listAcpSessions: unusedPortMethod,
           read: () => Effect.succeed(runtime),
           launch: unusedPortMethod,
           rename: () =>
@@ -1378,6 +1406,7 @@ describe("WorkspaceRuntimeWorkflow", () => {
         const deleted = yield* Deferred.make<void>();
         let deleteCalls = 0;
         const port: WorkspaceRuntimePort = {
+          listAcpSessions: unusedPortMethod,
           read: () => Effect.succeed(emptyRuntime),
           launch: unusedPortMethod,
           rename: unusedPortMethod,
@@ -1445,6 +1474,7 @@ describe("WorkspaceRuntimeWorkflow", () => {
           layout: defaultTerminalLayout(),
         };
         const port: WorkspaceRuntimePort = {
+          listAcpSessions: unusedPortMethod,
           read: () =>
             authorityRecovered
               ? Effect.succeed({ ...emptyRuntime, sessions: [alpha, beta] })

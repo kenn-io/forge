@@ -60,7 +60,8 @@ async function mockPulls(page: Page) {
     // The server applies label filters before its limit, ignoring case; the mock does the same.
     const required = url.searchParams.getAll("labels").map((name) => name.toLowerCase());
     const excluded = url.searchParams.getAll("exclude_labels").map((name) => name.toLowerCase());
-    const names = (row: { labels?: { name: string }[] }) => (row.labels ?? []).map((label) => label.name.toLowerCase());
+    const names = (row: { Number: number; labels?: { name: string }[] }) =>
+      (row.labels ?? []).map((label) => label.name.toLowerCase());
     const rows = [
       pull(10, "Approved review queue", {
         labels: [{ name: "bug", color: "d73a4a", is_default: true }],

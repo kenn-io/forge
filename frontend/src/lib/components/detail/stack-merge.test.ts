@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import type { StackContextResponse } from "../../api/generated/models/stackContextResponse.js";
+import type { StackMemberResponse } from "../../api/generated/models/stackMemberResponse.js";
 import { nativeStackMergeScope } from "./stack-merge.js";
 
-function member(number: number, position: number, state = "open") {
+function member(number: number, position: number, state = "open"): StackMemberResponse {
   return {
     number,
     position,
@@ -15,6 +16,7 @@ function member(number: number, position: number, state = "open") {
     is_draft: false,
     mergeable_state: "clean",
     review_decision: "",
+    reviewed_head_sha: "",
   };
 }
 

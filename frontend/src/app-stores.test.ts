@@ -20,9 +20,17 @@ interface CapturedEventsStore {
   isConnected: ReturnType<typeof vi.fn>;
 }
 
+interface WorkspaceSettingsFixture {
+  auto_assign_on_create: boolean;
+  default_sidebar_view: "diff";
+  show_agent_status_in_lists: boolean;
+}
+
 interface CapturedSettingsStore {
   getLaunchTargets: () => LaunchTargets;
   setLaunchTargets: (targets: LaunchTargets) => void;
+  getWorkspaceSettings: () => WorkspaceSettingsFixture;
+  setWorkspaceSettings: (settings: WorkspaceSettingsFixture) => void;
 }
 
 const captured: {
@@ -66,7 +74,7 @@ vi.mock("./lib/stores/events.svelte.js", () => ({
   },
 }));
 
-const loadPulls = vi.fn(async () => undefined);
+const loadPulls = vi.fn(async (): Promise<void> => undefined);
 const loadPullsEffect = vi.fn(() => Effect.promise(() => loadPulls()));
 const reconcilePullsEffect = vi.fn(() => Effect.promise(() => loadPulls()));
 const loadIssues = vi.fn(async () => undefined);
@@ -172,9 +180,9 @@ vi.mock("./lib/stores/grouping.svelte.js", () => ({
 vi.mock("./lib/stores/settings.svelte.js", () => ({
   createSettingsStore: () => {
     let launchTargets: LaunchTargets = [];
-    let workspaceSettings = {
+    let workspaceSettings: WorkspaceSettingsFixture = {
       auto_assign_on_create: false,
-      default_sidebar_view: "diff" as const,
+      default_sidebar_view: "diff",
       show_agent_status_in_lists: false,
     };
     const store = {
@@ -192,7 +200,7 @@ vi.mock("./lib/stores/settings.svelte.js", () => ({
       setDetailSettings: vi.fn(),
       setACPSettings: vi.fn(),
       getWorkspaceSettings: () => workspaceSettings,
-      setWorkspaceSettings: vi.fn((value: typeof workspaceSettings) => {
+      setWorkspaceSettings: vi.fn((value: WorkspaceSettingsFixture) => {
         workspaceSettings = value;
       }),
       getRoborevSettings: () => ({ init_managed_clones: false }),
@@ -295,13 +303,13 @@ describe("issue PR-reference capability", () => {
       },
     ];
 
-    compose({ getGlobalRepo: () => "gitlab|gitlab.example.com/acme/backend" });
+    compose();
 
     expect(captured.issuesOptions?.supportsIssuePRReferences?.()).toBe(true);
   });
 
   it("is unavailable only when no configured provider-host supplies reference edges", () => {
-    compose({ getGlobalRepo: () => "gitlab|gitlab.example.com/acme/backend" });
+    compose();
 
     expect(captured.issuesOptions?.supportsIssuePRReferences?.()).toBe(false);
   });

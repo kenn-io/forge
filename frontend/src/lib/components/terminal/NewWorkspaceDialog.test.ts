@@ -9,11 +9,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { STORES_KEY } from "../../context.js";
 import { makeAppRuntime, type OwnedAppRuntime } from "../../app/runtime.js";
 import type { LaunchTarget } from "../../api/types.js";
+import { itemAt } from "../../testing/arrays.js";
+import type { RouteMethod, RouteRequest } from "../../testing/test/route-mock-client.js";
 
 import NewWorkspaceDialog from "./NewWorkspaceDialog.svelte";
 
 const mockGet = vi.fn();
-const mockPost = vi.fn();
+const mockPost = vi.fn<RouteMethod>();
 const mockNavigate = vi.fn();
 let preferredTarget = "";
 const runtimeCapture = vi.hoisted(() => ({ current: undefined as OwnedAppRuntime | undefined }));
@@ -46,7 +48,7 @@ vi.mock("../../app/runtime.js", async (importOriginal) => {
   const { makeGeneratedClientFromRouteMocks } = await import("../../testing/test/route-mock-client.js");
   const client = {
     GET: (...args: unknown[]) => mockGet(...args),
-    POST: (...args: unknown[]) => mockPost(...args),
+    POST: (path: string, options?: RouteRequest) => mockPost(path, options),
   };
   return {
     ...actual,
@@ -191,7 +193,7 @@ describe("NewWorkspaceDialog", () => {
   it.each([false, true])(
     "retains the selected ACP launch when opening a created workspace (mobile callback: %s)",
     async (mobile) => {
-      configuredLaunchTargets = [{ key: "chat", label: "Chat agent", kind: "acp", available: true }];
+      configuredLaunchTargets = [{ key: "chat", label: "Chat agent", kind: "acp", source: "config", available: true }];
       mockPost.mockResolvedValue({ data: { id: "ws-new", status: "creating" } });
       const onCreated = mobile ? vi.fn() : undefined;
       await renderDialog({ onCreated });
@@ -736,8 +738,8 @@ describe("NewWorkspaceDialog", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
 
     await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
-    expect(mockPost.mock.calls[0][0]).toBe("/fleet/hosts/{host_key}/repo/{provider}/{owner}/{name}/workspaces");
-    expect(mockPost.mock.calls[0][1]).toMatchObject({ params: { path: { host_key: "build-b-node" } } });
+    expect(itemAt(mockPost.mock.calls, 0)[0]).toBe("/fleet/hosts/{host_key}/repo/{provider}/{owner}/{name}/workspaces");
+    expect(itemAt(mockPost.mock.calls, 0)[1]).toMatchObject({ params: { path: { host_key: "build-b-node" } } });
     expect(mockNavigate).toHaveBeenCalledWith("/terminal/fleet/build-b-node/ws-new");
   });
 
@@ -801,8 +803,8 @@ describe("NewWorkspaceDialog", () => {
     await screen.findByRole("combobox", { name: /Workspace machine: Compute A \(devbox\)/ });
     await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
     await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
-    expect(mockPost.mock.calls[0][0]).toBe("/devboxes/{connection_id}/workspaces");
-    expect(mockPost.mock.calls[0][1]).toMatchObject({
+    expect(itemAt(mockPost.mock.calls, 0)[0]).toBe("/devboxes/{connection_id}/workspaces");
+    expect(itemAt(mockPost.mock.calls, 0)[1]).toMatchObject({
       params: { path: { connection_id: "compute-a" } },
       body: { provider: "github", owner: "acme", name: "widget", platform_repo_id: 1001 },
     });

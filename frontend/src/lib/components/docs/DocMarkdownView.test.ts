@@ -1,7 +1,7 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
+import { cleanup, fireEvent, screen } from "@testing-library/svelte";
 import type { ComponentProps } from "svelte";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
-import AppRuntimeHarness from "../../../test/AppRuntimeHarness.svelte";
+import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
 import DocMarkdownView from "./DocMarkdownView.svelte";
 import { buildFolderIndex } from "../../api/docs/folderLinks";
 import type { DocsMarkdownOptions } from "../../api/docs/markdown";
@@ -49,7 +49,7 @@ function indexedOptions(): DocsMarkdownOptions {
 }
 
 function renderMarkdownView(props: ComponentProps<typeof DocMarkdownView>) {
-  return render(AppRuntimeHarness, { props: { component: DocMarkdownView, ...props } });
+  return renderWithAppRuntime(DocMarkdownView, props);
 }
 
 describe("DocMarkdownView", () => {

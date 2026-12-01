@@ -42,6 +42,7 @@ function open(initial: ChatState, initialStatus = "running") {
   socket.sent = [];
   const session = makeChatSession({
     path: "/ws/chat",
+    sessionKey: "session-1",
     initialStatus,
     onState: (next) => states.push(next),
     onError: errors,

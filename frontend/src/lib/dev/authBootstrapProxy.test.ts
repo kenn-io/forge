@@ -50,7 +50,7 @@ it.each(["", "/kenn-forge", "/nested/forge/"])(
       const response = await fetch(`${origin}/pulls?view=mine&auth_token=fixture-token`, { redirect: "manual" });
       expect(response.status).toBe(303);
       expect(response.headers.get("location")).toBe("/pulls?view=mine");
-      const cookie = response.headers.get("set-cookie")!.split(";")[0];
+      const cookie = response.headers.get("set-cookie")?.split(";")[0] ?? "";
       expect(cookie).toBe("kenn_forge_auth=fixture-token");
       const page = await fetch(new URL(response.headers.get("location")!, origin));
       expect(await page.text()).toBe("Vite route: /pulls?view=mine");

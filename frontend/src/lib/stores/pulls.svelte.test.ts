@@ -5,6 +5,8 @@ import type { PullRequest, PullsParams } from "../api/types.js";
 import type { GeneratedClient } from "../api/generated-api.js";
 import type { OwnedAppRuntime } from "../app/runtime.js";
 import { makeTestAppRuntime } from "../testing/effect-layers.js";
+import { itemAt } from "../testing/arrays.js";
+import { providerCapabilities } from "../testing/api-fixtures.js";
 import { makeGeneratedClient } from "../testing/generated-client.js";
 import { GeneratedProblemResponse } from "../api/runtime.js";
 import {
@@ -76,6 +78,8 @@ function pull(id: number, repoName: string, lastActivityAt: string, overrides: P
 function clientWithPulls(data: PullRequest[]): GeneratedClient {
   return makeGeneratedClient({ PullRequestsService: { listPulls: vi.fn(async () => data) } });
 }
+
+type RefreshVisiblePulls = GeneratedClient["PullRequestsService"]["refreshVisiblePulls"];
 
 describe("pulls store display order", () => {
   it("keeps list filters while searching titles from the first page", async () => {
@@ -237,7 +241,10 @@ describe("pulls store display order", () => {
     store.setFilterState("closed");
     await loadPulls(store);
     get.mockRejectedValueOnce(
-      new GeneratedProblemResponse({ status: 400, title: "Bad request" }, Response.json({}, { status: 400 })),
+      new GeneratedProblemResponse(
+        { code: "badRequest", status: 400, title: "Bad request" },
+        Response.json({}, { status: 400 }),
+      ),
     );
     store.loadMorePulls();
     await vi.waitFor(() => expect(store.isLoadingMore()).toBe(false));
@@ -254,7 +261,10 @@ describe("pulls store display order", () => {
     expect(store.isLoadingMore()).toBe(false);
     expect(get).toHaveBeenLastCalledWith({ state: "closed", limit: 400 }, expect.anything());
     get.mockRejectedValueOnce(
-      new GeneratedProblemResponse({ status: 400, title: "Bad request" }, Response.json({}, { status: 400 })),
+      new GeneratedProblemResponse(
+        { code: "badRequest", status: 400, title: "Bad request" },
+        Response.json({}, { status: 400 }),
+      ),
     );
     store.loadMorePulls();
     await vi.waitFor(() => expect(store.isLoadingMore()).toBe(false));
@@ -338,7 +348,7 @@ describe("pulls store display order", () => {
   });
 
   it("persists and sends the opposite of Involves me and Unassigned", async () => {
-    const get = vi.fn(async () => []);
+    const get = vi.fn(async (_query?: PullsParams) => []);
     const store = createPullsStore({ client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }) });
 
     store.setInvolvesMe("exclude");
@@ -347,7 +357,7 @@ describe("pulls store display order", () => {
 
     expect(localStorage.getItem(involvesMeFilterStorageKey("pulls"))).toBe("0");
     expect(localStorage.getItem(unassignedFilterStorageKey("pulls"))).toBe("0");
-    const query = get.mock.calls.at(-1)![0] as Record<string, unknown>;
+    const query = get.mock.calls.at(-1)?.[0];
     expect(query).toMatchObject({ not_involves_me: true, assigned: true });
     expect(query).not.toHaveProperty("involves_me");
     expect(query).not.toHaveProperty("unassigned");
@@ -482,7 +492,7 @@ describe("pulls store display order", () => {
         SettingsService: {
           unsetStarred: vi.fn(async () => {
             throw new GeneratedProblemResponse(
-              { status: 403, title: "Forbidden", detail: "permission denied" },
+              { code: "forbidden", status: 403, title: "Forbidden", detail: "permission denied" },
               Response.json({}, { status: 403 }),
             );
           }),
@@ -834,7 +844,10 @@ describe("pulls store display order", () => {
       .mockResolvedValueOnce([ready, pull(2, "api", "2026-05-20T14:00:00Z", { IsDraft: true })])
       .mockResolvedValueOnce([ready])
       .mockRejectedValueOnce(
-        new GeneratedProblemResponse({ status: 400, title: "Bad request" }, Response.json({}, { status: 400 })),
+        new GeneratedProblemResponse(
+          { code: "badRequest", status: 400, title: "Bad request" },
+          Response.json({}, { status: 400 }),
+        ),
       );
     const store = createPullsStore({ client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }) });
     store.setInvolvesMe("require");
@@ -887,7 +900,13 @@ describe("pulls store display order", () => {
     const store = createPullsStore({
       client: clientWithPulls([
         pull(1, "api", "2026-05-20T15:00:00Z", {
-          merge_queue: { position: 1, state: "queued", enqueued_at: enqueuedAt, observed_at: enqueuedAt },
+          merge_queue: {
+            branch: "main",
+            position: 1,
+            state: "queued",
+            enqueued_at: enqueuedAt,
+            observed_at: enqueuedAt,
+          },
         }),
         pull(2, "api", "2026-05-20T14:00:00Z", { deferred_merge_pending: true }),
         pull(3, "web", "2026-05-20T13:00:00Z"),
@@ -982,7 +1001,7 @@ it("counts settled empty submissions while excluding previews and failures", asy
   get.mockResolvedValueOnce([pull(1, "widgets", "2026-10-01T00:00:00Z")]);
   await search("found");
   get.mockRejectedValueOnce(
-    new GeneratedProblemResponse({ detail: "unavailable" }, new Response(null, { status: 403 })),
+    new GeneratedProblemResponse({ code: "forbidden", detail: "unavailable" }, new Response(null, { status: 403 })),
   );
   await search("failed");
   expect(sent).toHaveBeenCalledTimes(3);
@@ -998,12 +1017,13 @@ it("counts settled empty submissions while excluding previews and failures", asy
 
 describe("pulls store visible refresh", () => {
   it("asks the server to refresh the opened pull request and the rows around it", async () => {
-    const refreshVisiblePulls = vi.fn(async () => undefined);
+    const refreshVisiblePulls = vi.fn<RefreshVisiblePulls>(async () => undefined);
     const data = [
       pull(1, "api", "2024-06-01T12:03:00Z"),
       pull(2, "api", "2024-06-01T12:02:00Z"),
       pull(3, "web", "2024-06-01T12:01:00Z", {
         repo: {
+          capabilities: providerCapabilities(),
           provider: "gitlab",
           platform_host: "gitlab.example.com",
           owner: "acme",
@@ -1039,7 +1059,7 @@ describe("pulls store visible refresh", () => {
 
 describe("pulls store visible refresh around a collapsed stack", () => {
   it("covers the rows around a stacked pull request opened from a collapsed stack", async () => {
-    const refreshVisiblePulls = vi.fn(async () => undefined);
+    const refreshVisiblePulls = vi.fn<RefreshVisiblePulls>(async () => undefined);
     // 60 unstacked rows come first, so the stack sits beyond the first window.
     const data = Array.from({ length: 60 }, (_, i) =>
       pull(100 + i, "api", `2026-05-20T15:${String(59 - i).padStart(2, "0")}:00Z`),
@@ -1059,9 +1079,7 @@ describe("pulls store visible refresh around a collapsed stack", () => {
 
     store.selectPR("acme", "api", 2, "github", "github.com", "acme/api");
     await vi.waitFor(() => expect(refreshVisiblePulls).toHaveBeenCalledTimes(1));
-    const visible = (refreshVisiblePulls.mock.calls[0]?.[0] as { visible: { number: number }[] }).visible.map(
-      (ref) => ref.number,
-    );
+    const visible = Object.values(itemAt(refreshVisiblePulls.mock.calls, 0)[0].visible).map((ref) => ref.number);
     expect(visible).toContain(2);
     expect(visible).toContain(1);
     expect(visible).not.toContain(100);
@@ -1070,7 +1088,7 @@ describe("pulls store visible refresh around a collapsed stack", () => {
 
 describe("pulls store visible refresh before the list loads", () => {
   it("refreshes the opened pull request's neighbors once the list arrives", async () => {
-    const refreshVisiblePulls = vi.fn(async () => undefined);
+    const refreshVisiblePulls = vi.fn<RefreshVisiblePulls>(async () => undefined);
     const data = [pull(1, "api", "2024-06-01T12:03:00Z"), pull(2, "api", "2024-06-01T12:02:00Z")];
     const store = createPullsStore({
       client: makeGeneratedClient({
@@ -1080,11 +1098,11 @@ describe("pulls store visible refresh before the list loads", () => {
 
     store.selectPR("acme", "api", 2, "github", "github.com", "acme/api");
     await vi.waitFor(() => expect(refreshVisiblePulls).toHaveBeenCalledTimes(1));
-    expect((refreshVisiblePulls.mock.calls[0]?.[0] as { visible: unknown[] }).visible).toEqual([]);
+    expect(itemAt(refreshVisiblePulls.mock.calls, 0)[0].visible).toEqual([]);
 
     await loadPulls(store);
     await vi.waitFor(() => expect(refreshVisiblePulls).toHaveBeenCalledTimes(2));
-    const visible = (refreshVisiblePulls.mock.calls[1]?.[0] as { visible: { number: number }[] }).visible;
+    const visible = Object.values(itemAt(refreshVisiblePulls.mock.calls, 1)[0].visible);
     expect(visible.map((ref) => ref.number)).toEqual([1, 2]);
 
     // Later loads do not repeat it.

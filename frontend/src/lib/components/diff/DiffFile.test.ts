@@ -19,7 +19,7 @@ let originalIntersectionObserverExisted = false;
 let originalResizeObserver: unknown;
 let originalResizeObserverExisted = false;
 let resizeObserverInstances: ResizeObserverStub[] = [];
-let originalReplaceSync: unknown;
+let originalReplaceSync: ((text: string) => void) | undefined;
 let runtime: OwnedAppRuntime;
 
 class ResizeObserverStub {
@@ -87,9 +87,10 @@ beforeAll(() => {
   originalResizeObserver = (globalThis as GlobalWithResizeObserver).ResizeObserver;
   (globalThis as GlobalWithResizeObserver).ResizeObserver = ResizeObserverStub;
 
-  originalReplaceSync = (globalThis as GlobalWithCSSStyleSheet).CSSStyleSheet?.prototype.replaceSync;
-  if ((globalThis as GlobalWithCSSStyleSheet).CSSStyleSheet?.prototype) {
-    (globalThis as GlobalWithCSSStyleSheet).CSSStyleSheet.prototype.replaceSync ??= function replaceSync(): void {};
+  const styleSheetPrototype = (globalThis as GlobalWithCSSStyleSheet).CSSStyleSheet?.prototype;
+  originalReplaceSync = styleSheetPrototype?.replaceSync;
+  if (styleSheetPrototype) {
+    styleSheetPrototype.replaceSync ??= function replaceSync(): void {};
   }
 });
 
@@ -104,13 +105,12 @@ afterAll(() => {
   } else {
     delete (globalThis as GlobalWithResizeObserver).ResizeObserver;
   }
-  if ((globalThis as GlobalWithCSSStyleSheet).CSSStyleSheet?.prototype) {
+  const styleSheetPrototype = (globalThis as GlobalWithCSSStyleSheet).CSSStyleSheet?.prototype;
+  if (styleSheetPrototype) {
     if (originalReplaceSync) {
-      (globalThis as GlobalWithCSSStyleSheet).CSSStyleSheet.prototype.replaceSync = originalReplaceSync as (
-        text: string,
-      ) => void;
+      styleSheetPrototype.replaceSync = originalReplaceSync;
     } else {
-      delete (globalThis as GlobalWithCSSStyleSheet).CSSStyleSheet.prototype.replaceSync;
+      Reflect.deleteProperty(styleSheetPrototype, "replaceSync");
     }
   }
 });
@@ -135,17 +135,13 @@ type LoadFilePreview = (
   callbacks?: FilePreviewCallbacks,
 ) => void;
 
-type FilePreviewPairCallbacks = {
-  readonly onSuccess?: (previews: { readonly old: FilePreview | null; readonly new: FilePreview | null }) => void;
-  readonly onSettled?: () => void;
-};
-
 function makeFile(overrides: Partial<DiffFileType> = {}): DiffFileType {
   return {
     path: "src/foo.ts",
     old_path: "src/foo.ts",
     status: "modified",
     is_binary: false,
+    is_generated: false,
     is_whitespace_only: false,
     additions: 3,
     deletions: 1,
@@ -430,7 +426,7 @@ describe("DiffFile", () => {
       if (originalClipboard) {
         Object.defineProperty(navigator, "clipboard", originalClipboard);
       } else {
-        delete (navigator as Navigator & { clipboard?: Clipboard }).clipboard;
+        Reflect.deleteProperty(navigator, "clipboard");
       }
     }
   });
@@ -1573,7 +1569,6 @@ describe("DiffFile", () => {
             side: "left",
             line: 2,
             old_line: 2,
-            new_line: undefined,
             line_type: "delete",
             body: "Actions review note",
             diff_head_sha: "diff-head",
@@ -1658,7 +1653,6 @@ describe("DiffFile", () => {
               side: "left",
               line: scenario.targetLine,
               old_line: scenario.targetLine,
-              new_line: undefined,
               line_type: "delete",
               body: `Actions ${scenario.name} review note`,
               diff_head_sha: "diff-head",
@@ -2073,7 +2067,7 @@ describe("DiffFile", () => {
     expect(comment?.classList.contains("inline-review-thread--file-level")).toBe(true);
     expect(comment?.textContent).toContain("Line unavailable");
     const preview = document.querySelector(".markdown-rich-diff--unified");
-    expect(preview?.compareDocumentPosition(comment!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect((preview?.compareDocumentPosition(comment!) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("does not anchor markdown rich preview threads to hidden source gaps inside spanning blocks", async () => {
@@ -2128,7 +2122,7 @@ describe("DiffFile", () => {
     expect(comment?.classList.contains("inline-review-thread--file-level")).toBe(true);
     expect(comment?.textContent).toContain("Line unavailable");
     const preview = document.querySelector(".markdown-rich-diff--unified");
-    expect(preview?.compareDocumentPosition(comment!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect((preview?.compareDocumentPosition(comment!) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("keeps stale markdown rich preview threads after the rendered preview", async () => {
@@ -2152,7 +2146,7 @@ describe("DiffFile", () => {
     const preview = document.querySelector(".markdown-rich-diff--unified");
     expect(screen.getByText("Outdated")).toBeTruthy();
     expect(comment?.closest(".markdown-rich-diff--unified")).toBeNull();
-    expect(preview?.compareDocumentPosition(comment!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect((preview?.compareDocumentPosition(comment!) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("lets published inline review threads be replied to", async () => {
@@ -2214,7 +2208,7 @@ describe("DiffFile", () => {
     const diff = document.querySelector(".pierre-diff");
     expect(comment?.parentElement?.classList.contains("file-content")).toBe(true);
     expect(comment?.closest("[slot^='annotation-']")).toBeNull();
-    expect(diff?.compareDocumentPosition(comment!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect((diff?.compareDocumentPosition(comment!) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("keeps a stale review thread detached when its numeric line still exists", async () => {
@@ -2231,7 +2225,7 @@ describe("DiffFile", () => {
     const comment = document.querySelector("[data-review-thread-id='thread-1']");
     const diff = document.querySelector(".pierre-diff");
     expect(comment?.closest("[slot^='annotation-']")).toBeNull();
-    expect(diff?.compareDocumentPosition(comment!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect((diff?.compareDocumentPosition(comment!) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it.each([
@@ -2337,7 +2331,7 @@ describe("DiffFile", () => {
     const comment = document.querySelector("[data-review-thread-id='thread-file']");
     const diff = document.querySelector(".pierre-diff");
     expect(comment?.parentElement?.classList.contains("file-content")).toBe(true);
-    expect(comment?.compareDocumentPosition(diff!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect((comment?.compareDocumentPosition(diff!) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it.each([
@@ -2508,12 +2502,12 @@ describe("DiffFile", () => {
     });
     const loadFileContextPreviews = vi
       .spyOn(diff, "loadFileContextPreviews")
-      .mockImplementation((_owner, _name, _number, source, callbacks: FilePreviewPairCallbacks) => {
-        callbacks.onSuccess?.({
+      .mockImplementation((_owner, _name, _number, source, callbacks) => {
+        callbacks?.onSuccess?.({
           old: textPreview(source.old_path, oldText.join("\n")),
           new: textPreview(source.path, newText.join("\n")),
         });
-        callbacks.onSettled?.();
+        callbacks?.onSettled?.();
       });
 
     const expandButton = await waitFor(() => {
@@ -2621,12 +2615,12 @@ describe("DiffFile", () => {
     const { diff } = renderDiffFile(file);
     const loadFileContextPreviews = vi
       .spyOn(diff, "loadFileContextPreviews")
-      .mockImplementation((_owner, _name, _number, source, callbacks: FilePreviewPairCallbacks) => {
-        callbacks.onSuccess?.({
+      .mockImplementation((_owner, _name, _number, source, callbacks) => {
+        callbacks?.onSuccess?.({
           old: textPreview(source.old_path, oldText.join("\n")),
           new: textPreview(source.path, newText.join("\n")),
         });
-        callbacks.onSettled?.();
+        callbacks?.onSettled?.();
       });
 
     const firstExpandButton = await waitFor(() => {

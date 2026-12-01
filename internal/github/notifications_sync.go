@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -294,7 +295,7 @@ func (s *Syncer) syncNotificationsForIdentity(
 	platformName := string(kind)
 	// A missing completed pass can mean the stored watermark predates
 	// server-time watermarks. Read the full list before trusting it.
-	validator, recovered := s.notificationValidator(bucket)
+	validator, recovered := s.notificationValidator(bucket, repos)
 	fullSync := !recovered
 	var since *time.Time
 	for _, repo := range repos {
@@ -447,7 +448,7 @@ func (s *Syncer) syncNotificationsForIdentity(
 	// Record completion only when every repository in the group advanced;
 	// otherwise a later pass could skip threads a failed repository missed.
 	if complete {
-		s.setNotificationValidator(bucket, lastModified)
+		s.setNotificationValidator(bucket, lastModified, repos)
 	}
 	return errors.Join(repoErrs...)
 }
@@ -585,20 +586,27 @@ func notificationPageListerFor(client notificationClient, lead RepoRef) notifica
 	}
 }
 
-func (s *Syncer) notificationValidator(bucket string) (string, bool) {
-	s.notificationSyncMu.RLock()
-	defer s.notificationSyncMu.RUnlock()
-	validator, ok := s.notificationValidators[bucket]
-	return validator, ok
+type notificationPass struct {
+	validator string
+	repos     []RepoRef
 }
 
-func (s *Syncer) setNotificationValidator(bucket, lastModified string) {
+func (s *Syncer) notificationValidator(bucket string, repos []RepoRef) (string, bool) {
+	s.notificationSyncMu.RLock()
+	defer s.notificationSyncMu.RUnlock()
+	pass, ok := s.notificationValidators[bucket]
+	return pass.validator, ok && slices.EqualFunc(pass.repos, repos, func(a, b RepoRef) bool {
+		return a.RepoID == b.RepoID && notificationRepoKey(string(repoPlatform(a)), a.PlatformHost, a.Owner, a.Name) == notificationRepoKey(string(repoPlatform(b)), b.PlatformHost, b.Owner, b.Name)
+	})
+}
+
+func (s *Syncer) setNotificationValidator(bucket, lastModified string, repos []RepoRef) {
 	s.notificationSyncMu.Lock()
 	defer s.notificationSyncMu.Unlock()
 	if s.notificationValidators == nil {
-		s.notificationValidators = map[string]string{}
+		s.notificationValidators = map[string]notificationPass{}
 	}
-	s.notificationValidators[bucket] = lastModified
+	s.notificationValidators[bucket] = notificationPass{validator: lastModified, repos: slices.Clone(repos)}
 }
 
 // ensureNotificationBudget checks both ceilings for an operation that can spend

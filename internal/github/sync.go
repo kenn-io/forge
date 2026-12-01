@@ -101,10 +101,10 @@ type Syncer struct {
 	stopCh                   chan struct{}
 	notificationSyncMu       sync.RWMutex
 	notificationSync         NotificationSyncStatus
-	// notificationValidators records completed passes per user identity, with
-	// an optional Last-Modified validator; guarded by
+	// notificationValidators records completed passes and their repositories per
+	// user identity, with an optional Last-Modified validator; guarded by
 	// notificationSyncMu.
-	notificationValidators map[string]string
+	notificationValidators map[string]notificationPass
 	stopOnce               sync.Once
 	wg                     sync.WaitGroup
 	// lifecycleMu serializes TriggerRun registration with Stop so

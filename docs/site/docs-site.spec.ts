@@ -499,11 +499,15 @@ test("serves llms.txt and markdown twins for machine readers", async ({ page }) 
   expect(llms.ok()).toBe(true);
   const llmsBody = await llms.text();
   expect(llmsBody).toContain("https://forge.kenn.io/docs/index.md");
+  expect(llmsBody).toContain("https://forge.kenn.io/docs/changelog.md");
   expect(llmsBody).toContain("https://forge.kenn.io/docs/workflows/activity.md");
 
-  for (const twin of ["/docs/index.md", "/docs/quickstart.md", "/docs/workflows/activity.md"]) {
+  for (const twin of ["/docs/index.md", "/docs/quickstart.md", "/docs/changelog.md", "/docs/workflows/activity.md"]) {
     const response = await page.request.get(twin);
     expect(response.ok()).toBe(true);
     expect((await response.text()).length).toBeGreaterThan(0);
   }
+  const changelog = await page.request.get("/docs/changelog/");
+  expect(changelog.ok()).toBe(true);
+  expect(await changelog.text()).toContain("v0.10.0");
 });

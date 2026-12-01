@@ -20,14 +20,30 @@ Select a pull request to open its description, timeline, actions, and diff.
 To filter by CI status, choose **Passing CI** for pull requests whose checks
 all passed with none failed or still running, or **Failed CI** for pull
 requests with a failed check. A pull request with no reported CI matches
-neither.
+neither. You can also filter by **Roborev findings** to isolate pull requests
+with findings or a clean `roborev-ci` head review (see
+[Filter by Roborev findings](../integrations.md#filter-by-roborev-findings)).
+
+Filters for state, **Starred**, labels, and PR condition and CI checks persist
+across page reloads and new tabs in the same browser, while free-text search
+stays session-only. Under **Settings → Appearance**, you can switch the desktop
+PR sidebar to the **Table** layout and choose which columns and status chips to
+show.
 
 ## Work the review
 
-- Check review state and CI.
-- Read the description and latest discussion.
-- Inspect the diff and file tree.
-- Comment, approve, mark ready, close, reopen, or merge when supported.
+- Check review state, CI, and the **Roborev** review-history chip beside CI.
+- Click a `#N in queue` or `Removed from queue` pill on a queued pull request
+  to open the merge queue list below the detail chips without leaving the view;
+  selecting another pull request in the list keeps the panel open.
+- Hover or focus a link to any tracked pull request or issue in a description,
+  comment, timeline, or chat to open a preview card with its title, summary,
+  state, review decision, CI checks, labels, and author across GitHub, GitLab,
+  Forgejo, Gitea, and Bitbucket.
+- Read the description and latest discussion, and inspect the diff and file tree.
+- Comment, approve, mark ready, convert to draft, close, reopen, or merge when
+  supported. The state badge is a plain status label; use **Convert to draft**
+  below it when moving a pull request back to draft.
 
 Actions that a provider does not support remain visible but unavailable.
 

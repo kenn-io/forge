@@ -14,13 +14,14 @@ category.
 
 | Category | What it controls |
 | --- | --- |
-| Repositories | Import repositories, refresh tracking globs, choose local clones, and hide repositories from the app. |
-| Sync | Pause automatic background sync with airplane mode. Relay updates, item visits, and manual Sync remain available. |
+| Repositories | Import repositories, review untracked repositories you opened by link with one-click Add, refresh tracking globs, choose local clones, and hide repositories from the app. |
+| Sync | Pause automatic background sync with airplane mode and adjust the hourly sync budget. Relay updates, item visits, and manual Sync remain available. |
 | Pull requests | Choose whether Forge may merge a pull request from the middle of a detected stack. |
 | Detail views and Activity | Set the initial timeline size and the defaults used when Activity opens. |
-| Workspaces | Choose workspace creation behavior, optional Roborev initialization for managed clones, the default right sidebar, ACP fonts, and terminal appearance and retention. |
+| Workspaces | Choose the default workspace machine (local, fleet member, or devbox), optional Roborev initialization for managed clones, the default right sidebar, ACP fonts, and terminal appearance and retention. |
 | Kata mappings | Override the repository matched to a Kata project. |
-| Workspace agents | Enable agents and edit the command and arguments used to launch each one. |
+| Workspace agents | Enable agents and edit the command, arguments, and environment used to launch each one. |
+| Quick actions | Create one-click agent launches with preset prompts and optional ACP model, mode, or effort choices. |
 | Fleet federation | Connect remote Forge hosts and control which sessions they share. |
 | Visible modes | Choose which pages appear in the app header. |
 | Appearance | Choose the color theme and contrast, and show the desktop PR sidebar as two-line rows or as the table Activity uses, with Repo, Author, Item, and When columns and each pull request's status at the end of its Item cell. Sidebars 560px or narrower hide When and shorten Repo and Author to leave room for titles. Narrower sidebars, focus lists, and phone lists use two-line rows. Switches under **Shown in the PR table** hide the repository, author, labels, CI counts, review state, stack position, star, or time from the table. These choices apply only to the browser you set them in. |
@@ -43,7 +44,7 @@ configuration-file option, see [Airplane mode](configuration.md#airplane-mode).
 
 ## ACP fonts
 
-To set a font family and size for all ACP harnesses, open **Workspaces → ACP**.
+To set a font family and size for all ACP agent chats, open **Workspaces → ACP**.
 The font must be installed on the machine running your browser. If you leave
 the family blank, Forge uses the app's default fonts. Terminal appearance has
 separate settings.

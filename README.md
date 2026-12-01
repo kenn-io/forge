@@ -7,18 +7,22 @@
 </p>
 
 <p align="center">
-  <a href="https://forge.kenn.io">Documentation</a> ·
+  <a href="https://forge.kenn.io">Website</a> ·
+  <a href="https://forge.kenn.io/guide/">Guide</a> ·
   <a href="docs/quickstart.md">Quick Start</a> ·
-  <a href="docs/configuration.md">Configuration</a>
+  <a href="docs/configuration.md">Configuration</a> ·
+  <a href="docs/changelog.md">Changelog</a>
 </p>
 
-**A local maintainer console for pull requests, issues, reviews, activity,
-and workspaces.**
+**An integrated agent workspace with local-first code forge sync.**
 
-kenn-forge syncs the repositories you maintain into a local SQLite database
-and serves the UI from one binary.
+kenn-forge pairs isolated Git worktrees for coding agents (native ACP chats and
+durable tmux terminals) with a local SQLite mirror of your pull requests,
+issues, diffs, merge queues, security alerts, and activity across GitHub,
+GitLab, Forgejo, Gitea, and Bitbucket, served from one binary.
 
-Start with the [user guide](docs/index.md) for setup and workflows.
+Start with the [Guide to Forge](https://forge.kenn.io/guide/) or the
+[user documentation](docs/index.md) for setup and workflows.
 
 ## Teaser
 
@@ -41,15 +45,13 @@ Start with the [user guide](docs/index.md) for setup and workflows.
 
 ## What you can do
 
-- Triage activity across repositories and provider hosts.
-- Review pull requests and merge requests with discussion, diffs, and CI context.
-- Work with issues without leaving the console.
-- Create local workspaces for hands-on review or implementation.
-- Read and respond to Roborev reviews from a running daemon.
-- Link Kata issues to provider work and local workspaces.
-- Browse and edit registered Markdown folders.
-- Connect Claude Code and Codex to the daemon with `kenn-forge agent setup` and expose cached maintainer workflows through MCP.
-- View and operate remote kenn-forge daemons through a federated fleet.
+- Triage activity, pull requests, issues, and merge queues across repositories and provider hosts (GitHub, GitLab, Forgejo, Gitea, and Bitbucket).
+- Review pull requests and merge requests with discussion, inline diffs, hover link previews, CI context, stacked-PR awareness, and bulk actions.
+- Run coding agents (Claude Code, Codex, Antigravity, Pi, or custom CLIs) in worktree-backed workspaces with ACP chats, durable tmux sessions, one-click quick actions, and external-agent adoption.
+- Connect agents to synced backlog data and workspace handoff over HTTP MCP or the `kenn-forge mcp serve` stdio relay, and step through agent-built Worklists.
+- Track repository Dependabot vulnerabilities and CVEs alongside the repository source browser.
+- Read and respond to local and `roborev-ci` Roborev reviews, link Kata tasks, and edit registered local Markdown folders.
+- Scale across machines with a federated hub-and-spoke fleet or remote Linux devboxes, and supervise workspaces and worklists from a phone or the Android app.
 
 Provider capabilities vary. kenn-forge shows unsupported actions as unavailable.
 
@@ -123,11 +125,14 @@ setup, supported queries, and debug logging.
 
 - [Quick Start](docs/quickstart.md)
 - [Workflows](docs/workflows.md)
+- [Devboxes](docs/devboxes.md)
+- [Federated fleet](docs/federated-fleet.md)
 - [Integrations](docs/integrations.md)
 - [Configuration](docs/configuration.md)
 - [Commands](docs/commands.md)
 - [MCP companion](docs/kenn-forge-mcp.md)
 - [GitHub CLI shim](docs/gh-shim.md)
+- [Changelog](docs/changelog.md)
 - [Troubleshooting](docs/troubleshooting.md)
 
 kenn-forge is licensed under the [MIT License](LICENSE). Copyright (c) 2026

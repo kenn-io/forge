@@ -28,10 +28,12 @@ while your personal GitHub credentials stay on the controller.
    machine is unavailable, Forge does not silently move work to your local
    machine. Instead, the settings row shows **Offline** with a **Reconnect**
    action.
-3. Create a workspace from a repository, pull request, or issue. Remote pull
-   request and issue actions open the workspace in **Workspaces**. The first
-   clone of each repository in your account can take longer, and you do not need
-   a second local checkout.
+3. Create a workspace from a repository, pull request, or issue. On desktop,
+   pull request and issue **Create Workspace** and quick actions open the devbox
+   workspace in the pane beside the item, and the item finds that workspace
+   again from any machine, tab, or reload (phone views navigate to the
+   workspace). The first clone of each repository in your account can take
+   longer, and you do not need a second local checkout.
 4. Start an agent, give it the task, and inspect its output and diff. Files and
    tests stay on the devbox, and the agent uses the tools and subscription
    installed in your account. You can edit files manually if you want, though

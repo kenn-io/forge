@@ -22,10 +22,8 @@ lowered limits. Each hint includes a `code` (`excluded_drafts`,
 `limit_lowered`), a `message`, and an optional `retry_with` object containing
 retry arguments.
 
-The tool list is about 40 KB of JSON, including output schemas, with 23 tools
-by default and 24 when Kata task targets are available.
-`TestRegisteredToolsResourcesAndPromptsAreCurated` holds the Kata-enabled list
-to 44,000 bytes, and changes that exceed the budget must raise it in review.
+The tool list exposes 23 curated tools by default, and 24 when Kata task
+targets are available.
 
 ## On by default
 
@@ -95,9 +93,20 @@ kenn-forge mcp serve
 `kenn-forge mcp serve` relays newline-delimited JSON-RPC over stdin and stdout
 to the running Forge daemon's `/mcp` endpoint. It discovers the active listener
 and reads `auth_token` from disk automatically (without starting a daemon,
-opening SQLite, or binding a port), and re-discovers after daemon restarts. Pass
-`--config` to target another Forge config file or `--timeout` to adjust the
-per-request timeout.
+opening SQLite, or binding a port), and re-discovers after daemon restarts or
+token rotation. Pass `--config` to target another Forge config file or
+`--timeout` to adjust the per-request timeout:
+
+```json
+{
+  "mcpServers": {
+    "kenn-forge": {
+      "command": "kenn-forge",
+      "args": ["mcp", "serve"]
+    }
+  }
+}
+```
 
 For other MCP clients, configure the HTTP URL by hand. Clients
 that accept a JSON server catalog typically use a shape like this:
@@ -195,10 +204,10 @@ Requests whose Host is not in `allowed_hosts` or the bind address receive `403`,
 as do requests with an `Origin` header other than the matching `https://`
 origin. Server-side clients normally send no `Origin`.
 
-Earlier previews exposed a standalone `kenn-forge mcp` command with a stdio
-transport. That command and transport are removed without a compatibility shim.
-MCP is served only by the running daemon over the HTTP endpoint above, so
-update any client configuration that launched the old command.
+Earlier previews exposed a standalone `kenn-forge mcp` server that opened
+SQLite directly over stdio. That standalone server is removed. MCP is served by
+the running daemon over HTTP, and stdio clients should run
+`kenn-forge mcp serve` to relay to that daemon.
 
 ## Review workflow
 

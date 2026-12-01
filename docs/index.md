@@ -4,25 +4,28 @@ title: Overview
 
 # Kenn Forge
 
-Forge gives you one local console for repository activity, pull requests,
-issues, reviews, and coding-agent sessions. It syncs provider data into SQLite
-and serves the UI from a single binary.
+Kenn Forge is an integrated agent workspace with local-first code forge sync. It
+pairs isolated Git worktrees for coding agents (native ACP chats and durable
+tmux terminals) with a local SQLite mirror of pull requests, issues, diffs,
+merge queues, security alerts, and activity across GitHub, GitLab, Forgejo,
+Gitea, and Bitbucket, served from a single binary.
 
-For a short visual tour, start with the [Guide to Forge](/guide/).
+For a short visual tour, start with the [Guide to Forge](/guide/). To see what
+changed in the latest release, read the [Changelog](changelog.md).
 
 <div class="docs-actions">
   <a class="md-button md-button--primary" data-download-current href="https://github.com/kenn-io/forge/releases">Download latest release</a>
   <a class="md-button" href="quickstart/">Quick start</a>
 </div>
 
-<p class="docs-download-meta"><span data-download-version></span>Linux, macOS, and Windows</p>
+<p class="docs-download-meta"><span data-download-version></span>Linux, macOS, Windows, and Android</p>
 
 Forge helps you answer four daily questions:
 
-- What changed across the repositories I maintain?
-- Which pull requests and issues need attention?
-- What can I review, update, or merge now?
-- Which branch or task should I open locally?
+- What changed overnight across the repositories I track?
+- Which pull requests and issues should I hand to an agent?
+- Where are my running agents, and which ones need approval or input?
+- What is ready to review, queue, or merge now?
 
 <figure class="workflow-shot">
   <img class="workflow-shot__image workflow-shot__image--light" src="assets/generated/maintainer-overview-light.svg" alt="Forge Activity with a selected pull request, live workspace, and coding-agent session in light mode">
@@ -56,23 +59,28 @@ If you already have Forge running, jump straight to a task:
 one queue. Switch between threaded and flat mode, filter the list, and inspect
 item details without losing your place.
 
-**PRs** and **Issues** put lists, details, discussion, provider actions, and
-workspace creation in one view. Actions that a provider does not support remain
-visible but unavailable.
+**PRs**, **Queues**, and **Issues** put lists, details, discussion, merge
+queues, provider actions, and workspace creation in one view. Actions that a
+provider does not support remain visible but unavailable.
 
-**Workspaces** opens durable local shells and configured agents against
-repository worktrees, and **Repos** lets you browse branches, tags, files,
-previews, and file history. When you open the **Reviews** panel in a pull
-request workspace, it connects to a running Roborev daemon. **Docs** reads,
-edits, pulls, and publishes registered Markdown folders. Kata issues appear
-where you link them to a pull request, provider issue, or workspace rather than
-in a separate mode.
+**Workspaces** opens isolated Git worktrees with native ACP agent chats and
+durable tmux terminals, and **Worklists** lets MCP-connected agents hand you
+ranked queues with freshness tracking. **Repos** tracks open security
+vulnerabilities alongside the source browser for branches, tags, files,
+previews, and file history. When you open **Reviews** in a pull request
+workspace or click the **Roborev** chip on a pull request, Forge connects to
+local and `roborev-ci` review history. **Docs** reads, edits, pulls, and
+publishes registered Markdown folders. Kata issues appear where you link them
+to a pull request, provider issue, or workspace rather than in a separate mode.
 
 ## Advanced use
 
+- [Changelog](changelog.md)
 - [Command reference](commands.md)
-- [Historical activity archives](archive.md)
+- [Devboxes](devboxes.md)
 - [Federated fleets](federated-fleet.md)
+- [MCP companion](kenn-forge-mcp.md)
+- [Historical activity archives](archive.md)
 - [GitHub CLI shim for agents](gh-shim.md)
 
 Forge runs on your machine. Your provider, Kata daemons, and local files remain

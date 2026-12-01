@@ -843,6 +843,9 @@ const firstRunCases: CaptureCase[] = [
 ];
 
 async function preparePage(page: Page, theme: ThemeName): Promise<void> {
+  // Keep captures offline and deterministic so synthetic fixtures never fetch
+  // live external avatars (which can embed third-party JPEGs and fail sync-docs-assets.sh).
+  await page.route(/^https?:\/\/(?!127\.0\.0\.1\b|localhost\b|\[::1\])/, (route) => route.abort());
   await page.addInitScript((themeName) => {
     localStorage.setItem("kenn-forge-theme", themeName);
     localStorage.setItem("kenn-forge-sidebar", "expanded");
@@ -1283,6 +1286,9 @@ async function captureCase(page: Page, baseURL: string, capture: CaptureCase): P
   expect(svg).not.toMatch(/<foreignObject\b/);
   expect(svg).not.toMatch(/<script\b/i);
   expect(svg).not.toMatch(/\b(?:href|xlink:href)="https?:/i);
+  for (const [, dataURI] of svg.matchAll(/\b(?:href|xlink:href)=["'](data:[^"']*)/gi)) {
+    expect(dataURI).toMatch(/^data:image\/png;base64,[A-Za-z0-9+/=]+$/i);
+  }
   expect(svg).not.toMatch(/\/var\/folders|kenn-forge-e2e-\d+/i);
   expect(svg).toContain(`width="${page.viewportSize()?.width ?? 1280}"`);
   expect(svg).toContain(`height="${page.viewportSize()?.height ?? 820}"`);

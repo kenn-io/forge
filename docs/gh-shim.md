@@ -22,8 +22,8 @@ Make sure you have:
   shim never reads or forwards `gh` credentials, and commands it cannot answer
   run through `gh` with your normal login.
 
-The shim serves GitHub repositories only. Calls for GitLab, Forgejo, and Gitea
-hosts go straight to `gh`.
+The shim serves GitHub repositories only. Calls for GitLab, Forgejo, Gitea, and
+Bitbucket hosts go straight to `gh`.
 
 ## Let an agent set it up
 

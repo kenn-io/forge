@@ -11,6 +11,7 @@ const zensicalVersion = "0.0.51";
 const publishedFiles = new Set([
   "activity-relay.md",
   "archive.md",
+  "changelog.md",
   "commands.md",
   "configuration.md",
   "devboxes.md",

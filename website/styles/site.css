@@ -85,6 +85,12 @@ p {
   margin: 0;
 }
 
+p code {
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  color: var(--accent);
+}
+
 a {
   color: var(--accent);
   text-decoration: none;

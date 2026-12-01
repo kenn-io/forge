@@ -1,18 +1,21 @@
 # Docs screenshots
 
-The documentation build uses these Playwright cases to generate the screenshots
-used by the user workflow docs. They use the real seeded e2e backend from
-`cmd/e2e-server`, not mocked API fixtures or a local developer daemon.
+The documentation screenshot generator uses these Playwright cases to produce
+the screenshots used by the user workflow docs. They use the real seeded e2e
+backend from `cmd/e2e-server`, not mocked API fixtures or a local developer
+daemon.
 
 Run from the repository root:
 
 ```sh
-node scripts/build-docs.mjs
+make docs-screenshots
 ```
 
-The build stages the docs in a temporary directory, writes the generated SVGs
-there, and then builds the complete site into `site/`. Generated screenshots
-are build output and are not tracked in Git.
+With `DOCS_SCREENSHOTS_OUTPUT` set, `make docs-screenshots` runs the same
+generator inside `docs/screenshots/Dockerfile` and writes the complete set to
+`$DOCS_SCREENSHOTS_OUTPUT/assets`. Generated screenshots are published on the
+orphan `docs-assets` branch and are not tracked on `main`; `make docs-build`
+syncs the pinned commit recorded in `scripts/docs-assets.ref`.
 
 Each capture prints the stabilized Chromium page to a one-page vector PDF.
 Poppler's `pdftocairo` converts that page into native SVG paths, clips,

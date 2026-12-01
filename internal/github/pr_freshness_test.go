@@ -302,6 +302,29 @@ func TestWatchedPassSkipsPullRequestsWhoseProbeMatchesTheLastFullRead(t *testing
 	assert.Equal(int64(6), fullReads.Load())
 }
 
+func TestFreshnessProbeKeepsManualScopeDuringWait(t *testing.T) {
+	registry := NewQuotaRegistry()
+	registry.observeGraphQLWait(quotaTestApp, http.Header{"Retry-After": {"120"}}, http.StatusForbidden)
+	gql := &freshnessGraphQLServer{commentEdit: "2024-06-01T12:00:00Z", mergeState: "CLEAN"}
+	server := httptest.NewServer(gql.handler(t))
+	t.Cleanup(server.Close)
+	fetcher := NewGraphQLFetcher(testTokenSource("token"), "github.com", nil, nil,
+		WithGraphQLEndpointForTesting(server.URL), WithGraphQLQuotaAccounting(registry, quotaTestApp))
+	repo := RepoRef{Owner: "owner", Name: "manual", PlatformHost: "github.com"}
+	other := RepoRef{Owner: "owner", Name: "scheduled", PlatformHost: "github.com"}
+	syncer := NewSyncer(nil, openTestDB(t), nil, []RepoRef{repo, other}, time.Minute, nil, nil)
+	syncer.SetFetchers(map[string]*GraphQLFetcher{"github.com": fetcher})
+	ctx := context.WithValue(WithSyncBudget(t.Context()), userRefreshReposKey{}, []RepoRef{repo})
+	targets := []freshnessTarget{
+		{repo: repo, key: "manual", ref: PullRequestFreshnessRef{Owner: "owner", Name: "manual", Number: 1}},
+		{repo: other, key: "scheduled", ref: PullRequestFreshnessRef{Owner: "owner", Name: "scheduled", Number: 2}},
+	}
+	result := syncer.probeFreshness(ctx, targets, prCompleteFreshnessFields, true)
+	assert.Contains(t, result, "manual")
+	assert.NotContains(t, result, "scheduled")
+	assert.EqualValues(t, 1, gql.probedPRs.Load())
+}
+
 func TestFreshnessProbeBatchesTwentyFivePullRequestsPerRequest(t *testing.T) {
 	t.Parallel()
 

@@ -51,7 +51,16 @@ func (s *Syncer) triggerRun(
 	priorityRepos []RepoRef,
 	onlyRepos []RepoRef,
 ) (FullSyncReceipt, bool) {
-	return s.triggerRunWithCadence(ctx, true, priorityRepos, onlyRepos)
+	return s.triggerRunWithCadence(WithUserRefresh(ctx), true, priorityRepos, onlyRepos)
+}
+
+type userRefreshReposKey struct{}
+
+func withUserRefreshForRepo(ctx context.Context, repo RepoRef) context.Context {
+	if repos, ok := ctx.Value(userRefreshReposKey{}).([]RepoRef); ok && repoMatchesAnyIntent(repo, repos) {
+		return WithUserRefresh(ctx)
+	}
+	return ctx
 }
 
 func (s *Syncer) triggerRunWithCadence(
@@ -298,7 +307,7 @@ func (s *Syncer) runWorker(
 		nativeResultKey := repoFailKey(repo)
 		s.nativeStackResults.Delete(nativeResultKey)
 		resolved := repo
-		repoCtx, observed := withListETagObservations(ctx)
+		repoCtx, observed := withListETagObservations(withUserRefreshForRepo(ctx, repo))
 		err := s.syncRepoResolving(repoCtx, repo, &resolved)
 		if nativeResult, ok := s.nativeStackResults.LoadAndDelete(nativeResultKey); ok {
 			state.results[item.index].GitHubNativeStacks = nativeResult.(*GitHubNativeStackSyncResult)
@@ -558,8 +567,14 @@ func (s *Syncer) runOnceWithSlot(
 		}
 		// The queued request's caller may be gone; the syncer's run context
 		// alone bounds this run.
+		pendingCtx := context.Background()
+		if pending.bypassNextSyncAfter || !pending.full {
+			pendingCtx = WithUserRefresh(pendingCtx)
+		} else if len(pending.bypassRepos) > 0 {
+			pendingCtx = context.WithValue(pendingCtx, userRefreshReposKey{}, pending.bypassRepos)
+		}
 		launched := s.launchClaimedRun(
-			context.Background(),
+			pendingCtx,
 			pending.bypassNextSyncAfter,
 			pending.priorityRepos,
 			only,

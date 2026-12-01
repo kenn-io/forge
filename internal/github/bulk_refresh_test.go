@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -306,6 +307,195 @@ func TestBulkRefreshTargets(t *testing.T) {
 				assert.Equal(t, stored[len(stored)-1:], unread)
 				assert.False(t, full)
 			}
+		})
+	}
+}
+
+func TestBackgroundSyncGraphQLRetryAfter(t *testing.T) {
+	t.Run("fallback", testIndexSyncGraphQLRetryAfter)
+	t.Run("sync pass", testRunOnceGraphQLWait)
+}
+
+func testIndexSyncGraphQLRetryAfter(t *testing.T) {
+	for _, issue := range []bool{false, true} {
+		t.Run(fmt.Sprintf("issue=%t", issue), func(t *testing.T) {
+			ctx := WithSyncBudget(t.Context())
+			d := openTestDB(t)
+			repo := RepoRef{Owner: "owner", Name: "repo", PlatformHost: "github.com", Key: platform.RepositoryIDKey(testRepoID("owner", "repo"))}
+			repoID, err := reposeed.Seed(ctx, d, db.RepoIdentity{Platform: "github", PlatformHost: repo.PlatformHost, Key: repo.Key, Owner: repo.Owner, Name: repo.Name})
+			require.NoError(t, err)
+			now := time.Now().UTC()
+			mock := &mockClient{listOpenPRsErr: notModifiedErr(), listOpenIssuesErr: notModifiedErr()}
+			if issue {
+				mock.listOpenIssuesErr = nil
+				mock.openIssues = []*gh.Issue{buildOpenIssue(1, now)}
+			} else {
+				mock.listOpenPRsErr = nil
+				mock.openPRs = []*gh.PullRequest{buildOpenPR(1, now)}
+			}
+			registry := NewQuotaRegistry()
+			registry.observeGraphQLWait(quotaTestApp, http.Header{"Retry-After": {"120"}}, http.StatusForbidden)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Fail(t, "GraphQL request reached the server during the wait")
+			}))
+			t.Cleanup(server.Close)
+			fetcher := NewGraphQLFetcher(testTokenSource("token"), "github.com", nil, nil,
+				WithGraphQLEndpointForTesting(server.URL), WithGraphQLQuotaAccounting(registry, quotaTestApp))
+			syncer := NewSyncer(map[string]Client{"github.com": mock}, d, nil, []RepoRef{repo}, time.Minute, nil, nil)
+			syncer.SetFetchers(map[string]*GraphQLFetcher{"github.com": fetcher})
+			logs := captureDefaultLogs(t)
+			_ = syncer.indexSyncRepo(ctx, repo, repoID, false)
+			if issue {
+				assert.NotContains(t, logs.String(), "GraphQL issue fetch failed")
+			} else {
+				assert.NotContains(t, logs.String(), "GraphQL fetch failed")
+			}
+		})
+	}
+}
+
+func testRunOnceGraphQLWait(t *testing.T) {
+	ctx := t.Context()
+	d := openTestDB(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	registry := NewQuotaRegistry()
+	registry.SetClock(func() time.Time { return now })
+	var calls atomic.Int32
+	graphql := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Retry-After", "120")
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	t.Cleanup(graphql.Close)
+	rest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/pulls") || strings.HasSuffix(r.URL.Path, "/issues") {
+			if strings.HasSuffix(r.URL.Path, "/pulls") {
+				_ = json.NewEncoder(w).Encode([]*gh.PullRequest{buildOpenPR(1, now)})
+			} else {
+				_, _ = w.Write([]byte(`[]`))
+			}
+			return
+		}
+		for _, name := range []string{"repo-a", "repo-b", "repo-c"} {
+			id := testRepoID("owner", name)
+			if r.URL.Path == fmt.Sprintf("/api/v3/repositories/%d", id) || r.URL.Path == "/api/v3/repos/owner/"+name {
+				_, _ = fmt.Fprintf(w, `{"id":%d,"name":%q,"full_name":%q,"owner":{"login":"owner"},"default_branch":"main"}`, id, name, "owner/"+name)
+				return
+			}
+		}
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	t.Cleanup(rest.Close)
+	client, err := NewClient(testTokenSource("token"), "github.com", nil, nil, WithBaseURLForTesting(rest.URL))
+	require.NoError(t, err)
+	var repos []RepoRef
+	for _, name := range []string{"repo-a", "repo-b", "repo-c"} {
+		repo := RepoRef{Owner: "owner", Name: name, PlatformHost: "github.com", Key: platform.RepositoryIDKey(testRepoID("owner", name))}
+		_, err := reposeed.Seed(ctx, d, db.RepoIdentity{Platform: "github", PlatformHost: repo.PlatformHost, Key: repo.Key, Owner: repo.Owner, Name: repo.Name})
+		require.NoError(t, err)
+		repos = append(repos, repo)
+	}
+	syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, repos, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	syncer.SetParallelism(1)
+	syncer.SetFetchers(map[string]*GraphQLFetcher{"github.com": NewGraphQLFetcher(testTokenSource("token"), "github.com", nil, nil, WithGraphQLEndpointForTesting(graphql.URL), WithGraphQLQuotaAccounting(registry, quotaTestApp))})
+	syncer.RunOnce(ctx)
+	assert.EqualValues(t, 1, calls.Load())
+}
+
+func TestManualSyncGraphQLDuringWait(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		scoped bool
+		queued bool
+		mixed  bool
+	}{
+		{"full", false, false, false},
+		{"queued full", false, true, false},
+		{"queued scoped with scheduled full", true, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			d := openTestDB(t)
+			now := time.Now().UTC()
+			repo := RepoRef{Owner: "owner", Name: "repo", PlatformHost: "github.com", Key: platform.RepositoryIDKey(testRepoID("owner", "repo"))}
+			_, err := reposeed.Seed(ctx, d, db.RepoIdentity{Platform: "github", PlatformHost: repo.PlatformHost, Key: repo.Key, Owner: repo.Owner, Name: repo.Name})
+			require.NoError(t, err)
+			repos := []RepoRef{repo}
+			if tc.mixed {
+				other := RepoRef{Owner: "owner", Name: "other", PlatformHost: "github.com", Key: platform.RepositoryIDKey(testRepoID("owner", "other"))}
+				_, err := reposeed.Seed(ctx, d, db.RepoIdentity{Platform: "github", PlatformHost: other.PlatformHost, Key: other.Key, Owner: other.Owner, Name: other.Name})
+				require.NoError(t, err)
+				repos = append(repos, other)
+			}
+			registry := NewQuotaRegistry()
+			registry.observeGraphQLWait(quotaTestApp, http.Header{"Retry-After": {"120"}}, http.StatusForbidden)
+			started, release := make(chan struct{}), make(chan struct{})
+			var lists atomic.Int32
+			mock := &mockClient{listOpenPRsFn: func(context.Context, string, string) ([]*gh.PullRequest, error) {
+				count := lists.Add(1)
+				if tc.queued && count == 1 {
+					close(started)
+					<-release
+				}
+				return []*gh.PullRequest{buildOpenPR(1, now.Add(time.Duration(count)*time.Second))}, nil
+			}, listOpenIssuesErr: notModifiedErr()}
+			var calls atomic.Int32
+			var otherCalls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				var request struct {
+					Variables map[string]any `json:"variables"`
+				}
+				if assert.NoError(t, json.NewDecoder(r.Body).Decode(&request)) && request.Variables["name"] == "other" {
+					otherCalls.Add(1)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"data":{"repository":{"pullRequests":{"totalCount":0,"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}`))
+			}))
+			t.Cleanup(server.Close)
+			syncer := NewSyncer(map[string]Client{"github.com": mock}, d, nil, repos, time.Minute, nil, nil)
+			t.Cleanup(syncer.Stop)
+			completed := make(chan []RepoSyncResult, 2)
+			syncer.SetOnSyncCompleted(func(results []RepoSyncResult) { completed <- results })
+			syncer.SetFetchers(map[string]*GraphQLFetcher{"github.com": NewGraphQLFetcher(testTokenSource("token"), "github.com", nil, nil, WithGraphQLEndpointForTesting(server.URL), WithGraphQLQuotaAccounting(registry, quotaTestApp))})
+			if tc.queued {
+				if tc.mixed {
+					go syncer.runOnce(ctx, false, nil, []RepoRef{repo})
+				} else {
+					go syncer.RunOnce(ctx)
+				}
+				<-started
+			}
+			if tc.scoped {
+				require.True(t, syncer.TriggerRunForRepos(ctx, []RepoRef{repo}))
+			} else {
+				require.True(t, syncer.TriggerRun(ctx))
+			}
+			if tc.queued {
+				if tc.mixed {
+					syncer.RunOnce(ctx)
+				}
+				close(release)
+			}
+			if tc.mixed {
+				deadline := time.NewTimer(5 * time.Second)
+				defer deadline.Stop()
+			waitForFull:
+				for {
+					select {
+					case results := <-completed:
+						if len(results) == 2 {
+							break waitForFull
+						}
+					case <-deadline.C:
+						require.FailNow(t, "sync did not complete")
+					}
+				}
+				assert.Zero(t, otherCalls.Load())
+			}
+			assert.Eventually(t, func() bool { return calls.Load() > 0 }, 5*time.Second, 10*time.Millisecond)
 		})
 	}
 }

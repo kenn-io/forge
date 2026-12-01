@@ -127,6 +127,7 @@ func (s *Syncer) drainDetailQueue(
 			Owner: qi.RepoOwner, Name: qi.RepoName,
 			Platform: qi.Platform, PlatformHost: qi.PlatformHost,
 		}
+		ctx := withUserRefreshForRepo(ctx, repo)
 		host := repoHost(repo)
 		if tracked, ok := s.trackedRepoByIdentity(qi.Platform, qi.RepoOwner, qi.RepoName, host); ok {
 			repo = tracked

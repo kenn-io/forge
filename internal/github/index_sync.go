@@ -194,7 +194,7 @@ func (s *Syncer) indexSyncRepo(
 							graphQLDone = true
 						} else if syncBudgetWait(gqlErr) {
 							partialCause = retainSyncFailureCause(partialCause, gqlErr) // REST indexing below still covers the scope
-						} else {
+						} else if !errors.Is(gqlErr, platform.ErrRateLimited) {
 							slog.Warn("GraphQL fetch failed, falling back to REST index",
 								"repo", repo.Owner+"/"+repo.Name,
 								"err", gqlErr,
@@ -390,7 +390,7 @@ func (s *Syncer) indexSyncRepo(
 							graphQLIssuesDone = true
 						} else if syncBudgetWait(gqlErr) {
 							partialCause = retainSyncFailureCause(partialCause, gqlErr) // REST indexing below still covers the scope
-						} else {
+						} else if !errors.Is(gqlErr, platform.ErrRateLimited) {
 							slog.Warn("GraphQL issue fetch failed, falling back to REST",
 								"repo", repo.Owner+"/"+repo.Name,
 								"err", gqlErr,

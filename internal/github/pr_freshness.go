@@ -145,11 +145,16 @@ func mrFreshnessTarget(mr WatchedMR) freshnessTarget {
 func (s *Syncer) probeFreshness(ctx context.Context, targets []freshnessTarget, fields string, complete bool) map[string]PullRequestFreshness {
 	type group struct {
 		fetcher *GraphQLFetcher
+		ctx     context.Context
 		refs    []PullRequestFreshnessRef
 		keys    map[PullRequestFreshnessRef]string
 	}
 	var groups []*group
-	byFetcher := make(map[*GraphQLFetcher]*group)
+	type groupKey struct {
+		fetcher *GraphQLFetcher
+		refresh bool
+	}
+	byFetcher := make(map[groupKey]*group)
 	for _, target := range targets {
 		repo := target.repo
 		if repoPlatform(repo) != platform.KindGitHub {
@@ -159,10 +164,12 @@ func (s *Syncer) probeFreshness(ctx context.Context, targets []freshnessTarget, 
 		if fetcher == nil || !s.graphQLReadAllowed(ctx, repo, fetcher) {
 			continue
 		}
-		g, ok := byFetcher[fetcher]
+		groupCtx := withUserRefreshForRepo(ctx, repo)
+		key := groupKey{fetcher, groupCtx.Value(userRefreshKey{}) != nil}
+		g, ok := byFetcher[key]
 		if !ok {
-			g = &group{fetcher: fetcher, keys: make(map[PullRequestFreshnessRef]string)}
-			byFetcher[fetcher] = g
+			g = &group{fetcher: fetcher, ctx: groupCtx, keys: make(map[PullRequestFreshnessRef]string)}
+			byFetcher[key] = g
 			groups = append(groups, g)
 		}
 		ref := target.ref
@@ -174,7 +181,7 @@ func (s *Syncer) probeFreshness(ctx context.Context, targets []freshnessTarget, 
 	}
 	out := make(map[string]PullRequestFreshness)
 	for _, g := range groups {
-		fingerprints, err := g.fetcher.fetchFreshness(ctx, g.refs, fields, complete)
+		fingerprints, err := g.fetcher.fetchFreshness(g.ctx, g.refs, fields, complete)
 		if err != nil {
 			logSyncFailure(ctx, slog.LevelDebug, "pull request freshness probe failed", err,
 				"host", g.fetcher.host, "pull_requests", len(g.refs),

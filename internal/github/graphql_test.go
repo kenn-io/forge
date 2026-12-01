@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/platform"
 	platformgithub "go.kenn.io/forge/platform/github"
 )
 
@@ -1471,4 +1473,87 @@ func TestClosedTimelineBotLogin(t *testing.T) {
 	event, ok := adaptPullRequestTimelineEvent(&platformgithub.GraphQLPullRequestTimelineItem{Typename: "ClosedEvent", ClosedEvent: platformgithub.GraphQLLifecycleEvent{Actor: &platformgithub.GraphQLActorRef{Login: "automation", Typename: "Bot"}}})
 	require.True(t, ok)
 	assert.Equal(t, "automation[bot]", event.Actor)
+}
+
+func TestGraphQLRetryAfterPausesBackgroundReads(t *testing.T) {
+	t.Run("rate limited", testGraphQLRateLimited)
+	for _, issue := range []bool{false, true} {
+		t.Run(fmt.Sprintf("query error issue=%t", issue), func(t *testing.T) { testGraphQLQueryError(t, issue) })
+	}
+}
+
+func testGraphQLRateLimited(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	registry := NewQuotaRegistry()
+	registry.SetClock(func() time.Time { return now })
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "120")
+		w.Header().Set("X-RateLimit-Limit", "5000")
+		w.Header().Set("X-RateLimit-Remaining", "4000")
+		w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(now.Add(time.Hour).Unix(), 10))
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer server.Close()
+	fetcher := NewGraphQLFetcher(testTokenSource("token"), "github.com", nil, nil,
+		WithGraphQLEndpointForTesting(server.URL), WithGraphQLQuotaAccounting(registry, quotaTestApp))
+	ctx := WithSyncBudget(t.Context())
+	_, err := fetcher.FetchRepoPRs(ctx, "owner", "repo-a", false)
+	require.Error(t, err)
+	logs := captureDefaultLogs(t)
+	_, err = fetcher.FetchRepoPRs(ctx, "owner", "repo-b", false)
+	require.ErrorIs(t, err, platform.ErrRateLimited)
+	_, err = fetcher.FetchRepoIssues(ctx, "owner", "repo-b")
+	require.ErrorIs(t, err, platform.ErrRateLimited)
+	assert.NotContains(t, logs.String(), "retrying with smaller page")
+}
+
+func testGraphQLQueryError(t *testing.T, issue bool) {
+	t.Helper()
+	var pages []int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Variables struct {
+				PageSize int `json:"pageSize"`
+			} `json:"variables"`
+		}
+		if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&request)) {
+			return
+		}
+		pages = append(pages, request.Variables.PageSize)
+		w.Header().Set("Content-Type", "application/json")
+		if len(pages) == 1 {
+			_, _ = io.WriteString(w, `{"errors":[{"message":"query too complex"}]}`)
+			return
+		}
+		connection := "pullRequests"
+		if issue {
+			connection = "issues"
+		}
+		_, _ = fmt.Fprintf(w, `{"data":{"repository":{"%s":{"totalCount":0,"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}`, connection)
+	}))
+	defer server.Close()
+	fetcher := NewGraphQLFetcher(testTokenSource("token"), "github.com", nil, nil,
+		WithGraphQLEndpointForTesting(server.URL), WithGraphQLQuotaAccounting(NewQuotaRegistry(), quotaTestApp))
+	var err error
+	if issue {
+		_, err = fetcher.FetchRepoIssues(WithSyncBudget(t.Context()), "owner", "repo")
+	} else {
+		_, err = fetcher.FetchRepoPRs(WithSyncBudget(t.Context()), "owner", "repo", false)
+	}
+	require.NoError(t, err)
+	assert.Equal(t, []int{10, 5}, pages)
+}
+
+func TestGraphQLRetryAfterPausesClientTimeline(t *testing.T) {
+	registry := NewQuotaRegistry()
+	registry.observeGraphQLWait(quotaTestApp, http.Header{"Retry-After": {"120"}}, http.StatusForbidden)
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1) }))
+	defer server.Close()
+	client, err := NewClient(testTokenSource("token"), "github.com", nil, nil,
+		WithBaseURLForTesting(server.URL), WithQuotaAccounting(registry, quotaTestApp, quotaTestUser))
+	require.NoError(t, err)
+	_, err = client.ListPullRequestTimelineEvents(WithSyncBudget(t.Context()), "owner", "repo", 1)
+	require.ErrorIs(t, err, platform.ErrRateLimited)
+	assert.Zero(t, calls.Load())
 }

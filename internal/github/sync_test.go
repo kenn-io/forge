@@ -3736,7 +3736,7 @@ func TestNotificationLostMarkReadResponse(t *testing.T) {
 
 func TestNotificationFailedMarkReadPreservesUncertainty(t *testing.T) {
 	response := func(status int) *http.Response {
-		return &http.Response{StatusCode: status, Request: httptest.NewRequestWithContext(t.Context(), http.MethodPatch, "https://api.github.com/notifications/threads/thread-1", nil)}
+		return &http.Response{StatusCode: status, Body: http.NoBody, Request: httptest.NewRequestWithContext(t.Context(), http.MethodPatch, "https://api.github.com/notifications/threads/thread-1", nil)}
 	}
 	for _, tc := range []struct {
 		name         string

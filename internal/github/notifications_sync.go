@@ -1122,10 +1122,10 @@ func (s *Syncer) fetchAdvancedNotificationThread(
 	if err != nil {
 		return NotificationThread{}, false, fmt.Errorf("get notification thread %s for %s: %w", notification.PlatformNotificationID, host, err)
 	}
-	if !remote.UpdatedAt.After(notification.SourceUpdatedAt) && !(remote.UpdatedAt.Equal(notification.SourceUpdatedAt) && notification.SourceAckUncertain && notification.SourceAckLastAttemptAt != nil && (remote.SubjectLatestCommentURL == "" || remote.SubjectLatestCommentURL != notification.SubjectLatestCommentURL)) {
-		return NotificationThread{}, false, nil
+	if remote.UpdatedAt.After(notification.SourceUpdatedAt) || (remote.UpdatedAt.Equal(notification.SourceUpdatedAt) && notification.SourceAckUncertain && notification.SourceAckLastAttemptAt != nil && (remote.SubjectLatestCommentURL == "" || remote.SubjectLatestCommentURL != notification.SubjectLatestCommentURL)) {
+		return remote, true, nil
 	}
-	return remote, true, nil
+	return NotificationThread{}, false, nil
 }
 
 // persistReopenedNotification refreshes local state from an advanced upstream

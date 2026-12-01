@@ -42,6 +42,43 @@ INSERT INTO forge_issues (repo_id, platform_id, number, author, created_at, upda
 	assertDatabaseIntegrityForTest(t, d.ReadDB())
 }
 
+func TestRepoAuthorCountsFollowItemUpserts(t *testing.T) {
+	d := openTestDB(t)
+	ctx := t.Context()
+	repoID := insertTestRepo(t, d, "example", "widgets")
+	mr := testMR(repoID, 1, withMRAuthor("alice"))
+	issue := testIssue(repoID, 1, withIssueAuthor("alice"))
+	_, err := d.UpsertMergeRequest(ctx, mr)
+	require.NoError(t, err)
+	_, err = d.UpsertIssue(ctx, issue)
+	require.NoError(t, err)
+
+	check := func(want []RepoActivityAuthor) {
+		t.Helper()
+		assertRepoAuthorCounts(t, d)
+		summaries, err := d.ListRepoSummaries(ctx)
+		require.NoError(t, err)
+		require.Len(t, summaries, 1)
+		require.Equal(t, want, summaries[0].ActiveAuthors)
+	}
+	check([]RepoActivityAuthor{{Login: "alice", ItemCount: 2}})
+
+	mr.Author = "bob"
+	_, err = d.UpsertMergeRequest(ctx, mr)
+	require.NoError(t, err)
+	check([]RepoActivityAuthor{{Login: "alice", ItemCount: 1}, {Login: "bob", ItemCount: 1}})
+
+	issue.Author = "bob"
+	_, err = d.UpsertIssue(ctx, issue)
+	require.NoError(t, err)
+	check([]RepoActivityAuthor{{Login: "bob", ItemCount: 2}})
+	_, err = d.UpsertMergeRequest(ctx, mr)
+	require.NoError(t, err)
+	_, err = d.UpsertIssue(ctx, issue)
+	require.NoError(t, err)
+	check([]RepoActivityAuthor{{Login: "bob", ItemCount: 2}})
+}
+
 func assertRepoAuthorCounts(t *testing.T, d *DB) {
 	t.Helper()
 	var missing int

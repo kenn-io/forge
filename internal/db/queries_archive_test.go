@@ -1988,7 +1988,7 @@ func TestArchivePromptStartUsesStoredProviderTime(t *testing.T) {
 		times []time.Time
 		want  time.Time
 	}{
-		{name: "empty", want: time.Unix(0, 0).UTC()},
+		{name: "empty", want: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)},
 		{name: "mixed precision", times: []time.Time{time.Date(2026, 1, 1, 0, 0, 1, 0, time.UTC), time.Date(2026, 1, 1, 0, 0, 1, 500000000, time.UTC)}, want: time.Date(2026, 1, 1, 0, 0, 1, 500000000, time.UTC)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2009,6 +2009,15 @@ func TestArchivePromptStartUsesStoredProviderTime(t *testing.T) {
 			require.NoError(err)
 			require.NotNil(state.PromptScanStartedAt)
 			assert.Equal(t, tc.want, *state.PromptScanStartedAt)
+			for itemType, generation := range map[ArchiveItemType]int64{ArchiveItemTypeIssue: state.MaintenanceIssues.Generation, ArchiveItemTypeMergeRequest: state.MaintenanceMergeRequests.Generation} {
+				require.NoError(database.CommitArchiveInventoryPage(ctx, ArchiveInventoryCommit{RepoID: repoID, ItemType: itemType, RefreshReason: ArchiveRefreshReasonPrompt, ScanGeneration: generation, Exhausted: true, Now: now}))
+			}
+			require.NoError(database.CompleteArchivePromptMaintenance(ctx, repoID, *state.PromptScanStartedAt, now))
+			states, err := database.ListArchiveRepoStates(ctx, []int64{repoID})
+			require.NoError(err)
+			require.Len(states, 1)
+			require.NotNil(states[0].MaintenanceWatermark)
+			assert.Equal(t, tc.want, *states[0].MaintenanceWatermark)
 		})
 	}
 }

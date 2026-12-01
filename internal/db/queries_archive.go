@@ -572,10 +572,10 @@ func (d *DB) RecordArchiveRepositoryFailureForScan(
 	return applied, err
 }
 
-// BeginArchivePromptMaintenance establishes a fixed scan boundary once and
-// preserves it with both maintenance scan cursors across budget deferrals and
-// restarts. Starting a fresh boundary resets both maintenance scan rows to a
-// new generation.
+// BeginArchivePromptMaintenance saves the newest stored provider update time
+// as the next scan's boundary, or since when the archive is empty. It preserves
+// that boundary and both cursors across deferrals and restarts. A fresh scan
+// resets both maintenance scan rows to a new generation.
 func (d *DB) BeginArchivePromptMaintenance(
 	ctx context.Context,
 	repoID int64,
@@ -597,7 +597,7 @@ func (d *DB) BeginArchivePromptMaintenance(
 		if started.Valid {
 			return nil
 		}
-		providerStart := time.Unix(0, 0).UTC()
+		providerStart := since
 		err = tx.QueryRowContext(ctx, `SELECT provider_updated_at FROM forge_archive_items WHERE repo_id = ? ORDER BY provider_updated_at DESC LIMIT 1`, repoID).Scan(&providerStart)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("read archive provider boundary: %w", err)

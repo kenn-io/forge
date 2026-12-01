@@ -32,7 +32,7 @@ func testArchiveFastClockPullRefresh(t *testing.T, kind platform.Kind) {
 	require := require.New(t)
 	database := dbtest.Open(t)
 	providerNow := time.Date(2026, 7, 13, 12, 0, 0, 0, time.UTC)
-	localNow := providerNow.Add(10 * time.Minute)
+	localNow := providerNow.Add(-2 * time.Hour)
 	updated := providerNow.Add(30 * time.Second)
 	var changed atomic.Bool
 	host := "github.com"
@@ -142,6 +142,17 @@ func testArchiveFastClockPullRefresh(t *testing.T, kind platform.Kind) {
 		require.NoError(service.RunEligible(t.Context()))
 		states, err = database.ListArchiveRepoStates(t.Context(), nil)
 		require.NoError(err)
+		if len(states) == 1 && states[0].InitialCompletedAt != nil {
+			break
+		}
+	}
+	require.Len(states, 1)
+	require.NotNil(states[0].InitialCompletedAt)
+	localNow = providerNow.Add(10 * time.Minute)
+	for range 10 {
+		require.NoError(service.RunEligible(t.Context()))
+		states, err = database.ListArchiveRepoStates(t.Context(), nil)
+		require.NoError(err)
 		if len(states) == 1 && states[0].MaintenanceWatermark != nil {
 			break
 		}
@@ -149,6 +160,11 @@ func testArchiveFastClockPullRefresh(t *testing.T, kind platform.Kind) {
 	require.Len(states, 1)
 	require.NotNil(states[0].MaintenanceWatermark)
 	repoID := states[0].RepoID
+	require.NoError(service.RunEligible(t.Context()))
+	before, err := database.GetMergeRequestByRepoIDAndNumber(t.Context(), repoID, 7)
+	require.NoError(err)
+	require.NotNil(before)
+	require.Equal(db.MergeRequestStateOpen, before.State)
 	changed.Store(true)
 	localNow = localNow.Add(time.Minute)
 	require.NoError(service.RunEligible(t.Context()))

@@ -18,7 +18,10 @@ import (
 	"go.kenn.io/forge/internal/federation"
 	"go.kenn.io/forge/internal/federationauth"
 	"go.kenn.io/forge/internal/providerplane"
+	"go.kenn.io/forge/internal/server"
+	"go.kenn.io/forge/internal/server/authapi"
 	"go.kenn.io/forge/internal/testutil/dbtest"
+	"go.kenn.io/forge/internal/testutil/serverfake"
 )
 
 const (
@@ -345,7 +348,9 @@ func TestFederationSpokeActivationSurvivesHubClockSkew(t *testing.T) {
 	}{
 		{name: "renewal hub ahead", offset: time.Hour},
 		{name: "renewal hub behind", offset: -time.Hour},
+		{name: "renewal clocks aligned"},
 		{name: "startup hub ahead", offset: time.Hour, startup: true},
+		{name: "startup hub behind", offset: -time.Hour, startup: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert := assert.New(t)
@@ -386,9 +391,30 @@ func TestFederationSpokeActivationSurvivesHubClockSkew(t *testing.T) {
 			duration := federation.SpokeActivationLeaseDuration + min(tc.offset, 0)
 			assert.False(local.ActivationValidUntil.Before(before.Add(duration)))
 			assert.False(local.ActivationValidUntil.After(time.Now().Add(duration)))
+			delay := nextSpokeActivationRenewal(enrollments, time.Now())
+			assert.Positive(delay)
+			assert.LessOrEqual(delay, 6*time.Hour)
 			principal, ok := credentials.Authenticate("hub-to-spoke")
 			require.True(ok)
 			assert.True(principal.Has(federationauth.ScopeWorkspaceWrite))
+
+			srv := server.New(database, nil, nil, "/", cfg, server.ServerOptions{
+				DaemonAccess:          authapi.DaemonAccessOptions{Token: "local-secret", RequireAPIAuth: true},
+				HostCheck:             authapi.HostCheckOptions{Bind: config.HostKey{Host: "127.0.0.1", Port: "8091"}, AllowLoopbackAnyPort: true},
+				FederationCredentials: credentials, FederationEnrollments: enrollments,
+				FederationSpokeID: startupNodeID, FederationSpokeActive: true,
+			})
+			ts := httptest.NewServer(srv)
+			t.Cleanup(ts.Close)
+			t.Cleanup(func() { serverfake.GracefulShutdown(t, srv) })
+			request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+"/api/v1/workspaces", nil)
+			require.NoError(err)
+			request.Header.Set("Authorization", "Bearer hub-to-spoke")
+			request.Header.Set(federationauth.NodeIDHeader, startupHubID)
+			response, err := ts.Client().Do(request)
+			require.NoError(err)
+			defer response.Body.Close()
+			assert.Equal(http.StatusOK, response.StatusCode)
 		})
 	}
 }

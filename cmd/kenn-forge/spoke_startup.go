@@ -336,6 +336,7 @@ func validateAndActivateFederationSpoke(
 	}
 	now := time.Now().UTC()
 	validUntil := active.ActivationValidUntil.UTC()
+	// A hub clock at least a lease duration behind produces an expired lease.
 	if !validUntil.After(now) {
 		return time.Time{}, fmt.Errorf(
 			"%w: response has an invalid lease", errHubActivationInvalid,

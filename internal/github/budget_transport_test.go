@@ -16,7 +16,7 @@ import (
 	"go.kenn.io/forge/platform"
 )
 
-func TestBudgetTransportBackgroundTimeout(t *testing.T) { //nolint:tparallel // Each subtest uses its own synctest bubble.
+func TestBudgetTransportBackgroundTimeout(t *testing.T) {
 	for _, mode := range []string{"headers", "body", "completed body"} {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -72,11 +72,17 @@ func TestBudgetTransportForegroundHasNoHeaderTimeout(t *testing.T) {
 			}), nil)
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://example.com", nil)
 			require.NoError(t, err)
-			go func() { _, err := transport.RoundTrip(req); finished <- err }()
+			go func() {
+				resp, err := transport.RoundTrip(req)
+				if resp != nil {
+					_ = resp.Body.Close()
+				}
+				finished <- err
+			}()
 			time.Sleep(10 * time.Minute)
 			select {
 			case err := <-finished:
-				t.Fatalf("request finished early: %v", err)
+				require.FailNowf(t, "request finished early", "error: %v", err)
 			default:
 			}
 			cancel()
@@ -87,11 +93,11 @@ func TestBudgetTransportForegroundHasNoHeaderTimeout(t *testing.T) {
 
 func TestBudgetTransportBackgroundBodyStreamsUntilClosed(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		var requestCtx context.Context
+		var requestErr func() error
 		var closedAfterCancel bool
 		reader, writer := io.Pipe()
 		transport := WrapSyncBudgetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
-			requestCtx = req.Context()
+			requestErr = req.Context().Err
 			return &http.Response{StatusCode: http.StatusOK, Body: &observedCloseBody{
 				ReadCloser: reader,
 				onClose:    func() { closedAfterCancel = req.Context().Err() == context.Canceled },
@@ -111,10 +117,10 @@ func TestBudgetTransportBackgroundBodyStreamsUntilClosed(t *testing.T) {
 		body, err := io.ReadAll(resp.Body)
 		require.NoError(t, err)
 		require.Equal(t, "aaaaaaaaaa", string(body))
-		require.NoError(t, requestCtx.Err())
+		require.NoError(t, requestErr())
 		require.NoError(t, resp.Body.Close())
 		require.True(t, closedAfterCancel, "the request must be canceled before closing its body")
-		require.ErrorIs(t, requestCtx.Err(), context.Canceled)
+		require.ErrorIs(t, requestErr(), context.Canceled)
 		require.NoError(t, req.Context().Err())
 	})
 }

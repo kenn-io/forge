@@ -23,7 +23,7 @@ import (
 func shortenBackgroundResponseTimeout(t *testing.T) {
 	t.Helper()
 	previous := backgroundResponseTimeout
-	backgroundResponseTimeout = 50 * time.Millisecond //nolint:kennlint // deadlinetest: exercise a silent provider without a two-minute wait.
+	backgroundResponseTimeout = 50 * time.Millisecond
 	t.Cleanup(func() { backgroundResponseTimeout = previous })
 }
 
@@ -74,14 +74,14 @@ func TestRelayRefreshContinuesAfterSilentGitHub(t *testing.T) { //nolint:paralle
 	queue.push(hint)
 	select {
 	case <-entered:
-	case <-time.After(5 * time.Second): //nolint:kennlint // deadlinetest: fail if the worker does not issue the request.
-		t.Fatal("first relay request did not start")
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "first relay request did not start")
 	}
 	queue.push(hint)
 	select {
 	case <-entered:
-	case <-time.After(5 * time.Second): //nolint:kennlint // deadlinetest: fail if the first request holds the queue.
-		t.Fatal("relay queue did not reach the second request")
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "relay queue did not reach the second request")
 	}
 }
 

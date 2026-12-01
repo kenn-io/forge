@@ -293,10 +293,6 @@ func (s *Syncer) syncNotificationsForIdentity(
 	startedAt time.Time,
 ) error {
 	platformName := string(kind)
-	validator, recovered := s.notificationValidator(bucket, repos)
-	if !recovered {
-		validator = ""
-	}
 	fullSync := false
 	var since *time.Time
 	for _, repo := range repos {
@@ -336,7 +332,7 @@ func (s *Syncer) syncNotificationsForIdentity(
 	// stay unconditional because they exist to observe read-state changes a
 	// validator may not reflect.
 	var firstParticipating *platformgithub.NotificationPage
-	if ifModifiedSince := validator; !fullSync && ifModifiedSince != "" {
+	if ifModifiedSince := s.notificationValidator(bucket, repos); !fullSync && ifModifiedSince != "" {
 		page, err := lister(ctx, NotificationListOptions{
 			All: true, Participating: true, Since: since, Page: 1,
 		}, ifModifiedSince)
@@ -597,11 +593,13 @@ type notificationPass struct {
 	repos     map[string]int64
 }
 
-func (s *Syncer) notificationValidator(bucket string, repos []RepoRef) (string, bool) {
+func (s *Syncer) notificationValidator(bucket string, repos []RepoRef) string {
 	s.notificationSyncMu.RLock()
 	defer s.notificationSyncMu.RUnlock()
-	pass, ok := s.notificationValidators[bucket]
-	return pass.validator, ok && maps.Equal(pass.repos, notificationRepoIDs(repos))
+	if pass, ok := s.notificationValidators[bucket]; ok && maps.Equal(pass.repos, notificationRepoIDs(repos)) {
+		return pass.validator
+	}
+	return ""
 }
 
 func (s *Syncer) setNotificationValidator(bucket, lastModified string, repos []RepoRef) {

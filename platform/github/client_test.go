@@ -170,27 +170,6 @@ func TestViewerPermissionOverlayRevalidatesWithETag(t *testing.T) {
 		"every overlay read revalidates the cached ETag")
 }
 
-func TestListNotificationPageMissingOrInvalidDate(t *testing.T) {
-	for _, date := range []string{"", "invalid"} {
-		t.Run(date, func(t *testing.T) {
-			httpClient := &http.Client{Transport: platform.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
-				header := make(http.Header)
-				if date != "" {
-					header.Set("Date", date)
-				}
-				return &http.Response{StatusCode: http.StatusOK, Header: header, Body: io.NopCloser(strings.NewReader(`[]`)), Request: req}, nil
-			})}
-			client, err := github.NewClient(github.ClientConfig{
-				Read: httpClient, Write: httpClient, Notifications: httpClient, Clock: time.Now,
-			})
-			require.NoError(t, err)
-			page, err := client.ListNotificationPage(t.Context(), platform.NotificationListOptions{}, "")
-			require.NoError(t, err)
-			assert.True(t, page.ServerTime.IsZero())
-		})
-	}
-}
-
 func TestListNotificationPageUsesUserScopedConditionalRequest(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)

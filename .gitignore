@@ -59,3 +59,7 @@ __pycache__/
 
 # svelte-check --tsgo transpile cache
 .svelte-check/
+
+# Local Vercel project link and environment files written by `vercel link`
+.vercel
+.env*

@@ -707,7 +707,7 @@ func (t *quotaTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return resp, err
 	}
 	header = resp.Header
-	if resource == QuotaResourceGraphQL && (resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests) {
+	if resource == QuotaResourceGraphQL && (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests) {
 		t.registry.observeGraphQLWait(t.identity, header, resp.StatusCode)
 	}
 	t.registry.ObserveHeaders(

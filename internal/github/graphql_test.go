@@ -1510,6 +1510,34 @@ func TestGraphQLRetryAfterPausesBackgroundReads(t *testing.T) {
 	assert.Greater(t, calls.Load(), before)
 }
 
+func TestGraphQLRetryAfterPausesHTTP200SecondaryLimit(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	registry := NewQuotaRegistry()
+	registry.SetClock(func() time.Time { return now })
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Retry-After", "120")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"errors":[{"message":"You have exceeded a secondary rate limit. Please wait a few minutes before you try again."}]}`)
+	}))
+	defer server.Close()
+	fetcher := NewGraphQLFetcher(testTokenSource("token"), "github.com", nil, nil,
+		WithGraphQLEndpointForTesting(server.URL), WithGraphQLQuotaAccounting(registry, quotaTestApp))
+	ctx := WithSyncBudget(t.Context())
+	_, err := fetcher.FetchRepoPRs(ctx, "owner", "repo-a", false)
+	require.Error(t, err)
+	_, err = fetcher.FetchRepoIssues(ctx, "owner", "repo-b")
+	require.ErrorIs(t, err, platform.ErrRateLimited)
+	now = now.Add(119 * time.Second)
+	_, err = fetcher.FetchRepoPRs(ctx, "owner", "repo-c", false)
+	require.ErrorIs(t, err, platform.ErrRateLimited)
+	assert.EqualValues(t, 1, calls.Load())
+	now = now.Add(time.Second)
+	_, _ = fetcher.FetchRepoIssues(ctx, "owner", "repo-b")
+	assert.Greater(t, calls.Load(), int32(1))
+}
+
 func TestGraphQLRetryAfterKeepsSmallerPageRetry(t *testing.T) {
 	var pages []int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

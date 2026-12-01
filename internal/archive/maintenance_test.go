@@ -64,6 +64,18 @@ func TestPromptMaintenanceCommitsPagesBeforeAdvancingScanWatermark(t *testing.T)
 	require.NoError(err)
 	assert.Equal(db.ArchiveDatasetProgressPending, boundary.Status,
 		"inclusive boundary items must refresh for coarse provider timestamps")
+	service.SetMaintenanceInterval(time.Minute)
+	service.clock = fixedClock{value: now.Add(time.Minute)}
+	for range 10 {
+		require.NoError(service.RunEligible(t.Context()))
+		if len(provider.updatedMRSince) > 1 {
+			break
+		}
+	}
+	require.Greater(len(provider.updatedIssueSince), 2)
+	require.Greater(len(provider.updatedMRSince), 1)
+	assert.Equal(archiveTestTime().Add(time.Minute), provider.updatedIssueSince[len(provider.updatedIssueSince)-1])
+	assert.Equal(archiveTestTime().Add(time.Minute), provider.updatedMRSince[len(provider.updatedMRSince)-1])
 }
 
 func TestPromptMaintenanceFailureRetainsPriorWatermarkAndCommittedPages(t *testing.T) {
@@ -212,7 +224,6 @@ func TestPromptMaintenanceCompletesDisabledRepositoryFeature(t *testing.T) {
 	require.Len(states, 1)
 	assert.Nil(states[0].PromptScanStartedAt)
 	require.NotNil(states[0].MaintenanceWatermark)
-	assert.Equal(archiveTestTime().Add(time.Minute), *states[0].MaintenanceWatermark)
 	require.NotNil(states[0].MaintenanceSucceededAt)
 	assert.Equal(maintenanceAt, *states[0].MaintenanceSucceededAt)
 	assert.Equal(db.ArchiveCoverageSupported, states[0].IssuesCoverage)

@@ -19,12 +19,12 @@ import (
 	platformgitlab "go.kenn.io/forge/platform/gitlab"
 )
 
-func TestArchiveFastClockGitHubPullRefresh(t *testing.T) {
-	testArchiveFastClockPullRefresh(t, platform.KindGitHub)
-}
-
-func TestArchiveFastClockGitLabPullRefresh(t *testing.T) {
-	testArchiveFastClockPullRefresh(t, platform.KindGitLab)
+func TestArchiveFastClockPullRefresh(t *testing.T) {
+	for _, kind := range []platform.Kind{platform.KindGitHub, platform.KindGitLab} {
+		t.Run(string(kind), func(t *testing.T) {
+			testArchiveFastClockPullRefresh(t, kind)
+		})
+	}
 }
 
 func testArchiveFastClockPullRefresh(t *testing.T, kind platform.Kind) {
@@ -35,6 +35,7 @@ func testArchiveFastClockPullRefresh(t *testing.T, kind platform.Kind) {
 	localNow := providerNow.Add(-2 * time.Hour)
 	updated := providerNow.Add(30 * time.Second)
 	var changed atomic.Bool
+	var secondScanSince atomic.Value
 	host := "github.com"
 	if kind == platform.KindGitLab {
 		host = "gitlab.example.com"
@@ -90,6 +91,9 @@ func testArchiveFastClockPullRefresh(t *testing.T, kind platform.Kind) {
 			fmt.Fprint(w, `[]`)
 		case "/api/v4/projects/1/merge_requests":
 			since := r.URL.Query().Get("updated_after")
+			if changed.Load() {
+				secondScanSince.Store(since)
+			}
 			parsed, _ := time.Parse(time.RFC3339Nano, since)
 			if since == "" || itemUpdated.After(parsed) {
 				gitlabState := state
@@ -159,6 +163,7 @@ func testArchiveFastClockPullRefresh(t *testing.T, kind platform.Kind) {
 	}
 	require.Len(states, 1)
 	require.NotNil(states[0].MaintenanceWatermark)
+	firstWatermark := *states[0].MaintenanceWatermark
 	repoID := states[0].RepoID
 	require.NoError(service.RunEligible(t.Context()))
 	before, err := database.GetMergeRequestByRepoIDAndNumber(t.Context(), repoID, 7)
@@ -170,6 +175,10 @@ func testArchiveFastClockPullRefresh(t *testing.T, kind platform.Kind) {
 	require.NoError(service.RunEligible(t.Context()))
 	require.NoError(service.RunEligible(t.Context()))
 	require.NoError(service.RunEligible(t.Context()))
+	if kind == platform.KindGitLab {
+		require.NotNil(secondScanSince.Load())
+		assert.Equal(t, firstWatermark.Add(-time.Second).Format(time.RFC3339), secondScanSince.Load())
+	}
 	pull, err := database.GetMergeRequestByRepoIDAndNumber(t.Context(), repoID, 7)
 	require.NoError(err)
 	require.NotNil(pull)

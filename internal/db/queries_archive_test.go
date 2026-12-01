@@ -1302,7 +1302,7 @@ func TestReconcileArchiveInventoryAvailablePreservesPromptBoundary(t *testing.T)
 		ArchiveDatasetLookup, ArchiveDatasetProgressComplete,
 	)
 	promptAt := now.Add(time.Hour)
-	before, err := database.BeginArchivePromptMaintenance(ctx, repoID, now.Add(-time.Hour), promptAt)
+	before, err := database.BeginArchivePromptMaintenance(ctx, repoID, now, promptAt)
 	require.NoError(err)
 	require.NotNil(before.PromptScanStartedAt)
 
@@ -1989,7 +1989,7 @@ func TestArchivePromptStartUsesStoredProviderTime(t *testing.T) {
 		want  time.Time
 	}{
 		{name: "empty", want: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)},
-		{name: "mixed precision", times: []time.Time{time.Date(2026, 1, 1, 0, 0, 1, 0, time.UTC), time.Date(2026, 1, 1, 0, 0, 1, 500000000, time.UTC)}, want: time.Date(2026, 1, 1, 0, 0, 1, 500000000, time.UTC)},
+		{name: "mixed precision", times: []time.Time{time.Date(2026, 1, 1, 0, 0, 1, 500000000, time.UTC), time.Date(2026, 1, 1, 0, 0, 1, 0, time.UTC)}, want: time.Date(2026, 1, 1, 0, 0, 1, 500000000, time.UTC)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

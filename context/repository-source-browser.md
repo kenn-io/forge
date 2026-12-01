@@ -50,6 +50,8 @@ coherence, file history, previews, or refresh behavior.
   and browser-scoped tags (`refs/kenn-forge/repo-browser/tags/*`, leaving local
   workspace `refs/tags/*` untouched) on the sync cadence, keeping tag fetches
   off the general clone hot path (`internal/server/repobrowserapi/refresh.go::Handler.RunRefreshLoop`).
+  Refresh skips fetches when advertised branches, tags, and the default branch match;
+  browser tags no longer advertised by the remote do not count as a change.
 - Initial, refreshed, adopted, and registered browser clones validate both the advertised URL and any
   persisted origin against the exact provider-host cleartext policy before authenticated Git runs
   (`internal/gitclone/repo_browser.go::Manager.validateRepoBrowserRemote`).

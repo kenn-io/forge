@@ -2,8 +2,10 @@ package gitclone
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -796,10 +798,13 @@ func TestRepoBrowserReadContinuesWhileRefreshFetches(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
 	mgr, repo, initialSHA, _ := setupRepoBrowserPendingUpdateTest(t)
-	routes := &blockingRepoBrowserRouteResolver{
-		started: make(chan struct{}),
-		release: make(chan struct{}),
-	}
+	started, release := make(chan struct{}), make(chan struct{})
+	routes := &callbackRepoBrowserRouteResolver{onCall: func(call int64) {
+		if call == 2 {
+			close(started)
+			<-release
+		}
+	}}
 	restarted := New(mgr.baseDir, routes)
 	registered, err := restarted.RegisterExistingRepoBrowserClone(t.Context(), repo)
 	require.NoError(err)
@@ -809,7 +814,7 @@ func TestRepoBrowserReadContinuesWhileRefreshFetches(t *testing.T) {
 	go func() {
 		refreshDone <- restarted.RefreshRepoBrowserClone(t.Context(), repo)
 	}()
-	<-routes.started
+	<-started
 
 	blob, err := restarted.ReadRepoBrowserBlob(
 		t.Context(), repo,
@@ -825,7 +830,7 @@ func TestRepoBrowserReadContinuesWhileRefreshFetches(t *testing.T) {
 	)
 	require.ErrorIs(err, ErrNotFound)
 
-	close(routes.release)
+	close(release)
 	require.NoError(<-refreshDone)
 	resolved, err := restarted.ResolveRepoBrowserRef(t.Context(), repo, RepoBrowserRef{
 		Type: RepoBrowserRefBranch,
@@ -840,8 +845,9 @@ func TestRepoBrowserFetchErrorsLeaveExistingCloneReadable(t *testing.T) {
 		name        string
 		offlineCall int64
 	}{
-		{name: "branch fetch", offlineCall: 1},
-		{name: "tag fetch", offlineCall: 2},
+		{name: "probe", offlineCall: 1},
+		{name: "branch fetch", offlineCall: 2},
+		{name: "tag fetch", offlineCall: 4},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require := require.New(t)
@@ -876,7 +882,7 @@ func TestRepoBrowserFetchErrorsLeaveExistingCloneReadable(t *testing.T) {
 			)
 			require.NoError(err)
 			assert.Equal("# Widgets\n", blob.Content)
-			if tc.offlineCall == 1 {
+			if tc.offlineCall <= 2 {
 				_, err = restarted.ReadRepoBrowserBlob(
 					t.Context(), repo,
 					RepoBrowserRef{Type: RepoBrowserRefBranch, Name: "main"},
@@ -941,6 +947,91 @@ func TestRepoBrowserRequestRefreshWorkDetachesCallerCancellation(t *testing.T) {
 
 	require.NoError(requestWork.Err())
 	assert.ErrorIs(scheduledWork.Err(), context.Canceled)
+}
+
+func repoBrowserFiles(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	files := make(map[string]string)
+	require.NoError(t, filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		files[strings.TrimPrefix(path, dir)] = fmt.Sprintf("%d %d %x", info.Size(), info.ModTime().UnixNano(), sha256.Sum256(data))
+		return nil
+	}))
+	return files
+}
+
+func setupRepoBrowserLocalOnlyTag(t *testing.T) (*Manager, RepoBrowserRepoRef, string) {
+	t.Helper()
+	mgr, repo, work := setupRepoBrowserTestRepo(t)
+	commitTestRun(t, work, "git", "tag", "old")
+	commitTestRun(t, work, "git", "push", "origin", "refs/tags/old")
+	require.NoError(t, mgr.RefreshRepoBrowserClone(t.Context(), repo))
+	commitTestRun(t, work, "git", "push", "origin", ":refs/tags/old")
+	require.NoError(t, mgr.RefreshRepoBrowserClone(t.Context(), repo))
+	return mgr, repo, work
+}
+
+func TestRepoBrowserRefreshSkipsUnchangedAdvertisedRefs(t *testing.T) {
+	mgr, repo, _ := setupRepoBrowserLocalOnlyTag(t)
+	dir, err := mgr.repoBrowserClonePath(repo)
+	require.NoError(t, err)
+	before := repoBrowserFiles(t, dir)
+	require.NoError(t, mgr.RefreshRepoBrowserClone(t.Context(), repo))
+	assert.Equal(t, before, repoBrowserFiles(t, dir))
+}
+
+func TestRepoBrowserRefreshFetchesChangedAdvertisedRefs(t *testing.T) {
+	for _, name := range []string{"branch moves", "branch deleted", "default branch", "new tag"} {
+		t.Run(name, func(t *testing.T) {
+			mgr, repo, work := setupRepoBrowserLocalOnlyTag(t)
+			commitTestRun(t, work, "git", "push", "origin", "main:refs/heads/release")
+			require.NoError(t, mgr.RefreshRepoBrowserClone(t.Context(), repo))
+			switch name {
+			case "branch moves":
+				require.NoError(t, os.WriteFile(filepath.Join(work, "new.txt"), []byte("new\n"), 0o644))
+				commitTestRun(t, work, "git", "add", "new.txt")
+				commitTestRun(t, work, "git", "commit", "-m", "new commit")
+				commitTestRun(t, work, "git", "push", "origin", "main")
+			case "branch deleted":
+				commitTestRun(t, work, "git", "push", "origin", ":refs/heads/release")
+			case "default branch":
+				commitTestRun(t, repo.RemoteURL, "git", "symbolic-ref", "HEAD", "refs/heads/release")
+			case "new tag":
+				commitTestRun(t, work, "git", "tag", "new")
+				commitTestRun(t, work, "git", "push", "origin", "refs/tags/new")
+			}
+			require.NoError(t, mgr.RefreshRepoBrowserClone(t.Context(), repo))
+			switch name {
+			case "branch moves":
+				ref, err := mgr.ResolveRepoBrowserRef(t.Context(), repo, RepoBrowserRef{Type: RepoBrowserRefBranch, Name: "main"})
+				require.NoError(t, err)
+				assert.Equal(t, gitSHA(t, work, "main"), ref.SHA)
+			case "branch deleted":
+				_, err := mgr.ResolveRepoBrowserRef(t.Context(), repo, RepoBrowserRef{Type: RepoBrowserRefBranch, Name: "release"})
+				require.ErrorIs(t, err, ErrNotFound)
+			case "default branch":
+				dir, err := mgr.repoBrowserClonePath(repo)
+				require.NoError(t, err)
+				refs, err := mgr.snapshotCloneRefs(t.Context(), dir, "refs/remotes/origin")
+				require.NoError(t, err)
+				assert.Equal(t, "refs/remotes/origin/release", refs["refs/remotes/origin/HEAD"].symref)
+			case "new tag":
+				ref, err := mgr.ResolveRepoBrowserRef(t.Context(), repo, RepoBrowserRef{Type: RepoBrowserRefTag, Name: "new"})
+				require.NoError(t, err)
+				assert.Equal(t, gitSHA(t, work, "main"), ref.SHA)
+			}
+		})
+	}
 }
 
 func TestRepoBrowserRefreshFetchesTagsWithoutPruning(t *testing.T) {

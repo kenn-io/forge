@@ -660,11 +660,10 @@ func (m *Manager) snapshotExistingClone(
 }
 
 func (m *Manager) snapshotCloneRefs(
-	ctx context.Context, clonePath string,
+	ctx context.Context, clonePath string, prefixes ...string,
 ) (map[string]cloneRefState, error) {
-	out, err := m.git(
-		ctx, clonePath, "for-each-ref", "--format=%(refname)%09%(objectname)%09%(symref)",
-	)
+	args := append([]string{"for-each-ref", "--format=%(refname)%09%(objectname)%09%(symref)"}, prefixes...)
+	out, err := m.git(ctx, clonePath, args...)
 	if err != nil {
 		return nil, fmt.Errorf("snapshot clone refs: %w", err)
 	}

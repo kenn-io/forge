@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -12,7 +13,10 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -25,6 +29,7 @@ import (
 	"go.kenn.io/forge/internal/procutil"
 	"go.kenn.io/forge/internal/projects"
 	"go.kenn.io/forge/internal/ptyowner"
+	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/testutil/reposeed"
@@ -659,6 +664,248 @@ func TestUnpromptedEmptySessionDoesNotGetAChat(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, realSession)
 	assert.Equal(t, ws.ID, realSession.WorkspaceID)
+}
+
+// A SessionEnd without the T3 Code header never proves the session left
+// T3 Code, so Forge keeps routing prompts to the T3 Code thread and never
+// starts a second Forge-run agent on the same session.
+func TestBareSessionEndKeepsT3CodeOwnership(t *testing.T) {
+	assert := assert.New(t)
+	f := newExternalSessionFixture(t)
+	f.handler.runtime.UpdateTargets([]localruntime.LaunchTarget{{
+		Key: "claude-chat", Label: "Claude chat", Kind: localruntime.LaunchTargetACP, Command: []string{"claude-agent-acp"}, Available: true,
+	}})
+	bin := t.TempDir()
+	record := filepath.Join(bin, "record")
+	script := "#!/bin/sh\n{ for arg; do printf '%s\\n' \"$arg\"; done; printf 'stdin=%s\\n' \"$(cat)\"; } >> " + record + "\n"
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "t3"), []byte(script), 0o755))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	f.openPull(t, "feature/login", f.head)
+	f.hook(t, "claude", "session-1", "UserPromptSubmit", t3CodeHeaders())
+	f.pass(t)
+	ws, rows := f.adopted(t)
+	key := rows[0].SessionKey
+
+	f.hook(t, "claude", "session-1", "SessionEnd", nil)
+
+	chat, err := f.handler.openWorkspaceChat(t.Context(), ws.ID, key)
+	require.NoError(t, err)
+	require.NoError(t, chat.Command(localruntime.ACPCommand{Type: "prompt", ID: "p1", Text: "still in t3"}))
+
+	recorded, err := os.ReadFile(record)
+	require.NoError(t, err)
+	assert.Equal("thread\nsend\n--\nmcp:5f0c1e2a-0b7d-4c1e-9a43-2d6f8e1b7c90\n-\nstdin=still in t3\n", string(recorded))
+	_, err = f.handler.runtime.ACP(ws.ID, key)
+	require.Error(t, err, "no Forge-run agent started after a bare SessionEnd")
+	session, err := f.database.GetExternalAgentSession(t.Context(), "claude", "session-1")
+	require.NoError(t, err)
+	assert.Equal("mcp:5f0c1e2a-0b7d-4c1e-9a43-2d6f8e1b7c90", session.T3CodeThreadID)
+	assert.Nil(session.HandedOffAt)
+}
+
+// A T3 Code session cannot be resumed into a Forge-run agent even if the user
+// closed its mirrored chat tab or T3 Code runs inside an existing workspace
+// without adoption.
+func TestT3CodeSessionStaysHeldAgainstResume(t *testing.T) {
+	t.Run("after closing its mirrored chat tab", func(t *testing.T) {
+		f := newExternalSessionFixture(t)
+		f.handler.runtime.UpdateTargets([]localruntime.LaunchTarget{{
+			Key: "claude-chat", Label: "Claude chat", Kind: localruntime.LaunchTargetACP, Command: []string{"claude-agent-acp"}, Available: true,
+		}})
+		f.openPull(t, "feature/login", f.head)
+		f.hook(t, "claude", "session-1", "UserPromptSubmit", t3CodeHeaders())
+		f.pass(t)
+		ws, rows := f.adopted(t)
+		f.hook(t, "claude", "session-1", "SessionEnd", t3CodeHeaders())
+
+		// While the mirrored chat tab is still open, resume reports the open chat.
+		_, err := f.handler.launchWorkspaceRuntimeService(t.Context(), ws.ID, "claude-chat", "", "", nil, "session-1")
+		problem, ok := errors.AsType[*httpapi.ProblemError](err)
+		require.True(t, ok, "expected conflict problem, got %v", err)
+		assert.Equal(t, http.StatusConflict, problem.Status)
+		assert.Contains(t, problem.Detail, localruntime.ErrACPSessionInUse.Error())
+
+		// After closing the mirrored chat tab, resume reports T3 Code ownership.
+		require.NoError(t, f.database.DeleteWorkspaceRuntimeSession(t.Context(), ws.ID, rows[0].SessionKey))
+		_, err = f.handler.launchWorkspaceRuntimeService(t.Context(), ws.ID, "claude-chat", "", "", nil, "session-1")
+		problem, ok = errors.AsType[*httpapi.ProblemError](err)
+		require.True(t, ok, "expected conflict problem, got %v", err)
+		assert.Equal(t, http.StatusConflict, problem.Status)
+		assert.Equal(t, "this session belongs to T3 Code; continue it there", problem.Detail)
+	})
+
+	t.Run("when unadopted in an existing workspace subdirectory", func(t *testing.T) {
+		f := newExternalSessionFixture(t)
+		f.handler.runtime.UpdateTargets([]localruntime.LaunchTarget{{
+			Key: "claude-chat", Label: "Claude chat", Kind: localruntime.LaunchTargetACP, Command: []string{"claude-agent-acp"}, Available: true,
+		}})
+		require.NoError(t, f.database.InsertWorkspace(t.Context(), &db.Workspace{
+			ID: "ws-forge", Platform: "github", PlatformHost: "github.com", RepoOwner: "acme", RepoName: "widget",
+			RepoID: f.repoID, ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: 42, GitHeadRef: "feature/login",
+			WorkspaceBranch: "feature/login", WorktreePath: f.worktree, TmuxSession: "forge-ws-forge", Status: "ready",
+		}))
+		sub := filepath.Join(f.worktree, "nested")
+		require.NoError(t, os.Mkdir(sub, 0o755))
+		f.hookWith(t, "claude", "session-2", "UserPromptSubmit", map[string]any{"cwd": sub}, t3CodeHeaders())
+		f.hookWith(t, "claude", "session-2", "SessionEnd", map[string]any{"cwd": sub}, t3CodeHeaders())
+
+		_, err := f.handler.launchWorkspaceRuntimeService(t.Context(), "ws-forge", "claude-chat", "", "", nil, "session-2")
+		problem, ok := errors.AsType[*httpapi.ProblemError](err)
+		require.True(t, ok, "expected conflict problem, got %v", err)
+		assert.Equal(t, http.StatusConflict, problem.Status)
+		assert.Equal(t, "this session belongs to T3 Code; continue it there", problem.Detail)
+	})
+
+	t.Run("non-T3 external session does not name T3 Code", func(t *testing.T) {
+		f := newExternalSessionFixture(t)
+		f.handler.runtime.UpdateTargets([]localruntime.LaunchTarget{{
+			Key: "claude-chat", Label: "Claude chat", Kind: localruntime.LaunchTargetACP, Command: []string{"claude-agent-acp"}, Available: true,
+		}})
+		require.NoError(t, f.database.InsertWorkspace(t.Context(), &db.Workspace{
+			ID: "ws-forge", Platform: "github", PlatformHost: "github.com", RepoOwner: "acme", RepoName: "widget",
+			RepoID: f.repoID, ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: 42, GitHeadRef: "feature/login",
+			WorkspaceBranch: "feature/login", WorktreePath: f.worktree, TmuxSession: "forge-ws-forge", Status: "ready",
+		}))
+		f.hook(t, "claude", "session-3", "UserPromptSubmit", nil)
+
+		_, err := f.handler.launchWorkspaceRuntimeService(t.Context(), "ws-forge", "claude-chat", "", "", nil, "session-3")
+		problem, ok := errors.AsType[*httpapi.ProblemError](err)
+		require.True(t, ok, "expected conflict problem, got %v", err)
+		assert.Equal(t, http.StatusConflict, problem.Status)
+		assert.Equal(t, localruntime.ErrACPSessionHeldExternally.Error(), problem.Detail)
+		assert.NotContains(t, problem.Detail, "T3 Code")
+	})
+}
+
+func TestStartMirroredChatRefusesSessionsHeldOutsideForge(t *testing.T) {
+	f := newExternalSessionFixture(t)
+	f.handler.runtime.UpdateTargets([]localruntime.LaunchTarget{{
+		Key: "claude-chat", Label: "Claude chat", Kind: localruntime.LaunchTargetACP, Command: []string{"claude-agent-acp"}, Available: true,
+	}})
+	f.openPull(t, "feature/login", f.head)
+	f.hook(t, "claude", "session-1", "UserPromptSubmit", t3CodeHeaders())
+	f.pass(t)
+	ws, rows := f.adopted(t)
+	f.hook(t, "claude", "session-1", "SessionEnd", t3CodeHeaders())
+
+	session, err := f.database.GetExternalAgentSession(t.Context(), "claude", "session-1")
+	require.NoError(t, err)
+	_, err = f.handler.startMirroredChat(t.Context(), ws, rows[0], *session)
+	require.ErrorIs(t, err, localruntime.ErrACPMirrorStillRunning)
+	_, err = f.handler.runtime.ACP(ws.ID, rows[0].SessionKey)
+	require.Error(t, err)
+}
+
+func TestSubmitAgentMessageRefusesMirroredT3CodeChat(t *testing.T) {
+	f := newExternalSessionFixture(t)
+	f.handler.runtime.UpdateTargets([]localruntime.LaunchTarget{{
+		Key: "claude-chat", Label: "Claude chat", Kind: localruntime.LaunchTargetACP, Command: []string{"claude-agent-acp"}, Available: true,
+	}})
+	f.openPull(t, "feature/login", f.head)
+	f.hook(t, "claude", "session-1", "UserPromptSubmit", t3CodeHeaders())
+	f.pass(t)
+	ws, rows := f.adopted(t)
+
+	_, err := f.handler.SubmitAgentMessageService(t.Context(), ws.ID, rows[0].SessionKey, "run again")
+	problem, ok := errors.AsType[*httpapi.ProblemError](err)
+	require.True(t, ok, "expected conflict problem, got %v", err)
+	assert.Equal(t, http.StatusConflict, problem.Status)
+	assert.Contains(t, problem.Detail, "outside Forge")
+	_, err = f.handler.runtime.ACP(ws.ID, rows[0].SessionKey)
+	require.Error(t, err, "SubmitAgentMessageService must not start a Forge agent on a mirrored chat")
+}
+
+// A reconnecting browser resends an unacknowledged prompt while the original
+// delivery is still in flight. If that delivery fails (such as a timeout where
+// T3 Code may still have queued it), the waiting resend receives that failure
+// and never invokes t3 thread send a second time. A later explicit retry runs
+// fresh.
+func TestConcurrentResendDuringFailedDeliveryDoesNotRunTwice(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var deliveries mirrorDeliveries
+		var calls atomic.Int32
+		started := make(chan struct{})
+		release := make(chan struct{})
+		boom := errors.New("timed out")
+
+		var wg sync.WaitGroup
+		firstErr := make(chan error, 1)
+		wg.Go(func() {
+			firstErr <- deliveries.deliver("chat-1", "p1", func() error {
+				calls.Add(1)
+				close(started)
+				<-release
+				return boom
+			})
+		})
+		<-started
+
+		secondErr := make(chan error, 1)
+		wg.Go(func() {
+			if handled, err := deliveries.delivered("chat-1", "p1"); handled {
+				secondErr <- err
+				return
+			}
+			secondErr <- deliveries.deliver("chat-1", "p1", func() error {
+				calls.Add(1)
+				return nil
+			})
+		})
+		synctest.Wait()
+
+		close(release)
+		wg.Wait()
+
+		require.ErrorIs(t, <-firstErr, boom)
+		require.ErrorIs(t, <-secondErr, boom)
+		assert.Equal(t, int32(1), calls.Load(), "the concurrent resend must not invoke send a second time")
+
+		// A subsequent explicit retry runs again and records delivery on success.
+		require.NoError(t, deliveries.deliver("chat-1", "p1", func() error {
+			calls.Add(1)
+			return nil
+		}))
+		assert.Equal(t, int32(2), calls.Load())
+		handled, err := deliveries.delivered("chat-1", "p1")
+		assert.True(t, handled)
+		assert.NoError(t, err)
+	})
+}
+
+// Cancel commands pass an empty submission ID and bypass prompt serialization
+// so stopping a mirrored agent never blocks behind a stalled prompt delivery.
+func TestMirrorCancelDoesNotBlockBehindStalledPrompt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var deliveries mirrorDeliveries
+		started := make(chan struct{})
+		release := make(chan struct{})
+
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			_ = deliveries.deliver("chat-1", "p1", func() error {
+				close(started)
+				<-release
+				return nil
+			})
+		})
+		<-started
+
+		cancelDone := make(chan error, 1)
+		wg.Go(func() {
+			cancelDone <- deliveries.deliver("chat-1", "", func() error { return nil })
+		})
+		synctest.Wait()
+
+		select {
+		case err := <-cancelDone:
+			require.NoError(t, err)
+		default:
+			require.FailNow(t, "cancel blocked behind stalled prompt delivery")
+		}
+
+		close(release)
+		wg.Wait()
+	})
 }
 
 func TestT3CodeDeliveryFailuresSayWhatToFix(t *testing.T) {

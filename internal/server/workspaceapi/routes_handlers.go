@@ -2886,7 +2886,7 @@ func (s *Handler) launchWorkspaceRuntimeService(
 	}
 	if acpSessionID != "" {
 		var chats localruntime.ACPWorkspaceChats
-		if chats, err = s.workspaceChats(ctx, summary.ID); err != nil {
+		if chats, err = s.heldWorkspaceChats(ctx, summary.ID, summary.WorktreePath); err != nil {
 			return localruntime.SessionInfo{}, err
 		}
 		session, err = s.runtime.ResumeACPSession(ctx, summary.ID, summary.WorktreePath, targetKey, acpSessionID, chats, acpOptions)
@@ -3318,7 +3318,7 @@ func workspaceRuntimeLaunchError(err error) error {
 	if errors.Is(err, tokenauth.ErrMissingToken) || errors.Is(err, ptyowner.ErrCommandLineTooLong) {
 		return httpapi.BadRequest(httpapi.CodeBadRequest, msg, nil)
 	}
-	if errors.Is(err, localruntime.ErrACPSessionInUse) {
+	if errors.Is(err, localruntime.ErrACPSessionInUse) || errors.Is(err, localruntime.ErrACPSessionHeldExternally) {
 		return httpapi.Conflict(httpapi.CodeConflict, msg, nil)
 	}
 	if strings.Contains(msg, "is not an ACP agent") {

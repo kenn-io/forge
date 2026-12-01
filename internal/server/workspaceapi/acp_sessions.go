@@ -3,6 +3,7 @@ package workspaceapi
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -47,7 +48,7 @@ func (s *Handler) listWorkspaceACPSessions(
 	if s.runtime == nil {
 		return nil, httpapi.ServiceUnavailable("workspace runtime not configured")
 	}
-	chats, err := s.workspaceChats(ctx, summary.ID)
+	chats, err := s.heldWorkspaceChats(ctx, summary.ID, summary.WorktreePath)
 	if err != nil {
 		return nil, err
 	}
@@ -102,6 +103,66 @@ func (s *Handler) workspaceChatsWithMirrored(ctx context.Context, workspaceID st
 		}
 	}
 	return chats, mirroredSessions, nil
+}
+
+// heldWorkspaceChats returns the workspace's stored chats plus active external
+// sessions (live processes or T3 Code-owned threads) that still hold a native
+// session in this workspace or worktree. Resume and listing use this so Forge
+// never opens a second agent on a session T3 Code or another external host
+// still owns, even after its mirrored chat tab was closed or before adoption.
+func (s *Handler) heldWorkspaceChats(ctx context.Context, workspaceID, worktreePath string) (localruntime.ACPWorkspaceChats, error) {
+	chats, err := s.workspaceChats(ctx, workspaceID)
+	if err != nil || s.db == nil {
+		return chats, err
+	}
+	active, err := s.db.ListActiveExternalAgentSessions(ctx)
+	if err != nil {
+		return chats, httpapi.Internal("list active external sessions: " + err.Error())
+	}
+	for _, session := range active {
+		if session.T3CodeThreadID == "" && externalProcessGone(session) {
+			continue
+		}
+		if session.WorkspaceID == workspaceID || sameOrSubdirWorkspace(session.CWD, worktreePath) {
+			if chats.External == nil {
+				chats.External = make(map[string]string)
+			}
+			if session.T3CodeThreadID != "" {
+				chats.External[session.SessionID] = "T3 Code"
+			} else if _, ok := chats.External[session.SessionID]; !ok {
+				chats.External[session.SessionID] = ""
+			}
+		}
+	}
+	return chats, nil
+}
+
+func sameOrSubdirWorkspace(cwd, worktreePath string) bool {
+	target, errA := canonicalExternalPath(cwd)
+	root, errB := canonicalExternalPath(worktreePath)
+	if errA != nil || errB != nil {
+		return false
+	}
+	rel, err := filepath.Rel(root, target)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func canonicalExternalPath(path string) (string, error) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return "", errors.New("empty path")
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		return resolved, nil
+	}
+	return abs, nil
 }
 
 func acpSessionsError(err error) error {

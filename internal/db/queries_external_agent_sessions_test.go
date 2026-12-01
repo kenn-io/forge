@@ -114,3 +114,49 @@ func TestDeleteEndedExternalSessionsKeepsAdoptedRunningAndRecentOnes(t *testing.
 		assert.Equal(t, kept, saved != nil, id)
 	}
 }
+
+func TestListActiveExternalAgentSessionsIncludesIdleT3CodeThreads(t *testing.T) {
+	ctx := t.Context()
+	require := require.New(t)
+	database := openTestDB(t)
+
+	require.NoError(database.RecordExternalAgentSession(ctx, ExternalAgentSession{Agent: "claude", SessionID: "running", CWD: "/work"}))
+	require.NoError(database.RecordExternalAgentSession(ctx, ExternalAgentSession{Agent: "claude", SessionID: "ended", CWD: "/work"}))
+	require.NoError(database.MarkExternalAgentSessionEnded(ctx, "claude", "ended", time.Now()))
+	require.NoError(database.RecordExternalAgentSession(ctx, ExternalAgentSession{
+		Agent: "claude", SessionID: "idle-t3", CWD: "/work", T3CodeThreadID: "mcp:5f0c1e2a-0b7d-4c1e-9a43-2d6f8e1b7c90",
+	}))
+	require.NoError(database.MarkExternalAgentSessionEnded(ctx, "claude", "idle-t3", time.Now()))
+	require.NoError(database.RecordExternalAgentSession(ctx, ExternalAgentSession{
+		Agent: "claude", SessionID: "handed-off", CWD: "/work", T3CodeThreadID: "mcp:6a1d2f3b-1c8e-5d2f-0b54-3e7a9f2c8d01",
+	}))
+	require.NoError(database.MarkExternalAgentSessionHandedOff(ctx, "claude", "handed-off", time.Now()))
+
+	active, err := database.ListActiveExternalAgentSessions(ctx)
+	require.NoError(err)
+	ids := make([]string, 0, len(active))
+	for _, session := range active {
+		ids = append(ids, session.SessionID)
+	}
+	assert.Equal(t, []string{"running", "idle-t3"}, ids)
+
+	// Ended unadopted T3 Code rows belong only to ListActiveExternalAgentSessions
+	// so callers do not see duplicates when combining both lists.
+	endedUnadopted, err := database.ListEndedUnadoptedExternalAgentSessions(ctx, time.Now().Add(-time.Hour))
+	require.NoError(err)
+	endedIDs := make([]string, 0, len(endedUnadopted))
+	for _, session := range endedUnadopted {
+		endedIDs = append(endedIDs, session.SessionID)
+	}
+	assert.Equal(t, []string{"ended"}, endedIDs)
+
+	// Cleanup must keep idle T3 Code threads even past the non-T3 adoption
+	// window so Forge never forgets ownership and offers to resume them.
+	require.NoError(database.DeleteEndedUnadoptedExternalAgentSessions(ctx, time.Now().Add(time.Hour)))
+	saved, err := database.GetExternalAgentSession(ctx, "claude", "idle-t3")
+	require.NoError(err)
+	assert.NotNil(t, saved)
+	ended, err := database.GetExternalAgentSession(ctx, "claude", "ended")
+	require.NoError(err)
+	assert.Nil(t, ended)
+}

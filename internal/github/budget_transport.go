@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,6 +19,7 @@ type (
 	archiveAttemptAllowanceKey           struct{}
 	archiveProviderAttemptReservationKey struct{}
 	backgroundResponseTimeoutKey         struct{}
+	repoResponseTimeoutKey               struct{}
 )
 
 var backgroundResponseTimeout = 2 * time.Minute
@@ -322,8 +324,11 @@ func (t *budgetTransport) RoundTrip(
 		resp, err = platform.DoWithHeaderTimeout(t.base.RoundTrip, req.WithContext(ctx), backgroundResponseTimeout, "provider")
 		if err != nil {
 			cancel()
+			if req.Context().Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+				recordRepoResponseTimeout(req.Context(), err)
+			}
 		} else {
-			resp.Body = &backgroundResponseBody{ReadCloser: resp.Body, cancel: cancel, timeout: backgroundResponseTimeout}
+			resp.Body = &backgroundResponseBody{ReadCloser: resp.Body, cancel: cancel, timeout: backgroundResponseTimeout, ctx: req.Context()}
 		}
 	} else {
 		resp, err = t.base.RoundTrip(req)
@@ -340,15 +345,26 @@ type backgroundResponseBody struct {
 	io.ReadCloser
 	cancel  context.CancelFunc
 	timeout time.Duration
+	ctx     context.Context
 }
 
 func (b *backgroundResponseBody) Read(p []byte) (int, error) {
 	wait := time.AfterFunc(b.timeout, b.cancel)
 	n, err := b.ReadCloser.Read(p)
 	if !wait.Stop() {
-		return n, fmt.Errorf("no provider response body data within %s: %w", b.timeout, context.DeadlineExceeded)
+		err = fmt.Errorf("no provider response body data within %s: %w", b.timeout, context.DeadlineExceeded)
+		if b.ctx.Err() == nil {
+			recordRepoResponseTimeout(b.ctx, err)
+		}
+		return n, err
 	}
 	return n, err
+}
+
+func recordRepoResponseTimeout(ctx context.Context, err error) {
+	if first, ok := ctx.Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error]); ok {
+		first.CompareAndSwap(nil, &err)
+	}
 }
 
 func (b *backgroundResponseBody) Close() error {

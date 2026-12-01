@@ -168,6 +168,56 @@ func TestRunOnceRecordsStalledGitHubBody(t *testing.T) { //nolint:paralleltest /
 	require.Contains(t, syncer.Status().LastError, "no provider response body data")
 }
 
+func TestRunOnceRecordsLaterProviderTimeout(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.
+	previous := backgroundResponseTimeout
+	backgroundResponseTimeout = 50 * time.Millisecond //nolint:kennlint // deadlinetest: exercise a stalled response without a two-minute wait.
+	t.Cleanup(func() { backgroundResponseTimeout = previous })
+	var stall atomic.Bool
+	stall.Store(true)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v3/repos/acme/silent/releases" && stall.Load() {
+			<-r.Context().Done()
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v3/repos/acme/silent", "/api/v3/repositories/1":
+			_, _ = w.Write([]byte(`{"id":1,"name":"silent","full_name":"acme/silent","owner":{"login":"acme"}}`))
+		case "/api/v3/repos/acme/healthy", "/api/v3/repositories/2":
+			_, _ = w.Write([]byte(`{"id":2,"name":"healthy","full_name":"acme/healthy","owner":{"login":"acme"}}`))
+		default:
+			_, _ = w.Write([]byte(`[]`))
+		}
+	}))
+	t.Cleanup(server.Close)
+	client, err := NewClient(testTokenSource("token"), "github.com", nil, nil, WithBaseURLForTesting(server.URL))
+	require.NoError(t, err)
+	database := openTestDB(t)
+	syncer := NewSyncer(map[string]Client{"github.com": client}, database, nil,
+		[]RepoRef{{Owner: "acme", Name: "silent", PlatformHost: "github.com"}, {Owner: "acme", Name: "healthy", PlatformHost: "github.com"}}, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	syncer.RunOnce(t.Context())
+	problems := syncer.Status().RepoErrors
+	require.Len(t, problems, 1)
+	require.Equal(t, "acme/silent", problems[0].Repository)
+	require.Contains(t, problems[0].Error, "no provider response headers")
+	for i, name := range []string{"silent", "healthy"} {
+		identity := db.RepoIdentity{Platform: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(int64(i + 1)), Owner: "acme", Name: name}
+		repo, err := database.GetRepoByIdentity(t.Context(), identity)
+		require.NoError(t, err)
+		require.NotNil(t, repo)
+		require.NotNil(t, repo.LastSyncCompletedAt)
+		if name == "silent" {
+			require.Contains(t, repo.LastSyncError, "no provider response headers")
+		} else {
+			require.Empty(t, repo.LastSyncError)
+		}
+	}
+	stall.Store(false)
+	syncer.RunOnce(t.Context())
+	require.Empty(t, syncer.Status().RepoErrors)
+}
+
 func TestRunOnceRetriesAfterSilentGitHub(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.
 	previous := backgroundResponseTimeout
 	backgroundResponseTimeout = 50 * time.Millisecond //nolint:kennlint // deadlinetest: exercise a silent provider without a two-minute wait.

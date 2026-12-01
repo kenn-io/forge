@@ -3623,7 +3623,7 @@ func TestRunNotificationSyncFiresCompletionHook(t *testing.T) {
 }
 
 func TestNotificationLostMarkReadResponse(t *testing.T) {
-	for _, path := range []string{"retry", "sync", "in-flight sync", "in-flight unchanged sync"} {
+	for _, path := range []string{"retry", "sync", "in-flight sync", "in-flight unchanged sync", "read again in flight", "done again in flight"} {
 		t.Run(path, func(t *testing.T) {
 			require := require.New(t)
 			assert := assert.New(t)
@@ -3632,6 +3632,9 @@ func TestNotificationLostMarkReadResponse(t *testing.T) {
 			require.NoError(err)
 			now := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
 			newer := now.Add(2 * time.Minute)
+			if path == "read again in flight" || path == "done again in flight" {
+				newer = now.Add(3 * time.Minute)
+			}
 			number := 7
 			require.NoError(d.UpsertNotifications(t.Context(), []db.Notification{{
 				Platform: "github", PlatformHost: "github.com", PlatformNotificationID: "thread-1", RepoID: &repoID,
@@ -3652,6 +3655,17 @@ func TestNotificationLostMarkReadResponse(t *testing.T) {
 				getNotificationThreadFn: func(context.Context, string) (NotificationThread, error) { return thread, nil },
 				markNotificationThreadReadFn: func(context.Context, string) error {
 					marks++
+					if path == "read again in flight" || path == "done again in flight" {
+						thread.UpdatedAt = now.Add(2 * time.Minute)
+						thread.Unread = true
+						require.NoError(syncer.SyncNotifications(t.Context()))
+						if path == "read again in flight" {
+							_, err = d.QueueNotificationIDsRead(t.Context(), []int64{items[0].ID}, time.Now().UTC())
+						} else {
+							_, err = d.MarkNotificationsDone(t.Context(), []int64{items[0].ID}, time.Now().UTC(), true)
+						}
+						require.NoError(err)
+					}
 					thread.Unread = false
 					if path == "in-flight unchanged sync" {
 						require.NoError(syncer.SyncNotifications(t.Context()))

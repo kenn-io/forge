@@ -688,7 +688,7 @@ func (d *DB) MarkNotificationsDone(ctx context.Context, ids []int64, doneAt time
 	args = append(args, doneAt)
 	setRead := ""
 	if markRead {
-		setRead = ", unread = 0, source_ack_queued_at = ?, source_ack_synced_at = NULL, source_ack_generation_at = source_updated_at, source_ack_uncertain = 0, source_ack_error = '', source_ack_attempts = 0, source_ack_last_attempt_at = NULL, source_ack_next_attempt_at = NULL"
+		setRead = ", unread = 0, source_ack_queued_at = ?, source_ack_synced_at = NULL, source_ack_generation_at = source_updated_at, source_ack_error = '', source_ack_attempts = 0, source_ack_last_attempt_at = NULL, source_ack_next_attempt_at = NULL"
 		args = append(args, doneAt)
 	}
 	for _, id := range ids {
@@ -725,7 +725,7 @@ func (d *DB) MarkNotificationIDsReadLocal(ctx context.Context, ids []int64) ([]i
 		args = append(args, id)
 	}
 	rows, err := d.rwQueryContext(ctx, fmt.Sprintf(`UPDATE forge_notification_items
-		SET unread = 0, source_ack_queued_at = NULL, source_ack_synced_at = NULL, source_ack_generation_at = NULL, source_ack_uncertain = 0,
+		SET unread = 0, source_ack_queued_at = NULL, source_ack_synced_at = NULL, source_ack_generation_at = NULL,
 		    source_ack_error = '', source_ack_attempts = 0, source_ack_last_attempt_at = NULL, source_ack_next_attempt_at = NULL
 		WHERE id IN (%s)
 		RETURNING id`, sqlPlaceholders(len(ids))), args...)
@@ -745,7 +745,7 @@ func (d *DB) QueueNotificationIDsRead(ctx context.Context, ids []int64, readAt t
 		args = append(args, id)
 	}
 	rows, err := d.rwQueryContext(ctx, fmt.Sprintf(`UPDATE forge_notification_items
-		SET unread = 0, source_ack_queued_at = ?, source_ack_synced_at = NULL, source_ack_generation_at = source_updated_at, source_ack_uncertain = 0,
+		SET unread = 0, source_ack_queued_at = ?, source_ack_synced_at = NULL, source_ack_generation_at = source_updated_at,
 		    source_ack_error = '', source_ack_attempts = 0, source_ack_last_attempt_at = NULL, source_ack_next_attempt_at = NULL
 		WHERE id IN (%s)
 		RETURNING id`, sqlPlaceholders(len(ids))), args...)
@@ -865,7 +865,7 @@ func (d *DB) MarkNotificationsAcknowledged(ctx context.Context, platform, host s
 		args = append(args, id)
 	}
 	_, err = d.execContext(ctx, fmt.Sprintf(`UPDATE forge_notification_items
-		SET unread = 0, source_last_acknowledged_at = ?, source_ack_synced_at = ?, source_ack_queued_at = NULL, source_ack_generation_at = NULL, source_ack_uncertain = 0,
+		SET unread = 0, source_last_acknowledged_at = ?, source_ack_synced_at = ?, source_ack_queued_at = NULL, source_ack_generation_at = NULL,
 		    source_ack_error = '', source_ack_attempts = 0, source_ack_last_attempt_at = NULL, source_ack_next_attempt_at = NULL
 		WHERE platform = ? AND platform_host = ? AND platform_notification_id IN (%s)`, sqlPlaceholders(len(notificationIDs))), args...)
 	if err != nil {
@@ -973,6 +973,7 @@ func (d *DB) NotificationAckPropagationCurrent(ctx context.Context, id int64, qu
 }
 
 // StartNotificationAckPropagation records that the provider may apply the read.
+// Only a confirmed send clears this flag; an earlier request may land after a local read.
 func (d *DB) StartNotificationAckPropagation(ctx context.Context, id int64, queuedAt *time.Time, sourceUpdatedAt time.Time) (bool, error) {
 	result, err := d.execContext(ctx, `UPDATE forge_notification_items SET source_ack_uncertain = 1
 		WHERE id = ? AND source_ack_queued_at = ? AND source_updated_at = ?

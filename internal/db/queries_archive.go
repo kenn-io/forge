@@ -101,7 +101,7 @@ func (d *DB) ReconcileDiscoveryArchives(ctx context.Context, repoIDs []int64, no
 	return d.EnsureDiscoveryArchives(ctx, repoIDs, now)
 }
 
-// StartFullArchives atomically promotes or resumes selected archive states.
+// StartFullArchives atomically promotes or resumes selected archive states, retrying a paused credential block.
 func (d *DB) StartFullArchives(ctx context.Context, repoIDs []int64, now time.Time) error {
 	repoIDs = normalizedArchiveRepoIDs(repoIDs)
 	now = now.UTC()
@@ -154,9 +154,9 @@ func (d *DB) StartFullArchives(ctx context.Context, repoIDs []int64, now time.Ti
 			UPDATE forge_archive_repos
 			SET collection_mode = 'full', operator_state = 'active',
 				initial_started_at = COALESCE(initial_started_at, created_at),
-				last_error_code = CASE WHEN last_error_code IN ('budget_exhausted', 'authentication_failed', 'repository_blocked') THEN last_error_code ELSE NULL END,
-				last_error_detail = CASE WHEN last_error_code IN ('budget_exhausted', 'authentication_failed', 'repository_blocked') THEN last_error_detail ELSE NULL END,
-				next_retry_at = CASE WHEN last_error_code IN ('budget_exhausted', 'authentication_failed', 'repository_blocked') THEN next_retry_at ELSE NULL END,
+				last_error_code = CASE WHEN last_error_code IN ('budget_exhausted', 'repository_blocked') THEN last_error_code ELSE NULL END,
+				last_error_detail = CASE WHEN last_error_code IN ('budget_exhausted', 'repository_blocked') THEN last_error_detail ELSE NULL END,
+				next_retry_at = CASE WHEN last_error_code IN ('budget_exhausted', 'repository_blocked') THEN next_retry_at ELSE NULL END,
 				updated_at = ?
 			WHERE repo_id IN (%s)
 			  AND (

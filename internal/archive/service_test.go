@@ -1064,6 +1064,65 @@ func TestArchiveHydrationBudgetDeferralKeepsWorkPending(t *testing.T) {
 	assert.Zero(progress.AttemptCount)
 }
 
+func TestArchivePauseStartRechecksAuthentication(t *testing.T) {
+	for name, restored := range map[string]bool{"access restored": true, "still refused": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			database := dbtest.Open(t)
+			ref := archiveServiceRef(platform.KindGitHub, "github.test", "repo")
+			repoID := archiveServiceSeedRepo(t, database, ref)
+			provider := newArchiveServiceProvider(ref.Platform, ref.Host)
+			provider.historicalIssuePages = map[string]platform.Page[platform.Issue]{"": {Exhausted: true}}
+			registry, err := platform.NewRegistry(provider)
+			require.NoError(t, err)
+			source := &archiveFailingItemSource{archiveTestSource{refs: []platform.RepoRef{ref}}, platform.ErrPermissionDenied}
+			service, err := NewService(database, registry, nil, source, nil, fixedClock{value: archiveTestTime()})
+			require.NoError(t, err)
+			requireEnsureConfigured(t, service, []platform.RepoRef{ref})
+			_, err = service.Start(t.Context(), []platform.RepoRef{ref})
+			require.NoError(t, err)
+			for range 2 {
+				require.NoError(t, service.RunEligible(t.Context()))
+			}
+			require.ErrorIs(t, service.RunEligible(t.Context()), platform.ErrPermissionDenied)
+			states, err := database.ListArchiveRepoStates(t.Context(), []int64{repoID})
+			require.NoError(t, err)
+			require.Len(t, states, 1)
+			require.NotNil(t, states[0].LastErrorCode)
+			assert.Equal(t, string(db.ArchiveErrorCodeAuthentication), *states[0].LastErrorCode)
+			if restored {
+				source.cause = nil
+			}
+			require.NoError(t, service.RunEligible(t.Context()))
+			progress, err := database.GetDatasetProgress(t.Context(), repoID, db.ArchiveItemTypeMergeRequest, 2, db.ArchiveDatasetLookup)
+			require.NoError(t, err)
+			assert.Equal(t, db.ArchiveDatasetProgressFailed, progress.Status)
+			_, err = service.Pause(t.Context(), []platform.RepoRef{ref})
+			require.NoError(t, err)
+			_, err = service.Start(t.Context(), []platform.RepoRef{ref})
+			require.NoError(t, err)
+			if restored {
+				require.NoError(t, service.RunEligible(t.Context()))
+			} else {
+				require.ErrorIs(t, service.RunEligible(t.Context()), platform.ErrPermissionDenied)
+			}
+			progress, err = database.GetDatasetProgress(t.Context(), repoID, db.ArchiveItemTypeMergeRequest, 2, db.ArchiveDatasetLookup)
+			require.NoError(t, err)
+			states, err = database.ListArchiveRepoStates(t.Context(), []int64{repoID})
+			require.NoError(t, err)
+			require.Len(t, states, 1)
+			if restored {
+				assert.Equal(t, db.ArchiveDatasetProgressComplete, progress.Status)
+				assert.Nil(t, states[0].LastErrorCode)
+			} else {
+				assert.Equal(t, db.ArchiveDatasetProgressFailed, progress.Status)
+				require.NotNil(t, states[0].LastErrorCode)
+				assert.Equal(t, string(db.ArchiveErrorCodeAuthentication), *states[0].LastErrorCode)
+			}
+		})
+	}
+}
+
 func TestArchiveHydrationRunsDueItemsTogether(t *testing.T) {
 	t.Parallel()
 	database := dbtest.Open(t)

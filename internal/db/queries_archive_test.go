@@ -616,6 +616,34 @@ func TestArchiveStartFullPromotesDiscoveryAndPreservesResumedProgress(t *testing
 	assert.Equal("credentials rejected", *unchanged[0].LastErrorDetail)
 	assert.Equal(activeRetryAt, *unchanged[0].NextRetryAt)
 	assert.Equal(activeUpdatedAt, unchanged[0].UpdatedAt)
+
+	require.NoError(d.PauseArchives(ctx, []int64{repoID}, now.Add(9*time.Hour)))
+	require.NoError(d.StartFullArchives(ctx, []int64{repoID}, now.Add(10*time.Hour)))
+	restarted, err := d.ListArchiveRepoStates(ctx, []int64{repoID})
+	require.NoError(err)
+	require.Len(restarted, 1)
+	assert.Equal(ArchiveOperatorStateActive, restarted[0].OperatorState)
+	assert.Nil(restarted[0].LastErrorCode)
+	assert.Nil(restarted[0].LastErrorDetail)
+	assert.Nil(restarted[0].NextRetryAt)
+	assert.Equal("mrs-next", *restarted[0].MergeRequestInventory.NextCursor)
+
+	_, err = d.WriteDB().ExecContext(ctx, `
+		UPDATE forge_archive_repos
+		SET last_error_code = ?, last_error_detail = ?, next_retry_at = ?
+		WHERE repo_id = ?`, ArchiveErrorCodeBudgetExhausted, "budget exhausted", activeRetryAt, repoID)
+	require.NoError(err)
+	require.NoError(d.PauseArchives(ctx, []int64{repoID}, now.Add(11*time.Hour)))
+	require.NoError(d.StartFullArchives(ctx, []int64{repoID}, now.Add(12*time.Hour)))
+	budgetBlocked, err := d.ListArchiveRepoStates(ctx, []int64{repoID})
+	require.NoError(err)
+	require.Len(budgetBlocked, 1)
+	require.NotNil(budgetBlocked[0].LastErrorCode)
+	require.NotNil(budgetBlocked[0].LastErrorDetail)
+	require.NotNil(budgetBlocked[0].NextRetryAt)
+	assert.Equal(string(ArchiveErrorCodeBudgetExhausted), *budgetBlocked[0].LastErrorCode)
+	assert.Equal("budget exhausted", *budgetBlocked[0].LastErrorDetail)
+	assert.Equal(activeRetryAt, *budgetBlocked[0].NextRetryAt)
 }
 
 func TestArchiveStartAndPauseAreAtomicAndIdempotent(t *testing.T) {

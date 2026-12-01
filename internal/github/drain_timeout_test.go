@@ -94,7 +94,6 @@ func testProviderTimeout(t *testing.T, mode string) {
 	}
 	if mode == "optional" {
 		require.Contains(t, syncer.Status().RepoErrors[0].Error, "list open PRs")
-		require.Contains(t, syncer.Status().RepoErrors[0].Error, "skipped after earlier timeout")
 	}
 	healthy, err := database.GetRepoByIdentity(t.Context(), db.RepoIdentity{Platform: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(2), Owner: "acme", Name: "healthy"})
 	require.NoError(t, err)

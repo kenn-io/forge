@@ -281,6 +281,7 @@ func TestRunOnceReportsSilentAppTokenMintWhileHealthyRepoSyncs(t *testing.T) { /
 	default:
 	}
 	<-done
+	require.NoError(t, ctx.Err())
 	cancel()
 
 	require.Contains(t, syncer.Status().LastError, "context deadline exceeded")

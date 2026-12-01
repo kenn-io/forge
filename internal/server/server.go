@@ -1154,6 +1154,7 @@ func newServer(
 		s.streamapi.RunWorkspaceDependent(s.spokeActivationLease.Run)
 	}
 	if clones != nil && !options.ExecutionWorker {
+		clones.RemoveOldRepoBrowserCaches()
 		// Seed even when background refresh is disabled: startup also adopts
 		// safe pre-stable-ID clone paths so cached reads survive an upgrade.
 		s.repoBrowserAPI.SeedRefreshRepos(context.Background())

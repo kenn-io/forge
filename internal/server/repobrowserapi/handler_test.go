@@ -666,6 +666,66 @@ func TestRepoBrowserCommitAcceptsOlderFileHistoryThroughHTTP(t *testing.T) {
 	assert.Equal("initial", body.Commit.Subject)
 }
 
+func TestRepoBrowserStartupRemovesOldBrowserCaches(t *testing.T) {
+	acquireRepoBrowserTestSlot(t)
+	require := require.New(t)
+	database := dbtest.Open(t)
+	remote, _ := setupServerRepoBrowserGitRepo(t)
+	repoID, err := reposeed.Seed(t.Context(), database, verifiedGitHubRepoIdentity("github.com", "acme", "widgets"))
+	require.NoError(err)
+	require.NoError(database.UpdateRepoProviderObservation(t.Context(), repoID, db.RepoProviderMetadata{
+		WebURL: "https://github.com/acme/widgets", CloneURL: remote, DefaultBranch: "main",
+	}, nil, nil))
+	cloneBase := filepath.Join(t.TempDir(), "clones")
+	clones := gitclone.New(cloneBase, nil)
+	t.Cleanup(clones.Wait)
+	syncer := ghclient.NewSyncer(nil, database, nil, nil, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	initialServer := server.New(database, syncer, nil, "/", nil, server.ServerOptions{
+		Clones: clones, DisableWorkspaceBackgroundMonitors: true,
+	})
+	refs := repoBrowserRequest(t, initialServer, http.MethodGet, "/api/v1/repo/github/acme/widgets/browser/refs")
+	require.Equal(http.StatusOK, refs.Code)
+	gracefulShutdown(t, initialServer)
+
+	oldRoot := filepath.Join(cloneBase, "repo-browser-0123456789abcdef")
+	oldRepoDir := filepath.Join(oldRoot, "github.com", "acme")
+	require.NoError(os.MkdirAll(oldRepoDir, 0o755))
+	serverRepoBrowserGit(t, oldRepoDir, "init", "--bare", "widgets.git")
+	require.NoError(os.MkdirAll(filepath.Join(oldRepoDir, ".widgets.git.staging-1"), 0o755))
+	require.NoError(os.MkdirAll(filepath.Join(oldRepoDir, ".widgets.git.staging-1.previous"), 0o755))
+	backupRoot := filepath.Join(cloneBase, "repo-browser-fedcba9876543210")
+	require.NoError(os.MkdirAll(filepath.Join(backupRoot, "github.com", "acme", ".widgets.git.staging-2.previous"), 0o755))
+	otherNames := []string{"repo-browser-0123456789abcde", "repo-browser-0123456789abcdef0", "repo-browser-0123456789abcdeF", "repo-browser-0123456789abcdeg"}
+	for _, name := range otherNames {
+		require.NoError(os.MkdirAll(filepath.Join(cloneBase, name), 0o755))
+	}
+
+	restartedClones := gitclone.New(cloneBase, nil)
+	t.Cleanup(restartedClones.Wait)
+	restartedSyncer := ghclient.NewSyncer(nil, database, nil, nil, time.Minute, nil, nil)
+	t.Cleanup(restartedSyncer.Stop)
+	restartedServer := server.New(database, restartedSyncer, nil, "/", nil, server.ServerOptions{
+		Clones: restartedClones, DisableWorkspaceBackgroundMonitors: true,
+	})
+	t.Cleanup(func() { gracefulShutdown(t, restartedServer) })
+	_, err = os.Stat(oldRoot)
+	require.ErrorIs(err, os.ErrNotExist)
+	_, err = os.Stat(backupRoot)
+	require.ErrorIs(err, os.ErrNotExist)
+	for _, name := range otherNames {
+		_, err = os.Stat(filepath.Join(cloneBase, name))
+		require.NoError(err)
+	}
+	rr := repoBrowserRequest(t, restartedServer, http.MethodGet,
+		"/api/v1/repo/github/acme/widgets/browser/blob?ref_type=branch&ref_name=main&path=README.md",
+	)
+	require.Equal(http.StatusOK, rr.Code)
+	var body repobrowserapi.RepoBrowserBlobResponse
+	require.NoError(json.Unmarshal(rr.Body.Bytes(), &body))
+	require.Equal("# Test\n", body.Blob.Content)
+}
+
 func TestRepoBrowserStartupRefreshSeedsExistingClone(t *testing.T) {
 	acquireRepoBrowserTestSlot(t)
 	require := require.New(t)

@@ -47,6 +47,30 @@ var (
 	ErrCommitOutOfScope = errors.New("repo browser commit outside selected file history")
 )
 
+// RemoveOldRepoBrowserCaches removes browser-only clones left by older releases.
+func (m *Manager) RemoveOldRepoBrowserCaches() {
+	entries, err := os.ReadDir(m.baseDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	if err != nil {
+		slog.Warn("failed to list old repo browser caches", "path", m.baseDir, "err", err)
+		return
+	}
+	for _, entry := range entries {
+		suffix, ok := strings.CutPrefix(entry.Name(), "repo-browser-")
+		if !entry.IsDir() || !ok || len(suffix) != 16 || strings.Trim(suffix, "0123456789abcdef") != "" {
+			continue
+		}
+		cachePath := filepath.Join(m.baseDir, entry.Name())
+		if err := os.RemoveAll(cachePath); err != nil {
+			slog.Warn("failed to remove old repo browser cache", "path", cachePath, "err", err)
+			continue
+		}
+		slog.Info("removed old repo browser cache", "path", cachePath)
+	}
+}
+
 type RepoBrowserRefType string
 
 const (

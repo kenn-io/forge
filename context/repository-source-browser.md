@@ -44,6 +44,7 @@ coherence, file history, previews, or refresh behavior.
 
 ## Refresh Model
 
+- Startup removes old browser-only clone folders (`internal/gitclone/repo_browser.go::Manager.RemoveOldRepoBrowserCaches`).
 - First access reuses the existing managed bare clone (unshallowing once if a
   `shallow` boundary exists) or creates it on demand without waiting on
   `refs/pull/*`. Only browser-visited clones (marked on disk) refresh branches

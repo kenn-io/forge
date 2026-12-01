@@ -93,16 +93,6 @@ describe("pulls store display order", () => {
     expect(get).toHaveBeenLastCalledWith(expected, expect.anything());
   });
 
-  it("loads more open pulls on request", async () => {
-    const rows = Array.from({ length: 201 }, (_, index) => pull(index + 1, "api", "2026-05-20T15:00:00Z"));
-    const get = vi.fn(async (query?: PullsParams) => rows.slice(0, query?.limit));
-    const store = createPullsStore({ client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }) });
-    await loadPulls(store);
-    store.loadMorePulls();
-    await vi.waitFor(() => expect(store.getPulls()).toHaveLength(201));
-    expect(get).toHaveBeenLastCalledWith({ state: "open", limit: 400 }, expect.anything());
-  });
-
   it("keeps an unloaded selection and navigates from a filtered loaded selection", async () => {
     const rows = Array.from({ length: 200 }, (_, index) =>
       pull(index + 1, "api", "2026-05-20T15:00:00Z", { IsDraft: index === 1 }),
@@ -137,11 +127,11 @@ describe("pulls store display order", () => {
     expect(store.getSelectedPR()?.number).toBe(2);
   });
 
-  it("keeps the grown page during polls and reconciliation", async () => {
+  it.each(["closed", "open"])("keeps the grown %s page during polls and reconciliation", async (state) => {
     const rows = Array.from({ length: 450 }, (_, index) => pull(index + 1, "api", "2026-05-20T15:00:00Z"));
     const get = vi.fn(async (query?: PullsParams) => rows.slice(0, query?.limit));
     const store = createPullsStore({ client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }) });
-    store.setFilterState("closed");
+    store.setFilterState(state);
     await loadPulls(store);
 
     const reply = Promise.withResolvers<PullRequest[]>();
@@ -154,7 +144,7 @@ describe("pulls store display order", () => {
     reply.resolve(rows.slice(0, 400));
     await vi.waitFor(() => expect(store.isLoading()).toBe(false));
     expect(get).toHaveBeenCalledTimes(2);
-    expect(get).toHaveBeenLastCalledWith({ state: "closed", limit: 400 }, expect.anything());
+    expect(get).toHaveBeenLastCalledWith({ state, limit: 400 }, expect.anything());
     expect(store.getPulls()).toHaveLength(400);
 
     await runtime!.runCommand(store.reconcilePullsEffect(), {
@@ -162,7 +152,7 @@ describe("pulls store display order", () => {
       safeContext: {},
       onFailure: () => {},
     }).exit;
-    expect(get).toHaveBeenLastCalledWith({ state: "closed", limit: 400 }, expect.anything());
+    expect(get).toHaveBeenLastCalledWith({ state, limit: 400 }, expect.anything());
 
     store.loadMorePulls();
     await vi.waitFor(() => expect(store.isLoading()).toBe(false));

@@ -72,8 +72,9 @@ Federation peers live in [`fleet-architecture.md`](./fleet-architecture.md).
   worker bearer authorizes execution routes only (never Serve headers or
   provider/fleet admin). The Linux GitHub broker checks Unix peer UIDs and
   current per-user/service-account repository-ID grants before minting
-  single-repo tokens (forks get git-only creds from parent org; wrapper closes/
-  reopens only App-authored PRs).
+  single-repo tokens (developer forks get git-only creds from parent org;
+  service accounts get no fork creds; wrapper closes/reopens only App-authored
+  PRs).
 
 ## Event Replay (`EventHub`)
 

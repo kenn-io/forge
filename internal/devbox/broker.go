@@ -31,8 +31,8 @@ type Account struct {
 	// and repository permission checks.
 	Service bool `toml:"service" json:"service"`
 	// WriteRepositoryIDs and ReadRepositoryIDs admit a service account's
-	// repositories and their contributor forks via the upstream's grant, by
-	// GitHub repository ID. GitHub decides which fork branches accept a push.
+	// organization repositories by GitHub repository ID. The broker refuses
+	// service accounts every contributor fork outside the organization.
 	// Write admits every profile; read admits only fetches. Developers' GitHub
 	// permissions decide their access.
 	WriteRepositoryIDs []int64 `toml:"write_repository_ids" json:"write_repository_ids"`
@@ -203,6 +203,10 @@ func (b *Broker) credential(ctx context.Context, uid uint32, request CredentialR
 	if request.Profile != "git" && request.Profile != "push" && request.Profile != "pr" {
 		return nil, errors.New("unsupported GitHub credential profile")
 	}
+	contributorFork := !strings.EqualFold(owner, b.config.Organization)
+	if contributorFork && account.Service {
+		return nil, errors.New("repository is not admitted for this service account")
+	}
 	appJWT, err := githubapp.SignAppJWT(b.config.AppID, b.key, time.Now())
 	if err != nil {
 		return nil, err
@@ -212,7 +216,7 @@ func (b *Broker) credential(ctx context.Context, uid uint32, request CredentialR
 		return nil, err
 	}
 	var fork *gh.Repository
-	if !strings.EqualFold(owner, b.config.Organization) {
+	if contributorFork {
 		if request.Profile != "git" {
 			return nil, errors.New("repository is not admitted for devbox GitHub access")
 		}
@@ -370,7 +374,8 @@ func (b *Broker) token(ctx context.Context, jwt string, repository string, profi
 }
 
 func (b *Broker) Erase(ctx context.Context, uid uint32, repository string) error {
-	if !slices.ContainsFunc(b.config.Accounts, func(account Account) bool { return account.UID == uid }) {
+	index := slices.IndexFunc(b.config.Accounts, func(account Account) bool { return account.UID == uid })
+	if index < 0 {
 		return errors.New("account is not enrolled for devbox GitHub access")
 	}
 	owner, name, err := ParseRepository(repository)
@@ -378,6 +383,9 @@ func (b *Broker) Erase(ctx context.Context, uid uint32, repository string) error
 		return err
 	}
 	if !strings.EqualFold(owner, b.config.Organization) {
+		if b.config.Accounts[index].Service {
+			return errors.New("repository is not admitted for this service account")
+		}
 		jwt, err := githubapp.SignAppJWT(b.config.AppID, b.key, time.Now())
 		if err != nil {
 			return err

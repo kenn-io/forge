@@ -80,7 +80,7 @@ Repository access follows these steps:
 2. **Git asks for a credential.** When Forge clones a repository, or when Git
    fetches or pushes from a managed worktree, Git asks the broker for access to
    that specific repository. Agents and SSH shells use the same Git helper. For
-   forks the App can read, `git` requests use the App token of the fork's
+   forks the App can read, developer `git` requests use the App token of the fork's
    immediate organization parent, including terminal pushes such as
    `git push https://github.com/contributor-a/project.git HEAD:feature-branch`.
    GitHub limits those pushes to open pull request heads with maintainer edits
@@ -430,7 +430,7 @@ read_repository_ids = [43]
 For service accounts, the broker still verifies the installation, organization,
 and repository identity, and skips the user, organization membership, and
 repository permission checks that apply to developers. Instead, it admits only
-the listed repositories and their contributor forks, using the upstream's grant:
+the listed repositories:
 
 - A repository in `write_repository_ids` gets the `git`, `push`, and `pr`
   profiles with the same permissions as a writable developer.
@@ -439,9 +439,9 @@ the listed repositories and their contributor forks, using the upstream's grant:
 - The broker refuses every other repository, even when the App installation can
   reach it.
 
-Forks serve `git` for the credential helper, Forge clone and fetch, and worker
-admission under their own ID, and the broker refuses `push` and `pr`. GitHub
-controls branch pushes.
+The broker refuses service accounts every contributor fork outside the
+organization, for every profile, even when the fork's parent is a listed
+repository. Erasing a fork's credential is refused too.
 
 Each service account must list at least one repository in either list, and the
 broker refuses to start if both lists are empty. If an account only needs to

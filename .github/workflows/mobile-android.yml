@@ -45,7 +45,7 @@ jobs:
       - name: Setup Vite+
         uses: voidzero-dev/setup-vp@v1.22.0
         with:
-          version: "1.5.0"
+          version: "1.5.1"
           node-version-file: package.json
           cache: false
           run-install: false
@@ -115,7 +115,7 @@ jobs:
       - name: Setup Vite+
         uses: voidzero-dev/setup-vp@v1.22.0
         with:
-          version: "1.5.0"
+          version: "1.5.1"
           node-version-file: package.json
           cache: false
           run-install: false

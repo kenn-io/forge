@@ -3623,7 +3623,7 @@ func TestRunNotificationSyncFiresCompletionHook(t *testing.T) {
 }
 
 func TestNotificationLostMarkReadResponse(t *testing.T) {
-	for _, path := range []string{"retry", "sync"} {
+	for _, path := range []string{"retry", "sync", "in-flight sync", "in-flight unchanged sync"} {
 		t.Run(path, func(t *testing.T) {
 			require := require.New(t)
 			assert := assert.New(t)
@@ -3647,19 +3647,26 @@ func TestNotificationLostMarkReadResponse(t *testing.T) {
 			require.NoError(err)
 			thread := NotificationThread{ID: "thread-1", RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest", SubjectTitle: "Please review", WebURL: "https://github.com/acme/widget/pull/7", ItemNumber: &number, ItemType: "pr", Reason: "mention", Unread: true, UpdatedAt: now}
 			marks := 0
+			var syncer *Syncer
 			mc := &mockClient{
 				getNotificationThreadFn: func(context.Context, string) (NotificationThread, error) { return thread, nil },
 				markNotificationThreadReadFn: func(context.Context, string) error {
 					marks++
 					thread.Unread = false
+					if path == "in-flight unchanged sync" {
+						require.NoError(syncer.SyncNotifications(t.Context()))
+					}
 					thread.UpdatedAt = newer
+					if path == "in-flight sync" {
+						require.NoError(syncer.SyncNotifications(t.Context()))
+					}
 					return context.DeadlineExceeded
 				},
 				listNotificationsFn: func(context.Context, NotificationListOptions) ([]NotificationThread, bool, error) {
 					return []NotificationThread{thread}, false, nil
 				},
 			}
-			syncer := NewSyncer(map[string]Client{"github.com": mc}, d, nil, []RepoRef{{Owner: "acme", Name: "widget", PlatformHost: "github.com"}}, time.Minute, nil, nil)
+			syncer = NewSyncer(map[string]Client{"github.com": mc}, d, nil, []RepoRef{{Owner: "acme", Name: "widget", PlatformHost: "github.com"}}, time.Minute, nil, nil)
 			require.NoError(syncer.ProcessQueuedNotificationReads(t.Context(), platform.KindGitHub, "github.com", 10))
 			require.Equal(1, marks)
 			if path == "retry" {
@@ -3676,6 +3683,16 @@ func TestNotificationLostMarkReadResponse(t *testing.T) {
 			assert.Nil(unread[0].SourceAckQueuedAt)
 			assert.Nil(unread[0].DoneAt)
 			assert.Equal(1, marks)
+			require.NoError(syncer.SyncNotifications(t.Context()))
+			unread, err = d.ListNotifications(t.Context(), db.ListNotificationsOpts{State: "unread"})
+			require.NoError(err)
+			require.Len(unread, 1)
+			_, err = d.QueueNotificationIDsRead(t.Context(), []int64{unread[0].ID}, time.Now().UTC())
+			require.NoError(err)
+			require.NoError(syncer.SyncNotifications(t.Context()))
+			unread, err = d.ListNotifications(t.Context(), db.ListNotificationsOpts{State: "unread"})
+			require.NoError(err)
+			assert.Empty(unread)
 		})
 	}
 }

@@ -1,0 +1,1 @@
+ALTER TABLE forge_notification_items DROP COLUMN source_ack_uncertain;

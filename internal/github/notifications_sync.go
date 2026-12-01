@@ -880,6 +880,13 @@ func (s *Syncer) ProcessQueuedNotificationReads(ctx context.Context, kind platfo
 			}
 			continue
 		}
+		current, err = s.db.StartNotificationAckPropagation(ctx, notification.ID, notification.SourceAckQueuedAt, notification.SourceUpdatedAt)
+		if err != nil {
+			return err
+		}
+		if !current {
+			continue
+		}
 		markRead := client.MarkNotificationThreadRead
 		if routed, ok := client.(routedNotificationReadMarker); ok {
 			markRead = func(ctx context.Context, threadID string) error {

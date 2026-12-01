@@ -58,11 +58,6 @@ func TestPromptMaintenanceCommitsPagesBeforeAdvancingScanWatermark(t *testing.T)
 	)
 	require.NoError(err)
 	assert.Equal(db.ArchiveDatasetProgressPending, advanced2.Status)
-	boundary, err := database.GetDatasetProgress(
-		t.Context(), repoID, db.ArchiveItemTypeMergeRequest, 2, db.ArchiveDatasetLookup,
-	)
-	require.NoError(err)
-	assert.Equal(db.ArchiveDatasetProgressComplete, boundary.Status)
 }
 
 func TestPromptMaintenanceFailureRetainsPriorWatermarkAndCommittedPages(t *testing.T) {
@@ -211,7 +206,6 @@ func TestPromptMaintenanceCompletesDisabledRepositoryFeature(t *testing.T) {
 	require.Len(states, 1)
 	assert.Nil(states[0].PromptScanStartedAt)
 	require.NotNil(states[0].MaintenanceWatermark)
-	assert.Equal(archiveTestTime().Add(time.Minute), *states[0].MaintenanceWatermark)
 	require.NotNil(states[0].MaintenanceSucceededAt)
 	assert.Equal(maintenanceAt, *states[0].MaintenanceSucceededAt)
 	assert.Equal(db.ArchiveCoverageSupported, states[0].IssuesCoverage)

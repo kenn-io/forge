@@ -78,23 +78,26 @@ function clientWithPulls(data: PullRequest[]): GeneratedClient {
 }
 
 describe("pulls store display order", () => {
-  it.each(["closed", "all", "open"])("bounds the %s list", async (state) => {
+  it.each([
+    { state: "closed", attribute: undefined, expected: { state: "closed", limit: 200 } },
+    { state: "all", attribute: undefined, expected: { state: "all", limit: 200 } },
+    { state: "open", attribute: undefined, expected: { state: "open", limit: 200 } },
+    { state: "open", attribute: "has_workspace", expected: { state: "open", attributes: "has_workspace" } },
+    { state: "open", attribute: "no_workspace", expected: { state: "open", attributes: "no_workspace" } },
+  ] as const)("requests the expected page for $state $attribute", async ({ state, attribute, expected }) => {
     const get = vi.fn(async () => []);
     const store = createPullsStore({ client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }) });
     store.setFilterState(state);
+    if (attribute !== undefined) store.setAttributeFilters([attribute]);
     await loadPulls(store);
-    expect(get).toHaveBeenLastCalledWith({ state, limit: 200 }, expect.anything());
+    expect(get).toHaveBeenLastCalledWith(expected, expect.anything());
   });
 
-  it.each(["has_workspace", "no_workspace"] as const)("loads all open pulls for %s", async (attribute) => {
-    const get = vi.fn(async () => []);
-    const store = createPullsStore({ client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }) });
-    store.setAttributeFilters([attribute]);
-    await loadPulls(store);
-    expect(get).toHaveBeenLastCalledWith({ state: "open", attributes: attribute }, expect.anything());
-  });
-
-  it("reaches newly loaded pulls in earlier repository groups", async () => {
+  it.each([
+    { name: "starts a load across repository groups", scrolling: false, changeSelection: false },
+    { name: "joins a scroll load", scrolling: true, changeSelection: false },
+    { name: "keeps a changed selection during a scroll load", scrolling: true, changeSelection: true },
+  ])("$name", async ({ scrolling, changeSelection }) => {
     const rows = Array.from({ length: 202 }, (_, index) =>
       pull(index + 1, index === 0 || index === 200 ? "api" : "web", "2026-05-20T15:00:00Z"),
     );
@@ -108,41 +111,25 @@ describe("pulls store display order", () => {
     });
     await loadPulls(store);
     store.selectPR("acme", "web", 200, "github", "github.com", "acme/web");
+    if (scrolling) {
+      store.loadMorePulls();
+      await vi.waitFor(() => expect(store.isLoadingMore()).toBe(true));
+    }
     const onSelected = vi.fn();
     store.selectNextPR(onSelected);
     expect(onSelected).not.toHaveBeenCalled();
+    if (changeSelection) store.selectPR("acme", "web", 10, "github", "github.com", "acme/web");
     reply.resolve(rows);
-    await vi.waitFor(() => expect(store.getSelectedPR()?.number).toBe(201));
-    expect(onSelected).toHaveBeenCalledOnce();
-  });
-
-  it.each([false, true])("advances after a scroll load unless selection changes: %s", async (changeSelection) => {
-    const rows = Array.from({ length: 201 }, (_, index) => pull(index + 1, "api", "2026-05-20T15:00:00Z"));
-    const reply = Promise.withResolvers<PullRequest[]>();
-    const get = vi.fn(async (query?: PullsParams) =>
-      query?.limit === 400 ? reply.promise : rows.slice(0, query?.limit),
-    );
-    const store = createPullsStore({ client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }) });
-    await loadPulls(store);
-    store.selectPR("acme", "api", 200, "github", "github.com", "acme/api");
-    store.loadMorePulls();
-    await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
-    const onSelected = vi.fn();
-    store.selectNextPR(onSelected);
-    if (changeSelection) store.selectPR("acme", "api", 10, "github", "github.com", "acme/api");
-    reply.resolve(rows);
-    await vi.waitFor(() => expect(store.getPulls()).toHaveLength(201));
+    await vi.waitFor(() => expect(store.getPulls()).toHaveLength(202));
     expect(store.getSelectedPR()?.number).toBe(changeSelection ? 10 : 201);
     expect(onSelected).toHaveBeenCalledTimes(changeSelection ? 0 : 1);
-    expect(get).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps the grown closed page during polls and reconciliation", async () => {
-    const state = "closed";
+  it("keeps the grown page during polls and reconciliation", async () => {
     const rows = Array.from({ length: 450 }, (_, index) => pull(index + 1, "api", "2026-05-20T15:00:00Z"));
     const get = vi.fn(async (query?: PullsParams) => rows.slice(0, query?.limit));
     const store = createPullsStore({ client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }) });
-    store.setFilterState(state);
+    store.setFilterState("closed");
     await loadPulls(store);
 
     const reply = Promise.withResolvers<PullRequest[]>();
@@ -155,7 +142,7 @@ describe("pulls store display order", () => {
     reply.resolve(rows.slice(0, 400));
     await vi.waitFor(() => expect(store.isLoading()).toBe(false));
     expect(get).toHaveBeenCalledTimes(2);
-    expect(get).toHaveBeenLastCalledWith({ state, limit: 400 }, expect.anything());
+    expect(get).toHaveBeenLastCalledWith({ state: "closed", limit: 400 }, expect.anything());
     expect(store.getPulls()).toHaveLength(400);
 
     await runtime!.runCommand(store.reconcilePullsEffect(), {
@@ -163,7 +150,7 @@ describe("pulls store display order", () => {
       safeContext: {},
       onFailure: () => {},
     }).exit;
-    expect(get).toHaveBeenLastCalledWith({ state, limit: 400 }, expect.anything());
+    expect(get).toHaveBeenLastCalledWith({ state: "closed", limit: 400 }, expect.anything());
 
     store.loadMorePulls();
     await vi.waitFor(() => expect(store.isLoading()).toBe(false));

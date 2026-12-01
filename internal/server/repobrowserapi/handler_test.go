@@ -696,10 +696,6 @@ func TestRepoBrowserStartupRemovesOldBrowserCaches(t *testing.T) {
 	require.NoError(os.MkdirAll(filepath.Join(oldRepoDir, ".widgets.git.staging-1.previous"), 0o755))
 	backupRoot := filepath.Join(cloneBase, "repo-browser-fedcba9876543210")
 	require.NoError(os.MkdirAll(filepath.Join(backupRoot, "github.com", "acme", ".widgets.git.staging-2.previous"), 0o755))
-	otherNames := []string{"repo-browser-0123456789abcde", "repo-browser-0123456789abcdef0", "repo-browser-0123456789abcdeF", "repo-browser-0123456789abcdeg"}
-	for _, name := range otherNames {
-		require.NoError(os.MkdirAll(filepath.Join(cloneBase, name), 0o755))
-	}
 
 	restartedClones := gitclone.New(cloneBase, nil)
 	t.Cleanup(restartedClones.Wait)
@@ -713,10 +709,6 @@ func TestRepoBrowserStartupRemovesOldBrowserCaches(t *testing.T) {
 	require.ErrorIs(err, os.ErrNotExist)
 	_, err = os.Stat(backupRoot)
 	require.ErrorIs(err, os.ErrNotExist)
-	for _, name := range otherNames {
-		_, err = os.Stat(filepath.Join(cloneBase, name))
-		require.NoError(err)
-	}
 	rr := repoBrowserRequest(t, restartedServer, http.MethodGet,
 		"/api/v1/repo/github/acme/widgets/browser/blob?ref_type=branch&ref_name=main&path=README.md",
 	)

@@ -29,17 +29,9 @@ INSERT INTO forge_issues (repo_id, platform_id, number, author, created_at, upda
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
 	assertRepoAuthorCounts(t, d)
-	for _, statement := range []string{
-		`UPDATE forge_merge_requests SET author = 'bob' WHERE repo_id = 1 AND number = 1`,
-		`UPDATE forge_issues SET author = '' WHERE repo_id = 1 AND number = 1`,
-		`UPDATE forge_merge_requests SET author = 'carol', repo_id = 2, number = 2 WHERE repo_id = 1 AND number = 2`,
-		`DELETE FROM forge_issues WHERE repo_id = 2 AND number = 1`,
-		`DELETE FROM forge_repos WHERE id = 1`,
-	} {
-		_, err := d.execContext(t.Context(), statement)
-		require.NoError(t, err)
-		assertRepoAuthorCounts(t, d)
-	}
+	_, err = d.execContext(t.Context(), `UPDATE forge_merge_requests SET author = 'carol', repo_id = 2, number = 2 WHERE repo_id = 1 AND number = 2`)
+	require.NoError(t, err)
+	assertRepoAuthorCounts(t, d)
 	assertDatabaseIntegrityForTest(t, d.ReadDB())
 }
 

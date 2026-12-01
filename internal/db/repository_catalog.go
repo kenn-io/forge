@@ -679,9 +679,6 @@ func mergeDuplicateRepositoryTx(
 		return nil
 	}
 	for _, owned := range repositoryOwnedColumns {
-		if owned.table == "forge_repo_author_counts" {
-			continue
-		}
 		if _, err := tx.ExecContext(ctx,
 			`DELETE FROM `+owned.table+` WHERE `+owned.column+` = ?`, duplicateID,
 		); err != nil {

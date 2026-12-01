@@ -14,7 +14,7 @@ cadence loops are intentionally separate.
 
 ## Transient retry
 
-- Background sync passes, watched PR refreshes, archive work, notification sync and read propagation, and relay refreshes wait up to two minutes for response headers or body data; pages that keep arriving can stream longer.
+- Background sync passes, watched PR refreshes, archive work, notification sync, and relay refreshes wait up to two minutes for response headers or body data; pages that keep arriving can stream longer.
 - Transient retry goes through `internal/retry`, only for idempotent operations,
   and only for errors the caller's classifier marks transient (`internal/retry/retry.go`).
 - Never stack transient retry on paths that already retry, such as the

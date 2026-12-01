@@ -109,42 +109,6 @@ func TestRelayRefreshContinuesAfterSilentGitHub(t *testing.T) { //nolint:paralle
 	}
 }
 
-func TestNotificationReadPropagationRetriesAfterSilentGitHub(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.
-	previous := backgroundResponseTimeout
-	backgroundResponseTimeout = 50 * time.Millisecond //nolint:kennlint // deadlinetest: exercise a silent provider without a two-minute wait.
-	t.Cleanup(func() { backgroundResponseTimeout = previous })
-	var calls atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
-		<-r.Context().Done()
-	}))
-	t.Cleanup(server.Close)
-	database := openTestDB(t)
-	repoID, err := reposeed.Seed(t.Context(), database, verifiedGitHubRepoIdentity("github.com", "acme", "widget"))
-	require.NoError(t, err)
-	now := time.Now().UTC()
-	queued := now.Add(-time.Minute)
-	number := 7
-	require.NoError(t, database.UpsertNotifications(t.Context(), []db.Notification{{
-		Platform: "github", PlatformHost: "github.com", PlatformNotificationID: "thread-1",
-		RepoID: &repoID, RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest",
-		SubjectTitle: "Review", WebURL: "https://github.com/acme/widget/pull/7",
-		ItemNumber: &number, ItemType: "pr", Reason: "mention", SourceUpdatedAt: queued,
-		SyncedAt: now, SourceAckQueuedAt: &queued,
-	}}))
-	client, err := NewClient(testTokenSource("token"), "github.com", nil, nil, WithBaseURLForTesting(server.URL))
-	require.NoError(t, err)
-	syncer := NewSyncer(map[string]Client{"github.com": client}, database, nil, nil, time.Minute, nil, nil)
-	t.Cleanup(syncer.Stop)
-	require.NoError(t, syncer.ProcessQueuedNotificationReadsForAllHosts(t.Context(), 10))
-	require.Positive(t, calls.Load())
-	items, err := database.ListNotifications(t.Context(), db.ListNotificationsOpts{State: "all"})
-	require.NoError(t, err)
-	require.Len(t, items, 1)
-	require.Contains(t, items[0].SourceAckError, "no provider response headers")
-	require.NotNil(t, items[0].SourceAckNextAttemptAt)
-}
-
 func TestNotificationSyncRetriesAfterSilentGitHub(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.
 	previous := backgroundResponseTimeout
 	backgroundResponseTimeout = 50 * time.Millisecond //nolint:kennlint // deadlinetest: exercise a silent provider without a two-minute wait.

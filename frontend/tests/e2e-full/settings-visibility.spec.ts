@@ -34,7 +34,7 @@ async function toggleVisibility(page: Page, item: "Hide from UI" | "Show in UI")
 }
 
 test("hiding a repository empties interactive catalogs and its filter until shown again", async ({ page }) => {
-  await page.goto(`${server!.info.base_url}/settings`);
+  await page.goto(`${server!.info.base_url}/settings?section=settings-repositories`);
   await page.locator(".settings-page").waitFor({ state: "visible", timeout: 10_000 });
 
   // Scope the persisted global repo filter to the repository about to be
@@ -64,7 +64,7 @@ test("hiding a repository empties interactive catalogs and its filter until show
   await expect(page.getByRole("button", { name: /^Select repository:/ })).toContainText("Global");
 
   // The preference survives a reload and reverses through the same menu.
-  await page.goto(`${server!.info.base_url}/settings`);
+  await page.goto(`${server!.info.base_url}/settings?section=settings-repositories`);
   await page.locator(".settings-page").waitFor({ state: "visible", timeout: 10_000 });
   await toggleVisibility(page, "Show in UI");
 

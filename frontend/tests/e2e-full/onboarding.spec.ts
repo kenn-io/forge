@@ -352,7 +352,7 @@ test("missing gh stays usable on the mobile entry route", async ({ page }) => {
     ).toBe(true);
 
     await page.getByRole("button", { name: "Configure Forgejo" }).click();
-    await expect(page).toHaveURL(`${server.info.base_url}/settings`);
+    await expect(page).toHaveURL(`${server.info.base_url}/settings?section=settings-repositories`);
   } finally {
     await server?.stop();
   }
@@ -373,7 +373,7 @@ test("Forgejo setup returns from repository settings and syncs the complete prov
     await page.goto(`${server.info.base_url}/`);
     await expect(page.getByRole("heading", { name: "Connect a code forge" })).toBeVisible();
     await page.getByRole("button", { name: "Configure Forgejo" }).click();
-    await expect(page).toHaveURL(`${server.info.base_url}/settings`);
+    await expect(page).toHaveURL(`${server.info.base_url}/settings?section=settings-repositories`);
     expect(await page.evaluate(() => localStorage.getItem("kenn-forge:first-run-onboarding"))).toBe("active");
 
     await page.getByRole("button", { name: "Add repositories…" }).click();

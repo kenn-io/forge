@@ -1029,7 +1029,7 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 	if syncer != nil && !opts.DisableSync {
 		backgroundLoops.start(func(runCtx context.Context) {
 			if err := srv.InitializeProviderRepositories(runCtx, func(resolveCtx context.Context, current *config.Config) []ghclient.RepoRef {
-				return resolveProviderRepos(resolveCtx, current, syncer.SyncRegistry(), database, startupRouters)
+				return resolveProviderRepos(resolveCtx, current, syncer.SyncRegistry(), database, startupRouters, syncer.RateTrackers())
 			}); err != nil {
 				slog.Warn("initialize provider repositories", "err", err)
 			}
@@ -1073,7 +1073,7 @@ func resolveStartedProviderHost(
 	host string,
 ) {
 	if err := srv.InitializeProviderRepositories(ctx, func(resolveCtx context.Context, current *config.Config) []ghclient.RepoRef {
-		return resolveProviderRepos(resolveCtx, current, syncer.SyncRegistry(), database, syncer.GitHubRouters())
+		return resolveProviderRepos(resolveCtx, current, syncer.SyncRegistry(), database, syncer.GitHubRouters(), syncer.RateTrackers())
 	}); err != nil {
 		slog.Warn("resolve repositories of started provider host", "platform", kind, "host", host, "err", err)
 	}
@@ -1298,6 +1298,7 @@ func resolveProviderRepos(
 	registry *platform.Registry,
 	database *db.DB,
 	githubRouters map[string]*ghclient.HostRouter,
+	trackers map[string]*ghclient.RateTracker,
 ) []ghclient.RepoRef {
 	set := ghclient.NewExpandedRepoSet()
 	for _, raw := range cfg.Repos {
@@ -1309,14 +1310,16 @@ func resolveProviderRepos(
 			resolveCtx = ghclient.WithArchiveSyncBudget(ctx)
 		}
 		pinnedKey := raw.RepositoryKey()
+		tracker := trackers[ghclient.RateBucketKey(raw.PlatformOrDefault(), raw.PlatformHostOrDefault(), "host")]
+		skipDiscovery := cfg.AirplaneMode || (tracker != nil && tracker.Throttled())
 		var expanded []ghclient.RepoRef
 		var err error
-		if !cfg.AirplaneMode {
+		if !skipDiscovery {
 			_, expanded, err = ghclient.ResolveConfiguredRepoWithRegistry(
 				resolveCtx, registry, raw,
 			)
 		}
-		if cfg.AirplaneMode || err != nil {
+		if skipDiscovery || err != nil {
 			if err != nil {
 				slog.Warn("resolve configured repo", "err", err)
 			}
@@ -1346,7 +1349,7 @@ func resolveProviderRepos(
 			)
 		}
 		for _, repo := range expanded {
-			set.Add(repo, err == nil && !cfg.AirplaneMode)
+			set.Add(repo, err == nil && !skipDiscovery)
 		}
 	}
 	return set.Refs()

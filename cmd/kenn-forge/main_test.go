@@ -444,7 +444,7 @@ func TestResolveProviderReposAirplaneModeUsesCachedCatalog(t *testing.T) {
 			{Owner: "acme", Name: "*"},
 			{Owner: "acme", Name: "widget", PlatformRepoID: 1001},
 		},
-	}, mustProviderRegistry(t, map[string]ghclient.Client{"github.com": client}), database, nil)
+	}, mustProviderRegistry(t, map[string]ghclient.Client{"github.com": client}), database, nil, nil)
 	require.False(called)
 	require.Equal([]ghclient.RepoRef{{
 		Platform:           platform.KindGitHub,
@@ -458,6 +458,70 @@ func TestResolveProviderReposAirplaneModeUsesCachedCatalog(t *testing.T) {
 		DefaultBranch:      "main",
 		ConfiguredRepoPath: "acme/widget",
 	}}, repos)
+}
+
+type discoveryCountingReader struct {
+	mainTestRepositoryReader
+	gets  *int
+	lists *int
+}
+
+func (r discoveryCountingReader) GetRepository(ctx context.Context, ref platform.RepoRef) (platform.Repository, error) {
+	*r.gets++
+	return r.mainTestRepositoryReader.GetRepository(ctx, ref)
+}
+
+func (r discoveryCountingReader) ListRepositories(ctx context.Context, owner string, opts platform.RepositoryListOptions) ([]platform.Repository, error) {
+	*r.lists++
+	return r.mainTestRepositoryReader.ListRepositories(ctx, owner, opts)
+}
+
+func TestResolveProviderReposUsesCatalogWhileHostThrottled(t *testing.T) {
+	for _, kind := range []platform.Kind{platform.KindForgejo, platform.KindGitea} {
+		for _, active := range []bool{true, false} {
+			t.Run(string(kind)+"/"+strconv.FormatBool(active), func(t *testing.T) {
+				require := require.New(t)
+				database := dbtest.Open(t)
+				for i, name := range []string{"exact", "project"} {
+					_, err := reposeed.Seed(t.Context(), database, db.RepoIdentity{
+						Platform: string(kind), PlatformHost: "paused.example", Owner: "acme", Name: name,
+						RepoPath: "acme/" + name, Key: platform.RepositoryIDKey(int64(i + 1)),
+					})
+					require.NoError(err)
+				}
+				deadline := time.Now().Add(-time.Minute)
+				if active {
+					deadline = time.Now().Add(time.Hour)
+				}
+				require.NoError(database.UpsertPlatformRateLimit(string(kind), "paused.example", "host", "rest", 0, time.Now(), -1, -1, nil, &deadline))
+				tracker := ghclient.NewPlatformRateTracker(database, string(kind), "paused.example", "host", "rest")
+				trackers := map[string]*ghclient.RateTracker{ghclient.RateBucketKey(string(kind), "paused.example", "host"): tracker}
+				var gets, lists, healthyGets, healthyLists int
+				registry := mustProviderRegistry(t, nil,
+					discoveryCountingReader{mainTestRepositoryReader{kind: kind, host: "paused.example"}, &gets, &lists},
+					discoveryCountingReader{mainTestRepositoryReader{kind: kind, host: "healthy.example"}, &healthyGets, &healthyLists},
+				)
+				cfg := &config.Config{Repos: []config.Repo{
+					{Platform: string(kind), PlatformHost: "paused.example", Owner: "acme", Name: "exact"},
+					{Platform: string(kind), PlatformHost: "paused.example", Owner: "acme", Name: "proj*"},
+					{Platform: string(kind), PlatformHost: "healthy.example", Owner: "acme", Name: "exact"},
+				}}
+				repos := resolveProviderRepos(t.Context(), cfg, registry, database, nil, trackers)
+				require.Len(repos, 3)
+				require.Equal(1, healthyGets)
+				require.Zero(healthyLists)
+				if active {
+					require.Zero(gets)
+					require.Zero(lists)
+					require.Equal(platform.RepositoryIDKey(1), repos[0].Key)
+					require.Equal(platform.RepositoryIDKey(2), repos[1].Key)
+				} else {
+					require.Equal(1, gets)
+					require.Equal(1, lists)
+				}
+			})
+		}
+	}
 }
 
 func TestResolveProviderReposExpandsConfiguredGlobs(t *testing.T) {
@@ -484,6 +548,7 @@ func TestResolveProviderReposExpandsConfiguredGlobs(t *testing.T) {
 		t.Context(),
 		cfg,
 		mustProviderRegistry(t, map[string]ghclient.Client{"github.com": client}),
+		nil,
 		nil,
 		nil,
 	)
@@ -535,7 +600,7 @@ func TestResolveProviderReposUsesArchiveRouteWithoutOrdinaryPAT(t *testing.T) {
 		sawArchiveContext: &sawArchiveContext,
 	})
 
-	repos := resolveProviderRepos(t.Context(), cfg, registry, nil, nil)
+	repos := resolveProviderRepos(t.Context(), cfg, registry, nil, nil, nil)
 
 	require.Len(repos, 1)
 	assert.True(t, sawArchiveContext,
@@ -586,6 +651,7 @@ func TestResolveProviderReposPrefersResolvedOverFallbackDuplicates(t *testing.T)
 		mustProviderRegistry(t, map[string]ghclient.Client{"github.com": client}),
 		nil,
 		nil,
+		nil,
 	)
 
 	assert.Equal([]ghclient.RepoRef{{
@@ -610,6 +676,7 @@ func TestResolveProviderReposKeepsExactReposWhenResolutionFails(t *testing.T) {
 		t.Context(),
 		cfg,
 		mustProviderRegistry(t, nil),
+		nil,
 		nil,
 		nil,
 	)
@@ -644,6 +711,7 @@ func TestResolveProviderReposUsesStableIdentityAfterRouteReuse(t *testing.T) {
 		t.Context(), cfg,
 		mustProviderRegistry(t, map[string]ghclient.Client{"github.com": client}),
 		database, nil,
+		nil,
 	)
 
 	require.Len(repos, 1)
@@ -654,6 +722,7 @@ func TestResolveProviderReposUsesStableIdentityAfterRouteReuse(t *testing.T) {
 		t.Context(), cfg,
 		mustProviderRegistry(t, map[string]ghclient.Client{"github.com": client}),
 		nil, nil,
+		nil,
 	)
 	require.Empty(withoutCatalog, "a stable identity must not fall back to a reused route")
 }
@@ -682,6 +751,7 @@ func TestResolveProviderReposRegistersCredentialAliasForCatalogFallback(t *testi
 		mustProviderRegistry(t, map[string]ghclient.Client{"github.com": client}),
 		database,
 		map[string]*ghclient.HostRouter{"github.com": router},
+		nil,
 	)
 
 	require.Len(repos, 1)
@@ -716,6 +786,7 @@ func TestResolveProviderReposFallsBackToDBForOfflineGlobs(t *testing.T) {
 
 	repos := resolveProviderRepos(
 		ctx, cfg, mustProviderRegistry(t, nil), database, nil,
+		nil,
 	)
 
 	assert.ElementsMatch([]ghclient.RepoRef{
@@ -753,7 +824,7 @@ func TestResolveProviderReposUsesProviderRegistryForGitLab(t *testing.T) {
 		host: "gitlab.com",
 	})
 
-	repos := resolveProviderRepos(t.Context(), cfg, registry, nil, nil)
+	repos := resolveProviderRepos(t.Context(), cfg, registry, nil, nil, nil)
 
 	assert.Equal([]ghclient.RepoRef{{
 		Platform:           platform.KindGitLab,
@@ -1105,6 +1176,7 @@ func TestStartupFallbackKeepsPersistedGlobMatchesInAPIs(t *testing.T) {
 		cfg,
 		mustProviderRegistry(t, map[string]ghclient.Client{"github.com": client}),
 		database,
+		nil,
 		nil,
 	)
 	syncer := ghclient.NewSyncer(

@@ -169,8 +169,6 @@ type Server struct {
 	tokenSources            *tokenauth.SourceSet
 	cfgMu                   sync.Mutex
 	configReloadMu          sync.Mutex
-	providerAccountPublish  func(context.Context, *config.Config, string, string) error
-	providerAccountStarted  func(context.Context, string, string)
 	providerAccountValidate func(context.Context, *config.Config, string, string, string) (string, error)
 	accountsAPI             *accountsapi.Handler
 	// repoVisibilityMu serializes hidden-from-UI mutations with the orphan
@@ -1329,6 +1327,21 @@ func (s *Server) ProviderHostRestartRequired(cfg *config.Config, platformName, h
 	s.cfgMu.Lock()
 	defer s.cfgMu.Unlock()
 	return s.bootCfgSnapshot.ProviderHostRestartRequired(cfg, platformName, host)
+}
+
+// AdoptProviderHost records the binding of a host started during recovery.
+// The caller holds configReloadMu.
+func (s *Server) AdoptProviderHost(cfg *config.Config, platformName, host string) bool {
+	s.cfgMu.Lock()
+	defer s.cfgMu.Unlock()
+	return s.bootCfgSnapshot.AdoptProviderHost(cfg, platformName, host)
+}
+
+func (s *Server) CanAdoptProviderHost(cfg *config.Config, platformName, host string) bool {
+	s.cfgMu.Lock()
+	defer s.cfgMu.Unlock()
+	snapshot := s.bootCfgSnapshot
+	return snapshot.AdoptProviderHost(cfg, platformName, host)
 }
 
 // WithConfig runs fn with a copy of the current configuration while settings

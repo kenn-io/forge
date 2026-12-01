@@ -141,6 +141,11 @@ type staticTokenSource struct {
 	desc  tokenauth.Descriptor
 }
 
+// StaticTokenSource supplies one token without a persistent credential source.
+func StaticTokenSource(token string) tokenauth.Source {
+	return staticTokenSource{token: token}
+}
+
 func (s staticTokenSource) Token(context.Context) (string, error) { return s.token, nil }
 func (s staticTokenSource) Invalidate(string)                     {}
 func (s staticTokenSource) Descriptor() tokenauth.Descriptor      { return s.desc }

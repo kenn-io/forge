@@ -50,6 +50,7 @@ type Handlers struct {
 	ReconcileDeclaredSpokes               func(ctx context.Context)
 	RefreshRuntimeTargetsLocked           func()
 	RunBackground                         func(fn func(ctx context.Context)) bool
+	StartProviderHost                     func(ctx context.Context, cfg *config.Config, kind, host string) error
 	SwapGitHubNativeStackPreferenceLocked func(enabled bool) bool
 	UpdateExternalContext                 func(sources []config.ExternalContextSource)
 	PruneGitHubTeamCache                  func(ctx context.Context)

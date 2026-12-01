@@ -50,12 +50,7 @@ export function problemMissingCredential(problem: ProblemBody): { provider: stri
   if (problem.code !== ProblemCodes.missingCredential) return undefined;
   const provider = problem.details?.["provider"];
   const host = problem.details?.["platformHost"];
-  if (provider === "github" && host !== "github.com") return undefined;
-  return typeof provider === "string" &&
-    ["github", "gitlab", "forgejo", "gitea"].includes(provider) &&
-    typeof host === "string"
-    ? { provider, host }
-    : undefined;
+  return typeof provider === "string" && typeof host === "string" ? { provider, host } : undefined;
 }
 
 // ConflictReason is the details.reason subtype carried by conflict

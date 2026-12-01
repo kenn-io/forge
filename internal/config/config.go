@@ -312,6 +312,18 @@ type PlatformConfig struct {
 	TokenFile     string `toml:"token_file,omitempty" json:"token_file,omitempty"`
 }
 
+// AccountConnectable reports whether the window can connect this provider host.
+func AccountConnectable(kind, host string) bool {
+	switch kind {
+	case "github":
+		return strings.EqualFold(host, "github.com")
+	case "gitlab", "forgejo", "gitea":
+		return host != ""
+	default:
+		return false
+	}
+}
+
 // SetPlatformTokenFile records the credential source for a provider host.
 func (c *Config) SetPlatformTokenFile(kind, host, path string) {
 	for i := range c.Platforms {

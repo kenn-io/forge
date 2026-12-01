@@ -2,6 +2,7 @@ package configreload
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -603,9 +604,13 @@ func (s *Handlers) ApplyConfigChange(ctx context.Context) ConfigChangedEvent {
 	previousAirplaneMode := (*s.Cfg).AirplaneMode
 	s.CfgMu.Unlock()
 
+	missing := s.missingRegisteredHostCredentials(ctx, newCfg)
 	s.UpdateTokenSourcesForReload(newCfg)
+	startNeedsRestart := s.startCredentialedHosts(ctx, newCfg, missing)
+	s.CfgMu.Lock()
 	restartRequired := s.BootCfgSnapshot.RestartRequiredFor(newCfg)
-	if s.reloadCredentialNeedsClientRebuild(ctx, newCfg) {
+	s.CfgMu.Unlock()
+	if startNeedsRestart {
 		restartRequired = true
 	}
 	docsapi.WarnDaemonBindings(newCfg.DocFolders)
@@ -726,38 +731,84 @@ func (s *Handlers) ApplyConfigChange(ctx context.Context) ConfigChangedEvent {
 	return ConfigChangedEvent{Valid: true, RestartRequired: restartRequired}
 }
 
-// reloadCredentialNeedsClientRebuild reports whether the reloaded config
-// resolves a token for a configured platform host that has no live provider
-// client. Clients are constructed at startup from the sources that resolved
-// then, so a credential added for a host that booted credential-less cannot
-// serve sync, settings, or import requests until restart — surface that
-// instead of reporting a clean hot reload. Hosts whose token still does not
-// resolve are skipped: restarting would not make them usable either.
-func (s *Handlers) reloadCredentialNeedsClientRebuild(
-	ctx context.Context,
-	cfg *config.Config,
-) bool {
-	if (*s.Syncer) == nil || (*s.TokenSources) == nil || cfg == nil {
-		return false
+// ErrProviderHostRetryScheduled reports a transient start failure with a retry in flight.
+var ErrProviderHostRetryScheduled = errors.New("provider host retry scheduled")
+
+// startCredentialedHosts adopts host bindings only after their clients start.
+func (s *Handlers) missingRegisteredHostCredentials(ctx context.Context, cfg *config.Config) map[tokenauth.Key]bool {
+	missing := map[tokenauth.Key]bool{}
+	if *s.Syncer == nil || *s.TokenSources == nil {
+		return missing
 	}
 	for _, pc := range cfg.Platforms {
-		if _, err := (*s.Syncer).RepositoryReader(
-			platform.Kind(pc.Type), pc.Host,
-		); err == nil {
+		key := tokenauth.Key{Platform: pc.Type, Host: pc.Host}
+		if _, err := (*s.Syncer).Registry().Provider(platform.Kind(pc.Type), pc.Host); err != nil {
 			continue
 		}
-		src, ok := (*s.TokenSources).Get(tokenauth.Key{
-			Platform: pc.Type,
-			Host:     pc.Host,
-		})
-		if !ok || src == nil {
+		source, ok := (*s.TokenSources).Get(key)
+		if !ok {
 			continue
 		}
-		if _, err := src.Token(ctx); err == nil {
-			return true
-		}
+		_, err := source.Token(ctx)
+		missing[key] = errors.Is(err, tokenauth.ErrMissingToken)
 	}
-	return false
+	return missing
+}
+
+func (s *Handlers) startCredentialedHosts(ctx context.Context, cfg *config.Config, missing map[tokenauth.Key]bool) bool {
+	if (*s.Syncer) == nil || cfg == nil {
+		return false
+	}
+	needsRestart := false
+	for _, pc := range cfg.Platforms {
+		if _, err := (*s.Syncer).Registry().Provider(platform.Kind(pc.Type), pc.Host); err == nil {
+			key := tokenauth.Key{Platform: pc.Type, Host: pc.Host}
+			if missing[key] {
+				if src, ok := (*s.TokenSources).Get(key); ok {
+					if _, err := src.Token(ctx); err == nil {
+						s.CfgMu.Lock()
+						adopted := s.BootCfgSnapshot.AdoptProviderHost(cfg, pc.Type, pc.Host)
+						s.CfgMu.Unlock()
+						if !adopted {
+							needsRestart = true
+						}
+					}
+				}
+			}
+			continue
+		}
+		if s.StartProviderHost == nil {
+			if (*s.TokenSources) != nil {
+				if src, ok := (*s.TokenSources).Get(tokenauth.Key{Platform: pc.Type, Host: pc.Host}); ok {
+					if _, err := src.Token(ctx); err == nil {
+						needsRestart = true
+					}
+				}
+			}
+			continue
+		}
+		s.CfgMu.Lock()
+		next := *s.BootCfgSnapshot
+		adopted := next.AdoptProviderHost(cfg, pc.Type, pc.Host)
+		s.CfgMu.Unlock()
+		if !adopted {
+			needsRestart = true
+			continue
+		}
+		if err := s.StartProviderHost(ctx, cfg, pc.Type, pc.Host); err != nil {
+			if !errors.Is(err, tokenauth.ErrMissingToken) && !errors.Is(err, ErrProviderHostRetryScheduled) {
+				needsRestart = true
+			}
+			continue
+		}
+		s.CfgMu.Lock()
+		s.BootCfgSnapshot.ProviderHosts = next.ProviderHosts
+		s.BootCfgSnapshot.PlatformTransports = next.PlatformTransports
+		s.BootCfgSnapshot.GitHubCredentialRoutes = next.GitHubCredentialRoutes
+		s.BootCfgSnapshot.GitHubArchiveCredentialRoutes = next.GitHubArchiveCredentialRoutes
+		s.CfgMu.Unlock()
+	}
+	return needsRestart
 }
 
 func (s *Handlers) UpdateTokenSourcesForReload(cfg *config.Config) {

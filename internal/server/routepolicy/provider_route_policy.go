@@ -33,7 +33,7 @@ var ProviderRouteDeclarations = []ProviderRouteRule{
 	{OperationID: "list-accounts", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderRead},
 	{OperationID: "connect-account", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderWrite},
 	{OperationID: "start-github-device", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderWrite},
-	{OperationID: "get-github-device", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderRead},
+	{OperationID: "exchange-github-device", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderWrite},
 	{OperationID: "list-workspace-targets", Owner: NodeLocal},
 	{OperationID: "update-workspace-target", Owner: NodeLocal},
 	{OperationID: "update-fleet-workspace-target", Owner: NodeLocal},

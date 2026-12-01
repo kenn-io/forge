@@ -155,6 +155,7 @@ func (s *Server) federationPrincipalEnrollmentState(
 		return "", false
 	}
 	members := append([]config.FleetMember{}, s.cfg.Fleet.Members...)
+	s.cfgMu.Unlock()
 	role := s.bootCfgSnapshot.FleetRole
 	var hub *config.FleetHub
 	if s.bootCfgSnapshot.Hub != nil {
@@ -163,7 +164,6 @@ func (s *Server) federationPrincipalEnrollmentState(
 			BaseURL: s.bootCfgSnapshot.Hub.BaseURL,
 		}
 	}
-	s.cfgMu.Unlock()
 	local, hasLocal := s.options.FederationEnrollments.Local()
 	if hasLocal && local.State == federation.EnrollmentPending &&
 		local.HubID == principal.NodeID {
@@ -298,10 +298,9 @@ func (s *Server) allowsActivationLeaseHandshake(
 ) bool {
 	s.cfgMu.Lock()
 	fleetEnabled := s.cfg != nil && s.cfg.Fleet.Enabled
-	role := s.bootCfgSnapshot.FleetRole
 	s.cfgMu.Unlock()
 	if !fleetEnabled || s.options.FederationEnrollments == nil ||
-		role != config.FleetRoleHub {
+		s.bootCfgSnapshot.FleetRole != config.FleetRoleHub {
 		return false
 	}
 	identity := r.Method == http.MethodGet && canonicalPath == "/api/v1/federation/identity"

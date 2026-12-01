@@ -42,12 +42,13 @@ type providerStartFailure struct {
 	// reason is shown to users, so it never quotes the provider's response.
 	reason string
 	// resetAt is the provider's own retry time, when it gave one.
-	resetAt time.Time
+	resetAt           time.Time
+	missingCredential bool
 }
 
 func classifyProviderStartFailure(err error, now time.Time) providerStartFailure {
 	if errors.Is(err, tokenauth.ErrMissingToken) {
-		return providerStartFailure{reason: "no credential is available"}
+		return providerStartFailure{reason: "no credential is available", missingCredential: true}
 	}
 	if errors.Is(err, errProviderHostRestartRequired) {
 		return providerStartFailure{reason: "its settings changed"}
@@ -138,6 +139,8 @@ type providerHostRecovery struct {
 	// host at startup. The current configuration carries credentials rotated
 	// during the outage; a change that needs a restart keeps the host down.
 	restartRequired func(cfg *config.Config, kind platform.Kind, host string) bool
+	adoptStarted    func(cfg *config.Config, kind platform.Kind, host string) bool
+	canAdopt        func(cfg *config.Config, kind platform.Kind, host string) bool
 	set             *tokenauth.SourceSet
 	factories       map[string]providerFactory
 	resolver        github.IdentityResolver
@@ -154,20 +157,24 @@ type providerHostRecovery struct {
 	mu sync.Mutex
 	// rateTrackers are the trackers of started hosts, flushed at shutdown.
 	rateTrackers []*github.RateTracker
+	pending      map[string]bool
+	reloadRetry  map[string]bool
 }
 
-type accountTokenSource string
-
-func (s accountTokenSource) Token(context.Context) (string, error) { return string(s), nil }
-func (accountTokenSource) Invalidate(string)                       {}
-func (accountTokenSource) Descriptor() tokenauth.Descriptor        { return tokenauth.Descriptor{} }
-
 func (r *providerHostRecovery) validateAccount(ctx context.Context, cfg *config.Config, kind, host, token string) (string, error) {
+	if kind == "github" {
+		resolver := r.resolver
+		if resolver == nil {
+			resolver = github.HTTPIdentityResolver{}
+		}
+		identity, _, err := resolver.ResolvePAT(ctx, host, github.StaticTokenSource(token))
+		return identity.Login, err
+	}
 	factory := r.factories[kind]
 	if factory == nil {
 		return "", fmt.Errorf("unsupported provider %q", kind)
 	}
-	input := providerFactoryInput{host: host, tokenSource: accountTokenSource(token)}
+	input := providerFactoryInput{host: host, tokenSource: github.StaticTokenSource(token)}
 	for _, p := range cfg.Platforms {
 		if p.Type == kind && p.Host == host {
 			input.baseURL, input.allowInsecure = p.BaseURL, p.AllowInsecure
@@ -177,26 +184,6 @@ func (r *providerHostRecovery) validateAccount(ctx context.Context, cfg *config.
 	client, err := factory(ctx, input)
 	if err != nil {
 		return "", err
-	}
-	if client.githubClient != nil {
-		user, err := client.githubClient.GetUser(ctx, "")
-		if err != nil {
-			return "", err
-		}
-		if router := r.syncer.GitHubRouters()[host]; router != nil {
-			route, err := router.Fallback()
-			if err != nil {
-				return "", err
-			}
-			identity, _, err := r.resolver.ResolvePAT(ctx, host, accountTokenSource(token))
-			if err != nil {
-				return "", err
-			}
-			if route.WriteIdentity != identity.Key {
-				return "", github.ErrIdentityChanged
-			}
-		}
-		return user.GetLogin(), nil
 	}
 	resolver, ok := client.provider.(platform.AuthenticatedUserResolver)
 	if !ok {
@@ -213,9 +200,22 @@ func (r *providerHostRecovery) begin(key string, err error) func(context.Context
 		r.markUnavailable(key, failure, time.Time{}, err)
 		return nil
 	}
+	r.mu.Lock()
+	if r.pending == nil {
+		r.pending = make(map[string]bool)
+	}
+	if r.pending[key] {
+		r.mu.Unlock()
+		return nil
+	}
+	r.pending[key] = true
+	r.mu.Unlock()
 	next := nextProviderStartAttempt(r.now(), failure, 0)
 	r.markUnavailable(key, failure, next, err)
-	return func(ctx context.Context) { r.retry(ctx, key, next) }
+	return func(ctx context.Context) {
+		defer func() { r.mu.Lock(); delete(r.pending, key); delete(r.reloadRetry, key); r.mu.Unlock() }()
+		r.retry(ctx, key, next)
+	}
 }
 
 func (r *providerHostRecovery) retry(ctx context.Context, key string, next time.Time) {
@@ -263,7 +263,7 @@ func (r *providerHostRecovery) markUnavailable(
 ) {
 	kind, host := splitProviderHostKey(key)
 	r.syncer.SetProviderHostOutage(platform.Kind(kind), host, github.ProviderHostOutage{
-		Reason: failure.reason, RetryAt: retryAt,
+		Reason: failure.reason, RetryAt: retryAt, MissingCredential: failure.missingCredential,
 	})
 	if retryAt.IsZero() {
 		slog.Warn(
@@ -288,10 +288,22 @@ func (r *providerHostRecovery) start(ctx context.Context, key string) error {
 			alreadyStarted = true
 			return nil
 		}
-		if r.restartRequired(cfg, platform.Kind(kind), host) {
+		r.mu.Lock()
+		reloadRetry := r.reloadRetry[key]
+		r.mu.Unlock()
+		if !reloadRetry && r.restartRequired(cfg, platform.Kind(kind), host) {
 			return errProviderHostRestartRequired
 		}
-		return r.publish(ctx, cfg, key)
+		if reloadRetry && r.canAdopt != nil && !r.canAdopt(cfg, platform.Kind(kind), host) {
+			return errProviderHostRestartRequired
+		}
+		if err := r.publish(ctx, cfg, key); err != nil {
+			return err
+		}
+		if reloadRetry && r.adoptStarted != nil && !r.adoptStarted(cfg, platform.Kind(kind), host) {
+			return errProviderHostRestartRequired
+		}
+		return nil
 	}); err != nil {
 		return err
 	}
@@ -326,13 +338,6 @@ func (r *providerHostRecovery) publish(ctx context.Context, cfg *config.Config, 
 	}()
 	kind, host := splitProviderHostKey(key)
 	if _, err := r.syncer.Registry().Provider(platform.Kind(kind), host); err == nil {
-		sources, _, err := providerTokenSources(ctx, cfg, r.set, false, true, key)
-		if err != nil {
-			return err
-		}
-		if sources[key] == nil {
-			return fmt.Errorf("resolve provider host %s: %w", key, tokenauth.ErrMissingToken)
-		}
 		return nil
 	}
 	// Degraded resolution matches startup: broken archive credentials leave

@@ -5207,3 +5207,20 @@ func TestLocalEmbeddingsConfig(t *testing.T) {
 	_, err = Load(writeConfig(t, "local_embeddings = \"invalid\"\n"))
 	require.ErrorContains(t, err, "must be auto or builtin")
 }
+
+func TestAccountConnectable(t *testing.T) {
+	for _, tc := range []struct {
+		kind, host string
+		want       bool
+	}{
+		{"github", "github.com", true},
+		{"github", "ghe.example.org", false},
+		{"gitlab", "gitlab.com", true},
+		{"forgejo", "code.example.org", true},
+		{"gitea", "git.example.org", true},
+		{"bitbucket", "bitbucket.org", false},
+		{"gitlab", "", false},
+	} {
+		t.Run(tc.kind+"/"+tc.host, func(t *testing.T) { require.Equal(t, tc.want, AccountConnectable(tc.kind, tc.host)) })
+	}
+}

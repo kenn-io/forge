@@ -392,14 +392,16 @@ describe("OnboardingFlow", () => {
     expect(observedWorkspaceRequests).toEqual([]);
   });
 
-  it("offers GitHub sign in before discovering repositories", () => {
+  it("offers GitHub connection before discovering repositories", async () => {
     mocks.tooling.value = {
       git: { available: true, version: "2.50" },
       gh: { available: true, authenticated: false, host: "github.com" },
       glab: { available: false, authenticated: false },
     };
     renderFlow(storeFixture().stores);
-    expect(screen.getByRole("button", { name: "Sign in with GitHub" })).toBeTruthy();
+    const rows = within(screen.getByRole("list", { name: "Code forge readiness" })).getAllByRole("listitem");
+    await fireEvent.click(within(rows[0]!).getByRole("button", { name: "Connect" }));
+    expect(screen.getByLabelText("Token").getAttribute("type")).toBe("password");
     expect(mocks.listUserRepositories).not.toHaveBeenCalled();
   });
 

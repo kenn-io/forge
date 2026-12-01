@@ -41,7 +41,8 @@ func newProviderHostKey(kind platform.Kind, host string) providerHostKey {
 type ProviderHostOutage struct {
 	// Reason is safe to show to users: it never carries provider response
 	// text, account identifiers, or credentials.
-	Reason string
+	Reason            string
+	MissingCredential bool
 	// RetryAt is when the next start attempt runs. It is zero when the
 	// failure cannot clear on its own and no attempt is scheduled.
 	RetryAt time.Time

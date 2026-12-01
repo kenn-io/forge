@@ -28,6 +28,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
@@ -592,7 +593,10 @@ func ProviderCallProblemWithDetail(
 		if detail == "" {
 			detail = err.Error()
 		}
-		return BadRequest(CodeMissingCredential, detail, platformErrorDetails(provider, host))
+		if config.AccountConnectable(provider, host) {
+			return BadRequest(CodeMissingCredential, detail, platformErrorDetails(provider, host))
+		}
+		return BadRequest(CodeBadRequest, detail, platformErrorDetails(provider, host))
 	}
 	if errors.Is(err, platform.ErrSyncDisabled) {
 		return ServiceUnavailable(err.Error())
@@ -626,7 +630,7 @@ func MapPlatformError(err error) huma.StatusError {
 	pe, ok := errors.AsType[*platform.Error](err)
 	if !ok {
 		if errors.Is(err, tokenauth.ErrMissingToken) {
-			return BadRequest(CodeMissingCredential, err.Error(), nil)
+			return BadRequest(CodeBadRequest, err.Error(), nil)
 		}
 		return Upstream(err.Error(), "", "")
 	}
@@ -733,7 +737,7 @@ func MapPlatformError(err error) huma.StatusError {
 			platformErrorDetails(provider, host),
 		)
 	case platform.ErrCodeProviderNotConfigured, platform.ErrCodeMissingToken:
-		if host != "" {
+		if config.AccountConnectable(provider, host) {
 			return BadRequest(CodeMissingCredential, err.Error(), platformErrorDetails(provider, host))
 		}
 		return BadRequest(CodeBadRequest, err.Error(), nil)

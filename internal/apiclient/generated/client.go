@@ -42,6 +42,31 @@ func (o *ConnectAccountRequestOptions) GetHeader() (map[string]string, error) {
 	return nil, nil
 }
 
+// ExchangeGithubDeviceRequestOptions is the options needed to make a request to ExchangeGithubDevice.
+type ExchangeGithubDeviceRequestOptions struct {
+	Body *ExchangeGithubDeviceBody
+}
+
+// GetPathParams returns the path params as a map.
+func (o *ExchangeGithubDeviceRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *ExchangeGithubDeviceRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *ExchangeGithubDeviceRequestOptions) GetBody() any {
+	return o.Body
+}
+
+// GetHeader returns the headers as a map.
+func (o *ExchangeGithubDeviceRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // ListWorkflowRunsRequestOptions is the options needed to make a request to ListWorkflowRuns.
 type ListWorkflowRunsRequestOptions struct {
 	PathParams *ListWorkflowRunsPath
@@ -13510,9 +13535,8 @@ func NewDefaultClient(baseURL string, opts ...runtime.APIClientOption) (*Client,
 type ClientInterface interface {
 	ListAccountsWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListAccountsResp, error)
 	ConnectAccountWithResponse(ctx context.Context, options *ConnectAccountRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ConnectAccountResp, error)
-	CancelGithubDeviceWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*CancelGithubDeviceResp, error)
-	GetGithubDeviceWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetGithubDeviceResp, error)
 	StartGithubDeviceWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*StartGithubDeviceResp, error)
+	ExchangeGithubDeviceWithResponse(ctx context.Context, options *ExchangeGithubDeviceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ExchangeGithubDeviceResp, error)
 	ListWorkflowRunsWithResponse(ctx context.Context, options *ListWorkflowRunsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListWorkflowRunsResp, error)
 	ListWorkflowRunJobsWithResponse(ctx context.Context, options *ListWorkflowRunJobsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListWorkflowRunJobsResp, error)
 	ListWorkflowsWithResponse(ctx context.Context, options *ListWorkflowsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListWorkflowsResp, error)
@@ -14110,140 +14134,6 @@ func (c *Client) ConnectAccountWithResponse(ctx context.Context, options *Connec
 	}
 }
 
-// CancelGithubDevice Cancel GitHub sign in
-func (c *Client) CancelGithubDeviceWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*CancelGithubDeviceResp, error) {
-	var err error
-
-	reqParams := runtime.RequestOptionsParameters{
-		RequestURL: c.apiClient.GetBaseURL() + "/accounts/github/device",
-		Method:     "DELETE",
-	}
-
-	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
-	if err != nil {
-		return nil, fmt.Errorf("error creating request: %w", err)
-	}
-
-	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/accounts/github/device")
-	if err != nil {
-		return nil, fmt.Errorf("error executing request: %w", err)
-	}
-
-	out := &CancelGithubDeviceResp{
-		HTTPResponse: resp.Raw,
-		Body:         resp.Content,
-		StatusCode:   resp.StatusCode,
-	}
-	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
-		problem := new(CancelGithubDeviceErrorResponse)
-		if err := json.Unmarshal(resp.Content, problem); err != nil {
-			return out, fmt.Errorf("decode API error response: %w", err)
-		}
-		out.Error = problem
-	}
-	switch resp.StatusCode {
-	case 200:
-		out.JSON200 = new(CancelGithubDeviceResponse)
-		bodyBytes := resp.Content
-		if len(bodyBytes) > 0 {
-			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
-				return out, &runtime.ResponseDecodeError{
-					StatusCode:    resp.StatusCode,
-					ContentType:   resp.Headers.Get("Content-Type"),
-					ContentLength: len(bodyBytes),
-					TargetType:    "CancelGithubDeviceResponse",
-					Body:          bodyBytes,
-					Err:           err,
-				}
-			}
-		}
-		return out, nil
-	default:
-		out.ApplicationProblemPlusJSONDefault = new(CancelGithubDeviceErrorResponse)
-		bodyBytes := resp.Content
-		if len(bodyBytes) > 0 {
-			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
-				return out, &runtime.ResponseDecodeError{
-					StatusCode:    resp.StatusCode,
-					ContentType:   resp.Headers.Get("Content-Type"),
-					ContentLength: len(bodyBytes),
-					TargetType:    "CancelGithubDeviceErrorResponse",
-					Body:          bodyBytes,
-					Err:           err,
-				}
-			}
-		}
-		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
-	}
-}
-
-// GetGithubDevice Get GitHub sign in status
-func (c *Client) GetGithubDeviceWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetGithubDeviceResp, error) {
-	var err error
-
-	reqParams := runtime.RequestOptionsParameters{
-		RequestURL: c.apiClient.GetBaseURL() + "/accounts/github/device",
-		Method:     "GET",
-	}
-
-	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
-	if err != nil {
-		return nil, fmt.Errorf("error creating request: %w", err)
-	}
-
-	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/accounts/github/device")
-	if err != nil {
-		return nil, fmt.Errorf("error executing request: %w", err)
-	}
-
-	out := &GetGithubDeviceResp{
-		HTTPResponse: resp.Raw,
-		Body:         resp.Content,
-		StatusCode:   resp.StatusCode,
-	}
-	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
-		problem := new(GetGithubDeviceErrorResponse)
-		if err := json.Unmarshal(resp.Content, problem); err != nil {
-			return out, fmt.Errorf("decode API error response: %w", err)
-		}
-		out.Error = problem
-	}
-	switch resp.StatusCode {
-	case 200:
-		out.JSON200 = new(GetGithubDeviceResponse)
-		bodyBytes := resp.Content
-		if len(bodyBytes) > 0 {
-			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
-				return out, &runtime.ResponseDecodeError{
-					StatusCode:    resp.StatusCode,
-					ContentType:   resp.Headers.Get("Content-Type"),
-					ContentLength: len(bodyBytes),
-					TargetType:    "GetGithubDeviceResponse",
-					Body:          bodyBytes,
-					Err:           err,
-				}
-			}
-		}
-		return out, nil
-	default:
-		out.ApplicationProblemPlusJSONDefault = new(GetGithubDeviceErrorResponse)
-		bodyBytes := resp.Content
-		if len(bodyBytes) > 0 {
-			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
-				return out, &runtime.ResponseDecodeError{
-					StatusCode:    resp.StatusCode,
-					ContentType:   resp.Headers.Get("Content-Type"),
-					ContentLength: len(bodyBytes),
-					TargetType:    "GetGithubDeviceErrorResponse",
-					Body:          bodyBytes,
-					Err:           err,
-				}
-			}
-		}
-		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
-	}
-}
-
 // StartGithubDevice Start GitHub sign in
 func (c *Client) StartGithubDeviceWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*StartGithubDeviceResp, error) {
 	var err error
@@ -14302,6 +14192,75 @@ func (c *Client) StartGithubDeviceWithResponse(ctx context.Context, reqEditors .
 					ContentType:   resp.Headers.Get("Content-Type"),
 					ContentLength: len(bodyBytes),
 					TargetType:    "StartGithubDeviceErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// ExchangeGithubDevice Exchange GitHub device code
+func (c *Client) ExchangeGithubDeviceWithResponse(ctx context.Context, options *ExchangeGithubDeviceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ExchangeGithubDeviceResp, error) {
+	var err error
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/accounts/github/device/token",
+		Method:      "POST",
+		Options:     options,
+		ContentType: "application/json",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/accounts/github/device/token")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &ExchangeGithubDeviceResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
+		problem := new(ExchangeGithubDeviceErrorResponse)
+		if err := json.Unmarshal(resp.Content, problem); err != nil {
+			return out, fmt.Errorf("decode API error response: %w", err)
+		}
+		out.Error = problem
+	}
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(ExchangeGithubDeviceResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "ExchangeGithubDeviceResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(ExchangeGithubDeviceErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "ExchangeGithubDeviceErrorResponse",
 					Body:          bodyBytes,
 					Err:           err,
 				}
@@ -44274,40 +44233,28 @@ func (c *Client) ConnectAccountRaw(ctx context.Context, httpClient *http.Client,
 	return httpClient.Do(req)
 }
 
-// CancelGithubDeviceRaw returns an unread response. The caller must close its body.
-func (c *Client) CancelGithubDeviceRaw(ctx context.Context, httpClient *http.Client, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
-
-	reqParams := runtime.RequestOptionsParameters{
-		RequestURL: c.apiClient.GetBaseURL() + "/accounts/github/device",
-		Method:     "DELETE",
-	}
-	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return httpClient.Do(req)
-}
-
-// GetGithubDeviceRaw returns an unread response. The caller must close its body.
-func (c *Client) GetGithubDeviceRaw(ctx context.Context, httpClient *http.Client, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
-
-	reqParams := runtime.RequestOptionsParameters{
-		RequestURL: c.apiClient.GetBaseURL() + "/accounts/github/device",
-		Method:     "GET",
-	}
-	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return httpClient.Do(req)
-}
-
 // StartGithubDeviceRaw returns an unread response. The caller must close its body.
 func (c *Client) StartGithubDeviceRaw(ctx context.Context, httpClient *http.Client, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL: c.apiClient.GetBaseURL() + "/accounts/github/device",
 		Method:     "POST",
+	}
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return httpClient.Do(req)
+}
+
+// ExchangeGithubDeviceRaw returns an unread response. The caller must close its body.
+func (c *Client) ExchangeGithubDeviceRaw(ctx context.Context, httpClient *http.Client, options *ExchangeGithubDeviceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/accounts/github/device/token",
+		Method:      "POST",
+		Options:     options,
+		ContentType: "application/json",
 	}
 	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 	if err != nil {
@@ -51928,36 +51875,6 @@ func NewConnectAccountRequest(ctx context.Context, baseURL string, options *Conn
 	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 }
 
-// NewCancelGithubDeviceRequest constructs a typed request for a caller-owned transport.
-func NewCancelGithubDeviceRequest(ctx context.Context, baseURL string, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
-	apiClient, err := runtime.NewAPIClient(baseURL)
-	if err != nil {
-		return nil, err
-	}
-	c := NewClient(apiClient)
-
-	reqParams := runtime.RequestOptionsParameters{
-		RequestURL: c.apiClient.GetBaseURL() + "/accounts/github/device",
-		Method:     "DELETE",
-	}
-	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
-}
-
-// NewGetGithubDeviceRequest constructs a typed request for a caller-owned transport.
-func NewGetGithubDeviceRequest(ctx context.Context, baseURL string, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
-	apiClient, err := runtime.NewAPIClient(baseURL)
-	if err != nil {
-		return nil, err
-	}
-	c := NewClient(apiClient)
-
-	reqParams := runtime.RequestOptionsParameters{
-		RequestURL: c.apiClient.GetBaseURL() + "/accounts/github/device",
-		Method:     "GET",
-	}
-	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
-}
-
 // NewStartGithubDeviceRequest constructs a typed request for a caller-owned transport.
 func NewStartGithubDeviceRequest(ctx context.Context, baseURL string, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
 	apiClient, err := runtime.NewAPIClient(baseURL)
@@ -51969,6 +51886,23 @@ func NewStartGithubDeviceRequest(ctx context.Context, baseURL string, reqEditors
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL: c.apiClient.GetBaseURL() + "/accounts/github/device",
 		Method:     "POST",
+	}
+	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+}
+
+// NewExchangeGithubDeviceRequest constructs a typed request for a caller-owned transport.
+func NewExchangeGithubDeviceRequest(ctx context.Context, baseURL string, options *ExchangeGithubDeviceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
+	apiClient, err := runtime.NewAPIClient(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	c := NewClient(apiClient)
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/accounts/github/device/token",
+		Method:      "POST",
+		Options:     options,
+		ContentType: "application/json",
 	}
 	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 }
@@ -62942,6 +62876,8 @@ type UpdateWorkspaceViewStatePath struct {
 
 type ConnectAccountBody = ConnectInputBody
 
+type ExchangeGithubDeviceBody = DeviceExchangeInputBody
+
 type DispatchWorkflowBody = WorkflowDispatchBody
 
 type ReceiveAgentHookBody = HookEvent
@@ -64282,17 +64218,13 @@ type ConnectAccountResponse = ConnectOutputBody
 
 type ConnectAccountErrorResponse = ProblemError
 
-type CancelGithubDeviceResponse = DeviceStatus
-
-type CancelGithubDeviceErrorResponse = ProblemError
-
-type GetGithubDeviceResponse = DeviceStatus
-
-type GetGithubDeviceErrorResponse = ProblemError
-
 type StartGithubDeviceResponse = DeviceStartOutputBody
 
 type StartGithubDeviceErrorResponse = ProblemError
+
+type ExchangeGithubDeviceResponse = DeviceExchangeOutputBody
+
+type ExchangeGithubDeviceErrorResponse = ProblemError
 
 type ListWorkflowRunsResponse = WorkflowRunsResponse
 
@@ -65952,24 +65884,6 @@ type ConnectAccountResp struct {
 	ApplicationProblemPlusJSONDefault *ConnectAccountErrorResponse
 }
 
-type CancelGithubDeviceResp struct {
-	HTTPResponse                      *http.Response
-	Body                              []byte
-	StatusCode                        int
-	Error                             *CancelGithubDeviceErrorResponse
-	JSON200                           *CancelGithubDeviceResponse
-	ApplicationProblemPlusJSONDefault *CancelGithubDeviceErrorResponse
-}
-
-type GetGithubDeviceResp struct {
-	HTTPResponse                      *http.Response
-	Body                              []byte
-	StatusCode                        int
-	Error                             *GetGithubDeviceErrorResponse
-	JSON200                           *GetGithubDeviceResponse
-	ApplicationProblemPlusJSONDefault *GetGithubDeviceErrorResponse
-}
-
 type StartGithubDeviceResp struct {
 	HTTPResponse                      *http.Response
 	Body                              []byte
@@ -65977,6 +65891,15 @@ type StartGithubDeviceResp struct {
 	Error                             *StartGithubDeviceErrorResponse
 	JSON200                           *StartGithubDeviceResponse
 	ApplicationProblemPlusJSONDefault *StartGithubDeviceErrorResponse
+}
+
+type ExchangeGithubDeviceResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	Error                             *ExchangeGithubDeviceErrorResponse
+	JSON200                           *ExchangeGithubDeviceResponse
+	ApplicationProblemPlusJSONDefault *ExchangeGithubDeviceErrorResponse
 }
 
 type ListWorkflowRunsResp struct {
@@ -70121,6 +70044,7 @@ type Account struct {
 	Kind   string  `json:"kind"`
 	Ready  bool    `json:"ready"`
 	Reason *string `json:"reason,omitempty"`
+	Source *string `json:"source,omitempty"`
 }
 
 type ActionStatusBody struct {
@@ -70726,6 +70650,7 @@ type ConnectOutputBody struct {
 	Host   string  `json:"host"`
 	Kind   string  `json:"kind"`
 	Login  string  `json:"login"`
+	Ready  bool    `json:"ready"`
 }
 
 type Connection struct {
@@ -70933,20 +70858,28 @@ type Detail struct {
 	RenderCommitMessagesAsMarkdown bool  `json:"render_commit_messages_as_markdown"`
 }
 
-type DeviceStartOutputBody struct {
+type DeviceExchangeInputBody struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema          *string   `json:"$schema,omitempty"`
-	Expiry          time.Time `json:"expiry"`
-	UserCode        string    `json:"user_code"`
-	VerificationURI string    `json:"verification_uri"`
+	Schema     *string `json:"$schema,omitempty"`
+	DeviceCode string  `json:"device_code"`
 }
 
-type DeviceStatus struct {
+type DeviceExchangeOutputBody struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema *string `json:"$schema,omitempty"`
-	Login  *string `json:"login,omitempty"`
-	Reason *string `json:"reason,omitempty"`
-	State  string  `json:"state"`
+	Schema      *string `json:"$schema,omitempty"`
+	AccessToken *string `json:"access_token,omitempty"`
+	Interval    *int64  `json:"interval,omitempty"`
+	State       string  `json:"state"`
+}
+
+type DeviceStartOutputBody struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema          *string `json:"$schema,omitempty"`
+	DeviceCode      string  `json:"device_code"`
+	ExpiresIn       int64   `json:"expires_in"`
+	Interval        int64   `json:"interval"`
+	UserCode        string  `json:"user_code"`
+	VerificationURI string  `json:"verification_uri"`
 }
 
 type DiffDescriptor struct {
@@ -72304,8 +72237,9 @@ type ListLaunchTargetsOutputBody struct {
 
 type ListOutputBody struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema   *string   `json:"$schema,omitempty"`
-	Accounts []Account `json:"accounts"`
+	Schema       *string   `json:"$schema,omitempty"`
+	Accounts     []Account `json:"accounts"`
+	GithubSignIn bool      `json:"githubSignIn"`
 }
 
 type ListProjectBranchesOutputBody struct {

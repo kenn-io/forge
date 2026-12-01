@@ -285,27 +285,6 @@ func TestRecoveredGiteaHostUsesTokenRotatedDuringOutage(t *testing.T) {
 	require.NoError(err, "the host starts with the token the reloaded config names")
 }
 
-func TestRenewReadyGiteaHostUpdatesLiveCredential(t *testing.T) {
-	t.Setenv("GITEA_TOKEN", "old-token")
-	t.Setenv("GITEA_ROTATED_TOKEN", "new-token")
-	h := startDegradedGitea(t, giteaVersionAfterOutage("old-token"), time.Now())
-	require.NoError(t, h.recovery.start(t.Context(), h.key))
-	before, err := h.syncer.Registry().Provider(platform.KindGitea, "gitea.test")
-	require.NoError(t, err)
-	candidate := configreload.CloneReloadedConfig(h.cfg)
-	candidate.Platforms[0].TokenEnv = "GITEA_ROTATED_TOKEN"
-	require.NoError(t, h.recovery.publish(t.Context(), &candidate, h.key))
-	after, err := h.syncer.Registry().Provider(platform.KindGitea, "gitea.test")
-	require.NoError(t, err)
-	require.Same(t, before, after)
-	desc := candidate.ProviderTokenSources()[0].Descriptor
-	source, ok := h.recovery.set.Get(desc.Key)
-	require.True(t, ok)
-	token, err := source.Token(t.Context())
-	require.NoError(t, err)
-	require.Equal(t, "new-token", token)
-}
-
 func TestRecoveredHostStaysDownWhenStartupSettingsChanged(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
@@ -423,7 +402,7 @@ func TestClassifyProviderStartFailure(t *testing.T) {
 	}, {
 		name: "missing credential",
 		err:  tokenauth.ErrMissingToken,
-		want: providerStartFailure{reason: "no credential is available"},
+		want: providerStartFailure{reason: "no credential is available", missingCredential: true},
 	}, {
 		name: "unclassified",
 		err:  errors.New("unexpected response"),
@@ -523,4 +502,39 @@ func TestRetryFailureDoesNotMarkConnectedHostUnavailable(t *testing.T) {
 	require.NoError(t, err)
 	_, unavailable := h.syncer.ProviderHostOutage(platform.KindGitea, "gitea.test")
 	require.False(t, unavailable)
+}
+
+func TestReloadRetryStartsHostOnceAndAdoptsBinding(t *testing.T) {
+	t.Setenv("GITEA_TOKEN", "example-token")
+	h := startDegradedGitea(t, giteaVersionAfterOutage("example-token"), time.Now())
+	snapshot := configreload.SnapshotStartupConfig(h.cfg)
+	path := filepath.Join(t.TempDir(), "token")
+	require.NoError(t, os.WriteFile(path, []byte("example-token"), 0o600))
+	h.cfg.SetPlatformTokenFile("gitea", "gitea.test", path)
+	require.NoError(t, h.cfg.Validate())
+	h.recovery.restartRequired = func(*config.Config, platform.Kind, string) bool { return true }
+	h.recovery.reloadRetry = map[string]bool{h.key: true}
+	h.recovery.canAdopt = func(cfg *config.Config, kind platform.Kind, host string) bool {
+		next := snapshot
+		return next.AdoptProviderHost(cfg, string(kind), host)
+	}
+	h.recovery.adoptStarted = func(cfg *config.Config, kind platform.Kind, host string) bool {
+		return snapshot.AdoptProviderHost(cfg, string(kind), host)
+	}
+	failure := &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("unreachable")}
+	loop := h.recovery.begin(h.key, failure)
+	require.NotNil(t, loop)
+	require.Nil(t, h.recovery.begin(h.key, failure))
+	loop(t.Context())
+	_, err := h.syncer.Registry().Provider(platform.KindGitea, "gitea.test")
+	require.NoError(t, err)
+	require.False(t, snapshot.RestartRequiredFor(h.cfg))
+}
+
+func TestValidateGitHubAccountUsesOneIdentityLookup(t *testing.T) {
+	calls := &atomic.Int32{}
+	recovery := &providerHostRecovery{resolver: scriptedIdentityResolver{calls: calls}}
+	_, err := recovery.validateAccount(t.Context(), &config.Config{}, "github", "github.com", "example-token")
+	require.NoError(t, err)
+	require.Equal(t, int32(1), calls.Load())
 }

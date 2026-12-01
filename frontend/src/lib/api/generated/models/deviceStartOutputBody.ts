@@ -5,7 +5,9 @@
 export interface DeviceStartOutputBody {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
-  expiry: string;
+  device_code: string;
+  expires_in: number;
+  interval: number;
   user_code: string;
   verification_uri: string;
 }

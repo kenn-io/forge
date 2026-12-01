@@ -342,6 +342,8 @@ components:
           type: boolean
         reason:
           type: string
+        source:
+          type: string
       required:
         - kind
         - host
@@ -2002,10 +2004,13 @@ components:
           type: string
         login:
           type: string
+        ready:
+          type: boolean
       required:
         - kind
         - host
         - login
+        - ready
       type: object
     Connection:
       additionalProperties: false
@@ -2492,6 +2497,41 @@ components:
         - collapse_single_line_breaks
         - render_commit_messages_as_markdown
       type: object
+    DeviceExchangeInputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - /api/v1/schemas/DeviceExchangeInputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        device_code:
+          type: string
+      required:
+        - device_code
+      type: object
+    DeviceExchangeOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - /api/v1/schemas/DeviceExchangeOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        access_token:
+          type: string
+        interval:
+          format: int64
+          type: integer
+        state:
+          type: string
+      required:
+        - state
+      type: object
     DeviceStartOutputBody:
       additionalProperties: false
       properties:
@@ -2502,9 +2542,14 @@ components:
           format: uri
           readOnly: true
           type: string
-        expiry:
-          format: date-time
+        device_code:
           type: string
+        expires_in:
+          format: int64
+          type: integer
+        interval:
+          format: int64
+          type: integer
         user_code:
           type: string
         verification_uri:
@@ -2512,26 +2557,9 @@ components:
       required:
         - user_code
         - verification_uri
-        - expiry
-      type: object
-    DeviceStatus:
-      additionalProperties: false
-      properties:
-        $schema:
-          description: A URL to the JSON Schema for this object.
-          examples:
-            - /api/v1/schemas/DeviceStatus.json
-          format: uri
-          readOnly: true
-          type: string
-        login:
-          type: string
-        reason:
-          type: string
-        state:
-          type: string
-      required:
-        - state
+        - device_code
+        - interval
+        - expires_in
       type: object
     DiffDescriptor:
       additionalProperties: false
@@ -5599,8 +5627,11 @@ components:
           items:
             $ref: "#/components/schemas/Account"
           type: array
+        githubSignIn:
+          type: boolean
       required:
         - accounts
+        - githubSignIn
       type: object
     ListProjectBranchesOutputBody:
       additionalProperties: false
@@ -14262,42 +14293,6 @@ paths:
       tags:
         - Accounts
   /accounts/github/device:
-    delete:
-      operationId: cancel-github-device
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/DeviceStatus"
-          description: OK
-        default:
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ProblemError"
-          description: Error
-      summary: Cancel GitHub sign in
-      tags:
-        - Accounts
-    get:
-      operationId: get-github-device
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/DeviceStatus"
-          description: OK
-        default:
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ProblemError"
-          description: Error
-      summary: Get GitHub sign in status
-      tags:
-        - Accounts
     post:
       operationId: start-github-device
       responses:
@@ -14314,6 +14309,31 @@ paths:
                 $ref: "#/components/schemas/ProblemError"
           description: Error
       summary: Start GitHub sign in
+      tags:
+        - Accounts
+  /accounts/github/device/token:
+    post:
+      operationId: exchange-github-device
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DeviceExchangeInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeviceExchangeOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      summary: Exchange GitHub device code
       tags:
         - Accounts
   /actions/{provider}/{owner}/{name}/runs:

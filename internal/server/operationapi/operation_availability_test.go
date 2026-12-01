@@ -14,15 +14,19 @@ func TestProviderUnavailableOnlyOffersSupportedCredentialRecovery(t *testing.T) 
 	for _, tc := range []struct {
 		kind, host, code string
 	}{
-		{"github", "github.com", "missingCredential"},
+		{"github", "github.com", AvailabilityCodeProviderUnavailable},
 		{"github", "ghe.example.org", AvailabilityCodeProviderUnavailable},
-		{"forgejo", "code.example.org", "missingCredential"},
+		{"forgejo", "code.example.org", AvailabilityCodeProviderUnavailable},
 		{"bitbucket", "bitbucket.org", AvailabilityCodeProviderUnavailable},
 	} {
 		t.Run(tc.kind+"/"+tc.host, func(t *testing.T) {
-			got := ProviderUnavailable(db.Repo{Platform: tc.kind, PlatformHost: tc.host}, ghclient.ProviderHostOutage{Reason: "no credential is available"})
+			got := ProviderUnavailable(db.Repo{Platform: tc.kind, PlatformHost: tc.host}, ghclient.ProviderHostOutage{Reason: "no credential is available", MissingCredential: true})
 			assert.Equal(t, tc.code, got.Code)
-			assert.NotContains(t, got.UnavailableReason, "Settings > Accounts")
+			if tc.host == "github.com" || tc.kind == "forgejo" {
+				assert.Contains(t, got.UnavailableReason, "Settings > Accounts")
+			} else {
+				assert.NotContains(t, got.UnavailableReason, "Settings > Accounts")
+			}
 		})
 	}
 }

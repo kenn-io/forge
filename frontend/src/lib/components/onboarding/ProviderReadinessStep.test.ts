@@ -1,12 +1,12 @@
 import { fireEvent, render, screen } from "@testing-library/svelte";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { listAccounts } from "../../api/generated/accounts/accounts.js";
-import ProviderReadinessStep from "./ProviderReadinessStep.svelte";
+import ProviderReadinessStep from "./ProviderReadinessTestHarness.svelte";
 
 vi.mock("../../api/generated/accounts/accounts.js", () => ({
-  listAccounts: vi.fn().mockResolvedValue({ accounts: [] }),
+  listAccounts: vi.fn().mockResolvedValue({ accounts: [], githubSignIn: false }),
   connectAccount: vi.fn(),
-  getGithubDevice: vi.fn(),
+  exchangeGithubDevice: vi.fn(),
   startGithubDevice: vi.fn(),
 }));
 
@@ -29,9 +29,8 @@ const tooling = {
 describe("ProviderReadinessStep", () => {
   it("offers window sign in and token forms", async () => {
     render(ProviderReadinessStep, { props: { ...callbacks, tooling } });
-    expect(screen.getByRole("button", { name: "Sign in with GitHub" })).toBeTruthy();
     expect(screen.queryByText("gh auth login")).toBeNull();
-    await fireEvent.click(screen.getAllByRole("button", { name: "Connect" })[1]!);
+    await fireEvent.click(screen.getAllByRole("button", { name: "Connect" })[0]!);
     expect(screen.getByLabelText("Token").getAttribute("type")).toBe("password");
   });
 
@@ -48,6 +47,7 @@ describe("ProviderReadinessStep", () => {
   it("offers repository selection for an already connected host", async () => {
     vi.mocked(listAccounts).mockResolvedValueOnce({
       accounts: [{ kind: "forgejo", host: "code.example.org", ready: true }],
+      githubSignIn: false,
     });
     render(ProviderReadinessStep, { props: { ...callbacks, tooling } });
     await fireEvent.click(await screen.findByRole("button", { name: "Choose repositories" }));
@@ -60,6 +60,7 @@ describe("ProviderReadinessStep", () => {
         { kind: "forgejo", host: "one.example.org", ready: true },
         { kind: "forgejo", host: "two.example.org", ready: true },
       ],
+      githubSignIn: false,
     });
     render(ProviderReadinessStep, { props: { ...callbacks, tooling } });
     const buttons = await screen.findAllByRole("button", { name: "Choose repositories" });
@@ -73,10 +74,12 @@ describe("ProviderReadinessStep", () => {
   it("does not treat an enterprise GitHub account as github.com sign in", async () => {
     vi.mocked(listAccounts).mockResolvedValueOnce({
       accounts: [{ kind: "github", host: "ghe.example.org", ready: true }],
+      githubSignIn: false,
     });
     render(ProviderReadinessStep, { props: { ...callbacks, tooling } });
-    await Promise.resolve();
-    expect(screen.getByRole("button", { name: "Sign in with GitHub" })).toBeTruthy();
+    await screen.findByText("ghe.example.org");
+    await fireEvent.click(screen.getAllByRole("button", { name: "Connect" })[0]!);
+    expect(screen.getByLabelText("Token")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Continue with GitHub" })).toBeNull();
   });
 });

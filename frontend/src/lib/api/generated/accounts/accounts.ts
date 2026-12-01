@@ -4,8 +4,9 @@
 import type {
   ConnectInputBody,
   ConnectOutputBody,
+  DeviceExchangeInputBody,
+  DeviceExchangeOutputBody,
   DeviceStartOutputBody,
-  DeviceStatus,
   ListOutputBody,
 } from "../models";
 
@@ -75,34 +76,6 @@ export const connectAccount = async (
   });
 };
 
-export const getCancelGithubDeviceUrl = () => {
-  return `/accounts/github/device`;
-};
-
-/**
- * @summary Cancel GitHub sign in
- */
-export const cancelGithubDevice = async (options?: Parameters<typeof orvalFetch>[1]): Promise<DeviceStatus> => {
-  return orvalFetch<DeviceStatus>(getCancelGithubDeviceUrl(), {
-    ...options,
-    method: "DELETE",
-  });
-};
-
-export const getGetGithubDeviceUrl = () => {
-  return `/accounts/github/device`;
-};
-
-/**
- * @summary Get GitHub sign in status
- */
-export const getGithubDevice = async (options?: Parameters<typeof orvalFetch>[1]): Promise<DeviceStatus> => {
-  return orvalFetch<DeviceStatus>(getGetGithubDeviceUrl(), {
-    ...options,
-    method: "GET",
-  });
-};
-
 export const getStartGithubDeviceUrl = () => {
   return `/accounts/github/device`;
 };
@@ -114,5 +87,38 @@ export const startGithubDevice = async (options?: Parameters<typeof orvalFetch>[
   return orvalFetch<DeviceStartOutputBody>(getStartGithubDeviceUrl(), {
     ...options,
     method: "POST",
+  });
+};
+
+export const getExchangeGithubDeviceUrl = () => {
+  return `/accounts/github/device/token`;
+};
+
+/**
+ * @summary Exchange GitHub device code
+ */
+export const exchangeGithubDevice = async (
+  deviceExchangeInputBody: NonReadonly<DeviceExchangeInputBody>,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<DeviceExchangeOutputBody> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return orvalFetch<DeviceExchangeOutputBody>(getExchangeGithubDeviceUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(deviceExchangeInputBody),
   });
 };

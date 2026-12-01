@@ -2,55 +2,55 @@ package accountsapi
 
 import (
 	"context"
-	"errors"
-	"sync"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"go.kenn.io/forge/internal/server/httpapi"
 	"golang.org/x/oauth2"
 )
 
-// githubClientID must be set to the public ID of Forge's device-flow OAuth app.
+// githubClientID is the public ID of Forge's device-flow OAuth app.
 const githubClientID = ""
 
-type DeviceFlow struct {
-	mu         sync.Mutex
-	cancel     context.CancelFunc
-	state      deviceStatus
-	generation uint64
-	Config     *oauth2.Config
-}
+type DeviceFlow struct{ Config *oauth2.Config }
 
-type deviceStatus struct {
-	State  string `json:"state"`
-	Login  string `json:"login,omitempty"`
-	Reason string `json:"reason,omitempty"`
-}
 type deviceStartOutput struct {
 	Body struct {
-		UserCode        string    `json:"user_code"`
-		VerificationURI string    `json:"verification_uri"`
-		Expiry          time.Time `json:"expiry"`
+		UserCode        string `json:"user_code"`
+		VerificationURI string `json:"verification_uri"`
+		DeviceCode      string `json:"device_code"`
+		Interval        int64  `json:"interval"`
+		ExpiresIn       int64  `json:"expires_in"`
 	}
 }
-type deviceStatusOutput struct{ Body deviceStatus }
+type deviceExchangeInput struct {
+	Body struct {
+		DeviceCode string `json:"device_code"`
+	}
+}
+type deviceExchangeOutput struct {
+	Body struct {
+		State       string `json:"state"`
+		Interval    int64  `json:"interval,omitempty"`
+		AccessToken string `json:"access_token,omitempty"`
+	}
+}
+
+func (h *Handler) deviceConfig() *oauth2.Config {
+	if h.Device.Config != nil {
+		return h.Device.Config
+	}
+	return &oauth2.Config{ClientID: githubClientID, Scopes: []string{"repo", "read:org"}, Endpoint: oauth2.Endpoint{
+		DeviceAuthURL: "https://github.com/login/device/code", TokenURL: "https://github.com/login/oauth/access_token", AuthStyle: oauth2.AuthStyleInParams,
+	}}
+}
 
 func (h *Handler) startDevice(ctx context.Context, _ *struct{}) (*deviceStartOutput, error) {
-	flow := &h.Device
-	flow.mu.Lock()
-	defer flow.mu.Unlock()
-	flow.generation++
-	generation := flow.generation
-	if flow.cancel != nil {
-		flow.cancel()
-		flow.cancel = nil
-	}
-	cfg := flow.Config
-	if cfg == nil {
-		cfg = &oauth2.Config{ClientID: githubClientID, Scopes: []string{"repo", "read:org"}, Endpoint: oauth2.Endpoint{
-			DeviceAuthURL: "https://github.com/login/device/code", TokenURL: "https://github.com/login/oauth/access_token", AuthStyle: oauth2.AuthStyleInParams,
-		}}
-	}
+	cfg := h.deviceConfig()
 	if cfg.ClientID == "" {
 		return nil, httpapi.ServiceUnavailable("GitHub sign in is unavailable")
 	}
@@ -58,69 +58,61 @@ func (h *Handler) startDevice(ctx context.Context, _ *struct{}) (*deviceStartOut
 	if err != nil {
 		return nil, httpapi.Upstream("Could not start GitHub sign in", "github", "github.com")
 	}
-	flow.state = deviceStatus{State: "pending"}
-	pollCtx, cancel := context.WithDeadline(context.Background(), auth.Expiry)
-	flow.cancel = cancel
 	out := &deviceStartOutput{}
-	out.Body.UserCode, out.Body.VerificationURI, out.Body.Expiry = auth.UserCode, auth.VerificationURI, auth.Expiry
-	started := h.RunBackground(func(parent context.Context) {
-		stop := context.AfterFunc(parent, cancel)
-		defer stop()
-		defer cancel()
-		token, err := cfg.DeviceAccessToken(pollCtx, auth)
-		status := deviceStatus{State: "failed", Reason: "GitHub sign in failed"}
-		if err == nil {
-			_, saveErr := h.saveWithDevice(pollCtx, "github", "github.com", token.AccessToken, flow)
-			if saveErr == nil {
-				return
-			} else {
-				var problem *httpapi.ProblemError
-				if errors.As(saveErr, &problem) && problem.Detail == identityMismatchMessage {
-					status.Reason = identityMismatchMessage
-				}
-			}
-		} else if errors.Is(err, context.DeadlineExceeded) {
-			status = deviceStatus{State: "expired"}
-		} else {
-			var re *oauth2.RetrieveError
-			if errors.As(err, &re) {
-				switch re.ErrorCode {
-				case "access_denied":
-					status = deviceStatus{State: "denied"}
-				case "expired_token":
-					status = deviceStatus{State: "expired"}
-				}
-			}
-		}
-		flow.mu.Lock()
-		defer flow.mu.Unlock()
-		if flow.generation == generation && pollCtx.Err() != context.Canceled {
-			flow.state = status
-			flow.cancel = nil
-		}
-	})
-	if !started {
-		cancel()
-		flow.cancel = nil
-		return nil, httpapi.ServiceUnavailable("GitHub sign in is unavailable")
-	}
+	out.Body.UserCode, out.Body.VerificationURI, out.Body.DeviceCode = auth.UserCode, auth.VerificationURI, auth.DeviceCode
+	out.Body.Interval, out.Body.ExpiresIn = auth.Interval, int64(time.Until(auth.Expiry).Seconds())
 	return out, nil
 }
 
-func (h *Handler) getDevice(context.Context, *struct{}) (*deviceStatusOutput, error) {
-	h.Device.mu.Lock()
-	defer h.Device.mu.Unlock()
-	return &deviceStatusOutput{Body: h.Device.state}, nil
-}
-
-func (h *Handler) cancelDevice(context.Context, *struct{}) (*deviceStatusOutput, error) {
-	h.Device.mu.Lock()
-	defer h.Device.mu.Unlock()
-	if h.Device.cancel != nil {
-		h.Device.generation++
-		h.Device.cancel()
-		h.Device.cancel = nil
-		h.Device.state = deviceStatus{State: "cancelled"}
+func (h *Handler) exchangeDevice(ctx context.Context, input *deviceExchangeInput) (*deviceExchangeOutput, error) {
+	cfg := h.deviceConfig()
+	if cfg.ClientID == "" {
+		return nil, httpapi.ServiceUnavailable("GitHub sign in is unavailable")
 	}
-	return &deviceStatusOutput{Body: h.Device.state}, nil
+	if strings.TrimSpace(input.Body.DeviceCode) == "" {
+		return nil, httpapi.Validation("body.device_code", "Enter a device code")
+	}
+	values := url.Values{"client_id": {cfg.ClientID}, "device_code": {input.Body.DeviceCode}, "grant_type": {"urn:ietf:params:oauth:grant-type:device_code"}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.Endpoint.TokenURL, strings.NewReader(values.Encode()))
+	if err != nil {
+		return nil, httpapi.Upstream("Could not check GitHub sign in", "github", "github.com")
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+	client := http.DefaultClient
+	if configured, ok := ctx.Value(oauth2.HTTPClient).(*http.Client); ok && configured != nil {
+		client = configured
+	}
+	response, err := client.Do(req)
+	if err != nil {
+		return nil, httpapi.Upstream("Could not check GitHub sign in", "github", "github.com")
+	}
+	defer response.Body.Close()
+	var payload struct {
+		AccessToken string `json:"access_token"`
+		Error       string `json:"error"`
+		Interval    int64  `json:"interval"`
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 || json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&payload) != nil {
+		return nil, httpapi.Upstream("Could not check GitHub sign in", "github", "github.com")
+	}
+	out := &deviceExchangeOutput{}
+	switch payload.Error {
+	case "authorization_pending":
+		out.Body.State = "pending"
+	case "slow_down":
+		out.Body.State, out.Body.Interval = "slowDown", payload.Interval
+	case "access_denied":
+		out.Body.State = "denied"
+	case "expired_token", "token_expired":
+		out.Body.State = "expired"
+	case "":
+		if payload.AccessToken == "" {
+			return nil, httpapi.Upstream("Could not check GitHub sign in", "github", "github.com")
+		}
+		out.Body.State, out.Body.AccessToken = "connected", payload.AccessToken
+	default:
+		return nil, httpapi.Upstream("Could not check GitHub sign in", "github", "github.com")
+	}
+	return out, nil
 }

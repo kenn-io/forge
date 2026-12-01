@@ -340,7 +340,9 @@ test("missing gh stays usable on the mobile entry route", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`${server.info.base_url}/m`);
     await expect(page.getByRole("heading", { name: "Connect a code forge" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Sign in with GitHub" })).toBeVisible();
+    const github = page.getByRole("listitem").filter({ has: page.getByRole("img", { name: "GitHub" }) });
+    await github.getByRole("button", { name: "Connect" }).click();
+    await expect(github.getByLabel("Token")).toHaveAttribute("type", "password");
     await expect(page.getByRole("listitem", { name: "Code forge: current" })).toBeVisible();
     for (const provider of ["GitHub", "GitLab", "Forgejo", "Gitea"]) {
       await expect(page.getByRole("img", { name: provider })).toBeVisible();

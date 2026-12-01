@@ -432,7 +432,7 @@ func TestMapPlatformError(t *testing.T) {
 			name:       "RuntimeMissingToken",
 			input:      fmt.Errorf("clone token unavailable: %w", tokenauth.ErrMissingToken),
 			wantStatus: http.StatusBadRequest,
-			wantCode:   CodeMissingCredential,
+			wantCode:   CodeBadRequest,
 		},
 		{
 			name:        "MissingTokenOnHost",
@@ -440,6 +440,12 @@ func TestMapPlatformError(t *testing.T) {
 			wantStatus:  http.StatusBadRequest,
 			wantCode:    CodeMissingCredential,
 			wantDetails: map[string]any{"provider": "forgejo", "platformHost": "code.example.org"},
+		},
+		{
+			name:       "MissingTokenOnUnsupportedHost",
+			input:      &platform.Error{Code: platform.ErrCodeMissingToken, Provider: "github", PlatformHost: "ghe.example.org"},
+			wantStatus: http.StatusBadRequest,
+			wantCode:   CodeBadRequest,
 		},
 		{
 			name:       "UnsupportedMediaType",

@@ -145,17 +145,5 @@ describe("problemMissingCredential", () => {
       }),
     ).toEqual({ provider: "forgejo", host: "code.example.org" });
     expect(problemMissingCredential({ code: ProblemCodes.badRequest })).toBeUndefined();
-    expect(
-      problemMissingCredential({
-        code: ProblemCodes.missingCredential,
-        details: { provider: "bitbucket", platformHost: "bitbucket.org" },
-      }),
-    ).toBeUndefined();
-    expect(
-      problemMissingCredential({
-        code: ProblemCodes.missingCredential,
-        details: { provider: "github", platformHost: "ghe.example.org" },
-      }),
-    ).toBeUndefined();
   });
 });

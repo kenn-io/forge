@@ -17,15 +17,17 @@
     onGithubConnected: () => void;
     onChooseRepositories: (provider: string, host: string) => void;
   }
-  let { tooling, onContinueGitHub, onGithubConnected, onChooseRepositories }: Props = $props();
+  let { tooling, retrying, retryError, onCheckAgain, onContinueGitHub, onGithubConnected, onChooseRepositories }: Props = $props();
   let expanded = $state("");
+  let githubSignIn = $state(false);
   let connected = $state<Record<string, { kind: string; host: string; login: string }>>({});
   const ghReady = $derived(githubAccount(tooling).ready || !!connected["github/github.com"]);
   const providers = repoImportProviders.filter((provider) => provider.id !== "bitbucket");
   onMount(() => {
     let active = true;
-    void listAccounts().then(({ accounts }) => {
+    void listAccounts().then(({ accounts, githubSignIn: enabled }) => {
       if (!active) return;
+      githubSignIn = enabled;
       for (const account of accounts) {
         if (account.ready) connected[`${account.kind}/${account.host}`] = { kind: account.kind, host: account.host, login: "" };
       }
@@ -54,13 +56,13 @@
           {#if ready}
             {#if provider.id !== "github"}
               {#if expanded === provider.id}
-                <ProviderConnect provider={provider.id} onCancel={() => { expanded = ""; }} onConnected={(host, login) => { connected[`${provider.id}/${host}`] = { kind: provider.id, host, login }; expanded = ""; }} />
+                <ProviderConnect provider={provider.id} {githubSignIn} onCancel={() => { expanded = ""; }} onConnected={(host, login) => { connected[`${provider.id}/${host}`] = { kind: provider.id, host, login }; expanded = ""; }} />
               {:else}
                 <Button onclick={() => { expanded = provider.id; }}>Connect another</Button>
               {/if}
             {/if}
-          {:else if provider.id === "github" || expanded === provider.id}
-            <ProviderConnect provider={provider.id} onCancel={() => { expanded = ""; }} onConnected={(host, login) => {
+          {:else if expanded === provider.id}
+            <ProviderConnect provider={provider.id} {githubSignIn} onCancel={() => { expanded = ""; }} onConnected={(host, login) => {
               connected[`${provider.id}/${host}`] = { kind: provider.id, host, login };
               expanded = "";
               if (provider.id === "github") onGithubConnected();
@@ -72,7 +74,11 @@
       </div>
     {/each}
   </div>
-  {#if ghReady}<div class="readiness-actions"><Button tone="info" surface="solid" onclick={onContinueGitHub}>Continue with GitHub</Button></div>{/if}
+  {#if retryError}<p role="alert">{retryError}</p>{/if}
+  <div class="readiness-actions">
+    <Button disabled={retrying} onclick={onCheckAgain}>Check again</Button>
+    {#if ghReady}<Button tone="info" surface="solid" onclick={onContinueGitHub}>Continue with GitHub</Button>{/if}
+  </div>
 </div>
 
 <style>

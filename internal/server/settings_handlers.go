@@ -192,11 +192,10 @@ func (s *Server) mutateRepoPresets(
 	return s.settingsOutputResponse(ctx)
 }
 
-// SetProviderAccountConnector supplies the provider startup path to settings.
-func (s *Server) SetProviderAccountConnector(validate func(context.Context, *config.Config, string, string, string) (string, error), publish func(context.Context, *config.Config, string, string) error, started func(context.Context, string, string)) {
+// SetProviderAccountConnector supplies validation and late host startup.
+func (s *Server) SetProviderAccountConnector(validate func(context.Context, *config.Config, string, string, string) (string, error), start func(context.Context, *config.Config, string, string) error) {
 	s.providerAccountValidate = validate
-	s.providerAccountPublish = publish
-	s.providerAccountStarted = started
+	s.configreload.StartProviderHost = start
 }
 
 func (s *Server) validateProviderAccount(ctx context.Context, kind, host, token string) (string, error) {
@@ -210,52 +209,24 @@ func (s *Server) validateProviderAccount(ctx context.Context, kind, host, token 
 }
 
 func (s *Server) connectProviderAccount(ctx context.Context, kind, host, tokenPath string) error {
-	if s.cfgPath == "" || s.providerAccountPublish == nil {
+	if s.cfgPath == "" || s.configreload.StartProviderHost == nil {
 		return httpapi.NotFound(httpapi.CodeSettingsUnavailable, "settings not available", nil)
 	}
 	s.configReloadMu.Lock()
 	s.cfgMu.Lock()
 	candidate := configreload.CloneReloadedConfig(s.cfg)
-	previous := configreload.CloneReloadedConfig(s.cfg)
 	candidate.SetPlatformTokenFile(kind, host, tokenPath)
-	if err := candidate.Validate(); err != nil {
-		s.cfgMu.Unlock()
-		s.configReloadMu.Unlock()
-		return httpapi.BadRequest(httpapi.CodeBadRequest, err.Error(), nil)
-	}
-	snapshot := s.bootCfgSnapshot
-	if !snapshot.AdoptProviderHost(&candidate, kind, host) {
-		s.cfgMu.Unlock()
-		s.configReloadMu.Unlock()
-		return httpapi.Conflict(httpapi.CodeConflict, "provider settings require a restart", nil)
-	}
-	if err := candidate.Save(s.cfgPath); err != nil {
-		s.cfgMu.Unlock()
-		s.configReloadMu.Unlock()
-		return httpapi.Internal("save config: " + err.Error())
+	err := candidate.Validate()
+	if err == nil {
+		err = candidate.Save(s.cfgPath)
 	}
 	s.cfgMu.Unlock()
-	err := s.providerAccountPublish(ctx, &candidate, kind, host)
-	if err == nil {
-		s.cfgMu.Lock()
-		s.cfg.Platforms = candidate.Platforms
-		s.bootCfgSnapshot.ProviderHosts = snapshot.ProviderHosts
-		s.bootCfgSnapshot.PlatformTransports = snapshot.PlatformTransports
-		s.bootCfgSnapshot.GitHubCredentialRoutes = snapshot.GitHubCredentialRoutes
-		s.bootCfgSnapshot.GitHubArchiveCredentialRoutes = snapshot.GitHubArchiveCredentialRoutes
-		s.configreload.UpdateTokenSourcesForReload(&candidate)
-		s.cfgMu.Unlock()
-	} else if restoreErr := previous.Save(s.cfgPath); restoreErr != nil {
-		err = httpapi.Internal("could not restore config after provider start failed")
-	}
 	s.configReloadMu.Unlock()
 	if err != nil {
-		return err
+		return httpapi.Internal("save provider settings")
 	}
+	s.configreload.HandleConfigFileChanged()
 	s.toolingStatus.Invalidate()
-	if s.providerAccountStarted != nil {
-		s.providerAccountStarted(ctx, kind, host)
-	}
 	return nil
 }
 

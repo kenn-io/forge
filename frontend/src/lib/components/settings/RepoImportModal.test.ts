@@ -11,6 +11,13 @@ import { installOffsetParentStub, removeOffsetParentStub } from "../../../test/s
 beforeAll(installOffsetParentStub);
 afterAll(removeOffsetParentStub);
 
+vi.mock("../../api/generated/accounts/accounts.js", () => ({
+  listAccounts: vi.fn().mockResolvedValue({ accounts: [], githubSignIn: false }),
+  connectAccount: vi.fn(),
+  exchangeGithubDevice: vi.fn(),
+  startGithubDevice: vi.fn(),
+}));
+
 const { preview, bulk } = vi.hoisted(() => ({
   preview: vi.fn(),
   bulk: vi.fn(),
@@ -127,8 +134,10 @@ describe("RepoImportModal", () => {
     renderRepoImportModal({ open: true, onClose: vi.fn(), onImported: vi.fn() });
     await fireEvent.input(screen.getByLabelText("Repository pattern"), { target: { value: "example/*" } });
     await fireEvent.click(screen.getByRole("button", { name: "Preview" }));
-    await fireEvent.click(await screen.findByRole("button", { name: "Connect GitHub" }));
-    expect(screen.getByRole("button", { name: "Sign in with GitHub" })).toBeTruthy();
+    const connect = await screen.findByRole("button", { name: "Connect GitHub" });
+    expect(screen.getByRole("alert").contains(connect)).toBe(true);
+    await fireEvent.click(connect);
+    expect(screen.getByLabelText("Token")).toBeTruthy();
   });
 
   it("previews rows and defaults selectable rows to selected", async () => {

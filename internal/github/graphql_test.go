@@ -1508,6 +1508,7 @@ func testGraphQLRateLimited(t *testing.T) {
 }
 
 func testGraphQLQueryError(t *testing.T, issue bool) {
+	t.Helper()
 	var pages []int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request struct {

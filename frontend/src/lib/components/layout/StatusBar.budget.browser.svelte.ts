@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { page } from "vite-plus/test/browser";
 
 import {
+  emitBrowserEventSource,
   mountBrowserApp,
   pressKey,
   resetKeyboardModuleState,
@@ -253,6 +254,117 @@ describe("budget display", () => {
     expect(popover.scrollWidth).toBeLessThanOrEqual(popover.clientWidth);
   });
 
+  it("keeps provider quota and app sync limit rows in the same stable order across live updates", async () => {
+    const reset = new Date(Date.now() + 30 * 60_000).toISOString();
+    let requestCount = 0;
+
+    const appPool = {
+      provider: "github",
+      platform_host: "github.com",
+      rate_principal: "installation:42",
+      principal_label: "GitHub App installation 42",
+      reserve_buffer: 200,
+      sync_throttle_factor: 1,
+      sync_paused: false,
+      rest: { remaining: 14900, limit: 15000, reset_at: reset, known: true, requests: 100 },
+      graphql: { remaining: 9900, limit: 10000, reset_at: reset, known: true, requests: 25 },
+    };
+    const userPool = {
+      provider: "github",
+      platform_host: "github.com",
+      rate_principal: "user:7",
+      principal_label: "GitHub user maintainer",
+      reserve_buffer: 200,
+      sync_throttle_factor: 1,
+      sync_paused: false,
+      rest: { remaining: 4900, limit: 5000, reset_at: reset, known: true, requests: 10 },
+      graphql: { remaining: 4800, limit: 5000, reset_at: reset, known: true, requests: 5 },
+    };
+    const makeAppCeiling = (spent: number) => ({
+      provider: "github",
+      platform_host: "github.com",
+      rate_principal: "installation:42",
+      principal_label: "GitHub App installation 42",
+      limit: 14000,
+      background_limit: 12000,
+      spent,
+      remaining: 14000 - spent,
+      reset_at: reset,
+    });
+    const makeUserCeiling = (spent: number) => ({
+      provider: "github",
+      platform_host: "github.com",
+      rate_principal: "user:7",
+      principal_label: "GitHub user maintainer",
+      limit: 14000,
+      background_limit: 12000,
+      spent,
+      remaining: 14000 - spent,
+      reset_at: reset,
+    });
+
+    const flippingRateLimits: MockRouteOverride = (req) => {
+      if (req.method !== "GET" || req.url.pathname !== "/api/v1/rate-limits") return null;
+      requestCount += 1;
+      if (requestCount === 1) {
+        // Provider pools arrive installation-first, while local ceilings arrive
+        // user-first (mismatched order between sections).
+        return jsonResponse({
+          provider_pools: {
+            "github:github.com:installation:42": appPool,
+            "github:github.com:user:7": userPool,
+          },
+          local_ceilings: {
+            "github:github.com:user:7": makeUserCeiling(746),
+            "github:github.com:installation:42": makeAppCeiling(3200),
+          },
+        });
+      }
+      // Subsequent refresh flips both maps' key order and advances spend.
+      return jsonResponse({
+        provider_pools: {
+          "github:github.com:user:7": userPool,
+          "github:github.com:installation:42": appPool,
+        },
+        local_ceilings: {
+          "github:github.com:installation:42": makeAppCeiling(3300),
+          "github:github.com:user:7": makeUserCeiling(750),
+        },
+      });
+    };
+
+    const bars = await mountStatusBar([flippingRateLimits]);
+    const popover = await openPopover(bars);
+
+    const expectedOrder = ["github.com: GitHub App installation 42", "github.com: @maintainer"];
+    const poolIdentities = () =>
+      Array.from(popover.querySelectorAll<HTMLElement>(".host-identity")).map((el) =>
+        el.textContent?.replace(/\s+/g, " ").trim(),
+      );
+    const ceilingIdentities = () =>
+      Array.from(popover.querySelectorAll<HTMLElement>(".ceiling-identity")).map((el) =>
+        el.textContent?.replace(/\s+/g, " ").trim(),
+      );
+
+    expect(poolIdentities()).toEqual(expectedOrder);
+    expect(ceilingIdentities()).toEqual(expectedOrder);
+    expect(
+      Array.from(popover.querySelectorAll<HTMLElement>(".budget-spent")).map((el) => el.textContent?.trim()),
+    ).toEqual(["3.2k", "746"]);
+
+    emitBrowserEventSource("hub_connection_changed", { connected: true });
+    await vi.waitFor(
+      () =>
+        expect(
+          Array.from(popover.querySelectorAll<HTMLElement>(".budget-spent")).map((el) => el.textContent?.trim()),
+        ).toEqual(["3.3k", "750"]),
+      WAIT,
+    );
+
+    expect(poolIdentities()).toEqual(expectedOrder);
+    expect(ceilingIdentities()).toEqual(expectedOrder);
+  });
+
   it("distinguishes provider capacity from a paused local background boundary", async () => {
     const reset = new Date(Date.now() + 30 * 60_000).toISOString();
     const bars = await mountStatusBar([
@@ -301,6 +413,10 @@ describe("budget display", () => {
     expect(popover.textContent).not.toContain("sync paused");
     expect(popover.textContent).toContain("background refresh paused");
     expect(popover.textContent).toContain("200 requests left before app sync pauses");
+    const pausedNote = popover.querySelector<HTMLElement>(".budget-row--ceiling .row-note");
+    expect(pausedNote).not.toBeNull();
+    const noteLineHeight = Number.parseFloat(getComputedStyle(pausedNote!).lineHeight);
+    expect(pausedNote!.getBoundingClientRect().height).toBeGreaterThan(noteLineHeight * 1.5);
     expect(popover.textContent).not.toMatch(/\b(?:remaining|used|rem)\b/i);
     expect(popover.textContent).not.toContain("GitHub user maintainer");
     const identities = popover.querySelectorAll<HTMLElement>(".host-identity");
@@ -366,13 +482,13 @@ describe("budget display", () => {
     expect(popover.textContent).toContain("Provider quota");
     expect(popover.textContent).toContain("App sync limit");
     expect(popover.textContent).toContain("42 / 50k requests");
-    expect(popover.textContent).toContain("provider quota above is separate");
+    expect(popover.textContent).not.toContain("provider quota above is separate");
     expect(popover.querySelector(".budget-spent")?.textContent).toBe("42");
 
-    const ceilingNote = popover.querySelector<HTMLElement>(".budget-row--ceiling .row-note");
-    expect(ceilingNote).not.toBeNull();
-    const noteLineHeight = Number.parseFloat(getComputedStyle(ceilingNote!).lineHeight);
-    expect(ceilingNote!.getBoundingClientRect().height).toBeGreaterThan(noteLineHeight * 1.5);
+    expect(popover.querySelector(".budget-row--ceiling .row-note")).toBeNull();
+    const ceilingRow = popover.querySelector<HTMLElement>(".budget-row--ceiling");
+    expect(ceilingRow).not.toBeNull();
+    expect(ceilingRow!.title).toBe("Local guard for background refresh; provider quota above is separate.");
 
     const ceilingLabel = popover.querySelector<HTMLElement>(".budget-row--ceiling .row-label");
     const ceilingMeter = popover.querySelector<HTMLElement>(".budget-row--ceiling .bar-track");

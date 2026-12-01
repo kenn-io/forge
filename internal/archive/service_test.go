@@ -4,7 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -18,8 +22,79 @@ import (
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/testutil/reposeed"
+	"go.kenn.io/forge/internal/testutil/tokenauthtest"
 	"go.kenn.io/forge/platform"
+	"go.kenn.io/forge/platform/gitlab"
 )
+
+func TestArchiveStartRetriesRepositoryBlockedByOldGitLabServer(t *testing.T) {
+	for _, upgraded := range []bool{true, false} {
+		t.Run(fmt.Sprintf("upgraded=%t", upgraded), func(t *testing.T) {
+			require := require.New(t)
+			database := dbtest.Open(t)
+			ref := archiveServiceRef(platform.KindGitLab, "gitlab.example.com", "repo")
+			repoID := archiveServiceSeedRepo(t, database, ref)
+			var supportsKeyset atomic.Bool
+			var issueRequests atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case strings.HasSuffix(r.URL.Path, "/issues"):
+					issueRequests.Add(1)
+					if !supportsKeyset.Load() {
+						w.Header().Set("X-Next-Page", "2")
+						w.Header().Set("Link", `<https://gitlab.example.com/api/v4/projects/42/issues?page=2>; rel="next"`)
+					}
+					_, _ = w.Write([]byte(`[{"id":101,"iid":1,"title":"issue","state":"closed","created_at":"2025-01-01T00:00:00Z","updated_at":"2025-01-02T00:00:00Z"}]`))
+				case strings.HasSuffix(r.URL.Path, "/merge_requests"):
+					_, _ = w.Write([]byte(`[]`))
+				default:
+					_, _ = fmt.Fprintf(w, `{"id":%d,"name":"repo","path":"repo","path_with_namespace":"owner/repo"}`, reposeed.SyntheticID(platformdb.DBRepoIdentity(ref)))
+				}
+			}))
+			t.Cleanup(server.Close)
+			client, err := gitlab.NewClient(ref.Host, tokenauthtest.Source("token"), gitlab.WithBaseURLForTesting(server.URL+"/api/v4"), gitlab.WithTransport(http.DefaultTransport), gitlab.WithoutRetriesForTesting())
+			require.NoError(err)
+			registry, err := platform.NewRegistry(client)
+			require.NoError(err)
+			service := newArchiveTestService(t, database, registry, []platform.RepoRef{ref}, nil, archiveTestTime())
+			requireEnsureConfigured(t, service, []platform.RepoRef{ref})
+			_, err = service.Start(t.Context(), []platform.RepoRef{ref})
+			require.NoError(err)
+			require.Error(service.RunEligible(t.Context()))
+			states, err := database.ListArchiveRepoStates(t.Context(), []int64{repoID})
+			require.NoError(err)
+			require.Equal(string(db.ArchiveErrorCodeRepoBlocked), *states[0].LastErrorCode)
+			detail := *states[0].LastErrorDetail
+			require.Contains(detail, "GitLab 18.3 or later")
+			requests := issueRequests.Load()
+			supportsKeyset.Store(upgraded)
+			require.NoError(service.RunEligible(t.Context()))
+			require.Equal(requests, issueRequests.Load())
+			_, err = service.Pause(t.Context(), []platform.RepoRef{ref})
+			require.NoError(err)
+			_, err = service.Start(t.Context(), []platform.RepoRef{ref})
+			require.NoError(err)
+			if upgraded {
+				require.NoError(service.RunEligible(t.Context()))
+			} else {
+				require.Error(service.RunEligible(t.Context()))
+			}
+			states, err = database.ListArchiveRepoStates(t.Context(), []int64{repoID})
+			require.NoError(err)
+			if upgraded {
+				require.Nil(states[0].LastErrorCode)
+				require.True(states[0].IssueInventory.Complete())
+				var count int
+				require.NoError(database.ReadDB().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM forge_archive_items WHERE repo_id = ? AND item_type = 'issue'`, repoID).Scan(&count))
+				require.Equal(1, count)
+			} else {
+				require.Equal(string(db.ArchiveErrorCodeRepoBlocked), *states[0].LastErrorCode)
+				require.Equal(detail, *states[0].LastErrorDetail)
+			}
+		})
+	}
+}
 
 func TestArchiveRetryClassifierTreatsAttemptBudgetRefusalAsDeferral(t *testing.T) {
 	t.Parallel()

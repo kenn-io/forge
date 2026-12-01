@@ -110,7 +110,6 @@ func testProviderTimeout(t *testing.T, mode string) {
 	}
 	if mode == "overview" {
 		require.Contains(t, repo.LastSyncError, "list open PRs")
-		require.Contains(t, repo.LastSyncError, "skipped after earlier timeout")
 		require.Contains(t, syncer.Status().RepoErrors[0].Error, "list open PRs")
 	}
 	healthy, err := database.GetRepoByIdentity(t.Context(), db.RepoIdentity{Platform: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(2), Owner: "acme", Name: "healthy"})
@@ -125,7 +124,7 @@ func testProviderTimeout(t *testing.T, mode string) {
 
 func TestRunOnceReportsProviderTimeouts(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.
 	shortenBackgroundResponseTimeout(t)
-	for _, mode := range []string{"identity", "overview", "detail", "comment PR", "comment issue"} {
+	for _, mode := range []string{"identity", "overview", "detail"} {
 		t.Run(mode, func(t *testing.T) {
 			testProviderTimeout(t, mode)
 		})
@@ -147,4 +146,13 @@ func TestRunOnceReportsProviderTimeouts(t *testing.T) { //nolint:paralleltest //
 		syncer.RunOnce(t.Context())
 		require.Contains(t, syncer.Status().LastError, "no provider response headers")
 	})
+}
+
+func TestCommentDrainRecordsProviderTimeouts(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.
+	shortenBackgroundResponseTimeout(t)
+	for _, mode := range []string{"comment PR", "comment issue"} {
+		t.Run(mode, func(t *testing.T) {
+			testProviderTimeout(t, mode)
+		})
+	}
 }

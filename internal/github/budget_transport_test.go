@@ -28,7 +28,7 @@ func TestBudgetTransportBackgroundTimeout(t *testing.T) {
 						<-req.Context().Done()
 						return nil, req.Context().Err()
 					case "completed body":
-						return &http.Response{StatusCode: http.StatusOK, Body: eofAfterCancelReader{req.Context().Done()}}, nil
+						return &http.Response{StatusCode: http.StatusOK, Body: delayedEOFReader{}}, nil
 					default:
 						reader, writer := io.Pipe()
 						go func() {
@@ -75,6 +75,12 @@ func TestBudgetTransportBackgroundTimeout(t *testing.T) {
 				} else {
 					require.ErrorIs(t, err, context.DeadlineExceeded)
 					require.NotErrorIs(t, err, context.Canceled)
+					if mode == "headers" {
+						require.NotNil(t, recordedTimeout.Load())
+						require.ErrorIs(t, *recordedTimeout.Load(), context.DeadlineExceeded)
+						_, err = transport.RoundTrip(req)
+						require.ErrorContains(t, err, "skipped after earlier timeout")
+					}
 				}
 				if mode == "streaming body" {
 					require.Equal(t, 10*time.Minute, time.Since(start))
@@ -541,10 +547,11 @@ func TestBudgetTransportSkipsLocalDebitForProviderReservedAttempts(t *testing.T)
 	assert.Equal(1, budget.ArchiveSpent())
 }
 
-type eofAfterCancelReader struct{ done <-chan struct{} }
+type delayedEOFReader struct{}
 
-func (r eofAfterCancelReader) Read([]byte) (int, error) {
-	<-r.done
+func (delayedEOFReader) Read([]byte) (int, error) {
+	time.Sleep(backgroundResponseTimeout)
+	synctest.Wait()
 	return 0, io.EOF
 }
-func (r eofAfterCancelReader) Close() error { return nil }
+func (delayedEOFReader) Close() error { return nil }

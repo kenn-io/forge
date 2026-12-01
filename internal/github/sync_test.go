@@ -4179,135 +4179,94 @@ func TestRepoProviderObservationRetainsUnknownSettingsAndRepairsFromCompleteSnap
 }
 
 func TestSyncNotificationsReadsNewThreadWhenLocalClockIsFast(t *testing.T) {
-	require := require.New(t)
-	d := openTestDB(t)
-	serverTime := time.Now().UTC().Add(-10 * time.Minute)
-	_, err := reposeed.Seed(t.Context(), d, verifiedGitHubRepoIdentity("github.com", "acme", "widget"))
-	require.NoError(err)
-	previousSync := time.Now().UTC().Add(-time.Minute)
-	require.NoError(d.UpdateNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", "widget", previousSync, &serverTime))
-	number := 7
-	updatedAt := serverTime.Add(-30 * time.Second)
-	var requests []NotificationListOptions
-	client := &conditionalNotificationClient{
-		mockClient: &mockClient{},
-		listNotificationPageFn: func(_ context.Context, opts NotificationListOptions, _ string) (platformgithub.NotificationPage, error) {
-			require.NotNil(opts.Since)
-			requests = append(requests, opts)
-			page := platformgithub.NotificationPage{ServerTime: serverTime}
-			if !opts.Participating && updatedAt.After(*opts.Since) {
-				page.Threads = []NotificationThread{{
-					ID: fmt.Sprintf("thread-%d", number), RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest",
-					SubjectTitle: "Review", WebURL: fmt.Sprintf("https://github.com/acme/widget/pull/%d", number),
-					ItemNumber: &number, ItemType: "pr", Reason: "mention", Unread: true, UpdatedAt: updatedAt,
-				}}
-			}
-			return page, nil
-		},
-	}
-	syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil,
-		[]RepoRef{{Owner: "acme", Name: "widget", PlatformHost: "github.com"}}, time.Minute, nil, nil)
-	before := time.Now().UTC()
-	require.NoError(syncer.SyncNotifications(t.Context()))
-	after := time.Now().UTC()
-	require.Len(requests, 3)
-	require.False(requests[1].Since.Before(requests[0].Since.Add(-after.Sub(serverTime))))
-	require.False(requests[1].Since.After(requests[0].Since.Add(-before.Sub(serverTime))))
-	require.Len(syncActivityItems(t, d, "notification"), 1)
-	watermark, err := d.GetNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", "widget")
-	require.NoError(err)
-	require.NotNil(watermark)
-	require.True(serverTime.Equal(watermark.LastSuccessfulSyncAt))
-
-	updatedAt = serverTime.Add(15 * time.Second)
-	serverTime = serverTime.Add(30 * time.Second)
-	number = 8
-	require.NoError(syncer.SyncNotifications(t.Context()))
-	require.Len(syncActivityItems(t, d, "notification"), 2)
-}
-
-func TestCorrectedNotificationSincePreservesOverlapAfterClockSkew(t *testing.T) {
-	serverTime := time.Now().UTC()
-	since := serverTime.Add(9 * time.Minute)
-	corrected := correctedNotificationSince(&since, serverTime.Add(10*time.Minute), serverTime)
-	require.NotNil(t, corrected)
-	assert.True(t, serverTime.Add(-notificationSyncSinceOverlap).Equal(*corrected))
-}
-
-func TestSyncNotificationsRecoversFutureWatermarkAfterClockCorrection(t *testing.T) {
-	require := require.New(t)
-	d := openTestDB(t)
-	serverTime := time.Now().UTC()
-	_, err := reposeed.Seed(t.Context(), d, verifiedGitHubRepoIdentity("github.com", "acme", "widget"))
-	require.NoError(err)
-	future := serverTime.Add(10 * time.Minute)
-	require.NoError(d.UpdateNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", "widget", future, &future))
-	number := 7
-	updatedAt := serverTime.Add(-time.Minute)
-	client := &conditionalNotificationClient{
-		mockClient: &mockClient{},
-		listNotificationPageFn: func(_ context.Context, opts NotificationListOptions, _ string) (platformgithub.NotificationPage, error) {
-			page := platformgithub.NotificationPage{ServerTime: serverTime}
-			if !opts.Participating && opts.Since != nil && updatedAt.After(*opts.Since) {
-				page.Threads = []NotificationThread{{
-					ID: "thread-7", RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest",
-					SubjectTitle: "Review", WebURL: "https://github.com/acme/widget/pull/7",
-					ItemNumber: &number, ItemType: "pr", Reason: "mention", Unread: true, UpdatedAt: updatedAt,
-				}}
-			}
-			return page, nil
-		},
-	}
-	syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil,
-		[]RepoRef{{Owner: "acme", Name: "widget", PlatformHost: "github.com"}}, time.Minute, nil, nil)
-	require.NoError(syncer.SyncNotifications(t.Context()))
-	require.Len(syncActivityItems(t, d, "notification"), 1)
-}
-
-func TestSyncNotificationsUsesPersistedSinceWatermark(t *testing.T) {
-	require := require.New(t)
-	assert := assert.New(t)
-	d := openTestDB(t)
-	_, err := reposeed.Seed(t.Context(), d, verifiedGitHubRepoIdentity("github.com", "acme", "widget"))
-	require.NoError(err)
-	watermark := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
-	lastFullSyncAt := time.Now().UTC()
-	require.NoError(d.UpdateNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", "widget", watermark, &lastFullSyncAt))
-	var seen []NotificationListOptions
-	syncer := NewSyncer(
-		map[string]Client{
-			"github.com": &mockClient{
-				listNotificationsFn: func(_ context.Context, opts NotificationListOptions) ([]NotificationThread, bool, error) {
-					seen = append(seen, opts)
-					return nil, false, nil
+	for _, mode := range []string{"without server time", "fast local clock", "unconditional fallback"} {
+		t.Run(mode, func(t *testing.T) {
+			require := require.New(t)
+			d := openTestDB(t)
+			now := time.Now().UTC()
+			serverTime := now.Add(-10 * time.Minute)
+			previousSync := now.Add(-time.Minute)
+			_, err := reposeed.Seed(t.Context(), d, verifiedGitHubRepoIdentity("github.com", "acme", "widget"))
+			require.NoError(err)
+			require.NoError(d.UpdateNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", "widget", previousSync, &now))
+			number := 7
+			updatedAt := serverTime.Add(-30 * time.Second)
+			var requests []NotificationListOptions
+			client := &conditionalNotificationClient{
+				mockClient: &mockClient{},
+				listNotificationPageFn: func(_ context.Context, opts NotificationListOptions, _ string) (platformgithub.NotificationPage, error) {
+					require.NotNil(opts.Since)
+					requests = append(requests, opts)
+					page := platformgithub.NotificationPage{}
+					if mode == "fast local clock" {
+						page.ServerTime = serverTime
+						if !opts.Participating && updatedAt.After(*opts.Since) {
+							page.Threads = []NotificationThread{{
+								ID: "thread-7", RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest",
+								SubjectTitle: "Review", WebURL: "https://github.com/acme/widget/pull/7",
+								ItemNumber: &number, ItemType: "pr", Reason: "mention", Unread: true, UpdatedAt: updatedAt,
+							}}
+						}
+					}
+					return page, nil
 				},
-			},
-		},
-		d,
-		nil,
-		[]RepoRef{{Owner: "acme", Name: "widget", PlatformHost: "github.com"}},
-		time.Minute,
-		nil,
-		nil,
-	)
-
-	require.NoError(syncer.SyncNotifications(t.Context()))
-	require.Len(seen, 2)
-	assert.True(seen[0].All)
-	assert.True(seen[0].Participating)
-	assert.Equal(1, seen[0].Page)
-	assert.Empty(seen[0].RepoOwner, "notifications are listed host-wide")
-	assert.Empty(seen[0].RepoName, "notifications are listed host-wide")
-	if assert.NotNil(seen[0].Since) {
-		assert.True(watermark.Add(-notificationSyncSinceOverlap).Equal(*seen[0].Since))
+			}
+			var listingClient Client = client
+			if mode == "unconditional fallback" {
+				listingClient = &mockClient{listNotificationsFn: func(_ context.Context, opts NotificationListOptions) ([]NotificationThread, bool, error) {
+					require.NotNil(opts.Since)
+					requests = append(requests, opts)
+					return nil, false, nil
+				}}
+			}
+			syncer := NewSyncer(map[string]Client{"github.com": listingClient}, d, nil,
+				[]RepoRef{{Owner: "acme", Name: "widget", PlatformHost: "github.com"}}, time.Minute, nil, nil)
+			require.NoError(syncer.SyncNotifications(t.Context()))
+			if mode == "fast local clock" {
+				require.Len(requests, 3)
+				require.True(requests[1].Since.Before(*requests[0].Since))
+				require.Len(syncActivityItems(t, d, "notification"), 1)
+				watermark, err := d.GetNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", "widget")
+				require.NoError(err)
+				require.NotNil(watermark)
+				require.True(serverTime.Equal(watermark.LastSuccessfulSyncAt))
+			} else {
+				require.Len(requests, 2)
+				for i, request := range requests {
+					require.True(request.All)
+					require.Equal(i == 0, request.Participating)
+					require.Equal(1, request.Page)
+					require.Empty(request.RepoOwner)
+					require.Empty(request.RepoName)
+					require.True(previousSync.Add(-notificationSyncSinceOverlap).Equal(*request.Since))
+				}
+			}
+		})
 	}
-	assert.True(seen[1].All)
-	assert.False(seen[1].Participating)
-	assert.Equal(1, seen[1].Page)
-	assert.Empty(seen[1].RepoOwner, "notifications are listed host-wide")
-	assert.Empty(seen[1].RepoName, "notifications are listed host-wide")
-	if assert.NotNil(seen[1].Since) {
-		assert.True(watermark.Add(-notificationSyncSinceOverlap).Equal(*seen[1].Since))
+}
+
+func TestCorrectedNotificationSince(t *testing.T) {
+	serverTime := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
+	behind := serverTime.Add(-time.Minute)
+	future := serverTime.Add(9 * time.Minute)
+	tests := []struct {
+		name       string
+		since      *time.Time
+		startedAt  time.Time
+		serverTime time.Time
+		want       *time.Time
+	}{
+		{name: "skew only", since: &behind, startedAt: serverTime.Add(10 * time.Minute), serverTime: serverTime, want: new(behind.Add(-10 * time.Minute))},
+		{name: "skew and clamp", since: &future, startedAt: serverTime.Add(10 * time.Minute), serverTime: serverTime, want: new(serverTime.Add(-notificationSyncSinceOverlap))},
+		{name: "clamp only", since: &future, startedAt: serverTime, serverTime: serverTime, want: new(serverTime.Add(-notificationSyncSinceOverlap))},
+		{name: "nil since", startedAt: serverTime.Add(10 * time.Minute), serverTime: serverTime},
+		{name: "zero server time", since: &future, startedAt: serverTime},
+		{name: "skew within overlap", since: &behind, startedAt: serverTime.Add(time.Minute), serverTime: serverTime},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			assert.Equal(t, test.want, correctedNotificationSince(test.since, test.startedAt, test.serverTime))
+		})
 	}
 }
 

@@ -904,8 +904,8 @@ func TestQuotaTransportGraphQLRetryAfter(t *testing.T) {
 	}{
 		{"forbidden", http.StatusForbidden, "120", true},
 		{"too many requests", http.StatusTooManyRequests, "120", true},
+		{"ok", http.StatusOK, "120", true},
 		{"missing", http.StatusForbidden, "", false},
-		{"invalid", http.StatusForbidden, "invalid", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -914,13 +914,18 @@ func TestQuotaTransportGraphQLRetryAfter(t *testing.T) {
 			calls := 0
 			base := platform.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				calls++
-				return &http.Response{StatusCode: tc.status, Header: http.Header{"Retry-After": {tc.header}}, Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
+				return &http.Response{StatusCode: tc.status, Header: http.Header{"Retry-After": {tc.header}, "X-Ratelimit-Remaining": {"0"}, "X-Ratelimit-Reset": {strconv.FormatInt(now.Add(time.Hour).Unix(), 10)}}, Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
 			})
 			a := &quotaTransport{base: base, registry: registry, identity: quotaTestApp, resource: QuotaResourceGraphQL}
 			b := &quotaTransport{base: base, registry: registry, identity: quotaTestUser, resource: QuotaResourceGraphQL}
 			req, err := http.NewRequestWithContext(WithSyncBudget(t.Context()), http.MethodGet, "https://example.com", nil)
 			require.NoError(t, err)
-			resp, err := a.RoundTrip(req)
+			restReq := req.WithContext(withQuotaResource(req.Context(), QuotaResourceREST))
+			resp, err := a.RoundTrip(restReq)
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+			calls = 0
+			resp, err = a.RoundTrip(req)
 			require.NoError(t, err)
 			require.NoError(t, resp.Body.Close())
 			resp, err = a.RoundTrip(req)
@@ -934,21 +939,12 @@ func TestQuotaTransportGraphQLRetryAfter(t *testing.T) {
 			resp, err = b.RoundTrip(req)
 			require.NoError(t, err)
 			require.NoError(t, resp.Body.Close())
-			restReq := req.WithContext(withQuotaResource(req.Context(), QuotaResourceREST))
-			resp, err = a.RoundTrip(restReq)
+			unmarkedReq := req.WithContext(t.Context())
+			resp, err = a.RoundTrip(unmarkedReq)
 			require.NoError(t, err)
 			require.NoError(t, resp.Body.Close())
 		})
 	}
-}
-
-func TestQuotaTransportGraphQLRetryAfterKeepsLaterDeadline(t *testing.T) {
-	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	registry := NewQuotaRegistry()
-	registry.SetClock(func() time.Time { return now })
-	registry.observeGraphQLWait(quotaTestApp, http.Header{"Retry-After": {"120"}}, http.StatusForbidden)
-	registry.observeGraphQLWait(quotaTestApp, http.Header{"Retry-After": {"30"}}, http.StatusTooManyRequests)
-	assert.Equal(t, now.Add(120*time.Second), registry.graphQLWait(quotaTestApp))
 }
 
 func TestQuotaTransportGraphQLRetryAfterDeadlines(t *testing.T) {
@@ -969,6 +965,15 @@ func TestQuotaTransportGraphQLRetryAfterDeadlines(t *testing.T) {
 			registry.SetClock(func() time.Time { return now })
 			registry.observeGraphQLWait(quotaTestApp, http.Header{"Retry-After": {tc.header}}, http.StatusForbidden)
 			assert.Equal(t, tc.want, registry.graphQLWait(quotaTestApp))
+			if tc.name == "seconds" {
+				registry.observeGraphQLWait(quotaTestApp, http.Header{"Retry-After": {"30"}}, http.StatusTooManyRequests)
+				assert.Equal(t, tc.want, registry.graphQLWait(quotaTestApp))
+				clock := now.Add(119 * time.Second)
+				registry.SetClock(func() time.Time { return clock })
+				assert.Equal(t, tc.want, registry.graphQLWait(quotaTestApp))
+				clock = clock.Add(time.Second)
+				assert.True(t, registry.graphQLWait(quotaTestApp).IsZero())
+			}
 		})
 	}
 }

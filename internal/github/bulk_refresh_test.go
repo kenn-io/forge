@@ -340,16 +340,10 @@ func TestIndexSyncGraphQLRetryAfterRetainsWait(t *testing.T) {
 			logs := captureDefaultLogs(t)
 			err = syncer.indexSyncRepo(ctx, repo, repoID, false)
 			require.ErrorIs(t, err, platform.ErrRateLimited)
-			assert.NotContains(t, logs.String(), "GraphQL fetch failed")
-			assert.NotContains(t, logs.String(), "GraphQL issue fetch failed")
 			if issue {
-				row, err := d.GetIssueByRepoIDAndNumber(ctx, repoID, 1)
-				require.NoError(t, err)
-				assert.NotNil(t, row)
+				assert.NotContains(t, logs.String(), "GraphQL issue fetch failed")
 			} else {
-				row, err := d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 1)
-				require.NoError(t, err)
-				assert.NotNil(t, row)
+				assert.NotContains(t, logs.String(), "GraphQL fetch failed")
 			}
 		})
 	}

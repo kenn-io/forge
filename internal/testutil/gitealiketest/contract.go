@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -122,6 +123,57 @@ func Run(t *testing.T, adapter Adapter) {
 		assert.Equal(t, 4999, row.RateRemaining)
 		require.NotNil(t, row.RateResetAt)
 		assert.Equal(t, reset, row.RateResetAt.Unix())
+	})
+
+	t.Run("429 deadline", func(t *testing.T) {
+		for _, header := range []string{"120", ""} {
+			t.Run("retry-after="+header, func(t *testing.T) {
+				var requests atomic.Int32
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					requests.Add(1)
+					if header != "" {
+						w.Header().Set("Retry-After", header)
+					}
+					http.Error(w, "throttled", http.StatusTooManyRequests)
+				}))
+				defer server.Close()
+				database := dbtest.Open(t)
+				tracker := ratelimit.NewPlatformRateTracker(database, string(adapter.Kind), adapter.Host, "host", "rest")
+				client := adapter.NewClient(t, server.URL, adapter.Token, ClientOptions{RateTracker: tracker})
+				_, err := client.GetRepository(t.Context(), repoRef(adapter, "owner", "repo"))
+				require.Error(t, err)
+				assert.True(t, tracker.Throttled())
+				assert.True(t, tracker.IsPaused())
+				assert.Equal(t, -1, tracker.Remaining())
+				assert.Equal(t, -1, tracker.RateLimit())
+				tracker.Flush()
+				row, err := database.GetPlatformRateLimit(string(adapter.Kind), adapter.Host, "host", "rest")
+				require.NoError(t, err)
+				require.NotNil(t, row.ThrottleRetryAt)
+				wait := time.Minute
+				if header != "" {
+					wait = 2 * time.Minute
+				}
+				assert.WithinDuration(t, time.Now().Add(wait), *row.ThrottleRetryAt, 3*time.Second)
+				registry, err := platform.NewRegistry(client.Client)
+				require.NoError(t, err)
+				repos := []ghsync.RepoRef{
+					{Platform: adapter.Kind, PlatformHost: adapter.Host, Owner: "owner", Name: "one"},
+					{Platform: adapter.Kind, PlatformHost: adapter.Host, Owner: "owner", Name: "two"},
+					{Platform: adapter.Kind, PlatformHost: adapter.Host, Owner: "owner", Name: "three"},
+				}
+				bucket := ghsync.RateBucketKey(string(adapter.Kind), adapter.Host, "host")
+				syncer := ghsync.NewSyncerWithRegistry(registry, database, nil, repos, time.Minute, map[string]*ghsync.RateTracker{bucket: tracker}, nil)
+				syncer.RunOnce(t.Context())
+				syncer.SetWatchedMRs([]ghsync.WatchedMR{
+					{Platform: adapter.Kind, PlatformHost: adapter.Host, Owner: "owner", Name: "one", Number: 1},
+					{Platform: adapter.Kind, PlatformHost: adapter.Host, Owner: "owner", Name: "two", Number: 2},
+					{Platform: adapter.Kind, PlatformHost: adapter.Host, Owner: "owner", Name: "three", Number: 3},
+				})
+				syncer.SyncWatchedMRs(t.Context())
+				assert.Equal(t, int32(1), requests.Load())
+			})
+		}
 	})
 
 	t.Run("disabled issues classification", func(t *testing.T) {

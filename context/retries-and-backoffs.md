@@ -41,7 +41,7 @@ cadence loops are intentionally separate.
   abstraction unless a separate design changes rate-limit policy.
 - Unknown-quota exhaustion uses one capped local cooldown shared by sync and action
   availability, reset by success and kept separate from provider reset data
-  (`internal/ratelimit/rate.go::RetryAt`).
+  (`internal/ratelimit/rate.go::RetryAt`). A 429 Retry-After deadline stays separate from quota and survives restart until it expires.
 - Never poll a provider operation faster than the provider's documented or own-client rate
   (GitHub merge-async: once a second); polls spend quota, so long waits back off
   (`platform/github/merge_async.go::Client.runMergeAsync`).

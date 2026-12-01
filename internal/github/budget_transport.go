@@ -330,11 +330,27 @@ func (t *budgetTransport) RoundTrip(
 	return resp, err
 }
 
-// responseTimeoutTransport bounds authentication as well as the provider request.
-type responseTimeoutTransport struct{ base http.RoundTripper }
+// backgroundCredentialSource bounds token lookup independently of each wire attempt.
+type backgroundCredentialSource struct{ platform.CredentialSource }
 
-func (t responseTimeoutTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	return roundTripWithBackgroundTimeout(t.base, req)
+func (s backgroundCredentialSource) Token(ctx context.Context) (string, error) {
+	if ctx.Value(backgroundResponseTimeoutKey{}) == nil {
+		return s.CredentialSource.Token(ctx)
+	}
+	bounded, cancel := context.WithTimeout(ctx, backgroundResponseTimeout)
+	defer cancel()
+	token, err := s.CredentialSource.Token(bounded)
+	if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+		recordRepoResponseTimeout(ctx, err)
+	}
+	return token, err
+}
+
+func boundedCredentialSource(source platform.CredentialSource) platform.CredentialSource {
+	if source == nil {
+		return nil
+	}
+	return backgroundCredentialSource{source}
 }
 
 func roundTripWithBackgroundTimeout(base http.RoundTripper, req *http.Request) (*http.Response, error) {

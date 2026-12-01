@@ -283,10 +283,10 @@ func TestRunOnceReportsSilentAppTokenMintWhileHealthyRepoSyncs(t *testing.T) { /
 	<-done
 	cancel()
 
-	require.Contains(t, syncer.Status().LastError, "no provider response headers")
+	require.Contains(t, syncer.Status().LastError, "context deadline exceeded")
 	require.Len(t, syncer.Status().RepoErrors, 1)
 	require.Len(t, results, 2)
-	require.Contains(t, results[0].Error, "no provider response headers")
+	require.Contains(t, results[0].Error, "context deadline exceeded")
 	require.Empty(t, results[1].Error)
 }
 

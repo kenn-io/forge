@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -558,3 +559,26 @@ func (delayedEOFReader) Read([]byte) (int, error) {
 	return 0, io.EOF
 }
 func (delayedEOFReader) Close() error { return nil }
+
+func TestBackgroundAuthRetryGetsFullWireTimeout(t *testing.T) { //nolint:paralleltest // swaps http.DefaultTransport
+	synctest.Test(t, func(t *testing.T) {
+		attempts := 0
+		previous := http.DefaultTransport
+		http.DefaultTransport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			attempts++
+			time.Sleep(3 * time.Minute / 2)
+			status := http.StatusUnauthorized
+			if attempts == 2 {
+				status = http.StatusOK
+			}
+			return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(`{"login":"user"}`)), Header: make(http.Header), Request: req}, nil
+		})
+		defer func() { http.DefaultTransport = previous }()
+		client, err := NewClient(testTokenSource("token"), "github.com", nil, nil, WithBaseURLForTesting("https://example.com"))
+		require.NoError(t, err)
+		user, err := client.GetUser(withBackgroundResponseTimeout(t.Context()), "user")
+		require.NoError(t, err)
+		require.Equal(t, "user", user.GetLogin())
+		require.Equal(t, 2, attempts)
+	})
+}

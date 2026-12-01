@@ -186,11 +186,7 @@ func (s *Syncer) probeFreshness(ctx context.Context, targets []freshnessTarget, 
 	for _, g := range groups {
 		fingerprints, err := g.fetcher.fetchFreshness(g.ctx, g.refs, fields, complete)
 		if err != nil {
-			if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
-				for _, repo := range g.repos {
-					recordRepoResponseTimeout(withDrainRepoTimeout(ctx, repo), err)
-				}
-			}
+			recordFreshnessBatchTimeout(ctx, err, g.repos)
 			logSyncFailure(ctx, slog.LevelDebug, "pull request freshness probe failed", err,
 				"host", g.fetcher.host, "pull_requests", len(g.refs),
 			)
@@ -200,6 +196,15 @@ func (s *Syncer) probeFreshness(ctx context.Context, targets []freshnessTarget, 
 		}
 	}
 	return out
+}
+
+func recordFreshnessBatchTimeout(ctx context.Context, err error, repos map[PullRequestFreshnessRef]RepoRef) {
+	var batch *freshnessBatchError
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil && errors.As(err, &batch) {
+		for _, ref := range batch.refs {
+			recordRepoResponseTimeout(withDrainRepoTimeout(ctx, repos[ref]), err)
+		}
+	}
 }
 
 // markMRFreshFromProbe records a detail read for a pull request whose probe

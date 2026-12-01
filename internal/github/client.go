@@ -268,14 +268,14 @@ func NewClient(
 		options.readIdentity,
 	)
 	authRT := platform.AuthTransport{
-		Source:              source,
+		Source:              boundedCredentialSource(source),
 		Base:                readBase,
 		SetHeader:           platform.BearerAuthHeader,
 		RetryOnUnauthorized: true,
 		AllowedOrigin:       allowedOrigin,
 		TokenContext:        githubCredentialContext,
 	}
-	et := &etagTransport{base: newRevalidatingTransport(responseTimeoutTransport{base: authRT})}
+	et := &etagTransport{base: newRevalidatingTransport(authRT)}
 	httpClient := &http.Client{Transport: wrapPublicGitHubAPIGuard(et)}
 	writeBudget := budget
 	if options.notificationBudget != nil {
@@ -290,7 +290,7 @@ func NewClient(
 		WrapSyncBudgetTransport(tracing.HTTPTransport(nil), writeBudget),
 		options.writeIdentity,
 	)
-	var mutationBase http.RoundTripper = responseTimeoutTransport{base: mutationAuthTransport{base: mutationAuthRT}}
+	var mutationBase http.RoundTripper = mutationAuthTransport{base: mutationAuthRT}
 	if options.mutationsDisabled {
 		mutationBase = errorTransport{err: ErrMissingWriteIdentity}
 	}
@@ -309,9 +309,9 @@ func NewClient(
 		WrapSyncBudgetTransport(tracing.HTTPTransport(nil), writeBudget),
 		options.writeIdentity,
 	)
-	var notificationRoundTripper http.RoundTripper = responseTimeoutTransport{base: mutationAuthTransport{
+	var notificationRoundTripper http.RoundTripper = mutationAuthTransport{
 		base: notificationAuthRT,
-	}}
+	}
 	if options.mutationsDisabled {
 		notificationRoundTripper = errorTransport{err: ErrMissingWriteIdentity}
 	}

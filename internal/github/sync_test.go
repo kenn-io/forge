@@ -4192,9 +4192,11 @@ func TestSyncNotificationsReadsNewThreadWhenLocalClockIsFast(t *testing.T) {
 	lastFullSyncAt := time.Now().UTC()
 	require.NoError(d.UpdateNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", "widget", serverTime, &lastFullSyncAt))
 	var threads []NotificationThread
+	var incremental bool
 	client := &conditionalNotificationClient{
 		mockClient: &mockClient{},
 		listNotificationPageFn: func(_ context.Context, opts NotificationListOptions, _ string) (platformgithub.NotificationPage, error) {
+			incremental = opts.Since != nil
 			page := platformgithub.NotificationPage{ServerTime: serverTime, LastModified: "validator"}
 			for _, thread := range threads {
 				if opts.Since == nil || thread.UpdatedAt.After(*opts.Since) {
@@ -4208,6 +4210,9 @@ func TestSyncNotificationsReadsNewThreadWhenLocalClockIsFast(t *testing.T) {
 		[]RepoRef{{Owner: "acme", Name: "widget", PlatformHost: "github.com"}}, time.Minute, nil, nil)
 
 	require.NoError(syncer.SyncNotifications(t.Context()))
+	serverTime = serverTime.Add(time.Minute)
+	require.NoError(syncer.SyncNotifications(t.Context()))
+	require.True(incremental)
 	serverTime = serverTime.Add(time.Minute)
 	number := 7
 	threads = append(threads, NotificationThread{

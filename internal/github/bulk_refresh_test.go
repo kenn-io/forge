@@ -309,3 +309,48 @@ func TestBulkRefreshTargets(t *testing.T) {
 		})
 	}
 }
+
+func TestIndexSyncGraphQLRetryAfterRetainsWait(t *testing.T) {
+	for _, issue := range []bool{false, true} {
+		t.Run(fmt.Sprintf("issue=%t", issue), func(t *testing.T) {
+			ctx := WithSyncBudget(t.Context())
+			d := openTestDB(t)
+			repo := RepoRef{Owner: "owner", Name: "repo", PlatformHost: "github.com", Key: platform.RepositoryIDKey(testRepoID("owner", "repo"))}
+			repoID, err := reposeed.Seed(ctx, d, db.RepoIdentity{Platform: "github", PlatformHost: repo.PlatformHost, Key: repo.Key, Owner: repo.Owner, Name: repo.Name})
+			require.NoError(t, err)
+			now := time.Now().UTC()
+			mock := &mockClient{listOpenPRsErr: notModifiedErr(), listOpenIssuesErr: notModifiedErr()}
+			if issue {
+				mock.listOpenIssuesErr = nil
+				mock.openIssues = []*gh.Issue{buildOpenIssue(1, now)}
+			} else {
+				mock.listOpenPRsErr = nil
+				mock.openPRs = []*gh.PullRequest{buildOpenPR(1, now)}
+			}
+			registry := NewQuotaRegistry()
+			registry.observeGraphQLWait(quotaTestApp, http.Header{"Retry-After": {"120"}}, http.StatusForbidden)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Fail(t, "GraphQL request reached the server during the wait")
+			}))
+			t.Cleanup(server.Close)
+			fetcher := NewGraphQLFetcher(testTokenSource("token"), "github.com", nil, nil,
+				WithGraphQLEndpointForTesting(server.URL), WithGraphQLQuotaAccounting(registry, quotaTestApp))
+			syncer := NewSyncer(map[string]Client{"github.com": mock}, d, nil, []RepoRef{repo}, time.Minute, nil, nil)
+			syncer.SetFetchers(map[string]*GraphQLFetcher{"github.com": fetcher})
+			logs := captureDefaultLogs(t)
+			err = syncer.indexSyncRepo(ctx, repo, repoID, false)
+			require.ErrorIs(t, err, platform.ErrRateLimited)
+			assert.NotContains(t, logs.String(), "GraphQL fetch failed")
+			assert.NotContains(t, logs.String(), "GraphQL issue fetch failed")
+			if issue {
+				row, err := d.GetIssueByRepoIDAndNumber(ctx, repoID, 1)
+				require.NoError(t, err)
+				assert.NotNil(t, row)
+			} else {
+				row, err := d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 1)
+				require.NoError(t, err)
+				assert.NotNil(t, row)
+			}
+		})
+	}
+}

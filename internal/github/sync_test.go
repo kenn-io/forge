@@ -4200,11 +4200,15 @@ func TestRepoProviderObservationRetainsUnknownSettingsAndRepairsFromCompleteSnap
 func TestSyncNotificationsReadsNewThreadWhenLocalClockIsFast(t *testing.T) {
 	require := require.New(t)
 	d := openTestDB(t)
-	_, err := reposeed.Seed(t.Context(), d, verifiedGitHubRepoIdentity("github.com", "acme", "widget"))
-	require.NoError(err)
 	serverTime := time.Now().UTC().Add(-10 * time.Minute).Truncate(time.Second)
 	lastFullSyncAt := time.Now().UTC()
-	require.NoError(d.UpdateNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", "widget", serverTime, &lastFullSyncAt))
+	var repos []RepoRef
+	for _, name := range []string{"gadget", "tools", "widget"} {
+		_, err := reposeed.Seed(t.Context(), d, verifiedGitHubRepoIdentity("github.com", "acme", name))
+		require.NoError(err)
+		require.NoError(d.UpdateNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", name, serverTime, &lastFullSyncAt))
+		repos = append(repos, RepoRef{Owner: "acme", Name: name, PlatformHost: "github.com"})
+	}
 	var threads []NotificationThread
 	var incremental bool
 	client := &conditionalNotificationClient{
@@ -4220,8 +4224,7 @@ func TestSyncNotificationsReadsNewThreadWhenLocalClockIsFast(t *testing.T) {
 			return page, nil
 		},
 	}
-	syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil,
-		[]RepoRef{{Owner: "acme", Name: "widget", PlatformHost: "github.com"}}, time.Minute, nil, nil)
+	syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, repos, time.Minute, nil, nil)
 
 	require.NoError(syncer.SyncNotifications(t.Context()))
 	serverTime = serverTime.Add(time.Minute)
@@ -4230,8 +4233,8 @@ func TestSyncNotificationsReadsNewThreadWhenLocalClockIsFast(t *testing.T) {
 	serverTime = serverTime.Add(time.Minute)
 	number := 7
 	threads = append(threads, NotificationThread{
-		ID: "thread-7", RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest",
-		SubjectTitle: "Review", WebURL: "https://github.com/acme/widget/pull/7",
+		ID: "thread-7", RepoOwner: "acme", RepoName: "tools", SubjectType: "PullRequest",
+		SubjectTitle: "Review", WebURL: "https://github.com/acme/tools/pull/7",
 		ItemNumber: &number, ItemType: "pr", Reason: "mention", Unread: true, UpdatedAt: serverTime,
 	})
 	require.NoError(syncer.SyncNotifications(t.Context()))

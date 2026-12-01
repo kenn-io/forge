@@ -131,6 +131,12 @@
     })),
   );
   const refPickerTruncated = $derived(refPickerFilteredRefs.length > refPickerRenderLimit);
+  const refsLoadError = $derived.by(() => {
+    const message = store.getRefsError();
+    if (!message) return "";
+    return `${message}. Refresh to retry.`;
+  });
+  const visibleRefPickerError = $derived(refPickerError || refsLoadError);
 
   $effect(() => {
     if (refPickerSelectionInFlight || refPickerError) return;
@@ -175,12 +181,13 @@
     if (nextRepoLoadKey !== repoLoadKey && nextRepoLoadKey !== repoLoadAliasKey) {
       repoLoadKey = nextRepoLoadKey;
       repoLoadAliasKey = "";
-      loadRoute(route);
+      untrack(() => loadRoute(route));
       return;
     }
     const currentPath = untrack(() => store.getSelectedPath());
     if (route.path && route.path !== currentPath) {
-      syncRoutePath(route.path);
+      const nextPath = route.path;
+      untrack(() => syncRoutePath(nextPath));
     }
     const nextMode = routeViewMode(route);
     const currentMode = untrack(() => store.getViewMode());
@@ -653,10 +660,10 @@
           fallbackLabel="No ref"
           placeholder="Search repository refs"
           triggerPrefix="Select repository ref:"
-          emptyLabel={`No ${refPickerType === "branch" ? "branches" : "tags"} match`}
-          loading={refPickerSelectionInFlight}
+          emptyLabel={refsLoadError ? "Refs unavailable" : `No ${refPickerType === "branch" ? "branches" : "tags"} match`}
+          loading={refPickerSelectionInFlight || store.isRefsLoading()}
           loadingLabel="Loading repository ref…"
-          error={refPickerError}
+          error={visibleRefPickerError}
           header={refPickerHeader}
           remote
           onquery={(query) => (refPickerQuery = query)}

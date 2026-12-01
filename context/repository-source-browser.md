@@ -5,15 +5,16 @@ coherence, file history, previews, or refresh behavior.
 
 ## Ownership And Identity
 
-- The source browser is a read-only view over a dedicated local bare clone. It
-  does not use provider contents APIs and never reads or mutates a workspace
+- The source browser is a read-only view over the repository's local bare clone.
+  It does not use provider contents APIs and never reads or mutates a workspace
   worktree.
 - Resolve every request through the tracked repository registry using provider,
   platform host, and canonical repository path before accepting its clone URL
   (`internal/server/repobrowserapi/handler.go::Handler.ensureRepoBrowserClone`).
-- Clone namespaces include provider, host, and canonical repository path so
-  identical owner/name routes cannot collide across providers or hosts
-  (`internal/gitclone/repo_browser.go::repoBrowserCloneNamespace`).
+- Browser reads reuse the managed bare clone partitioned by provider, host, and
+  verified repository identity so identical owner/name routes cannot collide
+  across providers, hosts, or route reuse
+  (`internal/gitclone/repo_browser.go::Manager.repoBrowserClonePath`).
 - A federation spoke resolves a hub repository descriptor before every provider-page browser read and
   records it in the spoke repository catalog before a clone is selected; descriptors never populate
   spoke-local pull or issue tables (`internal/server/spokeapi/provider_sources.go::HubProviderSource.GetRepositoryDescriptor`).
@@ -43,9 +44,12 @@ coherence, file history, previews, or refresh behavior.
 
 ## Refresh Model
 
-- First access ensures the isolated clone exists; known clones refresh on the sync cadence. Tag fetches
-  stay browser-specific so the general clone hot path is not coupled to the tag namespace
-  (`internal/server/repobrowserapi/refresh.go::Handler.RunRefreshLoop`).
+- First access reuses the existing managed bare clone (unshallowing once if a
+  `shallow` boundary exists) or creates it on demand without waiting on
+  `refs/pull/*`. Only browser-visited clones (marked on disk) refresh branches
+  and browser-scoped tags (`refs/kenn-forge/repo-browser/tags/*`, leaving local
+  workspace `refs/tags/*` untouched) on the sync cadence, keeping tag fetches
+  off the general clone hot path (`internal/server/repobrowserapi/refresh.go::Handler.RunRefreshLoop`).
 - Initial, refreshed, adopted, and registered browser clones validate both the advertised URL and any
   persisted origin against the exact provider-host cleartext policy before authenticated Git runs
   (`internal/gitclone/repo_browser.go::Manager.validateRepoBrowserRemote`).
@@ -55,9 +59,10 @@ coherence, file history, previews, or refresh behavior.
 - Hub availability is part of provider-page admission: an existing clone cannot serve a spoke browser
   request if the hub descriptor is unavailable. Reads already scoped to a local workspace stay local
   and do not acquire this dependency.
-- A missing clone may finish its single-flight initial fetch after the opening
-  caller cancels; later callers share that bounded work rather than starting
-  competing clones (`internal/gitclone/repo_browser.go::Manager.ensureRepoBrowserCloneLocal`).
+- A missing clone shares the managed clone flight and finishes its initial fetch
+  after the opening caller cancels; later callers share that bounded work rather
+  than starting competing clones
+  (`internal/gitclone/repo_browser.go::Manager.ensureRepoBrowserCloneLocal`).
 
 ## Related Context
 

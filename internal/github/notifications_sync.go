@@ -9,7 +9,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"go.kenn.io/forge/internal/platformdb"
@@ -962,13 +961,9 @@ func notificationReadDefinitelyRefused(err error) bool {
 	if _, ok := notificationReadRateLimitNextAttempt(err, time.Now().UTC()); ok {
 		return true
 	}
-	if errors.Is(err, syscall.ECONNREFUSED) {
-		return true
-	}
 	var response *gh.ErrorResponse
 	return errors.As(err, &response) && response.Response != nil &&
-		response.Response.StatusCode >= http.StatusBadRequest && response.Response.StatusCode < http.StatusInternalServerError &&
-		response.Response.StatusCode != http.StatusRequestTimeout
+		response.Response.StatusCode >= http.StatusBadRequest && response.Response.StatusCode < http.StatusInternalServerError
 }
 
 // ackRepoBuckets groups the repositories whose queued acknowledgements share a

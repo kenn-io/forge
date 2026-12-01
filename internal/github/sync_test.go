@@ -17,7 +17,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -3723,8 +3722,6 @@ func TestNotificationRefusedMarkReadPreservesUpstreamRead(t *testing.T) {
 	}{
 		{name: "rate limit", errors: []error{&gh.RateLimitError{}}},
 		{name: "forbidden", errors: []error{&gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusForbidden}}}},
-		{name: "connection refused", errors: []error{syscall.ECONNREFUSED}},
-		{name: "request timeout", errors: []error{&gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusRequestTimeout}}}, unread: true},
 		{name: "server error", errors: []error{&gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusBadGateway}}}, unread: true},
 		{name: "timeout then forbidden", errors: []error{context.DeadlineExceeded, &gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusForbidden}}}, unread: true},
 	} {

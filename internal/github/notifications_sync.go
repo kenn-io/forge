@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
+	"maps"
 	"sort"
 	"strconv"
 	"strings"
@@ -588,16 +588,14 @@ func notificationPageListerFor(client notificationClient, lead RepoRef) notifica
 
 type notificationPass struct {
 	validator string
-	repos     []RepoRef
+	repos     map[string]int64
 }
 
 func (s *Syncer) notificationValidator(bucket string, repos []RepoRef) (string, bool) {
 	s.notificationSyncMu.RLock()
 	defer s.notificationSyncMu.RUnlock()
 	pass, ok := s.notificationValidators[bucket]
-	return pass.validator, ok && slices.EqualFunc(pass.repos, repos, func(a, b RepoRef) bool {
-		return a.RepoID == b.RepoID && notificationRepoKey(string(repoPlatform(a)), a.PlatformHost, a.Owner, a.Name) == notificationRepoKey(string(repoPlatform(b)), b.PlatformHost, b.Owner, b.Name)
-	})
+	return pass.validator, ok && maps.Equal(pass.repos, notificationRepoIDs(repos))
 }
 
 func (s *Syncer) setNotificationValidator(bucket, lastModified string, repos []RepoRef) {
@@ -606,7 +604,15 @@ func (s *Syncer) setNotificationValidator(bucket, lastModified string, repos []R
 	if s.notificationValidators == nil {
 		s.notificationValidators = map[string]notificationPass{}
 	}
-	s.notificationValidators[bucket] = notificationPass{validator: lastModified, repos: slices.Clone(repos)}
+	s.notificationValidators[bucket] = notificationPass{validator: lastModified, repos: notificationRepoIDs(repos)}
+}
+
+func notificationRepoIDs(repos []RepoRef) map[string]int64 {
+	ids := make(map[string]int64, len(repos))
+	for _, repo := range repos {
+		ids[notificationRepoKey(string(repoPlatform(repo)), repo.PlatformHost, repo.Owner, repo.Name)] = repo.RepoID
+	}
+	return ids
 }
 
 // ensureNotificationBudget checks both ceilings for an operation that can spend

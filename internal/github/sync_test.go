@@ -4294,6 +4294,34 @@ func TestSyncNotificationsRecoversOldFastClockWatermarks(t *testing.T) {
 	require.Equal([]string{"", "", "", "", "", ""}, validators)
 }
 
+func TestSyncNotificationsReorderedReposKeepValidator(t *testing.T) {
+	require := require.New(t)
+	d := openTestDB(t)
+	var repos []RepoRef
+	for _, name := range []string{"widget", "gadget"} {
+		id, err := reposeed.Seed(t.Context(), d, verifiedGitHubRepoIdentity("github.com", "acme", name))
+		require.NoError(err)
+		repos = append(repos, RepoRef{Owner: "acme", Name: name, PlatformHost: "github.com", RepoID: id})
+	}
+	var validators []string
+	client := &conditionalNotificationClient{
+		mockClient: &mockClient{},
+		listNotificationPageFn: func(_ context.Context, _ NotificationListOptions, validator string) (platformgithub.NotificationPage, error) {
+			validators = append(validators, validator)
+			return platformgithub.NotificationPage{ServerTime: time.Now().UTC(), LastModified: "validator", NotModified: validator != ""}, nil
+		},
+	}
+	syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, repos, time.Minute, nil, nil)
+	bucket, err := syncer.bucketKeyForRepo(repos[0], true)
+	require.NoError(err)
+	provider, ok := syncer.notificationClientForHost(platform.KindGitHub, "github.com")
+	require.True(ok)
+	require.NoError(syncer.syncNotificationsForIdentity(t.Context(), platform.KindGitHub, "github.com", provider, bucket, repos, time.Now().UTC()))
+	repos[0], repos[1] = repos[1], repos[0]
+	require.NoError(syncer.syncNotificationsForIdentity(t.Context(), platform.KindGitHub, "github.com", provider, bucket, repos, time.Now().UTC()))
+	require.Equal([]string{"", "", "validator"}, validators)
+}
+
 func TestSyncNotificationsRecoversWatermarkWhenRepoReturns(t *testing.T) {
 	require := require.New(t)
 	d := openTestDB(t)

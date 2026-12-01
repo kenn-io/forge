@@ -4195,7 +4195,7 @@ func TestSyncNotificationsReadsNewThreadWhenLocalClockIsFast(t *testing.T) {
 			require.NotNil(opts.Since)
 			requests = append(requests, opts)
 			page := platformgithub.NotificationPage{ServerTime: serverTime}
-			if !opts.Participating && !updatedAt.IsZero() && updatedAt.After(*opts.Since) {
+			if !opts.Participating && updatedAt.After(*opts.Since) {
 				page.Threads = []NotificationThread{{
 					ID: fmt.Sprintf("thread-%d", number), RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest",
 					SubjectTitle: "Review", WebURL: fmt.Sprintf("https://github.com/acme/widget/pull/%d", number),
@@ -4247,7 +4247,7 @@ func TestSyncNotificationsRecoversFutureWatermarkAfterClockCorrection(t *testing
 	client := &conditionalNotificationClient{
 		mockClient: &mockClient{},
 		listNotificationPageFn: func(_ context.Context, opts NotificationListOptions, _ string) (platformgithub.NotificationPage, error) {
-			page := platformgithub.NotificationPage{ServerTime: serverTime, LastModified: serverTime.Format(http.TimeFormat)}
+			page := platformgithub.NotificationPage{ServerTime: serverTime}
 			if !opts.Participating && opts.Since != nil && updatedAt.After(*opts.Since) {
 				page.Threads = []NotificationThread{{
 					ID: "thread-7", RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest",

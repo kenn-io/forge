@@ -79,7 +79,7 @@ func TestFailedRepoSyncDoesNotSaveListValidators(t *testing.T) {
 	d := openTestDB(t)
 
 	var failIssues atomic.Bool
-	newClient := newListTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+	client := newListTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v3/repos/acme/widget/pulls":
 			w.Header().Set("ETag", `"pulls"`)
@@ -95,7 +95,6 @@ func TestFailedRepoSyncDoesNotSaveListValidators(t *testing.T) {
 			_, _ = w.Write([]byte(`[]`))
 		}
 	})
-	client := newClient()
 	repo := RepoRef{Owner: "acme", Name: "widget", PlatformHost: "github.com"}
 	syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, []RepoRef{repo}, time.Hour, nil, nil)
 

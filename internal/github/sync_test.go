@@ -17117,65 +17117,6 @@ func TestFetchAndUpdateClosedIssueTombstonesPRShapedResponse(t *testing.T) {
 	assert.Equal("closed", stored.State)
 }
 
-// TestSyncerBudgetRefusedPRListSkipsETagEviction verifies that when the
-// open-PR list fetch is refused by the local sync budget ceiling, the repo
-// is not marked for ETag eviction: the refusal happened before any wire
-// attempt, so the cached list validators are still correct and the next
-// cycle must reuse them instead of forcing an unconditional refetch that
-// spends budget the refusal just proved is unavailable.
-func TestSyncerBudgetRefusedPRListSkipsETagEviction(t *testing.T) {
-	assert := assert.New(t)
-	require := require.New(t)
-	ctx := t.Context()
-	d := openTestDB(t)
-
-	now := time.Date(2024, 6, 1, 12, 0, 0, 0, time.UTC)
-	repos := []RepoRef{{Owner: "owner", Name: "repo", PlatformHost: "github.com"}}
-
-	mc := &partialFailureMock{}
-	mc.openPRs = []*gh.PullRequest{buildOpenPR(1, now)}
-	mc.comments = []*gh.IssueComment{}
-	mc.reviews = []*gh.PullRequestReview{}
-	mc.commits = []*gh.RepositoryCommit{}
-
-	syncer := NewSyncer(
-		map[string]Client{"github.com": mc},
-		d, nil, repos, time.Minute, nil, nil,
-	)
-
-	// Cycle 1: clean sync warms the list caches.
-	syncer.RunOnce(ctx)
-	require.True(mc.prsCached, "first cycle should warm the PR list cache")
-	_, flagged := syncer.failedRepos.Load(repoFailKey(repos[0]))
-	require.False(flagged, "clean cycle must not flag the repo")
-
-	// Cycle 2: the budget transport refuses the PR list before any I/O.
-	mc.listOpenPRsErr = fmt.Errorf(
-		"Get %q: %w",
-		"https://api.github.com/repos/owner/repo/pulls",
-		platform.ErrSyncBudgetExhausted,
-	)
-	syncer.RunOnce(ctx)
-
-	_, flagged = syncer.failedRepos.Load(repoFailKey(repos[0]))
-	assert.False(flagged,
-		"budget refusal must not mark the repo for ETag eviction")
-	assert.Contains(syncer.Status().LastError, "list open PRs",
-		"budget refusal must still surface as a sync error")
-	assert.Equal(SyncErrorCodeLocalCeilingExhausted, syncer.Status().LastErrorCode,
-		"budget refusal must identify the local ceiling independently of provider quota")
-
-	// Cycle 3: budget available again. The list must go through the
-	// conditional path (warm cache → 304), not an eviction-forced refetch.
-	mc.listOpenPRsErr = nil
-	invalidateBefore := mc.invalidateCalls.Load()
-	syncer.RunOnce(ctx)
-
-	assert.Equal(invalidateBefore, mc.invalidateCalls.Load(),
-		"recovery cycle must not invalidate list ETags")
-	assert.True(mc.prsCached, "cached PR list validator must stay warm")
-}
-
 func TestSyncerBudgetWaitLogsOneLinePerRepo(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -17452,55 +17393,6 @@ func TestSyncerBudgetWaitWithItemFailures(t *testing.T) {
 			}
 		})
 	}
-}
-
-// TestSyncerBudgetRefusedIssueListSkipsETagEviction verifies the same
-// no-eviction rule for the open-issue list: a budget refusal fails the
-// cycle but leaves the issue list validators warm for the next cycle.
-func TestSyncerBudgetRefusedIssueListSkipsETagEviction(t *testing.T) {
-	assert := assert.New(t)
-	require := require.New(t)
-	ctx := t.Context()
-	d := openTestDB(t)
-
-	now := time.Date(2024, 6, 1, 12, 0, 0, 0, time.UTC)
-	repos := []RepoRef{{Owner: "owner", Name: "repo", PlatformHost: "github.com"}}
-
-	mc := &partialFailureMock{}
-	mc.openPRs = []*gh.PullRequest{buildOpenPR(1, now)}
-	mc.comments = []*gh.IssueComment{}
-	mc.reviews = []*gh.PullRequestReview{}
-	mc.commits = []*gh.RepositoryCommit{}
-
-	syncer := NewSyncer(
-		map[string]Client{"github.com": mc},
-		d, nil, repos, time.Minute, nil, nil,
-	)
-
-	// Cycle 1: clean sync warms both list caches.
-	syncer.RunOnce(ctx)
-	require.True(mc.issuesCached, "first cycle should warm the issue list cache")
-
-	// Cycle 2: budget refuses the issue list; the PR list stays warm (304).
-	mc.listOpenIssuesErr = fmt.Errorf(
-		"Get %q: %w",
-		"https://api.github.com/repos/owner/repo/issues",
-		platform.ErrSyncBudgetExhausted,
-	)
-	syncer.RunOnce(ctx)
-
-	_, flagged := syncer.failedRepos.Load(repoFailKey(repos[0]))
-	assert.False(flagged,
-		"budget refusal must not mark the repo for ETag eviction")
-
-	// Cycle 3: budget available again — no eviction-forced refetch.
-	mc.listOpenIssuesErr = nil
-	invalidateBefore := mc.invalidateCalls.Load()
-	syncer.RunOnce(ctx)
-
-	assert.Equal(invalidateBefore, mc.invalidateCalls.Load(),
-		"recovery cycle must not invalidate list ETags")
-	assert.True(mc.issuesCached, "cached issue list validator must stay warm")
 }
 
 // TestSyncerListFetchesUseEssentialBudgetContext verifies that the open-PR

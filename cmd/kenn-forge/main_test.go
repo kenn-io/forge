@@ -462,8 +462,9 @@ func TestResolveProviderReposAirplaneModeUsesCachedCatalog(t *testing.T) {
 
 type discoveryCountingReader struct {
 	mainTestRepositoryReader
-	gets  *int
-	lists *int
+	gets   *int
+	lists  *int
+	listed []platform.Repository
 }
 
 func (r discoveryCountingReader) GetRepository(ctx context.Context, ref platform.RepoRef) (platform.Repository, error) {
@@ -473,7 +474,87 @@ func (r discoveryCountingReader) GetRepository(ctx context.Context, ref platform
 
 func (r discoveryCountingReader) ListRepositories(ctx context.Context, owner string, opts platform.RepositoryListOptions) ([]platform.Repository, error) {
 	*r.lists++
+	if r.listed != nil {
+		return r.listed, nil
+	}
 	return r.mainTestRepositoryReader.ListRepositories(ctx, owner, opts)
+}
+
+func TestWaitForThrottleDeadlineRechecksAnExtendedDeadline(t *testing.T) {
+	require := require.New(t)
+	database := dbtest.Open(t)
+	start := time.Now().UTC()
+	deadline := start.Add(2 * time.Minute)
+	tracker := ghclient.NewPlatformRateTracker(
+		database, "forgejo", "paused.example", "host", "rest",
+	)
+	tracker.UpdateFromRate(platform.Rate{ThrottleUntil: deadline})
+	now := start
+	var waits []time.Time
+	didWait := waitForThrottleDeadline(t.Context(), tracker, func() time.Time {
+		return now
+	}, func(_ context.Context, at time.Time) bool {
+		waits = append(waits, at)
+		if len(waits) == 1 {
+			deadline = at.Add(time.Minute)
+			tracker.UpdateFromRate(platform.Rate{ThrottleUntil: deadline})
+		}
+		now = at
+		return true
+	})
+
+	require.True(didWait)
+	require.Equal([]time.Time{start.Add(2 * time.Minute), start.Add(3 * time.Minute)}, waits)
+}
+
+func TestResolveProviderHostReposRediscoversWildcardAndKeepsOtherHosts(t *testing.T) {
+	assert := assert.New(t)
+	require := require.New(t)
+	var gets, lists int
+	kind := platform.KindForgejo
+	reader := discoveryCountingReader{
+		mainTestRepositoryReader: mainTestRepositoryReader{kind: kind, host: "paused.example"},
+		gets:                     &gets, lists: &lists,
+		listed: []platform.Repository{
+			{Ref: platform.RepoRef{Platform: kind, Host: "paused.example", Owner: "acme", Name: "project", Key: platform.RepositoryIDKey(2)}},
+			{Ref: platform.RepoRef{Platform: kind, Host: "paused.example", Owner: "acme", Name: "project-new", Key: platform.RepositoryIDKey(3)}},
+		},
+	}
+	var healthyGets, healthyLists int
+	registry := mustProviderRegistry(t, nil, reader,
+		discoveryCountingReader{
+			mainTestRepositoryReader: mainTestRepositoryReader{kind: platform.KindGitea, host: "healthy.example"},
+			gets:                     &healthyGets, lists: &healthyLists,
+		},
+	)
+	cfg := &config.Config{Repos: []config.Repo{
+		{Platform: string(kind), PlatformHost: "paused.example", Owner: "acme", Name: "proj*"},
+		{Platform: "gitea", PlatformHost: "healthy.example", Owner: "acme", Name: "healthy"},
+	}}
+	current := []ghclient.RepoRef{
+		{Platform: kind, PlatformHost: "paused.example", Owner: "acme", Name: "project", RepoPath: "acme/project", Key: platform.RepositoryIDKey(2)},
+		{Platform: platform.KindGitea, PlatformHost: "healthy.example", Owner: "acme", Name: "healthy", RepoPath: "acme/healthy"},
+	}
+
+	resolved := resolveProviderHostRepos(
+		t.Context(), cfg, registry, nil, nil, nil,
+		kind, "paused.example", current,
+	)
+
+	require.Len(resolved, 3)
+	var names []string
+	for _, repo := range resolved {
+		names = append(names, string(repo.Platform)+":"+repo.PlatformHost+"/"+repo.Name)
+	}
+	assert.ElementsMatch([]string{
+		"forgejo:paused.example/project",
+		"forgejo:paused.example/project-new",
+		"gitea:healthy.example/healthy",
+	}, names)
+	assert.Zero(gets)
+	assert.Equal(1, lists)
+	assert.Zero(healthyGets)
+	assert.Zero(healthyLists)
 }
 
 func TestResolveProviderReposUsesCatalogWhileHostThrottled(t *testing.T) {
@@ -498,15 +579,27 @@ func TestResolveProviderReposUsesCatalogWhileHostThrottled(t *testing.T) {
 				trackers := map[string]*ghclient.RateTracker{ghclient.RateBucketKey(string(kind), "paused.example", "host"): tracker}
 				var gets, lists, healthyGets, healthyLists int
 				registry := mustProviderRegistry(t, nil,
-					discoveryCountingReader{mainTestRepositoryReader{kind: kind, host: "paused.example"}, &gets, &lists},
-					discoveryCountingReader{mainTestRepositoryReader{kind: kind, host: "healthy.example"}, &healthyGets, &healthyLists},
+					discoveryCountingReader{
+						mainTestRepositoryReader: mainTestRepositoryReader{kind: kind, host: "paused.example"},
+						gets:                     &gets, lists: &lists,
+					},
+					discoveryCountingReader{
+						mainTestRepositoryReader: mainTestRepositoryReader{kind: kind, host: "healthy.example"},
+						gets:                     &healthyGets, lists: &healthyLists,
+					},
 				)
 				cfg := &config.Config{Repos: []config.Repo{
 					{Platform: string(kind), PlatformHost: "paused.example", Owner: "acme", Name: "exact"},
 					{Platform: string(kind), PlatformHost: "paused.example", Owner: "acme", Name: "proj*"},
 					{Platform: string(kind), PlatformHost: "healthy.example", Owner: "acme", Name: "exact"},
 				}}
-				repos := resolveProviderRepos(t.Context(), cfg, registry, database, nil, trackers)
+				deferred := make(map[string]struct{})
+				repos := resolveProviderRepos(t.Context(), cfg, registry, database, nil, trackers, deferred)
+				if active {
+					require.Contains(deferred, providerHostKey(string(kind), "paused.example"))
+				} else {
+					require.Empty(deferred)
+				}
 				require.Len(repos, 3)
 				require.Equal(1, healthyGets)
 				require.Zero(healthyLists)

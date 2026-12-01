@@ -1028,10 +1028,17 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 
 	if syncer != nil && !opts.DisableSync {
 		backgroundLoops.start(func(runCtx context.Context) {
+			deferred := make(map[string]struct{})
 			if err := srv.InitializeProviderRepositories(runCtx, func(resolveCtx context.Context, current *config.Config) []ghclient.RepoRef {
-				return resolveProviderRepos(resolveCtx, current, syncer.SyncRegistry(), database, startupRouters, syncer.RateTrackers())
+				return resolveProviderRepos(resolveCtx, current, syncer.SyncRegistry(), database, startupRouters, syncer.RateTrackers(), deferred)
 			}); err != nil {
 				slog.Warn("initialize provider repositories", "err", err)
+			} else {
+				for host := range deferred {
+					backgroundLoops.start(func(discoveryCtx context.Context) {
+						retryDeferredProviderDiscovery(discoveryCtx, host, syncer.RateTrackers(), srv, syncer, database, startupRouters)
+					})
+				}
 			}
 			syncer.Start(runCtx)
 		})
@@ -1299,6 +1306,7 @@ func resolveProviderRepos(
 	database *db.DB,
 	githubRouters map[string]*ghclient.HostRouter,
 	trackers map[string]*ghclient.RateTracker,
+	deferred ...map[string]struct{},
 ) []ghclient.RepoRef {
 	set := ghclient.NewExpandedRepoSet()
 	for _, raw := range cfg.Repos {
@@ -1320,6 +1328,9 @@ func resolveProviderRepos(
 			)
 		}
 		if skipDiscovery || err != nil {
+			if len(deferred) > 0 && !cfg.AirplaneMode && tracker != nil && (skipDiscovery || tracker.Throttled()) {
+				deferred[0][providerHostKey(raw.PlatformOrDefault(), raw.PlatformHostOrDefault())] = struct{}{}
+			}
 			if err != nil {
 				slog.Warn("resolve configured repo", "err", err)
 			}
@@ -1351,6 +1362,93 @@ func resolveProviderRepos(
 		for _, repo := range expanded {
 			set.Add(repo, err == nil && !skipDiscovery)
 		}
+	}
+	return set.Refs()
+}
+
+func retryDeferredProviderDiscovery(
+	ctx context.Context,
+	key string,
+	trackers map[string]*ghclient.RateTracker,
+	srv *server.Server,
+	syncer *ghclient.Syncer,
+	database *db.DB,
+	githubRouters map[string]*ghclient.HostRouter,
+) {
+	kindName, host := splitProviderHostKey(key)
+	kind := platform.Kind(kindName)
+	tracker := trackers[ghclient.RateBucketKey(kindName, host, "host")]
+	for {
+		if !waitForThrottleDeadline(ctx, tracker, time.Now, waitUntil) {
+			return
+		}
+		err := srv.InitializeProviderRepositories(ctx, func(resolveCtx context.Context, current *config.Config) []ghclient.RepoRef {
+			return resolveProviderHostRepos(
+				resolveCtx, current, syncer.SyncRegistry(), database,
+				githubRouters, syncer.RateTrackers(), kind, host,
+				syncer.TrackedRepos(),
+			)
+		})
+		if err != nil {
+			slog.Warn("rediscover provider repositories after throttle", "platform", kind, "host", host, "err", err)
+			break
+		}
+		if tracker != nil && tracker.ThrottleUntil().After(time.Now()) {
+			continue
+		}
+		break
+	}
+}
+
+func waitForThrottleDeadline(
+	ctx context.Context,
+	tracker *ghclient.RateTracker,
+	now func() time.Time,
+	wait func(context.Context, time.Time) bool,
+) bool {
+	if tracker == nil {
+		return true
+	}
+	for {
+		deadline := tracker.ThrottleUntil()
+		if !deadline.After(now()) {
+			return true
+		}
+		if !wait(ctx, deadline) {
+			return false
+		}
+	}
+}
+
+func resolveProviderHostRepos(
+	ctx context.Context,
+	cfg *config.Config,
+	registry *platform.Registry,
+	database *db.DB,
+	githubRouters map[string]*ghclient.HostRouter,
+	trackers map[string]*ghclient.RateTracker,
+	kind platform.Kind,
+	host string,
+	current []ghclient.RepoRef,
+) []ghclient.RepoRef {
+	hostKey := providerHostKey(string(kind), host)
+	subset := *cfg
+	subset.Repos = make([]config.Repo, 0, len(cfg.Repos))
+	for _, raw := range cfg.Repos {
+		if providerHostKey(raw.PlatformOrDefault(), raw.PlatformHostOrDefault()) == hostKey {
+			subset.Repos = append(subset.Repos, raw)
+		}
+	}
+	set := ghclient.NewExpandedRepoSet()
+	for _, repo := range current {
+		if providerHostKey(string(repo.Platform), repo.PlatformHost) != hostKey {
+			set.Add(repo, false)
+		}
+	}
+	for _, repo := range resolveProviderRepos(
+		ctx, &subset, registry, database, githubRouters, trackers,
+	) {
+		set.Add(repo, true)
 	}
 	return set.Refs()
 }

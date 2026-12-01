@@ -54,3 +54,34 @@ func TestRateFromResponse(t *testing.T) {
 		})
 	}
 }
+
+func TestRetryDeadlineUsesDefaultOnlyWithoutValidHeader(t *testing.T) {
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name     string
+		header   string
+		want     time.Time
+		explicit bool
+	}{{
+		name: "explicit seconds", header: "120",
+		want: now.Add(2 * time.Minute), explicit: true,
+	}, {
+		name: "invalid header", header: "bad",
+		want: now.Add(time.Minute),
+	}, {
+		name: "missing header", want: now.Add(time.Minute),
+	}} {
+		t.Run(tc.name, func(t *testing.T) {
+			response := &http.Response{
+				StatusCode: http.StatusTooManyRequests,
+				Header:     make(http.Header),
+			}
+			if tc.header != "" {
+				response.Header.Set("Retry-After", tc.header)
+			}
+			until, explicit := RetryDeadline(response, now)
+			assert.Equal(t, tc.want, until)
+			assert.Equal(t, tc.explicit, explicit)
+		})
+	}
+}

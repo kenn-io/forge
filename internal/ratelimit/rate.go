@@ -302,6 +302,14 @@ func (rt *RateTracker) Throttled() bool {
 	return time.Now().Before(rt.throttleUntil)
 }
 
+// ThrottleUntil returns the last server-directed deadline, even after it has
+// expired, so deferred discovery can wait again if a later 429 extends it.
+func (rt *RateTracker) ThrottleUntil() time.Time {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	return rt.throttleUntil
+}
+
 // IsPaused reports an active throttle or fresh quota at or below the reserve.
 func (rt *RateTracker) IsPaused() bool {
 	rt.mu.Lock()

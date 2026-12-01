@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
+	"go.kenn.io/forge/platform/gitealike"
 )
 
 // scriptedIdentityResolver fails its first calls with errs, in order, and
@@ -408,6 +409,24 @@ func TestClassifyProviderStartFailure(t *testing.T) {
 	}} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.want, classifyProviderStartFailure(tc.err, now))
+		})
+	}
+}
+
+func TestProviderStartRetryAfterIsHonoredWithoutCap(t *testing.T) {
+	assert := assert.New(t)
+	now := time.Date(2026, 3, 4, 10, 0, 0, 0, time.UTC)
+	for _, delay := range []time.Duration{0, 2 * time.Minute, 2 * time.Hour} {
+		t.Run(delay.String(), func(t *testing.T) {
+			deadline := now.Add(delay)
+			err := &gitealike.HTTPError{
+				StatusCode:         http.StatusTooManyRequests,
+				ThrottleUntil:      deadline,
+				RetryAfterExplicit: true,
+			}
+			failure := classifyProviderStartFailure(err, now)
+			assert.True(failure.transient)
+			assert.Equal(deadline, nextProviderStartAttempt(now, failure, 0))
 		})
 	}
 }

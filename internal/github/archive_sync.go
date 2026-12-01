@@ -155,7 +155,12 @@ func (s *Syncer) Admit(
 		tracker.Known() && tracker.Remaining()-cost < RateReserveBuffer) {
 		probe.abandon()
 		retryAt := now.Add(time.Minute)
-		if reset := tracker.ResetAt(); reset != nil && reset.After(now) {
+		throttleUntil := tracker.ThrottleUntil()
+		if throttleUntil.After(now) {
+			retryAt = throttleUntil.UTC()
+		}
+		quotaBlocked := tracker.Known() && tracker.Remaining()-cost < RateReserveBuffer
+		if reset := tracker.ResetAt(); quotaBlocked && reset != nil && reset.After(now) && (!throttleUntil.After(now) || reset.After(retryAt)) {
 			retryAt = reset.UTC()
 		}
 		return archive.AdmissionResult{RetryAt: &retryAt, Detail: "provider rate reserve reached"}, nil

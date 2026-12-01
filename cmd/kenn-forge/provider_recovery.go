@@ -45,7 +45,8 @@ type providerStartFailure struct {
 	// reason is shown to users, so it never quotes the provider's response.
 	reason string
 	// resetAt is the provider's own retry time, when it gave one.
-	resetAt time.Time
+	resetAt         time.Time
+	uncappedRetryAt bool
 }
 
 func classifyProviderStartFailure(err error, now time.Time) providerStartFailure {
@@ -78,7 +79,12 @@ func classifyProviderStartFailure(err error, now time.Time) providerStartFailure
 		return classifyProviderStatus(responseErr.Response.StatusCode)
 	}
 	if httpErr, ok := errors.AsType[*gitealike.HTTPError](err); ok {
-		return classifyProviderStatus(httpErr.StatusCode)
+		failure := classifyProviderStatus(httpErr.StatusCode)
+		if httpErr.StatusCode == http.StatusTooManyRequests {
+			failure.resetAt = httpErr.ThrottleUntil
+			failure.uncappedRetryAt = httpErr.RetryAfterExplicit
+		}
+		return failure
 	}
 	if platformErr, ok := errors.AsType[*platform.Error](err); ok &&
 		platformErr.Code == platform.ErrCodeRateLimited {
@@ -130,6 +136,9 @@ func providerUnreachable(err error) bool {
 // nextProviderStartAttempt is when to try a transient failure again: the
 // provider's reset time when it gave one, otherwise a doubling wait.
 func nextProviderStartAttempt(now time.Time, failure providerStartFailure, failures int) time.Time {
+	if failure.uncappedRetryAt {
+		return failure.resetAt
+	}
 	if failure.resetAt.After(now) {
 		if limit := now.Add(providerStartResetMax); failure.resetAt.After(limit) {
 			return limit

@@ -51,14 +51,28 @@ func rateHeaderInt64(header http.Header, names ...string) (int64, bool) {
 
 // RateFromResponse captures quota and server-directed throttling independently.
 func RateFromResponse(resp *http.Response, now time.Time) (platform.Rate, bool) {
+	if resp == nil {
+		return platform.Rate{}, false
+	}
 	rate, ok := RateFromHeaders(resp.Header)
 	if resp.StatusCode != http.StatusTooManyRequests {
 		return rate, ok
 	}
-	until, valid := platform.RetryAfter(resp.Header.Get("Retry-After"), now)
-	if !valid {
-		until = now.Add(platform.DefaultThrottle)
-	}
+	until, _ := RetryDeadline(resp, now)
 	rate.ThrottleUntil = until
 	return rate, true
+}
+
+// RetryDeadline returns a 429's effective retry deadline and whether it came
+// from a valid Retry-After header. Missing or invalid values use the shared
+// one-minute default.
+func RetryDeadline(resp *http.Response, now time.Time) (time.Time, bool) {
+	if resp == nil || resp.StatusCode != http.StatusTooManyRequests {
+		return time.Time{}, false
+	}
+	until, explicit := platform.RetryAfter(resp.Header.Get("Retry-After"), now)
+	if !explicit {
+		until = now.Add(platform.DefaultThrottle)
+	}
+	return until, explicit
 }

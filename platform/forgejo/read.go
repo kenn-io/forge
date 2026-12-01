@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	forgejosdk "codeberg.org/mvdkleijn/forgejo-sdk/forgejo/v3"
 	"go.kenn.io/forge/platform"
@@ -474,7 +475,11 @@ func forgejoHTTPError(resp *forgejosdk.Response, err error) error {
 		return nil
 	}
 	if resp != nil && resp.Response != nil {
-		return &gitealike.HTTPError{StatusCode: resp.StatusCode, Err: err}
+		until, explicit := gitealike.RetryDeadline(resp.Response, time.Now())
+		return &gitealike.HTTPError{
+			StatusCode: resp.StatusCode, Err: err,
+			ThrottleUntil: until, RetryAfterExplicit: explicit,
+		}
 	}
 	return err
 }

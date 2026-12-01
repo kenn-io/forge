@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	giteasdk "code.gitea.io/sdk/gitea"
 	"github.com/stretchr/testify/assert"
@@ -96,6 +97,29 @@ func TestClientDiscoversVersionOnlyOnExplicitRead(t *testing.T) {
 	require.NoError(err)
 	assert.True(client.Capabilities().ReadReviewThreads)
 	assert.True(client.Capabilities().Archive.InlineReviewComments)
+}
+
+func TestServerVersion429PreservesRetryAfter(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "120")
+		http.Error(w, "rate limited", http.StatusTooManyRequests)
+	}))
+	defer server.Close()
+	client, err := NewClient(
+		"gitea.test", testTokenSource("token"),
+		WithBaseURL(server.URL, true), WithTransport(http.DefaultTransport),
+	)
+	require.NoError(err)
+
+	_, err = client.ServerVersion(t.Context())
+	var httpErr *gitealike.HTTPError
+	require.Error(err)
+	require.ErrorAs(err, &httpErr)
+	assert.Equal(http.StatusTooManyRequests, httpErr.StatusCode)
+	assert.True(httpErr.RetryAfterExplicit)
+	assert.WithinDuration(time.Now().Add(2*time.Minute), httpErr.ThrottleUntil, time.Second)
 }
 
 func TestClientUsesExplicitHTTPBaseURLAndScopesTokenToItsOrigin(t *testing.T) {

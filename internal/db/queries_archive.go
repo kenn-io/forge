@@ -135,7 +135,7 @@ func (d *DB) StartFullArchives(ctx context.Context, repoIDs []int64, now time.Ti
 			  AND repo_id IN (
 				SELECT repo_id FROM forge_archive_repos
 				WHERE last_error_code = 'authentication_failed'
-				  AND (collection_mode = 'discovery' OR (collection_mode = 'full' AND operator_state = 'paused'))
+				  AND collection_mode = 'full' AND operator_state = 'paused'
 			  )`, nextEvenScanGenerationSQL, sqlPlaceholders(len(repoIDs))), fenceArgs...); err != nil {
 			return fmt.Errorf("fence archive authentication retry: %w", err)
 		}

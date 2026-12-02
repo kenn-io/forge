@@ -730,7 +730,11 @@ func TestArchiveStartClearsDiscoveryAuthenticationFailure(t *testing.T) {
 	now := archiveTestTime()
 	repoID := insertTestRepo(t, d, "acme", "discovery-auth")
 	require.NoError(d.EnsureDiscoveryArchives(ctx, []int64{repoID}, now))
-	_, err := d.WriteDB().ExecContext(ctx, `UPDATE forge_archive_repos SET last_error_code = 'authentication_failed', last_error_detail = 'refused', next_retry_at = ? WHERE repo_id = ?`, now, repoID)
+	insertArchiveItemForTest(t, d, repoID, ArchiveItemTypeIssue, 1, now)
+	insertArchiveProgressForTest(t, d, repoID, ArchiveItemTypeIssue, 1, ArchiveDatasetLookup, ArchiveDatasetProgressPending)
+	before, err := d.GetDatasetProgress(ctx, repoID, ArchiveItemTypeIssue, 1, ArchiveDatasetLookup)
+	require.NoError(err)
+	_, err = d.WriteDB().ExecContext(ctx, `UPDATE forge_archive_repos SET last_error_code = 'authentication_failed', last_error_detail = 'refused', next_retry_at = ? WHERE repo_id = ?`, now, repoID)
 	require.NoError(err)
 	require.NoError(d.StartFullArchives(ctx, []int64{repoID}, now))
 	states, err := d.ListArchiveRepoStates(ctx, []int64{repoID})
@@ -739,6 +743,9 @@ func TestArchiveStartClearsDiscoveryAuthenticationFailure(t *testing.T) {
 	require.Nil(states[0].LastErrorCode)
 	require.Nil(states[0].LastErrorDetail)
 	require.Nil(states[0].NextRetryAt)
+	progress, err := d.GetDatasetProgress(ctx, repoID, ArchiveItemTypeIssue, 1, ArchiveDatasetLookup)
+	require.NoError(err)
+	require.Equal(before.ScanGeneration, progress.ScanGeneration)
 }
 
 func TestArchiveStartAndPauseAreAtomicAndIdempotent(t *testing.T) {

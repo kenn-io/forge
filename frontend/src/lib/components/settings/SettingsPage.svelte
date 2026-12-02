@@ -26,6 +26,7 @@
   import PullRequestSettings from "./PullRequestSettings.svelte";
   import DetailSettings from "./DetailSettings.svelte";
   import SyncBudgetSettings from "./SyncBudgetSettings.svelte";
+  import SyncCadenceSettings from "./SyncCadenceSettings.svelte";
   import WorkspaceSettings from "./WorkspaceSettings.svelte";
   import {
     beginTerminalSettingsHydration,
@@ -216,6 +217,18 @@
     );
   }
 
+  // A restart reloads this Forge's startup settings. On a spoke, Sync and
+  // Notifications belong to the hub, which this restart does not touch.
+  function applyRestarted(snapshot: Settings): void {
+    if (!settings) return;
+    settings = {
+      ...settings,
+      mcp: snapshot.mcp,
+      fleet: snapshot.fleet,
+      ...(providerOwner === "local" ? { sync: snapshot.sync, notifications: snapshot.notifications } : {}),
+    };
+  }
+
   function backToApp(): void {
     // Always route to an in-app destination rather than window.history.back():
     // on a direct or bookmarked /settings visit the previous history entry can
@@ -269,6 +282,17 @@
               {#if providerOwner === "hub" && !providerReady && providerPanels.has(meta.id)}
                 <p class="state-msg">{providerError ?? "Loading settings from the hub..."}</p>
               {:else if meta.id === "settings-sync"}
+            {#if providerOwner === "local" || providerReady}
+              <SyncCadenceSettings
+                sync={loaded.sync}
+                activity={loaded.activity}
+                owner={providerOwner}
+                onUpdate={({ sync, activity }) => {
+                  settings = { ...settings!, sync, activity };
+                }}
+                onRestarted={applyRestarted}
+              />
+            {/if}
             <Toggle label="Airplane mode" bind:checked={airplaneMode} disabled={savingAirplaneMode} onchange={toggleAirplaneMode} />
             <p class="sync-description">Pause automatic background sync on this Forge instance. Relay updates, opening an item, and manual Sync remain available. This setting is remembered after restart.</p>
             <p class="sync-description">An update already running will finish. On a spoke, this pauses local background refresh; the hub keeps its own sync setting.</p>
@@ -296,6 +320,11 @@
           {:else if meta.id === "settings-activity"}
             <ActivitySettings
               activity={loaded.activity}
+              notifications={loaded.notifications}
+              onNotificationsUpdate={(notifications) => {
+                settings = { ...settings!, notifications };
+              }}
+              onRestarted={applyRestarted}
               owner={providerOwner}
               onUpdate={(activity) => {
                 settings = { ...settings!, activity };
@@ -413,9 +442,7 @@
               onUpdate={(fleet) => {
                 settings = { ...settings!, fleet };
               }}
-              onRestarted={(snapshot) => {
-                settings = { ...settings!, mcp: snapshot.mcp, fleet: snapshot.fleet };
-              }}
+              onRestarted={applyRestarted}
             />
           {:else if meta.id === "settings-mcp"}
             <MCPSettings
@@ -423,9 +450,7 @@
               onUpdate={(mcp) => {
                 settings = { ...settings!, mcp };
               }}
-              onRestarted={(snapshot) => {
-                settings = { ...settings!, mcp: snapshot.mcp, fleet: snapshot.fleet };
-              }}
+              onRestarted={applyRestarted}
             />
               {/if}
             </SettingsSection>

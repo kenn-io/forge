@@ -1,11 +1,12 @@
 <script lang="ts">
   import { Checkbox, SegmentedControl } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
-  import type { ActivitySettings as ActivitySettingsType } from "../../api/types.js";
+  import type { ActivitySettings as ActivitySettingsType, Settings } from "../../api/types.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { getStores } from "../../context.js";
   import { showFlash } from "../../stores/flash.svelte.js";
   import { SettingsWorkflow, settingsErrorMessage } from "../../stores/settings-workflow.js";
+  import RestartSetting from "./RestartSetting.svelte";
   import SettingsOwnerNotice from "./SettingsOwnerNotice.svelte";
   import type { SettingsOwner } from "./settingsOwnership.js";
 
@@ -15,10 +16,51 @@
   interface Props {
     activity: ActivitySettingsType;
     onUpdate: (activity: ActivitySettingsType) => void;
+    notifications?: NotificationSettings | undefined;
+    onNotificationsUpdate?: (notifications: NotificationSettings) => void;
+    onRestarted?: (settings: Settings) => void;
     owner?: SettingsOwner;
   }
 
-  let { activity, onUpdate, owner = "local" }: Props = $props();
+  type NotificationSettings = NonNullable<Settings["notifications"]>;
+
+  let {
+    activity,
+    onUpdate,
+    notifications,
+    onNotificationsUpdate = () => {},
+    onRestarted = () => {},
+    owner = "local",
+  }: Props = $props();
+
+  const NOTIFICATION_MODES: { value: NotificationSettings["mode"]; label: string }[] = [
+    { value: "on", label: "On" },
+    { value: "slower", label: "Slower" },
+    { value: "off", label: "Off" },
+  ];
+  let savingNotifications = $state(false);
+
+  function setNotificationMode(value: string): void {
+    const mode = NOTIFICATION_MODES.find((option) => option.value === value)?.value;
+    if (!mode || mode === notifications?.mode) return;
+    savingNotifications = true;
+    runtime.runCommand(
+      Effect.gen(function* () {
+        const workflow = yield* SettingsWorkflow;
+        return yield* workflow.persist(() => ({ notifications: { mode } }));
+      }).pipe(
+        Effect.matchEffect({
+          onFailure: (failure) => Effect.sync(() => showFlash(settingsErrorMessage(failure), { tone: "danger" })),
+          onSuccess: (settings) =>
+            Effect.sync(() => {
+              if (settings.notifications) onNotificationsUpdate(settings.notifications);
+            }),
+        }),
+        Effect.ensuring(Effect.sync(() => (savingNotifications = false))),
+      ),
+      { operation: "save notification settings", safeContext: {}, onFailure: () => {} },
+    );
+  }
 
   let saveVersion = 0;
   let confirmedActivity: ActivitySettingsType | undefined;
@@ -223,6 +265,35 @@
   </button>
 </div>
 
+{#if notifications}
+  <div class="notification-setting">
+    <div class="setting-row">
+      <div class="setting-copy">
+        <span class="setting-label">Notifications</span>
+        <span class="setting-description">
+          Off stops Forge's own provider checks after a restart. Saved notifications stay in Activity;
+          Hide notifications is a separate filter.
+        </span>
+      </div>
+      <div class="setting-control">
+        {#if notifications.mode !== "off"}
+          <span class="notification-interval">Every {notifications.sync_interval}</span>
+        {/if}
+        <SegmentedControl
+          options={NOTIFICATION_MODES}
+          value={notifications.mode}
+          onchange={setNotificationMode}
+          disabled={savingNotifications}
+          ariaLabel="Notifications"
+        />
+      </div>
+    </div>
+    {#if notifications.restart_required}
+      <RestartSetting {owner} {onRestarted} />
+    {/if}
+  </div>
+{/if}
+
 <div class="setting-row">
   <span class="setting-label">Use workspace activity for recency</span>
   <button
@@ -239,8 +310,14 @@
 <style>
   .filter-group { margin: 0; padding: 0; border: 0; min-width: 0; }
   .filter-options { display: flex; flex-wrap: wrap; gap: var(--space-4); padding-block: var(--space-3); }
-  .setting-row { display: flex; align-items: center; justify-content: space-between; min-height: 32px; }
+  .setting-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-5); min-height: 32px; }
   .setting-label { font-size: var(--font-size-md); color: var(--text-secondary); }
+  .notification-setting { display: flex; flex-direction: column; gap: var(--space-2); padding-block: var(--space-2); }
+  .notification-setting .setting-row { min-height: 44px; }
+  .setting-copy { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .setting-description { max-width: 64ch; color: var(--text-muted); font-size: var(--font-size-sm); line-height: 1.4; }
+  .setting-control { display: flex; flex: 0 0 auto; align-items: center; gap: var(--space-3); }
+  .notification-interval { color: var(--text-muted); font-size: var(--font-size-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .toggle-btn { cursor: pointer; padding: 0; background: none; }
   .toggle-track {
     display: block; width: 36px; height: 20px; border-radius: 10px;

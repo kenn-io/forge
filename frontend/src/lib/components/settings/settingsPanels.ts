@@ -39,9 +39,9 @@ export const SETTINGS_PANELS: SettingsPanelMeta[] = [
     label: "Sync",
     title: "Sync",
     group: "Providers",
-    description: "Background updates, airplane mode, and the hourly sync budget",
+    description: "How often Forge syncs, airplane mode, and the hourly budget",
     keywords:
-      "sync airplane mode slow internet bandwidth relay offline network budget ceiling quota rate limit requests hourly",
+      "sync interval cadence frequency every minutes branch history retention days default branch commits restart airplane mode slow internet bandwidth relay offline network budget ceiling quota rate limit requests hourly",
   },
   {
     id: "settings-pull-requests",
@@ -64,9 +64,9 @@ export const SETTINGS_PANELS: SettingsPanelMeta[] = [
     label: "Activity",
     title: "Activity feed defaults",
     group: "Workflow",
-    description: "Default activity feed filters",
+    description: "Default activity feed filters and notifications",
     keywords:
-      "activity feed defaults filters time range horizon closed merged bots item event types comments reviews commits force pushes notifications branch rollup",
+      "activity feed defaults filters time range horizon closed merged bots item event types comments reviews commits force pushes notifications polling slower off restart branch rollup",
   },
   {
     id: "settings-workspaces",
@@ -75,7 +75,7 @@ export const SETTINGS_PANELS: SettingsPanelMeta[] = [
     group: "Workspace",
     description: "Workspace behavior, list indicators, terminal and ACP appearance",
     keywords:
-      "workspace create pull request issue assign self assignee ownership agent status working approval input done lists activity terminal ACP harness chat appearance font size cursor scrollback ligatures retained sessions retention tmux graphics",
+      "workspace create pull request issue assign self assignee ownership branch names naming slug idle stop sessions hours adopt external outside agents agent status working approval input done lists activity terminal ACP harness chat appearance font size cursor scrollback ligatures retained sessions retention tmux graphics",
   },
   {
     id: "settings-kata-projects",

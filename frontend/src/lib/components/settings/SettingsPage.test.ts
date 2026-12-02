@@ -173,7 +173,7 @@ describe("SettingsPage", () => {
   it("keeps hub-owned spoke settings when an airplane mode save omits them", async () => {
     const local = { ...makeSettings(), provider_settings_loaded: false };
     local.fleet.role = "spoke";
-    const hub = { ...local, sync: { budget_per_hour: 2400 }, provider_settings_loaded: true };
+    const hub = { ...local, sync: { ...local.sync, budget_per_hour: 2400 }, provider_settings_loaded: true };
     loadLocalSettings.mockReturnValue(Effect.succeed(local));
     loadSettings.mockReturnValue(Effect.succeed(hub));
     persistSettings.mockReturnValue(Effect.succeed({ ...local, airplane_mode: true }));
@@ -194,7 +194,7 @@ describe("SettingsPage", () => {
     local.fleet.role = "spoke";
     local.fleet.restart_required = true;
     local.mcp = { ...local.mcp, enabled: true, restart_required: true, port: 9093 };
-    const hub = { ...local, sync: { budget_per_hour: 2400 } };
+    const hub = { ...local, sync: { ...local.sync, budget_per_hour: 2400 } };
     const restarted = {
       ...local,
       fleet: { ...local.fleet, restart_required: false },
@@ -212,6 +212,27 @@ describe("SettingsPage", () => {
     expect(screen.queryByText("Restart required")).toBeNull();
     await fireEvent.click(screen.getByRole("button", { name: /^Sync/ }));
     expect(((await screen.findByLabelText("Hourly sync budget")) as HTMLInputElement).value).toBe("2400");
+  });
+
+  it("refreshes Sync and Notifications after a local restart", async () => {
+    const settings = makeSettings();
+    settings.sync = { ...settings.sync, interval: "15m", restart_required: true };
+    settings.notifications = { mode: "off", sync_interval: "1h", restart_required: true };
+    const restarted = {
+      ...settings,
+      sync: { ...settings.sync, restart_required: false },
+      notifications: { ...settings.notifications, restart_required: false },
+    };
+    loadSettings.mockReturnValue(Effect.succeed(settings));
+    restartSettings.mockReturnValue(Effect.succeed(restarted));
+
+    render(SettingsRuntimeHarness, { props: { component: SettingsPage, componentProps: {} } });
+    await fireEvent.click(await screen.findByRole("button", { name: /^Sync/ }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Restart now" }));
+
+    await waitFor(() => expect(screen.queryByText("Applies after a restart.")).toBeNull());
+    expect(restartSettings).toHaveBeenCalledOnce();
+    expect(screen.getByRole("combobox", { name: "Sync every: 15 minutes" })).toBeTruthy();
   });
 
   it("offers restart after saving Fleet settings and clears the banner", async () => {

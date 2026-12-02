@@ -42,7 +42,17 @@ const initial: WorkspaceSettings = {
   default_sidebar_view: "diff",
   detail_session_placement: "bottom",
   show_agent_status_in_lists: false,
+  idle_runtime_stop_hours: 0,
+  adopt_external_agents: false,
+  issue_branch_style: "slug",
 };
+
+function renderWorkspaceSettings(onUpdate = vi.fn()) {
+  render(SettingsRuntimeHarness, {
+    props: { component: WorkspaceSettings, componentProps: { onUpdate } },
+  });
+  return onUpdate;
+}
 
 describe("WorkspaceSettings", () => {
   beforeEach(() => {
@@ -131,6 +141,52 @@ describe("WorkspaceSettings", () => {
     expect(onRoborevUpdate).toHaveBeenLastCalledWith({ init_managed_clones: false });
     expect(workspaceStore.current.getWorkspaceSettings()).toEqual(initial);
     expect(onUpdate).not.toHaveBeenCalled();
+  });
+
+  it("saves the issue branch name style", async () => {
+    const saved = { ...initial, issue_branch_style: "bare" as const };
+    mockPersistSettings.mockReturnValue(Effect.succeed({ workspaces: saved }));
+    const onUpdate = renderWorkspaceSettings();
+
+    await fireEvent.click(screen.getByRole("combobox", { name: "Branch names: kenn-forge/issue-123-fix-login" }));
+    await fireEvent.click(screen.getByRole("option", { name: "kenn-forge/issue-123" }));
+
+    await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
+    expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ workspaces: { issue_branch_style: "bare" } });
+    expect(onUpdate).toHaveBeenLastCalledWith(saved);
+  });
+
+  it("saves when idle sessions stop", async () => {
+    const saved = { ...initial, idle_runtime_stop_hours: 4 };
+    mockPersistSettings.mockReturnValue(Effect.succeed({ workspaces: saved }));
+    const onUpdate = renderWorkspaceSettings();
+
+    await fireEvent.click(screen.getByRole("combobox", { name: "Stop idle sessions after: Never" }));
+    await fireEvent.click(screen.getByRole("option", { name: "4 hours" }));
+
+    await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
+    expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ workspaces: { idle_runtime_stop_hours: 4 } });
+    expect(onUpdate).toHaveBeenLastCalledWith(saved);
+  });
+
+  it("shows an unlisted idle stop without saving it", async () => {
+    renderWorkspaceSettings();
+    workspaceStore.current.setWorkspaceSettings({ ...initial, idle_runtime_stop_hours: 36 });
+
+    expect(await screen.findByRole("combobox", { name: "Stop idle sessions after: 36 hours" })).toBeTruthy();
+    expect(mockPersistSettings).not.toHaveBeenCalled();
+  });
+
+  it("saves outside-agent adoption", async () => {
+    const saved = { ...initial, adopt_external_agents: true };
+    mockPersistSettings.mockReturnValue(Effect.succeed({ workspaces: saved }));
+    const onUpdate = renderWorkspaceSettings();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Adopt agents started outside Forge" }));
+
+    await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
+    expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ workspaces: { adopt_external_agents: true } });
+    expect(onUpdate).toHaveBeenLastCalledWith(saved);
   });
 
   it("saves the default sidebar view without changing automatic assignment", async () => {

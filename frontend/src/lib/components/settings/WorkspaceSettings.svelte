@@ -33,6 +33,22 @@ import DevboxSettings from "./DevboxSettings.svelte";
     { value: "top", label: "Top" },
     { value: "tab", label: "Same pane" },
   ];
+  const issueBranchStyleOptions: SelectDropdownOption[] = [
+    { value: "slug", label: "kenn-forge/issue-123-fix-login" },
+    { value: "bare", label: "kenn-forge/issue-123" },
+  ];
+  const IDLE_STOP_HOURS = [0, 1, 2, 4, 8, 12, 24];
+  // A saved value outside the list stays selectable as itself, so opening
+  // Settings never rewrites a hand-edited config.toml value.
+  const idleStopOptions: SelectDropdownOption[] = $derived(
+    (IDLE_STOP_HOURS.includes(workspaces.idle_runtime_stop_hours)
+      ? IDLE_STOP_HOURS
+      : [...IDLE_STOP_HOURS, workspaces.idle_runtime_stop_hours]
+    ).map((hours) => ({
+      value: String(hours),
+      label: hours === 0 ? "Never" : hours === 1 ? "1 hour" : `${hours} hours`,
+    })),
+  );
 
   function toggleListAgentStatus(): void {
     if (saving) return;
@@ -108,7 +124,14 @@ import DevboxSettings from "./DevboxSettings.svelte";
     );
   }
 
-  function saveWorkspaceChoice<K extends "default_sidebar_view" | "detail_session_placement">(
+  function saveWorkspaceChoice<
+    K extends
+      | "default_sidebar_view"
+      | "detail_session_placement"
+      | "issue_branch_style"
+      | "idle_runtime_stop_hours"
+      | "adopt_external_agents",
+  >(
     key: K,
     value: Settings["workspaces"][K],
   ): void {
@@ -206,6 +229,56 @@ import DevboxSettings from "./DevboxSettings.svelte";
       onclick={toggleAutoAssign}
       aria-label="Assign new workspace items to me"
       aria-pressed={workspaces.auto_assign_on_create}
+    >
+      <span class="toggle-track"><span class="toggle-thumb"></span></span>
+    </button>
+  </div>
+  <div class="setting-row">
+    <div class="setting-copy">
+      <span class="setting-label">Branch names</span>
+      <span class="setting-description">New issue workspaces only.</span>
+    </div>
+    <SelectDropdown
+      class="sidebar-view-select"
+      title="Branch names"
+      value={workspaces.issue_branch_style}
+      options={issueBranchStyleOptions}
+      disabled={saving}
+      align="end"
+      onchange={(value) =>
+        saveWorkspaceChoice("issue_branch_style", value as Settings["workspaces"]["issue_branch_style"])}
+    />
+  </div>
+  <div class="setting-row">
+    <div class="setting-copy">
+      <span class="setting-label">Stop idle sessions after</span>
+      <span class="setting-description">
+        Only workspaces whose sessions Forge owns. A pending approval or question is lost when its agent stops.
+      </span>
+    </div>
+    <SelectDropdown
+      class="sidebar-view-select"
+      title="Stop idle sessions after"
+      value={String(workspaces.idle_runtime_stop_hours)}
+      options={idleStopOptions}
+      disabled={saving}
+      onchange={(value) => saveWorkspaceChoice("idle_runtime_stop_hours", Number(value))}
+    />
+  </div>
+  <div class="setting-row">
+    <div class="setting-copy">
+      <span class="setting-label">Adopt agents started outside Forge</span>
+      <span class="setting-description">
+        An outside agent gets a workspace once its worktree holds the head of an open pull request.
+      </span>
+    </div>
+    <button
+      class={["toggle-btn", workspaces.adopt_external_agents && "toggle-on"]}
+      type="button"
+      disabled={saving}
+      onclick={() => saveWorkspaceChoice("adopt_external_agents", !workspaces.adopt_external_agents)}
+      aria-label="Adopt agents started outside Forge"
+      aria-pressed={workspaces.adopt_external_agents}
     >
       <span class="toggle-track"><span class="toggle-thumb"></span></span>
     </button>

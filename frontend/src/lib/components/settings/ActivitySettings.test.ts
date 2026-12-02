@@ -1,11 +1,12 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { Effect, Layer } from "effect";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import type { ActivitySettings as ActivitySettingsType } from "../../api/types.js";
+import type { ActivitySettings as ActivitySettingsType, Settings } from "../../api/types.js";
 
-const { mockHydrateDefaults, mockPersistSettings } = vi.hoisted(() => ({
+const { mockHydrateDefaults, mockPersistSettings, mockRestart } = vi.hoisted(() => ({
   mockHydrateDefaults: vi.fn(),
   mockPersistSettings: vi.fn(),
+  mockRestart: vi.fn(),
 }));
 
 vi.mock("../../context.js", async (importOriginal) => ({
@@ -21,6 +22,7 @@ vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
     ...actual,
     SettingsWorkflowLive: Layer.mock(actual.SettingsWorkflow)({
       persist: (request) => mockPersistSettings(request),
+      restart: Effect.suspend(() => mockRestart()),
     }),
   };
 });
@@ -45,11 +47,93 @@ const initial: ActivitySettingsType = {
   use_workspace_activity_for_recency: false,
 };
 
+type NotificationSettings = NonNullable<Settings["notifications"]>;
+
+const notificationsOn: NotificationSettings = { mode: "on", sync_interval: "1h", restart_required: false };
+
+function renderNotifications(notifications: NotificationSettings, props: Record<string, unknown> = {}) {
+  render(ActivitySettingsTestHarness, { props: { activity: initial, onUpdate: vi.fn(), notifications, ...props } });
+}
+
 describe("ActivitySettings", () => {
   afterEach(() => {
     cleanup();
     mockHydrateDefaults.mockReset();
     mockPersistSettings.mockReset();
+    mockRestart.mockReset();
+  });
+
+  it.each([
+    ["Off", "off", { mode: "off", sync_interval: "1h", restart_required: true }],
+    ["Slower", "slower", { mode: "slower", sync_interval: "6h", restart_required: true }],
+  ] as const)("saves notifications %s as its mode", async (label, mode, saved) => {
+    mockPersistSettings.mockReturnValue(Effect.succeed({ notifications: saved }));
+    renderNotifications(notificationsOn);
+
+    await fireEvent.click(screen.getByRole("radio", { name: label }));
+
+    await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
+    expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ notifications: { mode } });
+    expect(await screen.findByRole("button", { name: "Restart now" })).toBeTruthy();
+    expect(mockHydrateDefaults).not.toHaveBeenCalled();
+  });
+
+  it("saves notifications On and shows the interval the server keeps", async () => {
+    mockPersistSettings.mockReturnValue(
+      Effect.succeed({ notifications: { mode: "on", sync_interval: "30m", restart_required: true } }),
+    );
+    renderNotifications({ mode: "off", sync_interval: "30m", restart_required: false });
+    expect(screen.queryByText("Every 30m")).toBeNull();
+
+    await fireEvent.click(screen.getByRole("radio", { name: "On" }));
+
+    await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
+    expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ notifications: { mode: "on" } });
+    expect(await screen.findByText("Every 30m")).toBeTruthy();
+  });
+
+  it("shows a custom saved interval beside its mode", async () => {
+    mockPersistSettings.mockReturnValue(
+      Effect.succeed({ notifications: { mode: "slower", sync_interval: "6h", restart_required: true } }),
+    );
+    renderNotifications({ mode: "slower", sync_interval: "2h", restart_required: false });
+    expect(screen.getByText("Every 2h")).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "Slower" }).getAttribute("aria-checked")).toBe("true");
+
+    await fireEvent.click(screen.getByRole("radio", { name: "On" }));
+
+    await waitFor(() => expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ notifications: { mode: "on" } }));
+  });
+
+  it("keeps the saved mode when saving notifications fails", async () => {
+    mockPersistSettings.mockReturnValue(
+      Effect.fail({ _tag: "TransientTransportError", operation: "save settings", cause: new Error("save failed") }),
+    );
+    renderNotifications(notificationsOn);
+
+    await fireEvent.click(screen.getByRole("radio", { name: "Off" }));
+
+    await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
+    await waitFor(() => expect(screen.getByRole("radio", { name: "On" }).getAttribute("aria-checked")).toBe("true"));
+    expect(screen.queryByText("Applies after a restart.")).toBeNull();
+  });
+
+  it("restarts Forge from the notifications row", async () => {
+    const restarted = { notifications: { ...notificationsOn, mode: "off" as const } };
+    mockRestart.mockReturnValue(Effect.succeed(restarted));
+    const onRestarted = vi.fn();
+    renderNotifications({ mode: "off", sync_interval: "1h", restart_required: true }, { onRestarted });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Restart now" }));
+
+    await waitFor(() => expect(onRestarted).toHaveBeenCalledWith(restarted));
+  });
+
+  it("leaves a spoke's notification restart to its hub", () => {
+    renderNotifications({ mode: "off", sync_interval: "1h", restart_required: true }, { owner: "hub" });
+
+    expect(screen.getByText("Applies after the hub restarts.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
   });
 
   it("labels hub-owned activity policy", () => {

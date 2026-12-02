@@ -441,7 +441,26 @@ These filter defaults apply when you open Activity, and explicit filters in the
 URL take precedence. An empty `item_types` or `event_types` list selects none.
 The `commit` event filter controls default-branch commits, while PR commits
 stay part of their PR timeline. The retention limits control how much
-default-branch history Forge stores locally.
+default-branch history Forge stores locally. **Settings → Sync → Branch history
+kept** sets `default_branch_retention_days` without a restart; raising it does
+not bring back commits already removed.
+
+### Notifications
+
+Forge checks your provider for notification threads every hour and shows them
+in Activity. **Settings → Activity → Notifications** chooses On, Slower (every
+6 hours), or Off, and writes the `[notifications]` section:
+
+```toml
+[notifications]
+polling_enabled = false
+sync_interval = "1h"
+```
+
+Omitting `polling_enabled` means on. With it off, Forge makes no notification
+requests of its own; notifications already saved stay in Activity, and marking
+one read or done still reaches the provider. Both keys apply after a restart.
+The older `enabled` key is ignored.
 
 ## App modes
 
@@ -704,6 +723,7 @@ machines that are available. See
 By default, Forge tracks only workspaces you create inside Forge. To have Forge
 adopt an agent you started in an external terminal (including Herdr panes and
 T3 Code threads) once its Git worktree holds the head of an open pull request,
+turn on **Settings → Workspaces → Adopt agents started outside Forge**, or
 enable `adopt_external_agents`:
 
 ```toml
@@ -754,8 +774,8 @@ clean them up with plain `tmux ls` and `tmux kill-session`.
 
 Without tmux, such as on Windows, each workspace's agents and shells keep
 running until you delete the workspace, holding their consoles. To stop them in
-workspaces nobody has looked at for a set number of hours, configure an idle
-timeout:
+workspaces nobody has looked at for a set number of hours, choose **Settings →
+Workspaces → Stop idle sessions after**, or configure an idle timeout:
 
 ```toml
 [workspaces]
@@ -841,7 +861,8 @@ port = 8091
 base_path = "/"
 ```
 
-- `sync_interval` sets how often Forge refreshes providers.
+- `sync_interval` sets how often Forge refreshes providers. **Settings → Sync
+  → Sync every** writes it; restart Forge to apply it.
 - After a restart, accounts with rate tracking resume their schedule from their
   oldest healthy live repository's successful sync plus `sync_interval`, while
   overdue accounts and failed or never-synced repositories refresh at startup.

@@ -474,40 +474,42 @@ func TestHandleUpdateSettingsSerializesWithConfigReload(t *testing.T) {
 
 func TestHandleUpdateSettingsMergesWorkspaceFields(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
-	assert := assert.New(t)
-	req := require.New(t)
 	srv, _, cfgPath, _ := setupTestServerWithConfig(t)
-	srv.cfg.Workspaces.AutoAssignOnCreate = true
-	srv.cfg.Workspaces.ShowAgentStatusInLists = true
-	req.NoError(srv.cfg.Save(cfgPath))
+	{
+		assert := assert.New(t)
+		require := require.New(t)
+		srv.cfg.Workspaces.AutoAssignOnCreate = true
+		srv.cfg.Workspaces.ShowAgentStatusInLists = true
+		require.NoError(srv.cfg.Save(cfgPath))
 
-	defaultSidebarView := "item"
-	detailSessionPlacement := "right"
-	rr := testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", spokeapi.UpdateSettingsRequest{
-		Workspaces: &spokeapi.WorkspaceSettingsUpdate{
-			DefaultSidebarView:     &defaultSidebarView,
-			DetailSessionPlacement: &detailSessionPlacement,
-		},
-	})
+		defaultSidebarView := "item"
+		detailSessionPlacement := "right"
+		rr := testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", spokeapi.UpdateSettingsRequest{
+			Workspaces: &spokeapi.WorkspaceSettingsUpdate{
+				DefaultSidebarView:     &defaultSidebarView,
+				DetailSessionPlacement: &detailSessionPlacement,
+			},
+		})
 
-	req.Equal(http.StatusOK, rr.Code, rr.Body.String())
+		require.Equal(http.StatusOK, rr.Code, rr.Body.String())
 
-	cfg2, err := config.Load(cfgPath)
-	req.NoError(err)
-	assert.True(cfg2.Workspaces.AutoAssignOnCreate)
-	assert.True(cfg2.Workspaces.ShowAgentStatusInLists)
-	assert.Equal("item", cfg2.Workspaces.DefaultSidebarView)
-	assert.Equal("right", cfg2.Workspaces.DetailSessionPlacement)
-	rr = testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", spokeapi.UpdateSettingsRequest{
-		Workspaces: &spokeapi.WorkspaceSettingsUpdate{ShowAgentStatusInLists: new(false)},
-	})
-	req.Equal(http.StatusOK, rr.Code, rr.Body.String())
-	cfg2, err = config.Load(cfgPath)
-	req.NoError(err)
-	assert.False(cfg2.Workspaces.ShowAgentStatusInLists)
-	assert.True(cfg2.Workspaces.AutoAssignOnCreate)
-	assert.Equal("item", cfg2.Workspaces.DefaultSidebarView)
-	assert.Equal("right", cfg2.Workspaces.DetailSessionPlacement)
+		cfg2, err := config.Load(cfgPath)
+		require.NoError(err)
+		assert.True(cfg2.Workspaces.AutoAssignOnCreate)
+		assert.True(cfg2.Workspaces.ShowAgentStatusInLists)
+		assert.Equal("item", cfg2.Workspaces.DefaultSidebarView)
+		assert.Equal("right", cfg2.Workspaces.DetailSessionPlacement)
+		rr = testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", spokeapi.UpdateSettingsRequest{
+			Workspaces: &spokeapi.WorkspaceSettingsUpdate{ShowAgentStatusInLists: new(false)},
+		})
+		require.Equal(http.StatusOK, rr.Code, rr.Body.String())
+		cfg2, err = config.Load(cfgPath)
+		require.NoError(err)
+		assert.False(cfg2.Workspaces.ShowAgentStatusInLists)
+		assert.True(cfg2.Workspaces.AutoAssignOnCreate)
+		assert.Equal("item", cfg2.Workspaces.DefaultSidebarView)
+		assert.Equal("right", cfg2.Workspaces.DetailSessionPlacement)
+	}
 
 	for _, tc := range []struct {
 		name  string
@@ -516,31 +518,31 @@ func TestHandleUpdateSettingsMergesWorkspaceFields(t *testing.T) {
 	}{
 		{"idle", `{"workspaces":{"idle_runtime_stop_hours":2}}`, func(t *testing.T, r spokeapi.SettingsResponse, c *config.Config) {
 			t.Helper()
-			req := require.New(t)
-			req.Equal(2, c.Workspaces.IdleRuntimeStopHours)
-			req.Equal(2, r.Workspaces.IdleRuntimeStopHours)
+			require := require.New(t)
+			require.Equal(2, c.Workspaces.IdleRuntimeStopHours)
+			require.Equal(2, r.Workspaces.IdleRuntimeStopHours)
 		}},
 		{"adopt", `{"workspaces":{"adopt_external_agents":true}}`, func(t *testing.T, r spokeapi.SettingsResponse, c *config.Config) {
 			t.Helper()
-			req := require.New(t)
-			req.True(c.Workspaces.AdoptExternalAgents)
-			req.True(r.Workspaces.AdoptExternalAgents)
+			require := require.New(t)
+			require.True(c.Workspaces.AdoptExternalAgents)
+			require.True(r.Workspaces.AdoptExternalAgents)
 		}},
 		{"branch", `{"workspaces":{"issue_branch_style":"bare"}}`, func(t *testing.T, r spokeapi.SettingsResponse, c *config.Config) {
 			t.Helper()
-			req := require.New(t)
-			req.Equal("bare", c.IssueWorkspaceBranchStyle)
-			req.Equal("bare", r.Workspaces.IssueBranchStyle)
+			require := require.New(t)
+			require.Equal("bare", c.IssueWorkspaceBranchStyle)
+			require.Equal("bare", r.Workspaces.IssueBranchStyle)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			req := require.New(t)
+			require := require.New(t)
 			response := testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", json.RawMessage(tc.body))
-			req.Equal(http.StatusOK, response.Code, response.Body.String())
+			require.Equal(http.StatusOK, response.Code, response.Body.String())
 			var result spokeapi.SettingsResponse
-			req.NoError(json.NewDecoder(response.Body).Decode(&result))
+			require.NoError(json.NewDecoder(response.Body).Decode(&result))
 			cfg, err := config.Load(cfgPath)
-			req.NoError(err)
+			require.NoError(err)
 			tc.check(t, result, cfg)
 		})
 	}

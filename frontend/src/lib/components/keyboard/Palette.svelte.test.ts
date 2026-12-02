@@ -572,6 +572,7 @@ describe("Palette", () => {
     const input = screen.getByRole("textbox", { name: "Search command palette" });
     await fireEvent.input(input, { target: { value: "cache" } });
     await waitFor(() => expect(screen.getByText("Searching pull requests...")).toBeTruthy());
+    expect(screen.getAllByText("Cache issue").length).toBeGreaterThan(0);
     response.resolve([pull]);
     await waitFor(() => expect(screen.getAllByText("Cache repair").length).toBeGreaterThan(0));
     await fireEvent.keyDown(input, { key: "Enter" });

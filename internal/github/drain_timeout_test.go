@@ -75,8 +75,7 @@ func TestDrainFreshnessProbeRecordsTimeout(t *testing.T) { //nolint:paralleltest
 	}
 }
 
-func TestDrainTimeoutFollowsRenamedRepository(t *testing.T) { //nolint:paralleltest // Changes the background timeout.
-	shortenBackgroundResponseTimeout(t)
+func TestDrainTimeoutFollowsRenamedRepository(t *testing.T) {
 	for _, pinned := range []bool{false, true} {
 		t.Run(fmt.Sprintf("pinned=%t", pinned), func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -106,7 +105,6 @@ func TestDrainTimeoutFollowsRenamedRepository(t *testing.T) { //nolint:parallelt
 			require.Equal(t, "new", resolved.Name)
 			err = fmt.Errorf("no provider response headers: %w", context.DeadlineExceeded)
 			recordRepoResponseTimeout(withDrainRepoTimeout(ctx, resolved), err)
-			require.True(t, repoTimedOut(withDrainRepoTimeout(ctx, resolved), err))
 			results := []RepoSyncResult{repoResult(repo)}
 			var message, ceilingKey, ceilingReset string
 			var code SyncErrorCode
@@ -219,8 +217,6 @@ func TestRunOnceReportsProviderTimeouts(t *testing.T) { //nolint:paralleltest //
 
 func TestRunOnceSilentHostDoesNotHoldWorkersFromHealthyHost(t *testing.T) { //nolint:paralleltest // Changes the background timeout.
 	shortenBackgroundResponseTimeout(t)
-	var stall atomic.Bool
-	stall.Store(true)
 	var exited, atHealthy, healthySame atomic.Int32
 	atHealthy.Store(-1)
 	var calls [6]atomic.Int32
@@ -230,15 +226,11 @@ func TestRunOnceSilentHostDoesNotHoldWorkersFromHealthyHost(t *testing.T) { //no
 		for i := range calls {
 			if p == fmt.Sprintf("/api/v3/repos/acme/silent%d", i) {
 				calls[i].Add(1)
-				if stall.Load() {
-					select {
-					case <-r.Context().Done():
-					case <-release:
-					}
-					exited.Add(1)
-					return
+				select {
+				case <-r.Context().Done():
+				case <-release:
 				}
-				_, _ = fmt.Fprintf(w, `{"id":%d,"name":"silent%d","owner":{"login":"acme"}}`, i+10, i)
+				exited.Add(1)
 				return
 			}
 		}
@@ -280,7 +272,7 @@ func TestRunOnceSilentHostDoesNotHoldWorkersFromHealthyHost(t *testing.T) { //no
 	}
 }
 
-func TestRunOnceArchivedTimeoutDoesNotSkipOtherRepos(t *testing.T) { //nolint:paralleltest // Changes the background timeout.
+func TestRunOnceArchivedSilentHostCostsOneWait(t *testing.T) { //nolint:paralleltest // Changes the background timeout.
 	shortenBackgroundResponseTimeout(t)
 	var stall atomic.Bool
 	stall.Store(true)
@@ -290,20 +282,16 @@ func TestRunOnceArchivedTimeoutDoesNotSkipOtherRepos(t *testing.T) { //nolint:pa
 		for i := range calls {
 			if r.URL.Path == fmt.Sprintf("/api/v3/repos/acme/silent%d", i) {
 				calls[i].Add(1)
-				if stall.Load() && i == 0 {
+				if stall.Load() {
 					select {
 					case <-r.Context().Done():
 					case <-release:
 					}
 					return
 				}
-				_, _ = fmt.Fprintf(w, `{"id":%d,"name":"silent%d","owner":{"login":"acme"},"archived":%t}`, i+10, i, i != 1)
+				_, _ = fmt.Fprintf(w, `{"id":%d,"name":"silent%d","owner":{"login":"acme"},"archived":true}`, i+10, i)
 				return
 			}
-		}
-		if r.URL.Path == "/api/v3/repositories/11" {
-			_, _ = w.Write([]byte(`{"id":11,"name":"silent1","owner":{"login":"acme"},"archived":false}`))
-			return
 		}
 		if r.URL.Path == "/api/v3/repos/acme/healthy" || r.URL.Path == "/api/v3/repositories/2" {
 			_, _ = w.Write([]byte(`{"id":2,"name":"healthy","owner":{"login":"acme"}}`))
@@ -328,15 +316,11 @@ func TestRunOnceArchivedTimeoutDoesNotSkipOtherRepos(t *testing.T) { //nolint:pa
 	syncer.SetOnSyncCompleted(func(got []RepoSyncResult) { results = got })
 	t.Cleanup(syncer.Stop)
 	syncer.RunOnce(t.Context())
-	for i := range calls {
-		require.Positive(t, calls[i].Load())
-	}
+	require.EqualValues(t, 1, calls[0].Load()+calls[1].Load()+calls[2].Load())
 	require.Len(t, syncer.Status().RepoErrors, 1)
 	require.Contains(t, syncer.Status().RepoErrors[0].Error, "no provider response headers")
-	require.Len(t, results, 2)
-	for _, result := range results {
-		require.Empty(t, result.Error)
-	}
+	require.Len(t, results, 1)
+	require.Empty(t, results[0].Error)
 	stall.Store(false)
 	syncer.RunOnce(t.Context())
 	require.Empty(t, syncer.Status().RepoErrors)

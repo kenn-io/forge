@@ -188,7 +188,7 @@ func (s *Syncer) probeFreshness(ctx context.Context, targets []freshnessTarget, 
 			first := &atomic.Pointer[error]{}
 			batchCtx = context.WithValue(batchCtx, repoResponseTimeoutKey{}, first)
 			err := fetch(batchCtx)
-			if err != nil && repoTimedOut(batchCtx, err) {
+			if err != nil && first.Load() != nil {
 				for _, ref := range batch {
 					recordRepoResponseTimeout(withDrainRepoTimeout(ctx, g.repos[ref]), err)
 				}

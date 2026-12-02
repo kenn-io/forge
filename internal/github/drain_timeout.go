@@ -36,14 +36,11 @@ func withDrainRepoTimeout(ctx context.Context, repo RepoRef) context.Context {
 
 // Move a route-only entry to the provider key once identity resolution succeeds.
 func promoteDrainRepoTimeout(ctx context.Context, repo RepoRef) {
-	timeouts, ok := ctx.Value(drainTimeoutsKey{}).(*sync.Map)
-	if !ok {
-		return
-	}
 	entry, ok := ctx.Value(drainTimeoutEntryKey{}).(*drainTimeout)
 	if !ok {
 		return
 	}
+	timeouts := ctx.Value(drainTimeoutsKey{}).(*sync.Map)
 	oldKey, newKey := mergeQueueRepoKey(entry.repo), mergeQueueRepoKey(repo)
 	entry.resolved.Store(&repo)
 	if oldKey != newKey {
@@ -98,13 +95,4 @@ func (s *Syncer) recordDrainTimeouts(ctx context.Context, state *runState, resul
 		}
 		return true
 	})
-}
-
-func repoTimedOut(ctx context.Context, err error) bool {
-	first, ok := ctx.Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error])
-	if !ok {
-		return false
-	}
-	timeout := first.Load()
-	return timeout != nil && errors.Is(err, *timeout)
 }

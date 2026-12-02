@@ -113,7 +113,10 @@
     runtime.runCommand(
       Effect.gen(function* () {
         const workflow = yield* SettingsWorkflow;
-        return yield* workflow.persist(() => ({ activity: updated }));
+        const changes = Object.fromEntries(
+          Object.entries(updated).filter(([key, value]) => value !== previous[key as keyof ActivitySettingsType]),
+        ) as Partial<ActivitySettingsType>;
+        return yield* workflow.persistActivity(changes);
       }).pipe(
         Effect.matchEffect({
           onFailure: (failure) =>

@@ -29,6 +29,44 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it.layer(SettingsTestLayer, { buildPerTest: true })("activity saves", (it) => {
+  it.effect("preserves changes queued by separate settings panels", () =>
+    Effect.gen(function* () {
+      let settings = makeSettings();
+      let release!: () => void;
+      let started!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const firstStarted = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      let writes = 0;
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        if (request.method === "PUT") {
+          const body = await request.json();
+          if (++writes === 1) {
+            started();
+            await gate;
+          }
+          settings = { ...settings, activity: body.activity };
+        }
+        return Response.json(settings);
+      });
+      const workflow = yield* SettingsWorkflow;
+      const first = yield* Effect.forkChild(workflow.persistActivity({ default_branch_retention_days: 180 }));
+      yield* Effect.promise(() => firstStarted);
+      const second = yield* Effect.forkChild(workflow.persistActivity({ hide_bots: true }));
+      release();
+      yield* Fiber.join(first);
+      yield* Fiber.join(second);
+      assert.strictEqual(settings.activity.default_branch_retention_days, 180);
+      assert.isTrue(settings.activity.hide_bots);
+    }),
+  );
+});
+
 it.layer(SettingsTestLayer, { excludeTestServices: true })("restart", (it) => {
   it.effect(
     "reconnects after restart",

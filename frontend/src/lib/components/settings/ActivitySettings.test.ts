@@ -22,6 +22,7 @@ vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
     ...actual,
     SettingsWorkflowLive: Layer.mock(actual.SettingsWorkflow)({
       persist: (request) => mockPersistSettings(request),
+      persistActivity: (changes) => mockPersistSettings(() => ({ activity: { ...initial, ...changes } })),
       restart: Effect.suspend(() => mockRestart()),
     }),
   };

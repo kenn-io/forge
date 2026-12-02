@@ -49,12 +49,14 @@
     ).map((days) => ({ value: String(days), label: days === 1 ? "1 day" : `${days} days` })),
   );
 
-  function persist(request: UpdateSettingsRequest): void {
+  function persist(request: UpdateSettingsRequest, retentionDays?: number): void {
     saving = true;
     runtime.runCommand(
       Effect.gen(function* () {
         const workflow = yield* SettingsWorkflow;
-        return yield* workflow.persist(() => request);
+        return retentionDays === undefined
+          ? yield* workflow.persist(() => request)
+          : yield* workflow.persistActivity({ default_branch_retention_days: retentionDays });
       }).pipe(
         Effect.matchEffect({
           onFailure: (failure) => Effect.sync(() => showFlash(settingsErrorMessage(failure), { tone: "danger" })),
@@ -74,7 +76,7 @@
   function saveRetention(value: string): void {
     const days = Number(value);
     if (days === activity.default_branch_retention_days) return;
-    persist({ activity: { ...activity, default_branch_retention_days: days } });
+    persist({}, days);
   }
 </script>
 

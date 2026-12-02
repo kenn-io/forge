@@ -1169,18 +1169,18 @@ type WorktreeLink struct {
 
 // RateLimit tracks per-host API rate limit state.
 type RateLimit struct {
-	ID              int64
-	Platform        string
-	PlatformHost    string
-	RatePrincipal   string
-	APIType         string
-	RequestsHour    int
-	HourStart       time.Time
-	RateRemaining   int
-	RateLimit       int
-	RateResetAt     *time.Time
-	ThrottleRetryAt *time.Time
-	UpdatedAt       time.Time
+	ID            int64
+	Platform      string
+	PlatformHost  string
+	RatePrincipal string
+	APIType       string
+	RequestsHour  int
+	HourStart     time.Time
+	RateRemaining int
+	RateLimit     int
+	RateResetAt   *time.Time
+	ThrottleAt    *time.Time
+	UpdatedAt     time.Time
 }
 
 // ActivityItem represents one row in the unified activity feed.

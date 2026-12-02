@@ -152,14 +152,16 @@ func TestGiteaLike429IsRecheckedAfterQuotaWait(t *testing.T) {
 func TestReleaseThrottleStopsBackgroundRepositoryReads(t *testing.T) {
 	for _, kind := range []platform.Kind{platform.KindForgejo, platform.KindGitea} {
 		for _, tc := range []struct {
-			name        string
-			status      int
-			foreground  bool
-			userRefresh bool
-			elapsed     bool
-			wantLater   bool
+			name          string
+			status        int
+			foreground    bool
+			userRefresh   bool
+			elapsed       bool
+			labelThrottle bool
+			wantLater     bool
 		}{
 			{name: "background throttle", status: http.StatusTooManyRequests},
+			{name: "label throttle", status: http.StatusTooManyRequests, labelThrottle: true},
 			{name: "ordinary error", status: http.StatusInternalServerError, wantLater: true},
 			{name: "elapsed throttle", status: http.StatusTooManyRequests, elapsed: true, wantLater: true},
 			{name: "foreground throttle", status: http.StatusTooManyRequests, foreground: true, wantLater: true},
@@ -176,6 +178,10 @@ func TestReleaseThrottleStopsBackgroundRepositoryReads(t *testing.T) {
 					case "/api/v1/repos/owner/repo":
 						_, _ = w.Write([]byte(`{"id":1,"name":"repo","full_name":"owner/repo","owner":{"id":2,"login":"owner"}}`))
 					case "/api/v1/repos/owner/repo/releases":
+						if tc.labelThrottle {
+							_, _ = w.Write([]byte(`[]`))
+							return
+						}
 						if tc.elapsed {
 							w.Header().Set("Retry-After", "0")
 						} else {
@@ -185,6 +191,11 @@ func TestReleaseThrottleStopsBackgroundRepositoryReads(t *testing.T) {
 					default:
 						if strings.HasSuffix(r.URL.Path, "/labels") {
 							labels.Add(1)
+							if tc.labelThrottle {
+								w.Header().Set("Retry-After", "120")
+								http.Error(w, "unavailable", tc.status)
+								return
+							}
 						}
 						if strings.HasSuffix(r.URL.Path, "/pulls") {
 							pulls.Add(1)
@@ -205,13 +216,16 @@ func TestReleaseThrottleStopsBackgroundRepositoryReads(t *testing.T) {
 					_ = syncer.syncRepo(t.Context(), repo)
 				} else {
 					work, state := newThrottleTestWork([]RepoRef{repo})
-					ctx := t.Context()
+					ctx := WithSyncBudget(t.Context())
 					if tc.userRefresh {
 						ctx = WithUserRefresh(ctx)
 					}
 					syncer.runWorker(ctx, work, state)
 				}
-				if tc.wantLater {
+				if tc.labelThrottle {
+					assert.EqualValues(t, 1, labels.Load())
+					assert.Zero(t, pulls.Load())
+				} else if tc.wantLater {
 					assert.Positive(t, labels.Load())
 					assert.Positive(t, pulls.Load())
 				} else {

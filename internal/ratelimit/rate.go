@@ -89,8 +89,8 @@ func (rt *RateTracker) hydrate() {
 	if err != nil || row == nil {
 		return
 	}
-	if row.ThrottleRetryAt != nil && time.Now().Before(*row.ThrottleRetryAt) {
-		rt.throttleUntil = row.ThrottleRetryAt.UTC()
+	if row.ThrottleAt != nil && time.Now().Before(*row.ThrottleAt) {
+		rt.throttleUntil = row.ThrottleAt.UTC()
 	}
 	if row.RateResetAt != nil {
 		if !time.Now().Before(*row.RateResetAt) {
@@ -459,10 +459,7 @@ func (rt *RateTracker) Flush() {
 	if rt.resetAt != nil {
 		resetAt = new(*rt.resetAt)
 	}
-	var throttleRetryAt *time.Time
-	if time.Now().Before(rt.throttleUntil) {
-		throttleRetryAt = new(rt.throttleUntil)
-	}
+	throttleUntil := rt.throttleUntil
 	rt.mu.Unlock()
 
 	err := rt.db.UpsertPlatformRateLimit(
@@ -481,10 +478,8 @@ func (rt *RateTracker) Flush() {
 			"host", rt.platformHost, "err", err,
 		)
 	}
-	if throttleRetryAt != nil {
-		if err := rt.db.UpsertThrottleDeadline(rt.platform, rt.platformHost, rt.ratePrincipal, rt.apiType, *throttleRetryAt); err != nil {
-			slog.Warn("persist throttle deadline failed", "host", rt.platformHost, "err", err)
-		}
+	if err := rt.db.UpsertThrottleDeadline(rt.platform, rt.platformHost, rt.ratePrincipal, rt.apiType, throttleUntil); err != nil {
+		slog.Warn("persist throttle deadline failed", "host", rt.platformHost, "err", err)
 	}
 }
 

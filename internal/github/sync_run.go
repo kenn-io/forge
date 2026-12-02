@@ -317,7 +317,7 @@ func (s *Syncer) runWorker(
 		s.nativeStackResults.Delete(nativeResultKey)
 		resolved := repo
 		repoCtx, observed := withListETagObservations(withUserRefreshForRepo(ctx, repo))
-		err := s.syncRepoResolving(repoCtx, repo, &resolved, repoCtx.Value(userRefreshKey{}) == nil)
+		err := s.syncRepoResolving(repoCtx, repo, &resolved)
 		if nativeResult, ok := s.nativeStackResults.LoadAndDelete(nativeResultKey); ok {
 			state.results[item.index].GitHubNativeStacks = nativeResult.(*GitHubNativeStackSyncResult)
 		}

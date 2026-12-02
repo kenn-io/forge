@@ -1477,7 +1477,8 @@ func TestArchiveAdmissionUsesThrottleAndQuotaDeadlines(t *testing.T) {
 	require.NoError(err)
 	assert.False(admission.Allowed)
 	require.NotNil(admission.RetryAt)
-	assert.Equal(reset, *admission.RetryAt)
+	assert.Equal(now.Add(time.Minute), *admission.RetryAt)
+	assert.Equal("provider rate reserve reached", admission.Detail)
 }
 
 func TestGitHubArchiveAdmissionUsesCredentialRESTAndGraphQLPools(t *testing.T) {

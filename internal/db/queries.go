@@ -4719,7 +4719,7 @@ func (d *DB) GetPlatformRateLimit(
 	).Scan(
 		&r.ID, &r.Platform, &r.PlatformHost, &r.RatePrincipal, &r.APIType,
 		&r.RequestsHour, &r.HourStart, &r.RateRemaining, &r.RateLimit,
-		&r.RateResetAt, &r.ThrottleRetryAt, &r.UpdatedAt,
+		&r.RateResetAt, &r.ThrottleAt, &r.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil

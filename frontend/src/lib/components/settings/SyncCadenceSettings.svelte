@@ -47,7 +47,7 @@
     (RETENTION_DAYS.includes(branch_retention_days)
       ? RETENTION_DAYS
       : [...RETENTION_DAYS, branch_retention_days]
-    ).map((days) => ({ value: String(days), label: days === 1 ? "1 day" : `${days} days` })),
+    ).map((days) => ({ value: String(days), label: `${days} days` })),
   );
 
   function persist(request: UpdateSettingsRequest): void {

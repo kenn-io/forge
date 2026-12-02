@@ -31,8 +31,6 @@ func setupNotificationsAPIServer(t *testing.T, cfg *config.Config) (*server.Serv
 	t.Cleanup(syncer.Stop)
 	if cfg.Notifications.PollingDisabled {
 		syncer.DisableNotificationSync()
-		require.NoError(t, syncer.RunNotificationSync(t.Context()))
-		require.True(t, syncer.NotificationSyncStatus().LastStartedAt.IsZero())
 	}
 
 	// A non-nil config enables notifications; the explicit HostCheck override

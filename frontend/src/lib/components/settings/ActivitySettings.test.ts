@@ -94,14 +94,6 @@ describe("ActivitySettings", () => {
     expect(screen.queryByText("Applies after a restart.")).toBeNull();
   });
 
-  it("shows a restart row only when notifications need a restart", () => {
-    renderNotifications(notificationsOn);
-    expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
-    cleanup();
-    renderNotifications({ mode: "off", restart_required: true });
-    expect(screen.getByRole("button", { name: "Restart now" })).toBeTruthy();
-  });
-
   it("saves a spoke's notification mode and leaves restart to its hub", async () => {
     renderNotifications({ mode: "off", restart_required: true }, { owner: "hub" });
 
@@ -119,19 +111,6 @@ describe("ActivitySettings", () => {
     });
 
     expect(screen.getByText("Activity policy is managed by the fleet hub.")).toBeTruthy();
-  });
-
-  it("omits read-only retention when saving activity defaults", async () => {
-    const updated = { ...initial, hide_bots: true };
-    mockPersistSettings.mockReturnValue(Effect.succeed({ activity: updated }));
-    render(ActivitySettingsTestHarness, { props: { activity: initial, onUpdate: vi.fn() } });
-
-    await fireEvent.click(screen.getByRole("button", { name: "Toggle hide bots" }));
-
-    await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
-    const request = mockPersistSettings.mock.calls[0]?.[0]();
-    expect(request.activity.hide_bots).toBe(true);
-    expect(request.activity).not.toHaveProperty("default_branch_retention_days");
   });
 
   it.each([

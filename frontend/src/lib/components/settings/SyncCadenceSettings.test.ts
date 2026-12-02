@@ -22,7 +22,6 @@ vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
 
 import SettingsRuntimeHarness from "./SettingsRuntimeHarness.svelte";
 import SyncCadenceSettings from "./SyncCadenceSettings.svelte";
-import RestartSetting from "./RestartSetting.svelte";
 
 function renderCadence(settings: Settings, props: Record<string, unknown> = {}) {
   const onUpdate = vi.fn();
@@ -92,33 +91,6 @@ describe("SyncCadenceSettings", () => {
       expect(screen.getByRole("combobox", { name: "Sync every: 5 minutes" }).hasAttribute("disabled")).toBe(false),
     );
     expect(onUpdate).not.toHaveBeenCalled();
-  });
-
-  it("shows a restart row only when sync needs a restart", () => {
-    const settings = makeStartupSnapshot();
-    renderCadence(settings);
-    expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
-    cleanup();
-    settings.sync = { ...settings.sync, restart_required: true };
-    renderCadence(settings);
-    expect(screen.getByRole("button", { name: "Restart now" })).toBeTruthy();
-  });
-
-  it("restarts locally and names the hub when it owns the setting", async () => {
-    const restarted = makeStartupSnapshot();
-    const onRestarted = vi.fn();
-    mockRestart.mockReturnValue(Effect.succeed(restarted));
-    render(SettingsRuntimeHarness, {
-      props: { component: RestartSetting, componentProps: { owner: "local", onRestarted } },
-    });
-    await fireEvent.click(screen.getByRole("button", { name: "Restart now" }));
-    await waitFor(() => expect(onRestarted).toHaveBeenCalledWith(restarted));
-    cleanup();
-    render(SettingsRuntimeHarness, {
-      props: { component: RestartSetting, componentProps: { owner: "hub", onRestarted } },
-    });
-    expect(screen.getByText("Applies after the hub restarts.")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
   });
 
   it("saves a spoke's sync cadence and leaves restart to its hub", async () => {

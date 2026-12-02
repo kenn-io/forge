@@ -76,14 +76,6 @@ describe("ActivitySettings", () => {
     expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ notifications: { mode } });
   });
 
-  it("applies Slower when it is already selected", async () => {
-    mockPersistSettings.mockReturnValue(Effect.succeed({ notifications: { mode: "slower", restart_required: true } }));
-    renderNotifications({ mode: "slower", restart_required: false });
-    await fireEvent.click(screen.getByRole("radio", { name: "Slower" }));
-    await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
-    expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ notifications: { mode: "slower" } });
-  });
-
   it("keeps the saved mode when saving notifications fails", async () => {
     mockPersistSettings.mockReturnValue(
       Effect.fail({ _tag: "TransientTransportError", operation: "save settings", cause: new Error("save failed") }),

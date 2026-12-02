@@ -3574,7 +3574,7 @@ func TestAddAndRefreshPRWorktreeFastForwardLocalBaseBranch(t *testing.T) {
 	assert.Equal(secondBaseSHA, localBaseSHA)
 }
 
-func TestAddAndRefreshPRWorktreeRecoverForcePushedBaseBranch(t *testing.T) {
+func TestAddAndRefreshPRWorktreeRecoversForcePushedBaseAndFetchLocks(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
 	const branch = "feature/base-sync"
@@ -3614,7 +3614,6 @@ func TestAddAndRefreshPRWorktreeRecoverForcePushedBaseBranch(t *testing.T) {
 		t, cloneDir, "rev-parse", "refs/kenn-forge/base-backups/"+originalSHA,
 	))))
 
-	// Recover reported fetch locks.
 	// Preserve local-only commits too, without touching the workspace's work.
 	localSHA := strings.TrimSpace(string(runWorkspaceTestGit(
 		t, cloneDir, "-c", "user.name=Test", "-c", "user.email=test@example.com",

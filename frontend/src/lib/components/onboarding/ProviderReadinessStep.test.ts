@@ -15,7 +15,6 @@ const callbacks = {
   retryError: null,
   onContinueGitHub: vi.fn(),
   onCheckAgain: vi.fn(),
-  onOpenSettings: vi.fn(),
   onChooseRepositories: vi.fn(),
 };
 

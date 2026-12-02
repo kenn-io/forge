@@ -17,7 +17,6 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -1084,12 +1083,12 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 
 	if syncer != nil && !opts.DisableSync {
 		backgroundLoops.start(func(runCtx context.Context) {
-			pauseUntil, err := initializeProviderRepositories(runCtx, srv, syncer, database, "", "")
+			pauseUntil, err := initializeProviderRepositories(runCtx, srv, syncer, database)
 			if err != nil {
 				slog.Warn("initialize provider repositories", "err", err)
 			}
 			syncer.Start(runCtx)
-			retryProviderRepositories(runCtx, srv, syncer, database, pauseUntil, "", "")
+			retryProviderRepositories(runCtx, srv, syncer, database, pauseUntil)
 		})
 		for _, loop := range hostRecoveryLoops {
 			backgroundLoops.start(loop)
@@ -1122,52 +1121,25 @@ func resolveStartedProviderHost(
 	kind platform.Kind,
 	host string,
 ) {
-	pauseUntil, err := initializeProviderRepositories(ctx, srv, syncer, database, kind, host)
+	pauseUntil, err := initializeProviderRepositories(ctx, srv, syncer, database)
 	if err != nil {
 		slog.Warn("resolve repositories of started provider host", "platform", kind, "host", host, "err", err)
 	}
-	retryProviderRepositories(ctx, srv, syncer, database, pauseUntil, kind, host)
+	retryProviderRepositories(ctx, srv, syncer, database, pauseUntil)
 }
 
-// initializeProviderRepositories resolves the configured repositories. A
-// non-empty host limits resolution to that host and keeps every other tracked
-// repository as it is.
-func initializeProviderRepositories(
-	ctx context.Context,
-	srv *server.Server,
-	syncer *ghclient.Syncer,
-	database *db.DB,
-	kind platform.Kind,
-	host string,
-) (time.Time, error) {
+func initializeProviderRepositories(ctx context.Context, srv *server.Server, syncer *ghclient.Syncer, database *db.DB) (time.Time, error) {
 	var pauseUntil time.Time
 	err := srv.InitializeProviderRepositories(ctx, func(resolveCtx context.Context, current *config.Config) []ghclient.RepoRef {
-		if host == "" {
-			return resolveProviderRepos(resolveCtx, current, syncer.SyncRegistry(), database, syncer.GitHubRouters(), &pauseUntil)
-		}
-		current.Repos = slices.DeleteFunc(current.Repos, func(repo config.Repo) bool {
-			return repo.PlatformOrDefault() != string(kind) || !strings.EqualFold(repo.PlatformHostOrDefault(), host)
-		})
-		refs := slices.DeleteFunc(syncer.TrackedRepos(), func(repo ghclient.RepoRef) bool {
-			return repo.Platform == kind && strings.EqualFold(repo.PlatformHost, host)
-		})
-		return append(refs, resolveProviderRepos(resolveCtx, current, syncer.SyncRegistry(), database, syncer.GitHubRouters(), &pauseUntil)...)
+		return resolveProviderRepos(resolveCtx, current, syncer.SyncRegistry(), database, syncer.GitHubRouters(), &pauseUntil)
 	})
 	return pauseUntil, err
 }
 
-func retryProviderRepositories(
-	ctx context.Context,
-	srv *server.Server,
-	syncer *ghclient.Syncer,
-	database *db.DB,
-	pauseUntil time.Time,
-	kind platform.Kind,
-	host string,
-) {
+func retryProviderRepositories(ctx context.Context, srv *server.Server, syncer *ghclient.Syncer, database *db.DB, pauseUntil time.Time) {
 	for !pauseUntil.IsZero() && waitUntil(ctx, pauseUntil) {
 		var err error
-		pauseUntil, err = initializeProviderRepositories(ctx, srv, syncer, database, kind, host)
+		pauseUntil, err = initializeProviderRepositories(ctx, srv, syncer, database)
 		if err != nil {
 			slog.Warn("retry provider repositories", "err", err)
 			return

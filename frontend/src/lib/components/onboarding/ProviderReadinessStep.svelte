@@ -13,7 +13,6 @@
     retryError: string | null;
     onContinueGitHub: () => void;
     onCheckAgain: () => void;
-    onOpenSettings: () => void;
     onChooseRepositories: (provider: string, host: string) => void;
   }
   let { tooling, retrying, retryError, onCheckAgain, onContinueGitHub, onChooseRepositories }: Props = $props();

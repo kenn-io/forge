@@ -3,9 +3,7 @@ package accountsapi
 import (
 	"context"
 	"encoding/json/v2"
-	"io"
-	"net/http"
-	"net/url"
+	"errors"
 	"strings"
 	"time"
 
@@ -72,45 +70,31 @@ func (h *Handler) exchangeDevice(ctx context.Context, input *deviceExchangeInput
 	if strings.TrimSpace(input.Body.DeviceCode) == "" {
 		return nil, httpapi.Validation("body.device_code", "Enter a device code")
 	}
-	values := url.Values{"client_id": {cfg.ClientID}, "device_code": {input.Body.DeviceCode}, "grant_type": {"urn:ietf:params:oauth:grant-type:device_code"}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.Endpoint.TokenURL, strings.NewReader(values.Encode()))
-	if err != nil {
-		return nil, httpapi.Upstream("Could not check GitHub sign in", "github", "github.com")
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-	client := &http.Client{Timeout: 30 * time.Second}
-	if configured, ok := ctx.Value(oauth2.HTTPClient).(*http.Client); ok && configured != nil {
-		client = configured
-	}
-	response, err := client.Do(req)
-	if err != nil {
-		return nil, httpapi.Upstream("Could not check GitHub sign in", "github", "github.com")
-	}
-	defer response.Body.Close()
-	var payload struct {
-		AccessToken string `json:"access_token"`
-		Error       string `json:"error"`
-		Interval    int64  `json:"interval"`
-	}
-	if response.StatusCode < 200 || response.StatusCode >= 300 || json.UnmarshalRead(io.LimitReader(response.Body, 1<<20), &payload) != nil {
-		return nil, httpapi.Upstream("Could not check GitHub sign in", "github", "github.com")
-	}
+	token, err := cfg.Exchange(ctx, "", oauth2.SetAuthURLParam("grant_type", "urn:ietf:params:oauth:grant-type:device_code"), oauth2.SetAuthURLParam("device_code", input.Body.DeviceCode))
 	out := &deviceExchangeOutput{}
-	switch payload.Error {
+	if err == nil {
+		out.Body.State, out.Body.AccessToken = "connected", token.AccessToken
+		return out, nil
+	}
+	retrieve, ok := errors.AsType[*oauth2.RetrieveError](err)
+	if !ok {
+		return nil, httpapi.Upstream("Could not check GitHub sign in", "github", "github.com")
+	}
+	switch retrieve.ErrorCode {
 	case "authorization_pending":
 		out.Body.State = "pending"
 	case "slow_down":
+		var payload struct {
+			Interval int64 `json:"interval"`
+		}
+		if err := json.Unmarshal(retrieve.Body, &payload); err != nil {
+			return nil, httpapi.Upstream("Could not check GitHub sign in", "github", "github.com")
+		}
 		out.Body.State, out.Body.Interval = "slowDown", payload.Interval
 	case "access_denied":
 		out.Body.State = "denied"
 	case "expired_token", "token_expired":
 		out.Body.State = "expired"
-	case "":
-		if payload.AccessToken == "" {
-			return nil, httpapi.Upstream("Could not check GitHub sign in", "github", "github.com")
-		}
-		out.Body.State, out.Body.AccessToken = "connected", payload.AccessToken
 	default:
 		return nil, httpapi.Upstream("Could not check GitHub sign in", "github", "github.com")
 	}

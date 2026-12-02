@@ -665,7 +665,6 @@
           retryError={toolingRetryError}
           onContinueGitHub={() => void continueWithGitHub()}
           onCheckAgain={() => void retryTooling()}
-          onOpenSettings={configureAnotherProvider}
           onChooseRepositories={(provider, host) => { importProvider = provider; importHost = host; importOpen = true; }}
         />
       {:else if phase === "repos"}

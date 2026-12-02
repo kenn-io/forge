@@ -199,6 +199,8 @@ func (o *PushedHeadObserver) RunOnce(ctx context.Context) (PushedHeadPassResult,
 		return PushedHeadPassResult{}, fmt.Errorf("list workspaces: %w", err)
 	}
 
+	workspaces = o.dropMissingWorktrees(workspaces)
+
 	result := PushedHeadPassResult{}
 	trackingCache := make(map[string]trackingLookup)
 	for i := range workspaces {

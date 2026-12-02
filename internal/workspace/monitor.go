@@ -36,6 +36,7 @@ type PRMonitor struct {
 	launchSpecs               *Manager
 	pullCandidates            PullCandidateSource
 	retireUnresolvedWorkspace func(context.Context, string) error
+	missing                   missingWorktreeWarnings
 }
 
 func NewPRMonitor(database *db.DB, options ...PRMonitorOptions) *PRMonitor {
@@ -66,6 +67,10 @@ func (m *PRMonitor) RunOnce(
 			continue
 		}
 		if !workspacePRMonitorEligible(&ws) {
+			continue
+		}
+
+		if m.skipMissingWorktree(&ws, true) {
 			continue
 		}
 

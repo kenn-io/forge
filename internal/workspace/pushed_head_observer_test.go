@@ -89,7 +89,7 @@ func insertPushedHeadWorkspace(
 		AssociatedPRNumber: associatedPRNumber,
 		GitHeadRef:         "feature/remote-head",
 		WorkspaceBranch:    "feature/remote-head",
-		WorktreePath:       "/tmp/worktree",
+		WorktreePath:       t.TempDir(),
 		TmuxSession:        "kenn-forge-" + id,
 		Status:             "ready",
 	}))
@@ -725,6 +725,7 @@ func TestPushedHeadObserverUpstreamHeal(t *testing.T) {
 				t, d, repoID, 42, "feature/remote-head", "2222222",
 				tc.headRepoCloneURL,
 			)
+			worktreePath := t.TempDir()
 			require.NoError(d.InsertWorkspace(t.Context(), &db.Workspace{
 				ID:              "ws-pr",
 				Platform:        "github",
@@ -736,7 +737,7 @@ func TestPushedHeadObserverUpstreamHeal(t *testing.T) {
 				GitHeadRef:      "feature/remote-head",
 				MRHeadRepo:      tc.mrHeadRepo,
 				WorkspaceBranch: tc.branch,
-				WorktreePath:    "/tmp/worktree",
+				WorktreePath:    worktreePath,
 				TmuxSession:     "kenn-forge-ws-pr",
 				Status:          "ready",
 			}))
@@ -763,7 +764,7 @@ func TestPushedHeadObserverUpstreamHeal(t *testing.T) {
 			require.Len(reader.setUpstreamCalls, 1,
 				"missing upstream must be configured")
 			call := reader.setUpstreamCalls[0]
-			assert.Equal("/tmp/worktree", call.dir)
+			assert.Equal(worktreePath, call.dir)
 			assert.Equal(tc.branch, call.branch)
 			assert.Equal("origin", call.remote)
 			assert.Equal("refs/heads/feature/remote-head", call.mergeRef)
@@ -1017,7 +1018,7 @@ func TestPushedHeadObserverLeavesAnExternalWorktreeUnchanged(t *testing.T) {
 	require.NoError(d.InsertWorkspace(t.Context(), &db.Workspace{
 		ID: "ws-external", Platform: "github", PlatformHost: "github.com", RepoOwner: "acme", RepoName: "widget",
 		ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: 42, GitHeadRef: "feature/remote-head",
-		WorkspaceBranch: "feature/remote-head", WorktreePath: "/tmp/worktree", Status: "ready", ExternalWorktree: true,
+		WorkspaceBranch: "feature/remote-head", WorktreePath: t.TempDir(), Status: "ready", ExternalWorktree: true,
 	}))
 	reader := &fakeRemoteHeadReader{
 		branch: "feature/remote-head", refs: map[string]string{"refs/pull/42/head": "1111111"},

@@ -463,10 +463,7 @@ func defaultProviderFactories() map[string]providerFactory {
 	}
 }
 
-// probeServerVersion asks a Forgejo or Gitea host for its version unless a
-// server-directed throttle, including one persisted before a restart, is still
-// active. The returned error carries that deadline into the capped startup
-// retry schedule; the tracker keeps probes paused until it expires.
+// probeServerVersion skips a throttled host and returns its deadline.
 func probeServerVersion(
 	ctx context.Context,
 	client interface {

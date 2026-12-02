@@ -1,6 +1,7 @@
 package gitealike
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"strings"
@@ -8,6 +9,13 @@ import (
 
 	"go.kenn.io/forge/platform"
 )
+
+type responseRateKey struct{}
+
+type responseRate struct {
+	rate platform.Rate
+	ok   bool
+}
 
 // RateFromHeaders returns provider rate state only when the response contains
 // the complete tuple required to reason about an active quota window.
@@ -51,6 +59,21 @@ func rateHeaderInt64(header http.Header, names ...string) (int64, bool) {
 
 // RateFromResponse captures quota and server-directed throttling independently.
 func RateFromResponse(resp *http.Response, now time.Time) (platform.Rate, bool) {
+	if resp.Request != nil {
+		if cached, ok := resp.Request.Context().Value(responseRateKey{}).(responseRate); ok {
+			return cached.rate, cached.ok
+		}
+	}
+	rate, ok := rateFromResponse(resp, now)
+	if resp.Request != nil {
+		resp.Request = resp.Request.WithContext(context.WithValue(
+			resp.Request.Context(), responseRateKey{}, responseRate{rate: rate, ok: ok},
+		))
+	}
+	return rate, ok
+}
+
+func rateFromResponse(resp *http.Response, now time.Time) (platform.Rate, bool) {
 	rate, ok := RateFromHeaders(resp.Header)
 	if resp.StatusCode != http.StatusTooManyRequests {
 		return rate, ok

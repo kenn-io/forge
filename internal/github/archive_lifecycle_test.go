@@ -1463,6 +1463,17 @@ func TestArchiveAdmissionUsesThrottleAndQuotaDeadlines(t *testing.T) {
 		Platform: platform.KindForgejo, Host: "forgejo.example",
 		Owner: "acme", Name: "widget",
 	}
+	key := RateBucketKey(string(ref.Platform), ref.Host, "host")
+	tracker := NewPlatformRateTracker(database, string(ref.Platform), ref.Host, "host", "rest")
+	tracker.UpdateFromRate(Rate{
+		Limit: 5000, Remaining: 4999, Reset: reset, ThrottleUntil: throttle,
+	})
+	syncer := NewSyncerWithRegistry(
+		nil, database, nil, nil, time.Hour,
+		map[string]*RateTracker{key: tracker}, map[string]*SyncBudget{key: NewSyncBudget(100)},
+	)
+	syncer.now = func() time.Time { return now }
+	assert.True(syncer.ArchiveHostThrottled(ref))
 
 	for _, tc := range []struct {
 		name      string
@@ -1480,18 +1491,10 @@ func TestArchiveAdmissionUsesThrottleAndQuotaDeadlines(t *testing.T) {
 		reset: now.Add(time.Minute), want: throttle,
 	}} {
 		t.Run(tc.name, func(t *testing.T) {
-			key := RateBucketKey(string(ref.Platform), ref.Host, "host")
-			tracker := NewPlatformRateTracker(database, string(ref.Platform), ref.Host, "host", "rest")
 			tracker.UpdateFromRate(Rate{
 				Limit: 5000, Remaining: tc.remaining, Reset: tc.reset,
 				ThrottleUntil: throttle,
 			})
-			syncer := NewSyncerWithRegistry(
-				nil, database, nil, nil, time.Hour,
-				map[string]*RateTracker{key: tracker}, map[string]*SyncBudget{key: NewSyncBudget(100)},
-			)
-			assert.True(syncer.ArchiveHostThrottled(ref))
-			syncer.now = func() time.Time { return now }
 			admission, err := syncer.Admit(
 				t.Context(), ref, db.ArchiveItemTypeIssue, 1,
 			)

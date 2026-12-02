@@ -156,3 +156,19 @@ func TestThrottleDeadlineControlsRetry(t *testing.T) {
 	rt.UpdateFromRate(platformpkg.Rate{Limit: 1000, Remaining: 100, Reset: reset})
 	assert.Equal(t, throttle, *rt.RetryAt())
 }
+
+func TestThrottleDeadlineExpires(t *testing.T) {
+	rt := NewPlatformRateTracker(openTestDB(t), "forgejo", "example.test", "host", "rest")
+	deadline := time.Now().Add(time.Hour)
+	rt.UpdateFromRate(platformpkg.Rate{ThrottleUntil: deadline})
+	assert.True(t, rt.Throttled())
+	assert.True(t, rt.IsPaused())
+
+	rt.mu.Lock()
+	rt.throttleUntil = time.Unix(0, 0)
+	rt.mu.Unlock()
+
+	assert.False(t, rt.Throttled())
+	assert.False(t, rt.IsPaused())
+	assert.Nil(t, rt.RetryAt())
+}

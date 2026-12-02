@@ -23141,34 +23141,14 @@ var (
 )
 
 func TestBackgroundConsumersSkipHostThrottledDuringPass(t *testing.T) {
+	t.Run("real Forgejo and Gitea providers", testGiteaLike429PausesOnlyAffectedHost)
 	for _, tc := range []struct {
 		name string
-		run  func(*testing.T, *Syncer, []RepoRef, string, *syncTestRepositoryReadProvider, *RateTracker)
+		run  func(*testing.T, *Syncer, []RepoRef, string, *RateTracker)
 	}{
 		{
-			name: "worker",
-			run: func(t *testing.T, syncer *Syncer, repos []RepoRef, _ string, healthy *syncTestRepositoryReadProvider, _ *RateTracker) {
-				t.Helper()
-				repos = append(repos, RepoRef{Platform: platform.KindGitea, PlatformHost: "healthy.example", Owner: "owner", Name: "third"})
-				work := make(chan repoWork, len(repos))
-				for i, repo := range repos {
-					work <- repoWork{index: i, repo: repo}
-				}
-				close(work)
-				var completed, maxShown atomic.Int32
-				var canceled atomic.Bool
-				var mu sync.Mutex
-				var lastErr, ceilingKey, ceilingReset string
-				var errorCode SyncErrorCode
-				state := &runState{completed: &completed, maxShown: &maxShown, canceled: &canceled, errMu: &mu, lastErr: &lastErr, lastErrorCode: &errorCode, lastErrorCeilingKey: &ceilingKey, lastErrorCeilingResetAt: &ceilingReset, total: len(repos), results: make([]RepoSyncResult, len(repos))}
-				syncer.runWorker(t.Context(), work, state)
-				assert.Equal(t, "skipped: rate limit throttled", state.results[1].Error)
-				assert.Equal(t, int32(1), healthy.getRepositoryCalls.Load())
-			},
-		},
-		{
 			name: "archived identity refresh",
-			run: func(t *testing.T, syncer *Syncer, repos []RepoRef, bucket string, _ *syncTestRepositoryReadProvider, _ *RateTracker) {
+			run: func(t *testing.T, syncer *Syncer, repos []RepoRef, bucket string, _ *RateTracker) {
 				t.Helper()
 				for i := range repos {
 					repos[i].Archived = true
@@ -23178,7 +23158,7 @@ func TestBackgroundConsumersSkipHostThrottledDuringPass(t *testing.T) {
 		},
 		{
 			name: "watched refresh",
-			run: func(t *testing.T, syncer *Syncer, repos []RepoRef, _ string, _ *syncTestRepositoryReadProvider, tracker *RateTracker) {
+			run: func(t *testing.T, syncer *Syncer, repos []RepoRef, _ string, tracker *RateTracker) {
 				t.Helper()
 				var watched []WatchedMR
 				for _, repo := range repos {
@@ -23198,8 +23178,7 @@ func TestBackgroundConsumersSkipHostThrottledDuringPass(t *testing.T) {
 				tracker.UpdateFromRate(platform.Rate{ThrottleUntil: time.Now().Add(10 * time.Minute)})
 				return platform.Repository{}, errors.New("rate limited")
 			}
-			healthy := &syncTestRepositoryReadProvider{syncTestReadProvider: &syncTestReadProvider{kind: platform.KindGitea, host: "healthy.example"}}
-			registry, err := platform.NewRegistry(slow, healthy)
+			registry, err := platform.NewRegistry(slow)
 			require.NoError(t, err)
 			repos := []RepoRef{
 				{Platform: platform.KindForgejo, PlatformHost: "slow.example", Owner: "owner", Name: "first"},
@@ -23207,7 +23186,7 @@ func TestBackgroundConsumersSkipHostThrottledDuringPass(t *testing.T) {
 			}
 			bucket := RateBucketKey("forgejo", "slow.example", "host")
 			syncer := NewSyncerWithRegistry(registry, d, nil, repos, time.Minute, map[string]*RateTracker{bucket: tracker}, nil)
-			tc.run(t, syncer, repos, bucket, healthy, tracker)
+			tc.run(t, syncer, repos, bucket, tracker)
 			assert.Equal(t, int32(1), slow.getRepositoryCalls.Load())
 		})
 	}

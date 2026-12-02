@@ -15,6 +15,7 @@ import type {
   UpdateSettingsRequest as GeneratedUpdateSettingsRequest,
 } from "../api/generated/models/index.js";
 import { GeneratedApi } from "../api/generated-api.js";
+import { ProblemCodes } from "../api/problems.js";
 import type { ApiProblemError, TransientTransportError } from "../api/effect-errors.js";
 import {
   canonicalProvider,
@@ -40,7 +41,7 @@ export type RepoPreset = GeneratedRepoPreset;
 export type RepoPresetRepository = GeneratedRepoPresetRepository;
 type SettingsCommand =
   | { readonly _tag: "AwaitWrites" }
-  | { readonly _tag: "Restart" }
+  | { readonly _tag: "Restart"; readonly cancelled: Ref.Ref<boolean> }
   | { readonly _tag: "Partial"; readonly request: () => UpdateSettingsRequest }
   | { readonly _tag: "Fleet"; readonly request: FleetSettingsUpdate }
   | { readonly _tag: "CreateRepoPreset"; readonly preset: RepoPreset }
@@ -444,6 +445,7 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
       return yield* Effect.gen(function* () {
         switch (command._tag) {
           case "Restart": {
+            if (yield* Ref.get(command.cancelled)) return { _tag: "WritesFinished" } as const;
             yield* api
               .execute("POST /settings/restart", (signal) => api.client.SettingsService.restartServer({ signal }))
               .pipe(
@@ -740,35 +742,39 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
               : Effect.die(new Error(`Settings command ${command._tag} returned ${result._tag}`)),
           ),
         );
-    const restart = queue.submit({ _tag: "Restart" }).pipe(
-      Effect.andThen(
-        Stream.fromEffectSchedule(
-          readLocal.pipe(
-            Effect.map(Option.some),
-            Effect.catch((failure) =>
-              // Restart clears browser sessions, so a fleet sign-in made only
-              // through the switcher is gone; waiting longer cannot restore it.
-              failure._tag === "ApiProblemError" && failure.httpStatus === 401
-                ? Effect.fail(new SettingsRestartSignInRequired())
-                : Effect.succeed(Option.none<SettingsSnapshot>()),
+    const restart = Effect.gen(function* () {
+      const cancelled = yield* Ref.make(false);
+      return yield* queue.submit({ _tag: "Restart", cancelled }).pipe(
+        Effect.onInterrupt(() => Ref.set(cancelled, true)),
+        Effect.andThen(
+          Stream.fromEffectSchedule(
+            readLocal.pipe(
+              Effect.map(Option.some),
+              Effect.catch((failure) =>
+                // Restart clears browser sessions, so a fleet sign-in made only
+                // through the switcher is gone; waiting longer cannot restore it.
+                failure._tag === "ApiProblemError" && failure.problem.code === ProblemCodes.unauthorized
+                  ? Effect.fail(new SettingsRestartSignInRequired())
+                  : Effect.succeed(Option.none<SettingsSnapshot>()),
+              ),
             ),
+            Schedule.spaced("750 millis"),
+          ).pipe(
+            Stream.filter(Option.isSome),
+            Stream.map((snapshot) => snapshot.value),
+            Stream.filter((snapshot) => !snapshot.mcp.restart_required && !snapshot.fleet.restart_required),
+            Stream.runHead,
           ),
-          Schedule.spaced("750 millis"),
-        ).pipe(
-          Stream.filter(Option.isSome),
-          Stream.map((snapshot) => snapshot.value),
-          Stream.filter((snapshot) => !snapshot.mcp.restart_required && !snapshot.fleet.restart_required),
-          Stream.runHead,
         ),
-      ),
-      // One deadline covers the request and the reconnect checks.
-      Effect.timeoutOption("4 minutes"),
-      Effect.flatMap((result) =>
-        Option.isNone(result) || Option.isNone(result.value)
-          ? Effect.fail(new SettingsRestartTimeout())
-          : Effect.succeed(result.value.value),
-      ),
-    );
+        // One deadline covers the request and the reconnect checks.
+        Effect.timeoutOption("4 minutes"),
+        Effect.flatMap((result) =>
+          Option.isNone(result) || Option.isNone(result.value)
+            ? Effect.fail(new SettingsRestartTimeout())
+            : Effect.succeed(result.value.value),
+        ),
+      );
+    });
     return {
       restart,
       // Order after accepted saves, but let page teardown cancel the network read.
@@ -833,7 +839,7 @@ export function settingsErrorMessage(failure: SettingsError): string {
     case "SettingsRestartTimeout":
       return "Couldn't confirm Forge restarted. Check its log or try again.";
     case "SettingsRestartSignInRequired":
-      return "Sign in again to check the saved settings.";
+      return "Sign in again through the Fleet switcher to check the saved settings.";
     case "ApiProblemError":
       return failure.problem.detail ?? failure.problem.title ?? "Failed to save settings";
     case "CommandQueueClosed":

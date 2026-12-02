@@ -1,5 +1,5 @@
 import { afterEach, assert, it, vi } from "@effect/vitest";
-import { Effect, Fiber, Layer } from "effect";
+import { Deferred, Effect, Fiber, Layer } from "effect";
 import { TestClock } from "effect/testing";
 import { GeneratedApiLive } from "../api/generated-api.js";
 import type {
@@ -148,6 +148,37 @@ it.layer(SettingsTestLayer, { excludeTestServices: true })("restart", (it) => {
 });
 
 it.layer(SettingsTestLayer, { buildPerTest: true })("restart timeout", (it) => {
+  it.effect("does not restart after expiring behind an earlier save", () =>
+    Effect.gen(function* () {
+      const settings = makeSettings();
+      let release!: (response: Response) => void;
+      const started = yield* Deferred.make<void>();
+      let posts = 0;
+      let puts = 0;
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        if (request.method === "POST") posts++;
+        if (request.method === "PUT" && ++puts === 1) {
+          Effect.runSync(Deferred.succeed(started, undefined));
+          return new Promise<Response>((resolve) => {
+            release = resolve;
+          });
+        }
+        return Response.json(settings);
+      });
+      const workflow = yield* SettingsWorkflow;
+      const save = yield* Effect.forkChild(workflow.persist(() => ({ mcp: { enabled: true } })));
+      yield* Deferred.await(started);
+      const restart = yield* Effect.forkChild(Effect.flip(workflow.restart));
+      yield* TestClock.adjust("4 minutes");
+      assert.strictEqual((yield* Fiber.join(restart))._tag, "SettingsRestartTimeout");
+      release(Response.json(settings));
+      yield* Fiber.join(save);
+      yield* workflow.persist(() => ({ mcp: { enabled: false } }));
+      assert.strictEqual(posts, 0);
+      assert.strictEqual(puts, 2);
+    }),
+  );
   it.effect("reports a timeout when Forge has not returned after four minutes", () =>
     Effect.gen(function* () {
       let posts = 0;
@@ -216,7 +247,10 @@ it.layer(SettingsTestLayer, { buildPerTest: true })("restart timeout", (it) => {
       vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
         const request = input instanceof Request ? input : new Request(input, init);
         if (request.method === "POST") return new Response(null, { status: 202 });
-        return Response.json({ code: "unauthorized", detail: "sign in required", type: "about:blank" }, { status: 401 });
+        return Response.json(
+          { code: "unauthorized", detail: "sign in required", type: "about:blank" },
+          { status: 401 },
+        );
       });
       const workflow = yield* SettingsWorkflow;
       const failure = yield* Effect.flip(workflow.restart);

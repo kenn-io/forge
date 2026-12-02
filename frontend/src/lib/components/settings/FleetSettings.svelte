@@ -2,6 +2,7 @@
   import { Button, Card, Checkbox, EmptyState, Table } from "@kenn-io/kit-ui";
   import RotateCcwIcon from "@lucide/svelte/icons/rotate-ccw";
   import { Effect } from "effect";
+  import { untrack } from "svelte";
   import type {
     FleetSettings as FleetSettingsType,
     FleetSettingsUpdate,
@@ -43,6 +44,18 @@
   );
   const canSave = $derived(!saving && !restarting && isDirty);
   const isHub = $derived(currentFleet.role === "hub");
+
+  $effect(() => {
+    const updated = fleet;
+    untrack(() => {
+      if (enabledDraft === currentFleet.enabled) enabledDraft = updated.enabled;
+      if (peerTimeoutDraft === (currentFleet.peer_timeout ?? "")) peerTimeoutDraft = updated.peer_timeout ?? "";
+      if (includeUnmanagedDetailsDraft === (currentFleet.sessions.include_unmanaged_details ?? false)) {
+        includeUnmanagedDetailsDraft = updated.sessions.include_unmanaged_details ?? false;
+      }
+      currentFleet = updated;
+    });
+  });
 
   function buildPendingFleet(): FleetSettingsUpdate {
     return {

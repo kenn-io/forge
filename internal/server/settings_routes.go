@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"net/url"
 
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/server/settingsapi"
@@ -45,13 +44,12 @@ func (s *Server) checkRestartConfig(ctx context.Context) error {
 	}
 	// The running daemon releases its own addresses on shutdown; every other
 	// destination must be free before it stops.
-	active, _ := url.Parse(s.options.MCPURL)
 	candidates := []string{cfg.ListenAddr()}
 	if addr := cfg.MCPListenAddr(); addr != "" && !cfg.MCPSharesMainListener() {
 		candidates = append(candidates, addr)
 	}
-	for i, addr := range candidates {
-		if addr == s.options.ListenAddr || (i > 0 && active != nil && active.Host == addr) {
+	for _, addr := range candidates {
+		if overlapsOwnedListener(addr, s.options.OwnedAddrs) {
 			continue
 		}
 		listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
@@ -63,6 +61,23 @@ func (s *Server) checkRestartConfig(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+func overlapsOwnedListener(candidate string, owned []string) bool {
+	addr, err := net.ResolveTCPAddr("tcp", candidate)
+	if err != nil || addr.IP == nil {
+		return false
+	}
+	for _, bound := range owned {
+		other, err := net.ResolveTCPAddr("tcp", bound)
+		if err != nil || other.IP == nil || addr.Port != other.Port || (addr.IP.To4() == nil) != (other.IP.To4() == nil) {
+			continue
+		}
+		if addr.IP.Equal(other.IP) || addr.IP.IsUnspecified() || other.IP.IsUnspecified() {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) registerSettingsAPI(api huma.API) {

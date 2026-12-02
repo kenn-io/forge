@@ -53,6 +53,35 @@ describe("FleetSettings", () => {
     mockRestart.mockReset();
   });
 
+  it.each([false, true])("refreshes saved fields while preserving dirty drafts: %s", async (dirty) => {
+    const initial = fleetSettings();
+    const onUpdate = vi.fn();
+    const onRestarted = vi.fn();
+    const view = render(SettingsRuntimeHarness, {
+      props: { component: FleetSettings, componentProps: { fleet: initial, onUpdate, onRestarted } },
+    });
+    if (dirty) {
+      await fireEvent.input(screen.getByLabelText("Member request timeout"), { target: { value: "7s" } });
+    }
+    const updated = fleetSettings({ enabled: true, peer_timeout: "4s" });
+    await view.rerender({ componentProps: { fleet: updated, onUpdate, onRestarted } });
+    await waitFor(() =>
+      expect((screen.getByLabelText("Member request timeout") as HTMLInputElement).value).toBe(dirty ? "7s" : "4s"),
+    );
+    expect((screen.getByRole("checkbox", { name: "Enable fleet federation" }) as HTMLInputElement).checked).toBe(true);
+    if (dirty) {
+      mockUpdateFleetSettings.mockReturnValue(Effect.succeed(updated));
+      await fireEvent.click(screen.getByRole("button", { name: "Save fleet federation" }));
+      await waitFor(() =>
+        expect(mockUpdateFleetSettings).toHaveBeenCalledWith({
+          enabled: true,
+          peer_timeout: "7s",
+          sessions: { include_unmanaged_details: false },
+        }),
+      );
+    }
+  });
+
   it("shows hub membership and enrollment state", () => {
     renderFleetSettings(
       fleetSettings({

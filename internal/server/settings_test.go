@@ -1507,7 +1507,7 @@ func TestSettingsRestart(t *testing.T) {
 
 func TestSettingsRestartRejectsBusyMCPPort(t *testing.T) {
 	calls := 0
-	opts := ServerOptions{HostCheckAllowLoopbackAnyPort: true, Restart: func() { calls++ }, ListenAddr: "127.0.0.1:8091"}
+	opts := ServerOptions{HostCheckAllowLoopbackAnyPort: true, Restart: func() { calls++ }, OwnedAddrs: []string{"127.0.0.1:8091"}}
 	srv, _, cfgPath, _ := setupTestServerWithConfigContentAndOptions(t, serverfake.DefaultTestConfigContent, &serverfake.MockGH{}, opts)
 	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -1541,7 +1541,7 @@ func TestSettingsRestartRejectsInvalidSavedConfig(t *testing.T) {
 
 func TestSettingsRestartRejectsBusySharedMainPort(t *testing.T) {
 	calls := 0
-	opts := ServerOptions{HostCheckAllowLoopbackAnyPort: true, Restart: func() { calls++ }, ListenAddr: "127.0.0.1:8091"}
+	opts := ServerOptions{HostCheckAllowLoopbackAnyPort: true, Restart: func() { calls++ }, OwnedAddrs: []string{"127.0.0.1:8091"}}
 	srv, _, cfgPath, _ := setupTestServerWithConfigContentAndOptions(t, serverfake.DefaultTestConfigContent, &serverfake.MockGH{}, opts)
 	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -1559,4 +1559,48 @@ func TestSettingsRestartRejectsBusySharedMainPort(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, rec.Code)
 	assert.Contains(t, rec.Body.String(), "Choose another port before restarting.")
 	assert.Zero(t, calls)
+}
+
+func TestSettingsRestartOwnedWildcardListener(t *testing.T) {
+	for _, tc := range []struct{ bound, saved string }{
+		{"127.0.0.1", "0.0.0.0"},
+		{"0.0.0.0", "127.0.0.1"},
+	} {
+		t.Run(tc.bound+"-to-"+tc.saved, func(t *testing.T) {
+			listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp4", net.JoinHostPort(tc.bound, "0"))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = listener.Close() })
+			calls := 0
+			opts := ServerOptions{HostCheckAllowLoopbackAnyPort: true, Restart: func() { calls++ }, OwnedAddrs: []string{listener.Addr().String()}}
+			srv, _, cfgPath, _ := setupTestServerWithConfigContentAndOptions(t, serverfake.DefaultTestConfigContent, &serverfake.MockGH{}, opts)
+			content, err := os.ReadFile(cfgPath)
+			require.NoError(t, err)
+			content = []byte(strings.Replace(string(content), "127.0.0.1", tc.saved, 1))
+			content = []byte(strings.Replace(string(content), "port = 8091", fmt.Sprintf("port = %d", listener.Addr().(*net.TCPAddr).Port), 1))
+			content = append(content, "\n[api]\nrequire_auth = true\n"...)
+			require.NoError(t, os.WriteFile(cfgPath, content, 0o600))
+			rec := httptest.NewRecorder()
+			srv.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://127.0.0.1/api/v1/settings/restart", nil))
+			assert.Equal(t, http.StatusAccepted, rec.Code, rec.Body.String())
+			assert.Equal(t, 1, calls)
+		})
+	}
+}
+
+func TestOverlapsOwnedListener(t *testing.T) {
+	for _, tc := range []struct {
+		owned, candidate string
+		want             bool
+	}{
+		{"127.0.0.1:8091", "0.0.0.0:8091", true},
+		{"0.0.0.0:8091", "127.0.0.1:8091", true},
+		{"127.0.0.1:8091", "127.0.0.1:8092", false},
+		{"127.0.0.1:8091", "192.0.2.1:8091", false},
+		{"[::1]:8091", "0.0.0.0:8091", false},
+		{"[::]:8091", "[::1]:8091", true},
+	} {
+		t.Run(tc.owned+"/"+tc.candidate, func(t *testing.T) {
+			assert.Equal(t, tc.want, overlapsOwnedListener(tc.candidate, []string{tc.owned}))
+		})
+	}
 }

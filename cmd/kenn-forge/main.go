@@ -498,6 +498,10 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 	if err != nil {
 		return err
 	}
+	ownedAddrs := []string{ln.Addr().String()}
+	if mcpLn != nil {
+		ownedAddrs = append(ownedAddrs, mcpLn.Addr().String())
+	}
 	mcpListenAddr := cfg.MCPListenAddr()
 	mcpURL := cfg.MCPURL()
 	if cfg.MCP.Enabled == nil && cfg.MCPEnabled() {
@@ -959,7 +963,7 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 		cfg, configPath, server.ServerOptions{
 			ExecutionWorker:                  cfg.ExecutionWorker.Enabled,
 			Restart:                          func() { cancelRestart(errRestartRequested) },
-			ListenAddr:                       cfg.ListenAddr(),
+			OwnedAddrs:                       ownedAddrs,
 			Devboxes:                         devboxConnections,
 			DaemonAccess:                     daemonAccess,
 			FederationCredentials:            federationCredentials,

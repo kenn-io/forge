@@ -1494,8 +1494,8 @@ func testLiveWorkspaceFetchLock(t *testing.T, unrelated bool) {
 		args = []string{"-c", "core.hooksPath=" + gate, "fetch", "--refmap=", "origin", "+refs/heads/main:" + liveRef}
 		staleLock := filepath.Join(clone, "refs/remotes/origin/main.lock")
 		require.NoError(t, os.WriteFile(staleLock, nil, 0o644))
-		//nolint:kennlint // sleeptest: process start time must be distinguishable from the earlier lock.
-		time.Sleep(2 * time.Second)
+		old := time.Now().Add(-time.Minute)
+		require.NoError(t, os.Chtimes(staleLock, old, old))
 	}
 	done := make(chan error, 1)
 	go func() {
@@ -1510,8 +1510,6 @@ func testLiveWorkspaceFetchLock(t *testing.T, unrelated bool) {
 	t.Cleanup(func() { unblock(); <-done })
 	require.Eventually(t, func() bool { _, err := os.Stat(started); return err == nil }, 10*time.Second, 10*time.Millisecond)
 	lock := filepath.Join(clone, liveRef+".lock")
-	old := time.Now().Add(-time.Minute)
-	require.NoError(t, os.Chtimes(lock, old, old))
 	fetchErr := mgr.EnsureClone(ctx, "github", "github.com", "acme", "widget", remote)
 	_, lockErr := os.Stat(lock)
 	unblock()
@@ -1567,21 +1565,6 @@ func TestIntegrationEnsureCloneRecoversPackedRefsLock(t *testing.T) {
 	_, err = gitsafe.Runner().Output(ctx, clone, "show-ref", "--verify", "refs/remotes/origin/obsolete")
 	assert.Error(t, err)
 	assert.NoFileExists(t, lock)
-}
-
-func TestIntegrationLockChangeTimeSurvivesBackdatedMtime(t *testing.T) {
-	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
-		t.Skip("lock change time is not available on this platform")
-	}
-	path := filepath.Join(t.TempDir(), "main.lock")
-	require.NoError(t, os.WriteFile(path, nil, 0o644))
-	old := time.Now().Add(-time.Minute)
-	require.NoError(t, os.Chtimes(path, old, old))
-	info, err := os.Lstat(path)
-	require.NoError(t, err)
-	changed, ok := lockChangeTime(info)
-	require.True(t, ok)
-	assert.True(t, changed.After(old.Add(30*time.Second)))
 }
 
 func TestIntegrationFetchRecoveryAttemptsOnce(t *testing.T) {

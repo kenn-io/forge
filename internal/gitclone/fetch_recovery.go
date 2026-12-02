@@ -3,7 +3,6 @@ package gitclone
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -93,23 +92,18 @@ func checkedLockPath(dir, path string) (string, bool) {
 }
 
 func removeAbandonedRefLocks(ctx context.Context, dir string, paths []string) bool {
-	type candidate struct {
-		path    string
-		info    os.FileInfo
-		changed time.Time
-	}
-	locks := make([]candidate, 0, len(paths))
+	locks := make([]string, 0, len(paths))
 	var newest time.Time
 	for _, path := range paths {
 		info, err := os.Lstat(path)
 		if err != nil || !info.Mode().IsRegular() {
 			return false
 		}
-		changed, ok := lockChangeTime(info)
-		if !ok || changed.IsZero() {
+		changed := info.ModTime()
+		if changed.IsZero() {
 			return false
 		}
-		locks = append(locks, candidate{path, info, changed})
+		locks = append(locks, path)
 		if changed.After(newest) {
 			newest = changed
 		}
@@ -117,20 +111,15 @@ func removeAbandonedRefLocks(ctx context.Context, dir string, paths []string) bo
 	if !noPossibleGitWriter(ctx, dir, newest) {
 		return false
 	}
-	for _, lock := range locks {
-		after, err := os.Lstat(lock.path)
-		if err != nil || !os.SameFile(lock.info, after) || !after.Mode().IsRegular() || ctx.Err() != nil {
+	for _, path := range locks {
+		if ctx.Err() != nil {
 			return false
 		}
-		afterChanged, ok := lockChangeTime(after)
-		if !ok || !lock.changed.Equal(afterChanged) {
+		if err := os.Remove(path); err != nil {
+			slog.Warn("failed to remove abandoned git ref lock", "path", path, "err", err)
 			return false
 		}
-		if err := os.Remove(lock.path); err != nil {
-			slog.Warn("failed to remove abandoned git ref lock", "path", lock.path, "err", err)
-			return false
-		}
-		slog.Warn("removed abandoned git ref lock", "path", lock.path)
+		slog.Warn("removed abandoned git ref lock", "path", path)
 	}
 	return true
 }
@@ -396,29 +385,19 @@ func gitRepositoryOptions(args []string) ([]string, error) {
 			break
 		}
 		switch {
-		case arg == "-C" || arg == "-c" || arg == "--git-dir" || arg == "--work-tree":
+		case arg == "-c":
 			i++
 			if i >= len(args) {
 				return nil, errors.New("incomplete git option")
 			}
-			if arg == "-c" {
-				keep, ok := repositoryConfigOption(args[i])
-				if !ok {
-					return nil, errors.New("git configuration may affect repository discovery")
-				}
-				if !keep {
-					continue
-				}
+		case arg == "-C" || arg == "--git-dir" || arg == "--work-tree":
+			i++
+			if i >= len(args) {
+				return nil, errors.New("incomplete git option")
 			}
 			result = append(result, arg, args[i])
 		case strings.HasPrefix(arg, "-c"):
-			keep, ok := repositoryConfigOption(strings.TrimPrefix(arg, "-c"))
-			if !ok {
-				return nil, errors.New("git configuration may affect repository discovery")
-			}
-			if keep {
-				result = append(result, arg)
-			}
+			// Configuration does not change the common Git directory.
 		case strings.HasPrefix(arg, "--git-dir=") || strings.HasPrefix(arg, "--work-tree=") || strings.HasPrefix(arg, "-C"):
 			result = append(result, arg)
 		case arg == "--no-optional-locks" || arg == "--no-pager" || arg == "-p" || arg == "--paginate" || arg == "-P" || arg == "--no-replace-objects" || arg == "--no-lazy-fetch" || arg == "--no-advice" || arg == "--exec-path" || strings.HasPrefix(arg, "--exec-path=") || arg == "--literal-pathspecs" || arg == "--glob-pathspecs" || arg == "--noglob-pathspecs" || arg == "--icase-pathspecs":
@@ -426,27 +405,10 @@ func gitRepositoryOptions(args []string) ([]string, error) {
 		default:
 			name, _, _ := strings.Cut(arg, "=")
 			if strings.HasPrefix(name, "--") && len(name) <= 40 && strings.Trim(name, "-abcdefghijklmnopqrstuvwxyz") == "" {
-				return nil, fmt.Errorf("git global option %s is indeterminate", name)
+				return nil, errors.New("git global option is indeterminate")
 			}
 			return nil, errors.New("git process option is indeterminate")
 		}
 	}
 	return result, nil
-}
-
-func repositoryConfigOption(value string) (keep, known bool) {
-	key, _, _ := strings.Cut(value, "=")
-	key = strings.ToLower(key)
-	switch {
-	case key == "core.worktree" || key == "core.bare" || key == "extensions.worktreeconfig" || key == "safe.directory":
-		return true, true
-	case strings.HasPrefix(key, "core.") || strings.HasPrefix(key, "extensions.") || strings.HasPrefix(key, "include.") || strings.HasPrefix(key, "includeif.") || strings.HasPrefix(key, "safe."):
-		switch key {
-		case "core.askpass", "core.alternaterefscommand", "core.fsmonitor", "core.hookspath", "core.quotepath", "core.filemode", "core.ignorecase", "core.autocrlf", "core.eol", "core.safecrlf", "core.pager", "core.editor", "core.abbrev", "core.symlinks", "core.trustctime", "core.preloadindex", "core.untrackedcache", "safe.barerepository":
-			return false, true
-		}
-		return false, false
-	default:
-		return false, true
-	}
 }

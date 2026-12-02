@@ -5426,14 +5426,7 @@ func (m *Manager) fetchWorkspaceBase(
 		}
 	}
 	if managedClone {
-		fetchRun := workspaceFetchRecovery(run, dir)
-		baseRun := run
-		run = func(ctx context.Context, dir string, args ...string) error {
-			if len(args) > 2 && args[2] == "fetch" {
-				return fetchRun(ctx, dir, args...)
-			}
-			return baseRun(ctx, dir, args...)
-		}
+		run = workspaceFetchRecovery(run, dir)
 	}
 	return fetchWorkspaceBaseWithGit(ctx, run, dir, remote, requireRemoteHead)
 }

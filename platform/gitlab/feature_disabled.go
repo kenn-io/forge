@@ -58,7 +58,7 @@ func (c *Client) classifyRepositoryFeatureError(
 
 	repository, lookupErr := c.GetRepository(ctx, ref)
 	if lookupErr != nil {
-		if isTemporaryFailure(lookupErr) {
+		if errors.Is(lookupErr, context.Canceled) || errors.Is(lookupErr, context.DeadlineExceeded) || errors.Is(lookupErr, &platform.Error{Code: platform.ErrCodeTransient}) {
 			return lookupErr, false
 		}
 		return c.mapGitLabError(capability, err), false

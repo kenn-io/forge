@@ -303,7 +303,7 @@ func (c *Client) GetRepository(ctx context.Context, ref platform.RepoRef) (platf
 	}
 	project, _, err := c.api.Projects.GetProject(pid, nil, gitlab.WithContext(ctx))
 	if err != nil {
-		return platform.Repository{}, mapGitLabError("get_repository", err)
+		return platform.Repository{}, c.mapGitLabError("get_repository", err)
 	}
 	return NormalizeProject(c.host, project)
 }

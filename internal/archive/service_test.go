@@ -21,14 +21,10 @@ import (
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/testutil/reposeed"
+	"go.kenn.io/forge/internal/testutil/tokenauthtest"
 	"go.kenn.io/forge/platform"
 	gitlabprovider "go.kenn.io/forge/platform/gitlab"
 )
-
-type archiveGitLabToken struct{}
-
-func (archiveGitLabToken) Token(context.Context) (string, error) { return "token", nil }
-func (archiveGitLabToken) Invalidate(string)                     {}
 
 func TestArchiveGitLabTemporaryFailureRetries(t *testing.T) {
 	for _, failure := range []string{"server error", "dropped connection"} {
@@ -57,7 +53,7 @@ func TestArchiveGitLabTemporaryFailureRetries(t *testing.T) {
 			now := archiveTestTime()
 			ref := archiveServiceRef(platform.KindGitLab, "gitlab.example.com", "repo")
 			repoID := archiveServiceSeedRepo(t, database, ref)
-			client, err := gitlabprovider.NewClient(ref.Host, archiveGitLabToken{}, gitlabprovider.WithTransport(http.DefaultTransport), gitlabprovider.WithBaseURLForTesting(server.URL+"/api/v4"))
+			client, err := gitlabprovider.NewClient(ref.Host, tokenauthtest.Source("token"), gitlabprovider.WithTransport(http.DefaultTransport), gitlabprovider.WithBaseURLForTesting(server.URL+"/api/v4"))
 			require.NoError(err)
 			registry, err := platform.NewRegistry(client)
 			require.NoError(err)
@@ -66,6 +62,9 @@ func TestArchiveGitLabTemporaryFailureRetries(t *testing.T) {
 			_, err = service.Start(t.Context(), []platform.RepoRef{ref})
 			require.NoError(err)
 			require.Error(service.RunEligible(t.Context()))
+			if failure == "server error" {
+				require.Greater(calls.Load(), int32(1))
+			}
 			states, err := database.ListArchiveRepoStates(t.Context(), []int64{repoID})
 			require.NoError(err)
 			require.NotNil(states[0].LastErrorCode)

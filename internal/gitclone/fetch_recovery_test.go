@@ -20,7 +20,7 @@ func TestGitRepositoryOptions(t *testing.T) {
 		{"incomplete location", []string{"-C"}, nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := gitRepositoryOptions(tc.args)
+			got, _, err := gitRepositoryOptions(tc.args)
 			if tc.invalid {
 				require.Error(t, err)
 				return

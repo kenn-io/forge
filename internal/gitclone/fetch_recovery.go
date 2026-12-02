@@ -88,9 +88,6 @@ func removeAbandonedRefLocks(ctx context.Context, dir string, paths []string) bo
 			return false
 		}
 		changed := info.ModTime()
-		if changed.IsZero() {
-			return false
-		}
 		locks = append(locks, path)
 		if changed.After(newest) {
 			newest = changed
@@ -100,9 +97,6 @@ func removeAbandonedRefLocks(ctx context.Context, dir string, paths []string) bo
 		return false
 	}
 	for _, path := range locks {
-		if ctx.Err() != nil {
-			return false
-		}
 		if err := os.Remove(path); err != nil {
 			slog.Warn("failed to remove abandoned git ref lock", "path", path, "err", err)
 			return false
@@ -147,10 +141,21 @@ func noPossibleGitWriter(ctx context.Context, dir string, changed time.Time) boo
 		if time.UnixMilli(started).After(changed.Add(time.Second)) {
 			continue
 		}
-		if name == "git" && gitProcessReadsExistingRepository(ctx, p) {
+		args, err := p.CmdlineSliceWithContext(ctx)
+		if err != nil || len(args) == 0 {
+			if gone(ctx, p) {
+				continue
+			}
+			return false
+		}
+		globalArgs, command, err := gitRepositoryOptions(args[1:])
+		if err == nil && name == "git" && (command == "cat-file" || command == "clone") {
 			continue
 		}
-		other, err := gitProcessUsesOtherRepository(ctx, p, dir)
+		var other bool
+		if err == nil {
+			other, err = gitProcessUsesOtherRepository(ctx, p, dir, globalArgs)
+		}
 		if err != nil || !other {
 			if gone(ctx, p) {
 				continue
@@ -160,29 +165,6 @@ func noPossibleGitWriter(ctx context.Context, dir string, changed time.Time) boo
 		}
 	}
 	return ctx.Err() == nil
-}
-
-// cat-file and clone only read objects from existing repositories.
-func gitProcessReadsExistingRepository(ctx context.Context, p *process.Process) bool {
-	args, err := p.CmdlineSliceWithContext(ctx)
-	if err != nil || len(args) == 0 {
-		return false
-	}
-	args = args[1:]
-	if _, err := gitRepositoryOptions(args); err != nil {
-		return false
-	}
-	for i := 0; i < len(args); i++ {
-		switch args[i] {
-		case "-C", "-c", "--git-dir", "--work-tree":
-			i++
-		default:
-			if !strings.HasPrefix(args[i], "-") {
-				return args[i] == "cat-file" || args[i] == "clone"
-			}
-		}
-	}
-	return false
 }
 
 func gone(ctx context.Context, p *process.Process) bool {
@@ -198,27 +180,17 @@ func gone(ctx context.Context, p *process.Process) bool {
 	return err == nil && !running
 }
 
-func gitProcessUsesOtherRepository(ctx context.Context, p *process.Process, dir string) (bool, error) {
-	args, err := p.CmdlineSliceWithContext(ctx)
-	if err != nil || len(args) == 0 {
-		return false, errors.New("git process arguments unavailable")
-	}
-	globalArgs, err := gitRepositoryOptions(args[1:])
-	if err != nil {
-		return false, err
-	}
+func gitProcessUsesOtherRepository(ctx context.Context, p *process.Process, dir string, globalArgs []string) (bool, error) {
 	env, err := p.EnvironWithContext(ctx)
 	if err != nil {
 		return false, errors.New("git process environment unavailable")
 	}
 	runner := newGitRunner()
 	runner.StripEnv = false
-	runner.NullGlobalConfig = false
-	runner.NoSystemConfig = false
 	runner.Env = slices.DeleteFunc(runner.Env, func(value string) bool {
 		key, _, _ := strings.Cut(value, "=")
 		key = strings.ToUpper(key)
-		return strings.HasPrefix(key, "GIT_") || key == "HOME" || key == "XDG_CONFIG_HOME" || key == "USERPROFILE" || key == "HOMEDRIVE" || key == "HOMEPATH"
+		return strings.HasPrefix(key, "GIT_")
 	})
 	for _, value := range env {
 		key, _, ok := strings.Cut(value, "=")
@@ -227,7 +199,7 @@ func gitProcessUsesOtherRepository(ctx context.Context, p *process.Process, dir 
 		}
 		key = strings.ToUpper(key)
 		switch {
-		case key == "HOME" || key == "XDG_CONFIG_HOME" || key == "USERPROFILE" || key == "HOMEDRIVE" || key == "HOMEPATH" || key == "GIT_DIR" || key == "GIT_COMMON_DIR" || key == "GIT_WORK_TREE" || key == "GIT_CEILING_DIRECTORIES" || key == "GIT_DISCOVERY_ACROSS_FILESYSTEM" || strings.HasPrefix(key, "GIT_CONFIG"):
+		case key == "GIT_DIR" || key == "GIT_COMMON_DIR" || key == "GIT_CEILING_DIRECTORIES" || key == "GIT_DISCOVERY_ACROSS_FILESYSTEM":
 			runner.Env = append(runner.Env, value)
 		}
 	}
@@ -261,23 +233,23 @@ func gitProcessUsesOtherRepository(ctx context.Context, p *process.Process, dir 
 
 // gitRepositoryOptions retains Git's global location and config options. An
 // unknown option may affect discovery, so it is never treated as unrelated.
-func gitRepositoryOptions(args []string) ([]string, error) {
+func gitRepositoryOptions(args []string) ([]string, string, error) {
 	var result []string
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if !strings.HasPrefix(arg, "-") {
-			break
+			return result, arg, nil
 		}
 		switch {
 		case arg == "-c":
 			i++
 			if i >= len(args) {
-				return nil, errors.New("incomplete git option")
+				return nil, "", errors.New("incomplete git option")
 			}
 		case arg == "-C" || arg == "--git-dir" || arg == "--work-tree":
 			i++
 			if i >= len(args) {
-				return nil, errors.New("incomplete git option")
+				return nil, "", errors.New("incomplete git option")
 			}
 			result = append(result, arg, args[i])
 		case strings.HasPrefix(arg, "-c"):
@@ -287,8 +259,8 @@ func gitRepositoryOptions(args []string) ([]string, error) {
 		case arg == "--no-optional-locks" || arg == "--no-pager" || arg == "-p" || arg == "--paginate" || arg == "-P" || arg == "--no-replace-objects" || arg == "--no-lazy-fetch" || arg == "--no-advice" || arg == "--exec-path" || strings.HasPrefix(arg, "--exec-path=") || arg == "--literal-pathspecs" || arg == "--glob-pathspecs" || arg == "--noglob-pathspecs" || arg == "--icase-pathspecs":
 			// This flag cannot change repository discovery.
 		default:
-			return nil, errors.New("git process option is indeterminate")
+			return nil, "", errors.New("git process option is indeterminate")
 		}
 	}
-	return result, nil
+	return result, "", nil
 }

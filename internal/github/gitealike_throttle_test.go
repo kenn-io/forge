@@ -148,3 +148,77 @@ func TestGiteaLike429IsRecheckedAfterQuotaWait(t *testing.T) {
 		assert.Zero(t, provider.getRepositoryCalls.Load(), "worker must recheck host admission after waiting")
 	})
 }
+
+func TestReleaseThrottleStopsBackgroundRepositoryReads(t *testing.T) {
+	for _, kind := range []platform.Kind{platform.KindForgejo, platform.KindGitea} {
+		for _, tc := range []struct {
+			name        string
+			status      int
+			foreground  bool
+			userRefresh bool
+			elapsed     bool
+			wantLater   bool
+		}{
+			{name: "background throttle", status: http.StatusTooManyRequests},
+			{name: "ordinary error", status: http.StatusInternalServerError, wantLater: true},
+			{name: "elapsed throttle", status: http.StatusTooManyRequests, elapsed: true, wantLater: true},
+			{name: "foreground throttle", status: http.StatusTooManyRequests, foreground: true, wantLater: true},
+			{name: "user requested pass", status: http.StatusTooManyRequests, userRefresh: true, wantLater: true},
+		} {
+			t.Run(string(kind)+"/"+tc.name, func(t *testing.T) {
+				database := dbtest.Open(t)
+				const host = "forge.example"
+				tracker := NewPlatformRateTracker(database, string(kind), host, "host", "rest")
+				var labels, pulls atomic.Int32
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					switch r.URL.Path {
+					case "/api/v1/repos/owner/repo":
+						_, _ = w.Write([]byte(`{"id":1,"name":"repo","full_name":"owner/repo","owner":{"id":2,"login":"owner"}}`))
+					case "/api/v1/repos/owner/repo/releases":
+						if tc.elapsed {
+							w.Header().Set("Retry-After", "0")
+						} else {
+							w.Header().Set("Retry-After", "120")
+						}
+						http.Error(w, "unavailable", tc.status)
+					default:
+						if strings.HasSuffix(r.URL.Path, "/labels") {
+							labels.Add(1)
+						}
+						if strings.HasSuffix(r.URL.Path, "/pulls") {
+							pulls.Add(1)
+						}
+						_, _ = w.Write([]byte(`[]`))
+					}
+				}))
+				t.Cleanup(server.Close)
+				provider, err := newGiteaLikeThrottleTestClient(kind, host, server, tracker)
+				require.NoError(t, err)
+				registry, err := platform.NewRegistry(provider)
+				require.NoError(t, err)
+				repo := RepoRef{Platform: kind, PlatformHost: host, Owner: "owner", Name: "repo"}
+				bucket := RateBucketKey(string(kind), host, "host")
+				syncer := NewSyncerWithRegistry(registry, database, nil, []RepoRef{repo}, time.Minute, map[string]*RateTracker{bucket: tracker}, nil)
+				t.Cleanup(syncer.Stop)
+				if tc.foreground {
+					_ = syncer.syncRepo(t.Context(), repo)
+				} else {
+					work, state := newThrottleTestWork([]RepoRef{repo})
+					ctx := t.Context()
+					if tc.userRefresh {
+						ctx = WithUserRefresh(ctx)
+					}
+					syncer.runWorker(ctx, work, state)
+				}
+				if tc.wantLater {
+					assert.Positive(t, labels.Load())
+					assert.Positive(t, pulls.Load())
+				} else {
+					assert.Zero(t, labels.Load())
+					assert.Zero(t, pulls.Load())
+				}
+			})
+		}
+	}
+}

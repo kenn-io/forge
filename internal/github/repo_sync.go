@@ -44,7 +44,7 @@ func (s *Syncer) markClosedLinkedIssueNotificationsDone(ctx context.Context, rep
 func (s *Syncer) syncRepo(ctx context.Context, repo RepoRef) error {
 	resolved := repo
 	repoCtx, observed := withListETagObservations(ctx)
-	err := s.syncRepoResolving(repoCtx, repo, &resolved)
+	err := s.syncRepoResolving(repoCtx, repo, &resolved, false)
 	if ctx.Err() == nil {
 		s.recordRepoSync(resolved, err)
 		if err == nil {
@@ -57,7 +57,7 @@ func (s *Syncer) syncRepo(ctx context.Context, repo RepoRef) error {
 // syncRepoResolving is syncRepo that also stores the provider-resolved ref in
 // resolved once identity resolution succeeds. The pass snapshot can name a
 // route the provider has since renamed.
-func (s *Syncer) syncRepoResolving(ctx context.Context, repo RepoRef, resolved *RepoRef) error {
+func (s *Syncer) syncRepoResolving(ctx context.Context, repo RepoRef, resolved *RepoRef, background bool) error {
 	ctx = WithSyncSpendKind(ctx, SyncSpendDiscovery)
 	resolvedRef, repoID, resolvedRepo, err := s.reconcileRepoIdentityObservation(ctx, repo, true)
 	if err != nil {
@@ -128,8 +128,26 @@ func (s *Syncer) syncRepoResolving(ctx context.Context, repo RepoRef, resolved *
 		s.syncProviderRepoOverview(ctx, repo, repoID, cloneFetchOK)
 	}
 
+	throttled := func() bool {
+		bucket, err := s.bucketKeyForRepo(repo, false)
+		tracker := s.hosts().rateTrackers[bucket]
+		if background && err == nil && tracker != nil && tracker.Throttled() {
+			s.recordAbortedRepoSync(ctx, repo, repoID, platform.ErrRateLimited)
+			return true
+		}
+		return false
+	}
+	if throttled() {
+		return platform.ErrRateLimited
+	}
 	s.syncRepoLabelCatalog(ctx, repo, repoID)
+	if throttled() {
+		return platform.ErrRateLimited
+	}
 	s.syncRepoSecurity(ctx, repo, repoID)
+	if throttled() {
+		return platform.ErrRateLimited
+	}
 
 	syncErr := s.indexSyncRepo(ctx, repo, repoID, cloneFetchOK)
 	if err := s.markClosedLinkedNotificationsDone(ctx); err != nil {

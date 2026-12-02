@@ -109,10 +109,23 @@ func (h *Handler) save(ctx context.Context, kind, host, token string) (*connectO
 		return nil, httpapi.Internal("create token directory")
 	}
 	path := filepath.Join(dir, kind+"-"+url.QueryEscape(host)+".token")
+	previousToken, readErr := os.ReadFile(path)
+	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+		return nil, httpapi.Internal("read provider token")
+	}
 	if err := atomicfile.WriteFile(path, []byte(token), atomicfile.WithPrivate()); err != nil {
 		return nil, httpapi.Internal("save provider token")
 	}
 	if err := h.Connect(ctx, kind, host, path); err != nil {
+		var rollbackErr error
+		if readErr == nil {
+			rollbackErr = atomicfile.WriteFile(path, previousToken, atomicfile.WithPrivate())
+		} else {
+			rollbackErr = os.Remove(path)
+		}
+		if rollbackErr != nil {
+			return nil, httpapi.Internal("restore provider token")
+		}
 		if problem, ok := errors.AsType[huma.StatusError](err); ok {
 			return nil, problem
 		}

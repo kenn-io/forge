@@ -117,6 +117,42 @@ func TestConnectAccountRejectsUnsupportedHostsAndReportsField(t *testing.T) {
 	require.Contains(t, res.Body.String(), "scheme")
 }
 
+func TestConnectAccountFailureRestoresToken(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		existing bool
+	}{{"new token", false}, {"existing token", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "provider-tokens", "github-github.com.token")
+			if tc.existing {
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+				require.NoError(t, os.WriteFile(path, []byte("old-token"), 0o600))
+			}
+			h := &Handler{
+				List:     func() ([]Account, string) { return nil, dir },
+				Validate: func(context.Context, string, string, string) (string, error) { return "user", nil },
+				Connect: func(_ context.Context, _, _, gotPath string) error {
+					require.Equal(t, path, gotPath)
+					data, err := os.ReadFile(gotPath)
+					require.NoError(t, err)
+					require.Equal(t, "new-token", string(data))
+					return errors.New("settings failed")
+				},
+			}
+			res := accountRequest(t, accountMux(h), http.MethodPost, "/accounts", `{"kind":"github","host":"github.com","token":"new-token"}`)
+			require.Equal(t, http.StatusInternalServerError, res.Code)
+			data, err := os.ReadFile(path)
+			if tc.existing {
+				require.NoError(t, err)
+				require.Equal(t, "old-token", string(data))
+			} else {
+				require.ErrorIs(t, err, os.ErrNotExist)
+			}
+		})
+	}
+}
+
 func TestConcurrentConnectPreservesFirstToken(t *testing.T) {
 	dir := t.TempDir()
 	ready := false

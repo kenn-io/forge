@@ -133,3 +133,46 @@ func TestRunOnceReportsProviderTimeouts(t *testing.T) { //nolint:paralleltest //
 		require.Contains(t, syncer.Status().LastError, "no provider response headers")
 	})
 }
+
+func TestRunOnceSilentHostDoesNotBlockHealthyHost(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.
+	shortenBackgroundResponseTimeout(t)
+	var silentCalls, healthyCalls atomic.Int32
+	silent := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		silentCalls.Add(1)
+		<-r.Context().Done()
+	}))
+	t.Cleanup(silent.Close)
+	healthy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		healthyCalls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/repos/acme/healthy") {
+			_, _ = w.Write([]byte(`{"id":1,"name":"healthy","full_name":"acme/healthy","owner":{"login":"acme"}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	t.Cleanup(healthy.Close)
+	silentClient, err := NewClient(testTokenSource("token"), "silent.example.com", nil, nil, WithBaseURLForTesting(silent.URL))
+	require.NoError(t, err)
+	healthyClient, err := NewClient(testTokenSource("token"), "healthy.example.com", nil, nil, WithBaseURLForTesting(healthy.URL))
+	require.NoError(t, err)
+	repos := []RepoRef{
+		{Owner: "acme", Name: "one", PlatformHost: "silent.example.com"},
+		{Owner: "acme", Name: "two", PlatformHost: "silent.example.com"},
+		{Owner: "acme", Name: "three", PlatformHost: "silent.example.com"},
+		{Owner: "acme", Name: "four", PlatformHost: "silent.example.com"},
+		{Owner: "acme", Name: "healthy", PlatformHost: "healthy.example.com"},
+	}
+	database := openTestDB(t)
+	syncer := NewSyncer(map[string]Client{"silent.example.com": silentClient, "healthy.example.com": healthyClient}, database, nil, repos, time.Minute, nil, nil)
+	syncer.SetParallelism(1)
+	t.Cleanup(syncer.Stop)
+	syncer.RunOnce(t.Context())
+	require.EqualValues(t, 1, silentCalls.Load())
+	require.Positive(t, healthyCalls.Load())
+	repo, err := database.GetRepoByIdentity(t.Context(), db.RepoIdentity{Platform: "github", PlatformHost: "healthy.example.com", Key: platform.RepositoryIDKey(1), Owner: "acme", Name: "healthy"})
+	require.NoError(t, err)
+	require.NotNil(t, repo)
+	require.NotNil(t, repo.LastSyncCompletedAt)
+	require.Empty(t, repo.LastSyncError)
+}

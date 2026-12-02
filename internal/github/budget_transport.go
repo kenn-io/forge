@@ -298,6 +298,9 @@ func (t *budgetTransport) RoundTrip(
 			return nil, fmt.Errorf("skipped after earlier timeout: %w", *err)
 		}
 	}
+	if err := hostResponseTimeout(req.Context()); err != nil {
+		return nil, err
+	}
 	if !ConsumeArchiveAttemptAllowance(req.Context()) {
 		return nil, platform.ErrArchiveAttemptBudget
 	}
@@ -334,6 +337,9 @@ func (t *budgetTransport) RoundTrip(
 type backgroundCredentialSource struct{ platform.CredentialSource }
 
 func (s backgroundCredentialSource) Token(ctx context.Context) (string, error) {
+	if err := hostResponseTimeout(ctx); err != nil {
+		return "", err
+	}
 	if ctx.Value(backgroundResponseTimeoutKey{}) == nil {
 		return s.CredentialSource.Token(ctx)
 	}
@@ -393,6 +399,18 @@ func recordRepoResponseTimeout(ctx context.Context, err error) {
 	if first, ok := ctx.Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error]); ok {
 		first.CompareAndSwap(nil, &err)
 	}
+	if first, ok := ctx.Value(hostResponseTimeoutKey{}).(*atomic.Pointer[error]); ok {
+		first.CompareAndSwap(nil, &err)
+	}
+}
+
+func hostResponseTimeout(ctx context.Context) error {
+	if first, ok := ctx.Value(hostResponseTimeoutKey{}).(*atomic.Pointer[error]); ok {
+		if err := first.Load(); err != nil {
+			return fmt.Errorf("skipped after host timeout: %w", *err)
+		}
+	}
+	return nil
 }
 
 func (b *backgroundResponseBody) Close() error {

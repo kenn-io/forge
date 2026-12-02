@@ -41,6 +41,10 @@ Background sync passes, archive work, and relay refreshes wait up to two minutes
   manual syncs and unmarked reads retain their timing (`internal/github/quota.go::quotaTransport.RoundTrip`).
 - Never wrap rate-limit paths in `backoff.Retry`, `RetryAfterError`, or a new retry
   abstraction unless a separate design changes rate-limit policy.
+- Forgejo and Gitea GET/HEAD requests that get a 429 wait out a Retry-After of up to
+  a minute, within the request deadline, and retry at most three times in the
+  transport. Nothing is stored
+  (`platform/gitealike/retry_after.go::RetryAfterTransport`).
 - Unknown-quota exhaustion uses one capped local cooldown shared by sync and action
   availability, reset by success and kept separate from provider reset data
   (`internal/ratelimit/rate.go::RetryAt`).

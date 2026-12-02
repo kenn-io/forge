@@ -83,6 +83,7 @@ func NewClient(host string, source platform.CredentialSource, options ...ClientO
 			rateTracker: opts.rateTracker,
 		}
 	}
+	httpTransport = &gitealike.RetryAfterTransport{Base: httpTransport}
 	mergeability := gitealike.NewMergeableCache()
 	httpTransport = &gitealike.MergeableCaptureTransport{
 		Base:  httpTransport,

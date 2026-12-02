@@ -12658,6 +12658,7 @@ type conditionalIssueLifecycleClient struct {
 	unconditionalCalls atomic.Int32
 	timelineCalls      atomic.Int32
 	timelineEvents     []platformgithub.PullRequestTimelineEvent
+	timelineErr        error
 }
 
 func (c *conditionalIssueLifecycleClient) GetIssue(
@@ -12673,7 +12674,7 @@ func (c *conditionalIssueLifecycleClient) ListIssueTimelineEvents(
 	context.Context, string, string, int,
 ) ([]platformgithub.PullRequestTimelineEvent, error) {
 	c.timelineCalls.Add(1)
-	return c.timelineEvents, nil
+	return c.timelineEvents, c.timelineErr
 }
 
 func (c *conditionalIssueTrackingClient) GetIssueIfChanged(
@@ -16827,6 +16828,12 @@ func TestSyncIssuesFromListRetainsBestEffortTimelineErrors(t *testing.T) {
 	repoID, err := reposeed.Seed(ctx, database, verifiedDBRepoIdentity(platformRepoRef(repo)))
 	require.NoError(err)
 	now := time.Date(2026, 7, 21, 12, 0, 0, 0, time.UTC)
+	fetchedAt := now.Add(-48 * time.Hour)
+	_, err = database.UpsertIssue(ctx, &db.Issue{
+		RepoID: repoID, PlatformID: 1000, Number: 1, Title: "test issue 1", State: "open",
+		CreatedAt: fetchedAt, UpdatedAt: fetchedAt, LastActivityAt: fetchedAt, DetailFetchedAt: &fetchedAt,
+	})
+	require.NoError(err)
 	client := &issueTimelineMockClient{
 		comments:         []*gh.IssueComment{},
 		issueTimelineErr: errors.New("timeline temporarily unavailable"),
@@ -16842,6 +16849,73 @@ func TestSyncIssuesFromListRetainsBestEffortTimelineErrors(t *testing.T) {
 
 	require.NoError(err)
 	require.Equal(int32(1), client.issueTimelineCalls.Load())
+	stored, err := database.GetIssueByRepoIDAndNumber(ctx, repoID, 1)
+	require.NoError(err)
+	require.Nil(stored.DetailFetchedAt)
+}
+
+func TestDrainRetriesUnchangedIssueTimeline(t *testing.T) {
+	require := require.New(t)
+	ctx := t.Context()
+	database := openTestDB(t)
+	repo := RepoRef{Platform: platform.KindGitHub, PlatformHost: "github.com", Owner: "owner", Name: "repo"}
+	repoID, err := reposeed.Seed(ctx, database, verifiedDBRepoIdentity(platformRepoRef(repo)))
+	require.NoError(err)
+	fetchedAt := time.Now().UTC().Add(-48 * time.Hour)
+	updatedAt := fetchedAt.Add(-time.Hour)
+	_, err = database.UpsertIssue(ctx, &db.Issue{
+		RepoID: repoID, PlatformID: 1000, Number: 1, Title: "test issue 1", State: "open",
+		CreatedAt: updatedAt, UpdatedAt: updatedAt, LastActivityAt: updatedAt, DetailFetchedAt: &fetchedAt,
+	})
+	require.NoError(err)
+	require.NoError(database.UpsertHTTPEtag(ctx, "github", "github.com", repo.Owner, repo.Name, "issue", 1, `"cached-issue"`))
+	issue := buildOpenIssue(1, updatedAt)
+	client := &conditionalIssueLifecycleClient{
+		timelineErr: errors.New("timeline temporarily unavailable"),
+		timelineEvents: []platformgithub.PullRequestTimelineEvent{
+			{NodeID: "assigned-event", EventType: "assigned", Actor: "bob", Assignee: "alice", CreatedAt: updatedAt},
+			{NodeID: "cross-reference-event", EventType: "cross_referenced", Actor: "carol", CreatedAt: updatedAt, SourceType: "PullRequest", SourceOwner: "owner", SourceRepo: "repo", SourceNumber: 8, SourceURL: "https://github.com/owner/repo/pull/8"},
+		},
+	}
+	client.getIssueFn = func(context.Context, string, string, int) (*gh.Issue, error) { return issue, nil }
+	syncer := NewSyncer(map[string]Client{"github.com": client}, database, nil, []RepoRef{repo}, time.Minute, nil, testBudget(500))
+	t.Cleanup(syncer.Stop)
+	syncer.drainDetailQueue(WithSyncBudget(ctx), map[string]bool{"github.com": true}, []RepoRef{repo})
+	stored, err := database.GetIssueByRepoIDAndNumber(ctx, repoID, 1)
+	require.NoError(err)
+	require.Nil(stored.DetailFetchedAt)
+	client.timelineErr = nil
+	client.notModified = true
+	syncer.drainDetailQueue(WithSyncBudget(ctx), map[string]bool{"github.com": true}, []RepoRef{repo})
+	require.Equal(int32(2), client.timelineCalls.Load())
+	require.Equal(int32(1), client.conditionalCalls.Load())
+	stored, err = database.GetIssueByRepoIDAndNumber(ctx, repoID, 1)
+	require.NoError(err)
+	require.NotNil(stored.DetailFetchedAt)
+	events, err := database.ListIssueEvents(ctx, stored.ID)
+	require.NoError(err)
+	types := make([]string, 0, len(events))
+	for _, event := range events {
+		types = append(types, event.EventType)
+	}
+	require.ElementsMatch([]string{"assigned", "cross_referenced"}, types)
+}
+
+func TestBulkIssueTimelineFailureStaysPending(t *testing.T) {
+	require := require.New(t)
+	ctx := t.Context()
+	database := openTestDB(t)
+	repo := RepoRef{PlatformHost: "github.com", Owner: "owner", Name: "repo"}
+	repoID, err := reposeed.Seed(ctx, database, verifiedGitHubRepoIdentity("github.com", repo.Owner, repo.Name))
+	require.NoError(err)
+	client := &issueTimelineMockClient{issueTimelineErr: errors.New("timeline unavailable")}
+	syncer := NewSyncer(map[string]Client{"github.com": client}, database, nil, []RepoRef{repo}, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	err = syncer.syncOpenIssueFromBulk(ctx, repo, repoID, snapshotRevisions(t, database, repoID, db.ArchiveItemTypeIssue), &BulkIssue{Issue: buildOpenIssue(1, time.Now().UTC()), CommentsComplete: true})
+	require.NoError(err)
+	stored, err := database.GetIssueByRepoIDAndNumber(ctx, repoID, 1)
+	require.NoError(err)
+	require.Nil(stored.DetailFetchedAt)
 }
 
 func TestFetchIssueDetailBudgetRefusedTimelineKeepsCommentsAndStaysPending(t *testing.T) {

@@ -294,5 +294,5 @@ func (s *Syncer) markIssueFreshFromProbe(ctx context.Context, repoID int64, numb
 	if err != nil || issue == nil || issue.State != "open" {
 		return false, err
 	}
-	return s.db.MarkIssueDetailFetchedSnapshot(ctx, issue.ID, issue.SnapshotRevision)
+	return s.db.MarkExistingIssueDetailFetchedSnapshot(ctx, issue.ID, issue.SnapshotRevision)
 }

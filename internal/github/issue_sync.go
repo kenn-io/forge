@@ -18,6 +18,8 @@ import (
 
 // --- Issue sync ---
 
+var errIssueTimelineUnavailable = errors.New("issue timeline unavailable")
+
 // syncIssuesFromList processes a pre-fetched list of open issues
 // via the REST path. Handles per-issue upsert and closure detection.
 func (s *Syncer) syncIssuesFromList(
@@ -265,7 +267,7 @@ func (s *Syncer) syncOpenIssue(
 	}
 
 	if err := s.refreshIssueTimeline(ctx, repo, issueID, revision, ghIssue, nil); err != nil {
-		if errors.Is(err, errParentSnapshotAdvanced) {
+		if errors.Is(err, errParentSnapshotAdvanced) || errors.Is(err, errIssueTimelineUnavailable) {
 			return nil
 		}
 		return err
@@ -349,6 +351,19 @@ func (s *Syncer) refreshIssueTimeline(
 	}
 	if !applied {
 		return errParentSnapshotAdvanced
+	}
+	if timelineErr != nil && ghIssue.GetState() == "open" {
+		cleared, err := s.db.ClearIssueDetailFetchedSnapshot(ctx, issueID, expectedRevision)
+		if err != nil {
+			return fmt.Errorf("clear issue detail fetched: %w", err)
+		}
+		if !cleared {
+			return errParentSnapshotAdvanced
+		}
+		if syncBudgetWait(timelineErr) {
+			return timelineErr
+		}
+		return errIssueTimelineUnavailable
 	}
 	if syncBudgetWait(timelineErr) {
 		return timelineErr // keep the comments but leave the issue pending until the timeline fits the budget

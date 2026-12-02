@@ -52,7 +52,7 @@ func (s *Syncer) reconcileArchivedRepos(
 		if !eligible && repoMatchesAnyIntent(repo, bypassRepos) {
 			eligible = bypassEligibility[bucket]
 		}
-		if err != nil || !eligible {
+		if err != nil || !eligible || s.backgroundReserveExhausted(repo, QuotaResourceREST, false) {
 			skipped = append(skipped, repo.Owner+"/"+repo.Name)
 			continue
 		}

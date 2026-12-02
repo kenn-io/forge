@@ -3,6 +3,7 @@ package gitea
 import (
 	"context"
 	"strings"
+	"time"
 
 	giteasdk "code.gitea.io/sdk/gitea"
 	"go.kenn.io/forge/platform"
@@ -445,7 +446,8 @@ func giteaHTTPError(resp *giteasdk.Response, err error) error {
 		return nil
 	}
 	if resp != nil && resp.Response != nil {
-		return &gitealike.HTTPError{StatusCode: resp.StatusCode, Err: err}
+		rate, _ := gitealike.RateFromResponse(resp.Response, time.Now())
+		return &gitealike.HTTPError{StatusCode: resp.StatusCode, Err: err, ThrottleUntil: rate.ThrottleUntil}
 	}
 	return err
 }

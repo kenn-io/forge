@@ -223,6 +223,9 @@ func (t *rateTrackingTransport) RoundTrip(req *http.Request) (*http.Response, er
 	}
 	resp, err := base.RoundTrip(req)
 	if resp != nil && t.rateTracker != nil {
+		if resp.Request == nil {
+			resp.Request = req
+		}
 		t.rateTracker.RecordRequest()
 		if rate, ok := gitealike.RateFromResponse(resp, time.Now()); ok {
 			t.rateTracker.UpdateFromRate(rate)

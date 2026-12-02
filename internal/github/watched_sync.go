@@ -78,6 +78,9 @@ func (s *Syncer) syncWatchedMRs(ctx context.Context) {
 			Owner:        mr.Owner,
 			Name:         mr.Name,
 		}
+		if s.backgroundReserveExhausted(repo, QuotaResourceREST, false) {
+			continue
+		}
 		bucket, _ := s.bucketKeyForRepo(repo, false)
 		if budget := s.hosts().budgets[bucket]; budget != nil && !budget.CanSpendPaced(detailWorstCaseAttemptCost(repo.Platform, QueueItemPR)) {
 			slog.Debug("skipping fast-sync for paced host", "host", host, "number", mr.Number)

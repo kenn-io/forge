@@ -161,7 +161,9 @@ test("workspace-filtered limited list searches unloaded titles", async ({ page }
   await expect(page.locator(".list-count-chip")).toHaveText("0 PRs");
   await page.keyboard.press("Meta+K");
   const dialog = page.getByRole("dialog", { name: "Command palette" });
-  const titleRequest = page.waitForRequest((request) => new URL(request.url()).searchParams.get("title_contains") === "Older repair");
+  const titleRequest = page.waitForRequest(
+    (request) => new URL(request.url()).searchParams.get("title_contains") === "Older repair",
+  );
   await dialog.getByRole("textbox", { name: "Search command palette" }).fill("Older repair");
   expect(new URL((await titleRequest).url()).searchParams.get("attributes")).toBe("no_workspace");
   await expect(dialog.locator(".palette-row", { hasText: "Older repair" })).toBeVisible();

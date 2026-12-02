@@ -1419,7 +1419,12 @@ func TestActivitySavePreservesAndRejectsConflictingRetention(t *testing.T) {
 	require.Contains(t, response.Body.String(), "branch_retention_days")
 	activity = srv.cfg.Activity
 	activity.HideBots = true
-	response = testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", spokeapi.UpdateSettingsRequest{Activity: &activity})
+	activityJSON, err := json.Marshal(activity)
+	require.NoError(t, err)
+	var activityRequest map[string]any
+	require.NoError(t, json.Unmarshal(activityJSON, &activityRequest))
+	delete(activityRequest, "default_branch_retention_days")
+	response = testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", map[string]any{"activity": activityRequest})
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	require.Equal(t, 180, srv.cfg.Activity.DefaultBranchRetentionDays)
 	require.True(t, srv.cfg.Activity.HideBots)

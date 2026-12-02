@@ -550,6 +550,19 @@ func TestRepeatedDeferredDiscoveryStartsKeepOneOwnerPerHost(t *testing.T) {
 			if startup {
 				req.NoError(initializeProviderRepositories(t.Context(), srv, syncer, database, nil, loops))
 			} else {
+				req.NoError(srv.InitializeProviderRepositories(t.Context(), func(resolveCtx context.Context, current *config.Config) []ghclient.RepoRef {
+					healthyConfig := *current
+					healthyConfig.Repos = make([]config.Repo, 0, len(current.Repos))
+					for _, repo := range current.Repos {
+						if providerHostKey(repo.PlatformOrDefault(), repo.PlatformHostOrDefault()) == providerHostKey("gitea", "healthy.example") {
+							healthyConfig.Repos = append(healthyConfig.Repos, repo)
+						}
+					}
+					return resolveProviderRepos(
+						resolveCtx, &healthyConfig, syncer.SyncRegistry(), database,
+						syncer.GitHubRouters(), syncer.RateTrackers(), nil,
+					)
+				}))
 				resolveStartedProviderHost(t.Context(), srv, syncer, database, platform.KindForgejo, "paused.example", loops)
 			}
 			req.Len(syncer.TrackedRepos(), 2, "healthy-host matches remain tracked before the pause expires")

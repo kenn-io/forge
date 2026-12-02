@@ -1086,8 +1086,42 @@ func resolveStartedProviderHost(
 	host string,
 	backgroundLoops *backgroundLoopHandle,
 ) {
-	if err := initializeProviderRepositories(ctx, srv, syncer, database, syncer.GitHubRouters(), backgroundLoops); err != nil {
+	key := providerHostKey(string(kind), host)
+	deferred := make(map[string]struct{})
+	err := srv.InitializeProviderRepositories(ctx, func(resolveCtx context.Context, current *config.Config) []ghclient.RepoRef {
+		hostConfig := *current
+		hostConfig.Repos = make([]config.Repo, 0, len(current.Repos))
+		for _, repo := range current.Repos {
+			if providerHostKey(repo.PlatformOrDefault(), repo.PlatformHostOrDefault()) == key {
+				hostConfig.Repos = append(hostConfig.Repos, repo)
+			}
+		}
+		resolved := resolveProviderRepos(
+			resolveCtx, &hostConfig, syncer.SyncRegistry(), database,
+			syncer.GitHubRouters(), syncer.RateTrackers(), deferred,
+		)
+		merged := ghclient.NewExpandedRepoSet()
+		for _, tracked := range syncer.TrackedRepos() {
+			if providerHostKey(string(tracked.Platform), tracked.PlatformHost) != key {
+				merged.Add(tracked, false)
+			}
+		}
+		for _, repo := range resolved {
+			merged.Add(repo, true)
+		}
+		return merged.Refs()
+	})
+	if err != nil {
 		slog.Warn("resolve repositories of started provider host", "platform", kind, "host", host, "err", err)
+		return
+	}
+	for deferredHost := range deferred {
+		backgroundLoops.startOwned(deferredHost, func(discoveryCtx context.Context) {
+			retryDeferredProviderDiscovery(
+				discoveryCtx, deferredHost, srv, syncer, database,
+				syncer.GitHubRouters(), backgroundLoops, waitUntil,
+			)
+		})
 	}
 }
 

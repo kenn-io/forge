@@ -51,3 +51,47 @@ func TestMCPListActivityPreservesCommitAuthorAndActor(t *testing.T) {
 	assert.Equal(t, "integrator", output.Items[0].Author)
 	assert.Equal(t, "original-login", output.Items[0].CommitAuthor)
 }
+
+func TestMCPListActivitySinceOffsetsMatchUTC(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	srv, database, _ := setupTestServer(t)
+	mrID := serverfake.SeedPR(t, database, "acme", "widgets", 1)
+	cut := time.Date(2026, 12, 1, 14, 0, 0, 0, time.UTC)
+	for i, author := range []string{"before", "at", "after"} {
+		require.NoError(t, database.UpsertMREvents(t.Context(), []db.MREvent{{
+			MergeRequestID: mrID, EventType: "commit", Author: author,
+			CreatedAt: cut.Add(time.Duration(i-1) * time.Second), DedupeKey: author,
+		}}))
+	}
+	toolServer, err := mcpserver.New(mcpserver.Options{Backend: srv.MCPBackend(), Version: "test"})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, toolServer.Close()) })
+	httpServer := httptest.NewServer(toolServer.HTTPHandler())
+	t.Cleanup(httpServer.Close)
+	client := mcp.NewClient(&mcp.Implementation{Name: "activity-test", Version: "test"}, nil)
+	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: httpServer.URL + "/mcp"}, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, session.Close()) })
+	for _, since := range []string{"2026-12-01T14:00:00Z", "2026-12-01T09:00:00-05:00", "2026-12-01T23:00:00+09:00"} {
+		t.Run(since, func(t *testing.T) {
+			result, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+				Name: "kenn_forge_list_activity", Arguments: map[string]any{"types": []string{"commit"}, "since": since},
+			})
+			require.NoError(t, err)
+			require.False(t, result.IsError)
+			payload, err := json.Marshal(result.StructuredContent)
+			require.NoError(t, err)
+			var output struct {
+				Items []struct {
+					Author string `json:"author"`
+				} `json:"items"`
+			}
+			require.NoError(t, json.Unmarshal(payload, &output))
+			var authors []string
+			for _, item := range output.Items {
+				authors = append(authors, item.Author)
+			}
+			assert.ElementsMatch(t, []string{"at", "after"}, authors)
+		})
+	}
+}

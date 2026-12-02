@@ -15,6 +15,48 @@ import (
 	"go.kenn.io/forge/platform"
 )
 
+func TestActivitySinceOffsetsMatchUTC(t *testing.T) {
+	t.Parallel()
+	d := openTestDB(t)
+	ctx := t.Context()
+	cut := time.Date(2026, 12, 1, 14, 0, 0, 0, time.UTC)
+	repo := insertTestRepo(t, d, "acme", "widget")
+	for i, author := range []string{"Before", "At", "After"} {
+		insertTestMRWithOptions(t, d, testMR(repo, i+1, withMRAuthor(author), withMRActivity(cut.Add(time.Duration(i-1)*time.Second))))
+	}
+	parent := insertTestMRWithOptions(t, d, testMR(repo, 4, withMRAuthor("Parent"), withMRActivity(cut.Add(-time.Hour))))
+	require.NoError(t, d.UpsertMREvents(ctx, []MREvent{{MergeRequestID: parent, EventType: "issue_comment", Author: "Commenter", CreatedAt: cut, DedupeKey: "comment"}}))
+
+	for _, input := range []string{"2026-12-01T14:00:00Z", "2026-12-01T09:00:00-05:00", "2026-12-01T23:00:00+09:00"} {
+		t.Run(input, func(t *testing.T) {
+			t.Parallel()
+			since, err := time.Parse(time.RFC3339, input)
+			require.NoError(t, err)
+			items, err := d.ListActivity(ctx, ListActivityOpts{Since: &since, Limit: 50})
+			require.NoError(t, err)
+			var keys []string
+			for _, item := range items {
+				keys = append(keys, fmt.Sprintf("%s:%d", item.ActivityType, item.ItemNumber))
+			}
+			assert.ElementsMatch(t, []string{"new_pr:2", "new_pr:3", "comment:4"}, keys)
+			thread, err := d.ListActivity(ctx, ListActivityOpts{Since: &since, Limit: 50, ParentRepoID: repo, ParentItemType: "pr", ParentItemNumber: 4})
+			require.NoError(t, err)
+			require.Len(t, thread, 1)
+			assert.Equal(t, "Commenter", thread[0].Author)
+			subjects, err := d.ListActivitySubjects(ctx, ListActivitySubjectsOpts{Since: &since, Limit: 50})
+			require.NoError(t, err)
+			var numbers []int
+			for _, subject := range subjects {
+				numbers = append(numbers, subject.Subject.Key.ItemNumber)
+			}
+			assert.ElementsMatch(t, []int{2, 3, 4}, numbers)
+			authors, err := d.ListActivityAuthors(ctx, ListActivityAuthorsOpts{Since: &since})
+			require.NoError(t, err)
+			assert.ElementsMatch(t, []string{"At", "After", "Parent"}, authors)
+		})
+	}
+}
+
 func TestListActivity(t *testing.T) { //nolint:tparallel // later subtests observe activity rows inserted into the shared database by earlier subtests.
 	t.Parallel()
 	d := openTestDB(t)

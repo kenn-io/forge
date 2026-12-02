@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"go.kenn.io/forge/internal/db"
@@ -75,14 +76,14 @@ func (s *Syncer) reconcileMergedActorEvents(
 		if _, ok := s.mergedActorUnnamed.Load(candidate.MergeRequestID); ok {
 			continue
 		}
-		changed, err := s.backfillMergedActorEvent(ctx, repo, repoID, candidate.Number)
+		changed, unnamed, err := s.backfillMergedActorEvent(ctx, repo, repoID, candidate.Number)
 		if err != nil {
 			logSyncFailure(ctx, slog.LevelWarn, "backfill merged actor failed", err,
 				"repo", repo.Owner+"/"+repo.Name,
 				"number", candidate.Number)
 			continue
 		}
-		if !changed {
+		if unnamed {
 			s.mergedActorUnnamed.Store(candidate.MergeRequestID, struct{}{})
 		}
 		if changed && s.onMergedActorRepaired != nil {
@@ -179,7 +180,8 @@ func (s *Syncer) BackfillMergedActorEventOnProvider(
 		repo = routed
 	}
 	repo = repoRefFromStoredIdentity(repo, *stored)
-	return s.backfillMergedActorEvent(ctx, repo, repoID, number)
+	inserted, _, err := s.backfillMergedActorEvent(ctx, repo, repoID, number)
+	return inserted, err
 }
 
 // repoRefFromStoredIdentity preserves the current provider-verified route
@@ -205,62 +207,62 @@ func repoRefFromStoredIdentity(tracked RepoRef, stored db.Repo) RepoRef {
 // backfillMergedActorEvent persists the authored merged event from a fresh
 // provider fetch, bypassing the parent-snapshot staleness gate — the event
 // is keyed to the MR row and does not depend on snapshot acceptance. It
-// reports whether an event was inserted.
+// reports whether an event was inserted and whether the provider named no actor.
 func (s *Syncer) backfillMergedActorEvent(
 	ctx context.Context,
 	repo RepoRef,
 	repoID int64,
 	number int,
-) (bool, error) {
+) (bool, bool, error) {
 	removed, err := s.db.IsArchiveItemRemovedUpstream(
 		ctx, repoID, db.ArchiveItemTypeMergeRequest, number,
 	)
 	if err != nil {
-		return false, fmt.Errorf(
+		return false, false, fmt.Errorf(
 			"check MR #%d for merged-actor backfill: %w", number, err,
 		)
 	}
 	if removed {
-		return false, nil
+		return false, false, nil
 	}
 	stored, err := s.db.GetMergeRequestByRepoIDAndNumber(ctx, repoID, number)
 	if err != nil {
-		return false, fmt.Errorf("get MR #%d for merged-actor backfill: %w", number, err)
+		return false, false, fmt.Errorf("get MR #%d for merged-actor backfill: %w", number, err)
 	}
 	if stored == nil {
-		return false, nil
+		return false, false, nil
 	}
 	mrReader, err := s.mergeRequestReaderFor(repo)
 	if err != nil {
-		return false, fmt.Errorf(
+		return false, false, fmt.Errorf(
 			"resolve merge request reader for %s/%s: %w", repo.Owner, repo.Name, err,
 		)
 	}
 	mr, err := mrReader.GetMergeRequest(ctx, platformRepoRef(repo), number)
 	if err != nil {
-		return false, fmt.Errorf("get MR #%d for merged-actor backfill: %w", number, err)
+		return false, false, fmt.Errorf("get MR #%d for merged-actor backfill: %w", number, err)
 	}
 	storedRepo, err := s.db.GetRepoByID(ctx, repoID)
 	if err != nil {
-		return false, fmt.Errorf("get repo %d for merged-actor identity check: %w", repoID, err)
+		return false, false, fmt.Errorf("get repo %d for merged-actor identity check: %w", repoID, err)
 	}
 	if storedRepo == nil {
-		return false, fmt.Errorf("repo %d disappeared during merged-actor backfill", repoID)
+		return false, false, fmt.Errorf("repo %d disappeared during merged-actor backfill", repoID)
 	}
 	if err := s.verifyMergedActorBackfillIdentity(
 		ctx, repo, storedRepo.Key,
 	); err != nil {
-		return false, err
+		return false, false, err
 	}
 	inserted, err := s.persistMergedActorEvent(
 		ctx, stored.ID, 0, mr.MergedBy, stored.MergedAt,
 	)
 	if err != nil {
-		return false, fmt.Errorf(
+		return false, false, fmt.Errorf(
 			"persist merged lifecycle event for MR #%d: %w", number, err,
 		)
 	}
-	return inserted, nil
+	return inserted, strings.TrimSpace(mr.MergedBy) == "", nil
 }
 
 func (s *Syncer) verifyMergedActorBackfillIdentity(

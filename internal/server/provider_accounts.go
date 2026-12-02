@@ -35,7 +35,7 @@ func (s *Server) providerAccounts() ([]accountsapi.Account, string) {
 		if s.syncer != nil {
 			if _, err := s.syncer.Registry().Provider(platform.Kind(key.Platform), key.Host); err == nil {
 				account.Credential = s.hasPersonalCredential(key)
-				account.Ready = account.Credential || s.hasGitHubApp(key)
+				account.Ready = account.Credential || s.hasGitHubReadiness(key)
 				if !account.Ready {
 					account.Reason = "no credential is available"
 				}
@@ -70,12 +70,15 @@ func (s *Server) hasPersonalCredential(key tokenauth.Key) bool {
 	return err == nil
 }
 
-func (s *Server) hasGitHubApp(host tokenauth.Key) bool {
+func (s *Server) hasGitHubReadiness(host tokenauth.Key) bool {
 	if s.tokenSources == nil || host.Platform != string(platform.KindGitHub) {
 		return false
 	}
 	return slices.ContainsFunc(s.tokenSources.Keys(), func(key tokenauth.Key) bool {
+		if key.Platform != host.Platform || key.Host != host.Host {
+			return false
+		}
 		source, ok := s.tokenSources.Get(key)
-		return ok && key.Platform == host.Platform && key.Host == host.Host && source.Descriptor().HasActiveGitHubApp()
+		return ok && (source.Descriptor().HasActiveGitHubApp() || strings.HasPrefix(key.Scope, "owner:") && s.hasPersonalCredential(key))
 	})
 }

@@ -56,7 +56,7 @@ func (s *Syncer) reconcileArchivedRepos(
 			skipped = append(skipped, repo.Owner+"/"+repo.Name)
 			continue
 		}
-		// The per-host timeout record lets one silent host cost one wait here.
+		// Each repository keeps its own timeout record.
 		resolved, repoID, snapshot, err := s.reconcileRepoIdentityObservation(withDrainRepoTimeout(ctx, repo), repo, true)
 		if err != nil {
 			slog.Debug("archived repo metadata refresh failed",

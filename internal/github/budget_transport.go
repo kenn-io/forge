@@ -295,7 +295,6 @@ func (t *budgetTransport) RoundTrip(
 ) (*http.Response, error) {
 	if first, ok := req.Context().Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error]); ok {
 		if err := first.Load(); err != nil {
-			recordRepoResponseTimeout(req.Context(), *err)
 			return nil, fmt.Errorf("skipped after earlier timeout: %w", *err)
 		}
 	}
@@ -340,7 +339,6 @@ func (s backgroundCredentialSource) Token(ctx context.Context) (string, error) {
 	}
 	if first, ok := ctx.Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error]); ok {
 		if err := first.Load(); err != nil {
-			recordRepoResponseTimeout(ctx, *err)
 			return "", fmt.Errorf("skipped after earlier timeout: %w", *err)
 		}
 	}

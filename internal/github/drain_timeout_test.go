@@ -18,15 +18,15 @@ import (
 	"go.kenn.io/forge/platform/gitlab"
 )
 
-func TestDrainTimeoutSharedByHost(t *testing.T) {
+func TestDrainTimeoutIsPerRepo(t *testing.T) {
 	ctx := withDrainTimeouts(t.Context())
 	a := RepoRef{Owner: "acme", Name: "a", PlatformHost: "github.com"}
 	b := RepoRef{Owner: "acme", Name: "b", PlatformHost: "github.com"}
 	other := RepoRef{Owner: "acme", Name: "c", PlatformHost: "other.example.com"}
 	recordRepoResponseTimeout(withDrainRepoTimeout(ctx, a), context.DeadlineExceeded)
-	require.True(t, repoTimedOut(withDrainRepoTimeout(ctx, b), context.DeadlineExceeded))
+	require.True(t, repoTimedOut(withDrainRepoTimeout(ctx, a), context.DeadlineExceeded))
+	require.False(t, repoTimedOut(withDrainRepoTimeout(ctx, b), context.DeadlineExceeded), "a sibling is still sent")
 	require.False(t, repoTimedOut(withDrainRepoTimeout(ctx, other), context.DeadlineExceeded))
-	require.False(t, repoTimedOut(withDrainRepoTimeout(withDrainTimeouts(t.Context()), b), context.DeadlineExceeded))
 }
 
 func TestDrainFreshnessProbeRecordsTimeout(t *testing.T) { //nolint:paralleltest // Changes the background timeout.
@@ -59,7 +59,7 @@ func TestDrainFreshnessProbeRecordsTimeout(t *testing.T) { //nolint:paralleltest
 	}
 }
 
-func testProviderTimeout(t *testing.T, mode string) {
+func testProviderTimeout(t *testing.T, mode string, parallelism int) {
 	t.Helper()
 	var stall atomic.Bool
 	stall.Store(true)
@@ -131,20 +131,25 @@ func testProviderTimeout(t *testing.T, mode string) {
 		require.NoError(t, err)
 	}
 	repos := []RepoRef{{Owner: "acme", Name: "silent", PlatformHost: "github.com"}, {Owner: "acme", Name: "healthy", PlatformHost: "github.com"}}
-	clients := map[string]Client{"github.com": client}
 	if mode == "archived" {
 		repos[0].Archived = true
-		repos[1].PlatformHost = "healthy.example.com"
-		clients["healthy.example.com"] = client
 	}
-	syncer := NewSyncer(clients, database, nil, repos, time.Minute, nil, testBudget(1000))
-	syncer.SetParallelism(2)
+	syncer := NewSyncer(map[string]Client{"github.com": client}, database, nil, repos, time.Minute, nil, testBudget(1000))
+	syncer.SetParallelism(parallelism)
 	var results []RepoSyncResult
 	syncer.SetOnSyncCompleted(func(got []RepoSyncResult) { results = got })
 	t.Cleanup(syncer.Stop)
 	syncer.RunOnce(t.Context())
 	require.EqualValues(t, 1, silentCalls.Load())
 	require.Positive(t, healthyRequests.Load())
+	if mode == "archived" {
+		require.Len(t, results, 1)
+		require.Empty(t, results[0].Error)
+	} else {
+		require.Len(t, results, 2)
+		require.Contains(t, results[0].Error, "no provider response headers")
+		require.Empty(t, results[1].Error)
+	}
 	require.Len(t, syncer.Status().RepoErrors, 1)
 	require.Equal(t, "acme/silent", syncer.Status().RepoErrors[0].Repository)
 	message := "no provider response headers"
@@ -167,21 +172,24 @@ func testProviderTimeout(t *testing.T, mode string) {
 	require.NotNil(t, healthy)
 	require.NotNil(t, healthy.LastSyncCompletedAt)
 	require.Empty(t, healthy.LastSyncError)
-	if mode != "identity" {
-		stall.Store(false)
-		syncer.RunOnce(t.Context())
-		require.Empty(t, syncer.Status().RepoErrors)
-		require.Greater(t, targetCalls.Load(), int32(1))
-	}
+	stall.Store(false)
+	syncer.RunOnce(t.Context())
+	require.Empty(t, syncer.Status().RepoErrors)
+	require.Greater(t, targetCalls.Load(), int32(1))
 }
 
 func TestRunOnceReportsProviderTimeouts(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.
 	shortenBackgroundResponseTimeout(t)
 	for _, mode := range []string{"identity", "optional", "detail", "comment", "archived"} {
 		t.Run(mode, func(t *testing.T) {
-			testProviderTimeout(t, mode)
+			testProviderTimeout(t, mode, 2)
 		})
 	}
+}
+
+func TestRunOnceTimeoutDoesNotBlockHealthyRepoOnSameHost(t *testing.T) { //nolint:paralleltest // Changes the background timeout.
+	shortenBackgroundResponseTimeout(t)
+	testProviderTimeout(t, "identity", 1)
 }
 
 func TestManualSyncReleasesSlotAfterProviderTimeout(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.

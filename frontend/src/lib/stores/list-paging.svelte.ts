@@ -56,10 +56,10 @@ export function createListPaging(pageOpen = false) {
     return wasLoadingMore;
   }
 
-  function loadMore(capped: boolean, step = PAGE_SIZE): boolean {
+  function loadMore(capped: boolean): boolean {
     if (!capped || isLoadingMore()) return false;
     problem = null;
-    page = { ...page, want: page.got + step };
+    page = { ...page, want: page.got + PAGE_SIZE };
     return true;
   }
 

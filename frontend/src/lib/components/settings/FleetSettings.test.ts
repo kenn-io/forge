@@ -5,6 +5,7 @@ import type { FleetSettings as FleetSettingsType } from "../../api/types.js";
 import * as flash from "../../stores/flash.svelte.js";
 
 const mockUpdateFleetSettings = vi.hoisted(() => vi.fn());
+const mockRestart = vi.hoisted(() => vi.fn());
 
 vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../stores/settings-workflow.js")>();
@@ -12,6 +13,7 @@ vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
     ...actual,
     SettingsWorkflowLive: Layer.mock(actual.SettingsWorkflow)({
       updateFleet: (request) => mockUpdateFleetSettings(request),
+      restart: Effect.suspend(() => mockRestart()),
     }),
   };
 });
@@ -46,6 +48,7 @@ describe("FleetSettings", () => {
   afterEach(() => {
     cleanup();
     mockUpdateFleetSettings.mockReset();
+    mockRestart.mockReset();
   });
 
   it.each([false, true])("refreshes saved fields while preserving dirty drafts: %s", async (dirty) => {
@@ -176,6 +179,42 @@ describe("FleetSettings", () => {
     });
     expect(onUpdate).toHaveBeenCalledWith(saved);
     expect(screen.getByText("Restart required")).toBeTruthy();
+  });
+
+  it("gates restart on unsaved edits and unlocks the panel once Forge is back", async () => {
+    const onUpdate = vi.fn();
+    let finish = (): void => {};
+    mockRestart.mockReturnValue(
+      Effect.callback<object>((resume) => {
+        finish = () => resume(Effect.succeed({}));
+      }),
+    );
+    const onRestarted = vi.fn(() => {
+      void view.rerender({ componentProps: { fleet: fleetSettings(), onUpdate, onRestarted } });
+    });
+    const view = render(SettingsRuntimeHarness, {
+      props: {
+        component: FleetSettings,
+        componentProps: { fleet: fleetSettings({ restart_required: true }), onUpdate, onRestarted },
+      },
+    });
+
+    const restart = screen.getByRole("button", { name: "Restart now" });
+    const timeout = screen.getByLabelText("Member request timeout");
+    await fireEvent.input(timeout, { target: { value: "4s" } });
+    expect(restart).toHaveProperty("disabled", true);
+    expect(screen.getByText("Save or reset your changes to restart.")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    await fireEvent.click(restart);
+
+    expect(await screen.findByText("Waiting for Forge to restart. This page reconnects by itself.")).toBeTruthy();
+    expect(timeout).toHaveProperty("disabled", true);
+
+    finish();
+
+    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+    expect(onRestarted).toHaveBeenCalledOnce();
+    expect(timeout).toHaveProperty("disabled", false);
   });
 
   it("surfaces save errors without discarding the draft", async () => {

@@ -14,8 +14,7 @@
     SettingsWorkflow,
     settingsErrorMessage,
   } from "../../stores/settings-workflow.js";
-
-  import { restartSettings } from "./restart-settings.js";
+  import RestartSetting from "./RestartSetting.svelte";
 
   interface Props {
     fleet: FleetSettingsType;
@@ -94,13 +93,6 @@
     return trimmed === "" ? fallback : trimmed;
   }
 
-  function restart(): void {
-    restarting = true;
-    restartSettings(runtime, (settings) => {
-      onRestarted(settings);
-    }, () => { restarting = false; });
-  }
-
   function save(): void {
     if (!canSave) return;
     saving = true;
@@ -164,20 +156,9 @@
   </Checkbox>
 
   {#if currentFleet.restart_required}
-    <div class="restart-banner" role="status">
-      <span>
-        {#if restarting}
-          Waiting for Forge to restart. This page reconnects by itself.
-        {:else if isDirty}
-          Save or reset your changes to restart.
-        {:else}
-          Restart required
-        {/if}
-      </span>
-      <Button size="sm" type="button" onclick={restart} disabled={restarting || saving || isDirty}>
-        {restarting ? "Restarting…" : "Restart now"}
-      </Button>
-    </div>
+    <RestartSetting bind:restarting disabled={saving || isDirty} {onRestarted}>
+      {isDirty ? "Save or reset your changes to restart." : "Restart required"}
+    </RestartSetting>
   {/if}
 
   <div class="settings-grid">
@@ -432,21 +413,6 @@
   .field input:disabled {
     color: var(--text-muted);
     background: var(--bg-inset);
-  }
-
-  .restart-banner {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-3);
-    flex-wrap: wrap;
-    margin: 0;
-    padding: 8px 10px;
-    border: 1px solid var(--diff-stale-border);
-    border-radius: var(--radius-sm);
-    color: var(--diff-stale-text);
-    background: var(--diff-stale-bg);
-    font-size: var(--font-size-sm);
   }
 
   .membership-section {

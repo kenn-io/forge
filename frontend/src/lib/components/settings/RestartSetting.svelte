@@ -1,33 +1,57 @@
 <script lang="ts">
   import { Button } from "@kenn-io/kit-ui";
+  import { Effect } from "effect";
+  import type { Snippet } from "svelte";
   import type { Settings } from "../../api/types.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
-  import { restartSettings } from "./restart-settings.js";
+  import { showFlash } from "../../stores/flash.svelte.js";
+  import { SettingsWorkflow, settingsErrorMessage } from "../../stores/settings-workflow.js";
   import type { SettingsOwner } from "./settingsOwnership.js";
 
   interface Props {
-    owner: SettingsOwner;
+    owner?: SettingsOwner;
     onRestarted: (settings: Settings) => void;
+    restarting?: boolean;
+    disabled?: boolean;
+    /** Panel-specific restart wording, shown as a banner. */
+    children?: Snippet;
   }
 
-  let { owner, onRestarted }: Props = $props();
+  let { owner = "local", onRestarted, restarting = $bindable(false), disabled = false, children }: Props = $props();
   const runtime = getAppRuntime();
-  let restarting = $state(false);
 
   function restart(): void {
     restarting = true;
-    restartSettings(runtime, onRestarted, () => {
-      restarting = false;
-    });
+    runtime.runCommand(
+      Effect.gen(function* () {
+        const workflow = yield* SettingsWorkflow;
+        return yield* workflow.restart;
+      }).pipe(
+        Effect.matchEffect({
+          onFailure: (failure) => Effect.sync(() => showFlash(settingsErrorMessage(failure), { tone: "danger" })),
+          onSuccess: (settings) => Effect.sync(() => onRestarted(settings)),
+        }),
+        Effect.ensuring(Effect.sync(() => (restarting = false))),
+      ),
+      { operation: "restart Forge", safeContext: {}, onFailure: () => {} },
+    );
   }
 </script>
 
-<div class="restart-setting" role="status">
+<div class="restart-setting" class:banner={children} role="status">
   {#if owner === "hub"}
     <span class="restart-note">Applies after the hub restarts.</span>
   {:else}
-    <span class="restart-note">Applies after a restart.</span>
-    <Button size="sm" type="button" onclick={restart} disabled={restarting}>
+    <div class="restart-note">
+      {#if !children}
+        Applies after a restart.
+      {:else if restarting}
+        Waiting for Forge to restart. This page reconnects by itself.
+      {:else}
+        {@render children()}
+      {/if}
+    </div>
+    <Button size="sm" type="button" onclick={restart} disabled={restarting || disabled}>
       {restarting ? "Restarting…" : "Restart now"}
     </Button>
   {/if}
@@ -45,5 +69,29 @@
   .restart-note {
     color: var(--text-muted);
     font-size: var(--font-size-sm);
+  }
+
+  .banner {
+    justify-content: space-between;
+    padding: 9px 11px;
+    border: 1px solid var(--diff-stale-border);
+    border-radius: var(--radius-sm);
+    background: var(--diff-stale-bg);
+  }
+
+  .banner .restart-note {
+    color: var(--diff-stale-text);
+    line-height: 1.45;
+  }
+
+  @media (max-width: 640px) {
+    .banner {
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+
+    .banner .restart-note {
+      width: 100%;
+    }
   }
 </style>

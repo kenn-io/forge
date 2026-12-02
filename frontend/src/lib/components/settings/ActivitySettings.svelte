@@ -41,8 +41,7 @@
   let savingNotifications = $state(false);
 
   function setNotificationMode(value: string): void {
-    const mode = NOTIFICATION_MODES.find((option) => option.value === value)?.value;
-    if (!mode || mode === notifications?.mode) return;
+    const mode = value as NotificationSettings["mode"];
     savingNotifications = true;
     runtime.runCommand(
       Effect.gen(function* () {

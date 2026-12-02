@@ -17,8 +17,10 @@ import (
 func TestDeviceExchangeConnectsWithoutReturningToken(t *testing.T) {
 	var polls atomic.Int32
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		require.NoError(t, r.ParseForm())
-		require.Equal(t, "device-code", r.Form.Get("device_code"))
+		if err := r.ParseForm(); err != nil || r.Form.Get("device_code") != "device-code" {
+			http.Error(w, "invalid device code", http.StatusBadRequest)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		if polls.Add(1) == 1 {
 			_, _ = fmt.Fprint(w, `{"error":"authorization_pending"}`)

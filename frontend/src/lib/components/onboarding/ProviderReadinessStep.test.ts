@@ -167,7 +167,13 @@ describe("ProviderReadinessStep", () => {
   it("keeps restart guidance after another provider connects", async () => {
     vi.mocked(connectAccount)
       .mockResolvedValueOnce({ kind: "gitlab", host: "gitlab.com", login: "user", ready: false, restartRequired: true })
-      .mockResolvedValueOnce({ kind: "forgejo", host: "codeberg.org", login: "user", ready: true, restartRequired: false });
+      .mockResolvedValueOnce({
+        kind: "forgejo",
+        host: "codeberg.org",
+        login: "user",
+        ready: true,
+        restartRequired: false,
+      });
     render(ProviderReadinessStep, { props: { ...callbacks, tooling } });
     await waitFor(() => expect(listAccounts).toHaveBeenCalled());
     const gitlab = screen.getByText("GitLab", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;

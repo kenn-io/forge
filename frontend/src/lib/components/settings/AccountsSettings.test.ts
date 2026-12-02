@@ -109,10 +109,19 @@ describe("AccountsSettings", () => {
   });
 
   it("keeps restart guidance after a later connection", async () => {
-    vi.mocked(listAccounts).mockResolvedValue({ accounts: [{ kind: "github", host: "github.com", ready: true, credential: false }], githubSignIn: false });
+    vi.mocked(listAccounts).mockResolvedValue({
+      accounts: [{ kind: "github", host: "github.com", ready: true, credential: false }],
+      githubSignIn: false,
+    });
     vi.mocked(connectAccount)
       .mockResolvedValueOnce({ kind: "github", host: "github.com", login: "user", ready: true, restartRequired: true })
-      .mockResolvedValueOnce({ kind: "github", host: "github.com", login: "user", ready: true, restartRequired: false });
+      .mockResolvedValueOnce({
+        kind: "github",
+        host: "github.com",
+        login: "user",
+        ready: true,
+        restartRequired: false,
+      });
     render(AccountsSettings);
     await fireEvent.click(await screen.findByRole("button", { name: "Connect" }));
     await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "first-token" } });

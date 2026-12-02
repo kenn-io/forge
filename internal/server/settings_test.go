@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -1517,7 +1518,7 @@ func TestSettingsRestart(t *testing.T) {
 					opts.OwnedAddrs = []string{listener.Addr().String()}
 				}
 				if tc.kind == "widen" {
-					other, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp4", net.JoinHostPort("127.0.0.2", fmt.Sprint(listener.Addr().(*net.TCPAddr).Port)))
+					other, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp4", net.JoinHostPort("127.0.0.2", strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)))
 					if err != nil {
 						t.Skipf("second loopback address unavailable: %v", err)
 					}

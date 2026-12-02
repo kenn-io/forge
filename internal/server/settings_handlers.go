@@ -331,6 +331,10 @@ func (s *Server) commitLocalSettings(
 	s.configReloadMu.Lock()
 	defer s.configReloadMu.Unlock()
 	s.cfgMu.Lock()
+	if activity := input.Body.Activity; activity != nil && activity.DefaultBranchRetentionDays != 0 && activity.DefaultBranchRetentionDays != s.cfg.Activity.DefaultBranchRetentionDays {
+		s.cfgMu.Unlock()
+		return httpapi.BadRequest(httpapi.CodeBadRequest, "change retention through sync.branch_retention_days", nil)
+	}
 	prevAirplaneMode := s.cfg.AirplaneMode
 	prevActivity := s.cfg.Activity
 	prevDetail := s.cfg.Detail
@@ -353,16 +357,7 @@ func (s *Server) commitLocalSettings(
 		s.cfg.AirplaneMode = *input.Body.AirplaneMode
 	}
 	if input.Body.Activity != nil {
-		candidate := *input.Body.Activity
-		// Sync owns branch retention.
-		candidate.DefaultBranchRetentionDays = s.cfg.Activity.DefaultBranchRetentionDays
-		if candidate.ViewMode == "" {
-			candidate.ViewMode = "threaded"
-		}
-		if candidate.TimeRange == "" {
-			candidate.TimeRange = "7d"
-		}
-		s.cfg.Activity = candidate
+		s.cfg.Activity = activitySettings(*input.Body.Activity, s.cfg.Activity.DefaultBranchRetentionDays)
 	}
 	if input.Body.Detail != nil {
 		s.cfg.Detail = *input.Body.Detail
@@ -526,6 +521,17 @@ func (s *Server) commitLocalSettings(
 	}
 
 	return nil
+}
+
+func activitySettings(activity config.Activity, retention int) config.Activity {
+	activity.DefaultBranchRetentionDays = retention
+	if activity.ViewMode == "" {
+		activity.ViewMode = "threaded"
+	}
+	if activity.TimeRange == "" {
+		activity.TimeRange = "7d"
+	}
+	return activity
 }
 
 func (s *Server) addConfiguredRepo(

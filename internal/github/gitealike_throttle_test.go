@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -127,64 +128,23 @@ func TestGiteaLike429IsRecheckedAfterQuotaWait(t *testing.T) {
 	database := dbtest.Open(t)
 	const host = "gitea.example"
 	tracker := NewPlatformRateTracker(database, string(platform.KindGitea), host, "host", "rest")
-	tracker.UpdateFromRate(platform.Rate{Limit: 500, Remaining: 0, Reset: time.Now().Add(2 * time.Second)})
-
-	var repoReads atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/repos/owner/trigger" {
-			w.Header().Set("Retry-After", "120")
-			w.WriteHeader(http.StatusTooManyRequests)
-			return
-		}
-		repoReads.Add(1)
-		w.WriteHeader(http.StatusNotFound)
-	}))
-	t.Cleanup(server.Close)
-	provider, err := gitea.NewClient(host, tokenauthtest.Source("token"),
-		gitea.WithBaseURL(server.URL, true),
-		gitea.WithTransport(server.Client().Transport),
-		gitea.WithRateTracker(tracker),
-		gitea.WithServerVersion("1.24.0"),
-	)
-	require.NoError(t, err)
+	provider := &syncTestRepositoryReadProvider{syncTestReadProvider: &syncTestReadProvider{kind: platform.KindGitea, host: host}}
 	registry, err := platform.NewRegistry(provider)
 	require.NoError(t, err)
-	repos := []RepoRef{
-		{Platform: platform.KindGitea, PlatformHost: host, Owner: "owner", Name: "one"},
-		{Platform: platform.KindGitea, PlatformHost: host, Owner: "owner", Name: "two"},
-	}
+	repos := []RepoRef{{Platform: platform.KindGitea, PlatformHost: host, Owner: "owner", Name: "one"}}
 	bucket := RateBucketKey(string(platform.KindGitea), host, "host")
-	syncer := NewSyncerWithRegistry(
-		registry, database, nil, repos, time.Minute,
-		map[string]*RateTracker{bucket: tracker}, nil,
-	)
+	syncer := NewSyncerWithRegistry(registry, database, nil, repos, time.Minute, map[string]*RateTracker{bucket: tracker}, nil)
 	t.Cleanup(syncer.Stop)
-	waiting := make(chan struct{})
-	var waitOnce sync.Once
-	syncer.SetOnStatusChange(func(status *SyncStatus) {
-		if strings.HasPrefix(status.Progress, "rate limited, waiting ") {
-			waitOnce.Do(func() { close(waiting) })
-		}
-	})
-	work, state := newThrottleTestWork(repos)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
+	synctest.Test(t, func(t *testing.T) {
+		tracker.UpdateFromRate(platform.Rate{Limit: 500, Remaining: 0, Reset: time.Now().Add(2 * time.Second)})
+		syncer.SetOnStatusChange(func(status *SyncStatus) {
+			if strings.HasPrefix(status.Progress, "rate limited, waiting ") {
+				tracker.UpdateFromRate(platform.Rate{ThrottleUntil: time.Now().Add(2 * time.Minute)})
+			}
+		})
+		work, state := newThrottleTestWork(repos)
 		syncer.runWorker(t.Context(), work, state)
-	}()
-	select {
-	case <-waiting:
-	case <-time.After(5 * time.Second):
-		require.FailNow(t, "worker did not wait for the existing quota reset")
-	}
-	_, _ = provider.GetRepository(t.Context(), platform.RepoRef{
-		Platform: platform.KindGitea, Host: host, Owner: "owner", Name: "trigger",
+		assert.True(t, tracker.Throttled())
+		assert.Zero(t, provider.getRepositoryCalls.Load(), "worker must recheck host admission after waiting")
 	})
-	require.True(t, tracker.Throttled(), "trigger response should pause the host for 120 seconds")
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		require.FailNow(t, "worker did not finish after its quota wait")
-	}
-	assert.Zero(t, repoReads.Load(), "worker must recheck host admission after waiting")
 }

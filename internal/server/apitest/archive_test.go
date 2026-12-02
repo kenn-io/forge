@@ -199,6 +199,38 @@ func TestAPIArchiveStartPauseStatusAndReport(t *testing.T) {
 		"idempotent start preserves an active provider budget wait")
 }
 
+func TestAPIArchiveStatusReportsTransientFailureAsRetryable(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	srv, database, _, _, ref := setupArchiveTestServer(t, nil)
+	client := setupTestClient(t, srv)
+	repositories := []generated.ArchiveRepositoryRef{archiveGeneratedRef(ref)}
+	_, err := client.HTTP.StartArchivesWithResponse(t.Context(), &generated.StartArchivesRequestOptions{Body: &generated.ArchiveMutationBody{
+		Repositories: repositories,
+	}})
+	require.NoError(err)
+	repo, err := database.GetRepoByIdentity(t.Context(), platformdb.DBRepoIdentity(ref))
+	require.NoError(err)
+	retryAt := time.Now().UTC().Add(time.Minute).Truncate(time.Second)
+	_, err = database.WriteDB().ExecContext(t.Context(), `
+		UPDATE forge_archive_repos SET last_error_code = 'transient', next_retry_at = ?
+		WHERE repo_id = ?`, retryAt, repo.ID)
+	require.NoError(err)
+
+	status, err := client.HTTP.ListArchiveStatusWithResponse(t.Context(), &generated.ListArchiveStatusRequestOptions{Query: &generated.ListArchiveStatusQuery{
+		Repo: []string{"github|github.test/owner/repo"},
+	}})
+	require.NoError(err)
+	require.NotNil(status.JSON200)
+	require.Len(*status.JSON200, 1)
+	got := (*status.JSON200)[0]
+	require.NotEqual(generated.ArchiveStatusResponseStatusBlocked, got.Status)
+	require.NotNil(got.Failure)
+	require.Equal("transient", got.Failure.Code)
+	require.NotNil(got.Failure.NextRetryAt)
+	require.Equal(retryAt, *got.Failure.NextRetryAt)
+}
+
 func TestAPIArchiveReportExcludesOnlyRemovedUpstreamParents(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)

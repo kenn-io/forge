@@ -58,7 +58,7 @@ func (c *Client) classifyRepositoryFeatureError(
 
 	repository, lookupErr := c.GetRepository(ctx, ref)
 	if lookupErr != nil {
-		if errors.Is(lookupErr, context.Canceled) || errors.Is(lookupErr, context.DeadlineExceeded) || errors.Is(lookupErr, &platform.Error{Code: platform.ErrCodeTransient}) {
+		if lookupDeferred(lookupErr) {
 			return lookupErr, false
 		}
 		return c.mapGitLabError(capability, err), false
@@ -68,4 +68,13 @@ func (c *Client) classifyRepositoryFeatureError(
 		return platform.RepositoryFeatureDisabled(platform.KindGitLab, c.host, feature, err), true
 	}
 	return c.mapGitLabError(capability, err), true
+}
+
+// lookupDeferred reports a confirmation lookup that could not answer, so the
+// unconfirmed original error must not become durable.
+func lookupDeferred(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, &platform.Error{Code: platform.ErrCodeTransient}) ||
+		errors.Is(err, platform.ErrRateLimited) ||
+		errors.Is(err, platform.ErrSyncBudgetExhausted) || errors.Is(err, platform.ErrArchiveAttemptBudget)
 }

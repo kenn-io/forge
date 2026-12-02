@@ -77,6 +77,12 @@ func TestRepositoryFeatureError(t *testing.T) {
 			wantMetadataCalls: 1,
 		},
 		{
+			name: "metadata lookup rate limited", feature: platform.RepositoryFeatureIssues,
+			operationErr:   &gitlab.ErrorResponse{StatusCode: http.StatusForbidden, Message: "feature failed"},
+			metadataStatus: http.StatusTooManyRequests, wantTarget: platform.ErrRateLimited,
+			wantMetadataCalls: 1,
+		},
+		{
 			name: "metadata bad request", feature: platform.RepositoryFeatureIssues,
 			operationErr:   &gitlab.ErrorResponse{StatusCode: http.StatusNotFound, Message: "feature failed"},
 			metadataStatus: http.StatusBadRequest, wantTarget: platform.ErrNotFound,
@@ -325,3 +331,24 @@ func TestClientClassifiesDisabledFeatureReads(t *testing.T) {
 		})
 	}
 }
+
+func TestRepositoryFeatureErrorKeepsBudgetDeferralFromMetadataLookup(t *testing.T) {
+	for _, budgetErr := range []error{platform.ErrSyncBudgetExhausted, platform.ErrArchiveAttemptBudget} {
+		t.Run(budgetErr.Error(), func(t *testing.T) {
+			client := newTestClient(t, "http://gitlab.invalid", WithTransport(roundTripFunc(
+				func(*http.Request) (*http.Response, error) { return nil, budgetErr },
+			)))
+			ref := platform.RepoRef{
+				Platform: platform.KindGitLab, Host: "gitlab.example.com",
+				Owner: "group", Name: "project", RepoPath: "group/project", Key: platform.RepositoryIDKey(42),
+			}
+			classified := client.repositoryFeatureError(t.Context(), ref, platform.RepositoryFeatureIssues, "test_read",
+				&gitlab.ErrorResponse{StatusCode: http.StatusForbidden, Message: "feature failed"})
+			require.ErrorIs(t, classified, budgetErr)
+		})
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

@@ -57,11 +57,19 @@ func TestArchiveGitLabTemporaryFailureRetries(t *testing.T) {
 			require.NoError(err)
 			registry, err := platform.NewRegistry(client)
 			require.NoError(err)
-			service := newArchiveTestService(t, database, registry, []platform.RepoRef{ref}, nil, now)
+			admission := &archiveTestAdmission{}
+			service := newArchiveTestService(t, database, registry, []platform.RepoRef{ref}, admission, now)
 			requireEnsureConfigured(t, service, []platform.RepoRef{ref})
 			_, err = service.Start(t.Context(), []platform.RepoRef{ref})
 			require.NoError(err)
 			require.Error(service.RunEligible(t.Context()))
+			require.NotEmpty(admission.costs)
+			statuses, err := service.Status(t.Context(), []platform.RepoRef{ref})
+			require.NoError(err)
+			require.Len(statuses, 1)
+			require.NotEqual(db.ArchiveStatusBlocked, statuses[0].Progress.Status)
+			require.NotNil(statuses[0].State.NextRetryAt)
+			require.Equal(now.Add(time.Minute), *statuses[0].State.NextRetryAt)
 			if failure == "server error" {
 				require.Greater(calls.Load(), int32(1))
 			}

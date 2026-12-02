@@ -57,6 +57,13 @@ Background sync passes, archive work, and relay refreshes wait up to two minutes
 - Archive budget refusals are scheduling waits: they add no failure attempts and
   preserve prior failures until a successful collection
   (`internal/db/queries_dataset_progress.go::DB.FailArchiveItemSync`).
+- GitLab retries 5xx a bounded number of times in the client, then maps temporary failures
+  (5xx, dropped connections, HTTP/2 stream resets) to `transient`, which the archive
+  schedules for a later retry instead of blocking the repository; TLS and certificate
+  failures stay permanent (`platform/errors.go::Unreachable`,
+  `platform/gitlab/client.go::mapGitLabErrorForHost`). A rate-limited or budget-refused
+  metadata confirmation keeps that deferral rather than the unconfirmed original error
+  (`platform/gitlab/feature_disabled.go::lookupDeferred`).
 - Budget-wait status comes only from pending items with future retry times, not from
   failed items awaiting their own retry (`internal/db/queries_archive.go::deriveArchiveProgress`).
 

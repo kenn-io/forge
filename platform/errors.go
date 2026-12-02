@@ -2,12 +2,16 @@ package platform
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/url"
+	"reflect"
 	"time"
+
+	"golang.org/x/net/http2"
 )
 
 type PlatformErrorCode string
@@ -56,20 +60,43 @@ const (
 
 // Unreachable reports network failures that can clear on their own,
 // including an upstream closing the connection before it responds (io.EOF).
-// TLS verification failures are left out: they need a configuration change.
+// TLS verification failures and remote TLS alerts are left out: they need a
+// configuration change.
 func Unreachable(err error) bool {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) ||
-		errors.Is(err, io.ErrUnexpectedEOF) {
+		errors.Is(err, io.ErrUnexpectedEOF) || http2StreamReset(err) {
 		return true
 	}
 	if _, ok := errors.AsType[*net.OpError](err); ok {
-		return true
+		return !tlsConfigFailure(err)
 	}
 	if _, ok := errors.AsType[*net.DNSError](err); ok {
 		return true
 	}
 	urlErr, ok := errors.AsType[*url.Error](err)
 	return ok && urlErr.Timeout()
+}
+
+// http2StreamReset reports an HTTP/2 stream reset. net/http's bundled HTTP/2
+// StreamError converts to the x/net type through its As method.
+func http2StreamReset(err error) bool {
+	_, ok := errors.AsType[http2.StreamError](err)
+	return ok
+}
+
+// tlsConfigFailure reports a TLS alert or certificate verification failure,
+// which a retry cannot fix. A remote alert on a TCP connection arrives as a
+// crypto/tls type that is not exported (not tls.AlertError), so a net.OpError
+// payload is matched by its defining package.
+func tlsConfigFailure(err error) bool {
+	if _, ok := errors.AsType[tls.AlertError](err); ok {
+		return true
+	}
+	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
+		return true
+	}
+	opErr, ok := errors.AsType[*net.OpError](err)
+	return ok && opErr.Err != nil && reflect.TypeOf(opErr.Err).PkgPath() == "crypto/tls"
 }
 
 var (

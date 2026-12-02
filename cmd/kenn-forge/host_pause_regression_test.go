@@ -108,19 +108,23 @@ func TestHostPauseBlocksRepositoryDiscovery(t *testing.T) {
 func TestHostPauseRecoveryHonorsResponseDeadline(t *testing.T) {
 	for _, kind := range []platform.Kind{platform.KindForgejo, platform.KindGitea} {
 		t.Run(string(kind), func(t *testing.T) {
+			var responseAt time.Time
 			original := http.DefaultTransport
 			http.DefaultTransport = platform.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				responseAt = time.Now()
 				return &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{"Retry-After": {"120"}}, Body: io.NopCloser(strings.NewReader("rate limited")), Request: r}, nil
 			})
 			defer func() { http.DefaultTransport = original }()
-			now := time.Now()
 			_, err := defaultProviderFactories()[string(kind)](t.Context(), providerFactoryInput{
 				host: "forge.example", tokenSource: mainTestTokenSource(t, string(kind), "forge.example", "FACTORY_TOKEN", "token"),
 				rateTracker: github.NewPlatformRateTracker(dbtest.Open(t), string(kind), "forge.example", "host", "rest"),
 			})
+			finishedAt := time.Now()
 			require.Error(t, err)
-			failure := classifyProviderStartFailure(err, now)
-			assert.WithinDuration(t, now.Add(2*time.Minute), nextProviderStartAttempt(now, failure, 0), time.Second)
+			failure := classifyProviderStartFailure(err, responseAt)
+			next := nextProviderStartAttempt(responseAt, failure, 0)
+			assert.False(t, next.Before(responseAt.Add(2*time.Minute)))
+			assert.False(t, next.After(finishedAt.Add(2*time.Minute)))
 		})
 	}
 }

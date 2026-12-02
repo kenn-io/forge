@@ -146,17 +146,34 @@ describe("ProviderReadinessStep", () => {
 
   it.each([
     { name: "unready host", available: true, accounts: [], hint: true },
-    { name: "another host ready", available: true, accounts: [{ kind: "github", host: "github.com", ready: true, credential: true }, { kind: "github", host: "ghe.example.org", ready: false, credential: false }], hint: true },
+    {
+      name: "another host ready",
+      available: true,
+      accounts: [
+        { kind: "github", host: "github.com", ready: true, credential: true },
+        { kind: "github", host: "ghe.example.org", ready: false, credential: false },
+      ],
+      hint: true,
+    },
     { name: "CLI unavailable", available: false, accounts: [], hint: false },
-    { name: "host ready", available: true, accounts: [{ kind: "github", host: "ghe.example.org", ready: true, credential: true }], hint: false },
+    {
+      name: "host ready",
+      available: true,
+      accounts: [{ kind: "github", host: "ghe.example.org", ready: true, credential: true }],
+      hint: false,
+    },
   ])("shows Enterprise sign-in guidance for $name", async ({ available, accounts, hint }) => {
     vi.mocked(listAccounts).mockResolvedValueOnce({ accounts, githubSignIn: false });
     render(ProviderReadinessStep, {
-      props: { ...callbacks, tooling: { ...tooling, gh: { available, authenticated: false, host: "ghe.example.org" } } },
+      props: {
+        ...callbacks,
+        tooling: { ...tooling, gh: { available, authenticated: false, host: "ghe.example.org" } },
+      },
     });
     await waitFor(() => expect(listAccounts).toHaveBeenCalled());
     if (accounts.some((account) => account.ready)) await screen.findByRole("button", { name: "Choose repositories" });
-    if (hint) expect(screen.getByText(/For ghe.example.org/).textContent).toContain("gh auth login --hostname ghe.example.org");
+    if (hint)
+      expect(screen.getByText(/For ghe.example.org/).textContent).toContain("gh auth login --hostname ghe.example.org");
     else expect(screen.queryByText(/For ghe.example.org/)).toBeNull();
   });
 
@@ -174,5 +191,4 @@ describe("ProviderReadinessStep", () => {
     expect(screen.getByText(/configured.*token/i).textContent).toMatch(/restart/i);
     expect(screen.queryByText(/gh auth login/)).toBeNull();
   });
-
 });

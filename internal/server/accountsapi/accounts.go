@@ -113,11 +113,8 @@ func (h *Handler) connect(ctx context.Context, input *connectInput) (*connectOut
 	out.Body.RestartRequired = restartRequired
 	for _, account := range accounts {
 		if account.Kind == kind && strings.EqualFold(account.Host, host) {
-			out.Body.Ready = account.Ready
-			out.Body.Reason = account.Reason
-			if kind != "github" && account.Ready {
-				out.Body.RestartRequired = false
-			}
+			out.Body.Ready, out.Body.Reason = account.Ready, account.Reason
+			out.Body.RestartRequired = restartRequired && (kind == "github" || !account.Ready)
 			break
 		}
 	}

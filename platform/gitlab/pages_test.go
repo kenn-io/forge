@@ -1,6 +1,7 @@
 package gitlab
 
 import (
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"net/url"

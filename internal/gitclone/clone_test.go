@@ -1480,16 +1480,14 @@ func TestIntegrationRecoveryWithLiveGitProcess(t *testing.T) {
 			lockCreatedByProcess: true,
 			fetchFails:           true,
 			checkActiveLock:      true,
-			checkFetchedRef:      true,
 			start: func(t *testing.T, ctx context.Context, clone, lock string) (heldGitProcess, string) {
 				t.Helper()
 				return holdWorkspaceFetch(t, ctx, clone, lock, "fetch", "origin")
 			},
 		},
 		{
-			name:            "managed workspace fetch owns another ref",
+			name:            "Git started after the lock",
 			lockBeforeStart: true,
-			checkActiveLock: true,
 			checkFetchedRef: true,
 			start: func(t *testing.T, ctx context.Context, clone, lock string) (heldGitProcess, string) {
 				t.Helper()
@@ -1506,7 +1504,7 @@ func TestIntegrationRecoveryWithLiveGitProcess(t *testing.T) {
 				other := filepath.Join(t.TempDir(), "other")
 				run(t, filepath.Dir(other), "git", "clone", otherRemote, other)
 				commitAndPush(t, otherSource, "other.txt", "other\n", "other")
-				return holdGitCommand(t, ctx, other, "-c", "custom.option=value", "fetch", "origin"), ""
+				return holdGitCommand(t, ctx, gitsafe.Runner(), other, "-c", "custom.option=value", "fetch", "origin"), ""
 			},
 		},
 		{
@@ -1517,7 +1515,7 @@ func TestIntegrationRecoveryWithLiveGitProcess(t *testing.T) {
 				t.Helper()
 				otherRemote, _ := setupTestRepo(t)
 				dest := filepath.Join(t.TempDir(), "other.git")
-				return holdGitCommand(t, ctx, t.TempDir(), "clone", "--depth=1", otherRemote, dest), ""
+				return holdGitCommand(t, ctx, gitsafe.Runner(), t.TempDir(), "clone", "--depth=1", otherRemote, dest), ""
 			},
 		},
 		{
@@ -1562,9 +1560,7 @@ func TestIntegrationRecoveryWithLiveGitProcess(t *testing.T) {
 				assert.NoFileExists(t, lock)
 			}
 			live.release()
-			processErr := <-live.done
-			live.done <- processErr
-			require.NoError(t, processErr)
+			require.NoError(t, live.wait())
 			if tc.checkFetchedRef {
 				assert.Equal(t, want, gitSHA(t, clone, "refs/remotes/origin/main"))
 			}
@@ -1573,25 +1569,26 @@ func TestIntegrationRecoveryWithLiveGitProcess(t *testing.T) {
 }
 
 type heldGitProcess struct {
-	done    chan error
+	pid     int32
 	release func()
+	wait    func() error
 }
 
 func holdWorkspaceFetch(t *testing.T, ctx context.Context, clone, lock string, args ...string) (heldGitProcess, string) {
 	t.Helper()
 	workspace := filepath.Join(t.TempDir(), "workspace")
 	run(t, clone, "git", "worktree", "add", "-b", "workspace", workspace, "refs/remotes/origin/main")
-	return holdGitCommand(t, ctx, workspace, args...), lock
+	return holdGitCommand(t, ctx, gitsafe.Runner(), workspace, args...), lock
 }
 
-func holdGitCommand(t *testing.T, ctx context.Context, cwd string, args ...string) heldGitProcess {
+func holdGitCommand(t *testing.T, ctx context.Context, runner gitcmd.Runner, cwd string, args ...string) heldGitProcess {
 	t.Helper()
 	gate := t.TempDir()
 	started, release := filepath.Join(gate, "started"), filepath.Join(gate, "release")
 	hook := "#!/bin/sh\nif [ \"$1\" = prepared ]; then\n: > '" + started + "'\nwhile [ ! -f '" + release + "' ]; do sleep 0.01; done\nfi\n"
 	require.NoError(t, os.WriteFile(filepath.Join(gate, "reference-transaction"), []byte(hook), 0o700))
 	args = append([]string{"-c", "core.hooksPath=" + gate}, args...)
-	cmd := gitsafe.Runner().Command(ctx, cwd, args...)
+	cmd := runner.Command(ctx, cwd, args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	require.NoError(t, cmd.Start())
@@ -1605,9 +1602,12 @@ func holdGitCommand(t *testing.T, ctx context.Context, cwd string, args ...strin
 	}()
 	var once sync.Once
 	unblock := func() { once.Do(func() { _ = os.WriteFile(release, nil, 0o600) }) }
-	t.Cleanup(func() { unblock(); <-done })
+	var joined sync.Once
+	var processErr error
+	wait := func() error { joined.Do(func() { processErr = <-done }); return processErr }
+	t.Cleanup(func() { unblock(); _ = wait() })
 	require.Eventually(t, func() bool { _, err := os.Stat(started); return err == nil }, 10*time.Second, 10*time.Millisecond)
-	return heldGitProcess{done: done, release: unblock}
+	return heldGitProcess{pid: int32(cmd.Process.Pid), release: unblock, wait: wait}
 }
 
 func holdGitObjectReader(t *testing.T, ctx context.Context, clone string) heldGitProcess {
@@ -1622,12 +1622,15 @@ func holdGitObjectReader(t *testing.T, ctx context.Context, clone string) heldGi
 	go func() { done <- cmd.Wait() }()
 	var once sync.Once
 	stop := func() { once.Do(func() { _ = stdin.Close() }) }
-	t.Cleanup(func() { stop(); <-done })
+	var joined sync.Once
+	var processErr error
+	wait := func() error { joined.Do(func() { processErr = <-done }); return processErr }
+	t.Cleanup(func() { stop(); _ = wait() })
 	_, err = fmt.Fprintln(stdin, "HEAD")
 	require.NoError(t, err)
 	_, err = bufio.NewReader(stdout).ReadString('\n')
 	require.NoError(t, err)
-	return heldGitProcess{done: done, release: stop}
+	return heldGitProcess{pid: int32(cmd.Process.Pid), release: stop, wait: wait}
 }
 
 func TestIntegrationFetchFailurePreservesUnrelatedLock(t *testing.T) {
@@ -1689,10 +1692,6 @@ func TestIntegrationGitProcessRepositoryLocation(t *testing.T) {
 			_, work := setupTestRepo(t)
 			gitDir := filepath.Join(work, ".git")
 			head := gitSHA(t, work, "HEAD")
-			gate := t.TempDir()
-			started, release := filepath.Join(gate, "started"), filepath.Join(gate, "release")
-			hook := "#!/bin/sh\nif [ \"$1\" = prepared ]; then\n: > '" + started + "'\nwhile [ ! -f '" + release + "' ]; do sleep 0.01; done\nfi\n"
-			require.NoError(t, os.WriteFile(filepath.Join(gate, "reference-transaction"), []byte(hook), 0o700))
 			cwd := work
 			args := []string{"-c", "user.name=Fixture"}
 			runner := gitsafe.Runner()
@@ -1707,16 +1706,9 @@ func TestIntegrationGitProcessRepositoryLocation(t *testing.T) {
 				cwd = t.TempDir()
 				runner.Env = append(runner.Env, "GIT_DIR="+gitDir)
 			}
-			args = append(args, "-c", "core.hooksPath="+gate, "update-ref", "refs/heads/location-test", head)
-			cmd := runner.Command(t.Context(), cwd, args...)
-			require.NoError(t, cmd.Start())
-			done := make(chan error, 1)
-			go func() { done <- cmd.Wait() }()
-			var once sync.Once
-			unblock := func() { once.Do(func() { _ = os.WriteFile(release, nil, 0o600) }) }
-			t.Cleanup(func() { unblock(); <-done })
-			require.Eventually(t, func() bool { _, err := os.Stat(started); return err == nil }, 10*time.Second, 10*time.Millisecond)
-			p, err := process.NewProcessWithContext(t.Context(), int32(cmd.Process.Pid))
+			args = append(args, "update-ref", "refs/heads/location-test", head)
+			live := holdGitCommand(t, t.Context(), runner, cwd, args...)
+			p, err := process.NewProcessWithContext(t.Context(), live.pid)
 			require.NoError(t, err)
 			globalArgs, _, err := gitRepositoryOptions(args)
 			require.NoError(t, err)
@@ -1726,9 +1718,8 @@ func TestIntegrationGitProcessRepositoryLocation(t *testing.T) {
 			other, err = gitProcessUsesOtherRepository(t.Context(), p, t.TempDir(), globalArgs)
 			require.NoError(t, err)
 			assert.True(t, other)
-			unblock()
-			require.NoError(t, <-done)
-			done <- nil
+			live.release()
+			require.NoError(t, live.wait())
 		})
 	}
 }

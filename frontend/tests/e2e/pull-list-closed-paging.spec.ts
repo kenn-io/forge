@@ -91,6 +91,10 @@ test("Closed title search opens an unloaded pull request", async ({ page }) => {
   const template = mockPullFixture(42);
   const rows = Array.from({ length: 401 }, (_, index) => ({
     ...template,
+    URL: `https://github.com/project-a/widgets/pull/${index + 1}`,
+    Author: "user-a",
+    repo_owner: "project-a",
+    repo: { ...template.repo, owner: "project-a", repo_path: "project-a/widgets" },
     ID: index + 1,
     Number: index + 1,
     Title: `Closed change ${index + 1}`,
@@ -99,6 +103,24 @@ test("Closed title search opens an unloaded pull request", async ({ page }) => {
   await routeClosedPaging(page, "/api/v1/pulls", rows, (row, params) => {
     const title = params.get("title_contains");
     return title === null || row.Title.includes(title);
+  });
+  await page.route("**/api/v1/pulls/github/project-a/widgets/201", async (route) => {
+    const selected = rows[200]!;
+    await route.fulfill({
+      json: {
+        merge_request: selected,
+        repo: selected.repo,
+        repo_owner: selected.repo_owner,
+        repo_name: selected.repo_name,
+        platform_host: selected.platform_host,
+        platform_head_sha: selected.platform_head_sha,
+        reviewed_head_sha: selected.platform_head_sha,
+        detail_loaded: true,
+        detail_fetched_at: "2026-03-30T14:00:00Z",
+        deferred_merge_pending: false,
+        worktree_links: selected.worktree_links,
+      },
+    });
   });
   await page.goto("/pulls");
   const trigger = page.locator(".compact-filter-menu .kit-filter-dropdown__btn");
@@ -111,7 +133,8 @@ test("Closed title search opens an unloaded pull request", async ({ page }) => {
   const dialog = page.getByRole("dialog", { name: "Command palette" });
   await dialog.getByRole("textbox", { name: "Search command palette" }).fill("Closed change 201");
   await dialog.locator(".palette-row", { hasText: "Closed change 201" }).click();
-  await expect(page).toHaveURL(/\/pulls\/github\/acme\/widgets\/201$/);
+  await expect(page).toHaveURL(/\/pulls\/github\/project-a\/widgets\/201$/);
+  await expect(page.getByRole("heading", { name: "Closed change 201" })).toBeVisible();
 });
 
 test("workspace-filtered limited list searches unloaded titles", async ({ page }) => {

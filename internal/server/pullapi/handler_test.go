@@ -665,7 +665,7 @@ func TestSpokeTitleAndWorkspaceFilterBeforeLimit(t *testing.T) {
 func TestListPullsTitleContainsBeforeLimit(t *testing.T) {
 	t.Parallel()
 	database := dbtest.Open(t)
-	identity := db.GitHubRepoIdentity("github.com", "acme", "example")
+	identity := db.GitHubRepoIdentity("github.com", "project-a", "widgets")
 	identity.Key = platform.RepositoryIDKey(1)
 	repoID, err := reposeed.Seed(t.Context(), database, identity)
 	require.NoError(t, err)

@@ -105,6 +105,11 @@
     update({ [key]: selected.includes(value) ? selected.filter((item) => item !== value) : [...selected, value] });
   }
 
+  function activityRequest(updated: ActivitySettingsType) {
+    const { default_branch_retention_days: _retention, ...writable } = updated;
+    return writable;
+  }
+
   function save(updated: ActivitySettingsType, previous: ActivitySettingsType): void {
     if (pendingSaves === 0) confirmedActivity = previous;
     pendingSaves += 1;
@@ -112,7 +117,7 @@
     runtime.runCommand(
       Effect.gen(function* () {
         const workflow = yield* SettingsWorkflow;
-        return yield* workflow.persist(() => ({ activity: updated }));
+        return yield* workflow.persist(() => ({ activity: activityRequest(updated) }));
       }).pipe(
         Effect.matchEffect({
           onFailure: (failure) =>

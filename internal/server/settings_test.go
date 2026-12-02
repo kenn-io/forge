@@ -1517,12 +1517,16 @@ port = 8091
 		Sync:                   spokeapi.SyncSettingsResponse{BudgetPerHour: 2400},
 	}
 	var forwarded syncevents.ProviderSettingsUpdate
+	var forwardedBody map[string]json.RawMessage
 	srv.providerSource = &spokeapi.HubProviderSource{
 		Client: providerPlaneClientFunc(func(
 			_ context.Context, _ federationauth.Scope, request *http.Request,
 		) (*http.Response, error) {
 			if request.Method == http.MethodPut {
-				require.NoError(json.NewDecoder(request.Body).Decode(&forwarded))
+				body, err := io.ReadAll(request.Body)
+				require.NoError(err)
+				require.NoError(json.Unmarshal(body, &forwarded))
+				require.NoError(json.Unmarshal(body, &forwardedBody))
 				if forwarded.Sync != nil && forwarded.Sync.BudgetPerHour != nil {
 					hubSettings.Sync.BudgetPerHour = *forwarded.Sync.BudgetPerHour
 				}
@@ -1563,6 +1567,15 @@ port = 8091
 	require.Equal(interval, *forwarded.Sync.Interval)
 	require.Equal(retention, *forwarded.Sync.BranchRetentionDays)
 	require.Equal(mode, *forwarded.Notifications.Mode)
+
+	activity := srv.cfg.Activity
+	activity.HideBots = true
+	response = testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", spokeapi.UpdateSettingsRequest{Activity: &activity})
+	require.Equal(http.StatusOK, response.Code, response.Body.String())
+	var forwardedActivity map[string]json.RawMessage
+	require.NoError(json.Unmarshal(forwardedBody["activity"], &forwardedActivity))
+	assert.JSONEq("true", string(forwardedActivity["hide_bots"]))
+	assert.NotContains(forwardedActivity, "default_branch_retention_days")
 }
 
 func TestHubAppliesSyncBudgetFromSpoke(t *testing.T) {

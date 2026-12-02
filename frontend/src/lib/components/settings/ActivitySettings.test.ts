@@ -55,6 +55,11 @@ function renderNotifications(notifications: NotificationSettings, props: Record<
   render(ActivitySettingsTestHarness, { props: { activity: initial, onUpdate: vi.fn(), notifications, ...props } });
 }
 
+function writableActivity(activity: ActivitySettingsType) {
+  const { default_branch_retention_days: _retention, ...writable } = activity;
+  return writable;
+}
+
 describe("ActivitySettings", () => {
   afterEach(() => {
     cleanup();
@@ -116,6 +121,19 @@ describe("ActivitySettings", () => {
     expect(screen.getByText("Activity policy is managed by the fleet hub.")).toBeTruthy();
   });
 
+  it("omits read-only retention when saving activity defaults", async () => {
+    const updated = { ...initial, hide_bots: true };
+    mockPersistSettings.mockReturnValue(Effect.succeed({ activity: updated }));
+    render(ActivitySettingsTestHarness, { props: { activity: initial, onUpdate: vi.fn() } });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Toggle hide bots" }));
+
+    await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
+    const request = mockPersistSettings.mock.calls[0]?.[0]();
+    expect(request.activity.hide_bots).toBe(true);
+    expect(request.activity).not.toHaveProperty("default_branch_retention_days");
+  });
+
   it.each([
     ["hide_bots", "Toggle hide bots"],
     ["hide_drafts", "Hide drafts"],
@@ -129,7 +147,7 @@ describe("ActivitySettings", () => {
     await fireEvent.click(screen.getByRole("button", { name: label }));
 
     await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
-    expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ activity: updated });
+    expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ activity: writableActivity(updated) });
     expect(mockHydrateDefaults).toHaveBeenCalledWith(updated);
     expect(onUpdate).toHaveBeenLastCalledWith(updated);
   });
@@ -143,7 +161,7 @@ describe("ActivitySettings", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Toggle use workspace activity for recency" }));
 
     await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
-    expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ activity: updated });
+    expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ activity: writableActivity(updated) });
     expect(mockHydrateDefaults).toHaveBeenCalledWith(updated);
   });
 
@@ -155,7 +173,7 @@ describe("ActivitySettings", () => {
     await fireEvent.click(screen.getByRole("checkbox", { name: "Reviews", exact: true }));
 
     await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
-    expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ activity: updated });
+    expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ activity: writableActivity(updated) });
     expect(mockHydrateDefaults).toHaveBeenCalledWith(updated);
     expect((screen.getByRole("checkbox", { name: "Reviews", exact: true }) as HTMLInputElement).checked).toBe(false);
   });

@@ -390,7 +390,7 @@ func (p *Provider) decodePageCursor(ref platform.RepoRef, number int, mode strin
 	if err := json.Unmarshal(raw, &cursor); err != nil {
 		return pageCursor{}, p.pageCursorError(err)
 	}
-	if cursor.Mode != expected.Mode || cursor.Repo != expected.Repo || cursor.Number != expected.Number || cursor.Since != expected.Since || cursor.Page < 1 || cursor.Before == "" {
+	if cursor.Mode != expected.Mode || cursor.Number != expected.Number || cursor.Since != expected.Since || cursor.Page < 1 || cursor.Before == "" {
 		return pageCursor{}, p.pageCursorError(errors.New("cursor does not match page enumeration"))
 	}
 	if cursor.Sweep < 0 || cursor.Swept < 0 {
@@ -400,6 +400,14 @@ func (p *Provider) decodePageCursor(ref platform.RepoRef, number int, mode strin
 		if _, err := time.Parse(time.RFC3339Nano, cursor.Boundary); err != nil {
 			return pageCursor{}, p.pageCursorError(err)
 		}
+	}
+	if cursor.Repo != expected.Repo {
+		oldParts := strings.Split(cursor.Repo, "\x00")
+		newParts := strings.Split(expected.Repo, "\x00")
+		if len(oldParts) != 6 || !slices.Equal(oldParts[:4], newParts[:4]) {
+			return pageCursor{}, p.pageCursorError(errors.New("cursor does not match page enumeration"))
+		}
+		return p.decodePageCursor(ref, number, mode, since, "")
 	}
 	return cursor, nil
 }

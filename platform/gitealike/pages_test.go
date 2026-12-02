@@ -16,6 +16,30 @@ func pagesTestRef() platform.RepoRef {
 	}
 }
 
+func TestRenamedRepositoryRestartsPageCursor(t *testing.T) {
+	provider := NewProvider(platform.KindForgejo, "forge.example", &fakeTransport{})
+	ref := pagesTestRef()
+	for _, mode := range []string{"historical_issues", "historical_merge_requests"} {
+		t.Run(mode, func(t *testing.T) {
+			cursor, err := provider.decodePageCursor(ref, 0, mode, time.Time{}, "")
+			require.NoError(t, err)
+			cursor.Page = 3
+			encoded, err := encodePageCursor(cursor)
+			require.NoError(t, err)
+			renamed := ref
+			renamed.Owner, renamed.Name = "new-owner", "new-name"
+			restarted, err := provider.decodePageCursor(renamed, 0, mode, time.Time{}, encoded)
+			require.NoError(t, err)
+			assert.Equal(t, 1, restarted.Page)
+			assert.Equal(t, cursorRepoKey(provider.kind, provider.host, renamed), restarted.Repo)
+			otherHost := renamed
+			otherHost.Host = "other.example"
+			_, err = provider.decodePageCursor(otherHost, 0, mode, time.Time{}, encoded)
+			require.ErrorIs(t, err, platform.ErrProviderContract)
+		})
+	}
+}
+
 func TestUpdatedOrderWithoutWatermarkUsesUpdatedTraversal(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

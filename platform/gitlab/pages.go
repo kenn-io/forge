@@ -17,11 +17,11 @@ import (
 )
 
 // gitLabPageCursor binds an opaque resumable cursor to the enumeration that
-// produced it: the query mode, the repository identity, the item number for
-// detail datasets, and the maintenance watermark. Reusing a cursor with a
-// different shape is a provider-contract violation. Exactly one continuation
-// form is populated per traversal kind: Page for offset traversals and Link
-// for keyset traversals.
+// produced it: the query mode, the repository route, the item number for
+// detail datasets, and the maintenance watermark. A changed route restarts the
+// listing. Reusing a cursor with a different shape is a provider-contract
+// violation. Exactly one continuation form is populated per traversal kind:
+// Page for offset traversals and KeysetCursor for keyset traversals.
 type gitLabPageCursor struct {
 	Mode     string `json:"mode"`
 	Host     string `json:"host"`
@@ -422,12 +422,15 @@ func (c *Client) decodePageCursor(
 	if err := json.Unmarshal(raw, &cursor); err != nil {
 		return gitLabPageCursor{}, c.pageCursorError(err)
 	}
-	if cursor.Mode != mode || cursor.Host != ref.Host || cursor.RepoPath != repoPath || cursor.Number != number ||
+	if cursor.Mode != mode || cursor.Host != ref.Host || cursor.Number != number ||
 		cursor.Since != expectedSince {
 		return gitLabPageCursor{}, c.pageCursorError(errors.New("cursor does not match page enumeration"))
 	}
 	if err := validateGitLabCursorShape(cursor, shape); err != nil {
 		return gitLabPageCursor{}, c.pageCursorError(err)
+	}
+	if cursor.RepoPath != repoPath {
+		return c.decodePageCursor(ref, number, "", mode, since, shape)
 	}
 	return cursor, nil
 }

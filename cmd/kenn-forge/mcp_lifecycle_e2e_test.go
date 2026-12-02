@@ -252,10 +252,19 @@ func TestSettingsRestartAppliesSavedMCPPortE2E(t *testing.T) {
 		assert.NoError(t, serve.Process.Kill())
 		_ = serve.Wait()
 	})
+	waitForFile(t, runtimelock.AuthTokenPath(dataDir), 10*time.Second)
+	token, err := os.ReadFile(runtimelock.AuthTokenPath(dataDir))
+	require.NoError(t, err)
+	bearer := "Bearer " + strings.TrimSpace(string(token))
 	base := fmt.Sprintf("http://127.0.0.1:%d", appPort)
 	client := &http.Client{Timeout: time.Second}
 	require.Eventually(t, func() bool {
-		resp, err := client.Get(base + "/api/v1/settings/local")
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, base+"/api/v1/settings/local", nil)
+		if err != nil {
+			return false
+		}
+		req.Header.Set("Authorization", bearer)
+		resp, err := client.Do(req)
 		if err != nil {
 			return false
 		}
@@ -265,12 +274,14 @@ func TestSettingsRestartAppliesSavedMCPPortE2E(t *testing.T) {
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPut, base+"/api/v1/settings", strings.NewReader(fmt.Sprintf(`{"mcp":{"enabled":true,"port":%d}}`, mcpPort)))
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", bearer)
 	resp, err := client.Do(req)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	require.NoError(t, resp.Body.Close())
 	req, err = http.NewRequestWithContext(t.Context(), http.MethodPost, base+"/api/v1/settings/restart", nil)
 	require.NoError(t, err)
+	req.Header.Set("Authorization", bearer)
 	resp, err = client.Do(req)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusAccepted, resp.StatusCode)

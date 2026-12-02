@@ -235,7 +235,7 @@
       Effect.sleep(`${MODE_SEARCH_DEBOUNCE_MS} millis`).pipe(
         Effect.andThen(pullStore.searchTitlesEffect(title)),
         Effect.tap((pulls) => Effect.sync(() => {
-          titleResult = { ok: true, pulls };
+          showTitleResult({ ok: true, pulls });
         })),
         Effect.ensuring(Effect.sync(() => {
           titleLoading = false;
@@ -245,12 +245,12 @@
         operation: "search pull request titles",
         safeContext: { queryLength: title.length },
         onFailure: (failure) => {
-          titleResult = {
+          showTitleResult({
             ok: false,
             error: failure._tag === "ApiProblemError"
               ? apiErrorMessage(failure.problem, "Title search failed")
               : "Could not reach Forge",
-          };
+          });
         },
       },
     ));
@@ -392,6 +392,22 @@
     flatResults[highlightIndex] ?? null,
   );
 
+  function isSameResult(a: FlatResult, b: FlatResult): boolean {
+    if (a.kind === "pull" && b.kind === "pull") return pullKey(a.item) === pullKey(b.item);
+    return "item" in a && "item" in b && a.item === b.item;
+  }
+
+  // The server's rows replace the loaded matches, so the same index can name a
+  // different item. Follow the highlighted item, or go back to the first result
+  // when it is gone.
+  function showTitleResult(result: TitleSearchResult): void {
+    const previous = highlighted;
+    titleResult = result;
+    highlightIndex = previous === null
+      ? 0
+      : Math.max(0, flatResults.findIndex((row) => isSameResult(row, previous)));
+  }
+
   // Scroll the highlighted row into view when arrow keys move past the
   // visible window. Without this, the highlight class moves but the
   // .palette-list scroll position doesn't follow, leaving the user staring
@@ -410,6 +426,10 @@
   // mode searches every repository, so row keys name the provider and host.
   function itemKey(provider: string, platformHost: string | undefined, repoPath: string, num: number): string {
     return `${provider}|${platformHost ?? ""}|${repoPath}#${num}`;
+  }
+
+  function pullKey(pr: PullRequest): string {
+    return itemKey(pr.repo.provider, pr.repo.platform_host, pr.repo.repo_path, pr.Number);
   }
 
   function refMatchesPull(ref: RoutedItemRef, pr: PullRequest): boolean {
@@ -698,7 +718,7 @@
               {:else if titleResult?.ok === false}
                 <div class="palette-row palette-row-disabled palette-row-wrap">{titleResult.error}</div>
               {/if}
-              {#each shownPulls as pr, pi (itemKey(pr.repo.provider, pr.repo.platform_host, pr.repo.repo_path, pr.Number))}
+              {#each shownPulls as pr, pi (pullKey(pr))}
                 {@const flatIdx =
                   recentResults.length + grouped.commands.length + pi}
                 <button

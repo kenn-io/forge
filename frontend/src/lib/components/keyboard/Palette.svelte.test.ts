@@ -599,6 +599,58 @@ describe("Palette", () => {
     await waitFor(() => expect(pullRows()).toEqual([["Could not reach Forge"]]));
   });
 
+  it.each([
+    { name: "keeps the highlighted pull when the response moves it", down: 1, rows: [3, 1, 2], opens: ["pr", 2] },
+    {
+      name: "falls back to the first result when the highlighted pull is gone",
+      down: 1,
+      rows: [3, 4],
+      opens: ["pr", 3],
+    },
+    {
+      name: "keeps a highlighted issue when the response adds pulls",
+      down: 2,
+      rows: [3, 4, 1, 2],
+      opens: ["issue", 9],
+    },
+    { name: "keeps a highlighted issue when the search fails", down: 2, rows: null, opens: ["issue", 9] },
+  ])("Title mode $name", async ({ down, rows, opens }) => {
+    // Fresh objects per call, as a server response never shares the loaded rows.
+    const pull = (number: number) =>
+      ({ ...mockPullFixture(42), ID: number, Number: number, Title: `Cache ${number}` }) as unknown as PullRequest;
+    const issues = [9, 10].map(
+      (number) => ({ ...mockIssueFixture(7), ID: number, Number: number, Title: "Cache issue" }) as unknown as Issue,
+    );
+    const loaded = [pull(1), pull(2)];
+    const response = Promise.withResolvers<PullRequest[]>();
+    const request = vi.fn(() => response.promise);
+    const stores = {
+      pulls: {
+        getPulls: () => loaded,
+        getSelectedPR: () => null,
+        needsTitleSearch: () => true,
+        searchTitlesEffect: () => Effect.tryPromise({ try: request, catch: (cause) => cause }),
+      },
+      issues: { getIssues: () => issues, getSelectedIssue: () => null },
+    };
+    const { rerender } = render(Palette, { props: {}, context: new Map([[STORES_KEY, stores]]) });
+    openPalette();
+    await rerender({});
+    const input = screen.getByRole("textbox", { name: "Search command palette" });
+    await fireEvent.input(input, { target: { value: "cache" } });
+    for (let i = 0; i < down; i++) await fireEvent.keyDown(input, { key: "ArrowDown" });
+    await waitFor(() => expect(request).toHaveBeenCalled());
+    expect(screen.getByText("Searching pull requests...")).toBeTruthy();
+
+    if (rows) response.resolve(rows.map(pull));
+    else response.reject(new Error("offline"));
+    await waitFor(() => expect(screen.queryByText("Searching pull requests...")).toBeNull());
+    await fireEvent.keyDown(input, { key: "Enter" });
+
+    const [recent] = JSON.parse(localStorage.getItem(RECENTS_KEY)!).items;
+    expect([recent.kind, recent.ref.number]).toEqual(opens);
+  });
+
   it("renders Docs search results without a global Kata section", async () => {
     const docsSearch = vi.fn(async () => ({
       query: "budget",

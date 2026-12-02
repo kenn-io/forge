@@ -48,6 +48,20 @@ func TestRetrySavedAccount(t *testing.T) {
 	require.Contains(t, res.Body.String(), `"ready":true`)
 }
 
+func TestConnectReportsRestartRequired(t *testing.T) {
+	dir := t.TempDir()
+	h := &Handler{
+		List: func() ([]Account, string) {
+			return []Account{{Kind: "github", Host: "github.com", RestartRequired: true}}, dir
+		},
+		Validate: func(context.Context, string, string, string) (string, error) { return "user", nil },
+		Connect:  func(context.Context, string, string, string) error { return nil },
+	}
+	res := accountRequest(t, accountMux(h), http.MethodPost, "/accounts", `{"kind":"github","host":"github.com","token":"example-token"}`)
+	require.Equal(t, http.StatusOK, res.Code)
+	require.Contains(t, res.Body.String(), `"restartRequired":true`)
+}
+
 func TestConnectAccountTokenAndLiveHost(t *testing.T) {
 	dir := t.TempDir()
 	ready := false

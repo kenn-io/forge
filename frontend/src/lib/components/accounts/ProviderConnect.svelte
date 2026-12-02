@@ -14,7 +14,7 @@
     fixedHost?: boolean;
     githubSignIn?: boolean;
     onConnected: (host: string, login: string) => void;
-    onSaved?: (host: string) => void;
+    onSaved?: (host: string, restartRequired: boolean) => void;
     onCancel?: () => void;
   }
   let { provider, initialHost, fixedHost = false, githubSignIn = false, onConnected, onSaved, onCancel }: Props = $props();
@@ -54,7 +54,7 @@
       const result = await connectAccount({ kind: provider, host, token: submittedToken }, { signal: current.signal });
       if (current.signal.aborted || destroyed) return;
       if (result.ready) onConnected(result.host, result.login);
-      else { savedAccount = { host: result.host, login: result.login, reason: result.reason }; onSaved?.(result.host); }
+      else { savedAccount = { host: result.host, login: result.login, reason: result.reason }; onSaved?.(result.host, !!result.restartRequired); }
     } catch (err) {
       if (!current.signal.aborted && !destroyed) error = err instanceof Error ? err.message : "Could not connect account";
     } finally { if (controller === current) { controller = undefined; busy = false; } }
@@ -71,7 +71,7 @@
       if (current.signal.aborted || destroyed) return;
       const account = accounts.find((account) => account.kind === provider && account.host === savedAccount?.host);
       if (account?.ready) onConnected(savedAccount.host, savedAccount.login);
-      else { savedAccount.reason = account?.reason; onSaved?.(savedAccount.host); }
+      else { savedAccount.reason = account?.reason; onSaved?.(savedAccount.host, !!account?.restartRequired); }
     } catch (err) {
       if (!current.signal.aborted && !destroyed) error = err instanceof Error ? err.message : "Could not check the account";
     } finally { if (controller === current) { controller = undefined; busy = false; } }
@@ -95,7 +95,7 @@
                 code = "";
                 busy = false;
                 if (account.ready) onConnected(account.host, account.login);
-                else { savedAccount = { host: account.host, login: account.login, reason: account.reason }; onSaved?.(account.host); }
+                else { savedAccount = { host: account.host, login: account.login, reason: account.reason }; onSaved?.(account.host, !!account.restartRequired); }
               })),
               Effect.andThen(Effect.fail(done)),
             );

@@ -69,6 +69,7 @@ func (s *Server) providerAccounts() ([]accountsapi.Account, string) {
 			s.cfgMu.Lock()
 			if accounts[i].Kind == "github" && slices.Contains(s.bootCfgSnapshot.GitHubAppSplitHosts, accounts[i].Host) && s.bootCfgSnapshot.ProviderHostRestartRequired(s.cfg, accounts[i].Kind, accounts[i].Host) {
 				accounts[i].Ready = false
+				accounts[i].RestartRequired = true
 				accounts[i].Reason = "Restart Forge to use the connected token."
 			}
 			s.cfgMu.Unlock()

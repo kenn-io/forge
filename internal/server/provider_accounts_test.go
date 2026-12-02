@@ -177,7 +177,7 @@ func TestProviderAccountWaitsForGitHubAppWriteIdentityRestart(t *testing.T) {
 	changed.SetPlatformTokenFile("github", "github.com", "/tokens/github")
 	srv.cfg = &changed
 	accounts, _ := srv.providerAccounts()
-	require.Contains(t, accounts, accountsapi.Account{Kind: "github", Host: "github.com", Ready: false, Reason: "Restart Forge to use the connected token."})
+	require.Contains(t, accounts, accountsapi.Account{Kind: "github", Host: "github.com", Ready: false, Reason: "Restart Forge to use the connected token.", RestartRequired: true})
 }
 
 func testGitHubAccountStartsHostDuringReload(t *testing.T) {

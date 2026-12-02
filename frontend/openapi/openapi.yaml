@@ -342,6 +342,8 @@ components:
           type: boolean
         reason:
           type: string
+        restartRequired:
+          type: boolean
       required:
         - kind
         - host
@@ -2006,6 +2008,8 @@ components:
           type: boolean
         reason:
           type: string
+        restartRequired:
+          type: boolean
       required:
         - kind
         - host

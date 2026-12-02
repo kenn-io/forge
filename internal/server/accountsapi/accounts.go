@@ -14,10 +14,11 @@ import (
 )
 
 type Account struct {
-	Kind   string `json:"kind"`
-	Host   string `json:"host"`
-	Ready  bool   `json:"ready"`
-	Reason string `json:"reason,omitempty"`
+	Kind            string `json:"kind"`
+	Host            string `json:"host"`
+	Ready           bool   `json:"ready"`
+	Reason          string `json:"reason,omitempty"`
+	RestartRequired bool   `json:"restartRequired,omitempty"`
 }
 
 type Handler struct {
@@ -43,11 +44,12 @@ type connectInput struct {
 }
 type connectOutput struct {
 	Body struct {
-		Kind   string `json:"kind"`
-		Host   string `json:"host"`
-		Login  string `json:"login"`
-		Ready  bool   `json:"ready"`
-		Reason string `json:"reason,omitempty"`
+		Kind            string `json:"kind"`
+		Host            string `json:"host"`
+		Login           string `json:"login"`
+		Ready           bool   `json:"ready"`
+		Reason          string `json:"reason,omitempty"`
+		RestartRequired bool   `json:"restartRequired,omitempty"`
 	}
 }
 
@@ -129,6 +131,7 @@ func (h *Handler) save(ctx context.Context, kind, host, token string) (*connectO
 		if account.Kind == kind && strings.EqualFold(account.Host, host) {
 			out.Body.Ready = account.Ready
 			out.Body.Reason = account.Reason
+			out.Body.RestartRequired = account.RestartRequired
 			break
 		}
 	}

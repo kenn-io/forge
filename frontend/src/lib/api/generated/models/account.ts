@@ -7,4 +7,5 @@ export interface Account {
   kind: string;
   ready: boolean;
   reason?: string;
+  restartRequired?: boolean;
 }

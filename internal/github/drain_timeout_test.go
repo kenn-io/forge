@@ -63,7 +63,7 @@ func testProviderTimeout(t *testing.T, mode string, parallelism int) {
 		if strings.HasSuffix(p, "/silent/pulls/1") {
 			fullDetailCalls.Add(1)
 		}
-		shouldStall := (mode == "identity" || mode == "archived") && strings.HasSuffix(p, "/repos/acme/silent") ||
+		shouldStall := mode == "identity" && strings.HasSuffix(p, "/repos/acme/silent") ||
 			mode == "optional" && strings.HasSuffix(p, "/silent/releases") ||
 			mode == "detail" && strings.HasSuffix(p, "/silent/pulls/1") ||
 			mode == "comment" && strings.HasSuffix(p, "/silent/issues/1/comments")
@@ -81,11 +81,7 @@ func testProviderTimeout(t *testing.T, mode string, parallelism int) {
 		w.Header().Set("Content-Type", "application/json")
 		switch p {
 		case "/api/v3/repos/acme/silent", "/api/v3/repositories/1":
-			if mode == "archived" {
-				_, _ = w.Write([]byte(`{"id":1,"name":"silent","full_name":"acme/silent","owner":{"login":"acme"},"archived":true}`))
-			} else {
-				_, _ = w.Write([]byte(`{"id":1,"name":"silent","full_name":"acme/silent","owner":{"login":"acme"}}`))
-			}
+			_, _ = w.Write([]byte(`{"id":1,"name":"silent","full_name":"acme/silent","owner":{"login":"acme"}}`))
 		case "/api/v3/repos/acme/healthy", "/api/v3/repositories/2":
 			_, _ = w.Write([]byte(`{"id":2,"name":"healthy","full_name":"acme/healthy","owner":{"login":"acme"}}`))
 		case "/api/v3/repos/acme/silent/pulls/1":
@@ -120,9 +116,6 @@ func testProviderTimeout(t *testing.T, mode string, parallelism int) {
 		require.NoError(t, err)
 	}
 	repos := []RepoRef{{Owner: "acme", Name: "silent", PlatformHost: "github.com"}, {Owner: "acme", Name: "healthy", PlatformHost: "github.com"}}
-	if mode == "archived" {
-		repos[0].Archived = true
-	}
 	syncer := NewSyncer(map[string]Client{"github.com": client}, database, nil, repos, time.Minute, nil, testBudget(1000))
 	syncer.SetParallelism(parallelism)
 	var results []RepoSyncResult
@@ -131,21 +124,13 @@ func testProviderTimeout(t *testing.T, mode string, parallelism int) {
 	syncer.RunOnce(t.Context())
 	require.EqualValues(t, 1, silentCalls.Load())
 	require.Positive(t, healthyRequests.Load())
-	if mode == "archived" {
-		require.Len(t, results, 1)
-		require.Empty(t, results[0].Error)
-	} else {
-		require.Len(t, results, 2)
-		require.Contains(t, results[0].Error, "no provider response headers")
-		require.Empty(t, results[1].Error)
-	}
+	require.Len(t, results, 2)
+	require.Contains(t, results[0].Error, "no provider response headers")
+	require.Empty(t, results[1].Error)
 	require.Len(t, syncer.Status().RepoErrors, 1)
 	require.Equal(t, "acme/silent", syncer.Status().RepoErrors[0].Repository)
 	message := "no provider response headers"
 	require.Contains(t, syncer.Status().LastError, message)
-	if mode == "archived" {
-		require.Contains(t, syncer.Status().RepoErrors[0].Error, message)
-	}
 	if mode == "detail" || mode == "comment" {
 		require.Len(t, results, 2)
 		require.Contains(t, results[0].Error, message)
@@ -169,7 +154,7 @@ func testProviderTimeout(t *testing.T, mode string, parallelism int) {
 
 func TestRunOnceReportsProviderTimeouts(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.
 	shortenBackgroundResponseTimeout(t)
-	for _, mode := range []string{"optional", "detail", "comment", "archived"} {
+	for _, mode := range []string{"optional", "detail", "comment"} {
 		t.Run(mode, func(t *testing.T) {
 			testProviderTimeout(t, mode, 2)
 		})
@@ -296,6 +281,7 @@ func TestRunOnceArchivedSilentHostCostsOneWait(t *testing.T) { //nolint:parallel
 	syncer.RunOnce(t.Context())
 	require.EqualValues(t, 1, calls[0].Load()+calls[1].Load()+calls[2].Load())
 	require.Len(t, syncer.Status().RepoErrors, 1)
+	require.Contains(t, syncer.Status().RepoErrors[0].Error, "no provider response headers")
 	require.Len(t, results, 1)
 	require.Empty(t, results[0].Error)
 	stall.Store(false)

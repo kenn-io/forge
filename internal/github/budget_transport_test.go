@@ -62,11 +62,12 @@ func TestBackgroundCredentialSourceSkipsAfterRepoTimeout(t *testing.T) {
 
 func TestBudgetTransportBackgroundBody(t *testing.T) {
 	for _, tc := range []struct {
-		name        string
-		body        func(context.Context) io.ReadCloser
-		want        string
-		wantTimeout bool
-		elapsed     time.Duration
+		name               string
+		body               func(context.Context) io.ReadCloser
+		want               string
+		wantTimeout        bool
+		elapsed            time.Duration
+		wantLiveRequestCtx bool
 	}{
 		{"partial then stall", func(ctx context.Context) io.ReadCloser {
 			reader, writer := io.Pipe()
@@ -76,9 +77,9 @@ func TestBudgetTransportBackgroundBody(t *testing.T) {
 				_ = writer.CloseWithError(ctx.Err())
 			}()
 			return reader
-		}, "partial", true, 2 * time.Minute},
-		{"data after cancellation", func(ctx context.Context) io.ReadCloser { return &dataAfterCancellation{ctx: ctx} }, "a", true, 2 * time.Minute},
-		{"completed at deadline", func(context.Context) io.ReadCloser { return delayedEOFReader{} }, "", false, 2 * time.Minute},
+		}, "partial", true, 2 * time.Minute, false},
+		{"data after cancellation", func(ctx context.Context) io.ReadCloser { return &dataAfterCancellation{ctx: ctx} }, "a", true, 2 * time.Minute, false},
+		{"completed at deadline", func(context.Context) io.ReadCloser { return delayedEOFReader{} }, "", false, 2 * time.Minute, false},
 		{"slow stream", func(context.Context) io.ReadCloser {
 			reader, writer := io.Pipe()
 			go func() {
@@ -89,7 +90,7 @@ func TestBudgetTransportBackgroundBody(t *testing.T) {
 				_ = writer.Close()
 			}()
 			return reader
-		}, "aaaaaaaaaa", false, 10 * time.Minute},
+		}, "aaaaaaaaaa", false, 10 * time.Minute, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -113,7 +114,8 @@ func TestBudgetTransportBackgroundBody(t *testing.T) {
 					require.NotNil(t, recordedTimeout.Load())
 				} else {
 					require.NoError(t, err)
-					if tc.name == "slow stream" {
+					require.Nil(t, recordedTimeout.Load())
+					if tc.wantLiveRequestCtx {
 						require.NoError(t, requestCtx.Err())
 					}
 				}
@@ -612,19 +614,21 @@ func TestBackgroundAuthRetryGetsFullWireTimeout(t *testing.T) { //nolint:paralle
 		previous := http.DefaultTransport
 		http.DefaultTransport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			attempts++
-			time.Sleep(3 * time.Minute / 2)
-			status := http.StatusUnauthorized
 			if attempts == 2 {
-				status = http.StatusOK
+				<-req.Context().Done()
+				return nil, req.Context().Err()
 			}
-			return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(`{"login":"user"}`)), Header: make(http.Header), Request: req}, nil
+			time.Sleep(3 * time.Minute / 2)
+			return &http.Response{StatusCode: http.StatusUnauthorized, Body: io.NopCloser(strings.NewReader(`{"login":"user"}`)), Header: make(http.Header), Request: req}, nil
 		})
 		defer func() { http.DefaultTransport = previous }()
 		client, err := NewClient(testTokenSource("token"), "github.com", nil, nil, WithBaseURLForTesting("https://example.com"))
 		require.NoError(t, err)
-		user, err := client.GetUser(withBackgroundResponseTimeout(t.Context()), "user")
-		require.NoError(t, err)
-		require.Equal(t, "user", user.GetLogin())
+		start := time.Now()
+		_, err = client.GetUser(withBackgroundResponseTimeout(t.Context()), "user")
+		require.ErrorContains(t, err, "no provider response headers")
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.Equal(t, 7*time.Minute/2, time.Since(start))
 		require.Equal(t, 2, attempts)
 	})
 }

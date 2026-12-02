@@ -20593,22 +20593,13 @@ func TestRunOnceDispatchesAfterOneSnapshotTimeout(t *testing.T) { //nolint:paral
 		}
 	}))
 	t.Cleanup(server.Close)
-	var routes []*Route
-	trackers := make(map[string]*RateTracker)
-	var first Client
-	for _, owner := range []string{"one", "two", "three"} {
-		client, err := NewClient(testTokenSource(owner), "github.com", nil, nil, WithBaseURLForTesting(server.URL))
-		require.NoError(t, err)
-		if first == nil {
-			first = client
-		}
-		identity := IdentityKey{Host: "github.com", Principal: owner}
-		trackers[RateBucketKey("github", "github.com", owner)] = NewRateTracker(database, "github.com", owner, "rest")
-		routes = append(routes, &Route{Key: RouteKey{Host: "github.com", Owner: owner}, Client: client, ReadIdentity: identity, WriteIdentity: identity, CredentialKey: owner})
-	}
-	router, err := NewHostRouter("github.com", routes...)
+	client, err := NewClient(testTokenSource("one"), "github.com", nil, nil, WithBaseURLForTesting(server.URL))
 	require.NoError(t, err)
-	syncer := NewSyncer(map[string]Client{"github.com": first}, database, nil, []RepoRef{{Owner: "one", Name: "repo", PlatformHost: "github.com"}}, time.Minute, trackers, nil)
+	identity := IdentityKey{Host: "github.com", Principal: "one"}
+	trackers := map[string]*RateTracker{RateBucketKey("github", "github.com", "one"): NewRateTracker(database, "github.com", "one", "rest")}
+	router, err := NewHostRouter("github.com", &Route{Key: RouteKey{Host: "github.com", Owner: "one"}, Client: client, ReadIdentity: identity, WriteIdentity: identity, CredentialKey: "one"})
+	require.NoError(t, err)
+	syncer := NewSyncer(map[string]Client{"github.com": client}, database, nil, []RepoRef{{Owner: "one", Name: "repo", PlatformHost: "github.com"}}, time.Minute, trackers, nil)
 	syncer.SetGitHubRouters(map[string]*HostRouter{"github.com": router})
 	t.Cleanup(syncer.Stop)
 	start := time.Now()
@@ -20694,17 +20685,22 @@ func (m *controlledSnapshotClient) GetRateLimitSnapshot(ctx context.Context) (*p
 	return m.fetch(ctx)
 }
 
-func TestRefreshRateLimitSnapshotsOverlapsSourcesForSamePrincipal(t *testing.T) {
-	for _, healthy := range []bool{false, true} {
-		name := "all silent"
-		if healthy {
-			name = "healthy fallback"
-		}
-		t.Run(name, func(t *testing.T) {
+func TestRefreshRateLimitSnapshotsOverlapsSources(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		healthy  bool
+		separate bool
+	}{
+		{name: "all silent"},
+		{name: "healthy fallback", healthy: true},
+		{name: "separate principals", separate: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			database := openTestDB(t)
 			identity := IdentityKey{Host: "github.com", Principal: "user:1"}
 			bucket := RateBucketKey("github", "github.com", identity.Principal)
 			tracker := NewRateTracker(database, "github.com", identity.Principal, "rest")
+			trackers := map[string]*RateTracker{bucket: tracker}
 			started := make(chan struct{}, 3)
 			allStarted := make(chan struct{})
 			var calls, canceled atomic.Int32
@@ -20714,14 +20710,14 @@ func TestRefreshRateLimitSnapshotsOverlapsSourcesForSamePrincipal(t *testing.T) 
 				client := &controlledSnapshotClient{mockClient: &mockClient{}, fetch: func(ctx context.Context) (*platformgithub.RateLimitSnapshot, error) {
 					calls.Add(1)
 					started <- struct{}{}
-					if healthy && index == 2 {
+					if tc.healthy && index == 2 {
 						<-allStarted
 						return &platformgithub.RateLimitSnapshot{Core: &Rate{Limit: 5000, Remaining: 4321, Reset: time.Now().Add(time.Hour)}}, nil
 					}
 					select {
 					case <-ctx.Done():
 						canceled.Add(1)
-						if healthy && index == 1 {
+						if tc.healthy && index == 1 {
 							return &platformgithub.RateLimitSnapshot{Core: &Rate{Limit: 5000, Remaining: 1234, Reset: time.Now().Add(time.Hour)}}, nil
 						}
 						return nil, ctx.Err()
@@ -20733,11 +20729,17 @@ func TestRefreshRateLimitSnapshotsOverlapsSourcesForSamePrincipal(t *testing.T) 
 				if owner == "duplicate" {
 					credential = "one"
 				}
-				routes = append(routes, &Route{Key: RouteKey{Host: "github.com", Owner: owner}, CredentialKey: credential, Client: client, ReadIdentity: identity, WriteIdentity: identity})
+				routeIdentity := identity
+				if tc.separate {
+					routeIdentity.Principal = credential
+					key := RateBucketKey("github", "github.com", credential)
+					trackers[key] = NewRateTracker(database, "github.com", credential, "rest")
+				}
+				routes = append(routes, &Route{Key: RouteKey{Host: "github.com", Owner: owner}, CredentialKey: credential, Client: client, ReadIdentity: routeIdentity, WriteIdentity: routeIdentity})
 			}
 			router, err := NewHostRouter("github.com", routes...)
 			require.NoError(t, err)
-			syncer := withProviderHosts(&Syncer{clients: registryFromGitHubClients(map[string]Client{"github.com": routes[0].Client}), quotaRegistry: NewQuotaRegistry(), rateLimitSnapshotRefresh: make(map[string]time.Time), now: time.Now}, providerHostState{routers: map[string]*HostRouter{"github.com": router}, rateTrackers: map[string]*RateTracker{bucket: tracker}})
+			syncer := withProviderHosts(&Syncer{clients: registryFromGitHubClients(map[string]Client{"github.com": routes[0].Client}), quotaRegistry: NewQuotaRegistry(), rateLimitSnapshotRefresh: make(map[string]time.Time), now: time.Now}, providerHostState{routers: map[string]*HostRouter{"github.com": router}, rateTrackers: trackers})
 			go func() {
 				for range 3 {
 					<-started
@@ -20748,7 +20750,7 @@ func TestRefreshRateLimitSnapshotsOverlapsSourcesForSamePrincipal(t *testing.T) 
 			refreshed := syncer.refreshRateLimitSnapshots(t.Context())
 			require.Less(t, time.Since(start), 350*time.Millisecond)
 			require.EqualValues(t, 3, calls.Load())
-			if healthy {
+			if tc.healthy {
 				require.Contains(t, refreshed, bucket)
 				require.Equal(t, 4321, tracker.Remaining())
 				require.EqualValues(t, 2, canceled.Load())

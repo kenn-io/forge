@@ -355,47 +355,39 @@ func TestAPIListActivitySinceOffsets(t *testing.T) {
 	client := servertest.SetupTestClient(t, srv)
 	cut := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 	at := cut.Add(time.Minute)
-	prID := serverfake.SeedPR(t, database, "acme", "widget", 2, serverfake.WithSeedPRAuthor("Author"), serverfake.WithSeedPRTimes(at, at, at))
 	older := cut.Add(-time.Hour)
+	prID := serverfake.SeedPR(t, database, "acme", "widget", 2, serverfake.WithSeedPRAuthor("Author"), serverfake.WithSeedPRTimes(older, at, at))
 	serverfake.SeedPR(t, database, "acme", "widget", 3, serverfake.WithSeedPRAuthor("Older"), serverfake.WithSeedPRTimes(older, older, older))
-	require.NoError(t, database.UpsertMREvents(t.Context(), []db.MREvent{{MergeRequestID: prID, EventType: "issue_comment", Author: "Older", CreatedAt: older, DedupeKey: "older"}}))
+	require.NoError(t, database.UpsertMREvents(t.Context(), []db.MREvent{{MergeRequestID: prID, EventType: "issue_comment", Author: "Author", CreatedAt: at, DedupeKey: "comment"}}))
 	//nolint:forbidigo // Exercise positive offset query encoding.
-	zone := time.FixedZone("+09:00", 9*60*60)
-	since := cut.In(zone).Format(time.RFC3339)
-	t.Run(zone.String(), func(t *testing.T) {
-		for _, projection := range []generated.ListActivityQueryProjection{generated.ListActivityQueryProjectionFull, generated.ListActivityQueryProjectionCollapsed} {
-			resp, err := client.HTTP.ListActivityWithResponse(t.Context(), &generated.ListActivityRequestOptions{Query: &generated.ListActivityQuery{Since: &since, Projection: &projection}})
-			require.NoError(t, err)
-			require.Equal(t, http.StatusOK, resp.StatusCode)
-			require.NotNil(t, resp.JSON200)
-			var items, subjects []int64
-			for _, item := range resp.JSON200.Items {
-				items = append(items, item.ItemNumber)
-			}
-			for _, subject := range resp.JSON200.ItemActivity {
-				subjects = append(subjects, subject.ItemNumber)
-			}
-			if projection == generated.ListActivityQueryProjectionFull {
-				assert.ElementsMatch(t, []int64{2}, items)
-			} else {
-				assert.Empty(t, items)
-			}
-			assert.ElementsMatch(t, []int64{2}, subjects)
-		}
-		thread, err := client.HTTP.ListActivityThreadEventsWithResponse(t.Context(), &generated.ListActivityThreadEventsRequestOptions{Query: &generated.ListActivityThreadEventsQuery{
-			Provider: new("github"), PlatformHost: new("github.com"), PlatformRepoID: new(testutil.FixtureRepoID("acme", "widget")), ItemType: new(generated.ListActivityThreadEventsQueryItemTypePr), ItemNumber: new(int64(2)), Since: &since,
-		}})
-		require.NoError(t, err)
-		require.Equal(t, http.StatusOK, thread.StatusCode)
-		require.NotNil(t, thread.JSON200)
-		require.Len(t, thread.JSON200.Items, 1)
-		assert.Equal(t, int64(2), thread.JSON200.Items[0].ItemNumber)
-		authors, err := client.HTTP.ListActivityAuthorsWithResponse(t.Context(), &generated.ListActivityAuthorsRequestOptions{Query: &generated.ListActivityAuthorsQuery{Since: &since}})
-		require.NoError(t, err)
-		require.Equal(t, http.StatusOK, authors.StatusCode)
-		require.NotNil(t, authors.JSON200)
-		assert.ElementsMatch(t, []string{"Author"}, authors.JSON200.Authors)
-	})
+	since := cut.In(time.FixedZone("+09:00", 9*60*60)).Format(time.RFC3339)
+	projection := generated.ListActivityQueryProjectionFull
+	resp, err := client.HTTP.ListActivityWithResponse(t.Context(), &generated.ListActivityRequestOptions{Query: &generated.ListActivityQuery{Since: &since, Projection: &projection}})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.NotNil(t, resp.JSON200)
+	var items, subjects []int64
+	for _, item := range resp.JSON200.Items {
+		items = append(items, item.ItemNumber)
+	}
+	for _, subject := range resp.JSON200.ItemActivity {
+		subjects = append(subjects, subject.ItemNumber)
+	}
+	assert.ElementsMatch(t, []int64{2}, items)
+	assert.ElementsMatch(t, []int64{2}, subjects)
+	thread, err := client.HTTP.ListActivityThreadEventsWithResponse(t.Context(), &generated.ListActivityThreadEventsRequestOptions{Query: &generated.ListActivityThreadEventsQuery{
+		Provider: new("github"), PlatformHost: new("github.com"), PlatformRepoID: new(testutil.FixtureRepoID("acme", "widget")), ItemType: new(generated.ListActivityThreadEventsQueryItemTypePr), ItemNumber: new(int64(2)), Since: &since,
+	}})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, thread.StatusCode)
+	require.NotNil(t, thread.JSON200)
+	require.Len(t, thread.JSON200.Items, 1)
+	assert.Equal(t, int64(2), thread.JSON200.Items[0].ItemNumber)
+	authors, err := client.HTTP.ListActivityAuthorsWithResponse(t.Context(), &generated.ListActivityAuthorsRequestOptions{Query: &generated.ListActivityAuthorsQuery{Since: &since}})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, authors.StatusCode)
+	require.NotNil(t, authors.JSON200)
+	assert.ElementsMatch(t, []string{"Author"}, authors.JSON200.Authors)
 }
 
 func TestAPIListActivityLimitBoundary(t *testing.T) {

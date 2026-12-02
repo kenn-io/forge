@@ -331,18 +331,23 @@ token_file = %q
 	return httpServer
 }
 
-func requireMissingTokenBadRequest(t *testing.T, resp *http.Response) {
+func requireMissingTokenProblem(t *testing.T, resp *http.Response, code string) {
 	t.Helper()
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
 	var problem struct {
-		Code string `json:"code"`
+		Code    string            `json:"code"`
+		Details map[string]string `json:"details"`
 	}
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&problem))
-	assert.Equal(t, "badRequest", problem.Code)
+	assert.Equal(t, code, problem.Code)
+	if code == "missingCredential" {
+		assert.Equal(t, "gitlab", problem.Details["provider"])
+		assert.Equal(t, "gitlab.example.com", problem.Details["platformHost"])
+	}
 }
 
-func TestMissingRuntimeTokenSyncReturnsBadRequestE2E(t *testing.T) {
+func TestMissingRuntimeTokenSyncReturnsMissingCredentialE2E(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	httpServer := startMissingGitLabTokenServerE2E(t)
 
@@ -356,10 +361,10 @@ func TestMissingRuntimeTokenSyncReturnsBadRequestE2E(t *testing.T) {
 			_ = resp.Body.Close()
 		}
 	})
-	requireMissingTokenBadRequest(t, resp)
+	requireMissingTokenProblem(t, resp, "missingCredential")
 }
 
-func TestMissingTokenRepoPreviewReturnsBadRequestE2E(t *testing.T) {
+func TestMissingTokenRepoPreviewReturnsMissingCredentialE2E(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	httpServer := startMissingGitLabTokenServerE2E(t)
 
@@ -378,7 +383,7 @@ func TestMissingTokenRepoPreviewReturnsBadRequestE2E(t *testing.T) {
 			_ = resp.Body.Close()
 		}
 	})
-	requireMissingTokenBadRequest(t, resp)
+	requireMissingTokenProblem(t, resp, "missingCredential")
 }
 
 func TestMissingTokenBulkAddReposReturnsBadRequestE2E(t *testing.T) {
@@ -402,7 +407,7 @@ func TestMissingTokenBulkAddReposReturnsBadRequestE2E(t *testing.T) {
 			_ = resp.Body.Close()
 		}
 	})
-	requireMissingTokenBadRequest(t, resp)
+	requireMissingTokenProblem(t, resp, "badRequest")
 }
 
 func gitLabPlatformTokenConfig(tokenEnvLine string) string {
@@ -488,7 +493,7 @@ func TestPlatformTokenRemovalAppliesWithoutRestartE2E(t *testing.T) { //nolint:p
 			_ = secondResp.Body.Close()
 		}
 	})
-	requireMissingTokenBadRequest(t, secondResp)
+	requireMissingTokenProblem(t, secondResp, "missingCredential")
 	assert.Len(tokens, firstCallCount,
 		"no provider request may carry the removed credential")
 }

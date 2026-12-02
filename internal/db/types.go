@@ -917,6 +917,7 @@ type ListMergeRequestsOpts struct {
 	Starred           bool
 	Unassigned        bool
 	Search            string
+	TitleContains     string
 	Limit             int
 	Offset            int
 	WorkspaceActivity []ItemActivityOverride

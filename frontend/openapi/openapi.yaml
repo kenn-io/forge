@@ -26058,6 +26058,13 @@ paths:
           name: q
           schema:
             type: string
+        - description: Only include pull requests whose titles contain this text, ignoring case.
+          explode: false
+          in: query
+          name: title_contains
+          schema:
+            description: Only include pull requests whose titles contain this text, ignoring case.
+            type: string
         - description: Rank titles, descriptions, and comments by meaning. Requires q and semantic search on the Forge that syncs providers.
           explode: false
           in: query

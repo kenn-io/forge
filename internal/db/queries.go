@@ -2133,6 +2133,10 @@ func (d *DB) listMergeRequests(ctx context.Context, q queryer, opts ListMergeReq
 		conds = []string{exactItemKeysCondition("forge_merge_requests", "p", conds)}
 	}
 	filterCondStart, filterArgStart := len(conds), len(args)
+	if opts.TitleContains != "" {
+		conds = append(conds, "instr("+casefoldSQLFunction+"(p.title), "+casefoldSQLFunction+"(?)) > 0")
+		args = append(args, opts.TitleContains)
+	}
 	if opts.Label != "" {
 		conds = append(conds, `EXISTS (
 			SELECT 1 FROM forge_merge_request_labels mrl

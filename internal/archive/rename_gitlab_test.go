@@ -10,14 +10,10 @@ import (
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/platformdb"
 	"go.kenn.io/forge/internal/testutil/dbtest"
+	"go.kenn.io/forge/internal/testutil/tokenauthtest"
 	"go.kenn.io/forge/platform"
 	"go.kenn.io/forge/platform/gitlab"
 )
-
-type renameTestToken struct{}
-
-func (renameTestToken) Token(context.Context) (string, error) { return "token", nil }
-func (renameTestToken) Invalidate(string)                     {}
 
 type renameTestSource struct {
 	archiveTestSource
@@ -28,7 +24,7 @@ func (s *renameTestSource) ConfiguredRepositories(context.Context) ([]platform.R
 	return s.refs, nil
 }
 
-func TestArchiveGitLabRenameRestartsInventory(t *testing.T) {
+func TestArchiveGitLabRenameContinuesInventory(t *testing.T) {
 	require := require.New(t)
 	var cursors []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -39,10 +35,10 @@ func TestArchiveGitLabRenameRestartsInventory(t *testing.T) {
 			_, _ = w.Write([]byte(`[{"id":101,"iid":1,"title":"issue","state":"closed","created_at":"2025-01-01T00:00:00Z","updated_at":"2025-01-02T00:00:00Z"}]`))
 			return
 		}
-		_, _ = w.Write([]byte(`[]`))
+		_, _ = w.Write([]byte(`[{"id":102,"iid":2,"title":"issue 2","state":"closed","created_at":"2025-01-02T00:00:00Z","updated_at":"2025-01-03T00:00:00Z"}]`))
 	}))
 	defer server.Close()
-	client, err := gitlab.NewClient("gitlab.example.com", renameTestToken{}, gitlab.WithBaseURLForTesting(server.URL+"/api/v4"), gitlab.WithoutRetriesForTesting(), gitlab.WithTransport(http.DefaultTransport))
+	client, err := gitlab.NewClient("gitlab.example.com", tokenauthtest.Source("token"), gitlab.WithBaseURLForTesting(server.URL+"/api/v4"), gitlab.WithoutRetriesForTesting(), gitlab.WithTransport(http.DefaultTransport))
 	require.NoError(err)
 	registry, err := platform.NewRegistry(client)
 	require.NoError(err)
@@ -77,8 +73,10 @@ func TestArchiveGitLabRenameRestartsInventory(t *testing.T) {
 	status, err := service.Status(t.Context(), source.refs)
 	require.NoError(err)
 	require.Equal(db.ArchiveStatusPartial, status[0].Progress.Status)
-	require.Equal([]string{"", "", "next"}, cursors)
+	require.Equal([]string{"", "next"}, cursors)
 	var count int
 	require.NoError(database.ReadDB().QueryRowContext(t.Context(), `SELECT count(*) FROM forge_archive_items WHERE repo_id = ? AND item_number = 1`, repoID).Scan(&count))
+	require.Equal(1, count)
+	require.NoError(database.ReadDB().QueryRowContext(t.Context(), `SELECT count(*) FROM forge_archive_items WHERE repo_id = ? AND item_number = 2`, repoID).Scan(&count))
 	require.Equal(1, count)
 }

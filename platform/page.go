@@ -61,7 +61,7 @@ const (
 // identity. Cursor is opaque to callers and bound to the repository and the
 // other query fields that produced it; reusing a cursor with different query
 // parameters is a contract violation a provider may reject. A cursor saved
-// before a repository rename or move restarts that listing from the beginning.
+// before a repository rename or move remains valid.
 type ItemPageQuery struct {
 	Order        ItemOrder
 	UpdatedSince *time.Time

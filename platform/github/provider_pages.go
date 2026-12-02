@@ -539,9 +539,6 @@ func decodeGitHubArchiveCursor(
 		cursor.Since != expectedSince || cursor.Page <= 0 {
 		return githubArchiveCursor{}, errors.New("cursor does not match archive enumeration")
 	}
-	if cursor.Owner != ref.Owner || cursor.Repo != ref.Name {
-		return decodeGitHubArchiveCursor("", ref, mode, since)
-	}
 	return cursor, nil
 }
 

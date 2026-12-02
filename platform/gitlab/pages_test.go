@@ -69,7 +69,7 @@ func TestGitLabInventoryUsesAllStatesOldestFirstAndBoundedPages(t *testing.T) {
 }
 
 // TestGitLabUpdatedInventoryBindsCursorToQueryShape proves a maintenance cursor
-// resumes with the same watermark and host, and restarts after a rename.
+// resumes with the same watermark and host, including after a rename.
 func TestGitLabUpdatedInventoryBindsCursorToQueryShape(t *testing.T) {
 	require := require.New(t)
 	var cursors []string
@@ -100,7 +100,7 @@ func TestGitLabUpdatedInventoryBindsCursorToQueryShape(t *testing.T) {
 	otherRepo.RepoPath = "group/other"
 	_, err = client.ListIssuesPage(t.Context(), otherRepo, query(watermark, issues.NextCursor))
 	require.NoError(err)
-	require.Equal("", cursors[len(cursors)-1])
+	require.Equal("tie-break-1", cursors[len(cursors)-1])
 	// Ref hydration pins every read to the client's own host, so cross-host
 	// replay is guarded by the minting client's identity: a client for a
 	// different GitLab instance must refuse the cursor.
@@ -116,7 +116,7 @@ func TestGitLabUpdatedInventoryBindsCursorToQueryShape(t *testing.T) {
 	require.NoError(err)
 }
 
-func TestGitLabRenamedMergeRequestRestartsOffsetListing(t *testing.T) {
+func TestGitLabRenamedMergeRequestContinuesOffsetListing(t *testing.T) {
 	var pages []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		pages = append(pages, r.URL.Query().Get("page"))
@@ -134,7 +134,7 @@ func TestGitLabRenamedMergeRequestRestartsOffsetListing(t *testing.T) {
 	query.Cursor = first.NextCursor
 	_, err = client.ListMergeRequestsPage(t.Context(), ref, query)
 	require.NoError(t, err)
-	require.Equal(t, []string{"1", "1"}, pages)
+	require.Equal(t, []string{"1", "2"}, pages)
 }
 
 // TestGitLabUpdatedMergeRequestsDoNotSkipItemsMovedBetweenPages proves the

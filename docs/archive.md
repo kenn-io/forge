@@ -54,7 +54,7 @@ Common states include:
 
 Error messages identify the affected scope without exposing credentials. If you remove a repository, Forge pauses its archive state while keeping its data and progress. Adding the same provider and host identity back resumes it.
 
-After a repository rename or move, Forge restarts the interrupted listing and keeps the items already archived.
+After a repository rename or move, each listing continues from its saved place and keeps the items already archived.
 
 ## Pause and resume
 

@@ -16,31 +16,31 @@ func pagesTestRef() platform.RepoRef {
 	}
 }
 
-func TestRenamedRepositoryRestartsPageCursor(t *testing.T) {
+func TestRenamedRepositoryContinuesPageCursor(t *testing.T) {
 	provider := NewProvider(platform.KindForgejo, "forge.example", &fakeTransport{})
 	ref := pagesTestRef()
 	for _, mode := range []string{"historical_issues", "historical_merge_requests"} {
 		t.Run(mode, func(t *testing.T) {
-			cursor, _, err := provider.decodePageCursor(ref, 0, mode, time.Time{}, "")
+			cursor, err := provider.decodePageCursor(ref, 0, mode, time.Time{}, "")
 			require.NoError(t, err)
 			cursor.Page = 3
 			encoded, err := encodePageCursor(cursor)
 			require.NoError(t, err)
 			renamed := ref
 			renamed.Owner, renamed.Name = "new-owner", "new-name"
-			restarted, _, err := provider.decodePageCursor(renamed, 0, mode, time.Time{}, encoded)
+			resumed, err := provider.decodePageCursor(renamed, 0, mode, time.Time{}, encoded)
 			require.NoError(t, err)
-			assert.Equal(t, 1, restarted.Page)
-			assert.Equal(t, cursorRepoKey(provider.kind, provider.host, renamed), restarted.Repo)
+			assert.Equal(t, 3, resumed.Page)
+			assert.Equal(t, cursor.Repo, resumed.Repo)
 			otherHost := renamed
 			otherHost.Host = "other.example"
-			_, _, err = provider.decodePageCursor(otherHost, 0, mode, time.Time{}, encoded)
+			_, err = provider.decodePageCursor(otherHost, 0, mode, time.Time{}, encoded)
 			require.ErrorIs(t, err, platform.ErrProviderContract)
 		})
 	}
 }
 
-func TestRenamedRepositoryRestartsIssueDiscovery(t *testing.T) {
+func TestRenamedRepositoryContinuesIssueWalk(t *testing.T) {
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	for _, order := range []platform.ItemOrder{platform.ItemOrderCreated, platform.ItemOrderUpdated} {
 		t.Run(string(order), func(t *testing.T) {
@@ -57,6 +57,12 @@ func TestRenamedRepositoryRestartsIssueDiscovery(t *testing.T) {
 			query := platform.ItemPageQuery{Order: order}
 			first, err := provider.ListIssuesPage(t.Context(), pagesTestRef(), query)
 			require.NoError(t, err)
+			require.NotEmpty(t, first.NextCursor)
+			query.Cursor = first.NextCursor
+			first, err = provider.ListIssuesPage(t.Context(), pagesTestRef(), query)
+			require.NoError(t, err)
+			require.Len(t, first.Items, 1)
+			assert.Equal(t, 1, first.Items[0].Number)
 			require.NotEmpty(t, first.NextCursor)
 			renamed := pagesTestRef()
 			renamed.Name = "renamed"
@@ -75,7 +81,7 @@ func TestRenamedRepositoryRestartsIssueDiscovery(t *testing.T) {
 				query.Cursor = page.NextCursor
 			}
 			require.Empty(t, query.Cursor)
-			assert.Equal(t, []int{1, 2, 3}, numbers)
+			assert.Equal(t, []int{2, 3}, numbers)
 		})
 	}
 }

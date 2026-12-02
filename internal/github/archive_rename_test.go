@@ -29,7 +29,7 @@ func (*renameArchiveSource) SyncArchiveItem(context.Context, platform.RepoRef, d
 	return archive.ItemSyncResult{ProviderAttempted: true}, nil
 }
 
-func TestArchiveGitHubRenameRestartsPullInventory(t *testing.T) {
+func TestArchiveGitHubRenameContinuesPullInventory(t *testing.T) {
 	require := require.New(t)
 	var requests []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -39,7 +39,7 @@ func TestArchiveGitHubRenameRestartsPullInventory(t *testing.T) {
 			return
 		}
 		requests = append(requests, r.URL.Path+"?page="+r.URL.Query().Get("page"))
-		if r.URL.Query().Get("page") == "1" {
+		if r.URL.Path == "/api/v3/repos/example/project/pulls" && r.URL.Query().Get("page") == "1" {
 			w.Header().Set("Link", `<https://api.github.com/repos/example/project/pulls?page=2>; rel="next"`)
 			_ = json.NewEncoder(w).Encode([]*gh.PullRequest{buildOpenPR(1, time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC))})
 			return
@@ -92,7 +92,7 @@ func TestArchiveGitHubRenameRestartsPullInventory(t *testing.T) {
 	status, err := service.Status(t.Context(), []platform.RepoRef{ref})
 	require.NoError(err)
 	require.Equal(db.ArchiveStatusCurrent, status[0].Progress.Status)
-	require.Equal([]string{"/api/v3/repos/example/project/pulls?page=1", "/api/v3/repos/example/renamed/pulls?page=1", "/api/v3/repos/example/renamed/pulls?page=2"}, requests)
+	require.Equal([]string{"/api/v3/repos/example/project/pulls?page=1", "/api/v3/repos/example/renamed/pulls?page=2"}, requests)
 	var count int
 	require.NoError(database.ReadDB().QueryRowContext(t.Context(), `SELECT count(*) FROM forge_archive_items WHERE repo_id = ? AND item_number = 1`, repoID).Scan(&count))
 	require.Equal(1, count)

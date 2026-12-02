@@ -1,4 +1,4 @@
-import { Context, Data, Effect, Layer, Option, Ref, Schedule, Stream } from "effect";
+import { Context, Data, Deferred, Effect, Layer, Option, Ref, Schedule, Stream } from "effect";
 import type {
   AddRepoInputBody,
   Agent,
@@ -17,6 +17,7 @@ import type {
   UpdateSettingsRequest as GeneratedUpdateSettingsRequest,
 } from "../api/generated/models/index.js";
 import { GeneratedApi } from "../api/generated-api.js";
+import { ProblemCodes } from "../api/problems.js";
 import type { ApiProblemError, TransientTransportError } from "../api/effect-errors.js";
 import {
   canonicalProvider,
@@ -44,7 +45,7 @@ export type RepoPreset = GeneratedRepoPreset;
 export type RepoPresetRepository = GeneratedRepoPresetRepository;
 type SettingsCommand =
   | { readonly _tag: "AwaitWrites" }
-  | { readonly _tag: "Restart" }
+  | { readonly _tag: "Restart"; readonly cancelled: Deferred.Deferred<void> }
   | { readonly _tag: "Partial"; readonly request: () => UpdateSettingsRequest }
   | { readonly _tag: "Fleet"; readonly request: FleetSettingsUpdate }
   | { readonly _tag: "CreateRepoPreset"; readonly preset: RepoPreset }
@@ -117,9 +118,11 @@ export class SettingsMutationStateUncertainError extends Data.TaggedError("Setti
 }> {}
 
 export class SettingsRestartTimeout extends Data.TaggedError("SettingsRestartTimeout")<{}> {}
+export class SettingsRestartSignInRequired extends Data.TaggedError("SettingsRestartSignInRequired")<{}> {}
 
 export type SettingsError =
   | SettingsRestartTimeout
+  | SettingsRestartSignInRequired
   | SettingsTransportError
   | CommandQueueClosed
   | RepoPromotionRollbackError
@@ -465,6 +468,7 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
       return yield* Effect.gen(function* () {
         switch (command._tag) {
           case "Restart": {
+            if (yield* Deferred.isDone(command.cancelled)) return { _tag: "WritesFinished" } as const;
             yield* api
               .execute("POST /settings/restart", (signal) => api.client.SettingsService.restartServer({ signal }))
               .pipe(
@@ -473,6 +477,7 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
                 Effect.timeoutOption("10 seconds"),
                 Effect.asVoid,
                 Effect.catchTag("TransientTransportError", () => Effect.void),
+                Effect.raceFirst(Deferred.await(command.cancelled)),
               );
             return { _tag: "WritesFinished" } as const;
           }
@@ -762,12 +767,19 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
           ),
         );
     const restart = Effect.gen(function* () {
-      return yield* queue.submit({ _tag: "Restart" }).pipe(
+      const cancelled = yield* Deferred.make<void>();
+      return yield* queue.submit({ _tag: "Restart", cancelled }).pipe(
+        Effect.onInterrupt(() => Deferred.succeed(cancelled, undefined)),
         Effect.andThen(
           Stream.fromEffectSchedule(
             readLocal.pipe(
               Effect.map(Option.some),
-              Effect.catch(() => Effect.succeed(Option.none<SettingsSnapshot>())),
+              Effect.catch((failure) =>
+                // Waiting longer cannot restore an expired browser session.
+                failure._tag === "ApiProblemError" && failure.problem.code === ProblemCodes.unauthorized
+                  ? Effect.fail(new SettingsRestartSignInRequired())
+                  : Effect.succeed(Option.none<SettingsSnapshot>()),
+              ),
             ),
             Schedule.spaced("750 millis"),
           ).pipe(
@@ -867,6 +879,8 @@ export function settingsErrorMessage(failure: SettingsError): string {
   switch (failure._tag) {
     case "SettingsRestartTimeout":
       return "Couldn't confirm Forge restarted. Check its log or try again.";
+    case "SettingsRestartSignInRequired":
+      return "Sign in again through the Fleet switcher to check the saved settings.";
     case "ApiProblemError":
       return failure.problem.detail ?? failure.problem.title ?? "Failed to save settings";
     case "CommandQueueClosed":

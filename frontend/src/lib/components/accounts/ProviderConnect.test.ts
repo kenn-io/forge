@@ -54,7 +54,13 @@ describe("ProviderConnect", () => {
       state,
       access_token: state === "connected" ? "example-token" : undefined,
     });
-    vi.mocked(connectAccount).mockResolvedValue({ kind: "github", host: "github.com", login: "user", ready: true, restartRequired: false });
+    vi.mocked(connectAccount).mockResolvedValue({
+      kind: "github",
+      host: "github.com",
+      login: "user",
+      ready: true,
+      restartRequired: false,
+    });
     const onConnected = vi.fn();
     render(ProviderConnect, { props: { provider: "github", githubSignIn: true, onConnected } });
     await fireEvent.click(screen.getByRole("button", { name: "Sign in with GitHub" }));

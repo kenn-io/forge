@@ -4233,7 +4233,7 @@ test.describe("workspace launcher", () => {
       firstLeafBorderRight: "0px",
       firstLeafToSplitLeft: 0,
       firstLeafToSplitTop: 0,
-      firstViewportBackground: "rgb(251, 251, 252)",
+      firstViewportBackground: "rgb(247, 247, 244)",
       firstViewportToLeafRight: 0,
       secondLeafBorderLeft: "0px",
       splitToTreeBottom: 0,

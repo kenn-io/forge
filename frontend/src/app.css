@@ -148,7 +148,7 @@
   --diff-stale-border: color-mix(in srgb, var(--accent-amber) 55%, var(--border-default));
 
   --text-on-accent: var(--bg-surface);
-  --terminal-bg: #fbfbfc; /* kit-ui-check-ignore: matches the light xterm theme */
+  --terminal-bg: #f7f7f4; /* kit-ui-check-ignore: matches the light xterm theme */
   --bubble-ink: #0a0d14; /* kit-ui-check-ignore: dark ink for light accent bubble fills in both themes */
 }
 
@@ -161,35 +161,36 @@
   --bg-row-selected: color-mix(in srgb, var(--sidebar-row-hover-bg) 65%, var(--bg-surface));
 }
 
-/* Quiet light palette: a crisp near-white reading surface on a cool-alabaster
-   chrome canvas with a recessed sidebar rail, so panes and selected rows
-   separate cleanly without glare. Primary ink hits 18:1 on the surface;
-   secondary and muted ink step down clearly while staying above 5:1 on every
-   surface step. Accent text also sits on its own color-mix tint (up to 16%),
-   so each accent stays AA on that tint over every step. Keep kit's
-   high-contrast palette authoritative when enabled. */
+/* Quiet light palette: a glare-free warm off-white reading surface (never
+   pure white) on a soft warm-neutral chrome canvas with a recessed sidebar
+   rail, so panes and selected rows separate cleanly without harsh contrast.
+   Primary charcoal ink hits 15.7:1 on the surface; secondary and muted ink
+   step down clearly while staying above 5:1 on every surface step. Accent
+   text also sits on its own color-mix tint (up to 16%), so each accent stays
+   AA on that tint over every step. Keep kit's high-contrast palette
+   authoritative when enabled. */
 :root[data-kit-theme="quiet"]:not(.dark):not(.high-contrast) {
-  --bg-primary: #eceef2; /* kit-ui-check-ignore: cool-alabaster chrome canvas */
-  --bg-surface: #fbfbfc; /* kit-ui-check-ignore: crisp near-white reading surface */
-  --bg-inset: #f2f3f6; /* kit-ui-check-ignore: one step below the surface */
-  --bg-surface-hover: #e9ecf1; /* kit-ui-check-ignore: two steps below the surface */
-  --border-default: #c9cdd6; /* kit-ui-check-ignore: crisp control edges on the light surface */
-  --border-muted: #dfe2e8; /* kit-ui-check-ignore: quiet dividers on the light surface */
-  --text-primary: #111318; /* kit-ui-check-ignore: crisp obsidian ink, 18:1 on the surface */
-  --text-secondary: #3c4049; /* kit-ui-check-ignore: secondary ink */
-  --text-muted: #5e626c; /* kit-ui-check-ignore: AA (>5:1) on every surface and sidebar step */
-  --accent-blue: #1456b8; /* kit-ui-check-ignore: AA on its 16% tint */
-  --accent-amber: #8c4807; /* kit-ui-check-ignore: AA on its 16% tint */
-  --accent-purple: #6538c2; /* kit-ui-check-ignore: AA on its 16% tint */
-  --accent-green: #11643a; /* kit-ui-check-ignore: AA on its 16% tint */
-  --accent-red: #a52119; /* kit-ui-check-ignore: AA on its 16% tint */
-  --accent-teal: #0a6170; /* kit-ui-check-ignore: AA on its 16% tint */
-  --status-waiting: #69532b; /* kit-ui-check-ignore: AA on its 16% tint */
-  --sidebar-list-bg: #f3f4f7; /* kit-ui-check-ignore: recessed light sidebar rail */
-  --sidebar-row-bg: #f3f4f7; /* kit-ui-check-ignore: recessed light sidebar row */
-  --sidebar-group-header-bg: #eceef2; /* kit-ui-check-ignore: light sidebar group band */
-  --sidebar-row-hover-bg: #e7eaf0; /* kit-ui-check-ignore: light sidebar row hover */
-  --bg-row-selected: #ffffff; /* kit-ui-check-ignore: lifted selected row on the light rail */
+  --bg-primary: #e8e8e4; /* kit-ui-check-ignore: soft warm-neutral chrome canvas */
+  --bg-surface: #f7f7f4; /* kit-ui-check-ignore: glare-free off-white reading surface */
+  --bg-inset: #eeede9; /* kit-ui-check-ignore: one step below the surface */
+  --bg-surface-hover: #e6e5e0; /* kit-ui-check-ignore: two steps below the surface */
+  --border-default: #c6c5bf; /* kit-ui-check-ignore: crisp control edges on the light surface */
+  --border-muted: #dcdbd6; /* kit-ui-check-ignore: quiet dividers on the light surface */
+  --text-primary: #1c1d20; /* kit-ui-check-ignore: crisp charcoal ink, 15.7:1 on the surface */
+  --text-secondary: #43454a; /* kit-ui-check-ignore: secondary ink */
+  --text-muted: #5b5d63; /* kit-ui-check-ignore: AA (>5:1) on every surface and sidebar step */
+  --accent-blue: #1453b2; /* kit-ui-check-ignore: AA on its 16% tint */
+  --accent-amber: #874507; /* kit-ui-check-ignore: AA on its 16% tint */
+  --accent-purple: #6336bc; /* kit-ui-check-ignore: AA on its 16% tint */
+  --accent-green: #116138; /* kit-ui-check-ignore: AA on its 16% tint */
+  --accent-red: #a12018; /* kit-ui-check-ignore: AA on its 16% tint */
+  --accent-teal: #0a5e6d; /* kit-ui-check-ignore: AA on its 16% tint */
+  --status-waiting: #66502a; /* kit-ui-check-ignore: AA on its 16% tint */
+  --sidebar-list-bg: #eeede9; /* kit-ui-check-ignore: recessed warm light sidebar rail */
+  --sidebar-row-bg: #eeede9; /* kit-ui-check-ignore: recessed warm light sidebar row */
+  --sidebar-group-header-bg: #e6e5e0; /* kit-ui-check-ignore: light sidebar group band */
+  --sidebar-row-hover-bg: #e3e2dd; /* kit-ui-check-ignore: light sidebar row hover */
+  --bg-row-selected: #f8f8f5; /* kit-ui-check-ignore: lifted off-white selected row on the light rail */
   --diff-stale-text: var(--accent-amber);
 }
 

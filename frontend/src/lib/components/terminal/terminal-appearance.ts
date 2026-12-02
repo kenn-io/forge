@@ -8,16 +8,16 @@ export interface TerminalAppearance {
 }
 
 const DARK_THEME: ITheme = { background: "#08090c", foreground: "#e4e6ec", cursor: "#58a6ff" };
-// Matches the quiet light near-white surface and ink. Every ANSI text hue clears
+// Matches the quiet light off-white surface and ink. Every ANSI text hue clears
 // 4.5:1 on the page; the contrast floor still darkens any color a TUI picked for a dark
 // background, so light-gray output never disappears into the page.
 const LIGHT_THEME: ITheme = {
-  background: "#fbfbfc",
-  foreground: "#111318",
-  cursor: "#1456b8",
-  cursorAccent: "#fbfbfc",
-  selectionBackground: "#1456b830",
-  black: "#111318",
+  background: "#f7f7f4",
+  foreground: "#1c1d20",
+  cursor: "#1453b2",
+  cursorAccent: "#f7f7f4",
+  selectionBackground: "#1453b230",
+  black: "#1c1d20",
   red: "#9b2c1f",
   green: "#355a1c",
   yellow: "#6f4a03",

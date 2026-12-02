@@ -71,3 +71,31 @@ func TestLongSyncStillHonorsProviderThrottle(t *testing.T) {
 		assert.Equal(2, calls, "elapsed sync work counts toward the throttled cadence")
 	})
 }
+
+func TestStartUsesConfiguredSyncInterval(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := openTestDB(t)
+		started := make(chan time.Time, 3)
+		client := &mockClient{listOpenPRsFn: func(context.Context, string, string) ([]*gh.PullRequest, error) {
+			started <- time.Now()
+			return nil, nil
+		}}
+		syncer := NewSyncer(
+			map[string]Client{"github.com": client}, d, nil,
+			[]RepoRef{{Owner: "acme", Name: "widget", PlatformHost: "github.com"}},
+			15*time.Minute,
+			map[string]*RateTracker{"github.com": NewRateTracker(d, "github.com", "host", "rest")}, nil,
+		)
+		syncer.Start(t.Context())
+		defer syncer.Stop()
+
+		first := <-started
+		synctest.Wait()
+		time.Sleep(14 * time.Minute)
+		synctest.Wait()
+		require.Empty(t, started)
+		time.Sleep(time.Minute)
+		second := <-started
+		require.Equal(t, first.Add(15*time.Minute), second)
+	})
+}

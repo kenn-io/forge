@@ -148,6 +148,52 @@ it.layer(SettingsTestLayer, { excludeTestServices: true })("restart", (it) => {
 });
 
 it.layer(SettingsTestLayer, { buildPerTest: true })("restart timeout", (it) => {
+  it.effect("aborts an in-flight restart at the overall deadline", () =>
+    Effect.gen(function* () {
+      const settings = makeSettings();
+      let release!: (response: Response) => void;
+      const saveStarted = yield* Deferred.make<void>();
+      const postStarted = yield* Deferred.make<void>();
+      const postAborted = yield* Deferred.make<void>();
+      let puts = 0;
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        if (request.method === "PUT" && ++puts === 1) {
+          Effect.runSync(Deferred.succeed(saveStarted, undefined));
+          return new Promise<Response>((resolve) => {
+            release = resolve;
+          });
+        }
+        if (request.method === "POST") {
+          Effect.runSync(Deferred.succeed(postStarted, undefined));
+          return new Promise<Response>((_resolve, reject) => {
+            request.signal.addEventListener(
+              "abort",
+              () => {
+                Effect.runSync(Deferred.succeed(postAborted, undefined));
+                reject(request.signal.reason);
+              },
+              { once: true },
+            );
+          });
+        }
+        return Response.json(settings);
+      });
+      const workflow = yield* SettingsWorkflow;
+      const save = yield* Effect.forkChild(workflow.persist(() => ({ mcp: { enabled: true } })));
+      yield* Deferred.await(saveStarted);
+      const restart = yield* Effect.forkChild(Effect.flip(workflow.restart));
+      yield* TestClock.adjust("235 seconds");
+      release(Response.json(settings));
+      yield* Fiber.join(save);
+      yield* Deferred.await(postStarted);
+      yield* TestClock.adjust("5 seconds");
+      assert.strictEqual((yield* Fiber.join(restart))._tag, "SettingsRestartTimeout");
+      yield* Deferred.await(postAborted);
+      yield* workflow.persist(() => ({ mcp: { enabled: false } }));
+      assert.strictEqual(puts, 2);
+    }),
+  );
   it.effect("does not restart after expiring behind an earlier save", () =>
     Effect.gen(function* () {
       const settings = makeSettings();

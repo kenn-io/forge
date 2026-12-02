@@ -45,6 +45,32 @@ describe("MCPSettings", () => {
     for (const item of flash.getFlashes()) flash.dismissFlash(item.id);
   });
 
+  it.each([false, true])("refreshes untouched MCP fields and preserves edited drafts: %s", async (dirty) => {
+    const onUpdate = vi.fn();
+    const onRestarted = vi.fn();
+    const initial = mcpSettings({ port: 8091 });
+    const view = render(SettingsRuntimeHarness, {
+      props: { component: MCPSettings, componentProps: { mcp: initial, onUpdate, onRestarted } },
+    });
+    if (dirty) await fireEvent.input(screen.getByLabelText("Port"), { target: { value: "8093" } });
+    const updated = mcpSettings({ enabled: true, port: 8092 });
+    await view.rerender({ componentProps: { mcp: updated, onUpdate, onRestarted } });
+    await waitFor(() =>
+      expect((screen.getByLabelText("Port") as HTMLInputElement).value).toBe(dirty ? "8093" : "8092"),
+    );
+    expect((screen.getByRole("checkbox", { name: "Enable MCP companion" }) as HTMLInputElement).checked).toBe(true);
+    if (dirty) {
+      let saved: unknown;
+      mockPersistSettings.mockImplementation((request) => {
+        saved = request();
+        return Effect.succeed({ mcp: updated });
+      });
+      await fireEvent.click(screen.getByRole("button", { name: "Save MCP companion" }));
+      await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
+      expect(saved).toEqual({ mcp: { enabled: true, port: 8093, diff_cache_mb: 0 } });
+    }
+  });
+
   it("saves blank overrides as backend defaults and shows the restart state", async () => {
     const onUpdate = vi.fn();
     const saved = mcpSettings({ enabled: true, restart_required: true });

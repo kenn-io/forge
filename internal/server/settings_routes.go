@@ -73,7 +73,7 @@ func overlapsOwnedListener(candidate string, owned []string) bool {
 		if err != nil || other.IP == nil || addr.Port != other.Port || (addr.IP.To4() == nil) != (other.IP.To4() == nil) {
 			continue
 		}
-		if addr.IP.Equal(other.IP) || addr.IP.IsUnspecified() || other.IP.IsUnspecified() {
+		if addr.IP.Equal(other.IP) || other.IP.IsUnspecified() {
 			return true
 		}
 	}

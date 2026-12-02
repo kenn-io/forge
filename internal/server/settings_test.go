@@ -1562,14 +1562,24 @@ func TestSettingsRestartRejectsBusySharedMainPort(t *testing.T) {
 }
 
 func TestSettingsRestartOwnedWildcardListener(t *testing.T) {
-	for _, tc := range []struct{ bound, saved string }{
-		{"127.0.0.1", "0.0.0.0"},
-		{"0.0.0.0", "127.0.0.1"},
+	for _, tc := range []struct {
+		bound, saved  string
+		status, calls int
+	}{
+		{"127.0.0.1", "0.0.0.0", http.StatusConflict, 0},
+		{"0.0.0.0", "127.0.0.1", http.StatusAccepted, 1},
 	} {
 		t.Run(tc.bound+"-to-"+tc.saved, func(t *testing.T) {
 			listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp4", net.JoinHostPort(tc.bound, "0"))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = listener.Close() })
+			if tc.bound == "127.0.0.1" {
+				other, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp4", net.JoinHostPort("127.0.0.2", fmt.Sprint(listener.Addr().(*net.TCPAddr).Port)))
+				if err != nil {
+					t.Skipf("second loopback address unavailable: %v", err)
+				}
+				t.Cleanup(func() { _ = other.Close() })
+			}
 			calls := 0
 			opts := ServerOptions{HostCheckAllowLoopbackAnyPort: true, Restart: func() { calls++ }, OwnedAddrs: []string{listener.Addr().String()}}
 			srv, _, cfgPath, _ := setupTestServerWithConfigContentAndOptions(t, serverfake.DefaultTestConfigContent, &serverfake.MockGH{}, opts)
@@ -1581,8 +1591,8 @@ func TestSettingsRestartOwnedWildcardListener(t *testing.T) {
 			require.NoError(t, os.WriteFile(cfgPath, content, 0o600))
 			rec := httptest.NewRecorder()
 			srv.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://127.0.0.1/api/v1/settings/restart", nil))
-			assert.Equal(t, http.StatusAccepted, rec.Code, rec.Body.String())
-			assert.Equal(t, 1, calls)
+			assert.Equal(t, tc.status, rec.Code, rec.Body.String())
+			assert.Equal(t, tc.calls, calls)
 		})
 	}
 }
@@ -1592,7 +1602,7 @@ func TestOverlapsOwnedListener(t *testing.T) {
 		owned, candidate string
 		want             bool
 	}{
-		{"127.0.0.1:8091", "0.0.0.0:8091", true},
+		{"127.0.0.1:8091", "0.0.0.0:8091", false},
 		{"0.0.0.0:8091", "127.0.0.1:8091", true},
 		{"127.0.0.1:8091", "127.0.0.1:8092", false},
 		{"127.0.0.1:8091", "192.0.2.1:8091", false},

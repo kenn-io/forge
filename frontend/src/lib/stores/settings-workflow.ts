@@ -1,4 +1,4 @@
-import { Context, Data, Effect, Layer, Option, Ref, Schedule, Stream } from "effect";
+import { Context, Data, Deferred, Effect, Layer, Option, Ref, Schedule, Stream } from "effect";
 import type {
   AddRepoInputBody,
   Agent,
@@ -41,7 +41,7 @@ export type RepoPreset = GeneratedRepoPreset;
 export type RepoPresetRepository = GeneratedRepoPresetRepository;
 type SettingsCommand =
   | { readonly _tag: "AwaitWrites" }
-  | { readonly _tag: "Restart"; readonly cancelled: Ref.Ref<boolean> }
+  | { readonly _tag: "Restart"; readonly cancelled: Deferred.Deferred<void> }
   | { readonly _tag: "Partial"; readonly request: () => UpdateSettingsRequest }
   | { readonly _tag: "Fleet"; readonly request: FleetSettingsUpdate }
   | { readonly _tag: "CreateRepoPreset"; readonly preset: RepoPreset }
@@ -445,7 +445,7 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
       return yield* Effect.gen(function* () {
         switch (command._tag) {
           case "Restart": {
-            if (yield* Ref.get(command.cancelled)) return { _tag: "WritesFinished" } as const;
+            if (yield* Deferred.isDone(command.cancelled)) return { _tag: "WritesFinished" } as const;
             yield* api
               .execute("POST /settings/restart", (signal) => api.client.SettingsService.restartServer({ signal }))
               .pipe(
@@ -454,6 +454,7 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
                 Effect.timeoutOption("10 seconds"),
                 Effect.asVoid,
                 Effect.catchTag("TransientTransportError", () => Effect.void),
+                Effect.raceFirst(Deferred.await(command.cancelled)),
               );
             return { _tag: "WritesFinished" } as const;
           }
@@ -743,9 +744,9 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
           ),
         );
     const restart = Effect.gen(function* () {
-      const cancelled = yield* Ref.make(false);
+      const cancelled = yield* Deferred.make<void>();
       return yield* queue.submit({ _tag: "Restart", cancelled }).pipe(
-        Effect.onInterrupt(() => Ref.set(cancelled, true)),
+        Effect.onInterrupt(() => Deferred.succeed(cancelled, undefined)),
         Effect.andThen(
           Stream.fromEffectSchedule(
             readLocal.pipe(

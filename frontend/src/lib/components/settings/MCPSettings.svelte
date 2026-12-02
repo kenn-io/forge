@@ -2,6 +2,7 @@
   import RotateCcwIcon from "@lucide/svelte/icons/rotate-ccw";
   import { Button, Checkbox, CodeBlock, NumberInput } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
+  import { untrack } from "svelte";
   import type {
     MCPSettings as MCPSettingsType,
     MCPSettingsUpdate,
@@ -24,7 +25,6 @@
   const runtime = getAppRuntime();
   // svelte-ignore state_referenced_locally
   let currentMCP = $state(mcp);
-  $effect(() => { currentMCP = mcp; });
   let saving = $state(false);
   let restarting = $state(false);
   // svelte-ignore state_referenced_locally
@@ -35,6 +35,16 @@
   // svelte-ignore state_referenced_locally
   let diffCacheDraft = $state<number | null>(mcp.diff_cache_mb || null);
   let diffCacheValid = $state(true);
+
+  $effect(() => {
+    const updated = mcp;
+    untrack(() => {
+      if (enabledDraft === currentMCP.enabled) enabledDraft = updated.enabled;
+      if (portValid && (portDraft ?? 0) === (currentMCP.port ?? 0)) portDraft = updated.port || null;
+      if (diffCacheValid && (diffCacheDraft ?? 0) === (currentMCP.diff_cache_mb ?? 0)) diffCacheDraft = updated.diff_cache_mb || null;
+      currentMCP = updated;
+    });
+  });
 
   const parsedPort = $derived(portDraft ?? 0);
   const parsedDiffCache = $derived(diffCacheDraft ?? 0);

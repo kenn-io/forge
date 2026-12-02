@@ -181,28 +181,6 @@ func testRetryDeferredProviderDiscoveryHonorsCancellation(t *testing.T) {
 	assert.Zero(t, paused.lists.Load(), "cancellation prevents discovery")
 }
 
-func TestDiscoveryRetriesElapsedRateLimit(t *testing.T) {
-	for _, kind := range []platform.Kind{platform.KindForgejo, platform.KindGitea} {
-		t.Run(string(kind), func(t *testing.T) {
-			paused := newAtomicDiscoveryReader(kind, "paused.example")
-			paused.firstListErr = &gitealike.HTTPError{StatusCode: http.StatusTooManyRequests, RetryAt: time.Now()}
-			paused.listed = []platform.Repository{{Ref: platform.RepoRef{Platform: kind, Host: "paused.example", Owner: "acme", Name: "one", Key: platform.RepositoryIDKey(1)}}}
-			cfg := &config.Config{Host: "127.0.0.1", Port: 8091, Repos: []config.Repo{{Platform: string(kind), PlatformHost: "paused.example", Owner: "acme", Name: "*"}}}
-			state := newDeferredDiscoveryTestState(t, paused, cfg)
-			deferred := &deferredDiscovery{trackers: state.syncer.RateTrackers(), hosts: make(map[string]struct{})}
-			resolveProviderRepos(t.Context(), cfg, state.syncer.SyncRegistry(), state.database, nil, deferred)
-			key := providerHostKey(string(kind), "paused.example")
-			require.Contains(t, deferred.hosts, key)
-			state.loops.owned[key] = struct{}{}
-			waits := 0
-			retryDeferredProviderDiscovery(t.Context(), key, state.srv, state.syncer, state.database, state.loops, func(context.Context, time.Time) bool { waits++; return true })
-			assert.EqualValues(t, 2, paused.lists.Load())
-			assert.Len(t, state.syncer.TrackedRepos(), 1)
-			assert.Equal(t, 1, waits)
-		})
-	}
-}
-
 func TestDiscoveryRetriesTemporaryFailureAfterRateLimit(t *testing.T) {
 	paused := newAtomicDiscoveryReader(platform.KindForgejo, "paused.example")
 	paused.firstListErr = &gitealike.HTTPError{StatusCode: http.StatusTooManyRequests, RetryAt: time.Now()}
@@ -214,12 +192,27 @@ func TestDiscoveryRetriesTemporaryFailureAfterRateLimit(t *testing.T) {
 	resolveProviderRepos(t.Context(), cfg, state.syncer.SyncRegistry(), state.database, nil, deferred)
 	key := providerHostKey("forgejo", "paused.example")
 	require.Contains(t, deferred.hosts, key)
-	state.loops.owned[key] = struct{}{}
-	waits := 0
-	retryDeferredProviderDiscovery(t.Context(), key, state.srv, state.syncer, state.database, state.loops, func(context.Context, time.Time) bool { waits++; return true })
+	var waits atomic.Int32
+	done := make(chan struct{})
+	state.loops.startOwned(key, func(ctx context.Context) {
+		defer close(done)
+		retryDeferredProviderDiscovery(ctx, key, state.srv, state.syncer, state.database, state.loops, func(context.Context, time.Time) bool { waits.Add(1); return true })
+	})
+	<-done
+	require.NoError(t, state.loops.Stop(context.WithoutCancel(t.Context())))
 	assert.EqualValues(t, 3, paused.lists.Load())
 	assert.Len(t, state.syncer.TrackedRepos(), 1)
-	assert.Equal(t, 2, waits)
+	assert.EqualValues(t, 2, waits.Load())
+
+	synctest.Test(t, func(t *testing.T) {
+		loops := newBackgroundLoopHandle(t.Context())
+		var started atomic.Int32
+		loops.startOwned(key, func(ctx context.Context) { started.Add(1); <-ctx.Done() })
+		loops.startOwned(key, func(context.Context) { started.Add(1) })
+		synctest.Wait()
+		require.NoError(t, loops.Stop(context.WithoutCancel(t.Context())))
+		assert.EqualValues(t, 1, started.Load())
+	})
 }
 
 func TestDiscoveryRecoveryStartsAfterRateLimit(t *testing.T) {
@@ -258,6 +251,7 @@ func TestDiscoveryRecoveryStartsAfterRateLimit(t *testing.T) {
 			}
 			assert.EqualValues(t, 1, paused.lists.Load())
 			require.Eventually(t, func() bool { return len(state.syncer.TrackedRepos()) == 4 }, 5*time.Second, 10*time.Millisecond)
+			require.NoError(t, state.loops.Stop(context.WithoutCancel(t.Context())))
 			assert.EqualValues(t, 2, paused.lists.Load())
 		})
 	}

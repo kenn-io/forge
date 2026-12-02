@@ -92,15 +92,17 @@ func TestHostPauseBlocksRepositoryDiscovery(t *testing.T) {
 			})
 			defer func() { http.DefaultTransport = original }()
 			tracker := github.NewPlatformRateTracker(dbtest.Open(t), string(kind), "forge.example", "host", "rest")
+			budget := github.NewSyncBudget(100)
 			built, err := defaultProviderFactories()[string(kind)](t.Context(), providerFactoryInput{
-				host: "forge.example", tokenSource: mainTestTokenSource(t, string(kind), "forge.example", "FACTORY_TOKEN", "token"), rateTracker: tracker,
+				host: "forge.example", tokenSource: mainTestTokenSource(t, string(kind), "forge.example", "FACTORY_TOKEN", "token"), rateTracker: tracker, budget: budget,
 			})
 			require.NoError(t, err)
 			registry, err := platform.NewRegistry(built.provider)
 			require.NoError(t, err)
 			tracker.UpdateFromRate(platform.Rate{ThrottleUntil: time.Now().Add(time.Minute)})
-			resolveProviderRepos(t.Context(), &config.Config{Repos: []config.Repo{{Platform: string(kind), PlatformHost: "forge.example", Owner: "owner", Name: "repo"}}}, registry, nil, nil)
+			resolveProviderRepos(github.WithSyncBudget(t.Context()), &config.Config{Repos: []config.Repo{{Platform: string(kind), PlatformHost: "forge.example", Owner: "owner", Name: "repo"}}}, registry, nil, nil)
 			assert.EqualValues(t, 1, calls.Load())
+			assert.Zero(t, budget.Spent())
 		})
 	}
 }

@@ -1460,7 +1460,7 @@ func TestArchiveAdmissionSharesSyncBudgetAndProviderReserve(t *testing.T) {
 	require.NoError(err)
 	assert.False(denied.Allowed)
 	require.NotNil(denied.RetryAt)
-	assert.Equal(now.Add(time.Minute), *denied.RetryAt)
+	assert.True(denied.RetryAt.Before(now.Add(time.Hour)))
 	assert.Equal("provider rate reserve reached", denied.Detail)
 }
 

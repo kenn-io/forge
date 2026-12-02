@@ -369,6 +369,38 @@ describe("pulls store display order", () => {
     );
   });
 
+  it("continues reading the selected repository until a deeper linked pull is loaded", async () => {
+    const rows = [
+      ...Array.from({ length: 800 }, (_, index) => pull(index + 1, "web", "2026-05-20T15:00:00Z")),
+      ...Array.from({ length: 450 }, (_, index) => pull(index + 1000, "api", "2026-05-20T15:00:00Z")),
+    ];
+    const get = vi.fn(async (query?: PullsParams) =>
+      rows
+        .filter(
+          (row) =>
+            (!query?.repo || query.repo.endsWith(`/${row.repo.repo_path}`)) &&
+            (!query?.numbers || query.numbers.includes(row.Number)),
+        )
+        .slice(0, query?.limit),
+    );
+    const store = createPullsStore({
+      client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }),
+      getGroupByRepo: () => true,
+    });
+    await loadPulls(store);
+    store.selectPR("acme", "api", 1300, "github", "github.com", "acme/api");
+    const done = vi.fn();
+    store.selectNextPR(done);
+    await vi.waitFor(() => expect(done).toHaveBeenCalledOnce());
+    expect(store.getSelectedPR()?.number).toBe(1301);
+    expect(
+      get.mock.calls
+        .slice(1)
+        .every(([query]) => query?.repo === "github|github.com/acme/api" || query?.numbers?.includes(1300)),
+    ).toBe(true);
+    expect(get.mock.calls.filter(([query]) => query?.repo).map(([query]) => query?.limit)).toEqual([200, 400]);
+  });
+
   it("finds a group neighbor when a spoke filters workspaces after the hub limit", async () => {
     const rows = [
       pull(1, "api", "2026-05-20T15:00:00Z"),

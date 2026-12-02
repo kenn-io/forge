@@ -630,6 +630,7 @@ func TestSpokeTitleForwarding(t *testing.T) {
 
 func TestSpokeTitleAndWorkspaceFilterBeforeLimit(t *testing.T) {
 	repo := httpapi.RepoRefResponse{Provider: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(1001)}
+	otherRepo := httpapi.RepoRefResponse{Provider: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(1002)}
 	source := &limitedPullSource{}
 	subjects := map[db.WorkspaceSubjectKey]workspaceapi.SubjectActivity{}
 	for i := 1; i <= 405; i++ {
@@ -639,6 +640,7 @@ func TestSpokeTitleAndWorkspaceFilterBeforeLimit(t *testing.T) {
 			subjects[key] = workspaceapi.SubjectActivity{Subject: db.WorkspaceSubjectMetadata{Key: key, Platform: "github", PlatformHost: "github.com", RepoKey: repo.Key}, Workspace: workspaceapi.WorkspaceRef{ID: "workspace", Status: "ready"}}
 		}
 	}
+	source.rows = append(source.rows, MergeRequestResponse{Number: 405, Repo: otherRepo, Title: "matching title"})
 	h := New(Deps{ProviderSource: source, WorkspaceSubjects: func(context.Context) (workspaceapi.WorkspaceSubjectSnapshot, error) {
 		return workspaceapi.WorkspaceSubjectSnapshot{Subjects: subjects}, nil
 	}})
@@ -663,34 +665,26 @@ func TestSpokeTitleAndWorkspaceFilterBeforeLimit(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestSpokeTitleWithWorkspaceNumbers(t *testing.T) {
-	repo := httpapi.RepoRefResponse{Provider: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(1001)}
-	otherRepo := httpapi.RepoRefResponse{Provider: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(1002)}
 	key := db.WorkspaceSubjectKey{RepoID: 7, ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: 405}
-	subjects := map[db.WorkspaceSubjectKey]workspaceapi.SubjectActivity{
+	subjects = map[db.WorkspaceSubjectKey]workspaceapi.SubjectActivity{
 		key: {Subject: db.WorkspaceSubjectMetadata{Key: key, Platform: "github", PlatformHost: "github.com", RepoKey: repo.Key}, Workspace: workspaceapi.WorkspaceRef{ID: "workspace", Status: "ready"}},
 	}
-	source := &limitedPullSource{}
-	for i := 1; i <= 405; i++ {
-		source.rows = append(source.rows, MergeRequestResponse{Number: i, Repo: repo, Title: "matching title"})
-	}
-	source.rows = append(source.rows, MergeRequestResponse{Number: 405, Repo: otherRepo, Title: "matching title"})
-	h := New(Deps{ProviderSource: source, WorkspaceSubjects: func(context.Context) (workspaceapi.WorkspaceSubjectSnapshot, error) {
-		return workspaceapi.WorkspaceSubjectSnapshot{Subjects: subjects}, nil
-	}})
 	for _, tc := range []struct {
 		name    string
 		numbers []int64
 		want    int
 		calls   int
+		empty   bool
 	}{
-		{"all", nil, 1, 1},
-		{"intersection", []int64{1, 405}, 1, 1},
-		{"no intersection", []int64{1}, 0, 0},
+		{"all", nil, 1, 1, false},
+		{"intersection", []int64{1, 405}, 1, 1, false},
+		{"no intersection", []int64{1}, 0, 0, false},
+		{"empty snapshot", nil, 0, 0, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.empty {
+				subjects = nil
+			}
 			source.queries = nil
 			rows, err := h.ListService(t.Context(), ListQuery{Attributes: "has_workspace", TitleContains: "matching", Limit: 10, Numbers: tc.numbers})
 			require.NoError(t, err)
@@ -702,12 +696,6 @@ func TestSpokeTitleWithWorkspaceNumbers(t *testing.T) {
 			}
 		})
 	}
-	clear(subjects)
-	source.queries = nil
-	rows, err := h.ListService(t.Context(), ListQuery{Attributes: "has_workspace", TitleContains: "matching", Limit: 10})
-	require.NoError(t, err)
-	require.Empty(t, rows)
-	require.Empty(t, source.queries)
 }
 
 func TestListPullsTitleContainsBeforeLimit(t *testing.T) {

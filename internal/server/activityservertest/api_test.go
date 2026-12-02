@@ -358,7 +358,7 @@ func TestAPIListActivitySinceOffsets(t *testing.T) {
 	prID := serverfake.SeedPR(t, database, "acme", "widget", 2, serverfake.WithSeedPRAuthor("Author"), serverfake.WithSeedPRTimes(at, at, at))
 	older := cut.Add(-time.Hour)
 	serverfake.SeedPR(t, database, "acme", "widget", 3, serverfake.WithSeedPRAuthor("Older"), serverfake.WithSeedPRTimes(older, older, older))
-	require.NoError(t, database.UpsertMREvents(t.Context(), []db.MREvent{{MergeRequestID: prID, EventType: "comment", Author: "Older", CreatedAt: older, DedupeKey: "older"}}))
+	require.NoError(t, database.UpsertMREvents(t.Context(), []db.MREvent{{MergeRequestID: prID, EventType: "issue_comment", Author: "Older", CreatedAt: older, DedupeKey: "older"}}))
 	//nolint:forbidigo // Exercise positive offset query encoding.
 	zone := time.FixedZone("+09:00", 9*60*60)
 	since := cut.In(zone).Format(time.RFC3339)

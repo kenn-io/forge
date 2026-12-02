@@ -1156,7 +1156,7 @@ func (m *Manager) fetch(
 	// GitHub's smart-HTTP endpoint sporadically returns 5xx on /info/refs.
 	// Retry inline so a transient blip does not drop the entire sync cycle.
 	_, err := retryTransient(ctx, "git fetch", func() ([]byte, error) {
-		return withCloneWorktreeLock(ctx, clonePath, func() ([]byte, error) {
+		return withFetchLock(ctx, clonePath, func(ctx context.Context) ([]byte, error) {
 			return m.gitNetworked(
 				ctx, m.readSourceForRepo(platform, host, owner, name), platform, host, clonePath, nil,
 				"fetch", "--prune", "--no-tags", "origin",
@@ -1299,7 +1299,7 @@ func (m *Manager) runGitForCloneStore(
 	if err := m.validateConfiguredRemoteNetwork(ctx, platform, host, dir, "origin"); err != nil {
 		return nil, err
 	}
-	return withCloneWorktreeLock(ctx, dir, func() ([]byte, error) {
+	return withFetchLock(ctx, dir, func(ctx context.Context) ([]byte, error) {
 		return m.gitNetworked(ctx, source, platform, host, dir, nil, args...)
 	})
 }
@@ -1564,6 +1564,9 @@ func (m *Manager) runGitAuthed(
 	runner, token, err := m.gitRunnerAuthed(ctx, source, platform, host, required)
 	if err != nil {
 		return nil, nil, "", err
+	}
+	if ctx.Value(fetchDiagnosticLocaleKey{}) != nil {
+		runner.Env = append(slices.Clone(runner.Env), "LC_ALL=C")
 	}
 	out, stderr, err := runGitCommand(ctx, runner, dir, nil, args...)
 	return out, stderr, token, err

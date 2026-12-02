@@ -101,7 +101,10 @@ func (d *DB) ReconcileDiscoveryArchives(ctx context.Context, repoIDs []int64, no
 	return d.EnsureDiscoveryArchives(ctx, repoIDs, now)
 }
 
-// StartFullArchives atomically promotes or resumes selected archive states.
+// StartFullArchives atomically promotes discovery archives, resumes paused
+// archives, or retries transient failures. Promotion and resume clear
+// authentication blocks. An active full archive with an authentication block
+// must be paused before start clears it.
 func (d *DB) StartFullArchives(ctx context.Context, repoIDs []int64, now time.Time) error {
 	repoIDs = normalizedArchiveRepoIDs(repoIDs)
 	now = now.UTC()
@@ -122,6 +125,30 @@ func (d *DB) StartFullArchives(ctx context.Context, repoIDs []int64, now time.Ti
 				SELECT repo_id FROM forge_archive_repos WHERE collection_mode = 'discovery'
 			  )`, sqlPlaceholders(len(repoIDs))), args...); err != nil {
 			return fmt.Errorf("queue promoted archive items: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`
+			UPDATE forge_archive_repo_scans
+			SET scan_generation = %s, updated_at = ?
+			WHERE status IN ('pending', 'running') AND repo_id IN (%s)
+			  AND repo_id IN (
+				SELECT repo_id FROM forge_archive_repos
+				WHERE last_error_code = 'authentication_failed'
+				  AND (collection_mode = 'discovery' OR (collection_mode = 'full' AND operator_state = 'paused'))
+			  )`, nextEvenScanGenerationSQL, sqlPlaceholders(len(repoIDs))), append([]any{now}, args...)...); err != nil {
+			return fmt.Errorf("fence archive scan authentication retry: %w", err)
+		}
+		fenceArgs := append([]any{formatDatasetProgressTime(now)}, args...)
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`
+			UPDATE forge_archive_dataset_progress
+			SET scan_generation = %s, updated_at = ?
+			WHERE dataset = 'lookup' AND status IN ('pending', 'running', 'failed')
+			  AND repo_id IN (%s)
+			  AND repo_id IN (
+				SELECT repo_id FROM forge_archive_repos
+				WHERE last_error_code = 'authentication_failed'
+				  AND collection_mode = 'full' AND operator_state = 'paused'
+			  )`, nextEvenScanGenerationSQL, sqlPlaceholders(len(repoIDs))), fenceArgs...); err != nil {
+			return fmt.Errorf("fence archive authentication retry: %w", err)
 		}
 		promoteArgs := append([]any{formatDatasetProgressTime(now)}, args...)
 		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`
@@ -154,9 +181,9 @@ func (d *DB) StartFullArchives(ctx context.Context, repoIDs []int64, now time.Ti
 			UPDATE forge_archive_repos
 			SET collection_mode = 'full', operator_state = 'active',
 				initial_started_at = COALESCE(initial_started_at, created_at),
-				last_error_code = CASE WHEN last_error_code IN ('budget_exhausted', 'authentication_failed', 'repository_blocked') THEN last_error_code ELSE NULL END,
-				last_error_detail = CASE WHEN last_error_code IN ('budget_exhausted', 'authentication_failed', 'repository_blocked') THEN last_error_detail ELSE NULL END,
-				next_retry_at = CASE WHEN last_error_code IN ('budget_exhausted', 'authentication_failed', 'repository_blocked') THEN next_retry_at ELSE NULL END,
+				last_error_code = CASE WHEN last_error_code IN ('budget_exhausted', 'repository_blocked') THEN last_error_code ELSE NULL END,
+				last_error_detail = CASE WHEN last_error_code IN ('budget_exhausted', 'repository_blocked') THEN last_error_detail ELSE NULL END,
+				next_retry_at = CASE WHEN last_error_code IN ('budget_exhausted', 'repository_blocked') THEN next_retry_at ELSE NULL END,
 				updated_at = ?
 			WHERE repo_id IN (%s)
 			  AND (

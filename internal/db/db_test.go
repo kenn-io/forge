@@ -1,11 +1,16 @@
 package db
 
 import (
+	"bufio"
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"strings"
@@ -13,11 +18,12 @@ import (
 	"time"
 
 	"github.com/golang-migrate/migrate/v4"
+	migratedb "github.com/golang-migrate/migrate/v4/database"
 	migratesqlite "github.com/golang-migrate/migrate/v4/database/sqlite"
 	"github.com/golang-migrate/migrate/v4/source/iofs"
 	"github.com/stretchr/testify/assert"
 	"go.kenn.io/forge/platform"
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
 
 	"github.com/stretchr/testify/require"
 )
@@ -2260,26 +2266,235 @@ func TestOpenRejectsUnsupportedLegacySchemaVersion(t *testing.T) {
 	}
 }
 
-func TestOpenReturnsRecreateGuidanceForDirtyMigrations(t *testing.T) {
-	require := require.New(t)
-	dir := t.TempDir()
-	path := filepath.Join(dir, "test.db")
+func TestOpenFinishesMigrationKilledPartway(t *testing.T) {
+	if dbPath := os.Getenv("FORGE_TEST_INTERRUPTED_MIGRATION_DB"); dbPath != "" {
+		require.NoError(t, sqlite.RegisterScalarFunction("test_pause_migration", 0, func(_ *sqlite.FunctionContext, _ []driver.Value) (driver.Value, error) {
+			fmt.Println("ready")
+			<-t.Context().Done()
+			return nil, t.Context().Err()
+		}))
+		raw, _, err := openTestMigrator(dbPath)
+		require.NoError(t, err)
+		_, err = runMigrationsWithDriver(raw, func(driver migratedb.Driver) migratedb.Driver {
+			return &pauseMigrationDriver{
+				Driver: driver,
+				stage:  os.Getenv("FORGE_TEST_INTERRUPTED_MIGRATION_STAGE"),
+			}
+		})
+		require.NoError(t, err)
+		return
+	}
+	for _, stage := range []string{"transaction", "committed"} {
+		t.Run(stage, func(t *testing.T) { testOpenFinishesInterruptedMigration(t, stage) })
+	}
+}
 
-	raw, err := sql.Open("sqlite", path)
+func testOpenFinishesInterruptedMigration(t *testing.T, stage string) {
+	t.Helper()
+	require := require.New(t)
+	dbPath := filepath.Join(t.TempDir(), "interrupted.db")
+	openAtVersionForTest(t, dbPath, 103, func(raw *sql.DB) {
+		_, err := raw.ExecContext(t.Context(), `
+			INSERT INTO forge_repos (id, platform, platform_host, platform_repo_id, owner, name, repo_path, owner_key, name_key, repo_path_key, created_at)
+			VALUES (1, 'github', 'github.com', 'provider-1', 'acme', 'widgets', 'acme/widgets', 'acme', 'widgets', 'acme/widgets', '2026-01-01T00:00:00Z');
+			INSERT INTO forge_merge_requests (id, repo_id, platform_id, number, created_at, updated_at, last_activity_at)
+			VALUES (11, 1, 101, 7, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+			INSERT INTO forge_mr_events (id, merge_request_id, event_type, body, created_at, dedupe_key)
+			VALUES (101, 11, 'issue_comment', 'preserved comment', '2026-01-01 09:00:00 +0000 UTC', 'event-101');
+			INSERT INTO forge_workspaces (id, platform, platform_host, repo_owner, repo_name, repo_owner_key, repo_name_key, repo_path_key, item_type, item_number, item_key, git_head_ref, workspace_branch, worktree_path, tmux_session, status)
+			VALUES ('ws', 'github', 'github.com', 'acme', 'widgets', 'acme', 'widgets', 'acme/widgets', 'pull_request', 7, '7', 'feature', 'feature', '/tmp/ws', 'ws', 'ready');
+			INSERT INTO forge_archive_repos (repo_id, collection_mode, operator_state, created_at, updated_at)
+			VALUES (1, 'full', 'active', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+			INSERT INTO forge_archive_items (repo_id, item_type, item_number, provider_item_id, provider_created_at, provider_updated_at, lifecycle_state)
+			VALUES (1, 'issue', 1, 'issue-101', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'active');
+		`)
+		require.NoError(err)
+	})
+
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestOpenFinishesMigrationKilledPartway$")
+	cmd.Env = append(os.Environ(), "FORGE_TEST_INTERRUPTED_MIGRATION_DB="+dbPath, "FORGE_TEST_INTERRUPTED_MIGRATION_STAGE="+stage)
+	stdout, err := cmd.StdoutPipe()
 	require.NoError(err)
-	_, err = raw.ExecContext(t.Context(),
-		`CREATE TABLE schema_migrations (version uint64, dirty bool)`,
-	)
+	cmd.Stderr = os.Stderr
+	require.NoError(cmd.Start())
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	ready := make(chan string, 1)
+	go func() {
+		scanner := bufio.NewScanner(stdout)
+		if scanner.Scan() {
+			ready <- scanner.Text()
+		} else {
+			ready <- ""
+		}
+	}()
+	select {
+	case line := <-ready:
+		require.Equal("ready", line)
+	case <-ctx.Done():
+		require.NoError(ctx.Err(), "migration child did not become ready")
+	}
+	require.NoError(cmd.Process.Kill())
+	_ = cmd.Wait()
+
+	raw, err := sql.Open("sqlite", dbPath)
 	require.NoError(err)
-	_, err = raw.ExecContext(t.Context(),
-		`INSERT INTO schema_migrations (version, dirty) VALUES (1, TRUE)`,
-	)
-	require.NoError(err)
+	var version int
+	var dirty bool
+	require.NoError(raw.QueryRowContext(t.Context(), `SELECT version, dirty FROM schema_migrations`).Scan(&version, &dirty))
+	require.Equal(104, version)
+	require.Equal(stage == "transaction", dirty)
+	require.Equal(stage == "committed", hasIndex(raw, "idx_mr_comment_provider_lookup"))
 	require.NoError(raw.Close())
 
-	_, err = Open(path)
-	require.Error(err)
-	require.Contains(err.Error(), recreateDatabaseInstruction)
+	database, err := Open(dbPath)
+	require.NoError(err)
+	t.Cleanup(func() { _ = database.Close() })
+	require.NoError(database.ReadDB().QueryRowContext(t.Context(), `SELECT version, dirty FROM schema_migrations`).Scan(&version, &dirty))
+	latest, err := latestMigrationVersion()
+	require.NoError(err)
+	require.Equal(latest, version)
+	require.False(dirty)
+	for _, index := range []string{"idx_mr_comment_provider_lookup", "idx_mr_events_type_created", "idx_mr_comment_hidden"} {
+		require.True(hasIndex(database.ReadDB(), index), index)
+	}
+	for _, query := range []string{
+		`SELECT COUNT(*) FROM forge_repos WHERE id = 1 AND name = 'widgets'`,
+		`SELECT COUNT(*) FROM forge_merge_requests WHERE id = 11 AND number = 7`,
+		`SELECT COUNT(*) FROM forge_mr_events WHERE id = 101 AND body = 'preserved comment'`,
+		`SELECT COUNT(*) FROM forge_workspaces WHERE id = 'ws' AND workspace_branch = 'feature'`,
+		`SELECT COUNT(*) FROM forge_archive_items WHERE provider_item_id = 'issue-101'`,
+	} {
+		var count int
+		require.NoError(database.ReadDB().QueryRowContext(t.Context(), query).Scan(&count))
+		require.Equal(1, count)
+	}
+	var timestamp string
+	require.NoError(database.ReadDB().QueryRowContext(t.Context(), `SELECT CAST(created_at AS TEXT) FROM forge_mr_events WHERE id = 101`).Scan(&timestamp))
+	require.Equal("2026-01-01 09:00:00 +0000 UTC", timestamp)
+	assertDatabaseIntegrityForTest(t, database.ReadDB())
+}
+
+func TestOpenRepairsTimestampsAfterInterrupted60(t *testing.T) {
+	require := require.New(t)
+	dbPath := filepath.Join(t.TempDir(), "legacy.db")
+	openAtVersionForTest(t, dbPath, 59, func(raw *sql.DB) {
+		_, err := raw.ExecContext(t.Context(), `INSERT INTO forge_repos (owner, name, owner_key, name_key, repo_path, repo_path_key, platform_repo_id, created_at) VALUES ('acme', 'widgets', 'acme', 'widgets', 'acme/widgets', 'acme/widgets', '123', '2020-01-02 03:04:05 -0400 EDT'); UPDATE schema_migrations SET version = 60, dirty = true`)
+		require.NoError(err)
+	})
+	database, err := Open(dbPath)
+	require.NoError(err)
+	t.Cleanup(func() { require.NoError(database.Close()) })
+	var timestamp string
+	require.NoError(database.ReadDB().QueryRowContext(t.Context(), `SELECT CAST(created_at AS TEXT) FROM forge_repos WHERE owner = 'acme'`).Scan(&timestamp))
+	require.Equal("2020-01-02 07:04:05 +0000 UTC", timestamp)
+}
+
+type pauseMigrationDriver struct {
+	migratedb.Driver
+	stage string
+}
+
+func (d *pauseMigrationDriver) Run(migration io.Reader) error {
+	if d.stage != "transaction" {
+		return d.Driver.Run(migration)
+	}
+	return d.Driver.Run(io.MultiReader(migration, strings.NewReader("; SELECT test_pause_migration();")))
+}
+
+func (d *pauseMigrationDriver) SetVersion(version int, dirty bool) error {
+	if !dirty && d.stage == "committed" {
+		fmt.Println("ready")
+		select {}
+	}
+	return d.Driver.SetVersion(version, dirty)
+}
+
+func TestOpenReportsSyntheticMigrationFailure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "failing.db")
+	// This pre-existing index forces migration 104 to fail inside its transaction.
+	openAtVersionForTest(t, path, 103, func(raw *sql.DB) {
+		_, err := raw.ExecContext(t.Context(), `INSERT INTO forge_repos (id, platform, platform_host, platform_repo_id, owner, name, repo_path, owner_key, name_key, repo_path_key) VALUES (1, 'github', 'github.com', 'provider-1', 'acme', 'widgets', 'acme/widgets', 'acme', 'widgets', 'acme/widgets'); CREATE INDEX idx_mr_events_type_created ON forge_mr_events (id)`)
+		require.NoError(t, err)
+	})
+	for range 2 {
+		_, err := Open(path)
+		require.ErrorContains(t, err, "already exists")
+		raw, err := sql.Open("sqlite", path)
+		require.NoError(t, err)
+		var version int
+		var dirty bool
+		require.NoError(t, raw.QueryRowContext(t.Context(), `SELECT version, dirty FROM schema_migrations`).Scan(&version, &dirty))
+		require.Equal(t, 104, version)
+		require.True(t, dirty)
+		require.False(t, hasIndex(raw, "idx_mr_comment_provider_lookup"))
+		require.NoError(t, raw.Close())
+	}
+}
+
+func TestRunMigrationsRecoversDirtyTenAndEleven(t *testing.T) {
+	for _, tc := range []struct {
+		version      int
+		startVersion uint
+		artifacts    bool
+	}{
+		{version: 1, startVersion: 1},
+		{version: 10, startVersion: 10},
+		{version: 10, startVersion: 10, artifacts: true},
+		{version: 11, startVersion: 10},
+		{version: 11, startVersion: 10, artifacts: true},
+	} {
+		t.Run(fmt.Sprintf("version_%d_artifacts_%t", tc.version, tc.artifacts), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "dirty.db")
+			if tc.version == 1 {
+				raw, err := sql.Open("sqlite", path)
+				require.NoError(t, err)
+				_, err = raw.ExecContext(t.Context(), `CREATE TABLE schema_migrations (version uint64, dirty bool); INSERT INTO schema_migrations VALUES (1, true)`)
+				require.NoError(t, err)
+				require.NoError(t, raw.Close())
+			} else {
+				openAtVersionForTest(t, path, tc.startVersion, func(raw *sql.DB) {
+					if tc.artifacts {
+						_, err := raw.ExecContext(t.Context(), `CREATE TABLE middleman_workspace_setup_events (id INTEGER PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES middleman_workspaces(id), stage TEXT NOT NULL, outcome TEXT NOT NULL, message TEXT NOT NULL, created_at DATETIME NOT NULL DEFAULT (datetime('now'))); ALTER TABLE middleman_workspaces ADD COLUMN workspace_branch TEXT NOT NULL DEFAULT '__middleman_unknown__'`)
+						require.NoError(t, err)
+					}
+					_, err := raw.ExecContext(t.Context(), `UPDATE schema_migrations SET version = ?, dirty = true`, tc.version)
+					require.NoError(t, err)
+				})
+			}
+			raw, _, err := openTestMigrator(path)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, raw.Close()) })
+			start, err := runMigrations(raw)
+			require.NoError(t, err)
+			require.Equal(t, timestampRepairGateVersion-1, start)
+			var got int
+			var dirty bool
+			require.NoError(t, raw.QueryRowContext(t.Context(), `SELECT version, dirty FROM schema_migrations`).Scan(&got, &dirty))
+			latest, err := latestMigrationVersion()
+			require.NoError(t, err)
+			require.Equal(t, latest, got)
+			require.False(t, dirty)
+			assertDatabaseIntegrityForTest(t, raw)
+		})
+	}
+}
+
+func TestCleanOnCommitDriver(t *testing.T) {
+	raw, _, err := openTestMigrator(filepath.Join(t.TempDir(), "driver.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, raw.Close()) })
+	driver, err := migratesqlite.WithInstance(raw, &migratesqlite.Config{MigrationsTable: migrationTableName})
+	require.NoError(t, err)
+	d := &cleanOnCommitDriver{Driver: driver}
+	require.NoError(t, d.SetVersion(104, true))
+	require.NoError(t, d.Run(strings.NewReader("CREATE TABLE t (x)")))
+	version, dirty, err := d.Version()
+	require.NoError(t, err)
+	require.Equal(t, 104, version)
+	require.False(t, dirty)
+	require.True(t, hasTable(raw, "t"))
 }
 
 func TestOpenRejectsIncompleteLegacyDatabase(t *testing.T) {
@@ -2295,7 +2510,7 @@ func TestOpenRejectsIncompleteLegacyDatabase(t *testing.T) {
 
 	_, err = Open(path)
 	require.Error(err)
-	require.Contains(err.Error(), recreateDatabaseInstruction)
+	require.Contains(err.Error(), "database migration failed")
 }
 
 func testRejectsUnsupportedLegacySchemaVersion(t *testing.T, version int) {
@@ -2322,7 +2537,7 @@ func testRejectsUnsupportedLegacySchemaVersion(t *testing.T, version int) {
 	_, err = Open(path)
 	require.Error(err)
 	if version == 0 {
-		require.Contains(err.Error(), recreateDatabaseInstruction)
+		require.Contains(err.Error(), "database migration failed")
 		require.Contains(err.Error(), "is invalid")
 		return
 	}

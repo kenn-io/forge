@@ -3,8 +3,11 @@
 package gitclone
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shirou/gopsutil/v4/process"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/procutil"
@@ -1455,4 +1459,293 @@ func TestIntegrationEnsureCloneTemplateBoundaries(t *testing.T) {
 	assert.Equal("original template", string(got))
 	err = mgr.EnsureClone(t.Context(), "github", "github.com", "acme", "new-clone", source.Dir)
 	require.ErrorContains(err, "read user Git template directory")
+}
+
+func TestIntegrationRecoveryWithLiveGitProcess(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture uses a POSIX reference-transaction hook")
+	}
+	for _, tc := range []struct {
+		name                 string
+		lockBeforeStart      bool
+		lockCreatedByProcess bool
+		fetchFails           bool
+		checkActiveLock      bool
+		start                func(*testing.T, context.Context, string, string) (heldGitProcess, string)
+	}{
+		{
+			name:                 "managed workspace fetch owns the reported lock",
+			lockCreatedByProcess: true,
+			fetchFails:           true,
+			checkActiveLock:      true,
+			start: func(t *testing.T, ctx context.Context, clone, lock string) (heldGitProcess, string) {
+				t.Helper()
+				return holdWorkspaceFetch(t, ctx, clone, lock, "fetch", "origin")
+			},
+		},
+		{
+			name:            "Git started after the lock",
+			lockBeforeStart: true,
+			start: func(t *testing.T, ctx context.Context, clone, lock string) (heldGitProcess, string) {
+				t.Helper()
+				otherLock := filepath.Join(filepath.Dir(filepath.Dir(lock)), "other", "main.lock")
+				return holdWorkspaceFetch(t, ctx, clone, otherLock, "fetch", "--refmap=", "origin", "+refs/heads/main:refs/remotes/other/main")
+			},
+		},
+		{
+			name: "Git in another repository",
+			start: func(t *testing.T, ctx context.Context, clone, _ string) (heldGitProcess, string) {
+				t.Helper()
+				otherRemote, otherSource := setupTestRepo(t)
+				other := filepath.Join(t.TempDir(), "other")
+				run(t, filepath.Dir(other), "git", "clone", otherRemote, other)
+				commitAndPush(t, otherSource, "other.txt", "other\n", "other")
+				return holdGitCommand(t, ctx, gitsafe.Runner(), other, "-c", "custom.option=value", "fetch", "origin"), ""
+			},
+		},
+		{
+			name: "clone to another destination",
+			start: func(t *testing.T, ctx context.Context, clone, _ string) (heldGitProcess, string) {
+				t.Helper()
+				otherRemote, _ := setupTestRepo(t)
+				dest := filepath.Join(t.TempDir(), "other.git")
+				return holdGitCommand(t, ctx, gitsafe.Runner(), t.TempDir(), "clone", "--depth=1", otherRemote, dest), ""
+			},
+		},
+		{
+			name: "live object reader",
+			start: func(t *testing.T, ctx context.Context, clone, _ string) (heldGitProcess, string) {
+				t.Helper()
+				return holdGitObjectReader(t, ctx, clone), ""
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			remote, work := setupTestRepo(t)
+			mgr := New(t.TempDir(), nil)
+			t.Cleanup(mgr.Wait)
+			ctx := t.Context()
+			require.NoError(t, mgr.EnsureClone(ctx, "github", "github.com", "acme", "widget", remote))
+			clone, err := mgr.ClonePath("github", "github.com", "acme", "widget")
+			require.NoError(t, err)
+			commitAndPush(t, work, "new.txt", "new\n", "new")
+			lock := filepath.Join(clone, "refs/remotes/origin/main.lock")
+			if tc.lockBeforeStart {
+				require.NoError(t, os.WriteFile(lock, nil, 0o644))
+				old := time.Now().Add(-time.Minute)
+				require.NoError(t, os.Chtimes(lock, old, old))
+			}
+			live, activeLock := tc.start(t, ctx, clone, lock)
+			if !tc.lockBeforeStart && !tc.lockCreatedByProcess {
+				require.NoError(t, os.WriteFile(lock, nil, 0o644))
+			}
+			fetchErr := mgr.EnsureClone(ctx, "github", "github.com", "acme", "widget", remote)
+			if tc.fetchFails {
+				require.Error(t, fetchErr)
+			} else {
+				require.NoError(t, fetchErr)
+			}
+			if tc.checkActiveLock {
+				_, err := os.Stat(activeLock)
+				require.NoError(t, err)
+			}
+			live.release()
+			require.NoError(t, live.wait())
+		})
+	}
+}
+
+type heldGitProcess struct {
+	pid     int32
+	release func()
+	wait    func() error
+}
+
+func holdWorkspaceFetch(t *testing.T, ctx context.Context, clone, lock string, args ...string) (heldGitProcess, string) {
+	t.Helper()
+	workspace := filepath.Join(t.TempDir(), "workspace")
+	run(t, clone, "git", "worktree", "add", "-b", "workspace", workspace, "refs/remotes/origin/main")
+	return holdGitCommand(t, ctx, gitsafe.Runner(), workspace, args...), lock
+}
+
+func holdGitCommand(t *testing.T, ctx context.Context, runner gitcmd.Runner, cwd string, args ...string) heldGitProcess {
+	t.Helper()
+	gate := t.TempDir()
+	started, release := filepath.Join(gate, "started"), filepath.Join(gate, "release")
+	hook := "#!/bin/sh\nif [ \"$1\" = prepared ]; then\n: > '" + started + "'\nwhile [ ! -f '" + release + "' ]; do sleep 0.01; done\nfi\n"
+	require.NoError(t, os.WriteFile(filepath.Join(gate, "reference-transaction"), []byte(hook), 0o700))
+	args = append([]string{"-c", "core.hooksPath=" + gate}, args...)
+	cmd := runner.Command(ctx, cwd, args...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	require.NoError(t, cmd.Start())
+	done := make(chan error, 1)
+	go func() {
+		err := cmd.Wait()
+		if err != nil {
+			err = fmt.Errorf("git process: %w: %s", err, stderr.String())
+		}
+		done <- err
+	}()
+	var once sync.Once
+	unblock := func() { once.Do(func() { _ = os.WriteFile(release, nil, 0o600) }) }
+	var joined sync.Once
+	var processErr error
+	wait := func() error { joined.Do(func() { processErr = <-done }); return processErr }
+	t.Cleanup(func() { unblock(); _ = wait() })
+	require.Eventually(t, func() bool { _, err := os.Stat(started); return err == nil }, 10*time.Second, 10*time.Millisecond)
+	return heldGitProcess{pid: int32(cmd.Process.Pid), release: unblock, wait: wait}
+}
+
+func holdGitObjectReader(t *testing.T, ctx context.Context, clone string) heldGitProcess {
+	t.Helper()
+	cmd := gitsafe.Runner().Command(ctx, clone, "cat-file", "--batch")
+	stdin, err := cmd.StdinPipe()
+	require.NoError(t, err)
+	stdout, err := cmd.StdoutPipe()
+	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	var once sync.Once
+	stop := func() { once.Do(func() { _ = stdin.Close() }) }
+	var joined sync.Once
+	var processErr error
+	wait := func() error { joined.Do(func() { processErr = <-done }); return processErr }
+	t.Cleanup(func() { stop(); _ = wait() })
+	_, err = fmt.Fprintln(stdin, "HEAD")
+	require.NoError(t, err)
+	_, err = bufio.NewReader(stdout).ReadString('\n')
+	require.NoError(t, err)
+	return heldGitProcess{pid: int32(cmd.Process.Pid), release: stop, wait: wait}
+}
+
+func TestIntegrationFetchDiagnosticLocaleIsCommandScoped(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture uses a POSIX reference-transaction hook")
+	}
+	t.Setenv("LC_ALL", "C.UTF-8")
+	remote, work := setupTestRepo(t)
+	mgr := New(t.TempDir(), nil)
+	t.Cleanup(mgr.Wait)
+	ctx := t.Context()
+	require.NoError(t, mgr.EnsureClone(ctx, "github", "github.com", "acme", "widget", remote))
+	clone, err := mgr.ClonePath("github", "github.com", "acme", "widget")
+	require.NoError(t, err)
+	marker := filepath.Join(t.TempDir(), "locale")
+	hook := "#!/bin/sh\nif [ \"$1\" = prepared ]; then printf '%s\\n' \"$LC_ALL\" >> '" + marker + "'; fi\n"
+	require.NoError(t, os.WriteFile(filepath.Join(clone, "hooks", "reference-transaction"), []byte(hook), 0o755))
+	commitAndPush(t, work, "new.txt", "new\n", "new")
+	require.NoError(t, mgr.EnsureClone(ctx, "github", "github.com", "acme", "widget", remote))
+	value, err := os.ReadFile(marker)
+	require.NoError(t, err)
+	assert.Equal(t, "C", strings.Split(strings.TrimSpace(string(value)), "\n")[0])
+	out, err := mgr.gitNetworked(ctx, nil, "github", "github.com", clone, nil, "-c", "alias.check-locale=!printf %s \"$LC_ALL\"; :", "check-locale", "fetch")
+	require.NoError(t, err)
+	assert.Equal(t, "C.UTF-8", string(out))
+}
+
+func TestIntegrationGitProcessRepositoryLocation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture uses a POSIX reference-transaction hook")
+	}
+	for _, mode := range []string{"relative change directory", "git directory", "git directory environment"} {
+		t.Run(mode, func(t *testing.T) {
+			_, work := setupTestRepo(t)
+			gitDir := filepath.Join(work, ".git")
+			head := gitSHA(t, work, "HEAD")
+			cwd := work
+			args := []string{"-c", "user.name=Fixture"}
+			runner := gitsafe.Runner()
+			switch mode {
+			case "relative change directory":
+				cwd = filepath.Dir(work)
+				args = append(args, "-C", filepath.Base(work))
+			case "git directory":
+				cwd = t.TempDir()
+				args = append(args, "--git-dir="+gitDir)
+			case "git directory environment":
+				cwd = t.TempDir()
+				runner.Env = append(runner.Env, "GIT_DIR="+gitDir)
+			}
+			args = append(args, "update-ref", "refs/heads/location-test", head)
+			live := holdGitCommand(t, t.Context(), runner, cwd, args...)
+			p, err := process.NewProcessWithContext(t.Context(), live.pid)
+			require.NoError(t, err)
+			globalArgs, _, err := gitRepositoryOptions(args)
+			require.NoError(t, err)
+			other, err := gitProcessUsesOtherRepository(t.Context(), p, gitDir, globalArgs)
+			require.NoError(t, err)
+			assert.False(t, other)
+			other, err = gitProcessUsesOtherRepository(t.Context(), p, t.TempDir(), globalArgs)
+			require.NoError(t, err)
+			assert.True(t, other)
+			live.release()
+			require.NoError(t, live.wait())
+		})
+	}
+}
+
+func TestIntegrationEnsureCloneRecoversReportedLocks(t *testing.T) {
+	for _, kind := range []string{"multiple refs", "packed refs apostrophe", "unrelated lock"} {
+		t.Run(kind, func(t *testing.T) {
+			remote, work := setupTestRepo(t)
+			if kind == "packed refs apostrophe" {
+				run(t, work, "git", "push", "origin", "main:refs/heads/obsolete")
+			}
+			root := t.TempDir()
+			if kind == "packed refs apostrophe" {
+				root = filepath.Join(root, "user's clones")
+			}
+			mgr := New(root, nil)
+			t.Cleanup(mgr.Wait)
+			ctx := t.Context()
+			require.NoError(t, mgr.EnsureClone(ctx, "github", "github.com", "acme", "widget", remote))
+			clone, err := mgr.ClonePath("github", "github.com", "acme", "widget")
+			require.NoError(t, err)
+			if kind == "unrelated lock" {
+				if runtime.GOOS == "windows" {
+					t.Skip("fixture uses a POSIX reference-transaction hook")
+				}
+				commitAndPush(t, work, "new.txt", "new\n", "new")
+				counter := filepath.Join(t.TempDir(), "attempts")
+				hook := "#!/bin/sh\nif [ \"$1\" = prepared ]; then\n echo attempt >> '" + counter + "'\n exit 1\nfi\n"
+				require.NoError(t, os.WriteFile(filepath.Join(clone, "hooks", "reference-transaction"), []byte(hook), 0o755))
+				lock := filepath.Join(clone, "refs/pull/123/head.lock")
+				require.NoError(t, os.MkdirAll(filepath.Dir(lock), 0o755))
+				require.NoError(t, os.WriteFile(lock, nil, 0o644))
+				require.Error(t, mgr.EnsureClone(ctx, "github", "github.com", "acme", "widget", remote))
+				assert.FileExists(t, lock)
+				data, err := os.ReadFile(counter)
+				require.NoError(t, err)
+				assert.Equal(t, 1, strings.Count(string(data), "attempt\n"))
+				return
+			}
+			old := time.Now().Add(-time.Minute)
+			if kind == "packed refs apostrophe" {
+				run(t, clone, "git", "pack-refs", "--all")
+				run(t, work, "git", "push", "origin", ":refs/heads/obsolete")
+				lock := filepath.Join(clone, "packed-refs.lock")
+				require.NoError(t, os.WriteFile(lock, nil, 0o644))
+				require.NoError(t, os.Chtimes(lock, old, old))
+				require.NoError(t, mgr.EnsureClone(ctx, "github", "github.com", "acme", "widget", remote))
+				_, err = gitsafe.Runner().Output(ctx, clone, "show-ref", "--verify", "refs/remotes/origin/obsolete")
+				require.Error(t, err)
+				assert.NoFileExists(t, lock)
+				return
+			}
+			want := commitAndPush(t, work, "new.txt", "new\n", "new")
+			run(t, work, "git", "push", "origin", "HEAD:refs/heads/feature")
+			for _, branch := range []string{"main", "feature"} {
+				lock := filepath.Join(clone, "refs/remotes/origin", branch+".lock")
+				require.NoError(t, os.WriteFile(lock, nil, 0o644))
+				require.NoError(t, os.Chtimes(lock, old, old))
+			}
+			require.NoError(t, mgr.EnsureClone(ctx, "github", "github.com", "acme", "widget", remote))
+			for _, branch := range []string{"main", "feature"} {
+				assert.NoFileExists(t, filepath.Join(clone, "refs/remotes/origin", branch+".lock"))
+				assert.Equal(t, want, gitSHA(t, clone, "refs/remotes/origin/"+branch))
+			}
+		})
+	}
 }

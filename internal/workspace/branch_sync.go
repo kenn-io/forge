@@ -10,6 +10,7 @@ import (
 	"go.kenn.io/forge/internal/gitclone"
 	"go.kenn.io/forge/internal/procutil"
 	"go.kenn.io/forge/internal/tokenauth"
+	"go.kenn.io/kwt/worktree"
 )
 
 var (
@@ -89,9 +90,8 @@ func (m *Manager) PushWorktreeBranch(
 	if requireCredential {
 		ctx = gitclone.WithRequiredCredential(ctx)
 	}
-	return pushWorktreeBranch(
-		ctx, m.branchSyncGit(platformName, platformHost, owner, name), dir,
-	)
+	run := m.branchSyncGit(platformName, platformHost, owner, name)
+	return pushWorktreeBranch(ctx, m.branchSyncFetchRecovery(run, validated), dir)
 }
 
 // PullWorktreeBranch fast-forwards the current branch from its configured
@@ -117,9 +117,39 @@ func (m *Manager) PullWorktreeBranch(
 	if requireCredential {
 		ctx = gitclone.WithRequiredCredential(ctx)
 	}
-	return pullWorktreeBranch(
-		ctx, m.branchSyncGit(platformName, platformHost, owner, name), dir,
-	)
+	run := m.branchSyncGit(platformName, platformHost, owner, name)
+	return pullWorktreeBranch(ctx, m.branchSyncFetchRecovery(run, validated), dir)
+}
+
+func (m *Manager) branchSyncFetchRecovery(run networkedBranchGit, ws *Workspace) networkedBranchGit {
+	if ws == nil || m.clones == nil {
+		return run
+	}
+	return func(ctx context.Context, dir, remote string, args ...string) (string, error) {
+		if len(args) == 0 || args[0] != "fetch" {
+			return run(ctx, dir, remote, args...)
+		}
+		commonDir, err := worktreeCommonGitDir(ctx, dir)
+		if err != nil {
+			return "", err
+		}
+		managed, err := m.existingWorktreeUsesManagedClone(ctx, commonDir, ws)
+		if err != nil || !managed {
+			return run(ctx, dir, remote, args...)
+		}
+		var out []byte
+		err = m.withRepoLockForGitDir(ctx, commonDir, func(*worktree.Scope) error {
+			if err := m.revalidateExistingWorkspaceWorktree(ctx, commonDir, false, ws); err != nil {
+				return err
+			}
+			out, err = gitclone.WithFetchLockRecoveryLocked(ctx, commonDir, func(ctx context.Context) ([]byte, error) {
+				result, err := run(ctx, dir, remote, args...)
+				return []byte(result), err
+			})
+			return err
+		})
+		return string(out), err
+	}
 }
 
 func (m *Manager) validateBranchSyncLaunchSpec(

@@ -370,6 +370,8 @@ func (s *Syncer) syncNotificationsForIdentity(
 
 	participating := map[string]bool{}
 	lastModified := ""
+	var syncedAt time.Time
+	adjustedSince := false
 	for pageNumber := 1; ; pageNumber++ {
 		var page platformgithub.NotificationPage
 		if pageNumber == 1 && firstParticipating != nil {
@@ -390,6 +392,12 @@ func (s *Syncer) syncNotificationsForIdentity(
 		}
 		if pageNumber == 1 {
 			lastModified = page.LastModified
+			syncedAt = page.ServerTime
+			if value := correctedNotificationSince(since, startedAt, syncedAt); value != nil && !adjustedSince {
+				since, firstParticipating, pageNumber = value, nil, 0
+				adjustedSince = true
+				continue
+			}
 		}
 		for _, thread := range page.Threads {
 			if thread.ID != "" {
@@ -401,6 +409,9 @@ func (s *Syncer) syncNotificationsForIdentity(
 		}
 	}
 
+	if syncedAt.IsZero() {
+		syncedAt = startedAt
+	}
 	for pageNumber := 1; ; pageNumber++ {
 		if err := s.ensureNotificationBudget(lead, client, 1); err != nil {
 			return errors.Join(append(repoErrs, err)...)
@@ -427,7 +438,7 @@ func (s *Syncer) syncNotificationsForIdentity(
 	for _, target := range targets {
 		if err := s.db.UpdateNotificationSyncWatermark(
 			ctx, platformName, host, target.repo.Owner, target.repo.Name,
-			startedAt, watermarkLastFullSyncAt(target.watermark, startedAt, fullSync),
+			syncedAt, watermarkLastFullSyncAt(target.watermark, startedAt, fullSync),
 		); err != nil {
 			repoErrs = append(repoErrs, fmt.Errorf(
 				"store notification sync watermark for %s/%s on %s: %w",
@@ -442,6 +453,28 @@ func (s *Syncer) syncNotificationsForIdentity(
 		s.setNotificationValidator(bucket, lastModified)
 	}
 	return errors.Join(repoErrs...)
+}
+
+// correctedNotificationSince returns a lower bound moved back for a saved
+// watermark that older passes stored in local time, or nil when none is
+// needed. It undoes a local clock running ahead of GitHub and, when the bound
+// is still ahead of GitHub after the clock is fixed, resets it to the usual
+// overlap before GitHub's time.
+func correctedNotificationSince(since *time.Time, startedAt, serverTime time.Time) *time.Time {
+	if since == nil || serverTime.IsZero() {
+		return nil
+	}
+	value := *since
+	if skew := startedAt.Sub(serverTime); skew > notificationSyncSinceOverlap {
+		value = value.Add(-skew)
+	}
+	if since.After(serverTime) && serverTime.Add(-notificationSyncSinceOverlap).Before(value) {
+		value = serverTime.Add(-notificationSyncSinceOverlap)
+	}
+	if !value.Before(*since) {
+		return nil
+	}
+	return &value
 }
 
 // persistNotificationPage writes one host-wide page under each verified

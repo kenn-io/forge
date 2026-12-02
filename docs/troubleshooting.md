@@ -148,14 +148,8 @@ roborev --server http://127.0.0.1:7373 init --no-daemon
 
 Forge stores synced data in `~/.kenn/forge/forge.db`.
 
-If startup reports a dirty failed migration:
-
-1. Stop Forge.
-2. Make a backup copy.
-3. Move `forge.db` and any `forge.db-wal` or `forge.db-shm` sidecars out of the data directory.
-4. Start Forge again.
-
-Provider data syncs again into the fresh database, while local-only state such as stars and workspace links stays only in your backup copy.
+If an upgrade is interrupted, start Forge again to finish it.
+If it still fails, keep `forge.db` and its `-wal` and `-shm` files and include the error in a report.
 
 If startup reports that the database is newer than the binary, upgrade Forge.
 

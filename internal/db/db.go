@@ -166,7 +166,7 @@ func openPool(dsn string, size int) (*sql.DB, error) {
 }
 
 // init runs startup schema work to completion without a caller context. A
-// migration stopped partway reports that the database must be recreated, and
+// migration stopped before commit reruns on the next Open, and
 // the daemon handles a shutdown signal once Open returns.
 func (d *DB) init() error {
 	if _, err := d.rw.ExecContext(context.Background(), "PRAGMA journal_mode=WAL"); err != nil {

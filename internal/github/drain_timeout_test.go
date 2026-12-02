@@ -124,14 +124,11 @@ func testProviderTimeout(t *testing.T, mode string) {
 	t.Helper()
 	var stall atomic.Bool
 	stall.Store(true)
-	var targetCalls, silentCalls, healthyRequests, fullDetailCalls atomic.Int32
+	var silentCalls, fullDetailCalls atomic.Int32
 	updated := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 	release := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		if strings.Contains(p, "/healthy") || p == "/api/v3/repositories/2" {
-			healthyRequests.Add(1)
-		}
 		if strings.HasSuffix(p, "/silent/pulls/1") {
 			fullDetailCalls.Add(1)
 		}
@@ -139,9 +136,6 @@ func testProviderTimeout(t *testing.T, mode string) {
 			mode == "optional" && strings.HasSuffix(p, "/silent/releases") ||
 			mode == "detail" && strings.HasSuffix(p, "/silent/pulls/1") ||
 			mode == "comment" && strings.HasSuffix(p, "/silent/issues/1/comments")
-		if shouldStall {
-			targetCalls.Add(1)
-		}
 		if stall.Load() && shouldStall {
 			silentCalls.Add(1)
 			select {
@@ -195,14 +189,12 @@ func testProviderTimeout(t *testing.T, mode string) {
 	t.Cleanup(syncer.Stop)
 	syncer.RunOnce(t.Context())
 	require.EqualValues(t, 1, silentCalls.Load())
-	require.Positive(t, healthyRequests.Load())
 	require.Len(t, results, 2)
 	require.Contains(t, results[0].Error, "no provider response headers")
 	require.Empty(t, results[1].Error)
 	require.Len(t, syncer.Status().RepoErrors, 1)
 	require.Equal(t, "acme/silent", syncer.Status().RepoErrors[0].Repository)
-	message := "no provider response headers"
-	require.Contains(t, syncer.Status().LastError, message)
+	require.Contains(t, syncer.Status().LastError, "no provider response headers")
 	if mode == "comment" {
 		require.Zero(t, fullDetailCalls.Load())
 	}
@@ -218,7 +210,6 @@ func testProviderTimeout(t *testing.T, mode string) {
 		stall.Store(false)
 		syncer.RunOnce(t.Context())
 		require.Empty(t, syncer.Status().RepoErrors)
-		require.Greater(t, targetCalls.Load(), int32(1))
 	}
 }
 

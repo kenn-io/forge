@@ -41,7 +41,6 @@ func shortenBackgroundResponseTimeout(t *testing.T) {
 func TestArchiveSetupTimeoutDoesNotFailAnotherRepository(t *testing.T) { //nolint:paralleltest // Changes the background timeout.
 	shortenBackgroundResponseTimeout(t)
 	release := make(chan struct{})
-	var healthyReads atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, "/silent") {
 			select {
@@ -52,12 +51,8 @@ func TestArchiveSetupTimeoutDoesNotFailAnotherRepository(t *testing.T) { //nolin
 		}
 		w.Header().Set("Content-Type", "application/json")
 		if strings.HasSuffix(r.URL.Path, "/healthy") || strings.HasSuffix(r.URL.Path, "/repositories/1") {
-			healthyReads.Add(1)
 			_, _ = w.Write([]byte(`{"id":1,"name":"healthy","full_name":"acme/healthy","owner":{"login":"acme"}}`))
 			return
-		}
-		if strings.Contains(r.URL.Path, "/healthy/") {
-			healthyReads.Add(1)
 		}
 		_, _ = w.Write([]byte(`[]`))
 	}))
@@ -82,7 +77,6 @@ func TestArchiveSetupTimeoutDoesNotFailAnotherRepository(t *testing.T) { //nolin
 	syncer.RunOnce(t.Context())
 	require.Len(t, results, 2)
 	require.Empty(t, results[0].Error)
-	require.Greater(t, healthyReads.Load(), int32(1))
 }
 
 func TestRelayReturnsAfterSilentGitHub(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.

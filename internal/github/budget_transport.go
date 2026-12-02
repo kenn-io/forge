@@ -323,7 +323,6 @@ func (t *budgetTransport) RoundTrip(
 		}
 	}
 	resp, err := roundTripWithBackgroundTimeout(t.base, req)
-
 	if counted && resp != nil && resp.StatusCode == http.StatusNotModified {
 		t.budget.refundKind(window, 1, kind)
 	}

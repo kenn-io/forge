@@ -3,9 +3,12 @@
   import { onMount } from "svelte";
   import { listAccounts } from "../../api/generated/accounts/accounts.js";
   import type { Account } from "../../api/generated/models/account.js";
+  import type { FleetHub } from "../../api/generated/models/fleetHub.js";
+  import HubAccountsLink from "../accounts/HubAccountsLink.svelte";
   import ProviderConnect from "../accounts/ProviderConnect.svelte";
   import { repoImportProvider, repoImportProviders } from "./repoImportProviders.js";
 
+  let { hub }: { hub?: FleetHub | undefined } = $props();
   let accounts = $state<Account[]>([]);
   let githubSignIn = $state(false);
   let selected = $state("github");
@@ -25,14 +28,16 @@
   {#each accounts as account (`${account.kind}/${account.host}`)}
     {@const isUpdating = updating?.kind === account.kind && updating.host === account.host}
     <div class="account"><strong>{repoImportProvider(account.kind).label}</strong><span class="host">{account.host}</span><span class:ready={account.ready} class="status">{account.ready ? "Ready" : account.reason || "Needs attention"}</span>
-      {#if !isUpdating && !account.credential && (["gitlab", "forgejo", "gitea"].includes(account.kind) || (account.kind === "github" && account.host === "github.com"))}
+      {#if !hub && !isUpdating && !account.credential && (["gitlab", "forgejo", "gitea"].includes(account.kind) || (account.kind === "github" && account.host === "github.com"))}
         <div class="account-action"><Button onclick={() => { adding = false; updating = account; }}>Connect</Button></div>
       {/if}
     </div>
   {/each}
   {#if restartRequired}<p>Restart Forge to use this token.</p>{/if}
   {#if error}<p role="alert">{error}</p>{/if}
-  {#if updating}
+  {#if hub}
+    <HubAccountsLink {hub} />
+  {:else if updating}
     {#key `${updating.kind}/${updating.host}`}
       <ProviderConnect provider={updating.kind} initialHost={updating.host} fixedHost {githubSignIn} onCancel={() => { updating = undefined; }} onConnected={(_host, _login, restart) => { restartRequired = restart; updating = undefined; void refresh(); }} />
     {/key}

@@ -28,6 +28,20 @@ describe("ProviderReadinessStep", () => {
     vi.resetAllMocks();
     vi.mocked(listAccounts).mockResolvedValue({ accounts: [], githubSignIn: false });
   });
+  it("links a spoke to its hub instead of offering Connect", async () => {
+    vi.mocked(listAccounts).mockResolvedValueOnce({
+      accounts: [{ kind: "forgejo", host: "code.example.org", ready: false, credential: false }],
+      githubSignIn: false,
+    });
+    render(ProviderReadinessStep, {
+      props: { ...callbacks, tooling, hub: { node_id: "hub-node", base_url: "https://hub.example" } },
+    });
+    const link = await screen.findByRole("link", { name: "Connect on hub" });
+    expect(link.getAttribute("href")).toBe("https://hub.example/settings?section=settings-accounts");
+    await waitFor(() => expect(listAccounts).toHaveBeenCalled());
+    expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
+    expect(screen.queryByLabelText("Token")).toBeNull();
+  });
   it.each([false, true])("offers App access with credential=%s", async (credential) => {
     vi.mocked(listAccounts).mockResolvedValueOnce({
       accounts: [{ kind: "github", host: "github.com", ready: true, credential }],

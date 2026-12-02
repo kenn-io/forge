@@ -4,6 +4,7 @@ import type { ComponentProps } from "svelte";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { GeneratedProblemResponse } from "../../api/runtime.js";
 import { connectAccount } from "../../api/generated/accounts/accounts.js";
+import { navigateToURL } from "../../utils/pageNavigation.js";
 import { DEFAULT_TERMINAL_SETTINGS } from "../../api/types.js";
 import type { RepoPreviewResponse } from "../../stores/settings-workflow.js";
 import RepoImportModalRuntimeHarness from "./RepoImportModalRuntimeHarness.svelte";
@@ -57,6 +58,8 @@ vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
     }),
   };
 });
+
+vi.mock("../../utils/pageNavigation.js", () => ({ navigateToURL: vi.fn() }));
 
 function renderRepoImportModal(props: ComponentProps<typeof RepoImportModalRuntimeHarness>): void {
   render(RepoImportModalRuntimeHarness, { props });
@@ -171,6 +174,48 @@ describe("RepoImportModal", () => {
       await waitFor(() => expect(preview).toHaveBeenCalledTimes(2));
       expect(preview).toHaveBeenNthCalledWith(2, "example", "*", { provider: "forgejo", host: "code.example.org" });
     }
+  });
+
+  it("sends a spoke to the hub for a missing credential and retries the same preview", async () => {
+    const problem = {
+      code: "missingCredential",
+      detail: "No credential",
+      details: { provider: "forgejo", platformHost: "code.example.org" },
+    };
+    preview.mockRejectedValueOnce(new GeneratedProblemResponse(problem, Response.json(problem, { status: 400 })));
+    preview.mockResolvedValueOnce({ repos: [] });
+    vi.stubGlobal("fetch", async () =>
+      Response.json({
+        url: "https://hub.example/settings?section=settings-accounts&login_ticket=t",
+        expires_at: "2026-12-02T12:01:00Z",
+      }),
+    );
+    renderRepoImportModal({
+      open: true,
+      onClose: vi.fn(),
+      onImported: vi.fn(),
+      hub: { node_id: "hub-node", base_url: "https://hub.example" },
+    });
+    await fireEvent.click(screen.getByRole("combobox", { name: /Provider/ }));
+    await fireEvent.click(screen.getByRole("option", { name: "Forgejo" }));
+    await fireEvent.input(screen.getByLabelText("Host"), { target: { value: "code.example.org" } });
+    await fireEvent.input(screen.getByLabelText("Repository pattern"), { target: { value: "example/*" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    const link = await screen.findByRole("link", { name: "Connect on hub" });
+    expect(screen.getByRole("alert").contains(link)).toBe(true);
+    expect(screen.queryByRole("button", { name: "Connect Forgejo" })).toBeNull();
+    expect(screen.queryByLabelText("Token")).toBeNull();
+    await fireEvent.click(link);
+    await waitFor(() =>
+      expect(navigateToURL).toHaveBeenCalledWith(
+        "https://hub.example/settings?section=settings-accounts&login_ticket=t",
+      ),
+    );
+    expect(connectAccount).not.toHaveBeenCalled();
+    await fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    await waitFor(() => expect(preview).toHaveBeenCalledTimes(2));
+    expect(preview).toHaveBeenNthCalledWith(2, "example", "*", { provider: "forgejo", host: "code.example.org" });
+    vi.unstubAllGlobals();
   });
 
   it("previews rows and defaults selectable rows to selected", async () => {

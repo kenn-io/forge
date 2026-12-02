@@ -442,6 +442,47 @@ describe("OnboardingFlow", () => {
     expect((modal.getByLabelText("Host") as HTMLInputElement).value).toBe("code.example.org");
   });
 
+  it("links a spoke's readiness step and repository import to its hub", async () => {
+    const fetch = globalThis.fetch;
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      const path = new URL(request.url).pathname;
+      if (path === "/api/v1/settings/local") {
+        return respond({ fleet: { role: "spoke", hub: { node_id: "hub-node", base_url: "https://hub.example" } } });
+      }
+      if (path === "/api/v1/accounts") {
+        return respond({
+          accounts: [{ kind: "forgejo", host: "code.example.org", ready: true, credential: true }],
+          githubSignIn: false,
+        });
+      }
+      if (path.endsWith("/repos/preview")) {
+        return respond(
+          {
+            code: "missingCredential",
+            status: 400,
+            title: "missingCredential",
+            detail: "No credential",
+            type: "about:blank",
+            details: { provider: "forgejo", platformHost: "code.example.org" },
+          },
+          400,
+        );
+      }
+      return fetch(input, init);
+    });
+    renderFlow(storeFixture().stores);
+    const hubAccounts = "https://hub.example/settings?section=settings-accounts";
+    expect((await screen.findByRole("link", { name: "Connect on hub" })).getAttribute("href")).toBe(hubAccounts);
+    expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
+    await fireEvent.click(await screen.findByRole("button", { name: "Choose repositories" }));
+    const modal = within(screen.getByRole("dialog", { name: "Add repositories" }));
+    await fireEvent.input(modal.getByLabelText("Repository pattern"), { target: { value: "example/*" } });
+    await fireEvent.click(modal.getByRole("button", { name: "Preview" }));
+    expect((await modal.findByRole("link", { name: "Connect on hub" })).getAttribute("href")).toBe(hubAccounts);
+    expect(modal.queryByLabelText("Token")).toBeNull();
+  });
+
   it("discovers repositories with a verified token when gh is missing", async () => {
     mocks.tooling.value = {
       git: { available: true, version: "2.50" },

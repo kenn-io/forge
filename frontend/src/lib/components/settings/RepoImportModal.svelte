@@ -6,6 +6,8 @@
   import { listAccounts } from "../../api/generated/accounts/accounts.js";
   import type { Settings } from "../../api/types.js";
   import { problemMissingCredential } from "../../api/problems.js";
+  import type { FleetHub } from "../../api/generated/models/fleetHub.js";
+  import HubAccountsLink from "../accounts/HubAccountsLink.svelte";
   import ProviderConnect from "../accounts/ProviderConnect.svelte";
   import type { AppExecution } from "../../app/runtime.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
@@ -36,9 +38,10 @@
     onImported: (settings: Settings) => void;
     initialProvider?: string;
     initialHost?: string;
+    hub?: FleetHub | undefined;
   }
 
-  let { open, onClose, onImported, initialProvider = "github", initialHost }: Props = $props();
+  let { open, onClose, onImported, initialProvider = "github", initialHost, hub }: Props = $props();
   const runtime = getAppRuntime();
 
   const providerOptions: SelectDropdownOption[] = repoImportProviders.map((option) => ({
@@ -295,9 +298,9 @@
       </div>
 
       {#if error}
-        <div class="error-msg" role="alert">{error}{#if missingCredential && !connecting} <Button onclick={() => { connecting = true; }}>Connect {repoImportProvider(missingCredential.provider).label}</Button>{/if}</div>
+        <div class="error-msg" role="alert">{error}{#if missingCredential && hub} <HubAccountsLink {hub} />{:else if missingCredential && !connecting} <Button onclick={() => { connecting = true; }}>Connect {repoImportProvider(missingCredential.provider).label}</Button>{/if}</div>
         {#if missingCredential}
-          {#if connecting}
+          {#if connecting && !hub}
             <ProviderConnect provider={missingCredential.provider} initialHost={missingCredential.host} fixedHost {githubSignIn} onCancel={() => { connecting = false; }} onConnected={(_host, _login, restart) => { connecting = false; missingCredential = undefined; if (restart) error = "Token saved. Restart Forge to use it."; else handlePreview(); }} />
           {/if}
         {/if}

@@ -4,6 +4,8 @@
   import { listAccounts } from "../../api/generated/accounts/accounts.js";
   import { githubAccount, type ToolingStatusValue } from "../../stores/tooling-status.svelte.ts";
   import ProviderIcon from "../provider/ProviderIcon.svelte";
+  import type { FleetHub } from "../../api/generated/models/fleetHub.js";
+  import HubAccountsLink from "../accounts/HubAccountsLink.svelte";
   import ProviderConnect from "../accounts/ProviderConnect.svelte";
   import { repoImportProviders } from "../settings/repoImportProviders.js";
 
@@ -14,8 +16,9 @@
     onContinueGitHub: () => void;
     onCheckAgain: () => void;
     onChooseRepositories: (provider: string, host: string) => void;
+    hub?: FleetHub | undefined;
   }
-  let { tooling, retrying, retryError, onCheckAgain, onContinueGitHub, onChooseRepositories }: Props = $props();
+  let { tooling, retrying, retryError, onCheckAgain, onContinueGitHub, onChooseRepositories, hub }: Props = $props();
   let expanded = $state("");
   let githubSignIn = $state(false);
   let connected = $state<Record<string, { kind: string; host: string; login: string; ready: boolean; credential: boolean }>>({});
@@ -59,14 +62,14 @@
               <Button onclick={() => onChooseRepositories(provider.id, account.host)}>Choose repositories</Button>
             </div>
           {/each}
-          {#if !accounts.some((account) => account.credential) && !(provider.id === "github" && ghReady) && expanded === provider.id && !(provider.id === "github" && enterpriseHost)}
+          {#if !hub && !accounts.some((account) => account.credential) && !(provider.id === "github" && ghReady) && expanded === provider.id && !(provider.id === "github" && enterpriseHost)}
             <ProviderConnect provider={provider.id} {githubSignIn} onCancel={() => { expanded = ""; }} onConnected={(host, login, restart) => {
               connected[`${provider.id}/${host}`] = { kind: provider.id, host, login, ready: restart ? (connected[`${provider.id}/${host}`]?.ready ?? false) : true, credential: true };
               restartRequired = restart;
               expanded = "";
               if (provider.id === "github" && !restart) onCheckAgain();
             }} />
-          {:else if !accounts.some((account) => account.credential) && !(provider.id === "github" && ghReady) && !(provider.id === "github" && enterpriseHost)}
+          {:else if !hub && !accounts.some((account) => account.credential) && !(provider.id === "github" && ghReady) && !(provider.id === "github" && enterpriseHost)}
             <Button onclick={() => { expanded = provider.id; }}>Connect</Button>
           {/if}
         </div>
@@ -77,6 +80,7 @@
   {#if retryError}<p role="alert">{retryError}</p>{/if}
   <div class="readiness-actions">
     <Button disabled={retrying} onclick={() => { refreshAccounts(); onCheckAgain(); }}>Check again</Button>
+    {#if hub}<HubAccountsLink {hub} />{/if}
     {#if ghReady}<Button tone="info" surface="solid" onclick={onContinueGitHub}>Continue with GitHub</Button>{/if}
   </div>
 </div>

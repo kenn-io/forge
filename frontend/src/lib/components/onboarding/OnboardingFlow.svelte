@@ -24,6 +24,7 @@
     type DiscoveredUserRepository,
   } from "../../api/project-intake.ts";
   import type { PullRequest } from "../../api/types.js";
+  import type { FleetHub } from "../../api/generated/models/fleetHub.js";
   import { createPullRequestWorkspace } from "../../api/onboarding.ts";
   import type { AppExecution, AppServices } from "../../app/runtime.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
@@ -74,6 +75,8 @@
   let importOpen = $state(false);
   let importProvider = $state("github");
   let importHost = $state("github.com");
+  let hub = $state.raw<FleetHub | undefined>();
+  let hubExecution: AppExecution<void, never> | undefined;
   let toolingRetrying = $state(false);
   let toolingRetryError = $state<string | null>(null);
   let repoLoadStarted = false;
@@ -563,6 +566,13 @@
 
   onMount(() => {
     onStart();
+    hubExecution = runtime.runCommand(
+      Effect.gen(function* () {
+        const local = yield* (yield* SettingsWorkflow).readLocal;
+        yield* Effect.sync(() => { hub = local.fleet.role === "spoke" ? local.fleet.hub : undefined; });
+      }).pipe(Effect.catch(() => Effect.void)),
+      { operation: "read onboarding fleet hub", safeContext: {}, onFailure: () => {} },
+    );
     unsubscribeSync = stores.sync.subscribeSyncComplete(() => {
       if (phase !== "pulls") return;
       lastPullSync = stores.sync.getSyncState()?.last_run_at ?? "";
@@ -582,6 +592,7 @@
   onDestroy(() => {
     componentDestroyed = true;
     unsubscribeSync?.();
+    hubExecution?.interrupt();
     repositoryExecution?.interrupt();
     configureExecution?.interrupt();
     phaseExecution?.interrupt();
@@ -666,6 +677,7 @@
           onContinueGitHub={() => void continueWithGitHub()}
           onCheckAgain={() => void retryTooling()}
           onChooseRepositories={(provider, host) => { importProvider = provider; importHost = host; importOpen = true; }}
+          {hub}
         />
       {:else if phase === "repos"}
         <div class="step-heading">
@@ -893,7 +905,7 @@
   </div>
 </section>
 
-<RepoImportModal open={importOpen} initialProvider={importProvider} initialHost={importHost} onClose={() => { importOpen = false; }} onImported={(settings) => { stores.settings.setConfiguredRepos(settings.repos); stores.sync.refreshSyncStatus(); }} />
+<RepoImportModal open={importOpen} initialProvider={importProvider} initialHost={importHost} {hub} onClose={() => { importOpen = false; }} onImported={(settings) => { stores.settings.setConfiguredRepos(settings.repos); stores.sync.refreshSyncStatus(); }} />
 
 <style>
   .onboarding {

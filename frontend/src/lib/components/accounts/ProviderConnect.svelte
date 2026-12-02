@@ -26,7 +26,7 @@
   let code = $state("");
   let url = $state("");
   let tokenForm = $state(false);
-  let savedAccount = $state<{ host: string; login: string; reason?: string } | undefined>();
+  let savedAccount = $state<{ host: string; login: string; reason: string | undefined } | undefined>();
   let controller: AbortController | undefined;
   let poll: AppExecution<void, never> | undefined;
   let destroyed = false;

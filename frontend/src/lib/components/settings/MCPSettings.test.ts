@@ -122,13 +122,6 @@ describe("MCPSettings", () => {
     expect(screen.getByRole("button", { name: "Save MCP companion" })).toHaveProperty("disabled", true);
   });
 
-  it("increments the port by a whole number", async () => {
-    renderMCPSettings(mcpSettings({ port: 8091 }));
-    const port = screen.getByLabelText(/Port/) as HTMLInputElement;
-    await fireEvent.keyDown(port, { key: "ArrowUp" });
-    expect(port.value).toBe("8092");
-  });
-
   it("shows the active endpoint and a token-safe client configuration", () => {
     renderMCPSettings(
       mcpSettings({

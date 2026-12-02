@@ -30,11 +30,12 @@ afterEach(() => {
 });
 
 it.layer(SettingsTestLayer, { excludeTestServices: true })("restart", (it) => {
-  for (const testCase of ["fleet", "mcp", "lost response", "read errors"] as const) {
-    it.effect(
-      `reconnects after restart: ${testCase}`,
-      () =>
-        Effect.gen(function* () {
+  it.effect(
+    "reconnects after restart",
+    () =>
+      Effect.gen(function* () {
+        const workflow = yield* SettingsWorkflow;
+        for (const testCase of ["fleet", "mcp", "lost response", "read errors"] as const) {
           const settings = makeSettings();
           let posts = 0;
           let reads = 0;
@@ -55,16 +56,15 @@ it.layer(SettingsTestLayer, { excludeTestServices: true })("restart", (it) => {
               mcp: { ...settings.mcp, restart_required: testCase !== "fleet" && pending },
             });
           });
-          const workflow = yield* SettingsWorkflow;
           const result = yield* workflow.restart;
           assert.strictEqual(posts, 1);
           assert.strictEqual(reads, testCase === "read errors" ? 5 : 2);
           assert.isFalse(result.fleet.restart_required);
           assert.isFalse(result.mcp.restart_required);
-        }),
-      10000,
-    );
-  }
+        }
+      }),
+    20000,
+  );
   it.effect("allows other saves while waiting for Forge to restart", () =>
     Effect.gen(function* () {
       const settings = makeSettings();

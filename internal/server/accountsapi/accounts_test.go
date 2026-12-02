@@ -104,6 +104,43 @@ func TestConnectAccountTokenAndLiveHost(t *testing.T) {
 	require.Equal(t, http.StatusConflict, res.Code)
 }
 
+func TestConnectAccountRestartResultIsScopedToReadyHost(t *testing.T) {
+	dir := t.TempDir()
+	ready := false
+	h := &Handler{
+		List: func() ([]Account, string) {
+			return []Account{
+				{Kind: "forgejo", Host: "failed.example.org", Credential: true},
+				{Kind: "forgejo", Host: "ready.example.org", Ready: ready, Credential: ready},
+			}, dir
+		},
+		Validate: func(context.Context, string, string, string) (string, error) { return "user", nil },
+		Connect: func(context.Context, string, string, string) (bool, error) {
+			ready = true
+			return true, nil // A different host failed during the reload.
+		},
+	}
+	res := accountRequest(t, accountMux(h), http.MethodPost, "/accounts", `{"kind":"forgejo","host":"ready.example.org","token":"token"}`)
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	require.Contains(t, res.Body.String(), `"ready":true`)
+	require.Contains(t, res.Body.String(), `"restartRequired":false`)
+}
+
+func TestConnectAccountStillNeedsRestartWhenHostIsNotReady(t *testing.T) {
+	dir := t.TempDir()
+	h := &Handler{
+		List: func() ([]Account, string) {
+			return []Account{{Kind: "forgejo", Host: "code.example.org"}}, dir
+		},
+		Validate: func(context.Context, string, string, string) (string, error) { return "user", nil },
+		Connect:  func(context.Context, string, string, string) (bool, error) { return true, nil },
+	}
+	res := accountRequest(t, accountMux(h), http.MethodPost, "/accounts", `{"kind":"forgejo","host":"code.example.org","token":"token"}`)
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	require.Contains(t, res.Body.String(), `"ready":false`)
+	require.Contains(t, res.Body.String(), `"restartRequired":true`)
+}
+
 func TestConnectAccountAllowsAppWithoutPersonalCredential(t *testing.T) {
 	dir := t.TempDir()
 	h := &Handler{

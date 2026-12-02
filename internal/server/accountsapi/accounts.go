@@ -115,6 +115,9 @@ func (h *Handler) connect(ctx context.Context, input *connectInput) (*connectOut
 		if account.Kind == kind && strings.EqualFold(account.Host, host) {
 			out.Body.Ready = account.Ready
 			out.Body.Reason = account.Reason
+			if kind != "github" && account.Ready {
+				out.Body.RestartRequired = false
+			}
 			break
 		}
 	}

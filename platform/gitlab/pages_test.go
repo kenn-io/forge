@@ -23,6 +23,28 @@ func gitLabPagesTestRef() platform.RepoRef {
 	}
 }
 
+func TestLegacyArchiveCursorAfterRename(t *testing.T) {
+	// These are JSON cursors saved by the previous encoder.
+	tests := []struct {
+		name, saved, mode string
+		shape             gitLabCursorShape
+		page              int64
+		keyset            string
+	}{
+		{"issues", `{"mode":"historical_issues","host":"gitlab.example.com","repo_path":"old-group/old-name","keyset":"next-page"}`, "historical_issues", gitLabCursorKeyset, 0, "next-page"},
+		{"merge requests", `{"mode":"updated_merge_requests","host":"gitlab.example.com","repo_path":"old-group/old-name","page":3}`, "updated_merge_requests", gitLabCursorOffset, 3, ""},
+	}
+	client := &Client{host: "gitlab.example.com"}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cursor, err := client.decodePageCursor(gitLabPagesTestRef(), 0, base64.RawURLEncoding.EncodeToString([]byte(tt.saved)), tt.mode, time.Time{}, tt.shape)
+			require.NoError(t, err)
+			assert.Equal(t, tt.page, cursor.Page)
+			assert.Equal(t, tt.keyset, cursor.KeysetCursor)
+		})
+	}
+}
+
 func TestGitLabInventoryUsesAllStatesOldestFirstAndBoundedPages(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

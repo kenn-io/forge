@@ -616,18 +616,6 @@ func (s *limitedPullSource) ListPulls(_ context.Context, q ListQuery) ([]MergeRe
 	return rows, nil
 }
 
-func TestSpokeTitleForwarding(t *testing.T) {
-	q := ListQuery{TitleContains: "repair", Limit: 10, Offset: 3}
-	source := &limitedPullSource{}
-	h := New(Deps{ProviderSource: source})
-	_, err := h.ListService(t.Context(), q)
-	require.NoError(t, err)
-	require.Len(t, source.queries, 1)
-	require.Equal(t, q.TitleContains, source.queries[0].TitleContains)
-	require.Equal(t, q.Limit, source.queries[0].Limit)
-	require.Equal(t, q.Offset, source.queries[0].Offset)
-}
-
 func TestSpokeTitleAndWorkspaceFilterBeforeLimit(t *testing.T) {
 	repo := httpapi.RepoRefResponse{Provider: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(1001)}
 	otherRepo := httpapi.RepoRefResponse{Provider: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(1002)}
@@ -644,6 +632,20 @@ func TestSpokeTitleAndWorkspaceFilterBeforeLimit(t *testing.T) {
 	h := New(Deps{ProviderSource: source, WorkspaceSubjects: func(context.Context) (workspaceapi.WorkspaceSubjectSnapshot, error) {
 		return workspaceapi.WorkspaceSubjectSnapshot{Subjects: subjects}, nil
 	}})
+	t.Run("title without workspace filter", func(t *testing.T) {
+		source.queries = nil
+		q := ListQuery{TitleContains: "repair", Limit: 10, Offset: 3}
+		_, err := h.ListService(t.Context(), q)
+		require.NoError(t, err)
+		require.Equal(t, []ListQuery{q}, source.queries)
+	})
+	t.Run("workspace without title filter", func(t *testing.T) {
+		source.queries = nil
+		rows, err := h.ListService(t.Context(), ListQuery{Attributes: "no_workspace", Limit: 1, Offset: 1})
+		require.NoError(t, err)
+		require.Empty(t, rows)
+		require.Equal(t, []ListQuery{{Limit: 1, Offset: 1}}, source.queries)
+	})
 	for _, tc := range []struct {
 		attribute string
 		offset    int

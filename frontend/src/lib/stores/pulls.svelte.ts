@@ -964,8 +964,19 @@ export function createPullsStore(opts: PullsStoreOptions) {
   }
 
   function applyPage(query: PullsParams, result: readonly PullRequest[], params?: PullsParams): void {
+    const selection = selectedPR;
+    const selected =
+      listFilters === filtersKey(query) && selection !== null
+        ? [...repoReads.values()].flatMap(({ rows }) => rows).find((row) => pullMatchesSelection(row, selection))
+        : undefined;
     listRows = reuseUnchanged(listRows, result, (item) => item.ID);
-    repoReads = new Map();
+    repoReads =
+      selected &&
+      query.limit !== undefined &&
+      result.length === query.limit &&
+      listRows.some((row) => pullRepoKey(row) === pullRepoKey(selected))
+        ? new Map([[pullRepoKey(selected), { rows: [selected], complete: false }]])
+        : new Map();
     listFilters = filtersKey(query);
     listCapped = query.limit !== undefined && result.length === query.limit;
     titleSearchNeeded =

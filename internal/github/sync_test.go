@@ -20763,6 +20763,33 @@ func TestRefreshRateLimitSnapshotsOverlapsSources(t *testing.T) {
 	}
 }
 
+func TestRefreshRateLimitSnapshotsOverlapsHostFallbacks(t *testing.T) {
+	database := openTestDB(t)
+	synctest.Test(t, func(t *testing.T) {
+		clients := make(map[string]Client)
+		trackers := make(map[string]*RateTracker)
+		var calls atomic.Int32
+		for _, host := range []string{"one.example.com", "two.example.com"} {
+			clients[host] = &controlledSnapshotClient{mockClient: &mockClient{}, fetch: func(ctx context.Context) (*platformgithub.RateLimitSnapshot, error) {
+				calls.Add(1)
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-time.After(200 * time.Millisecond):
+					return nil, context.DeadlineExceeded
+				}
+			}}
+			tracker := NewRateTracker(database, host, "host", "rest")
+			trackers[tracker.BucketKey()] = tracker
+		}
+		syncer := withProviderHosts(&Syncer{clients: registryFromGitHubClients(clients), rateLimitSnapshotRefresh: make(map[string]time.Time)}, providerHostState{rateTrackers: trackers})
+		start := time.Now()
+		syncer.refreshRateLimitSnapshots(t.Context())
+		require.Less(t, time.Since(start), 350*time.Millisecond)
+		require.EqualValues(t, 2, calls.Load())
+	})
+}
+
 func (m *failingSnapshotClient) GetRateLimitSnapshot(
 	_ context.Context,
 ) (*platformgithub.RateLimitSnapshot, error) {

@@ -140,7 +140,9 @@ describe("pulls store display order", () => {
       pull(index + 1, "api", "2026-05-20T15:00:00Z", { IsDraft: index === 1 }),
     );
     const reply = Promise.withResolvers<PullRequest[]>();
-    const get = vi.fn(async (query?: PullsParams) => rows.slice(0, query?.limit));
+    const get = vi.fn(async (query?: PullsParams) =>
+      rows.filter((row) => !query?.numbers || query.numbers.includes(row.Number)).slice(0, query?.limit),
+    );
     const store = createPullsStore({ client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }) });
     if (scenario === "removed") store.selectPR("acme", "api", 1, "github", "github.com", "acme/api");
     await loadPulls(store);
@@ -151,8 +153,15 @@ describe("pulls store display order", () => {
       store.setAttributeFilters(["draft"]);
     }
     if (scenario === "removed") {
-      get.mockResolvedValueOnce(rows.slice(1));
+      get.mockResolvedValueOnce(rows.slice(1, 201));
       await loadPulls(store);
+      expect(store.isListCapped()).toBe(true);
+      get.mockImplementation(async (query?: PullsParams) =>
+        rows
+          .slice(1)
+          .filter((row) => !query?.numbers || query.numbers.includes(row.Number))
+          .slice(0, query?.limit),
+      );
     }
     store.selectNextPR();
     await vi.waitFor(() => expect(store.getSelectedPR()?.number).toBe(scenario === "unloaded" ? 202 : 2));
@@ -190,6 +199,26 @@ describe("pulls store display order", () => {
     store.selectNextPR(done);
     await vi.waitFor(() => expect(done).toHaveBeenCalledOnce());
     expect(store.getSelectedPR()?.number).toBe(301);
+  });
+
+  it("keeps the selection when search changes during a navigation lookup", async () => {
+    const rows = Array.from({ length: 450 }, (_, index) => pull(index + 1, "api", "2026-05-20T15:00:00Z"));
+    const get = vi.fn(async (query?: PullsParams) => (query?.q ? [rows[0]!] : rows.slice(0, query?.limit)));
+    const store = createPullsStore({ client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }) });
+    await loadPulls(store);
+    store.selectPR("acme", "api", 400, "github", "github.com", "acme/api");
+    const reply = Promise.withResolvers<PullRequest[]>();
+    get.mockImplementationOnce(() => reply.promise);
+    const done = vi.fn();
+    store.selectNextPR(done);
+    await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    store.setSearchQuery("PR 1");
+    await loadPulls(store);
+    reply.resolve([rows[399]!]);
+    await vi.waitFor(() => expect(store.isLoading()).toBe(false));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(store.getSelectedPR()?.number).toBe(400);
+    expect(done).not.toHaveBeenCalled();
   });
 
   it("stops searching when the selected pull does not match the list", async () => {
@@ -324,47 +353,97 @@ describe("pulls store display order", () => {
     expect(store.getSelectedPR()?.number).toBe(201);
   });
 
-  it("loads the gap before a retained group row after refresh", async () => {
-    const api = [1, 200, 201].map((id) => pull(id, "api", "2026-05-20T15:00:00Z"));
-    const web = Array.from({ length: 200 }, (_, index) => pull(index + 500, "web", "2026-05-20T15:00:00Z"));
-    const rows = [api[0]!, ...web, api[1]!, api[2]!];
-    const get = vi.fn(async (query?: PullsParams) => {
-      const matching = query?.repo
-        ? rows.filter((row) => query.repo!.includes(`${row.repo_owner}/${row.repo_name}`))
-        : rows;
-      return matching.slice(0, query?.limit);
-    });
-    const store = createPullsStore({
-      client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }),
-      getGroupByRepo: () => true,
-    });
-    await loadPulls(store);
-    store.selectPR("acme", "api", 1, "github", "github.com", "acme/api");
-    const done = vi.fn();
-    store.selectNextPR(done);
-    await vi.waitFor(() => expect(done).toHaveBeenCalledTimes(1));
-    store.selectNextPR(done);
-    await vi.waitFor(() => expect(done).toHaveBeenCalledTimes(2));
-    expect(store.getSelectedPR()?.number).toBe(201);
-    await runtime!.runCommand(store.reconcilePullsEffect(), { operation: "refresh pulls", safeContext: {} }).exit;
-    store.selectPrevPR(done);
-    await vi.waitFor(() => expect(done).toHaveBeenCalledTimes(3));
-    expect(store.getSelectedPR()?.number).toBe(200);
-  });
+  it.each(["next", "prev"] as const)(
+    "loads the gap when moving %s to a retained group row after refresh",
+    async (direction) => {
+      const api = [1, 200, 201].map((id) => pull(id, "api", "2026-05-20T15:00:00Z"));
+      const web = Array.from({ length: 200 }, (_, index) => pull(index + 500, "web", "2026-05-20T15:00:00Z"));
+      const rows = [api[0]!, ...web, api[1]!, api[2]!];
+      const get = vi.fn(async (query?: PullsParams) => {
+        const matching = query?.repo
+          ? rows.filter((row) => query.repo!.includes(`${row.repo_owner}/${row.repo_name}`))
+          : rows;
+        return matching.slice(0, query?.limit);
+      });
+      const store = createPullsStore({
+        client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }),
+        getGroupByRepo: () => true,
+      });
+      await loadPulls(store);
+      store.selectPR("acme", "api", 1, "github", "github.com", "acme/api");
+      const done = vi.fn();
+      store.selectNextPR(done);
+      await vi.waitFor(() => expect(done).toHaveBeenCalledTimes(1));
+      store.selectNextPR(done);
+      await vi.waitFor(() => expect(done).toHaveBeenCalledTimes(2));
+      expect(store.getSelectedPR()?.number).toBe(201);
+      await runtime!.runCommand(store.reconcilePullsEffect(), { operation: "refresh pulls", safeContext: {} }).exit;
+      if (direction === "next") store.selectPR("acme", "api", 1, "github", "github.com", "acme/api");
+      if (direction === "next") store.selectNextPR(done);
+      else store.selectPrevPR(done);
+      await vi.waitFor(() => expect(done).toHaveBeenCalledTimes(3));
+      expect(store.getSelectedPR()?.number).toBe(200);
+    },
+  );
 
-  it("loads a missing stack member between visible rows", async () => {
-    const rows = Array.from({ length: 201 }, (_, index) => pull(index + 1, "api", "2026-05-20T15:00:00Z"));
-    rows[0] = pull(1, "api", "2026-05-20T15:00:00Z", { stack: { stack_id: 7, position: 0, size: 3 } });
-    rows[1] = pull(2, "api", "2026-05-20T15:00:00Z", { stack: { stack_id: 7, position: 2, size: 3 } });
-    rows[200] = pull(201, "api", "2026-05-20T15:00:00Z", { stack: { stack_id: 7, position: 1, size: 3 } });
-    const get = vi.fn(async (query?: PullsParams) => rows.slice(0, query?.limit));
+  it("bounds repeated prefix reads for a deep flat link", async () => {
+    const rows = Array.from({ length: 10000 }, (_, index) => pull(index + 1, "api", "2026-05-20T15:00:00Z"));
+    let received = 0;
+    const get = vi.fn(async (query?: PullsParams) => {
+      const result = rows.filter((row) => !query?.numbers || query.numbers.includes(row.Number)).slice(0, query?.limit);
+      received += result.length;
+      return result;
+    });
     const store = createPullsStore({ client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }) });
     await loadPulls(store);
-    store.setStackTree(true);
-    store.selectPR("acme", "api", 2, "github", "github.com", "acme/api");
-    store.selectPrevPR();
-    await vi.waitFor(() => expect(store.getSelectedPR()?.number).toBe(201));
+    store.selectPR("acme", "api", 9999, "github", "github.com", "acme/api");
+    const done = vi.fn();
+    store.selectNextPR(done);
+    await vi.waitFor(() => expect(done).toHaveBeenCalledOnce(), { timeout: 10000 });
+    expect(store.getSelectedPR()?.number).toBe(10000);
+    expect(received).toBeLessThanOrEqual(40000);
   });
+
+  it.each(["existing", "appended"] as const)(
+    "keeps navigation-loaded rows in an %s group after a poll",
+    async (group) => {
+      const api = [901, 902, 903].map((id) => pull(id, "api", "2026-05-20T15:00:00Z"));
+      const web = Array.from({ length: 200 }, (_, index) => pull(index + 1, "web", "2026-05-20T15:00:00Z"));
+      const rows = group === "existing" ? [api[0]!, ...web, ...api.slice(1)] : [...web, ...api];
+      const get = vi.fn(async (query?: PullsParams) =>
+        rows
+          .filter(
+            (row) =>
+              (!query?.repo || query.repo.endsWith(`/${row.repo.repo_path}`)) &&
+              (!query?.numbers || query.numbers.includes(row.Number)),
+          )
+          .slice(0, query?.limit),
+      );
+      const store = createPullsStore({
+        client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }),
+        getGroupByRepo: () => true,
+      });
+      await loadPulls(store);
+      store.selectPR("acme", "api", 901, "github", "github.com", "acme/api");
+      const done = vi.fn();
+      store.selectNextPR(done);
+      await vi.waitFor(() => expect(done).toHaveBeenCalledOnce());
+      expect(store.getSelectedPR()?.number).toBe(902);
+      expect(
+        store
+          .getPulls()
+          .filter((row) => row.repo_name === "api")
+          .map((row) => row.Number),
+      ).toEqual([901, 902, 903]);
+      await runtime!.runCommand(store.reconcilePullsEffect(), { operation: "refresh pulls", safeContext: {} }).exit;
+      expect(
+        store
+          .getPulls()
+          .filter((row) => row.repo_name === "api")
+          .map((row) => row.Number),
+      ).toEqual([901, 902, 903]);
+    },
+  );
 
   it("avoids reading unrelated repositories to find a group neighbor", async () => {
     const rows = [
@@ -495,7 +574,7 @@ describe("pulls store display order", () => {
     const rows = [
       ...Array.from({ length: 200 }, (_, index) => pull(index + 1, "web", "2026-05-20T15:00:00Z")),
       pull(900, "other", "2026-05-20T15:00:00Z"),
-      pull(901, "api", "2026-05-20T15:00:00Z"),
+      ...Array.from({ length: 250 }, (_, index) => pull(index + 901, "api", "2026-05-20T15:00:00Z")),
     ];
     const get = vi.fn(async (query?: PullsParams) =>
       rows
@@ -574,6 +653,7 @@ describe("pulls store display order", () => {
     await vi.waitFor(() => expect(store.getError()).toBeTruthy());
     expect(store.getSelectedPR()?.number).toBe(201);
     expect(done).not.toHaveBeenCalled();
+    expect(getFlash()).not.toBeNull();
   });
 
   it.each(["changes", "clears"])("cancels a navigation when the selection %s during loading", async (change) => {

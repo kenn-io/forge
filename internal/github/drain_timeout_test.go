@@ -48,6 +48,44 @@ func TestDrainFreshnessProbeRecordsTimeout(t *testing.T) { //nolint:paralleltest
 	}
 }
 
+func TestDrainFreshnessProbeAttributesOnlyFailedBatch(t *testing.T) { //nolint:paralleltest // Changes the background timeout.
+	shortenBackgroundResponseTimeout(t)
+	var calls atomic.Int32
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			_, _ = w.Write([]byte(`{"data":{"pr0":{"pullRequest":{"updatedAt":"2026-01-01T00:00:00Z","state":"OPEN"}}}}`))
+			return
+		}
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(func() { close(release) })
+	first := RepoRef{Owner: "alpha", Name: "app", PlatformHost: "github.com"}
+	second := RepoRef{Owner: "beta", Name: "app", PlatformHost: "github.com"}
+	syncer := NewSyncer(nil, openTestDB(t), nil, []RepoRef{first, second}, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	syncer.SetFetchers(map[string]*GraphQLFetcher{"github.com": NewGraphQLFetcher(testTokenSource("token"), "github.com", nil, nil, WithGraphQLEndpointForTesting(server.URL))})
+	ctx := withDrainTimeouts(withBackgroundResponseTimeout(t.Context()))
+	results := syncer.probeFreshness(ctx, []freshnessTarget{
+		{repo: first, key: "first", ref: PullRequestFreshnessRef{Owner: first.Owner, Name: first.Name, Number: 1}},
+		{repo: second, ref: PullRequestFreshnessRef{Owner: second.Owner, Name: second.Name, Number: 2}},
+	}, prCompleteFreshnessFields, true)
+	require.EqualValues(t, 2, calls.Load())
+	require.Contains(t, results, "first")
+	timeouts := ctx.Value(drainTimeoutsKey{}).(*sync.Map)
+	firstTimeout, found := timeouts.Load(repoFailKey(first))
+	if found {
+		require.Nil(t, firstTimeout.(*drainTimeout).first.Load())
+	}
+	secondTimeout, found := timeouts.Load(repoFailKey(second))
+	require.True(t, found)
+	require.NotNil(t, secondTimeout.(*drainTimeout).first.Load())
+}
+
 func testProviderTimeout(t *testing.T, mode string) {
 	t.Helper()
 	var stall atomic.Bool

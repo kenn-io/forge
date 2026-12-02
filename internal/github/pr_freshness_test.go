@@ -55,6 +55,7 @@ type freshnessGraphQLServer struct {
 	probes       atomic.Int64
 	probedPRs    atomic.Int64
 	probeQueries []string
+	probeNames   []string
 	// onProbe runs while a probe request is in flight.
 	onProbe func()
 	// onVisibility runs after a full comment visibility request.
@@ -117,6 +118,11 @@ func (s *freshnessGraphQLServer) handler(t *testing.T) http.Handler {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.probeQueries = append(s.probeQueries, req.Query)
+		for name, value := range req.Variables {
+			if strings.HasPrefix(name, "n") {
+				s.probeNames = append(s.probeNames, value.(string))
+			}
+		}
 		data := map[string]any{}
 		for name, value := range req.Variables {
 			if !strings.HasPrefix(name, "p") {
@@ -678,10 +684,23 @@ func (h *drainFreshnessHarness) drain(t *testing.T) {
 func TestDetailDrainSkipsFreshnessProbeAfterRepoTimeout(t *testing.T) {
 	h := newDrainFreshnessHarness(t)
 	ctx := withDrainTimeouts(WithSyncBudget(t.Context()))
-	repo := h.syncer.TrackedRepos()[0]
-	recordRepoResponseTimeout(withDrainRepoTimeout(ctx, repo), context.DeadlineExceeded)
-	h.syncer.drainDetailQueue(ctx, map[string]bool{h.bucket: true}, h.syncer.TrackedRepos())
-	require.Zero(t, h.gql.probes.Load())
+	timedOut := h.syncer.TrackedRepos()[0]
+	healthy := RepoRef{Owner: "acme", Name: "healthy", Platform: platform.KindGitHub, PlatformHost: "github.com"}
+	repoID, err := reposeed.Seed(ctx, h.syncer.db, verifiedGitHubRepoIdentity("github.com", healthy.Owner, healthy.Name))
+	require.NoError(t, err)
+	updated := time.Now().UTC().Add(-6 * time.Hour)
+	fetched := time.Now().UTC().Add(-31 * time.Minute)
+	_, err = h.syncer.db.UpsertMergeRequest(ctx, &db.MergeRequest{
+		RepoID: repoID, PlatformID: 9, Number: 9, State: "open", MergeableState: "clean",
+		CreatedAt: updated, UpdatedAt: updated, LastActivityAt: updated, DetailFetchedAt: &fetched,
+	})
+	require.NoError(t, err)
+	h.syncer.repos = append(h.syncer.repos, healthy)
+	recordRepoResponseTimeout(withDrainRepoTimeout(ctx, timedOut), context.DeadlineExceeded)
+	h.syncer.drainDetailQueue(ctx, map[string]bool{h.bucket: true}, []RepoRef{timedOut, healthy})
+	require.EqualValues(t, 1, h.gql.probes.Load())
+	require.EqualValues(t, 1, h.gql.probedPRs.Load())
+	require.Equal(t, []string{"healthy"}, h.gql.probeNames)
 }
 
 func TestDetailDrainSkipsChildReadsForUnchangedActiveItems(t *testing.T) {

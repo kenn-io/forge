@@ -324,7 +324,7 @@ func (s *Syncer) refreshRelayHint(ctx context.Context, hint activityrelay.Hint) 
 		if budget := s.hosts().budgets[bucket]; budget != nil && !budget.CanSpend(cost) {
 			return nil
 		}
-		err = s.syncRepo(ctx, repo)
+		err = s.syncRepo(withDrainRepoTimeout(withDrainTimeouts(ctx), repo), repo)
 	case activityrelay.RepositoryRefs:
 		if budget := s.hosts().budgets[bucket]; budget != nil && !budget.CanSpend(cost) {
 			return nil

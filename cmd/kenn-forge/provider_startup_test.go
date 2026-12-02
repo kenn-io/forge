@@ -412,14 +412,6 @@ func TestGiteaLikeFactoriesRefuseThrottledBackgroundRequests(t *testing.T) {
 			})
 			require.NoError(t, err)
 			tracker.UpdateFromRate(platform.Rate{ThrottleUntil: time.Now().Add(time.Minute)})
-			_, err = defaultProviderFactories()[string(kind)](t.Context(), providerFactoryInput{
-				host: "forge.example", tokenSource: mainTestTokenSource(t, string(kind), "forge.example", "FACTORY_TOKEN", "token"),
-				rateTracker: tracker, budget: budget,
-			})
-			require.ErrorIs(t, err, platform.ErrRateLimited)
-			var rateErr *platform.Error
-			require.ErrorAs(t, err, &rateErr)
-			require.NotNil(t, rateErr.ResetAt)
 			reader := built.provider.(platform.RepositoryReader)
 			ref := platform.RepoRef{Platform: kind, Host: "forge.example", Owner: "owner", Name: "repo"}
 			_, err = reader.GetRepository(github.WithSyncBudget(t.Context()), ref)

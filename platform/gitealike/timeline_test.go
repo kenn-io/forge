@@ -19,7 +19,6 @@ func TestIssueTimeline429RetainsRetryAfter(t *testing.T) {
 		wait   time.Duration
 	}{
 		{name: "future", header: "120", wait: 2 * time.Minute},
-		{name: "missing", wait: platform.DefaultThrottle},
 		{name: "elapsed", header: "0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

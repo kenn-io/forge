@@ -25,11 +25,11 @@ import (
 // throttle or fail the first repository list.
 type atomicDiscoveryReader struct {
 	mainTestRepositoryReader
-	tracker             *ghclient.RateTracker
-	listed              []platform.Repository
-	throttleOnFirstList time.Duration
-	firstListErr        error
-	gets, lists         atomic.Int32
+	tracker       *ghclient.RateTracker
+	listed        []platform.Repository
+	firstListErr  error
+	secondListErr error
+	lists         atomic.Int32
 }
 
 var _ platform.RepositoryReader = (*atomicDiscoveryReader)(nil)
@@ -42,7 +42,6 @@ func newAtomicDiscoveryReader(kind platform.Kind, host string) *atomicDiscoveryR
 }
 
 func (r *atomicDiscoveryReader) GetRepository(ctx context.Context, ref platform.RepoRef) (platform.Repository, error) {
-	r.gets.Add(1)
 	repo, err := r.mainTestRepositoryReader.GetRepository(ctx, ref)
 	repo.Ref.Key = platform.RepositoryIDKey(int64(len(ref.Host)*100 + len(ref.Name)))
 	repo.Ref.RepoPath = ref.Owner + "/" + ref.Name
@@ -50,16 +49,16 @@ func (r *atomicDiscoveryReader) GetRepository(ctx context.Context, ref platform.
 }
 
 func (r *atomicDiscoveryReader) ListRepositories(ctx context.Context, owner string, opts platform.RepositoryListOptions) ([]platform.Repository, error) {
-	first := r.lists.Add(1) == 1
+	count := r.lists.Add(1)
+	first := count == 1
 	if first && r.firstListErr != nil {
 		if httpErr, ok := errors.AsType[*gitealike.HTTPError](r.firstListErr); ok && httpErr.StatusCode == http.StatusTooManyRequests {
 			r.tracker.UpdateFromRate(platform.Rate{ThrottleUntil: httpErr.RetryAt})
 		}
 		return nil, r.firstListErr
 	}
-	if first && r.throttleOnFirstList > 0 {
-		r.tracker.UpdateFromRate(platform.Rate{ThrottleUntil: time.Now().Add(r.throttleOnFirstList)})
-		return nil, errors.New("rate limited")
+	if count == 2 && r.secondListErr != nil {
+		return nil, r.secondListErr
 	}
 	if r.listed != nil {
 		return r.listed, nil
@@ -79,15 +78,10 @@ func newDeferredDiscoveryTestState(
 	t *testing.T,
 	paused *atomicDiscoveryReader,
 	cfg *config.Config,
-	initialThrottle time.Duration,
 	extraReaders ...*atomicDiscoveryReader,
 ) deferredDiscoveryTestState {
 	t.Helper()
 	database := dbtest.Open(t)
-	if initialThrottle > 0 {
-		deadline := time.Now().Add(initialThrottle)
-		require.NoError(t, database.UpsertThrottleDeadline(string(paused.Platform()), paused.Host(), "host", "rest", deadline))
-	}
 	tracker := ghclient.NewPlatformRateTracker(database, string(paused.Platform()), paused.Host(), "host", "rest")
 	paused.tracker = tracker
 	key := ghclient.RateBucketKey(string(paused.Platform()), paused.Host(), "host")
@@ -121,7 +115,7 @@ func TestRetryDeferredProviderDiscoveryWaitsForExtendedDeadline(t *testing.T) {
 	cfg := &config.Config{Host: "127.0.0.1", Port: 8091, Repos: []config.Repo{
 		{Platform: "forgejo", PlatformHost: "paused.example", Owner: "acme", Name: "*"},
 	}}
-	state := newDeferredDiscoveryTestState(t, paused, cfg, 0)
+	state := newDeferredDiscoveryTestState(t, paused, cfg)
 	firstDeadline := time.Now().UTC().Add(time.Minute)
 	secondDeadline := firstDeadline.Add(time.Minute)
 	state.tracker.UpdateFromRate(platform.Rate{ThrottleUntil: firstDeadline})
@@ -149,7 +143,7 @@ func testRetryDeferredProviderDiscoveryHonorsCancellation(t *testing.T) {
 	cfg := &config.Config{Host: "127.0.0.1", Port: 8091, Repos: []config.Repo{
 		{Platform: "forgejo", PlatformHost: "paused.example", Owner: "acme", Name: "*"},
 	}}
-	state := newDeferredDiscoveryTestState(t, paused, cfg, 0)
+	state := newDeferredDiscoveryTestState(t, paused, cfg)
 	synctest.Test(t, func(t *testing.T) {
 		require := require.New(t)
 		state.tracker.UpdateFromRate(platform.Rate{ThrottleUntil: time.Now().Add(time.Hour)})
@@ -194,7 +188,7 @@ func TestDiscoveryRetriesElapsedRateLimit(t *testing.T) {
 			paused.firstListErr = &gitealike.HTTPError{StatusCode: http.StatusTooManyRequests, RetryAt: time.Now()}
 			paused.listed = []platform.Repository{{Ref: platform.RepoRef{Platform: kind, Host: "paused.example", Owner: "acme", Name: "one", Key: platform.RepositoryIDKey(1)}}}
 			cfg := &config.Config{Host: "127.0.0.1", Port: 8091, Repos: []config.Repo{{Platform: string(kind), PlatformHost: "paused.example", Owner: "acme", Name: "*"}}}
-			state := newDeferredDiscoveryTestState(t, paused, cfg, 0)
+			state := newDeferredDiscoveryTestState(t, paused, cfg)
 			deferred := &deferredDiscovery{trackers: state.syncer.RateTrackers(), hosts: make(map[string]struct{})}
 			resolveProviderRepos(t.Context(), cfg, state.syncer.SyncRegistry(), state.database, nil, deferred)
 			key := providerHostKey(string(kind), "paused.example")
@@ -207,6 +201,25 @@ func TestDiscoveryRetriesElapsedRateLimit(t *testing.T) {
 			assert.Equal(t, 1, waits)
 		})
 	}
+}
+
+func TestDiscoveryRetriesTemporaryFailureAfterRateLimit(t *testing.T) {
+	paused := newAtomicDiscoveryReader(platform.KindForgejo, "paused.example")
+	paused.firstListErr = &gitealike.HTTPError{StatusCode: http.StatusTooManyRequests, RetryAt: time.Now()}
+	paused.secondListErr = &gitealike.HTTPError{StatusCode: http.StatusServiceUnavailable}
+	paused.listed = []platform.Repository{{Ref: platform.RepoRef{Platform: platform.KindForgejo, Host: "paused.example", Owner: "acme", Name: "one", Key: platform.RepositoryIDKey(1)}}}
+	cfg := &config.Config{Host: "127.0.0.1", Port: 8091, Repos: []config.Repo{{Platform: "forgejo", PlatformHost: "paused.example", Owner: "acme", Name: "*"}}}
+	state := newDeferredDiscoveryTestState(t, paused, cfg)
+	deferred := &deferredDiscovery{trackers: state.syncer.RateTrackers(), hosts: make(map[string]struct{})}
+	resolveProviderRepos(t.Context(), cfg, state.syncer.SyncRegistry(), state.database, nil, deferred)
+	key := providerHostKey("forgejo", "paused.example")
+	require.Contains(t, deferred.hosts, key)
+	state.loops.owned[key] = struct{}{}
+	waits := 0
+	retryDeferredProviderDiscovery(t.Context(), key, state.srv, state.syncer, state.database, state.loops, func(context.Context, time.Time) bool { waits++; return true })
+	assert.EqualValues(t, 3, paused.lists.Load())
+	assert.Len(t, state.syncer.TrackedRepos(), 1)
+	assert.Equal(t, 2, waits)
 }
 
 func TestDiscoveryRecoveryStartsAfterRateLimit(t *testing.T) {
@@ -230,7 +243,7 @@ func TestDiscoveryRecoveryStartsAfterRateLimit(t *testing.T) {
 				{Platform: "forgejo", PlatformHost: "paused.example", Owner: "acme", Name: "*"},
 				{Platform: "forgejo", PlatformHost: "healthy.example", Owner: "acme", Name: "*"},
 			}}
-			state := newDeferredDiscoveryTestState(t, paused, cfg, 0, healthy)
+			state := newDeferredDiscoveryTestState(t, paused, cfg, healthy)
 			if late {
 				state.syncer.SetRepos([]ghclient.RepoRef{
 					{Platform: platform.KindForgejo, PlatformHost: "healthy.example", Owner: "acme", Name: "first", Key: platform.RepositoryIDKey(3)},

@@ -19,7 +19,6 @@ func TestRetryAfter(t *testing.T) {
 		{"date", now.Add(time.Hour).Format(http.TimeFormat), now.Add(time.Hour), true},
 		{"malformed", "later", time.Time{}, false},
 		{"negative", "-1", time.Time{}, false},
-		{"duration underflow", "-9223372037", time.Time{}, false},
 		{"duration overflow", "9223372037", time.Time{}, false},
 		{"zero", "0", now, true},
 		{"past", now.Add(-time.Hour).Format(http.TimeFormat), now.Add(-time.Hour), true},

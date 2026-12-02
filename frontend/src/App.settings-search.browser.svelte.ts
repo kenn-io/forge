@@ -36,9 +36,10 @@ describe("settings sidebar search", () => {
   it("puts general settings first and opens the existing section links", async () => {
     await page.viewport(1280, 900);
     mounted = await mountBrowserApp("/settings");
-    await vi.waitFor(() => expect(navLabels()).toHaveLength(13), WAIT);
+    await vi.waitFor(() => expect(navLabels()).toHaveLength(14), WAIT);
     expect(document.querySelector(".kit-settings__group-title")?.textContent?.trim()).toBe("General");
     expect(navLabels().slice(0, 2)).toEqual(["Appearance", "Visible modes"]);
+    expect(navLabels()).toContain("Accounts");
     await expect.element(page.getByRole("heading", { name: "Appearance", exact: true })).toBeVisible();
 
     const search = document.querySelector<HTMLInputElement>(".kit-settings__sidebar-header input[type='search']")!;

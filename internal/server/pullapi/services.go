@@ -119,7 +119,7 @@ func (s *Handler) ListService(ctx context.Context, req ListQuery) ([]MergeReques
 					}
 				}
 				if len(numbers) == 0 {
-					return nil, nil
+					return []MergeRequestResponse{}, nil
 				}
 				req.Numbers = make([]int64, 0, len(numbers))
 				for number := range numbers {
@@ -128,7 +128,7 @@ func (s *Handler) ListService(ctx context.Context, req ListQuery) ([]MergeReques
 			}
 			limit, skip := req.Limit, max(req.Offset, 0)
 			req.Limit, req.Offset = 200, 0
-			var matches []MergeRequestResponse
+			matches := []MergeRequestResponse{}
 			for {
 				page, err := s.providerSource.ListPulls(ctx, req)
 				if err != nil {

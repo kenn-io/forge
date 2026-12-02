@@ -1,3 +1,5 @@
+import { caseFold } from "unicode-case-folding";
+
 import type { Action } from "./types.js";
 import type { Issue, PullRequest } from "../../api/types.js";
 
@@ -44,7 +46,7 @@ function matchAction(action: Action, needle: string): boolean {
 }
 
 function matchPull(pull: PullRequest, needle: string): boolean {
-  return pull.Title.toLowerCase().includes(needle);
+  return caseFold(pull.Title).includes(needle);
 }
 
 function matchIssue(issue: Issue, needle: string): boolean {
@@ -68,10 +70,11 @@ export function groupResults(input: GroupResultsInput): GroupedResults {
   }
 
   const needle = parsed.query.toLowerCase();
+  const pullNeedle = caseFold(parsed.query);
   const allMatch = needle.length === 0;
 
   const filteredCommands = allMatch ? commands.slice(0, GROUP_CAP) : filterCap(commands, (a) => matchAction(a, needle));
-  const filteredPulls = allMatch ? pulls.slice(0, GROUP_CAP) : filterCap(pulls, (p) => matchPull(p, needle));
+  const filteredPulls = allMatch ? pulls.slice(0, GROUP_CAP) : filterCap(pulls, (p) => matchPull(p, pullNeedle));
   const filteredIssues = allMatch ? issues.slice(0, GROUP_CAP) : filterCap(issues, (i) => matchIssue(i, needle));
 
   switch (parsed.scope) {

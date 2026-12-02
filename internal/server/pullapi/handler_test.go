@@ -2,6 +2,7 @@ package pullapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -691,6 +692,11 @@ func TestSpokeTitleAndWorkspaceFilterBeforeLimit(t *testing.T) {
 			rows, err := h.ListService(t.Context(), ListQuery{Attributes: "has_workspace", TitleContains: "matching", Limit: 10, Numbers: tc.numbers})
 			require.NoError(t, err)
 			require.Len(t, rows, tc.want)
+			if tc.want == 0 {
+				encoded, err := json.Marshal(rows)
+				require.NoError(t, err)
+				require.JSONEq(t, `[]`, string(encoded))
+			}
 			require.Len(t, source.queries, tc.calls)
 			if tc.want > 0 {
 				require.Equal(t, repo, rows[0].Repo)
@@ -698,6 +704,13 @@ func TestSpokeTitleAndWorkspaceFilterBeforeLimit(t *testing.T) {
 			}
 		})
 	}
+	t.Run("no matching workspace rows", func(t *testing.T) {
+		rows, err := h.ListService(t.Context(), ListQuery{Attributes: "no_workspace", TitleContains: "matching", Limit: 10, Offset: 1000})
+		require.NoError(t, err)
+		encoded, err := json.Marshal(rows)
+		require.NoError(t, err)
+		require.JSONEq(t, `[]`, string(encoded))
+	})
 }
 
 func TestListPullsTitleContainsBeforeLimit(t *testing.T) {

@@ -134,6 +134,15 @@ jobs:
 
       - uses: step-security/setup-android@v4.0.4
 
+      # The runner image lacks the NDK that React Native pins, and Gradle's
+      # on-demand download does not retry, so a truncated download fails the build.
+      - name: Install Android NDK
+        working-directory: mobile
+        run: |
+          ndk_version=$(sed -n 's/^ndkVersion = "\(.*\)"$/\1/p' node_modules/react-native/gradle/libs.versions.toml)
+          test -n "$ndk_version"
+          kit-retry 3 5 bash -c 'sdkmanager --install "ndk;$1" && test -f "$ANDROID_HOME/ndk/$1/source.properties"' _ "$ndk_version"
+
       # The generated project signs release builds with its debug keystore, so
       # this verifies the build without signing secrets; the APK is not for distribution.
       - name: Build release APK

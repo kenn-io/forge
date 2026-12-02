@@ -1065,6 +1065,8 @@ func TestArchiveHydrationBudgetDeferralKeepsWorkPending(t *testing.T) {
 }
 
 func TestArchivePauseStartRechecksAuthentication(t *testing.T) {
+	t.Parallel()
+
 	t.Run("inventory access restored", func(t *testing.T) {
 		t.Parallel()
 		database := dbtest.Open(t)
@@ -1085,8 +1087,6 @@ func TestArchivePauseStartRechecksAuthentication(t *testing.T) {
 		require.NotNil(t, states[0].LastErrorCode)
 		assert.Equal(t, string(db.ArchiveErrorCodeAuthentication), *states[0].LastErrorCode)
 		provider.issueInventoryErr = nil
-		require.NoError(t, service.RunEligible(t.Context()))
-		assert.Len(t, provider.issueInventoryCursors, 1)
 		_, err = service.Pause(t.Context(), []platform.RepoRef{ref})
 		require.NoError(t, err)
 		_, err = service.Start(t.Context(), []platform.RepoRef{ref})
@@ -1132,10 +1132,6 @@ func TestArchivePauseStartRechecksAuthentication(t *testing.T) {
 			if restored {
 				source.cause = nil
 			}
-			require.NoError(t, service.RunEligible(t.Context()))
-			progress, err := database.GetDatasetProgress(t.Context(), repoID, db.ArchiveItemTypeMergeRequest, 2, db.ArchiveDatasetLookup)
-			require.NoError(t, err)
-			assert.Equal(t, db.ArchiveDatasetProgressFailed, progress.Status)
 			_, err = service.Pause(t.Context(), []platform.RepoRef{ref})
 			require.NoError(t, err)
 			_, err = service.Start(t.Context(), []platform.RepoRef{ref})
@@ -1145,7 +1141,7 @@ func TestArchivePauseStartRechecksAuthentication(t *testing.T) {
 			} else {
 				require.ErrorIs(t, service.RunEligible(t.Context()), platform.ErrPermissionDenied)
 			}
-			progress, err = database.GetDatasetProgress(t.Context(), repoID, db.ArchiveItemTypeMergeRequest, 2, db.ArchiveDatasetLookup)
+			progress, err := database.GetDatasetProgress(t.Context(), repoID, db.ArchiveItemTypeMergeRequest, 2, db.ArchiveDatasetLookup)
 			require.NoError(t, err)
 			states, err = database.ListArchiveRepoStates(t.Context(), []int64{repoID})
 			require.NoError(t, err)

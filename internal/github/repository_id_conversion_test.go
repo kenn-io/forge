@@ -17,7 +17,7 @@ import (
 	"go.kenn.io/forge/internal/tokenauth"
 )
 
-func TestPendingConversionsDoNotDelayHealthyHost(t *testing.T) { //nolint:paralleltest // Changes the background timeout.
+func TestPendingConversionsSkipSilentHostAfterTimeout(t *testing.T) { //nolint:paralleltest // Changes the background timeout.
 	shortenBackgroundResponseTimeout(t)
 	database := openTestDB(t)
 	var silentIDs []int64

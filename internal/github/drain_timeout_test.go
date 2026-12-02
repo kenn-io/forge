@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	gh "github.com/google/go-github/v93/github"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/testutil/reposeed"
@@ -213,6 +214,22 @@ func TestRunOnceReportsProviderTimeouts(t *testing.T) { //nolint:paralleltest //
 			testProviderTimeout(t, mode)
 		})
 	}
+	t.Run("swallowed optional timeout", func(t *testing.T) {
+		database := openTestDB(t)
+		repo := RepoRef{Owner: "acme", Name: "widget", PlatformHost: "github.com"}
+		client := &mockClient{
+			listReleasesFn: func(ctx context.Context, _, _ string, _ int) ([]*gh.RepositoryRelease, error) {
+				recordRepoResponseTimeout(ctx, context.DeadlineExceeded)
+				return nil, context.DeadlineExceeded
+			},
+		}
+		syncer := NewSyncer(map[string]Client{"github.com": client}, database, nil, []RepoRef{repo}, time.Minute, nil, testBudget(1000))
+		t.Cleanup(syncer.Stop)
+		ctx := withDrainRepoTimeout(withDrainTimeouts(t.Context()), repo)
+		err := syncer.syncRepo(ctx, repo)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.Len(t, syncer.Status().RepoErrors, 1)
+	})
 }
 
 func TestRunOnceSilentHostDoesNotHoldWorkersFromHealthyHost(t *testing.T) { //nolint:paralleltest // Changes the background timeout.

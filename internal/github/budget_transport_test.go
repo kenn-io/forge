@@ -49,12 +49,15 @@ func TestBudgetTransportBackgroundHeaderTimeout(t *testing.T) {
 
 func TestBackgroundCredentialSourceSkipsAfterRepoTimeout(t *testing.T) {
 	var first atomic.Pointer[error]
-	timeoutErr := context.DeadlineExceeded
-	first.Store(&timeoutErr)
 	ctx := context.WithValue(withBackgroundResponseTimeout(t.Context()), repoResponseTimeoutKey{}, &first)
-	source := backgroundCredentialSource{testTokenSource("token")}
+	source := backgroundCredentialSource{failingGitTokenSource{err: context.DeadlineExceeded}}
 	_, err := source.Token(WithUserRefresh(ctx))
 	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.NotNil(t, first.Load())
+	require.ErrorIs(t, *first.Load(), context.DeadlineExceeded)
+	source = backgroundCredentialSource{testTokenSource("token")}
+	_, err = source.Token(WithUserRefresh(ctx))
+	require.ErrorContains(t, err, "skipped after earlier timeout")
 	token, err := source.Token(WithUserRefresh(t.Context()))
 	require.NoError(t, err)
 	require.Equal(t, "token", token)

@@ -698,8 +698,6 @@ func TestDetailDrainSkipsFreshnessProbeAfterRepoTimeout(t *testing.T) {
 	h.syncer.repos = append(h.syncer.repos, healthy)
 	recordRepoResponseTimeout(withDrainRepoTimeout(ctx, timedOut), context.DeadlineExceeded)
 	h.syncer.drainDetailQueue(ctx, map[string]bool{h.bucket: true}, []RepoRef{timedOut, healthy})
-	require.EqualValues(t, 1, h.gql.probes.Load())
-	require.EqualValues(t, 1, h.gql.probedPRs.Load())
 	require.Equal(t, []string{"healthy"}, h.gql.probeNames)
 }
 

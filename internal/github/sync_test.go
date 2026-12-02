@@ -37,6 +37,7 @@ import (
 	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
+	"go.kenn.io/kit/stacktest"
 )
 
 // testRepoRoutes remembers the route behind every testRepoID so the default
@@ -20602,7 +20603,19 @@ func TestRunOnceBoundsRateLimitSnapshotRefresh(t *testing.T) { //nolint:parallel
 	syncer := NewSyncer(map[string]Client{"github.com": client}, database, nil, []RepoRef{{Owner: "one", Name: "repo", PlatformHost: "github.com"}}, time.Minute, trackers, nil)
 	syncer.SetGitHubRouters(map[string]*HostRouter{"github.com": router})
 	t.Cleanup(syncer.Stop)
-	syncer.RunOnce(t.Context())
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		syncer.RunOnce(ctx)
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		stacktest.Dump(t)
+		require.FailNow(t, "sync did not return after the snapshot timed out")
+	}
 	select {
 	case <-dispatched:
 	default:

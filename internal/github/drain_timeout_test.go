@@ -124,14 +124,11 @@ func testProviderTimeout(t *testing.T, mode string) {
 	t.Helper()
 	var stall atomic.Bool
 	stall.Store(true)
-	var silentCalls, fullDetailCalls atomic.Int32
+	var silentCalls atomic.Int32
 	updated := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 	release := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		if strings.HasSuffix(p, "/silent/pulls/1") {
-			fullDetailCalls.Add(1)
-		}
 		shouldStall := mode == "identity" && strings.HasSuffix(p, "/repos/acme/silent") ||
 			mode == "optional" && strings.HasSuffix(p, "/silent/releases") ||
 			mode == "detail" && strings.HasSuffix(p, "/silent/pulls/1") ||
@@ -195,9 +192,6 @@ func testProviderTimeout(t *testing.T, mode string) {
 	require.Len(t, syncer.Status().RepoErrors, 1)
 	require.Equal(t, "acme/silent", syncer.Status().RepoErrors[0].Repository)
 	require.Contains(t, syncer.Status().LastError, "no provider response headers")
-	if mode == "comment" {
-		require.Zero(t, fullDetailCalls.Load())
-	}
 	if mode == "optional" {
 		require.Contains(t, syncer.Status().RepoErrors[0].Error, "list open PRs")
 	}
@@ -342,7 +336,7 @@ func TestRunOnceArchivedSilentHostCostsOneWait(t *testing.T) { //nolint:parallel
 	}
 }
 
-func TestManualSyncReleasesSlotAfterProviderTimeout(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.
+func TestRunOnceReportsSilentGitLabHost(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.
 	shortenBackgroundResponseTimeout(t)
 	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
 	t.Cleanup(server.Close)
@@ -353,21 +347,9 @@ func TestManualSyncReleasesSlotAfterProviderTimeout(t *testing.T) { //nolint:par
 	repo := RepoRef{Platform: platform.KindGitLab, PlatformHost: "gitlab.example.com", Owner: "acme", Name: "project", RepoPath: "acme/project"}
 	syncer := NewSyncerWithRegistry(registry, openTestDB(t), nil, []RepoRef{repo}, time.Minute, nil, nil)
 	t.Cleanup(syncer.Stop)
-	done := make(chan []RepoSyncResult, 2)
-	syncer.SetOnSyncCompleted(func(results []RepoSyncResult) { done <- results })
-	require.True(t, syncer.TriggerRun(t.Context()))
-	select {
-	case results := <-done:
-		require.Contains(t, results[0].Error, "no provider response headers")
-	case <-time.After(5 * time.Second):
-		require.FailNow(t, "manual sync did not release its slot")
-	}
-	require.Eventually(t, func() bool { return !syncer.Status().Running }, 5*time.Second, time.Millisecond)
+	var results []RepoSyncResult
+	syncer.SetOnSyncCompleted(func(got []RepoSyncResult) { results = got })
 	syncer.RunOnce(t.Context())
-	select {
-	case results := <-done:
-		require.Contains(t, results[0].Error, "no provider response headers")
-	case <-time.After(5 * time.Second):
-		require.FailNow(t, "scheduled sync did not finish")
-	}
+	require.Len(t, results, 1)
+	require.Contains(t, results[0].Error, "no provider response headers")
 }

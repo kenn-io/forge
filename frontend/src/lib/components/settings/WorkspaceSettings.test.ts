@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/sv
 import { Effect, Layer } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { Settings } from "../../api/types.js";
+import * as flash from "../../stores/flash.svelte.js";
 
 type WorkspaceSettings = Settings["workspaces"];
 
@@ -62,6 +63,7 @@ describe("WorkspaceSettings", () => {
   afterEach(() => {
     cleanup();
     mockPersistSettings.mockReset();
+    for (const item of flash.getFlashes()) flash.dismissFlash(item.id);
   });
 
   it("persists list agent status in Forge settings", async () => {
@@ -187,6 +189,18 @@ describe("WorkspaceSettings", () => {
     await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
     expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ workspaces: { adopt_external_agents: true } });
     expect(onUpdate).toHaveBeenLastCalledWith(saved);
+  });
+
+  it("tells the user when outside-agent adoption cannot be saved", async () => {
+    mockPersistSettings.mockReturnValue(
+      Effect.fail({ _tag: "TransientTransportError", operation: "save settings", cause: new Error("save failed") }),
+    );
+    renderWorkspaceSettings();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Adopt agents started outside Forge" }));
+
+    await waitFor(() => expect(flash.getFlash()).toMatchObject({ tone: "danger" }));
+    expect(flash.getFlash()?.message).toBeTruthy();
   });
 
   it("saves the default sidebar view without changing automatic assignment", async () => {

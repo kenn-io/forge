@@ -6,6 +6,7 @@ import DevboxSettings from "./DevboxSettings.svelte";
 
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { getStores } from "../../context.js";
+  import { showFlash } from "../../stores/flash.svelte.js";
   import { settingsErrorMessage } from "../../stores/settings-workflow.js";
   import { saveWorkspaceSettings } from "../../stores/workspace-settings-persistence.js";
   import { saveRoborevSettings } from "../../stores/roborev-settings-persistence.js";
@@ -71,7 +72,7 @@ import DevboxSettings from "./DevboxSettings.svelte";
           onFailure: (failure) =>
             Effect.sync(() => {
               onUpdate(settingsStore.getWorkspaceSettings());
-              console.warn("Failed to save workspace settings:", settingsErrorMessage(failure));
+              showFlash(settingsErrorMessage(failure), { tone: "danger" });
             }),
           onSuccess: () => Effect.sync(() => onUpdate(settingsStore.getWorkspaceSettings())),
         }),
@@ -108,7 +109,7 @@ import DevboxSettings from "./DevboxSettings.svelte";
           onFailure: (failure) =>
             Effect.sync(() => {
               onUpdate(settingsStore.getWorkspaceSettings());
-              console.warn("Failed to save workspace settings:", settingsErrorMessage(failure));
+              showFlash(settingsErrorMessage(failure), { tone: "danger" });
             }),
           onSuccess: () => Effect.sync(() => onUpdate(settingsStore.getWorkspaceSettings())),
         }),
@@ -151,7 +152,7 @@ import DevboxSettings from "./DevboxSettings.svelte";
         Effect.matchEffect({
           onFailure: (failure) => Effect.sync(() => {
             onUpdate(settingsStore.getWorkspaceSettings());
-            console.warn("Failed to save workspace settings:", settingsErrorMessage(failure));
+            showFlash(settingsErrorMessage(failure), { tone: "danger" });
           }),
           onSuccess: () => Effect.sync(() => onUpdate(settingsStore.getWorkspaceSettings())),
         }),
@@ -182,7 +183,7 @@ import DevboxSettings from "./DevboxSettings.svelte";
           onFailure: (failure) =>
             Effect.sync(() => {
               onRoborevUpdate(settingsStore.getRoborevSettings());
-              console.warn("Failed to save Roborev settings:", settingsErrorMessage(failure));
+              showFlash(settingsErrorMessage(failure), { tone: "danger" });
             }),
           onSuccess: () => Effect.sync(() => onRoborevUpdate(settingsStore.getRoborevSettings())),
         }),

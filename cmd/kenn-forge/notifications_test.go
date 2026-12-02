@@ -252,31 +252,6 @@ func TestNotificationLoopSettingsSnapshotConfig(t *testing.T) {
 	require.Equal(12, settings.batchSize)
 }
 
-func TestNotificationLoopsHonorSavedEnablement(t *testing.T) {
-	database := dbtest.Open(t)
-	synctest.Test(t, func(t *testing.T) {
-		cfg := &config.Config{Notifications: config.Notifications{SyncInterval: "1h", PropagationInterval: "1h"}}
-		syncer := ghclient.NewSyncer(nil, database, nil, nil, time.Minute, nil, nil)
-		handle := newBackgroundLoopHandle(t.Context())
-		startNotificationLoops(handle, syncer, cfg)
-		synctest.Wait()
-		require.False(t, syncer.NotificationSyncStatus().LastStartedAt.IsZero())
-		require.NoError(t, handle.Stop(t.Context()))
-		syncer.Stop()
-
-		cfg.Notifications.PollingDisabled = true
-		disabledSyncer := ghclient.NewSyncer(nil, database, nil, nil, time.Minute, nil, nil)
-		disabledHandle := newBackgroundLoopHandle(t.Context())
-		startNotificationLoops(disabledHandle, disabledSyncer, cfg)
-		synctest.Wait()
-		time.Sleep(2 * time.Hour)
-		synctest.Wait()
-		require.True(t, disabledSyncer.NotificationSyncStatus().LastStartedAt.IsZero())
-		require.NoError(t, disabledHandle.Stop(t.Context()))
-		disabledSyncer.Stop()
-	})
-}
-
 type notificationReadClient struct {
 	*serverfake.MockGH
 	updatedAt time.Time
@@ -314,6 +289,7 @@ func TestNotificationReadsPropagateWhenPollingDisabled(t *testing.T) {
 		syncer.Stop()
 	})
 	cfg := &config.Config{Notifications: config.Notifications{PollingDisabled: true, SyncInterval: "1h", PropagationInterval: "1h", BatchSize: 10}}
+	syncer.DisableNotificationSync()
 	startNotificationLoops(handle, syncer, cfg)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()

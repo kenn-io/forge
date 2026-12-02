@@ -151,14 +151,12 @@ func syncFailedCapture(reporter telemetry.Client) func(source, reason string) {
 
 func startNotificationLoops(handle *backgroundLoopHandle, syncer *ghclient.Syncer, cfg *config.Config) {
 	settings := notificationLoopSettingsFromConfig(cfg)
-	if cfg.NotificationPollingEnabled() {
-		handle.startTicker("notification sync", settings.syncInterval, func(runCtx context.Context) error {
-			if !syncer.AutomaticSyncEnabled() {
-				return nil
-			}
-			return syncer.RunNotificationSync(runCtx)
-		})
-	}
+	handle.startTicker("notification sync", settings.syncInterval, func(runCtx context.Context) error {
+		if !syncer.AutomaticSyncEnabled() {
+			return nil
+		}
+		return syncer.RunNotificationSync(runCtx)
+	})
 	handle.startTicker("notification read propagation", settings.propagationInterval, func(runCtx context.Context) error {
 		return syncer.ProcessQueuedNotificationReadsForAllHosts(runCtx, settings.batchSize)
 	})

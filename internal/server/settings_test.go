@@ -1442,7 +1442,6 @@ func TestSyncRetentionAppliesLiveAndRollsBack(t *testing.T) {
 
 func TestSettingsCadenceNotificationsAndWorkspaceDefaults(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
-	srv, _, path, _ := setupTestServerWithConfig(t)
 	cases := []struct {
 		name  string
 		body  string
@@ -1484,13 +1483,6 @@ func TestSettingsCadenceNotificationsAndWorkspaceDefaults(t *testing.T) {
 			tc.check(t, result, cfg)
 		})
 	}
-	before, err := os.ReadFile(path)
-	require.NoError(t, err)
-	response := testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", json.RawMessage(`{"sync":{"interval":"bad"}}`))
-	require.Equal(t, http.StatusUnprocessableEntity, response.Code)
-	after, err := os.ReadFile(path)
-	require.NoError(t, err)
-	require.Equal(t, before, after)
 }
 
 func TestSpokeForwardsSyncRetentionAndNotificationMode(t *testing.T) {

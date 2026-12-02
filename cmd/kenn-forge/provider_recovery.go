@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/github"
+	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
 	"go.kenn.io/forge/platform/gitealike"
@@ -158,12 +159,7 @@ type providerHostRecovery struct {
 
 func (r *providerHostRecovery) validateAccount(ctx context.Context, cfg *config.Config, kind, host, token string) (string, error) {
 	if kind == "github" {
-		resolver := r.resolver
-		if resolver == nil {
-			resolver = github.HTTPIdentityResolver{}
-		}
-		identity, _, err := resolver.ResolvePAT(ctx, host, github.StaticTokenSource(token))
-		return identity.Login, err
+		return r.validateGitHubAccount(ctx, host, token)
 	}
 	factory := r.factories[kind]
 	if factory == nil {
@@ -185,6 +181,24 @@ func (r *providerHostRecovery) validateAccount(ctx context.Context, cfg *config.
 		return "", errors.New("provider does not support account lookup")
 	}
 	return resolver.AuthenticatedUser(ctx, platform.RepoRef{})
+}
+
+func (r *providerHostRecovery) validateGitHubAccount(ctx context.Context, host, token string) (string, error) {
+	resolver := r.resolver
+	if resolver == nil {
+		resolver = github.HTTPIdentityResolver{}
+	}
+	identity, _, err := resolver.ResolvePAT(ctx, host, github.StaticTokenSource(token))
+	if err == nil && r.git != nil {
+		r.git.routesMu.RLock()
+		defer r.git.routesMu.RUnlock()
+		for key, route := range r.git.githubRoutes {
+			if key.Host == host && route.identityBound && route.writeIdentity.Principal != "" && route.writeIdentity != identity.Key {
+				return "", httpapi.Conflict(httpapi.CodeConflict, "This token belongs to a different GitHub account. Restart Forge before connecting it.", nil)
+			}
+		}
+	}
+	return identity.Login, err
 }
 
 // begin records host's start failure on the syncer. When the failure can

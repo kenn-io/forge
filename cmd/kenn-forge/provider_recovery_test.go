@@ -463,6 +463,19 @@ func TestValidateGitHubAccountUsesOneIdentityLookup(t *testing.T) {
 	require.Equal(t, "example-token", token)
 }
 
+func TestValidateGitHubAccountRejectsDifferentBoundIdentity(t *testing.T) {
+	calls := &atomic.Int32{}
+	routes := &gitStartup{githubRoutes: map[tokenauth.Key]gitCredentialRoute{
+		{Platform: "github", Host: "github.com", Scope: "owner:team"}: {source: github.StaticTokenSource("old"), identityBound: true, writeIdentity: github.IdentityKey{Host: "github.com", Principal: "user:8"}},
+	}}
+	recovery := &providerHostRecovery{resolver: scriptedIdentityResolver{calls: calls}, git: routes}
+	_, err := recovery.validateAccount(t.Context(), &config.Config{}, "github", "github.com", "example-token")
+	require.ErrorContains(t, err, "different GitHub account")
+	routes.githubRoutes[tokenauth.Key{Platform: "github", Host: "github.com", Scope: "owner:team"}] = gitCredentialRoute{source: github.StaticTokenSource("old"), identityBound: true, writeIdentity: github.IdentityKey{Host: "github.com", Principal: "user:7"}}
+	_, err = recovery.validateAccount(t.Context(), &config.Config{}, "github", "github.com", "example-token")
+	require.NoError(t, err)
+}
+
 func TestLateProviderAuthenticatesPrivateClone(t *testing.T) {
 	t.Setenv("FORGE_LATE_TOKEN", "example-token")
 	repo := gitfixture.NewRepository(t, true)

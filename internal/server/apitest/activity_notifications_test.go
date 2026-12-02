@@ -92,6 +92,7 @@ func TestActivityNotificationsFullStack(t *testing.T) {
 }
 
 func testActivityNotificationsFullStack(t *testing.T, disabled bool) {
+	t.Helper()
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)
 	assert := assert.New(t)

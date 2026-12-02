@@ -14,8 +14,8 @@ import type {
   SettingsResponse,
   TestACPAgentResult,
   UpdateFleetSettingsInputBody,
-  UpdateSettingsRequest as GeneratedUpdateSettingsRequest,
 } from "../api/generated/models/index.js";
+import type { updateSettings } from "../api/generated/settings/settings.js";
 import { GeneratedApi } from "../api/generated-api.js";
 import { ProblemCodes } from "../api/problems.js";
 import type { ApiProblemError, TransientTransportError } from "../api/effect-errors.js";
@@ -30,7 +30,7 @@ import { retryIdempotentRead } from "../api/retry-policy.js";
 import { StartupWorkflow } from "../app/startup-workflow.js";
 import { CommandQueueClosed, makeOrderedCommandQueue } from "../effect/ordered-command-queue.js";
 
-export type UpdateSettingsRequest = GeneratedUpdateSettingsRequest;
+export type UpdateSettingsRequest = Parameters<typeof updateSettings>[0];
 export type SettingsSnapshot = SettingsResponse;
 export type FleetSettingsUpdate = UpdateFleetSettingsInputBody;
 export type FleetSettingsSnapshot = FleetSettingsResponse;

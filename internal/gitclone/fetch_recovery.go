@@ -48,7 +48,7 @@ func reportedRefLocks(dir string, err error) ([]string, bool) {
 				candidate = filepath.Join("refs", filepath.FromSlash(ref)) + ".lock"
 			}
 		} else if _, tail, ok := strings.Cut(line, "Unable to create '"); ok {
-			if path, suffix, ok := strings.Cut(tail, "'"); ok && strings.HasPrefix(suffix, ": File exists") {
+			if path, _, ok := strings.Cut(tail, "': File exists"); ok {
 				candidate = filepath.FromSlash(path)
 			}
 		}
@@ -206,6 +206,17 @@ func gitProcessUsesOtherRepository(ctx context.Context, p *process.Process, dir 
 	cwd, err := p.CwdWithContext(ctx)
 	if err != nil || cwd == "" {
 		return false, errors.New("git process directory unavailable")
+	}
+	// The process has already applied its -C options to its current directory.
+	globalArgs = slices.Clone(globalArgs)
+	for i := 0; i < len(globalArgs); i++ {
+		if globalArgs[i] == "-C" {
+			globalArgs = slices.Delete(globalArgs, i, i+2)
+			i--
+		} else if strings.HasPrefix(globalArgs[i], "-C") {
+			globalArgs = slices.Delete(globalArgs, i, i+1)
+			i--
+		}
 	}
 	globalArgs = append(globalArgs, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	out, _, err := runGitCommand(ctx, runner, cwd, nil, globalArgs...)

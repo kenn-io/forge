@@ -1687,7 +1687,7 @@ func TestIntegrationGitProcessRepositoryLocation(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fixture uses a POSIX reference-transaction hook")
 	}
-	for _, mode := range []string{"change directory", "git directory", "git directory environment"} {
+	for _, mode := range []string{"change directory", "relative change directory", "git directory", "git directory environment"} {
 		t.Run(mode, func(t *testing.T) {
 			_, work := setupTestRepo(t)
 			gitDir := filepath.Join(work, ".git")
@@ -1699,6 +1699,9 @@ func TestIntegrationGitProcessRepositoryLocation(t *testing.T) {
 			case "change directory":
 				cwd = t.TempDir()
 				args = append(args, "-C", work)
+			case "relative change directory":
+				cwd = filepath.Dir(work)
+				args = append(args, "-C", filepath.Base(work))
 			case "git directory":
 				cwd = t.TempDir()
 				args = append(args, "--git-dir="+gitDir)
@@ -1725,20 +1728,24 @@ func TestIntegrationGitProcessRepositoryLocation(t *testing.T) {
 }
 
 func TestIntegrationEnsureCloneRecoversReportedLocks(t *testing.T) {
-	for _, kind := range []string{"multiple refs", "packed refs"} {
+	for _, kind := range []string{"multiple refs", "packed refs", "packed refs apostrophe"} {
 		t.Run(kind, func(t *testing.T) {
 			remote, work := setupTestRepo(t)
-			if kind == "packed refs" {
+			if strings.HasPrefix(kind, "packed refs") {
 				run(t, work, "git", "push", "origin", "main:refs/heads/obsolete")
 			}
-			mgr := New(t.TempDir(), nil)
+			root := t.TempDir()
+			if kind == "packed refs apostrophe" {
+				root = filepath.Join(root, "user's clones")
+			}
+			mgr := New(root, nil)
 			t.Cleanup(mgr.Wait)
 			ctx := t.Context()
 			require.NoError(t, mgr.EnsureClone(ctx, "github", "github.com", "acme", "widget", remote))
 			clone, err := mgr.ClonePath("github", "github.com", "acme", "widget")
 			require.NoError(t, err)
 			old := time.Now().Add(-time.Minute)
-			if kind == "packed refs" {
+			if strings.HasPrefix(kind, "packed refs") {
 				run(t, clone, "git", "pack-refs", "--all")
 				run(t, work, "git", "push", "origin", ":refs/heads/obsolete")
 				lock := filepath.Join(clone, "packed-refs.lock")

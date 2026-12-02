@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
+	"sync/atomic"
 
+	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
 )
@@ -43,31 +46,43 @@ func (s *Syncer) convertPendingGitHubRepositories(ctx context.Context) {
 		slog.Warn("list pending github repository conversions", "err", err)
 		return
 	}
+	hosts := make(map[string][]db.PendingGitHubRepository)
 	for _, repo := range pending {
-		if ctx.Err() != nil {
-			return
-		}
-		id, found, err := s.ResolveRepositoryNodeID(
-			ctx, repo.PlatformHost, repo.Owner, repo.Name, repo.NodeID,
-		)
-		if errors.Is(err, ErrNoGitHubFetcher) {
-			continue
-		}
-		if err != nil {
-			slog.Warn("resolve github repository id",
-				"repo", repo.Owner+"/"+repo.Name, "host", repo.PlatformHost, "err", err,
-			)
-			continue
-		}
-		if !found {
-			slog.Warn("github no longer resolves stored repository; keeping it inactive",
-				"repo", repo.Owner+"/"+repo.Name, "host", repo.PlatformHost,
-			)
-		}
-		if err := s.db.CompleteGitHubRepositoryConversion(ctx, repo.RepoID, id); err != nil {
-			slog.Warn("record github repository id",
-				"repo", repo.Owner+"/"+repo.Name, "host", repo.PlatformHost, "err", err,
-			)
-		}
+		hosts[repo.PlatformHost] = append(hosts[repo.PlatformHost], repo)
 	}
+	var workers sync.WaitGroup
+	for _, repos := range hosts {
+		workers.Go(func() {
+			var first atomic.Pointer[error]
+			ctx := context.WithValue(ctx, repoResponseTimeoutKey{}, &first)
+			for _, repo := range repos {
+				if ctx.Err() != nil {
+					return
+				}
+				id, found, err := s.ResolveRepositoryNodeID(
+					ctx, repo.PlatformHost, repo.Owner, repo.Name, repo.NodeID,
+				)
+				if errors.Is(err, ErrNoGitHubFetcher) {
+					continue
+				}
+				if err != nil {
+					slog.Warn("resolve github repository id",
+						"repo", repo.Owner+"/"+repo.Name, "host", repo.PlatformHost, "err", err,
+					)
+					continue
+				}
+				if !found {
+					slog.Warn("github no longer resolves stored repository; keeping it inactive",
+						"repo", repo.Owner+"/"+repo.Name, "host", repo.PlatformHost,
+					)
+				}
+				if err := s.db.CompleteGitHubRepositoryConversion(ctx, repo.RepoID, id); err != nil {
+					slog.Warn("record github repository id",
+						"repo", repo.Owner+"/"+repo.Name, "host", repo.PlatformHost, "err", err,
+					)
+				}
+			}
+		})
+	}
+	workers.Wait()
 }

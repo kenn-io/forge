@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,6 +16,59 @@ import (
 	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/internal/tokenauth"
 )
+
+func TestPendingConversionsDoNotDelayHealthyHost(t *testing.T) { //nolint:paralleltest // Changes the background timeout.
+	previous := backgroundResponseTimeout
+	backgroundResponseTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { backgroundResponseTimeout = previous })
+	database := openTestDB(t)
+	var silentIDs []int64
+	for _, name := range []string{"first", "second"} {
+		id, err := reposeed.Seed(t.Context(), database, db.GitHubRepoIdentity("silent.example.com", "acme", name))
+		require.NoError(t, err)
+		silentIDs = append(silentIDs, id)
+	}
+	for i, id := range silentIDs {
+		markGitHubRepositoryPending(t, database, id, []string{"R_first", "R_second"}[i])
+	}
+	var requests atomic.Int32
+	release := make(chan struct{})
+	silent := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	t.Cleanup(silent.Close)
+	t.Cleanup(func() { close(release) })
+	healthyID, err := reposeed.Seed(t.Context(), database, db.GitHubRepoIdentity("healthy.example.com", "acme", "widget"))
+	require.NoError(t, err)
+	markGitHubRepositoryPending(t, database, healthyID, "R_widget")
+	healthy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":{"node":{"databaseId":1001}}}`))
+	}))
+	t.Cleanup(healthy.Close)
+	fetcher := func(server *httptest.Server) *GraphQLFetcher {
+		client := &http.Client{Transport: WrapSyncBudgetTransport(server.Client().Transport, nil)}
+		return NewGraphQLFetcherWithClient(githubv4.NewEnterpriseClient(server.URL, client), nil)
+	}
+	syncer := NewSyncer(nil, database, nil, nil, time.Minute, nil, nil)
+	syncer.SetFetchers(map[string]*GraphQLFetcher{
+		"silent.example.com": fetcher(silent), "healthy.example.com": fetcher(healthy),
+	})
+	start := time.Now()
+	syncer.convertPendingGitHubRepositories(withBackgroundResponseTimeout(t.Context()))
+	assert.Less(t, time.Since(start), 350*time.Millisecond)
+	assert.EqualValues(t, 1, requests.Load())
+	id, nodeID, _ := storedGitHubRepositoryIdentity(t, database, healthyID)
+	assert.EqualValues(t, 1001, id)
+	assert.Empty(t, nodeID)
+	pending, err := database.ListPendingGitHubRepositories(t.Context())
+	require.NoError(t, err)
+	assert.Len(t, pending, 2)
+}
 
 // markGitHubRepositoryPending puts a seeded GitHub repository in the state the
 // integer-identity migration leaves it: inactive, keyed only by its node ID.

@@ -65,6 +65,8 @@ export interface PullsStoreOptions {
   optimisticDetailStarUpdate?: (ref: ProviderRouteRef, number: number, starred: boolean, envelopeTick: number) => void;
 }
 
+/** Rows of one repository added by each read at the edge of its group. */
+const REPO_GROUP_PAGE_SIZE = 200;
 /** Rows on each side of the opened pull request that a visible-set refresh covers. */
 const VISIBLE_REFRESH_RADIUS = 50;
 function visiblePullRef(ref: ProviderRouteRef, number: number): VisiblePullRef {
@@ -289,7 +291,18 @@ export function createPullsStore(opts: PullsStoreOptions) {
   const persistedFilters = readPullFilters();
 
   // List responses are only ever replaced, never mutated, so skip deep proxies.
-  let pulls = $state.raw<PullRequest[]>([]);
+  let listRows = $state.raw<PullRequest[]>([]);
+  // Repository groups that navigation read past the list page. Each holds the
+  // first rows of one repository under the list's filters.
+  type RepoRead = { rows: PullRequest[]; complete: boolean };
+  let repoReads = $state.raw<ReadonlyMap<string, RepoRead>>(new Map());
+  let listFilters: string | undefined;
+  // The flat list can't place these rows: unread rows of other repositories sit before them.
+  const pulls = $derived.by(() => {
+    if (repoReads.size === 0 || !getGroupByRepo()) return listRows;
+    const listed = new Set(listRows.map((pr) => pr.ID));
+    return [...listRows, ...[...repoReads.values()].flatMap(({ rows }) => rows.filter((pr) => !listed.has(pr.ID)))];
+  });
   let loading = $state(false);
   let listCapped = $state(false);
   let storeError = $state<string | null>(null);
@@ -301,7 +314,9 @@ export function createPullsStore(opts: PullsStoreOptions) {
   let filterState = $state<string>(persistedFilters.state);
   let searchQuery = $state<string | undefined>(undefined);
   let selectedPR = $state<PullSelection | null>(null);
-  let pendingNavigation: { version: number; items: Array<{ step: 1 | -1; done?: () => void }> } | undefined;
+  type NavigationPress = { step: 1 | -1; done: (() => void) | undefined };
+  type PendingNavigation = { version: number; presses: NavigationPress[] };
+  let pendingNavigation: PendingNavigation | undefined;
   let activeListParams: PullsParams | undefined;
   let titleSearchNeeded = $state(false);
   const paging = createListPaging(true);
@@ -476,63 +491,179 @@ export function createPullsStore(opts: PullsStoreOptions) {
     return stack ? list.findIndex((pr) => pr.ID === stack.members[0]?.ID) : -1;
   }
 
+  function isStackGap(current: PullRequest, adjacent: PullRequest): boolean {
+    return (
+      stackTree &&
+      current.stack !== undefined &&
+      adjacent.stack !== undefined &&
+      current.RepoID === adjacent.RepoID &&
+      current.stack.stack_id === adjacent.stack.stack_id &&
+      Math.abs(current.stack.position - adjacent.stack.position) > 1
+    );
+  }
+
+  /**
+   * What to read before the next move: nothing, more of one repository's group
+   * (named by a loaded member), or more of the whole list.
+   */
+  function neededNavigationRead(step: 1 | -1): { member?: PullRequest } | undefined {
+    const sel = selectedPR;
+    if (!listCapped || sel === null) return undefined;
+    const grouped = getGroupByRepo();
+    const isRead = (pr: PullRequest) => repoReads.get(pullRepoKey(pr))?.complete === true;
+    const list = getDisplayOrderPRs();
+    const idx = getNavigationIndex(list, sel);
+    const current = list[idx];
+    if (current === undefined) {
+      if (getPulls().some((pull) => pullMatchesSelection(pull, sel))) return undefined;
+      // Only a repository already on the list page has a known place among the groups.
+      const member = grouped ? getPulls().find((pr) => pullMatchesRef(pr, sel, pr.Number)) : undefined;
+      return member && !isRead(member) ? { member } : {};
+    }
+    if (idx + step < 0) return undefined;
+    const adjacent = list[idx + step];
+    const sameGroup = adjacent !== undefined && (!grouped || pullRepoKey(current) === pullRepoKey(adjacent));
+    if (sameGroup && !isStackGap(current, adjacent)) return undefined;
+    if (!grouped) return {};
+    if (!sameGroup && isRead(current) && !listRows.some((pr) => pullRepoKey(pr) === pullRepoKey(current))) return {};
+    // At a group edge, the group that comes first decides the move.
+    const member = step === -1 && !sameGroup && adjacent !== undefined ? adjacent : current;
+    if (!isRead(member)) return { member };
+    return adjacent === undefined ? {} : undefined;
+  }
+
+  function moveLoadedSelection(step: 1 | -1): void {
+    const sel = selectedPR;
+    const list = getDisplayOrderPRs();
+    const idx = sel === null ? (step === 1 ? 0 : list.length - 1) : getNavigationIndex(list, sel) + step;
+    const next = sel !== null && step === -1 && idx < 0 ? undefined : list[idx];
+    if (next !== undefined) selectPRFromPull(next);
+  }
+
+  function filtersKey({ limit: _limit, offset: _offset, ...filters }: PullsParams): string {
+    return JSON.stringify(filters);
+  }
+
+  function readForNavigation(query: PullsParams) {
+    return executeGeneratedApiRequest("GET /pulls for navigation", (client, signal) =>
+      client.PullRequestsService.listPulls(query, { signal }),
+    ).pipe(
+      retryIdempotentRead,
+      Effect.map((result) => result ?? []),
+      Effect.tapError((failure) =>
+        Effect.sync(() => {
+          storeError = readErrorMessage(failure);
+        }),
+      ),
+    );
+  }
+
+  function navigationSelectionMatches(selection: PullSelection) {
+    const { limit: _limit, offset: _offset, ...query } = listQuery(activeListParams);
+    if (query.numbers && !query.numbers.includes(selection.number)) return Effect.succeed(undefined);
+    return readForNavigation({ ...query, numbers: [selection.number] }).pipe(
+      Effect.map((result) => result.find((pull) => pullMatchesSelection(pull, selection))),
+    );
+  }
+
+  function readRepoGroup(member: PullRequest) {
+    return Effect.suspend(() => {
+      const key = pullRepoKey(member);
+      const base = listRows;
+      const { offset: _offset, limit: _limit, ...query } = listQuery(activeListParams);
+      const limit = getPulls().filter((pr) => pullRepoKey(pr) === key).length + REPO_GROUP_PAGE_SIZE;
+      const repo = `${member.repo.provider}|${member.repo.platform_host}/${member.repo.repo_path}`;
+      const workspaceFilter = query.attributes
+        ?.split(",")
+        .some((attribute) => attribute === "has_workspace" || attribute === "no_workspace");
+      return readForNavigation({ ...query, repo, ...(!workspaceFilter && { limit }) }).pipe(
+        Effect.map((rows) => {
+          // A list that changed during the read makes these rows stale.
+          if (listRows !== base || filtersKey(listQuery(activeListParams)) !== filtersKey(query)) return;
+          repoReads = new Map(repoReads).set(key, {
+            rows: [...rows],
+            complete: workspaceFilter === true || rows.length < limit,
+          });
+        }),
+      );
+    });
+  }
+
+  function loadMoreForNavigation() {
+    return Effect.gen(function* () {
+      if (activeListParams?.limit !== undefined) {
+        const { limit: _limit, ...params } = activeListParams;
+        activeListParams = params;
+      }
+      const filters = listFilters;
+      const groups = repoReads;
+      paging.loadMore(listCapped);
+      yield* loadPullsEffect();
+      // A longer page of the same list keeps the groups already read.
+      if (listFilters === filters) repoReads = groups;
+    });
+  }
+
+  function drainNavigation(pending: PendingNavigation) {
+    const current = () => selectedPR !== null && selectionVersion === pending.version;
+    return Effect.gen(function* () {
+      // Presses made while rows load join this array and are handled here in order.
+      for (const { step, done } of pending.presses) {
+        const selection = selectedPR;
+        if (selection !== null && !getPulls().some((pull) => pullMatchesSelection(pull, selection))) {
+          const matches = yield* navigationSelectionMatches(selection);
+          if (!current()) return;
+          if (!matches) {
+            done?.();
+            continue;
+          }
+          if (
+            getGroupByRepo() &&
+            !listRows.some((pull) => pullMatchesRef(pull, selection, pull.Number)) &&
+            filtersKey(listQuery(activeListParams)) === listFilters
+          )
+            yield* readRepoGroup(matches);
+        }
+        while (current()) {
+          const needed = neededNavigationRead(step);
+          if (needed === undefined) break;
+          // A group read needs the list page for the same filters under it.
+          if (needed.member && filtersKey(listQuery(activeListParams)) === listFilters) {
+            yield* readRepoGroup(needed.member);
+          } else {
+            yield* loadMoreForNavigation();
+          }
+        }
+        if (!current()) return;
+        moveLoadedSelection(step);
+        pending.version = selectionVersion;
+        done?.();
+      }
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (pendingNavigation === pending) pendingNavigation = undefined;
+        }),
+      ),
+    );
+  }
+
   function moveSelection(step: 1 | -1, done?: () => void): void {
     if (pendingNavigation?.version === selectionVersion && selectedPR !== null) {
-      pendingNavigation.items.push({ step, done });
+      pendingNavigation.presses.push({ step, done });
       return;
     }
-    const sel = selectedPR;
-    const version = selectionVersion;
-    function rowsKnown(): boolean {
-      if (!listCapped || sel === null) return true;
-      const list = getDisplayOrderPRs();
-      const idx = getNavigationIndex(list, sel);
-      if (idx < 0) return getPulls().some((pull) => pullMatchesSelection(pull, sel));
-      const current = list[idx];
-      const adjacent = list[idx + step];
-      if (idx + step < 0) return true;
-      return (
-        adjacent !== undefined &&
-        (!getGroupByRepo() || (current !== undefined && pullRepoKey(current) === pullRepoKey(adjacent)))
-      );
-    }
-    function move(): void {
-      const list = getDisplayOrderPRs();
-      const idx = sel === null ? (step === 1 ? 0 : list.length - 1) : getNavigationIndex(list, sel) + step;
-      const next = sel !== null && step === -1 && idx < 0 ? undefined : list[idx];
-      if (next !== undefined) selectPRFromPull(next);
+    if (neededNavigationRead(step) === undefined) {
+      moveLoadedSelection(step);
       done?.();
-    }
-    if (rowsKnown()) {
-      move();
       return;
     }
-    const pending = { version, items: [] as Array<{ step: 1 | -1; done?: () => void }> };
-    pendingNavigation = pending;
-    runtime.runCommand(
-      Effect.gen(function* () {
-        while (selectedPR !== null && selectionVersion === version && !rowsKnown() && listCapped) {
-          if (activeListParams?.limit !== undefined) {
-            const { limit: _limit, ...params } = activeListParams;
-            activeListParams = params;
-          }
-          paging.loadMore(listCapped);
-          yield* loadPullsEffect();
-        }
-        if (pendingNavigation === pending) pendingNavigation = undefined;
-        if (selectedPR !== null && selectionVersion === version) {
-          move();
-          for (const item of pending.items) moveSelection(item.step, item.done);
-        }
-      }),
-      {
-        operation: "load pull requests for navigation",
-        safeContext: {},
-        onFailure: () => {
-          if (pendingNavigation === pending) pendingNavigation = undefined;
-        },
-      },
-    );
+    pendingNavigation = { version: selectionVersion, presses: [{ step, done }] };
+    runtime.runCommand(drainNavigation(pendingNavigation), {
+      operation: "load pull requests for navigation",
+      safeContext: {},
+      onFailure: () => {},
+    });
   }
 
   function selectNextPR(done?: () => void): void {
@@ -656,7 +787,10 @@ export function createPullsStore(opts: PullsStoreOptions) {
   }
 
   function optimisticStarUpdate(ref: PullIdentityRef, number: number, starred: boolean): void {
-    pulls = pulls.map((pr) => (pullMatchesRef(pr, ref, number) ? { ...pr, Starred: starred } : pr));
+    const apply = (rows: PullRequest[]) =>
+      rows.map((pr) => (pullMatchesRef(pr, ref, number) ? { ...pr, Starred: starred } : pr));
+    listRows = apply(listRows);
+    repoReads = new Map([...repoReads].map(([key, read]) => [key, { ...read, rows: apply(read.rows) }]));
   }
 
   function togglePRStar(ref: PullIdentityRef, number: number, currentlyStarred: boolean): void {
@@ -830,7 +964,9 @@ export function createPullsStore(opts: PullsStoreOptions) {
   }
 
   function applyPage(query: PullsParams, result: readonly PullRequest[], params?: PullsParams): void {
-    pulls = reuseUnchanged(pulls, result, (item) => item.ID);
+    listRows = reuseUnchanged(listRows, result, (item) => item.ID);
+    repoReads = new Map();
+    listFilters = filtersKey(query);
     listCapped = query.limit !== undefined && result.length === query.limit;
     titleSearchNeeded =
       listCapped ||

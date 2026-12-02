@@ -553,6 +553,53 @@ describe("Palette", () => {
     await waitFor(() => expect(screen.getByText(detail)).toBeTruthy());
   });
 
+  it("opens the first found pull when the default highlight was untouched", async () => {
+    const pull = { ...mockPullFixture(42), ID: 3, Number: 3, Title: "Cache repair" } as unknown as PullRequest;
+    const issue = { ...mockIssueFixture(7), ID: 9, Number: 9, Title: "Cache issue" } as unknown as Issue;
+    const response = Promise.withResolvers<PullRequest[]>();
+    const stores = {
+      pulls: {
+        getPulls: () => [],
+        getSelectedPR: () => null,
+        needsTitleSearch: () => true,
+        searchTitlesEffect: () => Effect.tryPromise({ try: () => response.promise, catch: (cause) => cause }),
+      },
+      issues: { getIssues: () => [issue], getSelectedIssue: () => null },
+    };
+    const { rerender } = render(Palette, { props: {}, context: new Map([[STORES_KEY, stores]]) });
+    openPalette();
+    await rerender({});
+    const input = screen.getByRole("textbox", { name: "Search command palette" });
+    await fireEvent.input(input, { target: { value: "cache" } });
+    await waitFor(() => expect(screen.getByText("Searching pull requests...")).toBeTruthy());
+    response.resolve([pull]);
+    await waitFor(() => expect(screen.getAllByText("Cache repair").length).toBeGreaterThan(0));
+    await fireEvent.keyDown(input, { key: "Enter" });
+    const [recent] = JSON.parse(localStorage.getItem(RECENTS_KEY)!).items;
+    expect([recent.kind, recent.ref.number]).toEqual(["pr", 3]);
+  });
+
+  it("searches unloaded titles for short Meaning queries", async () => {
+    localStorage.setItem(SEARCH_MODE_KEY, "meaning");
+    const pull = { ...mockPullFixture(42), Title: "UI repair" } as unknown as PullRequest;
+    const search = vi.fn(() => Effect.succeed([pull]));
+    const stores = {
+      pulls: {
+        getPulls: () => [],
+        getSelectedPR: () => null,
+        needsTitleSearch: () => true,
+        searchTitlesEffect: search,
+      },
+      issues: { getIssues: () => [], getSelectedIssue: () => null },
+    };
+    const { rerender } = render(Palette, { props: {}, context: new Map([[STORES_KEY, stores]]) });
+    openPalette();
+    await rerender({});
+    await fireEvent.input(screen.getByRole("textbox", { name: "Search command palette" }), { target: { value: "ui" } });
+    await waitFor(() => expect(search).toHaveBeenCalledWith("ui"));
+    expect((await screen.findAllByText("UI repair")).length).toBeGreaterThan(0);
+  });
+
   it("Title mode keeps loaded matches until the server answers", async () => {
     const titled = (number: number, title: string) =>
       ({ ...mockPullFixture(42), ID: number, Number: number, Title: title }) as unknown as PullRequest;

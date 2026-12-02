@@ -71,9 +71,12 @@ export const rankByMeaning = Effect.fn("Palette.rankByMeaning")(function* (query
 });
 
 // semanticFailureMessage shows the server's explanation.
-export function semanticFailureMessage(failure: ApiProblemError | TransientTransportError): string {
+export function semanticFailureMessage(
+  failure: ApiProblemError | TransientTransportError,
+  fallback = "Semantic search failed",
+): string {
   if (failure._tag === "ApiProblemError") {
-    return failure.problem.detail ?? failure.problem.title ?? "Semantic search failed";
+    return failure.problem.detail ?? failure.problem.title ?? fallback;
   }
   return "Could not reach Forge";
 }

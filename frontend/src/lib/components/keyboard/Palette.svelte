@@ -19,7 +19,6 @@
   import type { DocsAPI } from "../../api/docs/api.js";
   import type { BodySnippet } from "../../api/docs/types.js";
   import { docsHref } from "../../api/docs/route.js";
-  import { apiErrorMessage } from "../../api/runtime.js";
   import {
     closePalette,
     isPaletteOpen,
@@ -120,7 +119,7 @@
   const titleQuery = $derived(
     stores &&
       isPaletteOpen() &&
-      searchMode === "text" &&
+      semanticQuery === null &&
       (parsed.scope === "all" || parsed.scope === "pr") &&
       parsed.query !== "" &&
       stores.pulls.needsTitleSearch()
@@ -247,9 +246,7 @@
         onFailure: (failure) => {
           showTitleResult({
             ok: false,
-            error: failure._tag === "ApiProblemError"
-              ? apiErrorMessage(failure.problem, "Title search failed")
-              : "Could not reach Forge",
+            error: semanticFailureMessage(failure, "Title search failed"),
           });
         },
       },
@@ -401,7 +398,7 @@
   // different item. Follow the highlighted item, or go back to the first result
   // when it is gone.
   function showTitleResult(result: TitleSearchResult): void {
-    const previous = highlighted;
+    const previous = highlightIndex === 0 ? null : highlighted;
     titleResult = result;
     highlightIndex = previous === null
       ? 0

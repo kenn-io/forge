@@ -147,10 +147,20 @@ describe("RepoImportModal", () => {
   });
 
   it.each([true, false])("handles a connected account with restartRequired=%s", async (restartRequired) => {
-    const problem = { code: "missingCredential", detail: "No credential", details: { provider: "forgejo", platformHost: "code.example.org" } };
+    const problem = {
+      code: "missingCredential",
+      detail: "No credential",
+      details: { provider: "forgejo", platformHost: "code.example.org" },
+    };
     preview.mockRejectedValueOnce(new GeneratedProblemResponse(problem, Response.json(problem, { status: 400 })));
     preview.mockResolvedValueOnce({ repos: [] });
-    vi.mocked(connectAccount).mockResolvedValueOnce({ kind: "forgejo", host: "code.example.org", login: "user", ready: !restartRequired, restartRequired });
+    vi.mocked(connectAccount).mockResolvedValueOnce({
+      kind: "forgejo",
+      host: "code.example.org",
+      login: "user",
+      ready: !restartRequired,
+      restartRequired,
+    });
     renderRepoImportModal({ open: true, onClose: vi.fn(), onImported: vi.fn() });
     await fireEvent.input(screen.getByLabelText("Repository pattern"), { target: { value: "example/*" } });
     await fireEvent.click(screen.getByRole("button", { name: "Preview" }));

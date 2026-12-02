@@ -69,7 +69,7 @@
               connected[`${provider.id}/${host}`] = { kind: provider.id, host, login, ready: restart ? (connected[`${provider.id}/${host}`]?.ready ?? false) : true, credential: true };
               restartRequired = restart;
               expanded = "";
-              if (provider.id === "github") onCheckAgain();
+              if (provider.id === "github" && !restart) onCheckAgain();
             }} />
           {:else if !accounts.some((account) => account.credential) && !(provider.id === "github" && ghReady) && !(provider.id === "github" && enterpriseHost)}
             <Button onclick={() => { expanded = provider.id; }}>Connect</Button>

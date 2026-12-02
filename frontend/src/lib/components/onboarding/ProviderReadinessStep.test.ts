@@ -58,12 +58,14 @@ describe("ProviderReadinessStep", () => {
       ready: true,
       restartRequired: true,
     });
-    render(ProviderReadinessStep, { props: { ...callbacks, tooling } });
+    const onCheckAgain = vi.fn();
+    render(ProviderReadinessStep, { props: { ...callbacks, onCheckAgain, tooling } });
     const row = screen.getByText("GitHub", { selector: "strong" }).closest('[role="listitem"]')!;
     await fireEvent.click(await within(row).findByRole("button", { name: "Connect" }));
     await fireEvent.input(within(row).getByLabelText("Token"), { target: { value: "example-token" } });
     await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
     expect(await screen.findByText("Restart Forge to use this token.")).toBeTruthy();
+    expect(onCheckAgain).not.toHaveBeenCalled();
   });
   it("keeps an unavailable host unready until restart", async () => {
     vi.mocked(listAccounts).mockResolvedValueOnce({

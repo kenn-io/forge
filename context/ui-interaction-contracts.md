@@ -57,6 +57,10 @@ for backend runtime rules.
   server-authoritative `hidden_from_ui`, resolve selections by stable identity
   (never silently falling back to another repo on rename/missing), and preserve
   selections on refresh failures.
+- A GitHub team selection replaces the current selection and is offered only once settings and the
+  fetched repository catalog have settled and the options hold every distinct repository ID the server
+  returned. A shortfall, as after a failed refresh, offers Retry instead
+  (`frontend/src/lib/components/RepoTeamPicker.svelte`).
 - Manual kanban states are retired; local triage uses worklists.
 - Merge confirmations and delete confirmations close on submission; app-owned
   pending merge state (`stores/pull-merges.svelte.ts`) and per-row action locks

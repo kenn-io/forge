@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/forge/internal/testutil/gitfake"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/tokenauth"
+	"go.kenn.io/forge/platform"
 )
 
 // branchSyncTestManager builds a Manager with no clone manager configured, so
@@ -25,6 +26,70 @@ import (
 func branchSyncTestManager(t *testing.T) *Manager {
 	t.Helper()
 	return newWorkspaceTestManager(t, nil, t.TempDir())
+}
+
+func TestBranchSyncFetchRecoversManagedCloneLock(t *testing.T) {
+	base := gitfixture.DivergenceWorktree(t)
+	remote := filepath.Join(filepath.Dir(base), "remote.git")
+	clones := gitclone.New(t.TempDir(), nil)
+	t.Cleanup(clones.Wait)
+	cloneCtx := gitclone.WithRepositoryIdentity(t.Context(), platform.RepositoryIdentity{Key: platform.RepositoryIDKey(1009)})
+	clone, err := clones.ClonePathForContext(cloneCtx, "github", "github.com", "acme", "widget")
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Dir(clone), 0o755))
+	runWorkspaceTestGit(t, base, "clone", "--bare", remote, clone)
+	runWorkspaceTestGit(t, clone, "config", "remote.origin.url", "https://github.com/acme/widget.git")
+	runWorkspaceTestGit(t, clone, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+	runWorkspaceTestGit(t, clone, "config", "url."+remote+".insteadOf", "https://github.com/acme/widget.git")
+	work := filepath.Join(t.TempDir(), "work")
+	runWorkspaceTestGit(t, clone, "worktree", "add", "-b", "branch-sync-test", work, "feature")
+	runWorkspaceTestGit(t, work, "config", "branch.branch-sync-test.remote", "origin")
+	runWorkspaceTestGit(t, work, "config", "branch.branch-sync-test.merge", "refs/heads/feature")
+	database := openTestDB(t)
+	spec := launchSpecForTest()
+	seedLaunchSpecRepository(t, database, spec)
+	ws := &db.Workspace{
+		ID: "ws-branch-sync-lock", Platform: spec.Repository.Provider, PlatformHost: spec.Repository.PlatformHost,
+		RepoOwner: spec.Repository.Owner, RepoName: spec.Repository.Name, ItemType: spec.ItemType,
+		ItemNumber: spec.ItemNumber, ItemKey: spec.ItemKey, GitHeadRef: spec.GitHeadRef,
+		WorkspaceBranch: "branch-sync-test", WorktreePath: work, TmuxSession: "forge-ws-branch-sync-lock", Status: "ready",
+	}
+	require.NoError(t, database.InsertWorkspace(t.Context(), ws))
+	require.NoError(t, database.PutWorkspaceLaunchSpec(t.Context(), ws.ID, spec))
+	mgr := newWorkspaceTestManager(t, database, t.TempDir())
+	mgr.SetNow(func() time.Time { return spec.IssuedAt })
+	mgr.SetClones(clones)
+	lock := filepath.Join(clone, "refs", "remotes", "origin", "feature.lock")
+	require.NoError(t, os.MkdirAll(filepath.Dir(lock), 0o755))
+	require.NoError(t, os.WriteFile(lock, nil, 0o644))
+	old := time.Now().Add(-time.Minute)
+	require.NoError(t, os.Chtimes(lock, old, old))
+	err = mgr.PullWorktreeBranch(t.Context(), ws.ID, ws.Platform, ws.PlatformHost, ws.RepoOwner, ws.RepoName, work)
+	require.ErrorIs(t, err, ErrWorktreeInSync)
+	assert.NoFileExists(t, lock)
+}
+
+func TestBranchSyncFetchLeavesLocalRepositoryLock(t *testing.T) {
+	work := gitfixture.DivergenceWorktree(t)
+	clones := gitclone.New(t.TempDir(), nil)
+	t.Cleanup(clones.Wait)
+	mgr := branchSyncTestManager(t)
+	mgr.SetClones(clones)
+	ws := &Workspace{Platform: "github", PlatformHost: "github.com", RepoOwner: "acme", RepoName: "widget", WorktreePath: work}
+	run := func(ctx context.Context, dir, _ string, args ...string) (string, error) {
+		return gitCombinedOutput(ctx, dir, args...)
+	}
+	runWorkspaceTestGit(t, work, "update-ref", "refs/remotes/origin/feature", "main")
+	lock := filepath.Join(work, ".git", "refs", "remotes", "origin", "feature.lock")
+	require.NoError(t, os.MkdirAll(filepath.Dir(lock), 0o755))
+	require.NoError(t, os.WriteFile(lock, nil, 0o644))
+	old := time.Now().Add(-time.Minute)
+	require.NoError(t, os.Chtimes(lock, old, old))
+	err := pullWorktreeBranch(t.Context(), mgr.branchSyncFetchRecovery(run, ws), work)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "refs/remotes/origin/feature")
+	assert.True(t, strings.Contains(err.Error(), "File exists") || strings.Contains(err.Error(), "reference already exists"))
+	assert.FileExists(t, lock)
 }
 
 func TestPushWorktreeBranchPushesAheadCommitsAndRunsHooks(t *testing.T) {

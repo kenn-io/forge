@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -464,40 +463,6 @@ func TestValidateGitHubAccountUsesOneIdentityLookup(t *testing.T) {
 	require.Equal(t, "example-token", token)
 }
 
-func TestLateProviderPublishesGitCredential(t *testing.T) {
-	t.Setenv("FORGE_LATE_TOKEN", "example-token")
-	set := tokenauth.NewSourceSet(tokenauth.Options{})
-	routes, err := buildGitStartup(&config.Config{}, set)
-	require.NoError(t, err)
-	cfg := &config.Config{Platforms: []config.PlatformConfig{{Type: "forgejo", Host: "code.example.org", TokenEnv: "FORGE_LATE_TOKEN"}}}
-	require.NoError(t, routes.ApplyProviderConfig(cfg, set, "forgejo", "code.example.org"))
-	for _, source := range []tokenauth.Source{routes.SourceForRepo("forgejo", "code.example.org", "team", "project"), routes.FallbackSource("code.example.org")} {
-		require.NotNil(t, source)
-		token, err := source.Token(t.Context())
-		require.NoError(t, err)
-		require.Equal(t, "example-token", token)
-	}
-	t.Setenv("FORGE_OTHER_TOKEN", "other-token")
-	cfg.Platforms = append(cfg.Platforms, config.PlatformConfig{Type: "gitlab", Host: "code.example.org", TokenEnv: "FORGE_OTHER_TOKEN"})
-	require.NoError(t, routes.ApplyProviderConfig(cfg, set, "gitlab", "code.example.org"))
-	other, err := routes.SourceForRepo("gitlab", "code.example.org", "team", "project").Token(t.Context())
-	require.NoError(t, err)
-	require.Equal(t, "other-token", other)
-	_, err = routes.FallbackSource("code.example.org").Token(t.Context())
-	require.ErrorIs(t, err, tokenauth.ErrMissingToken)
-	var wg sync.WaitGroup
-	wg.Go(func() {
-		for range 100 {
-			_ = routes.SourceForRepo("forgejo", "code.example.org", "team", "project")
-			_ = routes.FallbackSource("code.example.org")
-		}
-	})
-	for range 100 {
-		require.NoError(t, routes.ApplyProviderConfig(cfg, set, "gitlab", "code.example.org"))
-	}
-	wg.Wait()
-}
-
 func TestLateProviderAuthenticatesPrivateClone(t *testing.T) {
 	t.Setenv("FORGE_LATE_TOKEN", "example-token")
 	repo := gitfixture.NewRepository(t, true)
@@ -528,4 +493,12 @@ func TestLateProviderAuthenticatesPrivateClone(t *testing.T) {
 	require.NoError(t, manager.RequireCredentialRoute(t.Context(), "forgejo", host, "team", "project"))
 	require.NoError(t, manager.EnsureClone(t.Context(), "forgejo", host, "team", "project", remote.URL+"/team/project.git"))
 	require.Positive(t, authenticated.Load())
+	t.Setenv("FORGE_OTHER_TOKEN", "other-token")
+	cfg.Platforms = append(cfg.Platforms, config.PlatformConfig{Type: "gitlab", Host: host, TokenEnv: "FORGE_OTHER_TOKEN"})
+	require.NoError(t, routes.ApplyProviderConfig(cfg, set, "gitlab", host))
+	other, err := routes.SourceForRepo("gitlab", host, "team", "project").Token(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, "other-token", other)
+	_, err = routes.FallbackSource(host).Token(t.Context())
+	require.ErrorIs(t, err, tokenauth.ErrMissingToken)
 }

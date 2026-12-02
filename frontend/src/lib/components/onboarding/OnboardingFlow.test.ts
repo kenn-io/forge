@@ -392,6 +392,45 @@ describe("OnboardingFlow", () => {
     expect(observedWorkspaceRequests).toEqual([]);
   });
 
+  it("refreshes tooling and discovers repositories after signing in", async () => {
+    mocks.tooling.value = {
+      git: { available: true, version: "2.50" },
+      gh: { available: true, authenticated: false, host: "github.com" },
+      glab: { available: false, authenticated: false },
+    };
+    const fetch = globalThis.fetch;
+    let refreshes = 0;
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      if (new URL(request.url).pathname === "/api/v1/tooling-status") {
+        refreshes++;
+        return respond(mocks.tooling.value);
+      }
+      return fetch(input, init);
+    });
+    renderFlow(storeFixture().stores);
+    await fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Choose the repositories you maintain" })).toBeTruthy());
+    expect(refreshes).toBe(1);
+    expect(mocks.listUserRepositories).toHaveBeenCalledExactlyOnceWith({ provider: "github", platformHost: "github.com" });
+  });
+
+  it("opens repository import for the selected provider and host", async () => {
+    const fetch = globalThis.fetch;
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      if (new URL(request.url).pathname === "/api/v1/accounts") {
+        return respond({ accounts: [{ kind: "forgejo", host: "code.example.org", ready: true }], githubSignIn: false });
+      }
+      return fetch(input, init);
+    });
+    renderFlow(storeFixture().stores);
+    await fireEvent.click(await screen.findByRole("button", { name: "Choose repositories" }));
+    const modal = within(screen.getByRole("dialog", { name: "Add repositories" }));
+    expect(modal.getByText("Forgejo")).toBeTruthy();
+    expect((modal.getByLabelText("Host") as HTMLInputElement).value).toBe("code.example.org");
+  });
+
   it("discovers repositories with a verified token when gh is missing", async () => {
     mocks.tooling.value = {
       git: { available: true, version: "2.50" },

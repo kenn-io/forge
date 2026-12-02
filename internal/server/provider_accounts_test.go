@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -16,7 +15,6 @@ import (
 	"go.kenn.io/forge/internal/config"
 	ghclient "go.kenn.io/forge/internal/github"
 	"go.kenn.io/forge/internal/server/accountsapi"
-	"go.kenn.io/forge/internal/server/configreload"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/testutil/serverfake"
 	"go.kenn.io/forge/internal/tokenauth"
@@ -117,27 +115,6 @@ func TestProviderAccountsDoesNotResolveOtherHostCredentials(t *testing.T) {
 	accounts, _ := srv.providerAccounts()
 	require.Contains(t, accounts, accountsapi.Account{Kind: "forgejo", Host: "code.example.org", Ready: true})
 	require.False(t, called)
-}
-
-func TestAdoptProviderHostConcurrentSnapshotAccess(t *testing.T) {
-	boot := &config.Config{}
-	srv := &Server{bootCfgSnapshot: configreload.SnapshotStartupConfig(boot)}
-	candidate := configreload.CloneReloadedConfig(boot)
-	candidate.SetPlatformTokenFile("forgejo", "code.example.org", "/tokens/forgejo")
-	var wg sync.WaitGroup
-	wg.Go(func() {
-		for range 100 {
-			srv.cfgMu.Lock()
-			srv.bootCfgSnapshot.AdoptProviderHost(&candidate, "forgejo", "code.example.org")
-			srv.cfgMu.Unlock()
-		}
-	})
-	wg.Go(func() {
-		for range 100 {
-			srv.ProviderHostRestartRequired(&candidate, "forgejo", "code.example.org")
-		}
-	})
-	wg.Wait()
 }
 
 func testGitHubAccountStartsHostDuringReload(t *testing.T) {

@@ -26,12 +26,6 @@ const tooling = {
 };
 
 describe("ProviderReadinessStep", () => {
-  it("opens the provider connection form", async () => {
-    render(ProviderReadinessStep, { props: { ...callbacks, tooling } });
-    await fireEvent.click(screen.getAllByRole("button", { name: "Connect" })[0]!);
-    expect(screen.getByLabelText("Host")).toBeTruthy();
-  });
-
   it("lets a signed in GitHub user continue", () => {
     render(ProviderReadinessStep, {
       props: {

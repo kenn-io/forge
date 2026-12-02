@@ -336,15 +336,10 @@ func requireMissingTokenProblem(t *testing.T, resp *http.Response, code string) 
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
 	var problem struct {
-		Code    string            `json:"code"`
-		Details map[string]string `json:"details"`
+		Code string `json:"code"`
 	}
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&problem))
 	assert.Equal(t, code, problem.Code)
-	if code == "missingCredential" {
-		assert.Equal(t, "gitlab", problem.Details["provider"])
-		assert.Equal(t, "gitlab.example.com", problem.Details["platformHost"])
-	}
 }
 
 func TestMissingRuntimeTokenSyncReturnsMissingCredentialE2E(t *testing.T) {

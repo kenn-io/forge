@@ -2,6 +2,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/sv
 import { Effect, Layer } from "effect";
 import type { ComponentProps } from "svelte";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
+import { previewRepos } from "../../api/generated/repositories/repositories.js";
+import { GeneratedProblemResponse } from "../../api/runtime.js";
 import { DEFAULT_TERMINAL_SETTINGS } from "../../api/types.js";
 import type { RepoPreviewResponse } from "../../stores/settings-workflow.js";
 import RepoImportModalRuntimeHarness from "./RepoImportModalRuntimeHarness.svelte";
@@ -26,12 +28,12 @@ const { preview, bulk } = vi.hoisted(() => ({
 vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../stores/settings-workflow.js")>();
   const { ApiProblemError } = await import("../../api/effect-errors.js");
-  const { isProblem } = await import("../../api/problems.js");
+  const { GeneratedProblemResponse } = await import("../../api/runtime.js");
   const settingsFailure = (operation: string, cause: unknown) =>
     new ApiProblemError({
       operation,
-      problem: isProblem(cause)
-        ? cause
+      problem: cause instanceof GeneratedProblemResponse
+        ? cause.problem
         : {
             code: "upstreamError",
             detail: cause instanceof Error ? cause.message : String(cause),
@@ -126,11 +128,16 @@ describe("RepoImportModal", () => {
   });
 
   it("offers sign in when the provider has no credential", async () => {
-    preview.mockRejectedValue({
+    const problem = {
       code: "missingCredential",
       detail: "No credential",
       details: { provider: "forgejo", platformHost: "code.example.org" },
-    });
+    };
+    const failure = await previewRepos({ owner: "", pattern: "example/*" }, {
+      fetch: async () => Response.json(problem, { status: 400 }),
+    }).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(GeneratedProblemResponse);
+    preview.mockRejectedValue(failure);
     renderRepoImportModal({ open: true, onClose: vi.fn(), onImported: vi.fn() });
     await fireEvent.input(screen.getByLabelText("Repository pattern"), { target: { value: "example/*" } });
     await fireEvent.click(screen.getByRole("button", { name: "Preview" }));

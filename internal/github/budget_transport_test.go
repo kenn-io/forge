@@ -49,7 +49,7 @@ func TestBudgetTransportBackgroundHeaderTimeout(t *testing.T) {
 
 func TestBackgroundCredentialSourceSkipsAfterRepoTimeout(t *testing.T) {
 	var first atomic.Pointer[error]
-	timeoutErr := error(context.DeadlineExceeded)
+	timeoutErr := context.DeadlineExceeded
 	first.Store(&timeoutErr)
 	ctx := context.WithValue(withBackgroundResponseTimeout(t.Context()), repoResponseTimeoutKey{}, &first)
 	source := backgroundCredentialSource{testTokenSource("token")}
@@ -83,7 +83,7 @@ func TestBudgetTransportBackgroundBody(t *testing.T) {
 			reader, writer := io.Pipe()
 			go func() {
 				for range 10 {
-					time.Sleep(time.Minute)
+					time.Sleep(time.Minute) //nolint:kennlint // sleeptest: advances the synctest clock between body reads.
 					_, _ = writer.Write([]byte("a"))
 				}
 				_ = writer.Close()
@@ -94,10 +94,8 @@ func TestBudgetTransportBackgroundBody(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				var recordedTimeout atomic.Pointer[error]
-				var requestCtx context.Context
 				transport := WrapSyncBudgetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
-					requestCtx = req.Context()
-					return &http.Response{StatusCode: http.StatusOK, Body: tc.body(requestCtx)}, nil
+					return &http.Response{StatusCode: http.StatusOK, Body: tc.body(req.Context()), Request: req}, nil
 				}), nil)
 				ctx := context.WithValue(withBackgroundResponseTimeout(t.Context()), repoResponseTimeoutKey{}, &recordedTimeout)
 				req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://example.com", nil)
@@ -105,6 +103,7 @@ func TestBudgetTransportBackgroundBody(t *testing.T) {
 				start := time.Now()
 				resp, err := transport.RoundTrip(req)
 				require.NoError(t, err)
+				requestCtx := resp.Request.Context()
 				body, err := io.ReadAll(resp.Body)
 				require.Equal(t, tc.want, string(body))
 				require.Equal(t, tc.elapsed, time.Since(start))

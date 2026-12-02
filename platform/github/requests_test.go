@@ -1944,7 +1944,7 @@ func TestCreateIssueCommentReaction(t *testing.T) {
 		{http.StatusNotFound, platform.ErrNotFound},
 		{http.StatusUnprocessableEntity, platform.ErrInvalidArgument},
 	} {
-		t.Run(fmt.Sprint(tc.status), func(t *testing.T) {
+		t.Run(strconv.Itoa(tc.status), func(t *testing.T) {
 			readServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				assert.Fail(t, "reaction used read client")
 				w.WriteHeader(http.StatusForbidden)

@@ -35,6 +35,7 @@
     CommentCard,
     HarnessIcon,
     IconButton,
+    overlayScrollbars,
     Menu,
     MenuContent,
     MenuItem,

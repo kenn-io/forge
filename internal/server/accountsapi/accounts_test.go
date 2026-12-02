@@ -13,12 +13,15 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/stacktest"
 	"golang.org/x/oauth2"
 )
 
@@ -37,6 +40,20 @@ func accountRequest(t *testing.T, mux *http.ServeMux, method, path, body string)
 	mux.ServeHTTP(res, req)
 	return res
 }
+
+type contentionLock struct {
+	mu        sync.Mutex
+	contended chan struct{}
+}
+
+func (l *contentionLock) Lock() {
+	if !l.mu.TryLock() {
+		close(l.contended)
+		l.mu.Lock()
+	}
+}
+
+func (l *contentionLock) Unlock() { l.mu.Unlock() }
 
 func TestConnectAccountTokenAndLiveHost(t *testing.T) {
 	for _, tc := range []struct{ kind, host string }{{"forgejo", "code.example.org"}, {"github", "github.com"}} {
@@ -103,30 +120,55 @@ func TestConnectAccountRejectsUnsupportedHostsAndReportsField(t *testing.T) {
 func TestConcurrentConnectPreservesFirstToken(t *testing.T) {
 	dir := t.TempDir()
 	ready := false
-	bothValidating, releaseSecond := make(chan struct{}), make(chan struct{})
+	firstStarted, releaseFirst, secondValidated := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	defer close(releaseFirst)
+	var connects atomic.Int32
 	h := &Handler{
 		List: func() ([]Account, string) { return []Account{{Kind: "github", Host: "github.com", Ready: ready}}, dir },
 		Validate: func(_ context.Context, _, _, token string) (string, error) {
 			if token == "second" {
-				close(bothValidating)
-				<-releaseSecond
+				close(secondValidated)
 			}
 			return token, nil
 		},
-		Connect: func(_ context.Context, _, _, _ string) error { ready = true; return nil },
+		Connect: func(_ context.Context, _, _, _ string) error {
+			if connects.Add(1) == 1 {
+				close(firstStarted)
+				<-releaseFirst
+				ready = true
+			}
+			return nil
+		},
 	}
 	mux := accountMux(h)
-	result := make(chan *httptest.ResponseRecorder, 1)
+	lock := &contentionLock{contended: make(chan struct{})}
+	h.Lock = lock
+	first, second := make(chan *httptest.ResponseRecorder, 1), make(chan *httptest.ResponseRecorder, 1)
 	go func() {
-		result <- accountRequest(t, mux, http.MethodPost, "/accounts", `{"kind":"github","host":"github.com","token":"second"}`)
+		first <- accountRequest(t, mux, http.MethodPost, "/accounts", `{"kind":"github","host":"github.com","token":"first"}`)
 	}()
-	<-bothValidating
-	first := accountRequest(t, mux, http.MethodPost, "/accounts", `{"kind":"github","host":"github.com","token":"first"}`)
-	close(releaseSecond)
-	second := <-result
-	require.Equal(t, http.StatusOK, first.Code)
-	require.Equal(t, http.StatusConflict, second.Code)
-	data, err := os.ReadFile(filepath.Join(dir, "provider-tokens", "github-github.com.token"))
+	<-firstStarted
+	go func() {
+		second <- accountRequest(t, mux, http.MethodPost, "/accounts", `{"kind":"github","host":"github.com","token":"second"}`)
+	}()
+	<-secondValidated
+	select {
+	case <-lock.contended:
+	case res := <-second:
+		require.FailNow(t, "second connection completed before the first", "status %d", res.Code)
+	case <-time.After(10 * time.Second):
+		stacktest.Dump(t)
+		require.FailNow(t, "second connection did not reach the lock")
+	}
+	path := filepath.Join(dir, "provider-tokens", "github-github.com.token")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, "first", string(data))
+	releaseFirst <- struct{}{}
+	require.Equal(t, http.StatusOK, (<-first).Code)
+	require.Equal(t, http.StatusConflict, (<-second).Code)
+	require.EqualValues(t, 1, connects.Load())
+	data, err = os.ReadFile(path)
 	require.NoError(t, err)
 	require.Equal(t, "first", string(data))
 }

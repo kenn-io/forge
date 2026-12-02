@@ -1482,6 +1482,7 @@ func TestIntegrationRecoveryWithLiveGitProcess(t *testing.T) {
 			checkActiveLock:      true,
 			checkFetchedRef:      true,
 			start: func(t *testing.T, ctx context.Context, clone, lock string) (heldGitProcess, string) {
+				t.Helper()
 				return holdWorkspaceFetch(t, ctx, clone, lock, "fetch", "origin")
 			},
 		},
@@ -1491,6 +1492,7 @@ func TestIntegrationRecoveryWithLiveGitProcess(t *testing.T) {
 			checkActiveLock: true,
 			checkFetchedRef: true,
 			start: func(t *testing.T, ctx context.Context, clone, lock string) (heldGitProcess, string) {
+				t.Helper()
 				otherLock := filepath.Join(filepath.Dir(filepath.Dir(lock)), "other", "main.lock")
 				return holdWorkspaceFetch(t, ctx, clone, otherLock, "fetch", "--refmap=", "origin", "+refs/heads/main:refs/remotes/other/main")
 			},
@@ -1499,6 +1501,7 @@ func TestIntegrationRecoveryWithLiveGitProcess(t *testing.T) {
 			name:                  "Git in another repository",
 			checkReportedLockGone: true,
 			start: func(t *testing.T, ctx context.Context, clone, _ string) (heldGitProcess, string) {
+				t.Helper()
 				otherRemote, otherSource := setupTestRepo(t)
 				other := filepath.Join(t.TempDir(), "other")
 				run(t, filepath.Dir(other), "git", "clone", otherRemote, other)
@@ -1511,6 +1514,7 @@ func TestIntegrationRecoveryWithLiveGitProcess(t *testing.T) {
 			checkReportedLockGone: true,
 			checkFetchedRef:       true,
 			start: func(t *testing.T, ctx context.Context, clone, _ string) (heldGitProcess, string) {
+				t.Helper()
 				otherRemote, _ := setupTestRepo(t)
 				dest := filepath.Join(t.TempDir(), "other.git")
 				live := holdGitCommand(t, ctx, t.TempDir(), "clone", "--mirror", "--no-local", "--", otherRemote, dest)
@@ -1525,6 +1529,7 @@ func TestIntegrationRecoveryWithLiveGitProcess(t *testing.T) {
 			name:                  "live object reader",
 			checkReportedLockGone: true,
 			start: func(t *testing.T, ctx context.Context, clone, _ string) (heldGitProcess, string) {
+				t.Helper()
 				return holdGitObjectReader(t, ctx, clone), ""
 			},
 		},
@@ -1550,13 +1555,13 @@ func TestIntegrationRecoveryWithLiveGitProcess(t *testing.T) {
 			}
 			fetchErr := mgr.EnsureClone(ctx, "github", "github.com", "acme", "widget", remote)
 			if tc.fetchFails {
-				assert.Error(t, fetchErr)
+				require.Error(t, fetchErr)
 			} else {
 				require.NoError(t, fetchErr)
 			}
 			if tc.checkActiveLock {
 				_, err := os.Stat(activeLock)
-				assert.NoError(t, err)
+				require.NoError(t, err)
 			}
 			if tc.checkReportedLockGone {
 				assert.NoFileExists(t, lock)
@@ -1759,7 +1764,7 @@ func TestIntegrationEnsureCloneRecoversReportedLocks(t *testing.T) {
 				require.NoError(t, os.WriteFile(lock, nil, 0o644))
 				require.NoError(t, mgr.EnsureClone(ctx, "github", "github.com", "acme", "widget", remote))
 				_, err = gitsafe.Runner().Output(ctx, clone, "show-ref", "--verify", "refs/remotes/origin/obsolete")
-				assert.Error(t, err)
+				require.Error(t, err)
 				assert.NoFileExists(t, lock)
 				return
 			}

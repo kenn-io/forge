@@ -41,7 +41,7 @@ func WithFetchLockRecoveryLocked(ctx context.Context, dir string, fetch func(con
 func reportedRefLocks(dir string, err error) ([]string, bool) {
 	var locks []string
 	seen := make(map[string]bool)
-	for _, line := range strings.Split(err.Error(), "\n") {
+	for line := range strings.SplitSeq(err.Error(), "\n") {
 		var candidate string
 		if _, tail, ok := strings.Cut(line, "error: fetching ref refs/"); ok {
 			if ref, _, ok := strings.Cut(tail, " failed: reference already exists"); ok && ref != "" {

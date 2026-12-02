@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -23,42 +22,6 @@ import (
 	"go.kenn.io/forge/platform"
 	platformgithub "go.kenn.io/forge/platform/github"
 )
-
-func TestRelayRepositoryReportsOptionalReadTimeout(t *testing.T) { //nolint:paralleltest // Changes the background timeout.
-	shortenBackgroundResponseTimeout(t)
-	release := make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/releases") {
-			select {
-			case <-r.Context().Done():
-			case <-release:
-			}
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		if strings.HasSuffix(r.URL.Path, "/repos/acme/app") || strings.HasSuffix(r.URL.Path, "/repositories/1") {
-			_, _ = w.Write([]byte(`{"id":1,"name":"app","full_name":"acme/app","owner":{"login":"acme"}}`))
-		} else {
-			_, _ = w.Write([]byte(`[]`))
-		}
-	}))
-	t.Cleanup(server.Close)
-	t.Cleanup(func() { close(release) })
-	client, err := NewClient(testTokenSource("token"), "github.com", nil, nil, WithBaseURLForTesting(server.URL))
-	require.NoError(t, err)
-	database := openTestDB(t)
-	identity := db.RepoIdentity{Platform: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(1), Owner: "acme", Name: "app"}
-	_, err = reposeed.Seed(t.Context(), database, identity)
-	require.NoError(t, err)
-	repo := RepoRef{Owner: "acme", Name: "app", PlatformHost: "github.com", Key: identity.Key}
-	syncer := NewSyncer(map[string]Client{"github.com": client}, database, nil, []RepoRef{repo}, time.Minute, nil, testBudget(1000))
-	t.Cleanup(syncer.Stop)
-	err = syncer.refreshRelayHint(WithSyncBudget(withBackgroundResponseTimeout(t.Context())), activityrelay.Hint{Provider: "github", Host: "github.com", RepositoryID: 1, Target: activityrelay.Repository})
-	require.ErrorContains(t, err, "no provider response headers")
-	stored, err := database.GetRepoByIdentity(t.Context(), identity)
-	require.NoError(t, err)
-	require.Contains(t, stored.LastSyncError, "no provider response headers")
-}
 
 // relayStatuses forwards every published relay status so tests wait on the
 // exact transition they care about instead of polling.

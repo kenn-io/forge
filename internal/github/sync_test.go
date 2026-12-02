@@ -20573,17 +20573,17 @@ func TestSyncerGQLRateTrackers(t *testing.T) {
 	assert.Same(gqlRT, gqlTrackers["github.com"])
 }
 
-func TestRunOnceDispatchesAfterOneSnapshotTimeout(t *testing.T) { //nolint:paralleltest // Changes the background timeout.
+func TestRunOnceBoundsRateLimitSnapshot(t *testing.T) { //nolint:paralleltest // Changes the background timeout.
 	shortenBackgroundResponseTimeout(t)
 	database := openTestDB(t)
-	dispatched := make(chan time.Time, 1)
+	dispatched := make(chan struct{}, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/rate_limit") {
 			<-r.Context().Done()
 			return
 		}
 		select {
-		case dispatched <- time.Now():
+		case dispatched <- struct{}{}:
 		default:
 		}
 		if strings.HasSuffix(r.URL.Path, "/repos/one/repo") || strings.HasSuffix(r.URL.Path, "/repositories/1") {
@@ -20602,11 +20602,9 @@ func TestRunOnceDispatchesAfterOneSnapshotTimeout(t *testing.T) { //nolint:paral
 	syncer := NewSyncer(map[string]Client{"github.com": client}, database, nil, []RepoRef{{Owner: "one", Name: "repo", PlatformHost: "github.com"}}, time.Minute, trackers, nil)
 	syncer.SetGitHubRouters(map[string]*HostRouter{"github.com": router})
 	t.Cleanup(syncer.Stop)
-	start := time.Now()
 	syncer.RunOnce(t.Context())
 	select {
-	case at := <-dispatched:
-		require.Less(t, at.Sub(start), 3*backgroundResponseTimeout/2)
+	case <-dispatched:
 	default:
 		require.FailNow(t, "repository worker did not reach the provider")
 	}

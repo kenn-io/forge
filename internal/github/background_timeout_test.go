@@ -43,16 +43,31 @@ func TestBackgroundEntryPointsReturnAfterSilentGitHub(t *testing.T) { //nolint:p
 	for _, entry := range []string{"watched", "relay", "notifications"} {
 		t.Run(entry, func(t *testing.T) {
 			entered := make(chan struct{}, 2)
-			server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			release := make(chan struct{})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if entry == "relay" && !strings.HasSuffix(r.URL.Path, "/releases") {
+					w.Header().Set("Content-Type", "application/json")
+					if strings.HasSuffix(r.URL.Path, "/repos/acme/widget") || strings.HasSuffix(r.URL.Path, "/repositories/1") {
+						_, _ = w.Write([]byte(`{"id":1,"name":"widget","full_name":"acme/widget","owner":{"login":"acme"}}`))
+					} else {
+						_, _ = w.Write([]byte(`[]`))
+					}
+					return
+				}
 				select {
 				case entered <- struct{}{}:
 				default:
 				}
-				<-r.Context().Done()
+				select {
+				case <-r.Context().Done():
+				case <-release:
+				}
 			}))
 			t.Cleanup(server.Close)
+			t.Cleanup(func() { close(release) })
 			database := openTestDB(t)
-			_, err := reposeed.Seed(t.Context(), database, db.RepoIdentity{Platform: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(1), Owner: "acme", Name: "widget"})
+			identity := db.RepoIdentity{Platform: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(1), Owner: "acme", Name: "widget"}
+			_, err := reposeed.Seed(t.Context(), database, identity)
 			require.NoError(t, err)
 			client, err := NewClient(testTokenSource("token"), "github.com", nil, nil, WithBaseURLForTesting(server.URL))
 			require.NoError(t, err)
@@ -89,6 +104,10 @@ func TestBackgroundEntryPointsReturnAfterSilentGitHub(t *testing.T) { //nolint:p
 						require.FailNow(t, "relay request did not start")
 					}
 				}
+				stored, err := database.GetRepoByIdentity(t.Context(), identity)
+				require.NoError(t, err)
+				require.NotNil(t, stored)
+				require.Contains(t, stored.LastSyncError, "no provider response headers")
 			case "notifications":
 				err = syncer.RunNotificationSync(t.Context())
 				require.ErrorContains(t, err, "no provider response headers")

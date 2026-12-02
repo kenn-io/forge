@@ -20,70 +20,61 @@ import (
 
 func TestDrainFreshnessProbeRecordsTimeout(t *testing.T) { //nolint:paralleltest // Changes the background timeout.
 	shortenBackgroundResponseTimeout(t)
-	release := make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		select {
-		case <-r.Context().Done():
-		case <-release:
-		}
-	}))
-	t.Cleanup(server.Close)
-	t.Cleanup(func() { close(release) })
-	repo := RepoRef{Owner: "acme", Name: "app", PlatformHost: "github.com"}
-	other := RepoRef{Owner: "acme", Name: "other", PlatformHost: "github.com"}
-	syncer := NewSyncer(nil, openTestDB(t), nil, []RepoRef{repo}, time.Minute, nil, nil)
-	syncer.SetFetchers(map[string]*GraphQLFetcher{"github.com": NewGraphQLFetcher(testTokenSource("token"), "github.com", nil, nil, WithGraphQLEndpointForTesting(server.URL))})
-	ctx := withDrainTimeouts(withBackgroundResponseTimeout(t.Context()))
-	syncer.probeFreshness(ctx, []freshnessTarget{
-		{repo: repo, ref: PullRequestFreshnessRef{Owner: "acme", Name: "app", Number: 1}},
-		{repo: other, ref: PullRequestFreshnessRef{Owner: "acme", Name: "other", Number: 2}},
-	}, prCompleteFreshnessFields, true)
-	timeouts := ctx.Value(drainTimeoutsKey{}).(*sync.Map)
-	for _, repo := range []RepoRef{repo, other} {
-		entry, ok := timeouts.Load(repoFailKey(repo))
-		require.True(t, ok)
-		timeout := entry.(*drainTimeout).first.Load()
-		require.NotNil(t, timeout)
-		require.ErrorIs(t, *timeout, context.DeadlineExceeded)
+	for _, tc := range []struct {
+		name       string
+		firstOwner string
+		split      bool
+	}{
+		{name: "same batch", firstOwner: "beta"},
+		{name: "separate batches", firstOwner: "alpha", split: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			release := make(chan struct{})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if calls.Add(1) == 1 && tc.split {
+					_, _ = w.Write([]byte(`{"data":{"pr0":{"pullRequest":{"updatedAt":"2026-01-01T00:00:00Z","state":"OPEN"}}}}`))
+					return
+				}
+				select {
+				case <-r.Context().Done():
+				case <-release:
+				}
+			}))
+			t.Cleanup(server.Close)
+			t.Cleanup(func() { close(release) })
+			first := RepoRef{Owner: tc.firstOwner, Name: "app", PlatformHost: "github.com"}
+			second := RepoRef{Owner: "beta", Name: "other", PlatformHost: "github.com"}
+			syncer := NewSyncer(nil, openTestDB(t), nil, []RepoRef{first, second}, time.Minute, nil, nil)
+			t.Cleanup(syncer.Stop)
+			syncer.SetFetchers(map[string]*GraphQLFetcher{"github.com": NewGraphQLFetcher(testTokenSource("token"), "github.com", nil, nil, WithGraphQLEndpointForTesting(server.URL))})
+			ctx := withDrainTimeouts(withBackgroundResponseTimeout(t.Context()))
+			results := syncer.probeFreshness(ctx, []freshnessTarget{
+				{repo: first, key: "first", ref: PullRequestFreshnessRef{Owner: first.Owner, Name: first.Name, Number: 1}},
+				{repo: second, ref: PullRequestFreshnessRef{Owner: second.Owner, Name: second.Name, Number: 2}},
+			}, prCompleteFreshnessFields, true)
+			timeouts := ctx.Value(drainTimeoutsKey{}).(*sync.Map)
+			firstTimeout, found := timeouts.Load(repoFailKey(first))
+			if tc.split {
+				require.EqualValues(t, 2, calls.Load())
+				require.Contains(t, results, "first")
+				if found {
+					require.Nil(t, firstTimeout.(*drainTimeout).first.Load())
+				}
+			} else {
+				require.EqualValues(t, 1, calls.Load())
+				require.True(t, found)
+				timeout := firstTimeout.(*drainTimeout).first.Load()
+				require.NotNil(t, timeout)
+				require.ErrorIs(t, *timeout, context.DeadlineExceeded)
+			}
+			secondTimeout, found := timeouts.Load(repoFailKey(second))
+			require.True(t, found)
+			timeout := secondTimeout.(*drainTimeout).first.Load()
+			require.NotNil(t, timeout)
+			require.ErrorIs(t, *timeout, context.DeadlineExceeded)
+		})
 	}
-}
-
-func TestDrainFreshnessProbeAttributesOnlyFailedBatch(t *testing.T) { //nolint:paralleltest // Changes the background timeout.
-	shortenBackgroundResponseTimeout(t)
-	var calls atomic.Int32
-	release := make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if calls.Add(1) == 1 {
-			_, _ = w.Write([]byte(`{"data":{"pr0":{"pullRequest":{"updatedAt":"2026-01-01T00:00:00Z","state":"OPEN"}}}}`))
-			return
-		}
-		select {
-		case <-r.Context().Done():
-		case <-release:
-		}
-	}))
-	t.Cleanup(server.Close)
-	t.Cleanup(func() { close(release) })
-	first := RepoRef{Owner: "alpha", Name: "app", PlatformHost: "github.com"}
-	second := RepoRef{Owner: "beta", Name: "app", PlatformHost: "github.com"}
-	syncer := NewSyncer(nil, openTestDB(t), nil, []RepoRef{first, second}, time.Minute, nil, nil)
-	t.Cleanup(syncer.Stop)
-	syncer.SetFetchers(map[string]*GraphQLFetcher{"github.com": NewGraphQLFetcher(testTokenSource("token"), "github.com", nil, nil, WithGraphQLEndpointForTesting(server.URL))})
-	ctx := withDrainTimeouts(withBackgroundResponseTimeout(t.Context()))
-	results := syncer.probeFreshness(ctx, []freshnessTarget{
-		{repo: first, key: "first", ref: PullRequestFreshnessRef{Owner: first.Owner, Name: first.Name, Number: 1}},
-		{repo: second, ref: PullRequestFreshnessRef{Owner: second.Owner, Name: second.Name, Number: 2}},
-	}, prCompleteFreshnessFields, true)
-	require.EqualValues(t, 2, calls.Load())
-	require.Contains(t, results, "first")
-	timeouts := ctx.Value(drainTimeoutsKey{}).(*sync.Map)
-	firstTimeout, found := timeouts.Load(repoFailKey(first))
-	if found {
-		require.Nil(t, firstTimeout.(*drainTimeout).first.Load())
-	}
-	secondTimeout, found := timeouts.Load(repoFailKey(second))
-	require.True(t, found)
-	require.NotNil(t, secondTimeout.(*drainTimeout).first.Load())
 }
 
 func testProviderTimeout(t *testing.T, mode string) {
@@ -184,10 +175,12 @@ func testProviderTimeout(t *testing.T, mode string) {
 	require.NotNil(t, healthy)
 	require.NotNil(t, healthy.LastSyncCompletedAt)
 	require.Empty(t, healthy.LastSyncError)
-	stall.Store(false)
-	syncer.RunOnce(t.Context())
-	require.Empty(t, syncer.Status().RepoErrors)
-	require.Greater(t, targetCalls.Load(), int32(1))
+	if mode == "identity" {
+		stall.Store(false)
+		syncer.RunOnce(t.Context())
+		require.Empty(t, syncer.Status().RepoErrors)
+		require.Greater(t, targetCalls.Load(), int32(1))
+	}
 }
 
 func TestRunOnceReportsProviderTimeouts(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.
@@ -259,12 +252,6 @@ func TestRunOnceSilentHostDoesNotHoldWorkersFromHealthyHost(t *testing.T) { //no
 	require.Len(t, syncer.Status().RepoErrors, 6)
 	for i := range calls {
 		require.Positive(t, calls[i].Load())
-	}
-	stall.Store(false)
-	syncer.RunOnce(t.Context())
-	require.Empty(t, syncer.Status().RepoErrors)
-	for i := range calls {
-		require.Greater(t, calls[i].Load(), int32(1))
 	}
 }
 

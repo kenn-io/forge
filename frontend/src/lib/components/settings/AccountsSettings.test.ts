@@ -26,7 +26,15 @@ describe("AccountsSettings", () => {
 
   it("keeps Connect hidden for an account awaiting restart after reload", async () => {
     vi.mocked(listAccounts).mockResolvedValue({
-      accounts: [{ kind: "github", host: "github.com", ready: false, restartRequired: true, reason: "Restart Forge to use the connected token." }],
+      accounts: [
+        {
+          kind: "github",
+          host: "github.com",
+          ready: false,
+          restartRequired: true,
+          reason: "Restart Forge to use the connected token.",
+        },
+      ],
       githubSignIn: false,
     });
     render(AccountsSettings);
@@ -35,15 +43,23 @@ describe("AccountsSettings", () => {
   });
 
   it("shows restart guidance and controls only once after saving a token", async () => {
-    vi.mocked(listAccounts).mockResolvedValueOnce({
-      accounts: [{ kind: "github", host: "github.com", ready: false }],
-      githubSignIn: false,
-    }).mockResolvedValue({
-      accounts: [
-        { kind: "github", host: "github.com", ready: false, restartRequired: true, reason: "Restart Forge to use the connected token." },
-      ],
-      githubSignIn: false,
-    });
+    vi.mocked(listAccounts)
+      .mockResolvedValueOnce({
+        accounts: [{ kind: "github", host: "github.com", ready: false }],
+        githubSignIn: false,
+      })
+      .mockResolvedValue({
+        accounts: [
+          {
+            kind: "github",
+            host: "github.com",
+            ready: false,
+            restartRequired: true,
+            reason: "Restart Forge to use the connected token.",
+          },
+        ],
+        githubSignIn: false,
+      });
     vi.mocked(connectAccount).mockResolvedValue({
       kind: "github",
       host: "github.com",
@@ -64,9 +80,21 @@ describe("AccountsSettings", () => {
   });
 
   it("lets a saved account retry a transient host failure", async () => {
-    vi.mocked(listAccounts).mockResolvedValue({ accounts: [{ kind: "github", host: "github.com", ready: false, reason: "Host unavailable" }], githubSignIn: false });
-    vi.mocked(connectAccount).mockResolvedValue({ kind: "github", host: "github.com", login: "user-a", ready: false, reason: "Host unavailable" });
-    vi.mocked(retryAccounts).mockResolvedValue({ accounts: [{ kind: "github", host: "github.com", ready: true }], githubSignIn: false });
+    vi.mocked(listAccounts).mockResolvedValue({
+      accounts: [{ kind: "github", host: "github.com", ready: false, reason: "Host unavailable" }],
+      githubSignIn: false,
+    });
+    vi.mocked(connectAccount).mockResolvedValue({
+      kind: "github",
+      host: "github.com",
+      login: "user-a",
+      ready: false,
+      reason: "Host unavailable",
+    });
+    vi.mocked(retryAccounts).mockResolvedValue({
+      accounts: [{ kind: "github", host: "github.com", ready: true }],
+      githubSignIn: false,
+    });
     render(AccountsSettings);
     await fireEvent.click(await screen.findByRole("button", { name: "Connect" }));
     await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "example-token" } });

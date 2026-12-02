@@ -85,3 +85,32 @@ test("Closed loads bounded pages and reaches the end of the history", async ({ p
     .click();
   await expect.poll(() => viewport.evaluate((node) => node.scrollTop)).toBe(0);
 });
+
+test("Closed title search opens an unloaded pull request", async ({ page }) => {
+  await mockApi(page);
+  const template = mockPullFixture(42);
+  const rows = Array.from({ length: 401 }, (_, index) => ({
+    ...template,
+    ID: index + 1,
+    Number: index + 1,
+    Title: `Closed change ${index + 1}`,
+    State: "closed",
+  }));
+  await routeClosedPaging(page, "/api/v1/pulls", rows, (row, params) => {
+    const title = params.get("title_contains");
+    return title === null || row.Title.includes(title);
+  });
+  await page.goto("/pulls");
+  const trigger = page.locator(".compact-filter-menu .kit-filter-dropdown__btn");
+  await trigger.click();
+  await page.locator(".kit-filter-dropdown__panel").getByRole("button", { name: "Closed", exact: true }).click();
+  await trigger.click();
+  await expect(page.locator(".list-count-chip")).toHaveText("200+ PRs");
+
+  await page.keyboard.press("Meta+K");
+  const dialog = page.getByRole("dialog", { name: "Command palette" });
+  await dialog.getByRole("textbox", { name: "Search command palette" }).fill("Closed change 201");
+  await dialog.locator(".palette-row", { hasText: "Closed change 201" }).click();
+  await expect(page).toHaveURL(/\/pulls\/github\/acme\/widgets\/201$/);
+
+});

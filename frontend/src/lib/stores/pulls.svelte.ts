@@ -813,6 +813,16 @@ export function createPullsStore(opts: PullsStoreOptions) {
     return paging.isLoadingMore();
   }
 
+  function searchTitlesEffect(title: string) {
+    const { limit: _limit, offset: _offset, ...query } = listQuery(activeListParams);
+    return executeGeneratedApiRequest("GET /pulls title search", (client, signal) =>
+      client.PullRequestsService.listPulls({ ...query, title_contains: title, limit: 10 }, { signal }),
+    ).pipe(
+      retryIdempotentRead,
+      Effect.map((result) => result ?? []),
+    );
+  }
+
   function loadPullsEffect(params: PullsParams | undefined = activeListParams, options?: { submitted?: boolean }) {
     const query = listQuery(params);
     const reportEmpty = options?.submitted ? emptySearch.submission(query.q) : undefined;
@@ -938,6 +948,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
     loadMorePulls,
     loadPullsEffect,
     reconcilePullsEffect,
+    searchTitlesEffect,
     fetchSinglePull,
     invalidatePullRefresh,
   };

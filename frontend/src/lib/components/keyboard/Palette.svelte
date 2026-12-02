@@ -19,6 +19,7 @@
   import type { DocsAPI } from "../../api/docs/api.js";
   import type { BodySnippet } from "../../api/docs/types.js";
   import { docsHref } from "../../api/docs/route.js";
+  import { apiErrorMessage } from "../../api/runtime.js";
   import {
     closePalette,
     isPaletteOpen,
@@ -54,7 +55,7 @@
   // in typing.
   const SEMANTIC_SEARCH_DEBOUNCE_MS = 300;
   const SEARCH_MODE_OPTIONS = [
-    { value: "text", label: "Title", title: "Match loaded titles" },
+    { value: "text", label: "Title" },
     { value: "meaning", label: "Meaning", title: "Rank titles, descriptions, and comments by meaning" },
   ];
 
@@ -70,6 +71,10 @@
 
   type SemanticSearchResult =
     | ({ ok: true } & SemanticMatches)
+    | { ok: false; error: string };
+
+  type TitleSearchResult =
+    | { ok: true; pulls: PullRequest[] }
     | { ok: false; error: string };
 
   type DocsSearchResult =
@@ -104,11 +109,25 @@
   let searchMode = $state<PaletteSearchMode>(readSearchMode());
   let semanticResult = $state<SemanticSearchResult | null>(null);
   let semanticLoading = $state(false);
+  let titleResult = $state<TitleSearchResult | null>(null);
+  let titleLoading = $state(false);
   let inputEl = $state<HTMLInputElement | undefined>();
   const runtime = getAppRuntime();
 
   const parsed = $derived(parsePaletteQuery(query));
   const semanticQuery = $derived(semanticQueryFor(searchMode, parsed));
+  // A capped PR list holds only its first pages, so title matches come from
+  // the server with the list's search and filters.
+  const titleQuery = $derived(
+    stores &&
+      isPaletteOpen() &&
+      searchMode === "text" &&
+      (parsed.scope === "all" || parsed.scope === "pr") &&
+      parsed.query !== "" &&
+      stores.pulls.isListCapped()
+      ? parsed.query
+      : null,
+  );
 
   // Hydrate the recents snapshot once per palette open: prune stale entries
   // (>30 days) first, then capture the post-prune state. We deliberately don't
@@ -147,12 +166,17 @@
   const modeFeedbackCount = $derived(
     (modeLoading ? 1 : 0) +
       (docsResult?.ok === false ? 1 : 0) +
-      (semanticLoading || semanticResult?.ok === false ? 1 : 0),
+      (semanticLoading || semanticResult?.ok === false ? 1 : 0) +
+      (titleLoading || titleResult?.ok === false ? 1 : 0),
   );
   // Meaning mode replaces the title matches with the server's ranking, best
   // first; commands and docs keep matching locally.
   const shownPulls = $derived<PullRequest[]>(
-    semanticQuery === null ? grouped.pulls : semanticResult?.ok ? semanticResult.pulls : [],
+    semanticQuery !== null
+      ? semanticResult?.ok ? semanticResult.pulls : []
+      : titleQuery !== null
+        ? titleResult?.ok ? titleResult.pulls : []
+        : grouped.pulls,
   );
   const shownIssues = $derived<Issue[]>(
     semanticQuery === null ? grouped.issues : semanticResult?.ok ? semanticResult.issues : [],
@@ -190,6 +214,43 @@
         safeContext: { queryLength: semantic.query.length, scope: semantic.scope },
         onFailure: (failure) => {
           semanticResult = { ok: false, error: semanticFailureMessage(failure) };
+        },
+      },
+    ));
+    return execution.interrupt;
+  });
+
+  $effect(() => {
+    const title = titleQuery;
+    const pullStore = stores?.pulls;
+    if (title === null || !pullStore) {
+      titleResult = null;
+      titleLoading = false;
+      return;
+    }
+
+    titleResult = null;
+    titleLoading = true;
+    const execution = untrack(() => runtime.runCommand(
+      Effect.sleep(`${MODE_SEARCH_DEBOUNCE_MS} millis`).pipe(
+        Effect.andThen(pullStore.searchTitlesEffect(title)),
+        Effect.tap((pulls) => Effect.sync(() => {
+          titleResult = { ok: true, pulls };
+        })),
+        Effect.ensuring(Effect.sync(() => {
+          titleLoading = false;
+        })),
+      ),
+      {
+        operation: "search pull request titles",
+        safeContext: { queryLength: title.length },
+        onFailure: (failure) => {
+          titleResult = {
+            ok: false,
+            error: failure._tag === "ApiProblemError"
+              ? apiErrorMessage(failure.problem, "Title search failed")
+              : "Could not reach Forge",
+          };
         },
       },
     ));
@@ -627,6 +688,16 @@
             <div class="palette-group">
               <div class="palette-group-header">Pull requests and issues</div>
               <div class="palette-row palette-row-disabled palette-row-wrap">{semanticResult.error}</div>
+            </div>
+          {:else if titleLoading}
+            <div class="palette-group">
+              <div class="palette-group-header">Pull requests</div>
+              <div class="palette-row palette-row-disabled">Searching pull requests...</div>
+            </div>
+          {:else if titleResult?.ok === false}
+            <div class="palette-group">
+              <div class="palette-group-header">Pull requests</div>
+              <div class="palette-row palette-row-disabled palette-row-wrap">{titleResult.error}</div>
             </div>
           {/if}
           {#if shownPulls.length > 0}

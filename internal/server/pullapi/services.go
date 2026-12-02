@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/server/workspaceapi"
 	"go.kenn.io/forge/platform"
+	"golang.org/x/text/cases"
 )
 
 // ProviderSource supplies hub-owned pull data without spoke-local
@@ -37,6 +38,7 @@ type ListQuery struct {
 	InvolvesMe    bool
 	Unassigned    bool
 	Text          string
+	TitleContains string
 	Semantic      bool
 	Limit         int
 	Offset        int
@@ -94,10 +96,50 @@ func (s *Handler) ListService(ctx context.Context, req ListQuery) ([]MergeReques
 	var rows []MergeRequestResponse
 	var err error
 	if s.providerSource != nil {
-		// The hub cannot see this server's workspaces, so has_workspace and no_workspace
-		// apply to its rows here, after its limit.
+		// The hub cannot see this server's workspaces, so filter before slicing.
 		var workspaceAttributes []string
 		req.Attributes, workspaceAttributes = SplitWorkspaceAttributes(req.Attributes)
+		if (len(workspaceAttributes) > 0 && req.Limit > 0) || req.TitleContains != "" {
+			limit, skip := req.Limit, max(req.Offset, 0)
+			fold := cases.Fold()
+			title := fold.String(req.TitleContains)
+			req.Limit, req.Offset = 200, 0
+			var matches []MergeRequestResponse
+			for {
+				page, err := s.providerSource.ListPulls(ctx, req)
+				if err != nil {
+					return nil, err
+				}
+				rows, err := s.overlayLocalWorkspaces(page, subjects)
+				if err != nil {
+					return nil, err
+				}
+				for _, row := range rows {
+					if !strings.Contains(fold.String(row.Title), title) {
+						continue
+					}
+					attribute := "no_workspace"
+					if row.Workspace != nil {
+						attribute = "has_workspace"
+					}
+					if len(workspaceAttributes) > 0 && !slices.Contains(workspaceAttributes, attribute) {
+						continue
+					}
+					if skip > 0 {
+						skip--
+						continue
+					}
+					matches = append(matches, row)
+					if limit > 0 && len(matches) == limit {
+						return matches, nil
+					}
+				}
+				if len(page) < req.Limit {
+					return matches, nil
+				}
+				req.Offset += len(page)
+			}
+		}
 		rows, err = s.providerSource.ListPulls(ctx, req)
 		if err != nil {
 			return nil, err
@@ -147,7 +189,7 @@ func (s *Handler) ListProviderService(
 		Repo: req.Repo, State: req.State,
 		Starred: req.Starred, InvolvesMe: req.InvolvesMe, Unassigned: req.Unassigned,
 		NotInvolvesMe: req.NotInvolvesMe, Assigned: req.Assigned,
-		Numbers: req.Numbers, Q: req.Text, Semantic: req.Semantic, Label: req.Label, Labels: req.Labels, ExcludeLabels: req.ExcludeLabels,
+		Numbers: req.Numbers, Q: req.Text, TitleContains: req.TitleContains, Semantic: req.Semantic, Label: req.Label, Labels: req.Labels, ExcludeLabels: req.ExcludeLabels,
 		Attributes: req.Attributes, Limit: req.Limit, Offset: req.Offset,
 	}, nil)
 	if err != nil {

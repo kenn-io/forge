@@ -3,6 +3,7 @@ package pullapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"sync"
 	"testing"
@@ -593,4 +594,124 @@ func TestApplyConfigCanRaceWithMidStackReads(t *testing.T) {
 	wg.Wait()
 	handler.ApplyConfig(ConfigSnapshot{AllowMidStackMerges: true})
 	assert.True(t, handler.allowMidStackMerges())
+}
+
+type limitedPullSource struct {
+	stubPullProviderSource
+	queries []ListQuery
+}
+
+func (s *limitedPullSource) ListPulls(_ context.Context, q ListQuery) ([]MergeRequestResponse, error) {
+	s.queries = append(s.queries, q)
+	rows := s.rows[min(q.Offset, len(s.rows)):]
+	if q.Limit > 0 && q.Limit < len(rows) {
+		rows = rows[:q.Limit]
+	}
+	return rows, nil
+}
+
+func TestSpokeWorkspaceFilterAcrossPages(t *testing.T) {
+	repo := httpapi.RepoRefResponse{Provider: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(1001)}
+	source := &limitedPullSource{}
+	for i := 1; i <= 405; i++ {
+		source.rows = append(source.rows, MergeRequestResponse{Number: i, Repo: repo})
+	}
+	subjects := map[db.WorkspaceSubjectKey]workspaceapi.SubjectActivity{}
+	for _, number := range []int{1, 201, 202, 401} {
+		key := db.WorkspaceSubjectKey{RepoID: 7, ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: number}
+		subjects[key] = workspaceapi.SubjectActivity{Subject: db.WorkspaceSubjectMetadata{Key: key, Platform: "github", PlatformHost: "github.com", RepoKey: repo.Key}, Workspace: workspaceapi.WorkspaceRef{ID: "workspace", Status: "ready"}}
+	}
+	h := New(Deps{ProviderSource: source, WorkspaceSubjects: func(context.Context) (workspaceapi.WorkspaceSubjectSnapshot, error) {
+		return workspaceapi.WorkspaceSubjectSnapshot{Subjects: subjects}, nil
+	}})
+	for _, tc := range []struct {
+		attribute     string
+		offset, limit int
+		want          []int
+	}{
+		{"has_workspace", 1, 2, []int{201, 202}},
+		{"has_workspace,has_workspace", 1, 2, []int{201, 202}},
+		{"no_workspace", 197, 3, []int{199, 200, 203}},
+	} {
+		t.Run(tc.attribute+fmt.Sprint(tc.offset, "-", tc.limit), func(t *testing.T) {
+			source.queries = nil
+			rows, err := h.ListService(t.Context(), ListQuery{State: "open", Attributes: tc.attribute, Offset: tc.offset, Limit: tc.limit})
+			require.NoError(t, err)
+			numbers := make([]int, len(rows))
+			for i, row := range rows {
+				numbers[i] = row.Number
+			}
+			require.Equal(t, tc.want, numbers)
+			require.GreaterOrEqual(t, len(source.queries), 2)
+			for i, q := range source.queries {
+				require.Equal(t, 200, q.Limit)
+				require.Equal(t, i*200, q.Offset)
+			}
+		})
+	}
+}
+
+func TestSpokeTitleFilterBeforeLimit(t *testing.T) {
+	source := &limitedPullSource{}
+	for i := 1; i <= 205; i++ {
+		title := "ordinary"
+		if i == 201 || i == 203 {
+			title = "Straße repair"
+		}
+		source.rows = append(source.rows, MergeRequestResponse{Number: i, Title: title})
+	}
+	h := New(Deps{ProviderSource: source})
+	rows, err := h.ListService(t.Context(), ListQuery{TitleContains: "STRASSE", Limit: 1, Offset: 1})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, 203, rows[0].Number)
+	require.Len(t, source.queries, 2)
+	require.Equal(t, 200, source.queries[1].Offset)
+}
+
+func TestSpokeTitleAndWorkspaceFilterBeforeLimit(t *testing.T) {
+	repo := httpapi.RepoRefResponse{Provider: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(1001)}
+	source := &limitedPullSource{}
+	subjects := map[db.WorkspaceSubjectKey]workspaceapi.SubjectActivity{}
+	for i := 1; i <= 12; i++ {
+		source.rows = append(source.rows, MergeRequestResponse{Number: i, Repo: repo, Title: "matching title"})
+		if i <= 10 {
+			key := db.WorkspaceSubjectKey{RepoID: 7, ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: i}
+			subjects[key] = workspaceapi.SubjectActivity{Subject: db.WorkspaceSubjectMetadata{Key: key, Platform: "github", PlatformHost: "github.com", RepoKey: repo.Key}, Workspace: workspaceapi.WorkspaceRef{ID: "workspace", Status: "ready"}}
+		}
+	}
+	h := New(Deps{ProviderSource: source, WorkspaceSubjects: func(context.Context) (workspaceapi.WorkspaceSubjectSnapshot, error) {
+		return workspaceapi.WorkspaceSubjectSnapshot{Subjects: subjects}, nil
+	}})
+	for _, state := range []string{"closed", "all"} {
+		for offset := range 2 {
+			rows, err := h.ListService(t.Context(), ListQuery{State: state, Attributes: "no_workspace", TitleContains: "MATCHING", Limit: 1, Offset: offset})
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			require.Equal(t, 11+offset, rows[0].Number)
+		}
+	}
+}
+
+func TestListPullsTitleContainsBeforeLimit(t *testing.T) {
+	t.Parallel()
+	database := dbtest.Open(t)
+	identity := db.GitHubRepoIdentity("github.com", "acme", "example")
+	identity.Key = platform.RepositoryIDKey(1)
+	repoID, err := reposeed.Seed(t.Context(), database, identity)
+	require.NoError(t, err)
+	now := time.Now().UTC()
+	for i := 1; i <= 12; i++ {
+		title := "ordinary change"
+		if i == 12 {
+			title = "Rare fix"
+		}
+		_, err = database.UpsertMergeRequest(t.Context(), &db.MergeRequest{RepoID: repoID, PlatformID: int64(i), Number: i, Title: title, Author: "rare", State: db.MergeRequestStateOpen, CreatedAt: now, UpdatedAt: now, LastActivityAt: now.Add(-time.Duration(i) * time.Second)})
+		require.NoError(t, err)
+	}
+	handler := New(Deps{DB: database, Resolver: httpapi.NewRepositoryResolver(httpapi.RepositoryResolverDeps{DB: database})})
+	result, err := handler.listPulls(t.Context(), &listPullsInput{State: "open", TitleContains: "RARE", Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, result.Body, 1)
+	require.Equal(t, 12, result.Body[0].Number)
 }

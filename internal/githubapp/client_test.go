@@ -153,6 +153,8 @@ func TestStatusErrorRetryDeadline(t *testing.T) {
 	rateResetHeader := make(http.Header)
 	rateResetHeader.Set("X-RateLimit-Reset", strconv.FormatInt(now.Add(10*time.Minute).Unix(), 10))
 	rateResetHeader.Set("X-RateLimit-Remaining", "0")
+	negativeRetryAfterHeader := rateResetHeader.Clone()
+	negativeRetryAfterHeader.Set("Retry-After", "-90")
 	unrelatedResetHeader := make(http.Header)
 	unrelatedResetHeader.Set("X-RateLimit-Reset", strconv.FormatInt(now.Add(10*time.Minute).Unix(), 10))
 	unrelatedResetHeader.Set("X-RateLimit-Remaining", "4999")
@@ -165,6 +167,16 @@ func TestStatusErrorRetryDeadline(t *testing.T) {
 			name:   "retry after seconds",
 			header: http.Header{"Retry-After": {"90"}},
 			want:   now.Add(90 * time.Second),
+		},
+		{
+			name:   "retry after date",
+			header: http.Header{"Retry-After": {now.Add(time.Hour).Format(http.TimeFormat)}},
+			want:   now.Add(time.Hour),
+		},
+		{
+			name:   "negative retry after takes precedence over rate limit reset",
+			header: negativeRetryAfterHeader,
+			want:   now.Add(-90 * time.Second),
 		},
 		{
 			name:   "rate limit reset",

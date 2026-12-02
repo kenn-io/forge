@@ -23,7 +23,7 @@ func TestMCPListActivityPreservesCommitAuthorAndActor(t *testing.T) {
 		Author: "integrator", MetadataJSON: `{"commit_author":"original-login"}`,
 		CreatedAt: time.Now().UTC(), DedupeKey: "original-author",
 	}, {
-		MergeRequestID: mrID, EventType: "commit", Author: "before",
+		MergeRequestID: mrID, EventType: "commit", Summary: "abcdef1234567890abcdef1234567890abcdef12", Author: "before",
 		CreatedAt: cut.Add(-time.Hour), DedupeKey: "before",
 	}}))
 	//nolint:forbidigo // Exercise a negative offset through MCP.

@@ -451,20 +451,12 @@ func currentConfig(cfg *config.Config) func(context.Context, func(*config.Config
 	return func(_ context.Context, fn func(*config.Config) error) error { return fn(cfg) }
 }
 
-func TestValidateGitHubAccountUsesOneIdentityLookup(t *testing.T) {
-	calls := &atomic.Int32{}
-	var token string
-	recovery := &providerHostRecovery{resolver: scriptedIdentityResolver{calls: calls, token: &token}}
-	_, err := recovery.validateAccount(t.Context(), &config.Config{}, "github", "github.com", "example-token")
-	require.NoError(t, err)
-	require.Equal(t, int32(1), calls.Load())
-	require.Equal(t, "example-token", token)
-}
-
 func TestValidateGitHubAccountChecksRunningIdentity(t *testing.T) {
 	key := tokenauth.Key{Platform: "github", Host: "github.com"}
 	routes := &gitStartup{githubRoutes: map[tokenauth.Key]gitCredentialRoute{}}
-	recovery := &providerHostRecovery{resolver: scriptedIdentityResolver{calls: &atomic.Int32{}}, git: routes}
+	calls := &atomic.Int32{}
+	var token string
+	recovery := &providerHostRecovery{resolver: scriptedIdentityResolver{calls: calls, token: &token}, git: routes}
 	for _, tc := range []struct {
 		name      string
 		principal string
@@ -475,8 +467,15 @@ func TestValidateGitHubAccountChecksRunningIdentity(t *testing.T) {
 		{name: "different account", principal: "user:8", wantError: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			routes.githubRoutes[key] = gitCredentialRoute{identityBound: true, writeIdentity: github.IdentityKey{Host: "github.com", Principal: tc.principal}}
-			_, err := recovery.validateGitHubAccount(t.Context(), "github.com", "example-token")
+			identity := github.IdentityKey{}
+			if tc.principal != "" {
+				identity = github.IdentityKey{Host: "github.com", Principal: tc.principal}
+			}
+			routes.githubRoutes[key] = gitCredentialRoute{identityBound: true, writeIdentity: identity}
+			calls.Store(0)
+			_, err := recovery.validateAccount(t.Context(), &config.Config{}, "github", "github.com", "example-token")
+			require.Equal(t, int32(1), calls.Load())
+			require.Equal(t, "example-token", token)
 			if tc.wantError {
 				require.ErrorContains(t, err, "different GitHub account")
 			} else {
@@ -500,16 +499,8 @@ func TestLateProviderCredentialRoute(t *testing.T) {
 	token, err := routes.SourceForRepo("forgejo", host, "team", "project").Token(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, "example-token", token)
-}
-
-func TestLateProviderAmbiguousFallback(t *testing.T) {
-	t.Setenv("FORGE_LATE_TOKEN", "example-token")
 	t.Setenv("FORGE_OTHER_TOKEN", "other-token")
-	const host = "code.example.org"
-	set := tokenauth.NewSourceSet(tokenauth.Options{})
-	routes, err := buildGitStartup(&config.Config{}, set)
-	require.NoError(t, err)
-	cfg := &config.Config{Platforms: []config.PlatformConfig{{Type: "forgejo", Host: host, TokenEnv: "FORGE_LATE_TOKEN"}, {Type: "gitlab", Host: host, TokenEnv: "FORGE_OTHER_TOKEN"}}}
+	cfg = &config.Config{Platforms: []config.PlatformConfig{{Type: "forgejo", Host: host, TokenEnv: "FORGE_LATE_TOKEN"}, {Type: "gitlab", Host: host, TokenEnv: "FORGE_OTHER_TOKEN"}}}
 	routes.ApplyProviderConfig(cfg, set, "forgejo", host)
 	routes.ApplyProviderConfig(cfg, set, "gitlab", host)
 	other, err := routes.SourceForRepo("gitlab", host, "team", "project").Token(t.Context())

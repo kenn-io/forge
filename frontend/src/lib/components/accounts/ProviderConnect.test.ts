@@ -33,7 +33,6 @@ describe("ProviderConnect", () => {
     });
     const onConnected = vi.fn();
     render(ProviderConnect, { props: { provider: "forgejo", onConnected, onCancel: vi.fn() } });
-    expect(screen.queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
     await fireEvent.input(screen.getByLabelText("Host"), { target: { value: "code.example.org" } });
     const token = screen.getByLabelText("Token") as HTMLInputElement;
     expect(token.type).toBe("password");

@@ -28,15 +28,15 @@ describe("ProviderReadinessStep", () => {
     vi.resetAllMocks();
     vi.mocked(listAccounts).mockResolvedValue({ accounts: [], githubSignIn: false });
   });
-  it("offers App access and personal connection together", async () => {
+  it.each([false, true])("offers App access with credential=%s", async (credential) => {
     vi.mocked(listAccounts).mockResolvedValueOnce({
-      accounts: [{ kind: "github", host: "github.com", ready: true, credential: false }],
+      accounts: [{ kind: "github", host: "github.com", ready: true, credential }],
       githubSignIn: false,
     });
     render(ProviderReadinessStep, { props: { ...callbacks, tooling } });
     const row = screen.getByText("GitHub", { selector: "strong" }).closest('[role="listitem"]')!;
     await within(row).findByRole("button", { name: "Choose repositories" });
-    expect(within(row).getByRole("button", { name: "Connect" })).toBeTruthy();
+    expect(Boolean(within(row).queryByRole("button", { name: "Connect" }))).toBe(!credential);
   });
   it("keeps readiness and restart guidance until restart for App-backed and unavailable hosts", async () => {
     for (const ready of [true, false]) {
@@ -66,16 +66,6 @@ describe("ProviderReadinessStep", () => {
       expect(onCheckAgain).not.toHaveBeenCalled();
       view.unmount();
     }
-  });
-  it("hides Connect for a working token", async () => {
-    vi.mocked(listAccounts).mockResolvedValueOnce({
-      accounts: [{ kind: "github", host: "github.com", ready: true, credential: true }],
-      githubSignIn: false,
-    });
-    render(ProviderReadinessStep, { props: { ...callbacks, tooling } });
-    const row = screen.getByText("GitHub", { selector: "strong" }).closest('[role="listitem"]')!;
-    await within(row).findByRole("button", { name: "Choose repositories" });
-    expect(within(row).queryByRole("button", { name: "Connect" })).toBeNull();
   });
   it("refreshes a saved account after its host starts", async () => {
     vi.mocked(listAccounts)
@@ -132,16 +122,6 @@ describe("ProviderReadinessStep", () => {
     expect(within(row).getByText(/code.example.org/)).toBeTruthy();
   });
 
-  it("lets a signed in GitHub user continue", () => {
-    render(ProviderReadinessStep, {
-      props: {
-        ...callbacks,
-        tooling: { ...tooling, gh: { available: true, authenticated: true, host: "github.com", user: "user-a" } },
-      },
-    });
-    expect(screen.getByRole("button", { name: "Continue with GitHub" })).toBeTruthy();
-  });
-
   it("selects repositories separately for each connected host", async () => {
     vi.mocked(listAccounts).mockResolvedValueOnce({
       accounts: [
@@ -164,36 +144,20 @@ describe("ProviderReadinessStep", () => {
     }
   });
 
-  it("offers host-specific sign-in for an unauthenticated GitHub Enterprise host", async () => {
+  it.each([
+    { name: "unready host", available: true, accounts: [], hint: true },
+    { name: "another host ready", available: true, accounts: [{ kind: "github", host: "github.com", ready: true, credential: true }, { kind: "github", host: "ghe.example.org", ready: false, credential: false }], hint: true },
+    { name: "CLI unavailable", available: false, accounts: [], hint: false },
+    { name: "host ready", available: true, accounts: [{ kind: "github", host: "ghe.example.org", ready: true, credential: true }], hint: false },
+  ])("shows Enterprise sign-in guidance for $name", async ({ available, accounts, hint }) => {
+    vi.mocked(listAccounts).mockResolvedValueOnce({ accounts, githubSignIn: false });
     render(ProviderReadinessStep, {
-      props: {
-        ...callbacks,
-        tooling: { ...tooling, gh: { available: true, authenticated: false, host: "ghe.example.org" } },
-      },
+      props: { ...callbacks, tooling: { ...tooling, gh: { available, authenticated: false, host: "ghe.example.org" } } },
     });
-    expect(screen.getByText(/For ghe.example.org/).textContent).toContain("gh auth login --hostname ghe.example.org");
-  });
-
-  it("keeps Enterprise sign-in guidance when a GitHub.com token is ready", async () => {
-    vi.mocked(listAccounts).mockResolvedValueOnce({
-      accounts: [
-        { kind: "github", host: "github.com", ready: true, credential: true },
-        { kind: "github", host: "ghe.example.org", ready: false, credential: false },
-      ],
-      githubSignIn: false,
-    });
-    render(ProviderReadinessStep, {
-      props: {
-        ...callbacks,
-        tooling: {
-          ...tooling,
-          gh: { available: true, authenticated: false, host: "ghe.example.org" },
-          github_token: { source: "config", ready: true },
-        },
-      },
-    });
-    await screen.findByRole("button", { name: "Choose repositories" });
-    expect(screen.getByText(/For ghe.example.org/).textContent).toContain("gh auth login --hostname ghe.example.org");
+    await waitFor(() => expect(listAccounts).toHaveBeenCalled());
+    if (accounts.some((account) => account.ready)) await screen.findByRole("button", { name: "Choose repositories" });
+    if (hint) expect(screen.getByText(/For ghe.example.org/).textContent).toContain("gh auth login --hostname ghe.example.org");
+    else expect(screen.queryByText(/For ghe.example.org/)).toBeNull();
   });
 
   it("explains how to recover a rejected configured token", () => {
@@ -203,7 +167,7 @@ describe("ProviderReadinessStep", () => {
         tooling: {
           ...tooling,
           gh: { available: true, authenticated: false, host: "ghe.example.org" },
-          github_token: { source: "config", ready: false },
+          github_token: { source: "EXAMPLE_TOKEN", ready: false },
         },
       },
     });
@@ -211,28 +175,4 @@ describe("ProviderReadinessStep", () => {
     expect(screen.queryByText(/gh auth login/)).toBeNull();
   });
 
-  it("does not suggest an unavailable GitHub CLI", () => {
-    render(ProviderReadinessStep, {
-      props: {
-        ...callbacks,
-        tooling: { ...tooling, gh: { available: false, authenticated: false, host: "ghe.example.org" } },
-      },
-    });
-    expect(screen.queryByText(/For ghe.example.org/)).toBeNull();
-  });
-
-  it("does not suggest signing in to an already ready Enterprise host", async () => {
-    vi.mocked(listAccounts).mockResolvedValueOnce({
-      accounts: [{ kind: "github", host: "ghe.example.org", ready: true, credential: true }],
-      githubSignIn: false,
-    });
-    render(ProviderReadinessStep, {
-      props: {
-        ...callbacks,
-        tooling: { ...tooling, gh: { available: true, authenticated: false, host: "ghe.example.org" } },
-      },
-    });
-    await screen.findByText("ghe.example.org");
-    expect(screen.queryByText(/For ghe.example.org/)).toBeNull();
-  });
 });

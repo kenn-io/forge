@@ -122,9 +122,7 @@ func TestAdoptProviderHost(t *testing.T) {
 	require.True(t, snapshot.RestartRequiredFor(&changed))
 	require.True(t, snapshot.AdoptProviderHost(&changed, "gitea", "git.example.org"))
 	require.False(t, snapshot.RestartRequiredFor(&changed))
-}
 
-func TestAdoptProviderHostRejectsGitHubAppTopologyChange(t *testing.T) {
 	plain := &config.Config{Repos: []config.Repo{{Owner: "team", Name: "project"}}}
 	withApp := CloneReloadedConfig(plain)
 	withApp.GitHubApps = []config.GitHubAppConfig{{Host: "github.com", AppID: 1, PrivateKeyPath: "/keys/app.pem", InstallationID: 2, InstallationAccount: "team", RepositorySelection: "all"}}

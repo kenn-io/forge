@@ -404,7 +404,7 @@ describe("OnboardingFlow", () => {
       const request = input instanceof Request ? input : new Request(input, init);
       if (new URL(request.url).pathname === "/api/v1/tooling-status") {
         refreshes++;
-        return respond(mocks.tooling.value);
+        return respond({ ...mocks.tooling.value, gh: { available: true, authenticated: true, host: "github.com", user: "user-a" } });
       }
       return fetch(input, init);
     });
@@ -425,7 +425,7 @@ describe("OnboardingFlow", () => {
     vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
       const request = input instanceof Request ? input : new Request(input, init);
       if (new URL(request.url).pathname === "/api/v1/accounts") {
-        return respond({ accounts: [{ kind: "forgejo", host: "code.example.org", ready: true }], githubSignIn: false });
+        return respond({ accounts: [{ kind: "forgejo", host: "code.example.org", ready: true, credential: true }], githubSignIn: false });
       }
       return fetch(input, init);
     });

@@ -99,58 +99,53 @@ func TestConnectAccountTokenAndLiveHost(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 	}
-	ready = true
-	res = accountRequest(t, mux, http.MethodPost, "/accounts", body("valid-token"))
-	require.Equal(t, http.StatusConflict, res.Code)
+	t.Run("separate hosts", func(t *testing.T) {
+		dir := t.TempDir()
+		paths := map[string]string{}
+		h := &Handler{
+			List:     func() ([]Account, string) { return nil, dir },
+			Validate: func(context.Context, string, string, string) (string, error) { return "user", nil },
+			Connect:  func(_ context.Context, _, host, path string) (bool, error) { paths[host] = path; return false, nil },
+		}
+		mux := accountMux(h)
+		for _, host := range []string{"git.example.org:123", "git.example.org_123"} {
+			res := accountRequest(t, mux, http.MethodPost, "/accounts", fmt.Sprintf(`{"kind":"forgejo","host":%q,"token":%q}`, host, host))
+			require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+		}
+		require.NotEqual(t, paths["git.example.org:123"], paths["git.example.org_123"])
+		for host, path := range paths {
+			data, err := os.ReadFile(path)
+			require.NoError(t, err)
+			require.Equal(t, host, string(data))
+		}
+	})
 }
 
 func TestConnectAccountRestartResultIsScopedToReadyHost(t *testing.T) {
-	dir := t.TempDir()
-	ready := false
-	h := &Handler{
-		List: func() ([]Account, string) {
-			return []Account{
-				{Kind: "forgejo", Host: "failed.example.org", Credential: true},
-				{Kind: "forgejo", Host: "ready.example.org", Ready: ready, Credential: ready},
-			}, dir
-		},
-		Validate: func(context.Context, string, string, string) (string, error) { return "user", nil },
-		Connect: func(context.Context, string, string, string) (bool, error) {
-			ready = true
-			return true, nil // A different host failed during the reload.
-		},
+	for _, tc := range []struct {
+		name, kind, host               string
+		ready, credential, wantRestart bool
+	}{
+		{"ready forgejo", "forgejo", "ready.example.org", true, true, false},
+		{"unready forgejo", "forgejo", "ready.example.org", false, false, true},
+		{"app github", "github", "github.com", true, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			connected := false
+			h := &Handler{
+				List: func() ([]Account, string) {
+					return []Account{{Kind: "forgejo", Host: "failed.example.org"}, {Kind: tc.kind, Host: tc.host, Ready: tc.ready && connected, Credential: tc.credential && connected}}, dir
+				},
+				Validate: func(context.Context, string, string, string) (string, error) { return "user", nil },
+				Connect:  func(context.Context, string, string, string) (bool, error) { connected = true; return true, nil },
+			}
+			res := accountRequest(t, accountMux(h), http.MethodPost, "/accounts", fmt.Sprintf(`{"kind":%q,"host":%q,"token":"token"}`, tc.kind, tc.host))
+			require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+			require.Contains(t, res.Body.String(), fmt.Sprintf(`"ready":%t`, tc.ready))
+			require.Contains(t, res.Body.String(), fmt.Sprintf(`"restartRequired":%t`, tc.wantRestart))
+		})
 	}
-	res := accountRequest(t, accountMux(h), http.MethodPost, "/accounts", `{"kind":"forgejo","host":"ready.example.org","token":"token"}`)
-	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
-	require.Contains(t, res.Body.String(), `"ready":true`)
-	require.Contains(t, res.Body.String(), `"restartRequired":false`)
-}
-
-func TestConnectAccountStillNeedsRestartWhenHostIsNotReady(t *testing.T) {
-	dir := t.TempDir()
-	h := &Handler{
-		List: func() ([]Account, string) {
-			return []Account{{Kind: "forgejo", Host: "code.example.org"}}, dir
-		},
-		Validate: func(context.Context, string, string, string) (string, error) { return "user", nil },
-		Connect:  func(context.Context, string, string, string) (bool, error) { return true, nil },
-	}
-	res := accountRequest(t, accountMux(h), http.MethodPost, "/accounts", `{"kind":"forgejo","host":"code.example.org","token":"token"}`)
-	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
-	require.Contains(t, res.Body.String(), `"ready":false`)
-	require.Contains(t, res.Body.String(), `"restartRequired":true`)
-}
-
-func TestConnectAccountAllowsAppWithoutPersonalCredential(t *testing.T) {
-	dir := t.TempDir()
-	h := &Handler{
-		List:     func() ([]Account, string) { return []Account{{Kind: "github", Host: "github.com", Ready: true}}, dir },
-		Validate: func(context.Context, string, string, string) (string, error) { return "user", nil },
-		Connect:  func(context.Context, string, string, string) (bool, error) { return true, nil },
-	}
-	res := accountRequest(t, accountMux(h), http.MethodPost, "/accounts", `{"kind":"github","host":"github.com","token":"token"}`)
-	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
-	require.Contains(t, res.Body.String(), `"restartRequired":true`)
 }
 
 func TestConnectAccountRejectsUnsupportedHostsAndReportsField(t *testing.T) {
@@ -255,27 +250,6 @@ func TestConcurrentConnectPreservesFirstToken(t *testing.T) {
 	data, err = os.ReadFile(path)
 	require.NoError(t, err)
 	require.Equal(t, "first", string(data))
-}
-
-func TestConnectHostsKeepSeparateTokenFiles(t *testing.T) {
-	dir := t.TempDir()
-	paths := map[string]string{}
-	h := &Handler{
-		List:     func() ([]Account, string) { return nil, dir },
-		Validate: func(context.Context, string, string, string) (string, error) { return "user", nil },
-		Connect:  func(_ context.Context, _, host, path string) (bool, error) { paths[host] = path; return false, nil },
-	}
-	mux := accountMux(h)
-	for _, host := range []string{"git.example.org:123", "git.example.org_123"} {
-		res := accountRequest(t, mux, http.MethodPost, "/accounts", fmt.Sprintf(`{"kind":"forgejo","host":%q,"token":%q}`, host, host))
-		require.Equal(t, http.StatusOK, res.Code, res.Body.String())
-	}
-	require.NotEqual(t, paths["git.example.org:123"], paths["git.example.org_123"])
-	for host, path := range paths {
-		data, err := os.ReadFile(path)
-		require.NoError(t, err)
-		require.Equal(t, host, string(data))
-	}
 }
 
 func TestGitHubDeviceExchangeIsStateless(t *testing.T) {

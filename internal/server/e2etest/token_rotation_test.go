@@ -342,7 +342,7 @@ func requireMissingTokenProblem(t *testing.T, resp *http.Response, code string) 
 	assert.Equal(t, code, problem.Code)
 }
 
-func TestMissingRuntimeTokenSyncReturnsMissingCredentialE2E(t *testing.T) {
+func TestMissingTokenRequestsE2E(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	httpServer := startMissingGitLabTokenServerE2E(t)
 
@@ -351,19 +351,9 @@ func TestMissingRuntimeTokenSyncReturnsMissingCredentialE2E(t *testing.T) {
 		httpServer.URL+"/api/v1/host/gitlab.example.com/pulls/gl/group/project/7/sync",
 		nil,
 	)
-	t.Cleanup(func() {
-		if resp != nil && resp.Body != nil {
-			_ = resp.Body.Close()
-		}
-	})
+	defer resp.Body.Close()
 	requireMissingTokenProblem(t, resp, "missingCredential")
-}
-
-func TestMissingTokenRepoPreviewReturnsMissingCredentialE2E(t *testing.T) {
-	serverfake.RunParallelServerTest(t)
-	httpServer := startMissingGitLabTokenServerE2E(t)
-
-	resp := doServerJSON(
+	resp = doServerJSON(
 		t, httpServer.Client(), http.MethodPost,
 		httpServer.URL+"/api/v1/repos/preview",
 		map[string]string{
@@ -373,19 +363,9 @@ func TestMissingTokenRepoPreviewReturnsMissingCredentialE2E(t *testing.T) {
 			"pattern":       "*",
 		},
 	)
-	t.Cleanup(func() {
-		if resp != nil && resp.Body != nil {
-			_ = resp.Body.Close()
-		}
-	})
+	defer resp.Body.Close()
 	requireMissingTokenProblem(t, resp, "missingCredential")
-}
-
-func TestMissingTokenBulkAddReposReturnsBadRequestE2E(t *testing.T) {
-	serverfake.RunParallelServerTest(t)
-	httpServer := startMissingGitLabTokenServerE2E(t)
-
-	resp := doServerJSON(
+	resp = doServerJSON(
 		t, httpServer.Client(), http.MethodPost,
 		httpServer.URL+"/api/v1/repos/bulk",
 		map[string]any{
@@ -397,11 +377,7 @@ func TestMissingTokenBulkAddReposReturnsBadRequestE2E(t *testing.T) {
 			}},
 		},
 	)
-	t.Cleanup(func() {
-		if resp != nil && resp.Body != nil {
-			_ = resp.Body.Close()
-		}
-	})
+	defer resp.Body.Close()
 	requireMissingTokenProblem(t, resp, "badRequest")
 }
 

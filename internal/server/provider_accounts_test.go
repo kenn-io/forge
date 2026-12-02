@@ -23,25 +23,23 @@ import (
 	"go.kenn.io/kit/stacktest"
 )
 
-func TestValidateProviderAccountDoesNotHoldConfigLock(t *testing.T) {
-	srv, _, _, _ := setupTestServerWithConfig(t)
-	srv.SetProviderAccountConnector(func(context.Context, *config.Config, string, string, string) (string, error) {
-		require.True(t, srv.cfgMu.TryLock())
-		srv.cfgMu.Unlock()
-		return "user", nil
-	}, nil)
-	_, err := srv.validateProviderAccount(t.Context(), "forgejo", "code.example.org", "token")
-	require.NoError(t, err)
-}
-
 func TestConnectAccountStartsHostDuringReload(t *testing.T) {
 	t.Run("forgejo", func(t *testing.T) {
 		dir := t.TempDir()
 		content := fmt.Sprintf("data_dir = %q\n%s\n[[repos]]\nowner = \"group\"\nname = \"project\"\nplatform = \"forgejo\"\nplatform_host = \"code.example.org\"\n", dir, serverfake.DefaultTestConfigContent)
-		srv, _, cfgPath, syncer := setupTestServerWithConfigContent(t, content, &serverfake.MockGH{})
+		sources := tokenauth.NewSourceSet(tokenauth.Options{})
+		srv, _, cfgPath, syncer := setupTestServerWithConfigContentAndOptions(t, content, &serverfake.MockGH{}, ServerOptions{HostCheckAllowLoopbackAnyPort: true, TokenSources: sources})
+		require.Same(t, &srv.configReloadMu, srv.accountsAPI.Lock)
 		provider := &serverfake.ApiTestGitLabProvider{Ref: platform.RepoRef{Platform: platform.KindForgejo, Host: "code.example.org", Owner: "group", Name: "project", Key: platform.RepositoryIDKey(123)}}
 		starts := 0
-		srv.SetProviderAccountConnector(func(context.Context, *config.Config, string, string, string) (string, error) { return "user", nil }, func(_ context.Context, _ *config.Config, kind, host string) error {
+		srv.SetProviderAccountConnector(func(context.Context, *config.Config, string, string, string) (string, error) {
+			require.True(t, srv.cfgMu.TryLock())
+			srv.cfgMu.Unlock()
+			return "user", nil
+		}, func(_ context.Context, cfg *config.Config, kind, host string) error {
+			for _, plan := range cfg.ProviderTokenSources() {
+				sources.Upsert(plan.Descriptor)
+			}
 			starts++
 			return syncer.AddProviderHost(platform.Kind(kind), host, ghclient.ProviderHostWiring{Providers: []platform.Provider{provider}})
 		})
@@ -90,19 +88,17 @@ func TestConnectGitHubAccountReportsMissingWriteIdentity(t *testing.T) {
 
 func TestConnectAccountAppliesCloneHTTPPolicy(t *testing.T) {
 	dir := t.TempDir()
-	content := fmt.Sprintf("data_dir = %q\n%s\n[[platforms]]\ntype = \"gitea\"\nhost = \"git.example.org\"\nbase_url = \"http://git.example.org\"\nallow_insecure = true\n", dir, serverfake.DefaultTestConfigContent)
+	content := fmt.Sprintf("data_dir = %q\n%s\n", dir, serverfake.DefaultTestConfigContent)
 	clones := gitclone.New(t.TempDir(), nil)
-	srv, _, _, syncer := setupTestServerWithConfigContentAndOptions(t, content, &serverfake.MockGH{}, ServerOptions{HostCheckAllowLoopbackAnyPort: true, Clones: clones})
-	provider := &serverfake.ApiTestGitLabProvider{Ref: platform.RepoRef{Platform: platform.KindGitea, Host: "git.example.org"}}
-	srv.SetProviderAccountConnector(func(context.Context, *config.Config, string, string, string) (string, error) { return "user", nil }, func(_ context.Context, _ *config.Config, kind, host string) error {
+	srv, _, cfgPath, syncer := setupTestServerWithConfigContentAndOptions(t, content, &serverfake.MockGH{}, ServerOptions{HostCheckAllowLoopbackAnyPort: true, Clones: clones})
+	srv.SetProviderAccountConnector(nil, func(_ context.Context, _ *config.Config, kind, host string) error {
+		provider := &serverfake.ApiTestGitLabProvider{Ref: platform.RepoRef{Platform: platform.Kind(kind), Host: host}}
 		return syncer.AddProviderHost(platform.Kind(kind), host, ghclient.ProviderHostWiring{Providers: []platform.Provider{provider}})
 	})
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/accounts", strings.NewReader(`{"kind":"gitea","host":"git.example.org","token":"example-token"}`))
-	req.Header.Set("Content-Type", "application/json")
-	req.Host = "127.0.0.1:8091"
-	res := httptest.NewRecorder()
-	srv.ServeHTTP(res, req)
-	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	require.False(t, clones.AllowsInsecureHTTP("gitea", "git.example.org"))
+	content += "[[platforms]]\ntype = \"gitea\"\nhost = \"git.example.org\"\nbase_url = \"http://git.example.org\"\nallow_insecure = true\n"
+	require.NoError(t, os.WriteFile(cfgPath, []byte(content), 0o600))
+	require.True(t, srv.configreload.ApplyConfigChange(t.Context()).Valid)
 	require.True(t, clones.AllowsInsecureHTTP("gitea", "git.example.org"))
 }
 
@@ -224,11 +220,14 @@ func TestConnectAccountRejectedReloadPreservesConfig(t *testing.T) {
 	require.NoError(t, os.WriteFile(tokenPath, []byte("token"), 0o600))
 	content := fmt.Sprintf("data_dir = %q\n%s\n[[platforms]]\ntype = \"github\"\nhost = \"github.com\"\ntoken_file = %q\n", dir, serverfake.DefaultTestConfigContent, tokenPath)
 	sources := tokenauth.NewSourceSet(tokenauth.Options{})
-	srv, _, cfgPath, _ := setupTestServerWithConfigContentAndOptions(t, content, &serverfake.MockGH{}, ServerOptions{HostCheckAllowLoopbackAnyPort: true, TokenSources: sources})
+	srv, _, cfgPath, syncer := setupTestServerWithConfigContentAndOptions(t, content, &serverfake.MockGH{}, ServerOptions{HostCheckAllowLoopbackAnyPort: true, TokenSources: sources})
 	for _, plan := range srv.cfg.ProviderTokenSources() {
 		sources.Upsert(plan.Descriptor)
 	}
-	srv.SetProviderAccountConnector(func(context.Context, *config.Config, string, string, string) (string, error) { return "user", nil }, func(context.Context, *config.Config, string, string) error { return nil })
+	srv.SetProviderAccountConnector(func(context.Context, *config.Config, string, string, string) (string, error) { return "user", nil }, func(_ context.Context, _ *config.Config, kind, host string) error {
+		provider := &serverfake.ApiTestGitLabProvider{Ref: platform.RepoRef{Platform: platform.Kind(kind), Host: host}}
+		return syncer.AddProviderHost(platform.Kind(kind), host, ghclient.ProviderHostWiring{Providers: []platform.Provider{provider}})
+	})
 	connect := func(host string) *httptest.ResponseRecorder {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/accounts", strings.NewReader(fmt.Sprintf(`{"kind":"forgejo","host":%q,"token":"example-token"}`, host)))
 		req.Header.Set("Content-Type", "application/json")

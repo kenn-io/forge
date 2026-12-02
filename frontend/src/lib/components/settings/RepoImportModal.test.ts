@@ -128,28 +128,6 @@ describe("RepoImportModal", () => {
     bulk.mockReset();
   });
 
-  it("offers sign in when the provider has no credential", async () => {
-    const problem = {
-      code: "missingCredential",
-      detail: "No credential",
-      details: { provider: "forgejo", platformHost: "code.example.org" },
-    };
-    preview.mockRejectedValue(new GeneratedProblemResponse(problem, Response.json(problem, { status: 400 })));
-    renderRepoImportModal({ open: true, onClose: vi.fn(), onImported: vi.fn() });
-    await fireEvent.click(screen.getByRole("combobox", { name: /Provider/ }));
-    await fireEvent.click(screen.getByRole("option", { name: "Forgejo" }));
-    await fireEvent.input(screen.getByLabelText("Host"), { target: { value: "code.example.org" } });
-    await fireEvent.input(screen.getByLabelText("Repository pattern"), { target: { value: "example/*" } });
-    await fireEvent.click(screen.getByRole("button", { name: "Preview" }));
-    expect(preview).toHaveBeenCalledWith("example", "*", { provider: "forgejo", host: "code.example.org" });
-    const connect = await screen.findByRole("button", { name: "Connect Forgejo" });
-    expect(screen.getByRole("alert").contains(connect)).toBe(true);
-    await fireEvent.click(connect);
-    const host = screen.getAllByLabelText("Host")[1] as HTMLInputElement;
-    expect(host.value).toBe("code.example.org");
-    expect(host.disabled).toBe(true);
-  });
-
   it.each([true, false])("handles a connected account with restartRequired=%s", async (restartRequired) => {
     const problem = {
       code: "missingCredential",
@@ -172,7 +150,12 @@ describe("RepoImportModal", () => {
     await fireEvent.input(screen.getByLabelText("Repository pattern"), { target: { value: "example/*" } });
     await fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     expect(preview).toHaveBeenNthCalledWith(1, "example", "*", { provider: "forgejo", host: "code.example.org" });
-    await fireEvent.click(await screen.findByRole("button", { name: "Connect Forgejo" }));
+    const connect = await screen.findByRole("button", { name: "Connect Forgejo" });
+    expect(screen.getByRole("alert").contains(connect)).toBe(true);
+    await fireEvent.click(connect);
+    const host = screen.getAllByLabelText("Host")[1] as HTMLInputElement;
+    expect(host.value).toBe("code.example.org");
+    expect(host.disabled).toBe(true);
     await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "example-token" } });
     await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
     await waitFor(() =>

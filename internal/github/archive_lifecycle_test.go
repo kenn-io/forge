@@ -2251,7 +2251,7 @@ func TestArchiveHydrationRetriesCheckRunTimeout(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, progress)
 			if tc.wantTimeout {
-				assert.ErrorIs(t, runErr, context.DeadlineExceeded)
+				require.ErrorIs(t, runErr, context.DeadlineExceeded)
 				assert.Equal(t, db.ArchiveDatasetProgressFailed, progress.Status)
 				assert.Nil(t, progress.CompletedAt)
 				if assert.NotNil(t, progress.LastErrorCode) {
@@ -2261,7 +2261,7 @@ func TestArchiveHydrationRetriesCheckRunTimeout(t *testing.T) {
 					assert.True(t, progress.NextRetryAt.After(now))
 				}
 			} else {
-				assert.NoError(t, runErr)
+				require.NoError(t, runErr)
 				assert.Equal(t, db.ArchiveDatasetProgressComplete, progress.Status)
 				assert.NotNil(t, progress.CompletedAt)
 			}

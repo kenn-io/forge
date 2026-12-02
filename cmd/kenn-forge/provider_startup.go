@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -24,7 +23,6 @@ import (
 	"go.kenn.io/forge/platform/bitbucketdc"
 	forgejoclient "go.kenn.io/forge/platform/forgejo"
 	giteaclient "go.kenn.io/forge/platform/gitea"
-	"go.kenn.io/forge/platform/gitealike"
 	gitlabclient "go.kenn.io/forge/platform/gitlab"
 )
 
@@ -426,7 +424,7 @@ func defaultProviderFactories() map[string]providerFactory {
 			}
 			ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 			defer cancel()
-			version, err := probeServerVersion(ctx, client, input.rateTracker)
+			version, err := client.ServerVersion(ctx)
 			if err != nil {
 				return providerFactoryOutput{}, err
 			}
@@ -449,7 +447,7 @@ func defaultProviderFactories() map[string]providerFactory {
 			}
 			ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 			defer cancel()
-			version, err := probeServerVersion(ctx, client, input.rateTracker)
+			version, err := client.ServerVersion(ctx)
 			if err != nil {
 				return providerFactoryOutput{}, err
 			}
@@ -461,23 +459,6 @@ func defaultProviderFactories() map[string]providerFactory {
 			return providerFactoryOutput{provider: client}, nil
 		},
 	}
-}
-
-// probeServerVersion skips a throttled host and returns its deadline.
-func probeServerVersion(
-	ctx context.Context,
-	client interface {
-		ServerVersion(context.Context) (string, error)
-	},
-	tracker *github.RateTracker,
-) (string, error) {
-	if tracker != nil && tracker.Throttled() {
-		return "", &gitealike.HTTPError{
-			StatusCode:    http.StatusTooManyRequests,
-			ThrottleUntil: tracker.ThrottleUntil(),
-		}
-	}
-	return client.ServerVersion(ctx)
 }
 
 func collectProviderTokenSources(

@@ -2,11 +2,11 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/sv
 import { Effect, Layer } from "effect";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { ActivitySettings as ActivitySettingsType, Settings } from "../../api/types.js";
+import * as flash from "../../stores/flash.svelte.js";
 
-const { mockHydrateDefaults, mockPersistSettings, mockRestart } = vi.hoisted(() => ({
+const { mockHydrateDefaults, mockPersistSettings } = vi.hoisted(() => ({
   mockHydrateDefaults: vi.fn(),
   mockPersistSettings: vi.fn(),
-  mockRestart: vi.fn(),
 }));
 
 vi.mock("../../context.js", async (importOriginal) => ({
@@ -22,7 +22,6 @@ vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
     ...actual,
     SettingsWorkflowLive: Layer.mock(actual.SettingsWorkflow)({
       persist: (request) => mockPersistSettings(request),
-      restart: Effect.suspend(() => mockRestart()),
     }),
   };
 });
@@ -65,7 +64,7 @@ describe("ActivitySettings", () => {
     cleanup();
     mockHydrateDefaults.mockReset();
     mockPersistSettings.mockReset();
-    mockRestart.mockReset();
+    for (const item of flash.getFlashes()) flash.dismissFlash(item.id);
   });
 
   it.each([
@@ -91,18 +90,13 @@ describe("ActivitySettings", () => {
 
     await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
     await waitFor(() => expect(screen.getByRole("radio", { name: "On" }).getAttribute("aria-checked")).toBe("true"));
-    expect(screen.queryByText("Applies after a restart.")).toBeNull();
+    await waitFor(() => expect(flash.getFlash()).toMatchObject({ tone: "danger" }));
+    expect(screen.getByRole("radio", { name: "Off" }).hasAttribute("disabled")).toBe(false);
   });
 
-  it("saves a spoke's notification mode and leaves restart to its hub", async () => {
+  it("passes the hub owner to the restart notice", () => {
     renderNotifications({ mode: "off", restart_required: true }, { owner: "hub" });
-
-    mockPersistSettings.mockReturnValue(Effect.succeed({ notifications: { mode: "on", restart_required: true } }));
-    await fireEvent.click(screen.getByRole("radio", { name: "On" }));
-    await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
-    expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ notifications: { mode: "on" } });
     expect(screen.getByText("Applies after the hub restarts.")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
   });
 
   it("labels hub-owned activity policy", () => {

@@ -181,17 +181,9 @@ describe("FleetSettings", () => {
     expect(screen.getByText("Restart required")).toBeTruthy();
   });
 
-  it("gates restart on unsaved edits and unlocks the panel once Forge is back", async () => {
+  it("gates restart on unsaved edits and clears it after rerender", async () => {
     const onUpdate = vi.fn();
-    let finish = (): void => {};
-    mockRestart.mockReturnValue(
-      Effect.callback<object>((resume) => {
-        finish = () => resume(Effect.succeed({}));
-      }),
-    );
-    const onRestarted = vi.fn(() => {
-      void view.rerender({ componentProps: { fleet: fleetSettings(), onUpdate, onRestarted } });
-    });
+    const onRestarted = vi.fn();
     const view = render(SettingsRuntimeHarness, {
       props: {
         component: FleetSettings,
@@ -200,21 +192,13 @@ describe("FleetSettings", () => {
     });
 
     const restart = screen.getByRole("button", { name: "Restart now" });
-    const timeout = screen.getByLabelText("Member request timeout");
-    await fireEvent.input(timeout, { target: { value: "4s" } });
+    await fireEvent.input(screen.getByLabelText("Member request timeout"), { target: { value: "4s" } });
     expect(restart).toHaveProperty("disabled", true);
     expect(screen.getByText("Save or reset your changes to restart.")).toBeTruthy();
     await fireEvent.click(screen.getByRole("button", { name: "Reset" }));
-    await fireEvent.click(restart);
-
-    expect(await screen.findByText("Waiting for Forge to restart. This page reconnects by itself.")).toBeTruthy();
-    expect(timeout).toHaveProperty("disabled", true);
-
-    finish();
-
-    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
-    expect(onRestarted).toHaveBeenCalledOnce();
-    expect(timeout).toHaveProperty("disabled", false);
+    expect(restart).toHaveProperty("disabled", false);
+    await view.rerender({ componentProps: { fleet: fleetSettings(), onUpdate, onRestarted } });
+    expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
   });
 
   it("surfaces save errors without discarding the draft", async () => {

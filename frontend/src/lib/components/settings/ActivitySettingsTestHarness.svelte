@@ -13,7 +13,6 @@
     onUpdate: (activity: ActivitySettingsType) => void;
     owner?: "hub" | "local";
     notifications?: NotificationSettings;
-    onRestarted?: (settings: Settings) => void;
   }
 
   let {
@@ -21,7 +20,6 @@
     onUpdate,
     owner = "local",
     notifications: initialNotifications,
-    onRestarted = () => {},
   }: Props = $props();
   let activity = $derived(initialActivity);
   let notifications = $derived(initialNotifications);
@@ -46,5 +44,4 @@
   onNotificationsUpdate={(next) => {
     notifications = next;
   }}
-  {onRestarted}
 />

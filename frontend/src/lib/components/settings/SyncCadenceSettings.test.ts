@@ -2,11 +2,11 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/sv
 import { Effect, Layer } from "effect";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { Settings } from "../../api/types.js";
+import * as flash from "../../stores/flash.svelte.js";
 import { makeStartupSnapshot } from "../../../test/startupSnapshot.js";
 
-const { mockPersistSettings, mockRestart } = vi.hoisted(() => ({
+const { mockPersistSettings } = vi.hoisted(() => ({
   mockPersistSettings: vi.fn(),
-  mockRestart: vi.fn(),
 }));
 
 vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
@@ -15,7 +15,6 @@ vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
     ...actual,
     SettingsWorkflowLive: Layer.mock(actual.SettingsWorkflow)({
       persist: (request) => mockPersistSettings(request),
-      restart: Effect.suspend(() => mockRestart()),
     }),
   };
 });
@@ -38,14 +37,14 @@ function renderCadence(settings: Settings, props: Record<string, unknown> = {}) 
       },
     },
   });
-  return { onUpdate, onRestarted };
+  return { onUpdate };
 }
 
 describe("SyncCadenceSettings", () => {
   afterEach(() => {
     cleanup();
     mockPersistSettings.mockReset();
-    mockRestart.mockReset();
+    for (const item of flash.getFlashes()) flash.dismissFlash(item.id);
   });
 
   it.each([
@@ -53,15 +52,23 @@ describe("SyncCadenceSettings", () => {
     ["Branch history kept: 90 days", "180 days", { branch_retention_days: 180 }],
   ])("saves %s through Sync", async (control, option, update) => {
     const settings = makeStartupSnapshot();
-    mockPersistSettings.mockReturnValue(Effect.succeed(settings));
+    const saved = {
+      ...settings,
+      sync: { ...settings.sync, ...("interval" in update ? { interval: update.interval } : {}) },
+      activity: {
+        ...settings.activity,
+        ...("branch_retention_days" in update ? { default_branch_retention_days: update.branch_retention_days } : {}),
+      },
+    };
+    mockPersistSettings.mockReturnValue(Effect.succeed(saved));
     const { onUpdate } = renderCadence(settings);
     await fireEvent.click(screen.getByRole("combobox", { name: control }));
     await fireEvent.click(screen.getByRole("option", { name: option }));
     await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
     expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ sync: update });
     expect(onUpdate).toHaveBeenCalledWith({
-      sync: settings.sync,
-      branch_retention_days: settings.activity.default_branch_retention_days,
+      sync: saved.sync,
+      branch_retention_days: saved.activity.default_branch_retention_days,
     });
   });
 
@@ -90,6 +97,7 @@ describe("SyncCadenceSettings", () => {
     await waitFor(() =>
       expect(screen.getByRole("combobox", { name: "Sync every: 5 minutes" }).hasAttribute("disabled")).toBe(false),
     );
+    await waitFor(() => expect(flash.getFlash()).toMatchObject({ tone: "danger" }));
     expect(onUpdate).not.toHaveBeenCalled();
   });
 

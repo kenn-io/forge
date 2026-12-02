@@ -1074,6 +1074,7 @@ func (f *Fleet) PeerTimeoutOrDefault() time.Duration {
 type Notifications struct {
 	PollingDisabled     bool   `toml:"polling_disabled,omitempty" json:"-"`
 	SyncInterval        string `toml:"sync_interval" json:"sync_interval"`
+	OnSyncInterval      string `toml:"on_sync_interval,omitempty" json:"-"`
 	PropagationInterval string `toml:"propagation_interval" json:"propagation_interval"`
 	BatchSize           int    `toml:"batch_size" json:"batch_size"`
 }
@@ -2884,12 +2885,27 @@ func (n *Notifications) SetMode(mode string) {
 	n.PollingDisabled = mode == "off"
 	switch mode {
 	case "slower":
-		n.SyncInterval = "6h"
+		n.setSlower()
 	case "on":
-		if d, err := time.ParseDuration(n.SyncInterval); err != nil || d > time.Hour {
-			n.SyncInterval = "1h"
+		n.setOn()
+	}
+}
+
+func (n *Notifications) setSlower() {
+	if n.Mode() == "on" {
+		n.OnSyncInterval = n.SyncInterval
+	}
+	n.SyncInterval = "6h"
+}
+
+func (n *Notifications) setOn() {
+	if d, err := time.ParseDuration(n.SyncInterval); err != nil || d > time.Hour {
+		n.SyncInterval = "1h"
+		if n.OnSyncInterval != "" {
+			n.SyncInterval = n.OnSyncInterval
 		}
 	}
+	n.OnSyncInterval = ""
 }
 
 func (c *Config) NotificationSyncDuration() time.Duration {

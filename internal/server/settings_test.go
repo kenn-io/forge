@@ -1407,30 +1407,17 @@ prefer_github_native_stacks = true
 		"a superseded disable must not overwrite the projection the current preference produced")
 }
 
-func TestActivityRetentionUpdateReturnsError(t *testing.T) {
+func TestActivitySavePreservesAndRejectsConflictingRetention(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	srv, _, path, syncer := setupTestServerWithConfig(t)
 	response := testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", json.RawMessage(`{"sync":{"branch_retention_days":180}}`))
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-
 	activity := srv.cfg.Activity
 	activity.DefaultBranchRetentionDays = 30
 	response = testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", spokeapi.UpdateSettingsRequest{Activity: &activity})
 	require.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
 	require.Contains(t, response.Body.String(), "branch_retention_days")
-	reloaded, err := config.Load(path)
-	require.NoError(t, err)
-	require.Equal(t, 180, reloaded.Activity.DefaultBranchRetentionDays)
-	retention, _ := syncer.BranchActivityLimits()
-	require.Equal(t, 180*24*time.Hour, retention)
-}
-
-func TestActivitySaveKeepsSyncOwnedRetention(t *testing.T) {
-	serverfake.RunParallelServerTest(t)
-	srv, _, path, syncer := setupTestServerWithConfig(t)
-	response := testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", json.RawMessage(`{"sync":{"branch_retention_days":180}}`))
-	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	activity := srv.cfg.Activity
+	activity = srv.cfg.Activity
 	activity.HideBots = true
 	response = testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", spokeapi.UpdateSettingsRequest{Activity: &activity})
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())

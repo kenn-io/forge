@@ -29,9 +29,6 @@ func setupNotificationsAPIServer(t *testing.T, cfg *config.Config) (*server.Serv
 	database := dbtest.Open(t)
 	syncer := ghclient.NewSyncer(nil, database, nil, defaultTestRepos, time.Minute, nil, nil)
 	t.Cleanup(syncer.Stop)
-	if cfg.Notifications.PollingDisabled {
-		syncer.DisableNotificationSync()
-	}
 
 	// A non-nil config enables notifications; the explicit HostCheck override
 	// (which short-circuits config-derived host options) keeps the apitest
@@ -52,20 +49,6 @@ func setupNotificationsAPIServer(t *testing.T, cfg *config.Config) (*server.Serv
 	})
 
 	return srv, database
-}
-
-func TestActivityKeepsSavedNotificationsWhenPollingDisabled(t *testing.T) {
-	serverfake.RunParallelServerTest(t)
-	srv, database := setupNotificationsAPIServer(t, &config.Config{Notifications: config.Notifications{PollingDisabled: true}})
-	seedPR(t, database, "acme", "widget", 1)
-	number := 1
-	seedNotification(t, database, db.Notification{Platform: "github", PlatformHost: "github.com", PlatformNotificationID: "ntf-open", RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest", SubjectTitle: "Open PR", WebURL: "https://github.com/acme/widget/pull/1", ItemNumber: &number, ItemType: "pr", ItemAuthor: "carol", Reason: "review_requested", Unread: true})
-	response, err := setupTestClient(t, srv).HTTP.ListActivityWithResponse(t.Context(), &generated.ListActivityRequestOptions{Query: &generated.ListActivityQuery{Types: []string{"notification"}}})
-	require.NoError(t, err)
-	require.Equal(t, 200, response.StatusCode)
-	require.NotNil(t, response.JSON200)
-	require.Len(t, response.JSON200.Items, 1)
-	require.Equal(t, "pr:1", activityItemKey(response.JSON200.Items[0]))
 }
 
 // seedNotification inserts one notification row directly, bypassing sync, so
@@ -103,11 +86,17 @@ func activityItemKey(it generated.ActivityItemResponse) string {
 // serialization -> generated client) that the DB-unit and Svelte-component
 // tests cannot give on their own.
 func TestActivityNotificationsFullStack(t *testing.T) {
+	for _, disabled := range []bool{false, true} {
+		t.Run(strconv.FormatBool(disabled), func(t *testing.T) { testActivityNotificationsFullStack(t, disabled) })
+	}
+}
+
+func testActivityNotificationsFullStack(t *testing.T, disabled bool) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)
 	assert := assert.New(t)
 
-	srv, database := setupNotificationsAPIServer(t, &config.Config{})
+	srv, database := setupNotificationsAPIServer(t, &config.Config{Notifications: config.Notifications{PollingDisabled: disabled}})
 	client := setupTestClient(t, srv)
 	ctx := t.Context()
 

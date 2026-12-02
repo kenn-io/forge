@@ -408,7 +408,10 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
   it.effect("confirms a lost Activity save when retention changed separately", () =>
     Effect.gen(function* () {
       const settings = makeSettings();
-      const activity = { ...settings.activity, hide_bots: !settings.activity.hide_bots };
+      const { default_branch_retention_days: _retention, ...activity } = {
+        ...settings.activity,
+        hide_bots: !settings.activity.hide_bots,
+      };
       const saved = { ...settings, activity: { ...activity, default_branch_retention_days: 180 } };
       vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
         const request = input instanceof Request ? input : new Request(input, init);

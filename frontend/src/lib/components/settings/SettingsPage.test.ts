@@ -246,7 +246,9 @@ describe("SettingsPage", () => {
     loadSettings.mockReturnValue(Effect.succeed(settings));
     persistSettings.mockImplementation((request: () => { sync?: unknown; activity?: Settings["activity"] }) => {
       const update = request();
-      return update.sync ? Effect.promise(() => syncSave) : Effect.succeed({ ...settings, activity: update.activity });
+      return update.sync
+        ? Effect.promise(() => syncSave)
+        : Effect.succeed({ ...settings, activity: { ...settings.activity, ...update.activity } });
     });
     render(SettingsRuntimeHarness, { props: { component: SettingsPage, componentProps: {} } });
     await fireEvent.click(await screen.findByRole("button", { name: /^Sync/ }));

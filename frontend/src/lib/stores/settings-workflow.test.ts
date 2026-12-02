@@ -407,7 +407,10 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
         ...settings.activity,
         hide_bots: !settings.activity.hide_bots,
       };
-      const saved = { ...settings, activity: { ...Object.fromEntries(Object.entries(activity).reverse()), default_branch_retention_days: 180 } };
+      const saved = {
+        ...settings,
+        activity: { ...Object.fromEntries(Object.entries(activity).reverse()), default_branch_retention_days: 180 },
+      };
       vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
         const request = input instanceof Request ? input : new Request(input, init);
         return request.method === "PUT"

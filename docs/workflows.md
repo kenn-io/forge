@@ -32,6 +32,10 @@ Add a prefix in the palette to narrow results:
 - `pr:` for pull requests
 - `issue:` for issues
 
+In **Title** mode, the palette searches pull request titles beyond the rows
+loaded in the pull list, applies the list's active filters, and shows up to 10
+matches.
+
 To find pull requests and issues by topic, such as "flaky CI" or "login
 redirect loops", switch the palette from **Title** to **Meaning**. Forge ranks
 titles, descriptions, and comments across open and closed items. Meaning

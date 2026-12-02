@@ -123,11 +123,15 @@ type PushedHeadObserver struct {
 }
 
 func NewPushedHeadObserver(
-	database *db.DB, manager *Manager, monitorOptions ...PRMonitorOptions,
+	database *db.DB, manager *Manager, monitors ...*PRMonitor,
 ) *PushedHeadObserver {
+	monitor := NewPRMonitor(database)
+	if len(monitors) > 0 {
+		monitor = monitors[0]
+	}
 	return &PushedHeadObserver{
 		db:             database,
-		monitor:        NewPRMonitor(database, monitorOptions...),
+		monitor:        monitor,
 		git:            newGitdirRemoteHeadReader(manager.repositoryWorktrees),
 		headRefs:       manager,
 		now:            time.Now,

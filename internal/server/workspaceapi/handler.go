@@ -315,7 +315,7 @@ func New(deps Deps) *Handler {
 		}
 		h.workspacePRMonitor = workspace.NewPRMonitor(deps.DB, monitorOptions)
 		h.workspacePushedHeadObserver = workspace.NewPushedHeadObserver(
-			deps.DB, deps.Workspaces, monitorOptions,
+			deps.DB, deps.Workspaces, h.workspacePRMonitor,
 		)
 	}
 	h.idleWake = make(chan struct{}, 1)

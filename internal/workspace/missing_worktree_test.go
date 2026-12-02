@@ -50,8 +50,8 @@ func TestMissingWorktreeWarnsOnceAndResumes(t *testing.T) {
 				ws.KataMetadata = &metadata
 			}
 			require.NoError(d.InsertWorkspace(t.Context(), ws))
-			observer := NewPushedHeadObserver(d, newWorkspaceTestManager(t, d, t.TempDir()))
 			monitor := NewPRMonitor(d)
+			observer := NewPushedHeadObserver(d, newWorkspaceTestManager(t, d, t.TempDir()), monitor)
 			var logs bytes.Buffer
 			previous := slog.Default()
 			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
@@ -97,4 +97,29 @@ func TestMissingWorktreeWarnsOnceAndResumes(t *testing.T) {
 			require.Equal(2, strings.Count(logs.String(), "ws-missing"), logs.String())
 		})
 	}
+}
+
+func TestMissingWorktreeObserverClearsMonitorWarning(t *testing.T) {
+	require := require.New(t)
+	d := openTestDB(t)
+	seedRepo(t, d, "github.com", "acme", "widget")
+	work := setupMonitorRepo(t)
+	insertMonitorWorkspace(t, d, work, nil)
+	monitor := NewPRMonitor(d)
+	observer := NewPushedHeadObserver(d, newWorkspaceTestManager(t, d, t.TempDir()), monitor)
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	gone := work + "-gone"
+	require.NoError(os.Rename(work, gone))
+	_, err := monitor.RunOnce(t.Context())
+	require.NoError(err)
+	require.NoError(os.Rename(gone, work))
+	_, err = observer.RunOnce(t.Context())
+	require.NoError(err)
+	require.NoError(os.Rename(work, gone))
+	_, err = monitor.RunOnce(t.Context())
+	require.NoError(err)
+	require.Equal(2, strings.Count(logs.String(), "workspace worktree folder missing"))
 }

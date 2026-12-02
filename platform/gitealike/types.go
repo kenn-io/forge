@@ -331,6 +331,7 @@ type HTTPError struct {
 	StatusCode int
 	Message    string
 	Err        error
+	RetryAt    time.Time
 }
 
 func (e *HTTPError) Error() string {
@@ -373,12 +374,16 @@ func mapTransportError(kind platform.Kind, host string, err error) error {
 	default:
 		return err
 	}
-	return &platform.Error{
+	result := &platform.Error{
 		Code:         code,
 		Provider:     kind,
 		PlatformHost: host,
 		Err:          err,
 	}
+	if !httpErr.RetryAt.IsZero() {
+		result.ResetAt = &httpErr.RetryAt
+	}
+	return result
 }
 
 func httpStatusMessage(statusCode int) string {

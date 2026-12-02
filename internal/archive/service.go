@@ -686,17 +686,17 @@ func defaultArchiveRetryDecision(err error, attempt int, now time.Time) RetryDec
 		// provider contract errors, which may wrap the transport refusal.
 		retryAt := now.Add(time.Minute)
 		return RetryDecision{Code: db.ArchiveErrorCodeBudgetExhausted, RetryAt: &retryAt}
+	case errors.Is(err, platform.ErrRateLimited):
+		if platformErr, ok := errors.AsType[*platform.Error](err); ok && platformErr.ResetAt != nil {
+			reset := platformErr.ResetAt.UTC()
+			return RetryDecision{Code: db.ArchiveErrorCodeBudgetExhausted, RetryAt: &reset}
+		}
 	case errors.Is(err, platform.ErrMissingToken), errors.Is(err, platform.ErrPermissionDenied):
 		return RetryDecision{Code: db.ArchiveErrorCodeAuthentication}
 	case errors.Is(err, platform.ErrUnsupportedCapability), errors.Is(err, platform.ErrProviderContract),
 		errors.Is(err, platform.ErrPageLimit),
 		errors.Is(err, platform.ErrInvalidRepoRef), errors.Is(err, platform.ErrInvalidArgument):
 		return RetryDecision{Code: db.ArchiveErrorCodeRepoBlocked}
-	case errors.Is(err, platform.ErrRateLimited):
-		if platformErr, ok := errors.AsType[*platform.Error](err); ok && platformErr.ResetAt != nil {
-			reset := platformErr.ResetAt.UTC()
-			return RetryDecision{Code: db.ArchiveErrorCodeBudgetExhausted, RetryAt: &reset}
-		}
 	}
 	delay := time.Minute << min(attempt, 6)
 	retryAt := now.Add(delay)

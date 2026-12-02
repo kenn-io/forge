@@ -1301,7 +1301,7 @@ func resolveProviderRepos(
 ) []ghclient.RepoRef {
 	set := ghclient.NewExpandedRepoSet()
 	for _, raw := range cfg.Repos {
-		resolveCtx := ctx
+		resolveCtx := ghclient.WithBackgroundHostThrottle(ctx)
 		if raw.PlatformOrDefault() == string(platform.KindGitHub) &&
 			cfg.ResolveGitHubArchiveTokenSource(raw).Key.Host != "" {
 			// A repository with no ordinary PAT may still be discoverable

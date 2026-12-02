@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
+	"go.kenn.io/forge/platform/gitealike"
 )
 
 // scriptedIdentityResolver fails its first calls with errs, in order, and
@@ -389,6 +390,10 @@ func TestClassifyProviderStartFailure(t *testing.T) {
 		want: providerStartFailure{
 			transient: true, reason: "rate limit exceeded", resetAt: now.Add(90 * time.Second),
 		},
+	}, {
+		name: "gitea rate limit deadline",
+		err:  &gitealike.HTTPError{StatusCode: http.StatusTooManyRequests, RetryAt: now.Add(120 * time.Second)},
+		want: providerStartFailure{transient: true, reason: "rate limit exceeded", resetAt: now.Add(120 * time.Second)},
 	}, {
 		name: "DNS failure",
 		err:  &url.Error{Op: "Get", URL: "https://forge.example.test", Err: &net.DNSError{Err: "no such host", Name: "forge.example.test"}},

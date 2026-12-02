@@ -424,7 +424,7 @@ func defaultProviderFactories() map[string]providerFactory {
 			}
 			ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 			defer cancel()
-			version, err := client.ServerVersion(ctx)
+			version, err := client.ServerVersion(github.WithBackgroundHostThrottle(ctx))
 			if err != nil {
 				return providerFactoryOutput{}, err
 			}
@@ -447,7 +447,7 @@ func defaultProviderFactories() map[string]providerFactory {
 			}
 			ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 			defer cancel()
-			version, err := client.ServerVersion(ctx)
+			version, err := client.ServerVersion(github.WithBackgroundHostThrottle(ctx))
 			if err != nil {
 				return providerFactoryOutput{}, err
 			}

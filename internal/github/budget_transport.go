@@ -187,7 +187,15 @@ func WithSyncBudget(ctx context.Context) context.Context {
 	return context.WithValue(ctx, syncBudgetKey{}, true)
 }
 
-type userRefreshKey struct{}
+type (
+	userRefreshKey            struct{}
+	backgroundHostThrottleKey struct{}
+)
+
+// WithBackgroundHostThrottle marks background requests that do not spend the sync budget.
+func WithBackgroundHostThrottle(ctx context.Context) context.Context {
+	return context.WithValue(ctx, backgroundHostThrottleKey{}, true)
+}
 
 // WithUserRefresh marks refresh work requested by the UI while retaining its sync budget.
 func WithUserRefresh(ctx context.Context) context.Context {
@@ -283,8 +291,10 @@ type hostThrottleTransport struct {
 
 func (t *hostThrottleTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	ctx := req.Context()
-	if IsSyncBudgetContext(ctx) && ctx.Value(userRefreshKey{}) == nil && t.tracker.Throttled() {
-		return nil, platform.ErrRateLimited
+	if (IsSyncBudgetContext(ctx) || ctx.Value(backgroundHostThrottleKey{}) != nil) && ctx.Value(userRefreshKey{}) == nil {
+		if until := t.tracker.ThrottleUntil(); until != nil {
+			return nil, &platform.Error{Code: platform.ErrCodeRateLimited, ResetAt: until}
+		}
 	}
 	return t.base.RoundTrip(req)
 }

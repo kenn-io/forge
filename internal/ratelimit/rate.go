@@ -297,9 +297,17 @@ func (rt *RateTracker) ThrottleFactor() int {
 
 // Throttled reports whether a server-directed deadline is active.
 func (rt *RateTracker) Throttled() bool {
+	return rt.ThrottleUntil() != nil
+}
+
+// ThrottleUntil returns the active server-directed deadline.
+func (rt *RateTracker) ThrottleUntil() *time.Time {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	return time.Now().Before(rt.throttleUntil)
+	if time.Now().Before(rt.throttleUntil) {
+		return new(rt.throttleUntil)
+	}
+	return nil
 }
 
 // IsPaused returns true when remaining quota is at or below

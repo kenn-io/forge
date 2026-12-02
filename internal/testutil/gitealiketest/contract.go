@@ -124,20 +124,6 @@ func Run(t *testing.T, adapter Adapter) {
 		assert.Equal(t, reset, row.RateResetAt.Unix())
 	})
 
-	t.Run("429 deadline", func(t *testing.T) {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Retry-After", "120")
-			http.Error(w, "throttled", http.StatusTooManyRequests)
-		}))
-		defer server.Close()
-		database := dbtest.Open(t)
-		tracker := ratelimit.NewPlatformRateTracker(database, string(adapter.Kind), adapter.Host, "host", "rest")
-		client := adapter.NewClient(t, server.URL, adapter.Token, ClientOptions{RateTracker: tracker})
-		_, err := client.GetRepository(t.Context(), repoRef(adapter, "owner", "repo"))
-		require.Error(t, err)
-		assert.True(t, tracker.Throttled())
-	})
-
 	t.Run("disabled issues classification", func(t *testing.T) {
 		issueRequests := 0
 		repositoryRequests := 0

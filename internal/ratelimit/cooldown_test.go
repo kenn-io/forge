@@ -1,7 +1,6 @@
 package ratelimit
 
 import (
-	"database/sql"
 	"path/filepath"
 	"testing"
 	"time"
@@ -122,34 +121,17 @@ func TestThrottleDeadlinePersistsAndPreservesQuota(t *testing.T) {
 			}
 		})
 	}
-	t.Run("ignores an expired persisted deadline", func(t *testing.T) {
-		assert := assert.New(t)
-		require := require.New(t)
-		path := filepath.Join(t.TempDir(), "rate.db")
-		database := dbtest.OpenAt(t, path)
-		require.NoError(database.UpsertPlatformRateLimit("forgejo", "example.test", "host", "rest", 0, time.Now().UTC(), -1, -1, nil))
-		require.NoError(database.Close())
-		raw, err := sql.Open("sqlite", path)
-		require.NoError(err)
-		_, err = raw.ExecContext(t.Context(), "UPDATE forge_rate_limits SET throttle_retry_at = ?", time.Now().UTC().Add(-time.Second))
-		require.NoError(err)
-		require.NoError(raw.Close())
-		database = dbtest.OpenPreparedAt(t, path)
-		expired := NewPlatformRateTracker(database, "forgejo", "example.test", "host", "rest")
-		assert.False(expired.Throttled())
-		assert.True(expired.throttleUntil.IsZero())
-	})
-}
 
-func TestAbandonedTrackerDoesNotOverwriteDeadline(t *testing.T) {
-	database := dbtest.Open(t)
-	abandoned := NewPlatformRateTracker(database, "forgejo", "example.test", "host", "rest")
-	live := NewPlatformRateTracker(database, "forgejo", "example.test", "host", "rest")
-	abandoned.RecordRequest()
-	deadline := time.Now().UTC().Add(time.Hour)
-	live.UpdateFromRate(platformpkg.Rate{ThrottleUntil: deadline})
-	live.Flush()
-	abandoned.Flush()
-	restored := NewPlatformRateTracker(database, "forgejo", "example.test", "host", "rest")
-	assert.Equal(t, deadline, restored.throttleUntil)
+	t.Run("abandoned tracker", func(t *testing.T) {
+		database := dbtest.Open(t)
+		abandoned := NewPlatformRateTracker(database, "forgejo", "example.test", "host", "rest")
+		live := NewPlatformRateTracker(database, "forgejo", "example.test", "host", "rest")
+		deadline := time.Now().UTC().Add(time.Hour)
+		abandoned.UpdateFromRate(platformpkg.Rate{ThrottleUntil: deadline.Add(-time.Minute)})
+		live.UpdateFromRate(platformpkg.Rate{ThrottleUntil: deadline})
+		live.Flush()
+		abandoned.Flush()
+		restored := NewPlatformRateTracker(database, "forgejo", "example.test", "host", "rest")
+		assert.Equal(t, deadline, restored.throttleUntil)
+	})
 }

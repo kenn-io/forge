@@ -1450,35 +1450,18 @@ func TestArchiveAdmissionSharesSyncBudgetAndProviderReserve(t *testing.T) {
 	require.NoError(err)
 	assert.False(denied.Allowed)
 	assert.Contains(denied.Detail, "reserve")
-}
-
-func TestArchiveAdmissionUsesThrottleAndQuotaDeadlines(t *testing.T) {
-	assert := assert.New(t)
-	require := require.New(t)
-	database := dbtest.Open(t)
-	now := time.Now().UTC()
-	throttle := now.Add(2 * time.Minute)
-	reset := now.Add(time.Hour)
-	ref := platform.RepoRef{
-		Platform: platform.KindForgejo, Host: "forgejo.example",
-		Owner: "acme", Name: "widget",
-	}
-	key := RateBucketKey(string(ref.Platform), ref.Host, "host")
-	tracker := NewPlatformRateTracker(database, string(ref.Platform), ref.Host, "host", "rest")
-	tracker.UpdateFromRate(Rate{
-		Limit: 5000, Remaining: 4999, Reset: reset, ThrottleUntil: throttle,
-	})
-	syncer := NewSyncerWithRegistry(
-		nil, database, nil, nil, time.Hour,
-		map[string]*RateTracker{key: tracker}, map[string]*SyncBudget{key: NewSyncBudget(100)},
-	)
-	syncer.now = func() time.Time { return now }
-	admission, err := syncer.Admit(t.Context(), ref, db.ArchiveItemTypeIssue, 1)
+	throttleRef := platform.RepoRef{Platform: platform.KindForgejo, Host: "forgejo.example", Owner: "acme", Name: "widget"}
+	throttleKey := RateBucketKey(string(throttleRef.Platform), throttleRef.Host, "host")
+	throttleTracker := NewPlatformRateTracker(database, string(throttleRef.Platform), throttleRef.Host, "host", "rest")
+	throttleTracker.UpdateFromRate(Rate{Limit: 5000, Remaining: 4999, Reset: now.Add(time.Hour), ThrottleUntil: now.Add(2 * time.Minute)})
+	syncer.hosts().rateTrackers[throttleKey] = throttleTracker
+	syncer.hosts().budgets[throttleKey] = NewSyncBudget(100)
+	denied, err = syncer.Admit(t.Context(), throttleRef, db.ArchiveItemTypeIssue, 1)
 	require.NoError(err)
-	assert.False(admission.Allowed)
-	require.NotNil(admission.RetryAt)
-	assert.Equal(now.Add(time.Minute), *admission.RetryAt)
-	assert.Equal("provider rate reserve reached", admission.Detail)
+	assert.False(denied.Allowed)
+	require.NotNil(denied.RetryAt)
+	assert.Equal(now.Add(time.Minute), *denied.RetryAt)
+	assert.Equal("provider rate reserve reached", denied.Detail)
 }
 
 func TestGitHubArchiveAdmissionUsesCredentialRESTAndGraphQLPools(t *testing.T) {

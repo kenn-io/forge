@@ -23141,7 +23141,6 @@ var (
 )
 
 func TestBackgroundConsumersSkipHostThrottledDuringPass(t *testing.T) {
-	t.Run("real Forgejo and Gitea providers", testGiteaLike429PausesOnlyAffectedHost)
 	for _, tc := range []struct {
 		name string
 		run  func(*testing.T, *Syncer, []RepoRef, string, *RateTracker)

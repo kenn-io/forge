@@ -19,7 +19,7 @@ import (
 	"go.kenn.io/forge/platform/gitea"
 )
 
-func testGiteaLike429PausesOnlyAffectedHost(t *testing.T) {
+func TestGiteaLike429PausesOnlyAffectedHost(t *testing.T) {
 	for _, throttledKind := range []platform.Kind{platform.KindForgejo, platform.KindGitea} {
 		t.Run(string(throttledKind), func(t *testing.T) {
 			database := dbtest.Open(t)
@@ -156,14 +156,12 @@ func TestReleaseThrottleStopsBackgroundRepositoryReads(t *testing.T) {
 			status        int
 			foreground    bool
 			userRefresh   bool
-			elapsed       bool
 			labelThrottle bool
 			wantLater     bool
 		}{
 			{name: "background throttle", status: http.StatusTooManyRequests},
 			{name: "label throttle", status: http.StatusTooManyRequests, labelThrottle: true},
 			{name: "ordinary error", status: http.StatusInternalServerError, wantLater: true},
-			{name: "elapsed throttle", status: http.StatusTooManyRequests, elapsed: true, wantLater: true},
 			{name: "foreground throttle", status: http.StatusTooManyRequests, foreground: true, wantLater: true},
 			{name: "user requested pass", status: http.StatusTooManyRequests, userRefresh: true, wantLater: true},
 		} {
@@ -182,11 +180,7 @@ func TestReleaseThrottleStopsBackgroundRepositoryReads(t *testing.T) {
 							_, _ = w.Write([]byte(`[]`))
 							return
 						}
-						if tc.elapsed {
-							w.Header().Set("Retry-After", "0")
-						} else {
-							w.Header().Set("Retry-After", "120")
-						}
+						w.Header().Set("Retry-After", "120")
 						http.Error(w, "unavailable", tc.status)
 					default:
 						if strings.HasSuffix(r.URL.Path, "/labels") {

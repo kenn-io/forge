@@ -28,6 +28,7 @@ import (
 	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
+	"go.kenn.io/forge/platform/gitealike"
 )
 
 func TestDeriveOperationAvailability(t *testing.T) {
@@ -388,6 +389,40 @@ func newServerWithRateTracker(t *testing.T) (*server.Server, *db.DB, *ratelimit.
 	return srv, database, rt
 }
 
+type operationAvailabilityTestProvider struct {
+	kind platform.Kind
+	host string
+}
+
+func (p *operationAvailabilityTestProvider) Platform() platform.Kind { return p.kind }
+func (p *operationAvailabilityTestProvider) Host() string            { return p.host }
+func (*operationAvailabilityTestProvider) Capabilities() platform.Capabilities {
+	return platform.Capabilities{ReadMergeRequests: true, MergeMutation: true}
+}
+
+func newServerWithGiteaRateTracker(t *testing.T) (*server.Server, *db.DB, *ratelimit.RateTracker) {
+	t.Helper()
+	const host = "gitea.example.com"
+	database := dbtest.Open(t)
+	provider := &operationAvailabilityTestProvider{kind: platform.KindGitea, host: host}
+	registry, err := platform.NewRegistry(provider)
+	require.NoError(t, err)
+	ref := ghclient.RepoRef{
+		Platform: platform.KindGitea, PlatformHost: host,
+		Owner: "acme", Name: "widget", RepoPath: "acme/widget",
+	}
+	key := ghclient.RateBucketKey(string(platform.KindGitea), host, "host")
+	rt := ghclient.NewPlatformRateTracker(database, string(platform.KindGitea), host, "host", "rest")
+	syncer := ghclient.NewSyncerWithRegistry(
+		registry, database, nil, []ghclient.RepoRef{ref}, time.Minute,
+		map[string]*ghclient.RateTracker{key: rt}, nil,
+	)
+	t.Cleanup(syncer.Stop)
+	srv := server.New(database, syncer, nil, "/", nil, server.ServerOptions{})
+	t.Cleanup(func() { serverfake.GracefulShutdown(t, srv) })
+	return srv, database, rt
+}
+
 func TestAPIRepoResponseIncludesOperationsHealthy(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)
@@ -444,6 +479,36 @@ func TestAPIRepoResponseIncludesOperationsRateLimited(t *testing.T) {
 			}
 		})
 	}
+	t.Run("gitea Retry-After", func(t *testing.T) {
+		require := require.New(t)
+		assert := assert.New(t)
+		srv, database, tracker := newServerWithGiteaRateTracker(t)
+		identity := db.RepoIdentity{
+			Platform: string(platform.KindGitea), PlatformHost: "gitea.example.com",
+			Key: platform.RepositoryIDKey(42), Owner: "acme", Name: "widget", RepoPath: "acme/widget",
+		}
+		repoID, err := reposeed.Seed(t.Context(), database, identity)
+		require.NoError(err)
+		require.NoError(database.UpdateRepoViewerCanMerge(t.Context(), repoID, true))
+		now := time.Now().UTC().Truncate(time.Second)
+		deadline := now.Add(2 * time.Minute)
+		rate, ok := gitealike.RateFromResponse(&http.Response{
+			StatusCode: http.StatusTooManyRequests,
+			Header:     http.Header{"Retry-After": {"120"}},
+		}, now)
+		require.True(ok)
+		tracker.UpdateFromRate(rate)
+
+		rr := testutil.DoJSON(t, srv, http.MethodGet,
+			"/api/v1/host/gitea.example.com/repo/gitea/acme/widget", nil)
+		require.Equal(http.StatusOK, rr.Code, rr.Body.String())
+		var resp itemapi.RepoResponse
+		require.NoError(json.NewDecoder(rr.Body).Decode(&resp))
+		merge := resp.Operations.MergePR
+		assert.False(merge.Available)
+		assert.Equal(operationapi.AvailabilityCodeRateLimited, merge.Code)
+		assert.Equal(deadline.Format(time.RFC3339), merge.RetryAt)
+	})
 }
 
 func TestAPIRepoResponseIncludesOperationsGraphQLPauseDoesNotBlockREST(t *testing.T) {
@@ -755,17 +820,6 @@ func TestAPIRepoResponseOperationsGateOnWriteTrackerWhenSplit(t *testing.T) {
 	draft := resp.Operations.MarkDraft
 	assert.False(draft.Available, "write GraphQL exhaustion must gate draft conversion")
 	assert.Equal(operationapi.AvailabilityCodeRateLimited, draft.Code)
-
-	// A server-directed pause supplies the retry deadline for REST writes.
-	throttle := time.Now().UTC().Add(2 * time.Minute).Truncate(time.Second)
-	writeRT.UpdateFromRate(platform.Rate{Limit: 5000, Remaining: 4000, Reset: resetAt, ThrottleUntil: throttle})
-	rr = testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/repo/github/acme/widget", nil)
-	require.Equal(http.StatusOK, rr.Code)
-	resp = itemapi.RepoResponse{}
-	require.NoError(json.NewDecoder(rr.Body).Decode(&resp))
-	assert.False(resp.Operations.MergePR.Available)
-	assert.Equal(operationapi.AvailabilityCodeRateLimited, resp.Operations.MergePR.Code)
-	assert.Equal(throttle.Format(time.RFC3339), resp.Operations.MergePR.RetryAt)
 }
 
 func TestAPIRepoResponseOperationsRequireWriteCredentialWhenSplit(t *testing.T) { //nolint:paralleltest // t.Setenv writes SPLIT_WRITE_CRED_PAT, SPLIT_WRITE_CRED_PAT_NEW

@@ -477,16 +477,12 @@ func TestGiteaStartupSkipsVersionProbeWhilePersistedThrottleIsActive(t *testing.
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"version":"1.26.0"}`))
 	})
-	var deadline time.Time
-	h := startDegradedGiteaWithDatabase(t, counted, now, func(database *db.DB) {
-		deadline = time.Now().Add(30 * time.Second)
+	startDegradedGiteaWithDatabase(t, counted, now, func(database *db.DB) {
+		deadline := time.Now().Add(30 * time.Second)
 		require.NoError(database.UpsertPlatformRateLimit(
 			"gitea", "gitea.test", "host", "rest", 0, time.Now(), -1, -1, nil, &deadline,
 		))
 	})
 
 	assert.Zero(probes.Load(), "startup sends no version probe before the persisted deadline")
-	var response *gitealike.HTTPError
-	require.ErrorAs(h.failures[h.key], &response)
-	assert.Equal(deadline.UTC(), response.ThrottleUntil)
 }

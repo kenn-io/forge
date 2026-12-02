@@ -26,7 +26,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/forge/internal/archive"
 	"go.kenn.io/forge/internal/cli/serve"
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/db"
@@ -510,15 +509,12 @@ func TestRepeatedDeferredDiscoveryStartsKeepOneOwnerPerHost(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			database := dbtest.Open(t)
-			throttle := 750 * time.Millisecond
-			deadline := time.Now().Add(throttle)
+			throttle := 3 * time.Second
 			if startup {
-				require.NoError(t, database.UpsertPlatformRateLimit("forgejo", "paused.example", "host", "rest", 0, time.Now(), -1, -1, nil, &deadline))
+				throttle = 5 * time.Second
 			}
-			tracker := ghclient.NewPlatformRateTracker(database, "forgejo", "paused.example", "host", "rest")
-			key := ghclient.RateBucketKey("forgejo", "paused.example", "host")
+			deadline := time.Time{}
 			paused := newAtomicDiscoveryReader(platform.KindForgejo, "paused.example")
-			paused.tracker = tracker
 			paused.listed = []platform.Repository{
 				{Ref: platform.RepoRef{Platform: platform.KindForgejo, Host: "paused.example", Owner: "acme", Name: "one", Key: platform.RepositoryIDKey(1)}},
 				{Ref: platform.RepoRef{Platform: platform.KindForgejo, Host: "paused.example", Owner: "acme", Name: "two", Key: platform.RepositoryIDKey(2)}},
@@ -535,6 +531,13 @@ func TestRepeatedDeferredDiscoveryStartsKeepOneOwnerPerHost(t *testing.T) {
 				{Platform: "forgejo", PlatformHost: "paused.example", Owner: "acme", Name: "*"},
 				{Platform: "gitea", PlatformHost: "healthy.example", Owner: "acme", Name: "*"},
 			}}
+			if startup {
+				deadline = time.Now().Add(throttle)
+				require.NoError(t, database.UpsertPlatformRateLimit("forgejo", "paused.example", "host", "rest", 0, time.Now(), -1, -1, nil, &deadline))
+			}
+			tracker := ghclient.NewPlatformRateTracker(database, "forgejo", "paused.example", "host", "rest")
+			key := ghclient.RateBucketKey("forgejo", "paused.example", "host")
+			paused.tracker = tracker
 			syncer := ghclient.NewSyncerWithRegistry(
 				mustProviderRegistry(t, nil, paused, healthy), database, nil, nil, time.Hour,
 				map[string]*ghclient.RateTracker{key: tracker}, nil,
@@ -547,12 +550,13 @@ func TestRepeatedDeferredDiscoveryStartsKeepOneOwnerPerHost(t *testing.T) {
 
 			if startup {
 				require.NoError(t, initializeProviderRepositories(t.Context(), srv, syncer, database, nil, loops))
+				require.True(t, tracker.Throttled())
 			} else {
 				resolveStartedProviderHost(t.Context(), srv, syncer, database, platform.KindGitea, "healthy.example", loops)
 				resolveStartedProviderHost(t.Context(), srv, syncer, database, platform.KindForgejo, "paused.example", loops)
+				require.True(t, tracker.Throttled())
 			}
 			require.Len(t, syncer.TrackedRepos(), 2, "healthy-host matches remain tracked before the pause expires")
-			require.True(t, tracker.Throttled())
 			resolveStartedProviderHost(t.Context(), srv, syncer, database, platform.KindForgejo, "paused.example", loops)
 			resolveStartedProviderHost(t.Context(), srv, syncer, database, platform.KindForgejo, "paused.example", loops)
 			require.NoError(t, initializeProviderRepositories(t.Context(), srv, syncer, database, nil, loops))
@@ -613,7 +617,7 @@ func TestRepeatedDeferredDiscoveryStartsKeepOneOwnerPerHost(t *testing.T) {
 	}
 }
 
-func TestStartupSkipsArchiveSeedingReadsOnThrottledHost(t *testing.T) {
+func TestStartupKeepsExactReposWithoutReadingThrottledHost(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
 	database := dbtest.Open(t)
@@ -634,9 +638,6 @@ func TestStartupSkipsArchiveSeedingReadsOnThrottledHost(t *testing.T) {
 		map[string]*ghclient.RateTracker{key: tracker}, nil,
 	)
 	t.Cleanup(syncer.Stop)
-	service, err := archive.NewService(database, registry, syncer, syncer, nil, nil)
-	require.NoError(err)
-	syncer.SetArchiveService(service)
 	srv := server.New(database, syncer, nil, "/", cfg, server.ServerOptions{})
 	t.Cleanup(func() { require.NoError(srv.Shutdown(context.WithoutCancel(t.Context()))) })
 	loops := newBackgroundLoopHandle(t.Context())

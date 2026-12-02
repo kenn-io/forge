@@ -119,7 +119,16 @@ test("workspace-filtered limited list searches unloaded titles", async ({ page }
     localStorage.setItem("kenn-forge:filters:pulls", JSON.stringify({ state: "closed", attributes: ["no_workspace"] })),
   );
   await mockApi(page);
-  const row = { ...mockPullFixture(42), Title: "Older repair", State: "closed" };
+  const template = mockPullFixture(42);
+  const row = {
+    ...template,
+    Title: "Older repair",
+    Author: "user-a",
+    State: "closed",
+    URL: "https://github.com/project-a/widgets/pull/42",
+    repo_owner: "project-a",
+    repo: { ...template.repo, owner: "project-a", repo_path: "project-a/widgets" },
+  };
   const searches: string[] = [];
   await page.route("**/api/v1/pulls**", async (route) => {
     const url = new URL(route.request().url());
@@ -134,4 +143,6 @@ test("workspace-filtered limited list searches unloaded titles", async ({ page }
   await dialog.getByRole("textbox", { name: "Search command palette" }).fill("Older repair");
   await expect(dialog.locator(".palette-row", { hasText: "Older repair" })).toBeVisible();
   expect(searches).toContain("Older repair");
+  await dialog.locator(".palette-row", { hasText: "Older repair" }).click();
+  await expect(page).toHaveURL(/\/pulls\/github\/project-a\/widgets\/42$/);
 });

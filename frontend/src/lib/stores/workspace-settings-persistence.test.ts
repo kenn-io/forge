@@ -80,7 +80,11 @@ describe("workspace settings persistence", () => {
     await runSave(store, { idle_runtime_stop_hours: 2 });
     await runSave(store, { adopt_external_agents: true });
     await runSave(store, { issue_branch_style: "bare" });
-    expect(requests).toEqual([{ idle_runtime_stop_hours: 2 }, { adopt_external_agents: true }, { issue_branch_style: "bare" }]);
+    expect(requests).toEqual([
+      { idle_runtime_stop_hours: 2 },
+      { adopt_external_agents: true },
+      { issue_branch_style: "bare" },
+    ]);
     expect(store.getWorkspaceSettings()).toMatchObject({
       idle_runtime_stop_hours: 2,
       adopt_external_agents: true,

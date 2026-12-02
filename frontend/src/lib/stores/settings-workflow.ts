@@ -285,8 +285,8 @@ function settingsMatchRequest(settings: SettingsSnapshot, request: UpdateSetting
         ([key, value]) => settings.roborev[key as keyof typeof settings.roborev] === value,
       )) &&
     (request.sync === undefined ||
-      Object.entries(request.sync).every(
-        ([key, value]) => key === "branch_retention_days"
+      Object.entries(request.sync).every(([key, value]) =>
+        key === "branch_retention_days"
           ? settings.activity.default_branch_retention_days === value
           : settings.sync[key as keyof typeof settings.sync] === value,
       )) &&

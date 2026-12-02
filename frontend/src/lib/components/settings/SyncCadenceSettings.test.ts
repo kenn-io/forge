@@ -99,11 +99,15 @@ describe("SyncCadenceSettings", () => {
     const restarted = makeStartupSnapshot();
     const onRestarted = vi.fn();
     mockRestart.mockReturnValue(Effect.succeed(restarted));
-    render(SettingsRuntimeHarness, { props: { component: RestartSetting, componentProps: { owner: "local", onRestarted } } });
+    render(SettingsRuntimeHarness, {
+      props: { component: RestartSetting, componentProps: { owner: "local", onRestarted } },
+    });
     await fireEvent.click(screen.getByRole("button", { name: "Restart now" }));
     await waitFor(() => expect(onRestarted).toHaveBeenCalledWith(restarted));
     cleanup();
-    render(SettingsRuntimeHarness, { props: { component: RestartSetting, componentProps: { owner: "hub", onRestarted } } });
+    render(SettingsRuntimeHarness, {
+      props: { component: RestartSetting, componentProps: { owner: "hub", onRestarted } },
+    });
     expect(screen.getByText("Applies after the hub restarts.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
   });

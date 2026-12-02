@@ -21,21 +21,61 @@ func TestRenamedRepositoryRestartsPageCursor(t *testing.T) {
 	ref := pagesTestRef()
 	for _, mode := range []string{"historical_issues", "historical_merge_requests"} {
 		t.Run(mode, func(t *testing.T) {
-			cursor, err := provider.decodePageCursor(ref, 0, mode, time.Time{}, "")
+			cursor, _, err := provider.decodePageCursor(ref, 0, mode, time.Time{}, "")
 			require.NoError(t, err)
 			cursor.Page = 3
 			encoded, err := encodePageCursor(cursor)
 			require.NoError(t, err)
 			renamed := ref
 			renamed.Owner, renamed.Name = "new-owner", "new-name"
-			restarted, err := provider.decodePageCursor(renamed, 0, mode, time.Time{}, encoded)
+			restarted, _, err := provider.decodePageCursor(renamed, 0, mode, time.Time{}, encoded)
 			require.NoError(t, err)
 			assert.Equal(t, 1, restarted.Page)
 			assert.Equal(t, cursorRepoKey(provider.kind, provider.host, renamed), restarted.Repo)
 			otherHost := renamed
 			otherHost.Host = "other.example"
-			_, err = provider.decodePageCursor(otherHost, 0, mode, time.Time{}, encoded)
+			_, _, err = provider.decodePageCursor(otherHost, 0, mode, time.Time{}, encoded)
 			require.ErrorIs(t, err, platform.ErrProviderContract)
+		})
+	}
+}
+
+func TestRenamedRepositoryRestartsIssueDiscovery(t *testing.T) {
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, order := range []platform.ItemOrder{platform.ItemOrderCreated, platform.ItemOrderUpdated} {
+		t.Run(string(order), func(t *testing.T) {
+			transport := &archiveFakeTransport{
+				fakeTransport: &fakeTransport{},
+				issuePages: map[int][]IssueDTO{
+					1: {{ID: 3, Index: 3, Created: base.Add(2 * time.Hour), Updated: base}},
+					2: {{ID: 2, Index: 2, Created: base.Add(time.Hour), Updated: base}},
+					3: {{ID: 1, Index: 1, Created: base, Updated: base}},
+				},
+				issueLast: 3,
+			}
+			provider := NewProvider(platform.KindForgejo, "forge.example", transport)
+			query := platform.ItemPageQuery{Order: order}
+			first, err := provider.ListIssuesPage(t.Context(), pagesTestRef(), query)
+			require.NoError(t, err)
+			require.NotEmpty(t, first.NextCursor)
+			renamed := pagesTestRef()
+			renamed.Name = "renamed"
+			query.Cursor = first.NextCursor
+			var numbers []int
+			for range 10 {
+				page, err := provider.ListIssuesPage(t.Context(), renamed, query)
+				require.NoError(t, err)
+				for _, item := range page.Items {
+					numbers = append(numbers, item.Number)
+				}
+				if page.Exhausted {
+					query.Cursor = ""
+					break
+				}
+				query.Cursor = page.NextCursor
+			}
+			require.Empty(t, query.Cursor)
+			assert.Equal(t, []int{1, 2, 3}, numbers)
 		})
 	}
 }

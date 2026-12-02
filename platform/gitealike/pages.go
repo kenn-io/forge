@@ -104,7 +104,7 @@ func (p *Provider) listInventoryIssuesPage(
 	if err != nil {
 		return platform.Page[platform.Issue]{}, err
 	}
-	cursor, err := p.decodePageCursor(ref, 0, mode, since, encoded)
+	cursor, fresh, err := p.decodePageCursor(ref, 0, mode, since, encoded)
 	if err != nil {
 		return platform.Page[platform.Issue]{}, err
 	}
@@ -123,7 +123,7 @@ func (p *Provider) listInventoryIssuesPage(
 	// page. The discovery jump is gated on the fresh call: a resumed cursor at
 	// page one is the final backward step and must consume, not re-discover,
 	// or the walk would cycle 1 -> last forever.
-	if encoded == "" && cursor.Page == 1 && page.Last > 1 {
+	if fresh && cursor.Page == 1 && page.Last > 1 {
 		cursor.Page = page.Last
 		return nextCursorPage([]platform.Issue(nil), cursor, true)
 	}
@@ -233,7 +233,7 @@ func (p *Provider) listInventoryMergeRequestsPage(
 	if err != nil {
 		return platform.Page[platform.MergeRequest]{}, err
 	}
-	cursor, err := p.decodePageCursor(ref, 0, mode, since, encoded)
+	cursor, _, err := p.decodePageCursor(ref, 0, mode, since, encoded)
 	if err != nil {
 		return platform.Page[platform.MergeRequest]{}, err
 	}
@@ -373,43 +373,43 @@ func (p *Provider) archiveTransport() (ArchiveTransport, error) {
 	return t, nil
 }
 
-func (p *Provider) decodePageCursor(ref platform.RepoRef, number int, mode string, since time.Time, encoded string) (pageCursor, error) {
+func (p *Provider) decodePageCursor(ref platform.RepoRef, number int, mode string, since time.Time, encoded string) (pageCursor, bool, error) {
 	expected := pageCursor{Mode: mode, Repo: cursorRepoKey(p.kind, p.host, ref), Number: number, Page: 1}
 	if !since.IsZero() {
 		expected.Since = since.UTC().Format(time.RFC3339Nano)
 	}
 	if encoded == "" {
 		expected.Before = time.Now().UTC().Format(time.RFC3339Nano)
-		return expected, nil
+		return expected, true, nil
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(encoded)
 	if err != nil {
-		return pageCursor{}, p.pageCursorError(err)
+		return pageCursor{}, false, p.pageCursorError(err)
 	}
 	var cursor pageCursor
 	if err := json.Unmarshal(raw, &cursor); err != nil {
-		return pageCursor{}, p.pageCursorError(err)
+		return pageCursor{}, false, p.pageCursorError(err)
 	}
 	if cursor.Mode != expected.Mode || cursor.Number != expected.Number || cursor.Since != expected.Since || cursor.Page < 1 || cursor.Before == "" {
-		return pageCursor{}, p.pageCursorError(errors.New("cursor does not match page enumeration"))
+		return pageCursor{}, false, p.pageCursorError(errors.New("cursor does not match page enumeration"))
 	}
 	if cursor.Sweep < 0 || cursor.Swept < 0 {
-		return pageCursor{}, p.pageCursorError(errors.New("cursor does not match page enumeration"))
+		return pageCursor{}, false, p.pageCursorError(errors.New("cursor does not match page enumeration"))
 	}
 	if cursor.Boundary != "" {
 		if _, err := time.Parse(time.RFC3339Nano, cursor.Boundary); err != nil {
-			return pageCursor{}, p.pageCursorError(err)
+			return pageCursor{}, false, p.pageCursorError(err)
 		}
 	}
 	if cursor.Repo != expected.Repo {
 		oldParts := strings.Split(cursor.Repo, "\x00")
 		newParts := strings.Split(expected.Repo, "\x00")
 		if len(oldParts) != 6 || !slices.Equal(oldParts[:4], newParts[:4]) {
-			return pageCursor{}, p.pageCursorError(errors.New("cursor does not match page enumeration"))
+			return pageCursor{}, false, p.pageCursorError(errors.New("cursor does not match page enumeration"))
 		}
 		return p.decodePageCursor(ref, number, mode, since, "")
 	}
-	return cursor, nil
+	return cursor, false, nil
 }
 
 func (p *Provider) pageCursorError(err error) error {

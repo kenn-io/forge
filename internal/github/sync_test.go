@@ -16817,41 +16817,49 @@ func TestSyncIssuesFromListStopsAfterWrappedRawDisabledTimelineResponse(t *testi
 	assert.Equal(int32(1), client.listIssueCommentsCalled.Load())
 }
 
-func TestSyncIssuesFromListRetainsBestEffortTimelineErrors(t *testing.T) {
-	require := require.New(t)
-	ctx := t.Context()
-	database := openTestDB(t)
-	repo := RepoRef{
-		Platform: platform.KindGitHub, PlatformHost: "github.com",
-		Owner: "owner", Name: "repo",
-	}
-	repoID, err := reposeed.Seed(ctx, database, verifiedDBRepoIdentity(platformRepoRef(repo)))
-	require.NoError(err)
-	now := time.Date(2026, 7, 21, 12, 0, 0, 0, time.UTC)
-	fetchedAt := now.Add(-48 * time.Hour)
-	_, err = database.UpsertIssue(ctx, &db.Issue{
-		RepoID: repoID, PlatformID: 1000, Number: 1, Title: "test issue 1", State: "open",
-		CreatedAt: fetchedAt, UpdatedAt: fetchedAt, LastActivityAt: fetchedAt, DetailFetchedAt: &fetchedAt,
-	})
-	require.NoError(err)
-	client := &issueTimelineMockClient{
-		comments:         []*gh.IssueComment{},
-		issueTimelineErr: errors.New("timeline temporarily unavailable"),
-	}
-	syncer := NewSyncer(
-		map[string]Client{"github.com": client}, database, nil,
-		[]RepoRef{repo}, time.Minute, nil, nil,
-	)
+func TestIssueSyncTimelineFailureStaysPending(t *testing.T) {
+	for _, source := range []string{"list", "bulk"} {
+		t.Run(source, func(t *testing.T) {
+			require := require.New(t)
+			ctx := t.Context()
+			database := openTestDB(t)
+			repo := RepoRef{
+				Platform: platform.KindGitHub, PlatformHost: "github.com",
+				Owner: "owner", Name: "repo",
+			}
+			repoID, err := reposeed.Seed(ctx, database, verifiedDBRepoIdentity(platformRepoRef(repo)))
+			require.NoError(err)
+			now := time.Date(2026, 7, 21, 12, 0, 0, 0, time.UTC)
+			fetchedAt := now.Add(-48 * time.Hour)
+			_, err = database.UpsertIssue(ctx, &db.Issue{
+				RepoID: repoID, PlatformID: 1000, Number: 1, Title: "test issue 1", State: "open",
+				CreatedAt: fetchedAt, UpdatedAt: fetchedAt, LastActivityAt: fetchedAt, DetailFetchedAt: &fetchedAt,
+			})
+			require.NoError(err)
+			client := &issueTimelineMockClient{
+				comments:         []*gh.IssueComment{},
+				issueTimelineErr: errors.New("timeline temporarily unavailable"),
+			}
+			syncer := NewSyncer(
+				map[string]Client{"github.com": client}, database, nil,
+				[]RepoRef{repo}, time.Minute, nil, nil,
+			)
 
-	err = syncer.syncIssuesFromList(
-		ctx, client, repo, repoID, []*gh.Issue{buildOpenIssue(1, now)}, false,
-	)
+			t.Cleanup(syncer.Stop)
+			issue := buildOpenIssue(1, now)
+			if source == "list" {
+				err = syncer.syncIssuesFromList(ctx, client, repo, repoID, []*gh.Issue{issue}, false)
+			} else {
+				err = syncer.syncOpenIssueFromBulk(ctx, repo, repoID, snapshotRevisions(t, database, repoID, db.ArchiveItemTypeIssue), &BulkIssue{Issue: issue, CommentsComplete: true})
+			}
 
-	require.NoError(err)
-	require.Equal(int32(1), client.issueTimelineCalls.Load())
-	stored, err := database.GetIssueByRepoIDAndNumber(ctx, repoID, 1)
-	require.NoError(err)
-	require.Nil(stored.DetailFetchedAt)
+			require.NoError(err)
+			require.Equal(int32(1), client.issueTimelineCalls.Load())
+			stored, err := database.GetIssueByRepoIDAndNumber(ctx, repoID, 1)
+			require.NoError(err)
+			require.Nil(stored.DetailFetchedAt)
+		})
+	}
 }
 
 func TestDrainRetriesUnchangedIssueTimeline(t *testing.T) {
@@ -16899,23 +16907,6 @@ func TestDrainRetriesUnchangedIssueTimeline(t *testing.T) {
 		types = append(types, event.EventType)
 	}
 	require.ElementsMatch([]string{"assigned", "cross_referenced"}, types)
-}
-
-func TestBulkIssueTimelineFailureStaysPending(t *testing.T) {
-	require := require.New(t)
-	ctx := t.Context()
-	database := openTestDB(t)
-	repo := RepoRef{PlatformHost: "github.com", Owner: "owner", Name: "repo"}
-	repoID, err := reposeed.Seed(ctx, database, verifiedGitHubRepoIdentity("github.com", repo.Owner, repo.Name))
-	require.NoError(err)
-	client := &issueTimelineMockClient{issueTimelineErr: errors.New("timeline unavailable")}
-	syncer := NewSyncer(map[string]Client{"github.com": client}, database, nil, []RepoRef{repo}, time.Minute, nil, nil)
-	t.Cleanup(syncer.Stop)
-	err = syncer.syncOpenIssueFromBulk(ctx, repo, repoID, snapshotRevisions(t, database, repoID, db.ArchiveItemTypeIssue), &BulkIssue{Issue: buildOpenIssue(1, time.Now().UTC()), CommentsComplete: true})
-	require.NoError(err)
-	stored, err := database.GetIssueByRepoIDAndNumber(ctx, repoID, 1)
-	require.NoError(err)
-	require.Nil(stored.DetailFetchedAt)
 }
 
 func TestFetchIssueDetailBudgetRefusedTimelineKeepsCommentsAndStaysPending(t *testing.T) {

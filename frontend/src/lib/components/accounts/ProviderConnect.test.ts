@@ -2,11 +2,7 @@ import { tick } from "svelte";
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import ProviderConnect from "./ProviderConnectTestHarness.svelte";
-import {
-  connectAccount,
-  exchangeGithubDevice,
-  startGithubDevice,
-} from "../../api/generated/accounts/accounts.js";
+import { connectAccount, exchangeGithubDevice, startGithubDevice } from "../../api/generated/accounts/accounts.js";
 
 vi.mock("../../api/generated/accounts/accounts.js", () => ({
   connectAccount: vi.fn(),
@@ -53,7 +49,10 @@ describe("ProviderConnect", () => {
   it.each(["connected", "denied", "expired"])("handles a %s device grant", async (state) => {
     vi.useFakeTimers();
     vi.mocked(startGithubDevice).mockResolvedValue(deviceResponse);
-    vi.mocked(exchangeGithubDevice).mockResolvedValue({ state, access_token: state === "connected" ? "example-token" : undefined });
+    vi.mocked(exchangeGithubDevice).mockResolvedValue({
+      state,
+      access_token: state === "connected" ? "example-token" : undefined,
+    });
     vi.mocked(connectAccount).mockResolvedValue({ kind: "github", host: "github.com", login: "user", ready: true });
     const onConnected = vi.fn();
     render(ProviderConnect, { props: { provider: "github", githubSignIn: true, onConnected } });

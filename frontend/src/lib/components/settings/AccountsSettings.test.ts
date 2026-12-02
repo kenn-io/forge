@@ -22,5 +22,4 @@ describe("AccountsSettings", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Add account" }));
     expect(screen.getByLabelText("Token")).toBeTruthy();
   });
-
 });

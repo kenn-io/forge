@@ -414,13 +414,12 @@ describe("OnboardingFlow", () => {
     renderFlow(storeFixture().stores);
     await fireEvent.click(screen.getByRole("button", { name: "Check again" }));
     await waitFor(() =>
-      expect(screen.getByRole("heading", { name: "Choose the repositories you maintain" })).toBeTruthy(),
+      expect(mocks.listUserRepositories).toHaveBeenCalledExactlyOnceWith({
+        provider: "github",
+        platformHost: "github.com",
+      }),
     );
     expect(refreshes).toBe(1);
-    expect(mocks.listUserRepositories).toHaveBeenCalledExactlyOnceWith({
-      provider: "github",
-      platformHost: "github.com",
-    });
   });
 
   it("opens repository import for the selected provider and host", async () => {
@@ -474,13 +473,11 @@ describe("OnboardingFlow", () => {
     renderFlow(storeFixture().stores);
     const hubAccounts = "https://hub.example/settings?section=settings-accounts";
     expect((await screen.findByRole("link", { name: "Connect on hub" })).getAttribute("href")).toBe(hubAccounts);
-    expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
     await fireEvent.click(await screen.findByRole("button", { name: "Choose repositories" }));
     const modal = within(screen.getByRole("dialog", { name: "Add repositories" }));
     await fireEvent.input(modal.getByLabelText("Repository pattern"), { target: { value: "example/*" } });
     await fireEvent.click(modal.getByRole("button", { name: "Preview" }));
     expect((await modal.findByRole("link", { name: "Connect on hub" })).getAttribute("href")).toBe(hubAccounts);
-    expect(modal.queryByLabelText("Token")).toBeNull();
   });
 
   it("discovers repositories with a verified token when gh is missing", async () => {

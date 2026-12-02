@@ -52,13 +52,12 @@ func (l *contentionLock) Lock() {
 
 func (l *contentionLock) Unlock() { l.mu.Unlock() }
 
-func TestConnectAccountTokenAndLiveHost(t *testing.T) {
+func TestConnectAccountValidatesAndWritesTokenPerHost(t *testing.T) {
 	const kind, host = "forgejo", "code.example.org"
 	dir := t.TempDir()
-	ready := false
 	h := &Handler{
 		List: func() ([]Account, string) {
-			return []Account{{Kind: kind, Host: host, Ready: ready, Credential: ready}}, dir
+			return []Account{{Kind: kind, Host: host}}, dir
 		},
 		Validate: func(_ context.Context, gotKind, gotHost, token string) (string, error) {
 			require.Equal(t, kind, gotKind)

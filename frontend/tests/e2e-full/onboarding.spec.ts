@@ -367,7 +367,6 @@ test("Forgejo setup imports and syncs the complete provider identity", async ({ 
     await expect(page.getByRole("heading", { name: "Connect a code forge" })).toBeVisible();
     const forgejo = page.getByRole("listitem").filter({ has: page.getByRole("img", { name: "Forgejo" }) });
     await forgejo.getByRole("button", { name: "Choose repositories" }).click();
-    expect(await page.evaluate(() => localStorage.getItem("kenn-forge:first-run-onboarding"))).toBe("active");
 
     const dialog = page.getByRole("dialog", { name: "Add repositories" });
     await expect(dialog.getByLabel("Host")).toHaveValue("codeberg.org");

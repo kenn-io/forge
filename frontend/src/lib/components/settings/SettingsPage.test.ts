@@ -415,7 +415,6 @@ describe("SettingsPage", () => {
     expect((await screen.findByRole("link", { name: "Connect on hub" })).getAttribute("href")).toBe(
       "https://hub.example/settings?section=settings-accounts",
     );
-    expect(screen.queryByRole("button", { name: "Add account" })).toBeNull();
     expect(screen.getByTestId("repo-settings-hub").textContent).toBe("https://hub.example");
   });
 

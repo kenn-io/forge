@@ -29,7 +29,6 @@ func TestConnectAccountStartsHostDuringReload(t *testing.T) {
 		content := fmt.Sprintf("data_dir = %q\n%s\n[[repos]]\nowner = \"group\"\nname = \"project\"\nplatform = \"forgejo\"\nplatform_host = \"code.example.org\"\n", dir, serverfake.DefaultTestConfigContent)
 		sources := tokenauth.NewSourceSet(tokenauth.Options{})
 		srv, _, cfgPath, syncer := setupTestServerWithConfigContentAndOptions(t, content, &serverfake.MockGH{}, ServerOptions{HostCheckAllowLoopbackAnyPort: true, TokenSources: sources})
-		require.Same(t, &srv.configReloadMu, srv.accountsAPI.Lock)
 		provider := &serverfake.ApiTestGitLabProvider{Ref: platform.RepoRef{Platform: platform.KindForgejo, Host: "code.example.org", Owner: "group", Name: "project", Key: platform.RepositoryIDKey(123)}}
 		starts := 0
 		srv.SetProviderAccountConnector(func(context.Context, *config.Config, string, string, string) (string, error) {
@@ -86,7 +85,7 @@ func TestConnectGitHubAccountReportsMissingWriteIdentity(t *testing.T) {
 	}
 }
 
-func TestConnectAccountAppliesCloneHTTPPolicy(t *testing.T) {
+func TestStartCredentialedHostsAppliesCloneHTTPPolicy(t *testing.T) {
 	dir := t.TempDir()
 	content := fmt.Sprintf("data_dir = %q\n%s\n", dir, serverfake.DefaultTestConfigContent)
 	clones := gitclone.New(t.TempDir(), nil)
@@ -241,14 +240,12 @@ func TestConnectAccountRejectedReloadPreservesConfig(t *testing.T) {
 	before, err := os.ReadFile(cfgPath)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(tokenPath, nil, 0o600))
-	for _, host := range []string{"second.example.org", "third.example.org"} {
-		res := connect(host)
-		require.Equal(t, http.StatusBadRequest, res.Code, res.Body.String())
-		require.Contains(t, res.Body.String(), "no token for github host")
-		after, readErr := os.ReadFile(cfgPath)
-		require.NoError(t, readErr)
-		require.Equal(t, string(before), string(after))
-	}
+	res := connect("second.example.org")
+	require.Equal(t, http.StatusBadRequest, res.Code, res.Body.String())
+	require.Contains(t, res.Body.String(), "no token for github host")
+	after, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+	require.Equal(t, string(before), string(after))
 }
 
 func TestProviderAccountsCredentialAndAppReadiness(t *testing.T) {

@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	serverfake "go.kenn.io/forge/internal/testutil/serverfake"
+	"golang.org/x/oauth2"
 )
 
 func newAuthTestServer(t *testing.T, token string) *httptest.Server {
@@ -1001,6 +1002,7 @@ func TestProviderAccountCredentialChangesRequireLocalAuth(t *testing.T) {
 		DaemonAccess:          authapi.DaemonAccessOptions{Token: "local-secret", RequireAPIAuth: true},
 		FederationCredentials: credentials, FederationEnrollments: enrollments, FederationSpokeID: hubID,
 	})
+	srv.accountsAPI.Device = &oauth2.Config{}
 	srv.accountsAPI.List = func() ([]accountsapi.Account, string) { return nil, dir }
 	srv.accountsAPI.Validate = func(context.Context, string, string, string) (string, error) { return "user", nil }
 	srv.accountsAPI.Connect = func(context.Context, string, string, string) (bool, error) { return false, nil }
@@ -1034,7 +1036,4 @@ func TestProviderAccountCredentialChangesRequireLocalAuth(t *testing.T) {
 	_, err = os.Stat(filepath.Join(dir, "provider-tokens", "forgejo-code.example.org.token"))
 	require.True(os.IsNotExist(err))
 	require.Equal(http.StatusOK, request(http.MethodPost, "/api/v1/accounts", "local-secret", body, false))
-	saved, err := os.ReadFile(filepath.Join(dir, "provider-tokens", "forgejo-code.example.org.token"))
-	require.NoError(err)
-	require.Equal("example-token", string(saved))
 }

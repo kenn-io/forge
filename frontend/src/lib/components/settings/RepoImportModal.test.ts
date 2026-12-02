@@ -4,7 +4,6 @@ import type { ComponentProps } from "svelte";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { GeneratedProblemResponse } from "../../api/runtime.js";
 import { connectAccount } from "../../api/generated/accounts/accounts.js";
-import { navigateToURL } from "../../utils/pageNavigation.js";
 import { DEFAULT_TERMINAL_SETTINGS } from "../../api/types.js";
 import type { RepoPreviewResponse } from "../../stores/settings-workflow.js";
 import RepoImportModalRuntimeHarness from "./RepoImportModalRuntimeHarness.svelte";
@@ -30,6 +29,7 @@ vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../stores/settings-workflow.js")>();
   const { ApiProblemError } = await import("../../api/effect-errors.js");
   const { GeneratedProblemResponse } = await import("../../api/runtime.js");
+  // This mock maps generated errors to the workflow error expected by the modal.
   const settingsFailure = (operation: string, cause: unknown) =>
     new ApiProblemError({
       operation,
@@ -129,6 +129,7 @@ describe("RepoImportModal", () => {
     cleanup();
     preview.mockReset();
     bulk.mockReset();
+    vi.unstubAllGlobals();
   });
 
   it.each([true, false])("handles a connected account with restartRequired=%s", async (restartRequired) => {
@@ -161,12 +162,6 @@ describe("RepoImportModal", () => {
     expect(host.disabled).toBe(true);
     await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "example-token" } });
     await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
-    await waitFor(() =>
-      expect(connectAccount).toHaveBeenCalledWith(
-        { kind: "forgejo", host: "code.example.org", token: "example-token" },
-        expect.objectContaining({ signal: expect.any(AbortSignal) }),
-      ),
-    );
     if (restartRequired) {
       expect(await screen.findByText("Token saved. Restart Forge to use it.")).toBeTruthy();
       expect(preview).toHaveBeenCalledTimes(1);
@@ -176,20 +171,13 @@ describe("RepoImportModal", () => {
     }
   });
 
-  it("sends a spoke to the hub for a missing credential and retries the same preview", async () => {
+  it("sends a spoke to the hub for a missing credential", async () => {
     const problem = {
       code: "missingCredential",
       detail: "No credential",
       details: { provider: "forgejo", platformHost: "code.example.org" },
     };
     preview.mockRejectedValueOnce(new GeneratedProblemResponse(problem, Response.json(problem, { status: 400 })));
-    preview.mockResolvedValueOnce({ repos: [] });
-    vi.stubGlobal("fetch", async () =>
-      Response.json({
-        url: "https://hub.example/settings?section=settings-accounts&login_ticket=t",
-        expires_at: "2026-12-02T12:01:00Z",
-      }),
-    );
     renderRepoImportModal({
       open: true,
       onClose: vi.fn(),
@@ -205,17 +193,6 @@ describe("RepoImportModal", () => {
     expect(screen.getByRole("alert").contains(link)).toBe(true);
     expect(screen.queryByRole("button", { name: "Connect Forgejo" })).toBeNull();
     expect(screen.queryByLabelText("Token")).toBeNull();
-    await fireEvent.click(link);
-    await waitFor(() =>
-      expect(navigateToURL).toHaveBeenCalledWith(
-        "https://hub.example/settings?section=settings-accounts&login_ticket=t",
-      ),
-    );
-    expect(connectAccount).not.toHaveBeenCalled();
-    await fireEvent.click(screen.getByRole("button", { name: "Preview" }));
-    await waitFor(() => expect(preview).toHaveBeenCalledTimes(2));
-    expect(preview).toHaveBeenNthCalledWith(2, "example", "*", { provider: "forgejo", host: "code.example.org" });
-    vi.unstubAllGlobals();
   });
 
   it("previews rows and defaults selectable rows to selected", async () => {

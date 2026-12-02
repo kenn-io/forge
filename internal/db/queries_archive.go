@@ -126,6 +126,19 @@ func (d *DB) StartFullArchives(ctx context.Context, repoIDs []int64, now time.Ti
 			  )`, sqlPlaceholders(len(repoIDs))), args...); err != nil {
 			return fmt.Errorf("queue promoted archive items: %w", err)
 		}
+		fenceArgs := append([]any{formatDatasetProgressTime(now)}, args...)
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`
+			UPDATE forge_archive_dataset_progress
+			SET scan_generation = %s, updated_at = ?
+			WHERE dataset = 'lookup' AND status IN ('pending', 'running', 'failed')
+			  AND repo_id IN (%s)
+			  AND repo_id IN (
+				SELECT repo_id FROM forge_archive_repos
+				WHERE last_error_code = 'authentication_failed'
+				  AND (collection_mode = 'discovery' OR (collection_mode = 'full' AND operator_state = 'paused'))
+			  )`, nextEvenScanGenerationSQL, sqlPlaceholders(len(repoIDs))), fenceArgs...); err != nil {
+			return fmt.Errorf("fence archive authentication retry: %w", err)
+		}
 		promoteArgs := append([]any{formatDatasetProgressTime(now)}, args...)
 		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`
 			UPDATE forge_archive_dataset_progress

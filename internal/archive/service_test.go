@@ -1157,6 +1157,9 @@ func TestArchivePauseStartRechecksAuthentication(t *testing.T) {
 				assert.Equal(t, db.ArchiveDatasetProgressFailed, progress.Status)
 				require.NotNil(t, states[0].LastErrorCode)
 				assert.Equal(t, string(db.ArchiveErrorCodeAuthentication), *states[0].LastErrorCode)
+				require.NotNil(t, states[0].LastErrorDetail)
+				assert.Equal(t, platform.ErrPermissionDenied.Error(), *states[0].LastErrorDetail)
+				assert.Nil(t, states[0].NextRetryAt)
 			}
 		})
 	}

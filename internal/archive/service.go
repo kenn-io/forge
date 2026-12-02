@@ -314,9 +314,6 @@ func (s *Service) seedArchiveRepository(ctx context.Context, ref platform.RepoRe
 	}
 	// Unknown to the catalog: the provider decides the repository (by ID
 	// when the configuration pins one) and its current route.
-	if host, ok := s.admission.(interface{ ArchiveHostThrottled(platform.RepoRef) bool }); ok && host.ArchiveHostThrottled(ref) {
-		return 0, fmt.Errorf("resolve archive repository %s: provider host is throttled", archiveRepoIdentityKey(ref))
-	}
 	reader, err := s.registry.RepositoryReader(ref.Platform, ref.Host)
 	if err != nil {
 		return 0, fmt.Errorf("resolve archive repository %s: %w", archiveRepoIdentityKey(ref), err)

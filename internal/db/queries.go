@@ -4637,7 +4637,7 @@ func (d *DB) UpsertRateLimit(
 ) error {
 	return d.UpsertPlatformRateLimit(
 		"github", platformHost, ratePrincipal, apiType, requestsHour, hourStart,
-		rateRemaining, rateLimit, rateResetAt, nil,
+		rateRemaining, rateLimit, rateResetAt,
 	)
 }
 
@@ -4651,23 +4651,22 @@ func (d *DB) UpsertPlatformRateLimit(
 	hourStart time.Time,
 	rateRemaining int,
 	rateLimit int,
-	rateResetAt, throttleRetryAt *time.Time,
+	rateResetAt *time.Time,
 ) error {
 	_, err := d.rwExecContext(context.Background(), `
 		INSERT INTO forge_rate_limits
 		    (platform, platform_host, rate_principal, api_type, requests_hour,
-		     hour_start, rate_remaining, rate_limit, rate_reset_at, throttle_retry_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+		     hour_start, rate_remaining, rate_limit, rate_reset_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
 		ON CONFLICT(platform, platform_host, rate_principal, api_type) DO UPDATE SET
 		    requests_hour  = excluded.requests_hour,
 		    hour_start     = excluded.hour_start,
 		    rate_remaining = excluded.rate_remaining,
 		    rate_limit     = excluded.rate_limit,
 		    rate_reset_at  = excluded.rate_reset_at,
-		    throttle_retry_at = excluded.throttle_retry_at,
 		    updated_at     = datetime('now')`,
 		platform, platformHost, ratePrincipal, apiType, requestsHour, hourStart,
-		rateRemaining, rateLimit, rateResetAt, throttleRetryAt,
+		rateRemaining, rateLimit, rateResetAt,
 	)
 	if err != nil {
 		return fmt.Errorf("upsert rate limit: %w", err)
@@ -4695,14 +4694,14 @@ func (d *DB) GetPlatformRateLimit(
 	err := d.roQueryRowContext(context.Background(), `
 		SELECT id, platform, platform_host, rate_principal, api_type,
 		       requests_hour, hour_start, rate_remaining, rate_limit,
-		       rate_reset_at, throttle_retry_at, updated_at
+		       rate_reset_at, updated_at
 		FROM forge_rate_limits
 		WHERE platform = ? AND platform_host = ? AND rate_principal = ? AND api_type = ?`,
 		platform, platformHost, ratePrincipal, apiType,
 	).Scan(
 		&r.ID, &r.Platform, &r.PlatformHost, &r.RatePrincipal, &r.APIType,
 		&r.RequestsHour, &r.HourStart, &r.RateRemaining, &r.RateLimit,
-		&r.RateResetAt, &r.ThrottleRetryAt, &r.UpdatedAt,
+		&r.RateResetAt, &r.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil

@@ -3308,9 +3308,9 @@ func TestRateLimitCRUDScopesByPlatform(t *testing.T) {
 	host := "gitlab.example.com"
 	hourStart := baseTime()
 
-	require.NoError(d.UpsertPlatformRateLimit("github", host, "user:1", "rest", 1, hourStart, 4999, 5000, nil, nil))
-	require.NoError(d.UpsertPlatformRateLimit("github", host, "user:1", "graphql", 2, hourStart, 4998, 5000, nil, nil))
-	require.NoError(d.UpsertPlatformRateLimit("gitlab", host, "host", "rest", 3, hourStart, 599, 600, nil, nil))
+	require.NoError(d.UpsertPlatformRateLimit("github", host, "user:1", "rest", 1, hourStart, 4999, 5000, nil))
+	require.NoError(d.UpsertPlatformRateLimit("github", host, "user:1", "graphql", 2, hourStart, 4998, 5000, nil))
+	require.NoError(d.UpsertPlatformRateLimit("gitlab", host, "host", "rest", 3, hourStart, 599, 600, nil))
 
 	ghRest, err := d.GetPlatformRateLimit("github", host, "user:1", "rest")
 	require.NoError(err)
@@ -3333,7 +3333,7 @@ func TestRateLimitCRUDScopesByPlatform(t *testing.T) {
 	assert.Equal("rest", glRest.APIType)
 	assert.Equal(3, glRest.RequestsHour)
 
-	require.NoError(d.UpsertPlatformRateLimit("gitlab", host, "host", "rest", 7, hourStart.Add(time.Hour), 593, 600, nil, nil))
+	require.NoError(d.UpsertPlatformRateLimit("gitlab", host, "host", "rest", 7, hourStart.Add(time.Hour), 593, 600, nil))
 	ghRest, err = d.GetPlatformRateLimit("github", host, "user:1", "rest")
 	require.NoError(err)
 	require.NotNil(ghRest)

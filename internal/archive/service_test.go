@@ -237,26 +237,6 @@ func TestArchiveServiceEnsureConfiguredSeedsFreshRepository(t *testing.T) {
 	require.Len(states, 1)
 	assert.Equal(db.ArchiveCollectionModeDiscovery, states[0].CollectionMode)
 	assert.Equal(db.ArchiveOperatorStateActive, states[0].OperatorState)
-
-	t.Run("throttled host skips provider lookup", testArchiveServiceSkipsThrottledHostLookup)
-}
-
-func testArchiveServiceSkipsThrottledHostLookup(t *testing.T) {
-	t.Parallel()
-	require := require.New(t)
-	database := dbtest.Open(t)
-	ref := archiveServiceRef(platform.KindGitea, "gitea.example", "fresh")
-	provider := newArchiveServiceProvider(ref.Platform, ref.Host)
-	registry, err := platform.NewRegistry(provider)
-	require.NoError(err)
-	admission := &archiveTestAdmission{hostThrottled: true}
-	service := newArchiveTestService(
-		t, database, registry, []platform.RepoRef{ref}, admission, archiveTestTime(),
-	)
-
-	_, err = service.seedArchiveRepository(t.Context(), ref)
-	require.ErrorContains(err, "provider host is throttled")
-	require.Empty(provider.lookups)
 }
 
 func TestArchiveServiceEnsureConfiguredUsesStoredRowForPinnedID(t *testing.T) {
@@ -1303,15 +1283,10 @@ type archiveTestAdmission struct {
 	mu                   sync.Mutex
 	calls                int
 	deny                 bool
-	hostThrottled        bool
 	denyAfter            int
 	retryAt              time.Time
 	costs                []int
 	deferCompletedErrors bool
-}
-
-func (a *archiveTestAdmission) ArchiveHostThrottled(platform.RepoRef) bool {
-	return a.hostThrottled
 }
 
 type archiveTestRetryClassifier struct{}

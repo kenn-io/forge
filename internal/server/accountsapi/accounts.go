@@ -97,17 +97,12 @@ func (h *Handler) connect(ctx context.Context, input *connectInput) (*connectOut
 	}
 	h.Lock.Lock()
 	defer h.Lock.Unlock()
-	accounts, dataDir := h.List(kind, host)
-	for _, account := range accounts {
-		if account.Kind == kind && strings.EqualFold(account.Host, host) && account.Credential {
-			return nil, httpapi.Conflict(httpapi.CodeConflict, "provider host is already connected", nil)
-		}
-	}
+	_, dataDir := h.List(kind, host)
 	restartRequired, err := h.connectWithToken(ctx, kind, host, token, dataDir)
 	if err != nil {
 		return nil, err
 	}
-	accounts, _ = h.List(kind, host)
+	accounts, _ := h.List(kind, host)
 	out := &connectOutput{}
 	out.Body.Kind, out.Body.Host, out.Body.Login = kind, host, login
 	out.Body.RestartRequired = restartRequired

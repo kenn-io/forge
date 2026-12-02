@@ -190,7 +190,29 @@ func TestConnectAccountFailureRestoresToken(t *testing.T) {
 	}
 }
 
-func TestConcurrentConnectPreservesFirstToken(t *testing.T) {
+func TestConnectAccountReplacesStoredCredential(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "provider-tokens", "github-github.com.token")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	require.NoError(t, os.WriteFile(path, []byte("revoked-token"), 0o600))
+	h := &Handler{
+		List: func(string, string) ([]Account, string) {
+			return []Account{{Kind: "github", Host: "github.com", Ready: true, Credential: true}}, dir
+		},
+		Validate: func(context.Context, string, string, string) (string, error) { return "user", nil },
+		Connect: func(_ context.Context, _, _, gotPath string) (bool, error) {
+			require.Equal(t, path, gotPath)
+			data, err := os.ReadFile(gotPath)
+			require.NoError(t, err)
+			require.Equal(t, "new-token", string(data))
+			return false, nil
+		},
+	}
+	res := accountRequest(t, accountMux(h), http.MethodPost, "/accounts", `{"kind":"github","host":"github.com","token":"new-token"}`)
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+}
+
+func TestConcurrentConnectSerializesTokenReplacement(t *testing.T) {
 	dir := t.TempDir()
 	ready := false
 	firstStarted, releaseFirst, secondValidated := make(chan struct{}), make(chan struct{}), make(chan struct{})
@@ -241,11 +263,11 @@ func TestConcurrentConnectPreservesFirstToken(t *testing.T) {
 	require.Equal(t, "first", string(data))
 	releaseFirst <- struct{}{}
 	require.Equal(t, http.StatusOK, (<-first).Code)
-	require.Equal(t, http.StatusConflict, (<-second).Code)
-	require.EqualValues(t, 1, connects.Load())
+	require.Equal(t, http.StatusOK, (<-second).Code)
+	require.EqualValues(t, 2, connects.Load())
 	data, err = os.ReadFile(path)
 	require.NoError(t, err)
-	require.Equal(t, "first", string(data))
+	require.Equal(t, "second", string(data))
 }
 
 func TestGitHubSignInUnavailableWithoutClientID(t *testing.T) {

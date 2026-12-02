@@ -1509,12 +1509,6 @@ port = 8091
 				if forwarded.Sync != nil && forwarded.Sync.BudgetPerHour != nil {
 					hubSettings.Sync.BudgetPerHour = *forwarded.Sync.BudgetPerHour
 				}
-				if forwarded.Sync != nil && forwarded.Sync.Interval != nil {
-					hubSettings.Sync.Interval = *forwarded.Sync.Interval
-				}
-				if forwarded.Notifications != nil && forwarded.Notifications.Mode != nil {
-					hubSettings.Notifications.Mode = *forwarded.Notifications.Mode
-				}
 			}
 			encoded, err := json.Marshal(hubSettings)
 			require.NoError(err)

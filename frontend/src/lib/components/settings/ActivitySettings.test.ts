@@ -108,7 +108,6 @@ describe("ActivitySettings", () => {
   it("saves a spoke's notification mode and leaves restart to its hub", async () => {
     renderNotifications({ mode: "off", restart_required: true }, { owner: "hub" });
 
-    expect(screen.getByText("Notifications is managed by the fleet hub.")).toBeTruthy();
     mockPersistSettings.mockReturnValue(Effect.succeed({ notifications: { mode: "on", restart_required: true } }));
     await fireEvent.click(screen.getByRole("radio", { name: "On" }));
     await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());

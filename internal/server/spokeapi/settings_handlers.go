@@ -37,14 +37,14 @@ type SettingsResponse struct {
 	ProviderSettingsLoaded bool `json:"provider_settings_loaded" doc:"Whether hub-owned fields (repositories, presets, activity, detail, sync, pull requests, issues, notifications) hold the effective values. False on a spoke when the hub's settings were not loaded; those fields cannot be edited until they are."`
 }
 
-// syncSettingsResponse reports the effective hourly sync ceiling. The schema
-// bounds mirror config.MinSyncBudgetPerHour and config.MaxSyncBudgetPerHour so
-// the UI can reject an out-of-range value before sending it.
 type WorkspaceSettingsResponse struct {
 	config.Workspaces
 	IssueBranchStyle string `json:"issue_branch_style" enum:"slug,bare"`
 }
 
+// SyncSettingsResponse reports the effective hourly sync ceiling. The schema
+// bounds mirror config.MinSyncBudgetPerHour and config.MaxSyncBudgetPerHour so
+// the UI can reject an out-of-range value before sending it.
 type SyncSettingsResponse struct {
 	Interval        string `json:"interval"`
 	RestartRequired bool   `json:"restart_required"`

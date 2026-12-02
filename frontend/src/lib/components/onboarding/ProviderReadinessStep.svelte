@@ -21,6 +21,7 @@
   let githubSignIn = $state(false);
   let connected = $state<Record<string, { kind: string; host: string; login: string }>>({});
   const ghReady = $derived(githubAccount(tooling).ready || !!connected["github/github.com"]);
+  const enterpriseHost = $derived(tooling?.gh?.host && tooling.gh.host.toLowerCase() !== "github.com" ? tooling.gh.host : "");
   const providers = repoImportProviders.filter((provider) => provider.id !== "bitbucket");
   onMount(() => {
     let active = true;
@@ -47,6 +48,9 @@
             <strong>{provider.label}</strong>
             <span class:provider-status--ready={ready} class:provider-status--attention={!ready} class="provider-status">{ready ? "Ready" : tooling === undefined ? "Checking" : "Needs attention"}</span>
           </div>
+          {#if provider.id === "github" && !ready && enterpriseHost}
+            <span class="enterprise-hint">For {enterpriseHost}, run <code>gh auth login <span class="command-flag">--hostname</span> {enterpriseHost}</code>, then check again.</span>
+          {/if}
           {#each accounts as account (account.host)}
             <div class="account-actions">
               <span>{account.host}{account.login ? ` · @${account.login}` : ""}</span>
@@ -60,7 +64,7 @@
               if (provider.id === "github") onCheckAgain();
             }} />
           {:else if !ready}
-            <Button onclick={() => { expanded = provider.id; }}>Connect</Button>
+            <Button onclick={() => { expanded = provider.id; }}>{provider.id === "github" && enterpriseHost ? "Connect github.com" : "Connect"}</Button>
           {/if}
         </div>
       </div>
@@ -126,6 +130,14 @@
     align-items: center;
     gap: var(--space-3);
     min-width: 0;
+  }
+
+  .enterprise-hint {
+    overflow-wrap: anywhere;
+  }
+
+  .command-flag {
+    white-space: nowrap;
   }
 
   .account-actions span {

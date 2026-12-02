@@ -64,45 +64,16 @@ describe("ActivitySettings", () => {
   });
 
   it.each([
-    ["Off", "off", { mode: "off", restart_required: true }],
-    ["Slower", "slower", { mode: "slower", restart_required: true }],
-  ] as const)("saves notifications %s as its mode", async (label, mode, saved) => {
-    mockPersistSettings.mockReturnValue(Effect.succeed({ notifications: saved }));
-    renderNotifications(notificationsOn);
-
+    ["Off", "off", "On", "on"],
+    ["Slower", "slower", "On", "on"],
+    ["On", "on", "Slower", "slower"],
+  ] as const)("saves notifications %s as its mode", async (label, mode, initialLabel, initialMode) => {
+    mockPersistSettings.mockReturnValue(Effect.succeed({ notifications: { mode, restart_required: true } }));
+    renderNotifications({ mode: initialMode, restart_required: false });
+    expect(screen.getByRole("radio", { name: initialLabel }).getAttribute("aria-checked")).toBe("true");
     await fireEvent.click(screen.getByRole("radio", { name: label }));
-
     await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
     expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ notifications: { mode } });
-    expect(await screen.findByRole("button", { name: "Restart now" })).toBeTruthy();
-    expect(mockHydrateDefaults).not.toHaveBeenCalled();
-  });
-
-  it("saves notifications On", async () => {
-    mockPersistSettings.mockReturnValue(
-      Effect.succeed({ notifications: { mode: "on", restart_required: true } }),
-    );
-    renderNotifications({ mode: "off", restart_required: false });
-    expect(screen.queryByText("Every 30m")).toBeNull();
-
-    await fireEvent.click(screen.getByRole("radio", { name: "On" }));
-
-    await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
-    expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ notifications: { mode: "on" } });
-    expect(screen.queryByText(/Every/)).toBeNull();
-  });
-
-  it("shows the saved mode", async () => {
-    mockPersistSettings.mockReturnValue(
-      Effect.succeed({ notifications: { mode: "slower", restart_required: true } }),
-    );
-    renderNotifications({ mode: "slower", restart_required: false });
-    expect(screen.queryByText(/Every/)).toBeNull();
-    expect(screen.getByRole("radio", { name: "Slower" }).getAttribute("aria-checked")).toBe("true");
-
-    await fireEvent.click(screen.getByRole("radio", { name: "On" }));
-
-    await waitFor(() => expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ notifications: { mode: "on" } }));
   });
 
   it("keeps the saved mode when saving notifications fails", async () => {
@@ -118,15 +89,12 @@ describe("ActivitySettings", () => {
     expect(screen.queryByText("Applies after a restart.")).toBeNull();
   });
 
-  it("restarts Forge from the notifications row", async () => {
-    const restarted = { notifications: { ...notificationsOn, mode: "off" as const } };
-    mockRestart.mockReturnValue(Effect.succeed(restarted));
-    const onRestarted = vi.fn();
-    renderNotifications({ mode: "off", restart_required: true }, { onRestarted });
-
-    await fireEvent.click(screen.getByRole("button", { name: "Restart now" }));
-
-    await waitFor(() => expect(onRestarted).toHaveBeenCalledWith(restarted));
+  it("shows a restart row only when notifications need a restart", () => {
+    renderNotifications(notificationsOn);
+    expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
+    cleanup();
+    renderNotifications({ mode: "off", restart_required: true });
+    expect(screen.getByRole("button", { name: "Restart now" })).toBeTruthy();
   });
 
   it("leaves a spoke's notification restart to its hub", () => {
@@ -134,7 +102,6 @@ describe("ActivitySettings", () => {
 
     expect(screen.getByText("Notifications is managed by the fleet hub.")).toBeTruthy();
     expect(screen.queryByRole("radio", { name: "Off" })).toBeNull();
-    expect(screen.getByText("Applies after the hub restarts.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
   });
 

@@ -22,6 +22,7 @@ vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
 
 import SettingsRuntimeHarness from "./SettingsRuntimeHarness.svelte";
 import SyncCadenceSettings from "./SyncCadenceSettings.svelte";
+import RestartSetting from "./RestartSetting.svelte";
 
 function renderCadence(settings: Settings, props: Record<string, unknown> = {}) {
   const onUpdate = vi.fn();
@@ -42,29 +43,18 @@ describe("SyncCadenceSettings", () => {
     mockRestart.mockReset();
   });
 
-  it("saves the sync interval alone", async () => {
+  it.each([
+    ["Sync every: 5 minutes", "15 minutes", { interval: "15m" }],
+    ["Branch history kept: 90 days", "180 days", { branch_retention_days: 180 }],
+  ])("saves %s through Sync", async (control, option, update) => {
     const settings = makeStartupSnapshot();
-    const saved = { ...settings, sync: { ...settings.sync, interval: "15m", restart_required: true } };
-    mockPersistSettings.mockReturnValue(Effect.succeed(saved));
-    const { onUpdate } = renderCadence(settings);
-
-    await fireEvent.click(screen.getByRole("combobox", { name: "Sync every: 5 minutes" }));
-    await fireEvent.click(screen.getByRole("option", { name: "15 minutes" }));
-
-    await waitFor(() => expect(onUpdate).toHaveBeenCalledWith({ sync: saved.sync, activity: saved.activity }));
-    expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ sync: { interval: "15m" } });
-  });
-
-  it("saves branch history through Sync", async () => {
-    const settings = makeStartupSnapshot();
-    settings.activity = { ...settings.activity, hide_bots: true };
     mockPersistSettings.mockReturnValue(Effect.succeed(settings));
-    renderCadence(settings);
-
-    await fireEvent.click(screen.getByRole("combobox", { name: "Branch history kept: 90 days" }));
-    await fireEvent.click(screen.getByRole("option", { name: "180 days" }));
-
-    await waitFor(() => expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ sync: { branch_retention_days: 180 } }));
+    const { onUpdate } = renderCadence(settings);
+    await fireEvent.click(screen.getByRole("combobox", { name: control }));
+    await fireEvent.click(screen.getByRole("option", { name: option }));
+    await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
+    expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ sync: update });
+    expect(onUpdate).toHaveBeenCalledWith({ sync: settings.sync, activity: settings.activity });
   });
 
   it("shows unlisted saved values without saving them", async () => {
@@ -95,17 +85,27 @@ describe("SyncCadenceSettings", () => {
     expect(onUpdate).not.toHaveBeenCalled();
   });
 
-  it("offers a restart when the saved interval is not running yet", async () => {
+  it("shows a restart row only when sync needs a restart", () => {
     const settings = makeStartupSnapshot();
-    settings.sync = { ...settings.sync, interval: "15m", restart_required: true };
-    const restarted = { ...settings, sync: { ...settings.sync, restart_required: false } };
+    renderCadence(settings);
+    expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
+    cleanup();
+    settings.sync = { ...settings.sync, restart_required: true };
+    renderCadence(settings);
+    expect(screen.getByRole("button", { name: "Restart now" })).toBeTruthy();
+  });
+
+  it("restarts locally and names the hub when it owns the setting", async () => {
+    const restarted = makeStartupSnapshot();
+    const onRestarted = vi.fn();
     mockRestart.mockReturnValue(Effect.succeed(restarted));
-    const { onRestarted } = renderCadence(settings);
-
-    expect(screen.getByText("Applies after a restart.")).toBeTruthy();
+    render(SettingsRuntimeHarness, { props: { component: RestartSetting, componentProps: { owner: "local", onRestarted } } });
     await fireEvent.click(screen.getByRole("button", { name: "Restart now" }));
-
     await waitFor(() => expect(onRestarted).toHaveBeenCalledWith(restarted));
+    cleanup();
+    render(SettingsRuntimeHarness, { props: { component: RestartSetting, componentProps: { owner: "hub", onRestarted } } });
+    expect(screen.getByText("Applies after the hub restarts.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
   });
 
   it("leaves a spoke's restart to its hub", () => {

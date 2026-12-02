@@ -29,6 +29,11 @@ func setupNotificationsAPIServer(t *testing.T, cfg *config.Config) (*server.Serv
 	database := dbtest.Open(t)
 	syncer := ghclient.NewSyncer(nil, database, nil, defaultTestRepos, time.Minute, nil, nil)
 	t.Cleanup(syncer.Stop)
+	if cfg.Notifications.PollingDisabled {
+		syncer.DisableNotificationSync()
+		require.NoError(t, syncer.RunNotificationSync(t.Context()))
+		require.True(t, syncer.NotificationSyncStatus().LastStartedAt.IsZero())
+	}
 
 	// A non-nil config enables notifications; the explicit HostCheck override
 	// (which short-circuits config-derived host options) keeps the apitest

@@ -1409,7 +1409,7 @@ prefer_github_native_stacks = true
 
 func TestActivitySaveKeepsSyncOwnedRetention(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
-	srv, _, path, _ := setupTestServerWithConfig(t)
+	srv, _, path, syncer := setupTestServerWithConfig(t)
 	response := testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", json.RawMessage(`{"sync":{"branch_retention_days":180}}`))
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	stale := srv.cfg.Activity
@@ -1422,13 +1422,6 @@ func TestActivitySaveKeepsSyncOwnedRetention(t *testing.T) {
 	reloaded, err := config.Load(path)
 	require.NoError(t, err)
 	require.Equal(t, 180, reloaded.Activity.DefaultBranchRetentionDays)
-}
-
-func TestSyncRetentionAppliesLiveAndRollsBack(t *testing.T) {
-	serverfake.RunParallelServerTest(t)
-	srv, _, _, syncer := setupTestServerWithConfig(t)
-	response := testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", json.RawMessage(`{"sync":{"branch_retention_days":180}}`))
-	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	retention, _ := syncer.BranchActivityLimits()
 	require.Equal(t, 180*24*time.Hour, retention)
 	srv.cfgPath = filepath.Join(t.TempDir(), "config.toml")
@@ -1485,7 +1478,7 @@ func TestSettingsCadenceNotificationsAndWorkspaceDefaults(t *testing.T) {
 	}
 }
 
-func TestSpokeForwardsSyncRetentionAndNotificationMode(t *testing.T) {
+func TestSpokeForwardsSyncBudgetRetentionAndNotificationMode(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)
 	assert := assert.New(t)

@@ -290,6 +290,8 @@ func TestNotificationReadsPropagateWhenPollingDisabled(t *testing.T) {
 	})
 	cfg := &config.Config{Notifications: config.Notifications{PollingDisabled: true, SyncInterval: "1h", PropagationInterval: "1h", BatchSize: 10}}
 	syncer.DisableNotificationSync()
+	require.NoError(t, syncer.RunNotificationSync(t.Context()))
+	require.True(t, syncer.NotificationSyncStatus().LastStartedAt.IsZero())
 	startNotificationLoops(handle, syncer, cfg)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -299,7 +301,6 @@ func TestNotificationReadsPropagateWhenPollingDisabled(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("queued read was not delivered")
 	}
-	require.True(t, syncer.NotificationSyncStatus().LastStartedAt.IsZero())
 }
 
 func TestSyncFailedCapture(t *testing.T) {

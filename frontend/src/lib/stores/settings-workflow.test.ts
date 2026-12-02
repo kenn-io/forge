@@ -378,38 +378,24 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
     }),
   );
 
-  it.effect("reconciles a notification mode after a lost response", () =>
+  it.effect("reconciles notification and retention saves after a lost response", () =>
     Effect.gen(function* () {
       const workflow = yield* SettingsWorkflow;
-      for (const committed of [true, false]) {
-        const settings = makeSettings();
-        const snapshot = { ...settings, notifications: { ...settings.notifications, mode: committed ? "off" : "on" } };
-        vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
-          const request = input instanceof Request ? input : new Request(input, init);
-          return request.method === "PUT"
-            ? Promise.reject(new TypeError("response lost"))
-            : Promise.resolve(Response.json(snapshot));
-        });
-        const result = workflow.persist(() => ({ notifications: { mode: "off" } }));
-        if (committed) assert.strictEqual((yield* result).notifications.mode, "off");
-        else assert.strictEqual((yield* Effect.flip(result))._tag, "TransientTransportError");
-      }
-    }),
-  );
-
-  it.effect("reconciles a retention save after a lost response", () =>
-    Effect.gen(function* () {
-      const workflow = yield* SettingsWorkflow;
-      for (const committed of [true, false]) {
-        const settings = makeSettings();
-        const snapshot = { ...settings, activity: { ...settings.activity, default_branch_retention_days: committed ? 180 : 90 } };
-        vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
-          const request = input instanceof Request ? input : new Request(input, init);
-          return request.method === "PUT" ? Promise.reject(new TypeError("response lost")) : Promise.resolve(Response.json(snapshot));
-        });
-        const result = workflow.persist(() => ({ sync: { branch_retention_days: 180 } }));
-        if (committed) assert.strictEqual((yield* result).activity.default_branch_retention_days, 180);
-        else assert.strictEqual((yield* Effect.flip(result))._tag, "TransientTransportError");
+      for (const field of ["notifications", "retention"] as const) {
+        for (const committed of [true, false]) {
+          const settings = makeSettings();
+          const snapshot = { ...settings,
+            notifications: { ...settings.notifications, mode: committed ? "off" as const : "on" as const },
+            activity: { ...settings.activity, default_branch_retention_days: committed ? 180 : 90 },
+          };
+          vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+            const request = input instanceof Request ? input : new Request(input, init);
+            return request.method === "PUT" ? Promise.reject(new TypeError("response lost")) : Promise.resolve(Response.json(snapshot));
+          });
+          const result = workflow.persist(() => field === "notifications" ? { notifications: { mode: "off" } } : { sync: { branch_retention_days: 180 } });
+          if (committed) assert.deepStrictEqual(yield* result, snapshot);
+          else assert.strictEqual((yield* Effect.flip(result))._tag, "TransientTransportError");
+        }
       }
     }),
   );

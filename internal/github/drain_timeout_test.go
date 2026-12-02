@@ -346,6 +346,71 @@ func TestRunOnceArchivedSilentHostCostsOneWait(t *testing.T) { //nolint:parallel
 	}
 }
 
+func TestRunOnceArchivedTimeoutDoesNotSkipOtherRepos(t *testing.T) { //nolint:paralleltest // Changes the background timeout.
+	shortenBackgroundResponseTimeout(t)
+	var stall atomic.Bool
+	stall.Store(true)
+	var calls [3]atomic.Int32
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for i := range calls {
+			if r.URL.Path == fmt.Sprintf("/api/v3/repos/acme/silent%d", i) {
+				calls[i].Add(1)
+				if stall.Load() && i == 0 {
+					select {
+					case <-r.Context().Done():
+					case <-release:
+					}
+					return
+				}
+				_, _ = fmt.Fprintf(w, `{"id":%d,"name":"silent%d","owner":{"login":"acme"},"archived":%t}`, i+10, i, i != 1)
+				return
+			}
+		}
+		if r.URL.Path == "/api/v3/repositories/11" {
+			_, _ = w.Write([]byte(`{"id":11,"name":"silent1","owner":{"login":"acme"},"archived":false}`))
+			return
+		}
+		if r.URL.Path == "/api/v3/repos/acme/healthy" || r.URL.Path == "/api/v3/repositories/2" {
+			_, _ = w.Write([]byte(`{"id":2,"name":"healthy","owner":{"login":"acme"}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(func() { close(release) })
+	client, err := NewClient(testTokenSource("token"), "github.com", nil, nil, WithBaseURLForTesting(server.URL))
+	require.NoError(t, err)
+	otherClient, err := NewClient(testTokenSource("token"), "other.example.com", nil, nil, WithBaseURLForTesting(server.URL))
+	require.NoError(t, err)
+	var repos []RepoRef
+	for i := range calls {
+		repos = append(repos, RepoRef{Owner: "acme", Name: fmt.Sprintf("silent%d", i), PlatformHost: "github.com", Archived: true})
+	}
+	repos = append(repos, RepoRef{Owner: "acme", Name: "healthy", PlatformHost: "other.example.com"})
+	syncer := NewSyncer(map[string]Client{"github.com": client, "other.example.com": otherClient}, openTestDB(t), nil, repos, time.Minute, nil, testBudget(1000))
+	syncer.SetParallelism(2)
+	var results []RepoSyncResult
+	syncer.SetOnSyncCompleted(func(got []RepoSyncResult) { results = got })
+	t.Cleanup(syncer.Stop)
+	syncer.RunOnce(t.Context())
+	for i := range calls {
+		require.Positive(t, calls[i].Load())
+	}
+	require.Len(t, syncer.Status().RepoErrors, 1)
+	require.Contains(t, syncer.Status().RepoErrors[0].Error, "no provider response headers")
+	require.Len(t, results, 2)
+	for _, result := range results {
+		require.Empty(t, result.Error)
+	}
+	stall.Store(false)
+	syncer.RunOnce(t.Context())
+	require.Empty(t, syncer.Status().RepoErrors)
+	for i := range calls {
+		require.Positive(t, calls[i].Load())
+	}
+}
+
 func TestRunOnceReportsSilentGitLabHost(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.
 	shortenBackgroundResponseTimeout(t)
 	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))

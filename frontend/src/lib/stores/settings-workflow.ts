@@ -1,4 +1,4 @@
-import { Context, Data, Deferred, Effect, Layer, Option, Ref, Schedule, Stream } from "effect";
+import { Context, Data, Deferred, Effect, Equal, Layer, Option, Ref, Schedule, Stream } from "effect";
 import type {
   AddRepoInputBody,
   Agent,
@@ -248,7 +248,7 @@ function containsRepoInput(settings: SettingsSnapshot, input: RepoInput): boolea
 }
 
 function sameValue(left: unknown, right: unknown): boolean {
-  return JSON.stringify(left) === JSON.stringify(right);
+  return Equal.equals(JSON.parse(JSON.stringify({ value: left })), JSON.parse(JSON.stringify({ value: right })));
 }
 
 function normalizedAgents(agents: Agent[]): Agent[] {

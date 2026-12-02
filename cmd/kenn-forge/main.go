@@ -52,6 +52,7 @@ import (
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/internal/web"
 	"go.kenn.io/forge/platform"
+	"go.kenn.io/forge/platform/gitealike"
 	"go.kenn.io/kit/agentsetup"
 	"go.kenn.io/kit/daemon"
 )
@@ -1028,9 +1029,7 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 
 	if syncer != nil && !opts.DisableSync {
 		backgroundLoops.start(func(runCtx context.Context) {
-			if err := srv.InitializeProviderRepositories(runCtx, func(resolveCtx context.Context, current *config.Config) []ghclient.RepoRef {
-				return resolveProviderRepos(resolveCtx, current, syncer.SyncRegistry(), database, startupRouters)
-			}); err != nil {
+			if err := initializeProviderRepositories(runCtx, srv, syncer, database, startupRouters, backgroundLoops); err != nil {
 				slog.Warn("initialize provider repositories", "err", err)
 			}
 			syncer.Start(runCtx)
@@ -1041,7 +1040,7 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 				return srv.ProviderHostRestartRequired(current, string(kind), host)
 			}
 			hostRecovery.onStarted = func(runCtx context.Context, kind platform.Kind, host string) {
-				resolveStartedProviderHost(runCtx, srv, syncer, database, kind, host)
+				resolveStartedProviderHost(runCtx, srv, syncer, database, kind, host, backgroundLoops)
 			}
 			for _, loop := range hostRecoveryLoops {
 				backgroundLoops.start(loop)
@@ -1060,6 +1059,23 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 	}
 }
 
+type deferredDiscovery struct {
+	trackers       map[string]*ghclient.RateTracker
+	hosts          map[string]struct{}
+	retryTransient bool
+}
+
+func initializeProviderRepositories(ctx context.Context, srv *server.Server, syncer *ghclient.Syncer, database *db.DB, routers map[string]*ghclient.HostRouter, loops *backgroundLoopHandle) error {
+	deferred := &deferredDiscovery{trackers: syncer.RateTrackers(), hosts: make(map[string]struct{})}
+	if err := srv.InitializeProviderRepositories(ctx, func(resolveCtx context.Context, current *config.Config) []ghclient.RepoRef {
+		return resolveProviderRepos(resolveCtx, current, syncer.SyncRegistry(), database, routers, deferred)
+	}); err != nil {
+		return err
+	}
+	startDeferredDiscovery(deferred.hosts, srv, syncer, database, loops)
+	return nil
+}
+
 // resolveStartedProviderHost resolves the configured repositories again now
 // that a provider host started late, so its globs expand and its credential
 // aliases register. The next scheduled pass syncs them, which keeps airplane
@@ -1071,11 +1087,73 @@ func resolveStartedProviderHost(
 	database *db.DB,
 	kind platform.Kind,
 	host string,
-) {
+	loopHandles ...*backgroundLoopHandle,
+) bool {
+	key := providerHostKey(string(kind), host)
+	deferred := &deferredDiscovery{trackers: syncer.RateTrackers(), hosts: make(map[string]struct{}), retryTransient: true}
 	if err := srv.InitializeProviderRepositories(ctx, func(resolveCtx context.Context, current *config.Config) []ghclient.RepoRef {
-		return resolveProviderRepos(resolveCtx, current, syncer.SyncRegistry(), database, syncer.GitHubRouters())
+		hostConfig := *current
+		hostConfig.Repos = nil
+		for _, repo := range current.Repos {
+			if providerHostKey(repo.PlatformOrDefault(), repo.PlatformHostOrDefault()) == key {
+				hostConfig.Repos = append(hostConfig.Repos, repo)
+			}
+		}
+		resolved := resolveProviderRepos(resolveCtx, &hostConfig, syncer.SyncRegistry(), database, syncer.GitHubRouters(), deferred)
+		merged := ghclient.NewExpandedRepoSet()
+		for _, tracked := range syncer.TrackedRepos() {
+			if providerHostKey(string(tracked.Platform), tracked.PlatformHost) != key {
+				merged.Add(tracked, false)
+			}
+		}
+		for _, repo := range resolved {
+			merged.Add(repo, true)
+		}
+		return merged.Refs()
 	}); err != nil {
 		slog.Warn("resolve repositories of started provider host", "platform", kind, "host", host, "err", err)
+		return false
+	}
+	if len(loopHandles) > 0 {
+		startDeferredDiscovery(deferred.hosts, srv, syncer, database, loopHandles[0])
+	}
+	_, pending := deferred.hosts[key]
+	return pending
+}
+
+func startDeferredDiscovery(hosts map[string]struct{}, srv *server.Server, syncer *ghclient.Syncer, database *db.DB, loops *backgroundLoopHandle) {
+	for host := range hosts {
+		loops.startOwned(host, func(ctx context.Context) {
+			retryDeferredProviderDiscovery(ctx, host, srv, syncer, database, loops, waitUntil)
+		})
+	}
+}
+
+func retryDeferredProviderDiscovery(ctx context.Context, key string, srv *server.Server, syncer *ghclient.Syncer, database *db.DB, loops *backgroundLoopHandle, wait func(context.Context, time.Time) bool) {
+	kindName, host := splitProviderHostKey(key)
+	waited := false
+	for failures := 0; ; {
+		tracker := syncer.RateTrackers()[ghclient.RateBucketKey(kindName, host, "host")]
+		if tracker == nil {
+			return
+		}
+		if deadline := tracker.ThrottleUntil(); deadline != nil && deadline.After(time.Now()) {
+			if !wait(ctx, *deadline) {
+				return
+			}
+			waited = true
+			continue
+		}
+		if !waited {
+			if !wait(ctx, nextProviderStartAttempt(time.Now(), providerStartFailure{}, failures)) {
+				return
+			}
+			failures++
+		}
+		waited = false
+		if !resolveStartedProviderHost(ctx, srv, syncer, database, platform.Kind(kindName), host, loops) {
+			return
+		}
 	}
 }
 
@@ -1298,6 +1376,7 @@ func resolveProviderRepos(
 	registry *platform.Registry,
 	database *db.DB,
 	githubRouters map[string]*ghclient.HostRouter,
+	deferred ...*deferredDiscovery,
 ) []ghclient.RepoRef {
 	set := ghclient.NewExpandedRepoSet()
 	for _, raw := range cfg.Repos {
@@ -1344,6 +1423,15 @@ func resolveProviderRepos(
 			ghclient.RegisterConfiguredRepoCredentialAliases(
 				githubRouters, raw, expanded,
 			)
+		}
+		if len(deferred) > 0 && !cfg.AirplaneMode {
+			state := deferred[0]
+			tracker := state.trackers[ghclient.RateBucketKey(raw.PlatformOrDefault(), raw.PlatformHostOrDefault(), "host")]
+			httpErr, rateLimited := errors.AsType[*gitealike.HTTPError](err)
+			transient := err != nil && state.retryTransient && classifyProviderStartFailure(err, time.Now()).transient
+			if tracker != nil && ((rateLimited && httpErr.StatusCode == http.StatusTooManyRequests) || errors.Is(err, platform.ErrRateLimited) || tracker.Throttled() || transient) {
+				state.hosts[providerHostKey(raw.PlatformOrDefault(), raw.PlatformHostOrDefault())] = struct{}{}
+			}
 		}
 		for _, repo := range expanded {
 			set.Add(repo, err == nil && !cfg.AirplaneMode)

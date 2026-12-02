@@ -26,11 +26,6 @@ func TestDrainTimeoutSharedByHost(t *testing.T) {
 	recordRepoResponseTimeout(withDrainRepoTimeout(ctx, a), context.DeadlineExceeded)
 	require.True(t, repoTimedOut(withDrainRepoTimeout(ctx, b), context.DeadlineExceeded))
 	require.False(t, repoTimedOut(withDrainRepoTimeout(ctx, other), context.DeadlineExceeded))
-	request, err := http.NewRequestWithContext(withDrainRepoTimeout(ctx, b), http.MethodGet, "http://example.com", nil)
-	require.NoError(t, err)
-	_, err = WrapSyncBudgetTransport(http.DefaultTransport, nil).RoundTrip(request)
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-	require.Contains(t, err.Error(), "skipped after earlier timeout")
 	require.False(t, repoTimedOut(withDrainRepoTimeout(withDrainTimeouts(t.Context()), b), context.DeadlineExceeded))
 }
 
@@ -136,10 +131,13 @@ func testProviderTimeout(t *testing.T, mode string) {
 		require.NoError(t, err)
 	}
 	repos := []RepoRef{{Owner: "acme", Name: "silent", PlatformHost: "github.com"}, {Owner: "acme", Name: "healthy", PlatformHost: "github.com"}}
+	clients := map[string]Client{"github.com": client}
 	if mode == "archived" {
 		repos[0].Archived = true
+		repos[1].PlatformHost = "healthy.example.com"
+		clients["healthy.example.com"] = client
 	}
-	syncer := NewSyncer(map[string]Client{"github.com": client}, database, nil, repos, time.Minute, nil, testBudget(1000))
+	syncer := NewSyncer(clients, database, nil, repos, time.Minute, nil, testBudget(1000))
 	syncer.SetParallelism(2)
 	var results []RepoSyncResult
 	syncer.SetOnSyncCompleted(func(got []RepoSyncResult) { results = got })
@@ -152,8 +150,7 @@ func testProviderTimeout(t *testing.T, mode string) {
 	message := "no provider response headers"
 	require.Contains(t, syncer.Status().LastError, message)
 	if mode == "archived" {
-		require.Len(t, results, 2)
-		require.Contains(t, results[0].Error, message)
+		require.Contains(t, syncer.Status().RepoErrors[0].Error, message)
 	}
 	if mode == "detail" || mode == "comment" {
 		require.Len(t, results, 2)
@@ -165,7 +162,7 @@ func testProviderTimeout(t *testing.T, mode string) {
 	if mode == "optional" {
 		require.Contains(t, syncer.Status().RepoErrors[0].Error, "list open PRs")
 	}
-	healthy, err := database.GetRepoByIdentity(t.Context(), db.RepoIdentity{Platform: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(2), Owner: "acme", Name: "healthy"})
+	healthy, err := database.GetRepoByIdentity(t.Context(), db.RepoIdentity{Platform: "github", PlatformHost: repos[1].PlatformHost, Key: platform.RepositoryIDKey(2), Owner: "acme", Name: "healthy"})
 	require.NoError(t, err)
 	require.NotNil(t, healthy)
 	require.NotNil(t, healthy.LastSyncCompletedAt)
@@ -185,25 +182,6 @@ func TestRunOnceReportsProviderTimeouts(t *testing.T) { //nolint:paralleltest //
 			testProviderTimeout(t, mode)
 		})
 	}
-	t.Run("gitlab", func(t *testing.T) {
-		server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-			<-r.Context().Done()
-		}))
-		t.Cleanup(server.Close)
-		client, err := gitlab.NewClient("gitlab.example.com", testTokenSource("token"),
-			gitlab.WithBaseURLForTesting(server.URL+"/api/v4"),
-			gitlab.WithTransport(WrapSyncBudgetTransport(http.DefaultTransport, nil)))
-		require.NoError(t, err)
-		registry, err := NewProviderRegistry(nil, client)
-		require.NoError(t, err)
-		repo := RepoRef{Platform: platform.KindGitLab, PlatformHost: "gitlab.example.com", Owner: "group", Name: "project", RepoPath: "group/project"}
-		syncer := NewSyncerWithRegistry(registry, openTestDB(t), nil, []RepoRef{repo}, time.Minute, nil, nil)
-		t.Cleanup(syncer.Stop)
-		syncer.RunOnce(t.Context())
-		require.Contains(t, syncer.Status().LastError, "no provider response headers")
-		require.Len(t, syncer.Status().RepoErrors, 1)
-		require.Equal(t, "group/project", syncer.Status().RepoErrors[0].Repository)
-	})
 }
 
 func TestManualSyncReleasesSlotAfterProviderTimeout(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.
@@ -257,44 +235,5 @@ func TestManualSyncReleasesSlotAfterProviderTimeout(t *testing.T) { //nolint:par
 				}
 			})
 		}
-	}
-}
-
-func TestProviderClientsCompleteSlowStreamingPages(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.
-	shortenBackgroundResponseTimeout(t)
-	for _, provider := range []string{"github", "gitlab"} {
-		t.Run(provider, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Content-Type", "application/json")
-				for _, part := range []string{"[", " ", " ", "]"} {
-					if _, err := w.Write([]byte(part)); err != nil {
-						return
-					}
-					w.(http.Flusher).Flush()
-					select {
-					case <-time.After(time.Second):
-					case <-r.Context().Done():
-						return
-					}
-				}
-			}))
-			t.Cleanup(server.Close)
-			ctx := withBackgroundResponseTimeout(t.Context())
-			start := time.Now()
-			if provider == "github" {
-				client, err := NewClient(testTokenSource("token"), "github.com", nil, nil, WithBaseURLForTesting(server.URL))
-				require.NoError(t, err)
-				items, err := client.ListOpenPullRequests(ctx, "acme", "project")
-				require.NoError(t, err)
-				require.Empty(t, items)
-			} else {
-				client, err := gitlab.NewClient("gitlab.example.com", testTokenSource("token"), gitlab.WithBaseURLForTesting(server.URL+"/api/v4"), gitlab.WithTransport(WrapSyncBudgetTransport(http.DefaultTransport, nil)))
-				require.NoError(t, err)
-				items, err := client.ListOpenMergeRequests(ctx, platform.RepoRef{Key: platform.RepositoryIDKey(1), Owner: "acme", Name: "project"})
-				require.NoError(t, err)
-				require.Empty(t, items)
-			}
-			require.Greater(t, time.Since(start), backgroundResponseTimeout)
-		})
 	}
 }

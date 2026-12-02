@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -19,7 +20,7 @@ import (
 
 func TestPendingConversionsDoNotDelayHealthyHost(t *testing.T) { //nolint:paralleltest // Changes the background timeout.
 	previous := backgroundResponseTimeout
-	backgroundResponseTimeout = 200 * time.Millisecond
+	backgroundResponseTimeout = 2 * time.Second
 	t.Cleanup(func() { backgroundResponseTimeout = previous })
 	database := openTestDB(t)
 	var silentIDs []int64
@@ -32,20 +33,36 @@ func TestPendingConversionsDoNotDelayHealthyHost(t *testing.T) { //nolint:parall
 		markGitHubRepositoryPending(t, database, id, []string{"R_first", "R_second"}[i])
 	}
 	var requests atomic.Int32
+	var silentOnce, silentEndOnce sync.Once
+	var healthyWhileSilent atomic.Bool
+	silentStarted := make(chan struct{})
+	silentEnded := make(chan struct{})
 	release := make(chan struct{})
 	silent := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
+		silentOnce.Do(func() { close(silentStarted) })
 		select {
 		case <-r.Context().Done():
 		case <-release:
 		}
+		silentEndOnce.Do(func() { close(silentEnded) })
 	}))
 	t.Cleanup(silent.Close)
 	t.Cleanup(func() { close(release) })
 	healthyID, err := reposeed.Seed(t.Context(), database, db.GitHubRepoIdentity("healthy.example.com", "acme", "widget"))
 	require.NoError(t, err)
 	markGitHubRepositoryPending(t, database, healthyID, "R_widget")
-	healthy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	healthy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-silentStarted:
+			select {
+			case <-silentEnded:
+			default:
+				healthyWhileSilent.Store(true)
+			}
+		case <-r.Context().Done():
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"data":{"node":{"databaseId":1001}}}`))
 	}))
@@ -58,9 +75,8 @@ func TestPendingConversionsDoNotDelayHealthyHost(t *testing.T) { //nolint:parall
 	syncer.SetFetchers(map[string]*GraphQLFetcher{
 		"silent.example.com": fetcher(silent), "healthy.example.com": fetcher(healthy),
 	})
-	start := time.Now()
 	syncer.convertPendingGitHubRepositories(withBackgroundResponseTimeout(t.Context()))
-	assert.Less(t, time.Since(start), 350*time.Millisecond)
+	assert.True(t, healthyWhileSilent.Load())
 	assert.EqualValues(t, 1, requests.Load())
 	id, nodeID, _ := storedGitHubRepositoryIdentity(t, database, healthyID)
 	assert.EqualValues(t, 1001, id)

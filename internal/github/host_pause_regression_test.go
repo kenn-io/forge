@@ -22,7 +22,10 @@ func TestArchiveRequestBlockedByHostPauseCarriesDeadline(t *testing.T) {
 	}), tracker)
 	request, err := http.NewRequestWithContext(WithArchiveSyncBudget(t.Context()), http.MethodGet, "https://forge.example/archive", nil)
 	require.NoError(t, err)
-	_, err = transport.RoundTrip(request)
+	response, err := transport.RoundTrip(request)
+	if response != nil {
+		defer response.Body.Close()
+	}
 	require.ErrorIs(t, err, platform.ErrRateLimited)
 	var rateErr *platform.Error
 	require.ErrorAs(t, err, &rateErr)

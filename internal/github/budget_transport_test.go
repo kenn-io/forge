@@ -47,6 +47,22 @@ func TestBudgetTransportBackgroundHeaderTimeout(t *testing.T) {
 	})
 }
 
+func TestBudgetTransportUserRefreshIgnoresRecordedTimeout(t *testing.T) {
+	var first atomic.Pointer[error]
+	timeoutErr := error(context.DeadlineExceeded)
+	first.Store(&timeoutErr)
+	ctx := context.WithValue(withBackgroundResponseTimeout(t.Context()), repoResponseTimeoutKey{}, &first)
+	transport := WrapSyncBudgetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+	}), nil)
+	req, err := http.NewRequestWithContext(WithUserRefresh(ctx), http.MethodGet, "https://example.com", nil)
+	require.NoError(t, err)
+	resp, err := transport.RoundTrip(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.NoError(t, resp.Body.Close())
+}
+
 func TestBackgroundCredentialSourceSkipsAfterRepoTimeout(t *testing.T) {
 	var first atomic.Pointer[error]
 	err := error(context.DeadlineExceeded)

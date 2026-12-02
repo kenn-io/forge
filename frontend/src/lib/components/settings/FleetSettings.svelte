@@ -97,8 +97,6 @@
   function restart(): void {
     restarting = true;
     restartSettings(runtime, (settings) => {
-      currentFleet = settings.fleet;
-      resetDraft();
       onRestarted(settings);
     }, () => { restarting = false; });
   }

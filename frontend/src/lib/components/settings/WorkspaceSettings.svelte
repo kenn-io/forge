@@ -72,7 +72,7 @@ import DevboxSettings from "./DevboxSettings.svelte";
           onFailure: (failure) =>
             Effect.sync(() => {
               onUpdate(settingsStore.getWorkspaceSettings());
-              showFlash(settingsErrorMessage(failure), { tone: "danger" });
+              console.warn("Failed to save workspace settings:", settingsErrorMessage(failure));
             }),
           onSuccess: () => Effect.sync(() => onUpdate(settingsStore.getWorkspaceSettings())),
         }),
@@ -109,7 +109,7 @@ import DevboxSettings from "./DevboxSettings.svelte";
           onFailure: (failure) =>
             Effect.sync(() => {
               onUpdate(settingsStore.getWorkspaceSettings());
-              showFlash(settingsErrorMessage(failure), { tone: "danger" });
+              console.warn("Failed to save workspace settings:", settingsErrorMessage(failure));
             }),
           onSuccess: () => Effect.sync(() => onUpdate(settingsStore.getWorkspaceSettings())),
         }),
@@ -183,7 +183,7 @@ import DevboxSettings from "./DevboxSettings.svelte";
           onFailure: (failure) =>
             Effect.sync(() => {
               onRoborevUpdate(settingsStore.getRoborevSettings());
-              showFlash(settingsErrorMessage(failure), { tone: "danger" });
+              console.warn("Failed to save Roborev settings:", settingsErrorMessage(failure));
             }),
           onSuccess: () => Effect.sync(() => onRoborevUpdate(settingsStore.getRoborevSettings())),
         }),
@@ -254,7 +254,7 @@ import DevboxSettings from "./DevboxSettings.svelte";
     <div class="setting-copy">
       <span class="setting-label">Stop idle sessions after</span>
       <span class="setting-description">
-        Only workspaces whose sessions Forge owns. A pending approval or question is lost when its agent stops.
+        Counts time since the workspace was last used. Stops its agents and shell tabs, including running commands; a pending approval or question is lost.
       </span>
     </div>
     <SelectDropdown

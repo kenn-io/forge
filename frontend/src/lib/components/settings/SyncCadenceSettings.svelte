@@ -17,13 +17,13 @@
 
   interface Props {
     sync: Settings["sync"];
-    activity: Settings["activity"];
-    onUpdate: (saved: Pick<Settings, "sync" | "activity">) => void;
+    branch_retention_days: number;
+    onUpdate: (saved: { sync: Settings["sync"]; branch_retention_days: number }) => void;
     onRestarted: (settings: Settings) => void;
     owner?: SettingsOwner;
   }
 
-  let { sync, activity, onUpdate, onRestarted, owner = "local" }: Props = $props();
+  let { sync, branch_retention_days, onUpdate, onRestarted, owner = "local" }: Props = $props();
   const runtime = getAppRuntime();
   let saving = $state(false);
 
@@ -44,9 +44,9 @@
       : [...INTERVALS, { value: sync.interval, label: sync.interval }],
   );
   const retentionOptions = $derived(
-    (RETENTION_DAYS.includes(activity.default_branch_retention_days)
+    (RETENTION_DAYS.includes(branch_retention_days)
       ? RETENTION_DAYS
-      : [...RETENTION_DAYS, activity.default_branch_retention_days]
+      : [...RETENTION_DAYS, branch_retention_days]
     ).map((days) => ({ value: String(days), label: days === 1 ? "1 day" : `${days} days` })),
   );
 
@@ -59,7 +59,7 @@
       }).pipe(
         Effect.matchEffect({
           onFailure: (failure) => Effect.sync(() => showFlash(settingsErrorMessage(failure), { tone: "danger" })),
-          onSuccess: (settings) => Effect.sync(() => onUpdate({ sync: settings.sync, activity: settings.activity })),
+          onSuccess: (settings) => Effect.sync(() => onUpdate({ sync: settings.sync, branch_retention_days: settings.activity.default_branch_retention_days })),
         }),
         Effect.ensuring(Effect.sync(() => (saving = false))),
       ),
@@ -74,7 +74,7 @@
 
   function saveRetention(value: string): void {
     const days = Number(value);
-    if (days === activity.default_branch_retention_days) return;
+    if (days === branch_retention_days) return;
     persist({ sync: { branch_retention_days: days as SyncSettingsUpdateBranchRetentionDays } });
   }
 </script>
@@ -117,7 +117,7 @@
     <SelectDropdown
       class="sync-cadence-select"
       title="Branch history kept"
-      value={String(activity.default_branch_retention_days)}
+      value={String(branch_retention_days)}
       options={retentionOptions}
       disabled={saving}
       onchange={saveRetention}

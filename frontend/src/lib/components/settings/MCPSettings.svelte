@@ -122,8 +122,6 @@
   function restart(): void {
     restarting = true;
     restartSettings(runtime, (settings) => {
-      currentMCP = settings.mcp;
-      resetDraft();
       onRestarted(settings);
     }, () => { restarting = false; });
   }

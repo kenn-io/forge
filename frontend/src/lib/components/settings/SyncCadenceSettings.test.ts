@@ -30,7 +30,13 @@ function renderCadence(settings: Settings, props: Record<string, unknown> = {}) 
   render(SettingsRuntimeHarness, {
     props: {
       component: SyncCadenceSettings,
-      componentProps: { sync: settings.sync, activity: settings.activity, onUpdate, onRestarted, ...props },
+      componentProps: {
+        sync: settings.sync,
+        branch_retention_days: settings.activity.default_branch_retention_days,
+        onUpdate,
+        onRestarted,
+        ...props,
+      },
     },
   });
   return { onUpdate, onRestarted };
@@ -54,7 +60,10 @@ describe("SyncCadenceSettings", () => {
     await fireEvent.click(screen.getByRole("option", { name: option }));
     await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
     expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ sync: update });
-    expect(onUpdate).toHaveBeenCalledWith({ sync: settings.sync, activity: settings.activity });
+    expect(onUpdate).toHaveBeenCalledWith({
+      sync: settings.sync,
+      branch_retention_days: settings.activity.default_branch_retention_days,
+    });
   });
 
   it("shows unlisted saved values without saving them", async () => {

@@ -285,10 +285,10 @@
             {#if providerOwner === "local" || providerReady}
               <SyncCadenceSettings
                 sync={loaded.sync}
-                activity={loaded.activity}
+                branch_retention_days={loaded.activity.default_branch_retention_days}
                 owner={providerOwner}
-                onUpdate={({ sync, activity }) => {
-                  settings = { ...settings!, sync, activity };
+                onUpdate={({ sync, branch_retention_days }) => {
+                  settings = { ...settings!, sync, activity: { ...settings!.activity, default_branch_retention_days: branch_retention_days } };
                 }}
                 onRestarted={applyRestarted}
               />

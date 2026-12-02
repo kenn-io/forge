@@ -31,6 +31,7 @@ const {
 vi.mock("../../context.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../context.js")>()),
   getStores: () => ({
+    activity: { hydrateDefaults: vi.fn() },
     settings: {
       getACPSettings: () => ({ font_family: "", font_size: 13 }),
       setACPSettings: vi.fn(),
@@ -83,9 +84,6 @@ vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
 });
 
 vi.mock("./RepoSettings.svelte", async () => ({
-  default: (await import("../../testing/AppViewStub.svelte")).default,
-}));
-vi.mock("./ActivitySettings.svelte", async () => ({
   default: (await import("../../testing/AppViewStub.svelte")).default,
 }));
 vi.mock("./TerminalSettings.svelte", async () => ({
@@ -227,12 +225,43 @@ describe("SettingsPage", () => {
     restartSettings.mockReturnValue(Effect.succeed(restarted));
 
     render(SettingsRuntimeHarness, { props: { component: SettingsPage, componentProps: {} } });
-    await fireEvent.click(await screen.findByRole("button", { name: /^Sync/ }));
+    await fireEvent.click(await screen.findByRole("button", { name: /^Activity/ }));
+    expect(screen.getAllByText("Applies after a restart.")).toHaveLength(2);
+    await fireEvent.click(screen.getByRole("button", { name: /^Sync/ }));
     await fireEvent.click(await screen.findByRole("button", { name: "Restart now" }));
 
     await waitFor(() => expect(screen.queryByText("Applies after a restart.")).toBeNull());
     expect(restartSettings).toHaveBeenCalledOnce();
     expect(screen.getByRole("combobox", { name: "Sync every: 15 minutes" })).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: /^Activity/ }));
+    expect(screen.queryByText("Applies after a restart.")).toBeNull();
+  });
+
+  it("keeps an Activity edit made while a Sync save is pending", async () => {
+    const settings = makeSettings();
+    let releaseSync!: (value: Settings) => void;
+    const syncSave = new Promise<Settings>((resolve) => {
+      releaseSync = resolve;
+    });
+    loadSettings.mockReturnValue(Effect.succeed(settings));
+    persistSettings.mockImplementation((request: () => { sync?: unknown; activity?: Settings["activity"] }) => {
+      const update = request();
+      return update.sync ? Effect.promise(() => syncSave) : Effect.succeed({ ...settings, activity: update.activity });
+    });
+    render(SettingsRuntimeHarness, { props: { component: SettingsPage, componentProps: {} } });
+    await fireEvent.click(await screen.findByRole("button", { name: /^Sync/ }));
+    await fireEvent.click(screen.getByRole("combobox", { name: "Sync every: 5 minutes" }));
+    await fireEvent.click(screen.getByRole("option", { name: "15 minutes" }));
+    await fireEvent.click(screen.getByRole("button", { name: /^Activity/ }));
+    const toggle = screen.getByRole("button", { name: "Toggle collapse threads by default" });
+    const initial = toggle.getAttribute("aria-pressed");
+    await fireEvent.click(toggle);
+    await waitFor(() => expect(toggle.getAttribute("aria-pressed")).not.toBe(initial));
+    releaseSync({ ...settings, sync: { ...settings.sync, interval: "15m" } });
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "Sync every: 15 minutes", hidden: true })).toBeTruthy(),
+    );
+    expect(toggle.getAttribute("aria-pressed")).not.toBe(initial);
   });
 
   it("offers restart after saving Fleet settings and clears the banner", async () => {
@@ -365,7 +394,7 @@ describe("SettingsPage", () => {
     expect(screen.getByText("Workflow")).toBeTruthy();
     expect(screen.getByText("Workspace")).toBeTruthy();
     expect(screen.getByText("General")).toBeTruthy();
-    expect(screen.getByText("Advanced", { selector: ".kit-settings__group-title" })).toBeTruthy();
+    expect(screen.getByText("System", { selector: ".kit-settings__group-title" })).toBeTruthy();
     expect(screen.queryByText("Hub policy")).toBeNull();
   });
 

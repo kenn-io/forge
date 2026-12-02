@@ -193,7 +193,7 @@ describe("MCPSettings", () => {
     await waitFor(() => expect(restart).toHaveProperty("disabled", false));
   });
 
-  it("restarts Forge and shows the endpoint it comes back with", async () => {
+  it("reports the settings Forge returns after restart", async () => {
     const onRestarted = vi.fn();
     const back = mcpSettings({
       enabled: true,
@@ -218,10 +218,8 @@ describe("MCPSettings", () => {
 
     finish({ mcp: back });
 
-    expect(await screen.findByText("http://127.0.0.1:9093/mcp")).toBeTruthy();
-    expect(document.querySelector(".restart-banner")).toBeNull();
+    await waitFor(() => expect(onRestarted).toHaveBeenCalledWith({ mcp: back }));
     expect(mockRestart).toHaveBeenCalledOnce();
-    expect(onRestarted).toHaveBeenCalledWith({ mcp: back });
   });
 
   it("keeps the restart offer when Forge refuses to restart", async () => {

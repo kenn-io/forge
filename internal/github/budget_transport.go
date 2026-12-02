@@ -268,6 +268,27 @@ func WrapSyncBudgetTransport(base http.RoundTripper, budget *SyncBudget) http.Ro
 	return &budgetTransport{base: base, budget: budget}
 }
 
+// WrapHostThrottleTransport refuses background requests during a host cooldown.
+func WrapHostThrottleTransport(base http.RoundTripper, tracker *RateTracker) http.RoundTripper {
+	if tracker == nil {
+		return base
+	}
+	return &hostThrottleTransport{base: base, tracker: tracker}
+}
+
+type hostThrottleTransport struct {
+	base    http.RoundTripper
+	tracker *RateTracker
+}
+
+func (t *hostThrottleTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	ctx := req.Context()
+	if IsSyncBudgetContext(ctx) && ctx.Value(userRefreshKey{}) == nil && t.tracker.Throttled() {
+		return nil, platform.ErrRateLimited
+	}
+	return t.base.RoundTrip(req)
+}
+
 // archiveAttemptProviderReserved reports whether the attempt in ctx is
 // covered by a provider quota reservation. Reserved attempts are metered by
 // the quota registry; the local sync budget meters live sync only and must

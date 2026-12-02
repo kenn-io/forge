@@ -12,7 +12,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/testutil/dbtest"
+	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/internal/testutil/tokenauthtest"
 	"go.kenn.io/forge/platform"
 	"go.kenn.io/forge/platform/forgejo"
@@ -84,20 +86,24 @@ func newGiteaLikeThrottleTestClient(
 	kind platform.Kind,
 	host string,
 	server *httptest.Server,
-	tracker platform.RateObserver,
+	tracker *RateTracker,
 ) (platform.Provider, error) {
+	var observer platform.RateObserver
+	if tracker != nil {
+		observer = tracker
+	}
 	switch kind {
 	case platform.KindForgejo:
 		return forgejo.NewClient(host, tokenauthtest.Source("token"),
 			forgejo.WithBaseURLForTesting(server.URL),
-			forgejo.WithTransport(server.Client().Transport),
-			forgejo.WithRateTracker(tracker),
+			forgejo.WithTransport(WrapHostThrottleTransport(WrapSyncBudgetTransport(server.Client().Transport, NewSyncBudget(10000)), tracker)),
+			forgejo.WithRateTracker(observer),
 		)
 	case platform.KindGitea:
 		return gitea.NewClient(host, tokenauthtest.Source("token"),
 			gitea.WithBaseURL(server.URL, true),
-			gitea.WithTransport(server.Client().Transport),
-			gitea.WithRateTracker(tracker),
+			gitea.WithTransport(WrapHostThrottleTransport(WrapSyncBudgetTransport(server.Client().Transport, NewSyncBudget(10000)), tracker)),
+			gitea.WithRateTracker(observer),
 		)
 	default:
 		return nil, platform.ErrUnsupportedCapability
@@ -152,15 +158,19 @@ func TestGiteaLike429IsRecheckedAfterQuotaWait(t *testing.T) {
 func TestReleaseThrottleStopsBackgroundRepositoryReads(t *testing.T) {
 	for _, kind := range []platform.Kind{platform.KindForgejo, platform.KindGitea} {
 		for _, tc := range []struct {
-			name          string
-			status        int
-			foreground    bool
-			userRefresh   bool
-			labelThrottle bool
-			wantLater     bool
+			name           string
+			status         int
+			foreground     bool
+			userRefresh    bool
+			labelThrottle  bool
+			closedThrottle bool
+			issueThrottle  bool
+			wantLater      bool
 		}{
 			{name: "background throttle", status: http.StatusTooManyRequests},
 			{name: "label throttle", status: http.StatusTooManyRequests, labelThrottle: true},
+			{name: "closed pull throttle", status: http.StatusTooManyRequests, closedThrottle: true},
+			{name: "issue events throttle", status: http.StatusTooManyRequests, issueThrottle: true},
 			{name: "ordinary error", status: http.StatusInternalServerError, wantLater: true},
 			{name: "foreground throttle", status: http.StatusTooManyRequests, foreground: true, wantLater: true},
 			{name: "user requested pass", status: http.StatusTooManyRequests, userRefresh: true, wantLater: true},
@@ -168,18 +178,48 @@ func TestReleaseThrottleStopsBackgroundRepositoryReads(t *testing.T) {
 			t.Run(string(kind)+"/"+tc.name, func(t *testing.T) {
 				database := dbtest.Open(t)
 				const host = "forge.example"
+				if tc.closedThrottle {
+					repoID, err := reposeed.Seed(t.Context(), database, db.RepoIdentity{Platform: string(kind), PlatformHost: host, Key: platform.RepositoryIDKey(1), Owner: "owner", Name: "repo"})
+					require.NoError(t, err)
+					for _, number := range []int{7, 8} {
+						parent, err := NormalizePR(repoID, buildOpenPR(number, time.Now().UTC()))
+						require.NoError(t, err)
+						_, err = database.UpsertMergeRequest(t.Context(), parent)
+						require.NoError(t, err)
+					}
+				}
 				tracker := NewPlatformRateTracker(database, string(kind), host, "host", "rest")
-				var labels, pulls atomic.Int32
+				var labels, pulls, later atomic.Int32
+				var throttled atomic.Bool
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if throttled.Load() {
+						later.Add(1)
+					}
 					w.Header().Set("Content-Type", "application/json")
 					switch r.URL.Path {
 					case "/api/v1/repos/owner/repo":
 						_, _ = w.Write([]byte(`{"id":1,"name":"repo","full_name":"owner/repo","owner":{"id":2,"login":"owner"}}`))
 					case "/api/v1/repos/owner/repo/releases":
-						if tc.labelThrottle {
+						if tc.labelThrottle || tc.closedThrottle || tc.issueThrottle {
 							_, _ = w.Write([]byte(`[]`))
 							return
 						}
+						w.Header().Set("Retry-After", "120")
+						http.Error(w, "unavailable", tc.status)
+					case "/api/v1/repos/owner/repo/pulls/7", "/api/v1/repos/owner/repo/pulls/8":
+						if tc.closedThrottle {
+							throttled.Store(true)
+							w.Header().Set("Retry-After", "120")
+							http.Error(w, "unavailable", tc.status)
+						}
+					case "/api/v1/repos/owner/repo/issues":
+						if tc.issueThrottle {
+							_, _ = w.Write([]byte(`[{"id":3,"number":3,"title":"issue","state":"open","user":{"id":2,"login":"user"},"created_at":"2024-01-01T00:00:00Z","updated_at":"2024-01-01T00:00:00Z"}]`))
+						} else {
+							_, _ = w.Write([]byte(`[]`))
+						}
+					case "/api/v1/repos/owner/repo/issues/3/timeline":
+						throttled.Store(true)
 						w.Header().Set("Retry-After", "120")
 						http.Error(w, "unavailable", tc.status)
 					default:
@@ -216,7 +256,10 @@ func TestReleaseThrottleStopsBackgroundRepositoryReads(t *testing.T) {
 					}
 					syncer.runWorker(ctx, work, state)
 				}
-				if tc.labelThrottle {
+				if tc.closedThrottle || tc.issueThrottle {
+					assert.True(t, throttled.Load())
+					assert.Zero(t, later.Load())
+				} else if tc.labelThrottle {
 					assert.EqualValues(t, 1, labels.Load())
 					assert.Zero(t, pulls.Load())
 				} else if tc.wantLater {

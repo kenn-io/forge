@@ -128,23 +128,8 @@ func (s *Syncer) syncRepoResolving(ctx context.Context, repo RepoRef, resolved *
 		s.syncProviderRepoOverview(ctx, repo, repoID, cloneFetchOK)
 	}
 
-	throttled := func() bool {
-		bucket, err := s.bucketKeyForRepo(repo, false)
-		tracker := s.hosts().rateTrackers[bucket]
-		if IsSyncBudgetContext(ctx) && ctx.Value(userRefreshKey{}) == nil && err == nil && tracker != nil && tracker.Throttled() {
-			s.recordAbortedRepoSync(ctx, repo, repoID, platform.ErrRateLimited)
-			return true
-		}
-		return false
-	}
-	if throttled() {
-		return platform.ErrRateLimited
-	}
 	s.syncRepoLabelCatalog(ctx, repo, repoID)
 	s.syncRepoSecurity(ctx, repo, repoID)
-	if throttled() {
-		return platform.ErrRateLimited
-	}
 
 	syncErr := s.indexSyncRepo(ctx, repo, repoID, cloneFetchOK)
 	if err := s.markClosedLinkedNotificationsDone(ctx); err != nil {

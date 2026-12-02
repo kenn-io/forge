@@ -416,7 +416,7 @@ func defaultProviderFactories() map[string]providerFactory {
 		string(platform.KindForgejo): func(ctx context.Context, input providerFactoryInput) (providerFactoryOutput, error) {
 			options := []forgejoclient.ClientOption{
 				forgejoclient.WithRateTracker(input.rateObserver()),
-				forgejoclient.WithTransport(github.WrapSyncBudgetTransport(tracing.HTTPTransport(nil), input.budget)),
+				forgejoclient.WithTransport(github.WrapHostThrottleTransport(github.WrapSyncBudgetTransport(tracing.HTTPTransport(nil), input.budget), input.rateTracker)),
 			}
 			client, err := forgejoclient.NewClient(input.host, input.tokenSource, options...)
 			if err != nil {
@@ -439,7 +439,7 @@ func defaultProviderFactories() map[string]providerFactory {
 			options := []giteaclient.ClientOption{
 				giteaclient.WithBaseURL(input.baseURL, input.allowInsecure),
 				giteaclient.WithRateTracker(input.rateObserver()),
-				giteaclient.WithTransport(github.WrapSyncBudgetTransport(tracing.HTTPTransport(nil), input.budget)),
+				giteaclient.WithTransport(github.WrapHostThrottleTransport(github.WrapSyncBudgetTransport(tracing.HTTPTransport(nil), input.budget), input.rateTracker)),
 			}
 			client, err := giteaclient.NewClient(input.host, input.tokenSource, options...)
 			if err != nil {

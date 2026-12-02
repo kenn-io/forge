@@ -390,6 +390,41 @@ func TestDefaultProviderFactoryUsesGiteaExplicitBaseURL(t *testing.T) {
 	assert.Equal("http://gitea.test/owner/repo.git", repo.CloneURL)
 }
 
+func TestGiteaLikeFactoriesRefuseThrottledBackgroundRequests(t *testing.T) {
+	for _, kind := range []platform.Kind{platform.KindForgejo, platform.KindGitea} {
+		t.Run(string(kind), func(t *testing.T) {
+			var calls atomic.Int32
+			original := http.DefaultTransport
+			http.DefaultTransport = platform.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				calls.Add(1)
+				body := `{"version":"1.26.0"}`
+				if !strings.HasSuffix(r.URL.Path, "/version") {
+					body = `{"id":1,"name":"repo","owner":{"id":2,"login":"owner"}}`
+				}
+				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+			})
+			defer func() { http.DefaultTransport = original }()
+			tracker := github.NewPlatformRateTracker(dbtest.Open(t), string(kind), "forge.example", "host", "rest")
+			budget := github.NewSyncBudget(100)
+			built, err := defaultProviderFactories()[string(kind)](t.Context(), providerFactoryInput{
+				host: "forge.example", tokenSource: mainTestTokenSource(t, string(kind), "forge.example", "FACTORY_TOKEN", "token"),
+				rateTracker: tracker, budget: budget,
+			})
+			require.NoError(t, err)
+			tracker.UpdateFromRate(platform.Rate{ThrottleUntil: time.Now().Add(time.Minute)})
+			reader := built.provider.(platform.RepositoryReader)
+			ref := platform.RepoRef{Platform: kind, Host: "forge.example", Owner: "owner", Name: "repo"}
+			_, err = reader.GetRepository(github.WithSyncBudget(t.Context()), ref)
+			require.ErrorIs(t, err, platform.ErrRateLimited)
+			assert.EqualValues(t, 1, calls.Load())
+			assert.Zero(t, budget.Spent())
+			_, err = reader.GetRepository(github.WithUserRefresh(github.WithSyncBudget(t.Context())), ref)
+			require.NoError(t, err)
+			assert.EqualValues(t, 2, calls.Load())
+		})
+	}
+}
+
 func TestBitbucketFactorySelectsCloudAndDataCenterAPI(t *testing.T) {
 	for _, host := range []string{"bitbucket.org", "bitbucket.example.com"} {
 		t.Run(host, func(t *testing.T) {

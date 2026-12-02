@@ -39,6 +39,7 @@ cadence loops are intentionally separate.
   manual syncs and unmarked reads retain their timing (`internal/github/quota.go::quotaTransport.RoundTrip`).
 - Never wrap rate-limit paths in `backoff.Retry`, `RetryAfterError`, or a new retry
   abstraction unless a separate design changes rate-limit policy.
+- Forgejo and Gitea refuse background requests during an observed throttle wait.
 - Unknown-quota exhaustion uses one capped local cooldown shared by sync and action
   availability, reset by success and kept separate from provider reset data
   (`internal/ratelimit/rate.go::RetryAt`). A 429 Retry-After deadline stays separate from quota and survives restart until it expires. Missing or invalid headers wait one minute; valid elapsed deadlines add no background pause.

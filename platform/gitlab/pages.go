@@ -245,9 +245,13 @@ func (c *Client) keysetContinuationToken(resp *gitlab.Response) (string, error) 
 	}
 	nextURL, err := url.Parse(resp.NextLink)
 	if err != nil {
-		return "", platform.ProviderContract(platform.KindGitLab, c.host, "keyset_next_link", err)
+		return "", c.pageCursorError(err)
 	}
-	token := nextURL.Query().Get("cursor")
+	query, err := url.ParseQuery(nextURL.RawQuery)
+	if err != nil {
+		return "", c.pageCursorError(err)
+	}
+	token := query.Get("cursor")
 	if token == "" {
 		return "", c.keysetUnsupportedError()
 	}

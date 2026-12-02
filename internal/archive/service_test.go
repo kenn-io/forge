@@ -112,6 +112,54 @@ func TestArchiveGitLabTemporaryFailureRetries(t *testing.T) {
 	}
 }
 
+func TestArchiveGitLabMalformedNextLinkBlocksOnlyIssueScan(t *testing.T) {
+	ref := archiveServiceRef(platform.KindGitLab, "gitlab.example.com", "repo")
+	otherRef := archiveServiceRef(platform.KindGitLab, "gitlab.example.com", "other")
+	issuePath := fmt.Sprintf("/api/v4/projects/%d/issues", reposeed.SyntheticID(platformdb.DBRepoIdentity(ref)))
+	otherIssuePath := fmt.Sprintf("/api/v4/projects/%d/issues", reposeed.SyntheticID(platformdb.DBRepoIdentity(otherRef)))
+	var issueCalls, otherIssueCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case issuePath:
+			issueCalls.Add(1)
+			w.Header().Set("Link", `<https://gitlab.example.com/api/v4/projects/42/issues?cursor=%zz>; rel="next"`)
+		case otherIssuePath:
+			otherIssueCalls.Add(1)
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = fmt.Fprint(w, `[]`)
+	}))
+	defer server.Close()
+	database := dbtest.Open(t)
+	repoID := archiveServiceSeedRepo(t, database, ref)
+	otherRepoID := archiveServiceSeedRepo(t, database, otherRef)
+	client, err := gitlabprovider.NewClient(ref.Host, tokenauthtest.Source("token"), gitlabprovider.WithTransport(http.DefaultTransport), gitlabprovider.WithBaseURLForTesting(server.URL+"/api/v4"))
+	require.NoError(t, err)
+	registry, err := platform.NewRegistry(client)
+	require.NoError(t, err)
+	refs := []platform.RepoRef{ref, otherRef}
+	service := newArchiveTestService(t, database, registry, refs, nil, archiveTestTime())
+	requireEnsureConfigured(t, service, refs)
+	_, err = service.Start(t.Context(), refs)
+	require.NoError(t, err)
+	for range 4 {
+		require.NoError(t, service.RunEligible(t.Context()))
+	}
+	states, err := database.ListArchiveRepoStates(t.Context(), []int64{repoID})
+	require.NoError(t, err)
+	require.True(t, states[0].IssueInventory.Blocked())
+	require.NotNil(t, states[0].IssueInventory.LastErrorCode)
+	require.Equal(t, "invalid_cursor", *states[0].IssueInventory.LastErrorCode)
+	require.Equal(t, int32(1), issueCalls.Load())
+	otherStates, err := database.ListArchiveRepoStates(t.Context(), []int64{otherRepoID})
+	require.NoError(t, err)
+	require.True(t, otherStates[0].IssueInventory.Complete())
+	require.Greater(t, otherIssueCalls.Load(), int32(0))
+}
+
 func TestArchiveRetryClassifierTreatsAttemptBudgetRefusalAsDeferral(t *testing.T) {
 	t.Parallel()
 	now := archiveTestTime()

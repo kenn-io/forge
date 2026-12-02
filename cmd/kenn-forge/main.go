@@ -1093,8 +1093,8 @@ func resolveStartedProviderHost(
 				hostConfig.Repos = append(hostConfig.Repos, repo)
 			}
 		}
-		resolved := resolveProviderRepos(resolveCtx, &hostConfig, syncer.SyncRegistry(), database,
-			syncer.GitHubRouters(), syncer.RateTrackers(), deferred)
+		resolved := resolveProviderReposForRecovery(resolveCtx, &hostConfig, syncer.SyncRegistry(), database,
+			syncer.GitHubRouters(), syncer.RateTrackers(), deferred, true)
 		merged := ghclient.NewExpandedRepoSet()
 		for _, tracked := range syncer.TrackedRepos() {
 			if providerHostKey(string(tracked.Platform), tracked.PlatformHost) != key {
@@ -1345,6 +1345,19 @@ func resolveProviderRepos(
 	trackers map[string]*ghclient.RateTracker,
 	deferred map[string]struct{},
 ) []ghclient.RepoRef {
+	return resolveProviderReposForRecovery(ctx, cfg, registry, database, githubRouters, trackers, deferred, false)
+}
+
+func resolveProviderReposForRecovery(
+	ctx context.Context,
+	cfg *config.Config,
+	registry *platform.Registry,
+	database *db.DB,
+	githubRouters map[string]*ghclient.HostRouter,
+	trackers map[string]*ghclient.RateTracker,
+	deferred map[string]struct{},
+	retryTransient bool,
+) []ghclient.RepoRef {
 	set := ghclient.NewExpandedRepoSet()
 	for _, raw := range cfg.Repos {
 		resolveCtx := ctx
@@ -1394,7 +1407,8 @@ func resolveProviderRepos(
 			)
 		}
 		httpErr, rateLimited := errors.AsType[*gitealike.HTTPError](err)
-		if deferred != nil && !cfg.AirplaneMode && tracker != nil && (skipDiscovery || tracker.Throttled() || (rateLimited && httpErr.StatusCode == http.StatusTooManyRequests)) {
+		transient := err != nil && retryTransient && classifyProviderStartFailure(err, time.Now()).transient
+		if deferred != nil && !cfg.AirplaneMode && tracker != nil && (skipDiscovery || tracker.Throttled() || (rateLimited && httpErr.StatusCode == http.StatusTooManyRequests) || transient) {
 			deferred[providerHostKey(raw.PlatformOrDefault(), raw.PlatformHostOrDefault())] = struct{}{}
 		}
 		for _, repo := range expanded {

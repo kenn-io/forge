@@ -471,6 +471,7 @@ type atomicDiscoveryReader struct {
 	listed                 []platform.Repository
 	throttleOnFirstList    time.Duration
 	elapsedThrottle        bool
+	transientOnFirstList   bool
 	gets, lists, firstList atomic.Int32
 }
 
@@ -493,6 +494,9 @@ func (r *atomicDiscoveryReader) GetRepository(ctx context.Context, ref platform.
 
 func (r *atomicDiscoveryReader) ListRepositories(ctx context.Context, owner string, opts platform.RepositoryListOptions) ([]platform.Repository, error) {
 	r.lists.Add(1)
+	if r.transientOnFirstList && r.firstList.Add(1) == 1 {
+		return nil, &gitealike.HTTPError{StatusCode: http.StatusServiceUnavailable}
+	}
 	if r.elapsedThrottle && r.firstList.Add(1) == 1 {
 		return nil, &gitealike.HTTPError{StatusCode: http.StatusTooManyRequests, ThrottleUntil: time.Now()}
 	}
@@ -504,6 +508,44 @@ func (r *atomicDiscoveryReader) ListRepositories(ctx context.Context, owner stri
 		return r.listed, nil
 	}
 	return r.mainTestRepositoryReader.ListRepositories(ctx, owner, opts)
+}
+
+func TestRetryDeferredProviderDiscoveryAfterTemporaryFailure(t *testing.T) {
+	paused := newAtomicDiscoveryReader(platform.KindForgejo, "paused.example")
+	paused.transientOnFirstList = true
+	paused.listed = []platform.Repository{{Ref: platform.RepoRef{Platform: platform.KindForgejo, Host: "paused.example", Owner: "acme", Name: "one", Key: platform.RepositoryIDKey(1)}}}
+	cfg := &config.Config{Host: "127.0.0.1", Port: 8091, Repos: []config.Repo{{Platform: "forgejo", PlatformHost: "paused.example", Owner: "acme", Name: "*"}}}
+	state := newDeferredDiscoveryTestState(t, paused, cfg, 0)
+	state.tracker.UpdateFromRate(platform.Rate{ThrottleUntil: time.Now().Add(50 * time.Millisecond)})
+	key := providerHostKey("forgejo", "paused.example")
+	done := make(chan struct{})
+	waits := 0
+	state.loops.startOwned(key, func(ctx context.Context) {
+		defer close(done)
+		retryDeferredProviderDiscovery(ctx, key, state.srv, state.syncer, state.database, state.loops, func(ctx context.Context, at time.Time) bool {
+			waits++
+			if waits == 1 {
+				return waitUntil(ctx, at)
+			}
+			return true
+		})
+	})
+	<-done
+	assert.Equal(t, 2, waits)
+	assert.Equal(t, int32(2), paused.lists.Load())
+	assert.Len(t, state.syncer.TrackedRepos(), 1)
+}
+
+func TestRetryDeferredProviderDiscoveryStopsAfterHostRemoval(t *testing.T) {
+	paused := newAtomicDiscoveryReader(platform.KindForgejo, "paused.example")
+	cfg := &config.Config{Host: "127.0.0.1", Port: 8091, Repos: []config.Repo{{Platform: "forgejo", PlatformHost: "paused.example", Owner: "acme", Name: "*"}}}
+	state := newDeferredDiscoveryTestState(t, paused, cfg, 0)
+	state.tracker.UpdateFromRate(platform.Rate{ThrottleUntil: time.Now().Add(50 * time.Millisecond)})
+	retryDeferredProviderDiscovery(t.Context(), providerHostKey("forgejo", "paused.example"), state.srv, state.syncer, state.database, state.loops, func(ctx context.Context, at time.Time) bool {
+		cfg.Repos = nil
+		return waitUntil(ctx, at)
+	})
+	assert.Zero(t, paused.lists.Load())
 }
 
 func TestResolveProviderReposDefersElapsedThrottle(t *testing.T) {

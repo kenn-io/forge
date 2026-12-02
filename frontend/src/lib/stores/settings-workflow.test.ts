@@ -35,7 +35,7 @@ it.layer(SettingsTestLayer, { excludeTestServices: true })("restart", (it) => {
     () =>
       Effect.gen(function* () {
         const workflow = yield* SettingsWorkflow;
-        for (const testCase of ["fleet", "mcp", "lost response", "read errors"] as const) {
+        for (const testCase of ["fleet", "mcp", "sync", "notifications", "lost response", "read errors"] as const) {
           const settings = makeSettings();
           let posts = 0;
           let reads = 0;
@@ -53,7 +53,12 @@ it.layer(SettingsTestLayer, { excludeTestServices: true })("restart", (it) => {
             return Response.json({
               ...settings,
               fleet: { ...settings.fleet, restart_required: testCase === "fleet" && pending },
-              mcp: { ...settings.mcp, restart_required: testCase !== "fleet" && pending },
+              mcp: {
+                ...settings.mcp,
+                restart_required: ["mcp", "lost response", "read errors"].includes(testCase) && pending,
+              },
+              sync: { ...settings.sync, restart_required: testCase === "sync" && pending },
+              notifications: { ...settings.notifications, restart_required: testCase === "notifications" && pending },
             });
           });
           const result = yield* workflow.restart;
@@ -370,6 +375,25 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
       const saved = yield* workflow.persist(() => ({ terminal: { font_size: 16 } }));
       assert.strictEqual(saved.terminal.font_size, 16);
       assert.deepStrictEqual(requests, ["PUT", "PUT"]);
+    }),
+  );
+
+  it.effect("reconciles a notification mode after a lost response", () =>
+    Effect.gen(function* () {
+      const workflow = yield* SettingsWorkflow;
+      for (const committed of [true, false]) {
+        const settings = makeSettings();
+        const snapshot = { ...settings, notifications: { ...settings.notifications, mode: committed ? "off" : "on" } };
+        vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+          const request = input instanceof Request ? input : new Request(input, init);
+          return request.method === "PUT"
+            ? Promise.reject(new TypeError("response lost"))
+            : Promise.resolve(Response.json(snapshot));
+        });
+        const result = workflow.persist(() => ({ notifications: { mode: "off" } }));
+        if (committed) assert.strictEqual((yield* result).notifications.mode, "off");
+        else assert.strictEqual((yield* Effect.flip(result))._tag, "TransientTransportError");
+      }
     }),
   );
 

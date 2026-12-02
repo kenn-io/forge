@@ -851,10 +851,10 @@ type Workspaces struct {
 	DetailSessionPlacement string `toml:"detail_session_placement,omitempty" json:"detail_session_placement" enum:"bottom,right,left,top,tab"`
 	// IdleRuntimeStopHours stops a pty-owner workspace's idle agents and
 	// shells after this many hours with no viewer; zero disables it.
-	IdleRuntimeStopHours int `toml:"idle_runtime_stop_hours,omitempty" json:"-"`
+	IdleRuntimeStopHours int `toml:"idle_runtime_stop_hours,omitempty" json:"idle_runtime_stop_hours"`
 	// AdoptExternalAgents gives an agent started outside Forge a workspace once
 	// its worktree holds an open pull request's head.
-	AdoptExternalAgents bool `toml:"adopt_external_agents,omitempty" json:"-"`
+	AdoptExternalAgents bool `toml:"adopt_external_agents,omitempty" json:"adopt_external_agents"`
 }
 
 func (w Workspaces) withDefaults() Workspaces {
@@ -1072,6 +1072,7 @@ func (f *Fleet) PeerTimeoutOrDefault() time.Duration {
 }
 
 type Notifications struct {
+	PollingEnabled      *bool  `toml:"polling_enabled,omitempty" json:"-"`
 	SyncInterval        string `toml:"sync_interval" json:"sync_interval"`
 	PropagationInterval string `toml:"propagation_interval" json:"propagation_interval"`
 	BatchSize           int    `toml:"batch_size" json:"batch_size"`
@@ -2865,6 +2866,33 @@ func (c *Config) BranchActivityRetention() time.Duration {
 // loaded config (nil), which the callers use for nil-safety.
 func (c *Config) NotificationsEnabled() bool {
 	return c != nil
+}
+
+func (c *Config) NotificationPollingEnabled() bool {
+	return c != nil && (c.Notifications.PollingEnabled == nil || *c.Notifications.PollingEnabled)
+}
+
+func (n Notifications) Mode() string {
+	if n.PollingEnabled != nil && !*n.PollingEnabled {
+		return "off"
+	}
+	if d, err := time.ParseDuration(n.SyncInterval); err == nil && d > time.Hour {
+		return "slower"
+	}
+	return "on"
+}
+
+func (n *Notifications) SetMode(mode string) {
+	enabled := mode != "off"
+	n.PollingEnabled = &enabled
+	switch mode {
+	case "slower":
+		n.SyncInterval = "6h"
+	case "on":
+		if d, err := time.ParseDuration(n.SyncInterval); err != nil || d > time.Hour {
+			n.SyncInterval = "1h"
+		}
+	}
 }
 
 func (c *Config) NotificationSyncDuration() time.Duration {

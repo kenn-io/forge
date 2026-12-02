@@ -330,7 +330,7 @@ export const mockSettings = {
     collapse_single_line_breaks: false,
     render_commit_messages_as_markdown: false,
   },
-  sync: { budget_per_hour: 500 },
+  sync: { budget_per_hour: 500, interval: "5m", restart_required: false },
   issues: {
     hide_bots: false,
   },
@@ -339,6 +339,9 @@ export const mockSettings = {
     prefer_github_native_stacks: false,
   },
   workspaces: {
+    idle_runtime_stop_hours: 0,
+    adopt_external_agents: false,
+    issue_branch_style: "slug",
     auto_assign_on_create: false,
     default_sidebar_view: "diff",
     detail_session_placement: "bottom",
@@ -369,9 +372,7 @@ export const mockSettings = {
   },
   agents: [],
   quick_actions: [],
-  notifications: {
-    enabled: true,
-  },
+  notifications: { mode: "on", sync_interval: "1h", restart_required: false },
   fleet: {
     enabled: false,
     role: "hub",

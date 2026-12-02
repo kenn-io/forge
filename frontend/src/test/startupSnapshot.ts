@@ -29,7 +29,7 @@ export function makeStartupSnapshot(overrides: Partial<StartupSnapshot> = {}): S
     },
     agents: [],
     detail: { ...DEFAULT_DETAIL_SETTINGS },
-    sync: { budget_per_hour: 500 },
+    sync: { budget_per_hour: 500, interval: "5m", restart_required: false },
     fleet: {
       enabled: false,
       role: "hub",
@@ -48,7 +48,7 @@ export function makeStartupSnapshot(overrides: Partial<StartupSnapshot> = {}): S
     launch_targets: [],
     quick_actions: [],
     modes: { ...DEFAULT_MODE_VISIBILITY },
-    notifications: { enabled: true },
+    notifications: { mode: "on", sync_interval: "1h", restart_required: false },
     provider_settings_loaded: true,
     pull_requests: { ...DEFAULT_PULL_REQUEST_SETTINGS },
     roborev: { init_managed_clones: false },
@@ -56,6 +56,9 @@ export function makeStartupSnapshot(overrides: Partial<StartupSnapshot> = {}): S
     repos: [],
     terminal: { ...DEFAULT_TERMINAL_SETTINGS },
     workspaces: {
+      idle_runtime_stop_hours: 0,
+      adopt_external_agents: false,
+      issue_branch_style: "slug",
       auto_assign_on_create: false,
       default_sidebar_view: "diff",
       detail_session_placement: "bottom",

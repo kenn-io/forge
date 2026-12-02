@@ -273,6 +273,10 @@ function settingsMatchRequest(settings: SettingsSnapshot, request: UpdateSetting
     (request.detail === undefined || sameValue(settings.detail, request.detail)) &&
     (request.issues === undefined || sameValue(settings.issues, request.issues)) &&
     (request.kata_projects === undefined || sameValue(settings.kata_projects, request.kata_projects)) &&
+    (request.notifications === undefined ||
+      Object.entries(request.notifications).every(
+        ([key, value]) => settings.notifications[key as keyof typeof settings.notifications] === value,
+      )) &&
     (request.modes === undefined || sameValue(settings.modes, request.modes)) &&
     (request.pull_requests === undefined || sameValue(settings.pull_requests, request.pull_requests)) &&
     (request.quick_actions === undefined || sameValue(settings.quick_actions, request.quick_actions)) &&
@@ -775,7 +779,13 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
           ).pipe(
             Stream.filter(Option.isSome),
             Stream.map((snapshot) => snapshot.value),
-            Stream.filter((snapshot) => !snapshot.mcp.restart_required && !snapshot.fleet.restart_required),
+            Stream.filter(
+              (snapshot) =>
+                !snapshot.mcp.restart_required &&
+                !snapshot.fleet.restart_required &&
+                !snapshot.sync.restart_required &&
+                !snapshot.notifications.restart_required,
+            ),
             Stream.runHead,
           ),
         ),

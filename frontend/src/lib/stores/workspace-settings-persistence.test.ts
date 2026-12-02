@@ -13,6 +13,9 @@ import {
 type WorkspaceSettings = Settings["workspaces"];
 
 const initial: WorkspaceSettings = {
+  idle_runtime_stop_hours: 0,
+  adopt_external_agents: false,
+  issue_branch_style: "slug",
   show_agent_status_in_lists: false,
   default_execution_target: "",
   auto_assign_on_create: false,
@@ -72,6 +75,17 @@ describe("workspace settings persistence", () => {
     return Effect.runPromise(execution.await.pipe(Effect.flatMap((exit) => exit)));
   }
 
+  it("saves the workspace defaults through the queue", async () => {
+    const store = createSettingsStore();
+    await runSave(store, { idle_runtime_stop_hours: 2, adopt_external_agents: true, issue_branch_style: "bare" });
+    expect(requests).toEqual([{ idle_runtime_stop_hours: 2, adopt_external_agents: true, issue_branch_style: "bare" }]);
+    expect(store.getWorkspaceSettings()).toMatchObject({
+      idle_runtime_stop_hours: 2,
+      adopt_external_agents: true,
+      issue_branch_style: "bare",
+    });
+  });
+
   it("keeps a confirmed save when an older hydration finishes later", async () => {
     const store = createSettingsStore();
     const hydration = beginWorkspaceSettingsHydration(store);
@@ -94,6 +108,7 @@ describe("workspace settings persistence", () => {
 
     expect(requests).toEqual([{ default_sidebar_view: "item" }, { auto_assign_on_create: true }]);
     expect(store.getWorkspaceSettings()).toEqual({
+      ...initial,
       show_agent_status_in_lists: false,
       default_execution_target: "",
       auto_assign_on_create: true,
@@ -123,6 +138,7 @@ describe("workspace settings persistence", () => {
     await sidebarSave;
 
     expect(store.getWorkspaceSettings()).toEqual({
+      ...initial,
       show_agent_status_in_lists: false,
       default_execution_target: "",
       auto_assign_on_create: true,

@@ -89,6 +89,7 @@ type Syncer struct {
 	branchActivityMaxCommits int
 	preferGitHubNativeStacks atomic.Bool
 	syncDisabled             atomic.Bool
+	notificationSyncDisabled atomic.Bool
 	airplaneMode             atomic.Bool
 	parallelism              atomic.Int32
 	runMu                    sync.Mutex
@@ -229,6 +230,10 @@ func (s *Syncer) DisableSync() {
 	if s != nil {
 		s.syncDisabled.Store(true)
 	}
+}
+
+func (s *Syncer) DisableNotificationSync() {
+	s.notificationSyncDisabled.Store(true)
 }
 
 func (s *Syncer) SyncEnabled() bool {

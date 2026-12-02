@@ -6860,10 +6860,30 @@ components:
     NotificationsSettingsResponse:
       additionalProperties: false
       properties:
-        enabled:
+        mode:
+          enum:
+            - "on"
+            - slower
+            - "off"
+          type: string
+        restart_required:
           type: boolean
+        sync_interval:
+          type: string
       required:
-        - enabled
+        - mode
+        - sync_interval
+        - restart_required
+      type: object
+    NotificationsSettingsUpdate:
+      additionalProperties: false
+      properties:
+        mode:
+          enum:
+            - "on"
+            - slower
+            - "off"
+          type: string
       type: object
     OperationAvailability:
       additionalProperties: false
@@ -7464,6 +7484,8 @@ components:
           $ref: "#/components/schemas/Detail"
         issues:
           $ref: "#/components/schemas/Issues"
+        notifications:
+          $ref: "#/components/schemas/NotificationsSettingsUpdate"
         pull_requests:
           $ref: "#/components/schemas/PullRequests"
         sync:
@@ -10275,7 +10297,7 @@ components:
         terminal:
           $ref: "#/components/schemas/Terminal"
         workspaces:
-          $ref: "#/components/schemas/Workspaces"
+          $ref: "#/components/schemas/WorkspaceSettingsResponse"
       required:
         - airplane_mode
         - repos
@@ -11186,7 +11208,13 @@ components:
           maximum: 15000
           minimum: 50
           type: integer
+        interval:
+          type: string
+        restart_required:
+          type: boolean
       required:
+        - interval
+        - restart_required
         - budget_per_hour
       type: object
     SyncSettingsUpdate:
@@ -11197,6 +11225,14 @@ components:
           maximum: 15000
           minimum: 50
           type: integer
+        interval:
+          enum:
+            - 1m
+            - 5m
+            - 15m
+            - 30m
+            - 1h
+          type: string
       type: object
     SyncStatus:
       additionalProperties: false
@@ -11703,6 +11739,8 @@ components:
           $ref: "#/components/schemas/McpSettingsUpdate"
         modes:
           $ref: "#/components/schemas/ModeVisibility"
+        notifications:
+          $ref: "#/components/schemas/NotificationsSettingsUpdate"
         pull_requests:
           $ref: "#/components/schemas/PullRequests"
         quick_actions:
@@ -13507,9 +13545,11 @@ components:
         - launch_targets
         - sessions
       type: object
-    WorkspaceSettingsUpdate:
+    WorkspaceSettingsResponse:
       additionalProperties: false
       properties:
+        adopt_external_agents:
+          type: boolean
         auto_assign_on_create:
           type: boolean
         default_execution_target:
@@ -13526,6 +13566,57 @@ components:
             - left
             - top
             - tab
+          type: string
+        idle_runtime_stop_hours:
+          format: int64
+          type: integer
+        issue_branch_style:
+          enum:
+            - slug
+            - bare
+          type: string
+        show_agent_status_in_lists:
+          type: boolean
+      required:
+        - issue_branch_style
+        - show_agent_status_in_lists
+        - auto_assign_on_create
+        - default_sidebar_view
+        - detail_session_placement
+        - idle_runtime_stop_hours
+        - adopt_external_agents
+      type: object
+    WorkspaceSettingsUpdate:
+      additionalProperties: false
+      properties:
+        adopt_external_agents:
+          type: boolean
+        auto_assign_on_create:
+          type: boolean
+        default_execution_target:
+          type: string
+        default_sidebar_view:
+          enum:
+            - diff
+            - item
+          type: string
+        detail_session_placement:
+          enum:
+            - bottom
+            - right
+            - left
+            - top
+            - tab
+          type: string
+        idle_runtime_stop_hours:
+          format: int64
+          maximum: 720
+          minimum: 0
+          type: integer
+        issue_branch_style:
+          enum:
+            - slug
+            - bare
           type: string
         show_agent_status_in_lists:
           type: boolean
@@ -13768,34 +13859,6 @@ components:
           type: string
       required:
         - active_tab
-      type: object
-    Workspaces:
-      additionalProperties: false
-      properties:
-        auto_assign_on_create:
-          type: boolean
-        default_execution_target:
-          type: string
-        default_sidebar_view:
-          enum:
-            - diff
-            - item
-          type: string
-        detail_session_placement:
-          enum:
-            - bottom
-            - right
-            - left
-            - top
-            - tab
-          type: string
-        show_agent_status_in_lists:
-          type: boolean
-      required:
-        - show_agent_status_in_lists
-        - auto_assign_on_create
-        - default_sidebar_view
-        - detail_session_placement
       type: object
     WorktreeFromMergeRequestResponse:
       additionalProperties: false

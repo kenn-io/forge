@@ -49,6 +49,7 @@ type StartupConfigSnapshot struct {
 	Relay                           config.Relay
 	SyncInterval                    string
 	NotificationSyncInterval        string
+	NotificationPollingEnabled      bool
 	NotificationPropagationInterval string
 	NotificationBatchSize           int
 	DefaultPlatformHost             string
@@ -120,6 +121,7 @@ func SnapshotStartupConfig(cfg *config.Config) StartupConfigSnapshot {
 		Relay:                           cfg.Relay,
 		SyncInterval:                    cfg.SyncInterval,
 		NotificationSyncInterval:        cfg.Notifications.SyncInterval,
+		NotificationPollingEnabled:      cfg.NotificationPollingEnabled(),
 		NotificationPropagationInterval: cfg.Notifications.PropagationInterval,
 		NotificationBatchSize:           cfg.Notifications.BatchSize,
 		DefaultPlatformHost:             cfg.DefaultPlatformHost,

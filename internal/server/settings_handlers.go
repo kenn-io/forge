@@ -35,9 +35,9 @@ func (s *Server) buildLocalSettingsResponse(
 	}
 	activity := s.cfg.Activity
 	detail := s.cfg.Detail
-	syncSettings := spokeapi.SyncSettingsResponse{BudgetPerHour: s.cfg.BudgetPerHour()}
+	syncSettings := spokeapi.SyncSettingsResponse{BudgetPerHour: s.cfg.BudgetPerHour(), Interval: s.cfg.SyncInterval, RestartRequired: s.cfg.SyncInterval != s.bootCfgSnapshot.SyncInterval}
 	pullRequests := s.cfg.PullRequests
-	workspaces := s.cfg.Workspaces
+	workspaces := spokeapi.WorkspaceSettingsResponse{Workspaces: s.cfg.Workspaces, IssueBranchStyle: s.cfg.IssueWorkspaceBranchStyle}
 	issues := s.cfg.Issues
 	terminal := s.cfg.Terminal
 	acp := s.cfg.ACP
@@ -56,6 +56,7 @@ func (s *Server) buildLocalSettingsResponse(
 		kataProjects = []config.KataProjectRepoMapping{}
 	}
 	tmuxCommand := s.cfg.TmuxCommand()
+	notificationSettings := spokeapi.NotificationsSettingsResponse{Mode: s.cfg.Notifications.Mode(), SyncInterval: s.cfg.Notifications.SyncInterval, RestartRequired: s.cfg.NotificationPollingEnabled() != s.bootCfgSnapshot.NotificationPollingEnabled || s.cfg.Notifications.SyncInterval != s.bootCfgSnapshot.NotificationSyncInterval}
 	fleetSettings := s.settingsapi.BuildFleetSettingsResponseLocked()
 	s.cfgMu.Unlock()
 	launchTargets := localruntime.ResolveLaunchTargets(agents, tmuxCommand, nil)
@@ -105,18 +106,16 @@ func (s *Server) buildLocalSettingsResponse(
 		}
 	}
 	return spokeapi.SettingsResponse{
-		AirplaneMode: airplaneMode,
-		Repos:        configured,
-		RepoPresets:  repoPresets,
-		Activity:     activity,
-		Detail:       detail,
-		Sync:         syncSettings,
-		PullRequests: pullRequests,
-		Workspaces:   workspaces,
-		Issues:       issues,
-		// Notifications are a built-in capability with no enable/disable
-		// setting; report them as always available.
-		Notifications: spokeapi.NotificationsSettingsResponse{Enabled: true},
+		AirplaneMode:  airplaneMode,
+		Repos:         configured,
+		RepoPresets:   repoPresets,
+		Activity:      activity,
+		Detail:        detail,
+		Sync:          syncSettings,
+		PullRequests:  pullRequests,
+		Workspaces:    workspaces,
+		Issues:        issues,
+		Notifications: notificationSettings,
 		Terminal:      terminal,
 		ACP:           acp,
 		Modes:         modes,
@@ -336,6 +335,9 @@ func (s *Server) commitLocalSettings(
 	prevActivity := s.cfg.Activity
 	prevDetail := s.cfg.Detail
 	prevSyncBudgetPerHour := s.cfg.SyncBudgetPerHour
+	prevSyncInterval := s.cfg.SyncInterval
+	prevNotifications := s.cfg.Notifications
+	prevIssueBranchStyle := s.cfg.IssueWorkspaceBranchStyle
 	prevPullRequests := s.cfg.PullRequests
 	prevWorkspaces := s.cfg.Workspaces
 	prevIssues := s.cfg.Issues
@@ -366,10 +368,27 @@ func (s *Server) commitLocalSettings(
 	if input.Body.Sync != nil && input.Body.Sync.BudgetPerHour != nil {
 		s.cfg.SyncBudgetPerHour = *input.Body.Sync.BudgetPerHour
 	}
+	if input.Body.Sync != nil {
+		if input.Body.Sync.Interval != nil {
+			s.cfg.SyncInterval = *input.Body.Sync.Interval
+		}
+	}
+	if input.Body.Notifications != nil && input.Body.Notifications.Mode != nil {
+		s.cfg.Notifications.SetMode(*input.Body.Notifications.Mode)
+	}
 	if input.Body.PullRequests != nil {
 		s.cfg.PullRequests = *input.Body.PullRequests
 	}
 	if input.Body.Workspaces != nil {
+		if input.Body.Workspaces.IdleRuntimeStopHours != nil {
+			s.cfg.Workspaces.IdleRuntimeStopHours = *input.Body.Workspaces.IdleRuntimeStopHours
+		}
+		if input.Body.Workspaces.AdoptExternalAgents != nil {
+			s.cfg.Workspaces.AdoptExternalAgents = *input.Body.Workspaces.AdoptExternalAgents
+		}
+		if input.Body.Workspaces.IssueBranchStyle != nil {
+			s.cfg.IssueWorkspaceBranchStyle = *input.Body.Workspaces.IssueBranchStyle
+		}
 		if input.Body.Workspaces.DefaultExecutionTarget != nil {
 			s.cfg.Workspaces.DefaultExecutionTarget = *input.Body.Workspaces.DefaultExecutionTarget
 		}
@@ -433,6 +452,9 @@ func (s *Server) commitLocalSettings(
 		s.cfg.Activity = prevActivity
 		s.cfg.Detail = prevDetail
 		s.cfg.SyncBudgetPerHour = prevSyncBudgetPerHour
+		s.cfg.SyncInterval = prevSyncInterval
+		s.cfg.Notifications = prevNotifications
+		s.cfg.IssueWorkspaceBranchStyle = prevIssueBranchStyle
 		s.cfg.PullRequests = prevPullRequests
 		s.cfg.Workspaces = prevWorkspaces
 		s.cfg.Issues = prevIssues
@@ -452,6 +474,9 @@ func (s *Server) commitLocalSettings(
 		s.cfg.Activity = prevActivity
 		s.cfg.Detail = prevDetail
 		s.cfg.SyncBudgetPerHour = prevSyncBudgetPerHour
+		s.cfg.SyncInterval = prevSyncInterval
+		s.cfg.Notifications = prevNotifications
+		s.cfg.IssueWorkspaceBranchStyle = prevIssueBranchStyle
 		s.cfg.PullRequests = prevPullRequests
 		s.cfg.Workspaces = prevWorkspaces
 		s.cfg.Issues = prevIssues

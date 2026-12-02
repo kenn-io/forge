@@ -1407,6 +1407,59 @@ prefer_github_native_stacks = true
 		"a superseded disable must not overwrite the projection the current preference produced")
 }
 
+func TestSettingsCadenceNotificationsAndWorkspaceDefaults(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	srv, _, path, _ := setupTestServerWithConfig(t)
+	cases := []struct {
+		name  string
+		body  string
+		check func(*testing.T, spokeapi.SettingsResponse, *config.Config)
+	}{
+		{"sync", `{"sync":{"interval":"15m"}}`, func(t *testing.T, r spokeapi.SettingsResponse, c *config.Config) {
+			require.Equal(t, "15m", c.SyncInterval)
+			require.True(t, r.Sync.RestartRequired)
+			require.False(t, r.Notifications.RestartRequired)
+		}},
+		{"notifications", `{"notifications":{"mode":"off"}}`, func(t *testing.T, r spokeapi.SettingsResponse, c *config.Config) {
+			require.False(t, c.NotificationPollingEnabled())
+			require.Equal(t, "off", r.Notifications.Mode)
+			require.True(t, r.Notifications.RestartRequired)
+			require.False(t, r.Sync.RestartRequired)
+		}},
+		{"idle", `{"workspaces":{"idle_runtime_stop_hours":2}}`, func(t *testing.T, r spokeapi.SettingsResponse, c *config.Config) {
+			require.Equal(t, 2, c.Workspaces.IdleRuntimeStopHours)
+			require.Equal(t, 2, r.Workspaces.IdleRuntimeStopHours)
+		}},
+		{"adopt", `{"workspaces":{"adopt_external_agents":true}}`, func(t *testing.T, r spokeapi.SettingsResponse, c *config.Config) {
+			require.True(t, c.Workspaces.AdoptExternalAgents)
+			require.True(t, r.Workspaces.AdoptExternalAgents)
+		}},
+		{"branch", `{"workspaces":{"issue_branch_style":"bare"}}`, func(t *testing.T, r spokeapi.SettingsResponse, c *config.Config) {
+			require.Equal(t, "bare", c.IssueWorkspaceBranchStyle)
+			require.Equal(t, "bare", r.Workspaces.IssueBranchStyle)
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, _, path, _ := setupTestServerWithConfig(t)
+			response := testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", json.RawMessage(tc.body))
+			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+			var result spokeapi.SettingsResponse
+			require.NoError(t, json.NewDecoder(response.Body).Decode(&result))
+			cfg, err := config.Load(path)
+			require.NoError(t, err)
+			tc.check(t, result, cfg)
+		})
+	}
+	before, err := os.ReadFile(path)
+	require.NoError(t, err)
+	response := testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", json.RawMessage(`{"sync":{"interval":"bad"}}`))
+	require.Equal(t, http.StatusUnprocessableEntity, response.Code)
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+}
+
 func TestSpokeSyncBudgetFollowsHubSettings(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)
@@ -1430,7 +1483,15 @@ port = 8091
 		) (*http.Response, error) {
 			if request.Method == http.MethodPut {
 				require.NoError(json.NewDecoder(request.Body).Decode(&forwarded))
-				hubSettings.Sync.BudgetPerHour = *forwarded.Sync.BudgetPerHour
+				if forwarded.Sync != nil && forwarded.Sync.BudgetPerHour != nil {
+					hubSettings.Sync.BudgetPerHour = *forwarded.Sync.BudgetPerHour
+				}
+				if forwarded.Sync != nil && forwarded.Sync.Interval != nil {
+					hubSettings.Sync.Interval = *forwarded.Sync.Interval
+				}
+				if forwarded.Notifications != nil && forwarded.Notifications.Mode != nil {
+					hubSettings.Notifications.Mode = *forwarded.Notifications.Mode
+				}
 			}
 			encoded, err := json.Marshal(hubSettings)
 			require.NoError(err)
@@ -1459,6 +1520,14 @@ port = 8091
 	assert.Equal(1800, *forwarded.Sync.BudgetPerHour)
 	require.NoError(json.NewDecoder(response.Body).Decode(&settings))
 	assert.Equal(1800, settings.Sync.BudgetPerHour)
+
+	interval, mode := "15m", "off"
+	response = testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", spokeapi.UpdateSettingsRequest{
+		Sync: &spokeapi.SyncSettingsUpdate{Interval: &interval}, Notifications: &spokeapi.NotificationsSettingsUpdate{Mode: &mode},
+	})
+	require.Equal(http.StatusOK, response.Code, response.Body.String())
+	require.Equal(interval, *forwarded.Sync.Interval)
+	require.Equal(mode, *forwarded.Notifications.Mode)
 }
 
 func TestHubAppliesSyncBudgetFromSpoke(t *testing.T) {

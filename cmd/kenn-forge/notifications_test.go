@@ -20,8 +20,11 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/cli/serve"
 	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/forge/internal/db"
+	ghclient "go.kenn.io/forge/internal/github"
 	"go.kenn.io/forge/internal/telemetry"
 	"go.kenn.io/forge/internal/testutil/dbtest"
+	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/internal/testutil/serverfake"
 	"go.kenn.io/kit/telemetry/posthog"
 )
@@ -247,6 +250,80 @@ func TestNotificationLoopSettingsSnapshotConfig(t *testing.T) {
 	require.Equal(30*time.Second, settings.syncInterval)
 	require.Equal(45*time.Second, settings.propagationInterval)
 	require.Equal(12, settings.batchSize)
+}
+
+func TestNotificationLoopsHonorSavedEnablement(t *testing.T) {
+	database := dbtest.Open(t)
+	synctest.Test(t, func(t *testing.T) {
+		cfg := &config.Config{Notifications: config.Notifications{SyncInterval: "1h", PropagationInterval: "1h"}}
+		syncer := ghclient.NewSyncer(nil, database, nil, nil, time.Minute, nil, nil)
+		handle := newBackgroundLoopHandle(t.Context())
+		startNotificationLoops(handle, syncer, cfg)
+		synctest.Wait()
+		require.False(t, syncer.NotificationSyncStatus().LastStartedAt.IsZero())
+		require.NoError(t, handle.Stop(t.Context()))
+		syncer.Stop()
+
+		cfg.Notifications.PollingEnabled = new(false)
+		disabledSyncer := ghclient.NewSyncer(nil, database, nil, nil, time.Minute, nil, nil)
+		disabledHandle := newBackgroundLoopHandle(t.Context())
+		startNotificationLoops(disabledHandle, disabledSyncer, cfg)
+		synctest.Wait()
+		time.Sleep(2 * time.Hour)
+		synctest.Wait()
+		require.True(t, disabledSyncer.NotificationSyncStatus().LastStartedAt.IsZero())
+		require.NoError(t, disabledHandle.Stop(t.Context()))
+		disabledSyncer.Stop()
+	})
+}
+
+type notificationReadClient struct {
+	*serverfake.MockGH
+	updatedAt time.Time
+}
+
+func (c *notificationReadClient) GetNotificationThread(_ context.Context, id string) (ghclient.NotificationThread, error) {
+	return ghclient.NotificationThread{ID: id, UpdatedAt: c.updatedAt}, nil
+}
+
+func TestNotificationReadsPropagateWhenPollingDisabled(t *testing.T) {
+	database := dbtest.Open(t)
+	repoID, err := reposeed.Seed(t.Context(), database, serverfake.VerifiedGitHubRepoIdentity("github.com", "acme", "widget"))
+	require.NoError(t, err)
+	now := time.Now().UTC().Add(-time.Minute).Truncate(time.Second)
+	number := 7
+	require.NoError(t, database.UpsertNotifications(t.Context(), []db.Notification{{
+		Platform: "github", PlatformHost: "github.com", PlatformNotificationID: "thread-1", RepoID: &repoID,
+		RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest", SubjectTitle: "Please review",
+		WebURL: "https://github.com/acme/widget/pull/7", ItemNumber: &number, ItemType: "pr",
+		Reason: "mention", Unread: true, SourceUpdatedAt: now, SyncedAt: now,
+	}}))
+	items, err := database.ListNotifications(t.Context(), db.ListNotificationsOpts{State: "unread"})
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	_, err = database.QueueNotificationIDsRead(t.Context(), []int64{items[0].ID}, now.Add(time.Second))
+	require.NoError(t, err)
+	marked := make(chan string, 1)
+	client := &notificationReadClient{MockGH: &serverfake.MockGH{MarkNotificationReadFn: func(_ context.Context, id string) error { marked <- id; return nil }}, updatedAt: now}
+	syncer := ghclient.NewSyncer(map[string]ghclient.Client{"github.com": client}, database, nil, nil, time.Minute, nil, nil)
+	handle := newBackgroundLoopHandle(t.Context())
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
+		defer cancel()
+		require.NoError(t, handle.Stop(ctx))
+		syncer.Stop()
+	})
+	cfg := &config.Config{Notifications: config.Notifications{PollingEnabled: new(false), SyncInterval: "1h", PropagationInterval: "1h", BatchSize: 10}}
+	startNotificationLoops(handle, syncer, cfg)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	select {
+	case id := <-marked:
+		require.Equal(t, "thread-1", id)
+	case <-ctx.Done():
+		t.Fatal("queued read was not delivered")
+	}
+	require.True(t, syncer.NotificationSyncStatus().LastStartedAt.IsZero())
 }
 
 func TestSyncFailedCapture(t *testing.T) {

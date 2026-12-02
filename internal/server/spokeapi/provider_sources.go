@@ -941,8 +941,20 @@ func providerSettingsRequestBody(update UpdateSettingsRequest) *generated.Provid
 	if value := update.Issues; value != nil {
 		body.Issues = new(generated.Issues(*value))
 	}
-	if value := update.Sync; value != nil && value.BudgetPerHour != nil {
-		body.Sync = &generated.SyncSettingsUpdate{BudgetPerHour: new(int64(*value.BudgetPerHour))}
+	if value := update.Sync; value != nil {
+		body.Sync = &generated.SyncSettingsUpdate{}
+		if value.BudgetPerHour != nil {
+			body.Sync.BudgetPerHour = new(int64(*value.BudgetPerHour))
+		}
+		if value.Interval != nil {
+			body.Sync.Interval = new(generated.SyncSettingsUpdateInterval(*value.Interval))
+		}
+	}
+	if value := update.Notifications; value != nil {
+		body.Notifications = &generated.NotificationsSettingsUpdate{}
+		if value.Mode != nil {
+			body.Notifications.Mode = new(generated.NotificationsSettingsUpdateMode(*value.Mode))
+		}
 	}
 	return body
 }

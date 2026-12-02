@@ -13,11 +13,13 @@
     onRestarted: (settings: Settings) => void;
     restarting?: boolean;
     disabled?: boolean;
+    /** Wrap the banner at any width, with tighter padding. */
+    wrap?: boolean;
     /** Panel-specific restart wording, shown as a banner. */
     children?: Snippet;
   }
 
-  let { owner = "local", onRestarted, restarting = $bindable(false), disabled = false, children }: Props = $props();
+  let { owner = "local", onRestarted, restarting = $bindable(false), disabled = false, wrap = false, children }: Props = $props();
   const runtime = getAppRuntime();
 
   function restart(): void {
@@ -38,7 +40,7 @@
   }
 </script>
 
-<div class="restart-setting" class:banner={children} role="status">
+<div class="restart-setting" class:banner={children} class:wrap role="status">
   {#if owner === "hub"}
     <span class="restart-note">Applies after the hub restarts.</span>
   {:else}
@@ -93,5 +95,16 @@
     .banner .restart-note {
       width: 100%;
     }
+  }
+
+  .banner.wrap {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    padding: 8px 10px;
+  }
+
+  .banner.wrap .restart-note {
+    width: auto;
+    line-height: normal;
   }
 </style>

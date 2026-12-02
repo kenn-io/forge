@@ -156,7 +156,7 @@
   </Checkbox>
 
   {#if currentFleet.restart_required}
-    <RestartSetting bind:restarting disabled={saving || isDirty} {onRestarted}>
+    <RestartSetting bind:restarting wrap disabled={saving || isDirty} {onRestarted}>
       {isDirty ? "Save or reset your changes to restart." : "Restart required"}
     </RestartSetting>
   {/if}

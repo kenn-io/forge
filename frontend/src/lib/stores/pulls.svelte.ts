@@ -505,11 +505,11 @@ export function createPullsStore(opts: PullsStoreOptions) {
     }
     runtime.runCommand(
       Effect.gen(function* () {
-        while (!rowsKnown() && listCapped && selectionVersion === version) {
+        while (selectedPR !== null && selectionVersion === version && !rowsKnown() && listCapped) {
           paging.loadMore(listCapped);
           yield* loadPullsEffect();
         }
-        if (selectionVersion === version) move();
+        if (selectedPR !== null && selectionVersion === version) move();
       }),
       { operation: "load pull requests for navigation", safeContext: {}, onFailure: () => {} },
     );
@@ -633,7 +633,6 @@ export function createPullsStore(opts: PullsStoreOptions) {
   }
 
   function clearSelection(): void {
-    if (selectedPR !== null) selectionVersion += 1;
     selectedPR = null;
   }
 

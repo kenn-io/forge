@@ -213,11 +213,11 @@ describe("pulls store display order", () => {
   });
 
   it.each(["changes", "clears"])("cancels a navigation when the selection %s during loading", async (change) => {
-    const rows = Array.from({ length: 202 }, (_, index) => pull(index + 1, "api", "2026-05-20T15:00:00Z"));
+    const rows = Array.from({ length: 450 }, (_, index) => pull(index + 1, "api", "2026-05-20T15:00:00Z"));
     const get = vi.fn(async (query?: PullsParams) => rows.slice(0, query?.limit));
     const store = createPullsStore({ client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }) });
     await loadPulls(store);
-    store.selectPR("acme", "api", 201, "github", "github.com", "acme/api");
+    store.selectPR("acme", "api", 400, "github", "github.com", "acme/api");
     const reply = Promise.withResolvers<PullRequest[]>();
     get.mockImplementationOnce(() => reply.promise);
     const done = vi.fn();
@@ -225,10 +225,11 @@ describe("pulls store display order", () => {
     await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
     if (change === "clears") store.clearSelection();
     else store.selectPR("acme", "api", 1, "github", "github.com", "acme/api");
-    reply.resolve(rows);
+    reply.resolve(rows.slice(0, 400));
     await vi.waitFor(() => expect(store.isLoading()).toBe(false));
     expect(store.getSelectedPR()?.number).toBe(change === "clears" ? undefined : 1);
     expect(done).not.toHaveBeenCalled();
+    expect(get).toHaveBeenCalledTimes(2);
   });
 
   it("keeps the grown page during polls and reconciliation", async () => {

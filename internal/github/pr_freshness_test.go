@@ -682,13 +682,6 @@ func TestDetailDrainSkipsFreshnessProbeAfterRepoTimeout(t *testing.T) {
 	recordRepoResponseTimeout(withDrainRepoTimeout(ctx, repo), context.DeadlineExceeded)
 	h.syncer.drainDetailQueue(ctx, map[string]bool{h.bucket: true}, h.syncer.TrackedRepos())
 	require.Zero(t, h.gql.probes.Load())
-	for _, table := range []string{"forge_merge_requests", "forge_issues"} {
-		_, err := h.syncer.db.WriteDB().ExecContext(t.Context(), "UPDATE "+table+" SET detail_fetched_at = datetime('now', '-31 minutes')")
-		require.NoError(t, err)
-	}
-
-	h.syncer.drainDetailQueue(WithUserRefresh(ctx), map[string]bool{h.bucket: true}, h.syncer.TrackedRepos())
-	require.Positive(t, h.gql.probes.Load())
 }
 
 func TestDetailDrainSkipsChildReadsForUnchangedActiveItems(t *testing.T) {

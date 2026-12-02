@@ -293,11 +293,9 @@ func archiveAttemptProviderReserved(ctx context.Context) bool {
 func (t *budgetTransport) RoundTrip(
 	req *http.Request,
 ) (*http.Response, error) {
-	if req.Context().Value(userRefreshKey{}) == nil {
-		if first, ok := req.Context().Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error]); ok {
-			if err := first.Load(); err != nil {
-				return nil, fmt.Errorf("skipped after earlier timeout: %w", *err)
-			}
+	if first, ok := req.Context().Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error]); ok {
+		if err := first.Load(); err != nil {
+			return nil, fmt.Errorf("skipped after earlier timeout: %w", *err)
 		}
 	}
 	if !ConsumeArchiveAttemptAllowance(req.Context()) {
@@ -336,7 +334,7 @@ func (t *budgetTransport) RoundTrip(
 type backgroundCredentialSource struct{ platform.CredentialSource }
 
 func (s backgroundCredentialSource) Token(ctx context.Context) (string, error) {
-	if ctx.Value(backgroundResponseTimeoutKey{}) == nil || ctx.Value(userRefreshKey{}) != nil {
+	if ctx.Value(backgroundResponseTimeoutKey{}) == nil {
 		return s.CredentialSource.Token(ctx)
 	}
 	if first, ok := ctx.Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error]); ok {
@@ -361,7 +359,7 @@ func boundedCredentialSource(source platform.CredentialSource) platform.Credenti
 }
 
 func roundTripWithBackgroundTimeout(base http.RoundTripper, req *http.Request) (*http.Response, error) {
-	if req.Context().Value(backgroundResponseTimeoutKey{}) == nil || req.Context().Value(userRefreshKey{}) != nil {
+	if req.Context().Value(backgroundResponseTimeoutKey{}) == nil {
 		return base.RoundTrip(req)
 	}
 	ctx, cancel := context.WithCancel(req.Context())

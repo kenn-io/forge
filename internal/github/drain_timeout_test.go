@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -159,53 +158,95 @@ func TestRunOnceReportsProviderTimeouts(t *testing.T) { //nolint:paralleltest //
 	})
 }
 
-func TestUserRefreshWaitsForProvider(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.
+func TestManualSyncReleasesSlotAfterProviderTimeout(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.
 	shortenBackgroundResponseTimeout(t)
-	entered := make(chan struct{}, 1)
-	release := make(chan struct{})
-	var releaseOnce sync.Once
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/repos/acme/project") {
-			select {
-			case entered <- struct{}{}:
-			default:
+	for _, provider := range []string{"github", "gitlab"} {
+		for _, scoped := range []bool{false, true} {
+			name := provider + "/full"
+			if scoped {
+				name = provider + "/scoped"
 			}
-			select {
-			case <-release:
-			case <-r.Context().Done():
-				return
-			}
-			_, _ = w.Write([]byte(`{"id":1,"name":"project","full_name":"acme/project","owner":{"login":"acme"}}`))
-			return
+			t.Run(name, func(t *testing.T) {
+				server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+				t.Cleanup(server.Close)
+				repo := RepoRef{Owner: "acme", Name: "project", PlatformHost: "github.com"}
+				var syncer *Syncer
+				if provider == "github" {
+					client, err := NewClient(testTokenSource("token"), "github.com", nil, nil, WithBaseURLForTesting(server.URL))
+					require.NoError(t, err)
+					syncer = NewSyncer(map[string]Client{"github.com": client}, openTestDB(t), nil, []RepoRef{repo}, time.Minute, nil, nil)
+				} else {
+					client, err := gitlab.NewClient("gitlab.example.com", testTokenSource("token"), gitlab.WithBaseURLForTesting(server.URL+"/api/v4"), gitlab.WithTransport(WrapSyncBudgetTransport(http.DefaultTransport, nil)))
+					require.NoError(t, err)
+					registry, err := NewProviderRegistry(nil, client)
+					require.NoError(t, err)
+					repo = RepoRef{Platform: platform.KindGitLab, PlatformHost: "gitlab.example.com", Owner: "acme", Name: "project", RepoPath: "acme/project"}
+					syncer = NewSyncerWithRegistry(registry, openTestDB(t), nil, []RepoRef{repo}, time.Minute, nil, nil)
+				}
+				t.Cleanup(syncer.Stop)
+				done := make(chan []RepoSyncResult, 2)
+				syncer.SetOnSyncCompleted(func(results []RepoSyncResult) { done <- results })
+				var accepted bool
+				if scoped {
+					accepted = syncer.TriggerRunForRepos(t.Context(), []RepoRef{repo})
+				} else {
+					accepted = syncer.TriggerRun(t.Context())
+				}
+				require.True(t, accepted)
+				select {
+				case results := <-done:
+					require.Contains(t, results[0].Error, "no provider response headers")
+				case <-time.After(5 * time.Second):
+					require.FailNow(t, "manual sync did not release its slot")
+				}
+				require.Eventually(t, func() bool { return !syncer.Status().Running }, 5*time.Second, time.Millisecond)
+				syncer.RunOnce(t.Context())
+				select {
+				case results := <-done:
+					require.Contains(t, results[0].Error, "no provider response headers")
+				case <-time.After(5 * time.Second):
+					require.FailNow(t, "scheduled sync did not finish")
+				}
+			})
 		}
-		_, _ = w.Write([]byte(`[]`))
-	}))
-	t.Cleanup(server.Close)
-	client, err := NewClient(testTokenSource("token"), "github.com", nil, nil, WithBaseURLForTesting(server.URL))
-	require.NoError(t, err)
-	repo := RepoRef{Owner: "acme", Name: "project", PlatformHost: "github.com"}
-	syncer := NewSyncer(map[string]Client{"github.com": client}, openTestDB(t), nil, []RepoRef{repo}, time.Minute, nil, nil)
-	done := make(chan []RepoSyncResult, 1)
-	syncer.SetOnSyncCompleted(func(results []RepoSyncResult) { done <- results })
-	t.Cleanup(syncer.Stop)
-	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
-	require.True(t, syncer.TriggerRunForRepos(t.Context(), []RepoRef{repo}))
-	select {
-	case <-entered:
-	case <-time.After(10 * time.Second):
-		require.FailNow(t, "refresh did not reach provider")
 	}
-	select {
-	case results := <-done:
-		require.FailNowf(t, "refresh ended before provider replied", "%+v", results)
-	case <-time.After(3 * time.Second):
-	}
-	releaseOnce.Do(func() { close(release) })
-	select {
-	case results := <-done:
-		require.Len(t, results, 1)
-		require.Empty(t, results[0].Error)
-	case <-time.After(10 * time.Second):
-		require.FailNow(t, "refresh did not finish")
+}
+
+func TestProviderClientsCompleteSlowStreamingPages(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.
+	shortenBackgroundResponseTimeout(t)
+	for _, provider := range []string{"github", "gitlab"} {
+		t.Run(provider, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				for _, part := range []string{"[", " ", " ", "]"} {
+					if _, err := w.Write([]byte(part)); err != nil {
+						return
+					}
+					w.(http.Flusher).Flush()
+					select {
+					case <-time.After(time.Second):
+					case <-r.Context().Done():
+						return
+					}
+				}
+			}))
+			t.Cleanup(server.Close)
+			ctx := withBackgroundResponseTimeout(t.Context())
+			start := time.Now()
+			if provider == "github" {
+				client, err := NewClient(testTokenSource("token"), "github.com", nil, nil, WithBaseURLForTesting(server.URL))
+				require.NoError(t, err)
+				items, err := client.ListOpenPullRequests(ctx, "acme", "project")
+				require.NoError(t, err)
+				require.Empty(t, items)
+			} else {
+				client, err := gitlab.NewClient("gitlab.example.com", testTokenSource("token"), gitlab.WithBaseURLForTesting(server.URL+"/api/v4"), gitlab.WithTransport(WrapSyncBudgetTransport(http.DefaultTransport, nil)))
+				require.NoError(t, err)
+				items, err := client.ListOpenMergeRequests(ctx, platform.RepoRef{Key: platform.RepositoryIDKey(1), Owner: "acme", Name: "project"})
+				require.NoError(t, err)
+				require.Empty(t, items)
+			}
+			require.Greater(t, time.Since(start), backgroundResponseTimeout)
+		})
 	}
 }

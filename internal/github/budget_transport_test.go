@@ -47,31 +47,15 @@ func TestBudgetTransportBackgroundHeaderTimeout(t *testing.T) {
 	})
 }
 
-func TestBudgetTransportUserRefreshIgnoresRecordedTimeout(t *testing.T) {
+func TestBackgroundCredentialSourceSkipsAfterRepoTimeout(t *testing.T) {
 	var first atomic.Pointer[error]
 	timeoutErr := error(context.DeadlineExceeded)
 	first.Store(&timeoutErr)
 	ctx := context.WithValue(withBackgroundResponseTimeout(t.Context()), repoResponseTimeoutKey{}, &first)
-	transport := WrapSyncBudgetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
-	}), nil)
-	req, err := http.NewRequestWithContext(WithUserRefresh(ctx), http.MethodGet, "https://example.com", nil)
-	require.NoError(t, err)
-	resp, err := transport.RoundTrip(req)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-	require.NoError(t, resp.Body.Close())
-}
-
-func TestBackgroundCredentialSourceSkipsAfterRepoTimeout(t *testing.T) {
-	var first atomic.Pointer[error]
-	err := error(context.DeadlineExceeded)
-	first.Store(&err)
-	ctx := context.WithValue(withBackgroundResponseTimeout(t.Context()), repoResponseTimeoutKey{}, &first)
 	source := backgroundCredentialSource{testTokenSource("token")}
-	_, err = source.Token(ctx)
+	_, err := source.Token(WithUserRefresh(ctx))
 	require.ErrorIs(t, err, context.DeadlineExceeded)
-	token, err := source.Token(WithUserRefresh(ctx))
+	token, err := source.Token(WithUserRefresh(t.Context()))
 	require.NoError(t, err)
 	require.Equal(t, "token", token)
 }
@@ -161,7 +145,7 @@ func (*dataAfterCancellation) Close() error { return nil }
 
 func TestBudgetTransportForegroundHasNoHeaderTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		for _, ctx := range []context.Context{t.Context(), WithSyncBudget(t.Context())} {
+		for _, ctx := range []context.Context{t.Context(), WithSyncBudget(t.Context()), WithUserRefresh(t.Context())} {
 			ctx, cancel := context.WithCancel(ctx)
 			finished := make(chan error, 1)
 			transport := WrapSyncBudgetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {

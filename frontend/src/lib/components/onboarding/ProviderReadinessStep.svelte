@@ -22,7 +22,6 @@
   let restartRequired = $state(false);
   const ghReady = $derived(githubAccount(tooling).ready);
   const githubReady = $derived(ghReady || Object.values(connected).some((account) => account.kind === "github" && account.ready));
-  const canContinueGitHub = $derived(ghReady || Object.values(connected).some((account) => account.kind === "github" && account.host.toLowerCase() === "github.com" && account.ready));
   const enterpriseHost = $derived(tooling?.gh?.host && tooling.gh.host.toLowerCase() !== "github.com" ? tooling.gh.host : "");
   const providers = repoImportProviders.filter((provider) => provider.id !== "bitbucket");
   let active = true;
@@ -83,7 +82,7 @@
   {#if retryError}<p role="alert">{retryError}</p>{/if}
   <div class="readiness-actions">
     <Button disabled={retrying} onclick={() => { refreshAccounts(); onCheckAgain(); }}>Check again</Button>
-    {#if canContinueGitHub}<Button tone="info" surface="solid" onclick={onContinueGitHub}>Continue with GitHub</Button>{/if}
+    {#if ghReady}<Button tone="info" surface="solid" onclick={onContinueGitHub}>Continue with GitHub</Button>{/if}
   </div>
 </div>
 

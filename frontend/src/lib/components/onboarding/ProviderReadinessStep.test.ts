@@ -41,7 +41,7 @@ describe("ProviderReadinessStep", () => {
     const row = screen.getByText("GitHub", { selector: "strong" }).closest('[role="listitem"]')!;
     await within(row).findByRole("button", { name: "Choose repositories" });
     expect(within(row).getByRole("button", { name: "Connect" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Continue with GitHub" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Continue with GitHub" })).toBeNull();
   });
   it("shows restart guidance after connecting an App-only host", async () => {
     vi.mocked(listAccounts).mockResolvedValueOnce({ accounts: [{ kind: "github", host: "github.com", ready: true, credential: false }], githubSignIn: false });

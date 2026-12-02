@@ -646,6 +646,7 @@ describe("Palette", () => {
 
   it.each([
     { name: "keeps the highlighted pull when the response moves it", down: 1, rows: [3, 1, 2], opens: ["pr", 2] },
+    { name: "keeps the first pull after moving down and back up", down: 1, up: 1, rows: [3, 1, 2], opens: ["pr", 1] },
     {
       name: "falls back to the first result when the highlighted pull is gone",
       down: 1,
@@ -659,7 +660,7 @@ describe("Palette", () => {
       opens: ["issue", 9],
     },
     { name: "keeps a highlighted issue when the search fails", down: 2, rows: null, opens: ["issue", 9] },
-  ])("Title mode $name", async ({ down, rows, opens }) => {
+  ])("Title mode $name", async ({ down, up, rows, opens }) => {
     // Fresh objects per call, as a server response never shares the loaded rows.
     const pull = (number: number) =>
       ({ ...mockPullFixture(42), ID: number, Number: number, Title: `Cache ${number}` }) as unknown as PullRequest;
@@ -684,6 +685,7 @@ describe("Palette", () => {
     const input = screen.getByRole("textbox", { name: "Search command palette" });
     await fireEvent.input(input, { target: { value: "cache" } });
     for (let i = 0; i < down; i++) await fireEvent.keyDown(input, { key: "ArrowDown" });
+    for (let i = 0; i < (up ?? 0); i++) await fireEvent.keyDown(input, { key: "ArrowUp" });
     await waitFor(() => expect(request).toHaveBeenCalled());
 
     if (rows) response.resolve(rows.map(pull));

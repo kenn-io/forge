@@ -102,6 +102,7 @@
   let paletteEl: HTMLDivElement | undefined = $state();
   let query = $state("");
   let highlightIndex = $state(0);
+  let highlightMoved = false;
   let recents = $state<RecentsState>({ version: 1, items: [] });
   let docsResult = $state<DocsSearchResult | null>(null);
   let modeLoading = $state(false);
@@ -358,14 +359,13 @@
     ...modeDocRows.map<FlatResult>((item) => ({ kind: "doc", item })),
   ]);
 
-  // Reset the highlight to the top whenever the query or search mode changes.
+  // Reset the highlight when the palette, query, or search mode changes.
   // The first match is the assumed pick, and keeping a stale offset across
   // keystrokes makes the preview jump around as the result list rebuilds.
   $effect(() => {
-    void query;
-    void searchMode;
+    void [query, searchMode, isPaletteOpen()];
     untrack(() => {
-      highlightIndex = 0;
+      [highlightIndex, highlightMoved] = [0, false];
     });
   });
 
@@ -398,7 +398,7 @@
   // different item. Follow the highlighted item, or go back to the first result
   // when it is gone.
   function showTitleResult(result: TitleSearchResult): void {
-    const previous = highlightIndex === 0 ? null : highlighted;
+    const previous = highlightMoved ? highlighted : null;
     titleResult = result;
     highlightIndex = previous === null
       ? 0
@@ -579,14 +579,13 @@
   }
 
   function onPaletteKeyDown(e: KeyboardEvent): void {
-    if (e.key === "ArrowDown") {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       const last = flatResults.length - 1;
       if (last < 0) return;
-      highlightIndex = Math.min(last, highlightIndex + 1);
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      highlightIndex = Math.max(0, highlightIndex - 1);
+      const next = Math.max(0, Math.min(last, highlightIndex + (e.key === "ArrowDown" ? 1 : -1)));
+      highlightMoved ||= next !== highlightIndex;
+      highlightIndex = next;
     } else if (e.key === "Enter") {
       e.preventDefault();
       runHighlighted();

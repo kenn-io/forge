@@ -54,13 +54,11 @@ func TestDrainFreshnessProbeRecordsTimeout(t *testing.T) { //nolint:paralleltest
 				{repo: second, ref: PullRequestFreshnessRef{Owner: second.Owner, Name: second.Name, Number: 2}},
 			}, prCompleteFreshnessFields, true)
 			timeouts := ctx.Value(drainTimeoutsKey{}).(*sync.Map)
-			firstTimeout, found := timeouts.Load(repoFailKey(first))
+			firstTimeout, found := timeouts.LoadOrStore(repoFailKey(first), &drainTimeout{repo: first})
 			if tc.split {
 				require.EqualValues(t, 2, calls.Load())
 				require.Contains(t, results, "first")
-				if found {
-					require.Nil(t, firstTimeout.(*drainTimeout).first.Load())
-				}
+				require.Nil(t, firstTimeout.(*drainTimeout).first.Load())
 			} else {
 				require.EqualValues(t, 1, calls.Load())
 				require.True(t, found)

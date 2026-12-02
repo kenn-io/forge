@@ -1,10 +1,8 @@
 package server
 
 import (
-	"context"
 	"slices"
 	"strings"
-	"time"
 
 	"go.kenn.io/forge/internal/server/accountsapi"
 	"go.kenn.io/forge/platform"
@@ -44,35 +42,10 @@ func (s *Server) providerAccounts() ([]accountsapi.Account, string) {
 		if s.syncer != nil {
 			_, err := s.syncer.Registry().Provider(platform.Kind(accounts[i].Kind), accounts[i].Host)
 			accounts[i].Ready = err == nil
-			if accounts[i].Ready && s.tokenSources != nil {
-				accounts[i].Ready = false
-				for _, key := range s.tokenSources.Keys() {
-					if key.Platform != accounts[i].Kind || !strings.EqualFold(key.Host, accounts[i].Host) {
-						continue
-					}
-					source, ok := s.tokenSources.Get(key)
-					if !ok {
-						continue
-					}
-					ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-					_, err := source.Token(ctx)
-					cancel()
-					if err == nil {
-						accounts[i].Ready = true
-						break
-					}
-				}
-			}
 			if outage, ok := s.syncer.ProviderHostOutage(platform.Kind(accounts[i].Kind), accounts[i].Host); ok {
 				accounts[i].Reason = outage.Reason
 			}
-			s.cfgMu.Lock()
-			if accounts[i].Kind == "github" && slices.Contains(s.bootCfgSnapshot.GitHubAppSplitHosts, accounts[i].Host) && s.bootCfgSnapshot.ProviderHostRestartRequired(s.cfg, accounts[i].Kind, accounts[i].Host) {
-				accounts[i].Ready = false
-				accounts[i].RestartRequired = true
-				accounts[i].Reason = "Restart Forge to use the connected token."
-			}
-			s.cfgMu.Unlock()
+
 		}
 	}
 

@@ -2,7 +2,7 @@
   import { Button, Spinner, TextInput, copyToClipboard } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import { onDestroy, untrack } from "svelte";
-  import { connectAccount, exchangeGithubDevice, retryAccounts, startGithubDevice } from "../../api/generated/accounts/accounts.js";
+  import { connectAccount, exchangeGithubDevice, startGithubDevice } from "../../api/generated/accounts/accounts.js";
   import type { AppExecution } from "../../app/runtime.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { pollWhileVisible } from "../../effect/poll-while-visible.js";
@@ -14,10 +14,9 @@
     fixedHost?: boolean;
     githubSignIn?: boolean;
     onConnected: (host: string, login: string) => void;
-    onSaved?: (host: string, restartRequired: boolean) => void;
     onCancel?: () => void;
   }
-  let { provider, initialHost, fixedHost = false, githubSignIn = false, onConnected, onSaved, onCancel }: Props = $props();
+  let { provider, initialHost, fixedHost = false, githubSignIn = false, onConnected, onCancel }: Props = $props();
   const runtime = getAppRuntime();
   let host = $state(untrack(() => initialHost || repoImportProvider(provider).defaultHost));
   let token = $state("");
@@ -26,7 +25,6 @@
   let code = $state("");
   let url = $state("");
   let tokenForm = $state(false);
-  let savedAccount = $state<{ host: string; login: string; reason: string | undefined } | undefined>();
   let controller: AbortController | undefined;
   let poll: AppExecution<void, never> | undefined;
   let destroyed = false;
@@ -54,26 +52,9 @@
       const result = await connectAccount({ kind: provider, host, token: submittedToken }, { signal: current.signal });
       if (current.signal.aborted || destroyed) return;
       if (result.ready) onConnected(result.host, result.login);
-      else { savedAccount = { host: result.host, login: result.login, reason: result.reason }; onSaved?.(result.host, !!result.restartRequired); }
+      else error = result.reason || "Could not start the host";
     } catch (err) {
       if (!current.signal.aborted && !destroyed) error = err instanceof Error ? err.message : "Could not connect account";
-    } finally { if (controller === current) { controller = undefined; busy = false; } }
-  }
-
-  async function checkAccount(): Promise<void> {
-    if (!savedAccount || busy) return;
-    const current = new AbortController();
-    controller = current;
-    busy = true;
-    error = "";
-    try {
-      const { accounts } = await retryAccounts({ signal: current.signal });
-      if (current.signal.aborted || destroyed) return;
-      const account = accounts.find((account) => account.kind === provider && account.host === savedAccount?.host);
-      if (account?.ready) onConnected(savedAccount.host, savedAccount.login);
-      else { savedAccount.reason = account?.reason; onSaved?.(savedAccount.host, !!account?.restartRequired); }
-    } catch (err) {
-      if (!current.signal.aborted && !destroyed) error = err instanceof Error ? err.message : "Could not check the account";
     } finally { if (controller === current) { controller = undefined; busy = false; } }
   }
 
@@ -95,7 +76,7 @@
                 code = "";
                 busy = false;
                 if (account.ready) onConnected(account.host, account.login);
-                else { savedAccount = { host: account.host, login: account.login, reason: account.reason }; onSaved?.(account.host, !!account.restartRequired); }
+                else error = account.reason || "Could not start the host";
               })),
               Effect.andThen(Effect.fail(done)),
             );
@@ -137,7 +118,7 @@
 </script>
 
 <div class="connect">
-  {#if !savedAccount && showBrowser}
+  {#if showBrowser}
     {#if code}
       <div>Enter this code at github.com/login/device</div>
       <div class="code"><code>{code}</code><Button onclick={() => void copyToClipboard(code)}>Copy</Button><a href={url} target="_blank" rel="noopener noreferrer">Open GitHub</a></div>
@@ -146,7 +127,7 @@
       <Button tone="info" surface="solid" disabled={busy} onclick={signIn}>{error ? "Try again" : "Sign in with GitHub"}</Button>
     {/if}
     <div class="actions"><Button onclick={cancel}>Cancel</Button><Button onclick={useToken}>Use a token instead</Button></div>
-  {:else if !savedAccount}
+  {:else}
     <div class="fields">
       <label>Host <TextInput block bind:value={host} disabled={busy || fixedHost || provider === "github"} placeholder={repoImportProvider(provider).defaultHost} /></label>
       <label>Token <TextInput block type="password" bind:value={token} disabled={busy} /></label>
@@ -155,7 +136,6 @@
     </div>
   {/if}
   {#if error}<p role="alert" class="error">{error}</p>{/if}
-  {#if savedAccount}<p role="status" class="status">{savedAccount.reason || "Token saved, but the host isn’t ready yet."}</p><div class="actions"><Button disabled={busy} onclick={checkAccount}>Check host</Button>{#if onCancel}<Button onclick={cancel}>Cancel</Button>{/if}</div>{/if}
 </div>
 
 <style>
@@ -166,6 +146,5 @@
   label { display: grid; gap: var(--space-1); flex: 1; }
   code { font-size: var(--font-size-lg); }
   .error { color: var(--accent-red); margin: 0; }
-  .status { margin: 0; }
   @media (max-width: 640px) { .fields { align-items: stretch; flex-direction: column; } }
 </style>

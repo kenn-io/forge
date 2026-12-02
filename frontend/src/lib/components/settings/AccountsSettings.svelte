@@ -11,7 +11,6 @@
   let selected = $state("github");
   let adding = $state(false);
   let updating = $state<Account | undefined>();
-  let pending = $state<{ kind: string; host: string; restartRequired: boolean } | undefined>();
   let error = $state("");
   const options: SelectDropdownOption[] = repoImportProviders.filter((p) => p.id !== "bitbucket").map((p) => ({ value: p.id, label: p.label }));
   async function refresh(): Promise<void> {
@@ -23,10 +22,9 @@
 
 <div class="accounts">
   {#each accounts as account (`${account.kind}/${account.host}`)}
-    {@const isPending = pending?.kind === account.kind && pending.host === account.host}
     {@const isUpdating = updating?.kind === account.kind && updating.host === account.host}
-    <div class="account"><strong>{repoImportProvider(account.kind).label}</strong><span class="host">{account.host}</span><span class:ready={account.ready} class="status">{isPending && !pending?.restartRequired ? "" : account.ready ? "Ready" : account.reason || "Needs attention"}</span>
-      {#if !isPending && !isUpdating && !account.ready && !account.restartRequired && (["gitlab", "forgejo", "gitea"].includes(account.kind) || (account.kind === "github" && account.host === "github.com"))}
+    <div class="account"><strong>{repoImportProvider(account.kind).label}</strong><span class="host">{account.host}</span><span class:ready={account.ready} class="status">{account.ready ? "Ready" : account.reason || "Needs attention"}</span>
+      {#if !isUpdating && !account.ready && (["gitlab", "forgejo", "gitea"].includes(account.kind) || (account.kind === "github" && account.host === "github.com"))}
         <div class="account-action"><Button onclick={() => { adding = false; updating = account; }}>Connect</Button></div>
       {/if}
     </div>
@@ -34,11 +32,11 @@
   {#if error}<p role="alert">{error}</p>{/if}
   {#if updating}
     {#key `${updating.kind}/${updating.host}`}
-      <ProviderConnect provider={updating.kind} initialHost={updating.host} fixedHost {githubSignIn} onCancel={() => { updating = undefined; pending = undefined; }} onSaved={(host, restartRequired) => { pending = { kind: updating!.kind, host, restartRequired }; if (restartRequired) updating = undefined; void refresh(); }} onConnected={() => { updating = undefined; pending = undefined; void refresh(); }} />
+      <ProviderConnect provider={updating.kind} initialHost={updating.host} fixedHost {githubSignIn} onCancel={() => { updating = undefined; }} onConnected={() => { updating = undefined; void refresh(); }} />
     {/key}
   {:else if adding}
-    <SelectDropdown options={options} value={selected} onchange={(value) => { selected = value; pending = undefined; }} />
-    {#key selected}<ProviderConnect provider={selected} {githubSignIn} onCancel={() => { adding = false; pending = undefined; }} onSaved={(host, restartRequired) => { pending = { kind: selected, host, restartRequired }; if (restartRequired) adding = false; void refresh(); }} onConnected={() => { adding = false; pending = undefined; void refresh(); }} />{/key}
+    <SelectDropdown options={options} value={selected} onchange={(value) => { selected = value; }} />
+    {#key selected}<ProviderConnect provider={selected} {githubSignIn} onCancel={() => { adding = false; }} onConnected={() => { adding = false; void refresh(); }} />{/key}
   {:else}
     <Button onclick={() => { adding = true; }}>Add account</Button>
   {/if}

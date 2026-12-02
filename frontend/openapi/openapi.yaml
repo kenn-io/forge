@@ -342,8 +342,6 @@ components:
           type: boolean
         reason:
           type: string
-        restartRequired:
-          type: boolean
       required:
         - kind
         - host
@@ -2008,8 +2006,6 @@ components:
           type: boolean
         reason:
           type: string
-        restartRequired:
-          type: boolean
       required:
         - kind
         - host
@@ -14338,25 +14334,6 @@ paths:
                 $ref: "#/components/schemas/ProblemError"
           description: Error
       summary: Exchange GitHub device code
-      tags:
-        - Accounts
-  /accounts/retry:
-    post:
-      operationId: retry-accounts
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ListOutputBody"
-          description: OK
-        default:
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ProblemError"
-          description: Error
-      summary: Retry saved provider accounts
       tags:
         - Accounts
   /actions/{provider}/{owner}/{name}/runs:

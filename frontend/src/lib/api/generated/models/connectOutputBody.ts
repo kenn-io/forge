@@ -10,5 +10,4 @@ export interface ConnectOutputBody {
   login: string;
   ready: boolean;
   reason?: string;
-  restartRequired?: boolean;
 }

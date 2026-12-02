@@ -12,7 +12,7 @@
     retrying: boolean;
     retryError: string | null;
     onContinueGitHub: () => void;
-    onCheckAgain: (host?: string) => void;
+    onCheckAgain: () => void;
     onOpenSettings: () => void;
     onChooseRepositories: (provider: string, host: string) => void;
   }
@@ -20,7 +20,7 @@
   let expanded = $state("");
   let githubSignIn = $state(false);
   let connected = $state<Record<string, { kind: string; host: string; login: string }>>({});
-  const ghReady = $derived(githubAccount(tooling).ready || !!connected["github/github.com"]);
+  const ghReady = $derived(githubAccount(tooling).ready);
   const enterpriseHost = $derived(tooling?.gh?.host && tooling.gh.host.toLowerCase() !== "github.com" ? tooling.gh.host : "");
   const providers = repoImportProviders.filter((provider) => provider.id !== "bitbucket");
   onMount(() => {
@@ -59,14 +59,14 @@
               {#if provider.id !== "github" || account.host !== "github.com"}<Button onclick={() => onChooseRepositories(provider.id, account.host)}>Choose repositories</Button>{/if}
             </div>
           {/each}
-          {#if !ready && expanded === provider.id}
+          {#if !ready && expanded === provider.id && !(provider.id === "github" && enterpriseHost)}
             <ProviderConnect provider={provider.id} {githubSignIn} onCancel={() => { expanded = ""; }} onConnected={(host, login) => {
               connected[`${provider.id}/${host}`] = { kind: provider.id, host, login };
               expanded = "";
-              if (provider.id === "github") onCheckAgain(host);
+              if (provider.id === "github") onCheckAgain();
             }} />
-          {:else if !ready}
-            <Button onclick={() => { expanded = provider.id; }}>{provider.id === "github" && enterpriseHost ? "Connect github.com" : "Connect"}</Button>
+          {:else if !ready && !(provider.id === "github" && enterpriseHost)}
+            <Button onclick={() => { expanded = provider.id; }}>Connect</Button>
           {/if}
         </div>
       </div>

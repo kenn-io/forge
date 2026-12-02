@@ -215,6 +215,7 @@ func (s *Server) connectProviderAccount(ctx context.Context, kind, host, tokenPa
 	s.configReloadMu.Lock()
 	defer s.configReloadMu.Unlock()
 	s.cfgMu.Lock()
+	previous := configreload.CloneReloadedConfig(s.cfg)
 	candidate := configreload.CloneReloadedConfig(s.cfg)
 	candidate.SetPlatformTokenFile(kind, host, tokenPath)
 	err := candidate.Validate()
@@ -225,16 +226,14 @@ func (s *Server) connectProviderAccount(ctx context.Context, kind, host, tokenPa
 	if err != nil {
 		return httpapi.Internal("save provider settings")
 	}
-	s.configreload.HandleConfigFileChangedLocked()
-	s.toolingStatus.Invalidate()
-	return nil
-}
-
-func (s *Server) retryProviderAccounts(ctx context.Context) error {
-	if s.cfgPath == "" {
-		return httpapi.NotFound(httpapi.CodeSettingsUnavailable, "settings not available", nil)
+	event := s.configreload.HandleConfigFileChangedLocked()
+	if !event.Valid {
+		if err := previous.Save(s.cfgPath); err != nil {
+			return httpapi.Internal("restore provider settings")
+		}
+		return httpapi.BadRequest(httpapi.CodeBadRequest, event.Error, nil)
 	}
-	s.configreload.HandleConfigFileChanged()
+	s.toolingStatus.Invalidate()
 	return nil
 }
 

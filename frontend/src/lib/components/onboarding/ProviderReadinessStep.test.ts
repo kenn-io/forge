@@ -75,8 +75,6 @@ describe("ProviderReadinessStep", () => {
       },
     });
     expect(screen.getByText(/For ghe.example.org/).textContent).toContain("gh auth login --hostname ghe.example.org");
-    await fireEvent.click(screen.getByRole("button", { name: "Connect github.com" }));
-    expect((screen.getByLabelText("Host") as HTMLInputElement).value).toBe("github.com");
     await fireEvent.click(screen.getByRole("button", { name: "Check again" }));
     expect(onCheckAgain).toHaveBeenCalledOnce();
   });

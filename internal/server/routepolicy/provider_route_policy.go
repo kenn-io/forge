@@ -32,7 +32,6 @@ type ProviderRouteRule struct {
 var ProviderRouteDeclarations = []ProviderRouteRule{
 	{OperationID: "list-accounts", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderRead},
 	{OperationID: "connect-account", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderWrite},
-	{OperationID: "retry-accounts", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderWrite},
 	{OperationID: "start-github-device", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderWrite},
 	{OperationID: "exchange-github-device", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderWrite},
 	{OperationID: "list-workspace-targets", Owner: NodeLocal},

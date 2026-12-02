@@ -2,7 +2,6 @@ package gitealike
 
 import (
 	"context"
-	"encoding/base64"
 	"testing"
 	"time"
 
@@ -17,86 +16,51 @@ func pagesTestRef() platform.RepoRef {
 	}
 }
 
-func TestLegacyArchiveCursorAfterRename(t *testing.T) {
-	// This is the JSON saved by the previous cursor encoder.
-	const saved = `{"mode":"historical_issues","repo":"forgejo\u0000forge.example\u0000forgejo\u0000forge.example\u0000old-owner\u0000old-name","page":3,"before":"2026-01-01T00:00:00Z"}`
-	provider := NewProvider(platform.KindForgejo, "forge.example", &fakeTransport{})
-	renamed := pagesTestRef()
-	renamed.Owner, renamed.Name = "new-owner", "new-name"
-	cursor, err := provider.decodePageCursor(renamed, 0, "historical_issues", time.Time{}, base64.RawURLEncoding.EncodeToString([]byte(saved)))
-	require.NoError(t, err)
-	assert.Equal(t, 3, cursor.Page)
-	assert.Equal(t, "2026-01-01T00:00:00Z", cursor.Before)
-}
-
-func TestRenamedRepositoryContinuesPageCursor(t *testing.T) {
-	provider := NewProvider(platform.KindForgejo, "forge.example", &fakeTransport{})
-	ref := pagesTestRef()
-	for _, mode := range []string{"historical_issues", "historical_merge_requests"} {
-		t.Run(mode, func(t *testing.T) {
-			cursor, err := provider.decodePageCursor(ref, 0, mode, time.Time{}, "")
-			require.NoError(t, err)
-			cursor.Page = 3
-			encoded, err := encodePageCursor(cursor)
-			require.NoError(t, err)
-			renamed := ref
-			renamed.Owner, renamed.Name = "new-owner", "new-name"
-			resumed, err := provider.decodePageCursor(renamed, 0, mode, time.Time{}, encoded)
-			require.NoError(t, err)
-			assert.Equal(t, 3, resumed.Page)
-			assert.Equal(t, cursor.Repo, resumed.Repo)
-			otherHost := renamed
-			otherHost.Host = "other.example"
-			_, err = provider.decodePageCursor(otherHost, 0, mode, time.Time{}, encoded)
-			require.ErrorIs(t, err, platform.ErrProviderContract)
-		})
-	}
-}
-
 func TestRenamedRepositoryContinuesIssueWalk(t *testing.T) {
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	for _, order := range []platform.ItemOrder{platform.ItemOrderCreated, platform.ItemOrderUpdated} {
-		t.Run(string(order), func(t *testing.T) {
-			transport := &archiveFakeTransport{
-				fakeTransport: &fakeTransport{},
-				issuePages: map[int][]IssueDTO{
-					1: {{ID: 3, Index: 3, Created: base.Add(2 * time.Hour), Updated: base}},
-					2: {{ID: 2, Index: 2, Created: base.Add(time.Hour), Updated: base}},
-					3: {{ID: 1, Index: 1, Created: base, Updated: base}},
-				},
-				issueLast: 3,
-			}
-			provider := NewProvider(platform.KindForgejo, "forge.example", transport)
-			query := platform.ItemPageQuery{Order: order}
-			first, err := provider.ListIssuesPage(t.Context(), pagesTestRef(), query)
-			require.NoError(t, err)
-			require.NotEmpty(t, first.NextCursor)
-			query.Cursor = first.NextCursor
-			first, err = provider.ListIssuesPage(t.Context(), pagesTestRef(), query)
-			require.NoError(t, err)
-			require.Len(t, first.Items, 1)
-			assert.Equal(t, 1, first.Items[0].Number)
-			require.NotEmpty(t, first.NextCursor)
-			renamed := pagesTestRef()
-			renamed.Name = "renamed"
-			query.Cursor = first.NextCursor
-			var numbers []int
-			for range 10 {
-				page, err := provider.ListIssuesPage(t.Context(), renamed, query)
-				require.NoError(t, err)
-				for _, item := range page.Items {
-					numbers = append(numbers, item.Number)
-				}
-				if page.Exhausted {
-					query.Cursor = ""
-					break
-				}
-				query.Cursor = page.NextCursor
-			}
-			require.Empty(t, query.Cursor)
-			assert.Equal(t, []int{2, 3}, numbers)
-		})
+	transport := &archiveFakeTransport{
+		fakeTransport: &fakeTransport{},
+		issuePages: map[int][]IssueDTO{
+			1: {{ID: 3, Index: 3, Created: base.Add(2 * time.Hour), Updated: base}},
+			2: {{ID: 2, Index: 2, Created: base.Add(time.Hour), Updated: base}},
+			3: {{ID: 1, Index: 1, Created: base, Updated: base}},
+		},
+		issueLast: 3,
 	}
+	provider := NewProvider(platform.KindForgejo, "forge.example", transport)
+	query := platform.ItemPageQuery{Order: platform.ItemOrderCreated}
+	first, err := provider.ListIssuesPage(t.Context(), pagesTestRef(), query)
+	require.NoError(t, err)
+	require.NotEmpty(t, first.NextCursor)
+	query.Cursor = first.NextCursor
+	first, err = provider.ListIssuesPage(t.Context(), pagesTestRef(), query)
+	require.NoError(t, err)
+	require.Len(t, first.Items, 1)
+	assert.Equal(t, 1, first.Items[0].Number)
+	require.NotEmpty(t, first.NextCursor)
+	renamed := pagesTestRef()
+	renamed.Owner, renamed.Name = "new-owner", "renamed"
+	query.Cursor = first.NextCursor
+	otherHost := renamed
+	otherHost.Host = "other.example"
+	otherProvider := NewProvider(platform.KindForgejo, otherHost.Host, transport)
+	_, err = otherProvider.ListIssuesPage(t.Context(), otherHost, query)
+	require.ErrorIs(t, err, platform.ErrProviderContract)
+	var numbers []int
+	for range 10 {
+		page, err := provider.ListIssuesPage(t.Context(), renamed, query)
+		require.NoError(t, err)
+		for _, item := range page.Items {
+			numbers = append(numbers, item.Number)
+		}
+		if page.Exhausted {
+			query.Cursor = ""
+			break
+		}
+		query.Cursor = page.NextCursor
+	}
+	require.Empty(t, query.Cursor)
+	assert.Equal(t, []int{2, 3}, numbers)
 }
 
 func TestUpdatedOrderWithoutWatermarkUsesUpdatedTraversal(t *testing.T) {

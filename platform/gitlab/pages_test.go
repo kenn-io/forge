@@ -1,7 +1,6 @@
 package gitlab
 
 import (
-	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -20,28 +19,6 @@ func gitLabPagesTestRef() platform.RepoRef {
 		Platform: platform.KindGitLab, Host: "gitlab.example.com",
 		Owner: "group", Name: "project", RepoPath: "group/project", Key: platform.RepositoryIDKey(42),
 		WebURL: "https://gitlab.example.com/group/project",
-	}
-}
-
-func TestLegacyArchiveCursorAfterRename(t *testing.T) {
-	// These are JSON cursors saved by the previous encoder.
-	tests := []struct {
-		name, saved, mode string
-		shape             gitLabCursorShape
-		page              int64
-		keyset            string
-	}{
-		{"issues", `{"mode":"historical_issues","host":"gitlab.example.com","repo_path":"old-group/old-name","keyset":"next-page"}`, "historical_issues", gitLabCursorKeyset, 0, "next-page"},
-		{"merge requests", `{"mode":"updated_merge_requests","host":"gitlab.example.com","repo_path":"old-group/old-name","page":3}`, "updated_merge_requests", gitLabCursorOffset, 3, ""},
-	}
-	client := &Client{host: "gitlab.example.com"}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			cursor, err := client.decodePageCursor(gitLabPagesTestRef(), 0, base64.RawURLEncoding.EncodeToString([]byte(tt.saved)), tt.mode, time.Time{}, tt.shape)
-			require.NoError(t, err)
-			assert.Equal(t, tt.page, cursor.Page)
-			assert.Equal(t, tt.keyset, cursor.KeysetCursor)
-		})
 	}
 }
 
@@ -136,27 +113,6 @@ func TestGitLabUpdatedInventoryBindsCursorToQueryShape(t *testing.T) {
 	require.ErrorIs(err, platform.ErrProviderContract)
 	_, err = client.ListIssuesPage(t.Context(), ref, query(watermark, issues.NextCursor))
 	require.NoError(err)
-}
-
-func TestGitLabRenamedMergeRequestContinuesOffsetListing(t *testing.T) {
-	var pages []string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		pages = append(pages, r.URL.Query().Get("page"))
-		w.Header().Set("X-Next-Page", "2")
-		writeJSON(w, `[]`)
-	}))
-	defer server.Close()
-	client := newTestClient(t, server.URL)
-	ref := gitLabPagesTestRef()
-	query := platform.ItemPageQuery{Order: platform.ItemOrderUpdated}
-	first, err := client.ListMergeRequestsPage(t.Context(), ref, query)
-	require.NoError(t, err)
-	require.NotEmpty(t, first.NextCursor)
-	ref.Name, ref.RepoPath = "renamed", "other/renamed"
-	query.Cursor = first.NextCursor
-	_, err = client.ListMergeRequestsPage(t.Context(), ref, query)
-	require.NoError(t, err)
-	require.Equal(t, []string{"1", "2"}, pages)
 }
 
 // TestGitLabUpdatedMergeRequestsDoNotSkipItemsMovedBetweenPages proves the

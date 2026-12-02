@@ -71,7 +71,7 @@ func TestArchiveGitHubRenameContinuesPullInventory(t *testing.T) {
 	states, err := database.ListArchiveRepoStates(t.Context(), []int64{repoID})
 	require.NoError(err)
 	require.NotNil(states[0].MergeRequestInventory.NextCursor)
-	ref.Name, ref.RepoPath = "renamed", "example/renamed"
+	ref.Owner, ref.Name, ref.RepoPath = "new-owner", "renamed", "new-owner/renamed"
 	_, err = database.ObserveRepository(t.Context(), platformdb.DBRepoIdentity(ref))
 	require.NoError(err)
 	source.ref = ref
@@ -92,7 +92,7 @@ func TestArchiveGitHubRenameContinuesPullInventory(t *testing.T) {
 	status, err := service.Status(t.Context(), []platform.RepoRef{ref})
 	require.NoError(err)
 	require.Equal(db.ArchiveStatusCurrent, status[0].Progress.Status)
-	require.Equal([]string{"/api/v3/repos/example/project/pulls?page=1", "/api/v3/repos/example/renamed/pulls?page=2"}, requests)
+	require.Equal([]string{"/api/v3/repos/example/project/pulls?page=1", "/api/v3/repos/new-owner/renamed/pulls?page=2"}, requests)
 	var count int
 	require.NoError(database.ReadDB().QueryRowContext(t.Context(), `SELECT count(*) FROM forge_archive_items WHERE repo_id = ? AND item_number = 1`, repoID).Scan(&count))
 	require.Equal(1, count)

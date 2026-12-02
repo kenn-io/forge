@@ -60,6 +60,49 @@ func TestConnectAccountStartsHostDuringReload(t *testing.T) {
 	t.Run("github", testGitHubAccountStartsHostDuringReload)
 }
 
+func TestConcurrentAccountConnectionsPreserveBothHosts(t *testing.T) {
+	srv, _, cfgPath, syncer := setupTestServerWithConfig(t)
+	started, release := make(chan struct{}), make(chan struct{})
+	srv.SetProviderAccountConnector(func(context.Context, *config.Config, string, string, string) (string, error) { return "user", nil }, func(_ context.Context, _ *config.Config, kind, host string) error {
+		if host == "one.example.org" {
+			close(started)
+			<-release
+		}
+		provider := &serverfake.ApiTestGitLabProvider{Ref: platform.RepoRef{Platform: platform.Kind(kind), Host: host}}
+		return syncer.AddProviderHost(platform.Kind(kind), host, ghclient.ProviderHostWiring{Providers: []platform.Provider{provider}})
+	})
+	results := make(chan int, 2)
+	connect := func(host string) {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/accounts", strings.NewReader(fmt.Sprintf(`{"kind":"forgejo","host":%q,"token":"example-token"}`, host)))
+		req.Header.Set("Content-Type", "application/json")
+		req.Host = "127.0.0.1:8091"
+		res := httptest.NewRecorder()
+		srv.ServeHTTP(res, req)
+		results <- res.Code
+	}
+	go connect("one.example.org")
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("first host did not start")
+	}
+	go connect("two.example.org")
+	close(release)
+	for range 2 {
+		select {
+		case code := <-results:
+			require.Equal(t, http.StatusOK, code)
+		case <-time.After(10 * time.Second):
+			t.Fatal("connection did not finish")
+		}
+	}
+	loaded, err := config.Load(cfgPath)
+	require.NoError(t, err)
+	for _, host := range []string{"one.example.org", "two.example.org"} {
+		require.Contains(t, loaded.Platforms, config.PlatformConfig{Type: "forgejo", Host: host, TokenFile: filepath.Join(loaded.DataDir, "provider-tokens", "forgejo-"+host+".token")})
+	}
+}
+
 func TestProviderAccountsSourceLabel(t *testing.T) {
 	srv, _, _, syncer := setupTestServerWithConfig(t)
 	provider := &serverfake.ApiTestGitLabProvider{Ref: platform.RepoRef{Platform: platform.KindForgejo, Host: "code.example.org"}}

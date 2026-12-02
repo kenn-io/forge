@@ -477,6 +477,31 @@ func (s *StartupConfigSnapshot) AdoptProviderHost(cfg *config.Config, platformNa
 	return true
 }
 
+// AdoptRegisteredHostCredential keeps bindings that require rebuilding a live client.
+func (s *StartupConfigSnapshot) AdoptRegisteredHostCredential(cfg *config.Config, platformName, host string) bool {
+	old := *s
+	oldBinding := old.providerHostBinding(platformName, host)
+	if !s.AdoptProviderHost(cfg, platformName, host) {
+		return false
+	}
+	newBinding := s.providerHostBinding(platformName, host)
+	if len(oldBinding.Transports) != 0 || slices.ContainsFunc(newBinding.Transports, func(t startupPlatformTransport) bool { return t.BaseURL != "" || t.AllowInsecure }) {
+		s.PlatformTransports = old.PlatformTransports
+	}
+	matchesScoped := func(d tokenauth.Descriptor) bool {
+		return d.Key.Platform == platformName && strings.EqualFold(d.Key.Host, host) && d.Key.Scope != ""
+	}
+	s.GitHubCredentialRoutes = append(slices.DeleteFunc(s.GitHubCredentialRoutes, matchesScoped), slices.DeleteFunc(slices.Clone(old.GitHubCredentialRoutes), func(d tokenauth.Descriptor) bool { return !matchesScoped(d) })...)
+	slices.SortFunc(s.GitHubCredentialRoutes, func(a, b tokenauth.Descriptor) int {
+		if c := strings.Compare(a.Key.Host, b.Key.Host); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Key.Scope, b.Key.Scope)
+	})
+	s.GitHubArchiveCredentialRoutes = old.GitHubArchiveCredentialRoutes
+	return true
+}
+
 // startConfigWatcher initializes the fsnotify-based watcher. It is a noop
 // when cfgPath is empty (tests that build a Server without persistence) or
 // when the parent directory of cfgPath does not exist on disk. The
@@ -513,6 +538,11 @@ func (s *Handlers) StartConfigWatcher() {
 func (s *Handlers) HandleConfigFileChanged() {
 	s.ConfigReloadMu.Lock()
 	defer s.ConfigReloadMu.Unlock()
+	s.HandleConfigFileChangedLocked()
+}
+
+// HandleConfigFileChangedLocked applies a saved config while the caller holds ConfigReloadMu.
+func (s *Handlers) HandleConfigFileChangedLocked() {
 	// Checked under the reload lock: cfgPath is settled at construction,
 	// but tests swap it to exercise persistence failures.
 	if (*s.CfgPath) == "" {
@@ -769,7 +799,7 @@ func (s *Handlers) startCredentialedHosts(ctx context.Context, cfg *config.Confi
 				if src, ok := (*s.TokenSources).Get(key); ok {
 					if _, err := src.Token(ctx); err == nil {
 						s.CfgMu.Lock()
-						adopted := s.BootCfgSnapshot.AdoptProviderHost(cfg, pc.Type, pc.Host)
+						adopted := s.BootCfgSnapshot.AdoptRegisteredHostCredential(cfg, pc.Type, pc.Host)
 						s.CfgMu.Unlock()
 						if !adopted {
 							needsRestart = true

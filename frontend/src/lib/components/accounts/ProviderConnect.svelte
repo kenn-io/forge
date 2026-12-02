@@ -2,7 +2,7 @@
   import { Button, Spinner, TextInput, copyToClipboard } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import { onDestroy, untrack } from "svelte";
-  import { connectAccount, exchangeGithubDevice, startGithubDevice } from "../../api/generated/accounts/accounts.js";
+  import { connectAccount, exchangeGithubDevice, listAccounts, startGithubDevice } from "../../api/generated/accounts/accounts.js";
   import type { AppExecution } from "../../app/runtime.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { pollWhileVisible } from "../../effect/poll-while-visible.js";
@@ -52,10 +52,22 @@
       const result = await connectAccount({ kind: provider, host, token: submittedToken }, { signal: current.signal });
       if (current.signal.aborted || destroyed) return;
       if (result.ready) onConnected(result.host, result.login);
-      else error = "Token saved, but the host isn't ready yet.";
+      else waitForAccount(result.host, result.login);
     } catch (err) {
       if (!current.signal.aborted && !destroyed) error = err instanceof Error ? err.message : "Could not connect account";
     } finally { if (controller === current) { controller = undefined; busy = false; } }
+  }
+
+  function waitForAccount(accountHost: string, login: string): void {
+    error = "Token saved, but the host isn't ready yet.";
+    const done = Symbol("account ready");
+    const check = Effect.tryPromise({ try: (signal) => listAccounts({ signal }), catch: (cause) => cause }).pipe(
+      Effect.flatMap(({ accounts }) => accounts.some((account) => account.kind === provider && account.host === accountHost && account.ready)
+        ? Effect.sync(() => onConnected(accountHost, login)).pipe(Effect.andThen(Effect.fail(done)))
+        : Effect.void),
+      Effect.catch((cause) => cause === done ? Effect.fail(done) : Effect.void),
+    );
+    poll = runtime.runCommand(pollWhileVisible(check, "3 seconds").pipe(Effect.catch(() => Effect.void)), { operation: "check provider account", safeContext: {}, onFailure: () => {} });
   }
 
   function startPolling(deviceCode: string, initialInterval: number, expiresIn: number): void {
@@ -76,7 +88,7 @@
                 code = "";
                 busy = false;
                 if (account.ready) onConnected(account.host, account.login);
-                else error = "Token saved, but the host isn't ready yet.";
+                else waitForAccount(account.host, account.login);
               })),
               Effect.andThen(Effect.fail(done)),
             );

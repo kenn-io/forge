@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -485,4 +486,51 @@ func TestValidateGitHubAccountUsesOneIdentityLookup(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int32(1), calls.Load())
 	require.Equal(t, "example-token", token)
+}
+
+func TestValidateGitHubAccountRejectsDifferentBoundIdentity(t *testing.T) {
+	calls := &atomic.Int32{}
+	routes := &gitStartup{githubRoutes: map[tokenauth.Key]gitCredentialRoute{
+		{Platform: "github", Host: "github.com", Scope: "owner:team"}: {source: github.StaticTokenSource("old"), identityBound: true, writeIdentity: github.IdentityKey{Host: "github.com", Principal: "user:8"}},
+	}}
+	recovery := &providerHostRecovery{resolver: scriptedIdentityResolver{calls: calls}, git: routes}
+	_, err := recovery.validateAccount(t.Context(), &config.Config{}, "github", "github.com", "example-token")
+	require.ErrorContains(t, err, "different GitHub account")
+	routes.githubRoutes[tokenauth.Key{Platform: "github", Host: "github.com", Scope: "owner:team"}] = gitCredentialRoute{source: github.StaticTokenSource("old"), identityBound: true, writeIdentity: github.IdentityKey{Host: "github.com", Principal: "user:7"}}
+	_, err = recovery.validateAccount(t.Context(), &config.Config{}, "github", "github.com", "example-token")
+	require.NoError(t, err)
+}
+
+func TestLateProviderPublishesGitCredential(t *testing.T) {
+	t.Setenv("FORGE_LATE_TOKEN", "example-token")
+	set := tokenauth.NewSourceSet(tokenauth.Options{})
+	routes, err := buildGitStartup(&config.Config{}, set)
+	require.NoError(t, err)
+	cfg := &config.Config{Platforms: []config.PlatformConfig{{Type: "forgejo", Host: "code.example.org", TokenEnv: "FORGE_LATE_TOKEN"}}}
+	require.NoError(t, routes.ApplyProviderConfig(cfg, set, "forgejo", "code.example.org"))
+	for _, source := range []tokenauth.Source{routes.SourceForRepo("forgejo", "code.example.org", "team", "project"), routes.FallbackSource("code.example.org")} {
+		require.NotNil(t, source)
+		token, err := source.Token(t.Context())
+		require.NoError(t, err)
+		require.Equal(t, "example-token", token)
+	}
+	t.Setenv("FORGE_OTHER_TOKEN", "other-token")
+	cfg.Platforms = append(cfg.Platforms, config.PlatformConfig{Type: "gitlab", Host: "code.example.org", TokenEnv: "FORGE_OTHER_TOKEN"})
+	require.NoError(t, routes.ApplyProviderConfig(cfg, set, "gitlab", "code.example.org"))
+	other, err := routes.SourceForRepo("gitlab", "code.example.org", "team", "project").Token(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, "other-token", other)
+	_, err = routes.FallbackSource("code.example.org").Token(t.Context())
+	require.ErrorIs(t, err, tokenauth.ErrMissingToken)
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for range 100 {
+			_ = routes.SourceForRepo("forgejo", "code.example.org", "team", "project")
+			_ = routes.FallbackSource("code.example.org")
+		}
+	})
+	for range 100 {
+		require.NoError(t, routes.ApplyProviderConfig(cfg, set, "gitlab", "code.example.org"))
+	}
+	wg.Wait()
 }

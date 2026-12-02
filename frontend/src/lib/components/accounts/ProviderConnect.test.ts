@@ -2,11 +2,17 @@ import { tick } from "svelte";
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import ProviderConnect from "./ProviderConnectTestHarness.svelte";
-import { connectAccount, exchangeGithubDevice, startGithubDevice } from "../../api/generated/accounts/accounts.js";
+import {
+  connectAccount,
+  exchangeGithubDevice,
+  listAccounts,
+  startGithubDevice,
+} from "../../api/generated/accounts/accounts.js";
 
 vi.mock("../../api/generated/accounts/accounts.js", () => ({
   connectAccount: vi.fn(),
   exchangeGithubDevice: vi.fn(),
+  listAccounts: vi.fn(),
   startGithubDevice: vi.fn(),
 }));
 
@@ -35,6 +41,28 @@ describe("ProviderConnect", () => {
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
     expect(token.value).toBe("");
+  });
+
+  it("continues when a saved account recovers", async () => {
+    vi.useFakeTimers();
+    vi.mocked(connectAccount).mockResolvedValue({
+      kind: "forgejo",
+      host: "code.example.org",
+      login: "user",
+      ready: false,
+    });
+    vi.mocked(listAccounts).mockResolvedValue({
+      accounts: [{ kind: "forgejo", host: "code.example.org", ready: true }],
+      githubSignIn: false,
+    });
+    const onConnected = vi.fn();
+    render(ProviderConnect, { props: { provider: "forgejo", initialHost: "code.example.org", onConnected } });
+    await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "example-token" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    await tick();
+    expect(onConnected).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(onConnected).toHaveBeenCalledWith("code.example.org", "user");
   });
 
   it("exchanges the device code and saves the approved token", async () => {
@@ -93,7 +121,7 @@ describe("ProviderConnect", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Sign in with GitHub" }));
     await tick();
     if (action !== "cancel before code") expect(screen.getByText("ABCD")).toBeTruthy();
-    if (action === "unmount") view.unmount();
+    if (action === "unmount") await view.rerender({ show: false });
     else {
       await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
       expect(onCancel).toHaveBeenCalled();

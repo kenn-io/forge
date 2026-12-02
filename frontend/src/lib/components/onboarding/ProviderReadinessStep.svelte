@@ -14,7 +14,7 @@
     onContinueGitHub: () => void;
     onCheckAgain: () => void;
     onOpenSettings: () => void;
-    onGithubConnected: () => void;
+    onGithubConnected: (host: string, login: string) => void;
     onChooseRepositories: (provider: string, host: string) => void;
   }
   let { tooling, retrying, retryError, onCheckAgain, onContinueGitHub, onGithubConnected, onChooseRepositories }: Props = $props();
@@ -31,7 +31,7 @@
       for (const account of accounts) {
         if (account.ready) connected[`${account.kind}/${account.host}`] = { kind: account.kind, host: account.host, login: "" };
       }
-      if (connected["github/github.com"]) onGithubConnected();
+      if (connected["github/github.com"] && !githubAccount(tooling).ready) onGithubConnected("github.com", "");
     }).catch(() => {});
     return () => { active = false; };
   });
@@ -66,7 +66,7 @@
             <ProviderConnect provider={provider.id} {githubSignIn} onCancel={() => { expanded = ""; }} onConnected={(host, login) => {
               connected[`${provider.id}/${host}`] = { kind: provider.id, host, login };
               expanded = "";
-              if (provider.id === "github") onGithubConnected();
+              if (provider.id === "github") onGithubConnected(host, login);
             }} />
           {:else}
             <Button onclick={() => { expanded = provider.id; }}>Connect</Button>

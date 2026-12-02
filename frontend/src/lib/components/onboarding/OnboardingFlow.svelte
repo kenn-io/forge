@@ -113,8 +113,10 @@
   const gh = $derived(tooling?.gh);
   const hasConfiguredRepos = $derived(stores.settings.hasConfiguredRepos());
   const github = $derived(githubAccount(tooling));
+  let connectedGitHub = $state<{ host: string; login: string } | undefined>();
   const ghReady = $derived(hasConfiguredRepos || ghVerified || github.ready);
   const githubLabel = $derived.by(() => {
+    if (connectedGitHub) return connectedGitHub.login ? `${connectedGitHub.host} · @${connectedGitHub.login}` : connectedGitHub.host;
     const host = gh?.host || "github.com";
     if (tooling?.github_token?.source) return `${host} · token`;
     return github.user ? `${host} · @${github.user}` : host;
@@ -182,7 +184,7 @@
     repoLoadStarted = true;
     repositoriesLoading = true;
     repositoryError = null;
-    const requestedHost = gh?.host || "github.com";
+    const requestedHost = connectedGitHub?.host || gh?.host || "github.com";
     let execution: AppExecution<void, never> | undefined;
     const isCurrent = () => !componentDestroyed && execution !== undefined && repositoryExecution === execution;
     execution = runtime.runCommand(
@@ -666,7 +668,7 @@
           onContinueGitHub={() => void continueWithGitHub()}
           onCheckAgain={() => void retryTooling()}
           onOpenSettings={configureAnotherProvider}
-          onGithubConnected={() => { ghVerified = true; }}
+          onGithubConnected={(host, login) => { connectedGitHub = { host, login }; ghVerified = true; }}
           onChooseRepositories={(provider, host) => { importProvider = provider; importHost = host; importOpen = true; }}
         />
       {:else if phase === "repos"}

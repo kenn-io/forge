@@ -3,6 +3,7 @@ package configreload
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -122,6 +123,30 @@ func TestAdoptProviderHost(t *testing.T) {
 	require.True(t, snapshot.RestartRequiredFor(&changed))
 	require.True(t, snapshot.AdoptProviderHost(&changed, "gitea", "git.example.org"))
 	require.False(t, snapshot.RestartRequiredFor(&changed))
+}
+
+func TestRegisteredCredentialRecoveryKeepsTransportDrift(t *testing.T) {
+	boot := &config.Config{Platforms: []config.PlatformConfig{{Type: "gitea", Host: "git.example.org", BaseURL: "https://old.example.org"}}}
+	snapshot := SnapshotStartupConfig(boot)
+	changed := CloneReloadedConfig(boot)
+	changed.Platforms[0].BaseURL = "https://new.example.org"
+	changed.SetPlatformTokenFile("gitea", "git.example.org", "/tokens/gitea")
+	require.True(t, snapshot.AdoptRegisteredHostCredential(&changed, "gitea", "git.example.org"))
+	require.True(t, snapshot.RestartRequiredFor(&changed))
+	require.True(t, snapshot.AdoptRegisteredHostCredential(&changed, "gitea", "git.example.org"))
+	require.True(t, snapshot.RestartRequiredFor(&changed))
+}
+
+func TestRegisteredCredentialRecoveryKeepsScopedRoutes(t *testing.T) {
+	boot := &config.Config{Repos: []config.Repo{{Owner: "team", Name: "project"}, {Owner: "other", Name: "project", PlatformHost: "ghe.example.org"}}, GitHubOwnerTokens: []config.GitHubOwnerTokenConfig{{Host: "github.com", Owner: "team", TokenEnv: "OLD_TOKEN"}}}
+	snapshot := SnapshotStartupConfig(boot)
+	oldRoutes := slices.Clone(snapshot.GitHubCredentialRoutes)
+	changed := CloneReloadedConfig(boot)
+	changed.GitHubOwnerTokens[0].TokenEnv = "NEW_TOKEN"
+	changed.SetPlatformTokenFile("github", "github.com", "/tokens/github")
+	require.True(t, snapshot.AdoptRegisteredHostCredential(&changed, "github", "github.com"))
+	require.Equal(t, oldRoutes, snapshot.GitHubCredentialRoutes)
+	require.True(t, snapshot.RestartRequiredFor(&changed))
 }
 
 func TestAdoptProviderHostRejectsGitHubAppTopologyChange(t *testing.T) {

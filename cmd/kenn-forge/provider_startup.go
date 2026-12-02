@@ -237,6 +237,56 @@ func (s *gitStartup) ApplyProviderControlPlane(control *providerControlPlane) {
 	}
 }
 
+// ApplyProviderConfig adds the lazy Git routes for hosts introduced by reload.
+func (s *gitStartup) ApplyProviderConfig(cfg *config.Config, set *tokenauth.SourceSet, kind, host string) error {
+	if s == nil {
+		return nil
+	}
+	if err := cfg.ValidateRepoTokenSourceConsistency(); err != nil {
+		return err
+	}
+	sources := make(map[tokenauth.Key]tokenauth.Source)
+	routes := make(map[tokenauth.Key]gitCredentialRoute)
+	for _, plan := range cfg.ProviderTokenSources() {
+		desc := plan.Descriptor
+		if desc.Key.Platform != kind || desc.Key.Host != host {
+			continue
+		}
+		source := set.Upsert(desc)
+		key := tokenauth.Key{Platform: kind, Host: host}
+		if sources[key] == nil {
+			sources[key] = source
+		}
+		if kind == string(platform.KindGitHub) {
+			routes[desc.Key] = gitCredentialRoute{source: source, required: plan.Required}
+		}
+	}
+	var fallback tokenauth.Source
+	for _, desc := range cfg.CloneTokenDescriptors() {
+		if desc.Key.Host == host {
+			fallback = set.Upsert(desc)
+			break
+		}
+	}
+	s.routesMu.Lock()
+	defer s.routesMu.Unlock()
+	for key, source := range sources {
+		s.cloneSources[key] = source
+	}
+	if fallback != nil {
+		s.cloneAuth[host] = fallback
+	}
+	if kind == string(platform.KindGitHub) {
+		s.githubHosts[host] = struct{}{}
+	}
+	for key, route := range routes {
+		if _, ok := s.githubRoutes[key]; !ok {
+			s.githubRoutes[key] = route
+		}
+	}
+	return nil
+}
+
 func (s *gitStartup) SourceForRepo(
 	platformName, host, owner, name string,
 ) tokenauth.Source {
@@ -246,11 +296,15 @@ func (s *gitStartup) SourceForRepo(
 	platformName = strings.ToLower(strings.TrimSpace(platformName))
 	host = strings.ToLower(strings.TrimSpace(host))
 	if platformName != string(platform.KindGitHub) {
+		s.routesMu.RLock()
+		defer s.routesMu.RUnlock()
 		return s.cloneSources[tokenauth.Key{Platform: platformName, Host: host}]
 	}
 	if route, ok := s.githubRouteForRepo(host, owner, name); ok {
 		return route.mutationSource()
 	}
+	s.routesMu.RLock()
+	defer s.routesMu.RUnlock()
 	if _, routed := s.githubHosts[host]; routed {
 		return missingRouteTokenSource{host: host, owner: owner, name: name}
 	}
@@ -325,7 +379,9 @@ func (s *gitStartup) FallbackSource(host string) tokenauth.Source {
 		return nil
 	}
 	host = strings.ToLower(strings.TrimSpace(host))
+	s.routesMu.RLock()
 	clone := s.cloneAuth[host]
+	s.routesMu.RUnlock()
 	if clone != nil && len(clone.Descriptor().Candidates) == 0 {
 		return clone
 	}

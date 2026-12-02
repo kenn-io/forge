@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/github"
+	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
 	"go.kenn.io/forge/platform/gitealike"
@@ -168,6 +169,15 @@ func (r *providerHostRecovery) validateAccount(ctx context.Context, cfg *config.
 			resolver = github.HTTPIdentityResolver{}
 		}
 		identity, _, err := resolver.ResolvePAT(ctx, host, github.StaticTokenSource(token))
+		if err == nil && r.git != nil {
+			r.git.routesMu.RLock()
+			defer r.git.routesMu.RUnlock()
+			for key, route := range r.git.githubRoutes {
+				if key.Host == host && route.identityBound && route.writeIdentity.Principal != "" && route.writeIdentity != identity.Key {
+					return "", httpapi.Conflict(httpapi.CodeConflict, "This token belongs to a different GitHub account. Restart Forge before connecting it.", nil)
+				}
+			}
+		}
 		return identity.Login, err
 	}
 	factory := r.factories[kind]
@@ -322,6 +332,10 @@ func (r *providerHostRecovery) publish(ctx context.Context, cfg *config.Config, 
 	if err != nil {
 		return err
 	}
+	if err := r.git.ApplyProviderConfig(cfg, r.set, kind, host); err != nil {
+		return err
+	}
+	r.git.ApplyProviderControlPlane(&control)
 	if err := r.syncer.AddProviderHost(platform.Kind(kind), host, github.ProviderHostWiring{
 		Providers:            control.registry.Providers(),
 		RateTrackers:         control.rateTrackers,
@@ -337,7 +351,6 @@ func (r *providerHostRecovery) publish(ctx context.Context, cfg *config.Config, 
 	r.mu.Lock()
 	r.rateTrackers = append(r.rateTrackers, control.allRateTrackers...)
 	r.mu.Unlock()
-	r.git.ApplyProviderControlPlane(&control)
 	return nil
 }
 

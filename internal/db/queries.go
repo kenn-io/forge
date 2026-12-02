@@ -2134,7 +2134,7 @@ func (d *DB) listMergeRequests(ctx context.Context, q queryer, opts ListMergeReq
 	}
 	filterCondStart, filterArgStart := len(conds), len(args)
 	if opts.TitleContains != "" {
-		conds = append(conds, "instr("+casefoldSQLFunction+"(p.title), "+casefoldSQLFunction+"(?)) > 0")
+		conds = append(conds, "instr("+lowercaseSQLFunction+"(p.title), "+lowercaseSQLFunction+"(?)) > 0")
 		args = append(args, opts.TitleContains)
 	}
 	if opts.Label != "" {

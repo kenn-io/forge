@@ -2171,6 +2171,36 @@ func TestPullRequestRepoScopedQueriesCanonicalizeOwnerName(t *testing.T) {
 	assert.Equal("head", shas.DiffHeadSHA)
 }
 
+func TestListPullRequestsTitleContainsLowercases(t *testing.T) { //nolint:tparallel // subtests share the seeded database.
+	t.Parallel()
+	d := openTestDB(t)
+	repoID := insertTestRepo(t, d, "owner", "repo")
+	insertTestMR(t, d, repoID, 1, "Straße repair", baseTime())
+	insertTestMR(t, d, repoID, 2, "ÉQUIPE repair", baseTime())
+	insertTestMR(t, d, repoID, 3, "ΟΣ repair", baseTime())
+	insertTestMR(t, d, repoID, 4, "İ repair", baseTime())
+	for _, tc := range []struct {
+		query string
+		want  []int
+	}{
+		{"strasse", []int{}},
+		{"STRAẞE", []int{1}},
+		{"équipe", []int{2}},
+		{"ος", []int{3}},
+		{"i\u0307", []int{4}},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			rows, err := d.ListMergeRequests(t.Context(), ListMergeRequestsOpts{TitleContains: tc.query})
+			require.NoError(t, err)
+			var numbers []int
+			for _, row := range rows {
+				numbers = append(numbers, row.Number)
+			}
+			assert.ElementsMatch(t, tc.want, numbers)
+		})
+	}
+}
+
 func TestListPullRequestsFilterBySearch(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)

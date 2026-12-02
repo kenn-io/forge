@@ -14,6 +14,7 @@ import type { Action, Context } from "../../stores/keyboard/types.js";
 import { resetModalStack } from "../../stores/keyboard/modal-stack.svelte.js";
 import { SEARCH_MODE_KEY } from "../../stores/keyboard/palette-semantic.js";
 import { GeneratedProblemResponse } from "../../api/runtime.js";
+import { ApiProblemError, TransientTransportError } from "../../api/effect-errors.js";
 import type { Issue, PullRequest } from "../../api/types.js";
 import { makeGeneratedClient } from "../../testing/generated-client.js";
 import { mockIssueFixture, mockPullFixture } from "../../../test/mockApiFetch.js";
@@ -553,33 +554,6 @@ describe("Palette", () => {
     await waitFor(() => expect(screen.getByText(detail)).toBeTruthy());
   });
 
-  it("opens the first found pull when the default highlight was untouched", async () => {
-    const pull = { ...mockPullFixture(42), ID: 3, Number: 3, Title: "Cache repair" } as unknown as PullRequest;
-    const issue = { ...mockIssueFixture(7), ID: 9, Number: 9, Title: "Cache issue" } as unknown as Issue;
-    const response = Promise.withResolvers<PullRequest[]>();
-    const stores = {
-      pulls: {
-        getPulls: () => [],
-        getSelectedPR: () => null,
-        needsTitleSearch: () => true,
-        searchTitlesEffect: () => Effect.tryPromise({ try: () => response.promise, catch: (cause) => cause }),
-      },
-      issues: { getIssues: () => [issue], getSelectedIssue: () => null },
-    };
-    const { rerender } = render(Palette, { props: {}, context: new Map([[STORES_KEY, stores]]) });
-    openPalette();
-    await rerender({});
-    const input = screen.getByRole("textbox", { name: "Search command palette" });
-    await fireEvent.input(input, { target: { value: "cache" } });
-    await waitFor(() => expect(screen.getByText("Searching pull requests...")).toBeTruthy());
-    expect(screen.getAllByText("Cache issue").length).toBeGreaterThan(0);
-    response.resolve([pull]);
-    await waitFor(() => expect(screen.getAllByText("Cache repair").length).toBeGreaterThan(0));
-    await fireEvent.keyDown(input, { key: "Enter" });
-    const [recent] = JSON.parse(localStorage.getItem(RECENTS_KEY)!).items;
-    expect([recent.kind, recent.ref.number]).toEqual(["pr", 3]);
-  });
-
   it("searches unloaded titles for short Meaning queries", async () => {
     localStorage.setItem(SEARCH_MODE_KEY, "meaning");
     const pull = { ...mockPullFixture(42), Title: "UI repair" } as unknown as PullRequest;
@@ -641,11 +615,12 @@ describe("Palette", () => {
     await fireEvent.input(input, { target: { value: "cache w" } });
     expect(pullRows()).toEqual([["Searching pull requests...", "Cache warmup"]]);
     await waitFor(() => expect(pending.has("cache w")).toBe(true));
-    pending.get("cache w")!.reject(new Error("offline"));
-    await waitFor(() => expect(pullRows()).toEqual([["Could not reach Forge", "Cache warmup"]]));
+    pending.get("cache w")!.reject(new ApiProblemError({ operation: "list pulls", problem: { code: "serviceUnavailable" } }));
+    await waitFor(() => expect(pullRows()).toEqual([["Title search failed", "Cache warmup"]]));
   });
 
   it.each([
+    { name: "opens the first found pull when the default highlight was untouched", loaded: [], down: 0, rows: [3], opens: ["pr", 3] },
     { name: "keeps the highlighted pull when the response moves it", down: 1, rows: [3, 1, 2], opens: ["pr", 2] },
     { name: "keeps the first pull after moving down and back up", down: 1, up: 1, rows: [3, 1, 2], opens: ["pr", 1] },
     {
@@ -661,14 +636,14 @@ describe("Palette", () => {
       opens: ["issue", 9],
     },
     { name: "keeps a highlighted issue when the search fails", down: 2, rows: null, opens: ["issue", 9] },
-  ])("Title mode $name", async ({ down, up, rows, opens }) => {
+  ])("Title mode $name", async ({ loaded: loadedNumbers = [1, 2], down, up, rows, opens }) => {
     // Fresh objects per call, as a server response never shares the loaded rows.
     const pull = (number: number) =>
       ({ ...mockPullFixture(42), ID: number, Number: number, Title: `Cache ${number}` }) as unknown as PullRequest;
     const issues = [9, 10].map(
       (number) => ({ ...mockIssueFixture(7), ID: number, Number: number, Title: "Cache issue" }) as unknown as Issue,
     );
-    const loaded = [pull(1), pull(2)];
+    const loaded = loadedNumbers.map(pull);
     const response = Promise.withResolvers<PullRequest[]>();
     const request = vi.fn(() => response.promise);
     const stores = {
@@ -690,7 +665,7 @@ describe("Palette", () => {
     await waitFor(() => expect(request).toHaveBeenCalled());
 
     if (rows) response.resolve(rows.map(pull));
-    else response.reject(new Error("offline"));
+    else response.reject(TransientTransportError.make({ operation: "list pulls", cause: new Error("offline") }));
     await waitFor(() => expect(screen.queryByText("Searching pull requests...")).toBeNull());
     await fireEvent.keyDown(input, { key: "Enter" });
 

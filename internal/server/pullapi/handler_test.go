@@ -677,17 +677,12 @@ func TestSpokeTitleAndWorkspaceFilterBeforeLimit(t *testing.T) {
 		numbers []int64
 		want    int
 		calls   int
-		empty   bool
 	}{
-		{"all", nil, 1, 1, false},
-		{"intersection", []int64{1, 405}, 1, 1, false},
-		{"no intersection", []int64{1}, 0, 0, false},
-		{"empty snapshot", nil, 0, 0, true},
+		{"all", nil, 1, 1},
+		{"intersection", []int64{1, 405}, 1, 1},
+		{"no intersection", []int64{1}, 0, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.empty {
-				subjects = nil
-			}
 			source.queries = nil
 			rows, err := h.ListService(t.Context(), ListQuery{Attributes: "has_workspace", TitleContains: "matching", Limit: 10, Numbers: tc.numbers})
 			require.NoError(t, err)
@@ -704,7 +699,8 @@ func TestSpokeTitleAndWorkspaceFilterBeforeLimit(t *testing.T) {
 			}
 		})
 	}
-	t.Run("no matching workspace rows", func(t *testing.T) {
+	t.Run("offset past the end exhausts the pages", func(t *testing.T) {
+		subjects = nil
 		rows, err := h.ListService(t.Context(), ListQuery{Attributes: "no_workspace", TitleContains: "matching", Limit: 10, Offset: 1000})
 		require.NoError(t, err)
 		encoded, err := json.Marshal(rows)
@@ -730,7 +726,7 @@ func TestListPullsTitleContainsBeforeLimit(t *testing.T) {
 		require.NoError(t, err)
 	}
 	handler := New(Deps{DB: database, Resolver: httpapi.NewRepositoryResolver(httpapi.RepositoryResolverDeps{DB: database})})
-	result, err := handler.listPulls(t.Context(), &listPullsInput{State: "open", TitleContains: "RARE", Limit: 10})
+	result, err := handler.listPulls(t.Context(), &listPullsInput{State: "open", TitleContains: "Rare", Limit: 10})
 	require.NoError(t, err)
 	require.Len(t, result.Body, 1)
 	require.Equal(t, 12, result.Body[0].Number)

@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/github"
+	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
 	"go.kenn.io/forge/platform/gitealike"
@@ -188,6 +189,14 @@ func (r *providerHostRecovery) validateGitHubAccount(ctx context.Context, host, 
 		resolver = github.HTTPIdentityResolver{}
 	}
 	identity, _, err := resolver.ResolvePAT(ctx, host, github.StaticTokenSource(token))
+	if err == nil && r.git != nil {
+		r.git.routesMu.RLock()
+		route := r.git.githubRoutes[tokenauth.Key{Platform: "github", Host: host}]
+		r.git.routesMu.RUnlock()
+		if route.identityBound && route.writeIdentity.Principal != "" && route.writeIdentity != identity.Key {
+			return "", httpapi.Conflict(httpapi.CodeConflict, "This token belongs to a different GitHub account. Restart Forge before connecting it.", nil)
+		}
+	}
 	return identity.Login, err
 }
 

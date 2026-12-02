@@ -3,6 +3,7 @@ import { Effect, Layer } from "effect";
 import type { ComponentProps } from "svelte";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { GeneratedProblemResponse } from "../../api/runtime.js";
+import { connectAccount } from "../../api/generated/accounts/accounts.js";
 import { DEFAULT_TERMINAL_SETTINGS } from "../../api/types.js";
 import type { RepoPreviewResponse } from "../../stores/settings-workflow.js";
 import RepoImportModalRuntimeHarness from "./RepoImportModalRuntimeHarness.svelte";
@@ -143,6 +144,25 @@ describe("RepoImportModal", () => {
     const host = screen.getAllByLabelText("Host")[1] as HTMLInputElement;
     expect(host.value).toBe("code.example.org");
     expect(host.disabled).toBe(true);
+  });
+
+  it.each([true, false])("handles a connected account with restartRequired=%s", async (restartRequired) => {
+    const problem = { code: "missingCredential", detail: "No credential", details: { provider: "forgejo", platformHost: "code.example.org" } };
+    preview.mockRejectedValueOnce(new GeneratedProblemResponse(problem, Response.json(problem, { status: 400 })));
+    preview.mockResolvedValueOnce({ repos: [] });
+    vi.mocked(connectAccount).mockResolvedValueOnce({ kind: "forgejo", host: "code.example.org", login: "user", ready: !restartRequired, restartRequired });
+    renderRepoImportModal({ open: true, onClose: vi.fn(), onImported: vi.fn() });
+    await fireEvent.input(screen.getByLabelText("Repository pattern"), { target: { value: "example/*" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Connect Forgejo" }));
+    await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "example-token" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    if (restartRequired) {
+      expect(await screen.findByText("Token saved. Restart Forge to use it.")).toBeTruthy();
+      expect(preview).toHaveBeenCalledTimes(1);
+    } else {
+      await waitFor(() => expect(preview).toHaveBeenCalledTimes(2));
+    }
   });
 
   it("previews rows and defaults selectable rows to selected", async () => {

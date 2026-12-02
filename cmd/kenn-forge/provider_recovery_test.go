@@ -461,6 +461,31 @@ func TestValidateGitHubAccountUsesOneIdentityLookup(t *testing.T) {
 	require.Equal(t, "example-token", token)
 }
 
+func TestValidateGitHubAccountChecksRunningIdentity(t *testing.T) {
+	key := tokenauth.Key{Platform: "github", Host: "github.com"}
+	routes := &gitStartup{githubRoutes: map[tokenauth.Key]gitCredentialRoute{}}
+	recovery := &providerHostRecovery{resolver: scriptedIdentityResolver{calls: &atomic.Int32{}}, git: routes}
+	for _, tc := range []struct {
+		name      string
+		principal string
+		wantError bool
+	}{
+		{name: "no running identity"},
+		{name: "same account", principal: "user:7"},
+		{name: "different account", principal: "user:8", wantError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			routes.githubRoutes[key] = gitCredentialRoute{identityBound: true, writeIdentity: github.IdentityKey{Host: "github.com", Principal: tc.principal}}
+			_, err := recovery.validateGitHubAccount(t.Context(), "github.com", "example-token")
+			if tc.wantError {
+				require.ErrorContains(t, err, "different GitHub account")
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
 func TestLateProviderCredentialRoute(t *testing.T) {
 	t.Setenv("FORGE_LATE_TOKEN", "example-token")
 	const host = "code.example.org"

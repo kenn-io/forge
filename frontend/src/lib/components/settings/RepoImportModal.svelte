@@ -298,7 +298,7 @@
         <div class="error-msg" role="alert">{error}{#if missingCredential && !connecting} <Button onclick={() => { connecting = true; }}>Connect {repoImportProvider(missingCredential.provider).label}</Button>{/if}</div>
         {#if missingCredential}
           {#if connecting}
-            <ProviderConnect provider={missingCredential.provider} initialHost={missingCredential.host} fixedHost {githubSignIn} onCancel={() => { connecting = false; }} onConnected={() => { connecting = false; missingCredential = undefined; handlePreview(); }} />
+            <ProviderConnect provider={missingCredential.provider} initialHost={missingCredential.host} fixedHost {githubSignIn} onCancel={() => { connecting = false; }} onConnected={(_host, _login, restart) => { connecting = false; missingCredential = undefined; if (restart) error = "Token saved. Restart Forge to use it."; else handlePreview(); }} />
           {/if}
         {/if}
       {/if}

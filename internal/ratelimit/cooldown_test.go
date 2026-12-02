@@ -92,42 +92,38 @@ func TestHydratedUnknownQuotaGetsOneBoundedCooldown(t *testing.T) {
 }
 
 func TestThrottleDeadlinePersistsAndPreservesQuota(t *testing.T) {
-	t.Run("survives close and reopen", func(t *testing.T) {
-		assert := assert.New(t)
-		require := require.New(t)
-		path := filepath.Join(t.TempDir(), "rate.db")
-		database := dbtest.OpenAt(t, path)
-		rt := NewPlatformRateTracker(database, "forgejo", "example.test", "host", "rest")
-		deadline := time.Now().UTC().Add(10 * time.Minute)
-		rt.UpdateFromRate(platformpkg.Rate{ThrottleUntil: deadline})
-		require.NoError(database.Close())
-		d := dbtest.OpenPreparedAt(t, path)
-		restored := NewPlatformRateTracker(d, "forgejo", "example.test", "host", "rest")
-		assert.True(restored.Throttled())
-		require.NotNil(restored.RetryAt())
-		assert.Equal(deadline, *restored.RetryAt())
-	})
-	t.Run("quota updates preserve the later deadline", func(t *testing.T) {
-		assert := assert.New(t)
-		require := require.New(t)
-		database := dbtest.Open(t)
-		rt := NewPlatformRateTracker(database, "forgejo", "example.test", "host", "rest")
-		deadline := time.Now().UTC().Add(10 * time.Minute)
-		rt.UpdateFromRate(platformpkg.Rate{ThrottleUntil: deadline})
-		reset := time.Now().UTC().Add(time.Hour)
-		rt.UpdateFromRate(platformpkg.Rate{Limit: 5000, Remaining: 4999, Reset: reset})
-		rt.UpdateFromRate(platformpkg.Rate{ThrottleUntil: deadline.Add(-time.Minute)})
-		assert.Equal(4999, rt.Remaining())
-		assert.Equal(5000, rt.RateLimit())
-		assert.True(rt.IsPaused())
-		require.NotNil(rt.RetryAt())
-		assert.Equal(deadline, *rt.RetryAt())
-		rt.Flush()
-		restored := NewPlatformRateTracker(database, "forgejo", "example.test", "host", "rest")
-		assert.Equal(4999, restored.Remaining())
-		assert.Equal(5000, restored.RateLimit())
-		assert.Equal(deadline, restored.ThrottleUntil())
-	})
+	for _, knownQuota := range []bool{false, true} {
+		name := "unknown quota"
+		if knownQuota {
+			name = "known quota"
+		}
+		t.Run(name, func(t *testing.T) {
+			assert := assert.New(t)
+			require := require.New(t)
+			path := filepath.Join(t.TempDir(), "rate.db")
+			database := dbtest.OpenAt(t, path)
+			rt := NewPlatformRateTracker(database, "forgejo", "example.test", "host", "rest")
+			deadline := time.Now().UTC().Add(10 * time.Minute)
+			rt.UpdateFromRate(platformpkg.Rate{ThrottleUntil: deadline})
+			if knownQuota {
+				rt.UpdateFromRate(platformpkg.Rate{Limit: 5000, Remaining: 4999, Reset: time.Now().UTC().Add(time.Hour)})
+			}
+			rt.UpdateFromRate(platformpkg.Rate{ThrottleUntil: deadline.Add(-time.Minute)})
+			assert.True(rt.IsPaused())
+			require.NotNil(rt.RetryAt())
+			assert.Equal(deadline, *rt.RetryAt())
+			require.NoError(database.Close())
+			d := dbtest.OpenPreparedAt(t, path)
+			restored := NewPlatformRateTracker(d, "forgejo", "example.test", "host", "rest")
+			assert.True(restored.Throttled())
+			require.NotNil(restored.RetryAt())
+			assert.Equal(deadline, *restored.RetryAt())
+			if knownQuota {
+				assert.Equal(4999, restored.Remaining())
+				assert.Equal(5000, restored.RateLimit())
+			}
+		})
+	}
 	t.Run("ignores an expired persisted deadline", func(t *testing.T) {
 		assert := assert.New(t)
 		require := require.New(t)

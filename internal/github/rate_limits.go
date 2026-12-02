@@ -276,11 +276,9 @@ func (s *Syncer) refreshRateLimitSnapshots(ctx context.Context) map[string]struc
 			Client:  client,
 			Fetcher: s.hosts().fetchers[canonicalRepoHost(rt.PlatformHost())],
 		}
-		wg.Go(func() {
-			if s.refreshRateLimitSnapshotForRoute(ctx, route, rt) {
-				mark(key)
-			}
-		})
+		if s.refreshRateLimitSnapshotForRoute(ctx, route, rt) {
+			mark(key)
+		}
 	}
 	wg.Wait()
 	return refreshed

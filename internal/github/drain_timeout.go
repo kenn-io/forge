@@ -58,10 +58,7 @@ func recordWorkerTimeout(ctx context.Context, repo RepoRef, err error) {
 func (s *Syncer) recordDrainTimeouts(ctx context.Context, state *runState, results []RepoSyncResult) {
 	timeouts := ctx.Value(drainTimeoutsKey{}).(*sync.Map)
 	timeouts.Range(func(_, value any) bool {
-		entry, ok := value.(*drainTimeout)
-		if !ok {
-			return true
-		}
+		entry := value.(*drainTimeout)
 		if timeout := entry.first.Load(); timeout != nil && !entry.reported.Load() {
 			s.recordRepoSync(entry.repo, *timeout)
 			s.recordRunError(state, entry.repo, *timeout, (*timeout).Error())

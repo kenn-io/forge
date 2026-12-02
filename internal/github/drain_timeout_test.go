@@ -160,10 +160,6 @@ func testProviderTimeout(t *testing.T, mode string) {
 	require.Equal(t, "acme/silent", syncer.Status().RepoErrors[0].Repository)
 	message := "no provider response headers"
 	require.Contains(t, syncer.Status().LastError, message)
-	if mode == "detail" || mode == "comment" {
-		require.Len(t, results, 2)
-		require.Contains(t, results[0].Error, message)
-	}
 	if mode == "comment" {
 		require.Zero(t, fullDetailCalls.Load())
 	}

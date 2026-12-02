@@ -291,6 +291,39 @@ describe("pulls store display order", () => {
     expect(store.getSelectedPR()?.number).toBe(200);
   });
 
+  it("keeps the selected group row on refresh and reloads the group on navigation", async () => {
+    const api = [pull(1, "api", "2026-05-20T15:00:00Z"), pull(200, "api", "2026-05-20T15:00:00Z")];
+    const web = Array.from({ length: 200 }, (_, index) => pull(index + 500, "web", "2026-05-20T15:00:00Z"));
+    let rows = [api[0]!, ...web, api[1]!];
+    const get = vi.fn(async (query?: PullsParams) => {
+      const matching = query?.repo
+        ? rows.filter((row) => query.repo!.includes(`${row.repo_owner}/${row.repo_name}`))
+        : rows;
+      return matching.slice(0, query?.limit);
+    });
+    const store = createPullsStore({
+      client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }),
+      getGroupByRepo: () => true,
+    });
+    await loadPulls(store);
+    store.selectPR("acme", "api", 1, "github", "github.com", "acme/api");
+    const done = vi.fn();
+    store.selectNextPR(done);
+    await vi.waitFor(() => expect(done).toHaveBeenCalledOnce());
+    expect(store.getSelectedPR()?.number).toBe(200);
+    rows = [...rows, pull(201, "api", "2026-05-20T15:00:00Z")];
+    await runtime!.runCommand(store.reconcilePullsEffect(), { operation: "refresh pulls", safeContext: {} }).exit;
+    expect(store.getPulls().some((row) => row.ID === 200)).toBe(true);
+    get.mockClear();
+    store.selectNextPR(done);
+    await vi.waitFor(() => expect(done).toHaveBeenCalledTimes(2));
+    expect(get).toHaveBeenCalledWith(
+      expect.objectContaining({ repo: "github|github.com/acme/api" }),
+      expect.anything(),
+    );
+    expect(store.getSelectedPR()?.number).toBe(201);
+  });
+
   it("loads a missing stack member between visible rows", async () => {
     const rows = Array.from({ length: 201 }, (_, index) => pull(index + 1, "api", "2026-05-20T15:00:00Z"));
     rows[0] = pull(1, "api", "2026-05-20T15:00:00Z", { stack: { stack_id: 7, position: 0, size: 3 } });

@@ -198,8 +198,8 @@ func gitProcessUsesOtherRepository(ctx context.Context, p *process.Process, dir 
 			continue
 		}
 		key = strings.ToUpper(key)
-		switch {
-		case key == "GIT_DIR" || key == "GIT_COMMON_DIR" || key == "GIT_CEILING_DIRECTORIES" || key == "GIT_DISCOVERY_ACROSS_FILESYSTEM":
+		switch key {
+		case "GIT_DIR", "GIT_COMMON_DIR", "GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM":
 			runner.Env = append(runner.Env, value)
 		}
 	}

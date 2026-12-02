@@ -1,8 +1,12 @@
 package platform
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
+	"net/url"
 	"time"
 )
 
@@ -18,6 +22,7 @@ const (
 	ErrCodeUnsupportedCapability     PlatformErrorCode = "unsupported_capability"
 	ErrCodeRepositoryFeatureDisabled PlatformErrorCode = "repository_feature_disabled"
 	ErrCodeProviderContract          PlatformErrorCode = "provider_contract"
+	ErrCodeTransient                 PlatformErrorCode = "transient"
 	ErrCodeProviderNotConfigured     PlatformErrorCode = "provider_not_configured"
 	ErrCodeMissingToken              PlatformErrorCode = "missing_token"
 	ErrCodeInvalidRepoRef            PlatformErrorCode = "invalid_repo_ref"
@@ -48,6 +53,24 @@ const (
 	// because the target branch only accepts merges through its merge queue.
 	ErrCodeMergeQueueRequired PlatformErrorCode = "merge_queue_required"
 )
+
+// Unreachable reports network failures that can clear on their own,
+// including an upstream closing the connection before it responds (io.EOF).
+// TLS verification failures are left out: they need a configuration change.
+func Unreachable(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	if _, ok := errors.AsType[*net.OpError](err); ok {
+		return true
+	}
+	if _, ok := errors.AsType[*net.DNSError](err); ok {
+		return true
+	}
+	urlErr, ok := errors.AsType[*url.Error](err)
+	return ok && urlErr.Timeout()
+}
 
 var (
 	ErrUnsupportedCapability     = &Error{Code: ErrCodeUnsupportedCapability}

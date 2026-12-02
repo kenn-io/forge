@@ -1036,7 +1036,7 @@ func TestMapGitLabServerErrorDoesNotProveMutationRejection(t *testing.T) {
 
 	var platformErr *platform.Error
 	require.ErrorAs(t, err, &platformErr)
-	assert.Equal(t, platform.ErrCodeProviderContract, platformErr.Code)
+	assert.Equal(t, platform.ErrCodeTransient, platformErr.Code)
 }
 
 func TestProjectPathRejectsEscapedSlashVariants(t *testing.T) {

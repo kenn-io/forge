@@ -451,7 +451,7 @@ func validateGitLabCursorShape(cursor gitLabPageCursor, shape gitLabCursorShape)
 }
 
 func (c *Client) pageCursorError(err error) error {
-	return platform.ProviderContract(platform.KindGitLab, c.host, "archive_cursor", err)
+	return platform.ProviderContract(platform.KindGitLab, c.host, "archive_page_cursor", err)
 }
 
 func encodeGitLabPageCursor(cursor gitLabPageCursor) (string, error) {

@@ -73,7 +73,13 @@ func TestRepositoryFeatureError(t *testing.T) {
 		{
 			name: "metadata lookup failure", feature: platform.RepositoryFeatureIssues,
 			operationErr:   &gitlab.ErrorResponse{StatusCode: http.StatusNotFound, Message: "feature failed"},
-			metadataStatus: metadataFailure, wantTarget: platform.ErrNotFound,
+			metadataStatus: metadataFailure, wantTarget: &platform.Error{Code: platform.ErrCodeTransient},
+			wantMetadataCalls: 1,
+		},
+		{
+			name: "metadata bad request", feature: platform.RepositoryFeatureIssues,
+			operationErr:   &gitlab.ErrorResponse{StatusCode: http.StatusNotFound, Message: "feature failed"},
+			metadataStatus: http.StatusBadRequest, wantTarget: platform.ErrNotFound,
 			wantOriginal: true, wantMetadataCalls: 1,
 		},
 		{
@@ -89,7 +95,7 @@ func TestRepositoryFeatureError(t *testing.T) {
 		{
 			name: "server failure", feature: platform.RepositoryFeatureIssues,
 			operationErr: &gitlab.ErrorResponse{StatusCode: http.StatusInternalServerError, Message: "feature failed"},
-			wantTarget:   platform.ErrProviderContract, wantOriginal: true,
+			wantTarget:   &platform.Error{Code: platform.ErrCodeTransient}, wantOriginal: true,
 		},
 		{
 			name: "context canceled", feature: platform.RepositoryFeatureIssues,

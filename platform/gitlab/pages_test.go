@@ -273,6 +273,9 @@ func TestGitLabIssueKeysetCursorReplaysOnlyContinuationToken(t *testing.T) {
 	resumed.Cursor = legacy
 	_, err = client.ListIssuesPage(t.Context(), ref, resumed)
 	require.ErrorIs(err, platform.ErrProviderContract)
+	var platformErr *platform.Error
+	require.ErrorAs(err, &platformErr)
+	assert.Equal("archive_page_cursor", platformErr.Field)
 }
 
 // TestGitLabIssueKeysetUnsupportedServerReturnsTypedError proves a server

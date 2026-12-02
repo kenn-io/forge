@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -19,7 +22,75 @@ import (
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/platform"
+	gitlabprovider "go.kenn.io/forge/platform/gitlab"
 )
+
+type archiveGitLabToken struct{}
+
+func (archiveGitLabToken) Token(context.Context) (string, error) { return "token", nil }
+func (archiveGitLabToken) Invalidate(string)                     {}
+
+func TestArchiveGitLabTemporaryFailureRetries(t *testing.T) {
+	for _, failure := range []string{"server error", "dropped connection"} {
+		t.Run(failure, func(t *testing.T) {
+			require := require.New(t)
+			var healthy atomic.Bool
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				if !healthy.Load() {
+					if failure == "dropped connection" {
+						conn, _, err := w.(http.Hijacker).Hijack()
+						if err == nil {
+							_ = conn.Close()
+						}
+						return
+					}
+					http.Error(w, "unavailable", http.StatusServiceUnavailable)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = fmt.Fprint(w, `[{"id":101,"iid":1,"title":"issue","state":"closed","created_at":"2025-01-01T00:00:00Z","updated_at":"2025-01-02T00:00:00Z"}]`)
+			}))
+			defer server.Close()
+			database := dbtest.Open(t)
+			now := archiveTestTime()
+			ref := archiveServiceRef(platform.KindGitLab, "gitlab.example.com", "repo")
+			repoID := archiveServiceSeedRepo(t, database, ref)
+			client, err := gitlabprovider.NewClient(ref.Host, archiveGitLabToken{}, gitlabprovider.WithTransport(http.DefaultTransport), gitlabprovider.WithBaseURLForTesting(server.URL+"/api/v4"))
+			require.NoError(err)
+			registry, err := platform.NewRegistry(client)
+			require.NoError(err)
+			service := newArchiveTestService(t, database, registry, []platform.RepoRef{ref}, nil, now)
+			requireEnsureConfigured(t, service, []platform.RepoRef{ref})
+			_, err = service.Start(t.Context(), []platform.RepoRef{ref})
+			require.NoError(err)
+			require.Error(service.RunEligible(t.Context()))
+			states, err := database.ListArchiveRepoStates(t.Context(), []int64{repoID})
+			require.NoError(err)
+			require.NotNil(states[0].LastErrorCode)
+			require.Equal(string(db.ArchiveErrorCodeTransient), *states[0].LastErrorCode)
+			require.False(states[0].IssueInventory.Blocked())
+			require.NotNil(states[0].NextRetryAt)
+			require.Equal(now.Add(time.Minute), *states[0].NextRetryAt)
+			healthy.Store(true)
+			before := calls.Load()
+			require.NoError(service.RunEligible(t.Context()))
+			require.Equal(before, calls.Load())
+			service.clock = fixedClock{value: now.Add(time.Minute)}
+			require.NoError(service.RunEligible(t.Context()))
+			states, err = database.ListArchiveRepoStates(t.Context(), []int64{repoID})
+			require.NoError(err)
+			require.True(states[0].IssueInventory.Complete())
+			require.Nil(states[0].LastErrorCode)
+			var itemCount int
+			require.NoError(database.ReadDB().QueryRowContext(t.Context(), `
+				SELECT COUNT(*) FROM forge_archive_items WHERE repo_id = ? AND item_number = 1`, repoID,
+			).Scan(&itemCount))
+			require.Equal(1, itemCount)
+		})
+	}
+}
 
 func TestArchiveRetryClassifierTreatsAttemptBudgetRefusalAsDeferral(t *testing.T) {
 	t.Parallel()

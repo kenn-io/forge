@@ -1976,6 +1976,60 @@ func TestClaimArchiveItemCarriesAttemptCount(t *testing.T) {
 	assert.Equal(retryAt, *deferred.NextRetryAt)
 }
 
+func TestArchiveStartFencesOldScanAuthenticationFailure(t *testing.T) {
+	for _, discovery := range []bool{false, true} {
+		name := "paused full"
+		if discovery {
+			name = "discovery"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			require := require.New(t)
+			assert := assert.New(t)
+			d := openTestDB(t)
+			ctx := t.Context()
+			now := archiveTestTime()
+			repoID := insertTestRepo(t, d, "acme", "selected")
+			otherID := insertTestRepo(t, d, "acme", "other")
+			require.NoError(d.EnsureDiscoveryArchives(ctx, []int64{repoID, otherID}, now))
+			if !discovery {
+				require.NoError(d.StartFullArchives(ctx, []int64{repoID}, now))
+			}
+			_, err := d.WriteDB().ExecContext(ctx, `UPDATE forge_archive_repo_scans
+				SET scan_generation = 6, status = 'running', next_cursor = 'saved', page_count = 2
+				WHERE repo_id IN (?, ?) AND scan = 'issue_inventory'`, repoID, otherID)
+			require.NoError(err)
+			applied, err := d.RecordArchiveRepositoryFailureForScan(ctx, repoID, ArchiveScanIssueInventory, 6, ArchiveErrorCodeAuthentication, "first refusal", nil, now)
+			require.NoError(err)
+			require.True(applied)
+			if !discovery {
+				require.NoError(d.PauseArchives(ctx, []int64{repoID}, now))
+			}
+			require.NoError(d.StartFullArchives(ctx, []int64{repoID}, now.Add(time.Minute)))
+			applied, err = d.RecordArchiveRepositoryFailureForScan(ctx, repoID, ArchiveScanIssueInventory, 6, ArchiveErrorCodeAuthentication, "late refusal", nil, now)
+			require.NoError(err)
+			assert.False(applied)
+			states, err := d.ListArchiveRepoStates(ctx, []int64{repoID, otherID})
+			require.NoError(err)
+			require.Len(states, 2)
+			assert.Nil(states[0].LastErrorCode)
+			assert.Nil(states[0].LastErrorDetail)
+			assert.Nil(states[0].NextRetryAt)
+			assert.Equal("saved", *states[0].IssueInventory.NextCursor)
+			assert.Equal(2, states[0].IssueInventory.PageCount)
+			assert.Equal(int64(6), states[1].IssueInventory.Generation)
+			assert.Greater(states[0].IssueInventory.Generation, int64(6))
+			applied, err = d.RecordArchiveRepositoryFailureForScan(ctx, repoID, ArchiveScanIssueInventory, states[0].IssueInventory.Generation, ArchiveErrorCodeAuthentication, "fresh refusal", nil, now)
+			require.NoError(err)
+			assert.True(applied)
+			states, err = d.ListArchiveRepoStates(ctx, []int64{repoID})
+			require.NoError(err)
+			require.NotNil(states[0].LastErrorCode)
+			assert.Equal(string(ArchiveErrorCodeAuthentication), *states[0].LastErrorCode)
+		})
+	}
+}
+
 func TestScanScopedRepositoryFailureIsClaimFenced(t *testing.T) {
 	t.Parallel()
 

@@ -208,9 +208,9 @@ func (s *Server) validateProviderAccount(ctx context.Context, kind, host, token 
 	return s.providerAccountValidate(ctx, &cfg, kind, host, token)
 }
 
-func (s *Server) connectProviderAccount(ctx context.Context, kind, host, tokenPath string) error {
+func (s *Server) connectProviderAccount(ctx context.Context, kind, host, tokenPath string) (bool, error) {
 	if s.cfgPath == "" || s.configreload.StartProviderHost == nil {
-		return httpapi.NotFound(httpapi.CodeSettingsUnavailable, "settings not available", nil)
+		return false, httpapi.NotFound(httpapi.CodeSettingsUnavailable, "settings not available", nil)
 	}
 	s.cfgMu.Lock()
 	previous := configreload.CloneReloadedConfig(s.cfg)
@@ -222,17 +222,17 @@ func (s *Server) connectProviderAccount(ctx context.Context, kind, host, tokenPa
 	}
 	s.cfgMu.Unlock()
 	if err != nil {
-		return httpapi.Internal("save provider settings")
+		return false, httpapi.Internal("save provider settings")
 	}
 	event := s.configreload.HandleConfigFileChangedLocked()
 	if !event.Valid {
 		if err := previous.Save(s.cfgPath); err != nil {
-			return httpapi.Internal("restore provider settings")
+			return false, httpapi.Internal("restore provider settings")
 		}
-		return httpapi.BadRequest(httpapi.CodeBadRequest, event.Error, nil)
+		return false, httpapi.BadRequest(httpapi.CodeBadRequest, event.Error, nil)
 	}
 	s.toolingStatus.Invalidate()
-	return nil
+	return event.RestartRequired, nil
 }
 
 func (s *Server) createRepoPreset(

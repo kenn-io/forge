@@ -61,7 +61,9 @@ func TestConnectAccountTokenAndLiveHost(t *testing.T) {
 			dir := t.TempDir()
 			ready := false
 			h := &Handler{
-				List: func() ([]Account, string) { return []Account{{Kind: tc.kind, Host: tc.host, Ready: ready}}, dir },
+				List: func() ([]Account, string) {
+					return []Account{{Kind: tc.kind, Host: tc.host, Ready: ready, Credential: ready}}, dir
+				},
 				Validate: func(_ context.Context, kind, host, token string) (string, error) {
 					require.Equal(t, tc.kind, kind)
 					require.Equal(t, tc.host, host)
@@ -70,9 +72,9 @@ func TestConnectAccountTokenAndLiveHost(t *testing.T) {
 					}
 					return "user", nil
 				},
-				Connect: func(_ context.Context, _, _, path string) error {
+				Connect: func(_ context.Context, _, _, path string) (bool, error) {
 					require.Equal(t, filepath.Join(dir, "provider-tokens", tc.kind+"-"+tc.host+".token"), path)
-					return nil
+					return false, nil
 				},
 			}
 			mux := accountMux(h)
@@ -107,6 +109,18 @@ func TestConnectAccountTokenAndLiveHost(t *testing.T) {
 	}
 }
 
+func TestConnectAccountAllowsAppWithoutPersonalCredential(t *testing.T) {
+	dir := t.TempDir()
+	h := &Handler{
+		List:     func() ([]Account, string) { return []Account{{Kind: "github", Host: "github.com", Ready: true}}, dir },
+		Validate: func(context.Context, string, string, string) (string, error) { return "user", nil },
+		Connect:  func(context.Context, string, string, string) (bool, error) { return true, nil },
+	}
+	res := accountRequest(t, accountMux(h), http.MethodPost, "/accounts", `{"kind":"github","host":"github.com","token":"token"}`)
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	require.Contains(t, res.Body.String(), `"restartRequired":true`)
+}
+
 func TestConnectAccountRejectsUnsupportedHostsAndReportsField(t *testing.T) {
 	h := &Handler{List: func() ([]Account, string) { return nil, t.TempDir() }}
 	mux := accountMux(h)
@@ -132,12 +146,12 @@ func TestConnectAccountFailureRestoresToken(t *testing.T) {
 			h := &Handler{
 				List:     func() ([]Account, string) { return nil, dir },
 				Validate: func(context.Context, string, string, string) (string, error) { return "user", nil },
-				Connect: func(_ context.Context, _, _, gotPath string) error {
+				Connect: func(_ context.Context, _, _, gotPath string) (bool, error) {
 					require.Equal(t, path, gotPath)
 					data, err := os.ReadFile(gotPath)
 					require.NoError(t, err)
 					require.Equal(t, "new-token", string(data))
-					return errors.New("settings failed")
+					return false, errors.New("settings failed")
 				},
 			}
 			res := accountRequest(t, accountMux(h), http.MethodPost, "/accounts", `{"kind":"github","host":"github.com","token":"new-token"}`)
@@ -160,20 +174,22 @@ func TestConcurrentConnectPreservesFirstToken(t *testing.T) {
 	defer close(releaseFirst)
 	var connects atomic.Int32
 	h := &Handler{
-		List: func() ([]Account, string) { return []Account{{Kind: "github", Host: "github.com", Ready: ready}}, dir },
+		List: func() ([]Account, string) {
+			return []Account{{Kind: "github", Host: "github.com", Ready: ready, Credential: ready}}, dir
+		},
 		Validate: func(_ context.Context, _, _, token string) (string, error) {
 			if token == "second" {
 				close(secondValidated)
 			}
 			return token, nil
 		},
-		Connect: func(_ context.Context, _, _, _ string) error {
+		Connect: func(_ context.Context, _, _, _ string) (bool, error) {
 			if connects.Add(1) == 1 {
 				close(firstStarted)
 				<-releaseFirst
 				ready = true
 			}
-			return nil
+			return false, nil
 		},
 	}
 	mux := accountMux(h)
@@ -215,7 +231,7 @@ func TestConnectHostsKeepSeparateTokenFiles(t *testing.T) {
 	h := &Handler{
 		List:     func() ([]Account, string) { return nil, dir },
 		Validate: func(context.Context, string, string, string) (string, error) { return "user", nil },
-		Connect:  func(_ context.Context, _, host, path string) error { paths[host] = path; return nil },
+		Connect:  func(_ context.Context, _, host, path string) (bool, error) { paths[host] = path; return false, nil },
 	}
 	mux := accountMux(h)
 	for _, host := range []string{"git.example.org:123", "git.example.org_123"} {

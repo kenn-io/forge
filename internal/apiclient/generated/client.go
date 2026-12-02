@@ -70040,10 +70040,11 @@ type AbortFederationSpokeInputBody struct {
 }
 
 type Account struct {
-	Host   string  `json:"host"`
-	Kind   string  `json:"kind"`
-	Ready  bool    `json:"ready"`
-	Reason *string `json:"reason,omitempty"`
+	Credential bool    `json:"credential"`
+	Host       string  `json:"host"`
+	Kind       string  `json:"kind"`
+	Ready      bool    `json:"ready"`
+	Reason     *string `json:"reason,omitempty"`
 }
 
 type ActionStatusBody struct {
@@ -70645,12 +70646,13 @@ type ConnectInputBody struct {
 
 type ConnectOutputBody struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema *string `json:"$schema,omitempty"`
-	Host   string  `json:"host"`
-	Kind   string  `json:"kind"`
-	Login  string  `json:"login"`
-	Ready  bool    `json:"ready"`
-	Reason *string `json:"reason,omitempty"`
+	Schema          *string `json:"$schema,omitempty"`
+	Host            string  `json:"host"`
+	Kind            string  `json:"kind"`
+	Login           string  `json:"login"`
+	Ready           bool    `json:"ready"`
+	Reason          *string `json:"reason,omitempty"`
+	RestartRequired bool    `json:"restartRequired"`
 }
 
 type Connection struct {

@@ -16,16 +16,17 @@ import (
 )
 
 type Account struct {
-	Kind   string `json:"kind"`
-	Host   string `json:"host"`
-	Ready  bool   `json:"ready"`
-	Reason string `json:"reason,omitempty"`
+	Kind       string `json:"kind"`
+	Host       string `json:"host"`
+	Ready      bool   `json:"ready"`
+	Credential bool   `json:"credential"`
+	Reason     string `json:"reason,omitempty"`
 }
 
 type Handler struct {
 	List     func() ([]Account, string)
 	Validate func(context.Context, string, string, string) (string, error)
-	Connect  func(context.Context, string, string, string) error
+	Connect  func(context.Context, string, string, string) (bool, error)
 	Lock     sync.Locker
 	Device   DeviceFlow
 }
@@ -45,11 +46,12 @@ type connectInput struct {
 }
 type connectOutput struct {
 	Body struct {
-		Kind   string `json:"kind"`
-		Host   string `json:"host"`
-		Login  string `json:"login"`
-		Ready  bool   `json:"ready"`
-		Reason string `json:"reason,omitempty"`
+		Kind            string `json:"kind"`
+		Host            string `json:"host"`
+		Login           string `json:"login"`
+		Ready           bool   `json:"ready"`
+		Reason          string `json:"reason,omitempty"`
+		RestartRequired bool   `json:"restartRequired"`
 	}
 }
 
@@ -100,16 +102,18 @@ func (h *Handler) save(ctx context.Context, kind, host, token string) (*connectO
 	defer h.Lock.Unlock()
 	accounts, dataDir := h.List()
 	for _, account := range accounts {
-		if account.Kind == kind && strings.EqualFold(account.Host, host) && account.Ready {
+		if account.Kind == kind && strings.EqualFold(account.Host, host) && account.Credential {
 			return nil, httpapi.Conflict(httpapi.CodeConflict, "provider host is already connected", nil)
 		}
 	}
-	if err := h.connectWithToken(ctx, kind, host, token, dataDir); err != nil {
+	restartRequired, err := h.connectWithToken(ctx, kind, host, token, dataDir)
+	if err != nil {
 		return nil, err
 	}
 	accounts, _ = h.List()
 	out := &connectOutput{}
 	out.Body.Kind, out.Body.Host, out.Body.Login = kind, host, login
+	out.Body.RestartRequired = restartRequired
 	for _, account := range accounts {
 		if account.Kind == kind && strings.EqualFold(account.Host, host) {
 			out.Body.Ready = account.Ready
@@ -120,20 +124,21 @@ func (h *Handler) save(ctx context.Context, kind, host, token string) (*connectO
 	return out, nil
 }
 
-func (h *Handler) connectWithToken(ctx context.Context, kind, host, token, dataDir string) error {
+func (h *Handler) connectWithToken(ctx context.Context, kind, host, token, dataDir string) (bool, error) {
 	dir := filepath.Join(dataDir, "provider-tokens")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return httpapi.Internal("create token directory")
+		return false, httpapi.Internal("create token directory")
 	}
 	path := filepath.Join(dir, kind+"-"+url.QueryEscape(host)+".token")
 	previousToken, readErr := os.ReadFile(path)
 	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
-		return httpapi.Internal("read provider token")
+		return false, httpapi.Internal("read provider token")
 	}
 	if err := atomicfile.WriteFile(path, []byte(token), atomicfile.WithPrivate()); err != nil {
-		return httpapi.Internal("save provider token")
+		return false, httpapi.Internal("save provider token")
 	}
-	if err := h.Connect(ctx, kind, host, path); err != nil {
+	restartRequired, err := h.Connect(ctx, kind, host, path)
+	if err != nil {
 		var rollbackErr error
 		if readErr == nil {
 			rollbackErr = atomicfile.WriteFile(path, previousToken, atomicfile.WithPrivate())
@@ -141,12 +146,12 @@ func (h *Handler) connectWithToken(ctx context.Context, kind, host, token, dataD
 			rollbackErr = os.Remove(path)
 		}
 		if rollbackErr != nil {
-			return httpapi.Internal("restore provider token")
+			return false, httpapi.Internal("restore provider token")
 		}
 		if problem, ok := errors.AsType[huma.StatusError](err); ok {
-			return problem
+			return false, problem
 		}
-		return httpapi.Internal("could not save provider settings")
+		return false, httpapi.Internal("could not save provider settings")
 	}
-	return nil
+	return restartRequired, nil
 }

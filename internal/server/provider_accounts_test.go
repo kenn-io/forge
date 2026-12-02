@@ -196,3 +196,24 @@ func TestConnectAccountRejectedReloadPreservesConfig(t *testing.T) {
 		require.Equal(t, string(before), string(after))
 	}
 }
+
+func TestProviderAccountsCredentialAndAppReadiness(t *testing.T) {
+	srv, _, _, _ := setupTestServerWithConfig(t)
+	path := filepath.Join(t.TempDir(), "token")
+	require.NoError(t, os.WriteFile(path, []byte("token"), 0o600))
+	sources := tokenauth.NewSourceSet(tokenauth.Options{})
+	sources.Upsert(tokenauth.Descriptor{Key: tokenauth.Key{Platform: "github", Host: "github.com"}, Candidates: []tokenauth.Candidate{{Kind: tokenauth.SourceKindFile, FilePath: path}}})
+	srv.tokenSources = sources
+	accounts, _ := srv.providerAccounts()
+	require.True(t, accounts[0].Credential)
+	require.True(t, accounts[0].Ready)
+	require.NoError(t, os.WriteFile(path, nil, 0o600))
+	accounts, _ = srv.providerAccounts()
+	require.False(t, accounts[0].Credential)
+	require.False(t, accounts[0].Ready)
+	require.Equal(t, "no credential is available", accounts[0].Reason)
+	sources.Upsert(tokenauth.Descriptor{Key: tokenauth.Key{Platform: "github", Host: "github.com", Scope: "owner:example"}, Candidates: []tokenauth.Candidate{{Kind: tokenauth.SourceKindGitHubApp, InstallationID: 1}}})
+	accounts, _ = srv.providerAccounts()
+	require.False(t, accounts[0].Credential)
+	require.True(t, accounts[0].Ready)
+}

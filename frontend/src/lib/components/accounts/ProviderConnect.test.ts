@@ -29,6 +29,7 @@ describe("ProviderConnect", () => {
       host: "code.example.org",
       login: "user",
       ready: true,
+      restartRequired: false,
     });
     const onConnected = vi.fn();
     render(ProviderConnect, { props: { provider: "forgejo", onConnected, onCancel: vi.fn() } });
@@ -38,7 +39,7 @@ describe("ProviderConnect", () => {
     expect(token.type).toBe("password");
     await fireEvent.input(token, { target: { value: "example-token" } });
     await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
-    await waitFor(() => expect(onConnected).toHaveBeenCalledWith("code.example.org", "user"));
+    await waitFor(() => expect(onConnected).toHaveBeenCalledWith("code.example.org", "user", false));
     expect(connectAccount).toHaveBeenCalledWith(
       { kind: "forgejo", host: "code.example.org", token: "example-token" },
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
@@ -53,7 +54,7 @@ describe("ProviderConnect", () => {
       state,
       access_token: state === "connected" ? "example-token" : undefined,
     });
-    vi.mocked(connectAccount).mockResolvedValue({ kind: "github", host: "github.com", login: "user", ready: true });
+    vi.mocked(connectAccount).mockResolvedValue({ kind: "github", host: "github.com", login: "user", ready: true, restartRequired: false });
     const onConnected = vi.fn();
     render(ProviderConnect, { props: { provider: "github", githubSignIn: true, onConnected } });
     await fireEvent.click(screen.getByRole("button", { name: "Sign in with GitHub" }));
@@ -66,7 +67,7 @@ describe("ProviderConnect", () => {
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
     if (state === "connected") {
-      expect(onConnected).toHaveBeenCalledWith("github.com", "user");
+      expect(onConnected).toHaveBeenCalledWith("github.com", "user", false);
       expect(connectAccount).toHaveBeenCalledWith(
         { kind: "github", host: "github.com", token: "example-token" },
         expect.objectContaining({ signal: expect.any(AbortSignal) }),

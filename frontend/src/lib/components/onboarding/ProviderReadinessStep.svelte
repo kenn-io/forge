@@ -18,8 +18,10 @@
   let { tooling, retrying, retryError, onCheckAgain, onContinueGitHub, onChooseRepositories }: Props = $props();
   let expanded = $state("");
   let githubSignIn = $state(false);
-  let connected = $state<Record<string, { kind: string; host: string; login: string }>>({});
+  let connected = $state<Record<string, { kind: string; host: string; login: string; ready: boolean; credential: boolean }>>({});
+  let restartRequired = $state(false);
   const ghReady = $derived(githubAccount(tooling).ready);
+  const githubReady = $derived(ghReady || Object.values(connected).some((account) => account.kind === "github" && account.ready));
   const enterpriseHost = $derived(tooling?.gh?.host && tooling.gh.host.toLowerCase() !== "github.com" ? tooling.gh.host : "");
   const providers = repoImportProviders.filter((provider) => provider.id !== "bitbucket");
   let active = true;
@@ -27,9 +29,9 @@
     void listAccounts().then(({ accounts, githubSignIn: enabled }) => {
       if (!active) return;
       githubSignIn = enabled;
-      for (const account of accounts.filter((account) => account.ready)) {
+      for (const account of accounts) {
         const key = `${account.kind}/${account.host}`;
-        connected[key] = { kind: account.kind, host: account.host, login: connected[key]?.login || "" };
+        connected[key] = { ...account, login: connected[key]?.login || "" };
       }
     }).catch(() => {});
   }
@@ -43,7 +45,7 @@
   <div class="provider-statuses" role="list" aria-label="Code forge readiness">
     {#each providers as provider (provider.id)}
       {@const accounts = Object.values(connected).filter((account) => account.kind === provider.id)}
-      {@const ready = provider.id === "github" ? ghReady : accounts.length > 0}
+      {@const ready = provider.id === "github" ? githubReady : accounts.some((account) => account.ready)}
       <div class="provider-row" role="listitem">
         <ProviderIcon provider={provider.id} size={20} />
         <div class="provider-copy">
@@ -56,29 +58,31 @@
           {:else if provider.id === "github" && !ready && enterpriseHost && tooling?.gh?.available && !tooling.gh.authenticated && !accounts.some((account) => account.host.toLowerCase() === enterpriseHost.toLowerCase())}
             <span class="enterprise-hint">For {enterpriseHost}, run <code>gh auth login <span class="command-flag">--hostname</span> {enterpriseHost}</code>, then check again.</span>
           {/if}
-          {#each accounts as account (account.host)}
+          {#each accounts.filter((account) => account.ready) as account (account.host)}
             <div class="account-actions">
               <span>{account.host}{account.login ? ` · @${account.login}` : ""}</span>
-              {#if provider.id !== "github" || account.host !== "github.com"}<Button onclick={() => onChooseRepositories(provider.id, account.host)}>Choose repositories</Button>{/if}
+              <Button onclick={() => onChooseRepositories(provider.id, account.host)}>Choose repositories</Button>
             </div>
           {/each}
-          {#if !ready && expanded === provider.id && !(provider.id === "github" && enterpriseHost)}
-            <ProviderConnect provider={provider.id} {githubSignIn} onCancel={() => { expanded = ""; }} onConnected={(host, login) => {
-              connected[`${provider.id}/${host}`] = { kind: provider.id, host, login };
+          {#if !accounts.some((account) => account.credential) && !(provider.id === "github" && ghReady) && expanded === provider.id && !(provider.id === "github" && enterpriseHost)}
+            <ProviderConnect provider={provider.id} {githubSignIn} onCancel={() => { expanded = ""; }} onConnected={(host, login, restart) => {
+              connected[`${provider.id}/${host}`] = { kind: provider.id, host, login, ready: true, credential: true };
+              restartRequired = restart;
               expanded = "";
               if (provider.id === "github") onCheckAgain();
             }} />
-          {:else if !ready && !(provider.id === "github" && enterpriseHost)}
+          {:else if !accounts.some((account) => account.credential) && !(provider.id === "github" && ghReady) && !(provider.id === "github" && enterpriseHost)}
             <Button onclick={() => { expanded = provider.id; }}>Connect</Button>
           {/if}
         </div>
       </div>
     {/each}
   </div>
+  {#if restartRequired}<p>Restart Forge to use this token.</p>{/if}
   {#if retryError}<p role="alert">{retryError}</p>{/if}
   <div class="readiness-actions">
     <Button disabled={retrying} onclick={() => { refreshAccounts(); onCheckAgain(); }}>Check again</Button>
-    {#if ghReady}<Button tone="info" surface="solid" onclick={onContinueGitHub}>Continue with GitHub</Button>{/if}
+    {#if githubReady}<Button tone="info" surface="solid" onclick={onContinueGitHub}>Continue with GitHub</Button>{/if}
   </div>
 </div>
 

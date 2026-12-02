@@ -3,6 +3,7 @@
  */
 
 export interface Account {
+  credential: boolean;
   host: string;
   kind: string;
   ready: boolean;

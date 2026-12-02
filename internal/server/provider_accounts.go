@@ -1,10 +1,13 @@
 package server
 
 import (
+	"context"
 	"slices"
 	"strings"
+	"time"
 
 	"go.kenn.io/forge/internal/server/accountsapi"
+	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
 )
 
@@ -41,7 +44,32 @@ func (s *Server) providerAccounts() ([]accountsapi.Account, string) {
 	for i := range accounts {
 		if s.syncer != nil {
 			_, err := s.syncer.Registry().Provider(platform.Kind(accounts[i].Kind), accounts[i].Host)
-			accounts[i].Ready = err == nil
+			registered := err == nil
+			if registered && s.tokenSources == nil {
+				accounts[i].Credential = true
+			} else if registered {
+				if source, ok := s.tokenSources.Get(tokenauth.Key{Platform: accounts[i].Kind, Host: accounts[i].Host}); ok {
+					ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+					_, candidate, tokenErr := source.Resolve(ctx)
+					cancel()
+					accounts[i].Credential = tokenErr == nil && candidate.Kind != tokenauth.SourceKindGitHubApp
+					accounts[i].Ready = accounts[i].Kind == "github" && source.Descriptor().HasActiveGitHubApp()
+				}
+			}
+			if registered && accounts[i].Kind == "github" && s.tokenSources != nil {
+				for _, key := range s.tokenSources.Keys() {
+					if key.Platform == accounts[i].Kind && key.Host == accounts[i].Host {
+						if source, ok := s.tokenSources.Get(key); ok && source.Descriptor().HasActiveGitHubApp() {
+							accounts[i].Ready = true
+							break
+						}
+					}
+				}
+			}
+			accounts[i].Ready = accounts[i].Ready || accounts[i].Credential
+			if registered && !accounts[i].Ready {
+				accounts[i].Reason = "no credential is available"
+			}
 			if outage, ok := s.syncer.ProviderHostOutage(platform.Kind(accounts[i].Kind), accounts[i].Host); ok {
 				accounts[i].Reason = outage.Reason
 			}

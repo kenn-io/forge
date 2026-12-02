@@ -13,7 +13,7 @@
     initialHost?: string;
     fixedHost?: boolean;
     githubSignIn?: boolean;
-    onConnected: (host: string, login: string) => void;
+    onConnected: (host: string, login: string, restartRequired: boolean) => void;
     onCancel?: () => void;
   }
   let { provider, initialHost, fixedHost = false, githubSignIn = false, onConnected, onCancel }: Props = $props();
@@ -51,7 +51,7 @@
     try {
       const result = await connectAccount({ kind: provider, host, token: submittedToken }, { signal: current.signal });
       if (current.signal.aborted || destroyed) return;
-      if (result.ready) onConnected(result.host, result.login);
+      if (result.ready || result.restartRequired) onConnected(result.host, result.login, result.restartRequired);
       else error = result.reason || "Could not start the host";
     } catch (err) {
       if (!current.signal.aborted && !destroyed) error = err instanceof Error ? err.message : "Could not connect account";
@@ -75,7 +75,7 @@
               Effect.tap((account) => Effect.sync(() => {
                 code = "";
                 busy = false;
-                if (account.ready) onConnected(account.host, account.login);
+                if (account.ready || account.restartRequired) onConnected(account.host, account.login, account.restartRequired);
                 else error = account.reason || "Could not start the host";
               })),
               Effect.andThen(Effect.fail(done)),

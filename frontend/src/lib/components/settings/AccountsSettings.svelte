@@ -11,6 +11,7 @@
   let selected = $state("github");
   let adding = $state(false);
   let updating = $state<Account | undefined>();
+  let restartRequired = $state(false);
   let error = $state("");
   const options: SelectDropdownOption[] = repoImportProviders.filter((p) => p.id !== "bitbucket").map((p) => ({ value: p.id, label: p.label }));
   async function refresh(): Promise<void> {
@@ -24,19 +25,20 @@
   {#each accounts as account (`${account.kind}/${account.host}`)}
     {@const isUpdating = updating?.kind === account.kind && updating.host === account.host}
     <div class="account"><strong>{repoImportProvider(account.kind).label}</strong><span class="host">{account.host}</span><span class:ready={account.ready} class="status">{account.ready ? "Ready" : account.reason || "Needs attention"}</span>
-      {#if !isUpdating && !account.ready && (["gitlab", "forgejo", "gitea"].includes(account.kind) || (account.kind === "github" && account.host === "github.com"))}
+      {#if !isUpdating && !account.credential && (["gitlab", "forgejo", "gitea"].includes(account.kind) || (account.kind === "github" && account.host === "github.com"))}
         <div class="account-action"><Button onclick={() => { adding = false; updating = account; }}>Connect</Button></div>
       {/if}
     </div>
   {/each}
+  {#if restartRequired}<p>Restart Forge to use this token.</p>{/if}
   {#if error}<p role="alert">{error}</p>{/if}
   {#if updating}
     {#key `${updating.kind}/${updating.host}`}
-      <ProviderConnect provider={updating.kind} initialHost={updating.host} fixedHost {githubSignIn} onCancel={() => { updating = undefined; }} onConnected={() => { updating = undefined; void refresh(); }} />
+      <ProviderConnect provider={updating.kind} initialHost={updating.host} fixedHost {githubSignIn} onCancel={() => { updating = undefined; }} onConnected={(_host, _login, restart) => { restartRequired = restart; updating = undefined; void refresh(); }} />
     {/key}
   {:else if adding}
     <SelectDropdown options={options} value={selected} onchange={(value) => { selected = value; }} />
-    {#key selected}<ProviderConnect provider={selected} {githubSignIn} onCancel={() => { adding = false; }} onConnected={() => { adding = false; void refresh(); }} />{/key}
+    {#key selected}<ProviderConnect provider={selected} {githubSignIn} onCancel={() => { adding = false; }} onConnected={(_host, _login, restart) => { restartRequired = restart; adding = false; void refresh(); }} />{/key}
   {:else}
     <Button onclick={() => { adding = true; }}>Add account</Button>
   {/if}

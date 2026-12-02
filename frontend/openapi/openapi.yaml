@@ -334,6 +334,8 @@ components:
     Account:
       additionalProperties: false
       properties:
+        credential:
+          type: boolean
         host:
           type: string
         kind:
@@ -346,6 +348,7 @@ components:
         - kind
         - host
         - ready
+        - credential
       type: object
     ActionStatusBody:
       additionalProperties: false
@@ -2006,11 +2009,14 @@ components:
           type: boolean
         reason:
           type: string
+        restartRequired:
+          type: boolean
       required:
         - kind
         - host
         - login
         - ready
+        - restartRequired
       type: object
     Connection:
       additionalProperties: false

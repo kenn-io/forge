@@ -307,7 +307,7 @@ func (s *Syncer) runWorker(
 		nativeResultKey := repoFailKey(repo)
 		s.nativeStackResults.Delete(nativeResultKey)
 		resolved := repo
-		repoCtx, observed := withListETagObservations(withUserRefreshForRepo(ctx, repo))
+		repoCtx, observed := withListETagObservations(withDrainRepoTimeout(withUserRefreshForRepo(ctx, repo), repo))
 		err := s.syncRepoResolving(repoCtx, repo, &resolved)
 		if nativeResult, ok := s.nativeStackResults.LoadAndDelete(nativeResultKey); ok {
 			state.results[item.index].GitHubNativeStacks = nativeResult.(*GitHubNativeStackSyncResult)
@@ -333,6 +333,7 @@ func (s *Syncer) runWorker(
 				slog.Error("sync repo failed", "repo", repoName, "err", err)
 			}
 			s.recordRunError(state, repo, err, errStr)
+			recordWorkerTimeout(repoCtx, err)
 			// Each index is written by exactly one worker. The partial
 			// typing requires the whole error to be the partial failure:
 			// a partial joined with any other failure is hard.
@@ -448,6 +449,14 @@ func (s *Syncer) publishMonotonicProgress(
 		Running:  true,
 		Progress: progress,
 	})
+}
+
+func repoResult(r RepoRef) RepoSyncResult {
+	host := r.PlatformHost
+	if host == "" {
+		host = "github.com"
+	}
+	return RepoSyncResult{Platform: repoPlatform(r), Owner: r.Owner, Name: r.Name, PlatformHost: host}
 }
 
 // RunOnce performs a single sync pass across all configured repos.
@@ -586,6 +595,7 @@ func (s *Syncer) runOnceWithSlot(
 		}
 	}()
 
+	ctx = withBackgroundResponseTimeout(ctx)
 	rateLimitSnapshotCtx := ctx
 	if bypassNextSyncAfter {
 		ctx = withRepositoryFeatureCooldownBypass(
@@ -625,6 +635,7 @@ func (s *Syncer) runOnceWithSlot(
 	archivedBypassEligibility := s.repoEligibility(
 		selectRepos(repos, bypassRepos), nil,
 	)
+	ctx = withDrainTimeouts(ctx)
 	repos = s.reconcileArchivedRepos(
 		ctx,
 		repos,
@@ -647,16 +658,7 @@ func (s *Syncer) runOnceWithSlot(
 	work := make(chan repoWork)
 	results := make([]RepoSyncResult, total)
 	for i, r := range repos {
-		host := r.PlatformHost
-		if host == "" {
-			host = "github.com"
-		}
-		results[i] = RepoSyncResult{
-			Platform:     repoPlatform(r),
-			Owner:        r.Owner,
-			Name:         r.Name,
-			PlatformHost: host,
-		}
+		results[i] = repoResult(r)
 	}
 
 	if rateLimitSnapshotCtx.Err() == nil {
@@ -707,6 +709,7 @@ func (s *Syncer) runOnceWithSlot(
 		})
 	}
 
+	var deferred []repoWork
 dispatch:
 	for i, r := range repos {
 		bucket, err := s.bucketKeyForRepo(r, false)
@@ -744,11 +747,26 @@ dispatch:
 			break dispatch
 		}
 		item := repoWork{index: i, repo: r}
+		if hostTimedOut(ctx, r) {
+			deferred = append(deferred, item)
+			continue
+		}
 		select {
 		case work <- item:
 		case <-ctx.Done():
 			canceled.Store(true)
 			break dispatch
+		}
+	}
+	for _, item := range deferred {
+		if ctx.Err() != nil {
+			canceled.Store(true)
+			break
+		}
+		select {
+		case work <- item:
+		case <-ctx.Done():
+			canceled.Store(true)
 		}
 	}
 	close(work)
@@ -774,6 +792,7 @@ dispatch:
 		s.drainPendingCommentSyncs(ctx, eligibleBuckets)
 	}
 	if !canceled.Load() && ctx.Err() == nil {
+		s.recordDrainTimeouts(ctx, state, results)
 		s.finishSyncPass(pass)
 	}
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync/atomic"
 
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
@@ -43,12 +44,21 @@ func (s *Syncer) convertPendingGitHubRepositories(ctx context.Context) {
 		slog.Warn("list pending github repository conversions", "err", err)
 		return
 	}
+	// The first timeout on a host skips that host's remaining conversions;
+	// they stay pending for the next pass.
+	timeouts := make(map[string]*atomic.Pointer[error])
 	for _, repo := range pending {
 		if ctx.Err() != nil {
 			return
 		}
+		first := timeouts[repo.PlatformHost]
+		if first == nil {
+			first = new(atomic.Pointer[error])
+			timeouts[repo.PlatformHost] = first
+		}
 		id, found, err := s.ResolveRepositoryNodeID(
-			ctx, repo.PlatformHost, repo.Owner, repo.Name, repo.NodeID,
+			context.WithValue(ctx, repoResponseTimeoutKey{}, first),
+			repo.PlatformHost, repo.Owner, repo.Name, repo.NodeID,
 		)
 		if errors.Is(err, ErrNoGitHubFetcher) {
 			continue

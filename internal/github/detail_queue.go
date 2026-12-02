@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"go.kenn.io/forge/internal/db"
@@ -53,6 +54,9 @@ func (s *Syncer) drainDetailQueue(
 	for _, qi := range queue {
 		repo, ok := s.trackedRepoByIdentity(qi.Platform, qi.RepoOwner, qi.RepoName, qi.PlatformHost)
 		if !ok || repo.Archived {
+			continue
+		}
+		if first, ok := withDrainRepoTimeout(ctx, repo).Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error]); ok && first.Load() != nil {
 			continue
 		}
 		bucket, err := s.bucketKeyForRepo(repo, false)
@@ -135,6 +139,7 @@ func (s *Syncer) drainDetailQueue(
 			repo.Name = qi.RepoName
 			repo.PlatformHost = host
 		}
+		ctx = withDrainRepoTimeout(ctx, repo)
 		// The queue was built before the pass ran, so it can hold items
 		// for a repository the pass just published as archived. Detail
 		// work is live syncing; archived repos hydrate through the

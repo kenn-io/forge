@@ -232,7 +232,7 @@ func (s *Syncer) drainRelayQueue(ctx context.Context, queue *relayQueue) {
 			if !s.SyncEnabled() {
 				continue
 			}
-			err := s.refreshRelayHint(WithSyncBudget(ctx), hint)
+			err := s.refreshRelayHint(WithSyncBudget(withBackgroundResponseTimeout(ctx)), hint)
 			if err != nil && ctx.Err() == nil && !isReportedGitAccessFailure(err) {
 				slog.Warn("relay refresh failed", "repository_id", hint.RepositoryID, "target", hint.Target, "number", hint.Number, "err", err)
 			}
@@ -324,7 +324,7 @@ func (s *Syncer) refreshRelayHint(ctx context.Context, hint activityrelay.Hint) 
 		if budget := s.hosts().budgets[bucket]; budget != nil && !budget.CanSpend(cost) {
 			return nil
 		}
-		err = s.syncRepo(ctx, repo)
+		err = s.syncRepo(withDrainRepoTimeout(withDrainTimeouts(ctx), repo), repo)
 	case activityrelay.RepositoryRefs:
 		if budget := s.hosts().budgets[bucket]; budget != nil && !budget.CanSpend(cost) {
 			return nil

@@ -2,6 +2,9 @@ package github
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"sync/atomic"
@@ -15,7 +18,15 @@ type (
 	archiveSyncBudgetKey                 struct{}
 	archiveAttemptAllowanceKey           struct{}
 	archiveProviderAttemptReservationKey struct{}
+	backgroundResponseTimeoutKey         struct{}
+	repoResponseTimeoutKey               struct{}
 )
+
+var backgroundResponseTimeout = 2 * time.Minute
+
+func withBackgroundResponseTimeout(ctx context.Context) context.Context {
+	return context.WithValue(ctx, backgroundResponseTimeoutKey{}, true)
+}
 
 // archiveAttemptAllowance is a shared, mutable counter of the provider capacity
 // an admitted archive request is still allowed to consume. Headerless providers
@@ -262,9 +273,6 @@ func (e *syncBudgetExhaustedError) Unwrap() error {
 }
 
 func WrapSyncBudgetTransport(base http.RoundTripper, budget *SyncBudget) http.RoundTripper {
-	if budget == nil {
-		return base
-	}
 	return &budgetTransport{base: base, budget: budget}
 }
 
@@ -285,10 +293,15 @@ func archiveAttemptProviderReserved(ctx context.Context) bool {
 func (t *budgetTransport) RoundTrip(
 	req *http.Request,
 ) (*http.Response, error) {
+	if first, ok := req.Context().Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error]); ok {
+		if err := first.Load(); err != nil {
+			return nil, fmt.Errorf("skipped after earlier timeout: %w", *err)
+		}
+	}
 	if !ConsumeArchiveAttemptAllowance(req.Context()) {
 		return nil, platform.ErrArchiveAttemptBudget
 	}
-	counted := IsSyncBudgetContext(req.Context())
+	counted := t.budget != nil && IsSyncBudgetContext(req.Context())
 	archive := IsArchiveSyncBudgetContext(req.Context())
 	if archive && archiveAttemptProviderReserved(req.Context()) {
 		counted = false
@@ -309,9 +322,89 @@ func (t *budgetTransport) RoundTrip(
 			return nil, newSyncBudgetExhaustedError(resetAt)
 		}
 	}
-	resp, err := t.base.RoundTrip(req)
+	resp, err := roundTripWithBackgroundTimeout(t.base, req)
 	if counted && resp != nil && resp.StatusCode == http.StatusNotModified {
 		t.budget.refundKind(window, 1, kind)
 	}
 	return resp, err
+}
+
+// backgroundCredentialSource bounds token lookup independently of each wire attempt.
+type backgroundCredentialSource struct{ platform.CredentialSource }
+
+func (s backgroundCredentialSource) Token(ctx context.Context) (string, error) {
+	if ctx.Value(backgroundResponseTimeoutKey{}) == nil {
+		return s.CredentialSource.Token(ctx)
+	}
+	if first, ok := ctx.Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error]); ok {
+		if err := first.Load(); err != nil {
+			return "", fmt.Errorf("skipped after earlier timeout: %w", *err)
+		}
+	}
+	bounded, cancel := context.WithTimeout(ctx, backgroundResponseTimeout)
+	defer cancel()
+	token, err := s.CredentialSource.Token(bounded)
+	if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+		recordRepoResponseTimeout(ctx, err)
+	}
+	return token, err
+}
+
+func boundedCredentialSource(source platform.CredentialSource) platform.CredentialSource {
+	if source == nil {
+		return nil
+	}
+	return backgroundCredentialSource{source}
+}
+
+func roundTripWithBackgroundTimeout(base http.RoundTripper, req *http.Request) (*http.Response, error) {
+	if req.Context().Value(backgroundResponseTimeoutKey{}) == nil {
+		return base.RoundTrip(req)
+	}
+	ctx, cancel := context.WithCancel(req.Context())
+	resp, err := platform.DoWithHeaderTimeout(base.RoundTrip, req.WithContext(ctx), backgroundResponseTimeout, "provider")
+	if err != nil {
+		cancel()
+		if req.Context().Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+			recordRepoResponseTimeout(req.Context(), err)
+		}
+		return nil, err
+	}
+	resp.Body = &backgroundResponseBody{ReadCloser: resp.Body, cancel: cancel, timeout: backgroundResponseTimeout, ctx: req.Context()}
+	return resp, nil
+}
+
+// backgroundResponseBody bounds each wait for body bytes, not the time spent
+// processing them, so a page that continues to arrive can take any length.
+type backgroundResponseBody struct {
+	io.ReadCloser
+	cancel   context.CancelFunc
+	timeout  time.Duration
+	ctx      context.Context
+	timedOut atomic.Bool
+}
+
+func (b *backgroundResponseBody) Read(p []byte) (int, error) {
+	wait := time.AfterFunc(b.timeout, func() {
+		b.timedOut.Store(true)
+		b.cancel()
+	})
+	n, err := b.ReadCloser.Read(p)
+	wait.Stop()
+	if b.timedOut.Load() && err != nil && !errors.Is(err, io.EOF) {
+		err = fmt.Errorf("no provider response body data within %s: %w", b.timeout, context.DeadlineExceeded)
+		recordRepoResponseTimeout(b.ctx, err)
+	}
+	return n, err
+}
+
+func recordRepoResponseTimeout(ctx context.Context, err error) {
+	if first, ok := ctx.Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error]); ok {
+		first.CompareAndSwap(nil, &err)
+	}
+}
+
+func (b *backgroundResponseBody) Close() error {
+	b.cancel()
+	return b.ReadCloser.Close()
 }

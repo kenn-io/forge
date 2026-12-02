@@ -56,7 +56,7 @@ func (s *Syncer) reconcileArchivedRepos(
 			skipped = append(skipped, repo.Owner+"/"+repo.Name)
 			continue
 		}
-		resolved, repoID, snapshot, err := s.reconcileRepoIdentityObservation(ctx, repo, true)
+		resolved, repoID, snapshot, err := s.reconcileRepoIdentityObservation(withDrainRepoTimeout(ctx, repo), repo, true)
 		if err != nil {
 			slog.Debug("archived repo metadata refresh failed",
 				"repo", repo.Owner+"/"+repo.Name, "err", err,
@@ -76,6 +76,7 @@ func (s *Syncer) reconcileArchivedRepos(
 					)
 				}
 			}
+			s.recordRepoSync(resolved, nil)
 			skipped = append(skipped, repo.Owner+"/"+repo.Name)
 			continue
 		}
@@ -155,6 +156,7 @@ func (s *Syncer) reconcileRepoIdentityObservation(
 		// keep syncing must see the value that was actually published.
 		authoritative = published
 	}
+	promoteDrainRepoTimeout(ctx, authoritative)
 	if err := s.reconcileArchiveRepositoryIfNeeded(
 		ctx, previousID, entry.Repository.ID,
 	); err != nil {
@@ -189,7 +191,9 @@ func (s *Syncer) reconcileArchiveRepositoryIfNeeded(
 	for _, trackedRepo := range tracked {
 		refs = append(refs, platformRepoRef(trackedRepo))
 	}
-	if _, err := s.archiveLifecycle.EnsureConfigured(ctx, refs); err != nil {
+	// Archive setup may query every tracked repository, not just this one.
+	archiveCtx := context.WithValue(ctx, repoResponseTimeoutKey{}, struct{}{})
+	if _, err := s.archiveLifecycle.EnsureConfigured(archiveCtx, refs); err != nil {
 		return fmt.Errorf("reconcile archive repository replacement: %w", err)
 	}
 	s.WakeArchive()

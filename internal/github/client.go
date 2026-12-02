@@ -268,7 +268,7 @@ func NewClient(
 		options.readIdentity,
 	)
 	authRT := platform.AuthTransport{
-		Source:              source,
+		Source:              boundedCredentialSource(source),
 		Base:                readBase,
 		SetHeader:           platform.BearerAuthHeader,
 		RetryOnUnauthorized: true,

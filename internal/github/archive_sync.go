@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cenkalti/backoff/v7"
@@ -189,7 +190,7 @@ func (s *Syncer) Admit(
 		}
 		return archive.AdmissionResult{RetryAt: &retryAt, Detail: "archive surplus budget unavailable"}, nil
 	}
-	requestCtx := WithArchiveSyncBudget(ctx)
+	requestCtx := withBackgroundResponseTimeout(WithArchiveSyncBudget(ctx))
 	completeGitealikeMR := itemType == db.ArchiveItemTypeMergeRequest &&
 		(ref.Platform == platform.KindGitea || ref.Platform == platform.KindForgejo)
 	if !completeGitealikeMR {
@@ -318,8 +319,23 @@ func (s *Syncer) ArchiveItemSyncCost(kind platform.Kind, itemType db.ArchiveItem
 
 // SyncArchiveItem runs archive hydration through the canonical live item
 // sync. The caller has already acquired archive admission, and the archive
-// budget context it returned meters every request the sync makes.
+// budget context it returned meters every request the sync makes. A provider
+// response timeout that optional reads swallow is returned so the item retries.
 func (s *Syncer) SyncArchiveItem(
+	ctx context.Context,
+	ref platform.RepoRef,
+	itemType db.ArchiveItemType,
+	number int,
+) (archive.ItemSyncResult, error) {
+	first := &atomic.Pointer[error]{}
+	result, err := s.syncArchiveItem(context.WithValue(ctx, repoResponseTimeoutKey{}, first), ref, itemType, number)
+	if timeout := first.Load(); timeout != nil && err == nil {
+		err = *timeout
+	}
+	return result, err
+}
+
+func (s *Syncer) syncArchiveItem(
 	ctx context.Context,
 	ref platform.RepoRef,
 	itemType db.ArchiveItemType,

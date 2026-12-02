@@ -2196,3 +2196,75 @@ var (
 	_ platform.RepositoryReader       = (*blockingPriorityProvider)(nil)
 	_ platform.IssueReader            = (*heldArchiveProvider)(nil)
 )
+
+func TestArchiveHydrationRetriesCheckRunTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		err         error
+		wantTimeout bool
+	}{
+		{name: "timeout", err: context.DeadlineExceeded, wantTimeout: true},
+		{name: "server error", err: errors.New("server error")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			database := dbtest.Open(t)
+			now := time.Date(2026, 8, 4, 12, 0, 0, 0, time.UTC)
+			ref := platform.RepoRef{Platform: platform.KindGitHub, Host: "github.com", Owner: "acme", Name: "widget", RepoPath: "acme/widget"}
+			item := buildOpenPR(7, now.Add(-time.Hour))
+			item.State = new("closed")
+			item.ClosedAt = makeTimestamp(now.Add(-time.Hour))
+			var calls atomic.Int32
+			client := &archivePageMockClient{
+				mockClient: &mockClient{singlePR: item, listCheckRunsForRefFn: func(ctx context.Context, _, _, _ string) ([]*gh.CheckRun, error) {
+					calls.Add(1)
+					if tc.wantTimeout {
+						recordRepoResponseTimeout(ctx, tc.err)
+					}
+					return nil, tc.err
+				}},
+				listInventoryIssuesPageFn: func(context.Context, string, string, string, string, string) ([]*gh.Issue, string, bool, error) {
+					return nil, "", true, nil
+				},
+				listInventoryPullRequestsPageFn: func(context.Context, string, string, string, int) ([]*gh.PullRequest, bool, error) {
+					return []*gh.PullRequest{item}, false, nil
+				},
+			}
+			tracker := NewPlatformRateTracker(database, "github", "github.com", "host", "rest")
+			tracker.UpdateFromRate(Rate{Limit: 5000, Remaining: 4999, Reset: now.Add(time.Minute)})
+			syncer := NewSyncer(map[string]Client{"github.com": client}, database, nil, []RepoRef{{Platform: ref.Platform, PlatformHost: ref.Host, Owner: ref.Owner, Name: ref.Name}}, time.Hour, map[string]*RateTracker{"github.com": tracker}, testBudget(5000))
+			syncer.now = func() time.Time { return now }
+			t.Cleanup(syncer.Stop)
+			service, err := archive.NewService(database, syncer.clients, syncer, syncer, nil, archiveLifecycleClock{now: func() time.Time { return now }})
+			require.NoError(t, err)
+			requireEnsureConfigured(t, service, []platform.RepoRef{ref})
+			_, err = service.Start(t.Context(), []platform.RepoRef{ref})
+			require.NoError(t, err)
+			for range 2 {
+				require.NoError(t, service.RunEligible(t.Context()))
+			}
+			runErr := service.RunEligible(t.Context())
+			require.Positive(t, calls.Load())
+			repo, err := database.GetRepoByIdentity(t.Context(), platformdb.DBRepoIdentity(ref))
+			require.NoError(t, err)
+			require.NotNil(t, repo)
+			progress, err := database.GetDatasetProgress(t.Context(), repo.ID, db.ArchiveItemTypeMergeRequest, 7, db.ArchiveDatasetLookup)
+			require.NoError(t, err)
+			require.NotNil(t, progress)
+			if tc.wantTimeout {
+				require.ErrorIs(t, runErr, context.DeadlineExceeded)
+				assert.Equal(t, db.ArchiveDatasetProgressFailed, progress.Status)
+				assert.Nil(t, progress.CompletedAt)
+				if assert.NotNil(t, progress.LastErrorCode) {
+					assert.Equal(t, string(db.ArchiveErrorCodeTransient), *progress.LastErrorCode)
+				}
+				if assert.NotNil(t, progress.NextRetryAt) {
+					assert.True(t, progress.NextRetryAt.After(now))
+				}
+			} else {
+				require.NoError(t, runErr)
+				assert.Equal(t, db.ArchiveDatasetProgressComplete, progress.Status)
+				assert.NotNil(t, progress.CompletedAt)
+			}
+		})
+	}
+}

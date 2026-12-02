@@ -356,8 +356,8 @@ func TestAPIListActivitySinceOffsets(t *testing.T) {
 	cut := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 	at := cut.Add(time.Minute)
 	serverfake.SeedPR(t, database, "acme", "widget", 2, serverfake.WithSeedPRAuthor("Author"), serverfake.WithSeedPRTimes(at, at, at))
-	//nolint:forbidigo // Exercise a positive offset through query encoding.
-	for _, zone := range []*time.Location{time.FixedZone("+09:00", 9*60*60)} {
+	//nolint:forbidigo // Exercise both offsets through query encoding.
+	for _, zone := range []*time.Location{time.FixedZone("+09:00", 9*60*60), time.FixedZone("-05:00", -5*60*60)} {
 		since := cut.In(zone).Format(time.RFC3339)
 		t.Run(zone.String(), func(t *testing.T) {
 			for _, projection := range []generated.ListActivityQueryProjection{generated.ListActivityQueryProjectionFull, generated.ListActivityQueryProjectionCollapsed} {

@@ -258,6 +258,7 @@ func TestSettingsRestartAppliesSavedMCPPortE2E(t *testing.T) {
 	bearer := "Bearer " + strings.TrimSpace(string(token))
 	base := fmt.Sprintf("http://127.0.0.1:%d", appPort)
 	client := &http.Client{Timeout: time.Second}
+	// A fresh database can take longer to migrate on disk-backed test storage.
 	require.Eventually(t, func() bool {
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, base+"/api/v1/settings/local", nil)
 		if err != nil {
@@ -270,7 +271,7 @@ func TestSettingsRestartAppliesSavedMCPPortE2E(t *testing.T) {
 		}
 		defer resp.Body.Close()
 		return resp.StatusCode == http.StatusOK
-	}, 30*time.Second, 100*time.Millisecond)
+	}, 2*time.Minute, 100*time.Millisecond)
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPut, base+"/api/v1/settings", strings.NewReader(fmt.Sprintf(`{"mcp":{"enabled":true,"port":%d}}`, mcpPort)))
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/json")

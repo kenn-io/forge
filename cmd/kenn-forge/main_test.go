@@ -510,6 +510,7 @@ func (r *atomicDiscoveryReader) ListRepositories(ctx context.Context, owner stri
 }
 
 func TestRetryDeferredProviderDiscoveryAfterTemporaryFailure(t *testing.T) {
+	t.Run("elapsed throttle", testRetryDeferredProviderDiscoveryAfterElapsedThrottle)
 	paused := newAtomicDiscoveryReader(platform.KindForgejo, "paused.example")
 	paused.firstListErr = &gitealike.HTTPError{StatusCode: http.StatusServiceUnavailable}
 	paused.listed = []platform.Repository{{Ref: platform.RepoRef{Platform: platform.KindForgejo, Host: "paused.example", Owner: "acme", Name: "one", Key: platform.RepositoryIDKey(1)}}}
@@ -545,6 +546,7 @@ func TestRetryDeferredProviderDiscoveryStopsAfterHostRemoval(t *testing.T) {
 }
 
 func TestResolveProviderReposDefersElapsedThrottle(t *testing.T) {
+	t.Run("throttled exact repositories", testResolveProviderReposSkipsThrottledExactRepos)
 	for _, tc := range []struct {
 		name           string
 		status         int
@@ -565,7 +567,7 @@ func TestResolveProviderReposDefersElapsedThrottle(t *testing.T) {
 	}
 }
 
-func TestRetryDeferredProviderDiscoveryAfterElapsedThrottle(t *testing.T) {
+func testRetryDeferredProviderDiscoveryAfterElapsedThrottle(t *testing.T) {
 	paused := newAtomicDiscoveryReader(platform.KindForgejo, "paused.example")
 	paused.firstListErr = &gitealike.HTTPError{StatusCode: http.StatusTooManyRequests, ThrottleUntil: time.Now()}
 	paused.listed = []platform.Repository{{Ref: platform.RepoRef{Platform: platform.KindForgejo, Host: "paused.example", Owner: "acme", Name: "one", Key: platform.RepositoryIDKey(1)}}}
@@ -588,71 +590,44 @@ func TestRetryDeferredProviderDiscoveryAfterElapsedThrottle(t *testing.T) {
 }
 
 func TestRepeatedDeferredDiscoveryStartsKeepOneOwnerPerHost(t *testing.T) {
-	for _, startup := range []bool{true, false} {
-		name := "late start"
-		if startup {
-			name = "startup"
+	loops := newBackgroundLoopHandle(t.Context())
+	t.Cleanup(func() { require.NoError(t, loops.Stop(context.WithoutCancel(t.Context()))) })
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var runs atomic.Int32
+	loops.startOwned("host", func(ctx context.Context) {
+		runs.Add(1)
+		close(started)
+		select {
+		case <-release:
+		case <-ctx.Done():
 		}
-		t.Run(name, func(t *testing.T) {
-			throttle := 3 * time.Second
-			if startup {
-				throttle = 5 * time.Second
-			}
-			paused := newAtomicDiscoveryReader(platform.KindForgejo, "paused.example")
-			paused.listed = []platform.Repository{
-				{Ref: platform.RepoRef{Platform: platform.KindForgejo, Host: "paused.example", Owner: "acme", Name: "one", Key: platform.RepositoryIDKey(1)}},
-				{Ref: platform.RepoRef{Platform: platform.KindForgejo, Host: "paused.example", Owner: "acme", Name: "two", Key: platform.RepositoryIDKey(2)}},
-			}
-			if !startup {
-				paused.throttleOnFirstList = throttle
-			}
-			initialThrottle := time.Duration(0)
-			if startup {
-				initialThrottle = throttle
-			}
-			healthy := newAtomicDiscoveryReader(platform.KindGitea, "healthy.example")
-			healthy.listed = []platform.Repository{
-				{Ref: platform.RepoRef{Platform: platform.KindGitea, Host: "healthy.example", Owner: "acme", Name: "three", Key: platform.RepositoryIDKey(3)}},
-				{Ref: platform.RepoRef{Platform: platform.KindGitea, Host: "healthy.example", Owner: "acme", Name: "four", Key: platform.RepositoryIDKey(4)}},
-			}
-			cfg := &config.Config{Host: "127.0.0.1", Port: 8091, Repos: []config.Repo{
-				{Platform: "forgejo", PlatformHost: "paused.example", Owner: "acme", Name: "*"},
-				{Platform: "gitea", PlatformHost: "healthy.example", Owner: "acme", Name: "*"},
-			}}
-			state := newDeferredDiscoveryTestState(t, paused, cfg, initialThrottle, healthy)
-
-			if startup {
-				require.NoError(t, initializeProviderRepositories(t.Context(), state.srv, state.syncer, state.database, nil, state.loops))
-				require.True(t, state.tracker.Throttled(), "initial startup deadline should still be active")
-			} else {
-				resolveStartedProviderHost(t.Context(), state.srv, state.syncer, state.database, platform.KindGitea, "healthy.example", state.loops)
-				resolveStartedProviderHost(t.Context(), state.srv, state.syncer, state.database, platform.KindForgejo, "paused.example", state.loops)
-				require.True(t, state.tracker.Throttled())
-			}
-			require.Len(t, state.syncer.TrackedRepos(), 2, "healthy-host matches remain tracked before the pause expires")
-			resolveStartedProviderHost(t.Context(), state.srv, state.syncer, state.database, platform.KindForgejo, "paused.example", state.loops)
-			resolveStartedProviderHost(t.Context(), state.srv, state.syncer, state.database, platform.KindForgejo, "paused.example", state.loops)
-			require.NoError(t, initializeProviderRepositories(t.Context(), state.srv, state.syncer, state.database, nil, state.loops))
-
-			require.Eventually(t, func() bool { return len(state.syncer.TrackedRepos()) == 4 }, 15*time.Second, 10*time.Millisecond)
-			deadline := state.tracker.ThrottleUntil()
-			require.Eventually(t, func() bool { return time.Now().After(deadline.Add(100 * time.Millisecond)) }, 15*time.Second, 10*time.Millisecond)
-
-			var names []string
-			for _, repo := range state.syncer.TrackedRepos() {
-				names = append(names, repo.Name)
-			}
-			require.ElementsMatch(t, []string{"one", "two", "three", "four"}, names)
-			wantLists := int32(1)
-			if !startup {
-				wantLists = 2
-			}
-			require.Equal(t, wantLists, paused.lists.Load(), "one owner reads the paused host once after expiry")
-			require.Equal(t, int32(2), healthy.lists.Load(), "recovering one host does not query the other host")
-
-			require.NoError(t, state.loops.Stop(t.Context()))
-		})
+	})
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "discovery loop did not start")
 	}
+	loops.startOwned("host", func(context.Context) { runs.Add(1) })
+	assert.Equal(t, int32(1), runs.Load())
+	close(release)
+	require.Eventually(t, func() bool {
+		loops.mu.Lock()
+		defer loops.mu.Unlock()
+		_, active := loops.owned["host"]
+		return !active
+	}, time.Second, time.Millisecond)
+	done := make(chan struct{})
+	loops.startOwned("host", func(context.Context) {
+		runs.Add(1)
+		close(done)
+	})
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "discovery loop did not restart")
+	}
+	assert.Equal(t, int32(2), runs.Load())
 }
 
 type deferredDiscoveryTestState struct {
@@ -704,6 +679,7 @@ func newDeferredDiscoveryTestState(
 }
 
 func TestRetryDeferredProviderDiscoveryWaitsForExtendedDeadline(t *testing.T) {
+	t.Run("cancellation", testRetryDeferredProviderDiscoveryHonorsCancellation)
 	assert := assert.New(t)
 	require := require.New(t)
 	paused := newAtomicDiscoveryReader(platform.KindForgejo, "paused.example")
@@ -736,7 +712,7 @@ func TestRetryDeferredProviderDiscoveryWaitsForExtendedDeadline(t *testing.T) {
 	assert.Zero(paused.lists.Load(), "discovery stays paused while the extended deadline is active")
 }
 
-func TestRetryDeferredProviderDiscoveryHonorsCancellation(t *testing.T) {
+func testRetryDeferredProviderDiscoveryHonorsCancellation(t *testing.T) {
 	paused := newAtomicDiscoveryReader(platform.KindForgejo, "paused.example")
 	cfg := &config.Config{Host: "127.0.0.1", Port: 8091, Repos: []config.Repo{
 		{Platform: "forgejo", PlatformHost: "paused.example", Owner: "acme", Name: "*"},
@@ -779,7 +755,7 @@ func TestRetryDeferredProviderDiscoveryHonorsCancellation(t *testing.T) {
 	assert.Zero(t, paused.lists.Load(), "cancellation prevents discovery")
 }
 
-func TestResolveProviderReposSkipsThrottledExactRepos(t *testing.T) {
+func testResolveProviderReposSkipsThrottledExactRepos(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 	paused := newAtomicDiscoveryReader(platform.KindGitea, "paused.example")

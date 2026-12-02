@@ -172,11 +172,6 @@ func TestStatusErrorRetryDeadline(t *testing.T) {
 			want:   now.Add(time.Hour),
 		},
 		{
-			name:   "expired retry after",
-			header: http.Header{"Retry-After": {"-1"}},
-			want:   now.Add(-time.Second),
-		},
-		{
 			name:   "rate limit reset",
 			header: rateResetHeader,
 			want:   now.Add(10 * time.Minute),

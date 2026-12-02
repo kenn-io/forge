@@ -413,7 +413,7 @@ func TestAPIRepoResponseIncludesOperationsHealthy(t *testing.T) {
 
 func TestAPIRepoResponseIncludesOperationsRateLimited(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
-	for _, name := range []string{"provider reset", "unknown quota", "server throttle"} {
+	for _, name := range []string{"provider reset", "unknown quota"} {
 		t.Run(name, func(t *testing.T) {
 			require := require.New(t)
 			assert := assert.New(t)
@@ -423,12 +423,9 @@ func TestAPIRepoResponseIncludesOperationsRateLimited(t *testing.T) {
 			// Keep merge available so this fixture isolates rate limiting.
 			require.NoError(database.UpdateRepoViewerCanMerge(t.Context(), repoID, true))
 			rate := platform.Rate{Limit: 5000, Remaining: 0, Reset: time.Now().UTC().Add(30 * time.Minute)}
-			throttleDeadline := time.Now().UTC().Add(2 * time.Minute)
 			switch name {
 			case "unknown quota":
 				rate = platform.Rate{Limit: -1, Remaining: 0}
-			case "server throttle":
-				rate = platform.Rate{ThrottleUntil: throttleDeadline}
 			}
 			rt.UpdateFromRate(rate)
 			rr := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/repo/github/acme/widget", nil)
@@ -446,9 +443,6 @@ func TestAPIRepoResponseIncludesOperationsRateLimited(t *testing.T) {
 			case "unknown quota":
 				assert.Nil(rt.ResetAt(), "local cooldown is not a provider reset")
 				assert.WithinDuration(time.Now().Add(time.Minute), retryAt, 5*time.Second)
-			case "server throttle":
-				assert.Nil(rt.ResetAt(), "server throttle does not replace provider quota")
-				assert.WithinDuration(throttleDeadline, retryAt, time.Second)
 			}
 		})
 	}

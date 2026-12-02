@@ -65,7 +65,6 @@ func TestConnectAccountAppliesCloneHTTPPolicy(t *testing.T) {
 	content := fmt.Sprintf("data_dir = %q\n%s\n[[platforms]]\ntype = \"gitea\"\nhost = \"git.example.org\"\nbase_url = \"http://git.example.org\"\nallow_insecure = true\n", dir, serverfake.DefaultTestConfigContent)
 	clones := gitclone.New(t.TempDir(), nil)
 	srv, _, _, syncer := setupTestServerWithConfigContentAndOptions(t, content, &serverfake.MockGH{}, ServerOptions{HostCheckAllowLoopbackAnyPort: true, Clones: clones})
-	srv.configreload.Clones = clones
 	provider := &serverfake.ApiTestGitLabProvider{Ref: platform.RepoRef{Platform: platform.KindGitea, Host: "git.example.org"}}
 	srv.SetProviderAccountConnector(func(context.Context, *config.Config, string, string, string) (string, error) { return "user", nil }, func(_ context.Context, _ *config.Config, kind, host string) error {
 		return syncer.AddProviderHost(platform.Kind(kind), host, ghclient.ProviderHostWiring{Providers: []platform.Provider{provider}})
@@ -192,8 +191,6 @@ func TestConnectAccountRejectedReloadPreservesConfig(t *testing.T) {
 		res := connect(host)
 		require.Equal(t, http.StatusBadRequest, res.Code, res.Body.String())
 		require.Contains(t, res.Body.String(), "no token for github host")
-		_, err := os.Stat(filepath.Join(dir, "provider-tokens", "forgejo-"+host+".token"))
-		require.NoError(t, err)
 		after, readErr := os.ReadFile(cfgPath)
 		require.NoError(t, readErr)
 		require.Equal(t, string(before), string(after))

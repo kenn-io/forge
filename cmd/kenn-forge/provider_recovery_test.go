@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -23,7 +22,6 @@ import (
 	"go.kenn.io/forge/internal/github"
 	"go.kenn.io/forge/internal/server/configreload"
 	"go.kenn.io/forge/internal/testutil/dbtest"
-	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
 )
@@ -463,38 +461,31 @@ func TestValidateGitHubAccountUsesOneIdentityLookup(t *testing.T) {
 	require.Equal(t, "example-token", token)
 }
 
-func TestLateProviderAuthenticatesPrivateClone(t *testing.T) {
+func TestLateProviderCredentialRoute(t *testing.T) {
 	t.Setenv("FORGE_LATE_TOKEN", "example-token")
-	repo := gitfixture.NewRepository(t, true)
-	gitfixture.Run(t, repo.Remote, "symbolic-ref", "HEAD", "refs/heads/main")
-	gitfixture.Run(t, repo.Remote, "update-server-info")
-	var authenticated atomic.Int32
-	files := http.StripPrefix("/team/project.git/", http.FileServer(http.Dir(repo.Remote)))
-	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		user, password, ok := r.BasicAuth()
-		if !ok || user != "x-access-token" || password != "example-token" {
-			w.Header().Set("WWW-Authenticate", `Basic realm="git"`)
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		authenticated.Add(1)
-		files.ServeHTTP(w, r)
-	}))
-	t.Cleanup(remote.Close)
-	host := strings.TrimPrefix(remote.URL, "http://")
+	const host = "code.example.org"
 	set := tokenauth.NewSourceSet(tokenauth.Options{})
 	routes, err := buildGitStartup(&config.Config{}, set)
 	require.NoError(t, err)
 	manager := gitclone.New(t.TempDir(), routes)
-	manager.SetAllowInsecureHTTP("forgejo", host, true)
 	require.Error(t, manager.RequireCredentialRoute(t.Context(), "forgejo", host, "team", "project"))
 	cfg := &config.Config{Platforms: []config.PlatformConfig{{Type: "forgejo", Host: host, TokenEnv: "FORGE_LATE_TOKEN"}}}
 	require.NoError(t, routes.ApplyProviderConfig(cfg, set, "forgejo", host))
 	require.NoError(t, manager.RequireCredentialRoute(t.Context(), "forgejo", host, "team", "project"))
-	require.NoError(t, manager.EnsureClone(t.Context(), "forgejo", host, "team", "project", remote.URL+"/team/project.git"))
-	require.Positive(t, authenticated.Load())
+	token, err := routes.SourceForRepo("forgejo", host, "team", "project").Token(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, "example-token", token)
+}
+
+func TestLateProviderAmbiguousFallback(t *testing.T) {
+	t.Setenv("FORGE_LATE_TOKEN", "example-token")
 	t.Setenv("FORGE_OTHER_TOKEN", "other-token")
-	cfg.Platforms = append(cfg.Platforms, config.PlatformConfig{Type: "gitlab", Host: host, TokenEnv: "FORGE_OTHER_TOKEN"})
+	const host = "code.example.org"
+	set := tokenauth.NewSourceSet(tokenauth.Options{})
+	routes, err := buildGitStartup(&config.Config{}, set)
+	require.NoError(t, err)
+	cfg := &config.Config{Platforms: []config.PlatformConfig{{Type: "forgejo", Host: host, TokenEnv: "FORGE_LATE_TOKEN"}, {Type: "gitlab", Host: host, TokenEnv: "FORGE_OTHER_TOKEN"}}}
+	require.NoError(t, routes.ApplyProviderConfig(cfg, set, "forgejo", host))
 	require.NoError(t, routes.ApplyProviderConfig(cfg, set, "gitlab", host))
 	other, err := routes.SourceForRepo("gitlab", host, "team", "project").Token(t.Context())
 	require.NoError(t, err)

@@ -2,7 +2,6 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/sv
 import { Effect, Layer } from "effect";
 import type { ComponentProps } from "svelte";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
-import { previewRepos } from "../../api/generated/repositories/repositories.js";
 import { GeneratedProblemResponse } from "../../api/runtime.js";
 import { DEFAULT_TERMINAL_SETTINGS } from "../../api/types.js";
 import type { RepoPreviewResponse } from "../../stores/settings-workflow.js";
@@ -134,14 +133,7 @@ describe("RepoImportModal", () => {
       detail: "No credential",
       details: { provider: "forgejo", platformHost: "code.example.org" },
     };
-    const failure = await previewRepos(
-      { owner: "", pattern: "example/*" },
-      {
-        fetch: async () => Response.json(problem, { status: 400 }),
-      },
-    ).catch((error: unknown) => error);
-    expect(failure).toBeInstanceOf(GeneratedProblemResponse);
-    preview.mockRejectedValue(failure);
+    preview.mockRejectedValue(new GeneratedProblemResponse(problem, Response.json(problem, { status: 400 })));
     renderRepoImportModal({ open: true, onClose: vi.fn(), onImported: vi.fn() });
     await fireEvent.input(screen.getByLabelText("Repository pattern"), { target: { value: "example/*" } });
     await fireEvent.click(screen.getByRole("button", { name: "Preview" }));

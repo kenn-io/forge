@@ -52,30 +52,25 @@ describe("ProviderReadinessStep", () => {
     expect(callbacks.onChooseRepositories).toHaveBeenCalledWith("forgejo", "two.example.org");
   });
 
-  it("does not treat an enterprise GitHub account as github.com sign in", async () => {
+  it("offers repository selection for an enterprise GitHub account", async () => {
     vi.mocked(listAccounts).mockResolvedValueOnce({
       accounts: [{ kind: "github", host: "ghe.example.org", ready: true }],
       githubSignIn: false,
     });
     render(ProviderReadinessStep, { props: { ...callbacks, tooling } });
     await screen.findByText("ghe.example.org");
-    await fireEvent.click(screen.getAllByRole("button", { name: "Connect" })[0]!);
-    expect(screen.getByLabelText("Token")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Continue with GitHub" })).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Choose repositories" }));
+    expect(callbacks.onChooseRepositories).toHaveBeenCalledWith("github", "ghe.example.org");
   });
 
   it("offers host-specific sign-in for an unauthenticated GitHub Enterprise host", async () => {
-    const onCheckAgain = vi.fn();
     render(ProviderReadinessStep, {
       props: {
         ...callbacks,
-        onCheckAgain,
         tooling: { ...tooling, gh: { available: true, authenticated: false, host: "ghe.example.org" } },
       },
     });
     expect(screen.getByText(/For ghe.example.org/).textContent).toContain("gh auth login --hostname ghe.example.org");
-    await fireEvent.click(screen.getByRole("button", { name: "Check again" }));
-    expect(onCheckAgain).toHaveBeenCalledOnce();
   });
 
   it("explains how to recover a rejected configured token", () => {

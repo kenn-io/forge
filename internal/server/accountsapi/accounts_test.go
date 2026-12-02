@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -36,67 +37,55 @@ func accountRequest(t *testing.T, mux *http.ServeMux, method, path, body string)
 }
 
 func TestConnectAccountTokenAndLiveHost(t *testing.T) {
-	dir := t.TempDir()
-	ready := false
-	h := &Handler{
-		List: func() ([]Account, string) {
-			return []Account{{Kind: "forgejo", Host: "code.example.org", Ready: ready}}, dir
-		},
-		Validate: func(_ context.Context, _, _, token string) (string, error) {
-			if token != "valid-token" {
-				return "", errors.New("rejected")
+	for _, tc := range []struct{ kind, host string }{{"forgejo", "code.example.org"}, {"github", "github.com"}} {
+		t.Run(tc.kind, func(t *testing.T) {
+			dir := t.TempDir()
+			ready := false
+			h := &Handler{
+				List: func() ([]Account, string) { return []Account{{Kind: tc.kind, Host: tc.host, Ready: ready}}, dir },
+				Validate: func(_ context.Context, kind, host, token string) (string, error) {
+					require.Equal(t, tc.kind, kind)
+					require.Equal(t, tc.host, host)
+					if token != "valid-token" {
+						return "", errors.New("rejected")
+					}
+					return "user", nil
+				},
+				Connect: func(_ context.Context, _, _, path string) error {
+					require.Equal(t, filepath.Join(dir, "provider-tokens", tc.kind+"-"+tc.host+".token"), path)
+					return nil
+				},
 			}
-			return "user", nil
-		},
-		Connect: func(_ context.Context, _, _, path string) error {
-			require.Equal(t, filepath.Join(dir, "provider-tokens", "forgejo-code.example.org.token"), path)
-			return nil
-		},
+			mux := accountMux(h)
+			body := func(token string) string {
+				return fmt.Sprintf(`{"kind":%q,"host":%q,"token":%q}`, tc.kind, tc.host, token)
+			}
+			res := accountRequest(t, mux, http.MethodPost, "/accounts", body("bad"))
+			require.Equal(t, http.StatusBadRequest, res.Code)
+			_, err := os.Stat(filepath.Join(dir, "provider-tokens"))
+			require.True(t, os.IsNotExist(err))
+			for range 2 {
+				res = accountRequest(t, mux, http.MethodPost, "/accounts", body("valid-token"))
+				require.Equal(t, http.StatusOK, res.Code)
+				require.NotContains(t, res.Body.String(), "valid-token")
+			}
+			path := filepath.Join(dir, "provider-tokens", tc.kind+"-"+tc.host+".token")
+			data, err := os.ReadFile(path)
+			require.NoError(t, err)
+			require.Equal(t, "valid-token", string(data))
+			files, err := os.ReadDir(filepath.Dir(path))
+			require.NoError(t, err)
+			require.Len(t, files, 1)
+			info, err := os.Stat(path)
+			require.NoError(t, err)
+			if runtime.GOOS != "windows" {
+				require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+			}
+			ready = true
+			res = accountRequest(t, mux, http.MethodPost, "/accounts", body("valid-token"))
+			require.Equal(t, http.StatusConflict, res.Code)
+		})
 	}
-	mux := accountMux(h)
-	res := accountRequest(t, mux, http.MethodPost, "/accounts", `{"kind":"forgejo","host":"code.example.org","token":"bad"}`)
-	require.Equal(t, http.StatusBadRequest, res.Code)
-	_, err := os.Stat(filepath.Join(dir, "provider-tokens"))
-	require.True(t, os.IsNotExist(err))
-	body := `{"kind":"forgejo","host":"code.example.org","token":"valid-token"}`
-	for range 2 {
-		res = accountRequest(t, mux, http.MethodPost, "/accounts", body)
-		require.Equal(t, http.StatusOK, res.Code)
-		require.NotContains(t, res.Body.String(), "valid-token")
-	}
-	path := filepath.Join(dir, "provider-tokens", "forgejo-code.example.org.token")
-	data, err := os.ReadFile(path)
-	require.NoError(t, err)
-	require.Equal(t, "valid-token", string(data))
-	files, err := os.ReadDir(filepath.Dir(path))
-	require.NoError(t, err)
-	require.Len(t, files, 1)
-	info, err := os.Stat(path)
-	require.NoError(t, err)
-	if runtime.GOOS != "windows" {
-		require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
-	}
-	ready = true
-	res = accountRequest(t, mux, http.MethodPost, "/accounts", body)
-	require.Equal(t, http.StatusConflict, res.Code)
-	t.Run("github", func(t *testing.T) {
-		dir := t.TempDir()
-		h := &Handler{
-			List: func() ([]Account, string) { return nil, dir },
-			Validate: func(_ context.Context, kind, host, token string) (string, error) {
-				require.Equal(t, "github", kind)
-				require.Equal(t, "github.com", host)
-				require.Equal(t, "example-token", token)
-				return "user", nil
-			},
-			Connect: func(context.Context, string, string, string) error { return nil },
-		}
-		res := accountRequest(t, accountMux(h), http.MethodPost, "/accounts", `{"kind":"github","host":"github.com","token":"example-token"}`)
-		require.Equal(t, http.StatusOK, res.Code)
-		data, err := os.ReadFile(filepath.Join(dir, "provider-tokens", "github-github.com.token"))
-		require.NoError(t, err)
-		require.Equal(t, "example-token", string(data))
-	})
 }
 
 func TestConnectAccountRejectsUnsupportedHostsAndReportsField(t *testing.T) {
@@ -152,7 +141,7 @@ func TestGitHubDeviceExchangeIsStateless(t *testing.T) {
 }
 
 func TestGitHubSignInUnavailableWithoutClientID(t *testing.T) {
-	h := &Handler{List: func() ([]Account, string) { return nil, t.TempDir() }}
+	h := &Handler{List: func() ([]Account, string) { return nil, t.TempDir() }, Device: DeviceFlow{Config: &oauth2.Config{}}}
 	mux := accountMux(h)
 	require.Contains(t, accountRequest(t, mux, http.MethodGet, "/accounts", "").Body.String(), `"githubSignIn":false`)
 	require.Equal(t, http.StatusServiceUnavailable, accountRequest(t, mux, http.MethodPost, "/accounts/github/device", "").Code)

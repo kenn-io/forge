@@ -135,12 +135,6 @@ func Run(t *testing.T, adapter Adapter) {
 		client := adapter.NewClient(t, server.URL, adapter.Token, ClientOptions{RateTracker: tracker})
 		_, err := client.GetRepository(t.Context(), repoRef(adapter, "owner", "repo"))
 		require.Error(t, err)
-		var httpErr *gitealike.HTTPError
-		require.ErrorAs(t, err, &httpErr)
-		assert.Equal(t, http.StatusTooManyRequests, httpErr.StatusCode)
-		assert.Equal(t, tracker.ThrottleUntil().UnixNano(), httpErr.ThrottleUntil.UnixNano(),
-			"provider rate tracking and returned errors must share the parsed deadline")
-		assert.WithinDuration(t, time.Now().Add(2*time.Minute), httpErr.ThrottleUntil, 3*time.Second)
 		assert.True(t, tracker.Throttled())
 	})
 

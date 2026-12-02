@@ -247,7 +247,7 @@ func (s *Syncer) repoEligibility(
 			continue
 		}
 		tracker := s.hosts().rateTrackers[key]
-		eligible[key] = tracker == nil || !tracker.IsPaused()
+		eligible[key] = tracker == nil || (!tracker.IsPaused() && !tracker.Throttled())
 	}
 	return eligible
 }

@@ -273,9 +273,13 @@ func (e *StatusError) RetryDeadline(now time.Time) time.Time {
 	if e == nil {
 		return time.Time{}
 	}
-	retryAfter := strings.TrimSpace(e.Header.Get("Retry-After"))
-	if at, ok := platform.RetryAfter(retryAfter, now); ok {
-		return at
+	if value := strings.TrimSpace(e.Header.Get("Retry-After")); value != "" {
+		if seconds, err := strconv.ParseInt(value, 10, 64); err == nil {
+			return now.Add(time.Duration(seconds) * time.Second)
+		}
+		if at, err := http.ParseTime(value); err == nil {
+			return at
+		}
 	}
 	rateExhausted := strings.TrimSpace(e.Header.Get("X-RateLimit-Remaining")) == "0"
 	reset := strings.TrimSpace(e.Header.Get("X-RateLimit-Reset"))

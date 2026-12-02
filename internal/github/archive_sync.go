@@ -84,18 +84,6 @@ func (s *Syncer) ConfiguredRepositories(context.Context) ([]platform.RepoRef, er
 	return refs, nil
 }
 
-// ArchiveHostThrottled reports whether the ref's provider host is inside a
-// server-directed throttle, so archive seeding adds no reads to it.
-func (s *Syncer) ArchiveHostThrottled(ref platform.RepoRef) bool {
-	repo := RepoRef{Platform: ref.Platform, PlatformHost: ref.Host, Owner: ref.Owner, Name: ref.Name}
-	identity, err := s.archiveIdentityForRepo(repo)
-	if err != nil {
-		return false
-	}
-	tracker := s.hosts().rateTrackers[RateBucketKey(string(ref.Platform), identity.Host, identity.Principal)]
-	return tracker != nil && tracker.Throttled()
-}
-
 func (s *Syncer) Admit(
 	ctx context.Context,
 	ref platform.RepoRef,
@@ -163,16 +151,11 @@ func (s *Syncer) Admit(
 		}
 		providerPacingWindow = &pacingWindow
 		providerResetAt = &providerPacingWindow.ResetAt
-	} else if tracker != nil && (tracker.IsPaused() ||
+	} else if tracker != nil && (tracker.Throttled() || tracker.IsPaused() ||
 		tracker.Known() && tracker.Remaining()-cost < RateReserveBuffer) {
 		probe.abandon()
 		retryAt := now.Add(time.Minute)
-		throttleUntil := tracker.ThrottleUntil()
-		if throttleUntil.After(now) {
-			retryAt = throttleUntil.UTC()
-		}
-		quotaBlocked := tracker.Known() && tracker.Remaining()-cost < RateReserveBuffer
-		if reset := tracker.ResetAt(); quotaBlocked && reset != nil && reset.After(now) && (!throttleUntil.After(now) || reset.After(retryAt)) {
+		if reset := tracker.ResetAt(); reset != nil && reset.After(now) {
 			retryAt = reset.UTC()
 		}
 		return archive.AdmissionResult{RetryAt: &retryAt, Detail: "provider rate reserve reached"}, nil

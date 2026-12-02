@@ -1,6 +1,7 @@
 package ratelimit
 
 import (
+	"database/sql"
 	"path/filepath"
 	"testing"
 	"time"
@@ -109,15 +110,12 @@ func TestThrottleDeadlinePersistsAndPreservesQuota(t *testing.T) {
 				rt.UpdateFromRate(platformpkg.Rate{Limit: 5000, Remaining: 4999, Reset: time.Now().UTC().Add(time.Hour)})
 			}
 			rt.UpdateFromRate(platformpkg.Rate{ThrottleUntil: deadline.Add(-time.Minute)})
-			assert.True(rt.IsPaused())
-			require.NotNil(rt.RetryAt())
-			assert.Equal(deadline, *rt.RetryAt())
+			assert.True(rt.Throttled())
 			require.NoError(database.Close())
 			d := dbtest.OpenPreparedAt(t, path)
 			restored := NewPlatformRateTracker(d, "forgejo", "example.test", "host", "rest")
 			assert.True(restored.Throttled())
-			require.NotNil(restored.RetryAt())
-			assert.Equal(deadline, *restored.RetryAt())
+			assert.Equal(deadline, restored.throttleUntil)
 			if knownQuota {
 				assert.Equal(4999, restored.Remaining())
 				assert.Equal(5000, restored.RateLimit())
@@ -127,47 +125,31 @@ func TestThrottleDeadlinePersistsAndPreservesQuota(t *testing.T) {
 	t.Run("ignores an expired persisted deadline", func(t *testing.T) {
 		assert := assert.New(t)
 		require := require.New(t)
-		database := dbtest.Open(t)
-		expiredDeadline := time.Now().UTC().Add(-time.Second)
-		require.NoError(database.UpsertPlatformRateLimit(
-			"forgejo", "example.test", "host", "rest", 0, time.Now().UTC(), -1, -1, nil,
-			&expiredDeadline,
-		))
+		path := filepath.Join(t.TempDir(), "rate.db")
+		database := dbtest.OpenAt(t, path)
+		require.NoError(database.UpsertPlatformRateLimit("forgejo", "example.test", "host", "rest", 0, time.Now().UTC(), -1, -1, nil))
+		require.NoError(database.Close())
+		raw, err := sql.Open("sqlite", path)
+		require.NoError(err)
+		_, err = raw.ExecContext(t.Context(), "UPDATE forge_rate_limits SET throttle_retry_at = ?", time.Now().UTC().Add(-time.Second))
+		require.NoError(err)
+		require.NoError(raw.Close())
+		database = dbtest.OpenPreparedAt(t, path)
 		expired := NewPlatformRateTracker(database, "forgejo", "example.test", "host", "rest")
 		assert.False(expired.Throttled())
-		assert.True(expired.ThrottleUntil().IsZero())
+		assert.True(expired.throttleUntil.IsZero())
 	})
 }
 
-func TestThrottleDeadlineControlsRetry(t *testing.T) {
-	rt := NewPlatformRateTracker(openTestDB(t), "forgejo", "example.test", "host", "rest")
-	now := time.Now().UTC()
-	throttle := now.Add(2 * time.Minute)
-	reset := now.Add(5 * time.Minute)
-	rt.UpdateFromRate(platformpkg.Rate{Limit: 1000, Remaining: 900, Reset: reset})
-	rt.UpdateFromRate(platformpkg.Rate{ThrottleUntil: throttle})
-	paused, wait := rt.ShouldBackoff()
-	assert.True(t, paused)
-	assert.Greater(t, wait, time.Minute)
-	rt.UpdateFromRate(platformpkg.Rate{Limit: 1000, Remaining: 100, Reset: reset})
-	assert.Equal(t, reset, *rt.RetryAt())
-	reset = now.Add(time.Minute)
-	rt.UpdateFromRate(platformpkg.Rate{Limit: 1000, Remaining: 100, Reset: reset})
-	assert.Equal(t, throttle, *rt.RetryAt())
-}
-
-func TestThrottleDeadlineExpires(t *testing.T) {
-	rt := NewPlatformRateTracker(openTestDB(t), "forgejo", "example.test", "host", "rest")
-	deadline := time.Now().Add(time.Hour)
-	rt.UpdateFromRate(platformpkg.Rate{ThrottleUntil: deadline})
-	assert.True(t, rt.Throttled())
-	assert.True(t, rt.IsPaused())
-
-	rt.mu.Lock()
-	rt.throttleUntil = time.Unix(0, 0)
-	rt.mu.Unlock()
-
-	assert.False(t, rt.Throttled())
-	assert.False(t, rt.IsPaused())
-	assert.Nil(t, rt.RetryAt())
+func TestAbandonedTrackerDoesNotOverwriteDeadline(t *testing.T) {
+	database := dbtest.Open(t)
+	abandoned := NewPlatformRateTracker(database, "forgejo", "example.test", "host", "rest")
+	live := NewPlatformRateTracker(database, "forgejo", "example.test", "host", "rest")
+	abandoned.RecordRequest()
+	deadline := time.Now().UTC().Add(time.Hour)
+	live.UpdateFromRate(platformpkg.Rate{ThrottleUntil: deadline})
+	live.Flush()
+	abandoned.Flush()
+	restored := NewPlatformRateTracker(database, "forgejo", "example.test", "host", "rest")
+	assert.Equal(t, deadline, restored.throttleUntil)
 }

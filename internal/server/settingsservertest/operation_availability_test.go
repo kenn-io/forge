@@ -423,8 +423,7 @@ func TestAPIRepoResponseIncludesOperationsRateLimited(t *testing.T) {
 			// Keep merge available so this fixture isolates rate limiting.
 			require.NoError(database.UpdateRepoViewerCanMerge(t.Context(), repoID, true))
 			rate := platform.Rate{Limit: 5000, Remaining: 0, Reset: time.Now().UTC().Add(30 * time.Minute)}
-			switch name {
-			case "unknown quota":
+			if name == "unknown quota" {
 				rate = platform.Rate{Limit: -1, Remaining: 0}
 			}
 			rt.UpdateFromRate(rate)
@@ -439,8 +438,7 @@ func TestAPIRepoResponseIncludesOperationsRateLimited(t *testing.T) {
 			retryAt, err := time.Parse(time.RFC3339, merge.RetryAt)
 			require.NoError(err)
 			assert.True(retryAt.After(time.Now()))
-			switch name {
-			case "unknown quota":
+			if name == "unknown quota" {
 				assert.Nil(rt.ResetAt(), "local cooldown is not a provider reset")
 				assert.WithinDuration(time.Now().Add(time.Minute), retryAt, 5*time.Second)
 			}

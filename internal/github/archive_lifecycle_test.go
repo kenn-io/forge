@@ -1473,37 +1473,11 @@ func TestArchiveAdmissionUsesThrottleAndQuotaDeadlines(t *testing.T) {
 		map[string]*RateTracker{key: tracker}, map[string]*SyncBudget{key: NewSyncBudget(100)},
 	)
 	syncer.now = func() time.Time { return now }
-	assert.True(syncer.ArchiveHostThrottled(ref))
-
-	for _, tc := range []struct {
-		name      string
-		remaining int
-		reset     time.Time
-		want      time.Time
-	}{{
-		name: "healthy quota waits only for throttle", remaining: 4999,
-		reset: reset, want: throttle,
-	}, {
-		name: "blocked quota waits for later reset", remaining: RateReserveBuffer,
-		reset: reset, want: reset,
-	}, {
-		name: "blocked quota waits for later throttle", remaining: RateReserveBuffer,
-		reset: now.Add(time.Minute), want: throttle,
-	}} {
-		t.Run(tc.name, func(t *testing.T) {
-			tracker.UpdateFromRate(Rate{
-				Limit: 5000, Remaining: tc.remaining, Reset: tc.reset,
-				ThrottleUntil: throttle,
-			})
-			admission, err := syncer.Admit(
-				t.Context(), ref, db.ArchiveItemTypeIssue, 1,
-			)
-			require.NoError(err)
-			assert.False(admission.Allowed)
-			require.NotNil(admission.RetryAt)
-			assert.Equal(tc.want, *admission.RetryAt)
-		})
-	}
+	admission, err := syncer.Admit(t.Context(), ref, db.ArchiveItemTypeIssue, 1)
+	require.NoError(err)
+	assert.False(admission.Allowed)
+	require.NotNil(admission.RetryAt)
+	assert.Equal(reset, *admission.RetryAt)
 }
 
 func TestGitHubArchiveAdmissionUsesCredentialRESTAndGraphQLPools(t *testing.T) {

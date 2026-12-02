@@ -28,7 +28,7 @@ const DefaultThrottle = time.Minute
 // RetryAfter parses a Retry-After header as a duration or HTTP date.
 func RetryAfter(header string, now time.Time) (time.Time, bool) {
 	if seconds, err := strconv.ParseInt(header, 10, 64); err == nil {
-		if seconds < math.MinInt64/int64(time.Second) || seconds > math.MaxInt64/int64(time.Second) {
+		if seconds < 0 || seconds > math.MaxInt64/int64(time.Second) {
 			return time.Time{}, false
 		}
 		return now.Add(time.Duration(seconds) * time.Second), true

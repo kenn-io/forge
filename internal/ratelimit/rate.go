@@ -258,9 +258,6 @@ func (rt *RateTracker) advanceLocalCooldown(now time.Time) {
 func (rt *RateTracker) ShouldBackoff() (bool, time.Duration) {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	if wait := time.Until(rt.throttleUntil); wait > 0 {
-		return true, wait
-	}
 	if !rt.localRetryAt.IsZero() {
 		wait := time.Until(rt.localRetryAt)
 		if wait <= 0 {
@@ -305,21 +302,11 @@ func (rt *RateTracker) Throttled() bool {
 	return time.Now().Before(rt.throttleUntil)
 }
 
-// ThrottleUntil returns the last server-directed deadline, even after it has
-// expired, so deferred discovery can wait again if a later 429 extends it.
-func (rt *RateTracker) ThrottleUntil() time.Time {
-	rt.mu.Lock()
-	defer rt.mu.Unlock()
-	return rt.throttleUntil
-}
-
-// IsPaused reports an active throttle or fresh quota at or below the reserve.
+// IsPaused returns true when remaining quota is at or below
+// the reserve buffer and quota info is fresh.
 func (rt *RateTracker) IsPaused() bool {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	if time.Now().Before(rt.throttleUntil) {
-		return true
-	}
 	if !rt.localRetryAt.IsZero() {
 		return time.Now().Before(rt.localRetryAt)
 	}
@@ -376,23 +363,18 @@ func (rt *RateTracker) ResetAt() *time.Time {
 	return &t
 }
 
-// RetryAt reports the effective deadline for active gates. ResetAt remains the
-// unmodified provider observation.
+// RetryAt reports an active local cooldown deadline, otherwise the provider's
+// reset time. ResetAt remains the unmodified provider observation.
 func (rt *RateTracker) RetryAt() *time.Time {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	now := time.Now()
-	deadline := rt.throttleUntil
-	if rt.localRetryAt.After(now) && rt.localRetryAt.After(deadline) {
-		deadline = rt.localRetryAt
+	if time.Now().Before(rt.localRetryAt) {
+		return new(rt.localRetryAt)
 	}
-	if rt.resetAt != nil && (!deadline.After(now) || !rt.isQuotaStale() && rt.remaining <= RateReserveBuffer && rt.resetAt.After(deadline)) {
-		deadline = *rt.resetAt
-	}
-	if deadline.IsZero() || !deadline.After(now) && rt.resetAt == nil {
+	if rt.resetAt == nil {
 		return nil
 	}
-	return new(deadline)
+	return new(*rt.resetAt)
 }
 
 // SetResetAtForTesting overrides the reset time for tests that need to exercise
@@ -493,12 +475,16 @@ func (rt *RateTracker) Flush() {
 		remaining,
 		limit,
 		resetAt,
-		throttleRetryAt,
 	)
 	if err != nil {
 		slog.Warn("persist rate limit failed",
 			"host", rt.platformHost, "err", err,
 		)
+	}
+	if throttleRetryAt != nil {
+		if err := rt.db.UpsertThrottleDeadline(rt.platform, rt.platformHost, rt.ratePrincipal, rt.apiType, *throttleRetryAt); err != nil {
+			slog.Warn("persist throttle deadline failed", "host", rt.platformHost, "err", err)
+		}
 	}
 }
 

@@ -237,11 +237,9 @@ func TestArchiveServiceEnsureConfiguredSeedsFreshRepository(t *testing.T) {
 	require.Len(states, 1)
 	assert.Equal(db.ArchiveCollectionModeDiscovery, states[0].CollectionMode)
 	assert.Equal(db.ArchiveOperatorStateActive, states[0].OperatorState)
-
-	t.Run("throttled host skips provider lookup", testArchiveServiceSkipsThrottledHostLookup)
 }
 
-func testArchiveServiceSkipsThrottledHostLookup(t *testing.T) {
+func TestArchiveServiceSkipsThrottledHostLookup(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
 	database := dbtest.Open(t)

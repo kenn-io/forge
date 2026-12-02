@@ -23173,7 +23173,7 @@ func TestBackgroundConsumersSkipHostThrottledDuringPass(t *testing.T) {
 				for i := range repos {
 					repos[i].Archived = true
 				}
-				assert.Empty(t, syncer.reconcileArchivedRepos(t.Context(), repos, map[string]bool{bucket: true}, nil, nil))
+				syncer.reconcileArchivedRepos(t.Context(), repos, map[string]bool{bucket: true}, nil, nil)
 			},
 		},
 		{

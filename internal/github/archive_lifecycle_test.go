@@ -1490,6 +1490,7 @@ func TestArchiveAdmissionUsesThrottleAndQuotaDeadlines(t *testing.T) {
 				nil, database, nil, nil, time.Hour,
 				map[string]*RateTracker{key: tracker}, map[string]*SyncBudget{key: NewSyncBudget(100)},
 			)
+			assert.True(syncer.ArchiveHostThrottled(ref))
 			syncer.now = func() time.Time { return now }
 			admission, err := syncer.Admit(
 				t.Context(), ref, db.ArchiveItemTypeIssue, 1,

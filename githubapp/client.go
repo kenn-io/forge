@@ -274,10 +274,6 @@ func (e *StatusError) RetryDeadline(now time.Time) time.Time {
 		return time.Time{}
 	}
 	retryAfter := strings.TrimSpace(e.Header.Get("Retry-After"))
-	if seconds, err := strconv.ParseInt(retryAfter, 10, 64); err == nil && seconds < 0 {
-		// Keep negative values ahead of a quota reset for this API.
-		return now.Add(time.Duration(seconds) * time.Second)
-	}
 	if at, ok := platform.RetryAfter(retryAfter, now); ok {
 		return at
 	}

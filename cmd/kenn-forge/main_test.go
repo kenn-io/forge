@@ -577,83 +577,121 @@ func TestRepeatedDeferredDiscoveryStartsKeepOneOwnerPerHost(t *testing.T) {
 			require.Equal(t, wantLists, paused.lists.Load(), "one owner reads the paused host once after expiry")
 			require.Equal(t, int32(2), healthy.lists.Load(), "recovering one host does not query the other host")
 
-			if startup {
-				t.Run("waits for an extended deadline", func(t *testing.T) {
-					require := require.New(t)
-					assert := assert.New(t)
-					firstDeadline := time.Now().Add(time.Second)
-					tracker.UpdateFromRate(platform.Rate{ThrottleUntil: firstDeadline})
-					var waits []time.Time
-					secondDeadline := time.Time{}
-					wait := func(ctx context.Context, at time.Time) bool {
-						waits = append(waits, at)
-						if len(waits) == 1 {
-							secondDeadline = at.Add(2 * time.Second)
-							tracker.UpdateFromRate(platform.Rate{ThrottleUntil: secondDeadline})
-						}
-						return waitUntil(ctx, at)
-					}
-					retryDeferredProviderDiscovery(
-						t.Context(), providerHostKey("forgejo", "paused.example"),
-						srv, syncer, database, loops, wait,
-					)
-					require.Len(waits, 2, "the later deadline is checked before discovery")
-					assert.True(waits[1].After(waits[0]))
-					assert.Equal(secondDeadline, waits[1])
-					assert.Equal(wantLists+1, paused.lists.Load())
-					assert.Len(syncer.TrackedRepos(), 4)
-				})
-				t.Run("canceled wait", func(t *testing.T) {
-					tracker.UpdateFromRate(platform.Rate{ThrottleUntil: time.Now().Add(time.Hour)})
-					reads := paused.lists.Load()
-					ctx, cancel := context.WithCancel(t.Context())
-					cancel()
-					retryDeferredProviderDiscovery(ctx, providerHostKey("forgejo", "paused.example"), srv, syncer, database, loops, waitUntil)
-					require.Equal(t, reads, paused.lists.Load(), "cancellation prevents discovery")
-				})
-			}
 			require.NoError(t, loops.Stop(t.Context()))
 		})
 	}
+	t.Run("exact repositories", func(t *testing.T) {
+		require := require.New(t)
+		assert := assert.New(t)
+		database := dbtest.Open(t)
+		tracker := ghclient.NewPlatformRateTracker(database, "gitea", "paused.example", "host", "rest")
+		tracker.UpdateFromRate(platform.Rate{ThrottleUntil: time.Now().Add(time.Hour)})
+		key := ghclient.RateBucketKey("gitea", "paused.example", "host")
+		paused := newAtomicDiscoveryReader(platform.KindGitea, "paused.example")
+		healthy := newAtomicDiscoveryReader(platform.KindGitea, "healthy.example")
+		registry := mustProviderRegistry(t, nil, paused, healthy)
+		cfg := &config.Config{Host: "127.0.0.1", Port: 8091, Repos: []config.Repo{
+			{Platform: "gitea", PlatformHost: "paused.example", Owner: "acme", Name: "one"},
+			{Platform: "gitea", PlatformHost: "paused.example", Owner: "acme", Name: "two"},
+			{Platform: "gitea", PlatformHost: "paused.example", Owner: "acme", Name: "three"},
+			{Platform: "gitea", PlatformHost: "healthy.example", Owner: "acme", Name: "ok"},
+		}}
+		syncer := ghclient.NewSyncerWithRegistry(
+			registry, database, nil, nil, time.Hour,
+			map[string]*ghclient.RateTracker{key: tracker}, nil,
+		)
+		t.Cleanup(syncer.Stop)
+		srv := server.New(database, syncer, nil, "/", cfg, server.ServerOptions{})
+		t.Cleanup(func() { require.NoError(srv.Shutdown(context.WithoutCancel(t.Context()))) })
+		loops := newBackgroundLoopHandle(t.Context())
+		t.Cleanup(func() { require.NoError(loops.Stop(context.WithoutCancel(t.Context()))) })
+
+		require.NoError(initializeProviderRepositories(t.Context(), srv, syncer, database, nil, loops))
+
+		assert.Zero(paused.gets.Load(), "the paused host receives no reads")
+		assert.Positive(healthy.gets.Load(), "the healthy host still resolves")
+		var tracked []string
+		for _, repo := range syncer.TrackedRepos() {
+			tracked = append(tracked, repo.PlatformHost+"/"+repo.Name)
+		}
+		assert.ElementsMatch([]string{
+			"paused.example/one", "paused.example/two", "paused.example/three", "healthy.example/ok",
+		}, tracked)
+	})
 }
 
-func TestStartupKeepsExactReposWithoutReadingThrottledHost(t *testing.T) {
-	require := require.New(t)
-	assert := assert.New(t)
+type deferredDiscoveryTestState struct {
+	database *db.DB
+	tracker  *ghclient.RateTracker
+	syncer   *ghclient.Syncer
+	srv      *server.Server
+	loops    *backgroundLoopHandle
+	paused   *atomicDiscoveryReader
+}
+
+func newDeferredDiscoveryTestState(t *testing.T) deferredDiscoveryTestState {
+	t.Helper()
 	database := dbtest.Open(t)
-	tracker := ghclient.NewPlatformRateTracker(database, "gitea", "paused.example", "host", "rest")
-	tracker.UpdateFromRate(platform.Rate{ThrottleUntil: time.Now().Add(time.Hour)})
-	key := ghclient.RateBucketKey("gitea", "paused.example", "host")
-	paused := newAtomicDiscoveryReader(platform.KindGitea, "paused.example")
-	healthy := newAtomicDiscoveryReader(platform.KindGitea, "healthy.example")
-	registry := mustProviderRegistry(t, nil, paused, healthy)
-	cfg := &config.Config{Host: "127.0.0.1", Port: 8091, Repos: []config.Repo{
-		{Platform: "gitea", PlatformHost: "paused.example", Owner: "acme", Name: "one"},
-		{Platform: "gitea", PlatformHost: "paused.example", Owner: "acme", Name: "two"},
-		{Platform: "gitea", PlatformHost: "paused.example", Owner: "acme", Name: "three"},
-		{Platform: "gitea", PlatformHost: "healthy.example", Owner: "acme", Name: "ok"},
-	}}
+	paused := newAtomicDiscoveryReader(platform.KindForgejo, "paused.example")
+	paused.listed = []platform.Repository{
+		{Ref: platform.RepoRef{Platform: platform.KindForgejo, Host: "paused.example", Owner: "acme", Name: "one", Key: platform.RepositoryIDKey(1)}},
+	}
+	tracker := ghclient.NewPlatformRateTracker(database, "forgejo", "paused.example", "host", "rest")
+	paused.tracker = tracker
+	key := ghclient.RateBucketKey("forgejo", "paused.example", "host")
 	syncer := ghclient.NewSyncerWithRegistry(
-		registry, database, nil, nil, time.Hour,
+		mustProviderRegistry(t, nil, paused), database, nil, nil, time.Hour,
 		map[string]*ghclient.RateTracker{key: tracker}, nil,
 	)
 	t.Cleanup(syncer.Stop)
+	cfg := &config.Config{Host: "127.0.0.1", Port: 8091, Repos: []config.Repo{
+		{Platform: "forgejo", PlatformHost: "paused.example", Owner: "acme", Name: "*"},
+	}}
 	srv := server.New(database, syncer, nil, "/", cfg, server.ServerOptions{})
-	t.Cleanup(func() { require.NoError(srv.Shutdown(context.WithoutCancel(t.Context()))) })
+	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
 	loops := newBackgroundLoopHandle(t.Context())
-	t.Cleanup(func() { require.NoError(loops.Stop(context.WithoutCancel(t.Context()))) })
-
-	require.NoError(initializeProviderRepositories(t.Context(), srv, syncer, database, nil, loops))
-
-	assert.Zero(paused.gets.Load(), "the paused host receives no reads")
-	assert.Positive(healthy.gets.Load(), "the healthy host still resolves")
-	var tracked []string
-	for _, repo := range syncer.TrackedRepos() {
-		tracked = append(tracked, repo.PlatformHost+"/"+repo.Name)
+	t.Cleanup(func() { require.NoError(t, loops.Stop(context.WithoutCancel(t.Context()))) })
+	return deferredDiscoveryTestState{
+		database: database, tracker: tracker, syncer: syncer, srv: srv, loops: loops, paused: paused,
 	}
-	assert.ElementsMatch([]string{
-		"paused.example/one", "paused.example/two", "paused.example/three", "healthy.example/ok",
-	}, tracked)
+}
+
+func TestRetryDeferredProviderDiscoveryWaitsForExtendedDeadline(t *testing.T) {
+	assert := assert.New(t)
+	require := require.New(t)
+	state := newDeferredDiscoveryTestState(t)
+	firstDeadline := time.Now().UTC().Add(time.Minute)
+	secondDeadline := firstDeadline.Add(time.Minute)
+	state.tracker.UpdateFromRate(platform.Rate{ThrottleUntil: firstDeadline})
+	var waits []time.Time
+	wait := func(_ context.Context, at time.Time) bool {
+		waits = append(waits, at)
+		if len(waits) == 1 {
+			state.tracker.UpdateFromRate(platform.Rate{ThrottleUntil: secondDeadline})
+			return true
+		}
+		return false
+	}
+	retryDeferredProviderDiscovery(
+		t.Context(), providerHostKey("forgejo", "paused.example"),
+		state.srv, state.syncer, state.database, state.loops, wait,
+	)
+	require.Len(waits, 2)
+	assert.True(firstDeadline.Equal(waits[0]))
+	assert.True(secondDeadline.Equal(waits[1]))
+	assert.Zero(state.paused.lists.Load(), "discovery stays paused while the extended deadline is active")
+}
+
+func TestRetryDeferredProviderDiscoveryHonorsCancellation(t *testing.T) {
+	state := newDeferredDiscoveryTestState(t)
+	state.tracker.UpdateFromRate(platform.Rate{ThrottleUntil: time.Now().Add(time.Hour)})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	retryDeferredProviderDiscovery(
+		ctx, providerHostKey("forgejo", "paused.example"),
+		state.srv, state.syncer, state.database, state.loops, waitUntil,
+	)
+	assert.Zero(t, state.paused.lists.Load(), "cancellation prevents discovery")
 }
 
 func TestResolveProviderReposExpandsConfiguredGlobs(t *testing.T) {

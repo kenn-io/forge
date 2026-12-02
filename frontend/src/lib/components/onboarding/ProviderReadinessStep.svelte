@@ -65,12 +65,14 @@
             </div>
           {/each}
           {#if canConnect && expanded === provider.id}
-            <ProviderConnect provider={provider.id} {...(hasCredential ? { initialHost: "" } : {})} {githubSignIn} onCancel={() => { expanded = ""; }} onConnected={(host, login, restart) => {
-              connected[`${provider.id}/${host}`] = { kind: provider.id, host, login, ready: restart ? (connected[`${provider.id}/${host}`]?.ready ?? false) : true, credential: true };
-              restartRequired ||= restart;
-              expanded = "";
-              if (provider.id === "github" && !restart) onCheckAgain();
-            }} />
+            <div class:after-account={accounts.some((account) => account.ready)}>
+              <ProviderConnect provider={provider.id} {...(hasCredential ? { initialHost: "" } : {})} {githubSignIn} onCancel={() => { expanded = ""; }} onConnected={(host, login, restart) => {
+                connected[`${provider.id}/${host}`] = { kind: provider.id, host, login, ready: restart ? (connected[`${provider.id}/${host}`]?.ready ?? false) : true, credential: true };
+                restartRequired ||= restart;
+                expanded = "";
+                if (provider.id === "github" && !restart) onCheckAgain();
+              }} />
+            </div>
           {:else if canConnect}
             <Button onclick={() => { expanded = provider.id; }}>{hasCredential ? "Add host" : "Connect"}</Button>
           {/if}
@@ -141,6 +143,8 @@
     gap: var(--space-3);
     min-width: 0;
   }
+
+  .after-account { margin-top: var(--space-3); }
 
   .enterprise-hint {
     overflow-wrap: anywhere;

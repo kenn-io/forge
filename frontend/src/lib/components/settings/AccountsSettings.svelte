@@ -38,12 +38,16 @@
   {#if hub}
     <HubAccountsLink {hub} />
   {:else if updating}
-    {#key `${updating.kind}/${updating.host}`}
-      <ProviderConnect provider={updating.kind} initialHost={updating.host} fixedHost {githubSignIn} onCancel={() => { updating = undefined; }} onConnected={(_host, _login, restart) => { restartRequired ||= restart; updating = undefined; void refresh(); }} />
-    {/key}
+    <div class="account-form">
+      {#key `${updating.kind}/${updating.host}`}
+        <ProviderConnect provider={updating.kind} initialHost={updating.host} fixedHost {githubSignIn} onCancel={() => { updating = undefined; }} onConnected={(_host, _login, restart) => { restartRequired ||= restart; updating = undefined; void refresh(); }} />
+      {/key}
+    </div>
   {:else if adding}
-    <SelectDropdown options={options} value={selected} onchange={(value) => { selected = value; }} />
-    {#key selected}<ProviderConnect provider={selected} {...(selected !== "github" && accounts.some((account) => account.kind === selected && account.host === repoImportProvider(selected).defaultHost && account.credential) ? { initialHost: "" } : {})} {githubSignIn} onCancel={() => { adding = false; }} onConnected={(_host, _login, restart) => { restartRequired ||= restart; adding = false; void refresh(); }} />{/key}
+    <div class="account-form">
+      <div class="provider-field"><span>Provider</span><SelectDropdown title="Provider" options={options} value={selected} onchange={(value) => { selected = value; }} /></div>
+      {#key selected}<ProviderConnect provider={selected} {...(selected !== "github" && accounts.some((account) => account.kind === selected && account.host === repoImportProvider(selected).defaultHost && account.credential) ? { initialHost: "" } : {})} {githubSignIn} onCancel={() => { adding = false; }} onConnected={(_host, _login, restart) => { restartRequired ||= restart; adding = false; void refresh(); }} />{/key}
+    </div>
   {:else}
     <Button onclick={() => { adding = true; }}>Add account</Button>
   {/if}
@@ -51,12 +55,14 @@
 
 <style>
   .accounts { display: grid; justify-items: start; width: 100%; gap: var(--space-4); }
-  .account { display: grid; width: 100%; grid-template-columns: minmax(6rem, 1fr) minmax(0, 2fr) minmax(0, 1fr) 8rem; gap: var(--space-3); align-items: center; padding-block: var(--space-3); border-bottom: 1px solid var(--border-muted); }
+  .account { display: grid; width: 100%; min-height: calc(28px + 2 * var(--space-3) + 1px); grid-template-columns: minmax(6rem, 1fr) minmax(0, 2fr) minmax(0, 1fr) 8rem; gap: var(--space-3); align-items: center; padding-block: var(--space-3); border-bottom: 1px solid var(--border-muted); }
   .account span { color: var(--text-muted); }
   .account .status { color: var(--accent-amber); }
   .account .ready { color: var(--accent-green); }
   .host, .status { min-width: 0; overflow-wrap: anywhere; }
-  .account-action { grid-column: 4; }
+  .account-action { grid-column: 4; justify-self: end; }
+  .account-form { display: grid; gap: var(--space-4); margin-top: var(--space-3); }
+  .provider-field { display: grid; gap: var(--space-1); width: 187px; max-width: 100%; --kit-control-height: 28px; --kit-control-font-size: var(--font-size-sm); }
   @media (max-width: 640px) {
     .account { grid-template-columns: minmax(0, 1fr) 8rem; }
     .host { grid-column: 1; }

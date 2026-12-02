@@ -12,7 +12,7 @@ import (
 	"go.kenn.io/forge/platform"
 )
 
-func (s *Server) providerAccounts() ([]accountsapi.Account, string) {
+func (s *Server) providerAccounts(kind, host string) ([]accountsapi.Account, string) {
 	s.cfgMu.Lock()
 	if s.cfg == nil {
 		s.cfgMu.Unlock()
@@ -31,20 +31,9 @@ func (s *Server) providerAccounts() ([]accountsapi.Account, string) {
 	}
 	accounts := make([]accountsapi.Account, 0, len(hosts))
 	for _, key := range hosts {
-		account := accountsapi.Account{Kind: key.Platform, Host: key.Host}
-		if s.syncer != nil {
-			if _, err := s.syncer.Registry().Provider(platform.Kind(key.Platform), key.Host); err == nil {
-				account.Credential = s.hasPersonalCredential(key)
-				account.Ready = account.Credential || s.hasGitHubReadiness(key)
-				if !account.Ready {
-					account.Reason = "no credential is available"
-				}
-			}
-			if outage, ok := s.syncer.ProviderHostOutage(platform.Kind(key.Platform), key.Host); ok {
-				account.Reason = outage.Reason
-			}
+		if kind == "" || key.Platform == kind && strings.EqualFold(key.Host, host) {
+			accounts = append(accounts, s.providerAccount(key))
 		}
-		accounts = append(accounts, account)
 	}
 	slices.SortFunc(accounts, func(a, b accountsapi.Account) int {
 		if c := strings.Compare(a.Kind, b.Kind); c != 0 {
@@ -53,6 +42,23 @@ func (s *Server) providerAccounts() ([]accountsapi.Account, string) {
 		return strings.Compare(a.Host, b.Host)
 	})
 	return accounts, dataDir
+}
+
+func (s *Server) providerAccount(key tokenauth.Key) accountsapi.Account {
+	account := accountsapi.Account{Kind: key.Platform, Host: key.Host}
+	if s.syncer != nil {
+		if _, err := s.syncer.Registry().Provider(platform.Kind(key.Platform), key.Host); err == nil {
+			account.Credential = s.hasPersonalCredential(key)
+			account.Ready = account.Credential || s.hasGitHubReadiness(key)
+			if !account.Ready {
+				account.Reason = "no credential is available"
+			}
+		}
+		if outage, ok := s.syncer.ProviderHostOutage(platform.Kind(key.Platform), key.Host); ok {
+			account.Reason = outage.Reason
+		}
+	}
+	return account
 }
 
 func (s *Server) hasPersonalCredential(key tokenauth.Key) bool {

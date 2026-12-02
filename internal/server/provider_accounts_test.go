@@ -58,6 +58,31 @@ func TestConnectAccountStartsHostDuringReload(t *testing.T) {
 	t.Run("github", testGitHubAccountStartsHostDuringReload)
 }
 
+func TestConnectAccountSkipsUnrelatedProviderCredentials(t *testing.T) {
+	var calls int
+	sources := tokenauth.NewSourceSet(tokenauth.Options{GitHubCLI: func(context.Context, string) (string, error) {
+		calls++
+		return "", nil
+	}})
+	srv, _, _, syncer := setupTestServerWithConfigContentAndOptions(t, serverfake.DefaultTestConfigContent, &serverfake.MockGH{}, ServerOptions{HostCheckAllowLoopbackAnyPort: true, TokenSources: sources})
+	sources.Upsert(tokenauth.Descriptor{Key: tokenauth.Key{Platform: "github", Host: "github.com"}, Candidates: []tokenauth.Candidate{{Kind: tokenauth.SourceKindGitHubCLI, Host: "github.com"}}})
+	srv.SetProviderAccountConnector(func(context.Context, *config.Config, string, string, string) (string, error) { return "user", nil }, func(_ context.Context, _ *config.Config, kind, host string) error {
+		provider := &serverfake.ApiTestGitLabProvider{Ref: platform.RepoRef{Platform: platform.Kind(kind), Host: host}}
+		return syncer.AddProviderHost(platform.Kind(kind), host, ghclient.ProviderHostWiring{Providers: []platform.Provider{provider}})
+	})
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/accounts", strings.NewReader(`{"kind":"forgejo","host":"code.example.org","token":"example-token"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Host = "127.0.0.1:8091"
+	res := httptest.NewRecorder()
+	srv.ServeHTTP(res, req)
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	require.Zero(t, calls)
+	listReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/accounts", nil)
+	listReq.Host = "127.0.0.1:8091"
+	srv.ServeHTTP(httptest.NewRecorder(), listReq)
+	require.Positive(t, calls)
+}
+
 func TestConnectGitHubAccountReportsMissingWriteIdentity(t *testing.T) {
 	for _, bound := range []bool{false, true} {
 		t.Run(fmt.Sprintf("bound=%t", bound), func(t *testing.T) {
@@ -255,26 +280,26 @@ func TestProviderAccountsCredentialAndAppReadiness(t *testing.T) {
 	sources := tokenauth.NewSourceSet(tokenauth.Options{})
 	sources.Upsert(tokenauth.Descriptor{Key: tokenauth.Key{Platform: "github", Host: "github.com"}, Candidates: []tokenauth.Candidate{{Kind: tokenauth.SourceKindFile, FilePath: path}}})
 	srv.tokenSources = sources
-	accounts, _ := srv.providerAccounts()
+	accounts, _ := srv.providerAccounts("", "")
 	require.True(t, accounts[0].Credential)
 	require.True(t, accounts[0].Ready)
 	require.NoError(t, os.WriteFile(path, nil, 0o600))
-	accounts, _ = srv.providerAccounts()
+	accounts, _ = srv.providerAccounts("", "")
 	require.False(t, accounts[0].Credential)
 	require.False(t, accounts[0].Ready)
 	require.Equal(t, "no credential is available", accounts[0].Reason)
 	ownerPath := filepath.Join(t.TempDir(), "owner-token")
 	require.NoError(t, os.WriteFile(ownerPath, nil, 0o600))
 	sources.Upsert(tokenauth.Descriptor{Key: tokenauth.Key{Platform: "github", Host: "github.com", Scope: "owner:example"}, Candidates: []tokenauth.Candidate{{Kind: tokenauth.SourceKindFile, FilePath: ownerPath}}})
-	accounts, _ = srv.providerAccounts()
+	accounts, _ = srv.providerAccounts("", "")
 	require.False(t, accounts[0].Credential)
 	require.False(t, accounts[0].Ready)
 	require.NoError(t, os.WriteFile(ownerPath, []byte("owner-token"), 0o600))
-	accounts, _ = srv.providerAccounts()
+	accounts, _ = srv.providerAccounts("", "")
 	require.False(t, accounts[0].Credential)
 	require.True(t, accounts[0].Ready)
 	sources.Upsert(tokenauth.Descriptor{Key: tokenauth.Key{Platform: "github", Host: "github.com", Scope: "owner:example"}, Candidates: []tokenauth.Candidate{{Kind: tokenauth.SourceKindGitHubApp, InstallationID: 1}}})
-	accounts, _ = srv.providerAccounts()
+	accounts, _ = srv.providerAccounts("", "")
 	require.False(t, accounts[0].Credential)
 	require.True(t, accounts[0].Ready)
 }

@@ -56,7 +56,7 @@ func TestConnectAccountValidatesAndWritesTokenPerHost(t *testing.T) {
 	const kind, host = "forgejo", "code.example.org"
 	dir := t.TempDir()
 	h := &Handler{
-		List: func() ([]Account, string) {
+		List: func(string, string) ([]Account, string) {
 			return []Account{{Kind: kind, Host: host}}, dir
 		},
 		Validate: func(_ context.Context, gotKind, gotHost, token string) (string, error) {
@@ -99,7 +99,7 @@ func TestConnectAccountValidatesAndWritesTokenPerHost(t *testing.T) {
 		dir := t.TempDir()
 		paths := map[string]string{}
 		h := &Handler{
-			List:     func() ([]Account, string) { return nil, dir },
+			List:     func(string, string) ([]Account, string) { return nil, dir },
 			Validate: func(context.Context, string, string, string) (string, error) { return "user", nil },
 			Connect:  func(_ context.Context, _, host, path string) (bool, error) { paths[host] = path; return false, nil },
 		}
@@ -130,7 +130,7 @@ func TestConnectAccountRestartResultIsScopedToReadyHost(t *testing.T) {
 			dir := t.TempDir()
 			connected := false
 			h := &Handler{
-				List: func() ([]Account, string) {
+				List: func(string, string) ([]Account, string) {
 					return []Account{{Kind: "forgejo", Host: "failed.example.org"}, {Kind: tc.kind, Host: tc.host, Ready: tc.ready && connected, Credential: tc.credential && connected}}, dir
 				},
 				Validate: func(context.Context, string, string, string) (string, error) { return "user", nil },
@@ -145,7 +145,7 @@ func TestConnectAccountRestartResultIsScopedToReadyHost(t *testing.T) {
 }
 
 func TestConnectAccountRejectsUnsupportedHostsAndReportsField(t *testing.T) {
-	h := &Handler{List: func() ([]Account, string) { return nil, t.TempDir() }}
+	h := &Handler{List: func(string, string) ([]Account, string) { return nil, t.TempDir() }}
 	mux := accountMux(h)
 	require.Equal(t, http.StatusBadRequest, accountRequest(t, mux, http.MethodPost, "/accounts", `{"kind":"bitbucket","host":"bitbucket.org","token":"x"}`).Code)
 	res := accountRequest(t, mux, http.MethodPost, "/accounts", `{"kind":"forgejo","host":"https://code.example.org","token":"x"}`)
@@ -167,7 +167,7 @@ func TestConnectAccountFailureRestoresToken(t *testing.T) {
 				require.NoError(t, os.WriteFile(path, []byte("old-token"), 0o600))
 			}
 			h := &Handler{
-				List:     func() ([]Account, string) { return nil, dir },
+				List:     func(string, string) ([]Account, string) { return nil, dir },
 				Validate: func(context.Context, string, string, string) (string, error) { return "user", nil },
 				Connect: func(_ context.Context, _, _, gotPath string) (bool, error) {
 					require.Equal(t, path, gotPath)
@@ -197,7 +197,7 @@ func TestConcurrentConnectPreservesFirstToken(t *testing.T) {
 	defer close(releaseFirst)
 	var connects atomic.Int32
 	h := &Handler{
-		List: func() ([]Account, string) {
+		List: func(string, string) ([]Account, string) {
 			return []Account{{Kind: "github", Host: "github.com", Ready: ready, Credential: ready}}, dir
 		},
 		Validate: func(_ context.Context, _, _, token string) (string, error) {
@@ -249,7 +249,7 @@ func TestConcurrentConnectPreservesFirstToken(t *testing.T) {
 }
 
 func TestGitHubSignInUnavailableWithoutClientID(t *testing.T) {
-	h := &Handler{List: func() ([]Account, string) { return nil, t.TempDir() }, Device: &oauth2.Config{}}
+	h := &Handler{List: func(string, string) ([]Account, string) { return nil, t.TempDir() }, Device: &oauth2.Config{}}
 	mux := accountMux(h)
 	require.Contains(t, accountRequest(t, mux, http.MethodGet, "/accounts", "").Body.String(), `"githubSignIn":false`)
 	require.Equal(t, http.StatusServiceUnavailable, accountRequest(t, mux, http.MethodPost, "/accounts/github/device", "").Code)

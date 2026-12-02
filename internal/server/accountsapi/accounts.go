@@ -25,7 +25,7 @@ type Account struct {
 }
 
 type Handler struct {
-	List     func() ([]Account, string)
+	List     func(string, string) ([]Account, string)
 	Validate func(context.Context, string, string, string) (string, error)
 	Connect  func(context.Context, string, string, string) (bool, error)
 	Lock     sync.Locker
@@ -64,7 +64,7 @@ func (h *Handler) Register(api huma.API) {
 }
 
 func (h *Handler) list(context.Context, *struct{}) (*listOutput, error) {
-	accounts, _ := h.List()
+	accounts, _ := h.List("", "")
 	out := &listOutput{}
 	out.Body.Accounts = accounts
 	out.Body.GitHubSignIn = h.deviceConfig().ClientID != ""
@@ -97,7 +97,7 @@ func (h *Handler) connect(ctx context.Context, input *connectInput) (*connectOut
 	}
 	h.Lock.Lock()
 	defer h.Lock.Unlock()
-	accounts, dataDir := h.List()
+	accounts, dataDir := h.List(kind, host)
 	for _, account := range accounts {
 		if account.Kind == kind && strings.EqualFold(account.Host, host) && account.Credential {
 			return nil, httpapi.Conflict(httpapi.CodeConflict, "provider host is already connected", nil)
@@ -107,7 +107,7 @@ func (h *Handler) connect(ctx context.Context, input *connectInput) (*connectOut
 	if err != nil {
 		return nil, err
 	}
-	accounts, _ = h.List()
+	accounts, _ = h.List(kind, host)
 	out := &connectOutput{}
 	out.Body.Kind, out.Body.Host, out.Body.Login = kind, host, login
 	out.Body.RestartRequired = restartRequired

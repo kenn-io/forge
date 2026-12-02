@@ -49,6 +49,7 @@ type NotificationPage struct {
 	Threads      []platform.NotificationThread
 	HasNext      bool
 	LastModified string
+	ServerTime   time.Time
 	NotModified  bool
 }
 
@@ -99,6 +100,7 @@ func (c *Client) ListNotificationPage(
 	}
 	if resp.Response != nil {
 		page.LastModified = resp.Header.Get("Last-Modified")
+		page.ServerTime, _ = http.ParseTime(resp.Header.Get("Date"))
 	}
 	for _, notification := range notifications {
 		page.Threads = append(page.Threads, c.normalizeNotification(notification))

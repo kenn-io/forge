@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/testutil/dbtest"
 	platformpkg "go.kenn.io/forge/platform"
 )
 
@@ -92,32 +92,22 @@ func TestHydratedUnknownQuotaGetsOneBoundedCooldown(t *testing.T) {
 }
 
 func TestThrottleDeadlinePersistsAndPreservesQuota(t *testing.T) {
-	check := assert.New(t)
 	t.Run("unknown quota survives close", func(t *testing.T) {
 		assert := assert.New(t)
 		path := filepath.Join(t.TempDir(), "rate.db")
-		var database *db.DB
-		t.Cleanup(func() {
-			if database != nil {
-				_ = database.Close()
-			}
-		})
-		var err error
-		database, err = db.Open(path)
-		require.NoError(t, err)
+		database := dbtest.OpenAt(t, path)
 		tracker := NewPlatformRateTracker(database, "forgejo", "example.test", "host", "rest")
 		deadline := time.Now().UTC().Add(2 * time.Minute)
 		tracker.UpdateFromRate(platformpkg.Rate{ThrottleUntil: deadline})
 		require.NoError(t, database.Close())
-		database = nil
-		database, err = db.Open(path)
-		require.NoError(t, err)
-		restored := NewPlatformRateTracker(database, "forgejo", "example.test", "host", "rest")
+		reopened := dbtest.OpenPreparedAt(t, path)
+		restored := NewPlatformRateTracker(reopened, "forgejo", "example.test", "host", "rest")
 		assert.True(restored.IsPaused())
 		require.NotNil(t, restored.RetryAt())
 		assert.Equal(deadline, *restored.RetryAt())
 	})
 
+	assert := assert.New(t)
 	d := openTestDB(t)
 	rt := NewPlatformRateTracker(d, "forgejo", "example.test", "host", "rest")
 	reset := time.Now().UTC().Add(time.Hour)
@@ -126,14 +116,14 @@ func TestThrottleDeadlinePersistsAndPreservesQuota(t *testing.T) {
 	rt.UpdateFromRate(platformpkg.Rate{ThrottleUntil: deadline})
 	rt.UpdateFromRate(platformpkg.Rate{ThrottleUntil: deadline.Add(-time.Minute)})
 	rt.UpdateFromRate(platformpkg.Rate{Limit: 100, Remaining: 49, Reset: reset})
-	check.Equal(49, rt.Remaining())
-	check.Equal(100, rt.RateLimit())
-	check.True(rt.Throttled())
-	check.True(rt.IsPaused())
+	assert.Equal(49, rt.Remaining())
+	assert.Equal(100, rt.RateLimit())
+	assert.True(rt.Throttled())
+	assert.True(rt.IsPaused())
 	rt.Flush()
 	restored := NewPlatformRateTracker(d, "forgejo", "example.test", "host", "rest")
-	check.True(restored.Throttled())
-	check.Equal(deadline, restored.ThrottleUntil())
+	assert.True(restored.Throttled())
+	assert.Equal(deadline, restored.ThrottleUntil())
 	row, err := d.GetPlatformRateLimit("forgejo", "example.test", "host", "rest")
 	require.NoError(t, err)
 	require.NotNil(t, row)
@@ -143,8 +133,8 @@ func TestThrottleDeadlinePersistsAndPreservesQuota(t *testing.T) {
 		row.RateRemaining, row.RateLimit, row.RateResetAt, &expiredDeadline,
 	))
 	expired := NewPlatformRateTracker(d, "forgejo", "example.test", "host", "rest")
-	check.False(expired.Throttled())
-	check.True(expired.ThrottleUntil().IsZero())
+	assert.False(expired.Throttled())
+	assert.True(expired.ThrottleUntil().IsZero())
 }
 
 func TestThrottleDeadlineControlsRetry(t *testing.T) {

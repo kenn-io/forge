@@ -16,16 +16,18 @@ import (
 func TestRetryDeferredProviderDiscoveryDoesNotResolveHealthyHosts(t *testing.T) {
 	database := dbtest.Open(t)
 	tracker := ghclient.NewPlatformRateTracker(database, "forgejo", "paused.example", "host", "rest")
-	tracker.UpdateFromRate(platform.Rate{ThrottleUntil: time.Now().Add(150 * time.Millisecond)})
+	throttle := 750 * time.Millisecond
+	deadline := time.Now().Add(throttle)
+	tracker.UpdateFromRate(platform.Rate{ThrottleUntil: deadline})
 	paused := &atomicDiscoveryReader{
-		mainTestRepositoryReader: mainTestRepositoryReader{kind: platform.KindForgejo, host: "paused.example"},
+		kind: platform.KindForgejo, host: "paused.example",
 		listed: []platform.Repository{
 			{Ref: platform.RepoRef{Platform: platform.KindForgejo, Host: "paused.example", Owner: "acme", Name: "one", Key: platform.RepositoryIDKey(1)}},
 			{Ref: platform.RepoRef{Platform: platform.KindForgejo, Host: "paused.example", Owner: "acme", Name: "two", Key: platform.RepositoryIDKey(2)}},
 		},
 	}
 	healthy := &atomicDiscoveryReader{
-		mainTestRepositoryReader: mainTestRepositoryReader{kind: platform.KindGitea, host: "healthy.example"},
+		kind: platform.KindGitea, host: "healthy.example",
 		listed: []platform.Repository{
 			{Ref: platform.RepoRef{Platform: platform.KindGitea, Host: "healthy.example", Owner: "acme", Name: "three", Key: platform.RepositoryIDKey(3)}},
 			{Ref: platform.RepoRef{Platform: platform.KindGitea, Host: "healthy.example", Owner: "acme", Name: "four", Key: platform.RepositoryIDKey(4)}},
@@ -42,9 +44,9 @@ func TestRetryDeferredProviderDiscoveryDoesNotResolveHealthyHosts(t *testing.T) 
 	)
 	t.Cleanup(syncer.Stop)
 	srv := server.New(database, syncer, nil, "/", cfg, server.ServerOptions{})
-	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.Background())) })
+	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
 	loops := newBackgroundLoopHandle(t.Context())
-	t.Cleanup(func() { require.NoError(t, loops.Stop(context.Background())) })
+	t.Cleanup(func() { require.NoError(t, loops.Stop(context.WithoutCancel(t.Context()))) })
 
 	require.NoError(t, initializeProviderRepositories(t.Context(), srv, syncer, database, nil, loops))
 	require.Equal(t, int32(1), healthy.lists.Load())

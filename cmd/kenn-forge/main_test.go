@@ -474,6 +474,8 @@ type atomicDiscoveryReader struct {
 	gets, lists, firstList, firstGet atomic.Int32
 }
 
+var _ platform.RepositoryReader = (*atomicDiscoveryReader)(nil)
+
 func (r *atomicDiscoveryReader) GetRepository(ctx context.Context, ref platform.RepoRef) (platform.Repository, error) {
 	r.gets.Add(1)
 	if r.throttleOnFirstGet > 0 && r.firstGet.Add(1) == 1 && r.tracker != nil {
@@ -505,19 +507,17 @@ func TestRepeatedDeferredDiscoveryStartsKeepOneOwnerPerHost(t *testing.T) {
 			name = "startup"
 		}
 		t.Run(name, func(t *testing.T) {
-			req := require.New(t)
-			check := assert.New(t)
 			database := dbtest.Open(t)
 			throttle := 750 * time.Millisecond
 			deadline := time.Now().Add(throttle)
 			if startup {
-				req.NoError(database.UpsertPlatformRateLimit("forgejo", "paused.example", "host", "rest", 0, time.Now(), -1, -1, nil, &deadline))
+				require.NoError(t, database.UpsertPlatformRateLimit("forgejo", "paused.example", "host", "rest", 0, time.Now(), -1, -1, nil, &deadline))
 			}
 			tracker := ghclient.NewPlatformRateTracker(database, "forgejo", "paused.example", "host", "rest")
 			key := ghclient.RateBucketKey("forgejo", "paused.example", "host")
 			paused := &atomicDiscoveryReader{
-				mainTestRepositoryReader: mainTestRepositoryReader{kind: platform.KindForgejo, host: "paused.example"},
-				tracker:                  tracker,
+				kind: platform.KindForgejo, host: "paused.example",
+				tracker: tracker,
 				listed: []platform.Repository{
 					{Ref: platform.RepoRef{Platform: platform.KindForgejo, Host: "paused.example", Owner: "acme", Name: "one", Key: platform.RepositoryIDKey(1)}},
 					{Ref: platform.RepoRef{Platform: platform.KindForgejo, Host: "paused.example", Owner: "acme", Name: "two", Key: platform.RepositoryIDKey(2)}},
@@ -527,7 +527,7 @@ func TestRepeatedDeferredDiscoveryStartsKeepOneOwnerPerHost(t *testing.T) {
 				paused.throttleOnFirstList = throttle
 			}
 			healthy := &atomicDiscoveryReader{
-				mainTestRepositoryReader: mainTestRepositoryReader{kind: platform.KindGitea, host: "healthy.example"},
+				kind: platform.KindGitea, host: "healthy.example",
 				listed: []platform.Repository{
 					{Ref: platform.RepoRef{Platform: platform.KindGitea, Host: "healthy.example", Owner: "acme", Name: "three", Key: platform.RepositoryIDKey(3)}},
 					{Ref: platform.RepoRef{Platform: platform.KindGitea, Host: "healthy.example", Owner: "acme", Name: "four", Key: platform.RepositoryIDKey(4)}},
@@ -543,14 +543,14 @@ func TestRepeatedDeferredDiscoveryStartsKeepOneOwnerPerHost(t *testing.T) {
 			)
 			t.Cleanup(syncer.Stop)
 			srv := server.New(database, syncer, nil, "/", cfg, server.ServerOptions{})
-			t.Cleanup(func() { req.NoError(srv.Shutdown(context.Background())) })
+			t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
 			loops := newBackgroundLoopHandle(t.Context())
-			t.Cleanup(func() { req.NoError(loops.Stop(context.Background())) })
+			t.Cleanup(func() { require.NoError(t, loops.Stop(context.WithoutCancel(t.Context()))) })
 
 			if startup {
-				req.NoError(initializeProviderRepositories(t.Context(), srv, syncer, database, nil, loops))
+				require.NoError(t, initializeProviderRepositories(t.Context(), srv, syncer, database, nil, loops))
 			} else {
-				req.NoError(srv.InitializeProviderRepositories(t.Context(), func(resolveCtx context.Context, current *config.Config) []ghclient.RepoRef {
+				require.NoError(t, srv.InitializeProviderRepositories(t.Context(), func(resolveCtx context.Context, current *config.Config) []ghclient.RepoRef {
 					healthyConfig := *current
 					healthyConfig.Repos = make([]config.Repo, 0, len(current.Repos))
 					for _, repo := range current.Repos {
@@ -565,27 +565,27 @@ func TestRepeatedDeferredDiscoveryStartsKeepOneOwnerPerHost(t *testing.T) {
 				}))
 				resolveStartedProviderHost(t.Context(), srv, syncer, database, platform.KindForgejo, "paused.example", loops)
 			}
-			req.Len(syncer.TrackedRepos(), 2, "healthy-host matches remain tracked before the pause expires")
-			req.True(tracker.Throttled())
+			require.Len(t, syncer.TrackedRepos(), 2, "healthy-host matches remain tracked before the pause expires")
+			require.True(t, tracker.Throttled())
 			resolveStartedProviderHost(t.Context(), srv, syncer, database, platform.KindForgejo, "paused.example", loops)
 			resolveStartedProviderHost(t.Context(), srv, syncer, database, platform.KindForgejo, "paused.example", loops)
-			req.NoError(initializeProviderRepositories(t.Context(), srv, syncer, database, nil, loops))
-			req.True(tracker.Throttled())
+			require.NoError(t, initializeProviderRepositories(t.Context(), srv, syncer, database, nil, loops))
+			require.True(t, tracker.Throttled())
 
-			req.Eventually(func() bool { return len(syncer.TrackedRepos()) == 4 }, 15*time.Second, 10*time.Millisecond)
+			require.Eventually(t, func() bool { return len(syncer.TrackedRepos()) == 4 }, 15*time.Second, 10*time.Millisecond)
 			deadline = tracker.ThrottleUntil()
-			req.Eventually(func() bool { return time.Now().After(deadline.Add(100 * time.Millisecond)) }, 15*time.Second, 10*time.Millisecond)
+			require.Eventually(t, func() bool { return time.Now().After(deadline.Add(100 * time.Millisecond)) }, 15*time.Second, 10*time.Millisecond)
 
 			var names []string
 			for _, repo := range syncer.TrackedRepos() {
 				names = append(names, repo.Name)
 			}
-			check.ElementsMatch([]string{"one", "two", "three", "four"}, names)
+			require.ElementsMatch(t, []string{"one", "two", "three", "four"}, names)
 			wantLists := int32(1)
 			if !startup {
 				wantLists = 2
 			}
-			check.Equal(wantLists, paused.lists.Load(), "one owner reads the paused host once after expiry")
+			require.Equal(t, wantLists, paused.lists.Load(), "one owner reads the paused host once after expiry")
 
 			if startup {
 				t.Run("waits for an extended deadline", func(t *testing.T) {
@@ -614,7 +614,7 @@ func TestRepeatedDeferredDiscoveryStartsKeepOneOwnerPerHost(t *testing.T) {
 					assert.Len(syncer.TrackedRepos(), 4)
 				})
 			}
-			req.NoError(loops.Stop(context.Background()))
+			require.NoError(t, loops.Stop(t.Context()))
 		})
 	}
 }
@@ -626,11 +626,11 @@ func TestStartupSkipsArchiveSeedingReadsOnThrottledHost(t *testing.T) {
 	tracker := ghclient.NewPlatformRateTracker(database, "gitea", "paused.example", "host", "rest")
 	key := ghclient.RateBucketKey("gitea", "paused.example", "host")
 	paused := &atomicDiscoveryReader{
-		mainTestRepositoryReader: mainTestRepositoryReader{kind: platform.KindGitea, host: "paused.example"},
-		tracker:                  tracker, throttleOnFirstGet: time.Hour,
+		kind: platform.KindGitea, host: "paused.example",
+		tracker: tracker, throttleOnFirstGet: time.Hour,
 	}
 	healthy := &atomicDiscoveryReader{
-		mainTestRepositoryReader: mainTestRepositoryReader{kind: platform.KindGitea, host: "healthy.example"},
+		kind: platform.KindGitea, host: "healthy.example",
 	}
 	registry := mustProviderRegistry(t, nil, paused, healthy)
 	cfg := &config.Config{Host: "127.0.0.1", Port: 8091, Repos: []config.Repo{
@@ -648,9 +648,9 @@ func TestStartupSkipsArchiveSeedingReadsOnThrottledHost(t *testing.T) {
 	require.NoError(err)
 	syncer.SetArchiveService(service)
 	srv := server.New(database, syncer, nil, "/", cfg, server.ServerOptions{})
-	t.Cleanup(func() { require.NoError(srv.Shutdown(context.Background())) })
+	t.Cleanup(func() { require.NoError(srv.Shutdown(context.WithoutCancel(t.Context()))) })
 	loops := newBackgroundLoopHandle(t.Context())
-	t.Cleanup(func() { require.NoError(loops.Stop(context.Background())) })
+	t.Cleanup(func() { require.NoError(loops.Stop(context.WithoutCancel(t.Context()))) })
 
 	require.NoError(initializeProviderRepositories(t.Context(), srv, syncer, database, nil, loops))
 
@@ -684,7 +684,7 @@ func TestRetryDeferredProviderDiscoveryWaitsForExtendedDeadlineAndCancellation(t
 			}
 			tracker.UpdateFromRate(platform.Rate{ThrottleUntil: firstDeadline})
 			reader := &atomicDiscoveryReader{
-				mainTestRepositoryReader: mainTestRepositoryReader{kind: platform.KindForgejo, host: "paused.example"},
+				kind: platform.KindForgejo, host: "paused.example",
 				listed: []platform.Repository{
 					{Ref: platform.RepoRef{Platform: platform.KindForgejo, Host: "paused.example", Owner: "acme", Name: "one", Key: platform.RepositoryIDKey(1)}},
 					{Ref: platform.RepoRef{Platform: platform.KindForgejo, Host: "paused.example", Owner: "acme", Name: "two", Key: platform.RepositoryIDKey(2)}},
@@ -701,9 +701,9 @@ func TestRetryDeferredProviderDiscoveryWaitsForExtendedDeadlineAndCancellation(t
 				Platform: "forgejo", PlatformHost: "paused.example", Owner: "acme", Name: "*",
 			}}}
 			srv := server.New(database, syncer, nil, "/", cfg, server.ServerOptions{})
-			t.Cleanup(func() { require.NoError(srv.Shutdown(context.Background())) })
+			t.Cleanup(func() { require.NoError(srv.Shutdown(context.WithoutCancel(t.Context()))) })
 			loops := newBackgroundLoopHandle(t.Context())
-			t.Cleanup(func() { require.NoError(loops.Stop(context.Background())) })
+			t.Cleanup(func() { require.NoError(loops.Stop(context.WithoutCancel(t.Context()))) })
 
 			var waits []time.Time
 			wait := func(ctx context.Context, at time.Time) bool {

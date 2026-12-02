@@ -23143,12 +23143,12 @@ var (
 func TestWorkerSkipsHostThrottledDuringPass(t *testing.T) {
 	d := openTestDB(t)
 	tracker := NewPlatformRateTracker(d, "forgejo", "slow.example", "host", "rest")
-	slow := &syncTestRepositoryReadProvider{syncTestReadProvider: &syncTestReadProvider{syncTestProvider: syncTestProvider{kind: platform.KindForgejo, host: "slow.example"}}}
+	slow := &syncTestRepositoryReadProvider{syncTestReadProvider: &syncTestReadProvider{kind: platform.KindForgejo, host: "slow.example"}}
 	slow.getRepositoryFn = func(context.Context, platform.RepoRef) (platform.Repository, error) {
 		tracker.UpdateFromRate(platform.Rate{ThrottleUntil: time.Now().Add(10 * time.Minute)})
 		return platform.Repository{}, errors.New("rate limited")
 	}
-	healthy := &syncTestRepositoryReadProvider{syncTestReadProvider: &syncTestReadProvider{syncTestProvider: syncTestProvider{kind: platform.KindGitea, host: "healthy.example"}}}
+	healthy := &syncTestRepositoryReadProvider{syncTestReadProvider: &syncTestReadProvider{kind: platform.KindGitea, host: "healthy.example"}}
 	registry, err := platform.NewRegistry(slow, healthy)
 	require.NoError(t, err)
 	bucket := RateBucketKey("forgejo", "slow.example", "host")
@@ -23178,7 +23178,7 @@ func TestWorkerSkipsHostThrottledDuringPass(t *testing.T) {
 func TestArchivedIdentityRefreshSkipsHostAfterThrottleStartsDuringPass(t *testing.T) {
 	d := openTestDB(t)
 	tracker := NewPlatformRateTracker(d, "forgejo", "slow.example", "host", "rest")
-	slow := &syncTestRepositoryReadProvider{syncTestReadProvider: &syncTestReadProvider{syncTestProvider: syncTestProvider{kind: platform.KindForgejo, host: "slow.example"}}}
+	slow := &syncTestRepositoryReadProvider{syncTestReadProvider: &syncTestReadProvider{kind: platform.KindForgejo, host: "slow.example"}}
 	slow.getRepositoryFn = func(context.Context, platform.RepoRef) (platform.Repository, error) {
 		tracker.UpdateFromRate(platform.Rate{ThrottleUntil: time.Now().Add(10 * time.Minute)})
 		return platform.Repository{}, errors.New("rate limited")
@@ -23198,7 +23198,7 @@ func TestArchivedIdentityRefreshSkipsHostAfterThrottleStartsDuringPass(t *testin
 func TestWatchedSyncSkipsHostThrottledDuringPass(t *testing.T) {
 	d := openTestDB(t)
 	tracker := NewPlatformRateTracker(d, "forgejo", "slow.example", "host", "rest")
-	slow := &syncTestRepositoryReadProvider{syncTestReadProvider: &syncTestReadProvider{syncTestProvider: syncTestProvider{kind: platform.KindForgejo, host: "slow.example"}}}
+	slow := &syncTestRepositoryReadProvider{syncTestReadProvider: &syncTestReadProvider{kind: platform.KindForgejo, host: "slow.example"}}
 	slow.getRepositoryFn = func(context.Context, platform.RepoRef) (platform.Repository, error) {
 		tracker.UpdateFromRate(platform.Rate{ThrottleUntil: time.Now().Add(10 * time.Minute)})
 		return platform.Repository{}, errors.New("rate limited")

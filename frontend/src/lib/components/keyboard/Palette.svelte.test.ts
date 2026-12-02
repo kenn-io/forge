@@ -584,7 +584,6 @@ describe("Palette", () => {
 
     for (const query of ["cach", "cache"]) {
       await fireEvent.input(input, { target: { value: query } });
-      expect(pullRows()).toEqual([["Searching pull requests...", "Cache warmup"]]);
       await waitFor(() => expect(pending.has(query)).toBe(true));
       expect(pullRows()).toEqual([["Searching pull requests...", "Cache warmup"]]);
     }

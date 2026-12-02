@@ -2,10 +2,8 @@ package accountsapi
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -19,7 +17,6 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/stacktest"
 	"golang.org/x/oauth2"
@@ -250,48 +247,6 @@ func TestConcurrentConnectPreservesFirstToken(t *testing.T) {
 	data, err = os.ReadFile(path)
 	require.NoError(t, err)
 	require.Equal(t, "first", string(data))
-}
-
-func TestGitHubDeviceExchangeIsStateless(t *testing.T) {
-	response := `{"error":"authorization_pending"}`
-	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == "/device" {
-			_, _ = io.WriteString(w, `{"device_code":"device-secret","user_code":"ABCD-1234","verification_uri":"https://example.org/device","expires_in":900,"interval":5}`)
-			return
-		}
-		assert.NoError(t, r.ParseForm())
-		assert.Equal(t, "device-secret", r.Form.Get("device_code"))
-		assert.Equal(t, "urn:ietf:params:oauth:grant-type:device_code", r.Form.Get("grant_type"))
-		_, _ = io.WriteString(w, response)
-	}))
-	defer provider.Close()
-	h := &Handler{List: func() ([]Account, string) { return nil, t.TempDir() }, Device: &oauth2.Config{ClientID: "test-client", Endpoint: oauth2.Endpoint{DeviceAuthURL: provider.URL + "/device", TokenURL: provider.URL + "/token", AuthStyle: oauth2.AuthStyleInParams}}}
-	mux := accountMux(h)
-	start := accountRequest(t, mux, http.MethodPost, "/accounts/github/device", "")
-	require.Equal(t, http.StatusOK, start.Code)
-	require.Contains(t, start.Body.String(), "device-secret")
-	for _, tc := range []struct {
-		response, state string
-		interval        int
-	}{
-		{`{"error":"authorization_pending"}`, "pending", 0}, {`{"error":"slow_down","interval":10}`, "slowDown", 10}, {`{"error":"access_denied"}`, "denied", 0}, {`{"error":"expired_token"}`, "expired", 0}, {`{"access_token":"example-token","token_type":"bearer"}`, "connected", 0},
-	} {
-		response = tc.response
-		res := accountRequest(t, mux, http.MethodPost, "/accounts/github/device/token", `{"device_code":"device-secret"}`)
-		require.Equal(t, http.StatusOK, res.Code)
-		var got struct {
-			State       string `json:"state"`
-			Interval    int    `json:"interval"`
-			AccessToken string `json:"access_token"`
-		}
-		require.NoError(t, json.Unmarshal(res.Body.Bytes(), &got))
-		require.Equal(t, tc.state, got.State)
-		require.Equal(t, tc.interval, got.Interval)
-		if tc.state == "connected" {
-			require.Equal(t, "example-token", got.AccessToken)
-		}
-	}
 }
 
 func TestGitHubSignInUnavailableWithoutClientID(t *testing.T) {

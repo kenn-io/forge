@@ -428,6 +428,14 @@ func (s *Handler) runWorkspaceSetupWithBasePath(caller *workspace.Workspace, bas
 			})
 			if setupErr == nil {
 				s.wakeWorkspaceWarmer()
+				if s.workspacePRMonitor != nil {
+					update, changed, err := s.workspacePRMonitor.RefreshWorkspaceAssociation(bgCtx, ws.ID)
+					if err != nil {
+						slog.Warn("refresh workspace PR association after setup", "id", ws.ID, "err", err)
+					} else if changed {
+						s.publishWorkspacePRAssociationUpdates([]workspace.WorkspacePRAssociation{update})
+					}
+				}
 				s.runWorkspacePushedHeadObserverPass(bgCtx)
 			}
 			if errors.Is(setupErr, workspace.ErrWorkspaceRepositoryUnresolved) {

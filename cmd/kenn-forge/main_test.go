@@ -590,6 +590,30 @@ func testRetryDeferredProviderDiscoveryAfterElapsedThrottle(t *testing.T) {
 }
 
 func TestRepeatedDeferredDiscoveryStartsKeepOneOwnerPerHost(t *testing.T) {
+	for _, startup := range []bool{true, false} {
+		name := "late host"
+		if startup {
+			name = "startup"
+		}
+		t.Run(name, func(t *testing.T) {
+			paused := newAtomicDiscoveryReader(platform.KindForgejo, "paused.example")
+			cfg := &config.Config{Host: "127.0.0.1", Port: 8091, Repos: []config.Repo{
+				{Platform: "forgejo", PlatformHost: "paused.example", Owner: "acme", Name: "*"},
+			}}
+			state := newDeferredDiscoveryTestState(t, paused, cfg, time.Hour)
+			if startup {
+				require.NoError(t, initializeProviderRepositories(t.Context(), state.srv, state.syncer, state.database, nil, state.loops))
+			} else {
+				resolveStartedProviderHost(t.Context(), state.srv, state.syncer, state.database, platform.KindForgejo, "paused.example", state.loops)
+			}
+			state.loops.mu.Lock()
+			_, owned := state.loops.owned[providerHostKey("forgejo", "paused.example")]
+			state.loops.mu.Unlock()
+			assert.True(t, owned, "paused host has a discovery owner")
+			assert.True(t, state.tracker.Throttled())
+			assert.Zero(t, paused.lists.Load())
+		})
+	}
 	loops := newBackgroundLoopHandle(t.Context())
 	t.Cleanup(func() { require.NoError(t, loops.Stop(context.WithoutCancel(t.Context()))) })
 	started := make(chan struct{})

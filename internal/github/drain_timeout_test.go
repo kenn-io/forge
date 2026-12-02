@@ -289,7 +289,7 @@ func TestRunOnceSilentHostDoesNotHoldWorkersFromHealthyHost(t *testing.T) { //no
 	}
 }
 
-func TestRunOnceArchivedSilentHostCostsOneWait(t *testing.T) { //nolint:paralleltest // Changes the background timeout.
+func TestRunOnceArchivedSilentHostRetriesEachRepository(t *testing.T) { //nolint:paralleltest // Changes the background timeout.
 	shortenBackgroundResponseTimeout(t)
 	var stall atomic.Bool
 	stall.Store(true)
@@ -333,16 +333,20 @@ func TestRunOnceArchivedSilentHostCostsOneWait(t *testing.T) { //nolint:parallel
 	syncer.SetOnSyncCompleted(func(got []RepoSyncResult) { results = got })
 	t.Cleanup(syncer.Stop)
 	syncer.RunOnce(t.Context())
-	require.EqualValues(t, 1, calls[0].Load()+calls[1].Load()+calls[2].Load())
-	require.Len(t, syncer.Status().RepoErrors, 1)
-	require.Contains(t, syncer.Status().RepoErrors[0].Error, "no provider response headers")
+	for i := range calls {
+		require.EqualValues(t, 1, calls[i].Load())
+	}
+	require.Len(t, syncer.Status().RepoErrors, 3)
+	for _, problem := range syncer.Status().RepoErrors {
+		require.Contains(t, problem.Error, "no provider response headers")
+	}
 	require.Len(t, results, 1)
 	require.Empty(t, results[0].Error)
 	stall.Store(false)
 	syncer.RunOnce(t.Context())
 	require.Empty(t, syncer.Status().RepoErrors)
 	for i := range calls {
-		require.Positive(t, calls[i].Load())
+		require.Greater(t, calls[i].Load(), int32(1))
 	}
 }
 

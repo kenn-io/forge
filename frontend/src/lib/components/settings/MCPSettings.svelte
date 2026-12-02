@@ -15,6 +15,8 @@
     settingsErrorMessage,
   } from "../../stores/settings-workflow.js";
 
+  import { restartSettings } from "./restart-settings.js";
+
   interface Props {
     mcp: MCPSettingsType;
     onUpdate: (mcp: MCPSettingsType) => void;
@@ -119,36 +121,13 @@
 
   function restart(): void {
     restarting = true;
-    runtime.runCommand(
-      Effect.gen(function* () {
-        const workflow = yield* SettingsWorkflow;
-        return yield* workflow.restart;
-      }).pipe(
-        Effect.matchEffect({
-          onFailure: (failure) =>
-            Effect.sync(() => {
-              showFlash(settingsErrorMessage(failure), { tone: "danger" });
-            }),
-          onSuccess: (settings) =>
-            Effect.sync(() => {
-              currentMCP = settings.mcp;
-              resetDraft();
-              onRestarted(settings);
-            }),
-        }),
-        Effect.ensuring(
-          Effect.sync(() => {
-            restarting = false;
-          }),
-        ),
-      ),
-      {
-        operation: "restart Forge",
-        safeContext: {},
-        onFailure: () => {},
-      },
-    );
+    restartSettings(runtime, (settings) => {
+      currentMCP = settings.mcp;
+      resetDraft();
+      onRestarted(settings);
+    }, () => { restarting = false; });
   }
+
 </script>
 
 <div class="mcp-settings">

@@ -752,8 +752,7 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
             readLocal.pipe(
               Effect.map(Option.some),
               Effect.catch((failure) =>
-                // Restart clears browser sessions, so a fleet sign-in made only
-                // through the switcher is gone; waiting longer cannot restore it.
+                // Waiting longer cannot restore an expired browser session.
                 failure._tag === "ApiProblemError" && failure.problem.code === ProblemCodes.unauthorized
                   ? Effect.fail(new SettingsRestartSignInRequired())
                   : Effect.succeed(Option.none<SettingsSnapshot>()),

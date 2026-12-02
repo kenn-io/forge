@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"go.kenn.io/forge/internal/archive"
+	"go.kenn.io/forge/internal/browserlogin"
 	"go.kenn.io/forge/internal/cli/ghcli"
 	"go.kenn.io/forge/internal/cli/serve"
 	"go.kenn.io/forge/internal/config"
@@ -401,17 +402,18 @@ func restartShutdownResult(result error, shutdownErrs []mainShutdownError) error
 }
 
 func run(opts serve.Options) error {
+	browserSessions := browserlogin.NewSessionStore(time.Now)
 	for {
 		err := runWithTelemetry(context.Background(), opts, func(opts telemetry.Options) telemetry.Client {
 			return telemetry.NewReporterOrDisabled(opts)
-		})
+		}, browserSessions)
 		if !errors.Is(err, errRestartRequested) {
 			return err
 		}
 	}
 }
 
-func runWithTelemetry(parent context.Context, opts serve.Options, newReporter func(telemetry.Options) telemetry.Client) (runErr error) {
+func runWithTelemetry(parent context.Context, opts serve.Options, newReporter func(telemetry.Options) telemetry.Client, browserSessions *browserlogin.Store) (runErr error) {
 	configPath := opts.ConfigPath
 	cfg, err := config.LoadOrCreateWithOverrides(configPath, opts.ConfigOverrides)
 	if err != nil {
@@ -968,6 +970,7 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 		cfg, configPath, server.ServerOptions{
 			ExecutionWorker:                  cfg.ExecutionWorker.Enabled,
 			Restart:                          func() { cancelRestart(errRestartRequested) },
+			BrowserSessions:                  browserSessions,
 			OwnedAddrs:                       ownedAddrs,
 			Devboxes:                         devboxConnections,
 			DaemonAccess:                     daemonAccess,

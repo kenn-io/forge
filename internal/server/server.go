@@ -98,6 +98,7 @@ type (
 
 type ServerOptions struct {
 	Restart                            func()
+	BrowserSessions                    *browserlogin.Store
 	OwnedAddrs                         []string // listener addresses held by this daemon
 	Devboxes                           *devbox.Connections
 	ExecutionWorker                    bool
@@ -584,7 +585,10 @@ func newServer(
 		contextSources = cfg.ExternalContext
 	}
 	s.externalContext = externalcontext.New(contextSources)
-	s.browserSessions = browserlogin.NewSessionStore(func() time.Time { return s.now() })
+	s.browserSessions = options.BrowserSessions
+	if s.browserSessions == nil {
+		s.browserSessions = browserlogin.NewSessionStore(func() time.Time { return s.now() })
+	}
 	s.providerWriteGate = options.ProviderWriteGate
 	if s.providerWriteGate == nil {
 		restoreDurableState := false

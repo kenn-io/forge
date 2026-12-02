@@ -15,6 +15,8 @@
     settingsErrorMessage,
   } from "../../stores/settings-workflow.js";
 
+  import { restartSettings } from "./restart-settings.js";
+
   interface Props {
     fleet: FleetSettingsType;
     onUpdate: (fleet: FleetSettingsType) => void;
@@ -94,25 +96,11 @@
 
   function restart(): void {
     restarting = true;
-    runtime.runCommand(
-      Effect.gen(function* () {
-        const workflow = yield* SettingsWorkflow;
-        return yield* workflow.restart;
-      }).pipe(
-        Effect.matchEffect({
-          onFailure: (failure) =>
-            Effect.sync(() => showFlash(settingsErrorMessage(failure), { tone: "danger" })),
-          onSuccess: (settings) =>
-            Effect.sync(() => {
-              currentFleet = settings.fleet;
-              resetDraft();
-              onRestarted(settings);
-            }),
-        }),
-        Effect.ensuring(Effect.sync(() => { restarting = false; })),
-      ),
-      { operation: "restart Forge", safeContext: {}, onFailure: () => {} },
-    );
+    restartSettings(runtime, (settings) => {
+      currentFleet = settings.fleet;
+      resetDraft();
+      onRestarted(settings);
+    }, () => { restarting = false; });
   }
 
   function save(): void {

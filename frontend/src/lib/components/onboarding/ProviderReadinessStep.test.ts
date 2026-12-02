@@ -81,6 +81,21 @@ describe("ProviderReadinessStep", () => {
     expect(onCheckAgain).toHaveBeenCalledOnce();
   });
 
+  it("explains how to recover a rejected configured token", () => {
+    render(ProviderReadinessStep, {
+      props: {
+        ...callbacks,
+        tooling: {
+          ...tooling,
+          gh: { available: true, authenticated: false, host: "ghe.example.org" },
+          github_token: { source: "config", ready: false },
+        },
+      },
+    });
+    expect(screen.getByText(/configured.*token/i).textContent).toMatch(/restart/i);
+    expect(screen.queryByText(/gh auth login/)).toBeNull();
+  });
+
   it("does not suggest an unavailable GitHub CLI", () => {
     render(ProviderReadinessStep, {
       props: {

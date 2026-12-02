@@ -44,7 +44,7 @@ func (s *Server) providerAccounts() ([]accountsapi.Account, string) {
 		if s.syncer != nil {
 			_, err := s.syncer.Registry().Provider(platform.Kind(accounts[i].Kind), accounts[i].Host)
 			accounts[i].Ready = err == nil
-			if accounts[i].Ready && accounts[i].Kind == "github" && strings.EqualFold(accounts[i].Host, platform.DefaultGitHubHost) && s.tokenSources != nil {
+			if accounts[i].Ready && s.tokenSources != nil {
 				accounts[i].Ready = false
 				for _, key := range s.tokenSources.Keys() {
 					if key.Platform != accounts[i].Kind || !strings.EqualFold(key.Host, accounts[i].Host) {

@@ -105,19 +105,18 @@ func TestConcurrentAccountConnectionsPreserveBothHosts(t *testing.T) {
 	}
 }
 
-func TestProviderAccountsDoesNotResolveOtherHostCredentials(t *testing.T) {
-	srv, _, _, syncer := setupTestServerWithConfig(t)
-	provider := &serverfake.ApiTestGitLabProvider{Ref: platform.RepoRef{Platform: platform.KindForgejo, Host: "code.example.org"}}
-	require.NoError(t, syncer.AddProviderHost(platform.KindForgejo, "code.example.org", ghclient.ProviderHostWiring{Providers: []platform.Provider{provider}}))
-	called := false
-	srv.tokenSources = tokenauth.NewSourceSet(tokenauth.Options{ForgejoCLI: func(context.Context, string) (string, error) {
-		called = true
-		return "example-token", nil
-	}})
-	srv.tokenSources.Upsert(tokenauth.Descriptor{Key: tokenauth.Key{Platform: "forgejo", Host: "code.example.org"}, Candidates: []tokenauth.Candidate{{Kind: tokenauth.SourceKindForgejoCLI}}})
-	accounts, _ := srv.providerAccounts()
-	require.Contains(t, accounts, accountsapi.Account{Kind: "forgejo", Host: "code.example.org", Ready: true})
-	require.False(t, called)
+func TestProviderAccountsReportsMissingHostCredentials(t *testing.T) {
+	for _, kind := range []platform.Kind{platform.KindGitLab, platform.KindForgejo, platform.KindGitea} {
+		t.Run(string(kind), func(t *testing.T) {
+			srv, _, _, syncer := setupTestServerWithConfig(t)
+			provider := &serverfake.ApiTestGitLabProvider{Ref: platform.RepoRef{Platform: kind, Host: "code.example.org"}}
+			require.NoError(t, syncer.AddProviderHost(kind, "code.example.org", ghclient.ProviderHostWiring{Providers: []platform.Provider{provider}}))
+			srv.tokenSources = tokenauth.NewSourceSet(tokenauth.Options{})
+			srv.tokenSources.Upsert(tokenauth.Descriptor{Key: tokenauth.Key{Platform: string(kind), Host: "code.example.org"}})
+			accounts, _ := srv.providerAccounts()
+			require.Contains(t, accounts, accountsapi.Account{Kind: string(kind), Host: "code.example.org", Ready: false})
+		})
+	}
 }
 
 func testGitHubAccountStartsHostDuringReload(t *testing.T) {

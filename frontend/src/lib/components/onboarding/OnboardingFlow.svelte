@@ -71,6 +71,7 @@
   let repositoriesLoading = $state(false);
   let repositoryError = $state<string | null>(null);
   let providerConfirmed = $state(false);
+  let selectedGitHubHost = $state("");
   let importOpen = $state(false);
   let importProvider = $state("github");
   let importHost = $state("github.com");
@@ -114,7 +115,8 @@
   const github = $derived(githubAccount(tooling));
   const ghReady = $derived(hasConfiguredRepos || github.ready);
   const githubLabel = $derived.by(() => {
-    const host = gh?.host || "github.com";
+    const host = selectedGitHubHost || gh?.host || "github.com";
+    if (selectedGitHubHost && selectedGitHubHost !== gh?.host) return host;
     if (tooling?.github_token?.source) return `${host} · token`;
     return github.user ? `${host} · @${github.user}` : host;
   });
@@ -181,7 +183,8 @@
     repoLoadStarted = true;
     repositoriesLoading = true;
     repositoryError = null;
-    const requestedHost = host || gh?.host || "github.com";
+    const requestedHost = host || selectedGitHubHost || gh?.host || "github.com";
+    selectedGitHubHost = requestedHost;
     let execution: AppExecution<void, never> | undefined;
     const isCurrent = () => !componentDestroyed && execution !== undefined && repositoryExecution === execution;
     execution = runtime.runCommand(

@@ -453,6 +453,39 @@ describe("OnboardingFlow", () => {
     );
   });
 
+  it("retries discovery on the host selected during sign-in", async () => {
+    mocks.tooling.value = {
+      git: { available: true, version: "2.50" },
+      gh: { available: true, authenticated: false, host: "ghe.example.com" },
+      glab: { available: false, authenticated: false },
+    };
+    mocks.listUserRepositories.mockReturnValueOnce(
+      Effect.promise(() => Promise.resolve()).pipe(Effect.andThen(Effect.fail(new Error("host unavailable")))),
+    );
+    const fetch = globalThis.fetch;
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      if (new URL(request.url).pathname === "/api/v1/accounts")
+        return request.method === "POST"
+          ? respond({ kind: "github", host: "github.com", login: "user", ready: true })
+          : respond({ accounts: [], githubSignIn: false });
+      if (new URL(request.url).pathname === "/api/v1/tooling-status") return respond(mocks.tooling.value);
+      return fetch(input, init);
+    });
+    renderFlow(storeFixture().stores);
+    await fireEvent.click(screen.getByRole("button", { name: "Connect github.com" }));
+    const token = screen.getByLabelText("Token");
+    await fireEvent.input(token, { target: { value: "example-token" } });
+    await fireEvent.click(within(token.closest(".fields") as HTMLElement).getByRole("button", { name: "Connect" }));
+    await waitFor(() => expect(mocks.listUserRepositories).toHaveBeenCalledOnce());
+    await waitFor(() =>
+      expect((screen.getByRole("button", { name: "Check again" }) as HTMLButtonElement).disabled).toBe(false),
+    );
+    await fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(mocks.listUserRepositories).toHaveBeenCalledTimes(2));
+    expect(mocks.listUserRepositories).toHaveBeenLastCalledWith({ provider: "github", platformHost: "github.com" });
+  });
+
   it("opens repository import for the selected provider and host", async () => {
     const fetch = globalThis.fetch;
     vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {

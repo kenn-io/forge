@@ -48,7 +48,9 @@
             <strong>{provider.label}</strong>
             <span class:provider-status--ready={ready} class:provider-status--attention={!ready} class="provider-status">{ready ? "Ready" : tooling === undefined ? "Checking" : "Needs attention"}</span>
           </div>
-          {#if provider.id === "github" && !ready && enterpriseHost && tooling?.gh?.available && !tooling.gh.authenticated && !accounts.some((account) => account.host.toLowerCase() === enterpriseHost.toLowerCase())}
+          {#if provider.id === "github" && !ready && tooling?.github_token?.source && !tooling.github_token.ready}
+            <span class="enterprise-hint">The configured GitHub token was rejected. Correct or remove it, then restart Forge.</span>
+          {:else if provider.id === "github" && !ready && enterpriseHost && tooling?.gh?.available && !tooling.gh.authenticated && !accounts.some((account) => account.host.toLowerCase() === enterpriseHost.toLowerCase())}
             <span class="enterprise-hint">For {enterpriseHost}, run <code>gh auth login <span class="command-flag">--hostname</span> {enterpriseHost}</code>, then check again.</span>
           {/if}
           {#each accounts as account (account.host)}

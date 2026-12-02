@@ -336,10 +336,7 @@ func (t *budgetTransport) RoundTrip(
 type backgroundCredentialSource struct{ platform.CredentialSource }
 
 func (s backgroundCredentialSource) Token(ctx context.Context) (string, error) {
-	if ctx.Value(userRefreshKey{}) != nil {
-		return s.CredentialSource.Token(ctx)
-	}
-	if ctx.Value(backgroundResponseTimeoutKey{}) == nil {
+	if ctx.Value(backgroundResponseTimeoutKey{}) == nil || ctx.Value(userRefreshKey{}) != nil {
 		return s.CredentialSource.Token(ctx)
 	}
 	if first, ok := ctx.Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error]); ok {

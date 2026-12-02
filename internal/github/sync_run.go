@@ -200,9 +200,8 @@ type runState struct {
 // repoWork pairs a repo with its index in the configured repo list
 // so workers can write results to the correct preallocated slot.
 type repoWork struct {
-	index    int
-	repo     RepoRef
-	archived bool
+	index int
+	repo  RepoRef
 }
 
 func (s *Syncer) recordRunError(
@@ -266,11 +265,8 @@ func (s *Syncer) runWorker(
 		}
 		repoCtx, observed := withListETagObservations(withDrainRepoTimeout(withUserRefreshForRepo(ctx, repo), repo))
 		var archivedErr error
-		if item.archived {
+		if repo.Archived {
 			if s.backgroundReserveExhausted(repo, QuotaResourceREST, false) {
-				if bucket, err := s.bucketKeyForRepo(repo, false); err == nil && state.exhausted != nil {
-					state.exhausted.Store(bucket, struct{}{})
-				}
 				s.finishArchived(state)
 				continue
 			}
@@ -315,7 +311,7 @@ func (s *Syncer) runWorker(
 		// began, and holding a worker for up to an hour would let one spent
 		// credential occupy the whole pool while repositories on healthy
 		// credentials wait behind it. The next pass re-admits this one.
-		if archivedErr == nil && s.backgroundReserveExhausted(repo, QuotaResourceREST, false) {
+		if s.backgroundReserveExhausted(repo, QuotaResourceREST, false) {
 			state.results[item.index].Error = "skipped: rate limit throttled"
 			if state.exhausted != nil {
 				state.exhausted.Store(bucket, struct{}{})
@@ -324,7 +320,7 @@ func (s *Syncer) runWorker(
 			s.publishMonotonicProgress(state, done)
 			continue
 		}
-		if rt := s.hosts().rateTrackers[bucket]; rt != nil && archivedErr == nil {
+		if rt := s.hosts().rateTrackers[bucket]; rt != nil {
 			if backoff, wait := rt.ShouldBackoff(); backoff {
 				s.publishStatus(&SyncStatus{
 					Running:  true,
@@ -759,60 +755,55 @@ func (s *Syncer) runOnceWithSlot(
 	}
 
 dispatch:
-	for _, archived := range []bool{false, true} {
-		for i, r := range repos {
-			if r.Archived != archived {
+	for i, r := range repos {
+		bucket, err := s.bucketKeyForRepo(r, false)
+		if err != nil {
+			if r.Archived {
 				continue
 			}
-			bucket, err := s.bucketKeyForRepo(r, false)
-			if err != nil {
-				if r.Archived {
-					continue
-				}
-				s.recordRunError(state, r, err, err.Error())
-				s.observeRepoFailure(ctx, r, err)
-				s.recordRepoSync(r, err)
-				results[i].Error = err.Error()
-				done := completed.Add(1)
-				s.publishMonotonicProgress(state, done)
+			s.recordRunError(state, r, err, err.Error())
+			s.observeRepoFailure(ctx, r, err)
+			s.recordRepoSync(r, err)
+			results[i].Error = err.Error()
+			done := completed.Add(1)
+			s.publishMonotonicProgress(state, done)
+			continue
+		}
+		eligible := cadenceEligibleBuckets[bucket]
+		if !eligible && repoMatchesAnyIntent(r, bypassRepos) {
+			eligible = bypassEligibleBuckets[bucket]
+			if eligible {
+				eligibleBuckets[bucket] = true
+			}
+		}
+		if !eligible {
+			if r.Archived {
 				continue
 			}
-			eligible := cadenceEligibleBuckets[bucket]
-			if !eligible && repoMatchesAnyIntent(r, bypassRepos) {
-				eligible = bypassEligibleBuckets[bucket]
-				if eligible {
-					eligibleBuckets[bucket] = true
-				}
-			}
-			if !eligible {
-				if r.Archived {
-					continue
-				}
-				results[i].Error = "skipped: rate limit throttled"
-				done := completed.Add(1)
-				s.publishMonotonicProgress(state, done)
-				continue
-			}
-			if !r.Archived {
-				activeRepos = append(activeRepos, r)
-			}
-			// Check ctx before entering the select. Go's select picks
-			// pseudo-randomly when both branches are ready, so a naked
-			// `select { case work <- r: case <-ctx.Done(): }` can still
-			// hand a repo to a ready worker after the run has been
-			// canceled. The pre-check biases the loop toward cancel so
-			// the dispatch reliably stops once ctx is done.
-			if ctx.Err() != nil {
-				canceled.Store(true)
-				break dispatch
-			}
-			item := repoWork{index: i, repo: r, archived: r.Archived}
-			select {
-			case work <- item:
-			case <-ctx.Done():
-				canceled.Store(true)
-				break dispatch
-			}
+			results[i].Error = "skipped: rate limit throttled"
+			done := completed.Add(1)
+			s.publishMonotonicProgress(state, done)
+			continue
+		}
+		if !r.Archived {
+			activeRepos = append(activeRepos, r)
+		}
+		// Check ctx before entering the select. Go's select picks
+		// pseudo-randomly when both branches are ready, so a naked
+		// `select { case work <- r: case <-ctx.Done(): }` can still
+		// hand a repo to a ready worker after the run has been
+		// canceled. The pre-check biases the loop toward cancel so
+		// the dispatch reliably stops once ctx is done.
+		if ctx.Err() != nil {
+			canceled.Store(true)
+			break dispatch
+		}
+		item := repoWork{index: i, repo: r}
+		select {
+		case work <- item:
+		case <-ctx.Done():
+			canceled.Store(true)
+			break dispatch
 		}
 	}
 	close(work)

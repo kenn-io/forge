@@ -98,6 +98,13 @@ func (s *Handler) ListService(ctx context.Context, req ListQuery) ([]MergeReques
 		// The hub cannot see this server's workspaces, so apply workspace filters locally.
 		var workspaceAttributes []string
 		req.Attributes, workspaceAttributes = SplitWorkspaceAttributes(req.Attributes)
+		matchesWorkspace := func(row MergeRequestResponse) bool {
+			attribute := "no_workspace"
+			if row.Workspace != nil {
+				attribute = "has_workspace"
+			}
+			return slices.Contains(workspaceAttributes, attribute)
+		}
 		if len(workspaceAttributes) > 0 && req.Limit > 0 && req.TitleContains != "" {
 			limit, skip := req.Limit, max(req.Offset, 0)
 			req.Limit, req.Offset = 200, 0
@@ -112,11 +119,7 @@ func (s *Handler) ListService(ctx context.Context, req ListQuery) ([]MergeReques
 					return nil, err
 				}
 				for _, row := range rows {
-					attribute := "no_workspace"
-					if row.Workspace != nil {
-						attribute = "has_workspace"
-					}
-					if !slices.Contains(workspaceAttributes, attribute) {
+					if !matchesWorkspace(row) {
 						continue
 					}
 					if skip > 0 {
@@ -143,11 +146,7 @@ func (s *Handler) ListService(ctx context.Context, req ListQuery) ([]MergeReques
 			return rows, err
 		}
 		return slices.DeleteFunc(rows, func(row MergeRequestResponse) bool {
-			matches := "no_workspace"
-			if row.Workspace != nil {
-				matches = "has_workspace"
-			}
-			return !slices.Contains(workspaceAttributes, matches)
+			return !matchesWorkspace(row)
 		}), nil
 	}
 	rows, err = s.ListProviderService(ctx, req)

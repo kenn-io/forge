@@ -170,13 +170,13 @@
   );
   // Meaning mode replaces the title matches with the server's ranking, best
   // first; commands and docs keep matching locally. A title search keeps the
-  // loaded matches up until the server answers.
+  // loaded matches until a successful server response arrives.
   const shownPulls = $derived<PullRequest[]>(
     semanticQuery !== null
       ? semanticResult?.ok ? semanticResult.pulls : []
-      : titleQuery === null || titleResult === null
-        ? grouped.pulls
-        : titleResult.ok ? titleResult.pulls : [],
+      : titleQuery !== null && titleResult?.ok
+        ? titleResult.pulls
+        : grouped.pulls,
   );
   const shownIssues = $derived<Issue[]>(
     semanticQuery === null ? grouped.issues : semanticResult?.ok ? semanticResult.issues : [],

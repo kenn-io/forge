@@ -595,7 +595,7 @@ describe("Palette", () => {
     expect(pullRows()).toEqual([["Searching pull requests...", "Cache warmup"]]);
     await waitFor(() => expect(pending.has("cache w")).toBe(true));
     pending.get("cache w")!.reject(new Error("offline"));
-    await waitFor(() => expect(pullRows()).toEqual([["Could not reach Forge"]]));
+    await waitFor(() => expect(pullRows()).toEqual([["Could not reach Forge", "Cache warmup"]]));
   });
 
   it.each([
@@ -613,6 +613,7 @@ describe("Palette", () => {
       opens: ["issue", 9],
     },
     { name: "keeps a highlighted issue when the search fails", down: 2, rows: null, opens: ["issue", 9] },
+    { name: "keeps a highlighted pull when the search fails", down: 1, rows: null, opens: ["pr", 2] },
   ])("Title mode $name", async ({ down, rows, opens }) => {
     // Fresh objects per call, as a server response never shares the loaded rows.
     const pull = (number: number) =>

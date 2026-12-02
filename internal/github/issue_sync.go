@@ -360,10 +360,9 @@ func (s *Syncer) refreshIssueTimeline(
 		if !cleared {
 			return errParentSnapshotAdvanced
 		}
-		if syncBudgetWait(timelineErr) {
-			return timelineErr
+		if !syncBudgetWait(timelineErr) {
+			return errIssueTimelineUnavailable
 		}
-		return errIssueTimelineUnavailable
 	}
 	if syncBudgetWait(timelineErr) {
 		return timelineErr // keep the comments but leave the issue pending until the timeline fits the budget

@@ -42,7 +42,7 @@
 
   function setNotificationMode(value: string): void {
     const mode = NOTIFICATION_MODES.find((option) => option.value === value)?.value;
-    if (!mode || mode === notifications?.mode) return;
+    if (!mode || (mode === notifications?.mode && mode !== "slower")) return;
     savingNotifications = true;
     runtime.runCommand(
       Effect.gen(function* () {
@@ -270,7 +270,12 @@
     {#if owner === "hub"}
       <SettingsOwnerNotice {owner} subject="Notifications" />
     {/if}
-    <div class="setting-row">
+    <div class="setting-row" role="presentation" onclickcapture={(event) => {
+      const button = event.target instanceof Element ? event.target.closest("button") : null;
+      if (!savingNotifications && button?.getAttribute("aria-checked") === "true" && notifications.mode === "slower" && button.textContent?.trim() === NOTIFICATION_MODES.find((option) => option.value === "slower")?.label) {
+        setNotificationMode("slower");
+      }
+    }}>
       <span class="setting-label">Notifications</span>
       <SegmentedControl
         options={NOTIFICATION_MODES}

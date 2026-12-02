@@ -1329,21 +1329,6 @@ func (s *Server) ProviderHostRestartRequired(cfg *config.Config, platformName, h
 	return s.bootCfgSnapshot.ProviderHostRestartRequired(cfg, platformName, host)
 }
 
-// AdoptProviderHost records the binding of a host started during recovery.
-// The caller holds configReloadMu.
-func (s *Server) AdoptProviderHost(cfg *config.Config, platformName, host string) bool {
-	s.cfgMu.Lock()
-	defer s.cfgMu.Unlock()
-	return s.bootCfgSnapshot.AdoptProviderHost(cfg, platformName, host)
-}
-
-func (s *Server) CanAdoptProviderHost(cfg *config.Config, platformName, host string) bool {
-	s.cfgMu.Lock()
-	defer s.cfgMu.Unlock()
-	snapshot := s.bootCfgSnapshot
-	return snapshot.AdoptProviderHost(cfg, platformName, host)
-}
-
 // WithConfig runs fn with a copy of the current configuration while settings
 // saves and reloads wait for it.
 func (s *Server) WithConfig(ctx context.Context, fn func(*config.Config) error) error {

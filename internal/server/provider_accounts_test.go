@@ -127,9 +127,9 @@ func TestAdoptProviderHostConcurrentSnapshotAccess(t *testing.T) {
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		for range 100 {
-			srv.configReloadMu.Lock()
-			srv.AdoptProviderHost(&candidate, "forgejo", "code.example.org")
-			srv.configReloadMu.Unlock()
+			srv.cfgMu.Lock()
+			srv.bootCfgSnapshot.AdoptProviderHost(&candidate, "forgejo", "code.example.org")
+			srv.cfgMu.Unlock()
 		}
 	})
 	wg.Go(func() {

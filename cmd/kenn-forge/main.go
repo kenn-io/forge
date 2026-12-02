@@ -44,7 +44,6 @@ import (
 	"go.kenn.io/forge/internal/semantic"
 	"go.kenn.io/forge/internal/server"
 	"go.kenn.io/forge/internal/server/authapi"
-	"go.kenn.io/forge/internal/server/configreload"
 	"go.kenn.io/forge/internal/server/fleetapi"
 	"go.kenn.io/forge/internal/server/hostapi"
 	"go.kenn.io/forge/internal/server/mcpapi"
@@ -1074,31 +1073,11 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 		hostRecovery.restartRequired = func(current *config.Config, kind platform.Kind, host string) bool {
 			return srv.ProviderHostRestartRequired(current, string(kind), host)
 		}
-		hostRecovery.canAdopt = func(current *config.Config, kind platform.Kind, host string) bool {
-			return srv.CanAdoptProviderHost(current, string(kind), host)
-		}
-		hostRecovery.adoptStarted = func(current *config.Config, kind platform.Kind, host string) bool {
-			return srv.AdoptProviderHost(current, string(kind), host)
-		}
 		hostRecovery.onStarted = func(runCtx context.Context, kind platform.Kind, host string) {
 			resolveStartedProviderHost(runCtx, srv, syncer, database, kind, host)
 		}
 		srv.SetProviderAccountConnector(hostRecovery.validateAccount, func(runCtx context.Context, current *config.Config, kind, host string) error {
-			key := providerHostKey(kind, host)
-			err := hostRecovery.publish(runCtx, current, key)
-			if err != nil && classifyProviderStartFailure(err, time.Now()).transient {
-				hostRecovery.mu.Lock()
-				if hostRecovery.reloadRetry == nil {
-					hostRecovery.reloadRetry = make(map[string]bool)
-				}
-				hostRecovery.reloadRetry[key] = true
-				hostRecovery.mu.Unlock()
-				if loop := hostRecovery.begin(key, err); loop != nil {
-					backgroundLoops.start(loop)
-				}
-				return configreload.ErrProviderHostRetryScheduled
-			}
-			return err
+			return hostRecovery.publish(runCtx, current, providerHostKey(kind, host))
 		})
 	}
 	switcher.Swap(srv)

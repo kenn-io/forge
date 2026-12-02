@@ -278,7 +278,6 @@ func ProviderUnavailable(repo db.Repo, outage ghclient.ProviderHostOutage) httpa
 		label = meta.Label
 	}
 	reason := fmt.Sprintf("%s on %s is unavailable: %s", label, httpapi.ProviderHost(repo), outage.Reason)
-
 	if outage.RetryAt.IsZero() {
 		return httpapi.OperationAvailability{
 			Code:              AvailabilityCodeProviderUnavailable,

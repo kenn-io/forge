@@ -454,33 +454,6 @@ func currentConfig(cfg *config.Config) func(context.Context, func(*config.Config
 	return func(_ context.Context, fn func(*config.Config) error) error { return fn(cfg) }
 }
 
-func TestReloadRetryDeduplicatesAndAdoptsBinding(t *testing.T) {
-	t.Setenv("GITEA_TOKEN", "example-token")
-	h := startDegradedGitea(t, giteaVersionAfterOutage("example-token"), time.Now())
-	snapshot := configreload.SnapshotStartupConfig(h.cfg)
-	canAdoptCalls, adoptCalls := 0, 0
-	h.recovery.restartRequired = func(*config.Config, platform.Kind, string) bool { return true }
-	h.recovery.reloadRetry = map[string]bool{h.key: true}
-	h.recovery.canAdopt = func(cfg *config.Config, kind platform.Kind, host string) bool {
-		canAdoptCalls++
-		next := snapshot
-		return next.AdoptProviderHost(cfg, string(kind), host)
-	}
-	h.recovery.adoptStarted = func(cfg *config.Config, kind platform.Kind, host string) bool {
-		adoptCalls++
-		return snapshot.AdoptProviderHost(cfg, string(kind), host)
-	}
-	failure := &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("unreachable")}
-	loop := h.recovery.begin(h.key, failure)
-	require.NotNil(t, loop)
-	require.Nil(t, h.recovery.begin(h.key, failure))
-	loop(t.Context())
-	_, err := h.syncer.Registry().Provider(platform.KindGitea, "gitea.test")
-	require.NoError(t, err)
-	require.Equal(t, 1, canAdoptCalls)
-	require.Equal(t, 1, adoptCalls)
-}
-
 func TestValidateGitHubAccountUsesOneIdentityLookup(t *testing.T) {
 	calls := &atomic.Int32{}
 	var token string
@@ -489,19 +462,6 @@ func TestValidateGitHubAccountUsesOneIdentityLookup(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int32(1), calls.Load())
 	require.Equal(t, "example-token", token)
-}
-
-func TestValidateGitHubAccountRejectsDifferentBoundIdentity(t *testing.T) {
-	calls := &atomic.Int32{}
-	routes := &gitStartup{githubRoutes: map[tokenauth.Key]gitCredentialRoute{
-		{Platform: "github", Host: "github.com", Scope: "owner:team"}: {source: github.StaticTokenSource("old"), identityBound: true, writeIdentity: github.IdentityKey{Host: "github.com", Principal: "user:8"}},
-	}}
-	recovery := &providerHostRecovery{resolver: scriptedIdentityResolver{calls: calls}, git: routes}
-	_, err := recovery.validateAccount(t.Context(), &config.Config{}, "github", "github.com", "example-token")
-	require.ErrorContains(t, err, "different GitHub account")
-	routes.githubRoutes[tokenauth.Key{Platform: "github", Host: "github.com", Scope: "owner:team"}] = gitCredentialRoute{source: github.StaticTokenSource("old"), identityBound: true, writeIdentity: github.IdentityKey{Host: "github.com", Principal: "user:7"}}
-	_, err = recovery.validateAccount(t.Context(), &config.Config{}, "github", "github.com", "example-token")
-	require.NoError(t, err)
 }
 
 func TestLateProviderPublishesGitCredential(t *testing.T) {

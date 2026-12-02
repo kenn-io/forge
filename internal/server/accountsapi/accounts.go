@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/forge/internal/config"
@@ -22,7 +21,6 @@ type Account struct {
 }
 
 type Handler struct {
-	saveMu   sync.Mutex
 	List     func() ([]Account, string)
 	Validate func(context.Context, string, string, string) (string, error)
 	Connect  func(context.Context, string, string, string) error
@@ -101,36 +99,15 @@ func (h *Handler) save(ctx context.Context, kind, host, token string) (*connectO
 		}
 		return nil, httpapi.BadRequest(httpapi.CodeBadRequest, "provider rejected the account or could not be reached", nil)
 	}
-	h.saveMu.Lock()
-	defer h.saveMu.Unlock()
-	accounts, dataDir = h.List()
-	for _, account := range accounts {
-		if account.Kind == kind && strings.EqualFold(account.Host, host) && account.Ready {
-			return nil, httpapi.Conflict(httpapi.CodeConflict, "provider host is already connected", nil)
-		}
-	}
 	dir := filepath.Join(dataDir, "provider-tokens")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, httpapi.Internal("create token directory")
 	}
 	path := filepath.Join(dir, kind+"-"+strings.ReplaceAll(host, ":", "_")+".token")
-	previous, readErr := os.ReadFile(path)
-	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
-		return nil, httpapi.Internal("read provider token")
-	}
 	if err := atomicfile.WriteFile(path, []byte(token), atomicfile.WithPrivate()); err != nil {
 		return nil, httpapi.Internal("save provider token")
 	}
 	if err := h.Connect(ctx, kind, host, path); err != nil {
-		var restoreErr error
-		if readErr == nil {
-			restoreErr = atomicfile.WriteFile(path, previous, atomicfile.WithPrivate())
-		} else {
-			restoreErr = os.Remove(path)
-		}
-		if restoreErr != nil {
-			return nil, httpapi.Internal("could not restore provider token")
-		}
 		if problem, ok := errors.AsType[huma.StatusError](err); ok {
 			return nil, problem
 		}

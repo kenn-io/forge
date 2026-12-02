@@ -99,23 +99,6 @@ func TestConnectAccountTokenAndLiveHost(t *testing.T) {
 	})
 }
 
-func TestConnectAccountPreservesTokenWhenSettingsSaveFails(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "provider-tokens", "forgejo-code.example.org.token")
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-	require.NoError(t, os.WriteFile(path, []byte("previous-token"), 0o600))
-	h := &Handler{
-		List:     func() ([]Account, string) { return []Account{{Kind: "forgejo", Host: "code.example.org"}}, dir },
-		Validate: func(context.Context, string, string, string) (string, error) { return "user", nil },
-		Connect:  func(context.Context, string, string, string) error { return errors.New("settings save failed") },
-	}
-	res := accountRequest(t, accountMux(h), http.MethodPost, "/accounts", `{"kind":"forgejo","host":"code.example.org","token":"new-token"}`)
-	require.Equal(t, http.StatusInternalServerError, res.Code)
-	got, err := os.ReadFile(path)
-	require.NoError(t, err)
-	require.Equal(t, "previous-token", string(got))
-}
-
 func TestConnectAccountRejectsUnsupportedHostsAndReportsField(t *testing.T) {
 	h := &Handler{List: func() ([]Account, string) { return nil, t.TempDir() }}
 	mux := accountMux(h)

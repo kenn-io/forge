@@ -15,7 +15,6 @@ import (
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/github"
-	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
 	"go.kenn.io/forge/platform/gitealike"
@@ -139,8 +138,6 @@ type providerHostRecovery struct {
 	// host at startup. The current configuration carries credentials rotated
 	// during the outage; a change that needs a restart keeps the host down.
 	restartRequired func(cfg *config.Config, kind platform.Kind, host string) bool
-	adoptStarted    func(cfg *config.Config, kind platform.Kind, host string) bool
-	canAdopt        func(cfg *config.Config, kind platform.Kind, host string) bool
 	set             *tokenauth.SourceSet
 	factories       map[string]providerFactory
 	resolver        github.IdentityResolver
@@ -157,8 +154,6 @@ type providerHostRecovery struct {
 	mu sync.Mutex
 	// rateTrackers are the trackers of started hosts, flushed at shutdown.
 	rateTrackers []*github.RateTracker
-	pending      map[string]bool
-	reloadRetry  map[string]bool
 }
 
 func (r *providerHostRecovery) validateAccount(ctx context.Context, cfg *config.Config, kind, host, token string) (string, error) {
@@ -168,15 +163,6 @@ func (r *providerHostRecovery) validateAccount(ctx context.Context, cfg *config.
 			resolver = github.HTTPIdentityResolver{}
 		}
 		identity, _, err := resolver.ResolvePAT(ctx, host, github.StaticTokenSource(token))
-		if err == nil && r.git != nil {
-			r.git.routesMu.RLock()
-			defer r.git.routesMu.RUnlock()
-			for key, route := range r.git.githubRoutes {
-				if key.Host == host && route.identityBound && route.writeIdentity.Principal != "" && route.writeIdentity != identity.Key {
-					return "", httpapi.Conflict(httpapi.CodeConflict, "This token belongs to a different GitHub account. Restart Forge before connecting it.", nil)
-				}
-			}
-		}
 		return identity.Login, err
 	}
 	factory := r.factories[kind]
@@ -209,22 +195,9 @@ func (r *providerHostRecovery) begin(key string, err error) func(context.Context
 		r.markUnavailable(key, failure, time.Time{}, err)
 		return nil
 	}
-	r.mu.Lock()
-	if r.pending == nil {
-		r.pending = make(map[string]bool)
-	}
-	if r.pending[key] {
-		r.mu.Unlock()
-		return nil
-	}
-	r.pending[key] = true
-	r.mu.Unlock()
 	next := nextProviderStartAttempt(r.now(), failure, 0)
 	r.markUnavailable(key, failure, next, err)
-	return func(ctx context.Context) {
-		defer func() { r.mu.Lock(); delete(r.pending, key); delete(r.reloadRetry, key); r.mu.Unlock() }()
-		r.retry(ctx, key, next)
-	}
+	return func(ctx context.Context) { r.retry(ctx, key, next) }
 }
 
 func (r *providerHostRecovery) retry(ctx context.Context, key string, next time.Time) {
@@ -275,36 +248,17 @@ func (r *providerHostRecovery) markUnavailable(
 // running syncer.
 func (r *providerHostRecovery) start(ctx context.Context, key string) error {
 	kind, host := splitProviderHostKey(key)
-	alreadyStarted := false
 	if err := r.withConfig(ctx, func(cfg *config.Config) error {
-		if _, err := r.syncer.Registry().Provider(platform.Kind(kind), host); err == nil {
-			alreadyStarted = true
-			return nil
-		}
-		r.mu.Lock()
-		reloadRetry := r.reloadRetry[key]
-		r.mu.Unlock()
-		if !reloadRetry && r.restartRequired(cfg, platform.Kind(kind), host) {
+		if r.restartRequired(cfg, platform.Kind(kind), host) {
 			return errProviderHostRestartRequired
 		}
-		if reloadRetry && r.canAdopt != nil && !r.canAdopt(cfg, platform.Kind(kind), host) {
-			return errProviderHostRestartRequired
-		}
-		if err := r.publish(ctx, cfg, key); err != nil {
-			return err
-		}
-		if reloadRetry && r.adoptStarted != nil && !r.adoptStarted(cfg, platform.Kind(kind), host) {
-			return errProviderHostRestartRequired
-		}
-		return nil
+		return r.publish(ctx, cfg, key)
 	}); err != nil {
 		return err
 	}
 	// Started outside withConfig: resolving repositories takes the reload
 	// lock itself.
-	if !alreadyStarted {
-		r.onStarted(ctx, platform.Kind(kind), host)
-	}
+	r.onStarted(ctx, platform.Kind(kind), host)
 	return nil
 }
 

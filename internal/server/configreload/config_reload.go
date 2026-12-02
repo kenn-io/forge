@@ -763,9 +763,6 @@ func (s *Handlers) ApplyConfigChange(ctx context.Context) ConfigChangedEvent {
 	return ConfigChangedEvent{Valid: true, RestartRequired: restartRequired}
 }
 
-// ErrProviderHostRetryScheduled reports a transient start failure with a retry in flight.
-var ErrProviderHostRetryScheduled = errors.New("provider host retry scheduled")
-
 // startCredentialedHosts adopts host bindings only after their clients start.
 func (s *Handlers) missingRegisteredHostCredentials(ctx context.Context, cfg *config.Config) map[tokenauth.Key]bool {
 	missing := map[tokenauth.Key]bool{}
@@ -828,7 +825,7 @@ func (s *Handlers) startCredentialedHosts(ctx context.Context, cfg *config.Confi
 			continue
 		}
 		if err := s.StartProviderHost(ctx, cfg, pc.Type, pc.Host); err != nil {
-			if !errors.Is(err, tokenauth.ErrMissingToken) && !errors.Is(err, ErrProviderHostRetryScheduled) {
+			if !errors.Is(err, tokenauth.ErrMissingToken) {
 				needsRestart = true
 			}
 			continue

@@ -10,8 +10,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/archive"
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/github"
+	"go.kenn.io/forge/internal/server"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/platform"
 )
@@ -36,6 +38,41 @@ func TestHostPauseBlocksProviderStartup(t *testing.T) {
 			failure := classifyProviderStartFailure(err, time.Now())
 			assert.WithinDuration(t, deadline, nextProviderStartAttempt(time.Now(), failure, 0), time.Second)
 			assert.Zero(t, calls.Load())
+		})
+	}
+}
+
+func TestHostPauseBlocksArchiveSeedingAfterDiscovery(t *testing.T) {
+	for _, kind := range []platform.Kind{platform.KindForgejo, platform.KindGitea} {
+		t.Run(string(kind), func(t *testing.T) {
+			var calls atomic.Int32
+			original := http.DefaultTransport
+			http.DefaultTransport = platform.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if strings.HasSuffix(r.URL.Path, "/version") {
+					return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"version":"1.26.0"}`)), Request: r}, nil
+				}
+				calls.Add(1)
+				return &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{"Retry-After": {"120"}}, Body: io.NopCloser(strings.NewReader("rate limited")), Request: r}, nil
+			})
+			defer func() { http.DefaultTransport = original }()
+			database := dbtest.Open(t)
+			tracker := github.NewPlatformRateTracker(database, string(kind), "forge.example", "host", "rest")
+			built, err := defaultProviderFactories()[string(kind)](t.Context(), providerFactoryInput{
+				host: "forge.example", tokenSource: mainTestTokenSource(t, string(kind), "forge.example", "FACTORY_TOKEN", "token"), rateTracker: tracker,
+			})
+			http.DefaultTransport = original
+			require.NoError(t, err)
+			registry, err := platform.NewRegistry(built.provider)
+			require.NoError(t, err)
+			syncer := github.NewSyncerWithRegistry(registry, database, nil, nil, time.Minute, nil, nil)
+			t.Cleanup(syncer.Stop)
+			service, err := archive.NewService(database, registry, syncer, syncer, nil, nil)
+			require.NoError(t, err)
+			syncer.SetArchiveService(service)
+			cfg := &config.Config{Host: "127.0.0.1", Port: 8091, Repos: []config.Repo{{Platform: string(kind), PlatformHost: "forge.example", Owner: "owner", Name: "repo"}}}
+			srv := server.New(database, syncer, nil, "/", cfg, server.ServerOptions{})
+			resolveStartedProviderHost(t.Context(), srv, syncer, database, kind, "forge.example")
+			assert.EqualValues(t, 1, calls.Load())
 		})
 	}
 }

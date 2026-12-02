@@ -88,9 +88,15 @@ func ReadIssueTimelinePage(
 	defer resp.Body.Close()
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxTimelineResponseBytes))
+		now := time.Now()
+		rate, _ := RateFromResponse(resp, now)
+		if !rate.ThrottleUntil.After(now) {
+			rate.ThrottleUntil = time.Time{}
+		}
 		return nil, Page{}, &HTTPError{
 			StatusCode: resp.StatusCode,
 			Err:        fmt.Errorf("read issue timeline: %s", resp.Status),
+			RetryAt:    rate.ThrottleUntil,
 		}
 	}
 

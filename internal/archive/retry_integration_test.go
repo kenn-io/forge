@@ -85,6 +85,8 @@ func TestArchiveStartRetriesRepositoryBlockedByOldGitLabServer(t *testing.T) {
 	require.Error(service.RunEligible(t.Context()))
 	states, err := database.ListArchiveRepoStates(t.Context(), []int64{repoID})
 	require.NoError(err)
+	require.Len(states, 1)
+	require.NotNil(states[0].LastErrorCode)
 	require.Equal(string(db.ArchiveErrorCodeRepoBlocked), *states[0].LastErrorCode)
 	supportsKeyset.Store(true)
 	_, err = service.Pause(t.Context(), []platform.RepoRef{ref})
@@ -96,6 +98,7 @@ func TestArchiveStartRetriesRepositoryBlockedByOldGitLabServer(t *testing.T) {
 		require.NoError(service.RunEligible(t.Context()))
 		states, err = database.ListArchiveRepoStates(t.Context(), []int64{repoID})
 		require.NoError(err)
+		require.Len(states, 1)
 		require.NoError(database.ReadDB().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM forge_issues WHERE repo_id = ?`, repoID).Scan(&count))
 		if states[0].IssueInventory.Complete() && count == 300 {
 			break

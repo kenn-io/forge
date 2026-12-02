@@ -630,6 +630,25 @@ func TestArchiveStartFullPromotesDiscoveryAndPreservesResumedProgress(t *testing
 	assert.Equal(activeRetryAt, *unchanged[0].NextRetryAt)
 	assert.Equal(activeUpdatedAt, unchanged[0].UpdatedAt)
 
+	_, err = d.WriteDB().ExecContext(ctx, `
+		UPDATE forge_archive_repos
+		SET last_error_code = ?, last_error_detail = ?, next_retry_at = ?, updated_at = ?
+		WHERE repo_id = ?`,
+		ArchiveErrorCodeRepoBlocked, "provider contract", activeRetryAt, activeUpdatedAt, repoID)
+	require.NoError(err)
+	require.NoError(d.StartFullArchives(ctx, []int64{repoID}, now.Add(8*time.Hour)))
+	stillBlocked, err := d.ListArchiveRepoStates(ctx, []int64{repoID})
+	require.NoError(err)
+	require.Len(stillBlocked, 1)
+	assert.Equal(ArchiveOperatorStateActive, stillBlocked[0].OperatorState)
+	require.NotNil(stillBlocked[0].LastErrorCode, "starting an active full archive must keep its repository block")
+	require.NotNil(stillBlocked[0].LastErrorDetail)
+	require.NotNil(stillBlocked[0].NextRetryAt)
+	assert.Equal(string(ArchiveErrorCodeRepoBlocked), *stillBlocked[0].LastErrorCode)
+	assert.Equal("provider contract", *stillBlocked[0].LastErrorDetail)
+	assert.Equal(activeRetryAt, *stillBlocked[0].NextRetryAt)
+	assert.Equal(activeUpdatedAt, stillBlocked[0].UpdatedAt)
+
 	for _, code := range []ArchiveErrorCode{ArchiveErrorCodeAuthentication, ArchiveErrorCodeBudgetExhausted} {
 		var retryAt any
 		if code == ArchiveErrorCodeBudgetExhausted {
@@ -642,7 +661,9 @@ func TestArchiveStartFullPromotesDiscoveryAndPreservesResumedProgress(t *testing
 		require.NoError(err)
 		require.Equal(string(code), *states[0].LastErrorCode)
 		require.Equal("detail", *states[0].LastErrorDetail)
-		if retryAt != nil {
+		if retryAt == nil {
+			require.Nil(states[0].NextRetryAt)
+		} else {
 			require.Equal(retryAt, *states[0].NextRetryAt)
 		}
 	}

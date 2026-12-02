@@ -58,6 +58,28 @@ func TestActivitySinceOffsetsMatchUTC(t *testing.T) {
 	}
 }
 
+func TestActivitySinceOffsetAcrossNewestDay(t *testing.T) {
+	t.Parallel()
+	d := openTestDB(t)
+	cut := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Second)
+	repo := insertTestRepo(t, d, "acme", "widget")
+	for i, at := range []time.Time{cut.Add(-time.Second), cut, cut.Add(time.Second), time.Now().UTC()} {
+		insertTestMRWithOptions(t, d, testMR(repo, i+1, withMRActivity(at)))
+	}
+	for _, zone := range []*time.Location{time.UTC, time.FixedZone("-05:00", -5*60*60), time.FixedZone("+09:00", 9*60*60)} {
+		since := cut.In(zone)
+		t.Run(zone.String(), func(t *testing.T) {
+			items, err := d.ListActivity(t.Context(), ListActivityOpts{Since: &since, Limit: 50})
+			require.NoError(t, err)
+			var numbers []int
+			for _, item := range items {
+				numbers = append(numbers, item.ItemNumber)
+			}
+			assert.ElementsMatch(t, []int{2, 3, 4}, numbers)
+		})
+	}
+}
+
 func TestListActivity(t *testing.T) { //nolint:tparallel // later subtests observe activity rows inserted into the shared database by earlier subtests.
 	t.Parallel()
 	d := openTestDB(t)

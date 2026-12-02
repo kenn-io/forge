@@ -56,7 +56,7 @@ func TestMCPListActivitySinceOffsetsMatchUTC(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	srv, database, _ := setupTestServer(t)
 	mrID := serverfake.SeedPR(t, database, "acme", "widgets", 1)
-	cut := time.Date(2026, 12, 1, 14, 0, 0, 0, time.UTC)
+	cut := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Second)
 	for i, author := range []string{"before", "at", "after"} {
 		require.NoError(t, database.UpsertMREvents(t.Context(), []db.MREvent{{
 			MergeRequestID: mrID, EventType: "commit", Author: author,
@@ -72,7 +72,8 @@ func TestMCPListActivitySinceOffsetsMatchUTC(t *testing.T) {
 	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: httpServer.URL + "/mcp"}, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, session.Close()) })
-	for _, since := range []string{"2026-12-01T14:00:00Z", "2026-12-01T09:00:00-05:00", "2026-12-01T23:00:00+09:00"} {
+	for _, zone := range []*time.Location{time.UTC, time.FixedZone("-05:00", -5*60*60), time.FixedZone("+09:00", 9*60*60)} {
+		since := cut.In(zone).Format(time.RFC3339)
 		t.Run(since, func(t *testing.T) {
 			result, err := session.CallTool(t.Context(), &mcp.CallToolParams{
 				Name: "kenn_forge_list_activity", Arguments: map[string]any{"types": []string{"commit"}, "since": since},

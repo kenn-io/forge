@@ -12,7 +12,7 @@ kenn-forge has three distinct wait patterns. Keep them separate:
 Only transient retry is consolidated in a shared package; rate-limit gates and
 cadence loops are intentionally separate.
 
-Background sync passes, watched PR refreshes, archive work, notification sync, and relay refreshes wait up to two minutes for response headers or body data; GitHub and GitLab pages that keep arriving can stream longer.
+Background sync passes, archive work, and relay refreshes wait up to two minutes for response headers or body data; GitHub and GitLab pages that keep arriving can stream longer.
 
 ## Transient retry
 

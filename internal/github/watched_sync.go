@@ -26,7 +26,7 @@ func (s *Syncer) syncWatchedMRs(ctx context.Context) {
 	s.watchSyncMu.Lock()
 	defer s.watchSyncMu.Unlock()
 
-	ctx = WithSyncSpendKind(WithSyncBudget(withBackgroundResponseTimeout(ctx)), SyncSpendWatchedPRRefresh)
+	ctx = WithSyncSpendKind(WithSyncBudget(ctx), SyncSpendWatchedPRRefresh)
 
 	mrs := s.watchedMRsForFastSync(ctx, time.Now().UTC())
 	if len(mrs) == 0 {

@@ -38,82 +38,58 @@ func shortenBackgroundResponseTimeout(t *testing.T) {
 	t.Cleanup(func() { backgroundResponseTimeout = previous })
 }
 
-func TestBackgroundEntryPointsReturnAfterSilentGitHub(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.
+func TestRelayReturnsAfterSilentGitHub(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.
 	shortenBackgroundResponseTimeout(t)
-	for _, entry := range []string{"watched", "relay", "notifications"} {
-		t.Run(entry, func(t *testing.T) {
-			entered := make(chan struct{}, 2)
-			release := make(chan struct{})
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if entry == "relay" && !strings.HasSuffix(r.URL.Path, "/releases") {
-					w.Header().Set("Content-Type", "application/json")
-					if strings.HasSuffix(r.URL.Path, "/repos/acme/widget") || strings.HasSuffix(r.URL.Path, "/repositories/1") {
-						_, _ = w.Write([]byte(`{"id":1,"name":"widget","full_name":"acme/widget","owner":{"login":"acme"}}`))
-					} else {
-						_, _ = w.Write([]byte(`[]`))
-					}
-					return
-				}
-				select {
-				case entered <- struct{}{}:
-				default:
-				}
-				select {
-				case <-r.Context().Done():
-				case <-release:
-				}
-			}))
-			t.Cleanup(server.Close)
-			t.Cleanup(func() { close(release) })
-			database := openTestDB(t)
-			identity := db.RepoIdentity{Platform: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(1), Owner: "acme", Name: "widget"}
-			_, err := reposeed.Seed(t.Context(), database, identity)
-			require.NoError(t, err)
-			client, err := NewClient(testTokenSource("token"), "github.com", nil, nil, WithBaseURLForTesting(server.URL))
-			require.NoError(t, err)
-			repo := RepoRef{Platform: platform.KindGitHub, PlatformHost: "github.com", Key: platform.RepositoryIDKey(1), Owner: "acme", Name: "widget"}
-			syncer := NewSyncer(map[string]Client{"github.com": client}, database, nil, []RepoRef{repo}, time.Minute, nil, nil)
-			t.Cleanup(syncer.Stop)
-			switch entry {
-			case "watched":
-				syncer.SetWatchInterval(time.Nanosecond)
-				syncer.SetWatchedMRs([]WatchedMR{{Owner: "acme", Name: "widget", Number: 7}})
-				ctx, cancel := context.WithCancel(t.Context())
-				done := make(chan struct{})
-				go func() { defer close(done); syncer.syncWatchedMRs(ctx) }()
-				t.Cleanup(func() { cancel(); <-done })
-				select {
-				case <-done:
-				case <-time.After(10 * time.Second):
-					stacktest.Dump(t)
-					require.FailNow(t, "watched sync did not return")
-				}
-				require.NotEmpty(t, entered)
-			case "relay":
-				ctx, cancel := context.WithCancel(t.Context())
-				queue := &relayQueue{signal: make(chan struct{}, 1)}
-				done := make(chan struct{})
-				go func() { defer close(done); syncer.drainRelayQueue(ctx, queue) }()
-				t.Cleanup(func() { cancel(); <-done })
-				hint := activityrelay.Hint{Provider: "github", Host: "github.com", RepositoryID: 1, Target: activityrelay.Repository}
-				for range 2 {
-					queue.push(hint)
-					select {
-					case <-entered:
-					case <-time.After(5 * time.Second):
-						require.FailNow(t, "relay request did not start")
-					}
-				}
-				stored, err := database.GetRepoByIdentity(t.Context(), identity)
-				require.NoError(t, err)
-				require.NotNil(t, stored)
-				require.Contains(t, stored.LastSyncError, "no provider response headers")
-			case "notifications":
-				err = syncer.RunNotificationSync(t.Context())
-				require.ErrorContains(t, err, "no provider response headers")
+	entered := make(chan struct{}, 2)
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/releases") {
+			w.Header().Set("Content-Type", "application/json")
+			if strings.HasSuffix(r.URL.Path, "/repos/acme/widget") || strings.HasSuffix(r.URL.Path, "/repositories/1") {
+				_, _ = w.Write([]byte(`{"id":1,"name":"widget","full_name":"acme/widget","owner":{"login":"acme"}}`))
+			} else {
+				_, _ = w.Write([]byte(`[]`))
 			}
-		})
+			return
+		}
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(func() { close(release) })
+	database := openTestDB(t)
+	identity := db.RepoIdentity{Platform: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(1), Owner: "acme", Name: "widget"}
+	_, err := reposeed.Seed(t.Context(), database, identity)
+	require.NoError(t, err)
+	client, err := NewClient(testTokenSource("token"), "github.com", nil, nil, WithBaseURLForTesting(server.URL))
+	require.NoError(t, err)
+	repo := RepoRef{Platform: platform.KindGitHub, PlatformHost: "github.com", Key: platform.RepositoryIDKey(1), Owner: "acme", Name: "widget"}
+	syncer := NewSyncer(map[string]Client{"github.com": client}, database, nil, []RepoRef{repo}, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	ctx, cancel := context.WithCancel(t.Context())
+	queue := &relayQueue{signal: make(chan struct{}, 1)}
+	done := make(chan struct{})
+	go func() { defer close(done); syncer.drainRelayQueue(ctx, queue) }()
+	t.Cleanup(func() { cancel(); <-done })
+	hint := activityrelay.Hint{Provider: "github", Host: "github.com", RepositoryID: 1, Target: activityrelay.Repository}
+	for range 2 {
+		queue.push(hint)
+		select {
+		case <-entered:
+		case <-time.After(5 * time.Second):
+			require.FailNow(t, "relay request did not start")
+		}
 	}
+	stored, err := database.GetRepoByIdentity(t.Context(), identity)
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	require.Contains(t, stored.LastSyncError, "no provider response headers")
 }
 
 func TestArchiveRecordsSilentProvidersWhileOtherHostsProgress(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.

@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
-	"sync"
 	"time"
 
 	"go.kenn.io/forge/internal/tokenauth"
@@ -182,17 +181,6 @@ func (s *Syncer) refreshRateLimitSnapshots(ctx context.Context) map[string]struc
 			}
 		}
 	}
-	// Credentials are independent, so their requests overlap: a silent host
-	// holds the pass for one timeout, not one per credential.
-	var (
-		wg   sync.WaitGroup
-		mu   sync.Mutex
-		mark = func(key string) {
-			mu.Lock()
-			refreshed[key] = struct{}{}
-			mu.Unlock()
-		}
-	)
 	for _, bucket := range slices.Sorted(maps.Keys(candidates)) {
 		// Claim the refresh window before the attempt, not after it succeeds.
 		// Recording it only on success let a credential whose /rate_limit call
@@ -203,57 +191,39 @@ func (s *Syncer) refreshRateLimitSnapshots(ctx context.Context) map[string]struc
 		if !s.claimRateLimitSnapshotRefresh(bucket, time.Now().UTC()) {
 			continue
 		}
-		wg.Go(func() {
-			// Routes sharing a credential may still hold distinct token sources, so
-			// a route whose token is broken must not stop the credential from being
-			// refreshed through a healthy one. Only distinct sources are worth
-			// trying: asking the same credential once per repository owner under a
-			// shared App installation cannot produce a different answer, and turns
-			// one failure into one request per owner. A route with no known
-			// credential key counts as its own source.
-			attemptedCredentials := make(map[string]struct{}, len(candidates[bucket]))
-			attemptedClients := make(map[Client]struct{}, len(candidates[bucket]))
-			type snapshotResult struct {
-				snapshot *platformgithub.RateLimitSnapshot
-				route    *Route
-				tracker  *RateTracker
+		// Routes sharing a credential may still hold distinct token sources, so
+		// a route whose token is broken must not stop the credential from being
+		// refreshed through a healthy one. Only distinct sources are worth
+		// trying: asking the same credential once per repository owner under a
+		// shared App installation cannot produce a different answer, and turns
+		// one failure into one request per owner. A route with no known
+		// credential key counts as its own source.
+		attemptedCredentials := make(map[string]struct{}, len(candidates[bucket]))
+		attemptedClients := make(map[Client]struct{}, len(candidates[bucket]))
+		for _, candidate := range candidates[bucket] {
+			if candidate.tracker == nil || candidate.client == nil {
+				continue
 			}
-			results := make(chan snapshotResult, len(candidates[bucket]))
-			bucketCtx, cancel := context.WithCancel(ctx)
-			defer cancel()
-			attempts := 0
-			for _, candidate := range candidates[bucket] {
-				if candidate.tracker == nil || candidate.client == nil {
+			if candidate.credential != "" {
+				if _, seen := attemptedCredentials[candidate.credential]; seen {
 					continue
 				}
-				if candidate.credential != "" {
-					if _, seen := attemptedCredentials[candidate.credential]; seen {
-						continue
-					}
-					attemptedCredentials[candidate.credential] = struct{}{}
-				} else if _, seen := attemptedClients[candidate.client]; seen {
-					continue
-				}
-				attemptedClients[candidate.client] = struct{}{}
-				attempts++
-				go func() {
-					route := &Route{Client: candidate.client, Fetcher: candidate.fetcher}
-					snapshotCtx := tokenauth.WithGitHubOwner(bucketCtx, candidate.owner)
-					results <- snapshotResult{fetchRateLimitSnapshot(snapshotCtx, route, candidate.tracker), route, candidate.tracker}
-				}()
+				attemptedCredentials[candidate.credential] = struct{}{}
+			} else if _, seen := attemptedClients[candidate.client]; seen {
+				continue
 			}
-			applied := false
-			for range attempts {
-				result := <-results
-				if result.snapshot != nil && !applied {
-					applied = true
-					cancel()
-					if s.applyRateLimitSnapshot(result.snapshot, result.route, result.tracker) {
-						mark(bucket)
-					}
-				}
+			attemptedClients[candidate.client] = struct{}{}
+			snapshotRoute := &Route{
+				Client: candidate.client, Fetcher: candidate.fetcher,
 			}
-		})
+			snapshotCtx := tokenauth.WithGitHubOwner(ctx, candidate.owner)
+			if s.refreshRateLimitSnapshotForRoute(
+				snapshotCtx, snapshotRoute, candidate.tracker,
+			) {
+				refreshed[bucket] = struct{}{}
+				break
+			}
+		}
 	}
 	for _, rt := range s.hosts().rateTrackers {
 		if rt == nil || rt.Provider() != string(platform.KindGitHub) || rt.APIType() != "rest" {
@@ -277,43 +247,31 @@ func (s *Syncer) refreshRateLimitSnapshots(ctx context.Context) map[string]struc
 			Fetcher: s.hosts().fetchers[canonicalRepoHost(rt.PlatformHost())],
 		}
 		if s.refreshRateLimitSnapshotForRoute(ctx, route, rt) {
-			mark(key)
+			refreshed[key] = struct{}{}
 		}
 	}
-	wg.Wait()
 	return refreshed
 }
 
 func (s *Syncer) refreshRateLimitSnapshotForRoute(
 	ctx context.Context, route *Route, rt *RateTracker,
 ) bool {
-	snapshot := fetchRateLimitSnapshot(ctx, route, rt)
-	if snapshot == nil {
-		return false
-	}
-	return s.applyRateLimitSnapshot(snapshot, route, rt)
-}
-
-func fetchRateLimitSnapshot(ctx context.Context, route *Route, rt *RateTracker) *platformgithub.RateLimitSnapshot {
 	if route == nil || route.Client == nil {
-		return nil
+		return false
 	}
 	snapshotter, ok := route.Client.(rateLimitSnapshotter)
 	if !ok {
-		return nil
+		return false
 	}
 	snapshot, err := snapshotter.GetRateLimitSnapshot(ctx)
 	if err != nil {
-		if ctx.Err() == nil {
-			slog.Warn("refresh GitHub rate limit snapshot failed",
-				"host", rt.PlatformHost(), "principal", rt.Principal(), "err", err)
-		}
-		return nil
+		slog.Warn("refresh GitHub rate limit snapshot failed",
+			"host", rt.PlatformHost(), "principal", rt.Principal(), "err", err)
+		return false
 	}
-	return snapshot
-}
-
-func (s *Syncer) applyRateLimitSnapshot(snapshot *platformgithub.RateLimitSnapshot, route *Route, rt *RateTracker) bool {
+	if snapshot == nil {
+		return false
+	}
 	// The tracker is already bound to one principal's bucket, so it names the
 	// identity whose pools this snapshot describes. Reconciling the registry
 	// here keeps provider quota and the local trackers reading the same facts.

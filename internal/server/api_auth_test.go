@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"maps"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 	"go.kenn.io/forge/internal/federation"
 	"go.kenn.io/forge/internal/federationauth"
 	"go.kenn.io/forge/internal/providerplane"
+	"go.kenn.io/forge/internal/server/accountsapi"
 	"go.kenn.io/forge/internal/server/authapi"
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/testutil/dbtest"
@@ -971,4 +973,68 @@ func TestFederationProviderSettingsUseDedicatedProjection(t *testing.T) {
 		"activity", "detail", "issues", "notifications",
 		"pull_requests", "repo_presets", "repos", "repository_observations", "sync",
 	}, slices.Collect(maps.Keys(body)))
+}
+
+func TestProviderAccountCredentialChangesRequireLocalAuth(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	const hubID = "0123456789abcdef0123456789abcdef"
+	const nodeID = "fedcba9876543210fedcba9876543210"
+	const enrollmentID = "11111111111111111111111111111111"
+	path := filepath.Join(t.TempDir(), "enrollments.json")
+	contents, err := json.Marshal(map[string]any{"version": 1, "tokens": []any{}, "enrollments": []federation.Enrollment{{
+		ID: enrollmentID, NodeID: nodeID, SpokePlatform: "linux", SpokeBaseURL: "https://spoke.example",
+		HubID: hubID, HubURL: "https://hub.example", ProtocolVersion: federation.ProtocolVersion,
+		State: federation.EnrollmentActive, ExpiresAt: time.Now().Add(time.Hour),
+		ActivationLeaseVersion: federation.ActivationLeaseVersion, ActivationValidUntil: time.Now().Add(time.Hour),
+	}}})
+	require.NoError(err)
+	require.NoError(os.WriteFile(path, contents, 0o600))
+	enrollments, err := federation.Open(path, federation.StoreOptions{})
+	require.NoError(err)
+	credentials, err := federationauth.Open(filepath.Join(t.TempDir(), "credentials.json"))
+	require.NoError(err)
+	token, err := credentials.MintInbound(nodeID, federationauth.SpokeToHubScopes())
+	require.NoError(err)
+	dir := t.TempDir()
+	srv := New(dbtest.Open(t), nil, nil, "/", &config.Config{Fleet: config.Fleet{Enabled: true, Role: config.FleetRoleHub, Members: []config.FleetMember{{NodeID: nodeID, BaseURL: "https://spoke.example", State: federation.EnrollmentActive}}}}, ServerOptions{
+		DaemonAccess:          authapi.DaemonAccessOptions{Token: "local-secret", RequireAPIAuth: true},
+		FederationCredentials: credentials, FederationEnrollments: enrollments, FederationSpokeID: hubID,
+	})
+	srv.accountsAPI.List = func() ([]accountsapi.Account, string) { return nil, dir }
+	srv.accountsAPI.Validate = func(context.Context, string, string, string) (string, error) { return "user", nil }
+	srv.accountsAPI.Connect = func(context.Context, string, string, string) (bool, error) { return false, nil }
+	ts := httptest.NewServer(srv)
+	t.Cleanup(ts.Close)
+	t.Cleanup(func() { serverfake.GracefulShutdown(t, srv) })
+	request := func(method, path, bearer, body string, peer bool) *http.Response {
+		req, err := http.NewRequestWithContext(t.Context(), method, ts.URL+path, strings.NewReader(body))
+		require.NoError(err)
+		req.Header.Set("Authorization", "Bearer "+bearer)
+		req.Header.Set("Content-Type", "application/json")
+		if peer {
+			req.Header.Set(federationauth.NodeIDHeader, nodeID)
+			req.Header.Set(providerplane.ProtocolVersionHeader, providerplane.ProtocolVersionHeaderValue())
+		}
+		response, err := ts.Client().Do(req)
+		require.NoError(err)
+		t.Cleanup(func() { response.Body.Close() })
+		return response
+	}
+	require.Equal(http.StatusOK, request(http.MethodGet, "/api/v1/accounts", token, "", true).StatusCode)
+	for _, device := range []struct{ path, body string }{
+		{"/api/v1/accounts/github/device", "{}"},
+		{"/api/v1/accounts/github/device/token", `{"device_code":"example-code"}`},
+	} {
+		require.Equal(http.StatusForbidden, request(http.MethodPost, device.path, token, device.body, true).StatusCode)
+		require.Equal(http.StatusServiceUnavailable, request(http.MethodPost, device.path, "local-secret", device.body, false).StatusCode)
+	}
+	body := `{"kind":"forgejo","host":"code.example.org","token":"example-token"}`
+	require.Equal(http.StatusForbidden, request(http.MethodPost, "/api/v1/accounts", token, body, true).StatusCode)
+	_, err = os.Stat(filepath.Join(dir, "provider-tokens", "forgejo-code.example.org.token"))
+	require.True(os.IsNotExist(err))
+	require.Equal(http.StatusOK, request(http.MethodPost, "/api/v1/accounts", "local-secret", body, false).StatusCode)
+	saved, err := os.ReadFile(filepath.Join(dir, "provider-tokens", "forgejo-code.example.org.token"))
+	require.NoError(err)
+	require.Equal("example-token", string(saved))
 }

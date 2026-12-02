@@ -2,7 +2,7 @@ package accountsapi
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"io"
 	"net/http"
 	"net/url"
@@ -93,7 +93,7 @@ func (h *Handler) exchangeDevice(ctx context.Context, input *deviceExchangeInput
 		Error       string `json:"error"`
 		Interval    int64  `json:"interval"`
 	}
-	if response.StatusCode < 200 || response.StatusCode >= 300 || json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&payload) != nil {
+	if response.StatusCode < 200 || response.StatusCode >= 300 || json.UnmarshalRead(io.LimitReader(response.Body, 1<<20), &payload) != nil {
 		return nil, httpapi.Upstream("Could not check GitHub sign in", "github", "github.com")
 	}
 	out := &deviceExchangeOutput{}

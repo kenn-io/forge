@@ -799,7 +799,7 @@ type Activity struct {
 	HideDefaultBranch              bool     `toml:"hide_default_branch" json:"hide_default_branch"`
 	RollUpCommits                  bool     `toml:"roll_up_commits" json:"roll_up_commits"`
 	UseWorkspaceActivityForRecency bool     `toml:"use_workspace_activity_for_recency" json:"use_workspace_activity_for_recency"`
-	DefaultBranchRetentionDays     int      `toml:"default_branch_retention_days" json:"default_branch_retention_days"`
+	DefaultBranchRetentionDays     int      `toml:"default_branch_retention_days" json:"default_branch_retention_days" readOnly:"true"`
 	DefaultBranchMaxCommits        int      `toml:"default_branch_max_commits" json:"default_branch_max_commits"`
 }
 

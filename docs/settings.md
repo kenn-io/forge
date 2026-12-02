@@ -55,7 +55,9 @@ read or done still reaches the provider. **Slower** checks every 6 hours.
 **Hide notifications** under Activity only filters the feed.
 
 Branch history, branch names, idle session stop, and outside-agent adoption
-apply without a restart.
+apply without a restart. The settings API reads branch history from
+`activity.default_branch_retention_days` and changes it through
+`sync.branch_retention_days`.
 
 ## ACP fonts
 

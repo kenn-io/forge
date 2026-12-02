@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/devbox"
 	"go.kenn.io/forge/internal/fleet"
@@ -62,6 +63,9 @@ func TestDevboxCreationFollowsCachedRepositoryRename(t *testing.T) {
 			assert.Equal(platform.RepositoryIDKey(platformRepoID), request.Repository.Key)
 			assert.Equal("widgets", request.Repository.Name)
 			assert.Equal("https://github.com/acme/widgets.git", request.Repository.CloneURL)
+			if request.LaunchSpec != nil && request.LaunchSpec.ItemType == db.WorkspaceItemTypeIssue {
+				assert.Equal("kenn-forge/issue-7-update-project", request.LaunchSpec.GitHeadRef)
+			}
 			creations.Add(1)
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"id":"original-workspace"}`))
@@ -94,7 +98,7 @@ func TestDevboxCreationFollowsCachedRepositoryRename(t *testing.T) {
 	connections, err := devbox.OpenConnections(directory)
 	require.NoError(err)
 	t.Cleanup(connections.Close)
-	controller := New(database, nil, nil, "/", nil, ServerOptions{Devboxes: connections, DisableWorkspaceBackgroundMonitors: true})
+	controller := New(database, nil, nil, "/", &config.Config{IssueWorkspaceBranchStyle: config.IssueWorkspaceBranchStyleSlug}, ServerOptions{Devboxes: connections, DisableWorkspaceBackgroundMonitors: true})
 	t.Cleanup(func() { serverfake.GracefulShutdown(t, controller) })
 	for _, itemField := range []string{"branch", "mr_number", "issue_number"} {
 		body := map[string]any{"provider": "github", "platform_host": "github.com", "owner": "acme", "name": "widget", "platform_repo_id": platformRepoID, itemField: 7}

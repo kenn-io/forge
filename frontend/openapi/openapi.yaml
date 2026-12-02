@@ -382,6 +382,7 @@ components:
           type: integer
         default_branch_retention_days:
           format: int64
+          readOnly: true
           type: integer
         event_types:
           items:

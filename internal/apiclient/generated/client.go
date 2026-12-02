@@ -62187,7 +62187,16 @@ type FederationGetPullsBody = GetPullsInputBody
 
 type FederationGetRepositoryDescriptorBody = RepositoryDescriptorRequest
 
-type FederationUpdateProviderSettingsBody = ProviderSettingsUpdate
+type FederationUpdateProviderSettingsBody struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema        *string                      `json:"$schema,omitempty"`
+	Activity      *Activity                    `json:"activity,omitempty"`
+	Detail        *Detail                      `json:"detail,omitempty"`
+	Issues        *Issues                      `json:"issues,omitempty"`
+	Notifications *NotificationsSettingsUpdate `json:"notifications,omitempty"`
+	PullRequests  *PullRequests                `json:"pull_requests,omitempty"`
+	Sync          *SyncSettingsUpdate          `json:"sync,omitempty"`
+}
 
 type FederationPutWorklistBody = FederationWorklistPut
 
@@ -62435,7 +62444,26 @@ type RecordUntrackedRepoOpenBody = UntrackedOpenInputBody
 
 type LaunchHostRuntimeSessionBody = LaunchHostRuntimeSessionInputBody
 
-type UpdateSettingsBody = UpdateSettingsRequest
+type UpdateSettingsBody struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema        *string                      `json:"$schema,omitempty"`
+	Acp           *ACPSettingsUpdate           `json:"acp,omitempty"`
+	Activity      *Activity                    `json:"activity,omitempty"`
+	Agents        []Agent                      `json:"agents,omitempty"`
+	AirplaneMode  *bool                        `json:"airplane_mode,omitempty"`
+	Detail        *Detail                      `json:"detail,omitempty"`
+	Issues        *Issues                      `json:"issues,omitempty"`
+	KataProjects  []KataProjectRepoMapping     `json:"kata_projects,omitempty"`
+	Mcp           *McpSettingsUpdate           `json:"mcp,omitempty"`
+	Modes         *ModeVisibility              `json:"modes,omitempty"`
+	Notifications *NotificationsSettingsUpdate `json:"notifications,omitempty"`
+	PullRequests  *PullRequests                `json:"pull_requests,omitempty"`
+	QuickActions  []QuickAction                `json:"quick_actions,omitempty"`
+	Roborev       *RoborevSettingsUpdate       `json:"roborev,omitempty"`
+	Sync          *SyncSettingsUpdate          `json:"sync,omitempty"`
+	Terminal      *Terminal                    `json:"terminal,omitempty"`
+	Workspaces    *WorkspaceSettingsUpdate     `json:"workspaces,omitempty"`
+}
 
 type ProbeAcpOptionsBody = ProbeACPOptionsInputBody
 
@@ -69192,7 +69220,7 @@ type ActivateEnrollmentInputBody struct {
 type Activity struct {
 	CollapseThreads                bool              `json:"collapse_threads"`
 	DefaultBranchMaxCommits        int64             `json:"default_branch_max_commits"`
-	DefaultBranchRetentionDays     int64             `json:"default_branch_retention_days"`
+	DefaultBranchRetentionDays     *int64            `json:"default_branch_retention_days,omitempty"`
 	EventTypes                     []string          `json:"event_types"`
 	HideBots                       bool              `json:"hide_bots"`
 	HideClosed                     bool              `json:"hide_closed"`

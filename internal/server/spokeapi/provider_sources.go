@@ -920,12 +920,12 @@ func providerLaunchRequestBody(request providerplane.WorkspaceLaunchRequest) *ge
 	}
 }
 
-func providerSettingsRequestBody(update UpdateSettingsRequest) *generated.ProviderSettingsUpdate {
-	body := &generated.ProviderSettingsUpdate{}
+func providerSettingsRequestBody(update UpdateSettingsRequest) *generated.FederationUpdateProviderSettingsBody {
+	body := &generated.FederationUpdateProviderSettingsBody{}
 	if value := update.Activity; value != nil {
 		body.Activity = &generated.Activity{
 			CollapseThreads: value.CollapseThreads, DefaultBranchMaxCommits: int64(value.DefaultBranchMaxCommits),
-			DefaultBranchRetentionDays: int64(value.DefaultBranchRetentionDays), HideBots: value.HideBots, HideClosed: value.HideClosed,
+			DefaultBranchRetentionDays: new(int64(value.DefaultBranchRetentionDays)), HideBots: value.HideBots, HideClosed: value.HideClosed,
 			ItemTypes: value.ItemTypes, EventTypes: value.EventTypes, HideDrafts: value.HideDrafts, HideMergeQueued: value.HideMergeQueued,
 			HideNotifications: value.HideNotifications, HideDefaultBranch: value.HideDefaultBranch, RollUpCommits: value.RollUpCommits,
 			TimeRange: generated.ActivityTimeRange(value.TimeRange), ViewMode: generated.ActivityViewMode(value.ViewMode),

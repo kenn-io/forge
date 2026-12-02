@@ -301,7 +301,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
   let filterState = $state<string>(persistedFilters.state);
   let searchQuery = $state<string | undefined>(undefined);
   let selectedPR = $state<PullSelection | null>(null);
-  let selectedWasLoaded = false;
+  let pendingNavigation: { version: number; items: Array<{ step: 1 | -1; done?: () => void }> } | undefined;
   let activeListParams: PullsParams | undefined;
   let titleSearchNeeded = $state(false);
   const paging = createListPaging(true);
@@ -477,13 +477,17 @@ export function createPullsStore(opts: PullsStoreOptions) {
   }
 
   function moveSelection(step: 1 | -1, done?: () => void): void {
+    if (pendingNavigation?.version === selectionVersion && selectedPR !== null) {
+      pendingNavigation.items.push({ step, done });
+      return;
+    }
     const sel = selectedPR;
     const version = selectionVersion;
     function rowsKnown(): boolean {
       if (!listCapped || sel === null) return true;
       const list = getDisplayOrderPRs();
       const idx = getNavigationIndex(list, sel);
-      if (idx < 0) return selectedWasLoaded;
+      if (idx < 0) return getPulls().some((pull) => pullMatchesSelection(pull, sel));
       const current = list[idx];
       const adjacent = list[idx + step];
       if (idx + step < 0) return true;
@@ -503,6 +507,8 @@ export function createPullsStore(opts: PullsStoreOptions) {
       move();
       return;
     }
+    const pending = { version, items: [] as Array<{ step: 1 | -1; done?: () => void }> };
+    pendingNavigation = pending;
     runtime.runCommand(
       Effect.gen(function* () {
         while (selectedPR !== null && selectionVersion === version && !rowsKnown() && listCapped) {
@@ -513,9 +519,19 @@ export function createPullsStore(opts: PullsStoreOptions) {
           paging.loadMore(listCapped);
           yield* loadPullsEffect();
         }
-        if (selectedPR !== null && selectionVersion === version) move();
+        if (pendingNavigation === pending) pendingNavigation = undefined;
+        if (selectedPR !== null && selectionVersion === version) {
+          move();
+          for (const item of pending.items) moveSelection(item.step, item.done);
+        }
       }),
-      { operation: "load pull requests for navigation", safeContext: {}, onFailure: () => {} },
+      {
+        operation: "load pull requests for navigation",
+        safeContext: {},
+        onFailure: () => {
+          if (pendingNavigation === pending) pendingNavigation = undefined;
+        },
+      },
     );
   }
 
@@ -591,7 +607,6 @@ export function createPullsStore(opts: PullsStoreOptions) {
       number,
     };
     const changed = untrack(() => JSON.stringify(selectedPR) !== JSON.stringify(selection));
-    if (changed) selectedWasLoaded = getPulls().some((pull) => pullMatchesSelection(pull, selection));
     // A manual collapse lasts for this visit, not a later navigation back to the same PR.
     if (changed) untrack(() => (selectionVersion += 1));
     selectedPR = selection;
@@ -815,8 +830,6 @@ export function createPullsStore(opts: PullsStoreOptions) {
   }
 
   function applyPage(query: PullsParams, result: readonly PullRequest[], params?: PullsParams): void {
-    const selection = selectedPR;
-    if (selection !== null && result.some((pull) => pullMatchesSelection(pull, selection))) selectedWasLoaded = true;
     pulls = reuseUnchanged(pulls, result, (item) => item.ID);
     listCapped = query.limit !== undefined && result.length === query.limit;
     titleSearchNeeded =

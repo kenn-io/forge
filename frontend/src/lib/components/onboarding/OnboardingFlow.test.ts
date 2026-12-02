@@ -410,9 +410,14 @@ describe("OnboardingFlow", () => {
     });
     renderFlow(storeFixture().stores);
     await fireEvent.click(screen.getByRole("button", { name: "Check again" }));
-    await waitFor(() => expect(screen.getByRole("heading", { name: "Choose the repositories you maintain" })).toBeTruthy());
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "Choose the repositories you maintain" })).toBeTruthy(),
+    );
     expect(refreshes).toBe(1);
-    expect(mocks.listUserRepositories).toHaveBeenCalledExactlyOnceWith({ provider: "github", platformHost: "github.com" });
+    expect(mocks.listUserRepositories).toHaveBeenCalledExactlyOnceWith({
+      provider: "github",
+      platformHost: "github.com",
+    });
   });
 
   it("opens repository import for the selected provider and host", async () => {

@@ -32,13 +32,14 @@ vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
   const settingsFailure = (operation: string, cause: unknown) =>
     new ApiProblemError({
       operation,
-      problem: cause instanceof GeneratedProblemResponse
-        ? cause.problem
-        : {
-            code: "upstreamError",
-            detail: cause instanceof Error ? cause.message : String(cause),
-            type: "about:blank",
-          },
+      problem:
+        cause instanceof GeneratedProblemResponse
+          ? cause.problem
+          : {
+              code: "upstreamError",
+              detail: cause instanceof Error ? cause.message : String(cause),
+              type: "about:blank",
+            },
     });
   return {
     ...actual,
@@ -133,9 +134,12 @@ describe("RepoImportModal", () => {
       detail: "No credential",
       details: { provider: "forgejo", platformHost: "code.example.org" },
     };
-    const failure = await previewRepos({ owner: "", pattern: "example/*" }, {
-      fetch: async () => Response.json(problem, { status: 400 }),
-    }).catch((error: unknown) => error);
+    const failure = await previewRepos(
+      { owner: "", pattern: "example/*" },
+      {
+        fetch: async () => Response.json(problem, { status: 400 }),
+      },
+    ).catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(GeneratedProblemResponse);
     preview.mockRejectedValue(failure);
     renderRepoImportModal({ open: true, onClose: vi.fn(), onImported: vi.fn() });

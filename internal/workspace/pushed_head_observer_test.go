@@ -235,9 +235,9 @@ func TestLaunchSpecPushedHeadObserverUsesHubCandidatesWithoutProviderItemRows(
 				trackingOK:  true,
 			}
 			manager := newWorkspaceTestManager(t, database, t.TempDir())
-			observer := NewPushedHeadObserver(database, manager, NewPRMonitor(database, PRMonitorOptions{
+			observer := NewPushedHeadObserver(database, manager, PRMonitorOptions{
 				LaunchSpecs: manager, PullCandidates: source,
-			}))
+			})
 			observer.setGitReaderForTest(reader)
 
 			result, err := observer.RunOnce(t.Context())

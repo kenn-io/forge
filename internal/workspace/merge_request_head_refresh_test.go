@@ -141,7 +141,7 @@ func TestPushedHeadObserverKeepsForkPullRefAtProviderHead(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 	f := newForkPullRefFixture(t)
-	observer := NewPushedHeadObserver(f.db, f.mgr, NewPRMonitor(f.db, PRMonitorOptions{LaunchSpecs: f.mgr}))
+	observer := NewPushedHeadObserver(f.db, f.mgr, PRMonitorOptions{LaunchSpecs: f.mgr})
 
 	pushed := f.pushFromWorkspace(t)
 	require.Equal(Divergence{Ahead: 1}, f.divergence(t), "the stale ref reports the push as unpushed")

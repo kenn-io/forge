@@ -5,41 +5,32 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
-	"slices"
 	"sync"
 )
 
-type missingWorktreeWarnings struct {
+// MissingWorktrees tracks warnings shared by background workspace checks.
+type MissingWorktrees struct {
 	mu     sync.Mutex
 	warned map[string]struct{}
 }
 
-func (m *PRMonitor) skipMissingWorktree(ws *Workspace, report bool) bool {
+func (m *MissingWorktrees) skip(ws *Workspace) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	_, err := os.Stat(ws.WorktreePath)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return false
-	}
-	m.missing.mu.Lock()
-	defer m.missing.mu.Unlock()
 	if err == nil {
-		delete(m.missing.warned, ws.ID)
+		delete(m.warned, ws.ID)
 		return false
 	}
-	if report {
-		if m.missing.warned == nil {
-			m.missing.warned = make(map[string]struct{})
-		}
-		if _, warned := m.missing.warned[ws.ID]; !warned {
-			m.missing.warned[ws.ID] = struct{}{}
-			slog.Warn("workspace worktree folder missing", "workspace_id", ws.ID, "path", ws.WorktreePath)
-		}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	if m.warned == nil {
+		m.warned = make(map[string]struct{})
+	}
+	if _, warned := m.warned[ws.ID]; !warned {
+		m.warned[ws.ID] = struct{}{}
+		slog.Warn("workspace worktree folder missing", "workspace_id", ws.ID, "path", ws.WorktreePath)
 	}
 	return true
-}
-
-func (o *PushedHeadObserver) dropMissingWorktrees(workspaces []Workspace) []Workspace {
-	return slices.DeleteFunc(workspaces, func(ws Workspace) bool {
-		return !ws.RepositoryUnresolved() && pushedHeadWorkspaceEligible(&ws) &&
-			o.monitor.skipMissingWorktree(&ws, !workspacePRMonitorEligible(&ws))
-	})
 }

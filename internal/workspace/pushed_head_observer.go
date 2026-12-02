@@ -123,15 +123,11 @@ type PushedHeadObserver struct {
 }
 
 func NewPushedHeadObserver(
-	database *db.DB, manager *Manager, monitors ...*PRMonitor,
+	database *db.DB, manager *Manager, monitorOptions ...PRMonitorOptions,
 ) *PushedHeadObserver {
-	monitor := NewPRMonitor(database)
-	if len(monitors) > 0 {
-		monitor = monitors[0]
-	}
 	return &PushedHeadObserver{
 		db:             database,
-		monitor:        monitor,
+		monitor:        NewPRMonitor(database, monitorOptions...),
 		git:            newGitdirRemoteHeadReader(manager.repositoryWorktrees),
 		headRefs:       manager,
 		now:            time.Now,
@@ -203,8 +199,6 @@ func (o *PushedHeadObserver) RunOnce(ctx context.Context) (PushedHeadPassResult,
 		return PushedHeadPassResult{}, fmt.Errorf("list workspaces: %w", err)
 	}
 
-	workspaces = o.dropMissingWorktrees(workspaces)
-
 	result := PushedHeadPassResult{}
 	trackingCache := make(map[string]trackingLookup)
 	for i := range workspaces {
@@ -216,6 +210,9 @@ func (o *PushedHeadObserver) RunOnce(ctx context.Context) (PushedHeadPassResult,
 			continue
 		}
 		if !pushedHeadWorkspaceEligible(&ws) {
+			continue
+		}
+		if o.monitor.missing.skip(&ws) {
 			continue
 		}
 

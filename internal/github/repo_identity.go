@@ -43,7 +43,7 @@ func (s *Syncer) reconcileArchivedRepos(
 			live = append(live, repo)
 			continue
 		}
-		if ctx.Err() != nil || hostTimedOut(ctx, repo) {
+		if ctx.Err() != nil {
 			skipped = append(skipped, repo.Owner+"/"+repo.Name)
 			continue
 		}

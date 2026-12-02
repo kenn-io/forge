@@ -19,7 +19,7 @@ func TestActivitySinceOffsetsMatchUTC(t *testing.T) {
 	t.Parallel()
 	d := openTestDB(t)
 	ctx := t.Context()
-	cut := time.Date(2026, 12, 1, 14, 0, 0, 0, time.UTC)
+	cut := time.Now().UTC().Truncate(time.Second)
 	repo := insertTestRepo(t, d, "acme", "widget")
 	for i, author := range []string{"Before", "At", "After"} {
 		insertTestMRWithOptions(t, d, testMR(repo, i+1, withMRAuthor(author), withMRActivity(cut.Add(time.Duration(i-1)*time.Second))))
@@ -27,7 +27,8 @@ func TestActivitySinceOffsetsMatchUTC(t *testing.T) {
 	parent := insertTestMRWithOptions(t, d, testMR(repo, 4, withMRAuthor("Parent"), withMRActivity(cut.Add(-time.Hour))))
 	require.NoError(t, d.UpsertMREvents(ctx, []MREvent{{MergeRequestID: parent, EventType: "issue_comment", Author: "Commenter", CreatedAt: cut, DedupeKey: "comment"}}))
 
-	for _, input := range []string{"2026-12-01T14:00:00Z", "2026-12-01T09:00:00-05:00", "2026-12-01T23:00:00+09:00"} {
+	for _, zone := range []*time.Location{time.UTC, time.FixedZone("-05:00", -5*60*60), time.FixedZone("+09:00", 9*60*60)} {
+		input := cut.In(zone).Format(time.RFC3339)
 		t.Run(input, func(t *testing.T) {
 			t.Parallel()
 			since, err := time.Parse(time.RFC3339, input)

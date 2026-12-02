@@ -79,9 +79,7 @@ func classifyProviderStartFailure(err error, now time.Time) providerStartFailure
 	}
 	if httpErr, ok := errors.AsType[*gitealike.HTTPError](err); ok {
 		failure := classifyProviderStatus(httpErr.StatusCode)
-		if httpErr.StatusCode == http.StatusTooManyRequests {
-			failure.resetAt = httpErr.ThrottleUntil
-		}
+		failure.resetAt = httpErr.ThrottleUntil
 		return failure
 	}
 	if platformErr, ok := errors.AsType[*platform.Error](err); ok &&

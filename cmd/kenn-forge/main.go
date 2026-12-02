@@ -1092,10 +1092,8 @@ func resolveStartedProviderHost(
 				hostConfig.Repos = append(hostConfig.Repos, repo)
 			}
 		}
-		resolved := resolveProviderRepos(
-			resolveCtx, &hostConfig, syncer.SyncRegistry(), database,
-			syncer.GitHubRouters(), syncer.RateTrackers(), deferred,
-		)
+		resolved := resolveProviderRepos(resolveCtx, &hostConfig, syncer.SyncRegistry(), database,
+			syncer.GitHubRouters(), syncer.RateTrackers(), deferred)
 		merged := ghclient.NewExpandedRepoSet()
 		for _, tracked := range syncer.TrackedRepos() {
 			if providerHostKey(string(tracked.Platform), tracked.PlatformHost) != key {

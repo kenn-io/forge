@@ -314,7 +314,7 @@ func (s *Service) seedArchiveRepository(ctx context.Context, ref platform.RepoRe
 	}
 	// Unknown to the catalog: the provider decides the repository (by ID
 	// when the configuration pins one) and its current route.
-	if host, ok := s.admission.(HostThrottleChecker); ok && host.ArchiveHostThrottled(ref) {
+	if host, ok := s.admission.(interface{ ArchiveHostThrottled(platform.RepoRef) bool }); ok && host.ArchiveHostThrottled(ref) {
 		return 0, fmt.Errorf("resolve archive repository %s: provider host is throttled", archiveRepoIdentityKey(ref))
 	}
 	reader, err := s.registry.RepositoryReader(ref.Platform, ref.Host)
@@ -333,12 +333,6 @@ func (s *Service) seedArchiveRepository(ctx context.Context, ref platform.RepoRe
 		return 0, fmt.Errorf("seed archive repository %s: %w", archiveRepoIdentityKey(ref), err)
 	}
 	return entry.Repository.ID, nil
-}
-
-// HostThrottleChecker is implemented by an Admission that can tell whether a
-// ref's provider host is inside a server-directed throttle.
-type HostThrottleChecker interface {
-	ArchiveHostThrottled(platform.RepoRef) bool
 }
 
 // RetryAuthentication makes credential-blocked repositories eligible after a

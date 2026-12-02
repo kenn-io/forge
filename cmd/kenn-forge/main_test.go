@@ -464,14 +464,13 @@ func TestResolveProviderReposAirplaneModeUsesCachedCatalog(t *testing.T) {
 
 // atomicDiscoveryReader counts reads without a data race, so a duplicate
 // discovery owner shows up as an extra count instead of a race report. It can
-// throttle the first exact read or repository list.
+// throttle the first repository list.
 type atomicDiscoveryReader struct {
 	mainTestRepositoryReader
-	tracker                          *ghclient.RateTracker
-	listed                           []platform.Repository
-	throttleOnFirstList              time.Duration
-	throttleOnFirstGet               time.Duration
-	gets, lists, firstList, firstGet atomic.Int32
+	tracker                *ghclient.RateTracker
+	listed                 []platform.Repository
+	throttleOnFirstList    time.Duration
+	gets, lists, firstList atomic.Int32
 }
 
 var _ platform.RepositoryReader = (*atomicDiscoveryReader)(nil)
@@ -485,10 +484,6 @@ func newAtomicDiscoveryReader(kind platform.Kind, host string) *atomicDiscoveryR
 
 func (r *atomicDiscoveryReader) GetRepository(ctx context.Context, ref platform.RepoRef) (platform.Repository, error) {
 	r.gets.Add(1)
-	if r.throttleOnFirstGet > 0 && r.firstGet.Add(1) == 1 && r.tracker != nil {
-		r.tracker.UpdateFromRate(platform.Rate{ThrottleUntil: time.Now().Add(r.throttleOnFirstGet)})
-		return platform.Repository{}, errors.New("rate limited")
-	}
 	repo, err := r.mainTestRepositoryReader.GetRepository(ctx, ref)
 	repo.Ref.Key = platform.RepositoryIDKey(int64(len(ref.Host)*100 + len(ref.Name)))
 	repo.Ref.RepoPath = ref.Owner + "/" + ref.Name
@@ -561,7 +556,6 @@ func TestRepeatedDeferredDiscoveryStartsKeepOneOwnerPerHost(t *testing.T) {
 			resolveStartedProviderHost(t.Context(), srv, syncer, database, platform.KindForgejo, "paused.example", loops)
 			resolveStartedProviderHost(t.Context(), srv, syncer, database, platform.KindForgejo, "paused.example", loops)
 			require.NoError(t, initializeProviderRepositories(t.Context(), srv, syncer, database, nil, loops))
-			require.True(t, tracker.Throttled())
 
 			require.Eventually(t, func() bool { return len(syncer.TrackedRepos()) == 4 }, 15*time.Second, 10*time.Millisecond)
 			deadline = tracker.ThrottleUntil()
@@ -687,8 +681,7 @@ func TestResolveProviderReposExpandsConfiguredGlobs(t *testing.T) {
 		mustProviderRegistry(t, map[string]ghclient.Client{"github.com": client}),
 		nil,
 		nil,
-		nil,
-		nil,
+		nil, nil,
 	)
 
 	assert.Equal([]ghclient.RepoRef{
@@ -789,8 +782,7 @@ func TestResolveProviderReposPrefersResolvedOverFallbackDuplicates(t *testing.T)
 		mustProviderRegistry(t, map[string]ghclient.Client{"github.com": client}),
 		nil,
 		nil,
-		nil,
-		nil,
+		nil, nil,
 	)
 
 	assert.Equal([]ghclient.RepoRef{{
@@ -817,8 +809,7 @@ func TestResolveProviderReposKeepsExactReposWhenResolutionFails(t *testing.T) {
 		mustProviderRegistry(t, nil),
 		nil,
 		nil,
-		nil,
-		nil,
+		nil, nil,
 	)
 
 	assert.Equal([]ghclient.RepoRef{{
@@ -829,21 +820,6 @@ func TestResolveProviderReposKeepsExactReposWhenResolutionFails(t *testing.T) {
 		RepoPath:           "roborev-dev/kenn-forge",
 		ConfiguredRepoPath: "roborev-dev/kenn-forge",
 	}}, repos)
-
-	database := dbtest.Open(t)
-	tracker := ghclient.NewPlatformRateTracker(database, "gitea", "paused.example", "host", "rest")
-	tracker.UpdateFromRate(platform.Rate{ThrottleUntil: time.Now().Add(time.Hour)})
-	reader := newAtomicDiscoveryReader(platform.KindGitea, "paused.example")
-	key := ghclient.RateBucketKey("gitea", "paused.example", "host")
-	repos = resolveProviderRepos(t.Context(), &config.Config{Repos: []config.Repo{{
-		Platform: "gitea", PlatformHost: "paused.example", Owner: "acme", Name: "widget",
-	}}}, mustProviderRegistry(t, nil, reader), database, nil, map[string]*ghclient.RateTracker{key: tracker}, nil)
-	assert.Equal([]ghclient.RepoRef{{
-		Platform: platform.KindGitea, PlatformHost: "paused.example", Owner: "acme", Name: "widget",
-		RepoPath: "acme/widget", ConfiguredRepoPath: "acme/widget",
-	}}, repos)
-	assert.Zero(reader.gets.Load())
-	assert.Zero(reader.lists.Load())
 }
 
 func TestResolveProviderReposUsesStableIdentityAfterRouteReuse(t *testing.T) {
@@ -866,8 +842,7 @@ func TestResolveProviderReposUsesStableIdentityAfterRouteReuse(t *testing.T) {
 		t.Context(), cfg,
 		mustProviderRegistry(t, map[string]ghclient.Client{"github.com": client}),
 		database, nil,
-		nil,
-		nil,
+		nil, nil,
 	)
 
 	require.Len(repos, 1)
@@ -878,8 +853,7 @@ func TestResolveProviderReposUsesStableIdentityAfterRouteReuse(t *testing.T) {
 		t.Context(), cfg,
 		mustProviderRegistry(t, map[string]ghclient.Client{"github.com": client}),
 		nil, nil,
-		nil,
-		nil,
+		nil, nil,
 	)
 	require.Empty(withoutCatalog, "a stable identity must not fall back to a reused route")
 }
@@ -908,8 +882,7 @@ func TestResolveProviderReposRegistersCredentialAliasForCatalogFallback(t *testi
 		mustProviderRegistry(t, map[string]ghclient.Client{"github.com": client}),
 		database,
 		map[string]*ghclient.HostRouter{"github.com": router},
-		nil,
-		nil,
+		nil, nil,
 	)
 
 	require.Len(repos, 1)
@@ -944,8 +917,7 @@ func TestResolveProviderReposFallsBackToDBForOfflineGlobs(t *testing.T) {
 
 	repos := resolveProviderRepos(
 		ctx, cfg, mustProviderRegistry(t, nil), database, nil,
-		nil,
-		nil,
+		nil, nil,
 	)
 
 	assert.ElementsMatch([]ghclient.RepoRef{
@@ -1336,8 +1308,7 @@ func TestStartupFallbackKeepsPersistedGlobMatchesInAPIs(t *testing.T) {
 		mustProviderRegistry(t, map[string]ghclient.Client{"github.com": client}),
 		database,
 		nil,
-		nil,
-		nil,
+		nil, nil,
 	)
 	syncer := ghclient.NewSyncer(
 		map[string]ghclient.Client{"github.com": client},

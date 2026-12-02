@@ -4,7 +4,6 @@ import (
 	"math"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -28,13 +27,12 @@ const DefaultThrottle = time.Minute
 
 // RetryAfter parses a Retry-After header as a duration or HTTP date.
 func RetryAfter(header string, now time.Time) (time.Time, bool) {
-	value := strings.TrimSpace(header)
-	if seconds, err := strconv.ParseInt(value, 10, 64); err == nil {
+	if seconds, err := strconv.ParseInt(header, 10, 64); err == nil {
 		if seconds < 0 || seconds > math.MaxInt64/int64(time.Second) {
 			return time.Time{}, false
 		}
 		return now.Add(time.Duration(seconds) * time.Second), true
 	}
-	at, err := http.ParseTime(value)
+	at, err := http.ParseTime(header)
 	return at, err == nil
 }

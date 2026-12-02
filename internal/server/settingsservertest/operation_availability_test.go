@@ -743,6 +743,7 @@ func TestAPIRepoResponseOperationsGateOnWriteTrackerWhenSplit(t *testing.T) {
 	// PAT GraphQL budget exhausted: only the GraphQL mutation gates.
 	writeRT.UpdateFromRate(platform.Rate{Limit: 5000, Remaining: 4000, Reset: resetAt})
 	writeGQLRT.UpdateFromRate(platform.Rate{Limit: 5000, Remaining: 0, Reset: resetAt})
+
 	rr = testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/repo/github/acme/widget", nil)
 	require.Equal(http.StatusOK, rr.Code)
 	resp = itemapi.RepoResponse{}

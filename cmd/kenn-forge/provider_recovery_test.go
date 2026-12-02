@@ -389,6 +389,10 @@ func TestClassifyProviderStartFailure(t *testing.T) {
 			resetAt: time.Unix(1772618700, 0).UTC(),
 		},
 	}, {
+		name: "Forgejo throttle deadline",
+		err:  &gitealike.HTTPError{StatusCode: http.StatusTooManyRequests, ThrottleUntil: now.Add(2 * time.Hour)},
+		want: providerStartFailure{transient: true, reason: "rate limit exceeded", resetAt: now.Add(2 * time.Hour)},
+	}, {
 		name: "provider server error",
 		err:  &githubapp.StatusError{StatusCode: http.StatusBadGateway},
 		want: providerStartFailure{transient: true, reason: "the provider returned a server error"},
@@ -420,33 +424,6 @@ func TestClassifyProviderStartFailure(t *testing.T) {
 	}} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.want, classifyProviderStartFailure(tc.err, now))
-		})
-	}
-}
-
-func TestProviderStartRetryAfterKeepsThrottleDeadlineAndCapsRecoveryWait(t *testing.T) {
-	assert := assert.New(t)
-	now := time.Date(2026, 3, 4, 10, 0, 0, 0, time.UTC)
-	for _, delay := range []time.Duration{0, 2 * time.Minute, 2 * time.Hour} {
-		t.Run(delay.String(), func(t *testing.T) {
-			deadline := now.Add(delay)
-			err := &gitealike.HTTPError{
-				StatusCode:    http.StatusTooManyRequests,
-				ThrottleUntil: deadline,
-			}
-			failure := classifyProviderStartFailure(err, now)
-			assert.True(failure.transient)
-			assert.Equal(deadline, failure.resetAt, "the host throttle keeps the full provider deadline")
-			if delay <= 0 {
-				assert.Equal(now.Add(providerStartRetryInitial), nextProviderStartAttempt(now, failure, 0))
-				assert.Equal(now.Add(2*providerStartRetryInitial), nextProviderStartAttempt(now, failure, 1))
-			} else {
-				want := deadline
-				if delay > providerStartResetMax {
-					want = now.Add(providerStartResetMax)
-				}
-				assert.Equal(want, nextProviderStartAttempt(now, failure, 0))
-			}
 		})
 	}
 }

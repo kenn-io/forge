@@ -476,6 +476,13 @@ type atomicDiscoveryReader struct {
 
 var _ platform.RepositoryReader = (*atomicDiscoveryReader)(nil)
 
+func newAtomicDiscoveryReader(kind platform.Kind, host string) *atomicDiscoveryReader {
+	reader := &atomicDiscoveryReader{}
+	reader.kind = kind
+	reader.host = host
+	return reader
+}
+
 func (r *atomicDiscoveryReader) GetRepository(ctx context.Context, ref platform.RepoRef) (platform.Repository, error) {
 	r.gets.Add(1)
 	if r.throttleOnFirstGet > 0 && r.firstGet.Add(1) == 1 && r.tracker != nil {
@@ -515,23 +522,19 @@ func TestRepeatedDeferredDiscoveryStartsKeepOneOwnerPerHost(t *testing.T) {
 			}
 			tracker := ghclient.NewPlatformRateTracker(database, "forgejo", "paused.example", "host", "rest")
 			key := ghclient.RateBucketKey("forgejo", "paused.example", "host")
-			paused := &atomicDiscoveryReader{
-				kind: platform.KindForgejo, host: "paused.example",
-				tracker: tracker,
-				listed: []platform.Repository{
-					{Ref: platform.RepoRef{Platform: platform.KindForgejo, Host: "paused.example", Owner: "acme", Name: "one", Key: platform.RepositoryIDKey(1)}},
-					{Ref: platform.RepoRef{Platform: platform.KindForgejo, Host: "paused.example", Owner: "acme", Name: "two", Key: platform.RepositoryIDKey(2)}},
-				},
+			paused := newAtomicDiscoveryReader(platform.KindForgejo, "paused.example")
+			paused.tracker = tracker
+			paused.listed = []platform.Repository{
+				{Ref: platform.RepoRef{Platform: platform.KindForgejo, Host: "paused.example", Owner: "acme", Name: "one", Key: platform.RepositoryIDKey(1)}},
+				{Ref: platform.RepoRef{Platform: platform.KindForgejo, Host: "paused.example", Owner: "acme", Name: "two", Key: platform.RepositoryIDKey(2)}},
 			}
 			if !startup {
 				paused.throttleOnFirstList = throttle
 			}
-			healthy := &atomicDiscoveryReader{
-				kind: platform.KindGitea, host: "healthy.example",
-				listed: []platform.Repository{
-					{Ref: platform.RepoRef{Platform: platform.KindGitea, Host: "healthy.example", Owner: "acme", Name: "three", Key: platform.RepositoryIDKey(3)}},
-					{Ref: platform.RepoRef{Platform: platform.KindGitea, Host: "healthy.example", Owner: "acme", Name: "four", Key: platform.RepositoryIDKey(4)}},
-				},
+			healthy := newAtomicDiscoveryReader(platform.KindGitea, "healthy.example")
+			healthy.listed = []platform.Repository{
+				{Ref: platform.RepoRef{Platform: platform.KindGitea, Host: "healthy.example", Owner: "acme", Name: "three", Key: platform.RepositoryIDKey(3)}},
+				{Ref: platform.RepoRef{Platform: platform.KindGitea, Host: "healthy.example", Owner: "acme", Name: "four", Key: platform.RepositoryIDKey(4)}},
 			}
 			cfg := &config.Config{Host: "127.0.0.1", Port: 8091, Repos: []config.Repo{
 				{Platform: "forgejo", PlatformHost: "paused.example", Owner: "acme", Name: "*"},
@@ -550,19 +553,7 @@ func TestRepeatedDeferredDiscoveryStartsKeepOneOwnerPerHost(t *testing.T) {
 			if startup {
 				require.NoError(t, initializeProviderRepositories(t.Context(), srv, syncer, database, nil, loops))
 			} else {
-				require.NoError(t, srv.InitializeProviderRepositories(t.Context(), func(resolveCtx context.Context, current *config.Config) []ghclient.RepoRef {
-					healthyConfig := *current
-					healthyConfig.Repos = make([]config.Repo, 0, len(current.Repos))
-					for _, repo := range current.Repos {
-						if providerHostKey(repo.PlatformOrDefault(), repo.PlatformHostOrDefault()) == providerHostKey("gitea", "healthy.example") {
-							healthyConfig.Repos = append(healthyConfig.Repos, repo)
-						}
-					}
-					return resolveProviderRepos(
-						resolveCtx, &healthyConfig, syncer.SyncRegistry(), database,
-						syncer.GitHubRouters(), syncer.RateTrackers(), nil,
-					)
-				}))
+				resolveStartedProviderHost(t.Context(), srv, syncer, database, platform.KindGitea, "healthy.example", loops)
 				resolveStartedProviderHost(t.Context(), srv, syncer, database, platform.KindForgejo, "paused.example", loops)
 			}
 			require.Len(t, syncer.TrackedRepos(), 2, "healthy-host matches remain tracked before the pause expires")
@@ -586,6 +577,7 @@ func TestRepeatedDeferredDiscoveryStartsKeepOneOwnerPerHost(t *testing.T) {
 				wantLists = 2
 			}
 			require.Equal(t, wantLists, paused.lists.Load(), "one owner reads the paused host once after expiry")
+			require.Equal(t, int32(2), healthy.lists.Load(), "recovering one host does not query the other host")
 
 			if startup {
 				t.Run("waits for an extended deadline", func(t *testing.T) {
@@ -605,13 +597,21 @@ func TestRepeatedDeferredDiscoveryStartsKeepOneOwnerPerHost(t *testing.T) {
 					}
 					retryDeferredProviderDiscovery(
 						t.Context(), providerHostKey("forgejo", "paused.example"),
-						srv, syncer, database, nil, loops, wait,
+						srv, syncer, database, loops, wait,
 					)
 					require.Len(waits, 2, "the later deadline is checked before discovery")
 					assert.True(waits[1].After(waits[0]))
 					assert.Equal(secondDeadline, waits[1])
 					assert.Equal(wantLists+1, paused.lists.Load())
 					assert.Len(syncer.TrackedRepos(), 4)
+				})
+				t.Run("canceled wait", func(t *testing.T) {
+					tracker.UpdateFromRate(platform.Rate{ThrottleUntil: time.Now().Add(time.Hour)})
+					reads := paused.lists.Load()
+					ctx, cancel := context.WithCancel(t.Context())
+					cancel()
+					retryDeferredProviderDiscovery(ctx, providerHostKey("forgejo", "paused.example"), srv, syncer, database, loops, waitUntil)
+					require.Equal(t, reads, paused.lists.Load(), "cancellation prevents discovery")
 				})
 			}
 			require.NoError(t, loops.Stop(t.Context()))
@@ -624,14 +624,10 @@ func TestStartupSkipsArchiveSeedingReadsOnThrottledHost(t *testing.T) {
 	assert := assert.New(t)
 	database := dbtest.Open(t)
 	tracker := ghclient.NewPlatformRateTracker(database, "gitea", "paused.example", "host", "rest")
+	tracker.UpdateFromRate(platform.Rate{ThrottleUntil: time.Now().Add(time.Hour)})
 	key := ghclient.RateBucketKey("gitea", "paused.example", "host")
-	paused := &atomicDiscoveryReader{
-		kind: platform.KindGitea, host: "paused.example",
-		tracker: tracker, throttleOnFirstGet: time.Hour,
-	}
-	healthy := &atomicDiscoveryReader{
-		kind: platform.KindGitea, host: "healthy.example",
-	}
+	paused := newAtomicDiscoveryReader(platform.KindGitea, "paused.example")
+	healthy := newAtomicDiscoveryReader(platform.KindGitea, "healthy.example")
 	registry := mustProviderRegistry(t, nil, paused, healthy)
 	cfg := &config.Config{Host: "127.0.0.1", Port: 8091, Repos: []config.Repo{
 		{Platform: "gitea", PlatformHost: "paused.example", Owner: "acme", Name: "one"},
@@ -654,7 +650,7 @@ func TestStartupSkipsArchiveSeedingReadsOnThrottledHost(t *testing.T) {
 
 	require.NoError(initializeProviderRepositories(t.Context(), srv, syncer, database, nil, loops))
 
-	assert.Equal(int32(1), paused.gets.Load(), "the first read throttles the host; archive seeding adds none")
+	assert.Zero(paused.gets.Load(), "the paused host receives no reads")
 	assert.Positive(healthy.gets.Load(), "the healthy host still resolves")
 	var tracked []string
 	for _, repo := range syncer.TrackedRepos() {
@@ -663,78 +659,6 @@ func TestStartupSkipsArchiveSeedingReadsOnThrottledHost(t *testing.T) {
 	assert.ElementsMatch([]string{
 		"paused.example/one", "paused.example/two", "paused.example/three", "healthy.example/ok",
 	}, tracked)
-}
-
-func TestRetryDeferredProviderDiscoveryWaitsForExtendedDeadlineAndCancellation(t *testing.T) {
-	for _, canceled := range []bool{false, true} {
-		name := "extended deadline"
-		if canceled {
-			name = "canceled"
-		}
-		t.Run(name, func(t *testing.T) {
-			require := require.New(t)
-			assert := assert.New(t)
-			database := dbtest.Open(t)
-			tracker := ghclient.NewPlatformRateTracker(
-				database, "forgejo", "paused.example", "host", "rest",
-			)
-			firstDeadline := time.Now().Add(time.Second)
-			if canceled {
-				firstDeadline = time.Now().Add(time.Hour)
-			}
-			tracker.UpdateFromRate(platform.Rate{ThrottleUntil: firstDeadline})
-			reader := &atomicDiscoveryReader{
-				kind: platform.KindForgejo, host: "paused.example",
-				listed: []platform.Repository{
-					{Ref: platform.RepoRef{Platform: platform.KindForgejo, Host: "paused.example", Owner: "acme", Name: "one", Key: platform.RepositoryIDKey(1)}},
-					{Ref: platform.RepoRef{Platform: platform.KindForgejo, Host: "paused.example", Owner: "acme", Name: "two", Key: platform.RepositoryIDKey(2)}},
-				},
-			}
-			registry := mustProviderRegistry(t, nil, reader)
-			key := ghclient.RateBucketKey("forgejo", "paused.example", "host")
-			syncer := ghclient.NewSyncerWithRegistry(
-				registry, database, nil, nil, time.Hour,
-				map[string]*ghclient.RateTracker{key: tracker}, nil,
-			)
-			t.Cleanup(syncer.Stop)
-			cfg := &config.Config{Host: "127.0.0.1", Port: 8091, Repos: []config.Repo{{
-				Platform: "forgejo", PlatformHost: "paused.example", Owner: "acme", Name: "*",
-			}}}
-			srv := server.New(database, syncer, nil, "/", cfg, server.ServerOptions{})
-			t.Cleanup(func() { require.NoError(srv.Shutdown(context.WithoutCancel(t.Context()))) })
-			loops := newBackgroundLoopHandle(t.Context())
-			t.Cleanup(func() { require.NoError(loops.Stop(context.WithoutCancel(t.Context()))) })
-
-			var waits []time.Time
-			wait := func(ctx context.Context, at time.Time) bool {
-				waits = append(waits, at)
-				if !canceled && len(waits) == 1 {
-					tracker.UpdateFromRate(platform.Rate{ThrottleUntil: time.Now().Add(time.Second)})
-				}
-				return waitUntil(ctx, at)
-			}
-			ctx := t.Context()
-			if canceled {
-				var cancel context.CancelFunc
-				ctx, cancel = context.WithCancel(ctx)
-				cancel()
-			}
-			retryDeferredProviderDiscovery(
-				ctx, providerHostKey("forgejo", "paused.example"),
-				srv, syncer, database, nil, loops, wait,
-			)
-
-			if canceled {
-				assert.Len(waits, 1)
-				assert.Zero(reader.lists.Load(), "cancellation prevents discovery")
-				return
-			}
-			require.Len(waits, 2, "the later deadline is checked before discovery")
-			assert.True(waits[1].After(waits[0]))
-			assert.Equal(int32(1), reader.lists.Load())
-			assert.Len(syncer.TrackedRepos(), 2)
-		})
-	}
 }
 
 func TestResolveProviderReposExpandsConfiguredGlobs(t *testing.T) {
@@ -905,6 +829,21 @@ func TestResolveProviderReposKeepsExactReposWhenResolutionFails(t *testing.T) {
 		RepoPath:           "roborev-dev/kenn-forge",
 		ConfiguredRepoPath: "roborev-dev/kenn-forge",
 	}}, repos)
+
+	database := dbtest.Open(t)
+	tracker := ghclient.NewPlatformRateTracker(database, "gitea", "paused.example", "host", "rest")
+	tracker.UpdateFromRate(platform.Rate{ThrottleUntil: time.Now().Add(time.Hour)})
+	reader := newAtomicDiscoveryReader(platform.KindGitea, "paused.example")
+	key := ghclient.RateBucketKey("gitea", "paused.example", "host")
+	repos = resolveProviderRepos(t.Context(), &config.Config{Repos: []config.Repo{{
+		Platform: "gitea", PlatformHost: "paused.example", Owner: "acme", Name: "widget",
+	}}}, mustProviderRegistry(t, nil, reader), database, nil, map[string]*ghclient.RateTracker{key: tracker}, nil)
+	assert.Equal([]ghclient.RepoRef{{
+		Platform: platform.KindGitea, PlatformHost: "paused.example", Owner: "acme", Name: "widget",
+		RepoPath: "acme/widget", ConfiguredRepoPath: "acme/widget",
+	}}, repos)
+	assert.Zero(reader.gets.Load())
+	assert.Zero(reader.lists.Load())
 }
 
 func TestResolveProviderReposUsesStableIdentityAfterRouteReuse(t *testing.T) {

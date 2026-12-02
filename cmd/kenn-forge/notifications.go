@@ -187,7 +187,7 @@ func notificationLoopSettingsFromConfig(cfg *config.Config) notificationLoopSett
 
 func newBackgroundLoopHandle(parent context.Context) *backgroundLoopHandle {
 	ctx, cancel := context.WithCancel(parent)
-	return &backgroundLoopHandle{ctx: ctx, cancel: cancel}
+	return &backgroundLoopHandle{ctx: ctx, cancel: cancel, owned: make(map[string]struct{})}
 }
 
 // start runs a long-lived loop that owns its own retry schedule.
@@ -205,9 +205,6 @@ func (h *backgroundLoopHandle) startOwned(key string, run func(context.Context))
 	defer h.mu.Unlock()
 	if _, ok := h.owned[key]; ok {
 		return
-	}
-	if h.owned == nil {
-		h.owned = make(map[string]struct{})
 	}
 	h.owned[key] = struct{}{}
 	h.start(func(ctx context.Context) {

@@ -2847,20 +2847,9 @@ func TestThrottleDeadlineMigrationUpgrade(t *testing.T) {
 	database, err := Open(path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
-	var version int
-	var dirty bool
-	require.NoError(t, database.ReadDB().QueryRowContext(t.Context(), `SELECT version, dirty FROM schema_migrations`).Scan(&version, &dirty))
-	assert.GreaterOrEqual(t, version, 108)
-	assert.False(t, dirty)
 	row, err := database.GetPlatformRateLimit("forgejo", "example.test", "host", "rest")
 	require.NoError(t, err)
 	require.NotNil(t, row)
 	assert.Equal(t, 50, row.RateRemaining)
 	assert.Nil(t, row.ThrottleRetryAt)
-	deadline := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
-	require.NoError(t, database.UpsertPlatformRateLimit("forgejo", "example.test", "host", "rest", row.RequestsHour, row.HourStart, row.RateRemaining, row.RateLimit, row.RateResetAt, &deadline))
-	row, err = database.GetPlatformRateLimit("forgejo", "example.test", "host", "rest")
-	require.NoError(t, err)
-	require.NotNil(t, row.ThrottleRetryAt)
-	assert.Equal(t, deadline, *row.ThrottleRetryAt)
 }

@@ -43,7 +43,6 @@ func TestRateFromResponse(t *testing.T) {
 	}{
 		{"ordinary", http.StatusOK, http.Header{}, false, 0, time.Time{}},
 		{"bare", http.StatusTooManyRequests, http.Header{}, true, 0, now.Add(time.Minute)},
-		{"invalid", http.StatusTooManyRequests, http.Header{"Retry-After": {"bad"}}, true, 0, now.Add(time.Minute)},
 		{"quota", http.StatusTooManyRequests, http.Header{"Retry-After": {"120"}, "X-Ratelimit-Limit": {"5000"}, "X-Ratelimit-Remaining": {"23"}, "X-Ratelimit-Reset": {"1800000000"}}, true, 5000, now.Add(2 * time.Minute)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

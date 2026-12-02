@@ -1065,11 +1065,7 @@ func initializeProviderRepositories(ctx context.Context, srv *server.Server, syn
 	}); err != nil {
 		return err
 	}
-	for host := range deferred {
-		loops.startOwned(host, func(discoveryCtx context.Context) {
-			retryDeferredProviderDiscovery(discoveryCtx, host, srv, syncer, database, routers, loops, waitUntil)
-		})
-	}
+	startDeferredDiscovery(deferred, srv, syncer, database, loops)
 	return nil
 }
 
@@ -1115,12 +1111,13 @@ func resolveStartedProviderHost(
 		slog.Warn("resolve repositories of started provider host", "platform", kind, "host", host, "err", err)
 		return
 	}
-	for deferredHost := range deferred {
-		backgroundLoops.startOwned(deferredHost, func(discoveryCtx context.Context) {
-			retryDeferredProviderDiscovery(
-				discoveryCtx, deferredHost, srv, syncer, database,
-				syncer.GitHubRouters(), backgroundLoops, waitUntil,
-			)
+	startDeferredDiscovery(deferred, srv, syncer, database, backgroundLoops)
+}
+
+func startDeferredDiscovery(deferred map[string]struct{}, srv *server.Server, syncer *ghclient.Syncer, database *db.DB, loops *backgroundLoopHandle) {
+	for host := range deferred {
+		loops.startOwned(host, func(discoveryCtx context.Context) {
+			retryDeferredProviderDiscovery(discoveryCtx, host, srv, syncer, database, loops, waitUntil)
 		})
 	}
 }
@@ -1411,7 +1408,6 @@ func retryDeferredProviderDiscovery(
 	srv *server.Server,
 	syncer *ghclient.Syncer,
 	database *db.DB,
-	githubRouters map[string]*ghclient.HostRouter,
 	loops *backgroundLoopHandle,
 	wait func(context.Context, time.Time) bool,
 ) {
@@ -1423,21 +1419,16 @@ func retryDeferredProviderDiscovery(
 		if tracker == nil {
 			return
 		}
-		if deadline := tracker.ThrottleUntil(); deadline.After(time.Now()) && !wait(ctx, deadline) {
-			return
-		}
 		if deadline := tracker.ThrottleUntil(); deadline.After(time.Now()) {
+			if !wait(ctx, deadline) {
+				return
+			}
 			continue
-		}
-		if ctx.Err() != nil {
-			return
 		}
 		resolveStartedProviderHost(ctx, srv, syncer, database, kind, host, loops)
-		tracker = syncer.RateTrackers()[bucket]
-		if tracker != nil && tracker.ThrottleUntil().After(time.Now()) {
-			continue
+		if tracker = syncer.RateTrackers()[bucket]; tracker == nil || !tracker.ThrottleUntil().After(time.Now()) {
+			return
 		}
-		return
 	}
 }
 

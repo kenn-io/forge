@@ -1,10 +1,12 @@
 package github
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,6 +17,52 @@ import (
 	"go.kenn.io/forge/platform"
 	"go.kenn.io/forge/platform/gitlab"
 )
+
+func TestDrainTimeoutSharedByHost(t *testing.T) {
+	ctx := withDrainTimeouts(t.Context())
+	a := RepoRef{Owner: "acme", Name: "a", PlatformHost: "github.com"}
+	b := RepoRef{Owner: "acme", Name: "b", PlatformHost: "github.com"}
+	other := RepoRef{Owner: "acme", Name: "c", PlatformHost: "other.example.com"}
+	recordRepoResponseTimeout(withDrainRepoTimeout(ctx, a), context.DeadlineExceeded)
+	require.True(t, repoTimedOut(withDrainRepoTimeout(ctx, b), context.DeadlineExceeded))
+	require.False(t, repoTimedOut(withDrainRepoTimeout(ctx, other), context.DeadlineExceeded))
+	request, err := http.NewRequestWithContext(withDrainRepoTimeout(ctx, b), http.MethodGet, "http://example.com", nil)
+	require.NoError(t, err)
+	_, err = WrapSyncBudgetTransport(http.DefaultTransport, nil).RoundTrip(request)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Contains(t, err.Error(), "skipped after earlier timeout")
+	require.False(t, repoTimedOut(withDrainRepoTimeout(withDrainTimeouts(t.Context()), b), context.DeadlineExceeded))
+}
+
+func TestDrainFreshnessProbeRecordsTimeout(t *testing.T) { //nolint:paralleltest // Changes the background timeout.
+	shortenBackgroundResponseTimeout(t)
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(func() { close(release) })
+	repo := RepoRef{Owner: "acme", Name: "app", PlatformHost: "github.com"}
+	other := RepoRef{Owner: "acme", Name: "other", PlatformHost: "github.com"}
+	syncer := NewSyncer(nil, openTestDB(t), nil, []RepoRef{repo}, time.Minute, nil, nil)
+	syncer.SetFetchers(map[string]*GraphQLFetcher{"github.com": NewGraphQLFetcher(testTokenSource("token"), "github.com", nil, nil, WithGraphQLEndpointForTesting(server.URL))})
+	ctx := withDrainTimeouts(withBackgroundResponseTimeout(t.Context()))
+	syncer.probeFreshness(ctx, []freshnessTarget{
+		{repo: repo, ref: PullRequestFreshnessRef{Owner: "acme", Name: "app", Number: 1}},
+		{repo: other, ref: PullRequestFreshnessRef{Owner: "acme", Name: "other", Number: 2}},
+	}, prCompleteFreshnessFields, true)
+	timeouts := ctx.Value(drainTimeoutsKey{}).(*sync.Map)
+	for _, repo := range []RepoRef{repo, other} {
+		entry, ok := timeouts.Load(repoFailKey(repo))
+		require.True(t, ok)
+		timeout := entry.(*drainTimeout).first.Load()
+		require.NotNil(t, timeout)
+		require.ErrorIs(t, *timeout, context.DeadlineExceeded)
+	}
+}
 
 func testProviderTimeout(t *testing.T, mode string) {
 	t.Helper()

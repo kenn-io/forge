@@ -7,7 +7,11 @@ import (
 	"sync/atomic"
 )
 
-type drainTimeoutsKey struct{}
+type (
+	drainTimeoutsKey    struct{}
+	drainRepoTimeoutKey struct{}
+	drainHostKey        string
+)
 
 type drainTimeout struct {
 	repo     RepoRef
@@ -26,7 +30,9 @@ func withDrainRepoTimeout(ctx context.Context, repo RepoRef) context.Context {
 	}
 	key := repoFailKey(repo)
 	value, _ := timeouts.LoadOrStore(key, &drainTimeout{repo: repo})
-	return context.WithValue(ctx, repoResponseTimeoutKey{}, &value.(*drainTimeout).first)
+	host, _ := timeouts.LoadOrStore(drainHostKey(string(repoPlatform(repo))+"/"+repoHost(repo)), &atomic.Pointer[error]{})
+	ctx = context.WithValue(ctx, drainRepoTimeoutKey{}, &value.(*drainTimeout).first)
+	return context.WithValue(ctx, repoResponseTimeoutKey{}, host.(*atomic.Pointer[error]))
 }
 
 func recordWorkerTimeout(ctx context.Context, repo RepoRef, err error) {
@@ -42,7 +48,10 @@ func recordWorkerTimeout(ctx context.Context, repo RepoRef, err error) {
 func (s *Syncer) recordDrainTimeouts(ctx context.Context, state *runState, results []RepoSyncResult) {
 	timeouts := ctx.Value(drainTimeoutsKey{}).(*sync.Map)
 	timeouts.Range(func(_, value any) bool {
-		entry := value.(*drainTimeout)
+		entry, ok := value.(*drainTimeout)
+		if !ok {
+			return true
+		}
 		if timeout := entry.first.Load(); timeout != nil && !entry.reported.Load() {
 			s.recordRepoSync(entry.repo, *timeout)
 			s.recordRunError(state, entry.repo, *timeout, (*timeout).Error())

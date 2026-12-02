@@ -69,6 +69,7 @@ type Syncer struct {
 	reposMu                  sync.Mutex
 	mergedActorCursorMu      sync.Mutex
 	mergedActorCursors       map[int64]mergedActorSweepState
+	mergedActorUnnamed       sync.Map // merge request row ID -> struct{}
 	interval                 time.Duration
 	watchInterval            time.Duration
 	watchedMRs               []WatchedMR

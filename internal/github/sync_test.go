@@ -22850,6 +22850,49 @@ func TestReconcileMergedActorEventsSweepsPastPersistentlyMissingActors(t *testin
 	}
 }
 
+func TestReconcileMergedActorEventsReadsUnnamedMergerOnce(t *testing.T) {
+	require := require.New(t)
+	ctx := t.Context()
+	d := openTestDB(t)
+	now := time.Date(2024, 6, 5, 12, 0, 0, 0, time.UTC)
+	clock := now.Add(time.Hour)
+	repoID, err := reposeed.Seed(ctx, d, verifiedGitHubRepoIdentity("github.com", "owner", "repo"))
+	require.NoError(err)
+	const merged = 100
+	for number := 1; number <= merged; number++ {
+		pr := buildOpenPR(number, now)
+		normalized, err := NormalizePR(repoID, pr)
+		require.NoError(err)
+		_, err = d.UpsertMergeRequest(ctx, normalized)
+		require.NoError(err)
+		at := now.Add(time.Duration(number) * time.Minute)
+		require.NoError(d.UpdateMRState(ctx, repoID, number, "merged", &at, &at))
+	}
+	calls := make(map[int]int)
+	mc := &mockClient{getPullRequestFn: func(_ context.Context, _, _ string, number int) (*gh.PullRequest, error) {
+		calls[number]++
+		pr := buildOpenPR(number, now)
+		isMerged := true
+		at := now.Add(time.Duration(number) * time.Minute)
+		pr.State = new("closed")
+		pr.Merged = &isMerged
+		pr.MergedAt = makeTimestamp(at)
+		pr.ClosedAt = makeTimestamp(at)
+		return pr, nil
+	}}
+	syncer := NewSyncer(map[string]Client{"github.com": mc}, d, nil,
+		[]RepoRef{{Owner: "owner", Name: "repo", PlatformHost: "github.com"}}, time.Minute, nil, nil)
+	syncer.SetClock(func() time.Time { return clock })
+	repo := RepoRef{Owner: "owner", Name: "repo", PlatformHost: "github.com"}
+	for cycle := 0; cycle < 24*12; cycle++ {
+		syncer.reconcileMergedActorEvents(ctx, repo, repoID)
+		clock = clock.Add(5 * time.Minute)
+	}
+	for number := 1; number <= merged; number++ {
+		require.Equal(1, calls[number], "MR #%d", number)
+	}
+}
+
 func TestReconcileMergedActorEventsCoolsDownAfterSweepExhaustion(t *testing.T) {
 	require := require.New(t)
 	ctx := t.Context()
@@ -22874,6 +22917,9 @@ func TestReconcileMergedActorEventsCoolsDownAfterSweepExhaustion(t *testing.T) {
 		_ context.Context, _, _ string, _ int,
 	) (*gh.PullRequest, error) {
 		providerCalls++
+		if providerCalls == 1 {
+			return nil, errors.New("provider unavailable")
+		}
 		merged := true
 		pr.State = new("closed")
 		pr.Merged = &merged
@@ -22897,6 +22943,9 @@ func TestReconcileMergedActorEventsCoolsDownAfterSweepExhaustion(t *testing.T) {
 	clock = clock.Add(time.Minute)
 	syncer.reconcileMergedActorEvents(ctx, repo, repoID)
 	require.Equal(2, providerCalls, "a new sweep must start after the bounded cooldown")
+	clock = clock.Add(time.Hour)
+	syncer.reconcileMergedActorEvents(ctx, repo, repoID)
+	require.Equal(2, providerCalls, "an unnamed merger must not be fetched again")
 }
 
 func TestWithObsoleteMetadata(t *testing.T) {

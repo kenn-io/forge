@@ -13,8 +13,7 @@ import (
 
 // mergedActorBackfillPerSync caps how many merged MRs are re-fetched per
 // sync cycle to backfill a missing merged actor; mergedActorBackfillWindow
-// bounds how far back the backfill looks so a provider that never reports
-// the actor cannot cause an unbounded refetch loop.
+// bounds how far back the backfill looks.
 const (
 	mergedActorBackfillPerSync       = 10
 	mergedActorBackfillWindow        = 90 * 24 * time.Hour
@@ -37,8 +36,8 @@ type mergedActorSweepState struct {
 // of a fixed newest-first batch: candidates whose provider permanently
 // reports no actor (e.g. the merging account was deleted) would otherwise
 // occupy every batch and starve older candidates. An exhausted sweep retains
-// a bounded cooldown, so persistent candidates are retried once per interval,
-// not once per sync cycle.
+// a bounded cooldown. Candidates answered without an actor are skipped until
+// restart; failures are retried on the next sweep.
 func (s *Syncer) reconcileMergedActorEvents(
 	ctx context.Context,
 	repo RepoRef,
@@ -73,12 +72,18 @@ func (s *Syncer) reconcileMergedActorEvents(
 		})
 	}
 	for _, candidate := range missing {
+		if _, ok := s.mergedActorUnnamed.Load(candidate.MergeRequestID); ok {
+			continue
+		}
 		changed, err := s.backfillMergedActorEvent(ctx, repo, repoID, candidate.Number)
 		if err != nil {
 			logSyncFailure(ctx, slog.LevelWarn, "backfill merged actor failed", err,
 				"repo", repo.Owner+"/"+repo.Name,
 				"number", candidate.Number)
 			continue
+		}
+		if !changed {
+			s.mergedActorUnnamed.Store(candidate.MergeRequestID, struct{}{})
 		}
 		if changed && s.onMergedActorRepaired != nil {
 			s.onMergedActorRepaired(ctx, repoID, candidate.Number)

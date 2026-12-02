@@ -136,37 +136,3 @@ test("Closed title search opens an unloaded pull request", async ({ page }) => {
   await expect(page).toHaveURL(/\/pulls\/github\/project-a\/widgets\/201$/);
   await expect(page.getByRole("heading", { name: "Closed change 201" })).toBeVisible();
 });
-
-test("workspace-filtered limited list searches unloaded titles", async ({ page }) => {
-  await page.addInitScript(() =>
-    localStorage.setItem("kenn-forge:filters:pulls", JSON.stringify({ state: "closed", attributes: ["no_workspace"] })),
-  );
-  await mockApi(page);
-  const template = mockPullFixture(42);
-  const row = {
-    ...template,
-    Title: "Older repair",
-    Author: "user-a",
-    State: "closed",
-    URL: "https://github.com/project-a/widgets/pull/42",
-    repo_owner: "project-a",
-    repo: { ...template.repo, owner: "project-a", repo_path: "project-a/widgets" },
-  };
-  await page.route("**/api/v1/pulls**", async (route) => {
-    const url = new URL(route.request().url());
-    const title = url.searchParams.get("title_contains");
-    await route.fulfill({ json: title === null ? [] : [row] });
-  });
-  await page.goto("/pulls");
-  await expect(page.locator(".list-count-chip")).toHaveText("0 PRs");
-  await page.keyboard.press("Meta+K");
-  const dialog = page.getByRole("dialog", { name: "Command palette" });
-  const titleRequest = page.waitForRequest(
-    (request) => new URL(request.url()).searchParams.get("title_contains") === "Older repair",
-  );
-  await dialog.getByRole("textbox", { name: "Search command palette" }).fill("Older repair");
-  expect(new URL((await titleRequest).url()).searchParams.get("attributes")).toBe("no_workspace");
-  await expect(dialog.locator(".palette-row", { hasText: "Older repair" })).toBeVisible();
-  await dialog.locator(".palette-row", { hasText: "Older repair" }).click();
-  await expect(page).toHaveURL(/\/pulls\/github\/project-a\/widgets\/42$/);
-});

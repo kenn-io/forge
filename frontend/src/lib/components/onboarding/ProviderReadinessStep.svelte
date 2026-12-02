@@ -22,6 +22,7 @@
   let restartRequired = $state(false);
   const ghReady = $derived(githubAccount(tooling).ready);
   const githubReady = $derived(ghReady || Object.values(connected).some((account) => account.kind === "github" && account.ready));
+  const canContinueGitHub = $derived(ghReady || Object.values(connected).some((account) => account.kind === "github" && account.host.toLowerCase() === "github.com" && account.ready));
   const enterpriseHost = $derived(tooling?.gh?.host && tooling.gh.host.toLowerCase() !== "github.com" ? tooling.gh.host : "");
   const providers = repoImportProviders.filter((provider) => provider.id !== "bitbucket");
   let active = true;
@@ -66,7 +67,7 @@
           {/each}
           {#if !accounts.some((account) => account.credential) && !(provider.id === "github" && ghReady) && expanded === provider.id && !(provider.id === "github" && enterpriseHost)}
             <ProviderConnect provider={provider.id} {githubSignIn} onCancel={() => { expanded = ""; }} onConnected={(host, login, restart) => {
-              connected[`${provider.id}/${host}`] = { kind: provider.id, host, login, ready: true, credential: true };
+              connected[`${provider.id}/${host}`] = { kind: provider.id, host, login, ready: restart ? (connected[`${provider.id}/${host}`]?.ready ?? false) : true, credential: true };
               restartRequired = restart;
               expanded = "";
               if (provider.id === "github") onCheckAgain();
@@ -82,7 +83,7 @@
   {#if retryError}<p role="alert">{retryError}</p>{/if}
   <div class="readiness-actions">
     <Button disabled={retrying} onclick={() => { refreshAccounts(); onCheckAgain(); }}>Check again</Button>
-    {#if githubReady}<Button tone="info" surface="solid" onclick={onContinueGitHub}>Continue with GitHub</Button>{/if}
+    {#if canContinueGitHub}<Button tone="info" surface="solid" onclick={onContinueGitHub}>Continue with GitHub</Button>{/if}
   </div>
 </div>
 

@@ -735,9 +735,10 @@ func TestRetryDeferredProviderDiscoveryHonorsCancellation(t *testing.T) {
 	cfg := &config.Config{Host: "127.0.0.1", Port: 8091, Repos: []config.Repo{
 		{Platform: "forgejo", PlatformHost: "paused.example", Owner: "acme", Name: "*"},
 	}}
-	state := newDeferredDiscoveryTestState(t, paused, cfg, time.Hour)
+	state := newDeferredDiscoveryTestState(t, paused, cfg, 0)
 	synctest.Test(t, func(t *testing.T) {
 		require := require.New(t)
+		state.tracker.UpdateFromRate(platform.Rate{ThrottleUntil: time.Now().Add(time.Hour)})
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		waitStarted := make(chan struct{})

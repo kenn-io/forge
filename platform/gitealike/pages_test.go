@@ -21,7 +21,9 @@ func TestLegacyArchiveCursorAfterRename(t *testing.T) {
 	// This is the JSON saved by the previous cursor encoder.
 	const saved = `{"mode":"historical_issues","repo":"forgejo\u0000forge.example\u0000forgejo\u0000forge.example\u0000old-owner\u0000old-name","page":3,"before":"2026-01-01T00:00:00Z"}`
 	provider := NewProvider(platform.KindForgejo, "forge.example", &fakeTransport{})
-	cursor, err := provider.decodePageCursor(pagesTestRef(), 0, "historical_issues", time.Time{}, base64.RawURLEncoding.EncodeToString([]byte(saved)))
+	renamed := pagesTestRef()
+	renamed.Owner, renamed.Name = "new-owner", "new-name"
+	cursor, err := provider.decodePageCursor(renamed, 0, "historical_issues", time.Time{}, base64.RawURLEncoding.EncodeToString([]byte(saved)))
 	require.NoError(t, err)
 	assert.Equal(t, 3, cursor.Page)
 	assert.Equal(t, "2026-01-01T00:00:00Z", cursor.Before)

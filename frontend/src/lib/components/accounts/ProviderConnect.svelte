@@ -14,9 +14,10 @@
     fixedHost?: boolean;
     githubSignIn?: boolean;
     onConnected: (host: string, login: string) => void;
+    onSaved?: () => void;
     onCancel?: () => void;
   }
-  let { provider, initialHost, fixedHost = false, githubSignIn = false, onConnected, onCancel }: Props = $props();
+  let { provider, initialHost, fixedHost = false, githubSignIn = false, onConnected, onSaved, onCancel }: Props = $props();
   const runtime = getAppRuntime();
   let host = $state(untrack(() => initialHost || repoImportProvider(provider).defaultHost));
   let token = $state("");
@@ -53,7 +54,7 @@
       const result = await connectAccount({ kind: provider, host, token: submittedToken }, { signal: current.signal });
       if (current.signal.aborted || destroyed) return;
       if (result.ready) onConnected(result.host, result.login);
-      else savedAccount = { host: result.host, login: result.login, reason: result.reason };
+      else { savedAccount = { host: result.host, login: result.login, reason: result.reason }; onSaved?.(); }
     } catch (err) {
       if (!current.signal.aborted && !destroyed) error = err instanceof Error ? err.message : "Could not connect account";
     } finally { if (controller === current) { controller = undefined; busy = false; } }
@@ -70,7 +71,7 @@
       if (current.signal.aborted || destroyed) return;
       const account = accounts.find((account) => account.kind === provider && account.host === savedAccount?.host);
       if (account?.ready) onConnected(savedAccount.host, savedAccount.login);
-      else savedAccount.reason = account?.reason;
+      else { savedAccount.reason = account?.reason; onSaved?.(); }
     } catch (err) {
       if (!current.signal.aborted && !destroyed) error = err instanceof Error ? err.message : "Could not check the account";
     } finally { if (controller === current) { controller = undefined; busy = false; } }
@@ -94,7 +95,7 @@
                 code = "";
                 busy = false;
                 if (account.ready) onConnected(account.host, account.login);
-                else savedAccount = { host: account.host, login: account.login, reason: account.reason };
+                else { savedAccount = { host: account.host, login: account.login, reason: account.reason }; onSaved?.(); }
               })),
               Effect.andThen(Effect.fail(done)),
             );

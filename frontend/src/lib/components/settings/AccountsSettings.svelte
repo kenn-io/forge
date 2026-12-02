@@ -31,11 +31,11 @@
   {#if error}<p role="alert">{error}</p>{/if}
   {#if updating}
     {#key `${updating.kind}/${updating.host}`}
-      <ProviderConnect provider={updating.kind} initialHost={updating.host} fixedHost {githubSignIn} onCancel={() => { updating = undefined; }} onConnected={() => { updating = undefined; void refresh(); }} />
+      <ProviderConnect provider={updating.kind} initialHost={updating.host} fixedHost {githubSignIn} onCancel={() => { updating = undefined; }} onSaved={() => void refresh()} onConnected={() => { updating = undefined; void refresh(); }} />
     {/key}
   {:else if adding}
     <SelectDropdown options={options} value={selected} onchange={(value) => { selected = value; }} />
-    {#key selected}<ProviderConnect provider={selected} {githubSignIn} onCancel={() => { adding = false; }} onConnected={() => { adding = false; void refresh(); }} />{/key}
+    {#key selected}<ProviderConnect provider={selected} {githubSignIn} onCancel={() => { adding = false; }} onSaved={() => void refresh()} onConnected={() => { adding = false; void refresh(); }} />{/key}
   {:else}
     <Button onclick={() => { adding = true; }}>Add account</Button>
   {/if}

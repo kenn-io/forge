@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/forge/internal/testutil/serverfake"
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
+	"go.kenn.io/kit/stacktest"
 )
 
 func TestValidateProviderAccountDoesNotHoldConfigLock(t *testing.T) {
@@ -83,7 +84,8 @@ func TestConcurrentAccountConnectionsPreserveBothHosts(t *testing.T) {
 	select {
 	case <-started:
 	case <-time.After(10 * time.Second):
-		t.Fatal("first host did not start")
+		stacktest.Dump(t)
+		require.FailNow(t, "first host did not start")
 	}
 	go connect("two.example.org")
 	close(release)
@@ -92,7 +94,8 @@ func TestConcurrentAccountConnectionsPreserveBothHosts(t *testing.T) {
 		case code := <-results:
 			require.Equal(t, http.StatusOK, code)
 		case <-time.After(10 * time.Second):
-			t.Fatal("connection did not finish")
+			stacktest.Dump(t)
+			require.FailNow(t, "connection did not finish")
 		}
 	}
 	loaded, err := config.Load(cfgPath)

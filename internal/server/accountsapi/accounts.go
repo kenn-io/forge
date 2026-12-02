@@ -93,8 +93,7 @@ func (h *Handler) save(ctx context.Context, kind, host, token string) (*connectO
 	}
 	login, err := h.Validate(ctx, kind, host, token)
 	if err != nil {
-		var problem huma.StatusError
-		if errors.As(err, &problem) {
+		if problem, ok := errors.AsType[huma.StatusError](err); ok {
 			return nil, problem
 		}
 		return nil, httpapi.BadRequest(httpapi.CodeBadRequest, "provider rejected the account or could not be reached", nil)

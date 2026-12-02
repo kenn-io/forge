@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -270,9 +271,7 @@ func (s *gitStartup) ApplyProviderConfig(cfg *config.Config, set *tokenauth.Sour
 	}
 	s.routesMu.Lock()
 	defer s.routesMu.Unlock()
-	for key, source := range sources {
-		s.cloneSources[key] = source
-	}
+	maps.Copy(s.cloneSources, sources)
 	if fallback != nil {
 		s.cloneAuth[host] = fallback
 	}

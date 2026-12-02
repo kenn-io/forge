@@ -136,8 +136,12 @@ describe("RepoImportModal", () => {
     };
     preview.mockRejectedValue(new GeneratedProblemResponse(problem, Response.json(problem, { status: 400 })));
     renderRepoImportModal({ open: true, onClose: vi.fn(), onImported: vi.fn() });
+    await fireEvent.click(screen.getByRole("combobox", { name: /Provider/ }));
+    await fireEvent.click(screen.getByRole("option", { name: "Forgejo" }));
+    await fireEvent.input(screen.getByLabelText("Host"), { target: { value: "code.example.org" } });
     await fireEvent.input(screen.getByLabelText("Repository pattern"), { target: { value: "example/*" } });
     await fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    expect(preview).toHaveBeenCalledWith("example", "*", { provider: "forgejo", host: "code.example.org" });
     const connect = await screen.findByRole("button", { name: "Connect Forgejo" });
     expect(screen.getByRole("alert").contains(connect)).toBe(true);
     await fireEvent.click(connect);
@@ -162,16 +166,22 @@ describe("RepoImportModal", () => {
       restartRequired,
     });
     renderRepoImportModal({ open: true, onClose: vi.fn(), onImported: vi.fn() });
+    await fireEvent.click(screen.getByRole("combobox", { name: /Provider/ }));
+    await fireEvent.click(screen.getByRole("option", { name: "Forgejo" }));
+    await fireEvent.input(screen.getByLabelText("Host"), { target: { value: "code.example.org" } });
     await fireEvent.input(screen.getByLabelText("Repository pattern"), { target: { value: "example/*" } });
     await fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    expect(preview).toHaveBeenNthCalledWith(1, "example", "*", { provider: "forgejo", host: "code.example.org" });
     await fireEvent.click(await screen.findByRole("button", { name: "Connect Forgejo" }));
     await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "example-token" } });
     await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    await waitFor(() => expect(connectAccount).toHaveBeenCalledWith({ kind: "forgejo", host: "code.example.org", token: "example-token" }, expect.objectContaining({ signal: expect.any(AbortSignal) })));
     if (restartRequired) {
       expect(await screen.findByText("Token saved. Restart Forge to use it.")).toBeTruthy();
       expect(preview).toHaveBeenCalledTimes(1);
     } else {
       await waitFor(() => expect(preview).toHaveBeenCalledTimes(2));
+      expect(preview).toHaveBeenNthCalledWith(2, "example", "*", { provider: "forgejo", host: "code.example.org" });
     }
   });
 

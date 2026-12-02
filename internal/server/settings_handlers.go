@@ -232,6 +232,13 @@ func (s *Server) connectProviderAccount(ctx context.Context, kind, host, tokenPa
 		return false, httpapi.BadRequest(httpapi.CodeBadRequest, event.Error, nil)
 	}
 	s.toolingStatus.Invalidate()
+	if kind == string(platform.KindGitHub) && s.syncer != nil {
+		ref := ghclient.RepoRef{Platform: platform.KindGitHub, PlatformHost: host}
+		if s.syncer.HasGitHubRouter(ref) {
+			_, bound := s.syncer.WriteIdentityForRepo(ref)
+			return event.RestartRequired || !bound, nil
+		}
+	}
 	return event.RestartRequired, nil
 }
 

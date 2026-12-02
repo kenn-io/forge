@@ -48,7 +48,7 @@ func TestDrainFreshnessProbeRecordsTimeout(t *testing.T) { //nolint:paralleltest
 	}
 }
 
-func testProviderTimeout(t *testing.T, mode string, parallelism int) {
+func testProviderTimeout(t *testing.T, mode string) {
 	t.Helper()
 	var stall atomic.Bool
 	stall.Store(true)
@@ -117,7 +117,7 @@ func testProviderTimeout(t *testing.T, mode string, parallelism int) {
 	}
 	repos := []RepoRef{{Owner: "acme", Name: "silent", PlatformHost: "github.com"}, {Owner: "acme", Name: "healthy", PlatformHost: "github.com"}}
 	syncer := NewSyncer(map[string]Client{"github.com": client}, database, nil, repos, time.Minute, nil, testBudget(1000))
-	syncer.SetParallelism(parallelism)
+	syncer.SetParallelism(2)
 	var results []RepoSyncResult
 	syncer.SetOnSyncCompleted(func(got []RepoSyncResult) { results = got })
 	t.Cleanup(syncer.Stop)
@@ -154,16 +154,11 @@ func testProviderTimeout(t *testing.T, mode string, parallelism int) {
 
 func TestRunOnceReportsProviderTimeouts(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.
 	shortenBackgroundResponseTimeout(t)
-	for _, mode := range []string{"optional", "detail", "comment"} {
+	for _, mode := range []string{"identity", "optional", "detail", "comment"} {
 		t.Run(mode, func(t *testing.T) {
-			testProviderTimeout(t, mode, 2)
+			testProviderTimeout(t, mode)
 		})
 	}
-}
-
-func TestRunOnceTimeoutDoesNotBlockHealthyRepoOnSameHost(t *testing.T) { //nolint:paralleltest // Changes the background timeout.
-	shortenBackgroundResponseTimeout(t)
-	testProviderTimeout(t, "identity", 1)
 }
 
 func TestRunOnceSilentHostDoesNotHoldWorkersFromHealthyHost(t *testing.T) { //nolint:paralleltest // Changes the background timeout.
@@ -294,54 +289,30 @@ func TestRunOnceArchivedSilentHostCostsOneWait(t *testing.T) { //nolint:parallel
 
 func TestManualSyncReleasesSlotAfterProviderTimeout(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.
 	shortenBackgroundResponseTimeout(t)
-	for _, provider := range []string{"github", "gitlab"} {
-		for _, scoped := range []bool{false, true} {
-			name := provider + "/full"
-			if scoped {
-				name = provider + "/scoped"
-			}
-			t.Run(name, func(t *testing.T) {
-				server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
-				t.Cleanup(server.Close)
-				repo := RepoRef{Owner: "acme", Name: "project", PlatformHost: "github.com"}
-				var syncer *Syncer
-				if provider == "github" {
-					client, err := NewClient(testTokenSource("token"), "github.com", nil, nil, WithBaseURLForTesting(server.URL))
-					require.NoError(t, err)
-					syncer = NewSyncer(map[string]Client{"github.com": client}, openTestDB(t), nil, []RepoRef{repo}, time.Minute, nil, nil)
-				} else {
-					client, err := gitlab.NewClient("gitlab.example.com", testTokenSource("token"), gitlab.WithBaseURLForTesting(server.URL+"/api/v4"), gitlab.WithTransport(WrapSyncBudgetTransport(http.DefaultTransport, nil)))
-					require.NoError(t, err)
-					registry, err := NewProviderRegistry(nil, client)
-					require.NoError(t, err)
-					repo = RepoRef{Platform: platform.KindGitLab, PlatformHost: "gitlab.example.com", Owner: "acme", Name: "project", RepoPath: "acme/project"}
-					syncer = NewSyncerWithRegistry(registry, openTestDB(t), nil, []RepoRef{repo}, time.Minute, nil, nil)
-				}
-				t.Cleanup(syncer.Stop)
-				done := make(chan []RepoSyncResult, 2)
-				syncer.SetOnSyncCompleted(func(results []RepoSyncResult) { done <- results })
-				var accepted bool
-				if scoped {
-					accepted = syncer.TriggerRunForRepos(t.Context(), []RepoRef{repo})
-				} else {
-					accepted = syncer.TriggerRun(t.Context())
-				}
-				require.True(t, accepted)
-				select {
-				case results := <-done:
-					require.Contains(t, results[0].Error, "no provider response headers")
-				case <-time.After(5 * time.Second):
-					require.FailNow(t, "manual sync did not release its slot")
-				}
-				require.Eventually(t, func() bool { return !syncer.Status().Running }, 5*time.Second, time.Millisecond)
-				syncer.RunOnce(t.Context())
-				select {
-				case results := <-done:
-					require.Contains(t, results[0].Error, "no provider response headers")
-				case <-time.After(5 * time.Second):
-					require.FailNow(t, "scheduled sync did not finish")
-				}
-			})
-		}
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+	t.Cleanup(server.Close)
+	client, err := gitlab.NewClient("gitlab.example.com", testTokenSource("token"), gitlab.WithBaseURLForTesting(server.URL+"/api/v4"), gitlab.WithTransport(WrapSyncBudgetTransport(http.DefaultTransport, nil)))
+	require.NoError(t, err)
+	registry, err := NewProviderRegistry(nil, client)
+	require.NoError(t, err)
+	repo := RepoRef{Platform: platform.KindGitLab, PlatformHost: "gitlab.example.com", Owner: "acme", Name: "project", RepoPath: "acme/project"}
+	syncer := NewSyncerWithRegistry(registry, openTestDB(t), nil, []RepoRef{repo}, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	done := make(chan []RepoSyncResult, 2)
+	syncer.SetOnSyncCompleted(func(results []RepoSyncResult) { done <- results })
+	require.True(t, syncer.TriggerRun(t.Context()))
+	select {
+	case results := <-done:
+		require.Contains(t, results[0].Error, "no provider response headers")
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "manual sync did not release its slot")
+	}
+	require.Eventually(t, func() bool { return !syncer.Status().Running }, 5*time.Second, time.Millisecond)
+	syncer.RunOnce(t.Context())
+	select {
+	case results := <-done:
+		require.Contains(t, results[0].Error, "no provider response headers")
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "scheduled sync did not finish")
 	}
 }

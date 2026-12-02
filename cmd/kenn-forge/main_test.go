@@ -1701,3 +1701,23 @@ var (
 	_ platform.RepositoryReader = (*archiveContextRepositoryReader)(nil)
 	_ platform.RepositoryReader = (*mainTestRepositoryReader)(nil)
 )
+
+func TestRestartShutdownResultExitsWhenRequestOutlastsShutdown(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	errs := runMainShutdown(ctx, mainShutdownCallbacks{
+		ShutdownPrimaryHTTP: func(ctx context.Context) error {
+			<-ctx.Done() // a request that outlasts the shutdown limit
+			return ctx.Err()
+		},
+	})
+
+	got := restartShutdownResult(errRestartRequested, errs)
+	require.Error(t, got)
+	assert.NotErrorIs(t, got, errRestartRequested)
+	assert.ErrorIs(t, got, context.Canceled)
+
+	assert.ErrorIs(t, restartShutdownResult(errRestartRequested, nil), errRestartRequested)
+	other := errors.New("boom")
+	assert.Equal(t, other, restartShutdownResult(other, errs))
+}

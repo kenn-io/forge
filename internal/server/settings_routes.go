@@ -43,15 +43,23 @@ func (s *Server) checkRestartConfig(ctx context.Context) error {
 	if err != nil {
 		return huma.Error409Conflict("Cannot load saved settings. Fix the config before restarting.", err)
 	}
-	addr, shared := cfg.MCPListenAddr(), cfg.MCPSharesMainListener()
+	// The running daemon releases its own addresses on shutdown; every other
+	// destination must be free before it stops.
 	active, _ := url.Parse(s.options.MCPURL)
-	if addr != "" && !shared && (active == nil || active.Host != addr) {
+	candidates := []string{cfg.ListenAddr()}
+	if addr := cfg.MCPListenAddr(); addr != "" && !cfg.MCPSharesMainListener() {
+		candidates = append(candidates, addr)
+	}
+	for i, addr := range candidates {
+		if addr == s.options.ListenAddr || (i > 0 && active != nil && active.Host == addr) {
+			continue
+		}
 		listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
 		if err != nil {
-			return huma.Error409Conflict(fmt.Sprintf("Cannot listen on the MCP port: %v. Choose another port before restarting.", err))
+			return huma.Error409Conflict(fmt.Sprintf("Cannot listen on %s: %v. Choose another port before restarting.", addr, err))
 		}
 		if err := listener.Close(); err != nil {
-			return huma.Error500InternalServerError("Could not check the MCP port.", err)
+			return huma.Error500InternalServerError("Could not check the port.", err)
 		}
 	}
 	return nil

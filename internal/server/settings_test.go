@@ -1507,7 +1507,7 @@ func TestSettingsRestart(t *testing.T) {
 
 func TestSettingsRestartRejectsBusyMCPPort(t *testing.T) {
 	calls := 0
-	opts := ServerOptions{HostCheckAllowLoopbackAnyPort: true, Restart: func() { calls++ }}
+	opts := ServerOptions{HostCheckAllowLoopbackAnyPort: true, Restart: func() { calls++ }, ListenAddr: "127.0.0.1:8091"}
 	srv, _, cfgPath, _ := setupTestServerWithConfigContentAndOptions(t, serverfake.DefaultTestConfigContent, &serverfake.MockGH{}, opts)
 	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -1522,7 +1522,7 @@ func TestSettingsRestartRejectsBusyMCPPort(t *testing.T) {
 	srv.ServeHTTP(rec, req)
 
 	assert.Equal(t, http.StatusConflict, rec.Code)
-	assert.Contains(t, rec.Body.String(), "Cannot listen on the MCP port:")
+	assert.Contains(t, rec.Body.String(), "Cannot listen on 127.0.0.1:")
 	assert.Contains(t, rec.Body.String(), "Choose another port before restarting.")
 	assert.Zero(t, calls)
 }
@@ -1537,4 +1537,26 @@ func TestSettingsRestartRejectsInvalidSavedConfig(t *testing.T) {
 	srv.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusConflict, rec.Code)
 	require.Zero(t, calls)
+}
+
+func TestSettingsRestartRejectsBusySharedMainPort(t *testing.T) {
+	calls := 0
+	opts := ServerOptions{HostCheckAllowLoopbackAnyPort: true, Restart: func() { calls++ }, ListenAddr: "127.0.0.1:8091"}
+	srv, _, cfgPath, _ := setupTestServerWithConfigContentAndOptions(t, serverfake.DefaultTestConfigContent, &serverfake.MockGH{}, opts)
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	port := listener.Addr().(*net.TCPAddr).Port
+	content, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+	content = []byte(strings.Replace(string(content), "port = 8091", fmt.Sprintf("port = %d", port), 1))
+	content = append(content, fmt.Sprintf("\n[mcp]\nenabled = true\nport = %d\n", port)...)
+	require.NoError(t, os.WriteFile(cfgPath, content, 0o600))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://127.0.0.1/api/v1/settings/restart", nil)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+
+	assert.Equal(t, http.StatusConflict, rec.Code)
+	assert.Contains(t, rec.Body.String(), "Choose another port before restarting.")
+	assert.Zero(t, calls)
 }

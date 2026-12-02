@@ -381,6 +381,20 @@ func detachRuntimeSessionsForRestart(executionWorker bool) bool {
 	return executionWorker || cmp.Or(os.Getenv("KENN_FORGE_DEV_RESTART"), "1") == "1"
 }
 
+// restartShutdownResult stops a restart whose shutdown did not finish. Services
+// and sessions may still be running against a closed database, so the process
+// must exit rather than start a second Forge beside them.
+func restartShutdownResult(result error, shutdownErrs []mainShutdownError) error {
+	if !errors.Is(result, errRestartRequested) || len(shutdownErrs) == 0 {
+		return result
+	}
+	errs := make([]error, 0, len(shutdownErrs))
+	for _, shutdownErr := range shutdownErrs {
+		errs = append(errs, fmt.Errorf("%s: %w", shutdownErr.message, shutdownErr.err))
+	}
+	return fmt.Errorf("restart aborted, shutdown incomplete: %w", errors.Join(errs...))
+}
+
 func run(opts serve.Options) error {
 	for {
 		err := runWithTelemetry(context.Background(), opts, func(opts telemetry.Options) telemetry.Client {
@@ -392,7 +406,7 @@ func run(opts serve.Options) error {
 	}
 }
 
-func runWithTelemetry(parent context.Context, opts serve.Options, newReporter func(telemetry.Options) telemetry.Client) error {
+func runWithTelemetry(parent context.Context, opts serve.Options, newReporter func(telemetry.Options) telemetry.Client) (runErr error) {
 	configPath := opts.ConfigPath
 	cfg, err := config.LoadOrCreateWithOverrides(configPath, opts.ConfigOverrides)
 	if err != nil {
@@ -640,7 +654,7 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 		if err := waitForRuntimeShutdownDelay(); err != nil {
 			slog.Warn("test shutdown delay", "err", err)
 		}
-		for _, shutdownErr := range runMainShutdown(
+		shutdownErrs := runMainShutdown(
 			context.Background(),
 			mainShutdownCallbacks{
 				StopSignals: stopSignalsOnce,
@@ -717,9 +731,11 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 					return errors.Join(err, database.Close())
 				},
 			},
-		) {
+		)
+		for _, shutdownErr := range shutdownErrs {
 			slog.Warn(shutdownErr.message, "err", shutdownErr.err)
 		}
+		runErr = restartShutdownResult(runErr, shutdownErrs)
 	}()
 
 	for range readyCount {
@@ -943,6 +959,7 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 		cfg, configPath, server.ServerOptions{
 			ExecutionWorker:                  cfg.ExecutionWorker.Enabled,
 			Restart:                          func() { cancelRestart(errRestartRequested) },
+			ListenAddr:                       cfg.ListenAddr(),
 			Devboxes:                         devboxConnections,
 			DaemonAccess:                     daemonAccess,
 			FederationCredentials:            federationCredentials,

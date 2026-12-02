@@ -113,9 +113,11 @@ export class SettingsMutationStateUncertainError extends Data.TaggedError("Setti
 }> {}
 
 export class SettingsRestartTimeout extends Data.TaggedError("SettingsRestartTimeout")<{}> {}
+export class SettingsRestartSignInRequired extends Data.TaggedError("SettingsRestartSignInRequired")<{}> {}
 
 export type SettingsError =
   | SettingsRestartTimeout
+  | SettingsRestartSignInRequired
   | SettingsTransportError
   | CommandQueueClosed
   | RepoPromotionRollbackError
@@ -444,7 +446,13 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
           case "Restart": {
             yield* api
               .execute("POST /settings/restart", (signal) => api.client.SettingsService.restartServer({ signal }))
-              .pipe(Effect.catchTag("TransientTransportError", () => Effect.void));
+              .pipe(
+                // A reply that never arrives must not hold the queue; the
+                // reconnect checks decide whether the restart happened.
+                Effect.timeoutOption("10 seconds"),
+                Effect.asVoid,
+                Effect.catchTag("TransientTransportError", () => Effect.void),
+              );
             return { _tag: "WritesFinished" } as const;
           }
           case "Partial": {
@@ -737,7 +745,13 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
         Stream.fromEffectSchedule(
           readLocal.pipe(
             Effect.map(Option.some),
-            Effect.catch(() => Effect.succeed(Option.none<SettingsSnapshot>())),
+            Effect.catch((failure) =>
+              // Restart clears browser sessions, so a fleet sign-in made only
+              // through the switcher is gone; waiting longer cannot restore it.
+              failure._tag === "ApiProblemError" && failure.httpStatus === 401
+                ? Effect.fail(new SettingsRestartSignInRequired())
+                : Effect.succeed(Option.none<SettingsSnapshot>()),
+            ),
           ),
           Schedule.spaced("750 millis"),
         ).pipe(
@@ -745,13 +759,14 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
           Stream.map((snapshot) => snapshot.value),
           Stream.filter((snapshot) => !snapshot.mcp.restart_required && !snapshot.fleet.restart_required),
           Stream.runHead,
-          Effect.timeoutOption("4 minutes"),
-          Effect.flatMap((result) =>
-            Option.isNone(result) || Option.isNone(result.value)
-              ? Effect.fail(new SettingsRestartTimeout())
-              : Effect.succeed(result.value.value),
-          ),
         ),
+      ),
+      // One deadline covers the request and the reconnect checks.
+      Effect.timeoutOption("4 minutes"),
+      Effect.flatMap((result) =>
+        Option.isNone(result) || Option.isNone(result.value)
+          ? Effect.fail(new SettingsRestartTimeout())
+          : Effect.succeed(result.value.value),
       ),
     );
     return {
@@ -817,6 +832,8 @@ export function settingsErrorMessage(failure: SettingsError): string {
   switch (failure._tag) {
     case "SettingsRestartTimeout":
       return "Couldn't confirm Forge restarted. Check its log or try again.";
+    case "SettingsRestartSignInRequired":
+      return "Sign in again to check the saved settings.";
     case "ApiProblemError":
       return failure.problem.detail ?? failure.problem.title ?? "Failed to save settings";
     case "CommandQueueClosed":

@@ -98,6 +98,7 @@ type (
 
 type ServerOptions struct {
 	Restart                            func()
+	ListenAddr                         string // main listener address this daemon is serving on
 	Devboxes                           *devbox.Connections
 	ExecutionWorker                    bool
 	DaemonAccess                       authapi.DaemonAccessOptions

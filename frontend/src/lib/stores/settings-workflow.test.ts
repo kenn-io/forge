@@ -181,6 +181,48 @@ it.layer(SettingsTestLayer, { buildPerTest: true })("restart timeout", (it) => {
       assert.strictEqual(posts, 1);
     }),
   );
+  it.effect("stops a restart request that never finishes and lets later saves run", () =>
+    Effect.gen(function* () {
+      const settings = makeSettings();
+      let posts = 0;
+      let puts = 0;
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        if (request.method === "POST") {
+          posts++;
+          return new Promise<Response>((_resolve, reject) => {
+            request.signal.addEventListener("abort", () => reject(request.signal.reason), { once: true });
+          });
+        }
+        if (request.method === "PUT") {
+          puts++;
+          return Response.json(settings);
+        }
+        return Response.json({ ...settings, mcp: { ...settings.mcp, restart_required: true } });
+      });
+      const workflow = yield* SettingsWorkflow;
+      const restart = yield* Effect.forkChild(Effect.flip(workflow.restart));
+      yield* TestClock.adjust("10 seconds");
+      yield* workflow.persist(() => ({ mcp: { enabled: true } }));
+      assert.strictEqual(puts, 1);
+      yield* TestClock.adjust("230 seconds");
+      const failure = yield* Fiber.join(restart);
+      assert.strictEqual(failure._tag, "SettingsRestartTimeout");
+      assert.strictEqual(posts, 1);
+    }),
+  );
+  it.effect("explains sign-in when the restart cleared the browser session", () =>
+    Effect.gen(function* () {
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        if (request.method === "POST") return new Response(null, { status: 202 });
+        return Response.json({ code: "unauthorized", detail: "sign in required", type: "about:blank" }, { status: 401 });
+      });
+      const workflow = yield* SettingsWorkflow;
+      const failure = yield* Effect.flip(workflow.restart);
+      assert.strictEqual(failure._tag, "SettingsRestartSignInRequired");
+    }),
+  );
 });
 
 it.layer(SettingsTestLayer)("ordered settings writes", (it) => {

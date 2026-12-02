@@ -7,7 +7,10 @@ import (
 	"sync/atomic"
 )
 
-type drainTimeoutsKey struct{}
+type (
+	drainTimeoutsKey     struct{}
+	drainTimeoutEntryKey struct{}
+)
 
 type drainTimeout struct {
 	repo     RepoRef
@@ -24,8 +27,27 @@ func withDrainRepoTimeout(ctx context.Context, repo RepoRef) context.Context {
 	if !ok {
 		return ctx
 	}
-	value, _ := timeouts.LoadOrStore(repoFailKey(repo), &drainTimeout{repo: repo})
-	return context.WithValue(ctx, repoResponseTimeoutKey{}, &value.(*drainTimeout).first)
+	value, _ := timeouts.LoadOrStore(mergeQueueRepoKey(repo), &drainTimeout{repo: repo})
+	entry := value.(*drainTimeout)
+	ctx = context.WithValue(ctx, drainTimeoutEntryKey{}, entry)
+	return context.WithValue(ctx, repoResponseTimeoutKey{}, &entry.first)
+}
+
+// Move a route-only entry to the provider key once identity resolution succeeds.
+func promoteDrainRepoTimeout(ctx context.Context, repo RepoRef) {
+	timeouts, ok := ctx.Value(drainTimeoutsKey{}).(*sync.Map)
+	if !ok {
+		return
+	}
+	entry, ok := ctx.Value(drainTimeoutEntryKey{}).(*drainTimeout)
+	if !ok {
+		return
+	}
+	oldKey, newKey := mergeQueueRepoKey(entry.repo), mergeQueueRepoKey(repo)
+	if oldKey != newKey {
+		timeouts.Store(newKey, entry)
+		timeouts.Delete(oldKey)
+	}
 }
 
 func hostTimedOut(ctx context.Context, repo RepoRef) bool {
@@ -45,10 +67,8 @@ func hostTimedOut(ctx context.Context, repo RepoRef) bool {
 	return timedOut
 }
 
-func recordWorkerTimeout(ctx context.Context, repo RepoRef, err error) {
-	timeouts := ctx.Value(drainTimeoutsKey{}).(*sync.Map)
-	if value, ok := timeouts.Load(repoFailKey(repo)); ok {
-		entry := value.(*drainTimeout)
+func recordWorkerTimeout(ctx context.Context, err error) {
+	if entry, ok := ctx.Value(drainTimeoutEntryKey{}).(*drainTimeout); ok {
 		if first := entry.first.Load(); first != nil && errors.Is(err, *first) {
 			entry.reported.Store(true)
 		}

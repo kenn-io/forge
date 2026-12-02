@@ -38,6 +38,53 @@ func shortenBackgroundResponseTimeout(t *testing.T) {
 	t.Cleanup(func() { backgroundResponseTimeout = previous })
 }
 
+func TestArchiveSetupTimeoutDoesNotFailAnotherRepository(t *testing.T) { //nolint:paralleltest // Changes the background timeout.
+	shortenBackgroundResponseTimeout(t)
+	release := make(chan struct{})
+	var healthyReads atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/silent") {
+			select {
+			case <-r.Context().Done():
+			case <-release:
+			}
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/healthy") || strings.HasSuffix(r.URL.Path, "/repositories/1") {
+			healthyReads.Add(1)
+			_, _ = w.Write([]byte(`{"id":1,"name":"healthy","full_name":"acme/healthy","owner":{"login":"acme"}}`))
+			return
+		}
+		if strings.Contains(r.URL.Path, "/healthy/") {
+			healthyReads.Add(1)
+		}
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(func() { close(release) })
+	client, err := NewClient(testTokenSource("token"), "github.com", nil, nil, WithBaseURLForTesting(server.URL))
+	require.NoError(t, err)
+	registry, err := platform.NewRegistry(newTestGitHubProvider(t, "github.com", client))
+	require.NoError(t, err)
+	database := openTestDB(t)
+	_, err = reposeed.Seed(t.Context(), database, db.RepoIdentity{Platform: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(1), Owner: "acme", Name: "healthy"})
+	require.NoError(t, err)
+	repos := []RepoRef{{Owner: "acme", Name: "healthy", PlatformHost: "github.com", Key: platform.RepositoryIDKey(1)}, {Owner: "acme", Name: "silent", PlatformHost: "github.com"}}
+	syncer := NewSyncerWithRegistry(registry, database, nil, repos, time.Minute, nil, testBudget(1000))
+	t.Cleanup(syncer.Stop)
+	service, err := archive.NewService(database, registry, nil, syncer, nil, nil)
+	require.NoError(t, err)
+	syncer.SetArchiveService(service)
+	syncer.SetParallelism(1)
+	var results []RepoSyncResult
+	syncer.SetOnSyncCompleted(func(got []RepoSyncResult) { results = got })
+	syncer.RunOnce(t.Context())
+	require.Len(t, results, 2)
+	require.Empty(t, results[0].Error)
+	require.Greater(t, healthyReads.Load(), int32(1))
+}
+
 func TestRelayReturnsAfterSilentGitHub(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.
 	shortenBackgroundResponseTimeout(t)
 	entered := make(chan struct{}, 2)

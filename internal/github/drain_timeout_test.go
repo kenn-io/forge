@@ -77,6 +77,49 @@ func TestDrainFreshnessProbeRecordsTimeout(t *testing.T) { //nolint:paralleltest
 	}
 }
 
+func TestDrainTimeoutFollowsRenamedRepository(t *testing.T) { //nolint:paralleltest // Changes the background timeout.
+	shortenBackgroundResponseTimeout(t)
+	for _, pinned := range []bool{false, true} {
+		t.Run(fmt.Sprintf("pinned=%t", pinned), func(t *testing.T) {
+			release := make(chan struct{})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/issues") {
+					select {
+					case <-r.Context().Done():
+					case <-release:
+					}
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				if strings.HasSuffix(r.URL.Path, "/repos/acme/old") || strings.HasSuffix(r.URL.Path, "/repositories/1") {
+					_, _ = w.Write([]byte(`{"id":1,"name":"new","full_name":"acme/new","owner":{"login":"acme"}}`))
+				} else {
+					_, _ = w.Write([]byte(`[]`))
+				}
+			}))
+			t.Cleanup(server.Close)
+			t.Cleanup(func() { close(release) })
+			client, err := NewClient(testTokenSource("token"), "github.com", nil, nil, WithBaseURLForTesting(server.URL))
+			require.NoError(t, err)
+			database := openTestDB(t)
+			_, err = reposeed.Seed(t.Context(), database, db.RepoIdentity{Platform: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(1), Owner: "acme", Name: "old"})
+			require.NoError(t, err)
+			repo := RepoRef{Owner: "acme", Name: "old", PlatformHost: "github.com"}
+			if pinned {
+				repo.Key = platform.RepositoryIDKey(1)
+			}
+			syncer := NewSyncer(map[string]Client{"github.com": client}, database, nil, []RepoRef{repo}, time.Minute, nil, testBudget(1000))
+			t.Cleanup(syncer.Stop)
+			ctx := withDrainTimeouts(withBackgroundResponseTimeout(WithSyncBudget(t.Context())))
+			resolved := repo
+			err = syncer.syncRepoResolving(withDrainRepoTimeout(ctx, repo), repo, &resolved)
+			require.ErrorContains(t, err, "no provider response headers")
+			require.Equal(t, "new", resolved.Name)
+			require.True(t, repoTimedOut(withDrainRepoTimeout(ctx, resolved), err))
+		})
+	}
+}
+
 func testProviderTimeout(t *testing.T, mode string) {
 	t.Helper()
 	var stall atomic.Bool

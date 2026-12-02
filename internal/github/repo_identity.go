@@ -156,6 +156,7 @@ func (s *Syncer) reconcileRepoIdentityObservation(
 		// keep syncing must see the value that was actually published.
 		authoritative = published
 	}
+	promoteDrainRepoTimeout(ctx, authoritative)
 	if err := s.reconcileArchiveRepositoryIfNeeded(
 		ctx, previousID, entry.Repository.ID,
 	); err != nil {
@@ -190,7 +191,9 @@ func (s *Syncer) reconcileArchiveRepositoryIfNeeded(
 	for _, trackedRepo := range tracked {
 		refs = append(refs, platformRepoRef(trackedRepo))
 	}
-	if _, err := s.archiveLifecycle.EnsureConfigured(ctx, refs); err != nil {
+	// Archive setup may query every tracked repository, not just this one.
+	archiveCtx := context.WithValue(ctx, repoResponseTimeoutKey{}, struct{}{})
+	if _, err := s.archiveLifecycle.EnsureConfigured(archiveCtx, refs); err != nil {
 		return fmt.Errorf("reconcile archive repository replacement: %w", err)
 	}
 	s.WakeArchive()

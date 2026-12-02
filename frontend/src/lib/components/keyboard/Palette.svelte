@@ -169,13 +169,14 @@
       (titleLoading || titleResult?.ok === false ? 1 : 0),
   );
   // Meaning mode replaces the title matches with the server's ranking, best
-  // first; commands and docs keep matching locally.
+  // first; commands and docs keep matching locally. A title search keeps the
+  // loaded matches up until the server answers.
   const shownPulls = $derived<PullRequest[]>(
     semanticQuery !== null
       ? semanticResult?.ok ? semanticResult.pulls : []
-      : titleQuery !== null
-        ? titleResult?.ok ? titleResult.pulls : []
-        : grouped.pulls,
+      : titleQuery === null || titleResult === null
+        ? grouped.pulls
+        : titleResult.ok ? titleResult.pulls : [],
   );
   const shownIssues = $derived<Issue[]>(
     semanticQuery === null ? grouped.issues : semanticResult?.ok ? semanticResult.issues : [],
@@ -688,20 +689,15 @@
               <div class="palette-group-header">Pull requests and issues</div>
               <div class="palette-row palette-row-disabled palette-row-wrap">{semanticResult.error}</div>
             </div>
-          {:else if titleLoading}
-            <div class="palette-group">
-              <div class="palette-group-header">Pull requests</div>
-              <div class="palette-row palette-row-disabled">Searching pull requests...</div>
-            </div>
-          {:else if titleResult?.ok === false}
-            <div class="palette-group">
-              <div class="palette-group-header">Pull requests</div>
-              <div class="palette-row palette-row-disabled palette-row-wrap">{titleResult.error}</div>
-            </div>
           {/if}
-          {#if shownPulls.length > 0}
+          {#if shownPulls.length > 0 || titleLoading || titleResult?.ok === false}
             <div class="palette-group">
               <div class="palette-group-header">Pull requests</div>
+              {#if titleLoading}
+                <div class="palette-row palette-row-disabled">Searching pull requests...</div>
+              {:else if titleResult?.ok === false}
+                <div class="palette-row palette-row-disabled palette-row-wrap">{titleResult.error}</div>
+              {/if}
               {#each shownPulls as pr, pi (itemKey(pr.repo.provider, pr.repo.platform_host, pr.repo.repo_path, pr.Number))}
                 {@const flatIdx =
                   recentResults.length + grouped.commands.length + pi}

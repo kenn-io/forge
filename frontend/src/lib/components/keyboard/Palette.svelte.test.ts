@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vite-
 import Palette from "./PaletteRuntimeHarness.svelte";
 import { dispatchKeydown as dispatchKeydownWithRuntime } from "../../stores/keyboard/dispatch.svelte.js";
 import { makeAppRuntime } from "../../app/runtime.js";
+import { STORES_KEY } from "../../context.js";
 import { closePalette, openPalette, resetPaletteState } from "../../stores/keyboard/palette-state.svelte.js";
 import { registerScopedActions, resetRegistry } from "../../stores/keyboard/registry.svelte.js";
 import { RECENTS_KEY } from "../../stores/keyboard/recents.svelte.js";
@@ -550,6 +551,52 @@ describe("Palette", () => {
     await fireEvent.input(input, { target: { value: "flaky ci" } });
 
     await waitFor(() => expect(screen.getByText(detail)).toBeTruthy());
+  });
+
+  it("Title mode keeps loaded matches until the server answers", async () => {
+    const titled = (number: number, title: string) =>
+      ({ ...mockPullFixture(42), ID: number, Number: number, Title: title }) as unknown as PullRequest;
+    const pending = new Map<string, { resolve: (rows: PullRequest[]) => void; reject: (error: Error) => void }>();
+    const stores = {
+      pulls: {
+        getPulls: () => [titled(1, "Cache warmup"), titled(2, "Login redirect")],
+        getSelectedPR: () => null,
+        needsTitleSearch: () => true,
+        searchTitlesEffect: (title: string) =>
+          Effect.tryPromise({
+            try: () => new Promise<PullRequest[]>((resolve, reject) => pending.set(title, { resolve, reject })),
+            catch: (cause) => cause,
+          }),
+      },
+      issues: { getIssues: () => [], getSelectedIssue: () => null },
+    };
+    const { rerender } = render(Palette, { props: {}, context: new Map([[STORES_KEY, stores]]) });
+    openPalette();
+    await rerender({});
+    const dialog = screen.getByRole("dialog", { name: "Command palette" });
+    const input = screen.getByRole("textbox", { name: "Search command palette" });
+    const pullRows = () =>
+      [...dialog.querySelectorAll(".palette-group")]
+        .filter((group) => group.querySelector(".palette-group-header")?.textContent === "Pull requests")
+        .map((group) =>
+          [...group.querySelectorAll(".palette-row-disabled, .palette-row-label")].map((row) => row.textContent),
+        );
+
+    for (const query of ["cach", "cache"]) {
+      await fireEvent.input(input, { target: { value: query } });
+      expect(pullRows()).toEqual([["Searching pull requests...", "Cache warmup"]]);
+      await waitFor(() => expect(pending.has(query)).toBe(true));
+      expect(pullRows()).toEqual([["Searching pull requests...", "Cache warmup"]]);
+    }
+
+    pending.get("cache")!.resolve([titled(3, "Older cache repair")]);
+    await waitFor(() => expect(pullRows()).toEqual([["Older cache repair"]]));
+
+    await fireEvent.input(input, { target: { value: "cache w" } });
+    expect(pullRows()).toEqual([["Searching pull requests...", "Cache warmup"]]);
+    await waitFor(() => expect(pending.has("cache w")).toBe(true));
+    pending.get("cache w")!.reject(new Error("offline"));
+    await waitFor(() => expect(pullRows()).toEqual([["Could not reach Forge"]]));
   });
 
   it("renders Docs search results without a global Kata section", async () => {

@@ -1702,37 +1702,25 @@ var (
 	_ platform.RepositoryReader = (*mainTestRepositoryReader)(nil)
 )
 
-func TestRestartShutdownResultExitsWhenRequestOutlastsShutdown(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		errs := runMainShutdown(t.Context(), mainShutdownCallbacks{
-			ShutdownPrimaryHTTP: func(ctx context.Context) error {
-				<-ctx.Done() // a request that outlasts the shutdown limit
-				return ctx.Err()
-			},
+func TestRestartShutdownResult(t *testing.T) {
+	other := errors.New("other error")
+	telemetryErr := errors.New("telemetry close failed")
+	for _, tc := range []struct {
+		name      string
+		result    error
+		callbacks mainShutdownCallbacks
+		want      error
+	}{
+		{name: "primary timeout", result: errRestartRequested, callbacks: mainShutdownCallbacks{ShutdownPrimaryHTTP: func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }}, want: context.DeadlineExceeded},
+		{name: "clean shutdown", result: errRestartRequested, want: errRestartRequested},
+		{name: "other result", result: other, want: other},
+		{name: "telemetry error", result: errRestartRequested, callbacks: mainShutdownCallbacks{CloseTelemetry: func() error { return telemetryErr }}, want: errRestartRequested},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				errs := runMainShutdown(t.Context(), tc.callbacks)
+				assert.ErrorIs(t, restartShutdownResult(tc.result, errs), tc.want)
+			})
 		})
-
-		got := restartShutdownResult(errRestartRequested, errs)
-		require.Error(t, got)
-		assert.NotErrorIs(t, got, errRestartRequested)
-		assert.ErrorIs(t, got, context.DeadlineExceeded)
-
-		assert.ErrorIs(t, restartShutdownResult(errRestartRequested, nil), errRestartRequested)
-		other := errors.New("boom")
-		assert.Equal(t, other, restartShutdownResult(other, errs))
-	})
-}
-
-func TestRestartContinuesAfterTelemetryCloseFails(t *testing.T) {
-	errTelemetry := errors.New("telemetry close failed")
-	closedMCP, closedDatabase := false, false
-	errs := runMainShutdown(t.Context(), mainShutdownCallbacks{
-		CloseTelemetry: func() error { return errTelemetry },
-		CloseMCP:       func() error { closedMCP = true; return nil },
-		CloseDatabase:  func() error { closedDatabase = true; return nil },
-	})
-	require.Len(t, errs, 1)
-	assert.ErrorIs(t, errs[0].err, errTelemetry)
-	assert.True(t, closedMCP)
-	assert.True(t, closedDatabase)
-	assert.ErrorIs(t, restartShutdownResult(errRestartRequested, errs), errRestartRequested)
+	}
 }

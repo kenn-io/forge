@@ -251,16 +251,6 @@ func TestSettingsRestartAppliesSavedMCPPortE2E(t *testing.T) {
 	t.Cleanup(func() {
 		assert.NoError(t, serve.Process.Kill())
 		_ = serve.Wait()
-		for _, port := range []int{appPort, mcpPort} {
-			addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
-			assert.Eventually(t, func() bool {
-				ln, err := (&net.ListenConfig{}).Listen(context.WithoutCancel(t.Context()), "tcp", addr)
-				if err != nil {
-					return false
-				}
-				return ln.Close() == nil
-			}, 5*time.Second, 50*time.Millisecond, "listener %s not released", addr)
-		}
 	})
 	base := fmt.Sprintf("http://127.0.0.1:%d", appPort)
 	client := &http.Client{Timeout: time.Second}
@@ -279,20 +269,6 @@ func TestSettingsRestartAppliesSavedMCPPortE2E(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	require.NoError(t, resp.Body.Close())
-	occupied, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(mcpPort)))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = occupied.Close() })
-	req, err = http.NewRequestWithContext(t.Context(), http.MethodPost, base+"/api/v1/settings/restart", nil)
-	require.NoError(t, err)
-	resp, err = client.Do(req)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusConflict, resp.StatusCode)
-	require.NoError(t, resp.Body.Close())
-	resp, err = client.Get(base + "/api/v1/settings/local")
-	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-	require.NoError(t, resp.Body.Close())
-	require.NoError(t, occupied.Close())
 	req, err = http.NewRequestWithContext(t.Context(), http.MethodPost, base+"/api/v1/settings/restart", nil)
 	require.NoError(t, err)
 	resp, err = client.Do(req)

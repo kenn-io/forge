@@ -177,7 +177,7 @@
     </span>
   </Checkbox>
 
-  {#if fleet.restart_required}
+  {#if currentFleet.restart_required}
     <div class="restart-banner" role="status">
       <span>
         {#if restarting}

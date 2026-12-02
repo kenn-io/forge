@@ -4,10 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { FleetSettings as FleetSettingsType } from "../../api/types.js";
 import * as flash from "../../stores/flash.svelte.js";
 
-const { mockUpdateFleetSettings, mockRestart } = vi.hoisted(() => ({
-  mockUpdateFleetSettings: vi.fn(),
-  mockRestart: vi.fn(),
-}));
+const mockUpdateFleetSettings = vi.hoisted(() => vi.fn());
 
 vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../stores/settings-workflow.js")>();
@@ -15,7 +12,6 @@ vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
     ...actual,
     SettingsWorkflowLive: Layer.mock(actual.SettingsWorkflow)({
       updateFleet: (request) => mockUpdateFleetSettings(request),
-      restart: Effect.suspend(() => mockRestart()),
     }),
   };
 });
@@ -50,7 +46,6 @@ describe("FleetSettings", () => {
   afterEach(() => {
     cleanup();
     mockUpdateFleetSettings.mockReset();
-    mockRestart.mockReset();
   });
 
   it.each([false, true])("refreshes saved fields while preserving dirty drafts: %s", async (dirty) => {
@@ -180,6 +175,7 @@ describe("FleetSettings", () => {
       });
     });
     expect(onUpdate).toHaveBeenCalledWith(saved);
+    expect(screen.getByText("Restart required")).toBeTruthy();
   });
 
   it("surfaces save errors without discarding the draft", async () => {

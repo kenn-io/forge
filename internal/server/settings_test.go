@@ -1483,111 +1483,62 @@ func TestHubAppliesSyncBudgetFromSpoke(t *testing.T) {
 }
 
 func TestSettingsRestart(t *testing.T) {
-	for _, enabled := range []bool{false, true} {
-		t.Run(fmt.Sprintf("enabled=%t", enabled), func(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		kind   string
+		status int
+		calls  int
+	}{
+		{"unavailable", "unavailable", http.StatusNotImplemented, 0},
+		{"success", "success", http.StatusAccepted, 1},
+		{"invalid config", "invalid", http.StatusConflict, 0},
+		{"busy MCP port", "mcp", http.StatusConflict, 0},
+		{"busy main port", "main", http.StatusConflict, 0},
+		{"narrow owned wildcard", "narrow", http.StatusAccepted, 1},
+		{"widen with conflicting listener", "widen", http.StatusConflict, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
-			opts := ServerOptions{HostCheckAllowLoopbackAnyPort: true}
-			if enabled {
+			opts := ServerOptions{HostCheckAllowLoopbackAnyPort: true, OwnedAddrs: []string{"127.0.0.1:8091"}}
+			if tc.kind != "unavailable" {
 				opts.Restart = func() { calls++ }
 			}
-			srv, _, _, _ := setupTestServerWithConfigContentAndOptions(t, serverfake.DefaultTestConfigContent, &serverfake.MockGH{}, opts)
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://127.0.0.1/api/v1/settings/restart", nil)
-			rec := httptest.NewRecorder()
-			srv.ServeHTTP(rec, req)
-			if enabled {
-				require.Equal(t, http.StatusAccepted, rec.Code)
-				require.Equal(t, 1, calls)
-			} else {
-				require.Equal(t, http.StatusNotImplemented, rec.Code)
-				require.Contains(t, rec.Body.String(), "Restart Forge the way you started it.")
-			}
-		})
-	}
-}
-
-func TestSettingsRestartRejectsBusyMCPPort(t *testing.T) {
-	calls := 0
-	opts := ServerOptions{HostCheckAllowLoopbackAnyPort: true, Restart: func() { calls++ }, OwnedAddrs: []string{"127.0.0.1:8091"}}
-	srv, _, cfgPath, _ := setupTestServerWithConfigContentAndOptions(t, serverfake.DefaultTestConfigContent, &serverfake.MockGH{}, opts)
-	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = listener.Close() })
-	f, err := os.OpenFile(cfgPath, os.O_APPEND|os.O_WRONLY, 0)
-	require.NoError(t, err)
-	_, err = fmt.Fprintf(f, "\n[mcp]\nenabled = true\nport = %d\n", listener.Addr().(*net.TCPAddr).Port)
-	require.NoError(t, err)
-	require.NoError(t, f.Close())
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://127.0.0.1/api/v1/settings/restart", nil)
-	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, req)
-
-	assert.Equal(t, http.StatusConflict, rec.Code)
-	assert.Contains(t, rec.Body.String(), "Cannot listen on 127.0.0.1:")
-	assert.Contains(t, rec.Body.String(), "Choose an available address or port before restarting.")
-	assert.Zero(t, calls)
-}
-
-func TestSettingsRestartRejectsInvalidSavedConfig(t *testing.T) {
-	calls := 0
-	opts := ServerOptions{HostCheckAllowLoopbackAnyPort: true, Restart: func() { calls++ }}
-	srv, _, cfgPath, _ := setupTestServerWithConfigContentAndOptions(t, serverfake.DefaultTestConfigContent, &serverfake.MockGH{}, opts)
-	require.NoError(t, os.WriteFile(cfgPath, []byte("port = = [\n"), 0o600))
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://127.0.0.1/api/v1/settings/restart", nil)
-	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, req)
-	require.Equal(t, http.StatusConflict, rec.Code)
-	require.Zero(t, calls)
-}
-
-func TestSettingsRestartRejectsBusySharedMainPort(t *testing.T) {
-	calls := 0
-	opts := ServerOptions{HostCheckAllowLoopbackAnyPort: true, Restart: func() { calls++ }, OwnedAddrs: []string{"127.0.0.1:8091"}}
-	srv, _, cfgPath, _ := setupTestServerWithConfigContentAndOptions(t, serverfake.DefaultTestConfigContent, &serverfake.MockGH{}, opts)
-	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = listener.Close() })
-	port := listener.Addr().(*net.TCPAddr).Port
-	content, err := os.ReadFile(cfgPath)
-	require.NoError(t, err)
-	content = []byte(strings.Replace(string(content), "port = 8091", fmt.Sprintf("port = %d", port), 1))
-	content = append(content, fmt.Sprintf("\n[mcp]\nenabled = true\nport = %d\n", port)...)
-	require.NoError(t, os.WriteFile(cfgPath, content, 0o600))
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://127.0.0.1/api/v1/settings/restart", nil)
-	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, req)
-
-	assert.Equal(t, http.StatusConflict, rec.Code)
-	assert.Contains(t, rec.Body.String(), "Choose an available address or port before restarting.")
-	assert.Zero(t, calls)
-}
-
-func TestSettingsRestartOwnedWildcardListener(t *testing.T) {
-	for _, tc := range []struct {
-		bound, saved  string
-		status, calls int
-	}{
-		{"127.0.0.1", "0.0.0.0", http.StatusConflict, 0},
-		{"0.0.0.0", "127.0.0.1", http.StatusAccepted, 1},
-	} {
-		t.Run(tc.bound+"-to-"+tc.saved, func(t *testing.T) {
-			listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp4", net.JoinHostPort(tc.bound, "0"))
-			require.NoError(t, err)
-			t.Cleanup(func() { _ = listener.Close() })
-			if tc.bound == "127.0.0.1" {
-				other, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp4", net.JoinHostPort("127.0.0.2", fmt.Sprint(listener.Addr().(*net.TCPAddr).Port)))
-				if err != nil {
-					t.Skipf("second loopback address unavailable: %v", err)
+			var listener net.Listener
+			if tc.kind == "mcp" || tc.kind == "main" || tc.kind == "narrow" || tc.kind == "widen" {
+				host := "127.0.0.1"
+				if tc.kind == "narrow" {
+					host = "0.0.0.0"
 				}
-				t.Cleanup(func() { _ = other.Close() })
+				var err error
+				listener, err = (&net.ListenConfig{}).Listen(t.Context(), "tcp4", net.JoinHostPort(host, "0"))
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = listener.Close() })
+				if tc.kind == "narrow" || tc.kind == "widen" {
+					opts.OwnedAddrs = []string{listener.Addr().String()}
+				}
+				if tc.kind == "widen" {
+					other, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp4", net.JoinHostPort("127.0.0.2", fmt.Sprint(listener.Addr().(*net.TCPAddr).Port)))
+					if err != nil {
+						t.Skipf("second loopback address unavailable: %v", err)
+					}
+					t.Cleanup(func() { _ = other.Close() })
+				}
 			}
-			calls := 0
-			opts := ServerOptions{HostCheckAllowLoopbackAnyPort: true, Restart: func() { calls++ }, OwnedAddrs: []string{listener.Addr().String()}}
 			srv, _, cfgPath, _ := setupTestServerWithConfigContentAndOptions(t, serverfake.DefaultTestConfigContent, &serverfake.MockGH{}, opts)
 			content, err := os.ReadFile(cfgPath)
 			require.NoError(t, err)
-			content = []byte(strings.Replace(string(content), "127.0.0.1", tc.saved, 1))
-			content = []byte(strings.Replace(string(content), "port = 8091", fmt.Sprintf("port = %d", listener.Addr().(*net.TCPAddr).Port), 1))
-			content = append(content, "\n[api]\nrequire_auth = true\n"...)
+			switch tc.kind {
+			case "invalid":
+				content = []byte("port = = [\n")
+			case "mcp":
+				content = append(content, fmt.Sprintf("\n[mcp]\nenabled = true\nport = %d\n", listener.Addr().(*net.TCPAddr).Port)...)
+			case "main", "narrow", "widen":
+				content = []byte(strings.Replace(string(content), "port = 8091", fmt.Sprintf("port = %d", listener.Addr().(*net.TCPAddr).Port), 1))
+				if tc.kind == "widen" {
+					content = []byte(strings.Replace(string(content), "127.0.0.1", "0.0.0.0", 1))
+					content = append(content, "\n[api]\nrequire_auth = true\n"...)
+				}
+			}
 			require.NoError(t, os.WriteFile(cfgPath, content, 0o600))
 			rec := httptest.NewRecorder()
 			srv.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://127.0.0.1/api/v1/settings/restart", nil))

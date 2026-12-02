@@ -22887,7 +22887,7 @@ func TestReconcileMergedActorEventsReadsUnnamedMergerOnce(t *testing.T) {
 		[]RepoRef{{Owner: "owner", Name: "repo", PlatformHost: "github.com"}}, time.Minute, nil, nil)
 	syncer.SetClock(func() time.Time { return clock })
 	repo := RepoRef{Owner: "owner", Name: "repo", PlatformHost: "github.com"}
-	for cycle := 0; cycle < 24*12; cycle++ {
+	for range 24 * 12 {
 		syncer.reconcileMergedActorEvents(ctx, repo, repoID)
 		clock = clock.Add(5 * time.Minute)
 	}

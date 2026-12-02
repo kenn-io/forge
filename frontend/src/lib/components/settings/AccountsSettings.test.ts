@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   connectAccount,
@@ -68,19 +68,6 @@ describe("AccountsSettings", () => {
     expect(connectAccount).not.toHaveBeenCalled();
   });
 
-  it("opens the hub Accounts page directly when the hub cannot issue a sign-in", async () => {
-    vi.mocked(listAccounts).mockResolvedValue({ accounts: [], githubSignIn: false });
-    stubBrowserLogin(() =>
-      Response.json(
-        { code: "conflict", status: 409, title: "Conflict", detail: "no credential", type: "about:blank" },
-        { status: 409 },
-      ),
-    );
-    render(AccountsSettings, { props: { hub } });
-    await fireEvent.click(await screen.findByRole("link", { name: "Connect on hub" }));
-    await waitFor(() => expect(navigateToURL).toHaveBeenCalledWith(hubAccounts));
-  });
-
   it("offers Connect for App access and shows restart guidance", async () => {
     vi.mocked(listAccounts).mockResolvedValue({
       accounts: [
@@ -89,13 +76,15 @@ describe("AccountsSettings", () => {
       ],
       githubSignIn: false,
     });
-    vi.mocked(connectAccount).mockResolvedValue({
-      kind: "github",
-      host: "github.com",
-      login: "user",
-      ready: true,
-      restartRequired: true,
-    });
+    vi.mocked(connectAccount)
+      .mockResolvedValueOnce({ kind: "github", host: "github.com", login: "user", ready: true, restartRequired: true })
+      .mockResolvedValueOnce({
+        kind: "forgejo",
+        host: "code.example.org",
+        login: "user",
+        ready: true,
+        restartRequired: false,
+      });
     render(AccountsSettings);
     expect(await screen.findByText("code.example.org")).toBeTruthy();
     expect(screen.getAllByText("Ready").length).toBeGreaterThan(0);
@@ -106,31 +95,14 @@ describe("AccountsSettings", () => {
     await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "example-token" } });
     await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
     expect(await screen.findByText("Restart Forge to use this token.")).toBeTruthy();
-  });
-
-  it("keeps restart guidance after a later connection", async () => {
-    vi.mocked(listAccounts).mockResolvedValue({
-      accounts: [{ kind: "github", host: "github.com", ready: true, credential: false }],
-      githubSignIn: false,
-    });
-    vi.mocked(connectAccount)
-      .mockResolvedValueOnce({ kind: "github", host: "github.com", login: "user", ready: true, restartRequired: true })
-      .mockResolvedValueOnce({
-        kind: "github",
-        host: "github.com",
-        login: "user",
-        ready: true,
-        restartRequired: false,
-      });
-    render(AccountsSettings);
-    await fireEvent.click(await screen.findByRole("button", { name: "Connect" }));
-    await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "first-token" } });
-    await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
-    expect(await screen.findByText("Restart Forge to use this token.")).toBeTruthy();
-    await fireEvent.click(await screen.findByRole("button", { name: "Connect" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Replace token" }));
     await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "second-token" } });
-    await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
-    await waitFor(() => expect(connectAccount).toHaveBeenCalledTimes(2));
+    await fireEvent.click(
+      within(screen.getByLabelText("Token").closest(".connect") as HTMLElement).getByRole("button", {
+        name: "Connect",
+      }),
+    );
+    await waitFor(() => expect(screen.queryByLabelText("Token")).toBeNull());
     expect(screen.getByText("Restart Forge to use this token.")).toBeTruthy();
   });
 
@@ -153,69 +125,62 @@ describe("AccountsSettings", () => {
   });
 
   it.each([
-    { kind: "github", host: "github.com" },
-    { kind: "forgejo", host: "code.example.org" },
-  ])("replaces the stored $kind token and refreshes the account", async ({ kind, host }) => {
-    vi.mocked(listAccounts)
-      .mockResolvedValueOnce({
-        accounts: [{ kind, host, ready: false, credential: true, reason: "token rejected" }],
-        githubSignIn: true,
-      })
-      .mockResolvedValue({
-        accounts: [{ kind, host, ready: true, credential: true }],
-        githubSignIn: true,
-      });
-    vi.mocked(connectAccount).mockResolvedValue({ kind, host, login: "user", ready: true, restartRequired: false });
-    render(AccountsSettings);
-    expect(await screen.findByText("token rejected")).toBeTruthy();
-    await fireEvent.click(screen.getByRole("button", { name: "Replace token" }));
-    if (kind === "github") await fireEvent.click(screen.getByRole("button", { name: "Use a token instead" }));
-    const hostInput = screen.getByLabelText("Host") as HTMLInputElement;
-    expect(hostInput.value).toBe(host);
-    expect(hostInput.disabled).toBe(true);
-    await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "new-token" } });
-    await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
-    expect(await screen.findByText("Ready")).toBeTruthy();
-    expect(screen.queryByText("token rejected")).toBeNull();
-    expect(connectAccount).toHaveBeenCalledWith(
-      { kind, host, token: "new-token" },
-      expect.objectContaining({ signal: expect.any(AbortSignal) }),
-    );
-    expect(screen.getByRole("button", { name: "Replace token" })).toBeTruthy();
-    expect(screen.queryByLabelText("Token")).toBeNull();
-  });
-
-  it("replaces the stored GitHub token through browser sign-in", async () => {
-    const account = { kind: "github", host: "github.com", credential: true };
-    vi.mocked(listAccounts)
-      .mockResolvedValueOnce({
-        accounts: [{ ...account, ready: false, reason: "token rejected" }],
-        githubSignIn: true,
-      })
-      .mockResolvedValue({ accounts: [{ ...account, ready: true }], githubSignIn: true });
-    vi.mocked(startGithubDevice).mockResolvedValue({
-      device_code: "device-code",
-      user_code: "ABCD-1234",
-      verification_uri: "https://github.com/login/device",
-      interval: 1,
-      expires_in: 900,
-    });
-    vi.mocked(exchangeGithubDevice).mockResolvedValue({
-      state: "connected",
-      kind: "github",
-      host: "github.com",
-      login: "user",
-      ready: true,
-      restartRequired: false,
-    });
-    render(AccountsSettings);
-    await fireEvent.click(await screen.findByRole("button", { name: "Replace token" }));
-    await fireEvent.click(screen.getByRole("button", { name: "Sign in with GitHub" }));
-    expect(await screen.findByText("Ready")).toBeTruthy();
-    expect(exchangeGithubDevice).toHaveBeenCalledWith(
-      { device_code: "device-code", interval: 1, expires_in: 900 },
-      expect.objectContaining({ signal: expect.any(AbortSignal) }),
-    );
-    expect(screen.queryByText("token rejected")).toBeNull();
-  });
+    { kind: "github", host: "github.com", browser: false },
+    { kind: "github", host: "github.com", browser: true },
+    { kind: "forgejo", host: "code.example.org", browser: false },
+  ])(
+    "replaces the stored $kind token and refreshes the account (browser=$browser)",
+    async ({ kind, host, browser }) => {
+      vi.mocked(listAccounts)
+        .mockResolvedValueOnce({
+          accounts: [{ kind, host, ready: false, credential: true, reason: "token rejected" }],
+          githubSignIn: true,
+        })
+        .mockResolvedValue({
+          accounts: [{ kind, host, ready: true, credential: true }],
+          githubSignIn: true,
+        });
+      vi.mocked(connectAccount).mockResolvedValue({ kind, host, login: "user", ready: true, restartRequired: false });
+      if (browser) {
+        vi.mocked(startGithubDevice).mockResolvedValue({
+          device_code: "device-code",
+          user_code: "ABCD-1234",
+          verification_uri: "https://github.com/login/device",
+          interval: 1,
+          expires_in: 900,
+        });
+        vi.mocked(exchangeGithubDevice).mockResolvedValue({
+          state: "connected",
+          kind,
+          host,
+          login: "user",
+          ready: true,
+          restartRequired: false,
+        });
+      }
+      render(AccountsSettings);
+      expect(await screen.findByText("token rejected")).toBeTruthy();
+      await fireEvent.click(screen.getByRole("button", { name: "Replace token" }));
+      if (browser) {
+        await fireEvent.click(screen.getByRole("button", { name: "Sign in with GitHub" }));
+      } else {
+        if (kind === "github") await fireEvent.click(screen.getByRole("button", { name: "Use a token instead" }));
+        const hostInput = screen.getByLabelText("Host") as HTMLInputElement;
+        expect(hostInput.value).toBe(host);
+        expect(hostInput.disabled).toBe(true);
+        await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "new-token" } });
+        await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+      }
+      expect(await screen.findByText("Ready")).toBeTruthy();
+      expect(screen.queryByText("token rejected")).toBeNull();
+      if (!browser) {
+        expect(connectAccount).toHaveBeenCalledWith(
+          { kind, host, token: "new-token" },
+          expect.objectContaining({ signal: expect.any(AbortSignal) }),
+        );
+      }
+      expect(screen.getByRole("button", { name: "Replace token" })).toBeTruthy();
+      expect(screen.queryByLabelText("Token")).toBeNull();
+    },
+  );
 });

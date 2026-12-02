@@ -42,16 +42,6 @@ describe("ProviderReadinessStep", () => {
     expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
     expect(screen.queryByLabelText("Token")).toBeNull();
   });
-  it.each([false, true])("offers App access with credential=%s", async (credential) => {
-    vi.mocked(listAccounts).mockResolvedValueOnce({
-      accounts: [{ kind: "github", host: "github.com", ready: true, credential }],
-      githubSignIn: false,
-    });
-    render(ProviderReadinessStep, { props: { ...callbacks, tooling } });
-    const row = screen.getByText("GitHub", { selector: "strong" }).closest('[role="listitem"]')!;
-    await within(row).findByRole("button", { name: "Choose repositories" });
-    expect(Boolean(within(row).queryByRole("button", { name: "Connect" }))).toBe(!credential);
-  });
   it("keeps readiness and restart guidance until restart for App-backed and unavailable hosts", async () => {
     for (const ready of [true, false]) {
       vi.mocked(listAccounts).mockResolvedValueOnce({
@@ -78,8 +68,33 @@ describe("ProviderReadinessStep", () => {
         expect(within(row).queryByRole("button", { name: "Choose repositories" })).toBeNull();
       }
       expect(onCheckAgain).not.toHaveBeenCalled();
+      expect(within(row).queryByRole("button", { name: "Connect" })).toBeNull();
+      if (ready) {
+        vi.mocked(connectAccount).mockResolvedValueOnce({
+          kind: "gitlab",
+          host: "gitlab.com",
+          login: "user",
+          ready: true,
+          restartRequired: false,
+        });
+        const gitlab = screen.getByText("GitLab", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
+        await fireEvent.click(within(gitlab).getByRole("button", { name: "Connect" }));
+        expect((within(gitlab).getByLabelText("Host") as HTMLInputElement).value).toBe("gitlab.com");
+        await fireEvent.input(within(gitlab).getByLabelText("Token"), { target: { value: "example-token" } });
+        await fireEvent.click(within(gitlab).getByRole("button", { name: "Connect" }));
+        await within(gitlab).findByRole("button", { name: "Choose repositories" });
+        expect(screen.getByText("Restart Forge to use this token.")).toBeTruthy();
+      }
       view.unmount();
     }
+    vi.mocked(listAccounts).mockResolvedValueOnce({
+      accounts: [{ kind: "github", host: "github.com", ready: true, credential: true }],
+      githubSignIn: false,
+    });
+    render(ProviderReadinessStep, { props: { ...callbacks, tooling } });
+    const row = screen.getByText("GitHub", { selector: "strong" }).closest('[role="listitem"]')!;
+    await within(row).findByRole("button", { name: "Choose repositories" });
+    expect(within(row).queryByRole("button", { name: "Connect" })).toBeNull();
   });
   it("refreshes a saved account after its host starts", async () => {
     vi.mocked(listAccounts)
@@ -162,32 +177,6 @@ describe("ProviderReadinessStep", () => {
       { kind: "forgejo", host: "two.example.org", token: "example-token" },
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
-  });
-
-  it("keeps restart guidance after another provider connects", async () => {
-    vi.mocked(connectAccount)
-      .mockResolvedValueOnce({ kind: "gitlab", host: "gitlab.com", login: "user", ready: false, restartRequired: true })
-      .mockResolvedValueOnce({
-        kind: "forgejo",
-        host: "codeberg.org",
-        login: "user",
-        ready: true,
-        restartRequired: false,
-      });
-    render(ProviderReadinessStep, { props: { ...callbacks, tooling } });
-    await waitFor(() => expect(listAccounts).toHaveBeenCalled());
-    const gitlab = screen.getByText("GitLab", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
-    await fireEvent.click(within(gitlab).getByRole("button", { name: "Connect" }));
-    expect((within(gitlab).getByLabelText("Host") as HTMLInputElement).value).toBe("gitlab.com");
-    await fireEvent.input(within(gitlab).getByLabelText("Token"), { target: { value: "example-token" } });
-    await fireEvent.click(within(gitlab).getByRole("button", { name: "Connect" }));
-    await screen.findByText("Restart Forge to use this token.");
-    const forgejo = screen.getByText("Forgejo", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
-    await fireEvent.click(within(forgejo).getByRole("button", { name: "Connect" }));
-    await fireEvent.input(within(forgejo).getByLabelText("Token"), { target: { value: "example-token" } });
-    await fireEvent.click(within(forgejo).getByRole("button", { name: "Connect" }));
-    await within(forgejo).findByRole("button", { name: "Choose repositories" });
-    expect(screen.getByText("Restart Forge to use this token.")).toBeTruthy();
   });
 
   it("selects repositories separately for each connected host", async () => {

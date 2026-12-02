@@ -129,10 +129,10 @@ describe("RepoImportModal", () => {
     cleanup();
     preview.mockReset();
     bulk.mockReset();
-    vi.unstubAllGlobals();
   });
 
-  it.each([true, false])("handles a connected account with restartRequired=%s", async (restartRequired) => {
+  it.each(["restart", "ready", "hub"] as const)("handles missing credentials with %s", async (state) => {
+    const restartRequired = state === "restart";
     const problem = {
       code: "missingCredential",
       detail: "No credential",
@@ -147,13 +147,25 @@ describe("RepoImportModal", () => {
       ready: !restartRequired,
       restartRequired,
     });
-    renderRepoImportModal({ open: true, onClose: vi.fn(), onImported: vi.fn() });
+    renderRepoImportModal({
+      open: true,
+      onClose: vi.fn(),
+      onImported: vi.fn(),
+      ...(state === "hub" ? { hub: { node_id: "hub-node", base_url: "https://hub.example" } } : {}),
+    });
     await fireEvent.click(screen.getByRole("combobox", { name: /Provider/ }));
     await fireEvent.click(screen.getByRole("option", { name: "Forgejo" }));
     await fireEvent.input(screen.getByLabelText("Host"), { target: { value: "code.example.org" } });
     await fireEvent.input(screen.getByLabelText("Repository pattern"), { target: { value: "example/*" } });
     await fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     expect(preview).toHaveBeenNthCalledWith(1, "example", "*", { provider: "forgejo", host: "code.example.org" });
+    if (state === "hub") {
+      const link = await screen.findByRole("link", { name: "Connect on hub" });
+      expect(screen.getByRole("alert").contains(link)).toBe(true);
+      expect(screen.queryByRole("button", { name: "Connect Forgejo" })).toBeNull();
+      expect(screen.queryByLabelText("Token")).toBeNull();
+      return;
+    }
     const connect = await screen.findByRole("button", { name: "Connect Forgejo" });
     expect(screen.getByRole("alert").contains(connect)).toBe(true);
     await fireEvent.click(connect);
@@ -169,30 +181,6 @@ describe("RepoImportModal", () => {
       await waitFor(() => expect(preview).toHaveBeenCalledTimes(2));
       expect(preview).toHaveBeenNthCalledWith(2, "example", "*", { provider: "forgejo", host: "code.example.org" });
     }
-  });
-
-  it("sends a spoke to the hub for a missing credential", async () => {
-    const problem = {
-      code: "missingCredential",
-      detail: "No credential",
-      details: { provider: "forgejo", platformHost: "code.example.org" },
-    };
-    preview.mockRejectedValueOnce(new GeneratedProblemResponse(problem, Response.json(problem, { status: 400 })));
-    renderRepoImportModal({
-      open: true,
-      onClose: vi.fn(),
-      onImported: vi.fn(),
-      hub: { node_id: "hub-node", base_url: "https://hub.example" },
-    });
-    await fireEvent.click(screen.getByRole("combobox", { name: /Provider/ }));
-    await fireEvent.click(screen.getByRole("option", { name: "Forgejo" }));
-    await fireEvent.input(screen.getByLabelText("Host"), { target: { value: "code.example.org" } });
-    await fireEvent.input(screen.getByLabelText("Repository pattern"), { target: { value: "example/*" } });
-    await fireEvent.click(screen.getByRole("button", { name: "Preview" }));
-    const link = await screen.findByRole("link", { name: "Connect on hub" });
-    expect(screen.getByRole("alert").contains(link)).toBe(true);
-    expect(screen.queryByRole("button", { name: "Connect Forgejo" })).toBeNull();
-    expect(screen.queryByLabelText("Token")).toBeNull();
   });
 
   it("previews rows and defaults selectable rows to selected", async () => {

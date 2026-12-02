@@ -392,7 +392,7 @@ describe("OnboardingFlow", () => {
     expect(observedWorkspaceRequests).toEqual([]);
   });
 
-  it("refreshes tooling and discovers repositories after signing in", async () => {
+  it("refreshes tooling and discovers repositories", async () => {
     mocks.tooling.value = {
       git: { available: true, version: "2.50" },
       gh: { available: true, authenticated: false, host: "github.com" },
@@ -404,10 +404,7 @@ describe("OnboardingFlow", () => {
       const request = input instanceof Request ? input : new Request(input, init);
       if (new URL(request.url).pathname === "/api/v1/tooling-status") {
         refreshes++;
-        return respond({
-          ...mocks.tooling.value,
-          gh: { available: true, authenticated: true, host: "github.com", user: "user-a" },
-        });
+        return respond(mocks.tooling.value);
       }
       return fetch(input, init);
     });
@@ -420,6 +417,7 @@ describe("OnboardingFlow", () => {
       }),
     );
     expect(refreshes).toBe(1);
+    expect(await screen.findByRole("heading", { name: "Choose the repositories you maintain" })).toBeTruthy();
   });
 
   it("opens repository import for the selected provider and host", async () => {

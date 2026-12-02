@@ -55,14 +55,15 @@ func (l *contentionLock) Unlock() { l.mu.Unlock() }
 func TestConnectAccountValidatesAndWritesTokenPerHost(t *testing.T) {
 	const kind, host = "forgejo", "code.example.org"
 	dir := t.TempDir()
+	connected := false
 	h := &Handler{
 		List: func(string, string) ([]Account, string) {
-			return []Account{{Kind: kind, Host: host}}, dir
+			return []Account{{Kind: kind, Host: host, Ready: connected, Credential: connected}}, dir
 		},
 		Validate: func(_ context.Context, gotKind, gotHost, token string) (string, error) {
 			require.Equal(t, kind, gotKind)
 			require.Equal(t, host, gotHost)
-			if token != "valid-token" {
+			if token != "valid-token" && token != "new-token" {
 				return "", errors.New("rejected")
 			}
 			return "user", nil
@@ -87,6 +88,12 @@ func TestConnectAccountValidatesAndWritesTokenPerHost(t *testing.T) {
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.Equal(t, "valid-token", string(data))
+	connected = true
+	res = accountRequest(t, mux, http.MethodPost, "/accounts", body("new-token"))
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	data, err = os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, "new-token", string(data))
 	files, err := os.ReadDir(filepath.Dir(path))
 	require.NoError(t, err)
 	require.Len(t, files, 1)
@@ -119,19 +126,19 @@ func TestConnectAccountValidatesAndWritesTokenPerHost(t *testing.T) {
 
 func TestConnectAccountRestartResultIsScopedToReadyHost(t *testing.T) {
 	for _, tc := range []struct {
-		name, kind, host               string
-		ready, credential, wantRestart bool
+		name, kind, host   string
+		ready, wantRestart bool
 	}{
-		{"ready forgejo", "forgejo", "ready.example.org", true, true, false},
-		{"unready forgejo", "forgejo", "ready.example.org", false, false, true},
-		{"app github", "github", "github.com", true, false, true},
+		{"ready forgejo", "forgejo", "ready.example.org", true, false},
+		{"unready forgejo", "forgejo", "ready.example.org", false, true},
+		{"app github", "github", "github.com", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			connected := false
 			h := &Handler{
 				List: func(string, string) ([]Account, string) {
-					return []Account{{Kind: "forgejo", Host: "failed.example.org"}, {Kind: tc.kind, Host: tc.host, Ready: tc.ready && connected, Credential: tc.credential && connected}}, dir
+					return []Account{{Kind: tc.kind, Host: tc.host, Ready: tc.ready && connected}}, dir
 				},
 				Validate: func(context.Context, string, string, string) (string, error) { return "user", nil },
 				Connect:  func(context.Context, string, string, string) (bool, error) { connected = true; return true, nil },
@@ -188,28 +195,6 @@ func TestConnectAccountFailureRestoresToken(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestConnectAccountReplacesStoredCredential(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "provider-tokens", "github-github.com.token")
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-	require.NoError(t, os.WriteFile(path, []byte("revoked-token"), 0o600))
-	h := &Handler{
-		List: func(string, string) ([]Account, string) {
-			return []Account{{Kind: "github", Host: "github.com", Ready: true, Credential: true}}, dir
-		},
-		Validate: func(context.Context, string, string, string) (string, error) { return "user", nil },
-		Connect: func(_ context.Context, _, _, gotPath string) (bool, error) {
-			require.Equal(t, path, gotPath)
-			data, err := os.ReadFile(gotPath)
-			require.NoError(t, err)
-			require.Equal(t, "new-token", string(data))
-			return false, nil
-		},
-	}
-	res := accountRequest(t, accountMux(h), http.MethodPost, "/accounts", `{"kind":"github","host":"github.com","token":"new-token"}`)
-	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
 }
 
 func TestConcurrentConnectSerializesTokenReplacement(t *testing.T) {

@@ -446,7 +446,7 @@ func TestResolveProviderReposAirplaneModeUsesCachedCatalog(t *testing.T) {
 			{Owner: "acme", Name: "*"},
 			{Owner: "acme", Name: "widget", PlatformRepoID: 1001},
 		},
-	}, mustProviderRegistry(t, map[string]ghclient.Client{"github.com": client}), database, nil, nil, nil)
+	}, mustProviderRegistry(t, map[string]ghclient.Client{"github.com": client}), database, nil, nil, nil, false)
 	require.False(called)
 	require.Equal([]ghclient.RepoRef{{
 		Platform:           platform.KindGitHub,
@@ -464,15 +464,14 @@ func TestResolveProviderReposAirplaneModeUsesCachedCatalog(t *testing.T) {
 
 // atomicDiscoveryReader counts reads without a data race, so a duplicate
 // discovery owner shows up as an extra count instead of a race report. It can
-// throttle the first repository list.
+// throttle or fail the first repository list.
 type atomicDiscoveryReader struct {
 	mainTestRepositoryReader
-	tracker                *ghclient.RateTracker
-	listed                 []platform.Repository
-	throttleOnFirstList    time.Duration
-	elapsedThrottle        bool
-	transientOnFirstList   bool
-	gets, lists, firstList atomic.Int32
+	tracker             *ghclient.RateTracker
+	listed              []platform.Repository
+	throttleOnFirstList time.Duration
+	firstListErr        error
+	gets, lists         atomic.Int32
 }
 
 var _ platform.RepositoryReader = (*atomicDiscoveryReader)(nil)
@@ -493,14 +492,14 @@ func (r *atomicDiscoveryReader) GetRepository(ctx context.Context, ref platform.
 }
 
 func (r *atomicDiscoveryReader) ListRepositories(ctx context.Context, owner string, opts platform.RepositoryListOptions) ([]platform.Repository, error) {
-	r.lists.Add(1)
-	if r.transientOnFirstList && r.firstList.Add(1) == 1 {
-		return nil, &gitealike.HTTPError{StatusCode: http.StatusServiceUnavailable}
+	first := r.lists.Add(1) == 1
+	if first && r.firstListErr != nil {
+		if httpErr, ok := errors.AsType[*gitealike.HTTPError](r.firstListErr); ok && httpErr.StatusCode == http.StatusTooManyRequests {
+			r.tracker.UpdateFromRate(platform.Rate{ThrottleUntil: httpErr.ThrottleUntil})
+		}
+		return nil, r.firstListErr
 	}
-	if r.elapsedThrottle && r.firstList.Add(1) == 1 {
-		return nil, &gitealike.HTTPError{StatusCode: http.StatusTooManyRequests, ThrottleUntil: time.Now()}
-	}
-	if r.throttleOnFirstList > 0 && r.firstList.Add(1) == 1 && r.tracker != nil {
+	if first && r.throttleOnFirstList > 0 {
 		r.tracker.UpdateFromRate(platform.Rate{ThrottleUntil: time.Now().Add(r.throttleOnFirstList)})
 		return nil, errors.New("rate limited")
 	}
@@ -512,25 +511,20 @@ func (r *atomicDiscoveryReader) ListRepositories(ctx context.Context, owner stri
 
 func TestRetryDeferredProviderDiscoveryAfterTemporaryFailure(t *testing.T) {
 	paused := newAtomicDiscoveryReader(platform.KindForgejo, "paused.example")
-	paused.transientOnFirstList = true
+	paused.firstListErr = &gitealike.HTTPError{StatusCode: http.StatusServiceUnavailable}
 	paused.listed = []platform.Repository{{Ref: platform.RepoRef{Platform: platform.KindForgejo, Host: "paused.example", Owner: "acme", Name: "one", Key: platform.RepositoryIDKey(1)}}}
 	cfg := &config.Config{Host: "127.0.0.1", Port: 8091, Repos: []config.Repo{{Platform: "forgejo", PlatformHost: "paused.example", Owner: "acme", Name: "*"}}}
 	state := newDeferredDiscoveryTestState(t, paused, cfg, 0)
-	state.tracker.UpdateFromRate(platform.Rate{ThrottleUntil: time.Now().Add(50 * time.Millisecond)})
 	key := providerHostKey("forgejo", "paused.example")
-	done := make(chan struct{})
+	state.loops.owned[key] = struct{}{}
 	waits := 0
-	state.loops.startOwned(key, func(ctx context.Context) {
-		defer close(done)
-		retryDeferredProviderDiscovery(ctx, key, state.srv, state.syncer, state.database, state.loops, func(ctx context.Context, at time.Time) bool {
+	synctest.Test(t, func(t *testing.T) {
+		state.tracker.UpdateFromRate(platform.Rate{ThrottleUntil: time.Now().Add(time.Minute)})
+		retryDeferredProviderDiscovery(t.Context(), key, state.srv, state.syncer, state.database, state.loops, func(ctx context.Context, at time.Time) bool {
 			waits++
-			if waits == 1 {
-				return waitUntil(ctx, at)
-			}
-			return true
+			return waitUntil(ctx, at)
 		})
 	})
-	<-done
 	assert.Equal(t, 2, waits)
 	assert.Equal(t, int32(2), paused.lists.Load())
 	assert.Len(t, state.syncer.TrackedRepos(), 1)
@@ -540,27 +534,40 @@ func TestRetryDeferredProviderDiscoveryStopsAfterHostRemoval(t *testing.T) {
 	paused := newAtomicDiscoveryReader(platform.KindForgejo, "paused.example")
 	cfg := &config.Config{Host: "127.0.0.1", Port: 8091, Repos: []config.Repo{{Platform: "forgejo", PlatformHost: "paused.example", Owner: "acme", Name: "*"}}}
 	state := newDeferredDiscoveryTestState(t, paused, cfg, 0)
-	state.tracker.UpdateFromRate(platform.Rate{ThrottleUntil: time.Now().Add(50 * time.Millisecond)})
-	retryDeferredProviderDiscovery(t.Context(), providerHostKey("forgejo", "paused.example"), state.srv, state.syncer, state.database, state.loops, func(ctx context.Context, at time.Time) bool {
-		cfg.Repos = nil
-		return waitUntil(ctx, at)
+	synctest.Test(t, func(t *testing.T) {
+		state.tracker.UpdateFromRate(platform.Rate{ThrottleUntil: time.Now().Add(time.Minute)})
+		retryDeferredProviderDiscovery(t.Context(), providerHostKey("forgejo", "paused.example"), state.srv, state.syncer, state.database, state.loops, func(ctx context.Context, at time.Time) bool {
+			cfg.Repos = nil
+			return waitUntil(ctx, at)
+		})
 	})
 	assert.Zero(t, paused.lists.Load())
 }
 
 func TestResolveProviderReposDefersElapsedThrottle(t *testing.T) {
-	paused := newAtomicDiscoveryReader(platform.KindForgejo, "paused.example")
-	paused.elapsedThrottle = true
-	cfg := &config.Config{Host: "127.0.0.1", Port: 8091, Repos: []config.Repo{{Platform: "forgejo", PlatformHost: "paused.example", Owner: "acme", Name: "*"}}}
-	state := newDeferredDiscoveryTestState(t, paused, cfg, 0)
-	deferred := make(map[string]struct{})
-	resolveProviderRepos(t.Context(), cfg, state.syncer.SyncRegistry(), state.database, nil, state.syncer.RateTrackers(), deferred)
-	assert.Contains(t, deferred, providerHostKey("forgejo", "paused.example"))
+	for _, tc := range []struct {
+		name           string
+		status         int
+		retryTransient bool
+	}{
+		{"elapsed throttle", http.StatusTooManyRequests, false},
+		{"temporary failure during recovery", http.StatusServiceUnavailable, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			paused := newAtomicDiscoveryReader(platform.KindForgejo, "paused.example")
+			paused.firstListErr = &gitealike.HTTPError{StatusCode: tc.status, ThrottleUntil: time.Now().Add(-time.Second)}
+			cfg := &config.Config{Host: "127.0.0.1", Port: 8091, Repos: []config.Repo{{Platform: "forgejo", PlatformHost: "paused.example", Owner: "acme", Name: "*"}}}
+			state := newDeferredDiscoveryTestState(t, paused, cfg, 0)
+			deferred := make(map[string]struct{})
+			resolveProviderRepos(t.Context(), cfg, state.syncer.SyncRegistry(), state.database, nil, state.syncer.RateTrackers(), deferred, tc.retryTransient)
+			assert.Contains(t, deferred, providerHostKey("forgejo", "paused.example"))
+		})
+	}
 }
 
 func TestRetryDeferredProviderDiscoveryAfterElapsedThrottle(t *testing.T) {
 	paused := newAtomicDiscoveryReader(platform.KindForgejo, "paused.example")
-	paused.elapsedThrottle = true
+	paused.firstListErr = &gitealike.HTTPError{StatusCode: http.StatusTooManyRequests, ThrottleUntil: time.Now()}
 	paused.listed = []platform.Repository{{Ref: platform.RepoRef{Platform: platform.KindForgejo, Host: "paused.example", Owner: "acme", Name: "one", Key: platform.RepositoryIDKey(1)}}}
 	cfg := &config.Config{Host: "127.0.0.1", Port: 8091, Repos: []config.Repo{{Platform: "forgejo", PlatformHost: "paused.example", Owner: "acme", Name: "*"}}}
 	state := newDeferredDiscoveryTestState(t, paused, cfg, 0)
@@ -654,7 +661,6 @@ type deferredDiscoveryTestState struct {
 	syncer   *ghclient.Syncer
 	srv      *server.Server
 	loops    *backgroundLoopHandle
-	paused   *atomicDiscoveryReader
 }
 
 func newDeferredDiscoveryTestState(
@@ -693,7 +699,7 @@ func newDeferredDiscoveryTestState(
 	loops := newBackgroundLoopHandle(t.Context())
 	t.Cleanup(func() { require.NoError(t, loops.Stop(context.WithoutCancel(t.Context()))) })
 	return deferredDiscoveryTestState{
-		database: database, tracker: tracker, syncer: syncer, srv: srv, loops: loops, paused: paused,
+		database: database, tracker: tracker, syncer: syncer, srv: srv, loops: loops,
 	}
 }
 
@@ -727,7 +733,7 @@ func TestRetryDeferredProviderDiscoveryWaitsForExtendedDeadline(t *testing.T) {
 	require.Len(waits, 2)
 	assert.True(firstDeadline.Equal(waits[0]))
 	assert.True(secondDeadline.Equal(waits[1]))
-	assert.Zero(state.paused.lists.Load(), "discovery stays paused while the extended deadline is active")
+	assert.Zero(paused.lists.Load(), "discovery stays paused while the extended deadline is active")
 }
 
 func TestRetryDeferredProviderDiscoveryHonorsCancellation(t *testing.T) {
@@ -770,7 +776,7 @@ func TestRetryDeferredProviderDiscoveryHonorsCancellation(t *testing.T) {
 		}
 		require.ErrorIs(ctx.Err(), context.Canceled)
 	})
-	assert.Zero(t, state.paused.lists.Load(), "cancellation prevents discovery")
+	assert.Zero(t, paused.lists.Load(), "cancellation prevents discovery")
 }
 
 func TestResolveProviderReposSkipsThrottledExactRepos(t *testing.T) {
@@ -824,7 +830,7 @@ func TestResolveProviderReposExpandsConfiguredGlobs(t *testing.T) {
 		mustProviderRegistry(t, map[string]ghclient.Client{"github.com": client}),
 		nil,
 		nil,
-		nil, nil,
+		nil, nil, false,
 	)
 
 	assert.Equal([]ghclient.RepoRef{
@@ -874,7 +880,7 @@ func TestResolveProviderReposUsesArchiveRouteWithoutOrdinaryPAT(t *testing.T) {
 		sawArchiveContext: &sawArchiveContext,
 	})
 
-	repos := resolveProviderRepos(t.Context(), cfg, registry, nil, nil, nil, nil)
+	repos := resolveProviderRepos(t.Context(), cfg, registry, nil, nil, nil, nil, false)
 
 	require.Len(repos, 1)
 	assert.True(t, sawArchiveContext,
@@ -925,7 +931,7 @@ func TestResolveProviderReposPrefersResolvedOverFallbackDuplicates(t *testing.T)
 		mustProviderRegistry(t, map[string]ghclient.Client{"github.com": client}),
 		nil,
 		nil,
-		nil, nil,
+		nil, nil, false,
 	)
 
 	assert.Equal([]ghclient.RepoRef{{
@@ -952,7 +958,7 @@ func TestResolveProviderReposKeepsExactReposWhenResolutionFails(t *testing.T) {
 		mustProviderRegistry(t, nil),
 		nil,
 		nil,
-		nil, nil,
+		nil, nil, false,
 	)
 
 	assert.Equal([]ghclient.RepoRef{{
@@ -985,7 +991,7 @@ func TestResolveProviderReposUsesStableIdentityAfterRouteReuse(t *testing.T) {
 		t.Context(), cfg,
 		mustProviderRegistry(t, map[string]ghclient.Client{"github.com": client}),
 		database, nil,
-		nil, nil,
+		nil, nil, false,
 	)
 
 	require.Len(repos, 1)
@@ -996,7 +1002,7 @@ func TestResolveProviderReposUsesStableIdentityAfterRouteReuse(t *testing.T) {
 		t.Context(), cfg,
 		mustProviderRegistry(t, map[string]ghclient.Client{"github.com": client}),
 		nil, nil,
-		nil, nil,
+		nil, nil, false,
 	)
 	require.Empty(withoutCatalog, "a stable identity must not fall back to a reused route")
 }
@@ -1025,7 +1031,7 @@ func TestResolveProviderReposRegistersCredentialAliasForCatalogFallback(t *testi
 		mustProviderRegistry(t, map[string]ghclient.Client{"github.com": client}),
 		database,
 		map[string]*ghclient.HostRouter{"github.com": router},
-		nil, nil,
+		nil, nil, false,
 	)
 
 	require.Len(repos, 1)
@@ -1060,7 +1066,7 @@ func TestResolveProviderReposFallsBackToDBForOfflineGlobs(t *testing.T) {
 
 	repos := resolveProviderRepos(
 		ctx, cfg, mustProviderRegistry(t, nil), database, nil,
-		nil, nil,
+		nil, nil, false,
 	)
 
 	assert.ElementsMatch([]ghclient.RepoRef{
@@ -1098,7 +1104,7 @@ func TestResolveProviderReposUsesProviderRegistryForGitLab(t *testing.T) {
 		host: "gitlab.com",
 	})
 
-	repos := resolveProviderRepos(t.Context(), cfg, registry, nil, nil, nil, nil)
+	repos := resolveProviderRepos(t.Context(), cfg, registry, nil, nil, nil, nil, false)
 
 	assert.Equal([]ghclient.RepoRef{{
 		Platform:           platform.KindGitLab,
@@ -1451,7 +1457,7 @@ func TestStartupFallbackKeepsPersistedGlobMatchesInAPIs(t *testing.T) {
 		mustProviderRegistry(t, map[string]ghclient.Client{"github.com": client}),
 		database,
 		nil,
-		nil, nil,
+		nil, nil, false,
 	)
 	syncer := ghclient.NewSyncer(
 		map[string]ghclient.Client{"github.com": client},

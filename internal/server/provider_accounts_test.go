@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -78,9 +79,30 @@ func TestConnectAccountAppliesCloneHTTPPolicy(t *testing.T) {
 	require.True(t, clones.AllowsInsecureHTTP("gitea", "git.example.org"))
 }
 
+type contendedProviderAccountLock struct {
+	mu        *sync.Mutex
+	contended chan struct{}
+}
+
+func (l *contendedProviderAccountLock) Lock() {
+	if l.mu.TryLock() {
+		return
+	}
+	l.contended <- struct{}{}
+	l.mu.Lock()
+}
+
+func (l *contendedProviderAccountLock) Unlock() { l.mu.Unlock() }
+
 func TestConcurrentAccountConnectionsPreserveBothHosts(t *testing.T) {
 	srv, _, cfgPath, syncer := setupTestServerWithConfig(t)
+	require.Same(t, &srv.configReloadMu, srv.accountsAPI.Lock)
+	lock := &contendedProviderAccountLock{mu: &srv.configReloadMu, contended: make(chan struct{}, 1)}
+	srv.accountsAPI.Lock = lock
 	started, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	defer unblock()
 	srv.SetProviderAccountConnector(func(context.Context, *config.Config, string, string, string) (string, error) { return "user", nil }, func(_ context.Context, _ *config.Config, kind, host string) error {
 		if host == "one.example.org" {
 			close(started)
@@ -106,7 +128,13 @@ func TestConcurrentAccountConnectionsPreserveBothHosts(t *testing.T) {
 		require.FailNow(t, "first host did not start")
 	}
 	go connect("two.example.org")
-	close(release)
+	select {
+	case <-lock.contended:
+	case <-time.After(10 * time.Second):
+		stacktest.Dump(t)
+		require.FailNow(t, "second connection did not contend on the config reload lock")
+	}
+	unblock()
 	for range 2 {
 		select {
 		case code := <-results:

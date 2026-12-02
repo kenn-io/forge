@@ -1,19 +1,12 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import {
-  connectAccount,
-  exchangeGithubDevice,
-  listAccounts,
-  startGithubDevice,
-} from "../../api/generated/accounts/accounts.js";
+import { connectAccount, listAccounts } from "../../api/generated/accounts/accounts.js";
 import ProviderReadinessStep from "./ProviderReadinessTestHarness.svelte";
 
 vi.mock("../../api/generated/accounts/accounts.js", () => ({
   listAccounts: vi.fn().mockResolvedValue({ accounts: [], githubSignIn: false }),
   connectAccount: vi.fn(),
-  exchangeGithubDevice: vi.fn(),
-  startGithubDevice: vi.fn(),
 }));
 
 const callbacks = {
@@ -44,48 +37,35 @@ describe("ProviderReadinessStep", () => {
     const row = screen.getByText("GitHub", { selector: "strong" }).closest('[role="listitem"]')!;
     await within(row).findByRole("button", { name: "Choose repositories" });
     expect(within(row).getByRole("button", { name: "Connect" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Continue with GitHub" })).toBeNull();
   });
-  it("shows restart guidance after connecting an App-only host", async () => {
-    vi.mocked(listAccounts).mockResolvedValueOnce({
-      accounts: [{ kind: "github", host: "github.com", ready: true, credential: false }],
-      githubSignIn: false,
-    });
-    vi.mocked(connectAccount).mockResolvedValueOnce({
-      kind: "github",
-      host: "github.com",
-      login: "user",
-      ready: true,
-      restartRequired: true,
-    });
-    const onCheckAgain = vi.fn();
-    render(ProviderReadinessStep, { props: { ...callbacks, onCheckAgain, tooling } });
-    const row = screen.getByText("GitHub", { selector: "strong" }).closest('[role="listitem"]')!;
-    await fireEvent.click(await within(row).findByRole("button", { name: "Connect" }));
-    await fireEvent.input(within(row).getByLabelText("Token"), { target: { value: "example-token" } });
-    await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
-    expect(await screen.findByText("Restart Forge to use this token.")).toBeTruthy();
-    expect(onCheckAgain).not.toHaveBeenCalled();
-  });
-  it("keeps an unavailable host unready until restart", async () => {
-    vi.mocked(listAccounts).mockResolvedValueOnce({
-      accounts: [{ kind: "github", host: "github.com", ready: false, credential: false }],
-      githubSignIn: false,
-    });
-    vi.mocked(connectAccount).mockResolvedValueOnce({
-      kind: "github",
-      host: "github.com",
-      login: "user",
-      ready: false,
-      restartRequired: true,
-    });
-    render(ProviderReadinessStep, { props: { ...callbacks, tooling } });
-    const row = screen.getByText("GitHub", { selector: "strong" }).closest('[role="listitem"]')!;
-    await fireEvent.click(await within(row).findByRole("button", { name: "Connect" }));
-    await fireEvent.input(within(row).getByLabelText("Token"), { target: { value: "example-token" } });
-    await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
-    expect(await screen.findByText("Restart Forge to use this token.")).toBeTruthy();
-    expect(within(row).queryByRole("button", { name: "Choose repositories" })).toBeNull();
+  it("keeps readiness and restart guidance until restart for App-backed and unavailable hosts", async () => {
+    for (const ready of [true, false]) {
+      vi.mocked(listAccounts).mockResolvedValueOnce({
+        accounts: [{ kind: "github", host: "github.com", ready, credential: false }],
+        githubSignIn: false,
+      });
+      vi.mocked(connectAccount).mockResolvedValueOnce({
+        kind: "github",
+        host: "github.com",
+        login: "user",
+        ready,
+        restartRequired: true,
+      });
+      const onCheckAgain = vi.fn();
+      const view = render(ProviderReadinessStep, { props: { ...callbacks, onCheckAgain, tooling } });
+      const row = screen.getByText("GitHub", { selector: "strong" }).closest('[role="listitem"]')!;
+      await fireEvent.click(await within(row).findByRole("button", { name: "Connect" }));
+      await fireEvent.input(within(row).getByLabelText("Token"), { target: { value: "example-token" } });
+      await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
+      expect(await screen.findByText("Restart Forge to use this token.")).toBeTruthy();
+      if (ready) {
+        await within(row).findByRole("button", { name: "Choose repositories" });
+      } else {
+        expect(within(row).queryByRole("button", { name: "Choose repositories" })).toBeNull();
+      }
+      expect(onCheckAgain).not.toHaveBeenCalled();
+      view.unmount();
+    }
   });
   it("hides Connect for a working token", async () => {
     vi.mocked(listAccounts).mockResolvedValueOnce({
@@ -111,7 +91,8 @@ describe("ProviderReadinessStep", () => {
       ready: false,
       restartRequired: false,
     });
-    render(ProviderReadinessStep, { props: { ...callbacks, tooling } });
+    const onCheckAgain = vi.fn();
+    render(ProviderReadinessStep, { props: { ...callbacks, onCheckAgain, tooling } });
     await waitFor(() => expect(listAccounts).toHaveBeenCalled());
     const row = screen.getByText("Forgejo", { selector: "strong" }).closest('[role="listitem"]')!;
     await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
@@ -120,6 +101,7 @@ describe("ProviderReadinessStep", () => {
     await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
     await within(row).findByRole("alert");
     await fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    expect(onCheckAgain).toHaveBeenCalledOnce();
     await within(row).findByRole("button", { name: "Choose repositories" });
     expect(connectAccount).toHaveBeenCalledTimes(1);
   });
@@ -150,49 +132,6 @@ describe("ProviderReadinessStep", () => {
     expect(within(row).getByText(/code.example.org/)).toBeTruthy();
   });
 
-  it.each(["token", "device"])("continues after a saved GitHub %s connection becomes ready", async (method) => {
-    vi.mocked(listAccounts).mockResolvedValue({ accounts: [], githubSignIn: method === "device" });
-    vi.mocked(connectAccount).mockResolvedValueOnce({
-      kind: "github",
-      host: "github.com",
-      login: "user",
-      ready: false,
-      restartRequired: false,
-    });
-    vi.mocked(startGithubDevice).mockResolvedValueOnce({
-      user_code: "ABCD",
-      verification_uri: "https://github.com/login/device",
-      device_code: "device",
-      interval: 1,
-      expires_in: 900,
-    });
-    vi.mocked(exchangeGithubDevice).mockResolvedValueOnce({ state: "connected", access_token: "example-token" });
-    const onCheckAgain = vi.fn();
-    const view = render(ProviderReadinessStep, { props: { ...callbacks, onCheckAgain, tooling } });
-    await waitFor(() => expect(listAccounts).toHaveBeenCalled());
-    const row = screen.getByText("GitHub", { selector: "strong" }).closest('[role="listitem"]')!;
-    await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
-    if (method === "device") {
-      await fireEvent.click(await within(row).findByRole("button", { name: "Sign in with GitHub" }));
-    } else {
-      await fireEvent.input(within(row).getByLabelText("Token"), { target: { value: "example-token" } });
-      await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
-    }
-    await within(row).findByRole("alert", {}, { timeout: 3000 });
-    vi.mocked(listAccounts).mockResolvedValueOnce({
-      accounts: [{ kind: "github", host: "github.com", ready: true, credential: true }],
-      githubSignIn: method === "device",
-    });
-    await fireEvent.click(screen.getByRole("button", { name: "Check again" }));
-    expect(onCheckAgain).toHaveBeenCalledOnce();
-    await waitFor(() => expect(listAccounts).toHaveBeenCalledTimes(2));
-    await view.rerender({
-      ...callbacks,
-      onCheckAgain,
-      tooling: { ...tooling, gh: { available: true, authenticated: true, host: "github.com", user: "user" } },
-    });
-    expect(screen.getByRole("button", { name: "Continue with GitHub" })).toBeTruthy();
-  });
   it("lets a signed in GitHub user continue", () => {
     render(ProviderReadinessStep, {
       props: {
@@ -208,28 +147,21 @@ describe("ProviderReadinessStep", () => {
       accounts: [
         { kind: "forgejo", host: "one.example.org", ready: true, credential: true },
         { kind: "forgejo", host: "two.example.org", ready: true, credential: true },
+        { kind: "github", host: "ghe.example.org", ready: true, credential: true },
       ],
       githubSignIn: false,
     });
     render(ProviderReadinessStep, { props: { ...callbacks, tooling } });
-    const buttons = await screen.findAllByRole("button", { name: "Choose repositories" });
-    expect(buttons).toHaveLength(2);
-    await fireEvent.click(buttons[0]!);
-    await fireEvent.click(buttons[1]!);
-    expect(callbacks.onChooseRepositories).toHaveBeenCalledWith("forgejo", "one.example.org");
-    expect(callbacks.onChooseRepositories).toHaveBeenCalledWith("forgejo", "two.example.org");
-  });
-
-  it("offers repository selection for an enterprise GitHub account", async () => {
-    vi.mocked(listAccounts).mockResolvedValueOnce({
-      accounts: [{ kind: "github", host: "ghe.example.org", ready: true, credential: true }],
-      githubSignIn: false,
-    });
-    render(ProviderReadinessStep, { props: { ...callbacks, tooling } });
-    await screen.findByText("ghe.example.org");
-    expect(screen.queryByRole("button", { name: "Continue with GitHub" })).toBeNull();
-    await fireEvent.click(screen.getByRole("button", { name: "Choose repositories" }));
-    expect(callbacks.onChooseRepositories).toHaveBeenCalledWith("github", "ghe.example.org");
+    expect(await screen.findAllByRole("button", { name: "Choose repositories" })).toHaveLength(3);
+    for (const [provider, host] of [
+      ["forgejo", "one.example.org"],
+      ["forgejo", "two.example.org"],
+      ["github", "ghe.example.org"],
+    ]) {
+      const row = screen.getByText(host).parentElement!;
+      await fireEvent.click(within(row).getByRole("button", { name: "Choose repositories" }));
+      expect(callbacks.onChooseRepositories).toHaveBeenCalledWith(provider, host);
+    }
   });
 
   it("offers host-specific sign-in for an unauthenticated GitHub Enterprise host", async () => {

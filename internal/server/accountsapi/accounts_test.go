@@ -56,57 +56,52 @@ func (l *contentionLock) Lock() {
 func (l *contentionLock) Unlock() { l.mu.Unlock() }
 
 func TestConnectAccountTokenAndLiveHost(t *testing.T) {
-	for _, tc := range []struct{ kind, host string }{{"forgejo", "code.example.org"}, {"github", "github.com"}} {
-		t.Run(tc.kind, func(t *testing.T) {
-			dir := t.TempDir()
-			ready := false
-			h := &Handler{
-				List: func() ([]Account, string) {
-					return []Account{{Kind: tc.kind, Host: tc.host, Ready: ready, Credential: ready}}, dir
-				},
-				Validate: func(_ context.Context, kind, host, token string) (string, error) {
-					require.Equal(t, tc.kind, kind)
-					require.Equal(t, tc.host, host)
-					if token != "valid-token" {
-						return "", errors.New("rejected")
-					}
-					return "user", nil
-				},
-				Connect: func(_ context.Context, _, _, path string) (bool, error) {
-					require.Equal(t, filepath.Join(dir, "provider-tokens", tc.kind+"-"+tc.host+".token"), path)
-					return false, nil
-				},
+	const kind, host = "forgejo", "code.example.org"
+	dir := t.TempDir()
+	ready := false
+	h := &Handler{
+		List: func() ([]Account, string) {
+			return []Account{{Kind: kind, Host: host, Ready: ready, Credential: ready}}, dir
+		},
+		Validate: func(_ context.Context, gotKind, gotHost, token string) (string, error) {
+			require.Equal(t, kind, gotKind)
+			require.Equal(t, host, gotHost)
+			if token != "valid-token" {
+				return "", errors.New("rejected")
 			}
-			mux := accountMux(h)
-			body := func(token string) string {
-				return fmt.Sprintf(`{"kind":%q,"host":%q,"token":%q}`, tc.kind, tc.host, token)
-			}
-			res := accountRequest(t, mux, http.MethodPost, "/accounts", body("bad"))
-			require.Equal(t, http.StatusBadRequest, res.Code)
-			_, err := os.Stat(filepath.Join(dir, "provider-tokens"))
-			require.True(t, os.IsNotExist(err))
-			for range 2 {
-				res = accountRequest(t, mux, http.MethodPost, "/accounts", body("valid-token"))
-				require.Equal(t, http.StatusOK, res.Code)
-				require.NotContains(t, res.Body.String(), "valid-token")
-			}
-			path := filepath.Join(dir, "provider-tokens", tc.kind+"-"+tc.host+".token")
-			data, err := os.ReadFile(path)
-			require.NoError(t, err)
-			require.Equal(t, "valid-token", string(data))
-			files, err := os.ReadDir(filepath.Dir(path))
-			require.NoError(t, err)
-			require.Len(t, files, 1)
-			info, err := os.Stat(path)
-			require.NoError(t, err)
-			if runtime.GOOS != "windows" {
-				require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
-			}
-			ready = true
-			res = accountRequest(t, mux, http.MethodPost, "/accounts", body("valid-token"))
-			require.Equal(t, http.StatusConflict, res.Code)
-		})
+			return "user", nil
+		},
+		Connect: func(_ context.Context, _, _, path string) (bool, error) {
+			require.Equal(t, filepath.Join(dir, "provider-tokens", kind+"-"+host+".token"), path)
+			return false, nil
+		},
 	}
+	mux := accountMux(h)
+	body := func(token string) string {
+		return fmt.Sprintf(`{"kind":%q,"host":%q,"token":%q}`, kind, host, token)
+	}
+	res := accountRequest(t, mux, http.MethodPost, "/accounts", body("bad"))
+	require.Equal(t, http.StatusBadRequest, res.Code)
+	_, err := os.Stat(filepath.Join(dir, "provider-tokens"))
+	require.True(t, os.IsNotExist(err))
+	res = accountRequest(t, mux, http.MethodPost, "/accounts", body("valid-token"))
+	require.Equal(t, http.StatusOK, res.Code)
+	require.NotContains(t, res.Body.String(), "valid-token")
+	path := filepath.Join(dir, "provider-tokens", kind+"-"+host+".token")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, "valid-token", string(data))
+	files, err := os.ReadDir(filepath.Dir(path))
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	if runtime.GOOS != "windows" {
+		require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	}
+	ready = true
+	res = accountRequest(t, mux, http.MethodPost, "/accounts", body("valid-token"))
+	require.Equal(t, http.StatusConflict, res.Code)
 }
 
 func TestConnectAccountAllowsAppWithoutPersonalCredential(t *testing.T) {

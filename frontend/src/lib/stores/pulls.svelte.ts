@@ -521,7 +521,14 @@ export function createPullsStore(opts: PullsStoreOptions) {
       return member && !isRead(member) ? { member } : {};
     }
     const group = repoReads.get(pullRepoKey(current));
-    if (grouped && group?.rows.length === 1 && group.rows[0]?.ID === current.ID && !group.complete && !listRows.some((pr) => pr.ID === current.ID)) return { member: current };
+    if (
+      grouped &&
+      group?.rows.length === 1 &&
+      group.rows[0]?.ID === current.ID &&
+      !group.complete &&
+      !listRows.some((pr) => pr.ID === current.ID)
+    )
+      return { member: current };
     if (idx + step < 0) return undefined;
     const adjacent = list[idx + step];
     const sameGroup = adjacent !== undefined && (!grouped || pullRepoKey(current) === pullRepoKey(adjacent));

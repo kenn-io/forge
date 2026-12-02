@@ -248,6 +248,171 @@ test.describe("threaded activity columns", () => {
     expect(await row.locator(".cell--author").evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(false);
   });
 
+  for (const [width, grouping] of [
+    [280, "flat"],
+    [360, "flat"],
+    [360, "byRepo"],
+  ] as const) {
+    test(`a narrow threaded rail at ${width}px (${grouping}) stacks each row into two readable lines`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await mockSettings(page);
+      const longRepo = {
+        ...REPO,
+        name: "a-very-long-repository-name",
+        repo_path: "acme/a-very-long-repository-name",
+        private: true,
+      };
+      const title = "Improve cache refresh across repositories and background tasks";
+      await mockActivity(page, [
+        {
+          ...itemEvent({
+            id: "evt-narrow",
+            number: 1200,
+            type: "comment",
+            author: "author-with-a-very-long-username",
+            authorName: "Author Long",
+            itemAuthor: "author-with-a-very-long-username",
+            createdAt: "2026-04-27T12:00:00Z",
+            title,
+          }),
+          repo_name: longRepo.name,
+          repo: longRepo,
+        },
+        branchCommit({
+          id: "cmt-narrow",
+          author: "carol",
+          authorName: "Carol Committer",
+          createdAt: "2026-04-27T11:00:00Z",
+          bodyPreview: "Refresh cache warmer",
+          sha: "abcdef0123456789abcdef0123456789abcdef01",
+        }),
+      ]);
+      await page.addInitScript(
+        ({ w, g }) => {
+          localStorage.setItem("kenn-forge:groupingMode", g);
+          localStorage.setItem("kenn-forge-activity-pane-width", String(w));
+        },
+        { w: width, g: grouping },
+      );
+      await page.goto("/?view=threaded");
+
+      const row = page.locator(".item-row:not(.branch-activity-row)").first();
+      await row.click();
+      const view = page.locator(".threaded-view");
+      await expect.poll(async () => Math.round((await view.boundingBox())!.width)).toBe(width);
+      await page.evaluate(() => document.fonts.ready);
+
+      await expect(page.locator(".item-table-headers")).toBeHidden();
+      expect(await view.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+
+      const titleBox = (await row.locator(".cell--title").boundingBox())!;
+      const itemTitleBox = (await row.locator(".item-title").boundingBox())!;
+      const caretBox = (await row.locator(".cell--caret").boundingBox())!;
+      const timeBox = (await row.locator(".cell--time").boundingBox())!;
+      const typeBox = (await row.locator(".cell--type").boundingBox())!;
+      const authorBox = (await row.locator(".cell--author").boundingBox())!;
+      const linkBox = (await row.locator(".cell--link").boundingBox())!;
+
+      // Line 1: caret, title, and time sit on one horizontal line with a readable title.
+      expect(itemTitleBox.width).toBeGreaterThanOrEqual(100);
+      expect(titleBox.height).toBeLessThanOrEqual(24);
+      const line1Mid = titleBox.y + titleBox.height / 2;
+      expect(caretBox.y).toBeLessThan(line1Mid);
+      expect(caretBox.y + caretBox.height).toBeGreaterThan(line1Mid);
+      expect(timeBox.y).toBeLessThan(line1Mid);
+      expect(timeBox.y + timeBox.height).toBeGreaterThan(line1Mid);
+      expect(titleBox.x).toBeGreaterThanOrEqual(caretBox.x + caretBox.width + 4);
+      expect(timeBox.x).toBeGreaterThanOrEqual(titleBox.x + titleBox.width + 4);
+      expect(timeBox.x + timeBox.width).toBeLessThanOrEqual(width);
+
+      // Line 2: type, optional repo, author, and link sit below line 1 without colliding.
+      expect(typeBox.y).toBeGreaterThanOrEqual(titleBox.y + titleBox.height);
+      const line2Mid = typeBox.y + typeBox.height / 2;
+      for (const [name, box] of [
+        ["author", authorBox],
+        ["link", linkBox],
+      ] as const) {
+        expect(box.width, name).toBeGreaterThan(0);
+        expect(box.y, name).toBeLessThan(line2Mid);
+        expect(box.y + box.height, name).toBeGreaterThan(line2Mid);
+        expect(box.x + box.width, name).toBeLessThanOrEqual(width);
+      }
+      if (grouping === "flat") {
+        const repoBox = (await row.locator(".cell--repo").boundingBox())!;
+        expect(repoBox.width).toBeGreaterThan(40);
+        expect(repoBox.x).toBeGreaterThanOrEqual(typeBox.x + typeBox.width + 4);
+        expect(authorBox.x).toBeGreaterThanOrEqual(repoBox.x + repoBox.width + 4);
+      } else {
+        expect(authorBox.x).toBeGreaterThanOrEqual(typeBox.x + typeBox.width + 4);
+      }
+      expect(linkBox.x).toBeGreaterThanOrEqual(authorBox.x + authorBox.width + 4);
+
+      // Expanding a thread keeps its event row inside the narrow rail too.
+      await row.locator(".thread-caret").click();
+      const eventRow = page.locator(".event-row").first();
+      await expect(eventRow).toBeVisible();
+      const eventTimeBox = (await eventRow.locator(".event-time").boundingBox())!;
+      expect(eventTimeBox.x + eventTimeBox.width).toBeLessThanOrEqual(width);
+    });
+  }
+
+  test("at 480px the threaded rail returns to one-line columns and keeps the title visible", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await mockSettings(page);
+    const longRepo = {
+      ...REPO,
+      name: "a-very-long-repository-name",
+      repo_path: "acme/a-very-long-repository-name",
+      private: true,
+    };
+    const title = "Improve cache refresh across repositories and background tasks";
+    await mockActivity(page, [
+      {
+        ...itemEvent({
+          id: "evt-480",
+          number: 1200,
+          type: "new_pr",
+          author: "author-with-a-very-long-username",
+          authorName: "Author Long",
+          itemAuthor: "author-with-a-very-long-username",
+          createdAt: "2026-04-27T12:00:00Z",
+          title,
+        }),
+        repo_name: longRepo.name,
+        repo: longRepo,
+      },
+    ]);
+    await page.addInitScript(() => {
+      localStorage.setItem("kenn-forge:groupingMode", "flat");
+      localStorage.setItem("kenn-forge-activity-pane-width", "480");
+    });
+    await page.goto("/?view=threaded");
+
+    const row = page.locator(".item-row").filter({ hasText: title });
+    await row.click();
+    const view = page.locator(".threaded-view");
+    await expect.poll(async () => Math.round((await view.boundingBox())!.width)).toBe(480);
+    await page.evaluate(() => document.fonts.ready);
+
+    await expect(page.locator(".item-table-headers")).toBeVisible();
+    expect(await view.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+
+    const titleBox = (await row.locator(".cell--title").boundingBox())!;
+    const itemTitleBox = (await row.locator(".item-title").boundingBox())!;
+    expect(titleBox.width).toBeGreaterThanOrEqual(140);
+    expect(titleBox.height).toBeLessThanOrEqual(24);
+    expect(itemTitleBox.width).toBeGreaterThanOrEqual(80);
+    const titleMid = titleBox.y + titleBox.height / 2;
+    for (const cell of [".cell--type", ".cell--repo", ".cell--author", ".cell--time", ".cell--link"]) {
+      const box = (await row.locator(cell).boundingBox())!;
+      expect(box.y, cell).toBeLessThan(titleMid);
+      expect(box.y + box.height, cell).toBeGreaterThan(titleMid);
+      expect(box.x + box.width, cell).toBeLessThanOrEqual(480);
+    }
+  });
+
   test("dragging the rail restyles the rail, not every row in it", async ({ page, browser, browserName }) => {
     // Chromium's trace counts the elements each style pass touches.
     test.skip(browserName !== "chromium", "style recalculation counts come from Chromium tracing");

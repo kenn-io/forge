@@ -90,7 +90,7 @@
 {#if author !== undefined}
   <span class="cell cell--author col-author">{author}</span>
 {/if}
-<span class="cell cell--title">
+<span class={["cell cell--title", status && "cell--title--wrappable"]}>
   {#if state}
     <ItemStateChip {state} />
   {/if}
@@ -161,15 +161,21 @@
     color: var(--text-secondary);
   }
 
-  /* A stack member indents its item, leaving the other columns in line. A status too wide
-     for the row moves under the title rather than being cut. */
+  /* A stack member indents its item, leaving the other columns in line. When a row
+     carries status indicators, a status too wide for the row moves under the title
+     rather than being cut; rows without status stay single-line so narrow columns
+     never double their height. */
   .cell--title {
     display: inline-flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
     gap: 6px;
     row-gap: var(--space-1);
     padding-inline-start: var(--item-table-indent, 0px);
+  }
+
+  .cell--title--wrappable {
+    flex-wrap: wrap;
   }
 
   .item-ref {

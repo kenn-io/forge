@@ -177,3 +177,101 @@ test("compact Filters stays content-sized when the Activity pane is wide", async
   expect(metrics.filtersWidth).toBeGreaterThanOrEqual(metrics.triggerScrollWidth);
   expect(metrics.collapseRight).toBeLessThan(metrics.controlsRight - 200);
 });
+
+for (const [width, expectLabelVisible, expectDetailVisible] of [
+  [280, false, false],
+  [360, true, false],
+  [421, true, true],
+] as const) {
+  test(`compact Filters stays single-line without overlapping the collapse button at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await mockActivity(page);
+    await page.route("**/api/v1/settings", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ...defaultSettings,
+          repos: [
+            {
+              provider: "github",
+              platform_host: "github.com",
+              owner: "acme",
+              name: "widgets",
+              repo_path: "acme/widgets",
+              is_glob: false,
+              matched_repo_count: 1,
+            },
+          ],
+          activity: {
+            ...defaultSettings.activity,
+            view_mode: "threaded",
+            time_range: "90d",
+            collapse_threads: false,
+            hide_closed: true,
+            hide_bots: true,
+            hide_drafts: true,
+            hide_default_branch: true,
+          },
+          terminal: {
+            ...defaultSettings.terminal,
+            font_size: 14,
+          },
+        }),
+      });
+    });
+    await page.addInitScript((w) => {
+      localStorage.setItem("kenn-forge-activity-pane-width", String(w));
+    }, width);
+    await page.goto("/?view=threaded&range=90d");
+
+    await page.locator(".item-row").first().locator(".item-title").click();
+    await expect(page.locator(".activity-feed--compact")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Filters", exact: true })).toBeVisible();
+    await expect(page.locator(".filters-wrap .kit-filter-dropdown__badge")).toHaveText("4");
+    await page.evaluate(() => document.fonts.ready);
+
+    const metrics = await page.locator(".activity-feed--compact .controls-bar").evaluate((controls) => {
+      const bounds = controls.getBoundingClientRect();
+      const filterBtn = controls.querySelector<HTMLElement>(".filters-wrap .kit-filter-dropdown__btn")!;
+      const label = filterBtn.querySelector<HTMLElement>(".kit-filter-dropdown__trigger-label")!;
+      const detail = filterBtn.querySelector<HTMLElement>(".kit-filter-dropdown__trigger-detail")!;
+      const collapseBtn = controls.querySelector<HTMLElement>(".collapse-all-btn")!;
+      const filterRect = filterBtn.getBoundingClientRect();
+      const collapseRect = collapseBtn.getBoundingClientRect();
+      const childTops = [...controls.children].map((child) => Math.round(child.getBoundingClientRect().top));
+      return {
+        controlsLeft: bounds.left,
+        controlsRight: bounds.right,
+        controlsOverflow: controls.scrollWidth > controls.clientWidth,
+        rowTops: [...new Set(childTops)],
+        filterHeight: filterRect.height,
+        filterRight: filterRect.right,
+        filterOverflow: filterBtn.scrollWidth > filterBtn.clientWidth,
+        labelVisible: getComputedStyle(label).display !== "none",
+        labelOverflow: label.scrollWidth > label.clientWidth,
+        detailVisible: getComputedStyle(detail).display !== "none",
+        detailHeight: detail.getBoundingClientRect().height,
+        collapseLeft: collapseRect.left,
+        collapseRight: collapseRect.right,
+        collapseHeight: collapseRect.height,
+      };
+    });
+
+    expect(metrics.controlsOverflow).toBe(false);
+    expect(metrics.rowTops).toHaveLength(2);
+    expect(metrics.filterOverflow).toBe(false);
+    expect(metrics.filterHeight).toBeLessThanOrEqual(30);
+    expect(metrics.collapseHeight).toBeLessThanOrEqual(30);
+    expect(metrics.filterRight).toBeLessThan(metrics.collapseLeft);
+    expect(metrics.collapseRight).toBeLessThanOrEqual(metrics.controlsRight);
+    expect(metrics.labelVisible).toBe(expectLabelVisible);
+    if (expectLabelVisible) {
+      expect(metrics.labelOverflow).toBe(false);
+    }
+    expect(metrics.detailVisible).toBe(expectDetailVisible);
+    if (expectDetailVisible) {
+      expect(metrics.detailHeight).toBeLessThanOrEqual(20);
+    }
+  });
+}

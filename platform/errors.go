@@ -64,7 +64,7 @@ const (
 // configuration change.
 func Unreachable(err error) bool {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) ||
-		errors.Is(err, io.ErrUnexpectedEOF) || http2StreamReset(err) {
+		errors.Is(err, io.ErrUnexpectedEOF) || http2StreamReset(err) || http2GoAway(err) {
 		return true
 	}
 	if _, ok := errors.AsType[*net.OpError](err); ok {
@@ -82,6 +82,18 @@ func Unreachable(err error) bool {
 func http2StreamReset(err error) bool {
 	_, ok := errors.AsType[http2.StreamError](err)
 	return ok
+}
+
+// net/http does not expose its HTTP/2 GOAWAY error or convert it to the x/net type.
+func http2GoAway(err error) bool {
+	for err != nil {
+		t := reflect.TypeOf(err)
+		if t.Name() == "GoAwayError" && (t.PkgPath() == "net/http/internal/http2" || t.PkgPath() == "golang.org/x/net/http2") {
+			return true
+		}
+		err = errors.Unwrap(err)
+	}
+	return false
 }
 
 // tlsConfigFailure reports a TLS alert or certificate verification failure,

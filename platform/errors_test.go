@@ -1,15 +1,39 @@
 package platform
 
 import (
+	"context"
 	"crypto/tls"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"golang.org/x/net/http2"
 )
+
+func TestUnreachableRecognizesHTTP2GoAway(t *testing.T) {
+	type connKey struct{}
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		conn := r.Context().Value(connKey{}).(net.Conn)
+		_ = http2.NewFramer(conn, conn).WriteGoAway(1, http2.ErrCodeInternal, nil)
+		_ = conn.Close()
+	}))
+	server.Config.ConnContext = func(ctx context.Context, conn net.Conn) context.Context {
+		return context.WithValue(ctx, connKey{}, conn)
+	}
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	defer server.Close()
+	resp, err := server.Client().Get(server.URL)
+	if resp != nil {
+		defer resp.Body.Close()
+	}
+	require.Error(t, err)
+	require.True(t, Unreachable(err), "HTTP/2 GOAWAY error: %T: %v", err, err)
+}
 
 func TestUnreachableRecognizesHTTP2StreamReset(t *testing.T) {
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {

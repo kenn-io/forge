@@ -43,7 +43,7 @@ func (s *Syncer) reconcileArchivedRepos(
 			live = append(live, repo)
 			continue
 		}
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || hostTimedOut(ctx, repo) {
 			skipped = append(skipped, repo.Owner+"/"+repo.Name)
 			continue
 		}
@@ -56,7 +56,6 @@ func (s *Syncer) reconcileArchivedRepos(
 			skipped = append(skipped, repo.Owner+"/"+repo.Name)
 			continue
 		}
-		// Each repository keeps its own timeout record.
 		resolved, repoID, snapshot, err := s.reconcileRepoIdentityObservation(withDrainRepoTimeout(ctx, repo), repo, true)
 		if err != nil {
 			slog.Debug("archived repo metadata refresh failed",

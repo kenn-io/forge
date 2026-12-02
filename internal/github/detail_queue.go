@@ -56,12 +56,8 @@ func (s *Syncer) drainDetailQueue(
 		if !ok || repo.Archived {
 			continue
 		}
-		repoCtx := withDrainRepoTimeout(withUserRefreshForRepo(ctx, repo), repo)
-		if first, ok := repoCtx.Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error]); ok {
-			if timeout := first.Load(); timeout != nil {
-				recordRepoResponseTimeout(repoCtx, *timeout)
-				continue
-			}
+		if first, ok := withDrainRepoTimeout(ctx, repo).Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error]); ok && first.Load() != nil {
+			continue
 		}
 		bucket, err := s.bucketKeyForRepo(repo, false)
 		if err != nil || !eligibleBuckets[bucket] {

@@ -709,6 +709,7 @@ func (s *Syncer) runOnceWithSlot(
 		})
 	}
 
+	var deferred []repoWork
 dispatch:
 	for i, r := range repos {
 		bucket, err := s.bucketKeyForRepo(r, false)
@@ -746,11 +747,26 @@ dispatch:
 			break dispatch
 		}
 		item := repoWork{index: i, repo: r}
+		if hostTimedOut(ctx, r) {
+			deferred = append(deferred, item)
+			continue
+		}
 		select {
 		case work <- item:
 		case <-ctx.Done():
 			canceled.Store(true)
 			break dispatch
+		}
+	}
+	for _, item := range deferred {
+		if ctx.Err() != nil {
+			canceled.Store(true)
+			break
+		}
+		select {
+		case work <- item:
+		case <-ctx.Done():
+			canceled.Store(true)
 		}
 	}
 	close(work)

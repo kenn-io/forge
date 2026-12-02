@@ -400,9 +400,6 @@ func (b *backgroundResponseBody) Read(p []byte) (int, error) {
 }
 
 func recordRepoResponseTimeout(ctx context.Context, err error) {
-	if repo, ok := ctx.Value(drainRepoTimeoutKey{}).(*atomic.Pointer[error]); ok {
-		repo.CompareAndSwap(nil, &err)
-	}
 	if first, ok := ctx.Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error]); ok {
 		first.CompareAndSwap(nil, &err)
 	}

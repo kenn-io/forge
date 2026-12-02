@@ -18,17 +18,6 @@ import (
 	"go.kenn.io/forge/platform/gitlab"
 )
 
-func TestDrainTimeoutIsPerRepo(t *testing.T) {
-	ctx := withDrainTimeouts(t.Context())
-	a := RepoRef{Owner: "acme", Name: "a", PlatformHost: "github.com"}
-	b := RepoRef{Owner: "acme", Name: "b", PlatformHost: "github.com"}
-	other := RepoRef{Owner: "acme", Name: "c", PlatformHost: "other.example.com"}
-	recordRepoResponseTimeout(withDrainRepoTimeout(ctx, a), context.DeadlineExceeded)
-	require.True(t, repoTimedOut(withDrainRepoTimeout(ctx, a), context.DeadlineExceeded))
-	require.False(t, repoTimedOut(withDrainRepoTimeout(ctx, b), context.DeadlineExceeded), "a sibling is still sent")
-	require.False(t, repoTimedOut(withDrainRepoTimeout(ctx, other), context.DeadlineExceeded))
-}
-
 func TestDrainFreshnessProbeRecordsTimeout(t *testing.T) { //nolint:paralleltest // Changes the background timeout.
 	shortenBackgroundResponseTimeout(t)
 	release := make(chan struct{})
@@ -180,7 +169,7 @@ func testProviderTimeout(t *testing.T, mode string, parallelism int) {
 
 func TestRunOnceReportsProviderTimeouts(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.
 	shortenBackgroundResponseTimeout(t)
-	for _, mode := range []string{"identity", "optional", "detail", "comment", "archived"} {
+	for _, mode := range []string{"optional", "detail", "comment", "archived"} {
 		t.Run(mode, func(t *testing.T) {
 			testProviderTimeout(t, mode, 2)
 		})
@@ -190,6 +179,131 @@ func TestRunOnceReportsProviderTimeouts(t *testing.T) { //nolint:paralleltest //
 func TestRunOnceTimeoutDoesNotBlockHealthyRepoOnSameHost(t *testing.T) { //nolint:paralleltest // Changes the background timeout.
 	shortenBackgroundResponseTimeout(t)
 	testProviderTimeout(t, "identity", 1)
+}
+
+func TestRunOnceSilentHostDoesNotHoldWorkersFromHealthyHost(t *testing.T) { //nolint:paralleltest // Changes the background timeout.
+	shortenBackgroundResponseTimeout(t)
+	var stall atomic.Bool
+	stall.Store(true)
+	var exited, atHealthy, healthySame atomic.Int32
+	atHealthy.Store(-1)
+	var calls [6]atomic.Int32
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		for i := range calls {
+			if p == fmt.Sprintf("/api/v3/repos/acme/silent%d", i) {
+				calls[i].Add(1)
+				if stall.Load() {
+					select {
+					case <-r.Context().Done():
+					case <-release:
+					}
+					exited.Add(1)
+					return
+				}
+				_, _ = fmt.Fprintf(w, `{"id":%d,"name":"silent%d","owner":{"login":"acme"}}`, i+10, i)
+				return
+			}
+		}
+		switch p {
+		case "/api/v3/repos/acme/other", "/api/v3/repositories/2":
+			atHealthy.CompareAndSwap(-1, exited.Load())
+			_, _ = w.Write([]byte(`{"id":2,"name":"other","owner":{"login":"acme"}}`))
+		case "/api/v3/repos/acme/healthy", "/api/v3/repositories/3":
+			healthySame.Add(1)
+			_, _ = w.Write([]byte(`{"id":3,"name":"healthy","owner":{"login":"acme"}}`))
+		default:
+			_, _ = w.Write([]byte(`[]`))
+		}
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(func() { close(release) })
+	client, err := NewClient(testTokenSource("token"), "github.com", nil, nil, WithBaseURLForTesting(server.URL))
+	require.NoError(t, err)
+	otherClient, err := NewClient(testTokenSource("token"), "other.example.com", nil, nil, WithBaseURLForTesting(server.URL))
+	require.NoError(t, err)
+	var repos []RepoRef
+	for i := range calls {
+		repos = append(repos, RepoRef{Owner: "acme", Name: fmt.Sprintf("silent%d", i), PlatformHost: "github.com"})
+	}
+	repos = append(repos, RepoRef{Owner: "acme", Name: "other", PlatformHost: "other.example.com"}, RepoRef{Owner: "acme", Name: "healthy", PlatformHost: "github.com"})
+	syncer := NewSyncer(map[string]Client{"github.com": client, "other.example.com": otherClient}, openTestDB(t), nil, repos, time.Minute, nil, testBudget(1000))
+	syncer.SetParallelism(2)
+	var results []RepoSyncResult
+	syncer.SetOnSyncCompleted(func(got []RepoSyncResult) { results = got })
+	t.Cleanup(syncer.Stop)
+	syncer.RunOnce(t.Context())
+	require.GreaterOrEqual(t, atHealthy.Load(), int32(0))
+	require.LessOrEqual(t, atHealthy.Load(), int32(2))
+	require.Positive(t, healthySame.Load())
+	require.Empty(t, results[len(results)-1].Error)
+	require.Len(t, syncer.Status().RepoErrors, 6)
+	for i := range calls {
+		require.Positive(t, calls[i].Load())
+	}
+	stall.Store(false)
+	syncer.RunOnce(t.Context())
+	require.Empty(t, syncer.Status().RepoErrors)
+	for i := range calls {
+		require.Greater(t, calls[i].Load(), int32(1))
+	}
+}
+
+func TestRunOnceArchivedSilentHostCostsOneWait(t *testing.T) { //nolint:paralleltest // Changes the background timeout.
+	shortenBackgroundResponseTimeout(t)
+	var stall atomic.Bool
+	stall.Store(true)
+	var calls [3]atomic.Int32
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for i := range calls {
+			if r.URL.Path == fmt.Sprintf("/api/v3/repos/acme/silent%d", i) {
+				calls[i].Add(1)
+				if stall.Load() {
+					select {
+					case <-r.Context().Done():
+					case <-release:
+					}
+					return
+				}
+				_, _ = fmt.Fprintf(w, `{"id":%d,"name":"silent%d","owner":{"login":"acme"},"archived":true}`, i+10, i)
+				return
+			}
+		}
+		if r.URL.Path == "/api/v3/repos/acme/healthy" || r.URL.Path == "/api/v3/repositories/2" {
+			_, _ = w.Write([]byte(`{"id":2,"name":"healthy","owner":{"login":"acme"}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(func() { close(release) })
+	client, err := NewClient(testTokenSource("token"), "github.com", nil, nil, WithBaseURLForTesting(server.URL))
+	require.NoError(t, err)
+	otherClient, err := NewClient(testTokenSource("token"), "other.example.com", nil, nil, WithBaseURLForTesting(server.URL))
+	require.NoError(t, err)
+	var repos []RepoRef
+	for i := range calls {
+		repos = append(repos, RepoRef{Owner: "acme", Name: fmt.Sprintf("silent%d", i), PlatformHost: "github.com", Archived: true})
+	}
+	repos = append(repos, RepoRef{Owner: "acme", Name: "healthy", PlatformHost: "other.example.com"})
+	syncer := NewSyncer(map[string]Client{"github.com": client, "other.example.com": otherClient}, openTestDB(t), nil, repos, time.Minute, nil, testBudget(1000))
+	syncer.SetParallelism(2)
+	var results []RepoSyncResult
+	syncer.SetOnSyncCompleted(func(got []RepoSyncResult) { results = got })
+	t.Cleanup(syncer.Stop)
+	syncer.RunOnce(t.Context())
+	require.EqualValues(t, 1, calls[0].Load()+calls[1].Load()+calls[2].Load())
+	require.Len(t, syncer.Status().RepoErrors, 1)
+	require.Len(t, results, 1)
+	require.Empty(t, results[0].Error)
+	stall.Store(false)
+	syncer.RunOnce(t.Context())
+	require.Empty(t, syncer.Status().RepoErrors)
+	for i := range calls {
+		require.Positive(t, calls[i].Load())
+	}
 }
 
 func TestManualSyncReleasesSlotAfterProviderTimeout(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.

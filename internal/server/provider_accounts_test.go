@@ -100,12 +100,12 @@ func TestConcurrentAccountConnectionsPreserveBothHosts(t *testing.T) {
 	lock := &contendedProviderAccountLock{mu: &srv.configReloadMu, contended: make(chan struct{}, 1)}
 	srv.accountsAPI.Lock = lock
 	started, release := make(chan struct{}), make(chan struct{})
-	var releaseOnce sync.Once
+	var startedOnce, releaseOnce sync.Once
 	unblock := func() { releaseOnce.Do(func() { close(release) }) }
 	defer unblock()
 	srv.SetProviderAccountConnector(func(context.Context, *config.Config, string, string, string) (string, error) { return "user", nil }, func(_ context.Context, _ *config.Config, kind, host string) error {
 		if host == "one.example.org" {
-			close(started)
+			startedOnce.Do(func() { close(started) })
 			<-release
 		}
 		provider := &serverfake.ApiTestGitLabProvider{Ref: platform.RepoRef{Platform: platform.Kind(kind), Host: host}}

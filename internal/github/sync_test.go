@@ -37,7 +37,6 @@ import (
 	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
-	"go.kenn.io/kit/stacktest"
 )
 
 // testRepoRoutes remembers the route behind every testRepoID so the default
@@ -6946,6 +6945,7 @@ func TestRunWorkerBailsOnCanceledCtx(t *testing.T) {
 		errMu:     &errMu,
 		lastErr:   &lastErr,
 		canceled:  &canceled,
+		total:     3,
 		results:   make([]RepoSyncResult, 3),
 	}
 	syncer.runWorker(ctx, work, state)
@@ -17581,9 +17581,10 @@ func TestSyncerEssentialIdentityReadKeepsArchiveSeedingOptional(t *testing.T) {
 			syncer.SetArchiveService(service)
 
 			if preflight {
-				_, unarchived, err := syncer.refreshArchivedRepo(t.Context(), repos[0])
+				bucket, err := syncer.bucketKeyForRepo(repos[0], false)
 				require.NoError(t, err)
-				assert.False(unarchived)
+				live := syncer.reconcileArchivedRepos(t.Context(), repos, map[string]bool{bucket: true}, nil, nil)
+				assert.Equal(repos[1:], live)
 			} else {
 				require.NoError(t, syncer.syncRepo(t.Context(), repos[0]))
 			}
@@ -23138,41 +23139,3 @@ var (
 	_ platform.RepositoryReader               = (*syncTestReadProvider)(nil)
 	_ platform.RepositoryReader               = (*syncTestRepositoryReadProvider)(nil)
 )
-
-func TestRunOnceStartsLiveSyncWhileArchivedRefreshRuns(t *testing.T) {
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	var releaseOnce sync.Once
-	client := &mockClient{getRepositoryFn: func(ctx context.Context, owner, name string) (*gh.Repository, error) {
-		if name == "frozen" {
-			close(entered)
-			select {
-			case <-release:
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			}
-		}
-		id := testRepoID(owner, name)
-		return &gh.Repository{ID: &id, Name: &name, Owner: &gh.User{Login: &owner}, Archived: new(name == "frozen")}, nil
-	}}
-	repos := []RepoRef{{Owner: "acme", Name: "frozen", Archived: true}, {Owner: "acme", Name: "live"}}
-	syncer := NewSyncer(map[string]Client{"github.com": client}, openTestDB(t), nil, repos, time.Minute, nil, nil)
-	syncer.SetParallelism(2)
-	done := make(chan struct{})
-	ctx, cancel := context.WithCancel(t.Context())
-	go func() { defer close(done); syncer.RunOnce(ctx) }()
-	t.Cleanup(func() {
-		cancel()
-		releaseOnce.Do(func() { close(release) })
-		<-done
-	})
-	select {
-	case <-entered:
-	case <-time.After(10 * time.Second):
-		stacktest.Dump(t)
-		require.FailNow(t, "archived refresh did not start")
-	}
-	require.Eventually(t, client.listOpenPRsCalled.Load, 10*time.Second, 10*time.Millisecond)
-	releaseOnce.Do(func() { close(release) })
-	<-done
-}

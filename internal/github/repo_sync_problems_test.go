@@ -130,8 +130,7 @@ func TestConcurrentSyncProgressEndsInTheDetailPhase(t *testing.T) {
 	// window between claiming a progress count and publishing its status.
 	for range 10000 {
 		var maxShown atomic.Int32
-		state := &runState{maxShown: &maxShown}
-		state.total.Store(2)
+		state := &runState{maxShown: &maxShown, total: 2}
 		start := make(chan struct{})
 		var workers sync.WaitGroup
 		for done := int32(1); done <= 2; done++ {

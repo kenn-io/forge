@@ -2899,7 +2899,7 @@ func (n *Notifications) setSlower() {
 }
 
 func (n *Notifications) setOn() {
-	if d, err := time.ParseDuration(n.SyncInterval); err != nil || d > time.Hour {
+	if n.Mode() == "slower" {
 		n.SyncInterval = "1h"
 		if n.OnSyncInterval != "" {
 			n.SyncInterval = n.OnSyncInterval

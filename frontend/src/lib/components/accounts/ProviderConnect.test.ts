@@ -43,26 +43,31 @@ describe("ProviderConnect", () => {
     expect(token.value).toBe("");
   });
 
-  it("continues when a saved account recovers", async () => {
-    vi.useFakeTimers();
+  it("checks a saved account after a transient startup failure", async () => {
     vi.mocked(connectAccount).mockResolvedValue({
       kind: "forgejo",
       host: "code.example.org",
       login: "user",
       ready: false,
     });
-    vi.mocked(listAccounts).mockResolvedValue({
-      accounts: [{ kind: "forgejo", host: "code.example.org", ready: true }],
-      githubSignIn: false,
-    });
+    vi.mocked(listAccounts)
+      .mockRejectedValueOnce(new Error("Could not check host"))
+      .mockResolvedValue({
+        accounts: [{ kind: "forgejo", host: "code.example.org", ready: true }],
+        githubSignIn: false,
+      });
     const onConnected = vi.fn();
     render(ProviderConnect, { props: { provider: "forgejo", initialHost: "code.example.org", onConnected } });
     await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "example-token" } });
     await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
-    await tick();
-    expect(onConnected).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(3000);
-    expect(onConnected).toHaveBeenCalledWith("code.example.org", "user");
+    expect((await screen.findByRole("status")).textContent).toContain("Token saved, but the host isn’t ready yet.");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByLabelText("Token")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
+    await fireEvent.click(await screen.findByRole("button", { name: "Check host" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Could not check host");
+    await fireEvent.click(screen.getByRole("button", { name: "Check host" }));
+    await waitFor(() => expect(onConnected).toHaveBeenCalledWith("code.example.org", "user"));
   });
 
   it("exchanges the device code and saves the approved token", async () => {

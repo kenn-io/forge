@@ -8,6 +8,15 @@ import { ToolingStatusWorkflow } from "./tooling-status-workflow.js";
 
 let fetched = $state.raw<ToolingStatusValue | undefined>(undefined);
 
+export const refreshToolingStatus = Effect.gen(function* () {
+  const workflow = yield* ToolingStatusWorkflow;
+  const status = yield* workflow.refresh;
+  yield* nextMicrotask;
+  yield* Effect.sync(() => {
+    fetched = status;
+  });
+});
+
 export function resolveToolingStatus(runtime: AppRuntime): ToolingStatusValue | undefined {
   runtime.runCommand(
     Effect.gen(function* () {

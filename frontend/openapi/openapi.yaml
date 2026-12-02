@@ -342,8 +342,6 @@ components:
           type: boolean
         reason:
           type: string
-        source:
-          type: string
       required:
         - kind
         - host

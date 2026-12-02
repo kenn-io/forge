@@ -43,13 +43,12 @@ type providerStartFailure struct {
 	// reason is shown to users, so it never quotes the provider's response.
 	reason string
 	// resetAt is the provider's own retry time, when it gave one.
-	resetAt           time.Time
-	missingCredential bool
+	resetAt time.Time
 }
 
 func classifyProviderStartFailure(err error, now time.Time) providerStartFailure {
 	if errors.Is(err, tokenauth.ErrMissingToken) {
-		return providerStartFailure{reason: "no credential is available", missingCredential: true}
+		return providerStartFailure{reason: "no credential is available"}
 	}
 	if errors.Is(err, errProviderHostRestartRequired) {
 		return providerStartFailure{reason: "its settings changed"}
@@ -257,7 +256,7 @@ func (r *providerHostRecovery) markUnavailable(
 ) {
 	kind, host := splitProviderHostKey(key)
 	r.syncer.SetProviderHostOutage(platform.Kind(kind), host, github.ProviderHostOutage{
-		Reason: failure.reason, RetryAt: retryAt, MissingCredential: failure.missingCredential,
+		Reason: failure.reason, RetryAt: retryAt,
 	})
 	if retryAt.IsZero() {
 		slog.Warn(

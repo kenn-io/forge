@@ -16,7 +16,6 @@ const callbacks = {
   onContinueGitHub: vi.fn(),
   onCheckAgain: vi.fn(),
   onOpenSettings: vi.fn(),
-  onGithubConnected: vi.fn(),
   onChooseRepositories: vi.fn(),
 };
 

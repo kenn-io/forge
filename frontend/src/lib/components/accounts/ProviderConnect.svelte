@@ -25,6 +25,7 @@
   let code = $state("");
   let url = $state("");
   let tokenForm = $state(false);
+  let savedAccount = $state<{ host: string; login: string } | undefined>();
   let controller: AbortController | undefined;
   let poll: AppExecution<void, never> | undefined;
   let destroyed = false;
@@ -52,22 +53,25 @@
       const result = await connectAccount({ kind: provider, host, token: submittedToken }, { signal: current.signal });
       if (current.signal.aborted || destroyed) return;
       if (result.ready) onConnected(result.host, result.login);
-      else waitForAccount(result.host, result.login);
+      else savedAccount = { host: result.host, login: result.login };
     } catch (err) {
       if (!current.signal.aborted && !destroyed) error = err instanceof Error ? err.message : "Could not connect account";
     } finally { if (controller === current) { controller = undefined; busy = false; } }
   }
 
-  function waitForAccount(accountHost: string, login: string): void {
-    error = "Token saved, but the host isn't ready yet.";
-    const done = Symbol("account ready");
-    const check = Effect.tryPromise({ try: (signal) => listAccounts({ signal }), catch: (cause) => cause }).pipe(
-      Effect.flatMap(({ accounts }) => accounts.some((account) => account.kind === provider && account.host === accountHost && account.ready)
-        ? Effect.sync(() => onConnected(accountHost, login)).pipe(Effect.andThen(Effect.fail(done)))
-        : Effect.void),
-      Effect.catch((cause) => cause === done ? Effect.fail(done) : Effect.void),
-    );
-    poll = runtime.runCommand(pollWhileVisible(check, "3 seconds").pipe(Effect.catch(() => Effect.void)), { operation: "check provider account", safeContext: {}, onFailure: () => {} });
+  async function checkAccount(): Promise<void> {
+    if (!savedAccount || busy) return;
+    const current = new AbortController();
+    controller = current;
+    busy = true;
+    error = "";
+    try {
+      const { accounts } = await listAccounts({ signal: current.signal });
+      if (current.signal.aborted || destroyed) return;
+      if (accounts.some((account) => account.kind === provider && account.host === savedAccount?.host && account.ready)) onConnected(savedAccount.host, savedAccount.login);
+    } catch (err) {
+      if (!current.signal.aborted && !destroyed) error = err instanceof Error ? err.message : "Could not check the account";
+    } finally { if (controller === current) { controller = undefined; busy = false; } }
   }
 
   function startPolling(deviceCode: string, initialInterval: number, expiresIn: number): void {
@@ -88,7 +92,7 @@
                 code = "";
                 busy = false;
                 if (account.ready) onConnected(account.host, account.login);
-                else waitForAccount(account.host, account.login);
+                else savedAccount = { host: account.host, login: account.login };
               })),
               Effect.andThen(Effect.fail(done)),
             );
@@ -130,7 +134,7 @@
 </script>
 
 <div class="connect">
-  {#if showBrowser}
+  {#if !savedAccount && showBrowser}
     {#if code}
       <div>Enter this code at github.com/login/device</div>
       <div class="code"><code>{code}</code><Button onclick={() => void copyToClipboard(code)}>Copy</Button><a href={url} target="_blank" rel="noopener noreferrer">Open GitHub</a></div>
@@ -139,7 +143,7 @@
       <Button tone="info" surface="solid" disabled={busy} onclick={signIn}>{error ? "Try again" : "Sign in with GitHub"}</Button>
     {/if}
     <div class="actions"><Button onclick={cancel}>Cancel</Button><Button onclick={useToken}>Use a token instead</Button></div>
-  {:else}
+  {:else if !savedAccount}
     <div class="fields">
       <label>Host <TextInput block bind:value={host} disabled={busy || fixedHost || provider === "github"} placeholder={repoImportProvider(provider).defaultHost} /></label>
       <label>Token <TextInput block type="password" bind:value={token} disabled={busy} /></label>
@@ -148,6 +152,7 @@
     </div>
   {/if}
   {#if error}<p role="alert" class="error">{error}</p>{/if}
+  {#if savedAccount}<p role="status" class="status">Token saved, but the host isn’t ready yet.</p><Button disabled={busy} onclick={checkAccount}>Check host</Button>{/if}
 </div>
 
 <style>
@@ -158,5 +163,6 @@
   label { display: grid; gap: var(--space-1); flex: 1; }
   code { font-size: var(--font-size-lg); }
   .error { color: var(--accent-red); margin: 0; }
+  .status { margin: 0; }
   @media (max-width: 640px) { .fields { align-items: stretch; flex-direction: column; } }
 </style>

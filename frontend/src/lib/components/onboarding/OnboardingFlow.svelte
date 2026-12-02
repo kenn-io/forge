@@ -30,7 +30,7 @@
   import { buildProviderPullRequestRoute } from "../../routes.js";
   import { navigate } from "../../stores/router.svelte.ts";
   import { readErrorMessage } from "../../stores/sync.svelte.js";
-  import { githubAccount, resolveToolingStatus } from "../../stores/tooling-status.svelte.ts";
+  import { githubAccount, refreshToolingStatus, resolveToolingStatus } from "../../stores/tooling-status.svelte.ts";
   import { recordWorkspaceCreated } from "../../stores/workspace-create-pending.svelte.js";
   import { createDefaultWorkspaceTarget } from "../../stores/workspace-target.svelte.js";
   import { SettingsWorkflow, settingsErrorMessage } from "../../stores/settings-workflow.js";
@@ -71,7 +71,6 @@
   let repositoriesLoading = $state(false);
   let repositoryError = $state<string | null>(null);
   let providerConfirmed = $state(false);
-  let ghVerified = $state(false);
   let importOpen = $state(false);
   let importProvider = $state("github");
   let importHost = $state("github.com");
@@ -113,10 +112,8 @@
   const gh = $derived(tooling?.gh);
   const hasConfiguredRepos = $derived(stores.settings.hasConfiguredRepos());
   const github = $derived(githubAccount(tooling));
-  let connectedGitHub = $state<{ host: string; login: string } | undefined>();
-  const ghReady = $derived(hasConfiguredRepos || ghVerified || github.ready);
+  const ghReady = $derived(hasConfiguredRepos || github.ready);
   const githubLabel = $derived.by(() => {
-    if (connectedGitHub) return connectedGitHub.login ? `${connectedGitHub.host} · @${connectedGitHub.login}` : connectedGitHub.host;
     const host = gh?.host || "github.com";
     if (tooling?.github_token?.source) return `${host} · token`;
     return github.user ? `${host} · @${github.user}` : host;
@@ -184,7 +181,7 @@
     repoLoadStarted = true;
     repositoriesLoading = true;
     repositoryError = null;
-    const requestedHost = connectedGitHub?.host || gh?.host || "github.com";
+    const requestedHost = gh?.host || "github.com";
     let execution: AppExecution<void, never> | undefined;
     const isCurrent = () => !componentDestroyed && execution !== undefined && repositoryExecution === execution;
     execution = runtime.runCommand(
@@ -206,7 +203,6 @@
               const available = new Set(result.map((repository) => repository.name_with_owner));
               selectedRepositories = selectedRepositories.filter((name) => available.has(name));
               if (verifyTooling) {
-                ghVerified = true;
                 providerConfirmed = true;
                 runtime.runMicrotask(() => headingEl?.focus(), {
                   operation: "focus onboarding repository step",
@@ -529,7 +525,9 @@
     if (toolingRetrying) return;
     toolingRetrying = true;
     toolingRetryError = null;
-    loadRepositories(true);
+    runtime.runCommand(refreshToolingStatus.pipe(Effect.andThen(Effect.promise(() => tick())), Effect.andThen(Effect.sync(() => loadRepositories(true)))), {
+      operation: "refresh onboarding tooling", safeContext: {}, onFailure: () => {},
+    });
   }
 
   function ciLabel(pull: PullRequest): string {
@@ -668,7 +666,6 @@
           onContinueGitHub={() => void continueWithGitHub()}
           onCheckAgain={() => void retryTooling()}
           onOpenSettings={configureAnotherProvider}
-          onGithubConnected={(host, login) => { connectedGitHub = { host, login }; ghVerified = true; }}
           onChooseRepositories={(provider, host) => { importProvider = provider; importHost = host; importOpen = true; }}
         />
       {:else if phase === "repos"}

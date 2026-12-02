@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/db"
 	ghclient "go.kenn.io/forge/internal/github"
 	"go.kenn.io/forge/internal/server/httpapi"
@@ -279,9 +278,7 @@ func ProviderUnavailable(repo db.Repo, outage ghclient.ProviderHostOutage) httpa
 		label = meta.Label
 	}
 	reason := fmt.Sprintf("%s on %s is unavailable: %s", label, httpapi.ProviderHost(repo), outage.Reason)
-	if outage.MissingCredential && config.AccountConnectable(string(kind), httpapi.ProviderHost(repo)) {
-		return httpapi.OperationAvailability{Code: AvailabilityCodeProviderUnavailable, UnavailableReason: reason + ". Connect it in Settings > Accounts"}
-	}
+
 	if outage.RetryAt.IsZero() {
 		return httpapi.OperationAvailability{
 			Code:              AvailabilityCodeProviderUnavailable,

@@ -13,13 +13,12 @@ vi.mock("../../api/generated/accounts/accounts.js", () => ({
 describe("AccountsSettings", () => {
   it("lists provider hosts and opens the add account control", async () => {
     vi.mocked(listAccounts).mockResolvedValue({
-      accounts: [{ kind: "forgejo", host: "code.example.org", ready: true, source: "Environment variable" }],
+      accounts: [{ kind: "forgejo", host: "code.example.org", ready: true }],
       githubSignIn: false,
     });
     render(AccountsSettings);
     expect(await screen.findByText("code.example.org")).toBeTruthy();
     expect(screen.getByText("Ready")).toBeTruthy();
-    expect(screen.getByText("Environment variable")).toBeTruthy();
     await fireEvent.click(screen.getByRole("button", { name: "Add account" }));
     expect(screen.getByLabelText("Token")).toBeTruthy();
   });

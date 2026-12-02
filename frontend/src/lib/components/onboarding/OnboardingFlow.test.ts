@@ -247,36 +247,6 @@ describe("OnboardingFlow", () => {
     );
   });
 
-  it("discovers github.com repositories after connecting from an unready enterprise host", async () => {
-    mocks.tooling.value = {
-      git: { available: true },
-      gh: { available: true, authenticated: false, host: "ghe.example.org" },
-      glab: { available: false, authenticated: false },
-    };
-    const originalFetch = globalThis.fetch;
-    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
-      const request = input instanceof Request ? input : new Request(input, init);
-      if (new URL(request.url).pathname === "/api/v1/accounts") {
-        return respond(
-          request.method === "POST"
-            ? { kind: "github", host: "github.com", login: "user-a", ready: true }
-            : { accounts: [], githubSignIn: false },
-        );
-      }
-      return originalFetch(input, init);
-    });
-    renderFlow(storeFixture().stores);
-    const rows = within(screen.getByRole("list", { name: "Code forge readiness" })).getAllByRole("listitem");
-    await fireEvent.click(within(rows[0]!).getByRole("button", { name: "Connect" }));
-    await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "example-token" } });
-    await fireEvent.click(within(rows[0]!).getByRole("button", { name: "Connect" }));
-    await fireEvent.click(await screen.findByRole("button", { name: "Continue with GitHub" }));
-    await waitFor(() =>
-      expect(mocks.listUserRepositories).toHaveBeenCalledWith({ provider: "github", platformHost: "github.com" }),
-    );
-    expect(screen.getByText("github.com · @user-a")).toBeTruthy();
-  });
-
   afterEach(async () => {
     if (runtimeCapture.current) await Effect.runPromise(runtimeCapture.current.disposeEffect);
     runtimeCapture.current = undefined;

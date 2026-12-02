@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"go.kenn.io/forge/internal/server/accountsapi"
-	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
 )
 
@@ -45,44 +44,24 @@ func (s *Server) providerAccounts() ([]accountsapi.Account, string) {
 		if s.syncer != nil {
 			_, err := s.syncer.Registry().Provider(platform.Kind(accounts[i].Kind), accounts[i].Host)
 			accounts[i].Ready = err == nil
-			if accounts[i].Ready && s.tokenSources != nil {
-				labels := map[string]bool{}
-				for _, sourceKey := range s.tokenSources.Keys() {
-					if sourceKey.Platform != accounts[i].Kind || sourceKey.Host != accounts[i].Host {
+			if accounts[i].Ready && accounts[i].Kind == "github" && strings.EqualFold(accounts[i].Host, platform.DefaultGitHubHost) && s.tokenSources != nil {
+				accounts[i].Ready = false
+				for _, key := range s.tokenSources.Keys() {
+					if key.Platform != accounts[i].Kind || !strings.EqualFold(key.Host, accounts[i].Host) {
 						continue
 					}
-					source, ok := s.tokenSources.Get(sourceKey)
+					source, ok := s.tokenSources.Get(key)
 					if !ok {
 						continue
 					}
 					ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-					_, candidate, err := source.Resolve(ctx)
+					_, err := source.Token(ctx)
 					cancel()
-					if err != nil {
-						continue
-					}
-					switch candidate.Kind {
-					case tokenauth.SourceKindEnv, tokenauth.SourceKindBitbucketEnv:
-						labels["Environment variable"] = true
-					case tokenauth.SourceKindFile:
-						labels["Token file"] = true
-					case tokenauth.SourceKindGitHubCLI:
-						labels["gh"] = true
-					case tokenauth.SourceKindGitLabCLI:
-						labels["glab"] = true
-					case tokenauth.SourceKindForgejoCLI:
-						labels["fj"] = true
-					case tokenauth.SourceKindGitHubApp:
-						labels["GitHub App"] = true
+					if err == nil {
+						accounts[i].Ready = true
+						break
 					}
 				}
-				parts := make([]string, 0, len(labels))
-				for label := range labels {
-					parts = append(parts, label)
-				}
-				slices.Sort(parts)
-				accounts[i].Source = strings.Join(parts, ", ")
-				accounts[i].Ready = len(parts) > 0
 			}
 			if outage, ok := s.syncer.ProviderHostOutage(platform.Kind(accounts[i].Kind), accounts[i].Host); ok {
 				accounts[i].Reason = outage.Reason

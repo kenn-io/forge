@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/config"
 	ghclient "go.kenn.io/forge/internal/github"
+	"go.kenn.io/forge/internal/server/accountsapi"
 	"go.kenn.io/forge/internal/server/configreload"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/testutil/serverfake"
@@ -103,21 +104,19 @@ func TestConcurrentAccountConnectionsPreserveBothHosts(t *testing.T) {
 	}
 }
 
-func TestProviderAccountsSourceLabel(t *testing.T) {
+func TestProviderAccountsDoesNotResolveOtherHostCredentials(t *testing.T) {
 	srv, _, _, syncer := setupTestServerWithConfig(t)
 	provider := &serverfake.ApiTestGitLabProvider{Ref: platform.RepoRef{Platform: platform.KindForgejo, Host: "code.example.org"}}
 	require.NoError(t, syncer.AddProviderHost(platform.KindForgejo, "code.example.org", ghclient.ProviderHostWiring{Providers: []platform.Provider{provider}}))
-	t.Setenv("FORGE_TEST_ACCOUNT_SOURCE", "example-token")
-	srv.tokenSources = tokenauth.NewSourceSet(tokenauth.Options{})
-	source := srv.tokenSources.Upsert(tokenauth.Descriptor{Key: tokenauth.Key{Platform: "forgejo", Host: "code.example.org"}, Candidates: []tokenauth.Candidate{{Kind: tokenauth.SourceKindEnv, EnvName: "FORGE_TEST_ACCOUNT_SOURCE"}}})
-	_, err := source.Token(t.Context())
-	require.NoError(t, err)
-	listReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/accounts", nil)
-	listReq.Host = "127.0.0.1:8091"
-	listRes := httptest.NewRecorder()
-	srv.ServeHTTP(listRes, listReq)
-	require.Contains(t, listRes.Body.String(), `"source":"Environment variable"`)
-	require.NotContains(t, listRes.Body.String(), "example-token")
+	called := false
+	srv.tokenSources = tokenauth.NewSourceSet(tokenauth.Options{ForgejoCLI: func(context.Context, string) (string, error) {
+		called = true
+		return "example-token", nil
+	}})
+	srv.tokenSources.Upsert(tokenauth.Descriptor{Key: tokenauth.Key{Platform: "forgejo", Host: "code.example.org"}, Candidates: []tokenauth.Candidate{{Kind: tokenauth.SourceKindForgejoCLI}}})
+	accounts, _ := srv.providerAccounts()
+	require.Contains(t, accounts, accountsapi.Account{Kind: "forgejo", Host: "code.example.org", Ready: true})
+	require.False(t, called)
 }
 
 func TestAdoptProviderHostConcurrentSnapshotAccess(t *testing.T) {

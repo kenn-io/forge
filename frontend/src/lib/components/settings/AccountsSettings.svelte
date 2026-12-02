@@ -26,7 +26,6 @@
       {#if !account.ready && (["gitlab", "forgejo", "gitea"].includes(account.kind) || (account.kind === "github" && account.host === "github.com"))}
         <div class="account-action"><Button onclick={() => { adding = false; updating = account; }}>Connect</Button></div>
       {/if}
-      {#if account.ready && account.source}<span class="source">{account.source}</span>{/if}
     </div>
   {/each}
   {#if error}<p role="alert">{error}</p>{/if}
@@ -50,7 +49,6 @@
   .account .ready { color: var(--accent-green); }
   .host, .status { min-width: 0; overflow-wrap: anywhere; }
   .account-action { grid-column: 4; }
-  .source { grid-column: 1 / -1; font-size: var(--font-size-sm); }
   @media (max-width: 640px) {
     .account { grid-template-columns: minmax(0, 1fr) 6rem; }
     .host { grid-column: 1; }

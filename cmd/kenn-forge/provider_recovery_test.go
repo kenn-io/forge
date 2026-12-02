@@ -408,7 +408,7 @@ func TestClassifyProviderStartFailure(t *testing.T) {
 	}, {
 		name: "missing credential",
 		err:  tokenauth.ErrMissingToken,
-		want: providerStartFailure{reason: "no credential is available", missingCredential: true},
+		want: providerStartFailure{reason: "no credential is available"},
 	}, {
 		name: "unclassified",
 		err:  errors.New("unexpected response"),

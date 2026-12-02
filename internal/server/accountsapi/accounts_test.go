@@ -17,7 +17,6 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/forge/internal/server/httpapi"
 	"golang.org/x/oauth2"
 )
 
@@ -98,24 +97,23 @@ func TestConnectAccountTokenAndLiveHost(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "example-token", string(data))
 	})
-	t.Run("github identity conflict preserves token", func(t *testing.T) {
-		dir := t.TempDir()
-		path := filepath.Join(dir, "provider-tokens", "github-github.com.token")
-		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-		require.NoError(t, os.WriteFile(path, []byte("old-token"), 0o600))
-		h := &Handler{
-			List: func() ([]Account, string) { return nil, dir },
-			Validate: func(context.Context, string, string, string) (string, error) {
-				return "", httpapi.Conflict(httpapi.CodeConflict, "different GitHub account", nil)
-			},
-		}
-		res := accountRequest(t, accountMux(h), http.MethodPost, "/accounts", `{"kind":"github","host":"github.com","token":"new-token"}`)
-		require.Equal(t, http.StatusConflict, res.Code)
-		require.Contains(t, res.Body.String(), "different GitHub account")
-		data, err := os.ReadFile(path)
-		require.NoError(t, err)
-		require.Equal(t, "old-token", string(data))
-	})
+}
+
+func TestConnectAccountPreservesTokenWhenSettingsSaveFails(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "provider-tokens", "forgejo-code.example.org.token")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	require.NoError(t, os.WriteFile(path, []byte("previous-token"), 0o600))
+	h := &Handler{
+		List:     func() ([]Account, string) { return []Account{{Kind: "forgejo", Host: "code.example.org"}}, dir },
+		Validate: func(context.Context, string, string, string) (string, error) { return "user", nil },
+		Connect:  func(context.Context, string, string, string) error { return errors.New("settings save failed") },
+	}
+	res := accountRequest(t, accountMux(h), http.MethodPost, "/accounts", `{"kind":"forgejo","host":"code.example.org","token":"new-token"}`)
+	require.Equal(t, http.StatusInternalServerError, res.Code)
+	got, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, "previous-token", string(got))
 }
 
 func TestConnectAccountRejectsUnsupportedHostsAndReportsField(t *testing.T) {

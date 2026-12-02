@@ -13,7 +13,7 @@ import (
 	serverfake "go.kenn.io/forge/internal/testutil/serverfake"
 )
 
-func TestMCPListActivityPreservesCommitAuthorAndActor(t *testing.T) {
+func TestMCPListActivitySinceOffsetPreservesCommitAuthorAndActor(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	srv, database, _ := setupTestServer(t)
 	mrID := serverfake.SeedPR(t, database, "acme", "widgets", 1)

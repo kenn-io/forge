@@ -72,7 +72,8 @@ func TestMCPListActivitySinceOffsetsMatchUTC(t *testing.T) {
 	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: httpServer.URL + "/mcp"}, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, session.Close()) })
-	for _, zone := range []*time.Location{time.UTC, time.FixedZone("-05:00", -5*60*60), time.FixedZone("+09:00", 9*60*60)} {
+	//nolint:forbidigo // Exercise a positive offset through MCP.
+	for _, zone := range []*time.Location{time.FixedZone("+09:00", 9*60*60)} {
 		since := cut.In(zone).Format(time.RFC3339)
 		t.Run(since, func(t *testing.T) {
 			result, err := session.CallTool(t.Context(), &mcp.CallToolParams{

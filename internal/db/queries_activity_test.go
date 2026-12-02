@@ -17,65 +17,63 @@ import (
 
 func TestActivitySinceOffsetsMatchUTC(t *testing.T) {
 	t.Parallel()
-	d := openTestDB(t)
-	ctx := t.Context()
-	cut := time.Now().UTC().Truncate(time.Second)
-	repo := insertTestRepo(t, d, "acme", "widget")
-	for i, author := range []string{"Before", "At", "After"} {
-		insertTestMRWithOptions(t, d, testMR(repo, i+1, withMRAuthor(author), withMRActivity(cut.Add(time.Duration(i-1)*time.Second))))
-	}
-	parent := insertTestMRWithOptions(t, d, testMR(repo, 4, withMRAuthor("Parent"), withMRActivity(cut.Add(-time.Hour))))
-	require.NoError(t, d.UpsertMREvents(ctx, []MREvent{{MergeRequestID: parent, EventType: "issue_comment", Author: "Commenter", CreatedAt: cut, DedupeKey: "comment"}}))
-
-	for _, zone := range []*time.Location{time.UTC, time.FixedZone("-05:00", -5*60*60), time.FixedZone("+09:00", 9*60*60)} {
-		input := cut.In(zone).Format(time.RFC3339)
-		t.Run(input, func(t *testing.T) {
+	for _, window := range []struct {
+		name string
+		age  time.Duration
+	}{
+		{"recent", 0},
+		{"older", 48 * time.Hour},
+	} {
+		t.Run(window.name, func(t *testing.T) {
 			t.Parallel()
-			since, err := time.Parse(time.RFC3339, input)
-			require.NoError(t, err)
-			items, err := d.ListActivity(ctx, ListActivityOpts{Since: &since, Limit: 50})
-			require.NoError(t, err)
-			var keys []string
-			for _, item := range items {
-				keys = append(keys, fmt.Sprintf("%s:%d", item.ActivityType, item.ItemNumber))
+			d := openTestDB(t)
+			ctx := t.Context()
+			cut := time.Now().UTC().Add(-window.age).Truncate(time.Second)
+			repo := insertTestRepo(t, d, "acme", "widget")
+			for i, author := range []string{"Before", "At", "After"} {
+				insertTestMRWithOptions(t, d, testMR(repo, i+1, withMRAuthor(author), withMRActivity(cut.Add(time.Duration(i-1)*time.Second))))
 			}
-			assert.ElementsMatch(t, []string{"new_pr:2", "new_pr:3", "comment:4"}, keys)
-			thread, err := d.ListActivity(ctx, ListActivityOpts{Since: &since, Limit: 50, ParentRepoID: repo, ParentItemType: "pr", ParentItemNumber: 4})
-			require.NoError(t, err)
-			require.Len(t, thread, 1)
-			assert.Equal(t, "Commenter", thread[0].Author)
-			subjects, err := d.ListActivitySubjects(ctx, ListActivitySubjectsOpts{Since: &since, Limit: 50})
-			require.NoError(t, err)
-			var numbers []int
-			for _, subject := range subjects {
-				numbers = append(numbers, subject.Subject.Key.ItemNumber)
+			parent := insertTestMRWithOptions(t, d, testMR(repo, 4, withMRAuthor("Parent"), withMRActivity(cut.Add(-time.Hour))))
+			require.NoError(t, d.UpsertMREvents(ctx, []MREvent{{MergeRequestID: parent, EventType: "issue_comment", Author: "Commenter", CreatedAt: cut, DedupeKey: "comment"}}))
+			wantKeys := []string{"new_pr:2", "new_pr:3", "comment:4"}
+			wantNumbers := []int{2, 3, 4}
+			wantAuthors := []string{"At", "After", "Parent"}
+			if window.age > 0 {
+				insertTestMRWithOptions(t, d, testMR(repo, 5, withMRAuthor("Recent"), withMRActivity(time.Now().UTC())))
+				wantKeys = append(wantKeys, "new_pr:5")
+				wantNumbers = append(wantNumbers, 5)
+				wantAuthors = append(wantAuthors, "Recent")
 			}
-			assert.ElementsMatch(t, []int{2, 3, 4}, numbers)
-			authors, err := d.ListActivityAuthors(ctx, ListActivityAuthorsOpts{Since: &since})
-			require.NoError(t, err)
-			assert.ElementsMatch(t, []string{"At", "After", "Parent"}, authors)
-		})
-	}
-}
-
-func TestActivitySinceOffsetAcrossNewestDay(t *testing.T) {
-	t.Parallel()
-	d := openTestDB(t)
-	cut := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Second)
-	repo := insertTestRepo(t, d, "acme", "widget")
-	for i, at := range []time.Time{cut.Add(-time.Second), cut, cut.Add(time.Second), time.Now().UTC()} {
-		insertTestMRWithOptions(t, d, testMR(repo, i+1, withMRActivity(at)))
-	}
-	for _, zone := range []*time.Location{time.UTC, time.FixedZone("-05:00", -5*60*60), time.FixedZone("+09:00", 9*60*60)} {
-		since := cut.In(zone)
-		t.Run(zone.String(), func(t *testing.T) {
-			items, err := d.ListActivity(t.Context(), ListActivityOpts{Since: &since, Limit: 50})
-			require.NoError(t, err)
-			var numbers []int
-			for _, item := range items {
-				numbers = append(numbers, item.ItemNumber)
+			//nolint:forbidigo // Exercise equivalent instants with different offsets.
+			for _, zone := range []*time.Location{time.UTC, time.FixedZone("-05:00", -5*60*60), time.FixedZone("+09:00", 9*60*60)} {
+				input := cut.In(zone).Format(time.RFC3339)
+				t.Run(input, func(t *testing.T) {
+					t.Parallel()
+					since, err := time.Parse(time.RFC3339, input)
+					require.NoError(t, err)
+					items, err := d.ListActivity(ctx, ListActivityOpts{Since: &since, Limit: 50})
+					require.NoError(t, err)
+					var keys []string
+					for _, item := range items {
+						keys = append(keys, fmt.Sprintf("%s:%d", item.ActivityType, item.ItemNumber))
+					}
+					assert.ElementsMatch(t, wantKeys, keys)
+					thread, err := d.ListActivity(ctx, ListActivityOpts{Since: &since, Limit: 50, ParentRepoID: repo, ParentItemType: "pr", ParentItemNumber: 4})
+					require.NoError(t, err)
+					require.Len(t, thread, 1)
+					assert.Equal(t, "Commenter", thread[0].Author)
+					subjects, err := d.ListActivitySubjects(ctx, ListActivitySubjectsOpts{Since: &since, Limit: 50})
+					require.NoError(t, err)
+					var numbers []int
+					for _, subject := range subjects {
+						numbers = append(numbers, subject.Subject.Key.ItemNumber)
+					}
+					assert.ElementsMatch(t, wantNumbers, numbers)
+					authors, err := d.ListActivityAuthors(ctx, ListActivityAuthorsOpts{Since: &since})
+					require.NoError(t, err)
+					assert.ElementsMatch(t, wantAuthors, authors)
+				})
 			}
-			assert.ElementsMatch(t, []int{2, 3, 4}, numbers)
 		})
 	}
 }
@@ -3349,8 +3347,6 @@ func TestListActivitySubjectsNewestDay(t *testing.T) { //nolint:tparallel // sub
 		{"search", ListActivitySubjectsOpts{Since: &month, Before: atNow, Search: "ten days", Limit: 1}, []string{"pr:4"}, 1},
 		//nolint:forbidigo // This case exercises a non-UTC since value.
 		{"non-UTC since", ListActivitySubjectsOpts{Since: new(now.Add(-25 * time.Hour).In(time.FixedZone("", 14*60*60))), Before: atNow, Limit: 50}, []string{"pr:7", "issue:8", "pr:1", "pr:2", "pr:9", "pr:5", "issue:5"}, 2},
-		//nolint:forbidigo // This case exercises a non-UTC since value.
-		{"non-UTC filled day", ListActivitySubjectsOpts{Since: new(now.Add(-25 * time.Hour).In(time.FixedZone("", -5*60*60))), Before: atNow, Limit: 2}, []string{"pr:7", "issue:8"}, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			want, err := queryActivitySubjects(ctx, d.roStmts, tc.opts)

@@ -14,6 +14,7 @@ type (
 
 type drainTimeout struct {
 	repo     RepoRef
+	resolved atomic.Pointer[RepoRef]
 	first    atomic.Pointer[error]
 	reported atomic.Bool
 }
@@ -44,6 +45,7 @@ func promoteDrainRepoTimeout(ctx context.Context, repo RepoRef) {
 		return
 	}
 	oldKey, newKey := mergeQueueRepoKey(entry.repo), mergeQueueRepoKey(repo)
+	entry.resolved.Store(&repo)
 	if oldKey != newKey {
 		timeouts.Store(newKey, entry)
 		timeouts.Delete(oldKey)
@@ -80,8 +82,12 @@ func (s *Syncer) recordDrainTimeouts(ctx context.Context, state *runState, resul
 	timeouts.Range(func(_, value any) bool {
 		entry := value.(*drainTimeout)
 		if timeout := entry.first.Load(); timeout != nil && !entry.reported.Load() {
-			s.recordRepoSync(entry.repo, *timeout)
-			s.recordRunError(state, entry.repo, *timeout, (*timeout).Error())
+			repo := entry.repo
+			if resolved := entry.resolved.Load(); resolved != nil {
+				repo = *resolved
+			}
+			s.recordRepoSync(repo, *timeout)
+			s.recordRunError(state, repo, *timeout, (*timeout).Error())
 			ref := repoResult(entry.repo)
 			for i := range results {
 				result := &results[i]

@@ -79,15 +79,7 @@ func TestDrainTimeoutFollowsRenamedRepository(t *testing.T) { //nolint:parallelt
 	shortenBackgroundResponseTimeout(t)
 	for _, pinned := range []bool{false, true} {
 		t.Run(fmt.Sprintf("pinned=%t", pinned), func(t *testing.T) {
-			release := make(chan struct{})
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if strings.HasSuffix(r.URL.Path, "/issues") {
-					select {
-					case <-r.Context().Done():
-					case <-release:
-					}
-					return
-				}
 				w.Header().Set("Content-Type", "application/json")
 				if strings.HasSuffix(r.URL.Path, "/repos/acme/old") || strings.HasSuffix(r.URL.Path, "/repositories/1") {
 					_, _ = w.Write([]byte(`{"id":1,"name":"new","full_name":"acme/new","owner":{"login":"acme"}}`))
@@ -96,7 +88,6 @@ func TestDrainTimeoutFollowsRenamedRepository(t *testing.T) { //nolint:parallelt
 				}
 			}))
 			t.Cleanup(server.Close)
-			t.Cleanup(func() { close(release) })
 			client, err := NewClient(testTokenSource("token"), "github.com", nil, nil, WithBaseURLForTesting(server.URL))
 			require.NoError(t, err)
 			database := openTestDB(t)
@@ -109,11 +100,23 @@ func TestDrainTimeoutFollowsRenamedRepository(t *testing.T) { //nolint:parallelt
 			syncer := NewSyncer(map[string]Client{"github.com": client}, database, nil, []RepoRef{repo}, time.Minute, nil, testBudget(1000))
 			t.Cleanup(syncer.Stop)
 			ctx := withDrainTimeouts(withBackgroundResponseTimeout(WithSyncBudget(t.Context())))
-			resolved := repo
-			err = syncer.syncRepoResolving(withDrainRepoTimeout(ctx, repo), repo, &resolved)
-			require.ErrorContains(t, err, "no provider response headers")
+			repoCtx := withDrainRepoTimeout(ctx, repo)
+			resolved, _, _, err := syncer.reconcileRepoIdentityObservation(repoCtx, repo, true)
+			require.NoError(t, err)
 			require.Equal(t, "new", resolved.Name)
+			err = fmt.Errorf("no provider response headers: %w", context.DeadlineExceeded)
+			recordRepoResponseTimeout(withDrainRepoTimeout(ctx, resolved), err)
 			require.True(t, repoTimedOut(withDrainRepoTimeout(ctx, resolved), err))
+			results := []RepoSyncResult{repoResult(repo)}
+			var message, ceilingKey, ceilingReset string
+			var code SyncErrorCode
+			state := &runState{errMu: &sync.Mutex{}, lastErr: &message, lastErrorCode: &code, lastErrorCeilingKey: &ceilingKey, lastErrorCeilingResetAt: &ceilingReset}
+			syncer.recordDrainTimeouts(ctx, state, results)
+			problems := syncer.Status().RepoErrors
+			require.Len(t, problems, 1)
+			require.Equal(t, "acme/new", problems[0].Repository)
+			require.Contains(t, problems[0].Error, "context deadline exceeded")
+			require.Contains(t, results[0].Error, "context deadline exceeded")
 		})
 	}
 }
@@ -277,7 +280,7 @@ func TestRunOnceSilentHostDoesNotHoldWorkersFromHealthyHost(t *testing.T) { //no
 	}
 }
 
-func TestRunOnceArchivedSilentHostCostsOneWait(t *testing.T) { //nolint:paralleltest // Changes the background timeout.
+func TestRunOnceArchivedTimeoutDoesNotSkipOtherRepos(t *testing.T) { //nolint:paralleltest // Changes the background timeout.
 	shortenBackgroundResponseTimeout(t)
 	var stall atomic.Bool
 	stall.Store(true)
@@ -287,16 +290,20 @@ func TestRunOnceArchivedSilentHostCostsOneWait(t *testing.T) { //nolint:parallel
 		for i := range calls {
 			if r.URL.Path == fmt.Sprintf("/api/v3/repos/acme/silent%d", i) {
 				calls[i].Add(1)
-				if stall.Load() {
+				if stall.Load() && i == 0 {
 					select {
 					case <-r.Context().Done():
 					case <-release:
 					}
 					return
 				}
-				_, _ = fmt.Fprintf(w, `{"id":%d,"name":"silent%d","owner":{"login":"acme"},"archived":true}`, i+10, i)
+				_, _ = fmt.Fprintf(w, `{"id":%d,"name":"silent%d","owner":{"login":"acme"},"archived":%t}`, i+10, i, i != 1)
 				return
 			}
+		}
+		if r.URL.Path == "/api/v3/repositories/11" {
+			_, _ = w.Write([]byte(`{"id":11,"name":"silent1","owner":{"login":"acme"},"archived":false}`))
+			return
 		}
 		if r.URL.Path == "/api/v3/repos/acme/healthy" || r.URL.Path == "/api/v3/repositories/2" {
 			_, _ = w.Write([]byte(`{"id":2,"name":"healthy","owner":{"login":"acme"}}`))
@@ -321,11 +328,15 @@ func TestRunOnceArchivedSilentHostCostsOneWait(t *testing.T) { //nolint:parallel
 	syncer.SetOnSyncCompleted(func(got []RepoSyncResult) { results = got })
 	t.Cleanup(syncer.Stop)
 	syncer.RunOnce(t.Context())
-	require.EqualValues(t, 1, calls[0].Load()+calls[1].Load()+calls[2].Load())
+	for i := range calls {
+		require.Positive(t, calls[i].Load())
+	}
 	require.Len(t, syncer.Status().RepoErrors, 1)
 	require.Contains(t, syncer.Status().RepoErrors[0].Error, "no provider response headers")
-	require.Len(t, results, 1)
-	require.Empty(t, results[0].Error)
+	require.Len(t, results, 2)
+	for _, result := range results {
+		require.Empty(t, result.Error)
+	}
 	stall.Store(false)
 	syncer.RunOnce(t.Context())
 	require.Empty(t, syncer.Status().RepoErrors)

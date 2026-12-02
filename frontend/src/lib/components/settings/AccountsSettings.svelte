@@ -26,7 +26,7 @@
     {@const isPending = pending?.kind === account.kind && pending.host === account.host}
     {@const isUpdating = updating?.kind === account.kind && updating.host === account.host}
     <div class="account"><strong>{repoImportProvider(account.kind).label}</strong><span class="host">{account.host}</span><span class:ready={account.ready} class="status">{isPending && !pending?.restartRequired ? "" : account.ready ? "Ready" : account.reason || "Needs attention"}</span>
-      {#if !isPending && !isUpdating && !account.ready && (["gitlab", "forgejo", "gitea"].includes(account.kind) || (account.kind === "github" && account.host === "github.com"))}
+      {#if !isPending && !isUpdating && !account.ready && !account.restartRequired && (["gitlab", "forgejo", "gitea"].includes(account.kind) || (account.kind === "github" && account.host === "github.com"))}
         <div class="account-action"><Button onclick={() => { adding = false; updating = account; }}>Connect</Button></div>
       {/if}
     </div>

@@ -24,8 +24,21 @@ describe("AccountsSettings", () => {
     expect(screen.getByLabelText("Token")).toBeTruthy();
   });
 
-  it("shows restart guidance and controls only once after saving a token", async () => {
+  it("keeps Connect hidden for an account awaiting restart after reload", async () => {
     vi.mocked(listAccounts).mockResolvedValue({
+      accounts: [{ kind: "github", host: "github.com", ready: false, restartRequired: true, reason: "Restart Forge to use the connected token." }],
+      githubSignIn: false,
+    });
+    render(AccountsSettings);
+    expect(await screen.findByText("Restart Forge to use the connected token.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
+  });
+
+  it("shows restart guidance and controls only once after saving a token", async () => {
+    vi.mocked(listAccounts).mockResolvedValueOnce({
+      accounts: [{ kind: "github", host: "github.com", ready: false }],
+      githubSignIn: false,
+    }).mockResolvedValue({
       accounts: [
         { kind: "github", host: "github.com", ready: false, restartRequired: true, reason: "Restart Forge to use the connected token." },
       ],

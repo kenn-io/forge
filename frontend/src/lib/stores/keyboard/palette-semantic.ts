@@ -5,9 +5,9 @@ import { executeGeneratedApiRequest } from "../../api/generated-api.js";
 import type { Issue, PullRequest } from "../../api/types.js";
 import type { ParsedQuery } from "./palette-search.svelte.js";
 
-// "text" matches loaded titles locally; "meaning" asks the server to rank
-// pull requests and issues by how closely their titles, descriptions, and
-// comments match the query.
+// "text" matches loaded titles locally and searches the server when the pull
+// list is partial; "meaning" ranks pull requests and issues by how closely
+// their titles, descriptions, and comments match the query.
 export type PaletteSearchMode = "text" | "meaning";
 
 export const SEARCH_MODE_KEY = "kenn-forge-palette-search-mode";
@@ -40,7 +40,7 @@ export function writeSearchMode(mode: PaletteSearchMode): void {
 }
 
 // semanticQueryFor returns the query to rank by meaning, or null when the
-// palette should keep matching titles locally.
+// palette should match titles instead.
 export function semanticQueryFor(mode: PaletteSearchMode, parsed: ParsedQuery): SemanticQuery | null {
   if (mode !== "meaning") return null;
   if (parsed.scope !== "all" && parsed.scope !== "pr" && parsed.scope !== "issue") return null;

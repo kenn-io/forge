@@ -133,11 +133,8 @@ func (m *Manager) branchSyncFetchRecovery(run networkedBranchGit, ws *Workspace)
 		if err != nil {
 			return "", err
 		}
-		prov, err := m.existingWorkspaceWorktreeProvenance(ctx, commonDir, ws)
-		if err != nil {
-			return "", err
-		}
-		if !prov.reusable || prov.localBase {
+		managed, err := m.existingWorktreeUsesManagedClone(ctx, commonDir, ws)
+		if err != nil || !managed {
 			return run(ctx, dir, remote, args...)
 		}
 		var out []byte

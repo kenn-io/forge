@@ -3575,6 +3575,8 @@ func TestAddAndRefreshPRWorktreeFastForwardLocalBaseBranch(t *testing.T) {
 }
 
 func TestAddAndRefreshPRWorktreeRecoverForcePushedBaseBranch(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
 	const branch = "feature/base-sync"
 	localRepo, remote, platformHost := setupHTTPWorktreeBaseForWorkspaceGitTest(t, branch)
 	remoteURL := strings.TrimSpace(string(runWorkspaceTestGit(t, localRepo, "remote", "get-url", "origin")))
@@ -3590,7 +3592,7 @@ func TestAddAndRefreshPRWorktreeRecoverForcePushedBaseBranch(t *testing.T) {
 	)))
 	runWorkspaceTestGit(t, remote, "update-ref", "refs/heads/main", rewrittenSHA)
 	runWorkspaceTestGit(t, remote, "update-server-info")
-	require.NoError(t, fetchWorkspaceBaseWithGit(t.Context(), runGitWithoutHooks, cloneDir, "origin", false))
+	require.NoError(fetchWorkspaceBaseWithGit(t.Context(), runGitWithoutHooks, cloneDir, "origin", false))
 
 	d := openTestDB(t)
 	repoID := seedRepo(t, d, platformHost, "acme", "widget")
@@ -3600,59 +3602,56 @@ func TestAddAndRefreshPRWorktreeRecoverForcePushedBaseBranch(t *testing.T) {
 	t.Cleanup(clones.Wait)
 	mgr.SetClones(clones)
 	ws, err := mgr.Create(t.Context(), "github", platformHost, "acme", "widget", 42)
-	require.NoError(t, err)
+	require.NoError(err)
 	launchSpec, err := mgr.RequireWorkspaceLaunchSpec(t.Context(), ws)
-	require.NoError(t, err)
+	require.NoError(err)
 	_, _, err = mgr.addWorktree(t.Context(), workspaceGitDir{
 		path: cloneDir, remote: originRemoteName,
 	}, ws, workspaceGitFetchOptions{launchSpec: launchSpec})
-	require.NoError(t, err)
-	assert.Equal(t, rewrittenSHA, strings.TrimSpace(string(runWorkspaceTestGit(t, cloneDir, "rev-parse", "main"))))
-	assert.Equal(t, originalSHA, strings.TrimSpace(string(runWorkspaceTestGit(
+	require.NoError(err)
+	assert.Equal(rewrittenSHA, strings.TrimSpace(string(runWorkspaceTestGit(t, cloneDir, "rev-parse", "main"))))
+	assert.Equal(originalSHA, strings.TrimSpace(string(runWorkspaceTestGit(
 		t, cloneDir, "rev-parse", "refs/kenn-forge/base-backups/"+originalSHA,
 	))))
 
-	t.Run("recover reported fetch locks", func(t *testing.T) {
-		require := require.New(t)
-		assert := assert.New(t)
-		// Preserve local-only commits too, without touching the workspace's work.
-		localSHA := strings.TrimSpace(string(runWorkspaceTestGit(
-			t, cloneDir, "-c", "user.name=Test", "-c", "user.email=test@example.com",
-			"commit-tree", rewrittenSHA+"^{tree}", "-p", rewrittenSHA, "-m", "local base work",
-		)))
-		runWorkspaceTestGit(t, cloneDir, "update-ref", "refs/heads/main", localSHA)
-		runWorkspaceTestGit(t, remote, "update-ref", "refs/heads/main", originalSHA)
-		runWorkspaceTestGit(t, remote, "update-server-info")
-		lock := filepath.Join(cloneDir, "refs", "remotes", "origin", "main.lock")
-		old := time.Now().Add(-time.Minute)
-		require.NoError(os.WriteFile(lock, nil, 0o644))
-		require.NoError(os.Chtimes(lock, old, old))
-		localFile := filepath.Join(ws.WorktreePath, "local.txt")
-		require.NoError(os.WriteFile(localFile, []byte("uncommitted work\n"), 0o600))
-		_, err = refreshTestWorktree(mgr, t.Context(), cloneDir, originRemoteName, ws, launchSpec, true)
-		require.NoError(err)
-		assert.NoFileExists(lock)
-		assert.Equal(originalSHA, strings.TrimSpace(string(runWorkspaceTestGit(t, cloneDir, "rev-parse", "main"))))
-		assert.Equal(localSHA, strings.TrimSpace(string(runWorkspaceTestGit(
-			t, cloneDir, "rev-parse", "refs/kenn-forge/base-backups/"+localSHA,
-		))))
-		assert.Equal(originalSHA, strings.TrimSpace(string(runWorkspaceTestGit(t, ws.WorktreePath, "rev-parse", "HEAD"))))
-		contents, err := os.ReadFile(localFile)
-		require.NoError(err)
-		assert.Equal("uncommitted work\n", string(contents))
+	// Recover reported fetch locks.
+	// Preserve local-only commits too, without touching the workspace's work.
+	localSHA := strings.TrimSpace(string(runWorkspaceTestGit(
+		t, cloneDir, "-c", "user.name=Test", "-c", "user.email=test@example.com",
+		"commit-tree", rewrittenSHA+"^{tree}", "-p", rewrittenSHA, "-m", "local base work",
+	)))
+	runWorkspaceTestGit(t, cloneDir, "update-ref", "refs/heads/main", localSHA)
+	runWorkspaceTestGit(t, remote, "update-ref", "refs/heads/main", originalSHA)
+	runWorkspaceTestGit(t, remote, "update-server-info")
+	lock := filepath.Join(cloneDir, "refs", "remotes", "origin", "main.lock")
+	old := time.Now().Add(-time.Minute)
+	require.NoError(os.WriteFile(lock, nil, 0o644))
+	require.NoError(os.Chtimes(lock, old, old))
+	localFile := filepath.Join(ws.WorktreePath, "local.txt")
+	require.NoError(os.WriteFile(localFile, []byte("uncommitted work\n"), 0o600))
+	_, err = refreshTestWorktree(mgr, t.Context(), cloneDir, originRemoteName, ws, launchSpec, true)
+	require.NoError(err)
+	assert.NoFileExists(lock)
+	assert.Equal(originalSHA, strings.TrimSpace(string(runWorkspaceTestGit(t, cloneDir, "rev-parse", "main"))))
+	assert.Equal(localSHA, strings.TrimSpace(string(runWorkspaceTestGit(
+		t, cloneDir, "rev-parse", "refs/kenn-forge/base-backups/"+localSHA,
+	))))
+	assert.Equal(originalSHA, strings.TrimSpace(string(runWorkspaceTestGit(t, ws.WorktreePath, "rev-parse", "HEAD"))))
+	contents, err := os.ReadFile(localFile)
+	require.NoError(err)
+	assert.Equal("uncommitted work\n", string(contents))
 
-		runWorkspaceTestGit(t, remote, "update-ref", "refs/pull/42/head", rewrittenSHA)
-		runWorkspaceTestGit(t, remote, "update-server-info")
-		headLock := filepath.Join(cloneDir, "refs", "pull", "42", "head.lock")
-		require.NoError(os.MkdirAll(filepath.Dir(headLock), 0o755))
-		require.NoError(os.WriteFile(headLock, nil, 0o644))
-		require.NoError(os.Chtimes(headLock, old, old))
-		fetched, err := refreshTestWorktree(mgr, t.Context(), cloneDir, originRemoteName, ws, launchSpec, true)
-		require.NoError(err)
-		assert.True(fetched)
-		assert.NoFileExists(headLock)
-		assert.Equal(rewrittenSHA, strings.TrimSpace(string(runWorkspaceTestGit(t, cloneDir, "rev-parse", "refs/pull/42/head"))))
-	})
+	runWorkspaceTestGit(t, remote, "update-ref", "refs/pull/42/head", rewrittenSHA)
+	runWorkspaceTestGit(t, remote, "update-server-info")
+	headLock := filepath.Join(cloneDir, "refs", "pull", "42", "head.lock")
+	require.NoError(os.MkdirAll(filepath.Dir(headLock), 0o755))
+	require.NoError(os.WriteFile(headLock, nil, 0o644))
+	require.NoError(os.Chtimes(headLock, old, old))
+	fetched, err := refreshTestWorktree(mgr, t.Context(), cloneDir, originRemoteName, ws, launchSpec, true)
+	require.NoError(err)
+	assert.True(fetched)
+	assert.NoFileExists(headLock)
+	assert.Equal(rewrittenSHA, strings.TrimSpace(string(runWorkspaceTestGit(t, cloneDir, "rev-parse", "refs/pull/42/head"))))
 }
 
 func TestFetchWorkspaceBaseConstrainsNegotiationTips(t *testing.T) {

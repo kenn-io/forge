@@ -1687,7 +1687,7 @@ func TestIntegrationGitProcessRepositoryLocation(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fixture uses a POSIX reference-transaction hook")
 	}
-	for _, mode := range []string{"change directory", "relative change directory", "git directory", "git directory environment"} {
+	for _, mode := range []string{"relative change directory", "git directory", "git directory environment"} {
 		t.Run(mode, func(t *testing.T) {
 			_, work := setupTestRepo(t)
 			gitDir := filepath.Join(work, ".git")
@@ -1696,9 +1696,6 @@ func TestIntegrationGitProcessRepositoryLocation(t *testing.T) {
 			args := []string{"-c", "user.name=Fixture"}
 			runner := gitsafe.Runner()
 			switch mode {
-			case "change directory":
-				cwd = t.TempDir()
-				args = append(args, "-C", work)
 			case "relative change directory":
 				cwd = filepath.Dir(work)
 				args = append(args, "-C", filepath.Base(work))

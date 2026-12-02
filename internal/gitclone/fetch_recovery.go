@@ -207,17 +207,6 @@ func gitProcessUsesOtherRepository(ctx context.Context, p *process.Process, dir 
 	if err != nil || cwd == "" {
 		return false, errors.New("git process directory unavailable")
 	}
-	// The process has already applied its -C options to its current directory.
-	globalArgs = slices.Clone(globalArgs)
-	for i := 0; i < len(globalArgs); i++ {
-		if globalArgs[i] == "-C" {
-			globalArgs = slices.Delete(globalArgs, i, i+2)
-			i--
-		} else if strings.HasPrefix(globalArgs[i], "-C") {
-			globalArgs = slices.Delete(globalArgs, i, i+1)
-			i--
-		}
-	}
 	globalArgs = append(globalArgs, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	out, _, err := runGitCommand(ctx, runner, cwd, nil, globalArgs...)
 	if err != nil {
@@ -252,12 +241,12 @@ func gitRepositoryOptions(args []string) ([]string, string, error) {
 			return result, arg, nil
 		}
 		switch {
-		case arg == "-c":
+		case arg == "-c" || arg == "-C":
 			i++
 			if i >= len(args) {
 				return nil, "", errors.New("incomplete git option")
 			}
-		case arg == "-C" || arg == "--git-dir" || arg == "--work-tree":
+		case arg == "--git-dir" || arg == "--work-tree":
 			i++
 			if i >= len(args) {
 				return nil, "", errors.New("incomplete git option")
@@ -265,7 +254,7 @@ func gitRepositoryOptions(args []string) ([]string, string, error) {
 			result = append(result, arg, args[i])
 		case strings.HasPrefix(arg, "-c"):
 			// Configuration does not change the common Git directory.
-		case strings.HasPrefix(arg, "--git-dir=") || strings.HasPrefix(arg, "--work-tree=") || strings.HasPrefix(arg, "-C"):
+		case strings.HasPrefix(arg, "--git-dir=") || strings.HasPrefix(arg, "--work-tree="):
 			result = append(result, arg)
 		case arg == "--no-optional-locks" || arg == "--no-pager" || arg == "-p" || arg == "--paginate" || arg == "-P" || arg == "--no-replace-objects" || arg == "--no-lazy-fetch" || arg == "--no-advice" || arg == "--exec-path" || strings.HasPrefix(arg, "--exec-path=") || arg == "--literal-pathspecs" || arg == "--glob-pathspecs" || arg == "--noglob-pathspecs" || arg == "--icase-pathspecs":
 			// This flag cannot change repository discovery.

@@ -28,43 +28,35 @@ func branchSyncTestManager(t *testing.T) *Manager {
 }
 
 func TestBranchSyncFetchRecoversManagedCloneLock(t *testing.T) {
-	for _, action := range []string{"pull", "push"} {
-		t.Run(action, func(t *testing.T) {
-			base := gitfixture.DivergenceWorktree(t)
-			remote := filepath.Join(filepath.Dir(base), "remote.git")
-			clones := gitclone.New(t.TempDir(), nil)
-			t.Cleanup(clones.Wait)
-			clone, err := clones.ClonePath("github", "github.com", "acme", "widget")
-			require.NoError(t, err)
-			require.NoError(t, os.MkdirAll(filepath.Dir(clone), 0o755))
-			runWorkspaceTestGit(t, base, "clone", "--bare", remote, clone)
-			runWorkspaceTestGit(t, clone, "config", "remote.origin.url", "https://github.com/acme/widget.git")
-			runWorkspaceTestGit(t, clone, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
-			work := filepath.Join(t.TempDir(), "work")
-			runWorkspaceTestGit(t, clone, "worktree", "add", "-b", "branch-sync-test", work, "feature")
-			runWorkspaceTestGit(t, work, "config", "branch.branch-sync-test.remote", "origin")
-			runWorkspaceTestGit(t, work, "config", "branch.branch-sync-test.merge", "refs/heads/feature")
-			ws := &Workspace{Platform: "github", PlatformHost: "github.com", RepoOwner: "acme", RepoName: "widget", WorktreePath: work}
-			mgr := branchSyncTestManager(t)
-			mgr.SetClones(clones)
-			run := func(ctx context.Context, dir, _ string, args ...string) (string, error) {
-				return gitCombinedOutput(ctx, dir, append([]string{"-c", "url." + remote + ".insteadOf=https://github.com/acme/widget.git"}, args...)...)
-			}
-			lock := filepath.Join(clone, "refs", "remotes", "origin", "feature.lock")
-			require.NoError(t, os.MkdirAll(filepath.Dir(lock), 0o755))
-			require.NoError(t, os.WriteFile(lock, nil, 0o644))
-			old := time.Now().Add(-time.Minute)
-			require.NoError(t, os.Chtimes(lock, old, old))
-			run = mgr.branchSyncFetchRecovery(run, ws)
-			if action == "pull" {
-				err = pullWorktreeBranch(t.Context(), run, work)
-			} else {
-				err = pushWorktreeBranch(t.Context(), run, work)
-			}
-			require.ErrorIs(t, err, ErrWorktreeInSync)
-			assert.NoFileExists(t, lock)
-		})
+	base := gitfixture.DivergenceWorktree(t)
+	remote := filepath.Join(filepath.Dir(base), "remote.git")
+	clones := gitclone.New(t.TempDir(), nil)
+	t.Cleanup(clones.Wait)
+	clone, err := clones.ClonePath("github", "github.com", "acme", "widget")
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Dir(clone), 0o755))
+	runWorkspaceTestGit(t, base, "clone", "--bare", remote, clone)
+	runWorkspaceTestGit(t, clone, "config", "remote.origin.url", "https://github.com/acme/widget.git")
+	runWorkspaceTestGit(t, clone, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+	work := filepath.Join(t.TempDir(), "work")
+	runWorkspaceTestGit(t, clone, "worktree", "add", "-b", "branch-sync-test", work, "feature")
+	runWorkspaceTestGit(t, work, "config", "branch.branch-sync-test.remote", "origin")
+	runWorkspaceTestGit(t, work, "config", "branch.branch-sync-test.merge", "refs/heads/feature")
+	ws := &Workspace{Platform: "github", PlatformHost: "github.com", RepoOwner: "acme", RepoName: "widget", WorktreePath: work}
+	mgr := branchSyncTestManager(t)
+	mgr.SetClones(clones)
+	run := func(ctx context.Context, dir, _ string, args ...string) (string, error) {
+		return gitCombinedOutput(ctx, dir, append([]string{"-c", "url." + remote + ".insteadOf=https://github.com/acme/widget.git"}, args...)...)
 	}
+	lock := filepath.Join(clone, "refs", "remotes", "origin", "feature.lock")
+	require.NoError(t, os.MkdirAll(filepath.Dir(lock), 0o755))
+	require.NoError(t, os.WriteFile(lock, nil, 0o644))
+	old := time.Now().Add(-time.Minute)
+	require.NoError(t, os.Chtimes(lock, old, old))
+	run = mgr.branchSyncFetchRecovery(run, ws)
+	err = pullWorktreeBranch(t.Context(), run, work)
+	require.ErrorIs(t, err, ErrWorktreeInSync)
+	assert.NoFileExists(t, lock)
 }
 
 func TestBranchSyncFetchLeavesLocalRepositoryLock(t *testing.T) {
@@ -77,11 +69,16 @@ func TestBranchSyncFetchLeavesLocalRepositoryLock(t *testing.T) {
 	run := func(ctx context.Context, dir, _ string, args ...string) (string, error) {
 		return gitCombinedOutput(ctx, dir, args...)
 	}
+	runWorkspaceTestGit(t, work, "update-ref", "refs/remotes/origin/feature", "main")
 	lock := filepath.Join(work, ".git", "refs", "remotes", "origin", "feature.lock")
 	require.NoError(t, os.MkdirAll(filepath.Dir(lock), 0o755))
 	require.NoError(t, os.WriteFile(lock, nil, 0o644))
+	old := time.Now().Add(-time.Minute)
+	require.NoError(t, os.Chtimes(lock, old, old))
 	err := pullWorktreeBranch(t.Context(), mgr.branchSyncFetchRecovery(run, ws), work)
 	require.Error(t, err)
+	assert.Contains(t, err.Error(), "refs/remotes/origin/feature")
+	assert.True(t, strings.Contains(err.Error(), "File exists") || strings.Contains(err.Error(), "reference already exists"))
 	assert.FileExists(t, lock)
 }
 

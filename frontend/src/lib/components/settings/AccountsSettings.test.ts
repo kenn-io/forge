@@ -41,11 +41,10 @@ describe("AccountsSettings", () => {
     await fireEvent.click(await screen.findByRole("button", { name: "Connect" }));
     await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "example-token" } });
     await fireEvent.click(screen.getAllByRole("button", { name: "Connect" }).at(-1)!);
-    await screen.findByRole("button", { name: "Check host" });
+    await screen.findByRole("button", { name: "Add account" });
     expect(screen.getAllByText("Restart Forge to use the connected token.")).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
-    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(screen.getByText("Restart Forge to use the connected token.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Connect" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Check host" })).toBeNull();
   });
 });

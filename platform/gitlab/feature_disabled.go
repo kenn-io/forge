@@ -73,7 +73,7 @@ func (c *Client) classifyRepositoryFeatureError(
 // lookupDeferred reports a confirmation lookup that could not answer, so the
 // unconfirmed original error must not become durable.
 func lookupDeferred(err error) bool {
-	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+	return errors.Is(err, context.DeadlineExceeded) ||
 		errors.Is(err, &platform.Error{Code: platform.ErrCodeTransient}) ||
 		errors.Is(err, platform.ErrRateLimited) ||
 		errors.Is(err, platform.ErrSyncBudgetExhausted) || errors.Is(err, platform.ErrArchiveAttemptBudget)

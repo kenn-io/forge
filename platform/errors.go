@@ -2,7 +2,6 @@ package platform
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -67,8 +66,8 @@ func Unreachable(err error) bool {
 		errors.Is(err, io.ErrUnexpectedEOF) || http2StreamReset(err) || http2GoAway(err) {
 		return true
 	}
-	if _, ok := errors.AsType[*net.OpError](err); ok {
-		return !tlsConfigFailure(err)
+	if opErr, ok := errors.AsType[*net.OpError](err); ok {
+		return opErr.Err == nil || reflect.TypeOf(opErr.Err).PkgPath() != "crypto/tls"
 	}
 	if _, ok := errors.AsType[*net.DNSError](err); ok {
 		return true
@@ -88,27 +87,12 @@ func http2StreamReset(err error) bool {
 func http2GoAway(err error) bool {
 	for err != nil {
 		t := reflect.TypeOf(err)
-		if t.Name() == "GoAwayError" && (t.PkgPath() == "net/http/internal/http2" || t.PkgPath() == "golang.org/x/net/http2") {
+		if t.Name() == "GoAwayError" && t.PkgPath() == "net/http/internal/http2" {
 			return true
 		}
 		err = errors.Unwrap(err)
 	}
 	return false
-}
-
-// tlsConfigFailure reports a TLS alert or certificate verification failure,
-// which a retry cannot fix. A remote alert on a TCP connection arrives as a
-// crypto/tls type that is not exported (not tls.AlertError), so a net.OpError
-// payload is matched by its defining package.
-func tlsConfigFailure(err error) bool {
-	if _, ok := errors.AsType[tls.AlertError](err); ok {
-		return true
-	}
-	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
-		return true
-	}
-	opErr, ok := errors.AsType[*net.OpError](err)
-	return ok && opErr.Err != nil && reflect.TypeOf(opErr.Err).PkgPath() == "crypto/tls"
 }
 
 var (

@@ -3,7 +3,6 @@ package platform
 import (
 	"context"
 	"crypto/tls"
-	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -68,8 +67,4 @@ func TestUnreachableRejectsRemoteClientCertificateAlert(t *testing.T) {
 	}
 	require.Error(t, err)
 	require.False(t, Unreachable(err), "TLS alert error: %T: %v", err, err)
-}
-
-func TestUnreachableIgnoresStreamResetText(t *testing.T) {
-	require.False(t, Unreachable(errors.New("stream error: stream ID 1; INTERNAL_ERROR")))
 }

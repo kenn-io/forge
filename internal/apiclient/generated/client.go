@@ -13537,6 +13537,7 @@ type ClientInterface interface {
 	ConnectAccountWithResponse(ctx context.Context, options *ConnectAccountRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ConnectAccountResp, error)
 	StartGithubDeviceWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*StartGithubDeviceResp, error)
 	ExchangeGithubDeviceWithResponse(ctx context.Context, options *ExchangeGithubDeviceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ExchangeGithubDeviceResp, error)
+	RetryAccountsWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*RetryAccountsResp, error)
 	ListWorkflowRunsWithResponse(ctx context.Context, options *ListWorkflowRunsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListWorkflowRunsResp, error)
 	ListWorkflowRunJobsWithResponse(ctx context.Context, options *ListWorkflowRunJobsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListWorkflowRunJobsResp, error)
 	ListWorkflowsWithResponse(ctx context.Context, options *ListWorkflowsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListWorkflowsResp, error)
@@ -14261,6 +14262,73 @@ func (c *Client) ExchangeGithubDeviceWithResponse(ctx context.Context, options *
 					ContentType:   resp.Headers.Get("Content-Type"),
 					ContentLength: len(bodyBytes),
 					TargetType:    "ExchangeGithubDeviceErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// RetryAccounts Retry saved provider accounts
+func (c *Client) RetryAccountsWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*RetryAccountsResp, error) {
+	var err error
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/accounts/retry",
+		Method:     "POST",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/accounts/retry")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &RetryAccountsResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
+		problem := new(RetryAccountsErrorResponse)
+		if err := json.Unmarshal(resp.Content, problem); err != nil {
+			return out, fmt.Errorf("decode API error response: %w", err)
+		}
+		out.Error = problem
+	}
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(RetryAccountsResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "RetryAccountsResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(RetryAccountsErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "RetryAccountsErrorResponse",
 					Body:          bodyBytes,
 					Err:           err,
 				}
@@ -44263,6 +44331,20 @@ func (c *Client) ExchangeGithubDeviceRaw(ctx context.Context, httpClient *http.C
 	return httpClient.Do(req)
 }
 
+// RetryAccountsRaw returns an unread response. The caller must close its body.
+func (c *Client) RetryAccountsRaw(ctx context.Context, httpClient *http.Client, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/accounts/retry",
+		Method:     "POST",
+	}
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return httpClient.Do(req)
+}
+
 // ListWorkflowRunsRaw returns an unread response. The caller must close its body.
 func (c *Client) ListWorkflowRunsRaw(ctx context.Context, httpClient *http.Client, options *ListWorkflowRunsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
@@ -51903,6 +51985,21 @@ func NewExchangeGithubDeviceRequest(ctx context.Context, baseURL string, options
 		Method:      "POST",
 		Options:     options,
 		ContentType: "application/json",
+	}
+	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+}
+
+// NewRetryAccountsRequest constructs a typed request for a caller-owned transport.
+func NewRetryAccountsRequest(ctx context.Context, baseURL string, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
+	apiClient, err := runtime.NewAPIClient(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	c := NewClient(apiClient)
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/accounts/retry",
+		Method:     "POST",
 	}
 	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 }
@@ -64226,6 +64323,10 @@ type ExchangeGithubDeviceResponse = DeviceExchangeOutputBody
 
 type ExchangeGithubDeviceErrorResponse = ProblemError
 
+type RetryAccountsResponse = ListOutputBody
+
+type RetryAccountsErrorResponse = ProblemError
+
 type ListWorkflowRunsResponse = WorkflowRunsResponse
 
 type ListWorkflowRunsErrorResponse = ProblemError
@@ -65900,6 +66001,15 @@ type ExchangeGithubDeviceResp struct {
 	Error                             *ExchangeGithubDeviceErrorResponse
 	JSON200                           *ExchangeGithubDeviceResponse
 	ApplicationProblemPlusJSONDefault *ExchangeGithubDeviceErrorResponse
+}
+
+type RetryAccountsResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	Error                             *RetryAccountsErrorResponse
+	JSON200                           *RetryAccountsResponse
+	ApplicationProblemPlusJSONDefault *RetryAccountsErrorResponse
 }
 
 type ListWorkflowRunsResp struct {
@@ -70650,6 +70760,7 @@ type ConnectOutputBody struct {
 	Kind   string  `json:"kind"`
 	Login  string  `json:"login"`
 	Ready  bool    `json:"ready"`
+	Reason *string `json:"reason,omitempty"`
 }
 
 type Connection struct {

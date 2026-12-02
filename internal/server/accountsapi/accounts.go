@@ -24,6 +24,7 @@ type Handler struct {
 	List     func() ([]Account, string)
 	Validate func(context.Context, string, string, string) (string, error)
 	Connect  func(context.Context, string, string, string) error
+	Retry    func(context.Context) error
 	Device   DeviceFlow
 }
 
@@ -42,18 +43,27 @@ type connectInput struct {
 }
 type connectOutput struct {
 	Body struct {
-		Kind  string `json:"kind"`
-		Host  string `json:"host"`
-		Login string `json:"login"`
-		Ready bool   `json:"ready"`
+		Kind   string `json:"kind"`
+		Host   string `json:"host"`
+		Login  string `json:"login"`
+		Ready  bool   `json:"ready"`
+		Reason string `json:"reason,omitempty"`
 	}
 }
 
 func (h *Handler) Register(api huma.API) {
 	huma.Get(api, "/accounts", h.list, httpapi.DocumentOperation("list-accounts", "List provider accounts", "Accounts"))
+	huma.Post(api, "/accounts/retry", h.retry, httpapi.DocumentOperation("retry-accounts", "Retry saved provider accounts", "Accounts"))
 	huma.Post(api, "/accounts", h.connect, httpapi.DocumentOperation("connect-account", "Connect a provider account", "Accounts"))
 	huma.Post(api, "/accounts/github/device", h.startDevice, httpapi.DocumentOperation("start-github-device", "Start GitHub sign in", "Accounts"))
 	huma.Post(api, "/accounts/github/device/token", h.exchangeDevice, httpapi.DocumentOperation("exchange-github-device", "Exchange GitHub device code", "Accounts"))
+}
+
+func (h *Handler) retry(ctx context.Context, input *struct{}) (*listOutput, error) {
+	if err := h.Retry(ctx); err != nil {
+		return nil, err
+	}
+	return h.list(ctx, input)
 }
 
 func (h *Handler) list(context.Context, *struct{}) (*listOutput, error) {
@@ -118,6 +128,7 @@ func (h *Handler) save(ctx context.Context, kind, host, token string) (*connectO
 	for _, account := range accounts {
 		if account.Kind == kind && strings.EqualFold(account.Host, host) {
 			out.Body.Ready = account.Ready
+			out.Body.Reason = account.Reason
 			break
 		}
 	}

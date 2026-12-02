@@ -5,7 +5,7 @@ import ProviderConnect from "./ProviderConnectTestHarness.svelte";
 import {
   connectAccount,
   exchangeGithubDevice,
-  listAccounts,
+  retryAccounts,
   startGithubDevice,
 } from "../../api/generated/accounts/accounts.js";
 
@@ -13,6 +13,7 @@ vi.mock("../../api/generated/accounts/accounts.js", () => ({
   connectAccount: vi.fn(),
   exchangeGithubDevice: vi.fn(),
   listAccounts: vi.fn(),
+  retryAccounts: vi.fn(),
   startGithubDevice: vi.fn(),
 }));
 
@@ -50,24 +51,41 @@ describe("ProviderConnect", () => {
       login: "user",
       ready: false,
     });
-    vi.mocked(listAccounts)
+    vi.mocked(retryAccounts)
       .mockRejectedValueOnce(new Error("Could not check host"))
       .mockResolvedValue({
         accounts: [{ kind: "forgejo", host: "code.example.org", ready: true }],
         githubSignIn: false,
       });
     const onConnected = vi.fn();
-    render(ProviderConnect, { props: { provider: "forgejo", initialHost: "code.example.org", onConnected } });
+    render(ProviderConnect, {
+      props: { provider: "forgejo", initialHost: "code.example.org", onConnected, onCancel: vi.fn() },
+    });
     await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "example-token" } });
     await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
     expect((await screen.findByRole("status")).textContent).toContain("Token saved, but the host isn’t ready yet.");
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByLabelText("Token")).toBeNull();
     expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
     await fireEvent.click(await screen.findByRole("button", { name: "Check host" }));
     expect((await screen.findByRole("alert")).textContent).toContain("Could not check host");
     await fireEvent.click(screen.getByRole("button", { name: "Check host" }));
     await waitFor(() => expect(onConnected).toHaveBeenCalledWith("code.example.org", "user"));
+  });
+
+  it("shows the restart needed for a saved token", async () => {
+    vi.mocked(connectAccount).mockResolvedValue({
+      kind: "github",
+      host: "github.com",
+      login: "user",
+      ready: false,
+      reason: "Restart Forge to use the connected token.",
+    });
+    render(ProviderConnect, { props: { provider: "github", onConnected: vi.fn() } });
+    await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "example-token" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    expect((await screen.findByRole("status")).textContent).toContain("Restart Forge");
   });
 
   it("exchanges the device code and saves the approved token", async () => {

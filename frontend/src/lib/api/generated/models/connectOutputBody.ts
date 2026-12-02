@@ -9,4 +9,5 @@ export interface ConnectOutputBody {
   kind: string;
   login: string;
   ready: boolean;
+  reason?: string;
 }

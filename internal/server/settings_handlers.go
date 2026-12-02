@@ -230,6 +230,14 @@ func (s *Server) connectProviderAccount(ctx context.Context, kind, host, tokenPa
 	return nil
 }
 
+func (s *Server) retryProviderAccounts(ctx context.Context) error {
+	if s.cfgPath == "" {
+		return httpapi.NotFound(httpapi.CodeSettingsUnavailable, "settings not available", nil)
+	}
+	s.configreload.HandleConfigFileChanged()
+	return nil
+}
+
 func (s *Server) createRepoPreset(
 	ctx context.Context, input *settingsapi.CreateRepoPresetInput,
 ) (*settingsapi.SettingsOutput, error) {

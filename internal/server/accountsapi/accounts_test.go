@@ -35,6 +35,19 @@ func accountRequest(t *testing.T, mux *http.ServeMux, method, path, body string)
 	return res
 }
 
+func TestRetrySavedAccount(t *testing.T) {
+	ready := false
+	h := &Handler{
+		List: func() ([]Account, string) {
+			return []Account{{Kind: "forgejo", Host: "code.example.org", Ready: ready}}, ""
+		},
+		Retry: func(context.Context) error { ready = true; return nil },
+	}
+	res := accountRequest(t, accountMux(h), http.MethodPost, "/accounts/retry", "")
+	require.Equal(t, http.StatusOK, res.Code)
+	require.Contains(t, res.Body.String(), `"ready":true`)
+}
+
 func TestConnectAccountTokenAndLiveHost(t *testing.T) {
 	dir := t.TempDir()
 	ready := false

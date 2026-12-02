@@ -122,3 +122,17 @@ export const exchangeGithubDevice = async (
     body: JSON.stringify(deviceExchangeInputBody),
   });
 };
+
+export const getRetryAccountsUrl = () => {
+  return `/accounts/retry`;
+};
+
+/**
+ * @summary Retry saved provider accounts
+ */
+export const retryAccounts = async (options?: Parameters<typeof orvalFetch>[1]): Promise<ListOutputBody> => {
+  return orvalFetch<ListOutputBody>(getRetryAccountsUrl(), {
+    ...options,
+    method: "POST",
+  });
+};

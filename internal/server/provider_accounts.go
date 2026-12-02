@@ -66,6 +66,12 @@ func (s *Server) providerAccounts() ([]accountsapi.Account, string) {
 			if outage, ok := s.syncer.ProviderHostOutage(platform.Kind(accounts[i].Kind), accounts[i].Host); ok {
 				accounts[i].Reason = outage.Reason
 			}
+			s.cfgMu.Lock()
+			if accounts[i].Kind == "github" && slices.Contains(s.bootCfgSnapshot.GitHubAppSplitHosts, accounts[i].Host) && s.bootCfgSnapshot.ProviderHostRestartRequired(s.cfg, accounts[i].Kind, accounts[i].Host) {
+				accounts[i].Ready = false
+				accounts[i].Reason = "Restart Forge to use the connected token."
+			}
+			s.cfgMu.Unlock()
 		}
 	}
 

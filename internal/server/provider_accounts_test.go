@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"go.kenn.io/forge/internal/gitclone"
 	ghclient "go.kenn.io/forge/internal/github"
 	"go.kenn.io/forge/internal/server/accountsapi"
+	"go.kenn.io/forge/internal/server/configreload"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/testutil/serverfake"
 	"go.kenn.io/forge/internal/tokenauth"
@@ -80,6 +82,33 @@ func TestConnectAccountAppliesCloneHTTPPolicy(t *testing.T) {
 	require.True(t, clones.AllowsInsecureHTTP("gitea", "git.example.org"))
 }
 
+func TestRetrySavedAccountStartsHostAfterOutage(t *testing.T) {
+	srv, _, _, syncer := setupTestServerWithConfig(t)
+	var available atomic.Bool
+	provider := &serverfake.ApiTestGitLabProvider{Ref: platform.RepoRef{Platform: platform.KindForgejo, Host: "code.example.org"}}
+	srv.SetProviderAccountConnector(func(context.Context, *config.Config, string, string, string) (string, error) { return "user", nil }, func(_ context.Context, _ *config.Config, kind, host string) error {
+		if !available.Load() {
+			return fmt.Errorf("host unavailable")
+		}
+		return syncer.AddProviderHost(platform.Kind(kind), host, ghclient.ProviderHostWiring{Providers: []platform.Provider{provider}})
+	})
+	request := func(path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Host = "127.0.0.1:8091"
+		res := httptest.NewRecorder()
+		srv.ServeHTTP(res, req)
+		return res
+	}
+	saved := request("/api/v1/accounts", `{"kind":"forgejo","host":"code.example.org","token":"example-token"}`)
+	require.Equal(t, http.StatusOK, saved.Code, saved.Body.String())
+	require.Contains(t, saved.Body.String(), `"ready":false`)
+	available.Store(true)
+	retried := request("/api/v1/accounts/retry", "")
+	require.Equal(t, http.StatusOK, retried.Code, retried.Body.String())
+	require.Contains(t, retried.Body.String(), `"ready":true`)
+}
+
 func TestConcurrentAccountConnectionsPreserveBothHosts(t *testing.T) {
 	srv, _, cfgPath, syncer := setupTestServerWithConfig(t)
 	started, release := make(chan struct{}), make(chan struct{})
@@ -137,6 +166,17 @@ func TestProviderAccountsReportsMissingHostCredentials(t *testing.T) {
 			require.Contains(t, accounts, accountsapi.Account{Kind: string(kind), Host: "code.example.org", Ready: false})
 		})
 	}
+}
+
+func TestProviderAccountWaitsForGitHubAppWriteIdentityRestart(t *testing.T) {
+	srv, _, _, _ := setupTestServerWithConfig(t)
+	boot := &config.Config{GitHubApps: []config.GitHubAppConfig{{Host: "github.com", AppID: 1, PrivateKeyPath: "/keys/app.pem", InstallationID: 2, InstallationAccount: "team", RepositorySelection: "all"}}}
+	srv.bootCfgSnapshot = configreload.SnapshotStartupConfig(boot)
+	changed := configreload.CloneReloadedConfig(boot)
+	changed.SetPlatformTokenFile("github", "github.com", "/tokens/github")
+	srv.cfg = &changed
+	accounts, _ := srv.providerAccounts()
+	require.Contains(t, accounts, accountsapi.Account{Kind: "github", Host: "github.com", Ready: false, Reason: "Restart Forge to use the connected token."})
 }
 
 func testGitHubAccountStartsHostDuringReload(t *testing.T) {

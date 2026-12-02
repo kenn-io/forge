@@ -565,7 +565,7 @@ func TestNotificationPollingSettings(t *testing.T) {
 	assert.True(t, cfg.NotificationPollingEnabled())
 	assert.True(t, cfg.NotificationsEnabled())
 
-	_, saved := roundTripConfigString(t, "[notifications]\npolling_enabled = false\nsync_interval = \"30m\"\n")
+	_, saved := roundTripConfigString(t, "[notifications]\npolling_disabled = true\nsync_interval = \"30m\"\n")
 	assert.False(t, saved.NotificationPollingEnabled())
 	assert.True(t, saved.NotificationsEnabled())
 	assert.Equal(t, "off", saved.Notifications.Mode())
@@ -575,6 +575,11 @@ func TestNotificationPollingSettings(t *testing.T) {
 	assert.Equal(t, "on", saved.Notifications.Mode())
 	saved.Notifications.SyncInterval = "2h"
 	assert.Equal(t, "slower", saved.Notifications.Mode())
+	saved.Notifications.SetMode("on")
+	assert.Equal(t, "1h", saved.Notifications.SyncInterval)
+	saved.Notifications.SyncInterval = "bad"
+	saved.Notifications.SetMode("on")
+	assert.Equal(t, "1h", saved.Notifications.SyncInterval)
 	saved.Notifications.SetMode("slower")
 	assert.Equal(t, "6h", saved.Notifications.SyncInterval)
 	assert.Equal(t, "slower", saved.Notifications.Mode())

@@ -56,7 +56,7 @@ func (s *Server) buildLocalSettingsResponse(
 		kataProjects = []config.KataProjectRepoMapping{}
 	}
 	tmuxCommand := s.cfg.TmuxCommand()
-	notificationSettings := spokeapi.NotificationsSettingsResponse{Mode: s.cfg.Notifications.Mode(), SyncInterval: s.cfg.Notifications.SyncInterval, RestartRequired: s.cfg.NotificationPollingEnabled() != s.bootCfgSnapshot.NotificationPollingEnabled || s.cfg.Notifications.SyncInterval != s.bootCfgSnapshot.NotificationSyncInterval}
+	notificationSettings := spokeapi.NotificationsSettingsResponse{Mode: s.cfg.Notifications.Mode(), RestartRequired: s.cfg.NotificationPollingEnabled() != s.bootCfgSnapshot.NotificationPollingEnabled || s.cfg.Notifications.SyncInterval != s.bootCfgSnapshot.NotificationSyncInterval}
 	fleetSettings := s.settingsapi.BuildFleetSettingsResponseLocked()
 	s.cfgMu.Unlock()
 	launchTargets := localruntime.ResolveLaunchTargets(agents, tmuxCommand, nil)
@@ -354,6 +354,8 @@ func (s *Server) commitLocalSettings(
 	}
 	if input.Body.Activity != nil {
 		candidate := *input.Body.Activity
+		// Sync owns branch retention.
+		candidate.DefaultBranchRetentionDays = s.cfg.Activity.DefaultBranchRetentionDays
 		if candidate.ViewMode == "" {
 			candidate.ViewMode = "threaded"
 		}
@@ -369,6 +371,9 @@ func (s *Server) commitLocalSettings(
 		s.cfg.SyncBudgetPerHour = *input.Body.Sync.BudgetPerHour
 	}
 	if input.Body.Sync != nil {
+		if input.Body.Sync.BranchRetentionDays != nil {
+			s.cfg.Activity.DefaultBranchRetentionDays = *input.Body.Sync.BranchRetentionDays
+		}
 		if input.Body.Sync.Interval != nil {
 			s.cfg.SyncInterval = *input.Body.Sync.Interval
 		}

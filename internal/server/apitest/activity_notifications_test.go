@@ -23,7 +23,7 @@ import (
 // notifications are enabled (they are always on once a config is loaded). The
 // shared setupTestServer passes a nil config, which trips the nil-config
 // safety guard and excludes notification rows from /activity.
-func setupNotificationsAPIServer(t *testing.T) (*server.Server, *db.DB) {
+func setupNotificationsAPIServer(t *testing.T, cfg *config.Config) (*server.Server, *db.DB) {
 	t.Helper()
 
 	database := dbtest.Open(t)
@@ -33,7 +33,7 @@ func setupNotificationsAPIServer(t *testing.T) (*server.Server, *db.DB) {
 	// A non-nil config enables notifications; the explicit HostCheck override
 	// (which short-circuits config-derived host options) keeps the apitest
 	// "forge.test" base URL accepted.
-	srv := servertest.New(t, database, syncer, nil, "/", &config.Config{}, server.ServerOptions{
+	srv := servertest.New(t, database, syncer, nil, "/", cfg, server.ServerOptions{
 		HostCheck: authapi.HostCheckOptions{
 			Bind: config.HostKey{Host: "127.0.0.1", Port: "8091"},
 			Allowed: []config.HostKey{
@@ -49,6 +49,20 @@ func setupNotificationsAPIServer(t *testing.T) (*server.Server, *db.DB) {
 	})
 
 	return srv, database
+}
+
+func TestActivityKeepsSavedNotificationsWhenPollingDisabled(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	srv, database := setupNotificationsAPIServer(t, &config.Config{Notifications: config.Notifications{PollingDisabled: true}})
+	seedPR(t, database, "acme", "widget", 1)
+	number := 1
+	seedNotification(t, database, db.Notification{Platform: "github", PlatformHost: "github.com", PlatformNotificationID: "ntf-open", RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest", SubjectTitle: "Open PR", WebURL: "https://github.com/acme/widget/pull/1", ItemNumber: &number, ItemType: "pr", ItemAuthor: "carol", Reason: "review_requested", Unread: true})
+	response, err := setupTestClient(t, srv).HTTP.ListActivityWithResponse(t.Context(), &generated.ListActivityRequestOptions{Query: &generated.ListActivityQuery{Types: []string{"notification"}}})
+	require.NoError(t, err)
+	require.Equal(t, 200, response.StatusCode)
+	require.NotNil(t, response.JSON200)
+	require.Len(t, response.JSON200.Items, 1)
+	require.Equal(t, "pr:1", activityItemKey(response.JSON200.Items[0]))
 }
 
 // seedNotification inserts one notification row directly, bypassing sync, so
@@ -90,7 +104,7 @@ func TestActivityNotificationsFullStack(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
 
-	srv, database := setupNotificationsAPIServer(t)
+	srv, database := setupNotificationsAPIServer(t, &config.Config{})
 	client := setupTestClient(t, srv)
 	ctx := t.Context()
 

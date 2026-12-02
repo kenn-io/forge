@@ -48,7 +48,7 @@ export function makeStartupSnapshot(overrides: Partial<StartupSnapshot> = {}): S
     launch_targets: [],
     quick_actions: [],
     modes: { ...DEFAULT_MODE_VISIBILITY },
-    notifications: { mode: "on", sync_interval: "1h", restart_required: false },
+    notifications: { mode: "on", restart_required: false },
     provider_settings_loaded: true,
     pull_requests: { ...DEFAULT_PULL_REQUEST_SETTINGS },
     roborev: { init_managed_clones: false },

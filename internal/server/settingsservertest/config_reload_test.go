@@ -358,6 +358,10 @@ func TestRestartRequiredForNotificationIntervals(t *testing.T) {
 	require.True(snap.RestartRequiredFor(syncIntervalChanged),
 		"notification sync_interval is bound to the startup ticker")
 
+	pollingChanged := base()
+	pollingChanged.Notifications.PollingDisabled = true
+	require.True(snap.RestartRequiredFor(pollingChanged))
+
 	propagationIntervalChanged := base()
 	propagationIntervalChanged.Notifications.PropagationInterval = "5m"
 	require.True(snap.RestartRequiredFor(propagationIntervalChanged),

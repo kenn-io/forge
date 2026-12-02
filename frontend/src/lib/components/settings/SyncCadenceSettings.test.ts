@@ -4,9 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { Settings } from "../../api/types.js";
 import { makeStartupSnapshot } from "../../../test/startupSnapshot.js";
 
-const { mockPersistSettings, mockPersistActivity, mockRestart } = vi.hoisted(() => ({
+const { mockPersistSettings, mockRestart } = vi.hoisted(() => ({
   mockPersistSettings: vi.fn(),
-  mockPersistActivity: vi.fn(),
   mockRestart: vi.fn(),
 }));
 
@@ -16,7 +15,6 @@ vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
     ...actual,
     SettingsWorkflowLive: Layer.mock(actual.SettingsWorkflow)({
       persist: (request) => mockPersistSettings(request),
-      persistActivity: (changes) => mockPersistActivity(changes),
       restart: Effect.suspend(() => mockRestart()),
     }),
   };
@@ -41,7 +39,6 @@ describe("SyncCadenceSettings", () => {
   afterEach(() => {
     cleanup();
     mockPersistSettings.mockReset();
-    mockPersistActivity.mockReset();
     mockRestart.mockReset();
   });
 
@@ -58,16 +55,16 @@ describe("SyncCadenceSettings", () => {
     expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ sync: { interval: "15m" } });
   });
 
-  it("saves branch history with the rest of the activity settings", async () => {
+  it("saves branch history through Sync", async () => {
     const settings = makeStartupSnapshot();
     settings.activity = { ...settings.activity, hide_bots: true };
-    mockPersistActivity.mockReturnValue(Effect.succeed(settings));
+    mockPersistSettings.mockReturnValue(Effect.succeed(settings));
     renderCadence(settings);
 
     await fireEvent.click(screen.getByRole("combobox", { name: "Branch history kept: 90 days" }));
     await fireEvent.click(screen.getByRole("option", { name: "180 days" }));
 
-    await waitFor(() => expect(mockPersistActivity).toHaveBeenCalledWith({ default_branch_retention_days: 180 }));
+    await waitFor(() => expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ sync: { branch_retention_days: 180 } }));
   });
 
   it("shows unlisted saved values without saving them", async () => {
@@ -116,8 +113,8 @@ describe("SyncCadenceSettings", () => {
     settings.sync = { ...settings.sync, interval: "15m", restart_required: true };
     renderCadence(settings, { owner: "hub" });
 
-    expect(screen.getByText("Sync timing is managed by the fleet hub.")).toBeTruthy();
-    expect(screen.getByText("Applies after the hub restarts.")).toBeTruthy();
+    expect(screen.getByText("Sync cadence is managed by the fleet hub.")).toBeTruthy();
+    expect(screen.queryByRole("combobox", { name: /Sync every/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
   });
 });

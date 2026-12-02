@@ -1407,6 +1407,39 @@ prefer_github_native_stacks = true
 		"a superseded disable must not overwrite the projection the current preference produced")
 }
 
+func TestActivitySaveKeepsSyncOwnedRetention(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	srv, _, path, _ := setupTestServerWithConfig(t)
+	response := testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", json.RawMessage(`{"sync":{"branch_retention_days":180}}`))
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	stale := srv.cfg.Activity
+	stale.DefaultBranchRetentionDays = 90
+	stale.HideBots = true
+	response = testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", spokeapi.UpdateSettingsRequest{Activity: &stale})
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	require.Equal(t, 180, srv.cfg.Activity.DefaultBranchRetentionDays)
+	require.True(t, srv.cfg.Activity.HideBots)
+	reloaded, err := config.Load(path)
+	require.NoError(t, err)
+	require.Equal(t, 180, reloaded.Activity.DefaultBranchRetentionDays)
+}
+
+func TestSyncRetentionAppliesLiveAndRollsBack(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	srv, _, _, syncer := setupTestServerWithConfig(t)
+	response := testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", json.RawMessage(`{"sync":{"branch_retention_days":180}}`))
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	retention, _ := syncer.BranchActivityLimits()
+	require.Equal(t, 180*24*time.Hour, retention)
+	srv.cfgPath = filepath.Join(t.TempDir(), "config.toml")
+	require.NoError(t, os.Mkdir(srv.cfgPath, 0o755))
+	response = testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", json.RawMessage(`{"sync":{"branch_retention_days":30}}`))
+	require.Equal(t, http.StatusInternalServerError, response.Code, response.Body.String())
+	retention, _ = syncer.BranchActivityLimits()
+	require.Equal(t, 180*24*time.Hour, retention)
+	require.Equal(t, 180, srv.cfg.Activity.DefaultBranchRetentionDays)
+}
+
 func TestSettingsCadenceNotificationsAndWorkspaceDefaults(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	srv, _, path, _ := setupTestServerWithConfig(t)
@@ -1460,7 +1493,7 @@ func TestSettingsCadenceNotificationsAndWorkspaceDefaults(t *testing.T) {
 	require.Equal(t, before, after)
 }
 
-func TestSpokeSyncBudgetFollowsHubSettings(t *testing.T) {
+func TestSpokeForwardsSyncRetentionAndNotificationMode(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)
 	assert := assert.New(t)
@@ -1521,12 +1554,13 @@ port = 8091
 	require.NoError(json.NewDecoder(response.Body).Decode(&settings))
 	assert.Equal(1800, settings.Sync.BudgetPerHour)
 
-	interval, mode := "15m", "off"
+	interval, mode, retention := "15m", "off", 180
 	response = testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", spokeapi.UpdateSettingsRequest{
-		Sync: &spokeapi.SyncSettingsUpdate{Interval: &interval}, Notifications: &spokeapi.NotificationsSettingsUpdate{Mode: &mode},
+		Sync: &spokeapi.SyncSettingsUpdate{Interval: &interval, BranchRetentionDays: &retention}, Notifications: &spokeapi.NotificationsSettingsUpdate{Mode: &mode},
 	})
 	require.Equal(http.StatusOK, response.Code, response.Body.String())
 	require.Equal(interval, *forwarded.Sync.Interval)
+	require.Equal(retention, *forwarded.Sync.BranchRetentionDays)
 	require.Equal(mode, *forwarded.Notifications.Mode)
 }
 

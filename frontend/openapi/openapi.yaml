@@ -6868,11 +6868,8 @@ components:
           type: string
         restart_required:
           type: boolean
-        sync_interval:
-          type: string
       required:
         - mode
-        - sync_interval
         - restart_required
       type: object
     NotificationsSettingsUpdate:
@@ -11220,6 +11217,14 @@ components:
     SyncSettingsUpdate:
       additionalProperties: false
       properties:
+        branch_retention_days:
+          enum:
+            - 30
+            - 90
+            - 180
+            - 365
+          format: int64
+          type: integer
         budget_per_hour:
           format: int64
           maximum: 15000

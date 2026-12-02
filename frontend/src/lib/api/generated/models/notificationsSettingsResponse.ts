@@ -6,5 +6,4 @@ import type { NotificationsSettingsResponseMode } from "./notificationsSettingsR
 export interface NotificationsSettingsResponse {
   mode: NotificationsSettingsResponseMode;
   restart_required: boolean;
-  sync_interval: string;
 }

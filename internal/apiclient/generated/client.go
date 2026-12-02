@@ -59603,6 +59603,15 @@ const (
 	RelayActivityTargetWorkflowRuns      RelayActivityTarget = "workflow_runs"
 )
 
+type SyncSettingsUpdateBranchRetentionDays int64
+
+const (
+	SyncSettingsUpdateBranchRetentionDaysN180 SyncSettingsUpdateBranchRetentionDays = 180
+	SyncSettingsUpdateBranchRetentionDaysN30  SyncSettingsUpdateBranchRetentionDays = 30
+	SyncSettingsUpdateBranchRetentionDaysN365 SyncSettingsUpdateBranchRetentionDays = 365
+	SyncSettingsUpdateBranchRetentionDaysN90  SyncSettingsUpdateBranchRetentionDays = 90
+)
+
 type SyncSettingsUpdateInterval string
 
 const (
@@ -71797,7 +71806,6 @@ type NotificationsResponse struct {
 type NotificationsSettingsResponse struct {
 	Mode            NotificationsSettingsResponseMode `json:"mode"`
 	RestartRequired bool                              `json:"restart_required"`
-	SyncInterval    string                            `json:"sync_interval"`
 }
 
 type NotificationsSettingsUpdate struct {
@@ -73416,8 +73424,9 @@ type SyncSettingsResponse struct {
 }
 
 type SyncSettingsUpdate struct {
-	BudgetPerHour *int64                      `json:"budget_per_hour,omitempty"`
-	Interval      *SyncSettingsUpdateInterval `json:"interval,omitempty"`
+	BranchRetentionDays *SyncSettingsUpdateBranchRetentionDays `json:"branch_retention_days,omitempty"`
+	BudgetPerHour       *int64                                 `json:"budget_per_hour,omitempty"`
+	Interval            *SyncSettingsUpdateInterval            `json:"interval,omitempty"`
 }
 
 type SyncStatus struct {

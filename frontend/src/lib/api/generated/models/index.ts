@@ -965,6 +965,7 @@ export * from "./syncPullOnHostPathParameters.ts";
 export * from "./syncPullPathParameters.ts";
 export * from "./syncSettingsResponse.ts";
 export * from "./syncSettingsUpdate.ts";
+export * from "./syncSettingsUpdateBranchRetentionDays.ts";
 export * from "./syncSettingsUpdateInterval.ts";
 export * from "./syncStatus.ts";
 export * from "./syncStatusLastErrorCode.ts";

@@ -372,7 +372,7 @@ export const mockSettings = {
   },
   agents: [],
   quick_actions: [],
-  notifications: { mode: "on", sync_interval: "1h", restart_required: false },
+  notifications: { mode: "on", restart_required: false },
   fleet: {
     enabled: false,
     role: "hub",

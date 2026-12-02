@@ -2,6 +2,7 @@
   import { SelectDropdown, type SelectDropdownOption } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import type { Settings } from "../../api/types.js";
+  import type { SyncSettingsUpdateBranchRetentionDays } from "../../api/generated/models/syncSettingsUpdateBranchRetentionDays.js";
   import type { SyncSettingsUpdateInterval } from "../../api/generated/models/syncSettingsUpdateInterval.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { showFlash } from "../../stores/flash.svelte.js";
@@ -49,14 +50,12 @@
     ).map((days) => ({ value: String(days), label: days === 1 ? "1 day" : `${days} days` })),
   );
 
-  function persist(request: UpdateSettingsRequest, retentionDays?: number): void {
+  function persist(request: UpdateSettingsRequest): void {
     saving = true;
     runtime.runCommand(
       Effect.gen(function* () {
         const workflow = yield* SettingsWorkflow;
-        return retentionDays === undefined
-          ? yield* workflow.persist(() => request)
-          : yield* workflow.persistActivity({ default_branch_retention_days: retentionDays });
+        return yield* workflow.persist(() => request);
       }).pipe(
         Effect.matchEffect({
           onFailure: (failure) => Effect.sync(() => showFlash(settingsErrorMessage(failure), { tone: "danger" })),
@@ -76,15 +75,17 @@
   function saveRetention(value: string): void {
     const days = Number(value);
     if (days === activity.default_branch_retention_days) return;
-    persist({}, days);
+    persist({ sync: { branch_retention_days: days as SyncSettingsUpdateBranchRetentionDays } });
   }
 </script>
 
-{#if owner === "hub"}
-  <SettingsOwnerNotice {owner} subject="Sync timing" />
-{/if}
-
 <div class="sync-cadence">
+  {#if owner === "hub"}
+    <SettingsOwnerNotice {owner} subject="Sync cadence" />
+    {#if sync.restart_required}
+      <RestartSetting {owner} {onRestarted} />
+    {/if}
+  {:else}
   <div class="setting-group">
     <div class="setting-row">
       <div class="setting-copy">
@@ -104,6 +105,7 @@
       <RestartSetting {owner} {onRestarted} />
     {/if}
   </div>
+  {/if}
 
   <div class="setting-row">
     <div class="setting-copy">

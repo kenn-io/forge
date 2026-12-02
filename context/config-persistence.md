@@ -101,11 +101,11 @@ back to TOML.
   (`internal/config/config.go::Workspaces`).
 - `workspaces.idle_runtime_stop_hours` is a hot-reloaded node-local setting bounded
   0-720; zero keeps runtimes running (`internal/config/config.go::Workspaces`).
-- `sync_interval`, `notifications.polling_enabled`, and `notifications.sync_interval` are hub-owned
+- `sync_interval`, `notifications.polling_disabled`, and `notifications.sync_interval` are hub-owned
   and startup-bound; Settings reports `restart_required` until a restart applies them. Omitted
-  `polling_enabled` means on, and Off keeps the saved interval
+  `polling_disabled` means on, and Off keeps the saved interval
   (`internal/config/config.go::Notifications.SetMode`).
-- `activity.default_branch_retention_days` saves with the full `activity` object and applies
+- `activity.default_branch_retention_days` is read from Activity, saved through Sync, and applies
   without a restart.
 - `roborev.init_managed_clones` is a hot-reloaded, false-by-default setup policy; only the
   effective Roborev endpoint and HTTP credential stay bound together until restart

@@ -53,7 +53,6 @@ type SyncSettingsResponse struct {
 
 type NotificationsSettingsResponse struct {
 	Mode            string `json:"mode" enum:"on,slower,off"`
-	SyncInterval    string `json:"sync_interval"`
 	RestartRequired bool   `json:"restart_required"`
 }
 
@@ -110,8 +109,9 @@ type NotificationsSettingsUpdate struct {
 }
 
 type SyncSettingsUpdate struct {
-	Interval      *string `json:"interval,omitempty" enum:"1m,5m,15m,30m,1h"`
-	BudgetPerHour *int    `json:"budget_per_hour,omitempty" minimum:"50" maximum:"15000"`
+	BranchRetentionDays *int    `json:"branch_retention_days,omitempty" enum:"30,90,180,365"`
+	Interval            *string `json:"interval,omitempty" enum:"1m,5m,15m,30m,1h"`
+	BudgetPerHour       *int    `json:"budget_per_hour,omitempty" minimum:"50" maximum:"15000"`
 }
 
 type McpSettingsUpdate struct {

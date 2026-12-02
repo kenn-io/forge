@@ -21,7 +21,7 @@ repositories, and give kenn-forge local triage state separate from GitHub's read
 
 - Settings > Activity > Notifications offers On, Slower, and Off; the server derives the mode
   from `[notifications]` and the browser parses no durations (`internal/config/config.go::Notifications.Mode`).
-- Off writes `polling_enabled = false` and keeps `sync_interval`. It stops only Forge's own
+- Off writes `polling_disabled = true` and keeps `sync_interval`. It stops only Forge's own
   discovery: the ticker, manual sync, and Activity-load sync all return before any provider call
   (`internal/github/notifications_sync.go::Syncer.RunNotificationSync`). Saved rows stay in
   Activity and the notification API, and mark-read and done still propagate.

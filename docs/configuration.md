@@ -453,11 +453,11 @@ in Activity. **Settings → Activity → Notifications** chooses On, Slower (eve
 
 ```toml
 [notifications]
-polling_enabled = false
+polling_disabled = true
 sync_interval = "1h"
 ```
 
-Omitting `polling_enabled` means on. With it off, Forge makes no notification
+Omitting `polling_disabled` means on. With it set, Forge makes no notification
 requests of its own; notifications already saved stay in Activity, and marking
 one read or done still reaches the provider. Both keys apply after a restart.
 The older `enabled` key is ignored.

@@ -22,7 +22,6 @@ vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
     ...actual,
     SettingsWorkflowLive: Layer.mock(actual.SettingsWorkflow)({
       persist: (request) => mockPersistSettings(request),
-      persistActivity: (changes) => mockPersistSettings(() => ({ activity: { ...initial, ...changes } })),
       restart: Effect.suspend(() => mockRestart()),
     }),
   };
@@ -50,7 +49,7 @@ const initial: ActivitySettingsType = {
 
 type NotificationSettings = NonNullable<Settings["notifications"]>;
 
-const notificationsOn: NotificationSettings = { mode: "on", sync_interval: "1h", restart_required: false };
+const notificationsOn: NotificationSettings = { mode: "on", restart_required: false };
 
 function renderNotifications(notifications: NotificationSettings, props: Record<string, unknown> = {}) {
   render(ActivitySettingsTestHarness, { props: { activity: initial, onUpdate: vi.fn(), notifications, ...props } });
@@ -65,8 +64,8 @@ describe("ActivitySettings", () => {
   });
 
   it.each([
-    ["Off", "off", { mode: "off", sync_interval: "1h", restart_required: true }],
-    ["Slower", "slower", { mode: "slower", sync_interval: "6h", restart_required: true }],
+    ["Off", "off", { mode: "off", restart_required: true }],
+    ["Slower", "slower", { mode: "slower", restart_required: true }],
   ] as const)("saves notifications %s as its mode", async (label, mode, saved) => {
     mockPersistSettings.mockReturnValue(Effect.succeed({ notifications: saved }));
     renderNotifications(notificationsOn);
@@ -79,26 +78,26 @@ describe("ActivitySettings", () => {
     expect(mockHydrateDefaults).not.toHaveBeenCalled();
   });
 
-  it("saves notifications On and shows the interval the server keeps", async () => {
+  it("saves notifications On", async () => {
     mockPersistSettings.mockReturnValue(
-      Effect.succeed({ notifications: { mode: "on", sync_interval: "30m", restart_required: true } }),
+      Effect.succeed({ notifications: { mode: "on", restart_required: true } }),
     );
-    renderNotifications({ mode: "off", sync_interval: "30m", restart_required: false });
+    renderNotifications({ mode: "off", restart_required: false });
     expect(screen.queryByText("Every 30m")).toBeNull();
 
     await fireEvent.click(screen.getByRole("radio", { name: "On" }));
 
     await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
     expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ notifications: { mode: "on" } });
-    expect(await screen.findByText("Every 30m")).toBeTruthy();
+    expect(screen.queryByText(/Every/)).toBeNull();
   });
 
-  it("shows a custom saved interval beside its mode", async () => {
+  it("shows the saved mode", async () => {
     mockPersistSettings.mockReturnValue(
-      Effect.succeed({ notifications: { mode: "slower", sync_interval: "6h", restart_required: true } }),
+      Effect.succeed({ notifications: { mode: "slower", restart_required: true } }),
     );
-    renderNotifications({ mode: "slower", sync_interval: "2h", restart_required: false });
-    expect(screen.getByText("Every 2h")).toBeTruthy();
+    renderNotifications({ mode: "slower", restart_required: false });
+    expect(screen.queryByText(/Every/)).toBeNull();
     expect(screen.getByRole("radio", { name: "Slower" }).getAttribute("aria-checked")).toBe("true");
 
     await fireEvent.click(screen.getByRole("radio", { name: "On" }));
@@ -123,7 +122,7 @@ describe("ActivitySettings", () => {
     const restarted = { notifications: { ...notificationsOn, mode: "off" as const } };
     mockRestart.mockReturnValue(Effect.succeed(restarted));
     const onRestarted = vi.fn();
-    renderNotifications({ mode: "off", sync_interval: "1h", restart_required: true }, { onRestarted });
+    renderNotifications({ mode: "off", restart_required: true }, { onRestarted });
 
     await fireEvent.click(screen.getByRole("button", { name: "Restart now" }));
 
@@ -131,8 +130,10 @@ describe("ActivitySettings", () => {
   });
 
   it("leaves a spoke's notification restart to its hub", () => {
-    renderNotifications({ mode: "off", sync_interval: "1h", restart_required: true }, { owner: "hub" });
+    renderNotifications({ mode: "off", restart_required: true }, { owner: "hub" });
 
+    expect(screen.getByText("Notifications is managed by the fleet hub.")).toBeTruthy();
+    expect(screen.queryByRole("radio", { name: "Off" })).toBeNull();
     expect(screen.getByText("Applies after the hub restarts.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
   });

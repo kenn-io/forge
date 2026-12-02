@@ -264,7 +264,7 @@ func TestNotificationLoopsHonorSavedEnablement(t *testing.T) {
 		require.NoError(t, handle.Stop(t.Context()))
 		syncer.Stop()
 
-		cfg.Notifications.PollingEnabled = new(false)
+		cfg.Notifications.PollingDisabled = true
 		disabledSyncer := ghclient.NewSyncer(nil, database, nil, nil, time.Minute, nil, nil)
 		disabledHandle := newBackgroundLoopHandle(t.Context())
 		startNotificationLoops(disabledHandle, disabledSyncer, cfg)
@@ -313,7 +313,7 @@ func TestNotificationReadsPropagateWhenPollingDisabled(t *testing.T) {
 		require.NoError(t, handle.Stop(ctx))
 		syncer.Stop()
 	})
-	cfg := &config.Config{Notifications: config.Notifications{PollingEnabled: new(false), SyncInterval: "1h", PropagationInterval: "1h", BatchSize: 10}}
+	cfg := &config.Config{Notifications: config.Notifications{PollingDisabled: true, SyncInterval: "1h", PropagationInterval: "1h", BatchSize: 10}}
 	startNotificationLoops(handle, syncer, cfg)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()

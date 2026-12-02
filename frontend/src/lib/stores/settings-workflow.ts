@@ -47,7 +47,6 @@ type SettingsCommand =
   | { readonly _tag: "AwaitWrites" }
   | { readonly _tag: "Restart"; readonly cancelled: Deferred.Deferred<void> }
   | { readonly _tag: "Partial"; readonly request: () => UpdateSettingsRequest }
-  | { readonly _tag: "Activity"; readonly changes: Partial<SettingsSnapshot["activity"]> }
   | { readonly _tag: "Fleet"; readonly request: FleetSettingsUpdate }
   | { readonly _tag: "CreateRepoPreset"; readonly preset: RepoPreset }
   | { readonly _tag: "UpdateRepoPreset"; readonly name: string; readonly repos: readonly RepoPresetRepository[] }
@@ -152,9 +151,6 @@ export class SettingsWorkflow extends Context.Service<
       acpOptions: Readonly<Record<string, string>>,
     ) => Effect.Effect<ProbeACPOptionsResult, SettingsReadError>;
     readonly persist: (request: () => UpdateSettingsRequest) => Effect.Effect<SettingsSnapshot, SettingsError>;
-    readonly persistActivity: (
-      changes: Partial<SettingsSnapshot["activity"]>,
-    ) => Effect.Effect<SettingsSnapshot, SettingsError>;
     readonly updateFleet: (request: FleetSettingsUpdate) => Effect.Effect<FleetSettingsSnapshot, SettingsError>;
     readonly createRepoPreset: (preset: RepoPreset) => Effect.Effect<SettingsSnapshot, SettingsError>;
     readonly updateRepoPreset: (
@@ -290,7 +286,9 @@ function settingsMatchRequest(settings: SettingsSnapshot, request: UpdateSetting
       )) &&
     (request.sync === undefined ||
       Object.entries(request.sync).every(
-        ([key, value]) => settings.sync[key as keyof typeof settings.sync] === value,
+        ([key, value]) => key === "branch_retention_days"
+          ? settings.activity.default_branch_retention_days === value
+          : settings.sync[key as keyof typeof settings.sync] === value,
       )) &&
     (request.terminal === undefined || sameValue(settings.terminal, request.terminal)) &&
     (request.workspaces === undefined ||
@@ -479,17 +477,8 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
               );
             return { _tag: "WritesFinished" } as const;
           }
-          case "Activity":
           case "Partial": {
-            const request =
-              command._tag === "Activity"
-                ? {
-                    activity: {
-                      ...(yield* readSettings("GET /settings before activity save")).activity,
-                      ...command.changes,
-                    },
-                  }
-                : yield* Effect.sync(command.request);
+            const request = yield* Effect.sync(command.request);
             const settings = yield* runRecoverableSettingsMutation(
               "settings save",
               settingsMutationKeys(request),
@@ -830,8 +819,6 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
           ),
         ),
       persist: (request: () => UpdateSettingsRequest) => submitSettings({ _tag: "Partial", request }),
-      persistActivity: (changes: Partial<SettingsSnapshot["activity"]>) =>
-        submitSettings({ _tag: "Activity", changes }),
       updateFleet: (request: FleetSettingsUpdate) =>
         queue
           .submit({ _tag: "Fleet", request })

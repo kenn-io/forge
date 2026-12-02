@@ -113,10 +113,7 @@
     runtime.runCommand(
       Effect.gen(function* () {
         const workflow = yield* SettingsWorkflow;
-        const changes = Object.fromEntries(
-          Object.entries(updated).filter(([key, value]) => value !== previous[key as keyof ActivitySettingsType]),
-        ) as Partial<ActivitySettingsType>;
-        return yield* workflow.persistActivity(changes);
+        return yield* workflow.persist(() => ({ activity: updated }));
       }).pipe(
         Effect.matchEffect({
           onFailure: (failure) =>
@@ -270,27 +267,20 @@
 
 {#if notifications}
   <div class="notification-setting">
+    {#if owner === "hub"}
+      <SettingsOwnerNotice {owner} subject="Notifications" />
+    {:else}
     <div class="setting-row">
-      <div class="setting-copy">
-        <span class="setting-label">Notifications</span>
-        <span class="setting-description">
-          Off stops Forge's own provider checks after a restart. Saved notifications stay in Activity;
-          Hide notifications is a separate filter.
-        </span>
-      </div>
-      <div class="setting-control">
-        {#if notifications.mode !== "off"}
-          <span class="notification-interval">Every {notifications.sync_interval}</span>
-        {/if}
-        <SegmentedControl
-          options={NOTIFICATION_MODES}
-          value={notifications.mode}
-          onchange={setNotificationMode}
-          disabled={savingNotifications}
-          ariaLabel="Notifications"
-        />
-      </div>
+      <span class="setting-label">Notifications</span>
+      <SegmentedControl
+        options={NOTIFICATION_MODES}
+        value={notifications.mode}
+        onchange={setNotificationMode}
+        disabled={savingNotifications}
+        ariaLabel="Notifications"
+      />
     </div>
+    {/if}
     {#if notifications.restart_required}
       <RestartSetting {owner} {onRestarted} />
     {/if}
@@ -317,10 +307,6 @@
   .setting-label { font-size: var(--font-size-md); color: var(--text-secondary); }
   .notification-setting { display: flex; flex-direction: column; gap: var(--space-2); padding-block: var(--space-2); }
   .notification-setting .setting-row { min-height: 44px; }
-  .setting-copy { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-  .setting-description { max-width: 64ch; color: var(--text-muted); font-size: var(--font-size-sm); line-height: 1.4; }
-  .setting-control { display: flex; flex: 0 0 auto; align-items: center; gap: var(--space-3); }
-  .notification-interval { color: var(--text-muted); font-size: var(--font-size-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .toggle-btn { cursor: pointer; padding: 0; background: none; }
   .toggle-track {
     display: block; width: 36px; height: 20px; border-radius: 10px;

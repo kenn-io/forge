@@ -217,7 +217,7 @@ describe("SettingsPage", () => {
   it("refreshes Sync and Notifications after a local restart", async () => {
     const settings = makeSettings();
     settings.sync = { ...settings.sync, interval: "15m", restart_required: true };
-    settings.notifications = { mode: "off", sync_interval: "1h", restart_required: true };
+    settings.notifications = { mode: "off", restart_required: true };
     const restarted = {
       ...settings,
       sync: { ...settings.sync, restart_required: false },

@@ -943,6 +943,9 @@ func providerSettingsRequestBody(update UpdateSettingsRequest) *generated.Provid
 	}
 	if value := update.Sync; value != nil {
 		body.Sync = &generated.SyncSettingsUpdate{}
+		if value.BranchRetentionDays != nil {
+			body.Sync.BranchRetentionDays = new(generated.SyncSettingsUpdateBranchRetentionDays(*value.BranchRetentionDays))
+		}
 		if value.BudgetPerHour != nil {
 			body.Sync.BudgetPerHour = new(int64(*value.BudgetPerHour))
 		}

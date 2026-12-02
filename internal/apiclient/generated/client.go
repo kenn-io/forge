@@ -70864,14 +70864,20 @@ type DeviceExchangeInputBody struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema     *string `json:"$schema,omitempty"`
 	DeviceCode string  `json:"device_code"`
+	ExpiresIn  int64   `json:"expires_in"`
+	Interval   int64   `json:"interval"`
 }
 
 type DeviceExchangeOutputBody struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema      *string `json:"$schema,omitempty"`
-	AccessToken *string `json:"access_token,omitempty"`
-	Interval    *int64  `json:"interval,omitempty"`
-	State       string  `json:"state"`
+	Schema          *string `json:"$schema,omitempty"`
+	Host            string  `json:"host"`
+	Kind            string  `json:"kind"`
+	Login           string  `json:"login"`
+	Ready           bool    `json:"ready"`
+	Reason          *string `json:"reason,omitempty"`
+	RestartRequired bool    `json:"restartRequired"`
+	State           string  `json:"state"`
 }
 
 type DeviceStartOutputBody struct {

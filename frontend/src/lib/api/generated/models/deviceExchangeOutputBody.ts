@@ -5,7 +5,11 @@
 export interface DeviceExchangeOutputBody {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
-  access_token?: string;
-  interval?: number;
+  host: string;
+  kind: string;
+  login: string;
+  ready: boolean;
+  reason?: string;
+  restartRequired: boolean;
   state: string;
 }

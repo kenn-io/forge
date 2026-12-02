@@ -2,8 +2,8 @@ package accountsapi
 
 import (
 	"context"
-	"encoding/json/v2"
 	"errors"
+	"math"
 	"time"
 
 	"go.kenn.io/forge/internal/server/httpapi"
@@ -25,13 +25,19 @@ type deviceStartOutput struct {
 type deviceExchangeInput struct {
 	Body struct {
 		DeviceCode string `json:"device_code"`
+		Interval   int64  `json:"interval"`
+		ExpiresIn  int64  `json:"expires_in"`
 	}
 }
 type deviceExchangeOutput struct {
 	Body struct {
-		State       string `json:"state"`
-		Interval    int64  `json:"interval,omitempty"`
-		AccessToken string `json:"access_token,omitempty"`
+		State           string `json:"state"`
+		Kind            string `json:"kind"`
+		Host            string `json:"host"`
+		Login           string `json:"login"`
+		Ready           bool   `json:"ready"`
+		Reason          string `json:"reason,omitempty"`
+		RestartRequired bool   `json:"restartRequired"`
 	}
 }
 
@@ -64,10 +70,33 @@ func (h *Handler) exchangeDevice(ctx context.Context, input *deviceExchangeInput
 	if cfg.ClientID == "" {
 		return nil, httpapi.ServiceUnavailable("GitHub sign in is unavailable")
 	}
-	token, err := cfg.Exchange(ctx, "", oauth2.SetAuthURLParam("grant_type", "urn:ietf:params:oauth:grant-type:device_code"), oauth2.SetAuthURLParam("device_code", input.Body.DeviceCode))
 	out := &deviceExchangeOutput{}
+	if input.Body.ExpiresIn <= 0 {
+		out.Body.State = "expired"
+		return out, nil
+	}
+	if input.Body.ExpiresIn > math.MaxInt64/int64(time.Second) {
+		return nil, httpapi.Validation("body.expires_in", "Enter a valid expiry")
+	}
+	token, err := cfg.DeviceAccessToken(ctx, &oauth2.DeviceAuthResponse{
+		DeviceCode: input.Body.DeviceCode,
+		Interval:   input.Body.Interval,
+		Expiry:     time.Now().Add(time.Duration(input.Body.ExpiresIn) * time.Second),
+	})
 	if err == nil {
-		out.Body.State, out.Body.AccessToken = "connected", token.AccessToken
+		input := &connectInput{}
+		input.Body.Kind, input.Body.Host, input.Body.Token = "github", "github.com", token.AccessToken
+		account, err := h.connect(ctx, input)
+		if err != nil {
+			return nil, err
+		}
+		out.Body.State = "connected"
+		out.Body.Kind, out.Body.Host, out.Body.Login = account.Body.Kind, account.Body.Host, account.Body.Login
+		out.Body.Ready, out.Body.Reason, out.Body.RestartRequired = account.Body.Ready, account.Body.Reason, account.Body.RestartRequired
+		return out, nil
+	}
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		out.Body.State = "expired"
 		return out, nil
 	}
 	retrieve, ok := errors.AsType[*oauth2.RetrieveError](err)
@@ -75,16 +104,6 @@ func (h *Handler) exchangeDevice(ctx context.Context, input *deviceExchangeInput
 		return nil, httpapi.Upstream("Could not check GitHub sign in", "github", "github.com")
 	}
 	switch retrieve.ErrorCode {
-	case "authorization_pending":
-		out.Body.State = "pending"
-	case "slow_down":
-		var payload struct {
-			Interval int64 `json:"interval"`
-		}
-		if err := json.Unmarshal(retrieve.Body, &payload); err != nil {
-			return nil, httpapi.Upstream("Could not check GitHub sign in", "github", "github.com")
-		}
-		out.Body.State, out.Body.Interval = "slowDown", payload.Interval
 	case "access_denied":
 		out.Body.State = "denied"
 	case "expired_token", "token_expired":

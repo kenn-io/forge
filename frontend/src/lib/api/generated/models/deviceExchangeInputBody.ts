@@ -6,4 +6,6 @@ export interface DeviceExchangeInputBody {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
   device_code: string;
+  expires_in: number;
+  interval: number;
 }

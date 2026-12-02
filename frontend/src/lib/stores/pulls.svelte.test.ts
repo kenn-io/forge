@@ -329,7 +329,9 @@ describe("pulls store display order", () => {
     const web = Array.from({ length: 200 }, (_, index) => pull(index + 500, "web", "2026-05-20T15:00:00Z"));
     const rows = [api[0]!, ...web, api[1]!, api[2]!];
     const get = vi.fn(async (query?: PullsParams) => {
-      const matching = query?.repo ? rows.filter((row) => query.repo!.includes(`${row.repo_owner}/${row.repo_name}`)) : rows;
+      const matching = query?.repo
+        ? rows.filter((row) => query.repo!.includes(`${row.repo_owner}/${row.repo_name}`))
+        : rows;
       return matching.slice(0, query?.limit);
     });
     const store = createPullsStore({

@@ -175,7 +175,12 @@ describe("RepoImportModal", () => {
     await fireEvent.click(await screen.findByRole("button", { name: "Connect Forgejo" }));
     await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "example-token" } });
     await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
-    await waitFor(() => expect(connectAccount).toHaveBeenCalledWith({ kind: "forgejo", host: "code.example.org", token: "example-token" }, expect.objectContaining({ signal: expect.any(AbortSignal) })));
+    await waitFor(() =>
+      expect(connectAccount).toHaveBeenCalledWith(
+        { kind: "forgejo", host: "code.example.org", token: "example-token" },
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      ),
+    );
     if (restartRequired) {
       expect(await screen.findByText("Token saved. Restart Forge to use it.")).toBeTruthy();
       expect(preview).toHaveBeenCalledTimes(1);

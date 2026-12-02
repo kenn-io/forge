@@ -6945,8 +6945,7 @@ func TestRunWorkerBailsOnCanceledCtx(t *testing.T) {
 		errMu:     &errMu,
 		lastErr:   &lastErr,
 		canceled:  &canceled,
-
-		results: make([]RepoSyncResult, 3),
+		results:   make([]RepoSyncResult, 3),
 	}
 	syncer.runWorker(ctx, work, state)
 

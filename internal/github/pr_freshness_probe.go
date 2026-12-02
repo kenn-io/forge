@@ -23,14 +23,6 @@ import (
 // A complete drain probe of 25 PRs costs about 8 GraphQL points, measured live.
 const prFreshnessBatchSize = 25
 
-type freshnessBatchError struct {
-	refs []PullRequestFreshnessRef
-	err  error
-}
-
-func (e *freshnessBatchError) Error() string { return e.err.Error() }
-func (e *freshnessBatchError) Unwrap() error { return e.err }
-
 const conversationCommentFreshnessFields = `
   comments(first: 100, orderBy: {field: UPDATED_AT, direction: DESC}) {
     totalCount
@@ -138,7 +130,7 @@ func (g *GraphQLFetcher) fetchFreshness(
 		}
 		ownerCtx := tokenauth.WithGitHubOwner(ctx, owner)
 		if err := g.fetchPullRequestFreshnessBatch(ownerCtx, sorted[start:end], out, fields, complete); err != nil {
-			return out, &freshnessBatchError{refs: sorted[start:end], err: err}
+			return out, err
 		}
 		start = end
 	}

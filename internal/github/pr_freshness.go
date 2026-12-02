@@ -2,7 +2,6 @@ package github
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"strings"
 	"sync"
@@ -149,7 +148,6 @@ func (s *Syncer) probeFreshness(ctx context.Context, targets []freshnessTarget, 
 		ctx     context.Context
 		refs    []PullRequestFreshnessRef
 		keys    map[PullRequestFreshnessRef]string
-		repos   map[PullRequestFreshnessRef]RepoRef
 	}
 	var groups []*group
 	type groupKey struct {
@@ -170,7 +168,7 @@ func (s *Syncer) probeFreshness(ctx context.Context, targets []freshnessTarget, 
 		key := groupKey{fetcher, groupCtx.Value(userRefreshKey{}) != nil}
 		g, ok := byFetcher[key]
 		if !ok {
-			g = &group{fetcher: fetcher, ctx: groupCtx, keys: make(map[PullRequestFreshnessRef]string), repos: make(map[PullRequestFreshnessRef]RepoRef)}
+			g = &group{fetcher: fetcher, ctx: groupCtx, keys: make(map[PullRequestFreshnessRef]string)}
 			byFetcher[key] = g
 			groups = append(groups, g)
 		}
@@ -179,14 +177,12 @@ func (s *Syncer) probeFreshness(ctx context.Context, targets []freshnessTarget, 
 			continue
 		}
 		g.keys[ref] = target.key
-		g.repos[ref] = repo
 		g.refs = append(g.refs, ref)
 	}
 	out := make(map[string]PullRequestFreshness)
 	for _, g := range groups {
 		fingerprints, err := g.fetcher.fetchFreshness(g.ctx, g.refs, fields, complete)
 		if err != nil {
-			recordFreshnessBatchTimeout(ctx, err, g.repos)
 			logSyncFailure(ctx, slog.LevelDebug, "pull request freshness probe failed", err,
 				"host", g.fetcher.host, "pull_requests", len(g.refs),
 			)
@@ -196,15 +192,6 @@ func (s *Syncer) probeFreshness(ctx context.Context, targets []freshnessTarget, 
 		}
 	}
 	return out
-}
-
-func recordFreshnessBatchTimeout(ctx context.Context, err error, repos map[PullRequestFreshnessRef]RepoRef) {
-	var batch *freshnessBatchError
-	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil && errors.As(err, &batch) {
-		for _, ref := range batch.refs {
-			recordRepoResponseTimeout(withDrainRepoTimeout(ctx, repos[ref]), err)
-		}
-	}
 }
 
 // markMRFreshFromProbe records a detail read for a pull request whose probe

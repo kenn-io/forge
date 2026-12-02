@@ -955,36 +955,3 @@ func TestFailedIssueVisibilityReadCannotVouchForTheProbe(t *testing.T) {
 	h.drain(t)
 	assert.Equal(t, int32(2), h.client.issue.conditionalCalls.Load(), "successful retry vouches")
 }
-
-func TestFreshnessTimeoutOnlyMarksAttemptedBatch(t *testing.T) {
-	var calls atomic.Int32
-	transport := WrapSyncBudgetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		if calls.Add(1) == 1 {
-			return nil, context.DeadlineExceeded
-		}
-		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: make(http.Header)}, nil
-	}), nil)
-	fetcher := &GraphQLFetcher{httpClient: &http.Client{Transport: transport}, endpoint: "https://example.com/graphql", host: "github.com"}
-	a := RepoRef{Owner: "a", Name: "project", PlatformHost: "github.com"}
-	z := RepoRef{Owner: "z", Name: "project", PlatformHost: "github.com"}
-	syncer := NewSyncer(nil, openTestDB(t), nil, []RepoRef{a, z}, time.Minute, nil, nil)
-	syncer.SetFetchers(map[string]*GraphQLFetcher{"github.com": fetcher})
-	ctx := withDrainTimeouts(withBackgroundResponseTimeout(t.Context()))
-	targets := []freshnessTarget{
-		{repo: a, key: "a", ref: PullRequestFreshnessRef{Owner: "a", Name: "project", Number: 1}},
-		{repo: z, key: "z", ref: PullRequestFreshnessRef{Owner: "z", Name: "project", Number: 2}},
-	}
-	syncer.probeFreshness(ctx, targets, prFreshnessFields, false)
-	failedReq, err := http.NewRequestWithContext(withDrainRepoTimeout(ctx, a), http.MethodGet, "https://example.com", nil)
-	require.NoError(t, err)
-	_, err = transport.RoundTrip(failedReq)
-	require.ErrorContains(t, err, "skipped after earlier timeout")
-	for _, path := range []string{"/repos/z/project/pulls/1", "/repos/z/project/issues/1/comments"} {
-		req, err := http.NewRequestWithContext(withDrainRepoTimeout(ctx, z), http.MethodGet, "https://example.com"+path, nil)
-		require.NoError(t, err)
-		resp, err := transport.RoundTrip(req)
-		require.NoError(t, err)
-		require.NoError(t, resp.Body.Close())
-	}
-	require.EqualValues(t, 3, calls.Load())
-}

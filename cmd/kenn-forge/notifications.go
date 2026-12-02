@@ -87,8 +87,6 @@ type backgroundLoopHandle struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
-	mu     sync.Mutex
-	owned  map[string]struct{}
 }
 
 type notificationLoopSettings struct {
@@ -187,24 +185,7 @@ func notificationLoopSettingsFromConfig(cfg *config.Config) notificationLoopSett
 
 func newBackgroundLoopHandle(parent context.Context) *backgroundLoopHandle {
 	ctx, cancel := context.WithCancel(parent)
-	return &backgroundLoopHandle{ctx: ctx, cancel: cancel, owned: make(map[string]struct{})}
-}
-
-func (h *backgroundLoopHandle) startOwned(key string, run func(context.Context)) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if _, ok := h.owned[key]; ok {
-		return
-	}
-	h.owned[key] = struct{}{}
-	h.start(func(ctx context.Context) {
-		defer func() {
-			h.mu.Lock()
-			delete(h.owned, key)
-			h.mu.Unlock()
-		}()
-		run(ctx)
-	})
+	return &backgroundLoopHandle{ctx: ctx, cancel: cancel}
 }
 
 // start runs a long-lived loop that owns its own retry schedule.

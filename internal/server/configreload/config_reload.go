@@ -994,5 +994,5 @@ func (s *Handlers) InitializeProviderRepositories(
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return (*s.Syncer).SetReposWithContext(ghclient.WithBackgroundHostThrottle(ctx), repos, false)
+	return (*s.Syncer).SetReposWithContext(ctx, repos, false)
 }

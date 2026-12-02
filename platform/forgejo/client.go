@@ -83,6 +83,7 @@ func NewClient(host string, source platform.CredentialSource, options ...ClientO
 			rateTracker: opts.rateTracker,
 		}
 	}
+	httpTransport = &gitealike.RetryAfterTransport{Base: httpTransport}
 	mergeability := gitealike.NewMergeableCache()
 	httpTransport = &gitealike.MergeableCaptureTransport{
 		Base:  httpTransport,
@@ -224,7 +225,7 @@ func (t *rateTrackingTransport) RoundTrip(req *http.Request) (*http.Response, er
 	resp, err := base.RoundTrip(req)
 	if resp != nil && t.rateTracker != nil {
 		t.rateTracker.RecordRequest()
-		if rate, ok := gitealike.RateFromResponse(resp, time.Now()); ok {
+		if rate, ok := gitealike.RateFromHeaders(resp.Header); ok {
 			t.rateTracker.UpdateFromRate(rate)
 		}
 	}

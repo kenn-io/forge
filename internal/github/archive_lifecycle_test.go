@@ -1450,18 +1450,6 @@ func TestArchiveAdmissionSharesSyncBudgetAndProviderReserve(t *testing.T) {
 	require.NoError(err)
 	assert.False(denied.Allowed)
 	assert.Contains(denied.Detail, "reserve")
-	throttleRef := platform.RepoRef{Platform: platform.KindForgejo, Host: "forgejo.example", Owner: "acme", Name: "widget"}
-	throttleKey := RateBucketKey(string(throttleRef.Platform), throttleRef.Host, "host")
-	throttleTracker := NewPlatformRateTracker(database, string(throttleRef.Platform), throttleRef.Host, "host", "rest")
-	throttleTracker.UpdateFromRate(Rate{Limit: 5000, Remaining: 4999, Reset: now.Add(time.Hour), ThrottleUntil: now.Add(2 * time.Minute)})
-	syncer.hosts().rateTrackers[throttleKey] = throttleTracker
-	syncer.hosts().budgets[throttleKey] = NewSyncBudget(100)
-	denied, err = syncer.Admit(t.Context(), throttleRef, db.ArchiveItemTypeIssue, 1)
-	require.NoError(err)
-	assert.False(denied.Allowed)
-	require.NotNil(denied.RetryAt)
-	assert.True(denied.RetryAt.Before(now.Add(time.Hour)))
-	assert.Equal("provider rate reserve reached", denied.Detail)
 }
 
 func TestGitHubArchiveAdmissionUsesCredentialRESTAndGraphQLPools(t *testing.T) {

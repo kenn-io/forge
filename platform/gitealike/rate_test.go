@@ -30,26 +30,3 @@ func TestRateFromHeadersRequiresCompleteProviderTuple(t *testing.T) {
 	_, ok = RateFromHeaders(complete)
 	assert.False(ok)
 }
-
-func TestRateFromResponse(t *testing.T) {
-	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
-	for _, tc := range []struct {
-		name    string
-		status  int
-		headers http.Header
-		ok      bool
-		limit   int
-		until   time.Time
-	}{
-		{"ordinary", http.StatusInternalServerError, http.Header{}, false, 0, time.Time{}},
-		{"bare", http.StatusTooManyRequests, http.Header{}, true, 0, now.Add(time.Minute)},
-		{"quota", http.StatusTooManyRequests, http.Header{"Retry-After": {"120"}, "X-Ratelimit-Limit": {"5000"}, "X-Ratelimit-Remaining": {"23"}, "X-Ratelimit-Reset": {"1800000000"}}, true, 5000, now.Add(2 * time.Minute)},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			rate, ok := RateFromResponse(&http.Response{StatusCode: tc.status, Header: tc.headers}, now)
-			assert.Equal(t, tc.ok, ok)
-			assert.Equal(t, tc.limit, rate.Limit)
-			assert.Equal(t, tc.until, rate.ThrottleUntil)
-		})
-	}
-}

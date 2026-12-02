@@ -4683,24 +4683,6 @@ func (d *DB) GetRateLimit(
 	return d.GetPlatformRateLimit("github", platformHost, ratePrincipal, apiType)
 }
 
-// UpsertThrottleDeadline preserves the furthest outstanding server deadline.
-func (d *DB) UpsertThrottleDeadline(platform, host, principal, apiType string, deadline time.Time) error {
-	if !deadline.After(time.Now()) {
-		return nil
-	}
-	_, err := d.rwExecContext(context.Background(), `
-		INSERT INTO forge_rate_limits (platform, platform_host, rate_principal, api_type, requests_hour, hour_start, rate_remaining, rate_limit, throttle_retry_at, updated_at)
-		VALUES (?, ?, ?, ?, 0, datetime('now'), -1, -1, ?, datetime('now'))
-		ON CONFLICT(platform, platform_host, rate_principal, api_type) DO UPDATE SET
-		    throttle_retry_at = excluded.throttle_retry_at
-		WHERE forge_rate_limits.throttle_retry_at IS NULL OR excluded.throttle_retry_at > forge_rate_limits.throttle_retry_at`,
-		platform, host, principal, apiType, deadline)
-	if err != nil {
-		return fmt.Errorf("upsert throttle deadline: %w", err)
-	}
-	return nil
-}
-
 // GetPlatformRateLimit returns the row for a provider, host, principal, and API.
 func (d *DB) GetPlatformRateLimit(
 	platform string,
@@ -4712,14 +4694,14 @@ func (d *DB) GetPlatformRateLimit(
 	err := d.roQueryRowContext(context.Background(), `
 		SELECT id, platform, platform_host, rate_principal, api_type,
 		       requests_hour, hour_start, rate_remaining, rate_limit,
-		       rate_reset_at, throttle_retry_at, updated_at
+		       rate_reset_at, updated_at
 		FROM forge_rate_limits
 		WHERE platform = ? AND platform_host = ? AND rate_principal = ? AND api_type = ?`,
 		platform, platformHost, ratePrincipal, apiType,
 	).Scan(
 		&r.ID, &r.Platform, &r.PlatformHost, &r.RatePrincipal, &r.APIType,
 		&r.RequestsHour, &r.HourStart, &r.RateRemaining, &r.RateLimit,
-		&r.RateResetAt, &r.ThrottleAt, &r.UpdatedAt,
+		&r.RateResetAt, &r.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil

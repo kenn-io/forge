@@ -1179,7 +1179,6 @@ type RateLimit struct {
 	RateRemaining int
 	RateLimit     int
 	RateResetAt   *time.Time
-	ThrottleAt    *time.Time
 	UpdatedAt     time.Time
 }
 

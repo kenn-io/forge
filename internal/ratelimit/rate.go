@@ -52,7 +52,6 @@ type RateTracker struct {
 	onWindowReset func()
 	localBackoff  *backoff.ExponentialBackOff
 	localRetryAt  time.Time
-	throttleUntil time.Time
 
 	// dirty marks state the database has not seen yet. flushMu orders writes
 	// so an older snapshot never lands after a newer one.
@@ -88,9 +87,6 @@ func (rt *RateTracker) hydrate() {
 	)
 	if err != nil || row == nil {
 		return
-	}
-	if row.ThrottleAt != nil && time.Now().Before(*row.ThrottleAt) {
-		rt.throttleUntil = row.ThrottleAt.UTC()
 	}
 	if row.RateResetAt != nil {
 		if !time.Now().Before(*row.RateResetAt) {
@@ -189,14 +185,6 @@ func (rt *RateTracker) updateFromRate(
 ) {
 	rt.mu.Lock()
 	now := time.Now().UTC()
-	if rate.ThrottleUntil.After(rt.throttleUntil) {
-		rt.throttleUntil = rate.ThrottleUntil.UTC()
-		rt.markDirty()
-	}
-	if !rate.ThrottleUntil.IsZero() && rate.Limit == 0 && rate.Remaining == 0 && rate.Reset.IsZero() {
-		rt.mu.Unlock()
-		return
-	}
 	// A zero reset means the provider response carried no reset time. Store it
 	// as nil (unknown), never as a non-nil zero timestamp: the tracker's
 	// nil-for-unknown contract is what makes ShouldBackoff fall back to its
@@ -293,21 +281,6 @@ func (rt *RateTracker) ThrottleFactor() int {
 		}
 	}
 	return throttleSteps[len(throttleSteps)-1].factor
-}
-
-// Throttled reports whether a server-directed deadline is active.
-func (rt *RateTracker) Throttled() bool {
-	return rt.ThrottleUntil() != nil
-}
-
-// ThrottleUntil returns the active server-directed deadline.
-func (rt *RateTracker) ThrottleUntil() *time.Time {
-	rt.mu.Lock()
-	defer rt.mu.Unlock()
-	if time.Now().Before(rt.throttleUntil) {
-		return new(rt.throttleUntil)
-	}
-	return nil
 }
 
 // IsPaused returns true when remaining quota is at or below
@@ -467,7 +440,6 @@ func (rt *RateTracker) Flush() {
 	if rt.resetAt != nil {
 		resetAt = new(*rt.resetAt)
 	}
-	throttleUntil := rt.throttleUntil
 	rt.mu.Unlock()
 
 	err := rt.db.UpsertPlatformRateLimit(
@@ -485,9 +457,6 @@ func (rt *RateTracker) Flush() {
 		slog.Warn("persist rate limit failed",
 			"host", rt.platformHost, "err", err,
 		)
-	}
-	if err := rt.db.UpsertThrottleDeadline(rt.platform, rt.platformHost, rt.ratePrincipal, rt.apiType, throttleUntil); err != nil {
-		slog.Warn("persist throttle deadline failed", "host", rt.platformHost, "err", err)
 	}
 }
 

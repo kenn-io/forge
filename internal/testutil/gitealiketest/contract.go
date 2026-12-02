@@ -124,6 +124,33 @@ func Run(t *testing.T, adapter Adapter) {
 		assert.Equal(t, reset, row.RateResetAt.Unix())
 	})
 
+	t.Run("429 retries after Retry-After", func(t *testing.T) {
+		var mu sync.Mutex
+		var requests []time.Time
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			mu.Lock()
+			requests = append(requests, time.Now())
+			first := len(requests) == 1
+			mu.Unlock()
+			if first {
+				w.Header().Set("Retry-After", "1")
+				http.Error(w, "throttled", http.StatusTooManyRequests)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(repositoryJSON())
+		}))
+		defer server.Close()
+		client := adapter.NewClient(t, server.URL, adapter.Token, ClientOptions{})
+
+		_, err := client.GetRepository(t.Context(), repoRef(adapter, "owner", "repo"))
+		require.NoError(t, err)
+		mu.Lock()
+		defer mu.Unlock()
+		require.Len(t, requests, 2)
+		assert.GreaterOrEqual(t, requests[1].Sub(requests[0]), time.Second)
+	})
+
 	t.Run("disabled issues classification", func(t *testing.T) {
 		issueRequests := 0
 		repositoryRequests := 0

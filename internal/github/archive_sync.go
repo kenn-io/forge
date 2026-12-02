@@ -151,11 +151,11 @@ func (s *Syncer) Admit(
 		}
 		providerPacingWindow = &pacingWindow
 		providerResetAt = &providerPacingWindow.ResetAt
-	} else if tracker != nil && (tracker.Throttled() || tracker.IsPaused() ||
+	} else if tracker != nil && (tracker.IsPaused() ||
 		tracker.Known() && tracker.Remaining()-cost < RateReserveBuffer) {
 		probe.abandon()
 		retryAt := now.Add(time.Minute)
-		if reset := tracker.ResetAt(); !tracker.Throttled() && reset != nil && reset.After(now) {
+		if reset := tracker.ResetAt(); reset != nil && reset.After(now) {
 			retryAt = reset.UTC()
 		}
 		return archive.AdmissionResult{RetryAt: &retryAt, Detail: "provider rate reserve reached"}, nil

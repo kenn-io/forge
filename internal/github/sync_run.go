@@ -279,19 +279,13 @@ func (s *Syncer) runWorker(
 		// began, and holding a worker for up to an hour would let one spent
 		// credential occupy the whole pool while repositories on healthy
 		// credentials wait behind it. The next pass re-admits this one.
-		skipThrottled := func() bool {
-			if !s.backgroundReserveExhausted(repo, QuotaResourceREST, false) {
-				return false
-			}
+		if s.backgroundReserveExhausted(repo, QuotaResourceREST, false) {
 			state.results[item.index].Error = "skipped: rate limit throttled"
 			if state.exhausted != nil {
 				state.exhausted.Store(bucket, struct{}{})
 			}
 			done := state.completed.Add(1)
 			s.publishMonotonicProgress(state, done)
-			return true
-		}
-		if skipThrottled() {
 			continue
 		}
 		if rt := s.hosts().rateTrackers[bucket]; rt != nil {
@@ -307,9 +301,6 @@ func (s *Syncer) runWorker(
 					return
 				}
 			}
-		}
-		if skipThrottled() {
-			continue
 		}
 		repoName := repo.Owner + "/" + repo.Name
 		slog.Info("syncing repo", "repo", repoName)

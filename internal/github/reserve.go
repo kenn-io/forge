@@ -44,12 +44,6 @@ type reserveVerdict struct {
 func (s *Syncer) backgroundReserveExhausted(
 	repo RepoRef, resource QuotaResource, writeIdentity bool,
 ) bool {
-	bucket, err := s.bucketKeyForRepo(repo, writeIdentity)
-	if err == nil {
-		if tracker := s.hosts().rateTrackers[bucket]; tracker != nil && tracker.Throttled() {
-			return true
-		}
-	}
 	return s.reserveVerdictFor(repo, resource, writeIdentity, true).exhausted
 }
 

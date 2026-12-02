@@ -293,13 +293,12 @@ func archiveAttemptProviderReserved(ctx context.Context) bool {
 func (t *budgetTransport) RoundTrip(
 	req *http.Request,
 ) (*http.Response, error) {
-	if first, ok := req.Context().Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error]); ok {
-		if err := first.Load(); err != nil {
-			return nil, fmt.Errorf("skipped after earlier timeout: %w", *err)
+	if req.Context().Value(userRefreshKey{}) == nil {
+		if first, ok := req.Context().Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error]); ok {
+			if err := first.Load(); err != nil {
+				return nil, fmt.Errorf("skipped after earlier timeout: %w", *err)
+			}
 		}
-	}
-	if err := hostResponseTimeout(req.Context()); err != nil {
-		return nil, err
 	}
 	if !ConsumeArchiveAttemptAllowance(req.Context()) {
 		return nil, platform.ErrArchiveAttemptBudget
@@ -337,8 +336,8 @@ func (t *budgetTransport) RoundTrip(
 type backgroundCredentialSource struct{ platform.CredentialSource }
 
 func (s backgroundCredentialSource) Token(ctx context.Context) (string, error) {
-	if err := hostResponseTimeout(ctx); err != nil {
-		return "", err
+	if ctx.Value(userRefreshKey{}) != nil {
+		return s.CredentialSource.Token(ctx)
 	}
 	if ctx.Value(backgroundResponseTimeoutKey{}) == nil {
 		return s.CredentialSource.Token(ctx)
@@ -360,7 +359,7 @@ func boundedCredentialSource(source platform.CredentialSource) platform.Credenti
 }
 
 func roundTripWithBackgroundTimeout(base http.RoundTripper, req *http.Request) (*http.Response, error) {
-	if req.Context().Value(backgroundResponseTimeoutKey{}) == nil {
+	if req.Context().Value(backgroundResponseTimeoutKey{}) == nil || req.Context().Value(userRefreshKey{}) != nil {
 		return base.RoundTrip(req)
 	}
 	ctx, cancel := context.WithCancel(req.Context())
@@ -380,15 +379,20 @@ func roundTripWithBackgroundTimeout(base http.RoundTripper, req *http.Request) (
 // processing them, so a page that continues to arrive can take any length.
 type backgroundResponseBody struct {
 	io.ReadCloser
-	cancel  context.CancelFunc
-	timeout time.Duration
-	ctx     context.Context
+	cancel   context.CancelFunc
+	timeout  time.Duration
+	ctx      context.Context
+	timedOut atomic.Bool
 }
 
 func (b *backgroundResponseBody) Read(p []byte) (int, error) {
-	wait := time.AfterFunc(b.timeout, b.cancel)
+	wait := time.AfterFunc(b.timeout, func() {
+		b.timedOut.Store(true)
+		b.cancel()
+	})
 	n, err := b.ReadCloser.Read(p)
-	if !wait.Stop() && err != nil && !errors.Is(err, io.EOF) {
+	wait.Stop()
+	if b.timedOut.Load() && err != nil && !errors.Is(err, io.EOF) {
 		err = fmt.Errorf("no provider response body data within %s: %w", b.timeout, context.DeadlineExceeded)
 		recordRepoResponseTimeout(b.ctx, err)
 	}
@@ -399,18 +403,6 @@ func recordRepoResponseTimeout(ctx context.Context, err error) {
 	if first, ok := ctx.Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error]); ok {
 		first.CompareAndSwap(nil, &err)
 	}
-	if first, ok := ctx.Value(hostResponseTimeoutKey{}).(*atomic.Pointer[error]); ok {
-		first.CompareAndSwap(nil, &err)
-	}
-}
-
-func hostResponseTimeout(ctx context.Context) error {
-	if first, ok := ctx.Value(hostResponseTimeoutKey{}).(*atomic.Pointer[error]); ok {
-		if err := first.Load(); err != nil {
-			return fmt.Errorf("skipped after host timeout: %w", *err)
-		}
-	}
-	return nil
 }
 
 func (b *backgroundResponseBody) Close() error {

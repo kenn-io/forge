@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -92,6 +93,10 @@ func testProviderTimeout(t *testing.T, mode string) {
 		require.Len(t, results, 2)
 		require.Contains(t, results[0].Error, message)
 	}
+	if mode == "detail" || mode == "comment" {
+		require.Len(t, results, 2)
+		require.Contains(t, results[0].Error, message)
+	}
 	if mode == "optional" {
 		require.Contains(t, syncer.Status().RepoErrors[0].Error, "list open PRs")
 	}
@@ -134,45 +139,53 @@ func TestRunOnceReportsProviderTimeouts(t *testing.T) { //nolint:paralleltest //
 	})
 }
 
-func TestRunOnceSilentHostDoesNotBlockHealthyHost(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.
+func TestUserRefreshWaitsForProvider(t *testing.T) { //nolint:paralleltest // Changes the background timeout for this test.
 	shortenBackgroundResponseTimeout(t)
-	var silentCalls, healthyCalls atomic.Int32
-	silent := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		silentCalls.Add(1)
-		<-r.Context().Done()
-	}))
-	t.Cleanup(silent.Close)
-	healthy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		healthyCalls.Add(1)
-		w.Header().Set("Content-Type", "application/json")
-		if strings.HasSuffix(r.URL.Path, "/repos/acme/healthy") {
-			_, _ = w.Write([]byte(`{"id":1,"name":"healthy","full_name":"acme/healthy","owner":{"login":"acme"}}`))
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/repos/acme/project") {
+			select {
+			case entered <- struct{}{}:
+			default:
+			}
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+			_, _ = w.Write([]byte(`{"id":1,"name":"project","full_name":"acme/project","owner":{"login":"acme"}}`))
 			return
 		}
 		_, _ = w.Write([]byte(`[]`))
 	}))
-	t.Cleanup(healthy.Close)
-	silentClient, err := NewClient(testTokenSource("token"), "silent.example.com", nil, nil, WithBaseURLForTesting(silent.URL))
+	t.Cleanup(server.Close)
+	client, err := NewClient(testTokenSource("token"), "github.com", nil, nil, WithBaseURLForTesting(server.URL))
 	require.NoError(t, err)
-	healthyClient, err := NewClient(testTokenSource("token"), "healthy.example.com", nil, nil, WithBaseURLForTesting(healthy.URL))
-	require.NoError(t, err)
-	repos := []RepoRef{
-		{Owner: "acme", Name: "one", PlatformHost: "silent.example.com"},
-		{Owner: "acme", Name: "two", PlatformHost: "silent.example.com"},
-		{Owner: "acme", Name: "three", PlatformHost: "silent.example.com"},
-		{Owner: "acme", Name: "four", PlatformHost: "silent.example.com"},
-		{Owner: "acme", Name: "healthy", PlatformHost: "healthy.example.com"},
-	}
-	database := openTestDB(t)
-	syncer := NewSyncer(map[string]Client{"silent.example.com": silentClient, "healthy.example.com": healthyClient}, database, nil, repos, time.Minute, nil, nil)
-	syncer.SetParallelism(1)
+	repo := RepoRef{Owner: "acme", Name: "project", PlatformHost: "github.com"}
+	syncer := NewSyncer(map[string]Client{"github.com": client}, openTestDB(t), nil, []RepoRef{repo}, time.Minute, nil, nil)
+	done := make(chan []RepoSyncResult, 1)
+	syncer.SetOnSyncCompleted(func(results []RepoSyncResult) { done <- results })
 	t.Cleanup(syncer.Stop)
-	syncer.RunOnce(t.Context())
-	require.EqualValues(t, 1, silentCalls.Load())
-	require.Positive(t, healthyCalls.Load())
-	repo, err := database.GetRepoByIdentity(t.Context(), db.RepoIdentity{Platform: "github", PlatformHost: "healthy.example.com", Key: platform.RepositoryIDKey(1), Owner: "acme", Name: "healthy"})
-	require.NoError(t, err)
-	require.NotNil(t, repo)
-	require.NotNil(t, repo.LastSyncCompletedAt)
-	require.Empty(t, repo.LastSyncError)
+	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
+	require.True(t, syncer.TriggerRunForRepos(t.Context(), []RepoRef{repo}))
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second): //nolint:kennlint // deadlinetest: bound the wait for the provider request.
+		require.FailNow(t, "refresh did not reach provider")
+	}
+	select {
+	case results := <-done:
+		require.FailNowf(t, "refresh ended before provider replied", "%+v", results)
+	case <-time.After(3 * time.Second): //nolint:kennlint // deadlinetest: verify the refresh survives the background timeout.
+	}
+	releaseOnce.Do(func() { close(release) })
+	select {
+	case results := <-done:
+		require.Len(t, results, 1)
+		require.Empty(t, results[0].Error)
+	case <-time.After(10 * time.Second): //nolint:kennlint // deadlinetest: bound the wait for sync completion.
+		require.FailNow(t, "refresh did not finish")
+	}
 }

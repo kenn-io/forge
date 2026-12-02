@@ -267,6 +267,13 @@ func (s *Syncer) runWorker(
 		repoCtx, observed := withListETagObservations(withDrainRepoTimeout(withUserRefreshForRepo(ctx, repo), repo))
 		var archivedErr error
 		if item.archived {
+			if s.backgroundReserveExhausted(repo, QuotaResourceREST, false) {
+				if bucket, err := s.bucketKeyForRepo(repo, false); err == nil && state.exhausted != nil {
+					state.exhausted.Store(bucket, struct{}{})
+				}
+				s.finishArchived(state)
+				continue
+			}
 			resolved, unarchived, err := s.refreshArchivedRepo(repoCtx, repo)
 			if ctx.Err() != nil {
 				state.canceled.Store(true)
@@ -842,7 +849,7 @@ dispatch:
 		s.drainPendingCommentSyncs(ctx, eligibleBuckets)
 	}
 	if !canceled.Load() && ctx.Err() == nil {
-		s.recordDrainTimeouts(ctx, state)
+		s.recordDrainTimeouts(ctx, state, results)
 		s.finishSyncPass(pass)
 	}
 

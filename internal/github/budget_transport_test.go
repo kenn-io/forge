@@ -70,6 +70,42 @@ func TestBudgetTransportBackgroundBodyTimeout(t *testing.T) {
 	})
 }
 
+func TestBudgetTransportBackgroundBodyTimeoutAfterData(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var recordedTimeout atomic.Pointer[error]
+		transport := WrapSyncBudgetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, Body: &dataAfterCancellation{ctx: req.Context()}}, nil
+		}), nil)
+		ctx := context.WithValue(withBackgroundResponseTimeout(t.Context()), repoResponseTimeoutKey{}, &recordedTimeout)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://example.com", nil)
+		require.NoError(t, err)
+		resp, err := transport.RoundTrip(req)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		require.Equal(t, "a", string(body))
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.NotNil(t, recordedTimeout.Load())
+	})
+}
+
+type dataAfterCancellation struct {
+	ctx  context.Context
+	sent bool
+}
+
+func (r *dataAfterCancellation) Read(p []byte) (int, error) {
+	<-r.ctx.Done()
+	if !r.sent {
+		r.sent = true
+		p[0] = 'a'
+		return 1, nil
+	}
+	return 0, r.ctx.Err()
+}
+
+func (*dataAfterCancellation) Close() error { return nil }
+
 func TestBudgetTransportBackgroundCompletedBody(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		transport := WrapSyncBudgetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {

@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -68,6 +69,36 @@ func TestFirstSyncSettlesWhenReserveRunsOutDuringPass(t *testing.T) {
 	got := <-results
 	require.Empty(t, got[0].Error)
 	require.Equal(t, "skipped: rate limit throttled", got[1].Error)
+}
+
+func TestArchivedRefreshRespectsReserveExhaustedDuringPass(t *testing.T) {
+	database := openTestDB(t)
+	tracker := NewRateTracker(database, "github.com", "host", "rest")
+	tracker.UpdateFromRate(Rate{Limit: 5000, Remaining: 5000, Reset: time.Now().Add(time.Hour)})
+	var archivedCalls atomic.Int32
+	var syncer *Syncer
+	client := &mockClient{
+		getRepositoryFn: func(_ context.Context, owner, name string) (*gh.Repository, error) {
+			if name == "archived" {
+				archivedCalls.Add(1)
+			}
+			id := testRepoID(owner, name)
+			return &gh.Repository{ID: &id, Name: &name, Owner: &gh.User{Login: &owner}, Archived: new(name == "archived")}, nil
+		},
+		listOpenPRsFn: func(_ context.Context, _, _ string) ([]*gh.PullRequest, error) {
+			tracker.UpdateFromRate(Rate{Limit: 5000, Remaining: 100, Reset: time.Now().Add(time.Hour)})
+			syncer.invalidateReserveVerdicts("github.com")
+			return nil, nil
+		},
+	}
+	syncer = NewSyncer(map[string]Client{"github.com": client}, database, nil,
+		[]RepoRef{{Owner: "acme", Name: "live"}, {Owner: "acme", Name: "archived", Archived: true}},
+		time.Minute, map[string]*RateTracker{"github.com": tracker}, nil)
+	syncer.SetParallelism(1)
+	syncer.SetQuotaRegistry(NewQuotaRegistry())
+	t.Cleanup(syncer.Stop)
+	syncer.RunOnce(t.Context())
+	require.Zero(t, archivedCalls.Load())
 }
 
 func TestFirstSyncReportsMissingCredentialRoute(t *testing.T) {

@@ -690,7 +690,7 @@ func TestArchiveStartFencesOldAuthenticationFailure(t *testing.T) {
 	assert.Nil(states[0].NextRetryAt)
 }
 
-func TestArchiveStartClearsAuthenticationAndRetainsBudgetFailure(t *testing.T) {
+func TestArchiveStartClearsBlocksAndRetainsBudgetFailure(t *testing.T) {
 	t.Parallel()
 
 	now := archiveTestTime()
@@ -704,6 +704,7 @@ func TestArchiveStartClearsAuthenticationAndRetainsBudgetFailure(t *testing.T) {
 		clears  bool
 	}{
 		{name: "authentication", code: ArchiveErrorCodeAuthentication, detail: "credentials rejected", retryAt: &retryAt, clears: true},
+		{name: "repository", code: ArchiveErrorCodeRepoBlocked, detail: "provider contract", retryAt: &retryAt, clears: true},
 		{name: "budget", code: ArchiveErrorCodeBudgetExhausted, detail: "budget exhausted", retryAt: &retryAt},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

@@ -24,10 +24,8 @@
   const githubReady = $derived(ghReady || Object.values(connected).some((account) => account.kind === "github" && account.ready));
   const enterpriseHost = $derived(tooling?.gh?.host && tooling.gh.host.toLowerCase() !== "github.com" ? tooling.gh.host : "");
   const providers = repoImportProviders.filter((provider) => provider.id !== "bitbucket");
-  let active = true;
   function refreshAccounts(): void {
     void listAccounts().then(({ accounts, githubSignIn: enabled }) => {
-      if (!active) return;
       githubSignIn = enabled;
       for (const account of accounts) {
         const key = `${account.kind}/${account.host}`;
@@ -35,10 +33,7 @@
       }
     }).catch(() => {});
   }
-  onMount(() => {
-    refreshAccounts();
-    return () => { active = false; };
-  });
+  onMount(refreshAccounts);
 </script>
 
 <div class="provider-readiness">

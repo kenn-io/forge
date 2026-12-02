@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/kit/atomicfile"
+	"golang.org/x/oauth2"
 )
 
 type Account struct {
@@ -28,7 +29,7 @@ type Handler struct {
 	Validate func(context.Context, string, string, string) (string, error)
 	Connect  func(context.Context, string, string, string) (bool, error)
 	Lock     sync.Locker
-	Device   DeviceFlow
+	Device   *oauth2.Config
 }
 
 type listOutput struct {
@@ -72,11 +73,7 @@ func (h *Handler) list(context.Context, *struct{}) (*listOutput, error) {
 
 func (h *Handler) connect(ctx context.Context, input *connectInput) (*connectOutput, error) {
 	kind := strings.ToLower(strings.TrimSpace(input.Body.Kind))
-	return h.save(ctx, kind, input.Body.Host, input.Body.Token)
-}
-
-func (h *Handler) save(ctx context.Context, kind, host, token string) (*connectOutput, error) {
-	host = strings.TrimSpace(host)
+	host := strings.TrimSpace(input.Body.Host)
 	if host == "" || strings.Contains(host, "://") || strings.Contains(host, "/") {
 		return nil, httpapi.Validation("body.host", "Enter a hostname and optional port without a scheme or path")
 	}
@@ -87,7 +84,7 @@ func (h *Handler) save(ctx context.Context, kind, host, token string) (*connectO
 	if !config.AccountConnectable(kind, host) {
 		return nil, httpapi.BadRequest(httpapi.CodeBadRequest, "unsupported provider host", nil)
 	}
-	token = strings.TrimSpace(token)
+	token := strings.TrimSpace(input.Body.Token)
 	if token == "" {
 		return nil, httpapi.Validation("body.token", "Enter a token")
 	}

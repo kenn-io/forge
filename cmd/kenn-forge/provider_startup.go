@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -239,51 +238,34 @@ func (s *gitStartup) ApplyProviderControlPlane(control *providerControlPlane) {
 }
 
 // ApplyProviderConfig adds the lazy Git routes for hosts introduced by reload.
-func (s *gitStartup) ApplyProviderConfig(cfg *config.Config, set *tokenauth.SourceSet, kind, host string) error {
+func (s *gitStartup) ApplyProviderConfig(cfg *config.Config, set *tokenauth.SourceSet, kind, host string) {
 	if s == nil {
-		return nil
+		return
 	}
-	if err := cfg.ValidateRepoTokenSourceConsistency(); err != nil {
-		return err
-	}
-	sources := make(map[tokenauth.Key]tokenauth.Source)
-	routes := make(map[tokenauth.Key]gitCredentialRoute)
+	s.routesMu.Lock()
+	defer s.routesMu.Unlock()
+	hostKey := tokenauth.Key{Platform: kind, Host: host}
 	for _, plan := range cfg.ProviderTokenSources() {
 		desc := plan.Descriptor
 		if desc.Key.Platform != kind || desc.Key.Host != host {
 			continue
 		}
 		source := set.Upsert(desc)
-		key := tokenauth.Key{Platform: kind, Host: host}
-		if sources[key] == nil {
-			sources[key] = source
+		if s.cloneSources[hostKey] == nil {
+			s.cloneSources[hostKey] = source
 		}
 		if kind == string(platform.KindGitHub) {
-			routes[desc.Key] = gitCredentialRoute{source: source, required: plan.Required}
+			s.githubHosts[host] = struct{}{}
+			if _, ok := s.githubRoutes[desc.Key]; !ok {
+				s.githubRoutes[desc.Key] = gitCredentialRoute{source: source, required: plan.Required}
+			}
 		}
 	}
-	var fallback tokenauth.Source
 	for _, desc := range cfg.CloneTokenDescriptors() {
 		if desc.Key.Host == host {
-			fallback = set.Upsert(desc)
-			break
+			s.cloneAuth[host] = set.Upsert(desc)
 		}
 	}
-	s.routesMu.Lock()
-	defer s.routesMu.Unlock()
-	maps.Copy(s.cloneSources, sources)
-	if fallback != nil {
-		s.cloneAuth[host] = fallback
-	}
-	if kind == string(platform.KindGitHub) {
-		s.githubHosts[host] = struct{}{}
-	}
-	for key, route := range routes {
-		if _, ok := s.githubRoutes[key]; !ok {
-			s.githubRoutes[key] = route
-		}
-	}
-	return nil
 }
 
 func (s *gitStartup) SourceForRepo(

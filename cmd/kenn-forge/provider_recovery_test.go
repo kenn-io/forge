@@ -470,7 +470,7 @@ func TestLateProviderCredentialRoute(t *testing.T) {
 	manager := gitclone.New(t.TempDir(), routes)
 	require.Error(t, manager.RequireCredentialRoute(t.Context(), "forgejo", host, "team", "project"))
 	cfg := &config.Config{Platforms: []config.PlatformConfig{{Type: "forgejo", Host: host, TokenEnv: "FORGE_LATE_TOKEN"}}}
-	require.NoError(t, routes.ApplyProviderConfig(cfg, set, "forgejo", host))
+	routes.ApplyProviderConfig(cfg, set, "forgejo", host)
 	require.NoError(t, manager.RequireCredentialRoute(t.Context(), "forgejo", host, "team", "project"))
 	token, err := routes.SourceForRepo("forgejo", host, "team", "project").Token(t.Context())
 	require.NoError(t, err)
@@ -485,8 +485,8 @@ func TestLateProviderAmbiguousFallback(t *testing.T) {
 	routes, err := buildGitStartup(&config.Config{}, set)
 	require.NoError(t, err)
 	cfg := &config.Config{Platforms: []config.PlatformConfig{{Type: "forgejo", Host: host, TokenEnv: "FORGE_LATE_TOKEN"}, {Type: "gitlab", Host: host, TokenEnv: "FORGE_OTHER_TOKEN"}}}
-	require.NoError(t, routes.ApplyProviderConfig(cfg, set, "forgejo", host))
-	require.NoError(t, routes.ApplyProviderConfig(cfg, set, "gitlab", host))
+	routes.ApplyProviderConfig(cfg, set, "forgejo", host)
+	routes.ApplyProviderConfig(cfg, set, "gitlab", host)
 	other, err := routes.SourceForRepo("gitlab", host, "team", "project").Token(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, "other-token", other)

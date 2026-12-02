@@ -776,10 +776,7 @@ func (s *Handlers) startCredentialedHosts(ctx context.Context, cfg *config.Confi
 			s.Clones.SetAllowInsecureHTTP(pc.Type, pc.Host, true)
 		}
 		s.CfgMu.Lock()
-		s.BootCfgSnapshot.ProviderHosts = next.ProviderHosts
-		s.BootCfgSnapshot.PlatformTransports = next.PlatformTransports
-		s.BootCfgSnapshot.GitHubCredentialRoutes = next.GitHubCredentialRoutes
-		s.BootCfgSnapshot.GitHubArchiveCredentialRoutes = next.GitHubArchiveCredentialRoutes
+		s.BootCfgSnapshot.AdoptProviderHost(cfg, pc.Type, pc.Host)
 		s.CfgMu.Unlock()
 	}
 	return needsRestart

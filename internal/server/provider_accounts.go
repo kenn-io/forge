@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go.kenn.io/forge/internal/server/accountsapi"
+	"go.kenn.io/forge/internal/server/configreload"
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
 )
@@ -17,66 +18,34 @@ func (s *Server) providerAccounts() ([]accountsapi.Account, string) {
 		s.cfgMu.Unlock()
 		return []accountsapi.Account{}, ""
 	}
-	accounts := []accountsapi.Account{}
 	dataDir := s.cfg.DataDir
-	seen := map[string]bool{}
-	add := func(kind, host string) {
-		key := kind + "\x00" + host
-		if seen[key] {
-			return
-		}
-		seen[key] = true
-		accounts = append(accounts, accountsapi.Account{Kind: kind, Host: host})
-	}
-	add("github", platform.DefaultGitHubHost)
-	for _, p := range s.cfg.Platforms {
-		add(p.Type, p.Host)
-	}
-	for _, r := range s.cfg.Repos {
-		add(r.PlatformOrDefault(), r.PlatformHostOrDefault())
-	}
+	hosts := configreload.SnapshotStartupConfig(s.cfg).ProviderHosts
+	s.cfgMu.Unlock()
 	if s.syncer != nil {
 		for _, provider := range s.syncer.Registry().Providers() {
-			add(string(provider.Platform()), provider.Host())
+			key := tokenauth.Key{Platform: string(provider.Platform()), Host: provider.Host()}
+			if !slices.Contains(hosts, key) {
+				hosts = append(hosts, key)
+			}
 		}
 	}
-	s.cfgMu.Unlock()
-	for i := range accounts {
+	accounts := make([]accountsapi.Account, 0, len(hosts))
+	for _, key := range hosts {
+		account := accountsapi.Account{Kind: key.Platform, Host: key.Host}
 		if s.syncer != nil {
-			_, err := s.syncer.Registry().Provider(platform.Kind(accounts[i].Kind), accounts[i].Host)
-			registered := err == nil
-			if registered && s.tokenSources == nil {
-				accounts[i].Credential = true
-			} else if registered {
-				if source, ok := s.tokenSources.Get(tokenauth.Key{Platform: accounts[i].Kind, Host: accounts[i].Host}); ok {
-					ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-					_, candidate, tokenErr := source.Resolve(ctx)
-					cancel()
-					accounts[i].Credential = tokenErr == nil && candidate.Kind != tokenauth.SourceKindGitHubApp
-					accounts[i].Ready = accounts[i].Kind == "github" && source.Descriptor().HasActiveGitHubApp()
+			if _, err := s.syncer.Registry().Provider(platform.Kind(key.Platform), key.Host); err == nil {
+				account.Credential = s.hasPersonalCredential(key)
+				account.Ready = account.Credential || s.hasGitHubApp(key)
+				if !account.Ready {
+					account.Reason = "no credential is available"
 				}
 			}
-			if registered && accounts[i].Kind == "github" && s.tokenSources != nil {
-				for _, key := range s.tokenSources.Keys() {
-					if key.Platform == accounts[i].Kind && key.Host == accounts[i].Host {
-						if source, ok := s.tokenSources.Get(key); ok && source.Descriptor().HasActiveGitHubApp() {
-							accounts[i].Ready = true
-							break
-						}
-					}
-				}
+			if outage, ok := s.syncer.ProviderHostOutage(platform.Kind(key.Platform), key.Host); ok {
+				account.Reason = outage.Reason
 			}
-			accounts[i].Ready = accounts[i].Ready || accounts[i].Credential
-			if registered && !accounts[i].Ready {
-				accounts[i].Reason = "no credential is available"
-			}
-			if outage, ok := s.syncer.ProviderHostOutage(platform.Kind(accounts[i].Kind), accounts[i].Host); ok {
-				accounts[i].Reason = outage.Reason
-			}
-
 		}
+		accounts = append(accounts, account)
 	}
-
 	slices.SortFunc(accounts, func(a, b accountsapi.Account) int {
 		if c := strings.Compare(a.Kind, b.Kind); c != 0 {
 			return c
@@ -84,4 +53,29 @@ func (s *Server) providerAccounts() ([]accountsapi.Account, string) {
 		return strings.Compare(a.Host, b.Host)
 	})
 	return accounts, dataDir
+}
+
+func (s *Server) hasPersonalCredential(key tokenauth.Key) bool {
+	if s.tokenSources == nil {
+		return true
+	}
+	source, ok := s.tokenSources.Get(key)
+	if !ok {
+		return false
+	}
+	// Mutation auth skips GitHub App tokens.
+	ctx, cancel := context.WithTimeout(tokenauth.WithMutationAuth(context.Background()), 3*time.Second)
+	defer cancel()
+	_, err := source.Token(ctx)
+	return err == nil
+}
+
+func (s *Server) hasGitHubApp(host tokenauth.Key) bool {
+	if s.tokenSources == nil || host.Platform != string(platform.KindGitHub) {
+		return false
+	}
+	return slices.ContainsFunc(s.tokenSources.Keys(), func(key tokenauth.Key) bool {
+		source, ok := s.tokenSources.Get(key)
+		return ok && key.Platform == host.Platform && key.Host == host.Host && source.Descriptor().HasActiveGitHubApp()
+	})
 }

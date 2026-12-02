@@ -260,7 +260,7 @@ func TestGitHubDeviceExchangeIsStateless(t *testing.T) {
 		_, _ = io.WriteString(w, response)
 	}))
 	defer provider.Close()
-	h := &Handler{List: func() ([]Account, string) { return nil, t.TempDir() }, Device: DeviceFlow{Config: &oauth2.Config{ClientID: "test-client", Endpoint: oauth2.Endpoint{DeviceAuthURL: provider.URL + "/device", TokenURL: provider.URL + "/token", AuthStyle: oauth2.AuthStyleInParams}}}}
+	h := &Handler{List: func() ([]Account, string) { return nil, t.TempDir() }, Device: &oauth2.Config{ClientID: "test-client", Endpoint: oauth2.Endpoint{DeviceAuthURL: provider.URL + "/device", TokenURL: provider.URL + "/token", AuthStyle: oauth2.AuthStyleInParams}}}
 	mux := accountMux(h)
 	start := accountRequest(t, mux, http.MethodPost, "/accounts/github/device", "")
 	require.Equal(t, http.StatusOK, start.Code)
@@ -289,7 +289,7 @@ func TestGitHubDeviceExchangeIsStateless(t *testing.T) {
 }
 
 func TestGitHubSignInUnavailableWithoutClientID(t *testing.T) {
-	h := &Handler{List: func() ([]Account, string) { return nil, t.TempDir() }, Device: DeviceFlow{Config: &oauth2.Config{}}}
+	h := &Handler{List: func() ([]Account, string) { return nil, t.TempDir() }, Device: &oauth2.Config{}}
 	mux := accountMux(h)
 	require.Contains(t, accountRequest(t, mux, http.MethodGet, "/accounts", "").Body.String(), `"githubSignIn":false`)
 	require.Equal(t, http.StatusServiceUnavailable, accountRequest(t, mux, http.MethodPost, "/accounts/github/device", "").Code)

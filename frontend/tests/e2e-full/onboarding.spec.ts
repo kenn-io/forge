@@ -316,7 +316,6 @@ test("first sync creates a pull under the authenticated enterprise host", async 
 });
 
 test("missing gh stays usable on the mobile entry route", async ({ page }) => {
-  test.setTimeout(120_000);
   let server: IsolatedE2EServer | null = null;
   try {
     server = await startIsolatedE2EServerWithOptions();

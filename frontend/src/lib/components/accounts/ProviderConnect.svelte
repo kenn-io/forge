@@ -27,7 +27,6 @@
   let tokenForm = $state(false);
   let controller: AbortController | undefined;
   let poll: AppExecution<void, never> | undefined;
-  let destroyed = false;
   const showBrowser = $derived(provider === "github" && githubSignIn && !tokenForm);
 
   function stop(): void {
@@ -38,7 +37,7 @@
     code = "";
     busy = false;
   }
-  onDestroy(() => { destroyed = true; stop(); });
+  onDestroy(stop);
 
   async function connect(): Promise<void> {
     if (busy) return;
@@ -50,11 +49,11 @@
     controller = current;
     try {
       const result = await connectAccount({ kind: provider, host, token: submittedToken }, { signal: current.signal });
-      if (current.signal.aborted || destroyed) return;
+      if (current.signal.aborted) return;
       if (result.ready || result.restartRequired) onConnected(result.host, result.login, result.restartRequired);
       else error = result.reason || "Could not start the host";
     } catch (err) {
-      if (!current.signal.aborted && !destroyed) error = err instanceof Error ? err.message : "Could not connect account";
+      if (!current.signal.aborted) error = err instanceof Error ? err.message : "Could not connect account";
     } finally { if (controller === current) { controller = undefined; busy = false; } }
   }
 
@@ -103,13 +102,13 @@
     controller = current;
     try {
       const result = await startGithubDevice({ signal: current.signal });
-      if (current.signal.aborted || destroyed) return;
+      if (current.signal.aborted) return;
       controller = undefined;
       code = result.user_code;
       url = result.verification_uri;
       startPolling(result.device_code, result.interval, result.expires_in);
     } catch (err) {
-      if (!current.signal.aborted && !destroyed) { busy = false; error = err instanceof Error ? err.message : "Could not start GitHub sign-in"; }
+      if (!current.signal.aborted) { busy = false; error = err instanceof Error ? err.message : "Could not start GitHub sign-in"; }
     }
   }
 

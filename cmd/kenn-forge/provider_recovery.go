@@ -289,9 +289,7 @@ func (r *providerHostRecovery) publish(ctx context.Context, cfg *config.Config, 
 	if err != nil {
 		return err
 	}
-	if err := r.git.ApplyProviderConfig(cfg, r.set, kind, host); err != nil {
-		return err
-	}
+	r.git.ApplyProviderConfig(cfg, r.set, kind, host)
 	r.git.ApplyProviderControlPlane(&control)
 	if err := r.syncer.AddProviderHost(platform.Kind(kind), host, github.ProviderHostWiring{
 		Providers:            control.registry.Providers(),

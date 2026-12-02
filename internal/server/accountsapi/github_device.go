@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
-	"strings"
 	"time"
 
 	"go.kenn.io/forge/internal/server/httpapi"
@@ -13,8 +12,6 @@ import (
 
 // githubClientID is the public ID of Forge's device-flow OAuth app.
 const githubClientID = ""
-
-type DeviceFlow struct{ Config *oauth2.Config }
 
 type deviceStartOutput struct {
 	Body struct {
@@ -39,8 +36,8 @@ type deviceExchangeOutput struct {
 }
 
 func (h *Handler) deviceConfig() *oauth2.Config {
-	if h.Device.Config != nil {
-		return h.Device.Config
+	if h.Device != nil {
+		return h.Device
 	}
 	return &oauth2.Config{ClientID: githubClientID, Scopes: []string{"repo", "read:org"}, Endpoint: oauth2.Endpoint{
 		DeviceAuthURL: "https://github.com/login/device/code", TokenURL: "https://github.com/login/oauth/access_token", AuthStyle: oauth2.AuthStyleInParams,
@@ -66,9 +63,6 @@ func (h *Handler) exchangeDevice(ctx context.Context, input *deviceExchangeInput
 	cfg := h.deviceConfig()
 	if cfg.ClientID == "" {
 		return nil, httpapi.ServiceUnavailable("GitHub sign in is unavailable")
-	}
-	if strings.TrimSpace(input.Body.DeviceCode) == "" {
-		return nil, httpapi.Validation("body.device_code", "Enter a device code")
 	}
 	token, err := cfg.Exchange(ctx, "", oauth2.SetAuthURLParam("grant_type", "urn:ietf:params:oauth:grant-type:device_code"), oauth2.SetAuthURLParam("device_code", input.Body.DeviceCode))
 	out := &deviceExchangeOutput{}

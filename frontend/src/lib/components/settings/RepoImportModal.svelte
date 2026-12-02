@@ -104,8 +104,8 @@
   function resetAll(): void {
     cancelPreview();
     patternInput = "";
-    provider = initialProvider;
-    hostInput = initialHost || repoImportProvider(initialProvider).defaultHost;
+    provider = defaultRepoImportProvider.id;
+    hostInput = defaultRepoImportProvider.defaultHost;
     resetPreviewState();
     error = null;
     missingCredential = undefined;

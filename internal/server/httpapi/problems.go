@@ -586,9 +586,6 @@ func ProviderCallProblemWithDetail(
 	if err == nil {
 		return nil
 	}
-	if pe, ok := errors.AsType[*platform.Error](err); ok && (pe.Code == platform.ErrCodeMissingToken || pe.Code == platform.ErrCodeProviderNotConfigured) && pe.PlatformHost != "" {
-		return MapPlatformError(err)
-	}
 	if errors.Is(err, tokenauth.ErrMissingToken) {
 		if detail == "" {
 			detail = err.Error()
@@ -596,7 +593,7 @@ func ProviderCallProblemWithDetail(
 		if config.AccountConnectable(provider, host) {
 			return BadRequest(CodeMissingCredential, detail, platformErrorDetails(provider, host))
 		}
-		return BadRequest(CodeBadRequest, detail, platformErrorDetails(provider, host))
+		return BadRequest(CodeBadRequest, detail, nil)
 	}
 	if errors.Is(err, platform.ErrSyncDisabled) {
 		return ServiceUnavailable(err.Error())

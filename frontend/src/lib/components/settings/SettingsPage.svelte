@@ -281,7 +281,7 @@
         {#each SETTINGS_PANELS as meta (meta.id)}
           {@const panelVisible = categories.some((panel) => panel.id === meta.id)}
           <div class="settings-panel" hidden={!panelVisible || meta.id !== activeId}>
-            <SettingsSection title={meta.title} description={meta.id === "settings-accounts" ? "" : meta.description}>
+            <SettingsSection title={meta.title} description={meta.description}>
               {#if providerOwner === "hub" && !providerReady && providerPanels.has(meta.id)}
                 <p class="state-msg">{providerError ?? "Loading settings from the hub..."}</p>
               {:else if meta.id === "settings-accounts"}

@@ -1441,25 +1441,30 @@ func TestSettingsCadenceNotificationsAndWorkspaceDefaults(t *testing.T) {
 		check func(*testing.T, spokeapi.SettingsResponse, *config.Config)
 	}{
 		{"sync", `{"sync":{"interval":"15m"}}`, func(t *testing.T, r spokeapi.SettingsResponse, c *config.Config) {
+			t.Helper()
 			require.Equal(t, "15m", c.SyncInterval)
 			require.True(t, r.Sync.RestartRequired)
 			require.False(t, r.Notifications.RestartRequired)
 		}},
 		{"notifications", `{"notifications":{"mode":"off"}}`, func(t *testing.T, r spokeapi.SettingsResponse, c *config.Config) {
+			t.Helper()
 			require.False(t, c.NotificationPollingEnabled())
 			require.Equal(t, "off", r.Notifications.Mode)
 			require.True(t, r.Notifications.RestartRequired)
 			require.False(t, r.Sync.RestartRequired)
 		}},
 		{"idle", `{"workspaces":{"idle_runtime_stop_hours":2}}`, func(t *testing.T, r spokeapi.SettingsResponse, c *config.Config) {
+			t.Helper()
 			require.Equal(t, 2, c.Workspaces.IdleRuntimeStopHours)
 			require.Equal(t, 2, r.Workspaces.IdleRuntimeStopHours)
 		}},
 		{"adopt", `{"workspaces":{"adopt_external_agents":true}}`, func(t *testing.T, r spokeapi.SettingsResponse, c *config.Config) {
+			t.Helper()
 			require.True(t, c.Workspaces.AdoptExternalAgents)
 			require.True(t, r.Workspaces.AdoptExternalAgents)
 		}},
 		{"branch", `{"workspaces":{"issue_branch_style":"bare"}}`, func(t *testing.T, r spokeapi.SettingsResponse, c *config.Config) {
+			t.Helper()
 			require.Equal(t, "bare", c.IssueWorkspaceBranchStyle)
 			require.Equal(t, "bare", r.Workspaces.IssueBranchStyle)
 		}},

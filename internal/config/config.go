@@ -2872,7 +2872,7 @@ func (c *Config) NotificationPollingEnabled() bool {
 	return c != nil && !c.Notifications.PollingDisabled
 }
 
-func (n Notifications) Mode() string {
+func (n *Notifications) Mode() string {
 	if n.PollingDisabled {
 		return "off"
 	}

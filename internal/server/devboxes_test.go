@@ -134,10 +134,12 @@ func TestDevboxIssueCreationUsesBranchStyle(t *testing.T) {
 			worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.Method + " " + r.URL.Path {
 				case "GET /api/v1/worker":
-					require.NoError(t, json.MarshalWrite(w, devbox.WorkerIdentity{}))
+					assert.NoError(t, json.MarshalWrite(w, devbox.WorkerIdentity{}))
 				case "POST /api/v1/worker/workspaces":
 					var request workspaceapi.WorkerCreateRequest
-					require.NoError(t, json.UnmarshalRead(r.Body, &request))
+					if !assert.NoError(t, json.UnmarshalRead(r.Body, &request)) {
+						return
+					}
 					requests <- request
 					w.WriteHeader(http.StatusAccepted)
 					_, _ = w.Write([]byte(`{"id":"work-a"}`))
@@ -163,7 +165,7 @@ func TestDevboxIssueCreationUsesBranchStyle(t *testing.T) {
 				require.Equal(t, db.WorkspaceItemTypeIssue, request.LaunchSpec.ItemType)
 				require.Equal(t, tc.branch, request.LaunchSpec.GitHeadRef)
 			default:
-				t.Fatal("worker did not receive an issue workspace request")
+				require.FailNow(t, "worker did not receive an issue workspace request")
 			}
 		})
 	}

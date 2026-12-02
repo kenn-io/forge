@@ -299,7 +299,7 @@ func TestNotificationReadsPropagateWhenPollingDisabled(t *testing.T) {
 	case id := <-marked:
 		require.Equal(t, "thread-1", id)
 	case <-ctx.Done():
-		t.Fatal("queued read was not delivered")
+		require.FailNow(t, "queued read was not delivered")
 	}
 }
 

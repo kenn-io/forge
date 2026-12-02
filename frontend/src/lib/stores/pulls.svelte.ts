@@ -486,17 +486,9 @@ export function createPullsStore(opts: PullsStoreOptions) {
       if (idx < 0) return selectedWasLoaded;
       const current = list[idx];
       const adjacent = list[idx + step];
-      const complete = (pr: PullRequest | undefined): boolean => {
-        if (!stackTree || !pr?.stack) return true;
-        const group = getDisplayGroups().find((items) => items.some((item) => item.ID === pr.ID));
-        const stack = group && groupPullStacks(group).find(({ members }) => members.some((item) => item.ID === pr.ID));
-        return (stack?.members.length ?? 0) >= pr.stack.size;
-      };
-      if (!complete(current)) return false;
       if (idx + step < 0) return true;
       return (
         adjacent !== undefined &&
-        complete(adjacent) &&
         (!getGroupByRepo() || (current !== undefined && pullRepoKey(current) === pullRepoKey(adjacent)))
       );
     }
@@ -518,7 +510,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
             const { limit: _limit, ...params } = activeListParams;
             activeListParams = params;
           }
-          paging.loadMore(listCapped, paging.getLimit());
+          paging.loadMore(listCapped);
           yield* loadPullsEffect();
         }
         if (selectedPR !== null && selectionVersion === version) move();

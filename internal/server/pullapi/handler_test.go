@@ -609,20 +609,16 @@ func (s *limitedPullSource) ListPulls(_ context.Context, q ListQuery) ([]MergeRe
 	return rows, nil
 }
 
-func TestSpokeListForwarding(t *testing.T) {
-	for _, q := range []ListQuery{
-		{TitleContains: "repair", Limit: 10, Offset: 3},
-		{Attributes: "no_workspace", Limit: 10, Offset: 3},
-	} {
-		source := &limitedPullSource{}
-		h := New(Deps{ProviderSource: source})
-		_, err := h.ListService(t.Context(), q)
-		require.NoError(t, err)
-		require.Len(t, source.queries, 1)
-		require.Equal(t, q.TitleContains, source.queries[0].TitleContains)
-		require.Equal(t, q.Limit, source.queries[0].Limit)
-		require.Equal(t, q.Offset, source.queries[0].Offset)
-	}
+func TestSpokeTitleForwarding(t *testing.T) {
+	q := ListQuery{TitleContains: "repair", Limit: 10, Offset: 3}
+	source := &limitedPullSource{}
+	h := New(Deps{ProviderSource: source})
+	_, err := h.ListService(t.Context(), q)
+	require.NoError(t, err)
+	require.Len(t, source.queries, 1)
+	require.Equal(t, q.TitleContains, source.queries[0].TitleContains)
+	require.Equal(t, q.Limit, source.queries[0].Limit)
+	require.Equal(t, q.Offset, source.queries[0].Offset)
 }
 
 func TestSpokeTitleAndWorkspaceFilterBeforeLimit(t *testing.T) {

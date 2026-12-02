@@ -267,14 +267,12 @@ func TestGitLabSetIssueAssigneesRetainsAssigneeAbsentFromUserSearch(t *testing.T
 	assert.Equal([]string{"dana", "alice"}, issue.Assignees)
 }
 
-func TestGitLabIssueMembershipReportsHostWhenMetadataFails(t *testing.T) {
+func TestGitLabIssueMembershipReportsHostWhenRepositoryLookupFails(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)
 	database := dbtest.Open(t)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.EscapedPath() {
-		case "/api/v4/projects/42/issues/11":
-			http.Error(w, "issue unavailable", http.StatusNotFound)
 		case "/api/v4/projects/42":
 			http.Error(w, "metadata unavailable", http.StatusServiceUnavailable)
 		default:

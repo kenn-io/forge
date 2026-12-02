@@ -1031,7 +1031,7 @@ func TestMapGitLabError(t *testing.T) {
 	assert.Equal(t, "get_repository", platformErr.Capability)
 }
 
-func TestMapGitLabServerErrorDoesNotProveMutationRejection(t *testing.T) {
+func TestMapGitLabServerErrorIsTransient(t *testing.T) {
 	err := mapGitLabError("create_issue", gitlabStatusError("gitlab.example.com", http.StatusBadGateway))
 
 	var platformErr *platform.Error

@@ -1062,7 +1062,7 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 func initializeProviderRepositories(ctx context.Context, srv *server.Server, syncer *ghclient.Syncer, database *db.DB, routers map[string]*ghclient.HostRouter, loops *backgroundLoopHandle) error {
 	deferred := make(map[string]struct{})
 	if err := srv.InitializeProviderRepositories(ctx, func(resolveCtx context.Context, current *config.Config) []ghclient.RepoRef {
-		return resolveProviderRepos(resolveCtx, current, syncer.SyncRegistry(), database, routers, syncer.RateTrackers(), deferred)
+		return resolveProviderRepos(resolveCtx, current, syncer.SyncRegistry(), database, routers, syncer.RateTrackers(), deferred, false)
 	}); err != nil {
 		return err
 	}
@@ -1093,7 +1093,7 @@ func resolveStartedProviderHost(
 				hostConfig.Repos = append(hostConfig.Repos, repo)
 			}
 		}
-		resolved := resolveProviderReposForRecovery(resolveCtx, &hostConfig, syncer.SyncRegistry(), database,
+		resolved := resolveProviderRepos(resolveCtx, &hostConfig, syncer.SyncRegistry(), database,
 			syncer.GitHubRouters(), syncer.RateTrackers(), deferred, true)
 		merged := ghclient.NewExpandedRepoSet()
 		for _, tracked := range syncer.TrackedRepos() {
@@ -1344,18 +1344,6 @@ func resolveProviderRepos(
 	githubRouters map[string]*ghclient.HostRouter,
 	trackers map[string]*ghclient.RateTracker,
 	deferred map[string]struct{},
-) []ghclient.RepoRef {
-	return resolveProviderReposForRecovery(ctx, cfg, registry, database, githubRouters, trackers, deferred, false)
-}
-
-func resolveProviderReposForRecovery(
-	ctx context.Context,
-	cfg *config.Config,
-	registry *platform.Registry,
-	database *db.DB,
-	githubRouters map[string]*ghclient.HostRouter,
-	trackers map[string]*ghclient.RateTracker,
-	deferred map[string]struct{},
 	retryTransient bool,
 ) []ghclient.RepoRef {
 	set := ghclient.NewExpandedRepoSet()
@@ -1445,9 +1433,7 @@ func retryDeferredProviderDiscovery(
 		if !resolveStartedProviderHost(ctx, srv, syncer, database, kind, host, loops) {
 			return
 		}
-		if tracker = syncer.RateTrackers()[bucket]; tracker == nil {
-			return
-		} else if !tracker.ThrottleUntil().After(time.Now()) {
+		if !tracker.ThrottleUntil().After(time.Now()) {
 			if !wait(ctx, nextProviderStartAttempt(time.Now(), providerStartFailure{}, failures)) {
 				return
 			}

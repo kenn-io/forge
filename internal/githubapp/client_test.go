@@ -157,43 +157,37 @@ func TestStatusErrorRetryDeadline(t *testing.T) {
 	unrelatedResetHeader.Set("X-RateLimit-Reset", strconv.FormatInt(now.Add(10*time.Minute).Unix(), 10))
 	unrelatedResetHeader.Set("X-RateLimit-Remaining", "4999")
 	for _, tt := range []struct {
-		name       string
-		statusCode int
-		header     http.Header
-		want       time.Time
+		name   string
+		header http.Header
+		want   time.Time
 	}{
 		{
-			name:       "retry after seconds",
-			statusCode: http.StatusTooManyRequests,
-			header:     http.Header{"Retry-After": {"90"}},
-			want:       now.Add(90 * time.Second),
+			name:   "retry after seconds",
+			header: http.Header{"Retry-After": {"90"}},
+			want:   now.Add(90 * time.Second),
 		},
 		{
-			name:       "retry after date",
-			statusCode: http.StatusTooManyRequests,
-			header:     http.Header{"Retry-After": {now.Add(time.Hour).Format(http.TimeFormat)}},
-			want:       now.Add(time.Hour),
+			name:   "retry after date",
+			header: http.Header{"Retry-After": {now.Add(time.Hour).Format(http.TimeFormat)}},
+			want:   now.Add(time.Hour),
 		},
 		{
-			name:       "expired retry after",
-			statusCode: http.StatusTooManyRequests,
-			header:     http.Header{"Retry-After": {"-1"}},
-			want:       now.Add(-time.Second),
+			name:   "expired retry after",
+			header: http.Header{"Retry-After": {"-1"}},
+			want:   now.Add(-time.Second),
 		},
 		{
-			name:       "rate limit reset",
-			statusCode: http.StatusForbidden,
-			header:     rateResetHeader,
-			want:       now.Add(10 * time.Minute),
+			name:   "rate limit reset",
+			header: rateResetHeader,
+			want:   now.Add(10 * time.Minute),
 		},
 		{
-			name:       "unrelated forbidden response",
-			statusCode: http.StatusForbidden,
-			header:     unrelatedResetHeader,
+			name:   "unrelated forbidden response",
+			header: unrelatedResetHeader,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			err := &githubapp.StatusError{StatusCode: tt.statusCode, Header: tt.header}
+			err := &githubapp.StatusError{StatusCode: http.StatusForbidden, Header: tt.header}
 			assert.Equal(t, tt.want, err.RetryDeadline(now))
 		})
 	}

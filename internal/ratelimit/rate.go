@@ -259,17 +259,6 @@ func (rt *RateTracker) ShouldBackoff() (bool, time.Duration) {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	if wait := time.Until(rt.throttleUntil); wait > 0 {
-		if localWait := time.Until(rt.localRetryAt); localWait > wait {
-			wait = localWait
-		} else if rt.localRetryAt.IsZero() && rt.remaining == 0 {
-			quotaWait := 60 * time.Second
-			if rt.resetAt != nil {
-				quotaWait = time.Until(*rt.resetAt)
-			}
-			if quotaWait > wait {
-				wait = quotaWait
-			}
-		}
 		return true, wait
 	}
 	if !rt.localRetryAt.IsZero() {

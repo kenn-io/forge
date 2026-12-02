@@ -65,7 +65,7 @@
             </div>
           {/each}
           {#if canConnect && expanded === provider.id}
-            <ProviderConnect provider={provider.id} initialHost={hasCredential ? "" : undefined} {githubSignIn} onCancel={() => { expanded = ""; }} onConnected={(host, login, restart) => {
+            <ProviderConnect provider={provider.id} {...(hasCredential ? { initialHost: "" } : {})} {githubSignIn} onCancel={() => { expanded = ""; }} onConnected={(host, login, restart) => {
               connected[`${provider.id}/${host}`] = { kind: provider.id, host, login, ready: restart ? (connected[`${provider.id}/${host}`]?.ready ?? false) : true, credential: true };
               restartRequired ||= restart;
               expanded = "";

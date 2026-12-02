@@ -43,7 +43,7 @@
     {/key}
   {:else if adding}
     <SelectDropdown options={options} value={selected} onchange={(value) => { selected = value; }} />
-    {#key selected}<ProviderConnect provider={selected} initialHost={selected !== "github" && accounts.some((account) => account.kind === selected && account.host === repoImportProvider(selected).defaultHost && account.credential) ? "" : undefined} {githubSignIn} onCancel={() => { adding = false; }} onConnected={(_host, _login, restart) => { restartRequired ||= restart; adding = false; void refresh(); }} />{/key}
+    {#key selected}<ProviderConnect provider={selected} {...(selected !== "github" && accounts.some((account) => account.kind === selected && account.host === repoImportProvider(selected).defaultHost && account.credential) ? { initialHost: "" } : {})} {githubSignIn} onCancel={() => { adding = false; }} onConnected={(_host, _login, restart) => { restartRequired ||= restart; adding = false; void refresh(); }} />{/key}
   {:else}
     <Button onclick={() => { adding = true; }}>Add account</Button>
   {/if}

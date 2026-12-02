@@ -529,8 +529,30 @@ func (s *HubProviderSource) ListPulls(
 	if err != nil {
 		return nil, err
 	}
-	if err := s.exchange(ctx, federationauth.ScopeProviderRead, httpRequest, &rows); err != nil {
-		return nil, err
+	if s.Client == nil || (s.Enabled != nil && !s.Enabled()) {
+		return nil, httpapi.HubUnavailable("provider data is unavailable because fleet federation is disabled or inactive")
+	}
+	if err := providerplane.ReadJSON(ctx, s.Client, federationauth.ScopeProviderRead, httpRequest, &rows); err != nil {
+		if errors.Is(err, providerplane.ErrResponseBodyTooLarge) && query.Limit > 1 {
+			first := query
+			first.Limit = query.Limit / 2
+			left, err := s.ListPulls(ctx, first)
+			if err != nil {
+				return nil, err
+			}
+			if len(left) < first.Limit {
+				return left, nil
+			}
+			second := query
+			second.Offset += first.Limit
+			second.Limit -= first.Limit
+			right, err := s.ListPulls(ctx, second)
+			if err != nil {
+				return nil, err
+			}
+			return append(left, right...), nil
+		}
+		return nil, hubProviderProblem(err)
 	}
 	return rows, nil
 }

@@ -128,6 +128,8 @@ func (s *Server) registerAPI(api huma.API) {
 		httpapi.DocumentOperation("list-github-teams", "List GitHub teams", "Repositories"))
 	huma.Get(api, "/repos/github-teams/{slug}/repositories", s.repoapi.ListGitHubTeamRepositories,
 		httpapi.DocumentOperation("list-github-team-repositories", "List configured GitHub team repositories", "Repositories"))
+	huma.Get(api, "/repos/github-teams/{slug}/members", s.repoapi.ListGitHubTeamMembers,
+		httpapi.DocumentOperation("list-github-team-members", "List GitHub team members", "Repositories"))
 	huma.Register(api, huma.Operation{
 		OperationID:   "preview-repos",
 		Method:        http.MethodPost,

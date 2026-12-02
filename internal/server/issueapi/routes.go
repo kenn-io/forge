@@ -109,6 +109,9 @@ func (s *Handler) listIssuesRouteCore(
 			return nil, err
 		}
 	}
+	if input.Q != "" && s.resolveSearchTeams != nil {
+		s.resolveSearchTeams(ctx, input.Q)
+	}
 	issues, err := s.db.ListIssues(ctx, opts)
 	if err != nil {
 		return nil, httpapi.Internal("list issues failed")

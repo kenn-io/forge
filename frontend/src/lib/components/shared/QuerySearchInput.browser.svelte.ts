@@ -99,4 +99,12 @@ describe("QuerySearchInput (browser)", () => {
     expect(markRect.left).toBeGreaterThanOrEqual(inputRect.left);
     expect(markRect.right).toBeLessThanOrEqual(inputRect.right);
   });
+
+  it("highlights unquoted @org/team tokens alongside operators", async () => {
+    const value = 'fix !@acme/payments "@acme/literal"';
+    const { container, marks } = await renderSearch(value, true);
+    const teams = Array.from(container.querySelectorAll<HTMLElement>(".query-field__team"));
+    expect(marks.map((mark) => mark.textContent)).toEqual(["!"]);
+    expect(teams.map((team) => team.textContent)).toEqual(["@acme/payments"]);
+  });
 });

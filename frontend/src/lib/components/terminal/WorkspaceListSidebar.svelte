@@ -48,6 +48,7 @@
     executeOpaqueGeneratedApiRequest,
   } from "../../api/generated-api.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
+  import { getCachedGitHubTeamMembers, syncSearchTeamMembers } from "../../stores/github-team-members.svelte.js";
   import { getStores } from "../../context.js";
   import { showFlash } from "../../stores/flash.svelte.js";
   import type { QuickAction } from "../../api/types.js";
@@ -109,6 +110,7 @@
     isEmptySearchQuery,
     matchesSearchQuery,
     parseSearchQuery,
+    searchQueryTeams,
     type SearchQuery,
   } from "../../utils/search-query.js";
   import {
@@ -279,7 +281,9 @@
   const workspaceDragType = "application/x-kenn-forge-workspace";
 
   const parsedSearchQuery = $derived(parseSearchQuery(searchQuery));
+  const searchTeams = $derived(searchQueryTeams(parsedSearchQuery));
   const hasSearchQuery = $derived(!isEmptySearchQuery(parsedSearchQuery));
+  $effect(() => syncSearchTeamMembers(runtime, searchTeams));
   const selectedRepoValues = $derived(new Set(parseRepoFilterValue(selectedRepos)));
 
   const scopedWorkspaces = $derived.by(() => {
@@ -825,7 +829,14 @@
       );
     }
 
-    return matchesSearchQuery(query, haystack);
+    return matchesSearchQuery(query, haystack, {
+      target: {
+        provider: ws.repo?.provider,
+        platformHost: ws.platform_host,
+        author: ws.item_author,
+      },
+      membersFor: getCachedGitHubTeamMembers,
+    });
   }
 
   function workspaceStatus(ws: Workspace): StatusDotStatus {

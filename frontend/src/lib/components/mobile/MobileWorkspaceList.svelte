@@ -21,6 +21,8 @@
   import { loadFleetSnapshot } from "../../api/fleet-snapshot.js";
   import type { HostSummary as GeneratedHostSummary } from "../../api/generated/models/index.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
+  import { getCachedGitHubTeamMembers, syncSearchTeamMembers } from "../../stores/github-team-members.svelte.js";
+  import { parseSearchQuery, searchQueryTeams } from "../../utils/search-query.js";
   import { getStores } from "../../context.js";
   import { eventSourceStream } from "../../browser/event-source.js";
   import { openNewWorkspaceDialog } from "../../stores/new-workspace.svelte.js";
@@ -93,8 +95,14 @@
   let busyActions = $state.raw<ReadonlyMap<string, WorkspaceAction>>(new Map());
 
   const authorOptions = $derived(workspaceAuthorOptions(workspaces));
+  const searchTeams = $derived(searchQueryTeams(parseSearchQuery(searchQuery)));
+  $effect(() => syncSearchTeamMembers(appRuntime, searchTeams));
   const filtered = $derived(
-    workspaces.filter((workspace) => workspaceMatchesAuthor(workspace, author) && workspaceMatchesMobileSearch(workspace, searchQuery)),
+    workspaces.filter(
+      (workspace) =>
+        workspaceMatchesAuthor(workspace, author) &&
+        workspaceMatchesMobileSearch(workspace, searchQuery, getCachedGitHubTeamMembers),
+    ),
   );
   const groups = $derived(groupMobileWorkspaces(filtered, displayOptions.showOrgNames));
   const flat = $derived(

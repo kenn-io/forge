@@ -11212,6 +11212,39 @@ func (o *ListGithubTeamsRequestOptions) GetHeader() (map[string]string, error) {
 	return nil, nil
 }
 
+// ListGithubTeamMembersRequestOptions is the options needed to make a request to ListGithubTeamMembers.
+type ListGithubTeamMembersRequestOptions struct {
+	PathParams *ListGithubTeamMembersPath
+	Query      *ListGithubTeamMembersQuery
+}
+
+// GetPathParams returns the path params as a map.
+func (o *ListGithubTeamMembersRequestOptions) GetPathParams() (map[string]any, error) {
+	params, err := paramcodec.Map(o.PathParams)
+	if err != nil {
+		return nil, err
+	}
+	for key, value := range params {
+		params[key] = url.PathEscape(fmt.Sprint(value))
+	}
+	return params, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *ListGithubTeamMembersRequestOptions) GetQuery() (map[string]any, error) {
+	return paramcodec.Map(o.Query)
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *ListGithubTeamMembersRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *ListGithubTeamMembersRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // ListGithubTeamRepositoriesRequestOptions is the options needed to make a request to ListGithubTeamRepositories.
 type ListGithubTeamRepositoriesRequestOptions struct {
 	PathParams *ListGithubTeamRepositoriesPath
@@ -13796,6 +13829,7 @@ type ClientInterface interface {
 	AddRepoWithResponse(ctx context.Context, options *AddRepoRequestOptions, reqEditors ...runtime.RequestEditorFn) (*AddRepoResp, error)
 	BulkAddReposWithResponse(ctx context.Context, options *BulkAddReposRequestOptions, reqEditors ...runtime.RequestEditorFn) (*BulkAddReposResp, error)
 	ListGithubTeamsWithResponse(ctx context.Context, options *ListGithubTeamsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListGithubTeamsResp, error)
+	ListGithubTeamMembersWithResponse(ctx context.Context, options *ListGithubTeamMembersRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListGithubTeamMembersResp, error)
 	ListGithubTeamRepositoriesWithResponse(ctx context.Context, options *ListGithubTeamRepositoriesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListGithubTeamRepositoriesResp, error)
 	PreviewReposWithResponse(ctx context.Context, options *PreviewReposRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PreviewReposResp, error)
 	ListRepoSummariesWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListRepoSummariesResp, error)
@@ -37930,6 +37964,79 @@ func (c *Client) ListGithubTeamsWithResponse(ctx context.Context, options *ListG
 	}
 }
 
+// ListGithubTeamMembers List GitHub team members
+func (c *Client) ListGithubTeamMembersWithResponse(ctx context.Context, options *ListGithubTeamMembersRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListGithubTeamMembersResp, error) {
+	var err error
+
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"org":           {Style: "form", Explode: &[]bool{false}[0]},
+		"platform_host": {Style: "form", Explode: &[]bool{false}[0]},
+	}
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:    c.apiClient.GetBaseURL() + "/repos/github-teams/{slug}/members",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/repos/github-teams/{slug}/members")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &ListGithubTeamMembersResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
+		problem := new(ListGithubTeamMembersErrorResponse)
+		if err := json.Unmarshal(resp.Content, problem); err != nil {
+			return out, fmt.Errorf("decode API error response: %w", err)
+		}
+		out.Error = problem
+	}
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(ListGithubTeamMembersResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "ListGithubTeamMembersResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(ListGithubTeamMembersErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "ListGithubTeamMembersErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
 // ListGithubTeamRepositories List configured GitHub team repositories
 func (c *Client) ListGithubTeamRepositoriesWithResponse(ctx context.Context, options *ListGithubTeamRepositoriesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListGithubTeamRepositoriesResp, error) {
 	var err error
@@ -49819,6 +49926,26 @@ func (c *Client) ListGithubTeamsRaw(ctx context.Context, httpClient *http.Client
 	return httpClient.Do(req)
 }
 
+// ListGithubTeamMembersRaw returns an unread response. The caller must close its body.
+func (c *Client) ListGithubTeamMembersRaw(ctx context.Context, httpClient *http.Client, options *ListGithubTeamMembersRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
+
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"org":           {Style: "form", Explode: &[]bool{false}[0]},
+		"platform_host": {Style: "form", Explode: &[]bool{false}[0]},
+	}
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:    c.apiClient.GetBaseURL() + "/repos/github-teams/{slug}/members",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
+	}
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return httpClient.Do(req)
+}
+
 // ListGithubTeamRepositoriesRaw returns an unread response. The caller must close its body.
 func (c *Client) ListGithubTeamRepositoriesRaw(ctx context.Context, httpClient *http.Client, options *ListGithubTeamRepositoriesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
@@ -57728,6 +57855,27 @@ func NewListGithubTeamsRequest(ctx context.Context, baseURL string, options *Lis
 	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 }
 
+// NewListGithubTeamMembersRequest constructs a typed request for a caller-owned transport.
+func NewListGithubTeamMembersRequest(ctx context.Context, baseURL string, options *ListGithubTeamMembersRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
+	apiClient, err := runtime.NewAPIClient(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	c := NewClient(apiClient)
+
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"org":           {Style: "form", Explode: &[]bool{false}[0]},
+		"platform_host": {Style: "form", Explode: &[]bool{false}[0]},
+	}
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:    c.apiClient.GetBaseURL() + "/repos/github-teams/{slug}/members",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
+	}
+	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+}
+
 // NewListGithubTeamRepositoriesRequest constructs a typed request for a caller-owned transport.
 func NewListGithubTeamRepositoriesRequest(ctx context.Context, baseURL string, options *ListGithubTeamRepositoriesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
 	apiClient, err := runtime.NewAPIClient(baseURL)
@@ -61893,6 +62041,10 @@ type UpdateRepoWorktreeBasePath struct {
 	Name     string `json:"name"`
 }
 
+type ListGithubTeamMembersPath struct {
+	Slug string `json:"slug"`
+}
+
 type ListGithubTeamRepositoriesPath struct {
 	Slug string `json:"slug"`
 }
@@ -63233,6 +63385,12 @@ type GetRepoWebURLQuery struct {
 type ListGithubTeamsQuery struct {
 	PlatformHost string `json:"platform_host"`
 	Org          string `json:"org"`
+}
+
+type ListGithubTeamMembersQuery struct {
+	// PlatformHost Optional GitHub host. When omitted, resolves across every configured GitHub host containing the organization.
+	PlatformHost *string `json:"platform_host,omitempty"`
+	Org          string  `json:"org"`
 }
 
 type ListGithubTeamRepositoriesQuery struct {
@@ -64691,6 +64849,10 @@ type BulkAddReposErrorResponse = ProblemError
 type ListGithubTeamsResponse []GithubTeam
 
 type ListGithubTeamsErrorResponse = ProblemError
+
+type ListGithubTeamMembersResponse []GithubTeamMember
+
+type ListGithubTeamMembersErrorResponse = ProblemError
 
 type ListGithubTeamRepositoriesResponse []GithubTeamRepo
 
@@ -68226,6 +68388,15 @@ type ListGithubTeamsResp struct {
 	ApplicationProblemPlusJSONDefault *ListGithubTeamsErrorResponse
 }
 
+type ListGithubTeamMembersResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	Error                             *ListGithubTeamMembersErrorResponse
+	JSON200                           *ListGithubTeamMembersResponse
+	ApplicationProblemPlusJSONDefault *ListGithubTeamMembersErrorResponse
+}
+
 type ListGithubTeamRepositoriesResp struct {
 	HTTPResponse                      *http.Response
 	Body                              []byte
@@ -70562,6 +70733,11 @@ type GithubStateOutputBody struct {
 type GithubTeam struct {
 	Name string `json:"name"`
 	Slug string `json:"slug"`
+}
+
+type GithubTeamMember struct {
+	Login        string `json:"login"`
+	PlatformHost string `json:"platform_host"`
 }
 
 type GithubTeamRepo struct {

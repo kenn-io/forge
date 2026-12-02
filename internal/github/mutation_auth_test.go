@@ -119,6 +119,10 @@ func TestMutationsUseUserPATWhileReadsUseAppToken(t *testing.T) { //nolint:paral
 		record("read:team-repos", r)
 		_, _ = w.Write([]byte(`[]`))
 	})
+	mux.HandleFunc("GET /api/v3/orgs/acme/teams/payments/members", func(w http.ResponseWriter, r *http.Request) {
+		record("read:team-members", r)
+		_, _ = w.Write([]byte(`[]`))
+	})
 	mux.HandleFunc("POST /api/graphql",
 		func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
@@ -174,6 +178,8 @@ func TestMutationsUseUserPATWhileReadsUseAppToken(t *testing.T) { //nolint:paral
 	require.NoError(err)
 	_, err = c.ListTeamRepositories(t.Context(), "acme", "payments")
 	require.NoError(err)
+	_, err = c.ListTeamMembers(t.Context(), "acme", "payments")
+	require.NoError(err)
 	_, err = c.ListReleases(t.Context(), "acme", "widgets", 10)
 	require.NoError(err)
 	_, err = c.CreateIssueComment(t.Context(), "acme", "widgets", 5, "lgtm")
@@ -197,6 +203,7 @@ func TestMutationsUseUserPATWhileReadsUseAppToken(t *testing.T) { //nolint:paral
 	defer mu.Unlock()
 	assert.Equal("Bearer user-pat", authByCall["read:teams"])
 	assert.Equal("Bearer user-pat", authByCall["read:team-repos"])
+	assert.Equal("Bearer user-pat", authByCall["read:team-members"])
 	assert.Equal("Bearer ghs_app_token", authByCall["read:releases"])
 	assert.Equal("Bearer user-pat", authByCall["write:comment"])
 	assert.Equal("Bearer user-pat", authByCall["write:merge"])
@@ -467,6 +474,8 @@ func TestNewClientRejectsMutationsWithoutStartupWriteIdentity(t *testing.T) {
 	_, err = teams.ListOrgTeams(t.Context(), "acme")
 	require.ErrorIs(err, ErrMissingWriteIdentity)
 	_, err = teams.ListTeamRepositories(t.Context(), "acme", "payments")
+	require.ErrorIs(err, ErrMissingWriteIdentity)
+	_, err = teams.ListTeamMembers(t.Context(), "acme", "payments")
 	require.ErrorIs(err, ErrMissingWriteIdentity)
 }
 

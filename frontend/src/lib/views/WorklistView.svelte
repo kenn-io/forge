@@ -16,6 +16,7 @@
   import DetailPaneLayout from "../components/shared/DetailPaneLayout.svelte";
   import type { TabbedPanelLeaf } from "../components/shared/tabbed-panel-layout.js";
   import WorklistContextStrip from "../components/worklists/WorklistContextStrip.svelte";
+  import { getCachedGitHubTeamMembers } from "../stores/github-team-members.svelte.js";
   import WorklistRail from "../components/worklists/WorklistRail.svelte";
   import { WorklistDismissal } from "../components/worklists/worklist-dismissal.svelte.js";
   import { lastWorklistId, lastWorklistItemKey, rememberWorklist } from "../components/worklists/worklist-memory.js";
@@ -170,7 +171,7 @@
     if (!worklist || worklist.id !== selectFirstItemOnArrival) return;
     selectFirstItemOnArrival = null;
     if (selected) return;
-    const rows = untrack(() => worklistStoredRows(worklist.items, filters));
+    const rows = untrack(() => worklistStoredRows(worklist.items, filters, getCachedGitHubTeamMembers));
     const rememberedKey = untrack(() => lastWorklistItemKey(worklist.id));
     const first = rows.find((item) => worklistItemKey(item) === rememberedKey) ?? rows[0];
     if (first) untrack(() => replaceUrl(buildWorklistRoute(worklist.id, worklistItemSelection(first))));
@@ -214,7 +215,7 @@
   function visibleKeys(list: Worklist): readonly string[] {
     const reported = isSidebarCollapsed ? undefined : visibleOrders.get(list);
     if (reported) return reported;
-    return worklistStoredRows(list.items, filters).map(worklistItemKey);
+    return worklistStoredRows(list.items, filters, getCachedGitHubTeamMembers).map(worklistItemKey);
   }
 
   // An agent rewrite can drop the open item. Move to the item that now takes

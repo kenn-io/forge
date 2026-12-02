@@ -368,6 +368,7 @@ var ProviderRouteDeclarations = []ProviderRouteRule{
 	{OperationID: "prepare-federation-spoke", Owner: NodeLocal},
 	{OperationID: "list-github-teams", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderRead},
 	{OperationID: "list-github-team-repositories", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderRead},
+	{OperationID: "list-github-team-members", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderRead},
 	{OperationID: "preview-repos", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderRead},
 	{OperationID: "publish-docs-git", Owner: NodeLocal},
 	{OperationID: "publish-pr-review-draft", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderWrite},

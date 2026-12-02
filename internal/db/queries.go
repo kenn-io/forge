@@ -84,9 +84,23 @@ func listSearchCondition(alias, search string) (string, []any) {
 	if labelCondition != "" {
 		argsPerTerm++
 	}
-	return query.sqlCondition(termCondition, argsPerTerm, func(term string) string {
+	var conds []string
+	var args []any
+	textQuery := SearchQuery{Include: query.Include, Exclude: query.Exclude}
+	if textCond, textArgs := textQuery.sqlCondition(termCondition, argsPerTerm, func(term string) string {
 		return "%" + term + "%"
-	})
+	}); textCond != "" {
+		conds = append(conds, textCond)
+		args = append(args, textArgs...)
+	}
+	if teamCond, teamArgs := query.teamAuthorCondition("r.platform", "r.platform_host", alias+".author"); teamCond != "" {
+		conds = append(conds, teamCond)
+		args = append(args, teamArgs...)
+	}
+	if len(conds) == 0 {
+		return "", nil
+	}
+	return "(" + strings.Join(conds, " AND ") + ")", args
 }
 
 func appendLimitOffset(query string, args *[]any, limit, offset int) string {
@@ -1013,6 +1027,19 @@ func (d *DB) ListWorkspaceSubjectsMatchingFilters(
 		opts.PullAttributes, false, false, false, opts.DeferredMergeItems, opts.WorkspaceItems, &args,
 	); cond != "" {
 		clauses = append(clauses, cond)
+	}
+	searchQuery := ParseSearchQuery(opts.Search)
+	if teamPR, teamPRArgs := searchQuery.teamAuthorCondition("r.platform", "r.platform_host", "p.author"); teamPR != "" {
+		teamIssue, teamIssueArgs := searchQuery.teamAuthorCondition("r.platform", "r.platform_host", "i.author")
+		clauses = append(clauses,
+			"((item_type = 'pr' AND (repo_id, item_number) IN ("+
+				"SELECT p.repo_id, p.number FROM forge_merge_requests p "+
+				"JOIN forge_repos r ON r.id = p.repo_id WHERE "+teamPR+")) "+
+				"OR (item_type = 'issue' AND (repo_id, item_number) IN ("+
+				"SELECT i.repo_id, i.number FROM forge_issues i "+
+				"JOIN forge_repos r ON r.id = i.repo_id WHERE "+teamIssue+")))")
+		args = append(args, teamPRArgs...)
+		args = append(args, teamIssueArgs...)
 	}
 	if len(clauses) == 0 {
 		for _, key := range keys {

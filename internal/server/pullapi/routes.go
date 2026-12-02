@@ -491,6 +491,9 @@ func (s *Handler) listPullsRouteCore(
 		}
 	}
 
+	if input.Q != "" && s.resolveSearchTeams != nil {
+		s.resolveSearchTeams(ctx, input.Q)
+	}
 	mrs, err := s.db.ListMergeRequests(ctx, opts)
 	if err != nil {
 		return nil, httpapi.Internal("list pulls failed")

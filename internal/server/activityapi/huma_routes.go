@@ -952,7 +952,9 @@ func (s *Handlers) prepareLocalActivityWorkspaceSnapshot(
 				hubItems[itemapi.ActivitySubjectIdentity(subject)] = subject.HeadRepoKind
 			}
 			items := input.ActivityItemFilterInput
-			parentFiltered := len(httpapi.LabelNames(items.Labels)) > 0 || len(httpapi.LabelNames(items.ExcludeLabels)) > 0 || items.Starred
+			searchQuery := db.ParseSearchQuery(input.Search)
+			hasTeamSearch := len(searchQuery.IncludeTeams) > 0 || len(searchQuery.ExcludeTeams) > 0
+			parentFiltered := len(httpapi.LabelNames(items.Labels)) > 0 || len(httpapi.LabelNames(items.ExcludeLabels)) > 0 || items.Starred || hasTeamSearch
 			pullsFiltered := input.Attributes != "" || parentFiltered
 			issuesFiltered := parentFiltered || items.HideBotAuthoredIssues || items.ReferencedByPR != items.NotReferencedByPR
 			listed := snapshot
@@ -1141,6 +1143,9 @@ func (s *Handlers) listActivityRouteCore(ctx context.Context, input *itemapi.Lis
 		}
 		opts.ViewerLogins = viewerLogins
 		opts.ViewerUninvolved = input.NotInvolvesMe
+	}
+	if input.Search != "" && s.ResolveSearchTeams != nil {
+		s.ResolveSearchTeams(ctx, input.Search)
 	}
 
 	if input.Since != "" {

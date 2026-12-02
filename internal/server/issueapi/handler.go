@@ -30,14 +30,15 @@ const (
 )
 
 type Deps struct {
-	DB                *db.DB
-	Resolver          *httpapi.RepositoryResolver
-	Syncer            *ghclient.Syncer
-	Now               func() time.Time
-	Config            ConfigSnapshot
-	WorkspaceSubjects func(context.Context) (workspaceapi.WorkspaceSubjectSnapshot, error)
-	ProviderSource    ProviderSource
-	ViewerLogins      func(context.Context, []db.RepoFilter) ([]db.RepoViewerLogin, error)
+	DB                 *db.DB
+	Resolver           *httpapi.RepositoryResolver
+	Syncer             *ghclient.Syncer
+	Now                func() time.Time
+	Config             ConfigSnapshot
+	WorkspaceSubjects  func(context.Context) (workspaceapi.WorkspaceSubjectSnapshot, error)
+	ProviderSource     ProviderSource
+	ViewerLogins       func(context.Context, []db.RepoFilter) ([]db.RepoViewerLogin, error)
+	ResolveSearchTeams func(context.Context, string)
 	// Semantic is the provider owner's embedding index; nil disables
 	// semantic list ranking on this node.
 	Semantic *semantic.Indexer
@@ -48,14 +49,15 @@ type Deps struct {
 }
 
 type Handler struct {
-	db                *db.DB
-	resolver          *httpapi.RepositoryResolver
-	syncer            *ghclient.Syncer
-	now               func() time.Time
-	workspaceSubjects func(context.Context) (workspaceapi.WorkspaceSubjectSnapshot, error)
-	providerSource    ProviderSource
-	viewerLogins      func(context.Context, []db.RepoFilter) ([]db.RepoViewerLogin, error)
-	semantic          *semantic.Indexer
+	db                 *db.DB
+	resolver           *httpapi.RepositoryResolver
+	syncer             *ghclient.Syncer
+	now                func() time.Time
+	workspaceSubjects  func(context.Context) (workspaceapi.WorkspaceSubjectSnapshot, error)
+	providerSource     ProviderSource
+	viewerLogins       func(context.Context, []db.RepoFilter) ([]db.RepoViewerLogin, error)
+	resolveSearchTeams func(context.Context, string)
+	semantic           *semantic.Indexer
 
 	filterRepos             func([]db.Repo) []db.Repo
 	repoOperations          func(db.Repo) httpapi.RepoOperations
@@ -78,6 +80,7 @@ func New(deps Deps) *Handler {
 		workspaceSubjects:       deps.WorkspaceSubjects,
 		providerSource:          deps.ProviderSource,
 		viewerLogins:            deps.ViewerLogins,
+		resolveSearchTeams:      deps.ResolveSearchTeams,
 		semantic:                deps.Semantic,
 		filterRepos:             deps.FilterRepos,
 		repoOperations:          deps.RepoOperations,

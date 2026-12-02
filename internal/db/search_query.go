@@ -5,19 +5,28 @@ import (
 	"strings"
 )
 
-// SearchQuery is free-text list search split into terms. Every Include term
-// must match and no Exclude term may match. A term is negated by a leading
-// "!" ("!bot", `!"needs review"`) or by a preceding standalone uppercase
-// "NOT" or "!" token. Quoting keeps whitespace and the literal words "NOT" or
-// "!", so `"NOT"` searches for the word itself.
-type SearchQuery struct {
-	Include []string
-	Exclude []string
+// SearchTeam identifies a GitHub team mention (@org/team) in a list search.
+type SearchTeam struct {
+	Org  string
+	Slug string
 }
 
-// ParseSearchQuery splits search into included and excluded terms. A trailing
-// negation operator with no term after it is ignored so partially typed
-// queries such as "fix NOT" still behave like "fix".
+// SearchQuery is free-text list search split into terms and GitHub team
+// mentions. Every Include term and IncludeTeam must match, and no Exclude term
+// or ExcludeTeam may match. A term is negated by a leading "!" ("!bot",
+// `!"needs review"`, "!@org/team") or by a preceding standalone uppercase "NOT"
+// or "!" token. Quoting keeps whitespace, the literal words "NOT" or "!", and
+// literal "@org/team" text.
+type SearchQuery struct {
+	Include      []string
+	Exclude      []string
+	IncludeTeams []SearchTeam
+	ExcludeTeams []SearchTeam
+}
+
+// ParseSearchQuery splits search into included and excluded terms and GitHub
+// team mentions. A trailing negation operator with no term after it is ignored
+// so partially typed queries such as "fix NOT" still behave like "fix".
 func ParseSearchQuery(search string) SearchQuery {
 	var q SearchQuery
 	negateNext := false
@@ -29,7 +38,19 @@ func ParseSearchQuery(search string) SearchQuery {
 		if tok.text == "" {
 			continue
 		}
-		if tok.bang || negateNext {
+		negated := tok.bang || negateNext
+		if !tok.quoted {
+			if team, ok := parseSearchTeam(tok.text); ok {
+				if negated {
+					q.ExcludeTeams = append(q.ExcludeTeams, team)
+				} else {
+					q.IncludeTeams = append(q.IncludeTeams, team)
+				}
+				negateNext = false
+				continue
+			}
+		}
+		if negated {
 			q.Exclude = append(q.Exclude, tok.text)
 		} else {
 			q.Include = append(q.Include, tok.text)
@@ -37,6 +58,35 @@ func ParseSearchQuery(search string) SearchQuery {
 		negateNext = false
 	}
 	return q
+}
+
+func parseSearchTeam(text string) (SearchTeam, bool) {
+	rest, ok := strings.CutPrefix(text, "@")
+	if !ok {
+		return SearchTeam{}, false
+	}
+	org, slug, ok := strings.Cut(rest, "/")
+	if !ok || !isSearchTeamSegment(org) || !isSearchTeamSegment(slug) {
+		return SearchTeam{}, false
+	}
+	return SearchTeam{
+		Org:  strings.ToLower(org),
+		Slug: strings.ToLower(slug),
+	}, true
+}
+
+func isSearchTeamSegment(segment string) bool {
+	if segment == "" {
+		return false
+	}
+	for i := range len(segment) {
+		b := segment[i]
+		isAlphaNum := ('a' <= b && b <= 'z') || ('A' <= b && b <= 'Z') || ('0' <= b && b <= '9')
+		if !isAlphaNum && b != '-' && b != '_' {
+			return false
+		}
+	}
+	return true
 }
 
 type searchToken struct {
@@ -87,9 +137,58 @@ func searchTokens(search string) []searchToken {
 	return tokens
 }
 
-// Empty reports whether the query has no terms at all.
+// Empty reports whether the query has no terms or team mentions at all.
 func (q SearchQuery) Empty() bool {
-	return len(q.Include) == 0 && len(q.Exclude) == 0
+	return len(q.Include) == 0 && len(q.Exclude) == 0 && len(q.IncludeTeams) == 0 && len(q.ExcludeTeams) == 0
+}
+
+// Teams returns the unique GitHub teams referenced by the query, in order.
+func (q SearchQuery) Teams() []SearchTeam {
+	if len(q.IncludeTeams) == 0 && len(q.ExcludeTeams) == 0 {
+		return nil
+	}
+	seen := make(map[SearchTeam]struct{}, len(q.IncludeTeams)+len(q.ExcludeTeams))
+	out := make([]SearchTeam, 0, len(q.IncludeTeams)+len(q.ExcludeTeams))
+	for _, team := range q.IncludeTeams {
+		if _, dup := seen[team]; dup {
+			continue
+		}
+		seen[team] = struct{}{}
+		out = append(out, team)
+	}
+	for _, team := range q.ExcludeTeams {
+		if _, dup := seen[team]; dup {
+			continue
+		}
+		seen[team] = struct{}{}
+		out = append(out, team)
+	}
+	return out
+}
+
+// teamAuthorCondition returns an ANDed SQL condition restricting items by
+// cached GitHub team membership on the item's platform host and author login.
+func (q SearchQuery) teamAuthorCondition(platformExpr, hostExpr, authorExpr string) (string, []any) {
+	if len(q.IncludeTeams) == 0 && len(q.ExcludeTeams) == 0 {
+		return "", nil
+	}
+	memberCheck := "(" + platformExpr + " = 'github' AND EXISTS (" +
+		"SELECT 1 FROM forge_github_team_members tm " +
+		"WHERE tm.platform_host = " + hostExpr + " " +
+		"AND tm.org = ? " +
+		"AND tm.slug = ? " +
+		"AND tm.login_key = LOWER(" + authorExpr + ")))"
+	conds := make([]string, 0, len(q.IncludeTeams)+len(q.ExcludeTeams))
+	args := make([]any, 0, (len(q.IncludeTeams)+len(q.ExcludeTeams))*2)
+	for _, team := range q.IncludeTeams {
+		conds = append(conds, memberCheck)
+		args = append(args, team.Org, team.Slug)
+	}
+	for _, team := range q.ExcludeTeams {
+		conds = append(conds, "NOT COALESCE("+memberCheck+", 0)")
+		args = append(args, team.Org, team.Slug)
+	}
+	return "(" + strings.Join(conds, " AND ") + ")", args
 }
 
 // Matches reports whether the fields satisfy the query, comparing each term

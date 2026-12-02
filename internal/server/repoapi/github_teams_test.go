@@ -24,13 +24,18 @@ import (
 
 type teamFixture struct {
 	ghclient.Client
-	calls int
-	err   error
-	org   string
+	calls       int
+	orgCalls    int
+	memberCalls int
+	err         error
+	memberErr   error
+	org         string
+	members     map[string][]*gh.User
 }
 
 func (f *teamFixture) ListOrgTeams(_ context.Context, org string) ([]*gh.Team, error) {
 	f.calls++
+	f.orgCalls++
 	f.org = org
 	if f.err != nil {
 		return nil, f.err
@@ -52,6 +57,22 @@ func (f *teamFixture) ListTeamRepositories(_ context.Context, org, _ string) ([]
 	return []*gh.Repository{
 		{ID: new(int64(1)), FullName: new("acme/new")}, {ID: new(int64(1)), FullName: new("acme/new")}, {ID: new(int64(2)), FullName: new("acme/other")}, {ID: new(int64(3)), FullName: new("acme/hidden")}, {ID: new(int64(4)), FullName: new("acme/team-api")}, {ID: new(int64(5)), FullName: new("acme/peer")}, {ID: new(int64(6)), FullName: new("forks/project")}, {ID: new(int64(7)), FullName: new("acme/pinned")},
 	}, nil
+}
+
+func (f *teamFixture) ListTeamMembers(_ context.Context, org, slug string) ([]*gh.User, error) {
+	f.calls++
+	f.memberCalls++
+	f.org = org
+	if f.memberErr != nil {
+		return nil, f.memberErr
+	}
+	if f.err != nil {
+		return nil, f.err
+	}
+	if f.members != nil {
+		return f.members[slug], nil
+	}
+	return []*gh.User{{Login: new("alice")}, {Login: new("bob")}}, nil
 }
 
 func TestGitHubTeamRepositoriesConfiguredVisibleIdentity(t *testing.T) {
@@ -150,4 +171,105 @@ func TestGitHubTeamHandlerErrors(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestGitHubTeamMembersCacheAndPartialTypingGuard(t *testing.T) {
+	database := dbtest.Open(t)
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	nowFn := func() time.Time { return now }
+
+	fake := &teamFixture{
+		members: map[string][]*gh.User{
+			"payments": {{Login: new("alice")}, {Login: new("Bob")}},
+		},
+	}
+	syncer := ghclient.NewSyncer(map[string]ghclient.Client{"github.com": fake}, database, nil, nil, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	cfg := &config.Config{Repos: []config.Repo{{Owner: "acme", Name: "widget"}}}
+	h := &Handlers{Cfg: &cfg, CfgMu: &sync.Mutex{}, Db: database, Now: &nowFn, Syncer: &syncer}
+
+	// Partial slug while typing loads the org team index once and skips ListTeamMembers.
+	h.EnsureSearchTeamsCached(t.Context(), "@acme/pay")
+	require.Equal(t, 1, fake.orgCalls)
+	require.Zero(t, fake.memberCalls)
+
+	// Unconfigured org never calls GitHub.
+	h.EnsureSearchTeamsCached(t.Context(), "@unconfigured/team")
+	require.Equal(t, 1, fake.orgCalls)
+	require.Zero(t, fake.memberCalls)
+
+	// Valid team fetches members once and reuses the SQLite cache within TTL.
+	h.EnsureSearchTeamsCached(t.Context(), "@acme/payments")
+	require.Equal(t, 1, fake.orgCalls)
+	require.Equal(t, 1, fake.memberCalls)
+
+	h.EnsureSearchTeamsCached(t.Context(), "@acme/payments !@acme/payments")
+	require.Equal(t, 1, fake.orgCalls)
+	require.Equal(t, 1, fake.memberCalls)
+
+	members, err := database.ListGitHubTeamMembers(t.Context(), "github.com", "acme", "payments")
+	require.NoError(t, err)
+	require.Equal(t, []string{"alice", "Bob"}, members)
+
+	// After TTL expires, airplane mode keeps serving the cached roster without hitting GitHub.
+	now = now.Add(GitHubTeamCacheTTL + time.Minute)
+	cfg.AirplaneMode = true
+	h.EnsureSearchTeamsCached(t.Context(), "@acme/payments")
+	require.Equal(t, 1, fake.orgCalls)
+	require.Equal(t, 1, fake.memberCalls)
+
+	// Leaving airplane mode refreshes after TTL; if refresh fails, stale cache survives.
+	cfg.AirplaneMode = false
+	fake.memberErr = errors.New("temporary outage")
+	h.EnsureSearchTeamsCached(t.Context(), "@acme/payments")
+	require.Equal(t, 2, fake.orgCalls)
+	require.Equal(t, 2, fake.memberCalls)
+	members, err = database.ListGitHubTeamMembers(t.Context(), "github.com", "acme", "payments")
+	require.NoError(t, err)
+	require.Equal(t, []string{"alice", "Bob"}, members)
+
+	// Once GitHub recovers, refresh updates the cached roster.
+	fake.memberErr = nil
+	fake.members["payments"] = []*gh.User{{Login: new("carol")}}
+	h.EnsureSearchTeamsCached(t.Context(), "@acme/payments")
+	members, err = database.ListGitHubTeamMembers(t.Context(), "github.com", "acme", "payments")
+	require.NoError(t, err)
+	require.Equal(t, []string{"carol"}, members)
+}
+
+func TestListGitHubTeamMembersEndpoint(t *testing.T) {
+	database := dbtest.Open(t)
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	nowFn := func() time.Time { return now }
+
+	fake := &teamFixture{
+		members: map[string][]*gh.User{
+			"payments": {{Login: new("Bob")}, {Login: new("alice")}},
+		},
+	}
+	syncer := ghclient.NewSyncer(map[string]ghclient.Client{"github.com": fake}, database, nil, nil, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	cfg := &config.Config{Repos: []config.Repo{{Owner: "acme", Name: "widget"}}}
+	h := &Handlers{Cfg: &cfg, CfgMu: &sync.Mutex{}, Db: database, Now: &nowFn, Syncer: &syncer}
+
+	mux := http.NewServeMux()
+	api := humago.New(mux, huma.DefaultConfig("test", "1"))
+	huma.Get(api, "/repos/github-teams/{slug}/members", h.ListGitHubTeamMembers)
+
+	// Host-less query resolves configured GitHub hosts and returns sorted logins.
+	res := httptest.NewRecorder()
+	mux.ServeHTTP(res, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/repos/github-teams/payments/members?org=acme", nil))
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	require.JSONEq(t, `[{"platform_host":"github.com","login":"alice"},{"platform_host":"github.com","login":"Bob"}]`, res.Body.String())
+
+	// Unconfigured org without platform_host returns an empty list rather than an error.
+	res = httptest.NewRecorder()
+	mux.ServeHTTP(res, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/repos/github-teams/payments/members?org=other", nil))
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	require.JSONEq(t, `[]`, res.Body.String())
+
+	// Unconfigured org with explicit platform_host fails validation.
+	res = httptest.NewRecorder()
+	mux.ServeHTTP(res, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/repos/github-teams/payments/members?platform_host=github.com&org=other", nil))
+	require.Equal(t, http.StatusBadRequest, res.Code, res.Body.String())
 }

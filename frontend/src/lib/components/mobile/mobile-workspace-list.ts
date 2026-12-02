@@ -1,5 +1,11 @@
 import { createRepoLabelFormatter, repoIdentityKey } from "../../utils/repo-label.js";
-import { isEmptySearchQuery, matchesSearchQuery, parseSearchQuery } from "../../utils/search-query.js";
+import {
+  isEmptySearchQuery,
+  matchesSearchQuery,
+  parseSearchQuery,
+  type SearchTeam,
+  type SearchTeamMember,
+} from "../../utils/search-query.js";
 import type { WorkspaceListItem } from "../terminal/workspace-list-schema.js";
 import {
   workspaceAgentStatePriority,
@@ -55,7 +61,11 @@ export function mobileWorkspaceItemNumber(workspace: WorkspaceListItem): number 
   return mobileWorkspaceLinkedItem(workspace)?.number ?? null;
 }
 
-export function workspaceMatchesMobileSearch(workspace: WorkspaceListItem, rawQuery: string): boolean {
+export function workspaceMatchesMobileSearch(
+  workspace: WorkspaceListItem,
+  rawQuery: string,
+  teamMembers?: (team: SearchTeam) => readonly SearchTeamMember[] | undefined,
+): boolean {
   const query = parseSearchQuery(rawQuery);
   if (isEmptySearchQuery(query)) return true;
   const number = mobileWorkspaceItemNumber(workspace);
@@ -76,7 +86,20 @@ export function workspaceMatchesMobileSearch(workspace: WorkspaceListItem, rawQu
     number === null ? undefined : String(number),
     number === null ? undefined : `#${number}`,
   ];
-  return matchesSearchQuery(query, values);
+  return matchesSearchQuery(
+    query,
+    values,
+    teamMembers
+      ? {
+          target: {
+            provider: workspace.repo?.provider,
+            platformHost: workspace.platform_host,
+            author: workspace.item_author,
+          },
+          membersFor: teamMembers,
+        }
+      : undefined,
+  );
 }
 
 export function sortMobileWorkspaces(

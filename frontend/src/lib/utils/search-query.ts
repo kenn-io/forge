@@ -2,9 +2,32 @@
 // filters (workspaces) and server-side filters (pulls, issues, activity) read a
 // query the same way.
 
+export interface SearchTeam {
+  readonly org: string;
+  readonly slug: string;
+}
+
 export interface SearchQuery {
   include: string[];
   exclude: string[];
+  includeTeams: SearchTeam[];
+  excludeTeams: SearchTeam[];
+}
+
+export interface SearchTeamMember {
+  readonly platform_host: string;
+  readonly login: string;
+}
+
+export interface SearchTeamAuthorTarget {
+  readonly provider?: string | null | undefined;
+  readonly platformHost?: string | null | undefined;
+  readonly author?: string | null | undefined;
+}
+
+export interface SearchTeamMatchContext {
+  readonly target: SearchTeamAuthorTarget;
+  readonly membersFor: (team: SearchTeam) => readonly SearchTeamMember[] | undefined;
 }
 
 // A half-open [start, end) range of UTF-16 offsets into the raw query.
@@ -13,10 +36,43 @@ export interface SearchQueryRange {
   end: number;
 }
 
+export interface SearchQueryHighlight extends SearchQueryRange {
+  kind: "operator" | "team";
+}
+
 interface SearchToken extends SearchQueryRange {
   text: string;
   quoted: boolean;
   bang: boolean;
+}
+
+const TEAM_SEGMENT_PATTERN = /^[A-Za-z0-9_-]+$/;
+
+export function searchTeamKey(team: SearchTeam): string {
+  return `${team.org}/${team.slug}`;
+}
+
+export function searchQueryTeams(query: SearchQuery): SearchTeam[] {
+  if (query.includeTeams.length === 0 && query.excludeTeams.length === 0) return [];
+  const seen = new Set<string>();
+  const out: SearchTeam[] = [];
+  for (const team of [...query.includeTeams, ...query.excludeTeams]) {
+    const key = searchTeamKey(team);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(team);
+  }
+  return out;
+}
+
+function parseSearchTeam(text: string): SearchTeam | null {
+  if (!text.startsWith("@")) return null;
+  const slash = text.indexOf("/", 1);
+  if (slash <= 1 || text.indexOf("/", slash + 1) !== -1) return null;
+  const org = text.slice(1, slash);
+  const slug = text.slice(slash + 1);
+  if (!TEAM_SEGMENT_PATTERN.test(org) || !TEAM_SEGMENT_PATTERN.test(slug)) return null;
+  return { org: org.toLowerCase(), slug: slug.toLowerCase() };
 }
 
 // Splits on unquoted whitespace. A quote opens a phrase only at the start of a
@@ -62,33 +118,50 @@ function searchTokens(search: string): SearchToken[] {
 interface AnalyzedSearchQuery {
   query: SearchQuery;
   operators: SearchQueryRange[];
+  highlights: SearchQueryHighlight[];
 }
 
 // A term is negated by a leading "!" or a preceding standalone uppercase "NOT"
-// or "!" token. Quoted "NOT" is a literal word, and a trailing operator with no
-// term is ignored so partially typed queries keep matching. Operator ranges come
-// from the same pass so highlighting cannot disagree with filtering.
+// or "!" token. Quoted "NOT" and quoted "@org/team" are literal text, and a
+// trailing operator with no term is ignored so partially typed queries keep
+// matching. Highlight ranges come from the same pass so highlighting cannot
+// disagree with filtering.
 function analyzeSearchQuery(search: string): AnalyzedSearchQuery {
-  const query: SearchQuery = { include: [], exclude: [] };
+  const query: SearchQuery = { include: [], exclude: [], includeTeams: [], excludeTeams: [] };
   const operators: SearchQueryRange[] = [];
+  const highlights: SearchQueryHighlight[] = [];
   let negateNext = false;
   for (const tok of searchTokens(search)) {
     if (!tok.quoted && tok.text === "NOT" && !tok.bang) {
       operators.push({ start: tok.start, end: tok.end });
+      highlights.push({ start: tok.start, end: tok.end, kind: "operator" });
       negateNext = true;
       continue;
     }
     if (!tok.quoted && tok.text === "" && tok.bang) {
       operators.push({ start: tok.start, end: tok.start + 1 });
+      highlights.push({ start: tok.start, end: tok.start + 1, kind: "operator" });
       negateNext = true;
       continue;
     }
     if (tok.text === "") continue;
-    if (tok.bang) operators.push({ start: tok.start, end: tok.start + 1 });
-    (tok.bang || negateNext ? query.exclude : query.include).push(tok.text.toLowerCase());
+    if (tok.bang) {
+      operators.push({ start: tok.start, end: tok.start + 1 });
+      highlights.push({ start: tok.start, end: tok.start + 1, kind: "operator" });
+    }
+    const negated = tok.bang || negateNext;
+    const team = tok.quoted ? null : parseSearchTeam(tok.text);
+    if (team !== null) {
+      const teamStart = tok.bang ? tok.start + 1 : tok.start;
+      highlights.push({ start: teamStart, end: tok.end, kind: "team" });
+      (negated ? query.excludeTeams : query.includeTeams).push(team);
+      negateNext = false;
+      continue;
+    }
+    (negated ? query.exclude : query.include).push(tok.text.toLowerCase());
     negateNext = false;
   }
-  return { query, operators };
+  return { query, operators, highlights };
 }
 
 export function parseSearchQuery(search: string): SearchQuery {
@@ -100,14 +173,46 @@ export function searchQueryOperators(search: string): SearchQueryRange[] {
   return analyzeSearchQuery(search).operators;
 }
 
-export function isEmptySearchQuery(query: SearchQuery): boolean {
-  return query.include.length === 0 && query.exclude.length === 0;
+// Ranges of the raw query that act as operators or @org/team filters, in order.
+export function searchQueryHighlights(search: string): SearchQueryHighlight[] {
+  return analyzeSearchQuery(search).highlights;
 }
 
-// Every included term must be a case-insensitive substring of some field, and
-// no excluded term may be.
-export function matchesSearchQuery(query: SearchQuery, fields: ReadonlyArray<string | null | undefined>): boolean {
+export function isEmptySearchQuery(query: SearchQuery): boolean {
+  return (
+    query.include.length === 0 &&
+    query.exclude.length === 0 &&
+    query.includeTeams.length === 0 &&
+    query.excludeTeams.length === 0
+  );
+}
+
+function isGitHubProvider(provider: string | null | undefined): boolean {
+  const normalized = (provider ?? "").trim().toLowerCase();
+  return normalized === "github" || normalized === "gh";
+}
+
+function targetMatchesTeam(target: SearchTeamAuthorTarget, members: readonly SearchTeamMember[] | undefined): boolean {
+  if (!members || members.length === 0 || !isGitHubProvider(target.provider)) return false;
+  const author = (target.author ?? "").trim().toLowerCase();
+  if (author === "") return false;
+  const host = (target.platformHost ?? "").trim().toLowerCase() || "github.com";
+  return members.some((member) => member.platform_host.toLowerCase() === host && member.login.toLowerCase() === author);
+}
+
+// Every included term and team must match, and no excluded term or team may match.
+export function matchesSearchQuery(
+  query: SearchQuery,
+  fields: ReadonlyArray<string | null | undefined>,
+  teamMatch?: SearchTeamMatchContext,
+): boolean {
   const lowered = fields.map((field) => field?.toLowerCase() ?? "");
   const contains = (term: string) => lowered.some((field) => field.includes(term));
-  return query.include.every(contains) && !query.exclude.some(contains);
+  if (!query.include.every(contains) || query.exclude.some(contains)) return false;
+  if (query.includeTeams.length === 0 && query.excludeTeams.length === 0) return true;
+  if (!teamMatch) return query.includeTeams.length === 0;
+  return (
+    query.includeTeams.every((team) => targetMatchesTeam(teamMatch.target, teamMatch.membersFor(team))) &&
+    !query.excludeTeams.some((team) => targetMatchesTeam(teamMatch.target, teamMatch.membersFor(team)))
+  );
 }

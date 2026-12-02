@@ -21,3 +21,13 @@ func (c *Client) ListTeamRepositories(ctx context.Context, org, slug string) ([]
 	}, c.trackWriteRate)
 	return rows, mapGitHubReadError(c.platformHost, c.now, "", err)
 }
+
+// ListTeamMembers reads every member of the team with the user's credential.
+func (c *Client) ListTeamMembers(ctx context.Context, org, slug string) ([]*gh.User, error) {
+	rows, err := collectPages(ctx, func(opts *gh.ListOptions) ([]*gh.User, *gh.Response, error) {
+		return c.writeGH().Teams.ListTeamMembersBySlug(ctx, org, slug, &gh.TeamListTeamMembersOptions{
+			ListOptions: *opts,
+		})
+	}, c.trackWriteRate)
+	return rows, mapGitHubReadError(c.platformHost, c.now, "", err)
+}

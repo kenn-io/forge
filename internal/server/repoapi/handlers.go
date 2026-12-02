@@ -4,6 +4,8 @@ import (
 	sync "sync"
 	time "time"
 
+	"golang.org/x/sync/singleflight"
+
 	config "go.kenn.io/forge/internal/config"
 	dbpkg "go.kenn.io/forge/internal/db"
 	ghclient "go.kenn.io/forge/internal/github"
@@ -27,4 +29,6 @@ type Handlers struct {
 	ToolingRun      *ToolingRunner
 	ToolingStatus   *ToolingStatusCache
 	RepoOperations  func(repo dbpkg.Repo) httpapi.RepoOperations
+
+	teamSyncGroup singleflight.Group
 }

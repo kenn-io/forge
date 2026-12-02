@@ -1,20 +1,43 @@
 import { describe, expect, it } from "vite-plus/test";
-import { matchesSearchQuery, parseSearchQuery, searchQueryOperators } from "./search-query.js";
+import {
+  matchesSearchQuery,
+  parseSearchQuery,
+  searchQueryHighlights,
+  searchQueryOperators,
+  searchTeamKey,
+  type SearchTeamMember,
+} from "./search-query.js";
 
 describe("parseSearchQuery", () => {
   it.each([
-    ["fix bug", { include: ["fix", "bug"], exclude: [] }],
-    ["!alice", { include: [], exclude: ["alice"] }],
-    ["NOT alice", { include: [], exclude: ["alice"] }],
-    ["! alice", { include: [], exclude: ["alice"] }],
-    ['fix NOT "needs review"', { include: ["fix"], exclude: ["needs review"] }],
-    ['!"needs review"', { include: [], exclude: ["needs review"] }],
-    ["do not merge", { include: ["do", "not", "merge"], exclude: [] }],
-    ['"NOT" "!"', { include: ["not", "!"], exclude: [] }],
-    ["wow!", { include: ["wow!"], exclude: [] }],
-    ["fix NOT", { include: ["fix"], exclude: [] }],
-    ["fix !", { include: ["fix"], exclude: [] }],
-    ["can't", { include: ["can't"], exclude: [] }],
+    ["fix bug", { include: ["fix", "bug"], exclude: [], includeTeams: [], excludeTeams: [] }],
+    ["!alice", { include: [], exclude: ["alice"], includeTeams: [], excludeTeams: [] }],
+    ["NOT alice", { include: [], exclude: ["alice"], includeTeams: [], excludeTeams: [] }],
+    ["! alice", { include: [], exclude: ["alice"], includeTeams: [], excludeTeams: [] }],
+    ['fix NOT "needs review"', { include: ["fix"], exclude: ["needs review"], includeTeams: [], excludeTeams: [] }],
+    ['!"needs review"', { include: [], exclude: ["needs review"], includeTeams: [], excludeTeams: [] }],
+    ["do not merge", { include: ["do", "not", "merge"], exclude: [], includeTeams: [], excludeTeams: [] }],
+    ['"NOT" "!"', { include: ["not", "!"], exclude: [], includeTeams: [], excludeTeams: [] }],
+    ["wow!", { include: ["wow!"], exclude: [], includeTeams: [], excludeTeams: [] }],
+    ["fix NOT", { include: ["fix"], exclude: [], includeTeams: [], excludeTeams: [] }],
+    ["fix !", { include: ["fix"], exclude: [], includeTeams: [], excludeTeams: [] }],
+    ["can't", { include: ["can't"], exclude: [], includeTeams: [], excludeTeams: [] }],
+    [
+      "@Acme/Payments fix !@acme/oncall NOT @acme/bots",
+      {
+        include: ["fix"],
+        exclude: [],
+        includeTeams: [{ org: "acme", slug: "payments" }],
+        excludeTeams: [
+          { org: "acme", slug: "oncall" },
+          { org: "acme", slug: "bots" },
+        ],
+      },
+    ],
+    [
+      '"@acme/payments" @alice @acme/',
+      { include: ["@acme/payments", "@alice", "@acme/"], exclude: [], includeTeams: [], excludeTeams: [] },
+    ],
   ])("parses %s", (search, want) => {
     expect(parseSearchQuery(search)).toEqual(want);
   });
@@ -22,12 +45,42 @@ describe("parseSearchQuery", () => {
 
 describe("matchesSearchQuery", () => {
   const fields = ["Fix login flow", "alice", "acme/widgets"];
+  const members: Record<string, readonly SearchTeamMember[]> = {
+    "acme/payments": [
+      { platform_host: "github.com", login: "Alice" },
+      { platform_host: "github.com", login: "bob" },
+    ],
+    "acme/oncall": [{ platform_host: "github.com", login: "bob" }],
+  };
+  const teamMatch = (provider: string, author: string) => ({
+    target: { provider, platformHost: "github.com", author },
+    membersFor: (team: { org: string; slug: string }) => members[searchTeamKey(team)],
+  });
 
   it("requires every included term in some field and rejects excluded terms", () => {
     expect(matchesSearchQuery(parseSearchQuery("fix acme"), fields)).toBe(true);
     expect(matchesSearchQuery(parseSearchQuery("fix NOT ALICE"), fields)).toBe(false);
     expect(matchesSearchQuery(parseSearchQuery("!bob"), fields)).toBe(true);
     expect(matchesSearchQuery(parseSearchQuery("fix missing"), fields)).toBe(false);
+  });
+
+  it("matches @org/team mentions against GitHub authors with AND and negation semantics", () => {
+    expect(matchesSearchQuery(parseSearchQuery("@acme/payments fix"), fields, teamMatch("github", "alice"))).toBe(true);
+    expect(matchesSearchQuery(parseSearchQuery("@acme/payments"), fields, teamMatch("gitlab", "alice"))).toBe(false);
+    expect(
+      matchesSearchQuery(parseSearchQuery("@acme/payments !@acme/oncall"), fields, teamMatch("github", "alice")),
+    ).toBe(true);
+    expect(
+      matchesSearchQuery(parseSearchQuery("@acme/payments !@acme/oncall"), fields, teamMatch("github", "bob")),
+    ).toBe(false);
+    expect(
+      matchesSearchQuery(parseSearchQuery("@acme/payments @acme/oncall"), fields, teamMatch("github", "alice")),
+    ).toBe(false);
+    expect(
+      matchesSearchQuery(parseSearchQuery("@acme/payments @acme/oncall"), fields, teamMatch("github", "bob")),
+    ).toBe(true);
+    expect(matchesSearchQuery(parseSearchQuery("!@acme/payments"), fields, teamMatch("gitlab", "alice"))).toBe(true);
+    expect(matchesSearchQuery(parseSearchQuery("@acme/unknown"), fields, teamMatch("github", "alice"))).toBe(false);
   });
 });
 
@@ -49,5 +102,17 @@ describe("searchQueryOperators", () => {
 
   it("reports offsets past multi-unit characters", () => {
     expect(searchQueryOperators("🚀 NOT x")).toEqual([{ start: 3, end: 6 }]);
+  });
+
+  it("highlights operators and unquoted @org/team tokens separately", () => {
+    const query = 'fix !@acme/payments NOT @acme/bots "@acme/literal"';
+    expect(
+      searchQueryHighlights(query).map(({ start, end, kind }) => ({ kind, text: query.slice(start, end) })),
+    ).toEqual([
+      { kind: "operator", text: "!" },
+      { kind: "team", text: "@acme/payments" },
+      { kind: "operator", text: "NOT" },
+      { kind: "team", text: "@acme/bots" },
+    ]);
   });
 });

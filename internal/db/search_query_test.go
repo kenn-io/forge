@@ -29,6 +29,36 @@ func TestParseSearchQuery(t *testing.T) {
 		{search: "fix NOT", want: SearchQuery{Include: []string{"fix"}}},
 		{search: "fix !", want: SearchQuery{Include: []string{"fix"}}},
 		{search: "can't", want: SearchQuery{Include: []string{"can't"}}},
+		// GitHub team mentions parse separately from free text and normalize case.
+		{
+			search: "@Acme/Payments fix",
+			want: SearchQuery{
+				Include:      []string{"fix"},
+				IncludeTeams: []SearchTeam{{Org: "acme", Slug: "payments"}},
+			},
+		},
+		{
+			search: "!@acme/bots NOT @acme/contractors",
+			want: SearchQuery{
+				ExcludeTeams: []SearchTeam{
+					{Org: "acme", Slug: "bots"},
+					{Org: "acme", Slug: "contractors"},
+				},
+			},
+		},
+		{
+			search: "@acme/backend @acme/oncall",
+			want: SearchQuery{
+				IncludeTeams: []SearchTeam{
+					{Org: "acme", Slug: "backend"},
+					{Org: "acme", Slug: "oncall"},
+				},
+			},
+		},
+		// Quoted @org/team and malformed handles stay literal search terms.
+		{search: `"@acme/payments"`, want: SearchQuery{Include: []string{"@acme/payments"}}},
+		{search: `!"@acme/payments"`, want: SearchQuery{Exclude: []string{"@acme/payments"}}},
+		{search: "@alice @acme/ @/team @acme/a/b", want: SearchQuery{Include: []string{"@alice", "@acme/", "@/team", "@acme/a/b"}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.search, func(t *testing.T) {

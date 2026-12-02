@@ -233,6 +233,7 @@ func (s *Server) wireHandlers() {
 	s.activityapi.NotificationsEnabled = s.notificationapi.NotificationsEnabled
 	s.activityapi.RepoResponse = s.repoapi.RepoResponse
 	s.activityapi.ResolveAuthenticatedViewerLogins = s.authapi.ResolveAuthenticatedViewerLogins
+	s.activityapi.ResolveSearchTeams = s.repoapi.EnsureSearchTeamsCached
 	s.activityapi.RunBackground = s.streamapi.RunBackground
 	s.activityapi.ToRepoSummaryResponse = s.repoapi.ToRepoSummaryResponse
 	s.activityapi.WorkspaceActivityRepositoryIdentities = s.providerapi.WorkspaceActivityRepositoryIdentities

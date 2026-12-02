@@ -97,11 +97,15 @@ describe("ActivitySettings", () => {
     expect(screen.getByRole("button", { name: "Restart now" })).toBeTruthy();
   });
 
-  it("leaves a spoke's notification restart to its hub", () => {
+  it("saves a spoke's notification mode and leaves restart to its hub", async () => {
     renderNotifications({ mode: "off", restart_required: true }, { owner: "hub" });
 
     expect(screen.getByText("Notifications is managed by the fleet hub.")).toBeTruthy();
-    expect(screen.queryByRole("radio", { name: "Off" })).toBeNull();
+    mockPersistSettings.mockReturnValue(Effect.succeed({ notifications: { mode: "on", restart_required: true } }));
+    await fireEvent.click(screen.getByRole("radio", { name: "On" }));
+    await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
+    expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ notifications: { mode: "on" } });
+    expect(screen.getByText("Applies after the hub restarts.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
   });
 

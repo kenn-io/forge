@@ -121,13 +121,18 @@ describe("SyncCadenceSettings", () => {
     expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
   });
 
-  it("leaves a spoke's restart to its hub", () => {
+  it("saves a spoke's sync cadence and leaves restart to its hub", async () => {
     const settings = makeStartupSnapshot();
     settings.sync = { ...settings.sync, interval: "15m", restart_required: true };
     renderCadence(settings, { owner: "hub" });
 
     expect(screen.getByText("Sync cadence is managed by the fleet hub.")).toBeTruthy();
-    expect(screen.queryByRole("combobox", { name: /Sync every/ })).toBeNull();
+    mockPersistSettings.mockReturnValue(Effect.succeed(settings));
+    await fireEvent.click(screen.getByRole("combobox", { name: "Sync every: 15 minutes" }));
+    await fireEvent.click(screen.getByRole("option", { name: "30 minutes" }));
+    await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
+    expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ sync: { interval: "30m" } });
+    expect(screen.getByText("Applies after the hub restarts.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
   });
 });

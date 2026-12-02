@@ -82,10 +82,7 @@
 <div class="sync-cadence">
   {#if owner === "hub"}
     <SettingsOwnerNotice {owner} subject="Sync cadence" />
-    {#if sync.restart_required}
-      <RestartSetting {owner} {onRestarted} />
-    {/if}
-  {:else}
+  {/if}
   <div class="setting-group">
     <div class="setting-row">
       <div class="setting-copy">
@@ -105,7 +102,6 @@
       <RestartSetting {owner} {onRestarted} />
     {/if}
   </div>
-  {/if}
 
   <div class="setting-row">
     <div class="setting-copy">

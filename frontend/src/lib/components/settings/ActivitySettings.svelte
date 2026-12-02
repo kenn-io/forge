@@ -269,7 +269,7 @@
   <div class="notification-setting">
     {#if owner === "hub"}
       <SettingsOwnerNotice {owner} subject="Notifications" />
-    {:else}
+    {/if}
     <div class="setting-row">
       <span class="setting-label">Notifications</span>
       <SegmentedControl
@@ -280,7 +280,6 @@
         ariaLabel="Notifications"
       />
     </div>
-    {/if}
     {#if notifications.restart_required}
       <RestartSetting {owner} {onRestarted} />
     {/if}

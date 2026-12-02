@@ -1,7 +1,6 @@
 package archive
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -14,15 +13,6 @@ import (
 	"go.kenn.io/forge/platform"
 	"go.kenn.io/forge/platform/gitlab"
 )
-
-type renameTestSource struct {
-	archiveTestSource
-	refs []platform.RepoRef
-}
-
-func (s *renameTestSource) ConfiguredRepositories(context.Context) ([]platform.RepoRef, error) {
-	return s.refs, nil
-}
 
 func TestArchiveGitLabRenameContinuesInventory(t *testing.T) {
 	require := require.New(t)
@@ -45,7 +35,7 @@ func TestArchiveGitLabRenameContinuesInventory(t *testing.T) {
 	database := dbtest.Open(t)
 	ref := platform.RepoRef{Platform: platform.KindGitLab, Host: "gitlab.example.com", Owner: "group", Name: "project", RepoPath: "group/project", Key: platform.RepositoryIDKey(42)}
 	repoID := archiveServiceSeedRepo(t, database, ref)
-	source := &renameTestSource{refs: []platform.RepoRef{ref}}
+	source := &archiveTestSource{refs: []platform.RepoRef{ref}}
 	service, err := NewService(database, registry, nil, source, nil, fixedClock{value: archiveTestTime()})
 	require.NoError(err)
 	requireEnsureConfigured(t, service, source.refs)

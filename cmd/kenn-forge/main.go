@@ -52,6 +52,7 @@ import (
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/internal/web"
 	"go.kenn.io/forge/platform"
+	"go.kenn.io/forge/platform/gitealike"
 	"go.kenn.io/kit/agentsetup"
 	"go.kenn.io/kit/daemon"
 )
@@ -1081,7 +1082,7 @@ func resolveStartedProviderHost(
 	kind platform.Kind,
 	host string,
 	backgroundLoops *backgroundLoopHandle,
-) {
+) bool {
 	key := providerHostKey(string(kind), host)
 	deferred := make(map[string]struct{})
 	err := srv.InitializeProviderRepositories(ctx, func(resolveCtx context.Context, current *config.Config) []ghclient.RepoRef {
@@ -1107,9 +1108,11 @@ func resolveStartedProviderHost(
 	})
 	if err != nil {
 		slog.Warn("resolve repositories of started provider host", "platform", kind, "host", host, "err", err)
-		return
+		return false
 	}
 	startDeferredDiscovery(deferred, srv, syncer, database, backgroundLoops)
+	_, pending := deferred[key]
+	return pending
 }
 
 func startDeferredDiscovery(deferred map[string]struct{}, srv *server.Server, syncer *ghclient.Syncer, database *db.DB, loops *backgroundLoopHandle) {
@@ -1390,7 +1393,8 @@ func resolveProviderRepos(
 				githubRouters, raw, expanded,
 			)
 		}
-		if deferred != nil && !cfg.AirplaneMode && tracker != nil && (skipDiscovery || tracker.Throttled()) {
+		httpErr, rateLimited := errors.AsType[*gitealike.HTTPError](err)
+		if deferred != nil && !cfg.AirplaneMode && tracker != nil && (skipDiscovery || tracker.Throttled() || (rateLimited && httpErr.StatusCode == http.StatusTooManyRequests)) {
 			deferred[providerHostKey(raw.PlatformOrDefault(), raw.PlatformHostOrDefault())] = struct{}{}
 		}
 		for _, repo := range expanded {
@@ -1412,6 +1416,7 @@ func retryDeferredProviderDiscovery(
 	kindName, host := splitProviderHostKey(key)
 	kind := platform.Kind(kindName)
 	bucket := ghclient.RateBucketKey(kindName, host, "host")
+	failures := 0
 	for {
 		tracker := syncer.RateTrackers()[bucket]
 		if tracker == nil {
@@ -1423,9 +1428,16 @@ func retryDeferredProviderDiscovery(
 			}
 			continue
 		}
-		resolveStartedProviderHost(ctx, srv, syncer, database, kind, host, loops)
-		if tracker = syncer.RateTrackers()[bucket]; tracker == nil || !tracker.ThrottleUntil().After(time.Now()) {
+		if !resolveStartedProviderHost(ctx, srv, syncer, database, kind, host, loops) {
 			return
+		}
+		if tracker = syncer.RateTrackers()[bucket]; tracker == nil {
+			return
+		} else if !tracker.ThrottleUntil().After(time.Now()) {
+			if !wait(ctx, nextProviderStartAttempt(time.Now(), providerStartFailure{}, failures)) {
+				return
+			}
+			failures++
 		}
 	}
 }

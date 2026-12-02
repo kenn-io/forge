@@ -41,6 +41,7 @@ import (
 	"go.kenn.io/forge/internal/testutil/testtmux"
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
+	"go.kenn.io/forge/platform/gitealike"
 )
 
 func TestMain(m *testing.M) {
@@ -469,6 +470,7 @@ type atomicDiscoveryReader struct {
 	tracker                *ghclient.RateTracker
 	listed                 []platform.Repository
 	throttleOnFirstList    time.Duration
+	elapsedThrottle        bool
 	gets, lists, firstList atomic.Int32
 }
 
@@ -491,6 +493,9 @@ func (r *atomicDiscoveryReader) GetRepository(ctx context.Context, ref platform.
 
 func (r *atomicDiscoveryReader) ListRepositories(ctx context.Context, owner string, opts platform.RepositoryListOptions) ([]platform.Repository, error) {
 	r.lists.Add(1)
+	if r.elapsedThrottle && r.firstList.Add(1) == 1 {
+		return nil, &gitealike.HTTPError{StatusCode: http.StatusTooManyRequests, ThrottleUntil: time.Now()}
+	}
 	if r.throttleOnFirstList > 0 && r.firstList.Add(1) == 1 && r.tracker != nil {
 		r.tracker.UpdateFromRate(platform.Rate{ThrottleUntil: time.Now().Add(r.throttleOnFirstList)})
 		return nil, errors.New("rate limited")
@@ -499,6 +504,38 @@ func (r *atomicDiscoveryReader) ListRepositories(ctx context.Context, owner stri
 		return r.listed, nil
 	}
 	return r.mainTestRepositoryReader.ListRepositories(ctx, owner, opts)
+}
+
+func TestResolveProviderReposDefersElapsedThrottle(t *testing.T) {
+	paused := newAtomicDiscoveryReader(platform.KindForgejo, "paused.example")
+	paused.elapsedThrottle = true
+	cfg := &config.Config{Host: "127.0.0.1", Port: 8091, Repos: []config.Repo{{Platform: "forgejo", PlatformHost: "paused.example", Owner: "acme", Name: "*"}}}
+	state := newDeferredDiscoveryTestState(t, paused, cfg, 0)
+	deferred := make(map[string]struct{})
+	resolveProviderRepos(t.Context(), cfg, state.syncer.SyncRegistry(), state.database, nil, state.syncer.RateTrackers(), deferred)
+	assert.Contains(t, deferred, providerHostKey("forgejo", "paused.example"))
+}
+
+func TestRetryDeferredProviderDiscoveryAfterElapsedThrottle(t *testing.T) {
+	paused := newAtomicDiscoveryReader(platform.KindForgejo, "paused.example")
+	paused.elapsedThrottle = true
+	paused.listed = []platform.Repository{{Ref: platform.RepoRef{Platform: platform.KindForgejo, Host: "paused.example", Owner: "acme", Name: "one", Key: platform.RepositoryIDKey(1)}}}
+	cfg := &config.Config{Host: "127.0.0.1", Port: 8091, Repos: []config.Repo{{Platform: "forgejo", PlatformHost: "paused.example", Owner: "acme", Name: "*"}}}
+	state := newDeferredDiscoveryTestState(t, paused, cfg, 0)
+	var waits []time.Time
+	key := providerHostKey("forgejo", "paused.example")
+	done := make(chan struct{})
+	state.loops.startOwned(key, func(ctx context.Context) {
+		defer close(done)
+		retryDeferredProviderDiscovery(ctx, key, state.srv, state.syncer, state.database, state.loops, func(_ context.Context, at time.Time) bool {
+			waits = append(waits, at)
+			return true
+		})
+	})
+	<-done
+	assert.Len(t, waits, 1)
+	assert.Len(t, state.syncer.TrackedRepos(), 1)
+	assert.Equal(t, int32(2), paused.lists.Load())
 }
 
 func TestRepeatedDeferredDiscoveryStartsKeepOneOwnerPerHost(t *testing.T) {

@@ -39,13 +39,9 @@ cadence loops are intentionally separate.
   manual syncs and unmarked reads retain their timing (`internal/github/quota.go::quotaTransport.RoundTrip`).
 - Never wrap rate-limit paths in `backoff.Retry`, `RetryAfterError`, or a new retry
   abstraction unless a separate design changes rate-limit policy.
-- Forgejo and Gitea GET/HEAD requests that get a 429 wait out a Retry-After of up to
-  a minute, within the request deadline, and retry at most three times in the
-  transport. Nothing is stored
-  (`platform/gitealike/retry_after.go::RetryAfterTransport`).
 - Unknown-quota exhaustion uses one capped local cooldown shared by sync and action
   availability, reset by success and kept separate from provider reset data
-  (`internal/ratelimit/rate.go::RetryAt`).
+  (`internal/ratelimit/rate.go::RetryAt`). A 429 Retry-After deadline stays separate from quota and survives restart until it expires. Missing or invalid headers wait one minute; valid elapsed deadlines add no background pause.
 - Never poll a provider operation faster than the provider's documented or own-client rate
   (GitHub merge-async: once a second); polls spend quota, so long waits back off
   (`platform/github/merge_async.go::Client.runMergeAsync`).
@@ -59,8 +55,7 @@ cadence loops are intentionally separate.
   failed items awaiting their own retry (`internal/db/queries_archive.go::deriveArchiveProgress`).
 
 - A provider host that failed to start waits for the provider's reset time when one is given
-  (capped at one hour), otherwise 30 seconds doubling to 15 minutes; one loop per host, so
-  attempts never overlap (`cmd/kenn-forge/provider_recovery.go::nextProviderStartAttempt`).
+  (capped at one hour), otherwise 30 seconds doubling to 15 minutes. An elapsed 429 Retry-After uses the doubling wait. One loop per host prevents overlapping attempts (`cmd/kenn-forge/provider_recovery.go::nextProviderStartAttempt`).
 
 ## Scheduling cadence
 

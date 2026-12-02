@@ -124,31 +124,22 @@ func Run(t *testing.T, adapter Adapter) {
 		assert.Equal(t, reset, row.RateResetAt.Unix())
 	})
 
-	t.Run("429 retries after Retry-After", func(t *testing.T) {
-		var mu sync.Mutex
-		var requests []time.Time
+	t.Run("429 deadline", func(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			mu.Lock()
-			requests = append(requests, time.Now())
-			first := len(requests) == 1
-			mu.Unlock()
-			if first {
-				w.Header().Set("Retry-After", "1")
-				http.Error(w, "throttled", http.StatusTooManyRequests)
-				return
-			}
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write(repositoryJSON())
+			w.Header().Set("Retry-After", "120")
+			http.Error(w, "throttled", http.StatusTooManyRequests)
 		}))
 		defer server.Close()
-		client := adapter.NewClient(t, server.URL, adapter.Token, ClientOptions{})
-
+		database := dbtest.Open(t)
+		tracker := ratelimit.NewPlatformRateTracker(database, string(adapter.Kind), adapter.Host, "host", "rest")
+		client := adapter.NewClient(t, server.URL, adapter.Token, ClientOptions{RateTracker: tracker})
 		_, err := client.GetRepository(t.Context(), repoRef(adapter, "owner", "repo"))
-		require.NoError(t, err)
-		mu.Lock()
-		defer mu.Unlock()
-		require.Len(t, requests, 2)
-		assert.GreaterOrEqual(t, requests[1].Sub(requests[0]), time.Second)
+		require.Error(t, err)
+		var httpErr *gitealike.HTTPError
+		require.ErrorAs(t, err, &httpErr)
+		assert.Equal(t, http.StatusTooManyRequests, httpErr.StatusCode)
+		assert.WithinDuration(t, time.Now().Add(2*time.Minute), httpErr.ThrottleUntil, 3*time.Second)
+		assert.True(t, tracker.Throttled())
 	})
 
 	t.Run("disabled issues classification", func(t *testing.T) {

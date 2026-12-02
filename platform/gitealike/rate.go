@@ -48,3 +48,17 @@ func rateHeaderInt64(header http.Header, names ...string) (int64, bool) {
 	}
 	return 0, false
 }
+
+// RateFromResponse captures quota and server-directed throttling independently.
+func RateFromResponse(resp *http.Response, now time.Time) (platform.Rate, bool) {
+	rate, ok := RateFromHeaders(resp.Header)
+	if resp.StatusCode != http.StatusTooManyRequests {
+		return rate, ok
+	}
+	until, explicit := platform.RetryAfter(resp.Header.Get("Retry-After"), now)
+	if !explicit {
+		until = now.Add(platform.DefaultThrottle)
+	}
+	rate.ThrottleUntil = until
+	return rate, true
+}

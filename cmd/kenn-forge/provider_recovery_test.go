@@ -18,11 +18,13 @@ import (
 
 	"go.kenn.io/forge/githubapp"
 	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/github"
 	"go.kenn.io/forge/internal/server/configreload"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
+	"go.kenn.io/forge/platform/gitealike"
 )
 
 // scriptedIdentityResolver fails its first calls with errs, in order, and
@@ -180,6 +182,13 @@ type giteaHarness struct {
 // Gitea host served by handler and authenticated with GITEA_TOKEN.
 func startDegradedGitea(t *testing.T, handler http.Handler, now time.Time) *giteaHarness {
 	t.Helper()
+	return startDegradedGiteaWithDatabase(t, handler, now, nil)
+}
+
+// startDegradedGiteaWithDatabase is startDegradedGitea with prepare run on the
+// database before the provider plane reads its persisted rate state.
+func startDegradedGiteaWithDatabase(t *testing.T, handler http.Handler, now time.Time, prepare func(*db.DB)) *giteaHarness {
+	t.Helper()
 	fake := httptest.NewServer(handler)
 	t.Cleanup(fake.Close)
 	cfg := &config.Config{
@@ -195,6 +204,9 @@ func startDegradedGitea(t *testing.T, handler http.Handler, now time.Time) *gite
 	}
 	require.NoError(t, cfg.Validate())
 	database := dbtest.Open(t)
+	if prepare != nil {
+		prepare(database)
+	}
 	set := tokenauth.NewSourceSet(tokenauth.Options{})
 	planes, err := buildServeControlPlanes(
 		t.Context(), database, cfg, set, defaultProviderFactories(), nil, false,
@@ -377,6 +389,10 @@ func TestClassifyProviderStartFailure(t *testing.T) {
 			resetAt: time.Unix(1772618700, 0).UTC(),
 		},
 	}, {
+		name: "Forgejo throttle deadline",
+		err:  &gitealike.HTTPError{StatusCode: http.StatusTooManyRequests, ThrottleUntil: now.Add(2 * time.Hour)},
+		want: providerStartFailure{transient: true, reason: "rate limit exceeded", resetAt: now.Add(2 * time.Hour)},
+	}, {
 		name: "provider server error",
 		err:  &githubapp.StatusError{StatusCode: http.StatusBadGateway},
 		want: providerStartFailure{transient: true, reason: "the provider returned a server error"},
@@ -444,4 +460,29 @@ func restartRequiredSince(boot *config.Config) func(*config.Config, platform.Kin
 // currentConfig stands in for the server's reload-locked configuration.
 func currentConfig(cfg *config.Config) func(context.Context, func(*config.Config) error) error {
 	return func(_ context.Context, fn func(*config.Config) error) error { return fn(cfg) }
+}
+
+func TestGiteaStartupSkipsVersionProbeWhilePersistedThrottleIsActive(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	t.Setenv("GITEA_TOKEN", "synthetic-token")
+	now := time.Date(2026, 3, 4, 10, 0, 0, 0, time.UTC)
+	var probes atomic.Int32
+	counted := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/version" {
+			http.NotFound(w, r)
+			return
+		}
+		probes.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"version":"1.26.0"}`))
+	})
+	startDegradedGiteaWithDatabase(t, counted, now, func(database *db.DB) {
+		deadline := time.Now().Add(30 * time.Second)
+		require.NoError(database.UpsertPlatformRateLimit(
+			"gitea", "gitea.test", "host", "rest", 0, time.Now(), -1, -1, nil, &deadline,
+		))
+	})
+
+	assert.Zero(probes.Load(), "startup sends no version probe before the persisted deadline")
 }

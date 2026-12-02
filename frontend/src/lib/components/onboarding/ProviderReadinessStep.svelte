@@ -50,7 +50,7 @@
           </div>
           {#if provider.id === "github" && !ready && tooling?.github_token?.source && !tooling.github_token.ready}
             <span class="enterprise-hint">The configured GitHub token was rejected. Correct or remove it, then restart Forge.</span>
-          {:else if provider.id === "github" && !ready && enterpriseHost && tooling?.gh?.available && !tooling.gh.authenticated && !accounts.some((account) => account.host.toLowerCase() === enterpriseHost.toLowerCase())}
+          {:else if provider.id === "github" && enterpriseHost && tooling?.gh?.available && !tooling.gh.authenticated && !accounts.some((account) => account.ready && account.host.toLowerCase() === enterpriseHost.toLowerCase())}
             <span class="enterprise-hint">For {enterpriseHost}, run <code>gh auth login <span class="command-flag">--hostname</span> {enterpriseHost}</code>, then check again.</span>
           {/if}
           {#each accounts.filter((account) => account.ready) as account (account.host)}

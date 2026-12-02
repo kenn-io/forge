@@ -174,6 +174,28 @@ describe("ProviderReadinessStep", () => {
     expect(screen.getByText(/For ghe.example.org/).textContent).toContain("gh auth login --hostname ghe.example.org");
   });
 
+  it("keeps Enterprise sign-in guidance when a GitHub.com token is ready", async () => {
+    vi.mocked(listAccounts).mockResolvedValueOnce({
+      accounts: [
+        { kind: "github", host: "github.com", ready: true, credential: true },
+        { kind: "github", host: "ghe.example.org", ready: false, credential: false },
+      ],
+      githubSignIn: false,
+    });
+    render(ProviderReadinessStep, {
+      props: {
+        ...callbacks,
+        tooling: {
+          ...tooling,
+          gh: { available: true, authenticated: false, host: "ghe.example.org" },
+          github_token: { source: "config", ready: true },
+        },
+      },
+    });
+    await screen.findByRole("button", { name: "Choose repositories" });
+    expect(screen.getByText(/For ghe.example.org/).textContent).toContain("gh auth login --hostname ghe.example.org");
+  });
+
   it("explains how to recover a rejected configured token", () => {
     render(ProviderReadinessStep, {
       props: {

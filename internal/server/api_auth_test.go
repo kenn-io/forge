@@ -1007,7 +1007,7 @@ func TestProviderAccountCredentialChangesRequireLocalAuth(t *testing.T) {
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
 	t.Cleanup(func() { serverfake.GracefulShutdown(t, srv) })
-	request := func(method, path, bearer, body string, peer bool) *http.Response {
+	request := func(method, path, bearer, body string, peer bool) int {
 		req, err := http.NewRequestWithContext(t.Context(), method, ts.URL+path, strings.NewReader(body))
 		require.NoError(err)
 		req.Header.Set("Authorization", "Bearer "+bearer)
@@ -1018,22 +1018,22 @@ func TestProviderAccountCredentialChangesRequireLocalAuth(t *testing.T) {
 		}
 		response, err := ts.Client().Do(req)
 		require.NoError(err)
-		t.Cleanup(func() { response.Body.Close() })
-		return response
+		defer response.Body.Close()
+		return response.StatusCode
 	}
-	require.Equal(http.StatusOK, request(http.MethodGet, "/api/v1/accounts", token, "", true).StatusCode)
+	require.Equal(http.StatusOK, request(http.MethodGet, "/api/v1/accounts", token, "", true))
 	for _, device := range []struct{ path, body string }{
 		{"/api/v1/accounts/github/device", "{}"},
 		{"/api/v1/accounts/github/device/token", `{"device_code":"example-code"}`},
 	} {
-		require.Equal(http.StatusForbidden, request(http.MethodPost, device.path, token, device.body, true).StatusCode)
-		require.Equal(http.StatusServiceUnavailable, request(http.MethodPost, device.path, "local-secret", device.body, false).StatusCode)
+		require.Equal(http.StatusForbidden, request(http.MethodPost, device.path, token, device.body, true))
+		require.Equal(http.StatusServiceUnavailable, request(http.MethodPost, device.path, "local-secret", device.body, false))
 	}
 	body := `{"kind":"forgejo","host":"code.example.org","token":"example-token"}`
-	require.Equal(http.StatusForbidden, request(http.MethodPost, "/api/v1/accounts", token, body, true).StatusCode)
+	require.Equal(http.StatusForbidden, request(http.MethodPost, "/api/v1/accounts", token, body, true))
 	_, err = os.Stat(filepath.Join(dir, "provider-tokens", "forgejo-code.example.org.token"))
 	require.True(os.IsNotExist(err))
-	require.Equal(http.StatusOK, request(http.MethodPost, "/api/v1/accounts", "local-secret", body, false).StatusCode)
+	require.Equal(http.StatusOK, request(http.MethodPost, "/api/v1/accounts", "local-secret", body, false))
 	saved, err := os.ReadFile(filepath.Join(dir, "provider-tokens", "forgejo-code.example.org.token"))
 	require.NoError(err)
 	require.Equal("example-token", string(saved))

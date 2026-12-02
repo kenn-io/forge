@@ -476,43 +476,48 @@ export function createPullsStore(opts: PullsStoreOptions) {
     return stack ? list.findIndex((pr) => pr.ID === stack.members[0]?.ID) : -1;
   }
 
-  function selectNextPR(): void {
-    const list = getDisplayOrderPRs();
-    if (list.length === 0) return;
+  function moveSelection(step: 1 | -1, done?: () => void): void {
     const sel = selectedPR;
-    if (sel === null) {
-      const first = list[0];
-      if (first !== undefined) {
-        selectPRFromPull(first);
-      }
+    const version = selectionVersion;
+    function rowsKnown(): boolean {
+      if (!listCapped || sel === null) return true;
+      const list = getDisplayOrderPRs();
+      const idx = getNavigationIndex(list, sel);
+      if (idx < 0) return selectedWasLoaded;
+      if (!getGroupByRepo() || idx + step < 0) return true;
+      const current = list[idx];
+      const adjacent = list[idx + step];
+      return current !== undefined && adjacent !== undefined && pullRepoKey(current) === pullRepoKey(adjacent);
+    }
+    function move(): void {
+      const list = getDisplayOrderPRs();
+      const idx = sel === null ? (step === 1 ? 0 : list.length - 1) : getNavigationIndex(list, sel) + step;
+      const next = sel !== null && step === -1 && idx < 0 ? undefined : list[idx];
+      if (next !== undefined) selectPRFromPull(next);
+      done?.();
+    }
+    if (rowsKnown()) {
+      move();
       return;
     }
-    const idx = getNavigationIndex(list, sel);
-    if (idx < 0 && listCapped && !selectedWasLoaded) return;
-    const next = list[idx + 1];
-    if (next !== undefined) {
-      selectPRFromPull(next);
-    }
+    runtime.runCommand(
+      Effect.gen(function* () {
+        while (!rowsKnown() && listCapped && selectionVersion === version) {
+          paging.loadMore(listCapped);
+          yield* loadPullsEffect();
+        }
+        if (selectionVersion === version) move();
+      }),
+      { operation: "load pull requests for navigation", safeContext: {}, onFailure: () => {} },
+    );
   }
 
-  function selectPrevPR(): void {
-    const list = getDisplayOrderPRs();
-    if (list.length === 0) return;
-    const sel = selectedPR;
-    if (sel === null) {
-      const last = list[list.length - 1];
-      if (last !== undefined) {
-        selectPRFromPull(last);
-      }
-      return;
-    }
-    const idx = getNavigationIndex(list, sel);
-    if (idx > 0) {
-      const prev = list[idx - 1];
-      if (prev !== undefined) {
-        selectPRFromPull(prev);
-      }
-    }
+  function selectNextPR(done?: () => void): void {
+    moveSelection(1, done);
+  }
+
+  function selectPrevPR(done?: () => void): void {
+    moveSelection(-1, done);
   }
 
   // --- writes ---

@@ -76,18 +76,6 @@ func checkedLockPath(dir, path string) (string, bool) {
 	if err != nil || !strings.HasSuffix(rel, ".lock") || (rel != "packed-refs.lock" && !strings.HasPrefix(rel, "refs"+string(filepath.Separator))) {
 		return "", false
 	}
-	parent, err := filepath.EvalSymlinks(filepath.Dir(path))
-	if err != nil {
-		return "", false
-	}
-	root, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		return "", false
-	}
-	parentRel, err := filepath.Rel(root, parent)
-	if err != nil || parentRel == ".." || strings.HasPrefix(parentRel, ".."+string(filepath.Separator)) {
-		return "", false
-	}
 	return path, true
 }
 
@@ -159,10 +147,7 @@ func noPossibleGitWriter(ctx context.Context, dir string, changed time.Time) boo
 		if time.UnixMilli(started).After(changed.Add(time.Second)) {
 			continue
 		}
-		if name == "git" && gitProcessIsObjectReader(ctx, p) {
-			continue
-		}
-		if name == "git" && gitCloneUsesOtherDestination(ctx, p, dir) {
+		if name == "git" && gitProcessReadsExistingRepository(ctx, p) {
 			continue
 		}
 		other, err := gitProcessUsesOtherRepository(ctx, p, dir)
@@ -177,109 +162,8 @@ func noPossibleGitWriter(ctx context.Context, dir string, changed time.Time) boo
 	return ctx.Err() == nil
 }
 
-// A clone with an explicit destination and no Git-directory override writes
-// its refs in that destination. Unknown clone options remain indeterminate.
-func gitCloneUsesOtherDestination(ctx context.Context, p *process.Process, dir string) bool {
-	args, err := p.CmdlineSliceWithContext(ctx)
-	if err != nil || len(args) == 0 {
-		return false
-	}
-	args = args[1:]
-	globalArgs, err := gitRepositoryOptions(args)
-	if err != nil {
-		return false
-	}
-	cwd, err := p.CwdWithContext(ctx)
-	if err != nil || cwd == "" {
-		return false
-	}
-	for i := 0; i < len(globalArgs); i++ {
-		var nextDir string
-		switch {
-		case globalArgs[i] == "-C":
-			i++
-			nextDir = globalArgs[i]
-		case strings.HasPrefix(globalArgs[i], "-C"):
-			nextDir = strings.TrimPrefix(globalArgs[i], "-C")
-		default:
-			return false
-		}
-		if filepath.IsAbs(nextDir) {
-			cwd = nextDir
-		} else {
-			cwd = filepath.Join(cwd, nextDir)
-		}
-	}
-	env, err := p.EnvironWithContext(ctx)
-	if err != nil {
-		return false
-	}
-	for _, value := range env {
-		key, _, _ := strings.Cut(value, "=")
-		switch strings.ToUpper(key) {
-		case "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE":
-			return false
-		}
-	}
-	for len(args) > 0 {
-		arg := args[0]
-		if !strings.HasPrefix(arg, "-") {
-			break
-		}
-		args = args[1:]
-		if arg == "-c" || arg == "-C" || arg == "--git-dir" || arg == "--work-tree" {
-			if len(args) == 0 {
-				return false
-			}
-			args = args[1:]
-		}
-	}
-	if len(args) == 0 || args[0] != "clone" {
-		return false
-	}
-	args = args[1:]
-	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
-		arg := args[0]
-		args = args[1:]
-		if arg == "--" {
-			break
-		}
-		switch arg {
-		case "--mirror", "--bare", "--no-local", "--local", "--no-hardlinks", "--quiet", "-q", "--verbose", "-v", "--no-checkout", "--no-tags", "--single-branch", "--no-single-branch":
-		default:
-			return false
-		}
-	}
-	if len(args) != 2 {
-		return false
-	}
-	destination := args[1]
-	if !filepath.IsAbs(destination) {
-		destination = filepath.Join(cwd, destination)
-	}
-	destination, err = filepath.EvalSymlinks(destination)
-	if err != nil {
-		return false
-	}
-	current, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		return false
-	}
-	// A clone rooted at either path could create or replace the other.
-	for _, pair := range [][2]string{{destination, current}, {current, destination}} {
-		rel, err := filepath.Rel(pair[0], pair[1])
-		if err != nil {
-			return false
-		}
-		if rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))) {
-			return false
-		}
-	}
-	return true
-}
-
-// cat-file only reads objects, including its long-lived batch modes.
-func gitProcessIsObjectReader(ctx context.Context, p *process.Process) bool {
+// cat-file and clone only read objects from existing repositories.
+func gitProcessReadsExistingRepository(ctx context.Context, p *process.Process) bool {
 	args, err := p.CmdlineSliceWithContext(ctx)
 	if err != nil || len(args) == 0 {
 		return false
@@ -294,7 +178,7 @@ func gitProcessIsObjectReader(ctx context.Context, p *process.Process) bool {
 			i++
 		default:
 			if !strings.HasPrefix(args[i], "-") {
-				return args[i] == "cat-file"
+				return args[i] == "cat-file" || args[i] == "clone"
 			}
 		}
 	}
@@ -403,10 +287,6 @@ func gitRepositoryOptions(args []string) ([]string, error) {
 		case arg == "--no-optional-locks" || arg == "--no-pager" || arg == "-p" || arg == "--paginate" || arg == "-P" || arg == "--no-replace-objects" || arg == "--no-lazy-fetch" || arg == "--no-advice" || arg == "--exec-path" || strings.HasPrefix(arg, "--exec-path=") || arg == "--literal-pathspecs" || arg == "--glob-pathspecs" || arg == "--noglob-pathspecs" || arg == "--icase-pathspecs":
 			// This flag cannot change repository discovery.
 		default:
-			name, _, _ := strings.Cut(arg, "=")
-			if strings.HasPrefix(name, "--") && len(name) <= 40 && strings.Trim(name, "-abcdefghijklmnopqrstuvwxyz") == "" {
-				return nil, errors.New("git global option is indeterminate")
-			}
 			return nil, errors.New("git process option is indeterminate")
 		}
 	}

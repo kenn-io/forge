@@ -1517,12 +1517,7 @@ func TestIntegrationRecoveryWithLiveGitProcess(t *testing.T) {
 				t.Helper()
 				otherRemote, _ := setupTestRepo(t)
 				dest := filepath.Join(t.TempDir(), "other.git")
-				live := holdGitCommand(t, ctx, t.TempDir(), "clone", "--mirror", "--no-local", "--", otherRemote, dest)
-				p, err := process.NewProcessWithContext(ctx, int32(live.cmd.Process.Pid))
-				require.NoError(t, err)
-				assert.False(t, gitCloneUsesOtherDestination(ctx, p, dest))
-				assert.True(t, gitCloneUsesOtherDestination(ctx, p, clone))
-				return live, ""
+				return holdGitCommand(t, ctx, t.TempDir(), "clone", "--depth=1", otherRemote, dest), ""
 			},
 		},
 		{

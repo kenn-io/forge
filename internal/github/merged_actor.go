@@ -14,7 +14,8 @@ import (
 
 // mergedActorBackfillPerSync caps how many merged MRs are re-fetched per
 // sync cycle to backfill a missing merged actor; mergedActorBackfillWindow
-// bounds how far back the backfill looks.
+// bounds how far back the backfill looks so a provider that never reports
+// the actor cannot cause an unbounded refetch loop.
 const (
 	mergedActorBackfillPerSync       = 10
 	mergedActorBackfillWindow        = 90 * 24 * time.Hour

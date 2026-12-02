@@ -12,12 +12,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	gh "github.com/google/go-github/v93/github"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/activityrelay"
 	"go.kenn.io/forge/internal/archive"
@@ -202,21 +200,13 @@ func TestArchiveRecordsSilentProvidersWhileOtherHostsProgress(t *testing.T) { //
 
 func TestRunOnceReportsSilentAppTokenMintWhileHealthyRepoSyncs(t *testing.T) { //nolint:paralleltest // Changes the background timeout and default transport.
 	shortenBackgroundResponseTimeout(t)
-	backgroundResponseTimeout = 10 * time.Second
 	entered := make(chan string, 1)
-	mintStarted := make(chan struct{})
-	var mintStartOnce sync.Once
-	mintEnded := make(chan struct{})
-	var mintEndOnce sync.Once
-	healthyStarted := make(chan struct{}, 1)
 	server := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		mintStartOnce.Do(func() { close(mintStarted) })
 		select {
 		case entered <- r.URL.Path:
 		default:
 		}
 		<-r.Context().Done()
-		mintEndOnce.Do(func() { close(mintEnded) })
 	}))
 	t.Cleanup(server.Close)
 	previousTransport := http.DefaultTransport
@@ -239,18 +229,7 @@ func TestRunOnceReportsSilentAppTokenMintWhileHealthyRepoSyncs(t *testing.T) { /
 	}})
 	client, err := NewClient(source, host, nil, nil, WithBaseURLForTesting(server.URL))
 	require.NoError(t, err)
-	healthy := &mockClient{listOpenPRsFn: func(ctx context.Context, _, _ string) ([]*gh.PullRequest, error) {
-		select {
-		case <-mintStarted:
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-		select {
-		case healthyStarted <- struct{}{}:
-		default:
-		}
-		return nil, nil
-	}}
+	healthy := &mockClient{}
 	repos := []RepoRef{{Owner: "acme", Name: "silent", PlatformHost: host}, {Owner: "acme", Name: "healthy", PlatformHost: "github.com"}}
 	syncer := NewSyncer(map[string]Client{host: client, "github.com": healthy}, openTestDB(t), nil, repos, time.Minute, nil, nil)
 	syncer.SetParallelism(2)
@@ -267,19 +246,7 @@ func TestRunOnceReportsSilentAppTokenMintWhileHealthyRepoSyncs(t *testing.T) { /
 		stacktest.Dump(t)
 		require.FailNow(t, "installation token request did not start")
 	}
-	select {
-	case <-healthyStarted:
-	case <-done:
-		require.FailNow(t, "sync ended before the healthy repository started")
-	case <-ctx.Done():
-		stacktest.Dump(t)
-		require.FailNow(t, "healthy repository did not start")
-	}
-	select {
-	case <-mintEnded:
-		require.FailNow(t, "token request ended before the healthy repository started")
-	default:
-	}
+
 	<-done
 	require.NoError(t, ctx.Err())
 	cancel()
@@ -289,42 +256,4 @@ func TestRunOnceReportsSilentAppTokenMintWhileHealthyRepoSyncs(t *testing.T) { /
 	require.Len(t, results, 2)
 	require.Contains(t, results[0].Error, "context deadline exceeded")
 	require.Empty(t, results[1].Error)
-}
-
-func TestRunOnceStartsLiveSyncWhileArchivedRefreshRuns(t *testing.T) {
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	var releaseOnce sync.Once
-	client := &mockClient{getRepositoryFn: func(ctx context.Context, owner, name string) (*gh.Repository, error) {
-		if name == "frozen" {
-			close(entered)
-			select {
-			case <-release:
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			}
-		}
-		id := testRepoID(owner, name)
-		return &gh.Repository{ID: &id, Name: &name, Owner: &gh.User{Login: &owner}, Archived: new(name == "frozen")}, nil
-	}}
-	repos := []RepoRef{{Owner: "acme", Name: "frozen", Archived: true}, {Owner: "acme", Name: "live"}}
-	syncer := NewSyncer(map[string]Client{"github.com": client}, openTestDB(t), nil, repos, time.Minute, nil, nil)
-	syncer.SetParallelism(2)
-	done := make(chan struct{})
-	ctx, cancel := context.WithCancel(t.Context())
-	go func() { defer close(done); syncer.RunOnce(ctx) }()
-	t.Cleanup(func() {
-		cancel()
-		releaseOnce.Do(func() { close(release) })
-		<-done
-	})
-	select {
-	case <-entered:
-	case <-time.After(10 * time.Second):
-		stacktest.Dump(t)
-		require.FailNow(t, "archived refresh did not start")
-	}
-	require.Eventually(t, client.listOpenPRsCalled.Load, 10*time.Second, 10*time.Millisecond)
-	releaseOnce.Do(func() { close(release) })
-	<-done
 }

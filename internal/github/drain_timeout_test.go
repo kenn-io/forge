@@ -1,6 +1,7 @@
 package github
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -20,12 +21,16 @@ func testProviderTimeout(t *testing.T, mode string) {
 	t.Helper()
 	var stall atomic.Bool
 	stall.Store(true)
-	var targetCalls, silentCalls, healthyRequests atomic.Int32
+	var targetCalls, silentCalls, healthyRequests, fullDetailCalls atomic.Int32
+	updated := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 	release := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
 		if strings.Contains(p, "/healthy") || p == "/api/v3/repositories/2" {
 			healthyRequests.Add(1)
+		}
+		if strings.HasSuffix(p, "/silent/pulls/1") {
+			fullDetailCalls.Add(1)
 		}
 		shouldStall := (mode == "identity" || mode == "archived") && strings.HasSuffix(p, "/repos/acme/silent") ||
 			mode == "optional" && strings.HasSuffix(p, "/silent/releases") ||
@@ -45,13 +50,17 @@ func testProviderTimeout(t *testing.T, mode string) {
 		w.Header().Set("Content-Type", "application/json")
 		switch p {
 		case "/api/v3/repos/acme/silent", "/api/v3/repositories/1":
-			_, _ = w.Write([]byte(`{"id":1,"name":"silent","full_name":"acme/silent","owner":{"login":"acme"}}`))
+			if mode == "archived" {
+				_, _ = w.Write([]byte(`{"id":1,"name":"silent","full_name":"acme/silent","owner":{"login":"acme"},"archived":true}`))
+			} else {
+				_, _ = w.Write([]byte(`{"id":1,"name":"silent","full_name":"acme/silent","owner":{"login":"acme"}}`))
+			}
 		case "/api/v3/repos/acme/healthy", "/api/v3/repositories/2":
 			_, _ = w.Write([]byte(`{"id":2,"name":"healthy","full_name":"acme/healthy","owner":{"login":"acme"}}`))
 		case "/api/v3/repos/acme/silent/pulls/1":
 			_, _ = w.Write([]byte(`{"id":11,"number":1,"title":"PR","state":"open","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z","head":{"sha":"head","ref":"head"},"base":{"sha":"base","ref":"main"}}`))
 		case "/api/v3/repos/acme/silent/pulls":
-			_, _ = w.Write([]byte(`[{"id":11,"number":1,"title":"PR","state":"open","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z","head":{"sha":"head","ref":"head"},"base":{"sha":"base","ref":"main"}}]`))
+			_, _ = fmt.Fprintf(w, `[{"id":11,"number":1,"title":"PR","state":"open","created_at":"%s","updated_at":"%s","head":{"sha":"head","ref":"head"},"base":{"sha":"base","ref":"main"}}]`, updated.Format(time.RFC3339), updated.Format(time.RFC3339))
 		default:
 			_, _ = w.Write([]byte(`[]`))
 		}
@@ -67,7 +76,13 @@ func testProviderTimeout(t *testing.T, mode string) {
 	if mode == "detail" || mode == "comment" {
 		pr := &db.MergeRequest{RepoID: repoID, Number: 1, PlatformID: 11, State: "open", Title: "PR", CreatedAt: now, UpdatedAt: now, LastActivityAt: now}
 		if mode == "comment" {
-			pr.UpdatedAt = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+			pr.UpdatedAt = updated
+			pr.LastActivityAt = updated
+			pr.HeadBranch = "head"
+			pr.BaseBranch = "main"
+			pr.PlatformHeadSHA = "head"
+			pr.PlatformBaseSHA = "base"
+			pr.MergeableState = "clean"
 			pr.DetailFetchedAt = &now
 		}
 		_, err = database.UpsertMergeRequest(t.Context(), pr)
@@ -97,6 +112,9 @@ func testProviderTimeout(t *testing.T, mode string) {
 		require.Len(t, results, 2)
 		require.Contains(t, results[0].Error, message)
 	}
+	if mode == "comment" {
+		require.Zero(t, fullDetailCalls.Load())
+	}
 	if mode == "optional" {
 		require.Contains(t, syncer.Status().RepoErrors[0].Error, "list open PRs")
 	}
@@ -105,7 +123,7 @@ func testProviderTimeout(t *testing.T, mode string) {
 	require.NotNil(t, healthy)
 	require.NotNil(t, healthy.LastSyncCompletedAt)
 	require.Empty(t, healthy.LastSyncError)
-	if mode != "identity" && mode != "archived" {
+	if mode != "identity" {
 		stall.Store(false)
 		syncer.RunOnce(t.Context())
 		require.Empty(t, syncer.Status().RepoErrors)
@@ -136,6 +154,8 @@ func TestRunOnceReportsProviderTimeouts(t *testing.T) { //nolint:paralleltest //
 		t.Cleanup(syncer.Stop)
 		syncer.RunOnce(t.Context())
 		require.Contains(t, syncer.Status().LastError, "no provider response headers")
+		require.Len(t, syncer.Status().RepoErrors, 1)
+		require.Equal(t, "group/project", syncer.Status().RepoErrors[0].Repository)
 	})
 }
 
@@ -172,20 +192,20 @@ func TestUserRefreshWaitsForProvider(t *testing.T) { //nolint:paralleltest // Ch
 	require.True(t, syncer.TriggerRunForRepos(t.Context(), []RepoRef{repo}))
 	select {
 	case <-entered:
-	case <-time.After(10 * time.Second): //nolint:kennlint // deadlinetest: bound the wait for the provider request.
+	case <-time.After(10 * time.Second):
 		require.FailNow(t, "refresh did not reach provider")
 	}
 	select {
 	case results := <-done:
 		require.FailNowf(t, "refresh ended before provider replied", "%+v", results)
-	case <-time.After(3 * time.Second): //nolint:kennlint // deadlinetest: verify the refresh survives the background timeout.
+	case <-time.After(3 * time.Second):
 	}
 	releaseOnce.Do(func() { close(release) })
 	select {
 	case results := <-done:
 		require.Len(t, results, 1)
 		require.Empty(t, results[0].Error)
-	case <-time.After(10 * time.Second): //nolint:kennlint // deadlinetest: bound the wait for sync completion.
+	case <-time.After(10 * time.Second):
 		require.FailNow(t, "refresh did not finish")
 	}
 }

@@ -342,6 +342,11 @@ func (s backgroundCredentialSource) Token(ctx context.Context) (string, error) {
 	if ctx.Value(backgroundResponseTimeoutKey{}) == nil {
 		return s.CredentialSource.Token(ctx)
 	}
+	if first, ok := ctx.Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error]); ok {
+		if err := first.Load(); err != nil {
+			return "", fmt.Errorf("skipped after earlier timeout: %w", *err)
+		}
+	}
 	bounded, cancel := context.WithTimeout(ctx, backgroundResponseTimeout)
 	defer cancel()
 	token, err := s.CredentialSource.Token(bounded)

@@ -43,62 +43,54 @@ func TestFirstSyncSettlesWithThrottledRepository(t *testing.T) {
 }
 
 func TestFirstSyncSettlesWhenReserveRunsOutDuringPass(t *testing.T) {
-	database := openTestDB(t)
-	tracker := NewRateTracker(database, "github.com", "host", "rest")
-	tracker.UpdateFromRate(Rate{Limit: 5000, Remaining: 5000, Reset: time.Now().Add(time.Hour)})
-	var syncer *Syncer
-	client := &mockClient{listOpenPRsFn: func(_ context.Context, _, _ string) ([]*gh.PullRequest, error) {
-		tracker.UpdateFromRate(Rate{Limit: 5000, Remaining: 100, Reset: time.Now().Add(time.Hour)})
-		syncer.invalidateReserveVerdicts("github.com")
-		return nil, nil
-	}}
-	syncer = NewSyncer(map[string]Client{"github.com": client}, database, nil,
-		[]RepoRef{{Owner: "first", Name: "repo", PlatformHost: "github.com"}, {Owner: "second", Name: "repo", PlatformHost: "github.com"}},
-		time.Minute, map[string]*RateTracker{"github.com": tracker}, nil)
-	syncer.SetParallelism(1)
-	syncer.SetQuotaRegistry(NewQuotaRegistry())
-	t.Cleanup(syncer.Stop)
-	results := make(chan []RepoSyncResult, 1)
-	syncer.SetOnSyncCompleted(func(got []RepoSyncResult) { results <- got })
-	receipt, ok := syncer.TriggerRunWithPriority(t.Context(), nil)
-	require.True(t, ok)
-	require.Eventually(t, func() bool { return syncer.Status().FullSync.SettledGeneration == receipt.Generation }, 5*time.Second, time.Millisecond)
-	status := syncer.Status()
-	require.Empty(t, status.LastError)
-	require.Equal(t, receipt.Generation, status.FullSync.SuccessfulGeneration)
-	got := <-results
-	require.Empty(t, got[0].Error)
-	require.Equal(t, "skipped: rate limit throttled", got[1].Error)
-}
-
-func TestArchivedRefreshRespectsReserveExhaustedDuringPass(t *testing.T) {
-	database := openTestDB(t)
-	tracker := NewRateTracker(database, "github.com", "host", "rest")
-	tracker.UpdateFromRate(Rate{Limit: 5000, Remaining: 5000, Reset: time.Now().Add(time.Hour)})
-	var archivedCalls atomic.Int32
-	var syncer *Syncer
-	client := &mockClient{
-		getRepositoryFn: func(_ context.Context, owner, name string) (*gh.Repository, error) {
-			if name == "archived" {
-				archivedCalls.Add(1)
+	for _, archived := range []bool{false, true} {
+		name := "live"
+		if archived {
+			name = "archived"
+		}
+		t.Run(name, func(t *testing.T) {
+			database := openTestDB(t)
+			tracker := NewRateTracker(database, "github.com", "host", "rest")
+			tracker.UpdateFromRate(Rate{Limit: 5000, Remaining: 5000, Reset: time.Now().Add(time.Hour)})
+			var secondCalls atomic.Int32
+			var syncer *Syncer
+			client := &mockClient{
+				getRepositoryFn: func(_ context.Context, owner, name string) (*gh.Repository, error) {
+					if name == "second" {
+						secondCalls.Add(1)
+					}
+					id := testRepoID(owner, name)
+					return &gh.Repository{ID: &id, Name: &name, Owner: &gh.User{Login: &owner}, Archived: new(archived && name == "second")}, nil
+				},
+				listOpenPRsFn: func(_ context.Context, _, _ string) ([]*gh.PullRequest, error) {
+					tracker.UpdateFromRate(Rate{Limit: 5000, Remaining: 100, Reset: time.Now().Add(time.Hour)})
+					syncer.invalidateReserveVerdicts("github.com")
+					return nil, nil
+				},
 			}
-			id := testRepoID(owner, name)
-			return &gh.Repository{ID: &id, Name: &name, Owner: &gh.User{Login: &owner}, Archived: new(name == "archived")}, nil
-		},
-		listOpenPRsFn: func(_ context.Context, _, _ string) ([]*gh.PullRequest, error) {
-			tracker.UpdateFromRate(Rate{Limit: 5000, Remaining: 100, Reset: time.Now().Add(time.Hour)})
-			syncer.invalidateReserveVerdicts("github.com")
-			return nil, nil
-		},
+			syncer = NewSyncer(map[string]Client{"github.com": client}, database, nil,
+				[]RepoRef{{Owner: "acme", Name: "first"}, {Owner: "acme", Name: "second", Archived: archived}},
+				time.Minute, map[string]*RateTracker{"github.com": tracker}, nil)
+			syncer.SetParallelism(1)
+			syncer.SetQuotaRegistry(NewQuotaRegistry())
+			t.Cleanup(syncer.Stop)
+			results := make(chan []RepoSyncResult, 1)
+			syncer.SetOnSyncCompleted(func(got []RepoSyncResult) { results <- got })
+			receipt, ok := syncer.TriggerRunWithPriority(t.Context(), nil)
+			require.True(t, ok)
+			require.Eventually(t, func() bool { return syncer.Status().FullSync.SettledGeneration == receipt.Generation }, 5*time.Second, time.Millisecond)
+			status := syncer.Status()
+			require.Empty(t, status.LastError)
+			require.Equal(t, receipt.Generation, status.FullSync.SuccessfulGeneration)
+			got := <-results
+			require.Empty(t, got[0].Error)
+			if archived {
+				require.Zero(t, secondCalls.Load())
+			} else {
+				require.Equal(t, "skipped: rate limit throttled", got[1].Error)
+			}
+		})
 	}
-	syncer = NewSyncer(map[string]Client{"github.com": client}, database, nil,
-		[]RepoRef{{Owner: "acme", Name: "live"}, {Owner: "acme", Name: "archived", Archived: true}},
-		time.Minute, map[string]*RateTracker{"github.com": tracker}, nil)
-	syncer.SetParallelism(1)
-	syncer.SetQuotaRegistry(NewQuotaRegistry())
-	t.Cleanup(syncer.Stop)
-	syncer.RunOnce(t.Context())
-	require.Zero(t, archivedCalls.Load())
 }
 
 func TestFirstSyncReportsMissingCredentialRoute(t *testing.T) {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"go.kenn.io/forge/internal/db"
@@ -53,6 +54,10 @@ func (s *Syncer) drainDetailQueue(
 	for _, qi := range queue {
 		repo, ok := s.trackedRepoByIdentity(qi.Platform, qi.RepoOwner, qi.RepoName, qi.PlatformHost)
 		if !ok || repo.Archived {
+			continue
+		}
+		repoCtx := withDrainRepoTimeout(withUserRefreshForRepo(ctx, repo), repo)
+		if first, ok := repoCtx.Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error]); ok && first.Load() != nil && repoCtx.Value(userRefreshKey{}) == nil {
 			continue
 		}
 		bucket, err := s.bucketKeyForRepo(repo, false)

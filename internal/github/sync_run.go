@@ -282,6 +282,8 @@ func (s *Syncer) runWorker(
 			if !unarchived && !repoTimedOut(repoCtx, err) {
 				if err != nil {
 					slog.Debug("archived repo metadata refresh failed", "repo", repo.Owner+"/"+repo.Name, "err", err)
+				} else {
+					s.recordRepoSync(resolved, nil)
 				}
 				s.finishArchived(state)
 				continue

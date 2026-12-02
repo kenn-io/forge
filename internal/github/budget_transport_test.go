@@ -29,6 +29,9 @@ func TestBudgetTransportBackgroundHeaderTimeout(t *testing.T) {
 		require.NoError(t, err)
 		start := time.Now()
 		resp, err := transport.RoundTrip(req)
+		if resp != nil {
+			defer resp.Body.Close()
+		}
 		require.Nil(t, resp)
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 		require.NotErrorIs(t, err, context.Canceled)
@@ -36,57 +39,91 @@ func TestBudgetTransportBackgroundHeaderTimeout(t *testing.T) {
 		require.NotNil(t, recordedTimeout.Load())
 		require.ErrorIs(t, *recordedTimeout.Load(), context.DeadlineExceeded)
 		resp, err = transport.RoundTrip(req)
+		if resp != nil {
+			defer resp.Body.Close()
+		}
 		require.Nil(t, resp)
 		require.ErrorContains(t, err, "skipped after earlier timeout")
 	})
 }
 
-func TestBudgetTransportBackgroundBodyTimeout(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		var recordedTimeout atomic.Pointer[error]
-		transport := WrapSyncBudgetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+func TestBackgroundCredentialSourceSkipsAfterRepoTimeout(t *testing.T) {
+	var first atomic.Pointer[error]
+	err := error(context.DeadlineExceeded)
+	first.Store(&err)
+	ctx := context.WithValue(withBackgroundResponseTimeout(t.Context()), repoResponseTimeoutKey{}, &first)
+	source := backgroundCredentialSource{testTokenSource("token")}
+	_, err = source.Token(ctx)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	token, err := source.Token(WithUserRefresh(ctx))
+	require.NoError(t, err)
+	require.Equal(t, "token", token)
+}
+
+func TestBudgetTransportBackgroundBody(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		body        func(context.Context) io.ReadCloser
+		want        string
+		wantTimeout bool
+		elapsed     time.Duration
+	}{
+		{"partial then stall", func(ctx context.Context) io.ReadCloser {
 			reader, writer := io.Pipe()
 			go func() {
 				_, _ = writer.Write([]byte("partial"))
-				<-req.Context().Done()
-				_ = writer.CloseWithError(req.Context().Err())
+				<-ctx.Done()
+				_ = writer.CloseWithError(ctx.Err())
 			}()
-			return &http.Response{StatusCode: http.StatusOK, Body: reader}, nil
-		}), nil)
-		ctx := context.WithValue(withBackgroundResponseTimeout(t.Context()), repoResponseTimeoutKey{}, &recordedTimeout)
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://example.com", nil)
-		require.NoError(t, err)
-		start := time.Now()
-		resp, err := transport.RoundTrip(req)
-		require.NoError(t, err)
-		defer resp.Body.Close()
-		body, err := io.ReadAll(resp.Body)
-		require.Equal(t, "partial", string(body))
-		require.ErrorIs(t, err, context.DeadlineExceeded)
-		require.NotErrorIs(t, err, context.Canceled)
-		require.Equal(t, 2*time.Minute, time.Since(start))
-		require.NotNil(t, recordedTimeout.Load())
-		require.ErrorIs(t, *recordedTimeout.Load(), context.DeadlineExceeded)
-	})
-}
-
-func TestBudgetTransportBackgroundBodyTimeoutAfterData(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		var recordedTimeout atomic.Pointer[error]
-		transport := WrapSyncBudgetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
-			return &http.Response{StatusCode: http.StatusOK, Body: &dataAfterCancellation{ctx: req.Context()}}, nil
-		}), nil)
-		ctx := context.WithValue(withBackgroundResponseTimeout(t.Context()), repoResponseTimeoutKey{}, &recordedTimeout)
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://example.com", nil)
-		require.NoError(t, err)
-		resp, err := transport.RoundTrip(req)
-		require.NoError(t, err)
-		defer resp.Body.Close()
-		body, err := io.ReadAll(resp.Body)
-		require.Equal(t, "a", string(body))
-		require.ErrorIs(t, err, context.DeadlineExceeded)
-		require.NotNil(t, recordedTimeout.Load())
-	})
+			return reader
+		}, "partial", true, 2 * time.Minute},
+		{"data after cancellation", func(ctx context.Context) io.ReadCloser { return &dataAfterCancellation{ctx: ctx} }, "a", true, 2 * time.Minute},
+		{"completed at deadline", func(context.Context) io.ReadCloser { return delayedEOFReader{} }, "", false, 2 * time.Minute},
+		{"slow stream", func(context.Context) io.ReadCloser {
+			reader, writer := io.Pipe()
+			go func() {
+				for range 10 {
+					time.Sleep(time.Minute)
+					_, _ = writer.Write([]byte("a"))
+				}
+				_ = writer.Close()
+			}()
+			return reader
+		}, "aaaaaaaaaa", false, 10 * time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var recordedTimeout atomic.Pointer[error]
+				var requestCtx context.Context
+				transport := WrapSyncBudgetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+					requestCtx = req.Context()
+					return &http.Response{StatusCode: http.StatusOK, Body: tc.body(requestCtx)}, nil
+				}), nil)
+				ctx := context.WithValue(withBackgroundResponseTimeout(t.Context()), repoResponseTimeoutKey{}, &recordedTimeout)
+				req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://example.com", nil)
+				require.NoError(t, err)
+				start := time.Now()
+				resp, err := transport.RoundTrip(req)
+				require.NoError(t, err)
+				body, err := io.ReadAll(resp.Body)
+				require.Equal(t, tc.want, string(body))
+				require.Equal(t, tc.elapsed, time.Since(start))
+				if tc.wantTimeout {
+					require.ErrorIs(t, err, context.DeadlineExceeded)
+					require.NotErrorIs(t, err, context.Canceled)
+					require.NotNil(t, recordedTimeout.Load())
+				} else {
+					require.NoError(t, err)
+					if tc.name == "slow stream" {
+						require.NoError(t, requestCtx.Err())
+					}
+				}
+				require.NoError(t, resp.Body.Close())
+				require.ErrorIs(t, requestCtx.Err(), context.Canceled)
+				require.NoError(t, req.Context().Err())
+			})
+		})
+	}
 }
 
 type dataAfterCancellation struct {
@@ -105,55 +142,6 @@ func (r *dataAfterCancellation) Read(p []byte) (int, error) {
 }
 
 func (*dataAfterCancellation) Close() error { return nil }
-
-func TestBudgetTransportBackgroundCompletedBody(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		transport := WrapSyncBudgetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
-			return &http.Response{StatusCode: http.StatusOK, Body: delayedEOFReader{}}, nil
-		}), nil)
-		req, err := http.NewRequestWithContext(withBackgroundResponseTimeout(t.Context()), http.MethodGet, "https://example.com", nil)
-		require.NoError(t, err)
-		start := time.Now()
-		resp, err := transport.RoundTrip(req)
-		require.NoError(t, err)
-		defer resp.Body.Close()
-		_, err = io.ReadAll(resp.Body)
-		require.NoError(t, err)
-		require.Equal(t, 2*time.Minute, time.Since(start))
-	})
-}
-
-func TestBudgetTransportBackgroundStreamingBody(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		var requestErr func() error
-		transport := WrapSyncBudgetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
-			reader, writer := io.Pipe()
-			go func() {
-				for range 10 {
-					time.Sleep(time.Minute)
-					_, _ = writer.Write([]byte("a"))
-				}
-				_ = writer.Close()
-			}()
-			requestErr = req.Context().Err
-			return &http.Response{StatusCode: http.StatusOK, Body: reader}, nil
-		}), nil)
-		req, err := http.NewRequestWithContext(withBackgroundResponseTimeout(t.Context()), http.MethodGet, "https://example.com", nil)
-		require.NoError(t, err)
-		start := time.Now()
-		resp, err := transport.RoundTrip(req)
-		require.NoError(t, err)
-		defer resp.Body.Close()
-		body, err := io.ReadAll(resp.Body)
-		require.NoError(t, err)
-		require.Equal(t, "aaaaaaaaaa", string(body))
-		require.Equal(t, 10*time.Minute, time.Since(start))
-		require.NoError(t, requestErr())
-		require.NoError(t, resp.Body.Close())
-		require.ErrorIs(t, requestErr(), context.Canceled)
-		require.NoError(t, req.Context().Err())
-	})
-}
 
 func TestBudgetTransportForegroundHasNoHeaderTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

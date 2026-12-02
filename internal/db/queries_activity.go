@@ -779,7 +779,7 @@ func listActivitySubjectsWithQueryer(
 		hi = before
 	}
 	cut := hi.Add(-24 * time.Hour)
-	if opts.Search != "" || opts.Since == nil || !opts.Since.Before(cut) || opts.Since.Location() != time.UTC {
+	if opts.Search != "" || opts.Since == nil || !opts.Since.Before(cut) {
 		return queryActivitySubjects(ctx, queryer, opts)
 	}
 	recent := opts

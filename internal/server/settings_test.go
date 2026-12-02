@@ -1523,7 +1523,7 @@ func TestSettingsRestartRejectsBusyMCPPort(t *testing.T) {
 
 	assert.Equal(t, http.StatusConflict, rec.Code)
 	assert.Contains(t, rec.Body.String(), "Cannot listen on 127.0.0.1:")
-	assert.Contains(t, rec.Body.String(), "Choose another port before restarting.")
+	assert.Contains(t, rec.Body.String(), "Choose an available address or port before restarting.")
 	assert.Zero(t, calls)
 }
 
@@ -1557,7 +1557,7 @@ func TestSettingsRestartRejectsBusySharedMainPort(t *testing.T) {
 	srv.ServeHTTP(rec, req)
 
 	assert.Equal(t, http.StatusConflict, rec.Code)
-	assert.Contains(t, rec.Body.String(), "Choose another port before restarting.")
+	assert.Contains(t, rec.Body.String(), "Choose an available address or port before restarting.")
 	assert.Zero(t, calls)
 }
 

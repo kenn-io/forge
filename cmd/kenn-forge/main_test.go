@@ -1721,3 +1721,18 @@ func TestRestartShutdownResultExitsWhenRequestOutlastsShutdown(t *testing.T) {
 		assert.Equal(t, other, restartShutdownResult(other, errs))
 	})
 }
+
+func TestRestartContinuesAfterTelemetryCloseFails(t *testing.T) {
+	errTelemetry := errors.New("telemetry close failed")
+	closedMCP, closedDatabase := false, false
+	errs := runMainShutdown(t.Context(), mainShutdownCallbacks{
+		CloseTelemetry: func() error { return errTelemetry },
+		CloseMCP:       func() error { closedMCP = true; return nil },
+		CloseDatabase:  func() error { closedDatabase = true; return nil },
+	})
+	require.Len(t, errs, 1)
+	assert.ErrorIs(t, errs[0].err, errTelemetry)
+	assert.True(t, closedMCP)
+	assert.True(t, closedDatabase)
+	assert.ErrorIs(t, restartShutdownResult(errRestartRequested, errs), errRestartRequested)
+}

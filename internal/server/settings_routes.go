@@ -54,7 +54,7 @@ func (s *Server) checkRestartConfig(ctx context.Context) error {
 		}
 		listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
 		if err != nil {
-			return huma.Error409Conflict(fmt.Sprintf("Cannot listen on %s: %v. Choose another port before restarting.", addr, err))
+			return huma.Error409Conflict(fmt.Sprintf("Cannot listen on %s: %v. Choose an available address or port before restarting.", addr, err))
 		}
 		if err := listener.Close(); err != nil {
 			return huma.Error500InternalServerError("Could not check the port.", err)

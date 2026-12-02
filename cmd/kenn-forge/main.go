@@ -390,7 +390,12 @@ func restartShutdownResult(result error, shutdownErrs []mainShutdownError) error
 	}
 	errs := make([]error, 0, len(shutdownErrs))
 	for _, shutdownErr := range shutdownErrs {
-		errs = append(errs, fmt.Errorf("%s: %w", shutdownErr.message, shutdownErr.err))
+		if !shutdownErr.nonBlockingRestart {
+			errs = append(errs, fmt.Errorf("%s: %w", shutdownErr.message, shutdownErr.err))
+		}
+	}
+	if len(errs) == 0 {
+		return result
 	}
 	return fmt.Errorf("restart aborted, shutdown incomplete: %w", errors.Join(errs...))
 }
@@ -1154,8 +1159,9 @@ type mainShutdownCallbacks struct {
 }
 
 type mainShutdownError struct {
-	message string
-	err     error
+	message            string
+	err                error
+	nonBlockingRestart bool
 }
 
 func runMainShutdown(
@@ -1215,8 +1221,9 @@ func runMainShutdown(
 			ctx, shutdownbudget.TelemetryReporter, callbacks.CloseTelemetry,
 		); err != nil {
 			errs = append(errs, mainShutdownError{
-				message: "close telemetry",
-				err:     err,
+				message:            "close telemetry",
+				err:                err,
+				nonBlockingRestart: true,
 			})
 		}
 	}

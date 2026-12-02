@@ -86,4 +86,29 @@ describe("ProviderReadinessStep", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Check again" }));
     expect(onCheckAgain).toHaveBeenCalledOnce();
   });
+
+  it("does not suggest an unavailable GitHub CLI", () => {
+    render(ProviderReadinessStep, {
+      props: {
+        ...callbacks,
+        tooling: { ...tooling, gh: { available: false, authenticated: false, host: "ghe.example.org" } },
+      },
+    });
+    expect(screen.queryByText(/For ghe.example.org/)).toBeNull();
+  });
+
+  it("does not suggest signing in to an already ready Enterprise host", async () => {
+    vi.mocked(listAccounts).mockResolvedValueOnce({
+      accounts: [{ kind: "github", host: "ghe.example.org", ready: true }],
+      githubSignIn: false,
+    });
+    render(ProviderReadinessStep, {
+      props: {
+        ...callbacks,
+        tooling: { ...tooling, gh: { available: true, authenticated: false, host: "ghe.example.org" } },
+      },
+    });
+    await screen.findByText("ghe.example.org");
+    expect(screen.queryByText(/For ghe.example.org/)).toBeNull();
+  });
 });

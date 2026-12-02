@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/forge/internal/gitclone"
 	ghclient "go.kenn.io/forge/internal/github"
 	"go.kenn.io/forge/internal/server/accountsapi"
 	"go.kenn.io/forge/internal/testutil/dbtest"
@@ -58,6 +59,25 @@ func TestConnectAccountStartsHostDuringReload(t *testing.T) {
 	})
 
 	t.Run("github", testGitHubAccountStartsHostDuringReload)
+}
+
+func TestConnectAccountAppliesCloneHTTPPolicy(t *testing.T) {
+	dir := t.TempDir()
+	content := fmt.Sprintf("data_dir = %q\n%s\n[[platforms]]\ntype = \"gitea\"\nhost = \"git.example.org\"\nbase_url = \"http://git.example.org\"\nallow_insecure = true\n", dir, serverfake.DefaultTestConfigContent)
+	clones := gitclone.New(t.TempDir(), nil)
+	srv, _, _, syncer := setupTestServerWithConfigContentAndOptions(t, content, &serverfake.MockGH{}, ServerOptions{HostCheckAllowLoopbackAnyPort: true, Clones: clones})
+	srv.configreload.Clones = clones
+	provider := &serverfake.ApiTestGitLabProvider{Ref: platform.RepoRef{Platform: platform.KindGitea, Host: "git.example.org"}}
+	srv.SetProviderAccountConnector(func(context.Context, *config.Config, string, string, string) (string, error) { return "user", nil }, func(_ context.Context, _ *config.Config, kind, host string) error {
+		return syncer.AddProviderHost(platform.Kind(kind), host, ghclient.ProviderHostWiring{Providers: []platform.Provider{provider}})
+	})
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/accounts", strings.NewReader(`{"kind":"gitea","host":"git.example.org","token":"example-token"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Host = "127.0.0.1:8091"
+	res := httptest.NewRecorder()
+	srv.ServeHTTP(res, req)
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	require.True(t, clones.AllowsInsecureHTTP("gitea", "git.example.org"))
 }
 
 func TestConcurrentAccountConnectionsPreserveBothHosts(t *testing.T) {

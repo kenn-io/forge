@@ -830,6 +830,9 @@ func (s *Handlers) startCredentialedHosts(ctx context.Context, cfg *config.Confi
 			}
 			continue
 		}
+		if s.Clones != nil && pc.AllowInsecure {
+			s.Clones.SetAllowInsecureHTTP(pc.Type, pc.Host, true)
+		}
 		s.CfgMu.Lock()
 		s.BootCfgSnapshot.ProviderHosts = next.ProviderHosts
 		s.BootCfgSnapshot.PlatformTransports = next.PlatformTransports

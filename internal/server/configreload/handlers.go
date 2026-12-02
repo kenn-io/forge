@@ -7,6 +7,7 @@ import (
 
 	config "go.kenn.io/forge/internal/config"
 	configwatch "go.kenn.io/forge/internal/configwatch"
+	gitclone "go.kenn.io/forge/internal/gitclone"
 	ghclient "go.kenn.io/forge/internal/github"
 	ptyowner "go.kenn.io/forge/internal/ptyowner"
 	docsapi "go.kenn.io/forge/internal/server/docsapi"
@@ -28,6 +29,7 @@ type Handlers struct {
 	Cfg                                   **config.Config
 	CfgMu                                 *sync.Mutex
 	CfgPath                               *string
+	Clones                                *gitclone.Manager
 	ConfigReloadMu                        *sync.Mutex
 	ConfigWatcher                         **configwatch.Watcher
 	DocsAPI                               **docsapi.Handler

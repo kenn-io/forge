@@ -68,6 +68,7 @@ func (s *Server) wireHandlers() {
 		Cfg:                 &s.cfg,
 		CfgMu:               &s.cfgMu,
 		CfgPath:             &s.cfgPath,
+		Clones:              s.clones,
 		ConfigReloadMu:      &s.configReloadMu,
 		ConfigWatcher:       &s.configWatcher,
 		DocsAPI:             &s.docsAPI,

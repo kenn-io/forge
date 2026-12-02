@@ -379,7 +379,8 @@ func TestPRMonitorRefreshWorkspaceAssociationAssociatesKataTask(t *testing.T) {
 	update, changed, err := monitor.RefreshWorkspaceAssociation(ctx, "ws-kata")
 	require.NoError(err)
 	assert.True(changed)
-	assert.Equal(PRAssociationUpdate{WorkspaceID: "ws-kata", PRNumber: 42}, update)
+	assert.Equal("ws-kata", update.WorkspaceID)
+	assert.Equal(42, update.PRNumber)
 
 	ws, err := d.GetWorkspace(ctx, "ws-kata")
 	require.NoError(err)
@@ -783,7 +784,7 @@ func TestPRMonitorRefreshWorkspaceAssociationReturnsInspectionError(t *testing.T
 	require.Error(err)
 	require.ErrorContains(err, "detect associated PR")
 	assert.False(changed)
-	assert.Equal(PRAssociationUpdate{}, update)
+	assert.Equal(WorkspacePRAssociation{}, update)
 
 	updates, err := monitor.RunOnce(ctx)
 	require.NoError(err)

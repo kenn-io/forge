@@ -147,7 +147,8 @@ for backend runtime rules.
   same snapshot as summaries, and thread/bulk pages discard stale scopes.
   Activity stays live across workspace navigation without full remount reloads.
 - **PR stacks:** merging a stack member preserves remaining positions; stack
-  trees stay inside active filters/grouping.
+  trees stay inside active filters/grouping, and keyboard navigation loads
+  incomplete stacks before choosing a neighbor.
 - **Threaded comments and drafts:** timelines place each thread at its newest
   visible event (root first, replies newest-first). Inline diff review drafts
   stay local until published; direct detail approve/request-changes never

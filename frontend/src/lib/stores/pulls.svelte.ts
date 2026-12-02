@@ -484,11 +484,19 @@ export function createPullsStore(opts: PullsStoreOptions) {
       const list = getDisplayOrderPRs();
       const idx = getNavigationIndex(list, sel);
       if (idx < 0) return selectedWasLoaded;
-      if (idx + step < 0) return true;
       const current = list[idx];
       const adjacent = list[idx + step];
+      const complete = (pr: PullRequest | undefined): boolean => {
+        if (!stackTree || !pr?.stack) return true;
+        const group = getDisplayGroups().find((items) => items.some((item) => item.ID === pr.ID));
+        const stack = group && groupPullStacks(group).find(({ members }) => members.some((item) => item.ID === pr.ID));
+        return (stack?.members.length ?? 0) >= pr.stack.size;
+      };
+      if (!complete(current)) return false;
+      if (idx + step < 0) return true;
       return (
         adjacent !== undefined &&
+        complete(adjacent) &&
         (!getGroupByRepo() || (current !== undefined && pullRepoKey(current) === pullRepoKey(adjacent)))
       );
     }
@@ -506,7 +514,11 @@ export function createPullsStore(opts: PullsStoreOptions) {
     runtime.runCommand(
       Effect.gen(function* () {
         while (selectedPR !== null && selectionVersion === version && !rowsKnown() && listCapped) {
-          paging.loadMore(listCapped);
+          if (activeListParams?.limit !== undefined) {
+            const { limit: _limit, ...params } = activeListParams;
+            activeListParams = params;
+          }
+          paging.loadMore(listCapped, paging.getLimit());
           yield* loadPullsEffect();
         }
         if (selectedPR !== null && selectionVersion === version) move();

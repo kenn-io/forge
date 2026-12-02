@@ -5,9 +5,7 @@ import { connectAccount } from "../../api/generated/accounts/accounts.js";
 
 vi.mock("../../api/generated/accounts/accounts.js", () => ({
   connectAccount: vi.fn(),
-  exchangeGithubDevice: vi.fn(),
   listAccounts: vi.fn(),
-  startGithubDevice: vi.fn(),
 }));
 
 describe("ProviderConnect", () => {

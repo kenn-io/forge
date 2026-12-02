@@ -2860,10 +2860,8 @@ func (c *Config) BranchActivityRetention() time.Duration {
 	return time.Duration(c.Activity.DefaultBranchRetentionDays) * 24 * time.Hour
 }
 
-// NotificationsEnabled reports whether notification sync and the
-// notification API are active. Notifications are a built-in capability with
-// no enable/disable setting; the only "off" state is the absence of any
-// loaded config (nil), which the callers use for nil-safety.
+// NotificationsEnabled reports whether notification APIs are available.
+// Polling is controlled separately by NotificationPollingEnabled.
 func (c *Config) NotificationsEnabled() bool {
 	return c != nil
 }

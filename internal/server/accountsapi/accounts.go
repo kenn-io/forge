@@ -3,9 +3,11 @@ package accountsapi
 import (
 	"context"
 	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/forge/internal/config"
@@ -24,6 +26,7 @@ type Handler struct {
 	List     func() ([]Account, string)
 	Validate func(context.Context, string, string, string) (string, error)
 	Connect  func(context.Context, string, string, string) error
+	Lock     sync.Locker
 	Device   DeviceFlow
 }
 
@@ -86,12 +89,6 @@ func (h *Handler) save(ctx context.Context, kind, host, token string) (*connectO
 	if token == "" {
 		return nil, httpapi.Validation("body.token", "Enter a token")
 	}
-	accounts, dataDir := h.List()
-	for _, account := range accounts {
-		if account.Kind == kind && strings.EqualFold(account.Host, host) && account.Ready {
-			return nil, httpapi.Conflict(httpapi.CodeConflict, "provider host is already connected", nil)
-		}
-	}
 	login, err := h.Validate(ctx, kind, host, token)
 	if err != nil {
 		if problem, ok := errors.AsType[huma.StatusError](err); ok {
@@ -99,11 +96,19 @@ func (h *Handler) save(ctx context.Context, kind, host, token string) (*connectO
 		}
 		return nil, httpapi.BadRequest(httpapi.CodeBadRequest, "provider rejected the account or could not be reached", nil)
 	}
+	h.Lock.Lock()
+	defer h.Lock.Unlock()
+	accounts, dataDir := h.List()
+	for _, account := range accounts {
+		if account.Kind == kind && strings.EqualFold(account.Host, host) && account.Ready {
+			return nil, httpapi.Conflict(httpapi.CodeConflict, "provider host is already connected", nil)
+		}
+	}
 	dir := filepath.Join(dataDir, "provider-tokens")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, httpapi.Internal("create token directory")
 	}
-	path := filepath.Join(dir, kind+"-"+strings.ReplaceAll(host, ":", "_")+".token")
+	path := filepath.Join(dir, kind+"-"+url.QueryEscape(host)+".token")
 	if err := atomicfile.WriteFile(path, []byte(token), atomicfile.WithPrivate()); err != nil {
 		return nil, httpapi.Internal("save provider token")
 	}

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -22,6 +23,7 @@ import (
 )
 
 func accountMux(h *Handler) *http.ServeMux {
+	h.Lock = &sync.Mutex{}
 	mux := http.NewServeMux()
 	h.Register(humago.New(mux, huma.DefaultConfig("test", "1")))
 	return mux
@@ -96,6 +98,58 @@ func TestConnectAccountRejectsUnsupportedHostsAndReportsField(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, res.Code)
 	require.Contains(t, res.Body.String(), "body.host")
 	require.Contains(t, res.Body.String(), "scheme")
+}
+
+func TestConcurrentConnectPreservesFirstToken(t *testing.T) {
+	dir := t.TempDir()
+	ready := false
+	bothValidating, releaseSecond := make(chan struct{}), make(chan struct{})
+	h := &Handler{
+		List: func() ([]Account, string) { return []Account{{Kind: "github", Host: "github.com", Ready: ready}}, dir },
+		Validate: func(_ context.Context, _, _, token string) (string, error) {
+			if token == "second" {
+				close(bothValidating)
+				<-releaseSecond
+			}
+			return token, nil
+		},
+		Connect: func(_ context.Context, _, _, _ string) error { ready = true; return nil },
+	}
+	mux := accountMux(h)
+	result := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		result <- accountRequest(t, mux, http.MethodPost, "/accounts", `{"kind":"github","host":"github.com","token":"second"}`)
+	}()
+	<-bothValidating
+	first := accountRequest(t, mux, http.MethodPost, "/accounts", `{"kind":"github","host":"github.com","token":"first"}`)
+	close(releaseSecond)
+	second := <-result
+	require.Equal(t, http.StatusOK, first.Code)
+	require.Equal(t, http.StatusConflict, second.Code)
+	data, err := os.ReadFile(filepath.Join(dir, "provider-tokens", "github-github.com.token"))
+	require.NoError(t, err)
+	require.Equal(t, "first", string(data))
+}
+
+func TestConnectHostsKeepSeparateTokenFiles(t *testing.T) {
+	dir := t.TempDir()
+	paths := map[string]string{}
+	h := &Handler{
+		List:     func() ([]Account, string) { return nil, dir },
+		Validate: func(context.Context, string, string, string) (string, error) { return "user", nil },
+		Connect:  func(_ context.Context, _, host, path string) error { paths[host] = path; return nil },
+	}
+	mux := accountMux(h)
+	for _, host := range []string{"git.example.org:123", "git.example.org_123"} {
+		res := accountRequest(t, mux, http.MethodPost, "/accounts", fmt.Sprintf(`{"kind":"forgejo","host":%q,"token":%q}`, host, host))
+		require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	}
+	require.NotEqual(t, paths["git.example.org:123"], paths["git.example.org_123"])
+	for host, path := range paths {
+		data, err := os.ReadFile(path)
+		require.NoError(t, err)
+		require.Equal(t, host, string(data))
+	}
 }
 
 func TestGitHubDeviceExchangeIsStateless(t *testing.T) {

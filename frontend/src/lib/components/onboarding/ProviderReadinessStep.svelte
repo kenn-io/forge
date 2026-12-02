@@ -22,15 +22,19 @@
   const ghReady = $derived(githubAccount(tooling).ready);
   const enterpriseHost = $derived(tooling?.gh?.host && tooling.gh.host.toLowerCase() !== "github.com" ? tooling.gh.host : "");
   const providers = repoImportProviders.filter((provider) => provider.id !== "bitbucket");
-  onMount(() => {
-    let active = true;
+  let active = true;
+  function refreshAccounts(): void {
     void listAccounts().then(({ accounts, githubSignIn: enabled }) => {
       if (!active) return;
       githubSignIn = enabled;
-      for (const account of accounts) {
-        if (account.ready) connected[`${account.kind}/${account.host}`] = { kind: account.kind, host: account.host, login: "" };
+      for (const account of accounts.filter((account) => account.ready)) {
+        const key = `${account.kind}/${account.host}`;
+        connected[key] = { kind: account.kind, host: account.host, login: connected[key]?.login || "" };
       }
     }).catch(() => {});
+  }
+  onMount(() => {
+    refreshAccounts();
     return () => { active = false; };
   });
 </script>
@@ -73,7 +77,7 @@
   </div>
   {#if retryError}<p role="alert">{retryError}</p>{/if}
   <div class="readiness-actions">
-    <Button disabled={retrying} onclick={() => onCheckAgain()}>Check again</Button>
+    <Button disabled={retrying} onclick={() => { refreshAccounts(); onCheckAgain(); }}>Check again</Button>
     {#if ghReady}<Button tone="info" surface="solid" onclick={onContinueGitHub}>Continue with GitHub</Button>{/if}
   </div>
 </div>

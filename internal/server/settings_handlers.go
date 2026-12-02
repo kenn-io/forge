@@ -212,8 +212,6 @@ func (s *Server) connectProviderAccount(ctx context.Context, kind, host, tokenPa
 	if s.cfgPath == "" || s.configreload.StartProviderHost == nil {
 		return httpapi.NotFound(httpapi.CodeSettingsUnavailable, "settings not available", nil)
 	}
-	s.configReloadMu.Lock()
-	defer s.configReloadMu.Unlock()
 	s.cfgMu.Lock()
 	previous := configreload.CloneReloadedConfig(s.cfg)
 	candidate := configreload.CloneReloadedConfig(s.cfg)

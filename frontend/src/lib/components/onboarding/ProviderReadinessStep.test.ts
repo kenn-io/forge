@@ -1,6 +1,12 @@
-import { fireEvent, render, screen } from "@testing-library/svelte";
-import { describe, expect, it, vi } from "vite-plus/test";
-import { listAccounts } from "../../api/generated/accounts/accounts.js";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
+import { tick } from "svelte";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import {
+  connectAccount,
+  exchangeGithubDevice,
+  listAccounts,
+  startGithubDevice,
+} from "../../api/generated/accounts/accounts.js";
 import ProviderReadinessStep from "./ProviderReadinessTestHarness.svelte";
 
 vi.mock("../../api/generated/accounts/accounts.js", () => ({
@@ -25,6 +31,103 @@ const tooling = {
 };
 
 describe("ProviderReadinessStep", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(listAccounts).mockResolvedValue({ accounts: [], githubSignIn: false });
+  });
+  it("refreshes a saved account after its host starts", async () => {
+    vi.mocked(listAccounts)
+      .mockResolvedValueOnce({ accounts: [], githubSignIn: false })
+      .mockResolvedValueOnce({
+        accounts: [{ kind: "forgejo", host: "code.example.org", ready: true }],
+        githubSignIn: false,
+      });
+    vi.mocked(connectAccount).mockResolvedValueOnce({
+      kind: "forgejo",
+      host: "code.example.org",
+      login: "user",
+      ready: false,
+    });
+    render(ProviderReadinessStep, { props: { ...callbacks, tooling } });
+    await waitFor(() => expect(listAccounts).toHaveBeenCalled());
+    const row = screen.getByText("Forgejo", { selector: "strong" }).closest('[role="listitem"]')!;
+    await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
+    await fireEvent.input(within(row).getByLabelText("Host"), { target: { value: "code.example.org" } });
+    await fireEvent.input(within(row).getByLabelText("Token"), { target: { value: "example-token" } });
+    await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
+    await within(row).findByRole("alert");
+    await fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    await within(row).findByRole("button", { name: "Choose repositories" });
+    expect(connectAccount).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a newly connected account when the initial account list arrives late", async () => {
+    let finishList: (value: Awaited<ReturnType<typeof listAccounts>>) => void = () => {};
+    vi.mocked(listAccounts).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishList = resolve;
+      }),
+    );
+    vi.mocked(connectAccount).mockResolvedValueOnce({
+      kind: "forgejo",
+      host: "code.example.org",
+      login: "user",
+      ready: true,
+    });
+    render(ProviderReadinessStep, { props: { ...callbacks, tooling } });
+    const row = screen.getByText("Forgejo", { selector: "strong" }).closest('[role="listitem"]')!;
+    await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
+    await fireEvent.input(within(row).getByLabelText("Host"), { target: { value: "code.example.org" } });
+    await fireEvent.input(within(row).getByLabelText("Token"), { target: { value: "example-token" } });
+    await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
+    await within(row).findByRole("button", { name: "Choose repositories" });
+    finishList({ accounts: [], githubSignIn: false });
+    await tick();
+    expect(within(row).getByText(/code.example.org/)).toBeTruthy();
+  });
+
+  it.each(["token", "device"])("continues after a saved GitHub %s connection becomes ready", async (method) => {
+    vi.mocked(listAccounts).mockResolvedValue({ accounts: [], githubSignIn: method === "device" });
+    vi.mocked(connectAccount).mockResolvedValueOnce({
+      kind: "github",
+      host: "github.com",
+      login: "user",
+      ready: false,
+    });
+    vi.mocked(startGithubDevice).mockResolvedValueOnce({
+      user_code: "ABCD",
+      verification_uri: "https://github.com/login/device",
+      device_code: "device",
+      interval: 1,
+      expires_in: 900,
+    });
+    vi.mocked(exchangeGithubDevice).mockResolvedValueOnce({ state: "connected", access_token: "example-token" });
+    const onCheckAgain = vi.fn();
+    const view = render(ProviderReadinessStep, { props: { ...callbacks, onCheckAgain, tooling } });
+    await waitFor(() => expect(listAccounts).toHaveBeenCalled());
+    const row = screen.getByText("GitHub", { selector: "strong" }).closest('[role="listitem"]')!;
+    await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
+    if (method === "device") {
+      await fireEvent.click(await within(row).findByRole("button", { name: "Sign in with GitHub" }));
+    } else {
+      await fireEvent.input(within(row).getByLabelText("Token"), { target: { value: "example-token" } });
+      await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
+    }
+    await within(row).findByRole("alert", {}, { timeout: 3000 });
+    vi.mocked(listAccounts).mockResolvedValueOnce({
+      accounts: [{ kind: "github", host: "github.com", ready: true }],
+      githubSignIn: method === "device",
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    expect(onCheckAgain).toHaveBeenCalledOnce();
+    await waitFor(() => expect(listAccounts).toHaveBeenCalledTimes(2));
+    await view.rerender({
+      ...callbacks,
+      onCheckAgain,
+      tooling: { ...tooling, gh: { available: true, authenticated: true, host: "github.com", user: "user" } },
+    });
+    expect(screen.getByRole("button", { name: "Continue with GitHub" })).toBeTruthy();
+  });
   it("lets a signed in GitHub user continue", () => {
     render(ProviderReadinessStep, {
       props: {

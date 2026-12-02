@@ -8,6 +8,7 @@ import {
   getIssueReferencedByPR,
   getIssueSearch,
   getIssueUnassigned,
+  getIssueWorkspace,
   getPullInvolvesMe,
   getPullSearch,
   getPullUnassigned,
@@ -16,6 +17,7 @@ import {
   setIssueReferencedByPR,
   setIssueSearch,
   setIssueUnassigned,
+  setIssueWorkspace,
   setPullInvolvesMe,
   setPullSearch,
   setPullUnassigned,
@@ -34,6 +36,7 @@ const setIssuesInvolvesMe = vi.hoisted(() => vi.fn());
 const setPullsUnassigned = vi.hoisted(() => vi.fn());
 const setIssuesUnassigned = vi.hoisted(() => vi.fn());
 const setIssuesReferencedByPR = vi.hoisted(() => vi.fn());
+const setIssuesWorkspace = vi.hoisted(() => vi.fn());
 const unsubscribeSync = vi.hoisted(() => vi.fn());
 const subscribeSyncComplete = vi.hoisted(() => vi.fn(() => unsubscribeSync));
 const pullListCapped = vi.hoisted(() => ({ state: undefined as SvelteMap<string, boolean> | undefined }));
@@ -55,6 +58,7 @@ vi.mock("../context.js", () => ({
       getInvolvesMe: getIssueInvolvesMe,
       getUnassigned: getIssueUnassigned,
       getReferencedByPR: getIssueReferencedByPR,
+      getWorkspace: getIssueWorkspace,
       canFilterReferencedByPR: () => true,
       getIssueSearchQuery: getIssueSearch,
       getHideBots: () => false,
@@ -85,6 +89,10 @@ vi.mock("../context.js", () => ({
       setReferencedByPR: (value: TriFilter) => {
         setIssuesReferencedByPR(value);
         setIssueReferencedByPR(value);
+      },
+      setWorkspace: (value: TriFilter) => {
+        setIssuesWorkspace(value);
+        setIssueWorkspace(value);
       },
       setIssueFilterState: vi.fn(),
       setIssueSearchQuery: (value: string | undefined) => {
@@ -181,6 +189,7 @@ describe("FocusListView search", () => {
     setPullsUnassigned.mockClear();
     setIssuesUnassigned.mockClear();
     setIssuesReferencedByPR.mockClear();
+    setIssuesWorkspace.mockClear();
     unsubscribeSync.mockClear();
     subscribeSyncComplete.mockClear();
     resetFocusListViewState();
@@ -449,6 +458,22 @@ describe("FocusListView search", () => {
     await fireEvent.click(screen.getByRole("combobox", { name: /Referenced by PR/ }));
     await fireEvent.click(screen.getByRole("option", { name: "No" }));
     expect(setIssuesReferencedByPR).toHaveBeenLastCalledWith("exclude");
+    expect(loadIssues).toHaveBeenCalledTimes(2);
+  });
+
+  it("filters issues by workspace", async () => {
+    render(FocusListView, { props: { listType: "issues", repo: "acme/one", phonePresentation: true } });
+    await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    loadIssues.mockClear();
+
+    await fireEvent.click(screen.getByRole("combobox", { name: /Has workspace/ }));
+    await fireEvent.click(screen.getByRole("option", { name: "Yes" }));
+    expect(setIssuesWorkspace).toHaveBeenLastCalledWith("require");
+    expect(loadIssues).toHaveBeenCalledTimes(1);
+
+    await fireEvent.click(screen.getByRole("combobox", { name: /Has workspace/ }));
+    await fireEvent.click(screen.getByRole("option", { name: "No" }));
+    expect(setIssuesWorkspace).toHaveBeenLastCalledWith("exclude");
     expect(loadIssues).toHaveBeenCalledTimes(2);
   });
 });

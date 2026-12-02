@@ -709,6 +709,7 @@ describe("createIssuesStore", () => {
     store.setInvolvesMe("exclude");
     store.setUnassigned("exclude");
     store.setReferencedByPR("exclude");
+    store.setWorkspace("exclude");
     store.loadIssues();
     await vi.waitFor(() => expect(store.isIssuesLoading()).toBe(false));
 
@@ -717,15 +718,38 @@ describe("createIssuesStore", () => {
     expect(localStorage.getItem(issuePRReferenceFilterStorageKey())).toBe("0");
     const query = (get.mock.calls.at(-1) as unknown as [string, { params: { query: Record<string, unknown> } }])[1]
       .params.query;
-    expect(query).toMatchObject({ not_involves_me: true, assigned: true, not_referenced_by_pr: true });
+    expect(query).toMatchObject({
+      not_involves_me: true,
+      assigned: true,
+      not_referenced_by_pr: true,
+      no_workspace: true,
+    });
     expect(query).not.toHaveProperty("involves_me");
     expect(query).not.toHaveProperty("unassigned");
     expect(query).not.toHaveProperty("referenced_by_pr");
+    expect(query).not.toHaveProperty("has_workspace");
 
     const reloaded = createIssuesStore(options);
     expect(reloaded.getInvolvesMe()).toBe("exclude");
     expect(reloaded.getUnassigned()).toBe("exclude");
     expect(reloaded.getReferencedByPR()).toBe("exclude");
+    expect(reloaded.getWorkspace()).toBe("exclude");
+  });
+
+  it("persists and sends the Has workspace filter", async () => {
+    const get = vi.fn(async () => ({ data: [], error: undefined }));
+    const options = { client: { GET: get } as unknown as GeneratedClient };
+    const store = createIssuesStore(options);
+
+    store.setWorkspace("require");
+    store.loadIssues();
+    await vi.waitFor(() => expect(store.isIssuesLoading()).toBe(false));
+
+    const query = (get.mock.calls.at(-1) as unknown as [string, { params: { query: Record<string, unknown> } }])[1]
+      .params.query;
+    expect(query).toMatchObject({ has_workspace: true });
+    expect(query).not.toHaveProperty("no_workspace");
+    expect(createIssuesStore(options).getWorkspace()).toBe("require");
   });
 
   it("keeps the preference dormant in an unsupported provider scope", async () => {

@@ -1072,6 +1072,11 @@ type ListIssuesOpts struct {
 	ExcludeLabels []string
 	// HideBots drops issues a bot account opened.
 	HideBots bool
+	// HasWorkspace and NoWorkspace keep issues with or without their own workspace on this
+	// server, which WorkspaceItems names.
+	HasWorkspace   bool
+	NoWorkspace    bool
+	WorkspaceItems []RepoItemNumber
 }
 
 type Notification struct {

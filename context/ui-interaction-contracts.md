@@ -49,7 +49,8 @@ for backend runtime rules.
 - Condition filters (`Involves me`, `Unassigned`, `Draft`, `Approved`, `Merge
   conflicts`, `Merge queued`, `Has workspace`, `From fork`, `Roborev findings`,
   `Bots`) are three-state (off/required/excluded) via `tri-filter.ts` (pick-one
-  sections like CI stay two-state). `Labels` is a three-state flyout whose
+  sections like CI stay two-state). `Has workspace` is a shared PR and issue
+  filter, so Activity applies it to both. `Labels` is a three-state flyout whose
   choices stay anchored to the pre-label list scope. PR list filters (state,
   starred, attributes, labels, `Involves me`, and `Unassigned`) persist
   browser-locally (`pulls.svelte.ts::PULL_FILTERS_STORAGE_KEY`).

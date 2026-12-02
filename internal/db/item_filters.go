@@ -78,6 +78,12 @@ type ActivityItemFilters struct {
 	// does or does not reference; other activity passes.
 	ReferencedByPR    bool
 	NotReferencedByPR bool
+	// HasWorkspace and NoWorkspace keep only issue activity on issues with or without their own
+	// workspace, which WorkspaceIssues names; other activity passes. Pull request activity
+	// follows the has_workspace and no_workspace pull request attributes instead.
+	HasWorkspace    bool
+	NoWorkspace     bool
+	WorkspaceIssues []RepoItemNumber
 }
 
 // clauses returns the conditions over an activity row's repo_id, item_type, and item_number.
@@ -106,6 +112,18 @@ func (f ActivityItemFilters) clauses(args *[]any) []string {
 	}
 	if f.NotReferencedByPR {
 		clauses = append(clauses, notCondition(activityIssueMatches("FROM forge_issues i WHERE "+referencedByPRCondition("i"))))
+	}
+	if f.HasWorkspace || f.NoWorkspace {
+		items := f.WorkspaceIssues
+		if items == nil {
+			items = []RepoItemNumber{}
+		}
+		matches := activityIssueMatches("FROM forge_issues i WHERE " + repoItemCondition("i", items, args))
+		if f.HasWorkspace {
+			clauses = append(clauses, "(item_type != 'issue' OR "+matches+")")
+		} else {
+			clauses = append(clauses, notCondition(matches))
+		}
 	}
 	return clauses
 }

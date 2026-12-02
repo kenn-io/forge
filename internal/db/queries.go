@@ -3495,7 +3495,7 @@ func (d *DB) listIssues(ctx context.Context, q queryer, opts ListIssuesOpts) ([]
 
 	pageAll := len(opts.AllowedRepoIDs) > 0 && state != "open" && len(opts.RepoFilters) == 0 &&
 		opts.Items == nil && opts.Numbers == nil && !opts.Starred && opts.Assignee == "" && !opts.ReferencedByPR && !opts.NotReferencedByPR && len(opts.Labels) == 0 && opts.ViewerLogins == nil &&
-		len(opts.WorkspaceActivity) == 0
+		!opts.HasWorkspace && !opts.NoWorkspace && len(opts.WorkspaceActivity) == 0
 	allowedRepoCondIndex := len(conds)
 	if cond := repoIDCondition("i.repo_id", opts.AllowedRepoIDs, &args); cond != "" {
 		conds = append(conds, cond)
@@ -3576,6 +3576,17 @@ func (d *DB) listIssues(ctx context.Context, q queryer, opts ListIssuesOpts) ([]
 	}
 	if opts.NotReferencedByPR {
 		conds = append(conds, "NOT "+referencedByPRCondition("i"))
+	}
+	if opts.HasWorkspace || opts.NoWorkspace {
+		items := opts.WorkspaceItems
+		if items == nil {
+			items = []RepoItemNumber{}
+		}
+		if opts.HasWorkspace {
+			conds = append(conds, repoItemCondition("i", items, &args))
+		} else {
+			conds = append(conds, notCondition(repoItemCondition("i", items, &args)))
+		}
 	}
 	conds = append(conds, labelFilterConditions(ItemTypeIssue, "i.id", opts.Labels, opts.ExcludeLabels, &args)...)
 	if opts.HideBots {

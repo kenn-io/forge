@@ -3,6 +3,7 @@ package issueapi
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"sync"
 
 	"go.kenn.io/forge/internal/db"
@@ -40,6 +41,9 @@ type ListQuery struct {
 	Labels            []string
 	ExcludeLabels     []string
 	HideBots          bool
+	// HasWorkspace and NoWorkspace keep issues with or without their own workspace on this server.
+	HasWorkspace bool
+	NoWorkspace  bool
 }
 
 type ItemIdentity struct {
@@ -56,10 +60,23 @@ func (s *Handler) ListService(ctx context.Context, req ListQuery) ([]IssueRespon
 	var rows []IssueResponse
 	var err error
 	if s.providerSource != nil {
+		// The hub cannot see this server's workspaces, so has_workspace and no_workspace
+		// apply to its rows here, after its limit.
+		hasWorkspace, noWorkspace := req.HasWorkspace && !req.NoWorkspace, req.NoWorkspace && !req.HasWorkspace
+		req.HasWorkspace, req.NoWorkspace = false, false
 		rows, err = s.providerSource.ListIssues(ctx, req)
-	} else {
-		rows, err = s.ListProviderService(ctx, req)
+		if err != nil {
+			return nil, err
+		}
+		rows, err = s.overlayLocalWorkspaces(rows, subjects)
+		if err != nil || (!hasWorkspace && !noWorkspace) {
+			return rows, err
+		}
+		return slices.DeleteFunc(rows, func(row IssueResponse) bool {
+			return (row.Workspace != nil) != hasWorkspace
+		}), nil
 	}
+	rows, err = s.ListProviderService(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -75,6 +92,7 @@ func (s *Handler) ListProviderService(
 		InvolvesMe: req.InvolvesMe, Unassigned: req.Unassigned, ReferencedByPR: req.ReferencedByPR,
 		NotInvolvesMe: req.NotInvolvesMe, Assigned: req.Assigned, NotReferencedByPR: req.NotReferencedByPR,
 		Labels: req.Labels, ExcludeLabels: req.ExcludeLabels, HideBots: req.HideBots,
+		HasWorkspace: req.HasWorkspace, NoWorkspace: req.NoWorkspace,
 		Numbers: req.Numbers, Q: req.Text, Semantic: req.Semantic, Assignee: req.Assignee, Limit: req.Limit, Offset: req.Offset,
 	}, nil)
 	if err != nil {

@@ -51,6 +51,8 @@ type listIssuesInput struct {
 	Labels            []string `query:"labels,explode" doc:"Only include issues carrying every named label. Names match without case across repositories; applied before pagination."`
 	ExcludeLabels     []string `query:"exclude_labels,explode" doc:"Drop issues carrying any named label. Names match without case across repositories; applied before pagination."`
 	HideBots          bool     `query:"hide_bots" doc:"Drop issues a bot account opened: a -bot login suffix on any provider, [bot] on GitHub, and project or group access token users on GitLab."`
+	HasWorkspace      bool     `query:"has_workspace" doc:"Only include issues with their own workspace on this server. With no_workspace, neither filter applies."`
+	NoWorkspace       bool     `query:"no_workspace" doc:"Only include issues without their own workspace on this server. With has_workspace, neither filter applies."`
 }
 
 type listIssuesOutput = httpapi.BodyOutput[[]IssueResponse]

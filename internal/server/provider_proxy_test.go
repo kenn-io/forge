@@ -26,6 +26,7 @@ import (
 	"go.kenn.io/forge/internal/mcpserver"
 	"go.kenn.io/forge/internal/providerplane"
 	"go.kenn.io/forge/internal/server/httpapi"
+	"go.kenn.io/forge/internal/server/issueapi"
 	"go.kenn.io/forge/internal/server/itemapi"
 	"go.kenn.io/forge/internal/server/pullapi"
 	"go.kenn.io/forge/internal/server/routepolicy"
@@ -1596,14 +1597,27 @@ func TestSpokeForwardsListFiltersToHub(t *testing.T) {
 	assert.Equal("Bug", query.Get("labels"))
 	assert.Equal("wontfix", query.Get("exclude_labels"))
 	assert.Equal("true", query.Get("hide_bots"))
+	var issues []issueapi.IssueResponse
+	query = get("/api/v1/issues?has_workspace=true", &issues)
+	assert.False(query.Has("has_workspace"), "the hub cannot see the spoke's workspaces")
+	assert.Empty(issues, "the spoke has no workspace for the hub's issue")
+	query = get("/api/v1/issues?no_workspace=true", &issues)
+	assert.False(query.Has("no_workspace"))
+	require.Len(issues, 1)
+	assert.Equal(10, issues[0].Number)
 
 	var activity itemapi.ActivityResponse
-	get("/api/v1/activity?attributes=has_workspace", &activity)
-	parents := []string{}
-	for _, subject := range activity.ItemActivity {
-		parents = append(parents, subject.ItemType+":"+strconv.Itoa(subject.ItemNumber))
+	parents := func() []string {
+		out := []string{}
+		for _, subject := range activity.ItemActivity {
+			out = append(out, subject.ItemType+":"+strconv.Itoa(subject.ItemNumber))
+		}
+		return out
 	}
-	assert.Equal([]string{"issue:10"}, parents, "the spoke has no workspace for any pull request, and issues pass")
+	get("/api/v1/activity?attributes=has_workspace", &activity)
+	assert.Empty(parents(), "the spoke has no workspace for any pull request or issue")
+	get("/api/v1/activity?attributes=no_workspace", &activity)
+	assert.Contains(parents(), "issue:10", "an issue without a workspace passes no_workspace")
 
 	query = get("/api/v1/activity?attributes=not_fork,has_workspace&labels=Bug&exclude_labels=wontfix"+
 		"&hide_bot_authored_issues=true&starred=true&referenced_by_pr=true", nil)

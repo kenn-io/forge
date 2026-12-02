@@ -47,6 +47,7 @@ import type { TriFilter } from "../utils/tri-filter.js";
 import { readInvolvesMeFilter, writeInvolvesMeFilter } from "./involves-me-filter.js";
 import { readUnassignedFilter, writeUnassignedFilter } from "./unassigned-filter.js";
 import { readIssuePRReferenceFilter, writeIssuePRReferenceFilter } from "./issue-pr-reference-filter.js";
+import { readIssueWorkspaceFilter, writeIssueWorkspaceFilter } from "./issue-workspace-filter.js";
 import { createRecentDetails } from "./recent-details.js";
 import { repoIdentityKey } from "../utils/repo-label.js";
 import { cycleLabelFilter as cycleLabel, labelFilterParams, type LabelFilters } from "../utils/label-filter.js";
@@ -171,6 +172,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
   let involvesMe = $state(readInvolvesMeFilter("issues"));
   let unassigned = $state(readUnassignedFilter("issues"));
   let referencedByPR = $state(readIssuePRReferenceFilter());
+  let workspace = $state(readIssueWorkspaceFilter());
   let filterState = $state<string>("open");
   let searchQuery = $state<string | undefined>(undefined);
   let selectedIssue = $state<IssueSelection | null>(null);
@@ -285,6 +287,9 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
   }
   function getReferencedByPR(): TriFilter {
     return referencedByPR;
+  }
+  function getWorkspace(): TriFilter {
+    return workspace;
   }
   function canFilterReferencedByPR(): boolean {
     return supportsIssuePRReferences();
@@ -412,6 +417,10 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
     referencedByPR = value;
     writeIssuePRReferenceFilter(value);
   }
+  function setWorkspace(value: TriFilter): void {
+    workspace = value;
+    writeIssueWorkspaceFilter(value);
+  }
   const emptySearch = searchEmptyReporter(runtime);
   function setIssueSearchQuery(q: string | undefined): void {
     searchQuery = q;
@@ -487,6 +496,8 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
       ...(referencedByPR === "require" && canFilterReferencedByPR() && { referenced_by_pr: true }),
       ...(referencedByPR === "exclude" && canFilterReferencedByPR() && { not_referenced_by_pr: true }),
       ...(hideBots && { hide_bots: true }),
+      ...(workspace === "require" && { has_workspace: true }),
+      ...(workspace === "exclude" && { no_workspace: true }),
       ...labelFilterParams(labelFilters),
       ...(searchQuery !== undefined && { q: searchQuery }),
       ...params,
@@ -2225,6 +2236,8 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
     setUnassigned,
     getReferencedByPR,
     setReferencedByPR,
+    getWorkspace,
+    setWorkspace,
     canFilterReferencedByPR,
     getIssueSearchQuery,
     setIssueSearchQuery,

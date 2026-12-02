@@ -3728,7 +3728,7 @@ describe("buildActivityFilterTypes", () => {
     expect(buildActivityFilterTypes(allItemTypes, allEvents, false)).toEqual([]);
   });
 
-  it("drops default-branch commits but keeps PR commits when Commits is deselected", () => {
+  it("drops default-branch and PR commits when Commits is deselected", () => {
     const enabled = new Set(["comment", "review", "force_push"]);
     expect(buildActivityFilterTypes(allItemTypes, enabled, false)).toEqual([
       "new_pr",
@@ -3736,7 +3736,6 @@ describe("buildActivityFilterTypes", () => {
       "default_branch_force_push",
       "comment",
       "review",
-      "commit",
       "force_push",
       "notification",
     ]);
@@ -3797,26 +3796,20 @@ describe("buildActivityFilterTypes", () => {
   });
 
   it("gates issue opening rows on comments, the only issue timeline event", () => {
-    expect(buildActivityFilterTypes(allItemTypes, new Set(["review"]), true, false)).toEqual([
-      "new_pr",
-      "review",
-      "commit",
-    ]);
+    expect(buildActivityFilterTypes(allItemTypes, new Set(["review"]), true, false)).toEqual(["new_pr", "review"]);
     expect(buildActivityFilterTypes(allItemTypes, new Set(["force_push"]), true, false)).toEqual([
       "new_pr",
-      "commit",
       "force_push",
     ]);
     expect(buildActivityFilterTypes(allItemTypes, new Set(["comment"]), true, false)).toEqual([
       "new_pr",
       "new_issue",
       "comment",
-      "commit",
     ]);
   });
 
-  it("keeps PR commits when every top-level event filter is deselected", () => {
-    expect(buildActivityFilterTypes(allItemTypes, new Set(), false, true)).toEqual(["commit", "notification"]);
+  it("keeps only notifications when every event filter is deselected", () => {
+    expect(buildActivityFilterTypes(allItemTypes, new Set(), false, true)).toEqual(["notification"]);
   });
 
   it("does not include opening events when only default-branch commits are selected", () => {
@@ -3832,13 +3825,13 @@ describe("buildActivityFilterTypes", () => {
       name: "notifications off",
       itemTypes: allItemTypes,
       showNotifications: false,
-      expected: ["commit"],
+      expected: ["none"],
     },
     {
       name: "pull requests only",
       itemTypes: new Set<"pr" | "issue">(["pr"]),
       showNotifications: true,
-      expected: ["commit", "notification"],
+      expected: ["notification"],
     },
     {
       name: "issues only with notifications",
@@ -3900,7 +3893,7 @@ describe("activity store URL hydration", () => {
     expect(new URLSearchParams(window.location.search).has("author")).toBe(false);
   });
 
-  it("restores mandatory PR commits without re-enabling default-branch commits", () => {
+  it("restores deselected Commits without re-enabling default-branch or PR commits", () => {
     window.history.replaceState(null, "", "/?event_types=comment,review,force_push");
     const s = makeStore();
     s.initializeFromMount();
@@ -3910,7 +3903,6 @@ describe("activity store URL hydration", () => {
       "default_branch_force_push",
       "comment",
       "review",
-      "commit",
       "force_push",
       "notification",
     ]);
@@ -3999,7 +3991,7 @@ describe("activity store URL hydration", () => {
       itemTypes: "pr",
       eventTypes: "comment",
       expected: ["pr"],
-      filterTypes: ["new_pr", "comment", "commit", "notification"],
+      filterTypes: ["new_pr", "comment", "notification"],
     },
     {
       name: "issues only",
@@ -4035,7 +4027,7 @@ describe("activity store URL hydration", () => {
 
     expect([...first.getEnabledItemTypes()]).toEqual(DEFAULT_ACTIVITY_ITEM_TYPES);
     expect([...first.getEnabledEvents()]).toEqual([]);
-    expect(first.getActivityFilterTypes()).toEqual(["commit", "notification"]);
+    expect(first.getActivityFilterTypes()).toEqual(["notification"]);
     const normalized = new URLSearchParams(window.location.search);
     expect(normalized.has("item_types")).toBe(false);
     expect(normalized.get("event_types")).toBe("none");
@@ -4045,7 +4037,7 @@ describe("activity store URL hydration", () => {
     fresh.initializeFromMount();
     expect([...fresh.getEnabledItemTypes()]).toEqual(DEFAULT_ACTIVITY_ITEM_TYPES);
     expect([...fresh.getEnabledEvents()]).toEqual([]);
-    expect(fresh.getActivityFilterTypes()).toEqual(["commit", "notification"]);
+    expect(fresh.getActivityFilterTypes()).toEqual(["notification"]);
   });
 
   it("round trips item scope independently from the default-branch commit toggle", () => {

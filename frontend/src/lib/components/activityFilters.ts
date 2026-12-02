@@ -39,7 +39,9 @@ import {
   type FilterSection,
   type IssueFilterTarget,
   type PullFilterTarget,
+  withWorkspaceFilter,
 } from "./shared/list-filter-menus.js";
+import type { TriFilter } from "../utils/tri-filter.js";
 
 const EVENT_OPTIONS = [
   { value: "comment", label: "Comments", color: "var(--accent-amber)" },
@@ -151,6 +153,11 @@ export function activityFilterMenu({
     starred: { get: activity.getStarred, set: activity.setStarred },
     involvesMe: { get: activity.getInvolvesMe, set: activity.setInvolvesMe },
     unassigned: { get: activity.getUnassigned, set: activity.setUnassigned },
+    // Kept with the PR attributes on the wire; the server and the browser apply it to issues too.
+    workspace: {
+      get: () => triFilterInSelection(getAttributes(), "has_workspace", "no_workspace"),
+      set: (value: TriFilter) => setAttributes(withWorkspaceFilter(getAttributes(), value)),
+    },
     labels: { filters: activity.getLabelFilters(), clear: activity.clearLabelFilters, menu: labelMenu },
     attributes: {
       get: getAttributes,
@@ -335,8 +342,8 @@ interface ActivityRowFacts {
  * arrive through live updates or workspace activity obey them, and applies
  * the ones only the browser can match (Has workspace, From fork). Labels are
  * left to the server, which matches them with full Unicode case folding. Desktop and
- * phone Activity both call these. Pull request conditions leave issue and
- * repository rows alone.
+ * phone Activity both call these. Has workspace applies to pull requests and
+ * issues; the other pull request conditions leave issue and repository rows alone.
  */
 function activityRowVisible(activity: ActivityStore, row: ActivityRowFacts): boolean {
   if (!isActivityItemTypeEnabled(row.itemType, activity.getEnabledItemTypes())) return false;
@@ -344,13 +351,13 @@ function activityRowVisible(activity: ActivityStore, row: ActivityRowFacts): boo
   if (state !== "all" && row.closedOrMerged !== (state === "closed")) return false;
   const bots = activity.getBots();
   if (bots !== undefined && isBotAuthor(row.author) !== (bots === "require")) return false;
-  if (row.itemType === "issue") {
-    return !(activity.getHideBotAuthoredIssues() && isBotAccount(row.itemAuthor, row.provider));
-  }
-  if (row.itemType !== "pr") return true;
+  if (row.itemType !== "pr" && row.itemType !== "issue") return true;
   const filters = activity.getPullAttributeFilters();
   const workspace = triFilterInSelection(filters, "has_workspace", "no_workspace");
   if (workspace !== undefined && row.hasWorkspace !== (workspace === "require")) return false;
+  if (row.itemType === "issue") {
+    return !(activity.getHideBotAuthoredIssues() && isBotAccount(row.itemAuthor, row.provider));
+  }
   const fork = triFilterInSelection(filters, "fork", "not_fork");
   if (fork !== undefined && (row.headRepoKind === "fork") !== (fork === "require")) return false;
   return true;

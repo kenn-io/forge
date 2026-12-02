@@ -2,6 +2,7 @@ package gitealike
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -90,23 +91,42 @@ func TestRetryAfterTransportReturns429WhenWaitOutlastsDeadline(t *testing.T) {
 	assert.Less(t, time.Since(start), time.Second)
 }
 
+// cancelOnClose cancels once the transport closes the 429 body, which it does
+// right before it starts waiting.
+type cancelOnClose struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (b cancelOnClose) Close() error {
+	err := b.ReadCloser.Close()
+	b.cancel()
+	return err
+}
+
+type cancelOnCloseTransport struct {
+	cancel context.CancelFunc
+}
+
+func (t cancelOnCloseTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := http.DefaultTransport.RoundTrip(req)
+	if err == nil {
+		resp.Body = cancelOnClose{ReadCloser: resp.Body, cancel: t.cancel}
+	}
+	return resp, err
+}
+
 func TestRetryAfterTransportStopsWaitingWhenCanceled(t *testing.T) {
 	var requests atomic.Int32
-	received := make(chan struct{}, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requests.Add(1)
 		w.Header().Set("Retry-After", "30")
 		w.WriteHeader(http.StatusTooManyRequests)
-		received <- struct{}{}
 	}))
 	defer server.Close()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	go func() {
-		<-received
-		cancel()
-	}()
-	client := &http.Client{Transport: &RetryAfterTransport{}}
+	client := &http.Client{Transport: &RetryAfterTransport{Base: cancelOnCloseTransport{cancel: cancel}}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL, nil)
 	require.NoError(t, err)
 

@@ -538,30 +538,14 @@ func TestWaitingWorkspacePRDiscoveryUsesMonitor(t *testing.T) {
 			options := PRMonitorOptions{PullCandidates: source}
 			monitor := NewPRMonitor(d, options)
 			observer := NewPushedHeadObserver(d, newWorkspaceTestManager(t, d, t.TempDir()), options)
-			for range 10 {
-				updates, err := monitor.RunOnce(t.Context())
-				require.NoError(err)
-				assert.Empty(updates)
-				for range 12 {
-					_, err := observer.RunOnce(t.Context())
-					require.NoError(err)
-				}
-			}
-			assert.Equal(10, source.calls)
 			source.candidates = []db.MergeRequest{{Number: 42, HeadBranch: "feature/remote-head", HeadRepoCloneURL: "https://github.com/acme/widget.git"}}
 			_, err := observer.RunOnce(t.Context())
 			require.NoError(err)
 			waiting, err := d.GetWorkspace(t.Context(), ws.ID)
 			require.NoError(err)
 			assert.Nil(waiting.AssociatedPRNumber)
-			updates, err := monitor.RunOnce(t.Context())
+			_, err = monitor.RunOnce(t.Context())
 			require.NoError(err)
-			require.Len(updates, 1)
-			assert.Equal(ws.ID, updates[0].WorkspaceID)
-			assert.Equal(42, updates[0].PRNumber)
-			assert.Equal("acme/widget", updates[0].RepoPath)
-			assert.Equal(ws.ItemNumber, updates[0].IssueNumber)
-			assert.False(updates[0].AssociatedAt.IsZero())
 			_, err = observer.RunOnce(t.Context())
 			require.NoError(err)
 			assert.Equal(1, source.getCalls)

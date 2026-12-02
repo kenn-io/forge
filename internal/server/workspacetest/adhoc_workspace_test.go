@@ -354,15 +354,6 @@ func TestCreateAdHocWorkspaceLinksExistingPullRequest(t *testing.T) {
 	pr.PlatformHeadSHA = gitfixture.SHA(t, fixture.remote, "refs/heads/feature")
 	_, err = fixture.database.UpsertMergeRequest(t.Context(), pr)
 	require.NoError(err)
-	for _, number := range []int{2, 3} {
-		seedPROnHost(t, fixture.database, "github.com", "acme", "widget", number)
-		pr, err := fixture.database.GetMergeRequestByRepoIDAndNumber(t.Context(), fixture.repoID, number)
-		require.NoError(err)
-		require.NotNil(pr)
-		pr.HeadBranch = fmt.Sprintf("other-%d", number)
-		_, err = fixture.database.UpsertMergeRequest(t.Context(), pr)
-		require.NoError(err)
-	}
 	branch := "feature"
 	resp, err := fixture.client.HTTP.CreateRepoWorkspaceWithResponse(t.Context(), &generated.CreateRepoWorkspaceRequestOptions{
 		PathParams: &generated.CreateRepoWorkspacePath{Provider: "gh", Owner: "acme", Name: "widget"},

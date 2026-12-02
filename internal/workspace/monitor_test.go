@@ -379,8 +379,12 @@ func TestPRMonitorRefreshWorkspaceAssociationAssociatesKataTask(t *testing.T) {
 	update, changed, err := monitor.RefreshWorkspaceAssociation(ctx, "ws-kata")
 	require.NoError(err)
 	assert.True(changed)
-	assert.Equal("ws-kata", update.WorkspaceID)
-	assert.Equal(42, update.PRNumber)
+	assert.False(update.AssociatedAt.IsZero())
+	assert.Equal(WorkspacePRAssociation{
+		WorkspaceID: "ws-kata", Provider: platform.Kind("github"), PlatformHost: "github.com",
+		RepoPath: "acme/widget", Owner: "acme", Name: "widget", PRNumber: 42,
+		AssociatedAt: update.AssociatedAt,
+	}, update)
 
 	ws, err := d.GetWorkspace(ctx, "ws-kata")
 	require.NoError(err)

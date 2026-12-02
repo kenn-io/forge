@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -602,7 +603,13 @@ type limitedPullSource struct {
 
 func (s *limitedPullSource) ListPulls(_ context.Context, q ListQuery) ([]MergeRequestResponse, error) {
 	s.queries = append(s.queries, q)
-	rows := s.rows[min(q.Offset, len(s.rows)):]
+	var rows []MergeRequestResponse
+	for _, row := range s.rows {
+		if len(q.Numbers) == 0 || slices.Contains(q.Numbers, int64(row.Number)) {
+			rows = append(rows, row)
+		}
+	}
+	rows = rows[min(q.Offset, len(rows)):]
 	if q.Limit > 0 && q.Limit < len(rows) {
 		rows = rows[:q.Limit]
 	}
@@ -656,6 +663,51 @@ func TestSpokeTitleAndWorkspaceFilterBeforeLimit(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSpokeTitleWithWorkspaceNumbers(t *testing.T) {
+	repo := httpapi.RepoRefResponse{Provider: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(1001)}
+	otherRepo := httpapi.RepoRefResponse{Provider: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(1002)}
+	key := db.WorkspaceSubjectKey{RepoID: 7, ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: 405}
+	subjects := map[db.WorkspaceSubjectKey]workspaceapi.SubjectActivity{
+		key: {Subject: db.WorkspaceSubjectMetadata{Key: key, Platform: "github", PlatformHost: "github.com", RepoKey: repo.Key}, Workspace: workspaceapi.WorkspaceRef{ID: "workspace", Status: "ready"}},
+	}
+	source := &limitedPullSource{}
+	for i := 1; i <= 405; i++ {
+		source.rows = append(source.rows, MergeRequestResponse{Number: i, Repo: repo, Title: "matching title"})
+	}
+	source.rows = append(source.rows, MergeRequestResponse{Number: 405, Repo: otherRepo, Title: "matching title"})
+	h := New(Deps{ProviderSource: source, WorkspaceSubjects: func(context.Context) (workspaceapi.WorkspaceSubjectSnapshot, error) {
+		return workspaceapi.WorkspaceSubjectSnapshot{Subjects: subjects}, nil
+	}})
+	for _, tc := range []struct {
+		name    string
+		numbers []int64
+		want    int
+		calls   int
+	}{
+		{"all", nil, 1, 1},
+		{"intersection", []int64{1, 405}, 1, 1},
+		{"no intersection", []int64{1}, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source.queries = nil
+			rows, err := h.ListService(t.Context(), ListQuery{Attributes: "has_workspace", TitleContains: "matching", Limit: 10, Numbers: tc.numbers})
+			require.NoError(t, err)
+			require.Len(t, rows, tc.want)
+			require.Len(t, source.queries, tc.calls)
+			if tc.want > 0 {
+				require.Equal(t, repo, rows[0].Repo)
+				require.Equal(t, []int64{405}, source.queries[0].Numbers)
+			}
+		})
+	}
+	clear(subjects)
+	source.queries = nil
+	rows, err := h.ListService(t.Context(), ListQuery{Attributes: "has_workspace", TitleContains: "matching", Limit: 10})
+	require.NoError(t, err)
+	require.Empty(t, rows)
+	require.Empty(t, source.queries)
 }
 
 func TestListPullsTitleContainsBeforeLimit(t *testing.T) {

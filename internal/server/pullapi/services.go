@@ -106,6 +106,26 @@ func (s *Handler) ListService(ctx context.Context, req ListQuery) ([]MergeReques
 			return slices.Contains(workspaceAttributes, attribute)
 		}
 		if len(workspaceAttributes) > 0 && req.Limit > 0 && req.TitleContains != "" {
+			if slices.Contains(workspaceAttributes, "has_workspace") && !slices.Contains(workspaceAttributes, "no_workspace") {
+				snapshot, err := subjects()
+				if err != nil {
+					return nil, httpapi.Internal("load workspace activity failed")
+				}
+				numbers := make(map[int64]struct{})
+				for identity := range pullWorkspaceOverlays(snapshot) {
+					number := int64(identity.ItemNumber)
+					if len(req.Numbers) == 0 || slices.Contains(req.Numbers, number) {
+						numbers[number] = struct{}{}
+					}
+				}
+				if len(numbers) == 0 {
+					return nil, nil
+				}
+				req.Numbers = make([]int64, 0, len(numbers))
+				for number := range numbers {
+					req.Numbers = append(req.Numbers, number)
+				}
+			}
 			limit, skip := req.Limit, max(req.Offset, 0)
 			req.Limit, req.Offset = 200, 0
 			var matches []MergeRequestResponse

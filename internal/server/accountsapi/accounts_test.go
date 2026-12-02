@@ -214,14 +214,11 @@ func TestConnectAccountReplacesStoredCredential(t *testing.T) {
 
 func TestConcurrentConnectSerializesTokenReplacement(t *testing.T) {
 	dir := t.TempDir()
-	ready := false
 	firstStarted, releaseFirst, secondValidated := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	defer close(releaseFirst)
 	var connects atomic.Int32
 	h := &Handler{
-		List: func(string, string) ([]Account, string) {
-			return []Account{{Kind: "github", Host: "github.com", Ready: ready, Credential: ready}}, dir
-		},
+		List: func(string, string) ([]Account, string) { return nil, dir },
 		Validate: func(_ context.Context, _, _, token string) (string, error) {
 			if token == "second" {
 				close(secondValidated)
@@ -232,7 +229,6 @@ func TestConcurrentConnectSerializesTokenReplacement(t *testing.T) {
 			if connects.Add(1) == 1 {
 				close(firstStarted)
 				<-releaseFirst
-				ready = true
 			}
 			return false, nil
 		},

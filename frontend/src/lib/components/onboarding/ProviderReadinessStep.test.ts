@@ -136,6 +136,54 @@ describe("ProviderReadinessStep", () => {
     expect(within(row).getByText(/code.example.org/)).toBeTruthy();
   });
 
+  it("connects a second Forgejo host", async () => {
+    vi.mocked(listAccounts).mockResolvedValueOnce({
+      accounts: [{ kind: "forgejo", host: "one.example.org", ready: true, credential: true }],
+      githubSignIn: false,
+    });
+    vi.mocked(connectAccount).mockResolvedValueOnce({
+      kind: "forgejo",
+      host: "two.example.org",
+      login: "user",
+      ready: true,
+      restartRequired: false,
+    });
+    render(ProviderReadinessStep, { props: { ...callbacks, tooling } });
+    const row = screen.getByText("Forgejo", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
+    await fireEvent.click(await within(row).findByRole("button", { name: "Add host" }));
+    expect((within(row).getByLabelText("Host") as HTMLInputElement).value).toBe("");
+    await fireEvent.input(within(row).getByLabelText("Host"), { target: { value: "two.example.org" } });
+    await fireEvent.input(within(row).getByLabelText("Token"), { target: { value: "example-token" } });
+    await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
+    expect(await within(row).findByText(/two\.example\.org/)).toBeTruthy();
+    expect(within(row).getByText(/one\.example\.org/)).toBeTruthy();
+    expect(within(row).getAllByRole("button", { name: "Choose repositories" })).toHaveLength(2);
+    expect(connectAccount).toHaveBeenCalledWith(
+      { kind: "forgejo", host: "two.example.org", token: "example-token" },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+  });
+
+  it("keeps restart guidance after another provider connects", async () => {
+    vi.mocked(connectAccount)
+      .mockResolvedValueOnce({ kind: "gitlab", host: "gitlab.com", login: "user", ready: false, restartRequired: true })
+      .mockResolvedValueOnce({ kind: "forgejo", host: "codeberg.org", login: "user", ready: true, restartRequired: false });
+    render(ProviderReadinessStep, { props: { ...callbacks, tooling } });
+    await waitFor(() => expect(listAccounts).toHaveBeenCalled());
+    const gitlab = screen.getByText("GitLab", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
+    await fireEvent.click(within(gitlab).getByRole("button", { name: "Connect" }));
+    expect((within(gitlab).getByLabelText("Host") as HTMLInputElement).value).toBe("gitlab.com");
+    await fireEvent.input(within(gitlab).getByLabelText("Token"), { target: { value: "example-token" } });
+    await fireEvent.click(within(gitlab).getByRole("button", { name: "Connect" }));
+    await screen.findByText("Restart Forge to use this token.");
+    const forgejo = screen.getByText("Forgejo", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
+    await fireEvent.click(within(forgejo).getByRole("button", { name: "Connect" }));
+    await fireEvent.input(within(forgejo).getByLabelText("Token"), { target: { value: "example-token" } });
+    await fireEvent.click(within(forgejo).getByRole("button", { name: "Connect" }));
+    await within(forgejo).findByRole("button", { name: "Choose repositories" });
+    expect(screen.getByText("Restart Forge to use this token.")).toBeTruthy();
+  });
+
   it("selects repositories separately for each connected host", async () => {
     vi.mocked(listAccounts).mockResolvedValueOnce({
       accounts: [

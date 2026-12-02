@@ -1,11 +1,8 @@
 <script lang="ts">
   import { Button, Spinner, TextInput, copyToClipboard } from "@kenn-io/kit-ui";
-  import { Effect } from "effect";
   import { onDestroy, untrack } from "svelte";
   import { connectAccount, exchangeGithubDevice, startGithubDevice } from "../../api/generated/accounts/accounts.js";
-  import type { AppExecution } from "../../app/runtime.js";
-  import { getAppRuntime } from "../../app/runtime-context.js";
-  import { pollWhileVisible } from "../../effect/poll-while-visible.js";
+  import type { ConnectOutputBody } from "../../api/generated/models/connectOutputBody.js";
   import { repoImportProvider } from "../settings/repoImportProviders.js";
 
   interface Props {
@@ -17,8 +14,7 @@
     onCancel?: () => void;
   }
   let { provider, initialHost, fixedHost = false, githubSignIn = false, onConnected, onCancel }: Props = $props();
-  const runtime = getAppRuntime();
-  let host = $state(untrack(() => initialHost || repoImportProvider(provider).defaultHost));
+  let host = $state(untrack(() => initialHost ?? repoImportProvider(provider).defaultHost));
   let token = $state("");
   let busy = $state(false);
   let error = $state("");
@@ -26,18 +22,20 @@
   let url = $state("");
   let tokenForm = $state(false);
   let controller: AbortController | undefined;
-  let poll: AppExecution<void, never> | undefined;
   const showBrowser = $derived(provider === "github" && githubSignIn && !tokenForm);
 
   function stop(): void {
     controller?.abort();
     controller = undefined;
-    poll?.interrupt();
-    poll = undefined;
     code = "";
     busy = false;
   }
   onDestroy(stop);
+
+  function finish(account: ConnectOutputBody): void {
+    if (account.ready || account.restartRequired) onConnected(account.host, account.login, account.restartRequired);
+    else error = account.reason || "Could not start the host";
+  }
 
   async function connect(): Promise<void> {
     if (busy) return;
@@ -50,48 +48,10 @@
     try {
       const result = await connectAccount({ kind: provider, host, token: submittedToken }, { signal: current.signal });
       if (current.signal.aborted) return;
-      if (result.ready || result.restartRequired) onConnected(result.host, result.login, result.restartRequired);
-      else error = result.reason || "Could not start the host";
+      finish(result);
     } catch (err) {
       if (!current.signal.aborted) error = err instanceof Error ? err.message : "Could not connect account";
     } finally { if (controller === current) { controller = undefined; busy = false; } }
-  }
-
-  function startPolling(deviceCode: string, initialInterval: number, expiresIn: number): void {
-    let interval = initialInterval > 0 ? initialInterval : 5;
-    const expires = Date.now() + expiresIn * 1000;
-    const done = Symbol("device poll complete");
-    const pollOnce = Effect.suspend(() => {
-      if (Date.now() >= expires) {
-        return Effect.sync(() => { code = ""; busy = false; error = "GitHub sign-in expired"; }).pipe(Effect.andThen(Effect.fail(done)));
-      }
-      return Effect.tryPromise({ try: (signal) => exchangeGithubDevice({ device_code: deviceCode }, { signal }), catch: (cause) => cause }).pipe(
-        Effect.flatMap((result) => {
-          if (result.state === "pending") return Effect.void;
-          if (result.state === "slowDown") return Effect.sync(() => { interval = result.interval || interval + 5; });
-          if (result.state === "connected" && result.access_token) {
-            return Effect.tryPromise({ try: (signal) => connectAccount({ kind: "github", host: "github.com", token: result.access_token! }, { signal }), catch: (cause) => cause }).pipe(
-              Effect.tap((account) => Effect.sync(() => {
-                code = "";
-                busy = false;
-                if (account.ready || account.restartRequired) onConnected(account.host, account.login, account.restartRequired);
-                else error = account.reason || "Could not start the host";
-              })),
-              Effect.andThen(Effect.fail(done)),
-            );
-          }
-          return Effect.sync(() => { code = ""; busy = false; error = result.state === "denied" ? "GitHub sign-in was denied" : "GitHub sign-in expired"; }).pipe(Effect.andThen(Effect.fail(done)));
-        }),
-      );
-    });
-    const program = pollWhileVisible(pollOnce, Effect.suspend(() => Effect.sleep(`${interval} seconds`))).pipe(
-      Effect.catch((cause) => cause === done ? Effect.void : Effect.sync(() => {
-        code = "";
-        busy = false;
-        error = cause instanceof Error ? cause.message : "Could not check GitHub sign-in";
-      })),
-    );
-    poll = runtime.runCommand(program, { operation: "poll GitHub device sign in", safeContext: {}, onFailure: () => {} });
   }
 
   async function signIn(): Promise<void> {
@@ -101,15 +61,20 @@
     const current = new AbortController();
     controller = current;
     try {
-      const result = await startGithubDevice({ signal: current.signal });
+      const device = await startGithubDevice({ signal: current.signal });
       if (current.signal.aborted) return;
-      controller = undefined;
-      code = result.user_code;
-      url = result.verification_uri;
-      startPolling(result.device_code, result.interval, result.expires_in);
+      code = device.user_code;
+      url = device.verification_uri;
+      const result = await exchangeGithubDevice(
+        { device_code: device.device_code, interval: device.interval, expires_in: device.expires_in },
+        { signal: current.signal },
+      );
+      if (current.signal.aborted) return;
+      if (result.state === "connected") finish(result);
+      else error = result.state === "denied" ? "GitHub sign-in was denied" : "GitHub sign-in expired";
     } catch (err) {
-      if (!current.signal.aborted) { busy = false; error = err instanceof Error ? err.message : "Could not start GitHub sign-in"; }
-    }
+      if (!current.signal.aborted) error = err instanceof Error ? err.message : "Could not sign in with GitHub";
+    } finally { if (controller === current) { controller = undefined; code = ""; busy = false; } }
   }
 
   function cancel(): void { stop(); error = ""; onCancel?.(); }

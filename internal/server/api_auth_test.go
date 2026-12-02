@@ -1026,7 +1026,7 @@ func TestProviderAccountCredentialChangesRequireLocalAuth(t *testing.T) {
 	require.Equal(http.StatusOK, request(http.MethodGet, "/api/v1/accounts", token, "", true))
 	for _, device := range []struct{ path, body string }{
 		{"/api/v1/accounts/github/device", "{}"},
-		{"/api/v1/accounts/github/device/token", `{"device_code":"example-code"}`},
+		{"/api/v1/accounts/github/device/token", `{"device_code":"example-code","interval":5,"expires_in":900}`},
 	} {
 		require.Equal(http.StatusForbidden, request(http.MethodPost, device.path, token, device.body, true))
 		require.Equal(http.StatusServiceUnavailable, request(http.MethodPost, device.path, "local-secret", device.body, false))

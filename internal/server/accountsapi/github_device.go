@@ -3,7 +3,6 @@ package accountsapi
 import (
 	"context"
 	"errors"
-	"math"
 	"time"
 
 	"go.kenn.io/forge/internal/server/httpapi"
@@ -71,13 +70,6 @@ func (h *Handler) exchangeDevice(ctx context.Context, input *deviceExchangeInput
 		return nil, httpapi.ServiceUnavailable("GitHub sign in is unavailable")
 	}
 	out := &deviceExchangeOutput{}
-	if input.Body.ExpiresIn <= 0 {
-		out.Body.State = "expired"
-		return out, nil
-	}
-	if input.Body.ExpiresIn > math.MaxInt64/int64(time.Second) {
-		return nil, httpapi.Validation("body.expires_in", "Enter a valid expiry")
-	}
 	token, err := cfg.DeviceAccessToken(ctx, &oauth2.DeviceAuthResponse{
 		DeviceCode: input.Body.DeviceCode,
 		Interval:   input.Body.Interval,

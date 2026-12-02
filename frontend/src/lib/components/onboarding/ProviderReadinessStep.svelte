@@ -44,6 +44,8 @@
     {#each providers as provider (provider.id)}
       {@const accounts = Object.values(connected).filter((account) => account.kind === provider.id)}
       {@const ready = provider.id === "github" ? githubReady : accounts.some((account) => account.ready)}
+      {@const hasCredential = accounts.some((account) => account.credential)}
+      {@const canConnect = !hub && (provider.id !== "github" || (!hasCredential && !ghReady && !enterpriseHost))}
       <div class="provider-row" role="listitem">
         <ProviderIcon provider={provider.id} size={20} />
         <div class="provider-copy">
@@ -62,15 +64,15 @@
               <Button onclick={() => onChooseRepositories(provider.id, account.host)}>Choose repositories</Button>
             </div>
           {/each}
-          {#if !hub && !accounts.some((account) => account.credential) && !(provider.id === "github" && ghReady) && expanded === provider.id && !(provider.id === "github" && enterpriseHost)}
-            <ProviderConnect provider={provider.id} {githubSignIn} onCancel={() => { expanded = ""; }} onConnected={(host, login, restart) => {
+          {#if canConnect && expanded === provider.id}
+            <ProviderConnect provider={provider.id} initialHost={hasCredential ? "" : undefined} {githubSignIn} onCancel={() => { expanded = ""; }} onConnected={(host, login, restart) => {
               connected[`${provider.id}/${host}`] = { kind: provider.id, host, login, ready: restart ? (connected[`${provider.id}/${host}`]?.ready ?? false) : true, credential: true };
-              restartRequired = restart;
+              restartRequired ||= restart;
               expanded = "";
               if (provider.id === "github" && !restart) onCheckAgain();
             }} />
-          {:else if !hub && !accounts.some((account) => account.credential) && !(provider.id === "github" && ghReady) && !(provider.id === "github" && enterpriseHost)}
-            <Button onclick={() => { expanded = provider.id; }}>Connect</Button>
+          {:else if canConnect}
+            <Button onclick={() => { expanded = provider.id; }}>{hasCredential ? "Add host" : "Connect"}</Button>
           {/if}
         </div>
       </div>
@@ -167,7 +169,7 @@
   }
 
   .provider-status--attention {
-    color: var(--accent-yellow);
+    color: var(--accent-amber);
   }
 
   .readiness-actions {

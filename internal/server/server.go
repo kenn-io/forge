@@ -153,22 +153,23 @@ type ServerOptions struct {
 
 // Server holds the HTTP mux and its dependencies.
 type Server struct {
-	db                      *db.DB
-	repoResolver            *httpapi.RepositoryResolver
-	syncer                  *ghclient.Syncer
-	archive                 archive.Controller
-	clones                  *gitclone.Manager
-	workspaces              *workspace.Manager
-	fleetAPI                *fleetapi.Handler
-	runtime                 *localruntime.Manager
-	tmuxCmd                 []string
-	telemetry               telemetry.Client
-	traceRelay              *tracing.TraceRelay
-	cfg                     *config.Config
-	cfgPath                 string
-	tokenSources            *tokenauth.SourceSet
-	cfgMu                   sync.Mutex
-	configReloadMu          sync.Mutex
+	db             *db.DB
+	repoResolver   *httpapi.RepositoryResolver
+	syncer         *ghclient.Syncer
+	archive        archive.Controller
+	clones         *gitclone.Manager
+	workspaces     *workspace.Manager
+	fleetAPI       *fleetapi.Handler
+	runtime        *localruntime.Manager
+	tmuxCmd        []string
+	telemetry      telemetry.Client
+	traceRelay     *tracing.TraceRelay
+	cfg            *config.Config
+	cfgPath        string
+	tokenSources   *tokenauth.SourceSet
+	cfgMu          sync.Mutex
+	configReloadMu sync.Mutex
+
 	providerAccountValidate func(context.Context, *config.Config, string, string, string) (string, error)
 	accountsAPI             *accountsapi.Handler
 	// repoVisibilityMu serializes hidden-from-UI mutations with the orphan

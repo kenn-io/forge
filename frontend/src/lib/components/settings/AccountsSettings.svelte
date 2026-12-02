@@ -28,8 +28,8 @@
   {#each accounts as account (`${account.kind}/${account.host}`)}
     {@const isUpdating = updating?.kind === account.kind && updating.host === account.host}
     <div class="account"><strong>{repoImportProvider(account.kind).label}</strong><span class="host">{account.host}</span><span class:ready={account.ready} class="status">{account.ready ? "Ready" : account.reason || "Needs attention"}</span>
-      {#if !hub && !isUpdating && !account.credential && (["gitlab", "forgejo", "gitea"].includes(account.kind) || (account.kind === "github" && account.host === "github.com"))}
-        <div class="account-action"><Button onclick={() => { adding = false; updating = account; }}>Connect</Button></div>
+      {#if !hub && !isUpdating && (["gitlab", "forgejo", "gitea"].includes(account.kind) || (account.kind === "github" && account.host === "github.com"))}
+        <div class="account-action"><Button onclick={() => { adding = false; updating = account; }}>{account.credential ? "Replace token" : "Connect"}</Button></div>
       {/if}
     </div>
   {/each}
@@ -39,11 +39,11 @@
     <HubAccountsLink {hub} />
   {:else if updating}
     {#key `${updating.kind}/${updating.host}`}
-      <ProviderConnect provider={updating.kind} initialHost={updating.host} fixedHost {githubSignIn} onCancel={() => { updating = undefined; }} onConnected={(_host, _login, restart) => { restartRequired = restart; updating = undefined; void refresh(); }} />
+      <ProviderConnect provider={updating.kind} initialHost={updating.host} fixedHost {githubSignIn} onCancel={() => { updating = undefined; }} onConnected={(_host, _login, restart) => { restartRequired ||= restart; updating = undefined; void refresh(); }} />
     {/key}
   {:else if adding}
     <SelectDropdown options={options} value={selected} onchange={(value) => { selected = value; }} />
-    {#key selected}<ProviderConnect provider={selected} {githubSignIn} onCancel={() => { adding = false; }} onConnected={(_host, _login, restart) => { restartRequired = restart; adding = false; void refresh(); }} />{/key}
+    {#key selected}<ProviderConnect provider={selected} initialHost={selected !== "github" && accounts.some((account) => account.kind === selected && account.host === repoImportProvider(selected).defaultHost && account.credential) ? "" : undefined} {githubSignIn} onCancel={() => { adding = false; }} onConnected={(_host, _login, restart) => { restartRequired ||= restart; adding = false; void refresh(); }} />{/key}
   {:else}
     <Button onclick={() => { adding = true; }}>Add account</Button>
   {/if}
@@ -51,14 +51,14 @@
 
 <style>
   .accounts { display: grid; justify-items: start; width: 100%; gap: var(--space-4); }
-  .account { display: grid; width: 100%; grid-template-columns: minmax(6rem, 1fr) minmax(0, 2fr) minmax(0, 1fr) 6rem; gap: var(--space-3); align-items: center; padding-block: var(--space-3); border-bottom: 1px solid var(--border-muted); }
+  .account { display: grid; width: 100%; grid-template-columns: minmax(6rem, 1fr) minmax(0, 2fr) minmax(0, 1fr) 8rem; gap: var(--space-3); align-items: center; padding-block: var(--space-3); border-bottom: 1px solid var(--border-muted); }
   .account span { color: var(--text-muted); }
-  .account .status { color: var(--accent-yellow); }
+  .account .status { color: var(--accent-amber); }
   .account .ready { color: var(--accent-green); }
   .host, .status { min-width: 0; overflow-wrap: anywhere; }
   .account-action { grid-column: 4; }
   @media (max-width: 640px) {
-    .account { grid-template-columns: minmax(0, 1fr) 6rem; }
+    .account { grid-template-columns: minmax(0, 1fr) 8rem; }
     .host { grid-column: 1; }
     .status { grid-column: 1; }
     .account-action { grid-column: 2; grid-row: 1 / 4; }

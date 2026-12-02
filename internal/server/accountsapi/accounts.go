@@ -140,10 +140,7 @@ func (h *Handler) connectWithToken(ctx context.Context, kind, host, token, dataD
 		if rollbackErr != nil {
 			return false, httpapi.Internal("restore provider token")
 		}
-		if problem, ok := errors.AsType[huma.StatusError](err); ok {
-			return false, problem
-		}
-		return false, httpapi.Internal("could not save provider settings")
+		return false, err
 	}
 	return restartRequired, nil
 }

@@ -12,7 +12,7 @@
     retrying: boolean;
     retryError: string | null;
     onContinueGitHub: () => void;
-    onCheckAgain: () => void;
+    onCheckAgain: (host?: string) => void;
     onOpenSettings: () => void;
     onChooseRepositories: (provider: string, host: string) => void;
   }
@@ -61,7 +61,7 @@
             <ProviderConnect provider={provider.id} {githubSignIn} onCancel={() => { expanded = ""; }} onConnected={(host, login) => {
               connected[`${provider.id}/${host}`] = { kind: provider.id, host, login };
               expanded = "";
-              if (provider.id === "github") onCheckAgain();
+              if (provider.id === "github") onCheckAgain(host);
             }} />
           {:else if !ready}
             <Button onclick={() => { expanded = provider.id; }}>{provider.id === "github" && enterpriseHost ? "Connect github.com" : "Connect"}</Button>
@@ -72,7 +72,7 @@
   </div>
   {#if retryError}<p role="alert">{retryError}</p>{/if}
   <div class="readiness-actions">
-    <Button disabled={retrying} onclick={onCheckAgain}>Check again</Button>
+    <Button disabled={retrying} onclick={() => onCheckAgain()}>Check again</Button>
     {#if ghReady}<Button tone="info" surface="solid" onclick={onContinueGitHub}>Continue with GitHub</Button>{/if}
   </div>
 </div>

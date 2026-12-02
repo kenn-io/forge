@@ -175,13 +175,13 @@
     });
   }
 
-  function loadRepositories(verifyTooling = false): void {
+  function loadRepositories(verifyTooling = false, host?: string): void {
     if (repositoriesLoading) return;
     repositoryExecution?.interrupt();
     repoLoadStarted = true;
     repositoriesLoading = true;
     repositoryError = null;
-    const requestedHost = gh?.host || "github.com";
+    const requestedHost = host || gh?.host || "github.com";
     let execution: AppExecution<void, never> | undefined;
     const isCurrent = () => !componentDestroyed && execution !== undefined && repositoryExecution === execution;
     execution = runtime.runCommand(
@@ -521,11 +521,11 @@
     );
   }
 
-  function retryTooling(): void {
+  function retryTooling(host?: string): void {
     if (toolingRetrying) return;
     toolingRetrying = true;
     toolingRetryError = null;
-    runtime.runCommand(refreshToolingStatus.pipe(Effect.andThen(Effect.promise(() => tick())), Effect.andThen(Effect.sync(() => loadRepositories(true)))), {
+    runtime.runCommand(refreshToolingStatus.pipe(Effect.andThen(Effect.promise(() => tick())), Effect.andThen(Effect.sync(() => loadRepositories(true, host)))), {
       operation: "refresh onboarding tooling", safeContext: {}, onFailure: () => {},
     });
   }
@@ -664,7 +664,7 @@
           retrying={toolingRetrying}
           retryError={toolingRetryError}
           onContinueGitHub={() => void continueWithGitHub()}
-          onCheckAgain={() => void retryTooling()}
+          onCheckAgain={(host) => void retryTooling(host)}
           onOpenSettings={configureAnotherProvider}
           onChooseRepositories={(provider, host) => { importProvider = provider; importHost = host; importOpen = true; }}
         />

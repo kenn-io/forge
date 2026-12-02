@@ -1936,6 +1936,7 @@ func TestClaimArchiveItemCarriesAttemptCount(t *testing.T) {
 }
 
 func TestArchiveStartFencesOldScanAuthenticationFailure(t *testing.T) {
+	t.Parallel()
 	for _, discovery := range []bool{false, true} {
 		name := "paused full"
 		if discovery {

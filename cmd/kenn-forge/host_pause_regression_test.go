@@ -1,0 +1,89 @@
+package main
+
+import (
+	"io"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/forge/internal/github"
+	"go.kenn.io/forge/internal/testutil/dbtest"
+	"go.kenn.io/forge/platform"
+)
+
+func TestHostPauseBlocksProviderStartup(t *testing.T) {
+	for _, kind := range []platform.Kind{platform.KindForgejo, platform.KindGitea} {
+		t.Run(string(kind), func(t *testing.T) {
+			var calls atomic.Int32
+			original := http.DefaultTransport
+			http.DefaultTransport = platform.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				calls.Add(1)
+				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"version":"1.26.0"}`)), Request: r}, nil
+			})
+			defer func() { http.DefaultTransport = original }()
+			tracker := github.NewPlatformRateTracker(dbtest.Open(t), string(kind), "forge.example", "host", "rest")
+			deadline := time.Now().Add(2 * time.Minute)
+			tracker.UpdateFromRate(platform.Rate{ThrottleUntil: deadline})
+			_, err := defaultProviderFactories()[string(kind)](t.Context(), providerFactoryInput{
+				host: "forge.example", tokenSource: mainTestTokenSource(t, string(kind), "forge.example", "FACTORY_TOKEN", "token"), rateTracker: tracker,
+			})
+			require.ErrorIs(t, err, platform.ErrRateLimited)
+			failure := classifyProviderStartFailure(err, time.Now())
+			assert.WithinDuration(t, deadline, nextProviderStartAttempt(time.Now(), failure, 0), time.Second)
+			assert.Zero(t, calls.Load())
+		})
+	}
+}
+
+func TestHostPauseBlocksRepositoryDiscovery(t *testing.T) {
+	for _, kind := range []platform.Kind{platform.KindForgejo, platform.KindGitea} {
+		t.Run(string(kind), func(t *testing.T) {
+			var calls atomic.Int32
+			original := http.DefaultTransport
+			http.DefaultTransport = platform.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				calls.Add(1)
+				body := `{"version":"1.26.0"}`
+				if !strings.HasSuffix(r.URL.Path, "/version") {
+					body = `{"id":1,"name":"repo","owner":{"id":2,"login":"owner"}}`
+				}
+				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+			})
+			defer func() { http.DefaultTransport = original }()
+			tracker := github.NewPlatformRateTracker(dbtest.Open(t), string(kind), "forge.example", "host", "rest")
+			built, err := defaultProviderFactories()[string(kind)](t.Context(), providerFactoryInput{
+				host: "forge.example", tokenSource: mainTestTokenSource(t, string(kind), "forge.example", "FACTORY_TOKEN", "token"), rateTracker: tracker,
+			})
+			require.NoError(t, err)
+			registry, err := platform.NewRegistry(built.provider)
+			require.NoError(t, err)
+			tracker.UpdateFromRate(platform.Rate{ThrottleUntil: time.Now().Add(time.Minute)})
+			resolveProviderRepos(t.Context(), &config.Config{Repos: []config.Repo{{Platform: string(kind), PlatformHost: "forge.example", Owner: "owner", Name: "repo"}}}, registry, nil, nil)
+			assert.EqualValues(t, 1, calls.Load())
+		})
+	}
+}
+
+func TestHostPauseRecoveryHonorsResponseDeadline(t *testing.T) {
+	for _, kind := range []platform.Kind{platform.KindForgejo, platform.KindGitea} {
+		t.Run(string(kind), func(t *testing.T) {
+			original := http.DefaultTransport
+			http.DefaultTransport = platform.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{"Retry-After": {"120"}}, Body: io.NopCloser(strings.NewReader("rate limited")), Request: r}, nil
+			})
+			defer func() { http.DefaultTransport = original }()
+			now := time.Now()
+			_, err := defaultProviderFactories()[string(kind)](t.Context(), providerFactoryInput{
+				host: "forge.example", tokenSource: mainTestTokenSource(t, string(kind), "forge.example", "FACTORY_TOKEN", "token"),
+				rateTracker: github.NewPlatformRateTracker(dbtest.Open(t), string(kind), "forge.example", "host", "rest"),
+			})
+			require.Error(t, err)
+			failure := classifyProviderStartFailure(err, now)
+			assert.WithinDuration(t, now.Add(2*time.Minute), nextProviderStartAttempt(now, failure, 0), time.Second)
+		})
+	}
+}

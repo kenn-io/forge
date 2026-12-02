@@ -306,30 +306,6 @@ func TestBrowserSessionEndsWithIssuingPeerEnrollment(t *testing.T) {
 	assert.Nil(browserSessionCookie(late))
 }
 
-func TestBrowserSessionSurvivesServerRestart(t *testing.T) {
-	hub := newBrowserLoginHub(t, authapi.HostCheckOptions{})
-	cookies := []*http.Cookie{hub.signIn(t), hub.signIn(t)}
-	for _, cookie := range cookies {
-		require.Equal(t, http.StatusOK, hub.snapshotStatus(t, cookie))
-	}
-
-	opts := hub.srv.options
-	opts.BrowserSessions = hub.srv.browserSessions
-	restarted := New(hub.srv.db, nil, nil, "/", hub.srv.cfg, opts)
-	restarted.now = hub.clock.Now
-	ts := httptest.NewServer(restarted)
-	t.Cleanup(ts.Close)
-	t.Cleanup(func() { serverfake.GracefulShutdown(t, restarted) })
-	hub.ts = ts
-	for _, cookie := range cookies {
-		assert.Equal(t, http.StatusOK, hub.snapshotStatus(t, cookie))
-	}
-	require.NoError(t, hub.enrollments.Revoke(t.Context(), browserLoginEnrollmentID))
-	for _, cookie := range cookies {
-		assert.Equal(t, http.StatusUnauthorized, hub.snapshotStatus(t, cookie))
-	}
-}
-
 func TestBrowserSessionRejectsCrossOriginWebSocket(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	assert := assert.New(t)

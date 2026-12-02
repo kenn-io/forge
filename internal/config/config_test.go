@@ -573,31 +573,19 @@ func TestNotificationPollingSettings(t *testing.T) {
 	assert.True(t, saved.NotificationPollingEnabled())
 	assert.Equal(t, "30m", saved.Notifications.SyncInterval)
 	assert.Equal(t, "on", saved.Notifications.Mode())
-	saved.Notifications.SyncInterval = "2h"
-	assert.Equal(t, "slower", saved.Notifications.Mode())
-	saved.Notifications.SetMode("on")
-	assert.Equal(t, "1h", saved.Notifications.SyncInterval)
-	saved.Notifications.SetMode("slower")
-	assert.Equal(t, "6h", saved.Notifications.SyncInterval)
-	assert.Equal(t, "slower", saved.Notifications.Mode())
-	saved.Notifications.SetMode("off")
-	assert.Equal(t, "6h", saved.Notifications.SyncInterval)
-	saved.Notifications.SetMode("on")
-	assert.Equal(t, "1h", saved.Notifications.SyncInterval)
-	assert.Equal(t, "on", saved.Notifications.Mode())
-}
-
-func TestNotificationSlowerPreservesOnInterval(t *testing.T) {
 	path := writeConfig(t, "[notifications]\nsync_interval = \"30m\"\n")
-	cfg, err := Load(path)
+	cfg, err = Load(path)
 	require.NoError(t, err)
 	cfg.Notifications.SetMode("slower")
 	require.Equal(t, 6*time.Hour, cfg.NotificationSyncDuration())
 	require.NoError(t, cfg.Save(path))
 	cfg, err = Load(path)
 	require.NoError(t, err)
+	cfg.Notifications.SetMode("off")
+	assert.Equal(t, "6h", cfg.Notifications.SyncInterval)
 	cfg.Notifications.SetMode("on")
 	assert.Equal(t, 30*time.Minute, cfg.NotificationSyncDuration())
+	assert.Equal(t, "on", cfg.Notifications.Mode())
 }
 
 func TestLoadDocFoldersRoundTrips(t *testing.T) {

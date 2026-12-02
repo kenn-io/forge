@@ -3606,16 +3606,6 @@ func TestProcessQueuedNotificationReadsDefersWhenRefetchRateLimited(t *testing.T
 	assert.NotNil(queuedByThread["thread-2"])
 }
 
-func TestDisabledNotificationSyncSkipsDiscovery(t *testing.T) {
-	d := openTestDB(t)
-	syncer := NewSyncer(map[string]Client{"github.com": &mockClient{}}, d, nil, nil, time.Minute, nil, nil)
-	syncer.DisableNotificationSync()
-	called := false
-	syncer.SetOnNotificationSyncComplete(func() { called = true })
-	require.NoError(t, syncer.RunNotificationSync(t.Context()))
-	assert.False(t, called)
-}
-
 func TestRunNotificationSyncFiresCompletionHook(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
@@ -3629,6 +3619,9 @@ func TestRunNotificationSyncFiresCompletionHook(t *testing.T) {
 
 	// A second run fires the hook again so an already-open feed keeps
 	// reloading after later syncs.
+	require.NoError(syncer.RunNotificationSync(t.Context()))
+	assert.Equal(2, calls)
+	syncer.DisableNotificationSync()
 	require.NoError(syncer.RunNotificationSync(t.Context()))
 	assert.Equal(2, calls)
 }

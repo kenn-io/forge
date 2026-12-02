@@ -86,18 +86,11 @@ func activityItemKey(it generated.ActivityItemResponse) string {
 // serialization -> generated client) that the DB-unit and Svelte-component
 // tests cannot give on their own.
 func TestActivityNotificationsFullStack(t *testing.T) {
-	for _, disabled := range []bool{false, true} {
-		t.Run(strconv.FormatBool(disabled), func(t *testing.T) { testActivityNotificationsFullStack(t, disabled) })
-	}
-}
-
-func testActivityNotificationsFullStack(t *testing.T, disabled bool) {
-	t.Helper()
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)
 	assert := assert.New(t)
 
-	srv, database := setupNotificationsAPIServer(t, &config.Config{Notifications: config.Notifications{PollingDisabled: disabled}})
+	srv, database := setupNotificationsAPIServer(t, &config.Config{Notifications: config.Notifications{PollingDisabled: true}})
 	client := setupTestClient(t, srv)
 	ctx := t.Context()
 

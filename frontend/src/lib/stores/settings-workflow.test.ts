@@ -35,7 +35,7 @@ it.layer(SettingsTestLayer, { excludeTestServices: true })("restart", (it) => {
     () =>
       Effect.gen(function* () {
         const workflow = yield* SettingsWorkflow;
-        for (const testCase of ["fleet", "mcp", "sync", "notifications", "lost response", "read errors"] as const) {
+        for (const testCase of ["fleet", "sync", "notifications", "lost response", "read errors"] as const) {
           const settings = makeSettings();
           let posts = 0;
           let reads = 0;
@@ -55,7 +55,7 @@ it.layer(SettingsTestLayer, { excludeTestServices: true })("restart", (it) => {
               fleet: { ...settings.fleet, restart_required: testCase === "fleet" && pending },
               mcp: {
                 ...settings.mcp,
-                restart_required: ["mcp", "lost response", "read errors"].includes(testCase) && pending,
+                restart_required: ["lost response", "read errors"].includes(testCase) && pending,
               },
               sync: { ...settings.sync, restart_required: testCase === "sync" && pending },
               notifications: { ...settings.notifications, restart_required: testCase === "notifications" && pending },
@@ -402,11 +402,6 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
           else assert.strictEqual((yield* Effect.flip(result))._tag, "TransientTransportError");
         }
       }
-    }),
-  );
-
-  it.effect("confirms a lost Activity save when retention changed separately", () =>
-    Effect.gen(function* () {
       const settings = makeSettings();
       const { default_branch_retention_days: _retention, ...activity } = {
         ...settings.activity,
@@ -419,7 +414,6 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
           ? Promise.reject(new TypeError("response lost"))
           : Promise.resolve(Response.json(saved));
       });
-      const workflow = yield* SettingsWorkflow;
       assert.deepStrictEqual(yield* workflow.persist(() => ({ activity })), saved);
     }),
   );

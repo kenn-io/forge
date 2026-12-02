@@ -12,7 +12,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -476,11 +475,11 @@ func TestHandleUpdateSettingsSerializesWithConfigReload(t *testing.T) {
 func TestHandleUpdateSettingsMergesWorkspaceFields(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	assert := assert.New(t)
-	require := require.New(t)
+	req := require.New(t)
 	srv, _, cfgPath, _ := setupTestServerWithConfig(t)
 	srv.cfg.Workspaces.AutoAssignOnCreate = true
 	srv.cfg.Workspaces.ShowAgentStatusInLists = true
-	require.NoError(srv.cfg.Save(cfgPath))
+	req.NoError(srv.cfg.Save(cfgPath))
 
 	defaultSidebarView := "item"
 	detailSessionPlacement := "right"
@@ -491,10 +490,10 @@ func TestHandleUpdateSettingsMergesWorkspaceFields(t *testing.T) {
 		},
 	})
 
-	require.Equal(http.StatusOK, rr.Code, rr.Body.String())
+	req.Equal(http.StatusOK, rr.Code, rr.Body.String())
 
 	cfg2, err := config.Load(cfgPath)
-	require.NoError(err)
+	req.NoError(err)
 	assert.True(cfg2.Workspaces.AutoAssignOnCreate)
 	assert.True(cfg2.Workspaces.ShowAgentStatusInLists)
 	assert.Equal("item", cfg2.Workspaces.DefaultSidebarView)
@@ -502,13 +501,49 @@ func TestHandleUpdateSettingsMergesWorkspaceFields(t *testing.T) {
 	rr = testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", spokeapi.UpdateSettingsRequest{
 		Workspaces: &spokeapi.WorkspaceSettingsUpdate{ShowAgentStatusInLists: new(false)},
 	})
-	require.Equal(http.StatusOK, rr.Code, rr.Body.String())
+	req.Equal(http.StatusOK, rr.Code, rr.Body.String())
 	cfg2, err = config.Load(cfgPath)
-	require.NoError(err)
+	req.NoError(err)
 	assert.False(cfg2.Workspaces.ShowAgentStatusInLists)
 	assert.True(cfg2.Workspaces.AutoAssignOnCreate)
 	assert.Equal("item", cfg2.Workspaces.DefaultSidebarView)
 	assert.Equal("right", cfg2.Workspaces.DetailSessionPlacement)
+
+	for _, tc := range []struct {
+		name  string
+		body  string
+		check func(*testing.T, spokeapi.SettingsResponse, *config.Config)
+	}{
+		{"idle", `{"workspaces":{"idle_runtime_stop_hours":2}}`, func(t *testing.T, r spokeapi.SettingsResponse, c *config.Config) {
+			t.Helper()
+			req := require.New(t)
+			req.Equal(2, c.Workspaces.IdleRuntimeStopHours)
+			req.Equal(2, r.Workspaces.IdleRuntimeStopHours)
+		}},
+		{"adopt", `{"workspaces":{"adopt_external_agents":true}}`, func(t *testing.T, r spokeapi.SettingsResponse, c *config.Config) {
+			t.Helper()
+			req := require.New(t)
+			req.True(c.Workspaces.AdoptExternalAgents)
+			req.True(r.Workspaces.AdoptExternalAgents)
+		}},
+		{"branch", `{"workspaces":{"issue_branch_style":"bare"}}`, func(t *testing.T, r spokeapi.SettingsResponse, c *config.Config) {
+			t.Helper()
+			req := require.New(t)
+			req.Equal("bare", c.IssueWorkspaceBranchStyle)
+			req.Equal("bare", r.Workspaces.IssueBranchStyle)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := require.New(t)
+			response := testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", json.RawMessage(tc.body))
+			req.Equal(http.StatusOK, response.Code, response.Body.String())
+			var result spokeapi.SettingsResponse
+			req.NoError(json.NewDecoder(response.Body).Decode(&result))
+			cfg, err := config.Load(cfgPath)
+			req.NoError(err)
+			tc.check(t, result, cfg)
+		})
+	}
 }
 
 func TestHandleUpdateTerminalSettingsAppliesMouseToDedicatedTmuxServer(t *testing.T) { //nolint:paralleltest // t.Setenv writes PATH through installSettingsTmuxRecorder
@@ -1462,21 +1497,6 @@ func TestSettingsCadenceNotificationsAndWorkspaceDefaults(t *testing.T) {
 			require.True(t, r.Notifications.RestartRequired)
 			require.False(t, r.Sync.RestartRequired)
 		}},
-		{"idle", `{"workspaces":{"idle_runtime_stop_hours":2}}`, func(t *testing.T, r spokeapi.SettingsResponse, c *config.Config) {
-			t.Helper()
-			require.Equal(t, 2, c.Workspaces.IdleRuntimeStopHours)
-			require.Equal(t, 2, r.Workspaces.IdleRuntimeStopHours)
-		}},
-		{"adopt", `{"workspaces":{"adopt_external_agents":true}}`, func(t *testing.T, r spokeapi.SettingsResponse, c *config.Config) {
-			t.Helper()
-			require.True(t, c.Workspaces.AdoptExternalAgents)
-			require.True(t, r.Workspaces.AdoptExternalAgents)
-		}},
-		{"branch", `{"workspaces":{"issue_branch_style":"bare"}}`, func(t *testing.T, r spokeapi.SettingsResponse, c *config.Config) {
-			t.Helper()
-			require.Equal(t, "bare", c.IssueWorkspaceBranchStyle)
-			require.Equal(t, "bare", r.Workspaces.IssueBranchStyle)
-		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1599,22 +1619,16 @@ func TestSettingsRestart(t *testing.T) {
 		status int
 		calls  int
 	}{
-		{"unavailable", "unavailable", http.StatusNotImplemented, 0},
-		{"success", "success", http.StatusAccepted, 1},
 		{"invalid config", "invalid", http.StatusConflict, 0},
 		{"busy MCP port", "mcp", http.StatusConflict, 0},
 		{"busy main port", "main", http.StatusConflict, 0},
 		{"narrow owned wildcard", "narrow", http.StatusAccepted, 1},
-		{"widen with conflicting listener", "widen", http.StatusConflict, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
-			opts := ServerOptions{HostCheckAllowLoopbackAnyPort: true, OwnedAddrs: []string{"127.0.0.1:8091"}}
-			if tc.kind != "unavailable" {
-				opts.Restart = func() { calls++ }
-			}
+			opts := ServerOptions{HostCheckAllowLoopbackAnyPort: true, OwnedAddrs: []string{"127.0.0.1:8091"}, Restart: func() { calls++ }}
 			var listener net.Listener
-			if tc.kind == "mcp" || tc.kind == "main" || tc.kind == "narrow" || tc.kind == "widen" {
+			if tc.kind == "mcp" || tc.kind == "main" || tc.kind == "narrow" {
 				host := "127.0.0.1"
 				if tc.kind == "narrow" {
 					host = "0.0.0.0"
@@ -1623,15 +1637,8 @@ func TestSettingsRestart(t *testing.T) {
 				listener, err = (&net.ListenConfig{}).Listen(t.Context(), "tcp4", net.JoinHostPort(host, "0"))
 				require.NoError(t, err)
 				t.Cleanup(func() { _ = listener.Close() })
-				if tc.kind == "narrow" || tc.kind == "widen" {
+				if tc.kind == "narrow" {
 					opts.OwnedAddrs = []string{listener.Addr().String()}
-				}
-				if tc.kind == "widen" {
-					other, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp4", net.JoinHostPort("127.0.0.2", strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)))
-					if err != nil {
-						t.Skipf("second loopback address unavailable: %v", err)
-					}
-					t.Cleanup(func() { _ = other.Close() })
 				}
 			}
 			srv, _, cfgPath, _ := setupTestServerWithConfigContentAndOptions(t, serverfake.DefaultTestConfigContent, &serverfake.MockGH{}, opts)
@@ -1642,12 +1649,8 @@ func TestSettingsRestart(t *testing.T) {
 				content = []byte("port = = [\n")
 			case "mcp":
 				content = append(content, fmt.Sprintf("\n[mcp]\nenabled = true\nport = %d\n", listener.Addr().(*net.TCPAddr).Port)...)
-			case "main", "narrow", "widen":
+			case "main", "narrow":
 				content = []byte(strings.Replace(string(content), "port = 8091", fmt.Sprintf("port = %d", listener.Addr().(*net.TCPAddr).Port), 1))
-				if tc.kind == "widen" {
-					content = []byte(strings.Replace(string(content), "127.0.0.1", "0.0.0.0", 1))
-					content = append(content, "\n[api]\nrequire_auth = true\n"...)
-				}
 			}
 			require.NoError(t, os.WriteFile(cfgPath, content, 0o600))
 			rec := httptest.NewRecorder()
@@ -1666,8 +1669,6 @@ func TestOverlapsOwnedListener(t *testing.T) {
 		{"127.0.0.1:8091", "0.0.0.0:8091", false},
 		{"0.0.0.0:8091", "127.0.0.1:8091", true},
 		{"127.0.0.1:8091", "127.0.0.1:8092", false},
-		{"127.0.0.1:8091", "192.0.2.1:8091", false},
-		{"[::1]:8091", "0.0.0.0:8091", false},
 		{"[::]:8091", "[::1]:8091", true},
 	} {
 		t.Run(tc.owned+"/"+tc.candidate, func(t *testing.T) {

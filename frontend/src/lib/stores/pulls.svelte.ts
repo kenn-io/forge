@@ -484,10 +484,13 @@ export function createPullsStore(opts: PullsStoreOptions) {
       const list = getDisplayOrderPRs();
       const idx = getNavigationIndex(list, sel);
       if (idx < 0) return selectedWasLoaded;
-      if (!getGroupByRepo() || idx + step < 0) return true;
+      if (idx + step < 0) return true;
       const current = list[idx];
       const adjacent = list[idx + step];
-      return current !== undefined && adjacent !== undefined && pullRepoKey(current) === pullRepoKey(adjacent);
+      return (
+        adjacent !== undefined &&
+        (!getGroupByRepo() || (current !== undefined && pullRepoKey(current) === pullRepoKey(adjacent)))
+      );
     }
     function move(): void {
       const list = getDisplayOrderPRs();
@@ -630,6 +633,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
   }
 
   function clearSelection(): void {
+    if (selectedPR !== null) selectionVersion += 1;
     selectedPR = null;
   }
 

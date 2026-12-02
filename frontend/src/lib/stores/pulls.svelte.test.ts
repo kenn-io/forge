@@ -168,11 +168,13 @@ describe("pulls store display order", () => {
     const store = createPullsStore({ client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }) });
     if (direction === "prev") store.setSearchQuery("PR");
     await loadPulls(store);
-    store.selectPR("acme", "api", 201, "github", "github.com", "acme/api");
-    const done = vi.fn(() => expect(store.getSelectedPR()?.number).toBe(direction === "next" ? 202 : 200));
+    store.selectPR("acme", "api", direction === "next" ? 400 : 201, "github", "github.com", "acme/api");
+    const done = vi.fn(() => store.getSelectedPR()?.number);
     if (direction === "next") store.selectNextPR(done);
     else store.selectPrevPR(done);
     await vi.waitFor(() => expect(done).toHaveBeenCalledOnce());
+    expect(store.getSelectedPR()?.number).toBe(direction === "next" ? 401 : 200);
+    expect(done).toHaveReturnedWith(direction === "next" ? 401 : 200);
   });
 
   it.each(["next", "prev"] as const)("loads the rest of a group before moving %s", async (direction) => {
@@ -210,7 +212,7 @@ describe("pulls store display order", () => {
     expect(done).not.toHaveBeenCalled();
   });
 
-  it("cancels a navigation when the selection changes during loading", async () => {
+  it.each(["changes", "clears"])("cancels a navigation when the selection %s during loading", async (change) => {
     const rows = Array.from({ length: 202 }, (_, index) => pull(index + 1, "api", "2026-05-20T15:00:00Z"));
     const get = vi.fn(async (query?: PullsParams) => rows.slice(0, query?.limit));
     const store = createPullsStore({ client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }) });
@@ -221,10 +223,11 @@ describe("pulls store display order", () => {
     const done = vi.fn();
     store.selectNextPR(done);
     await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
-    store.selectPR("acme", "api", 1, "github", "github.com", "acme/api");
+    if (change === "clears") store.clearSelection();
+    else store.selectPR("acme", "api", 1, "github", "github.com", "acme/api");
     reply.resolve(rows);
     await vi.waitFor(() => expect(store.isLoading()).toBe(false));
-    expect(store.getSelectedPR()?.number).toBe(1);
+    expect(store.getSelectedPR()?.number).toBe(change === "clears" ? undefined : 1);
     expect(done).not.toHaveBeenCalled();
   });
 

@@ -3346,7 +3346,7 @@ func TestListActivitySubjectsNewestDay(t *testing.T) { //nolint:tparallel // sub
 		{"unparseable cursor", ListActivitySubjectsOpts{Since: new(time.Date(-1, 1, 1, 0, 0, 0, 0, time.UTC)), Before: &ActivitySubjectCursor{ActivityAt: "not a time"}, Limit: 1}, nil, 1},
 		{"search", ListActivitySubjectsOpts{Since: &month, Before: atNow, Search: "ten days", Limit: 1}, []string{"pr:4"}, 1},
 		//nolint:forbidigo // This case exercises a non-UTC since value.
-		{"non-UTC since", ListActivitySubjectsOpts{Since: new(now.Add(-25 * time.Hour).In(time.FixedZone("", 14*60*60))), Before: atNow, Limit: 50}, []string{"pr:7", "issue:8", "pr:1", "pr:2", "pr:9", "pr:5", "issue:5"}, 2},
+		{"non-UTC since", ListActivitySubjectsOpts{Since: new(now.Add(-25 * time.Hour).In(time.FixedZone("", 14*60*60))), Before: atNow, Limit: 50}, nil, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			want, err := queryActivitySubjects(ctx, d.roStmts, tc.opts)

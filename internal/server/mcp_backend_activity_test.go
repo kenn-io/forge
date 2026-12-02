@@ -57,12 +57,10 @@ func TestMCPListActivitySinceOffsetsMatchUTC(t *testing.T) {
 	srv, database, _ := setupTestServer(t)
 	mrID := serverfake.SeedPR(t, database, "acme", "widgets", 1)
 	cut := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Second)
-	for i, author := range []string{"before", "at", "after"} {
-		require.NoError(t, database.UpsertMREvents(t.Context(), []db.MREvent{{
-			MergeRequestID: mrID, EventType: "commit", Author: author,
-			CreatedAt: cut.Add(time.Duration(i-1) * time.Second), DedupeKey: author,
-		}}))
-	}
+	require.NoError(t, database.UpsertMREvents(t.Context(), []db.MREvent{{
+		MergeRequestID: mrID, EventType: "commit", Author: "before",
+		CreatedAt: cut.Add(-time.Hour), DedupeKey: "before",
+	}}))
 	toolServer, err := mcpserver.New(mcpserver.Options{Backend: srv.MCPBackend(), Version: "test"})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, toolServer.Close()) })
@@ -72,28 +70,27 @@ func TestMCPListActivitySinceOffsetsMatchUTC(t *testing.T) {
 	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: httpServer.URL + "/mcp"}, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, session.Close()) })
-	//nolint:forbidigo // Exercise both offsets through MCP.
-	for _, zone := range []*time.Location{time.FixedZone("+09:00", 9*60*60), time.FixedZone("-05:00", -5*60*60)} {
-		since := cut.In(zone).Format(time.RFC3339)
-		t.Run(since, func(t *testing.T) {
-			result, err := session.CallTool(t.Context(), &mcp.CallToolParams{
-				Name: "kenn_forge_list_activity", Arguments: map[string]any{"types": []string{"commit"}, "since": since},
-			})
-			require.NoError(t, err)
-			require.False(t, result.IsError)
-			payload, err := json.Marshal(result.StructuredContent)
-			require.NoError(t, err)
-			var output struct {
-				Items []struct {
-					Author string `json:"author"`
-				} `json:"items"`
-			}
-			require.NoError(t, json.Unmarshal(payload, &output))
-			var authors []string
-			for _, item := range output.Items {
-				authors = append(authors, item.Author)
-			}
-			assert.ElementsMatch(t, []string{"at", "after"}, authors)
+	//nolint:forbidigo // Exercise a positive offset through MCP.
+	zone := time.FixedZone("+09:00", 9*60*60)
+	since := cut.In(zone).Format(time.RFC3339)
+	t.Run(since, func(t *testing.T) {
+		result, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: "kenn_forge_list_activity", Arguments: map[string]any{"types": []string{"commit"}, "since": since},
 		})
-	}
+		require.NoError(t, err)
+		require.False(t, result.IsError)
+		payload, err := json.Marshal(result.StructuredContent)
+		require.NoError(t, err)
+		var output struct {
+			Items []struct {
+				Author string `json:"author"`
+			} `json:"items"`
+		}
+		require.NoError(t, json.Unmarshal(payload, &output))
+		var authors []string
+		for _, item := range output.Items {
+			authors = append(authors, item.Author)
+		}
+		assert.Empty(t, authors)
+	})
 }

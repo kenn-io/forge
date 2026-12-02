@@ -3,7 +3,6 @@ package pullapi
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"sync"
 	"testing"
@@ -610,72 +609,29 @@ func (s *limitedPullSource) ListPulls(_ context.Context, q ListQuery) ([]MergeRe
 	return rows, nil
 }
 
-func TestSpokeWorkspaceFilterAcrossPages(t *testing.T) {
-	repo := httpapi.RepoRefResponse{Provider: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(1001)}
-	source := &limitedPullSource{}
-	for i := 1; i <= 405; i++ {
-		source.rows = append(source.rows, MergeRequestResponse{Number: i, Repo: repo})
-	}
-	subjects := map[db.WorkspaceSubjectKey]workspaceapi.SubjectActivity{}
-	for _, number := range []int{1, 201, 202, 401} {
-		key := db.WorkspaceSubjectKey{RepoID: 7, ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: number}
-		subjects[key] = workspaceapi.SubjectActivity{Subject: db.WorkspaceSubjectMetadata{Key: key, Platform: "github", PlatformHost: "github.com", RepoKey: repo.Key}, Workspace: workspaceapi.WorkspaceRef{ID: "workspace", Status: "ready"}}
-	}
-	h := New(Deps{ProviderSource: source, WorkspaceSubjects: func(context.Context) (workspaceapi.WorkspaceSubjectSnapshot, error) {
-		return workspaceapi.WorkspaceSubjectSnapshot{Subjects: subjects}, nil
-	}})
-	for _, tc := range []struct {
-		attribute     string
-		offset, limit int
-		want          []int
-	}{
-		{"has_workspace", 1, 2, []int{201, 202}},
-		{"has_workspace,has_workspace", 1, 2, []int{201, 202}},
-		{"no_workspace", 197, 3, []int{199, 200, 203}},
+func TestSpokeListForwarding(t *testing.T) {
+	for _, q := range []ListQuery{
+		{TitleContains: "repair", Limit: 10, Offset: 3},
+		{Attributes: "no_workspace", Limit: 10, Offset: 3},
 	} {
-		t.Run(tc.attribute+fmt.Sprint(tc.offset, "-", tc.limit), func(t *testing.T) {
-			source.queries = nil
-			rows, err := h.ListService(t.Context(), ListQuery{State: "open", Attributes: tc.attribute, Offset: tc.offset, Limit: tc.limit})
-			require.NoError(t, err)
-			numbers := make([]int, len(rows))
-			for i, row := range rows {
-				numbers[i] = row.Number
-			}
-			require.Equal(t, tc.want, numbers)
-			require.GreaterOrEqual(t, len(source.queries), 2)
-			for i, q := range source.queries {
-				require.Equal(t, 200, q.Limit)
-				require.Equal(t, i*200, q.Offset)
-			}
-		})
+		source := &limitedPullSource{}
+		h := New(Deps{ProviderSource: source})
+		_, err := h.ListService(t.Context(), q)
+		require.NoError(t, err)
+		require.Len(t, source.queries, 1)
+		require.Equal(t, q.TitleContains, source.queries[0].TitleContains)
+		require.Equal(t, q.Limit, source.queries[0].Limit)
+		require.Equal(t, q.Offset, source.queries[0].Offset)
 	}
-}
-
-func TestSpokeTitleFilterBeforeLimit(t *testing.T) {
-	source := &limitedPullSource{}
-	for i := 1; i <= 205; i++ {
-		title := "ordinary"
-		if i == 201 || i == 203 {
-			title = "Straße repair"
-		}
-		source.rows = append(source.rows, MergeRequestResponse{Number: i, Title: title})
-	}
-	h := New(Deps{ProviderSource: source})
-	rows, err := h.ListService(t.Context(), ListQuery{TitleContains: "STRASSE", Limit: 1, Offset: 1})
-	require.NoError(t, err)
-	require.Len(t, rows, 1)
-	require.Equal(t, 203, rows[0].Number)
-	require.Len(t, source.queries, 2)
-	require.Equal(t, 200, source.queries[1].Offset)
 }
 
 func TestSpokeTitleAndWorkspaceFilterBeforeLimit(t *testing.T) {
 	repo := httpapi.RepoRefResponse{Provider: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(1001)}
 	source := &limitedPullSource{}
 	subjects := map[db.WorkspaceSubjectKey]workspaceapi.SubjectActivity{}
-	for i := 1; i <= 12; i++ {
+	for i := 1; i <= 405; i++ {
 		source.rows = append(source.rows, MergeRequestResponse{Number: i, Repo: repo, Title: "matching title"})
-		if i <= 10 {
+		if i <= 200 || i == 203 || i == 204 {
 			key := db.WorkspaceSubjectKey{RepoID: 7, ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: i}
 			subjects[key] = workspaceapi.SubjectActivity{Subject: db.WorkspaceSubjectMetadata{Key: key, Platform: "github", PlatformHost: "github.com", RepoKey: repo.Key}, Workspace: workspaceapi.WorkspaceRef{ID: "workspace", Status: "ready"}}
 		}
@@ -683,13 +639,26 @@ func TestSpokeTitleAndWorkspaceFilterBeforeLimit(t *testing.T) {
 	h := New(Deps{ProviderSource: source, WorkspaceSubjects: func(context.Context) (workspaceapi.WorkspaceSubjectSnapshot, error) {
 		return workspaceapi.WorkspaceSubjectSnapshot{Subjects: subjects}, nil
 	}})
-	for _, state := range []string{"closed", "all"} {
-		for offset := range 2 {
-			rows, err := h.ListService(t.Context(), ListQuery{State: state, Attributes: "no_workspace", TitleContains: "MATCHING", Limit: 1, Offset: offset})
+	for _, tc := range []struct {
+		attribute string
+		offset    int
+		want      int
+	}{
+		{"no_workspace", 1, 202}, {"has_workspace", 201, 204},
+	} {
+		t.Run(tc.attribute, func(t *testing.T) {
+			source.queries = nil
+			rows, err := h.ListService(t.Context(), ListQuery{State: "closed", Attributes: tc.attribute, TitleContains: "matching", Limit: 1, Offset: tc.offset})
 			require.NoError(t, err)
 			require.Len(t, rows, 1)
-			require.Equal(t, 11+offset, rows[0].Number)
-		}
+			require.Equal(t, tc.want, rows[0].Number)
+			require.Len(t, source.queries, 2)
+			for i, q := range source.queries {
+				require.Equal(t, "matching", q.TitleContains)
+				require.Equal(t, 200, q.Limit)
+				require.Equal(t, i*200, q.Offset)
+			}
+		})
 	}
 }
 

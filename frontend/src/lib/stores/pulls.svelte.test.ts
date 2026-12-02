@@ -93,6 +93,20 @@ describe("pulls store display order", () => {
     expect(get).toHaveBeenLastCalledWith(expected, expect.anything());
   });
 
+  it.each([
+    { state: "closed", attribute: "no_workspace", expected: true },
+    { state: "all", attribute: "has_workspace", expected: true },
+    { state: "open", attribute: "has_workspace", expected: false },
+    { state: "closed", attribute: "draft", expected: false },
+  ] as const)("detects when $state $attribute needs title search", async ({ state, attribute, expected }) => {
+    const store = createPullsStore({ client: clientWithPulls([]) });
+    store.setFilterState(state);
+    store.setAttributeFilters([attribute]);
+    await loadPulls(store);
+    expect(store.isListCapped()).toBe(false);
+    expect(store.needsTitleSearch()).toBe(expected);
+  });
+
   it.each(["unloaded", "filtered", "removed"])("navigates from a %s selection in a capped list", async (scenario) => {
     const rows = Array.from({ length: 201 }, (_, index) =>
       pull(index + 1, "api", "2026-05-20T15:00:00Z", { IsDraft: index === 1 }),

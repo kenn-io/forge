@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 
-// Serves the requested page for Closed and All and an empty Open tab.
+// Serves the first `limit` rows for Closed and All and an empty Open tab.
 // `matches` applies the request's filters before the limit, as the server does.
 // Returns the limit of each Closed request.
 export async function routeClosedPaging<Row>(
@@ -17,11 +17,10 @@ export async function routeClosedPaging<Row>(
       return;
     }
     const limit = Number(url.searchParams.get("limit")) || rows.length;
-    const offset = Number(url.searchParams.get("offset")) || 0;
     const state = url.searchParams.get("state");
     if (state === "closed") closedLimits.push(limit);
     const matching = rows.filter((row) => matches(row, url.searchParams));
-    await route.fulfill({ json: state === "open" ? [] : matching.slice(offset, offset + limit) });
+    await route.fulfill({ json: state === "open" ? [] : matching.slice(0, limit) });
   });
   return closedLimits;
 }

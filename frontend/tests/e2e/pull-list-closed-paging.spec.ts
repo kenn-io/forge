@@ -112,5 +112,26 @@ test("Closed title search opens an unloaded pull request", async ({ page }) => {
   await dialog.getByRole("textbox", { name: "Search command palette" }).fill("Closed change 201");
   await dialog.locator(".palette-row", { hasText: "Closed change 201" }).click();
   await expect(page).toHaveURL(/\/pulls\/github\/acme\/widgets\/201$/);
+});
 
+test("workspace-filtered limited list searches unloaded titles", async ({ page }) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("kenn-forge:filters:pulls", JSON.stringify({ state: "closed", attributes: ["no_workspace"] })),
+  );
+  await mockApi(page);
+  const row = { ...mockPullFixture(42), Title: "Older repair", State: "closed" };
+  const searches: string[] = [];
+  await page.route("**/api/v1/pulls**", async (route) => {
+    const url = new URL(route.request().url());
+    const title = url.searchParams.get("title_contains");
+    if (title !== null) searches.push(title);
+    await route.fulfill({ json: title === null ? [] : [row] });
+  });
+  await page.goto("/pulls");
+  await expect(page.locator(".list-count-chip")).toHaveText("0 PRs");
+  await page.keyboard.press("Meta+K");
+  const dialog = page.getByRole("dialog", { name: "Command palette" });
+  await dialog.getByRole("textbox", { name: "Search command palette" }).fill("Older repair");
+  await expect(dialog.locator(".palette-row", { hasText: "Older repair" })).toBeVisible();
+  expect(searches).toContain("Older repair");
 });

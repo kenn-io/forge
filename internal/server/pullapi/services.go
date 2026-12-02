@@ -14,7 +14,6 @@ import (
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/server/workspaceapi"
 	"go.kenn.io/forge/platform"
-	"golang.org/x/text/cases"
 )
 
 // ProviderSource supplies hub-owned pull data without spoke-local
@@ -99,10 +98,8 @@ func (s *Handler) ListService(ctx context.Context, req ListQuery) ([]MergeReques
 		// The hub cannot see this server's workspaces, so filter before slicing.
 		var workspaceAttributes []string
 		req.Attributes, workspaceAttributes = SplitWorkspaceAttributes(req.Attributes)
-		if (len(workspaceAttributes) > 0 && req.Limit > 0) || req.TitleContains != "" {
+		if len(workspaceAttributes) > 0 && req.Limit > 0 && req.TitleContains != "" {
 			limit, skip := req.Limit, max(req.Offset, 0)
-			fold := cases.Fold()
-			title := fold.String(req.TitleContains)
 			req.Limit, req.Offset = 200, 0
 			var matches []MergeRequestResponse
 			for {
@@ -115,9 +112,6 @@ func (s *Handler) ListService(ctx context.Context, req ListQuery) ([]MergeReques
 					return nil, err
 				}
 				for _, row := range rows {
-					if !strings.Contains(fold.String(row.Title), title) {
-						continue
-					}
 					attribute := "no_workspace"
 					if row.Workspace != nil {
 						attribute = "has_workspace"

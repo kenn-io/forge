@@ -116,15 +116,14 @@
 
   const parsed = $derived(parsePaletteQuery(query));
   const semanticQuery = $derived(semanticQueryFor(searchMode, parsed));
-  // A capped PR list holds only its first pages, so title matches come from
-  // the server with the list's search and filters.
+  // Limited lists can omit title matches, including after workspace filtering.
   const titleQuery = $derived(
     stores &&
       isPaletteOpen() &&
       searchMode === "text" &&
       (parsed.scope === "all" || parsed.scope === "pr") &&
       parsed.query !== "" &&
-      stores.pulls.isListCapped()
+      stores.pulls.needsTitleSearch()
       ? parsed.query
       : null,
   );

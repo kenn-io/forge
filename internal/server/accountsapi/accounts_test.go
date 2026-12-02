@@ -199,15 +199,12 @@ func TestConnectAccountFailureRestoresToken(t *testing.T) {
 
 func TestConcurrentConnectSerializesTokenReplacement(t *testing.T) {
 	dir := t.TempDir()
-	firstStarted, releaseFirst, secondValidated := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	firstStarted, releaseFirst := make(chan struct{}), make(chan struct{})
 	defer close(releaseFirst)
 	var connects atomic.Int32
 	h := &Handler{
 		List: func(string, string) ([]Account, string) { return nil, dir },
 		Validate: func(_ context.Context, _, _, token string) (string, error) {
-			if token == "second" {
-				close(secondValidated)
-			}
 			return token, nil
 		},
 		Connect: func(_ context.Context, _, _, _ string) (bool, error) {
@@ -229,7 +226,6 @@ func TestConcurrentConnectSerializesTokenReplacement(t *testing.T) {
 	go func() {
 		second <- accountRequest(t, mux, http.MethodPost, "/accounts", `{"kind":"github","host":"github.com","token":"second"}`)
 	}()
-	<-secondValidated
 	select {
 	case <-lock.contended:
 	case res := <-second:
@@ -249,6 +245,55 @@ func TestConcurrentConnectSerializesTokenReplacement(t *testing.T) {
 	data, err = os.ReadFile(path)
 	require.NoError(t, err)
 	require.Equal(t, "second", string(data))
+}
+
+func TestConcurrentConnectRejectsDifferentGitHubIdentity(t *testing.T) {
+	dir := t.TempDir()
+	firstStarted, releaseFirst := make(chan struct{}), make(chan struct{})
+	defer close(releaseFirst)
+	var published atomic.Bool
+	var connects atomic.Int32
+	h := &Handler{
+		List: func(string, string) ([]Account, string) { return nil, dir },
+		Validate: func(_ context.Context, _, _, token string) (string, error) {
+			if token == "second" && published.Load() {
+				return "", huma.Error409Conflict("different identity")
+			}
+			return token, nil
+		},
+		Connect: func(_ context.Context, _, _, _ string) (bool, error) {
+			if connects.Add(1) == 1 {
+				close(firstStarted)
+				<-releaseFirst
+				published.Store(true)
+			}
+			return false, nil
+		},
+	}
+	mux := accountMux(h)
+	lock := &contentionLock{contended: make(chan struct{})}
+	h.Lock = lock
+	first, second := make(chan *httptest.ResponseRecorder, 1), make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		first <- accountRequest(t, mux, http.MethodPost, "/accounts", `{"kind":"github","host":"github.com","token":"first"}`)
+	}()
+	<-firstStarted
+	go func() {
+		second <- accountRequest(t, mux, http.MethodPost, "/accounts", `{"kind":"github","host":"github.com","token":"second"}`)
+	}()
+	select {
+	case <-lock.contended:
+	case <-time.After(10 * time.Second):
+		stacktest.Dump(t)
+		require.FailNow(t, "second connection did not reach the lock")
+	}
+	releaseFirst <- struct{}{}
+	require.Equal(t, http.StatusOK, (<-first).Code)
+	require.Equal(t, http.StatusConflict, (<-second).Code)
+	require.EqualValues(t, 1, connects.Load())
+	data, err := os.ReadFile(filepath.Join(dir, "provider-tokens", "github-github.com.token"))
+	require.NoError(t, err)
+	require.Equal(t, "first", string(data))
 }
 
 func TestGitHubSignInUnavailableWithoutClientID(t *testing.T) {

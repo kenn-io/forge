@@ -88,6 +88,8 @@ func (h *Handler) connect(ctx context.Context, input *connectInput) (*connectOut
 	if token == "" {
 		return nil, httpapi.Validation("body.token", "Enter a token")
 	}
+	h.Lock.Lock()
+	defer h.Lock.Unlock()
 	login, err := h.Validate(ctx, kind, host, token)
 	if err != nil {
 		if problem, ok := errors.AsType[huma.StatusError](err); ok {
@@ -95,8 +97,6 @@ func (h *Handler) connect(ctx context.Context, input *connectInput) (*connectOut
 		}
 		return nil, httpapi.BadRequest(httpapi.CodeBadRequest, "provider rejected the account or could not be reached", nil)
 	}
-	h.Lock.Lock()
-	defer h.Lock.Unlock()
 	_, dataDir := h.List(kind, host)
 	restartRequired, err := h.connectWithToken(ctx, kind, host, token, dataDir)
 	if err != nil {

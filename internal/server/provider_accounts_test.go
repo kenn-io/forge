@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/gitclone"
 	ghclient "go.kenn.io/forge/internal/github"
+	"go.kenn.io/forge/internal/server/authapi"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/testutil/serverfake"
 	"go.kenn.io/forge/internal/tokenauth"
@@ -46,12 +47,14 @@ func TestConnectAccountStartsHostDuringReload(t *testing.T) {
 			starts++
 			return syncer.AddProviderHost(platform.Kind(kind), host, ghclient.ProviderHostWiring{Providers: []platform.Provider{provider}})
 		})
+		srv.viewerLoginCache = map[string]authapi.ViewerLoginCacheEntry{"forgejo\x00code.example.org\x00provider-host": {}}
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/accounts", strings.NewReader(`{"kind":"forgejo","host":"code.example.org","token":"example-token"}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.Host = "127.0.0.1:8091"
 		res := httptest.NewRecorder()
 		srv.ServeHTTP(res, req)
 		require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+		require.Empty(t, srv.viewerLoginCache)
 		require.Contains(t, res.Body.String(), `"ready":true`)
 		require.Equal(t, 1, starts)
 		require.Zero(t, calls)

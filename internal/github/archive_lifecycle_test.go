@@ -1447,7 +1447,7 @@ func TestSyncRouteReplacementIgnoresDisplacedArchivedFlipE2E(t *testing.T) {
 		"the replacement keeps its authoritative unarchived state")
 }
 
-func TestArchiveAdmissionSharesSyncBudgetAndProviderReserve(t *testing.T) {
+func TestArchiveAdmissionSharesSyncBudgetAndProviderReserveAndHonorsPause(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 	database := dbtest.Open(t)
@@ -1491,8 +1491,12 @@ func TestArchiveAdmissionSharesSyncBudgetAndProviderReserve(t *testing.T) {
 	assert.False(denied.Allowed)
 	assert.Contains(denied.Detail, "reserve")
 
-	tracker.Pause(time.Now().Add(time.Minute))
-	_, err = syncer.Admit(t.Context(), ref, db.ArchiveItemTypeIssue, 1)
+	pauseRef := platform.RepoRef{Platform: platform.KindGitLab, Host: "gitlab.test", Owner: "acme", Name: "widget"}
+	pauseKey := RateBucketKey("gitlab", pauseRef.Host, "host")
+	pauseTracker := NewPlatformRateTracker(database, "gitlab", pauseRef.Host, "host", "rest")
+	syncer.hosts().rateTrackers[pauseKey] = pauseTracker
+	pauseTracker.Pause(time.Now().Add(time.Minute))
+	_, err = syncer.Admit(t.Context(), pauseRef, db.ArchiveItemTypeIssue, 1)
 	require.ErrorIs(err, platform.ErrBackgroundPaused)
 }
 

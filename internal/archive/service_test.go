@@ -891,7 +891,7 @@ func TestDefaultArchiveRetryClassifierDistinguishesTerminalProviderErrors(t *tes
 	}
 }
 
-func TestArchiveBudgetDeferralDoesNotIncrementAttempts(t *testing.T) {
+func TestArchiveBudgetDeferralAndPauseStatus(t *testing.T) {
 	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)

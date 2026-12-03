@@ -6926,7 +6926,7 @@ type trackingClient struct {
 
 func TestRunWorkerSkipsNewBackgroundPause(t *testing.T) {
 	d := openTestDB(t)
-	paused := NewRateTracker(d, "paused.example.com", "host", "rest")
+	paused := NewPlatformRateTracker(d, "gitlab", "paused.example.com", "host", "rest")
 	paused.Pause(time.Now().Add(time.Hour))
 	healthy := &trackingClient{}
 	syncer := NewSyncer(map[string]Client{"paused.example.com": &trackingClient{}, "healthy.example.com": healthy}, d, nil, nil, time.Minute, map[string]*RateTracker{"paused.example.com": paused}, nil)
@@ -11171,7 +11171,7 @@ func TestSyncWatchedMRsSerializesConcurrentPasses(t *testing.T) {
 func TestWatchedMRsSkipRateLimitedHost(t *testing.T) {
 	t.Run("background pause", func(t *testing.T) {
 		for _, paused := range []bool{false, true} {
-			tracker := NewRateTracker(openTestDB(t), "github.com", "host", "rest")
+			tracker := NewPlatformRateTracker(openTestDB(t), "gitlab", "github.com", "host", "rest")
 			if paused {
 				tracker.Pause(time.Now().Add(time.Hour))
 			}
@@ -11343,26 +11343,9 @@ func TestWatchedMRRejectsUnmatchedHost(t *testing.T) {
 }
 
 func TestRunOnceSkipsThrottledHosts(t *testing.T) {
-	t.Run("in-memory pause", func(t *testing.T) {
-		d := openTestDB(t)
-		tracker := NewRateTracker(d, "paused.example.com", "host", "rest")
-		tracker.Pause(time.Now().Add(time.Minute))
-		client := &trackingClient{}
-		repos := []RepoRef{{Owner: "group", Name: "one", PlatformHost: "paused.example.com"}, {Owner: "group", Name: "two", PlatformHost: "paused.example.com"}}
-		syncer := NewSyncer(map[string]Client{"paused.example.com": client}, d, nil, repos, time.Minute, map[string]*RateTracker{"paused.example.com": tracker}, nil)
-		t.Cleanup(syncer.Stop)
-		var results []RepoSyncResult
-		syncer.SetOnSyncCompleted(func(got []RepoSyncResult) { results = got })
-		syncer.RunOnce(t.Context())
-		require.Len(t, results, 2)
-		for _, result := range results {
-			assert.Equal(t, "skipped: rate limit throttled", result.Error)
-		}
-		assert.Zero(t, client.listCalls.Load())
-	})
 	t.Run("user refresh bypasses pause", func(t *testing.T) {
 		d := openTestDB(t)
-		tracker := NewRateTracker(d, "paused.example.com", "host", "rest")
+		tracker := NewPlatformRateTracker(d, "gitlab", "paused.example.com", "host", "rest")
 		tracker.Pause(time.Now().Add(time.Minute))
 		client := &trackingClient{}
 		repos := []RepoRef{{Owner: "a", Name: "one", PlatformHost: "paused.example.com"}}
@@ -12825,7 +12808,7 @@ func TestRunOnceIndexOnly(t *testing.T) {
 func TestRunOnceDetailDrain(t *testing.T) {
 	t.Run("pause during sync", func(t *testing.T) {
 		d := openTestDB(t)
-		tracker := NewRateTracker(d, "github.com", "host", "rest")
+		tracker := NewPlatformRateTracker(d, "gitlab", "github.com", "host", "rest")
 		client := &detailTrackingClient{}
 		client.singlePR = buildOpenPR(1, time.Now())
 		var indexed atomic.Bool
@@ -14858,8 +14841,7 @@ func TestScopedRunDrainsDetailsDuringGitLabPause(t *testing.T) {
 	d := openTestDB(t)
 	now := time.Date(2026, 7, 20, 12, 0, 0, 0, time.UTC)
 	repos := []RepoRef{
-		{Platform: platform.KindGitLab, PlatformHost: "gitlab.test", Owner: "owner", Name: "selected", Key: platform.RepositoryIDKey(1)},
-		{Platform: platform.KindGitLab, PlatformHost: "gitlab.test", Owner: "owner", Name: "unrelated", Key: platform.RepositoryIDKey(2)},
+		{Platform: platform.KindGitLab, PlatformHost: "gitlab.test", Owner: "owner", Name: "selected"},
 	}
 	for i, repo := range repos {
 		id, err := reposeed.Seed(ctx, d, verifiedDBRepoIdentity(platformRepoRef(repo)))

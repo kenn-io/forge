@@ -771,7 +771,7 @@ type pausedRepositoryReader struct {
 }
 
 func (r pausedRepositoryReader) GetRepository(context.Context, platform.RepoRef) (platform.Repository, error) {
-	return platform.Repository{}, &platform.Error{Code: platform.ErrCodeRateLimited, ResetAt: &r.until, Err: platform.ErrBackgroundPaused}
+	return platform.Repository{}, &platform.Error{Provider: r.kind, PlatformHost: r.host, Code: platform.ErrCodeRateLimited, ResetAt: &r.until, Err: platform.ErrBackgroundPaused}
 }
 
 func TestResolveProviderReposRetriesPausedPinnedGitLabRepo(t *testing.T) {

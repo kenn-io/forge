@@ -80,13 +80,15 @@ func TestConfigReloadRetriesLatestPausedPinnedRepo(t *testing.T) {
 		defer contextsMu.Unlock()
 		contexts = append(contexts, ctx)
 		if time.Now().Before(deadline) {
-			return nil, &platform.Error{Code: platform.ErrCodeRateLimited, ResetAt: &deadline, Err: platform.ErrBackgroundPaused}
+			return nil, &platform.Error{Provider: platform.KindGitLab, PlatformHost: "gitlab.example.com", Code: platform.ErrCodeRateLimited, ResetAt: &deadline, Err: platform.ErrBackgroundPaused}
 		}
 		recovered = append(recovered, name)
 		return &gh.Repository{ID: new(int64(1002)), Name: new(name), Owner: &gh.User{Login: new(owner)}}, nil
 	}}
 	srv, database, cfgPath, syncer := setupTestServerWithConfigContent(t, validReloadConfig, mock)
-	deadline = time.Now().Add(10 * time.Second)
+	contextsMu.Lock()
+	deadline = time.Now().Add(5 * time.Second)
+	contextsMu.Unlock()
 	recorder := &reloadArchiveLifecycleRecorder{}
 	syncer.SetArchiveService(recorder)
 	waitForConfigWatcher(t, srv, 2*time.Second)
@@ -121,7 +123,7 @@ func TestConfigReloadRetriesLatestPausedPinnedRepo(t *testing.T) {
 	}
 	require.Eventually(t, func() bool {
 		return slices.ContainsFunc(syncer.TrackedRepos(), func(repo ghclient.RepoRef) bool { return repo.Name == "second" })
-	}, 15*time.Second, 20*time.Millisecond)
+	}, 10*time.Second, 20*time.Millisecond)
 	assert.False(t, slices.ContainsFunc(syncer.TrackedRepos(), func(repo ghclient.RepoRef) bool { return repo.Name == "first" }))
 	contextsMu.Lock()
 	defer contextsMu.Unlock()

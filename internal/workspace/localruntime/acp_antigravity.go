@@ -97,10 +97,14 @@ func applyAntigravityCommand(item *ACPMessage, previous []ACPToolContent, rawInp
 	own := func(c ACPToolContent) bool { return c.Type == "terminal" && c.TerminalID == item.ToolCallID }
 	index := slices.IndexFunc(item.ToolContent, own)
 	if index < 0 {
-		terminal := ACPToolContent{Type: "terminal", TerminalID: item.ToolCallID}
-		if kept := slices.IndexFunc(previous, own); kept >= 0 {
-			terminal = previous[kept]
-		} else if !hasText && !hasCode {
+		terminal, kept := ACPToolContent{Type: "terminal", TerminalID: item.ToolCallID}, false
+		for _, content := range previous {
+			if own(content) {
+				terminal, kept = content, true
+				break
+			}
+		}
+		if !kept && !hasText && !hasCode {
 			return
 		}
 		item.ToolContent = append(item.ToolContent, terminal)

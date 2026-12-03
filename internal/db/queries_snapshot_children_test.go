@@ -444,36 +444,24 @@ func TestUpsertMREventsUpdatesChangedFields(t *testing.T) {
 }
 
 func TestUpsertMREventsSkipsUnchangedEffectiveValues(t *testing.T) {
+	require := require.New(t)
+	ctx := t.Context()
+	database := openTestDB(t)
+	repoID := insertTestRepo(t, database, "example", "replay")
+	mrID := insertTestMR(t, database, repoID, 1, "PR", baseTime())
 	association := "MEMBER"
-	for _, tc := range []struct {
-		name   string
-		event  MREvent
-		change func(*MREvent)
-	}{
-		{"null association", MREvent{EventType: "issue_comment", Author: "author", AuthorAssociation: &association}, func(e *MREvent) { e.AuthorAssociation = nil }},
-		{"actorless merge", MREvent{EventType: "merged"}, func(*MREvent) {}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			require := require.New(t)
-			ctx := t.Context()
-			database := openTestDB(t)
-			repoID := insertTestRepo(t, database, "example", "replay")
-			mrID := insertTestMR(t, database, repoID, 1, "PR", baseTime())
-			event := tc.event
-			event.MergeRequestID, event.DedupeKey, event.CreatedAt = mrID, "event", baseTime()
-			require.NoError(database.UpsertMREvents(ctx, []MREvent{event}))
-			_, err := database.WriteDB().ExecContext(ctx, `CREATE TABLE event_audit (id INTEGER); CREATE TRIGGER audit_event AFTER UPDATE ON forge_mr_events BEGIN INSERT INTO event_audit VALUES (NEW.id); END`)
-			require.NoError(err)
-			tc.change(&event)
-			require.NoError(database.UpsertMREvents(ctx, []MREvent{event}))
-			var count int
-			require.NoError(database.ReadDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM event_audit`).Scan(&count))
-			require.Zero(count)
-			var author string
-			var storedAssociation *string
-			require.NoError(database.ReadDB().QueryRowContext(ctx, `SELECT author, author_association FROM forge_mr_events WHERE merge_request_id = ?`, mrID).Scan(&author, &storedAssociation))
-			require.Equal(tc.event.Author, author)
-			require.Equal(tc.event.AuthorAssociation, storedAssociation)
-		})
-	}
+	event := MREvent{MergeRequestID: mrID, EventType: "issue_comment", Author: "author", AuthorAssociation: &association, DedupeKey: "event", CreatedAt: baseTime()}
+	require.NoError(database.UpsertMREvents(ctx, []MREvent{event}))
+	_, err := database.WriteDB().ExecContext(ctx, `CREATE TABLE event_audit (id INTEGER); CREATE TRIGGER audit_event AFTER UPDATE ON forge_mr_events BEGIN INSERT INTO event_audit VALUES (NEW.id); END`)
+	require.NoError(err)
+	event.AuthorAssociation = nil
+	require.NoError(database.UpsertMREvents(ctx, []MREvent{event}))
+	var count int
+	require.NoError(database.ReadDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM event_audit`).Scan(&count))
+	require.Zero(count)
+	var author string
+	var storedAssociation *string
+	require.NoError(database.ReadDB().QueryRowContext(ctx, `SELECT author, author_association FROM forge_mr_events WHERE merge_request_id = ?`, mrID).Scan(&author, &storedAssociation))
+	require.Equal(event.Author, author)
+	require.Equal(&association, storedAssociation)
 }

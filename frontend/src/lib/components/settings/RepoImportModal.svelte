@@ -298,7 +298,7 @@
       </div>
 
       {#if error}
-        <div class="error-msg" role="alert">{error}{#if missingCredential && hub}{" "}<HubAccountsLink {hub} />{:else if missingCredential && !connecting}{" "}<Button onclick={() => { connecting = true; }}>Connect {repoImportProvider(missingCredential.provider).label}</Button>{/if}</div>
+        <div class="error-msg" role="alert">{error}{#if missingCredential && hub}{" "}<HubAccountsLink {hub} />{:else if missingCredential && !connecting}<Button class="error-action" onclick={() => { connecting = true; }}>Connect {repoImportProvider(missingCredential.provider).label}</Button>{/if}</div>
         {#if missingCredential && connecting && !hub}
           <ProviderConnect provider={missingCredential.provider} initialHost={missingCredential.host} fixedHost {githubSignIn} onCancel={() => { connecting = false; }} onConnected={(_host, _login, restart) => { connecting = false; missingCredential = undefined; if (restart) error = "Token saved. Restart Forge to use it."; else handlePreview(); }} />
         {/if}
@@ -353,6 +353,7 @@
   .provider-field :global(.provider-select) { width: 100%; min-width: 0; }
   .provider-field :global(.kit-select-dropdown__trigger) { height: 28px; font-size: var(--font-size-sm); font-weight: 400; }
   .error-msg { color: var(--accent-red); font-size: var(--font-size-sm); }
+  .error-msg :global(.error-action) { margin-left: var(--space-5); }
   .empty-preview { border: 1px dashed var(--border-muted); border-radius: var(--radius-md); padding: 28px; color: var(--text-muted); text-align: center; font-size: var(--font-size-md); }
   .footer-actions { display: flex; gap: 8px; }
 </style>

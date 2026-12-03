@@ -5,7 +5,10 @@ import (
 	"strings"
 )
 
-// SearchTeam identifies a GitHub team mention (@org/team) in a list search.
+// SearchTeam identifies a GitHub team (@org/team) or bare handle (@org / @user)
+// mention in a list search. When Slug is empty, Org is resolved against cached
+// GitHub organization members when present and falls back to matching the
+// author login directly otherwise.
 type SearchTeam struct {
 	Org  string
 	Slug string
@@ -65,8 +68,14 @@ func parseSearchTeam(text string) (SearchTeam, bool) {
 	if !ok {
 		return SearchTeam{}, false
 	}
-	org, slug, ok := strings.Cut(rest, "/")
-	if !ok || !isSearchTeamSegment(org) || !isSearchTeamSegment(slug) {
+	org, slug, hasSlash := strings.Cut(rest, "/")
+	if !hasSlash {
+		if !isSearchTeamSegment(org) {
+			return SearchTeam{}, false
+		}
+		return SearchTeam{Org: strings.ToLower(org)}, true
+	}
+	if !isSearchTeamSegment(org) || !isSearchTeamSegment(slug) {
 		return SearchTeam{}, false
 	}
 	return SearchTeam{
@@ -167,26 +176,47 @@ func (q SearchQuery) Teams() []SearchTeam {
 }
 
 // teamAuthorCondition returns an ANDed SQL condition restricting items by
-// cached GitHub team membership on the item's platform host and author login.
+// cached GitHub team or organization membership (with author-login fallback for
+// bare @handle mentions that are not cached GitHub organizations).
 func (q SearchQuery) teamAuthorCondition(platformExpr, hostExpr, authorExpr string) (string, []any) {
 	if len(q.IncludeTeams) == 0 && len(q.ExcludeTeams) == 0 {
 		return "", nil
 	}
-	memberCheck := "(" + platformExpr + " = 'github' AND EXISTS (" +
+	teamCheck := "(" + platformExpr + " = 'github' AND EXISTS (" +
 		"SELECT 1 FROM forge_github_team_members tm " +
 		"WHERE tm.platform_host = " + hostExpr + " " +
 		"AND tm.org = ? " +
 		"AND tm.slug = ? " +
 		"AND tm.login_key = LOWER(" + authorExpr + ")))"
+	orgOrUserCheck := "((" + platformExpr + " = 'github' AND EXISTS (" +
+		"SELECT 1 FROM forge_github_org_members om " +
+		"WHERE om.platform_host = " + hostExpr + " " +
+		"AND om.org = ? " +
+		"AND om.login_key = LOWER(" + authorExpr + "))) " +
+		"OR (NOT EXISTS (SELECT 1 FROM forge_github_org_members om_any WHERE om_any.org = ?) " +
+		"AND LOWER(" + authorExpr + ") = ?))"
+
 	conds := make([]string, 0, len(q.IncludeTeams)+len(q.ExcludeTeams))
-	args := make([]any, 0, (len(q.IncludeTeams)+len(q.ExcludeTeams))*2)
+	args := make([]any, 0, (len(q.IncludeTeams)+len(q.ExcludeTeams))*3)
+	appendMatch := func(team SearchTeam, negated bool) {
+		var expr string
+		if team.Slug != "" {
+			expr = teamCheck
+			args = append(args, team.Org, team.Slug)
+		} else {
+			expr = orgOrUserCheck
+			args = append(args, team.Org, team.Org, team.Org)
+		}
+		if negated {
+			expr = "NOT COALESCE(" + expr + ", 0)"
+		}
+		conds = append(conds, expr)
+	}
 	for _, team := range q.IncludeTeams {
-		conds = append(conds, memberCheck)
-		args = append(args, team.Org, team.Slug)
+		appendMatch(team, false)
 	}
 	for _, team := range q.ExcludeTeams {
-		conds = append(conds, "NOT COALESCE("+memberCheck+", 0)")
-		args = append(args, team.Org, team.Slug)
+		appendMatch(team, true)
 	}
 	return "(" + strings.Join(conds, " AND ") + ")", args
 }

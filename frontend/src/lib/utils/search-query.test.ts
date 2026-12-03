@@ -35,8 +35,17 @@ describe("parseSearchQuery", () => {
       },
     ],
     [
-      '"@acme/payments" @alice @acme/',
-      { include: ["@acme/payments", "@alice", "@acme/"], exclude: [], includeTeams: [], excludeTeams: [] },
+      "@Acme !@alice",
+      {
+        include: [],
+        exclude: [],
+        includeTeams: [{ org: "acme", slug: "" }],
+        excludeTeams: [{ org: "alice", slug: "" }],
+      },
+    ],
+    [
+      '"@acme/payments" "@acme" @acme/',
+      { include: ["@acme/payments", "@acme", "@acme/"], exclude: [], includeTeams: [], excludeTeams: [] },
     ],
   ])("parses %s", (search, want) => {
     expect(parseSearchQuery(search)).toEqual(want);
@@ -46,6 +55,10 @@ describe("parseSearchQuery", () => {
 describe("matchesSearchQuery", () => {
   const fields = ["Fix login flow", "alice", "acme/widgets"];
   const members: Record<string, readonly SearchTeamMember[]> = {
+    acme: [
+      { platform_host: "github.com", login: "Alice" },
+      { platform_host: "github.com", login: "bob" },
+    ],
     "acme/payments": [
       { platform_host: "github.com", login: "Alice" },
       { platform_host: "github.com", login: "bob" },
@@ -81,6 +94,11 @@ describe("matchesSearchQuery", () => {
     ).toBe(true);
     expect(matchesSearchQuery(parseSearchQuery("!@acme/payments"), fields, teamMatch("gitlab", "alice"))).toBe(true);
     expect(matchesSearchQuery(parseSearchQuery("@acme/unknown"), fields, teamMatch("github", "alice"))).toBe(false);
+    expect(matchesSearchQuery(parseSearchQuery("@acme"), fields, teamMatch("github", "alice"))).toBe(true);
+    expect(matchesSearchQuery(parseSearchQuery("@acme"), fields, teamMatch("gitlab", "alice"))).toBe(false);
+    expect(matchesSearchQuery(parseSearchQuery("@acme !@bob"), fields, teamMatch("github", "alice"))).toBe(true);
+    expect(matchesSearchQuery(parseSearchQuery("@acme !@bob"), fields, teamMatch("github", "bob"))).toBe(false);
+    expect(matchesSearchQuery(parseSearchQuery("@outsider"), fields, teamMatch("github", "outsider"))).toBe(true);
   });
 });
 

@@ -582,6 +582,7 @@ export * from "./listFleetWorkspacesDefaultOne.ts";
 export * from "./listFleetWorkspacesPathParameters.ts";
 export * from "./listFleetWorkspaceTargetsDefaultOne.ts";
 export * from "./listFleetWorkspaceTargetsPathParameters.ts";
+export * from "./listGithubOrgMembersParams.ts";
 export * from "./listGithubTeamMembersParams.ts";
 export * from "./listGithubTeamMembersPathParameters.ts";
 export * from "./listGithubTeamRepositoriesParams.ts";

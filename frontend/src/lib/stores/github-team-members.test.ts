@@ -13,12 +13,16 @@ afterEach(() => {
   clearGitHubTeamMembersCache();
 });
 
-function makeTestRuntime(listGithubTeamMembers: GeneratedClient["RepositoriesService"]["listGithubTeamMembers"]) {
+function makeTestRuntime(
+  listGithubTeamMembers: GeneratedClient["RepositoriesService"]["listGithubTeamMembers"],
+  listGithubOrgMembers?: GeneratedClient["RepositoriesService"]["listGithubOrgMembers"],
+) {
   const client: GeneratedClient = {
     ...generatedClient,
     RepositoriesService: {
       ...generatedClient.RepositoriesService,
       listGithubTeamMembers,
+      ...(listGithubOrgMembers ? { listGithubOrgMembers } : {}),
     },
   };
   return makeAppRuntime(client);
@@ -55,6 +59,25 @@ describe("github-team-members store", () => {
       await vi.waitFor(() => {
         expect(listGithubTeamMembers).toHaveBeenCalledTimes(2);
       });
+    } finally {
+      await Effect.runPromise(runtime.disposeEffect);
+    }
+  });
+
+  it("fetches and caches organization members for bare @org handles", async () => {
+    const listGithubTeamMembers = vi.fn(async () => []);
+    const listGithubOrgMembers = vi.fn(async (params: { org: string }) => [
+      { platform_host: "github.com", login: `${params.org}-member` },
+    ]);
+    const runtime = makeTestRuntime(listGithubTeamMembers, listGithubOrgMembers);
+    try {
+      const orgHandle = { org: "acme", slug: "" };
+      syncSearchTeamMembers(runtime, [orgHandle], { debounce: false });
+      await vi.waitFor(() => {
+        expect(getCachedGitHubTeamMembers(orgHandle)).toEqual([{ platform_host: "github.com", login: "acme-member" }]);
+      });
+      expect(listGithubOrgMembers).toHaveBeenCalledTimes(1);
+      expect(listGithubTeamMembers).not.toHaveBeenCalled();
     } finally {
       await Effect.runPromise(runtime.disposeEffect);
     }

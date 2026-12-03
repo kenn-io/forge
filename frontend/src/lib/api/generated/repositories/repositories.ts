@@ -52,6 +52,7 @@ import type {
   GithubTeam,
   GithubTeamMember,
   GithubTeamRepo,
+  ListGithubOrgMembersParams,
   ListGithubTeamMembersParams,
   ListGithubTeamMembersPathParameters,
   ListGithubTeamRepositoriesParams,
@@ -1211,6 +1212,33 @@ export const bulkAddRepos = async (
     method: "POST",
     headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
     body: JSON.stringify(bulkAddReposRequest),
+  });
+};
+
+export const getListGithubOrgMembersUrl = (params: ListGithubOrgMembersParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/repos/github-org-members?${stringifiedParams}` : `/repos/github-org-members`;
+};
+
+/**
+ * @summary List GitHub organization members
+ */
+export const listGithubOrgMembers = async (
+  params: ListGithubOrgMembersParams,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<GithubTeamMember[]> => {
+  return orvalFetch<GithubTeamMember[]>(getListGithubOrgMembersUrl(params), {
+    ...options,
+    method: "GET",
   });
 };
 

@@ -55,10 +55,17 @@ func TestParseSearchQuery(t *testing.T) {
 				},
 			},
 		},
-		// Quoted @org/team and malformed handles stay literal search terms.
-		{search: `"@acme/payments"`, want: SearchQuery{Include: []string{"@acme/payments"}}},
+		// Bare @handle mentions parse as org/user handles (empty slug); quoted and malformed handles stay literal.
+		{
+			search: "@Acme !@alice",
+			want: SearchQuery{
+				IncludeTeams: []SearchTeam{{Org: "acme"}},
+				ExcludeTeams: []SearchTeam{{Org: "alice"}},
+			},
+		},
+		{search: `"@acme/payments" "@acme"`, want: SearchQuery{Include: []string{"@acme/payments", "@acme"}}},
 		{search: `!"@acme/payments"`, want: SearchQuery{Exclude: []string{"@acme/payments"}}},
-		{search: "@alice @acme/ @/team @acme/a/b", want: SearchQuery{Include: []string{"@alice", "@acme/", "@/team", "@acme/a/b"}}},
+		{search: "@acme/ @/team @acme/a/b", want: SearchQuery{Include: []string{"@acme/", "@/team", "@acme/a/b"}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.search, func(t *testing.T) {

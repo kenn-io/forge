@@ -11187,6 +11187,31 @@ func (o *BulkAddReposRequestOptions) GetHeader() (map[string]string, error) {
 	return nil, nil
 }
 
+// ListGithubOrgMembersRequestOptions is the options needed to make a request to ListGithubOrgMembers.
+type ListGithubOrgMembersRequestOptions struct {
+	Query *ListGithubOrgMembersQuery
+}
+
+// GetPathParams returns the path params as a map.
+func (o *ListGithubOrgMembersRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *ListGithubOrgMembersRequestOptions) GetQuery() (map[string]any, error) {
+	return paramcodec.Map(o.Query)
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *ListGithubOrgMembersRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *ListGithubOrgMembersRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // ListGithubTeamsRequestOptions is the options needed to make a request to ListGithubTeams.
 type ListGithubTeamsRequestOptions struct {
 	Query *ListGithubTeamsQuery
@@ -13828,6 +13853,7 @@ type ClientInterface interface {
 	ListReposWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListReposResp, error)
 	AddRepoWithResponse(ctx context.Context, options *AddRepoRequestOptions, reqEditors ...runtime.RequestEditorFn) (*AddRepoResp, error)
 	BulkAddReposWithResponse(ctx context.Context, options *BulkAddReposRequestOptions, reqEditors ...runtime.RequestEditorFn) (*BulkAddReposResp, error)
+	ListGithubOrgMembersWithResponse(ctx context.Context, options *ListGithubOrgMembersRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListGithubOrgMembersResp, error)
 	ListGithubTeamsWithResponse(ctx context.Context, options *ListGithubTeamsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListGithubTeamsResp, error)
 	ListGithubTeamMembersWithResponse(ctx context.Context, options *ListGithubTeamMembersRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListGithubTeamMembersResp, error)
 	ListGithubTeamRepositoriesWithResponse(ctx context.Context, options *ListGithubTeamRepositoriesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListGithubTeamRepositoriesResp, error)
@@ -37891,6 +37917,79 @@ func (c *Client) BulkAddReposWithResponse(ctx context.Context, options *BulkAddR
 	}
 }
 
+// ListGithubOrgMembers List GitHub organization members
+func (c *Client) ListGithubOrgMembersWithResponse(ctx context.Context, options *ListGithubOrgMembersRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListGithubOrgMembersResp, error) {
+	var err error
+
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"org":           {Style: "form", Explode: &[]bool{false}[0]},
+		"platform_host": {Style: "form", Explode: &[]bool{false}[0]},
+	}
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:    c.apiClient.GetBaseURL() + "/repos/github-org-members",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/repos/github-org-members")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &ListGithubOrgMembersResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
+		problem := new(ListGithubOrgMembersErrorResponse)
+		if err := json.Unmarshal(resp.Content, problem); err != nil {
+			return out, fmt.Errorf("decode API error response: %w", err)
+		}
+		out.Error = problem
+	}
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(ListGithubOrgMembersResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "ListGithubOrgMembersResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(ListGithubOrgMembersErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "ListGithubOrgMembersErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
 // ListGithubTeams List GitHub teams
 func (c *Client) ListGithubTeamsWithResponse(ctx context.Context, options *ListGithubTeamsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListGithubTeamsResp, error) {
 	var err error
@@ -49906,6 +50005,26 @@ func (c *Client) BulkAddReposRaw(ctx context.Context, httpClient *http.Client, o
 	return httpClient.Do(req)
 }
 
+// ListGithubOrgMembersRaw returns an unread response. The caller must close its body.
+func (c *Client) ListGithubOrgMembersRaw(ctx context.Context, httpClient *http.Client, options *ListGithubOrgMembersRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
+
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"org":           {Style: "form", Explode: &[]bool{false}[0]},
+		"platform_host": {Style: "form", Explode: &[]bool{false}[0]},
+	}
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:    c.apiClient.GetBaseURL() + "/repos/github-org-members",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
+	}
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return httpClient.Do(req)
+}
+
 // ListGithubTeamsRaw returns an unread response. The caller must close its body.
 func (c *Client) ListGithubTeamsRaw(ctx context.Context, httpClient *http.Client, options *ListGithubTeamsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
@@ -57834,6 +57953,27 @@ func NewBulkAddReposRequest(ctx context.Context, baseURL string, options *BulkAd
 	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 }
 
+// NewListGithubOrgMembersRequest constructs a typed request for a caller-owned transport.
+func NewListGithubOrgMembersRequest(ctx context.Context, baseURL string, options *ListGithubOrgMembersRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
+	apiClient, err := runtime.NewAPIClient(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	c := NewClient(apiClient)
+
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"org":           {Style: "form", Explode: &[]bool{false}[0]},
+		"platform_host": {Style: "form", Explode: &[]bool{false}[0]},
+	}
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:    c.apiClient.GetBaseURL() + "/repos/github-org-members",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
+	}
+	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+}
+
 // NewListGithubTeamsRequest constructs a typed request for a caller-owned transport.
 func NewListGithubTeamsRequest(ctx context.Context, baseURL string, options *ListGithubTeamsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
 	apiClient, err := runtime.NewAPIClient(baseURL)
@@ -63382,6 +63522,12 @@ type GetRepoWebURLQuery struct {
 	BitbucketRepositoryUUID *string `json:"bitbucket_repository_uuid,omitempty"`
 }
 
+type ListGithubOrgMembersQuery struct {
+	// PlatformHost Optional GitHub host. When omitted, resolves across every configured GitHub host containing the organization.
+	PlatformHost *string `json:"platform_host,omitempty"`
+	Org          string  `json:"org"`
+}
+
 type ListGithubTeamsQuery struct {
 	PlatformHost string `json:"platform_host"`
 	Org          string `json:"org"`
@@ -64845,6 +64991,10 @@ type AddRepoErrorResponse = ProblemError
 type BulkAddReposResponse = SettingsResponse
 
 type BulkAddReposErrorResponse = ProblemError
+
+type ListGithubOrgMembersResponse []GithubTeamMember
+
+type ListGithubOrgMembersErrorResponse = ProblemError
 
 type ListGithubTeamsResponse []GithubTeam
 
@@ -68377,6 +68527,15 @@ type BulkAddReposResp struct {
 	Error                             *BulkAddReposErrorResponse
 	JSON201                           *BulkAddReposResponse
 	ApplicationProblemPlusJSONDefault *BulkAddReposErrorResponse
+}
+
+type ListGithubOrgMembersResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	Error                             *ListGithubOrgMembersErrorResponse
+	JSON200                           *ListGithubOrgMembersResponse
+	ApplicationProblemPlusJSONDefault *ListGithubOrgMembersErrorResponse
 }
 
 type ListGithubTeamsResp struct {

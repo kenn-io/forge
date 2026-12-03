@@ -1609,3 +1609,15 @@ func (c *RoutedClient) ListTeamMembers(ctx context.Context, org, slug string) ([
 	}
 	return api.ListTeamMembers(ctx, org, slug)
 }
+
+func (c *RoutedClient) ListOrgMembers(ctx context.Context, org string) ([]*gh.User, error) {
+	client, err := c.routeForOwnerContext(ctx, org)
+	if err != nil {
+		return nil, err
+	}
+	api, ok := client.(TeamReader)
+	if !ok {
+		return nil, errors.New("GitHub team reads unavailable")
+	}
+	return api.ListOrgMembers(ctx, org)
+}

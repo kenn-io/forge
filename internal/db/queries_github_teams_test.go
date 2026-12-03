@@ -150,6 +150,30 @@ func TestGitHubTeamSearchFiltersPullsIssuesActivityAndWorkspaces(t *testing.T) {
 	require.NoError(err)
 	assert.Empty(prs)
 
+	// Bare @org matches all cached GitHub org members across tracked repos on the same host,
+	// isolating non-GitHub providers, and supports negation.
+	require.NoError(d.ReplaceGitHubOrgMembers(ctx, "github.com", "acme", []string{"Alice", "bob"}, now))
+	prs, err = d.ListMergeRequests(ctx, ListMergeRequestsOpts{State: "open", Search: "@acme"})
+	require.NoError(err)
+	require.Len(prs, 2)
+	assert.Equal([]int{1, 2}, []int{prs[0].Number, prs[1].Number})
+
+	prs, err = d.ListMergeRequests(ctx, ListMergeRequestsOpts{State: "open", Search: "!@acme"})
+	require.NoError(err)
+	require.Len(prs, 2)
+	assert.Equal([]int{3, 4}, []int{prs[0].Number, prs[1].Number})
+
+	// Bare @handle not cached as a GitHub org falls back to matching author login directly.
+	prs, err = d.ListMergeRequests(ctx, ListMergeRequestsOpts{State: "open", Search: "@outsider"})
+	require.NoError(err)
+	require.Len(prs, 1)
+	assert.Equal(3, prs[0].Number)
+
+	prs, err = d.ListMergeRequests(ctx, ListMergeRequestsOpts{State: "open", Search: "@acme !@bob"})
+	require.NoError(err)
+	require.Len(prs, 1)
+	assert.Equal(1, prs[0].Number)
+
 	// Issues and Activity follow the same team author filter.
 	insertTestIssueWithOptions(t, d, testIssue(acmeRepoID, 10, withIssueAuthor("alice"), withIssueTitle("Billing bug")))
 	insertTestIssueWithOptions(t, d, testIssue(acmeRepoID, 11, withIssueAuthor("outsider"), withIssueTitle("Other bug")))
@@ -217,4 +241,58 @@ func TestGitHubTeamSearchFiltersPullsIssuesActivityAndWorkspaces(t *testing.T) {
 	assert.NotContains(matchedWS, wsKeys[1])
 	assert.Contains(matchedWS, wsKeys[2])
 	assert.NotContains(matchedWS, wsKeys[3])
+
+	// Activity events and subjects must isolate github.com and GitHub Enterprise
+	// hosts even when the same author login exists on both hosts.
+	gheEntry, err := d.ObserveRepository(ctx, RepoIdentity{
+		Platform:     "github",
+		PlatformHost: "ghe.example.com",
+		Key:          platform.RepositoryIDKey(5005),
+		Owner:        "acme",
+		Name:         "enterprise",
+		RepoPath:     "acme/enterprise",
+	})
+	require.NoError(err)
+	insertTestMRWithOptions(t, d, testMR(gheEntry.Repository.ID, 5, func(mr *MergeRequest) {
+		mr.Title = "Enterprise change"
+		mr.Author = "alice"
+		mr.LastActivityAt = now
+	}))
+
+	for _, search := range []string{"@acme/payments", "@acme"} {
+		events, err := d.ListActivity(ctx, ListActivityOpts{Search: search, Limit: 50})
+		require.NoError(err)
+		for _, item := range events {
+			assert.Equal("github.com", item.PlatformHost, "search %q leaked non-matching host event", search)
+		}
+		subs, err := d.ListActivitySubjects(ctx, ListActivitySubjectsOpts{Search: search, Limit: 50})
+		require.NoError(err)
+		for _, sub := range subs {
+			assert.Equal("github.com", sub.Subject.PlatformHost, "search %q leaked non-matching host subject", search)
+		}
+	}
+	for _, search := range []string{"!@acme/payments", "!@acme"} {
+		events, err := d.ListActivity(ctx, ListActivityOpts{Search: search, Limit: 50})
+		require.NoError(err)
+		foundGHE := false
+		for _, item := range events {
+			if item.PlatformHost == "ghe.example.com" && item.ItemNumber == 5 {
+				foundGHE = true
+			}
+			if item.PlatformHost == "github.com" {
+				assert.NotContains([]string{"alice", "Bob"}, item.ItemAuthor, "search %q must exclude github.com members", search)
+			}
+		}
+		assert.True(foundGHE, "search %q must keep ghe.example.com PR #5", search)
+
+		subs, err := d.ListActivitySubjects(ctx, ListActivitySubjectsOpts{Search: search, Limit: 50})
+		require.NoError(err)
+		foundGHESub := false
+		for _, sub := range subs {
+			if sub.Subject.PlatformHost == "ghe.example.com" && sub.Subject.Key.ItemNumber == 5 {
+				foundGHESub = true
+			}
+		}
+		assert.True(foundGHESub, "search %q must keep ghe.example.com subject #5", search)
+	}
 }

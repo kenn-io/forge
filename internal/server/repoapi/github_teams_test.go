@@ -24,13 +24,15 @@ import (
 
 type teamFixture struct {
 	ghclient.Client
-	calls       int
-	orgCalls    int
-	memberCalls int
-	err         error
-	memberErr   error
-	org         string
-	members     map[string][]*gh.User
+	calls          int
+	orgCalls       int
+	orgMemberCalls int
+	memberCalls    int
+	err            error
+	memberErr      error
+	org            string
+	members        map[string][]*gh.User
+	orgMembers     []*gh.User
 }
 
 func (f *teamFixture) ListOrgTeams(_ context.Context, org string) ([]*gh.Team, error) {
@@ -73,6 +75,22 @@ func (f *teamFixture) ListTeamMembers(_ context.Context, org, slug string) ([]*g
 		return f.members[slug], nil
 	}
 	return []*gh.User{{Login: new("alice")}, {Login: new("bob")}}, nil
+}
+
+func (f *teamFixture) ListOrgMembers(_ context.Context, org string) ([]*gh.User, error) {
+	f.calls++
+	f.orgMemberCalls++
+	f.org = org
+	if f.memberErr != nil {
+		return nil, f.memberErr
+	}
+	if f.err != nil {
+		return nil, f.err
+	}
+	if f.orgMembers != nil {
+		return f.orgMembers, nil
+	}
+	return []*gh.User{{Login: new("alice")}, {Login: new("bob")}, {Login: new("carol")}}, nil
 }
 
 func TestGitHubTeamRepositoriesConfiguredVisibleIdentity(t *testing.T) {
@@ -272,4 +290,109 @@ func TestListGitHubTeamMembersEndpoint(t *testing.T) {
 	res = httptest.NewRecorder()
 	mux.ServeHTTP(res, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/repos/github-teams/payments/members?platform_host=github.com&org=other", nil))
 	require.Equal(t, http.StatusBadRequest, res.Code, res.Body.String())
+
+	// Bare @org resolves and caches organization members.
+	h.EnsureSearchTeamsCached(t.Context(), "@acme @unconfigured")
+	require.Equal(t, 1, fake.orgMemberCalls)
+	h.EnsureSearchTeamsCached(t.Context(), "@acme")
+	require.Equal(t, 1, fake.orgMemberCalls)
+
+	huma.Get(api, "/repos/github-org-members", h.ListGitHubOrgMembers)
+	res = httptest.NewRecorder()
+	mux.ServeHTTP(res, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/repos/github-org-members?org=acme", nil))
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	require.JSONEq(t, `[{"platform_host":"github.com","login":"alice"},{"platform_host":"github.com","login":"bob"},{"platform_host":"github.com","login":"carol"}]`, res.Body.String())
+
+	res = httptest.NewRecorder()
+	mux.ServeHTTP(res, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/repos/github-org-members?org=other", nil))
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	require.JSONEq(t, `[]`, res.Body.String())
+}
+
+func TestListGitHubTeamAndOrgMembersHostlessErrorsAndRecovery(t *testing.T) {
+	database := dbtest.Open(t)
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	nowFn := func() time.Time { return now }
+
+	ghDotCom := &teamFixture{
+		members:    map[string][]*gh.User{"payments": {{Login: new("alice")}}},
+		orgMembers: []*gh.User{{Login: new("alice")}},
+	}
+	ghe := &teamFixture{
+		err:        errors.New("temporary ghe outage"),
+		members:    map[string][]*gh.User{"payments": {{Login: new("carol")}}},
+		orgMembers: []*gh.User{{Login: new("carol")}},
+	}
+	personal := &teamFixture{
+		err: &gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusNotFound}, Message: "Not Found"},
+	}
+	syncer := ghclient.NewSyncer(map[string]ghclient.Client{
+		"github.com":      ghDotCom,
+		"ghe.example.com": ghe,
+		"personal.local":  personal,
+	}, database, nil, nil, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	cfg := &config.Config{Repos: []config.Repo{
+		{Owner: "acme", Name: "widget"},
+		{Owner: "acme", Name: "enterprise", PlatformHost: "ghe.example.com"},
+		{Owner: "solo", Name: "notes", PlatformHost: "personal.local"},
+	}}
+	h := &Handlers{Cfg: &cfg, CfgMu: &sync.Mutex{}, Db: database, Now: &nowFn, Syncer: &syncer}
+
+	mux := http.NewServeMux()
+	api := humago.New(mux, huma.DefaultConfig("test", "1"))
+	huma.Get(api, "/repos/github-teams/{slug}/members", h.ListGitHubTeamMembers)
+	huma.Get(api, "/repos/github-org-members", h.ListGitHubOrgMembers)
+
+	// When one configured host fails transiently on a cold cache, the hostless endpoint
+	// must fail instead of returning a partial or empty 200 that callers cache for 15 minutes.
+	res := httptest.NewRecorder()
+	mux.ServeHTTP(res, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/repos/github-teams/payments/members?org=acme", nil))
+	require.Equal(t, http.StatusBadGateway, res.Code, res.Body.String())
+
+	res = httptest.NewRecorder()
+	mux.ServeHTTP(res, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/repos/github-org-members?org=acme", nil))
+	require.Equal(t, http.StatusBadGateway, res.Code, res.Body.String())
+
+	// Confirmed 404 (e.g. personal account owner) still succeeds with an empty roster.
+	res = httptest.NewRecorder()
+	mux.ServeHTTP(res, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/repos/github-teams/payments/members?org=solo", nil))
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	require.JSONEq(t, `[]`, res.Body.String())
+
+	res = httptest.NewRecorder()
+	mux.ServeHTTP(res, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/repos/github-org-members?org=solo", nil))
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	require.JSONEq(t, `[]`, res.Body.String())
+
+	// Once GHE recovers, both hosts succeed and return the combined roster.
+	ghe.err = nil
+	res = httptest.NewRecorder()
+	mux.ServeHTTP(res, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/repos/github-teams/payments/members?org=acme", nil))
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	require.JSONEq(t, `[{"platform_host":"ghe.example.com","login":"carol"},{"platform_host":"github.com","login":"alice"}]`, res.Body.String())
+
+	res = httptest.NewRecorder()
+	mux.ServeHTTP(res, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/repos/github-org-members?org=acme", nil))
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	require.JSONEq(t, `[{"platform_host":"ghe.example.com","login":"carol"},{"platform_host":"github.com","login":"alice"}]`, res.Body.String())
+
+	// Confirmed missing team returns 200 [].
+	res = httptest.NewRecorder()
+	mux.ServeHTTP(res, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/repos/github-teams/missing/members?org=acme", nil))
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	require.JSONEq(t, `[]`, res.Body.String())
+
+	// After TTL expires, transient refresh failure falls back to the stale cached roster.
+	now = now.Add(GitHubTeamCacheTTL + time.Minute)
+	ghe.err = errors.New("temporary ghe outage again")
+	res = httptest.NewRecorder()
+	mux.ServeHTTP(res, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/repos/github-teams/payments/members?org=acme", nil))
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	require.JSONEq(t, `[{"platform_host":"ghe.example.com","login":"carol"},{"platform_host":"github.com","login":"alice"}]`, res.Body.String())
+
+	res = httptest.NewRecorder()
+	mux.ServeHTTP(res, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/repos/github-org-members?org=acme", nil))
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	require.JSONEq(t, `[{"platform_host":"ghe.example.com","login":"carol"},{"platform_host":"github.com","login":"alice"}]`, res.Body.String())
 }

@@ -664,6 +664,147 @@ func TestSpokeUsesHubStateAndAuthorForLocalWorkspaceSubjects(t *testing.T) {
 	assert.Equal(map[int][2]string{9: {"merged", "testuser"}}, listed(&itemapi.ListActivityInput{HideBots: true}))
 }
 
+func TestSpokeFiltersLocalWorkspaceSubjectsByGitHubTeamAndOrg(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	assert := assert.New(t)
+	require := require.New(t)
+	now := time.Now().UTC().Truncate(time.Second)
+
+	hub, hubDB, _ := setupTestServer(t)
+	hub.cfg = &config.Config{Repos: []config.Repo{
+		{Owner: "acme", Name: "widget"},
+		{Owner: "acme", Name: "enterprise", PlatformHost: "ghe.example.com"},
+	}}
+	serverfake.SeedPR(t, hubDB, "acme", "widget", 1, func(pr *db.MergeRequest) { pr.Author = "alice" })
+	serverfake.SeedPR(t, hubDB, "acme", "widget", 2, func(pr *db.MergeRequest) { pr.Author = "outsider" })
+
+	gheHubRepoID, err := reposeed.Seed(t.Context(), hubDB, serverfake.VerifiedGitHubRepoIdentity("ghe.example.com", "acme", "enterprise"))
+	require.NoError(err)
+	_, err = hubDB.UpsertMergeRequest(t.Context(), &db.MergeRequest{
+		RepoID: gheHubRepoID, Number: 3, Title: "GHE change", Author: "alice",
+		State: db.MergeRequestStateOpen, HeadBranch: "ghe-pr", BaseBranch: "main",
+		URL: "https://ghe.example.com/acme/enterprise/pull/3", CreatedAt: now, UpdatedAt: now,
+	})
+	require.NoError(err)
+	glHubRepoID, err := reposeed.Seed(t.Context(), hubDB, db.RepoIdentity{
+		Platform: "gitlab", PlatformHost: "gitlab.com", Key: platform.RepositoryIDKey(9001),
+		Owner: "acme", Name: "gl-widget", RepoPath: "acme/gl-widget",
+	})
+	require.NoError(err)
+	_, err = hubDB.UpsertMergeRequest(t.Context(), &db.MergeRequest{
+		RepoID: glHubRepoID, Number: 4, Title: "GL change", Author: "alice",
+		State: db.MergeRequestStateOpen, HeadBranch: "gl-mr", BaseBranch: "main",
+		URL: "https://gitlab.com/acme/gl-widget/-/merge_requests/4", CreatedAt: now, UpdatedAt: now,
+	})
+	require.NoError(err)
+
+	// Seed cached team and org membership on the hub for github.com only.
+	require.NoError(hubDB.ReplaceGitHubOrgTeams(t.Context(), "github.com", "acme", []db.GitHubOrgTeam{{Slug: "payments", Name: "Payments"}}, now))
+	require.NoError(hubDB.ReplaceGitHubTeamMembers(t.Context(), "github.com", "acme", "payments", []string{"alice"}, now))
+	require.NoError(hubDB.ReplaceGitHubOrgTeams(t.Context(), "ghe.example.com", "acme", nil, now))
+	require.NoError(hubDB.ReplaceGitHubOrgMembers(t.Context(), "github.com", "acme", []string{"alice"}, now))
+	require.NoError(hubDB.ReplaceGitHubOrgMembers(t.Context(), "ghe.example.com", "acme", nil, now))
+
+	spoke, spokeDB, _ := setupTestServer(t)
+	ghRepoID, err := reposeed.Seed(t.Context(), spokeDB, serverfake.VerifiedGitHubRepoIdentity("github.com", "acme", "widget"))
+	require.NoError(err)
+	gheRepoID, err := reposeed.Seed(t.Context(), spokeDB, serverfake.VerifiedGitHubRepoIdentity("ghe.example.com", "acme", "enterprise"))
+	require.NoError(err)
+	glRepoID, err := reposeed.Seed(t.Context(), spokeDB, db.RepoIdentity{
+		Platform: "gitlab", PlatformHost: "gitlab.com", Key: platform.RepositoryIDKey(9001),
+		Owner: "acme", Name: "gl-widget", RepoPath: "acme/gl-widget",
+	})
+	require.NoError(err)
+	spoke.providerSource = &spokeapi.HubProviderSource{Client: providerPlaneClientFunc(func(
+		_ context.Context, _ federationauth.Scope, request *http.Request,
+	) (*http.Response, error) {
+		request.Host = "127.0.0.1"
+		request.RemoteAddr = "127.0.0.1:1234"
+		recorder := httptest.NewRecorder()
+		hub.ServeHTTP(recorder, request)
+		return recorder.Result(), nil
+	})}
+
+	ghKey := platform.RepositoryIDKey(testutil.FixtureRepoID("acme", "widget"))
+	gheKey := platform.RepositoryIDKey(testutil.FixtureRepoID("acme", "enterprise"))
+	glKey := platform.RepositoryIDKey(9001)
+	snapshot := workspaceapi.WorkspaceSubjectSnapshot{
+		OwnReferences: map[db.WorkspaceSubjectKey]workspaceapi.WorkspaceRef{},
+		Subjects: map[db.WorkspaceSubjectKey]workspaceapi.SubjectActivity{
+			{RepoID: ghRepoID, ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: 1}: {
+				Subject: db.WorkspaceSubjectMetadata{
+					Key:      db.WorkspaceSubjectKey{RepoID: ghRepoID, ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: 1},
+					Platform: "github", PlatformHost: "github.com", RepoKey: ghKey,
+					RepoOwner: "acme", RepoName: "widget", RepoPath: "acme/widget", State: "open",
+				},
+				Workspace: workspaceapi.WorkspaceRef{ID: "ws-1", Status: "ready"}, ActivityAt: &now,
+			},
+			{RepoID: ghRepoID, ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: 2}: {
+				Subject: db.WorkspaceSubjectMetadata{
+					Key:      db.WorkspaceSubjectKey{RepoID: ghRepoID, ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: 2},
+					Platform: "github", PlatformHost: "github.com", RepoKey: ghKey,
+					RepoOwner: "acme", RepoName: "widget", RepoPath: "acme/widget", State: "open",
+				},
+				Workspace: workspaceapi.WorkspaceRef{ID: "ws-2", Status: "ready"}, ActivityAt: &now,
+			},
+			{RepoID: gheRepoID, ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: 3}: {
+				Subject: db.WorkspaceSubjectMetadata{
+					Key:      db.WorkspaceSubjectKey{RepoID: gheRepoID, ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: 3},
+					Platform: "github", PlatformHost: "ghe.example.com", RepoKey: gheKey,
+					RepoOwner: "acme", RepoName: "enterprise", RepoPath: "acme/enterprise", State: "open",
+				},
+				Workspace: workspaceapi.WorkspaceRef{ID: "ws-3", Status: "ready"}, ActivityAt: &now,
+			},
+			{RepoID: glRepoID, ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: 4}: {
+				Subject: db.WorkspaceSubjectMetadata{
+					Key:      db.WorkspaceSubjectKey{RepoID: glRepoID, ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: 4},
+					Platform: "gitlab", PlatformHost: "gitlab.com", RepoKey: glKey,
+					RepoOwner: "acme", RepoName: "gl-widget", RepoPath: "acme/gl-widget", State: "open",
+				},
+				Workspace: workspaceapi.WorkspaceRef{ID: "ws-4", Status: "ready"}, ActivityAt: &now,
+			},
+		},
+	}
+
+	// Empty hub ActivityResponse simulates provider activity predating the search window.
+	listed := func(input *itemapi.ListActivityInput, hubResp itemapi.ActivityResponse) []int {
+		hubResp.UseWorkspaceActivityForRecency = true
+		response, err := spoke.activityapi.OverlayLocalActivityWorkspaceSnapshot(t.Context(), input, hubResp, snapshot)
+		require.NoError(err)
+		nums := make([]int, 0, len(response.WorkspaceActivity))
+		for _, subject := range response.WorkspaceActivity {
+			nums = append(nums, subject.ItemNumber)
+		}
+		return nums
+	}
+
+	assert.ElementsMatch([]int{1}, listed(&itemapi.ListActivityInput{Search: "@acme/payments"}, itemapi.ActivityResponse{}),
+		"team filter keeps github.com teammate without requiring a hub activity row and isolates GHE/GitLab")
+	assert.ElementsMatch([]int{1, 2, 3, 4}, listed(&itemapi.ListActivityInput{Search: "!@acme/unknown"}, itemapi.ActivityResponse{}),
+		"negated unknown team preserves workspace-only subjects outside the hub activity window")
+	assert.ElementsMatch([]int{2, 3, 4}, listed(&itemapi.ListActivityInput{Search: "!@acme/payments"}, itemapi.ActivityResponse{}),
+		"negated team excludes only matching github.com members")
+	assert.ElementsMatch([]int{1}, listed(&itemapi.ListActivityInput{Search: "@acme"}, itemapi.ActivityResponse{}),
+		"bare @org matches github.com org members")
+	assert.ElementsMatch([]int{2}, listed(&itemapi.ListActivityInput{Search: "@outsider"}, itemapi.ActivityResponse{}),
+		"bare @user falls back to matching author login directly")
+
+	// Independent parent filters (such as labels) still require a matching hub row.
+	assert.Empty(listed(&itemapi.ListActivityInput{
+		Search: "@acme/payments",
+		Labels: []string{"bug"},
+	}, itemapi.ActivityResponse{}))
+	assert.ElementsMatch([]int{1}, listed(&itemapi.ListActivityInput{
+		Search: "@acme/payments",
+		Labels: []string{"bug"},
+	}, itemapi.ActivityResponse{
+		ItemActivity: []itemapi.ActivitySubjectResponse{{
+			Repo:     itemapi.ActivityRepoRefResponse{Provider: "github", PlatformHost: "github.com", Key: ghKey},
+			ItemType: "pr", ItemNumber: 1,
+		}},
+	}))
+}
+
 func TestSpokeHideMergeQueuedUsesHubStateForLocalWorkspaceSubjects(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	assert := assert.New(t)

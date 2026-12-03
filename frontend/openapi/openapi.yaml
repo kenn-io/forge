@@ -29500,6 +29500,41 @@ paths:
       summary: Bulk add repositories
       tags:
         - Repositories
+  /repos/github-org-members:
+    get:
+      operationId: list-github-org-members
+      parameters:
+        - description: Optional GitHub host. When omitted, resolves across every configured GitHub host containing the organization.
+          explode: false
+          in: query
+          name: platform_host
+          schema:
+            description: Optional GitHub host. When omitted, resolves across every configured GitHub host containing the organization.
+            type: string
+        - explode: false
+          in: query
+          name: org
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: "#/components/schemas/GithubTeamMember"
+                type: array
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      summary: List GitHub organization members
+      tags:
+        - Repositories
   /repos/github-teams:
     get:
       operationId: list-github-teams

@@ -291,3 +291,122 @@ func (d *DB) ListGitHubTeamMembers(ctx context.Context, platformHost, org, slug 
 	}
 	return members, nil
 }
+
+// GetGitHubOrgMembersSyncTime returns when the organization's member roster
+// was last cached, or nil if it has never been synced.
+func (d *DB) GetGitHubOrgMembersSyncTime(ctx context.Context, platformHost, org string) (*time.Time, error) {
+	host, orgKey := normalizeGitHubTeamScope(platformHost, org)
+	if host == "" || orgKey == "" {
+		return nil, nil
+	}
+	var syncedRaw string
+	err := d.roQueryRowContext(ctx, `
+		SELECT synced_at
+		FROM forge_github_org_member_syncs
+		WHERE platform_host = ? AND org = ?`, host, orgKey,
+	).Scan(&syncedRaw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get github org members sync time: %w", err)
+	}
+	syncedAt, err := parseDBTime(syncedRaw)
+	if err != nil {
+		return nil, fmt.Errorf("parse github org members synced_at %q: %w", syncedRaw, err)
+	}
+	return &syncedAt, nil
+}
+
+// ReplaceGitHubOrgMembers replaces the cached member logins for one GitHub
+// organization and records when the roster was synced.
+func (d *DB) ReplaceGitHubOrgMembers(
+	ctx context.Context,
+	platformHost, org string,
+	logins []string,
+	syncedAt time.Time,
+) error {
+	host, orgKey := normalizeGitHubTeamScope(platformHost, org)
+	if host == "" || orgKey == "" {
+		return errors.New("replace github org members: platform_host and org are required")
+	}
+	syncedAt = canonicalUTCTime(syncedAt)
+	if syncedAt.IsZero() {
+		syncedAt = time.Now().UTC()
+	}
+
+	seen := make(map[string]struct{}, len(logins))
+	deduped := make([][2]string, 0, len(logins))
+	for _, raw := range logins {
+		login := strings.TrimSpace(raw)
+		key := strings.ToLower(login)
+		if key == "" {
+			continue
+		}
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		deduped = append(deduped, [2]string{key, login})
+	}
+
+	return d.Tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO forge_github_org_member_syncs (platform_host, org, synced_at)
+			VALUES (?, ?, ?)
+			ON CONFLICT (platform_host, org) DO UPDATE SET synced_at = excluded.synced_at`,
+			host, orgKey, syncedAt,
+		); err != nil {
+			return fmt.Errorf("upsert github org member sync: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `
+			DELETE FROM forge_github_org_members
+			WHERE platform_host = ? AND org = ?`,
+			host, orgKey,
+		); err != nil {
+			return fmt.Errorf("clear github org members: %w", err)
+		}
+		for _, member := range deduped {
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO forge_github_org_members (platform_host, org, login_key, login)
+				VALUES (?, ?, ?, ?)`,
+				host, orgKey, member[0], member[1],
+			); err != nil {
+				return fmt.Errorf("insert github org member %s: %w", member[1], err)
+			}
+		}
+		return nil
+	})
+}
+
+// ListGitHubOrgMembers returns the cached member logins for one GitHub organization.
+func (d *DB) ListGitHubOrgMembers(ctx context.Context, platformHost, org string) ([]string, error) {
+	host, orgKey := normalizeGitHubTeamScope(platformHost, org)
+	if host == "" || orgKey == "" {
+		return nil, nil
+	}
+	rows, err := d.roQueryContext(ctx, `
+		SELECT login
+		FROM forge_github_org_members
+		WHERE platform_host = ? AND org = ?
+		ORDER BY login_key`,
+		host, orgKey,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list github org members: %w", err)
+	}
+	defer rows.Close()
+
+	members := make([]string, 0)
+	for rows.Next() {
+		var login string
+		if err := rows.Scan(&login); err != nil {
+			return nil, fmt.Errorf("scan github org member: %w", err)
+		}
+		members = append(members, login)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list github org members rows: %w", err)
+	}
+	return members, nil
+}

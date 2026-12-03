@@ -49,7 +49,7 @@ interface SearchToken extends SearchQueryRange {
 const TEAM_SEGMENT_PATTERN = /^[A-Za-z0-9_-]+$/;
 
 export function searchTeamKey(team: SearchTeam): string {
-  return `${team.org}/${team.slug}`;
+  return team.slug === "" ? team.org : `${team.org}/${team.slug}`;
 }
 
 export function searchQueryTeams(query: SearchQuery): SearchTeam[] {
@@ -68,7 +68,12 @@ export function searchQueryTeams(query: SearchQuery): SearchTeam[] {
 function parseSearchTeam(text: string): SearchTeam | null {
   if (!text.startsWith("@")) return null;
   const slash = text.indexOf("/", 1);
-  if (slash <= 1 || text.indexOf("/", slash + 1) !== -1) return null;
+  if (slash === -1) {
+    const org = text.slice(1);
+    if (!TEAM_SEGMENT_PATTERN.test(org)) return null;
+    return { org: org.toLowerCase(), slug: "" };
+  }
+  if (text.indexOf("/", slash + 1) !== -1) return null;
   const org = text.slice(1, slash);
   const slug = text.slice(slash + 1);
   if (!TEAM_SEGMENT_PATTERN.test(org) || !TEAM_SEGMENT_PATTERN.test(slug)) return null;
@@ -192,10 +197,17 @@ function isGitHubProvider(provider: string | null | undefined): boolean {
   return normalized === "github" || normalized === "gh";
 }
 
-function targetMatchesTeam(target: SearchTeamAuthorTarget, members: readonly SearchTeamMember[] | undefined): boolean {
-  if (!members || members.length === 0 || !isGitHubProvider(target.provider)) return false;
+function targetMatchesTeam(
+  team: SearchTeam,
+  target: SearchTeamAuthorTarget,
+  members: readonly SearchTeamMember[] | undefined,
+): boolean {
   const author = (target.author ?? "").trim().toLowerCase();
   if (author === "") return false;
+  if (team.slug === "" && (!members || members.length === 0)) {
+    return author === team.org;
+  }
+  if (!members || members.length === 0 || !isGitHubProvider(target.provider)) return false;
   const host = (target.platformHost ?? "").trim().toLowerCase() || "github.com";
   return members.some((member) => member.platform_host.toLowerCase() === host && member.login.toLowerCase() === author);
 }
@@ -212,7 +224,7 @@ export function matchesSearchQuery(
   if (query.includeTeams.length === 0 && query.excludeTeams.length === 0) return true;
   if (!teamMatch) return query.includeTeams.length === 0;
   return (
-    query.includeTeams.every((team) => targetMatchesTeam(teamMatch.target, teamMatch.membersFor(team))) &&
-    !query.excludeTeams.some((team) => targetMatchesTeam(teamMatch.target, teamMatch.membersFor(team)))
+    query.includeTeams.every((team) => targetMatchesTeam(team, teamMatch.target, teamMatch.membersFor(team))) &&
+    !query.excludeTeams.some((team) => targetMatchesTeam(team, teamMatch.target, teamMatch.membersFor(team)))
   );
 }

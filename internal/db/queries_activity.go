@@ -216,7 +216,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 		whereClauses = append(whereClauses, cond)
 		args = append(args, condArgs...)
 	}
-	if teamCond, teamArgs := searchQuery.teamAuthorCondition("platform", "platform_host", "item_author"); teamCond != "" {
+	if teamCond, teamArgs := searchQuery.teamAuthorCondition("unified.platform", "unified.platform_host", "unified.item_author"); teamCond != "" {
 		whereClauses = append(whereClauses, teamCond)
 		args = append(args, teamArgs...)
 	}
@@ -1020,7 +1020,7 @@ func activitySubjectSearchClauses(opts ListActivitySubjectsOpts, args *[]any) ([
 		clauses = append(clauses, excludeCond)
 		*args = append(*args, excludeArgs...)
 	}
-	if teamCond, teamArgs := searchQuery.teamAuthorCondition("platform", "platform_host", "item_author"); teamCond != "" {
+	if teamCond, teamArgs := searchQuery.teamAuthorCondition("unified.platform", "unified.platform_host", "unified.item_author"); teamCond != "" {
 		clauses = append(clauses, teamCond)
 		*args = append(*args, teamArgs...)
 	}

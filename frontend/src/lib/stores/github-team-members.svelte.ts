@@ -60,9 +60,19 @@ export function syncSearchTeamMembers(
             const key = searchTeamKey(team);
             if (!needsRefresh(team, now())) return Effect.void;
             inFlight.add(key);
-            return executeGeneratedApiRequest("GET /repos/github-teams/{slug}/members", (client, signal) =>
-              client.RepositoriesService.listGithubTeamMembers({ slug: team.slug }, { org: team.org }, { signal }),
-            ).pipe(
+            const request =
+              team.slug === ""
+                ? executeGeneratedApiRequest("GET /repos/github-org-members", (client, signal) =>
+                    client.RepositoriesService.listGithubOrgMembers({ org: team.org }, { signal }),
+                  )
+                : executeGeneratedApiRequest("GET /repos/github-teams/{slug}/members", (client, signal) =>
+                    client.RepositoriesService.listGithubTeamMembers(
+                      { slug: team.slug },
+                      { org: team.org },
+                      { signal },
+                    ),
+                  );
+            return request.pipe(
               Effect.tap((members) =>
                 Effect.sync(() => {
                   cache.set(key, { members, fetchedAt: now() });

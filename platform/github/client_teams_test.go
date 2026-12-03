@@ -30,6 +30,14 @@ func TestTeamReadsPaginateAndUseUserCredential(t *testing.T) {
 			}
 			return
 		}
+		if r.URL.Path == "/api/v3/orgs/acme/members" {
+			if r.URL.Query().Get("page") == "2" {
+				fmt.Fprint(w, `[{"login":"carol"}]`)
+			} else {
+				fmt.Fprint(w, `[{"login":"alice"}]`)
+			}
+			return
+		}
 		if r.URL.Path == "/api/v3/orgs/acme/teams/one/members" {
 			if r.URL.Query().Get("page") == "2" {
 				fmt.Fprint(w, `[{"login":"bob"}]`)
@@ -60,8 +68,18 @@ func TestTeamReadsPaginateAndUseUserCredential(t *testing.T) {
 	require.Len(t, members, 2)
 	require.Equal(t, "alice", members[0].GetLogin())
 	require.Equal(t, "bob", members[1].GetLogin())
-	require.Len(t, calls, 6)
-	require.Equal(t, []string{"Bearer user-token", "Bearer user-token", "Bearer user-token", "Bearer user-token", "Bearer user-token", "Bearer user-token"}, auth)
+	orgMembers, err := c.ListOrgMembers(t.Context(), "acme")
+	require.NoError(t, err)
+	require.Len(t, orgMembers, 2)
+	require.Equal(t, "alice", orgMembers[0].GetLogin())
+	require.Equal(t, "carol", orgMembers[1].GetLogin())
+	require.Len(t, calls, 8)
+	require.Equal(t, []string{
+		"Bearer user-token", "Bearer user-token",
+		"Bearer user-token", "Bearer user-token",
+		"Bearer user-token", "Bearer user-token",
+		"Bearer user-token", "Bearer user-token",
+	}, auth)
 }
 
 func TestTeamReadsMapErrors(t *testing.T) {
@@ -87,6 +105,9 @@ func TestTeamReadsMapErrors(t *testing.T) {
 		{"members denied", func(w http.ResponseWriter, _ *http.Request) {
 			http.Error(w, `{"message":"denied"}`, http.StatusForbidden)
 		}, "members", platform.ErrCodePermissionDenied},
+		{"org members denied", func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, `{"message":"denied"}`, http.StatusForbidden)
+		}, "org-members", platform.ErrCodePermissionDenied},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewServer(tc.handler)
@@ -100,6 +121,10 @@ func TestTeamReadsMapErrors(t *testing.T) {
 			case "members":
 				var rows []*gh.User
 				rows, err = c.ListTeamMembers(t.Context(), "acme", "payments")
+				require.Nil(t, rows)
+			case "org-members":
+				var rows []*gh.User
+				rows, err = c.ListOrgMembers(t.Context(), "acme")
 				require.Nil(t, rows)
 			default:
 				var rows []*gh.Team

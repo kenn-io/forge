@@ -1704,6 +1704,11 @@ func (c *teamRouteFixture) ListTeamMembers(_ context.Context, org, slug string) 
 	return nil, nil
 }
 
+func (c *teamRouteFixture) ListOrgMembers(_ context.Context, org string) ([]*gh.User, error) {
+	c.calls = append(c.calls, "org-members:"+org)
+	return nil, nil
+}
+
 func TestRoutedTeamReadsUseOwnerCredential(t *testing.T) {
 	owner := &teamRouteFixture{&routeRecordingClient{}}
 	fallback := &teamRouteFixture{&routeRecordingClient{}}
@@ -1717,6 +1722,8 @@ func TestRoutedTeamReadsUseOwnerCredential(t *testing.T) {
 	require.NoError(t, err)
 	_, err = client.ListTeamMembers(t.Context(), "Acme", "payments")
 	require.NoError(t, err)
-	require.Equal(t, []string{"teams:Acme", "team-repos:Acme/payments", "team-members:Acme/payments"}, owner.calls)
+	_, err = client.ListOrgMembers(t.Context(), "Acme")
+	require.NoError(t, err)
+	require.Equal(t, []string{"teams:Acme", "team-repos:Acme/payments", "team-members:Acme/payments", "org-members:Acme"}, owner.calls)
 	require.Empty(t, fallback.calls)
 }

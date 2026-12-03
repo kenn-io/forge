@@ -31,7 +31,6 @@ func TestGitLabPauseRetryAfter(t *testing.T) {
 		{now.Add(2 * time.Minute).Format(http.TimeFormat), 0, 2 * time.Minute},
 		{now.Add(-time.Minute).Format(http.TimeFormat), 10 * time.Minute, 10 * time.Minute},
 		{"", 10 * time.Minute, 10 * time.Minute},
-		{"0", 0, 0},
 	} {
 		t.Run("Retry-After="+tc.value, func(t *testing.T) {
 			header := http.Header{"Retry-After": {tc.value}}

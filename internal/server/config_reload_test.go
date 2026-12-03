@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -40,6 +41,7 @@ import (
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/internal/workspace/localruntime"
 	"go.kenn.io/forge/platform"
+	"go.kenn.io/forge/platform/gitlab"
 )
 
 func TestInitializeProviderRepositoriesArchiveHonorsGitLabPause(t *testing.T) {
@@ -68,31 +70,32 @@ func TestInitializeProviderRepositoriesArchiveHonorsGitLabPause(t *testing.T) {
 
 func TestConfigReloadRetriesLatestPausedPinnedRepo(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
-	var deadline time.Time
 	var contextsMu sync.Mutex
 	var recovered []string
-	mock := &serverfake.MockGH{GetRepositoryFn: func(ctx context.Context, owner, name string) (*gh.Repository, error) {
-		if name == "widget" {
-			return &gh.Repository{Name: new(name), Owner: &gh.User{Login: new(owner)}}, nil
-		}
+	srv, database, cfgPath, syncer := setupTestServerWithConfigContent(t, validReloadConfig, &serverfake.MockGH{})
+	tracker := ghclient.NewPlatformRateTracker(database, "gitlab", "gitlab.example.com", "host", "rest")
+	transport := ghclient.WrapGitLabSyncBudgetTransport(platform.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		contextsMu.Lock()
 		defer contextsMu.Unlock()
-		if time.Now().Before(deadline) {
-			return nil, &platform.Error{Provider: platform.KindGitLab, PlatformHost: "gitlab.example.com", Code: platform.ErrCodeRateLimited, ResetAt: &deadline, Err: platform.ErrBackgroundPaused}
-		}
-		recovered = append(recovered, name)
-		return &gh.Repository{ID: new(int64(1002)), Name: new(name), Owner: &gh.User{Login: new(owner)}}, nil
-	}}
-	srv, _, cfgPath, syncer := setupTestServerWithConfigContent(t, validReloadConfig, mock)
-	contextsMu.Lock()
-	deadline = time.Now().Add(2 * time.Second)
-	contextsMu.Unlock()
+		recovered = append(recovered, req.URL.Path)
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"id":1002,"path":"second","path_with_namespace":"acme/second","name":"second"}`)), Request: req}, nil
+	}), nil, tracker)
+	client, err := gitlab.NewClient("gitlab.example.com", serverfake.StaticTestTokenSource("token"), gitlab.WithTransport(transport), gitlab.WithoutRetriesForTesting())
+	require.NoError(t, err)
+	require.NoError(t, syncer.Registry().Register(client))
 	waitForConfigWatcher(t, srv, 2*time.Second)
 	stream := streamConfigEvents(t, srv)
 	defer stream.Close()
+	tracker.Pause(time.Now().Add(10 * time.Second))
+	const provider = `
+[[platforms]]
+type = "gitlab"
+host = "gitlab.example.com"
+token_env = "TEST_GITLAB_TOKEN"
+`
 
 	for _, entry := range []struct{ name, id string }{{"first", "1001"}, {"second", "1002"}} {
-		writeConfigToml(t, cfgPath, validReloadConfig+"\n[[repos]]\nowner = \"acme\"\nname = \""+entry.name+"\"\nplatform_repo_id = "+entry.id+"\n")
+		writeConfigToml(t, cfgPath, validReloadConfig+provider+"\n[[repos]]\nplatform = \"gitlab\"\nplatform_host = \"gitlab.example.com\"\nowner = \"acme\"\nname = \""+entry.name+"\"\nplatform_repo_id = "+entry.id+"\n")
 		event := waitForConfigEvent(t, stream, 2*time.Second)
 		require.True(t, event.Valid, event.Error)
 		require.False(t, slices.ContainsFunc(syncer.TrackedRepos(), func(repo ghclient.RepoRef) bool { return repo.Name == entry.name }))
@@ -100,11 +103,11 @@ func TestConfigReloadRetriesLatestPausedPinnedRepo(t *testing.T) {
 
 	require.Eventually(t, func() bool {
 		return slices.ContainsFunc(syncer.TrackedRepos(), func(repo ghclient.RepoRef) bool { return repo.Name == "second" })
-	}, 5*time.Second, 20*time.Millisecond)
+	}, 15*time.Second, 20*time.Millisecond)
 	assert.False(t, slices.ContainsFunc(syncer.TrackedRepos(), func(repo ghclient.RepoRef) bool { return repo.Name == "first" }))
 	contextsMu.Lock()
 	defer contextsMu.Unlock()
-	assert.Equal(t, []string{"second"}, recovered)
+	assert.Equal(t, []string{"/api/v4/projects/acme/second"}, recovered)
 }
 
 type reloadArchiveLifecycleRecorder struct {

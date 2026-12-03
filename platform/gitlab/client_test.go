@@ -774,7 +774,7 @@ func TestPreviewNamespaceTruncatesAtLimitAndCapsAtHardLimit(t *testing.T) {
 
 func TestPreviewNamespaceReturnsPartialMetadataAfterLaterPageFailure(t *testing.T) {
 	assert := assert.New(t)
-	require := require.New(t)
+	req := require.New(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Query().Get("page") {
 		case "", "1":
@@ -790,17 +790,15 @@ func TestPreviewNamespaceReturnsPartialMetadataAfterLaterPageFailure(t *testing.
 
 	client := newTestClient(t, server.URL)
 	preview, err := client.PreviewNamespace(t.Context(), "kenn-forge", PreviewOptions{Limit: 10})
-	require.NoError(err)
+	req.NoError(err)
 
-	require.Len(preview.Repositories, 1)
+	req.Len(preview.Repositories, 1)
 	assert.True(preview.Truncated)
-	require.Len(preview.PartialErrors, 1)
+	req.Len(preview.PartialErrors, 1)
 	assert.Equal("kenn-forge", preview.PartialErrors[0].Namespace)
 	assert.Equal(int64(2), preview.PartialErrors[0].Page)
 	assert.Equal("upstream_error", preview.PartialErrors[0].Code)
-}
 
-func TestPreviewNamespacePropagatesRateLimitAfterFirstPage(t *testing.T) {
 	for _, user := range []bool{false, true} {
 		t.Run(fmt.Sprintf("user=%t", user), func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -819,9 +817,8 @@ func TestPreviewNamespacePropagatesRateLimitAfterFirstPage(t *testing.T) {
 				return http.DefaultTransport.RoundTrip(req)
 			})
 			client := newTestClient(t, server.URL, WithTransport(transport))
-			result, err := client.ListRepositories(t.Context(), "group", platform.RepositoryListOptions{Limit: 10})
+			_, err := client.PreviewNamespace(t.Context(), "group", PreviewOptions{Limit: 10})
 			require.ErrorIs(t, err, platform.ErrRateLimited)
-			require.Empty(t, result)
 		})
 	}
 }

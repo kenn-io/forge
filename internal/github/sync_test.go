@@ -11346,7 +11346,7 @@ func TestWatchedMRRejectsUnmatchedHost(t *testing.T) {
 func TestRunOnceSkipsThrottledHosts(t *testing.T) {
 	t.Run("user refresh bypasses pause", func(t *testing.T) {
 		d := openTestDB(t)
-		tracker := NewPlatformRateTracker(d, "gitlab", "paused.example.com", "host", "rest")
+		tracker := NewPlatformRateTracker(d, "github", "paused.example.com", "host", "rest")
 		tracker.Pause(time.Now().Add(time.Minute))
 		client := &trackingClient{}
 		repos := []RepoRef{{Owner: "a", Name: "one", PlatformHost: "paused.example.com"}}

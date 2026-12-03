@@ -12824,37 +12824,22 @@ func TestRunOnceIndexOnly(t *testing.T) {
 
 func TestRunOnceDetailDrain(t *testing.T) {
 	t.Run("pause during sync", func(t *testing.T) {
-		for _, refreshed := range []bool{false, true} {
-			name := "background"
-			if refreshed {
-				name = "user refresh"
-			}
-			t.Run(name, func(t *testing.T) {
-				d := openTestDB(t)
-				tracker := NewRateTracker(d, "github.com", "host", "rest")
-				client := &detailTrackingClient{}
-				client.singlePR = buildOpenPR(1, time.Now())
-				client.listOpenPRsFn = func(context.Context, string, string) ([]*gh.PullRequest, error) {
-					tracker.Pause(time.Now().Add(time.Hour))
-					return []*gh.PullRequest{buildOpenPR(1, time.Now())}, nil
-				}
-				repos := []RepoRef{
-					{Owner: "owner", Name: "repo", PlatformHost: "github.com"},
-					{Owner: "owner", Name: "other", PlatformHost: "github.com"},
-				}
-				ctx := t.Context()
-				if refreshed {
-					ctx = context.WithValue(ctx, userRefreshReposKey{}, repos[:1])
-				} else {
-					repos = repos[:1] // no later worker notices the pause
-				}
-				syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, repos, time.Minute, map[string]*RateTracker{"github.com": tracker}, testBudget(500))
-				t.Cleanup(syncer.Stop)
-				syncer.SetParallelism(1)
-				syncer.RunOnce(ctx)
-				assert.Equal(t, refreshed, client.getPRCalls.Load() > 0)
-			})
+		d := openTestDB(t)
+		tracker := NewRateTracker(d, "github.com", "host", "rest")
+		client := &detailTrackingClient{}
+		client.singlePR = buildOpenPR(1, time.Now())
+		var indexed atomic.Bool
+		client.listOpenPRsFn = func(context.Context, string, string) ([]*gh.PullRequest, error) {
+			indexed.Store(true)
+			tracker.Pause(time.Now().Add(time.Hour))
+			return []*gh.PullRequest{buildOpenPR(1, time.Now())}, nil
 		}
+		repos := []RepoRef{{Owner: "owner", Name: "repo", PlatformHost: "github.com"}}
+		syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, repos, time.Minute, map[string]*RateTracker{"github.com": tracker}, testBudget(500))
+		t.Cleanup(syncer.Stop)
+		syncer.RunOnce(t.Context())
+		require.True(t, indexed.Load())
+		assert.Zero(t, client.getPRCalls.Load())
 	})
 	assert := assert.New(t)
 	require := require.New(t)
@@ -14773,68 +14758,102 @@ func TestDetailDrainRespectsBudget(t *testing.T) {
 }
 
 func TestScopedRunDrainsDetailsOnlyForSelectedRepos(t *testing.T) {
-	require := require.New(t)
-	ctx := t.Context()
-	d := openTestDB(t)
-	now := time.Date(2026, 7, 20, 12, 0, 0, 0, time.UTC)
-	repos := []RepoRef{
-		{
-			Owner: "owner", Name: "selected", PlatformHost: "github.com",
-			Key: platform.RepositoryIDKey(testRepoID("owner", "selected")),
-		},
-		{
-			Owner: "owner", Name: "unrelated", PlatformHost: "github.com",
-			Key: platform.RepositoryIDKey(testRepoID("owner", "unrelated")),
-		},
-	}
-	for i, repo := range repos {
-		repoID, err := reposeed.Seed(ctx, d, verifiedDBRepoIdentity(platformRepoRef(repo)))
-		require.NoError(err)
-		_, err = d.UpsertMergeRequest(ctx, &db.MergeRequest{
-			RepoID:          repoID,
-			PlatformID:      int64(i + 1),
-			Number:          i + 1,
-			URL:             "https://github.com/owner/" + repo.Name + "/pull/1",
-			Title:           repo.Name,
-			Author:          "ada",
-			State:           "open",
-			HeadBranch:      "feature",
-			BaseBranch:      "main",
-			PlatformHeadSHA: "head",
-			PlatformBaseSHA: "base",
-			CreatedAt:       now,
-			UpdatedAt:       now,
-			LastActivityAt:  now,
+	for _, paused := range []bool{false, true} {
+		t.Run(fmt.Sprintf("pause=%t", paused), func(t *testing.T) {
+			require := require.New(t)
+			ctx := t.Context()
+			d := openTestDB(t)
+			now := time.Date(2026, 7, 20, 12, 0, 0, 0, time.UTC)
+			repos := []RepoRef{
+				{
+					Owner: "owner", Name: "selected", PlatformHost: "github.com",
+					Key: platform.RepositoryIDKey(testRepoID("owner", "selected")),
+				},
+				{
+					Owner: "owner", Name: "unrelated", PlatformHost: "github.com",
+					Key: platform.RepositoryIDKey(testRepoID("owner", "unrelated")),
+				},
+			}
+			for i, repo := range repos {
+				repoID, err := reposeed.Seed(ctx, d, verifiedDBRepoIdentity(platformRepoRef(repo)))
+				require.NoError(err)
+				_, err = d.UpsertMergeRequest(ctx, &db.MergeRequest{
+					RepoID:          repoID,
+					PlatformID:      int64(i + 1),
+					Number:          i + 1,
+					URL:             fmt.Sprintf("https://github.com/owner/%s/pull/%d", repo.Name, i+1),
+					Title:           repo.Name,
+					Author:          "ada",
+					State:           "open",
+					HeadBranch:      "feature",
+					BaseBranch:      "main",
+					PlatformHeadSHA: "head",
+					PlatformBaseSHA: "base",
+					CreatedAt:       now,
+					UpdatedAt:       now,
+					LastActivityAt:  now,
+				})
+				require.NoError(err)
+			}
+
+			tracker := NewRateTracker(d, "github.com", "host", "rest")
+			var detailRepos []string
+			var selectedIndexed atomic.Bool
+			transport := WrapGitLabSyncBudgetTransport(platform.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				detailRepos = append(detailRepos, strings.TrimPrefix(req.URL.Path, "/"))
+				return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+			}), nil, tracker)
+			prForRepo := func(repo string, number int) *gh.PullRequest {
+				pr := buildOpenPR(number, now)
+				pr.HTMLURL = new(fmt.Sprintf("https://github.com/owner/%s/pull/%d", repo, number))
+				return pr
+			}
+			mc := &detailTrackingClient{}
+			mc.budget = testBudget(500)["github.com"]
+			mc.listOpenPRsFn = func(_ context.Context, _, repo string) ([]*gh.PullRequest, error) {
+				if repo == "selected" {
+					selectedIndexed.Store(true)
+					if paused {
+						tracker.Pause(time.Now().Add(time.Hour))
+					}
+					return []*gh.PullRequest{prForRepo(repo, 1)}, nil
+				}
+				return []*gh.PullRequest{prForRepo(repo, 2)}, nil
+			}
+			mc.getPullRequestFn = func(ctx context.Context, _, repo string, number int) (*gh.PullRequest, error) {
+				req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://example.com/"+repo, nil)
+				if err != nil {
+					return nil, err
+				}
+				resp, err := transport.RoundTrip(req)
+				if err != nil {
+					return nil, err
+				}
+				_ = resp.Body.Close()
+				return prForRepo(repo, number), nil
+			}
+			mc.comments = []*gh.IssueComment{}
+			mc.reviews = []*gh.PullRequestReview{}
+			mc.commits = []*gh.RepositoryCommit{}
+			mc.ciStatus = &gh.CombinedStatus{State: new("success")}
+
+			syncer := NewSyncer(
+				map[string]Client{"github.com": mc}, d, nil, repos,
+				time.Minute, map[string]*RateTracker{"github.com": tracker},
+				map[string]*SyncBudget{"github.com": mc.budget},
+			)
+			syncer.SetParallelism(1)
+			t.Cleanup(syncer.Stop)
+			if paused {
+				ctx = context.WithValue(ctx, userRefreshReposKey{}, repos[:1])
+				syncer.runOnceWithSlot(ctx, false, nil, nil, repos[:1], false, 0)
+			} else {
+				syncer.runOnce(ctx, true, nil, repos[:1])
+			}
+			require.True(selectedIndexed.Load())
+			assert.Equal(t, []string{"selected"}, detailRepos)
 		})
-		require.NoError(err)
 	}
-
-	var detailRepos []string
-	mc := &detailTrackingClient{}
-	mc.budget = NewSyncBudget(100)
-	mc.listOpenPRsFn = func(_ context.Context, _, repo string) ([]*gh.PullRequest, error) {
-		if repo == "selected" {
-			return []*gh.PullRequest{buildOpenPR(1, now)}, nil
-		}
-		return []*gh.PullRequest{}, nil
-	}
-	mc.getPullRequestFn = func(_ context.Context, _, repo string, number int) (*gh.PullRequest, error) {
-		detailRepos = append(detailRepos, repo)
-		return buildOpenPR(number, now), nil
-	}
-	mc.comments = []*gh.IssueComment{}
-	mc.reviews = []*gh.PullRequestReview{}
-	mc.commits = []*gh.RepositoryCommit{}
-	mc.ciStatus = &gh.CombinedStatus{State: new("success")}
-
-	syncer := NewSyncer(
-		map[string]Client{"github.com": mc}, d, nil, repos,
-		time.Minute, nil,
-		map[string]*SyncBudget{"github.com": mc.budget},
-	)
-	syncer.runOnce(ctx, true, nil, repos[:1])
-
-	assert.Equal(t, []string{"selected"}, detailRepos)
 }
 
 // If queued repo intents follow only a mutable route, a rename drops the

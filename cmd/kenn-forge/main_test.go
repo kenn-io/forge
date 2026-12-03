@@ -740,6 +740,12 @@ func TestResolveProviderReposFallsBackToDBForOfflineGlobs(t *testing.T) {
 
 func TestResolveProviderReposUsesProviderRegistryForGitLab(t *testing.T) {
 	assert := assert.New(t)
+	tracker := ghclient.NewPlatformRateTracker(dbtest.Open(t), "gitlab", "gitlab.com", "host", "rest")
+	tracker.Pause(time.Now().Add(time.Hour))
+	transport := ghclient.WrapGitLabSyncBudgetTransport(platform.RoundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+	}), nil, tracker)
+	var readErr error
 	cfg := &config.Config{
 		Repos: []config.Repo{{
 			Platform:     "gitlab",
@@ -751,9 +757,15 @@ func TestResolveProviderReposUsesProviderRegistryForGitLab(t *testing.T) {
 	registry := mustProviderRegistry(t, nil, mainTestRepositoryReader{
 		kind: platform.KindGitLab,
 		host: "gitlab.com",
+		onGet: func(ctx context.Context) {
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://gitlab.com", nil)
+			require.NoError(t, err)
+			_, readErr = transport.RoundTrip(req)
+		},
 	})
 
-	repos := resolveProviderReposForTest(t.Context(), cfg, registry, nil, nil)
+	repos := resolveProviderReposForTest(ghclient.WithBackgroundDiscovery(t.Context()), cfg, registry, nil, nil)
+	assert.ErrorIs(readErr, platform.ErrBackgroundPaused)
 
 	assert.Equal([]ghclient.RepoRef{{
 		Platform:           platform.KindGitLab,
@@ -1167,8 +1179,9 @@ func mustProviderRegistry(
 }
 
 type mainTestRepositoryReader struct {
-	kind platform.Kind
-	host string
+	kind  platform.Kind
+	host  string
+	onGet func(context.Context)
 }
 
 func (r mainTestRepositoryReader) Platform() platform.Kind {
@@ -1184,9 +1197,12 @@ func (r mainTestRepositoryReader) Capabilities() platform.Capabilities {
 }
 
 func (r mainTestRepositoryReader) GetRepository(
-	_ context.Context,
+	ctx context.Context,
 	ref platform.RepoRef,
 ) (platform.Repository, error) {
+	if r.onGet != nil {
+		r.onGet(ctx)
+	}
 	return platform.Repository{Ref: ref}, nil
 }
 

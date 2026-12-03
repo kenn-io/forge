@@ -21,15 +21,23 @@ import (
 func TestStartupRetriesPausedGitLabGlobE2E(t *testing.T) {
 	bin := buildForge(t)
 	root := t.TempDir()
-	var limited, listed atomic.Bool
+	var pauseUntil, listedAt atomic.Int64
+	var initialRequests atomic.Int32
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/projects/group/first") && limited.CompareAndSwap(false, true) {
-			w.Header().Set("Retry-After", "1")
-			w.WriteHeader(http.StatusTooManyRequests)
-			return
+		if strings.HasSuffix(r.URL.Path, "/projects/group/first") {
+			now := time.Now().UnixNano()
+			if pauseUntil.CompareAndSwap(0, now+int64(3*time.Second)) {
+				initialRequests.Add(1)
+				w.Header().Set("Retry-After", "3")
+				w.WriteHeader(http.StatusTooManyRequests)
+				return
+			}
+			if now < pauseUntil.Load() {
+				initialRequests.Add(1)
+			}
 		}
 		if strings.Contains(r.URL.Path, "/groups/group/projects") {
-			listed.Store(true)
+			listedAt.CompareAndSwap(0, time.Now().UnixNano())
 			_, _ = io.WriteString(w, `[{"id":42,"path":"repo-new","path_with_namespace":"group/repo-new","name":"repo-new"}]`)
 			return
 		}
@@ -74,6 +82,26 @@ token_env = "TEST_GITLAB_DISCOVERY_TOKEN"
 	process.Env = append(os.Environ(), "KENN_FORGE_LOG_LEVEL=warn", "TEST_GITLAB_DISCOVERY_TOKEN=token", "SSL_CERT_FILE="+certPath)
 	require.NoError(t, process.Start())
 	t.Cleanup(func() { _ = process.Process.Signal(syscall.SIGTERM); _ = process.Wait() })
+	statusURL := fmt.Sprintf("http://127.0.0.1:%d/api/v1/sync/status", port)
+	require.Eventually(t, func() bool {
+		until := pauseUntil.Load()
+		if until == 0 || time.Now().UnixNano() >= until {
+			return false
+		}
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, statusURL, nil)
+		if err != nil {
+			return false
+		}
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			return false
+		}
+		body, err := io.ReadAll(response.Body)
+		_ = response.Body.Close()
+		return err == nil && response.StatusCode == http.StatusOK && strings.Contains(string(body), `"last_run_at"`) && strings.Contains(string(body), `"running":false`)
+	}, 6*time.Second, 50*time.Millisecond)
+	require.EqualValues(t, 1, initialRequests.Load())
+	require.Zero(t, listedAt.Load())
 	url := fmt.Sprintf("http://127.0.0.1:%d/api/v1/repos", port)
 	require.Eventually(t, func() bool {
 		request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
@@ -87,7 +115,8 @@ token_env = "TEST_GITLAB_DISCOVERY_TOKEN"
 		body, err := io.ReadAll(response.Body)
 		_ = response.Body.Close()
 		return err == nil && response.StatusCode == http.StatusOK && strings.Contains(string(body), `"repo-new"`)
-	}, 8*time.Second, 100*time.Millisecond)
-	require.True(t, limited.Load())
-	require.True(t, listed.Load())
+	}, 10*time.Second, 100*time.Millisecond)
+	require.EqualValues(t, 1, initialRequests.Load())
+	require.Positive(t, pauseUntil.Load())
+	require.GreaterOrEqual(t, listedAt.Load(), pauseUntil.Load())
 }

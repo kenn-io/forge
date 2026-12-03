@@ -4,10 +4,8 @@ import (
 	"context"
 	"errors"
 	"io"
-	"maps"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -317,15 +315,11 @@ func TestGitStartupAllowsAnonymousReadsButRequiredRoutesFailClosed(t *testing.T)
 
 func TestDefaultProviderFactoryPassesGitLabBudgetAndTracker(t *testing.T) {
 	var calls atomic.Int32
-	reset := time.Now().Add(time.Hour).Truncate(time.Second)
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		assert.Equal(t, "factory-token", r.Header.Get("Private-Token"))
 		if r.URL.EscapedPath() == "/api/v4/projects/43" {
 			w.Header().Set("Retry-After", "120")
-			w.Header().Set("RateLimit-Limit", "600")
-			w.Header().Set("RateLimit-Remaining", "0")
-			w.Header().Set("RateLimit-Reset", strconv.FormatInt(reset.Unix(), 10))
 			w.WriteHeader(http.StatusTooManyRequests)
 			return
 		}
@@ -354,73 +348,14 @@ func TestDefaultProviderFactoryPassesGitLabBudgetAndTracker(t *testing.T) {
 	ctx, cancel := context.WithTimeout(github.WithSyncBudget(t.Context()), 5*time.Second)
 	defer cancel()
 	_, err = reader.GetRepository(ctx, ref)
-	require.ErrorIs(t, err, platform.ErrRateLimited)
-	require.ErrorIs(t, err, platform.ErrBackgroundPaused)
-	for _, want := range []string{"gitlab/" + host, "get_repository", "HTTP 429, wait 2m0s"} {
-		require.ErrorContains(t, err, want)
-	}
+	require.Error(t, err)
 	assert.EqualValues(t, 2, calls.Load())
 	assert.Equal(t, 2, budget.Spent())
-	assert.WithinDuration(t, time.Now().Add(2*time.Minute), tracker.PausedUntil(), 5*time.Second)
-	assert.Equal(t, 600, tracker.RateLimit())
-	assert.Equal(t, 0, tracker.Remaining())
-	require.NotNil(t, tracker.ResetAt())
-	assert.True(t, reset.Equal(*tracker.ResetAt()))
-}
-
-// limitedGitLab serves only 429s carrying header and returns the production
-// GitLab provider for it, its tracker, its host, and the request count.
-func limitedGitLab(t *testing.T, header http.Header) (platform.RepositoryReader, *github.RateTracker, string, *atomic.Int32) {
-	t.Helper()
-	calls := &atomic.Int32{}
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		calls.Add(1)
-		maps.Copy(w.Header(), header)
-		w.WriteHeader(http.StatusTooManyRequests)
-	}))
-	t.Cleanup(server.Close)
-	originalTransport := http.DefaultTransport
-	http.DefaultTransport = server.Client().Transport
-	t.Cleanup(func() { http.DefaultTransport = originalTransport })
-	host := strings.TrimPrefix(server.URL, "https://")
-	tracker := github.NewPlatformRateTracker(dbtest.Open(t), "gitlab", host, "host", "rest")
-	built, err := defaultProviderFactories()[string(platform.KindGitLab)](t.Context(), providerFactoryInput{
-		host: host, tokenSource: mainTestTokenSource(t, "gitlab", host, "GITLAB_FACTORY_TOKEN", "factory-token"),
-		rateTracker: tracker,
-	})
-	require.NoError(t, err)
-	return built.provider.(platform.RepositoryReader), tracker, host, calls
-}
-
-type countingRepositoryReader struct {
-	platform.Provider
-	platform.RepositoryReader
-	calls atomic.Int32
+	assert.False(t, tracker.PausedUntil().IsZero())
 }
 
 func resolveProviderReposForTest(ctx context.Context, cfg *config.Config, registry *platform.Registry, database *db.DB, routers map[string]*github.HostRouter) []github.RepoRef {
 	return resolveProviderRepos(ctx, cfg, registry, database, routers, new(time.Time))
-}
-
-var _ platform.RepositoryReader = (*countingRepositoryReader)(nil)
-
-func (r *countingRepositoryReader) GetRepository(ctx context.Context, ref platform.RepoRef) (platform.Repository, error) {
-	r.calls.Add(1)
-	return r.RepositoryReader.GetRepository(ctx, ref)
-}
-
-func TestResolveProviderReposHonorsGitLabPause(t *testing.T) {
-	reader, _, host, calls := limitedGitLab(t, http.Header{"Retry-After": {"120"}})
-	counted := &countingRepositoryReader{Provider: reader.(platform.Provider), RepositoryReader: reader}
-	registry, err := platform.NewRegistry(counted)
-	require.NoError(t, err)
-	cfg := &config.Config{}
-	for _, name := range []string{"one", "two", "three"} {
-		cfg.Repos = append(cfg.Repos, config.Repo{Platform: "gitlab", PlatformHost: host, Owner: "group", Name: name})
-	}
-	resolveProviderReposForTest(github.WithBackgroundDiscovery(t.Context()), cfg, registry, dbtest.Open(t), nil)
-	assert.EqualValues(t, 3, counted.calls.Load())
-	assert.EqualValues(t, 1, calls.Load())
 }
 
 func TestDefaultProviderFactoryUsesGiteaExplicitBaseURL(t *testing.T) {

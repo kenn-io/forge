@@ -552,17 +552,11 @@ export function createPullsStore(opts: PullsStoreOptions) {
     ).pipe(
       retryIdempotentRead,
       Effect.map((result) => result ?? []),
-      Effect.tapError((failure) =>
-        Effect.sync(() => {
-          storeError = readErrorMessage(failure);
-        }),
-      ),
     );
   }
 
   function navigationSelectionMatches(selection: PullSelection) {
     const { limit: _limit, offset: _offset, ...query } = listQuery(activeListParams);
-    if (query.numbers && !query.numbers.includes(selection.number)) return Effect.succeed(undefined);
     return readForNavigation({ ...query, numbers: [selection.number] }).pipe(
       Effect.map((result) => result.find((pull) => pullMatchesSelection(pull, selection))),
     );
@@ -1056,8 +1050,9 @@ export function createPullsStore(opts: PullsStoreOptions) {
           if (result.length === 0) reportEmpty?.();
           loading = false;
           const awaiting = visibleRefreshAwaitsRows;
-          if (awaiting !== null && JSON.stringify(awaiting) === untrack(() => JSON.stringify(selectedPR)))
+          if (awaiting !== null && JSON.stringify(awaiting) === untrack(() => JSON.stringify(selectedPR))) {
             untrack(() => refreshVisibleAround(awaiting));
+          }
         }),
       ),
       Effect.tapError((failure) =>
@@ -1082,7 +1077,11 @@ export function createPullsStore(opts: PullsStoreOptions) {
       );
       return Effect.gen(function* () {
         const workflow = yield* PullsWorkflow;
-        yield* workflow.reconcile(read, (result) => Effect.sync(() => applyPage(query, result, params)));
+        yield* workflow.reconcile(read, (result) =>
+          Effect.sync(() => {
+            applyPage(query, result, params);
+          }),
+        );
         yield* refreshRepoGroups();
       });
     });

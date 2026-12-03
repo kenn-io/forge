@@ -1378,7 +1378,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			slog.Debug("http request completed", args...)
 		}
 	}()
-	if httpapi.RequestCancelsOnShutdown(r.Method) {
+	if httpapi.RequestCancelsOnShutdown(r) {
 		// http.Server.Shutdown waits for every active handler; a slow
 		// provider read would otherwise hold the restart for seconds.
 		ctx, release := httpapi.StreamContext(r.Context(), s.streamCtx)

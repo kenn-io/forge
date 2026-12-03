@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,6 +21,8 @@ func TestShutdownCancelMiddlewareEndsOnlyMarkedOperations(t *testing.T) {
 	api := humago.New(mux, huma.DefaultConfig("test", "0"))
 	api.UseMiddleware(ShutdownCancelMiddleware(stop))
 	release := make(chan struct{})
+	finish := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(finish)
 	contexts := make(chan context.Context, 2)
 	blockUntilReleased := func(ctx context.Context, _ *struct{}) (*struct{}, error) {
 		contexts <- ctx
@@ -49,7 +52,7 @@ func TestShutdownCancelMiddlewareEndsOnlyMarkedOperations(t *testing.T) {
 	// Shutdown cancellation fires on its own goroutine; give a wrongly
 	// bound merge the same chance to end before checking it did not.
 	require.Never(func() bool { return merge.Err() != nil }, 50*time.Millisecond, time.Millisecond)
-	close(release)
+	finish()
 	<-done
 	<-done
 }

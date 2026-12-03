@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"sync"
@@ -469,15 +470,18 @@ func serveBlockingHandler(t *testing.T, srv *Server, handler http.HandlerFunc) (
 	return ln.Addr().String(), serveErr
 }
 
-// sendRequest issues method to addr and reports the response status, or 0
-// when the request failed.
-func sendRequest(t *testing.T, method, addr string) chan int {
+// sendRequest issues method with header to addr and reports the response
+// status, or 0 when the request failed.
+func sendRequest(t *testing.T, method, addr string, header http.Header) chan int {
 	t.Helper()
 	status := make(chan int, 1)
 	req, err := http.NewRequestWithContext(t.Context(), method, "http://"+addr+"/slow", nil)
 	require.NoError(t, err)
+	maps.Copy(req.Header, header)
+	transport := &http.Transport{}
+	t.Cleanup(transport.CloseIdleConnections)
 	go func() {
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := (&http.Client{Transport: transport}).Do(req)
 		if err != nil {
 			status <- 0
 			return
@@ -491,73 +495,97 @@ func sendRequest(t *testing.T, method, addr string) chan int {
 
 func TestServerShutdownCancelsInFlightRead(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
-	srv, _, _ := setupTestServer(t)
-	started := make(chan struct{})
-	release := make(chan struct{})
-	t.Cleanup(func() { close(release) })
-	addr, serveErr := serveBlockingHandler(t, srv, func(w http.ResponseWriter, r *http.Request) {
-		close(started)
-		select {
-		case <-r.Context().Done():
-			w.WriteHeader(http.StatusServiceUnavailable)
-		case <-release:
-			w.WriteHeader(http.StatusOK)
-		}
-	})
-	status := sendRequest(t, http.MethodGet, addr)
-	<-started
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		t.Run(method, func(t *testing.T) {
+			serverfake.RunParallelServerTest(t)
+			srv, _, _ := setupTestServer(t)
+			started := make(chan struct{})
+			release := make(chan struct{})
+			t.Cleanup(func() { close(release) })
+			addr, serveErr := serveBlockingHandler(t, srv, func(w http.ResponseWriter, r *http.Request) {
+				close(started)
+				select {
+				case <-r.Context().Done():
+					w.WriteHeader(http.StatusServiceUnavailable)
+				case <-release:
+					w.WriteHeader(http.StatusOK)
+				}
+			})
+			status := sendRequest(t, method, addr, nil)
+			<-started
 
-	requireShutdownWithin(t, srv, serveErr)
-	require.Equal(t, http.StatusServiceUnavailable, <-status)
+			requireShutdownWithin(t, srv, serveErr)
+			require.Equal(t, http.StatusServiceUnavailable, <-status)
+		})
+	}
 }
 
-func TestServerShutdownLetsInFlightWriteFinish(t *testing.T) {
+func TestServerShutdownLetsRequestsThatMustFinishRun(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
-	require := require.New(t)
-	srv, _, _ := setupTestServer(t)
-	readStarted := make(chan struct{})
-	readCanceled := make(chan struct{})
-	writeCtx := make(chan context.Context, 1)
-	releaseWrite := make(chan struct{})
-	finishWrite := sync.OnceFunc(func() { close(releaseWrite) })
-	t.Cleanup(finishWrite)
-	addr, serveErr := serveBlockingHandler(t, srv, func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet {
-			close(readStarted)
-			<-r.Context().Done()
-			close(readCanceled)
-			return
-		}
-		writeCtx <- r.Context()
-		<-releaseWrite
-		if r.Context().Err() != nil {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-	})
-	readStatus := sendRequest(t, http.MethodGet, addr)
-	writeStatus := sendRequest(t, http.MethodPost, addr)
-	ctx := <-writeCtx
-	<-readStarted
-
-	shutdownErr := make(chan error, 1)
-	go func() {
-		shutdownCtx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-		defer cancel()
-		shutdownErr <- srv.Shutdown(shutdownCtx)
-	}()
-	// The read ending proves shutdown has started.
-	select {
-	case <-readCanceled:
-	case err := <-shutdownErr:
-		require.FailNow("shutdown returned before canceling the in-flight read", "err: %v", err)
+	tests := []struct {
+		name   string
+		method string
+		header http.Header
+	}{
+		{name: "write", method: http.MethodPost},
+		{
+			name: "websocket upgrade", method: http.MethodGet,
+			header: http.Header{"Connection": {"Upgrade"}, "Upgrade": {"websocket"}},
+		},
 	}
-	require.NoError(ctx.Err(), "shutdown canceled an in-flight write")
-	finishWrite()
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			serverfake.RunParallelServerTest(t)
+			require := require.New(t)
+			srv, _, _ := setupTestServer(t)
+			readStarted := make(chan struct{})
+			readCanceled := make(chan struct{})
+			keptCtx := make(chan context.Context, 1)
+			releaseKept := make(chan struct{})
+			finishKept := sync.OnceFunc(func() { close(releaseKept) })
+			t.Cleanup(finishKept)
+			addr, serveErr := serveBlockingHandler(t, srv, func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet && r.Header.Get("Upgrade") == "" {
+					close(readStarted)
+					<-r.Context().Done()
+					close(readCanceled)
+					return
+				}
+				keptCtx <- r.Context()
+				<-releaseKept
+				if r.Context().Err() != nil {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
+				w.WriteHeader(http.StatusOK)
+			})
+			readStatus := sendRequest(t, http.MethodGet, addr, nil)
+			keptStatus := sendRequest(t, test.method, addr, test.header)
+			ctx := <-keptCtx
+			<-readStarted
 
-	require.NoError(<-shutdownErr)
-	require.ErrorIs(<-serveErr, http.ErrServerClosed)
-	require.Equal(http.StatusOK, <-writeStatus)
-	<-readStatus
+			shutdownErr := make(chan error, 1)
+			go func() {
+				shutdownCtx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+				defer cancel()
+				shutdownErr <- srv.Shutdown(shutdownCtx)
+			}()
+			// The read ending proves shutdown has started.
+			select {
+			case <-readCanceled:
+			case err := <-shutdownErr:
+				require.FailNow("shutdown returned before canceling the in-flight read", "err: %v", err)
+			}
+			// Cancellation fires on its own goroutine; give a wrongly bound
+			// request the same chance to end before checking it did not.
+			require.Never(func() bool { return ctx.Err() != nil }, 50*time.Millisecond, time.Millisecond,
+				"shutdown canceled a request that must finish")
+			finishKept()
+
+			require.NoError(<-shutdownErr)
+			require.ErrorIs(<-serveErr, http.ErrServerClosed)
+			require.Equal(http.StatusOK, <-keptStatus)
+			<-readStatus
+		})
+	}
 }

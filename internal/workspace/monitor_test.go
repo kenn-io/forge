@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/platform"
 
@@ -48,7 +49,7 @@ func (s *staticPullCandidateSource) ListOpenPullCandidates(
 
 func setupMonitorRepo(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
+	dir := gitfixture.ScratchDir(t)
 	remote := filepath.Join(dir, "remote.git")
 	work := filepath.Join(dir, "work")
 

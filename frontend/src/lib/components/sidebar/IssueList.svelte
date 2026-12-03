@@ -62,7 +62,7 @@
   let searchExecution: AppExecution<void, never> | null = null;
   const listError = $derived(issues.getIssuesError());
   const includedSearchTeams = $derived(parseSearchQuery(issues.getIssueSearchQuery() ?? "").includeTeams);
-  $effect(() => syncSearchTeamMembers(runtime, includedSearchTeams, { refreshTrigger: issues.getIssues() }));
+  $effect(() => syncSearchTeamMembers(runtime, includedSearchTeams, { refreshTrigger: issues.getRefreshRevision() }));
   const repoLabelFormatter = $derived(
     createRepoLabelFormatter(
       issues.getIssues().map((issue) => ({
@@ -369,7 +369,7 @@
   {#if listError !== null && issues.getIssues().length > 0}
     <ListLoadErrorBanner error={listError} />
   {:else if listError === null && includedSearchTeams.length > 0}
-    <SearchTeamStatus teams={includedSearchTeams} warningOnly banner />
+    <SearchTeamStatus teams={includedSearchTeams} banner />
   {/if}
   <ScrollBox class="list-body" label="Issues" bind:viewport={listViewport}>
     {#if settings.isSettingsLoaded() && !settings.hasConfiguredRepos()}

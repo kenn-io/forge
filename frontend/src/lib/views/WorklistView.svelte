@@ -16,7 +16,11 @@
   import DetailPaneLayout from "../components/shared/DetailPaneLayout.svelte";
   import type { TabbedPanelLeaf } from "../components/shared/tabbed-panel-layout.js";
   import WorklistContextStrip from "../components/worklists/WorklistContextStrip.svelte";
-  import { getCachedGitHubTeamMembers, syncSearchTeamMembers } from "../stores/github-team-members.svelte.js";
+  import {
+    getCachedGitHubTeamMembers,
+    hasPendingGitHubTeamLookup,
+    syncSearchTeamMembers,
+  } from "../stores/github-team-members.svelte.js";
   import { parseSearchQuery, searchQueryTeams } from "../utils/search-query.js";
   import WorklistRail from "../components/worklists/WorklistRail.svelte";
   import { WorklistDismissal } from "../components/worklists/worklist-dismissal.svelte.js";
@@ -171,11 +175,17 @@
   });
 
   // Arriving without an item reopens the list's last open item while it is
-  // still a shown row, else its first row.
+  // still a shown row, else its first row. Wait while an active @org/team or
+  // @org mention still awaits its first lookup so arrival selection runs once
+  // membership resolves instead of stopping on an empty list.
   $effect(() => {
     if (!worklist || worklist.id !== selectFirstItemOnArrival) return;
+    if (selected) {
+      selectFirstItemOnArrival = null;
+      return;
+    }
+    if (hasPendingGitHubTeamLookup(searchTeams)) return;
     selectFirstItemOnArrival = null;
-    if (selected) return;
     const rows = untrack(() => worklistStoredRows(worklist.items, filters, getCachedGitHubTeamMembers));
     const rememberedKey = untrack(() => lastWorklistItemKey(worklist.id));
     const first = rows.find((item) => worklistItemKey(item) === rememberedKey) ?? rows[0];

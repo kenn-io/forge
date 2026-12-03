@@ -9,6 +9,7 @@ import {
   clearGitHubTeamMembersCache,
   getCachedGitHubTeamMembers,
   getSearchTeamLookupStatus,
+  hasPendingGitHubTeamLookup,
   syncSearchTeamMembers,
 } from "./github-team-members.svelte.js";
 
@@ -65,13 +66,18 @@ describe("github-team-members store", () => {
     }
   });
 
-  it("re-checks expired entries inside a Svelte $effect when refreshTrigger changes", async () => {
+  it("revalidates cached entries against the server when refreshTrigger changes without refetching on unchanged triggers", async () => {
     let nowMs = 1_000_000;
-    const listGithubTeamMembers = vi.fn(async () => ({
-      members: [{ platform_host: "github.com", login: "alice" }],
-    }));
+    let call = 0;
+    const listGithubTeamMembers = vi.fn(async () => {
+      call += 1;
+      return {
+        members: [{ platform_host: "github.com", login: call === 1 ? "alice" : "bob" }],
+      };
+    });
     const runtime = makeTestRuntime(listGithubTeamMembers);
-    const teams = [{ org: "acme", slug: "payments" }];
+    const team = { org: "acme", slug: "payments" };
+    let teams = $state([team]);
     let trigger = $state(0);
     const cleanup = $effect.root(() => {
       $effect(() =>
@@ -80,24 +86,34 @@ describe("github-team-members store", () => {
     });
     try {
       flushSync();
+      expect(hasPendingGitHubTeamLookup([team])).toBe(true);
       await vi.waitFor(() => {
         expect(listGithubTeamMembers).toHaveBeenCalledTimes(1);
       });
+      expect(hasPendingGitHubTeamLookup([team])).toBe(false);
+      expect(getCachedGitHubTeamMembers(team)).toEqual({
+        members: [{ platform_host: "github.com", login: "alice" }],
+        incomplete: false,
+      });
 
-      // Triggering before TTL expires does not re-fetch.
+      // Re-running with the same refreshTrigger (e.g. typing extra terms) does not re-fetch.
       nowMs += 5 * 60 * 1000;
       flushSync(() => {
-        trigger += 1;
+        teams = [team];
       });
       expect(listGithubTeamMembers).toHaveBeenCalledTimes(1);
 
-      // Triggering after TTL expires re-fetches even though teams never changed.
-      nowMs += 15 * 60 * 1000;
+      // A view refresh revalidates immediately through the server's cached endpoint
+      // instead of waiting another 15-minute browser TTL.
       flushSync(() => {
         trigger += 1;
       });
       await vi.waitFor(() => {
         expect(listGithubTeamMembers).toHaveBeenCalledTimes(2);
+      });
+      expect(getCachedGitHubTeamMembers(team)).toEqual({
+        members: [{ platform_host: "github.com", login: "bob" }],
+        incomplete: false,
       });
     } finally {
       cleanup();
@@ -162,6 +178,10 @@ describe("github-team-members store", () => {
       });
       expect(getSearchTeamLookupStatus([team]).loading).toBe(false);
       expect(getSearchTeamLookupStatus([team]).error).toContain("Couldn't load members of @acme/payments.");
+      expect(getSearchTeamLookupStatus([team], { excludedTeams: [team] }).error).toContain(
+        "Can't apply !@acme/payments until all members load, so no items are shown. Remove it to see the list.",
+      );
+      expect(hasPendingGitHubTeamLookup([team])).toBe(false);
       // warningOnly suppresses full lookup errors and loading labels for server-filtered lists.
       expect(getSearchTeamLookupStatus([team], { warningOnly: true })).toEqual({
         loading: false,

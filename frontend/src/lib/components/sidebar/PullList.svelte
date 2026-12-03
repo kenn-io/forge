@@ -92,7 +92,7 @@
   let searchExecution: AppExecution<void, never> | null = null;
   const listError = $derived(pulls.getError());
   const includedSearchTeams = $derived(parseSearchQuery(pulls.getSearchQuery() ?? "").includeTeams);
-  $effect(() => syncSearchTeamMembers(runtime, includedSearchTeams, { refreshTrigger: pulls.getPulls() }));
+  $effect(() => syncSearchTeamMembers(runtime, includedSearchTeams, { refreshTrigger: pulls.getRefreshRevision() }));
   const visiblePulls = $derived(pulls.getFilteredPulls());
   const tableLayout = $derived(pulls.getListLayout() === "table" && sidebarWidth >= TABLE_MIN_WIDTH);
   const narrowTable = $derived(sidebarWidth <= NARROW_TABLE_MAX_WIDTH);
@@ -532,7 +532,7 @@
   {#if listError !== null && pulls.getPulls().length > 0}
     <ListLoadErrorBanner error={listError} />
   {:else if listError === null && includedSearchTeams.length > 0}
-    <SearchTeamStatus teams={includedSearchTeams} warningOnly banner />
+    <SearchTeamStatus teams={includedSearchTeams} banner />
   {/if}
   <ScrollBox
     bind:viewport={listViewport}

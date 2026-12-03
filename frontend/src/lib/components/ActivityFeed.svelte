@@ -515,7 +515,7 @@
   {#if activity.getActivityError()}
     <div class="error-banner">{activity.getActivityError()}</div>
   {:else if includedSearchTeams.length > 0}
-    <SearchTeamStatus teams={includedSearchTeams} warningOnly banner />
+    <SearchTeamStatus teams={includedSearchTeams} banner />
   {/if}
   {#if activity.getThreadLoadError()}
     <div class="error-banner error-banner--action" role="alert">

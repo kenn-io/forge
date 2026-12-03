@@ -342,9 +342,9 @@ func isGitHubNotFound(err error) bool {
 
 func (s *Handlers) syncWithGitHubTeamReader(
 	ctx context.Context,
-	key, host string,
+	key, host, owner string,
 	loadSyncedAt func(context.Context) (*time.Time, bool, error),
-	fetchAndStore func(context.Context, ghclient.TeamReader, time.Time) error,
+	fetch func(context.Context, ghclient.TeamReader, time.Time) (func() error, error),
 	cacheEmpty func(context.Context, time.Time) error,
 	staleLogMsg string,
 	logAttrs ...any,
@@ -372,12 +372,14 @@ func (s *Handlers) syncWithGitHubTeamReader(
 			}
 			return platform.UnsupportedCapability(platform.KindGitHub, host, "github-teams")
 		}
-		err = fetchAndStore(fetchCtx, reader, now)
+		store, err := fetch(fetchCtx, reader, now)
 		if err == nil {
-			return nil
+			return s.storeIfConfiguredGitHubOrg(host, owner, store)
 		}
 		if isGitHubNotFound(err) {
-			if cacheErr := cacheEmpty(fetchCtx, now); cacheErr != nil {
+			if cacheErr := s.storeIfConfiguredGitHubOrg(host, owner, func() error {
+				return cacheEmpty(fetchCtx, now)
+			}); cacheErr != nil {
 				slog.Debug("cache empty github team data failed", append(logAttrs, "err", cacheErr)...)
 			}
 			return err
@@ -403,14 +405,15 @@ func (s *Handlers) ensureOrgTeamsCached(ctx context.Context, host, owner string,
 		ctx,
 		"org:"+host+"/"+strings.ToLower(owner),
 		host,
+		owner,
 		func(fetchCtx context.Context) (*time.Time, bool, error) {
 			t, err := s.Db.GetGitHubOrgTeamsSyncTime(fetchCtx, host, owner)
 			return t, true, err
 		},
-		func(fetchCtx context.Context, reader ghclient.TeamReader, now time.Time) error {
+		func(fetchCtx context.Context, reader ghclient.TeamReader, now time.Time) (func() error, error) {
 			teams, err := reader.ListOrgTeams(fetchCtx, owner)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			rows := make([]db.GitHubOrgTeam, 0, len(teams))
 			for _, team := range teams {
@@ -423,16 +426,14 @@ func (s *Handlers) ensureOrgTeamsCached(ctx context.Context, host, owner string,
 				}
 				rows = append(rows, db.GitHubOrgTeam{Slug: slug, Name: strings.TrimSpace(team.GetName())})
 			}
-			return s.storeIfConfiguredGitHubOrg(host, owner, func() error {
+			return func() error {
 				return s.Db.ReplaceGitHubOrgTeams(fetchCtx, host, owner, rows, now)
-			})
+			}, nil
 		},
 		func(fetchCtx context.Context, now time.Time) error {
 			// Cache an empty team catalog for personal accounts or invisible orgs so
 			// repeated typing does not reissue 404 requests until the TTL expires.
-			return s.storeIfConfiguredGitHubOrg(host, owner, func() error {
-				return s.Db.ReplaceGitHubOrgTeams(fetchCtx, host, owner, nil, now)
-			})
+			return s.Db.ReplaceGitHubOrgTeams(fetchCtx, host, owner, nil, now)
 		},
 		"refresh github org teams failed, keeping cached catalog",
 		"host", host, "org", owner,
@@ -458,6 +459,7 @@ func (s *Handlers) ensureTeamMembersCached(ctx context.Context, host, owner, slu
 		ctx,
 		"members:"+host+"/"+strings.ToLower(owner)+"/"+strings.ToLower(slug),
 		host,
+		owner,
 		func(fetchCtx context.Context) (*time.Time, bool, error) {
 			t, err := s.Db.GetGitHubOrgTeam(fetchCtx, host, owner, slug)
 			if err != nil || t == nil {
@@ -465,19 +467,18 @@ func (s *Handlers) ensureTeamMembersCached(ctx context.Context, host, owner, slu
 			}
 			return t.MembersSyncedAt, true, nil
 		},
-		func(fetchCtx context.Context, reader ghclient.TeamReader, now time.Time) error {
+		func(fetchCtx context.Context, reader ghclient.TeamReader, now time.Time) (func() error, error) {
 			users, err := reader.ListTeamMembers(fetchCtx, owner, slug)
 			if err != nil {
-				return err
+				return nil, err
 			}
-			return s.storeIfConfiguredGitHubOrg(host, owner, func() error {
-				return s.Db.ReplaceGitHubTeamMembers(fetchCtx, host, owner, slug, githubUserLogins(users), now)
-			})
+			logins := githubUserLogins(users)
+			return func() error {
+				return s.Db.ReplaceGitHubTeamMembers(fetchCtx, host, owner, slug, logins, now)
+			}, nil
 		},
 		func(fetchCtx context.Context, now time.Time) error {
-			return s.storeIfConfiguredGitHubOrg(host, owner, func() error {
-				return s.Db.ReplaceGitHubTeamMembers(fetchCtx, host, owner, slug, nil, now)
-			})
+			return s.Db.ReplaceGitHubTeamMembers(fetchCtx, host, owner, slug, nil, now)
 		},
 		"refresh github team members failed, keeping cached roster",
 		"host", host, "org", owner, "slug", slug,
@@ -505,23 +506,23 @@ func (s *Handlers) ensureOrgMembersCached(ctx context.Context, host, owner strin
 		ctx,
 		"org-members:"+host+"/"+strings.ToLower(owner),
 		host,
+		owner,
 		func(fetchCtx context.Context) (*time.Time, bool, error) {
 			t, err := s.Db.GetGitHubOrgMembersSyncTime(fetchCtx, host, owner)
 			return t, true, err
 		},
-		func(fetchCtx context.Context, reader ghclient.TeamReader, now time.Time) error {
+		func(fetchCtx context.Context, reader ghclient.TeamReader, now time.Time) (func() error, error) {
 			users, err := reader.ListOrgMembers(fetchCtx, owner)
 			if err != nil {
-				return err
+				return nil, err
 			}
-			return s.storeIfConfiguredGitHubOrg(host, owner, func() error {
-				return s.Db.ReplaceGitHubOrgMembers(fetchCtx, host, owner, githubUserLogins(users), now)
-			})
+			logins := githubUserLogins(users)
+			return func() error {
+				return s.Db.ReplaceGitHubOrgMembers(fetchCtx, host, owner, logins, now)
+			}, nil
 		},
 		func(fetchCtx context.Context, now time.Time) error {
-			return s.storeIfConfiguredGitHubOrg(host, owner, func() error {
-				return s.Db.ReplaceGitHubOrgMembers(fetchCtx, host, owner, nil, now)
-			})
+			return s.Db.ReplaceGitHubOrgMembers(fetchCtx, host, owner, nil, now)
 		},
 		"refresh github org members failed, keeping cached roster",
 		"host", host, "org", owner,

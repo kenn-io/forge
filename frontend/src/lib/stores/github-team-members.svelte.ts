@@ -26,12 +26,21 @@ export interface SearchTeamLookupStatus {
 const cache = new SvelteMap<string, TeamMembersCacheEntry>();
 const errors = new SvelteMap<string, string>();
 const inFlight = new SvelteSet<string>();
+const lastRefreshTrigger = new Map<string, unknown>();
 
 /** Reads the cached roster and completeness for a GitHub team or org, subscribing Svelte derivations to updates. */
 export function getCachedGitHubTeamMembers(team: SearchTeam): SearchTeamRoster | undefined {
   const entry = cache.get(searchTeamKey(team));
   if (!entry) return undefined;
   return { members: entry.members, incomplete: entry.incomplete };
+}
+
+/** Reports whether any mention still awaits its first roster or error response. */
+export function hasPendingGitHubTeamLookup(teams: readonly SearchTeam[]): boolean {
+  return teams.some((team) => {
+    const key = searchTeamKey(team);
+    return !cache.has(key) && !errors.has(key);
+  });
 }
 
 export interface SearchTeamLookupStatusOptions {
@@ -55,12 +64,13 @@ export function getSearchTeamLookupStatus(
     if (!warningOnly && inFlight.has(key) && !cache.has(key) && !errors.has(key)) {
       loadingLabels.push(`@${key}`);
     }
+    const lookupError = warningOnly ? null : (errors.get(key) ?? null);
     const entryWarning = cache.get(key)?.warning ?? null;
-    if (entryWarning !== null && excludedKeys.has(key) && excludedWarning === null) {
-      excludedWarning = `Can't apply !@${key} until all members load, so no items are shown. Remove it to see the list. ${entryWarning}`;
+    const excludedDetail = lookupError ?? entryWarning;
+    if (excludedDetail !== null && excludedKeys.has(key) && excludedWarning === null) {
+      excludedWarning = `Can't apply !@${key} until all members load, so no items are shown. Remove it to see the list. ${excludedDetail}`;
     }
     if (error === null) {
-      const lookupError = warningOnly ? null : (errors.get(key) ?? null);
       error = lookupError ?? (entryWarning !== null ? `Some members of @${key} are missing. ${entryWarning}` : null);
     }
   }
@@ -72,11 +82,13 @@ export function clearGitHubTeamMembersCache(): void {
   cache.clear();
   errors.clear();
   inFlight.clear();
+  lastRefreshTrigger.clear();
 }
 
-function needsRefresh(team: SearchTeam, nowMs: number): boolean {
+function needsRefresh(team: SearchTeam, nowMs: number, hasTrigger: boolean, refreshTrigger: unknown): boolean {
   const key = searchTeamKey(team);
   if (inFlight.has(key)) return false;
+  if (hasTrigger && !Object.is(lastRefreshTrigger.get(key), refreshTrigger)) return true;
   const entry = cache.get(key);
   return !entry || entry.incomplete || nowMs - entry.fetchedAt >= GITHUB_TEAM_CACHE_TTL_MS;
 }
@@ -91,10 +103,11 @@ function lookupErrorMessage(team: SearchTeam, cause: unknown): string {
 
 /**
  * Fetches any uncached, incomplete, or expired @org/team and @org rosters
- * referenced by a client-side search query (Workspaces, Worklists) through the
- * hub's cached membership endpoints. Pass `refreshTrigger` (such as the list's
- * reactive items reference) to re-check expired or failed lookups when lists
- * refresh or reconnect. Returns a teardown callback suitable for a Svelte `$effect`.
+ * referenced by a search query through the hub's cached membership endpoints.
+ * Passing a changing `refreshTrigger` (such as a list's refresh revision or
+ * refreshed items reference) revalidates against the server's cached endpoint
+ * so views follow the server's 15-minute expiry without adding a second browser
+ * cache window. Returns a teardown callback suitable for a Svelte `$effect`.
  */
 export function syncSearchTeamMembers(
   runtime: AppRuntime,
@@ -105,10 +118,11 @@ export function syncSearchTeamMembers(
     readonly refreshTrigger?: unknown;
   },
 ): (() => void) | undefined {
-  // Read refreshTrigger before untrack so list refreshes re-check TTL and retry failures.
-  void options?.refreshTrigger;
+  // Read refreshTrigger before untrack so list refreshes revalidate against the server cache.
+  const hasTrigger = options !== undefined && "refreshTrigger" in options && options.refreshTrigger !== undefined;
+  const refreshTrigger = options?.refreshTrigger;
   const now = options?.now ?? Date.now;
-  const missing = untrack(() => teams.filter((team) => needsRefresh(team, now())));
+  const missing = untrack(() => teams.filter((team) => needsRefresh(team, now(), hasTrigger, refreshTrigger)));
   if (missing.length === 0) return undefined;
 
   const execution = untrack(() =>
@@ -121,7 +135,8 @@ export function syncSearchTeamMembers(
           missing,
           (team) => {
             const key = searchTeamKey(team);
-            if (!needsRefresh(team, now())) return Effect.void;
+            if (!needsRefresh(team, now(), hasTrigger, refreshTrigger)) return Effect.void;
+            if (hasTrigger) lastRefreshTrigger.set(key, refreshTrigger);
             inFlight.add(key);
             const request =
               team.slug === ""

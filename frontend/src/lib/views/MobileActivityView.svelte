@@ -679,9 +679,6 @@
         ontoggle={() => filtersExpanded = !filtersExpanded}
       />
     </div>
-    {#if !activity.getActivityError() && includedSearchTeams.length > 0}
-      <SearchTeamStatus teams={includedSearchTeams} warningOnly banner />
-    {/if}
 
     <div
       id="mobile-activity-filters"
@@ -705,6 +702,10 @@
         <FilterSectionsPanel sections={filterMenu.sections} resetLabel="Reset filters" onReset={filterMenu.reset} />
       </div>
     </div>
+
+    {#if !activity.getActivityError() && includedSearchTeams.length > 0}
+      <SearchTeamStatus teams={includedSearchTeams} banner />
+    {/if}
 
     {#if settings.isSettingsLoaded() && !settings.hasConfiguredRepos()}
       <div class="mobile-activity-empty">No repositories configured.</div>
@@ -876,6 +877,13 @@
 
   .mobile-activity-filter-grid--expanded {
     display: grid;
+  }
+
+  .mobile-activity-scroll > :global(.search-team-status--banner) {
+    margin:
+      calc(-1 * var(--mobile-space-sm))
+      calc(-1 * var(--mobile-space-sm))
+      var(--mobile-space-sm);
   }
 
   .mobile-shared-filters {

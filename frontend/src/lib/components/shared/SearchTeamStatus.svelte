@@ -5,16 +5,15 @@
   interface Props {
     teams: readonly SearchTeam[];
     excludedTeams?: readonly SearchTeam[];
-    warningOnly?: boolean;
     banner?: boolean;
   }
 
-  const { teams, excludedTeams = [], warningOnly = false, banner = false }: Props = $props();
-  const status = $derived(getSearchTeamLookupStatus(teams, { excludedTeams, warningOnly }));
+  const { teams, excludedTeams = [], banner = false }: Props = $props();
+  const status = $derived(getSearchTeamLookupStatus(teams, { excludedTeams, warningOnly: banner }));
 </script>
 
 {#if status.loading}
-  <p class={["search-team-status", banner && "search-team-status--banner"]} role="status">
+  <p class="search-team-status" role="status">
     Loading {status.loadingLabels.join(", ")}...
   </p>
 {:else if status.error}

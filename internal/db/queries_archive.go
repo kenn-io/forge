@@ -1326,6 +1326,25 @@ func deriveArchiveProgress(
 	return progress
 }
 
+// ArchiveProgressDuringPause re-derives progress as if the repository waited for
+// budget until the given time. Only pausable work changes: a blocked, paused, or
+// finished archive, or a longer stored budget wait, keeps its own progress.
+func ArchiveProgressDuringPause(
+	state ArchiveRepoState, progress ArchiveRepoProgress, until, now time.Time,
+) ArchiveRepoProgress {
+	if progress.Status == ArchiveStatusBlocked ||
+		progress.BudgetWaitUntil != nil && progress.BudgetWaitUntil.After(until) {
+		return progress
+	}
+	code := string(ArchiveErrorCodeBudgetExhausted)
+	state.LastErrorCode, state.NextRetryAt = &code, &until
+	paused := deriveArchiveProgress(state, progress.Counts, now)
+	if paused.Status != ArchiveStatusWaitingForBudget {
+		return progress
+	}
+	return paused
+}
+
 func archiveBudgetDeferred(state ArchiveRepoState, now time.Time) bool {
 	return archiveRepoHasError(state, ArchiveErrorCodeBudgetExhausted) &&
 		state.NextRetryAt != nil && state.NextRetryAt.After(now)

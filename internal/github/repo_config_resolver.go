@@ -2,13 +2,22 @@ package github
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path"
 	"strings"
+	"time"
 
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/platform"
 )
+
+// EarlierBackgroundPause records the next discovery retry deadline.
+func EarlierBackgroundPause(until *time.Time, err error) {
+	if providerErr, ok := errors.AsType[*platform.Error](err); errors.Is(err, platform.ErrBackgroundPaused) && ok && providerErr.ResetAt != nil && (until.IsZero() || providerErr.ResetAt.Before(*until)) {
+		*until = *providerErr.ResetAt
+	}
+}
 
 func canonicalRepoName(name string) string {
 	return strings.ToLower(name)

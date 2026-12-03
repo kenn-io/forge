@@ -132,6 +132,10 @@ func (s *Syncer) Admit(
 	}
 	key := RateBucketKey(string(repoPlatform(keyRepo)), identity.Host, identity.Principal)
 	tracker := s.hosts().rateTrackers[key]
+	if tracker != nil && !tracker.PausedUntil().IsZero() {
+		probe.abandon()
+		return archive.AdmissionResult{}, platform.ErrBackgroundPaused
+	}
 	var providerResetAt *time.Time
 	var providerPacingWindow *QuotaPacingWindow
 	var providerResources []QuotaResource
@@ -231,6 +235,17 @@ func (s *Syncer) Admit(
 		Context:  requestCtx,
 		Complete: complete,
 	}, nil
+}
+
+// ArchivePausedUntil reports the in-memory pause that makes Admit refuse ref.
+func (s *Syncer) ArchivePausedUntil(ref platform.RepoRef) time.Time {
+	tracker, ok := s.RateTrackerForRepo(RepoRef{
+		Platform: ref.Platform, PlatformHost: ref.Host, Owner: ref.Owner, Name: ref.Name,
+	}, "rest")
+	if !ok || tracker == nil {
+		return time.Time{}
+	}
+	return tracker.PausedUntil()
 }
 
 func archiveBudgetResetAt(tracker *RateTracker) *time.Time {

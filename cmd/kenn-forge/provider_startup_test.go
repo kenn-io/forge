@@ -318,6 +318,11 @@ func TestDefaultProviderFactoryPassesGitLabSharedSyncBudget(t *testing.T) {
 	require := require.New(t)
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal("factory-token", r.Header.Get("Private-Token"))
+		if r.URL.EscapedPath() == "/api/v4/projects/43" {
+			w.Header().Set("Retry-After", "120")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
 		assert.Equal("/api/v4/projects/42", r.URL.EscapedPath())
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"id":42,"path":"project","path_with_namespace":"group/project","name":"Project"}`))
@@ -329,13 +334,14 @@ func TestDefaultProviderFactoryPassesGitLabSharedSyncBudget(t *testing.T) {
 	t.Cleanup(func() { http.DefaultTransport = originalTransport })
 	host := strings.TrimPrefix(server.URL, "https://")
 	budget := github.NewSyncBudget(100)
+	tracker := github.NewPlatformRateTracker(dbtest.Open(t), "gitlab", host, "host", "rest")
 	factory := defaultProviderFactories()[string(platform.KindGitLab)]
 	built, err := factory(t.Context(), providerFactoryInput{
 		host: host,
 		tokenSource: mainTestTokenSource(
 			t, string(platform.KindGitLab), host, "GITLAB_FACTORY_TOKEN", "factory-token",
 		),
-		budget: budget,
+		budget: budget, rateTracker: tracker,
 	})
 	require.NoError(err)
 	reader, ok := built.provider.(platform.RepositoryReader)
@@ -347,6 +353,19 @@ func TestDefaultProviderFactoryPassesGitLabSharedSyncBudget(t *testing.T) {
 	})
 	require.NoError(err)
 	assert.Equal(1, budget.Spent())
+	ctx, cancel := context.WithTimeout(github.WithSyncBudget(t.Context()), 5*time.Second)
+	defer cancel()
+	_, err = reader.GetRepository(ctx, platform.RepoRef{
+		Platform: platform.KindGitLab, Host: host,
+		Owner: "group", Name: "project", RepoPath: "group/project", Key: platform.RepositoryIDKey(43),
+	})
+	require.ErrorIs(err, platform.ErrBackgroundPaused)
+	assert.Equal(2, budget.Spent())
+	assert.False(tracker.PausedUntil().IsZero())
+}
+
+func resolveProviderReposForTest(ctx context.Context, cfg *config.Config, registry *platform.Registry, database *db.DB, routers map[string]*github.HostRouter) []github.RepoRef {
+	return resolveProviderRepos(ctx, cfg, registry, database, routers, new(time.Time))
 }
 
 func TestDefaultProviderFactoryUsesGiteaExplicitBaseURL(t *testing.T) {

@@ -1211,6 +1211,82 @@ func TestSetReposPassesOnlySeededRefsToRetryAuthentication(t *testing.T) {
 		"refs skipped by seeding must not reach authentication retry")
 }
 
+type archiveDiscoveryTransport struct {
+	archiveLifecycleRecorder
+	transport http.RoundTripper
+}
+
+func (r *archiveDiscoveryTransport) EnsureConfigured(ctx context.Context, refs []platform.RepoRef) ([]platform.RepoRef, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://example.com/project", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := r.transport.RoundTrip(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	if err != nil {
+		return nil, err
+	}
+	return refs, nil
+}
+
+func TestSetReposArchiveDiscoveryHonorsGitLabPause(t *testing.T) {
+	tracker := &RateTracker{}
+	tracker.Pause(time.Now().Add(time.Hour))
+	var requests int
+	transport := WrapGitLabSyncBudgetTransport(platform.RoundTripFunc(func(*http.Request) (*http.Response, error) {
+		requests++
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+	}), nil, tracker)
+	syncer := NewSyncerWithRegistry(nil, nil, nil, nil, time.Hour, nil, nil)
+	syncer.SetArchiveService(&archiveDiscoveryTransport{transport: transport})
+	ref := RepoRef{Platform: platform.KindGitLab, PlatformHost: "gitlab.test", Owner: "group", Name: "project"}
+	syncer.SetRepos([]RepoRef{ref})
+	assert.Zero(t, requests)
+	assert.Equal(t, []RepoRef{ref}, syncer.TrackedRepos())
+}
+
+func TestArchiveReconciliationKeepsOtherReposPausedDuringRefresh(t *testing.T) {
+	database := dbtest.Open(t)
+	repos := []RepoRef{
+		{Platform: platform.KindGitLab, PlatformHost: "gitlab.test", Owner: "group", Name: "selected", RepoPath: "group/selected", Key: platform.RepositoryIDKey(1)},
+		{Platform: platform.KindGitLab, PlatformHost: "gitlab.test", Owner: "group", Name: "other", RepoPath: "group/other", Key: platform.RepositoryIDKey(2)},
+	}
+	tracker := NewPlatformRateTracker(database, "gitlab", "gitlab.test", "host", "rest")
+	tracker.Pause(time.Now().Add(time.Hour))
+	var requests []string
+	transport := WrapGitLabSyncBudgetTransport(platform.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		requests = append(requests, req.URL.Path)
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+	}), nil, tracker)
+	provider := &syncTestRepositoryReadProvider{
+		syncTestReadProvider: &syncTestReadProvider{kind: platform.KindGitLab, host: "gitlab.test"},
+		getRepositoryFn: func(ctx context.Context, ref platform.RepoRef) (platform.Repository, error) {
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://example.com/"+ref.Name, nil)
+			if err != nil {
+				return platform.Repository{}, err
+			}
+			resp, err := transport.RoundTrip(req)
+			if err != nil {
+				return platform.Repository{}, err
+			}
+			_ = resp.Body.Close()
+			return platform.Repository{Ref: ref}, nil
+		},
+	}
+	registry, err := platform.NewRegistry(provider)
+	require.NoError(t, err)
+	syncer := NewSyncerWithRegistry(registry, database, nil, repos, time.Hour, nil, nil)
+	service, err := archive.NewService(database, registry, nil, syncer, nil, nil)
+	require.NoError(t, err)
+	syncer.SetArchiveService(service)
+	ctx := WithUserRefresh(WithSyncBudget(t.Context()))
+	_, _, _, err = syncer.reconcileRepoIdentityObservation(ctx, repos[0], true)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"/selected"}, requests)
+}
+
 func TestSyncRepoReplacementReconcilesArchiveLifecycle(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
@@ -1450,6 +1526,17 @@ func TestArchiveAdmissionSharesSyncBudgetAndProviderReserve(t *testing.T) {
 	require.NoError(err)
 	assert.False(denied.Allowed)
 	assert.Contains(denied.Detail, "reserve")
+}
+
+func TestArchiveAdmissionHonorsPause(t *testing.T) {
+	database := dbtest.Open(t)
+	ref := platform.RepoRef{Platform: platform.KindGitLab, Host: "gitlab.test", Owner: "acme", Name: "widget"}
+	key := RateBucketKey("gitlab", ref.Host, "host")
+	tracker := NewPlatformRateTracker(database, "gitlab", ref.Host, "host", "rest")
+	tracker.Pause(time.Now().Add(time.Minute))
+	syncer := NewSyncerWithRegistry(nil, database, nil, nil, time.Hour, map[string]*RateTracker{key: tracker}, nil)
+	_, err := syncer.Admit(t.Context(), ref, db.ArchiveItemTypeIssue, 1)
+	require.ErrorIs(t, err, platform.ErrBackgroundPaused)
 }
 
 func TestGitHubArchiveAdmissionUsesCredentialRESTAndGraphQLPools(t *testing.T) {

@@ -1,14 +1,46 @@
 package configreload
 
 import (
+	"context"
 	"path/filepath"
 	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/config"
+	ghclient "go.kenn.io/forge/internal/github"
 	"go.kenn.io/kit/embedconfig"
 )
+
+func TestReloadPauseRetryMovesToEarlierDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var cfg *config.Config
+		var syncer *ghclient.Syncer
+		var cfgMu, reloadMu sync.Mutex
+		done := make(chan struct{})
+		handlers := Handlers{
+			Cfg: &cfg, Syncer: &syncer, CfgMu: &cfgMu, ConfigReloadMu: &reloadMu,
+			RunBackground: func(fn func(context.Context)) bool {
+				go func() { fn(ctx); close(done) }()
+				return true
+			},
+		}
+		handlers.scheduleReloadPauseRetry(time.Now().Add(time.Hour))
+		handlers.scheduleReloadPauseRetry(time.Now().Add(2 * time.Minute))
+		handlers.scheduleReloadPauseRetry(time.Now().Add(5 * time.Minute))
+		time.Sleep(2 * time.Minute)
+		synctest.Wait()
+		select {
+		case <-done:
+		default:
+			require.FailNow(t, "retry did not run at the earliest deadline")
+		}
+	})
+}
 
 // A settings write validates its clone, and validation rewrites each declared
 // spoke while hub reconciliation reads the running config without that lock.

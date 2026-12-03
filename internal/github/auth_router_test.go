@@ -1402,7 +1402,7 @@ func TestSyncerAppPauseDoesNotDelayPATIdentityOnSameHost(t *testing.T) {
 	eligible := syncer.repoEligibility([]RepoRef{
 		{Owner: "org-app", Name: "one", PlatformHost: "github.com"},
 		{Owner: "org-pat", Name: "two", PlatformHost: "github.com"},
-	}, map[string]time.Time{})
+	}, map[string]time.Time{}, false)
 	assert.False(eligible[appBucket])
 	assert.True(eligible[userBucket])
 }

@@ -404,9 +404,10 @@ func defaultProviderFactories() map[string]providerFactory {
 		string(platform.KindGitLab): func(ctx context.Context, input providerFactoryInput) (providerFactoryOutput, error) {
 			client, err := gitlabclient.NewClient(
 				input.host, input.tokenSource,
-				gitlabclient.WithRateTracker(input.rateObserver()),
 				gitlabclient.WithOptionalRequestContext(github.WithoutEssentialSyncBudget),
-				gitlabclient.WithTransport(github.WrapSyncBudgetTransport(tracing.HTTPTransport(nil), input.budget)),
+				gitlabclient.WithTransport(github.WrapGitLabSyncBudgetTransport(
+					gitlabclient.TrackRates(tracing.HTTPTransport(nil), input.rateObserver()), input.budget, input.rateTracker,
+				)),
 			)
 			if err != nil {
 				return providerFactoryOutput{}, err

@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -14,8 +15,68 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/platform"
 )
+
+func TestGitLabPauseRetryAfter(t *testing.T) {
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		value string
+		reset time.Duration
+		wait  time.Duration
+	}{
+		{"invalid", 0, time.Minute},
+		{"120", time.Hour, 2 * time.Minute},
+		{now.Add(2 * time.Minute).Format(http.TimeFormat), 0, 2 * time.Minute},
+		{now.Add(-time.Minute).Format(http.TimeFormat), 10 * time.Minute, 10 * time.Minute},
+		{"", 10 * time.Minute, 10 * time.Minute},
+	} {
+		t.Run("Retry-After="+tc.value, func(t *testing.T) {
+			header := http.Header{"Retry-After": {tc.value}}
+			if tc.reset > 0 {
+				header.Set("RateLimit-Reset", strconv.FormatInt(now.Add(tc.reset).Unix(), 10))
+			}
+			resp := &http.Response{StatusCode: http.StatusTooManyRequests, Header: header}
+			assert.Equal(t, now.Add(tc.wait), gitlabRateLimitDeadline(resp, now))
+		})
+	}
+	database := dbtest.Open(t)
+	zeroTracker := NewPlatformRateTracker(database, "gitlab", "zero.example.com", "host", "rest")
+	zeroTransport := WrapGitLabSyncBudgetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{"Retry-After": {"0"}}, Body: http.NoBody}, nil
+	}), nil, zeroTracker)
+	zeroReq, err := http.NewRequestWithContext(WithSyncBudget(t.Context()), http.MethodGet, "https://zero.example.com", nil)
+	require.NoError(t, err)
+	zeroResp, err := zeroTransport.RoundTrip(zeroReq)
+	if zeroResp != nil {
+		_ = zeroResp.Body.Close()
+	}
+	require.ErrorIs(t, err, platform.ErrRateLimited)
+	require.NotErrorIs(t, err, platform.ErrBackgroundPaused)
+	assert.True(t, zeroTracker.PausedUntil().IsZero())
+	tracker := NewPlatformRateTracker(database, "gitlab", "example.com", "host", "rest")
+	var calls int
+	transport := WrapGitLabSyncBudgetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
+		calls++
+		return &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{"Retry-After": {"120"}}, Body: http.NoBody}, nil
+	}), nil, tracker)
+	req, err := http.NewRequestWithContext(WithSyncBudget(t.Context()), http.MethodGet, "https://example.com", nil)
+	require.NoError(t, err)
+	for range 2 {
+		resp, err := transport.RoundTrip(req)
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		require.ErrorIs(t, err, platform.ErrRateLimited)
+		require.ErrorIs(t, err, platform.ErrBackgroundPaused)
+	}
+	assert.Equal(t, 1, calls)
+	resp, err := transport.RoundTrip(req.WithContext(WithUserRefresh(req.Context())))
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	assert.Equal(t, 2, calls)
+}
 
 func TestBudgetTransportBackgroundHeaderTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

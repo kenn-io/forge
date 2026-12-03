@@ -52,6 +52,7 @@ type RateTracker struct {
 	onWindowReset func()
 	localBackoff  *backoff.ExponentialBackOff
 	localRetryAt  time.Time
+	pausedUntil   time.Time
 
 	// dirty marks state the database has not seen yet. flushMu orders writes
 	// so an older snapshot never lands after a newer one.
@@ -356,6 +357,25 @@ func (rt *RateTracker) RetryAt() *time.Time {
 		return nil
 	}
 	return new(*rt.resetAt)
+}
+
+// Pause holds background work until the latest observed deadline, in memory only.
+func (rt *RateTracker) Pause(until time.Time) {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	if until.After(rt.pausedUntil) {
+		rt.pausedUntil = until
+	}
+}
+
+// PausedUntil returns the active in-memory pause deadline.
+func (rt *RateTracker) PausedUntil() time.Time {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	if time.Now().Before(rt.pausedUntil) {
+		return rt.pausedUntil
+	}
+	return time.Time{}
 }
 
 // SetResetAtForTesting overrides the reset time for tests that need to exercise

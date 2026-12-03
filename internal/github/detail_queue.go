@@ -131,7 +131,6 @@ func (s *Syncer) drainDetailQueue(
 			Owner: qi.RepoOwner, Name: qi.RepoName,
 			Platform: qi.Platform, PlatformHost: qi.PlatformHost,
 		}
-		ctx := withUserRefreshForRepo(ctx, repo)
 		host := repoHost(repo)
 		if tracked, ok := s.trackedRepoByIdentity(qi.Platform, qi.RepoOwner, qi.RepoName, host); ok {
 			repo = tracked
@@ -139,7 +138,7 @@ func (s *Syncer) drainDetailQueue(
 			repo.Name = qi.RepoName
 			repo.PlatformHost = host
 		}
-		ctx = withDrainRepoTimeout(ctx, repo)
+		ctx := withDrainRepoTimeout(withUserRefreshForRepo(ctx, repo), repo)
 		// The queue was built before the pass ran, so it can hold items
 		// for a repository the pass just published as archived. Detail
 		// work is live syncing; archived repos hydrate through the

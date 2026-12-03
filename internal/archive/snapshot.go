@@ -120,6 +120,7 @@ func (s *Service) snapshot(ctx context.Context, opts SnapshotOptions, afterCover
 	if err != nil {
 		return result, err
 	}
+	s.overlayPauses(coverage)
 	for _, row := range coverage {
 		value := snapshot.SnapshotCoverage(reportCoverage(row))
 		result.Repositories[repoPositions[row.RepoID]].Coverage = &value

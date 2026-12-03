@@ -44,7 +44,7 @@ func (s *Syncer) syncWatchedMRs(ctx context.Context) {
 			Owner: mr.Owner, Name: mr.Name,
 		}
 	}
-	eligibleBuckets := s.repoEligibility(watchRepos, s.nextWatchSyncAfter)
+	eligibleBuckets := s.repoEligibility(watchRepos, s.nextWatchSyncAfter, false)
 
 	// Check backoff once per provider/host bucket to avoid redundant checks.
 	blockedBuckets := make(map[string]bool)

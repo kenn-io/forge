@@ -3,6 +3,7 @@ package configreload
 import (
 	context "context"
 	sync "sync"
+	"time"
 
 	config "go.kenn.io/forge/internal/config"
 	configwatch "go.kenn.io/forge/internal/configwatch"
@@ -19,6 +20,9 @@ import (
 // handlers use. The server package builds it in wireHandlers and shares
 // mutable server fields by pointer.
 type Handlers struct {
+	retryMu                               sync.Mutex
+	retryAt                               time.Time
+	retryTimer                            *time.Timer
 	BgCtx                                 context.Context
 	BootCfgSnapshot                       *StartupConfigSnapshot
 	Cfg                                   **config.Config

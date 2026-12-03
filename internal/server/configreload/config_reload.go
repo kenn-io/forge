@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/configwatch"
@@ -584,7 +585,9 @@ func (s *Handlers) ApplyConfigChange(ctx context.Context) ConfigChangedEvent {
 	if (*s.Syncer) != nil {
 		previous = (*s.Syncer).TrackedRepos()
 	}
-	resolved, skipped := s.resolveReposForReload(ctx, newCfg, previous)
+	discoverCtx := ghclient.WithBackgroundDiscovery(ctx)
+	var pauseUntil time.Time
+	resolved, skipped := s.resolveReposForReload(discoverCtx, newCfg, previous, &pauseUntil)
 	if len(skipped) > 0 {
 		slog.Info(
 			"config reload: skipping repos for unknown platform hosts",
@@ -595,7 +598,7 @@ func (s *Handlers) ApplyConfigChange(ctx context.Context) ConfigChangedEvent {
 	}
 	if (*s.Syncer) != nil {
 		(*s.Syncer).SetAirplaneMode(newCfg.AirplaneMode)
-		if err := (*s.Syncer).SetReposWithContext(ctx, resolved, true); err != nil {
+		if err := (*s.Syncer).SetReposWithContext(discoverCtx, resolved, true); err != nil {
 			(*s.Syncer).SetAirplaneMode(previousAirplaneMode)
 			return ConfigChangedEvent{
 				Valid: false,
@@ -633,6 +636,7 @@ func (s *Handlers) ApplyConfigChange(ctx context.Context) ConfigChangedEvent {
 	s.ApplyPullConfigLocked()
 	s.ApplyIssueConfigLocked()
 	s.CfgMu.Unlock()
+	s.scheduleReloadPauseRetry(pauseUntil)
 	if tmuxGraphicsChanged {
 		s.ApplyTmuxGraphics(ctx)
 	}
@@ -896,6 +900,7 @@ func (s *Handlers) resolveReposForReload(
 	ctx context.Context,
 	cfg *config.Config,
 	previous []ghclient.RepoRef,
+	pauseUntil *time.Time,
 ) ([]ghclient.RepoRef, []string) {
 	if (*s.Syncer) == nil {
 		return nil, nil
@@ -933,6 +938,7 @@ func (s *Handlers) resolveReposForReload(
 			resolveCtx, (*s.Syncer).SyncRegistry(), raw,
 		)
 		if err != nil {
+			ghclient.EarlierBackgroundPause(pauseUntil, err)
 			// Preserve cached references when resolution fails. Only
 			// unpinned entries may fall back to an unverified route.
 			slog.Warn(
@@ -948,6 +954,49 @@ func (s *Handlers) resolveReposForReload(
 		}
 	}
 	return set.Refs(), skipped
+}
+
+func (s *Handlers) scheduleReloadPauseRetry(until time.Time) {
+	if until.IsZero() {
+		return
+	}
+	s.retryMu.Lock()
+	defer s.retryMu.Unlock()
+	if !s.retryAt.IsZero() {
+		if until.Before(s.retryAt) {
+			s.retryAt = until
+			s.retryTimer.Reset(time.Until(until))
+		}
+		return
+	}
+	s.retryAt = until
+	s.retryTimer = time.NewTimer(time.Until(until))
+	s.RunBackground(s.retryReposAfterPause)
+}
+
+func (s *Handlers) retryReposAfterPause(ctx context.Context) {
+	s.retryMu.Lock()
+	timer := s.retryTimer
+	s.retryMu.Unlock()
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return
+	case <-timer.C:
+	}
+	s.retryMu.Lock()
+	s.retryAt = time.Time{}
+	s.retryMu.Unlock()
+	var next time.Time
+	err := s.InitializeProviderRepositories(ctx, func(ctx context.Context, cfg *config.Config) []ghclient.RepoRef {
+		repos, _ := s.resolveReposForReload(ctx, cfg, (*s.Syncer).TrackedRepos(), &next)
+		return repos
+	})
+	if err != nil {
+		slog.Warn("retry config reload repositories", "err", err)
+		return
+	}
+	s.scheduleReloadPauseRetry(next)
 }
 
 // sanitizeConfigError trims internal path prefixes from the error so the
@@ -983,6 +1032,7 @@ func (s *Handlers) InitializeProviderRepositories(
 	ctx context.Context,
 	resolve func(context.Context, *config.Config) []ghclient.RepoRef,
 ) error {
+	ctx = ghclient.WithBackgroundDiscovery(ctx)
 	s.ConfigReloadMu.Lock()
 	defer s.ConfigReloadMu.Unlock()
 	if err := ctx.Err(); err != nil {

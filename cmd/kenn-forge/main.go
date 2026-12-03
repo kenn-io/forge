@@ -1120,23 +1120,9 @@ func startProviderPlaneBackground(
 	pendingHosts []string,
 	startSyncer bool,
 ) {
-	var discoveredMu sync.Mutex
-	discoveredHosts := make(map[string]bool)
-	discoveryHostKey := func(kind platform.Kind, host string) string {
-		if kind == "" {
-			kind = platform.KindGitHub
-		}
-		h := strings.ToLower(strings.TrimSpace(host))
-		if h == "" && kind == platform.KindGitHub {
-			h = platform.DefaultGitHubHost
-		}
-		return strings.ToLower(string(kind)) + "\x00" + h
-	}
+	var discoveredHosts sync.Map
 	isHostStartingForDiscovery := func(kind platform.Kind, host string) bool {
-		discoveredMu.Lock()
-		started := discoveredHosts[discoveryHostKey(kind, host)]
-		discoveredMu.Unlock()
-		if started {
+		if _, started := discoveredHosts.Load(ghclient.NewProviderHostKey(kind, host)); started {
 			return false
 		}
 		return syncer.IsProviderHostStarting(kind, host)
@@ -1185,9 +1171,7 @@ func startProviderPlaneBackground(
 		// the syncer's Starting gate, so wildcard and pinned-ID entries expand
 		// against the provider while scheduled syncs still wait for ETags and
 		// saved completion times.
-		discoveredMu.Lock()
-		discoveredHosts[discoveryHostKey(kind, host)] = true
-		discoveredMu.Unlock()
+		discoveredHosts.Store(ghclient.NewProviderHostKey(kind, host), true)
 		if err := srv.InitializeProviderRepositories(runCtx, resolveRepos); err != nil {
 			slog.Warn("resolve repositories of started provider host", "platform", kind, "host", host, "err", err)
 		}

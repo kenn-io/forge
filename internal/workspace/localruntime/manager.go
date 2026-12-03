@@ -160,6 +160,9 @@ type Options struct {
 	// OnBeforeCreateTmuxSession runs right before tmux new-session so startup
 	// orphan reaping skips sessions created by this daemon process.
 	OnBeforeCreateTmuxSession func(sessionName string)
+	// TmuxOptionsMu serializes tmux graphics and mouse option updates with
+	// workspace terminal setup and live settings changes.
+	TmuxOptionsMu *sync.Mutex
 	// WrapAgentSessionsInTmux starts agent targets under tmux when
 	// the tmux launch target is available. Other sessions are started
 	// through PtyOwnerRuntime.
@@ -242,6 +245,7 @@ type Manager struct {
 	tmuxCommand               []string
 	tmuxOwnerMarker           string
 	onBeforeCreateTmuxSession func(sessionName string)
+	tmuxOptionsMu             *sync.Mutex
 	wrapAgentsInTmux          bool
 	hideTmuxStatus            bool
 	tmuxMouse                 bool
@@ -409,6 +413,7 @@ func NewManager(options Options) *Manager {
 		tmuxCommand:               slices.Clone(options.TmuxCommand),
 		tmuxOwnerMarker:           options.TmuxOwnerMarker,
 		onBeforeCreateTmuxSession: options.OnBeforeCreateTmuxSession,
+		tmuxOptionsMu:             options.TmuxOptionsMu,
 		wrapAgentsInTmux:          options.WrapAgentSessionsInTmux,
 		hideTmuxStatus:            options.HideTmuxStatus,
 		tmuxMouse:                 options.TmuxMouse,
@@ -1985,18 +1990,21 @@ func (m *Manager) shellLaunchCommand(
 		os.Environ(), resolvedCommand, m.currentStripEnvVars(),
 	)
 	prepared, err := tmuxLauncher{
-		EnvironmentDir:  m.tmuxEnvironmentDir,
-		TmuxCommand:     tmuxCommand,
-		Session:         tmuxSession,
-		CWD:             cwd,
-		Pane:            paneEnv,
-		OwnerMarker:     m.tmuxOwnerMarker,
-		LaunchID:        launchID,
-		HideStatus:      m.currentHideTmuxStatus(),
-		TmuxMouse:       m.currentTmuxMouse(),
-		Graphics:        m.currentTmuxGraphics(),
-		ConfigureServer: configureServer,
-		OnBeforeCreate:  m.onBeforeCreateTmuxSession,
+		EnvironmentDir:   m.tmuxEnvironmentDir,
+		TmuxCommand:      tmuxCommand,
+		Session:          tmuxSession,
+		CWD:              cwd,
+		Pane:             paneEnv,
+		OwnerMarker:      m.tmuxOwnerMarker,
+		LaunchID:         launchID,
+		HideStatus:       m.currentHideTmuxStatus(),
+		TmuxMouse:        m.currentTmuxMouse(),
+		Graphics:         m.currentTmuxGraphics(),
+		CurrentTmuxMouse: m.currentTmuxMouse,
+		CurrentGraphics:  m.currentTmuxGraphics,
+		OptionsMu:        m.tmuxOptionsMu,
+		ConfigureServer:  configureServer,
+		OnBeforeCreate:   m.onBeforeCreateTmuxSession,
 	}.prepare(ctx)
 	if err != nil {
 		return launchCommand{}, err
@@ -2240,18 +2248,21 @@ func (m *Manager) launchCommand(
 		paneEnv.paneCommand = recordAgentExitPaneCommand(paneEnv.paneCommand, m.agentExitPaths(tmuxSession))
 	}
 	prepared, err := tmuxLauncher{
-		EnvironmentDir:  m.tmuxEnvironmentDir,
-		TmuxCommand:     tmuxCommand,
-		Session:         tmuxSession,
-		CWD:             cwd,
-		Pane:            paneEnv,
-		OwnerMarker:     m.tmuxOwnerMarker,
-		LaunchID:        launchID,
-		HideStatus:      m.currentHideTmuxStatus(),
-		TmuxMouse:       m.currentTmuxMouse(),
-		Graphics:        m.currentTmuxGraphics(),
-		ConfigureServer: configureServer,
-		OnBeforeCreate:  m.onBeforeCreateTmuxSession,
+		EnvironmentDir:   m.tmuxEnvironmentDir,
+		TmuxCommand:      tmuxCommand,
+		Session:          tmuxSession,
+		CWD:              cwd,
+		Pane:             paneEnv,
+		OwnerMarker:      m.tmuxOwnerMarker,
+		LaunchID:         launchID,
+		HideStatus:       m.currentHideTmuxStatus(),
+		TmuxMouse:        m.currentTmuxMouse(),
+		Graphics:         m.currentTmuxGraphics(),
+		CurrentTmuxMouse: m.currentTmuxMouse,
+		CurrentGraphics:  m.currentTmuxGraphics,
+		OptionsMu:        m.tmuxOptionsMu,
+		ConfigureServer:  configureServer,
+		OnBeforeCreate:   m.onBeforeCreateTmuxSession,
 	}.prepare(ctx)
 	if err != nil {
 		return launchCommand{}, err

@@ -887,6 +887,7 @@ func newServer(
 			TmuxCommand:                    tmuxCmd,
 			TmuxOwnerMarker:                s.workspaces.TmuxOwnerMarker(),
 			OnBeforeCreateTmuxSession:      s.workspaces.MarkTmuxSessionCreated,
+			TmuxOptionsMu:                  s.workspaces.TmuxOptionsMutex(),
 			WrapAgentSessionsInTmux:        cfg.TmuxAgentSessionsEnabled(),
 			HideTmuxStatus:                 hideTmuxStatus,
 			TmuxGraphics:                   terminalGraphics,

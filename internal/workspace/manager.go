@@ -389,6 +389,13 @@ func (m *Manager) currentHideTmuxStatus() bool {
 	return m.hideTmuxStatus
 }
 
+// TmuxOptionsMutex returns the mutex that serializes tmux graphics and mouse
+// option updates across workspace terminal setup, runtime session launchers,
+// and live settings changes.
+func (m *Manager) TmuxOptionsMutex() *sync.Mutex {
+	return &m.tmuxOptionsMu
+}
+
 // SetTmuxGraphics controls graphics passthrough for managed workspace sessions.
 func (m *Manager) SetTmuxGraphics(enabled bool) {
 	m.tmuxGraphicsMu.Lock()

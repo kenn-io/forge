@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -958,4 +960,91 @@ func TestTmuxLauncherDeliversDragClipboardDuringRedraw(t *testing.T) {
 			}, 5*time.Second, 20*time.Millisecond, "clipboard delivery must leave only the normal copy buffer")
 		})
 	}
+}
+
+func TestTmuxLauncherReReadsLiveOptionsUnderSharedLock(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake tmux fixture uses POSIX shell")
+	}
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+
+	dir := t.TempDir()
+	record := filepath.Join(dir, "tmux-record")
+	newSessionStarted := filepath.Join(dir, "new-session-started")
+	releaseNewSession := filepath.Join(dir, "release-new-session")
+	tmuxPath := filepath.Join(dir, "tmux")
+	require.NoError(os.WriteFile(tmuxPath, []byte("#!/bin/sh\n"+
+		"TMUX_RECORD="+shellquote.Join(record)+"\n"+
+		"STARTED="+shellquote.Join(newSessionStarted)+"\n"+
+		"RELEASE="+shellquote.Join(releaseNewSession)+"\n"+
+		`printf '%s\0' "$#" "$@" >> "$TMUX_RECORD"
+case "$1" in
+  has-session)
+    echo "can't find session: $3" >&2
+    exit 1
+    ;;
+  new-session)
+    : > "$STARTED"
+    while [ ! -f "$RELEASE" ]; do sleep 0.01; done
+    exit 0
+    ;;
+esac
+exit 0
+`), 0o755))
+
+	var optionsMu sync.Mutex
+	var liveGraphics, liveMouse atomic.Bool
+	liveGraphics.Store(true)
+	liveMouse.Store(true)
+
+	launcher := tmuxLauncher{
+		EnvironmentDir: dir,
+		TmuxCommand:    []string{tmuxPath},
+		Session:        "kenn-forge-test",
+		CWD:            dir,
+		Pane: tmuxPaneEnvironment{
+			paneCommand: "exec /bin/sh",
+			keys:        []string{"PATH"},
+			commandEnv:  os.Environ(),
+			clientEnv:   os.Environ(),
+		},
+		OwnerMarker:      "kenn-forge:test-owner",
+		Graphics:         true,
+		TmuxMouse:        true,
+		CurrentGraphics:  liveGraphics.Load,
+		CurrentTmuxMouse: liveMouse.Load,
+		OptionsMu:        &optionsMu,
+		ConfigureServer:  true,
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := launcher.prepare(t.Context())
+		done <- err
+	}()
+
+	require.Eventually(func() bool {
+		_, err := os.Stat(newSessionStarted)
+		return err == nil
+	}, 5*time.Second, 10*time.Millisecond, "new-session did not start")
+
+	// Simulate a live settings update finishing under the shared mutex while
+	// startup recovery's new-session is still in flight.
+	optionsMu.Lock()
+	liveGraphics.Store(false)
+	liveMouse.Store(false)
+	require.NoError(os.WriteFile(releaseNewSession, []byte("go\n"), 0o600))
+	optionsMu.Unlock()
+
+	require.NoError(<-done)
+
+	raw, err := os.ReadFile(record)
+	require.NoError(err)
+	text := string(raw)
+	assert.Contains(text, "allow-passthrough\x00off\x00")
+	assert.Contains(text, "mouse\x00off\x00")
+	assert.NotContains(text, "allow-passthrough\x00on\x00")
+	assert.NotContains(text, "mouse\x00on\x00")
 }

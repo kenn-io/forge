@@ -108,7 +108,7 @@ func (s *Handler) handleWorkspaceRuntimeSessionTerminal(
 	)
 	if err != nil && wasRestoring {
 		s.attachWorkspaceStoredRuntimes(
-			ctx, summary.ID, summary.WorktreePath, r.PathValue("session_key"), true,
+			ctx, summary.ID, summary.WorktreePath, r.PathValue("session_key"),
 		)
 		attachment, err = s.runtime.AttachSessionWithOptions(
 			summary.ID, r.PathValue("session_key"), attachOpts,

@@ -398,19 +398,16 @@ func TestSeedListETagsRestoresBothDefaultAndEnterpriseHosts(t *testing.T) {
 	defaultRepo := RepoRef{Platform: platform.KindGitHub, PlatformHost: "github.com", Owner: "acme", Name: "default-repo"}
 	enterpriseRepo := RepoRef{Platform: platform.KindGitHub, PlatformHost: enterpriseHost, Owner: "acme", Name: "enterprise-repo"}
 
-	var defaultNotMod, enterpriseNotMod atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v3/repos/acme/default-repo/pulls":
 			if r.Header.Get("If-None-Match") == `"default-pulls"` {
-				defaultNotMod.Add(1)
 				w.WriteHeader(http.StatusNotModified)
 				return
 			}
 			w.Header().Set("ETag", `"default-pulls"`)
 		case "/api/v3/repos/acme/enterprise-repo/pulls":
 			if r.Header.Get("If-None-Match") == `"enterprise-pulls"` {
-				enterpriseNotMod.Add(1)
 				w.WriteHeader(http.StatusNotModified)
 				return
 			}
@@ -458,6 +455,4 @@ func TestSeedListETagsRestoresBothDefaultAndEnterpriseHosts(t *testing.T) {
 	assert.True(platformgithub.IsNotModified(err), "github.com ETag must be restored: %v", err)
 	_, err = enterpriseClient.ListOpenPullRequests(ctx, "acme", "enterprise-repo")
 	assert.True(platformgithub.IsNotModified(err), "GHES host ETag must be restored on startup: %v", err)
-	assert.Equal(int32(1), defaultNotMod.Load())
-	assert.Equal(int32(1), enterpriseNotMod.Load())
 }

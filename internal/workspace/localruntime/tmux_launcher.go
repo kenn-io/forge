@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	shellquote "github.com/kballard/go-shellquote"
@@ -177,18 +178,21 @@ func (p tmuxEnvPolicy) environmentForOS(
 }
 
 type tmuxLauncher struct {
-	EnvironmentDir  string
-	TmuxCommand     []string
-	Session         string
-	CWD             string
-	Pane            tmuxPaneEnvironment
-	OwnerMarker     string
-	LaunchID        string
-	HideStatus      bool
-	TmuxMouse       bool
-	Graphics        bool
-	ConfigureServer bool
-	OnBeforeCreate  func(sessionName string)
+	EnvironmentDir   string
+	TmuxCommand      []string
+	Session          string
+	CWD              string
+	Pane             tmuxPaneEnvironment
+	OwnerMarker      string
+	LaunchID         string
+	HideStatus       bool
+	TmuxMouse        bool
+	Graphics         bool
+	CurrentTmuxMouse func() bool
+	CurrentGraphics  func() bool
+	OptionsMu        *sync.Mutex
+	ConfigureServer  bool
+	OnBeforeCreate   func(sessionName string)
 }
 
 type tmuxLaunchResult struct {
@@ -227,32 +231,8 @@ func (l tmuxLauncher) prepare(ctx context.Context) (tmuxLaunchResult, error) {
 		}
 		return tmuxLaunchResult{}, fmt.Errorf("tmux new-session: %w", err)
 	}
-	if l.ConfigureServer {
-		if err := l.run(ctx, l.globalPassthroughCommand()); err != nil {
-			return tmuxLaunchResult{}, l.cleanupNewSessionAfterError(
-				ctx, "configure global tmux passthrough", err,
-			)
-		}
-		if err := l.run(ctx, l.sixelCommand()); err != nil {
-			return tmuxLaunchResult{}, l.cleanupNewSessionAfterError(
-				ctx, "configure tmux SIXEL", err,
-			)
-		}
-		if err := l.run(ctx, l.tmuxMouseCommand()); err != nil {
-			return tmuxLaunchResult{}, l.cleanupNewSessionAfterError(
-				ctx, "configure tmux mouse", err,
-			)
-		}
-	}
-	if err := l.run(ctx, l.clipboardCommand()); err != nil {
-		return tmuxLaunchResult{}, l.cleanupNewSessionAfterError(ctx, "configure tmux clipboard", err)
-	}
-	if l.Graphics && !l.ConfigureServer {
-		if err := l.run(ctx, l.passthroughCommand()); err != nil {
-			return tmuxLaunchResult{}, l.cleanupNewSessionAfterError(
-				ctx, "configure tmux passthrough", err,
-			)
-		}
+	if op, err := l.applyOptions(ctx); err != nil {
+		return tmuxLaunchResult{}, l.cleanupNewSessionAfterError(ctx, op, err)
 	}
 	if l.HideStatus {
 		if err := l.run(ctx, l.hideStatusCommand()); err != nil {
@@ -275,26 +255,45 @@ func (l tmuxLauncher) prepareExisting(ctx context.Context) (tmuxLaunchResult, er
 	if err := l.replaceLaunchMarker(ctx); err != nil {
 		return tmuxLaunchResult{}, err
 	}
+	if op, err := l.applyOptions(ctx); err != nil {
+		return tmuxLaunchResult{}, fmt.Errorf("%s: %w", op, err)
+	}
+	return tmuxLaunchResult{AttachCommand: l.attachSessionCommand()}, nil
+}
+
+func (l tmuxLauncher) applyOptions(ctx context.Context) (string, error) {
+	if l.OptionsMu != nil {
+		l.OptionsMu.Lock()
+		defer l.OptionsMu.Unlock()
+	}
+	// Re-read live settings under OptionsMu so a delayed startup restore cannot
+	// overwrite a newer graphics or mouse setting already applied to tmux.
+	if l.CurrentGraphics != nil {
+		l.Graphics = l.CurrentGraphics()
+	}
+	if l.CurrentTmuxMouse != nil {
+		l.TmuxMouse = l.CurrentTmuxMouse()
+	}
 	if l.ConfigureServer {
 		if err := l.run(ctx, l.globalPassthroughCommand()); err != nil {
-			return tmuxLaunchResult{}, fmt.Errorf("configure global tmux passthrough: %w", err)
+			return "configure global tmux passthrough", err
 		}
 		if err := l.run(ctx, l.sixelCommand()); err != nil {
-			return tmuxLaunchResult{}, fmt.Errorf("configure tmux SIXEL: %w", err)
+			return "configure tmux SIXEL", err
 		}
 		if err := l.run(ctx, l.tmuxMouseCommand()); err != nil {
-			return tmuxLaunchResult{}, fmt.Errorf("configure tmux mouse: %w", err)
+			return "configure tmux mouse", err
 		}
 	}
 	if err := l.run(ctx, l.clipboardCommand()); err != nil {
-		return tmuxLaunchResult{}, fmt.Errorf("configure tmux clipboard: %w", err)
+		return "configure tmux clipboard", err
 	}
 	if l.Graphics && !l.ConfigureServer {
 		if err := l.run(ctx, l.passthroughCommand()); err != nil {
-			return tmuxLaunchResult{}, fmt.Errorf("configure tmux passthrough: %w", err)
+			return "configure tmux passthrough", err
 		}
 	}
-	return tmuxLaunchResult{AttachCommand: l.attachSessionCommand()}, nil
+	return "", nil
 }
 
 func (l tmuxLauncher) cleanupNewSessionAfterError(

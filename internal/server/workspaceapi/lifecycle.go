@@ -119,18 +119,14 @@ func (h *Handler) startupRestoreFinished() bool {
 
 // attachWorkspaceStoredRuntimes reattaches live stored non-ACP runtime
 // sessions for one workspace on demand while background startup recovery is
-// still running. It only reattaches already-running tmux or pty-owner
-// sessions; missing sessions stay for the background startup pass to resume or
-// forget. Opportunistic reads pass waitForLock=false so a busy workspace
-// returns immediately without stalling behind a slow restore or agent launch;
-// explicit terminal attaches pass waitForLock=true and wait on LockContext
-// using the caller's ctx.
+// still running. It is called only for explicit terminal attachment and waits
+// on LockContext using the caller's ctx; missing sessions stay for the
+// background startup pass to resume or forget.
 func (h *Handler) attachWorkspaceStoredRuntimes(
 	ctx context.Context,
 	workspaceID string,
 	cwd string,
 	onlySessionKey string,
-	waitForLock bool,
 ) {
 	if h == nil || h.workspaces == nil || h.runtime == nil || h.startupRestoreFinished() {
 		return
@@ -141,15 +137,7 @@ func (h *Handler) attachWorkspaceStoredRuntimes(
 	if !h.hasAttachableStoredRuntime(ctx, workspaceID, onlySessionKey, idleStopEnabled) {
 		return
 	}
-	var (
-		unlock func()
-		ok     bool
-	)
-	if waitForLock {
-		unlock, ok = h.workspaceRuntimeLocks.LockContext(ctx, workspaceID)
-	} else {
-		unlock, ok = h.workspaceRuntimeLocks.TryLock(workspaceID)
-	}
+	unlock, ok := h.workspaceRuntimeLocks.LockContext(ctx, workspaceID)
 	if !ok {
 		return
 	}

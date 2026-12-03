@@ -21,19 +21,22 @@ type providerHostState struct {
 	fetchers             map[string]*GraphQLFetcher
 	routers              map[string]*HostRouter
 	ratePrincipalLabels  map[string]string
-	outages              map[providerHostKey]ProviderHostOutage
+	outages              map[ProviderHostKey]ProviderHostOutage
 }
 
-type providerHostKey struct {
+// ProviderHostKey canonically identifies a provider kind and host for outage
+// and startup-discovery tracking.
+type ProviderHostKey struct {
 	platform platform.Kind
 	host     string
 }
 
-func newProviderHostKey(kind platform.Kind, host string) providerHostKey {
+// NewProviderHostKey normalizes kind and host into a comparable ProviderHostKey.
+func NewProviderHostKey(kind platform.Kind, host string) ProviderHostKey {
 	if kind == "" {
 		kind = platform.KindGitHub
 	}
-	return providerHostKey{platform: kind, host: canonicalRepoHost(strings.TrimSpace(host))}
+	return ProviderHostKey{platform: kind, host: canonicalRepoHost(strings.TrimSpace(host))}
 }
 
 // ProviderHostOutage describes a configured provider host that is not
@@ -124,7 +127,7 @@ func (s *Syncer) AddProviderHost(kind platform.Kind, host string, wiring Provide
 	next.routers = mergedMap(current.routers, wiring.Routers)
 	next.ratePrincipalLabels = mergedMap(current.ratePrincipalLabels, wiring.RatePrincipalLabels)
 	next.outages = maps.Clone(current.outages)
-	key := newProviderHostKey(kind, host)
+	key := NewProviderHostKey(kind, host)
 	if !current.outages[key].Starting {
 		delete(next.outages, key)
 	}
@@ -138,9 +141,9 @@ func (s *Syncer) SetProviderHostOutage(kind platform.Kind, host string, outage P
 	s.updateHosts(func(state *providerHostState) {
 		state.outages = maps.Clone(state.outages)
 		if state.outages == nil {
-			state.outages = make(map[providerHostKey]ProviderHostOutage)
+			state.outages = make(map[ProviderHostKey]ProviderHostOutage)
 		}
-		state.outages[newProviderHostKey(kind, host)] = outage
+		state.outages[NewProviderHostKey(kind, host)] = outage
 	})
 }
 
@@ -151,7 +154,7 @@ func (s *Syncer) ClearProviderHostOutage(kind platform.Kind, host string) {
 		if len(state.outages) == 0 {
 			return
 		}
-		key := newProviderHostKey(kind, host)
+		key := NewProviderHostKey(kind, host)
 		if _, ok := state.outages[key]; !ok {
 			return
 		}
@@ -166,7 +169,7 @@ func (s *Syncer) ProviderHostOutage(kind platform.Kind, host string) (ProviderHo
 	if s == nil {
 		return ProviderHostOutage{}, false
 	}
-	outage, ok := s.hosts().outages[newProviderHostKey(kind, host)]
+	outage, ok := s.hosts().outages[NewProviderHostKey(kind, host)]
 	return outage, ok
 }
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"io"
@@ -96,9 +97,13 @@ token_env = "TEST_GITLAB_DISCOVERY_TOKEN"
 		if err != nil {
 			return false
 		}
-		body, err := io.ReadAll(response.Body)
+		var status struct {
+			Running   bool       `json:"running"`
+			LastRunAt *time.Time `json:"last_run_at"`
+		}
+		err = json.NewDecoder(response.Body).Decode(&status)
 		_ = response.Body.Close()
-		return err == nil && response.StatusCode == http.StatusOK && strings.Contains(string(body), `"last_run_at"`) && strings.Contains(string(body), `"running":false`)
+		return err == nil && response.StatusCode == http.StatusOK && !status.Running && status.LastRunAt != nil
 	}, 6*time.Second, 50*time.Millisecond)
 	require.EqualValues(t, 1, initialRequests.Load())
 	require.Zero(t, listedAt.Load())

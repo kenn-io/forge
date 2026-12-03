@@ -968,6 +968,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
     const selection = selectedPR;
     if (selection !== null && pulls.some((pr) => pullMatchesSelection(pr, selection))) listedVersion = selectionVersion;
     listRows = reuseUnchanged(listRows, result, (item) => item.ID);
+    if (listFilters !== filtersKey(query)) pendingNavigation = undefined;
     // Groups of the same capped list stay shown until they are reread.
     if (listFilters !== filtersKey(query) || result.length !== query.limit) repoReads = new Map();
     listFilters = filtersKey(query);

@@ -502,6 +502,29 @@ describe("pulls store display order", () => {
     },
   );
 
+  it("does not move through search results after the search is cleared", async () => {
+    const rows = Array.from({ length: 450 }, (_, index) => pull(index + 1, "api", "2026-05-20T15:00:00Z"));
+    const get = vi.fn(async (query?: PullsParams) => {
+      const matching = query?.q ? [rows[399]!, rows[21]!] : rows;
+      return matching.filter((row) => !query?.numbers || query.numbers.includes(row.Number)).slice(0, query?.limit);
+    });
+    const store = createPullsStore({ client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }) });
+    await loadPulls(store);
+    store.selectPR("acme", "api", 400, "github", "github.com", "acme/api");
+    const reply = Promise.withResolvers<PullRequest[]>();
+    get.mockImplementationOnce(() => reply.promise);
+    const done = vi.fn();
+    store.selectNextPR(done);
+    await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    store.setSearchQuery("PR");
+    await loadPulls(store);
+    store.setSearchQuery(undefined);
+    reply.resolve([rows[399]!]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(done).not.toHaveBeenCalled();
+    expect(store.getSelectedPR()?.number).toBe(400);
+  });
+
   it("does not revive a replaced lookup when search changes back", async () => {
     const rows = Array.from({ length: 450 }, (_, index) => pull(index + 1, "api", "2026-05-20T15:00:00Z"));
     const get = vi.fn(async (query?: PullsParams) =>

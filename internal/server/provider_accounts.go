@@ -66,7 +66,7 @@ func (s *Server) hasPersonalCredential(key tokenauth.Key) bool {
 		return true
 	}
 	source, ok := s.tokenSources.Get(key)
-	if !ok {
+	if !ok || source == nil {
 		return false
 	}
 	// Mutation auth skips GitHub App tokens.

@@ -750,7 +750,7 @@ func (s *Handlers) startCredentialedHosts(ctx context.Context, cfg *config.Confi
 		}
 		if s.StartProviderHost == nil {
 			if (*s.TokenSources) != nil {
-				if src, ok := (*s.TokenSources).Get(tokenauth.Key{Platform: pc.Type, Host: pc.Host}); ok {
+				if src, ok := (*s.TokenSources).Get(tokenauth.Key{Platform: pc.Type, Host: pc.Host}); ok && src != nil {
 					if _, err := src.Token(ctx); err == nil {
 						needsRestart = true
 					}

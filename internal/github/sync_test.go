@@ -3689,6 +3689,87 @@ func TestTriggerStartupNotificationSyncRerunsWhenHostArrivesDuringActiveSync(t *
 	assert.Positive(callsB.Load(), "late-starting host must be polled in the queued follow-up pass")
 }
 
+func TestTriggerStartupNotificationSyncRespectsPollingDisabledAndAirplaneMode(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	ctx := t.Context()
+	d := openTestDB(t)
+
+	// Disabled notification polling must make zero provider requests on startup refresh.
+	var disabledCalls atomic.Int32
+	disabledSyncer := NewSyncer(
+		map[string]Client{
+			"github.com": &mockClient{
+				listNotificationsFn: func(_ context.Context, _ NotificationListOptions) ([]NotificationThread, bool, error) {
+					disabledCalls.Add(1)
+					return nil, false, nil
+				},
+			},
+		},
+		d, nil,
+		[]RepoRef{{Owner: "acme", Name: "first", PlatformHost: "github.com"}},
+		time.Minute, nil, nil,
+	)
+	t.Cleanup(disabledSyncer.Stop)
+	disabledSyncer.DisableNotificationSync()
+	require.NoError(disabledSyncer.TriggerStartupNotificationSync(ctx))
+	assert.Zero(disabledCalls.Load(), "disabled notification polling must not call provider on startup")
+
+	// Enabling airplane mode while a notification pass is active must suppress a
+	// queued automatic startup follow-up pass.
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var callsA, callsB atomic.Int32
+	clientA := &mockClient{
+		listNotificationsFn: func(_ context.Context, _ NotificationListOptions) ([]NotificationThread, bool, error) {
+			if callsA.Add(1) == 1 {
+				close(started)
+				<-release
+			}
+			return nil, false, nil
+		},
+	}
+	clientB := &mockClient{
+		listNotificationsFn: func(_ context.Context, _ NotificationListOptions) ([]NotificationThread, bool, error) {
+			callsB.Add(1)
+			return nil, false, nil
+		},
+	}
+	syncer := NewSyncer(
+		map[string]Client{"github.com": clientA},
+		d, nil,
+		[]RepoRef{
+			{Owner: "acme", Name: "first", PlatformHost: "github.com"},
+			{Owner: "acme", Name: "second", PlatformHost: "ghes.example.test"},
+		},
+		time.Minute, nil, nil,
+	)
+	var completions atomic.Int32
+	syncer.SetOnNotificationSyncComplete(func() { completions.Add(1) })
+	t.Cleanup(syncer.Stop)
+
+	firstDone := make(chan error, 1)
+	go func() {
+		firstDone <- syncer.RunNotificationSync(ctx)
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		require.FailNow("initial notification sync did not start")
+	}
+
+	require.NoError(syncer.AddProviderHost(platform.KindGitHub, "ghes.example.test", ProviderHostWiring{
+		Providers: registryFromGitHubClients(map[string]Client{"ghes.example.test": clientB}).Providers(),
+	}))
+	require.NoError(syncer.TriggerStartupNotificationSync(ctx))
+	syncer.SetAirplaneMode(true)
+	close(release)
+	require.NoError(<-firstDone)
+
+	assert.Equal(int32(1), completions.Load(), "airplane mode must suppress queued automatic follow-up pass")
+	assert.Zero(callsB.Load(), "late host must not be polled automatically after airplane mode turns on")
+}
+
 func TestProcessQueuedNotificationReadsPreservesUpstreamReadOnPreAckRefetch(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)

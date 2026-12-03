@@ -360,7 +360,11 @@ func (s *Handlers) TriggerSync(
 		}
 		for _, repo := range repos {
 			if (*s.Syncer).IsProviderHostStarting(repo.Platform, repo.PlatformHost) {
-				return nil, httpapi.ServiceUnavailable("provider host is still starting")
+				host := repo.PlatformHost
+				if host == "" {
+					host = platform.DefaultGitHubHost
+				}
+				return nil, httpapi.ServiceUnavailable(host + " is still starting. Try syncing again in a moment.")
 			}
 		}
 		if !(*s.Syncer).TriggerRunForRepos(context.WithoutCancel(ctx), repos) {
@@ -368,8 +372,10 @@ func (s *Handlers) TriggerSync(
 		}
 		return &triggerSyncOutput{Status: http.StatusAccepted}, nil
 	}
-	if (*s.Syncer).HasStartingProviderHosts() {
-		return nil, httpapi.ServiceUnavailable("provider hosts are still starting")
+	if starting := (*s.Syncer).StartingProviderHosts(); len(starting) > 0 {
+		return nil, httpapi.ServiceUnavailable(
+			"Still connecting to " + strings.Join(starting, ", ") + ". Try syncing again in a moment.",
+		)
 	}
 	receipt, accepted := (*s.Syncer).TriggerRunWithPriority(
 		context.WithoutCancel(ctx),

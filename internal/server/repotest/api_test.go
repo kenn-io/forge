@@ -886,9 +886,11 @@ func TestAPITriggerSyncRejectsWhileProviderHostStarting(t *testing.T) {
 	// Full sync and only_repo targeting the starting host must reject with 503.
 	rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/sync", nil)
 	require.Equal(http.StatusServiceUnavailable, rr.Code, rr.Body.String())
+	require.Contains(rr.Body.String(), "Still connecting to ghes.example.test.")
 
 	rr = testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/sync?only_repo=gh|ghes.example.test/acme/pending", nil)
 	require.Equal(http.StatusServiceUnavailable, rr.Code, rr.Body.String())
+	require.Contains(rr.Body.String(), "ghes.example.test is still starting.")
 
 	// An explicit sync targeting only the already-ready host still succeeds.
 	rr = testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/sync?only_repo=gh|github.com/acme/ready", nil)

@@ -220,27 +220,46 @@ func (d *DB) listReviewDraftStateForHandoff(
 		return nil, fmt.Errorf("list review drafts for provider state handoff: %w", err)
 	}
 	defer rows.Close()
-	var records []ProviderStateRecord
+	type draftRow struct {
+		id      int64
+		payload ProviderStateReviewDraftPayload
+	}
+	var drafts []draftRow
 	for rows.Next() {
-		var draftID int64
+		var draft draftRow
 		var provider, host, owner, name string
 		var repoKey platform.RepositoryKey
-		var payload ProviderStateReviewDraftPayload
 		keyID, keyUUID := repositoryKeyColumns(&repoKey)
 		if err := rows.Scan(
-			&draftID, &provider, &host, keyID, keyUUID, &owner, &name,
-			&payload.PullNumber, &payload.Body, &payload.Action,
+			&draft.id, &provider, &host, keyID, keyUUID, &owner, &name,
+			&draft.payload.PullNumber, &draft.payload.Body, &draft.payload.Action,
 		); err != nil {
+			_ = rows.Close()
 			return nil, err
 		}
-		payload.Repository = providerStateRepositoryFromRow(provider, host, repoKey, owner, name)
-		comments, err := d.ListMRReviewDraftComments(ctx, draftID)
+		draft.payload.Repository = providerStateRepositoryFromRow(provider, host, repoKey, owner, name)
+		drafts = append(drafts, draft)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, err
+	}
+	// Close the draft cursor before loading comments so this query never holds
+	// a read connection while requesting a second one from the pool (which
+	// would deadlock against background Optimize reserving all readPoolSize
+	// connections).
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	records := make([]ProviderStateRecord, 0, len(drafts))
+	for _, draft := range drafts {
+		comments, err := d.ListMRReviewDraftComments(ctx, draft.id)
 		if err != nil {
 			return nil, err
 		}
-		payload.Comments = make([]ProviderStateReviewComment, 0, len(comments))
+		draft.payload.Comments = make([]ProviderStateReviewComment, 0, len(comments))
 		for _, comment := range comments {
-			payload.Comments = append(payload.Comments, ProviderStateReviewComment{
+			draft.payload.Comments = append(draft.payload.Comments, ProviderStateReviewComment{
 				Body: comment.Body, Path: comment.Range.Path, OldPath: comment.Range.OldPath,
 				Side: comment.Range.Side, StartSide: comment.Range.StartSide,
 				StartLine: comment.Range.StartLine, Line: comment.Range.Line,
@@ -249,13 +268,13 @@ func (d *DB) listReviewDraftStateForHandoff(
 				CommitSHA: comment.Range.CommitSHA,
 			})
 		}
-		record, err := payload.Record()
+		record, err := draft.payload.Record()
 		if err != nil {
 			return nil, fmt.Errorf("canonicalize review draft for provider state handoff: %w", err)
 		}
 		records = append(records, record)
 	}
-	return records, rows.Err()
+	return records, nil
 }
 
 func providerStateReceipt(kind, sourceKey, digest string) string {

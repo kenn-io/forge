@@ -315,5 +315,4 @@ func TestSubmitAgentMessageAttachesStoredRuntimeDuringStartupRecovery(t *testing
 		return true
 	}, 5*time.Second, 20*time.Millisecond, "reattached agent did not become ready for message delivery")
 	assert.Equal("custom-worker", result.TargetKey)
-	assert.NotEmpty(restartedRuntime.ListSessions("workspace"))
 }

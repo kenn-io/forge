@@ -1169,16 +1169,8 @@ func startProviderPlaneBackground(
 	hostRecovery.restartRequired = func(current *config.Config, kind platform.Kind, host string) bool {
 		return srv.ProviderHostRestartRequired(current, string(kind), host)
 	}
-	triggerStartupNotifications := func(runCtx context.Context, kind platform.Kind, host string) {
-		if !startSyncer || !syncer.AutomaticSyncEnabled() {
-			return
-		}
-		notificationsEnabled := false
-		_ = srv.WithConfig(runCtx, func(current *config.Config) error {
-			notificationsEnabled = !current.AirplaneMode && current.NotificationsEnabled()
-			return nil
-		})
-		if !notificationsEnabled {
+	triggerStartupNotifications := func(kind platform.Kind, host string) {
+		if !syncer.AutomaticSyncEnabled() || !syncer.NotificationSyncEnabled() {
 			return
 		}
 		backgroundLoops.start(func(notifCtx context.Context) {
@@ -1200,12 +1192,10 @@ func startProviderPlaneBackground(
 			syncer.ClearProviderHostOutage(kind, host)
 			return
 		}
-		if ensureSyncerStarted(kind, host) {
-			triggerStartupNotifications(runCtx, kind, host)
-			return
+		if !ensureSyncerStarted(kind, host) {
+			syncer.OnStartupHostReady(runCtx, kind, host)
 		}
-		syncer.OnStartupHostReady(runCtx, kind, host)
-		triggerStartupNotifications(runCtx, kind, host)
+		triggerStartupNotifications(kind, host)
 	}
 
 	attemptDone := make(chan struct{}, len(pendingHosts))

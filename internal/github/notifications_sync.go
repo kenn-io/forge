@@ -89,13 +89,13 @@ func notificationThreadGetterFor(client notificationClient) (notificationThreadG
 }
 
 func (s *Syncer) RunNotificationSync(ctx context.Context) error {
-	if s.notificationSyncDisabled.Load() {
+	if !s.NotificationSyncEnabled() {
 		return nil
 	}
 	if !s.SyncEnabled() {
 		return platform.ErrSyncDisabled
 	}
-	if !s.BeginNotificationSync() {
+	if !s.beginNotificationSync(false) {
 		return nil
 	}
 	return s.runNotificationSyncLoop(ctx)
@@ -106,27 +106,35 @@ func (s *Syncer) RunNotificationSync(ctx context.Context) error {
 // queues one follow-up pass so newly registered hosts are not skipped until
 // the next periodic tick.
 func (s *Syncer) TriggerStartupNotificationSync(ctx context.Context) error {
-	if !s.SyncEnabled() {
-		return platform.ErrSyncDisabled
-	}
-	s.notificationSyncMu.Lock()
-	if s.notificationSync.Running {
-		s.notificationSyncPending = true
-		s.notificationSyncMu.Unlock()
+	if !s.NotificationSyncEnabled() || !s.AutomaticSyncEnabled() {
 		return nil
+	}
+	if !s.beginNotificationSync(true) {
+		return nil
+	}
+	return s.runNotificationSyncLoop(ctx)
+}
+
+func (s *Syncer) beginNotificationSync(queueIfRunning bool) bool {
+	s.notificationSyncMu.Lock()
+	defer s.notificationSyncMu.Unlock()
+	if s.notificationSync.Running {
+		if queueIfRunning {
+			s.notificationSyncPending = true
+		}
+		return false
 	}
 	s.notificationSync.Running = true
 	s.notificationSync.LastStartedAt = time.Now().UTC()
 	s.notificationSync.LastError = ""
-	s.notificationSyncMu.Unlock()
-	return s.runNotificationSyncLoop(ctx)
+	return true
 }
 
 func (s *Syncer) runNotificationSyncLoop(ctx context.Context) error {
 	for {
 		err := s.SyncNotifications(ctx)
 		s.notificationSyncMu.Lock()
-		rerun := s.notificationSyncPending && ctx.Err() == nil && s.SyncEnabled()
+		rerun := s.notificationSyncPending && ctx.Err() == nil && s.NotificationSyncEnabled() && s.AutomaticSyncEnabled()
 		s.notificationSyncPending = false
 		if rerun {
 			s.notificationSync.LastStartedAt = time.Now().UTC()
@@ -150,28 +158,6 @@ func (s *Syncer) runNotificationSyncLoop(ctx context.Context) error {
 			s.onNotificationSyncComplete()
 		}
 		return err
-	}
-}
-
-func (s *Syncer) BeginNotificationSync() bool {
-	s.notificationSyncMu.Lock()
-	defer s.notificationSyncMu.Unlock()
-	if s.notificationSync.Running {
-		return false
-	}
-	s.notificationSync.Running = true
-	s.notificationSync.LastStartedAt = time.Now().UTC()
-	s.notificationSync.LastError = ""
-	return true
-}
-
-func (s *Syncer) FinishNotificationSync(err error) {
-	s.notificationSyncMu.Lock()
-	defer s.notificationSyncMu.Unlock()
-	s.notificationSync.Running = false
-	s.notificationSync.LastFinishedAt = time.Now().UTC()
-	if err != nil {
-		s.notificationSync.LastError = err.Error()
 	}
 }
 

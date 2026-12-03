@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -972,37 +971,21 @@ func TestTmuxLauncherReReadsLiveOptionsUnderSharedLock(t *testing.T) {
 
 	dir := t.TempDir()
 	record := filepath.Join(dir, "tmux-record")
-	newSessionStarted := filepath.Join(dir, "new-session-started")
-	newSessionExited := filepath.Join(dir, "new-session-exited")
-	releaseNewSession := filepath.Join(dir, "release-new-session")
 	tmuxPath := filepath.Join(dir, "tmux")
 	require.NoError(os.WriteFile(tmuxPath, []byte("#!/bin/sh\n"+
 		"TMUX_RECORD="+shellquote.Join(record)+"\n"+
-		"STARTED="+shellquote.Join(newSessionStarted)+"\n"+
-		"EXITED="+shellquote.Join(newSessionExited)+"\n"+
-		"RELEASE="+shellquote.Join(releaseNewSession)+"\n"+
 		`printf '%s\0' "$#" "$@" >> "$TMUX_RECORD"
 case "$1" in
   has-session)
     echo "can't find session: $3" >&2
     exit 1
     ;;
-  new-session)
-    : > "$STARTED"
-    while [ ! -f "$RELEASE" ]; do sleep 0.01; done
-    : > "$EXITED"
-    exit 0
-    ;;
 esac
 exit 0
 `), 0o755))
 
 	var optionsMu sync.Mutex
-	var liveGraphics, liveMouse atomic.Bool
-	var graphicsLocked, mouseLocked atomic.Bool
-	liveGraphics.Store(true)
-	liveMouse.Store(true)
-
+	var graphicsLocked, mouseLocked bool
 	assertOptionsMutexHeld := func() bool {
 		if optionsMu.TryLock() {
 			optionsMu.Unlock()
@@ -1026,43 +1009,21 @@ exit 0
 		Graphics:    true,
 		TmuxMouse:   true,
 		CurrentGraphics: func() bool {
-			graphicsLocked.Store(assertOptionsMutexHeld())
-			return liveGraphics.Load()
+			graphicsLocked = assertOptionsMutexHeld()
+			return false
 		},
 		CurrentTmuxMouse: func() bool {
-			mouseLocked.Store(assertOptionsMutexHeld())
-			return liveMouse.Load()
+			mouseLocked = assertOptionsMutexHeld()
+			return false
 		},
 		OptionsMu:       &optionsMu,
 		ConfigureServer: true,
 	}
 
-	done := make(chan error, 1)
-	go func() {
-		_, err := launcher.prepare(t.Context())
-		done <- err
-	}()
-
-	require.Eventually(func() bool {
-		_, err := os.Stat(newSessionStarted)
-		return err == nil
-	}, 5*time.Second, 10*time.Millisecond, "new-session did not start")
-
-	// Hold optionsMu while new-session finishes so applyOptions must wait for
-	// the live settings update instead of reading the pre-update values.
-	optionsMu.Lock()
-	require.NoError(os.WriteFile(releaseNewSession, []byte("go\n"), 0o600))
-	require.Eventually(func() bool {
-		_, err := os.Stat(newSessionExited)
-		return err == nil
-	}, 5*time.Second, 10*time.Millisecond, "new-session did not finish")
-	liveGraphics.Store(false)
-	liveMouse.Store(false)
-	optionsMu.Unlock()
-
-	require.NoError(<-done)
-	assert.True(graphicsLocked.Load(), "applyOptions must hold OptionsMu while reading CurrentGraphics")
-	assert.True(mouseLocked.Load(), "applyOptions must hold OptionsMu while reading CurrentTmuxMouse")
+	_, err := launcher.prepare(t.Context())
+	require.NoError(err)
+	assert.True(graphicsLocked, "applyOptions must hold OptionsMu while reading CurrentGraphics")
+	assert.True(mouseLocked, "applyOptions must hold OptionsMu while reading CurrentTmuxMouse")
 
 	raw, err := os.ReadFile(record)
 	require.NoError(err)

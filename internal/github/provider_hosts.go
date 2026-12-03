@@ -3,6 +3,7 @@ package github
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -180,18 +181,19 @@ func (s *Syncer) IsProviderHostStarting(kind platform.Kind, host string) bool {
 	return ok && outage.Starting
 }
 
-// HasStartingProviderHosts reports whether any configured provider host is
-// still running its initial background startup probe or staging sync state.
-func (s *Syncer) HasStartingProviderHosts() bool {
+// StartingProviderHosts returns the sorted unique hostnames of configured
+// provider hosts still running initial background startup or staging sync state.
+func (s *Syncer) StartingProviderHosts() []string {
 	if s == nil {
-		return false
+		return nil
 	}
-	for _, outage := range s.hosts().outages {
+	seen := make(map[string]struct{})
+	for key, outage := range s.hosts().outages {
 		if outage.Starting {
-			return true
+			seen[key.host] = struct{}{}
 		}
 	}
-	return false
+	return slices.Sorted(maps.Keys(seen))
 }
 
 func mergedMap[V any](current, added map[string]V) map[string]V {

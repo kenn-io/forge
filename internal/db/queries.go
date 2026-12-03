@@ -2415,6 +2415,7 @@ func upsertMREventsTx(ctx context.Context, tx *sql.Tx, events []MREvent) error {
 			        THEN resolvable ELSE excluded.resolvable END,
 			    resolved = CASE WHEN excluded.thread_id IS NULL
 			        THEN resolved ELSE excluded.resolved END
+			-- Keep this guard in sync with every effective SET expression above.
 			WHERE platform_id IS NOT excluded.platform_id
 			OR platform_external_id IS NOT excluded.platform_external_id
 			OR event_type IS NOT excluded.event_type

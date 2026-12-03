@@ -442,3 +442,29 @@ func TestUpsertMREventsUpdatesChangedFields(t *testing.T) {
 		})
 	}
 }
+
+func TestCommentMetadataSnapshotRetainsIncomingValues(t *testing.T) {
+	for _, tc := range []struct{ name, incoming, want string }{
+		{"actor override", `{"actor_account_type":"User","provider_hidden":true}`, `{"actor_account_type":"Bot","provider_hidden":true}`},
+		{"null value", `{"provider_hidden":true,"provider_hidden_reason":null}`, `{"provider_hidden":true,"provider_hidden_reason":null,"actor_account_type":"Bot"}`},
+		{"invalid input", `invalid`, `{"actor_account_type":"Bot"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require := require.New(t)
+			ctx := t.Context()
+			database := openTestDB(t)
+			repoID := insertTestRepo(t, database, "example", "metadata-values")
+			mrID := insertTestMR(t, database, repoID, 1, "PR", baseTime())
+			id := int64(1)
+			require.NoError(database.UpsertMREvents(ctx, []MREvent{{MergeRequestID: mrID, PlatformID: &id, EventType: "issue_comment", MetadataJSON: `{"actor_account_type":"Bot"}`, CreatedAt: baseTime(), DedupeKey: "comment"}}))
+			mr, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 1)
+			require.NoError(err)
+			applied, err := database.UpdateMergeRequestCommentMetadataSnapshot(ctx, mrID, mr.SnapshotRevision, []CommentMetadataUpdate{{PlatformID: id, MetadataJSON: tc.incoming}})
+			require.NoError(err)
+			require.True(applied)
+			var got string
+			require.NoError(database.ReadDB().QueryRowContext(ctx, `SELECT metadata_json FROM forge_mr_events WHERE merge_request_id = ?`, mrID).Scan(&got))
+			require.JSONEq(tc.want, got)
+		})
+	}
+}

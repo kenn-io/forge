@@ -1211,6 +1211,42 @@ func TestSetReposPassesOnlySeededRefsToRetryAuthentication(t *testing.T) {
 		"refs skipped by seeding must not reach authentication retry")
 }
 
+type archiveDiscoveryTransport struct {
+	archiveLifecycleRecorder
+	transport http.RoundTripper
+}
+
+func (r *archiveDiscoveryTransport) EnsureConfigured(ctx context.Context, refs []platform.RepoRef) ([]platform.RepoRef, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://example.com/project", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := r.transport.RoundTrip(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	if err != nil {
+		return nil, nil
+	}
+	return refs, nil
+}
+
+func TestSetReposArchiveDiscoveryHonorsGitLabPause(t *testing.T) {
+	tracker := &RateTracker{}
+	tracker.Pause(time.Now().Add(time.Hour))
+	var requests int
+	transport := WrapGitLabSyncBudgetTransport(platform.RoundTripFunc(func(*http.Request) (*http.Response, error) {
+		requests++
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+	}), nil, tracker)
+	syncer := NewSyncerWithRegistry(nil, nil, nil, nil, time.Hour, nil, nil)
+	syncer.SetArchiveService(&archiveDiscoveryTransport{transport: transport})
+	ref := RepoRef{Platform: platform.KindGitLab, PlatformHost: "gitlab.test", Owner: "group", Name: "project"}
+	syncer.SetRepos([]RepoRef{ref})
+	assert.Zero(t, requests)
+	assert.Equal(t, []RepoRef{ref}, syncer.TrackedRepos())
+}
+
 func TestArchiveReconciliationKeepsOtherReposPausedDuringRefresh(t *testing.T) {
 	database := dbtest.Open(t)
 	repos := []RepoRef{

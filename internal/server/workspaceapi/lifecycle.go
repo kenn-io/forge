@@ -65,11 +65,12 @@ func (h *Handler) StartStartupRecovery(tmuxAvailable bool, cleanupTimeout time.D
 			return
 		}
 		recoveryCtx, cancelRecovery := context.WithTimeout(ctx, startupRuntimeRestoreTimeout)
-		if err := h.RestoreRuntimeSessions(recoveryCtx); err != nil && ctx.Err() == nil {
+		restored, err := h.restoreRuntimeSessionsOnStartup(recoveryCtx)
+		if err != nil && ctx.Err() == nil {
 			slog.Warn("restore runtime tmux sessions", "err", err)
 		}
 		cancelRecovery()
-		if ctx.Err() == nil {
+		if restored && ctx.Err() == nil {
 			h.hub.Broadcast(Event{Type: "workspace_status", Data: map[string]string{}})
 		}
 	})
@@ -316,16 +317,22 @@ func (h *Handler) Shutdown(ctx context.Context) error {
 // RestoreRuntimeSessions restores persisted workspace runtime sessions after
 // the runtime manager has been constructed.
 func (h *Handler) RestoreRuntimeSessions(ctx context.Context) error {
+	_, err := h.restoreRuntimeSessionsOnStartup(ctx)
+	return err
+}
+
+func (h *Handler) restoreRuntimeSessionsOnStartup(ctx context.Context) (bool, error) {
 	// Idle stop turns on or off before recovery reads its marks; off at
 	// startup, it hands what it stopped to recovery and removes its state.
 	if h.syncIdle(ctx) == nil {
 		h.releaseIdle(ctx)
 	}
-	if err := h.restoreRuntimeSessions(ctx, false); err != nil {
-		return err
+	restored, err := h.restoreRuntimeSessionsPass(ctx, false)
+	if err != nil {
+		return restored, err
 	}
 	h.pruneAgentExits(ctx)
-	return nil
+	return restored, nil
 }
 
 // finishReattachedRuntime ends recovery for a runtime that reattached to its
@@ -363,14 +370,19 @@ func (h *Handler) pruneAgentExits(ctx context.Context) {
 }
 
 func (h *Handler) restoreRuntimeSessions(ctx context.Context, pendingOnly bool) error {
+	_, err := h.restoreRuntimeSessionsPass(ctx, pendingOnly)
+	return err
+}
+
+func (h *Handler) restoreRuntimeSessionsPass(ctx context.Context, pendingOnly bool) (bool, error) {
 	if h == nil || h.db == nil || h.runtime == nil || h.workspaces == nil {
-		return nil
+		return false, nil
 	}
 	h.runtimeRecoveryPassMu.Lock()
 	defer h.runtimeRecoveryPassMu.Unlock()
 	stored, err := h.db.ListAllWorkspaceRuntimeSessions(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if pendingOnly {
 		h.runtimeRecoveryMu.Lock()
@@ -392,7 +404,7 @@ func (h *Handler) restoreRuntimeSessions(ctx context.Context, pendingOnly bool) 
 		h.restoreBaseTerminalsAfterLoss(ctx, keptAfterLoss)
 		stored = pending
 		if len(stored) == 0 {
-			return nil
+			return false, nil
 		}
 	}
 	if pendingOnly {
@@ -414,7 +426,7 @@ func (h *Handler) restoreRuntimeSessions(ctx context.Context, pendingOnly bool) 
 		// a terminal while setup or deletion owns the workspace.
 		done, start := h.beginWorkspaceSetup(stored[0].WorkspaceID)
 		if !start {
-			return nil
+			return false, nil
 		}
 		defer h.finishWorkspaceSetup(stored[0].WorkspaceID, done)
 	}
@@ -456,11 +468,11 @@ func (h *Handler) restoreRuntimeSessions(ctx context.Context, pendingOnly bool) 
 	}
 	for _, session := range stored {
 		if err := h.restoreStoredRuntimeSession(ctx, session, pendingOnly); err != nil {
-			return err
+			return len(stored) > 0, err
 		}
 	}
 	h.reconcileAgentActivityReports(ctx)
-	return nil
+	return len(stored) > 0, nil
 }
 
 // restoreStoredRuntimeSession restores one runtime a recovery pass listed. It

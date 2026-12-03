@@ -41,6 +41,12 @@ const unsubscribeSync = vi.hoisted(() => vi.fn());
 const subscribeSyncComplete = vi.hoisted(() => vi.fn(() => unsubscribeSync));
 const pullListCapped = vi.hoisted(() => ({ state: undefined as SvelteMap<string, boolean> | undefined }));
 const issueListCapped = vi.hoisted(() => ({ state: undefined as SvelteMap<string, boolean> | undefined }));
+const listStatus = vi.hoisted(() => ({
+  pullError: null as string | null,
+  issueError: null as string | null,
+  hasPulls: false,
+  hasIssues: false,
+}));
 vi.mock("../context.js", () => ({
   getActions: () => ({ importItem: vi.fn() }),
   getNavigate: () => vi.fn(),
@@ -63,7 +69,7 @@ vi.mock("../context.js", () => ({
       getIssueSearchQuery: getIssueSearch,
       getHideBots: () => false,
       getIssueFilterState: () => "open",
-      getIssues: () => [],
+      getIssues: () => (listStatus.hasIssues ? [{ ID: 1 }] : []),
       getFilteredIssues: () => [],
       issuesByRepo: () => new Map(),
       getLabelFilters: () => new Map(),
@@ -71,7 +77,7 @@ vi.mock("../context.js", () => ({
       cycleLabelFilter: vi.fn(),
       getIssueFilterStarred: () => false,
       setIssueFilterStarred: vi.fn(),
-      getIssuesError: () => null,
+      getIssuesError: () => listStatus.issueError,
       isIssuesLoading: () => false,
       isIssueListCapped: () => issueListCapped.state?.get("capped") ?? false,
       loadIssues,
@@ -104,9 +110,9 @@ vi.mock("../context.js", () => ({
       getInvolvesMe: getPullInvolvesMe,
       getUnassigned: getPullUnassigned,
       getSearchQuery: getPullSearch,
-      getError: () => null,
+      getError: () => listStatus.pullError,
       getFilterState: () => "open",
-      getPulls: () => [],
+      getPulls: () => (listStatus.hasPulls ? [{ ID: 1 }] : []),
       getFilteredPulls: () => [],
       pullsByRepo: () => new Map(),
       getSidebarRows: () => [],
@@ -195,6 +201,10 @@ describe("FocusListView search", () => {
     resetFocusListViewState();
     pullListCapped.state = new SvelteMap([["capped", false]]);
     issueListCapped.state = new SvelteMap([["capped", false]]);
+    listStatus.pullError = null;
+    listStatus.issueError = null;
+    listStatus.hasPulls = false;
+    listStatus.hasIssues = false;
     setGlobalRepo(undefined);
   });
 
@@ -476,4 +486,22 @@ describe("FocusListView search", () => {
     expect(setIssuesWorkspace).toHaveBeenLastCalledWith("exclude");
     expect(loadIssues).toHaveBeenCalledTimes(2);
   });
+
+  it.each(["mrs", "issues"] as const)(
+    "shows pinned load error alert on %s when rows are already loaded",
+    (listType) => {
+      if (listType === "mrs") {
+        listStatus.hasPulls = true;
+        listStatus.pullError = "GitHub denied access to org teams";
+      } else {
+        listStatus.hasIssues = true;
+        listStatus.issueError = "GitHub denied access to org teams";
+      }
+      render(FocusListView, { props: { listType, repo: "acme/one", phonePresentation: true } });
+
+      const alert = screen.getByRole("alert");
+      expect(alert.textContent).toContain("Couldn't update the list: GitHub denied access to org teams");
+      expect(alert.textContent).toContain("The items below may be out of date or not match your search.");
+    },
+  );
 });

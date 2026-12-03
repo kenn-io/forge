@@ -317,7 +317,7 @@
             placeholder="Filter items..."
             ariaLabel="Filter worklist items"
           />
-          <SearchTeamStatus teams={searchTeams} />
+          <SearchTeamStatus teams={searchTeams} excludedTeams={parsedSearch.excludeTeams} />
         </div>
         <IconButton
           size="md"

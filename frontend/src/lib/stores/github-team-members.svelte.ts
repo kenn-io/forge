@@ -34,23 +34,37 @@ export function getCachedGitHubTeamMembers(team: SearchTeam): SearchTeamRoster |
   return { members: entry.members, incomplete: entry.incomplete };
 }
 
+export interface SearchTeamLookupStatusOptions {
+  readonly excludedTeams?: readonly SearchTeam[];
+  readonly warningOnly?: boolean;
+}
+
 /** Reports loading and error state for the active @org/team and @org mentions. */
-export function getSearchTeamLookupStatus(teams: readonly SearchTeam[]): SearchTeamLookupStatus {
+export function getSearchTeamLookupStatus(
+  teams: readonly SearchTeam[],
+  options?: SearchTeamLookupStatusOptions,
+): SearchTeamLookupStatus {
+  const warningOnly = options?.warningOnly === true;
+  const excludedKeys = new Set((options?.excludedTeams ?? []).map(searchTeamKey));
   const loadingLabels: string[] = [];
+  let excludedWarning: string | null = null;
   let error: string | null = null;
   for (const team of teams) {
     const key = searchTeamKey(team);
     // Keep showing an existing error while a background retry runs instead of flickering to Loading.
-    if (inFlight.has(key) && !cache.has(key) && !errors.has(key)) {
+    if (!warningOnly && inFlight.has(key) && !cache.has(key) && !errors.has(key)) {
       loadingLabels.push(`@${key}`);
     }
+    const entryWarning = cache.get(key)?.warning ?? null;
+    if (entryWarning !== null && excludedKeys.has(key) && excludedWarning === null) {
+      excludedWarning = `Can't apply !@${key} until all members load, so no items are shown. Remove it to see the list. ${entryWarning}`;
+    }
     if (error === null) {
-      const entryWarning = cache.get(key)?.warning ?? null;
-      error =
-        errors.get(key) ?? (entryWarning !== null ? `Some members of @${key} are missing. ${entryWarning}` : null);
+      const lookupError = warningOnly ? null : (errors.get(key) ?? null);
+      error = lookupError ?? (entryWarning !== null ? `Some members of @${key} are missing. ${entryWarning}` : null);
     }
   }
-  return { loading: loadingLabels.length > 0, loadingLabels, error };
+  return { loading: loadingLabels.length > 0, loadingLabels, error: excludedWarning ?? error };
 }
 
 /** Resets module cache state (for tests). */

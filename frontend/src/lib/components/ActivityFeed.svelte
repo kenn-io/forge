@@ -1,6 +1,9 @@
 <script lang="ts">
   import RepoPrivateIcon from "./shared/RepoPrivateIcon.svelte";
   import QuerySearchInput from "./shared/QuerySearchInput.svelte";
+  import SearchTeamStatus from "./shared/SearchTeamStatus.svelte";
+  import { syncSearchTeamMembers } from "../stores/github-team-members.svelte.js";
+  import { parseSearchQuery } from "../utils/search-query.js";
   import {
     EmptyState,
     Spinner,
@@ -249,6 +252,8 @@
   }
 
   const displayItems = $derived(activity.getActivityItems().filter((item) => activityItemVisible(activity, item)));
+  const includedSearchTeams = $derived(parseSearchQuery(activity.getActivitySearch() ?? "").includeTeams);
+  $effect(() => syncSearchTeamMembers(runtime, includedSearchTeams, { refreshTrigger: activity.getActivityItems() }));
 
   const labelIndex = $derived(activityLabelIndex(activity));
 
@@ -509,6 +514,8 @@
 
   {#if activity.getActivityError()}
     <div class="error-banner">{activity.getActivityError()}</div>
+  {:else if includedSearchTeams.length > 0}
+    <SearchTeamStatus teams={includedSearchTeams} warningOnly banner />
   {/if}
   {#if activity.getThreadLoadError()}
     <div class="error-banner error-banner--action" role="alert">

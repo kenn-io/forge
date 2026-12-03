@@ -42,6 +42,9 @@
   import ItemStateChip from "../components/shared/ItemStateChip.svelte";
   import RepoTypeahead from "../components/RepoTypeahead.svelte";
   import MobileTriageSearchBar from "../components/mobile/MobileTriageSearchBar.svelte";
+  import SearchTeamStatus from "../components/shared/SearchTeamStatus.svelte";
+  import { syncSearchTeamMembers } from "../stores/github-team-members.svelte.js";
+  import { parseSearchQuery } from "../utils/search-query.js";
   import WorkspaceIndicator from "../components/shared/WorkspaceIndicator.svelte";
   import AgentStatusIndicator from "../components/shared/AgentStatusIndicator.svelte";
   import CheckIcon from "@lucide/svelte/icons/check";
@@ -138,6 +141,8 @@
   });
 
   const displayItems = $derived(activity.getActivityItems().filter((item) => activityItemVisible(activity, item)));
+  const includedSearchTeams = $derived(parseSearchQuery(activity.getActivitySearch() ?? "").includeTeams);
+  $effect(() => syncSearchTeamMembers(runtime, includedSearchTeams, { refreshTrigger: activity.getActivityItems() }));
 
   const visibleWorkspaceActivity = $derived(
     activity.getUseWorkspaceActivityForRecency()
@@ -674,6 +679,9 @@
         ontoggle={() => filtersExpanded = !filtersExpanded}
       />
     </div>
+    {#if !activity.getActivityError() && includedSearchTeams.length > 0}
+      <SearchTeamStatus teams={includedSearchTeams} warningOnly banner />
+    {/if}
 
     <div
       id="mobile-activity-filters"

@@ -1,5 +1,9 @@
 <script lang="ts">
   import QuerySearchInput from "../shared/QuerySearchInput.svelte";
+  import ListLoadErrorBanner from "../shared/ListLoadErrorBanner.svelte";
+  import SearchTeamStatus from "../shared/SearchTeamStatus.svelte";
+  import { syncSearchTeamMembers } from "../../stores/github-team-members.svelte.js";
+  import { parseSearchQuery } from "../../utils/search-query.js";
   import { Effect } from "effect";
   import { pollWhileVisible } from "../../effect/poll-while-visible.js";
   import { onDestroy, untrack } from "svelte";
@@ -86,6 +90,9 @@
 
   let searchInput = $state(pulls.getSearchQuery() ?? "");
   let searchExecution: AppExecution<void, never> | null = null;
+  const listError = $derived(pulls.getError());
+  const includedSearchTeams = $derived(parseSearchQuery(pulls.getSearchQuery() ?? "").includeTeams);
+  $effect(() => syncSearchTeamMembers(runtime, includedSearchTeams, { refreshTrigger: pulls.getPulls() }));
   const visiblePulls = $derived(pulls.getFilteredPulls());
   const tableLayout = $derived(pulls.getListLayout() === "table" && sidebarWidth >= TABLE_MIN_WIDTH);
   const narrowTable = $derived(sidebarWidth <= NARROW_TABLE_MAX_WIDTH);
@@ -522,6 +529,11 @@
   {#if pulls.getFilterState() !== "open"}
     <p class="state-note">Showing items closed after kenn-forge began tracking them</p>
   {/if}
+  {#if listError !== null && pulls.getPulls().length > 0}
+    <ListLoadErrorBanner error={listError} />
+  {:else if listError === null && includedSearchTeams.length > 0}
+    <SearchTeamStatus teams={includedSearchTeams} warningOnly banner />
+  {/if}
   <ScrollBox
     bind:viewport={listViewport}
     dataTest="pr-list"
@@ -553,11 +565,6 @@
     {:else if visiblePulls.length === 0}
       <p class="state-message">No pull requests found.</p>
     {:else}
-      {#if pulls.getError() !== null}
-        <p class="state-message state-message--error" role="alert">
-          Error: {pulls.getError()} Shown items may not match the current search.
-        </p>
-      {/if}
       <!-- One wrapper for both layouts: crossing the table width restyles the rows in place,
            so a focused row keeps focus and the list keeps its scroll position. -->
       <div

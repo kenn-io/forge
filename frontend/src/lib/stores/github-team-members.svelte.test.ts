@@ -162,6 +162,12 @@ describe("github-team-members store", () => {
       });
       expect(getSearchTeamLookupStatus([team]).loading).toBe(false);
       expect(getSearchTeamLookupStatus([team]).error).toContain("Couldn't load members of @acme/payments.");
+      // warningOnly suppresses full lookup errors and loading labels for server-filtered lists.
+      expect(getSearchTeamLookupStatus([team], { warningOnly: true })).toEqual({
+        loading: false,
+        loadingLabels: [],
+        error: null,
+      });
 
       resolveRetry?.();
       await vi.waitFor(() => {
@@ -172,6 +178,12 @@ describe("github-team-members store", () => {
       });
       expect(getSearchTeamLookupStatus([team]).error).toBe(
         "Some members of @acme/payments are missing. ghe.example.com: upstream error",
+      );
+      expect(getSearchTeamLookupStatus([team], { warningOnly: true }).error).toBe(
+        "Some members of @acme/payments are missing. ghe.example.com: upstream error",
+      );
+      expect(getSearchTeamLookupStatus([team], { excludedTeams: [team] }).error).toBe(
+        "Can't apply !@acme/payments until all members load, so no items are shown. Remove it to see the list. ghe.example.com: upstream error",
       );
 
       // Healthy github.com inclusions match, while incomplete exclusions stay pending.

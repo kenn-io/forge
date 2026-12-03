@@ -1802,7 +1802,7 @@
       ariaLabel="Filter workspaces"
       oninput={updateSearch}
     />
-    <SearchTeamStatus teams={searchTeams} />
+    <SearchTeamStatus teams={searchTeams} excludedTeams={parsedSearchQuery.excludeTeams} />
   </div>
   {#if fleetDegraded}
     <section class="fleet-status" aria-label="Fleet hosts">

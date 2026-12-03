@@ -31,4 +31,5 @@ type Handlers struct {
 	RepoOperations  func(repo dbpkg.Repo) httpapi.RepoOperations
 
 	teamSyncGroup singleflight.Group
+	teamCacheMu   sync.RWMutex
 }

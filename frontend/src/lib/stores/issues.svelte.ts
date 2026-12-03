@@ -508,6 +508,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
   function applyPage(query: IssuesParams, result: readonly Issue[], params?: IssuesParams): void {
     issues = reuseUnchanged(issues, result, (item) => item.ID);
     listCapped = query.limit !== undefined && result.length === query.limit;
+    storeError = null;
     paging.apply(query, params);
   }
 
@@ -526,7 +527,6 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
     );
     return Effect.sync(() => {
       loading = true;
-      storeError = null;
     }).pipe(
       Effect.andThen(
         Effect.gen(function* () {

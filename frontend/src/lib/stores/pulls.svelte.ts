@@ -814,6 +814,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
           ?.split(",")
           .some((attribute) => attribute === "has_workspace" || attribute === "no_workspace") ??
           false));
+    storeError = null;
     paging.apply(query, params);
   }
 
@@ -842,7 +843,6 @@ export function createPullsStore(opts: PullsStoreOptions) {
     );
     return Effect.sync(() => {
       loading = true;
-      storeError = null;
     }).pipe(
       Effect.andThen(
         Effect.gen(function* () {

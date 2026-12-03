@@ -342,7 +342,7 @@
         />
       </span>
     </div>
-    <SearchTeamStatus teams={searchTeams} />
+    <SearchTeamStatus teams={searchTeams} excludedTeams={parsedSearch.excludeTeams} />
     <div class="worklist-meta">
       <span>Written by {authorLabel} {formatRelativeTime(worklist.updated_at)}</span>
       {#if changedCount > 0 || changedFilterActive}

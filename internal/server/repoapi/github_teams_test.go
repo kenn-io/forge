@@ -25,15 +25,16 @@ import (
 
 type teamFixture struct {
 	ghclient.Client
-	calls          int
-	orgCalls       int
-	orgMemberCalls int
-	memberCalls    int
-	err            error
-	memberErr      error
-	org            string
-	members        map[string][]*gh.User
-	orgMembers     []*gh.User
+	calls            int
+	orgCalls         int
+	orgMemberCalls   int
+	memberCalls      int
+	err              error
+	memberErr        error
+	org              string
+	members          map[string][]*gh.User
+	orgMembers       []*gh.User
+	onListOrgMembers func()
 }
 
 func (f *teamFixture) ListOrgTeams(_ context.Context, org string) ([]*gh.Team, error) {
@@ -79,6 +80,9 @@ func (f *teamFixture) ListOrgMembers(_ context.Context, org string) ([]*gh.User,
 	f.calls++
 	f.orgMemberCalls++
 	f.org = org
+	if f.onListOrgMembers != nil {
+		f.onListOrgMembers()
+	}
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -399,10 +403,11 @@ func TestListGitHubTeamAndOrgMembersHostlessErrorsAndRecovery(t *testing.T) {
 	require.Equal(t, []githubTeamMember{{PlatformHost: "github.com", Login: "alice"}}, partial.Members)
 
 	// Server-side list searches allow partial include-only multi-host resolution while
-	// failing exclusions and all-host failures so excluded authors never leak.
+	// failing exclusions so excluded authors never leak.
 	require.NoError(t, h.EnsureSearchTeamsCached(t.Context(), "@acme/payments"))
+	require.NoError(t, h.EnsureSearchTeamsCached(t.Context(), "@acme"))
 	require.Error(t, h.EnsureSearchTeamsCached(t.Context(), "!@acme/payments"))
-	require.Error(t, h.EnsureSearchTeamsCached(t.Context(), "@down/payments"))
+	require.NoError(t, h.EnsureSearchTeamsCached(t.Context(), "@solo"))
 
 	// Confirmed 404 (e.g. personal account owner) still succeeds with a complete empty roster.
 	res = httptest.NewRecorder()
@@ -451,4 +456,73 @@ func TestListGitHubTeamAndOrgMembersHostlessErrorsAndRecovery(t *testing.T) {
 	mux.ServeHTTP(res, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/repos/github-org-members?org=acme", nil))
 	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
 	require.Equal(t, combined, decodeMembers(t, res.Body.Bytes()))
+}
+
+func TestEnsureSearchTeamsCachedBareOrgEmptyPartialFails(t *testing.T) {
+	t.Parallel()
+
+	database := dbtest.Open(t)
+	now := time.Date(2026, 4, 15, 10, 0, 0, 0, time.UTC)
+	nowFn := func() time.Time { return now }
+
+	personal := &teamFixture{err: platform.ErrNotFound}
+	broken := &teamFixture{err: errors.New("temporary ghe outage")}
+	syncer := ghclient.NewSyncer(map[string]ghclient.Client{
+		"github.com":      personal,
+		"ghe.example.com": broken,
+	}, database, nil, nil, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	cfg := &config.Config{Repos: []config.Repo{
+		{Owner: "acme", Name: "widget"},
+		{Owner: "acme", Name: "enterprise", PlatformHost: "ghe.example.com"},
+	}}
+	h := &Handlers{Cfg: &cfg, CfgMu: &sync.Mutex{}, Db: database, Now: &nowFn, Syncer: &syncer}
+
+	// One host returned 404 (empty) while another host failed with nothing cached:
+	// bare @acme must return an error so SQL does not fall back to literal author='acme'.
+	require.Error(t, h.EnsureSearchTeamsCached(t.Context(), "@acme"))
+}
+
+func TestPruneUnconfiguredGitHubTeamCacheBlocksInFlightRestore(t *testing.T) {
+	t.Parallel()
+
+	database := dbtest.Open(t)
+	now := time.Date(2026, 4, 15, 10, 0, 0, 0, time.UTC)
+	nowFn := func() time.Time { return now }
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	fixture := &teamFixture{
+		orgMembers: []*gh.User{{Login: new("alice")}},
+		onListOrgMembers: func() {
+			close(started)
+			<-release
+		},
+	}
+	syncer := ghclient.NewSyncer(map[string]ghclient.Client{
+		"github.com": fixture,
+	}, database, nil, nil, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	cfg := &config.Config{Repos: []config.Repo{{Owner: "acme", Name: "widget"}}}
+	h := &Handlers{Cfg: &cfg, CfgMu: &sync.Mutex{}, Db: database, Now: &nowFn, Syncer: &syncer}
+
+	done := make(chan error, 1)
+	go func() {
+		done <- h.EnsureSearchTeamsCached(t.Context(), "@acme")
+	}()
+
+	<-started
+	h.CfgMu.Lock()
+	cfg = &config.Config{}
+	h.CfgMu.Unlock()
+	h.PruneUnconfiguredGitHubTeamCache(t.Context())
+	close(release)
+
+	require.NoError(t, <-done)
+	members, err := database.ListGitHubOrgMembers(t.Context(), "github.com", "acme")
+	require.NoError(t, err)
+	require.Empty(t, members)
+	syncedAt, err := database.GetGitHubOrgMembersSyncTime(t.Context(), "github.com", "acme")
+	require.NoError(t, err)
+	require.Nil(t, syncedAt)
 }

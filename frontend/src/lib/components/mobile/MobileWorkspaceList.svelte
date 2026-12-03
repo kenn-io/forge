@@ -96,7 +96,8 @@
   let busyActions = $state.raw<ReadonlyMap<string, WorkspaceAction>>(new Map());
 
   const authorOptions = $derived(workspaceAuthorOptions(workspaces));
-  const searchTeams = $derived(searchQueryTeams(parseSearchQuery(searchQuery)));
+  const parsedSearch = $derived(parseSearchQuery(searchQuery));
+  const searchTeams = $derived(searchQueryTeams(parsedSearch));
   $effect(() => syncSearchTeamMembers(appRuntime, searchTeams, { refreshTrigger: workspaces }));
   const filtered = $derived(
     workspaces.filter(
@@ -526,7 +527,7 @@
       ariaLabel="Filter workspaces"
       oninput={(value) => (searchQuery = value)}
     />
-    <SearchTeamStatus teams={searchTeams} />
+    <SearchTeamStatus teams={searchTeams} excludedTeams={parsedSearch.excludeTeams} />
   </div>
 
   {#if showFleet}

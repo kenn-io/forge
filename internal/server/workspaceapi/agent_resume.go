@@ -88,9 +88,27 @@ func (h *Handler) restoreWorkspaceTerminals(
 		}
 		finished := false
 		if ctx.Err() == nil {
-			unlock := h.workspaceRuntimeLocks.Lock(ws.ID)
-			finished = h.restoreWorkspaceTerminal(ctx, &ws, retainedWorkspaces)
-			unlock()
+			if pendingOnly {
+				// Periodic pending recovery already holds setup admission for
+				// this workspace; re-read the row under the runtime lock so a
+				// deletion cannot be recreated from a stale listing.
+				unlock := h.workspaceRuntimeLocks.Lock(ws.ID)
+				current, getErr := h.db.GetWorkspace(ctx, ws.ID)
+				switch {
+				case getErr != nil:
+					slog.Warn("read workspace terminal for recovery", "workspace_id", ws.ID, "err", getErr)
+				case current == nil:
+					finished = true
+				default:
+					finished = h.restoreWorkspaceTerminal(ctx, current, retainedWorkspaces)
+				}
+				unlock()
+			} else {
+				// Startup recovery runs concurrently with live HTTP requests,
+				// so coordinate with workspace setup/deletion and re-read each
+				// workspace under setup admission before ensuring its terminal.
+				finished = h.restoreTerminalAfterServerLoss(ctx, ws.ID, retainedWorkspaces)
+			}
 		}
 		if !finished {
 			unfinished[ws.ID] = true

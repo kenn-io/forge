@@ -123,6 +123,13 @@ func TestOnStartupHostReadyQueuesFollowUpDuringActiveSync(t *testing.T) {
 		Name:         "alpha",
 		Key:          platform.RepositoryIDKey(201),
 	}
+	hostABlockedRef := RepoRef{
+		Platform:     platform.KindGitea,
+		PlatformHost: "gitea-a.example.test",
+		Owner:        "team",
+		Name:         "beta",
+		Key:          platform.RepositoryIDKey(204),
+	}
 	hostBRecentRef := RepoRef{
 		Platform:     platform.KindGitea,
 		PlatformHost: "gitea-b.example.test",
@@ -156,6 +163,10 @@ func TestOnStartupHostReadyQueuesFollowUpDuringActiveSync(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		if strings.HasSuffix(r.URL.Path, "/team/alpha") || strings.HasSuffix(r.URL.Path, "/repositories/201") {
 			_, _ = io.WriteString(w, `{"id":201,"name":"alpha","full_name":"team/alpha","owner":{"login":"team"},"default_branch":"main"}`)
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/team/beta") || strings.HasSuffix(r.URL.Path, "/repositories/204") {
+			_, _ = io.WriteString(w, `{"id":204,"name":"beta","full_name":"team/beta","owner":{"login":"team"},"default_branch":"main"}`)
 			return
 		}
 		_, _ = io.WriteString(w, `[]`)
@@ -203,11 +214,15 @@ func TestOnStartupHostReadyQueuesFollowUpDuringActiveSync(t *testing.T) {
 
 	syncer := NewSyncerWithRegistry(
 		registry, database, nil,
-		[]RepoRef{hostARef, hostBRecentRef, hostBFreshRef},
+		[]RepoRef{hostARef, hostABlockedRef, hostBRecentRef, hostBFreshRef},
 		10*time.Minute,
 		map[string]*RateTracker{"gitea:gitea-a.example.test": rtA},
 		nil,
 	)
+	// Parallelism 1 holds the dispatch loop on hostABlockedRef while worker 1
+	// is blocked on hostARef, so host B becomes ready BEFORE dispatch reaches
+	// hostBRecentRef.
+	syncer.SetParallelism(1)
 	t.Cleanup(syncer.Stop)
 	syncer.SetProviderHostOutage(platform.KindGitea, "gitea-b.example.test", ProviderHostOutage{
 		Reason:   "starting up",

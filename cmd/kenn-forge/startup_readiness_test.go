@@ -1067,13 +1067,6 @@ func TestActiveSpokeRevokedWhileOfflineDeactivatesAndReenrollsSameStart(t *testi
 			require.True(initial.Active(), "expected active fast path, got state=%s reason=%s", initial.State, initial.Reason)
 			require.False(needsBg)
 
-			bgCtx, bgCancel := context.WithCancel(t.Context())
-			var bgWG sync.WaitGroup
-			t.Cleanup(func() {
-				bgCancel()
-				bgWG.Wait()
-			})
-
 			var srv *server.Server
 			srvReady := make(chan struct{})
 			var immediateRenewal atomic.Bool
@@ -1090,9 +1083,6 @@ func TestActiveSpokeRevokedWhileOfflineDeactivatesAndReenrollsSameStart(t *testi
 				MaintainFederationSpokeActivation: newSpokeActivationLeaseMaintainer(
 					&srv, srvReady, spoke.database, spoke.enrollments, spoke.credentials,
 					spoke.client, &immediateRenewal, startupConfig, &bgSpokeCfg,
-					func(fn func(context.Context)) {
-						bgWG.Go(func() { fn(bgCtx) })
-					},
 				),
 				WorktreeDir:                        t.TempDir(),
 				DisableWorkspaceBackgroundMonitors: true,
@@ -1250,4 +1240,108 @@ func TestRenewAlreadyRevokedLocalEnrollmentPreservesRevocationReason(t *testing.
 	assert.False(suspRevoked)
 	assert.Contains(suspReason, "restart kenn-forge")
 	assert.NotContains(suspReason, "\n")
+}
+
+func TestDisablingFederationStopsBackgroundSpokeStartupRetries(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+
+	const (
+		declaredSpokeID = "44444444444444444444444444444444"
+		declaredSecret  = "synthetic-disable-federation-secret-123456"
+	)
+	var joinAttempts atomic.Int32
+	var rejectJoins atomic.Bool
+	rejectJoins.Store(true)
+	hubServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		joinAttempts.Add(1)
+		if rejectJoins.Load() {
+			http.Error(w, "hub temporarily unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		http.Error(w, "unexpected join after federation disabled", http.StatusInternalServerError)
+	}))
+	t.Cleanup(hubServer.Close)
+
+	dir := t.TempDir()
+	secretPath := newDeclaredSecretFile(t, declaredSecret)
+	database := dbtest.Open(t)
+	enrollments, err := federation.Open(filepath.Join(dir, "enrollments.json"), federation.StoreOptions{})
+	require.NoError(err)
+	credentials, err := federationauth.Open(filepath.Join(dir, "credentials.json"))
+	require.NoError(err)
+	cfgPath := filepath.Join(dir, "config.toml")
+	cfg := &config.Config{
+		DataDir:      dir,
+		Host:         "127.0.0.1",
+		Port:         8091,
+		BasePath:     "/",
+		SyncInterval: "5m",
+		Tmux:         config.Tmux{Command: []string{"kenn-forge-no-such-tmux"}},
+		Fleet: config.Fleet{
+			Enabled: true,
+			Role:    config.FleetRoleSpoke,
+			BaseURL: "https://127.0.0.1:8091",
+			Hub: &config.FleetHub{
+				BaseURL:              hubServer.URL,
+				EnrollmentSecretFile: secretPath,
+			},
+		},
+	}
+	cfg.API.RequireAuth = true
+	require.NoError(cfg.Save(cfgPath))
+	cfg, err = config.Load(cfgPath)
+	require.NoError(err)
+
+	startupConfig := declaredSpokeStartup{
+		database: database, cfg: cfg, configPath: cfgPath,
+		nodeID: declaredSpokeID, enrollments: enrollments,
+		credentials: credentials, httpClient: hubServer.Client(),
+	}
+	initial, needsBg, err := prepareFederationSpokeAtStartup(t.Context(), startupConfig)
+	require.NoError(err)
+	require.True(needsBg)
+
+	bgSpokeCfg := configreload.CloneReloadedConfig(cfg)
+	srv := servertest.NewWithConfig(t, database, nil, nil, nil, cfg, cfgPath, server.ServerOptions{
+		DaemonAccess:                       authapi.DaemonAccessOptions{Token: "spoke-local", RequireAPIAuth: true},
+		FederationCredentials:              credentials,
+		FederationEnrollments:              enrollments,
+		FederationSpokeID:                  declaredSpokeID,
+		FederationSpokeActive:              initial.Active(),
+		FederationSpokeUnavailableReason:   initial.Reason,
+		FederationHTTPClient:               hubServer.Client(),
+		WorktreeDir:                        t.TempDir(),
+		DisableWorkspaceBackgroundMonitors: true,
+		HostCheckAllowLoopbackAnyPort:      true,
+	})
+	bgStartup := startupConfig
+	bgStartup.cfg = &bgSpokeCfg
+	bgStartup.persistHubBinding = srv.PersistFederationHubBinding
+	srv.StartFederationSpokeStartup(func(runCtx context.Context) {
+		runFederationSpokeStartup(runCtx, bgStartup, srv.ActivateFederationSpoke, srv.SetFederationSpokeUnavailable)
+	})
+
+	require.Eventually(func() bool {
+		return joinAttempts.Load() >= 1
+	}, 5*time.Second, 20*time.Millisecond, "background spoke startup must attempt hub join while federation is enabled")
+
+	// Disable federation via live settings update; background spoke startup
+	// must stop contacting the hub immediately.
+	putReq := httptest.NewRequestWithContext(
+		t.Context(), http.MethodPut, "/api/v1/settings/fleet",
+		strings.NewReader(`{"enabled":false,"sessions":{"include_unmanaged_details":false}}`),
+	)
+	putReq.Host = "127.0.0.1:8091"
+	putReq.Header.Set("Authorization", "Bearer spoke-local")
+	putReq.Header.Set("Content-Type", "application/json")
+	putRec := httptest.NewRecorder()
+	srv.ServeHTTP(putRec, putReq)
+	require.Equal(http.StatusOK, putRec.Code, putRec.Body.String())
+
+	rejectJoins.Store(false)
+	attemptsAfterDisable := joinAttempts.Load()
+	assert.Never(func() bool {
+		return joinAttempts.Load() > attemptsAfterDisable
+	}, 1500*time.Millisecond, 50*time.Millisecond, "disabled federation must not keep contacting the hub for background enrollment")
 }

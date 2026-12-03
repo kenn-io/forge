@@ -233,6 +233,7 @@ type Server struct {
 	// tunnels holds the hub's end of each spoke's tunnel; spokes leave it empty.
 	tunnels              *fleettunnel.Registry
 	spokeActivationLease *spokeapi.HubEventLifecycle
+	spokeStartup         *spokeapi.HubEventLifecycle
 	providerRouteSpoke   bool
 	providerWriteGate    *providerplane.ProviderWriteGate
 	// providerDescriptorBeforeSnapshotForTest marks descriptor admission before
@@ -1264,6 +1265,29 @@ func (s *Server) PersistFederationHubBinding(_ context.Context, binding config.F
 	return nil
 }
 
+// StartFederationSpokeStartup runs background spoke enrollment and activation
+// under a lifecycle tied to live fleet.enabled changes so disabling federation
+// cancels in-flight retries and re-enabling resumes them.
+func (s *Server) StartFederationSpokeStartup(run func(context.Context)) {
+	if !s.providerRouteSpoke || run == nil {
+		return
+	}
+	s.cfgMu.Lock()
+	if s.federationSpokeActive.Load() {
+		s.cfgMu.Unlock()
+		return
+	}
+	previous := s.spokeStartup
+	enabled := s.streamapi.ActiveFleetConfigSnapshotLocked().Fleet.Enabled
+	lifecycle := syncevents.NewHubEventLifecycleStoppingOnCleanReturn(enabled, run)
+	s.spokeStartup = lifecycle
+	s.cfgMu.Unlock()
+	if previous != nil {
+		previous.SetEnabled(false)
+	}
+	s.streamapi.RunWorkspaceDependent(lifecycle.Run)
+}
+
 // ActivateFederationSpoke transitions a spoke that booted in local-only mode to
 // active hub connectivity once background enrollment/activation succeeds.
 func (s *Server) ActivateFederationSpoke(hub config.FleetHub) {
@@ -1272,6 +1296,11 @@ func (s *Server) ActivateFederationSpoke(hub config.FleetHub) {
 	}
 	s.cfgMu.Lock()
 	if s.federationSpokeActive.Load() {
+		s.cfgMu.Unlock()
+		return
+	}
+	fleetEnabled := s.streamapi.ActiveFleetConfigSnapshotLocked().Fleet.Enabled
+	if !fleetEnabled {
 		s.cfgMu.Unlock()
 		return
 	}
@@ -1293,12 +1322,12 @@ func (s *Server) ActivateFederationSpoke(hub config.FleetHub) {
 		hubCopy = *s.cfg.Fleet.Hub
 	}
 	s.bootCfgSnapshot.SetHub(hubCopy.NodeID, hubCopy.BaseURL)
-	fleetEnabled := s.cfg != nil && s.cfg.Fleet.Enabled
 	s.configureActiveFederationSpokeLocked(&hubCopy, fleetEnabled)
 	if s.providerSource != nil && s.providerSource.HasClient() && s.workspaceAPI != nil {
 		s.workspaceAPI.SetResolveRepository(s.providerSource.ResolveRepositoryRoute)
 	}
 	s.federationSpokeActive.Store(true)
+	s.spokeStartup = nil
 	s.fleetAPI.SetFederationStatus(true, "")
 	s.streamapi.ApplyFleetConfigLocked()
 	lease := s.spokeActivationLease

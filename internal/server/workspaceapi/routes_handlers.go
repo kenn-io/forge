@@ -2689,7 +2689,7 @@ func (s *Handler) GetWorkspaceRuntimeService(
 		s.idle.Load().Viewed(&summary.Workspace)
 	}
 	s.attachWorkspaceACP(ctx, summary.ID, summary.WorktreePath)
-	s.attachWorkspaceStoredRuntimes(ctx, summary.ID, summary.WorktreePath, "")
+	s.attachWorkspaceStoredRuntimes(ctx, summary.ID, summary.WorktreePath, "", false)
 	sessions, err := s.workspaceRuntimeSessions(ctx, summary.ID)
 	if err != nil {
 		return WorkspaceRuntimeResult{}, httpapi.Internal("list runtime sessions: " + err.Error())

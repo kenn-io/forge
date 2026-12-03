@@ -160,3 +160,30 @@ func TestRecoveryLeavesARuntimeStoppedAfterItsListingStopped(t *testing.T) { //n
 	require.Len(stored, 1)
 	assert.Equal("kept-runtime", stored[0].SessionKey)
 }
+
+func TestRuntimeReadDoesNotWaitOnBusyWorkspaceLockDuringStartupRecovery(t *testing.T) {
+	t.Parallel()
+	f := newChatFixture(t, localruntime.Options{})
+	require.NoError(t, f.database.UpsertWorkspaceRuntimeSession(t.Context(), &db.WorkspaceRuntimeSession{
+		WorkspaceID: "workspace", SessionKey: "stored-shell", TargetKey: "plain_shell", Label: "Shell",
+		Kind: "plain_shell", Scope: "session", DisplayRegion: "terminal", CreatedAt: chatCreatedAt,
+	}))
+	f.handler.lifecycleMu.Lock()
+	f.handler.startupRestoreDone = make(chan struct{})
+	f.handler.lifecycleMu.Unlock()
+
+	release := f.handler.workspaceRuntimeLocks.Lock("workspace")
+	t.Cleanup(release)
+
+	answered := make(chan int, 1)
+	go func() {
+		status, _ := f.doPath(http.MethodGet, "/workspaces/workspace/runtime", "")
+		answered <- status
+	}()
+	select {
+	case status := <-answered:
+		assert.Equal(t, http.StatusOK, status)
+	case <-time.After(2 * time.Second):
+		require.FailNow(t, "GET /workspaces/{id}/runtime blocked on busy workspaceRuntimeLocks during startup recovery")
+	}
+}

@@ -104,7 +104,6 @@ func newSpokeActivationLeaseMaintainer(
 	immediateRenewal *atomic.Bool,
 	baseStartup declaredSpokeStartup,
 	baseCfg *config.Config,
-	startBackground func(func(context.Context)),
 ) func(context.Context) {
 	return func(leaseCtx context.Context) {
 		select {
@@ -123,7 +122,7 @@ func newSpokeActivationLeaseMaintainer(
 					reenrollStartup := baseStartup
 					reenrollStartup.cfg = &reenrollCfg
 					reenrollStartup.persistHubBinding = srv.PersistFederationHubBinding
-					startBackground(func(runCtx context.Context) {
+					srv.StartFederationSpokeStartup(func(runCtx context.Context) {
 						runFederationSpokeStartup(
 							runCtx,
 							reenrollStartup,

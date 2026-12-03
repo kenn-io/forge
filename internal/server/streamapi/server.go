@@ -393,6 +393,9 @@ func (s *Handlers) ApplyFleetConfigLocked() {
 	if (*s.SpokeActivationLease) != nil {
 		(*s.SpokeActivationLease).SetEnabled(active.Fleet.Enabled)
 	}
+	if (*s.SpokeStartup) != nil {
+		(*s.SpokeStartup).SetEnabled(active.Fleet.Enabled)
+	}
 }
 
 func (s *Handlers) ActiveFleetConfigSnapshotLocked() fleetapi.ConfigSnapshot {

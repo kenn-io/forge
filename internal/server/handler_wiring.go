@@ -195,6 +195,7 @@ func (s *Server) wireHandlers() {
 		Runtime:                    &s.runtime,
 		ShuttingDown:               &s.shuttingDown,
 		SpokeActivationLease:       &s.spokeActivationLease,
+		SpokeStartup:               &s.spokeStartup,
 		TmuxCmd:                    &s.tmuxCmd,
 		WorkspaceAPI:               &s.workspaceAPI,
 		WorkspaceDependentsCancel:  &s.workspaceDependentsCancel,

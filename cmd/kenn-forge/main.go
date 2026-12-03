@@ -985,7 +985,6 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 			MaintainFederationSpokeActivation: newSpokeActivationLeaseMaintainer(
 				&srv, srvReady, database, federationEnrollments, federationCredentials,
 				nil, &spokeImmediateRenewal, spokeStartupConfig, &bgSpokeCfg,
-				backgroundLoops.start,
 			),
 			MCPURL:                          mcpURL,
 			AgentMCPURL:                     "http://" + agentMCPLn.Addr().String() + "/mcp",
@@ -1082,7 +1081,7 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 		bgSpokeStartup := spokeStartupConfig
 		bgSpokeStartup.cfg = &bgSpokeCfg
 		bgSpokeStartup.persistHubBinding = srv.PersistFederationHubBinding
-		backgroundLoops.start(func(runCtx context.Context) {
+		srv.StartFederationSpokeStartup(func(runCtx context.Context) {
 			runFederationSpokeStartup(
 				runCtx,
 				bgSpokeStartup,

@@ -520,6 +520,15 @@ func (s *Syncer) runOnceWithSlot(
 		}
 	}
 	s.startupRepoSyncTimes = nil
+	// Snapshot hosts still starting when this pass applies startupRepoSyncTimes
+	// so a host that finishes initializing mid-pass stays deferred until the
+	// follow-up pass applies its staged restart pacing.
+	startingAtPassStart := make(map[providerHostKey]bool)
+	for key, outage := range s.hosts().outages {
+		if outage.Starting {
+			startingAtPassStart[key] = true
+		}
+	}
 	s.runMu.Unlock()
 	startedAt := time.Now()
 	var terminalStatus *SyncStatus
@@ -713,7 +722,8 @@ func (s *Syncer) runOnceWithSlot(
 	startingSkippedBuckets := make(map[string]bool)
 dispatch:
 	for i, r := range repos {
-		if s.IsProviderHostStarting(r.Platform, r.PlatformHost) {
+		if startingAtPassStart[newProviderHostKey(r.Platform, r.PlatformHost)] ||
+			s.IsProviderHostStarting(r.Platform, r.PlatformHost) {
 			if bucket, err := s.bucketKeyForRepo(r, false); err == nil {
 				startingSkippedBuckets[bucket] = true
 			}

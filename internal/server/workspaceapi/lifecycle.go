@@ -17,6 +17,7 @@ import (
 const (
 	startupTmuxSettingsTimeout   = 10 * time.Second
 	startupRuntimeRestoreTimeout = 30 * time.Second
+	onDemandRuntimeAttachTimeout = 2 * time.Second
 )
 
 // StartStartupRecovery runs startup tmux orphan reaping, tmux server/pane
@@ -121,17 +122,41 @@ func (h *Handler) startupRestoreFinished() bool {
 // sessions for one workspace on demand while background startup recovery is
 // still running. It only reattaches already-running tmux or pty-owner
 // sessions; missing sessions stay for the background startup pass to resume or
-// forget.
+// forget. Opportunistic reads pass waitForLock=false so a busy workspace
+// returns immediately without stalling behind a slow restore or agent launch;
+// explicit terminal attaches pass waitForLock=true and bound both lock wait
+// and backend probes with onDemandRuntimeAttachTimeout.
 func (h *Handler) attachWorkspaceStoredRuntimes(
 	ctx context.Context,
 	workspaceID string,
 	cwd string,
 	onlySessionKey string,
+	waitForLock bool,
 ) {
 	if h == nil || h.workspaces == nil || h.runtime == nil || h.startupRestoreFinished() {
 		return
 	}
-	defer h.workspaceRuntimeLocks.Lock(workspaceID)()
+	// Fast-path before taking the workspace lock: skip chat-only or already
+	// attached workspaces completely.
+	idleStopEnabled := h.configSnapshot().IdleRuntimeStopAfter > 0
+	if !h.hasAttachableStoredRuntime(ctx, workspaceID, onlySessionKey, idleStopEnabled) {
+		return
+	}
+	attachCtx, cancel := context.WithTimeout(ctx, onDemandRuntimeAttachTimeout)
+	defer cancel()
+	var (
+		unlock func()
+		ok     bool
+	)
+	if waitForLock {
+		unlock, ok = h.workspaceRuntimeLocks.LockContext(attachCtx, workspaceID)
+	} else {
+		unlock, ok = h.workspaceRuntimeLocks.TryLock(workspaceID)
+	}
+	if !ok {
+		return
+	}
+	defer unlock()
 	if h.startupRestoreFinished() {
 		return
 	}
@@ -140,44 +165,71 @@ func (h *Handler) attachWorkspaceStoredRuntimes(
 		return
 	}
 	defer h.finishWorkspaceSetup(workspaceID, done)
-	stored, err := h.workspaces.RuntimeSessionsForWorkspace(ctx, workspaceID)
+	stored, err := h.workspaces.RuntimeSessionsForWorkspace(attachCtx, workspaceID)
 	if err != nil {
 		slog.Warn("list stored workspace runtimes to attach", "workspace_id", workspaceID, "err", err)
 		return
 	}
 	live := h.runtime.ListSessions(workspaceID)
-	idleStopEnabled := h.configSnapshot().IdleRuntimeStopAfter > 0
 	for _, session := range stored {
-		if ctx.Err() != nil {
+		if attachCtx.Err() != nil {
 			return
 		}
-		if onlySessionKey != "" && session.SessionKey != onlySessionKey {
-			continue
-		}
-		if session.Kind == string(localruntime.LaunchTargetACP) {
-			continue
-		}
-		if slices.ContainsFunc(live, func(info localruntime.SessionInfo) bool {
-			return info.Key == session.SessionKey
-		}) {
-			continue
-		}
-		if h.runtime.Exited(session.SessionKey) {
-			continue
-		}
-		if idleStopEnabled && h.runtime.StoppedMark(session.SessionKey) {
+		if !h.shouldAttachStoredRuntime(session, live, onlySessionKey, idleStopEnabled) {
 			continue
 		}
 		restored := restoredRuntime(session, cwd)
-		if err := h.runtime.RestoreRuntimeSessions(ctx, []localruntime.RestoredRuntimeSession{restored}); err != nil {
+		if err := h.runtime.RestoreRuntimeSessions(attachCtx, []localruntime.RestoredRuntimeSession{restored}); err != nil {
 			slog.Debug("on-demand runtime session attach skipped",
 				"workspace_id", workspaceID,
 				"session_key", session.SessionKey,
 				"err", err)
 			continue
 		}
-		h.finishReattachedRuntime(ctx, session)
+		h.finishReattachedRuntime(attachCtx, session)
 	}
+}
+
+func (h *Handler) hasAttachableStoredRuntime(
+	ctx context.Context,
+	workspaceID string,
+	onlySessionKey string,
+	idleStopEnabled bool,
+) bool {
+	stored, err := h.workspaces.RuntimeSessionsForWorkspace(ctx, workspaceID)
+	if err != nil || len(stored) == 0 {
+		return false
+	}
+	live := h.runtime.ListSessions(workspaceID)
+	return slices.ContainsFunc(stored, func(session db.WorkspaceRuntimeSession) bool {
+		return h.shouldAttachStoredRuntime(session, live, onlySessionKey, idleStopEnabled)
+	})
+}
+
+func (h *Handler) shouldAttachStoredRuntime(
+	session db.WorkspaceRuntimeSession,
+	live []localruntime.SessionInfo,
+	onlySessionKey string,
+	idleStopEnabled bool,
+) bool {
+	if onlySessionKey != "" && session.SessionKey != onlySessionKey {
+		return false
+	}
+	if session.Kind == string(localruntime.LaunchTargetACP) {
+		return false
+	}
+	if slices.ContainsFunc(live, func(info localruntime.SessionInfo) bool {
+		return info.Key == session.SessionKey
+	}) {
+		return false
+	}
+	if h.runtime.Exited(session.SessionKey) {
+		return false
+	}
+	if idleStopEnabled && h.runtime.StoppedMark(session.SessionKey) {
+		return false
+	}
+	return true
 }
 
 // Start launches workspace-owned background work once. The parent context is

@@ -500,22 +500,8 @@ func registerProviderHostTokenSources(
 	set *tokenauth.SourceSet,
 	hostKey string,
 ) {
-	if cfg == nil || set == nil {
-		return
-	}
 	for _, plan := range cfg.ProviderTokenSources() {
-		key := providerHostKey(plan.Descriptor.Key.Platform, plan.Descriptor.Key.Host)
-		if hostKey != "" && key != hostKey {
-			continue
-		}
-		if plan.ArchiveDescriptor.Key.Host != "" {
-			set.Upsert(plan.ArchiveDescriptor)
-		}
-		set.Upsert(plan.Descriptor)
-	}
-	for _, plan := range githubCredentialPlans(cfg) {
-		key := providerHostKey(plan.Descriptor.Key.Platform, plan.Descriptor.Key.Host)
-		if hostKey != "" && key != hostKey {
+		if providerHostKey(plan.Descriptor.Key.Platform, plan.Descriptor.Key.Host) != hostKey {
 			continue
 		}
 		if plan.ArchiveDescriptor.Key.Host != "" {

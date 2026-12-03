@@ -49,6 +49,7 @@ type Handlers struct {
 	Runtime                    **localruntime.Manager
 	ShuttingDown               *bool
 	SpokeActivationLease       **spokeapi.HubEventLifecycle
+	SpokeStartup               **spokeapi.HubEventLifecycle
 	TmuxCmd                    *[]string
 	WorkspaceAPI               **workspaceapi.Handler
 	WorkspaceDependentsCancel  *context.CancelFunc

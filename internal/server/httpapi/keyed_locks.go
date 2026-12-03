@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"fmt"
 	"sync"
 )
@@ -53,6 +54,38 @@ func (l *KeyedLocks) TryLock(key string) (func(), bool) {
 	entry.slot <- struct{}{}
 	l.locks[key] = entry
 	return func() { l.release(key, entry) }, true
+}
+
+// LockContext waits until key is free or ctx ends. On cancellation it drops its
+// waiter reference and returns (nil, false).
+func (l *KeyedLocks) LockContext(ctx context.Context, key string) (func(), bool) {
+	if ctx.Err() != nil {
+		return nil, false
+	}
+	l.mu.Lock()
+	if l.locks == nil {
+		l.locks = make(map[string]*keyedLock)
+	}
+	entry := l.locks[key]
+	if entry == nil {
+		entry = &keyedLock{slot: make(chan struct{}, 1)}
+		l.locks[key] = entry
+	}
+	entry.refs++
+	l.mu.Unlock()
+
+	select {
+	case entry.slot <- struct{}{}:
+		return func() { l.release(key, entry) }, true
+	case <-ctx.Done():
+		l.mu.Lock()
+		entry.refs--
+		if entry.refs == 0 && l.locks[key] == entry {
+			delete(l.locks, key)
+		}
+		l.mu.Unlock()
+		return nil, false
+	}
 }
 
 func (l *KeyedLocks) release(key string, entry *keyedLock) {

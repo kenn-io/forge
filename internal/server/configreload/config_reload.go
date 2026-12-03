@@ -971,11 +971,7 @@ func (s *Handlers) scheduleReloadPauseRetry(until time.Time) {
 	}
 	s.retryAt = until
 	s.retryTimer = time.NewTimer(time.Until(until))
-	if !s.RunBackground(s.retryReposAfterPause) {
-		s.retryTimer.Stop()
-		s.retryTimer = nil
-		s.retryAt = time.Time{}
-	}
+	s.RunBackground(s.retryReposAfterPause)
 }
 
 func (s *Handlers) retryReposAfterPause(ctx context.Context) {
@@ -985,18 +981,11 @@ func (s *Handlers) retryReposAfterPause(ctx context.Context) {
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
-		s.retryMu.Lock()
-		if s.retryTimer == timer {
-			s.retryTimer = nil
-			s.retryAt = time.Time{}
-		}
-		s.retryMu.Unlock()
 		return
 	case <-timer.C:
 	}
 	s.retryMu.Lock()
 	s.retryAt = time.Time{}
-	s.retryTimer = nil
 	s.retryMu.Unlock()
 	var next time.Time
 	err := s.InitializeProviderRepositories(ctx, func(ctx context.Context, cfg *config.Config) []ghclient.RepoRef {

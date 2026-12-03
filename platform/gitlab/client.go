@@ -809,9 +809,9 @@ func (c *Client) previewUser(
 	}
 }
 
-// previewPageError keeps earlier pages as a partial result, except on rate limits.
+// previewPageError keeps earlier pages as a partial result, except on background rate limits.
 func previewPageError(result PreviewResult, namespace string, page int64, err error) (PreviewResult, error) {
-	if len(result.Repositories) == 0 || errors.Is(mapGitLabError("", err), platform.ErrRateLimited) {
+	if len(result.Repositories) == 0 || errors.Is(err, platform.ErrRateLimited) {
 		return result, err
 	}
 	result.Truncated = true

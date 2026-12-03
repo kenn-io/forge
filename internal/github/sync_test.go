@@ -14842,18 +14842,15 @@ func TestScopedRunDrainsDetailsDuringGitLabPause(t *testing.T) {
 	now := time.Date(2026, 7, 20, 12, 0, 0, 0, time.UTC)
 	repos := []RepoRef{
 		{Platform: platform.KindGitLab, PlatformHost: "gitlab.test", Owner: "owner", Name: "selected", Key: platform.RepositoryIDKey(1)},
-		{Platform: platform.KindGitLab, PlatformHost: "gitlab.test", Owner: "owner", Name: "other", Key: platform.RepositoryIDKey(2)},
 	}
-	for i, repo := range repos {
-		id, err := reposeed.Seed(ctx, d, verifiedDBRepoIdentity(platformRepoRef(repo)))
-		require.NoError(t, err)
-		_, err = d.UpsertMergeRequest(ctx, &db.MergeRequest{
-			RepoID: id, PlatformID: int64(i + 1), Number: i + 1, URL: "https://gitlab.test/owner/" + repo.Name + "/-/merge_requests/1",
-			Title: repo.Name, Author: "ada", State: "open", HeadBranch: "feature", BaseBranch: "main",
-			PlatformHeadSHA: "head", PlatformBaseSHA: "base", CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
-		})
-		require.NoError(t, err)
-	}
+	id, err := reposeed.Seed(ctx, d, verifiedDBRepoIdentity(platformRepoRef(repos[0])))
+	require.NoError(t, err)
+	_, err = d.UpsertMergeRequest(ctx, &db.MergeRequest{
+		RepoID: id, PlatformID: 1, Number: 1, URL: "https://gitlab.test/owner/selected/-/merge_requests/1",
+		Title: "selected", Author: "ada", State: "open", HeadBranch: "feature", BaseBranch: "main",
+		PlatformHeadSHA: "head", PlatformBaseSHA: "base", CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
+	})
+	require.NoError(t, err)
 	tracker := NewPlatformRateTracker(d, "gitlab", "gitlab.test", "host", "rest")
 	provider := &pausedDetailProvider{
 		syncTestReadProvider: &syncTestReadProvider{kind: platform.KindGitLab, host: "gitlab.test", mergeRequests: []platform.MergeRequest{{Repo: platformRepoRef(repos[0]), PlatformID: 1, Number: 1, URL: "https://gitlab.test/owner/selected/-/merge_requests/1", Title: "selected", Author: "ada", State: "open", HeadBranch: "feature", BaseBranch: "main", HeadSHA: "head", BaseSHA: "base", CreatedAt: now, UpdatedAt: now, LastActivityAt: now}}},

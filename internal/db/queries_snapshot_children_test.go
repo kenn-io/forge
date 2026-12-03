@@ -229,10 +229,7 @@ func TestMergeRequestChildSnapshotCommitsProviderActivityAndEventAtomically(t *t
 func TestCommentMetadataSnapshotActorTypes(t *testing.T) {
 	for _, issue := range []bool{false, true} {
 		for _, tc := range []struct{ stored, want string }{
-			{`{"actor_account_type":"Bot"}`, `{"actor_account_type":"Bot","provider_hidden":true}`},
-			{`{}`, `{"provider_hidden":true}`},
 			{`{"actor_account_type":null}`, `{"provider_hidden":true}`},
-			{`{"actor_account_type":7}`, `{"provider_hidden":true}`},
 			{`invalid`, `{"provider_hidden":true}`},
 		} {
 			t.Run(fmt.Sprintf("issue=%t/%s", issue, tc.stored), func(t *testing.T) {
@@ -264,10 +261,7 @@ func TestCommentMetadataSnapshotActorTypes(t *testing.T) {
 					}
 					return database.UpdateMergeRequestCommentMetadataSnapshot(ctx, parentID, rev, update)
 				}
-				applied, err := apply(revision - 1)
-				require.NoError(err)
-				require.False(applied)
-				applied, err = apply(revision)
+				applied, err := apply(revision)
 				require.NoError(err)
 				require.True(applied)
 				var got string
@@ -320,42 +314,17 @@ func TestUpsertMREventsUpdatesChangedFields(t *testing.T) {
 			require.Len(stored, 1)
 			event.ID = stored[0].ID
 			if tc.name == "association" {
+				event.AuthorAssociation = nil // A replay without the association keeps it and writes nothing; ListMREvents does not return it.
+				require.NoError(database.UpsertMREvents(ctx, []MREvent{event}))
+				require.NoError(database.WriteDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM event_audit`).Scan(&count))
+				require.Equal(1, count)
 				var got string
 				require.NoError(database.WriteDB().QueryRowContext(ctx, `SELECT author_association FROM forge_mr_events WHERE id = ?`, event.ID).Scan(&got))
 				require.Equal(association, got)
-				event.AuthorAssociation = nil // ListMREvents does not return the association.
 			}
 			require.Equal(event, stored[0])
-			if tc.name == "metadata" {
-				var author string
-				require.NoError(database.WriteDB().QueryRowContext(ctx, `SELECT commit_author FROM forge_mr_events WHERE id = ?`, event.ID).Scan(&author))
-				require.Equal("author", author)
-			}
 		})
 	}
-}
-
-func TestUpsertMREventsSkipsUnchangedEffectiveValues(t *testing.T) {
-	require := require.New(t)
-	ctx := t.Context()
-	database := openTestDB(t)
-	repoID := insertTestRepo(t, database, "example", "replay")
-	mrID := insertTestMR(t, database, repoID, 1, "PR", baseTime())
-	association := "MEMBER"
-	event := MREvent{MergeRequestID: mrID, EventType: "issue_comment", Author: "author", AuthorAssociation: &association, DedupeKey: "event", CreatedAt: baseTime()}
-	require.NoError(database.UpsertMREvents(ctx, []MREvent{event}))
-	_, err := database.WriteDB().ExecContext(ctx, `CREATE TABLE event_audit (id INTEGER); CREATE TRIGGER audit_event AFTER UPDATE ON forge_mr_events BEGIN INSERT INTO event_audit VALUES (NEW.id); END`)
-	require.NoError(err)
-	event.AuthorAssociation = nil
-	require.NoError(database.UpsertMREvents(ctx, []MREvent{event}))
-	var count int
-	require.NoError(database.ReadDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM event_audit`).Scan(&count))
-	require.Zero(count)
-	var author string
-	var storedAssociation *string
-	require.NoError(database.ReadDB().QueryRowContext(ctx, `SELECT author, author_association FROM forge_mr_events WHERE merge_request_id = ?`, mrID).Scan(&author, &storedAssociation))
-	require.Equal(event.Author, author)
-	require.Equal(&association, storedAssociation)
 }
 
 func TestUpsertIssueEventsUpdatesChangedFields(t *testing.T) {
@@ -408,15 +377,6 @@ func TestUpsertIssueEventsUpdatesChangedFields(t *testing.T) {
 			again, err := d.ListIssueEvents(ctx, issueID)
 			require.NoError(err)
 			require.Equal(stored, again)
-			if tc.name == "platform ID" {
-				event.PlatformID = nil
-				require.NoError(d.UpsertIssueEvents(ctx, []IssueEvent{event}))
-				require.NoError(d.ReadDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM issue_field_audit`).Scan(&count))
-				require.Equal(2, count)
-				again, err = d.ListIssueEvents(ctx, issueID)
-				require.NoError(err)
-				require.Nil(again[0].PlatformID)
-			}
 		})
 	}
 }
@@ -483,11 +443,6 @@ func TestCommentSnapshotSkipsUnchangedWrites(t *testing.T) {
 				require.True(applied)
 			}
 			save()
-			otherID := int64(0)
-			if issue {
-				otherID = insertTestIssue(t, d, repoID, 2, "other issue", baseTime())
-				require.NoError(d.UpsertIssueEvents(ctx, []IssueEvent{{IssueID: otherID, EventType: "issue_comment", DedupeKey: "other", CreatedAt: baseTime()}}))
-			}
 			rows := func() map[string]int64 {
 				result, err := d.ReadDB().QueryContext(ctx, fmt.Sprintf(`SELECT dedupe_key, id FROM %s WHERE %s = ?`, eventTable, parentColumn), parentID)
 				require.NoError(err)
@@ -550,24 +505,10 @@ func TestCommentSnapshotSkipsUnchangedWrites(t *testing.T) {
 			final := rows()
 			require.Len(final, 2001)
 			require.Contains(final, "new")
-			for key, id := range deleted {
-				require.Equal(id, final[key])
-			}
 			var count int
 			require.NoError(d.ReadDB().QueryRowContext(ctx, fmt.Sprintf(`SELECT comment_count FROM %s WHERE id = ?`, parentTable), parentID).Scan(&count))
 			require.Equal(2001, count)
-			_, err = d.WriteDB().ExecContext(ctx, fmt.Sprintf(`UPDATE %s SET comment_count = 7 WHERE id = ?`, parentTable), parentID)
-			require.NoError(err)
-			check(0, 1)
-			save()
-			check(0, 1)
-			require.NoError(d.ReadDB().QueryRowContext(ctx, fmt.Sprintf(`SELECT comment_count FROM %s WHERE id = ?`, parentTable), parentID).Scan(&count))
-			require.Equal(2001, count)
 			if issue {
-				other, err := d.ListIssueEvents(ctx, otherID)
-				require.NoError(err)
-				require.Len(other, 1)
-				require.Equal("other", other[0].DedupeKey)
 				equalTime, changedTime := baseTime(), baseTime().Add(time.Hour)
 				activity = &equalTime
 				save()

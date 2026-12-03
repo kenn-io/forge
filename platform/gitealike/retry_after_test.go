@@ -70,16 +70,10 @@ func TestRetryAfterTransportStopsAfterMaxRetries(t *testing.T) {
 	assert.Equal(t, int32(retryAfterMaxRetries+1), requests.Load())
 }
 
-type retryAfterRoundTripFunc func(*http.Request) (*http.Response, error)
-
-func (f retryAfterRoundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
-	return f(req)
-}
-
 func TestRetryAfterTransportReturns429WhenWaitOutlastsDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var requests atomic.Int32
-		base := retryAfterRoundTripFunc(func(*http.Request) (*http.Response, error) {
+		base := roundTripperFunc(func(*http.Request) (*http.Response, error) {
 			requests.Add(1)
 			return &http.Response{
 				StatusCode: http.StatusTooManyRequests,
@@ -120,7 +114,7 @@ func TestRetryAfterTransportStopsWaitingWhenCanceled(t *testing.T) {
 		var requests atomic.Int32
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		base := retryAfterRoundTripFunc(func(*http.Request) (*http.Response, error) {
+		base := roundTripperFunc(func(*http.Request) (*http.Response, error) {
 			requests.Add(1)
 			return &http.Response{
 				StatusCode: http.StatusTooManyRequests,

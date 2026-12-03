@@ -11,7 +11,7 @@ import (
 	"go.kenn.io/forge/internal/testutil/reposeed"
 )
 
-func TestDetailQueueIgnoresUntrackedOpenItemVolume(t *testing.T) {
+func TestDetailQueueIgnoresUntrackedOpenItems(t *testing.T) {
 	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)

@@ -1237,6 +1237,7 @@ peer_timeout = "50ms"
 `, &serverfake.MockGH{})
 	var (
 		hubDeadline    time.Time
+		hubRemaining   time.Duration
 		hasHubDeadline bool
 		hubErr         error
 	)
@@ -1245,6 +1246,9 @@ peer_timeout = "50ms"
 			ctx context.Context, _ federationauth.Scope, _ *http.Request,
 		) (*http.Response, error) {
 			hubDeadline, hasHubDeadline = ctx.Deadline()
+			if hasHubDeadline {
+				hubRemaining = time.Until(hubDeadline)
+			}
 			<-ctx.Done()
 			hubErr = ctx.Err()
 			return nil, hubErr
@@ -1263,6 +1267,8 @@ peer_timeout = "50ms"
 	require.True(hasHubDeadline, "hub settings load must carry a peer timeout deadline")
 	assert.True(hubDeadline.Before(callerDeadline),
 		"a committed spoke-local save must not wait on the hub past the peer timeout")
+	assert.LessOrEqual(hubRemaining, 50*time.Millisecond,
+		"hub settings load budget must match peer_timeout")
 	require.ErrorIs(hubErr, context.DeadlineExceeded)
 	require.NoError(callerContext.Err())
 	assert.True(output.Body.Workspaces.AutoAssignOnCreate)

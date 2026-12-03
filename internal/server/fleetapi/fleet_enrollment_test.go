@@ -1172,8 +1172,6 @@ func scopeSetForEnrollmentTest(scopes []federationauth.Scope) map[federationauth
 }
 
 func TestSpokeEnrollmentRevocationStopsAtPeerTimeout(t *testing.T) {
-	require := require.New(t)
-	assert := assert.New(t)
 	const peerTimeout = 5 * time.Second
 	hub := newEnrollmentHandlerFixture(t, enrollmentHubID, func(deps *Deps) {
 		deps.FederationHTTPClient = &http.Client{
@@ -1184,11 +1182,13 @@ func TestSpokeEnrollmentRevocationStopsAtPeerTimeout(t *testing.T) {
 		}
 		deps.Config.Fleet.PeerTimeout = peerTimeout.String()
 	})
-	require.NoError(hub.credentials.StoreOutbound(
+	require.NoError(t, hub.credentials.StoreOutbound(
 		enrollmentNodeID, "hub-calls-spoke-token", federationauth.HubToSpokeScopes(),
 	))
 
 	synctest.Test(t, func(t *testing.T) {
+		require := require.New(t)
+		assert := assert.New(t)
 		callerContext, cancelCaller := context.WithTimeout(t.Context(), time.Minute)
 		defer cancelCaller()
 		started := time.Now()

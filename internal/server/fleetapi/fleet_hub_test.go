@@ -413,12 +413,16 @@ func TestSpokeFallsBackToAggregateProviderStateWhenPullFails(t *testing.T) {
 		MRState: new("merged"),
 	})
 	var (
-		pullDeadline time.Time
-		hasDeadline  bool
-		pullErr      error
+		pullDeadline  time.Time
+		pullRemaining time.Duration
+		hasDeadline   bool
+		pullErr       error
 	)
 	stalledPull := func(ctx context.Context, _ []fleet.RawWorkspace) ([]fleet.RawWorkspace, error) {
 		pullDeadline, hasDeadline = ctx.Deadline()
+		if hasDeadline {
+			pullRemaining = time.Until(pullDeadline)
+		}
 		<-ctx.Done()
 		pullErr = ctx.Err()
 		return nil, pullErr
@@ -432,6 +436,8 @@ func TestSpokeFallsBackToAggregateProviderStateWhenPullFails(t *testing.T) {
 	require.NoError(err)
 	require.True(hasDeadline, "a stalled pull must carry a snapshot budget deadline")
 	assert.True(pullDeadline.Before(callerDeadline), "a stalled pull must stay within the snapshot budget")
+	assert.LessOrEqual(pullRemaining, 100*time.Millisecond,
+		"a stalled pull budget must not exceed 2x peer_timeout")
 	require.ErrorIs(pullErr, context.DeadlineExceeded)
 	require.NoError(callerCtx.Err())
 	assert.False(snapshot.AggregateIncomplete)

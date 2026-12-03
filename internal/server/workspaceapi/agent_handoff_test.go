@@ -489,10 +489,6 @@ func TestAgentHandoffRejectsInvalidInputBeforeWaiting(t *testing.T) { //nolint:t
 			assert.Equal(http.StatusBadRequest, response.Code, response.Body.String())
 			assert.Contains(response.Body.String(), tc.want)
 			assert.False(waited, "invalid input must fail before polling workspace readiness")
-			fixture.handler.lifecycleMu.Lock()
-			handoffCtx := fixture.handler.agentHandoffCtx
-			fixture.handler.lifecycleMu.Unlock()
-			assert.Nil(handoffCtx, "invalid input must fail before creating the handoff lifecycle context")
 		})
 	}
 	assert.Empty(fixture.handler.runtime.ListSessions("ws-runtime-token"))

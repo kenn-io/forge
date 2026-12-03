@@ -4279,8 +4279,6 @@ func TestCleanupSkipsReplacedWorktreeFromWrongRepo(t *testing.T) {
 
 func TestFailSetupUsesSinglePersistenceBudget(t *testing.T) {
 	t.Parallel()
-	assert := assert.New(t)
-	require := require.New(t)
 	d := openTestDB(t)
 	wtDir := t.TempDir()
 
@@ -4293,14 +4291,16 @@ func TestFailSetupUsesSinglePersistenceBudget(t *testing.T) {
 	ws, err := mgr.Create(
 		t.Context(), "github", "github.com", "acme", "widget", 42,
 	)
-	require.NoError(err)
-	require.NotNil(ws)
+	require.NoError(t, err)
+	require.NotNil(t, ws)
 
 	tx, err := d.WriteDB().BeginTx(t.Context(), nil)
-	require.NoError(err)
+	require.NoError(t, err)
 	t.Cleanup(func() { _ = tx.Rollback() })
 
 	synctest.Test(t, func(t *testing.T) {
+		assert := assert.New(t)
+		require := require.New(t)
 		start := time.Now()
 		err = mgr.failSetup(
 			t.Context(),
@@ -4317,8 +4317,6 @@ func TestFailSetupUsesSinglePersistenceBudget(t *testing.T) {
 
 func TestFailSetupRespectsParentDeadline(t *testing.T) {
 	t.Parallel()
-	assert := assert.New(t)
-	require := require.New(t)
 	d := openTestDB(t)
 	wtDir := t.TempDir()
 
@@ -4331,14 +4329,16 @@ func TestFailSetupRespectsParentDeadline(t *testing.T) {
 	ws, err := mgr.Create(
 		t.Context(), "github", "github.com", "acme", "widget", 42,
 	)
-	require.NoError(err)
-	require.NotNil(ws)
+	require.NoError(t, err)
+	require.NotNil(t, ws)
 
 	tx, err := d.WriteDB().BeginTx(t.Context(), nil)
-	require.NoError(err)
+	require.NoError(t, err)
 	t.Cleanup(func() { _ = tx.Rollback() })
 
 	synctest.Test(t, func(t *testing.T) {
+		assert := assert.New(t)
+		require := require.New(t)
 		parentBudget := time.Second
 		require.Less(parentBudget, workspacePersistTimeout)
 		parent, cancel := context.WithTimeout(t.Context(), parentBudget)

@@ -136,7 +136,10 @@ type ACP struct {
 	// marks a command that went to the background. agentTurn is a turn the
 	// agent started itself, which only an agent that reportsTurnCost can end.
 	// See acp_background.go.
-	terminals       map[string]bool
+	terminals map[string]bool
+	// stepsCalls holds agy update_steps calls that have not finished; see
+	// acp_antigravity.go.
+	stepsCalls      map[string]bool
 	agentTurn       bool
 	reportsTurnCost bool
 	// takeoverPending records a turn the agent started after a steer that

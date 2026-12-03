@@ -156,12 +156,6 @@ function startTeamLookup(
         );
       },
       { concurrency: 4 },
-    ).pipe(
-      Effect.ensuring(
-        Effect.sync(() => {
-          for (const team of toFetch) inFlight.delete(searchTeamKey(team));
-        }),
-      ),
     ),
     {
       operation: "list GitHub team members",

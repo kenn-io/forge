@@ -526,3 +526,52 @@ func TestPruneUnconfiguredGitHubTeamCacheBlocksInFlightRestore(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, syncedAt)
 }
+
+func TestAirplaneModeGitHubTeamLookupsDistinguishUncachedFromCached(t *testing.T) {
+	t.Parallel()
+
+	database := dbtest.Open(t)
+	now := time.Date(2026, 4, 15, 10, 0, 0, 0, time.UTC)
+	nowFn := func() time.Time { return now }
+
+	onlineFixture := &teamFixture{
+		members:    map[string][]*gh.User{"payments": {{Login: new("alice")}}},
+		orgMembers: []*gh.User{{Login: new("alice")}},
+	}
+	personalFixture := &teamFixture{err: platform.ErrNotFound}
+	syncer := ghclient.NewSyncer(map[string]ghclient.Client{
+		"github.com":     onlineFixture,
+		"personal.local": personalFixture,
+	}, database, nil, nil, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+
+	cfg := &config.Config{
+		AirplaneMode: true,
+		Repos: []config.Repo{
+			{Owner: "acme", Name: "widget"},
+			{Owner: "solo", Name: "notes", PlatformHost: "personal.local"},
+		},
+	}
+	h := &Handlers{Cfg: &cfg, CfgMu: &sync.Mutex{}, Db: database, Now: &nowFn, Syncer: &syncer}
+
+	// Uncached configured org/team lookups must fail in airplane mode instead of treating missing data as empty.
+	require.Error(t, h.EnsureSearchTeamsCached(t.Context(), "@acme"))
+	require.Error(t, h.EnsureSearchTeamsCached(t.Context(), "!@acme"))
+	require.Error(t, h.EnsureSearchTeamsCached(t.Context(), "@acme/payments"))
+	require.Error(t, h.EnsureSearchTeamsCached(t.Context(), "!@acme/payments"))
+	require.Zero(t, onlineFixture.calls)
+
+	// Populate the cache while online (including a confirmed empty 404 personal account).
+	cfg.AirplaneMode = false
+	require.NoError(t, h.EnsureSearchTeamsCached(t.Context(), "@acme @acme/payments @solo"))
+	callsOnline := onlineFixture.calls
+
+	// Re-enable airplane mode well past the TTL: stale cached rosters and confirmed empty rosters still succeed offline.
+	cfg.AirplaneMode = true
+	now = now.Add(24 * time.Hour)
+	require.NoError(t, h.EnsureSearchTeamsCached(t.Context(), "@acme !@acme @acme/payments !@acme/payments @solo"))
+	require.Equal(t, callsOnline, onlineFixture.calls)
+
+	// A team in the cached org catalog whose members were never fetched still fails offline.
+	require.Error(t, h.EnsureSearchTeamsCached(t.Context(), "@acme/alpha"))
+}

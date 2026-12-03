@@ -296,4 +296,64 @@ describe("github-team-members store", () => {
       await Effect.runPromise(runtime.disposeEffect);
     }
   });
+
+  it("keeps a newer retry inFlight when an earlier multi-team batch finishes", async () => {
+    let resolveB: (() => void) | undefined;
+    let resolveARetry: (() => void) | undefined;
+    let aCalls = 0;
+    const listGithubTeamMembers = vi.fn(async ({ slug }: { slug: string }) => {
+      if (slug === "alpha") {
+        aCalls += 1;
+        if (aCalls === 1) throw new Error("first alpha failure");
+        await new Promise<void>((resolve) => {
+          resolveARetry = resolve;
+        });
+        return { members: [{ platform_host: "github.com", login: "alice" }] };
+      }
+      await new Promise<void>((resolve) => {
+        resolveB = resolve;
+      });
+      return { members: [{ platform_host: "github.com", login: "bob" }] };
+    });
+    const runtime = makeTestRuntime(listGithubTeamMembers);
+    const teamA = { org: "acme", slug: "alpha" };
+    const teamB = { org: "acme", slug: "beta" };
+    try {
+      // Batch 1 starts A and B; A fails immediately while B stays pending.
+      syncSearchTeamMembers(runtime, [teamA, teamB], { debounce: false });
+      await vi.waitFor(() => {
+        expect(aCalls).toBe(1);
+        expect(getSearchTeamLookupStatus([teamA]).error).not.toBeNull();
+      });
+
+      // Batch 2 starts a retry for A while B from batch 1 is still pending.
+      syncSearchTeamMembers(runtime, [teamA, teamB], { debounce: false });
+      await vi.waitFor(() => {
+        expect(aCalls).toBe(2);
+      });
+
+      // Finishing B ends batch 1; its cleanup must not clear A's active retry marker.
+      resolveB?.();
+      await vi.waitFor(() => {
+        expect(getCachedGitHubTeamMembers(teamB)).toEqual({
+          members: [{ platform_host: "github.com", login: "bob" }],
+          incomplete: false,
+        });
+      });
+
+      // Syncing again while A's retry is still pending must not start a duplicate 3rd call for A.
+      syncSearchTeamMembers(runtime, [teamA, teamB], { debounce: false });
+      expect(aCalls).toBe(2);
+
+      resolveARetry?.();
+      await vi.waitFor(() => {
+        expect(getCachedGitHubTeamMembers(teamA)).toEqual({
+          members: [{ platform_host: "github.com", login: "alice" }],
+          incomplete: false,
+        });
+      });
+    } finally {
+      await Effect.runPromise(runtime.disposeEffect);
+    }
+  });
 });

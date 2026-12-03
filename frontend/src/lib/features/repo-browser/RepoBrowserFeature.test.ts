@@ -758,8 +758,8 @@ describe("RepoBrowserFeature", () => {
       resolveRefs = resolve;
     });
     const base = testClient();
-    const client = {
-      GET: vi.fn((path: string, options?: TestGetOptions) => {
+    const client: TestClient = {
+      GET: vi.fn<RouteMethod>((path, options) => {
         const url = testURL(path, options);
         if (url === "/repo/github/acme/widgets/browser/refs?repo_path=acme%2Fwidgets") {
           return refsPromise;
@@ -811,9 +811,9 @@ describe("RepoBrowserFeature", () => {
         ) {
           return Promise.resolve(lastChangedResponse(commitSha));
         }
-        return (base.GET as unknown as (p: string, o?: TestGetOptions) => Promise<unknown>)(path, options);
+        return base.GET(path, options);
       }),
-    } as unknown as GeneratedClient;
+    };
     const onRouteChange = vi.fn();
     render(RepoBrowserFeature, {
       props: {
@@ -861,8 +861,8 @@ describe("RepoBrowserFeature", () => {
     const commitSha = "1234567890abcdef1234567890abcdef12345678";
     let failRefs = true;
     const base = testClient();
-    const client = {
-      GET: vi.fn((path: string, options?: TestGetOptions) => {
+    const client: TestClient = {
+      GET: vi.fn<RouteMethod>((path, options) => {
         const url = testURL(path, options);
         if (url === "/repo/github/acme/widgets/browser/refs?repo_path=acme%2Fwidgets") {
           if (failRefs) {
@@ -927,9 +927,9 @@ describe("RepoBrowserFeature", () => {
         ) {
           return Promise.resolve(lastChangedResponse(commitSha));
         }
-        return (base.GET as unknown as (p: string, o?: TestGetOptions) => Promise<unknown>)(path, options);
+        return base.GET(path, options);
       }),
-    } as unknown as GeneratedClient;
+    };
     render(RepoBrowserFeature, {
       props: {
         client,

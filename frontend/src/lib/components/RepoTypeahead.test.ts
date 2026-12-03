@@ -1465,6 +1465,7 @@ describe("RepoTypeahead", () => {
         is_glob: false,
         matched_repo_count: 1,
         hidden_from_ui: false,
+        issue_pr_references: false,
       },
     ]);
     render(RepoTypeahead, { props: { selected: undefined, onchange: vi.fn() } });
@@ -1487,6 +1488,7 @@ describe("RepoTypeahead", () => {
         is_glob: false,
         matched_repo_count: 1,
         hidden_from_ui: false,
+        issue_pr_references: false,
       },
       {
         provider: "github",
@@ -1497,6 +1499,7 @@ describe("RepoTypeahead", () => {
         is_glob: true,
         matched_repo_count: 2,
         hidden_from_ui: false,
+        issue_pr_references: false,
       },
     ]);
     let resolveCatalog!: (value: unknown) => void;
@@ -1562,6 +1565,7 @@ describe("RepoTypeahead", () => {
         is_glob: true,
         matched_repo_count: 2,
         hidden_from_ui: false,
+        issue_pr_references: false,
       },
     ]);
     getRepos.mockImplementation(async (path: string) => {
@@ -1622,6 +1626,7 @@ describe("RepoTypeahead", () => {
         is_glob: false,
         matched_repo_count: 1,
         hidden_from_ui: false,
+        issue_pr_references: false,
       },
       {
         provider: "github",
@@ -1633,6 +1638,7 @@ describe("RepoTypeahead", () => {
         is_glob: false,
         matched_repo_count: 1,
         hidden_from_ui: false,
+        issue_pr_references: false,
       },
     ]);
     settingsStore.setRepoPresets([{ name: "Backend", repos: [presetRepo("acme/api", 1101)] }]);

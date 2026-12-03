@@ -157,16 +157,12 @@ func (s *Server) WriteCredentialGateForRepo(repo db.Repo) operationapi.WriteCred
 				func() operationapi.WriteCredentialGate {
 					// The probe is shared by every waiting request, so no one
 					// request may cancel it, but it must not hold shutdown.
-					parent := s.streamCtx
-					if parent == nil {
-						parent = context.Background()
-					}
 					ctx, cancel := context.WithTimeout(
-						parent, operationapi.WriteCredentialProbeTimeout,
+						s.streamCtx, operationapi.WriteCredentialProbeTimeout,
 					)
 					defer cancel()
 					return operationapi.WriteCredentialProbeGate(
-						parent, httpapi.ProviderHost(repo),
+						s.streamCtx, httpapi.ProviderHost(repo),
 						s.syncer.ProbeWriteCredentialForRepo(ctx, ref),
 					)
 				},

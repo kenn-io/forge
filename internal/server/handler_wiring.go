@@ -1,6 +1,8 @@
 package server
 
 import (
+	"context"
+
 	roborevclient "go.kenn.io/forge/internal/apiclient/roborev"
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/server/activityapi"
@@ -288,8 +290,12 @@ func (s *Server) wireHandlers() {
 	s.syncevents.RunBackground = s.streamapi.RunBackground
 }
 
-// wiredServer wires a hub built outside newServer, such as in tests.
+// wiredServer wires a hub built outside newServer, such as in tests. Such a
+// hub never shuts down, so its stop context never ends.
 func wiredServer(s *Server) *Server {
+	if s.streamCtx == nil {
+		s.streamCtx = context.Background()
+	}
 	s.wireHandlers()
 	return s
 }

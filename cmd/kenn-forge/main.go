@@ -1386,7 +1386,7 @@ func resolveProviderRepos(
 		}
 		if cfg.AirplaneMode || err != nil {
 			if err != nil {
-				ghclient.EarlierBackgroundPause(pauseUntil, raw, err)
+				ghclient.EarlierBackgroundPause(pauseUntil, err)
 				slog.Warn("resolve configured repo", "err", err)
 			}
 			if raw.HasNameGlob() {

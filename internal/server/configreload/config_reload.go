@@ -938,7 +938,7 @@ func (s *Handlers) resolveReposForReload(
 			resolveCtx, (*s.Syncer).SyncRegistry(), raw,
 		)
 		if err != nil {
-			ghclient.EarlierBackgroundPause(pauseUntil, raw, err)
+			ghclient.EarlierBackgroundPause(pauseUntil, err)
 			// Preserve cached references when resolution fails. Only
 			// unpinned entries may fall back to an unverified route.
 			slog.Warn(
@@ -962,13 +962,11 @@ func (s *Handlers) scheduleReloadPauseRetry(until time.Time) {
 	}
 	s.retryMu.Lock()
 	defer s.retryMu.Unlock()
-	if !s.retryAt.IsZero() && !until.Before(s.retryAt) {
+	if !s.retryAt.IsZero() {
 		return
 	}
 	s.retryAt = until
-	if !s.RunBackground(func(ctx context.Context) { s.retryReposAfterPause(ctx, until) }) {
-		s.retryAt = time.Time{}
-	}
+	s.RunBackground(func(ctx context.Context) { s.retryReposAfterPause(ctx, until) })
 }
 
 func (s *Handlers) retryReposAfterPause(ctx context.Context, until time.Time) {
@@ -980,10 +978,6 @@ func (s *Handlers) retryReposAfterPause(ctx context.Context, until time.Time) {
 	case <-timer.C:
 	}
 	s.retryMu.Lock()
-	if !s.retryAt.Equal(until) {
-		s.retryMu.Unlock()
-		return
-	}
 	s.retryAt = time.Time{}
 	s.retryMu.Unlock()
 	var next time.Time

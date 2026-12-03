@@ -13,8 +13,8 @@ import (
 )
 
 // EarlierBackgroundPause records the next discovery retry deadline.
-func EarlierBackgroundPause(until *time.Time, raw config.Repo, err error) {
-	if providerErr, ok := errors.AsType[*platform.Error](err); (raw.HasNameGlob() || !raw.RepositoryKey().IsZero()) && errors.Is(err, platform.ErrBackgroundPaused) && ok && providerErr.ResetAt != nil && (until.IsZero() || providerErr.ResetAt.Before(*until)) {
+func EarlierBackgroundPause(until *time.Time, err error) {
+	if providerErr, ok := errors.AsType[*platform.Error](err); errors.Is(err, platform.ErrBackgroundPaused) && ok && providerErr.ResetAt != nil && (until.IsZero() || providerErr.ResetAt.Before(*until)) {
 		*until = *providerErr.ResetAt
 	}
 }

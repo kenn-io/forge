@@ -106,6 +106,20 @@ describe("defaultActions", () => {
     window.history.replaceState(null, "", "/");
   });
 
+  it.each([
+    ["go.next", "selectNextPR"],
+    ["go.prev", "selectPrevPR"],
+  ])("%s updates the route after the store finishes moving", (id, method) => {
+    window.history.replaceState(null, "", "/pulls");
+    const move = vi.fn();
+    setStoreInstances(() => ({ pulls: { [method]: move, getSelectedPR: () => selected } }) as never);
+    command(id!).handler(ctx("pulls"));
+    expect(locationPath()).toBe("/pulls");
+    expect(move).toHaveBeenCalledOnce();
+    move.mock.calls[0]![0]();
+    expect(locationPath()).toContain("/pulls/");
+  });
+
   it("keeps the Pull requests list command palette-only", () => {
     window.history.replaceState(null, "", "/issues");
     const action = command("nav.pulls.list");

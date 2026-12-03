@@ -524,6 +524,35 @@ type hubStackMemberResponse struct {
 func (s *HubProviderSource) ListPulls(
 	ctx context.Context, query pullapi.ListQuery,
 ) ([]pullapi.MergeRequestResponse, error) {
+	return s.listPullsPaged(ctx, query)
+}
+
+// listPullsPaged reads hub pulls in bounded pages, keeping every filter and
+// the initial offset, until the requested limit (or all rows if zero) is met.
+func (s *HubProviderSource) listPullsPaged(
+	ctx context.Context, query pullapi.ListQuery,
+) ([]pullapi.MergeRequestResponse, error) {
+	var rows []pullapi.MergeRequestResponse
+	const pageSize = 200
+	limit := query.Limit
+	for {
+		query.Limit = pageSize
+		if limit > 0 {
+			query.Limit = min(pageSize, limit-len(rows))
+		}
+		page, err := s.listPullsPage(ctx, query)
+		if err != nil {
+			return nil, err
+		}
+		rows = append(rows, page...)
+		if len(page) < query.Limit || (limit > 0 && len(rows) >= limit) {
+			return rows, nil
+		}
+		query.Offset += len(page)
+	}
+}
+
+func (s *HubProviderSource) listPullsPage(ctx context.Context, query pullapi.ListQuery) ([]pullapi.MergeRequestResponse, error) {
 	var rows []pullapi.MergeRequestResponse
 	httpRequest, err := generated.NewListPullsRequest(ctx, "/api/v1", &generated.ListPullsRequestOptions{Query: &generated.ListPullsQuery{Numbers: query.Numbers, Attributes: optionalProviderQuery(query.Attributes), Repo: optionalProviderQuery(query.Repo), State: optionalProviderQuery(query.State), Starred: optionalProviderQuery(query.Starred), InvolvesMe: optionalProviderQuery(query.InvolvesMe), Unassigned: optionalProviderQuery(query.Unassigned), NotInvolvesMe: optionalProviderQuery(query.NotInvolvesMe), Assigned: optionalProviderQuery(query.Assigned), Q: optionalProviderQuery(query.Text), TitleContains: optionalProviderQuery(query.TitleContains), Semantic: optionalProviderQuery(query.Semantic), Label: optionalProviderQuery(query.Label), Labels: query.Labels, ExcludeLabels: query.ExcludeLabels, Limit: optionalProviderQuery(int64(query.Limit)), Offset: optionalProviderQuery(int64(query.Offset))}})
 	if err != nil {

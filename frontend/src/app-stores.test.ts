@@ -288,6 +288,8 @@ function compose(options: Omit<AppStoreOptions, "runtime"> = {}) {
 }
 
 describe("issue PR-reference capability", () => {
+  const selectedRepo = "gitlab|gitlab.example.com/acme/backend";
+
   it("stays available when a capable provider-host is configured outside the selected repository scope", () => {
     configuredRepos = [
       {
@@ -303,14 +305,16 @@ describe("issue PR-reference capability", () => {
       },
     ];
 
-    compose();
+    compose({ hostState: { getGlobalRepo: () => selectedRepo } });
 
+    expect(captured.issuesOptions?.getGlobalRepo?.()).toBe(selectedRepo);
     expect(captured.issuesOptions?.supportsIssuePRReferences?.()).toBe(true);
   });
 
   it("is unavailable only when no configured provider-host supplies reference edges", () => {
-    compose();
+    compose({ hostState: { getGlobalRepo: () => selectedRepo } });
 
+    expect(captured.issuesOptions?.getGlobalRepo?.()).toBe(selectedRepo);
     expect(captured.issuesOptions?.supportsIssuePRReferences?.()).toBe(false);
   });
 });

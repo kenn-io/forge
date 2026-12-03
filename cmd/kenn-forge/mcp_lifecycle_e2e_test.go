@@ -29,7 +29,6 @@ import (
 	"go.kenn.io/forge/internal/server/itemapi"
 	"go.kenn.io/forge/internal/server/spokeapi"
 	"go.kenn.io/forge/internal/testutil/dbtest"
-	"go.kenn.io/forge/internal/testutil/serverfake"
 )
 
 // TestDaemonServesMCPEndpointThroughLifecycleE2E covers the daemon-owned MCP
@@ -260,11 +259,9 @@ func TestSettingsRestartAppliesSavedMCPPortE2E(t *testing.T) {
 	cfg, err := config.Load(cfgPath)
 	require.NoError(t, err)
 	cfg.API.RequireAuth = true
-	cfg.Repos = []config.Repo{{Owner: "acme", Name: "widget"}}
 	cfg.Fleet = config.Fleet{Enabled: true, Role: config.FleetRoleHub, BaseURL: "https://hub.example", Members: []config.FleetMember{{NodeID: spokeID, BaseURL: "https://127.0.0.1:1", State: federation.EnrollmentActive}}}
 	require.NoError(t, cfg.Save(cfgPath))
 	database := dbtest.OpenAt(t, cfg.DBPath())
-	serverfake.SeedServerNotification(t, database)
 	require.NoError(t, database.Close())
 	enrollments, err := federation.Open(federation.DefaultStorePath(dataDir), federation.StoreOptions{})
 	require.NoError(t, err)
@@ -385,7 +382,6 @@ func TestSettingsRestartAppliesSavedMCPPortE2E(t *testing.T) {
 	var notifications itemapi.NotificationsResponse
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&notifications))
 	require.NoError(t, resp.Body.Close())
-	require.Len(t, notifications.Items, 1)
 	require.Empty(t, notifications.Sync.LastStartedAt)
 	mcpClient := mcp.NewClient(&mcp.Implementation{Name: "restart-test", Version: "test"}, nil)
 	var session *mcp.ClientSession

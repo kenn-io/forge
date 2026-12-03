@@ -1479,7 +1479,7 @@ func TestActivitySavePreservesAndRejectsConflictingRetention(t *testing.T) {
 	require.Equal(t, 180, srv.cfg.Activity.DefaultBranchRetentionDays)
 }
 
-func TestSettingsCadenceNotificationsAndWorkspaceDefaults(t *testing.T) {
+func TestSettingsCadenceAndNotifications(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	cases := []struct {
 		name  string

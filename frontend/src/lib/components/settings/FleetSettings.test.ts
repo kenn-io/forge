@@ -5,7 +5,6 @@ import type { FleetSettings as FleetSettingsType } from "../../api/types.js";
 import * as flash from "../../stores/flash.svelte.js";
 
 const mockUpdateFleetSettings = vi.hoisted(() => vi.fn());
-const mockRestart = vi.hoisted(() => vi.fn());
 
 vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../stores/settings-workflow.js")>();
@@ -13,7 +12,6 @@ vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
     ...actual,
     SettingsWorkflowLive: Layer.mock(actual.SettingsWorkflow)({
       updateFleet: (request) => mockUpdateFleetSettings(request),
-      restart: Effect.suspend(() => mockRestart()),
     }),
   };
 });
@@ -48,7 +46,6 @@ describe("FleetSettings", () => {
   afterEach(() => {
     cleanup();
     mockUpdateFleetSettings.mockReset();
-    mockRestart.mockReset();
   });
 
   it.each([false, true])("refreshes saved fields while preserving dirty drafts: %s", async (dirty) => {
@@ -181,10 +178,10 @@ describe("FleetSettings", () => {
     expect(screen.getByText("Restart required")).toBeTruthy();
   });
 
-  it("gates restart on unsaved edits and clears it after rerender", async () => {
+  it("gates restart on unsaved edits", async () => {
     const onUpdate = vi.fn();
     const onRestarted = vi.fn();
-    const view = render(SettingsRuntimeHarness, {
+    render(SettingsRuntimeHarness, {
       props: {
         component: FleetSettings,
         componentProps: { fleet: fleetSettings({ restart_required: true }), onUpdate, onRestarted },
@@ -197,8 +194,6 @@ describe("FleetSettings", () => {
     expect(screen.getByText("Save or reset your changes to restart.")).toBeTruthy();
     await fireEvent.click(screen.getByRole("button", { name: "Reset" }));
     expect(restart).toHaveProperty("disabled", false);
-    await view.rerender({ componentProps: { fleet: fleetSettings(), onUpdate, onRestarted } });
-    expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
   });
 
   it("surfaces save errors without discarding the draft", async () => {

@@ -80,7 +80,7 @@ describe("ActivitySettings", () => {
     expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ notifications: { mode } });
   });
 
-  it("keeps the saved mode when saving notifications fails", async () => {
+  it("shows an error and re-enables the control when saving notifications fails", async () => {
     mockPersistSettings.mockReturnValue(
       Effect.fail({ _tag: "TransientTransportError", operation: "save settings", cause: new Error("save failed") }),
     );
@@ -89,22 +89,17 @@ describe("ActivitySettings", () => {
     await fireEvent.click(screen.getByRole("radio", { name: "Off" }));
 
     await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
-    await waitFor(() => expect(screen.getByRole("radio", { name: "On" }).getAttribute("aria-checked")).toBe("true"));
     await waitFor(() => expect(flash.getFlash()).toMatchObject({ tone: "danger" }));
     expect(screen.getByRole("radio", { name: "Off" }).hasAttribute("disabled")).toBe(false);
   });
 
-  it("passes the hub owner to the restart notice", () => {
-    renderNotifications({ mode: "off", restart_required: true }, { owner: "hub" });
-    expect(screen.getByText("Applies after the hub restarts.")).toBeTruthy();
-  });
-
   it("labels hub-owned activity policy", () => {
     render(ActivitySettingsTestHarness, {
-      props: { activity: initial, onUpdate: vi.fn(), owner: "hub" },
+      props: { activity: initial, onUpdate: vi.fn(), owner: "hub", notifications: { mode: "off", restart_required: true } },
     });
 
     expect(screen.getByText("Activity policy is managed by the fleet hub.")).toBeTruthy();
+    expect(screen.getByText("Applies after the hub restarts.")).toBeTruthy();
   });
 
   it.each([

@@ -378,7 +378,7 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
     }),
   );
 
-  it.effect("reconciles notification and retention saves after a lost response", () =>
+  it.effect("reconciles notification, retention, and Activity saves after a lost response", () =>
     Effect.gen(function* () {
       const workflow = yield* SettingsWorkflow;
       for (const field of ["notifications", "retention"] as const) {

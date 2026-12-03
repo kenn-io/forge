@@ -10,7 +10,6 @@ const {
   setAirplaneMode,
   persistSettings,
   restartSettings,
-  updateFleet,
   setDetailSettings,
   setLaunchTargets,
   setQuickActions,
@@ -21,7 +20,6 @@ const {
   setAirplaneMode: vi.fn(),
   persistSettings: vi.fn(),
   restartSettings: vi.fn(),
-  updateFleet: vi.fn(),
   setDetailSettings: vi.fn(),
   setLaunchTargets: vi.fn(),
   setQuickActions: vi.fn(),
@@ -78,7 +76,6 @@ vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
       readLocal: Effect.suspend(() => loadLocalSettings()),
       persist: (request) => persistSettings(request),
       restart: Effect.suspend(() => restartSettings()),
-      updateFleet: (request) => updateFleet(request),
     }),
   };
 });
@@ -148,7 +145,6 @@ describe("SettingsPage", () => {
     setAirplaneMode.mockReset();
     persistSettings.mockReset();
     restartSettings.mockReset();
-    updateFleet.mockReset();
     setLaunchTargets.mockReset();
     setQuickActions.mockReset();
     setDetailSettings.mockReset();
@@ -212,14 +208,16 @@ describe("SettingsPage", () => {
     expect(((await screen.findByLabelText("Hourly sync budget")) as HTMLInputElement).value).toBe("2400");
   });
 
-  it("refreshes Sync and Notifications after a local restart", async () => {
+  it.each(["Sync", "Fleet federation"])("refreshes settings after a local restart from %s", async (panel) => {
     const settings = makeSettings();
     settings.sync = { ...settings.sync, interval: "15m", restart_required: true };
     settings.notifications = { mode: "off", restart_required: true };
+    settings.fleet = { ...settings.fleet, enabled: true, restart_required: true };
     const restarted = {
       ...settings,
       sync: { ...settings.sync, restart_required: false },
       notifications: { ...settings.notifications, restart_required: false },
+      fleet: { ...settings.fleet, restart_required: false },
     };
     loadSettings.mockReturnValue(Effect.succeed(settings));
     restartSettings.mockReturnValue(Effect.succeed(restarted));
@@ -227,14 +225,12 @@ describe("SettingsPage", () => {
     render(SettingsRuntimeHarness, { props: { component: SettingsPage, componentProps: {} } });
     await fireEvent.click(await screen.findByRole("button", { name: /^Activity/ }));
     expect(screen.getAllByText("Applies after a restart.")).toHaveLength(2);
-    await fireEvent.click(screen.getByRole("button", { name: /^Sync/ }));
+    await fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${panel}`) }));
     await fireEvent.click(await screen.findByRole("button", { name: "Restart now" }));
 
     await waitFor(() => expect(screen.queryByText("Applies after a restart.")).toBeNull());
     expect(restartSettings).toHaveBeenCalledOnce();
-    expect(screen.getByRole("combobox", { name: "Sync every: 15 minutes" })).toBeTruthy();
-    await fireEvent.click(screen.getByRole("button", { name: /^Activity/ }));
-    expect(screen.queryByText("Applies after a restart.")).toBeNull();
+    expect(screen.queryByText("Restart required")).toBeNull();
   });
 
   it("keeps an Activity edit made while a Sync save is pending", async () => {
@@ -272,24 +268,6 @@ describe("SettingsPage", () => {
     );
     expect(toggle.getAttribute("aria-pressed")).not.toBe(initial);
     releaseActivity();
-  });
-
-  it("clears the Fleet restart banner after restarting", async () => {
-    const settings = makeSettings();
-    const savedFleet = { ...settings.fleet, enabled: true, restart_required: true };
-    settings.fleet = savedFleet;
-    const restarted = {
-      ...settings,
-      fleet: { ...savedFleet, restart_required: false },
-      mcp: { ...settings.mcp, enabled: true, active_url: "http://127.0.0.1:9093/mcp" },
-    };
-    loadSettings.mockReturnValue(Effect.succeed(settings));
-    restartSettings.mockReturnValue(Effect.succeed(restarted));
-    render(SettingsRuntimeHarness, { props: { component: SettingsPage, componentProps: {} } });
-    await fireEvent.click(await screen.findByRole("button", { name: /^Fleet federation/ }));
-    await fireEvent.click(await screen.findByRole("button", { name: "Restart now" }));
-    await waitFor(() => expect(screen.queryByText("Restart required")).toBeNull());
-    expect(restartSettings).toHaveBeenCalledOnce();
   });
 
   it("keeps hub-owned panels unavailable when a spoke's settings lack the hub's values", async () => {

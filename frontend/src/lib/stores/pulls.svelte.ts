@@ -303,6 +303,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
   let selectedPR = $state<PullSelection | null>(null);
   let selectedWasLoaded = false;
   let activeListParams: PullsParams | undefined;
+  let titleSearchNeeded = $state(false);
   const paging = createListPaging(true);
 
   function persistFilters(): void {
@@ -806,11 +807,28 @@ export function createPullsStore(opts: PullsStoreOptions) {
     if (selection !== null && result.some((pull) => pullMatchesSelection(pull, selection))) selectedWasLoaded = true;
     pulls = reuseUnchanged(pulls, result, (item) => item.ID);
     listCapped = query.limit !== undefined && result.length === query.limit;
+    titleSearchNeeded =
+      listCapped ||
+      (query.limit !== undefined &&
+        (query.attributes
+          ?.split(",")
+          .some((attribute) => attribute === "has_workspace" || attribute === "no_workspace") ??
+          false));
     paging.apply(query, params);
   }
 
   function isLoadingMore(): boolean {
     return paging.isLoadingMore();
+  }
+
+  function searchTitlesEffect(title: string) {
+    const { limit: _limit, offset: _offset, ...query } = listQuery(activeListParams);
+    return executeGeneratedApiRequest("GET /pulls title search", (client, signal) =>
+      client.PullRequestsService.listPulls({ ...query, title_contains: title, limit: 10 }, { signal }),
+    ).pipe(
+      retryIdempotentRead,
+      Effect.map((result) => result ?? []),
+    );
   }
 
   function loadPullsEffect(params: PullsParams | undefined = activeListParams, options?: { submitted?: boolean }) {
@@ -895,6 +913,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
     getFilteredPulls,
     isLoading,
     isListCapped,
+    needsTitleSearch: () => titleSearchNeeded,
     isLoadingMore,
     getMoreRows: () => paging,
     getError,
@@ -938,6 +957,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
     loadMorePulls,
     loadPullsEffect,
     reconcilePullsEffect,
+    searchTitlesEffect,
     fetchSinglePull,
     invalidatePullRefresh,
   };

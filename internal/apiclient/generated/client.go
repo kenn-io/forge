@@ -32953,6 +32953,7 @@ func (c *Client) ListPullsWithResponse(ctx context.Context, options *ListPullsRe
 		"semantic":        {Style: "form", Explode: &[]bool{false}[0]},
 		"starred":         {Style: "form", Explode: &[]bool{false}[0]},
 		"state":           {Style: "form", Explode: &[]bool{false}[0]},
+		"title_contains":  {Style: "form", Explode: &[]bool{false}[0]},
 		"unassigned":      {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
@@ -48521,6 +48522,7 @@ func (c *Client) ListPullsRaw(ctx context.Context, httpClient *http.Client, opti
 		"semantic":        {Style: "form", Explode: &[]bool{false}[0]},
 		"starred":         {Style: "form", Explode: &[]bool{false}[0]},
 		"state":           {Style: "form", Explode: &[]bool{false}[0]},
+		"title_contains":  {Style: "form", Explode: &[]bool{false}[0]},
 		"unassigned":      {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
@@ -56346,6 +56348,7 @@ func NewListPullsRequest(ctx context.Context, baseURL string, options *ListPulls
 		"semantic":        {Style: "form", Explode: &[]bool{false}[0]},
 		"starred":         {Style: "form", Explode: &[]bool{false}[0]},
 		"state":           {Style: "form", Explode: &[]bool{false}[0]},
+		"title_contains":  {Style: "form", Explode: &[]bool{false}[0]},
 		"unassigned":      {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
@@ -63006,6 +63009,9 @@ type ListPullsQuery struct {
 	// Unassigned Only include pull requests with no assignees.
 	Unassigned *bool   `json:"unassigned,omitempty"`
 	Q          *string `json:"q,omitempty"`
+
+	// TitleContains Only include pull requests whose titles contain this text, ignoring case.
+	TitleContains *string `json:"title_contains,omitempty"`
 
 	// Semantic Rank titles, descriptions, and comments by meaning. Requires q and semantic search on the Forge that syncs providers.
 	Semantic *bool  `json:"semantic,omitempty"`

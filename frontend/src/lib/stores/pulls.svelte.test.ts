@@ -78,6 +78,34 @@ function clientWithPulls(data: PullRequest[]): GeneratedClient {
 }
 
 describe("pulls store display order", () => {
+  it("keeps list filters while searching titles from the first page", async () => {
+    const get = vi.fn(async () => []);
+    const store = createPullsStore({
+      client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }),
+      getGlobalRepo: () => "acme/api",
+    });
+    store.setFilterState("closed");
+    store.setAttributeFilters(["has_workspace"]);
+    store.loadPulls({ q: "author:alice", limit: 30, offset: 60 });
+    await vi.waitFor(() => expect(store.isLoading()).toBe(false));
+    await runtime!.runCommand(store.searchTitlesEffect("repair"), {
+      operation: "search pull titles",
+      safeContext: {},
+      onFailure: () => {},
+    }).exit;
+    expect(get).toHaveBeenLastCalledWith(
+      {
+        state: "closed",
+        repo: "acme/api",
+        q: "author:alice",
+        attributes: "has_workspace",
+        title_contains: "repair",
+        limit: 10,
+      },
+      expect.anything(),
+    );
+  });
+
   it.each([
     { state: "closed", attribute: undefined, expected: { state: "closed", limit: 200 } },
     { state: "all", attribute: undefined, expected: { state: "all", limit: 200 } },
@@ -91,6 +119,20 @@ describe("pulls store display order", () => {
     if (attribute !== undefined) store.setAttributeFilters([attribute]);
     await loadPulls(store);
     expect(get).toHaveBeenLastCalledWith(expected, expect.anything());
+  });
+
+  it.each([
+    { state: "closed", attribute: "no_workspace", expected: true },
+    { state: "all", attribute: "has_workspace", expected: true },
+    { state: "open", attribute: "has_workspace", expected: false },
+    { state: "closed", attribute: "draft", expected: false },
+  ] as const)("detects when $state $attribute needs title search", async ({ state, attribute, expected }) => {
+    const store = createPullsStore({ client: clientWithPulls([]) });
+    store.setFilterState(state);
+    store.setAttributeFilters([attribute]);
+    await loadPulls(store);
+    expect(store.isListCapped()).toBe(false);
+    expect(store.needsTitleSearch()).toBe(expected);
   });
 
   it.each(["unloaded", "filtered", "removed"])("navigates from a %s selection in a capped list", async (scenario) => {

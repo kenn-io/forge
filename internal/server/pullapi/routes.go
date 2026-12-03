@@ -51,6 +51,7 @@ type listPullsInput struct {
 	InvolvesMe    bool     `query:"involves_me" doc:"Only include pull requests involving the authenticated viewer."`
 	Unassigned    bool     `query:"unassigned" doc:"Only include pull requests with no assignees."`
 	Q             string   `query:"q"`
+	TitleContains string   `query:"title_contains" doc:"Only include pull requests whose titles contain this text, ignoring case."`
 	Semantic      bool     `query:"semantic" doc:"Rank titles, descriptions, and comments by meaning. Requires q and semantic search on the Forge that syncs providers."`
 	Limit         int      `query:"limit"`
 	Offset        int      `query:"offset"`
@@ -371,7 +372,7 @@ func (s *Handler) listPulls(ctx context.Context, input *listPullsInput) (*listPu
 		Starred: input.Starred, InvolvesMe: input.InvolvesMe, Unassigned: input.Unassigned,
 		NotInvolvesMe: input.NotInvolvesMe, Assigned: input.Assigned, Text: input.Q, Semantic: input.Semantic,
 		Label: input.Label, Labels: input.Labels, ExcludeLabels: input.ExcludeLabels,
-		Attributes: input.Attributes, Limit: input.Limit, Offset: input.Offset,
+		Attributes: input.Attributes, TitleContains: input.TitleContains, Limit: input.Limit, Offset: input.Offset,
 	}
 	var rows []MergeRequestResponse
 	var err error
@@ -463,6 +464,7 @@ func (s *Handler) listPullsRouteCore(
 		Unassigned:        input.Unassigned && !input.Assigned,
 		Assigned:          input.Assigned && !input.Unassigned,
 		Search:            input.Q,
+		TitleContains:     input.TitleContains,
 		Label:             input.Label,
 		Labels:            httpapi.LabelNames(input.Labels),
 		ExcludeLabels:     httpapi.LabelNames(input.ExcludeLabels),

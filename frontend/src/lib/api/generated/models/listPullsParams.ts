@@ -23,6 +23,8 @@ export type ListPullsParams = {
   /** Only include pull requests with no assignees. */
   unassigned?: boolean;
   q?: string;
+  /** Only include pull requests whose titles contain this text, ignoring case. */
+  title_contains?: string;
   /** Rank titles, descriptions, and comments by meaning. Requires q and semantic search on the Forge that syncs providers. */
   semantic?: boolean;
   limit?: number;

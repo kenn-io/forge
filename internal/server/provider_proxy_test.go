@@ -56,6 +56,16 @@ func (f providerPlaneClientFunc) Do(
 	return f(ctx, scope, request)
 }
 
+func TestHubPullTitleFilterForwarding(t *testing.T) {
+	source := &spokeapi.HubProviderSource{Client: providerPlaneClientFunc(func(_ context.Context, scope federationauth.Scope, request *http.Request) (*http.Response, error) {
+		require.Equal(t, federationauth.ScopeProviderRead, scope)
+		require.Equal(t, "repair & test", request.URL.Query().Get("title_contains"))
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`[]`))}, nil
+	})}
+	_, err := source.ListPulls(t.Context(), pullapi.ListQuery{TitleContains: "repair & test"})
+	require.NoError(t, err)
+}
+
 func TestSpokeActivityAuthorsCancelsSnapshotOnHubFailure(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)

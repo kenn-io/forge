@@ -49,7 +49,9 @@ func TestServerShutdownEndsUnroutedWriteCredentialProbe(t *testing.T) {
 	})
 	set.Upsert(splitTestDescriptor(tokenauth.Candidate{Kind: tokenauth.SourceKindGitHubCLI, Host: "github.com"}))
 	srv := New(database, syncer, nil, "/", nil, ServerOptions{TokenSources: set})
-	_, err := reposeed.Seed(t.Context(), database, serverfake.VerifiedGitHubRepoIdentity("github.com", "acme", "widget"))
+	repoID, err := reposeed.Seed(t.Context(), database, serverfake.VerifiedGitHubRepoIdentity("github.com", "acme", "widget"))
+	require.NoError(err)
+	repo, err := database.GetRepoByID(t.Context(), repoID)
 	require.NoError(err)
 	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(err)
@@ -79,4 +81,8 @@ func TestServerShutdownEndsUnroutedWriteCredentialProbe(t *testing.T) {
 	// A probe bounded only by its own timeout would end with
 	// DeadlineExceeded after shutdown had already given up.
 	require.ErrorIs(<-ended, context.Canceled)
+	// The cut-short probe never judged the credential.
+	gate := srv.WriteCredentialGateForRepo(*repo)
+	require.Contains(gate.Reason, "restarting")
+	require.NotContains(gate.Reason, "gh CLI")
 }

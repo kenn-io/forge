@@ -255,6 +255,11 @@ func (h *Handler) probeKataDaemon(id string, d katacatalog.Daemon) kataDaemonHea
 		daemon: d, client: client, baseURL: baseURL,
 	}).Health(ctx)
 	if err != nil {
+		if h.stop.Err() != nil {
+			// Shutdown ended the probe; the daemon was never judged.
+			slog.Debug("kata daemon health probe ended by shutdown", "daemon", id)
+			return kataDaemonHealth{State: "down"}
+		}
 		slog.Warn("kata daemon health probe failed",
 			"daemon", id, "target", katacatalog.RedactURL(d.URL), "err", err)
 		return kataDaemonHealth{State: "down"}

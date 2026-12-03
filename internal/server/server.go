@@ -1384,12 +1384,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			slog.Debug("http request completed", args...)
 		}
 	}()
-	if httpapi.RequestCancelsOnShutdown(r) {
-		// http.Server.Shutdown waits for every active handler; a slow
-		// provider read would otherwise hold the restart for seconds.
+	// Reads are safe to repeat, so they end when shutdown starts:
+	// http.Server.Shutdown waits for every active handler, and a slow
+	// provider read would otherwise hold the restart for seconds. Upgrade
+	// requests are left alone: once hijacked they no longer hold the drain,
+	// and their handlers decide what a shutdown means for their session.
+	if (r.Method == http.MethodGet || r.Method == http.MethodHead) && r.Header.Get("Upgrade") == "" {
 		ctx, release := httpapi.StreamContext(r.Context(), s.streamCtx)
 		defer release()
 		r = r.WithContext(ctx)
+		w = &stoppingResponseWriter{ResponseWriter: w, stop: s.streamCtx}
 	}
 	hostOpts := *s.hostOpts.Load()
 	admission := s.daemonRequests.Admit(

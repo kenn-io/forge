@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"sync"
 	"testing"
 	"time"
 
@@ -21,13 +22,17 @@ import (
 type stalledWriteCredentialProbeClient struct {
 	*serverfake.MockGH
 	started chan struct{}
+	once    sync.Once
 	ended   chan error
 }
 
 func (c *stalledWriteCredentialProbeClient) ProbeWriteCredential(ctx context.Context) error {
-	close(c.started)
+	c.once.Do(func() { close(c.started) })
 	<-ctx.Done()
-	c.ended <- ctx.Err()
+	select {
+	case c.ended <- ctx.Err():
+	default:
+	}
 	return ctx.Err()
 }
 
@@ -52,7 +57,9 @@ func TestServerShutdownEndsSharedWriteCredentialProbe(t *testing.T) {
 	require.NoError(err)
 	syncer.SetGitHubRouters(map[string]*ghclient.HostRouter{"github.com": router})
 	srv := server.New(database, syncer, nil, "/", nil, server.ServerOptions{})
-	_, err = reposeed.Seed(t.Context(), database, serverfake.VerifiedGitHubRepoIdentity("github.com", "acme", "widget"))
+	repoID, err := reposeed.Seed(t.Context(), database, serverfake.VerifiedGitHubRepoIdentity("github.com", "acme", "widget"))
+	require.NoError(err)
+	repo, err := database.GetRepoByID(t.Context(), repoID)
 	require.NoError(err)
 	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(err)
@@ -78,4 +85,8 @@ func TestServerShutdownEndsSharedWriteCredentialProbe(t *testing.T) {
 	// A probe bounded only by its own timeout would end with
 	// DeadlineExceeded after shutdown had already given up.
 	require.ErrorIs(<-client.ended, context.Canceled)
+	// The cut-short probe never judged the credential.
+	gate := srv.WriteCredentialGateForRepo(*repo)
+	require.Contains(gate.Reason, "restarting")
+	require.NotContains(gate.Reason, "gh CLI")
 }

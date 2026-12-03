@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/federationauth"
 	"go.kenn.io/forge/internal/providerplane"
+	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/server/providerapi"
 	serverfake "go.kenn.io/forge/internal/testutil/serverfake"
 )
@@ -509,7 +510,8 @@ func TestServerShutdownCancelsInFlightRead(t *testing.T) {
 				close(started)
 				select {
 				case <-r.Context().Done():
-					w.WriteHeader(http.StatusServiceUnavailable)
+					// A provider call cut short fails as an upstream error.
+					w.WriteHeader(http.StatusBadGateway)
 				case <-release:
 					w.WriteHeader(http.StatusOK)
 				}
@@ -518,9 +520,22 @@ func TestServerShutdownCancelsInFlightRead(t *testing.T) {
 			<-started
 
 			requireShutdownWithin(t, srv, serveErr)
+			// The client hears that Forge is stopping, not the handler's
+			// error for its own cancellation.
 			require.Equal(t, http.StatusServiceUnavailable, <-status)
 		})
 	}
+}
+
+func TestServerKeepsReadErrorsWhileRunning(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	srv, _, _ := setupTestServer(t)
+	addr, serveErr := serveBlockingHandler(t, srv, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+	})
+
+	require.Equal(t, http.StatusBadGateway, <-sendRequest(t, http.MethodGet, addr, nil))
+	requireShutdownWithin(t, srv, serveErr)
 }
 
 func TestServerShutdownLetsRequestsThatMustFinishRun(t *testing.T) {
@@ -633,7 +648,9 @@ func TestServerShutdownEndsLaunchSpecRefresh(t *testing.T) {
 
 	select {
 	case err := <-refreshErr:
-		require.Error(err)
+		var problem *httpapi.ProblemError
+		require.ErrorAs(err, &problem)
+		require.Equal(http.StatusServiceUnavailable, problem.Status)
 	case <-time.After(5 * time.Second):
 		require.FailNow("the refresh kept waiting on the provider after shutdown started")
 	}

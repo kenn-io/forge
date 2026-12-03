@@ -165,8 +165,8 @@ func (s *Server) WriteCredentialGateForRepo(repo db.Repo) operationapi.WriteCred
 						parent, operationapi.WriteCredentialProbeTimeout,
 					)
 					defer cancel()
-					return operationapi.WriteCredentialGateFromError(
-						httpapi.ProviderHost(repo),
+					return operationapi.WriteCredentialProbeGate(
+						parent, httpapi.ProviderHost(repo),
 						s.syncer.ProbeWriteCredentialForRepo(ctx, ref),
 					)
 				},

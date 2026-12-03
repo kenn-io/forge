@@ -470,6 +470,22 @@ func (s *Handlers) ProbeWriteCredential(
 	ctx, cancel := context.WithTimeout(parent, WriteCredentialProbeTimeout)
 	defer cancel()
 	_, err := src.Token(tokenauth.WithMutationAuth(ctx))
+	return WriteCredentialProbeGate(parent, host, err)
+}
+
+// WriteCredentialProbeGate classifies the result of a probe parented on
+// stop. A probe that shutdown ended never judged the credential, so its
+// gate must not send the user to fix a working token.
+func WriteCredentialProbeGate(stop context.Context, host string, err error) WriteCredentialGate {
+	if err != nil && stop.Err() != nil {
+		return WriteCredentialGate{
+			Code: AvailabilityCodeWriteCredentialError,
+			Reason: fmt.Sprintf(
+				"Forge is stopping or restarting, so the write credential for %s was not checked. Try again in a moment.",
+				host,
+			),
+		}
+	}
 	return WriteCredentialGateFromError(host, err)
 }
 

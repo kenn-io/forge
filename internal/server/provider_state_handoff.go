@@ -64,12 +64,17 @@ func (s *Server) federationRefreshWorkspaceLaunchSpec(
 	// shutdown need not wait for a slow provider.
 	ctx, release := httpapi.StreamContext(ctx, s.streamCtx)
 	defer release()
-	if err := s.workspaceAPI.RefreshProviderWorkspaceFacts(ctx, input.Body); err != nil {
-		return nil, err
+	err := s.workspaceAPI.RefreshProviderWorkspaceFacts(ctx, input.Body)
+	var out *providerapi.FederationResolveWorkspaceLaunchSpecOutput
+	if err == nil {
+		out, err = s.federationResolveWorkspaceLaunchSpec(
+			ctx, &providerapi.FederationResolveWorkspaceLaunchSpecInput{Body: input.Body},
+		)
 	}
-	return s.federationResolveWorkspaceLaunchSpec(
-		ctx, &providerapi.FederationResolveWorkspaceLaunchSpecInput{Body: input.Body},
-	)
+	if err != nil && s.streamCtx.Err() != nil {
+		return nil, serverStoppingProblem()
+	}
+	return out, err
 }
 
 // ResolveWorkspaceLaunchSpec resolves provider facts from the hub's

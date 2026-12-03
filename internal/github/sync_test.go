@@ -16888,8 +16888,23 @@ func TestDrainRetriesUnchangedIssueTimeline(t *testing.T) {
 	client.getIssueFn = func(context.Context, string, string, int) (*gh.Issue, error) { return issue, nil }
 	syncer := NewSyncer(map[string]Client{"github.com": client}, database, nil, []RepoRef{repo}, time.Minute, nil, testBudget(500))
 	t.Cleanup(syncer.Stop)
-	syncer.drainDetailQueue(WithSyncBudget(ctx), map[string]bool{"github.com": true}, []RepoRef{repo})
+	client.notModified = true
+	client.beforeReturn = func() {
+		stored, err := database.GetIssueByRepoIDAndNumber(ctx, repoID, 1)
+		require.NoError(err)
+		cleared, err := database.ClearIssueDetailFetchedSnapshot(ctx, stored.ID, stored.SnapshotRevision)
+		require.NoError(err)
+		require.True(cleared)
+	}
+	_, err = syncer.fetchIssueDetail(ctx, repo, repoID, 1)
+	require.NoError(err)
 	stored, err := database.GetIssueByRepoIDAndNumber(ctx, repoID, 1)
+	require.NoError(err)
+	require.Nil(stored.DetailFetchedAt)
+	client.notModified = false
+	client.beforeReturn = nil
+	syncer.drainDetailQueue(WithSyncBudget(ctx), map[string]bool{"github.com": true}, []RepoRef{repo})
+	stored, err = database.GetIssueByRepoIDAndNumber(ctx, repoID, 1)
 	require.NoError(err)
 	require.Nil(stored.DetailFetchedAt)
 	client.timelineErr = nil

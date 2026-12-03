@@ -789,6 +789,58 @@ func TestWorkspaceDiffCacheRetainsOversizedSnapshotForCoherentPair(t *testing.T)
 	assert.Nil(cache.peekEntry(key))
 }
 
+func TestWorkspaceDiffCacheHitBoundsBlockedHeadProbe(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		require := require.New(t)
+		assert := assert.New(t)
+		key := workspaceDiffTestKey()
+		probeStarted := make(chan struct{}, 1)
+		root, cancel := context.WithCancel(t.Context())
+		cache := newWorkspaceDiffCache(root, workspaceDiffCacheDeps{
+			now: time.Now,
+			resolve: func(context.Context, workspace.DiffSnapshotSpec) (workspace.ResolvedDiffSnapshotSpec, bool, error) {
+				return workspaceDiffTestResolved(), true, nil
+			},
+			resolveHead: func(ctx context.Context, _ workspace.DiffSnapshotSpec) (string, error) {
+				select {
+				case probeStarted <- struct{}{}:
+				default:
+				}
+				<-ctx.Done()
+				return "", ctx.Err()
+			},
+			fingerprint: func(context.Context, workspace.ResolvedDiffSnapshotSpec) (workspace.DiffFingerprint, error) {
+				return "v1", nil
+			},
+			prepare: func(context.Context, workspace.ResolvedDiffSnapshotSpec) (*gitclone.DiffResult, error) {
+				return workspaceDiffTestResult("one.txt"), nil
+			},
+		})
+		defer func() {
+			cancel()
+			cache.Wait()
+		}()
+		initial, state, err := cache.Get(root, key)
+		require.NoError(err)
+		require.Equal(workspaceDiffCacheMiss, state)
+
+		started := time.Now()
+		cached, state, err := cache.Get(root, key)
+		elapsed := time.Since(started)
+		require.NoError(err)
+		assert.Equal(workspaceDiffCacheHit, state)
+		assert.False(cached.Diff.Stale)
+		assert.Equal(initial.Version, cached.Version)
+		assert.Equal(workspaceDiffHeadProbeTimeout, elapsed)
+		select {
+		case <-probeStarted:
+		default:
+			require.Fail("head probe did not run")
+		}
+	})
+}
+
 func workspaceDiffTestResolved() workspace.ResolvedDiffSnapshotSpec {
 	return workspace.ResolvedDiffSnapshotSpec{
 		DiffSnapshotSpec: workspaceDiffTestKey().Spec,

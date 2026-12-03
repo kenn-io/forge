@@ -89,6 +89,9 @@ func notificationThreadGetterFor(client notificationClient) (notificationThreadG
 }
 
 func (s *Syncer) RunNotificationSync(ctx context.Context) error {
+	if s.notificationSyncDisabled.Load() {
+		return nil
+	}
 	if !s.SyncEnabled() {
 		return platform.ErrSyncDisabled
 	}

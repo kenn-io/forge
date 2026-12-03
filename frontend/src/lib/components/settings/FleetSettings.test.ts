@@ -174,6 +174,21 @@ describe("FleetSettings", () => {
     expect(screen.getByText("Restart required")).toBeTruthy();
   });
 
+  it("gates restart on unsaved edits", async () => {
+    renderWithAppRuntime(FleetSettings, {
+      fleet: fleetSettings({ restart_required: true }),
+      onUpdate: vi.fn(),
+      onRestarted: vi.fn(),
+    });
+
+    const restart = screen.getByRole("button", { name: "Restart now" });
+    await fireEvent.input(screen.getByLabelText("Member request timeout"), { target: { value: "4s" } });
+    expect(restart).toHaveProperty("disabled", true);
+    expect(screen.getByText("Save or reset your changes to restart.")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expect(restart).toHaveProperty("disabled", false);
+  });
+
   it("surfaces save errors without discarding the draft", async () => {
     mockUpdateFleetSettings.mockReturnValue(
       Effect.fail({

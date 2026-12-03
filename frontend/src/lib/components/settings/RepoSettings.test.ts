@@ -90,7 +90,7 @@ function settingsResponse(repos: ConfigRepo[] = []) {
   return makeStartupSnapshot({
     repos,
     issues: { hide_bots: false },
-    notifications: { enabled: false },
+    notifications: { mode: "off", restart_required: false },
     terminal: { ...DEFAULT_TERMINAL_SETTINGS, font_size: 14 },
   });
 }

@@ -1,7 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { Effect, Layer } from "effect";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import type { ActivitySettings as ActivitySettingsType } from "../../api/types.js";
+import type { ActivitySettings as ActivitySettingsType, Settings } from "../../api/types.js";
+import * as flash from "../../stores/flash.svelte.js";
 
 const { mockHydrateDefaults, mockPersistSettings } = vi.hoisted(() => ({
   mockHydrateDefaults: vi.fn(),
@@ -45,19 +46,58 @@ const initial: ActivitySettingsType = {
   use_workspace_activity_for_recency: false,
 };
 
+type NotificationSettings = NonNullable<Settings["notifications"]>;
+
+function renderNotifications(notifications: NotificationSettings) {
+  render(ActivitySettingsTestHarness, { props: { activity: initial, onUpdate: vi.fn(), notifications } });
+}
+
 describe("ActivitySettings", () => {
   afterEach(() => {
     cleanup();
     mockHydrateDefaults.mockReset();
     mockPersistSettings.mockReset();
+    for (const item of flash.getFlashes()) flash.dismissFlash(item.id);
+  });
+
+  it.each([
+    ["Off", "off", "On", "on"],
+    ["Slower", "slower", "On", "on"],
+    ["On", "on", "Slower", "slower"],
+  ] as const)("saves notifications %s as its mode", async (label, mode, initialLabel, initialMode) => {
+    mockPersistSettings.mockReturnValue(Effect.succeed({ notifications: { mode, restart_required: true } }));
+    renderNotifications({ mode: initialMode, restart_required: false });
+    expect(screen.getByRole("radio", { name: initialLabel }).getAttribute("aria-checked")).toBe("true");
+    await fireEvent.click(screen.getByRole("radio", { name: label }));
+    await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
+    expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ notifications: { mode } });
+  });
+
+  it("shows an error and re-enables the control when saving notifications fails", async () => {
+    mockPersistSettings.mockReturnValue(
+      Effect.fail({ _tag: "TransientTransportError", operation: "save settings", cause: new Error("save failed") }),
+    );
+    renderNotifications({ mode: "on", restart_required: false });
+
+    await fireEvent.click(screen.getByRole("radio", { name: "Off" }));
+
+    await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
+    await waitFor(() => expect(flash.getFlash()).toMatchObject({ tone: "danger" }));
+    expect(screen.getByRole("radio", { name: "Off" }).hasAttribute("disabled")).toBe(false);
   });
 
   it("labels hub-owned activity policy", () => {
     render(ActivitySettingsTestHarness, {
-      props: { activity: initial, onUpdate: vi.fn(), owner: "hub" },
+      props: {
+        activity: initial,
+        onUpdate: vi.fn(),
+        owner: "hub",
+        notifications: { mode: "off", restart_required: true },
+      },
     });
 
     expect(screen.getByText("Activity policy is managed by the fleet hub.")).toBeTruthy();
+    expect(screen.getByText("Applies after the hub restarts.")).toBeTruthy();
   });
 
   it.each([
@@ -73,7 +113,8 @@ describe("ActivitySettings", () => {
     await fireEvent.click(screen.getByRole("button", { name: label }));
 
     await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
-    expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ activity: updated });
+    const { default_branch_retention_days: _, ...writable } = updated;
+    expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ activity: writable });
     expect(mockHydrateDefaults).toHaveBeenCalledWith(updated);
     expect(onUpdate).toHaveBeenLastCalledWith(updated);
   });
@@ -87,7 +128,8 @@ describe("ActivitySettings", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Toggle use workspace activity for recency" }));
 
     await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
-    expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ activity: updated });
+    const { default_branch_retention_days: _, ...writable } = updated;
+    expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ activity: writable });
     expect(mockHydrateDefaults).toHaveBeenCalledWith(updated);
   });
 
@@ -99,7 +141,8 @@ describe("ActivitySettings", () => {
     await fireEvent.click(screen.getByRole("checkbox", { name: "Reviews" }));
 
     await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
-    expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ activity: updated });
+    const { default_branch_retention_days: _, ...writable } = updated;
+    expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ activity: writable });
     expect(mockHydrateDefaults).toHaveBeenCalledWith(updated);
     expect((screen.getByRole("checkbox", { name: "Reviews" }) as HTMLInputElement).checked).toBe(false);
   });
@@ -115,6 +158,37 @@ describe("ActivitySettings", () => {
 
     await waitFor(() => expect(onUpdate).toHaveBeenCalledTimes(2));
     expect(onUpdate).toHaveBeenLastCalledWith(initial);
+  });
+
+  it("keeps a newly saved branch retention value when an Activity save fails", async () => {
+    let failSave!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      failSave = resolve;
+    });
+    mockPersistSettings.mockReturnValue(
+      Effect.promise(() => pending).pipe(
+        Effect.andThen(
+          Effect.fail({
+            _tag: "TransientTransportError",
+            operation: "save settings",
+            cause: new Error("save failed"),
+          }),
+        ),
+      ),
+    );
+    const onUpdate = vi.fn();
+    const rendered = render(ActivitySettingsTestHarness, { props: { activity: initial, onUpdate } });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Toggle hide bots" }));
+    await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
+    expect(mockPersistSettings.mock.calls[0]?.[0]().activity).not.toHaveProperty("default_branch_retention_days");
+    await rendered.rerender({
+      activity: { ...initial, hide_bots: true, default_branch_retention_days: 180 },
+      onUpdate,
+    });
+    failSave();
+
+    await waitFor(() => expect(onUpdate).toHaveBeenLastCalledWith({ ...initial, default_branch_retention_days: 180 }));
   });
 
   it("restores the last confirmed defaults when two queued saves fail", async () => {

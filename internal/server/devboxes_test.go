@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/devbox"
 	"go.kenn.io/forge/internal/fleet"
@@ -114,6 +115,60 @@ func TestDevboxCreationFollowsCachedRepositoryRename(t *testing.T) {
 	})
 	assert.Equal(http.StatusCreated, response.Code, response.Body.String())
 	assert.Equal(int32(1), contextRefreshes.Load(), "existing workspace context must follow its ID even after route reuse")
+}
+
+func TestDevboxIssueCreationUsesBranchStyle(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	for _, tc := range []struct{ style, branch string }{
+		{config.IssueWorkspaceBranchStyleSlug, "kenn-forge/issue-7-update-project"},
+		{config.IssueWorkspaceBranchStyleBare, "kenn-forge/issue-7"},
+	} {
+		t.Run(tc.style, func(t *testing.T) {
+			database := dbtest.Open(t)
+			repoID := testutil.FixtureRepoID("acme", "widget")
+			entry, err := database.ObserveRepository(t.Context(), db.RepoIdentity{Platform: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(repoID), Owner: "acme", Name: "widget"})
+			require.NoError(t, err)
+			require.NoError(t, database.UpdateRepoProviderObservation(t.Context(), entry.Repository.ID, db.RepoProviderMetadata{CloneURL: "https://github.com/acme/widget.git", DefaultBranch: "main"}, nil, nil))
+			serverfake.SeedIssueForRepo(t, database, entry.Repository.ID, "github.com", "acme", "widget", 7, "open", "Update project")
+			requests := make(chan workspaceapi.WorkerCreateRequest, 1)
+			worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method + " " + r.URL.Path {
+				case "GET /api/v1/worker":
+					assert.NoError(t, json.MarshalWrite(w, devbox.WorkerIdentity{}))
+				case "POST /api/v1/worker/workspaces":
+					var request workspaceapi.WorkerCreateRequest
+					if !assert.NoError(t, json.UnmarshalRead(r.Body, &request)) {
+						return
+					}
+					requests <- request
+					w.WriteHeader(http.StatusAccepted)
+					_, _ = w.Write([]byte(`{"id":"work-a"}`))
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(worker.Close)
+			directory := t.TempDir()
+			raw, err := json.Marshal([]any{map[string]any{"id": "compute-a", "profile": devbox.Profile{Assignment: devbox.Assignment{URL: worker.URL}, Token: "worker-test-token"}}})
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(filepath.Join(directory, "devbox-connections.json"), raw, 0o600))
+			connections, err := devbox.OpenConnections(directory)
+			require.NoError(t, err)
+			t.Cleanup(connections.Close)
+			controller := New(database, nil, nil, "/", &config.Config{IssueWorkspaceBranchStyle: tc.style}, ServerOptions{Devboxes: connections, DisableWorkspaceBackgroundMonitors: true})
+			t.Cleanup(func() { serverfake.GracefulShutdown(t, controller) })
+			response := testutil.DoJSON(t, controller, http.MethodPost, "/api/v1/devboxes/compute-a/workspaces", map[string]any{"provider": "github", "platform_host": "github.com", "owner": "acme", "name": "widget", "platform_repo_id": repoID, "issue_number": 7})
+			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+			select {
+			case request := <-requests:
+				require.NotNil(t, request.LaunchSpec)
+				require.Equal(t, db.WorkspaceItemTypeIssue, request.LaunchSpec.ItemType)
+				require.Equal(t, tc.branch, request.LaunchSpec.GitHeadRef)
+			default:
+				require.FailNow(t, "worker did not receive an issue workspace request")
+			}
+		})
+	}
 }
 
 func TestDevboxCreationRejectsCachedRepositoryRouteReplacement(t *testing.T) {

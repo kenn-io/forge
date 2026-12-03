@@ -1,4 +1,4 @@
-import { Context, Data, Deferred, Effect, Layer, Option, Ref, Schedule, Stream } from "effect";
+import { Context, Data, Deferred, Effect, Equal, Layer, Option, Ref, Schedule, Stream } from "effect";
 import type {
   AddRepoInputBody,
   Agent,
@@ -14,8 +14,8 @@ import type {
   SettingsResponse,
   TestACPAgentResult,
   UpdateFleetSettingsInputBody,
-  UpdateSettingsRequest as GeneratedUpdateSettingsRequest,
 } from "../api/generated/models/index.js";
+import type { updateSettings } from "../api/generated/settings/settings.js";
 import { GeneratedApi } from "../api/generated-api.js";
 import { ProblemCodes } from "../api/problems.js";
 import type { ApiProblemError, TransientTransportError } from "../api/effect-errors.js";
@@ -30,7 +30,7 @@ import { retryIdempotentRead } from "../api/retry-policy.js";
 import { StartupWorkflow } from "../app/startup-workflow.js";
 import { CommandQueueClosed, makeOrderedCommandQueue } from "../effect/ordered-command-queue.js";
 
-export type UpdateSettingsRequest = GeneratedUpdateSettingsRequest;
+export type UpdateSettingsRequest = Parameters<typeof updateSettings>[0];
 export type SettingsSnapshot = SettingsResponse;
 export type FleetSettingsUpdate = UpdateFleetSettingsInputBody;
 export type FleetSettingsSnapshot = FleetSettingsResponse;
@@ -248,7 +248,7 @@ function containsRepoInput(settings: SettingsSnapshot, input: RepoInput): boolea
 }
 
 function sameValue(left: unknown, right: unknown): boolean {
-  return JSON.stringify(left) === JSON.stringify(right);
+  return Equal.equals(JSON.parse(JSON.stringify({ value: left })), JSON.parse(JSON.stringify({ value: right })));
 }
 
 function normalizedAgents(agents: Agent[]): Agent[] {
@@ -268,11 +268,19 @@ function settingsMatchRequest(settings: SettingsSnapshot, request: UpdateSetting
     (request.acp === undefined ||
       Object.entries(request.acp).every(([key, value]) => settings.acp[key as keyof typeof settings.acp] === value)) &&
     (request.airplane_mode === undefined || settings.airplane_mode === request.airplane_mode) &&
-    (request.activity === undefined || sameValue(settings.activity, request.activity)) &&
+    (request.activity === undefined ||
+      sameValue(
+        { ...settings.activity, default_branch_retention_days: 0 },
+        { ...request.activity, default_branch_retention_days: 0 },
+      )) &&
     (request.agents === undefined || sameValue(normalizedAgents(settings.agents), normalizedAgents(request.agents))) &&
     (request.detail === undefined || sameValue(settings.detail, request.detail)) &&
     (request.issues === undefined || sameValue(settings.issues, request.issues)) &&
     (request.kata_projects === undefined || sameValue(settings.kata_projects, request.kata_projects)) &&
+    (request.notifications === undefined ||
+      Object.entries(request.notifications).every(
+        ([key, value]) => settings.notifications[key as keyof typeof settings.notifications] === value,
+      )) &&
     (request.modes === undefined || sameValue(settings.modes, request.modes)) &&
     (request.pull_requests === undefined || sameValue(settings.pull_requests, request.pull_requests)) &&
     (request.quick_actions === undefined || sameValue(settings.quick_actions, request.quick_actions)) &&
@@ -281,8 +289,10 @@ function settingsMatchRequest(settings: SettingsSnapshot, request: UpdateSetting
         ([key, value]) => settings.roborev[key as keyof typeof settings.roborev] === value,
       )) &&
     (request.sync === undefined ||
-      Object.entries(request.sync).every(
-        ([key, value]) => settings.sync[key as keyof typeof settings.sync] === value,
+      Object.entries(request.sync).every(([key, value]) =>
+        key === "branch_retention_days"
+          ? settings.activity.default_branch_retention_days === value
+          : settings.sync[key as keyof typeof settings.sync] === value,
       )) &&
     (request.terminal === undefined || sameValue(settings.terminal, request.terminal)) &&
     (request.workspaces === undefined ||
@@ -775,7 +785,13 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
           ).pipe(
             Stream.filter(Option.isSome),
             Stream.map((snapshot) => snapshot.value),
-            Stream.filter((snapshot) => !snapshot.mcp.restart_required && !snapshot.fleet.restart_required),
+            Stream.filter(
+              (snapshot) =>
+                !snapshot.mcp.restart_required &&
+                !snapshot.fleet.restart_required &&
+                !snapshot.sync.restart_required &&
+                !snapshot.notifications.restart_required,
+            ),
             Stream.runHead,
           ),
         ),

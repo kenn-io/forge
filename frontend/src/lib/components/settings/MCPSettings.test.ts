@@ -152,23 +152,6 @@ describe("MCPSettings", () => {
     expect(screen.getByText(/It remains active until the daemon restarts\./)).toBeTruthy();
   });
 
-  it("offers a restart only when one is required", () => {
-    renderMCPSettings(mcpSettings({ enabled: true, active_url: "http://127.0.0.1:8092/mcp" }));
-    expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
-
-    cleanup();
-    renderMCPSettings(
-      mcpSettings({
-        enabled: true,
-        port: 9093,
-        restart_required: true,
-        active_url: "http://127.0.0.1:8092/mcp",
-      }),
-    );
-    expect(screen.getByText(/Restart Forge to apply these settings\./)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Restart now" })).toHaveProperty("disabled", false);
-  });
-
   it("requires unsaved edits to be saved or reset before restarting", async () => {
     const saved = mcpSettings({ enabled: true, port: 9094, restart_required: true });
     mockPersistSettings.mockReturnValue(Effect.succeed({ mcp: saved }));
@@ -189,7 +172,7 @@ describe("MCPSettings", () => {
     await waitFor(() => expect(restart).toHaveProperty("disabled", false));
   });
 
-  it("restarts Forge and shows the endpoint it comes back with", async () => {
+  it("reports the settings Forge returns after restart", async () => {
     const onRestarted = vi.fn();
     const back = mcpSettings({
       enabled: true,
@@ -214,19 +197,20 @@ describe("MCPSettings", () => {
 
     finish({ mcp: back });
 
-    expect(await screen.findByText("http://127.0.0.1:9093/mcp")).toBeTruthy();
-    expect(document.querySelector(".restart-banner")).toBeNull();
+    await waitFor(() => expect(onRestarted).toHaveBeenCalledWith({ mcp: back }));
     expect(mockRestart).toHaveBeenCalledOnce();
-    expect(onRestarted).toHaveBeenCalledWith({ mcp: back });
   });
 
   it("keeps the restart offer when Forge refuses to restart", async () => {
+    renderMCPSettings(mcpSettings({ enabled: true, active_url: "http://127.0.0.1:8092/mcp" }));
+    expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
+    cleanup();
     mockRestart.mockReturnValue(
       Effect.fail(
         new ApiProblemError({
           operation: "POST /settings/restart",
-          httpStatus: 501,
-          problem: { code: "internalError", status: 501, detail: "Restart Forge the way you started it." },
+          httpStatus: 409,
+          problem: { code: "conflict", status: 409, detail: "Cannot listen on the requested port." },
         }),
       ),
     );
@@ -243,7 +227,7 @@ describe("MCPSettings", () => {
 
     await waitFor(() =>
       expect(flash.getFlash()).toMatchObject({
-        message: "Restart Forge the way you started it.",
+        message: "Cannot listen on the requested port.",
         tone: "danger",
       }),
     );

@@ -34,6 +34,9 @@ function makeStores(
     default_sidebar_view: "diff",
     detail_session_placement: "bottom",
     show_agent_status_in_lists: false,
+    idle_runtime_stop_hours: 0,
+    adopt_external_agents: false,
+    issue_branch_style: "slug",
   };
   let roborevSettings: Settings["roborev"] = { init_managed_clones: false };
   return {

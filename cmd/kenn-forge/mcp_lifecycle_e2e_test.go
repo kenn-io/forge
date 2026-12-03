@@ -26,6 +26,8 @@ import (
 	"go.kenn.io/forge/internal/runtimelock"
 	"go.kenn.io/forge/internal/server/authapi"
 	"go.kenn.io/forge/internal/server/browserloginapi"
+	"go.kenn.io/forge/internal/server/itemapi"
+	"go.kenn.io/forge/internal/server/spokeapi"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 )
 
@@ -323,7 +325,7 @@ func TestSettingsRestartAppliesSavedMCPPortE2E(t *testing.T) {
 	}
 	require.NotNil(t, sessionCookie)
 	require.NoError(t, resp.Body.Close())
-	req, err = http.NewRequestWithContext(t.Context(), http.MethodPut, base+"/api/v1/settings", strings.NewReader(fmt.Sprintf(`{"mcp":{"enabled":true,"port":%d}}`, mcpPort)))
+	req, err = http.NewRequestWithContext(t.Context(), http.MethodPut, base+"/api/v1/settings", strings.NewReader(fmt.Sprintf(`{"mcp":{"enabled":true,"port":%d},"sync":{"interval":"15m"},"notifications":{"mode":"off"}}`, mcpPort)))
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/json")
 	req.AddCookie(sessionCookie)
@@ -359,6 +361,28 @@ func TestSettingsRestartAppliesSavedMCPPortE2E(t *testing.T) {
 		defer resp.Body.Close()
 		return resp.StatusCode == http.StatusOK
 	}, 2*time.Minute, 100*time.Millisecond)
+	req, err = http.NewRequestWithContext(t.Context(), http.MethodGet, base+"/api/v1/settings", nil)
+	require.NoError(t, err)
+	req.AddCookie(sessionCookie)
+	resp, err = client.Do(req)
+	require.NoError(t, err)
+	var settings spokeapi.SettingsResponse
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&settings))
+	require.NoError(t, resp.Body.Close())
+	require.Equal(t, "15m", settings.Sync.Interval)
+	require.False(t, settings.Sync.RestartRequired)
+	require.Equal(t, "off", settings.Notifications.Mode)
+	require.False(t, settings.Notifications.RestartRequired)
+	req, err = http.NewRequestWithContext(t.Context(), http.MethodGet, base+"/api/v1/notifications?state=all", nil)
+	require.NoError(t, err)
+	req.AddCookie(sessionCookie)
+	resp, err = client.Do(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var notifications itemapi.NotificationsResponse
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&notifications))
+	require.NoError(t, resp.Body.Close())
+	require.Empty(t, notifications.Sync.LastStartedAt)
 	mcpClient := mcp.NewClient(&mcp.Implementation{Name: "restart-test", Version: "test"}, nil)
 	var session *mcp.ClientSession
 	require.Eventually(t, func() bool {

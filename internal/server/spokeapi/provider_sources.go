@@ -524,6 +524,35 @@ type hubStackMemberResponse struct {
 func (s *HubProviderSource) ListPulls(
 	ctx context.Context, query pullapi.ListQuery,
 ) ([]pullapi.MergeRequestResponse, error) {
+	return s.listPullsPaged(ctx, query)
+}
+
+// listPullsPaged reads hub pulls in bounded pages, keeping every filter and
+// the initial offset, until the requested limit (or all rows if zero) is met.
+func (s *HubProviderSource) listPullsPaged(
+	ctx context.Context, query pullapi.ListQuery,
+) ([]pullapi.MergeRequestResponse, error) {
+	var rows []pullapi.MergeRequestResponse
+	const pageSize = 200
+	limit := query.Limit
+	for {
+		query.Limit = pageSize
+		if limit > 0 {
+			query.Limit = min(pageSize, limit-len(rows))
+		}
+		page, err := s.listPullsPage(ctx, query)
+		if err != nil {
+			return nil, err
+		}
+		rows = append(rows, page...)
+		if len(page) < query.Limit || (limit > 0 && len(rows) >= limit) {
+			return rows, nil
+		}
+		query.Offset += len(page)
+	}
+}
+
+func (s *HubProviderSource) listPullsPage(ctx context.Context, query pullapi.ListQuery) ([]pullapi.MergeRequestResponse, error) {
 	var rows []pullapi.MergeRequestResponse
 	httpRequest, err := generated.NewListPullsRequest(ctx, "/api/v1", &generated.ListPullsRequestOptions{Query: &generated.ListPullsQuery{Numbers: query.Numbers, Attributes: optionalProviderQuery(query.Attributes), Repo: optionalProviderQuery(query.Repo), State: optionalProviderQuery(query.State), Starred: optionalProviderQuery(query.Starred), InvolvesMe: optionalProviderQuery(query.InvolvesMe), Unassigned: optionalProviderQuery(query.Unassigned), NotInvolvesMe: optionalProviderQuery(query.NotInvolvesMe), Assigned: optionalProviderQuery(query.Assigned), Q: optionalProviderQuery(query.Text), TitleContains: optionalProviderQuery(query.TitleContains), Semantic: optionalProviderQuery(query.Semantic), Label: optionalProviderQuery(query.Label), Labels: query.Labels, ExcludeLabels: query.ExcludeLabels, Limit: optionalProviderQuery(int64(query.Limit)), Offset: optionalProviderQuery(int64(query.Offset))}})
 	if err != nil {
@@ -920,12 +949,13 @@ func providerLaunchRequestBody(request providerplane.WorkspaceLaunchRequest) *ge
 	}
 }
 
-func providerSettingsRequestBody(update UpdateSettingsRequest) *generated.ProviderSettingsUpdate {
-	body := &generated.ProviderSettingsUpdate{}
+func providerSettingsRequestBody(update UpdateSettingsRequest) *generated.FederationUpdateProviderSettingsBody {
+	body := &generated.FederationUpdateProviderSettingsBody{}
 	if value := update.Activity; value != nil {
 		body.Activity = &generated.Activity{
 			CollapseThreads: value.CollapseThreads, DefaultBranchMaxCommits: int64(value.DefaultBranchMaxCommits),
-			DefaultBranchRetentionDays: int64(value.DefaultBranchRetentionDays), HideBots: value.HideBots, HideClosed: value.HideClosed,
+			DefaultBranchRetentionDays: new(int64(value.DefaultBranchRetentionDays)),
+			HideBots:                   value.HideBots, HideClosed: value.HideClosed,
 			ItemTypes: value.ItemTypes, EventTypes: value.EventTypes, HideDrafts: value.HideDrafts, HideMergeQueued: value.HideMergeQueued,
 			HideNotifications: value.HideNotifications, HideDefaultBranch: value.HideDefaultBranch, RollUpCommits: value.RollUpCommits,
 			TimeRange: generated.ActivityTimeRange(value.TimeRange), ViewMode: generated.ActivityViewMode(value.ViewMode),
@@ -941,8 +971,23 @@ func providerSettingsRequestBody(update UpdateSettingsRequest) *generated.Provid
 	if value := update.Issues; value != nil {
 		body.Issues = new(generated.Issues(*value))
 	}
-	if value := update.Sync; value != nil && value.BudgetPerHour != nil {
-		body.Sync = &generated.SyncSettingsUpdate{BudgetPerHour: new(int64(*value.BudgetPerHour))}
+	if value := update.Sync; value != nil {
+		body.Sync = &generated.SyncSettingsUpdate{}
+		if value.BranchRetentionDays != nil {
+			body.Sync.BranchRetentionDays = new(generated.SyncSettingsUpdateBranchRetentionDays(*value.BranchRetentionDays))
+		}
+		if value.BudgetPerHour != nil {
+			body.Sync.BudgetPerHour = new(int64(*value.BudgetPerHour))
+		}
+		if value.Interval != nil {
+			body.Sync.Interval = new(generated.SyncSettingsUpdateInterval(*value.Interval))
+		}
+	}
+	if value := update.Notifications; value != nil {
+		body.Notifications = &generated.NotificationsSettingsUpdate{}
+		if value.Mode != nil {
+			body.Notifications.Mode = new(generated.NotificationsSettingsUpdateMode(*value.Mode))
+		}
 	}
 	return body
 }

@@ -59819,6 +59819,22 @@ const (
 	MergeRequestResponseRoborevVerdictFindings MergeRequestResponseRoborevVerdict = "findings"
 )
 
+type NotificationsSettingsResponseMode string
+
+const (
+	NotificationsSettingsResponseModeOff    NotificationsSettingsResponseMode = "off"
+	NotificationsSettingsResponseModeOn     NotificationsSettingsResponseMode = "on"
+	NotificationsSettingsResponseModeSlower NotificationsSettingsResponseMode = "slower"
+)
+
+type NotificationsSettingsUpdateMode string
+
+const (
+	NotificationsSettingsUpdateModeOff    NotificationsSettingsUpdateMode = "off"
+	NotificationsSettingsUpdateModeOn     NotificationsSettingsUpdateMode = "on"
+	NotificationsSettingsUpdateModeSlower NotificationsSettingsUpdateMode = "slower"
+)
+
 // ProblemErrorCode Machine-readable error code. Stable across occurrences.
 type ProblemErrorCode string
 
@@ -59873,6 +59889,25 @@ const (
 	RelayActivityTargetRepository        RelayActivityTarget = "repository"
 	RelayActivityTargetRepositoryRefs    RelayActivityTarget = "repository_refs"
 	RelayActivityTargetWorkflowRuns      RelayActivityTarget = "workflow_runs"
+)
+
+type SyncSettingsUpdateBranchRetentionDays int64
+
+const (
+	SyncSettingsUpdateBranchRetentionDaysN180 SyncSettingsUpdateBranchRetentionDays = 180
+	SyncSettingsUpdateBranchRetentionDaysN30  SyncSettingsUpdateBranchRetentionDays = 30
+	SyncSettingsUpdateBranchRetentionDaysN365 SyncSettingsUpdateBranchRetentionDays = 365
+	SyncSettingsUpdateBranchRetentionDaysN90  SyncSettingsUpdateBranchRetentionDays = 90
+)
+
+type SyncSettingsUpdateInterval string
+
+const (
+	SyncSettingsUpdateIntervalN15M SyncSettingsUpdateInterval = "15m"
+	SyncSettingsUpdateIntervalN1H  SyncSettingsUpdateInterval = "1h"
+	SyncSettingsUpdateIntervalN1M  SyncSettingsUpdateInterval = "1m"
+	SyncSettingsUpdateIntervalN30M SyncSettingsUpdateInterval = "30m"
+	SyncSettingsUpdateIntervalN5M  SyncSettingsUpdateInterval = "5m"
 )
 
 type SyncStatusLastErrorCode string
@@ -60017,6 +60052,30 @@ const (
 	WorkspaceResponseMrHeadRepoKindUnknown  WorkspaceResponseMrHeadRepoKind = "unknown"
 )
 
+type WorkspaceSettingsResponseDefaultSidebarView string
+
+const (
+	WorkspaceSettingsResponseDefaultSidebarViewDiff WorkspaceSettingsResponseDefaultSidebarView = "diff"
+	WorkspaceSettingsResponseDefaultSidebarViewItem WorkspaceSettingsResponseDefaultSidebarView = "item"
+)
+
+type WorkspaceSettingsResponseDetailSessionPlacement string
+
+const (
+	WorkspaceSettingsResponseDetailSessionPlacementBottom WorkspaceSettingsResponseDetailSessionPlacement = "bottom"
+	WorkspaceSettingsResponseDetailSessionPlacementLeft   WorkspaceSettingsResponseDetailSessionPlacement = "left"
+	WorkspaceSettingsResponseDetailSessionPlacementRight  WorkspaceSettingsResponseDetailSessionPlacement = "right"
+	WorkspaceSettingsResponseDetailSessionPlacementTab    WorkspaceSettingsResponseDetailSessionPlacement = "tab"
+	WorkspaceSettingsResponseDetailSessionPlacementTop    WorkspaceSettingsResponseDetailSessionPlacement = "top"
+)
+
+type WorkspaceSettingsResponseIssueBranchStyle string
+
+const (
+	WorkspaceSettingsResponseIssueBranchStyleBare WorkspaceSettingsResponseIssueBranchStyle = "bare"
+	WorkspaceSettingsResponseIssueBranchStyleSlug WorkspaceSettingsResponseIssueBranchStyle = "slug"
+)
+
 type WorkspaceSettingsUpdateDefaultSidebarView string
 
 const (
@@ -60032,6 +60091,13 @@ const (
 	WorkspaceSettingsUpdateDetailSessionPlacementRight  WorkspaceSettingsUpdateDetailSessionPlacement = "right"
 	WorkspaceSettingsUpdateDetailSessionPlacementTab    WorkspaceSettingsUpdateDetailSessionPlacement = "tab"
 	WorkspaceSettingsUpdateDetailSessionPlacementTop    WorkspaceSettingsUpdateDetailSessionPlacement = "top"
+)
+
+type WorkspaceSettingsUpdateIssueBranchStyle string
+
+const (
+	WorkspaceSettingsUpdateIssueBranchStyleBare WorkspaceSettingsUpdateIssueBranchStyle = "bare"
+	WorkspaceSettingsUpdateIssueBranchStyleSlug WorkspaceSettingsUpdateIssueBranchStyle = "slug"
 )
 
 type WorkspaceTargetSource string
@@ -60056,23 +60122,6 @@ type WorkspaceTargetSelectionType string
 const (
 	WorkspaceTargetSelectionTypeIssue WorkspaceTargetSelectionType = "issue"
 	WorkspaceTargetSelectionTypePr    WorkspaceTargetSelectionType = "pr"
-)
-
-type WorkspacesDefaultSidebarView string
-
-const (
-	WorkspacesDefaultSidebarViewDiff WorkspacesDefaultSidebarView = "diff"
-	WorkspacesDefaultSidebarViewItem WorkspacesDefaultSidebarView = "item"
-)
-
-type WorkspacesDetailSessionPlacement string
-
-const (
-	WorkspacesDetailSessionPlacementBottom WorkspacesDetailSessionPlacement = "bottom"
-	WorkspacesDetailSessionPlacementLeft   WorkspacesDetailSessionPlacement = "left"
-	WorkspacesDetailSessionPlacementRight  WorkspacesDetailSessionPlacement = "right"
-	WorkspacesDetailSessionPlacementTab    WorkspacesDetailSessionPlacement = "tab"
-	WorkspacesDetailSessionPlacementTop    WorkspacesDetailSessionPlacement = "top"
 )
 
 type ListActivityQueryProjection string
@@ -62430,7 +62479,16 @@ type FederationGetPullsBody = GetPullsInputBody
 
 type FederationGetRepositoryDescriptorBody = RepositoryDescriptorRequest
 
-type FederationUpdateProviderSettingsBody = ProviderSettingsUpdate
+type FederationUpdateProviderSettingsBody struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema        *string                      `json:"$schema,omitempty"`
+	Activity      *Activity                    `json:"activity,omitempty"`
+	Detail        *Detail                      `json:"detail,omitempty"`
+	Issues        *Issues                      `json:"issues,omitempty"`
+	Notifications *NotificationsSettingsUpdate `json:"notifications,omitempty"`
+	PullRequests  *PullRequests                `json:"pull_requests,omitempty"`
+	Sync          *SyncSettingsUpdate          `json:"sync,omitempty"`
+}
 
 type FederationPutWorklistBody = FederationWorklistPut
 
@@ -62678,7 +62736,26 @@ type RecordUntrackedRepoOpenBody = UntrackedOpenInputBody
 
 type LaunchHostRuntimeSessionBody = LaunchHostRuntimeSessionInputBody
 
-type UpdateSettingsBody = UpdateSettingsRequest
+type UpdateSettingsBody struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema        *string                      `json:"$schema,omitempty"`
+	Acp           *ACPSettingsUpdate           `json:"acp,omitempty"`
+	Activity      *Activity                    `json:"activity,omitempty"`
+	Agents        []Agent                      `json:"agents,omitempty"`
+	AirplaneMode  *bool                        `json:"airplane_mode,omitempty"`
+	Detail        *Detail                      `json:"detail,omitempty"`
+	Issues        *Issues                      `json:"issues,omitempty"`
+	KataProjects  []KataProjectRepoMapping     `json:"kata_projects,omitempty"`
+	Mcp           *McpSettingsUpdate           `json:"mcp,omitempty"`
+	Modes         *ModeVisibility              `json:"modes,omitempty"`
+	Notifications *NotificationsSettingsUpdate `json:"notifications,omitempty"`
+	PullRequests  *PullRequests                `json:"pull_requests,omitempty"`
+	QuickActions  []QuickAction                `json:"quick_actions,omitempty"`
+	Roborev       *RoborevSettingsUpdate       `json:"roborev,omitempty"`
+	Sync          *SyncSettingsUpdate          `json:"sync,omitempty"`
+	Terminal      *Terminal                    `json:"terminal,omitempty"`
+	Workspaces    *WorkspaceSettingsUpdate     `json:"workspaces,omitempty"`
+}
 
 type ProbeAcpOptionsBody = ProbeACPOptionsInputBody
 
@@ -69473,7 +69550,7 @@ type ActivateEnrollmentInputBody struct {
 type Activity struct {
 	CollapseThreads                bool              `json:"collapse_threads"`
 	DefaultBranchMaxCommits        int64             `json:"default_branch_max_commits"`
-	DefaultBranchRetentionDays     int64             `json:"default_branch_retention_days"`
+	DefaultBranchRetentionDays     *int64            `json:"default_branch_retention_days,omitempty"`
 	EventTypes                     []string          `json:"event_types"`
 	HideBots                       bool              `json:"hide_bots"`
 	HideClosed                     bool              `json:"hide_closed"`
@@ -72098,7 +72175,12 @@ type NotificationsResponse struct {
 }
 
 type NotificationsSettingsResponse struct {
-	Enabled bool `json:"enabled"`
+	Mode            NotificationsSettingsResponseMode `json:"mode"`
+	RestartRequired bool                              `json:"restart_required"`
+}
+
+type NotificationsSettingsUpdate struct {
+	Mode *NotificationsSettingsUpdateMode `json:"mode,omitempty"`
 }
 
 type OperationAvailability struct {
@@ -72315,12 +72397,13 @@ type ProviderSettingsResponse struct {
 
 type ProviderSettingsUpdate struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema       *string             `json:"$schema,omitempty"`
-	Activity     *Activity           `json:"activity,omitempty"`
-	Detail       *Detail             `json:"detail,omitempty"`
-	Issues       *Issues             `json:"issues,omitempty"`
-	PullRequests *PullRequests       `json:"pull_requests,omitempty"`
-	Sync         *SyncSettingsUpdate `json:"sync,omitempty"`
+	Schema        *string                      `json:"$schema,omitempty"`
+	Activity      *Activity                    `json:"activity,omitempty"`
+	Detail        *Detail                      `json:"detail,omitempty"`
+	Issues        *Issues                      `json:"issues,omitempty"`
+	Notifications *NotificationsSettingsUpdate `json:"notifications,omitempty"`
+	PullRequests  *PullRequests                `json:"pull_requests,omitempty"`
+	Sync          *SyncSettingsUpdate          `json:"sync,omitempty"`
 }
 
 type ProviderStateConflict struct {
@@ -73385,15 +73468,15 @@ type SettingsResponse struct {
 	Notifications NotificationsSettingsResponse `json:"notifications"`
 
 	// ProviderSettingsLoaded Whether hub-owned fields (repositories, presets, activity, detail, sync, pull requests, issues, notifications) hold the effective values. False on a spoke when the hub's settings were not loaded; those fields cannot be edited until they are.
-	ProviderSettingsLoaded bool                    `json:"provider_settings_loaded"`
-	PullRequests           PullRequests            `json:"pull_requests"`
-	QuickActions           []QuickAction           `json:"quick_actions"`
-	RepoPresets            []RepoPreset            `json:"repo_presets"`
-	Repos                  []ConfiguredRepoStatus  `json:"repos"`
-	Roborev                RoborevSettingsResponse `json:"roborev"`
-	Sync                   SyncSettingsResponse    `json:"sync"`
-	Terminal               Terminal                `json:"terminal"`
-	Workspaces             Workspaces              `json:"workspaces"`
+	ProviderSettingsLoaded bool                      `json:"provider_settings_loaded"`
+	PullRequests           PullRequests              `json:"pull_requests"`
+	QuickActions           []QuickAction             `json:"quick_actions"`
+	RepoPresets            []RepoPreset              `json:"repo_presets"`
+	Repos                  []ConfiguredRepoStatus    `json:"repos"`
+	Roborev                RoborevSettingsResponse   `json:"roborev"`
+	Sync                   SyncSettingsResponse      `json:"sync"`
+	Terminal               Terminal                  `json:"terminal"`
+	Workspaces             WorkspaceSettingsResponse `json:"workspaces"`
 }
 
 type SiblingBrowserLoginTicketBody struct {
@@ -73706,11 +73789,15 @@ type SubmitInitialMessageInputBody struct {
 }
 
 type SyncSettingsResponse struct {
-	BudgetPerHour int64 `json:"budget_per_hour"`
+	BudgetPerHour   int64  `json:"budget_per_hour"`
+	Interval        string `json:"interval"`
+	RestartRequired bool   `json:"restart_required"`
 }
 
 type SyncSettingsUpdate struct {
-	BudgetPerHour *int64 `json:"budget_per_hour,omitempty"`
+	BranchRetentionDays *SyncSettingsUpdateBranchRetentionDays `json:"branch_retention_days,omitempty"`
+	BudgetPerHour       *int64                                 `json:"budget_per_hour,omitempty"`
+	Interval            *SyncSettingsUpdateInterval            `json:"interval,omitempty"`
 }
 
 type SyncStatus struct {
@@ -73900,22 +73987,23 @@ type UpdateRepoPresetInputBody struct {
 
 type UpdateSettingsRequest struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema       *string                  `json:"$schema,omitempty"`
-	Acp          *ACPSettingsUpdate       `json:"acp,omitempty"`
-	Activity     *Activity                `json:"activity,omitempty"`
-	Agents       []Agent                  `json:"agents,omitempty"`
-	AirplaneMode *bool                    `json:"airplane_mode,omitempty"`
-	Detail       *Detail                  `json:"detail,omitempty"`
-	Issues       *Issues                  `json:"issues,omitempty"`
-	KataProjects []KataProjectRepoMapping `json:"kata_projects,omitempty"`
-	Mcp          *McpSettingsUpdate       `json:"mcp,omitempty"`
-	Modes        *ModeVisibility          `json:"modes,omitempty"`
-	PullRequests *PullRequests            `json:"pull_requests,omitempty"`
-	QuickActions []QuickAction            `json:"quick_actions,omitempty"`
-	Roborev      *RoborevSettingsUpdate   `json:"roborev,omitempty"`
-	Sync         *SyncSettingsUpdate      `json:"sync,omitempty"`
-	Terminal     *Terminal                `json:"terminal,omitempty"`
-	Workspaces   *WorkspaceSettingsUpdate `json:"workspaces,omitempty"`
+	Schema        *string                      `json:"$schema,omitempty"`
+	Acp           *ACPSettingsUpdate           `json:"acp,omitempty"`
+	Activity      *Activity                    `json:"activity,omitempty"`
+	Agents        []Agent                      `json:"agents,omitempty"`
+	AirplaneMode  *bool                        `json:"airplane_mode,omitempty"`
+	Detail        *Detail                      `json:"detail,omitempty"`
+	Issues        *Issues                      `json:"issues,omitempty"`
+	KataProjects  []KataProjectRepoMapping     `json:"kata_projects,omitempty"`
+	Mcp           *McpSettingsUpdate           `json:"mcp,omitempty"`
+	Modes         *ModeVisibility              `json:"modes,omitempty"`
+	Notifications *NotificationsSettingsUpdate `json:"notifications,omitempty"`
+	PullRequests  *PullRequests                `json:"pull_requests,omitempty"`
+	QuickActions  []QuickAction                `json:"quick_actions,omitempty"`
+	Roborev       *RoborevSettingsUpdate       `json:"roborev,omitempty"`
+	Sync          *SyncSettingsUpdate          `json:"sync,omitempty"`
+	Terminal      *Terminal                    `json:"terminal,omitempty"`
+	Workspaces    *WorkspaceSettingsUpdate     `json:"workspaces,omitempty"`
 }
 
 type UserRepository struct {
@@ -74604,11 +74692,25 @@ type WorkspaceRuntimeResponse struct {
 	Sessions      []SessionInfo  `json:"sessions"`
 }
 
+type WorkspaceSettingsResponse struct {
+	AdoptExternalAgents    bool                                            `json:"adopt_external_agents"`
+	AutoAssignOnCreate     bool                                            `json:"auto_assign_on_create"`
+	DefaultExecutionTarget *string                                         `json:"default_execution_target,omitempty"`
+	DefaultSidebarView     WorkspaceSettingsResponseDefaultSidebarView     `json:"default_sidebar_view"`
+	DetailSessionPlacement WorkspaceSettingsResponseDetailSessionPlacement `json:"detail_session_placement"`
+	IdleRuntimeStopHours   int64                                           `json:"idle_runtime_stop_hours"`
+	IssueBranchStyle       WorkspaceSettingsResponseIssueBranchStyle       `json:"issue_branch_style"`
+	ShowAgentStatusInLists bool                                            `json:"show_agent_status_in_lists"`
+}
+
 type WorkspaceSettingsUpdate struct {
+	AdoptExternalAgents    *bool                                          `json:"adopt_external_agents,omitempty"`
 	AutoAssignOnCreate     *bool                                          `json:"auto_assign_on_create,omitempty"`
 	DefaultExecutionTarget *string                                        `json:"default_execution_target,omitempty"`
 	DefaultSidebarView     *WorkspaceSettingsUpdateDefaultSidebarView     `json:"default_sidebar_view,omitempty"`
 	DetailSessionPlacement *WorkspaceSettingsUpdateDetailSessionPlacement `json:"detail_session_placement,omitempty"`
+	IdleRuntimeStopHours   *int64                                         `json:"idle_runtime_stop_hours,omitempty"`
+	IssueBranchStyle       *WorkspaceSettingsUpdateIssueBranchStyle       `json:"issue_branch_style,omitempty"`
 	ShowAgentStatusInLists *bool                                          `json:"show_agent_status_in_lists,omitempty"`
 }
 
@@ -74701,14 +74803,6 @@ type WorkspaceViewState struct {
 
 	// ActiveTab Selected workflow tab: home, terminal, or session:<key>; empty when unset
 	ActiveTab string `json:"active_tab"`
-}
-
-type Workspaces struct {
-	AutoAssignOnCreate     bool                             `json:"auto_assign_on_create"`
-	DefaultExecutionTarget *string                          `json:"default_execution_target,omitempty"`
-	DefaultSidebarView     WorkspacesDefaultSidebarView     `json:"default_sidebar_view"`
-	DetailSessionPlacement WorkspacesDetailSessionPlacement `json:"detail_session_placement"`
-	ShowAgentStatusInLists bool                             `json:"show_agent_status_in_lists"`
 }
 
 type WorktreeFromMergeRequestResponse struct {

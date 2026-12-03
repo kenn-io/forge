@@ -287,7 +287,7 @@ command = ["codex", "--full-auto"]
 	assert.Equal(1, resp.Repos[0].MatchedRepoCount)
 	assert.True(resp.Repos[0].IssuePRReferences)
 	assert.Equal("threaded", resp.Activity.ViewMode)
-	assert.True(resp.Notifications.Enabled)
+	assert.Equal("on", resp.Notifications.Mode)
 	assert.Empty(resp.Terminal.FontFamily)
 	assert.Equal(config.DefaultTerminalFontSize, resp.Terminal.FontSize)
 	assert.Equal(config.DefaultTerminalScrollback, resp.Terminal.Scrollback)

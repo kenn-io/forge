@@ -7,7 +7,7 @@ import type { ActivityViewMode } from "./activityViewMode.ts";
 export interface Activity {
   collapse_threads: boolean;
   default_branch_max_commits: number;
-  default_branch_retention_days: number;
+  readonly default_branch_retention_days: number;
   event_types: string[];
   hide_bots: boolean;
   hide_closed: boolean;

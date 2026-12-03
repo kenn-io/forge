@@ -3,26 +3,49 @@ package server
 import (
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/forge/internal/server/routepolicy"
 	serverfake "go.kenn.io/forge/internal/testutil/serverfake"
 )
 
-func TestOTelTraceableReusesInventory(t *testing.T) {
+func TestOTelTraceableReusesInventory(t *testing.T) { //nolint:paralleltest // swaps package-level tracingTransportInventory
+	require := require.New(t)
+	assert := assert.New(t)
+	first, err := tracingTransportInventory()
+	require.NoError(err)
+	second, err := tracingTransportInventory()
+	require.NoError(err)
+	require.NotEmpty(first.Routes)
+	require.Len(second.Routes, len(first.Routes))
+	assert.Same(&first.Routes[0], &second.Routes[0])
+
+	var builds int
+	previous := tracingTransportInventory
+	tracingTransportInventory = sync.OnceValues(func() (routepolicy.TransportInventory, error) {
+		builds++
+		return first, nil
+	})
+	t.Cleanup(func() { tracingTransportInventory = previous })
+
+	rootFilter := otelTraceable("/")
+	prefixedFilter := otelTraceable("/kenn-forge/")
+
+	assert.Equal(1, builds)
+	assert.False(rootFilter(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/events", nil)))
+	assert.True(prefixedFilter(httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/kenn-forge/api/v1/telemetry/events", nil)))
+}
+
+func BenchmarkOTelTraceable(b *testing.B) {
 	otelTraceable("/")
-	cachedAllocs := testing.AllocsPerRun(100, func() {
-		otelTraceable("/")
-	})
-	var err error
-	freshAllocs := testing.AllocsPerRun(10, func() {
-		_, err = NewTransportInventory()
-	})
-	require.NoError(t, err)
-	// A cached call must cost under 0.5% of one fresh build's allocations.
-	assert.Less(t, cachedAllocs, freshAllocs/200)
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = otelTraceable("/")
+	}
 }
 
 func TestOTelTraceableFiltersOnlyLongLivedStreams(t *testing.T) {

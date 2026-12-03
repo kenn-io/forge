@@ -13,6 +13,9 @@ import {
 type WorkspaceSettings = Settings["workspaces"];
 
 const initial: WorkspaceSettings = {
+  idle_runtime_stop_hours: 0,
+  adopt_external_agents: false,
+  issue_branch_style: "slug",
   show_agent_status_in_lists: false,
   default_execution_target: "",
   auto_assign_on_create: false,
@@ -94,6 +97,7 @@ describe("workspace settings persistence", () => {
 
     expect(requests).toEqual([{ default_sidebar_view: "item" }, { auto_assign_on_create: true }]);
     expect(store.getWorkspaceSettings()).toEqual({
+      ...initial,
       show_agent_status_in_lists: false,
       default_execution_target: "",
       auto_assign_on_create: true,
@@ -110,6 +114,7 @@ describe("workspace settings persistence", () => {
     await vi.waitFor(() => expect(requests).toHaveLength(1));
 
     persisted = {
+      ...initial,
       show_agent_status_in_lists: false,
       default_execution_target: "",
       auto_assign_on_create: true,
@@ -123,6 +128,7 @@ describe("workspace settings persistence", () => {
     await sidebarSave;
 
     expect(store.getWorkspaceSettings()).toEqual({
+      ...initial,
       show_agent_status_in_lists: false,
       default_execution_target: "",
       auto_assign_on_create: true,
@@ -130,6 +136,7 @@ describe("workspace settings persistence", () => {
       detail_session_placement: "bottom",
     });
     expect(persisted).toEqual({
+      ...initial,
       show_agent_status_in_lists: false,
       default_execution_target: "",
       auto_assign_on_create: true,

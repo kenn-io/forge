@@ -74,7 +74,7 @@ back to TOML.
 
 - `airplane_mode` is a false-by-default, node-local preference applied without restart; spoke
   settings never overwrite it with the hub's value (`internal/server/settingsapi/settings_handlers.go::SplitSettingsUpdate`).
-- `workspaces.adopt_external_agents` is a false-by-default, TOML-only, hot-reloaded gate on
+- `workspaces.adopt_external_agents` is a false-by-default, hot-reloaded gate on
   giving agents started outside Forge a workspace; off, hooks record no new external sessions
   and the pass adopts none, while chats already following an agent keep working
   (`internal/server/workspaceapi/external_sessions.go::Handler.runExternalAgentSessionPass`).
@@ -99,8 +99,14 @@ back to TOML.
 - `workspaces.detail_session_placement` is a node-local UI preference stored in TOML, not
   localStorage; omitted means `bottom`, which keeps the pre-setting behavior
   (`internal/config/config.go::Workspaces`).
-- `workspaces.idle_runtime_stop_hours` is a TOML-only, hot-reloaded node-local setting bounded
+- `workspaces.idle_runtime_stop_hours` is a hot-reloaded node-local setting bounded
   0-720; zero keeps runtimes running (`internal/config/config.go::Workspaces`).
+- `sync_interval`, `notifications.polling_disabled`, and `notifications.sync_interval` are hub-owned
+  and startup-bound; Settings reports `restart_required` until a restart applies them. Omitted
+  `polling_disabled` means on, and Off keeps the saved interval
+  (`internal/config/config.go::Notifications.SetMode`).
+- `activity.default_branch_retention_days` is read from Activity, saved through Sync, and applies
+  without a restart.
 - `roborev.init_managed_clones` is a hot-reloaded, false-by-default setup policy; only the
   effective Roborev endpoint and HTTP credential stay bound together until restart
   (`internal/server/handler_wiring.go::Server.wireHandlers`). Managed-clone setup uses the

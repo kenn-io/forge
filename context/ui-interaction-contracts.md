@@ -111,6 +111,7 @@ for backend runtime rules.
 
 ## Keyboard, Focus, And Hosted Panes
 
+- Pull list `j`/`k` load missing rows before moving, including across repository group boundaries.
 - **Keyboard precedence:** focused terminals own every key (including modifiers)
   and outrank modals; only `Ctrl/Cmd-Shift-K` (command palette) crosses.
   Otherwise modals/drawers/popovers outrank page shortcuts (kit `MediaViewer`

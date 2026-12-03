@@ -17,12 +17,19 @@ repositories, and give kenn-forge local triage state separate from GitHub's read
   pagination, the time window, type filtering, and the safety cap apply uniformly
   (`internal/db/queries_activity.go::ListActivity`).
 
-## Always Enabled
+## Polling Settings
 
-- Notifications have no enable/disable setting and no `[notifications] enabled` key; the
-  `[notifications]` section only tunes sync/propagation cadence and batch size.
-- A legacy `[notifications] enabled = false` loads without error, is ignored, and notifications
-  stay on. Settings reports `notifications.enabled = true` as read-only status.
+- Settings > Activity > Notifications offers On, Slower, and Off; the server derives the mode
+  from `[notifications]` and the browser parses no durations (`internal/config/config.go::Notifications.Mode`).
+- Off writes `polling_disabled = true` and keeps `sync_interval`. It stops only Forge's own
+  discovery: the ticker, manual sync, and Activity-load sync all return before any provider call
+  (`internal/github/notifications_sync.go::Syncer.RunNotificationSync`). Saved rows stay in
+  Activity and the notification API, and mark-read and done still propagate.
+- Slower saves the current On interval when present and writes `6h`. On keeps an interval at or below `1h`; from Slower, it restores the saved On interval or uses `1h` when none was saved.
+- Polling and its interval are startup-bound and hub-owned; `notifications.restart_required`
+  reports a saved value that differs from the running one.
+- A legacy `[notifications] enabled = false` loads without error and is ignored; it never turns
+  polling or saved notifications off.
 - Discovery defaults to hourly because notifications spend the user's quota even with App-backed
   repo reads; read acknowledgements stay prompt (`internal/config/config.go::defaultNotificationSyncInterval`).
 

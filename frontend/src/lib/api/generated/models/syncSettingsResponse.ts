@@ -8,4 +8,6 @@ export interface SyncSettingsResponse {
    * @maximum 15000
    */
   budget_per_hour: number;
+  interval: string;
+  restart_required: boolean;
 }

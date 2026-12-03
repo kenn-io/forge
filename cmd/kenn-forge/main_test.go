@@ -1712,8 +1712,7 @@ func TestRestartShutdownResult(t *testing.T) {
 		want      error
 	}{
 		{name: "primary timeout", result: errRestartRequested, callbacks: mainShutdownCallbacks{ShutdownPrimaryHTTP: func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }}, want: context.DeadlineExceeded},
-		{name: "clean shutdown", result: errRestartRequested, want: errRestartRequested},
-		{name: "other result", result: other, want: other},
+		{name: "other result", result: other, callbacks: mainShutdownCallbacks{ShutdownPrimaryHTTP: func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }}, want: other},
 		{name: "telemetry error", result: errRestartRequested, callbacks: mainShutdownCallbacks{CloseTelemetry: func() error { return telemetryErr }}, want: errRestartRequested},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

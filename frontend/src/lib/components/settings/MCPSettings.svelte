@@ -14,21 +14,20 @@
     SettingsWorkflow,
     settingsErrorMessage,
   } from "../../stores/settings-workflow.js";
-
-  import { restartSettings } from "./restart-settings.js";
+  import RestartSetting from "./RestartSetting.svelte";
 
   interface Props {
     mcp: MCPSettingsType;
     onUpdate: (mcp: MCPSettingsType) => void;
     onRestarted: (settings: Settings) => void;
+    restarting?: boolean;
   }
 
-  let { mcp, onUpdate, onRestarted }: Props = $props();
+  let { mcp, onUpdate, onRestarted, restarting = $bindable(false) }: Props = $props();
   const runtime = getAppRuntime();
   // svelte-ignore state_referenced_locally
   let currentMCP = $state(mcp);
   let saving = $state(false);
-  let restarting = $state(false);
   // svelte-ignore state_referenced_locally
   let enabledDraft = $state(mcp.enabled);
   // svelte-ignore state_referenced_locally
@@ -119,15 +118,6 @@
     );
   }
 
-  function restart(): void {
-    restarting = true;
-    restartSettings(runtime, (settings) => {
-      currentMCP = settings.mcp;
-      resetDraft();
-      onRestarted(settings);
-    }, () => { restarting = false; });
-  }
-
 </script>
 
 <div class="mcp-settings">
@@ -210,32 +200,18 @@
   </div>
 
   {#if currentMCP.restart_required}
-    <div class="restart-banner" role="status">
-      <div class="restart-text">
-        {#if restarting}
-          Waiting for Forge to restart. This page reconnects by itself.
-        {:else}
-          <strong>Restart required.</strong>
-          {#if isDirty}
-            Save or reset your changes to restart.
-          {:else if currentMCP.enabled && !currentMCP.active_url}
-            The MCP companion will start after Forge restarts.
-          {:else if !currentMCP.enabled && currentMCP.active_url}
-            The active companion will stop after Forge restarts.
-          {:else}
-            Restart Forge to apply these settings.
-          {/if}
-        {/if}
-      </div>
-      <Button
-        size="sm"
-        type="button"
-        onclick={restart}
-        disabled={restarting || saving || isDirty}
-      >
-        {restarting ? "Restarting…" : "Restart now"}
-      </Button>
-    </div>
+    <RestartSetting bind:restarting disabled={saving || isDirty} {onRestarted}>
+      <strong>Restart required.</strong>
+      {#if isDirty}
+        Save or reset your changes to restart.
+      {:else if currentMCP.enabled && !currentMCP.active_url}
+        The MCP companion will start after Forge restarts.
+      {:else if !currentMCP.enabled && currentMCP.active_url}
+        The active companion will stop after Forge restarts.
+      {:else}
+        Restart Forge to apply these settings.
+      {/if}
+    </RestartSetting>
   {/if}
 
   {#if currentMCP.active_url}
@@ -337,20 +313,6 @@
     gap: var(--space-2);
   }
 
-  .restart-banner {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: var(--space-3);
-    padding: 9px 11px;
-    border: 1px solid var(--diff-stale-border);
-    border-radius: var(--radius-sm);
-    background: var(--diff-stale-bg);
-    color: var(--diff-stale-text);
-    font-size: var(--font-size-sm);
-    line-height: 1.45;
-  }
-
   .connection {
     display: flex;
     flex-direction: column;
@@ -373,15 +335,6 @@
   }
 
   @media (max-width: 640px) {
-    .restart-banner {
-      flex-wrap: wrap;
-      justify-content: flex-end;
-    }
-
-    .restart-text {
-      width: 100%;
-    }
-
     .settings-grid {
       grid-template-columns: minmax(0, 1fr);
     }

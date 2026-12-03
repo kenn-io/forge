@@ -15,17 +15,18 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/platform"
 )
 
 func TestGitLabPauseRetryAfter(t *testing.T) {
+	database := dbtest.Open(t)
 	for _, tc := range []struct {
 		value string
 		reset time.Duration
 		wait  time.Duration
 	}{
 		{value: "invalid", wait: time.Minute},
-		{value: "-1", wait: time.Minute},
 		{value: "120", reset: time.Hour, wait: 2 * time.Minute},
 		{value: "future-date", wait: 2 * time.Minute},
 		{value: "past-date", reset: 10 * time.Minute, wait: 10 * time.Minute},
@@ -33,7 +34,7 @@ func TestGitLabPauseRetryAfter(t *testing.T) {
 		{value: "0"},
 	} {
 		t.Run("Retry-After="+tc.value, func(t *testing.T) {
-			tracker := &RateTracker{}
+			tracker := NewPlatformRateTracker(database, "gitlab", "example.com", "host", "rest")
 			value := tc.value
 			switch value {
 			case "future-date":

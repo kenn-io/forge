@@ -24,19 +24,10 @@ func TestArchiveServiceReportBuildsOfflineCountsCoverageAndDetails(t *testing.T)
 	provider := newArchiveServiceProvider(ref.Platform, ref.Host)
 	registry, err := platform.NewRegistry(provider)
 	require.NoError(err)
-	admission := &archiveTestAdmission{}
-	service := newArchiveTestService(t, database, registry, []platform.RepoRef{ref}, admission, now)
+	service := newArchiveTestService(t, database, registry, []platform.RepoRef{ref}, nil, now)
 	requireEnsureConfigured(t, service, []platform.RepoRef{ref})
 	_, err = service.Start(t.Context(), []platform.RepoRef{ref})
 	require.NoError(err)
-	admission.pauseUntil = now.Add(time.Hour)
-	pausedModel, err := service.Report(t.Context(), ReportOptions{Start: now.Add(-time.Hour), End: now})
-	require.NoError(err)
-	require.Len(pausedModel.Repositories, 1)
-	assert.Equal(string(db.ArchiveStatusWaitingForBudget), pausedModel.Repositories[0].Coverage.Status)
-	require.NotNil(pausedModel.Repositories[0].Coverage.BudgetWaitUntil)
-	assert.Equal(admission.pauseUntil, *pausedModel.Repositories[0].Coverage.BudgetWaitUntil)
-	admission.pauseUntil = time.Time{}
 	completeArchiveInitial(t, service)
 	_, err = database.UpsertIssue(t.Context(), &db.Issue{
 		RepoID: repoID, Number: 1, Title: "Synthetic issue", Author: "sam", Body: "issue body",
@@ -73,6 +64,27 @@ func TestArchiveServiceReportBuildsOfflineCountsCoverageAndDetails(t *testing.T)
 	assertContributorCounts(t, model.Contributors, "sam", report.Counts{
 		IssuesOpened: 1, MergeRequestsOpened: 1,
 	})
+}
+
+func TestArchiveServiceReportIncludesPause(t *testing.T) {
+	t.Parallel()
+	database := dbtest.Open(t)
+	now := archiveTestTime()
+	ref := archiveServiceRef(platform.KindGitLab, "gitlab.test", "repo")
+	archiveServiceSeedRepo(t, database, ref)
+	registry, err := platform.NewRegistry(newArchiveServiceProvider(ref.Platform, ref.Host))
+	require.NoError(t, err)
+	admission := &archiveTestAdmission{pauseUntil: now.Add(time.Hour)}
+	service := newArchiveTestService(t, database, registry, []platform.RepoRef{ref}, admission, now)
+	requireEnsureConfigured(t, service, []platform.RepoRef{ref})
+	_, err = service.Start(t.Context(), []platform.RepoRef{ref})
+	require.NoError(t, err)
+	model, err := service.Report(t.Context(), ReportOptions{Start: now.Add(-time.Hour), End: now})
+	require.NoError(t, err)
+	require.Len(t, model.Repositories, 1)
+	assert.Equal(t, string(db.ArchiveStatusWaitingForBudget), model.Repositories[0].Coverage.Status)
+	require.NotNil(t, model.Repositories[0].Coverage.BudgetWaitUntil)
+	assert.Equal(t, admission.pauseUntil, *model.Repositories[0].Coverage.BudgetWaitUntil)
 }
 
 func TestArchiveServiceReportFiltersFullRepositoryIdentityAndRejectsEmptyScope(t *testing.T) {

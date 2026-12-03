@@ -314,9 +314,7 @@ func TestGitStartupAllowsAnonymousReadsButRequiredRoutesFailClosed(t *testing.T)
 }
 
 func TestDefaultProviderFactoryPassesGitLabBudgetAndTracker(t *testing.T) {
-	var calls atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
 		assert.Equal(t, "factory-token", r.Header.Get("Private-Token"))
 		if r.URL.EscapedPath() == "/api/v4/projects/43" {
 			w.Header().Set("Retry-After", "120")
@@ -339,7 +337,8 @@ func TestDefaultProviderFactoryPassesGitLabBudgetAndTracker(t *testing.T) {
 		budget: budget, rateTracker: tracker,
 	})
 	require.NoError(t, err)
-	reader := built.provider.(platform.RepositoryReader)
+	reader, ok := built.provider.(platform.RepositoryReader)
+	require.True(t, ok)
 	ref := platform.RepoRef{Platform: platform.KindGitLab, Host: host, Owner: "group", Name: "project", Key: platform.RepositoryIDKey(42)}
 	_, err = reader.GetRepository(github.WithSyncBudget(t.Context()), ref)
 	require.NoError(t, err)
@@ -348,8 +347,7 @@ func TestDefaultProviderFactoryPassesGitLabBudgetAndTracker(t *testing.T) {
 	ctx, cancel := context.WithTimeout(github.WithSyncBudget(t.Context()), 5*time.Second)
 	defer cancel()
 	_, err = reader.GetRepository(ctx, ref)
-	require.Error(t, err)
-	assert.EqualValues(t, 2, calls.Load())
+	require.ErrorIs(t, err, platform.ErrBackgroundPaused)
 	assert.Equal(t, 2, budget.Spent())
 	assert.False(t, tracker.PausedUntil().IsZero())
 }

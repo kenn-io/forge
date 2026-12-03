@@ -156,6 +156,7 @@ func TestWorkerRepositoriesCacheFollowsRepositoryTakingOverRoute(t *testing.T) {
 }
 
 func TestRunPassReportsAdmissionDenialAsIdle(t *testing.T) {
+	t.Parallel()
 	t.Run("background pause", func(t *testing.T) {
 		t.Parallel()
 		d := dbtest.Open(t)
@@ -174,12 +175,9 @@ func TestRunPassReportsAdmissionDenialAsIdle(t *testing.T) {
 		states, err := d.ListArchiveRepoStates(t.Context(), []int64{id})
 		require.NoError(t, err)
 		require.Len(t, states, 1)
-		for _, state := range states {
-			require.Nil(t, state.NextRetryAt)
-			require.Nil(t, state.LastErrorCode)
-		}
+		require.Nil(t, states[0].NextRetryAt)
+		require.Nil(t, states[0].LastErrorCode)
 	})
-	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	database := dbtest.Open(t)

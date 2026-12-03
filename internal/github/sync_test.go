@@ -14758,102 +14758,134 @@ func TestDetailDrainRespectsBudget(t *testing.T) {
 }
 
 func TestScopedRunDrainsDetailsOnlyForSelectedRepos(t *testing.T) {
-	for _, paused := range []bool{false, true} {
-		t.Run(fmt.Sprintf("pause=%t", paused), func(t *testing.T) {
-			require := require.New(t)
-			ctx := t.Context()
-			d := openTestDB(t)
-			now := time.Date(2026, 7, 20, 12, 0, 0, 0, time.UTC)
-			repos := []RepoRef{
-				{
-					Owner: "owner", Name: "selected", PlatformHost: "github.com",
-					Key: platform.RepositoryIDKey(testRepoID("owner", "selected")),
-				},
-				{
-					Owner: "owner", Name: "unrelated", PlatformHost: "github.com",
-					Key: platform.RepositoryIDKey(testRepoID("owner", "unrelated")),
-				},
-			}
-			for i, repo := range repos {
-				repoID, err := reposeed.Seed(ctx, d, verifiedDBRepoIdentity(platformRepoRef(repo)))
-				require.NoError(err)
-				_, err = d.UpsertMergeRequest(ctx, &db.MergeRequest{
-					RepoID:          repoID,
-					PlatformID:      int64(i + 1),
-					Number:          i + 1,
-					URL:             fmt.Sprintf("https://github.com/owner/%s/pull/%d", repo.Name, i+1),
-					Title:           repo.Name,
-					Author:          "ada",
-					State:           "open",
-					HeadBranch:      "feature",
-					BaseBranch:      "main",
-					PlatformHeadSHA: "head",
-					PlatformBaseSHA: "base",
-					CreatedAt:       now,
-					UpdatedAt:       now,
-					LastActivityAt:  now,
-				})
-				require.NoError(err)
-			}
-
-			tracker := NewRateTracker(d, "github.com", "host", "rest")
-			var detailRepos []string
-			var selectedIndexed atomic.Bool
-			transport := WrapGitLabSyncBudgetTransport(platform.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
-				detailRepos = append(detailRepos, strings.TrimPrefix(req.URL.Path, "/"))
-				return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
-			}), nil, tracker)
-			prForRepo := func(repo string, number int) *gh.PullRequest {
-				pr := buildOpenPR(number, now)
-				pr.HTMLURL = new(fmt.Sprintf("https://github.com/owner/%s/pull/%d", repo, number))
-				return pr
-			}
-			mc := &detailTrackingClient{}
-			mc.budget = testBudget(500)["github.com"]
-			mc.listOpenPRsFn = func(_ context.Context, _, repo string) ([]*gh.PullRequest, error) {
-				if repo == "selected" {
-					selectedIndexed.Store(true)
-					if paused {
-						tracker.Pause(time.Now().Add(time.Hour))
-					}
-					return []*gh.PullRequest{prForRepo(repo, 1)}, nil
-				}
-				return []*gh.PullRequest{prForRepo(repo, 2)}, nil
-			}
-			mc.getPullRequestFn = func(ctx context.Context, _, repo string, number int) (*gh.PullRequest, error) {
-				req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://example.com/"+repo, nil)
-				if err != nil {
-					return nil, err
-				}
-				resp, err := transport.RoundTrip(req)
-				if err != nil {
-					return nil, err
-				}
-				_ = resp.Body.Close()
-				return prForRepo(repo, number), nil
-			}
-			mc.comments = []*gh.IssueComment{}
-			mc.reviews = []*gh.PullRequestReview{}
-			mc.commits = []*gh.RepositoryCommit{}
-			mc.ciStatus = &gh.CombinedStatus{State: new("success")}
-
-			syncer := NewSyncer(
-				map[string]Client{"github.com": mc}, d, nil, repos,
-				time.Minute, map[string]*RateTracker{"github.com": tracker},
-				map[string]*SyncBudget{"github.com": mc.budget},
-			)
-			syncer.SetParallelism(1)
-			t.Cleanup(syncer.Stop)
-			if paused {
-				ctx = context.WithValue(ctx, userRefreshReposKey{}, repos[:1])
-				syncer.runOnceWithSlot(ctx, false, nil, nil, repos[:1], false, 0)
-			} else {
-				syncer.runOnce(ctx, true, nil, repos[:1])
-			}
-			require.True(selectedIndexed.Load())
-			assert.Equal(t, []string{"selected"}, detailRepos)
-		})
+	require := require.New(t)
+	ctx := t.Context()
+	d := openTestDB(t)
+	now := time.Date(2026, 7, 20, 12, 0, 0, 0, time.UTC)
+	repos := []RepoRef{
+		{
+			Owner: "owner", Name: "selected", PlatformHost: "github.com",
+			Key: platform.RepositoryIDKey(testRepoID("owner", "selected")),
+		},
+		{
+			Owner: "owner", Name: "unrelated", PlatformHost: "github.com",
+			Key: platform.RepositoryIDKey(testRepoID("owner", "unrelated")),
+		},
 	}
+	for i, repo := range repos {
+		repoID, err := reposeed.Seed(ctx, d, verifiedDBRepoIdentity(platformRepoRef(repo)))
+		require.NoError(err)
+		_, err = d.UpsertMergeRequest(ctx, &db.MergeRequest{
+			RepoID:          repoID,
+			PlatformID:      int64(i + 1),
+			Number:          i + 1,
+			URL:             "https://github.com/owner/" + repo.Name + "/pull/1",
+			Title:           repo.Name,
+			Author:          "ada",
+			State:           "open",
+			HeadBranch:      "feature",
+			BaseBranch:      "main",
+			PlatformHeadSHA: "head",
+			PlatformBaseSHA: "base",
+			CreatedAt:       now,
+			UpdatedAt:       now,
+			LastActivityAt:  now,
+		})
+		require.NoError(err)
+	}
+
+	var detailRepos []string
+	mc := &detailTrackingClient{}
+	mc.budget = NewSyncBudget(100)
+	mc.listOpenPRsFn = func(_ context.Context, _, repo string) ([]*gh.PullRequest, error) {
+		if repo == "selected" {
+			return []*gh.PullRequest{buildOpenPR(1, now)}, nil
+		}
+		return []*gh.PullRequest{}, nil
+	}
+	mc.getPullRequestFn = func(_ context.Context, _, repo string, number int) (*gh.PullRequest, error) {
+		detailRepos = append(detailRepos, repo)
+		return buildOpenPR(number, now), nil
+	}
+	mc.comments = []*gh.IssueComment{}
+	mc.reviews = []*gh.PullRequestReview{}
+	mc.commits = []*gh.RepositoryCommit{}
+	mc.ciStatus = &gh.CombinedStatus{State: new("success")}
+
+	syncer := NewSyncer(
+		map[string]Client{"github.com": mc}, d, nil, repos,
+		time.Minute, nil,
+		map[string]*SyncBudget{"github.com": mc.budget},
+	)
+	syncer.runOnce(ctx, true, nil, repos[:1])
+
+	assert.Equal(t, []string{"selected"}, detailRepos)
+}
+
+type pausedDetailProvider struct {
+	*syncTestReadProvider
+	transport http.RoundTripper
+	tracker   *RateTracker
+	requests  []string
+}
+
+func (p *pausedDetailProvider) ListOpenMergeRequests(ctx context.Context, ref platform.RepoRef) ([]platform.MergeRequest, error) {
+	if ref.Name == "selected" {
+		p.tracker.Pause(time.Now().Add(time.Hour))
+		return p.syncTestReadProvider.ListOpenMergeRequests(ctx, ref)
+	}
+	return nil, nil
+}
+
+func (p *pausedDetailProvider) GetMergeRequest(ctx context.Context, ref platform.RepoRef, number int) (platform.MergeRequest, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://example.com/"+ref.Name, nil)
+	if err != nil {
+		return platform.MergeRequest{}, err
+	}
+	resp, err := p.transport.RoundTrip(req)
+	if err != nil {
+		return platform.MergeRequest{}, err
+	}
+	_ = resp.Body.Close()
+	p.requests = append(p.requests, ref.Name)
+	return p.syncTestReadProvider.GetMergeRequest(ctx, ref, number)
+}
+
+func TestScopedRunDrainsDetailsDuringGitLabPause(t *testing.T) {
+	ctx := t.Context()
+	d := openTestDB(t)
+	now := time.Date(2026, 7, 20, 12, 0, 0, 0, time.UTC)
+	repos := []RepoRef{
+		{Platform: platform.KindGitLab, PlatformHost: "gitlab.test", Owner: "owner", Name: "selected", Key: platform.RepositoryIDKey(1)},
+		{Platform: platform.KindGitLab, PlatformHost: "gitlab.test", Owner: "owner", Name: "unrelated", Key: platform.RepositoryIDKey(2)},
+	}
+	for i, repo := range repos {
+		id, err := reposeed.Seed(ctx, d, verifiedDBRepoIdentity(platformRepoRef(repo)))
+		require.NoError(t, err)
+		_, err = d.UpsertMergeRequest(ctx, &db.MergeRequest{
+			RepoID: id, PlatformID: int64(i + 1), Number: i + 1, URL: "https://gitlab.test/owner/" + repo.Name + "/-/merge_requests/1",
+			Title: repo.Name, Author: "ada", State: "open", HeadBranch: "feature", BaseBranch: "main",
+			PlatformHeadSHA: "head", PlatformBaseSHA: "base", CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
+		})
+		require.NoError(t, err)
+	}
+	tracker := NewPlatformRateTracker(d, "gitlab", "gitlab.test", "host", "rest")
+	provider := &pausedDetailProvider{
+		syncTestReadProvider: &syncTestReadProvider{syncTestProvider: syncTestProvider{kind: platform.KindGitLab, host: "gitlab.test"}, mergeRequests: []platform.MergeRequest{{Repo: platformRepoRef(repos[0]), PlatformID: 1, Number: 1, URL: "https://gitlab.test/owner/selected/-/merge_requests/1", Title: "selected", Author: "ada", State: "open", HeadBranch: "feature", BaseBranch: "main", HeadSHA: "head", BaseSHA: "base", CreatedAt: now, UpdatedAt: now, LastActivityAt: now}}},
+		transport: WrapGitLabSyncBudgetTransport(platform.RoundTripFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+		}), nil, tracker),
+		tracker: tracker,
+	}
+	registry, err := platform.NewRegistry(provider)
+	require.NoError(t, err)
+	bucket := RateBucketKey("gitlab", "gitlab.test", "host")
+	syncer := NewSyncerWithRegistry(registry, d, nil, repos, time.Minute, map[string]*RateTracker{bucket: tracker}, map[string]*SyncBudget{bucket: NewSyncBudget(500)})
+	syncer.SetParallelism(1)
+	t.Cleanup(syncer.Stop)
+	ctx = context.WithValue(ctx, userRefreshReposKey{}, repos[:1])
+	syncer.runOnceWithSlot(ctx, false, nil, nil, repos[:1], false, 0)
+	assert.Equal(t, []string{"selected"}, provider.requests)
 }
 
 // If queued repo intents follow only a mutable route, a rename drops the

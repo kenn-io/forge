@@ -29,6 +29,16 @@ func (a *ACP) SessionUpdate(_ context.Context, params acpsdk.SessionNotification
 		a.mu.Unlock()
 		return nil
 	}
+	if consumed, changed := a.antigravityStepsLocked(u); consumed {
+		if changed {
+			a.changedLocked()
+		}
+		a.mu.Unlock()
+		if changed {
+			_ = a.persist()
+		}
+		return nil
+	}
 	switch {
 	case u.UserMessageChunk != nil && a.importing:
 		if !a.appendContentLocked("user", u.UserMessageChunk.Content, deref(u.UserMessageChunk.MessageId)) {
@@ -73,14 +83,16 @@ func (a *ACP) SessionUpdate(_ context.Context, params acpsdk.SessionNotification
 		if status == "" {
 			status = string(acpsdk.ToolCallStatusPending)
 		}
-		lineage := toolCallLineage(call.Meta, call.RawInput)
-		a.insertMessageLocked(len(a.state.Messages), ACPMessage{
+		lineage := toolCallLineage(call.Title, string(call.Kind), call.Meta, call.RawInput)
+		message := ACPMessage{
 			Role: "tool", Turn: turn, Text: call.Title, ToolCallID: string(call.ToolCallId), Status: status,
 			Subagent: lineage.subagent, ParentToolCallID: lineage.parent, Kind: string(call.Kind),
 			ToolContent: applyTerminalMeta(acpToolContent(call.Content), call.Meta), Locations: acpToolLocations(call.Locations),
 			RawInput: acpRawJSON(call.RawInput), RawOutput: acpRawJSON(call.RawOutput),
 			CreatedAt: time.Now().UTC().Format(time.RFC3339),
-		})
+		}
+		applyAntigravityCommand(&message, call.RawInput, call.RawOutput)
+		a.insertMessageLocked(len(a.state.Messages), message)
 		a.refreshBlockedLocked()
 	case u.ToolCallUpdate != nil:
 		a.releaseHeldTextLocked()
@@ -228,8 +240,9 @@ type acpToolLineage struct {
 	parent   string
 }
 
-func toolCallLineage(meta map[string]any, rawInput any) acpToolLineage {
+func toolCallLineage(title, kind string, meta map[string]any, rawInput any) acpToolLineage {
 	var lineage acpToolLineage
+	lineage.subagent = antigravitySubagentLaunch(title, kind, meta, rawInput)
 	// claude-agent-acp names the Claude Code tool and the Agent/Task tool use
 	// that a child tool call ran under.
 	if claude, ok := meta["claudeCode"].(map[string]any); ok {
@@ -283,8 +296,18 @@ func (a *ACP) updateToolLocked(update *acpsdk.SessionToolCallUpdate) {
 		if update.RawOutput != nil {
 			item.RawOutput = acpRawJSON(update.RawOutput)
 		}
+		// A new title or content collection would hide what agy's raw fields
+		// showed, so those are applied again from the stored fields.
+		input, output := update.RawInput, update.RawOutput
+		if input == nil && update.Title != nil {
+			input = storedRawJSON(item.RawInput)
+		}
+		if output == nil && (update.Title != nil || update.Content != nil) {
+			output = storedRawJSON(item.RawOutput)
+		}
+		applyAntigravityCommand(item, input, output)
 		// Updates may omit the markers; never clear them once seen.
-		lineage := toolCallLineage(update.Meta, update.RawInput)
+		lineage := toolCallLineage(deref(update.Title), string(deref(update.Kind)), update.Meta, update.RawInput)
 		item.Subagent = item.Subagent || lineage.subagent
 		if item.ParentToolCallID == "" {
 			item.ParentToolCallID = lineage.parent

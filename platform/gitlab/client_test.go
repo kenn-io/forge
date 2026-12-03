@@ -773,8 +773,9 @@ func TestPreviewNamespaceTruncatesAtLimitAndCapsAtHardLimit(t *testing.T) {
 }
 
 func TestPreviewNamespaceReturnsPartialMetadataAfterLaterPageFailure(t *testing.T) {
+	newRequire := require.New
 	assert := assert.New(t)
-	req := require.New(t)
+	require := require.New(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Query().Get("page") {
 		case "", "1":
@@ -790,17 +791,18 @@ func TestPreviewNamespaceReturnsPartialMetadataAfterLaterPageFailure(t *testing.
 
 	client := newTestClient(t, server.URL)
 	preview, err := client.PreviewNamespace(t.Context(), "kenn-forge", PreviewOptions{Limit: 10})
-	req.NoError(err)
+	require.NoError(err)
 
-	req.Len(preview.Repositories, 1)
+	require.Len(preview.Repositories, 1)
 	assert.True(preview.Truncated)
-	req.Len(preview.PartialErrors, 1)
+	require.Len(preview.PartialErrors, 1)
 	assert.Equal("kenn-forge", preview.PartialErrors[0].Namespace)
 	assert.Equal(int64(2), preview.PartialErrors[0].Page)
 	assert.Equal("upstream_error", preview.PartialErrors[0].Code)
 
 	for _, user := range []bool{false, true} {
 		t.Run(fmt.Sprintf("user=%t", user), func(t *testing.T) {
+			require := newRequire(t)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if user && strings.Contains(r.URL.Path, "/groups/") {
 					http.NotFound(w, r)
@@ -818,7 +820,7 @@ func TestPreviewNamespaceReturnsPartialMetadataAfterLaterPageFailure(t *testing.
 			})
 			client := newTestClient(t, server.URL, WithTransport(transport))
 			_, err := client.PreviewNamespace(t.Context(), "group", PreviewOptions{Limit: 10})
-			require.ErrorIs(t, err, platform.ErrRateLimited)
+			require.ErrorIs(err, platform.ErrRateLimited)
 		})
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -341,6 +342,30 @@ func TestCreateAdHocWorkspaceReusesExistingBranchWhenAsked(t *testing.T) {
 		t, ready.WorktreePath, "rev-parse", "--abbrev-ref", "HEAD",
 	)
 	assert.Equal(branch, checkedOut)
+}
+
+func TestCreateAdHocWorkspaceLinksExistingPullRequest(t *testing.T) {
+	runParallelWorkspaceGitTest(t)
+	require := require.New(t)
+	fixture := setupWorkspaceServerFixture(t, nil)
+	pr, err := fixture.database.GetMergeRequestByRepoIDAndNumber(t.Context(), fixture.repoID, 1)
+	require.NoError(err)
+	require.NotNil(pr)
+	pr.PlatformHeadSHA = gitfixture.SHA(t, fixture.remote, "refs/heads/feature")
+	_, err = fixture.database.UpsertMergeRequest(t.Context(), pr)
+	require.NoError(err)
+	branch := "feature"
+	resp, err := fixture.client.HTTP.CreateRepoWorkspaceWithResponse(t.Context(), &generated.CreateRepoWorkspaceRequestOptions{
+		PathParams: &generated.CreateRepoWorkspacePath{Provider: "gh", Owner: "acme", Name: "widget"},
+		Body:       &generated.CreateRepoWorkspaceBody{Branch: &branch, ReuseExistingBranch: new(true)},
+	})
+	require.NoError(err)
+	require.NotNil(resp.JSON202)
+	waitForWorkspaceReady(t, t.Context(), fixture.client, resp.JSON202.ID)
+	require.Eventually(func() bool {
+		ws, err := fixture.database.GetWorkspace(t.Context(), resp.JSON202.ID)
+		return err == nil && ws != nil && ws.AssociatedPRNumber != nil && *ws.AssociatedPRNumber == 1
+	}, 5*time.Second, 25*time.Millisecond, "setup should link the existing pull request")
 }
 
 func TestCreateAdHocWorkspaceReuseMissingBranchReportsCreated(t *testing.T) {

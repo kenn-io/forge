@@ -18,14 +18,19 @@ func TestPublishWorkspacePRAssociationUpdatesBroadcastsInvalidation(t *testing.T
 		return uint64(len(events))
 	}})
 
-	h.publishWorkspacePRAssociationUpdates([]workspace.PRAssociationUpdate{{
-		WorkspaceID: "ws-1",
-		PRNumber:    42,
+	h.publishWorkspacePRAssociationUpdates([]workspace.WorkspacePRAssociation{{
+		WorkspaceID: "ws-1", Provider: platform.KindGitHub,
+		PlatformHost: "github.com", RepoPath: "acme/widget", Owner: "acme", Name: "widget",
+		IssueNumber: 7, PRNumber: 42, AssociatedAt: time.Date(2026, 7, 23, 12, 0, 0, 0, time.UTC),
 	}})
 
-	require.Len(t, events, 2)
-	assert.Equal(t, Event{Type: "workspace_status", Data: map[string]string{"id": "ws-1"}}, events[0])
-	assert.Equal(t, Event{Type: "data_changed", Data: struct{}{}}, events[1])
+	require.Len(t, events, 3)
+	assert.Equal(t, Event{Type: "workspace_pr_associated", Data: workspacePRAssociatedPayload{
+		WorkspaceID: "ws-1", Provider: "github", PlatformHost: "github.com", RepoPath: "acme/widget",
+		Owner: "acme", Name: "widget", IssueNumber: 7, PRNumber: 42, AssociatedAt: "2026-07-23T12:00:00Z",
+	}}, events[0])
+	assert.Equal(t, Event{Type: "workspace_status", Data: map[string]string{"id": "ws-1"}}, events[1])
+	assert.Equal(t, Event{Type: "data_changed", Data: struct{}{}}, events[2])
 }
 
 func TestPublishWorkspacePushedHeadResultBroadcastsDomainEvents(t *testing.T) {
@@ -40,12 +45,6 @@ func TestPublishWorkspacePushedHeadResultBroadcastsDomainEvents(t *testing.T) {
 	observedAt := time.Date(2026, 7, 23, 12, 0, 0, 0, time.UTC)
 
 	h.publishWorkspacePushedHeadResult(t.Context(), workspace.PushedHeadPassResult{
-		Associations: []workspace.WorkspacePRAssociation{{
-			WorkspaceID: "ws-issue", Provider: platform.KindGitHub,
-			PlatformHost: "github.com", RepoPath: "acme/widget",
-			Owner: "acme", Name: "widget", IssueNumber: 7, PRNumber: 42,
-			AssociatedAt: observedAt,
-		}},
 		HeadChanges: []workspace.PushedHeadUpdate{{
 			WorkspaceID: "ws-pr", RepoID: 1, Provider: platform.KindGitHub,
 			PlatformHost: "github.com", RepoPath: "acme/widget",
@@ -56,11 +55,8 @@ func TestPublishWorkspacePushedHeadResultBroadcastsDomainEvents(t *testing.T) {
 		}},
 	})
 
-	require.Len(events, 4)
-	assert.Equal("workspace_pr_associated", events[0].Type)
-	assert.Equal("workspace_status", events[1].Type)
-	assert.Equal("data_changed", events[2].Type)
-	assert.Equal("workspace_pushed_head_changed", events[3].Type)
+	require.Len(events, 1)
+	assert.Equal("workspace_pushed_head_changed", events[0].Type)
 }
 
 // A refreshed pull ref changes the workspace's ahead/behind counts, so open

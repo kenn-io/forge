@@ -6,15 +6,23 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"time"
 
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/platform"
 	gitcmd "go.kenn.io/kit/git/cmd"
 )
 
-type PRAssociationUpdate struct {
-	WorkspaceID string
-	PRNumber    int
+type WorkspacePRAssociation struct {
+	WorkspaceID  string
+	Provider     platform.Kind
+	PlatformHost string
+	RepoPath     string
+	Owner        string
+	Name         string
+	IssueNumber  int
+	PRNumber     int
+	AssociatedAt time.Time
 }
 
 // PullCandidateSource supplies hub-owned open pull-request facts for
@@ -50,13 +58,13 @@ func NewPRMonitor(database *db.DB, options ...PRMonitorOptions) *PRMonitor {
 
 func (m *PRMonitor) RunOnce(
 	ctx context.Context,
-) ([]PRAssociationUpdate, error) {
+) ([]WorkspacePRAssociation, error) {
 	workspaces, err := m.db.ListWorkspaces(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list workspaces: %w", err)
 	}
 
-	var updates []PRAssociationUpdate
+	var updates []WorkspacePRAssociation
 	for i := range workspaces {
 		ws := workspaces[i]
 		if retired, retireErr := m.retireUnresolvedRepositoryWorkspace(ctx, &ws); retired {
@@ -92,18 +100,18 @@ func (m *PRMonitor) RunOnce(
 func (m *PRMonitor) RefreshWorkspaceAssociation(
 	ctx context.Context,
 	workspaceID string,
-) (PRAssociationUpdate, bool, error) {
+) (WorkspacePRAssociation, bool, error) {
 	ws, err := m.db.GetWorkspace(ctx, workspaceID)
 	if err != nil {
-		return PRAssociationUpdate{}, false, fmt.Errorf("get workspace: %w", err)
+		return WorkspacePRAssociation{}, false, fmt.Errorf("get workspace: %w", err)
 	}
 	if ws == nil {
-		return PRAssociationUpdate{}, false, fmt.Errorf(
+		return WorkspacePRAssociation{}, false, fmt.Errorf(
 			"workspace %q not found", workspaceID,
 		)
 	}
 	if retired, err := m.retireUnresolvedRepositoryWorkspace(ctx, ws); retired {
-		return PRAssociationUpdate{}, false, err
+		return WorkspacePRAssociation{}, false, err
 	}
 	return m.refreshWorkspaceAssociation(ctx, ws)
 }
@@ -123,35 +131,42 @@ func (m *PRMonitor) retireUnresolvedRepositoryWorkspace(
 func (m *PRMonitor) refreshWorkspaceAssociation(
 	ctx context.Context,
 	ws *Workspace,
-) (PRAssociationUpdate, bool, error) {
+) (WorkspacePRAssociation, bool, error) {
 	if !workspacePRMonitorEligible(ws) {
-		return PRAssociationUpdate{}, false, nil
+		return WorkspacePRAssociation{}, false, nil
 	}
 
 	prNumber, ok, err := m.detectAssociatedPR(ctx, ws)
 	if err != nil {
-		return PRAssociationUpdate{}, false, fmt.Errorf(
+		return WorkspacePRAssociation{}, false, fmt.Errorf(
 			"detect associated PR: %w", err,
 		)
 	}
 	if !ok {
-		return PRAssociationUpdate{}, false, nil
+		return WorkspacePRAssociation{}, false, nil
 	}
 
 	changed, err := m.db.SetWorkspaceAssociatedPRNumberIfNull(
 		ctx, ws.ID, prNumber,
 	)
 	if err != nil {
-		return PRAssociationUpdate{}, false, fmt.Errorf(
+		return WorkspacePRAssociation{}, false, fmt.Errorf(
 			"set associated PR: %w", err,
 		)
 	}
 	if !changed {
-		return PRAssociationUpdate{}, false, nil
+		return WorkspacePRAssociation{}, false, nil
 	}
-	return PRAssociationUpdate{
-		WorkspaceID: ws.ID,
-		PRNumber:    prNumber,
+	return WorkspacePRAssociation{
+		WorkspaceID:  ws.ID,
+		Provider:     workspaceProviderKind(ws),
+		PlatformHost: ws.PlatformHost,
+		RepoPath:     ws.RepoOwner + "/" + ws.RepoName,
+		Owner:        ws.RepoOwner,
+		Name:         ws.RepoName,
+		IssueNumber:  ws.ItemNumber,
+		PRNumber:     prNumber,
+		AssociatedAt: time.Now().UTC(),
 	}, true, nil
 }
 

@@ -42,11 +42,25 @@ func (s *Handler) runWorkspacePRMonitorPass(ctx context.Context) {
 }
 
 func (s *Handler) publishWorkspacePRAssociationUpdates(
-	updates []workspace.PRAssociationUpdate,
+	updates []workspace.WorkspacePRAssociation,
 ) {
 	for i := range updates {
-		update := updates[i]
-		s.broadcastWorkspaceStatus(update.WorkspaceID)
+		association := updates[i]
+		s.hub.Broadcast(Event{
+			Type: "workspace_pr_associated",
+			Data: workspacePRAssociatedPayload{
+				WorkspaceID:  association.WorkspaceID,
+				Provider:     string(association.Provider),
+				PlatformHost: association.PlatformHost,
+				RepoPath:     association.RepoPath,
+				Owner:        association.Owner,
+				Name:         association.Name,
+				IssueNumber:  association.IssueNumber,
+				PRNumber:     association.PRNumber,
+				AssociatedAt: formatUTCRFC3339(association.AssociatedAt),
+			},
+		})
+		s.broadcastWorkspaceStatus(association.WorkspaceID)
 		s.hub.Broadcast(Event{Type: "data_changed", Data: struct{}{}})
 	}
 }
@@ -115,25 +129,6 @@ func (s *Handler) publishWorkspacePushedHeadResult(
 	ctx context.Context,
 	result workspace.PushedHeadPassResult,
 ) {
-	for i := range result.Associations {
-		association := result.Associations[i]
-		s.hub.Broadcast(Event{
-			Type: "workspace_pr_associated",
-			Data: workspacePRAssociatedPayload{
-				WorkspaceID:  association.WorkspaceID,
-				Provider:     string(association.Provider),
-				PlatformHost: association.PlatformHost,
-				RepoPath:     association.RepoPath,
-				Owner:        association.Owner,
-				Name:         association.Name,
-				IssueNumber:  association.IssueNumber,
-				PRNumber:     association.PRNumber,
-				AssociatedAt: formatUTCRFC3339(association.AssociatedAt),
-			},
-		})
-		s.broadcastWorkspaceStatus(association.WorkspaceID)
-		s.hub.Broadcast(Event{Type: "data_changed", Data: struct{}{}})
-	}
 	for i := range result.HeadChanges {
 		change := result.HeadChanges[i]
 		s.hub.Broadcast(Event{

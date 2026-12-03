@@ -128,6 +128,7 @@ for hub launch specs.
   Fork PRs stay untracked (`commits_vs_pr_head` vs fetched head ref, no branch
   sync); configure upstream only when head-repo identity matches the base
   (never by SHA alone). Passive enrichment never contacts remotes.
+- The minute PR monitor discovers associations; the pushed-head observer follows linked workspaces.
 - Pushed-head observer uses in-process `go-git` (no per-pass Git subprocesses)
   and stops re-syncing after a successful sync for the same observed SHA.
 - **Testing:** cover summary/sort changes across DB, `/api/v1/workspaces` JSON,

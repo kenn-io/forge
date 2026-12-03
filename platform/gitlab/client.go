@@ -303,7 +303,7 @@ func (c *Client) GetRepository(ctx context.Context, ref platform.RepoRef) (platf
 	}
 	project, _, err := c.api.Projects.GetProject(pid, nil, gitlab.WithContext(ctx))
 	if err != nil {
-		return platform.Repository{}, mapGitLabError("get_repository", err)
+		return platform.Repository{}, c.mapGitLabError("get_repository", err)
 	}
 	return NormalizeProject(c.host, project)
 }
@@ -968,7 +968,9 @@ func mapGitLabErrorForHost(platformHost, capability string, err error) error {
 		return err
 	}
 	code := platform.ErrCodeProviderContract
-	if errors.Is(err, gitlab.ErrNotFound) {
+	if isTemporaryFailure(err) {
+		code = platform.ErrCodeTransient
+	} else if errors.Is(err, gitlab.ErrNotFound) {
 		code = platform.ErrCodeNotFound
 	} else if gitlabErr, ok := errors.AsType[*gitlab.ErrorResponse](err); ok {
 		switch {
@@ -989,6 +991,10 @@ func mapGitLabErrorForHost(platformHost, capability string, err error) error {
 		Capability:   capability,
 		Err:          err,
 	}
+}
+
+func isTemporaryFailure(err error) bool {
+	return gitlab.StatusCode(err) >= http.StatusInternalServerError || platform.Unreachable(err)
 }
 
 func mapSourceProjectLookupError(err error) error {
@@ -1047,7 +1053,7 @@ func partialError(namespace string, page int64, err error) PartialError {
 	code := "upstream_error"
 	if platformErr, ok := errors.AsType[*platform.Error](mapGitLabError("preview_page", err)); ok {
 		code = string(platformErr.Code)
-		if code == string(platform.ErrCodeProviderContract) {
+		if code == string(platform.ErrCodeProviderContract) || code == string(platform.ErrCodeTransient) {
 			code = "upstream_error"
 		}
 	}

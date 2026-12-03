@@ -4,11 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"net"
 	"net/http"
-	"net/url"
 	"sync"
 	"time"
 
@@ -88,7 +85,7 @@ func classifyProviderStartFailure(err error, now time.Time) providerStartFailure
 		}
 		return failure
 	}
-	if providerUnreachable(err) {
+	if platform.Unreachable(err) {
 		return providerStartFailure{transient: true, reason: "the provider could not be reached"}
 	}
 	return providerStartFailure{reason: "it failed to start"}
@@ -107,24 +104,6 @@ func classifyProviderStatus(status int) providerStartFailure {
 	default:
 		return providerStartFailure{reason: "it failed to start"}
 	}
-}
-
-// providerUnreachable reports network failures that can clear on their own,
-// including an upstream closing the connection before it responds (io.EOF).
-// TLS verification failures are left out: they need a configuration change.
-func providerUnreachable(err error) bool {
-	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) ||
-		errors.Is(err, io.ErrUnexpectedEOF) {
-		return true
-	}
-	if _, ok := errors.AsType[*net.OpError](err); ok {
-		return true
-	}
-	if _, ok := errors.AsType[*net.DNSError](err); ok {
-		return true
-	}
-	urlErr, ok := errors.AsType[*url.Error](err)
-	return ok && urlErr.Timeout()
 }
 
 // nextProviderStartAttempt is when to try a transient failure again: the

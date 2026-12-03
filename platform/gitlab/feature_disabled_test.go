@@ -25,6 +25,8 @@ func TestRepositoryFeatureError(t *testing.T) {
 		issuesAccessLevel        string
 		mergeRequestsAccessLevel string
 		metadataStatus           int
+		metadataErr              error
+		wantHost                 bool
 		wantTarget               error
 		wantOriginal             bool
 		wantMetadataCalls        int
@@ -73,7 +75,29 @@ func TestRepositoryFeatureError(t *testing.T) {
 		{
 			name: "metadata lookup failure", feature: platform.RepositoryFeatureIssues,
 			operationErr:   &gitlab.ErrorResponse{StatusCode: http.StatusNotFound, Message: "feature failed"},
-			metadataStatus: metadataFailure, wantTarget: platform.ErrNotFound,
+			metadataStatus: metadataFailure, wantTarget: &platform.Error{Code: platform.ErrCodeTransient},
+			wantMetadataCalls: 1, wantHost: true,
+		},
+		{
+			name: "metadata lookup rate limited", feature: platform.RepositoryFeatureIssues,
+			operationErr:   &gitlab.ErrorResponse{StatusCode: http.StatusForbidden, Message: "feature failed"},
+			metadataStatus: http.StatusTooManyRequests, wantTarget: platform.ErrRateLimited,
+			wantMetadataCalls: 1,
+		},
+		{
+			name: "metadata sync budget exhausted", feature: platform.RepositoryFeatureIssues,
+			operationErr: &gitlab.ErrorResponse{StatusCode: http.StatusForbidden, Message: "feature failed"},
+			metadataErr:  platform.ErrSyncBudgetExhausted, wantTarget: platform.ErrSyncBudgetExhausted, wantMetadataCalls: 1,
+		},
+		{
+			name: "metadata archive budget exhausted", feature: platform.RepositoryFeatureIssues,
+			operationErr: &gitlab.ErrorResponse{StatusCode: http.StatusForbidden, Message: "feature failed"},
+			metadataErr:  platform.ErrArchiveAttemptBudget, wantTarget: platform.ErrArchiveAttemptBudget, wantMetadataCalls: 1,
+		},
+		{
+			name: "metadata bad request", feature: platform.RepositoryFeatureIssues,
+			operationErr:   &gitlab.ErrorResponse{StatusCode: http.StatusNotFound, Message: "feature failed"},
+			metadataStatus: http.StatusBadRequest, wantTarget: platform.ErrNotFound,
 			wantOriginal: true, wantMetadataCalls: 1,
 		},
 		{
@@ -89,7 +113,7 @@ func TestRepositoryFeatureError(t *testing.T) {
 		{
 			name: "server failure", feature: platform.RepositoryFeatureIssues,
 			operationErr: &gitlab.ErrorResponse{StatusCode: http.StatusInternalServerError, Message: "feature failed"},
-			wantTarget:   platform.ErrProviderContract, wantOriginal: true,
+			wantTarget:   &platform.Error{Code: platform.ErrCodeTransient}, wantOriginal: true,
 		},
 		{
 			name: "context canceled", feature: platform.RepositoryFeatureIssues,
@@ -117,7 +141,14 @@ func TestRepositoryFeatureError(t *testing.T) {
 				}`, tt.issuesAccessLevel, tt.mergeRequestsAccessLevel))
 			}))
 			defer server.Close()
-			client := newTestClient(t, server.URL)
+			opts := []ClientOption{}
+			if tt.metadataErr != nil {
+				opts = append(opts, WithTransport(platform.RoundTripFunc(func(*http.Request) (*http.Response, error) {
+					metadataCalls++
+					return nil, tt.metadataErr
+				})))
+			}
+			client := newTestClient(t, server.URL, opts...)
 			ref := platform.RepoRef{
 				Platform: platform.KindGitLab, Host: "gitlab.example.com",
 				Owner: "group", Name: "project", RepoPath: "group/project", Key: platform.RepositoryIDKey(42),
@@ -134,6 +165,11 @@ func TestRepositoryFeatureError(t *testing.T) {
 				require.ErrorIs(classified, tt.operationErr)
 			}
 			assert.Equal(tt.wantMetadataCalls, metadataCalls)
+			if tt.wantHost {
+				var platformErr *platform.Error
+				require.ErrorAs(classified, &platformErr)
+				assert.Equal("gitlab.example.com", platformErr.PlatformHost)
+			}
 			if errors.Is(classified, platform.ErrRepositoryFeatureDisabled) {
 				var platformErr *platform.Error
 				require.ErrorAs(classified, &platformErr)

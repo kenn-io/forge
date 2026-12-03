@@ -408,7 +408,7 @@ describe("SettingsPage", () => {
       Effect.succeed({ ...local, fleet: { ...local.fleet, hub: undefined }, provider_settings_loaded: true }),
     );
 
-    render(SettingsRuntimeHarness, { props: { component: SettingsPage, componentProps: {} } });
+    renderWithAppRuntime(SettingsPage, {});
     await fireEvent.click(await screen.findByRole("button", { name: /^Accounts/ }));
 
     expect(await screen.findByText("code.example.org")).toBeTruthy();

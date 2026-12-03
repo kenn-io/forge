@@ -40,7 +40,7 @@ describe("ProviderConnect", () => {
     await waitFor(() => expect(onConnected).toHaveBeenCalledWith("code.example.org", "user", false));
     expect(connectAccount).toHaveBeenCalledWith(
       { kind: "forgejo", host: "code.example.org", token: "example-token" },
-      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      { signal: expect.any(AbortSignal) as AbortSignal },
     );
     expect(token.value).toBe("");
   });
@@ -68,7 +68,7 @@ describe("ProviderConnect", () => {
     await waitFor(() => expect(onConnected).toHaveBeenCalledExactlyOnceWith("github.com", "user", true));
     expect(exchangeGithubDevice).toHaveBeenCalledExactlyOnceWith(
       { device_code: "device-code", interval: 5, expires_in: 900 },
-      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      { signal: expect.any(AbortSignal) as AbortSignal },
     );
     expect(connectAccount).not.toHaveBeenCalled();
   });

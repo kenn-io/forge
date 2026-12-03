@@ -97,6 +97,33 @@ func TestConnectGitHubAccountReportsMissingWriteIdentity(t *testing.T) {
 	}
 }
 
+func TestConnectGitHubAccountIgnoresUnrelatedPendingRestart(t *testing.T) {
+	dir := t.TempDir()
+	tokenPath := filepath.Join(dir, "provider-tokens", "github-github.com.token")
+	content := fmt.Sprintf("data_dir = %q\n%s\n[[platforms]]\ntype = \"github\"\nhost = \"github.com\"\ntoken_file = %q\n", dir, serverfake.DefaultTestConfigContent, tokenPath)
+	srv, _, _, syncer := setupTestServerWithConfigContent(t, content, &serverfake.MockGH{})
+	srv.tokenSources = tokenauth.NewSourceSet(tokenauth.Options{})
+	route := &ghclient.Route{
+		Key:           ghclient.RouteKey{Host: "github.com"},
+		Client:        &serverfake.MockGH{},
+		WriteIdentity: ghclient.IdentityKey{Host: "github.com", Principal: "user:123"},
+	}
+	router, err := ghclient.NewHostRouter("github.com", route)
+	require.NoError(t, err)
+	syncer.SetGitHubRouters(map[string]*ghclient.HostRouter{"github.com": router})
+	srv.SetProviderAccountConnector(func(context.Context, *config.Config, string, string, string) (string, error) { return "user", nil }, func(context.Context, *config.Config, string, string) error { return nil })
+	srv.cfgMu.Lock()
+	srv.cfg.SyncInterval = "37m"
+	srv.cfgMu.Unlock()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/accounts", strings.NewReader(`{"kind":"github","host":"github.com","token":"example-token"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Host = "127.0.0.1:8091"
+	res := httptest.NewRecorder()
+	srv.ServeHTTP(res, req)
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	require.Contains(t, res.Body.String(), `"restartRequired":false`)
+}
+
 func TestStartCredentialedHostsAppliesCloneHTTPPolicy(t *testing.T) {
 	for _, allow := range []bool{false, true} {
 		t.Run(fmt.Sprintf("allow=%t", allow), func(t *testing.T) {

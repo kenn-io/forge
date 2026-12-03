@@ -1,3 +1,4 @@
+import type { ComponentProps } from "svelte";
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -9,7 +10,7 @@ import {
 } from "../../api/generated/accounts/accounts.js";
 import { navigateToURL } from "../../utils/pageNavigation.js";
 import AccountsSettings from "./AccountsSettings.svelte";
-import SettingsRuntimeHarness from "./SettingsRuntimeHarness.svelte";
+import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
 
 vi.mock("../../api/generated/accounts/accounts.js", () => ({
   listAccounts: vi.fn(),
@@ -33,8 +34,8 @@ function stubBrowserLogin(response: () => Response): { path: string; body: unkno
   return requests;
 }
 
-function renderAccounts(componentProps: Record<string, unknown> = {}): void {
-  render(SettingsRuntimeHarness, { props: { component: AccountsSettings, componentProps } });
+function renderAccounts(componentProps: ComponentProps<typeof AccountsSettings> = {}): void {
+  renderWithAppRuntime(AccountsSettings, componentProps);
 }
 
 describe("AccountsSettings", () => {
@@ -150,7 +151,7 @@ describe("AccountsSettings", () => {
     expect(screen.queryByText("the provider returned a server error")).toBeNull();
     expect(connectAccount).toHaveBeenCalledWith(
       { kind, host, token: "new-token" },
-      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      { signal: expect.any(AbortSignal) as AbortSignal },
     );
     expect(screen.getByRole("button", { name: "Replace token" })).toBeTruthy();
     expect(screen.queryByLabelText("Token")).toBeNull();

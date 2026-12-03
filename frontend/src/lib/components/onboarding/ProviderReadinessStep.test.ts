@@ -1,8 +1,9 @@
+import type { ComponentProps } from "svelte";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { connectAccount, listAccounts } from "../../api/generated/accounts/accounts.js";
-import SettingsRuntimeHarness from "../settings/SettingsRuntimeHarness.svelte";
+import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
 import ProviderReadinessStep from "./ProviderReadinessStep.svelte";
 
 vi.mock("../../api/generated/accounts/accounts.js", () => ({
@@ -24,8 +25,8 @@ const tooling = {
   glab: { available: false, authenticated: false },
 };
 
-function renderStep(componentProps: Record<string, unknown>): void {
-  render(SettingsRuntimeHarness, { props: { component: ProviderReadinessStep, componentProps } });
+function renderStep(componentProps: ComponentProps<typeof ProviderReadinessStep>): void {
+  renderWithAppRuntime(ProviderReadinessStep, componentProps);
 }
 
 describe("ProviderReadinessStep", () => {
@@ -57,7 +58,7 @@ describe("ProviderReadinessStep", () => {
     });
     const onCheckAgain = vi.fn();
     renderStep({ ...callbacks, onCheckAgain, tooling });
-    const row = screen.getByText("GitHub", { selector: "strong" }).closest('[role="listitem"]')!;
+    const row = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
     await fireEvent.click(await within(row).findByRole("button", { name: "Connect" }));
     await fireEvent.input(within(row).getByLabelText("Token"), { target: { value: "example-token" } });
     await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
@@ -101,7 +102,7 @@ describe("ProviderReadinessStep", () => {
     const onCheckAgain = vi.fn();
     renderStep({ ...callbacks, onCheckAgain, tooling });
     await waitFor(() => expect(listAccounts).toHaveBeenCalled());
-    const row = screen.getByText("Forgejo", { selector: "strong" }).closest('[role="listitem"]')!;
+    const row = screen.getByText("Forgejo", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
     await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
     await fireEvent.input(within(row).getByLabelText("Host"), { target: { value: "code.example.org" } });
     await fireEvent.input(within(row).getByLabelText("Token"), { target: { value: "example-token" } });
@@ -128,7 +129,7 @@ describe("ProviderReadinessStep", () => {
       restartRequired: false,
     });
     renderStep({ ...callbacks, tooling });
-    const row = screen.getByText("Forgejo", { selector: "strong" }).closest('[role="listitem"]')!;
+    const row = screen.getByText("Forgejo", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
     await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
     await fireEvent.input(within(row).getByLabelText("Host"), { target: { value: "code.example.org" } });
     await fireEvent.input(within(row).getByLabelText("Token"), { target: { value: "example-token" } });
@@ -174,7 +175,7 @@ describe("ProviderReadinessStep", () => {
     expect(within(row).getAllByRole("button", { name: "Choose repositories" })).toHaveLength(2);
     expect(connectAccount).toHaveBeenCalledWith(
       { kind: "forgejo", host: "two.example.org", token: "example-token" },
-      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      { signal: expect.any(AbortSignal) as AbortSignal },
     );
   });
 
@@ -193,7 +194,7 @@ describe("ProviderReadinessStep", () => {
       ["forgejo", "one.example.org"],
       ["forgejo", "two.example.org"],
       ["github", "ghe.example.org"],
-    ]) {
+    ] as const) {
       const row = screen.getByText(host).parentElement!;
       await fireEvent.click(within(row).getByRole("button", { name: "Choose repositories" }));
       expect(callbacks.onChooseRepositories).toHaveBeenCalledWith(provider, host);

@@ -32,7 +32,7 @@ vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
     new ApiProblemError({
       operation,
       problem: {
-        code: "upstreamError",
+        code: "upstreamError" as const,
         detail: cause instanceof Error ? cause.message : String(cause),
         type: "about:blank",
       },
@@ -135,7 +135,7 @@ describe("RepoImportModal", () => {
       type: "about:blank",
       title: "Bad Request",
       status: 400,
-      code: "missingCredential",
+      code: "missingCredential" as const,
       detail: "No credential",
       details: { provider: "forgejo", platformHost: "code.example.org" },
     };
@@ -396,7 +396,7 @@ describe("RepoImportModal", () => {
       type: "about:blank",
       title: "Bad Gateway",
       status: 502,
-      code: "upstreamError",
+      code: "upstreamError" as const,
       detail: "GitHub API error: boom",
     };
     preview.mockRejectedValueOnce(new GeneratedProblemResponse(problem, Response.json(problem, { status: 502 })));

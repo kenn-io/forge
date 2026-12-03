@@ -231,14 +231,17 @@ func (s *Server) connectProviderAccount(ctx context.Context, kind, host, tokenPa
 	}
 	s.toolingStatus.Invalidate()
 	s.authapi.InvalidateAuthenticatedViewerLogins(platform.Kind(kind), host)
+	// Other pending restarts (event.RestartRequired) do not stop this host's
+	// token from taking effect, so scope the answer to the host's own wiring.
+	restartRequired := s.ProviderHostRestartRequired(&candidate, kind, host)
 	if kind == string(platform.KindGitHub) && s.syncer != nil {
 		ref := ghclient.RepoRef{Platform: platform.KindGitHub, PlatformHost: host}
 		if s.syncer.HasGitHubRouter(ref) {
 			_, bound := s.syncer.WriteIdentityForRepo(ref)
-			return event.RestartRequired || !bound, nil
+			return restartRequired || !bound, nil
 		}
 	}
-	return event.RestartRequired, nil
+	return restartRequired, nil
 }
 
 func (s *Server) createRepoPreset(

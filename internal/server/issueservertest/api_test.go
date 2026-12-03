@@ -556,9 +556,11 @@ func TestE2ELargeRepoSkipsGraphQLAndFetchesMissingIssueDetail(t *testing.T) {
 			require.Equal(1, number)
 			return buildIssue(number, changedAt, "changed issue detail"), nil
 		},
-		GetIssueIfChangedFn: func(_ context.Context, _, _ string, _ int, _ string) (*gh.Issue, string, bool, error) {
+		GetIssueIfChangedFn: func(_ context.Context, _, _ string, number int, etag string) (*gh.Issue, string, bool, error) {
 			conditionalCalls.Add(1)
-			return nil, "", true, nil
+			require.Equal(1, number)
+			require.Equal(`"issue-etag-v1"`, etag)
+			return buildIssue(number, changedAt, "changed issue detail"), `"issue-etag-v2"`, false, nil
 		},
 		ListIssueCommentsFn: func(_ context.Context, _, _ string, number int) ([]*gh.IssueComment, error) {
 			if number != 1 {
@@ -644,6 +646,8 @@ func TestE2ELargeRepoSkipsGraphQLAndFetchesMissingIssueDetail(t *testing.T) {
 	assert.Equal(int32(1), detailCalls.Load(),
 		"only the missing-detail issue should fetch full details")
 	assert.Zero(conditionalCalls.Load(), "missing details must bypass the saved ETag")
+	require.NoError(syncer.SyncIssue(ctx, "acme", "widget", 1))
+	assert.Equal(int32(1), conditionalCalls.Load(), "complete details should use a conditional read")
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/issues/gh/acme/widget/1", nil)
 	rr := httptest.NewRecorder()
@@ -663,7 +667,7 @@ func TestE2ELargeRepoSkipsGraphQLAndFetchesMissingIssueDetail(t *testing.T) {
 		"issue", 1,
 	)
 	require.NoError(err)
-	assert.Equal(`"issue-etag-v1"`, etag)
+	assert.Equal(`"issue-etag-v2"`, etag)
 }
 
 // TestE2EGraphQLIssueSyncTrustsTotalCount pre-seeds an issue with a

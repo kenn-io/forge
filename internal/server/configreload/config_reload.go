@@ -963,22 +963,40 @@ func (s *Handlers) scheduleReloadPauseRetry(until time.Time) {
 	s.retryMu.Lock()
 	defer s.retryMu.Unlock()
 	if !s.retryAt.IsZero() {
+		if until.Before(s.retryAt) {
+			s.retryAt = until
+			s.retryTimer.Reset(time.Until(until))
+		}
 		return
 	}
 	s.retryAt = until
-	s.RunBackground(func(ctx context.Context) { s.retryReposAfterPause(ctx, until) })
+	s.retryTimer = time.NewTimer(time.Until(until))
+	if !s.RunBackground(s.retryReposAfterPause) {
+		s.retryTimer.Stop()
+		s.retryTimer = nil
+		s.retryAt = time.Time{}
+	}
 }
 
-func (s *Handlers) retryReposAfterPause(ctx context.Context, until time.Time) {
-	timer := time.NewTimer(time.Until(until))
+func (s *Handlers) retryReposAfterPause(ctx context.Context) {
+	s.retryMu.Lock()
+	timer := s.retryTimer
+	s.retryMu.Unlock()
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
+		s.retryMu.Lock()
+		if s.retryTimer == timer {
+			s.retryTimer = nil
+			s.retryAt = time.Time{}
+		}
+		s.retryMu.Unlock()
 		return
 	case <-timer.C:
 	}
 	s.retryMu.Lock()
 	s.retryAt = time.Time{}
+	s.retryTimer = nil
 	s.retryMu.Unlock()
 	var next time.Time
 	err := s.InitializeProviderRepositories(ctx, func(ctx context.Context, cfg *config.Config) []ghclient.RepoRef {

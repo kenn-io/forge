@@ -14841,7 +14841,8 @@ func TestScopedRunDrainsDetailsDuringGitLabPause(t *testing.T) {
 	d := openTestDB(t)
 	now := time.Date(2026, 7, 20, 12, 0, 0, 0, time.UTC)
 	repos := []RepoRef{
-		{Platform: platform.KindGitLab, PlatformHost: "gitlab.test", Owner: "owner", Name: "selected"},
+		{Platform: platform.KindGitLab, PlatformHost: "gitlab.test", Owner: "owner", Name: "selected", Key: platform.RepositoryIDKey(1)},
+		{Platform: platform.KindGitLab, PlatformHost: "gitlab.test", Owner: "owner", Name: "other", Key: platform.RepositoryIDKey(2)},
 	}
 	for i, repo := range repos {
 		id, err := reposeed.Seed(ctx, d, verifiedDBRepoIdentity(platformRepoRef(repo)))
@@ -14867,7 +14868,9 @@ func TestScopedRunDrainsDetailsDuringGitLabPause(t *testing.T) {
 	syncer := NewSyncerWithRegistry(registry, d, nil, repos, time.Minute, map[string]*RateTracker{bucket: tracker}, map[string]*SyncBudget{bucket: NewSyncBudget(500)})
 	syncer.SetParallelism(1)
 	t.Cleanup(syncer.Stop)
-	ctx = context.WithValue(ctx, userRefreshReposKey{}, repos[:1])
+	oldRoute := repos[0]
+	oldRoute.Name = "before-rename"
+	ctx = context.WithValue(ctx, userRefreshReposKey{}, []RepoRef{oldRoute})
 	syncer.runOnceWithSlot(ctx, false, nil, nil, repos[:1], false, 0)
 	assert.Equal(t, []string{"selected"}, provider.requests)
 }

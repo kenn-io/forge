@@ -262,7 +262,7 @@ func (s *Handler) enqueueDeferredMerge(
 	// the stack-aware merge API. A
 	// branch-inferred stack counts: with the native stack preview off, Forge
 	// records a GitHub native stack as one.
-	if stack == nil && useProviderAutoMerge(autoMerge, body.BypassRules) {
+	if stack == nil && autoMerge != nil && useProviderAutoMerge(autoMerge, body.BypassRules) {
 		err := autoMerge.mutator.EnableAutoMerge(
 			ctx, platformRepoRefFromDB(repo.Repo), number,
 			body.CommitTitle, body.CommitMessage, body.Method, expectedHeadSHA,

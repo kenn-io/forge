@@ -390,7 +390,7 @@ func (p *Provider) decodePageCursor(ref platform.RepoRef, number int, mode strin
 	if err := json.Unmarshal(raw, &cursor); err != nil {
 		return pageCursor{}, p.pageCursorError(err)
 	}
-	if cursor.Mode != expected.Mode || cursor.Repo != expected.Repo || cursor.Number != expected.Number || cursor.Since != expected.Since || cursor.Page < 1 || cursor.Before == "" {
+	if cursor.Mode != expected.Mode || !strings.HasPrefix(cursor.Repo, cursorHostKey(p.kind, p.host, ref)) || cursor.Number != expected.Number || cursor.Since != expected.Since || cursor.Page < 1 || cursor.Before == "" {
 		return pageCursor{}, p.pageCursorError(errors.New("cursor does not match page enumeration"))
 	}
 	if cursor.Sweep < 0 || cursor.Swept < 0 {
@@ -417,7 +417,11 @@ func encodePageCursor(cursor pageCursor) (string, error) {
 }
 
 func cursorRepoKey(kind platform.Kind, host string, ref platform.RepoRef) string {
-	return strings.Join([]string{string(kind), host, string(ref.Platform), ref.Host, ref.Owner, ref.Name}, "\x00")
+	return cursorHostKey(kind, host, ref) + ref.Owner + "\x00" + ref.Name
+}
+
+func cursorHostKey(kind platform.Kind, host string, ref platform.RepoRef) string {
+	return strings.Join([]string{string(kind), host, string(ref.Platform), ref.Host, ""}, "\x00")
 }
 
 func inclusiveWatermark(since time.Time) time.Time {

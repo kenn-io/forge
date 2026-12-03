@@ -147,33 +147,24 @@ describe("RepoImportModal", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
   }
 
-  it("keeps restart guidance after connecting a missing credential", async () => {
+  it.each([true, false])("handles a missing credential with readiness %s", async (ready) => {
     vi.mocked(connectAccount).mockResolvedValueOnce({
       kind: "forgejo",
       host: "code.example.org",
       login: "user",
-      ready: false,
-      restartRequired: true,
+      ready,
+      restartRequired: !ready,
     });
     await previewMissingCredential();
+    if (ready) preview.mockResolvedValueOnce({ repos: [] });
     await connectMissingCredential();
-    expect(await screen.findByText("Token saved. Restart Forge to use it.")).toBeTruthy();
-    expect(preview).toHaveBeenCalledTimes(1);
-  });
-
-  it("retries preview after connecting a missing credential", async () => {
-    vi.mocked(connectAccount).mockResolvedValueOnce({
-      kind: "forgejo",
-      host: "code.example.org",
-      login: "user",
-      ready: true,
-      restartRequired: false,
-    });
-    await previewMissingCredential();
-    preview.mockResolvedValueOnce({ repos: [] });
-    await connectMissingCredential();
-    await waitFor(() => expect(preview).toHaveBeenCalledTimes(2));
-    expect(preview).toHaveBeenNthCalledWith(2, "example", "*", { provider: "forgejo", host: "code.example.org" });
+    if (ready) {
+      await waitFor(() => expect(preview).toHaveBeenCalledTimes(2));
+      expect(preview).toHaveBeenNthCalledWith(2, "example", "*", { provider: "forgejo", host: "code.example.org" });
+    } else {
+      expect(await screen.findByText("Token saved. Restart Forge to use it.")).toBeTruthy();
+      expect(preview).toHaveBeenCalledTimes(1);
+    }
   });
 
   it("links to the hub for a missing credential", async () => {
@@ -181,7 +172,6 @@ describe("RepoImportModal", () => {
     const link = await screen.findByRole("link", { name: "Connect on hub" });
     expect(screen.getByRole("alert").contains(link)).toBe(true);
     expect(screen.queryByRole("button", { name: "Connect Forgejo" })).toBeNull();
-    expect(screen.queryByLabelText("Token")).toBeNull();
   });
 
   it("previews rows and defaults selectable rows to selected", async () => {

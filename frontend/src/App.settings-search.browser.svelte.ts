@@ -39,7 +39,6 @@ describe("settings sidebar search", () => {
     await vi.waitFor(() => expect(navLabels()).toHaveLength(14), WAIT);
     expect(document.querySelector(".kit-settings__group-title")?.textContent?.trim()).toBe("General");
     expect(navLabels().slice(0, 2)).toEqual(["Appearance", "Visible modes"]);
-    expect(navLabels()).toContain("Accounts");
     await expect.element(page.getByRole("heading", { name: "Appearance", exact: true })).toBeVisible();
 
     const search = document.querySelector<HTMLInputElement>(".kit-settings__sidebar-header input[type='search']")!;

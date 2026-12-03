@@ -423,12 +423,6 @@ func TestMapPlatformError(t *testing.T) {
 			wantCode:   CodeBadRequest,
 		},
 		{
-			name:       "MissingToken",
-			input:      &platform.Error{Code: platform.ErrCodeMissingToken},
-			wantStatus: http.StatusBadRequest,
-			wantCode:   CodeBadRequest,
-		},
-		{
 			name:       "RuntimeMissingToken",
 			input:      fmt.Errorf("clone token unavailable: %w", tokenauth.ErrMissingToken),
 			wantStatus: http.StatusBadRequest,

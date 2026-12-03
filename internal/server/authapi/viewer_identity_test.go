@@ -33,6 +33,7 @@ func TestInvalidatedViewerLookupCannotReplaceNewLogin(t *testing.T) {
 	go h.resolveAuthenticatedViewerLogin(t.Context(), key, repo, oldResolver, old)
 	<-started
 	h.InvalidateAuthenticatedViewerLogins(platform.KindGitLab, "gitlab.example.com")
+	require.NotContains(t, inFlight, key)
 	newCall := &ViewerLoginCall{done: make(chan struct{})}
 	mu.Lock()
 	inFlight[key] = newCall

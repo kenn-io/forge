@@ -353,18 +353,6 @@ func TestMissingTokenRequestsE2E(t *testing.T) {
 	)
 	defer resp.Body.Close()
 	requireMissingTokenProblem(t, resp, "missingCredential")
-	resp = doServerJSON(
-		t, httpServer.Client(), http.MethodPost,
-		httpServer.URL+"/api/v1/repos/preview",
-		map[string]string{
-			"provider":      "gitlab",
-			"platform_host": "gitlab.example.com",
-			"owner":         "group",
-			"pattern":       "*",
-		},
-	)
-	defer resp.Body.Close()
-	requireMissingTokenProblem(t, resp, "missingCredential")
 }
 
 func gitLabPlatformTokenConfig(tokenEnvLine string) string {

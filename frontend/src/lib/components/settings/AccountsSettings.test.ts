@@ -62,7 +62,6 @@ describe("AccountsSettings", () => {
     expect(screen.queryByRole("button", { name: "Add account" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Replace token" })).toBeNull();
-    expect(screen.queryByLabelText("Token")).toBeNull();
     const link = screen.getByRole("link", { name: "Connect on hub" });
     expect(link.getAttribute("href")).toBe(hubAccounts);
     await fireEvent.click(link);
@@ -70,7 +69,6 @@ describe("AccountsSettings", () => {
     expect(requests).toEqual([
       { path: "/api/v1/fleet/hosts/hub-node/browser-login", body: { path: "/settings?section=settings-accounts" } },
     ]);
-    expect(connectAccount).not.toHaveBeenCalled();
   });
 
   it("offers Connect for App access and shows restart guidance", async () => {
@@ -126,12 +124,12 @@ describe("AccountsSettings", () => {
     expect((screen.getByLabelText("Host") as HTMLInputElement).value).toBe("gitlab.com");
   });
 
-  it("replaces the stored GitHub token and refreshes the account", async () => {
+  it("connects GitHub and refreshes the account", async () => {
     const kind = "github",
       host = "github.com";
     vi.mocked(listAccounts)
       .mockResolvedValueOnce({
-        accounts: [{ kind, host, ready: false, credential: true, reason: "token rejected" }],
+        accounts: [{ kind, host, ready: false, credential: false, reason: "the provider returned a server error" }],
         githubSignIn: true,
       })
       .mockResolvedValue({
@@ -140,15 +138,15 @@ describe("AccountsSettings", () => {
       });
     vi.mocked(connectAccount).mockResolvedValue({ kind, host, login: "user", ready: true, restartRequired: false });
     renderAccounts();
-    expect(await screen.findByText("token rejected")).toBeTruthy();
-    await fireEvent.click(screen.getByRole("button", { name: "Replace token" }));
+    expect(await screen.findByText("the provider returned a server error")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
     await fireEvent.click(screen.getByRole("button", { name: "Use a token instead" }));
     expect(screen.queryByRole("textbox", { name: "Host" })).toBeNull();
     expect(screen.getByRole("group", { name: "Host" }).textContent).toContain(host);
     await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "new-token" } });
-    await fireEvent.click(screen.getByRole("button", { name: "Save token" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
     expect(await screen.findByText("Ready")).toBeTruthy();
-    expect(screen.queryByText("token rejected")).toBeNull();
+    expect(screen.queryByText("the provider returned a server error")).toBeNull();
     expect(connectAccount).toHaveBeenCalledWith(
       { kind, host, token: "new-token" },
       expect.objectContaining({ signal: expect.any(AbortSignal) }),

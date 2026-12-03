@@ -144,6 +144,11 @@ describe("problemMissingCredential", () => {
         details: { provider: "forgejo", platformHost: "code.example.org" },
       }),
     ).toEqual({ provider: "forgejo", host: "code.example.org" });
-    expect(problemMissingCredential({ code: ProblemCodes.badRequest })).toBeUndefined();
+    expect(
+      problemMissingCredential({
+        code: ProblemCodes.badRequest,
+        details: { provider: "forgejo", platformHost: "code.example.org" },
+      }),
+    ).toBeUndefined();
   });
 });

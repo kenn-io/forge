@@ -1,9 +1,15 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/svelte";
 import { Effect, Layer } from "effect";
+import type { ComponentProps } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { TransientTransportError } from "../../api/effect-errors.js";
+import type { SettingsError, SettingsSnapshot, UpdateSettingsRequest } from "../../stores/settings-workflow.js";
+import { makeStartupSnapshot } from "../../../test/startupSnapshot.js";
 
 const mockRefreshRateLimits = vi.fn();
-const mockPersistSettings = vi.hoisted(() => vi.fn());
+const mockPersistSettings = vi.hoisted(() =>
+  vi.fn<(request: () => UpdateSettingsRequest) => Effect.Effect<SettingsSnapshot, SettingsError>>(),
+);
 
 vi.mock("../../context.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../context.js")>()),
@@ -25,9 +31,9 @@ vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
 import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
 import SyncBudgetSettings from "./SyncBudgetSettings.svelte";
 
-const initial = { budget_per_hour: 500 };
+const initial = { ...makeStartupSnapshot().sync, budget_per_hour: 500 };
 
-function renderSettings(props: Record<string, unknown> = {}) {
+function renderSettings(props: Partial<ComponentProps<typeof SyncBudgetSettings>> = {}) {
   const onUpdate = vi.fn();
   renderWithAppRuntime(SyncBudgetSettings, { sync: initial, onUpdate, ...props });
   const input = screen.getByRole("spinbutton", { name: "Hourly sync budget" }) as HTMLInputElement;
@@ -48,14 +54,15 @@ describe("SyncBudgetSettings", () => {
   });
 
   it("saves a new budget and refreshes the live ceiling", async () => {
-    mockPersistSettings.mockReturnValue(Effect.succeed({ sync: { budget_per_hour: 3000 } }));
+    const saved = { ...initial, budget_per_hour: 3000 };
+    mockPersistSettings.mockReturnValue(Effect.succeed(makeStartupSnapshot({ sync: saved })));
     const { input, onUpdate } = renderSettings();
 
     await fireEvent.input(input, { target: { value: "3000" } });
     await fireEvent.blur(input);
 
-    await waitFor(() => expect(onUpdate).toHaveBeenCalledWith({ budget_per_hour: 3000 }));
-    const build = mockPersistSettings.mock.calls[0]![0] as () => unknown;
+    await waitFor(() => expect(onUpdate).toHaveBeenCalledWith(saved));
+    const build = mockPersistSettings.mock.calls[0]![0];
     expect(build()).toEqual({ sync: { budget_per_hour: 3000 } });
     expect(mockRefreshRateLimits).toHaveBeenCalledTimes(1);
   });
@@ -82,7 +89,9 @@ describe("SyncBudgetSettings", () => {
   });
 
   it("restores the saved budget when the save fails", async () => {
-    mockPersistSettings.mockReturnValue(Effect.fail(new Error("offline")));
+    mockPersistSettings.mockReturnValue(
+      Effect.fail(new TransientTransportError({ operation: "save settings", cause: new Error("offline") })),
+    );
     const { input, onUpdate } = renderSettings();
 
     await fireEvent.input(input, { target: { value: "900" } });

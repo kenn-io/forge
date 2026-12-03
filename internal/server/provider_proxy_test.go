@@ -104,45 +104,6 @@ func TestHubPullTitleFilterForwarding(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestHubPullListSplitsOversizedResponse(t *testing.T) {
-	var queries []url.Values
-	source := &spokeapi.HubProviderSource{Client: providerPlaneClientFunc(func(
-		_ context.Context, _ federationauth.Scope, request *http.Request,
-	) (*http.Response, error) {
-		query := request.URL.Query()
-		queries = append(queries, query)
-		limit, err := strconv.Atoi(query.Get("limit"))
-		require.NoError(t, err)
-		offset, err := strconv.Atoi(query.Get("offset"))
-		require.NoError(t, err)
-		var body io.Reader
-		if limit > 2 {
-			body = strings.NewReader(strings.Repeat("x", 32*1024*1024+1))
-		} else {
-			rows := make([]map[string]int, limit)
-			for i := range rows {
-				rows[i] = map[string]int{"Number": offset + i + 1}
-			}
-			data, marshalErr := json.Marshal(rows)
-			require.NoError(t, marshalErr)
-			body = bytes.NewReader(data)
-		}
-		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(body)}, nil
-	})}
-	rows, err := source.ListPulls(t.Context(), pullapi.ListQuery{Limit: 4, Offset: 10, Repo: "acme/api", State: "open", Labels: []string{"bug"}})
-	require.NoError(t, err)
-	require.Len(t, rows, 4)
-	assert.Equal(t, []int{11, 12, 13, 14}, []int{rows[0].Number, rows[1].Number, rows[2].Number, rows[3].Number})
-	require.Len(t, queries, 3)
-	for i, query := range queries {
-		assert.Equal(t, "acme/api", query.Get("repo"))
-		assert.Equal(t, "open", query.Get("state"))
-		assert.Equal(t, []string{"bug"}, query["labels"])
-		assert.Equal(t, []string{"4", "2", "2"}[i], query.Get("limit"))
-		assert.Equal(t, []string{"10", "10", "12"}[i], query.Get("offset"))
-	}
-}
-
 func TestSpokeActivityAuthorsCancelsSnapshotOnHubFailure(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)

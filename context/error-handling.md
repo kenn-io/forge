@@ -110,8 +110,11 @@ server errors. Retry and scheduling policy lives in
   (`frontend/src/lib/dev/apiFailureLogging.ts::apiFailureLogging`).
 - On a federation spoke, hub reachability rides the existing browser event stream,
   not a second EventSource, and is distinct from local live-update connectivity.
-- A hub disconnect marks provider data unavailable immediately; reconnection
-  refreshes provider projections before clearing that state.
+- A hub disconnect marks provider data unavailable once the hub event stream has
+  stayed down for the spoke's outage grace (`hubOutageGrace`), so a hub restart
+  shows no banner. A failed provider read still marks data unavailable at once.
+  Every reconnect after a drop reports the hub connected, which refreshes provider
+  projections before clearing either state.
 - A failed projection refresh with a successful sync-status probe means the hub is
   available and the error is reported separately; a failed probe keeps data unavailable.
 - A stale replay cursor follows the same reconnect rule, but cached hub state for a known

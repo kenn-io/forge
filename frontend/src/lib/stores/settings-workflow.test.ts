@@ -35,7 +35,7 @@ it.layer(SettingsTestLayer, { excludeTestServices: true })("restart", (it) => {
     () =>
       Effect.gen(function* () {
         const workflow = yield* SettingsWorkflow;
-        for (const testCase of ["fleet", "mcp", "lost response", "read errors"] as const) {
+        for (const testCase of ["fleet", "sync", "notifications", "lost response", "read errors"] as const) {
           const settings = makeSettings();
           let posts = 0;
           let reads = 0;
@@ -53,7 +53,12 @@ it.layer(SettingsTestLayer, { excludeTestServices: true })("restart", (it) => {
             return Response.json({
               ...settings,
               fleet: { ...settings.fleet, restart_required: testCase === "fleet" && pending },
-              mcp: { ...settings.mcp, restart_required: testCase !== "fleet" && pending },
+              mcp: {
+                ...settings.mcp,
+                restart_required: ["lost response", "read errors"].includes(testCase) && pending,
+              },
+              sync: { ...settings.sync, restart_required: testCase === "sync" && pending },
+              notifications: { ...settings.notifications, restart_required: testCase === "notifications" && pending },
             });
           });
           const result = yield* workflow.restart;
@@ -370,6 +375,49 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
       const saved = yield* workflow.persist(() => ({ terminal: { font_size: 16 } }));
       assert.strictEqual(saved.terminal.font_size, 16);
       assert.deepStrictEqual(requests, ["PUT", "PUT"]);
+    }),
+  );
+
+  it.effect("reconciles notification, retention, and Activity saves after a lost response", () =>
+    Effect.gen(function* () {
+      const workflow = yield* SettingsWorkflow;
+      for (const field of ["notifications", "retention"] as const) {
+        for (const committed of [true, false]) {
+          const settings = makeSettings();
+          const snapshot = {
+            ...settings,
+            notifications: { ...settings.notifications, mode: committed ? ("off" as const) : ("on" as const) },
+            activity: { ...settings.activity, default_branch_retention_days: committed ? 180 : 90 },
+          };
+          vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+            const request = input instanceof Request ? input : new Request(input, init);
+            return request.method === "PUT"
+              ? Promise.reject(new TypeError("response lost"))
+              : Promise.resolve(Response.json(snapshot));
+          });
+          const result = workflow.persist(() =>
+            field === "notifications" ? { notifications: { mode: "off" } } : { sync: { branch_retention_days: 180 } },
+          );
+          if (committed) assert.deepStrictEqual(yield* result, snapshot);
+          else assert.strictEqual((yield* Effect.flip(result))._tag, "TransientTransportError");
+        }
+      }
+      const settings = makeSettings();
+      const { default_branch_retention_days: _retention, ...activity } = {
+        ...settings.activity,
+        hide_bots: !settings.activity.hide_bots,
+      };
+      const saved = {
+        ...settings,
+        activity: { ...Object.fromEntries(Object.entries(activity).reverse()), default_branch_retention_days: 180 },
+      };
+      vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        return request.method === "PUT"
+          ? Promise.reject(new TypeError("response lost"))
+          : Promise.resolve(Response.json(saved));
+      });
+      assert.deepStrictEqual(yield* workflow.persist(() => ({ activity })), saved);
     }),
   );
 

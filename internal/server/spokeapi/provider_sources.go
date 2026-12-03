@@ -949,12 +949,13 @@ func providerLaunchRequestBody(request providerplane.WorkspaceLaunchRequest) *ge
 	}
 }
 
-func providerSettingsRequestBody(update UpdateSettingsRequest) *generated.ProviderSettingsUpdate {
-	body := &generated.ProviderSettingsUpdate{}
+func providerSettingsRequestBody(update UpdateSettingsRequest) *generated.FederationUpdateProviderSettingsBody {
+	body := &generated.FederationUpdateProviderSettingsBody{}
 	if value := update.Activity; value != nil {
 		body.Activity = &generated.Activity{
 			CollapseThreads: value.CollapseThreads, DefaultBranchMaxCommits: int64(value.DefaultBranchMaxCommits),
-			DefaultBranchRetentionDays: int64(value.DefaultBranchRetentionDays), HideBots: value.HideBots, HideClosed: value.HideClosed,
+			DefaultBranchRetentionDays: new(int64(value.DefaultBranchRetentionDays)),
+			HideBots:                   value.HideBots, HideClosed: value.HideClosed,
 			ItemTypes: value.ItemTypes, EventTypes: value.EventTypes, HideDrafts: value.HideDrafts, HideMergeQueued: value.HideMergeQueued,
 			HideNotifications: value.HideNotifications, HideDefaultBranch: value.HideDefaultBranch, RollUpCommits: value.RollUpCommits,
 			TimeRange: generated.ActivityTimeRange(value.TimeRange), ViewMode: generated.ActivityViewMode(value.ViewMode),
@@ -970,8 +971,23 @@ func providerSettingsRequestBody(update UpdateSettingsRequest) *generated.Provid
 	if value := update.Issues; value != nil {
 		body.Issues = new(generated.Issues(*value))
 	}
-	if value := update.Sync; value != nil && value.BudgetPerHour != nil {
-		body.Sync = &generated.SyncSettingsUpdate{BudgetPerHour: new(int64(*value.BudgetPerHour))}
+	if value := update.Sync; value != nil {
+		body.Sync = &generated.SyncSettingsUpdate{}
+		if value.BranchRetentionDays != nil {
+			body.Sync.BranchRetentionDays = new(generated.SyncSettingsUpdateBranchRetentionDays(*value.BranchRetentionDays))
+		}
+		if value.BudgetPerHour != nil {
+			body.Sync.BudgetPerHour = new(int64(*value.BudgetPerHour))
+		}
+		if value.Interval != nil {
+			body.Sync.Interval = new(generated.SyncSettingsUpdateInterval(*value.Interval))
+		}
+	}
+	if value := update.Notifications; value != nil {
+		body.Notifications = &generated.NotificationsSettingsUpdate{}
+		if value.Mode != nil {
+			body.Notifications.Mode = new(generated.NotificationsSettingsUpdateMode(*value.Mode))
+		}
 	}
 	return body
 }

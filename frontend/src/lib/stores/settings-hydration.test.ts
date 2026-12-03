@@ -53,6 +53,9 @@ const settingsPayload = makeStartupSnapshot({
   launch_targets: [codexTarget],
   quick_actions: [{ label: "Rebase", agent: "codex", prompt: "rebase this pull request onto main" }],
   workspaces: {
+    idle_runtime_stop_hours: 0,
+    adopt_external_agents: false,
+    issue_branch_style: "slug",
     auto_assign_on_create: false,
     default_sidebar_view: "item",
     detail_session_placement: "right",

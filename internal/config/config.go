@@ -799,7 +799,7 @@ type Activity struct {
 	HideDefaultBranch              bool     `toml:"hide_default_branch" json:"hide_default_branch"`
 	RollUpCommits                  bool     `toml:"roll_up_commits" json:"roll_up_commits"`
 	UseWorkspaceActivityForRecency bool     `toml:"use_workspace_activity_for_recency" json:"use_workspace_activity_for_recency"`
-	DefaultBranchRetentionDays     int      `toml:"default_branch_retention_days" json:"default_branch_retention_days"`
+	DefaultBranchRetentionDays     int      `toml:"default_branch_retention_days" json:"default_branch_retention_days" readOnly:"true"`
 	DefaultBranchMaxCommits        int      `toml:"default_branch_max_commits" json:"default_branch_max_commits"`
 }
 
@@ -851,10 +851,10 @@ type Workspaces struct {
 	DetailSessionPlacement string `toml:"detail_session_placement,omitempty" json:"detail_session_placement" enum:"bottom,right,left,top,tab"`
 	// IdleRuntimeStopHours stops a pty-owner workspace's idle agents and
 	// shells after this many hours with no viewer; zero disables it.
-	IdleRuntimeStopHours int `toml:"idle_runtime_stop_hours,omitempty" json:"-"`
+	IdleRuntimeStopHours int `toml:"idle_runtime_stop_hours,omitempty" json:"idle_runtime_stop_hours"`
 	// AdoptExternalAgents gives an agent started outside Forge a workspace once
 	// its worktree holds an open pull request's head.
-	AdoptExternalAgents bool `toml:"adopt_external_agents,omitempty" json:"-"`
+	AdoptExternalAgents bool `toml:"adopt_external_agents,omitempty" json:"adopt_external_agents"`
 }
 
 func (w Workspaces) withDefaults() Workspaces {
@@ -1072,7 +1072,9 @@ func (f *Fleet) PeerTimeoutOrDefault() time.Duration {
 }
 
 type Notifications struct {
+	PollingDisabled     bool   `toml:"polling_disabled,omitempty" json:"-"`
 	SyncInterval        string `toml:"sync_interval" json:"sync_interval"`
+	OnSyncInterval      string `toml:"on_sync_interval,omitempty" json:"-"`
 	PropagationInterval string `toml:"propagation_interval" json:"propagation_interval"`
 	BatchSize           int    `toml:"batch_size" json:"batch_size"`
 }
@@ -2859,12 +2861,51 @@ func (c *Config) BranchActivityRetention() time.Duration {
 	return time.Duration(c.Activity.DefaultBranchRetentionDays) * 24 * time.Hour
 }
 
-// NotificationsEnabled reports whether notification sync and the
-// notification API are active. Notifications are a built-in capability with
-// no enable/disable setting; the only "off" state is the absence of any
-// loaded config (nil), which the callers use for nil-safety.
+// NotificationsEnabled reports whether notification APIs are available.
+// Polling is controlled separately by NotificationPollingEnabled.
 func (c *Config) NotificationsEnabled() bool {
 	return c != nil
+}
+
+func (c *Config) NotificationPollingEnabled() bool {
+	return c != nil && !c.Notifications.PollingDisabled
+}
+
+func (n *Notifications) Mode() string {
+	if n.PollingDisabled {
+		return "off"
+	}
+	if d, err := time.ParseDuration(n.SyncInterval); err == nil && d == 6*time.Hour {
+		return "slower"
+	}
+	return "on"
+}
+
+func (n *Notifications) SetMode(mode string) {
+	n.PollingDisabled = mode == "off"
+	switch mode {
+	case "slower":
+		n.setSlower()
+	case "on":
+		n.setOn()
+	}
+}
+
+func (n *Notifications) setSlower() {
+	if n.Mode() == "on" {
+		n.OnSyncInterval = n.SyncInterval
+	}
+	n.SyncInterval = "6h"
+}
+
+func (n *Notifications) setOn() {
+	if n.Mode() == "slower" {
+		n.SyncInterval = "1h"
+		if n.OnSyncInterval != "" {
+			n.SyncInterval = n.OnSyncInterval
+		}
+	}
+	n.OnSyncInterval = ""
 }
 
 func (c *Config) NotificationSyncDuration() time.Duration {

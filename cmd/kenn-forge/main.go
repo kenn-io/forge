@@ -881,6 +881,9 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 			cfg.SyncDuration(), controlPlane.rateTrackers, controlPlane.budgets,
 		)
 		syncer.SetAirplaneMode(cfg.AirplaneMode)
+		if !cfg.NotificationPollingEnabled() {
+			syncer.DisableNotificationSync()
+		}
 		if opts.DisableSync {
 			syncer.DisableSync()
 		}

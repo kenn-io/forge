@@ -104,6 +104,9 @@ export const schemaConstraints = {
   WorkspaceLaunchSpec: {
     item_number: { minimum: 0 },
   },
+  WorkspaceSettingsUpdate: {
+    idle_runtime_stop_hours: { minimum: 0, maximum: 720 },
+  },
   WorkspaceTargetSelection: {
     number: { minimum: 1 },
   },

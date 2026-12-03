@@ -3621,6 +3621,9 @@ func TestRunNotificationSyncFiresCompletionHook(t *testing.T) {
 	// reloading after later syncs.
 	require.NoError(syncer.RunNotificationSync(t.Context()))
 	assert.Equal(2, calls)
+	syncer.DisableNotificationSync()
+	require.NoError(syncer.RunNotificationSync(t.Context()))
+	assert.Equal(2, calls)
 }
 
 func TestProcessQueuedNotificationReadsPreservesUpstreamReadOnPreAckRefetch(t *testing.T) {

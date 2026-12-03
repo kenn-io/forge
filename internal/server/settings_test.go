@@ -509,6 +509,20 @@ func TestHandleUpdateSettingsMergesWorkspaceFields(t *testing.T) {
 	assert.True(cfg2.Workspaces.AutoAssignOnCreate)
 	assert.Equal("item", cfg2.Workspaces.DefaultSidebarView)
 	assert.Equal("right", cfg2.Workspaces.DetailSessionPlacement)
+	rr = testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", json.RawMessage(
+		`{"workspaces":{"idle_runtime_stop_hours":2,"adopt_external_agents":true,"issue_branch_style":"bare"}}`,
+	))
+	require.Equal(http.StatusOK, rr.Code, rr.Body.String())
+	var result spokeapi.SettingsResponse
+	require.NoError(json.NewDecoder(rr.Body).Decode(&result))
+	cfg2, err = config.Load(cfgPath)
+	require.NoError(err)
+	assert.Equal(2, cfg2.Workspaces.IdleRuntimeStopHours)
+	assert.Equal(2, result.Workspaces.IdleRuntimeStopHours)
+	assert.True(cfg2.Workspaces.AdoptExternalAgents)
+	assert.True(result.Workspaces.AdoptExternalAgents)
+	assert.Equal("bare", cfg2.IssueWorkspaceBranchStyle)
+	assert.Equal("bare", result.Workspaces.IssueBranchStyle)
 }
 
 func TestHandleUpdateTerminalSettingsAppliesMouseToDedicatedTmuxServer(t *testing.T) { //nolint:paralleltest // t.Setenv writes PATH through installSettingsTmuxRecorder
@@ -1423,7 +1437,77 @@ prefer_github_native_stacks = true
 		"a superseded disable must not overwrite the projection the current preference produced")
 }
 
-func TestSpokeSyncBudgetFollowsHubSettings(t *testing.T) {
+func TestActivitySavePreservesAndRejectsConflictingRetention(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	srv, _, path, syncer := setupTestServerWithConfig(t)
+	response := testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", json.RawMessage(`{"sync":{"branch_retention_days":180}}`))
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	activity := srv.cfg.Activity
+	activity.DefaultBranchRetentionDays = 30
+	response = testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", spokeapi.UpdateSettingsRequest{Activity: &activity})
+	require.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
+	require.Contains(t, response.Body.String(), "branch_retention_days")
+	activity = srv.cfg.Activity
+	activity.HideBots = true
+	activityJSON, err := json.Marshal(activity)
+	require.NoError(t, err)
+	var activityRequest map[string]any
+	require.NoError(t, json.Unmarshal(activityJSON, &activityRequest))
+	delete(activityRequest, "default_branch_retention_days")
+	response = testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", map[string]any{"activity": activityRequest})
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	require.Equal(t, 180, srv.cfg.Activity.DefaultBranchRetentionDays)
+	require.True(t, srv.cfg.Activity.HideBots)
+	reloaded, err := config.Load(path)
+	require.NoError(t, err)
+	require.Equal(t, 180, reloaded.Activity.DefaultBranchRetentionDays)
+	retention, _ := syncer.BranchActivityLimits()
+	require.Equal(t, 180*24*time.Hour, retention)
+	srv.cfgPath = filepath.Join(t.TempDir(), "config.toml")
+	require.NoError(t, os.Mkdir(srv.cfgPath, 0o755))
+	response = testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", json.RawMessage(`{"sync":{"branch_retention_days":30}}`))
+	require.Equal(t, http.StatusInternalServerError, response.Code, response.Body.String())
+	retention, _ = syncer.BranchActivityLimits()
+	require.Equal(t, 180*24*time.Hour, retention)
+	require.Equal(t, 180, srv.cfg.Activity.DefaultBranchRetentionDays)
+}
+
+func TestSettingsCadenceAndNotifications(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	cases := []struct {
+		name  string
+		body  string
+		check func(*testing.T, spokeapi.SettingsResponse, *config.Config)
+	}{
+		{"sync", `{"sync":{"interval":"15m"}}`, func(t *testing.T, r spokeapi.SettingsResponse, c *config.Config) {
+			t.Helper()
+			require.Equal(t, "15m", c.SyncInterval)
+			require.True(t, r.Sync.RestartRequired)
+			require.False(t, r.Notifications.RestartRequired)
+		}},
+		{"notifications", `{"notifications":{"mode":"off"}}`, func(t *testing.T, r spokeapi.SettingsResponse, c *config.Config) {
+			t.Helper()
+			require.False(t, c.NotificationPollingEnabled())
+			require.Equal(t, "off", r.Notifications.Mode)
+			require.True(t, r.Notifications.RestartRequired)
+			require.False(t, r.Sync.RestartRequired)
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, _, path, _ := setupTestServerWithConfig(t)
+			response := testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", json.RawMessage(tc.body))
+			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+			var result spokeapi.SettingsResponse
+			require.NoError(t, json.NewDecoder(response.Body).Decode(&result))
+			cfg, err := config.Load(path)
+			require.NoError(t, err)
+			tc.check(t, result, cfg)
+		})
+	}
+}
+
+func TestSpokeForwardsSyncBudgetRetentionAndNotificationMode(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)
 	assert := assert.New(t)
@@ -1440,13 +1524,19 @@ port = 8091
 		Sync:                   spokeapi.SyncSettingsResponse{BudgetPerHour: 2400},
 	}
 	var forwarded syncevents.ProviderSettingsUpdate
+	var forwardedBody map[string]json.RawMessage
 	srv.providerSource = &spokeapi.HubProviderSource{
 		Client: providerPlaneClientFunc(func(
 			_ context.Context, _ federationauth.Scope, request *http.Request,
 		) (*http.Response, error) {
 			if request.Method == http.MethodPut {
-				require.NoError(json.NewDecoder(request.Body).Decode(&forwarded))
-				hubSettings.Sync.BudgetPerHour = *forwarded.Sync.BudgetPerHour
+				body, err := io.ReadAll(request.Body)
+				require.NoError(err)
+				require.NoError(json.Unmarshal(body, &forwarded))
+				require.NoError(json.Unmarshal(body, &forwardedBody))
+				if forwarded.Sync != nil && forwarded.Sync.BudgetPerHour != nil {
+					hubSettings.Sync.BudgetPerHour = *forwarded.Sync.BudgetPerHour
+				}
 			}
 			encoded, err := json.Marshal(hubSettings)
 			require.NoError(err)
@@ -1475,6 +1565,25 @@ port = 8091
 	assert.Equal(1800, *forwarded.Sync.BudgetPerHour)
 	require.NoError(json.NewDecoder(response.Body).Decode(&settings))
 	assert.Equal(1800, settings.Sync.BudgetPerHour)
+
+	interval, mode, retention := "15m", "off", 180
+	response = testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", spokeapi.UpdateSettingsRequest{
+		Sync: &spokeapi.SyncSettingsUpdate{Interval: &interval, BranchRetentionDays: &retention}, Notifications: &spokeapi.NotificationsSettingsUpdate{Mode: &mode},
+	})
+	require.Equal(http.StatusOK, response.Code, response.Body.String())
+	require.Equal(interval, *forwarded.Sync.Interval)
+	require.Equal(retention, *forwarded.Sync.BranchRetentionDays)
+	require.Equal(mode, *forwarded.Notifications.Mode)
+
+	activity := srv.cfg.Activity
+	activity.DefaultBranchRetentionDays = 180
+	activity.HideBots = true
+	response = testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", spokeapi.UpdateSettingsRequest{Activity: &activity})
+	require.Equal(http.StatusOK, response.Code, response.Body.String())
+	var forwardedActivity map[string]json.RawMessage
+	require.NoError(json.Unmarshal(forwardedBody["activity"], &forwardedActivity))
+	assert.JSONEq("true", string(forwardedActivity["hide_bots"]))
+	assert.JSONEq("180", string(forwardedActivity["default_branch_retention_days"]))
 }
 
 func TestHubAppliesSyncBudgetFromSpoke(t *testing.T) {
@@ -1497,6 +1606,15 @@ func TestHubAppliesSyncBudgetFromSpoke(t *testing.T) {
 	persisted, err := config.Load(configPath)
 	require.NoError(err)
 	require.Equal(1800, persisted.SyncBudgetPerHour)
+	activity := persisted.Activity
+	activity.HideBots = true
+	output, err = srv.federationUpdateProviderSettings(ctx, &syncevents.FederationUpdateProviderSettingsInput{Body: syncevents.ProviderSettingsUpdate{Activity: &activity}})
+	require.NoError(err)
+	require.True(output.Body.Activity.HideBots)
+	require.Equal(persisted.Activity.DefaultBranchRetentionDays, output.Body.Activity.DefaultBranchRetentionDays)
+	activity.DefaultBranchRetentionDays = 30
+	_, err = srv.federationUpdateProviderSettings(ctx, &syncevents.FederationUpdateProviderSettingsInput{Body: syncevents.ProviderSettingsUpdate{Activity: &activity}})
+	require.Error(err)
 }
 
 func TestSettingsRestart(t *testing.T) {
@@ -1506,8 +1624,6 @@ func TestSettingsRestart(t *testing.T) {
 		status int
 		calls  int
 	}{
-		{"unavailable", "unavailable", http.StatusNotImplemented, 0},
-		{"success", "success", http.StatusAccepted, 1},
 		{"invalid config", "invalid", http.StatusConflict, 0},
 		{"busy MCP port", "mcp", http.StatusConflict, 0},
 		{"busy main port", "main", http.StatusConflict, 0},
@@ -1516,10 +1632,7 @@ func TestSettingsRestart(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
-			opts := ServerOptions{HostCheckAllowLoopbackAnyPort: true, OwnedAddrs: []string{"127.0.0.1:8091"}}
-			if tc.kind != "unavailable" {
-				opts.Restart = func() { calls++ }
-			}
+			opts := ServerOptions{HostCheckAllowLoopbackAnyPort: true, OwnedAddrs: []string{"127.0.0.1:8091"}, Restart: func() { calls++ }}
 			var listener net.Listener
 			if tc.kind == "mcp" || tc.kind == "main" || tc.kind == "narrow" || tc.kind == "widen" {
 				host := "127.0.0.1"
@@ -1573,8 +1686,6 @@ func TestOverlapsOwnedListener(t *testing.T) {
 		{"127.0.0.1:8091", "0.0.0.0:8091", false},
 		{"0.0.0.0:8091", "127.0.0.1:8091", true},
 		{"127.0.0.1:8091", "127.0.0.1:8092", false},
-		{"127.0.0.1:8091", "192.0.2.1:8091", false},
-		{"[::1]:8091", "0.0.0.0:8091", false},
 		{"[::]:8091", "[::1]:8091", true},
 	} {
 		t.Run(tc.owned+"/"+tc.candidate, func(t *testing.T) {

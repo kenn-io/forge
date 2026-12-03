@@ -561,21 +561,41 @@ name = "repo"
 	assert.True(cfg.NotificationsEnabled())
 }
 
-func TestNotificationsAlwaysEnabled(t *testing.T) {
-	// Notifications are a built-in capability with no enable/disable
-	// setting. A legacy config that still carries the removed
-	// [notifications] enabled key must load without error (the key is
-	// ignored) and keep notifications on.
-	cfg, err := Load(writeConfig(t, `
-[[repos]]
-owner = "test"
-name = "repo"
-
-[notifications]
-enabled = false
-`))
+func TestNotificationPollingSettings(t *testing.T) {
+	cfg, err := Load(writeConfig(t, "[notifications]\nenabled = false\n"))
 	require.NoError(t, err)
+	assert.True(t, cfg.NotificationPollingEnabled())
 	assert.True(t, cfg.NotificationsEnabled())
+
+	_, saved := roundTripConfigString(t, "[notifications]\npolling_disabled = true\nsync_interval = \"30m\"\n")
+	assert.False(t, saved.NotificationPollingEnabled())
+	assert.True(t, saved.NotificationsEnabled())
+	assert.Equal(t, "off", saved.Notifications.Mode())
+	saved.Notifications.SetMode("on")
+	assert.True(t, saved.NotificationPollingEnabled())
+	assert.Equal(t, "30m", saved.Notifications.SyncInterval)
+	assert.Equal(t, "on", saved.Notifications.Mode())
+	path := writeConfig(t, "[notifications]\nsync_interval = \"30m\"\n")
+	cfg, err = Load(path)
+	require.NoError(t, err)
+	cfg.Notifications.SetMode("slower")
+	require.Equal(t, 6*time.Hour, cfg.NotificationSyncDuration())
+	require.NoError(t, cfg.Save(path))
+	cfg, err = Load(path)
+	require.NoError(t, err)
+	cfg.Notifications.SetMode("off")
+	assert.Equal(t, "6h", cfg.Notifications.SyncInterval)
+	cfg.Notifications.SetMode("on")
+	assert.Equal(t, 30*time.Minute, cfg.NotificationSyncDuration())
+	assert.Equal(t, "on", cfg.Notifications.Mode())
+	custom := Notifications{SyncInterval: "12h"}
+	custom.SetMode("off")
+	custom.SetMode("on")
+	assert.Equal(t, "12h", custom.SyncInterval)
+	custom.SetMode("slower")
+	assert.Equal(t, "6h", custom.SyncInterval)
+	custom.SetMode("on")
+	assert.Equal(t, "12h", custom.SyncInterval)
 }
 
 func TestLoadDocFoldersRoundTrips(t *testing.T) {

@@ -19,7 +19,7 @@ import type { RepoPreset } from "./repoPreset.ts";
 import type { RoborevSettingsResponse } from "./roborevSettingsResponse.ts";
 import type { SyncSettingsResponse } from "./syncSettingsResponse.ts";
 import type { Terminal } from "./terminal.ts";
-import type { Workspaces } from "./workspaces.ts";
+import type { WorkspaceSettingsResponse } from "./workspaceSettingsResponse.ts";
 
 export interface SettingsResponse {
   /** A URL to the JSON Schema for this object. */
@@ -45,5 +45,5 @@ export interface SettingsResponse {
   roborev: RoborevSettingsResponse;
   sync: SyncSettingsResponse;
   terminal: Terminal;
-  workspaces: Workspaces;
+  workspaces: WorkspaceSettingsResponse;
 }

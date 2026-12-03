@@ -312,7 +312,6 @@ func TestBrowserSessionSurvivesServerRestart(t *testing.T) {
 	for _, cookie := range cookies {
 		require.Equal(t, http.StatusOK, hub.snapshotStatus(t, cookie))
 	}
-
 	opts := hub.srv.options
 	opts.BrowserSessions = hub.srv.browserSessions
 	restarted := New(hub.srv.db, nil, nil, "/", hub.srv.cfg, opts)

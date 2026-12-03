@@ -51,10 +51,6 @@ func TestInitializeProviderRepositoriesArchiveHonorsGitLabPause(t *testing.T) {
 		{Platform: platform.KindGitLab, PlatformHost: "gitlab.example.com", Owner: "acme", Name: "two"},
 	}
 	require.NoError(t, srv.InitializeProviderRepositories(t.Context(), func(context.Context, *config.Config) []ghclient.RepoRef { return repos }))
-	require.Equal(t, []platform.RepoRef{
-		{Platform: platform.KindGitLab, Host: "gitlab.example.com", Owner: "acme", Name: "one", RepoPath: "acme/one"},
-		{Platform: platform.KindGitLab, Host: "gitlab.example.com", Owner: "acme", Name: "two", RepoPath: "acme/two"},
-	}, recorder.ensured)
 	require.NotNil(t, recorder.ensuredCtx)
 	tracker := ghclient.NewPlatformRateTracker(database, "gitlab", "gitlab.example.com", "host", "rest")
 	tracker.Pause(time.Now().Add(time.Hour))

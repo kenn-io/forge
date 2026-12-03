@@ -73,8 +73,10 @@ func (a *ACP) antigravityStepsLocked(u acpsdk.SessionUpdate) (consumed, changed 
 // the command line becomes the execute row's title, and the combined output
 // and exit code become its terminal output. agy names the command
 // CommandLine, command_line, or commandLine, or command beside a working
-// directory; output reports it again when input is gone.
-func applyAntigravityCommand(item *ACPMessage, rawInput, rawOutput any) {
+// directory; output reports it again when input is gone. A report may carry
+// only the exit code, so the terminal row in previous, the content before an
+// update replaced it, keeps the output already shown.
+func applyAntigravityCommand(item *ACPMessage, previous []ACPToolContent, rawInput, rawOutput any) {
 	input, _ := rawInput.(map[string]any)
 	output, _ := rawOutput.(map[string]any)
 	command := antigravityCommandLine(input, output)
@@ -89,12 +91,19 @@ func applyAntigravityCommand(item *ACPMessage, rawInput, rawOutput any) {
 	code, hasCode := firstNumber(output, "exitCode", "exit_code")
 	// Other agents report exit codes too; only agy's command line or combined
 	// output marks one as agy's.
-	if !hasText && (!hasCode || command == "") {
+	if command == "" && !hasText {
 		return
 	}
-	index := slices.IndexFunc(item.ToolContent, func(c ACPToolContent) bool { return c.Type == "terminal" && c.TerminalID == item.ToolCallID })
+	own := func(c ACPToolContent) bool { return c.Type == "terminal" && c.TerminalID == item.ToolCallID }
+	index := slices.IndexFunc(item.ToolContent, own)
 	if index < 0 {
-		item.ToolContent = append(item.ToolContent, ACPToolContent{Type: "terminal", TerminalID: item.ToolCallID})
+		terminal := ACPToolContent{Type: "terminal", TerminalID: item.ToolCallID}
+		if kept := slices.IndexFunc(previous, own); kept >= 0 {
+			terminal = previous[kept]
+		} else if !hasText && !hasCode {
+			return
+		}
+		item.ToolContent = append(item.ToolContent, terminal)
 		index = len(item.ToolContent) - 1
 	}
 	terminal := &item.ToolContent[index]

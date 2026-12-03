@@ -94,7 +94,7 @@ func (a *ACP) SessionUpdate(_ context.Context, params acpsdk.SessionNotification
 			RawInput: acpRawJSON(call.RawInput), RawOutput: acpRawJSON(call.RawOutput),
 			CreatedAt: time.Now().UTC().Format(time.RFC3339),
 		}
-		applyAntigravityCommand(&message, call.RawInput, call.RawOutput)
+		applyAntigravityCommand(&message, nil, call.RawInput, call.RawOutput)
 		a.insertMessageLocked(len(a.state.Messages), message)
 		a.refreshBlockedLocked()
 	case u.ToolCallUpdate != nil:
@@ -276,6 +276,7 @@ func (a *ACP) updateToolLocked(update *acpsdk.SessionToolCallUpdate) {
 		if item.Role != "tool" || item.ToolCallID != string(update.ToolCallId) {
 			continue
 		}
+		previous := item.ToolContent
 		if update.Title != nil && *update.Title != "" {
 			item.Text = *update.Title
 		}
@@ -309,7 +310,7 @@ func (a *ACP) updateToolLocked(update *acpsdk.SessionToolCallUpdate) {
 			if output == nil {
 				output = storedRawJSON(item.RawOutput)
 			}
-			applyAntigravityCommand(item, input, output)
+			applyAntigravityCommand(item, previous, input, output)
 		}
 		// Updates may omit the markers; never clear them once seen.
 		lineage := toolCallLineage(update.Meta, update.RawInput)

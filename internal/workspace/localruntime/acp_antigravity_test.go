@@ -116,6 +116,9 @@ func TestACPAntigravityCommandAcrossSplitUpdates(t *testing.T) {
 		ToolCallId: "cmd-1", Title: "Run command", Status: acpsdk.ToolCallStatusInProgress,
 		RawInput: map[string]any{"command": "test -f missing.txt", "cwd": "/work"},
 	}})
+	acpUpdate(t, agent, acpsdk.SessionUpdate{ToolCallUpdate: &acpsdk.SessionToolCallUpdate{
+		ToolCallId: "cmd-1", RawOutput: map[string]any{"combined_output": "checking\n"},
+	}})
 	failed := acpsdk.ToolCallStatusFailed
 	acpUpdate(t, agent, acpsdk.SessionUpdate{ToolCallUpdate: &acpsdk.SessionToolCallUpdate{
 		ToolCallId: "cmd-1", Status: &failed, RawOutput: map[string]any{"exit_code": float64(1)},
@@ -127,8 +130,8 @@ func TestACPAntigravityCommandAcrossSplitUpdates(t *testing.T) {
 	assert.Equal(t, "test -f missing.txt", tool.Text)
 	assert.Equal(t, []ACPToolContent{
 		{Type: "content", Content: &ACPContent{Type: "text", Text: "not found"}},
-		{Type: "terminal", TerminalID: "cmd-1", ExitCode: new(1)},
-	}, tool.ToolContent)
+		{Type: "terminal", TerminalID: "cmd-1", Output: "checking\n", ExitCode: new(1)},
+	}, tool.ToolContent, "a later content update keeps the output already shown")
 }
 
 func TestACPAntigravityCommandAliases(t *testing.T) {

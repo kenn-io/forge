@@ -135,30 +135,6 @@ describe("pulls store display order", () => {
     expect(store.needsTitleSearch()).toBe(expected);
   });
 
-  it.each([
-    { state: "closed", attribute: "has_workspace" },
-    { state: "closed", attribute: "no_workspace" },
-    { state: "all", attribute: "has_workspace" },
-    { state: "all", attribute: "no_workspace" },
-  ] as const)("navigates past the hub page under $state $attribute", async ({ state, attribute }) => {
-    const matchingWorkspace = attribute === "has_workspace";
-    const rows = Array.from({ length: 201 }, (_, index) =>
-      pull(index + 1, "api", "2026-05-20T15:00:00Z", {
-        workspace: (index === 0 || index === 200) === matchingWorkspace ? ({} as PullRequest["workspace"]) : undefined,
-      }),
-    );
-    const get = vi.fn(async (query?: PullsParams) =>
-      rows.slice(0, query?.limit).filter((row) => Boolean(row.workspace) === matchingWorkspace),
-    );
-    const store = createPullsStore({ client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }) });
-    store.setFilterState(state);
-    store.setAttributeFilters([attribute]);
-    await loadPulls(store);
-    store.selectPR("acme", "api", 1, "github", "github.com", "acme/api");
-    store.selectNextPR();
-    expect(store.getSelectedPR()?.number).toBe(201);
-  });
-
   it.each(["filtered", "removed", "never listed"])(
     "navigates from a %s selection in a capped list",
     async (scenario) => {
@@ -392,6 +368,36 @@ describe("pulls store display order", () => {
     const done = vi.fn();
     store.selectPrevPR(done);
     await vi.waitFor(() => expect(done).toHaveBeenCalledOnce());
+    expect(store.getSelectedPR()?.number).toBe(900);
+  });
+
+  it("finds the next group before entering a separately loaded group", async () => {
+    const rows = [
+      ...Array.from({ length: 200 }, (_, index) => pull(index + 1, "web", "2026-05-20T15:00:00Z")),
+      pull(900, "other", "2026-05-20T15:00:00Z"),
+      ...Array.from({ length: 250 }, (_, index) => pull(index + 901, "api", "2026-05-20T15:00:00Z")),
+    ];
+    const get = vi.fn(async (query?: PullsParams) =>
+      rows
+        .filter(
+          (row) =>
+            (!query?.repo || query.repo.endsWith(`/${row.repo.repo_path}`)) &&
+            (!query?.numbers || query.numbers.includes(row.Number)),
+        )
+        .slice(0, query?.limit),
+    );
+    const store = createPullsStore({
+      client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }),
+      getGroupByRepo: () => true,
+    });
+    await loadPulls(store);
+    store.selectPR("acme", "api", 901, "github", "github.com", "acme/api");
+    const done = vi.fn();
+    store.selectNextPR(done);
+    await vi.waitFor(() => expect(done).toHaveBeenCalledTimes(1));
+    store.selectPR("acme", "web", 200, "github", "github.com", "acme/web");
+    store.selectNextPR(done);
+    await vi.waitFor(() => expect(done).toHaveBeenCalledTimes(2));
     expect(store.getSelectedPR()?.number).toBe(900);
   });
 

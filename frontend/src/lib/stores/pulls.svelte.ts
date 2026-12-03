@@ -515,6 +515,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
     const sameGroup = adjacent !== undefined && (!grouped || pullRepoKey(current) === pullRepoKey(adjacent));
     if (sameGroup) return undefined;
     if (!grouped) return {};
+    if (step === 1 && adjacent && !listRows.some((pr) => pullRepoKey(pr) === pullRepoKey(adjacent))) return {};
     // A group off the list page has unknown groups before it.
     if ((step === -1 || isRead(current)) && !listRows.some((pr) => pullRepoKey(pr) === pullRepoKey(current))) return {};
     // At a group edge, the group that comes first decides the move.

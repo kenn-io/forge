@@ -615,12 +615,20 @@ describe("Palette", () => {
     await fireEvent.input(input, { target: { value: "cache w" } });
     expect(pullRows()).toEqual([["Searching pull requests...", "Cache warmup"]]);
     await waitFor(() => expect(pending.has("cache w")).toBe(true));
-    pending.get("cache w")!.reject(new ApiProblemError({ operation: "list pulls", problem: { code: "serviceUnavailable" } }));
+    pending
+      .get("cache w")!
+      .reject(new ApiProblemError({ operation: "list pulls", problem: { code: "serviceUnavailable" } }));
     await waitFor(() => expect(pullRows()).toEqual([["Title search failed", "Cache warmup"]]));
   });
 
   it.each([
-    { name: "opens the first found pull when the default highlight was untouched", loaded: [], down: 0, rows: [3], opens: ["pr", 3] },
+    {
+      name: "opens the first found pull when the default highlight was untouched",
+      loaded: [],
+      down: 0,
+      rows: [3],
+      opens: ["pr", 3],
+    },
     { name: "keeps the highlighted pull when the response moves it", down: 1, rows: [3, 1, 2], opens: ["pr", 2] },
     { name: "keeps the first pull after moving down and back up", down: 1, up: 1, rows: [3, 1, 2], opens: ["pr", 1] },
     {

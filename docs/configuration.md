@@ -447,9 +447,10 @@ not bring back commits already removed.
 
 ### Notifications
 
-Forge checks your provider for notification threads every hour and shows them
+Forge checks your provider for notification threads hourly by default and shows them
 in Activity. **Settings → Activity → Notifications** chooses On, Slower (every
-6 hours), or Off, and writes the `[notifications]` section:
+6 hours), or Off, and writes the `[notifications]` section. Switching from Slower
+to On restores the previous On interval, or uses one hour if none was saved:
 
 ```toml
 [notifications]

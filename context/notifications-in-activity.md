@@ -25,7 +25,7 @@ repositories, and give kenn-forge local triage state separate from GitHub's read
   discovery: the ticker, manual sync, and Activity-load sync all return before any provider call
   (`internal/github/notifications_sync.go::Syncer.RunNotificationSync`). Saved rows stay in
   Activity and the notification API, and mark-read and done still propagate.
-- Slower writes `6h`. On keeps an interval at or below `1h` and writes `1h` over a slower one.
+- Slower saves the current On interval when present and writes `6h`. On keeps an interval at or below `1h`; from Slower, it restores the saved On interval or uses `1h` when none was saved.
 - Polling and its interval are startup-bound and hub-owned; `notifications.restart_required`
   reports a saved value that differs from the running one.
 - A legacy `[notifications] enabled = false` loads without error and is ignored; it never turns

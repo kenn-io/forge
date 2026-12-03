@@ -85,6 +85,7 @@ func TestACPStdioHelper(t *testing.T) {
 	}
 	scanner := bufio.NewScanner(os.Stdin)
 	var promptID jsontext.Value
+	promptOpen := false
 	elicitationOffered := false
 	loadMissed := false
 	model, effort := "fast", "low"
@@ -149,7 +150,11 @@ func TestACPStdioHelper(t *testing.T) {
 			if os.Getenv("KENN_FORGE_ACP_LIST") == "1" {
 				sessionCapabilities = `{"list":{}}`
 			}
-			fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":%t,"mcpCapabilities":{"http":%t},"sessionCapabilities":%s},"_meta":{"steering":{"supported":%t}}}}`+"\n", message.ID, os.Getenv("KENN_FORGE_ACP_NO_LOAD") != "1", os.Getenv("KENN_FORGE_ACP_NO_HTTP") != "1", sessionCapabilities, os.Getenv("KENN_FORGE_ACP_STEERING") == "1")
+			agentInfo := ""
+			if version := os.Getenv("KENN_FORGE_ACP_ANTIGRAVITY_VERSION"); version != "" {
+				agentInfo = fmt.Sprintf(`"agentInfo":{"name":"Antigravity ACP Server","version":%q},`, version)
+			}
+			fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,%s"agentCapabilities":{"loadSession":%t,"mcpCapabilities":{"http":%t},"sessionCapabilities":%s},"_meta":{"steering":{"supported":%t}}}}`+"\n", message.ID, agentInfo, os.Getenv("KENN_FORGE_ACP_NO_LOAD") != "1", os.Getenv("KENN_FORGE_ACP_NO_HTTP") != "1", sessionCapabilities, os.Getenv("KENN_FORGE_ACP_STEERING") == "1")
 		case "session/list":
 			var params struct {
 				CWD    string `json:"cwd"`
@@ -285,6 +290,26 @@ func TestACPStdioHelper(t *testing.T) {
 			if code, err := strconv.Atoi(os.Getenv("KENN_FORGE_ACP_EXIT_ON_PROMPT")); err == nil {
 				os.Exit(code)
 			}
+			if os.Getenv("KENN_FORGE_ACP_ANTIGRAVITY_VERSION") != "" {
+				// Antigravity 1.5 takes a prompt sent during a turn as a steer:
+				// it answers the running prompt end_turn at once and carries
+				// the turn on under the new prompt. "wait" and "adjust" hold
+				// the turn open; anything else ends it.
+				text := params.Prompt[0].Text
+				kind := "prompt:"
+				if promptOpen {
+					kind = "prompt-steer:"
+					fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}`+"\n", promptID)
+				}
+				recordFixtureResponse(fixtureDir, kind+text)
+				promptID = message.ID
+				promptOpen = text == "wait" || text == "adjust"
+				fmt.Printf(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"reply to %s"}}}}`+"\n", text)
+				if !promptOpen {
+					fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}`+"\n", promptID)
+				}
+				continue
+			}
 			promptID = message.ID
 			fmt.Println(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Hello "}}}}`)
 			fmt.Println(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"workspace"}}}}`)
@@ -365,6 +390,7 @@ func TestACPStdioHelper(t *testing.T) {
 				fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":{"outcome":"failed"}}`+"\n", message.ID)
 			}
 		case "session/cancel":
+			promptOpen = false
 			fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"cancelled"}}`+"\n", promptID)
 		case "":
 			if string(message.ID) == `"elicit"` {

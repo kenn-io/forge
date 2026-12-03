@@ -599,6 +599,10 @@ Without `--process-per-session`, `agy acp` does not advertise HTTP MCP support
 during ACP initialization, so Forge drops its companion MCP server and its
 tools stay unavailable in Antigravity chats.
 
+With `agy` 1.5.0 or later, a message you send while Antigravity is working
+steers the running reply, and its commands keep running. Earlier versions
+queue the message until the reply ends.
+
 For command approvals, choose between sandboxed `Auto` mode and unrestricted
 execution:
 

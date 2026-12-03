@@ -113,14 +113,7 @@ func (h *backgroundLoopHandle) Stop(ctx context.Context) error {
 	}
 }
 
-func startBackgroundLoops(ctx context.Context) *backgroundLoopHandle {
-	return newBackgroundLoopHandle(ctx)
-}
-
 func startDatabaseOptimizeLoop(handle *backgroundLoopHandle, database *db.DB) {
-	if handle == nil || database == nil {
-		return
-	}
 	handle.startTicker("database optimize", databaseOptimizeInterval, database.Optimize)
 }
 

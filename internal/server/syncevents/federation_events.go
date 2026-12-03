@@ -122,12 +122,17 @@ func (s *Handlers) ResynchronizeHubProviderState(ctx context.Context) error {
 	if !s.FederationEnabled() {
 		return providerplane.ErrHubUnavailable
 	}
-	if (*s.ProviderSource) != nil && (*s.ProviderSource).Client != nil {
+	source := *s.ProviderSource
+	var client providerplane.Client
+	if source != nil {
+		client = source.CurrentClient()
+	}
+	if client != nil {
 		// Converted rows let the refresh below observe hub descriptors again.
-		(*s.ProviderSource).ConvertPendingGitHubRepositories(ctx)
+		source.ConvertPendingGitHubRepositories(ctx)
 	}
 	(*s.Hub).Broadcast(Event{Type: "data_changed", Data: struct{}{}})
-	if (*s.ProviderSource) == nil || (*s.ProviderSource).Client == nil {
+	if client == nil {
 		return providerplane.ErrHubUnavailable
 	}
 	request, err := generated.NewGetSyncStatusRequest(ctx, "/api/v1")
@@ -136,7 +141,7 @@ func (s *Handlers) ResynchronizeHubProviderState(ctx context.Context) error {
 	}
 	var status ghclient.SyncStatus
 	if err := providerplane.ReadJSON(
-		ctx, (*s.ProviderSource).Client, federationauth.ScopeProviderRead,
+		ctx, client, federationauth.ScopeProviderRead,
 		request, &status,
 	); err != nil {
 		return err

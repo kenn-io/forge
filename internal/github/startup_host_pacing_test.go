@@ -69,13 +69,14 @@ func TestOnStartupHostReadyPreservesRestartSyncPacing(t *testing.T) {
 	t.Cleanup(syncer.Stop)
 
 	// While gitea.example.test is still starting up, a full sync pass must skip
-	// its repositories without recording a LastSyncError in SQLite.
+	// its repositories without recording a run error or LastSyncError.
 	syncer.SetProviderHostOutage(platform.KindGitea, "gitea.example.test", ProviderHostOutage{
 		Reason:   "starting up",
-		RetryAt:  time.Now().UTC(),
 		Starting: true,
 	})
 	syncer.RunOnce(ctx)
+	assert.Empty(syncer.Status().LastError, "starting host skip must not record a run sync error")
+	assert.Empty(syncer.repoSyncProblems(), "starting host skip must not record an in-memory repo sync problem")
 	stored, err := database.GetRepoByIdentity(ctx, verifiedDBRepoIdentity(platformRepoRef(recentRef)))
 	require.NoError(err)
 	require.NotNil(stored)
@@ -107,4 +108,151 @@ func TestOnStartupHostReadyPreservesRestartSyncPacing(t *testing.T) {
 	syncer.OnStartupHostReady(ctx, platform.KindGitea, "gitea.example.test")
 	assert.Positive(freshCalls.Load(), "never-synced repo on late-starting host must sync immediately")
 	assert.Zero(recentCalls.Load(), "recently synced repo on the same host remains cadence-paced")
+}
+
+func TestOnStartupHostReadyQueuesFollowUpDuringActiveSync(t *testing.T) {
+	assert := assert.New(t)
+	require := require.New(t)
+	ctx := t.Context()
+	database := openTestDB(t)
+
+	hostARef := RepoRef{
+		Platform:     platform.KindGitea,
+		PlatformHost: "gitea-a.example.test",
+		Owner:        "team",
+		Name:         "alpha",
+		Key:          platform.RepositoryIDKey(201),
+	}
+	hostBRecentRef := RepoRef{
+		Platform:     platform.KindGitea,
+		PlatformHost: "gitea-b.example.test",
+		Owner:        "team",
+		Name:         "recent",
+		Key:          platform.RepositoryIDKey(202),
+	}
+	hostBFreshRef := RepoRef{
+		Platform:     platform.KindGitea,
+		PlatformHost: "gitea-b.example.test",
+		Owner:        "team",
+		Name:         "fresh",
+		Key:          platform.RepositoryIDKey(203),
+	}
+	recentID, err := reposeed.Seed(ctx, database, verifiedDBRepoIdentity(platformRepoRef(hostBRecentRef)))
+	require.NoError(err)
+	require.NoError(database.UpdateRepoSyncCompleted(ctx, recentID, time.Now().UTC().Add(-time.Minute), ""))
+
+	hostASyncStarted := make(chan struct{})
+	releaseHostASync := make(chan struct{})
+	var hostAStartedOnce atomic.Bool
+	hostAServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hostAStartedOnce.CompareAndSwap(false, true) {
+			close(hostASyncStarted)
+		}
+		select {
+		case <-releaseHostASync:
+		case <-r.Context().Done():
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/team/alpha") || strings.HasSuffix(r.URL.Path, "/repositories/201") {
+			_, _ = io.WriteString(w, `{"id":201,"name":"alpha","full_name":"team/alpha","owner":{"login":"team"},"default_branch":"main"}`)
+			return
+		}
+		_, _ = io.WriteString(w, `[]`)
+	}))
+	t.Cleanup(func() {
+		select {
+		case <-releaseHostASync:
+		default:
+			close(releaseHostASync)
+		}
+		hostAServer.Close()
+	})
+
+	var hostBRecentCalls, hostBFreshCalls atomic.Int32
+	hostBServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.Contains(r.URL.Path, "/team/recent") || strings.Contains(r.URL.Path, "/repositories/202"):
+			hostBRecentCalls.Add(1)
+			_, _ = io.WriteString(w, `{"id":202,"name":"recent","full_name":"team/recent","owner":{"login":"team"},"default_branch":"main"}`)
+		case strings.Contains(r.URL.Path, "/team/fresh") || strings.Contains(r.URL.Path, "/repositories/203"):
+			hostBFreshCalls.Add(1)
+			if strings.HasSuffix(r.URL.Path, "/team/fresh") || strings.HasSuffix(r.URL.Path, "/repositories/203") {
+				_, _ = io.WriteString(w, `{"id":203,"name":"fresh","full_name":"team/fresh","owner":{"login":"team"},"default_branch":"main"}`)
+				return
+			}
+			_, _ = io.WriteString(w, `[]`)
+		default:
+			_, _ = io.WriteString(w, `[]`)
+		}
+	}))
+	t.Cleanup(hostBServer.Close)
+
+	rtA := NewRateTracker(database, "gitea", "gitea-a.example.test", "rest")
+	providerA, err := gitea.NewClient(
+		"gitea-a.example.test",
+		testTokenSource("synthetic-token-a"),
+		gitea.WithBaseURL(hostAServer.URL, true),
+		gitea.WithTransport(hostAServer.Client().Transport),
+		gitea.WithRateTracker(rtA),
+	)
+	require.NoError(err)
+	registry, err := platform.NewRegistry(providerA)
+	require.NoError(err)
+
+	syncer := NewSyncerWithRegistry(
+		registry, database, nil,
+		[]RepoRef{hostARef, hostBRecentRef, hostBFreshRef},
+		10*time.Minute,
+		map[string]*RateTracker{"gitea:gitea-a.example.test": rtA},
+		nil,
+	)
+	t.Cleanup(syncer.Stop)
+	syncer.SetProviderHostOutage(platform.KindGitea, "gitea-b.example.test", ProviderHostOutage{
+		Reason:   "starting up",
+		Starting: true,
+	})
+
+	// Start a full sync pass on host A and hold it open while host B finishes
+	// starting up and calls OnStartupHostReady concurrently.
+	passDone := make(chan struct{})
+	go func() {
+		defer close(passDone)
+		syncer.RunOnce(ctx)
+	}()
+	select {
+	case <-hostASyncStarted:
+	case <-time.After(5 * time.Second):
+		require.FailNow("host A sync pass did not start")
+	}
+
+	rtB := NewRateTracker(database, "gitea", "gitea-b.example.test", "rest")
+	providerB, err := gitea.NewClient(
+		"gitea-b.example.test",
+		testTokenSource("synthetic-token-b"),
+		gitea.WithBaseURL(hostBServer.URL, true),
+		gitea.WithTransport(hostBServer.Client().Transport),
+		gitea.WithRateTracker(rtB),
+	)
+	require.NoError(err)
+	require.NoError(syncer.AddProviderHost(platform.KindGitea, "gitea-b.example.test", ProviderHostWiring{
+		Providers:    []platform.Provider{providerB},
+		RateTrackers: map[string]*RateTracker{"gitea:gitea-b.example.test": rtB},
+	}))
+	syncer.OnStartupHostReady(ctx, platform.KindGitea, "gitea-b.example.test")
+
+	// Release host A's pass; the queued follow-up pass must sync host B's
+	// never-synced repository without waiting a full 10-minute interval and
+	// without forcing host B's recently synced repository.
+	close(releaseHostASync)
+	select {
+	case <-passDone:
+	case <-time.After(5 * time.Second):
+		require.FailNow("host A sync pass did not finish")
+	}
+	require.Eventually(func() bool {
+		return hostBFreshCalls.Load() > 0 && !syncer.Status().Running
+	}, 5*time.Second, 20*time.Millisecond, "queued follow-up pass must sync late-starting host's never-synced repo")
+	assert.Zero(hostBRecentCalls.Load(), "recently synced repo on late-starting host remains cadence-paced")
 }

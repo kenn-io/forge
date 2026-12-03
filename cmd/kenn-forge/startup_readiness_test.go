@@ -120,7 +120,6 @@ func TestServeHealthzReadyWhileProviderProbesBlock(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX fake CLI helper")
 	}
-	assert := assert.New(t)
 	require := require.New(t)
 
 	versionStarted := make(chan struct{})
@@ -223,7 +222,6 @@ name = "widget"
 	close(releaseVersion)
 	require.Eventually(repoRequested.Load, 10*time.Second, 25*time.Millisecond,
 		"Gitea host must come online and query repositories after its probe unblocks")
-	assert.True(repoRequested.Load())
 }
 
 func TestServeHealthzReadyWhileDeclaredSpokeHubBlocks(t *testing.T) {
@@ -401,12 +399,38 @@ func TestDeclaredSpokeActivatesLiveInBackgroundAfterHubRecovers(t *testing.T) {
 	srv.ServeHTTP(rec, req)
 	require.Equal(http.StatusServiceUnavailable, rec.Code)
 
+	var restartRequiredAfterPersist atomic.Bool
+	var persistObserved atomic.Bool
 	bgCtx, bgCancel := context.WithCancel(t.Context())
 	bgDone := make(chan struct{})
 	bgCfg := configreload.CloneReloadedConfig(spoke.cfg)
 	bgStartup := startupConfig
 	bgStartup.cfg = &bgCfg
-	bgStartup.persistHubBinding = srv.PersistFederationHubBinding
+	bgStartup.persistHubBinding = func(persistCtx context.Context, binding config.FleetHub) error {
+		if err := srv.PersistFederationHubBinding(persistCtx, binding); err != nil {
+			return err
+		}
+		// Check restart_required right after PersistFederationHubBinding saves
+		// config.toml and BEFORE ActivateFederationSpoke runs, so removing
+		// SetHub from PersistFederationHubBinding fails this test.
+		settingsReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/settings", nil)
+		settingsReq.Host = "127.0.0.1:8091"
+		settingsReq.Header.Set("Authorization", "Bearer spoke-local")
+		settingsRec := httptest.NewRecorder()
+		srv.ServeHTTP(settingsRec, settingsReq)
+		if settingsRec.Code == http.StatusOK {
+			var settingsBody struct {
+				Fleet struct {
+					RestartRequired bool `json:"restart_required"`
+				} `json:"fleet"`
+			}
+			if json.NewDecoder(settingsRec.Body).Decode(&settingsBody) == nil {
+				restartRequiredAfterPersist.Store(settingsBody.Fleet.RestartRequired)
+				persistObserved.Store(true)
+			}
+		}
+		return nil
+	}
 	go func() {
 		defer close(bgDone)
 		runFederationSpokeStartup(bgCtx, bgStartup, srv.ActivateFederationSpoke, srv.SetFederationSpokeUnavailable)
@@ -441,8 +465,8 @@ func TestDeclaredSpokeActivatesLiveInBackgroundAfterHubRecovers(t *testing.T) {
 	}
 	require.Eventually(func() bool {
 		msg := readHubError()
-		return msg != "" && msg != "connecting to fleet hub"
-	}, 5*time.Second, 25*time.Millisecond, "background retry must surface the actual hub failure reason")
+		return msg != "" && msg != "connecting to fleet hub" && strings.HasSuffix(msg, "Retrying.")
+	}, 5*time.Second, 25*time.Millisecond, "background retry must surface the hub failure reason and indicate retries")
 
 	// Save a live settings update while the hub is still failing; the delayed
 	// declared-spoke join must preserve this setting when persisting Fleet.Hub.
@@ -493,20 +517,8 @@ func TestDeclaredSpokeActivatesLiveInBackgroundAfterHubRecovers(t *testing.T) {
 	require.NotNil(savedCfg.Fleet.Hub)
 	assert.Equal(declaredHubID, savedCfg.Fleet.Hub.NodeID)
 	assert.True(savedCfg.Terminal.HideTmuxStatus, "delayed spoke hub persist must not overwrite later settings saves")
-
-	settingsReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/settings", nil)
-	settingsReq.Host = "127.0.0.1:8091"
-	settingsReq.Header.Set("Authorization", "Bearer spoke-local")
-	settingsRec := httptest.NewRecorder()
-	srv.ServeHTTP(settingsRec, settingsReq)
-	require.Equal(http.StatusOK, settingsRec.Code, settingsRec.Body.String())
-	var settingsBody struct {
-		Fleet struct {
-			RestartRequired bool `json:"restart_required"`
-		} `json:"fleet"`
-	}
-	require.NoError(json.NewDecoder(settingsRec.Body).Decode(&settingsBody))
-	assert.False(settingsBody.Fleet.RestartRequired, "persisted hub binding must update boot snapshot without flagging restart_required")
+	require.True(persistObserved.Load(), "expected PersistFederationHubBinding to run during background join")
+	assert.False(restartRequiredAfterPersist.Load(), "persisted hub binding must update boot snapshot before activation without flagging restart_required")
 }
 
 func TestServeHealthzReadyWhileHubRevokedSpokeNotificationBlocks(t *testing.T) {
@@ -1015,11 +1027,11 @@ func TestActiveSpokeRevokedWhileOfflineDeactivatesAndReenrollsSameStart(t *testi
 					return false
 				}
 				var membersCount int
-				_ = hub.server.WithConfig(t.Context(), func(current *config.Config) error {
+				err := hub.server.WithConfig(t.Context(), func(current *config.Config) error {
 					membersCount = len(current.Fleet.Members)
 					return nil
 				})
-				return membersCount == 0
+				return err == nil && membersCount == 0
 			}, 5*time.Second, 25*time.Millisecond)
 
 			if rotateSecret {
@@ -1075,32 +1087,13 @@ func TestActiveSpokeRevokedWhileOfflineDeactivatesAndReenrollsSameStart(t *testi
 				FederationSpokeActive:            initial.Active(),
 				FederationSpokeUnavailableReason: initial.Reason,
 				FederationHTTPClient:             hub.client,
-				MaintainFederationSpokeActivation: func(leaseCtx context.Context) {
-					select {
-					case <-srvReady:
-					case <-leaseCtx.Done():
-						return
-					}
-					maintainFederationSpokeActivation(
-						leaseCtx, spoke.database, spoke.enrollments, spoke.credentials, spoke.client,
-						immediateRenewal.Swap(false),
-						func(reason string, revoked bool) {
-							srv.DeactivateFederationSpoke(reason)
-							if revoked && declaredSpoke(&bgSpokeCfg) {
-								reenrollCfg := configreload.CloneReloadedConfig(&bgSpokeCfg)
-								reenrollStartup := startupConfig
-								reenrollStartup.cfg = &reenrollCfg
-								reenrollStartup.persistHubBinding = srv.PersistFederationHubBinding
-								bgWG.Go(func() {
-									runFederationSpokeStartup(
-										bgCtx, reenrollStartup,
-										srv.ActivateFederationSpoke, srv.SetFederationSpokeUnavailable,
-									)
-								})
-							}
-						},
-					)
-				},
+				MaintainFederationSpokeActivation: newSpokeActivationLeaseMaintainer(
+					&srv, srvReady, spoke.database, spoke.enrollments, spoke.credentials,
+					spoke.client, &immediateRenewal, startupConfig, &bgSpokeCfg,
+					func(fn func(context.Context)) {
+						bgWG.Go(func() { fn(bgCtx) })
+					},
+				),
 				WorktreeDir:                        t.TempDir(),
 				DisableWorkspaceBackgroundMonitors: true,
 				HostCheckAllowLoopbackAnyPort:      true,
@@ -1216,4 +1209,45 @@ name = "widget"
 		_, err := os.Stat(gitStartedPath)
 		return err == nil
 	}, 5*time.Second, 20*time.Millisecond, "background repo-browser clone seeding must run")
+}
+
+func TestRenewAlreadyRevokedLocalEnrollmentPreservesRevocationReason(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	ctx := t.Context()
+
+	dir := t.TempDir()
+	database := dbtest.Open(t)
+	enrollments, err := federation.Open(filepath.Join(dir, "enrollments.json"), federation.StoreOptions{})
+	require.NoError(err)
+	credentials, err := federationauth.Open(filepath.Join(dir, "credentials.json"))
+	require.NoError(err)
+
+	const enrollmentID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	err = enrollments.SaveLocal(ctx, federation.LocalEnrollment{
+		EnrollmentID:    enrollmentID,
+		NodeID:          "fedcba9876543210fedcba9876543210",
+		HubID:           "0123456789abcdef0123456789abcdef",
+		HubURL:          "https://hub.example.test",
+		SpokeBaseURL:    "https://spoke.example.test",
+		ProtocolVersion: federation.ProtocolVersion,
+		State:           federation.EnrollmentActive,
+		ExpiresAt:       time.Now().UTC().Add(time.Hour),
+	})
+	require.NoError(err)
+	require.NoError(enrollments.RevokeLocal(ctx, enrollmentID))
+
+	err = renewFederationSpokeActivation(ctx, database, enrollments, credentials, http.DefaultClient)
+	require.ErrorIs(err, errSpokeActivationInactive)
+	require.ErrorIs(err, errHubRevokedEnrollment)
+
+	reason, revoked := spokeActivationLossReason(err)
+	assert.True(revoked)
+	assert.Contains(reason, "kenn-forge fleet leave")
+	assert.NotContains(reason, "\n")
+
+	suspReason, suspRevoked := spokeActivationLossReason(errors.Join(errSpokeActivationSuspended, errHubProtocolMismatch))
+	assert.False(suspRevoked)
+	assert.Contains(suspReason, "restart kenn-forge")
+	assert.NotContains(suspReason, "\n")
 }

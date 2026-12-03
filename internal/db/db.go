@@ -195,9 +195,16 @@ func (d *DB) init() error {
 // planner guesses, and on a large event table it guessed wrong for the
 // activity feed and merge request detail reads.
 func (d *DB) Optimize(ctx context.Context) (err error) {
-	// Hold every reader so database/sql cannot select the same underlying
-	// connection twice. SQLite persists statistics in the database but loads
-	// and applies them separately on each connection.
+	// Run PRAGMA optimize on a single connection first so live API reads keep
+	// using the rest of the read pool while SQLite analyzes large tables.
+	if _, err := d.ro.ExecContext(ctx, "PRAGMA optimize=0x10002"); err != nil {
+		return fmt.Errorf("optimize db: %w", err)
+	}
+
+	// Hold every reader only for the short schema-statistics reload so
+	// database/sql cannot select the same underlying connection twice. SQLite
+	// persists statistics in the database but loads and applies them
+	// separately on each connection.
 	connections := make([]*sql.Conn, 0, readPoolSize)
 	defer func() {
 		var closeErr error
@@ -217,9 +224,6 @@ func (d *DB) Optimize(ctx context.Context) (err error) {
 		connections = append(connections, connection)
 	}
 
-	if _, err := connections[0].ExecContext(ctx, "PRAGMA optimize=0x10002"); err != nil {
-		return fmt.Errorf("optimize db: %w", err)
-	}
 	for _, connection := range connections {
 		if _, err := connection.ExecContext(ctx, "ANALYZE sqlite_schema"); err != nil {
 			return fmt.Errorf("reload planner statistics: %w", err)

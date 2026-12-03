@@ -39,11 +39,7 @@ func (h *Handler) StartStartupRecovery(tmuxAvailable bool, cleanupTimeout time.D
 	launched := h.runBackground(func(ctx context.Context) {
 		defer close(done)
 		if tmuxAvailable && h.workspaces != nil {
-			timeout := cleanupTimeout
-			if timeout <= 0 {
-				timeout = 2 * time.Second
-			}
-			cleanupCtx, cleanupCancel := context.WithTimeout(ctx, timeout)
+			cleanupCtx, cleanupCancel := context.WithTimeout(ctx, cleanupTimeout)
 			if err := h.workspaces.ReapOrphanTmuxSessions(cleanupCtx); err != nil && ctx.Err() == nil {
 				slog.Warn("reap orphan tmux sessions", "err", err)
 			}
@@ -73,6 +69,9 @@ func (h *Handler) StartStartupRecovery(tmuxAvailable bool, cleanupTimeout time.D
 			slog.Warn("restore runtime tmux sessions", "err", err)
 		}
 		cancelRecovery()
+		if ctx.Err() == nil {
+			h.hub.Broadcast(Event{Type: "workspace_status", Data: map[string]string{}})
+		}
 	})
 	if !launched {
 		close(done)
@@ -114,6 +113,69 @@ func (h *Handler) startupRestoreFinished() bool {
 		return true
 	default:
 		return false
+	}
+}
+
+// attachWorkspaceStoredRuntimes reattaches live stored non-ACP runtime
+// sessions for one workspace on demand while background startup recovery is
+// still running. It only reattaches already-running tmux or pty-owner
+// sessions; missing sessions stay for the background startup pass to resume or
+// forget.
+func (h *Handler) attachWorkspaceStoredRuntimes(
+	ctx context.Context,
+	workspaceID string,
+	cwd string,
+	onlySessionKey string,
+) {
+	if h == nil || h.workspaces == nil || h.runtime == nil || h.startupRestoreFinished() {
+		return
+	}
+	defer h.workspaceRuntimeLocks.Lock(workspaceID)()
+	if h.startupRestoreFinished() {
+		return
+	}
+	done, admitted := h.beginWorkspaceSetup(workspaceID)
+	if !admitted {
+		return
+	}
+	defer h.finishWorkspaceSetup(workspaceID, done)
+	stored, err := h.workspaces.RuntimeSessionsForWorkspace(ctx, workspaceID)
+	if err != nil {
+		slog.Warn("list stored workspace runtimes to attach", "workspace_id", workspaceID, "err", err)
+		return
+	}
+	live := h.runtime.ListSessions(workspaceID)
+	idleStopEnabled := h.configSnapshot().IdleRuntimeStopAfter > 0
+	for _, session := range stored {
+		if ctx.Err() != nil {
+			return
+		}
+		if onlySessionKey != "" && session.SessionKey != onlySessionKey {
+			continue
+		}
+		if session.Kind == string(localruntime.LaunchTargetACP) {
+			continue
+		}
+		if slices.ContainsFunc(live, func(info localruntime.SessionInfo) bool {
+			return info.Key == session.SessionKey
+		}) {
+			continue
+		}
+		if h.runtime.Exited(session.SessionKey) {
+			continue
+		}
+		if idleStopEnabled && h.runtime.StoppedMark(session.SessionKey) {
+			continue
+		}
+		restored := restoredRuntime(session, cwd)
+		if err := h.runtime.RestoreRuntimeSessions(ctx, []localruntime.RestoredRuntimeSession{restored}); err != nil {
+			slog.Debug("on-demand runtime session attach skipped",
+				"workspace_id", workspaceID,
+				"session_key", session.SessionKey,
+				"err", err)
+			continue
+		}
+		h.finishReattachedRuntime(ctx, session)
 	}
 }
 

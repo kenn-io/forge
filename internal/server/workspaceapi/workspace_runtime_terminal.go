@@ -97,14 +97,23 @@ func (s *Handler) handleWorkspaceRuntimeSessionTerminal(
 			return
 		}
 	}
+	wasRestoring := !s.startupRestoreFinished()
+	attachOpts := localruntime.AttachSessionOptions{
+		ResizePriority: runtimeTerminalResizePriority(r),
+		ResizeActive:   parseRuntimeTerminalResizeActive(r),
+		ReplayBoundary: parseRuntimeTerminalReplayBoundary(r),
+	}
 	attachment, err := s.runtime.AttachSessionWithOptions(
-		summary.ID, r.PathValue("session_key"),
-		localruntime.AttachSessionOptions{
-			ResizePriority: runtimeTerminalResizePriority(r),
-			ResizeActive:   parseRuntimeTerminalResizeActive(r),
-			ReplayBoundary: parseRuntimeTerminalReplayBoundary(r),
-		},
+		summary.ID, r.PathValue("session_key"), attachOpts,
 	)
+	if err != nil && wasRestoring {
+		s.attachWorkspaceStoredRuntimes(
+			ctx, summary.ID, summary.WorktreePath, r.PathValue("session_key"),
+		)
+		attachment, err = s.runtime.AttachSessionWithOptions(
+			summary.ID, r.PathValue("session_key"), attachOpts,
+		)
+	}
 	if err != nil {
 		logWebsocketDebug(
 			"runtime terminal attach failed",

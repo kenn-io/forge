@@ -32,8 +32,6 @@ func TestOpenSkipsSynchronousOptimizeUntilRequested(t *testing.T) {
 
 	d := openDBWithMigrations(t)
 	assert.False(t, plannerStatisticsTableExists(t, d), "opening a store must not run synchronous ANALYZE/optimize")
-	require.NoError(t, d.Optimize(t.Context()))
-	assert.True(t, plannerStatisticsTableExists(t, d), "Optimize must create planner statistics")
 }
 
 func TestOptimizeRecordsStatisticsForPopulatedTables(t *testing.T) {

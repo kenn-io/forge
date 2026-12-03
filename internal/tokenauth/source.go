@@ -473,6 +473,21 @@ func (s *SourceSet) Upsert(desc Descriptor) *ManagedSource {
 	return src
 }
 
+// Ensure returns the live source already registered for desc.Key without
+// overwriting its descriptor, or inserts one when the key is absent. Background
+// host startup uses it outside the reload lock so a concurrent credential reload
+// stays intact.
+func (s *SourceSet) Ensure(desc Descriptor) *ManagedSource {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if existing, ok := s.sources[desc.Key]; ok {
+		return existing
+	}
+	src := newManagedSource(desc, s.options, s.appTokens)
+	s.sources[desc.Key] = src
+	return src
+}
+
 func (s *SourceSet) Get(key Key) (*ManagedSource, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

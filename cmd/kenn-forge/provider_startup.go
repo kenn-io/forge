@@ -466,7 +466,7 @@ func collectProviderTokenSources(
 	cfg *config.Config,
 	set *tokenauth.SourceSet,
 ) (map[string]tokenauth.Source, error) {
-	sources, _, err := providerTokenSources(ctx, cfg, set, true, false, "")
+	sources, _, err := providerTokenSources(ctx, cfg, set, true, false, "", false)
 	return sources, err
 }
 
@@ -480,19 +480,55 @@ func collectProviderTokenSourcesDegraded(
 	cfg *config.Config,
 	set *tokenauth.SourceSet,
 ) (map[string]tokenauth.Source, map[string]error, error) {
-	return providerTokenSources(ctx, cfg, set, true, true, "")
+	return providerTokenSources(ctx, cfg, set, true, true, "", false)
 }
 
 func registerProviderTokenSources(
 	cfg *config.Config,
 	set *tokenauth.SourceSet,
 ) (map[string]tokenauth.Source, error) {
-	sources, _, err := providerTokenSources(context.Background(), cfg, set, false, false, "")
+	sources, _, err := providerTokenSources(context.Background(), cfg, set, false, false, "", false)
 	return sources, err
 }
 
+// registerProviderHostTokenSources registers one provider host's credential
+// descriptors into set while the caller holds the config reload lock so live
+// reloads update the same ManagedSource instances instead of racing with slow
+// background host initialization.
+func registerProviderHostTokenSources(
+	cfg *config.Config,
+	set *tokenauth.SourceSet,
+	hostKey string,
+) {
+	if cfg == nil || set == nil {
+		return
+	}
+	for _, plan := range cfg.ProviderTokenSources() {
+		key := providerHostKey(plan.Descriptor.Key.Platform, plan.Descriptor.Key.Host)
+		if hostKey != "" && key != hostKey {
+			continue
+		}
+		if plan.ArchiveDescriptor.Key.Host != "" {
+			set.Upsert(plan.ArchiveDescriptor)
+		}
+		set.Upsert(plan.Descriptor)
+	}
+	for _, plan := range githubCredentialPlans(cfg) {
+		key := providerHostKey(plan.Descriptor.Key.Platform, plan.Descriptor.Key.Host)
+		if hostKey != "" && key != hostKey {
+			continue
+		}
+		if plan.ArchiveDescriptor.Key.Host != "" {
+			set.Upsert(plan.ArchiveDescriptor)
+		}
+		set.Upsert(plan.Descriptor)
+	}
+}
+
 // providerTokenSources resolves the token source of every configured provider
-// host, or only of onlyHost (a providerHostKey) when it is not empty.
+// host, or only of onlyHost (a providerHostKey) when it is not empty. When
+// preserveLiveSources is true, existing entries in set are reused without
+// overwriting descriptors updated by a concurrent config reload.
 func providerTokenSources(
 	ctx context.Context,
 	cfg *config.Config,
@@ -500,9 +536,14 @@ func providerTokenSources(
 	resolve bool,
 	degradeFailedHosts bool,
 	onlyHost string,
+	preserveLiveSources bool,
 ) (map[string]tokenauth.Source, map[string]error, error) {
 	if err := cfg.ValidateRepoTokenSourceConsistency(); err != nil {
 		return nil, nil, err
+	}
+	registerSource := set.Upsert
+	if preserveLiveSources {
+		registerSource = set.Ensure
 	}
 	providerSources := make(map[string]tokenauth.Source, len(cfg.Repos)+len(cfg.Platforms)+1)
 	failedHosts := make(map[string]error)
@@ -522,7 +563,7 @@ func providerTokenSources(
 		}
 		if plan.ArchiveDescriptor.Key.Host != "" {
 			archiveDesc := plan.ArchiveDescriptor
-			archiveSrc := set.Upsert(archiveDesc)
+			archiveSrc := registerSource(archiveDesc)
 			if resolve {
 				if _, err := archiveSrc.Token(tokenCtx); err != nil {
 					if degradeFailedHosts {
@@ -551,7 +592,7 @@ func providerTokenSources(
 				}
 			}
 		}
-		src := set.Upsert(desc)
+		src := registerSource(desc)
 		if resolve {
 			if _, err := src.Token(tokenCtx); err != nil {
 				if plan.ArchiveOnly && errors.Is(err, tokenauth.ErrMissingToken) {
@@ -646,7 +687,6 @@ func prepareServeControlPlanes(
 	cfg *config.Config,
 	set *tokenauth.SourceSet,
 	factories map[string]providerFactory,
-	_ bool,
 ) (serveControlPlanes, error) {
 	if cfg.ExecutionWorker.Enabled {
 		return serveControlPlanes{Git: devbox.NewBrokerClient(cfg.ExecutionWorker.BrokerSocket)}, nil
@@ -831,7 +871,7 @@ func buildProviderControlPlane(
 ) (providerControlPlane, error) {
 	return buildProviderControlPlaneWithQuota(
 		ctx, database, cfg, set, providerSources, factories, resolver,
-		github.NewQuotaRegistry(),
+		github.NewQuotaRegistry(), false,
 	)
 }
 
@@ -847,6 +887,7 @@ func buildProviderControlPlaneWithQuota(
 	factories map[string]providerFactory,
 	resolver github.IdentityResolver,
 	quotaRegistry *github.QuotaRegistry,
+	preserveLiveSources bool,
 ) (providerControlPlane, error) {
 	if err := cfg.ValidateRepoTokenSourceConsistency(); err != nil {
 		return providerControlPlane{}, err
@@ -868,7 +909,7 @@ func buildProviderControlPlaneWithQuota(
 	if resolver != nil {
 		if err := buildGitHubIdentityRuntimes(
 			ctx, database, cfg, set, resolver, budgetPerHour,
-			providerSources, &startup,
+			providerSources, &startup, preserveLiveSources,
 		); err != nil {
 			return providerControlPlane{}, err
 		}
@@ -1002,9 +1043,14 @@ func buildGitHubIdentityRuntimes(
 	budgetPerHour int,
 	providerSources map[string]tokenauth.Source,
 	startup *providerControlPlane,
+	preserveLiveSources bool,
 ) error {
 	if cfg == nil || set == nil || resolver == nil {
 		return nil
+	}
+	registerSource := set.Upsert
+	if preserveLiveSources {
+		registerSource = set.Ensure
 	}
 	// Hosts absent from providerSources were excluded (credentials failed or
 	// nothing resolved); their identity runtimes and routes stay absent too.
@@ -1042,7 +1088,7 @@ func buildGitHubIdentityRuntimes(
 			// Archive-only routes are allowed to have no ordinary PAT. Keep
 			// building the route so the independent archive client remains
 			// available; ordinary operations fail closed through the router.
-			source = set.Upsert(desc)
+			source = registerSource(desc)
 			resolvedWrite, err := resolveGitHubPATIdentity(
 				ctx, resolver, desc.Key.Host, source, resolvedPATs,
 			)
@@ -1069,7 +1115,7 @@ func buildGitHubIdentityRuntimes(
 		}
 		if !ordinaryUnavailable {
 			if !plan.ArchiveOnly {
-				source = set.Upsert(desc)
+				source = registerSource(desc)
 				resolvedWrite, err := resolveGitHubPATIdentity(
 					ctx, resolver, desc.Key.Host, source, resolvedPATs,
 				)
@@ -1146,7 +1192,7 @@ func buildGitHubIdentityRuntimes(
 		var archiveIdentity github.IdentityKey
 		var archiveKey tokenauth.Key
 		if plan.ArchiveDescriptor.Key.Host != "" {
-			archiveSource = set.Upsert(plan.ArchiveDescriptor)
+			archiveSource = registerSource(plan.ArchiveDescriptor)
 			archiveCtx := ctx
 			if plan.GitHubOwner != "" {
 				archiveCtx = tokenauth.WithGitHubOwner(archiveCtx, plan.GitHubOwner)

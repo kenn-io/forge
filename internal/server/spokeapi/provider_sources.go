@@ -48,7 +48,8 @@ func (s *HubProviderSource) SetClient(client providerplane.Client) {
 	s.clientMu.Unlock()
 }
 
-func (s *HubProviderSource) currentClient() providerplane.Client {
+// CurrentClient returns the current hub provider client snapshot.
+func (s *HubProviderSource) CurrentClient() providerplane.Client {
 	if s == nil {
 		return nil
 	}
@@ -60,7 +61,7 @@ func (s *HubProviderSource) currentClient() providerplane.Client {
 
 // HasClient reports whether a hub provider client is currently bound.
 func (s *HubProviderSource) HasClient() bool {
-	return s.currentClient() != nil
+	return s.CurrentClient() != nil
 }
 
 func (s *HubProviderSource) ResolveWorkspaceLaunchSpec(
@@ -866,7 +867,7 @@ func (s *HubProviderSource) exchangeMutation(ctx context.Context, scope federati
 }
 
 func (s *HubProviderSource) exchangeWithProblem(ctx context.Context, scope federationauth.Scope, request *http.Request, target any, problem func(error) error) error {
-	client := s.currentClient()
+	client := s.CurrentClient()
 	if client == nil || (s.Enabled != nil && !s.Enabled()) {
 		return httpapi.HubUnavailable("provider data is unavailable because fleet federation is disabled or inactive")
 	}

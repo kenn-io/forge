@@ -908,7 +908,7 @@ func newServer(
 		providerWorkspaceAutomation = s.providerSource
 		mergeRequestWorktreeSource = s.providerSource
 		workspaceTargetSource = s.providerSource
-		if s.providerSource.Client != nil {
+		if s.providerSource.HasClient() {
 			resolveRepository = s.providerSource.ResolveRepositoryRoute
 		}
 	}
@@ -1253,23 +1253,14 @@ func (s *Server) PersistFederationHubBinding(_ context.Context, binding config.F
 	if s.cfg.Fleet.Hub != nil {
 		copyHub := *s.cfg.Fleet.Hub
 		previousHub = &copyHub
-		if binding.EnrollmentSecretFile == "" {
-			binding.EnrollmentSecretFile = s.cfg.Fleet.Hub.EnrollmentSecretFile
-		}
 	}
-	prevBootNodeID, prevBootBaseURL, hadPrevBoot := s.bootCfgSnapshot.HubBinding()
 	nextHub := binding
 	s.cfg.Fleet.Hub = &nextHub
-	s.bootCfgSnapshot.SetHub(nextHub.NodeID, nextHub.BaseURL)
 	if err := s.cfg.Save(s.cfgPath); err != nil {
 		s.cfg.Fleet.Hub = previousHub
-		if hadPrevBoot {
-			s.bootCfgSnapshot.SetHub(prevBootNodeID, prevBootBaseURL)
-		} else {
-			s.bootCfgSnapshot.ClearHub()
-		}
 		return err
 	}
+	s.bootCfgSnapshot.SetHub(nextHub.NodeID, nextHub.BaseURL)
 	return nil
 }
 
@@ -1338,9 +1329,7 @@ func (s *Server) DeactivateFederationSpoke(reason string) {
 	if s.workspaceAPI != nil {
 		s.workspaceAPI.SetResolveRepository(nil)
 	}
-	if s.fleetAPI != nil {
-		s.fleetAPI.SetFederationStatus(false, reason)
-	}
+	s.fleetAPI.SetFederationStatus(false, reason)
 	lease := s.spokeActivationLease
 	events := s.hubEvents
 	s.spokeActivationLease = nil
@@ -1358,9 +1347,6 @@ func (s *Server) DeactivateFederationSpoke(reason string) {
 // SetFederationSpokeUnavailable updates the fleet unavailable reason shown for
 // a spoke whose background enrollment or activation ended without activating.
 func (s *Server) SetFederationSpokeUnavailable(reason string) {
-	if s.fleetAPI == nil {
-		return
-	}
 	s.fleetAPI.SetFederationStatus(false, reason)
 }
 

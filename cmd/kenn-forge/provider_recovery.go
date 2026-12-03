@@ -189,41 +189,34 @@ func (r *providerHostRecovery) markStarting(key string) {
 	kind, host := splitProviderHostKey(key)
 	r.syncer.SetProviderHostOutage(platform.Kind(kind), host, github.ProviderHostOutage{
 		Reason:   "starting up",
-		RetryAt:  r.now().UTC(),
 		Starting: true,
 	})
 }
 
 // runInitial performs a provider host's first start attempt in the background
 // after HTTP readiness, then falls back to retry backoff on transient errors.
-// onInitialAttemptDone, when non-nil, is called once after the first attempt
-// completes regardless of outcome.
+// onInitialAttemptDone is called once after the first attempt completes
+// regardless of outcome.
 func (r *providerHostRecovery) runInitial(ctx context.Context, key string, onInitialAttemptDone func()) {
-	doneOnce := sync.OnceFunc(func() {
-		if onInitialAttemptDone != nil {
-			onInitialAttemptDone()
-		}
-	})
-	defer doneOnce()
-
 	err := r.start(ctx, key)
 	if err == nil {
 		kind, host := splitProviderHostKey(key)
 		slog.Info("provider host started", "platform", kind, "host", host)
-		doneOnce()
+		onInitialAttemptDone()
 		return
 	}
 	if ctx.Err() != nil {
+		onInitialAttemptDone()
 		return
 	}
 	if errors.Is(err, errProviderHostOptionalUnavailable) {
 		kind, host := splitProviderHostKey(key)
 		r.syncer.ClearProviderHostOutage(platform.Kind(kind), host)
-		doneOnce()
+		onInitialAttemptDone()
 		return
 	}
 	loop := r.begin(key, err)
-	doneOnce()
+	onInitialAttemptDone()
 	if loop != nil {
 		loop(ctx)
 	}
@@ -302,6 +295,7 @@ func (r *providerHostRecovery) start(ctx context.Context, key string) error {
 		if r.restartRequired(cfg, platform.Kind(kind), host) {
 			return errProviderHostRestartRequired
 		}
+		registerProviderHostTokenSources(cfg, r.set, key)
 		snapshot = configreload.CloneReloadedConfig(cfg)
 		return nil
 	}); err != nil {
@@ -334,8 +328,9 @@ func (r *providerHostRecovery) start(ctx context.Context, key string) error {
 
 func (r *providerHostRecovery) buildHost(ctx context.Context, cfg *config.Config, key string) (providerControlPlane, error) {
 	// Degraded resolution matches startup: broken archive credentials leave
-	// the ordinary host usable.
-	sources, failures, err := providerTokenSources(ctx, cfg, r.set, true, true, key)
+	// the ordinary host usable. Reuse live sources registered under withConfig
+	// so credential reloads accepted while probes run are preserved.
+	sources, failures, err := providerTokenSources(ctx, cfg, r.set, true, true, key, true)
 	if err != nil {
 		return providerControlPlane{}, err
 	}
@@ -346,7 +341,7 @@ func (r *providerHostRecovery) buildHost(ctx context.Context, cfg *config.Config
 		return providerControlPlane{}, errProviderHostOptionalUnavailable
 	}
 	return buildProviderControlPlaneWithQuota(
-		ctx, r.database, cfg, r.set, sources, r.factories, r.resolver, r.quota,
+		ctx, r.database, cfg, r.set, sources, r.factories, r.resolver, r.quota, true,
 	)
 }
 

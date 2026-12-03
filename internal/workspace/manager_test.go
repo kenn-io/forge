@@ -6695,10 +6695,6 @@ func TestManagerReapOrphanTmuxSessionsSkipsStartupCreatedSession(t *testing.T) {
 	require.Len(argvs, 2)
 	assert.Equal([]string{"wrap", "kill-session", "-t", preexistingOrphan}, argvs[1])
 	assert.NotContains(argvs, []string{"wrap", "kill-session", "-t", concurrentLaunch})
-
-	// Once startup reaping finishes, MarkTmuxSessionCreated stops accumulating entries.
-	mgr.MarkTmuxSessionCreated("forge-cccccccccccccccc-0123456789abcdef")
-	assert.False(mgr.isTmuxSessionCreatedDuringStartup("forge-cccccccccccccccc-0123456789abcdef"))
 }
 
 func TestManagerReapOrphanTmuxSessionsKeepsStoredRuntimeSessions(

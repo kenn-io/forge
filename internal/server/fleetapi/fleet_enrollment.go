@@ -491,7 +491,7 @@ func (h *Handler) reconcileDeclaredSpokes(
 				"revoke fleet spoke removed from fleet.declared_spokes",
 				"node_id", enrollment.NodeID, "origin", enrollment.SpokeBaseURL,
 			)
-			if hasOutbound && (direct || h.tunnels.Connected(enrollment.NodeID)) {
+			if hasOutbound && direct {
 				notices = append(notices, RevokedSpokeNotice{
 					enrollment: enrollment,
 					credential: credential,

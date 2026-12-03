@@ -446,9 +446,9 @@ func (s *Syncer) Start(ctx context.Context) {
 		defer s.wg.Done()
 		defer startCancel()
 		s.seedListETags(startMerged)
-		oldest, retry := s.liveRepoSyncTimes(startMerged)
+		oldest, retry := s.liveRepoSyncTimes(startMerged, nil)
 		s.runMu.Lock()
-		s.startupRepoSyncTimes = oldest
+		s.mergeStartupRepoSyncTimesLocked(oldest)
 		s.runMu.Unlock()
 		if s.AutomaticSyncEnabled() {
 			s.runOnceWithSlot(startMerged, false, nil, nil, retry, false, 0)
@@ -499,12 +499,9 @@ func (s *Syncer) Start(ctx context.Context) {
 }
 
 // liveRepoSyncTimes reads the oldest good completion per credential for tracked
-// live repositories, and collects failed and never-synced repositories.
-func (s *Syncer) liveRepoSyncTimes(ctx context.Context) (map[string]time.Time, []RepoRef) {
-	return s.liveRepoSyncTimesFor(ctx, nil)
-}
-
-func (s *Syncer) liveRepoSyncTimesFor(
+// live repositories (filtered by match when non-nil), and collects failed and
+// never-synced repositories.
+func (s *Syncer) liveRepoSyncTimes(
 	ctx context.Context, match func(RepoRef) bool,
 ) (map[string]time.Time, []RepoRef) {
 	if s.db == nil {
@@ -547,7 +544,21 @@ func (s *Syncer) liveRepoSyncTimesFor(
 	return oldest, retry
 }
 
-// OnStartupHostReady seeds restart sync pacing for a provider host that
+func (s *Syncer) mergeStartupRepoSyncTimesLocked(oldest map[string]time.Time) {
+	if len(oldest) == 0 {
+		return
+	}
+	if s.startupRepoSyncTimes == nil {
+		s.startupRepoSyncTimes = make(map[string]time.Time, len(oldest))
+	}
+	for key, last := range oldest {
+		if previous, exists := s.startupRepoSyncTimes[key]; !exists || last.Before(previous) {
+			s.startupRepoSyncTimes[key] = last
+		}
+	}
+}
+
+// OnStartupHostReady stages restart sync pacing for a provider host that
 // finished initializing after Start ran, and schedules a cadence-respecting
 // sync pass only when at least one repository on that host is due or needs a
 // startup retry.
@@ -566,16 +577,9 @@ func (s *Syncer) OnStartupHostReady(ctx context.Context, kind platform.Kind, hos
 		}
 		return repoKind == kind && strings.EqualFold(repoHost, host)
 	}
-	oldest, retry := s.liveRepoSyncTimesFor(ctx, matchesHost)
+	oldest, retry := s.liveRepoSyncTimes(ctx, matchesHost)
 	now := time.Now().UTC()
 	due := len(retry) > 0
-
-	s.runMu.Lock()
-	for key, last := range oldest {
-		if _, exists := s.nextSyncAfter[key]; !exists && s.hosts().rateTrackers[key] != nil {
-			s.nextSyncAfter[key] = last.Add(s.interval)
-		}
-	}
 	if !due {
 		for _, repo := range s.TrackedRepos() {
 			if repo.Archived || !matchesHost(repo) {
@@ -585,19 +589,39 @@ func (s *Syncer) OnStartupHostReady(ctx context.Context, kind platform.Kind, hos
 			if err != nil {
 				continue
 			}
-			nextAfter, exists := s.nextSyncAfter[key]
-			if !exists || !nextAfter.After(now) {
+			last, exists := oldest[key]
+			if !exists || !last.Add(s.interval).After(now) {
 				due = true
 				break
 			}
 		}
 	}
-	s.runMu.Unlock()
 
+	// Stage completion times for the goroutine owning the sync run slot instead
+	// of touching nextSyncAfter directly, which an active pass reads and writes
+	// without runMu.
+	s.runMu.Lock()
+	s.mergeStartupRepoSyncTimesLocked(oldest)
 	if !due || !s.AutomaticSyncEnabled() {
+		s.runMu.Unlock()
 		return
 	}
-	s.runOnceWithSlot(ctx, false, nil, nil, retry, false, 0)
+	if s.running.Load() {
+		// Queue a cadence-respecting follow-up pass when a full sync is already
+		// running so repositories skipped while this host was starting do not
+		// wait until the next periodic tick.
+		s.coalescePendingRunLocked(false, nil, nil)
+		s.pendingRun.startupRetryRepos = appendUniqueRepoRefs(
+			s.pendingRun.startupRetryRepos, retry,
+		)
+		s.runMu.Unlock()
+		return
+	}
+	s.running.Store(true)
+	s.exclusiveRun = false
+	s.runMu.Unlock()
+
+	s.runOnceWithSlot(ctx, false, nil, nil, retry, true, 0)
 }
 
 // Stop signals the background goroutine to exit. Safe to call

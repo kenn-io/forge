@@ -126,14 +126,6 @@ func (s StartupConfigSnapshot) SetHub(nodeID, baseURL string) {
 	})
 }
 
-// ClearHub atomically clears the resolved hub binding.
-func (s StartupConfigSnapshot) ClearHub() {
-	if s.hub == nil {
-		return
-	}
-	s.hub.Store(nil)
-}
-
 func (s StartupConfigSnapshot) hubBinding() *fleetHubStartupBinding {
 	if s.hub == nil {
 		return nil

@@ -405,7 +405,8 @@ func maintainFederationSpokeActivation(
 				errors.Is(err, errSpokeActivationInactive) {
 				slog.Warn("stop fleet spoke activation lease renewal", "err", err)
 				if onLostActivation != nil {
-					onLostActivation(err.Error(), errors.Is(err, errHubRevokedEnrollment))
+					reason, revoked := spokeActivationLossReason(err)
+					onLostActivation(reason, revoked)
 				}
 				return
 			}
@@ -414,6 +415,29 @@ func maintainFederationSpokeActivation(
 		}
 		timer.Reset(delay)
 	}
+}
+
+func spokeActivationLossReason(err error) (string, bool) {
+	if errors.Is(err, errHubRevokedEnrollment) {
+		return errHubRevokedEnrollment.Error() +
+			"; run kenn-forge fleet leave to return it to standalone operation", true
+	}
+	if errors.Is(err, errSpokeActivationSuspended) {
+		cause := err.Error()
+		if joined, ok := err.(interface{ Unwrap() []error }); ok {
+			var parts []string
+			for _, sub := range joined.Unwrap() {
+				if sub != nil && !errors.Is(sub, errSpokeActivationSuspended) {
+					parts = append(parts, sub.Error())
+				}
+			}
+			if len(parts) > 0 {
+				cause = strings.Join(parts, ": ")
+			}
+		}
+		return cause + "; fix the cause and restart kenn-forge", false
+	}
+	return err.Error(), false
 }
 
 func nextSpokeActivationRenewal(
@@ -448,7 +472,7 @@ func renewFederationSpokeActivation(
 		); err != nil {
 			return err
 		}
-		return errSpokeActivationInactive
+		return errors.Join(errSpokeActivationInactive, errHubRevokedEnrollment)
 	}
 	if !ok || local.State != federation.EnrollmentActive {
 		return errSpokeActivationInactive

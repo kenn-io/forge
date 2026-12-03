@@ -710,9 +710,13 @@ func (s *Syncer) runOnceWithSlot(
 	}
 
 	var deferred []repoWork
+	startingSkippedBuckets := make(map[string]bool)
 dispatch:
 	for i, r := range repos {
 		if s.IsProviderHostStarting(r.Platform, r.PlatformHost) {
+			if bucket, err := s.bucketKeyForRepo(r, false); err == nil {
+				startingSkippedBuckets[bucket] = true
+			}
 			results[i].Error = "skipped: provider host starting up"
 			done := completed.Add(1)
 			s.publishMonotonicProgress(state, done)
@@ -840,6 +844,9 @@ dispatch:
 		// buckets present in both maps.
 		advance := maps.Clone(archivedEligibility)
 		maps.Copy(advance, cadenceEligibleBuckets)
+		for bucket := range startingSkippedBuckets {
+			delete(advance, bucket)
+		}
 		s.advanceNextSync(advance, s.nextSyncAfter, s.interval, startedAt)
 	}
 

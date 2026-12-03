@@ -8,6 +8,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -444,4 +447,116 @@ func restartRequiredSince(boot *config.Config) func(*config.Config, platform.Kin
 // currentConfig stands in for the server's reload-locked configuration.
 func currentConfig(cfg *config.Config) func(context.Context, func(*config.Config) error) error {
 	return func(_ context.Context, fn func(*config.Config) error) error { return fn(cfg) }
+}
+
+func TestProviderHostStartPreservesReloadedCredentialDuringSlowProbe(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	ctx := t.Context()
+
+	probeStarted := make(chan struct{})
+	releaseProbe := make(chan struct{})
+	var probeOnce sync.Once
+	var seenAuth atomic.Value
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/version" {
+			probeOnce.Do(func() { close(probeStarted) })
+			select {
+			case <-releaseProbe:
+			case <-r.Context().Done():
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"version":"1.22.0"}`)
+			return
+		}
+		seenAuth.Store(r.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":1,"name":"widget","full_name":"team/widget","owner":{"login":"team"},"default_branch":"main"}`)
+	}))
+	t.Cleanup(func() {
+		select {
+		case <-releaseProbe:
+		default:
+			close(releaseProbe)
+		}
+		upstream.Close()
+	})
+
+	const host = "gitea.example.test"
+	oldTokenFile := filepath.Join(t.TempDir(), "old.token")
+	newTokenFile := filepath.Join(t.TempDir(), "new.token")
+	require.NoError(os.WriteFile(oldTokenFile, []byte("old-token\n"), 0o600))
+	require.NoError(os.WriteFile(newTokenFile, []byte("reloaded-token\n"), 0o600))
+
+	var cfgMu sync.Mutex
+	cfg := &config.Config{
+		Platforms: []config.PlatformConfig{{
+			Type:          "gitea",
+			Host:          host,
+			BaseURL:       upstream.URL,
+			AllowInsecure: true,
+			TokenFile:     oldTokenFile,
+		}},
+		Repos: []config.Repo{{
+			Platform: "gitea", PlatformHost: host, Owner: "team", Name: "widget",
+		}},
+	}
+	database := dbtest.Open(t)
+	set := tokenauth.NewSourceSet(tokenauth.Options{})
+	registry, err := platform.NewRegistry()
+	require.NoError(err)
+	syncer := github.NewSyncerWithRegistry(registry, database, nil, nil, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+
+	recovery := &providerHostRecovery{
+		database: database,
+		withConfig: func(_ context.Context, fn func(*config.Config) error) error {
+			cfgMu.Lock()
+			defer cfgMu.Unlock()
+			return fn(cfg)
+		},
+		restartRequired: restartRequiredSince(cfg),
+		set:             set,
+		factories:       defaultProviderFactories(),
+		syncer:          syncer,
+		quota:           github.NewQuotaRegistry(),
+		onStarted:       func(context.Context, platform.Kind, string) {},
+	}
+	key := providerHostKey("gitea", host)
+
+	startErrCh := make(chan error, 1)
+	go func() {
+		startErrCh <- recovery.start(ctx, key)
+	}()
+
+	select {
+	case <-probeStarted:
+	case <-time.After(5 * time.Second):
+		require.FailNow("gitea version probe did not start")
+	}
+
+	// Simulate a live config reload updating the credential in SourceSet while
+	// buildHost is blocked on the slow version probe.
+	cfgMu.Lock()
+	cfg.Platforms[0].TokenFile = newTokenFile
+	for _, plan := range cfg.ProviderTokenSources() {
+		if _, ok := set.Get(plan.Descriptor.Key); ok {
+			set.Upsert(plan.Descriptor)
+		}
+	}
+	cfgMu.Unlock()
+
+	close(releaseProbe)
+	require.NoError(<-startErrCh)
+
+	provider, err := syncer.SyncRegistry().Provider(platform.KindGitea, host)
+	require.NoError(err, "started gitea host must be registered on syncer")
+	reader, ok := provider.(platform.RepositoryReader)
+	require.True(ok, "gitea provider must implement RepositoryReader")
+	_, err = reader.GetRepository(ctx, platform.RepoRef{
+		Platform: platform.KindGitea, Host: host, Owner: "team", Name: "widget",
+	})
+	require.NoError(err)
+	assert.Equal("token reloaded-token", seenAuth.Load(), "published host must use the reloaded credential instead of the pre-reload snapshot")
 }

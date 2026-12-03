@@ -1226,7 +1226,7 @@ func (r *archiveDiscoveryTransport) EnsureConfigured(ctx context.Context, refs [
 		_ = resp.Body.Close()
 	}
 	if err != nil {
-		return nil, nil
+		return nil, err
 	}
 	return refs, nil
 }

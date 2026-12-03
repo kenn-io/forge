@@ -313,43 +313,55 @@ func TestGitStartupAllowsAnonymousReadsButRequiredRoutesFailClosed(t *testing.T)
 	require.ErrorIs(err, tokenauth.ErrMissingToken)
 }
 
-func TestDefaultProviderFactoryPassesGitLabBudgetAndTracker(t *testing.T) {
+func TestDefaultProviderFactoryPassesGitLabSharedSyncBudget(t *testing.T) {
+	assert := assert.New(t)
+	require := require.New(t)
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "factory-token", r.Header.Get("Private-Token"))
+		assert.Equal("factory-token", r.Header.Get("Private-Token"))
 		if r.URL.EscapedPath() == "/api/v4/projects/43" {
 			w.Header().Set("Retry-After", "120")
 			w.WriteHeader(http.StatusTooManyRequests)
 			return
 		}
-		assert.Equal(t, "/api/v4/projects/42", r.URL.EscapedPath())
+		assert.Equal("/api/v4/projects/42", r.URL.EscapedPath())
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"id":42,"path":"project","path_with_namespace":"group/project","name":"Project"}`))
 	}))
 	defer server.Close()
+
 	originalTransport := http.DefaultTransport
 	http.DefaultTransport = server.Client().Transport
 	t.Cleanup(func() { http.DefaultTransport = originalTransport })
 	host := strings.TrimPrefix(server.URL, "https://")
 	budget := github.NewSyncBudget(100)
 	tracker := github.NewPlatformRateTracker(dbtest.Open(t), "gitlab", host, "host", "rest")
-	built, err := defaultProviderFactories()[string(platform.KindGitLab)](t.Context(), providerFactoryInput{
-		host: host, tokenSource: mainTestTokenSource(t, "gitlab", host, "GITLAB_FACTORY_TOKEN", "factory-token"),
+	factory := defaultProviderFactories()[string(platform.KindGitLab)]
+	built, err := factory(t.Context(), providerFactoryInput{
+		host: host,
+		tokenSource: mainTestTokenSource(
+			t, string(platform.KindGitLab), host, "GITLAB_FACTORY_TOKEN", "factory-token",
+		),
 		budget: budget, rateTracker: tracker,
 	})
-	require.NoError(t, err)
+	require.NoError(err)
 	reader, ok := built.provider.(platform.RepositoryReader)
-	require.True(t, ok)
-	ref := platform.RepoRef{Platform: platform.KindGitLab, Host: host, Owner: "group", Name: "project", Key: platform.RepositoryIDKey(42)}
-	_, err = reader.GetRepository(github.WithSyncBudget(t.Context()), ref)
-	require.NoError(t, err)
-	assert.Equal(t, 1, budget.Spent())
-	ref.Key = platform.RepositoryIDKey(43)
+	require.True(ok)
+
+	_, err = reader.GetRepository(github.WithSyncBudget(t.Context()), platform.RepoRef{
+		Platform: platform.KindGitLab, Host: host,
+		Owner: "group", Name: "project", RepoPath: "group/project", Key: platform.RepositoryIDKey(42),
+	})
+	require.NoError(err)
+	assert.Equal(1, budget.Spent())
 	ctx, cancel := context.WithTimeout(github.WithSyncBudget(t.Context()), 5*time.Second)
 	defer cancel()
-	_, err = reader.GetRepository(ctx, ref)
-	require.ErrorIs(t, err, platform.ErrBackgroundPaused)
-	assert.Equal(t, 2, budget.Spent())
-	assert.False(t, tracker.PausedUntil().IsZero())
+	_, err = reader.GetRepository(ctx, platform.RepoRef{
+		Platform: platform.KindGitLab, Host: host,
+		Owner: "group", Name: "project", RepoPath: "group/project", Key: platform.RepositoryIDKey(43),
+	})
+	require.ErrorIs(err, platform.ErrBackgroundPaused)
+	assert.Equal(2, budget.Spent())
+	assert.False(tracker.PausedUntil().IsZero())
 }
 
 func resolveProviderReposForTest(ctx context.Context, cfg *config.Config, registry *platform.Registry, database *db.DB, routers map[string]*github.HostRouter) []github.RepoRef {

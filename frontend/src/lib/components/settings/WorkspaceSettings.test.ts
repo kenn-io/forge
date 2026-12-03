@@ -163,6 +163,7 @@ describe("WorkspaceSettings", () => {
     await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
     expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ workspaces: { [key]: value } });
     expect(onUpdate).toHaveBeenLastCalledWith(saved);
+    if (key === "issue_branch_style") expect(screen.getByRole("combobox", { name: "Branch names: kenn-forge/issue-123" }).textContent).toContain("kenn-forge/issue-123");
   });
 
   it("shows an unlisted idle stop without saving it", async () => {

@@ -240,7 +240,7 @@ import DevboxSettings from "./DevboxSettings.svelte";
       <span class="setting-description">New issue workspaces only.</span>
     </div>
     <SelectDropdown
-      class="sidebar-view-select"
+      class="sidebar-view-select branch-name-select"
       title="Branch names"
       value={workspaces.issue_branch_style}
       options={issueBranchStyleOptions}
@@ -346,6 +346,7 @@ import DevboxSettings from "./DevboxSettings.svelte";
   .toggle-on .toggle-track { background: var(--accent-blue); border-color: var(--accent-blue); }
   .toggle-thumb { display: block; width: 14px; height: 14px; border-radius: 50%; background: white; position: absolute; top: 2px; left: 2px; transition: transform 0.15s; box-shadow: var(--shadow-sm); }
   .toggle-on .toggle-thumb { transform: translateX(16px); }
-  /* Pin every dropdown to kit's minimum width so long values ellipsize. */
+  /* Keep short choices compact and leave room for branch examples. */
   .settings-list :global(.sidebar-view-select) { flex: 0 0 auto; --kit-select-dropdown-max-width: 150px; }
+  .settings-list :global(.branch-name-select) { flex: 0 1 auto; --kit-select-dropdown-max-width: 300px; }
 </style>

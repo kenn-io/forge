@@ -29,6 +29,11 @@ const (
 	maxEventDataBytes               = 1 << 20
 	maxEventErrorBytes              = 64 << 10
 	maxEventRetryDelay              = 4 * time.Second
+	// hubOutageGrace is how long the hub event stream may stay down before
+	// the spoke reports the hub unavailable. A hub restart drops the stream
+	// for a few seconds; reporting each drop at once flashed the "Hub
+	// unavailable" banner in every open tab.
+	hubOutageGrace = 15 * time.Second
 )
 
 var ErrEventProtocol = errors.New("invalid hub event stream")
@@ -82,6 +87,7 @@ type EventClient struct {
 	onConnectionChanged func(bool)
 	retryDelay          func(int) time.Duration
 	wait                func(context.Context, time.Duration) error
+	now                 func() time.Time
 	connected           bool
 	connectionKnown     bool
 }
@@ -102,15 +108,18 @@ func NewEventClient(options EventClientOptions) (*EventClient, error) {
 		client: options.Client, onEvent: options.OnEvent,
 		onResync:            options.OnResync,
 		onConnectionChanged: options.OnConnectionChanged,
-		retryDelay:          retryDelay, wait: wait,
+		retryDelay:          retryDelay, wait: wait, now: time.Now,
 	}, nil
 }
 
 // Run reconnects until ctx is cancelled. Every failure, including an
 // authorization or protocol failure, passes through the bounded backoff.
+// The hub is reported unavailable only once the stream has stayed down for
+// hubOutageGrace.
 func (c *EventClient) Run(ctx context.Context) {
 	failures := 0
 	cursor := uint64(0)
+	var downSince time.Time
 	for ctx.Err() == nil {
 		opened, err := c.runOnce(ctx, &cursor)
 		if ctx.Err() != nil {
@@ -118,11 +127,17 @@ func (c *EventClient) Run(ctx context.Context) {
 		}
 		if opened {
 			failures = 0
+			downSince = time.Time{}
 		}
 		if err == nil {
 			err = io.ErrUnexpectedEOF
 		}
-		c.setConnection(false)
+		if downSince.IsZero() {
+			downSince = c.now()
+		}
+		if c.now().Sub(downSince) >= hubOutageGrace {
+			c.setConnection(false)
+		}
 		failures++
 		delay := c.retryDelay(failures)
 		slog.Debug("retrying hub event stream", "next", delay, "err", err)
@@ -275,10 +290,11 @@ func (c *EventClient) consumeFrame(
 	return nil
 }
 
+// resynchronize refreshes provider state before the first connection, or
+// the first after an outage, is reported. A resync on a connection already
+// reported healthy leaves it reported healthy: the refresh broadcasts
+// data_changed, which updates open views without a hub banner.
 func (c *EventClient) resynchronize(ctx context.Context) error {
-	if c.connectionKnown {
-		c.setConnection(false)
-	}
 	if c.onResync != nil {
 		if err := c.onResync(ctx); err != nil {
 			return err

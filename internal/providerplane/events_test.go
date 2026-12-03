@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -388,4 +389,71 @@ func eventResponse(status int, contentType, body string) *http.Response {
 		Header:     http.Header{"Content-Type": []string{contentType}},
 		Body:       io.NopCloser(strings.NewReader(body)),
 	}
+}
+
+// runHubSequence answers one connection attempt per entry, true for a
+// stream that reaches the replay marker and false for a hub that is down,
+// advancing a fake clock by each retry delay. It returns the connection
+// changes the spoke reported before shutdown.
+func runHubSequence(t *testing.T, hubUp []bool, retryDelay time.Duration) []string {
+	t.Helper()
+	var calls atomic.Int64
+	client := stubClient(func(
+		_ context.Context, _ federationauth.Scope, _ *http.Request,
+	) (*http.Response, error) {
+		if hubUp[calls.Add(1)-1] {
+			return eventResponse(
+				http.StatusOK, "text/event-stream", ": "+FederationReplayCompleteComment+"\n\n",
+			), nil
+		}
+		return eventResponse(http.StatusBadGateway, "text/plain", ""), nil
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	clock := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	var steps []string
+	eventClient, err := NewEventClient(EventClientOptions{
+		Client: client,
+		OnConnectionChanged: func(connected bool) {
+			if ctx.Err() == nil {
+				steps = append(steps, "connected="+strconv.FormatBool(connected))
+			}
+		},
+		RetryDelay: func(int) time.Duration { return retryDelay },
+		Wait: func(context.Context, time.Duration) error {
+			if int(calls.Load()) == len(hubUp) {
+				cancel()
+				return context.Canceled
+			}
+			clock = clock.Add(retryDelay)
+			return nil
+		},
+	})
+	require.NoError(t, err)
+	eventClient.now = func() time.Time { return clock }
+
+	eventClient.Run(ctx)
+
+	return steps
+}
+
+func TestEventClientKeepsConnectionThroughBriefHubRestart(t *testing.T) {
+	t.Parallel()
+
+	steps := runHubSequence(t, []bool{true, false, false, true}, 2*time.Second)
+
+	assert.Equal(t, []string{"connected=true"}, steps)
+}
+
+func TestEventClientReportsOutageThatOutlastsGrace(t *testing.T) {
+	t.Parallel()
+
+	hubUp := []bool{true}
+	for range int(hubOutageGrace/(4*time.Second)) + 2 {
+		hubUp = append(hubUp, false)
+	}
+	hubUp = append(hubUp, true)
+
+	steps := runHubSequence(t, hubUp, 4*time.Second)
+
+	assert.Equal(t, []string{"connected=true", "connected=false", "connected=true"}, steps)
 }

@@ -229,4 +229,71 @@ describe("github-team-members store", () => {
       await Effect.runPromise(runtime.disposeEffect);
     }
   });
+
+  it("preserves in-flight lookups across refreshes, retries interrupted debounces, and keeps complete caches out of held-exclusion alerts", async () => {
+    let resolveFirst: (() => void) | undefined;
+    let attempt = 0;
+    const listGithubTeamMembers = vi.fn(
+      async (_path: { slug: string }, _query: { org: string }, opts?: RequestInit) => {
+        attempt += 1;
+        if (attempt === 1) {
+          await new Promise<void>((resolve, reject) => {
+            resolveFirst = resolve;
+            opts?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+          });
+          return { members: [{ platform_host: "github.com", login: "alice" }] };
+        }
+        throw new Error("temporary outage");
+      },
+    );
+    const runtime = makeTestRuntime(listGithubTeamMembers);
+    const team = { org: "acme", slug: "payments" };
+    let teams = $state([team]);
+    let trigger = $state(0);
+    const cleanup = $effect.root(() => {
+      $effect(() => syncSearchTeamMembers(runtime, teams, { refreshTrigger: trigger }));
+    });
+    try {
+      flushSync();
+      await vi.waitFor(() => {
+        expect(listGithubTeamMembers).toHaveBeenCalledTimes(1);
+      });
+
+      // A list poll during the slow lookup must not abort it or drop its result.
+      flushSync(() => {
+        trigger = 1;
+      });
+      resolveFirst?.();
+      await vi.waitFor(() => {
+        expect(getCachedGitHubTeamMembers(team)).toEqual({
+          members: [{ platform_host: "github.com", login: "alice" }],
+          incomplete: false,
+        });
+      });
+
+      // Interrupting a debounced revalidation (e.g. typing extra search text) must not suppress
+      // the replacement effect from revalidating once the debounce settles.
+      flushSync(() => {
+        trigger = 2;
+      });
+      flushSync(() => {
+        teams = [team];
+      });
+      await vi.waitFor(() => {
+        expect(listGithubTeamMembers).toHaveBeenCalledTimes(2);
+      });
+
+      // The failed revalidation keeps the complete cached roster active, so an excluded mention
+      // shows the ordinary lookup error rather than claiming no items are shown.
+      await vi.waitFor(() => {
+        expect(getSearchTeamLookupStatus([team], { excludedTeams: [team] }).error).toContain(
+          "Couldn't load members of @acme/payments.",
+        );
+      });
+      expect(getSearchTeamLookupStatus([team], { excludedTeams: [team] }).error).not.toContain("so no items are shown");
+    } finally {
+      cleanup();
+      await Effect.runPromise(runtime.disposeEffect);
+    }
+  });
 });

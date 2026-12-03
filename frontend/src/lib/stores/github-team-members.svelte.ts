@@ -64,9 +64,10 @@ export function getSearchTeamLookupStatus(
     if (!warningOnly && inFlight.has(key) && !cache.has(key) && !errors.has(key)) {
       loadingLabels.push(`@${key}`);
     }
+    const entry = cache.get(key);
     const lookupError = warningOnly ? null : (errors.get(key) ?? null);
-    const entryWarning = cache.get(key)?.warning ?? null;
-    const excludedDetail = lookupError ?? entryWarning;
+    const entryWarning = entry?.warning ?? null;
+    const excludedDetail = !entry || entry.incomplete ? (lookupError ?? entryWarning) : null;
     if (excludedDetail !== null && excludedKeys.has(key) && excludedWarning === null) {
       excludedWarning = `Can't apply !@${key} until all members load, so no items are shown. Remove it to see the list. ${excludedDetail}`;
     }
@@ -85,10 +86,10 @@ export function clearGitHubTeamMembersCache(): void {
   lastRefreshTrigger.clear();
 }
 
-function needsRefresh(team: SearchTeam, nowMs: number, hasTrigger: boolean, refreshTrigger: unknown): boolean {
+function needsRefresh(team: SearchTeam, nowMs: number, refreshTrigger: unknown): boolean {
   const key = searchTeamKey(team);
   if (inFlight.has(key)) return false;
-  if (hasTrigger && !Object.is(lastRefreshTrigger.get(key), refreshTrigger)) return true;
+  if (refreshTrigger !== undefined && !Object.is(lastRefreshTrigger.get(key), refreshTrigger)) return true;
   const entry = cache.get(key);
   return !entry || entry.incomplete || nowMs - entry.fetchedAt >= GITHUB_TEAM_CACHE_TTL_MS;
 }
@@ -99,6 +100,75 @@ function lookupErrorMessage(team: SearchTeam, cause: unknown): string {
     return apiErrorMessage(cause.problem, `Couldn't load members of ${label}. Check your GitHub access.`);
   }
   return `Couldn't load members of ${label}. Check that Forge is running, then try again.`;
+}
+
+function startTeamLookup(
+  runtime: AppRuntime,
+  teams: readonly SearchTeam[],
+  now: () => number,
+  refreshTrigger: unknown,
+): void {
+  const toFetch: SearchTeam[] = [];
+  for (const team of teams) {
+    if (!needsRefresh(team, now(), refreshTrigger)) continue;
+    inFlight.add(searchTeamKey(team));
+    toFetch.push(team);
+  }
+  if (toFetch.length === 0) return;
+
+  runtime.runCommand(
+    Effect.forEach(
+      toFetch,
+      (team) => {
+        const key = searchTeamKey(team);
+        const request =
+          team.slug === ""
+            ? executeGeneratedApiRequest("GET /repos/github-org-members", (client, signal) =>
+                client.RepositoriesService.listGithubOrgMembers({ org: team.org }, { signal }),
+              )
+            : executeGeneratedApiRequest("GET /repos/github-teams/{slug}/members", (client, signal) =>
+                client.RepositoriesService.listGithubTeamMembers({ slug: team.slug }, { org: team.org }, { signal }),
+              );
+        return request.pipe(
+          Effect.tap((response) =>
+            Effect.sync(() => {
+              cache.set(key, {
+                members: response.members,
+                fetchedAt: now(),
+                incomplete: Boolean(response.incomplete),
+                warning: response.error ?? null,
+              });
+              errors.delete(key);
+              if (refreshTrigger !== undefined) lastRefreshTrigger.set(key, refreshTrigger);
+            }),
+          ),
+          Effect.catch((cause) =>
+            Effect.sync(() => {
+              errors.set(key, lookupErrorMessage(team, cause));
+              if (refreshTrigger !== undefined) lastRefreshTrigger.set(key, refreshTrigger);
+            }),
+          ),
+          Effect.ensuring(
+            Effect.sync(() => {
+              inFlight.delete(key);
+            }),
+          ),
+        );
+      },
+      { concurrency: 4 },
+    ).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          for (const team of toFetch) inFlight.delete(searchTeamKey(team));
+        }),
+      ),
+    ),
+    {
+      operation: "list GitHub team members",
+      safeContext: { count: toFetch.length },
+      onFailure: () => {},
+    },
+  );
 }
 
 /**
@@ -119,70 +189,29 @@ export function syncSearchTeamMembers(
   },
 ): (() => void) | undefined {
   // Read refreshTrigger before untrack so list refreshes revalidate against the server cache.
-  const hasTrigger = options !== undefined && "refreshTrigger" in options && options.refreshTrigger !== undefined;
   const refreshTrigger = options?.refreshTrigger;
   const now = options?.now ?? Date.now;
-  const missing = untrack(() => teams.filter((team) => needsRefresh(team, now(), hasTrigger, refreshTrigger)));
+  const missing = untrack(() => teams.filter((team) => needsRefresh(team, now(), refreshTrigger)));
   if (missing.length === 0) return undefined;
 
-  const execution = untrack(() =>
+  if (options?.debounce === false) {
+    untrack(() => startTeamLookup(runtime, missing, now, refreshTrigger));
+    return undefined;
+  }
+
+  // Only the typing debounce is owned by the effect; once a lookup starts on the
+  // app runtime, list polls or extra search text cannot cancel it before caching.
+  const debounceExecution = untrack(() =>
     runtime.runCommand(
-      Effect.gen(function* () {
-        if (options?.debounce !== false) {
-          yield* Effect.sleep(GITHUB_TEAM_FETCH_DEBOUNCE);
-        }
-        yield* Effect.forEach(
-          missing,
-          (team) => {
-            const key = searchTeamKey(team);
-            if (!needsRefresh(team, now(), hasTrigger, refreshTrigger)) return Effect.void;
-            if (hasTrigger) lastRefreshTrigger.set(key, refreshTrigger);
-            inFlight.add(key);
-            const request =
-              team.slug === ""
-                ? executeGeneratedApiRequest("GET /repos/github-org-members", (client, signal) =>
-                    client.RepositoriesService.listGithubOrgMembers({ org: team.org }, { signal }),
-                  )
-                : executeGeneratedApiRequest("GET /repos/github-teams/{slug}/members", (client, signal) =>
-                    client.RepositoriesService.listGithubTeamMembers(
-                      { slug: team.slug },
-                      { org: team.org },
-                      { signal },
-                    ),
-                  );
-            return request.pipe(
-              Effect.tap((response) =>
-                Effect.sync(() => {
-                  cache.set(key, {
-                    members: response.members,
-                    fetchedAt: now(),
-                    incomplete: Boolean(response.incomplete),
-                    warning: response.error ?? null,
-                  });
-                  errors.delete(key);
-                }),
-              ),
-              Effect.catch((cause) =>
-                Effect.sync(() => {
-                  errors.set(key, lookupErrorMessage(team, cause));
-                }),
-              ),
-              Effect.ensuring(
-                Effect.sync(() => {
-                  inFlight.delete(key);
-                }),
-              ),
-            );
-          },
-          { concurrency: 4 },
-        );
-      }),
+      Effect.sleep(GITHUB_TEAM_FETCH_DEBOUNCE).pipe(
+        Effect.andThen(Effect.sync(() => startTeamLookup(runtime, missing, now, refreshTrigger))),
+      ),
       {
-        operation: "list GitHub team members",
+        operation: "debounce GitHub team members",
         safeContext: { count: missing.length },
         onFailure: () => {},
       },
     ),
   );
-  return () => execution.interrupt();
+  return () => debounceExecution.interrupt();
 }

@@ -21,11 +21,16 @@ import (
 func TestStartupRetriesPausedGitLabGlobE2E(t *testing.T) {
 	bin := buildForge(t)
 	root := t.TempDir()
+	started := make(chan struct{})
 	var attempts atomic.Int32
 	var recovered atomic.Bool
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/projects/group/first") {
-			if attempts.Add(1) <= 6 {
+			attempt := attempts.Add(1)
+			if attempt == 1 {
+				close(started)
+			}
+			if attempt <= 6 {
 				w.Header().Set("Retry-After", "1")
 				w.WriteHeader(http.StatusTooManyRequests)
 				return
@@ -82,6 +87,11 @@ token_env = "TEST_GITLAB_DISCOVERY_TOKEN"
 	process.Env = append(os.Environ(), "KENN_FORGE_LOG_LEVEL=warn", "TEST_GITLAB_DISCOVERY_TOKEN=token", "SSL_CERT_FILE="+certPath)
 	require.NoError(t, process.Start())
 	t.Cleanup(func() { _ = process.Process.Signal(syscall.SIGTERM); _ = process.Wait() })
+	select {
+	case <-started:
+	case <-time.After(60 * time.Second):
+		require.FailNow(t, "provider discovery did not start")
+	}
 	url := fmt.Sprintf("http://127.0.0.1:%d/api/v1/repos", port)
 	require.Eventually(t, func() bool {
 		request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
@@ -95,5 +105,5 @@ token_env = "TEST_GITLAB_DISCOVERY_TOKEN"
 		body, err := io.ReadAll(response.Body)
 		_ = response.Body.Close()
 		return err == nil && response.StatusCode == http.StatusOK && strings.Contains(string(body), `"repo-new"`)
-	}, 30*time.Second, 100*time.Millisecond)
+	}, 15*time.Second, 100*time.Millisecond)
 }

@@ -300,8 +300,7 @@
   .filter-options { display: flex; flex-wrap: wrap; gap: var(--space-4); padding-block: var(--space-3); }
   .setting-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-5); min-height: 32px; }
   .setting-label { font-size: var(--font-size-md); color: var(--text-secondary); }
-  .notification-setting { display: flex; flex-direction: column; gap: var(--space-2); padding-block: var(--space-2); }
-  .notification-setting .setting-row { min-height: 44px; }
+  .notification-setting { display: flex; flex-direction: column; }
   .toggle-btn { cursor: pointer; padding: 0; background: none; }
   .toggle-track {
     display: block; width: 36px; height: 20px; border-radius: 10px;

@@ -48,10 +48,8 @@ const initial: ActivitySettingsType = {
 
 type NotificationSettings = NonNullable<Settings["notifications"]>;
 
-const notificationsOn: NotificationSettings = { mode: "on", restart_required: false };
-
-function renderNotifications(notifications: NotificationSettings, props: Record<string, unknown> = {}) {
-  render(ActivitySettingsTestHarness, { props: { activity: initial, onUpdate: vi.fn(), notifications, ...props } });
+function renderNotifications(notifications: NotificationSettings) {
+  render(ActivitySettingsTestHarness, { props: { activity: initial, onUpdate: vi.fn(), notifications } });
 }
 
 describe("ActivitySettings", () => {
@@ -79,7 +77,7 @@ describe("ActivitySettings", () => {
     mockPersistSettings.mockReturnValue(
       Effect.fail({ _tag: "TransientTransportError", operation: "save settings", cause: new Error("save failed") }),
     );
-    renderNotifications(notificationsOn);
+    renderNotifications({ mode: "on", restart_required: false });
 
     await fireEvent.click(screen.getByRole("radio", { name: "Off" }));
 
@@ -90,7 +88,12 @@ describe("ActivitySettings", () => {
 
   it("labels hub-owned activity policy", () => {
     render(ActivitySettingsTestHarness, {
-      props: { activity: initial, onUpdate: vi.fn(), owner: "hub", notifications: { mode: "off", restart_required: true } },
+      props: {
+        activity: initial,
+        onUpdate: vi.fn(),
+        owner: "hub",
+        notifications: { mode: "off", restart_required: true },
+      },
     });
 
     expect(screen.getByText("Activity policy is managed by the fleet hub.")).toBeTruthy();

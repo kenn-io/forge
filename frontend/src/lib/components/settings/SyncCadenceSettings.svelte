@@ -123,7 +123,7 @@
 
 <style>
   .sync-cadence { display: flex; flex-direction: column; gap: var(--space-4); margin-bottom: var(--space-4); }
-  .setting-group { display: flex; flex-direction: column; gap: var(--space-2); }
+  .setting-group { display: flex; flex-direction: column; margin-bottom: var(--space-5); }
   .setting-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-5); min-height: 44px; }
   .setting-copy { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   .setting-label { color: var(--text-secondary); font-size: var(--font-size-md); }

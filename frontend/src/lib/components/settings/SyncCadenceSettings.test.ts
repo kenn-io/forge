@@ -24,7 +24,6 @@ import SyncCadenceSettings from "./SyncCadenceSettings.svelte";
 
 function renderCadence(settings: Settings, props: Record<string, unknown> = {}) {
   const onUpdate = vi.fn();
-  const onRestarted = vi.fn();
   render(SettingsRuntimeHarness, {
     props: {
       component: SyncCadenceSettings,
@@ -32,7 +31,7 @@ function renderCadence(settings: Settings, props: Record<string, unknown> = {}) 
         sync: settings.sync,
         branch_retention_days: settings.activity.default_branch_retention_days,
         onUpdate,
-        onRestarted,
+        onRestarted: vi.fn(),
         ...props,
       },
     },

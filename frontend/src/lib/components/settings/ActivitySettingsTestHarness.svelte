@@ -6,23 +6,15 @@
   import { setAppRuntime } from "../../app/runtime-context.js";
   import ActivitySettings from "./ActivitySettings.svelte";
 
-  type NotificationSettings = NonNullable<Settings["notifications"]>;
-
   interface Props {
     activity: ActivitySettingsType;
     onUpdate: (activity: ActivitySettingsType) => void;
     owner?: "hub" | "local";
-    notifications?: NotificationSettings;
+    notifications?: Settings["notifications"];
   }
 
-  let {
-    activity: initialActivity,
-    onUpdate,
-    owner = "local",
-    notifications: initialNotifications,
-  }: Props = $props();
+  let { activity: initialActivity, onUpdate, owner = "local", notifications }: Props = $props();
   let activity = $derived(initialActivity);
-  let notifications = $derived(initialNotifications);
   const runtime = makeAppRuntime();
   setAppRuntime(untrack(() => runtime));
 
@@ -36,12 +28,4 @@
   }
 </script>
 
-<ActivitySettings
-  {activity}
-  onUpdate={update}
-  {owner}
-  {notifications}
-  onNotificationsUpdate={(next) => {
-    notifications = next;
-  }}
-/>
+<ActivitySettings {activity} onUpdate={update} {owner} {notifications} />

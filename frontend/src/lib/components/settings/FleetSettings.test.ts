@@ -179,12 +179,10 @@ describe("FleetSettings", () => {
   });
 
   it("gates restart on unsaved edits", async () => {
-    const onUpdate = vi.fn();
-    const onRestarted = vi.fn();
     render(SettingsRuntimeHarness, {
       props: {
         component: FleetSettings,
-        componentProps: { fleet: fleetSettings({ restart_required: true }), onUpdate, onRestarted },
+        componentProps: { fleet: fleetSettings({ restart_required: true }), onUpdate: vi.fn(), onRestarted: vi.fn() },
       },
     });
 

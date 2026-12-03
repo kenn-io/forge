@@ -45,12 +45,12 @@
     <span class="restart-note">Applies after the hub restarts.</span>
   {:else}
     <div class="restart-note">
-      {#if !children}
-        Applies after a restart.
-      {:else if restarting}
+      {#if restarting}
         Waiting for Forge to restart. This page reconnects by itself.
-      {:else}
+      {:else if children}
         {@render children()}
+      {:else}
+        Applies after a restart.
       {/if}
     </div>
     <Button size="sm" type="button" onclick={restart} disabled={restarting || disabled}>
@@ -65,7 +65,6 @@
     align-items: center;
     justify-content: flex-end;
     gap: var(--space-3);
-    min-height: 32px;
   }
 
   .restart-note {

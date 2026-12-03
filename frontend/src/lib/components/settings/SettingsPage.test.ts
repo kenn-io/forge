@@ -220,7 +220,12 @@ describe("SettingsPage", () => {
       fleet: { ...settings.fleet, restart_required: false },
     };
     loadSettings.mockReturnValue(Effect.succeed(settings));
-    restartSettings.mockReturnValue(Effect.succeed(restarted));
+    let finishRestart!: () => void;
+    restartSettings.mockReturnValue(
+      Effect.callback<Settings>((resume) => {
+        finishRestart = () => resume(Effect.succeed(restarted));
+      }),
+    );
 
     render(SettingsRuntimeHarness, { props: { component: SettingsPage, componentProps: {} } });
     await fireEvent.click(await screen.findByRole("button", { name: /^Activity/ }));
@@ -228,7 +233,12 @@ describe("SettingsPage", () => {
     await fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${panel}`) }));
     await fireEvent.click(await screen.findByRole("button", { name: "Restart now" }));
 
-    await waitFor(() => expect(screen.queryByText("Applies after a restart.")).toBeNull());
+    expect(await screen.findByText("Waiting for Forge to restart. This page reconnects by itself.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Restarting…" })).toHaveProperty("disabled", true);
+    finishRestart();
+
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Restarting…" })).toBeNull());
+    expect(screen.queryByText("Applies after a restart.")).toBeNull();
     expect(restartSettings).toHaveBeenCalledOnce();
     expect(screen.queryByText("Restart required")).toBeNull();
   });

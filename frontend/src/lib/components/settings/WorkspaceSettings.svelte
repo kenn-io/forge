@@ -346,5 +346,6 @@ import DevboxSettings from "./DevboxSettings.svelte";
   .toggle-on .toggle-track { background: var(--accent-blue); border-color: var(--accent-blue); }
   .toggle-thumb { display: block; width: 14px; height: 14px; border-radius: 50%; background: white; position: absolute; top: 2px; left: 2px; transition: transform 0.15s; box-shadow: var(--shadow-sm); }
   .toggle-on .toggle-thumb { transform: translateX(16px); }
-  :global(.sidebar-view-select) { min-width: 120px; }
+  /* Pin every dropdown to kit's minimum width so long values ellipsize. */
+  .settings-list :global(.sidebar-view-select) { flex: 0 0 auto; --kit-select-dropdown-max-width: 150px; }
 </style>

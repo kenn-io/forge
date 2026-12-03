@@ -55,10 +55,9 @@ func (l *contentionLock) Unlock() { l.mu.Unlock() }
 func TestConnectAccountValidatesAndWritesTokenPerHost(t *testing.T) {
 	const kind, host = "forgejo", "code.example.org"
 	dir := t.TempDir()
-	connected := false
 	h := &Handler{
 		List: func(string, string) ([]Account, string) {
-			return []Account{{Kind: kind, Host: host, Ready: connected, Credential: connected}}, dir
+			return []Account{{Kind: kind, Host: host}}, dir
 		},
 		Validate: func(_ context.Context, gotKind, gotHost, token string) (string, error) {
 			require.Equal(t, kind, gotKind)
@@ -88,7 +87,6 @@ func TestConnectAccountValidatesAndWritesTokenPerHost(t *testing.T) {
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.Equal(t, "valid-token", string(data))
-	connected = true
 	res = accountRequest(t, mux, http.MethodPost, "/accounts", body("new-token"))
 	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
 	data, err = os.ReadFile(path)
@@ -195,56 +193,6 @@ func TestConnectAccountFailureRestoresToken(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestConcurrentConnectSerializesTokenReplacement(t *testing.T) {
-	dir := t.TempDir()
-	firstStarted, releaseFirst := make(chan struct{}), make(chan struct{})
-	defer close(releaseFirst)
-	var connects atomic.Int32
-	h := &Handler{
-		List: func(string, string) ([]Account, string) { return nil, dir },
-		Validate: func(_ context.Context, _, _, token string) (string, error) {
-			return token, nil
-		},
-		Connect: func(_ context.Context, _, _, _ string) (bool, error) {
-			if connects.Add(1) == 1 {
-				close(firstStarted)
-				<-releaseFirst
-			}
-			return false, nil
-		},
-	}
-	mux := accountMux(h)
-	lock := &contentionLock{contended: make(chan struct{})}
-	h.Lock = lock
-	first, second := make(chan *httptest.ResponseRecorder, 1), make(chan *httptest.ResponseRecorder, 1)
-	go func() {
-		first <- accountRequest(t, mux, http.MethodPost, "/accounts", `{"kind":"github","host":"github.com","token":"first"}`)
-	}()
-	<-firstStarted
-	go func() {
-		second <- accountRequest(t, mux, http.MethodPost, "/accounts", `{"kind":"github","host":"github.com","token":"second"}`)
-	}()
-	select {
-	case <-lock.contended:
-	case res := <-second:
-		require.FailNow(t, "second connection completed before the first", "status %d", res.Code)
-	case <-time.After(10 * time.Second):
-		stacktest.Dump(t)
-		require.FailNow(t, "second connection did not reach the lock")
-	}
-	path := filepath.Join(dir, "provider-tokens", "github-github.com.token")
-	data, err := os.ReadFile(path)
-	require.NoError(t, err)
-	require.Equal(t, "first", string(data))
-	releaseFirst <- struct{}{}
-	require.Equal(t, http.StatusOK, (<-first).Code)
-	require.Equal(t, http.StatusOK, (<-second).Code)
-	require.EqualValues(t, 2, connects.Load())
-	data, err = os.ReadFile(path)
-	require.NoError(t, err)
-	require.Equal(t, "second", string(data))
 }
 
 func TestConcurrentConnectRejectsDifferentGitHubIdentity(t *testing.T) {

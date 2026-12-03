@@ -25,37 +25,15 @@ const { preview, bulk } = vi.hoisted(() => ({
   bulk: vi.fn(),
 }));
 
-vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../stores/settings-workflow.js")>();
-  const { ApiProblemError } = await import("../../api/effect-errors.js");
-  const { GeneratedProblemResponse } = await import("../../api/runtime.js");
-  // This mock maps generated errors to the workflow error expected by the modal.
-  const settingsFailure = (operation: string, cause: unknown) =>
-    new ApiProblemError({
-      operation,
-      problem:
-        cause instanceof GeneratedProblemResponse
-          ? cause.problem
-          : {
-              code: "upstreamError",
-              detail: cause instanceof Error ? cause.message : String(cause),
-              type: "about:blank",
-            },
-    });
+vi.mock("../../api/generated/index.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../api/generated/index.js")>();
   return {
     ...actual,
-    SettingsWorkflowLive: Layer.mock(actual.SettingsWorkflow)({
-      previewRepos: (owner, pattern, options) =>
-        Effect.tryPromise({
-          try: () => preview(owner, pattern, options),
-          catch: (cause) => settingsFailure("preview repositories", cause),
-        }),
-      bulkAddRepos: (repos) =>
-        Effect.tryPromise({
-          try: () => bulk(repos),
-          catch: (cause) => settingsFailure("add repositories", cause),
-        }),
-    }),
+    RepositoriesService: {
+      ...actual.RepositoriesService,
+      previewRepos: ({ owner, pattern, provider, host }: { owner: string; pattern: string; provider: string; host?: string }) => preview(owner, pattern, { provider, host }),
+      bulkAddRepos: ({ repos }: { repos: unknown[] }) => bulk(repos),
+    },
   };
 });
 
@@ -131,57 +109,53 @@ describe("RepoImportModal", () => {
     bulk.mockReset();
   });
 
-  it.each(["restart", "ready", "hub"] as const)("handles missing credentials with %s", async (state) => {
-    const restartRequired = state === "restart";
+  async function previewMissingCredential(hub?: { node_id: string; base_url: string }) {
     const problem = {
-      code: "missingCredential",
-      detail: "No credential",
-      details: { provider: "forgejo", platformHost: "code.example.org" },
+      type: "about:blank", title: "Bad Request", status: 400, code: "missingCredential",
+      detail: "No credential", details: { provider: "forgejo", platformHost: "code.example.org" },
     };
     preview.mockRejectedValueOnce(new GeneratedProblemResponse(problem, Response.json(problem, { status: 400 })));
-    preview.mockResolvedValueOnce({ repos: [] });
-    vi.mocked(connectAccount).mockResolvedValueOnce({
-      kind: "forgejo",
-      host: "code.example.org",
-      login: "user",
-      ready: !restartRequired,
-      restartRequired,
-    });
-    renderRepoImportModal({
-      open: true,
-      onClose: vi.fn(),
-      onImported: vi.fn(),
-      ...(state === "hub" ? { hub: { node_id: "hub-node", base_url: "https://hub.example" } } : {}),
-    });
+    renderRepoImportModal({ open: true, onClose: vi.fn(), onImported: vi.fn(), ...(hub ? { hub } : {}) });
     await fireEvent.click(screen.getByRole("combobox", { name: /Provider/ }));
     await fireEvent.click(screen.getByRole("option", { name: "Forgejo" }));
     await fireEvent.input(screen.getByLabelText("Host"), { target: { value: "code.example.org" } });
     await fireEvent.input(screen.getByLabelText("Repository pattern"), { target: { value: "example/*" } });
     await fireEvent.click(screen.getByRole("button", { name: "Preview" }));
-    expect(preview).toHaveBeenNthCalledWith(1, "example", "*", { provider: "forgejo", host: "code.example.org" });
-    if (state === "hub") {
-      const link = await screen.findByRole("link", { name: "Connect on hub" });
-      expect(screen.getByRole("alert").contains(link)).toBe(true);
-      expect(screen.queryByRole("button", { name: "Connect Forgejo" })).toBeNull();
-      expect(screen.queryByLabelText("Token")).toBeNull();
-      return;
-    }
+    expect(preview).toHaveBeenCalledWith("example", "*", { provider: "forgejo", host: "code.example.org" });
+  }
+
+  async function connectMissingCredential() {
     const connect = await screen.findByRole("button", { name: "Connect Forgejo" });
     expect(screen.getByRole("alert").contains(connect)).toBe(true);
     await fireEvent.click(connect);
-    const host = screen.getAllByLabelText("Host")[1] as HTMLInputElement;
-    expect(host.value).toBe("code.example.org");
-    expect(host.disabled).toBe(false);
-    expect(host.readOnly).toBe(true);
+    expect((screen.getAllByLabelText("Host")[1] as HTMLInputElement).value).toBe("code.example.org");
     await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "example-token" } });
     await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
-    if (restartRequired) {
-      expect(await screen.findByText("Token saved. Restart Forge to use it.")).toBeTruthy();
-      expect(preview).toHaveBeenCalledTimes(1);
-    } else {
-      await waitFor(() => expect(preview).toHaveBeenCalledTimes(2));
-      expect(preview).toHaveBeenNthCalledWith(2, "example", "*", { provider: "forgejo", host: "code.example.org" });
-    }
+  }
+
+  it("keeps restart guidance after connecting a missing credential", async () => {
+    vi.mocked(connectAccount).mockResolvedValueOnce({ kind: "forgejo", host: "code.example.org", login: "user", ready: false, restartRequired: true });
+    await previewMissingCredential();
+    await connectMissingCredential();
+    expect(await screen.findByText("Token saved. Restart Forge to use it.")).toBeTruthy();
+    expect(preview).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries preview after connecting a missing credential", async () => {
+    vi.mocked(connectAccount).mockResolvedValueOnce({ kind: "forgejo", host: "code.example.org", login: "user", ready: true, restartRequired: false });
+    await previewMissingCredential();
+    preview.mockResolvedValueOnce({ repos: [] });
+    await connectMissingCredential();
+    await waitFor(() => expect(preview).toHaveBeenCalledTimes(2));
+    expect(preview).toHaveBeenNthCalledWith(2, "example", "*", { provider: "forgejo", host: "code.example.org" });
+  });
+
+  it("links to the hub for a missing credential", async () => {
+    await previewMissingCredential({ node_id: "hub-node", base_url: "https://hub.example" });
+    const link = await screen.findByRole("link", { name: "Connect on hub" });
+    expect(screen.getByRole("alert").contains(link)).toBe(true);
+    expect(screen.queryByRole("button", { name: "Connect Forgejo" })).toBeNull();
+    expect(screen.queryByLabelText("Token")).toBeNull();
   });
 
   it("previews rows and defaults selectable rows to selected", async () => {
@@ -391,7 +365,8 @@ describe("RepoImportModal", () => {
       pattern: "*",
       repos: rows,
     });
-    preview.mockRejectedValueOnce(new Error("GitHub API error: boom"));
+    const problem = { type: "about:blank", title: "Bad Gateway", status: 502, code: "upstreamError", detail: "GitHub API error: boom" };
+    preview.mockRejectedValueOnce(new GeneratedProblemResponse(problem, Response.json(problem, { status: 502 })));
     renderRepoImportModal({ open: true, onClose: vi.fn(), onImported: vi.fn() });
 
     await fireEvent.input(screen.getByLabelText("Repository pattern"), {

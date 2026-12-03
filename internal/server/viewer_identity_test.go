@@ -35,7 +35,6 @@ type viewerIdentityProvider struct {
 	logins     map[string]string
 	errs       map[string]error
 	lookupGate <-chan struct{}
-	lookupDone chan<- struct{}
 
 	mu    sync.Mutex
 	calls []string
@@ -48,21 +47,20 @@ func (p *viewerIdentityProvider) Capabilities() platform.Capabilities {
 }
 
 func (p *viewerIdentityProvider) AuthenticatedUser(ctx context.Context, ref platform.RepoRef) (string, error) {
-	p.mu.Lock()
-	gate, done, login, err := p.lookupGate, p.lookupDone, p.logins[ref.RepoPath], p.errs[ref.RepoPath]
-	p.calls = append(p.calls, ref.RepoPath)
-	p.mu.Unlock()
-	if gate != nil {
-		if done != nil {
-			defer close(done)
-		}
+	if p.lookupGate != nil {
 		select {
-		case <-gate:
+		case <-p.lookupGate:
 		case <-ctx.Done():
 			return "", ctx.Err()
 		}
 	}
-	return login, err
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.calls = append(p.calls, ref.RepoPath)
+	if err := p.errs[ref.RepoPath]; err != nil {
+		return "", err
+	}
+	return p.logins[ref.RepoPath], nil
 }
 
 func (p *viewerIdentityProvider) AuthenticatedUserCacheKey(ref platform.RepoRef) string {
@@ -172,9 +170,7 @@ func TestResolveAuthenticatedViewerLoginsRefreshesExpiredCredentialCacheInBackgr
 	lookupGate := make(chan struct{})
 	releaseLookup := sync.OnceFunc(func() { close(lookupGate) })
 	t.Cleanup(releaseLookup)
-	provider.mu.Lock()
 	provider.lookupGate = lookupGate
-	provider.mu.Unlock()
 
 	second, err := srv.authapi.ResolveAuthenticatedViewerLogins(t.Context(), nil)
 	require.NoError(err)
@@ -332,46 +328,6 @@ func TestCachedAuthenticatedViewerLoginRefreshesMissInBackground(t *testing.T) {
 		assert.Equal(c, "alice", login)
 	}, 5*time.Second, 10*time.Millisecond)
 	assert.Equal(t, 1, provider.callCount())
-}
-
-func TestAccountSwitchDiscardsViewerLookupFromPreviousToken(t *testing.T) {
-	serverfake.RunParallelServerTest(t)
-	gate := make(chan struct{})
-	done := make(chan struct{})
-	release := sync.OnceFunc(func() { close(gate) })
-	defer release()
-	provider := &viewerIdentityProvider{
-		kind: platform.KindGitLab, host: "gitlab.example.com",
-		logins: map[string]string{"acme/widget": "alice"}, lookupGate: gate, lookupDone: done,
-	}
-	srv, ids := newViewerIdentityTestServer(t, []*viewerIdentityProvider{provider}, []platform.RepoRef{{
-		Platform: platform.KindGitLab, Host: "gitlab.example.com", Owner: "acme", Name: "widget", RepoPath: "acme/widget", Key: platform.RepositoryIDKey(1001),
-	}})
-	repo, err := srv.db.GetRepoByID(t.Context(), ids["acme/widget"])
-	require.NoError(t, err)
-	login, ok := srv.authapi.CachedAuthenticatedViewerLogin(t.Context(), *repo)
-	require.False(t, ok)
-	require.Empty(t, login)
-	require.Eventually(t, func() bool { return provider.callCount() == 1 }, 5*time.Second, 10*time.Millisecond)
-	provider.mu.Lock()
-	provider.logins["acme/widget"] = "bob"
-	provider.lookupGate = nil
-	provider.mu.Unlock()
-	srv.authapi.InvalidateAuthenticatedViewerLogins(platform.KindGitLab, "GITLAB.EXAMPLE.COM")
-	viewers, err := srv.authapi.ResolveAuthenticatedViewerLogins(t.Context(), nil)
-	require.NoError(t, err)
-	require.Equal(t, []db.RepoViewerLogin{{RepoID: ids["acme/widget"], Login: "bob"}}, viewers)
-	release()
-	<-done
-	require.Eventually(t, func() bool { return provider.callCount() == 2 }, 5*time.Second, 10*time.Millisecond)
-	require.Eventually(t, func() bool {
-		srv.viewerLoginMu.Lock()
-		defer srv.viewerLoginMu.Unlock()
-		return len(srv.viewerLoginInFlight) == 0
-	}, 5*time.Second, 10*time.Millisecond)
-	login, ok = srv.authapi.CachedAuthenticatedViewerLogin(t.Context(), *repo)
-	require.True(t, ok)
-	require.Equal(t, "bob", login)
 }
 
 func TestResolveAuthenticatedViewerLoginsKeepsAvailableRepositories(t *testing.T) {

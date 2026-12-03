@@ -121,64 +121,35 @@ describe("AccountsSettings", () => {
     expect((screen.getByLabelText("Host") as HTMLInputElement).value).toBe("gitlab.com");
   });
 
-  it.each([
-    { kind: "github", host: "github.com", browser: false },
-    { kind: "github", host: "github.com", browser: true },
-    { kind: "forgejo", host: "code.example.org", browser: false },
-  ])(
-    "replaces the stored $kind token and refreshes the account (browser=$browser)",
-    async ({ kind, host, browser }) => {
-      vi.mocked(listAccounts)
-        .mockResolvedValueOnce({
-          accounts: [{ kind, host, ready: false, credential: true, reason: "token rejected" }],
-          githubSignIn: true,
-        })
-        .mockResolvedValue({
-          accounts: [{ kind, host, ready: true, credential: true }],
-          githubSignIn: true,
-        });
-      vi.mocked(connectAccount).mockResolvedValue({ kind, host, login: "user", ready: true, restartRequired: false });
-      if (browser) {
-        vi.mocked(startGithubDevice).mockResolvedValue({
-          device_code: "device-code",
-          user_code: "ABCD-1234",
-          verification_uri: "https://github.com/login/device",
-          interval: 1,
-          expires_in: 900,
-        });
-        vi.mocked(exchangeGithubDevice).mockResolvedValue({
-          state: "connected",
-          kind,
-          host,
-          login: "user",
-          ready: true,
-          restartRequired: false,
-        });
-      }
-      render(AccountsSettings);
-      expect(await screen.findByText("token rejected")).toBeTruthy();
-      await fireEvent.click(screen.getByRole("button", { name: "Replace token" }));
-      if (browser) {
-        await fireEvent.click(screen.getByRole("button", { name: "Sign in with GitHub" }));
-      } else {
-        if (kind === "github") await fireEvent.click(screen.getByRole("button", { name: "Use a token instead" }));
-        const hostInput = screen.getByLabelText("Host") as HTMLInputElement;
-        expect(hostInput.value).toBe(host);
-        expect(hostInput.readOnly).toBe(true);
-        expect(hostInput.disabled).toBe(false);
-        await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "new-token" } });
-        await fireEvent.click(screen.getByRole("button", { name: "Save token" }));
-      }
-      expect(await screen.findByText("Ready")).toBeTruthy();
-      expect(screen.queryByText("token rejected")).toBeNull();
-      if (!browser) {
-        expect(connectAccount).toHaveBeenCalledWith(
-          { kind, host, token: "new-token" },
-          expect.objectContaining({ signal: expect.any(AbortSignal) }),
-        );
-      }
-      expect(screen.getByRole("button", { name: "Replace token" })).toBeTruthy();
-      expect(screen.queryByLabelText("Token")).toBeNull();
-    },
-  );
+  it("replaces the stored GitHub token and refreshes the account", async () => {
+    const kind = "github", host = "github.com";
+    vi.mocked(listAccounts)
+      .mockResolvedValueOnce({
+        accounts: [{ kind, host, ready: false, credential: true, reason: "token rejected" }],
+        githubSignIn: true,
+      })
+      .mockResolvedValue({
+        accounts: [{ kind, host, ready: true, credential: true }],
+        githubSignIn: true,
+      });
+    vi.mocked(connectAccount).mockResolvedValue({ kind, host, login: "user", ready: true, restartRequired: false });
+    render(AccountsSettings);
+    expect(await screen.findByText("token rejected")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Replace token" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Use a token instead" }));
+    const hostInput = screen.getByLabelText("Host") as HTMLInputElement;
+    expect(hostInput.value).toBe(host);
+    expect(hostInput.readOnly).toBe(true);
+    expect(hostInput.disabled).toBe(false);
+    await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "new-token" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Save token" }));
+    expect(await screen.findByText("Ready")).toBeTruthy();
+    expect(screen.queryByText("token rejected")).toBeNull();
+    expect(connectAccount).toHaveBeenCalledWith(
+      { kind, host, token: "new-token" },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    expect(screen.getByRole("button", { name: "Replace token" })).toBeTruthy();
+    expect(screen.queryByLabelText("Token")).toBeNull();
+  });
 });

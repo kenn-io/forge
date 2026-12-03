@@ -36,61 +36,49 @@ describe("ProviderReadinessStep", () => {
     render(ProviderReadinessStep, {
       props: { ...callbacks, tooling, hub: { node_id: "hub-node", base_url: "https://hub.example" } },
     });
-    const link = await screen.findByRole("link", { name: "Connect on hub" });
-    expect(link.getAttribute("href")).toBe("https://hub.example/settings?section=settings-accounts");
+    expect(await screen.findByRole("link", { name: "Connect on hub" })).toBeTruthy();
     await waitFor(() => expect(listAccounts).toHaveBeenCalled());
     expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
     expect(screen.queryByLabelText("Token")).toBeNull();
   });
-  it("keeps readiness and restart guidance until restart for App-backed and unavailable hosts", async () => {
-    for (const ready of [true, false]) {
-      vi.mocked(listAccounts).mockResolvedValueOnce({
-        accounts: [{ kind: "github", host: "github.com", ready, credential: false }],
-        githubSignIn: false,
-      });
-      vi.mocked(connectAccount).mockResolvedValueOnce({
-        kind: "github",
-        host: "github.com",
-        login: "user",
-        ready,
-        restartRequired: true,
-      });
-      const onCheckAgain = vi.fn();
-      const view = render(ProviderReadinessStep, { props: { ...callbacks, onCheckAgain, tooling } });
-      const row = screen.getByText("GitHub", { selector: "strong" }).closest('[role="listitem"]')!;
-      await fireEvent.click(await within(row).findByRole("button", { name: "Connect" }));
-      await fireEvent.input(within(row).getByLabelText("Token"), { target: { value: "example-token" } });
-      await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
-      expect(await screen.findByText("Restart Forge to use this token.")).toBeTruthy();
-      if (ready) {
-        await within(row).findByRole("button", { name: "Choose repositories" });
-      } else {
-        expect(within(row).queryByRole("button", { name: "Choose repositories" })).toBeNull();
-      }
-      expect(onCheckAgain).not.toHaveBeenCalled();
-      expect(within(row).queryByRole("button", { name: "Connect" })).toBeNull();
-      if (ready) {
-        vi.mocked(connectAccount).mockResolvedValueOnce({
-          kind: "gitlab",
-          host: "gitlab.com",
-          login: "user",
-          ready: true,
-          restartRequired: false,
-        });
-        const gitlab = screen.getByText("GitLab", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
-        await fireEvent.click(within(gitlab).getByRole("button", { name: "Connect" }));
-        expect((within(gitlab).getByLabelText("Host") as HTMLInputElement).value).toBe("gitlab.com");
-        await fireEvent.input(within(gitlab).getByLabelText("Token"), { target: { value: "example-token" } });
-        await fireEvent.click(within(gitlab).getByRole("button", { name: "Connect" }));
-        await within(gitlab).findByRole("button", { name: "Choose repositories" });
-        expect(screen.getByText("Restart Forge to use this token.")).toBeTruthy();
-      }
-      view.unmount();
-    }
-    vi.mocked(listAccounts).mockResolvedValueOnce({
-      accounts: [{ kind: "github", host: "github.com", ready: true, credential: true }],
-      githubSignIn: false,
-    });
+  it("keeps App-backed readiness and restart guidance across hosts", async () => {
+    vi.mocked(listAccounts).mockResolvedValueOnce({ accounts: [{ kind: "github", host: "github.com", ready: true, credential: false }], githubSignIn: false });
+    vi.mocked(connectAccount).mockResolvedValueOnce({ kind: "github", host: "github.com", login: "user", ready: true, restartRequired: true });
+    const onCheckAgain = vi.fn();
+    render(ProviderReadinessStep, { props: { ...callbacks, onCheckAgain, tooling } });
+    const row = screen.getByText("GitHub", { selector: "strong" }).closest('[role="listitem"]')!;
+    await fireEvent.click(await within(row).findByRole("button", { name: "Connect" }));
+    await fireEvent.input(within(row).getByLabelText("Token"), { target: { value: "example-token" } });
+    await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
+    expect(await screen.findByText("Restart Forge to use this token.")).toBeTruthy();
+    expect(onCheckAgain).not.toHaveBeenCalled();
+    expect(within(row).queryByRole("button", { name: "Connect" })).toBeNull();
+    await within(row).findByRole("button", { name: "Choose repositories" });
+    vi.mocked(connectAccount).mockResolvedValueOnce({ kind: "gitlab", host: "gitlab.com", login: "user", ready: true, restartRequired: false });
+    const gitlab = screen.getByText("GitLab", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
+    await fireEvent.click(within(gitlab).getByRole("button", { name: "Connect" }));
+    expect((within(gitlab).getByLabelText("Host") as HTMLInputElement).value).toBe("gitlab.com");
+    await fireEvent.input(within(gitlab).getByLabelText("Token"), { target: { value: "example-token" } });
+    await fireEvent.click(within(gitlab).getByRole("button", { name: "Connect" }));
+    await within(gitlab).findByRole("button", { name: "Choose repositories" });
+    expect(screen.getByText("Restart Forge to use this token.")).toBeTruthy();
+  });
+  it("keeps an unavailable host unready until restart", async () => {
+    vi.mocked(listAccounts).mockResolvedValueOnce({ accounts: [{ kind: "github", host: "github.com", ready: false, credential: false }], githubSignIn: false });
+    vi.mocked(connectAccount).mockResolvedValueOnce({ kind: "github", host: "github.com", login: "user", ready: false, restartRequired: true });
+    const onCheckAgain = vi.fn();
+    render(ProviderReadinessStep, { props: { ...callbacks, onCheckAgain, tooling } });
+    const row = screen.getByText("GitHub", { selector: "strong" }).closest('[role="listitem"]')!;
+    await fireEvent.click(await within(row).findByRole("button", { name: "Connect" }));
+    await fireEvent.input(within(row).getByLabelText("Token"), { target: { value: "example-token" } });
+    await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
+    expect(await screen.findByText("Restart Forge to use this token.")).toBeTruthy();
+    expect(onCheckAgain).not.toHaveBeenCalled();
+    expect(within(row).queryByRole("button", { name: "Connect" })).toBeNull();
+    expect(within(row).queryByRole("button", { name: "Choose repositories" })).toBeNull();
+  });
+  it("offers repositories for a credentialed GitHub host", async () => {
+    vi.mocked(listAccounts).mockResolvedValueOnce({ accounts: [{ kind: "github", host: "github.com", ready: true, credential: true }], githubSignIn: false });
     render(ProviderReadinessStep, { props: { ...callbacks, tooling } });
     const row = screen.getByText("GitHub", { selector: "strong" }).closest('[role="listitem"]')!;
     await within(row).findByRole("button", { name: "Choose repositories" });

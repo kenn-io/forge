@@ -151,19 +151,23 @@ describe("WorkspaceSettings", () => {
   });
 
   it.each([
-    ["issue_branch_style", "bare", "combobox", "Branch names: kenn-forge/issue-123-fix-login", "kenn-forge/issue-123"],
+    ["issue_branch_style", "bare", "combobox", "Branch names: Number and title", "Number only"],
     ["idle_runtime_stop_hours", 4, "combobox", "Stop idle sessions after: Never", "4 hours"],
     ["adopt_external_agents", true, "button", "Adopt agents started outside Forge", null],
   ] as const)("saves %s", async (key, value, role, label, option) => {
     const saved = { ...initial, [key]: value };
     mockPersistSettings.mockReturnValue(Effect.succeed({ workspaces: saved }));
     const onUpdate = renderWorkspaceSettings();
+    if (key === "issue_branch_style") expect(screen.getByText("project-a/issue-123-fix-login")).toBeTruthy();
     await fireEvent.click(screen.getByRole(role, { name: label }));
     if (option) await fireEvent.click(screen.getByRole("option", { name: option }));
     await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
     expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ workspaces: { [key]: value } });
     expect(onUpdate).toHaveBeenLastCalledWith(saved);
-    if (key === "issue_branch_style") expect(screen.getByRole("combobox", { name: "Branch names: kenn-forge/issue-123" }).textContent).toContain("kenn-forge/issue-123");
+    if (key === "issue_branch_style") {
+      expect(screen.getByRole("combobox", { name: "Branch names: Number only" })).toBeTruthy();
+      expect(screen.getByText("project-a/issue-123")).toBeTruthy();
+    }
   });
 
   it("shows an unlisted idle stop without saving it", async () => {

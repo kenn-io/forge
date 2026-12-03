@@ -35,9 +35,12 @@ import DevboxSettings from "./DevboxSettings.svelte";
     { value: "tab", label: "Same pane" },
   ];
   const issueBranchStyleOptions: SelectDropdownOption[] = [
-    { value: "slug", label: "kenn-forge/issue-123-fix-login" },
-    { value: "bare", label: "kenn-forge/issue-123" },
+    { value: "slug", label: "Number and title" },
+    { value: "bare", label: "Number only" },
   ];
+  const issueBranchExample = $derived(
+    workspaces.issue_branch_style === "bare" ? "project-a/issue-123" : "project-a/issue-123-fix-login",
+  );
   const IDLE_STOP_HOURS = [0, 1, 2, 4, 8, 12, 24];
   // A saved value outside the list stays selectable as itself, so opening
   // Settings never rewrites a hand-edited config.toml value.
@@ -237,10 +240,10 @@ import DevboxSettings from "./DevboxSettings.svelte";
   <div class="setting-row">
     <div class="setting-copy">
       <span class="setting-label">Branch names</span>
-      <span class="setting-description">New issue workspaces only.</span>
+      <span class="setting-description">New issue workspaces only. Example: <code>{issueBranchExample}</code></span>
     </div>
     <SelectDropdown
-      class="sidebar-view-select branch-name-select"
+      class="sidebar-view-select"
       title="Branch names"
       value={workspaces.issue_branch_style}
       options={issueBranchStyleOptions}
@@ -346,7 +349,5 @@ import DevboxSettings from "./DevboxSettings.svelte";
   .toggle-on .toggle-track { background: var(--accent-blue); border-color: var(--accent-blue); }
   .toggle-thumb { display: block; width: 14px; height: 14px; border-radius: 50%; background: white; position: absolute; top: 2px; left: 2px; transition: transform 0.15s; box-shadow: var(--shadow-sm); }
   .toggle-on .toggle-thumb { transform: translateX(16px); }
-  /* Keep short choices compact and leave room for branch examples. */
   .settings-list :global(.sidebar-view-select) { flex: 0 0 auto; --kit-select-dropdown-max-width: 150px; }
-  .settings-list :global(.branch-name-select) { flex: 0 1 auto; --kit-select-dropdown-max-width: 300px; }
 </style>

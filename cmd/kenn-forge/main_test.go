@@ -765,6 +765,30 @@ func TestResolveProviderReposUsesProviderRegistryForGitLab(t *testing.T) {
 	}}, repos)
 }
 
+type pausedRepositoryReader struct {
+	mainTestRepositoryReader
+	until time.Time
+}
+
+func (r pausedRepositoryReader) GetRepository(context.Context, platform.RepoRef) (platform.Repository, error) {
+	return platform.Repository{}, &platform.Error{Code: platform.ErrCodeRateLimited, ResetAt: &r.until, Err: platform.ErrBackgroundPaused}
+}
+
+func TestResolveProviderReposRetriesPausedPinnedGitLabRepo(t *testing.T) {
+	until := time.Now().Add(time.Minute)
+	cfg := &config.Config{Repos: []config.Repo{{
+		Platform: "gitlab", PlatformHost: "gitlab.com", Owner: "group", Name: "project", PlatformRepoID: 1001,
+	}}}
+	registry := mustProviderRegistry(t, nil, pausedRepositoryReader{
+		mainTestRepositoryReader: mainTestRepositoryReader{kind: platform.KindGitLab, host: "gitlab.com"},
+		until:                    until,
+	})
+	var pauseUntil time.Time
+	repos := resolveProviderRepos(t.Context(), cfg, registry, nil, nil, &pauseUntil)
+	assert.Empty(t, repos)
+	assert.Equal(t, until, pauseUntil)
+}
+
 func TestConfigureCloneTransportPolicyUsesExactProviderIdentity(t *testing.T) {
 	clones := gitclone.New(t.TempDir(), nil)
 	configureCloneTransportPolicy(clones, &config.Config{

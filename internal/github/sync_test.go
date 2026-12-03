@@ -14829,6 +14829,8 @@ type pausedDetailProvider struct {
 	requests  []string
 }
 
+var _ platform.MergeRequestReader = (*pausedDetailProvider)(nil)
+
 func (p *pausedDetailProvider) ListOpenMergeRequests(ctx context.Context, ref platform.RepoRef) ([]platform.MergeRequest, error) {
 	if ref.Name == "selected" {
 		p.tracker.Pause(time.Now().Add(time.Hour))
@@ -14871,7 +14873,7 @@ func TestScopedRunDrainsDetailsDuringGitLabPause(t *testing.T) {
 	}
 	tracker := NewPlatformRateTracker(d, "gitlab", "gitlab.test", "host", "rest")
 	provider := &pausedDetailProvider{
-		syncTestReadProvider: &syncTestReadProvider{syncTestProvider: syncTestProvider{kind: platform.KindGitLab, host: "gitlab.test"}, mergeRequests: []platform.MergeRequest{{Repo: platformRepoRef(repos[0]), PlatformID: 1, Number: 1, URL: "https://gitlab.test/owner/selected/-/merge_requests/1", Title: "selected", Author: "ada", State: "open", HeadBranch: "feature", BaseBranch: "main", HeadSHA: "head", BaseSHA: "base", CreatedAt: now, UpdatedAt: now, LastActivityAt: now}}},
+		syncTestReadProvider: &syncTestReadProvider{kind: platform.KindGitLab, host: "gitlab.test", mergeRequests: []platform.MergeRequest{{Repo: platformRepoRef(repos[0]), PlatformID: 1, Number: 1, URL: "https://gitlab.test/owner/selected/-/merge_requests/1", Title: "selected", Author: "ada", State: "open", HeadBranch: "feature", BaseBranch: "main", HeadSHA: "head", BaseSHA: "base", CreatedAt: now, UpdatedAt: now, LastActivityAt: now}}},
 		transport: WrapGitLabSyncBudgetTransport(platform.RoundTripFunc(func(*http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
 		}), nil, tracker),

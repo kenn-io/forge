@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -313,40 +315,101 @@ func TestGitStartupAllowsAnonymousReadsButRequiredRoutesFailClosed(t *testing.T)
 	require.ErrorIs(err, tokenauth.ErrMissingToken)
 }
 
-func TestDefaultProviderFactoryPassesGitLabSharedSyncBudget(t *testing.T) {
-	assert := assert.New(t)
-	require := require.New(t)
+func TestDefaultProviderFactoryPassesGitLabBudgetAndTracker(t *testing.T) {
+	var calls atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal("factory-token", r.Header.Get("Private-Token"))
-		assert.Equal("/api/v4/projects/42", r.URL.EscapedPath())
+		calls.Add(1)
+		assert.Equal(t, "factory-token", r.Header.Get("Private-Token"))
+		if r.URL.EscapedPath() == "/api/v4/projects/43" {
+			w.Header().Set("Retry-After", "120")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		assert.Equal(t, "/api/v4/projects/42", r.URL.EscapedPath())
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"id":42,"path":"project","path_with_namespace":"group/project","name":"Project"}`))
 	}))
 	defer server.Close()
-
 	originalTransport := http.DefaultTransport
 	http.DefaultTransport = server.Client().Transport
 	t.Cleanup(func() { http.DefaultTransport = originalTransport })
 	host := strings.TrimPrefix(server.URL, "https://")
 	budget := github.NewSyncBudget(100)
-	factory := defaultProviderFactories()[string(platform.KindGitLab)]
-	built, err := factory(t.Context(), providerFactoryInput{
-		host: host,
-		tokenSource: mainTestTokenSource(
-			t, string(platform.KindGitLab), host, "GITLAB_FACTORY_TOKEN", "factory-token",
-		),
-		budget: budget,
+	tracker := github.NewPlatformRateTracker(dbtest.Open(t), "gitlab", host, "host", "rest")
+	built, err := defaultProviderFactories()[string(platform.KindGitLab)](t.Context(), providerFactoryInput{
+		host: host, tokenSource: mainTestTokenSource(t, "gitlab", host, "GITLAB_FACTORY_TOKEN", "factory-token"),
+		budget: budget, rateTracker: tracker,
 	})
-	require.NoError(err)
-	reader, ok := built.provider.(platform.RepositoryReader)
-	require.True(ok)
+	require.NoError(t, err)
+	reader := built.provider.(platform.RepositoryReader)
+	ref := platform.RepoRef{Platform: platform.KindGitLab, Host: host, Owner: "group", Name: "project", Key: platform.RepositoryIDKey(42)}
+	_, err = reader.GetRepository(github.WithSyncBudget(t.Context()), ref)
+	require.NoError(t, err)
+	assert.Equal(t, 1, budget.Spent())
+	ref.Key = platform.RepositoryIDKey(43)
+	_, err = reader.GetRepository(github.WithSyncBudget(t.Context()), ref)
+	require.Error(t, err)
+	assert.EqualValues(t, 2, calls.Load())
+	assert.Equal(t, 2, budget.Spent())
+}
 
-	_, err = reader.GetRepository(github.WithSyncBudget(t.Context()), platform.RepoRef{
-		Platform: platform.KindGitLab, Host: host,
-		Owner: "group", Name: "project", RepoPath: "group/project", Key: platform.RepositoryIDKey(42),
+// limitedGitLab serves only 429s carrying header and returns the production
+// GitLab provider for it, its tracker, its host, and the request count.
+func limitedGitLab(t *testing.T, header http.Header) (platform.RepositoryReader, *github.RateTracker, string, *atomic.Int32) {
+	t.Helper()
+	calls := &atomic.Int32{}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		maps.Copy(w.Header(), header)
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	t.Cleanup(server.Close)
+	originalTransport := http.DefaultTransport
+	http.DefaultTransport = server.Client().Transport
+	t.Cleanup(func() { http.DefaultTransport = originalTransport })
+	host := strings.TrimPrefix(server.URL, "https://")
+	tracker := github.NewPlatformRateTracker(dbtest.Open(t), "gitlab", host, "host", "rest")
+	built, err := defaultProviderFactories()[string(platform.KindGitLab)](t.Context(), providerFactoryInput{
+		host: host, tokenSource: mainTestTokenSource(t, "gitlab", host, "GITLAB_FACTORY_TOKEN", "factory-token"),
+		rateTracker: tracker,
 	})
-	require.NoError(err)
-	assert.Equal(1, budget.Spent())
+	require.NoError(t, err)
+	return built.provider.(platform.RepositoryReader), tracker, host, calls
+}
+
+func TestGitLabBackground429ReturnsBeforeRateReset(t *testing.T) {
+	reset := time.Now().Add(time.Hour).Truncate(time.Second)
+	reader, tracker, host, calls := limitedGitLab(t, http.Header{
+		"Retry-After": {"120"}, "Ratelimit-Limit": {"600"}, "Ratelimit-Remaining": {"0"},
+		"Ratelimit-Reset": {strconv.FormatInt(reset.Unix(), 10)},
+	})
+	ctx, cancel := context.WithTimeout(github.WithSyncBudget(t.Context()), 5*time.Second)
+	defer cancel()
+	_, err := reader.GetRepository(ctx, platform.RepoRef{Platform: platform.KindGitLab, Host: host, Owner: "group", Name: "project", Key: platform.RepositoryIDKey(42)})
+	require.ErrorIs(t, err, platform.ErrRateLimited)
+	require.ErrorIs(t, err, platform.ErrBackgroundPaused)
+	for _, want := range []string{"gitlab/" + host, "get_repository", "HTTP 429, wait 2m0s"} {
+		require.ErrorContains(t, err, want)
+	}
+	assert.EqualValues(t, 1, calls.Load())
+	// The withheld response still updates the observed quota.
+	assert.Equal(t, 1, tracker.RequestsThisHour())
+	assert.Equal(t, 600, tracker.RateLimit())
+	assert.Equal(t, 0, tracker.Remaining())
+	require.NotNil(t, tracker.ResetAt())
+	assert.True(t, reset.Equal(*tracker.ResetAt()))
+}
+
+func TestResolveProviderReposHonorsGitLabPause(t *testing.T) {
+	reader, _, host, calls := limitedGitLab(t, http.Header{"Retry-After": {"120"}})
+	registry, err := platform.NewRegistry(reader.(platform.Provider))
+	require.NoError(t, err)
+	cfg := &config.Config{}
+	for _, name := range []string{"one", "two", "three"} {
+		cfg.Repos = append(cfg.Repos, config.Repo{Platform: "gitlab", PlatformHost: host, Owner: "group", Name: name})
+	}
+	resolveProviderRepos(t.Context(), cfg, registry, dbtest.Open(t), nil)
+	assert.EqualValues(t, 1, calls.Load())
 }
 
 func TestDefaultProviderFactoryUsesGiteaExplicitBaseURL(t *testing.T) {

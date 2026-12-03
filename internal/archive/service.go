@@ -83,6 +83,24 @@ type Admission interface {
 	Admit(context.Context, platform.RepoRef, db.ArchiveItemType, int) (AdmissionResult, error)
 }
 
+// pauseReporter is implemented by admissions that hold a repository back with
+// an in-memory pause, which the stored archive state never records.
+type pauseReporter interface {
+	ArchivePausedUntil(platform.RepoRef) time.Time
+}
+
+// pausedProgress overlays ref's in-memory pause on progress derived from state.
+func (s *Service) pausedProgress(
+	ref platform.RepoRef, state db.ArchiveRepoState, progress db.ArchiveRepoProgress,
+) db.ArchiveRepoProgress {
+	if pauses, ok := s.admission.(pauseReporter); ok {
+		if until := pauses.ArchivePausedUntil(ref); !until.IsZero() {
+			return db.ArchiveProgressDuringPause(state, progress, until.UTC(), s.now())
+		}
+	}
+	return progress
+}
+
 type RetryDecision struct {
 	Code    db.ArchiveErrorCode
 	RetryAt *time.Time
@@ -443,14 +461,15 @@ func (s *Service) statusAll(ctx context.Context) ([]Status, error) {
 		if repo == nil {
 			continue
 		}
+		ref := platform.RepoRef{
+			Platform: platform.Kind(repo.Platform), Host: repo.PlatformHost,
+			Owner: repo.Owner, Name: repo.Name, RepoPath: repo.RepoPath,
+			Key: repo.Key, WebURL: repo.WebURL,
+			CloneURL: repo.CloneURL, DefaultBranch: repo.DefaultBranch,
+		}
 		statuses = append(statuses, Status{
-			Repo: platform.RepoRef{
-				Platform: platform.Kind(repo.Platform), Host: repo.PlatformHost,
-				Owner: repo.Owner, Name: repo.Name, RepoPath: repo.RepoPath,
-				Key: repo.Key, WebURL: repo.WebURL,
-				CloneURL: repo.CloneURL, DefaultBranch: repo.DefaultBranch,
-			},
-			RepoID: state.RepoID, State: state, Progress: byID[state.RepoID],
+			Repo: ref, RepoID: state.RepoID, State: state,
+			Progress: s.pausedProgress(ref, state, byID[state.RepoID]),
 		})
 	}
 	sort.Slice(statuses, func(i, j int) bool {
@@ -483,7 +502,8 @@ func (s *Service) statusResolved(ctx context.Context, repos []resolvedRepository
 			return nil, &db.ArchiveRepoStateNotFoundError{RepoIDs: []int64{repo.ID}}
 		}
 		statuses = append(statuses, Status{
-			Repo: repo.Ref, RepoID: repo.ID, State: stateByID[repo.ID], Progress: item,
+			Repo: repo.Ref, RepoID: repo.ID, State: stateByID[repo.ID],
+			Progress: s.pausedProgress(repo.Ref, stateByID[repo.ID], item),
 		})
 	}
 	return statuses, nil
@@ -681,6 +701,8 @@ func (defaultRetryClassifier) Classify(err error, attempt int, now time.Time) Re
 
 func defaultArchiveRetryDecision(err error, attempt int, now time.Time) RetryDecision {
 	switch {
+	case errors.Is(err, platform.ErrBackgroundPaused):
+		return RetryDecision{Code: db.ArchiveErrorCodeBudgetExhausted}
 	case errors.Is(err, platform.ErrArchiveAttemptBudget), errors.Is(err, platform.ErrSyncBudgetExhausted):
 		// Local capacity refusals are scheduling deferrals. Check before
 		// provider contract errors, which may wrap the transport refusal.

@@ -1,6 +1,7 @@
 package gitlab
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -126,10 +127,7 @@ func NewClient(host string, source platform.CredentialSource, options ...ClientO
 	}
 	baseTransport := opts.transport
 	if opts.rateTracker != nil {
-		baseTransport = &rateTrackingTransport{
-			base:        baseTransport,
-			rateTracker: opts.rateTracker,
-		}
+		baseTransport = TrackRates(baseTransport, opts.rateTracker)
 	}
 	authRT := platform.AuthTransport{
 		Source:              source,
@@ -157,6 +155,13 @@ func NewClient(host string, source platform.CredentialSource, options ...ClientO
 		projectCloneURLs:  make(map[int64]string),
 		optionalContext:   opts.optionalContext,
 	}, nil
+}
+
+// TrackRates reports each response's rate-limit headers to rateTracker. Callers
+// whose transport withholds responses wrap its base with this instead of using
+// WithRateTracker.
+func TrackRates(base http.RoundTripper, rateTracker platform.RateObserver) http.RoundTripper {
+	return &rateTrackingTransport{base: base, rateTracker: rateTracker}
 }
 
 type rateTrackingTransport struct {
@@ -966,6 +971,11 @@ func mapGitLabErrorForHost(platformHost, capability string, err error) error {
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
+	}
+	if limited, ok := errors.AsType[*platform.Error](err); ok && limited.Code == platform.ErrCodeRateLimited {
+		withCapability := *limited
+		withCapability.Capability = cmp.Or(limited.Capability, capability)
+		return &withCapability
 	}
 	code := platform.ErrCodeProviderContract
 	if errors.Is(err, gitlab.ErrNotFound) {

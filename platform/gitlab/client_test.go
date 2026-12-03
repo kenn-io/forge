@@ -1029,6 +1029,13 @@ func TestMapGitLabError(t *testing.T) {
 	require.ErrorAs(t, err, &platformErr)
 	assert.Equal(t, platform.ErrCodeProviderContract, platformErr.Code)
 	assert.Equal(t, "get_repository", platformErr.Capability)
+
+	until := time.Now().Add(time.Minute)
+	limited := &platform.Error{Code: platform.ErrCodeRateLimited, ResetAt: &until}
+	err = mapGitLabError("get_repository", fmt.Errorf("request: %w", limited))
+	require.ErrorAs(t, err, &platformErr)
+	assert.Equal(t, platform.ErrCodeRateLimited, platformErr.Code)
+	assert.Equal(t, &until, platformErr.ResetAt)
 }
 
 func TestMapGitLabServerErrorDoesNotProveMutationRejection(t *testing.T) {

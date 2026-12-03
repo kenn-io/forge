@@ -400,6 +400,9 @@ func (s *Service) admit(
 		return ctx, func(error, bool) *FeatureDeferral { return nil }, nil
 	}
 	result, err := s.admission.Admit(ctx, repo.Ref, itemType, cost)
+	if errors.Is(err, platform.ErrBackgroundPaused) {
+		return nil, nil, errAdmissionDeferred
+	}
 	if err != nil {
 		return nil, nil, err
 	}

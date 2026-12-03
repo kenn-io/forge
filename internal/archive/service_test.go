@@ -48,6 +48,14 @@ func TestArchiveRetryClassifierTreatsAttemptBudgetRefusalAsDeferral(t *testing.T
 	}
 }
 
+func TestArchiveRetryClassifierDoesNotPersistBackgroundPause(t *testing.T) {
+	until := time.Now().Add(2 * time.Hour)
+	err := &platform.Error{Code: platform.ErrCodeRateLimited, ResetAt: &until, Err: platform.ErrBackgroundPaused}
+	decision := defaultArchiveRetryDecision(err, 0, time.Now())
+	assert.Equal(t, db.ArchiveErrorCodeBudgetExhausted, decision.Code)
+	assert.Nil(t, decision.RetryAt)
+}
+
 func TestArchiveTerminalSyncOutcomeRetriesGenericPermissionDenied(t *testing.T) {
 	t.Parallel()
 	assert := assert.New(t)

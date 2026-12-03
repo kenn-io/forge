@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.kenn.io/forge/githubapp"
 	"go.kenn.io/forge/platform"
 )
 
@@ -198,6 +199,14 @@ func WithSyncBudget(ctx context.Context) context.Context {
 	return context.WithValue(ctx, syncBudgetKey{}, true)
 }
 
+type backgroundDiscoveryKey struct{}
+
+// WithBackgroundDiscovery marks repository discovery that nobody is waiting on,
+// so a GitLab pause holds it without charging it to the sync budget.
+func WithBackgroundDiscovery(ctx context.Context) context.Context {
+	return context.WithValue(ctx, backgroundDiscoveryKey{}, true)
+}
+
 type userRefreshKey struct{}
 
 // WithUserRefresh marks refresh work requested by the UI while retaining its sync budget.
@@ -252,8 +261,9 @@ func IsArchiveSyncBudgetContext(ctx context.Context) bool {
 // Transparent retries inside net/http.Transport are not visible
 // to RoundTripper wrappers and are not counted.
 type budgetTransport struct {
-	base   http.RoundTripper
-	budget *SyncBudget
+	base    http.RoundTripper
+	budget  *SyncBudget
+	tracker *RateTracker
 }
 
 type syncBudgetExhaustedError struct {
@@ -276,6 +286,11 @@ func WrapSyncBudgetTransport(base http.RoundTripper, budget *SyncBudget) http.Ro
 	return &budgetTransport{base: base, budget: budget}
 }
 
+// WrapGitLabSyncBudgetTransport also pauses background work after a GitLab 429.
+func WrapGitLabSyncBudgetTransport(base http.RoundTripper, budget *SyncBudget, tracker *RateTracker) http.RoundTripper {
+	return &budgetTransport{base: base, budget: budget, tracker: tracker}
+}
+
 // archiveAttemptProviderReserved reports whether the attempt in ctx is
 // covered by a provider quota reservation. Reserved attempts are metered by
 // the quota registry; the local sync budget meters live sync only and must
@@ -293,6 +308,13 @@ func archiveAttemptProviderReserved(ctx context.Context) bool {
 func (t *budgetTransport) RoundTrip(
 	req *http.Request,
 ) (*http.Response, error) {
+	background := t.tracker != nil && req.Context().Value(userRefreshKey{}) == nil &&
+		(IsSyncBudgetContext(req.Context()) || req.Context().Value(backgroundDiscoveryKey{}) != nil)
+	if background {
+		if until := t.tracker.PausedUntil(); !until.IsZero() {
+			return nil, t.rateLimitedError(until)
+		}
+	}
 	if first, ok := req.Context().Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error]); ok {
 		if err := first.Load(); err != nil {
 			return nil, fmt.Errorf("skipped after earlier timeout: %w", *err)
@@ -323,10 +345,43 @@ func (t *budgetTransport) RoundTrip(
 		}
 	}
 	resp, err := roundTripWithBackgroundTimeout(t.base, req)
+	if t.tracker != nil && resp != nil && resp.StatusCode == http.StatusTooManyRequests {
+		// GitLab's own reset header stands in when Retry-After gives no time.
+		status := githubapp.StatusError{StatusCode: resp.StatusCode, Header: http.Header{
+			"Retry-After":       {resp.Header.Get("Retry-After")},
+			"X-Ratelimit-Reset": {resp.Header.Get("RateLimit-Reset")},
+		}}
+		now := time.Now()
+		until := status.RetryDeadline(now)
+		if until.Before(now) {
+			until = now.Add(time.Minute)
+		}
+		t.tracker.Pause(until)
+		if background {
+			// Given the response, the GitLab client would hold this worker until
+			// its own wait ends and then send the request again.
+			_ = resp.Body.Close()
+			return nil, t.rateLimitedError(until)
+		}
+	}
 	if counted && resp != nil && resp.StatusCode == http.StatusNotModified {
 		t.budget.refundKind(window, 1, kind)
 	}
 	return resp, err
+}
+
+// rateLimitedError reports a 429 wait as a duration: error text is saved, and
+// the pause deadline must not outlive the process.
+func (t *budgetTransport) rateLimitedError(until time.Time) error {
+	limited := &platform.Error{
+		Code: platform.ErrCodeRateLimited, Provider: platform.KindGitLab, PlatformHost: t.tracker.PlatformHost(),
+		Err: errors.New("HTTP 429"),
+	}
+	if wait := time.Until(until); wait > 0 {
+		limited.ResetAt = &until
+		limited.Err = fmt.Errorf("HTTP 429, wait %s: %w", wait.Round(time.Second), platform.ErrBackgroundPaused)
+	}
+	return limited
 }
 
 // backgroundCredentialSource bounds token lookup independently of each wire attempt.

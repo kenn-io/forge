@@ -14,6 +14,8 @@ cadence loops are intentionally separate.
 
 Background sync passes, archive work, and relay refreshes wait up to two minutes for response headers or body data; GitHub and GitLab pages that keep arriving can stream longer.
 
+GitLab 429 responses pause background requests and repository discovery, never user refreshes, for the server's Retry-After, else its RateLimit-Reset, else one minute (also for a time already past). `Retry-After: 0` fails the request without a pause. A background 429 is never retried in place. The pause and its deadline stay in memory, clear on restart, and show as archive budget waits.
+
 ## Transient retry
 
 - Transient retry goes through `internal/retry`, only for idempotent operations,

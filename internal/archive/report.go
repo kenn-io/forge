@@ -60,6 +60,7 @@ func (s *Service) report(
 	if len(repositories) == 0 {
 		return report.Model{}, ErrEmptyReportScope
 	}
+	s.overlayPauses(repositories)
 	if afterCoverage != nil {
 		if err := afterCoverage(); err != nil {
 			return report.Model{}, fmt.Errorf("after archive report coverage: %w", err)
@@ -163,6 +164,15 @@ func buildArchiveReport(
 		}
 	}
 	return model
+}
+
+// overlayPauses applies in-memory pauses to freshly loaded coverage rows.
+func (s *Service) overlayPauses(rows []db.ArchiveReportRepositoryRow) {
+	for i, row := range rows {
+		rows[i].Progress = s.pausedProgress(platform.RepoRef{
+			Platform: platform.Kind(row.Platform), Host: row.PlatformHost, Owner: row.Owner, Name: row.Name,
+		}, row.State, row.Progress)
+	}
 }
 
 func reportCoverage(row db.ArchiveReportRepositoryRow) report.Coverage {

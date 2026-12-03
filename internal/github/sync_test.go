@@ -6924,6 +6924,29 @@ type trackingClient struct {
 	listCalls atomic.Int32
 }
 
+func TestRunWorkerSkipsNewBackgroundPause(t *testing.T) {
+	d := openTestDB(t)
+	paused := NewRateTracker(d, "paused.example.com", "host", "rest")
+	paused.Pause(time.Now().Add(time.Hour))
+	healthy := &trackingClient{}
+	syncer := NewSyncer(map[string]Client{"paused.example.com": &trackingClient{}, "healthy.example.com": healthy}, d, nil, nil, time.Minute, map[string]*RateTracker{"paused.example.com": paused}, nil)
+	work := make(chan repoWork, 2)
+	work <- repoWork{index: 0, repo: RepoRef{Owner: "a", Name: "paused", PlatformHost: "paused.example.com"}}
+	work <- repoWork{index: 1, repo: RepoRef{Owner: "a", Name: "healthy", PlatformHost: "healthy.example.com"}}
+	close(work)
+	var completed, maxShown atomic.Int32
+	var errMu sync.Mutex
+	var lastErr, ceilingKey, ceilingReset string
+	var code SyncErrorCode
+	var canceled atomic.Bool
+	state := &runState{completed: &completed, maxShown: &maxShown, errMu: &errMu, lastErr: &lastErr, lastErrorCode: &code, lastErrorCeilingKey: &ceilingKey, lastErrorCeilingResetAt: &ceilingReset, canceled: &canceled, total: 2, results: make([]RepoSyncResult, 2)}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	syncer.runWorker(ctx, work, state)
+	assert.Equal(t, "skipped: rate limit throttled", state.results[0].Error)
+	assert.Positive(t, healthy.listCalls.Load())
+}
+
 func (c *trackingClient) ListOpenPullRequests(
 	_ context.Context, _, _ string,
 ) ([]*gh.PullRequest, error) {
@@ -22046,7 +22069,7 @@ func TestRepoEligibilityIgnoresExhaustedGraphQLWhenRESTHasCapacity(t *testing.T)
 
 	bucket, err := syncer.bucketKeyForRepo(repo, false)
 	require.NoError(err)
-	eligible := syncer.repoEligibility([]RepoRef{repo}, map[string]time.Time{})
+	eligible := syncer.repoEligibility([]RepoRef{repo}, map[string]time.Time{}, false)
 
 	assert.True(eligible[bucket],
 		"REST capacity must keep the repository schedulable despite exhausted GraphQL")
@@ -22080,7 +22103,7 @@ func TestRepoEligibilityStopsOnExhaustedRESTWithUnobservedGraphQL(t *testing.T) 
 
 	bucket, err := syncer.bucketKeyForRepo(repo, false)
 	require.NoError(err)
-	eligible := syncer.repoEligibility([]RepoRef{repo}, map[string]time.Time{})
+	eligible := syncer.repoEligibility([]RepoRef{repo}, map[string]time.Time{}, false)
 
 	assert.False(eligible[bucket],
 		"an exhausted REST reserve must stop scheduling regardless of GraphQL")

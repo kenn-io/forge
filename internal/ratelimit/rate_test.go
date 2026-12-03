@@ -18,6 +18,21 @@ func openTestDB(t *testing.T) *db.DB {
 	return dbtest.Open(t)
 }
 
+func TestPauseIsIndependentOfQuota(t *testing.T) {
+	d := openTestDB(t)
+	rt := NewPlatformRateTracker(d, "gitlab", "example.com", "host", "rest")
+	until := time.Now().Add(time.Minute)
+	rt.Pause(until)
+	rt.Pause(until.Add(-time.Second))
+	rt.UpdateFromRate(platformpkg.Rate{Remaining: 1000, Limit: 1000})
+	assert.False(t, rt.IsPaused())
+	assert.Equal(t, until, rt.PausedUntil())
+	assert.Nil(t, rt.RetryAt())
+	rt.pausedUntil = time.Now().Add(-time.Second)
+	assert.False(t, rt.IsPaused())
+	assert.True(t, rt.PausedUntil().IsZero())
+}
+
 func newGitHubRateTracker(d *db.DB, host string, apiType string) *RateTracker {
 	return NewPlatformRateTracker(d, "github", host, "host", apiType)
 }

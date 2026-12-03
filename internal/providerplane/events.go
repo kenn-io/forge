@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"go.kenn.io/forge/internal/apiclient/generated"
@@ -87,9 +88,23 @@ type EventClient struct {
 	onConnectionChanged func(bool)
 	retryDelay          func(int) time.Duration
 	wait                func(context.Context, time.Duration) error
-	now                 func() time.Time
-	connected           bool
-	connectionKnown     bool
+	// afterFunc schedules the outage report; tests replace it to control time.
+	afterFunc func(time.Duration, func()) (stop func() bool)
+
+	// mu guards the reported connection state, which Run and the outage
+	// timer both change.
+	mu              sync.Mutex
+	connected       bool
+	connectionKnown bool
+	// outage is the pending outage report, armed when the stream drops.
+	outage *pendingOutage
+	// dropped records a stream drop since the connection was last reported,
+	// so the reconnect reports connected again even when no outage was.
+	dropped bool
+}
+
+type pendingOutage struct {
+	stop func() bool
 }
 
 func NewEventClient(options EventClientOptions) (*EventClient, error) {
@@ -108,18 +123,21 @@ func NewEventClient(options EventClientOptions) (*EventClient, error) {
 		client: options.Client, onEvent: options.OnEvent,
 		onResync:            options.OnResync,
 		onConnectionChanged: options.OnConnectionChanged,
-		retryDelay:          retryDelay, wait: wait, now: time.Now,
+		retryDelay:          retryDelay, wait: wait,
+		afterFunc: func(delay time.Duration, report func()) func() bool {
+			return time.AfterFunc(delay, report).Stop
+		},
 	}, nil
 }
 
 // Run reconnects until ctx is cancelled. Every failure, including an
 // authorization or protocol failure, passes through the bounded backoff.
 // The hub is reported unavailable only once the stream has stayed down for
-// hubOutageGrace.
+// hubOutageGrace, measured by a timer so a reconnect attempt that stalls
+// cannot hold the report back.
 func (c *EventClient) Run(ctx context.Context) {
 	failures := 0
 	cursor := uint64(0)
-	var downSince time.Time
 	for ctx.Err() == nil {
 		opened, err := c.runOnce(ctx, &cursor)
 		if ctx.Err() != nil {
@@ -127,17 +145,11 @@ func (c *EventClient) Run(ctx context.Context) {
 		}
 		if opened {
 			failures = 0
-			downSince = time.Time{}
 		}
 		if err == nil {
 			err = io.ErrUnexpectedEOF
 		}
-		if downSince.IsZero() {
-			downSince = c.now()
-		}
-		if c.now().Sub(downSince) >= hubOutageGrace {
-			c.setConnection(false)
-		}
+		c.noteDrop()
 		failures++
 		delay := c.retryDelay(failures)
 		slog.Debug("retrying hub event stream", "next", delay, "err", err)
@@ -145,7 +157,10 @@ func (c *EventClient) Run(ctx context.Context) {
 			break
 		}
 	}
-	c.setConnection(false)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.cancelOutageLocked()
+	c.setConnectionLocked(false)
 }
 
 func (c *EventClient) runOnce(ctx context.Context, cursor *uint64) (bool, error) {
@@ -290,24 +305,69 @@ func (c *EventClient) consumeFrame(
 	return nil
 }
 
-// resynchronize refreshes provider state before the first connection, or
-// the first after an outage, is reported. A resync on a connection already
-// reported healthy leaves it reported healthy: the refresh broadcasts
-// data_changed, which updates open views without a hub banner.
+// resynchronize refreshes provider state before the connection is reported.
+// A resync on a stream that never dropped leaves the connection reported
+// healthy: the refresh broadcasts data_changed, which updates open views
+// without a hub banner. The first resync after a drop reports connected even
+// when no outage was reported, so a tab whose read failed during the drop
+// clears its banner at once.
 func (c *EventClient) resynchronize(ctx context.Context) error {
 	if c.onResync != nil {
 		if err := c.onResync(ctx); err != nil {
 			return err
 		}
 	}
-	c.setConnection(true)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.cancelOutageLocked()
+	if c.dropped {
+		c.dropped = false
+		c.reportLocked(true)
+		return nil
+	}
+	c.setConnectionLocked(true)
 	return nil
 }
 
-func (c *EventClient) setConnection(connected bool) {
+// noteDrop records a stream drop and arms the outage report unless one is
+// pending or already made.
+func (c *EventClient) noteDrop() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.dropped = true
+	if c.outage != nil || (c.connectionKnown && !c.connected) {
+		return
+	}
+	outage := &pendingOutage{}
+	c.outage = outage
+	outage.stop = c.afterFunc(hubOutageGrace, func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		// A reconnect or shutdown that replaced this report wins, even when
+		// the timer fired before it could be stopped.
+		if c.outage != outage {
+			return
+		}
+		c.outage = nil
+		c.setConnectionLocked(false)
+	})
+}
+
+func (c *EventClient) cancelOutageLocked() {
+	if c.outage != nil {
+		c.outage.stop()
+		c.outage = nil
+	}
+}
+
+func (c *EventClient) setConnectionLocked(connected bool) {
 	if c.connectionKnown && c.connected == connected {
 		return
 	}
+	c.reportLocked(connected)
+}
+
+func (c *EventClient) reportLocked(connected bool) {
 	c.connectionKnown = true
 	c.connected = connected
 	if c.onConnectionChanged != nil {

@@ -11,6 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/config"
 	ghclient "go.kenn.io/forge/internal/github"
+	"go.kenn.io/forge/internal/testutil/serverfake"
+	"go.kenn.io/forge/platform"
 	"go.kenn.io/kit/embedconfig"
 )
 
@@ -40,6 +42,29 @@ func TestReloadPauseRetryMovesToEarlierDeadline(t *testing.T) {
 			require.FailNow(t, "retry did not run at the earliest deadline")
 		}
 	})
+}
+
+func TestResolveReposForReloadKeepsRenamedRepoCredential(t *testing.T) {
+	router, err := ghclient.NewHostRouter("github.com",
+		&ghclient.Route{Key: ghclient.RouteKey{Host: "github.com", Owner: "team", Name: "old"}, ReadIdentity: ghclient.IdentityKey{Host: "github.com", Principal: "repo-user"}},
+		&ghclient.Route{Key: ghclient.RouteKey{Host: "github.com"}, ReadIdentity: ghclient.IdentityKey{Host: "github.com", Principal: "host-user"}},
+	)
+	require.NoError(t, err)
+	provider := &serverfake.ApiTestGitLabProvider{Ref: platform.RepoRef{Platform: platform.KindGitHub, Host: "github.com", Owner: "team", Name: "new", Key: platform.RepositoryIDKey(123)}}
+	registry, err := platform.NewRegistry(provider)
+	require.NoError(t, err)
+	syncer := ghclient.NewSyncerWithRegistry(registry, nil, nil, nil, time.Minute, nil, nil)
+	syncer.SetGitHubRouters(map[string]*ghclient.HostRouter{"github.com": router})
+	handlers := Handlers{Syncer: &syncer}
+	cfg := &config.Config{Repos: []config.Repo{{Owner: "team", Name: "old"}}}
+
+	refs, skipped := handlers.resolveReposForReload(t.Context(), cfg, nil, new(time.Time))
+	require.Empty(t, skipped)
+	require.Len(t, refs, 1)
+	require.Equal(t, "new", refs[0].Name)
+	identity, err := router.ReadIdentityForRepo("team", "new")
+	require.NoError(t, err)
+	require.Equal(t, "repo-user", identity.Principal)
 }
 
 // A settings write validates its clone, and validation rewrites each declared

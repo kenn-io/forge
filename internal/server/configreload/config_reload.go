@@ -977,7 +977,9 @@ func (s *Handlers) resolveReposForReload(
 		host := raw.PlatformHostOrDefault()
 		kind := platform.Kind(raw.PlatformOrDefault())
 		if _, err := (*s.Syncer).RepositoryReader(kind, host); err != nil {
-			for _, repo := range ghclient.FallbackConfiguredRepoRefs(previous, raw) {
+			expanded := ghclient.FallbackConfiguredRepoRefs(previous, raw)
+			ghclient.RegisterConfiguredRepoCredentialAliases((*s.Syncer).GitHubRouters(), raw, expanded)
+			for _, repo := range expanded {
 				if !repo.Key.IsZero() || slices.Contains(previous, repo) {
 					set.Add(repo, false)
 				}
@@ -989,7 +991,9 @@ func (s *Handlers) resolveReposForReload(
 			continue
 		}
 		if cfg.AirplaneMode {
-			for _, repo := range ghclient.FallbackConfiguredRepoRefs(previous, raw) {
+			expanded := ghclient.FallbackConfiguredRepoRefs(previous, raw)
+			ghclient.RegisterConfiguredRepoCredentialAliases((*s.Syncer).GitHubRouters(), raw, expanded)
+			for _, repo := range expanded {
 				set.Add(repo, false)
 			}
 			continue
@@ -1014,6 +1018,7 @@ func (s *Handlers) resolveReposForReload(
 			)
 			expanded = ghclient.FallbackConfiguredRepoRefs(previous, raw)
 		}
+		ghclient.RegisterConfiguredRepoCredentialAliases((*s.Syncer).GitHubRouters(), raw, expanded)
 		for _, repo := range expanded {
 			set.Add(repo, err == nil)
 		}

@@ -63,7 +63,10 @@ func TestInitializeProviderRepositoriesArchiveHonorsGitLabPause(t *testing.T) {
 	}), nil, tracker)
 	req, err := http.NewRequestWithContext(recorder.ensuredCtx, http.MethodGet, "https://gitlab.example.com", nil)
 	require.NoError(t, err)
-	_, err = transport.RoundTrip(req)
+	resp, err := transport.RoundTrip(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
 	require.ErrorIs(t, err, platform.ErrBackgroundPaused)
 }
 

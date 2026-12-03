@@ -760,12 +760,16 @@ func TestResolveProviderReposUsesProviderRegistryForGitLab(t *testing.T) {
 		onGet: func(ctx context.Context) {
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://gitlab.com", nil)
 			require.NoError(t, err)
-			_, readErr = transport.RoundTrip(req)
+			resp, err := transport.RoundTrip(req)
+			if resp != nil {
+				_ = resp.Body.Close()
+			}
+			readErr = err
 		},
 	})
 
 	repos := resolveProviderReposForTest(ghclient.WithBackgroundDiscovery(t.Context()), cfg, registry, nil, nil)
-	assert.ErrorIs(readErr, platform.ErrBackgroundPaused)
+	require.ErrorIs(t, readErr, platform.ErrBackgroundPaused)
 
 	assert.Equal([]ghclient.RepoRef{{
 		Platform:           platform.KindGitLab,

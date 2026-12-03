@@ -1386,8 +1386,7 @@ func resolveProviderRepos(
 		}
 		if cfg.AirplaneMode || err != nil {
 			if err != nil {
-				var providerErr *platform.Error
-				if raw.HasNameGlob() && errors.Is(err, platform.ErrBackgroundPaused) && errors.As(err, &providerErr) && providerErr.ResetAt != nil && (pauseUntil.IsZero() || providerErr.ResetAt.Before(*pauseUntil)) {
+				if providerErr, ok := errors.AsType[*platform.Error](err); raw.HasNameGlob() && errors.Is(err, platform.ErrBackgroundPaused) && ok && providerErr.ResetAt != nil && (pauseUntil.IsZero() || providerErr.ResetAt.Before(*pauseUntil)) {
 					*pauseUntil = *providerErr.ResetAt
 				}
 				slog.Warn("resolve configured repo", "err", err)

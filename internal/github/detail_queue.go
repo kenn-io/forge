@@ -246,10 +246,9 @@ func (s *Syncer) drainDetailQueue(
 			}
 			// A failed freshness mark falls back to a full read, which still
 			// needs admission even though the matching probe did not.
-			if !budget.CanSpend(qi.WorstCaseCost()) ||
-				s.backgroundReserveExhausted(repo, QuotaResourceREST, false) {
+			if reserve := s.backgroundReserveExhausted(repo, QuotaResourceREST, false); reserve || !budget.CanSpend(qi.WorstCaseCost()) {
 				probe.abandon()
-				exhausted[bucket] = true
+				exhausted[bucket] = reserve
 				continue
 			}
 		}

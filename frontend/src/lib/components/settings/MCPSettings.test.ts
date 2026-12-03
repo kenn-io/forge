@@ -226,7 +226,7 @@ describe("MCPSettings", () => {
         new ApiProblemError({
           operation: "POST /settings/restart",
           httpStatus: 501,
-          problem: { status: 501, detail: "Restart Forge the way you started it." },
+          problem: { code: "internalError", status: 501, detail: "Restart Forge the way you started it." },
         }),
       ),
     );

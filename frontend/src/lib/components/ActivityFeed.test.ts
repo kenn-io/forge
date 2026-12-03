@@ -655,7 +655,7 @@ describe("ActivityFeed compact mode", () => {
         item_number: 4,
         item_title: "Issue with workspace",
         item_type: "issue",
-        workspace: { id: "ws-4", status: "ready" } as ActivityItem["workspace"],
+        workspace: { id: "ws-4", status: "ready" },
       }),
     ];
     const titles = ["Fork pull request", "Same-repo pull request", "Open issue", "Issue with workspace"];

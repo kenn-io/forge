@@ -88,7 +88,7 @@ it.layer(SettingsTestLayer, { excludeTestServices: true })("restart", (it) => {
       const restarting = yield* Effect.forkChild(workflow.restart);
       yield* Effect.promise(() => readStarted);
       try {
-        const saved = yield* workflow.persist(() => ({ terminal: { font_size: 14 } }));
+        const saved = yield* workflow.persist(() => ({ terminal: { ...settings.terminal, font_size: 14 } }));
         assert.deepStrictEqual(saved, settings);
       } finally {
         releaseRead();

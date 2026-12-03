@@ -762,15 +762,7 @@ func (c *Client) previewGroup(
 	for {
 		projects, resp, err := c.api.Groups.ListGroupProjects(namespace, opt, gitlab.WithContext(ctx))
 		if err != nil {
-			if errors.Is(err, platform.ErrBackgroundPaused) {
-				return result, err
-			}
-			if len(result.Repositories) > 0 {
-				result.Truncated = true
-				result.PartialErrors = append(result.PartialErrors, partialError(namespace, opt.Page, err))
-				return result, nil
-			}
-			return result, err
+			return previewPageError(result, namespace, opt.Page, err)
 		}
 		result = appendPreviewProjects(result, c.host, namespace, projects, includeArchived)
 		if result.ReturnedCount >= result.Limit {
@@ -802,15 +794,7 @@ func (c *Client) previewUser(
 	for {
 		projects, resp, err := c.api.Projects.ListUserProjects(namespace, opt, gitlab.WithContext(ctx))
 		if err != nil {
-			if errors.Is(err, platform.ErrBackgroundPaused) {
-				return result, err
-			}
-			if len(result.Repositories) > 0 {
-				result.Truncated = true
-				result.PartialErrors = append(result.PartialErrors, partialError(namespace, opt.Page, err))
-				return result, nil
-			}
-			return result, err
+			return previewPageError(result, namespace, opt.Page, err)
 		}
 		result = appendPreviewProjects(result, c.host, namespace, projects, includeArchived)
 		if result.ReturnedCount >= result.Limit {
@@ -823,6 +807,17 @@ func (c *Client) previewUser(
 		opt.Page = resp.NextPage
 		opt.PerPage = pageSizeForRemaining(result.Limit - result.ReturnedCount)
 	}
+}
+
+// previewPageError keeps earlier pages as a partial result. A background pause
+// still reaches the caller.
+func previewPageError(result PreviewResult, namespace string, page int64, err error) (PreviewResult, error) {
+	if len(result.Repositories) == 0 || errors.Is(err, platform.ErrBackgroundPaused) {
+		return result, err
+	}
+	result.Truncated = true
+	result.PartialErrors = append(result.PartialErrors, partialError(namespace, page, err))
+	return result, nil
 }
 
 func appendPreviewProjects(

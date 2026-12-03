@@ -346,20 +346,7 @@ func (t *budgetTransport) RoundTrip(
 	}
 	resp, err := roundTripWithBackgroundTimeout(t.base, req)
 	if t.tracker != nil && resp != nil && resp.StatusCode == http.StatusTooManyRequests {
-		// GitLab's own reset header stands in when Retry-After gives no time.
-		status := githubapp.StatusError{StatusCode: resp.StatusCode, Header: http.Header{
-			"Retry-After":       {resp.Header.Get("Retry-After")},
-			"X-Ratelimit-Reset": {resp.Header.Get("RateLimit-Reset")},
-		}}
-		now := time.Now()
-		until := status.RetryDeadline(now)
-		if until.Before(now) {
-			status.Header.Del("Retry-After")
-			until = status.RetryDeadline(now)
-			if !until.After(now) {
-				until = now.Add(time.Minute)
-			}
-		}
+		until := gitlabRateLimitDeadline(resp, time.Now())
 		t.tracker.Pause(until)
 		if background {
 			// Given the response, the GitLab client would hold this worker until
@@ -372,6 +359,25 @@ func (t *budgetTransport) RoundTrip(
 		t.budget.refundKind(window, 1, kind)
 	}
 	return resp, err
+}
+
+// gitlabRateLimitDeadline picks the end of a 429 wait. GitLab's own reset
+// header stands in when Retry-After gives no future time, and a minute when
+// neither does. Retry-After: 0 gives no pause.
+func gitlabRateLimitDeadline(resp *http.Response, now time.Time) time.Time {
+	status := githubapp.StatusError{StatusCode: resp.StatusCode, Header: http.Header{
+		"Retry-After":       {resp.Header.Get("Retry-After")},
+		"X-Ratelimit-Reset": {resp.Header.Get("RateLimit-Reset")},
+	}}
+	until := status.RetryDeadline(now)
+	if !until.Before(now) {
+		return until
+	}
+	status.Header.Del("Retry-After")
+	if until = status.RetryDeadline(now); until.After(now) {
+		return until
+	}
+	return now.Add(time.Minute)
 }
 
 // rateLimitedError reports a 429 wait as a duration: error text is saved, and

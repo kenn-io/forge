@@ -180,7 +180,7 @@ func (s *Handlers) githubHostToken(ctx context.Context, host string) (*toolingTo
 		return nil, nil, ""
 	}
 	live, ok := (*s.TokenSources).Get(tokenauth.Key{Platform: "github", Host: host})
-	if !ok {
+	if !ok || live == nil {
 		return nil, nil, ""
 	}
 	desc := live.Descriptor()

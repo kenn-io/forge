@@ -16873,7 +16873,7 @@ func TestDrainRetriesUnchangedIssueTimeline(t *testing.T) {
 	updatedAt := fetchedAt.Add(-time.Hour)
 	_, err = database.UpsertIssue(ctx, &db.Issue{
 		RepoID: repoID, PlatformID: 1000, Number: 1, Title: "test issue 1", State: "open",
-		CreatedAt: updatedAt, UpdatedAt: updatedAt, LastActivityAt: updatedAt, DetailFetchedAt: &fetchedAt,
+		CreatedAt: updatedAt, UpdatedAt: updatedAt.Add(-time.Hour), LastActivityAt: updatedAt, DetailFetchedAt: &fetchedAt,
 	})
 	require.NoError(err)
 	require.NoError(database.UpsertHTTPEtag(ctx, "github", "github.com", repo.Owner, repo.Name, "issue", 1, `"cached-issue"`))
@@ -16890,10 +16890,14 @@ func TestDrainRetriesUnchangedIssueTimeline(t *testing.T) {
 	t.Cleanup(syncer.Stop)
 	client.notModified = true
 	client.beforeReturn = func() {
+		err := syncer.syncIssuesFromList(ctx, client, repo, repoID, []*gh.Issue{issue}, false)
+		require.NoError(err)
 		stored, err := database.GetIssueByRepoIDAndNumber(ctx, repoID, 1)
 		require.NoError(err)
-		err = syncer.refreshIssueTimeline(ctx, repo, stored.ID, stored.SnapshotRevision, issue, nil)
-		require.ErrorIs(err, errIssueTimelineUnavailable)
+		require.Nil(stored.DetailFetchedAt)
+		err = syncer.syncIssuesFromList(ctx, client, repo, repoID, []*gh.Issue{issue}, false)
+		require.NoError(err)
+		require.Equal(int32(1), client.timelineCalls.Load())
 	}
 	_, err = syncer.fetchIssueDetail(ctx, repo, repoID, 1)
 	require.NoError(err)

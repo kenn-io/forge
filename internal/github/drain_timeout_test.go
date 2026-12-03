@@ -432,3 +432,79 @@ func TestRunOnceReportsSilentGitLabHost(t *testing.T) { //nolint:paralleltest //
 	require.Len(t, results, 1)
 	require.Contains(t, results[0].Error, "no provider response headers")
 }
+
+func TestQueuedRefreshUnarchivesGitLabRepoDuringPause(t *testing.T) {
+	database := openTestDB(t)
+	tracker := NewRateTracker(database, "gitlab.example.com", "host", "rest")
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	var selectedReads, selectedLists, otherReads atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/projects/acme/starter") {
+			select {
+			case <-entered:
+			default:
+				close(entered)
+				select {
+				case <-release:
+				case <-r.Context().Done():
+					return
+				}
+			}
+		}
+		if strings.HasSuffix(r.URL.Path, "/projects/acme/selected") || strings.HasSuffix(r.URL.Path, "/projects/42") {
+			selectedReads.Add(1)
+			_, _ = w.Write([]byte(`{"id":42,"path":"selected","path_with_namespace":"acme/selected","name":"selected","archived":false}`))
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/projects/acme/other") {
+			otherReads.Add(1)
+		}
+		if strings.HasSuffix(r.URL.Path, "/projects/acme/selected/merge_requests") || strings.HasSuffix(r.URL.Path, "/projects/42/merge_requests") {
+			selectedLists.Add(1)
+		}
+		if strings.HasSuffix(r.URL.Path, "/projects/acme/starter") {
+			_, _ = w.Write([]byte(`{"id":41,"path":"starter","path_with_namespace":"acme/starter","name":"starter","archived":false}`))
+			return
+		}
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	t.Cleanup(server.Close)
+	client, err := gitlab.NewClient("gitlab.example.com", testTokenSource("token"), gitlab.WithBaseURLForTesting(server.URL+"/api/v4"), gitlab.WithTransport(WrapGitLabSyncBudgetTransport(http.DefaultTransport, nil, tracker)))
+	require.NoError(t, err)
+	registry, err := NewProviderRegistry(nil, client)
+	require.NoError(t, err)
+	repos := []RepoRef{
+		{Platform: platform.KindGitLab, PlatformHost: "gitlab.example.com", Owner: "acme", Name: "starter", RepoPath: "acme/starter"},
+		{Platform: platform.KindGitLab, PlatformHost: "gitlab.example.com", Owner: "acme", Name: "selected", RepoPath: "acme/selected", Archived: true},
+		{Platform: platform.KindGitLab, PlatformHost: "gitlab.example.com", Owner: "acme", Name: "other", RepoPath: "acme/other", Archived: true},
+	}
+	bucket := RateBucketKey("gitlab", "gitlab.example.com", "host")
+	syncer := NewSyncerWithRegistry(registry, database, nil, repos, time.Hour, map[string]*RateTracker{bucket: tracker}, nil)
+	completions := make(chan struct{}, 2)
+	syncer.SetOnSyncCompleted(func([]RepoSyncResult) { completions <- struct{}{} })
+	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }); syncer.Stop() })
+	require.True(t, syncer.TriggerRunForRepos(t.Context(), repos[:1]))
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "initial sync did not reach GitLab")
+	}
+	tracker.Pause(time.Now().Add(time.Hour))
+	syncer.RunOnce(t.Context())
+	require.True(t, syncer.TriggerRunForRepos(t.Context(), repos[1:2]))
+	releaseOnce.Do(func() { close(release) })
+	for range 2 {
+		select {
+		case <-completions:
+		case <-time.After(5 * time.Second):
+			require.FailNow(t, "queued sync did not finish")
+		}
+	}
+	syncer.Stop()
+	require.Positive(t, selectedReads.Load())
+	require.Positive(t, selectedLists.Load())
+	require.Zero(t, otherReads.Load())
+	require.False(t, syncer.TrackedRepos()[1].Archived)
+}

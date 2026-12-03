@@ -56,7 +56,8 @@ func (s *Syncer) reconcileArchivedRepos(
 			skipped = append(skipped, repo.Owner+"/"+repo.Name)
 			continue
 		}
-		resolved, repoID, snapshot, err := s.reconcileRepoIdentityObservation(withDrainRepoTimeout(ctx, repo), repo, true)
+		repoCtx := withUserRefreshForRepo(ctx, repo)
+		resolved, repoID, snapshot, err := s.reconcileRepoIdentityObservation(withDrainRepoTimeout(repoCtx, repo), repo, true)
 		if err != nil {
 			slog.Debug("archived repo metadata refresh failed",
 				"repo", repo.Owner+"/"+repo.Name, "err", err,

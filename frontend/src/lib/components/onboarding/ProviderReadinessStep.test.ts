@@ -134,11 +134,17 @@ describe("ProviderReadinessStep", () => {
     await fireEvent.input(within(row).getByLabelText("Token"), { target: { value: "example-token" } });
     await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
     await within(row).findByRole("button", { name: "Choose repositories" });
-    finishList({ accounts: [{ kind: "forgejo", host: "code.example.org", ready: false, credential: false }], githubSignIn: false });
+    finishList({
+      accounts: [{ kind: "forgejo", host: "code.example.org", ready: false, credential: false }],
+      githubSignIn: false,
+    });
     await tick();
     expect(within(row).getByText(/code.example.org/)).toBeTruthy();
     expect(within(row).getByRole("button", { name: "Choose repositories" })).toBeTruthy();
-    vi.mocked(listAccounts).mockResolvedValueOnce({ accounts: [{ kind: "forgejo", host: "code.example.org", ready: false, credential: true }], githubSignIn: false });
+    vi.mocked(listAccounts).mockResolvedValueOnce({
+      accounts: [{ kind: "forgejo", host: "code.example.org", ready: false, credential: true }],
+      githubSignIn: false,
+    });
     await fireEvent.click(screen.getByRole("button", { name: "Check again" }));
     await waitFor(() => expect(within(row).queryByRole("button", { name: "Choose repositories" })).toBeNull());
   });

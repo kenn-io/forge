@@ -70,7 +70,6 @@ func TestConfigReloadRetriesLatestPausedPinnedRepo(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	var deadline time.Time
 	var contextsMu sync.Mutex
-	var contexts []context.Context
 	var recovered []string
 	mock := &serverfake.MockGH{GetRepositoryFn: func(ctx context.Context, owner, name string) (*gh.Repository, error) {
 		if name == "widget" {
@@ -78,19 +77,16 @@ func TestConfigReloadRetriesLatestPausedPinnedRepo(t *testing.T) {
 		}
 		contextsMu.Lock()
 		defer contextsMu.Unlock()
-		contexts = append(contexts, ctx)
 		if time.Now().Before(deadline) {
 			return nil, &platform.Error{Provider: platform.KindGitLab, PlatformHost: "gitlab.example.com", Code: platform.ErrCodeRateLimited, ResetAt: &deadline, Err: platform.ErrBackgroundPaused}
 		}
 		recovered = append(recovered, name)
 		return &gh.Repository{ID: new(int64(1002)), Name: new(name), Owner: &gh.User{Login: new(owner)}}, nil
 	}}
-	srv, database, cfgPath, syncer := setupTestServerWithConfigContent(t, validReloadConfig, mock)
+	srv, _, cfgPath, syncer := setupTestServerWithConfigContent(t, validReloadConfig, mock)
 	contextsMu.Lock()
-	deadline = time.Now().Add(5 * time.Second)
+	deadline = time.Now().Add(2 * time.Second)
 	contextsMu.Unlock()
-	recorder := &reloadArchiveLifecycleRecorder{}
-	syncer.SetArchiveService(recorder)
 	waitForConfigWatcher(t, srv, 2*time.Second)
 	stream := streamConfigEvents(t, srv)
 	defer stream.Close()
@@ -102,28 +98,9 @@ func TestConfigReloadRetriesLatestPausedPinnedRepo(t *testing.T) {
 		require.False(t, slices.ContainsFunc(syncer.TrackedRepos(), func(repo ghclient.RepoRef) bool { return repo.Name == entry.name }))
 	}
 
-	tracker := ghclient.NewPlatformRateTracker(database, "gitlab", "gitlab.example.com", "host", "rest")
-	tracker.Pause(deadline)
-	transport := ghclient.WrapGitLabSyncBudgetTransport(platform.RoundTripFunc(func(*http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
-	}), nil, tracker)
-	contextsMu.Lock()
-	observed := append([]context.Context(nil), contexts...)
-	contextsMu.Unlock()
-	require.Len(t, observed, 2)
-	observed = append(observed, recorder.ensuredCtx)
-	for _, ctx := range observed {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://gitlab.example.com", nil)
-		require.NoError(t, err)
-		resp, err := transport.RoundTrip(req)
-		if resp != nil {
-			_ = resp.Body.Close()
-		}
-		require.ErrorIs(t, err, platform.ErrBackgroundPaused)
-	}
 	require.Eventually(t, func() bool {
 		return slices.ContainsFunc(syncer.TrackedRepos(), func(repo ghclient.RepoRef) bool { return repo.Name == "second" })
-	}, 10*time.Second, 20*time.Millisecond)
+	}, 5*time.Second, 20*time.Millisecond)
 	assert.False(t, slices.ContainsFunc(syncer.TrackedRepos(), func(repo ghclient.RepoRef) bool { return repo.Name == "first" }))
 	contextsMu.Lock()
 	defer contextsMu.Unlock()

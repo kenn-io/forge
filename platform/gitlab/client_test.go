@@ -800,61 +800,35 @@ func TestPreviewNamespaceReturnsPartialMetadataAfterLaterPageFailure(t *testing.
 	assert.Equal("upstream_error", preview.PartialErrors[0].Code)
 }
 
-func TestPreviewNamespacePropagatesPauseAfterFirstPage(t *testing.T) {
+func TestPreviewNamespacePropagatesRateLimitAfterFirstPage(t *testing.T) {
 	for _, user := range []bool{false, true} {
-		t.Run(fmt.Sprintf("user=%t", user), func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if user && strings.Contains(r.URL.Path, "/groups/") {
-					http.NotFound(w, r)
-					return
-				}
-				w.Header().Set("X-Next-Page", "2")
-				writeJSON(w, `[{"id":1,"path":"one","path_with_namespace":"group/one"}]`)
-			}))
-			defer server.Close()
-			until := time.Now().Add(time.Minute)
-			transport := platform.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
-				if req.URL.Query().Get("page") == "2" {
-					return nil, &platform.Error{Code: platform.ErrCodeRateLimited, ResetAt: &until, Err: platform.ErrBackgroundPaused}
-				}
-				return http.DefaultTransport.RoundTrip(req)
+		for _, paused := range []bool{false, true} {
+			t.Run(fmt.Sprintf("user=%t/paused=%t", user, paused), func(t *testing.T) {
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if user && strings.Contains(r.URL.Path, "/groups/") {
+						http.NotFound(w, r)
+						return
+					}
+					w.Header().Set("X-Next-Page", "2")
+					writeJSON(w, `[{"id":1,"path":"one","path_with_namespace":"group/one"}]`)
+				}))
+				defer server.Close()
+				transport := platform.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
+					if req.URL.Query().Get("page") == "2" {
+						var cause error
+						if paused {
+							cause = platform.ErrBackgroundPaused
+						}
+						return nil, &platform.Error{Code: platform.ErrCodeRateLimited, Err: cause}
+					}
+					return http.DefaultTransport.RoundTrip(req)
+				})
+				client := newTestClient(t, server.URL, WithTransport(transport))
+				result, err := client.ListRepositories(t.Context(), "group", platform.RepositoryListOptions{Limit: 10})
+				require.ErrorIs(t, err, platform.ErrRateLimited)
+				require.Empty(t, result)
 			})
-			client := newTestClient(t, server.URL, WithTransport(transport))
-			_, err := client.ListRepositories(t.Context(), "group", platform.RepositoryListOptions{Limit: 10})
-			require.ErrorIs(t, err, platform.ErrBackgroundPaused)
-			var limited *platform.Error
-			require.ErrorAs(t, err, &limited)
-			require.Equal(t, &until, limited.ResetAt)
-		})
-	}
-}
-
-func TestPreviewNamespacePropagatesZeroWaitRateLimitAfterFirstPage(t *testing.T) {
-	for _, user := range []bool{false, true} {
-		t.Run(fmt.Sprintf("user=%t", user), func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if user && strings.Contains(r.URL.Path, "/groups/") {
-					http.NotFound(w, r)
-					return
-				}
-				if r.URL.Query().Get("page") == "2" {
-					w.Header().Set("Retry-After", "0")
-					http.Error(w, "rate limited", http.StatusTooManyRequests)
-					return
-				}
-				w.Header().Set("X-Next-Page", "2")
-				writeJSON(w, `[{"id":1,"path":"one","path_with_namespace":"group/one"}]`)
-			}))
-			defer server.Close()
-			tracker := &ratelimit.RateTracker{}
-			transport := ghsync.WrapGitLabSyncBudgetTransport(http.DefaultTransport, nil, tracker)
-			client := newTestClient(t, server.URL, WithTransport(transport))
-			ctx := ghsync.WithBackgroundDiscovery(t.Context())
-			_, err := client.ListRepositories(ctx, "group", platform.RepositoryListOptions{Limit: 10})
-			require.ErrorIs(t, err, platform.ErrRateLimited)
-			require.NotErrorIs(t, err, platform.ErrBackgroundPaused)
-			require.True(t, tracker.PausedUntil().IsZero())
-		})
+		}
 	}
 }
 

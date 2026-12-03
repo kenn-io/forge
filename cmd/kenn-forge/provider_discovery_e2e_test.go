@@ -21,16 +21,23 @@ import (
 func TestStartupRetriesPausedGitLabGlobE2E(t *testing.T) {
 	bin := buildForge(t)
 	root := t.TempDir()
-	var paused atomic.Bool
+	var attempts atomic.Int32
+	var recovered atomic.Bool
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/projects/group/first") {
-			if paused.CompareAndSwap(false, true) {
-				w.Header().Set("Retry-After", "3")
+			if attempts.Add(1) <= 6 {
+				w.Header().Set("Retry-After", "1")
 				w.WriteHeader(http.StatusTooManyRequests)
 				return
 			}
+			recovered.Store(true)
 		}
 		if strings.Contains(r.URL.Path, "/groups/group/projects") {
+			if !recovered.Load() {
+				w.Header().Set("Retry-After", "1")
+				w.WriteHeader(http.StatusTooManyRequests)
+				return
+			}
 			_, _ = io.WriteString(w, `[{"id":42,"path":"repo-new","path_with_namespace":"group/repo-new","name":"repo-new"}]`)
 			return
 		}
@@ -38,7 +45,7 @@ func TestStartupRetriesPausedGitLabGlobE2E(t *testing.T) {
 			_, _ = io.WriteString(w, `{"id":42,"path":"repo-new","path_with_namespace":"group/repo-new","name":"repo-new"}`)
 			return
 		}
-		if strings.Contains(r.URL.Path, "/projects/") && !strings.HasSuffix(r.URL.Path, "/issues") && !strings.HasSuffix(r.URL.Path, "/merge_requests") {
+		if strings.HasSuffix(r.URL.Path, "/projects/group/first") || strings.HasSuffix(r.URL.Path, "/projects/41") {
 			_, _ = io.WriteString(w, `{"id":41,"path":"first","path_with_namespace":"group/first","name":"first"}`)
 			return
 		}

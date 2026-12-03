@@ -774,7 +774,7 @@ func (r pausedRepositoryReader) GetRepository(context.Context, platform.RepoRef)
 	return platform.Repository{}, &platform.Error{Provider: r.kind, PlatformHost: r.host, Code: platform.ErrCodeRateLimited, ResetAt: &r.until, Err: platform.ErrBackgroundPaused}
 }
 
-func TestResolveProviderReposRetriesPausedPinnedGitLabRepo(t *testing.T) {
+func TestResolveProviderReposRecordsPausedPinnedGitLabRepo(t *testing.T) {
 	until := time.Now().Add(time.Minute)
 	cfg := &config.Config{Repos: []config.Repo{{
 		Platform: "gitlab", PlatformHost: "gitlab.com", Owner: "group", Name: "project", PlatformRepoID: 1001,

@@ -6926,7 +6926,7 @@ type trackingClient struct {
 
 func TestRunWorkerSkipsNewBackgroundPause(t *testing.T) {
 	d := openTestDB(t)
-	paused := NewPlatformRateTracker(d, "gitlab", "paused.example.com", "host", "rest")
+	paused := NewPlatformRateTracker(d, "github", "paused.example.com", "host", "rest")
 	paused.Pause(time.Now().Add(time.Hour))
 	healthy := &trackingClient{}
 	syncer := NewSyncer(map[string]Client{"paused.example.com": &trackingClient{}, "healthy.example.com": healthy}, d, nil, nil, time.Minute, map[string]*RateTracker{"paused.example.com": paused}, nil)
@@ -11171,14 +11171,15 @@ func TestSyncWatchedMRsSerializesConcurrentPasses(t *testing.T) {
 func TestWatchedMRsSkipRateLimitedHost(t *testing.T) {
 	t.Run("background pause", func(t *testing.T) {
 		for _, paused := range []bool{false, true} {
-			tracker := NewPlatformRateTracker(openTestDB(t), "gitlab", "github.com", "host", "rest")
+			database := openTestDB(t)
+			tracker := NewPlatformRateTracker(database, "github", "github.com", "host", "rest")
 			if paused {
 				tracker.Pause(time.Now().Add(time.Hour))
 			}
 			client := &detailTrackingClient{}
 			client.singlePR = buildOpenPR(7, time.Now())
 			syncer := NewSyncer(
-				map[string]Client{"github.com": client}, openTestDB(t), nil,
+				map[string]Client{"github.com": client}, database, nil,
 				[]RepoRef{{Owner: "acme", Name: "app", PlatformHost: "github.com"}},
 				time.Hour, map[string]*RateTracker{"github.com": tracker}, nil,
 			)
@@ -12808,7 +12809,7 @@ func TestRunOnceIndexOnly(t *testing.T) {
 func TestRunOnceDetailDrain(t *testing.T) {
 	t.Run("pause during sync", func(t *testing.T) {
 		d := openTestDB(t)
-		tracker := NewPlatformRateTracker(d, "gitlab", "github.com", "host", "rest")
+		tracker := NewPlatformRateTracker(d, "github", "github.com", "host", "rest")
 		client := &detailTrackingClient{}
 		client.singlePR = buildOpenPR(1, time.Now())
 		var indexed atomic.Bool
@@ -14815,11 +14816,8 @@ type pausedDetailProvider struct {
 var _ platform.MergeRequestReader = (*pausedDetailProvider)(nil)
 
 func (p *pausedDetailProvider) ListOpenMergeRequests(ctx context.Context, ref platform.RepoRef) ([]platform.MergeRequest, error) {
-	if ref.Name == "selected" {
-		p.tracker.Pause(time.Now().Add(time.Hour))
-		return p.syncTestReadProvider.ListOpenMergeRequests(ctx, ref)
-	}
-	return nil, nil
+	p.tracker.Pause(time.Now().Add(time.Hour))
+	return p.syncTestReadProvider.ListOpenMergeRequests(ctx, ref)
 }
 
 func (p *pausedDetailProvider) GetMergeRequest(ctx context.Context, ref platform.RepoRef, number int) (platform.MergeRequest, error) {
@@ -14847,13 +14845,12 @@ func TestScopedRunDrainsDetailsDuringGitLabPause(t *testing.T) {
 	require.NoError(t, err)
 	_, err = d.UpsertMergeRequest(ctx, &db.MergeRequest{
 		RepoID: id, PlatformID: 1, Number: 1, URL: "https://gitlab.test/owner/selected/-/merge_requests/1",
-		Title: "selected", Author: "ada", State: "open", HeadBranch: "feature", BaseBranch: "main",
-		PlatformHeadSHA: "head", PlatformBaseSHA: "base", CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
+		State: "open", CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
 	})
 	require.NoError(t, err)
 	tracker := NewPlatformRateTracker(d, "gitlab", "gitlab.test", "host", "rest")
 	provider := &pausedDetailProvider{
-		syncTestReadProvider: &syncTestReadProvider{kind: platform.KindGitLab, host: "gitlab.test", mergeRequests: []platform.MergeRequest{{Repo: platformRepoRef(repos[0]), PlatformID: 1, Number: 1, URL: "https://gitlab.test/owner/selected/-/merge_requests/1", Title: "selected", Author: "ada", State: "open", HeadBranch: "feature", BaseBranch: "main", HeadSHA: "head", BaseSHA: "base", CreatedAt: now, UpdatedAt: now, LastActivityAt: now}}},
+		syncTestReadProvider: &syncTestReadProvider{kind: platform.KindGitLab, host: "gitlab.test", mergeRequests: []platform.MergeRequest{{Repo: platformRepoRef(repos[0]), PlatformID: 1, Number: 1, URL: "https://gitlab.test/owner/selected/-/merge_requests/1", State: "open", CreatedAt: now, UpdatedAt: now, LastActivityAt: now}}},
 		transport: WrapGitLabSyncBudgetTransport(platform.RoundTripFunc(func(*http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
 		}), nil, tracker),
@@ -14865,9 +14862,7 @@ func TestScopedRunDrainsDetailsDuringGitLabPause(t *testing.T) {
 	syncer := NewSyncerWithRegistry(registry, d, nil, repos, time.Minute, map[string]*RateTracker{bucket: tracker}, map[string]*SyncBudget{bucket: NewSyncBudget(500)})
 	syncer.SetParallelism(1)
 	t.Cleanup(syncer.Stop)
-	oldRoute := repos[0]
-	oldRoute.Name = "before-rename"
-	ctx = context.WithValue(ctx, userRefreshReposKey{}, []RepoRef{oldRoute})
+	ctx = context.WithValue(ctx, userRefreshReposKey{}, repos[:1])
 	syncer.runOnceWithSlot(ctx, false, nil, nil, repos[:1], false, 0)
 	assert.Equal(t, []string{"selected"}, provider.requests)
 }

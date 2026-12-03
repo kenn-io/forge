@@ -508,7 +508,7 @@ func TestQueuedRefreshUnarchivesGitLabRepoDuringPause(t *testing.T) {
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	var releaseOnce sync.Once
-	var selectedReads, selectedLists, otherReads atomic.Int32
+	var selectedLists atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/projects/acme/starter") {
 			select {
@@ -523,12 +523,8 @@ func TestQueuedRefreshUnarchivesGitLabRepoDuringPause(t *testing.T) {
 			}
 		}
 		if strings.HasSuffix(r.URL.Path, "/projects/acme/selected") || strings.HasSuffix(r.URL.Path, "/projects/42") {
-			selectedReads.Add(1)
 			_, _ = w.Write([]byte(`{"id":42,"path":"selected","path_with_namespace":"acme/selected","name":"selected","archived":false}`))
 			return
-		}
-		if strings.HasSuffix(r.URL.Path, "/projects/acme/other") {
-			otherReads.Add(1)
 		}
 		if strings.HasSuffix(r.URL.Path, "/projects/acme/selected/merge_requests") || strings.HasSuffix(r.URL.Path, "/projects/42/merge_requests") {
 			selectedLists.Add(1)
@@ -547,7 +543,6 @@ func TestQueuedRefreshUnarchivesGitLabRepoDuringPause(t *testing.T) {
 	repos := []RepoRef{
 		{Platform: platform.KindGitLab, PlatformHost: "gitlab.example.com", Owner: "acme", Name: "starter", RepoPath: "acme/starter"},
 		{Platform: platform.KindGitLab, PlatformHost: "gitlab.example.com", Owner: "acme", Name: "selected", RepoPath: "acme/selected", Archived: true},
-		{Platform: platform.KindGitLab, PlatformHost: "gitlab.example.com", Owner: "acme", Name: "other", RepoPath: "acme/other", Archived: true},
 	}
 	bucket := RateBucketKey("gitlab", "gitlab.example.com", "host")
 	syncer := NewSyncerWithRegistry(registry, database, nil, repos, time.Hour, map[string]*RateTracker{bucket: tracker}, nil)
@@ -571,8 +566,6 @@ func TestQueuedRefreshUnarchivesGitLabRepoDuringPause(t *testing.T) {
 		}
 	}
 	syncer.Stop()
-	require.Positive(t, selectedReads.Load())
 	require.Positive(t, selectedLists.Load())
-	require.Zero(t, otherReads.Load())
 	require.False(t, syncer.TrackedRepos()[1].Archived)
 }

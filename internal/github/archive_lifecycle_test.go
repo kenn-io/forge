@@ -1447,7 +1447,7 @@ func TestSyncRouteReplacementIgnoresDisplacedArchivedFlipE2E(t *testing.T) {
 		"the replacement keeps its authoritative unarchived state")
 }
 
-func TestArchiveAdmissionSharesSyncBudgetAndProviderReserveAndHonorsPause(t *testing.T) {
+func TestArchiveAdmissionSharesSyncBudgetAndProviderReserve(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 	database := dbtest.Open(t)
@@ -1490,14 +1490,17 @@ func TestArchiveAdmissionSharesSyncBudgetAndProviderReserveAndHonorsPause(t *tes
 	require.NoError(err)
 	assert.False(denied.Allowed)
 	assert.Contains(denied.Detail, "reserve")
+}
 
-	pauseRef := platform.RepoRef{Platform: platform.KindGitLab, Host: "gitlab.test", Owner: "acme", Name: "widget"}
-	pauseKey := RateBucketKey("gitlab", pauseRef.Host, "host")
-	pauseTracker := NewPlatformRateTracker(database, "gitlab", pauseRef.Host, "host", "rest")
-	syncer.hosts().rateTrackers[pauseKey] = pauseTracker
-	pauseTracker.Pause(time.Now().Add(time.Minute))
-	_, err = syncer.Admit(t.Context(), pauseRef, db.ArchiveItemTypeIssue, 1)
-	require.ErrorIs(err, platform.ErrBackgroundPaused)
+func TestArchiveAdmissionHonorsPause(t *testing.T) {
+	database := dbtest.Open(t)
+	ref := platform.RepoRef{Platform: platform.KindGitLab, Host: "gitlab.test", Owner: "acme", Name: "widget"}
+	key := RateBucketKey("gitlab", ref.Host, "host")
+	tracker := NewPlatformRateTracker(database, "gitlab", ref.Host, "host", "rest")
+	tracker.Pause(time.Now().Add(time.Minute))
+	syncer := NewSyncerWithRegistry(nil, database, nil, nil, time.Hour, map[string]*RateTracker{key: tracker}, nil)
+	_, err := syncer.Admit(t.Context(), ref, db.ArchiveItemTypeIssue, 1)
+	require.ErrorIs(t, err, platform.ErrBackgroundPaused)
 }
 
 func TestGitHubArchiveAdmissionUsesCredentialRESTAndGraphQLPools(t *testing.T) {

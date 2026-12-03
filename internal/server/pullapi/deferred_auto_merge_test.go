@@ -386,7 +386,7 @@ func TestDeferMergeRunsWorkerWhenRepositoryDisallowsAutoMerge(t *testing.T) {
 	assert.True(t, f.pending(t))
 }
 
-func TestDeferMergeUsesAutoMergeOnAMergeQueueBranchTheSettingDisallows(t *testing.T) {
+func TestDeferMergeRunsWorkerOnMergeQueueBranchWhenRepositoryDisallowsAutoMerge(t *testing.T) {
 	require := require.New(t)
 	f := newAutoMergeFixture(t, autoMergeFixtureOptions{allowed: false})
 	_, err := f.database.UpsertMergeQueueState(t.Context(), f.repoID, db.MergeQueueState{
@@ -398,8 +398,28 @@ func TestDeferMergeUsesAutoMergeOnAMergeQueueBranchTheSettingDisallows(t *testin
 	resp := f.deferMerge(t, generated.MergePRInputBody{Method: "squash", ExpectedHeadSha: &head})
 	require.Equal(202, resp.StatusCode, string(resp.Body))
 
-	f.enableCall(t)
-	assert.False(t, f.workerQueued(t), "the queue's auto-merge outlives a restart; the worker does not")
+	assert.Empty(t, f.provider.enableCh, "GitHub rejects auto-merge when the repository setting is off, even on a merge-queue branch")
+	assert.True(t, f.workerQueued(t))
+	assert.True(t, f.pending(t))
+}
+
+func TestDeferMergeUsesAutoMergeOnMergeQueueBranchWhenRepositoryAllowsAutoMerge(t *testing.T) {
+	require := require.New(t)
+	f := newAutoMergeFixture(t, autoMergeFixtureOptions{allowed: true})
+	_, err := f.database.UpsertMergeQueueState(t.Context(), f.repoID, db.MergeQueueState{
+		Number: 7, BaseBranch: "main", Enabled: true, ObservedAt: time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC),
+	})
+	require.NoError(err)
+
+	head := "head-sha"
+	resp := f.deferMerge(t, generated.MergePRInputBody{Method: "squash", ExpectedHeadSha: &head})
+	require.Equal(202, resp.StatusCode, string(resp.Body))
+
+	require.Equal(deferredMergeTestMergeCall{
+		Number: 7, Method: "squash", ExpectedHeadSHA: head,
+	}, f.enableCall(t))
+	assert.False(t, f.workerQueued(t), "provider auto-merge runs when the repository allows it")
+	assert.True(t, f.pending(t))
 }
 
 func TestDeferMergeRunsWorkerForAPullRequestTheProviderCouldMergeNow(t *testing.T) {

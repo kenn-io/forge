@@ -147,6 +147,11 @@ func (u *githubAsyncMergeUpstream) writeAutoMergeGraphQL(w http.ResponseWriter, 
 		_, _ = io.WriteString(w, `{"data":{"disablePullRequestAutoMerge":{"pullRequest":{"autoMergeRequest":null}}}}`)
 	case strings.Contains(string(body), "enablePullRequestAutoMerge"):
 		u.autoMergeRequests = append(u.autoMergeRequests, string(body))
+		if !u.autoMergeAllowed {
+			_, _ = io.WriteString(w, `{"data":{"enablePullRequestAutoMerge":null},"errors":[{"type":"UNPROCESSABLE",`+
+				`"path":["enablePullRequestAutoMerge"],"message":"Auto Merge is not allowed for this repository"}]}`)
+			return
+		}
 		if u.stacked {
 			_, _ = io.WriteString(w, `{"data":{"enablePullRequestAutoMerge":null},"errors":[{"type":"UNPROCESSABLE",`+
 				`"path":["enablePullRequestAutoMerge"],"message":"Auto-merge is not supported for stacked pull requests."}]}`)
@@ -625,6 +630,7 @@ func TestGitHubDeferredMergeIntoMergeQueueReportsQueued(t *testing.T) {
 	// GitHub could merge the pull request now, so it would refuse auto-merge
 	// and Forge's worker enqueues it once CI passes.
 	upstream.mu.Lock()
+	upstream.autoMergeAllowed = true
 	upstream.mergeStateStatus = "CLEAN"
 	upstream.mu.Unlock()
 	eventCtx, cancelEvents := context.WithCancel(t.Context())
@@ -989,13 +995,14 @@ func TestSplitAuthDeferredMergeFailsWhenTheMergeCredentialNeedsABypass(t *testin
 	assert.Empty(upstream.requests(), "no merge runs over the rules without consent")
 }
 
-func TestGitHubDeferredMergeReadsQueueBeforeChoosingAutoMerge(t *testing.T) {
+func TestGitHubDeferredMergeEnqueuesThroughWorkerWhenAutoMergeDisallowed(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
+	assert := assert.New(t)
 	require := require.New(t)
 	// A branch that requires a merge queue reports direct merges blocked.
-	// Forge has stored no queue state for pull request 7 and the repository
-	// setting disallows auto-merge, so the deferral reads the queue and hands
-	// the merge to GitHub auto-merge, which a queue takes regardless.
+	// When the repository setting disallows auto-merge, GitHub rejects
+	// enablePullRequestAutoMerge even on a merge-queue branch, so Forge's
+	// worker waits for CI, reads the queue state, and enqueues the PR.
 	fixture := seedGitHubAsyncMergeE2E(t,
 		`{"status":"pending","details":{"message":"Merge request is in progress.","uuid":"operation-id"}}`,
 		`{"status":"enqueued","details":{"message":"Pull request was added to the merge queue."}}`,
@@ -1009,8 +1016,12 @@ func TestGitHubDeferredMergeReadsQueueBeforeChoosingAutoMerge(t *testing.T) {
 		case strings.Contains(string(body), "configuration"):
 			_, _ = io.WriteString(w, `{"data":{"repository":{"mergeQueue":{"configuration":{"mergeMethod":"SQUASH"}}}}}`)
 		case strings.Contains(string(body), "isMergeQueueEnabled"):
+			entry := "null"
+			if len(fixture.upstream.requests()) > 0 {
+				entry = `{"position":1,"state":"QUEUED","enqueuedAt":"` + time.Now().UTC().Format(time.RFC3339) + `","estimatedTimeToMerge":null}`
+			}
 			_, _ = io.WriteString(w, `{"data":{"repository":{"pullRequest":{"state":"OPEN","baseRefName":"main",`+
-				`"isMergeQueueEnabled":true,"mergeQueueEntry":null,"latestQueueEvent":{"nodes":[]}}}}}`)
+				`"isMergeQueueEnabled":true,"mergeQueueEntry":`+entry+`,"latestQueueEvent":{"nodes":[]}}}}}`)
 		default:
 			_, _ = io.WriteString(w, `{"data":{"repository":{"pullRequest":null}}}`)
 		}
@@ -1022,21 +1033,32 @@ func TestGitHubDeferredMergeReadsQueueBeforeChoosingAutoMerge(t *testing.T) {
 			githubv4.NewEnterpriseClient(graphQL.URL, graphQL.Client()), nil,
 		),
 	})
+	eventCtx, cancelEvents := context.WithCancel(t.Context())
+	t.Cleanup(cancelEvents)
+	events, _ := srv.Hub().Subscribe(eventCtx, false)
+
 	rr := doJSONRequest(t, srv, http.MethodPost,
 		"/api/v1/pulls/github/acme/widget/7/merge/deferred",
 		json.RawMessage(`{"method":"squash","commit_title":"Merge title","commit_message":"Merge body","expected_head_sha":"reviewed-sha"}`),
 	)
 	require.Equal(http.StatusAccepted, rr.Code, rr.Body.String())
 
+	completed := waitForDeferredMergeCompleted(t, events)
+	assert.Equal("queued", completed.Status, completed.Error)
+	assert.False(completed.Merged)
+
 	fixture.upstream.mu.Lock()
 	enables := len(fixture.upstream.autoMergeRequests)
 	fixture.upstream.mu.Unlock()
-	require.Equal(1, enables, "the queue takes GitHub auto-merge")
-	require.Empty(fixture.upstream.requests(), "Forge sends no merge of its own")
+	assert.Zero(enables, "GitHub rejects auto-merge when the repository setting is off")
+	requests := fixture.upstream.requests()
+	require.Len(requests, 2)
+	assert.Contains(requests[0].Body, `"merge_action":"merge_queue"`)
 	queue, err := fixture.database.GetMergeQueueState(t.Context(), fixture.repoID, 7)
 	require.NoError(err)
 	require.NotNil(queue)
-	require.True(queue.Enabled)
+	assert.True(queue.Enabled)
+	assert.True(queue.Queued)
 }
 
 // cancelQueueFixture is pull request 7 with GitHub auto-merge on and a kept

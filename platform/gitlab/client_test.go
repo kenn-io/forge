@@ -829,6 +829,35 @@ func TestPreviewNamespacePropagatesPauseAfterFirstPage(t *testing.T) {
 	}
 }
 
+func TestPreviewNamespacePropagatesZeroWaitRateLimitAfterFirstPage(t *testing.T) {
+	for _, user := range []bool{false, true} {
+		t.Run(fmt.Sprintf("user=%t", user), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if user && strings.Contains(r.URL.Path, "/groups/") {
+					http.NotFound(w, r)
+					return
+				}
+				if r.URL.Query().Get("page") == "2" {
+					w.Header().Set("Retry-After", "0")
+					http.Error(w, "rate limited", http.StatusTooManyRequests)
+					return
+				}
+				w.Header().Set("X-Next-Page", "2")
+				writeJSON(w, `[{"id":1,"path":"one","path_with_namespace":"group/one"}]`)
+			}))
+			defer server.Close()
+			tracker := &ratelimit.RateTracker{}
+			transport := ghsync.WrapGitLabSyncBudgetTransport(http.DefaultTransport, nil, tracker)
+			client := newTestClient(t, server.URL, WithTransport(transport))
+			ctx := ghsync.WithBackgroundDiscovery(t.Context())
+			_, err := client.ListRepositories(ctx, "group", platform.RepositoryListOptions{Limit: 10})
+			require.ErrorIs(t, err, platform.ErrRateLimited)
+			require.NotErrorIs(t, err, platform.ErrBackgroundPaused)
+			require.True(t, tracker.PausedUntil().IsZero())
+		})
+	}
+}
+
 func TestReadClientFetchesMergeRequestsIssuesEventsReleasesTagsAndPipelines(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

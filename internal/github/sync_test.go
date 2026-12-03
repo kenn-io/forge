@@ -16050,7 +16050,7 @@ func TestSyncRepoSkipsRemovedUpstreamPeriodicCandidates(t *testing.T) {
 
 	require.NoError(syncer.fetchAndUpdateClosed(ctx, repo, repoID, 7, false))
 	require.NoError(syncer.fetchAndUpdateClosedIssue(ctx, repo, repoID, 8))
-	changed, err := syncer.backfillMergedActorEvent(ctx, repo, repoID, 9)
+	changed, _, err := syncer.backfillMergedActorEvent(ctx, repo, repoID, 9)
 	require.NoError(err)
 	require.False(changed)
 	require.NoError(syncer.syncRepo(ctx, repo))
@@ -22850,6 +22850,106 @@ func TestReconcileMergedActorEventsSweepsPastPersistentlyMissingActors(t *testin
 	}
 }
 
+func TestReconcileMergedActorEventsReadsUnnamedMergerOnce(t *testing.T) {
+	require := require.New(t)
+	ctx := t.Context()
+	d := openTestDB(t)
+	now := time.Date(2024, 6, 5, 12, 0, 0, 0, time.UTC)
+	clock := now.Add(time.Hour)
+	repoID, err := reposeed.Seed(ctx, d, verifiedGitHubRepoIdentity("github.com", "owner", "repo"))
+	require.NoError(err)
+	const merged = 100
+	for number := 1; number <= merged; number++ {
+		pr := buildOpenPR(number, now)
+		normalized, err := NormalizePR(repoID, pr)
+		require.NoError(err)
+		_, err = d.UpsertMergeRequest(ctx, normalized)
+		require.NoError(err)
+		at := now.Add(time.Duration(number) * time.Minute)
+		require.NoError(d.UpdateMRState(ctx, repoID, number, "merged", &at, &at))
+	}
+	calls := make(map[int]int)
+	mc := &mockClient{getPullRequestFn: func(_ context.Context, _, _ string, number int) (*gh.PullRequest, error) {
+		calls[number]++
+		if number == 1 && calls[number] == 1 {
+			return nil, errors.New("provider unavailable")
+		}
+		pr := buildOpenPR(number, now)
+		isMerged := true
+		at := now.Add(time.Duration(number) * time.Minute)
+		pr.State = new("closed")
+		pr.Merged = &isMerged
+		pr.MergedAt = makeTimestamp(at)
+		pr.ClosedAt = makeTimestamp(at)
+		return pr, nil
+	}}
+	syncer := NewSyncer(map[string]Client{"github.com": mc}, d, nil,
+		[]RepoRef{{Owner: "owner", Name: "repo", PlatformHost: "github.com"}}, time.Minute, nil, nil)
+	syncer.SetClock(func() time.Time { return clock })
+	repo := RepoRef{Owner: "owner", Name: "repo", PlatformHost: "github.com"}
+	for range 24 * 12 {
+		syncer.reconcileMergedActorEvents(ctx, repo, repoID)
+		clock = clock.Add(5 * time.Minute)
+	}
+	for number := 1; number <= merged; number++ {
+		want := 1
+		if number == 1 {
+			want = 2
+		}
+		require.Equal(want, calls[number], "MR #%d", number)
+	}
+}
+
+func TestReconcileMergedActorEventsRetriesLocallySkippedMR(t *testing.T) {
+	require := require.New(t)
+	ctx := t.Context()
+	d := openTestDB(t)
+	now := time.Date(2024, 6, 5, 12, 0, 0, 0, time.UTC)
+	clock := now.Add(time.Hour)
+	repoID, err := reposeed.Seed(ctx, d, verifiedGitHubRepoIdentity("github.com", "owner", "repo"))
+	require.NoError(err)
+	for _, number := range []int{2, 3} {
+		pr := buildOpenPR(number, now)
+		normalized, err := NormalizePR(repoID, pr)
+		require.NoError(err)
+		_, err = d.UpsertMergeRequest(ctx, normalized)
+		require.NoError(err)
+		at := now.Add(time.Duration(number) * time.Minute)
+		require.NoError(d.UpdateMRState(ctx, repoID, number, "merged", &at, &at))
+	}
+	calls := make(map[int]int)
+	mc := &mockClient{getPullRequestFn: func(_ context.Context, _, _ string, number int) (*gh.PullRequest, error) {
+		calls[number]++
+		if number == 3 {
+			_, err := d.WriteDB().ExecContext(ctx, `
+				INSERT INTO forge_archive_items (repo_id, item_type, item_number, provider_item_id,
+					provider_created_at, provider_updated_at, lifecycle_state)
+				VALUES (?, ?, 2, '2', ?, ?, 'removed_upstream')`, repoID, db.ArchiveItemTypeMergeRequest, now, now)
+			require.NoError(err)
+		}
+		pr := buildOpenPR(number, now)
+		merged := true
+		at := now.Add(time.Duration(number) * time.Minute)
+		pr.State = new("closed")
+		pr.Merged = &merged
+		pr.MergedAt = makeTimestamp(at)
+		pr.ClosedAt = makeTimestamp(at)
+		return pr, nil
+	}}
+	syncer := NewSyncer(map[string]Client{"github.com": mc}, d, nil,
+		[]RepoRef{{Owner: "owner", Name: "repo", PlatformHost: "github.com"}}, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	syncer.SetClock(func() time.Time { return clock })
+	repo := RepoRef{Owner: "owner", Name: "repo", PlatformHost: "github.com"}
+	syncer.reconcileMergedActorEvents(ctx, repo, repoID)
+	require.Equal(0, calls[2])
+	_, err = d.WriteDB().ExecContext(ctx, `DELETE FROM forge_archive_items WHERE repo_id = ? AND item_type = ? AND item_number = 2`, repoID, db.ArchiveItemTypeMergeRequest)
+	require.NoError(err)
+	clock = clock.Add(time.Hour)
+	syncer.reconcileMergedActorEvents(ctx, repo, repoID)
+	require.Equal(1, calls[2], "restored MR must be fetched")
+}
+
 func TestReconcileMergedActorEventsCoolsDownAfterSweepExhaustion(t *testing.T) {
 	require := require.New(t)
 	ctx := t.Context()
@@ -22874,6 +22974,9 @@ func TestReconcileMergedActorEventsCoolsDownAfterSweepExhaustion(t *testing.T) {
 		_ context.Context, _, _ string, _ int,
 	) (*gh.PullRequest, error) {
 		providerCalls++
+		if providerCalls == 1 {
+			return nil, errors.New("provider unavailable")
+		}
 		merged := true
 		pr.State = new("closed")
 		pr.Merged = &merged

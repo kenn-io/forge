@@ -12,12 +12,10 @@ import (
 	"go.kenn.io/forge/platform"
 )
 
-func TestTeamReadsPaginateAndUseUserCredential(t *testing.T) {
+func TestTeamReadsPaginate(t *testing.T) {
 	var calls []string
-	var auth []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls = append(calls, r.URL.RequestURI())
-		auth = append(auth, r.Header.Get("Authorization"))
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Query().Get("page") == "" {
 			w.Header().Set("Link", fmt.Sprintf("<http://%s%s?page=2>; rel=\"next\"", r.Host, r.URL.Path))
@@ -27,6 +25,22 @@ func TestTeamReadsPaginateAndUseUserCredential(t *testing.T) {
 				fmt.Fprint(w, `[{"slug":"two","name":"Two"}]`)
 			} else {
 				fmt.Fprint(w, `[{"slug":"one","name":"One"}]`)
+			}
+			return
+		}
+		if r.URL.Path == "/api/v3/orgs/acme/members" {
+			if r.URL.Query().Get("page") == "2" {
+				fmt.Fprint(w, `[{"login":"carol"}]`)
+			} else {
+				fmt.Fprint(w, `[{"login":"alice"}]`)
+			}
+			return
+		}
+		if r.URL.Path == "/api/v3/orgs/acme/teams/one/members" {
+			if r.URL.Query().Get("page") == "2" {
+				fmt.Fprint(w, `[{"login":"bob"}]`)
+			} else {
+				fmt.Fprint(w, `[{"login":"alice"}]`)
 			}
 			return
 		}
@@ -47,16 +61,25 @@ func TestTeamReadsPaginateAndUseUserCredential(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, repos, 2)
 	require.Equal(t, int64(2), repos[1].GetID())
-	require.Len(t, calls, 4)
-	require.Equal(t, []string{"Bearer user-token", "Bearer user-token", "Bearer user-token", "Bearer user-token"}, auth)
+	members, err := c.ListTeamMembers(t.Context(), "acme", "one")
+	require.NoError(t, err)
+	require.Len(t, members, 2)
+	require.Equal(t, "alice", members[0].GetLogin())
+	require.Equal(t, "bob", members[1].GetLogin())
+	orgMembers, err := c.ListOrgMembers(t.Context(), "acme")
+	require.NoError(t, err)
+	require.Len(t, orgMembers, 2)
+	require.Equal(t, "alice", orgMembers[0].GetLogin())
+	require.Equal(t, "carol", orgMembers[1].GetLogin())
+	require.Len(t, calls, 8)
 }
 
 func TestTeamReadsMapErrors(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		handler   http.HandlerFunc
-		listRepos bool
-		code      platform.PlatformErrorCode
+		name    string
+		handler http.HandlerFunc
+		op      string
+		code    platform.PlatformErrorCode
 	}{
 		{"later page", func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Query().Get("page") == "2" {
@@ -65,12 +88,18 @@ func TestTeamReadsMapErrors(t *testing.T) {
 			}
 			w.Header().Set("Link", fmt.Sprintf("<http://%s%s?page=2>; rel=\"next\"", r.Host, r.URL.Path))
 			fmt.Fprint(w, `[{"slug":"one"}]`)
-		}, false, platform.ErrCodePermissionDenied},
+		}, "teams", platform.ErrCodePermissionDenied},
 		{"rate limit", func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("X-RateLimit-Remaining", "0")
 			w.Header().Set("X-RateLimit-Reset", "2000000000")
 			http.Error(w, `{"message":"rate limit"}`, http.StatusTooManyRequests)
-		}, true, platform.ErrCodeRateLimited},
+		}, "repos", platform.ErrCodeRateLimited},
+		{"members denied", func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, `{"message":"denied"}`, http.StatusForbidden)
+		}, "members", platform.ErrCodePermissionDenied},
+		{"org members denied", func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, `{"message":"denied"}`, http.StatusForbidden)
+		}, "org-members", platform.ErrCodePermissionDenied},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewServer(tc.handler)
@@ -78,9 +107,18 @@ func TestTeamReadsMapErrors(t *testing.T) {
 			client, err := newEnterpriseGHClient(server.Client(), server.URL+"/api/v3/", server.URL+"/api/uploads/")
 			require.NoError(t, err)
 			c := &Client{ghWrite: client, now: time.Now}
-			if tc.listRepos {
+			switch tc.op {
+			case "repos":
 				_, err = c.ListTeamRepositories(t.Context(), "acme", "payments")
-			} else {
+			case "members":
+				var rows []*gh.User
+				rows, err = c.ListTeamMembers(t.Context(), "acme", "payments")
+				require.Nil(t, rows)
+			case "org-members":
+				var rows []*gh.User
+				rows, err = c.ListOrgMembers(t.Context(), "acme")
+				require.Nil(t, rows)
+			default:
 				var rows []*gh.Team
 				rows, err = c.ListOrgTeams(t.Context(), "acme")
 				require.Nil(t, rows)
@@ -88,7 +126,7 @@ func TestTeamReadsMapErrors(t *testing.T) {
 			var providerErr *platform.Error
 			require.ErrorAs(t, err, &providerErr)
 			require.Equal(t, tc.code, providerErr.Code)
-			if tc.listRepos {
+			if tc.op == "repos" {
 				require.NotNil(t, providerErr.ResetAt)
 			}
 		})

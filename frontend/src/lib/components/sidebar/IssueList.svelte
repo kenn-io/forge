@@ -1,5 +1,9 @@
 <script lang="ts">
   import QuerySearchInput from "../shared/QuerySearchInput.svelte";
+  import ListLoadErrorBanner from "../shared/ListLoadErrorBanner.svelte";
+  import SearchTeamStatus from "../shared/SearchTeamStatus.svelte";
+  import { syncSearchTeamMembers } from "../../stores/github-team-members.svelte.js";
+  import { parseSearchQuery } from "../../utils/search-query.js";
   import { Effect } from "effect";
   import { pollWhileVisible } from "../../effect/poll-while-visible.js";
   import { onDestroy, untrack } from "svelte";
@@ -56,6 +60,9 @@
 
   let searchInput = $state(issues.getIssueSearchQuery() ?? "");
   let searchExecution: AppExecution<void, never> | null = null;
+  const listError = $derived(issues.getIssuesError());
+  const includedSearchTeams = $derived(parseSearchQuery(issues.getIssueSearchQuery() ?? "").includeTeams);
+  $effect(() => syncSearchTeamMembers(runtime, includedSearchTeams, { refreshTrigger: issues.getRefreshRevision() }));
   const repoLabelFormatter = $derived(
     createRepoLabelFormatter(
       issues.getIssues().map((issue) => ({
@@ -358,6 +365,11 @@
 
   {#if issues.getIssueFilterState() !== "open"}
     <p class="state-note">Showing items closed after kenn-forge began tracking them</p>
+  {/if}
+  {#if listError !== null && issues.getIssues().length > 0}
+    <ListLoadErrorBanner error={listError} />
+  {:else if listError === null && includedSearchTeams.length > 0}
+    <SearchTeamStatus teams={includedSearchTeams} banner />
   {/if}
   <ScrollBox class="list-body" label="Issues" bind:viewport={listViewport}>
     {#if settings.isSettingsLoaded() && !settings.hasConfiguredRepos()}

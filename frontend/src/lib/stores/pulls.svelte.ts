@@ -293,6 +293,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
   let loading = $state(false);
   let listCapped = $state(false);
   let storeError = $state<string | null>(null);
+  let refreshRevision = $state(0);
   let attributeFilters = $state<PullAttributeFilter[]>(persistedFilters.attributes);
   let labelFilters = $state.raw<LabelFilters>(persistedFilters.labels);
   let filterStarred = $state(persistedFilters.starred);
@@ -814,6 +815,8 @@ export function createPullsStore(opts: PullsStoreOptions) {
           ?.split(",")
           .some((attribute) => attribute === "has_workspace" || attribute === "no_workspace") ??
           false));
+    storeError = null;
+    refreshRevision += 1;
     paging.apply(query, params);
   }
 
@@ -842,7 +845,6 @@ export function createPullsStore(opts: PullsStoreOptions) {
     );
     return Effect.sync(() => {
       loading = true;
-      storeError = null;
     }).pipe(
       Effect.andThen(
         Effect.gen(function* () {
@@ -917,6 +919,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
     isLoadingMore,
     getMoreRows: () => paging,
     getError,
+    getRefreshRevision: () => refreshRevision,
     getSelectedPR,
     pullsByRepo,
     getAttributeFilters,

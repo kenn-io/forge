@@ -17,6 +17,7 @@ import { navigate } from "../stores/router.svelte.js";
 import { createGroupingStore } from "../stores/grouping.svelte.js";
 import { createSettingsStore } from "../stores/settings.svelte.js";
 import { createWorklistsStore } from "../stores/worklists.svelte.js";
+import { clearGitHubTeamMembersCache } from "../stores/github-team-members.svelte.js";
 
 vi.mock("../components/detail/PullDetailPane.svelte", async () => ({
   default: (await import("./WorklistViewTestPullDetailPane.svelte")).default,
@@ -1060,6 +1061,44 @@ describe("WorklistView", () => {
     expect(rowTitles()).toEqual(["Mirror host stub PR"]);
     expect(search().value).toBe("!theme");
     expect(screen.getByRole("button", { name: /changed since$/ }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("waits for a pending @org/team lookup before selecting an item after switching worklists", async () => {
+    clearGitHubTeamMembersCache();
+    const listFour = worklistResponse(4, "Stale issues");
+    listFour.items[0] = {
+      ...listFour.items[0]!,
+      pull: { ...listFour.items[0]!.pull!, Author: "alice" },
+    };
+    server.lists = [worklistResponse(5, "Review queue"), listFour];
+
+    let releaseMembers: (() => void) | undefined;
+    const membersRoute: MockRouteOverride = (request) => {
+      if (request.method === "GET" && request.url.pathname === "/api/v1/repos/github-teams/payments/members") {
+        return jsonResponse({ members: [{ platform_host: "github.com", login: "alice" }] });
+      }
+      return null;
+    };
+
+    renderView("/worklists/5", server, [membersRoute]);
+    await waitFor(() => expect(rowTitles()).toHaveLength(3));
+    releaseMembers = holdRequests((method, path) => method === "GET" && path.includes("/repos/github-teams/"));
+
+    const search = screen.getByRole<HTMLInputElement>("searchbox", { name: "Filter worklist items" });
+    await fireEvent.input(search, { target: { value: "@acme/payments" } });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Worklist: Review queue" }));
+    await fireEvent.mouseDown(screen.getByRole("option", { name: /^Stale issues/ }));
+
+    // Worklist 4 arrives while team membership is still pending, so no item is selected yet.
+    await waitFor(() => expect(currentPath()).toBe("/worklists/4"));
+    expect(rowTitles()).toEqual([]);
+
+    // Once membership resolves, arrival selection runs and opens the first matching item.
+    releaseMembers();
+    await waitFor(() => expect(currentPath()).toContain("/worklists/4?selected=pr%3A42"));
+    expect(rowTitles()).toEqual(["Add browser regression coverage"]);
+    clearGitHubTeamMembersCache();
   });
 
   it("keeps the changed filter on and visible when a search leaves no changed rows", async () => {

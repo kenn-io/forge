@@ -1050,6 +1050,7 @@ func newServer(
 			},
 			WorkspaceSubjects:             s.workspaceAPI.WorkspaceSubjectSnapshot,
 			ViewerLogins:                  s.authapi.ResolveAuthenticatedViewerLogins,
+			ResolveSearchTeams:            s.repoapi.EnsureSearchTeamsCached,
 			ProviderSource:                pullProviderSource,
 			ProviderWriteGate:             s.providerWriteGate,
 			FleetSelfKey:                  s.fleetAPI.SelfKey,
@@ -1072,6 +1073,7 @@ func newServer(
 			Config:                            streamapi.IssueConfigSnapshot(cfg),
 			WorkspaceSubjects:                 s.workspaceAPI.WorkspaceSubjectSnapshot,
 			ViewerLogins:                      s.authapi.ResolveAuthenticatedViewerLogins,
+			ResolveSearchTeams:                s.repoapi.EnsureSearchTeamsCached,
 			ProviderSource:                    issueProviderSource,
 			FilterRepos:                       s.filterTrackedRepos,
 			RepoOperations:                    s.operationapi.RepoOperations,
@@ -1143,6 +1145,7 @@ func newServer(
 		}
 	}
 	recoveryCtx, cancelRecovery := context.WithTimeout(s.workspaceLifecycleCtx, 30*time.Second)
+	s.repoapi.PruneUnconfiguredGitHubTeamCache(recoveryCtx)
 	if err := s.workspaceAPI.RestoreRuntimeSessions(recoveryCtx); err != nil {
 		slog.Warn("restore runtime tmux sessions", "err", err)
 	}

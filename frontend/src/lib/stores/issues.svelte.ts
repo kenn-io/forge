@@ -167,6 +167,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
   let listCapped = $state(false);
   const paging = createListPaging();
   let storeError = $state<string | null>(null);
+  let refreshRevision = $state(0);
   let filterStarred = $state(false);
   let labelFilters = $state.raw<LabelFilters>(new Map());
   let involvesMe = $state(readInvolvesMeFilter("issues"));
@@ -508,6 +509,8 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
   function applyPage(query: IssuesParams, result: readonly Issue[], params?: IssuesParams): void {
     issues = reuseUnchanged(issues, result, (item) => item.ID);
     listCapped = query.limit !== undefined && result.length === query.limit;
+    storeError = null;
+    refreshRevision += 1;
     paging.apply(query, params);
   }
 
@@ -526,7 +529,6 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
     );
     return Effect.sync(() => {
       loading = true;
-      storeError = null;
     }).pipe(
       Effect.andThen(
         Effect.gen(function* () {
@@ -2227,6 +2229,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
     isIssueListLoadingMore,
     getMoreRows: () => paging,
     getIssuesError,
+    getRefreshRevision: () => refreshRevision,
     getSelectedIssue,
     getIssueFilterStarred,
     setIssueFilterStarred,

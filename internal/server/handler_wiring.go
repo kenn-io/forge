@@ -233,6 +233,7 @@ func (s *Server) wireHandlers() {
 	s.activityapi.NotificationsEnabled = s.notificationapi.NotificationsEnabled
 	s.activityapi.RepoResponse = s.repoapi.RepoResponse
 	s.activityapi.ResolveAuthenticatedViewerLogins = s.authapi.ResolveAuthenticatedViewerLogins
+	s.activityapi.ResolveSearchTeams = s.repoapi.EnsureSearchTeamsCached
 	s.activityapi.RunBackground = s.streamapi.RunBackground
 	s.activityapi.ToRepoSummaryResponse = s.repoapi.ToRepoSummaryResponse
 	s.activityapi.WorkspaceActivityRepositoryIdentities = s.providerapi.WorkspaceActivityRepositoryIdentities
@@ -252,6 +253,7 @@ func (s *Server) wireHandlers() {
 	s.configreload.RunBackground = s.streamapi.RunBackground
 	s.configreload.ReconcileDeclaredSpokes = s.ReconcileDeclaredSpokes
 	s.configreload.SwapGitHubNativeStackPreferenceLocked = s.syncevents.SwapGitHubNativeStackPreferenceLocked
+	s.configreload.PruneGitHubTeamCache = s.repoapi.PruneUnconfiguredGitHubTeamCache
 	s.configreload.UpdateExternalContext = func(sources []config.ExternalContextSource) {
 		if s.externalContext != nil {
 			s.externalContext.Update(sources)

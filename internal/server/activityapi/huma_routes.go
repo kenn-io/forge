@@ -16,6 +16,7 @@ import (
 	"uuid"
 
 	"github.com/danielgtaylor/huma/v2"
+	"go.kenn.io/forge/internal/apiclient/generated"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/federationauth"
 	"go.kenn.io/forge/internal/fleet"
@@ -918,6 +919,13 @@ func (s *Handlers) prepareLocalActivityWorkspaceSnapshot(
 				slog.Error("apply hub state to workspace subjects failed", "err", err)
 				return nil, httpapi.Internal("list workspace activity failed")
 			}
+			if err := s.filterWorkspaceSubjectsBySearchTeams(ctx, &snapshot, db.ParseSearchQuery(input.Search)); err != nil {
+				if _, ok := errors.AsType[*httpapi.ProblemError](err); ok {
+					return nil, err
+				}
+				slog.Error("filter workspace subjects by search teams failed", "err", err)
+				return nil, httpapi.Internal("list workspace activity failed")
+			}
 		}
 		opts, err = localWorkspaceActivityOptions(input, (*s.Now)())
 		if err != nil {
@@ -1141,6 +1149,11 @@ func (s *Handlers) listActivityRouteCore(ctx context.Context, input *itemapi.Lis
 		}
 		opts.ViewerLogins = viewerLogins
 		opts.ViewerUninvolved = input.NotInvolvesMe
+	}
+	if input.Search != "" && s.ResolveSearchTeams != nil {
+		if err := s.ResolveSearchTeams(ctx, input.Search); err != nil {
+			return nil, err
+		}
 	}
 
 	if input.Since != "" {
@@ -1570,6 +1583,69 @@ func (s *Handlers) filterWorkspaceSubjectsByAssignment(
 		}
 	}
 	return nil
+}
+
+// filterWorkspaceSubjectsBySearchTeams filters local workspace subjects on a
+// spoke against the hub's cached GitHub team and organization member rosters,
+// independently of activity pagination and recency windows.
+func (s *Handlers) filterWorkspaceSubjectsBySearchTeams(
+	ctx context.Context, snapshot *workspaceapi.WorkspaceSubjectSnapshot, query db.SearchQuery,
+) error {
+	teams := query.Teams()
+	if len(teams) == 0 || len(snapshot.Subjects) == 0 || (*s.ProviderSource) == nil {
+		return nil
+	}
+	rosters := make(map[db.SearchTeam][]generated.GithubTeamMember, len(teams))
+	for _, team := range teams {
+		var (
+			members []generated.GithubTeamMember
+			err     error
+		)
+		if team.Slug == "" {
+			members, err = (*s.ProviderSource).ListGitHubOrgMembers(ctx, team.Org)
+		} else {
+			members, err = (*s.ProviderSource).ListGitHubTeamMembers(ctx, team.Org, team.Slug)
+		}
+		if err != nil {
+			return err
+		}
+		rosters[team] = members
+	}
+	filtered := make(map[db.WorkspaceSubjectKey]workspaceapi.SubjectActivity, len(snapshot.Subjects))
+	for key, activity := range snapshot.Subjects {
+		if workspaceSubjectMatchesSearchTeams(activity.Subject, query, rosters) {
+			filtered[key] = activity
+		}
+	}
+	snapshot.Subjects = filtered
+	return nil
+}
+
+func workspaceSubjectMatchesSearchTeams(
+	subject db.WorkspaceSubjectMetadata, query db.SearchQuery, rosters map[db.SearchTeam][]generated.GithubTeamMember,
+) bool {
+	matchesTeam := func(team db.SearchTeam) bool {
+		roster := rosters[team]
+		if team.Slug == "" && len(roster) == 0 {
+			return strings.EqualFold(subject.Author, team.Org)
+		}
+		if !strings.EqualFold(subject.Platform, "github") {
+			return false
+		}
+		for _, member := range roster {
+			if strings.EqualFold(member.PlatformHost, subject.PlatformHost) &&
+				strings.EqualFold(member.Login, subject.Author) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, team := range query.IncludeTeams {
+		if !matchesTeam(team) {
+			return false
+		}
+	}
+	return !slices.ContainsFunc(query.ExcludeTeams, matchesTeam)
 }
 
 func activityRepoIDAllowed(repoID int64, allowed []int64) bool {

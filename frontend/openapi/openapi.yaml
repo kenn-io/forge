@@ -4110,6 +4110,38 @@ components:
         - slug
         - name
       type: object
+    GithubTeamMember:
+      additionalProperties: false
+      properties:
+        login:
+          type: string
+        platform_host:
+          type: string
+      required:
+        - platform_host
+        - login
+      type: object
+    GithubTeamMembersResponse:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - /api/v1/schemas/GithubTeamMembersResponse.json
+          format: uri
+          readOnly: true
+          type: string
+        error:
+          type: string
+        incomplete:
+          type: boolean
+        members:
+          items:
+            $ref: "#/components/schemas/GithubTeamMember"
+          type: array
+      required:
+        - members
+      type: object
     GithubTeamRepo:
       additionalProperties: false
       properties:
@@ -29489,6 +29521,39 @@ paths:
       summary: Bulk add repositories
       tags:
         - Repositories
+  /repos/github-org-members:
+    get:
+      operationId: list-github-org-members
+      parameters:
+        - description: Optional GitHub host. When omitted, resolves across every configured GitHub host containing the organization.
+          explode: false
+          in: query
+          name: platform_host
+          schema:
+            description: Optional GitHub host. When omitted, resolves across every configured GitHub host containing the organization.
+            type: string
+        - explode: false
+          in: query
+          name: org
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GithubTeamMembersResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      summary: List GitHub organization members
+      tags:
+        - Repositories
   /repos/github-teams:
     get:
       operationId: list-github-teams
@@ -29521,6 +29586,44 @@ paths:
                 $ref: "#/components/schemas/ProblemError"
           description: Error
       summary: List GitHub teams
+      tags:
+        - Repositories
+  /repos/github-teams/{slug}/members:
+    get:
+      operationId: list-github-team-members
+      parameters:
+        - description: Optional GitHub host. When omitted, resolves across every configured GitHub host containing the organization.
+          explode: false
+          in: query
+          name: platform_host
+          schema:
+            description: Optional GitHub host. When omitted, resolves across every configured GitHub host containing the organization.
+            type: string
+        - explode: false
+          in: query
+          name: org
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: slug
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GithubTeamMembersResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      summary: List GitHub team members
       tags:
         - Repositories
   /repos/github-teams/{slug}/repositories:

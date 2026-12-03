@@ -50,7 +50,11 @@ import type {
   GetRepoWebUrlParams,
   GetRepoWebUrlPathParameters,
   GithubTeam,
+  GithubTeamMembersResponse,
   GithubTeamRepo,
+  ListGithubOrgMembersParams,
+  ListGithubTeamMembersParams,
+  ListGithubTeamMembersPathParameters,
   ListGithubTeamRepositoriesParams,
   ListGithubTeamRepositoriesPathParameters,
   ListGithubTeamsParams,
@@ -1211,6 +1215,33 @@ export const bulkAddRepos = async (
   });
 };
 
+export const getListGithubOrgMembersUrl = (params: ListGithubOrgMembersParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/repos/github-org-members?${stringifiedParams}` : `/repos/github-org-members`;
+};
+
+/**
+ * @summary List GitHub organization members
+ */
+export const listGithubOrgMembers = async (
+  params: ListGithubOrgMembersParams,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<GithubTeamMembersResponse> => {
+  return orvalFetch<GithubTeamMembersResponse>(getListGithubOrgMembersUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
 export const getListGithubTeamsUrl = (params: ListGithubTeamsParams) => {
   const normalizedParams = new URLSearchParams();
 
@@ -1233,6 +1264,39 @@ export const listGithubTeams = async (
   options?: Parameters<typeof orvalFetch>[1],
 ): Promise<GithubTeam[]> => {
   return orvalFetch<GithubTeam[]>(getListGithubTeamsUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getListGithubTeamMembersUrl = (
+  { slug }: ListGithubTeamMembersPathParameters,
+  params: ListGithubTeamMembersParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/repos/github-teams/${encodeURIComponent(String(slug))}/members?${stringifiedParams}`
+    : `/repos/github-teams/${encodeURIComponent(String(slug))}/members`;
+};
+
+/**
+ * @summary List GitHub team members
+ */
+export const listGithubTeamMembers = async (
+  { slug }: ListGithubTeamMembersPathParameters,
+  params: ListGithubTeamMembersParams,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<GithubTeamMembersResponse> => {
+  return orvalFetch<GithubTeamMembersResponse>(getListGithubTeamMembersUrl({ slug }, params), {
     ...options,
     method: "GET",
   });

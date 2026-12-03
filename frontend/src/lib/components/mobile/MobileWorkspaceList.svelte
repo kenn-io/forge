@@ -2,6 +2,7 @@
   import RepoPrivateIcon from "../shared/RepoPrivateIcon.svelte";
   import { workspaceAuthorOptions, workspaceMatchesAuthor } from "../terminal/workspace-author-filter.js";
   import QuerySearchInput from "../shared/QuerySearchInput.svelte";
+  import SearchTeamStatus from "../shared/SearchTeamStatus.svelte";
   import MobileNavMenu from "./MobileNavMenu.svelte";
   import { copyToClipboard, DiffStats, formatRelativeTime, formatTimestamp, Modal, overlayScrollbars, Spinner, StatusDot, Toggle, Typeahead, type StatusDotStatus } from "@kenn-io/kit-ui";
   import { buildCanonicalProviderItemURL } from "../../utils/item-reference.js";
@@ -21,6 +22,8 @@
   import { loadFleetSnapshot } from "../../api/fleet-snapshot.js";
   import type { HostSummary as GeneratedHostSummary } from "../../api/generated/models/index.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
+  import { getCachedGitHubTeamMembers, syncSearchTeamMembers } from "../../stores/github-team-members.svelte.js";
+  import { parseSearchQuery, searchQueryTeams } from "../../utils/search-query.js";
   import { getStores } from "../../context.js";
   import { eventSourceStream } from "../../browser/event-source.js";
   import { openNewWorkspaceDialog } from "../../stores/new-workspace.svelte.js";
@@ -93,8 +96,15 @@
   let busyActions = $state.raw<ReadonlyMap<string, WorkspaceAction>>(new Map());
 
   const authorOptions = $derived(workspaceAuthorOptions(workspaces));
+  const parsedSearch = $derived(parseSearchQuery(searchQuery));
+  const searchTeams = $derived(searchQueryTeams(parsedSearch));
+  $effect(() => syncSearchTeamMembers(appRuntime, searchTeams, { refreshTrigger: workspaces }));
   const filtered = $derived(
-    workspaces.filter((workspace) => workspaceMatchesAuthor(workspace, author) && workspaceMatchesMobileSearch(workspace, searchQuery)),
+    workspaces.filter(
+      (workspace) =>
+        workspaceMatchesAuthor(workspace, author) &&
+        workspaceMatchesMobileSearch(workspace, searchQuery, getCachedGitHubTeamMembers),
+    ),
   );
   const groups = $derived(groupMobileWorkspaces(filtered, displayOptions.showOrgNames));
   const flat = $derived(
@@ -517,6 +527,7 @@
       ariaLabel="Filter workspaces"
       oninput={(value) => (searchQuery = value)}
     />
+    <SearchTeamStatus teams={searchTeams} excludedTeams={parsedSearch.excludeTeams} />
   </div>
 
   {#if showFleet}

@@ -29,6 +29,10 @@
   import { createRepoLabelFormatter } from "../utils/repo-label.js";
   import RepoTypeahead from "../components/RepoTypeahead.svelte";
   import MobileTriageSearchBar from "../components/mobile/MobileTriageSearchBar.svelte";
+  import ListLoadErrorBanner from "../components/shared/ListLoadErrorBanner.svelte";
+  import SearchTeamStatus from "../components/shared/SearchTeamStatus.svelte";
+  import { syncSearchTeamMembers } from "../stores/github-team-members.svelte.js";
+  import { parseSearchQuery } from "../utils/search-query.js";
   import { getGlobalRepo, setGlobalRepo } from "../stores/filter.svelte.js";
   import {
     mobileListOriginState,
@@ -228,6 +232,15 @@
   const listCapped = $derived(
     listType === "mrs" ? pulls.isListCapped() : issues.isIssueListCapped(),
   );
+  const activeListError = $derived(listType === "mrs" ? prError : issueError);
+  const activeLoadedItems = $derived(listType === "mrs" ? prLoaded : issueLoaded);
+  const activeRefreshRevision = $derived(
+    listType === "mrs" ? pulls.getRefreshRevision() : issues.getRefreshRevision(),
+  );
+  const includedSearchTeams = $derived(
+    parseSearchQuery((listType === "mrs" ? pulls.getSearchQuery() : issues.getIssueSearchQuery()) ?? "").includeTeams,
+  );
+  $effect(() => syncSearchTeamMembers(runtime, includedSearchTeams, { refreshTrigger: activeRefreshRevision }));
 
   // Rows in on-screen order. The list opens items on their own route, so no
   // row is opened here to seed a selection.
@@ -540,6 +553,11 @@
       Showing items closed after tracking began
     </p>
   {/if}
+  {#if activeListError !== null && activeLoadedItems.length > 0}
+    <ListLoadErrorBanner error={activeListError} />
+  {:else if activeListError === null && includedSearchTeams.length > 0}
+    <SearchTeamStatus teams={includedSearchTeams} banner />
+  {/if}
 
   <ScrollBox class="list-body" label="Focus list">
     {#if settings.isSettingsLoaded() && !settings.hasConfiguredRepos()}
@@ -769,7 +787,9 @@
     right: 0;
   }
 
-  :global(.mobile-main) .state-note {
+  :global(.mobile-main) .state-note,
+  :global(.mobile-main) .focus-list > :global(.list-load-error-banner),
+  :global(.mobile-main) .focus-list > :global(.search-team-status--banner) {
     order: 3;
   }
 

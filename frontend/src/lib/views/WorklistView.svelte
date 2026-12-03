@@ -16,6 +16,12 @@
   import DetailPaneLayout from "../components/shared/DetailPaneLayout.svelte";
   import type { TabbedPanelLeaf } from "../components/shared/tabbed-panel-layout.js";
   import WorklistContextStrip from "../components/worklists/WorklistContextStrip.svelte";
+  import {
+    getCachedGitHubTeamMembers,
+    hasPendingGitHubTeamLookup,
+    syncSearchTeamMembers,
+  } from "../stores/github-team-members.svelte.js";
+  import { parseSearchQuery, searchQueryTeams } from "../utils/search-query.js";
   import WorklistRail from "../components/worklists/WorklistRail.svelte";
   import { WorklistDismissal } from "../components/worklists/worklist-dismissal.svelte.js";
   import { lastWorklistId, lastWorklistItemKey, rememberWorklist } from "../components/worklists/worklist-memory.js";
@@ -80,6 +86,10 @@
   // The rail unmounts while another list loads or while collapsed, so the view
   // keeps its search and filters for every list.
   let filters = $state(emptyWorklistFilters());
+  // Keep team/org roster syncing in the view so collapsing the rail never
+  // cancels an in-flight lookup needed for keyboard navigation.
+  const searchTeams = $derived(searchQueryTeams(parseSearchQuery(filters.search)));
+  $effect(() => syncSearchTeamMembers(runtime, searchTeams, { refreshTrigger: loadedWorklist }));
   // Either direction needs the server to mark the items that involve the viewer.
   const involvesMe = $derived(filters.items.includes("involves_me") || filters.items.includes("not_involves_me"));
 
@@ -165,12 +175,18 @@
   });
 
   // Arriving without an item reopens the list's last open item while it is
-  // still a shown row, else its first row.
+  // still a shown row, else its first row. Wait while an active @org/team or
+  // @org mention still awaits its first lookup so arrival selection runs once
+  // membership resolves instead of stopping on an empty list.
   $effect(() => {
     if (!worklist || worklist.id !== selectFirstItemOnArrival) return;
+    if (selected) {
+      selectFirstItemOnArrival = null;
+      return;
+    }
+    if (hasPendingGitHubTeamLookup(searchTeams)) return;
     selectFirstItemOnArrival = null;
-    if (selected) return;
-    const rows = untrack(() => worklistStoredRows(worklist.items, filters));
+    const rows = untrack(() => worklistStoredRows(worklist.items, filters, getCachedGitHubTeamMembers));
     const rememberedKey = untrack(() => lastWorklistItemKey(worklist.id));
     const first = rows.find((item) => worklistItemKey(item) === rememberedKey) ?? rows[0];
     if (first) untrack(() => replaceUrl(buildWorklistRoute(worklist.id, worklistItemSelection(first))));
@@ -214,7 +230,7 @@
   function visibleKeys(list: Worklist): readonly string[] {
     const reported = isSidebarCollapsed ? undefined : visibleOrders.get(list);
     if (reported) return reported;
-    return worklistStoredRows(list.items, filters).map(worklistItemKey);
+    return worklistStoredRows(list.items, filters, getCachedGitHubTeamMembers).map(worklistItemKey);
   }
 
   // An agent rewrite can drop the open item. Move to the item that now takes

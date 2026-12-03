@@ -45,6 +45,7 @@ type Handlers struct {
 	NotificationsEnabled                  func() bool
 	RepoResponse                          func(repo dbpkg.Repo) itemapi.RepoResponse
 	ResolveAuthenticatedViewerLogins      func(ctx context.Context, filters []dbpkg.RepoFilter) ([]dbpkg.RepoViewerLogin, error)
+	ResolveSearchTeams                    func(ctx context.Context, search string) error
 	RunBackground                         func(fn func(ctx context.Context)) bool
 	ToRepoSummaryResponse                 func(summary dbpkg.RepoSummary, defaultPlatformHost string) itemapi.RepoSummaryResponse
 	WorkspaceActivityRepositoryIdentities func(ctx context.Context, snapshot workspaceapi.WorkspaceSubjectSnapshot) (map[int64]platform.RepositoryIdentity, error)

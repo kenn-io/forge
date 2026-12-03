@@ -191,11 +191,12 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 	}
 
 	searchQuery := ParseSearchQuery(opts.Search)
+	searchText := SearchQuery{Include: searchQuery.Include, Exclude: searchQuery.Exclude}
 	searchIdentityCondition := ""
 	searchNamedColumn, searchEmptyColumn := "", ""
 	searchPRColumn, searchBranchColumn := "", ""
 	searchArgsPerTerm := 13
-	if !searchQuery.Empty() {
+	if !searchText.Empty() {
 		searchIdentityCondition = " OR LOWER(search_commit_author) LIKE ?"
 		searchNamedColumn, searchEmptyColumn = ", '' AS search_commit_author", ", ''"
 		searchPRColumn = ", CASE WHEN r.platform = 'github' AND e.event_type = 'commit' THEN " +
@@ -203,7 +204,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 		searchBranchColumn = ", CASE WHEN r.platform = 'github' THEN " + activityBranchCommitIdentitySQL("bc.repo_id", "bc.commit_sha", "CASE WHEN bc.author_name != '' THEN NULLIF(ce.author, '') END", "''") + " ELSE '' END"
 		searchArgsPerTerm++
 	}
-	if cond, condArgs := searchQuery.sqlCondition(
+	if cond, condArgs := searchText.sqlCondition(
 		"(item_type IN ('pr', 'issue') AND LOWER('#' || item_number || ' ' || item_title) LIKE ?) OR "+
 			"LOWER(item_title) LIKE ? OR LOWER(body_preview) LIKE ? OR LOWER(branch_name) LIKE ? OR "+
 			"LOWER(commit_sha) LIKE ? OR LOWER(before_sha) LIKE ? OR LOWER(after_sha) LIKE ? OR "+
@@ -214,6 +215,10 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 	); cond != "" {
 		whereClauses = append(whereClauses, cond)
 		args = append(args, condArgs...)
+	}
+	if teamCond, teamArgs := searchQuery.teamAuthorCondition("unified.platform", "unified.platform_host", "unified.item_author"); teamCond != "" {
+		whereClauses = append(whereClauses, teamCond)
+		args = append(args, teamArgs...)
 	}
 
 	if opts.Author != "" {
@@ -1014,6 +1019,10 @@ func activitySubjectSearchClauses(opts ListActivitySubjectsOpts, args *[]any) ([
 			subjectSearchTerm, 3, lowerLikePattern)
 		clauses = append(clauses, excludeCond)
 		*args = append(*args, excludeArgs...)
+	}
+	if teamCond, teamArgs := searchQuery.teamAuthorCondition("unified.platform", "unified.platform_host", "unified.item_author"); teamCond != "" {
+		clauses = append(clauses, teamCond)
+		*args = append(*args, teamArgs...)
 	}
 	return clauses, nil
 }

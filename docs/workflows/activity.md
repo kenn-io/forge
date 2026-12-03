@@ -50,10 +50,17 @@ names. Other providers keep their existing author names.
 
 Text search matches every word you type. Put `!` or `NOT` before a word to
 exclude it. For example, `fix NOT alice` finds items matching "fix" and hides
-anything matching "alice", including items alice opened. Quote a phrase to keep
-its words together, as in `!"needs review"`. The search box highlights `!` and
-`NOT` when they act as operators. The **PRs**, **Issues**, and **Workspaces**
-search boxes parse queries the same way.
+anything matching "alice", including items alice opened. Type `@org/team`,
+`@org`, or `@user` (including bot logins such as `@dependabot[bot]`) to filter
+by author, or prefix with `!` or `NOT` to exclude those authors. On GitHub,
+`@org/team` and `@org` match cached members across tracked repositories on the
+same GitHub host using your organization user credential (refreshed every 15
+minutes); if your credential is not a member of the organization, GitHub
+returns only its public members. Quote a phrase or literal `@` text to keep it
+as plain text, as in `!"needs review"` or `"@types/node"`. The search box
+highlights `!`, `NOT`, and author mentions when they act as filters. The
+**PRs**, **Issues**, **Workspaces**, and **Worklists** search boxes parse
+queries the same way.
 
 To set your defaults, open **Settings → Activity** and choose a starting time
 range, item and event types, visibility filters, and commit rollup. Forge saves

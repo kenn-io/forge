@@ -11,6 +11,7 @@ import {
   matchesSearchQuery,
   parseSearchQuery,
   type SearchQuery,
+  type SearchTeamRosterLookup,
 } from "../../utils/search-query.js";
 
 export interface WorklistChangeMarker {
@@ -328,12 +329,13 @@ export function worklistItemsMatching(
   items: readonly WorklistItem[],
   stateFilter: WorklistStateFilter,
   filters: WorklistFilters,
+  teamMembers?: SearchTeamRosterLookup,
 ): WorklistItem[] {
   const query = parseSearchQuery(filters.search);
   const searching = !isEmptySearchQuery(query);
   return worklistItemsInState(items, stateFilter).filter(
     (item) =>
-      (!searching || worklistItemMatchesSearch(item, query)) &&
+      (!searching || worklistItemMatchesSearch(item, query, teamMembers)) &&
       worklistItemMatchesFilters(item, filters.items) &&
       matchesLabelFilters(worklistItemLabels(item), filters.labels),
   );
@@ -349,8 +351,12 @@ export function worklistChangedFilterActive(items: readonly WorklistItem[], filt
 }
 
 /** The rail's rows in the stored order, state filter, and filters, as shown with every section expanded. */
-export function worklistStoredRows(items: readonly WorklistItem[], filters: WorklistFilters): WorklistItem[] {
-  const matching = worklistItemsMatching(items, readWorklistStateFilter(), filters);
+export function worklistStoredRows(
+  items: readonly WorklistItem[],
+  filters: WorklistFilters,
+  teamMembers?: SearchTeamRosterLookup,
+): WorklistItem[] {
+  const matching = worklistItemsMatching(items, readWorklistStateFilter(), filters, teamMembers);
   const shown = worklistChangedFilterActive(items, filters) ? matching.filter(worklistItemNotFresh) : matching;
   return readWorklistOrder() === "score"
     ? worklistItemsByScore(shown)
@@ -358,19 +364,36 @@ export function worklistStoredRows(items: readonly WorklistItem[], filters: Work
 }
 
 /** Whether the item matches a rail search, by its title, repository, number, author, labels, or the agent's words. */
-export function worklistItemMatchesSearch(item: WorklistItem, query: SearchQuery): boolean {
+export function worklistItemMatchesSearch(
+  item: WorklistItem,
+  query: SearchQuery,
+  teamMembers?: SearchTeamRosterLookup,
+): boolean {
   const row = item.pull ?? item.issue;
   const repository = `${item.repo.owner}/${item.repo.name}`;
-  return matchesSearchQuery(query, [
-    item.title,
-    repository,
-    `${repository}#${item.number}`,
-    `#${item.number}`,
-    item.section,
-    item.note,
-    item.caveat,
-    row?.Author,
-    item.pull?.AuthorDisplayName,
-    ...(row?.labels ?? []).map((label) => label.name),
-  ]);
+  return matchesSearchQuery(
+    query,
+    [
+      item.title,
+      repository,
+      `${repository}#${item.number}`,
+      `#${item.number}`,
+      item.section,
+      item.note,
+      item.caveat,
+      row?.Author,
+      item.pull?.AuthorDisplayName,
+      ...(row?.labels ?? []).map((label) => label.name),
+    ],
+    teamMembers
+      ? {
+          target: {
+            provider: item.repo.provider,
+            platformHost: resolvedPlatformHost(item.repo.provider, item.repo.platform_host),
+            author: row?.Author,
+          },
+          membersFor: teamMembers,
+        }
+      : undefined,
+  );
 }

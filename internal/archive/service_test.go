@@ -157,7 +157,7 @@ func TestArchiveGitLabMalformedNextLinkBlocksOnlyIssueScan(t *testing.T) {
 	otherStates, err := database.ListArchiveRepoStates(t.Context(), []int64{otherRepoID})
 	require.NoError(t, err)
 	require.True(t, otherStates[0].IssueInventory.Complete())
-	require.Greater(t, otherIssueCalls.Load(), int32(0))
+	require.Positive(t, otherIssueCalls.Load())
 }
 
 func TestArchiveRetryClassifierTreatsAttemptBudgetRefusalAsDeferral(t *testing.T) {

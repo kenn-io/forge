@@ -524,6 +524,14 @@ type hubStackMemberResponse struct {
 func (s *HubProviderSource) ListPulls(
 	ctx context.Context, query pullapi.ListQuery,
 ) ([]pullapi.MergeRequestResponse, error) {
+	return s.listPullsPaged(ctx, query)
+}
+
+// listPullsPaged reads hub pulls in bounded pages, keeping every filter and
+// the initial offset, until the requested limit (or all rows if zero) is met.
+func (s *HubProviderSource) listPullsPaged(
+	ctx context.Context, query pullapi.ListQuery,
+) ([]pullapi.MergeRequestResponse, error) {
 	var rows []pullapi.MergeRequestResponse
 	const pageSize = 200
 	limit := query.Limit

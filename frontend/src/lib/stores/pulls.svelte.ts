@@ -569,16 +569,13 @@ export function createPullsStore(opts: PullsStoreOptions) {
       const { offset: _offset, limit: _limit, ...query } = listQuery(activeListParams);
       const limit = getPulls().filter((pr) => pullRepoKey(pr) === key).length + extra;
       const repo = `${member.repo.provider}|${member.repo.platform_host}/${member.repo.repo_path}`;
-      const workspaceFilter = query.attributes
-        ?.split(",")
-        .some((attribute) => attribute === "has_workspace" || attribute === "no_workspace");
-      return readForNavigation({ ...query, repo, ...(!workspaceFilter && { limit }) }).pipe(
+      return readForNavigation({ ...query, repo, limit }).pipe(
         Effect.map((rows) => {
           // A list that changed during the read makes these rows stale.
           if (listRows !== base || filtersKey(listQuery(activeListParams)) !== filtersKey(query)) return;
           repoReads = new Map(repoReads).set(key, {
             rows: [...rows],
-            complete: workspaceFilter === true || rows.length < limit,
+            complete: rows.length < limit,
           });
         }),
       );

@@ -103,6 +103,7 @@ type Syncer struct {
 	stopCh                   chan struct{}
 	notificationSyncMu       sync.RWMutex
 	notificationSync         NotificationSyncStatus
+	notificationSyncPending  bool
 	// notificationValidators holds the Last-Modified validator of the last
 	// complete notification pass per user identity; guarded by
 	// notificationSyncMu.

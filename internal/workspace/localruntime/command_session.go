@@ -297,8 +297,6 @@ func (m *Manager) commandSessionLaunch(
 		OwnerMarker:      m.tmuxOwnerMarker,
 		LaunchID:         launchID,
 		HideStatus:       m.currentHideTmuxStatus(),
-		TmuxMouse:        m.currentTmuxMouse(),
-		Graphics:         m.currentTmuxGraphics(),
 		CurrentTmuxMouse: m.currentTmuxMouse,
 		CurrentGraphics:  m.currentTmuxGraphics,
 		OptionsMu:        m.tmuxOptionsMu,

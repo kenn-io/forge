@@ -3623,6 +3623,69 @@ func TestRunNotificationSyncFiresCompletionHook(t *testing.T) {
 	assert.Equal(2, calls)
 }
 
+func TestTriggerStartupNotificationSyncRerunsWhenHostArrivesDuringActiveSync(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	ctx := t.Context()
+	d := openTestDB(t)
+
+	startedA := make(chan struct{})
+	releaseA := make(chan struct{})
+	var callsA, callsB atomic.Int32
+	clientA := &mockClient{
+		listNotificationsFn: func(_ context.Context, _ NotificationListOptions) ([]NotificationThread, bool, error) {
+			if callsA.Add(1) == 1 {
+				close(startedA)
+				<-releaseA
+			}
+			return nil, false, nil
+		},
+	}
+	clientB := &mockClient{
+		listNotificationsFn: func(_ context.Context, _ NotificationListOptions) ([]NotificationThread, bool, error) {
+			callsB.Add(1)
+			return nil, false, nil
+		},
+	}
+
+	syncer := NewSyncer(
+		map[string]Client{"github.com": clientA},
+		d,
+		nil,
+		[]RepoRef{
+			{Owner: "acme", Name: "first", PlatformHost: "github.com"},
+			{Owner: "acme", Name: "second", PlatformHost: "ghes.example.test"},
+		},
+		time.Minute,
+		nil,
+		nil,
+	)
+	var completions atomic.Int32
+	syncer.SetOnNotificationSyncComplete(func() { completions.Add(1) })
+	t.Cleanup(syncer.Stop)
+
+	firstDone := make(chan error, 1)
+	go func() {
+		firstDone <- syncer.RunNotificationSync(ctx)
+	}()
+	select {
+	case <-startedA:
+	case <-time.After(5 * time.Second):
+		require.FailNow("initial notification sync did not start")
+	}
+
+	// Register a second GitHub host mid-pass and trigger startup notification sync.
+	require.NoError(syncer.AddProviderHost(platform.KindGitHub, "ghes.example.test", ProviderHostWiring{
+		Providers: registryFromGitHubClients(map[string]Client{"ghes.example.test": clientB}).Providers(),
+	}))
+	require.NoError(syncer.TriggerStartupNotificationSync(ctx))
+
+	close(releaseA)
+	require.NoError(<-firstDone)
+	assert.Equal(int32(2), completions.Load(), "active pass must rerun once after a late host joins")
+	assert.Positive(callsB.Load(), "late-starting host must be polled in the queued follow-up pass")
+}
+
 func TestProcessQueuedNotificationReadsPreservesUpstreamReadOnPreAckRefetch(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)

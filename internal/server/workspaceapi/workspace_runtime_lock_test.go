@@ -3,9 +3,11 @@ package workspaceapi
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
 	"testing"
@@ -236,4 +238,82 @@ func TestHandleRuntimeSessionExitCleansUpNormalAgentExitDuringStartupRecovery(t 
 	assert.False(slices.ContainsFunc(stored, func(row db.WorkspaceRuntimeSession) bool {
 		return row.SessionKey == "live-agent"
 	}), "normal agent exit during startup recovery must forget its stored row")
+}
+
+func TestSubmitAgentMessageAttachesStoredRuntimeDuringStartupRecovery(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake agent helper uses POSIX shell")
+	}
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+	ctx := t.Context()
+	database := dbtest.Open(t)
+	cwd := t.TempDir()
+	ptyRoot := t.TempDir()
+	readyFile := filepath.Join(cwd, "agent-ready")
+	scriptPath := filepath.Join(cwd, "fake-agent.sh")
+	require.NoError(os.WriteFile(scriptPath, []byte(
+		"#!/bin/sh\n(while true; do printf '\\033[?2004h'; sleep 0.02; done) &\n: > "+readyFile+"\nexec cat >/dev/null\n",
+	), 0o755))
+	require.NoError(database.InsertWorkspace(ctx, &db.Workspace{
+		ID: "workspace", Platform: "github", PlatformHost: "github.com",
+		RepoOwner: "acme", RepoName: "widget", ItemType: db.WorkspaceItemTypeAdHoc,
+		ItemKey: db.AdHocWorkspaceItemKey("work/msg"), GitHeadRef: "work/msg",
+		WorkspaceBranch: "work/msg", WorktreePath: cwd, Status: "ready",
+	}))
+
+	targets := []localruntime.LaunchTarget{{
+		Key: "custom-worker", Kind: localruntime.LaunchTargetAgent, Available: true,
+		Command: []string{scriptPath},
+	}}
+	owner := ptyownerruntime.New(&ptyowner.Client{Root: ptyRoot, InProcess: true}, nil)
+	firstRuntime := localruntime.NewManager(localruntime.Options{
+		PtyOwnerRuntime:                owner,
+		Targets:                        targets,
+		DetachSessionsForServerRestart: true,
+		KnownPtyOwnerSessionKeys:       workspacetest.NewManager(t, database, t.TempDir()).RuntimeSessionKeysForWorkspace,
+	})
+	firstHandler := New(Deps{DB: database, Workspaces: workspacetest.NewManager(t, database, t.TempDir()), Runtime: firstRuntime})
+	launched, err := firstHandler.launchWorkspaceRuntimeService(ctx, "workspace", "custom-worker", "", "", nil, "")
+	require.NoError(err)
+	require.Eventually(func() bool {
+		_, statErr := os.Stat(readyFile)
+		return statErr == nil
+	}, 10*time.Second, 10*time.Millisecond, "initial agent process did not start")
+	firstRuntime.Shutdown()
+
+	// Restarted manager has not finished background startup recovery yet, so
+	// ListSessions is empty until explicit message delivery reattaches it.
+	restartedRuntime := localruntime.NewManager(localruntime.Options{
+		PtyOwnerRuntime: owner,
+		Targets:         targets,
+	})
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
+		defer cancel()
+		restartedRuntime.StopWorkspace(cleanupCtx, "workspace")
+		restartedRuntime.Shutdown()
+	})
+	restartedHandler := New(Deps{
+		DB:         database,
+		Workspaces: workspacetest.NewManager(t, database, t.TempDir()),
+		Runtime:    restartedRuntime,
+	})
+	restartedHandler.lifecycleMu.Lock()
+	restartedHandler.startupRestoreDone = make(chan struct{})
+	restartedHandler.lifecycleMu.Unlock()
+
+	var result AgentMessageResult
+	require.Eventually(func() bool {
+		var sendErr error
+		result, sendErr = restartedHandler.SubmitAgentMessageService(ctx, "workspace", launched.Key, "ping")
+		if errors.Is(sendErr, ErrInitialMessageInputModeNotReady) {
+			return false
+		}
+		require.NoError(sendErr, "explicit message send must attach live stored runtime during startup recovery")
+		return true
+	}, 5*time.Second, 20*time.Millisecond, "reattached agent did not become ready for message delivery")
+	assert.Equal("custom-worker", result.TargetKey)
+	assert.NotEmpty(restartedRuntime.ListSessions("workspace"))
 }

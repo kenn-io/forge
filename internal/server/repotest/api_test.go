@@ -858,6 +858,48 @@ func TestAPITriggerSyncRejectsAfterSyncerStops(t *testing.T) {
 	require.Equal(http.StatusServiceUnavailable, rr.Code, rr.Body.String())
 }
 
+func TestAPITriggerSyncRejectsWhileProviderHostStarting(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	database := dbtest.Open(t)
+	syncer := ghclient.NewSyncer(
+		map[string]ghclient.Client{"github.com": &serverfake.MockGH{}},
+		database,
+		nil,
+		[]ghclient.RepoRef{
+			{Platform: platform.KindGitHub, Owner: "acme", Name: "ready", PlatformHost: "github.com"},
+			{Platform: platform.KindGitHub, Owner: "acme", Name: "pending", PlatformHost: "ghes.example.test"},
+		},
+		time.Minute,
+		nil,
+		nil,
+	)
+	t.Cleanup(syncer.Stop)
+	syncer.SetProviderHostOutage(platform.KindGitHub, "ghes.example.test", ghclient.ProviderHostOutage{
+		Reason:   "starting up",
+		Starting: true,
+	})
+
+	srv := server.New(database, syncer, nil, "/", nil, server.ServerOptions{})
+	t.Cleanup(func() { serverfake.GracefulShutdown(t, srv) })
+
+	// Full sync and only_repo targeting the starting host must reject with 503.
+	rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/sync", nil)
+	require.Equal(http.StatusServiceUnavailable, rr.Code, rr.Body.String())
+
+	rr = testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/sync?only_repo=gh|ghes.example.test/acme/pending", nil)
+	require.Equal(http.StatusServiceUnavailable, rr.Code, rr.Body.String())
+
+	// An explicit sync targeting only the already-ready host still succeeds.
+	rr = testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/sync?only_repo=gh|github.com/acme/ready", nil)
+	require.Equal(http.StatusAccepted, rr.Code, rr.Body.String())
+
+	// Once the starting host clears, full sync is accepted again.
+	syncer.ClearProviderHostOutage(platform.KindGitHub, "ghes.example.test")
+	rr = testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/sync", nil)
+	require.Equal(http.StatusAccepted, rr.Code, rr.Body.String())
+}
+
 func TestAPITriggerSyncOnlyRepoRestrictsRun(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	assert := assert.New(t)

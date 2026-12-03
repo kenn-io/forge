@@ -1166,6 +1166,24 @@ func startProviderPlaneBackground(
 	hostRecovery.restartRequired = func(current *config.Config, kind platform.Kind, host string) bool {
 		return srv.ProviderHostRestartRequired(current, string(kind), host)
 	}
+	triggerStartupNotifications := func(runCtx context.Context, kind platform.Kind, host string) {
+		if !startSyncer || !syncer.AutomaticSyncEnabled() {
+			return
+		}
+		notificationsEnabled := false
+		_ = srv.WithConfig(runCtx, func(current *config.Config) error {
+			notificationsEnabled = !current.AirplaneMode && current.NotificationsEnabled()
+			return nil
+		})
+		if !notificationsEnabled {
+			return
+		}
+		backgroundLoops.start(func(notifCtx context.Context) {
+			if err := syncer.TriggerStartupNotificationSync(notifCtx); err != nil && notifCtx.Err() == nil {
+				slog.Warn("startup provider notification sync failed", "platform", kind, "host", host, "err", err)
+			}
+		})
+	}
 	hostRecovery.onStarted = func(runCtx context.Context, kind platform.Kind, host string) {
 		// Mark this host ready for live repository discovery before clearing
 		// the syncer's Starting gate, so wildcard and pinned-ID entries expand
@@ -1180,9 +1198,11 @@ func startProviderPlaneBackground(
 			return
 		}
 		if ensureSyncerStarted(kind, host) {
+			triggerStartupNotifications(runCtx, kind, host)
 			return
 		}
 		syncer.OnStartupHostReady(runCtx, kind, host)
+		triggerStartupNotifications(runCtx, kind, host)
 	}
 
 	attemptDone := make(chan struct{}, len(pendingHosts))

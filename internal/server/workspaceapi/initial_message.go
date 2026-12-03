@@ -165,6 +165,7 @@ func (s *Handler) SubmitInitialMessageService(
 			httpapi.CodeWorkspaceNotFound, "workspace not found", nil,
 		)
 	}
+	s.ensureLiveStoredRuntimeForMessage(ctx, req.WorkspaceID, summary.WorktreePath, req.RuntimeSessionKey)
 	liveTarget := ""
 	for _, runtimeSession := range s.runtime.ListSessions(req.WorkspaceID) {
 		if runtimeSession.Key == req.RuntimeSessionKey &&
@@ -242,6 +243,7 @@ func (s *Handler) submitAgentMessage(
 			return AgentMessageResult{}, err
 		}
 	}
+	s.ensureLiveStoredRuntimeForMessage(ctx, workspaceID, "", runtimeSessionKey)
 	message, messageBytes, err := normalizeAgentMessage(message, s.runtimeSessionKind(workspaceID, runtimeSessionKey))
 	if err != nil {
 		return AgentMessageResult{}, httpapi.Validation("message", err.Error())
@@ -273,6 +275,30 @@ func (s *Handler) submitAgentMessage(
 	return AgentMessageResult{
 		TargetKey: targetKey, MessageBytes: messageBytes, SubmittedAt: s.now().UTC(),
 	}, nil
+}
+
+// ensureLiveStoredRuntimeForMessage reattaches a stored non-ACP runtime on
+// demand when an explicit message send arrives before background startup
+// recovery has finished attaching it.
+func (s *Handler) ensureLiveStoredRuntimeForMessage(
+	ctx context.Context, workspaceID, worktreePath, runtimeSessionKey string,
+) {
+	if s.runtime == nil || s.workspaces == nil || s.startupRestoreFinished() {
+		return
+	}
+	for _, session := range s.runtime.ListSessions(workspaceID) {
+		if session.Key == runtimeSessionKey {
+			return
+		}
+	}
+	if worktreePath == "" {
+		summary, err := s.workspaces.GetSummary(ctx, workspaceID)
+		if err != nil || summary == nil {
+			return
+		}
+		worktreePath = summary.WorktreePath
+	}
+	s.attachWorkspaceStoredRuntimes(ctx, workspaceID, worktreePath, runtimeSessionKey)
 }
 
 // startStoredChatForMessage starts the agent of a stored chat that is not

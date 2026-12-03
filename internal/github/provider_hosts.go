@@ -180,6 +180,20 @@ func (s *Syncer) IsProviderHostStarting(kind platform.Kind, host string) bool {
 	return ok && outage.Starting
 }
 
+// HasStartingProviderHosts reports whether any configured provider host is
+// still running its initial background startup probe or staging sync state.
+func (s *Syncer) HasStartingProviderHosts() bool {
+	if s == nil {
+		return false
+	}
+	for _, outage := range s.hosts().outages {
+		if outage.Starting {
+			return true
+		}
+	}
+	return false
+}
+
 func mergedMap[V any](current, added map[string]V) map[string]V {
 	if len(added) == 0 {
 		return current

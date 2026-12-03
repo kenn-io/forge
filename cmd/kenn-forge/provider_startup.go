@@ -638,15 +638,15 @@ func configuredProviderHostKeys(cfg *config.Config) []string {
 // prepareServeControlPlanes constructs the non-blocking startup control plane
 // for serve. Spokes get lazy Git routing only; standalone/hub daemons get lazy
 // Git routing and an empty provider registry whose configured hosts start in
-// the background after HTTP readiness (except when sync is disabled, which
-// registers lazy non-probing clients directly).
+// the background after HTTP readiness so neither normal startups nor
+// --disable-sync block /healthz on provider network or CLI probes.
 func prepareServeControlPlanes(
 	ctx context.Context,
 	database *db.DB,
 	cfg *config.Config,
 	set *tokenauth.SourceSet,
 	factories map[string]providerFactory,
-	disableSync bool,
+	_ bool,
 ) (serveControlPlanes, error) {
 	if cfg.ExecutionWorker.Enabled {
 		return serveControlPlanes{Git: devbox.NewBrokerClient(cfg.ExecutionWorker.BrokerSocket)}, nil
@@ -658,9 +658,6 @@ func prepareServeControlPlanes(
 	result := serveControlPlanes{Git: gitRoutes}
 	if cfg.Fleet.RoleOrDefault() == config.FleetRoleSpoke {
 		return result, nil
-	}
-	if disableSync {
-		return buildServeControlPlanes(ctx, database, cfg, set, factories, nil, true)
 	}
 	control, err := buildProviderControlPlane(ctx, database, cfg, set, nil, factories, nil)
 	if err != nil {

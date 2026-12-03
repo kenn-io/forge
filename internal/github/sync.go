@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -500,6 +501,12 @@ func (s *Syncer) Start(ctx context.Context) {
 // liveRepoSyncTimes reads the oldest good completion per credential for tracked
 // live repositories, and collects failed and never-synced repositories.
 func (s *Syncer) liveRepoSyncTimes(ctx context.Context) (map[string]time.Time, []RepoRef) {
+	return s.liveRepoSyncTimesFor(ctx, nil)
+}
+
+func (s *Syncer) liveRepoSyncTimesFor(
+	ctx context.Context, match func(RepoRef) bool,
+) (map[string]time.Time, []RepoRef) {
 	if s.db == nil {
 		return nil, nil
 	}
@@ -508,6 +515,9 @@ func (s *Syncer) liveRepoSyncTimes(ctx context.Context) (map[string]time.Time, [
 	now := time.Now().UTC()
 	for _, repo := range s.TrackedRepos() {
 		if repo.Archived {
+			continue
+		}
+		if match != nil && !match(repo) {
 			continue
 		}
 		stored, err := s.db.GetRepoByIdentity(ctx, platformdb.DBRepoIdentity(platformRepoRef(repo)))
@@ -535,6 +545,59 @@ func (s *Syncer) liveRepoSyncTimes(ctx context.Context) (map[string]time.Time, [
 		}
 	}
 	return oldest, retry
+}
+
+// OnStartupHostReady seeds restart sync pacing for a provider host that
+// finished initializing after Start ran, and schedules a cadence-respecting
+// sync pass only when at least one repository on that host is due or needs a
+// startup retry.
+func (s *Syncer) OnStartupHostReady(ctx context.Context, kind platform.Kind, host string) {
+	if !s.SyncEnabled() {
+		return
+	}
+	matchesHost := func(repo RepoRef) bool {
+		repoKind := repo.Platform
+		if repoKind == "" {
+			repoKind = platform.KindGitHub
+		}
+		repoHost := repo.PlatformHost
+		if repoHost == "" {
+			repoHost = platform.DefaultGitHubHost
+		}
+		return repoKind == kind && strings.EqualFold(repoHost, host)
+	}
+	oldest, retry := s.liveRepoSyncTimesFor(ctx, matchesHost)
+	now := time.Now().UTC()
+	due := len(retry) > 0
+
+	s.runMu.Lock()
+	for key, last := range oldest {
+		if _, exists := s.nextSyncAfter[key]; !exists && s.hosts().rateTrackers[key] != nil {
+			s.nextSyncAfter[key] = last.Add(s.interval)
+		}
+	}
+	if !due {
+		for _, repo := range s.TrackedRepos() {
+			if repo.Archived || !matchesHost(repo) {
+				continue
+			}
+			key, err := s.bucketKeyForRepo(repo, false)
+			if err != nil {
+				continue
+			}
+			nextAfter, exists := s.nextSyncAfter[key]
+			if !exists || !nextAfter.After(now) {
+				due = true
+				break
+			}
+		}
+	}
+	s.runMu.Unlock()
+
+	if !due || !s.AutomaticSyncEnabled() {
+		return
+	}
+	s.runOnceWithSlot(ctx, false, nil, nil, retry, false, 0)
 }
 
 // Stop signals the background goroutine to exit. Safe to call

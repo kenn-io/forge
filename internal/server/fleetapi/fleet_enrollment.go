@@ -410,9 +410,11 @@ type RevokedSpokeNotice struct {
 // membership, an active declared spoke missing from fleet.members is
 // restored there, and declared membership whose origin left the list is
 // revoked. CLI-enrolled members at undeclared origins are left alone.
+// On live reloads, outbound revocation notices are sent before local
+// revocation closes any active spoke tunnel so tunnel-only spokes learn
+// immediately.
 func (h *Handler) ReconcileDeclaredSpokes(ctx context.Context) error {
-	notices, err := h.ReconcileDeclaredSpokesLocal(ctx)
-	h.NotifyRevokedDeclaredSpokes(ctx, notices)
+	_, err := h.reconcileDeclaredSpokes(ctx, true)
 	return err
 }
 
@@ -421,6 +423,12 @@ func (h *Handler) ReconcileDeclaredSpokes(ctx context.Context) error {
 // Callers must pass any returned notices to NotifyRevokedDeclaredSpokes to
 // notify removed spokes asynchronously.
 func (h *Handler) ReconcileDeclaredSpokesLocal(ctx context.Context) ([]RevokedSpokeNotice, error) {
+	return h.reconcileDeclaredSpokes(ctx, false)
+}
+
+func (h *Handler) reconcileDeclaredSpokes(
+	ctx context.Context, deliverBeforeRevoke bool,
+) ([]RevokedSpokeNotice, error) {
 	if h.requireHubEnrollmentStore() != nil {
 		return nil, nil
 	}
@@ -449,6 +457,24 @@ func (h *Handler) ReconcileDeclaredSpokesLocal(ctx context.Context) ([]RevokedSp
 		_, declared := fleet.DeclaredSpokeForOrigin(enrollment.SpokeBaseURL)
 		switch {
 		case !declared && enrollment.Declared:
+			if deliverBeforeRevoke {
+				delivered, err := h.requestSpokeEnrollmentRevocation(ctx, enrollment)
+				if err != nil {
+					slog.Warn(
+						"notify spoke of declared membership removal",
+						"node_id", enrollment.NodeID, "err", err,
+					)
+				}
+				if err := h.revokeEnrollmentState(ctx, enrollment, !delivered); err != nil {
+					errs = append(errs, err)
+					continue
+				}
+				slog.Info(
+					"revoke fleet spoke removed from fleet.declared_spokes",
+					"node_id", enrollment.NodeID, "origin", enrollment.SpokeBaseURL,
+				)
+				continue
+			}
 			// Capture the outbound credential before revoking local state so
 			// the spoke is immediately unauthorized while best-effort delivery
 			// runs without holding enrollmentMu or blocking startup.

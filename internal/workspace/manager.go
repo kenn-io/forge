@@ -67,6 +67,9 @@ type Manager struct {
 	retryMu                   sync.Mutex
 	retryQueued               map[string]bool
 	runtimeTmuxMu             sync.Mutex
+	startupReapMu             sync.Mutex
+	startupReapDone           bool
+	startupCreatedTmux        map[string]struct{}
 	issueBranchSlugEnabled    bool
 	summaryCacheMu            sync.RWMutex
 	summaryCache              []WorkspaceSummary
@@ -4198,11 +4201,68 @@ func filterDeletedWorkspaceSummaries(
 	return out
 }
 
+// MarkTmuxSessionCreated records a tmux session name that this daemon process
+// is about to create so background startup orphan reaping never kills a
+// session launched concurrently with startup cleanup. Once startup reaping
+// finishes, calls become a no-op so no memory accumulates.
+func (m *Manager) MarkTmuxSessionCreated(sessionName string) {
+	if sessionName == "" {
+		return
+	}
+	m.startupReapMu.Lock()
+	if !m.startupReapDone {
+		if m.startupCreatedTmux == nil {
+			m.startupCreatedTmux = make(map[string]struct{})
+		}
+		m.startupCreatedTmux[sessionName] = struct{}{}
+	}
+	m.startupReapMu.Unlock()
+}
+
+func (m *Manager) isTmuxSessionCreatedDuringStartup(sessionName string) bool {
+	m.startupReapMu.Lock()
+	_, ok := m.startupCreatedTmux[sessionName]
+	m.startupReapMu.Unlock()
+	return ok
+}
+
+func (m *Manager) finishStartupReap() {
+	m.startupReapMu.Lock()
+	m.startupReapDone = true
+	m.startupCreatedTmux = nil
+	m.startupReapMu.Unlock()
+}
+
 // ReapOrphanTmuxSessions kills kenn-forge-managed tmux sessions that no longer
 // correspond to any durable workspace, host, or project-worktree row. This is
 // a conservative startup cleanup for stale sessions left behind by crashes or
 // previous bugs.
 func (m *Manager) ReapOrphanTmuxSessions(ctx context.Context) error {
+	defer m.finishStartupReap()
+
+	// List tmux sessions before querying SQLite so any session created and
+	// persisted after listing cannot appear as a false orphan, and skip any
+	// session marked by this process during startup even before its DB row
+	// commits.
+	sessions, err := m.listTmuxSessionInfos(ctx)
+	if err != nil {
+		if isTmuxCommandUnavailable(err) {
+			return nil
+		}
+		return err
+	}
+	ownerMarker := m.tmuxOwnerMarker()
+	candidates := make([]tmuxSessionInfo, 0, len(sessions))
+	for _, session := range sessions {
+		if !isForgeOwnedTmuxSessionName(session.name) || session.owner != ownerMarker {
+			continue
+		}
+		candidates = append(candidates, session)
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+
 	workspaces, err := m.db.ListWorkspaces(ctx)
 	if err != nil {
 		return fmt.Errorf("list workspaces: %w", err)
@@ -4242,21 +4302,8 @@ func (m *Manager) ReapOrphanTmuxSessions(ctx context.Context) error {
 		}
 	}
 
-	sessions, err := m.listTmuxSessionInfos(ctx)
-	if err != nil {
-		if isTmuxCommandUnavailable(err) {
-			return nil
-		}
-		return err
-	}
-	for _, session := range sessions {
-		if !isForgeOwnedTmuxSessionName(session.name) {
-			continue
-		}
-		if live[session.name] {
-			continue
-		}
-		if session.owner != m.tmuxOwnerMarker() {
+	for _, session := range candidates {
+		if live[session.name] || m.isTmuxSessionCreatedDuringStartup(session.name) {
 			continue
 		}
 		if err := m.killTmuxSession(ctx, session.name); err != nil &&
@@ -4929,6 +4976,7 @@ func (m *Manager) newTmuxSession(
 			cleanupHandoff()
 		}
 	}()
+	m.MarkTmuxSessionCreated(session)
 	cmd := m.tmuxExec(
 		ctx,
 		"new-session", "-d",

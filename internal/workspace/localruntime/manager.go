@@ -157,6 +157,9 @@ type Options struct {
 	// cleanup can identify kenn-forge-owned runtime sessions that were created
 	// before their durable DB row was written.
 	TmuxOwnerMarker string
+	// OnBeforeCreateTmuxSession runs right before tmux new-session so startup
+	// orphan reaping skips sessions created by this daemon process.
+	OnBeforeCreateTmuxSession func(sessionName string)
 	// WrapAgentSessionsInTmux starts agent targets under tmux when
 	// the tmux launch target is available. Other sessions are started
 	// through PtyOwnerRuntime.
@@ -233,28 +236,29 @@ type Manager struct {
 	exited map[string]SessionInfo
 	// parked holds the ACP chats whose owners parked them while this manager
 	// was attached: not exited, and restorable from their saved sessions.
-	parked            map[string]SessionInfo
-	labelReservations map[string]map[string]int
-	shellCommand      []string
-	tmuxCommand       []string
-	tmuxOwnerMarker   string
-	wrapAgentsInTmux  bool
-	hideTmuxStatus    bool
-	tmuxMouse         bool
-	tmuxGraphics      bool
-	stripEnvVars      []string
-	onSessionExit     func(SessionInfo)
-	ptyOwnerRuntime   ptyownerruntime.Owner
-	knownSessionKeys  func(context.Context, string) ([]string, error)
-	worktreeRoots     []string
-	detachForRestart  bool
-	startLocks        map[string]*sync.Mutex
-	handoffLocks      map[string]*sync.Mutex
-	stoppingWS        map[string]int
-	inflightWS        map[string]int
-	inflightCh        map[string]chan struct{}
-	startWG           sync.WaitGroup
-	closed            bool
+	parked                    map[string]SessionInfo
+	labelReservations         map[string]map[string]int
+	shellCommand              []string
+	tmuxCommand               []string
+	tmuxOwnerMarker           string
+	onBeforeCreateTmuxSession func(sessionName string)
+	wrapAgentsInTmux          bool
+	hideTmuxStatus            bool
+	tmuxMouse                 bool
+	tmuxGraphics              bool
+	stripEnvVars              []string
+	onSessionExit             func(SessionInfo)
+	ptyOwnerRuntime           ptyownerruntime.Owner
+	knownSessionKeys          func(context.Context, string) ([]string, error)
+	worktreeRoots             []string
+	detachForRestart          bool
+	startLocks                map[string]*sync.Mutex
+	handoffLocks              map[string]*sync.Mutex
+	stoppingWS                map[string]int
+	inflightWS                map[string]int
+	inflightCh                map[string]chan struct{}
+	startWG                   sync.WaitGroup
+	closed                    bool
 }
 
 // maxSessionOutputReplay caps how many bytes of recent PTY output
@@ -395,31 +399,32 @@ func NewManager(options Options) *Manager {
 
 		terminalAgentMCPToken: options.TerminalAgentMCPToken,
 
-		targets:           targets,
-		targetsList:       targetsList,
-		sessions:          make(map[string]*session),
-		exited:            make(map[string]SessionInfo),
-		parked:            make(map[string]SessionInfo),
-		labelReservations: make(map[string]map[string]int),
-		shellCommand:      slices.Clone(options.ShellCommand),
-		tmuxCommand:       slices.Clone(options.TmuxCommand),
-		tmuxOwnerMarker:   options.TmuxOwnerMarker,
-		wrapAgentsInTmux:  options.WrapAgentSessionsInTmux,
-		hideTmuxStatus:    options.HideTmuxStatus,
-		tmuxMouse:         options.TmuxMouse,
-		tmuxGraphics:      options.TmuxGraphics,
-		stripEnvVars:      dedupeStrings(options.StripEnvVars),
-		onSessionExit:     options.OnSessionExit,
-		ptyOwnerRuntime:   options.PtyOwnerRuntime,
-		knownSessionKeys:  options.KnownPtyOwnerSessionKeys,
-		worktreeRoots:     dedupeStrings(options.WorktreeRoots),
-		detachForRestart:  options.DetachSessionsForServerRestart,
-		startLocks:        make(map[string]*sync.Mutex),
-		handoffLocks:      make(map[string]*sync.Mutex),
-		stoppingWS:        make(map[string]int),
-		inflightWS:        make(map[string]int),
-		acpImports:        make(map[string]pendingACPImport),
-		inflightCh:        make(map[string]chan struct{}),
+		targets:                   targets,
+		targetsList:               targetsList,
+		sessions:                  make(map[string]*session),
+		exited:                    make(map[string]SessionInfo),
+		parked:                    make(map[string]SessionInfo),
+		labelReservations:         make(map[string]map[string]int),
+		shellCommand:              slices.Clone(options.ShellCommand),
+		tmuxCommand:               slices.Clone(options.TmuxCommand),
+		tmuxOwnerMarker:           options.TmuxOwnerMarker,
+		onBeforeCreateTmuxSession: options.OnBeforeCreateTmuxSession,
+		wrapAgentsInTmux:          options.WrapAgentSessionsInTmux,
+		hideTmuxStatus:            options.HideTmuxStatus,
+		tmuxMouse:                 options.TmuxMouse,
+		tmuxGraphics:              options.TmuxGraphics,
+		stripEnvVars:              dedupeStrings(options.StripEnvVars),
+		onSessionExit:             options.OnSessionExit,
+		ptyOwnerRuntime:           options.PtyOwnerRuntime,
+		knownSessionKeys:          options.KnownPtyOwnerSessionKeys,
+		worktreeRoots:             dedupeStrings(options.WorktreeRoots),
+		detachForRestart:          options.DetachSessionsForServerRestart,
+		startLocks:                make(map[string]*sync.Mutex),
+		handoffLocks:              make(map[string]*sync.Mutex),
+		stoppingWS:                make(map[string]int),
+		inflightWS:                make(map[string]int),
+		acpImports:                make(map[string]pendingACPImport),
+		inflightCh:                make(map[string]chan struct{}),
 	}
 }
 
@@ -1991,6 +1996,7 @@ func (m *Manager) shellLaunchCommand(
 		TmuxMouse:       m.currentTmuxMouse(),
 		Graphics:        m.currentTmuxGraphics(),
 		ConfigureServer: configureServer,
+		OnBeforeCreate:  m.onBeforeCreateTmuxSession,
 	}.prepare(ctx)
 	if err != nil {
 		return launchCommand{}, err
@@ -2245,6 +2251,7 @@ func (m *Manager) launchCommand(
 		TmuxMouse:       m.currentTmuxMouse(),
 		Graphics:        m.currentTmuxGraphics(),
 		ConfigureServer: configureServer,
+		OnBeforeCreate:  m.onBeforeCreateTmuxSession,
 	}.prepare(ctx)
 	if err != nil {
 		return launchCommand{}, err

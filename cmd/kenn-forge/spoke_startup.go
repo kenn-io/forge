@@ -382,6 +382,7 @@ func maintainFederationSpokeActivation(
 	credentials *federationauth.Store,
 	httpClient *http.Client,
 	immediate bool,
+	onLostActivation func(reason string, revoked bool),
 ) {
 	initialDelay := nextSpokeActivationRenewal(enrollments, time.Now().UTC())
 	if immediate {
@@ -403,6 +404,9 @@ func maintainFederationSpokeActivation(
 			if errors.Is(err, errSpokeActivationSuspended) ||
 				errors.Is(err, errSpokeActivationInactive) {
 				slog.Warn("stop fleet spoke activation lease renewal", "err", err)
+				if onLostActivation != nil {
+					onLostActivation(err.Error(), errors.Is(err, errHubRevokedEnrollment))
+				}
 				return
 			}
 			delay = spokeActivationRetryInterval

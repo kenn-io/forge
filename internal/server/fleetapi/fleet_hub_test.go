@@ -744,3 +744,64 @@ func TestOutboundDisabledSpokeIsReachedThroughItsTunnel(t *testing.T) {
 	assert.True(snapshotRead)
 	assert.Zero(direct.Load(), "an outbound-disabled spoke is never dialed directly")
 }
+
+func TestReconcileDeclaredSpokesReloadDeliversOverLiveTunnelBeforeClosing(t *testing.T) {
+	assert := assert.New(t)
+	require := require.New(t)
+
+	var direct atomic.Int32
+	unreachable := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		direct.Add(1)
+		http.Error(w, "the hub cannot reach this spoke directly", http.StatusBadGateway)
+	}))
+	t.Cleanup(unreachable.Close)
+
+	var tunneledDelete atomic.Bool
+	spoke := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete && strings.Contains(r.URL.Path, "/api/v1/fleet/enrollments/") {
+			tunneledDelete.Store(true)
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		http.NotFound(w, r)
+	})
+
+	tunnelCtx, cancelTunnel := context.WithCancel(t.Context())
+	t.Cleanup(cancelTunnel)
+	tunnels := fleettunnel.NewRegistry()
+	hubEnd, spokeEnd := net.Pipe()
+	go func() { _ = fleettunnel.Serve(tunnelCtx, spokeEnd, spoke) }()
+	go func() { _ = tunnels.Serve(tunnelCtx, testMemberNodeID, hubEnd) }()
+	require.Eventually(func() bool { return tunnels.Connected(testMemberNodeID) },
+		5*time.Second, 5*time.Millisecond)
+
+	var streamsCanceled atomic.Bool
+	srv := New(Deps{
+		DB:      dbtest.Open(t),
+		Tunnels: tunnels,
+		CancelEventStreams: func(nodeID string) {
+			if nodeID == testMemberNodeID {
+				streamsCanceled.Store(true)
+				cancelTunnel()
+			}
+		},
+	})
+	configureTestMembers(t, srv, testTLSClient(t, unreachable), config.FleetMember{
+		NodeID: testMemberNodeID, BaseURL: unreachable.URL, OutboundDisabled: true,
+	})
+
+	enrollment, ok := srv.enrollments.EnrollmentForSpoke(testMemberNodeID)
+	require.True(ok)
+	require.NoError(srv.enrollments.MarkDeclared(t.Context(), enrollment.ID))
+	require.NoError(srv.credentials.StoreInbound(testMemberNodeID, "tunneled-inbound-token", federationauth.SpokeToHubScopes()))
+
+	// Reload removes the declared spoke from fleet.declared_spokes while its
+	// tunnel is still open: ReconcileDeclaredSpokes must deliver the DELETE
+	// over the live tunnel before CancelEventStreams closes it.
+	require.NoError(srv.ReconcileDeclaredSpokes(t.Context()))
+	assert.True(tunneledDelete.Load(), "reload revocation must deliver DELETE over the live tunnel before closing it")
+	assert.True(streamsCanceled.Load(), "revocation must still close the spoke's tunnel afterward")
+	assert.Zero(direct.Load(), "outbound-disabled spoke must not be dialed directly")
+	_, stillAuth := srv.credentials.Authenticate("tunneled-inbound-token")
+	assert.False(stillAuth, "confirmed tunneled revocation must drop the narrowed notice credential")
+}

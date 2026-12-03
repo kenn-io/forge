@@ -24,14 +24,15 @@ import (
 )
 
 type declaredSpokeStartup struct {
-	database    *db.DB
-	cfg         *config.Config
-	configPath  string
-	nodeID      string
-	enrollments *federation.Store
-	credentials *federationauth.Store
-	clones      *gitclone.Manager
-	httpClient  *http.Client
+	database          *db.DB
+	cfg               *config.Config
+	configPath        string
+	nodeID            string
+	enrollments       *federation.Store
+	credentials       *federationauth.Store
+	clones            *gitclone.Manager
+	httpClient        *http.Client
+	persistHubBinding func(context.Context, config.FleetHub) error
 }
 
 // prepareFederationSpokeAtStartup runs only the local federation spoke checks
@@ -106,6 +107,9 @@ func runFederationSpokeStartup(
 				return struct{}{}, backoff.Permanent(ctx.Err())
 			}
 			slog.Warn("federation spoke startup deferred; retrying", "err", err)
+			if onUnavailable != nil {
+				onUnavailable(err.Error())
+			}
 			return struct{}{}, err
 		}
 		if result.Active() {
@@ -117,6 +121,9 @@ func runFederationSpokeStartup(
 		}
 		if result.retryable {
 			slog.Warn("federation spoke activation unavailable; retrying", "reason", result.Reason)
+			if onUnavailable != nil {
+				onUnavailable(result.Reason)
+			}
 			return struct{}{}, errors.New(result.Reason)
 		}
 		slog.Warn(
@@ -234,10 +241,17 @@ func enrollDeclaredFederationSpoke(
 			Enrollments: startup.enrollments, Credentials: startup.credentials,
 			NodeID: startup.nodeID, HTTPClient: startup.httpClient,
 			DeclaredSecretDigest: digest,
-			PersistHubBinding: func(_ context.Context, binding config.FleetHub) error {
+			PersistHubBinding: func(persistCtx context.Context, binding config.FleetHub) error {
 				binding.EnrollmentSecretFile = hub.EnrollmentSecretFile
 				previous := cfg.Fleet.Hub
 				cfg.Fleet.Hub = &binding
+				if startup.persistHubBinding != nil {
+					if err := startup.persistHubBinding(persistCtx, binding); err != nil {
+						cfg.Fleet.Hub = previous
+						return err
+					}
+					return nil
+				}
 				if err := cfg.Save(startup.configPath); err != nil {
 					cfg.Fleet.Hub = previous
 					return err

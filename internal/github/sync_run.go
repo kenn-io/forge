@@ -712,6 +712,12 @@ func (s *Syncer) runOnceWithSlot(
 	var deferred []repoWork
 dispatch:
 	for i, r := range repos {
+		if s.IsProviderHostStarting(r.Platform, r.PlatformHost) {
+			results[i].Error = "skipped: provider host starting up"
+			done := completed.Add(1)
+			s.publishMonotonicProgress(state, done)
+			continue
+		}
 		bucket, err := s.bucketKeyForRepo(r, false)
 		if err != nil {
 			s.recordRunError(state, r, err, err.Error())

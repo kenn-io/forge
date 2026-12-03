@@ -157,10 +157,10 @@ func (s *Server) federationPrincipalEnrollmentState(
 	members := append([]config.FleetMember{}, s.cfg.Fleet.Members...)
 	role := s.bootCfgSnapshot.FleetRole
 	var hub *config.FleetHub
-	if s.bootCfgSnapshot.Hub != nil {
+	if nodeID, baseURL, ok := s.bootCfgSnapshot.HubBinding(); ok {
 		hub = &config.FleetHub{
-			NodeID:  s.bootCfgSnapshot.Hub.NodeID,
-			BaseURL: s.bootCfgSnapshot.Hub.BaseURL,
+			NodeID:  nodeID,
+			BaseURL: baseURL,
 		}
 	}
 	s.cfgMu.Unlock()

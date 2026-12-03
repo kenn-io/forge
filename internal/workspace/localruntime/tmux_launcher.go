@@ -188,6 +188,7 @@ type tmuxLauncher struct {
 	TmuxMouse       bool
 	Graphics        bool
 	ConfigureServer bool
+	OnBeforeCreate  func(sessionName string)
 }
 
 type tmuxLaunchResult struct {
@@ -217,6 +218,9 @@ func (l tmuxLauncher) prepare(ctx context.Context) (tmuxLaunchResult, error) {
 			cleanupEnvFile()
 		}
 	}()
+	if l.OnBeforeCreate != nil {
+		l.OnBeforeCreate(l.Session)
+	}
 	if err := l.run(ctx, l.newSessionCommand(paneCommand)); err != nil {
 		if retryErr := l.validateExistingAfterCreateRace(ctx); retryErr == nil {
 			return l.prepareExisting(ctx)

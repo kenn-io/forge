@@ -58,6 +58,11 @@ func (s *HubProviderSource) currentClient() providerplane.Client {
 	return client
 }
 
+// HasClient reports whether a hub provider client is currently bound.
+func (s *HubProviderSource) HasClient() bool {
+	return s.currentClient() != nil
+}
+
 func (s *HubProviderSource) ResolveWorkspaceLaunchSpec(
 	ctx context.Context, request providerplane.WorkspaceLaunchRequest,
 ) (db.WorkspaceLaunchSpec, error) {

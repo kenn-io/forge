@@ -885,6 +885,7 @@ func newServer(
 			),
 			TmuxCommand:                    tmuxCmd,
 			TmuxOwnerMarker:                s.workspaces.TmuxOwnerMarker(),
+			OnBeforeCreateTmuxSession:      s.workspaces.MarkTmuxSessionCreated,
 			WrapAgentSessionsInTmux:        cfg.TmuxAgentSessionsEnabled(),
 			HideTmuxStatus:                 hideTmuxStatus,
 			TmuxGraphics:                   terminalGraphics,
@@ -1235,6 +1236,43 @@ func (s *Server) NotifyRevokedDeclaredSpokes(ctx context.Context, notices []flee
 	s.fleetAPI.NotifyRevokedDeclaredSpokes(ctx, notices)
 }
 
+// PersistFederationHubBinding updates the live server's Fleet.Hub binding and
+// saves config.toml under configReloadMu and cfgMu so a delayed background
+// spoke join never overwrites later settings changes or triggers a spurious
+// restart_required reload event.
+func (s *Server) PersistFederationHubBinding(_ context.Context, binding config.FleetHub) error {
+	if s.cfgPath == "" || s.cfg == nil {
+		return errors.New("server config is unavailable")
+	}
+	s.configReloadMu.Lock()
+	defer s.configReloadMu.Unlock()
+	s.cfgMu.Lock()
+	defer s.cfgMu.Unlock()
+
+	var previousHub *config.FleetHub
+	if s.cfg.Fleet.Hub != nil {
+		copyHub := *s.cfg.Fleet.Hub
+		previousHub = &copyHub
+		if binding.EnrollmentSecretFile == "" {
+			binding.EnrollmentSecretFile = s.cfg.Fleet.Hub.EnrollmentSecretFile
+		}
+	}
+	prevBootNodeID, prevBootBaseURL, hadPrevBoot := s.bootCfgSnapshot.HubBinding()
+	nextHub := binding
+	s.cfg.Fleet.Hub = &nextHub
+	s.bootCfgSnapshot.SetHub(nextHub.NodeID, nextHub.BaseURL)
+	if err := s.cfg.Save(s.cfgPath); err != nil {
+		s.cfg.Fleet.Hub = previousHub
+		if hadPrevBoot {
+			s.bootCfgSnapshot.SetHub(prevBootNodeID, prevBootBaseURL)
+		} else {
+			s.bootCfgSnapshot.ClearHub()
+		}
+		return err
+	}
+	return nil
+}
+
 // ActivateFederationSpoke transitions a spoke that booted in local-only mode to
 // active hub connectivity once background enrollment/activation succeeds.
 func (s *Server) ActivateFederationSpoke(hub config.FleetHub) {
@@ -1263,10 +1301,10 @@ func (s *Server) ActivateFederationSpoke(hub config.FleetHub) {
 		}
 		hubCopy = *s.cfg.Fleet.Hub
 	}
-	s.bootCfgSnapshot = s.bootCfgSnapshot.WithHub(hubCopy.NodeID, hubCopy.BaseURL)
+	s.bootCfgSnapshot.SetHub(hubCopy.NodeID, hubCopy.BaseURL)
 	fleetEnabled := s.cfg != nil && s.cfg.Fleet.Enabled
 	s.configureActiveFederationSpokeLocked(&hubCopy, fleetEnabled)
-	if s.providerSource != nil && s.providerSource.Client != nil {
+	if s.providerSource != nil && s.providerSource.HasClient() && s.workspaceAPI != nil {
 		s.workspaceAPI.SetResolveRepository(s.providerSource.ResolveRepositoryRoute)
 	}
 	s.federationSpokeActive.Store(true)
@@ -1281,6 +1319,39 @@ func (s *Server) ActivateFederationSpoke(hub config.FleetHub) {
 	}
 	if events != nil {
 		s.streamapi.RunWorkspaceDependent(events.Run)
+	}
+}
+
+// DeactivateFederationSpoke transitions an active spoke back to local-only
+// execution when lease renewal detects revocation or suspension, clearing live
+// hub routing and allowing a declared spoke to re-enroll in the same run.
+func (s *Server) DeactivateFederationSpoke(reason string) {
+	if !s.providerRouteSpoke {
+		return
+	}
+	s.cfgMu.Lock()
+	s.federationSpokeActive.Store(false)
+	s.providerProxy.Store(nil)
+	if s.providerSource != nil {
+		s.providerSource.SetClient(nil)
+	}
+	if s.workspaceAPI != nil {
+		s.workspaceAPI.SetResolveRepository(nil)
+	}
+	if s.fleetAPI != nil {
+		s.fleetAPI.SetFederationStatus(false, reason)
+	}
+	lease := s.spokeActivationLease
+	events := s.hubEvents
+	s.spokeActivationLease = nil
+	s.hubEvents = nil
+	s.cfgMu.Unlock()
+
+	if lease != nil {
+		lease.SetEnabled(false)
+	}
+	if events != nil {
+		events.SetEnabled(false)
 	}
 }
 

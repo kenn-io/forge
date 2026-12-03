@@ -188,8 +188,9 @@ type providerHostRecovery struct {
 func (r *providerHostRecovery) markStarting(key string) {
 	kind, host := splitProviderHostKey(key)
 	r.syncer.SetProviderHostOutage(platform.Kind(kind), host, github.ProviderHostOutage{
-		Reason:  "starting up",
-		RetryAt: r.now().UTC(),
+		Reason:   "starting up",
+		RetryAt:  r.now().UTC(),
+		Starting: true,
 	})
 }
 

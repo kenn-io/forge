@@ -6658,6 +6658,49 @@ func TestManagerReapOrphanTmuxSessionsKillsUnknownManagedSessions(t *testing.T) 
 	})
 }
 
+func TestManagerReapOrphanTmuxSessionsSkipsStartupCreatedSession(t *testing.T) {
+	assert := assert.New(t)
+	require := require.New(t)
+
+	dir := t.TempDir()
+	record := filepath.Join(dir, "record")
+	script := filepath.Join(dir, "fake-tmux")
+	d := openTestDB(t)
+	mgr := newTestManager(t, d, t.TempDir())
+	const (
+		preexistingOrphan = "forge-aaaaaaaaaaaaaaaa-0123456789abcdef"
+		concurrentLaunch  = "forge-bbbbbbbbbbbbbbbb-0123456789abcdef"
+	)
+	body := "#!/bin/sh\n" +
+		"TMUX_RECORD=" + shellquote.Join(record) + "\n" +
+		"TMUX_TEST_OWNER_MARKER=" + shellquote.Join(mgr.tmuxOwnerMarker()) + "\n" +
+		`printf '%s\0' "$#" "$@" >> "$TMUX_RECORD"` + "\n" +
+		`for a in "$@"; do` + "\n" +
+		`  if [ "$a" = "list-sessions" ]; then` + "\n" +
+		`    printf '` + preexistingOrphan + `:%s\n' "$TMUX_TEST_OWNER_MARKER"` + "\n" +
+		`    printf '` + concurrentLaunch + `:%s\n' "$TMUX_TEST_OWNER_MARKER"` + "\n" +
+		`    exit 0` + "\n" +
+		`  fi` + "\n" +
+		"done\n" +
+		"exit 0\n"
+	require.NoError(os.WriteFile(script, []byte(body), 0o755))
+	mgr.SetTmuxCommand([]string{script, "wrap"})
+
+	// A session marked as created by this daemon process during startup must
+	// not be killed even if its DB row has not been committed yet.
+	mgr.MarkTmuxSessionCreated(concurrentLaunch)
+	require.NoError(mgr.ReapOrphanTmuxSessions(t.Context()))
+
+	argvs := readRecorderArgv(t, record)
+	require.Len(argvs, 2)
+	assert.Equal([]string{"wrap", "kill-session", "-t", preexistingOrphan}, argvs[1])
+	assert.NotContains(argvs, []string{"wrap", "kill-session", "-t", concurrentLaunch})
+
+	// Once startup reaping finishes, MarkTmuxSessionCreated stops accumulating entries.
+	mgr.MarkTmuxSessionCreated("forge-cccccccccccccccc-0123456789abcdef")
+	assert.False(mgr.isTmuxSessionCreatedDuringStartup("forge-cccccccccccccccc-0123456789abcdef"))
+}
+
 func TestManagerReapOrphanTmuxSessionsKeepsStoredRuntimeSessions(
 	t *testing.T,
 ) {

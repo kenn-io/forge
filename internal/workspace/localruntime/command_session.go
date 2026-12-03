@@ -300,6 +300,7 @@ func (m *Manager) commandSessionLaunch(
 		TmuxMouse:       m.currentTmuxMouse(),
 		Graphics:        m.currentTmuxGraphics(),
 		ConfigureServer: configureServer,
+		OnBeforeCreate:  m.onBeforeCreateTmuxSession,
 	}.prepare(ctx)
 	if err != nil {
 		return launchCommand{}, err

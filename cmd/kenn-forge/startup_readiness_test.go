@@ -25,11 +25,13 @@ import (
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/federation"
 	"go.kenn.io/forge/internal/federationauth"
+	"go.kenn.io/forge/internal/fleet"
 	"go.kenn.io/forge/internal/gitclone"
 	ghclient "go.kenn.io/forge/internal/github"
 	"go.kenn.io/forge/internal/runtimelock"
 	"go.kenn.io/forge/internal/server"
 	"go.kenn.io/forge/internal/server/authapi"
+	"go.kenn.io/forge/internal/server/configreload"
 	"go.kenn.io/forge/internal/stacks"
 	"go.kenn.io/forge/internal/telemetry"
 	"go.kenn.io/forge/internal/testutil/dbtest"
@@ -37,8 +39,21 @@ import (
 	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/internal/testutil/serverfake"
 	"go.kenn.io/forge/internal/testutil/servertest"
+	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
+	giteaclient "go.kenn.io/forge/platform/gitea"
 )
+
+type staticStartupTokenSource struct {
+	key   tokenauth.Key
+	token string
+}
+
+func (s staticStartupTokenSource) Token(context.Context) (string, error) { return s.token, nil }
+func (s staticStartupTokenSource) Invalidate(string)                     {}
+func (s staticStartupTokenSource) Descriptor() tokenauth.Descriptor {
+	return tokenauth.Descriptor{Key: s.key}
+}
 
 func waitForServeHealthz(t *testing.T, port int, runErrCh <-chan error, timeout time.Duration) {
 	t.Helper()
@@ -388,9 +403,10 @@ func TestDeclaredSpokeActivatesLiveInBackgroundAfterHubRecovers(t *testing.T) {
 
 	bgCtx, bgCancel := context.WithCancel(t.Context())
 	bgDone := make(chan struct{})
-	bgCfg := *spoke.cfg
+	bgCfg := configreload.CloneReloadedConfig(spoke.cfg)
 	bgStartup := startupConfig
 	bgStartup.cfg = &bgCfg
+	bgStartup.persistHubBinding = srv.PersistFederationHubBinding
 	go func() {
 		defer close(bgDone)
 		runFederationSpokeStartup(bgCtx, bgStartup, srv.ActivateFederationSpoke, srv.SetFederationSpokeUnavailable)
@@ -399,6 +415,62 @@ func TestDeclaredSpokeActivatesLiveInBackgroundAfterHubRecovers(t *testing.T) {
 		bgCancel()
 		<-bgDone
 	})
+
+	// Wait until at least one failed enrollment attempt runs and verify the
+	// live fleet snapshot surfaces the failure reason rather than staying
+	// stuck on "connecting to fleet hub".
+	readHubError := func() string {
+		snapReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/snapshot?include_peers=true", nil)
+		snapReq.Host = "127.0.0.1:8091"
+		snapReq.Header.Set("Authorization", "Bearer spoke-local")
+		snapRec := httptest.NewRecorder()
+		srv.ServeHTTP(snapRec, snapReq)
+		if snapRec.Code != http.StatusOK {
+			return ""
+		}
+		var snap fleet.Snapshot
+		if err := json.NewDecoder(snapRec.Body).Decode(&snap); err != nil {
+			return ""
+		}
+		for _, host := range snap.Hosts {
+			if host.Error != nil && *host.Error != "" {
+				return *host.Error
+			}
+		}
+		return ""
+	}
+	require.Eventually(func() bool {
+		msg := readHubError()
+		return msg != "" && msg != "connecting to fleet hub"
+	}, 5*time.Second, 25*time.Millisecond, "background retry must surface the actual hub failure reason")
+
+	// Save a live settings update while the hub is still failing; the delayed
+	// declared-spoke join must preserve this setting when persisting Fleet.Hub.
+	getSettingsReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/settings", nil)
+	getSettingsReq.Host = "127.0.0.1:8091"
+	getSettingsReq.Header.Set("Authorization", "Bearer spoke-local")
+	getSettingsRec := httptest.NewRecorder()
+	srv.ServeHTTP(getSettingsRec, getSettingsReq)
+	require.Equal(http.StatusOK, getSettingsRec.Code, getSettingsRec.Body.String())
+	var currentSettings struct {
+		Terminal map[string]any `json:"terminal"`
+	}
+	require.NoError(json.NewDecoder(getSettingsRec.Body).Decode(&currentSettings))
+	require.NotNil(currentSettings.Terminal)
+	currentSettings.Terminal["hide_tmux_status"] = true
+	putBody, err := json.Marshal(map[string]any{"terminal": currentSettings.Terminal})
+	require.NoError(err)
+
+	putReq := httptest.NewRequestWithContext(
+		t.Context(), http.MethodPut, "/api/v1/settings",
+		strings.NewReader(string(putBody)),
+	)
+	putReq.Host = "127.0.0.1:8091"
+	putReq.Header.Set("Authorization", "Bearer spoke-local")
+	putReq.Header.Set("Content-Type", "application/json")
+	putRec := httptest.NewRecorder()
+	srv.ServeHTTP(putRec, putReq)
+	require.Equal(http.StatusOK, putRec.Code, putRec.Body.String())
 
 	// Hub recovers; background spoke startup enrolls, prepares, activates, and
 	// transitions srv to active live without restarting.
@@ -415,6 +487,26 @@ func TestDeclaredSpokeActivatesLiveInBackgroundAfterHubRecovers(t *testing.T) {
 	rec2 := httptest.NewRecorder()
 	srv.ServeHTTP(rec2, req2)
 	assert.Equal(http.StatusOK, rec2.Code, rec2.Body.String())
+
+	savedCfg, err := config.Load(spoke.configPath)
+	require.NoError(err)
+	require.NotNil(savedCfg.Fleet.Hub)
+	assert.Equal(declaredHubID, savedCfg.Fleet.Hub.NodeID)
+	assert.True(savedCfg.Terminal.HideTmuxStatus, "delayed spoke hub persist must not overwrite later settings saves")
+
+	settingsReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/settings", nil)
+	settingsReq.Host = "127.0.0.1:8091"
+	settingsReq.Header.Set("Authorization", "Bearer spoke-local")
+	settingsRec := httptest.NewRecorder()
+	srv.ServeHTTP(settingsRec, settingsReq)
+	require.Equal(http.StatusOK, settingsRec.Code, settingsRec.Body.String())
+	var settingsBody struct {
+		Fleet struct {
+			RestartRequired bool `json:"restart_required"`
+		} `json:"fleet"`
+	}
+	require.NoError(json.NewDecoder(settingsRec.Body).Decode(&settingsBody))
+	assert.False(settingsBody.Fleet.RestartRequired, "persisted hub binding must update boot snapshot without flagging restart_required")
 }
 
 func TestServeHealthzReadyWhileHubRevokedSpokeNotificationBlocks(t *testing.T) {
@@ -505,14 +597,9 @@ state = "active"
 	// removed spoke is still blocked.
 	waitForServeHealthz(t, port, done, 5*time.Second)
 
-	select {
-	case <-revocationHit:
-	case <-time.After(5 * time.Second):
-		require.FailNow("hub did not send background revocation DELETE to removed declared spoke")
-	}
-
-	// Local revocation must already be enforced before the outbound notification
-	// finishes: the narrowed notice credential cannot access normal routes.
+	// Local revocation must already be enforced before switcher.Swap (so the
+	// very first request after /healthz returns 200 OK already sees 403 without
+	// waiting on background outbound delivery).
 	client := &http.Client{Timeout: 5 * time.Second}
 	pullsReq, err := http.NewRequestWithContext(
 		t.Context(), http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/api/v1/pulls", port), nil,
@@ -524,7 +611,13 @@ state = "active"
 	require.NoError(err)
 	_ = pullsResp.Body.Close()
 	assert.Equal(http.StatusForbidden, pullsResp.StatusCode,
-		"removed declared spoke must lose route access locally before outbound revocation confirms")
+		"removed declared spoke must lose route access locally before switcher.Swap")
+
+	select {
+	case <-revocationHit:
+	case <-time.After(5 * time.Second):
+		require.FailNow("hub did not send background revocation DELETE to removed declared spoke")
+	}
 
 	// Once the spoke confirms revocation, the hub drops the narrowed notice
 	// credential in memory and on disk, rejecting subsequent requests with 401.
@@ -717,8 +810,41 @@ name = "widget"
 func TestSetStartupReposDefersArchiveEnsureConfiguredUntilBackgroundSync(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
+	ctx := t.Context()
 	database := dbtest.Open(t)
-	registry, err := platform.NewRegistry()
+
+	// Register a real Gitea provider and seed the repository row so
+	// archive.Service.EnsureConfigured genuinely inserts into forge_archive_repos
+	// when SetReposWithContext runs, proving the assertion cannot pass vacuously.
+	giteaServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":42,"name":"widget","full_name":"acme/widget","owner":{"login":"acme"},"default_branch":"main"}`))
+	}))
+	t.Cleanup(giteaServer.Close)
+	tokenSrc := staticStartupTokenSource{
+		key:   tokenauth.Key{Platform: string(platform.KindGitea), Host: "gitea.example.test"},
+		token: "synthetic-token",
+	}
+	provider, err := giteaclient.NewClient(
+		"gitea.example.test", tokenSrc,
+		giteaclient.WithBaseURL(giteaServer.URL, true),
+		giteaclient.WithTransport(giteaServer.Client().Transport),
+	)
+	require.NoError(err)
+	registry, err := platform.NewRegistry(provider)
+	require.NoError(err)
+
+	ref := ghclient.RepoRef{
+		Platform: platform.KindGitea, PlatformHost: "gitea.example.test",
+		Owner: "acme", Name: "widget", Key: platform.RepositoryIDKey(42),
+	}
+	_, err = reposeed.Seed(ctx, database, db.RepoIdentity{
+		Platform:     string(platform.KindGitea),
+		PlatformHost: "gitea.example.test",
+		Owner:        "acme",
+		Name:         "widget",
+		Key:          platform.RepositoryIDKey(42),
+	})
 	require.NoError(err)
 
 	syncer := ghclient.NewSyncerWithRegistry(registry, database, nil, nil, time.Minute, nil, nil)
@@ -727,10 +853,6 @@ func TestSetStartupReposDefersArchiveEnsureConfiguredUntilBackgroundSync(t *test
 	require.NoError(err)
 	syncer.SetArchiveService(archiveService)
 
-	ref := ghclient.RepoRef{
-		Platform: platform.KindGitHub, PlatformHost: "github.com",
-		Owner: "acme", Name: "widget", Key: platform.RepositoryIDKey(42),
-	}
 	syncer.SetStartupRepos([]ghclient.RepoRef{ref})
 
 	// Startup repos are immediately visible to tracked-repo callers, while
@@ -738,9 +860,280 @@ func TestSetStartupReposDefersArchiveEnsureConfiguredUntilBackgroundSync(t *test
 	assert.Len(syncer.TrackedRepos(), 1)
 	var archiveRows int
 	require.NoError(database.ReadDB().QueryRowContext(
-		t.Context(), "SELECT COUNT(*) FROM forge_archive_repos",
+		ctx, "SELECT COUNT(*) FROM forge_archive_repos",
 	).Scan(&archiveRows))
 	assert.Zero(archiveRows, "SetStartupRepos must not run archive seeding or lifecycle requeue synchronously")
+
+	// Once background host resolution runs SetReposWithContext, archive seeding
+	// populates forge_archive_repos for the same repository.
+	require.NoError(syncer.SetReposWithContext(ctx, []ghclient.RepoRef{ref}, false))
+	require.NoError(database.ReadDB().QueryRowContext(
+		ctx, "SELECT COUNT(*) FROM forge_archive_repos",
+	).Scan(&archiveRows))
+	assert.Equal(1, archiveRows, "SetReposWithContext must seed forge_archive_repos during background startup")
+}
+
+func TestServeHealthzReadyWithDisableSyncWhileGiteaProbeBlocks(t *testing.T) {
+	require := require.New(t)
+
+	versionStarted := make(chan struct{})
+	var versionOnce sync.Once
+	releaseVersion := make(chan struct{})
+	giteaServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/version" {
+			versionOnce.Do(func() { close(versionStarted) })
+			select {
+			case <-releaseVersion:
+			case <-r.Context().Done():
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"version":"1.26.0"}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(giteaServer.Close)
+	t.Cleanup(func() {
+		select {
+		case <-releaseVersion:
+		default:
+			close(releaseVersion)
+		}
+	})
+	t.Setenv("GITEA_DISABLE_SYNC_TEST_TOKEN", "synthetic-gitea-token")
+
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "data")
+	require.NoError(os.MkdirAll(dataDir, 0o700))
+	require.NoError(dbtest.OpenAt(t, filepath.Join(dataDir, "forge.db")).Close())
+	cfgPath := filepath.Join(root, "config.toml")
+	port := reserveFreePort(t)
+	require.NoError(os.WriteFile(cfgPath, fmt.Appendf(nil, `
+host = "127.0.0.1"
+port = %d
+data_dir = %q
+base_path = "/"
+sync_interval = "5m"
+
+[tmux]
+command = ["kenn-forge-no-such-tmux"]
+
+[[platforms]]
+type = "gitea"
+host = "gitea.test"
+base_url = %q
+allow_insecure = true
+token_env = "GITEA_DISABLE_SYNC_TEST_TOKEN"
+
+[[repos]]
+platform = "gitea"
+platform_host = "gitea.test"
+owner = "team"
+name = "service"
+`, port, dataDir, giteaServer.URL), 0o600))
+
+	_, done := startInProcessServe(t, cfgPath, true)
+	waitForServeHealthz(t, port, done, 5*time.Second)
+
+	select {
+	case <-versionStarted:
+	case <-time.After(5 * time.Second):
+		require.FailNow("--disable-sync background Gitea version probe did not start after /healthz")
+	}
+}
+
+func TestActiveSpokeRevokedWhileOfflineDeactivatesAndReenrollsSameStart(t *testing.T) {
+	for _, rotateSecret := range []bool{false, true} {
+		name := "deactivates_when_secret_consumed"
+		if rotateSecret {
+			name = "reenrolls_live_with_rotated_secret"
+		}
+		t.Run(name, func(t *testing.T) {
+			assert := assert.New(t)
+			require := require.New(t)
+
+			spokeListener, spokeHandler := startTLSListener(t)
+			hubSecretPath := newDeclaredSecretFile(t, declaredSecret)
+			hubListener, hubHandler := startTLSListener(t)
+			hubDir := t.TempDir()
+			hubCfg := &config.Config{
+				DataDir: hubDir, BasePath: "/", Host: "127.0.0.1", Port: 8091,
+				Fleet: config.Fleet{
+					Enabled: true, Role: config.FleetRoleHub, BaseURL: hubListener.URL,
+					DeclaredSpokes: []config.FleetDeclaredSpoke{{
+						Name: declaredSpokeName, BaseURL: spokeListener.URL, EnrollmentSecretFile: hubSecretPath,
+					}},
+				},
+			}
+			hubCfg.API.RequireAuth = true
+			hubCfg.Tmux.Command = []string{"kenn-forge-no-such-tmux"}
+			hubCfgPath := filepath.Join(hubDir, "config.toml")
+			require.NoError(hubCfg.Save(hubCfgPath))
+			hubCfg, err := config.Load(hubCfgPath)
+			require.NoError(err)
+			hubEnrollments, err := federation.Open(federation.DefaultStorePath(hubDir), federation.StoreOptions{})
+			require.NoError(err)
+			hubCredentials, err := federationauth.Open(federationauth.DefaultStorePath(hubDir))
+			require.NoError(err)
+			hubDB := dbtest.OpenAt(t, hubCfg.DBPath())
+			hubSyncer := ghclient.NewSyncer(nil, hubDB, nil, nil, time.Minute, nil, nil)
+			t.Cleanup(hubSyncer.Stop)
+			hub := &declaredHub{
+				url: hubListener.URL, configPath: hubCfgPath, client: hubListener.Client(),
+				credentials: hubCredentials, enrollments: hubEnrollments, handler: hubHandler,
+			}
+			hub.server = servertest.NewWithConfig(t, hubDB, hubSyncer, nil, nil, hubCfg, hubCfgPath, server.ServerOptions{
+				DaemonAccess:                       authapi.DaemonAccessOptions{Token: "hub-local", RequireAPIAuth: true},
+				FederationCredentials:              hubCredentials,
+				FederationEnrollments:              hubEnrollments,
+				FederationSpokeID:                  declaredHubID,
+				FederationHTTPClient:               hubListener.Client(),
+				WorktreeDir:                        t.TempDir(),
+				DisableWorkspaceBackgroundMonitors: true,
+				HostCheckAllowLoopbackAnyPort:      true,
+			})
+			hubHandler.server.Store(hub.server)
+
+			spokeSecretPath := newDeclaredSecretFile(t, declaredSecret)
+			spoke := newDeclaredSpokeNode(t, hub, declaredSpokeID, spokeListener.URL, spokeHandler, spokeSecretPath)
+			// Initial enrollment and activation succeeds, leaving an unexpired local lease
+			// while the spoke daemon itself stays offline.
+			initialResult, err := startFederationSpoke(t.Context(), declaredSpokeStartup{
+				database: spoke.database, cfg: spoke.cfg, configPath: spoke.configPath,
+				nodeID: spoke.nodeID, enrollments: spoke.enrollments,
+				credentials: spoke.credentials, httpClient: spoke.client,
+			})
+			require.NoError(err)
+			require.True(initialResult.Active())
+
+			// While the spoke is offline, the hub revokes its enrollment.
+			undeclareAllSpokes(t, hub)
+			require.Eventually(func() bool {
+				return len(liveEnrollmentsAt(hub.enrollments, spoke.url)) == 0
+			}, 5*time.Second, 25*time.Millisecond)
+
+			if rotateSecret {
+				writeDeclaredSecret(t, hubSecretPath, rotatedSecret)
+				writeDeclaredSecret(t, spokeSecretPath, rotatedSecret)
+				hubConfig, loadErr := config.Load(hub.configPath)
+				require.NoError(loadErr)
+				hubConfig.Fleet.DeclaredSpokes = []config.FleetDeclaredSpoke{{
+					Name: declaredSpokeName, BaseURL: spokeListener.URL, EnrollmentSecretFile: hubSecretPath,
+				}}
+				require.NoError(hubConfig.Save(hub.configPath))
+				require.Eventually(func() bool {
+					var declaredCount int
+					_ = hub.server.WithConfig(t.Context(), func(current *config.Config) error {
+						declaredCount = len(current.Fleet.DeclaredSpokes)
+						return nil
+					})
+					return declaredCount == 1
+				}, 5*time.Second, 25*time.Millisecond, "hub must reload rotated declared spoke before spoke restarts")
+			}
+
+			// Spoke restarts with its still-unexpired local lease: prepareFederationSpokeAtStartup
+			// returns active fast-path, and immediate renewal detects revocation.
+			startupCfg, err := config.Load(spoke.configPath)
+			require.NoError(err)
+			startupConfig := declaredSpokeStartup{
+				database: spoke.database, cfg: startupCfg, configPath: spoke.configPath,
+				nodeID: spoke.nodeID, enrollments: spoke.enrollments,
+				credentials: spoke.credentials, httpClient: spoke.client,
+			}
+			initial, needsBg, err := prepareFederationSpokeAtStartup(t.Context(), startupConfig)
+			require.NoError(err)
+			require.True(initial.Active(), "expected active fast path, got state=%s reason=%s", initial.State, initial.Reason)
+			require.False(needsBg)
+
+			bgCtx, bgCancel := context.WithCancel(t.Context())
+			var bgWG sync.WaitGroup
+			t.Cleanup(func() {
+				bgCancel()
+				bgWG.Wait()
+			})
+
+			var srv *server.Server
+			srvReady := make(chan struct{})
+			var immediateRenewal atomic.Bool
+			immediateRenewal.Store(true)
+			bgSpokeCfg := configreload.CloneReloadedConfig(startupCfg)
+			srv = servertest.NewWithConfig(t, spoke.database, nil, nil, nil, startupCfg, spoke.configPath, server.ServerOptions{
+				DaemonAccess:                     authapi.DaemonAccessOptions{Token: "spoke-local", RequireAPIAuth: true},
+				FederationCredentials:            spoke.credentials,
+				FederationEnrollments:            spoke.enrollments,
+				FederationSpokeID:                spoke.nodeID,
+				FederationSpokeActive:            initial.Active(),
+				FederationSpokeUnavailableReason: initial.Reason,
+				FederationHTTPClient:             hub.client,
+				MaintainFederationSpokeActivation: func(leaseCtx context.Context) {
+					select {
+					case <-srvReady:
+					case <-leaseCtx.Done():
+						return
+					}
+					maintainFederationSpokeActivation(
+						leaseCtx, spoke.database, spoke.enrollments, spoke.credentials, spoke.client,
+						immediateRenewal.Swap(false),
+						func(reason string, revoked bool) {
+							srv.DeactivateFederationSpoke(reason)
+							if revoked && declaredSpoke(&bgSpokeCfg) {
+								reenrollCfg := configreload.CloneReloadedConfig(&bgSpokeCfg)
+								reenrollStartup := startupConfig
+								reenrollStartup.cfg = &reenrollCfg
+								reenrollStartup.persistHubBinding = srv.PersistFederationHubBinding
+								bgWG.Go(func() {
+									runFederationSpokeStartup(
+										bgCtx, reenrollStartup,
+										srv.ActivateFederationSpoke, srv.SetFederationSpokeUnavailable,
+									)
+								})
+							}
+						},
+					)
+				},
+				WorktreeDir:                        t.TempDir(),
+				DisableWorkspaceBackgroundMonitors: true,
+				HostCheckAllowLoopbackAnyPort:      true,
+			})
+			spokeHandler.server.Store(srv)
+			close(srvReady)
+
+			callPulls := func() int {
+				req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/pulls", nil)
+				req.Host = "127.0.0.1:8091"
+				req.Header.Set("Authorization", "Bearer spoke-local")
+				rec := httptest.NewRecorder()
+				srv.ServeHTTP(rec, req)
+				return rec.Code
+			}
+
+			if rotateSecret {
+				require.Eventually(func() bool {
+					return len(liveEnrollmentsAt(hub.enrollments, spoke.url)) == 1 && callPulls() == http.StatusOK
+				}, 15*time.Second, 50*time.Millisecond, "revoked declared spoke with rotated secret must re-enroll and reactivate in the same run")
+			} else {
+				require.Eventually(func() bool {
+					return callPulls() == http.StatusServiceUnavailable
+				}, 10*time.Second, 25*time.Millisecond, "revoked spoke must deactivate and reject provider routes with 503")
+				snapReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/snapshot?include_peers=true", nil)
+				snapReq.Host = "127.0.0.1:8091"
+				snapReq.Header.Set("Authorization", "Bearer spoke-local")
+				snapRec := httptest.NewRecorder()
+				srv.ServeHTTP(snapRec, snapReq)
+				require.Equal(http.StatusOK, snapRec.Code)
+				var snap fleet.Snapshot
+				require.NoError(json.NewDecoder(snapRec.Body).Decode(&snap))
+				var hubError string
+				for _, host := range snap.Hosts {
+					if host.Error != nil && *host.Error != "" {
+						hubError = *host.Error
+					}
+				}
+				assert.Contains(hubError, "revoked", "fleet snapshot must report revocation reason after deactivation")
+			}
+		})
+	}
 }
 
 func TestServeHealthzReadyWhileRepoBrowserSeedBlocks(t *testing.T) {

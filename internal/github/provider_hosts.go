@@ -45,6 +45,10 @@ type ProviderHostOutage struct {
 	// RetryAt is when the next start attempt runs. It is zero when the
 	// failure cannot clear on its own and no attempt is scheduled.
 	RetryAt time.Time
+	// Starting reports that the host's initial background startup probe has
+	// not settled yet. Scheduled sync passes skip repositories on starting
+	// hosts without recording sync errors.
+	Starting bool
 }
 
 var emptyProviderHostState = &providerHostState{}
@@ -161,6 +165,13 @@ func (s *Syncer) ProviderHostOutage(kind platform.Kind, host string) (ProviderHo
 	}
 	outage, ok := s.hosts().outages[newProviderHostKey(kind, host)]
 	return outage, ok
+}
+
+// IsProviderHostStarting reports whether a configured provider host is still
+// running its initial background startup probe.
+func (s *Syncer) IsProviderHostStarting(kind platform.Kind, host string) bool {
+	outage, ok := s.ProviderHostOutage(kind, host)
+	return ok && outage.Starting
 }
 
 func mergedMap[V any](current, added map[string]V) map[string]V {

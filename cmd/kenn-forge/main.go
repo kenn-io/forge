@@ -963,7 +963,12 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 		}
 		defer devboxConnections.Close()
 	}
-	spokeNeedsImmediateRenewal := spokeStartup.Active() && cfg.Fleet.Enabled
+	// Clone cfg before server construction so background spoke enrollment and
+	// revocation re-enrollment never read or mutate srv's live config without cfgMu.
+	bgSpokeCfg := configreload.CloneReloadedConfig(cfg)
+	var spokeImmediateRenewal atomic.Bool
+	spokeImmediateRenewal.Store(spokeStartup.Active() && cfg.Fleet.Enabled)
+	srvReady := make(chan struct{})
 	srv = server.NewWithConfig(
 		database, syncer, cloneMgr, assets,
 		cfg, configPath, server.ServerOptions{
@@ -978,9 +983,32 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 			FederationSpokeID:                runtimeIdentity.LockMetadata.NodeID,
 			FederationSpokeActive:            spokeStartup.Active(),
 			FederationSpokeUnavailableReason: spokeStartup.Reason,
-			MaintainFederationSpokeActivation: func(ctx context.Context) {
+			MaintainFederationSpokeActivation: func(leaseCtx context.Context) {
+				select {
+				case <-srvReady:
+				case <-leaseCtx.Done():
+					return
+				}
 				maintainFederationSpokeActivation(
-					ctx, database, federationEnrollments, federationCredentials, nil, spokeNeedsImmediateRenewal,
+					leaseCtx, database, federationEnrollments, federationCredentials, nil,
+					spokeImmediateRenewal.Swap(false),
+					func(reason string, revoked bool) {
+						srv.DeactivateFederationSpoke(reason)
+						if revoked && declaredSpoke(&bgSpokeCfg) {
+							reenrollCfg := configreload.CloneReloadedConfig(&bgSpokeCfg)
+							reenrollStartup := spokeStartupConfig
+							reenrollStartup.cfg = &reenrollCfg
+							reenrollStartup.persistHubBinding = srv.PersistFederationHubBinding
+							backgroundLoops.start(func(runCtx context.Context) {
+								runFederationSpokeStartup(
+									runCtx,
+									reenrollStartup,
+									srv.ActivateFederationSpoke,
+									srv.SetFederationSpokeUnavailable,
+								)
+							})
+						}
+					},
 				)
 			},
 			MCPURL:                          mcpURL,
@@ -1066,6 +1094,7 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 		srv.SetLocalMCPHandler(mainMCPGate.Wrap(mcpSrv.HTTPHandler()), mcpGuard)
 	}
 	switcher.Swap(srv)
+	close(srvReady)
 
 	startDatabaseOptimizeLoop(backgroundLoops, database)
 	if len(revokedSpokeNotices) > 0 {
@@ -1074,11 +1103,9 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 		})
 	}
 	if spokeNeedsBackgroundStart {
-		// Clone cfg so background spoke enrollment never mutates the live
-		// *config.Config owned by srv without cfgMu.
-		bgSpokeCfg := configreload.CloneReloadedConfig(cfg)
 		bgSpokeStartup := spokeStartupConfig
 		bgSpokeStartup.cfg = &bgSpokeCfg
+		bgSpokeStartup.persistHubBinding = srv.PersistFederationHubBinding
 		backgroundLoops.start(func(runCtx context.Context) {
 			runFederationSpokeStartup(
 				runCtx,
@@ -1089,9 +1116,9 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 		})
 	}
 
-	if syncer != nil && !opts.DisableSync {
+	if syncer != nil {
 		startProviderPlaneBackground(
-			backgroundLoops, srv, syncer, database, hostRecovery, controlPlanes.PendingHosts,
+			backgroundLoops, srv, syncer, database, hostRecovery, controlPlanes.PendingHosts, !opts.DisableSync,
 		)
 	}
 
@@ -1116,15 +1143,18 @@ func startProviderPlaneBackground(
 	database *db.DB,
 	hostRecovery *providerHostRecovery,
 	pendingHosts []string,
+	startSyncer bool,
 ) {
 	if len(pendingHosts) == 0 || hostRecovery == nil {
 		backgroundLoops.start(func(runCtx context.Context) {
 			if err := srv.InitializeProviderRepositories(runCtx, func(resolveCtx context.Context, current *config.Config) []ghclient.RepoRef {
-				return resolveProviderRepos(resolveCtx, current, syncer.SyncRegistry(), database, syncer.GitHubRouters())
+				return resolveProviderReposWithStartupState(resolveCtx, current, syncer.SyncRegistry(), database, syncer.GitHubRouters(), syncer.IsProviderHostStarting)
 			}); err != nil {
 				slog.Warn("initialize provider repositories", "err", err)
 			}
-			syncer.Start(runCtx)
+			if startSyncer {
+				syncer.Start(runCtx)
+			}
 		})
 		return
 	}
@@ -1132,6 +1162,9 @@ func startProviderPlaneBackground(
 	var startSyncerOnce sync.Once
 	var syncerStarted atomic.Bool
 	ensureSyncerStarted := func() bool {
+		if !startSyncer {
+			return false
+		}
 		startedNow := false
 		startSyncerOnce.Do(func() {
 			startedNow = true
@@ -1147,31 +1180,36 @@ func startProviderPlaneBackground(
 	}
 	hostRecovery.onStarted = func(runCtx context.Context, kind platform.Kind, host string) {
 		resolveStartedProviderHost(runCtx, srv, syncer, database, kind, host)
+		if !startSyncer {
+			return
+		}
 		if ensureSyncerStarted() {
 			return
 		}
-		if !syncer.AutomaticSyncEnabled() {
-			return
-		}
-		if hostRepos := reposForProviderHost(syncer.TrackedRepos(), kind, host); len(hostRepos) > 0 {
-			syncer.TriggerRunForRepos(runCtx, hostRepos)
-		}
+		syncer.OnStartupHostReady(runCtx, kind, host)
 	}
 
-	var initialAttempts sync.WaitGroup
+	attemptDone := make(chan struct{}, len(pendingHosts))
 	for _, key := range pendingHosts {
-		initialAttempts.Add(1)
 		backgroundLoops.start(func(runCtx context.Context) {
-			hostRecovery.runInitial(runCtx, key, initialAttempts.Done)
+			hostRecovery.runInitial(runCtx, key, func() {
+				attemptDone <- struct{}{}
+			})
 		})
 	}
 	backgroundLoops.start(func(runCtx context.Context) {
-		initialAttempts.Wait()
+		for range pendingHosts {
+			select {
+			case <-attemptDone:
+			case <-runCtx.Done():
+				return
+			}
+		}
 		if runCtx.Err() != nil || syncerStarted.Load() {
 			return
 		}
 		if err := srv.InitializeProviderRepositories(runCtx, func(resolveCtx context.Context, current *config.Config) []ghclient.RepoRef {
-			return resolveProviderRepos(resolveCtx, current, syncer.SyncRegistry(), database, syncer.GitHubRouters())
+			return resolveProviderReposWithStartupState(resolveCtx, current, syncer.SyncRegistry(), database, syncer.GitHubRouters(), syncer.IsProviderHostStarting)
 		}); err != nil {
 			slog.Warn("initialize provider repositories", "err", err)
 		}
@@ -1179,28 +1217,11 @@ func startProviderPlaneBackground(
 	})
 }
 
-func reposForProviderHost(repos []ghclient.RepoRef, kind platform.Kind, host string) []ghclient.RepoRef {
-	var matched []ghclient.RepoRef
-	for _, repo := range repos {
-		repoKind := repo.Platform
-		if repoKind == "" {
-			repoKind = platform.KindGitHub
-		}
-		repoHost := repo.PlatformHost
-		if repoHost == "" {
-			repoHost = platform.DefaultGitHubHost
-		}
-		if repoKind == kind && strings.EqualFold(repoHost, host) {
-			matched = append(matched, repo)
-		}
-	}
-	return matched
-}
-
-// resolveStartedProviderHost resolves the configured repositories again now
-// that a provider host started late, so its globs expand and its credential
-// aliases register. The next scheduled pass syncs them, which keeps airplane
-// mode in force.
+// resolveStartedProviderHost resolves configured repositories again after a
+// provider host finishes initializing so its globs expand, archive discovery
+// seeds its repositories, and credential aliases register. Callers then either
+// start the syncer or call OnStartupHostReady to seed restart pacing and run a
+// cadence-respecting pass when repositories on the host are due.
 func resolveStartedProviderHost(
 	ctx context.Context,
 	srv *server.Server,
@@ -1210,7 +1231,7 @@ func resolveStartedProviderHost(
 	host string,
 ) {
 	if err := srv.InitializeProviderRepositories(ctx, func(resolveCtx context.Context, current *config.Config) []ghclient.RepoRef {
-		return resolveProviderRepos(resolveCtx, current, syncer.SyncRegistry(), database, syncer.GitHubRouters())
+		return resolveProviderReposWithStartupState(resolveCtx, current, syncer.SyncRegistry(), database, syncer.GitHubRouters(), syncer.IsProviderHostStarting)
 	}); err != nil {
 		slog.Warn("resolve repositories of started provider host", "platform", kind, "host", host, "err", err)
 	}
@@ -1438,6 +1459,17 @@ func resolveProviderRepos(
 	database *db.DB,
 	githubRouters map[string]*ghclient.HostRouter,
 ) []ghclient.RepoRef {
+	return resolveProviderReposWithStartupState(ctx, cfg, registry, database, githubRouters, nil)
+}
+
+func resolveProviderReposWithStartupState(
+	ctx context.Context,
+	cfg *config.Config,
+	registry *platform.Registry,
+	database *db.DB,
+	githubRouters map[string]*ghclient.HostRouter,
+	isHostStarting func(platform.Kind, string) bool,
+) []ghclient.RepoRef {
 	set := ghclient.NewExpandedRepoSet()
 	for _, raw := range cfg.Repos {
 		resolveCtx := ctx
@@ -1448,14 +1480,17 @@ func resolveProviderRepos(
 			resolveCtx = ghclient.WithArchiveSyncBudget(ctx)
 		}
 		pinnedKey := raw.RepositoryKey()
+		hostStarting := isHostStarting != nil && isHostStarting(
+			platform.Kind(raw.PlatformOrDefault()), raw.PlatformHostOrDefault(),
+		)
 		var expanded []ghclient.RepoRef
 		var err error
-		if !cfg.AirplaneMode {
+		if !cfg.AirplaneMode && !hostStarting {
 			_, expanded, err = ghclient.ResolveConfiguredRepoWithRegistry(
 				resolveCtx, registry, raw,
 			)
 		}
-		if cfg.AirplaneMode || err != nil {
+		if cfg.AirplaneMode || hostStarting || err != nil {
 			if err != nil {
 				slog.Warn("resolve configured repo", "err", err)
 			}

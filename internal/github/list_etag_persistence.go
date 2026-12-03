@@ -102,7 +102,10 @@ func (s *Syncer) seedListETagsForHost(ctx context.Context, hostFilter string) {
 		slog.Warn("load saved list validators failed", "err", err)
 		return
 	}
-	filterHost := canonicalRepoHost(strings.TrimSpace(hostFilter))
+	var filterHost string
+	if trimmed := strings.TrimSpace(hostFilter); trimmed != "" {
+		filterHost = canonicalRepoHost(trimmed)
+	}
 	type repoKey struct{ host, owner, name string }
 	byRepo := make(map[repoKey][]platformgithub.ListETag)
 	var order []repoKey
@@ -111,7 +114,7 @@ func (s *Syncer) seedListETagsForHost(ctx context.Context, hostFilter string) {
 	// branch inference would own every stack until the list is read again.
 	nativeStacks := s.PrefersGitHubNativeStacks()
 	for _, etag := range saved {
-		if filterHost != "" && !strings.EqualFold(canonicalRepoHost(etag.PlatformHost), filterHost) {
+		if filterHost != "" && canonicalRepoHost(etag.PlatformHost) != filterHost {
 			continue
 		}
 		if time.Since(etag.CachedAt) >= etagTTL ||

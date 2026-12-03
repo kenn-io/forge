@@ -7540,9 +7540,7 @@ func TestWorkspaceRuntimeRestoreKeepsStoredTmuxShellWithDifferentOwnerMarkerE2E(
 		assert.NotEqual(string(localruntime.SessionStatusError), status)
 		return status == string(localruntime.SessionStatusRunning)
 	}, 5*time.Second, 20*time.Millisecond, "stored tmux shell should become running after background startup recovery")
-	require.NotNil(runtimeResp)
 	assert.Equal(stored[0].SessionKey, runtimeResp.JSON200.Sessions[0].Key)
-	assert.Equal(string(localruntime.SessionStatusRunning), runtimeResp.JSON200.Sessions[0].Status)
 }
 
 // TestBridgeRuntimeAttachmentOutputClosedEmitsExitFrameBeforeDone pins the

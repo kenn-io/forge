@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1337,4 +1338,103 @@ func TestDisablingFederationStopsBackgroundSpokeStartupRetries(t *testing.T) {
 	assert.Never(func() bool {
 		return joinAttempts.Load() > attemptsAfterDisable
 	}, 1500*time.Millisecond, 50*time.Millisecond, "disabled federation must not keep contacting the hub for background enrollment")
+}
+
+func TestServeDiscoversUncachedWildcardAndPinnedReposOnPendingHost(t *testing.T) {
+	require := require.New(t)
+
+	const (
+		alphaJSON  = `{"id":77,"name":"alpha","full_name":"team/alpha","owner":{"login":"team"},"default_branch":"main","clone_url":"https://gitea.test/team/alpha.git","html_url":"https://gitea.test/team/alpha"}`
+		pinnedJSON = `{"id":88,"name":"pinned","full_name":"team/pinned","owner":{"login":"team"},"default_branch":"main","clone_url":"https://gitea.test/team/pinned.git","html_url":"https://gitea.test/team/pinned"}`
+	)
+	giteaServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/version":
+			_, _ = w.Write([]byte(`{"version":"1.26.0"}`))
+		case "/api/v1/users/team/repos":
+			_, _ = w.Write([]byte("[" + alphaJSON + "]"))
+		case "/api/v1/repositories/77", "/api/v1/repos/team/alpha":
+			_, _ = w.Write([]byte(alphaJSON))
+		case "/api/v1/repositories/88", "/api/v1/repos/team/pinned":
+			_, _ = w.Write([]byte(pinnedJSON))
+		default:
+			_, _ = w.Write([]byte(`[]`))
+		}
+	}))
+	t.Cleanup(giteaServer.Close)
+	t.Setenv("KENN_FORGE_GITHUB_TOKEN_UNSET_FOR_TEST", "")
+	t.Setenv("GITEA_DISCOVERY_TEST_TOKEN", "synthetic-gitea-discovery-token")
+
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "data")
+	require.NoError(os.MkdirAll(dataDir, 0o700))
+	require.NoError(dbtest.OpenAt(t, filepath.Join(dataDir, "forge.db")).Close())
+	cfgPath := filepath.Join(root, "config.toml")
+	port := reserveFreePort(t)
+	require.NoError(os.WriteFile(cfgPath, fmt.Appendf(nil, `
+host = "127.0.0.1"
+port = %d
+data_dir = %q
+base_path = "/"
+sync_interval = "5m"
+github_token_env = "KENN_FORGE_GITHUB_TOKEN_UNSET_FOR_TEST"
+
+[tmux]
+command = ["kenn-forge-no-such-tmux"]
+
+[[platforms]]
+type = "gitea"
+host = "gitea.test"
+base_url = %q
+allow_insecure = true
+token_env = "GITEA_DISCOVERY_TEST_TOKEN"
+
+[[repos]]
+platform = "gitea"
+platform_host = "gitea.test"
+owner = "team"
+name = "*"
+
+[[repos]]
+platform = "gitea"
+platform_host = "gitea.test"
+owner = "team"
+name = "pinned"
+key = "id:88"
+`, port, dataDir, giteaServer.URL), 0o600))
+
+	_, done := startInProcessServe(t, cfgPath, false)
+	waitForServeHealthz(t, port, done, 5*time.Second)
+
+	httpClient := &http.Client{Timeout: 2 * time.Second}
+	var discoveredNames []string
+	require.Eventually(func() bool {
+		req, err := http.NewRequestWithContext(
+			t.Context(), http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/api/v1/repos", port), nil,
+		)
+		if err != nil {
+			return false
+		}
+		resp, err := httpClient.Do(req)
+		if err != nil {
+			return false
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return false
+		}
+		var payload []struct {
+			Owner string `json:"owner"`
+			Name  string `json:"name"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+			return false
+		}
+		discoveredNames = discoveredNames[:0]
+		for _, repo := range payload {
+			discoveredNames = append(discoveredNames, repo.Owner+"/"+repo.Name)
+		}
+		return slices.Contains(discoveredNames, "team/alpha") && slices.Contains(discoveredNames, "team/pinned")
+	}, 10*time.Second, 25*time.Millisecond, "uncached wildcard and pinned-ID repos on a pending host must be discovered on startup")
 }

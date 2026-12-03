@@ -1120,9 +1120,30 @@ func startProviderPlaneBackground(
 	pendingHosts []string,
 	startSyncer bool,
 ) {
+	var discoveredMu sync.Mutex
+	discoveredHosts := make(map[string]bool)
+	discoveryHostKey := func(kind platform.Kind, host string) string {
+		if kind == "" {
+			kind = platform.KindGitHub
+		}
+		h := strings.ToLower(strings.TrimSpace(host))
+		if h == "" && kind == platform.KindGitHub {
+			h = platform.DefaultGitHubHost
+		}
+		return strings.ToLower(string(kind)) + "\x00" + h
+	}
+	isHostStartingForDiscovery := func(kind platform.Kind, host string) bool {
+		discoveredMu.Lock()
+		started := discoveredHosts[discoveryHostKey(kind, host)]
+		discoveredMu.Unlock()
+		if started {
+			return false
+		}
+		return syncer.IsProviderHostStarting(kind, host)
+	}
 	resolveRepos := func(resolveCtx context.Context, current *config.Config) []ghclient.RepoRef {
 		return resolveProviderReposWithStartupState(
-			resolveCtx, current, syncer.SyncRegistry(), database, syncer.GitHubRouters(), syncer.IsProviderHostStarting,
+			resolveCtx, current, syncer.SyncRegistry(), database, syncer.GitHubRouters(), isHostStartingForDiscovery,
 		)
 	}
 	if len(pendingHosts) == 0 || hostRecovery == nil {
@@ -1160,6 +1181,13 @@ func startProviderPlaneBackground(
 		return srv.ProviderHostRestartRequired(current, string(kind), host)
 	}
 	hostRecovery.onStarted = func(runCtx context.Context, kind platform.Kind, host string) {
+		// Mark this host ready for live repository discovery before clearing
+		// the syncer's Starting gate, so wildcard and pinned-ID entries expand
+		// against the provider while scheduled syncs still wait for ETags and
+		// saved completion times.
+		discoveredMu.Lock()
+		discoveredHosts[discoveryHostKey(kind, host)] = true
+		discoveredMu.Unlock()
 		if err := srv.InitializeProviderRepositories(runCtx, resolveRepos); err != nil {
 			slog.Warn("resolve repositories of started provider host", "platform", kind, "host", host, "err", err)
 		}

@@ -5028,6 +5028,8 @@ func (m *Manager) configureTmuxSession(
 	ctx context.Context,
 	session string,
 ) error {
+	m.tmuxOptionsMu.Lock()
+	defer m.tmuxOptionsMu.Unlock()
 	graphics := m.currentTmuxGraphics()
 	dedicatedServer := config.IsDefaultTmuxCommand(m.tmuxCmd)
 	if dedicatedServer {

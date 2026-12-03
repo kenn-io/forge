@@ -683,23 +683,20 @@ func (h *drainFreshnessHarness) drain(t *testing.T) {
 
 // meter replaces the fake client with a real one whose requests spend budget.
 // Check-run reads fail, so a matching PR probe cannot mark the PR fresh.
-func (h *drainFreshnessHarness) meter(t *testing.T, remaining int) (budget *SyncBudget, restReads, checkReads, prReads *atomic.Int64) {
+func (h *drainFreshnessHarness) meter(t *testing.T, remaining int) (checkReads, prReads *atomic.Int64) {
 	t.Helper()
-	_, err := h.syncer.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_merge_requests SET updated_at = datetime('now', '-1 hour')")
-	require.NoError(t, err)
-	budget = NewSyncBudget(100)
+	budget := NewSyncBudget(100)
 	now := budget.windowStart.Add(59 * time.Minute)
 	budget.now = func() time.Time { return now }
 	budget.Spend(100 - remaining)
 	h.syncer.hosts().budgets[h.bucket] = budget
-	restReads, checkReads, prReads = new(atomic.Int64), new(atomic.Int64), new(atomic.Int64)
+	checkReads, prReads = new(atomic.Int64), new(atomic.Int64)
 	gql := h.gql.handler(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/graphql" {
 			gql.ServeHTTP(w, r)
 			return
 		}
-		restReads.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		path := strings.TrimPrefix(r.URL.Path, "/api/v3")
 		switch {
@@ -724,7 +721,7 @@ func (h *drainFreshnessHarness) meter(t *testing.T, remaining int) (budget *Sync
 	h.syncer.SetFetchers(map[string]*GraphQLFetcher{
 		"github.com": NewGraphQLFetcher(testTokenSource("token"), "github.com", nil, budget, WithGraphQLEndpointForTesting(server.URL+"/api/graphql")),
 	})
-	return budget, restReads, checkReads, prReads
+	return checkReads, prReads
 }
 
 func TestDetailDrainMixedQueueWithMeteredRequests(t *testing.T) {
@@ -743,7 +740,7 @@ func TestDetailDrainMixedQueueWithMeteredRequests(t *testing.T) {
 				require.NoError(t, err)
 				h.drain(t)
 			}
-			_, _, checkReads, prReads := h.meter(t, test.remaining)
+			checkReads, prReads := h.meter(t, test.remaining)
 			if test.failedMark {
 				h.gql.set(func(g *freshnessGraphQLServer) { g.issueMinimized = true })
 			}

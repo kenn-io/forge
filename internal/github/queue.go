@@ -44,9 +44,6 @@ type QueueItem struct {
 // detail fetch could require, including authentication retry and
 // provider metadata confirmation allowances.
 func (qi QueueItem) WorstCaseCost() int {
-	if qi.Platform == platform.KindGitHub && qi.Type == QueueItemIssue {
-		return 5 // Include repository identity verification before the issue read.
-	}
 	return detailWorstCaseAttemptCost(qi.Platform, qi.Type)
 }
 

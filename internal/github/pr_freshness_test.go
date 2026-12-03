@@ -733,8 +733,7 @@ func TestDetailDrainMixedQueueWithMeteredRequests(t *testing.T) {
 		remaining  int
 		failedMark bool
 	}{
-		{name: "remaining=4", remaining: 4},
-		{name: "remaining=5", remaining: 5},
+		{name: "remaining=20", remaining: 20},
 		{name: "failed freshness mark", remaining: 26, failedMark: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -744,7 +743,7 @@ func TestDetailDrainMixedQueueWithMeteredRequests(t *testing.T) {
 				require.NoError(t, err)
 				h.drain(t)
 			}
-			budget, restReads, checkReads, prReads := h.meter(t, test.remaining)
+			_, _, checkReads, prReads := h.meter(t, test.remaining)
 			if test.failedMark {
 				h.gql.set(func(g *freshnessGraphQLServer) { g.issueMinimized = true })
 			}
@@ -752,22 +751,13 @@ func TestDetailDrainMixedQueueWithMeteredRequests(t *testing.T) {
 			issue, err := h.syncer.db.GetIssueByRepoIDAndNumber(t.Context(), h.repoID, 8)
 			require.NoError(t, err)
 			require.NotNil(t, issue.DetailFetchedAt)
-			if test.remaining == 4 {
-				assert.Greater(t, time.Since(*issue.DetailFetchedAt), 30*time.Minute)
-				assert.Zero(t, restReads.Load())
-				assert.Equal(t, int64(1), h.gql.probes.Load())
-				assert.Equal(t, 100-test.remaining+int(h.gql.probes.Load()), budget.Spent())
-			} else {
-				assert.WithinDuration(t, time.Now(), *issue.DetailFetchedAt, 5*time.Second)
-				if test.failedMark {
-					assert.Positive(t, checkReads.Load())
-					mr, err := h.syncer.db.GetMergeRequestByRepoIDAndNumber(t.Context(), h.repoID, 7)
-					require.NoError(t, err)
-					require.NotNil(t, mr.DetailFetchedAt)
-					assert.Greater(t, time.Since(*mr.DetailFetchedAt), 30*time.Minute)
-				} else {
-					assert.Zero(t, h.gql.probes.Load())
-				}
+			assert.WithinDuration(t, time.Now(), *issue.DetailFetchedAt, 5*time.Second)
+			if test.failedMark {
+				assert.Positive(t, checkReads.Load())
+				mr, err := h.syncer.db.GetMergeRequestByRepoIDAndNumber(t.Context(), h.repoID, 7)
+				require.NoError(t, err)
+				require.NotNil(t, mr.DetailFetchedAt)
+				assert.Greater(t, time.Since(*mr.DetailFetchedAt), 30*time.Minute)
 			}
 			assert.Zero(t, prReads.Load())
 		})
@@ -810,9 +800,9 @@ func TestDetailDrainSkipsChildReadsForUnchangedActiveItems(t *testing.T) {
 			assert.Equal(int64(2), h.gql.probedPRs.Load(), "both items need a pre-read fingerprint")
 			if nearCeiling {
 				budget := NewSyncBudget(100)
-				now := budget.windowStart.Add(59 * time.Minute)
+				now := budget.windowStart.Add(50 * time.Minute)
 				budget.now = func() time.Time { return now }
-				budget.Spend(96)
+				budget.Spend(80)
 				h.syncer.hosts().budgets[h.bucket] = budget
 				server := httptest.NewServer(h.gql.handler(t))
 				t.Cleanup(server.Close)

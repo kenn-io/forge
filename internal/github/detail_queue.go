@@ -51,8 +51,6 @@ func (s *Syncer) drainDetailQueue(
 	probedAt := s.nowUTC()
 	var targets []freshnessTarget
 	var pacing freshnessProbePacing
-	unaffordable := make(map[string]bool)
-	skipProbes := make(map[string]bool)
 	for _, qi := range queue {
 		repo, ok := s.trackedRepoByIdentity(qi.Platform, qi.RepoOwner, qi.RepoName, qi.PlatformHost)
 		if !ok || repo.Archived {
@@ -76,11 +74,6 @@ func (s *Syncer) drainDetailQueue(
 		if s.featureCooldowns.inCooldown(repo, feature, probedAt) {
 			continue
 		}
-		if !budget.CanSpend(qi.WorstCaseCost()) {
-			unaffordable[bucket] = true
-		} else if unaffordable[bucket] {
-			skipProbes[bucket] = true
-		}
 		if qi.dailyDue {
 			continue
 		}
@@ -99,10 +92,6 @@ func (s *Syncer) drainDetailQueue(
 		target.repo = repo
 		targets = append(targets, target)
 	}
-	targets = slices.DeleteFunc(targets, func(target freshnessTarget) bool {
-		bucket, err := s.bucketKeyForRepo(target.repo, false)
-		return err == nil && skipProbes[bucket]
-	})
 	fingerprints := s.probeFreshness(ctx, targets, prCompleteFreshnessFields, true)
 	for key, freshness := range fingerprints {
 		if freshness.Overflow {

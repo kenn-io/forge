@@ -40,13 +40,13 @@
   {:else if updating}
     <div class="account-form">
       {#key `${updating.kind}/${updating.host}`}
-        <ProviderConnect provider={updating.kind} initialHost={updating.host} fixedHost {githubSignIn} onCancel={() => { updating = undefined; }} onConnected={(_host, _login, restart) => { restartRequired ||= restart; updating = undefined; void refresh(); }} />
+        <ProviderConnect provider={updating.kind} initialHost={updating.host} fixedHost submitLabel={updating.credential ? "Save token" : "Connect"} {githubSignIn} onCancel={() => { updating = undefined; }} onConnected={(_host, _login, restart) => { restartRequired ||= restart; updating = undefined; void refresh(); }} />
       {/key}
     </div>
   {:else if adding}
     <div class="account-form">
       <div class="provider-field"><span>Provider</span><SelectDropdown title="Provider" options={options} value={selected} onchange={(value) => { selected = value; }} /></div>
-      {#key selected}<ProviderConnect provider={selected} {...(selected !== "github" && accounts.some((account) => account.kind === selected && account.host === repoImportProvider(selected).defaultHost && account.credential) ? { initialHost: "" } : {})} {githubSignIn} onCancel={() => { adding = false; }} onConnected={(_host, _login, restart) => { restartRequired ||= restart; adding = false; void refresh(); }} />{/key}
+      {#key selected}<ProviderConnect provider={selected} {...(selected !== "github" && accounts.some((account) => account.kind === selected && account.host === repoImportProvider(selected).defaultHost && account.credential) ? { initialHost: "" } : {})} existingHosts={accounts.filter((account) => account.kind === selected).map((account) => account.host)} {githubSignIn} onCancel={() => { adding = false; }} onConnected={(_host, _login, restart) => { restartRequired ||= restart; adding = false; void refresh(); }} />{/key}
     </div>
   {:else}
     <Button onclick={() => { adding = true; }}>Add account</Button>

@@ -66,7 +66,7 @@
           {/each}
           {#if canConnect && expanded === provider.id}
             <div class:after-account={accounts.some((account) => account.ready)}>
-              <ProviderConnect provider={provider.id} {...(hasCredential ? { initialHost: "" } : {})} {githubSignIn} onCancel={() => { expanded = ""; }} onConnected={(host, login, restart) => {
+              <ProviderConnect provider={provider.id} {...(hasCredential ? { initialHost: "" } : {})} existingHosts={accounts.map((account) => account.host)} {githubSignIn} onCancel={() => { expanded = ""; }} onConnected={(host, login, restart) => {
                 connected[`${provider.id}/${host}`] = { kind: provider.id, host, login, ready: restart ? (connected[`${provider.id}/${host}`]?.ready ?? false) : true, credential: true };
                 restartRequired ||= restart;
                 expanded = "";

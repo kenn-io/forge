@@ -167,6 +167,7 @@ describe("ProviderReadinessStep", () => {
     const row = screen.getByText("Forgejo", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
     await fireEvent.click(await within(row).findByRole("button", { name: "Add host" }));
     expect((within(row).getByLabelText("Host") as HTMLInputElement).value).toBe("");
+    expect((within(row).getByLabelText("Host") as HTMLInputElement).placeholder).toBe("codeberg.org");
     await fireEvent.input(within(row).getByLabelText("Host"), { target: { value: "two.example.org" } });
     await fireEvent.input(within(row).getByLabelText("Token"), { target: { value: "example-token" } });
     await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));

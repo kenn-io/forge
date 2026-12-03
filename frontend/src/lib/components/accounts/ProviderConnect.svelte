@@ -9,11 +9,13 @@
     provider: string;
     initialHost?: string;
     fixedHost?: boolean;
+    existingHosts?: string[];
+    submitLabel?: string;
     githubSignIn?: boolean;
     onConnected: (host: string, login: string, restartRequired: boolean) => void;
     onCancel?: () => void;
   }
-  let { provider, initialHost, fixedHost = false, githubSignIn = false, onConnected, onCancel }: Props = $props();
+  let { provider, initialHost, fixedHost = false, existingHosts = [], submitLabel = "Connect", githubSignIn = false, onConnected, onCancel }: Props = $props();
   let host = $state(untrack(() => initialHost ?? repoImportProvider(provider).defaultHost));
   let token = $state("");
   let busy = $state(false);
@@ -22,6 +24,8 @@
   let url = $state("");
   let tokenForm = $state(false);
   let controller: AbortController | undefined;
+  const defaultHost = $derived(repoImportProvider(provider).defaultHost);
+  const hostHint = $derived(existingHosts.some((h) => h.toLowerCase() === defaultHost.toLowerCase()) ? "git.example.com" : defaultHost);
   const showBrowser = $derived(provider === "github" && githubSignIn && !tokenForm);
 
   function stop(): void {
@@ -93,9 +97,9 @@
     <div class="actions"><Button onclick={cancel}>Cancel</Button><Button onclick={useToken}>Use a token instead</Button></div>
   {:else}
     <div class="fields">
-      <label>Host <TextInput block bind:value={host} disabled={busy || fixedHost || provider === "github"} placeholder={repoImportProvider(provider).defaultHost} /></label>
+      <label>Host <TextInput block bind:value={host} readonly={fixedHost} disabled={busy || (!fixedHost && provider === "github")} placeholder={hostHint} /></label>
       <label>Token <TextInput block type="password" bind:value={token} disabled={busy} /></label>
-      <Button disabled={busy || !host || !token} onclick={connect}>{#if busy}<Spinner size={13} />{/if} Connect</Button>
+      <Button disabled={busy || !host || !token} onclick={connect}>{#if busy}<Spinner size={13} />{/if} {submitLabel}</Button>
       {#if onCancel}<Button onclick={cancel}>Cancel</Button>{/if}
     </div>
   {/if}

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
+import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   connectAccount,
@@ -97,11 +97,7 @@ describe("AccountsSettings", () => {
     expect(await screen.findByText("Restart Forge to use this token.")).toBeTruthy();
     await fireEvent.click(await screen.findByRole("button", { name: "Replace token" }));
     await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "second-token" } });
-    await fireEvent.click(
-      within(screen.getByLabelText("Token").closest(".connect") as HTMLElement).getByRole("button", {
-        name: "Connect",
-      }),
-    );
+    await fireEvent.click(screen.getByRole("button", { name: "Save token" }));
     await waitFor(() => expect(screen.queryByLabelText("Token")).toBeNull());
     expect(screen.getByText("Restart Forge to use this token.")).toBeTruthy();
   });
@@ -119,6 +115,7 @@ describe("AccountsSettings", () => {
     await fireEvent.click(screen.getByRole("combobox"));
     await fireEvent.click(screen.getByRole("option", { name: "Forgejo" }));
     expect((screen.getByLabelText("Host") as HTMLInputElement).value).toBe("");
+    expect((screen.getByLabelText("Host") as HTMLInputElement).placeholder).toBe("git.example.com");
     await fireEvent.click(screen.getByRole("combobox"));
     await fireEvent.click(screen.getByRole("option", { name: "GitLab" }));
     expect((screen.getByLabelText("Host") as HTMLInputElement).value).toBe("gitlab.com");
@@ -167,9 +164,10 @@ describe("AccountsSettings", () => {
         if (kind === "github") await fireEvent.click(screen.getByRole("button", { name: "Use a token instead" }));
         const hostInput = screen.getByLabelText("Host") as HTMLInputElement;
         expect(hostInput.value).toBe(host);
-        expect(hostInput.disabled).toBe(true);
+        expect(hostInput.readOnly).toBe(true);
+        expect(hostInput.disabled).toBe(false);
         await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "new-token" } });
-        await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+        await fireEvent.click(screen.getByRole("button", { name: "Save token" }));
       }
       expect(await screen.findByText("Ready")).toBeTruthy();
       expect(screen.queryByText("token rejected")).toBeNull();

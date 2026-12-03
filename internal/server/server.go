@@ -1525,6 +1525,7 @@ func (s *Server) Serve(ln net.Listener) error {
 		IdleTimeout: 60 * time.Second,
 		ConnState:   s.streamapi.TrackHTTPConn,
 	}
+	hostapi.CloseUnusedConnsOnShutdown(srv)
 
 	s.bgMu.Lock()
 	if s.shuttingDown {

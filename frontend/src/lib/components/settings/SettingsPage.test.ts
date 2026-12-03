@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/svelte";
 import { Effect, Layer } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { DEFAULT_TERMINAL_SETTINGS, type Settings } from "../../api/types.js";
@@ -106,7 +106,7 @@ vi.mock("./WorkspaceSettings.svelte", async () => ({
 }));
 
 import SettingsPage from "./SettingsPage.svelte";
-import SettingsRuntimeHarness from "./SettingsRuntimeHarness.svelte";
+import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
 
 type LaunchTargets = NonNullable<Settings["launch_targets"]>;
 
@@ -155,7 +155,7 @@ describe("SettingsPage", () => {
     const settings = makeSettings();
     loadSettings.mockReturnValue(Effect.succeed(settings));
     persistSettings.mockReturnValue(Effect.succeed({ ...settings, airplane_mode: true }));
-    render(SettingsRuntimeHarness, { props: { component: SettingsPage, componentProps: {} } });
+    renderWithAppRuntime(SettingsPage, {});
     await screen.findByText("Providers");
     await fireEvent.click(screen.getByRole("button", { name: /^Sync/ }));
     await fireEvent.click(screen.getByRole("switch", { name: "Airplane mode" }));
@@ -172,7 +172,7 @@ describe("SettingsPage", () => {
     loadSettings.mockReturnValue(Effect.succeed(hub));
     persistSettings.mockReturnValue(Effect.succeed({ ...local, airplane_mode: true }));
 
-    render(SettingsRuntimeHarness, { props: { component: SettingsPage, componentProps: {} } });
+    renderWithAppRuntime(SettingsPage, {});
     await fireEvent.click(await screen.findByRole("button", { name: /^Sync/ }));
     const budget = await screen.findByLabelText("Hourly sync budget");
     await waitFor(() => expect((budget as HTMLInputElement).value).toBe("2400"));
@@ -198,7 +198,7 @@ describe("SettingsPage", () => {
     loadSettings.mockReturnValue(Effect.succeed(hub));
     restartSettings.mockReturnValue(Effect.succeed(restarted));
 
-    render(SettingsRuntimeHarness, { props: { component: SettingsPage, componentProps: {} } });
+    renderWithAppRuntime(SettingsPage, {});
     await fireEvent.click(await screen.findByRole("button", { name: /^MCP companion/ }));
     await fireEvent.click(await screen.findByRole("button", { name: "Restart now" }));
     await screen.findByText("http://127.0.0.1:9093/mcp");
@@ -227,7 +227,7 @@ describe("SettingsPage", () => {
       }),
     );
 
-    render(SettingsRuntimeHarness, { props: { component: SettingsPage, componentProps: {} } });
+    renderWithAppRuntime(SettingsPage, {});
     await fireEvent.click(await screen.findByRole("button", { name: /^Activity/ }));
     expect(screen.getAllByText("Applies after a restart.")).toHaveLength(2);
     await fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${panel}`) }));
@@ -271,7 +271,7 @@ describe("SettingsPage", () => {
             return { ...settings, activity: { ...settings.activity, ...update.activity } };
           });
     });
-    render(SettingsRuntimeHarness, { props: { component: SettingsPage, componentProps: {} } });
+    renderWithAppRuntime(SettingsPage, {});
     await fireEvent.click(await screen.findByRole("button", { name: /^Sync/ }));
     await fireEvent.click(screen.getByRole("combobox", { name: "Sync every: 5 minutes" }));
     await fireEvent.click(screen.getByRole("option", { name: "15 minutes" }));
@@ -294,7 +294,7 @@ describe("SettingsPage", () => {
     loadLocalSettings.mockReturnValue(Effect.succeed(local));
     loadSettings.mockReturnValue(Effect.succeed(local));
 
-    render(SettingsRuntimeHarness, { props: { component: SettingsPage, componentProps: {} } });
+    renderWithAppRuntime(SettingsPage, {});
     await fireEvent.click(await screen.findByRole("button", { name: /^Sync/ }));
 
     await waitFor(() =>
@@ -315,7 +315,7 @@ describe("SettingsPage", () => {
         cause: new Error("offline"),
       }),
     );
-    render(SettingsRuntimeHarness, { props: { component: SettingsPage, componentProps: {} } });
+    renderWithAppRuntime(SettingsPage, {});
     await screen.findByText("Providers");
     await fireEvent.click(screen.getByRole("button", { name: /^Sync/ }));
     await fireEvent.click(screen.getByRole("switch", { name: "Airplane mode" }));
@@ -328,9 +328,7 @@ describe("SettingsPage", () => {
     const settings = makeSettings();
     loadSettings.mockReturnValue(Effect.succeed(settings));
 
-    render(SettingsRuntimeHarness, {
-      props: { component: SettingsPage, componentProps: {} },
-    });
+    renderWithAppRuntime(SettingsPage, {});
 
     await waitFor(() => {
       expect(setLaunchTargets).toHaveBeenCalledWith(settings.launch_targets);
@@ -344,9 +342,7 @@ describe("SettingsPage", () => {
     const settings = makeSettings();
     loadSettings.mockReturnValue(Effect.succeed(settings));
 
-    render(SettingsRuntimeHarness, {
-      props: { component: SettingsPage, componentProps: {} },
-    });
+    renderWithAppRuntime(SettingsPage, {});
 
     await waitFor(() => {
       expect(setQuickActions).toHaveBeenCalledWith(settings.quick_actions);
@@ -357,9 +353,7 @@ describe("SettingsPage", () => {
     const settings = makeSettings();
     loadSettings.mockReturnValue(Effect.succeed(settings));
 
-    render(SettingsRuntimeHarness, {
-      props: { component: SettingsPage, componentProps: {} },
-    });
+    renderWithAppRuntime(SettingsPage, {});
 
     await waitFor(() => {
       expect(setRepoPresets).toHaveBeenCalledWith(settings.repo_presets);
@@ -370,9 +364,7 @@ describe("SettingsPage", () => {
     const settings = makeSettings();
     loadSettings.mockReturnValue(Effect.succeed(settings));
 
-    render(SettingsRuntimeHarness, {
-      props: { component: SettingsPage, componentProps: {} },
-    });
+    renderWithAppRuntime(SettingsPage, {});
 
     await waitFor(() => {
       expect(setDetailSettings).toHaveBeenCalledWith(settings.detail);
@@ -388,9 +380,7 @@ describe("SettingsPage", () => {
     };
     loadSettings.mockReturnValue(Effect.succeed(settings));
 
-    render(SettingsRuntimeHarness, {
-      props: { component: SettingsPage, componentProps: {} },
-    });
+    renderWithAppRuntime(SettingsPage, {});
 
     expect(await screen.findByText("Providers")).toBeTruthy();
     expect(screen.getByText("Workflow")).toBeTruthy();
@@ -412,7 +402,7 @@ describe("SettingsPage", () => {
       }),
     );
 
-    render(SettingsRuntimeHarness, { props: { component: SettingsPage, componentProps: {} } });
+    renderWithAppRuntime(SettingsPage, {});
 
     await screen.findByText("Providers");
     await fireEvent.click(screen.getByRole("button", { name: /^Sync/ }));

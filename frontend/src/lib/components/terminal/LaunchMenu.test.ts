@@ -22,8 +22,8 @@ describe("LaunchMenu", () => {
         onQuickAction,
       },
     });
-    await fireEvent.click(screen.getByRole("button", { name: "Launch", exact: true }));
-    await fireEvent.click(screen.getByRole("button", { name: "Quick actions", exact: true }));
+    await fireEvent.click(screen.getByRole("button", { name: "Launch" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Quick actions" }));
     expect(screen.queryByRole("dialog", { name: "Run configurations" })).toBeNull();
     const menu = screen.getByRole("dialog", { name: "Quick actions" });
     expect(
@@ -40,7 +40,7 @@ describe("LaunchMenu", () => {
       prompt: "Review this change",
     });
     expect(screen.queryByRole("dialog", { name: "Quick actions" })).toBeNull();
-    await fireEvent.click(screen.getByRole("button", { name: "Quick actions", exact: true }));
+    await fireEvent.click(screen.getByRole("button", { name: "Quick actions" }));
     await rerender({ hostVisible: false });
     expect(screen.queryByRole("dialog", { name: "Quick actions" })).toBeNull();
   });
@@ -61,7 +61,7 @@ describe("LaunchMenu", () => {
         currentSession: { label: "Claude" },
       },
     });
-    await fireEvent.click(screen.getByRole("button", { name: "Quick actions", exact: true }));
+    await fireEvent.click(screen.getByRole("button", { name: "Quick actions" }));
     const menu = screen.getByRole("dialog", { name: "Quick actions" });
     // The session is already running, so an action whose own agent is missing
     // can still be sent to it.
@@ -74,7 +74,7 @@ describe("LaunchMenu", () => {
     expect(screen.queryByRole("dialog", { name: "Quick actions" })).toBeNull();
 
     await rerender({ currentSession: null });
-    await fireEvent.click(screen.getByRole("button", { name: "Quick actions", exact: true }));
+    await fireEvent.click(screen.getByRole("button", { name: "Quick actions" }));
     expect(
       within(screen.getByRole("dialog", { name: "Quick actions" }))
         .getAllByRole("button")
@@ -96,7 +96,7 @@ describe("LaunchMenu", () => {
         currentSession: { label: "Claude" },
       },
     });
-    const trigger = screen.getByRole("button", { name: "Quick actions", exact: true });
+    const trigger = screen.getByRole("button", { name: "Quick actions" });
     expect(trigger.hasAttribute("disabled")).toBe(false);
     await fireEvent.click(trigger);
     const menu = screen.getByRole("dialog", { name: "Quick actions" });
@@ -117,7 +117,7 @@ describe("LaunchMenu", () => {
       },
     });
 
-    await fireEvent.click(screen.getByRole("button", { name: "Quick actions", exact: true }));
+    await fireEvent.click(screen.getByRole("button", { name: "Quick actions" }));
     const triage = within(screen.getByRole("dialog", { name: "Quick actions" })).getByRole("button", {
       name: "triage",
     }) as HTMLButtonElement;
@@ -129,10 +129,10 @@ describe("LaunchMenu", () => {
       prompt: "Triage this change",
     });
     await rerender({ quickActionBusy: true });
-    expect(screen.getByRole("button", { name: "Quick actions", exact: true }).hasAttribute("disabled")).toBe(true);
-    expect(screen.getByRole("button", { name: "Launch", exact: true }).hasAttribute("disabled")).toBe(false);
+    expect(screen.getByRole("button", { name: "Quick actions" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "Launch" }).hasAttribute("disabled")).toBe(false);
     await rerender({ quickActionBusy: false });
-    expect(screen.getByRole("button", { name: "Quick actions", exact: true }).hasAttribute("disabled")).toBe(false);
+    expect(screen.getByRole("button", { name: "Quick actions" }).hasAttribute("disabled")).toBe(false);
   });
 
   it("hides disabled configured targets but keeps unavailable detected targets visible", async () => {

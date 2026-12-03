@@ -340,7 +340,7 @@ describe("quick-action launch serialization", () => {
     it("reports a server error as unconfirmed, since the write may have begun", async () => {
       launchHandoff.mockRejectedValue(
         new GeneratedProblemResponse(
-          { code: "internal_error", title: "submit agent message failed", status: 500 },
+          { code: "internalError", title: "submit agent message failed", status: 500 },
           new Response(null, { status: 500 }),
         ),
       );

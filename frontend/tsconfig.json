@@ -29,8 +29,8 @@
     "src/**/*.svelte",
     "tests/**/*.ts",
     "vite.config.ts",
+    "orval.roborev.config.ts",
     "playwright.config.ts",
     "playwright-e2e.config.ts"
-  ],
-  "exclude": ["src/**/*.test.ts", "tests/e2e/**/*.ts"]
+  ]
 }

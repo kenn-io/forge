@@ -6,7 +6,7 @@ import type { WorkflowRunResponse } from "../../api/generated/models/workflowRun
 import type { WorkflowDefinitionResponse } from "../../api/generated/models/workflowDefinitionResponse.js";
 import { makeAppRuntime, type OwnedAppRuntime } from "../../app/runtime.js";
 import { STORES_KEY } from "../../context.js";
-import { createWorkflowActionsStore } from "../../stores/workflow-actions.svelte.js";
+import { createWorkflowActionsStore, type WorkflowRepositoryRef } from "../../stores/workflow-actions.svelte.js";
 import type { WorkspaceEventsNotification } from "../../stores/events.svelte.js";
 import { setGlobalRepo } from "../../stores/filter.svelte.js";
 import {
@@ -337,11 +337,12 @@ describe("ActionsPage", () => {
     ]) {
       for (const listener of listeners) listener({ type: "workflow_runs_changed", payload: identity });
     }
-    const ref = {
+    const ref: WorkflowRepositoryRef = {
       provider: "github",
       platformHost: "github.com",
       owner: "acme",
       name: "alpha",
+      repoPath: "acme/alpha",
       repositoryKey: { kind: "id", id: 1003 },
     };
     await waitFor(() => expect(store.getRuns(ref)[0]?.status).toBe("completed"));
@@ -403,11 +404,12 @@ describe("ActionsPage", () => {
     await fireEvent.click(await screen.findByRole("button", { name: /shared deploy/ }));
     await fireEvent.input(screen.getByRole("textbox", { name: "Git ref" }), { target: { value: "alpha-only-draft" } });
 
-    const betaRef = {
+    const betaRef: WorkflowRepositoryRef = {
       provider: "github",
       platformHost: "github.com",
       owner: "acme",
       name: "beta",
+      repoPath: "acme/beta",
       repositoryKey: { kind: "id", id: 1004 },
     };
     store.loadCatalog(betaRef);
@@ -641,11 +643,12 @@ describe("ActionsPage", () => {
     ]);
     globalThis.fetch = api.fetch;
     const store = renderPage();
-    const ref = {
+    const ref: WorkflowRepositoryRef = {
       provider: "github",
       platformHost: "github.com",
       owner: "acme",
       name: "alpha",
+      repoPath: "acme/alpha",
       repositoryKey: { kind: "id", id: 1003 },
     };
     await fireEvent.click(await screen.findByRole("button", { name: /alpha deploy/ }));

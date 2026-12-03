@@ -24,6 +24,7 @@ function file(path: string, additions: number, deletions: number): DiffFile {
     old_path: path,
     status: "modified",
     is_binary: false,
+    is_generated: false,
     is_whitespace_only: false,
     additions,
     deletions,
@@ -88,7 +89,7 @@ describe("DiffSummaryChip", () => {
           file("src/App.svelte", 40, 6),
           file("src/App.test.ts", 20, 8),
           file("mise.toml", 1, 1),
-          file("bun.lock", 1, 1),
+          { ...file("bun.lock", 1, 1), is_generated: true },
           {
             ...file("src/api/generated/schema.ts", 2, 2),
             is_generated: true,

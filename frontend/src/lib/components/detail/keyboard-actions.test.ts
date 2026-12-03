@@ -63,7 +63,7 @@ function buildInput(opts: BuildOpts = {}): PRDetailActionInput {
       State: opts.state ?? "open",
       IsDraft: opts.isDraft ?? false,
       MergeableState: opts.mergeableState ?? "clean",
-      platform_head_sha: opts.platformHeadSha,
+      ...(opts.platformHeadSha === undefined ? {} : { platform_head_sha: opts.platformHeadSha }),
     },
     ref: {
       provider: "github",

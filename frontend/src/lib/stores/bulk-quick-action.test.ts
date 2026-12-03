@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { PullRequest } from "../api/types.js";
 import { makeAppRuntime } from "../app/runtime.js";
 import { createMockApiFetch } from "../../test/mockApiFetch.js";
+import { withoutWorkspace } from "../testing/api-fixtures.js";
 import { startTestTelemetry } from "../testing/telemetry.js";
 import { getFlashes, dismissFlash } from "./flash.svelte.js";
 import { runLinkedRemoteItemQuickAction, runQuickActionOnItems } from "./bulk-quick-action.js";
@@ -53,7 +54,7 @@ it.each(["partial", "all"])("counts one error flash for %s bulk workspace creati
   try {
     runQuickActionOnItems(
       runtime,
-      pulls.slice(0, 2).map((item) => ({ kind: "pull", item: { ...item, workspace: undefined } })),
+      pulls.slice(0, 2).map((item) => ({ kind: "pull", item: withoutWorkspace(item) })),
       { label: "Review", agent: "helper", prompt: "Review this change" },
       "",
     );
@@ -117,7 +118,7 @@ it("reports a rejected workspace retry and still runs the other selected items",
       runtime,
       [
         { kind: "pull", item: { ...failed, workspace: { id: "ws-failed", status: "error" } } },
-        { kind: "pull", item: { ...fresh, workspace: undefined } },
+        { kind: "pull", item: withoutWorkspace(fresh) },
       ],
       { label: "Review", agent: "helper", prompt: "Review this change" },
       "",
@@ -244,7 +245,7 @@ it("creates on the fleet member the saved default names, or reports it unavailab
     try {
       runQuickActionOnItems(
         runtime,
-        [{ kind: "pull", item: { ...pulls[0]!, workspace: undefined } }],
+        [{ kind: "pull", item: withoutWorkspace(pulls[0]!) }],
         { label: "Review", agent: "helper", prompt: "Review this change" },
         "https://build-b.example.test",
       );
@@ -324,7 +325,7 @@ it.each([
   try {
     runQuickActionOnItems(
       runtime,
-      [{ kind: "pull", item: { ...pull, workspace: undefined } }],
+      [{ kind: "pull", item: withoutWorkspace(pull) }],
       { label: "Review", agent: "helper", prompt: "Review this change" },
       "https://build-b.example.test",
     );
@@ -402,7 +403,7 @@ it("launches in a workspace this session created on another machine, and asks th
   try {
     runQuickActionOnItems(
       runtime,
-      [{ kind: "pull", item: { ...pull, workspace: undefined } }],
+      [{ kind: "pull", item: withoutWorkspace(pull) }],
       { label: "Review", agent: "helper", prompt: "Review this change" },
       "",
     );
@@ -522,7 +523,7 @@ it("links the item to the workspace its machine makes when the old one was delet
   try {
     runQuickActionOnItems(
       runtime,
-      [{ kind: "pull", item: { ...pull, workspace: undefined } }],
+      [{ kind: "pull", item: withoutWorkspace(pull) }],
       { label: "Review", agent: "helper", prompt: "Review this change" },
       "",
     );
@@ -553,12 +554,13 @@ describe("quick actions in an item's workspace on another machine", () => {
     platformHost: "github.com",
     owner: "acme",
     name: "widgets",
+    repoPath: "acme/widgets",
     number: 7,
     itemType: "pull",
   } as const;
   const request = {
     kind: "pull",
-    repo: { provider: "github", platformHost: "github.com", owner: "acme", name: "widgets" },
+    repo: { provider: "github", platformHost: "github.com", owner: "acme", name: "widgets", repoPath: "acme/widgets" },
     number: 7,
   } as const;
   const linked = { id: "ws-old", status: "ready", hostKey: "devbox:compute-a", hostLabel: "compute-a (devbox)" };
@@ -733,6 +735,7 @@ it("runs a row action on an item whose remote workspace is being set up again, a
           platformHost: pull.repo.platform_host,
           owner: pull.repo.owner,
           name: pull.repo.name,
+          repoPath: pull.repo.repo_path,
         },
         number: pull.Number,
       },
@@ -741,7 +744,7 @@ it("runs a row action on an item whose remote workspace is being set up again, a
       action,
     );
     await vi.waitFor(() => expect(posts).toContain("/api/v1/devboxes/compute-a/workspaces"));
-    runQuickActionOnItems(runtime, [{ kind: "pull", item: { ...pull, workspace: undefined } }], action, "");
+    runQuickActionOnItems(runtime, [{ kind: "pull", item: withoutWorkspace(pull) }], action, "");
     create.resolve(Response.json({ id: "ws-remote", status: "error", reused: true }));
     await vi.waitFor(() => expect(getFlashes()).toEqual([expect.objectContaining({ tone: "success" })]));
     expect(posts).toEqual([
@@ -810,6 +813,7 @@ it.each([false, true])("queues a row action during replacement (pane cleared: %s
           platformHost: pull.repo.platform_host,
           owner: pull.repo.owner,
           name: pull.repo.name,
+          repoPath: pull.repo.repo_path,
         },
         number: pull.Number,
       },
@@ -822,7 +826,7 @@ it.each([false, true])("queues a row action during replacement (pane cleared: %s
       notifyWorkspaceDeleted(linked.id, linked.hostKey, identity);
       expect(getInlineWorkspaceController("prs").effectiveWorkspaceRef(identity, null)).toBeNull();
     }
-    runQuickActionOnItems(runtime, [{ kind: "pull", item: { ...pull, workspace: undefined } }], action, "");
+    runQuickActionOnItems(runtime, [{ kind: "pull", item: withoutWorkspace(pull) }], action, "");
     create.resolve(Response.json({ id: "ws-new", status: "ready", created: true }));
     await vi.waitFor(() => expect(getFlashes()).toEqual([expect.objectContaining({ tone: "success" })]));
     expect(posts).toEqual([

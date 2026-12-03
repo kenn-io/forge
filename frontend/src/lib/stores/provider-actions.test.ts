@@ -26,7 +26,7 @@ afterEach(async () => {
 const routeRef = {
   provider: "github",
   platformHost: "github.com",
-  repositoryKey: { kind: "id", id: 7001 },
+  repositoryKey: { kind: "id" as const, id: 7001 },
   owner: "octo",
   name: "repo",
   repoPath: "octo/repo",

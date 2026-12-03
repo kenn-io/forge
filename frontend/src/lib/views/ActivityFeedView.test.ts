@@ -7,6 +7,7 @@ import { getPaneLayoutStore, resetPaneLayoutStoresForTest } from "../stores/pane
 import { sessionPaneKey } from "../stores/session-pane-key.js";
 import { createClaimTestController, createReactiveValue } from "./viewWorkspaceTestDoubles.svelte.js";
 import type { InlineWorkspaceController } from "../workspace-inline.js";
+import type { ActivityCommitSelection } from "../utils/activitySelection.js";
 
 vi.mock("../components/ActivityFeed.svelte", async () => ({
   default: (await import("./ActivityFeedViewTestActivityFeed.svelte")).default,
@@ -70,9 +71,9 @@ function issueDetailFixture(number: number, workspace?: { id: string; status: st
 }
 
 interface RenderOptions {
-  drawerItem?: unknown;
-  commitItem?: unknown;
-  onSelectCommit?: (item: unknown) => void;
+  drawerItem?: ReturnType<typeof prDrawer> | ReturnType<typeof issueDrawer> | null;
+  commitItem?: ActivityCommitSelection | null;
+  onSelectCommit?: (item: ActivityCommitSelection) => void;
   inlineWorkspace?: InlineWorkspaceController | null;
   pullDetail?: unknown;
   issueDetail?: unknown;

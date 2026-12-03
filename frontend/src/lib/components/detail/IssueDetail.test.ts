@@ -43,9 +43,7 @@ afterEach(resetWorkspaceCreatePendingForTest);
 // other machines.
 async function waitForWorkspaceLookup(): Promise<void> {
   await waitFor(() =>
-    expect(
-      (screen.getAllByRole("button", { name: "Create Workspace", exact: true })[0] as HTMLButtonElement).disabled,
-    ).toBe(false),
+    expect((screen.getAllByRole("button", { name: "Create Workspace" })[0] as HTMLButtonElement).disabled).toBe(false),
   );
 }
 
@@ -65,6 +63,7 @@ import IssueDetailComponent from "./IssueDetail.svelte";
 import IssueDetailTestHarness from "./IssueDetailTestHarness.svelte";
 import { getCommentDraftKey, setCommentDraft } from "./comment-drafts.svelte.js";
 import { repositoryKeyFromWire } from "../../api/repository-key.js";
+import { providerCapabilities, repoOperations } from "../../testing/api-fixtures.js";
 
 let issueRuntime: OwnedAppRuntime | null = null;
 
@@ -74,7 +73,7 @@ afterEach(async () => {
   issueRuntime = null;
 });
 
-const capabilities = {
+const capabilities = providerCapabilities({
   read_repositories: true,
   read_merge_requests: true,
   read_issues: true,
@@ -102,7 +101,7 @@ const capabilities = {
   native_multiline_ranges: false,
   mutation_head_binding: false,
   supported_review_actions: [],
-};
+});
 
 function issueDetail(): IssueDetail {
   return {
@@ -111,20 +110,7 @@ function issueDetail(): IssueDetail {
     platform_host: "github.com",
     repo_owner: "acme",
     repo_name: "widget",
-    workspace: undefined,
     repo: {
-      ID: 1,
-      Owner: "acme",
-      Name: "widget",
-      Host: "github.com",
-      PlatformHost: "github.com",
-      Platform: "github",
-      URL: "https://github.com/acme/widget",
-      DefaultBranch: "main",
-      IsArchived: false,
-      AllowSquashMerge: false,
-      AllowMergeCommit: false,
-      AllowRebaseMerge: false,
       capabilities,
       provider: "github",
       platform_host: "github.com",
@@ -153,17 +139,6 @@ function issueDetail(): IssueDetail {
       Starred: false,
       labels: [],
       assignees: [],
-      detail_loaded: true,
-      repo: {
-        provider: "github",
-        platform_host: "github.com",
-        owner: "acme",
-        name: "widget",
-        repo_path: "acme/widget",
-      },
-      repo_owner: "acme",
-      repo_name: "widget",
-      platform_host: "github.com",
     },
     events: [
       {
@@ -321,7 +296,7 @@ describe("IssueDetail activity view", () => {
   it.each([false, true])("allows a cached issue draft only for the selected item (mismatch=%s)", async (mismatch) => {
     const detail = issueDetail();
     detail.repo.capabilities = { ...detail.repo.capabilities, comment_mutation: true };
-    detail.repo.operations = { add_comment: { available: true } };
+    detail.repo.operations = repoOperations({ add_comment: { available: true } });
     const number = detail.issue.Number + (mismatch ? 1 : 0);
     const draftKey = getCommentDraftKey("issue", {
       provider: "github",
@@ -344,7 +319,7 @@ describe("IssueDetail activity view", () => {
       expect(container.querySelector(".comment-editor-input")?.textContent).toBe("Draft while refreshing"),
     );
     expect(container.querySelector(".comment-editor-input")?.getAttribute("contenteditable")).toBe(String(!mismatch));
-    const submit = screen.getByRole("button", { name: "Comment", exact: true }) as HTMLButtonElement;
+    const submit = screen.getByRole("button", { name: "Comment" }) as HTMLButtonElement;
     expect(submit.disabled).toBe(true);
     await fireEvent.click(submit);
     expect(issuesStore.submitIssueComment).not.toHaveBeenCalled();
@@ -604,9 +579,9 @@ describe("IssueDetail activity view", () => {
   it("deletes an ordinary issue comment through the issues store", async () => {
     const detail = issueDetail();
     detail.repo.capabilities.comment_mutation = true;
-    detail.repo.operations = {
+    detail.repo.operations = repoOperations({
       delete_comment: { available: true },
-    } as IssueDetail["repo"]["operations"];
+    });
     const { deleteIssueComment } = renderIssueDetail(detail);
 
     await fireEvent.click(screen.getByRole("button", { name: "Delete comment" }));
@@ -631,13 +606,13 @@ describe("IssueDetail activity view", () => {
   it("hides issue comment deletion when the operation is unavailable", () => {
     const detail = issueDetail();
     detail.repo.capabilities.comment_mutation = true;
-    detail.repo.operations = {
+    detail.repo.operations = repoOperations({
       delete_comment: {
         available: false,
         code: "missing_write_credential",
         unavailable_reason: "No user credential for writes on github.com",
       },
-    } as IssueDetail["repo"]["operations"];
+    });
 
     renderIssueDetail(detail);
 
@@ -701,7 +676,7 @@ describe("IssueDetail inline workspace handoff", () => {
       },
       apiClient,
     );
-    const create = screen.getAllByRole("button", { name: "Create Workspace", exact: true })[0]!;
+    const create = screen.getAllByRole("button", { name: "Create Workspace" })[0]!;
     if (reason) {
       await waitFor(() => expect(create.getAttribute("title")).toContain(reason));
       expect((create as HTMLButtonElement).disabled).toBe(true);
@@ -769,7 +744,7 @@ describe("IssueDetail inline workspace handoff", () => {
       },
       apiClient,
     );
-    const create = screen.getAllByRole("button", { name: "Create Workspace", exact: true })[0] as HTMLButtonElement;
+    const create = screen.getAllByRole("button", { name: "Create Workspace" })[0] as HTMLButtonElement;
     await waitFor(() => expect(create.disabled).toBe(false));
 
     await fireEvent.click(screen.getByRole("button", { name: "Quick actions" }));
@@ -856,7 +831,7 @@ describe("IssueDetail inline workspace handoff", () => {
       POST: vi.fn().mockResolvedValue({ data: { id: "ws-devbox", status: "provisioning" } }),
     };
     renderIssueDetail(issueDetail(), undefined, { defaultExecutionTarget: "devbox:compute-a" }, apiClient);
-    const create = screen.getAllByRole("button", { name: "Create Workspace", exact: true })[0] as HTMLButtonElement;
+    const create = screen.getAllByRole("button", { name: "Create Workspace" })[0] as HTMLButtonElement;
     await waitFor(() => expect(apiClient.GET).toHaveBeenCalledWith("/snapshot", expect.anything()));
     snapshot.reject(new Error("directory unavailable"));
     await waitFor(() => expect(create.title).toContain("Preferred devbox status unavailable."));
@@ -1500,7 +1475,7 @@ describe("IssueDetail inline workspace handoff", () => {
     const onOpenWorkspace = vi.fn();
     renderIssueDetail(issueDetail(), undefined, { onOpenWorkspace }, apiClient);
 
-    await fireEvent.click(await screen.findByRole("button", { name: "Open Workspace", exact: true }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Open Workspace" }));
     expect(onOpenWorkspace).toHaveBeenCalledWith("ws-remote", buildBNode);
     expect(apiClient.POST).not.toHaveBeenCalled();
   });
@@ -1551,7 +1526,7 @@ describe("IssueDetail inline workspace handoff", () => {
     // was created in this tab.
     renderIssueDetail(issueDetail(), undefined, { inlineWorkspace: controller }, apiClient);
 
-    await screen.findByRole("button", { name: "Focus Terminal", exact: true });
+    await screen.findByRole("button", { name: "Focus Terminal" });
     // The surface claims from the controller with the detail's own workspace,
     // which names none here.
     expect(controller.effectiveWorkspaceRef(identity, null)).toMatchObject({ id: "ws-remote", hostKey: buildBNode });
@@ -1715,7 +1690,7 @@ describe("IssueDetail inline workspace handoff", () => {
   );
   it("consults the override layer for button state", () => {
     const detail = issueDetail();
-    detail.workspace = undefined;
+    delete detail.workspace;
     const controller = createTestController("split");
     controller.effectiveWorkspaceRef = vi.fn(() => ({ id: "ws-o", status: "ready" }));
 
@@ -1791,7 +1766,7 @@ describe("IssueDetail inline workspace handoff", () => {
     // picker would open invisibly and pop up on the next collapse.
     const controller = { ...createTestController("expanded"), isClaimedFor: () => true };
     const detail = issueDetail();
-    detail.repo.capabilities = { ...capabilities, read_labels: true, label_mutation: true };
+    detail.repo.capabilities = providerCapabilities({ ...capabilities, read_labels: true, label_mutation: true });
     renderIssueDetail(
       detail,
       undefined,
@@ -1818,7 +1793,7 @@ describe("IssueDetail inline workspace handoff", () => {
 
   it("loads the issue label catalog through the app runtime", async () => {
     const detail = issueDetail();
-    detail.repo.capabilities = { ...capabilities, read_labels: true, label_mutation: true };
+    detail.repo.capabilities = providerCapabilities({ ...capabilities, read_labels: true, label_mutation: true });
     const contextClient = {
       GET: vi.fn(async () => ({
         data: { labels: [{ name: "context-label", color: "ededed", description: "" }] },
@@ -1848,7 +1823,7 @@ describe("IssueDetail inline workspace handoff", () => {
 
   it("does not apply a closed picker catalog to a reopened issue picker", async () => {
     const detail = issueDetail();
-    detail.repo.capabilities = { ...capabilities, read_labels: true, label_mutation: true };
+    detail.repo.capabilities = providerCapabilities({ ...capabilities, read_labels: true, label_mutation: true });
     const oldCatalog = Promise.withResolvers<{ data: { labels: Label[] } }>();
     const freshCatalog = Promise.withResolvers<{ data: { labels: Label[] } }>();
     const catalogs = [oldCatalog.promise, freshCatalog.promise];
@@ -1871,11 +1846,15 @@ describe("IssueDetail inline workspace handoff", () => {
     openLabelPickerFor(command);
     expect(await screen.findByRole("dialog", { name: "Edit labels" })).toBeTruthy();
 
-    oldCatalog.resolve({ data: { labels: [{ name: "old-open", color: "ededed", description: "" }] } });
+    oldCatalog.resolve({
+      data: { labels: [{ name: "old-open", color: "ededed", description: "", is_default: false }] },
+    });
     await oldCatalog.promise;
     expect(screen.queryByText("old-open")).toBeNull();
 
-    freshCatalog.resolve({ data: { labels: [{ name: "fresh-open", color: "ededed", description: "" }] } });
+    freshCatalog.resolve({
+      data: { labels: [{ name: "fresh-open", color: "ededed", description: "", is_default: false }] },
+    });
     expect(await screen.findByText("fresh-open")).toBeTruthy();
   });
 });
@@ -1978,14 +1957,15 @@ describe("IssueDetail task body saves", () => {
     const detail = issueDetail();
     detail.issue.Body = "- [ ] ship the change";
     const view = renderIssueDetail(detail);
-    let checkbox: HTMLInputElement | null = null;
-    await waitFor(() => {
-      checkbox = view.container.querySelector<HTMLInputElement>(".markdown-body input[type='checkbox']");
-      expect(checkbox?.dataset.taskIndex).toBe("0");
+    const checkbox = await waitFor(() => {
+      const found = view.container.querySelector<HTMLInputElement>(".markdown-body input[type='checkbox']");
+      if (found === null) throw new Error("task list checkbox not rendered");
+      expect(found.dataset.taskIndex).toBe("0");
+      return found;
     });
     vi.useFakeTimers();
 
-    await fireEvent.click(checkbox as HTMLInputElement);
+    await fireEvent.click(checkbox);
     expect(view.issuesStore.saveIssueBodyInBackground).not.toHaveBeenCalled();
     view.unmount();
 

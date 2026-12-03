@@ -111,7 +111,7 @@ describe("defaultActions", () => {
     ["go.prev", "selectPrevPR"],
   ])("%s updates the route after the store finishes moving", (id, method) => {
     window.history.replaceState(null, "", "/pulls");
-    const move = vi.fn();
+    const move = vi.fn<(done: () => void) => void>();
     setStoreInstances(() => ({ pulls: { [method]: move, getSelectedPR: () => selected } }) as never);
     command(id!).handler(ctx("pulls"));
     expect(locationPath()).toBe("/pulls");

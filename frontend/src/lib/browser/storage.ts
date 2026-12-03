@@ -46,7 +46,7 @@ const makeStorage = (name: string, storage: () => Storage): BrowserStorage => {
             onNone: () => Effect.succeed(Option.none()),
             onSome: (encoded) =>
               Effect.try({
-                try: () => JSON.parse(encoded),
+                try: (): unknown => JSON.parse(encoded),
                 catch: (cause) => InvalidExternalPayload.make({ operation: `${name}.parse`, cause }),
               }).pipe(
                 Effect.flatMap((parsed) =>

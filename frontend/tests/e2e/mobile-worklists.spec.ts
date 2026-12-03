@@ -277,7 +277,7 @@ test("a long agent note and caveat start truncated and expand in place on tap", 
 });
 
 test("phone issue detail never shows the previously opened issue while the next one loads", async ({ page }) => {
-  const titles: Record<number, string> = { 7: "Theme toggle does not stick", 8: "Search drops the last character" };
+  const titles = { 7: "Theme toggle does not stick", 8: "Search drops the last character" };
   const list = worklistResponse(5, "Review queue", [
     worklistItem({ position: 0, item_type: "issue", number: 7, title: titles[7] }),
     worklistItem({ position: 1, item_type: "issue", number: 8, title: titles[8] }),
@@ -292,7 +292,7 @@ test("phone issue detail never shows the previously opened issue while the next 
   await page.route(/\/api\/v1\/issues\/github\/acme\/widgets\/(7|8)(?:\/sync(?:\/async)?)?(?:\?|$)/, async (route) => {
     const number = Number(new URL(route.request().url()).pathname.match(/\/(7|8)(?:\/|$)/)![1]);
     if (number === 8) await held;
-    const issue = { ...mockIssueFixture(7), Number: number, Title: titles[number] };
+    const issue = { ...mockIssueFixture(7), Number: number, Title: number === 7 ? titles[7] : titles[8] };
     await route.fulfill({
       json: {
         issue,

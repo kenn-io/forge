@@ -1,9 +1,9 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
+import { cleanup, fireEvent, screen } from "@testing-library/svelte";
 import { createRawSnippet, flushSync } from "svelte";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import WorkspacePaneControls from "./WorkspacePaneControls.svelte";
-import AppRuntimeHarness from "../../../test/AppRuntimeHarness.svelte";
+import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
 import {
   registerWorkspaceControls,
   resetWorkspaceHostForTest,
@@ -28,7 +28,7 @@ function trigger(): HTMLElement | null {
 }
 
 function renderControls(): void {
-  render(AppRuntimeHarness, { props: { component: WorkspacePaneControls } });
+  renderWithAppRuntime(WorkspacePaneControls, {});
 }
 
 describe("WorkspacePaneControls", () => {

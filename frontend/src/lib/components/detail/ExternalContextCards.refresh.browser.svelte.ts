@@ -1,9 +1,8 @@
-import type { Component } from "svelte";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { cleanup, render } from "vitest-browser-svelte";
 
 import "../../../app.css";
-import AppRuntimeHarness from "../../../test/AppRuntimeHarness.svelte";
+import { appRuntimeHarness } from "../../../test/appRuntimeHarness.js";
 import ExternalContextCards from "./ExternalContextCards.svelte";
 
 afterEach(() => {
@@ -34,14 +33,16 @@ it("keeps the PR layout steady while an external source determines it is not app
   try {
     await document.fonts.ready;
     const top = description.getBoundingClientRect().top;
-    const props = {
-      component: ExternalContextCards as Component,
+    const componentProps = {
       ref: { provider: "github", owner: "example", name: "project", repoPath: "example/project" },
-      repositoryKey: { kind: "id", id: 123 },
+      repositoryKey: { kind: "id" as const, id: 123 },
       number: 42,
       headSha: "a".repeat(40),
     };
-    const view = await render(AppRuntimeHarness, { target, props });
+    const view = await render(appRuntimeHarness(ExternalContextCards), {
+      target,
+      props: { component: ExternalContextCards, componentProps },
+    });
     await expect.poll(() => reads).toBe(1);
     expect(description.getBoundingClientRect().top).toBe(top);
     expect(target.querySelector(".external-context")).toBeNull();
@@ -52,12 +53,18 @@ it("keeps the PR layout steady while an external source determines it is not app
 
     // A detail refresh rebuilds the props of the same pull request, which is
     // no reason to run the source again.
-    await view.rerender({ ...props, ref: { ...props.ref }, repositoryKey: { ...props.repositoryKey } });
+    await view.rerender({
+      componentProps: {
+        ...componentProps,
+        ref: { ...componentProps.ref },
+        repositoryKey: { ...componentProps.repositoryKey },
+      },
+    });
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(reads).toBe(1);
 
     // A new head is, and the layout holds while that read is pending.
-    await view.rerender({ ...props, headSha: "b".repeat(40) });
+    await view.rerender({ componentProps: { ...componentProps, headSha: "b".repeat(40) } });
     await expect.poll(() => reads).toBe(2);
     expect(description.getBoundingClientRect().top).toBe(top);
     expect(target.querySelector(".external-context")).toBeNull();

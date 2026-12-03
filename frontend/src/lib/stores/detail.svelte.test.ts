@@ -9,7 +9,14 @@ import type { GeneratedClient } from "../api/generated-api.js";
 import { GeneratedProblemResponse } from "../api/runtime.js";
 import { makeTestAppRuntime } from "../testing/effect-layers.js";
 import { makeGeneratedClient } from "../testing/generated-client.js";
-import { makeGeneratedClientFromRouteMocks } from "../testing/test/route-mock-client.js";
+import {
+  makeGeneratedClientFromRouteMocks,
+  routeBodyString,
+  routePathNumber,
+  routePathString,
+  type RouteMethod,
+  type RouteMockClient,
+} from "../testing/test/route-mock-client.js";
 import type { ApplySuggestionRequest } from "../utils/markdown-suggestions.js";
 import {
   type ApplySuggestionConflict,
@@ -163,6 +170,7 @@ it("cancels a queued merge and refreshes the pending state", async () => {
 it("removes a pull request from the merge queue and refreshes the detail", async () => {
   const detail = pullDetail("head-sha");
   detail.merge_queue = {
+    branch: "main",
     position: 1,
     state: "queued",
     enqueued_at: "2026-11-04T12:00:00Z",
@@ -220,7 +228,7 @@ function conflictProblem(reason: string): ProblemBody {
   };
 }
 
-function mockClient(overrides: Partial<GeneratedClient> = {}): GeneratedClient {
+function mockClient(overrides: RouteMockClient = {}): GeneratedClient {
   const client = {
     GET: vi.fn(),
     POST: vi.fn(),
@@ -267,7 +275,7 @@ describe("createDetailStore", () => {
 
   it("records a visit even when the detail read fails", async () => {
     const record = vi.fn(async () => undefined);
-    const problem = { code: "repoNotFound", status: 404, title: "Not found" };
+    const problem: ProblemBody = { code: "repoNotFound", status: 404, title: "Not found" };
     const get = vi
       .fn()
       .mockRejectedValue(new GeneratedProblemResponse(problem, Response.json(problem, { status: 404 })));
@@ -433,7 +441,7 @@ describe("createDetailStore", () => {
       owner: "acme",
       name: "widget",
       repoPath: "acme/widget",
-      repositoryKey: { kind: "id", id: 1001 },
+      repositoryKey: { kind: "id" as const, id: 1001 },
     };
     await loadDetail(store, "acme", "widget", 7, { ...ref, sync: false });
     store.toggleDetailPRStar(ref, 7, false);
@@ -485,7 +493,7 @@ describe("createDetailStore", () => {
       owner: "acme",
       name: "widget",
       repoPath: "acme/widget",
-      repositoryKey: { kind: "id", id: 1001 },
+      repositoryKey: { kind: "id" as const, id: 1001 },
     };
     await loadDetail(store, "acme", "widget", 7, { ...ref, sync: false });
     store.setLocalPRBody("github", "github.com", "acme", "widget", 7, "local edit");
@@ -607,7 +615,7 @@ describe("createDetailStore", () => {
       provider: "github",
       platformHost: "github.com",
       repoPath: "acme/widget",
-      repositoryKey: { kind: "id", id: 1001 },
+      repositoryKey: { kind: "id" as const, id: 1001 },
       sync: false as const,
     };
     const incomplete = { ...pullDetail("head"), detail_loaded: false };
@@ -729,9 +737,9 @@ describe("createDetailStore", () => {
   it("aborts the previous detail request when the selection changes", async () => {
     let firstSignal: AbortSignal | undefined;
     const firstStarted = deferred<void>();
-    const get = vi.fn((_path: string, request: { signal?: AbortSignal; params: { path: { number: number } } }) => {
-      if (request.params.path.number === 7) {
-        firstSignal = request.signal;
+    const get = vi.fn<RouteMethod>((_path, request) => {
+      if (routePathNumber(request, "number") === 7) {
+        firstSignal = request?.signal;
         firstStarted.resolve();
         return new Promise<never>(() => {});
       }
@@ -1247,7 +1255,9 @@ describe("createDetailStore", () => {
 
   it("reloads visible lists only after the initial detail is shown and the browser is idle", async () => {
     const idleCallbacks: Array<() => void> = [];
-    onTestFinished(() => vi.unstubAllGlobals());
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
     vi.stubGlobal("requestIdleCallback", (callback: () => void) => idleCallbacks.push(callback));
     vi.stubGlobal("cancelIdleCallback", () => {});
     const loadPulls = vi.fn();
@@ -1783,21 +1793,20 @@ describe("createDetailStore", () => {
 
   it("does not retarget a queued suggestion after navigation to a colliding provider identity", async () => {
     const commandGate = Effect.runSync(Deferred.make<void>());
-    const get = vi.fn(
-      async (_path: string, options: { params: { path: { provider: string; name: string; number: number } } }) => {
-        const loaded = pullDetail(options.params.path.provider === "github" ? "github-head" : "gitlab-head");
-        loaded.repo.provider = options.params.path.provider;
-        loaded.repo.platform_host = options.params.path.provider === "github" ? "github.com" : "gitlab.example.com";
-        loaded.repo.repo_path = `acme/${options.params.path.name}`;
-        loaded.repo_name = options.params.path.name;
-        loaded.merge_request.Number = options.params.path.number;
-        return { data: loaded };
-      },
-    );
+    const get = vi.fn<RouteMethod>(async (_path, options) => {
+      const loaded = pullDetail(routePathString(options, "provider") === "github" ? "github-head" : "gitlab-head");
+      loaded.repo.provider = routePathString(options, "provider");
+      loaded.repo.platform_host =
+        routePathString(options, "provider") === "github" ? "github.com" : "gitlab.example.com";
+      loaded.repo.repo_path = `acme/${routePathString(options, "name")}`;
+      loaded.repo_name = routePathString(options, "name");
+      loaded.merge_request.Number = routePathNumber(options, "number");
+      return { data: loaded };
+    });
     const post = vi.fn().mockResolvedValue({ data: { status: "applied" }, error: undefined });
     const baseRuntime = makeTestAppRuntime(mockClient({ GET: get, POST: post }));
     runtime = {
-      disposeEffect: baseRuntime.disposeEffect,
+      ...baseRuntime,
       runCommand: (program, options) =>
         baseRuntime.runCommand(
           options.operation === "apply pull request review suggestions"
@@ -1846,11 +1855,11 @@ describe("createDetailStore", () => {
     const applyResponse = new Promise<{ error: ProblemBody }>((resolve) => {
       resolveApply = resolve;
     });
-    const get = vi.fn(async (_path: string, options: { params: { path: { name: string; number: number } } }) => {
+    const get = vi.fn<RouteMethod>(async (_path, options) => {
       const loaded = pullDetail("reviewed-head");
-      loaded.repo_name = options.params.path.name;
-      loaded.repo.repo_path = `acme/${options.params.path.name}`;
-      loaded.merge_request.Number = options.params.path.number;
+      loaded.repo_name = routePathString(options, "name");
+      loaded.repo.repo_path = `acme/${routePathString(options, "name")}`;
+      loaded.merge_request.Number = routePathNumber(options, "number");
       return { data: loaded };
     });
     const post = vi.fn((path: string) => {
@@ -1932,11 +1941,11 @@ describe("createDetailStore", () => {
     const applyResponse = new Promise<{ data: { status: string }; error: undefined }>((resolve) => {
       resolveApply = resolve;
     });
-    const get = vi.fn(async (_path: string, options: { params: { path: { name: string; number: number } } }) => {
-      const loaded = pullDetail(options.params.path.name === "widget" ? "reviewed-head" : "other-head");
-      loaded.repo_name = options.params.path.name;
-      loaded.repo.repo_path = `acme/${options.params.path.name}`;
-      loaded.merge_request.Number = options.params.path.number;
+    const get = vi.fn<RouteMethod>(async (_path, options) => {
+      const loaded = pullDetail(routePathString(options, "name") === "widget" ? "reviewed-head" : "other-head");
+      loaded.repo_name = routePathString(options, "name");
+      loaded.repo.repo_path = `acme/${routePathString(options, "name")}`;
+      loaded.merge_request.Number = routePathNumber(options, "number");
       return { data: loaded };
     });
     const post = vi.fn((path: string) => {
@@ -1977,11 +1986,11 @@ describe("createDetailStore", () => {
     const applyResponse = new Promise<{ error: { detail: string } }>((resolve) => {
       resolveApply = resolve;
     });
-    const get = vi.fn(async (_path: string, options: { params: { path: { name: string; number: number } } }) => {
-      const loaded = pullDetail(options.params.path.name === "widget" ? "reviewed-head" : "other-head");
-      loaded.repo_name = options.params.path.name;
-      loaded.repo.repo_path = `acme/${options.params.path.name}`;
-      loaded.merge_request.Number = options.params.path.number;
+    const get = vi.fn<RouteMethod>(async (_path, options) => {
+      const loaded = pullDetail(routePathString(options, "name") === "widget" ? "reviewed-head" : "other-head");
+      loaded.repo_name = routePathString(options, "name");
+      loaded.repo.repo_path = `acme/${routePathString(options, "name")}`;
+      loaded.merge_request.Number = routePathNumber(options, "number");
       return { data: loaded };
     });
     const post = vi.fn((path: string) => {
@@ -2183,15 +2192,13 @@ describe("createDetailStore", () => {
     const initial = pullDetail("head");
     initial.merge_request.Body = "initial";
     const firstResponse = deferred<{ data: PullDetail; error: undefined }>();
-    const patch = vi.fn(
-      (_path: string, options: { body?: { body?: string } }): Promise<{ data: PullDetail; error: undefined }> => {
-        const response = pullDetail("head");
-        response.merge_request.Body = options.body?.body ?? "";
-        return options.body?.body === "first"
-          ? firstResponse.promise
-          : Promise.resolve({ data: response, error: undefined });
-      },
-    );
+    const patch = vi.fn<RouteMethod>((_path, options): Promise<{ data: PullDetail; error: undefined }> => {
+      const response = pullDetail("head");
+      response.merge_request.Body = routeBodyString(options, "body") ?? "";
+      return routeBodyString(options, "body") === "first"
+        ? firstResponse.promise
+        : Promise.resolve({ data: response, error: undefined });
+    });
     const store = createDetailStore({
       client: mockClient({ GET: vi.fn().mockResolvedValue({ data: initial }), PATCH: patch }),
     });
@@ -2220,7 +2227,7 @@ describe("createDetailStore", () => {
     firstResponse.resolve({ data: confirmedFirst, error: undefined });
     await vi.waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
     await vi.waitFor(() => expect(store.hasUnsavedLocalBody()).toBe(false));
-    expect(patch.mock.calls.map(([, options]) => options.body?.body)).toEqual(["first", "third"]);
+    expect(patch.mock.calls.map(([, options]) => routeBodyString(options, "body"))).toEqual(["first", "third"]);
     expect(store.getDetail()?.merge_request.Body).toBe("third");
   });
 
@@ -2228,15 +2235,13 @@ describe("createDetailStore", () => {
     const initial = pullDetail("head");
     initial.merge_request.Body = "initial";
     const firstResponse = deferred<{ data: PullDetail; error: undefined }>();
-    const patch = vi.fn(
-      (_path: string, options: { body?: { body?: string } }): Promise<{ data: PullDetail; error: undefined }> => {
-        const response = pullDetail("head");
-        response.merge_request.Body = options.body?.body ?? "";
-        return options.body?.body === "first"
-          ? firstResponse.promise
-          : Promise.resolve({ data: response, error: undefined });
-      },
-    );
+    const patch = vi.fn<RouteMethod>((_path, options): Promise<{ data: PullDetail; error: undefined }> => {
+      const response = pullDetail("head");
+      response.merge_request.Body = routeBodyString(options, "body") ?? "";
+      return routeBodyString(options, "body") === "first"
+        ? firstResponse.promise
+        : Promise.resolve({ data: response, error: undefined });
+    });
     const store = createDetailStore({
       client: mockClient({ GET: vi.fn().mockResolvedValue({ data: initial }), PATCH: patch }),
     });
@@ -2263,7 +2268,7 @@ describe("createDetailStore", () => {
     await settled.promise;
     await vi.waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
 
-    expect(patch.mock.calls.map(([, options]) => options.body?.body)).toEqual(["first", "explicit"]);
+    expect(patch.mock.calls.map(([, options]) => routeBodyString(options, "body"))).toEqual(["first", "explicit"]);
     expect(store.getDetail()?.merge_request.Body).toBe("explicit");
   });
 

@@ -9,9 +9,13 @@ import {
   type MockRouteOverride,
 } from "../../test/mockApiFetch.js";
 import { WorkflowDispatchProgressEvent } from "./provider-events-workflow.js";
-import { createWorkflowActionsStore, type WorkflowActionsStore } from "./workflow-actions.svelte.js";
+import {
+  createWorkflowActionsStore,
+  type WorkflowActionsStore,
+  type WorkflowRepositoryRef,
+} from "./workflow-actions.svelte.js";
 
-const ref = {
+const ref: WorkflowRepositoryRef = {
   repositoryKey: { kind: "id", id: 1014 },
   provider: "github",
   platformHost: "github.com",
@@ -19,7 +23,12 @@ const ref = {
   name: "app",
   repoPath: "acme/app",
 };
-const otherRef = { ...ref, repositoryKey: { kind: "id", id: 1016 }, name: "other", repoPath: "acme/other" };
+const otherRef: WorkflowRepositoryRef = {
+  ...ref,
+  repositoryKey: { kind: "id", id: 1016 },
+  name: "other",
+  repoPath: "acme/other",
+};
 
 const repo = {
   provider: "github",
@@ -355,8 +364,9 @@ describe("workflow actions store", () => {
     expect(store.getCatalog(renamed)).toBe(store.getCatalog(ref));
     expect(store.getJobs(renamed, "run-old")).toEqual(jobs);
 
-    const replacement = { ...ref, repositoryKey: { kind: "id", id: 1012 } };
-    fixture.repository = { ...repo, platform_repo_id: replacement.repositoryKey.id };
+    const replacementRepositoryId = 1012;
+    const replacement: WorkflowRepositoryRef = { ...ref, repositoryKey: { kind: "id", id: replacementRepositoryId } };
+    fixture.repository = { ...repo, platform_repo_id: replacementRepositoryId };
     expect(store.getSnapshot(replacement)).toBeNull();
     store.loadCatalog(replacement);
     await settle();

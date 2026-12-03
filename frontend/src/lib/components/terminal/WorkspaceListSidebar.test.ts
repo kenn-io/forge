@@ -286,7 +286,7 @@ describe("WorkspaceListSidebar", () => {
     const ref = {
       provider: "github",
       platformHost: "github.com",
-      repositoryKey: { kind: "id", id: 7001 },
+      repositoryKey: { kind: "id" as const, id: 7001 },
       owner: "acme",
       name: "api",
       repoPath: "acme/api",
@@ -1673,9 +1673,9 @@ describe("WorkspaceListSidebar", () => {
       await screen.findByText("Web feature");
 
       await fireEvent.contextMenu(screen.getByText("Web feature").closest(".ws-row")!);
-      await fireEvent.click(screen.getByRole("menuitem", { name: "Pin workspace", exact: true }));
+      await fireEvent.click(screen.getByRole("menuitem", { name: "Pin workspace" }));
       await fireEvent.contextMenu(screen.getByText("API feature").closest(".ws-row")!);
-      await fireEvent.click(screen.getByRole("menuitem", { name: "Pin workspace", exact: true }));
+      await fireEvent.click(screen.getByRole("menuitem", { name: "Pin workspace" }));
 
       expect(rowTitles(view.container)).toEqual(["Web feature", "API feature", "API cleanup"]);
       const pinned = screen.getByRole("button", { name: "Pinned 2" }).closest("section")!;
@@ -1697,11 +1697,11 @@ describe("WorkspaceListSidebar", () => {
       expect(rowTitles(view.container)).toEqual(["Web feature", "API feature", "API cleanup"]);
 
       await fireEvent.contextMenu(screen.getByText("Web feature").closest(".ws-row")!);
-      await fireEvent.click(screen.getByRole("menuitem", { name: "Unpin workspace", exact: true }));
+      await fireEvent.click(screen.getByRole("menuitem", { name: "Unpin workspace" }));
       await view.rerender({ selectedRepos: "github|github.com/acme/api" });
       expect(rowTitles(view.container)).toEqual(["API feature", "API cleanup"]);
       await fireEvent.contextMenu(screen.getByText("API feature").closest(".ws-row")!);
-      await fireEvent.click(screen.getByRole("menuitem", { name: "Unpin workspace", exact: true }));
+      await fireEvent.click(screen.getByRole("menuitem", { name: "Unpin workspace" }));
       expect(screen.queryByRole("button", { name: /^Pinned/ })).toBeNull();
       expect(rowTitles(view.container)).toEqual(["API cleanup", "API feature"]);
       await view.rerender({ showSidebar: false });
@@ -1734,13 +1734,13 @@ describe("WorkspaceListSidebar", () => {
     const unpinnedRow = focusRow();
     unpinnedRow.focus();
     await fireEvent.contextMenu(unpinnedRow);
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Pin workspace", exact: true }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Pin workspace" }));
     await waitFor(() => expect(document.activeElement).toBe(focusRow()));
     expect(focusRow()).not.toBe(unpinnedRow);
 
     const pinnedRow = focusRow();
     await fireEvent.contextMenu(pinnedRow);
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Unpin workspace", exact: true }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Unpin workspace" }));
     await waitFor(() => expect(document.activeElement).toBe(focusRow()));
     expect(focusRow()).not.toBe(pinnedRow);
   });
@@ -1798,14 +1798,14 @@ describe("WorkspaceListSidebar", () => {
       screen.queryByText("Moving workspace", { selector: ".ws-name" })?.closest(".ws-row") as HTMLElement | null;
 
     await fireEvent.contextMenu(movingRow()!);
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Pin workspace", exact: true }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Pin workspace" }));
     const groupHeader = screen.getByRole("button", { name: /api/, expanded: true });
     await fireEvent.click(groupHeader);
     expect(groupHeader.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByText("Staying workspace")).toBeNull();
 
     await fireEvent.contextMenu(movingRow()!);
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Unpin workspace", exact: true }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Unpin workspace" }));
     await waitFor(() => expect(document.activeElement).toBe(movingRow()));
     expect(groupHeader.getAttribute("aria-expanded")).toBe("true");
   });
@@ -1825,14 +1825,14 @@ describe("WorkspaceListSidebar", () => {
     const view = render(WorkspaceListSidebar, { props: { selectedId: "" } });
     await screen.findByText("Remote workspace");
     await fireEvent.contextMenu(screen.getByText("Remote workspace").closest(".ws-row")!);
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Pin workspace", exact: true }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Pin workspace" }));
     expect(rowTitles(view.container)).toEqual(["Remote workspace", "Local workspace"]);
     expect(rowTitles(screen.getByRole("button", { name: "Pinned 1" }).closest("section")!)).toEqual([
       "Remote workspace",
     ]);
 
     await fireEvent.contextMenu(screen.getByText("Local workspace").closest(".ws-row")!);
-    expect(screen.getByRole("menuitem", { name: "Pin workspace", exact: true })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Pin workspace" })).toBeTruthy();
     await fireEvent.keyDown(document, { key: "Escape" });
     await view.rerender({ showSidebar: false });
     await view.rerender({ showSidebar: true });
@@ -1973,7 +1973,14 @@ describe("WorkspaceListSidebar", () => {
   });
 
   it("sorts flat by hook-reported agent status", async () => {
-    const states: WorkspaceFixtureOptions["agentState"][] = ["idle", "done", "working", "input", "approval", null];
+    const states: Exclude<WorkspaceFixtureOptions["agentState"], undefined>[] = [
+      "idle",
+      "done",
+      "working",
+      "input",
+      "approval",
+      null,
+    ];
     mockGet.mockResolvedValue({
       data: {
         workspaces: [
@@ -2139,7 +2146,7 @@ describe("WorkspaceListSidebar", () => {
       ["Activity", "2026-05-11T12:00:00Z"],
       ["Item activity", "2026-05-12T12:00:00Z"],
       ["Agent status", "2026-05-13T12:00:00Z"],
-    ]) {
+    ] as const) {
       await fireEvent.click(screen.getByTitle("Filter workspaces"));
       await fireEvent.click(screen.getByRole("button", { name: sort }));
       expect(

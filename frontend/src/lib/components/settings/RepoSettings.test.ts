@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/svelte";
 import { Effect, Layer } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { DEFAULT_TERMINAL_SETTINGS, type ConfigRepo } from "../../api/types.js";
@@ -84,7 +84,7 @@ vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
 
 import type { RepoPreviewResponse } from "../../stores/settings-workflow.js";
 import RepoSettings from "./RepoSettings.svelte";
-import SettingsRuntimeHarness from "./SettingsRuntimeHarness.svelte";
+import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
 
 function settingsResponse(repos: ConfigRepo[] = []) {
   return makeStartupSnapshot({
@@ -100,9 +100,7 @@ function renderRepoSettings(props: {
   onUpdate: (repos: ConfigRepo[]) => void;
   owner?: "hub" | "local";
 }) {
-  return render(SettingsRuntimeHarness, {
-    props: { component: RepoSettings, componentProps: props },
-  });
+  return renderWithAppRuntime(RepoSettings, props);
 }
 
 function untrackedOpen(owner: string, name: string, count: number) {
@@ -117,6 +115,8 @@ function exactRepo(owner: string, name: string): ConfigRepo {
     name,
     repo_path: `${owner}/${name}`,
     is_glob: false,
+    hidden_from_ui: false,
+    issue_pr_references: false,
     matched_repo_count: 1,
   };
 }
@@ -156,6 +156,8 @@ describe("RepoSettings", () => {
           name: "*",
           repo_path: "roborev-dev/*",
           is_glob: true,
+          hidden_from_ui: false,
+          issue_pr_references: false,
           matched_repo_count: 2,
         },
       ],
@@ -176,6 +178,8 @@ describe("RepoSettings", () => {
           name: "widgets",
           repo_path: "acme/widgets",
           is_glob: false,
+          hidden_from_ui: false,
+          issue_pr_references: false,
           matched_repo_count: 1,
         },
         {
@@ -185,6 +189,8 @@ describe("RepoSettings", () => {
           name: "service",
           repo_path: "forge/service",
           is_glob: false,
+          hidden_from_ui: false,
+          issue_pr_references: false,
           matched_repo_count: 1,
         },
       ],
@@ -205,6 +211,8 @@ describe("RepoSettings", () => {
           name: "widgets",
           repo_path: "acme/widgets",
           is_glob: false,
+          hidden_from_ui: false,
+          issue_pr_references: false,
           matched_repo_count: 1,
         },
         {
@@ -214,6 +222,8 @@ describe("RepoSettings", () => {
           name: "service",
           repo_path: "enterprise/service",
           is_glob: false,
+          hidden_from_ui: false,
+          issue_pr_references: false,
           matched_repo_count: 1,
         },
       ],
@@ -265,6 +275,8 @@ describe("RepoSettings", () => {
           name: "*",
           repo_path: "acme/*",
           is_glob: true,
+          hidden_from_ui: false,
+          issue_pr_references: false,
           matched_repo_count: 1,
         },
       ],
@@ -298,6 +310,8 @@ describe("RepoSettings", () => {
         repo_path: "acme/api",
         worktree_base_path: "/Users/acme/api",
         is_glob: false,
+        hidden_from_ui: false,
+        issue_pr_references: false,
         matched_repo_count: 1,
       },
     ];
@@ -312,6 +326,8 @@ describe("RepoSettings", () => {
           name: "api",
           repo_path: "acme/api",
           is_glob: false,
+          hidden_from_ui: false,
+          issue_pr_references: false,
           matched_repo_count: 1,
         },
       ],
@@ -349,6 +365,7 @@ describe("RepoSettings", () => {
           name: "*",
           repo_path: "acme/*",
           is_glob: true,
+          issue_pr_references: false,
           matched_repo_count: 3,
           hidden_from_ui: false,
         },
@@ -369,6 +386,7 @@ describe("RepoSettings", () => {
       name: "archive",
       repo_path: "acme/archive",
       is_glob: false,
+      issue_pr_references: false,
       matched_repo_count: 1,
       hidden_from_ui: false,
     };
@@ -398,6 +416,7 @@ describe("RepoSettings", () => {
       name: "archive",
       repo_path: "acme/archive",
       is_glob: false,
+      issue_pr_references: false,
       matched_repo_count: 1,
       hidden_from_ui: true,
     };
@@ -424,6 +443,7 @@ describe("RepoSettings", () => {
       name: "archive",
       repo_path: "acme/archive",
       is_glob: false,
+      issue_pr_references: false,
       matched_repo_count: 1,
       hidden_from_ui: false,
     };
@@ -448,6 +468,8 @@ describe("RepoSettings", () => {
         name: "*",
         repo_path: "acme/*",
         is_glob: true,
+        hidden_from_ui: false,
+        issue_pr_references: false,
         matched_repo_count: 1,
       },
       {
@@ -457,6 +479,8 @@ describe("RepoSettings", () => {
         name: "api",
         repo_path: "acme/api",
         is_glob: false,
+        hidden_from_ui: false,
+        issue_pr_references: false,
         matched_repo_count: 1,
       },
     ];
@@ -500,6 +524,8 @@ describe("RepoSettings", () => {
           name: "*",
           repo_path: "acme/*",
           is_glob: true,
+          hidden_from_ui: false,
+          issue_pr_references: false,
           matched_repo_count: 1,
         },
       ],
@@ -551,6 +577,8 @@ describe("RepoSettings", () => {
           name: "*",
           repo_path: "acme/*",
           is_glob: true,
+          hidden_from_ui: false,
+          issue_pr_references: false,
           matched_repo_count: 1,
         },
       ],
@@ -619,6 +647,8 @@ describe("RepoSettings", () => {
           name: "*",
           repo_path: "acme/*",
           is_glob: true,
+          hidden_from_ui: false,
+          issue_pr_references: false,
           matched_repo_count: 1,
         },
       ],
@@ -648,6 +678,8 @@ describe("RepoSettings", () => {
         name: "api",
         repo_path: "acme/api",
         is_glob: false,
+        hidden_from_ui: false,
+        issue_pr_references: false,
         matched_repo_count: 1,
       },
     ];
@@ -749,7 +781,15 @@ describe("RepoSettings", () => {
     await view.rerender({
       component: RepoSettings,
       componentProps: {
-        repos: [{ ...exactRepo("acme", "w*"), is_glob: true, repo_path: "acme/w*" }],
+        repos: [
+          {
+            ...exactRepo("acme", "w*"),
+            is_glob: true,
+            hidden_from_ui: false,
+            issue_pr_references: false,
+            repo_path: "acme/w*",
+          },
+        ],
         onUpdate: vi.fn(),
       },
     });

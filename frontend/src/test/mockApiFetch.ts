@@ -11,6 +11,8 @@
 // get a JSON 404 so optional endpoints fail softly in both suites.
 
 import type { SettingsResponse as GeneratedSettingsResponse } from "../lib/api/generated/models/index.js";
+import type { Issue, PullRequest } from "../lib/api/types.js";
+import { providerCapabilities } from "../lib/testing/api-fixtures.js";
 
 type SettingsResponse = GeneratedSettingsResponse;
 
@@ -29,7 +31,7 @@ export function mockLaunchTargets(claudeAvailable: boolean) {
   ];
 }
 
-const defaultProviderCapabilities = {
+const defaultProviderCapabilities = providerCapabilities({
   read_repositories: true,
   read_merge_requests: true,
   read_issues: true,
@@ -62,7 +64,7 @@ const defaultProviderCapabilities = {
   thread_reply: false,
   thread_resolve: false,
   supported_review_actions: [],
-};
+});
 
 const defaultOperationAvailability = { available: true };
 
@@ -94,11 +96,47 @@ function repoRef(owner: string, name: string, platformHost: string) {
   };
 }
 
-const pulls = [
-  {
+type DefaultedPullField =
+  | "AuthorDisplayName"
+  | "CIHadPending"
+  | "FilesChanged"
+  | "HeadRepoCloneURL"
+  | "IsLocked"
+  | "MergeCommitSHA"
+  | "MergeableState"
+  | "PlatformExternalID"
+  | "detail_loaded"
+  | "head_repo_kind"
+  | "merge_rules";
+
+/** A pull request list row; fields a fixture leaves out take their empty values. */
+function pullRow(fields: Omit<PullRequest, DefaultedPullField> & Partial<PullRequest>): PullRequest {
+  return {
+    AuthorDisplayName: "",
+    CIHadPending: false,
+    FilesChanged: null,
+    HeadRepoCloneURL: "",
+    IsLocked: false,
+    MergeCommitSHA: "",
+    MergeableState: "",
+    PlatformExternalID: "",
+    detail_loaded: false,
+    head_repo_kind: "same_repo",
+    merge_rules: "",
+    ...fields,
+  };
+}
+
+/** An issue list row; fields a fixture leaves out take their empty values. */
+function issueRow(fields: Omit<Issue, "PlatformExternalID" | "detail_loaded"> & Partial<Issue>): Issue {
+  return { PlatformExternalID: "", detail_loaded: false, ...fields };
+}
+
+const pulls: PullRequest[] = [
+  pullRow({
     ID: 1,
     RepoID: 1,
-    GitHubID: 101,
+    PlatformID: 101,
     Number: 42,
     URL: "https://github.com/acme/widgets/pull/42",
     Title: "Add browser regression coverage",
@@ -126,11 +164,11 @@ const pulls = [
     platform_head_sha: "42aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa42",
     repo: repoRef("acme", "widgets", "github.com"),
     worktree_links: [],
-  },
-  {
+  }),
+  pullRow({
     ID: 2,
     RepoID: 2,
-    GitHubID: 201,
+    PlatformID: 201,
     Number: 84,
     URL: "https://example.com/acme/widgets/pull/84",
     Title: "Mirror host stub PR",
@@ -158,11 +196,11 @@ const pulls = [
     platform_head_sha: "84bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb84",
     repo: repoRef("acme", "widgets", "example.com"),
     worktree_links: [],
-  },
-  {
+  }),
+  pullRow({
     ID: 3,
     RepoID: 1,
-    GitHubID: 301,
+    PlatformID: 301,
     Number: 55,
     URL: "https://github.com/acme/widgets/pull/55",
     Title: "Refactor theme system",
@@ -195,14 +233,14 @@ const pulls = [
         worktree_branch: "refactor/theme",
       },
     ],
-  },
+  }),
 ];
 
-const issues = [
-  {
+const issues: Issue[] = [
+  issueRow({
     ID: 2,
     RepoID: 1,
-    GitHubID: 202,
+    PlatformID: 202,
     Number: 7,
     URL: "https://github.com/acme/widgets/issues/7",
     Title: "Theme toggle does not stick",
@@ -210,7 +248,6 @@ const issues = [
     State: "open",
     Body: "",
     CommentCount: 1,
-    LabelsJSON: "[]",
     CreatedAt: "2026-03-28T14:00:00Z",
     UpdatedAt: "2026-03-30T14:00:00Z",
     LastActivityAt: "2026-03-30T14:00:00Z",
@@ -220,19 +257,19 @@ const issues = [
     repo_owner: "acme",
     repo_name: "widgets",
     repo: repoRef("acme", "widgets", "github.com"),
-  },
+  }),
 ];
 
-export function mockPullFixture(number: number): (typeof pulls)[number] {
+export function mockPullFixture(number: number): PullRequest {
   const pull = pulls.find((candidate) => candidate.Number === number);
   if (!pull) throw new Error(`no mock pull #${number}`);
-  return JSON.parse(JSON.stringify(pull));
+  return structuredClone(pull);
 }
 
-export function mockIssueFixture(number: number): (typeof issues)[number] {
+export function mockIssueFixture(number: number): Issue {
   const issue = issues.find((candidate) => candidate.Number === number);
   if (!issue) throw new Error(`no mock issue #${number}`);
-  return JSON.parse(JSON.stringify(issue));
+  return structuredClone(issue);
 }
 
 const repos = [
@@ -292,7 +329,7 @@ const syncStatus = {
   last_error: "",
 };
 
-export const mockSettings = {
+export const mockSettings: SettingsResponse = {
   airplane_mode: false,
   repos: [
     {
@@ -394,7 +431,7 @@ export const mockSettings = {
   },
   provider_settings_loaded: true,
   acp: { font_family: "", font_size: 13 },
-} satisfies SettingsResponse;
+};
 
 export function makeRateLimits() {
   const now = Date.now();
@@ -502,7 +539,7 @@ function matchesRouteIdentity(
   );
 }
 
-function pullDetailResponse(pr: (typeof pulls)[number]) {
+function pullDetailResponse(pr: PullRequest) {
   return {
     merge_request: pr,
     repo: { ...pr.repo, platform_repo_id: 1001 },
@@ -515,6 +552,18 @@ function pullDetailResponse(pr: (typeof pulls)[number]) {
     detail_fetched_at: "2026-03-30T14:00:00Z",
     deferred_merge_pending: false,
     worktree_links: pr.worktree_links,
+  };
+}
+
+/** The title and body a pull request content update carries, skipping fields that are not strings. */
+function contentUpdate(bodyText: string): { title?: string; body?: string } {
+  const parsed: unknown = JSON.parse(bodyText || "{}");
+  if (typeof parsed !== "object" || parsed === null) return {};
+  const title: unknown = Reflect.get(parsed, "title");
+  const body: unknown = Reflect.get(parsed, "body");
+  return {
+    ...(typeof title === "string" && { title }),
+    ...(typeof body === "string" && { body }),
   };
 }
 
@@ -531,6 +580,11 @@ export interface MockRequest {
  */
 export type MockRouteOverride = (req: MockRequest) => Response | null | undefined;
 
+/** A fetch override may also answer later, to hold a request open or fall through after a wait. */
+export type MockFetchOverride = (
+  req: MockRequest,
+) => Response | null | undefined | Promise<Response | null | undefined>;
+
 export interface MockApiHandler {
   /** Resolve one request against overrides, then the default fixtures. */
   handle: (req: MockRequest) => Response;
@@ -546,7 +600,7 @@ export interface MockApiHandle {
 
 export function createMockApiHandler(overrides: MockRouteOverride[] = []): MockApiHandler {
   // Deep-clone so mutations (e.g. PATCH) don't leak between tests.
-  const localPulls: typeof pulls = JSON.parse(JSON.stringify(pulls));
+  const localPulls = structuredClone(pulls);
   const requests: MockRequest[] = [];
 
   function handle(req: MockRequest): Response {
@@ -608,9 +662,9 @@ export function createMockApiHandler(overrides: MockRouteOverride[] = []): MockA
       if (!pr) {
         return jsonResponse({ title: "Not found" }, 404);
       }
-      const reqBody = JSON.parse(req.bodyText || "{}");
-      if (reqBody.title !== undefined) pr.Title = reqBody.title;
-      if (reqBody.body !== undefined) pr.Body = reqBody.body;
+      const update = contentUpdate(req.bodyText);
+      if (update.title !== undefined) pr.Title = update.title;
+      if (update.body !== undefined) pr.Body = update.body;
       return jsonResponse(pullDetailResponse(pr));
     }
 
@@ -806,9 +860,9 @@ export function createMockApiHandler(overrides: MockRouteOverride[] = []): MockA
       if (!pr) {
         return jsonResponse({ title: "Not found" }, 404);
       }
-      const reqBody = JSON.parse(req.bodyText || "{}");
-      if (reqBody.title !== undefined) pr.Title = reqBody.title;
-      if (reqBody.body !== undefined) pr.Body = reqBody.body;
+      const update = contentUpdate(req.bodyText);
+      if (update.title !== undefined) pr.Title = update.title;
+      if (update.body !== undefined) pr.Body = update.body;
       return jsonResponse(pullDetailResponse(pr));
     }
 
@@ -826,8 +880,8 @@ export function createMockApiHandler(overrides: MockRouteOverride[] = []): MockA
 // "Loading" forever.
 const READINESS_PATHS = new Set(["/healthz", "/livez"]);
 
-export function createMockApiFetch(overrides: MockRouteOverride[] = []): MockApiHandle {
-  const handler = createMockApiHandler(overrides);
+export function createMockApiFetch(overrides: MockFetchOverride[] = []): MockApiHandle {
+  const handler = createMockApiHandler();
 
   const mockFetch: typeof globalThis.fetch = async (input, init) => {
     // jsdom runs on undici, where `new Request("/relative")` throws because
@@ -841,16 +895,24 @@ export function createMockApiFetch(overrides: MockRouteOverride[] = []): MockApi
       // readiness poll unready; every other spec falls through to ok.
       const readinessReq: MockRequest = { method: request.method.toUpperCase(), url, bodyText: "" };
       for (const override of overrides) {
-        const overridden = override(readinessReq);
+        const overridden = await override(readinessReq);
         if (overridden) return overridden;
       }
       return jsonResponse({ status: "ok" });
     }
-    return handler.handle({
+    const req: MockRequest = {
       method: request.method.toUpperCase(),
       url,
       bodyText: request.method === "GET" || request.method === "HEAD" ? "" : await request.text(),
-    });
+    };
+    for (const override of overrides) {
+      const overridden = await override(req);
+      if (overridden) {
+        handler.requests.push(req);
+        return overridden;
+      }
+    }
+    return handler.handle(req);
   };
 
   return { fetch: mockFetch, requests: handler.requests };

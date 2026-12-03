@@ -10,7 +10,7 @@ import {
   type LoadWorkspaceDiffOptions,
   type WorkspaceDiffBase,
 } from "./diff.svelte.js";
-import type { DiffFile, DiffResult, FilesResult } from "../api/types.js";
+import type { DiffFile, DiffResult, FilePreview, FilesResult } from "../api/types.js";
 
 const ownerRepoRef = {
   provider: "github",

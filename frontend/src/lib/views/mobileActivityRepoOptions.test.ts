@@ -8,6 +8,8 @@ const baseRepo = {
   name: "widgets",
   repo_path: "acme/widgets",
   is_glob: false,
+  hidden_from_ui: false,
+  issue_pr_references: false,
   matched_repo_count: 0,
 };
 
@@ -112,6 +114,8 @@ describe("buildMobileActivityRepoOptions", () => {
         ...baseRepo,
         platform_host: "github.com",
         is_glob: true,
+        hidden_from_ui: false,
+        issue_pr_references: false,
         repo_path: "acme/*",
       },
       {

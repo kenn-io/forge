@@ -4,6 +4,7 @@ import { makeAppRuntime, type AppServices, type OwnedAppRuntime } from "./runtim
 import { createAppStores } from "../app-stores.svelte.js";
 import type { Issue, IssueDetail, PullDetail, PullRequest } from "../api/types.js";
 import { createMockApiFetch, mockLaunchTargets, mockSettings } from "../../test/mockApiFetch.js";
+import { repositoryIdKey } from "../api/repository-key.js";
 
 let runtime: OwnedAppRuntime;
 let eventSources: EventSourceStub[];
@@ -73,7 +74,10 @@ describe("app store composition", () => {
       return api.fetch(input, init);
     });
     const { stores, listAgentStatusPolling } = createAppStores({ runtime, getPage: () => "pulls" });
-    stores.settings.setWorkspaceSettings({ show_agent_status_in_lists: true });
+    stores.settings.setWorkspaceSettings({
+      ...stores.settings.getWorkspaceSettings(),
+      show_agent_status_in_lists: true,
+    });
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const polling = runtime.runCommand(listAgentStatusPolling, {
       operation: "test launch refresh",
@@ -134,7 +138,10 @@ describe("app store composition", () => {
       ]);
       vi.stubGlobal("fetch", api.fetch);
       const { stores, listAgentStatusPolling } = createAppStores({ runtime, getPage: () => page });
-      stores.settings.setWorkspaceSettings({ show_agent_status_in_lists: true });
+      stores.settings.setWorkspaceSettings({
+        ...stores.settings.getWorkspaceSettings(),
+        show_agent_status_in_lists: true,
+      });
       const run = <A, E>(effect: Effect.Effect<A, E, AppServices>) =>
         runtime.runCommand(effect, { operation: "test Activity polling", safeContext: {}, onFailure: () => {} });
       await run(stores.activity.reconcileActivityEffect()).exit;
@@ -395,6 +402,7 @@ describe("app store composition", () => {
     expect(composition.stores.grouping.getGroupByRepo()).toBe(true);
     expect(
       composition.stores.workflowActions.getRuns({
+        repositoryKey: repositoryIdKey(1001)!,
         provider: "github",
         platformHost: "github.com",
         owner: "acme",

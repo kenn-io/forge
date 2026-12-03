@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { bucketForCheck } from "./ci-buckets.js";
 import type { CICheck } from "../api/types.js";
+import { itemAt } from "../testing/arrays.js";
 
 const check = (partial: Partial<CICheck>): CICheck => ({
   name: "",
@@ -127,7 +128,7 @@ describe("parseCIChecks", () => {
     const result = parseCIChecks(json);
     expect(result.error).toBeNull();
     expect(result.checks.length).toBe(1);
-    expect(result.checks[0].name).toBe("build");
+    expect(itemAt(result.checks, 0).name).toBe("build");
   });
 
   it("treats empty string as success with no checks (no error)", () => {
@@ -156,8 +157,8 @@ describe("parseCIChecks", () => {
   it("coerces missing fields to empty strings", () => {
     const result = parseCIChecks(JSON.stringify([{}]));
     expect(result.error).toBeNull();
-    expect(result.checks[0].status).toBe("");
-    expect(result.checks[0].conclusion).toBe("");
+    expect(itemAt(result.checks, 0).status).toBe("");
+    expect(itemAt(result.checks, 0).conclusion).toBe("");
   });
 
   it("normalizes duration_seconds — drops NaN/negative/non-finite", () => {
@@ -170,10 +171,10 @@ describe("parseCIChecks", () => {
       ]),
     );
     expect(result.error).toBeNull();
-    expect(result.checks[0].duration_seconds).toBe(30);
-    expect(result.checks[1].duration_seconds).toBeUndefined();
-    expect(result.checks[2].duration_seconds).toBeUndefined();
-    expect(result.checks[3].duration_seconds).toBeUndefined();
+    expect(itemAt(result.checks, 0).duration_seconds).toBe(30);
+    expect(itemAt(result.checks, 1).duration_seconds).toBeUndefined();
+    expect(itemAt(result.checks, 2).duration_seconds).toBeUndefined();
+    expect(itemAt(result.checks, 3).duration_seconds).toBeUndefined();
   });
 
   it("safeDiagnosticText projects native JSON.parse errors to a single content-free string", () => {

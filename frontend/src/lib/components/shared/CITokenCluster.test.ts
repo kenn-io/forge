@@ -1,8 +1,8 @@
 import { cleanup, render } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import CITokenCluster from "./CITokenCluster.svelte";
-import { composeAriaLabel } from "./CITokenCluster.svelte";
-import type { CIBucketedChecks } from "../../utils/ci-buckets.js";
+import { composeAriaLabel, type CIBucketedChecks } from "../../utils/ci-buckets.js";
+import { itemAt } from "../../testing/arrays.js";
 
 function bucketed(
   counts: Partial<Record<"failed" | "pending" | "passed" | "skipped" | "unknown", number>>,
@@ -41,11 +41,11 @@ describe("CITokenCluster", () => {
         size: "default",
       },
     });
-    const tokens = document.querySelectorAll("[data-testid^='ci-token-']");
+    const tokens = [...document.querySelectorAll("[data-testid^='ci-token-']")];
     expect(tokens.length).toBe(3);
-    expect(tokens[0].getAttribute("data-testid")).toBe("ci-token-failed");
-    expect(tokens[1].getAttribute("data-testid")).toBe("ci-token-passed");
-    expect(tokens[2].getAttribute("data-testid")).toBe("ci-token-skipped");
+    expect(itemAt(tokens, 0).getAttribute("data-testid")).toBe("ci-token-failed");
+    expect(itemAt(tokens, 1).getAttribute("data-testid")).toBe("ci-token-passed");
+    expect(itemAt(tokens, 2).getAttribute("data-testid")).toBe("ci-token-skipped");
   });
 
   it("emits the unknown token between pending and passed when present", () => {
@@ -61,7 +61,7 @@ describe("CITokenCluster", () => {
         size: "default",
       },
     });
-    const tokens = document.querySelectorAll("[data-testid^='ci-token-']");
+    const tokens = [...document.querySelectorAll("[data-testid^='ci-token-']")];
     const ids = Array.from(tokens).map((t) => t.getAttribute("data-testid"));
     expect(ids).toEqual([
       "ci-token-failed",

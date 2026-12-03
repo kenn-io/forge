@@ -707,8 +707,15 @@ export function replaceUrl(path: string, state?: Record<string, unknown>): void 
 if (typeof window !== "undefined") {
   window.addEventListener("popstate", () => {
     urlChangeCount += 1;
-    if (window.ReactNativeWebView && typeof history.state?.__forgeURL === "string") {
-      history.replaceState(history.state, "", history.state.__forgeURL);
+    const state: unknown = history.state;
+    if (
+      window.ReactNativeWebView &&
+      typeof state === "object" &&
+      state !== null &&
+      "__forgeURL" in state &&
+      typeof state.__forgeURL === "string"
+    ) {
+      history.replaceState(state, "", state.__forgeURL);
     }
     route = parseRoute(currentLocationPath());
     restoreMissingActivityFilters();

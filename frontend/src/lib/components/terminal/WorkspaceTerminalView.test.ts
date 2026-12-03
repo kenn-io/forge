@@ -101,7 +101,7 @@ class MockWebSocket extends EventTarget {
     sockets.push(this);
   }
 
-  addEventListener(
+  override addEventListener(
     type: string,
     callback: EventListenerOrEventListenerObject | null,
     options?: boolean | AddEventListenerOptions,
@@ -246,28 +246,20 @@ vi.mock("../../api/generated-api.js", async (importOriginal) => {
         mocks.workspaceRuntimeParams(params);
         return getRuntime(id);
       },
-      launchWorkspaceRuntimeSession: (
-        { id }: { id: string },
-        body: { target_key: string; display_region?: "workflow" | "terminal" },
-      ) => mocks.launchWorkspaceSession(id, body.target_key, { region: body.display_region }),
-      renameWorkspaceRuntimeSession: (
-        { id, sessionKey }: { id: string; sessionKey: string },
-        body: { label: string },
-      ) => mocks.renameWorkspaceSession(id, sessionKey, body.label, undefined),
+      launchWorkspaceRuntimeSession: ({ id }, body) =>
+        mocks.launchWorkspaceSession(id, body.target_key, { region: body.display_region }),
+      renameWorkspaceRuntimeSession: ({ id, sessionKey }, body) =>
+        mocks.renameWorkspaceSession(id, sessionKey, body.label, undefined),
       stopWorkspaceRuntimeSession: ({ id, sessionKey }: { id: string; sessionKey: string }) =>
         mocks.stopWorkspaceSession(id, sessionKey, undefined),
     },
     FleetService: {
       listFleetWorkspaceTargets: async () => ({ targets: [], kata_available: false }),
       getFleetWorkspaceRuntime: ({ hostKey, id }: { hostKey: string; id: string }) => getRuntime(id, hostKey),
-      launchFleetWorkspaceRuntimeSession: (
-        { hostKey, id }: { hostKey: string; id: string },
-        body: { target_key: string; display_region?: "workflow" | "terminal" },
-      ) => mocks.launchWorkspaceSession(id, body.target_key, { hostKey, region: body.display_region }),
-      renameFleetWorkspaceRuntimeSession: (
-        { hostKey, id, sessionKey }: { hostKey: string; id: string; sessionKey: string },
-        body: { label: string },
-      ) => mocks.renameWorkspaceSession(id, sessionKey, body.label, hostKey),
+      launchFleetWorkspaceRuntimeSession: ({ hostKey, id }, body) =>
+        mocks.launchWorkspaceSession(id, body.target_key, { hostKey, region: body.display_region }),
+      renameFleetWorkspaceRuntimeSession: ({ hostKey, id, sessionKey }, body) =>
+        mocks.renameWorkspaceSession(id, sessionKey, body.label, hostKey),
       stopFleetWorkspaceRuntimeSession: ({
         hostKey,
         id,
@@ -455,7 +447,7 @@ function runtimeWithSession(createdAt: string) {
 }
 
 /** A workspace that can launch but is running nothing yet. */
-function runtimeWithLaunchTargetsOnly() {
+function runtimeWithLaunchTargetsOnly(sessions: Array<Record<string, unknown>> = []) {
   return {
     launch_targets: [
       {
@@ -466,7 +458,7 @@ function runtimeWithLaunchTargetsOnly() {
         available: true,
       },
     ],
-    sessions: [],
+    sessions,
   };
 }
 
@@ -722,11 +714,9 @@ function latestWorkspaceEventListeners(sources: RecordedEventSource[]): Record<s
 
 function capturePollingIntervals(callbacks: Array<{ callback: () => void; delay: number | undefined }>) {
   const setTimeoutLive = globalThis.setTimeout;
-  return vi.spyOn(globalThis, "setTimeout").mockImplementation((callback: TimerHandler, delay?: number) => {
+  return vi.spyOn(globalThis, "setTimeout").mockImplementation((callback: () => void, delay?: number) => {
     if (delay !== 3000) return setTimeoutLive(callback, delay);
-    const scheduled = () => {
-      if (typeof callback === "function") callback();
-    };
+    const scheduled = () => callback();
     const current = callbacks[0];
     if (current === undefined) {
       callbacks.push({ callback: scheduled, delay });
@@ -824,7 +814,9 @@ describe("WorkspaceTerminalView", () => {
           return request
             .clone()
             .json()
-            .then((body) => mocks.mockUpdateSettings(body).then((settings) => Response.json(settings)));
+            .then((body: unknown) =>
+              mocks.mockUpdateSettings(body).then((settings: unknown) => Response.json(settings)),
+            );
         }
         if (pathname.endsWith("/workspaces/ws-1")) {
           return Promise.resolve(Response.json(workspaceResponse));
@@ -883,7 +875,7 @@ describe("WorkspaceTerminalView", () => {
     expect(sockets).toHaveLength(0);
 
     await view.rerender({ workspaceId: "ws-1", paneSurface: undefined, hostVisible: false });
-    await screen.findByRole("tab", { name: "Workspace", exact: true });
+    await screen.findByRole("tab", { name: "Workspace" });
     await tick();
     expect(sockets).toHaveLength(0);
     expect(mountedSessions()).toHaveLength(0);
@@ -952,7 +944,7 @@ describe("WorkspaceTerminalView", () => {
       }),
     );
     render(WorkspaceTerminalView, { props: { workspaceId: "ws-1" } });
-    await screen.findByRole("tab", { name: "Workspace", exact: true });
+    await screen.findByRole("tab", { name: "Workspace" });
     const dock = await screen.findByRole("group", { name: "Reviewer split drop targets" });
     await fireEvent.focusIn(dock);
     expect(screen.getByRole("button", { name: "Increase ACP font size" })).toBeTruthy();
@@ -990,7 +982,7 @@ describe("WorkspaceTerminalView", () => {
     // Release details after the independently fetched runtime has settled.
     await new Promise((resolve) => setTimeout(resolve, 0));
     detail.resolve(Response.json(workspaceResponse));
-    await screen.findByRole("tab", { name: "Workspace", exact: true });
+    await screen.findByRole("tab", { name: "Workspace" });
     await screen.findByRole("tab", { name: "Helper" });
     await waitFor(() =>
       expect(JSON.parse(localStorage.getItem("kenn-forge-workspace-terminal-layout:ws-1")!).workflowTree).toMatchObject(
@@ -1011,7 +1003,7 @@ describe("WorkspaceTerminalView", () => {
     localStorage.setItem("kenn-forge-workspace-active-tab:ws-1", "home");
     const eventSources = installEventSourceRecorder();
     const view = render(WorkspaceTerminalView, { props: { workspaceId: "ws-1" } });
-    await screen.findByRole("tab", { name: "Workspace", exact: true });
+    await screen.findByRole("tab", { name: "Workspace" });
     await screen.findByRole("tab", { name: "Helper" });
     const storedTree = () => JSON.parse(localStorage.getItem(storageKey)!).workflowTree;
     const expectedPlacement = {
@@ -1027,7 +1019,7 @@ describe("WorkspaceTerminalView", () => {
     claimForPrs();
     noteWorkspacePaneRendered("prs");
     await view.rerender({ workspaceId: "ws-1", paneSurface: "prs" });
-    await waitFor(() => expect(screen.queryByRole("tab", { name: "Workspace", exact: true })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("tab", { name: "Workspace" })).toBeNull());
     mocks.getWorkspaceRuntime.mockResolvedValue(runtimeWithTwoWorkflowSessions());
     const priorReads = mocks.getWorkspaceRuntime.mock.calls.length;
     await waitFor(() => expect(latestWorkspaceEventListeners(eventSources)["reconnect.stale"]).toBeTypeOf("function"));
@@ -1035,12 +1027,12 @@ describe("WorkspaceTerminalView", () => {
     await waitFor(() => expect(mocks.getWorkspaceRuntime.mock.calls.length).toBeGreaterThan(priorReads));
     // Prove the changed snapshot was applied, while allowing the new session's normal insertion.
     await waitFor(() => expect(localStorage.getItem(storageKey)).toContain(`session:${reviewerSession.key}`));
-    expect(screen.queryByRole("tab", { name: "Workspace", exact: true })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "Workspace" })).toBeNull();
     expect(storedTree()).toMatchObject(expectedPlacement);
 
     await view.rerender({ workspaceId: "ws-1", paneSurface: undefined });
     await waitFor(() =>
-      expect(screen.getByRole("tab", { name: "Workspace", exact: true }).getAttribute("aria-selected")).toBe("true"),
+      expect(screen.getByRole("tab", { name: "Workspace" }).getAttribute("aria-selected")).toBe("true"),
     );
     expect(screen.getByRole("tab", { name: "Helper" }).getAttribute("aria-selected")).toBe("true");
     expect(screen.getAllByRole("tablist", { name: "Workflow group tabs" })).toHaveLength(2);
@@ -1068,7 +1060,7 @@ describe("WorkspaceTerminalView", () => {
       localStorage.setItem("kenn-forge-workspace-active-tab:ws-1", "home");
       render(WorkspaceTerminalView, { props: { workspaceId: "ws-1", hideWorkspaceList: true } });
 
-      const tab = await screen.findByRole("tab", { name: "Workspace", exact: true });
+      const tab = await screen.findByRole("tab", { name: "Workspace" });
       expect(tab.getAttribute("aria-selected")).toBe("true");
       await waitFor(() =>
         expect(mountedSessions()).toContainEqual(
@@ -1107,7 +1099,7 @@ describe("WorkspaceTerminalView", () => {
     capturePollingIntervals(intervalCallbacks);
     const view = render(WorkspaceTerminalView, { props: { workspaceId: "ws-1" } });
     await waitFor(() => expect(screen.getByRole("tab", { name: "Helper" }).getAttribute("aria-selected")).toBe("true"));
-    await fireEvent.click(screen.getByRole("tab", { name: "Workspace", exact: true }));
+    await fireEvent.click(screen.getByRole("tab", { name: "Workspace" }));
     await waitFor(() =>
       expect(
         sockets.filter((socket) => new URL(socket.url).pathname.endsWith("/workspaces/ws-1/terminal")),
@@ -1116,15 +1108,15 @@ describe("WorkspaceTerminalView", () => {
     const base = sockets.find((socket) => new URL(socket.url).pathname.endsWith("/workspaces/ws-1/terminal"))!;
     base.onopen();
     await fireEvent.click(screen.getByRole("tab", { name: "Helper" }));
-    await fireEvent.click(screen.getByRole("tab", { name: "Workspace", exact: true }));
+    await fireEvent.click(screen.getByRole("tab", { name: "Workspace" }));
     await fireEvent.keyDown(window, { key: "Escape" });
     intervalCallbacks[0]!.callback();
     await waitFor(() => expect(mocks.getWorkspaceRuntime).toHaveBeenCalledTimes(2));
     await view.rerender({ workspaceId: "" });
-    await waitFor(() => expect(screen.queryByRole("tab", { name: "Workspace", exact: true })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("tab", { name: "Workspace" })).toBeNull());
     await view.rerender({ workspaceId: "ws-1" });
     await waitFor(() =>
-      expect(screen.getByRole("tab", { name: "Workspace", exact: true }).getAttribute("aria-selected")).toBe("true"),
+      expect(screen.getByRole("tab", { name: "Workspace" }).getAttribute("aria-selected")).toBe("true"),
     );
     expect(base.close).not.toHaveBeenCalled();
     expect(sockets.filter((socket) => new URL(socket.url).pathname.endsWith("/workspaces/ws-1/terminal"))).toHaveLength(
@@ -1144,7 +1136,7 @@ describe("WorkspaceTerminalView", () => {
     });
     render(WorkspaceTerminalView, { props: { workspaceId: "ws-1", workspaceHostKey: host } });
     await screen.findByRole("tab", { name: "Helper" });
-    expect(screen.queryByRole("tab", { name: "Workspace", exact: true })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "Workspace" })).toBeNull();
     expect(mountedSessions().some((session) => session.hostKey.includes("@workspace"))).toBe(false);
   });
 
@@ -2034,9 +2026,7 @@ describe("WorkspaceTerminalView", () => {
       await waitFor(() => expect(screen.queryByRole("tab", { name: /Helper/ })).toBeNull());
       await waitFor(() =>
         expect(
-          screen
-            .getByRole("tab", { name: remaining ? "Reviewer" : "Workspace", exact: true })
-            .getAttribute("aria-selected"),
+          screen.getByRole("tab", { name: remaining ? "Reviewer" : "Workspace" }).getAttribute("aria-selected"),
         ).toBe("true"),
       );
       expect(localStorage.getItem("kenn-forge-workspace-active-tab:ws-1")).toBe(
@@ -6139,7 +6129,7 @@ describe("WorkspaceTerminalView", () => {
         coreActions.mock.calls.filter(([event]) => (event as { event: string }).event === "error_shown"),
       ).toHaveLength(1),
     );
-    await fireEvent.click(screen.getByRole("button", { name: "Retry", exact: true }));
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await screen.findByText("Setting up workspace...");
     latestWorkspaceEventListeners(events).workspace_status?.(
       new MessageEvent("workspace_status", {
@@ -6178,7 +6168,7 @@ describe("WorkspaceTerminalView", () => {
         {},
       ),
     );
-    await fireEvent.click(screen.getByRole("button", { name: "Retry", exact: true }));
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await screen.findByText("Read denied");
     await waitFor(() => expect(coreActions).toHaveBeenCalledTimes(2));
   });
@@ -6964,9 +6954,9 @@ describe("WorkspaceTerminalView", () => {
     });
 
     await screen.findByRole("tab", { name: /Helper/ });
-    const header = screen.getByRole("button", { name: "Delete", exact: true }).closest(".header-bar")!;
+    const header = screen.getByRole("button", { name: "Delete" }).closest(".header-bar")!;
     for (const strip of screen.getAllByRole("tablist", { name: "Workflow group tabs" })) {
-      expect(within(strip).getByRole("button", { name: "Launch", exact: true })).toBeTruthy();
+      expect(within(strip).getByRole("button", { name: "Launch" })).toBeTruthy();
     }
     expect(within(header as HTMLElement).getByRole("button", { name: "Workflow presets" })).toBeTruthy();
     expect(screen.getAllByRole("tablist", { name: "Workflow group tabs" })).toHaveLength(split ? 2 : 1);
@@ -7813,7 +7803,7 @@ describe("WorkspaceTerminalView", () => {
       expect(within(pendingLauncher).getByRole("button", { name: "Helper" }).hasAttribute("disabled")).toBe(false);
       expect(within(pendingLauncher).getByRole("status").textContent?.trim()).toBe("Launching Helper...");
       expect(screen.queryByRole("status", { name: "Launching Helper..." })).toBeNull();
-      await fireEvent.click(within(pendingLauncher).getByRole("button", { name: "Close", exact: true }));
+      await fireEvent.click(within(pendingLauncher).getByRole("button", { name: "Close" }));
       const runtimeRefresh = deferred<ReturnType<typeof runtimeWithLaunchTargetsOnly>>();
       mocks.getWorkspaceRuntime.mockReturnValue(runtimeRefresh.promise);
       handoff.resolve(
@@ -7832,7 +7822,7 @@ describe("WorkspaceTerminalView", () => {
       hostedWorkspaceLauncher("prs")!();
       const readyLauncher = await screen.findByRole("dialog", { name: "Launch a session" });
       expect(within(readyLauncher).getByRole("button", { name: "Review" }).hasAttribute("disabled")).toBe(false);
-      await fireEvent.click(within(readyLauncher).getByRole("button", { name: "Close", exact: true }));
+      await fireEvent.click(within(readyLauncher).getByRole("button", { name: "Close" }));
 
       runtimeRefresh.resolve({ ...runtimeWithLaunchTargetsOnly(), sessions: [acpSession] });
       mocks.getWorkspaceRuntime.mockResolvedValue({ ...runtimeWithStaleSession(), sessions: [acpSession] });
@@ -8115,7 +8105,7 @@ describe("WorkspaceTerminalView", () => {
       expect(within(dialog).getByRole("status").textContent?.trim()).toBe("Launching Helper...");
       expect(screen.queryByRole("status", { name: "Launching Helper..." })).toBeNull();
 
-      await fireEvent.click(within(dialog).getByRole("button", { name: "Close", exact: true }));
+      await fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
 
       expect(screen.queryByRole("dialog", { name: /Launch a session/ })).toBeNull();
       expect(screen.getByRole("status", { name: "Launching Helper..." })).toBeTruthy();
@@ -8473,7 +8463,7 @@ describe("WorkspaceTerminalView", () => {
     // Even with a single session, dropping the chrome here would strip the only
     // route to presets, zoom, terminal options, launch and delete.
     await screen.findByRole("button", { name: "Terminal options" });
-    const header = screen.getByRole("button", { name: "Delete", exact: true }).closest(".header-bar")!;
+    const header = screen.getByRole("button", { name: "Delete" }).closest(".header-bar")!;
     expect(within(header as HTMLElement).getByRole("button", { name: "Terminal options" })).toBeTruthy();
   });
 

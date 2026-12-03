@@ -1,9 +1,14 @@
 import { assert, it } from "@effect/vitest";
-import { Deferred, Effect, Fiber, Ref } from "effect";
+import { Deferred, Effect, Fiber, Layer, Ref } from "effect";
+import { makeGeneratedApiLayer } from "../api/generated-api.js";
 import type { RateLimitsResponse, SyncStatus } from "../api/types.js";
+import { makeGeneratedClient } from "../testing/generated-client.js";
 import { SyncWorkflow, SyncWorkflowLive } from "./sync-workflow.js";
 
-it.layer(SyncWorkflowLive)("sync status refreshes", (it) => {
+// Each test hands the workflow its own read effects, so the API client stays unmocked.
+const GeneratedApiTest = makeGeneratedApiLayer(makeGeneratedClient());
+
+it.layer(Layer.provide(SyncWorkflowLive, GeneratedApiTest))("sync status refreshes", (it) => {
   it.effect("shares one pair of reads between concurrent refresh demand", () =>
     Effect.gen(function* () {
       const workflow = yield* SyncWorkflow;

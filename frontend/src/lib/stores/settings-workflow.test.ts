@@ -93,7 +93,7 @@ it.layer(SettingsTestLayer, { excludeTestServices: true })("restart", (it) => {
       const restarting = yield* Effect.forkChild(workflow.restart);
       yield* Effect.promise(() => readStarted);
       try {
-        const saved = yield* workflow.persist(() => ({ terminal: { font_size: 14 } }));
+        const saved = yield* workflow.persist(() => ({ terminal: { ...settings.terminal, font_size: 14 } }));
         assert.deepStrictEqual(saved, settings);
       } finally {
         releaseRead();
@@ -330,7 +330,7 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
         yield* Fiber.interrupt(read);
         assert.isTrue(requestSignal?.aborted);
 
-        const saved = yield* workflow.persist(() => ({ terminal: { font_size: 14 } }));
+        const saved = yield* workflow.persist(() => ({ terminal: { ...settings.terminal, font_size: 14 } }));
         assert.strictEqual(saved.terminal.font_size, 14);
       } finally {
         releaseRead();
@@ -362,7 +362,9 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
         return Response.json(settings);
       });
       const workflow = yield* SettingsWorkflow;
-      const save = yield* Effect.forkChild(workflow.persist(() => ({ terminal: { font_size: 14 } })));
+      const save = yield* Effect.forkChild(
+        workflow.persist(() => ({ terminal: { ...settings.terminal, font_size: 14 } })),
+      );
       yield* Effect.promise(() => saveStarted);
       const read = yield* Effect.forkChild(workflow.readLocal);
       yield* Effect.yieldNow;
@@ -372,7 +374,7 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
         releaseSave();
       }
       assert.strictEqual((yield* Fiber.join(save)).terminal.font_size, 14);
-      const saved = yield* workflow.persist(() => ({ terminal: { font_size: 16 } }));
+      const saved = yield* workflow.persist(() => ({ terminal: { ...settings.terminal, font_size: 16 } }));
       assert.strictEqual(saved.terminal.font_size, 16);
       assert.deepStrictEqual(requests, ["PUT", "PUT"]);
     }),
@@ -631,6 +633,7 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
                   name: "api",
                   repo_path: "acme/api",
                   is_glob: false,
+                  issue_pr_references: false,
                   matched_repo_count: 0,
                   hidden_from_ui: false,
                 },
@@ -770,6 +773,7 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
         name: "api",
         repo_path: "acme/api",
         is_glob: false,
+        issue_pr_references: false,
         matched_repo_count: 0,
         hidden_from_ui: false,
       };
@@ -853,6 +857,7 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
           name: "api",
           repo_path: "acme/api",
           is_glob: false,
+          issue_pr_references: false,
           matched_repo_count: 0,
           hidden_from_ui: false,
         },
@@ -903,6 +908,7 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
                   name: "api",
                   repo_path: "acme/api",
                   is_glob: false,
+                  issue_pr_references: false,
                   matched_repo_count: 0,
                   hidden_from_ui: false,
                 },
@@ -995,7 +1001,7 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
   it.effect("returns authoritative detail settings after a save response is lost", () =>
     Effect.gen(function* () {
       const original = makeSettings();
-      const saved = { ...original, detail: { initial_timeline_entry_limit: 80 } };
+      const saved = { ...original, detail: { ...original.detail, initial_timeline_entry_limit: 80 } };
       let committed = false;
       const fetch: typeof globalThis.fetch = (input, init) => {
         const request = input instanceof Request ? input : new Request(input, init);
@@ -1017,7 +1023,7 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
   it.effect("does not report detail settings committed when reconciliation returns the prior value", () =>
     Effect.gen(function* () {
       const original = makeSettings();
-      const requested = { initial_timeline_entry_limit: 80 };
+      const requested = { ...original.detail, initial_timeline_entry_limit: 80 };
       const fetch: typeof globalThis.fetch = (input, init) => {
         const request = input instanceof Request ? input : new Request(input, init);
         return request.method === "PUT"
@@ -1109,6 +1115,7 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
           name: "api",
           repo_path: "acme/api",
           is_glob: false,
+          issue_pr_references: false,
           matched_repo_count: 0,
           hidden_from_ui: false,
         },
@@ -1260,6 +1267,7 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
           name: "api",
           repo_path: "acme/api",
           is_glob: false,
+          issue_pr_references: false,
           matched_repo_count: 0,
           hidden_from_ui: false,
         },
@@ -1343,6 +1351,7 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
         name: "api",
         repo_path: "acme/api",
         is_glob: false,
+        issue_pr_references: false,
         matched_repo_count: 1,
         hidden_from_ui: false,
       };

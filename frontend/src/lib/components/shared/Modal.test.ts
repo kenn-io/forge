@@ -1,27 +1,20 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/svelte";
 import { getStack, resetModalStack } from "../../stores/keyboard/modal-stack.svelte.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { createRawSnippet } from "svelte";
+import { createRawSnippet, type ComponentProps } from "svelte";
 
 import Modal from "./Modal.svelte";
-import AppRuntimeHarness from "../../../test/AppRuntimeHarness.svelte";
+import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
 import { pressBackdrop } from "../../../test/pressBackdrop";
 
 const body = createRawSnippet(() => ({
   render: () => `<p>dialog body</p>`,
 }));
 
-function renderModal(props: Partial<Record<string, unknown>> = {}) {
-  return render(AppRuntimeHarness, {
-    props: {
-      component: Modal,
-      open: true,
-      title: "Example dialog",
-      onClose: vi.fn(),
-      children: body,
-      ...props,
-    },
-  });
+function renderModal(props: Partial<ComponentProps<typeof Modal>> = {}) {
+  const componentProps = { open: true, title: "Example dialog", onClose: vi.fn(), children: body, ...props };
+  const view = renderWithAppRuntime(Modal, componentProps);
+  return { ...view, close: () => view.rerender({ componentProps: { ...componentProps, open: false } }) };
 }
 
 beforeEach(() => resetModalStack());
@@ -44,7 +37,7 @@ describe("Modal shell", () => {
     const onClose = vi.fn();
     renderModal({ onClose });
 
-    const overlay = document.querySelector(".kit-modal-overlay");
+    const overlay = document.querySelector<HTMLElement>(".kit-modal-overlay");
     expect(overlay).not.toBeNull();
     await pressBackdrop(overlay!);
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -58,11 +51,11 @@ describe("Modal shell", () => {
   // Every open dialog must sit on the keyboard modal stack — frameId or not —
   // so global single-key shortcuts stay suppressed while it is open.
   it("registers a modal frame while open and pops it on close", async () => {
-    const { rerender } = renderModal();
+    const { close } = renderModal();
     await waitFor(() => expect(getStack()).toHaveLength(1));
     expect(getStack()[0]!.frameId).toBe("shared-modal");
 
-    await rerender({ open: false });
+    await close();
     await waitFor(() => expect(getStack()).toHaveLength(0));
   });
 
@@ -88,10 +81,10 @@ describe("Modal shell", () => {
     const inner = renderModal({ frameId: "inner" });
     await waitFor(() => expect(getStack().map((f) => f.frameId)).toEqual(["outer", "inner"]));
 
-    await outer.rerender({ open: false });
+    await outer.close();
     await waitFor(() => expect(getStack().map((f) => f.frameId)).toEqual(["inner"]));
 
-    await inner.rerender({ open: false });
+    await inner.close();
     await waitFor(() => expect(getStack()).toHaveLength(0));
   });
 });

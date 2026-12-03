@@ -1,17 +1,17 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/svelte";
 import { Effect, Layer } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { Settings } from "../../api/types.js";
 import * as flash from "../../stores/flash.svelte.js";
 
-type WorkspaceSettings = Settings["workspaces"];
+type WorkspaceSettingsValue = Settings["workspaces"];
 
 const { mockPersistSettings, workspaceStore } = vi.hoisted(() => ({
   mockPersistSettings: vi.fn(),
   workspaceStore: {
     current: undefined as unknown as {
-      getWorkspaceSettings: () => WorkspaceSettings;
-      setWorkspaceSettings: (settings: WorkspaceSettings) => void;
+      getWorkspaceSettings: () => WorkspaceSettingsValue;
+      setWorkspaceSettings: (settings: WorkspaceSettingsValue) => void;
       getRoborevSettings: () => Settings["roborev"];
       setRoborevSettings: (settings: Settings["roborev"]) => void;
     },
@@ -34,10 +34,10 @@ vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
 });
 
 import WorkspaceSettings from "./WorkspaceSettings.svelte";
-import SettingsRuntimeHarness from "./SettingsRuntimeHarness.svelte";
+import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
 import { createSettingsStore } from "../../stores/settings.svelte.js";
 
-const initial: WorkspaceSettings = {
+const initial: WorkspaceSettingsValue = {
   default_execution_target: "",
   auto_assign_on_create: false,
   default_sidebar_view: "diff",
@@ -49,9 +49,7 @@ const initial: WorkspaceSettings = {
 };
 
 function renderWorkspaceSettings(onUpdate = vi.fn()) {
-  render(SettingsRuntimeHarness, {
-    props: { component: WorkspaceSettings, componentProps: { onUpdate } },
-  });
+  renderWithAppRuntime(WorkspaceSettings, { onUpdate });
   return onUpdate;
 }
 
@@ -74,9 +72,7 @@ describe("WorkspaceSettings", () => {
   it("persists list agent status in Forge settings", async () => {
     const saved = { ...initial, show_agent_status_in_lists: true };
     mockPersistSettings.mockReturnValue(Effect.succeed({ workspaces: saved }));
-    render(SettingsRuntimeHarness, {
-      props: { component: WorkspaceSettings, componentProps: { onUpdate: vi.fn() } },
-    });
+    renderWithAppRuntime(WorkspaceSettings, { onUpdate: vi.fn() });
     await fireEvent.click(screen.getByRole("button", { name: "Show agent status in lists" }));
     await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
     expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ workspaces: { show_agent_status_in_lists: true } });
@@ -88,9 +84,7 @@ describe("WorkspaceSettings", () => {
     mockPersistSettings.mockReturnValue(
       Effect.fail({ _tag: "TransientTransportError", operation: "save settings", cause: new Error("save failed") }),
     );
-    render(SettingsRuntimeHarness, {
-      props: { component: WorkspaceSettings, componentProps: { onUpdate } },
-    });
+    renderWithAppRuntime(WorkspaceSettings, { onUpdate });
     await fireEvent.click(screen.getByRole("button", { name: "Show agent status in lists" }));
     await waitFor(() => expect(onUpdate).toHaveBeenCalledTimes(2));
     expect(workspaceStore.current.getWorkspaceSettings()).toEqual(initial);
@@ -103,9 +97,7 @@ describe("WorkspaceSettings", () => {
     const onUpdate = vi.fn();
     const saved = { ...initial, auto_assign_on_create: true };
     mockPersistSettings.mockReturnValue(Effect.succeed({ workspaces: saved }));
-    render(SettingsRuntimeHarness, {
-      props: { component: WorkspaceSettings, componentProps: { onUpdate } },
-    });
+    renderWithAppRuntime(WorkspaceSettings, { onUpdate });
 
     await fireEvent.click(screen.getByRole("button", { name: "Assign new workspace items to me" }));
 
@@ -120,9 +112,7 @@ describe("WorkspaceSettings", () => {
     const onRoborevUpdate = vi.fn();
     const saved = { init_managed_clones: true };
     mockPersistSettings.mockReturnValue(Effect.succeed({ roborev: saved }));
-    render(SettingsRuntimeHarness, {
-      props: { component: WorkspaceSettings, componentProps: { onUpdate, onRoborevUpdate } },
-    });
+    renderWithAppRuntime(WorkspaceSettings, { onUpdate, onRoborevUpdate });
 
     await fireEvent.click(screen.getByRole("button", { name: "Initialize Roborev in managed clones" }));
 
@@ -138,9 +128,7 @@ describe("WorkspaceSettings", () => {
     mockPersistSettings.mockReturnValue(
       Effect.fail({ _tag: "TransientTransportError", operation: "save settings", cause: new Error("save failed") }),
     );
-    render(SettingsRuntimeHarness, {
-      props: { component: WorkspaceSettings, componentProps: { onUpdate, onRoborevUpdate } },
-    });
+    renderWithAppRuntime(WorkspaceSettings, { onUpdate, onRoborevUpdate });
 
     await fireEvent.click(screen.getByRole("button", { name: "Initialize Roborev in managed clones" }));
 
@@ -194,9 +182,7 @@ describe("WorkspaceSettings", () => {
     const onUpdate = vi.fn();
     const saved = { ...initial, default_sidebar_view: "item" as const };
     mockPersistSettings.mockReturnValue(Effect.succeed({ workspaces: saved }));
-    render(SettingsRuntimeHarness, {
-      props: { component: WorkspaceSettings, componentProps: { onUpdate } },
-    });
+    renderWithAppRuntime(WorkspaceSettings, { onUpdate });
 
     await fireEvent.click(screen.getByRole("combobox", { name: "Default sidebar view: Diff" }));
     await fireEvent.click(screen.getByRole("option", { name: "PR/Issue" }));
@@ -211,9 +197,7 @@ describe("WorkspaceSettings", () => {
     const onUpdate = vi.fn();
     const saved = { ...initial, detail_session_placement: "right" as const };
     mockPersistSettings.mockReturnValue(Effect.succeed({ workspaces: saved }));
-    render(SettingsRuntimeHarness, {
-      props: { component: WorkspaceSettings, componentProps: { onUpdate } },
-    });
+    renderWithAppRuntime(WorkspaceSettings, { onUpdate });
 
     await fireEvent.click(screen.getByRole("combobox", { name: "Open new sessions from a PR or issue: Bottom" }));
     await fireEvent.click(screen.getByRole("option", { name: "Right" }));
@@ -228,9 +212,7 @@ describe("WorkspaceSettings", () => {
     mockPersistSettings.mockReturnValue(
       Effect.fail({ _tag: "TransientTransportError", operation: "save settings", cause: new Error("save failed") }),
     );
-    render(SettingsRuntimeHarness, {
-      props: { component: WorkspaceSettings, componentProps: { onUpdate } },
-    });
+    renderWithAppRuntime(WorkspaceSettings, { onUpdate });
 
     await fireEvent.click(screen.getByRole("button", { name: "Assign new workspace items to me" }));
 
@@ -243,9 +225,7 @@ describe("WorkspaceSettings", () => {
     const saved = { ...hydrated, default_sidebar_view: "item" as const };
     const onUpdate = vi.fn();
     mockPersistSettings.mockReturnValue(Effect.succeed({ workspaces: saved }));
-    render(SettingsRuntimeHarness, {
-      props: { component: WorkspaceSettings, componentProps: { onUpdate } },
-    });
+    renderWithAppRuntime(WorkspaceSettings, { onUpdate });
 
     workspaceStore.current.setWorkspaceSettings(hydrated);
     await waitFor(() => {

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/svelte";
 import { Effect, Layer } from "effect";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -23,7 +23,7 @@ vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
 });
 
 import DetailSettings from "./DetailSettings.svelte";
-import SettingsRuntimeHarness from "./SettingsRuntimeHarness.svelte";
+import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
 
 const initial = {
   initial_timeline_entry_limit: 50,
@@ -39,12 +39,7 @@ describe("DetailSettings", () => {
   });
 
   it("labels hub-owned detail policy", () => {
-    render(SettingsRuntimeHarness, {
-      props: {
-        component: DetailSettings,
-        componentProps: { detail: initial, onUpdate: vi.fn(), owner: "hub" },
-      },
-    });
+    renderWithAppRuntime(DetailSettings, { detail: initial, onUpdate: vi.fn(), owner: "hub" });
 
     expect(screen.getByText("Detail policy is managed by the fleet hub.")).toBeTruthy();
   });
@@ -53,9 +48,7 @@ describe("DetailSettings", () => {
     const onUpdate = vi.fn();
     const saved = { ...initial, initial_timeline_entry_limit: 80 };
     mockPersistSettings.mockReturnValue(Effect.succeed({ detail: saved }));
-    render(SettingsRuntimeHarness, {
-      props: { component: DetailSettings, componentProps: { detail: initial, onUpdate } },
-    });
+    renderWithAppRuntime(DetailSettings, { detail: initial, onUpdate });
 
     const input = screen.getByRole("spinbutton", { name: "Initial timeline entries" });
     expect(screen.queryByRole("button", { name: /save/i })).toBeNull();
@@ -71,9 +64,7 @@ describe("DetailSettings", () => {
   it("accepts any integer in range even when it is not a multiple of the spinner step", async () => {
     const saved = { ...initial, initial_timeline_entry_limit: 11 };
     mockPersistSettings.mockReturnValue(Effect.succeed({ detail: saved }));
-    render(SettingsRuntimeHarness, {
-      props: { component: DetailSettings, componentProps: { detail: initial, onUpdate: vi.fn() } },
-    });
+    renderWithAppRuntime(DetailSettings, { detail: initial, onUpdate: vi.fn() });
 
     const input = screen.getByRole("spinbutton", { name: "Initial timeline entries" }) as HTMLInputElement;
     await fireEvent.input(input, { target: { value: "11" } });
@@ -85,9 +76,7 @@ describe("DetailSettings", () => {
   });
 
   it("flags an out-of-range limit inline and sends no request", async () => {
-    render(SettingsRuntimeHarness, {
-      props: { component: DetailSettings, componentProps: { detail: initial, onUpdate: vi.fn() } },
-    });
+    renderWithAppRuntime(DetailSettings, { detail: initial, onUpdate: vi.fn() });
 
     const input = screen.getByRole("spinbutton", { name: "Initial timeline entries" }) as HTMLInputElement;
     await fireEvent.input(input, { target: { value: "5" } });
@@ -117,9 +106,7 @@ describe("DetailSettings", () => {
         ),
       )
       .mockReturnValueOnce(Effect.succeed({ detail: afterToggle }));
-    render(SettingsRuntimeHarness, {
-      props: { component: DetailSettings, componentProps: { detail: initial, onUpdate } },
-    });
+    renderWithAppRuntime(DetailSettings, { detail: initial, onUpdate });
 
     const input = screen.getByRole("spinbutton", { name: "Initial timeline entries" });
     await fireEvent.input(input, { target: { value: "80" } });
@@ -141,9 +128,7 @@ describe("DetailSettings", () => {
     mockPersistSettings.mockReturnValue(
       Effect.fail({ _tag: "TransientTransportError", operation: "save settings", cause: new Error("save failed") }),
     );
-    render(SettingsRuntimeHarness, {
-      props: { component: DetailSettings, componentProps: { detail: initial, onUpdate } },
-    });
+    renderWithAppRuntime(DetailSettings, { detail: initial, onUpdate });
 
     const input = screen.getByRole("spinbutton", { name: "Initial timeline entries" });
     await fireEvent.input(input, { target: { value: "90" } });
@@ -158,9 +143,7 @@ describe("DetailSettings", () => {
     const onUpdate = vi.fn();
     const saved = { ...initial, collapse_single_line_breaks: true };
     mockPersistSettings.mockReturnValue(Effect.succeed({ detail: saved }));
-    render(SettingsRuntimeHarness, {
-      props: { component: DetailSettings, componentProps: { detail: initial, onUpdate } },
-    });
+    renderWithAppRuntime(DetailSettings, { detail: initial, onUpdate });
 
     const checkbox = screen.getByRole("checkbox", { name: "Collapse single line breaks" });
     expect((checkbox as HTMLInputElement).checked).toBe(false);
@@ -176,9 +159,7 @@ describe("DetailSettings", () => {
     const onUpdate = vi.fn();
     const saved = { ...initial, render_commit_messages_as_markdown: true };
     mockPersistSettings.mockReturnValue(Effect.succeed({ detail: saved }));
-    render(SettingsRuntimeHarness, {
-      props: { component: DetailSettings, componentProps: { detail: initial, onUpdate } },
-    });
+    renderWithAppRuntime(DetailSettings, { detail: initial, onUpdate });
 
     await fireEvent.click(screen.getByRole("checkbox", { name: "Render commit messages as markdown" }));
 
@@ -192,9 +173,7 @@ describe("DetailSettings", () => {
     mockPersistSettings.mockReturnValue(
       Effect.fail({ _tag: "TransientTransportError", operation: "save settings", cause: new Error("save failed") }),
     );
-    render(SettingsRuntimeHarness, {
-      props: { component: DetailSettings, componentProps: { detail: initial, onUpdate } },
-    });
+    renderWithAppRuntime(DetailSettings, { detail: initial, onUpdate });
 
     const checkbox = screen.getByRole("checkbox", { name: "Collapse single line breaks" });
     await fireEvent.click(checkbox);

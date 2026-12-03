@@ -109,7 +109,8 @@ export const ExternalContextWorkflowLive = Layer.effect(ExternalContextWorkflow)
     const read = Effect.fn("ExternalContext.read")(function* (
       pull: ExternalContextPull,
       sourceId: string,
-      refresh = false,
+      // Unannotated, Effect.fn's contextual parameter type makes this `any`.
+      refresh: boolean = false,
     ) {
       const entry = state(pull, sourceId);
       if (entry.pendingAction !== null) return;

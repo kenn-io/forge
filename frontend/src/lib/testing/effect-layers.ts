@@ -235,5 +235,10 @@ export function makeTestAppRuntime(client: GeneratedClient | RouteMockClient = m
         RepositoriesService: { ...generated.RepositoriesService, recordUntrackedRepoOpen: async () => undefined },
       }
     : generated;
-  return makeAppRuntimeBoundary(ManagedRuntime.make(makeAppLiveLayer(makeGeneratedApiLayer(api))));
+  return makeAppRuntimeBoundary(ManagedRuntime.make(makeTestAppLayer(api)));
+}
+
+/** Every application service, with the generated API answered by `client`. */
+export function makeTestAppLayer(client: GeneratedClient = makeGeneratedClient()) {
+  return makeAppLiveLayer(makeGeneratedApiLayer(client));
 }

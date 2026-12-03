@@ -107,7 +107,7 @@ export const watchFleetWorkspaceDiff = Effect.fn("FleetWorkspaceDiffWatch.live")
             { signal },
           );
           const text = [204, 205, 304].includes(response.status) ? "" : await response.text();
-          const body = text === "" ? undefined : JSON.parse(text);
+          const body: unknown = text === "" ? undefined : JSON.parse(text);
           return { status: response.status, body };
         },
         catch: (cause) => TransientTransportError.make({ operation: "watch fleet workspace diff", cause }),

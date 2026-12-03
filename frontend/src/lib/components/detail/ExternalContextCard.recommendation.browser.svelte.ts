@@ -1,9 +1,8 @@
-import type { Component } from "svelte";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { cleanup, render } from "vitest-browser-svelte";
 import "../../../app.css";
-import AppRuntimeHarness from "../../../test/AppRuntimeHarness.svelte";
+import { appRuntimeHarness } from "../../../test/appRuntimeHarness.js";
 import ExternalContextCards from "./ExternalContextCards.svelte";
 const cards = {
   ready: {
@@ -63,14 +62,16 @@ for (const width of [960, 390]) {
       target.id = "capture-host";
       target.style.cssText = "padding:24px;max-width:900px;margin:0 auto;box-sizing:border-box;";
       document.body.append(target);
-      await render(AppRuntimeHarness, {
+      await render(appRuntimeHarness(ExternalContextCards), {
         target,
         props: {
-          component: ExternalContextCards as Component,
-          ref: { provider: "github", owner: "example", name: "project", repoPath: "example/project" },
-          repositoryKey: { kind: "id", id: 123 },
-          number: 42,
-          headSha: "head",
+          component: ExternalContextCards,
+          componentProps: {
+            ref: { provider: "github", owner: "example", name: "project", repoPath: "example/project" },
+            repositoryKey: { kind: "id", id: 123 },
+            number: 42,
+            headSha: "head",
+          },
         },
       });
       await expect.element(page.getByText(card.recommendation.reason, { exact: true })).toBeVisible();

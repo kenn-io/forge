@@ -342,7 +342,7 @@
         onFailure: (failure) =>
           Effect.sync(() => {
             if (quiet) return;
-            pullsError = stores.pulls.getError() ?? errorMessage(failure);
+            pullsError = stores.pulls.getError() ?? readErrorMessage(failure, "failed to load pull requests");
             availablePulls = [];
             selectedPull = null;
           }),

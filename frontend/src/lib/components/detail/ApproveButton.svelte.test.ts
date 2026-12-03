@@ -7,14 +7,18 @@ import type { ProblemBody } from "../../api/problems.js";
 import type { ProviderRouteRef } from "../../api/provider-routes.js";
 import type { ProviderActionCallbacks } from "../../stores/detail.svelte.js";
 import { pressBackdrop } from "../../../test/pressBackdrop.js";
+import { itemAt } from "../../testing/arrays.js";
 
 const { showFlash } = vi.hoisted(() => ({ showFlash: vi.fn() }));
 
 vi.mock("../../stores/flash.svelte.js", () => ({ showFlash }));
 
-function detailActions(post: ReturnType<typeof vi.fn>) {
+type PostResult = { error?: ProblemBody };
+type PostAction = (path: string, request: { body: unknown }) => Promise<PostResult>;
+
+function detailActions(post: PostAction) {
   const run = (path: string, body: unknown, callbacks: ProviderActionCallbacks) => {
-    post(path, { body }).then((result: { error?: ProblemBody }) => {
+    post(path, { body }).then((result) => {
       if (result.error !== undefined) {
         callbacks.onProblem?.(result.error);
         callbacks.onFailure?.(result.error.detail ?? result.error.title ?? "provider action failed");
@@ -45,7 +49,7 @@ describe("ApproveButton", () => {
     { provider: "bitbucket", host: "bitbucket.example.com", actions: ["approve"], comment: "" },
     { provider: "github", host: "github.com", actions: ["comment", "approve"], comment: "Looks good." },
   ])("submits approval with supported actions $actions", async ({ provider, host, actions, comment }) => {
-    const post = vi.fn().mockResolvedValue({});
+    const post = vi.fn<PostAction>().mockResolvedValue({});
     render(ApproveButton, {
       props: {
         owner: "acme",
@@ -81,9 +85,9 @@ describe("ApproveButton", () => {
     },
   ]) {
     it(`flashes a delayed ${action.label.toLowerCase()} failure after route navigation`, async () => {
-      let resolvePost!: (value: { error: { detail: string } }) => void;
-      const post = vi.fn().mockReturnValue(
-        new Promise<{ error: { detail: string } }>((resolve) => {
+      let resolvePost!: (value: PostResult) => void;
+      const post = vi.fn<PostAction>().mockReturnValue(
+        new Promise<PostResult>((resolve) => {
           resolvePost = resolve;
         }),
       );
@@ -116,7 +120,7 @@ describe("ApproveButton", () => {
 
       await rerender({ ...props, name: "other-widget", number: 8, repoPath: "acme/other-widget" });
       expect(screen.queryByRole("dialog", { name: "Submit pull request review" })).toBeNull();
-      resolvePost({ error: { detail: action.error } });
+      resolvePost({ error: { code: "upstreamError", detail: action.error } });
 
       await waitFor(() => expect(showFlash).toHaveBeenCalledWith(action.error, { tone: "danger" }));
       expect(showFlash).toHaveBeenCalledTimes(1);
@@ -124,7 +128,7 @@ describe("ApproveButton", () => {
   }
 
   it("opens request changes from the review menu and submits a comment with the captured head", async () => {
-    const post = vi.fn().mockResolvedValue({});
+    const post = vi.fn<PostAction>().mockResolvedValue({});
     const props = {
       owner: "acme",
       name: "widget",
@@ -212,7 +216,7 @@ describe("ApproveButton", () => {
   });
 
   it("approves without the draft comment on double-click", async () => {
-    const post = vi.fn().mockResolvedValue({});
+    const post = vi.fn<PostAction>().mockResolvedValue({});
     render(ApproveButton, {
       props: {
         owner: "acme",
@@ -275,12 +279,12 @@ describe("ApproveButton", () => {
     await fireEvent.click(within(dialog).getByRole("button", { name: "Approve" }));
 
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
-    const [, init] = post.mock.calls[0] as [string, { body: { expected_head_sha?: string } }];
-    expect(init.body.expected_head_sha).toBe("platform-head-sha");
+    const [, init] = itemAt(post.mock.calls, 0);
+    expect(init.body).toMatchObject({ expected_head_sha: "platform-head-sha" });
   });
 
   it("presents the review form as a modal inside the phone shell", async () => {
-    const post = vi.fn().mockResolvedValue({});
+    const post = vi.fn<PostAction>().mockResolvedValue({});
     render(ApproveButton, {
       props: {
         owner: "acme",
@@ -320,7 +324,7 @@ describe("ApproveButton", () => {
   });
 
   it("closes the phone review modal on navigation while its submission is pending", async () => {
-    const post = vi.fn(() => new Promise(() => {}));
+    const post = vi.fn<PostAction>(() => new Promise(() => {}));
     render(ApproveButton, {
       props: {
         owner: "acme",

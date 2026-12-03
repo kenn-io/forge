@@ -1,11 +1,12 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
+import { cleanup, fireEvent, screen } from "@testing-library/svelte";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import type { PREvent } from "../../api/types.js";
-import AppRuntimeHarness from "../../../test/AppRuntimeHarness.svelte";
+import { prEvent } from "../../testing/api-fixtures.js";
+import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
 import ReviewDecisionChip from "./ReviewDecisionChip.svelte";
 
 function reviewEvent(author: string, summary = "APPROVED", createdAt = "2026-05-01T12:00:00Z"): PREvent {
-  return {
+  return prEvent({
     ID: Math.floor(Math.random() * 1_000_000),
     MergeRequestID: 1,
     PlatformID: 1,
@@ -17,7 +18,7 @@ function reviewEvent(author: string, summary = "APPROVED", createdAt = "2026-05-
     MetadataJSON: "",
     CreatedAt: createdAt,
     DedupeKey: `review-${author}-${summary}-${createdAt}`,
-  };
+  });
 }
 
 describe("ReviewDecisionChip", () => {
@@ -26,15 +27,12 @@ describe("ReviewDecisionChip", () => {
   });
 
   it("shows approval count and expands approver names", async () => {
-    render(AppRuntimeHarness, {
-      props: {
-        component: ReviewDecisionChip,
-        decision: "APPROVED",
-        events: [
-          reviewEvent("alice", "APPROVED", "2026-05-01T12:00:00Z"),
-          reviewEvent("bob", "APPROVED", "2026-05-01T11:59:00Z"),
-        ],
-      },
+    renderWithAppRuntime(ReviewDecisionChip, {
+      decision: "APPROVED",
+      events: [
+        reviewEvent("alice", "APPROVED", "2026-05-01T12:00:00Z"),
+        reviewEvent("bob", "APPROVED", "2026-05-01T11:59:00Z"),
+      ],
     });
 
     const trigger = screen.getByRole("button", {
@@ -52,12 +50,9 @@ describe("ReviewDecisionChip", () => {
   });
 
   it("labels provider review decisions in sentence case", () => {
-    render(AppRuntimeHarness, {
-      props: {
-        component: ReviewDecisionChip,
-        decision: "CHANGES_REQUESTED",
-        events: [reviewEvent("alice", "CHANGES_REQUESTED")],
-      },
+    renderWithAppRuntime(ReviewDecisionChip, {
+      decision: "CHANGES_REQUESTED",
+      events: [reviewEvent("alice", "CHANGES_REQUESTED")],
     });
 
     expect(screen.getByText("Changes requested")).toBeTruthy();

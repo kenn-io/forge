@@ -103,7 +103,7 @@ const setShowNotifications = vi.hoisted(() =>
     showNotifications.value = value;
   }),
 );
-const markNotificationSeen = vi.hoisted(() => vi.fn(async () => undefined));
+const markNotificationSeen = vi.hoisted(() => vi.fn(async (_item: ActivityItem) => undefined));
 const loadActivity = vi.hoisted(() => vi.fn(async () => undefined));
 const setFullEventProjectionRequired = vi.hoisted(() => vi.fn());
 const setActivityPageLimit = vi.hoisted(() => vi.fn());
@@ -642,7 +642,7 @@ describe("MobileActivityView branch activity", () => {
     });
 
     await fireEvent.click(getByRole("button", { name: /^Filters/ }));
-    const button = getByRole<HTMLInputElement>("switch", { name: "Hide org name" });
+    const button = screen.getByRole<HTMLInputElement>("switch", { name: "Hide org name" });
     expect(button.checked).toBe(false);
 
     await fireEvent.click(button);
@@ -751,7 +751,7 @@ function workspaceSubject(
 
 function itemSubject(number: number, title: string, activityAt: string): ActivitySubject {
   const { workspace: _workspace, ...subject } = workspaceSubject(number, title, activityAt);
-  return subject;
+  return { ...subject, event_ledger_revision: "" };
 }
 
 describe("MobileActivityView workspace activity", () => {
@@ -988,7 +988,7 @@ describe("MobileActivityView notifications", () => {
     });
 
     await fireEvent.click(getByRole("button", { name: /^Filters/ }));
-    const button = getByRole<HTMLInputElement>("switch", { name: "Notifications" });
+    const button = screen.getByRole<HTMLInputElement>("switch", { name: "Notifications" });
     expect(button.checked).toBe(true);
 
     await fireEvent.click(button);

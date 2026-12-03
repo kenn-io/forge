@@ -10,12 +10,12 @@ import {
 } from "./detail.svelte.js";
 import { createIssuesStore as createRuntimeIssuesStore, type IssuesStoreOptions } from "./issues.svelte.js";
 import * as flash from "./flash.svelte.js";
-import type { GeneratedClient } from "../api/generated-api.js";
 import { makeTestAppRuntime } from "../testing/effect-layers.js";
+import type { RouteMockClient } from "../testing/test/route-mock-client.js";
 
 let runtime: OwnedAppRuntime | undefined;
 
-type TestIssuesStoreOptions = Omit<IssuesStoreOptions, "runtime"> & { readonly client: GeneratedClient };
+type TestIssuesStoreOptions = Omit<IssuesStoreOptions, "runtime"> & { readonly client: RouteMockClient };
 
 function createIssuesStore(options: TestIssuesStoreOptions) {
   const { client, ...storeOptions } = options;
@@ -23,7 +23,7 @@ function createIssuesStore(options: TestIssuesStoreOptions) {
   return createRuntimeIssuesStore({ ...storeOptions, runtime });
 }
 
-type TestDetailStoreOptions = Omit<DetailStoreOptions, "runtime"> & { readonly client: GeneratedClient };
+type TestDetailStoreOptions = Omit<DetailStoreOptions, "runtime"> & { readonly client: RouteMockClient };
 
 function createDetailStore(options: TestDetailStoreOptions) {
   const { client, ...storeOptions } = options;
@@ -73,7 +73,7 @@ describe("provider-aware detail API routes", () => {
       POST: vi.fn(),
       PUT: vi.fn(),
       DELETE: vi.fn(),
-    } as unknown as GeneratedClient;
+    };
     const store = createDetailStore({ client });
 
     await loadDetail(store, "Group/SubGroup", "Project", 12, {
@@ -81,7 +81,7 @@ describe("provider-aware detail API routes", () => {
       provider: "gitlab",
       platformHost: "gitlab.example.com:8443",
       repoPath: "Group/SubGroup/Project",
-    } as never);
+    });
 
     expect(client.GET).toHaveBeenCalledWith("/host/{platform_host}/pulls/{provider}/{owner}/{name}/{number}", {
       params: {
@@ -120,7 +120,7 @@ describe("provider-aware detail API routes", () => {
       })),
       PUT: vi.fn(),
       DELETE: vi.fn(),
-    } as unknown as GeneratedClient;
+    };
     const store = createDetailStore({ client });
 
     await loadDetail(store, "Group/SubGroup", "Project", 12, {
@@ -128,7 +128,7 @@ describe("provider-aware detail API routes", () => {
       provider: "gitlab",
       platformHost: "gitlab.example.com:8443",
       repoPath: "Group/SubGroup/Project",
-    } as never);
+    });
 
     await refreshPendingCI(store, "Group/SubGroup", "Project", 12, {
       provider: "gitlab",
@@ -173,8 +173,8 @@ describe("provider-aware detail API routes", () => {
       POST: vi.fn(async () => ({ data: detail })),
       PUT: vi.fn(),
       DELETE: vi.fn(),
-    } as unknown as GeneratedClient;
-    const showFlash = vi.spyOn(flash, "showFlash").mockImplementation(() => {});
+    };
+    const showFlash = vi.spyOn(flash, "showFlash").mockImplementation(() => 0);
     showFlash.mockClear();
     const store = createDetailStore({ client });
 
@@ -183,7 +183,7 @@ describe("provider-aware detail API routes", () => {
       provider: "github",
       platformHost: "github.com",
       repoPath: "acme/widgets",
-    } as never);
+    });
 
     await refreshPendingCI(store, "acme", "widgets", 1, {
       provider: "github",
@@ -218,8 +218,8 @@ describe("provider-aware detail API routes", () => {
       })),
       PUT: vi.fn(),
       DELETE: vi.fn(),
-    } as unknown as GeneratedClient;
-    const showFlash = vi.spyOn(flash, "showFlash").mockImplementation(() => {});
+    };
+    const showFlash = vi.spyOn(flash, "showFlash").mockImplementation(() => 0);
     showFlash.mockClear();
     const store = createDetailStore({ client });
 
@@ -228,7 +228,7 @@ describe("provider-aware detail API routes", () => {
       provider: "github",
       platformHost: "github.com",
       repoPath: "acme/widgets",
-    } as never);
+    });
 
     await refreshPendingCI(store, "acme", "widgets", 1, {
       provider: "github",
@@ -266,7 +266,7 @@ describe("provider-aware detail API routes", () => {
       }),
       PUT: vi.fn(),
       DELETE: vi.fn(),
-    } as unknown as GeneratedClient;
+    };
     const store = createDetailStore({ client });
 
     await loadDetail(store, "acme", "widgets", 1, {
@@ -274,7 +274,7 @@ describe("provider-aware detail API routes", () => {
       provider: "github",
       platformHost: "github.com",
       repoPath: "acme/widgets",
-    } as never);
+    });
 
     const first = refreshPendingCI(store, "acme", "widgets", 1, {
       provider: "github",
@@ -324,7 +324,7 @@ describe("provider-aware detail API routes", () => {
       }),
       PUT: vi.fn(),
       DELETE: vi.fn(),
-    } as unknown as GeneratedClient;
+    };
     const store = createDetailStore({ client });
 
     await loadDetail(store, "acme", "widgets", 1, {
@@ -332,7 +332,7 @@ describe("provider-aware detail API routes", () => {
       provider: "github",
       platformHost: "github.com",
       repoPath: "acme/widgets",
-    } as never);
+    });
 
     await refreshPendingCI(store, "acme", "widgets", 1, {
       provider: "github",
@@ -381,7 +381,7 @@ describe("provider-aware detail API routes", () => {
       }),
       PUT: vi.fn(),
       DELETE: vi.fn(),
-    } as unknown as GeneratedClient;
+    };
     const store = createDetailStore({ client });
 
     await loadDetail(store, "acme", "widgets", 1, {
@@ -389,7 +389,7 @@ describe("provider-aware detail API routes", () => {
       provider: "github",
       platformHost: "github.com",
       repoPath: "acme/widgets",
-    } as never);
+    });
 
     await refreshPendingCI(store, "acme", "widgets", 1, {
       provider: "github",
@@ -443,7 +443,7 @@ describe("provider-aware detail API routes", () => {
       }),
       PUT: vi.fn(),
       DELETE: vi.fn(),
-    } as unknown as GeneratedClient;
+    };
     const store = createDetailStore({ client });
 
     await loadDetail(store, "acme", "widgets", 1, {
@@ -451,7 +451,7 @@ describe("provider-aware detail API routes", () => {
       provider: "github",
       platformHost: "github.com",
       repoPath: "acme/widgets",
-    } as never);
+    });
     await Promise.resolve();
     await Promise.resolve();
 
@@ -494,7 +494,7 @@ describe("provider-aware detail API routes", () => {
       }),
       PUT: vi.fn(),
       DELETE: vi.fn(),
-    } as unknown as GeneratedClient;
+    };
     const store = createDetailStore({ client });
 
     await loadDetail(store, "acme", "widgets", 1, {
@@ -502,7 +502,7 @@ describe("provider-aware detail API routes", () => {
       provider: "github",
       platformHost: "github.com",
       repoPath: "acme/widgets",
-    } as never);
+    });
     await Promise.resolve();
     await Promise.resolve();
 
@@ -522,7 +522,7 @@ describe("provider-aware detail API routes", () => {
       POST: vi.fn(),
       PUT: vi.fn(),
       DELETE: vi.fn(),
-    } as unknown as GeneratedClient;
+    };
     const store = createIssuesStore({ client });
 
     const result = store.loadIssueDetail("Group/SubGroup", "Project", 7, {
@@ -530,7 +530,7 @@ describe("provider-aware detail API routes", () => {
       provider: "gitlab",
       platformHost: "gitlab.example.com:8443",
       repoPath: "Group/SubGroup/Project",
-    } as never);
+    });
     expect(result).toBeUndefined();
     await vi.waitFor(() => expect(store.isIssueDetailLoading()).toBe(false));
 

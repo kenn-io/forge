@@ -87,7 +87,7 @@ describe("repository presets", () => {
 
   it("resolves a renamed repository by stable provider identity", () => {
     const renamed = [{ ...catalog[0]!, value: "github|github.com/acme/renamed", repo_path: "acme/renamed" }];
-    expect(projectRepoPresetSelection({ name: "Old route", repos: [presets[0]!.repos[0]!] }, renamed)).toBe(
+    expect(projectRepoPresetSelection({ repos: [presets[0]!.repos[0]!] }, renamed)).toBe(
       "github|github.com/acme/renamed",
     );
   });
@@ -112,7 +112,7 @@ describe("repository presets", () => {
       },
     ]);
     const renamed = { ...cloud, value: "bitbucket|bitbucket.org/team/renamed", repo_path: "team/renamed" };
-    expect(projectRepoPresetSelection({ name: "Cloud", repos: saved! }, [renamed])).toBe(renamed.value);
+    expect(projectRepoPresetSelection({ repos: saved! }, [renamed])).toBe(renamed.value);
   });
 
   it("refuses to save a selection without provider-verified identity", () => {

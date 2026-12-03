@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/svelte";
 import { Effect, Layer } from "effect";
 import type { ComponentProps } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -22,7 +22,7 @@ vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
 });
 
 import QuickActionSettings from "./QuickActionSettings.svelte";
-import SettingsRuntimeHarness from "./SettingsRuntimeHarness.svelte";
+import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
 
 const launchTargets: LaunchTarget[] = [
   {
@@ -55,9 +55,7 @@ const launchTargets: LaunchTarget[] = [
 ];
 
 function renderQuickActionSettings(componentProps: ComponentProps<typeof QuickActionSettings>) {
-  return render(SettingsRuntimeHarness, {
-    props: { component: QuickActionSettings, componentProps },
-  });
+  return renderWithAppRuntime(QuickActionSettings, componentProps);
 }
 
 function saveButton(): HTMLButtonElement {
@@ -405,7 +403,12 @@ describe("QuickActionSettings", () => {
           Effect.fail(
             new ApiProblemError({
               operation: "probe ACP options",
-              problem: { status: 502, title: "Bad Gateway", detail: "read ACP options: agent exited" },
+              problem: {
+                code: "upstreamError",
+                status: 502,
+                title: "Bad Gateway",
+                detail: "read ACP options: agent exited",
+              },
             }),
           ),
         )

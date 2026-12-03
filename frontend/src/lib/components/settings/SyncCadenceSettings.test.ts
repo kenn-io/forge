@@ -1,12 +1,16 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/svelte";
 import { Effect, Layer } from "effect";
+import type { ComponentProps } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { TransientTransportError } from "../../api/effect-errors.js";
 import type { Settings } from "../../api/types.js";
 import * as flash from "../../stores/flash.svelte.js";
+import type { SettingsError, SettingsSnapshot, UpdateSettingsRequest } from "../../stores/settings-workflow.js";
 import { makeStartupSnapshot } from "../../../test/startupSnapshot.js";
 
 const { mockPersistSettings } = vi.hoisted(() => ({
-  mockPersistSettings: vi.fn(),
+  mockPersistSettings:
+    vi.fn<(request: () => UpdateSettingsRequest) => Effect.Effect<SettingsSnapshot, SettingsError>>(),
 }));
 
 vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
@@ -19,22 +23,17 @@ vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
   };
 });
 
-import SettingsRuntimeHarness from "./SettingsRuntimeHarness.svelte";
+import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
 import SyncCadenceSettings from "./SyncCadenceSettings.svelte";
 
-function renderCadence(settings: Settings, props: Record<string, unknown> = {}) {
+function renderCadence(settings: Settings, props: Partial<ComponentProps<typeof SyncCadenceSettings>> = {}) {
   const onUpdate = vi.fn();
-  render(SettingsRuntimeHarness, {
-    props: {
-      component: SyncCadenceSettings,
-      componentProps: {
-        sync: settings.sync,
-        branch_retention_days: settings.activity.default_branch_retention_days,
-        onUpdate,
-        onRestarted: vi.fn(),
-        ...props,
-      },
-    },
+  renderWithAppRuntime(SyncCadenceSettings, {
+    sync: settings.sync,
+    branch_retention_days: settings.activity.default_branch_retention_days,
+    onUpdate,
+    onRestarted: vi.fn(),
+    ...props,
   });
   return { onUpdate };
 }
@@ -85,7 +84,7 @@ describe("SyncCadenceSettings", () => {
   it("keeps the saved interval when saving fails", async () => {
     const settings = makeStartupSnapshot();
     mockPersistSettings.mockReturnValue(
-      Effect.fail({ _tag: "TransientTransportError", operation: "save settings", cause: new Error("offline") }),
+      Effect.fail(new TransientTransportError({ operation: "save settings", cause: new Error("offline") })),
     );
     const { onUpdate } = renderCadence(settings);
 

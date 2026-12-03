@@ -13,8 +13,8 @@ function label(name: string, description = ""): Label {
 }
 
 const catalog: Label[] = [
-  { name: "bug", color: "d73a4a", description: "Something is broken" },
-  { name: "docs", color: "0075ca", description: "" },
+  { name: "bug", color: "d73a4a", description: "Something is broken", is_default: false },
+  { name: "docs", color: "0075ca", description: "", is_default: false },
 ];
 
 const selected: Label[] = [catalog[0]!];

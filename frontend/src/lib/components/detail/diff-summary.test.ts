@@ -2,7 +2,8 @@ import { describe, expect, it } from "vite-plus/test";
 import type { DiffFile } from "../../api/types.js";
 import { categorizeDiffFile, summarizeDiffFiles } from "./diff-summary.js";
 
-function file(path: string, additions: number, deletions: number): DiffFile {
+// No generated metadata, so categorization falls back to the path.
+function file(path: string, additions: number, deletions: number): Omit<DiffFile, "is_generated"> {
   return {
     path,
     old_path: path,
@@ -55,12 +56,13 @@ describe("diff summary categorization", () => {
   });
 
   it("summarizes added and deleted lines by category", () => {
+    // Listed files always carry the server's generated flag.
     const summary = summarizeDiffFiles([
-      file("docs/plan.md", 10, 2),
-      file("bun.lock", 5, 1),
-      file("internal/server/api.go", 30, 4),
-      file("internal/server/api_test.go", 20, 8),
-      file("mise.toml", 1, 1),
+      { ...file("docs/plan.md", 10, 2), is_generated: false },
+      { ...file("bun.lock", 5, 1), is_generated: true },
+      { ...file("internal/server/api.go", 30, 4), is_generated: false },
+      { ...file("internal/server/api_test.go", 20, 8), is_generated: false },
+      { ...file("mise.toml", 1, 1), is_generated: false },
     ]);
 
     expect(summary.plansDocs).toEqual({ additions: 10, deletions: 2 });

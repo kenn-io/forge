@@ -74,7 +74,7 @@ const formats = [
     response: (status: number) => new Response("{", { status, headers: { "Content-Type": "application/json" } }),
   },
 ];
-const cases = [
+const cases: Array<{ name: string; response: () => Response; attempts: number; exhausted?: boolean }> = [
   ...[502, 503, 504, 400, 401, 403, 422].flatMap((status) =>
     formats.map((format) => ({
       name: `${status} ${format.name}`,

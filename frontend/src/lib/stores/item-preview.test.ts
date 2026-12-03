@@ -22,6 +22,7 @@ function trackedRepo(overrides: Partial<RepoCatalog> = {}): RepoCatalog {
     LastSyncCompletedAt: null,
     LastSyncError: "",
     CreatedAt: "2026-03-01T00:00:00Z",
+    OpenPRCount: 0,
     ...overrides,
   };
 }
@@ -356,7 +357,7 @@ describe("loadItemPreviewEffect", () => {
     const cache = new ItemPreviewCache();
     const listPulls = vi.fn().mockResolvedValue([]);
     const problem404 = new GeneratedProblemResponse(
-      { status: 404, title: "Not Found", detail: "item not found" },
+      { code: "notFound", status: 404, title: "Not Found", detail: "item not found" },
       new Response(null, { status: 404 }),
     );
     const resolveNotFound = vi.fn().mockRejectedValue(problem404);

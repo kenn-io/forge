@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/svelte";
 import { tick } from "svelte";
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type Mock } from "vite-plus/test";
 import { createSettingsStore, type SettingsStore } from "../../stores/settings.svelte.js";
 import { beginTerminalGeometryIntent, extendTerminalGeometryIntent } from "./terminalGeometryIntent.js";
 import TerminalPaneInputHarness from "./TerminalPaneInputHarness.svelte";
@@ -57,6 +57,7 @@ const {
     buffer: { active: { baseY: number; type: "normal" | "alternate" } };
     clearTextureAtlas: ReturnType<typeof vi.fn>;
     cols: number;
+    dispose: ReturnType<typeof vi.fn>;
     focus: ReturnType<typeof vi.fn>;
     input: ReturnType<typeof vi.fn>;
     modes: {
@@ -122,9 +123,9 @@ function stubFontLoad(promise: Promise<FontFace[]>): ReturnType<typeof vi.fn> {
 }
 
 class MockWebSocket extends EventTarget {
-  static CONNECTING = 0;
-  static OPEN = 1;
-  static CLOSED = 3;
+  static readonly CONNECTING = 0;
+  static readonly OPEN = 1;
+  static readonly CLOSED = 3;
   readyState: WebSocket["readyState"] = MockWebSocket.CONNECTING;
   binaryType = "arraybuffer";
   onopen = () => this.dispatchEvent(new Event("open"));
@@ -874,7 +875,9 @@ describe("TerminalPane", () => {
     // lacks, so the whole stack loads, not just the custom font.
     configuredFontFamily = '"Example Mono"';
     document.documentElement.style.setProperty("--font-mono", '"MesloLGS NF", monospace');
-    onTestFinished(() => document.documentElement.style.removeProperty("--font-mono"));
+    onTestFinished(() => {
+      document.documentElement.style.removeProperty("--font-mono");
+    });
     const fontLoad = deferred<FontFace[]>();
     const load = stubFontLoad(fontLoad.promise);
 
@@ -1832,7 +1835,7 @@ describe("TerminalPane", () => {
       pasted: String.raw`"C:\Forge Images\first.png" "C:\Forge Images\second.webp"`,
     },
   ])("pastes multiple image paths as separate quoted tokens in one paste: $pasted", async ({ paths, pasted }) => {
-    const fetchMock = vi.fn(
+    const fetchMock: Mock<typeof fetch> = vi.fn<typeof fetch>(
       async () => new Response(JSON.stringify({ path: paths[fetchMock.mock.calls.length - 1] }), { status: 201 }),
     );
     vi.stubGlobal("fetch", fetchMock);

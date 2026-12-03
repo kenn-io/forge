@@ -195,7 +195,7 @@ export const loadRoborevJobOutput = Effect.fn("RoborevClient.loadJobOutput")(fun
         );
       }
       const input = yield* Effect.tryPromise({
-        try: () => response.json(),
+        try: (): Promise<unknown> => response.json(),
         catch: (cause) => RoborevStreamError.make({ operation: "decode Roborev job output", retryable: false, cause }),
       });
       return yield* Schema.decodeUnknownEffect(RoborevJobOutputSnapshot)(input).pipe(

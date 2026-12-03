@@ -374,9 +374,9 @@ describe("Palette", () => {
   });
 
   it("Meaning mode lists the server's ranking of pull requests and issues", async () => {
-    const lowRanked = { ...mockPullFixture(42), Title: "Speed up cache warmup" } as unknown as PullRequest;
-    const topRanked = { ...mockPullFixture(84), Title: "Fix login redirect" } as unknown as PullRequest;
-    const issue = { ...mockIssueFixture(7), Title: "CI keeps timing out" } as unknown as Issue;
+    const lowRanked = { ...mockPullFixture(42), Title: "Speed up cache warmup" };
+    const topRanked = { ...mockPullFixture(84), Title: "Fix login redirect" };
+    const issue = { ...mockIssueFixture(7), Title: "CI keeps timing out" };
     const listPulls = vi.fn(async () => [topRanked, lowRanked]);
     const listIssues = vi.fn(async () => [issue]);
     const client = makeGeneratedClient({
@@ -411,7 +411,7 @@ describe("Palette", () => {
 
   it("Meaning mode lists same-numbered items from different hosts", async () => {
     localStorage.setItem(SEARCH_MODE_KEY, "meaning");
-    const onGitHub = { ...mockPullFixture(42), Title: "Retry budget on github.com" } as unknown as PullRequest;
+    const onGitHub = { ...mockPullFixture(42), Title: "Retry budget on github.com" };
     const onMirror = {
       ...onGitHub,
       Title: "Retry budget on the mirror",
@@ -438,8 +438,8 @@ describe("Palette", () => {
   it("Meaning mode aborts a superseded search and stops when the mode changes", async () => {
     localStorage.setItem(SEARCH_MODE_KEY, "meaning");
     const signals = new Map<string, AbortSignal>();
-    const listPulls = vi.fn((params: { q?: string }, options?: { signal?: AbortSignal | null }) => {
-      if (options?.signal) signals.set(params.q ?? "", options.signal);
+    const listPulls = vi.fn((params?: { q?: string }, options?: { signal?: AbortSignal | null }) => {
+      if (options?.signal) signals.set(params?.q ?? "", options.signal);
       return new Promise<PullRequest[]>(() => {});
     });
     const client = makeGeneratedClient({
@@ -467,8 +467,8 @@ describe("Palette", () => {
   it("switching search modes highlights the first result again", async () => {
     localStorage.setItem(SEARCH_MODE_KEY, "meaning");
     registerScopedActions("test", [action("test.flaky-one", "Flaky one"), action("test.flaky-two", "Flaky two")]);
-    const topRanked = { ...mockPullFixture(84), Title: "Fix login redirect" } as unknown as PullRequest;
-    const lowRanked = { ...mockPullFixture(42), Title: "Speed up cache warmup" } as unknown as PullRequest;
+    const topRanked = { ...mockPullFixture(84), Title: "Fix login redirect" };
+    const lowRanked = { ...mockPullFixture(42), Title: "Speed up cache warmup" };
     const client = makeGeneratedClient({
       PullRequestsService: { listPulls: vi.fn(async () => [topRanked, lowRanked]) },
       IssuesService: { listIssues: vi.fn(async () => []) },
@@ -498,9 +498,9 @@ describe("Palette", () => {
     localStorage.setItem(SEARCH_MODE_KEY, "meaning");
     const pending = new Map<string, { resolve: (rows: PullRequest[]) => void; signal: AbortSignal }>();
     const listPulls = vi.fn(
-      (params: { q?: string }, options?: { signal?: AbortSignal | null }) =>
+      (params?: { q?: string }, options?: { signal?: AbortSignal | null }) =>
         new Promise<PullRequest[]>((resolve) => {
-          pending.set(params.q ?? "", { resolve, signal: options!.signal! });
+          pending.set(params?.q ?? "", { resolve, signal: options!.signal! });
         }),
     );
     const client = makeGeneratedClient({
@@ -520,9 +520,9 @@ describe("Palette", () => {
 
     await fireEvent.input(input, { target: { value: "flaky ci" } });
     await waitFor(() => expect(pending.has("flaky ci")).toBe(true));
-    pending.get("flaky ci")!.resolve([{ ...mockPullFixture(84), Title: "Current result" } as unknown as PullRequest]);
+    pending.get("flaky ci")!.resolve([{ ...mockPullFixture(84), Title: "Current result" }]);
     await waitFor(() => expect(within(list).getByText("Current result")).toBeTruthy());
-    pending.get("flaky")!.resolve([{ ...mockPullFixture(42), Title: "Superseded result" } as unknown as PullRequest]);
+    pending.get("flaky")!.resolve([{ ...mockPullFixture(42), Title: "Superseded result" }]);
     await new Promise((resolve) => setTimeout(resolve, 0));
     await tick();
     expect(within(list).queryByText("Superseded result")).toBeNull();

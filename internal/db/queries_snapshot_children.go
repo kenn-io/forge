@@ -409,3 +409,10 @@ func (d *DB) MarkIssueDetailFetchedSnapshot(
 		SET detail_fetched_at = datetime('now')
 		WHERE id = ? AND snapshot_revision = ?`, issueID, expectedRevision)
 }
+
+func (d *DB) MarkExistingIssueDetailFetchedSnapshot(ctx context.Context, issueID, expectedRevision int64) (bool, error) {
+	return d.updateApplied(ctx, "mark existing issue detail fetched", `
+		UPDATE forge_issues
+		SET detail_fetched_at = datetime('now')
+		WHERE id = ? AND snapshot_revision = ? AND detail_fetched_at IS NOT NULL`, issueID, expectedRevision)
+}

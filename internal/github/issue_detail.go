@@ -59,6 +59,9 @@ func (s *Syncer) fetchIssueDetail(
 	if pagePoll {
 		etagKind = "issue-page"
 	}
+	if !pagePoll && existing != nil && existing.DetailFetchedAt == nil {
+		ctx = platformgithub.WithUnconditionalRead(ctx)
+	}
 	ghIssue, newETag, notModified, err := s.getIssueForDetail(
 		ctx, client, repo, number, etagKind,
 	)
@@ -161,6 +164,9 @@ func (s *Syncer) fetchIssueDetail(
 		ctx, repo, issueID, revision, ghIssue, nil,
 	); err != nil {
 		calls++ // comments
+		if errors.Is(err, errIssueTimelineUnavailable) {
+			return calls, nil
+		}
 		if errors.Is(err, errParentSnapshotAdvanced) {
 			return calls, supersededDetailSync(ctx)
 		}
@@ -232,7 +238,7 @@ func (s *Syncer) markUnchangedIssueDetailFetched(
 		}
 		return calls, err
 	}
-	detailApplied, err := s.db.MarkIssueDetailFetchedSnapshot(
+	detailApplied, err := s.db.MarkExistingIssueDetailFetchedSnapshot(
 		ctx, existing.ID, existing.SnapshotRevision,
 	)
 	if err != nil {

@@ -648,7 +648,7 @@ func TestDisabledPRCooldownDoesNotExhaustIssueDetailBudget(t *testing.T) {
 			UpdatedAt: &gh.Timestamp{Time: now},
 		}, nil
 	}
-	budget := testBudget(detailWorstCaseAttemptCost(platform.KindGitHub, QueueItemIssue))
+	budget := testBudget((QueueItem{Platform: platform.KindGitHub, Type: QueueItemIssue}).WorstCaseCost())
 	client.budget = budget["github.com"]
 	syncer := NewSyncer(
 		map[string]Client{"github.com": client}, database, nil,

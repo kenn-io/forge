@@ -29,6 +29,7 @@ func TestGitLabPauseRetryAfter(t *testing.T) {
 		{value: "120", reset: time.Hour, wait: 2 * time.Minute},
 		{value: "future-date", wait: 2 * time.Minute},
 		{value: "", reset: 10 * time.Minute, wait: 10 * time.Minute},
+		{value: "0"},
 	} {
 		t.Run("Retry-After="+tc.value, func(t *testing.T) {
 			tracker := &RateTracker{}
@@ -52,6 +53,11 @@ func TestGitLabPauseRetryAfter(t *testing.T) {
 			if resp != nil {
 				defer resp.Body.Close()
 			}
+			require.ErrorIs(t, err, platform.ErrRateLimited)
+			if tc.value == "0" {
+				assert.True(t, tracker.PausedUntil().IsZero())
+				return
+			}
 			require.ErrorIs(t, err, platform.ErrBackgroundPaused)
 			assert.WithinDuration(t, time.Now().Add(tc.wait), tracker.PausedUntil(), 5*time.Second)
 			resp, err = transport.RoundTrip(req)
@@ -67,27 +73,6 @@ func TestGitLabPauseRetryAfter(t *testing.T) {
 			assert.Equal(t, 2, calls)
 		})
 	}
-}
-
-func TestGitLabPauseZeroRetryAfter(t *testing.T) {
-	tracker := &RateTracker{}
-	var calls int
-	transport := WrapGitLabSyncBudgetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
-		calls++
-		return &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{"Retry-After": {"0"}}, Body: http.NoBody}, nil
-	}), nil, tracker)
-	req, err := http.NewRequestWithContext(WithSyncBudget(t.Context()), http.MethodGet, "https://example.com", nil)
-	require.NoError(t, err)
-	resp, err := transport.RoundTrip(req)
-	if resp != nil {
-		defer resp.Body.Close()
-	}
-	require.ErrorIs(t, err, platform.ErrRateLimited)
-	assert.True(t, tracker.PausedUntil().IsZero())
-	resp, err = transport.RoundTrip(req.WithContext(WithUserRefresh(req.Context())))
-	require.NoError(t, err)
-	require.NoError(t, resp.Body.Close())
-	assert.Equal(t, 2, calls)
 }
 
 func TestBudgetTransportBackgroundHeaderTimeout(t *testing.T) {

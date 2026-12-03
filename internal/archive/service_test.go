@@ -46,14 +46,13 @@ func TestArchiveRetryClassifierTreatsAttemptBudgetRefusalAsDeferral(t *testing.T
 			assert.NotNil(decision.RetryAt)
 		})
 	}
-}
-
-func TestArchiveRetryClassifierDoesNotPersistBackgroundPause(t *testing.T) {
-	until := time.Now().Add(2 * time.Hour)
-	err := &platform.Error{Code: platform.ErrCodeRateLimited, ResetAt: &until, Err: platform.ErrBackgroundPaused}
-	decision := defaultArchiveRetryDecision(err, 0, time.Now())
-	assert.Equal(t, db.ArchiveErrorCodeBudgetExhausted, decision.Code)
-	assert.Nil(t, decision.RetryAt)
+	t.Run("background pause", func(t *testing.T) {
+		until := now.Add(2 * time.Hour)
+		err := &platform.Error{Code: platform.ErrCodeRateLimited, ResetAt: &until, Err: platform.ErrBackgroundPaused}
+		decision := defaultArchiveRetryDecision(err, 0, now)
+		assert.Equal(t, db.ArchiveErrorCodeBudgetExhausted, decision.Code)
+		assert.Nil(t, decision.RetryAt)
+	})
 }
 
 func TestArchiveTerminalSyncOutcomeRetriesGenericPermissionDenied(t *testing.T) {
@@ -917,6 +916,20 @@ func TestArchiveBudgetDeferralDoesNotIncrementAttempts(t *testing.T) {
 	require.NotNil(status[0].Progress.BudgetWaitUntil)
 	assert.Equal(retryAt, *status[0].Progress.BudgetWaitUntil)
 	assert.Empty(provider.calls)
+
+	admission.pauseUntil = now.Add(2 * time.Hour)
+	for _, refs := range [][]platform.RepoRef{nil, {ref}} {
+		status, err := service.Status(t.Context(), refs)
+		require.NoError(err)
+		require.Len(status, 1)
+		assert.Equal(db.ArchiveStatusWaitingForBudget, status[0].Progress.Status)
+		require.NotNil(status[0].Progress.BudgetWaitUntil)
+		assert.Equal(admission.pauseUntil, *status[0].Progress.BudgetWaitUntil)
+	}
+	admission.pauseUntil = time.Time{}
+	status, err = service.Status(t.Context(), nil)
+	require.NoError(err)
+	assert.Equal(retryAt, *status[0].Progress.BudgetWaitUntil)
 }
 
 func TestArchiveInventoryAdmissionReservesGitHubMergeRequestConfirmationAttempts(t *testing.T) {
@@ -1348,6 +1361,17 @@ type archiveTestAdmission struct {
 	retryAt              time.Time
 	costs                []int
 	deferCompletedErrors bool
+	pauseUntil           time.Time
+}
+
+type pausedTestAdmission struct{}
+
+func (pausedTestAdmission) Admit(context.Context, platform.RepoRef, db.ArchiveItemType, int) (AdmissionResult, error) {
+	return AdmissionResult{}, platform.ErrBackgroundPaused
+}
+
+func (a *archiveTestAdmission) ArchivePausedUntil(platform.RepoRef) time.Time {
+	return a.pauseUntil
 }
 
 type archiveTestRetryClassifier struct{}

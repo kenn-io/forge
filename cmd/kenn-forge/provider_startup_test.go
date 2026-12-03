@@ -317,11 +317,15 @@ func TestGitStartupAllowsAnonymousReadsButRequiredRoutesFailClosed(t *testing.T)
 
 func TestDefaultProviderFactoryPassesGitLabBudgetAndTracker(t *testing.T) {
 	var calls atomic.Int32
+	reset := time.Now().Add(time.Hour).Truncate(time.Second)
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		assert.Equal(t, "factory-token", r.Header.Get("Private-Token"))
 		if r.URL.EscapedPath() == "/api/v4/projects/43" {
 			w.Header().Set("Retry-After", "120")
+			w.Header().Set("RateLimit-Limit", "600")
+			w.Header().Set("RateLimit-Remaining", "0")
+			w.Header().Set("RateLimit-Reset", strconv.FormatInt(reset.Unix(), 10))
 			w.WriteHeader(http.StatusTooManyRequests)
 			return
 		}
@@ -347,10 +351,21 @@ func TestDefaultProviderFactoryPassesGitLabBudgetAndTracker(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, budget.Spent())
 	ref.Key = platform.RepositoryIDKey(43)
-	_, err = reader.GetRepository(github.WithSyncBudget(t.Context()), ref)
-	require.Error(t, err)
+	ctx, cancel := context.WithTimeout(github.WithSyncBudget(t.Context()), 5*time.Second)
+	defer cancel()
+	_, err = reader.GetRepository(ctx, ref)
+	require.ErrorIs(t, err, platform.ErrRateLimited)
+	require.ErrorIs(t, err, platform.ErrBackgroundPaused)
+	for _, want := range []string{"gitlab/" + host, "get_repository", "HTTP 429, wait 2m0s"} {
+		require.ErrorContains(t, err, want)
+	}
 	assert.EqualValues(t, 2, calls.Load())
 	assert.Equal(t, 2, budget.Spent())
+	assert.WithinDuration(t, time.Now().Add(2*time.Minute), tracker.PausedUntil(), 5*time.Second)
+	assert.Equal(t, 600, tracker.RateLimit())
+	assert.Equal(t, 0, tracker.Remaining())
+	require.NotNil(t, tracker.ResetAt())
+	assert.True(t, reset.Equal(*tracker.ResetAt()))
 }
 
 // limitedGitLab serves only 429s carrying header and returns the production
@@ -377,38 +392,28 @@ func limitedGitLab(t *testing.T, header http.Header) (platform.RepositoryReader,
 	return built.provider.(platform.RepositoryReader), tracker, host, calls
 }
 
-func TestGitLabBackground429ReturnsBeforeRateReset(t *testing.T) {
-	reset := time.Now().Add(time.Hour).Truncate(time.Second)
-	reader, tracker, host, calls := limitedGitLab(t, http.Header{
-		"Retry-After": {"120"}, "Ratelimit-Limit": {"600"}, "Ratelimit-Remaining": {"0"},
-		"Ratelimit-Reset": {strconv.FormatInt(reset.Unix(), 10)},
-	})
-	ctx, cancel := context.WithTimeout(github.WithSyncBudget(t.Context()), 5*time.Second)
-	defer cancel()
-	_, err := reader.GetRepository(ctx, platform.RepoRef{Platform: platform.KindGitLab, Host: host, Owner: "group", Name: "project", Key: platform.RepositoryIDKey(42)})
-	require.ErrorIs(t, err, platform.ErrRateLimited)
-	require.ErrorIs(t, err, platform.ErrBackgroundPaused)
-	for _, want := range []string{"gitlab/" + host, "get_repository", "HTTP 429, wait 2m0s"} {
-		require.ErrorContains(t, err, want)
-	}
-	assert.EqualValues(t, 1, calls.Load())
-	// The withheld response still updates the observed quota.
-	assert.Equal(t, 1, tracker.RequestsThisHour())
-	assert.Equal(t, 600, tracker.RateLimit())
-	assert.Equal(t, 0, tracker.Remaining())
-	require.NotNil(t, tracker.ResetAt())
-	assert.True(t, reset.Equal(*tracker.ResetAt()))
+type countingRepositoryReader struct {
+	platform.Provider
+	platform.RepositoryReader
+	calls atomic.Int32
+}
+
+func (r *countingRepositoryReader) GetRepository(ctx context.Context, ref platform.RepoRef) (platform.Repository, error) {
+	r.calls.Add(1)
+	return r.RepositoryReader.GetRepository(ctx, ref)
 }
 
 func TestResolveProviderReposHonorsGitLabPause(t *testing.T) {
 	reader, _, host, calls := limitedGitLab(t, http.Header{"Retry-After": {"120"}})
-	registry, err := platform.NewRegistry(reader.(platform.Provider))
+	counted := &countingRepositoryReader{Provider: reader.(platform.Provider), RepositoryReader: reader}
+	registry, err := platform.NewRegistry(counted)
 	require.NoError(t, err)
 	cfg := &config.Config{}
 	for _, name := range []string{"one", "two", "three"} {
 		cfg.Repos = append(cfg.Repos, config.Repo{Platform: "gitlab", PlatformHost: host, Owner: "group", Name: name})
 	}
 	resolveProviderRepos(t.Context(), cfg, registry, dbtest.Open(t), nil)
+	assert.EqualValues(t, 3, counted.calls.Load())
 	assert.EqualValues(t, 1, calls.Load())
 }
 

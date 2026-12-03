@@ -1450,6 +1450,10 @@ func TestArchiveAdmissionSharesSyncBudgetAndProviderReserve(t *testing.T) {
 	require.NoError(err)
 	assert.False(denied.Allowed)
 	assert.Contains(denied.Detail, "reserve")
+
+	tracker.Pause(time.Now().Add(time.Minute))
+	_, err = syncer.Admit(t.Context(), ref, db.ArchiveItemTypeIssue, 1)
+	require.ErrorIs(err, platform.ErrBackgroundPaused)
 }
 
 func TestGitHubArchiveAdmissionUsesCredentialRESTAndGraphQLPools(t *testing.T) {

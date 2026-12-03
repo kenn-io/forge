@@ -24,10 +24,19 @@ func TestArchiveServiceReportBuildsOfflineCountsCoverageAndDetails(t *testing.T)
 	provider := newArchiveServiceProvider(ref.Platform, ref.Host)
 	registry, err := platform.NewRegistry(provider)
 	require.NoError(err)
-	service := newArchiveTestService(t, database, registry, []platform.RepoRef{ref}, nil, now)
+	admission := &archiveTestAdmission{}
+	service := newArchiveTestService(t, database, registry, []platform.RepoRef{ref}, admission, now)
 	requireEnsureConfigured(t, service, []platform.RepoRef{ref})
 	_, err = service.Start(t.Context(), []platform.RepoRef{ref})
 	require.NoError(err)
+	admission.pauseUntil = now.Add(time.Hour)
+	pausedModel, err := service.Report(t.Context(), ReportOptions{Start: now.Add(-time.Hour), End: now})
+	require.NoError(err)
+	require.Len(pausedModel.Repositories, 1)
+	assert.Equal(string(db.ArchiveStatusWaitingForBudget), pausedModel.Repositories[0].Coverage.Status)
+	require.NotNil(pausedModel.Repositories[0].Coverage.BudgetWaitUntil)
+	assert.Equal(admission.pauseUntil, *pausedModel.Repositories[0].Coverage.BudgetWaitUntil)
+	admission.pauseUntil = time.Time{}
 	completeArchiveInitial(t, service)
 	_, err = database.UpsertIssue(t.Context(), &db.Issue{
 		RepoID: repoID, Number: 1, Title: "Synthetic issue", Author: "sam", Body: "issue body",

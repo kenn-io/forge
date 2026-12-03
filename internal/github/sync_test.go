@@ -11169,6 +11169,25 @@ func TestSyncWatchedMRsSerializesConcurrentPasses(t *testing.T) {
 }
 
 func TestWatchedMRsSkipRateLimitedHost(t *testing.T) {
+	t.Run("background pause", func(t *testing.T) {
+		for _, paused := range []bool{false, true} {
+			tracker := NewRateTracker(openTestDB(t), "github.com", "host", "rest")
+			if paused {
+				tracker.Pause(time.Now().Add(time.Hour))
+			}
+			client := &detailTrackingClient{}
+			client.singlePR = buildOpenPR(7, time.Now())
+			syncer := NewSyncer(
+				map[string]Client{"github.com": client}, openTestDB(t), nil,
+				[]RepoRef{{Owner: "acme", Name: "app", PlatformHost: "github.com"}},
+				time.Hour, map[string]*RateTracker{"github.com": tracker}, nil,
+			)
+			t.Cleanup(syncer.Stop)
+			syncer.SetWatchedMRs([]WatchedMR{{Owner: "acme", Name: "app", Number: 7}})
+			syncer.syncWatchedMRs(t.Context())
+			assert.Equal(t, !paused, client.getPRCalls.Load() > 0)
+		}
+	})
 	assert := assert.New(t)
 	d := openTestDB(t)
 
@@ -11324,6 +11343,33 @@ func TestWatchedMRRejectsUnmatchedHost(t *testing.T) {
 }
 
 func TestRunOnceSkipsThrottledHosts(t *testing.T) {
+	t.Run("in-memory pause", func(t *testing.T) {
+		d := openTestDB(t)
+		tracker := NewRateTracker(d, "paused.example.com", "host", "rest")
+		tracker.Pause(time.Now().Add(time.Minute))
+		client := &trackingClient{}
+		repos := []RepoRef{{Owner: "group", Name: "one", PlatformHost: "paused.example.com"}, {Owner: "group", Name: "two", PlatformHost: "paused.example.com"}}
+		syncer := NewSyncer(map[string]Client{"paused.example.com": client}, d, nil, repos, time.Minute, map[string]*RateTracker{"paused.example.com": tracker}, nil)
+		t.Cleanup(syncer.Stop)
+		var results []RepoSyncResult
+		syncer.SetOnSyncCompleted(func(got []RepoSyncResult) { results = got })
+		syncer.RunOnce(t.Context())
+		require.Len(t, results, 2)
+		for _, result := range results {
+			assert.Equal(t, "skipped: rate limit throttled", result.Error)
+		}
+		assert.Zero(t, client.listCalls.Load())
+	})
+	t.Run("user refresh bypasses pause", func(t *testing.T) {
+		d := openTestDB(t)
+		tracker := NewRateTracker(d, "paused.example.com", "host", "rest")
+		tracker.Pause(time.Now().Add(time.Minute))
+		client := &trackingClient{}
+		repos := []RepoRef{{Owner: "a", Name: "one", PlatformHost: "paused.example.com"}}
+		syncer := NewSyncer(map[string]Client{"paused.example.com": client}, d, nil, repos, time.Minute, map[string]*RateTracker{"paused.example.com": tracker}, nil)
+		syncer.RunOnce(WithUserRefresh(t.Context()))
+		require.Positive(t, client.listCalls.Load(), "manual sync skipped the repository on the paused host")
+	})
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -12777,6 +12823,39 @@ func TestRunOnceIndexOnly(t *testing.T) {
 }
 
 func TestRunOnceDetailDrain(t *testing.T) {
+	t.Run("pause during sync", func(t *testing.T) {
+		for _, refreshed := range []bool{false, true} {
+			name := "background"
+			if refreshed {
+				name = "user refresh"
+			}
+			t.Run(name, func(t *testing.T) {
+				d := openTestDB(t)
+				tracker := NewRateTracker(d, "github.com", "host", "rest")
+				client := &detailTrackingClient{}
+				client.singlePR = buildOpenPR(1, time.Now())
+				client.listOpenPRsFn = func(context.Context, string, string) ([]*gh.PullRequest, error) {
+					tracker.Pause(time.Now().Add(time.Hour))
+					return []*gh.PullRequest{buildOpenPR(1, time.Now())}, nil
+				}
+				repos := []RepoRef{
+					{Owner: "owner", Name: "repo", PlatformHost: "github.com"},
+					{Owner: "owner", Name: "other", PlatformHost: "github.com"},
+				}
+				ctx := t.Context()
+				if refreshed {
+					ctx = context.WithValue(ctx, userRefreshReposKey{}, repos[:1])
+				} else {
+					repos = repos[:1] // no later worker notices the pause
+				}
+				syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, repos, time.Minute, map[string]*RateTracker{"github.com": tracker}, testBudget(500))
+				t.Cleanup(syncer.Stop)
+				syncer.SetParallelism(1)
+				syncer.RunOnce(ctx)
+				assert.Equal(t, refreshed, client.getPRCalls.Load() > 0)
+			})
+		}
+	})
 	assert := assert.New(t)
 	require := require.New(t)
 	ctx := t.Context()

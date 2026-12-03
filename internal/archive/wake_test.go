@@ -156,6 +156,28 @@ func TestWorkerRepositoriesCacheFollowsRepositoryTakingOverRoute(t *testing.T) {
 }
 
 func TestRunPassReportsAdmissionDenialAsIdle(t *testing.T) {
+	t.Run("background pause", func(t *testing.T) {
+		d := dbtest.Open(t)
+		ref := archiveServiceRef(platform.KindGitLab, "gitlab.test", "one")
+		id := archiveServiceSeedRepo(t, d, ref)
+		provider := newArchiveServiceProvider(ref.Platform, ref.Host)
+		registry, err := platform.NewRegistry(provider)
+		require.NoError(t, err)
+		service := newArchiveTestService(t, d, registry, []platform.RepoRef{ref}, pausedTestAdmission{}, archiveTestTime())
+		requireEnsureConfigured(t, service, []platform.RepoRef{ref})
+		_, err = service.Start(t.Context(), []platform.RepoRef{ref})
+		require.NoError(t, err)
+		worked, err := service.RunPass(t.Context())
+		require.NoError(t, err)
+		require.False(t, worked)
+		states, err := d.ListArchiveRepoStates(t.Context(), []int64{id})
+		require.NoError(t, err)
+		require.Len(t, states, 1)
+		for _, state := range states {
+			require.Nil(t, state.NextRetryAt)
+			require.Nil(t, state.LastErrorCode)
+		}
+	})
 	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)

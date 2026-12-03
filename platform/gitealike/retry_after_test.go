@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -69,26 +70,36 @@ func TestRetryAfterTransportStopsAfterMaxRetries(t *testing.T) {
 	assert.Equal(t, int32(retryAfterMaxRetries+1), requests.Load())
 }
 
+type retryAfterRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f retryAfterRoundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
 func TestRetryAfterTransportReturns429WhenWaitOutlastsDeadline(t *testing.T) {
-	var requests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		requests.Add(1)
-		w.Header().Set("Retry-After", "30")
-		w.WriteHeader(http.StatusTooManyRequests)
-	}))
-	defer server.Close()
-	client := &http.Client{Transport: &RetryAfterTransport{}, Timeout: 5 * time.Second}
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL, nil)
-	require.NoError(t, err)
+	synctest.Test(t, func(t *testing.T) {
+		var requests atomic.Int32
+		base := retryAfterRoundTripFunc(func(*http.Request) (*http.Response, error) {
+			requests.Add(1)
+			return &http.Response{
+				StatusCode: http.StatusTooManyRequests,
+				Header:     http.Header{"Retry-After": []string{"30"}},
+				Body:       io.NopCloser(strings.NewReader("")),
+			}, nil
+		})
+		client := &http.Client{Transport: &RetryAfterTransport{Base: base}, Timeout: 5 * time.Second}
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://forge.example/api/v1/repos", nil)
+		require.NoError(t, err)
 
-	start := time.Now()
-	resp, err := client.Do(req)
-	require.NoError(t, err)
-	_ = resp.Body.Close()
+		start := time.Now()
+		resp, err := client.Do(req)
+		require.NoError(t, err)
+		_ = resp.Body.Close()
 
-	assert.Equal(t, http.StatusTooManyRequests, resp.StatusCode)
-	assert.Equal(t, int32(1), requests.Load())
-	assert.Less(t, time.Since(start), time.Second)
+		assert.Equal(t, http.StatusTooManyRequests, resp.StatusCode)
+		assert.Equal(t, int32(1), requests.Load())
+		assert.Zero(t, time.Since(start))
+	})
 }
 
 // cancelOnClose cancels once the transport closes the 429 body, which it does
@@ -104,38 +115,30 @@ func (b cancelOnClose) Close() error {
 	return err
 }
 
-type cancelOnCloseTransport struct {
-	cancel context.CancelFunc
-}
-
-func (t cancelOnCloseTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	resp, err := http.DefaultTransport.RoundTrip(req)
-	if err == nil {
-		resp.Body = cancelOnClose{ReadCloser: resp.Body, cancel: t.cancel}
-	}
-	return resp, err
-}
-
 func TestRetryAfterTransportStopsWaitingWhenCanceled(t *testing.T) {
-	var requests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		requests.Add(1)
-		w.Header().Set("Retry-After", "30")
-		w.WriteHeader(http.StatusTooManyRequests)
-	}))
-	defer server.Close()
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	client := &http.Client{Transport: &RetryAfterTransport{Base: cancelOnCloseTransport{cancel: cancel}}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL, nil)
-	require.NoError(t, err)
+	synctest.Test(t, func(t *testing.T) {
+		var requests atomic.Int32
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		base := retryAfterRoundTripFunc(func(*http.Request) (*http.Response, error) {
+			requests.Add(1)
+			return &http.Response{
+				StatusCode: http.StatusTooManyRequests,
+				Header:     http.Header{"Retry-After": []string{"30"}},
+				Body:       cancelOnClose{ReadCloser: io.NopCloser(strings.NewReader("")), cancel: cancel},
+			}, nil
+		})
+		client := &http.Client{Transport: &RetryAfterTransport{Base: base}}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://forge.example/api/v1/repos", nil)
+		require.NoError(t, err)
 
-	start := time.Now()
-	_, err = client.Do(req) //nolint:bodyclose // Do returns no response on cancellation.
+		start := time.Now()
+		_, err = client.Do(req) //nolint:bodyclose // Do returns no response on cancellation.
 
-	require.ErrorIs(t, err, context.Canceled)
-	assert.Equal(t, int32(1), requests.Load())
-	assert.Less(t, time.Since(start), 5*time.Second)
+		require.ErrorIs(t, err, context.Canceled)
+		assert.Equal(t, int32(1), requests.Load())
+		assert.Zero(t, time.Since(start))
+	})
 }
 
 func TestRetryAfterTransportRetriesWithoutReadingStalled429Body(t *testing.T) {

@@ -4303,24 +4303,18 @@ func TestGhAuthTokenForHostReturnsEmptyWhenBinaryMissing(t *testing.T) {
 }
 
 func TestGitHubCLITokenForHostTimesOutWithoutCallerDeadline(t *testing.T) {
-	// Fake gh sleeps longer than the timeout, so the helper must
-	// return "" once the context expires.
+	// Fake gh sleeps longer than the timeout and only prints after sleeping, so
+	// returning "" proves the helper canceled the subprocess at its deadline.
 	setFakeGHCLIScript(t, fakeGHCLIOptions{
 		Stdout:       "never-reached",
 		SleepSeconds: 10,
 	})
 	setGHAuthExecTimeout(t, time.Second)
 
-	start := time.Now()
 	got, err := GitHubCLITokenForHost(t.Context(), "github.com")
-	elapsed := time.Since(start)
 
 	require.NoError(t, err)
 	assert.Empty(t, got)
-	assert.Less(
-		t, elapsed, ghAuthExecTimeout+2*time.Second,
-		"helper should return shortly after timeout, took %s", elapsed,
-	)
 }
 
 func TestTokenForPlatformHostUsesGHWithHostnameForGHE(t *testing.T) {

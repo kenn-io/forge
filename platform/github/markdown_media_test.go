@@ -243,16 +243,24 @@ func TestOpenMarkdownMediaBoundsHeaderWait(t *testing.T) {
 	previous := markdownMediaHeaderTimeout
 	markdownMediaHeaderTimeout = 50 * time.Millisecond
 	t.Cleanup(func() { markdownMediaHeaderTimeout = previous })
+	upstreamCanceled := make(chan struct{})
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		<-r.Context().Done()
+		close(upstreamCanceled)
 	}))
 	defer upstream.Close()
 	client := newMarkdownMediaTestClient(t, upstream, upstream.Client())
+	callerCtx, cancelCaller := context.WithTimeout(t.Context(), time.Hour)
+	defer cancelCaller()
 
-	started := time.Now()
-	_, err := client.OpenMarkdownMedia(t.Context(), "acme", "widgets",
+	_, err := client.OpenMarkdownMedia(callerCtx, "acme", "widgets",
 		"https://"+upstream.Listener.Addr().String()+"/user-attachments/assets/a1", "")
 
 	require.Error(t, err)
-	assert.Less(t, time.Since(started), 5*time.Second)
+	require.NoError(t, callerCtx.Err(), "header wait must expire before the caller deadline")
+	select {
+	case <-upstreamCanceled:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "upstream request was not canceled after header timeout")
+	}
 }

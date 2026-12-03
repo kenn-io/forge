@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -1172,34 +1173,37 @@ func scopeSetForEnrollmentTest(scopes []federationauth.Scope) map[federationauth
 
 func TestSpokeEnrollmentRevocationStopsAtPeerTimeout(t *testing.T) {
 	require := require.New(t)
-	release := make(chan struct{})
-	spokeServer := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-		<-release
-	}))
-	t.Cleanup(spokeServer.Close)
-	t.Cleanup(func() { close(release) })
-
+	assert := assert.New(t)
+	const peerTimeout = 5 * time.Second
 	hub := newEnrollmentHandlerFixture(t, enrollmentHubID, func(deps *Deps) {
-		deps.FederationHTTPClient = spokeServer.Client()
-		deps.Config.Fleet.PeerTimeout = "50ms"
+		deps.FederationHTTPClient = &http.Client{
+			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				<-r.Context().Done()
+				return nil, r.Context().Err()
+			}),
+		}
+		deps.Config.Fleet.PeerTimeout = peerTimeout.String()
 	})
 	require.NoError(hub.credentials.StoreOutbound(
 		enrollmentNodeID, "hub-calls-spoke-token", federationauth.HubToSpokeScopes(),
 	))
 
-	callerContext, cancelCaller := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancelCaller()
-	started := time.Now()
-	_, err := hub.handler.requestSpokeEnrollmentRevocation(callerContext, federation.Enrollment{
-		ID: enrollmentRequestID, NodeID: enrollmentNodeID,
-		SpokeBaseURL: spokeServer.URL, HubID: enrollmentHubID,
-		State: federation.EnrollmentActive,
-	})
+	synctest.Test(t, func(t *testing.T) {
+		callerContext, cancelCaller := context.WithTimeout(t.Context(), time.Minute)
+		defer cancelCaller()
+		started := time.Now()
+		_, err := hub.handler.requestSpokeEnrollmentRevocation(callerContext, federation.Enrollment{
+			ID: enrollmentRequestID, NodeID: enrollmentNodeID,
+			SpokeBaseURL: "https://spoke.example", HubID: enrollmentHubID,
+			State: federation.EnrollmentActive,
+		})
 
-	require.Error(err)
-	assert.Less(t, time.Since(started), 5*time.Second,
-		"an unresponsive spoke must not hold revocation past the peer timeout")
-	var problem *httpapi.ProblemError
-	require.ErrorAs(err, &problem)
-	assert.Equal(t, http.StatusServiceUnavailable, problem.Status)
+		require.Error(err)
+		assert.Equal(peerTimeout, time.Since(started),
+			"an unresponsive spoke must not hold revocation past the peer timeout")
+		require.NoError(callerContext.Err())
+		var problem *httpapi.ProblemError
+		require.ErrorAs(err, &problem)
+		assert.Equal(http.StatusServiceUnavailable, problem.Status)
+	})
 }

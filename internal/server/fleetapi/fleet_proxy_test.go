@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/websocket"
@@ -398,22 +399,25 @@ func TestFederationMemberClientsBoundRequestsAndStreamingHandshakes(t *testing.T
 	assert.Equal(time.Minute, baseTransport.ResponseHeaderTimeout,
 		"hardening must not mutate the shared transport")
 
-	timed := hardenedFederationHTTPClient(&http.Client{
-		Timeout: 25 * time.Millisecond, //nolint:kennlint // deadlinetest: the client timeout must surface DeadlineExceeded
-		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-			<-r.Context().Done()
-			return nil, r.Context().Err()
-		}),
-	}, false)
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://member.example/api/v1/snapshot", nil)
-	require.NoError(err)
-	started := time.Now()
-	timedResp, err := timed.Do(req)
-	if timedResp != nil {
-		_ = timedResp.Body.Close()
-	}
-	require.ErrorIs(err, context.DeadlineExceeded)
-	assert.Less(time.Since(started), time.Second)
+	synctest.Test(t, func(t *testing.T) {
+		const clientTimeout = 5 * time.Second
+		timed := hardenedFederationHTTPClient(&http.Client{
+			Timeout: clientTimeout,
+			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				<-r.Context().Done()
+				return nil, r.Context().Err()
+			}),
+		}, false)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://member.example/api/v1/snapshot", nil)
+		require.NoError(err)
+		started := time.Now()
+		timedResp, err := timed.Do(req)
+		if timedResp != nil {
+			_ = timedResp.Body.Close()
+		}
+		require.ErrorIs(err, context.DeadlineExceeded)
+		assert.Equal(clientTimeout, time.Since(started))
+	})
 }
 
 func TestFleetProxyStripsPeerAuthorityResponseHeaders(t *testing.T) {

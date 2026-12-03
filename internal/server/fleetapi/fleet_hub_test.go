@@ -412,16 +412,28 @@ func TestSpokeFallsBackToAggregateProviderStateWhenPullFails(t *testing.T) {
 		HostKey: testMemberNodeID, ID: "ws-merged", Status: "ready",
 		MRState: new("merged"),
 	})
+	var (
+		pullDeadline time.Time
+		hasDeadline  bool
+		pullErr      error
+	)
 	stalledPull := func(ctx context.Context, _ []fleet.RawWorkspace) ([]fleet.RawWorkspace, error) {
+		pullDeadline, hasDeadline = ctx.Deadline()
 		<-ctx.Done()
-		return nil, ctx.Err()
+		pullErr = ctx.Err()
+		return nil, pullErr
 	}
 	server := newProviderStateSpoke(t, serveHubAggregate(t, aggregate), "50ms", stalledPull)
+	callerCtx, cancelCaller := context.WithTimeout(t.Context(), time.Hour)
+	defer cancelCaller()
+	callerDeadline, _ := callerCtx.Deadline()
 
-	started := time.Now()
-	snapshot, err := server.buildFleetSnapshot(t.Context(), true)
+	snapshot, err := server.buildFleetSnapshot(callerCtx, true)
 	require.NoError(err)
-	assert.Less(time.Since(started), 2*time.Second, "a stalled pull must stay within the snapshot budget")
+	require.True(hasDeadline, "a stalled pull must carry a snapshot budget deadline")
+	assert.True(pullDeadline.Before(callerDeadline), "a stalled pull must stay within the snapshot budget")
+	require.ErrorIs(pullErr, context.DeadlineExceeded)
+	require.NoError(callerCtx.Err())
 	assert.False(snapshot.AggregateIncomplete)
 	assert.Equal("merged", snapshotWorkspaceState(t, snapshot))
 }

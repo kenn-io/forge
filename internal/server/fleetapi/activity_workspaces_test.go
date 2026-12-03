@@ -21,11 +21,13 @@ import (
 func TestActivityWorkspacesDoNotWaitForSlowMembers(t *testing.T) {
 	release := make(chan struct{})
 	var memberReads atomic.Int32
+	var peerCanceled atomic.Bool
 	peer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		memberReads.Add(1)
 		select {
 		case <-release:
 		case <-r.Context().Done():
+			peerCanceled.Store(true)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -45,9 +47,8 @@ func TestActivityWorkspacesDoNotWaitForSlowMembers(t *testing.T) {
 	cfg.Fleet.PeerTimeout = "1m"
 	srv.ApplyConfig(cfg)
 
-	// Concurrent reads while the member hangs return without it, well before
-	// the peer timeout, and share a single member fan-out.
-	start := time.Now()
+	// Concurrent reads while the member hangs return without it, while the peer
+	// request is still blocked and uncanceled, and share a single member fan-out.
 	var wait sync.WaitGroup
 	reads := make([][]fleet.WorkspaceSummary, 3)
 	errs := make([]error, len(reads))
@@ -61,7 +62,7 @@ func TestActivityWorkspacesDoNotWaitForSlowMembers(t *testing.T) {
 		require.NoError(t, errs[index])
 		assert.False(t, hasWorkspace(reads[index], "member-workspace"))
 	}
-	assert.Less(t, time.Since(start), 10*time.Second)
+	assert.False(t, peerCanceled.Load(), "member fan-out must still be in flight, not timed out")
 	assert.Equal(t, int32(1), memberReads.Load())
 
 	releaseOnce()

@@ -31,13 +31,16 @@ func (s *Server) registerProviderStateHandoffAPI(api huma.API) {
 		Summary:     "Resolve current provider facts for a workspace launch",
 		Tags:        []string{"Fleet"},
 	}, s.federationResolveWorkspaceLaunchSpec)
-	huma.Register(api, huma.Operation{
+	// The refresh only re-reads one item from the provider into the hub's
+	// cache, and a failed refresh leaves the spoke's workspace unchanged, so
+	// shutdown need not wait for a slow provider.
+	huma.Register(api, httpapi.CancelOnShutdown(huma.Operation{
 		OperationID: "federation-refresh-workspace-launch-spec",
 		Method:      http.MethodPost,
 		Path:        "/federation/provider/workspace-launch-spec/refresh",
 		Summary:     "Refresh provider facts for a Forge spoke workspace",
 		Tags:        []string{"Fleet"},
-	}, s.federationRefreshWorkspaceLaunchSpec)
+	}), s.federationRefreshWorkspaceLaunchSpec)
 }
 
 func (s *Server) federationResolveWorkspaceLaunchSpec(

@@ -281,8 +281,9 @@ type Server struct {
 	// (*conn).serve finishes before tests tear down dependencies.
 	connWG sync.WaitGroup
 
-	// streamCtx ends markdown media streams when shutdown starts; a video
-	// can play for far longer than any shutdown deadline.
+	// streamCtx ends when shutdown starts. It cancels markdown media streams,
+	// which can play far longer than any shutdown deadline, and the reads and
+	// marked operations that ServeHTTP and ShutdownCancelMiddleware bind to it.
 	streamCtx    context.Context
 	streamCancel context.CancelFunc
 
@@ -1201,6 +1202,7 @@ func newServer(
 	api := humago.NewWithPrefix(mux, "/api/v1", activityapi.ApiConfig(basePath))
 	api.UseMiddleware(compression.NewResponseCompressionMiddleware(compression.ResponseCompressionMinSize))
 	api.UseMiddleware(otelmiddleware.OtelSpanMiddleware)
+	api.UseMiddleware(httpapi.ShutdownCancelMiddleware(s.streamCtx))
 	s.registerAPI(api)
 	if !options.ExecutionWorker {
 		s.registerFederationTunnelAPI(api)
@@ -1376,6 +1378,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			slog.Debug("http request completed", args...)
 		}
 	}()
+	if httpapi.RequestCancelsOnShutdown(r.Method) {
+		// http.Server.Shutdown waits for every active handler; a slow
+		// provider read would otherwise hold the restart for seconds.
+		ctx, release := httpapi.StreamContext(r.Context(), s.streamCtx)
+		defer release()
+		r = r.WithContext(ctx)
+	}
 	hostOpts := *s.hostOpts.Load()
 	admission := s.daemonRequests.Admit(
 		w, r, hostOpts, s.authapi.IsGatedAPIRequest(r),

@@ -3,6 +3,7 @@
   import AuthorFilterMenu from "../shared/AuthorFilterMenu.svelte";
   import { workspaceAuthorOptions, workspaceMatchesAuthor } from "./workspace-author-filter.js";
   import QuerySearchInput from "../shared/QuerySearchInput.svelte";
+  import SearchTeamStatus from "../shared/SearchTeamStatus.svelte";
   import { buildCanonicalProviderItemURL } from "../../utils/item-reference.js";
   import {
     copyToClipboard,
@@ -283,7 +284,7 @@
   const parsedSearchQuery = $derived(parseSearchQuery(searchQuery));
   const searchTeams = $derived(searchQueryTeams(parsedSearchQuery));
   const hasSearchQuery = $derived(!isEmptySearchQuery(parsedSearchQuery));
-  $effect(() => syncSearchTeamMembers(runtime, searchTeams));
+  $effect(() => syncSearchTeamMembers(runtime, searchTeams, { refreshTrigger: workspaces }));
   const selectedRepoValues = $derived(new Set(parseRepoFilterValue(selectedRepos)));
 
   const scopedWorkspaces = $derived.by(() => {
@@ -1801,6 +1802,7 @@
       ariaLabel="Filter workspaces"
       oninput={updateSearch}
     />
+    <SearchTeamStatus teams={searchTeams} />
   </div>
   {#if fleetDegraded}
     <section class="fleet-status" aria-label="Fleet hosts">

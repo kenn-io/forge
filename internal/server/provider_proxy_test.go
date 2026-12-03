@@ -803,6 +803,19 @@ func TestSpokeFiltersLocalWorkspaceSubjectsByGitHubTeamAndOrg(t *testing.T) {
 			ItemType: "pr", ItemNumber: 1,
 		}},
 	}))
+
+	// When the hub team membership endpoint returns an actionable ProblemError,
+	// the spoke forwards that problem instead of replacing it with a generic 500.
+	hub.cfg.Repos = append(hub.cfg.Repos, config.Repo{Owner: "deniedorg", Name: "secret"})
+	_, err = spoke.activityapi.OverlayLocalActivityWorkspaceSnapshot(
+		t.Context(),
+		&itemapi.ListActivityInput{Search: "@deniedorg/team"},
+		itemapi.ActivityResponse{UseWorkspaceActivityForRecency: true},
+		snapshot,
+	)
+	var problem *httpapi.ProblemError
+	require.ErrorAs(err, &problem)
+	assert.NotEqual(http.StatusInternalServerError, problem.Status)
 }
 
 func TestSpokeHideMergeQueuedUsesHubStateForLocalWorkspaceSubjects(t *testing.T) {

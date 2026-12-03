@@ -64992,7 +64992,7 @@ type BulkAddReposResponse = SettingsResponse
 
 type BulkAddReposErrorResponse = ProblemError
 
-type ListGithubOrgMembersResponse []GithubTeamMember
+type ListGithubOrgMembersResponse = GithubTeamMembersResponse
 
 type ListGithubOrgMembersErrorResponse = ProblemError
 
@@ -65000,7 +65000,7 @@ type ListGithubTeamsResponse []GithubTeam
 
 type ListGithubTeamsErrorResponse = ProblemError
 
-type ListGithubTeamMembersResponse []GithubTeamMember
+type ListGithubTeamMembersResponse = GithubTeamMembersResponse
 
 type ListGithubTeamMembersErrorResponse = ProblemError
 
@@ -70897,6 +70897,14 @@ type GithubTeam struct {
 type GithubTeamMember struct {
 	Login        string `json:"login"`
 	PlatformHost string `json:"platform_host"`
+}
+
+type GithubTeamMembersResponse struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema     *string            `json:"$schema,omitempty"`
+	ErrorData  *string            `json:"error,omitempty"`
+	Incomplete *bool              `json:"incomplete,omitempty"`
+	Members    []GithubTeamMember `json:"members"`
 }
 
 type GithubTeamRepo struct {

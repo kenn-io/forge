@@ -57,15 +57,15 @@ func TestParseSearchQuery(t *testing.T) {
 		},
 		// Bare @handle mentions parse as org/user handles (empty slug); quoted and malformed handles stay literal.
 		{
-			search: "@Acme !@alice",
+			search: "@Acme !@alice @dependabot[bot] !@Renovate[bot]",
 			want: SearchQuery{
-				IncludeTeams: []SearchTeam{{Org: "acme"}},
-				ExcludeTeams: []SearchTeam{{Org: "alice"}},
+				IncludeTeams: []SearchTeam{{Org: "acme"}, {Org: "dependabot[bot]"}},
+				ExcludeTeams: []SearchTeam{{Org: "alice"}, {Org: "renovate[bot]"}},
 			},
 		},
-		{search: `"@acme/payments" "@acme"`, want: SearchQuery{Include: []string{"@acme/payments", "@acme"}}},
+		{search: `"@acme/payments" "@acme" "@dependabot[bot]"`, want: SearchQuery{Include: []string{"@acme/payments", "@acme", "@dependabot[bot]"}}},
 		{search: `!"@acme/payments"`, want: SearchQuery{Exclude: []string{"@acme/payments"}}},
-		{search: "@acme/ @/team @acme/a/b", want: SearchQuery{Include: []string{"@acme/", "@/team", "@acme/a/b"}}},
+		{search: "@acme/ @/team @acme/a/b @acme/bot[bot]", want: SearchQuery{Include: []string{"@acme/", "@/team", "@acme/a/b", "@acme/bot[bot]"}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.search, func(t *testing.T) {

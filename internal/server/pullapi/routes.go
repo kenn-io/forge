@@ -492,7 +492,9 @@ func (s *Handler) listPullsRouteCore(
 	}
 
 	if input.Q != "" && s.resolveSearchTeams != nil {
-		s.resolveSearchTeams(ctx, input.Q)
+		if err := s.resolveSearchTeams(ctx, input.Q); err != nil {
+			return nil, err
+		}
 	}
 	mrs, err := s.db.ListMergeRequests(ctx, opts)
 	if err != nil {

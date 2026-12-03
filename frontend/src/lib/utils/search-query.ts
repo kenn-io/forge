@@ -1,6 +1,7 @@
 // Free-text list search, mirroring internal/db/search_query.go so client-side
-// filters (workspaces) and server-side filters (pulls, issues, activity) read a
-// query the same way.
+// filters (workspaces, worklists) and server-side filters (pulls, issues,
+// activity) read a query the same way.
+import { canonicalProvider, providerDefaultHost } from "../api/provider-routes.js";
 
 export interface SearchTeam {
   readonly org: string;
@@ -47,13 +48,13 @@ interface SearchToken extends SearchQueryRange {
 }
 
 const TEAM_SEGMENT_PATTERN = /^[A-Za-z0-9_-]+$/;
+const AUTHOR_SEGMENT_PATTERN = /^[A-Za-z0-9_-]+(\[bot\])?$/i;
 
 export function searchTeamKey(team: SearchTeam): string {
   return team.slug === "" ? team.org : `${team.org}/${team.slug}`;
 }
 
 export function searchQueryTeams(query: SearchQuery): SearchTeam[] {
-  if (query.includeTeams.length === 0 && query.excludeTeams.length === 0) return [];
   const seen = new Set<string>();
   const out: SearchTeam[] = [];
   for (const team of [...query.includeTeams, ...query.excludeTeams]) {
@@ -70,7 +71,7 @@ function parseSearchTeam(text: string): SearchTeam | null {
   const slash = text.indexOf("/", 1);
   if (slash === -1) {
     const org = text.slice(1);
-    if (!TEAM_SEGMENT_PATTERN.test(org)) return null;
+    if (!AUTHOR_SEGMENT_PATTERN.test(org)) return null;
     return { org: org.toLowerCase(), slug: "" };
   }
   if (text.indexOf("/", slash + 1) !== -1) return null;
@@ -122,7 +123,6 @@ function searchTokens(search: string): SearchToken[] {
 
 interface AnalyzedSearchQuery {
   query: SearchQuery;
-  operators: SearchQueryRange[];
   highlights: SearchQueryHighlight[];
 }
 
@@ -133,25 +133,21 @@ interface AnalyzedSearchQuery {
 // disagree with filtering.
 function analyzeSearchQuery(search: string): AnalyzedSearchQuery {
   const query: SearchQuery = { include: [], exclude: [], includeTeams: [], excludeTeams: [] };
-  const operators: SearchQueryRange[] = [];
   const highlights: SearchQueryHighlight[] = [];
   let negateNext = false;
   for (const tok of searchTokens(search)) {
     if (!tok.quoted && tok.text === "NOT" && !tok.bang) {
-      operators.push({ start: tok.start, end: tok.end });
       highlights.push({ start: tok.start, end: tok.end, kind: "operator" });
       negateNext = true;
       continue;
     }
     if (!tok.quoted && tok.text === "" && tok.bang) {
-      operators.push({ start: tok.start, end: tok.start + 1 });
       highlights.push({ start: tok.start, end: tok.start + 1, kind: "operator" });
       negateNext = true;
       continue;
     }
     if (tok.text === "") continue;
     if (tok.bang) {
-      operators.push({ start: tok.start, end: tok.start + 1 });
       highlights.push({ start: tok.start, end: tok.start + 1, kind: "operator" });
     }
     const negated = tok.bang || negateNext;
@@ -166,16 +162,11 @@ function analyzeSearchQuery(search: string): AnalyzedSearchQuery {
     (negated ? query.exclude : query.include).push(tok.text.toLowerCase());
     negateNext = false;
   }
-  return { query, operators, highlights };
+  return { query, highlights };
 }
 
 export function parseSearchQuery(search: string): SearchQuery {
   return analyzeSearchQuery(search).query;
-}
-
-// Ranges of the raw query that act as negation operators, in order.
-export function searchQueryOperators(search: string): SearchQueryRange[] {
-  return analyzeSearchQuery(search).operators;
 }
 
 // Ranges of the raw query that act as operators or @org/team filters, in order.
@@ -192,9 +183,10 @@ export function isEmptySearchQuery(query: SearchQuery): boolean {
   );
 }
 
+const DEFAULT_GITHUB_HOST = providerDefaultHost("github") ?? "github.com";
+
 function isGitHubProvider(provider: string | null | undefined): boolean {
-  const normalized = (provider ?? "").trim().toLowerCase();
-  return normalized === "github" || normalized === "gh";
+  return canonicalProvider((provider ?? "").trim()) === "github";
 }
 
 function targetMatchesTeam(
@@ -204,11 +196,13 @@ function targetMatchesTeam(
 ): boolean {
   const author = (target.author ?? "").trim().toLowerCase();
   if (author === "") return false;
-  if (team.slug === "" && (!members || members.length === 0)) {
+  // Fall back to literal author-login matching only after the org lookup has
+  // resolved with an empty roster, never while loading or failed (undefined).
+  if (team.slug === "" && members !== undefined && members.length === 0) {
     return author === team.org;
   }
   if (!members || members.length === 0 || !isGitHubProvider(target.provider)) return false;
-  const host = (target.platformHost ?? "").trim().toLowerCase() || "github.com";
+  const host = (target.platformHost ?? "").trim().toLowerCase() || DEFAULT_GITHUB_HOST;
   return members.some((member) => member.platform_host.toLowerCase() === host && member.login.toLowerCase() === author);
 }
 
@@ -221,10 +215,15 @@ export function matchesSearchQuery(
   const lowered = fields.map((field) => field?.toLowerCase() ?? "");
   const contains = (term: string) => lowered.some((field) => field.includes(term));
   if (!query.include.every(contains) || query.exclude.some(contains)) return false;
-  if (query.includeTeams.length === 0 && query.excludeTeams.length === 0) return true;
   if (!teamMatch) return query.includeTeams.length === 0;
   return (
     query.includeTeams.every((team) => targetMatchesTeam(team, teamMatch.target, teamMatch.membersFor(team))) &&
-    !query.excludeTeams.some((team) => targetMatchesTeam(team, teamMatch.target, teamMatch.membersFor(team)))
+    !query.excludeTeams.some((team) => {
+      const members = teamMatch.membersFor(team);
+      // Wait for an unresolved negated team/org lookup instead of showing rows
+      // that may belong to the excluded group.
+      if (members === undefined) return true;
+      return targetMatchesTeam(team, teamMatch.target, members);
+    })
   );
 }

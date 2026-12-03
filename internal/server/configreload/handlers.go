@@ -48,6 +48,7 @@ type Handlers struct {
 	RunBackground                         func(fn func(ctx context.Context)) bool
 	SwapGitHubNativeStackPreferenceLocked func(enabled bool) bool
 	UpdateExternalContext                 func(sources []config.ExternalContextSource)
+	PruneGitHubTeamCache                  func(ctx context.Context)
 	UpdateCatalogStripEnvVars             func(names []string)
 	UpdateRuntimeStripEnvVars             func(cfg *config.Config)
 }

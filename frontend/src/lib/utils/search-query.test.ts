@@ -3,7 +3,6 @@ import {
   matchesSearchQuery,
   parseSearchQuery,
   searchQueryHighlights,
-  searchQueryOperators,
   searchTeamKey,
   type SearchTeamMember,
 } from "./search-query.js";
@@ -35,17 +34,28 @@ describe("parseSearchQuery", () => {
       },
     ],
     [
-      "@Acme !@alice",
+      "@Acme !@alice @dependabot[bot] !@Renovate[bot]",
       {
         include: [],
         exclude: [],
-        includeTeams: [{ org: "acme", slug: "" }],
-        excludeTeams: [{ org: "alice", slug: "" }],
+        includeTeams: [
+          { org: "acme", slug: "" },
+          { org: "dependabot[bot]", slug: "" },
+        ],
+        excludeTeams: [
+          { org: "alice", slug: "" },
+          { org: "renovate[bot]", slug: "" },
+        ],
       },
     ],
     [
-      '"@acme/payments" "@acme" @acme/',
-      { include: ["@acme/payments", "@acme", "@acme/"], exclude: [], includeTeams: [], excludeTeams: [] },
+      '"@acme/payments" "@acme" "@dependabot[bot]" @acme/ @acme/bot[bot]',
+      {
+        include: ["@acme/payments", "@acme", "@dependabot[bot]", "@acme/", "@acme/bot[bot]"],
+        exclude: [],
+        includeTeams: [],
+        excludeTeams: [],
+      },
     ],
   ])("parses %s", (search, want) => {
     expect(parseSearchQuery(search)).toEqual(want);
@@ -64,6 +74,9 @@ describe("matchesSearchQuery", () => {
       { platform_host: "github.com", login: "bob" },
     ],
     "acme/oncall": [{ platform_host: "github.com", login: "bob" }],
+    bob: [],
+    outsider: [],
+    "dependabot[bot]": [],
   };
   const teamMatch = (provider: string, author: string) => ({
     target: { provider, platformHost: "github.com", author },
@@ -99,12 +112,23 @@ describe("matchesSearchQuery", () => {
     expect(matchesSearchQuery(parseSearchQuery("@acme !@bob"), fields, teamMatch("github", "alice"))).toBe(true);
     expect(matchesSearchQuery(parseSearchQuery("@acme !@bob"), fields, teamMatch("github", "bob"))).toBe(false);
     expect(matchesSearchQuery(parseSearchQuery("@outsider"), fields, teamMatch("github", "outsider"))).toBe(true);
+    expect(
+      matchesSearchQuery(parseSearchQuery("@dependabot[bot]"), fields, teamMatch("github", "dependabot[bot]")),
+    ).toBe(true);
+    expect(
+      matchesSearchQuery(parseSearchQuery("!@dependabot[bot]"), fields, teamMatch("github", "dependabot[bot]")),
+    ).toBe(false);
+    // Unresolved (undefined) lookups must not fall back to literal login or leak negated rows.
+    expect(matchesSearchQuery(parseSearchQuery("@loading"), fields, teamMatch("github", "loading"))).toBe(false);
+    expect(matchesSearchQuery(parseSearchQuery("!@loading"), fields, teamMatch("github", "alice"))).toBe(false);
   });
 });
 
-describe("searchQueryOperators", () => {
+describe("searchQueryHighlights", () => {
   const operatorText = (search: string) =>
-    searchQueryOperators(search).map(({ start, end }) => search.slice(start, end));
+    searchQueryHighlights(search)
+      .filter((range) => range.kind === "operator")
+      .map(({ start, end }) => search.slice(start, end));
 
   it.each([
     ["fix NOT alice !bob", ["NOT", "!"]],
@@ -119,7 +143,7 @@ describe("searchQueryOperators", () => {
   });
 
   it("reports offsets past multi-unit characters", () => {
-    expect(searchQueryOperators("🚀 NOT x")).toEqual([{ start: 3, end: 6 }]);
+    expect(searchQueryHighlights("🚀 NOT x")).toEqual([{ start: 3, end: 6, kind: "operator" }]);
   });
 
   it("highlights operators and unquoted @org/team tokens separately", () => {

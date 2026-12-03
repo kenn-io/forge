@@ -41,7 +41,7 @@ type Deps struct {
 	QueueWorkspaceDeletion func(context.Context, string, string) error
 	WorkspaceSubjects      func(context.Context) (workspaceapi.WorkspaceSubjectSnapshot, error)
 	ViewerLogins           func(context.Context, []db.RepoFilter) ([]db.RepoViewerLogin, error)
-	ResolveSearchTeams     func(context.Context, string)
+	ResolveSearchTeams     func(context.Context, string) error
 	ProviderSource         ProviderSource
 	ProviderWriteGate      *providerplane.ProviderWriteGate
 	// Semantic is the provider owner's embedding index; nil disables
@@ -71,7 +71,7 @@ type Handler struct {
 	now                    func() time.Time
 	workspaceSubjects      func(context.Context) (workspaceapi.WorkspaceSubjectSnapshot, error)
 	viewerLogins           func(context.Context, []db.RepoFilter) ([]db.RepoViewerLogin, error)
-	resolveSearchTeams     func(context.Context, string)
+	resolveSearchTeams     func(context.Context, string) error
 	providerSource         ProviderSource
 	providerWriteGate      *providerplane.ProviderWriteGate
 	semantic               *semantic.Indexer

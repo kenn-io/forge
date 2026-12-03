@@ -163,16 +163,48 @@ func TestGitHubTeamSearchFiltersPullsIssuesActivityAndWorkspaces(t *testing.T) {
 	require.Len(prs, 2)
 	assert.Equal([]int{3, 4}, []int{prs[0].Number, prs[1].Number})
 
-	// Bare @handle not cached as a GitHub org falls back to matching author login directly.
+	// Bare @handle not cached as a GitHub org falls back to matching author login directly,
+	// including bot logins with a [bot] suffix.
 	prs, err = d.ListMergeRequests(ctx, ListMergeRequestsOpts{State: "open", Search: "@outsider"})
 	require.NoError(err)
 	require.Len(prs, 1)
 	assert.Equal(3, prs[0].Number)
 
+	insertTestMRWithOptions(t, d, testMR(acmeRepoID, 6, func(mr *MergeRequest) {
+		mr.Title = "Bump deps"
+		mr.Author = "dependabot[bot]"
+		mr.LastActivityAt = now.Add(-4 * time.Minute)
+	}))
+	prs, err = d.ListMergeRequests(ctx, ListMergeRequestsOpts{State: "open", Search: "@dependabot[bot]"})
+	require.NoError(err)
+	require.Len(prs, 1)
+	assert.Equal(6, prs[0].Number)
+
+	prs, err = d.ListMergeRequests(ctx, ListMergeRequestsOpts{State: "open", Search: "!@dependabot[bot]"})
+	require.NoError(err)
+	for _, pr := range prs {
+		assert.NotEqual(6, pr.Number)
+	}
+
 	prs, err = d.ListMergeRequests(ctx, ListMergeRequestsOpts{State: "open", Search: "@acme !@bob"})
 	require.NoError(err)
 	require.Len(prs, 1)
 	assert.Equal(1, prs[0].Number)
+
+	// Pruning unconfigured org scopes removes dropped orgs while preserving configured ones.
+	require.NoError(d.ReplaceGitHubOrgTeams(ctx, "github.com", "dropped", []GitHubOrgTeam{{Slug: "core", Name: "Core"}}, now))
+	require.NoError(d.ReplaceGitHubTeamMembers(ctx, "github.com", "dropped", "core", []string{"alice"}, now))
+	require.NoError(d.ReplaceGitHubOrgMembers(ctx, "github.com", "dropped", []string{"alice"}, now))
+	require.NoError(d.PruneGitHubTeamCache(ctx, []GitHubOrgScope{{PlatformHost: "github.com", Org: "acme"}}))
+	droppedMembers, err := d.ListGitHubTeamMembers(ctx, "github.com", "dropped", "core")
+	require.NoError(err)
+	assert.Empty(droppedMembers)
+	droppedOrgMembers, err := d.ListGitHubOrgMembers(ctx, "github.com", "dropped")
+	require.NoError(err)
+	assert.Empty(droppedOrgMembers)
+	keptMembers, err := d.ListGitHubTeamMembers(ctx, "github.com", "acme", "payments")
+	require.NoError(err)
+	assert.Equal([]string{"Alice", "bob"}, keptMembers)
 
 	// Issues and Activity follow the same team author filter.
 	insertTestIssueWithOptions(t, d, testIssue(acmeRepoID, 10, withIssueAuthor("alice"), withIssueTitle("Billing bug")))

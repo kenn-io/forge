@@ -16,7 +16,8 @@
   import DetailPaneLayout from "../components/shared/DetailPaneLayout.svelte";
   import type { TabbedPanelLeaf } from "../components/shared/tabbed-panel-layout.js";
   import WorklistContextStrip from "../components/worklists/WorklistContextStrip.svelte";
-  import { getCachedGitHubTeamMembers } from "../stores/github-team-members.svelte.js";
+  import { getCachedGitHubTeamMembers, syncSearchTeamMembers } from "../stores/github-team-members.svelte.js";
+  import { parseSearchQuery, searchQueryTeams } from "../utils/search-query.js";
   import WorklistRail from "../components/worklists/WorklistRail.svelte";
   import { WorklistDismissal } from "../components/worklists/worklist-dismissal.svelte.js";
   import { lastWorklistId, lastWorklistItemKey, rememberWorklist } from "../components/worklists/worklist-memory.js";
@@ -81,6 +82,10 @@
   // The rail unmounts while another list loads or while collapsed, so the view
   // keeps its search and filters for every list.
   let filters = $state(emptyWorklistFilters());
+  // Keep team/org roster syncing in the view so collapsing the rail never
+  // cancels an in-flight lookup needed for keyboard navigation.
+  const searchTeams = $derived(searchQueryTeams(parseSearchQuery(filters.search)));
+  $effect(() => syncSearchTeamMembers(runtime, searchTeams, { refreshTrigger: loadedWorklist }));
   // Either direction needs the server to mark the items that involve the viewer.
   const involvesMe = $derived(filters.items.includes("involves_me") || filters.items.includes("not_involves_me"));
 

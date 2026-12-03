@@ -50,7 +50,7 @@ import type {
   GetRepoWebUrlParams,
   GetRepoWebUrlPathParameters,
   GithubTeam,
-  GithubTeamMember,
+  GithubTeamMembersResponse,
   GithubTeamRepo,
   ListGithubOrgMembersParams,
   ListGithubTeamMembersParams,
@@ -1235,8 +1235,8 @@ export const getListGithubOrgMembersUrl = (params: ListGithubOrgMembersParams) =
 export const listGithubOrgMembers = async (
   params: ListGithubOrgMembersParams,
   options?: Parameters<typeof orvalFetch>[1],
-): Promise<GithubTeamMember[]> => {
-  return orvalFetch<GithubTeamMember[]>(getListGithubOrgMembersUrl(params), {
+): Promise<GithubTeamMembersResponse> => {
+  return orvalFetch<GithubTeamMembersResponse>(getListGithubOrgMembersUrl(params), {
     ...options,
     method: "GET",
   });
@@ -1295,8 +1295,8 @@ export const listGithubTeamMembers = async (
   { slug }: ListGithubTeamMembersPathParameters,
   params: ListGithubTeamMembersParams,
   options?: Parameters<typeof orvalFetch>[1],
-): Promise<GithubTeamMember[]> => {
-  return orvalFetch<GithubTeamMember[]>(getListGithubTeamMembersUrl({ slug }, params), {
+): Promise<GithubTeamMembersResponse> => {
+  return orvalFetch<GithubTeamMembersResponse>(getListGithubTeamMembersUrl({ slug }, params), {
     ...options,
     method: "GET",
   });

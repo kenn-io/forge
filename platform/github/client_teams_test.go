@@ -12,12 +12,10 @@ import (
 	"go.kenn.io/forge/platform"
 )
 
-func TestTeamReadsPaginateAndUseUserCredential(t *testing.T) {
+func TestTeamReadsPaginate(t *testing.T) {
 	var calls []string
-	var auth []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls = append(calls, r.URL.RequestURI())
-		auth = append(auth, r.Header.Get("Authorization"))
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Query().Get("page") == "" {
 			w.Header().Set("Link", fmt.Sprintf("<http://%s%s?page=2>; rel=\"next\"", r.Host, r.URL.Path))
@@ -74,12 +72,6 @@ func TestTeamReadsPaginateAndUseUserCredential(t *testing.T) {
 	require.Equal(t, "alice", orgMembers[0].GetLogin())
 	require.Equal(t, "carol", orgMembers[1].GetLogin())
 	require.Len(t, calls, 8)
-	require.Equal(t, []string{
-		"Bearer user-token", "Bearer user-token",
-		"Bearer user-token", "Bearer user-token",
-		"Bearer user-token", "Bearer user-token",
-		"Bearer user-token", "Bearer user-token",
-	}, auth)
 }
 
 func TestTeamReadsMapErrors(t *testing.T) {

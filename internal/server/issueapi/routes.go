@@ -110,7 +110,9 @@ func (s *Handler) listIssuesRouteCore(
 		}
 	}
 	if input.Q != "" && s.resolveSearchTeams != nil {
-		s.resolveSearchTeams(ctx, input.Q)
+		if err := s.resolveSearchTeams(ctx, input.Q); err != nil {
+			return nil, err
+		}
 	}
 	issues, err := s.db.ListIssues(ctx, opts)
 	if err != nil {

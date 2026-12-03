@@ -38,7 +38,7 @@ type Deps struct {
 	WorkspaceSubjects  func(context.Context) (workspaceapi.WorkspaceSubjectSnapshot, error)
 	ProviderSource     ProviderSource
 	ViewerLogins       func(context.Context, []db.RepoFilter) ([]db.RepoViewerLogin, error)
-	ResolveSearchTeams func(context.Context, string)
+	ResolveSearchTeams func(context.Context, string) error
 	// Semantic is the provider owner's embedding index; nil disables
 	// semantic list ranking on this node.
 	Semantic *semantic.Indexer
@@ -56,7 +56,7 @@ type Handler struct {
 	workspaceSubjects  func(context.Context) (workspaceapi.WorkspaceSubjectSnapshot, error)
 	providerSource     ProviderSource
 	viewerLogins       func(context.Context, []db.RepoFilter) ([]db.RepoViewerLogin, error)
-	resolveSearchTeams func(context.Context, string)
+	resolveSearchTeams func(context.Context, string) error
 	semantic           *semantic.Indexer
 
 	filterRepos             func([]db.Repo) []db.Repo

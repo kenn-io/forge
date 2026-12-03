@@ -653,6 +653,9 @@ func (s *Handlers) ApplyConfigChange(ctx context.Context) ConfigChangedEvent {
 	s.ReconcileGitHubNativeStackProjection(
 		nativeStacksPrevious, newCfg.PullRequests.GitHubNativeStacksEnabled(),
 	)
+	if s.PruneGitHubTeamCache != nil {
+		s.PruneGitHubTeamCache(ctx)
+	}
 
 	// Removing an exact entry from the TOML file must release its
 	// hidden-from-UI preference just like the DELETE handler; otherwise a

@@ -4121,6 +4121,27 @@ components:
         - platform_host
         - login
       type: object
+    GithubTeamMembersResponse:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - /api/v1/schemas/GithubTeamMembersResponse.json
+          format: uri
+          readOnly: true
+          type: string
+        error:
+          type: string
+        incomplete:
+          type: boolean
+        members:
+          items:
+            $ref: "#/components/schemas/GithubTeamMember"
+          type: array
+      required:
+        - members
+      type: object
     GithubTeamRepo:
       additionalProperties: false
       properties:
@@ -29522,9 +29543,7 @@ paths:
           content:
             application/json:
               schema:
-                items:
-                  $ref: "#/components/schemas/GithubTeamMember"
-                type: array
+                $ref: "#/components/schemas/GithubTeamMembersResponse"
           description: OK
         default:
           content:
@@ -29596,9 +29615,7 @@ paths:
           content:
             application/json:
               schema:
-                items:
-                  $ref: "#/components/schemas/GithubTeamMember"
-                type: array
+                $ref: "#/components/schemas/GithubTeamMembersResponse"
           description: OK
         default:
           content:

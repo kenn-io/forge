@@ -253,6 +253,7 @@ func (s *Server) wireHandlers() {
 	s.configreload.RunBackground = s.streamapi.RunBackground
 	s.configreload.ReconcileDeclaredSpokes = s.ReconcileDeclaredSpokes
 	s.configreload.SwapGitHubNativeStackPreferenceLocked = s.syncevents.SwapGitHubNativeStackPreferenceLocked
+	s.configreload.PruneGitHubTeamCache = s.repoapi.PruneUnconfiguredGitHubTeamCache
 	s.configreload.UpdateExternalContext = func(sources []config.ExternalContextSource) {
 		if s.externalContext != nil {
 			s.externalContext.Update(sources)

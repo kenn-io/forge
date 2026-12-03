@@ -2,6 +2,7 @@
   import RepoPrivateIcon from "../shared/RepoPrivateIcon.svelte";
   import { workspaceAuthorOptions, workspaceMatchesAuthor } from "../terminal/workspace-author-filter.js";
   import QuerySearchInput from "../shared/QuerySearchInput.svelte";
+  import SearchTeamStatus from "../shared/SearchTeamStatus.svelte";
   import MobileNavMenu from "./MobileNavMenu.svelte";
   import { copyToClipboard, DiffStats, formatRelativeTime, formatTimestamp, Modal, overlayScrollbars, Spinner, StatusDot, Toggle, Typeahead, type StatusDotStatus } from "@kenn-io/kit-ui";
   import { buildCanonicalProviderItemURL } from "../../utils/item-reference.js";
@@ -96,7 +97,7 @@
 
   const authorOptions = $derived(workspaceAuthorOptions(workspaces));
   const searchTeams = $derived(searchQueryTeams(parseSearchQuery(searchQuery)));
-  $effect(() => syncSearchTeamMembers(appRuntime, searchTeams));
+  $effect(() => syncSearchTeamMembers(appRuntime, searchTeams, { refreshTrigger: workspaces }));
   const filtered = $derived(
     workspaces.filter(
       (workspace) =>
@@ -525,6 +526,7 @@
       ariaLabel="Filter workspaces"
       oninput={(value) => (searchQuery = value)}
     />
+    <SearchTeamStatus teams={searchTeams} />
   </div>
 
   {#if showFleet}

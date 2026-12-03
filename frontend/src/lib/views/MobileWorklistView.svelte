@@ -32,6 +32,7 @@
   import FilterSectionsPanel from "../components/shared/FilterSectionsPanel.svelte";
   import LabelFilterMenu from "../components/shared/LabelFilterMenu.svelte";
   import QuerySearchInput from "../components/shared/QuerySearchInput.svelte";
+  import SearchTeamStatus from "../components/shared/SearchTeamStatus.svelte";
   import GroupedSidebarSection from "../components/shared/GroupedSidebarSection.svelte";
   import WorklistCaveatIcon from "../components/worklists/WorklistCaveatIcon.svelte";
   import WorklistRow from "../components/worklists/WorklistRow.svelte";
@@ -95,7 +96,7 @@
   const parsedSearch = $derived(parseSearchQuery(filters.search));
   const searchTeams = $derived(searchQueryTeams(parsedSearch));
   const searching = $derived(!isEmptySearchQuery(parsedSearch));
-  $effect(() => syncSearchTeamMembers(runtime, searchTeams));
+  $effect(() => syncSearchTeamMembers(runtime, searchTeams, { refreshTrigger: loadedWorklist }));
   let filtersExpanded = $state(false);
   let filterPanel = $state<HTMLElement | null>(null);
   const shownItems = $derived(
@@ -316,6 +317,7 @@
             placeholder="Filter items..."
             ariaLabel="Filter worklist items"
           />
+          <SearchTeamStatus teams={searchTeams} />
         </div>
         <IconButton
           size="md"

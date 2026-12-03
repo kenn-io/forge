@@ -10,8 +10,10 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
+	gh "github.com/google/go-github/v93/github"
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/db"
 	ghclient "go.kenn.io/forge/internal/github"
@@ -57,10 +59,15 @@ type githubTeamMember struct {
 	PlatformHost string `json:"platform_host"`
 	Login        string `json:"login"`
 }
+type githubTeamMembersResponse struct {
+	Members    []githubTeamMember `json:"members" nullable:"false"`
+	Incomplete bool               `json:"incomplete,omitempty"`
+	Error      string             `json:"error,omitempty"`
+}
 type (
 	githubTeamsOutput       struct{ Body []githubTeam }
 	githubTeamReposOutput   struct{ Body []githubTeamRepo }
-	githubTeamMembersOutput struct{ Body []githubTeamMember }
+	githubTeamMembersOutput struct{ Body githubTeamMembersResponse }
 )
 
 func (s *Handlers) teamReader(input githubTeamInput) (ghclient.TeamReader, []config.Repo, error) {
@@ -272,6 +279,49 @@ func (s *Handlers) configuredGitHubOrgs(org, hostFilter string) ([]configuredGit
 	return out, airplaneMode
 }
 
+func (s *Handlers) configuredGitHubScopes() ([]db.GitHubOrgScope, bool) {
+	if s.Cfg == nil || s.CfgMu == nil {
+		return nil, false
+	}
+	s.CfgMu.Lock()
+	var repos []config.Repo
+	hasCfg := *s.Cfg != nil
+	if hasCfg {
+		repos = append(repos, (*s.Cfg).Repos...)
+	}
+	s.CfgMu.Unlock()
+	if !hasCfg {
+		return nil, false
+	}
+	scopes := make([]db.GitHubOrgScope, 0, len(repos))
+	for _, r := range repos {
+		if !strings.EqualFold(r.PlatformOrDefault(), "github") {
+			continue
+		}
+		scopes = append(scopes, db.GitHubOrgScope{
+			PlatformHost: r.PlatformHostOrDefault(),
+			Org:          r.Owner,
+		})
+	}
+	return scopes, true
+}
+
+// PruneUnconfiguredGitHubTeamCache drops cached GitHub team and organization
+// membership rows whose (platform_host, org) no longer has any configured
+// GitHub repository.
+func (s *Handlers) PruneUnconfiguredGitHubTeamCache(ctx context.Context) {
+	if s.Db == nil {
+		return
+	}
+	scopes, hasCfg := s.configuredGitHubScopes()
+	if !hasCfg {
+		return
+	}
+	if err := s.Db.PruneGitHubTeamCache(ctx, scopes); err != nil {
+		slog.Debug("prune unconfigured github team cache failed", "err", err)
+	}
+}
+
 func (s *Handlers) doTeamSync(ctx context.Context, key string, fn func(context.Context) error) error {
 	ch := s.teamSyncGroup.DoChan(key, func() (any, error) {
 		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), githubTeamFetchTimeout)
@@ -290,21 +340,18 @@ func isGitHubNotFound(err error) bool {
 	return errors.Is(err, platform.ErrNotFound) || platformgithub.StatusCode(err) == http.StatusNotFound
 }
 
-func (s *Handlers) ensureOrgTeamsCached(ctx context.Context, host, owner string, airplaneMode bool) error {
-	now := s.teamNow()
-	syncedAt, err := s.Db.GetGitHubOrgTeamsSyncTime(ctx, host, owner)
-	if err != nil {
-		return err
-	}
-	if syncedAt != nil && (now.Sub(*syncedAt) < GitHubTeamCacheTTL || airplaneMode) {
-		return nil
-	}
-	if airplaneMode {
-		return nil
-	}
-	return s.doTeamSync(ctx, "org:"+host+"/"+strings.ToLower(owner), func(fetchCtx context.Context) error {
-		syncedAt, err := s.Db.GetGitHubOrgTeamsSyncTime(fetchCtx, host, owner)
-		if err != nil {
+func (s *Handlers) syncWithGitHubTeamReader(
+	ctx context.Context,
+	key, host string,
+	loadSyncedAt func(context.Context) (*time.Time, bool, error),
+	fetchAndStore func(context.Context, ghclient.TeamReader, time.Time) error,
+	cacheEmpty func(context.Context, time.Time) error,
+	staleLogMsg string,
+	logAttrs ...any,
+) error {
+	return s.doTeamSync(ctx, key, func(fetchCtx context.Context) error {
+		syncedAt, exists, err := loadSyncedAt(fetchCtx)
+		if err != nil || !exists {
 			return err
 		}
 		now := s.teamNow()
@@ -325,35 +372,67 @@ func (s *Handlers) ensureOrgTeamsCached(ctx context.Context, host, owner string,
 			}
 			return platform.UnsupportedCapability(platform.KindGitHub, host, "github-teams")
 		}
-		teams, err := reader.ListOrgTeams(fetchCtx, owner)
-		if err != nil {
-			if isGitHubNotFound(err) {
-				// Cache an empty team catalog for personal accounts or invisible orgs so
-				// repeated typing does not reissue 404 requests until the TTL expires.
-				if cacheErr := s.Db.ReplaceGitHubOrgTeams(fetchCtx, host, owner, nil, now); cacheErr != nil {
-					slog.Debug("cache empty github org teams failed", "host", host, "org", owner, "err", cacheErr)
-				}
-				return err
-			}
-			if syncedAt != nil {
-				slog.Warn("refresh github org teams failed, keeping cached catalog", "host", host, "org", owner, "err", err)
-				return nil
+		err = fetchAndStore(fetchCtx, reader, now)
+		if err == nil {
+			return nil
+		}
+		if isGitHubNotFound(err) {
+			if cacheErr := cacheEmpty(fetchCtx, now); cacheErr != nil {
+				slog.Debug("cache empty github team data failed", append(logAttrs, "err", cacheErr)...)
 			}
 			return err
 		}
-		rows := make([]db.GitHubOrgTeam, 0, len(teams))
-		for _, team := range teams {
-			if team == nil {
-				continue
-			}
-			slug := strings.TrimSpace(team.GetSlug())
-			if slug == "" {
-				continue
-			}
-			rows = append(rows, db.GitHubOrgTeam{Slug: slug, Name: strings.TrimSpace(team.GetName())})
+		if syncedAt != nil {
+			slog.Warn(staleLogMsg, append(logAttrs, "err", err)...)
+			return nil
 		}
-		return s.Db.ReplaceGitHubOrgTeams(fetchCtx, host, owner, rows, now)
+		return err
 	})
+}
+
+func (s *Handlers) ensureOrgTeamsCached(ctx context.Context, host, owner string, airplaneMode bool) error {
+	now := s.teamNow()
+	syncedAt, err := s.Db.GetGitHubOrgTeamsSyncTime(ctx, host, owner)
+	if err != nil {
+		return err
+	}
+	if airplaneMode || (syncedAt != nil && now.Sub(*syncedAt) < GitHubTeamCacheTTL) {
+		return nil
+	}
+	return s.syncWithGitHubTeamReader(
+		ctx,
+		"org:"+host+"/"+strings.ToLower(owner),
+		host,
+		func(fetchCtx context.Context) (*time.Time, bool, error) {
+			t, err := s.Db.GetGitHubOrgTeamsSyncTime(fetchCtx, host, owner)
+			return t, true, err
+		},
+		func(fetchCtx context.Context, reader ghclient.TeamReader, now time.Time) error {
+			teams, err := reader.ListOrgTeams(fetchCtx, owner)
+			if err != nil {
+				return err
+			}
+			rows := make([]db.GitHubOrgTeam, 0, len(teams))
+			for _, team := range teams {
+				if team == nil {
+					continue
+				}
+				slug := strings.TrimSpace(team.GetSlug())
+				if slug == "" {
+					continue
+				}
+				rows = append(rows, db.GitHubOrgTeam{Slug: slug, Name: strings.TrimSpace(team.GetName())})
+			}
+			return s.Db.ReplaceGitHubOrgTeams(fetchCtx, host, owner, rows, now)
+		},
+		func(fetchCtx context.Context, now time.Time) error {
+			// Cache an empty team catalog for personal accounts or invisible orgs so
+			// repeated typing does not reissue 404 requests until the TTL expires.
+			return s.Db.ReplaceGitHubOrgTeams(fetchCtx, host, owner, nil, now)
+		},
+		"refresh github org teams failed, keeping cached catalog",
+		"host", host, "org", owner,
+	)
 }
 
 func (s *Handlers) ensureTeamMembersCached(ctx context.Context, host, owner, slug string, airplaneMode bool) ([]string, error) {
@@ -368,57 +447,33 @@ func (s *Handlers) ensureTeamMembersCached(ctx context.Context, host, owner, slu
 		return nil, orgErr
 	}
 	now := s.teamNow()
-	if team.MembersSyncedAt != nil && (now.Sub(*team.MembersSyncedAt) < GitHubTeamCacheTTL || airplaneMode) {
+	if airplaneMode || (team.MembersSyncedAt != nil && now.Sub(*team.MembersSyncedAt) < GitHubTeamCacheTTL) {
 		return s.Db.ListGitHubTeamMembers(ctx, host, owner, slug)
 	}
-	if airplaneMode {
-		return s.Db.ListGitHubTeamMembers(ctx, host, owner, slug)
-	}
-	syncErr := s.doTeamSync(ctx, "members:"+host+"/"+strings.ToLower(owner)+"/"+strings.ToLower(slug), func(fetchCtx context.Context) error {
-		team, err := s.Db.GetGitHubOrgTeam(fetchCtx, host, owner, slug)
-		if err != nil || team == nil {
-			return err
-		}
-		now := s.teamNow()
-		if team.MembersSyncedAt != nil && now.Sub(*team.MembersSyncedAt) < GitHubTeamCacheTTL {
-			return nil
-		}
-		client, err := (*s.Syncer).DirectClientForHost(host)
-		if err != nil {
-			if team.MembersSyncedAt != nil {
-				return nil
+	syncErr := s.syncWithGitHubTeamReader(
+		ctx,
+		"members:"+host+"/"+strings.ToLower(owner)+"/"+strings.ToLower(slug),
+		host,
+		func(fetchCtx context.Context) (*time.Time, bool, error) {
+			t, err := s.Db.GetGitHubOrgTeam(fetchCtx, host, owner, slug)
+			if err != nil || t == nil {
+				return nil, false, err
 			}
-			return err
-		}
-		reader, ok := client.(ghclient.TeamReader)
-		if !ok {
-			if team.MembersSyncedAt != nil {
-				return nil
-			}
-			return platform.UnsupportedCapability(platform.KindGitHub, host, "github-teams")
-		}
-		users, err := reader.ListTeamMembers(fetchCtx, owner, slug)
-		if err != nil {
-			if isGitHubNotFound(err) {
-				if cacheErr := s.Db.ReplaceGitHubTeamMembers(fetchCtx, host, owner, slug, nil, now); cacheErr != nil {
-					slog.Debug("cache empty github team members failed", "host", host, "org", owner, "slug", slug, "err", cacheErr)
-				}
+			return t.MembersSyncedAt, true, nil
+		},
+		func(fetchCtx context.Context, reader ghclient.TeamReader, now time.Time) error {
+			users, err := reader.ListTeamMembers(fetchCtx, owner, slug)
+			if err != nil {
 				return err
 			}
-			if team.MembersSyncedAt != nil {
-				slog.Warn("refresh github team members failed, keeping cached roster", "host", host, "org", owner, "slug", slug, "err", err)
-				return nil
-			}
-			return err
-		}
-		logins := make([]string, 0, len(users))
-		for _, u := range users {
-			if u != nil && u.GetLogin() != "" {
-				logins = append(logins, u.GetLogin())
-			}
-		}
-		return s.Db.ReplaceGitHubTeamMembers(fetchCtx, host, owner, slug, logins, now)
-	})
+			return s.Db.ReplaceGitHubTeamMembers(fetchCtx, host, owner, slug, githubUserLogins(users), now)
+		},
+		func(fetchCtx context.Context, now time.Time) error {
+			return s.Db.ReplaceGitHubTeamMembers(fetchCtx, host, owner, slug, nil, now)
+		},
+		"refresh github team members failed, keeping cached roster",
+		"host", host, "org", owner, "slug", slug,
+	)
 	members, readErr := s.Db.ListGitHubTeamMembers(ctx, host, owner, slug)
 	if readErr != nil {
 		return nil, readErr
@@ -429,87 +484,36 @@ func (s *Handlers) ensureTeamMembersCached(ctx context.Context, host, owner, slu
 	return members, nil
 }
 
-// EnsureSearchTeamsCached resolves any GitHub @org/team and @org mentions in
-// search against configured GitHub organizations, populating the local SQLite
-// cache before list SQL queries execute.
-func (s *Handlers) EnsureSearchTeamsCached(ctx context.Context, search string) {
-	teams := db.ParseSearchQuery(search).Teams()
-	if len(teams) == 0 || s.Db == nil || s.Syncer == nil || *s.Syncer == nil {
-		return
-	}
-	for _, team := range teams {
-		orgs, airplaneMode := s.configuredGitHubOrgs(team.Org, "")
-		for _, target := range orgs {
-			if team.Slug == "" {
-				if _, err := s.ensureOrgMembersCached(ctx, target.host, target.owner, airplaneMode); err != nil && !isGitHubNotFound(err) {
-					slog.Warn("resolve github org filter failed", "host", target.host, "org", target.owner, "err", err)
-				}
-				continue
-			}
-			if _, err := s.ensureTeamMembersCached(ctx, target.host, target.owner, team.Slug, airplaneMode); err != nil && !isGitHubNotFound(err) {
-				slog.Warn("resolve github team filter failed", "host", target.host, "org", target.owner, "slug", team.Slug, "err", err)
-			}
-		}
-	}
-}
-
 func (s *Handlers) ensureOrgMembersCached(ctx context.Context, host, owner string, airplaneMode bool) ([]string, error) {
 	now := s.teamNow()
 	syncedAt, err := s.Db.GetGitHubOrgMembersSyncTime(ctx, host, owner)
 	if err != nil {
 		return nil, err
 	}
-	if syncedAt != nil && (now.Sub(*syncedAt) < GitHubTeamCacheTTL || airplaneMode) {
+	if airplaneMode || (syncedAt != nil && now.Sub(*syncedAt) < GitHubTeamCacheTTL) {
 		return s.Db.ListGitHubOrgMembers(ctx, host, owner)
 	}
-	if airplaneMode {
-		return s.Db.ListGitHubOrgMembers(ctx, host, owner)
-	}
-	syncErr := s.doTeamSync(ctx, "org-members:"+host+"/"+strings.ToLower(owner), func(fetchCtx context.Context) error {
-		syncedAt, err := s.Db.GetGitHubOrgMembersSyncTime(fetchCtx, host, owner)
-		if err != nil {
-			return err
-		}
-		now := s.teamNow()
-		if syncedAt != nil && now.Sub(*syncedAt) < GitHubTeamCacheTTL {
-			return nil
-		}
-		client, err := (*s.Syncer).DirectClientForHost(host)
-		if err != nil {
-			if syncedAt != nil {
-				return nil
-			}
-			return err
-		}
-		reader, ok := client.(ghclient.TeamReader)
-		if !ok {
-			if syncedAt != nil {
-				return nil
-			}
-			return platform.UnsupportedCapability(platform.KindGitHub, host, "github-teams")
-		}
-		users, err := reader.ListOrgMembers(fetchCtx, owner)
-		if err != nil {
-			if isGitHubNotFound(err) {
-				if cacheErr := s.Db.ReplaceGitHubOrgMembers(fetchCtx, host, owner, nil, now); cacheErr != nil {
-					slog.Debug("cache empty github org members failed", "host", host, "org", owner, "err", cacheErr)
-				}
+	syncErr := s.syncWithGitHubTeamReader(
+		ctx,
+		"org-members:"+host+"/"+strings.ToLower(owner),
+		host,
+		func(fetchCtx context.Context) (*time.Time, bool, error) {
+			t, err := s.Db.GetGitHubOrgMembersSyncTime(fetchCtx, host, owner)
+			return t, true, err
+		},
+		func(fetchCtx context.Context, reader ghclient.TeamReader, now time.Time) error {
+			users, err := reader.ListOrgMembers(fetchCtx, owner)
+			if err != nil {
 				return err
 			}
-			if syncedAt != nil {
-				slog.Warn("refresh github org members failed, keeping cached roster", "host", host, "org", owner, "err", err)
-				return nil
-			}
-			return err
-		}
-		logins := make([]string, 0, len(users))
-		for _, u := range users {
-			if u != nil && u.GetLogin() != "" {
-				logins = append(logins, u.GetLogin())
-			}
-		}
-		return s.Db.ReplaceGitHubOrgMembers(fetchCtx, host, owner, logins, now)
-	})
+			return s.Db.ReplaceGitHubOrgMembers(fetchCtx, host, owner, githubUserLogins(users), now)
+		},
+		func(fetchCtx context.Context, now time.Time) error {
+			return s.Db.ReplaceGitHubOrgMembers(fetchCtx, host, owner, nil, now)
+		},
+		"refresh github org members failed, keeping cached roster",
+		"host", host, "org", owner,
+	)
 	members, readErr := s.Db.ListGitHubOrgMembers(ctx, host, owner)
 	if readErr != nil {
 		return nil, readErr
@@ -520,6 +524,157 @@ func (s *Handlers) ensureOrgMembersCached(ctx context.Context, host, owner strin
 	return members, nil
 }
 
+func githubUserLogins(users []*gh.User) []string {
+	logins := make([]string, 0, len(users))
+	for _, u := range users {
+		if u != nil && u.GetLogin() != "" {
+			logins = append(logins, u.GetLogin())
+		}
+	}
+	return logins
+}
+
+// EnsureSearchTeamsCached resolves any GitHub @org/team and @org mentions in
+// search against configured GitHub organizations concurrently, populating the
+// local SQLite cache before list SQL queries execute. Returns a mapped API
+// problem when an uncached non-404 lookup fails while preserving stale cache
+// fallbacks and confirmed missing teams or organizations.
+func (s *Handlers) EnsureSearchTeamsCached(ctx context.Context, search string) error {
+	teams := db.ParseSearchQuery(search).Teams()
+	if len(teams) == 0 || s.Db == nil || s.Syncer == nil || *s.Syncer == nil {
+		return nil
+	}
+	s.PruneUnconfiguredGitHubTeamCache(ctx)
+	type lookupJob struct {
+		team         db.SearchTeam
+		target       configuredGitHubOrg
+		airplaneMode bool
+	}
+	var jobs []lookupJob
+	for _, team := range teams {
+		orgs, airplaneMode := s.configuredGitHubOrgs(team.Org, "")
+		for _, target := range orgs {
+			jobs = append(jobs, lookupJob{team: team, target: target, airplaneMode: airplaneMode})
+		}
+	}
+	if len(jobs) == 0 {
+		return nil
+	}
+	const maxConcurrentLookups = 4
+	sem := make(chan struct{}, maxConcurrentLookups)
+	var (
+		wg       sync.WaitGroup
+		mu       sync.Mutex
+		firstErr error
+		firstHst string
+	)
+	for _, job := range jobs {
+		wg.Go(func() {
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			var err error
+			if job.team.Slug == "" {
+				_, err = s.ensureOrgMembersCached(ctx, job.target.host, job.target.owner, job.airplaneMode)
+			} else {
+				_, err = s.ensureTeamMembersCached(ctx, job.target.host, job.target.owner, job.team.Slug, job.airplaneMode)
+			}
+			if err != nil && !isGitHubNotFound(err) {
+				mu.Lock()
+				if firstErr == nil {
+					firstErr = err
+					firstHst = job.target.host
+				}
+				mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+	if firstErr != nil {
+		return teamProblem(firstErr, firstHst)
+	}
+	return nil
+}
+
+func (s *Handlers) collectGitHubMembers(
+	host, unavailableMsg string,
+	orgs []configuredGitHubOrg,
+	resolve func(host, owner string) ([]string, error),
+) (*githubTeamMembersOutput, error) {
+	if host != "" {
+		if len(orgs) == 0 {
+			return nil, httpapi.Validation("query.org", "organization and host must match a configured GitHub repository")
+		}
+		if s.Db == nil || s.Syncer == nil || *s.Syncer == nil {
+			return nil, httpapi.Internal(unavailableMsg)
+		}
+		members, err := resolve(orgs[0].host, orgs[0].owner)
+		if err != nil {
+			return nil, teamProblem(err, orgs[0].host)
+		}
+		rows := make([]githubTeamMember, 0, len(members))
+		for _, login := range members {
+			rows = append(rows, githubTeamMember{PlatformHost: orgs[0].host, Login: login})
+		}
+		return &githubTeamMembersOutput{Body: githubTeamMembersResponse{Members: rows}}, nil
+	}
+
+	rows := make([]githubTeamMember, 0)
+	if len(orgs) == 0 {
+		return &githubTeamMembersOutput{Body: githubTeamMembersResponse{Members: rows}}, nil
+	}
+	if s.Db == nil || s.Syncer == nil || *s.Syncer == nil {
+		return nil, httpapi.Internal(unavailableMsg)
+	}
+	var (
+		resolvedHosts int
+		firstErr      error
+		firstHost     string
+		failedDetails []string
+	)
+	for _, target := range orgs {
+		members, err := resolve(target.host, target.owner)
+		if err != nil {
+			if isGitHubNotFound(err) {
+				resolvedHosts++
+				continue
+			}
+			if firstErr == nil {
+				firstErr = err
+				firstHost = target.host
+			}
+			failedDetails = append(failedDetails, fmt.Sprintf("%s: %s", target.host, teamProblemDetail(err, target.host)))
+			continue
+		}
+		resolvedHosts++
+		for _, login := range members {
+			rows = append(rows, githubTeamMember{PlatformHost: target.host, Login: login})
+		}
+	}
+	if resolvedHosts == 0 && firstErr != nil {
+		return nil, teamProblem(firstErr, firstHost)
+	}
+	slices.SortFunc(rows, func(a, b githubTeamMember) int {
+		if c := cmp.Compare(a.PlatformHost, b.PlatformHost); c != 0 {
+			return c
+		}
+		return cmp.Compare(strings.ToLower(a.Login), strings.ToLower(b.Login))
+	})
+	resp := githubTeamMembersResponse{Members: rows}
+	if len(failedDetails) > 0 {
+		resp.Incomplete = true
+		resp.Error = strings.Join(failedDetails, "; ")
+	}
+	return &githubTeamMembersOutput{Body: resp}, nil
+}
+
+func teamProblemDetail(err error, host string) string {
+	mapped := teamProblem(err, host)
+	if pe, ok := errors.AsType[*httpapi.ProblemError](mapped); ok && pe.Detail != "" {
+		return pe.Detail
+	}
+	return mapped.Error()
+}
+
 // ListGitHubOrgMembers returns the cached/refreshed member logins of a GitHub
 // organization for client-side list filters (Workspaces, Worklists).
 func (s *Handlers) ListGitHubOrgMembers(ctx context.Context, input *githubOrgMembersInput) (*githubTeamMembersOutput, error) {
@@ -528,50 +683,9 @@ func (s *Handlers) ListGitHubOrgMembers(ctx context.Context, input *githubOrgMem
 		return nil, httpapi.Validation("query.org", "org is required")
 	}
 	orgs, airplaneMode := s.configuredGitHubOrgs(org, host)
-	if host != "" {
-		if len(orgs) == 0 {
-			return nil, httpapi.Validation("query.org", "organization and host must match a configured GitHub repository")
-		}
-		if s.Db == nil || s.Syncer == nil || *s.Syncer == nil {
-			return nil, httpapi.Internal("GitHub organization lookup unavailable")
-		}
-		members, err := s.ensureOrgMembersCached(ctx, orgs[0].host, orgs[0].owner, airplaneMode)
-		if err != nil {
-			return nil, teamProblem(err, orgs[0].host)
-		}
-		out := &githubTeamMembersOutput{Body: make([]githubTeamMember, 0, len(members))}
-		for _, login := range members {
-			out.Body = append(out.Body, githubTeamMember{PlatformHost: orgs[0].host, Login: login})
-		}
-		return out, nil
-	}
-
-	out := &githubTeamMembersOutput{Body: make([]githubTeamMember, 0)}
-	if len(orgs) == 0 {
-		return out, nil
-	}
-	if s.Db == nil || s.Syncer == nil || *s.Syncer == nil {
-		return nil, httpapi.Internal("GitHub organization lookup unavailable")
-	}
-	for _, target := range orgs {
-		members, err := s.ensureOrgMembersCached(ctx, target.host, target.owner, airplaneMode)
-		if err != nil {
-			if isGitHubNotFound(err) {
-				continue
-			}
-			return nil, teamProblem(err, target.host)
-		}
-		for _, login := range members {
-			out.Body = append(out.Body, githubTeamMember{PlatformHost: target.host, Login: login})
-		}
-	}
-	slices.SortFunc(out.Body, func(a, b githubTeamMember) int {
-		if c := cmp.Compare(a.PlatformHost, b.PlatformHost); c != 0 {
-			return c
-		}
-		return cmp.Compare(strings.ToLower(a.Login), strings.ToLower(b.Login))
+	return s.collectGitHubMembers(host, "GitHub organization lookup unavailable", orgs, func(targetHost, owner string) ([]string, error) {
+		return s.ensureOrgMembersCached(ctx, targetHost, owner, airplaneMode)
 	})
-	return out, nil
 }
 
 // ListGitHubTeamMembers returns the cached/refreshed member logins of a GitHub
@@ -586,48 +700,7 @@ func (s *Handlers) ListGitHubTeamMembers(ctx context.Context, input *githubTeamM
 		return nil, httpapi.Validation("path.slug", "slug must be a single valid path segment")
 	}
 	orgs, airplaneMode := s.configuredGitHubOrgs(org, host)
-	if host != "" {
-		if len(orgs) == 0 {
-			return nil, httpapi.Validation("query.org", "organization and host must match a configured GitHub repository")
-		}
-		if s.Db == nil || s.Syncer == nil || *s.Syncer == nil {
-			return nil, httpapi.Internal("GitHub team lookup unavailable")
-		}
-		members, err := s.ensureTeamMembersCached(ctx, orgs[0].host, orgs[0].owner, slug, airplaneMode)
-		if err != nil {
-			return nil, teamProblem(err, orgs[0].host)
-		}
-		out := &githubTeamMembersOutput{Body: make([]githubTeamMember, 0, len(members))}
-		for _, login := range members {
-			out.Body = append(out.Body, githubTeamMember{PlatformHost: orgs[0].host, Login: login})
-		}
-		return out, nil
-	}
-
-	out := &githubTeamMembersOutput{Body: make([]githubTeamMember, 0)}
-	if len(orgs) == 0 {
-		return out, nil
-	}
-	if s.Db == nil || s.Syncer == nil || *s.Syncer == nil {
-		return nil, httpapi.Internal("GitHub team lookup unavailable")
-	}
-	for _, target := range orgs {
-		members, err := s.ensureTeamMembersCached(ctx, target.host, target.owner, slug, airplaneMode)
-		if err != nil {
-			if isGitHubNotFound(err) {
-				continue
-			}
-			return nil, teamProblem(err, target.host)
-		}
-		for _, login := range members {
-			out.Body = append(out.Body, githubTeamMember{PlatformHost: target.host, Login: login})
-		}
-	}
-	slices.SortFunc(out.Body, func(a, b githubTeamMember) int {
-		if c := cmp.Compare(a.PlatformHost, b.PlatformHost); c != 0 {
-			return c
-		}
-		return cmp.Compare(strings.ToLower(a.Login), strings.ToLower(b.Login))
+	return s.collectGitHubMembers(host, "GitHub team lookup unavailable", orgs, func(targetHost, owner string) ([]string, error) {
+		return s.ensureTeamMembersCached(ctx, targetHost, owner, slug, airplaneMode)
 	})
-	return out, nil
 }

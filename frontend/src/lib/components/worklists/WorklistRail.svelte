@@ -17,9 +17,8 @@
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import LinkIcon from "@lucide/svelte/icons/link";
   import type { Worklist, WorklistItem, WorklistSummary } from "../../api/worklists.js";
-  import { getAppRuntime } from "../../app/runtime-context.js";
   import { getSidebar, getStores } from "../../context.js";
-  import { getCachedGitHubTeamMembers, syncSearchTeamMembers } from "../../stores/github-team-members.svelte.js";
+  import { getCachedGitHubTeamMembers } from "../../stores/github-team-members.svelte.js";
   import type { ListItemTarget } from "../../stores/item-actions.js";
   import { registerScopedActions } from "../../stores/keyboard/registry.svelte.js";
   import { cycleLabelFilter, labelFilterChoices } from "../../utils/label-filter.js";
@@ -29,6 +28,7 @@
   import GroupedSidebarSection from "../shared/GroupedSidebarSection.svelte";
   import LabelFilterMenu from "../shared/LabelFilterMenu.svelte";
   import QuerySearchInput from "../shared/QuerySearchInput.svelte";
+  import SearchTeamStatus from "../shared/SearchTeamStatus.svelte";
   import ItemActionsMenu from "../sidebar/ItemActionsMenu.svelte";
   import WorklistRow from "./WorklistRow.svelte";
   import {
@@ -90,7 +90,6 @@
     onVisibleOrder = undefined,
   }: Props = $props();
 
-  const runtime = getAppRuntime();
   const { toggleSidebar } = getSidebar();
   const { grouping } = getStores();
 
@@ -105,7 +104,6 @@
   const parsedSearch = $derived(parseSearchQuery(filters.search));
   const searchTeams = $derived(searchQueryTeams(parsedSearch));
   const searching = $derived(!isEmptySearchQuery(parsedSearch));
-  $effect(() => syncSearchTeamMembers(runtime, searchTeams));
   const shownItems = $derived(
     worklistItemsMatching(worklist.items, stateFilter, filters, getCachedGitHubTeamMembers),
   );
@@ -344,6 +342,7 @@
         />
       </span>
     </div>
+    <SearchTeamStatus teams={searchTeams} />
     <div class="worklist-meta">
       <span>Written by {authorLabel} {formatRelativeTime(worklist.updated_at)}</span>
       {#if changedCount > 0 || changedFilterActive}

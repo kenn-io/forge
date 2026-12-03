@@ -119,43 +119,91 @@ func (d *DB) ReplaceGitHubOrgTeams(
 	})
 }
 
-// ListGitHubOrgTeams returns the cached teams for one GitHub organization.
-func (d *DB) ListGitHubOrgTeams(ctx context.Context, platformHost, org string) ([]GitHubOrgTeam, error) {
-	host, orgKey := normalizeGitHubTeamScope(platformHost, org)
-	if host == "" || orgKey == "" {
-		return nil, nil
-	}
-	rows, err := d.roQueryContext(ctx, `
-		SELECT slug, name, members_synced_at
-		FROM forge_github_org_teams
-		WHERE platform_host = ? AND org = ?
-		ORDER BY slug`, host, orgKey,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("list github org teams: %w", err)
-	}
-	defer rows.Close()
+// GitHubOrgScope identifies one GitHub (platform_host, org) pair.
+type GitHubOrgScope struct {
+	PlatformHost string
+	Org          string
+}
 
-	var teams []GitHubOrgTeam
-	for rows.Next() {
-		var team GitHubOrgTeam
-		var membersSyncedRaw sql.NullString
-		if err := rows.Scan(&team.Slug, &team.Name, &membersSyncedRaw); err != nil {
-			return nil, fmt.Errorf("scan github org team: %w", err)
+// PruneGitHubTeamCache removes cached team catalogs, team rosters, and
+// organization member lists for GitHub (platform_host, org) scopes not in
+// configured. Rows for configured scopes remain untouched.
+func (d *DB) PruneGitHubTeamCache(ctx context.Context, configured []GitHubOrgScope) error {
+	seen := make(map[[2]string]struct{}, len(configured))
+	scopes := make([][2]string, 0, len(configured))
+	for _, scope := range configured {
+		host, orgKey := normalizeGitHubTeamScope(scope.PlatformHost, scope.Org)
+		if host == "" || orgKey == "" {
+			continue
 		}
-		if membersSyncedRaw.Valid {
-			t, err := parseDBTime(membersSyncedRaw.String)
-			if err != nil {
-				return nil, fmt.Errorf("parse github team members_synced_at %q: %w", membersSyncedRaw.String, err)
+		key := [2]string{host, orgKey}
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		scopes = append(scopes, key)
+	}
+	return d.Tx(ctx, func(tx *sql.Tx) error {
+		tables := []string{
+			"forge_github_org_team_syncs",
+			"forge_github_org_teams",
+			"forge_github_org_member_syncs",
+		}
+		if len(scopes) == 0 {
+			for _, table := range tables {
+				if _, err := tx.ExecContext(ctx, "DELETE FROM "+table); err != nil {
+					return fmt.Errorf("prune %s: %w", table, err)
+				}
 			}
-			team.MembersSyncedAt = &t
+			return nil
 		}
-		teams = append(teams, team)
+		placeholders := make([]string, len(scopes))
+		args := make([]any, 0, len(scopes)*2)
+		for i, scope := range scopes {
+			placeholders[i] = "(?, ?)"
+			args = append(args, scope[0], scope[1])
+		}
+		cond := "WHERE (platform_host, org) NOT IN (" + strings.Join(placeholders, ", ") + ")"
+		for _, table := range tables {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM "+table+" "+cond, args...); err != nil {
+				return fmt.Errorf("prune %s: %w", table, err)
+			}
+		}
+		return nil
+	})
+}
+
+func dedupeGitHubLogins(logins []string) [][2]string {
+	seen := make(map[string]struct{}, len(logins))
+	deduped := make([][2]string, 0, len(logins))
+	for _, raw := range logins {
+		login := strings.TrimSpace(raw)
+		key := strings.ToLower(login)
+		if key == "" {
+			continue
+		}
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		deduped = append(deduped, [2]string{key, login})
+	}
+	return deduped
+}
+
+func scanGitHubLogins(rows *sql.Rows, op string) ([]string, error) {
+	members := make([]string, 0)
+	for rows.Next() {
+		var login string
+		if err := rows.Scan(&login); err != nil {
+			return nil, fmt.Errorf("scan %s: %w", op, err)
+		}
+		members = append(members, login)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list github org teams rows: %w", err)
+		return nil, fmt.Errorf("%s rows: %w", op, err)
 	}
-	return teams, nil
+	return members, nil
 }
 
 // GetGitHubOrgTeam looks up one cached team in a GitHub organization, returning
@@ -208,20 +256,7 @@ func (d *DB) ReplaceGitHubTeamMembers(
 		syncedAt = time.Now().UTC()
 	}
 
-	seen := make(map[string]struct{}, len(logins))
-	deduped := make([][2]string, 0, len(logins))
-	for _, raw := range logins {
-		login := strings.TrimSpace(raw)
-		key := strings.ToLower(login)
-		if key == "" {
-			continue
-		}
-		if _, dup := seen[key]; dup {
-			continue
-		}
-		seen[key] = struct{}{}
-		deduped = append(deduped, [2]string{key, login})
-	}
+	deduped := dedupeGitHubLogins(logins)
 
 	return d.Tx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `
@@ -278,18 +313,7 @@ func (d *DB) ListGitHubTeamMembers(ctx context.Context, platformHost, org, slug 
 	}
 	defer rows.Close()
 
-	members := make([]string, 0)
-	for rows.Next() {
-		var login string
-		if err := rows.Scan(&login); err != nil {
-			return nil, fmt.Errorf("scan github team member: %w", err)
-		}
-		members = append(members, login)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list github team members rows: %w", err)
-	}
-	return members, nil
+	return scanGitHubLogins(rows, "list github team members")
 }
 
 // GetGitHubOrgMembersSyncTime returns when the organization's member roster
@@ -335,20 +359,7 @@ func (d *DB) ReplaceGitHubOrgMembers(
 		syncedAt = time.Now().UTC()
 	}
 
-	seen := make(map[string]struct{}, len(logins))
-	deduped := make([][2]string, 0, len(logins))
-	for _, raw := range logins {
-		login := strings.TrimSpace(raw)
-		key := strings.ToLower(login)
-		if key == "" {
-			continue
-		}
-		if _, dup := seen[key]; dup {
-			continue
-		}
-		seen[key] = struct{}{}
-		deduped = append(deduped, [2]string{key, login})
-	}
+	deduped := dedupeGitHubLogins(logins)
 
 	return d.Tx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `
@@ -397,16 +408,5 @@ func (d *DB) ListGitHubOrgMembers(ctx context.Context, platformHost, org string)
 	}
 	defer rows.Close()
 
-	members := make([]string, 0)
-	for rows.Next() {
-		var login string
-		if err := rows.Scan(&login); err != nil {
-			return nil, fmt.Errorf("scan github org member: %w", err)
-		}
-		members = append(members, login)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list github org members rows: %w", err)
-	}
-	return members, nil
+	return scanGitHubLogins(rows, "list github org members")
 }

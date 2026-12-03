@@ -70,7 +70,7 @@ func parseSearchTeam(text string) (SearchTeam, bool) {
 	}
 	org, slug, hasSlash := strings.Cut(rest, "/")
 	if !hasSlash {
-		if !isSearchTeamSegment(org) {
+		if !isSearchAuthorSegment(org) {
 			return SearchTeam{}, false
 		}
 		return SearchTeam{Org: strings.ToLower(org)}, true
@@ -82,6 +82,17 @@ func parseSearchTeam(text string) (SearchTeam, bool) {
 		Org:  strings.ToLower(org),
 		Slug: strings.ToLower(slug),
 	}, true
+}
+
+func isSearchAuthorSegment(segment string) bool {
+	if isSearchTeamSegment(segment) {
+		return true
+	}
+	lower := strings.ToLower(segment)
+	if base, ok := strings.CutSuffix(lower, "[bot]"); ok {
+		return isSearchTeamSegment(base)
+	}
+	return false
 }
 
 func isSearchTeamSegment(segment string) bool {
@@ -153,19 +164,10 @@ func (q SearchQuery) Empty() bool {
 
 // Teams returns the unique GitHub teams referenced by the query, in order.
 func (q SearchQuery) Teams() []SearchTeam {
-	if len(q.IncludeTeams) == 0 && len(q.ExcludeTeams) == 0 {
-		return nil
-	}
-	seen := make(map[SearchTeam]struct{}, len(q.IncludeTeams)+len(q.ExcludeTeams))
-	out := make([]SearchTeam, 0, len(q.IncludeTeams)+len(q.ExcludeTeams))
-	for _, team := range q.IncludeTeams {
-		if _, dup := seen[team]; dup {
-			continue
-		}
-		seen[team] = struct{}{}
-		out = append(out, team)
-	}
-	for _, team := range q.ExcludeTeams {
+	all := slices.Concat(q.IncludeTeams, q.ExcludeTeams)
+	seen := make(map[SearchTeam]struct{}, len(all))
+	out := make([]SearchTeam, 0, len(all))
+	for _, team := range all {
 		if _, dup := seen[team]; dup {
 			continue
 		}

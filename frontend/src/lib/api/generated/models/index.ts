@@ -480,6 +480,7 @@ export * from "./githubStateInputBody.ts";
 export * from "./githubStateOutputBody.ts";
 export * from "./githubTeam.ts";
 export * from "./githubTeamMember.ts";
+export * from "./githubTeamMembersResponse.ts";
 export * from "./githubTeamRepo.ts";
 export * from "./gitStatusEntry.ts";
 export * from "./gitStatusResponse.ts";

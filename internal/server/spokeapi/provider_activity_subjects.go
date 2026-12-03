@@ -13,11 +13,6 @@ import (
 	"go.kenn.io/forge/platform"
 )
 
-type GitHubTeamMember struct {
-	PlatformHost string `json:"platform_host"`
-	Login        string `json:"login"`
-}
-
 type FederationUnassignedActivitySubjectsResponse struct {
 	Subjects []FederationActivitySubjectIdentity `json:"subjects" nullable:"false"`
 }
@@ -182,7 +177,7 @@ func (s *HubProviderSource) ApplyHubActivitySubjectState(
 // ListGitHubTeamMembers asks the hub for the cached member roster of a GitHub team.
 func (s *HubProviderSource) ListGitHubTeamMembers(
 	ctx context.Context, org, slug string,
-) ([]GitHubTeamMember, error) {
+) ([]generated.GithubTeamMember, error) {
 	httpRequest, err := generated.NewListGithubTeamMembersRequest(ctx, "/api/v1", &generated.ListGithubTeamMembersRequestOptions{
 		PathParams: &generated.ListGithubTeamMembersPath{Slug: slug},
 		Query:      &generated.ListGithubTeamMembersQuery{Org: org},
@@ -190,26 +185,26 @@ func (s *HubProviderSource) ListGitHubTeamMembers(
 	if err != nil {
 		return nil, err
 	}
-	var members []GitHubTeamMember
-	if err := s.exchange(ctx, federationauth.ScopeProviderRead, httpRequest, &members); err != nil {
+	var resp generated.GithubTeamMembersResponse
+	if err := s.exchange(ctx, federationauth.ScopeProviderRead, httpRequest, &resp); err != nil {
 		return nil, err
 	}
-	return members, nil
+	return resp.Members, nil
 }
 
 // ListGitHubOrgMembers asks the hub for the cached member roster of a GitHub organization.
 func (s *HubProviderSource) ListGitHubOrgMembers(
 	ctx context.Context, org string,
-) ([]GitHubTeamMember, error) {
+) ([]generated.GithubTeamMember, error) {
 	httpRequest, err := generated.NewListGithubOrgMembersRequest(ctx, "/api/v1", &generated.ListGithubOrgMembersRequestOptions{
 		Query: &generated.ListGithubOrgMembersQuery{Org: org},
 	})
 	if err != nil {
 		return nil, err
 	}
-	var members []GitHubTeamMember
-	if err := s.exchange(ctx, federationauth.ScopeProviderRead, httpRequest, &members); err != nil {
+	var resp generated.GithubTeamMembersResponse
+	if err := s.exchange(ctx, federationauth.ScopeProviderRead, httpRequest, &resp); err != nil {
 		return nil, err
 	}
-	return members, nil
+	return resp.Members, nil
 }

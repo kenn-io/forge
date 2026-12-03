@@ -16,6 +16,7 @@ import (
 	"uuid"
 
 	"github.com/danielgtaylor/huma/v2"
+	"go.kenn.io/forge/internal/apiclient/generated"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/federationauth"
 	"go.kenn.io/forge/internal/fleet"
@@ -919,6 +920,9 @@ func (s *Handlers) prepareLocalActivityWorkspaceSnapshot(
 				return nil, httpapi.Internal("list workspace activity failed")
 			}
 			if err := s.filterWorkspaceSubjectsBySearchTeams(ctx, &snapshot, db.ParseSearchQuery(input.Search)); err != nil {
+				if _, ok := errors.AsType[*httpapi.ProblemError](err); ok {
+					return nil, err
+				}
 				slog.Error("filter workspace subjects by search teams failed", "err", err)
 				return nil, httpapi.Internal("list workspace activity failed")
 			}
@@ -1147,7 +1151,9 @@ func (s *Handlers) listActivityRouteCore(ctx context.Context, input *itemapi.Lis
 		opts.ViewerUninvolved = input.NotInvolvesMe
 	}
 	if input.Search != "" && s.ResolveSearchTeams != nil {
-		s.ResolveSearchTeams(ctx, input.Search)
+		if err := s.ResolveSearchTeams(ctx, input.Search); err != nil {
+			return nil, err
+		}
 	}
 
 	if input.Since != "" {
@@ -1589,10 +1595,10 @@ func (s *Handlers) filterWorkspaceSubjectsBySearchTeams(
 	if len(teams) == 0 || len(snapshot.Subjects) == 0 || (*s.ProviderSource) == nil {
 		return nil
 	}
-	rosters := make(map[db.SearchTeam][]spokeapi.GitHubTeamMember, len(teams))
+	rosters := make(map[db.SearchTeam][]generated.GithubTeamMember, len(teams))
 	for _, team := range teams {
 		var (
-			members []spokeapi.GitHubTeamMember
+			members []generated.GithubTeamMember
 			err     error
 		)
 		if team.Slug == "" {
@@ -1616,7 +1622,7 @@ func (s *Handlers) filterWorkspaceSubjectsBySearchTeams(
 }
 
 func workspaceSubjectMatchesSearchTeams(
-	subject db.WorkspaceSubjectMetadata, query db.SearchQuery, rosters map[db.SearchTeam][]spokeapi.GitHubTeamMember,
+	subject db.WorkspaceSubjectMetadata, query db.SearchQuery, rosters map[db.SearchTeam][]generated.GithubTeamMember,
 ) bool {
 	matchesTeam := func(team db.SearchTeam) bool {
 		roster := rosters[team]

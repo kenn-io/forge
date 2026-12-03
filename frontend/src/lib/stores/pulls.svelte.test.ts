@@ -135,6 +135,30 @@ describe("pulls store display order", () => {
     expect(store.needsTitleSearch()).toBe(expected);
   });
 
+  it.each([
+    { state: "closed", attribute: "has_workspace" },
+    { state: "closed", attribute: "no_workspace" },
+    { state: "all", attribute: "has_workspace" },
+    { state: "all", attribute: "no_workspace" },
+  ] as const)("navigates past the hub page under $state $attribute", async ({ state, attribute }) => {
+    const matchingWorkspace = attribute === "has_workspace";
+    const rows = Array.from({ length: 201 }, (_, index) =>
+      pull(index + 1, "api", "2026-05-20T15:00:00Z", {
+        workspace: (index === 0 || index === 200) === matchingWorkspace ? ({} as PullRequest["workspace"]) : undefined,
+      }),
+    );
+    const get = vi.fn(async (query?: PullsParams) =>
+      rows.slice(0, query?.limit).filter((row) => Boolean(row.workspace) === matchingWorkspace),
+    );
+    const store = createPullsStore({ client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }) });
+    store.setFilterState(state);
+    store.setAttributeFilters([attribute]);
+    await loadPulls(store);
+    store.selectPR("acme", "api", 1, "github", "github.com", "acme/api");
+    store.selectNextPR();
+    expect(store.getSelectedPR()?.number).toBe(201);
+  });
+
   it.each(["unloaded", "filtered", "removed"])("navigates from a %s selection in a capped list", async (scenario) => {
     const rows = Array.from({ length: 202 }, (_, index) =>
       pull(index + 1, "api", "2026-05-20T15:00:00Z", { IsDraft: index === 1 }),

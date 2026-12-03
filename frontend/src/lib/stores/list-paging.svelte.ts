@@ -20,8 +20,8 @@ export function createListPaging(pageOpen = false) {
         problem = null;
       }
       if (
-        query.state !== "open" ||
-        (pageOpen && !query.attributes?.split(",").some((a) => a === "has_workspace" || a === "no_workspace"))
+        (query.state !== "open" || pageOpen) &&
+        !(pageOpen && query.attributes?.split(",").some((a) => a === "has_workspace" || a === "no_workspace"))
       )
         return { ...query, limit: page.want };
     }

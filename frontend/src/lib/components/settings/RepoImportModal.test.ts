@@ -25,25 +25,36 @@ const { preview, bulk } = vi.hoisted(() => ({
   bulk: vi.fn(),
 }));
 
-vi.mock("../../api/generated/index.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../api/generated/index.js")>();
+vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../stores/settings-workflow.js")>();
+  const { ApiProblemError } = await import("../../api/effect-errors.js");
+  const upstreamFailure = (operation: string, cause: unknown) =>
+    new ApiProblemError({
+      operation,
+      problem: {
+        code: "upstreamError",
+        detail: cause instanceof Error ? cause.message : String(cause),
+        type: "about:blank",
+      },
+    });
+  const settingsFailure = (operation: string, cause: unknown) =>
+    cause instanceof GeneratedProblemResponse
+      ? new ApiProblemError({ operation, problem: cause.problem })
+      : upstreamFailure(operation, cause);
   return {
     ...actual,
-    RepositoriesService: {
-      ...actual.RepositoriesService,
-      previewRepos: ({
-        owner,
-        pattern,
-        provider,
-        host,
-      }: {
-        owner: string;
-        pattern: string;
-        provider: string;
-        host?: string;
-      }) => preview(owner, pattern, { provider, host }),
-      bulkAddRepos: ({ repos }: { repos: unknown[] }) => bulk(repos),
-    },
+    SettingsWorkflowLive: Layer.mock(actual.SettingsWorkflow)({
+      previewRepos: (owner, pattern, options) =>
+        Effect.tryPromise({
+          try: () => preview(owner, pattern, options),
+          catch: (cause) => settingsFailure("preview repositories", cause),
+        }),
+      bulkAddRepos: (repos) =>
+        Effect.tryPromise({
+          try: () => bulk(repos),
+          catch: (cause) => settingsFailure("add repositories", cause),
+        }),
+    }),
   };
 });
 

@@ -51,6 +51,7 @@ function branchCommit(args: {
   createdAt: string;
   bodyPreview: string;
   sha: string;
+  branchName?: string;
 }) {
   return {
     id: args.id,
@@ -71,7 +72,7 @@ function branchCommit(args: {
     repo_owner: "acme",
     repo_name: "widgets",
     repo: REPO,
-    branch_name: "main",
+    branch_name: args.branchName ?? "main",
     commit_sha: args.sha,
   };
 }
@@ -410,6 +411,125 @@ test.describe("threaded activity columns", () => {
       expect(box.y, cell).toBeLessThan(titleMid);
       expect(box.y + box.height, cell).toBeGreaterThan(titleMid);
       expect(box.x + box.width, cell).toBeLessThanOrEqual(480);
+    }
+  });
+
+  test("long default-branch names truncate so commit titles, grouped counts, and PR numbers stay readable", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1024, height: 900 });
+    await mockSettings(page);
+    const longBranch = "release/2026-q4-platform-extended-support-and-backport-integration-branch-name";
+    const commitTitle = "Refresh cache warmer before nightly backfill";
+    await mockActivity(page, [
+      itemEvent({
+        id: "evt-pr-12345",
+        number: 12345,
+        type: "new_pr",
+        author: "user-a",
+        authorName: "User A",
+        createdAt: "2026-04-27T12:10:00Z",
+        title: "Keep narrow pull request rows on one line",
+      }),
+      branchCommit({
+        id: "cmt-single",
+        author: "user-a",
+        authorName: "User A",
+        createdAt: "2026-04-27T12:05:00Z",
+        bodyPreview: commitTitle,
+        sha: "abcdef0123456789abcdef0123456789abcdef01",
+        branchName: longBranch,
+      }),
+      branchCommit({
+        id: "cmt-grp-1",
+        author: "user-b",
+        authorName: "User B",
+        createdAt: "2026-04-27T12:03:00Z",
+        bodyPreview: "Third grouped commit",
+        sha: "1111111111111111111111111111111111111111",
+        branchName: longBranch,
+      }),
+      branchCommit({
+        id: "cmt-grp-2",
+        author: "user-b",
+        authorName: "User B",
+        createdAt: "2026-04-27T12:02:00Z",
+        bodyPreview: "Second grouped commit",
+        sha: "2222222222222222222222222222222222222222",
+        branchName: longBranch,
+      }),
+      branchCommit({
+        id: "cmt-grp-3",
+        author: "user-b",
+        authorName: "User B",
+        createdAt: "2026-04-27T12:01:00Z",
+        bodyPreview: "First grouped commit",
+        sha: "3333333333333333333333333333333333333333",
+        branchName: longBranch,
+      }),
+    ]);
+
+    // 1. Narrow 280px threaded rail.
+    await page.addInitScript(() => {
+      localStorage.setItem("kenn-forge:groupingMode", "flat");
+      localStorage.setItem("kenn-forge-activity-pane-width", "280");
+    });
+    await page.goto("/?view=threaded&rollup_commits=1");
+
+    const prRow = page.locator(".item-row:not(.branch-activity-row)").first();
+    await prRow.click();
+    const view = page.locator(".threaded-view");
+    await expect.poll(async () => Math.round((await view.boundingBox())!.width)).toBe(280);
+    await page.evaluate(() => document.fonts.ready);
+
+    // PR number stays untruncated and its title cell stays one line.
+    const prTitleCell = (await prRow.locator(".cell--title").boundingBox())!;
+    expect(prTitleCell.height).toBeLessThanOrEqual(24);
+    expect(await prRow.locator(".item-ref").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect((await prRow.locator(".item-title").boundingBox())!.width).toBeGreaterThanOrEqual(80);
+
+    // Single commit row and grouped "3 commits" row both truncate the long branch and leave room for the summary.
+    const singleBranchRow = page.locator(".branch-activity-row", { hasText: commitTitle });
+    const groupedBranchRow = page.locator(".branch-activity-row", { hasText: "3 commits" });
+    for (const [label, branchRow, minTitleWidth, requireUntruncatedTitle] of [
+      ["threaded single commit", singleBranchRow, 70, false],
+      ["threaded grouped commits", groupedBranchRow, 50, true],
+    ] as const) {
+      await expect(branchRow, label).toBeVisible();
+      const cellBox = (await branchRow.locator(".cell--title").boundingBox())!;
+      const refBox = (await branchRow.locator(".item-ref").boundingBox())!;
+      const titleBox = (await branchRow.locator(".item-title").boundingBox())!;
+      expect(cellBox.height, label).toBeLessThanOrEqual(24);
+      expect(refBox.width, label).toBeGreaterThan(0);
+      expect(await branchRow.locator(".item-ref").evaluate((el) => el.scrollWidth > el.clientWidth), label).toBe(true);
+      expect(titleBox.width, label).toBeGreaterThanOrEqual(minTitleWidth);
+      expect(titleBox.x, label).toBeGreaterThanOrEqual(refBox.x + refBox.width + 4);
+      expect(titleBox.x + titleBox.width, label).toBeLessThanOrEqual(cellBox.x + cellBox.width + 1);
+      if (requireUntruncatedTitle) {
+        expect(await branchRow.locator(".item-title").evaluate((el) => el.scrollWidth <= el.clientWidth), label).toBe(
+          true,
+        );
+      }
+    }
+
+    // 2. Flat Activity table view with the same long branch name exceeding its title cell.
+    await page.goto("/?view=flat&rollup_commits=1");
+    await page.evaluate(() => document.fonts.ready);
+
+    const flatSingleRow = page.locator(".activity-row", { hasText: commitTitle });
+    const flatGroupedRow = page.locator(".activity-row.collapsed-row", { hasText: "3 commits" });
+    for (const [label, flatRow, minTitleWidth] of [
+      ["flat single commit", flatSingleRow, 80],
+      ["flat grouped commits", flatGroupedRow, 50],
+    ] as const) {
+      await expect(flatRow, label).toBeVisible();
+      const cellBox = (await flatRow.locator(".cell--title").boundingBox())!;
+      const refBox = (await flatRow.locator(".item-ref").boundingBox())!;
+      const titleBox = (await flatRow.locator(".item-title").boundingBox())!;
+      expect(cellBox.height, label).toBeLessThanOrEqual(24);
+      expect(await flatRow.locator(".item-ref").evaluate((el) => el.scrollWidth > el.clientWidth), label).toBe(true);
+      expect(titleBox.width, label).toBeGreaterThanOrEqual(minTitleWidth);
+      expect(titleBox.x + titleBox.width, label).toBeLessThanOrEqual(cellBox.x + cellBox.width + 1);
     }
   });
 

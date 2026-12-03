@@ -178,10 +178,18 @@
     flex-wrap: wrap;
   }
 
+  /* Short item numbers stay intact; long default-branch names ellipsize so the
+     commit SHA, commit title, or grouped commit count still gets space on the
+     same line. */
   .item-ref {
     font-size: var(--font-size-sm);
     color: var(--text-muted);
     flex-shrink: 0;
+    min-width: 0;
+    max-width: 45%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   /* The title and its labels share whatever the row's other parts leave. With no basis of

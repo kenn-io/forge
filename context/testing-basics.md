@@ -42,8 +42,12 @@ fixtures, or changing shell-script coverage.
   must not run a full `vp build` to trigger it (`frontend/scripts/generate-api-client.mjs`).
 - `make api-generate` skips a generator only when its inputs and output match the
   last run; list every input and output path (`scripts/cached-generate.sh`).
-- Run standalone analyzers such as NilAway as `go vet -vettool` so results cache per
-  package (`Makefile::nilaway`).
+- Run standalone analyzers such as NilAway as golangci-lint module plugins built into
+  `custom-gcl` (`.custom-gcl.yml`), each with its own config, such as
+  `.golangci.nilaway.yml`, so the normal lint stays fast. Do not use
+  `go vet -vettool`: a vet tool reads compiler export data with the go/types of the
+  Go that built it, so a toolchain mismatch fails every package. golangci-lint
+  caches per-package results in `GOLANGCI_LINT_CACHE`, which CI keeps between runs.
 - Pre-push frontend core checks skip full-project Effect diagnostics; explicit
   frontend checks and CI keep them (`Makefile::frontend-check-no-deps`).
 - `svelte-check` runs with `--tsgo`, which sees only Svelte types that ship

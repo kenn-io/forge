@@ -401,11 +401,13 @@ func (h *Handler) GetProviderService(ctx context.Context, id int64, involvesMe b
 func (h *Handler) overlayLocalWorkspaces(
 	ctx context.Context, worklist WorklistResponse,
 ) (WorklistResponse, error) {
+	// The index slices start non-nil so NilAway can prove the loops below,
+	// which range over each overlay result, never index a nil slice.
 	var (
 		pulls      []pullapi.MergeRequestResponse
-		pullIndex  []int
+		pullIndex  = []int{}
 		issues     []issueapi.IssueResponse
-		issueIndex []int
+		issueIndex = []int{}
 	)
 	for i, item := range worklist.Items {
 		switch {
@@ -420,8 +422,8 @@ func (h *Handler) overlayLocalWorkspaces(
 		if err != nil {
 			return WorklistResponse{}, err
 		}
-		for i, index := range pullIndex {
-			worklist.Items[index].Pull = &overlaid[i]
+		for i := range overlaid {
+			worklist.Items[pullIndex[i]].Pull = &overlaid[i]
 		}
 	}
 	if len(issues) > 0 {
@@ -429,8 +431,8 @@ func (h *Handler) overlayLocalWorkspaces(
 		if err != nil {
 			return WorklistResponse{}, err
 		}
-		for i, index := range issueIndex {
-			worklist.Items[index].Issue = &overlaid[i]
+		for i := range overlaid {
+			worklist.Items[issueIndex[i]].Issue = &overlaid[i]
 		}
 	}
 	return worklist, nil

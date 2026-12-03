@@ -316,7 +316,13 @@ jobs:
       fail-fast: false
       matrix:
         lane: ${{ fromJSON(github.event_name == 'merge_group' && '["frontend", "go-linux"]' || '["frontend", "go-linux", "go-windows"]') }}
+    env:
+      # The Makefile's default, set here so ./custom-gcl run outside make uses it too.
+      GOLANGCI_LINT_CACHE: ${{ github.workspace }}/.golangci-cache
     steps:
+      - id: lint-start
+        run: date -u +'date=%Y-%m-%d' >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
@@ -375,6 +381,20 @@ jobs:
         if: matrix.lane != 'frontend'
         run: make custom-gcl DOWNLOAD_RETRY="kit-retry 3 5"
 
+      # golangci-lint caches each package's lint and NilAway results here, so
+      # packages that did not change since main's last save are not re-analyzed.
+      - name: Restore golangci-lint cache
+        id: golangci-cache
+        if: matrix.lane != 'frontend'
+        uses: actions/cache/restore@v6.1.0
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          path: ${{ env.GOLANGCI_LINT_CACHE }}
+          key: golangci-${{ matrix.lane }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.custom-gcl.yml') }}-${{ steps.lint-start.outputs.date }}
+          restore-keys: |
+            golangci-${{ matrix.lane }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.custom-gcl.yml') }}-
+
       - name: Fetch Go checkers
         if: matrix.lane == 'go-linux'
         # Go's -n preparation fetches tool modules without running the checkers.
@@ -405,6 +425,15 @@ jobs:
       - name: Run NilAway
         if: matrix.lane == 'go-linux'
         run: make nilaway
+
+      - name: Save golangci-lint cache
+        if: github.ref == 'refs/heads/main' && matrix.lane != 'frontend' && steps.golangci-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        continue-on-error: true
+        timeout-minutes: 3
+        with:
+          path: ${{ env.GOLANGCI_LINT_CACHE }}
+          key: ${{ steps.golangci-cache.outputs.cache-primary-key }}
 
   test_go:
     name: Go tests (${{ matrix.shard }})

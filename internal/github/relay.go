@@ -98,7 +98,8 @@ func (s *Syncer) RunRelay(ctx context.Context, options RelayOptions) {
 	for ctx.Err() == nil {
 		stream, err := activityrelay.Open(ctx, options.Client, options.URL)
 		accepted := err == nil
-		if accepted {
+		// Test err itself: NilAway cannot see through accepted that stream is set.
+		if err == nil {
 			if warned && !announced {
 				slog.Info("relay subscription reconnected")
 				announced = true

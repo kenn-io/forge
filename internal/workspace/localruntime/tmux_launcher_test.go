@@ -1033,3 +1033,61 @@ exit 0
 	assert.NotContains(text, "allow-passthrough\x00on\x00")
 	assert.NotContains(text, "mouse\x00on\x00")
 }
+
+func TestTmuxLauncherMarksSessionBeforeAdoptingExisting(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake tmux fixture uses POSIX shell")
+	}
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+
+	dir := t.TempDir()
+	record := filepath.Join(dir, "tmux-record")
+	tmuxPath := filepath.Join(dir, "tmux")
+	require.NoError(os.WriteFile(tmuxPath, []byte("#!/bin/sh\n"+
+		"TMUX_RECORD="+shellquote.Join(record)+"\n"+
+		`printf '%s\n' "$1" >> "$TMUX_RECORD"
+case "$1" in
+  show-options)
+    printf '%s\n' 'kenn-forge:test-owner'
+    ;;
+esac
+exit 0
+`), 0o755))
+
+	var marked []string
+	var recordSizeAtMark int
+	launcher := tmuxLauncher{
+		EnvironmentDir: dir,
+		TmuxCommand:    []string{tmuxPath},
+		Session:        "kenn-forge-reused",
+		CWD:            dir,
+		Pane: tmuxPaneEnvironment{
+			paneCommand: "exec /bin/sh",
+			keys:        []string{"PATH"},
+			commandEnv:  os.Environ(),
+			clientEnv:   os.Environ(),
+		},
+		OwnerMarker: "kenn-forge:test-owner",
+		LaunchID:    "launch-reused",
+		OnBeforeCreate: func(sessionName string) {
+			marked = append(marked, sessionName)
+			data, _ := os.ReadFile(record)
+			recordSizeAtMark = len(data)
+		},
+	}
+
+	result, err := launcher.prepare(t.Context())
+	require.NoError(err)
+	assert.False(result.Created)
+	assert.Equal([]string{"kenn-forge-reused"}, marked)
+	assert.Zero(recordSizeAtMark, "OnBeforeCreate must mark the session before tmux adoption commands run")
+
+	raw, err := os.ReadFile(record)
+	require.NoError(err)
+	commands := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	assert.Contains(commands, "has-session")
+	assert.Contains(commands, "show-options")
+	assert.NotContains(commands, "new-session")
+}

@@ -157,8 +157,8 @@ type Options struct {
 	// cleanup can identify kenn-forge-owned runtime sessions that were created
 	// before their durable DB row was written.
 	TmuxOwnerMarker string
-	// OnBeforeCreateTmuxSession runs right before tmux new-session so startup
-	// orphan reaping skips sessions created by this daemon process.
+	// OnBeforeCreateTmuxSession runs before creating or adopting a tmux session
+	// so startup orphan reaping skips sessions launched or reused by this daemon.
 	OnBeforeCreateTmuxSession func(sessionName string)
 	// TmuxOptionsMu serializes tmux graphics and mouse option updates with
 	// workspace terminal setup and live settings changes.

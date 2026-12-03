@@ -204,6 +204,11 @@ func (l tmuxLauncher) prepare(ctx context.Context) (tmuxLaunchResult, error) {
 	if l.Session == "" {
 		return tmuxLaunchResult{}, errors.New("tmux session is empty")
 	}
+	// Mark before probing or creating so background startup orphan reaping
+	// skips both newly created sessions and surviving sessions adopted on retry.
+	if l.OnBeforeCreate != nil {
+		l.OnBeforeCreate(l.Session)
+	}
 	exists, err := l.sessionExists(ctx)
 	if err != nil {
 		return tmuxLaunchResult{}, err
@@ -222,9 +227,6 @@ func (l tmuxLauncher) prepare(ctx context.Context) (tmuxLaunchResult, error) {
 			cleanupEnvFile()
 		}
 	}()
-	if l.OnBeforeCreate != nil {
-		l.OnBeforeCreate(l.Session)
-	}
 	if err := l.run(ctx, l.newSessionCommand(paneCommand)); err != nil {
 		if retryErr := l.validateExistingAfterCreateRace(ctx); retryErr == nil {
 			return l.prepareExisting(ctx)

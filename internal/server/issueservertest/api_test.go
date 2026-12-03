@@ -499,7 +499,7 @@ func TestE2EGraphQLIssueSyncThroughAPI(t *testing.T) {
 	)
 }
 
-func TestE2ELargeRepoSkipsGraphQLAndUsesConditionalIssueDetail(t *testing.T) {
+func TestE2ELargeRepoSkipsGraphQLAndFetchesMissingIssueDetail(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)
 	assert := assert.New(t)
@@ -539,6 +539,7 @@ func TestE2ELargeRepoSkipsGraphQLAndUsesConditionalIssueDetail(t *testing.T) {
 		)
 	}
 
+	var detailCalls atomic.Int32
 	var conditionalCalls atomic.Int32
 	var graphQLIssueCalls atomic.Int32
 	mock := &serverfake.MockGH{
@@ -550,11 +551,14 @@ func TestE2ELargeRepoSkipsGraphQLAndUsesConditionalIssueDetail(t *testing.T) {
 		ListOpenIssuesFn: func(_ context.Context, _, _ string) ([]*gh.Issue, error) {
 			return openIssues, nil
 		},
-		GetIssueIfChangedFn: func(_ context.Context, _, _ string, number int, etag string) (*gh.Issue, string, bool, error) {
-			conditionalCalls.Add(1)
+		GetIssueFn: func(_ context.Context, _, _ string, number int) (*gh.Issue, error) {
+			detailCalls.Add(1)
 			require.Equal(1, number)
-			require.Equal(`"issue-etag-v1"`, etag)
-			return buildIssue(number, changedAt, "changed issue detail"), `"issue-etag-v2"`, false, nil
+			return buildIssue(number, changedAt, "changed issue detail"), nil
+		},
+		GetIssueIfChangedFn: func(_ context.Context, _, _ string, _ int, _ string) (*gh.Issue, string, bool, error) {
+			conditionalCalls.Add(1)
+			return nil, "", true, nil
 		},
 		ListIssueCommentsFn: func(_ context.Context, _, _ string, number int) ([]*gh.IssueComment, error) {
 			if number != 1 {
@@ -581,7 +585,7 @@ func TestE2ELargeRepoSkipsGraphQLAndUsesConditionalIssueDetail(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"errors":[{"message":"bulk issue fetch should be skipped"}]}`))
+		_, _ = w.Write([]byte(`{"data":{"repository":{"issue":{"timelineItems":{"nodes":[],"pageInfo":{"hasNextPage":false}}}}}}`))
 	}))
 	defer gqlSrv.Close()
 
@@ -637,8 +641,9 @@ func TestE2ELargeRepoSkipsGraphQLAndUsesConditionalIssueDetail(t *testing.T) {
 
 	assert.Zero(int(graphQLIssueCalls.Load()),
 		"large existing repo refresh should not bulk-fetch issues through GraphQL")
-	assert.Equal(int32(1), conditionalCalls.Load(),
-		"only the missing-detail issue should run a conditional detail fetch")
+	assert.Equal(int32(1), detailCalls.Load(),
+		"only the missing-detail issue should fetch full details")
+	assert.Zero(conditionalCalls.Load(), "missing details must bypass the saved ETag")
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/issues/gh/acme/widget/1", nil)
 	rr := httptest.NewRecorder()
@@ -658,7 +663,7 @@ func TestE2ELargeRepoSkipsGraphQLAndUsesConditionalIssueDetail(t *testing.T) {
 		"issue", 1,
 	)
 	require.NoError(err)
-	assert.Equal(`"issue-etag-v2"`, etag)
+	assert.Equal(`"issue-etag-v1"`, etag)
 }
 
 // TestE2EGraphQLIssueSyncTrustsTotalCount pre-seeds an issue with a

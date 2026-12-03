@@ -19,8 +19,6 @@ workflows:
         - 'step-security/paths-filter@v4.0.3'
         - 'step-security/setup-buildx-action@v4.4.1'
         - 'voidzero-dev/setup-vp@v1.22.0'
-    '.github/workflows/delete-waiting-runs.yml':
-        - 'kenn-io/actions@main'
     '.github/workflows/deploy-docs.yml':
         - 'actions/checkout@v7.0.1'
         - 'step-security/setup-bun@v2.1.3'

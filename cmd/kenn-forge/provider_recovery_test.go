@@ -478,6 +478,8 @@ func TestValidateGitHubAccountChecksRunningIdentity(t *testing.T) {
 			require.Equal(t, "example-token", token)
 			if tc.wantError {
 				require.ErrorContains(t, err, "different GitHub account")
+				require.ErrorContains(t, err, "did not save")
+				require.ErrorContains(t, err, "before restarting")
 			} else {
 				require.NoError(t, err)
 			}

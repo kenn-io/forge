@@ -25,14 +25,16 @@
 </script>
 
 <div class="accounts">
-  {#each accounts as account (`${account.kind}/${account.host}`)}
-    {@const isUpdating = updating?.kind === account.kind && updating.host === account.host}
-    <div class="account"><strong>{repoImportProvider(account.kind).label}</strong><span class="host">{account.host}</span><span class:ready={account.ready} class="status">{account.ready ? "Ready" : account.reason || "Needs attention"}</span>
-      {#if !hub && !isUpdating && (["gitlab", "forgejo", "gitea"].includes(account.kind) || (account.kind === "github" && account.host === "github.com"))}
-        <div class="account-action"><Button onclick={() => { adding = false; updating = account; }}>{account.credential ? "Replace token" : "Connect"}</Button></div>
-      {/if}
-    </div>
-  {/each}
+  <div class="account-list">
+    {#each accounts as account (`${account.kind}/${account.host}`)}
+      {@const isUpdating = updating?.kind === account.kind && updating.host === account.host}
+      <div class="account"><strong>{repoImportProvider(account.kind).label}</strong><span class="host">{account.host}</span><span class:ready={account.ready} class="status">{account.ready ? "Ready" : account.reason || "Needs attention"}</span>
+        {#if !hub && !isUpdating && (["gitlab", "forgejo", "gitea"].includes(account.kind) || (account.kind === "github" && account.host === "github.com"))}
+          <div class="account-action"><Button onclick={() => { adding = false; updating = account; }}>{account.credential ? "Replace token" : "Connect"}</Button></div>
+        {/if}
+      </div>
+    {/each}
+  </div>
   {#if restartRequired}<p>Restart Forge to use this token.</p>{/if}
   {#if error}<p role="alert">{error}</p>{/if}
   {#if hub}
@@ -55,7 +57,10 @@
 
 <style>
   .accounts { display: grid; justify-items: start; width: 100%; gap: var(--space-4); }
+  .account-list { width: 100%; }
   .account { display: grid; width: 100%; min-height: calc(28px + 2 * var(--space-3) + 1px); grid-template-columns: minmax(6rem, 1fr) minmax(0, 2fr) minmax(0, 1fr) 8rem; gap: var(--space-3); align-items: center; padding-block: var(--space-3); border-bottom: 1px solid var(--border-muted); }
+  /* Cancel the section's top padding so the first row sits as evenly between its dividers as the rest. */
+  .account:first-child { margin-top: calc(-1 * var(--space-6)); }
   .account span { color: var(--text-muted); }
   .account .status { color: var(--accent-amber); }
   .account .ready { color: var(--accent-green); }

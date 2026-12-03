@@ -74,7 +74,7 @@ func (h *Handler) list(context.Context, *struct{}) (*listOutput, error) {
 func (h *Handler) connect(ctx context.Context, input *connectInput) (*connectOutput, error) {
 	kind := strings.ToLower(strings.TrimSpace(input.Body.Kind))
 	host := strings.TrimSpace(input.Body.Host)
-	if host == "" || strings.Contains(host, "://") || strings.Contains(host, "/") {
+	if host == "" || strings.Contains(host, "/") {
 		return nil, httpapi.Validation("body.host", "Enter a hostname and optional port without a scheme or path")
 	}
 	host, err := config.NormalizePlatformHost(kind, host)

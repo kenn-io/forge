@@ -58,8 +58,6 @@ func (s *Server) buildLocalSettingsResponse(
 	tmuxCommand := s.cfg.TmuxCommand()
 	notificationSettings := spokeapi.NotificationsSettingsResponse{Mode: s.cfg.Notifications.Mode(), RestartRequired: s.cfg.NotificationPollingEnabled() != s.bootCfgSnapshot.NotificationPollingEnabled || s.cfg.Notifications.SyncInterval != s.bootCfgSnapshot.NotificationSyncInterval}
 	fleetSettings := s.settingsapi.BuildFleetSettingsResponseLocked()
-	bootMCP := s.bootCfgSnapshot.MCP
-	bootRequireAuth := s.bootCfgSnapshot.RequireAuth
 	s.cfgMu.Unlock()
 	launchTargets := localruntime.ResolveLaunchTargets(agents, tmuxCommand, nil)
 	if launchTargets == nil {
@@ -130,9 +128,9 @@ func (s *Server) buildLocalSettingsResponse(
 			Enabled:            mcpEnabled,
 			Port:               mcp.Port,
 			DiffCacheMB:        mcp.DiffCacheMB,
-			RestartRequired:    !reflect.DeepEqual(mcp, bootMCP) || mcpURL != s.options.MCPURL,
+			RestartRequired:    !reflect.DeepEqual(mcp, s.bootCfgSnapshot.MCP) || mcpURL != s.options.MCPURL,
 			ActiveURL:          s.options.MCPURL,
-			ActiveRequiresAuth: bootRequireAuth,
+			ActiveRequiresAuth: s.bootCfgSnapshot.RequireAuth,
 		},
 		Roborev: spokeapi.RoborevSettingsResponse{
 			InitManagedClones: roborev.InitManagedClones,

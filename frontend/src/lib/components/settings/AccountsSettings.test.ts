@@ -7,7 +7,8 @@ import {
   startGithubDevice,
 } from "../../api/generated/accounts/accounts.js";
 import { navigateToURL } from "../../utils/pageNavigation.js";
-import AccountsSettings from "./AccountsSettingsTestHarness.svelte";
+import AccountsSettings from "./AccountsSettings.svelte";
+import SettingsRuntimeHarness from "./SettingsRuntimeHarness.svelte";
 
 vi.mock("../../api/generated/accounts/accounts.js", () => ({
   listAccounts: vi.fn(),
@@ -31,6 +32,10 @@ function stubBrowserLogin(response: () => Response): { path: string; body: unkno
   return requests;
 }
 
+function renderAccounts(componentProps: Record<string, unknown> = {}): void {
+  render(SettingsRuntimeHarness, { props: { component: AccountsSettings, componentProps } });
+}
+
 describe("AccountsSettings", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -52,7 +57,7 @@ describe("AccountsSettings", () => {
     const requests = stubBrowserLogin(() =>
       Response.json({ url: `${hubAccounts}&login_ticket=ticket-1`, expires_at: "2026-12-02T12:01:00Z" }),
     );
-    render(AccountsSettings, { props: { hub } });
+    renderAccounts({ hub });
     expect(await screen.findByText("code.example.org")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Add account" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
@@ -85,7 +90,7 @@ describe("AccountsSettings", () => {
         ready: true,
         restartRequired: false,
       });
-    render(AccountsSettings);
+    renderAccounts();
     expect(await screen.findByText("code.example.org")).toBeTruthy();
     expect(screen.getAllByText("Ready").length).toBeGreaterThan(0);
     await fireEvent.click(screen.getByRole("button", { name: "Add account" }));
@@ -110,7 +115,7 @@ describe("AccountsSettings", () => {
       ],
       githubSignIn: false,
     });
-    render(AccountsSettings);
+    renderAccounts();
     await fireEvent.click(await screen.findByRole("button", { name: "Add account" }));
     await fireEvent.click(screen.getByRole("combobox"));
     await fireEvent.click(screen.getByRole("option", { name: "Forgejo" }));
@@ -122,7 +127,8 @@ describe("AccountsSettings", () => {
   });
 
   it("replaces the stored GitHub token and refreshes the account", async () => {
-    const kind = "github", host = "github.com";
+    const kind = "github",
+      host = "github.com";
     vi.mocked(listAccounts)
       .mockResolvedValueOnce({
         accounts: [{ kind, host, ready: false, credential: true, reason: "token rejected" }],
@@ -133,14 +139,12 @@ describe("AccountsSettings", () => {
         githubSignIn: true,
       });
     vi.mocked(connectAccount).mockResolvedValue({ kind, host, login: "user", ready: true, restartRequired: false });
-    render(AccountsSettings);
+    renderAccounts();
     expect(await screen.findByText("token rejected")).toBeTruthy();
     await fireEvent.click(screen.getByRole("button", { name: "Replace token" }));
     await fireEvent.click(screen.getByRole("button", { name: "Use a token instead" }));
-    const hostInput = screen.getByLabelText("Host") as HTMLInputElement;
-    expect(hostInput.value).toBe(host);
-    expect(hostInput.readOnly).toBe(true);
-    expect(hostInput.disabled).toBe(false);
+    expect(screen.queryByRole("textbox", { name: "Host" })).toBeNull();
+    expect(screen.getByRole("group", { name: "Host" }).textContent).toContain(host);
     await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "new-token" } });
     await fireEvent.click(screen.getByRole("button", { name: "Save token" }));
     expect(await screen.findByText("Ready")).toBeTruthy();

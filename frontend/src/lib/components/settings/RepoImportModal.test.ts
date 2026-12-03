@@ -31,7 +31,17 @@ vi.mock("../../api/generated/index.js", async (importOriginal) => {
     ...actual,
     RepositoriesService: {
       ...actual.RepositoriesService,
-      previewRepos: ({ owner, pattern, provider, host }: { owner: string; pattern: string; provider: string; host?: string }) => preview(owner, pattern, { provider, host }),
+      previewRepos: ({
+        owner,
+        pattern,
+        provider,
+        host,
+      }: {
+        owner: string;
+        pattern: string;
+        provider: string;
+        host?: string;
+      }) => preview(owner, pattern, { provider, host }),
       bulkAddRepos: ({ repos }: { repos: unknown[] }) => bulk(repos),
     },
   };
@@ -111,8 +121,12 @@ describe("RepoImportModal", () => {
 
   async function previewMissingCredential(hub?: { node_id: string; base_url: string }) {
     const problem = {
-      type: "about:blank", title: "Bad Request", status: 400, code: "missingCredential",
-      detail: "No credential", details: { provider: "forgejo", platformHost: "code.example.org" },
+      type: "about:blank",
+      title: "Bad Request",
+      status: 400,
+      code: "missingCredential",
+      detail: "No credential",
+      details: { provider: "forgejo", platformHost: "code.example.org" },
     };
     preview.mockRejectedValueOnce(new GeneratedProblemResponse(problem, Response.json(problem, { status: 400 })));
     renderRepoImportModal({ open: true, onClose: vi.fn(), onImported: vi.fn(), ...(hub ? { hub } : {}) });
@@ -128,13 +142,19 @@ describe("RepoImportModal", () => {
     const connect = await screen.findByRole("button", { name: "Connect Forgejo" });
     expect(screen.getByRole("alert").contains(connect)).toBe(true);
     await fireEvent.click(connect);
-    expect((screen.getAllByLabelText("Host")[1] as HTMLInputElement).value).toBe("code.example.org");
+    expect(screen.getByRole("group", { name: "Host" }).textContent).toContain("code.example.org");
     await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "example-token" } });
     await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
   }
 
   it("keeps restart guidance after connecting a missing credential", async () => {
-    vi.mocked(connectAccount).mockResolvedValueOnce({ kind: "forgejo", host: "code.example.org", login: "user", ready: false, restartRequired: true });
+    vi.mocked(connectAccount).mockResolvedValueOnce({
+      kind: "forgejo",
+      host: "code.example.org",
+      login: "user",
+      ready: false,
+      restartRequired: true,
+    });
     await previewMissingCredential();
     await connectMissingCredential();
     expect(await screen.findByText("Token saved. Restart Forge to use it.")).toBeTruthy();
@@ -142,7 +162,13 @@ describe("RepoImportModal", () => {
   });
 
   it("retries preview after connecting a missing credential", async () => {
-    vi.mocked(connectAccount).mockResolvedValueOnce({ kind: "forgejo", host: "code.example.org", login: "user", ready: true, restartRequired: false });
+    vi.mocked(connectAccount).mockResolvedValueOnce({
+      kind: "forgejo",
+      host: "code.example.org",
+      login: "user",
+      ready: true,
+      restartRequired: false,
+    });
     await previewMissingCredential();
     preview.mockResolvedValueOnce({ repos: [] });
     await connectMissingCredential();
@@ -365,7 +391,13 @@ describe("RepoImportModal", () => {
       pattern: "*",
       repos: rows,
     });
-    const problem = { type: "about:blank", title: "Bad Gateway", status: 502, code: "upstreamError", detail: "GitHub API error: boom" };
+    const problem = {
+      type: "about:blank",
+      title: "Bad Gateway",
+      status: 502,
+      code: "upstreamError",
+      detail: "GitHub API error: boom",
+    };
     preview.mockRejectedValueOnce(new GeneratedProblemResponse(problem, Response.json(problem, { status: 502 })));
     renderRepoImportModal({ open: true, onClose: vi.fn(), onImported: vi.fn() });
 

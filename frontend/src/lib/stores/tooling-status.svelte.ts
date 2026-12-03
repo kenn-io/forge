@@ -11,7 +11,6 @@ let fetched = $state.raw<ToolingStatusValue | undefined>(undefined);
 export const refreshToolingStatus = Effect.gen(function* () {
   const workflow = yield* ToolingStatusWorkflow;
   const status = yield* workflow.refresh;
-  yield* nextMicrotask;
   yield* Effect.sync(() => {
     fetched = status;
   });

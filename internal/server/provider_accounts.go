@@ -77,7 +77,7 @@ func (s *Server) hasPersonalCredential(key tokenauth.Key) bool {
 }
 
 func (s *Server) hasGitHubReadiness(host tokenauth.Key) bool {
-	if s.tokenSources == nil || host.Platform != string(platform.KindGitHub) {
+	if host.Platform != string(platform.KindGitHub) {
 		return false
 	}
 	return slices.ContainsFunc(s.tokenSources.Keys(), func(key tokenauth.Key) bool {

@@ -26,6 +26,7 @@
   let controller: AbortController | undefined;
   const defaultHost = $derived(repoImportProvider(provider).defaultHost);
   const hostHint = $derived(existingHosts.some((h) => h.toLowerCase() === defaultHost.toLowerCase()) ? "git.example.com" : defaultHost);
+  const hostLabelId = $props.id();
   const showBrowser = $derived(provider === "github" && githubSignIn && !tokenForm);
 
   function stop(): void {
@@ -97,7 +98,11 @@
     <div class="actions"><Button onclick={cancel}>Cancel</Button><Button onclick={useToken}>Use a token instead</Button></div>
   {:else}
     <div class="fields">
-      <label>Host <TextInput block bind:value={host} readonly={fixedHost} disabled={busy || (!fixedHost && provider === "github")} placeholder={hostHint} /></label>
+      {#if fixedHost}
+        <div class="field" role="group" aria-labelledby={hostLabelId}><span id={hostLabelId}>Host</span><span class="host">{host}</span></div>
+      {:else}
+        <label>Host <TextInput block bind:value={host} disabled={busy || provider === "github"} placeholder={hostHint} /></label>
+      {/if}
       <label>Token <TextInput block type="password" bind:value={token} disabled={busy} /></label>
       <Button disabled={busy || !host || !token} onclick={connect}>{#if busy}<Spinner size={13} />{/if} {submitLabel}</Button>
       {#if onCancel}<Button onclick={cancel}>Cancel</Button>{/if}
@@ -111,7 +116,8 @@
   .fields, .code, .actions { display: flex; gap: var(--space-3); }
   .fields { align-items: end; }
   .code { align-items: center; }
-  label { display: grid; gap: var(--space-1); flex: 1; }
+  label, .field { display: grid; gap: var(--space-1); flex: 1; }
+  .host { display: flex; align-items: center; min-height: 28px; color: var(--text-muted); overflow-wrap: anywhere; }
   code { font-size: var(--font-size-lg); }
   .error { color: var(--accent-red); margin: 0; }
   @media (max-width: 640px) { .fields { align-items: stretch; flex-direction: column; } }

@@ -194,7 +194,7 @@ func (r *providerHostRecovery) validateGitHubAccount(ctx context.Context, host, 
 		route := r.git.githubRoutes[tokenauth.Key{Platform: "github", Host: host}]
 		r.git.routesMu.RUnlock()
 		if route.identityBound && route.writeIdentity.Principal != "" && route.writeIdentity != identity.Key {
-			return "", httpapi.Conflict(httpapi.CodeConflict, "This token belongs to a different GitHub account. Restart Forge before connecting it.", nil)
+			return "", httpapi.Conflict(httpapi.CodeConflict, "This token belongs to a different GitHub account, so Forge did not save it. To switch accounts, update the GitHub credential Forge uses at startup before restarting.", nil)
 		}
 	}
 	return identity.Login, err

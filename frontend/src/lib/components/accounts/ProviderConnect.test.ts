@@ -88,7 +88,10 @@ describe("ProviderConnect", () => {
     expect(onConnected).not.toHaveBeenCalled();
   });
 
-  it.each([{ name: "Cancel", cancelCalls: 1, tokenVisible: false }, { name: "Use a token instead", cancelCalls: 0, tokenVisible: true }])("aborts the pending sign-in on $name", async ({ name, cancelCalls, tokenVisible }) => {
+  it.each([
+    { name: "Cancel", cancelCalls: 1, tokenVisible: false },
+    { name: "Use a token instead", cancelCalls: 0, tokenVisible: true },
+  ])("aborts the pending sign-in on $name", async ({ name, cancelCalls, tokenVisible }) => {
     let signal: AbortSignal | null | undefined;
     vi.mocked(startGithubDevice).mockResolvedValue(device);
     vi.mocked(exchangeGithubDevice).mockImplementation((_body, options) => {

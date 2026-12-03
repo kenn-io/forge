@@ -360,11 +360,7 @@ func (s *Handlers) TriggerSync(
 		}
 		for _, repo := range repos {
 			if (*s.Syncer).IsProviderHostStarting(repo.Platform, repo.PlatformHost) {
-				host := repo.PlatformHost
-				if host == "" {
-					host = platform.DefaultGitHubHost
-				}
-				return nil, httpapi.ServiceUnavailable(host + " is still starting. Try syncing again in a moment.")
+				return nil, httpapi.ServiceUnavailable(repo.Identity().PlatformHost + " is still starting. Try syncing again in a moment.")
 			}
 		}
 		if !(*s.Syncer).TriggerRunForRepos(context.WithoutCancel(ctx), repos) {

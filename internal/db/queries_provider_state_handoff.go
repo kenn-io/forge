@@ -234,14 +234,12 @@ func (d *DB) listReviewDraftStateForHandoff(
 			&draft.id, &provider, &host, keyID, keyUUID, &owner, &name,
 			&draft.payload.PullNumber, &draft.payload.Body, &draft.payload.Action,
 		); err != nil {
-			_ = rows.Close()
 			return nil, err
 		}
 		draft.payload.Repository = providerStateRepositoryFromRow(provider, host, repoKey, owner, name)
 		drafts = append(drafts, draft)
 	}
 	if err := rows.Err(); err != nil {
-		_ = rows.Close()
 		return nil, err
 	}
 	// Close the draft cursor before loading comments so this query never holds

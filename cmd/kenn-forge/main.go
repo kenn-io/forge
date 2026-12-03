@@ -1169,16 +1169,6 @@ func startProviderPlaneBackground(
 	hostRecovery.restartRequired = func(current *config.Config, kind platform.Kind, host string) bool {
 		return srv.ProviderHostRestartRequired(current, string(kind), host)
 	}
-	triggerStartupNotifications := func(kind platform.Kind, host string) {
-		if !syncer.AutomaticSyncEnabled() || !syncer.NotificationSyncEnabled() {
-			return
-		}
-		backgroundLoops.start(func(notifCtx context.Context) {
-			if err := syncer.TriggerStartupNotificationSync(notifCtx); err != nil && notifCtx.Err() == nil {
-				slog.Warn("startup provider notification sync failed", "platform", kind, "host", host, "err", err)
-			}
-		})
-	}
 	hostRecovery.onStarted = func(runCtx context.Context, kind platform.Kind, host string) {
 		// Mark this host ready for live repository discovery before clearing
 		// the syncer's Starting gate, so wildcard and pinned-ID entries expand
@@ -1195,7 +1185,11 @@ func startProviderPlaneBackground(
 		if !ensureSyncerStarted(kind, host) {
 			syncer.OnStartupHostReady(runCtx, kind, host)
 		}
-		triggerStartupNotifications(kind, host)
+		backgroundLoops.start(func(notifCtx context.Context) {
+			if err := syncer.TriggerStartupNotificationSync(notifCtx); err != nil && notifCtx.Err() == nil {
+				slog.Warn("startup provider notification sync failed", "platform", kind, "host", host, "err", err)
+			}
+		})
 	}
 
 	attemptDone := make(chan struct{}, len(pendingHosts))

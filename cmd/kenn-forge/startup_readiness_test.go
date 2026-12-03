@@ -1007,10 +1007,19 @@ func TestActiveSpokeRevokedWhileOfflineDeactivatesAndReenrollsSameStart(t *testi
 			require.NoError(err)
 			require.True(initialResult.Active())
 
-			// While the spoke is offline, the hub revokes its enrollment.
+			// While the spoke is offline, the hub revokes its enrollment and removes
+			// its fleet.members entry before we re-declare it with a rotated secret.
 			undeclareAllSpokes(t, hub)
 			require.Eventually(func() bool {
-				return len(liveEnrollmentsAt(hub.enrollments, spoke.url)) == 0
+				if len(liveEnrollmentsAt(hub.enrollments, spoke.url)) != 0 {
+					return false
+				}
+				var membersCount int
+				_ = hub.server.WithConfig(t.Context(), func(current *config.Config) error {
+					membersCount = len(current.Fleet.Members)
+					return nil
+				})
+				return membersCount == 0
 			}, 5*time.Second, 25*time.Millisecond)
 
 			if rotateSecret {

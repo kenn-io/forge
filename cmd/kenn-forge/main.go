@@ -1369,7 +1369,7 @@ func resolveProviderRepos(
 ) []ghclient.RepoRef {
 	set := ghclient.NewExpandedRepoSet()
 	for _, raw := range cfg.Repos {
-		resolveCtx := ghclient.WithBackgroundDiscovery(ctx)
+		resolveCtx := ctx
 		if raw.PlatformOrDefault() == string(platform.KindGitHub) &&
 			cfg.ResolveGitHubArchiveTokenSource(raw).Key.Host != "" {
 			// A repository with no ordinary PAT may still be discoverable
@@ -1387,7 +1387,7 @@ func resolveProviderRepos(
 		if cfg.AirplaneMode || err != nil {
 			if err != nil {
 				var providerErr *platform.Error
-				if raw.HasNameGlob() && pauseUntil != nil && errors.Is(err, platform.ErrBackgroundPaused) && errors.As(err, &providerErr) && providerErr.ResetAt != nil && (pauseUntil.IsZero() || providerErr.ResetAt.Before(*pauseUntil)) {
+				if raw.HasNameGlob() && errors.Is(err, platform.ErrBackgroundPaused) && errors.As(err, &providerErr) && providerErr.ResetAt != nil && (pauseUntil.IsZero() || providerErr.ResetAt.Before(*pauseUntil)) {
 					*pauseUntil = *providerErr.ResetAt
 				}
 				slog.Warn("resolve configured repo", "err", err)

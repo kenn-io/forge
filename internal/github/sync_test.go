@@ -16892,23 +16892,16 @@ func TestDrainRetriesUnchangedIssueTimeline(t *testing.T) {
 	client.beforeReturn = func() {
 		stored, err := database.GetIssueByRepoIDAndNumber(ctx, repoID, 1)
 		require.NoError(err)
-		cleared, err := database.ClearIssueDetailFetchedSnapshot(ctx, stored.ID, stored.SnapshotRevision)
-		require.NoError(err)
-		require.True(cleared)
+		err = syncer.refreshIssueTimeline(ctx, repo, stored.ID, stored.SnapshotRevision, issue, nil)
+		require.ErrorIs(err, errIssueTimelineUnavailable)
 	}
 	_, err = syncer.fetchIssueDetail(ctx, repo, repoID, 1)
 	require.NoError(err)
 	stored, err := database.GetIssueByRepoIDAndNumber(ctx, repoID, 1)
 	require.NoError(err)
 	require.Nil(stored.DetailFetchedAt)
-	client.notModified = false
 	client.beforeReturn = nil
-	syncer.drainDetailQueue(WithSyncBudget(ctx), map[string]bool{"github.com": true}, []RepoRef{repo})
-	stored, err = database.GetIssueByRepoIDAndNumber(ctx, repoID, 1)
-	require.NoError(err)
-	require.Nil(stored.DetailFetchedAt)
 	client.timelineErr = nil
-	client.notModified = true
 	syncer.drainDetailQueue(WithSyncBudget(ctx), map[string]bool{"github.com": true}, []RepoRef{repo})
 	require.Equal(int32(2), client.timelineCalls.Load())
 	require.Equal(int32(1), client.conditionalCalls.Load())

@@ -171,7 +171,8 @@ describe("RepoImportModal", () => {
     await fireEvent.click(connect);
     const host = screen.getAllByLabelText("Host")[1] as HTMLInputElement;
     expect(host.value).toBe("code.example.org");
-    expect(host.disabled).toBe(true);
+    expect(host.disabled).toBe(false);
+    expect(host.readOnly).toBe(true);
     await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "example-token" } });
     await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
     if (restartRequired) {

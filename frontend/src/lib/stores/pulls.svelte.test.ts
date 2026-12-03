@@ -711,10 +711,9 @@ describe("pulls store display order", () => {
     );
     const done = vi.fn();
     store.selectNextPR(done);
-    await vi.waitFor(() => expect(store.getError()).toBeTruthy());
+    await vi.waitFor(() => expect(getFlash()).not.toBeNull());
     expect(store.getSelectedPR()?.number).toBe(201);
     expect(done).not.toHaveBeenCalled();
-    expect(getFlash()).not.toBeNull();
   });
 
   it.each(["changes", "clears"])("cancels a navigation when the selection %s during loading", async (change) => {

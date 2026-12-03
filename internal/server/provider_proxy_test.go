@@ -50,6 +50,44 @@ type providerPlaneClientFunc func(
 	context.Context, federationauth.Scope, *http.Request,
 ) (*http.Response, error)
 
+func TestHubListPullsPagesLargeResponses(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	var offsets []int
+	source := &spokeapi.HubProviderSource{Client: providerPlaneClientFunc(func(_ context.Context, _ federationauth.Scope, request *http.Request) (*http.Response, error) {
+		query := request.URL.Query()
+		assert.Equal(t, "closed", query.Get("state"))
+		assert.Equal(t, "acme/api", query.Get("repo"))
+		limit, err := strconv.Atoi(query.Get("limit"))
+		require.NoError(t, err)
+		offset, err := strconv.Atoi(query.Get("offset"))
+		require.NoError(t, err)
+		offsets = append(offsets, offset)
+		if limit > 200 {
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(io.LimitReader(strings.NewReader(strings.Repeat(" ", 32<<20+1)), 32<<20+1))}, nil
+		}
+		var rows []map[string]int
+		for i := offset; i < min(offset+limit, 450); i++ {
+			rows = append(rows, map[string]int{"Number": i + 1})
+		}
+		body, err := json.Marshal(rows)
+		require.NoError(t, err)
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(body))}, nil
+	})}
+	rows, err := source.ListPulls(t.Context(), pullapi.ListQuery{Repo: "acme/api", State: "closed", Limit: 400, Offset: 10})
+	require.NoError(t, err)
+	require.Len(t, rows, 400)
+	assert.Equal(t, 11, rows[0].Number)
+	assert.Equal(t, 410, rows[399].Number)
+	assert.Equal(t, []int{10, 210}, offsets)
+
+	offsets = nil
+	rows, err = source.ListPulls(t.Context(), pullapi.ListQuery{Repo: "acme/api", State: "closed", Offset: 10})
+	require.NoError(t, err)
+	require.Len(t, rows, 440)
+	assert.Equal(t, 450, rows[439].Number)
+	assert.Equal(t, []int{10, 210, 410}, offsets)
+}
+
 func (f providerPlaneClientFunc) Do(
 	ctx context.Context, scope federationauth.Scope, request *http.Request,
 ) (*http.Response, error) {

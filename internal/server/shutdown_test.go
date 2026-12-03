@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"sync"
@@ -10,10 +11,14 @@ import (
 	"testing"
 	"time"
 
+	gh "github.com/google/go-github/v93/github"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/federationauth"
 	"go.kenn.io/forge/internal/providerplane"
+	"go.kenn.io/forge/internal/server/httpapi"
+	"go.kenn.io/forge/internal/server/providerapi"
 	serverfake "go.kenn.io/forge/internal/testutil/serverfake"
 )
 
@@ -454,5 +459,199 @@ func TestServerShutdownStopsPullBeforeHTTPDrainAndRetriesDependencyWait(t *testi
 		require.ErrorIs(err, http.ErrServerClosed)
 	case <-time.After(time.Second):
 		require.FailNow("Serve did not return after Shutdown")
+	}
+}
+
+// serveBlockingHandler serves srv with handler and returns the listener
+// address and the Serve result channel.
+func serveBlockingHandler(t *testing.T, srv *Server, handler http.HandlerFunc) (string, chan error) {
+	t.Helper()
+	srv.handler = handler
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- srv.Serve(ln) }()
+	return ln.Addr().String(), serveErr
+}
+
+// sendRequest issues method with header to addr and reports the response
+// status, or 0 when the request failed.
+func sendRequest(t *testing.T, method, addr string, header http.Header) chan int {
+	t.Helper()
+	status := make(chan int, 1)
+	req, err := http.NewRequestWithContext(t.Context(), method, "http://"+addr+"/slow", nil)
+	require.NoError(t, err)
+	maps.Copy(req.Header, header)
+	transport := &http.Transport{}
+	t.Cleanup(transport.CloseIdleConnections)
+	go func() {
+		resp, err := (&http.Client{Transport: transport}).Do(req)
+		if err != nil {
+			status <- 0
+			return
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		status <- resp.StatusCode
+	}()
+	return status
+}
+
+func TestServerShutdownCancelsInFlightRead(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		t.Run(method, func(t *testing.T) {
+			serverfake.RunParallelServerTest(t)
+			srv, _, _ := setupTestServer(t)
+			started := make(chan struct{})
+			release := make(chan struct{})
+			t.Cleanup(func() { close(release) })
+			addr, serveErr := serveBlockingHandler(t, srv, func(w http.ResponseWriter, r *http.Request) {
+				close(started)
+				select {
+				case <-r.Context().Done():
+					// A provider call cut short fails as an upstream error.
+					w.WriteHeader(http.StatusBadGateway)
+				case <-release:
+					w.WriteHeader(http.StatusOK)
+				}
+			})
+			status := sendRequest(t, method, addr, nil)
+			<-started
+
+			requireShutdownWithin(t, srv, serveErr)
+			// The client hears that Forge is stopping, not the handler's
+			// error for its own cancellation.
+			require.Equal(t, http.StatusServiceUnavailable, <-status)
+		})
+	}
+}
+
+func TestServerKeepsReadErrorsWhileRunning(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	srv, _, _ := setupTestServer(t)
+	addr, serveErr := serveBlockingHandler(t, srv, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+	})
+
+	require.Equal(t, http.StatusBadGateway, <-sendRequest(t, http.MethodGet, addr, nil))
+	requireShutdownWithin(t, srv, serveErr)
+}
+
+func TestServerShutdownLetsRequestsThatMustFinishRun(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	tests := []struct {
+		name   string
+		method string
+		header http.Header
+	}{
+		{name: "write", method: http.MethodPost},
+		{
+			name: "websocket upgrade", method: http.MethodGet,
+			header: http.Header{"Connection": {"Upgrade"}, "Upgrade": {"websocket"}},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			serverfake.RunParallelServerTest(t)
+			require := require.New(t)
+			srv, _, _ := setupTestServer(t)
+			readStarted := make(chan struct{})
+			readCanceled := make(chan struct{})
+			keptCtx := make(chan context.Context, 1)
+			releaseKept := make(chan struct{})
+			finishKept := sync.OnceFunc(func() { close(releaseKept) })
+			t.Cleanup(finishKept)
+			addr, serveErr := serveBlockingHandler(t, srv, func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet && r.Header.Get("Upgrade") == "" {
+					close(readStarted)
+					<-r.Context().Done()
+					close(readCanceled)
+					return
+				}
+				keptCtx <- r.Context()
+				<-releaseKept
+				if r.Context().Err() != nil {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
+				w.WriteHeader(http.StatusOK)
+			})
+			readStatus := sendRequest(t, http.MethodGet, addr, nil)
+			keptStatus := sendRequest(t, test.method, addr, test.header)
+			ctx := <-keptCtx
+			<-readStarted
+
+			shutdownErr := make(chan error, 1)
+			go func() {
+				shutdownCtx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+				defer cancel()
+				shutdownErr <- srv.Shutdown(shutdownCtx)
+			}()
+			// The read ending proves shutdown has started.
+			select {
+			case <-readCanceled:
+			case err := <-shutdownErr:
+				require.FailNow("shutdown returned before canceling the in-flight read", "err: %v", err)
+			}
+			// Cancellation fires on its own goroutine; give a wrongly bound
+			// request the same chance to end before checking it did not.
+			require.Never(func() bool { return ctx.Err() != nil }, 50*time.Millisecond, time.Millisecond,
+				"shutdown canceled a request that must finish")
+			finishKept()
+
+			require.NoError(<-shutdownErr)
+			require.ErrorIs(<-serveErr, http.ErrServerClosed)
+			require.Equal(http.StatusOK, <-keptStatus)
+			<-readStatus
+		})
+	}
+}
+
+func TestServerShutdownEndsLaunchSpecRefresh(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	fetchStarted := make(chan struct{})
+	markStarted := sync.OnceFunc(func() { close(fetchStarted) })
+	stalledFetch := func(ctx context.Context) error {
+		markStarted()
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	srv, _, _ := setupTestServerWithMock(t, &serverfake.MockGH{
+		GetPullRequestFn: func(ctx context.Context, _, _ string, _ int) (*gh.PullRequest, error) {
+			return nil, stalledFetch(ctx)
+		},
+		GetPullRequestIfChangedFn: func(ctx context.Context, _, _ string, _ int, _ string) (*gh.PullRequest, string, bool, error) {
+			return nil, "", false, stalledFetch(ctx)
+		},
+	})
+	refreshErr := make(chan error, 1)
+	go func() {
+		_, err := srv.federationRefreshWorkspaceLaunchSpec(t.Context(), &providerapi.FederationRefreshWorkspaceLaunchSpecInput{
+			Body: providerplane.WorkspaceLaunchRequest{
+				Repository: providerplane.RepositoryRoute{
+					Provider: "github", PlatformHost: "github.com", Owner: "acme", Name: "widget",
+				},
+				ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: 7,
+			},
+		})
+		refreshErr <- err
+	}()
+	select {
+	case <-fetchStarted:
+	case err := <-refreshErr:
+		require.FailNow("refresh returned before fetching from the provider", "err: %v", err)
+	}
+
+	srv.streamCancel()
+
+	select {
+	case err := <-refreshErr:
+		var problem *httpapi.ProblemError
+		require.ErrorAs(err, &problem)
+		require.Equal(http.StatusServiceUnavailable, problem.Status)
+	case <-time.After(5 * time.Second):
+		require.FailNow("the refresh kept waiting on the provider after shutdown started")
 	}
 }

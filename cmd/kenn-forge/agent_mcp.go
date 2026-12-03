@@ -31,5 +31,6 @@ func newAgentMCPHTTP(ctx context.Context, token string) (net.Listener, *http.Ser
 		ReadHeaderTimeout: 5 * time.Second,
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
+	hostapi.CloseUnusedConnsOnShutdown(httpServer)
 	return listener, httpServer, switcher, nil
 }

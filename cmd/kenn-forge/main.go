@@ -577,6 +577,7 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 		// responses are long-lived by design.
 		IdleTimeout: 60 * time.Second,
 	}
+	hostapi.CloseUnusedConnsOnShutdown(httpSrv)
 
 	var mcpHTTPSrv *http.Server
 	var mcpSwitcher *hostapi.SwitchHandler
@@ -611,6 +612,7 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 			// long-running MCP requests once the grace period expires.
 			BaseContext: func(net.Listener) context.Context { return mcpRequestsCtx },
 		}
+		hostapi.CloseUnusedConnsOnShutdown(mcpHTTPSrv)
 	}
 
 	readyCount := 2

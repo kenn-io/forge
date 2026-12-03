@@ -14,7 +14,9 @@ import (
 // handlers use. The server package builds it in wireHandlers and shares
 // mutable server fields by pointer.
 type Handlers struct {
-	BgCtx                        context.Context
+	// ProbeStop ends when server shutdown starts. Shared credential probes
+	// run under it so no single request cancels them but shutdown does.
+	ProbeStop                    context.Context
 	Now                          *func() time.Time
 	RepoResolver                 *httpapi.RepositoryResolver
 	WriteCredProbeInFlight       *map[string]chan struct{}

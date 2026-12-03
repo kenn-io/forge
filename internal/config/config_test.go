@@ -1,11 +1,13 @@
 package config
 
 import (
+	"context"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -4303,24 +4305,38 @@ func TestGhAuthTokenForHostReturnsEmptyWhenBinaryMissing(t *testing.T) {
 }
 
 func TestGitHubCLITokenForHostTimesOutWithoutCallerDeadline(t *testing.T) {
-	// Fake gh sleeps longer than the timeout, so the helper must
-	// return "" once the context expires.
+	// Fake gh sleeps longer than ghAuthExecTimeout; wrapping execCommand lets
+	// the test verify the derived deadline and context expiration directly.
 	setFakeGHCLIScript(t, fakeGHCLIOptions{
 		Stdout:       "never-reached",
 		SleepSeconds: 10,
 	})
 	setGHAuthExecTimeout(t, time.Second)
 
-	start := time.Now()
+	var (
+		ctxErr      func() error
+		hasDeadline bool
+		remaining   time.Duration
+	)
+	previousExec := execCommand
+	execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		ctxErr = ctx.Err
+		if deadline, ok := ctx.Deadline(); ok {
+			hasDeadline = true
+			remaining = time.Until(deadline)
+		}
+		return previousExec(ctx, name, args...)
+	}
+	t.Cleanup(func() { execCommand = previousExec })
+
 	got, err := GitHubCLITokenForHost(t.Context(), "github.com")
-	elapsed := time.Since(start)
 
 	require.NoError(t, err)
 	assert.Empty(t, got)
-	assert.Less(
-		t, elapsed, ghAuthExecTimeout+2*time.Second,
-		"helper should return shortly after timeout, took %s", elapsed,
-	)
+	require.NotNil(t, ctxErr)
+	require.True(t, hasDeadline, "gh invocation must carry a default timeout deadline")
+	assert.LessOrEqual(t, remaining, ghAuthExecTimeout)
+	require.ErrorIs(t, ctxErr(), context.DeadlineExceeded)
 }
 
 func TestTokenForPlatformHostUsesGHWithHostnameForGHE(t *testing.T) {

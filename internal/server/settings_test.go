@@ -1235,26 +1235,42 @@ port = 8091
 [fleet]
 peer_timeout = "50ms"
 `, &serverfake.MockGH{})
+	var (
+		hubDeadline    time.Time
+		hubRemaining   time.Duration
+		hasHubDeadline bool
+		hubErr         error
+	)
 	srv.providerSource = &spokeapi.HubProviderSource{
 		Client: providerPlaneClientFunc(func(
 			ctx context.Context, _ federationauth.Scope, _ *http.Request,
 		) (*http.Response, error) {
+			hubDeadline, hasHubDeadline = ctx.Deadline()
+			if hasHubDeadline {
+				hubRemaining = time.Until(hubDeadline)
+			}
 			<-ctx.Done()
-			return nil, ctx.Err()
+			hubErr = ctx.Err()
+			return nil, hubErr
 		}),
 	}
-	callerContext, cancelCaller := context.WithTimeout(t.Context(), 10*time.Second)
+	callerContext, cancelCaller := context.WithTimeout(t.Context(), time.Hour)
 	defer cancelCaller()
+	callerDeadline, _ := callerContext.Deadline()
 	autoAssign := true
-	started := time.Now()
 
 	output, err := srv.updateSettings(callerContext, &settingsapi.UpdateSettingsInput{Body: spokeapi.UpdateSettingsRequest{
 		Workspaces: &spokeapi.WorkspaceSettingsUpdate{AutoAssignOnCreate: &autoAssign},
 	}})
 
 	require.NoError(err)
-	assert.Less(time.Since(started), 5*time.Second,
+	require.True(hasHubDeadline, "hub settings load must carry a peer timeout deadline")
+	assert.True(hubDeadline.Before(callerDeadline),
 		"a committed spoke-local save must not wait on the hub past the peer timeout")
+	assert.LessOrEqual(hubRemaining, 50*time.Millisecond,
+		"hub settings load budget must match peer_timeout")
+	require.ErrorIs(hubErr, context.DeadlineExceeded)
+	require.NoError(callerContext.Err())
 	assert.True(output.Body.Workspaces.AutoAssignOnCreate)
 	assert.False(output.Body.ProviderSettingsLoaded)
 	persisted, err := config.Load(configPath)

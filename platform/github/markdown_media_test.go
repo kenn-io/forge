@@ -7,7 +7,9 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -240,19 +242,37 @@ func TestOpenMarkdownMediaStreamsPastHeaderBound(t *testing.T) {
 }
 
 func TestOpenMarkdownMediaBoundsHeaderWait(t *testing.T) {
-	previous := markdownMediaHeaderTimeout
-	markdownMediaHeaderTimeout = 50 * time.Millisecond
-	t.Cleanup(func() { markdownMediaHeaderTimeout = previous })
-	upstream := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		<-r.Context().Done()
-	}))
-	defer upstream.Close()
-	client := newMarkdownMediaTestClient(t, upstream, upstream.Client())
+	synctest.Test(t, func(t *testing.T) {
+		assert := assert.New(t)
+		require := require.New(t)
+		var requestStarted atomic.Bool
+		var requestCanceled atomic.Bool
+		mediaHTTP := &http.Client{
+			Transport: platform.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				requestStarted.Store(true)
+				<-r.Context().Done()
+				requestCanceled.Store(true)
+				return nil, r.Context().Err()
+			}),
+		}
+		client, err := NewClient(ClientConfig{
+			Host: "github.example", Read: mediaHTTP, Write: mediaHTTP, Notifications: mediaHTTP,
+			MarkdownImages: mediaHTTP, Clock: time.Now, ViewerCacheTTL: time.Hour,
+			Authentication: Authentication{Source: staticMediaToken("user-token")},
+		})
+		require.NoError(err)
+		callerCtx, cancelCaller := context.WithTimeout(t.Context(), time.Hour)
+		defer cancelCaller()
 
-	started := time.Now()
-	_, err := client.OpenMarkdownMedia(t.Context(), "acme", "widgets",
-		"https://"+upstream.Listener.Addr().String()+"/user-attachments/assets/a1", "")
+		started := time.Now()
+		_, err = client.OpenMarkdownMedia(callerCtx, "acme", "widgets",
+			"https://github.example/user-attachments/assets/a1", "")
+		elapsed := time.Since(started)
 
-	require.Error(t, err)
-	assert.Less(t, time.Since(started), 5*time.Second)
+		require.ErrorIs(err, context.DeadlineExceeded)
+		assert.Equal(markdownMediaHeaderTimeout, elapsed)
+		assert.True(requestStarted.Load())
+		assert.True(requestCanceled.Load())
+		require.NoError(callerCtx.Err(), "header wait must expire before the caller deadline")
+	})
 }

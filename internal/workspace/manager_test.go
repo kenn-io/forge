@@ -18,6 +18,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gofrs/flock"
@@ -4277,8 +4278,7 @@ func TestCleanupSkipsReplacedWorktreeFromWrongRepo(t *testing.T) {
 }
 
 func TestFailSetupUsesSinglePersistenceBudget(t *testing.T) {
-	assert := assert.New(t)
-	require := require.New(t)
+	t.Parallel()
 	d := openTestDB(t)
 	wtDir := t.TempDir()
 
@@ -4291,36 +4291,32 @@ func TestFailSetupUsesSinglePersistenceBudget(t *testing.T) {
 	ws, err := mgr.Create(
 		t.Context(), "github", "github.com", "acme", "widget", 42,
 	)
-	require.NoError(err)
-	require.NotNil(ws)
-
-	origTimeout := workspacePersistTimeout
-	workspacePersistTimeout = 200 * time.Millisecond
-	t.Cleanup(func() { workspacePersistTimeout = origTimeout })
+	require.NoError(t, err)
+	require.NotNil(t, ws)
 
 	tx, err := d.WriteDB().BeginTx(t.Context(), nil)
-	require.NoError(err)
+	require.NoError(t, err)
 	t.Cleanup(func() { _ = tx.Rollback() })
 
-	start := time.Now()
-	err = mgr.failSetup(
-		t.Context(),
-		ws.ID, workspaceSetupStageClone,
-		errors.New("forced persistence timeout"),
-	)
-	elapsed := time.Since(start)
+	synctest.Test(t, func(t *testing.T) {
+		assert := assert.New(t)
+		require := require.New(t)
+		start := time.Now()
+		err = mgr.failSetup(
+			t.Context(),
+			ws.ID, workspaceSetupStageClone,
+			errors.New("forced persistence timeout"),
+		)
+		elapsed := time.Since(start)
 
-	require.Error(err)
-	assert.Contains(err.Error(), "forced persistence timeout")
-	assert.Less(
-		elapsed,
-		workspacePersistTimeout+(workspacePersistTimeout/2),
-	)
+		require.Error(err)
+		assert.Contains(err.Error(), "forced persistence timeout")
+		assert.Equal(workspacePersistTimeout, elapsed)
+	})
 }
 
 func TestFailSetupRespectsParentDeadline(t *testing.T) {
-	assert := assert.New(t)
-	require := require.New(t)
+	t.Parallel()
 	d := openTestDB(t)
 	wtDir := t.TempDir()
 
@@ -4333,33 +4329,33 @@ func TestFailSetupRespectsParentDeadline(t *testing.T) {
 	ws, err := mgr.Create(
 		t.Context(), "github", "github.com", "acme", "widget", 42,
 	)
-	require.NoError(err)
-	require.NotNil(ws)
-
-	origTimeout := workspacePersistTimeout
-	workspacePersistTimeout = time.Second
-	t.Cleanup(func() { workspacePersistTimeout = origTimeout })
+	require.NoError(t, err)
+	require.NotNil(t, ws)
 
 	tx, err := d.WriteDB().BeginTx(t.Context(), nil)
-	require.NoError(err)
+	require.NoError(t, err)
 	t.Cleanup(func() { _ = tx.Rollback() })
 
-	parent, cancel := context.WithTimeout( //nolint:kennlint // deadlinetest: the deadline is the expected result; the held write transaction blocks persistence until it fires
-		t.Context(), 100*time.Millisecond,
-	)
-	defer cancel()
+	synctest.Test(t, func(t *testing.T) {
+		assert := assert.New(t)
+		require := require.New(t)
+		parentBudget := time.Second
+		require.Less(parentBudget, workspacePersistTimeout)
+		parent, cancel := context.WithTimeout(t.Context(), parentBudget)
+		defer cancel()
 
-	start := time.Now()
-	err = mgr.failSetup(
-		parent,
-		ws.ID, workspaceSetupStageClone,
-		errors.New("forced persistence timeout"),
-	)
-	elapsed := time.Since(start)
+		start := time.Now()
+		err = mgr.failSetup(
+			parent,
+			ws.ID, workspaceSetupStageClone,
+			errors.New("forced persistence timeout"),
+		)
+		elapsed := time.Since(start)
 
-	require.Error(err)
-	assert.Contains(err.Error(), "forced persistence timeout")
-	assert.Less(elapsed, 300*time.Millisecond)
+		require.Error(err)
+		assert.Contains(err.Error(), "forced persistence timeout")
+		assert.Equal(parentBudget, elapsed)
+	})
 }
 
 func TestAddPreferredWorktreeRejectsUnsafeBranchName(t *testing.T) {

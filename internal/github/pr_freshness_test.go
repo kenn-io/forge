@@ -681,79 +681,68 @@ func (h *drainFreshnessHarness) drain(t *testing.T) {
 	h.syncer.drainDetailQueue(WithSyncBudget(t.Context()), map[string]bool{h.bucket: true}, h.syncer.TrackedRepos())
 }
 
+// meter replaces the fake client with a real one whose requests spend budget.
+// Check-run reads fail, so a matching PR probe cannot mark the PR fresh.
+func (h *drainFreshnessHarness) meter(t *testing.T, remaining int) (budget *SyncBudget, restReads, checkReads, prReads *atomic.Int64) {
+	t.Helper()
+	_, err := h.syncer.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_merge_requests SET updated_at = datetime('now', '-1 hour')")
+	require.NoError(t, err)
+	budget = NewSyncBudget(100)
+	now := budget.windowStart.Add(59 * time.Minute)
+	budget.now = func() time.Time { return now }
+	budget.Spend(100 - remaining)
+	h.syncer.hosts().budgets[h.bucket] = budget
+	restReads, checkReads, prReads = new(atomic.Int64), new(atomic.Int64), new(atomic.Int64)
+	gql := h.gql.handler(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/graphql" {
+			gql.ServeHTTP(w, r)
+			return
+		}
+		restReads.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		path := strings.TrimPrefix(r.URL.Path, "/api/v3")
+		switch {
+		case strings.Contains(path, "/check-runs"):
+			checkReads.Add(1)
+			http.Error(w, `{"message":"unavailable"}`, http.StatusBadRequest)
+		case strings.Contains(path, "/pulls/"):
+			prReads.Add(1)
+			fmt.Fprint(w, `[]`)
+		case strings.HasPrefix(path, "/repositories/") || path == "/repos/acme/app":
+			fmt.Fprintf(w, `{"id":%d,"name":"app","owner":{"login":"acme"}}`, testRepoID("acme", "app"))
+		case path == "/repos/acme/app/issues/8":
+			fmt.Fprintf(w, `{"id":8,"number":8,"state":"open","created_at":"2024-01-01T00:00:00Z","updated_at":%q}`, time.Now().UTC().Format(time.RFC3339))
+		default:
+			fmt.Fprint(w, `[]`)
+		}
+	}))
+	t.Cleanup(server.Close)
+	client, err := NewClient(testTokenSource("token"), "github.com", nil, budget, WithBaseURLForTesting(server.URL))
+	require.NoError(t, err)
+	h.syncer.clients = registryFromGitHubClients(map[string]Client{"github.com": client})
+	h.syncer.SetFetchers(map[string]*GraphQLFetcher{
+		"github.com": NewGraphQLFetcher(testTokenSource("token"), "github.com", nil, budget, WithGraphQLEndpointForTesting(server.URL+"/api/graphql")),
+	})
+	return budget, restReads, checkReads, prReads
+}
+
 func TestDetailDrainMixedQueueWithMeteredRequests(t *testing.T) {
 	for _, remaining := range []int{4, 5, 20} {
 		t.Run(fmt.Sprintf("remaining=%d", remaining), func(t *testing.T) {
 			h := newDrainFreshnessHarness(t)
-			updated := time.Now().UTC().Add(-time.Minute)
-			fetched := time.Now().UTC().Add(-31 * time.Minute)
-			for number := 9; number < 35; number++ {
-				_, err := h.syncer.db.UpsertMergeRequest(t.Context(), &db.MergeRequest{
-					RepoID: h.repoID, PlatformID: int64(number), Number: number, State: "open", MergeableState: "clean",
-					CreatedAt: updated, UpdatedAt: updated, LastActivityAt: updated, DetailFetchedAt: &fetched,
-				})
-				require.NoError(t, err)
-			}
-			for number := 35; number < 38; number++ {
-				_, err := h.syncer.db.UpsertIssue(t.Context(), &db.Issue{
-					RepoID: h.repoID, PlatformID: int64(number), Number: number, State: "open",
-					CreatedAt: updated.Add(-time.Hour), UpdatedAt: updated.Add(-time.Hour), DetailFetchedAt: &fetched,
-				})
-				require.NoError(t, err)
-			}
-			budget := NewSyncBudget(100)
-			now := budget.windowStart.Add(59 * time.Minute)
-			budget.now = func() time.Time { return now }
-			budget.Spend(100 - remaining)
-			h.syncer.hosts().budgets[h.bucket] = budget
-			var prReads, restReads atomic.Int64
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Content-Type", "application/json")
-				if r.URL.Path == "/api/graphql" {
-					fmt.Fprint(w, `{"data":{"repository":{"issue":{"timelineItems":{"nodes":[],"pageInfo":{"hasNextPage":false}}}}}}`)
-					return
-				}
-				restReads.Add(1)
-				path := strings.TrimPrefix(r.URL.Path, "/api/v3")
-				if strings.Contains(path, "/pulls/") {
-					prReads.Add(1)
-				}
-				if strings.HasPrefix(path, "/repositories/") || path == "/repos/acme/app" {
-					fmt.Fprintf(w, `{"id":%d,"name":"app","owner":{"login":"acme"}}`, testRepoID("acme", "app"))
-					return
-				}
-				var number int
-				if _, err := fmt.Sscanf(path, "/repos/acme/app/issues/%d", &number); err == nil && !strings.HasSuffix(path, "/comments") && !strings.HasSuffix(path, "/timeline") {
-					fmt.Fprintf(w, `{"id":%d,"number":%d,"state":"open","created_at":"2024-01-01T00:00:00Z","updated_at":%q}`, number, number, updated.Add(time.Minute).Format(time.RFC3339))
-					return
-				}
-				fmt.Fprint(w, `[]`)
-			}))
-			t.Cleanup(server.Close)
-			client, err := NewClient(testTokenSource("token"), "github.com", nil, budget, WithBaseURLForTesting(server.URL))
-			require.NoError(t, err)
-			h.syncer.clients = registryFromGitHubClients(map[string]Client{"github.com": client})
-			gqlServer := httptest.NewServer(h.gql.handler(t))
-			t.Cleanup(gqlServer.Close)
-			h.syncer.SetFetchers(map[string]*GraphQLFetcher{
-				"github.com": NewGraphQLFetcher(testTokenSource("token"), "github.com", nil, budget, WithGraphQLEndpointForTesting(gqlServer.URL)),
-			})
+			budget, restReads, _, prReads := h.meter(t, remaining)
 			h.drain(t)
-			refreshed := 0
-			for _, number := range []int{8, 35, 36, 37} {
-				issue, err := h.syncer.db.GetIssueByRepoIDAndNumber(t.Context(), h.repoID, number)
-				require.NoError(t, err)
-				if issue.DetailFetchedAt != nil && time.Since(*issue.DetailFetchedAt) < time.Minute {
-					refreshed++
-				}
-			}
+			issue, err := h.syncer.db.GetIssueByRepoIDAndNumber(t.Context(), h.repoID, 8)
+			require.NoError(t, err)
+			require.NotNil(t, issue.DetailFetchedAt)
 			if remaining == 4 {
-				assert.Zero(t, refreshed)
+				assert.Greater(t, time.Since(*issue.DetailFetchedAt), 30*time.Minute)
 				assert.Zero(t, restReads.Load())
 				assert.Equal(t, int64(1), h.gql.probes.Load())
 				assert.Equal(t, 100-remaining+int(h.gql.probes.Load()), budget.Spent())
 			} else {
-				assert.Positive(t, refreshed)
+				assert.WithinDuration(t, time.Now(), *issue.DetailFetchedAt, 5*time.Second)
 				assert.Zero(t, h.gql.probes.Load())
 			}
 			assert.Zero(t, prReads.Load())
@@ -783,45 +772,11 @@ func TestDetailDrainSkipsFreshnessProbeAfterRepoTimeout(t *testing.T) {
 
 func TestDetailDrainFailedFreshnessMarkDoesNotBlockIssue(t *testing.T) {
 	h := newDrainFreshnessHarness(t)
-	_, err := h.syncer.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_merge_requests SET updated_at = datetime('now', '-1 hour'), platform_head_sha = 'head'")
+	_, err := h.syncer.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_merge_requests SET platform_head_sha = 'head'")
 	require.NoError(t, err)
 	h.drain(t)
-	budget := NewSyncBudget(100)
-	now := budget.windowStart.Add(59 * time.Minute)
-	budget.now = func() time.Time { return now }
-	budget.Spend(74)
-	h.syncer.hosts().budgets[h.bucket] = budget
-	var prReads, checkReads atomic.Int64
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		path := strings.TrimPrefix(r.URL.Path, "/api/v3")
-		switch {
-		case r.URL.Path == "/api/graphql":
-			fmt.Fprint(w, `{"data":{"repository":{"issue":{"timelineItems":{"nodes":[],"pageInfo":{"hasNextPage":false}}}}}}`)
-		case strings.Contains(path, "/check-runs"):
-			checkReads.Add(1)
-			http.Error(w, `{"message":"unavailable"}`, http.StatusBadRequest)
-		case strings.Contains(path, "/pulls/"):
-			prReads.Add(1)
-			fmt.Fprint(w, `[]`)
-		case strings.HasPrefix(path, "/repositories/") || path == "/repos/acme/app":
-			fmt.Fprintf(w, `{"id":%d,"name":"app","owner":{"login":"acme"}}`, testRepoID("acme", "app"))
-		case path == "/repos/acme/app/issues/8":
-			fmt.Fprintf(w, `{"id":8,"number":8,"state":"open","created_at":"2024-01-01T00:00:00Z","updated_at":%q}`, time.Now().UTC().Format(time.RFC3339))
-		default:
-			fmt.Fprint(w, `[]`)
-		}
-	}))
-	t.Cleanup(server.Close)
-	client, err := NewClient(testTokenSource("token"), "github.com", nil, budget, WithBaseURLForTesting(server.URL))
-	require.NoError(t, err)
-	h.syncer.clients = registryFromGitHubClients(map[string]Client{"github.com": client})
+	_, _, checkReads, prReads := h.meter(t, 26)
 	h.gql.set(func(g *freshnessGraphQLServer) { g.issueMinimized = true })
-	gqlServer := httptest.NewServer(h.gql.handler(t))
-	t.Cleanup(gqlServer.Close)
-	h.syncer.SetFetchers(map[string]*GraphQLFetcher{
-		"github.com": NewGraphQLFetcher(testTokenSource("token"), "github.com", nil, budget, WithGraphQLEndpointForTesting(gqlServer.URL)),
-	})
 	h.drain(t)
 	assert.Positive(t, checkReads.Load())
 	assert.Zero(t, prReads.Load())

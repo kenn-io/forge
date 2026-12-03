@@ -125,6 +125,25 @@ func TestConnectGitHubAccountIgnoresUnrelatedPendingRestart(t *testing.T) {
 	require.Contains(t, res.Body.String(), `"restartRequired":false`)
 }
 
+func TestConnectGitHubAccountReportsRestartWithoutRouter(t *testing.T) {
+	dir := t.TempDir()
+	content := fmt.Sprintf("data_dir = %q\n%s\n", dir, serverfake.DefaultTestConfigContent)
+	srv, _, _, syncer := setupTestServerWithConfigContent(t, content, &serverfake.MockGH{})
+	srv.tokenSources = tokenauth.NewSourceSet(tokenauth.Options{})
+	syncer.SetGitHubRouters(map[string]*ghclient.HostRouter{})
+	srv.SetProviderAccountConnector(
+		func(context.Context, *config.Config, string, string, string) (string, error) { return "user", nil },
+		func(context.Context, *config.Config, string, string) error { return nil },
+	)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/accounts", strings.NewReader(`{"kind":"github","host":"github.com","token":"example-token"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Host = "127.0.0.1:8091"
+	res := httptest.NewRecorder()
+	srv.ServeHTTP(res, req)
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	require.Contains(t, res.Body.String(), `"restartRequired":true`)
+}
+
 func TestConnectAccountReportsRestartWhenHostFailsToStart(t *testing.T) {
 	dir := t.TempDir()
 	content := fmt.Sprintf("data_dir = %q\n%s\n[[repos]]\nowner = \"group\"\nname = \"project\"\nplatform = \"forgejo\"\nplatform_host = \"code.example.org\"\n", dir, serverfake.DefaultTestConfigContent)

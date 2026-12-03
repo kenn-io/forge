@@ -234,17 +234,20 @@ func (s *Server) connectProviderAccount(ctx context.Context, kind, host, tokenPa
 	// Other pending restarts (event.RestartRequired) do not stop this host's
 	// token from taking effect, so scope the answer to the host's own wiring.
 	restartRequired := s.ProviderHostRestartRequired(&candidate, kind, host)
-	if kind != string(platform.KindGitHub) && s.syncer != nil && s.syncer.Registry() != nil {
-		if _, err := s.syncer.Registry().Provider(platform.Kind(kind), host); err != nil {
-			restartRequired = true
-		}
+	if s.syncer == nil {
+		return restartRequired, nil
 	}
-	if kind == string(platform.KindGitHub) && s.syncer != nil {
+	if kind == string(platform.KindGitHub) {
 		ref := ghclient.RepoRef{Platform: platform.KindGitHub, PlatformHost: host}
-		if s.syncer.HasGitHubRouter(ref) {
-			_, bound := s.syncer.WriteIdentityForRepo(ref)
-			return restartRequired || !bound, nil
+		if !s.syncer.HasGitHubRouter(ref) {
+			return true, nil
 		}
+		_, bound := s.syncer.WriteIdentityForRepo(ref)
+		return restartRequired || !bound, nil
+	}
+	if s.syncer.Registry() != nil {
+		_, startErr := s.syncer.Registry().Provider(platform.Kind(kind), host)
+		restartRequired = restartRequired || startErr != nil
 	}
 	return restartRequired, nil
 }

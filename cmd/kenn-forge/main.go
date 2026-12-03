@@ -870,12 +870,10 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 
 	var archiveService *archive.Service
 	var repos []ghclient.RepoRef
-	var startupRouters map[string]*ghclient.HostRouter
 	var hostRecoveryLoops []func(context.Context)
 	if controlPlanes.Provider != nil {
 		controlPlane := controlPlanes.Provider
 		providerPlane = controlPlane
-		startupRouters = controlPlane.githubRouters
 		syncer = ghclient.NewSyncerWithRegistry(
 			controlPlane.registry, database, cloneMgr, nil,
 			cfg.SyncDuration(), controlPlane.rateTrackers, controlPlane.budgets,
@@ -1073,12 +1071,12 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 
 	if syncer != nil && !opts.DisableSync {
 		backgroundLoops.start(func(runCtx context.Context) {
-			if err := srv.InitializeProviderRepositories(runCtx, func(resolveCtx context.Context, current *config.Config) []ghclient.RepoRef {
-				return resolveProviderRepos(resolveCtx, current, syncer.SyncRegistry(), database, startupRouters)
-			}); err != nil {
+			pauseUntil, err := initializeProviderRepositories(runCtx, srv, syncer, database)
+			if err != nil {
 				slog.Warn("initialize provider repositories", "err", err)
 			}
 			syncer.Start(runCtx)
+			retryProviderRepositories(runCtx, srv, syncer, database, pauseUntil)
 		})
 		if hostRecovery != nil {
 			hostRecovery.withConfig = srv.WithConfig
@@ -1120,10 +1118,29 @@ func resolveStartedProviderHost(
 	kind platform.Kind,
 	host string,
 ) {
-	if err := srv.InitializeProviderRepositories(ctx, func(resolveCtx context.Context, current *config.Config) []ghclient.RepoRef {
-		return resolveProviderRepos(resolveCtx, current, syncer.SyncRegistry(), database, syncer.GitHubRouters())
-	}); err != nil {
+	pauseUntil, err := initializeProviderRepositories(ctx, srv, syncer, database)
+	if err != nil {
 		slog.Warn("resolve repositories of started provider host", "platform", kind, "host", host, "err", err)
+	}
+	retryProviderRepositories(ctx, srv, syncer, database, pauseUntil)
+}
+
+func initializeProviderRepositories(ctx context.Context, srv *server.Server, syncer *ghclient.Syncer, database *db.DB) (time.Time, error) {
+	var pauseUntil time.Time
+	err := srv.InitializeProviderRepositories(ctx, func(resolveCtx context.Context, current *config.Config) []ghclient.RepoRef {
+		return resolveProviderRepos(resolveCtx, current, syncer.SyncRegistry(), database, syncer.GitHubRouters(), &pauseUntil)
+	})
+	return pauseUntil, err
+}
+
+func retryProviderRepositories(ctx context.Context, srv *server.Server, syncer *ghclient.Syncer, database *db.DB, pauseUntil time.Time) {
+	for !pauseUntil.IsZero() && waitUntil(ctx, pauseUntil) {
+		var err error
+		pauseUntil, err = initializeProviderRepositories(ctx, srv, syncer, database)
+		if err != nil {
+			slog.Warn("retry provider repositories", "err", err)
+			return
+		}
 	}
 }
 
@@ -1348,6 +1365,7 @@ func resolveProviderRepos(
 	registry *platform.Registry,
 	database *db.DB,
 	githubRouters map[string]*ghclient.HostRouter,
+	pauseUntil *time.Time,
 ) []ghclient.RepoRef {
 	set := ghclient.NewExpandedRepoSet()
 	for _, raw := range cfg.Repos {
@@ -1368,6 +1386,10 @@ func resolveProviderRepos(
 		}
 		if cfg.AirplaneMode || err != nil {
 			if err != nil {
+				var providerErr *platform.Error
+				if raw.HasNameGlob() && pauseUntil != nil && errors.Is(err, platform.ErrBackgroundPaused) && errors.As(err, &providerErr) && providerErr.ResetAt != nil && (pauseUntil.IsZero() || providerErr.ResetAt.Before(*pauseUntil)) {
+					*pauseUntil = *providerErr.ResetAt
+				}
 				slog.Warn("resolve configured repo", "err", err)
 			}
 			if raw.HasNameGlob() {

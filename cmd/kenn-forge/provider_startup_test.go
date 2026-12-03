@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/gitclone"
 	"go.kenn.io/forge/internal/github"
+	"go.kenn.io/forge/internal/server"
 	"go.kenn.io/forge/internal/server/syncevents"
 	"go.kenn.io/forge/internal/testutil"
 	"go.kenn.io/forge/internal/testutil/dbtest"
@@ -29,6 +30,7 @@ import (
 	"go.kenn.io/forge/internal/testutil/serverfake"
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
+	"go.kenn.io/forge/platform/gitlab"
 )
 
 func TestRepoSyncPublishesDataWhileAnotherRepoIsSyncing(t *testing.T) {
@@ -398,6 +400,10 @@ type countingRepositoryReader struct {
 	calls atomic.Int32
 }
 
+func resolveProviderReposForTest(ctx context.Context, cfg *config.Config, registry *platform.Registry, database *db.DB, routers map[string]*github.HostRouter) []github.RepoRef {
+	return resolveProviderRepos(ctx, cfg, registry, database, routers, nil)
+}
+
 var _ platform.RepositoryReader = (*countingRepositoryReader)(nil)
 
 func (r *countingRepositoryReader) GetRepository(ctx context.Context, ref platform.RepoRef) (platform.Repository, error) {
@@ -414,9 +420,60 @@ func TestResolveProviderReposHonorsGitLabPause(t *testing.T) {
 	for _, name := range []string{"one", "two", "three"} {
 		cfg.Repos = append(cfg.Repos, config.Repo{Platform: "gitlab", PlatformHost: host, Owner: "group", Name: name})
 	}
-	resolveProviderRepos(t.Context(), cfg, registry, dbtest.Open(t), nil)
+	resolveProviderReposForTest(t.Context(), cfg, registry, dbtest.Open(t), nil)
 	assert.EqualValues(t, 3, counted.calls.Load())
 	assert.EqualValues(t, 1, calls.Load())
+}
+
+func TestPausedGitLabGlobDiscoveryResumes(t *testing.T) {
+	for _, cached := range []bool{false, true} {
+		t.Run(strconv.FormatBool(cached), func(t *testing.T) {
+			var calls atomic.Int32
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if calls.Add(1) == 1 {
+					w.Header().Set("Retry-After", "1")
+					w.WriteHeader(http.StatusTooManyRequests)
+					return
+				}
+				if strings.Contains(r.URL.Path, "/groups/") {
+					_, _ = w.Write([]byte(`[{"id":42,"path":"repo-new","path_with_namespace":"group/repo-new","name":"repo-new"},{"id":43,"path":"repo-cached","path_with_namespace":"group/repo-cached","name":"repo-cached"}]`))
+					return
+				}
+				_, _ = w.Write([]byte(`{"id":41,"path":"first","path_with_namespace":"group/first","name":"first"}`))
+			}))
+			t.Cleanup(upstream.Close)
+			database := dbtest.Open(t)
+			const host = "gitlab.example.com"
+			tracker := github.NewPlatformRateTracker(database, "gitlab", host, "host", "rest")
+			client, err := gitlab.NewClient(host, mainTestTokenSource(t, "gitlab", host, "TEST_GITLAB_DISCOVERY_TOKEN", "token"), gitlab.WithBaseURLForTesting(upstream.URL+"/api/v4"), gitlab.WithTransport(github.WrapGitLabSyncBudgetTransport(http.DefaultTransport, nil, tracker)))
+			require.NoError(t, err)
+			registry, err := github.NewProviderRegistry(nil, client)
+			require.NoError(t, err)
+			if cached {
+				_, err = reposeed.Seed(t.Context(), database, db.RepoIdentity{Platform: "gitlab", PlatformHost: host, Key: platform.RepositoryIDKey(43), Owner: "group", Name: "repo-cached", RepoPath: "group/repo-cached"})
+				require.NoError(t, err)
+			}
+			cfg := &config.Config{Host: "127.0.0.1", Port: 8091, BasePath: "/", Repos: []config.Repo{
+				{Platform: "gitlab", PlatformHost: host, Owner: "group", Name: "first"},
+				{Platform: "gitlab", PlatformHost: host, Owner: "group", Name: "repo-*"},
+			}}
+			syncer := github.NewSyncerWithRegistry(registry, database, nil, nil, time.Hour, map[string]*github.RateTracker{github.RateBucketKey("gitlab", host, "host"): tracker}, nil)
+			t.Cleanup(syncer.Stop)
+			srv := server.NewWithConfig(database, syncer, nil, nil, cfg, "", server.ServerOptions{})
+			t.Cleanup(func() { serverfake.GracefulShutdown(t, srv) })
+			until, err := initializeProviderRepositories(t.Context(), srv, syncer, database)
+			require.NoError(t, err)
+			require.False(t, until.IsZero())
+			require.EqualValues(t, 1, calls.Load())
+			if cached {
+				require.True(t, syncer.IsTrackedRepo("group", "repo-cached"))
+			}
+			require.False(t, syncer.IsTrackedRepo("group", "repo-new"))
+			retryProviderRepositories(t.Context(), srv, syncer, database, until)
+			require.True(t, syncer.IsTrackedRepo("group", "repo-new"))
+			require.True(t, syncer.IsTrackedRepo("group", "repo-cached"))
+		})
+	}
 }
 
 func TestDefaultProviderFactoryUsesGiteaExplicitBaseURL(t *testing.T) {

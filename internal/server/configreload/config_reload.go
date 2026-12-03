@@ -983,6 +983,7 @@ func (s *Handlers) InitializeProviderRepositories(
 	ctx context.Context,
 	resolve func(context.Context, *config.Config) []ghclient.RepoRef,
 ) error {
+	ctx = ghclient.WithBackgroundDiscovery(ctx)
 	s.ConfigReloadMu.Lock()
 	defer s.ConfigReloadMu.Unlock()
 	if err := ctx.Err(); err != nil {

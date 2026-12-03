@@ -23,6 +23,7 @@ import (
 	serverfake "go.kenn.io/forge/internal/testutil/serverfake"
 
 	"go.kenn.io/forge/internal/apiclient/generated"
+	"go.kenn.io/forge/internal/archive"
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/db"
 
@@ -40,7 +41,62 @@ import (
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/internal/workspace/localruntime"
 	"go.kenn.io/forge/platform"
+	"go.kenn.io/forge/platform/gitlab"
 )
+
+type discoveryTestToken struct{}
+
+func (discoveryTestToken) Token(context.Context) (string, error) { return "token", nil }
+func (discoveryTestToken) Invalidate(string)                     {}
+
+func TestInitializeProviderRepositoriesArchiveHonorsGitLabPause(t *testing.T) {
+	for _, userRefresh := range []bool{false, true} {
+		t.Run(fmt.Sprintf("user-refresh=%t", userRefresh), func(t *testing.T) {
+			var calls atomic.Int32
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if calls.Add(1) == 1 && !userRefresh {
+					w.Header().Set("Retry-After", "120")
+					w.WriteHeader(http.StatusTooManyRequests)
+					return
+				}
+				_, _ = w.Write([]byte(`{"id":42,"path":"one","path_with_namespace":"acme/one","name":"one"}`))
+			}))
+			t.Cleanup(upstream.Close)
+			srv, database, _, syncer := setupTestServerWithConfigContent(t, validReloadConfig, &serverfake.MockGH{})
+			tracker := ghclient.NewPlatformRateTracker(database, "gitlab", "gitlab.example.com", "host", "rest")
+			client, err := gitlab.NewClient("gitlab.example.com", discoveryTestToken{}, gitlab.WithBaseURLForTesting(upstream.URL+"/api/v4"), gitlab.WithTransport(ghclient.WrapGitLabSyncBudgetTransport(http.DefaultTransport, nil, tracker)))
+			require.NoError(t, err)
+			registry, err := ghclient.NewProviderRegistry(nil, client)
+			require.NoError(t, err)
+			service, err := archive.NewService(database, registry, nil, syncer, nil, nil)
+			require.NoError(t, err)
+			syncer.SetArchiveService(service)
+			ctx := t.Context()
+			if userRefresh {
+				tracker.Pause(time.Now().Add(time.Hour))
+				ctx = ghclient.WithUserRefresh(ctx)
+			}
+			err = srv.InitializeProviderRepositories(ctx, func(ctx context.Context, _ *config.Config) []ghclient.RepoRef {
+				if !userRefresh {
+					reader, readErr := registry.RepositoryReader(platform.KindGitLab, "gitlab.example.com")
+					require.NoError(t, readErr)
+					_, readErr = reader.GetRepository(ghclient.WithBackgroundDiscovery(ctx), platform.RepoRef{Platform: platform.KindGitLab, Host: "gitlab.example.com", Owner: "acme", Name: "first"})
+					require.ErrorIs(t, readErr, platform.ErrBackgroundPaused)
+				}
+				return []ghclient.RepoRef{
+					{Platform: platform.KindGitLab, PlatformHost: "gitlab.example.com", Owner: "acme", Name: "one"},
+					{Platform: platform.KindGitLab, PlatformHost: "gitlab.example.com", Owner: "acme", Name: "two"},
+				}
+			})
+			require.NoError(t, err)
+			if userRefresh {
+				require.Positive(t, calls.Load())
+			} else {
+				require.EqualValues(t, 1, calls.Load())
+			}
+		})
+	}
+}
 
 type reloadArchiveLifecycleRecorder struct {
 	ensured []platform.RepoRef

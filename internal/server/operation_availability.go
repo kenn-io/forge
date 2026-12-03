@@ -155,7 +155,9 @@ func (s *Server) WriteCredentialGateForRepo(repo db.Repo) operationapi.WriteCred
 			return s.operationapi.CachedWriteCredentialGate(
 				"routed\x00"+cacheKey,
 				func() operationapi.WriteCredentialGate {
-					parent := s.bgCtx
+					// The probe is shared by every waiting request, so no one
+					// request may cancel it, but it must not hold shutdown.
+					parent := s.streamCtx
 					if parent == nil {
 						parent = context.Background()
 					}

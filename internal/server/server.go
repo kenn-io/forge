@@ -281,9 +281,11 @@ type Server struct {
 	// (*conn).serve finishes before tests tear down dependencies.
 	connWG sync.WaitGroup
 
-	// streamCtx ends when shutdown starts. It cancels markdown media streams,
-	// which can play far longer than any shutdown deadline, and the reads and
-	// marked operations that ServeHTTP and ShutdownCancelMiddleware bind to it.
+	// streamCtx ends when shutdown starts. It ends work that must not hold
+	// shutdown: markdown media streams, which can play far longer than any
+	// shutdown deadline; the reads and marked operations that ServeHTTP and
+	// ShutdownCancelMiddleware bind to it; and shared credential and Kata
+	// probes that no single request may cancel.
 	streamCtx    context.Context
 	streamCancel context.CancelFunc
 
@@ -1006,6 +1008,7 @@ func newServer(
 			SamePlatformHost:       spokeapi.SamePlatformHost,
 			ConfigRepoPath:         settingsapi.ConfigRepoPath,
 			OnCatalogTokenEnvNames: s.streamapi.UpdateCatalogStripEnvVars,
+			Stop:                   s.streamCtx,
 		})
 		s.workspaceAPI.SetKataTargets(s.kataAPI)
 		// Kata catalogs load lazily per request; feed their token env names

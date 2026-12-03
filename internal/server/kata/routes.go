@@ -247,8 +247,9 @@ func (h *Handler) probeKataDaemon(id string, d katacatalog.Daemon) kataDaemonHea
 	}
 
 	// Every request waiting on this probe shares its cached result, so one
-	// caller's cancellation must not record the daemon as down.
-	ctx, cancel := context.WithTimeout(context.Background(), kataDaemonProbeTimeout)
+	// caller's cancellation must not record the daemon as down. Shutdown
+	// still ends it.
+	ctx, cancel := context.WithTimeout(h.stop, kataDaemonProbeTimeout)
 	defer cancel()
 	health, err := (&kataDaemonClient{
 		daemon: d, client: client, baseURL: baseURL,

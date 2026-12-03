@@ -4140,7 +4140,19 @@ func upsertIssueEventsTx(ctx context.Context, tx *sql.Tx, events []IssueEvent) e
 			    metadata_json  = excluded.metadata_json,
 			    created_at     = excluded.created_at,
 			    direct_url     = COALESCE(NULLIF(excluded.direct_url, ''), direct_url),
-			    thread_id  = COALESCE(excluded.thread_id, thread_id)`)
+			    thread_id  = COALESCE(excluded.thread_id, thread_id)
+			-- Keep this guard in sync with every effective SET expression above.
+			WHERE issue_id IS NOT excluded.issue_id
+			OR platform_id IS NOT excluded.platform_id
+			OR platform_external_id IS NOT excluded.platform_external_id
+			OR event_type IS NOT excluded.event_type
+			OR author IS NOT excluded.author
+			OR summary IS NOT excluded.summary
+			OR body IS NOT excluded.body
+			OR metadata_json IS NOT excluded.metadata_json
+			OR created_at IS NOT excluded.created_at
+			OR direct_url IS NOT COALESCE(NULLIF(excluded.direct_url, ''), direct_url)
+			OR thread_id IS NOT COALESCE(excluded.thread_id, thread_id)`)
 	if err != nil {
 		return fmt.Errorf("prepare upsert issue events: %w", err)
 	}
@@ -4286,9 +4298,12 @@ func replaceIssueCommentEventsTx(
 			UPDATE forge_issues
 			SET comment_count = (
 				SELECT COUNT(*) FROM forge_issue_events
-				WHERE issue_id = ? AND event_type = 'issue_comment'
-			), last_activity_at = COALESCE(?, last_activity_at)
-			WHERE id = ?`, issueID, lastActivityAt, issueID); err != nil {
+				WHERE issue_id = ?1 AND event_type = 'issue_comment'
+			), last_activity_at = COALESCE(?2, last_activity_at)
+			WHERE id = ?1 AND (comment_count IS NOT (
+				SELECT COUNT(*) FROM forge_issue_events
+				WHERE issue_id = ?1 AND event_type = 'issue_comment'
+			) OR last_activity_at IS NOT COALESCE(?2, last_activity_at))`, issueID, lastActivityAt); err != nil {
 		return fmt.Errorf("update issue derived fields: %w", err)
 	}
 	return nil

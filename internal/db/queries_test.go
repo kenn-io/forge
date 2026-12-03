@@ -2872,7 +2872,8 @@ func TestReplaceCommentEventsRollsBackWhenDerivedUpdateFails(t *testing.T) {
 		_, err := database.WriteDB().ExecContext(t.Context(), `CREATE TRIGGER reject_issue_comment_count BEFORE UPDATE OF comment_count ON forge_issues BEGIN SELECT RAISE(ABORT, 'reject count'); END`)
 		require.NoError(err)
 
-		err = database.ReplaceIssueCommentEvents(t.Context(), issueID, []IssueEvent{{IssueID: issueID, EventType: "issue_comment", CreatedAt: baseTime(), DedupeKey: "new"}}, nil)
+		// Two distinct comments change the count, causing the trigger to reject the update.
+		err = database.ReplaceIssueCommentEvents(t.Context(), issueID, []IssueEvent{{IssueID: issueID, EventType: "issue_comment", CreatedAt: baseTime(), DedupeKey: "new"}, {IssueID: issueID, EventType: "issue_comment", CreatedAt: baseTime(), DedupeKey: "new2"}}, nil)
 		require.Error(err)
 		events, err := database.ListIssueEvents(t.Context(), issueID)
 		require.NoError(err)

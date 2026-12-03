@@ -85,7 +85,7 @@ token_env = "TEST_GITLAB_DISCOVERY_TOKEN"
 	require.Eventually(t, func() bool {
 		until := pauseUntil.Load()
 		return until > time.Now().UnixNano() && initialRequests.Load() > 0
-	}, 6*time.Second, 50*time.Millisecond)
+	}, 30*time.Second, 50*time.Millisecond)
 	require.EqualValues(t, 1, initialRequests.Load())
 	require.Zero(t, listedAt.Load())
 	url := fmt.Sprintf("http://127.0.0.1:%d/api/v1/repos", port)

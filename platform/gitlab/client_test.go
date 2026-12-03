@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -797,6 +798,35 @@ func TestPreviewNamespaceReturnsPartialMetadataAfterLaterPageFailure(t *testing.
 	assert.Equal("kenn-forge", preview.PartialErrors[0].Namespace)
 	assert.Equal(int64(2), preview.PartialErrors[0].Page)
 	assert.Equal("upstream_error", preview.PartialErrors[0].Code)
+}
+
+func TestPreviewNamespacePropagatesPauseAfterFirstPage(t *testing.T) {
+	for _, user := range []bool{false, true} {
+		t.Run(fmt.Sprintf("user=%t", user), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if user && strings.Contains(r.URL.Path, "/groups/") {
+					http.NotFound(w, r)
+					return
+				}
+				w.Header().Set("X-Next-Page", "2")
+				writeJSON(w, `[{"id":1,"path":"one","path_with_namespace":"group/one"}]`)
+			}))
+			defer server.Close()
+			until := time.Now().Add(time.Minute)
+			transport := platform.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Query().Get("page") == "2" {
+					return nil, &platform.Error{Code: platform.ErrCodeRateLimited, ResetAt: &until, Err: platform.ErrBackgroundPaused}
+				}
+				return http.DefaultTransport.RoundTrip(req)
+			})
+			client := newTestClient(t, server.URL, WithTransport(transport))
+			_, err := client.ListRepositories(t.Context(), "group", platform.RepositoryListOptions{Limit: 10})
+			require.ErrorIs(t, err, platform.ErrBackgroundPaused)
+			var limited *platform.Error
+			require.ErrorAs(t, err, &limited)
+			require.Equal(t, &until, limited.ResetAt)
+		})
+	}
 }
 
 func TestReadClientFetchesMergeRequestsIssuesEventsReleasesTagsAndPipelines(t *testing.T) {

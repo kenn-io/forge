@@ -354,7 +354,11 @@ func (t *budgetTransport) RoundTrip(
 		now := time.Now()
 		until := status.RetryDeadline(now)
 		if until.Before(now) {
-			until = now.Add(time.Minute)
+			status.Header.Del("Retry-After")
+			until = status.RetryDeadline(now)
+			if !until.After(now) {
+				until = now.Add(time.Minute)
+			}
 		}
 		t.tracker.Pause(until)
 		if background {

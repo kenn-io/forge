@@ -194,6 +194,7 @@ func (s *Syncer) reconcileArchiveRepositoryIfNeeded(
 	}
 	// Archive setup may query every tracked repository, not just this one.
 	archiveCtx := context.WithValue(ctx, repoResponseTimeoutKey{}, struct{}{})
+	archiveCtx = context.WithValue(archiveCtx, userRefreshKey{}, nil)
 	if _, err := s.archiveLifecycle.EnsureConfigured(archiveCtx, refs); err != nil {
 		return fmt.Errorf("reconcile archive repository replacement: %w", err)
 	}

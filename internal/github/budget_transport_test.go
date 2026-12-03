@@ -28,6 +28,7 @@ func TestGitLabPauseRetryAfter(t *testing.T) {
 		{value: "-1", wait: time.Minute},
 		{value: "120", reset: time.Hour, wait: 2 * time.Minute},
 		{value: "future-date", wait: 2 * time.Minute},
+		{value: "past-date", reset: 10 * time.Minute, wait: 10 * time.Minute},
 		{value: "", reset: 10 * time.Minute, wait: 10 * time.Minute},
 		{value: "0"},
 	} {
@@ -37,6 +38,8 @@ func TestGitLabPauseRetryAfter(t *testing.T) {
 			switch value {
 			case "future-date":
 				value = time.Now().Add(2 * time.Minute).UTC().Format(http.TimeFormat)
+			case "past-date":
+				value = time.Now().Add(-time.Minute).UTC().Format(http.TimeFormat)
 			}
 			var calls int
 			transport := WrapGitLabSyncBudgetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {

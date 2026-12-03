@@ -762,6 +762,9 @@ func (c *Client) previewGroup(
 	for {
 		projects, resp, err := c.api.Groups.ListGroupProjects(namespace, opt, gitlab.WithContext(ctx))
 		if err != nil {
+			if errors.Is(err, platform.ErrBackgroundPaused) {
+				return result, err
+			}
 			if len(result.Repositories) > 0 {
 				result.Truncated = true
 				result.PartialErrors = append(result.PartialErrors, partialError(namespace, opt.Page, err))
@@ -799,6 +802,9 @@ func (c *Client) previewUser(
 	for {
 		projects, resp, err := c.api.Projects.ListUserProjects(namespace, opt, gitlab.WithContext(ctx))
 		if err != nil {
+			if errors.Is(err, platform.ErrBackgroundPaused) {
+				return result, err
+			}
 			if len(result.Repositories) > 0 {
 				result.Truncated = true
 				result.PartialErrors = append(result.PartialErrors, partialError(namespace, opt.Page, err))

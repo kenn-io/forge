@@ -3,8 +3,7 @@ import {
   isEmptySearchQuery,
   matchesSearchQuery,
   parseSearchQuery,
-  type SearchTeam,
-  type SearchTeamMember,
+  type SearchTeamRosterLookup,
 } from "../../utils/search-query.js";
 import type { WorkspaceListItem } from "../terminal/workspace-list-schema.js";
 import {
@@ -64,7 +63,7 @@ export function mobileWorkspaceItemNumber(workspace: WorkspaceListItem): number 
 export function workspaceMatchesMobileSearch(
   workspace: WorkspaceListItem,
   rawQuery: string,
-  teamMembers?: (team: SearchTeam) => readonly SearchTeamMember[] | undefined,
+  teamMembers?: SearchTeamRosterLookup,
 ): boolean {
   const query = parseSearchQuery(rawQuery);
   if (isEmptySearchQuery(query)) return true;

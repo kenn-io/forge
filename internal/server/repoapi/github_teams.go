@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/platform"
 	platformgithub "go.kenn.io/forge/platform/github"
+	"golang.org/x/sync/errgroup"
 )
 
 const (
@@ -101,10 +102,10 @@ func (s *Handlers) teamReader(input githubTeamInput) (ghclient.TeamReader, []con
 
 func teamProblem(err error, host string) error {
 	if _, ok := errors.AsType[*ghclient.MissingRouteError](err); ok {
-		return httpapi.BadRequest(httpapi.CodeBadRequest, "Team lookup needs a GitHub user credential for this organization. In config.toml, add a [[github_owner_tokens]] entry with this organization as owner, its GitHub hostname as host, and token_env or token_file. Restart Forge and reopen this picker. Repository-only tokens are not used.", nil)
+		return httpapi.BadRequest(httpapi.CodeBadRequest, "Team lookup needs a GitHub user credential for this organization. In config.toml, add a [[github_owner_tokens]] entry with this organization as owner, its GitHub hostname as host, and token_env or token_file. Restart Forge, then try again. Repository-only tokens are not used.", nil)
 	}
 	if errors.Is(err, ghclient.ErrMissingWriteIdentity) {
-		return httpapi.BadRequest(httpapi.CodeBadRequest, "Forge uses your GitHub user credential to look up teams. Configure a personal token or run gh auth login, then restart Forge and reopen this picker.", nil)
+		return httpapi.BadRequest(httpapi.CodeBadRequest, "Forge uses your GitHub user credential to look up teams. Configure a personal token or run gh auth login, then restart Forge and try again.", nil)
 	}
 	if errors.Is(err, platform.ErrPermissionDenied) || errors.Is(err, platform.ErrNotFound) || platformgithub.StatusCode(err) == http.StatusNotFound {
 		const hint = "GitHub could not access the organization or team. Check that the owner is an organization rather than a personal account, that the organization and team exist and are available to your credential, and that the credential has classic read:org scope or fine-grained organization Members read permission"
@@ -244,66 +245,44 @@ func (s *Handlers) teamNow() time.Time {
 	return time.Now().UTC()
 }
 
-func (s *Handlers) configuredGitHubOrgs(org, hostFilter string) ([]configuredGitHubOrg, bool) {
+func (s *Handlers) configuredGitHubOrgs(org, hostFilter string) ([]configuredGitHubOrg, bool, bool) {
 	if s.Cfg == nil || s.CfgMu == nil {
-		return nil, false
+		return nil, false, false
 	}
 	s.CfgMu.Lock()
 	var repos []config.Repo
 	airplaneMode := false
-	if *s.Cfg != nil {
+	hasCfg := *s.Cfg != nil
+	if hasCfg {
 		repos = append(repos, (*s.Cfg).Repos...)
 		airplaneMode = (*s.Cfg).AirplaneMode
 	}
 	s.CfgMu.Unlock()
+	if !hasCfg {
+		return nil, false, false
+	}
 
-	seen := make(map[string]struct{})
+	seen := make(map[[2]string]struct{})
 	out := make([]configuredGitHubOrg, 0, 1)
 	for _, r := range repos {
 		if !strings.EqualFold(r.PlatformOrDefault(), "github") {
 			continue
 		}
-		if !strings.EqualFold(r.Owner, org) {
+		if org != "" && !strings.EqualFold(r.Owner, org) {
 			continue
 		}
 		host := strings.ToLower(strings.TrimSpace(r.PlatformHostOrDefault()))
 		if hostFilter != "" && host != hostFilter {
 			continue
 		}
-		if _, dup := seen[host]; dup {
+		key := [2]string{host, strings.ToLower(strings.TrimSpace(r.Owner))}
+		if _, dup := seen[key]; dup {
 			continue
 		}
-		seen[host] = struct{}{}
+		seen[key] = struct{}{}
 		out = append(out, configuredGitHubOrg{host: host, owner: r.Owner})
 	}
-	return out, airplaneMode
-}
-
-func (s *Handlers) configuredGitHubScopes() ([]db.GitHubOrgScope, bool) {
-	if s.Cfg == nil || s.CfgMu == nil {
-		return nil, false
-	}
-	s.CfgMu.Lock()
-	var repos []config.Repo
-	hasCfg := *s.Cfg != nil
-	if hasCfg {
-		repos = append(repos, (*s.Cfg).Repos...)
-	}
-	s.CfgMu.Unlock()
-	if !hasCfg {
-		return nil, false
-	}
-	scopes := make([]db.GitHubOrgScope, 0, len(repos))
-	for _, r := range repos {
-		if !strings.EqualFold(r.PlatformOrDefault(), "github") {
-			continue
-		}
-		scopes = append(scopes, db.GitHubOrgScope{
-			PlatformHost: r.PlatformHostOrDefault(),
-			Org:          r.Owner,
-		})
-	}
-	return scopes, true
+	return out, airplaneMode, true
 }
 
 // PruneUnconfiguredGitHubTeamCache drops cached GitHub team and organization
@@ -313,9 +292,16 @@ func (s *Handlers) PruneUnconfiguredGitHubTeamCache(ctx context.Context) {
 	if s.Db == nil {
 		return
 	}
-	scopes, hasCfg := s.configuredGitHubScopes()
+	orgs, _, hasCfg := s.configuredGitHubOrgs("", "")
 	if !hasCfg {
 		return
+	}
+	scopes := make([]db.GitHubOrgScope, 0, len(orgs))
+	for _, target := range orgs {
+		scopes = append(scopes, db.GitHubOrgScope{
+			PlatformHost: target.host,
+			Org:          target.owner,
+		})
 	}
 	if err := s.Db.PruneGitHubTeamCache(ctx, scopes); err != nil {
 		slog.Debug("prune unconfigured github team cache failed", "err", err)
@@ -536,61 +522,83 @@ func githubUserLogins(users []*gh.User) []string {
 
 // EnsureSearchTeamsCached resolves any GitHub @org/team and @org mentions in
 // search against configured GitHub organizations concurrently, populating the
-// local SQLite cache before list SQL queries execute. Returns a mapped API
-// problem when an uncached non-404 lookup fails while preserving stale cache
-// fallbacks and confirmed missing teams or organizations.
+// local SQLite cache before list SQL queries execute. Excluded mentions fail on
+// any unresolved host error so excluded authors never leak; included mentions
+// fail only when no configured host resolves, preserving healthy-host results.
 func (s *Handlers) EnsureSearchTeamsCached(ctx context.Context, search string) error {
-	teams := db.ParseSearchQuery(search).Teams()
+	parsed := db.ParseSearchQuery(search)
+	teams := parsed.Teams()
 	if len(teams) == 0 || s.Db == nil || s.Syncer == nil || *s.Syncer == nil {
 		return nil
 	}
-	s.PruneUnconfiguredGitHubTeamCache(ctx)
-	type lookupJob struct {
-		team         db.SearchTeam
-		target       configuredGitHubOrg
-		airplaneMode bool
+	excluded := make(map[db.SearchTeam]bool, len(parsed.ExcludeTeams))
+	for _, team := range parsed.ExcludeTeams {
+		excluded[team] = true
 	}
-	var jobs []lookupJob
+	type teamOutcome struct {
+		team     db.SearchTeam
+		excluded bool
+		orgs     []configuredGitHubOrg
+		airplane bool
+		mu       sync.Mutex
+		resolved int
+		firstErr error
+		firstHst string
+	}
+	outcomes := make([]*teamOutcome, 0, len(teams))
 	for _, team := range teams {
-		orgs, airplaneMode := s.configuredGitHubOrgs(team.Org, "")
-		for _, target := range orgs {
-			jobs = append(jobs, lookupJob{team: team, target: target, airplaneMode: airplaneMode})
+		orgs, airplaneMode, _ := s.configuredGitHubOrgs(team.Org, "")
+		if len(orgs) == 0 {
+			continue
 		}
+		outcomes = append(outcomes, &teamOutcome{
+			team:     team,
+			excluded: excluded[team],
+			orgs:     orgs,
+			airplane: airplaneMode,
+		})
 	}
-	if len(jobs) == 0 {
+	if len(outcomes) == 0 {
 		return nil
 	}
 	const maxConcurrentLookups = 4
-	sem := make(chan struct{}, maxConcurrentLookups)
-	var (
-		wg       sync.WaitGroup
-		mu       sync.Mutex
-		firstErr error
-		firstHst string
-	)
-	for _, job := range jobs {
-		wg.Go(func() {
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			var err error
-			if job.team.Slug == "" {
-				_, err = s.ensureOrgMembersCached(ctx, job.target.host, job.target.owner, job.airplaneMode)
-			} else {
-				_, err = s.ensureTeamMembersCached(ctx, job.target.host, job.target.owner, job.team.Slug, job.airplaneMode)
-			}
-			if err != nil && !isGitHubNotFound(err) {
-				mu.Lock()
-				if firstErr == nil {
-					firstErr = err
-					firstHst = job.target.host
+	var g errgroup.Group
+	g.SetLimit(maxConcurrentLookups)
+	for _, outcome := range outcomes {
+		for _, target := range outcome.orgs {
+			g.Go(func() error {
+				var err error
+				if outcome.team.Slug == "" {
+					_, err = s.ensureOrgMembersCached(ctx, target.host, target.owner, outcome.airplane)
+				} else {
+					_, err = s.ensureTeamMembersCached(ctx, target.host, target.owner, outcome.team.Slug, outcome.airplane)
 				}
-				mu.Unlock()
-			}
-		})
+				if err != nil && !isGitHubNotFound(err) {
+					if outcome.excluded {
+						return teamProblem(err, target.host)
+					}
+					outcome.mu.Lock()
+					if outcome.firstErr == nil {
+						outcome.firstErr = err
+						outcome.firstHst = target.host
+					}
+					outcome.mu.Unlock()
+					return nil
+				}
+				outcome.mu.Lock()
+				outcome.resolved++
+				outcome.mu.Unlock()
+				return nil
+			})
+		}
 	}
-	wg.Wait()
-	if firstErr != nil {
-		return teamProblem(firstErr, firstHst)
+	if err := g.Wait(); err != nil {
+		return err
+	}
+	for _, outcome := range outcomes {
+		if outcome.resolved == 0 && outcome.firstErr != nil {
+			return teamProblem(outcome.firstErr, outcome.firstHst)
+		}
 	}
 	return nil
 }
@@ -682,7 +690,7 @@ func (s *Handlers) ListGitHubOrgMembers(ctx context.Context, input *githubOrgMem
 	if org == "" {
 		return nil, httpapi.Validation("query.org", "org is required")
 	}
-	orgs, airplaneMode := s.configuredGitHubOrgs(org, host)
+	orgs, airplaneMode, _ := s.configuredGitHubOrgs(org, host)
 	return s.collectGitHubMembers(host, "GitHub organization lookup unavailable", orgs, func(targetHost, owner string) ([]string, error) {
 		return s.ensureOrgMembersCached(ctx, targetHost, owner, airplaneMode)
 	})
@@ -699,7 +707,7 @@ func (s *Handlers) ListGitHubTeamMembers(ctx context.Context, input *githubTeamM
 	if slug == "" || slug == "." || slug == ".." || url.PathEscape(slug) != slug {
 		return nil, httpapi.Validation("path.slug", "slug must be a single valid path segment")
 	}
-	orgs, airplaneMode := s.configuredGitHubOrgs(org, host)
+	orgs, airplaneMode, _ := s.configuredGitHubOrgs(org, host)
 	return s.collectGitHubMembers(host, "GitHub team lookup unavailable", orgs, func(targetHost, owner string) ([]string, error) {
 		return s.ensureTeamMembersCached(ctx, targetHost, owner, slug, airplaneMode)
 	})

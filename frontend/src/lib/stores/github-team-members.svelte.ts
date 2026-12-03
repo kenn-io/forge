@@ -5,7 +5,7 @@ import { ApiProblemError } from "../api/effect-errors.js";
 import { executeGeneratedApiRequest } from "../api/generated-api.js";
 import { apiErrorMessage } from "../api/runtime.js";
 import type { AppRuntime } from "../app/runtime.js";
-import { searchTeamKey, type SearchTeam, type SearchTeamMember } from "../utils/search-query.js";
+import { searchTeamKey, type SearchTeam, type SearchTeamMember, type SearchTeamRoster } from "../utils/search-query.js";
 
 const GITHUB_TEAM_CACHE_TTL_MS = 15 * 60 * 1000;
 const GITHUB_TEAM_FETCH_DEBOUNCE = "150 millis";
@@ -24,13 +24,14 @@ export interface SearchTeamLookupStatus {
 }
 
 const cache = new SvelteMap<string, TeamMembersCacheEntry>();
-const loadingKeys = new SvelteSet<string>();
 const errors = new SvelteMap<string, string>();
-const inFlight = new Set<string>();
+const inFlight = new SvelteSet<string>();
 
-/** Reads the cached members for a GitHub team, subscribing Svelte derivations to updates. */
-export function getCachedGitHubTeamMembers(team: SearchTeam): readonly SearchTeamMember[] | undefined {
-  return cache.get(searchTeamKey(team))?.members;
+/** Reads the cached roster and completeness for a GitHub team or org, subscribing Svelte derivations to updates. */
+export function getCachedGitHubTeamMembers(team: SearchTeam): SearchTeamRoster | undefined {
+  const entry = cache.get(searchTeamKey(team));
+  if (!entry) return undefined;
+  return { members: entry.members, incomplete: entry.incomplete };
 }
 
 /** Reports loading and error state for the active @org/team and @org mentions. */
@@ -39,11 +40,14 @@ export function getSearchTeamLookupStatus(teams: readonly SearchTeam[]): SearchT
   let error: string | null = null;
   for (const team of teams) {
     const key = searchTeamKey(team);
-    if (loadingKeys.has(key) && !cache.has(key)) {
+    // Keep showing an existing error while a background retry runs instead of flickering to Loading.
+    if (inFlight.has(key) && !cache.has(key) && !errors.has(key)) {
       loadingLabels.push(`@${key}`);
     }
     if (error === null) {
-      error = errors.get(key) ?? cache.get(key)?.warning ?? null;
+      const entryWarning = cache.get(key)?.warning ?? null;
+      error =
+        errors.get(key) ?? (entryWarning !== null ? `Some members of @${key} are missing. ${entryWarning}` : null);
     }
   }
   return { loading: loadingLabels.length > 0, loadingLabels, error };
@@ -52,7 +56,6 @@ export function getSearchTeamLookupStatus(teams: readonly SearchTeam[]): SearchT
 /** Resets module cache state (for tests). */
 export function clearGitHubTeamMembersCache(): void {
   cache.clear();
-  loadingKeys.clear();
   errors.clear();
   inFlight.clear();
 }
@@ -66,9 +69,10 @@ function needsRefresh(team: SearchTeam, nowMs: number): boolean {
 
 function lookupErrorMessage(team: SearchTeam, cause: unknown): string {
   const label = `@${searchTeamKey(team)}`;
-  const fallback = `Couldn't load members for ${label}. Check your GitHub access.`;
-  if (cause instanceof ApiProblemError) return apiErrorMessage(cause.problem, fallback);
-  return fallback;
+  if (cause instanceof ApiProblemError) {
+    return apiErrorMessage(cause.problem, `Couldn't load members of ${label}. Check your GitHub access.`);
+  }
+  return `Couldn't load members of ${label}. Check that Forge is running, then try again.`;
 }
 
 /**
@@ -105,7 +109,6 @@ export function syncSearchTeamMembers(
             const key = searchTeamKey(team);
             if (!needsRefresh(team, now())) return Effect.void;
             inFlight.add(key);
-            loadingKeys.add(key);
             const request =
               team.slug === ""
                 ? executeGeneratedApiRequest("GET /repos/github-org-members", (client, signal) =>
@@ -138,7 +141,6 @@ export function syncSearchTeamMembers(
               Effect.ensuring(
                 Effect.sync(() => {
                   inFlight.delete(key);
-                  loadingKeys.delete(key);
                 }),
               ),
             );

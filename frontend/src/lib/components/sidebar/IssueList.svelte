@@ -379,6 +379,11 @@
     {:else if issues.getIssues().length === 0 && !issues.isIssueListCapped()}
       <p class="state-message">No issues found.</p>
     {:else}
+      {#if issues.getIssuesError() !== null}
+        <p class="state-message state-message--error" role="alert">
+          Error: {issues.getIssuesError()} Shown items may not match the current search.
+        </p>
+      {/if}
       {#if renderedGroups !== null}
         {#each renderedGroups.groups as { repo, items: repoIssues, count, collapsed } (repo)}
           {@const repoLabel = repoIssues[0] ? repoLabelFormatter.format({

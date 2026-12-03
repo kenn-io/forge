@@ -7,12 +7,12 @@
   }
 
   const { teams }: Props = $props();
-  const status = $derived(teams.length > 0 ? getSearchTeamLookupStatus(teams) : null);
+  const status = $derived(getSearchTeamLookupStatus(teams));
 </script>
 
-{#if status?.loading}
+{#if status.loading}
   <p class="search-team-status" role="status">Loading {status.loadingLabels.join(", ")}...</p>
-{:else if status?.error}
+{:else if status.error}
   <p class="search-team-status search-team-status--error" role="alert">{status.error}</p>
 {/if}
 

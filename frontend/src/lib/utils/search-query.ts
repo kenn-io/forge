@@ -20,6 +20,13 @@ export interface SearchTeamMember {
   readonly login: string;
 }
 
+export interface SearchTeamRoster {
+  readonly members: readonly SearchTeamMember[];
+  readonly incomplete?: boolean;
+}
+
+export type SearchTeamRosterLookup = (team: SearchTeam) => SearchTeamRoster | undefined;
+
 export interface SearchTeamAuthorTarget {
   readonly provider?: string | null | undefined;
   readonly platformHost?: string | null | undefined;
@@ -28,7 +35,7 @@ export interface SearchTeamAuthorTarget {
 
 export interface SearchTeamMatchContext {
   readonly target: SearchTeamAuthorTarget;
-  readonly membersFor: (team: SearchTeam) => readonly SearchTeamMember[] | undefined;
+  readonly membersFor: SearchTeamRosterLookup;
 }
 
 // A half-open [start, end) range of UTF-16 offsets into the raw query.
@@ -192,18 +199,20 @@ function isGitHubProvider(provider: string | null | undefined): boolean {
 function targetMatchesTeam(
   team: SearchTeam,
   target: SearchTeamAuthorTarget,
-  members: readonly SearchTeamMember[] | undefined,
+  roster: SearchTeamRoster | undefined,
 ): boolean {
   const author = (target.author ?? "").trim().toLowerCase();
-  if (author === "") return false;
-  // Fall back to literal author-login matching only after the org lookup has
-  // resolved with an empty roster, never while loading or failed (undefined).
-  if (team.slug === "" && members !== undefined && members.length === 0) {
+  if (author === "" || roster === undefined) return false;
+  // Fall back to literal author-login matching only after a complete org lookup
+  // resolved with an empty roster, never while loading, failed, or incomplete.
+  if (team.slug === "" && !roster.incomplete && roster.members.length === 0) {
     return author === team.org;
   }
-  if (!members || members.length === 0 || !isGitHubProvider(target.provider)) return false;
+  if (roster.members.length === 0 || !isGitHubProvider(target.provider)) return false;
   const host = (target.platformHost ?? "").trim().toLowerCase() || DEFAULT_GITHUB_HOST;
-  return members.some((member) => member.platform_host.toLowerCase() === host && member.login.toLowerCase() === author);
+  return roster.members.some(
+    (member) => member.platform_host.toLowerCase() === host && member.login.toLowerCase() === author,
+  );
 }
 
 // Every included term and team must match, and no excluded term or team may match.
@@ -219,11 +228,11 @@ export function matchesSearchQuery(
   return (
     query.includeTeams.every((team) => targetMatchesTeam(team, teamMatch.target, teamMatch.membersFor(team))) &&
     !query.excludeTeams.some((team) => {
-      const members = teamMatch.membersFor(team);
-      // Wait for an unresolved negated team/org lookup instead of showing rows
-      // that may belong to the excluded group.
-      if (members === undefined) return true;
-      return targetMatchesTeam(team, teamMatch.target, members);
+      const roster = teamMatch.membersFor(team);
+      // Hold exclusions pending while a lookup is unresolved or incomplete so
+      // members from a failing host never leak through negated mentions.
+      if (roster === undefined || roster.incomplete) return true;
+      return targetMatchesTeam(team, teamMatch.target, roster);
     })
   );
 }

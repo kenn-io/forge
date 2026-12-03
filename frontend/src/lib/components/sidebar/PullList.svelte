@@ -553,6 +553,11 @@
     {:else if visiblePulls.length === 0}
       <p class="state-message">No pull requests found.</p>
     {:else}
+      {#if pulls.getError() !== null}
+        <p class="state-message state-message--error" role="alert">
+          Error: {pulls.getError()} Shown items may not match the current search.
+        </p>
+      {/if}
       <!-- One wrapper for both layouts: crossing the table width restyles the rows in place,
            so a focused row keeps focus and the list keeps its scroll position. -->
       <div

@@ -4,7 +4,7 @@ import {
   parseSearchQuery,
   searchQueryHighlights,
   searchTeamKey,
-  type SearchTeamMember,
+  type SearchTeamRoster,
 } from "./search-query.js";
 
 describe("parseSearchQuery", () => {
@@ -64,23 +64,32 @@ describe("parseSearchQuery", () => {
 
 describe("matchesSearchQuery", () => {
   const fields = ["Fix login flow", "alice", "acme/widgets"];
-  const members: Record<string, readonly SearchTeamMember[]> = {
-    acme: [
-      { platform_host: "github.com", login: "Alice" },
-      { platform_host: "github.com", login: "bob" },
-    ],
-    "acme/payments": [
-      { platform_host: "github.com", login: "Alice" },
-      { platform_host: "github.com", login: "bob" },
-    ],
-    "acme/oncall": [{ platform_host: "github.com", login: "bob" }],
-    bob: [],
-    outsider: [],
-    "dependabot[bot]": [],
+  const rosters: Record<string, SearchTeamRoster> = {
+    acme: {
+      members: [
+        { platform_host: "github.com", login: "Alice" },
+        { platform_host: "github.com", login: "bob" },
+      ],
+    },
+    "acme/payments": {
+      members: [
+        { platform_host: "github.com", login: "Alice" },
+        { platform_host: "github.com", login: "bob" },
+      ],
+    },
+    "acme/oncall": { members: [{ platform_host: "github.com", login: "bob" }] },
+    "partial/payments": {
+      members: [{ platform_host: "github.com", login: "alice" }],
+      incomplete: true,
+    },
+    partialorg: { members: [], incomplete: true },
+    bob: { members: [] },
+    outsider: { members: [] },
+    "dependabot[bot]": { members: [] },
   };
-  const teamMatch = (provider: string, author: string) => ({
-    target: { provider, platformHost: "github.com", author },
-    membersFor: (team: { org: string; slug: string }) => members[searchTeamKey(team)],
+  const teamMatch = (provider: string, author: string, platformHost = "github.com") => ({
+    target: { provider, platformHost, author },
+    membersFor: (team: { org: string; slug: string }) => rosters[searchTeamKey(team)],
   });
 
   it("requires every included term in some field and rejects excluded terms", () => {
@@ -121,6 +130,17 @@ describe("matchesSearchQuery", () => {
     // Unresolved (undefined) lookups must not fall back to literal login or leak negated rows.
     expect(matchesSearchQuery(parseSearchQuery("@loading"), fields, teamMatch("github", "loading"))).toBe(false);
     expect(matchesSearchQuery(parseSearchQuery("!@loading"), fields, teamMatch("github", "alice"))).toBe(false);
+    // Incomplete multi-host rosters keep healthy-host inclusions, hold exclusions pending,
+    // and never trigger bare username fallback on an incomplete empty org lookup.
+    expect(matchesSearchQuery(parseSearchQuery("@partial/payments"), fields, teamMatch("github", "alice"))).toBe(true);
+    expect(
+      matchesSearchQuery(
+        parseSearchQuery("!@partial/payments"),
+        fields,
+        teamMatch("github", "carol", "ghe.example.com"),
+      ),
+    ).toBe(false);
+    expect(matchesSearchQuery(parseSearchQuery("@partialorg"), fields, teamMatch("github", "partialorg"))).toBe(false);
   });
 });
 

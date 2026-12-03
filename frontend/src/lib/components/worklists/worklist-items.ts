@@ -11,8 +11,7 @@ import {
   matchesSearchQuery,
   parseSearchQuery,
   type SearchQuery,
-  type SearchTeam,
-  type SearchTeamMember,
+  type SearchTeamRosterLookup,
 } from "../../utils/search-query.js";
 
 export interface WorklistChangeMarker {
@@ -330,7 +329,7 @@ export function worklistItemsMatching(
   items: readonly WorklistItem[],
   stateFilter: WorklistStateFilter,
   filters: WorklistFilters,
-  teamMembers?: (team: SearchTeam) => readonly SearchTeamMember[] | undefined,
+  teamMembers?: SearchTeamRosterLookup,
 ): WorklistItem[] {
   const query = parseSearchQuery(filters.search);
   const searching = !isEmptySearchQuery(query);
@@ -355,7 +354,7 @@ export function worklistChangedFilterActive(items: readonly WorklistItem[], filt
 export function worklistStoredRows(
   items: readonly WorklistItem[],
   filters: WorklistFilters,
-  teamMembers?: (team: SearchTeam) => readonly SearchTeamMember[] | undefined,
+  teamMembers?: SearchTeamRosterLookup,
 ): WorklistItem[] {
   const matching = worklistItemsMatching(items, readWorklistStateFilter(), filters, teamMembers);
   const shown = worklistChangedFilterActive(items, filters) ? matching.filter(worklistItemNotFresh) : matching;
@@ -368,7 +367,7 @@ export function worklistStoredRows(
 export function worklistItemMatchesSearch(
   item: WorklistItem,
   query: SearchQuery,
-  teamMembers?: (team: SearchTeam) => readonly SearchTeamMember[] | undefined,
+  teamMembers?: SearchTeamRosterLookup,
 ): boolean {
   const row = item.pull ?? item.issue;
   const repository = `${item.repo.owner}/${item.repo.name}`;

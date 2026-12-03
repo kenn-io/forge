@@ -1145,6 +1145,7 @@ func newServer(
 		}
 	}
 	recoveryCtx, cancelRecovery := context.WithTimeout(s.workspaceLifecycleCtx, 30*time.Second)
+	s.repoapi.PruneUnconfiguredGitHubTeamCache(recoveryCtx)
 	if err := s.workspaceAPI.RestoreRuntimeSessions(recoveryCtx); err != nil {
 		slog.Warn("restore runtime tmux sessions", "err", err)
 	}

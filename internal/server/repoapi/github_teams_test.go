@@ -156,8 +156,8 @@ func TestGitHubTeamHandlerErrors(t *testing.T) {
 		status       int
 		code, detail string
 	}{
-		{"missing user", ghclient.ErrMissingWriteIdentity, 400, "badRequest", "run gh auth login, then restart Forge and reopen this picker"},
-		{"missing route", &ghclient.MissingRouteError{Host: "github.com", Owner: "acme"}, 400, "badRequest", "In config.toml, add a [[github_owner_tokens]] entry with this organization as owner, its GitHub hostname as host, and token_env or token_file. Restart Forge and reopen this picker. Repository-only tokens are not used."},
+		{"missing user", ghclient.ErrMissingWriteIdentity, 400, "badRequest", "run gh auth login, then restart Forge and try again"},
+		{"missing route", &ghclient.MissingRouteError{Host: "github.com", Owner: "acme"}, 400, "badRequest", "In config.toml, add a [[github_owner_tokens]] entry with this organization as owner, its GitHub hostname as host, and token_env or token_file. Restart Forge, then try again. Repository-only tokens are not used."},
 		{"denied", &platform.Error{Code: platform.ErrCodePermissionDenied, Provider: platform.KindGitHub}, 403, "forbidden", "read:org"},
 		{"not found", &gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusNotFound}, Message: "not found"}, 404, "notFound", "personal account"},
 		{"rate limited", &platform.Error{Code: platform.ErrCodeRateLimited, Provider: platform.KindGitHub}, 429, "rateLimited", ""},
@@ -260,6 +260,13 @@ func TestGitHubTeamMembersCacheAndPartialTypingGuard(t *testing.T) {
 	require.Empty(t, members)
 }
 
+func decodeMembers(t *testing.T, body []byte) githubTeamMembersResponse {
+	t.Helper()
+	var got githubTeamMembersResponse
+	require.NoError(t, json.Unmarshal(body, &got), string(body))
+	return got
+}
+
 func TestListGitHubTeamMembersEndpoint(t *testing.T) {
 	database := dbtest.Open(t)
 	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
@@ -278,13 +285,6 @@ func TestListGitHubTeamMembersEndpoint(t *testing.T) {
 	mux := http.NewServeMux()
 	api := humago.New(mux, huma.DefaultConfig("test", "1"))
 	huma.Get(api, "/repos/github-teams/{slug}/members", h.ListGitHubTeamMembers)
-
-	decodeMembers := func(t *testing.T, body []byte) githubTeamMembersResponse {
-		t.Helper()
-		var got githubTeamMembersResponse
-		require.NoError(t, json.Unmarshal(body, &got), string(body))
-		return got
-	}
 
 	// Host-less query resolves configured GitHub hosts and returns sorted logins.
 	res := httptest.NewRecorder()
@@ -336,13 +336,6 @@ func TestListGitHubTeamAndOrgMembersHostlessErrorsAndRecovery(t *testing.T) {
 	database := dbtest.Open(t)
 	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
 	nowFn := func() time.Time { return now }
-
-	decodeMembers := func(t *testing.T, body []byte) githubTeamMembersResponse {
-		t.Helper()
-		var got githubTeamMembersResponse
-		require.NoError(t, json.Unmarshal(body, &got), string(body))
-		return got
-	}
 
 	ghDotCom := &teamFixture{
 		members:    map[string][]*gh.User{"payments": {{Login: new("alice")}}},
@@ -404,6 +397,12 @@ func TestListGitHubTeamAndOrgMembersHostlessErrorsAndRecovery(t *testing.T) {
 	partial = decodeMembers(t, res.Body.Bytes())
 	require.True(t, partial.Incomplete)
 	require.Equal(t, []githubTeamMember{{PlatformHost: "github.com", Login: "alice"}}, partial.Members)
+
+	// Server-side list searches allow partial include-only multi-host resolution while
+	// failing exclusions and all-host failures so excluded authors never leak.
+	require.NoError(t, h.EnsureSearchTeamsCached(t.Context(), "@acme/payments"))
+	require.Error(t, h.EnsureSearchTeamsCached(t.Context(), "!@acme/payments"))
+	require.Error(t, h.EnsureSearchTeamsCached(t.Context(), "@down/payments"))
 
 	// Confirmed 404 (e.g. personal account owner) still succeeds with a complete empty roster.
 	res = httptest.NewRecorder()

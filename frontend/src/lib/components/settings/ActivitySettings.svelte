@@ -20,6 +20,7 @@
     onNotificationsUpdate?: (notifications: NotificationSettings) => void;
     onRestarted?: (settings: Settings) => void;
     owner?: SettingsOwner;
+    restarting?: boolean;
   }
 
   type NotificationSettings = NonNullable<Settings["notifications"]>;
@@ -31,6 +32,7 @@
     onNotificationsUpdate = () => {},
     onRestarted = () => {},
     owner = "local",
+    restarting = $bindable(false),
   }: Props = $props();
 
   const NOTIFICATION_MODES: { value: NotificationSettings["mode"]; label: string }[] = [
@@ -112,12 +114,13 @@
     runtime.runCommand(
       Effect.gen(function* () {
         const workflow = yield* SettingsWorkflow;
-        return yield* workflow.persist(() => ({ activity: updated }));
+        const { default_branch_retention_days: _, ...writableActivity } = updated;
+        return yield* workflow.persist(() => ({ activity: writableActivity as ActivitySettingsType }));
       }).pipe(
         Effect.matchEffect({
           onFailure: (failure) =>
             Effect.sync(() => {
-              if (version === saveVersion) onUpdate(confirmedActivity ?? previous);
+              if (version === saveVersion) onUpdate({ ...confirmedActivity ?? previous, default_branch_retention_days: activity.default_branch_retention_days });
               showFlash(settingsErrorMessage(failure), { tone: "danger" });
             }),
           onSuccess: (settings) =>
@@ -125,7 +128,7 @@
               confirmedActivity = settings.activity;
               activityStore.hydrateDefaults(settings.activity);
               if (version !== saveVersion) return;
-              onUpdate(settings.activity);
+              onUpdate({ ...settings.activity, default_branch_retention_days: activity.default_branch_retention_days });
             }),
         }),
         Effect.ensuring(
@@ -272,12 +275,12 @@
         options={NOTIFICATION_MODES}
         value={notifications.mode}
         onchange={setNotificationMode}
-        disabled={savingNotifications}
+        disabled={savingNotifications || restarting}
         ariaLabel="Notifications"
       />
     </div>
     {#if notifications.restart_required}
-      <RestartSetting {owner} {onRestarted} />
+      <RestartSetting {owner} {onRestarted} bind:restarting />
     {/if}
   </div>
 {/if}

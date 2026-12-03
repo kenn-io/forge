@@ -233,8 +233,14 @@ describe("SettingsPage", () => {
     await fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${panel}`) }));
     await fireEvent.click(await screen.findByRole("button", { name: "Restart now" }));
 
-    expect(await screen.findByText("Waiting for Forge to restart. This page reconnects by itself.")).toBeTruthy();
+    expect((await screen.findAllByText("Waiting for Forge to restart. This page reconnects by itself.")).length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: "Restarting…" })).toHaveProperty("disabled", true);
+    await fireEvent.click(screen.getByRole("button", { name: /^Sync/ }));
+    expect(screen.getByRole("combobox", { name: "Sync every: 15 minutes" })).toHaveProperty("disabled", true);
+    expect(screen.getByRole("combobox", { name: /Branch history kept/ })).toHaveProperty("disabled", false);
+    await fireEvent.click(screen.getByRole("button", { name: /^Activity/ }));
+    expect(screen.getByRole("radio", { name: "On" })).toHaveProperty("disabled", true);
+    expect(screen.getByRole("button", { name: "Toggle hide bots" })).toHaveProperty("disabled", false);
     finishRestart();
 
     await waitFor(() => expect(screen.queryByRole("button", { name: "Restarting…" })).toBeNull());

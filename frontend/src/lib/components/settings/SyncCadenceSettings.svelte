@@ -21,9 +21,10 @@
     onUpdate: (saved: { sync: Settings["sync"]; branch_retention_days: number }) => void;
     onRestarted: (settings: Settings) => void;
     owner?: SettingsOwner;
+    restarting?: boolean;
   }
 
-  let { sync, branch_retention_days, onUpdate, onRestarted, owner = "local" }: Props = $props();
+  let { sync, branch_retention_days, onUpdate, onRestarted, owner = "local", restarting = $bindable(false) }: Props = $props();
   const runtime = getAppRuntime();
   let saving = $state(false);
 
@@ -94,12 +95,12 @@
         title="Sync every"
         value={sync.interval}
         options={intervalOptions}
-        disabled={saving}
+        disabled={saving || restarting}
         onchange={saveInterval}
       />
     </div>
     {#if sync.restart_required}
-      <RestartSetting {owner} {onRestarted} />
+      <RestartSetting {owner} {onRestarted} bind:restarting />
     {/if}
   </div>
 

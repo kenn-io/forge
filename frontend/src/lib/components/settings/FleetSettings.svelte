@@ -20,15 +20,15 @@
     fleet: FleetSettingsType;
     onUpdate: (fleet: FleetSettingsType) => void;
     onRestarted: (settings: Settings) => void;
+    restarting?: boolean;
   }
 
-  let { fleet, onUpdate, onRestarted }: Props = $props();
+  let { fleet, onUpdate, onRestarted, restarting = $bindable(false) }: Props = $props();
 
   const runtime = getAppRuntime();
   // svelte-ignore state_referenced_locally
   let currentFleet = $state(fleet);
   let saving = $state(false);
-  let restarting = $state(false);
   // svelte-ignore state_referenced_locally
   let enabledDraft = $state(currentFleet.enabled);
   // svelte-ignore state_referenced_locally

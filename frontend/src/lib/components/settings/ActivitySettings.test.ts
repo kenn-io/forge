@@ -113,7 +113,8 @@ describe("ActivitySettings", () => {
     await fireEvent.click(screen.getByRole("button", { name: label }));
 
     await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
-    expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ activity: updated });
+    const { default_branch_retention_days: _, ...writable } = updated;
+    expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ activity: writable });
     expect(mockHydrateDefaults).toHaveBeenCalledWith(updated);
     expect(onUpdate).toHaveBeenLastCalledWith(updated);
   });
@@ -127,7 +128,8 @@ describe("ActivitySettings", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Toggle use workspace activity for recency" }));
 
     await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
-    expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ activity: updated });
+    const { default_branch_retention_days: _, ...writable } = updated;
+    expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ activity: writable });
     expect(mockHydrateDefaults).toHaveBeenCalledWith(updated);
   });
 
@@ -139,7 +141,8 @@ describe("ActivitySettings", () => {
     await fireEvent.click(screen.getByRole("checkbox", { name: "Reviews", exact: true }));
 
     await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
-    expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ activity: updated });
+    const { default_branch_retention_days: _, ...writable } = updated;
+    expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ activity: writable });
     expect(mockHydrateDefaults).toHaveBeenCalledWith(updated);
     expect((screen.getByRole("checkbox", { name: "Reviews", exact: true }) as HTMLInputElement).checked).toBe(false);
   });
@@ -155,6 +158,24 @@ describe("ActivitySettings", () => {
 
     await waitFor(() => expect(onUpdate).toHaveBeenCalledTimes(2));
     expect(onUpdate).toHaveBeenLastCalledWith(initial);
+  });
+
+  it("keeps a newly saved branch retention value when an Activity save fails", async () => {
+    let failSave!: () => void;
+    const pending = new Promise<void>((resolve) => { failSave = resolve; });
+    mockPersistSettings.mockReturnValue(Effect.promise(() => pending).pipe(Effect.andThen(Effect.fail({
+      _tag: "TransientTransportError", operation: "save settings", cause: new Error("save failed"),
+    }))));
+    const onUpdate = vi.fn();
+    const rendered = render(ActivitySettingsTestHarness, { props: { activity: initial, onUpdate } });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Toggle hide bots" }));
+    await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
+    expect(mockPersistSettings.mock.calls[0]?.[0]().activity).not.toHaveProperty("default_branch_retention_days");
+    await rendered.rerender({ activity: { ...initial, hide_bots: true, default_branch_retention_days: 180 }, onUpdate });
+    failSave();
+
+    await waitFor(() => expect(onUpdate).toHaveBeenLastCalledWith({ ...initial, default_branch_retention_days: 180 }));
   });
 
   it("restores the last confirmed defaults when two queued saves fail", async () => {

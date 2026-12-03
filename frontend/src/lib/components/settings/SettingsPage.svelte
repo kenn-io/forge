@@ -64,6 +64,7 @@
   };
   let settings = $state.raw<Settings | null>(null);
   let loading = $state(true);
+  let restarting = $state(false);
   let error = $state<string | null>(null);
   let providerReady = $state(true);
   let providerError = $state<string | null>(null);
@@ -291,6 +292,7 @@
                   settings = { ...settings!, sync, activity: { ...settings!.activity, default_branch_retention_days: branch_retention_days } };
                 }}
                 onRestarted={applyRestarted}
+                bind:restarting
               />
             {/if}
             <Toggle label="Airplane mode" bind:checked={airplaneMode} disabled={savingAirplaneMode} onchange={toggleAirplaneMode} />
@@ -325,6 +327,7 @@
                 settings = { ...settings!, notifications };
               }}
               onRestarted={applyRestarted}
+              bind:restarting
               owner={providerOwner}
               onUpdate={(activity) => {
                 settings = { ...settings!, activity };
@@ -443,6 +446,7 @@
                 settings = { ...settings!, fleet };
               }}
               onRestarted={applyRestarted}
+              bind:restarting
             />
           {:else if meta.id === "settings-mcp"}
             <MCPSettings
@@ -451,6 +455,7 @@
                 settings = { ...settings!, mcp };
               }}
               onRestarted={applyRestarted}
+              bind:restarting
             />
               {/if}
             </SettingsSection>

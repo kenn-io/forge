@@ -20,14 +20,14 @@
     mcp: MCPSettingsType;
     onUpdate: (mcp: MCPSettingsType) => void;
     onRestarted: (settings: Settings) => void;
+    restarting?: boolean;
   }
 
-  let { mcp, onUpdate, onRestarted }: Props = $props();
+  let { mcp, onUpdate, onRestarted, restarting = $bindable(false) }: Props = $props();
   const runtime = getAppRuntime();
   // svelte-ignore state_referenced_locally
   let currentMCP = $state(mcp);
   let saving = $state(false);
-  let restarting = $state(false);
   // svelte-ignore state_referenced_locally
   let enabledDraft = $state(mcp.enabled);
   // svelte-ignore state_referenced_locally

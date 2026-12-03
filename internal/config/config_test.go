@@ -586,6 +586,14 @@ func TestNotificationPollingSettings(t *testing.T) {
 	cfg.Notifications.SetMode("on")
 	assert.Equal(t, 30*time.Minute, cfg.NotificationSyncDuration())
 	assert.Equal(t, "on", cfg.Notifications.Mode())
+	custom := Notifications{SyncInterval: "12h"}
+	custom.SetMode("off")
+	custom.SetMode("on")
+	assert.Equal(t, "12h", custom.SyncInterval)
+	custom.SetMode("slower")
+	assert.Equal(t, "6h", custom.SyncInterval)
+	custom.SetMode("on")
+	assert.Equal(t, "12h", custom.SyncInterval)
 }
 
 func TestLoadDocFoldersRoundTrips(t *testing.T) {

@@ -66,6 +66,11 @@ describe("WorkspaceSettings", () => {
     for (const item of flash.getFlashes()) flash.dismissFlash(item.id);
   });
 
+  it("explains which sessions idle stop affects", () => {
+    renderWorkspaceSettings();
+    expect(screen.getByText(/Applies to Forge-managed sessions without tmux/)).toBeTruthy();
+  });
+
   it("persists list agent status in Forge settings", async () => {
     const saved = { ...initial, show_agent_status_in_lists: true };
     mockPersistSettings.mockReturnValue(Effect.succeed({ workspaces: saved }));

@@ -236,6 +236,10 @@ func (s *Syncer) DisableNotificationSync() {
 	s.notificationSyncDisabled.Store(true)
 }
 
+func (s *Syncer) NotificationSyncEnabled() bool {
+	return s != nil && !s.notificationSyncDisabled.Load()
+}
+
 func (s *Syncer) SyncEnabled() bool {
 	return s != nil && !s.syncDisabled.Load()
 }

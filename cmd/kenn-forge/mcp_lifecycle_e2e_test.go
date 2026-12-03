@@ -396,4 +396,7 @@ func TestSettingsRestartAppliesSavedMCPPortE2E(t *testing.T) {
 		return err == nil
 	}, 30*time.Second, 100*time.Millisecond)
 	defer session.Close()
+	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "kenn_forge_list_repos"})
+	require.NoError(t, err)
+	require.False(t, result.IsError)
 }

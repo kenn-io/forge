@@ -2875,7 +2875,7 @@ func (n *Notifications) Mode() string {
 	if n.PollingDisabled {
 		return "off"
 	}
-	if d, err := time.ParseDuration(n.SyncInterval); err == nil && d > time.Hour {
+	if d, err := time.ParseDuration(n.SyncInterval); err == nil && d == 6*time.Hour {
 		return "slower"
 	}
 	return "on"

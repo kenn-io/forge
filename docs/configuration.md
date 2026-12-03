@@ -451,6 +451,8 @@ Forge checks your provider for notification threads hourly by default and shows 
 in Activity. **Settings → Activity → Notifications** chooses On, Slower (every
 6 hours), or Off, and writes the `[notifications]` section. Switching from Slower
 to On restores the previous On interval, or uses one hour if none was saved:
+Custom intervals appear as On, except six hours, which appears as Slower. Switching
+Off and back On preserves them; choosing Slower sets the interval to six hours.
 
 ```toml
 [notifications]

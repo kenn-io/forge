@@ -925,7 +925,8 @@ func providerSettingsRequestBody(update UpdateSettingsRequest) *generated.Federa
 	if value := update.Activity; value != nil {
 		body.Activity = &generated.Activity{
 			CollapseThreads: value.CollapseThreads, DefaultBranchMaxCommits: int64(value.DefaultBranchMaxCommits),
-			HideBots: value.HideBots, HideClosed: value.HideClosed,
+			DefaultBranchRetentionDays: new(int64(value.DefaultBranchRetentionDays)),
+			HideBots:                   value.HideBots, HideClosed: value.HideClosed,
 			ItemTypes: value.ItemTypes, EventTypes: value.EventTypes, HideDrafts: value.HideDrafts, HideMergeQueued: value.HideMergeQueued,
 			HideNotifications: value.HideNotifications, HideDefaultBranch: value.HideDefaultBranch, RollUpCommits: value.RollUpCommits,
 			TimeRange: generated.ActivityTimeRange(value.TimeRange), ViewMode: generated.ActivityViewMode(value.ViewMode),

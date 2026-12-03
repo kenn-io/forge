@@ -254,7 +254,7 @@ import DevboxSettings from "./DevboxSettings.svelte";
     <div class="setting-copy">
       <span class="setting-label">Stop idle sessions after</span>
       <span class="setting-description">
-        Counts time since the workspace was last used. Stops its agents and shell tabs, including running commands; a pending approval or question is lost.
+        Applies to Forge-managed sessions without tmux. Counts time since the workspace was last used. Stops its agents and shell tabs, including running commands; a pending approval or question is lost.
       </span>
     </div>
     <SelectDropdown

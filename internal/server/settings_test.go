@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -1583,13 +1584,14 @@ port = 8091
 	require.Equal(mode, *forwarded.Notifications.Mode)
 
 	activity := srv.cfg.Activity
+	activity.DefaultBranchRetentionDays = 180
 	activity.HideBots = true
 	response = testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", spokeapi.UpdateSettingsRequest{Activity: &activity})
 	require.Equal(http.StatusOK, response.Code, response.Body.String())
 	var forwardedActivity map[string]json.RawMessage
 	require.NoError(json.Unmarshal(forwardedBody["activity"], &forwardedActivity))
 	assert.JSONEq("true", string(forwardedActivity["hide_bots"]))
-	assert.NotContains(forwardedActivity, "default_branch_retention_days")
+	assert.JSONEq("180", string(forwardedActivity["default_branch_retention_days"]))
 }
 
 func TestHubAppliesSyncBudgetFromSpoke(t *testing.T) {
@@ -1612,6 +1614,15 @@ func TestHubAppliesSyncBudgetFromSpoke(t *testing.T) {
 	persisted, err := config.Load(configPath)
 	require.NoError(err)
 	require.Equal(1800, persisted.SyncBudgetPerHour)
+	activity := persisted.Activity
+	activity.HideBots = true
+	output, err = srv.federationUpdateProviderSettings(ctx, &syncevents.FederationUpdateProviderSettingsInput{Body: syncevents.ProviderSettingsUpdate{Activity: &activity}})
+	require.NoError(err)
+	require.True(output.Body.Activity.HideBots)
+	require.Equal(persisted.Activity.DefaultBranchRetentionDays, output.Body.Activity.DefaultBranchRetentionDays)
+	activity.DefaultBranchRetentionDays = 30
+	_, err = srv.federationUpdateProviderSettings(ctx, &syncevents.FederationUpdateProviderSettingsInput{Body: syncevents.ProviderSettingsUpdate{Activity: &activity}})
+	require.Error(err)
 }
 
 func TestSettingsRestart(t *testing.T) {
@@ -1625,12 +1636,13 @@ func TestSettingsRestart(t *testing.T) {
 		{"busy MCP port", "mcp", http.StatusConflict, 0},
 		{"busy main port", "main", http.StatusConflict, 0},
 		{"narrow owned wildcard", "narrow", http.StatusAccepted, 1},
+		{"widen with conflicting listener", "widen", http.StatusConflict, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
 			opts := ServerOptions{HostCheckAllowLoopbackAnyPort: true, OwnedAddrs: []string{"127.0.0.1:8091"}, Restart: func() { calls++ }}
 			var listener net.Listener
-			if tc.kind == "mcp" || tc.kind == "main" || tc.kind == "narrow" {
+			if tc.kind == "mcp" || tc.kind == "main" || tc.kind == "narrow" || tc.kind == "widen" {
 				host := "127.0.0.1"
 				if tc.kind == "narrow" {
 					host = "0.0.0.0"
@@ -1639,8 +1651,15 @@ func TestSettingsRestart(t *testing.T) {
 				listener, err = (&net.ListenConfig{}).Listen(t.Context(), "tcp4", net.JoinHostPort(host, "0"))
 				require.NoError(t, err)
 				t.Cleanup(func() { _ = listener.Close() })
-				if tc.kind == "narrow" {
+				if tc.kind == "narrow" || tc.kind == "widen" {
 					opts.OwnedAddrs = []string{listener.Addr().String()}
+				}
+				if tc.kind == "widen" {
+					other, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp4", net.JoinHostPort("127.0.0.2", strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)))
+					if err != nil {
+						t.Skipf("second loopback address unavailable: %v", err)
+					}
+					t.Cleanup(func() { _ = other.Close() })
 				}
 			}
 			srv, _, cfgPath, _ := setupTestServerWithConfigContentAndOptions(t, serverfake.DefaultTestConfigContent, &serverfake.MockGH{}, opts)
@@ -1651,8 +1670,12 @@ func TestSettingsRestart(t *testing.T) {
 				content = []byte("port = = [\n")
 			case "mcp":
 				content = append(content, fmt.Sprintf("\n[mcp]\nenabled = true\nport = %d\n", listener.Addr().(*net.TCPAddr).Port)...)
-			case "main", "narrow":
+			case "main", "narrow", "widen":
 				content = []byte(strings.Replace(string(content), "port = 8091", fmt.Sprintf("port = %d", listener.Addr().(*net.TCPAddr).Port), 1))
+				if tc.kind == "widen" {
+					content = []byte(strings.Replace(string(content), "127.0.0.1", "0.0.0.0", 1))
+					content = append(content, "\n[api]\nrequire_auth = true\n"...)
+				}
 			}
 			require.NoError(t, os.WriteFile(cfgPath, content, 0o600))
 			rec := httptest.NewRecorder()

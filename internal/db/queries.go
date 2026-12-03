@@ -4141,9 +4141,8 @@ func upsertIssueEventsTx(ctx context.Context, tx *sql.Tx, events []IssueEvent) e
 			    created_at     = excluded.created_at,
 			    direct_url     = COALESCE(NULLIF(excluded.direct_url, ''), direct_url),
 			    thread_id  = COALESCE(excluded.thread_id, thread_id)
-			-- Keep this guard in sync with every effective SET expression above.
-			WHERE issue_id IS NOT excluded.issue_id
-			OR platform_id IS NOT excluded.platform_id
+			-- Keep this guard in sync with every non-key SET expression above.
+			WHERE platform_id IS NOT excluded.platform_id
 			OR platform_external_id IS NOT excluded.platform_external_id
 			OR event_type IS NOT excluded.event_type
 			OR author IS NOT excluded.author

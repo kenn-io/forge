@@ -703,6 +703,8 @@ func (h *drainFreshnessHarness) meter(t *testing.T, remaining int) (checkReads, 
 		case strings.Contains(path, "/check-runs"):
 			checkReads.Add(1)
 			http.Error(w, `{"message":"unavailable"}`, http.StatusBadRequest)
+		case path == "/repos/acme/app/commits/head/status":
+			fmt.Fprint(w, `{"state":"success","statuses":[]}`)
 		case strings.Contains(path, "/pulls/"):
 			prReads.Add(1)
 			fmt.Fprint(w, `[]`)

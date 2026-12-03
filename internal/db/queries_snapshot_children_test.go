@@ -2,6 +2,7 @@ package db
 
 import (
 	"fmt"
+	"strconv"
 	"testing"
 	"time"
 
@@ -351,8 +352,8 @@ func TestCommentSnapshotSkipsUnchangedWrites(t *testing.T) {
 				id := int64(i + 1)
 				visibility := platformgithub.NormalizeCommentVisibilityMetadata(platformgithub.CommentVisibility{Hidden: i%2 == 0, Reason: "reason"})
 				metadata := platformgithub.WithActorAccountType(visibility, []string{"User", "Bot", ""}[i%3])
-				mrEvents[i] = MREvent{MergeRequestID: parentID, PlatformID: &id, EventType: "issue_comment", DedupeKey: fmt.Sprint(id), Body: "body", CreatedAt: baseTime(), MetadataJSON: metadata}
-				issueEvents[i] = IssueEvent{IssueID: parentID, PlatformID: &id, EventType: "issue_comment", DedupeKey: fmt.Sprint(id), Body: "body", CreatedAt: baseTime(), MetadataJSON: metadata}
+				mrEvents[i] = MREvent{MergeRequestID: parentID, PlatformID: &id, EventType: "issue_comment", DedupeKey: strconv.FormatInt(id, 10), Body: "body", CreatedAt: baseTime(), MetadataJSON: metadata}
+				issueEvents[i] = IssueEvent{IssueID: parentID, PlatformID: &id, EventType: "issue_comment", DedupeKey: strconv.FormatInt(id, 10), Body: "body", CreatedAt: baseTime(), MetadataJSON: metadata}
 				updates[i] = CommentMetadataUpdate{PlatformID: id, MetadataJSON: visibility}
 			}
 			var activity *time.Time
@@ -436,8 +437,9 @@ func TestCommentSnapshotSkipsUnchangedWrites(t *testing.T) {
 			deleted := rows()
 			require.Len(deleted, 2000)
 			require.NotContains(deleted, "2001")
-			mrEvents = append(mrEvents, MREvent{MergeRequestID: parentID, EventType: "issue_comment", DedupeKey: "new", CreatedAt: baseTime()})
-			issueEvents = append(issueEvents, IssueEvent{IssueID: parentID, EventType: "issue_comment", DedupeKey: "new", CreatedAt: baseTime()})
+			mrEvents, issueEvents = mrEvents[:2001], issueEvents[:2001]
+			mrEvents[2000] = MREvent{MergeRequestID: parentID, EventType: "issue_comment", DedupeKey: "new", CreatedAt: baseTime()}
+			issueEvents[2000] = IssueEvent{IssueID: parentID, EventType: "issue_comment", DedupeKey: "new", CreatedAt: baseTime()}
 			save()
 			check(0, 1)
 			final := rows()

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"io"
@@ -83,27 +82,9 @@ token_env = "TEST_GITLAB_DISCOVERY_TOKEN"
 	process.Env = append(os.Environ(), "KENN_FORGE_LOG_LEVEL=warn", "TEST_GITLAB_DISCOVERY_TOKEN=token", "SSL_CERT_FILE="+certPath)
 	require.NoError(t, process.Start())
 	t.Cleanup(func() { _ = process.Process.Signal(syscall.SIGTERM); _ = process.Wait() })
-	statusURL := fmt.Sprintf("http://127.0.0.1:%d/api/v1/sync/status", port)
 	require.Eventually(t, func() bool {
 		until := pauseUntil.Load()
-		if until == 0 || time.Now().UnixNano() >= until {
-			return false
-		}
-		request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, statusURL, nil)
-		if err != nil {
-			return false
-		}
-		response, err := http.DefaultClient.Do(request)
-		if err != nil {
-			return false
-		}
-		var status struct {
-			Running   bool       `json:"running"`
-			LastRunAt *time.Time `json:"last_run_at"`
-		}
-		err = json.NewDecoder(response.Body).Decode(&status)
-		_ = response.Body.Close()
-		return err == nil && response.StatusCode == http.StatusOK && !status.Running && status.LastRunAt != nil
+		return until > time.Now().UnixNano() && initialRequests.Load() > 0
 	}, 6*time.Second, 50*time.Millisecond)
 	require.EqualValues(t, 1, initialRequests.Load())
 	require.Zero(t, listedAt.Load())

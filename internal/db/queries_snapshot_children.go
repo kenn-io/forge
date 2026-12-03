@@ -227,17 +227,9 @@ func (d *DB) updateCommentMetadataSnapshot(
 		if err != nil || !current {
 			return err
 		}
-		// GitHub's visibility metadata has no actor or null values. Keep its
-		// saved key order while retaining json_set semantics for other inputs.
 		value := `CASE WHEN json_valid(metadata_json) AND json_type(metadata_json,'$.actor_account_type')='text'
-			THEN CASE WHEN ?1 = '' OR CASE WHEN json_valid(?1)
-				THEN json_type(?1,'$.provider_hidden') = 'true' AND (
-					(SELECT COUNT(*) FROM json_each(?1)) = 1 OR
-					((SELECT COUNT(*) FROM json_each(?1)) = 2 AND json_type(?1,'$.provider_hidden_reason') = 'text'))
-				ELSE 0 END
-				THEN json_patch(json_object('actor_account_type', json_extract(metadata_json,'$.actor_account_type')), CASE WHEN json_valid(?1) THEN ?1 ELSE '{}' END)
-				ELSE json_set(CASE WHEN json_valid(?1) THEN ?1 ELSE '{}' END,'$.actor_account_type',json_extract(metadata_json,'$.actor_account_type')) END
-			ELSE ?1 END`
+                THEN json_patch(json_object('actor_account_type', json_extract(metadata_json,'$.actor_account_type')), CASE WHEN json_valid(?1) THEN ?1 ELSE '{}' END)
+                ELSE ?1 END`
 		query := fmt.Sprintf(`
 			UPDATE %s SET metadata_json = %s
 			WHERE %s = ?2 AND event_type = 'issue_comment' AND platform_id = ?3

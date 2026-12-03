@@ -443,28 +443,37 @@ func TestUpsertMREventsUpdatesChangedFields(t *testing.T) {
 	}
 }
 
-func TestCommentMetadataSnapshotRetainsIncomingValues(t *testing.T) {
-	for _, tc := range []struct{ name, incoming, want string }{
-		{"actor override", `{"actor_account_type":"User","provider_hidden":true}`, `{"actor_account_type":"Bot","provider_hidden":true}`},
-		{"null value", `{"provider_hidden":true,"provider_hidden_reason":null}`, `{"provider_hidden":true,"provider_hidden_reason":null,"actor_account_type":"Bot"}`},
-		{"invalid input", `invalid`, `{"actor_account_type":"Bot"}`},
+func TestUpsertMREventsSkipsUnchangedEffectiveValues(t *testing.T) {
+	association := "MEMBER"
+	for _, tc := range []struct {
+		name   string
+		event  MREvent
+		change func(*MREvent)
+	}{
+		{"null association", MREvent{EventType: "issue_comment", Author: "author", AuthorAssociation: &association}, func(e *MREvent) { e.AuthorAssociation = nil }},
+		{"actorless merge", MREvent{EventType: "merged"}, func(*MREvent) {}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require := require.New(t)
 			ctx := t.Context()
 			database := openTestDB(t)
-			repoID := insertTestRepo(t, database, "example", "metadata-values")
+			repoID := insertTestRepo(t, database, "example", "replay")
 			mrID := insertTestMR(t, database, repoID, 1, "PR", baseTime())
-			id := int64(1)
-			require.NoError(database.UpsertMREvents(ctx, []MREvent{{MergeRequestID: mrID, PlatformID: &id, EventType: "issue_comment", MetadataJSON: `{"actor_account_type":"Bot"}`, CreatedAt: baseTime(), DedupeKey: "comment"}}))
-			mr, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 1)
+			event := tc.event
+			event.MergeRequestID, event.DedupeKey, event.CreatedAt = mrID, "event", baseTime()
+			require.NoError(database.UpsertMREvents(ctx, []MREvent{event}))
+			_, err := database.WriteDB().ExecContext(ctx, `CREATE TABLE event_audit (id INTEGER); CREATE TRIGGER audit_event AFTER UPDATE ON forge_mr_events BEGIN INSERT INTO event_audit VALUES (NEW.id); END`)
 			require.NoError(err)
-			applied, err := database.UpdateMergeRequestCommentMetadataSnapshot(ctx, mrID, mr.SnapshotRevision, []CommentMetadataUpdate{{PlatformID: id, MetadataJSON: tc.incoming}})
-			require.NoError(err)
-			require.True(applied)
-			var got string
-			require.NoError(database.ReadDB().QueryRowContext(ctx, `SELECT metadata_json FROM forge_mr_events WHERE merge_request_id = ?`, mrID).Scan(&got))
-			require.JSONEq(tc.want, got)
+			tc.change(&event)
+			require.NoError(database.UpsertMREvents(ctx, []MREvent{event}))
+			var count int
+			require.NoError(database.ReadDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM event_audit`).Scan(&count))
+			require.Zero(count)
+			var author string
+			var storedAssociation *string
+			require.NoError(database.ReadDB().QueryRowContext(ctx, `SELECT author, author_association FROM forge_mr_events WHERE merge_request_id = ?`, mrID).Scan(&author, &storedAssociation))
+			require.Equal(tc.event.Author, author)
+			require.Equal(tc.event.AuthorAssociation, storedAssociation)
 		})
 	}
 }

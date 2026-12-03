@@ -240,6 +240,8 @@ describe("pulls store display order", () => {
     await vi.waitFor(() => expect(done).toHaveBeenCalledOnce());
     expect(store.getSelectedPR()?.number).toBe(401);
     reply.resolve([rows[399]!]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(store.getSelectedPR()?.number).toBe(401);
   });
 
   it("stops searching when the selected pull does not match the list", async () => {
@@ -469,7 +471,7 @@ describe("pulls store display order", () => {
   it("keeps a selected group row when new matches push it beyond the refreshed group", async () => {
     const api = [901, 902, 903].map((id) => pull(id, "api", "2026-05-20T15:00:00Z"));
     const web = Array.from({ length: 200 }, (_, index) => pull(index + 1, "web", "2026-05-20T15:00:00Z"));
-    let rows = [...web, ...api];
+    let rows = [api[0]!, ...web, ...api.slice(1)];
     const get = vi.fn(async (query?: PullsParams) =>
       rows
         .filter(
@@ -484,16 +486,23 @@ describe("pulls store display order", () => {
       getGroupByRepo: () => true,
     });
     await loadPulls(store);
-    store.selectPR("acme", "api", 902, "github", "github.com", "acme/api");
+    store.selectPR("acme", "api", 901, "github", "github.com", "acme/api");
     const done = vi.fn();
     store.selectNextPR(done);
     await vi.waitFor(() => expect(done).toHaveBeenCalledOnce());
+    expect(store.getSelectedPR()?.number).toBe(902);
+    store.selectNextPR(done);
+    await vi.waitFor(() => expect(done).toHaveBeenCalledTimes(2));
     expect(store.getSelectedPR()?.number).toBe(903);
-    rows = [...web, pull(900, "api", "2026-05-20T15:00:00Z"), ...api];
+    expect(get).toHaveBeenCalledWith(
+      expect.objectContaining({ repo: "github|github.com/acme/api" }),
+      expect.anything(),
+    );
+    rows = [api[0]!, ...web, pull(900, "api", "2026-05-20T15:00:00Z"), ...api.slice(1)];
     await runtime!.runCommand(store.reconcilePullsEffect(), { operation: "refresh pulls", safeContext: {} }).exit;
     expect(store.getPulls().map((row) => row.Number)).toContain(903);
     store.selectPrevPR(done);
-    await vi.waitFor(() => expect(done).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(done).toHaveBeenCalledTimes(3));
     expect(store.getSelectedPR()?.number).toBe(902);
   });
 

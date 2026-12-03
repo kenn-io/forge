@@ -2414,7 +2414,22 @@ func upsertMREventsTx(ctx context.Context, tx *sql.Tx, events []MREvent) error {
 			    resolvable = CASE WHEN excluded.thread_id IS NULL
 			        THEN resolvable ELSE excluded.resolvable END,
 			    resolved = CASE WHEN excluded.thread_id IS NULL
-			        THEN resolved ELSE excluded.resolved END`)
+			        THEN resolved ELSE excluded.resolved END
+			WHERE platform_id IS NOT excluded.platform_id
+			OR platform_external_id IS NOT excluded.platform_external_id
+			OR event_type IS NOT excluded.event_type
+			OR author IS NOT CASE WHEN forge_mr_events.event_type = 'merged' AND excluded.event_type = 'merged' AND TRIM(excluded.author) = '' THEN forge_mr_events.author ELSE excluded.author END
+			OR author_association IS NOT CASE WHEN forge_mr_events.author = excluded.author THEN COALESCE(excluded.author_association, forge_mr_events.author_association) ELSE excluded.author_association END
+			OR summary IS NOT excluded.summary
+			OR body IS NOT excluded.body
+			OR metadata_json IS NOT excluded.metadata_json
+			OR commit_author IS NOT excluded.commit_author
+			OR created_at IS NOT excluded.created_at
+			OR direct_url IS NOT COALESCE(NULLIF(excluded.direct_url, ''), direct_url)
+			OR thread_id IS NOT COALESCE(excluded.thread_id, thread_id)
+			OR position_json IS NOT CASE WHEN excluded.thread_id IS NULL THEN position_json ELSE excluded.position_json END
+			OR resolvable IS NOT CASE WHEN excluded.thread_id IS NULL THEN resolvable ELSE excluded.resolvable END
+			OR resolved IS NOT CASE WHEN excluded.thread_id IS NULL THEN resolved ELSE excluded.resolved END`)
 	if err != nil {
 		return fmt.Errorf("prepare upsert mr events: %w", err)
 	}
@@ -2668,9 +2683,12 @@ func replaceMRCommentEventsTx(
 			UPDATE forge_merge_requests
 			SET comment_count = (
 				SELECT COUNT(*) FROM forge_mr_events
-				WHERE merge_request_id = ? AND event_type = 'issue_comment'
+				WHERE merge_request_id = ?1 AND event_type = 'issue_comment'
 			)
-			WHERE id = ?`, mrID, mrID); err != nil {
+			WHERE id = ?1 AND comment_count IS NOT (
+				SELECT COUNT(*) FROM forge_mr_events
+				WHERE merge_request_id = ?1 AND event_type = 'issue_comment'
+			)`, mrID); err != nil {
 		return fmt.Errorf("update mr derived fields: %w", err)
 	}
 	return nil

@@ -382,8 +382,8 @@ func (s *Handler) registerProjectAtPath(
 	var repoID sql.NullInt64
 	if identity != nil {
 		var id int64
-		if s.resolveRepository != nil {
-			repository, resolveErr := s.resolveRepository(ctx, providerplane.RepositoryRoute{
+		if resolveRepository := s.currentResolveRepository(); resolveRepository != nil {
+			repository, resolveErr := resolveRepository(ctx, providerplane.RepositoryRoute{
 				Provider: identity.Platform, PlatformHost: identity.Host,
 				Owner: identity.Owner, Name: identity.Name,
 			}, platform.RepositoryKey{})

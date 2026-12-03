@@ -58,7 +58,13 @@ func (s *Handlers) RestoreBranchDerivedStackProjections() {
 			return
 		}
 		for _, repoID := range s.nativeStackProjectionRepoIDs(ctx) {
+			if ctx.Err() != nil {
+				return
+			}
 			if err := stacks.RunDetection(ctx, s.Db, repoID); err != nil {
+				if ctx.Err() != nil {
+					return
+				}
 				slog.Warn("reconcile stacks after disabling github native metadata",
 					"repo_id", repoID, "err", err)
 				continue

@@ -610,6 +610,66 @@ type serveControlPlanes struct {
 	// HostFailures holds the start error of each provider host left out of
 	// Provider, keyed by providerHostKey.
 	HostFailures map[string]error
+	// PendingHosts lists configured provider hosts deferred to background
+	// initialization after HTTP readiness, keyed by providerHostKey.
+	PendingHosts []string
+}
+
+// configuredProviderHostKeys returns the unique provider host keys declared in
+// cfg without resolving any tokens or contacting any external services.
+func configuredProviderHostKeys(cfg *config.Config) []string {
+	if cfg == nil {
+		return nil
+	}
+	plans := cfg.ProviderTokenSources()
+	keys := make([]string, 0, len(plans))
+	seen := make(map[string]struct{}, len(plans))
+	for _, plan := range plans {
+		key := providerHostKey(plan.Descriptor.Key.Platform, plan.Descriptor.Key.Host)
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		keys = append(keys, key)
+	}
+	return keys
+}
+
+// prepareServeControlPlanes constructs the non-blocking startup control plane
+// for serve. Spokes get lazy Git routing only; standalone/hub daemons get lazy
+// Git routing and an empty provider registry whose configured hosts start in
+// the background after HTTP readiness (except when sync is disabled, which
+// registers lazy non-probing clients directly).
+func prepareServeControlPlanes(
+	ctx context.Context,
+	database *db.DB,
+	cfg *config.Config,
+	set *tokenauth.SourceSet,
+	factories map[string]providerFactory,
+	disableSync bool,
+) (serveControlPlanes, error) {
+	if cfg.ExecutionWorker.Enabled {
+		return serveControlPlanes{Git: devbox.NewBrokerClient(cfg.ExecutionWorker.BrokerSocket)}, nil
+	}
+	gitRoutes, err := buildGitStartup(cfg, set)
+	if err != nil {
+		return serveControlPlanes{}, err
+	}
+	result := serveControlPlanes{Git: gitRoutes}
+	if cfg.Fleet.RoleOrDefault() == config.FleetRoleSpoke {
+		return result, nil
+	}
+	if disableSync {
+		return buildServeControlPlanes(ctx, database, cfg, set, factories, nil, true)
+	}
+	control, err := buildProviderControlPlane(ctx, database, cfg, set, nil, factories, nil)
+	if err != nil {
+		return serveControlPlanes{}, err
+	}
+	result.Provider = &control
+	result.GitRoutes = gitRoutes
+	result.PendingHosts = configuredProviderHostKeys(cfg)
+	return result, nil
 }
 
 // buildServeControlPlanes is the role boundary for external provider work.

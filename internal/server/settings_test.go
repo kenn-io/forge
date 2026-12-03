@@ -528,6 +528,7 @@ name = "widget"
 		WorktreeDir:                   t.TempDir(),
 	})
 	waitForConfigWatcher(t, srv, 2*time.Second)
+	require.NoError(srv.workspaceAPI.WaitStartupRecovery(t.Context()))
 	stream := streamConfigEvents(t, srv)
 	defer stream.Close()
 	require.NoError(os.WriteFile(record, nil, 0o600))
@@ -573,6 +574,7 @@ name = "widget"
 		HostCheckAllowLoopbackAnyPort: true,
 		WorktreeDir:                   t.TempDir(),
 	})
+	require.NoError(srv.workspaceAPI.WaitStartupRecovery(t.Context()))
 	require.NoError(os.WriteFile(record, nil, 0o600))
 
 	srv.cfgMu.Lock()

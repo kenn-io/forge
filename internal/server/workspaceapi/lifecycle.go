@@ -14,6 +14,109 @@ import (
 	"go.kenn.io/forge/internal/workspace/localruntime"
 )
 
+const (
+	startupTmuxSettingsTimeout   = 10 * time.Second
+	startupRuntimeRestoreTimeout = 30 * time.Second
+)
+
+// StartStartupRecovery runs startup tmux orphan reaping, tmux server/pane
+// option application, and runtime session restoration in a background worker
+// owned by the workspace lifecycle. Missing-tmux pruning waits until this pass
+// completes so startup always recovers agents before pruning.
+func (h *Handler) StartStartupRecovery(tmuxAvailable bool, cleanupTimeout time.Duration) {
+	if h == nil {
+		return
+	}
+	h.lifecycleMu.Lock()
+	if h.startupRestoreDone != nil || h.lifecycleStopping {
+		h.lifecycleMu.Unlock()
+		return
+	}
+	done := make(chan struct{})
+	h.startupRestoreDone = done
+	h.lifecycleMu.Unlock()
+
+	launched := h.runBackground(func(ctx context.Context) {
+		defer close(done)
+		if tmuxAvailable && h.workspaces != nil {
+			timeout := cleanupTimeout
+			if timeout <= 0 {
+				timeout = 2 * time.Second
+			}
+			cleanupCtx, cleanupCancel := context.WithTimeout(ctx, timeout)
+			if err := h.workspaces.ReapOrphanTmuxSessions(cleanupCtx); err != nil && ctx.Err() == nil {
+				slog.Warn("reap orphan tmux sessions", "err", err)
+			}
+			cleanupCancel()
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if h.workspaces != nil {
+			tmuxCtx, tmuxCancel := context.WithTimeout(ctx, startupTmuxSettingsTimeout)
+			if err := h.workspaces.ApplyTmuxGraphics(tmuxCtx); err != nil && ctx.Err() == nil {
+				slog.Warn("apply startup tmux graphics setting", "err", err)
+			}
+			if err := h.workspaces.ApplyTmuxClipboard(tmuxCtx); err != nil && ctx.Err() == nil {
+				slog.Warn("apply startup tmux clipboard setting", "err", err)
+			}
+			if err := h.workspaces.ApplyTmuxMouse(tmuxCtx); err != nil && ctx.Err() == nil {
+				slog.Warn("apply startup tmux mouse setting", "err", err)
+			}
+			tmuxCancel()
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		recoveryCtx, cancelRecovery := context.WithTimeout(ctx, startupRuntimeRestoreTimeout)
+		if err := h.RestoreRuntimeSessions(recoveryCtx); err != nil && ctx.Err() == nil {
+			slog.Warn("restore runtime tmux sessions", "err", err)
+		}
+		cancelRecovery()
+	})
+	if !launched {
+		close(done)
+	}
+}
+
+// WaitStartupRecovery blocks until the background startup tmux and runtime
+// recovery pass finishes or ctx ends.
+func (h *Handler) WaitStartupRecovery(ctx context.Context) error {
+	if h == nil {
+		return nil
+	}
+	h.lifecycleMu.Lock()
+	done := h.startupRestoreDone
+	h.lifecycleMu.Unlock()
+	if done == nil {
+		return nil
+	}
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (h *Handler) startupRestoreFinished() bool {
+	if h == nil {
+		return true
+	}
+	h.lifecycleMu.Lock()
+	done := h.startupRestoreDone
+	h.lifecycleMu.Unlock()
+	if done == nil {
+		return true
+	}
+	select {
+	case <-done:
+		return true
+	default:
+		return false
+	}
+}
+
 // Start launches workspace-owned background work once. The parent context is
 // observed in addition to explicit Shutdown calls so root cancellation cannot
 // strand the domain.

@@ -779,7 +779,7 @@ func TestFederatedActivityIncludesNodeWorkspaceOnlySubject(t *testing.T) {
 		}, nil
 	})
 	srv.providerSource = &spokeapi.HubProviderSource{Client: providerClient}
-	srv.providerProxy = routepolicy.NewProviderProxy(providerClient, t.Context())
+	srv.providerProxy.Store(routepolicy.NewProviderProxy(providerClient, t.Context()))
 	srv.providerRouteSpoke = true
 
 	// Provider activity is seeded at CreatedAt. Start at the next whole second

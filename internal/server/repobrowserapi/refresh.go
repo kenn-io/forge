@@ -9,7 +9,10 @@ import (
 	"go.kenn.io/forge/internal/config"
 )
 
-const defaultRepoBrowserRefreshInterval = 5 * time.Minute
+const (
+	defaultRepoBrowserRefreshInterval = 5 * time.Minute
+	repoBrowserSeedRepoTimeout        = 15 * time.Second
+)
 
 func (h *Handler) RunRefreshLoop(ctx context.Context) {
 	if h.clones == nil {
@@ -53,6 +56,9 @@ func (h *Handler) SeedRefreshRepos(ctx context.Context) {
 		return
 	}
 	for _, repo := range repos {
+		if ctx.Err() != nil {
+			return
+		}
 		if h.descriptors != nil && repo.Key.IsZero() {
 			continue
 		}
@@ -60,8 +66,13 @@ func (h *Handler) SeedRefreshRepos(ctx context.Context) {
 			continue
 		}
 		repoRef := h.repoBrowserRepoRef(repo)
-		registered, err := h.clones.RegisterExistingRepoBrowserClone(ctx, repoRef)
+		repoCtx, cancel := context.WithTimeout(ctx, repoBrowserSeedRepoTimeout)
+		registered, err := h.clones.RegisterExistingRepoBrowserClone(repoCtx, repoRef)
+		cancel()
 		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
 			slog.Warn("failed to seed repo browser refresh repo",
 				"provider", repo.Platform,
 				"host", repo.PlatformHost,

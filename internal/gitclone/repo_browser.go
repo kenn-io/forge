@@ -49,6 +49,15 @@ var (
 
 // RemoveOldRepoBrowserCaches removes browser-only clones left by older releases.
 func (m *Manager) RemoveOldRepoBrowserCaches() {
+	m.RemoveOldRepoBrowserCachesContext(context.Background())
+}
+
+// RemoveOldRepoBrowserCachesContext removes browser-only clones left by older
+// releases while honoring ctx cancellation between entries.
+func (m *Manager) RemoveOldRepoBrowserCachesContext(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
 	entries, err := os.ReadDir(m.baseDir)
 	if errors.Is(err, os.ErrNotExist) {
 		return
@@ -58,6 +67,9 @@ func (m *Manager) RemoveOldRepoBrowserCaches() {
 		return
 	}
 	for _, entry := range entries {
+		if ctx.Err() != nil {
+			return
+		}
 		suffix, ok := strings.CutPrefix(entry.Name(), "repo-browser-")
 		if !entry.IsDir() || !ok || len(suffix) != 16 || strings.Trim(suffix, "0123456789abcdef") != "" {
 			continue

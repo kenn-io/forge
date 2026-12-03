@@ -1149,8 +1149,9 @@ func (s *Handler) resolveFleetRouteTarget(
 // resolveSpokeHub returns the hub of an active spoke as a proxy target.
 func (s *Handler) resolveSpokeHub() (fleetHostTarget, bool) {
 	fleetCfg := s.configSnapshot().Fleet
+	federationActive, _ := s.federationStatus()
 	if !fleetCfg.Enabled || fleetCfg.RoleOrDefault() != config.FleetRoleSpoke ||
-		fleetCfg.Hub == nil || !s.federationActive {
+		fleetCfg.Hub == nil || !federationActive {
 		return fleetHostTarget{}, false
 	}
 	return s.resolveEnrolledMember(config.FleetMember{

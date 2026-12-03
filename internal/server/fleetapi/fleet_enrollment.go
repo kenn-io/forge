@@ -396,20 +396,40 @@ func (h *Handler) beginDeclaredEnrollment(
 	return h.enrollments.BeginDeclared(ctx, token, hub, request)
 }
 
+// RevokedSpokeNotice captures the outbound delivery parameters for a declared
+// spoke whose local revocation has already been persisted, so outbound HTTP
+// notifications can run without blocking startup or holding enrollmentMu.
+type RevokedSpokeNotice struct {
+	enrollment federation.Enrollment
+	credential federationauth.Credential
+	direct     bool
+}
+
 // ReconcileDeclaredSpokes applies fleet.declared_spokes to the hub's
 // enrollments: a live enrollment at a declared origin becomes declared
 // membership, an active declared spoke missing from fleet.members is
 // restored there, and declared membership whose origin left the list is
 // revoked. CLI-enrolled members at undeclared origins are left alone.
 func (h *Handler) ReconcileDeclaredSpokes(ctx context.Context) error {
+	notices, err := h.ReconcileDeclaredSpokesLocal(ctx)
+	h.NotifyRevokedDeclaredSpokes(ctx, notices)
+	return err
+}
+
+// ReconcileDeclaredSpokesLocal applies all local enrollment and membership
+// updates for fleet.declared_spokes without performing outbound HTTP calls.
+// Callers must pass any returned notices to NotifyRevokedDeclaredSpokes to
+// notify removed spokes asynchronously.
+func (h *Handler) ReconcileDeclaredSpokesLocal(ctx context.Context) ([]RevokedSpokeNotice, error) {
 	if h.requireHubEnrollmentStore() != nil {
-		return nil
+		return nil, nil
 	}
 	h.enrollmentMu.Lock()
 	defer h.enrollmentMu.Unlock()
 	fleet := h.configSnapshot().Fleet
 	enrollments := h.enrollments.List()
 	var errs []error
+	var notices []RevokedSpokeNotice
 	for _, enrollment := range enrollments {
 		if enrollment.State == federation.EnrollmentRevoked {
 			// A tombstone whose member entry survived a failed removal.
@@ -429,17 +449,15 @@ func (h *Handler) ReconcileDeclaredSpokes(ctx context.Context) error {
 		_, declared := fleet.DeclaredSpokeForOrigin(enrollment.SpokeBaseURL)
 		switch {
 		case !declared && enrollment.Declared:
-			// A spoke this request does not reach learns of the revocation at
-			// its next activation lease renewal or start, through the
-			// credential revokeEnrollmentState keeps for that.
-			delivered, err := h.requestSpokeEnrollmentRevocation(ctx, enrollment)
-			if err != nil {
-				slog.Warn(
-					"notify spoke of declared membership removal",
-					"node_id", enrollment.NodeID, "err", err,
-				)
+			// Capture the outbound credential before revoking local state so
+			// the spoke is immediately unauthorized while best-effort delivery
+			// runs without holding enrollmentMu or blocking startup.
+			direct := true
+			if member, ok := fleetMember(fleet, enrollment.NodeID); ok && member.OutboundDisabled {
+				direct = false
 			}
-			if err := h.revokeEnrollmentState(ctx, enrollment, !delivered); err != nil {
+			credential, hasOutbound := h.credentials.Outbound(enrollment.NodeID)
+			if err := h.revokeEnrollmentState(ctx, enrollment, true); err != nil {
 				errs = append(errs, err)
 				continue
 			}
@@ -447,6 +465,13 @@ func (h *Handler) ReconcileDeclaredSpokes(ctx context.Context) error {
 				"revoke fleet spoke removed from fleet.declared_spokes",
 				"node_id", enrollment.NodeID, "origin", enrollment.SpokeBaseURL,
 			)
+			if hasOutbound && (direct || h.tunnels.Connected(enrollment.NodeID)) {
+				notices = append(notices, RevokedSpokeNotice{
+					enrollment: enrollment,
+					credential: credential,
+					direct:     direct,
+				})
+			}
 		case declared:
 			if !enrollment.Declared {
 				if err := h.enrollments.MarkDeclared(ctx, enrollment.ID); err != nil {
@@ -461,7 +486,44 @@ func (h *Handler) ReconcileDeclaredSpokes(ctx context.Context) error {
 			errs = append(errs, h.restoreDeclaredMember(ctx, fleet, enrollment))
 		}
 	}
-	return errors.Join(errs...)
+	return notices, errors.Join(errs...)
+}
+
+// NotifyRevokedDeclaredSpokes delivers outbound revocation notices captured by
+// ReconcileDeclaredSpokesLocal and drops the narrowed notice credential once a
+// spoke confirms.
+func (h *Handler) NotifyRevokedDeclaredSpokes(ctx context.Context, notices []RevokedSpokeNotice) {
+	if len(notices) == 0 || h.requireHubEnrollmentStore() != nil {
+		return
+	}
+	for _, notice := range notices {
+		if ctx.Err() != nil {
+			return
+		}
+		delivered, err := h.deliverSpokeEnrollmentRevocation(
+			ctx, notice.enrollment, notice.credential, notice.direct,
+		)
+		if err != nil {
+			slog.Warn(
+				"notify spoke of declared membership removal",
+				"node_id", notice.enrollment.NodeID, "err", err,
+			)
+			continue
+		}
+		if !delivered {
+			continue
+		}
+		h.enrollmentMu.Lock()
+		if !liveNode(h.enrollments.List(), notice.enrollment.NodeID) && h.credentials != nil {
+			if err := h.credentials.RevokeInboundNode(notice.enrollment.NodeID); err != nil {
+				slog.Warn(
+					"revoke confirmed declared spoke notice credential",
+					"node_id", notice.enrollment.NodeID, "err", err,
+				)
+			}
+		}
+		h.enrollmentMu.Unlock()
+	}
 }
 
 // liveNode reports whether a non-revoked enrollment holds nodeID. Credentials
@@ -991,6 +1053,18 @@ func (h *Handler) requestSpokeEnrollmentRevocation(
 	credential, ok := h.credentials.Outbound(enrollment.NodeID)
 	if !ok {
 		return false, httpapi.Internal("outbound spoke credential is unavailable")
+	}
+	return h.deliverSpokeEnrollmentRevocation(ctx, enrollment, credential, direct)
+}
+
+func (h *Handler) deliverSpokeEnrollmentRevocation(
+	ctx context.Context,
+	enrollment federation.Enrollment,
+	credential federationauth.Credential,
+	direct bool,
+) (bool, error) {
+	if !direct && !h.tunnels.Connected(enrollment.NodeID) {
+		return false, nil
 	}
 	fleet := h.configSnapshot().Fleet
 	requestContext, cancel := context.WithTimeout(ctx, fleet.PeerTimeoutOrDefault())

@@ -53,7 +53,7 @@ func TestInactiveFleetNodeKeepsLocalServicesWithoutProviderPlane(t *testing.T) {
 	assert.Same(clones, srv.clones)
 	require.NotNil(srv.providerSource)
 	assert.Nil(srv.providerSource.Client)
-	assert.Nil(srv.providerProxy)
+	assert.Nil(srv.providerProxy.Load())
 	assert.Nil(srv.hubEvents)
 	assert.Equal(httpapi.ProviderCapabilitiesResponse{}, srv.repoResolver.Capabilities(
 		platform.KindGitHub, platform.DefaultGitHubHost,

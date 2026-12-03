@@ -377,7 +377,7 @@ func reconcileFleetIntegrationSchema(rw *sql.DB) error {
 		"repository_kind": "TEXT NOT NULL DEFAULT 'standard'",
 	}
 	for column, definition := range projectColumns {
-		if err := ensureColumn(rw, "forge_projects", column, definition); err != nil {
+		if _, err := ensureColumn(rw, "forge_projects", column, definition); err != nil {
 			return err
 		}
 	}
@@ -389,23 +389,39 @@ func reconcileFleetIntegrationSchema(rw *sql.DB) error {
 		"linked_issue_numbers": "TEXT NOT NULL DEFAULT '[]'",
 	}
 	for column, definition := range worktreeColumns {
-		if err := ensureColumn(rw, "forge_project_worktrees", column, definition); err != nil {
+		if _, err := ensureColumn(rw, "forge_project_worktrees", column, definition); err != nil {
 			return err
 		}
 	}
 
-	if err := ensureColumn(rw, "forge_workspace_runtime_sessions", "display_region", "TEXT NOT NULL DEFAULT ''"); err != nil {
+	addedDisplayRegion, err := ensureColumn(rw, "forge_workspace_runtime_sessions", "display_region", "TEXT NOT NULL DEFAULT ''")
+	if err != nil {
 		return err
 	}
-	if _, err := rw.ExecContext(context.Background(), `
-		UPDATE forge_workspace_runtime_sessions
-		SET display_region = CASE
-		    WHEN target_key = 'plain_shell' THEN 'terminal'
-		    ELSE 'workflow'
-		END
-		WHERE display_region = ''
-	`); err != nil {
-		return err
+	needsDisplayRegionBackfill := addedDisplayRegion
+	if !needsDisplayRegionBackfill {
+		var marker int
+		err := rw.QueryRowContext(
+			context.Background(),
+			`SELECT 1 FROM forge_workspace_runtime_sessions WHERE display_region = '' LIMIT 1`,
+		).Scan(&marker)
+		if err == nil {
+			needsDisplayRegionBackfill = true
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+	}
+	if needsDisplayRegionBackfill {
+		if _, err := rw.ExecContext(context.Background(), `
+			UPDATE forge_workspace_runtime_sessions
+			SET display_region = CASE
+			    WHEN target_key = 'plain_shell' THEN 'terminal'
+			    ELSE 'workflow'
+			END
+			WHERE display_region = ''
+		`); err != nil {
+			return err
+		}
 	}
 
 	if _, err := rw.ExecContext(context.Background(), `
@@ -459,13 +475,13 @@ func reconcileFleetIntegrationSchema(rw *sql.DB) error {
 	return nil
 }
 
-func ensureColumn(rw *sql.DB, tableName, columnName, definition string) error {
+func ensureColumn(rw *sql.DB, tableName, columnName, definition string) (bool, error) {
 	hasExistingColumn, err := hasColumn(rw, tableName, columnName)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if hasExistingColumn {
-		return nil
+		return false, nil
 	}
 	_, err = rw.ExecContext(context.Background(), fmt.Sprintf(
 		"ALTER TABLE %s ADD COLUMN %s %s",
@@ -473,7 +489,7 @@ func ensureColumn(rw *sql.DB, tableName, columnName, definition string) error {
 		columnName,
 		definition,
 	))
-	return err
+	return err == nil, err
 }
 
 func reconcileWorkspaceSetupMigrationVersion10(

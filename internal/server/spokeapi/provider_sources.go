@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"uuid"
 
 	"go.kenn.io/forge/internal/apiclient/generated"
@@ -29,10 +30,32 @@ import (
 )
 
 type HubProviderSource struct {
-	Client  providerplane.Client
-	Db      *db.DB
-	Clones  *gitclone.Manager
-	Enabled func() bool
+	clientMu sync.RWMutex
+	Client   providerplane.Client
+	Db       *db.DB
+	Clones   *gitclone.Manager
+	Enabled  func() bool
+}
+
+// SetClient publishes a hub provider client once background spoke activation
+// completes.
+func (s *HubProviderSource) SetClient(client providerplane.Client) {
+	if s == nil {
+		return
+	}
+	s.clientMu.Lock()
+	s.Client = client
+	s.clientMu.Unlock()
+}
+
+func (s *HubProviderSource) currentClient() providerplane.Client {
+	if s == nil {
+		return nil
+	}
+	s.clientMu.RLock()
+	client := s.Client
+	s.clientMu.RUnlock()
+	return client
 }
 
 func (s *HubProviderSource) ResolveWorkspaceLaunchSpec(
@@ -838,10 +861,11 @@ func (s *HubProviderSource) exchangeMutation(ctx context.Context, scope federati
 }
 
 func (s *HubProviderSource) exchangeWithProblem(ctx context.Context, scope federationauth.Scope, request *http.Request, target any, problem func(error) error) error {
-	if s.Client == nil || (s.Enabled != nil && !s.Enabled()) {
+	client := s.currentClient()
+	if client == nil || (s.Enabled != nil && !s.Enabled()) {
 		return httpapi.HubUnavailable("provider data is unavailable because fleet federation is disabled or inactive")
 	}
-	if err := providerplane.ReadJSON(ctx, s.Client, scope, request, target); err != nil {
+	if err := providerplane.ReadJSON(ctx, client, scope, request, target); err != nil {
 		return problem(err)
 	}
 	return nil

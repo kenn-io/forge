@@ -184,7 +184,7 @@ func (d *DB) init() error {
 			return fmt.Errorf("repair legacy timestamp storage: %w", err)
 		}
 	}
-	return d.Optimize(context.Background())
+	return nil
 }
 
 // Optimize refreshes the statistics the SQLite query planner uses to choose

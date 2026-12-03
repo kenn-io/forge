@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/cenkalti/backoff/v7"
 
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/db"
@@ -29,6 +32,102 @@ type declaredSpokeStartup struct {
 	credentials *federationauth.Store
 	clones      *gitclone.Manager
 	httpClient  *http.Client
+}
+
+// prepareFederationSpokeAtStartup runs only the local federation spoke checks
+// needed before HTTP readiness, avoiding outbound hub HTTP calls before
+// switcher.Swap. It returns whether a background enrollment/activation loop
+// should run after readiness.
+func prepareFederationSpokeAtStartup(
+	ctx context.Context, startup declaredSpokeStartup,
+) (federationSpokeStartup, bool, error) {
+	cfg := startup.cfg
+	if cfg == nil || cfg.Fleet.RoleOrDefault() != config.FleetRoleSpoke {
+		return federationSpokeStartup{State: federationStartupHub}, false, nil
+	}
+	resolveDeclaredHubBinding(cfg, startup.enrollments)
+	local, ok := startup.enrollments.Local()
+	if ok && local.State == federation.EnrollmentRevoked && cfg.Fleet.Enabled {
+		if err := fleetapi.RevokeLocalEnrollment(
+			ctx, startup.enrollments, startup.credentials, startup.database, local,
+		); err != nil {
+			return federationSpokeStartup{}, false, fmt.Errorf("finish fleet spoke revocation: %w", err)
+		}
+	}
+	local, _, early := validateFederationSpokeLocal(
+		ctx, startup.database, cfg, startup.nodeID, startup.enrollments, startup.credentials,
+	)
+	if early == nil && local.State == federation.EnrollmentActive {
+		if !cfg.Fleet.Enabled || local.ActivationValidUntil.After(time.Now().UTC()) {
+			if scopeErr := promoteFederationSpokeCredentialScopes(startup.credentials, local.HubID); scopeErr != nil {
+				return federationSpokeStartup{ //nolint:nilerr // spoke starts local-only with Reason instead of aborting daemon startup
+					State:  federationStartupActionRequired,
+					Reason: "repair fleet spoke credential scopes: " + scopeErr.Error(),
+				}, false, nil
+			}
+			return federationSpokeStartup{State: federationStartupActive}, false, nil
+		}
+	}
+	if !cfg.Fleet.Enabled {
+		if early != nil {
+			return *early, false, nil
+		}
+		return federationSpokeStartup{
+			State:  federationStartupActionRequired,
+			Reason: "fleet spoke activation cannot complete while federation is disabled",
+		}, false, nil
+	}
+	if !declaredSpoke(cfg) && early != nil {
+		return *early, false, nil
+	}
+	return federationSpokeStartup{
+		State:  federationStartupActionRequired,
+		Reason: "connecting to fleet hub",
+	}, true, nil
+}
+
+// runFederationSpokeStartup runs declared spoke enrollment/preparation and hub
+// activation in the background after HTTP readiness, retrying transient hub or
+// secret-file failures with exponential backoff until the spoke activates or
+// encounters a non-retryable rejection.
+func runFederationSpokeStartup(
+	ctx context.Context,
+	startup declaredSpokeStartup,
+	onActive func(config.FleetHub),
+	onUnavailable func(string),
+) {
+	policy := backoff.NewExponentialBackOff()
+	policy.InitialInterval = time.Second
+	policy.MaxInterval = spokeActivationRetryInterval
+	_, _ = backoff.Retry(ctx, func() (struct{}, error) {
+		result, err := startFederationSpoke(ctx, startup)
+		if err != nil {
+			if ctx.Err() != nil {
+				return struct{}{}, backoff.Permanent(ctx.Err())
+			}
+			slog.Warn("federation spoke startup deferred; retrying", "err", err)
+			return struct{}{}, err
+		}
+		if result.Active() {
+			if onActive != nil && startup.cfg != nil && startup.cfg.Fleet.Hub != nil {
+				onActive(*startup.cfg.Fleet.Hub)
+			}
+			slog.Info("fleet spoke activated")
+			return struct{}{}, nil
+		}
+		if result.retryable {
+			slog.Warn("federation spoke activation unavailable; retrying", "reason", result.Reason)
+			return struct{}{}, errors.New(result.Reason)
+		}
+		slog.Warn(
+			"fleet spoke started with local execution only",
+			"state", result.State, "reason", result.Reason,
+		)
+		if onUnavailable != nil {
+			onUnavailable(result.Reason)
+		}
+		return struct{}{}, backoff.Permanent(errors.New(result.Reason))
+	}, backoff.WithBackOff(policy), backoff.WithMaxElapsedTime(0))
 }
 
 // startFederationSpoke runs the startup federation steps of kenn-forge serve:

@@ -742,6 +742,10 @@ func (s *Handler) runWorkspaceTmuxPrune(ctx context.Context) {
 		s.workspaceTmuxPruneInFlight = false
 		s.workspaceEnrichmentMu.Unlock()
 	}()
+	if !s.startupRestoreFinished() {
+		slog.Debug("skip missing tmux prune until startup recovery completes")
+		return
+	}
 	// Retry retained startup failures through the existing periodic worker.
 	// A fixed target configuration or returned tmux server needs no restart.
 	recoveryCtx, cancelRecovery := context.WithTimeout(ctx, 30*time.Second)

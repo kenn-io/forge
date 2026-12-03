@@ -150,14 +150,26 @@ func (s *Handlers) RunWorkspaceDependent(fn func(context.Context)) {
 	if fn == nil {
 		return
 	}
-	s.WorkspaceDependentsWG.Go(func() {
-		fn((*s.WorkspaceDependentsCtx))
-	})
+	s.WorkspaceDependentsMu.Lock()
+	if *s.WorkspaceDependentsStopped {
+		s.WorkspaceDependentsMu.Unlock()
+		return
+	}
+	ctx := *s.WorkspaceDependentsCtx
+	s.WorkspaceDependentsWG.Add(1)
+	s.WorkspaceDependentsMu.Unlock()
+	go func() {
+		defer s.WorkspaceDependentsWG.Done()
+		fn(ctx)
+	}()
 }
 
 func (s *Handlers) StopWorkspaceDependents() <-chan struct{} {
 	s.WorkspaceDependentsOnce.Do(func() {
+		s.WorkspaceDependentsMu.Lock()
+		*s.WorkspaceDependentsStopped = true
 		(*s.WorkspaceDependentsCancel)()
+		s.WorkspaceDependentsMu.Unlock()
 		go func() {
 			s.WorkspaceDependentsWG.Wait()
 			close(s.WorkspaceDependentsDone)

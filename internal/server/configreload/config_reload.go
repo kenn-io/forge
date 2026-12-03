@@ -103,6 +103,16 @@ type fleetHubStartupBinding struct {
 	BaseURL string
 }
 
+// WithHub returns a copy of the snapshot carrying the resolved hub binding
+// learned once background spoke enrollment finishes after HTTP readiness.
+func (s StartupConfigSnapshot) WithHub(nodeID, baseURL string) StartupConfigSnapshot {
+	s.Hub = &fleetHubStartupBinding{
+		NodeID:  nodeID,
+		BaseURL: baseURL,
+	}
+	return s
+}
+
 type startupPlatformTransport struct {
 	Platform      string
 	Host          string

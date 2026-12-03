@@ -233,12 +233,13 @@ type Handler struct {
 	lifecycleCtx      context.Context
 	// startedAt is when this daemon's handler was built. A hook report older
 	// than it may predate hooks lost while no daemon was listening.
-	startedAt         time.Time
-	lifecycleCancel   context.CancelFunc
-	lifecycleWG       sync.WaitGroup
-	lifecycleStarted  bool
-	lifecycleStopping bool
-	lifecycleDone     chan struct{}
+	startedAt          time.Time
+	lifecycleCancel    context.CancelFunc
+	lifecycleWG        sync.WaitGroup
+	lifecycleStarted   bool
+	lifecycleStopping  bool
+	lifecycleDone      chan struct{}
+	startupRestoreDone chan struct{}
 }
 
 // New creates the workspace and project handler.
@@ -337,6 +338,31 @@ func New(deps Deps) *Handler {
 
 // Workspaces returns the shared workspace service boundary.
 func (h *Handler) Workspaces() *Handler { return h }
+
+// SetResolveRepository publishes a hub repository resolver once background
+// federation spoke activation completes.
+func (h *Handler) SetResolveRepository(
+	fn func(context.Context, providerplane.RepositoryRoute, platform.RepositoryKey) (*db.Repo, error),
+) {
+	if h == nil {
+		return
+	}
+	h.configMu.Lock()
+	h.resolveRepository = fn
+	h.configMu.Unlock()
+}
+
+func (h *Handler) currentResolveRepository() func(
+	context.Context, providerplane.RepositoryRoute, platform.RepositoryKey,
+) (*db.Repo, error) {
+	if h == nil {
+		return nil
+	}
+	h.configMu.RLock()
+	fn := h.resolveRepository
+	h.configMu.RUnlock()
+	return fn
+}
 
 // Projects returns the shared project service boundary.
 func (h *Handler) Projects() *Handler { return h }

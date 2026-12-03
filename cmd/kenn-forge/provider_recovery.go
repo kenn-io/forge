@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -18,6 +17,7 @@ import (
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/github"
+	"go.kenn.io/forge/internal/server/configreload"
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
 	"go.kenn.io/forge/platform/gitealike"
@@ -36,6 +36,11 @@ const (
 // errProviderHostRestartRequired reports that the configuration changed a
 // setting wired at startup, which reloads keep from applying until restart.
 var errProviderHostRestartRequired = errors.New("provider host settings changed since startup")
+
+// errProviderHostOptionalUnavailable marks a host whose only configured token
+// plans are optional and missing credentials, so it stays unconfigured without
+// reporting an outage.
+var errProviderHostOptionalUnavailable = errors.New("optional provider host has no credentials")
 
 // providerStartFailure is the verdict on why a provider host failed to start.
 type providerStartFailure struct {
@@ -177,6 +182,52 @@ type providerHostRecovery struct {
 	rateTrackers []*github.RateTracker
 }
 
+// markStarting records that a configured host is initializing in the
+// background so operations report provider_unavailable rather than
+// unsupported_capability while initial probes run.
+func (r *providerHostRecovery) markStarting(key string) {
+	kind, host := splitProviderHostKey(key)
+	r.syncer.SetProviderHostOutage(platform.Kind(kind), host, github.ProviderHostOutage{
+		Reason:  "starting up",
+		RetryAt: r.now().UTC(),
+	})
+}
+
+// runInitial performs a provider host's first start attempt in the background
+// after HTTP readiness, then falls back to retry backoff on transient errors.
+// onInitialAttemptDone, when non-nil, is called once after the first attempt
+// completes regardless of outcome.
+func (r *providerHostRecovery) runInitial(ctx context.Context, key string, onInitialAttemptDone func()) {
+	doneOnce := sync.OnceFunc(func() {
+		if onInitialAttemptDone != nil {
+			onInitialAttemptDone()
+		}
+	})
+	defer doneOnce()
+
+	err := r.start(ctx, key)
+	if err == nil {
+		kind, host := splitProviderHostKey(key)
+		slog.Info("provider host started", "platform", kind, "host", host)
+		doneOnce()
+		return
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	if errors.Is(err, errProviderHostOptionalUnavailable) {
+		kind, host := splitProviderHostKey(key)
+		r.syncer.ClearProviderHostOutage(platform.Kind(kind), host)
+		doneOnce()
+		return
+	}
+	loop := r.begin(key, err)
+	doneOnce()
+	if loop != nil {
+		loop(ctx)
+	}
+}
+
 // begin records host's start failure on the syncer. When the failure can
 // clear on its own it returns a loop that retries until the host starts.
 func (r *providerHostRecovery) begin(key string, err error) func(context.Context) {
@@ -202,6 +253,11 @@ func (r *providerHostRecovery) retry(ctx context.Context, key string, next time.
 			return
 		}
 		if ctx.Err() != nil {
+			return
+		}
+		if errors.Is(err, errProviderHostOptionalUnavailable) {
+			kind, host := splitProviderHostKey(key)
+			r.syncer.ClearProviderHostOutage(platform.Kind(kind), host)
 			return
 		}
 		failure := classifyProviderStartFailure(err, r.now())
@@ -235,14 +291,37 @@ func (r *providerHostRecovery) markUnavailable(
 }
 
 // start builds the host's clients as startup does and adds them to the
-// running syncer.
+// running syncer. Slow credential resolution, identity lookups, and server
+// version probes run outside withConfig so one unreachable host never blocks
+// other hosts or settings reloads.
 func (r *providerHostRecovery) start(ctx context.Context, key string) error {
 	kind, host := splitProviderHostKey(key)
+	var snapshot config.Config
 	if err := r.withConfig(ctx, func(cfg *config.Config) error {
 		if r.restartRequired(cfg, platform.Kind(kind), host) {
 			return errProviderHostRestartRequired
 		}
-		return r.publish(ctx, cfg, key)
+		snapshot = configreload.CloneReloadedConfig(cfg)
+		return nil
+	}); err != nil {
+		return err
+	}
+	control, err := r.buildHost(ctx, &snapshot, key)
+	if err != nil {
+		return err
+	}
+	if err := r.withConfig(ctx, func(cfg *config.Config) error {
+		if r.restartRequired(cfg, platform.Kind(kind), host) {
+			return errProviderHostRestartRequired
+		}
+		if budgetPerHour := cfg.BudgetPerHour(); budgetPerHour != snapshot.BudgetPerHour() {
+			for _, budget := range control.budgets {
+				if budget != nil {
+					budget.SetLimit(budgetPerHour)
+				}
+			}
+		}
+		return r.publishHost(kind, host, &control)
 	}); err != nil {
 		return err
 	}
@@ -252,26 +331,25 @@ func (r *providerHostRecovery) start(ctx context.Context, key string) error {
 	return nil
 }
 
-func (r *providerHostRecovery) publish(ctx context.Context, cfg *config.Config, key string) error {
+func (r *providerHostRecovery) buildHost(ctx context.Context, cfg *config.Config, key string) (providerControlPlane, error) {
 	// Degraded resolution matches startup: broken archive credentials leave
 	// the ordinary host usable.
 	sources, failures, err := providerTokenSources(ctx, cfg, r.set, true, true, key)
 	if err != nil {
-		return err
+		return providerControlPlane{}, err
 	}
 	if err := failures[key]; err != nil {
-		return err
+		return providerControlPlane{}, err
 	}
 	if sources[key] == nil {
-		return fmt.Errorf("resolve provider host %s: %w", key, tokenauth.ErrMissingToken)
+		return providerControlPlane{}, errProviderHostOptionalUnavailable
 	}
-	control, err := buildProviderControlPlaneWithQuota(
+	return buildProviderControlPlaneWithQuota(
 		ctx, r.database, cfg, r.set, sources, r.factories, r.resolver, r.quota,
 	)
-	if err != nil {
-		return err
-	}
-	kind, host := splitProviderHostKey(key)
+}
+
+func (r *providerHostRecovery) publishHost(kind, host string, control *providerControlPlane) error {
 	if err := r.syncer.AddProviderHost(platform.Kind(kind), host, github.ProviderHostWiring{
 		Providers:            control.registry.Providers(),
 		RateTrackers:         control.rateTrackers,
@@ -287,7 +365,7 @@ func (r *providerHostRecovery) publish(ctx context.Context, cfg *config.Config, 
 	r.mu.Lock()
 	r.rateTrackers = append(r.rateTrackers, control.allRateTrackers...)
 	r.mu.Unlock()
-	r.git.ApplyProviderControlPlane(&control)
+	r.git.ApplyProviderControlPlane(control)
 	return nil
 }
 

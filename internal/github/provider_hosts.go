@@ -137,6 +137,22 @@ func (s *Syncer) SetProviderHostOutage(kind platform.Kind, host string, outage P
 	})
 }
 
+// ClearProviderHostOutage removes any recorded startup outage for a configured
+// provider host without registering a provider client.
+func (s *Syncer) ClearProviderHostOutage(kind platform.Kind, host string) {
+	s.updateHosts(func(state *providerHostState) {
+		if len(state.outages) == 0 {
+			return
+		}
+		key := newProviderHostKey(kind, host)
+		if _, ok := state.outages[key]; !ok {
+			return
+		}
+		state.outages = maps.Clone(state.outages)
+		delete(state.outages, key)
+	})
+}
+
 // ProviderHostOutage reports why a configured provider host is unavailable.
 // It reports false for registered hosts and hosts that were never configured.
 func (s *Syncer) ProviderHostOutage(kind platform.Kind, host string) (ProviderHostOutage, bool) {

@@ -3,6 +3,7 @@ package repobrowserapi_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -680,8 +681,10 @@ func TestRepoBrowserStartupRemovesOldBrowserCaches(t *testing.T) {
 		Clones: clones, DisableWorkspaceBackgroundMonitors: true,
 	})
 	t.Cleanup(func() { gracefulShutdown(t, srv) })
-	_, err := os.Stat(oldRoot)
-	require.ErrorIs(err, os.ErrNotExist)
+	require.Eventually(func() bool {
+		_, err := os.Stat(oldRoot)
+		return errors.Is(err, os.ErrNotExist)
+	}, 5*time.Second, 20*time.Millisecond)
 }
 
 func TestRepoBrowserStartupRefreshSeedsExistingClone(t *testing.T) {

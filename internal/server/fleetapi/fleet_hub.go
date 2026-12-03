@@ -33,9 +33,10 @@ func (s *Handler) buildFleetSnapshot(
 	includePeers bool,
 ) (fleet.Snapshot, error) {
 	fleetConfig := s.configSnapshot().Fleet
+	federationActive, federationUnavailableReason := s.federationStatus()
 	hubRole := fleetConfig.RoleOrDefault() == config.FleetRoleHub
 	fetchHub := !hubRole && includePeers && fleetConfig.Enabled &&
-		fleetConfig.Hub != nil && s.federationActive
+		fleetConfig.Hub != nil && federationActive
 	// Member and hub reads take nothing from the local inventory, so they run
 	// while it builds.
 	fetchCtx, cancelFetch := context.WithCancel(ctx)
@@ -79,7 +80,7 @@ func (s *Handler) buildFleetSnapshot(
 		role = fleet.RoleSpoke
 		var providerState sync.WaitGroup
 		var pulled []fleet.RawWorkspace
-		if fleetConfig.Enabled && fleetConfig.Hub != nil && s.federationActive {
+		if fleetConfig.Enabled && fleetConfig.Hub != nil && federationActive {
 			workspaces := slices.Clone(local.Workspaces)
 			timeout := hubAggregateTimeout(fleetConfig.PeerTimeoutOrDefault())
 			providerState.Go(func() {
@@ -87,9 +88,9 @@ func (s *Handler) buildFleetSnapshot(
 			})
 		}
 		if includePeers && fleetConfig.Enabled && fleetConfig.Hub != nil {
-			if !s.federationActive {
+			if !federationActive {
 				aggregateIncomplete = true
-				message := strings.TrimSpace(s.federationUnavailableReason)
+				message := strings.TrimSpace(federationUnavailableReason)
 				if message == "" {
 					message = "hub activation required"
 				}

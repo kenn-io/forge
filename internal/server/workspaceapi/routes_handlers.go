@@ -919,8 +919,8 @@ func (s *Handler) createAdHocWorkspaceRouteCore(
 		return nil, err
 	}
 	var repo *db.Repo
-	if s.resolveRepository != nil {
-		repo, err = s.resolveRepository(ctx, providerplane.RepositoryRoute{
+	if resolveRepository := s.currentResolveRepository(); resolveRepository != nil {
+		repo, err = resolveRepository(ctx, providerplane.RepositoryRoute{
 			Provider: input.Provider, PlatformHost: input.PlatformHost,
 			Owner: input.Owner, Name: input.Name,
 		}, repoKey)

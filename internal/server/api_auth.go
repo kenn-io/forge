@@ -155,7 +155,6 @@ func (s *Server) federationPrincipalEnrollmentState(
 		return "", false
 	}
 	members := append([]config.FleetMember{}, s.cfg.Fleet.Members...)
-	s.cfgMu.Unlock()
 	role := s.bootCfgSnapshot.FleetRole
 	var hub *config.FleetHub
 	if s.bootCfgSnapshot.Hub != nil {
@@ -164,6 +163,7 @@ func (s *Server) federationPrincipalEnrollmentState(
 			BaseURL: s.bootCfgSnapshot.Hub.BaseURL,
 		}
 	}
+	s.cfgMu.Unlock()
 	local, hasLocal := s.options.FederationEnrollments.Local()
 	if hasLocal && local.State == federation.EnrollmentPending &&
 		local.HubID == principal.NodeID {
@@ -181,7 +181,7 @@ func (s *Server) federationPrincipalEnrollmentState(
 			return federation.EnrollmentPending,
 				local.PreparationStarted || local.ExpiresAt.After(s.now().UTC())
 		}
-		return federation.EnrollmentActive, s.options.FederationSpokeActive &&
+		return federation.EnrollmentActive, s.federationSpokeActive.Load() &&
 			local.State == federation.EnrollmentActive &&
 			local.ActivationLeaseVersion == federation.ActivationLeaseVersion &&
 			local.ActivationValidUntil.After(s.now().UTC()) &&

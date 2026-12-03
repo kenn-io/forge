@@ -54,10 +54,70 @@ type federationSpokeStartup struct {
 	// awaitsFirstActivation reports a pending enrollment whose activation
 	// failed in a way a later attempt can clear, such as an unreachable hub.
 	awaitsFirstActivation bool
+	// retryable reports a transient hub activation error that can clear once
+	// the hub becomes reachable again.
+	retryable bool
 }
 
 func (s federationSpokeStartup) Active() bool {
 	return s.State == federationStartupActive
+}
+
+// validateFederationSpokeLocal verifies the local enrollment, config binding,
+// preparation seal, and outbound credential without performing any network I/O.
+func validateFederationSpokeLocal(
+	ctx context.Context,
+	database *db.DB,
+	cfg *config.Config,
+	nodeID string,
+	enrollments *federation.Store,
+	credentials *federationauth.Store,
+) (federation.LocalEnrollment, federationauth.Credential, *federationSpokeStartup) {
+	fail := func(state federationSpokeStartupState, reason string) *federationSpokeStartup {
+		return &federationSpokeStartup{State: state, Reason: reason}
+	}
+	if cfg == nil || cfg.Fleet.RoleOrDefault() != config.FleetRoleSpoke {
+		return federation.LocalEnrollment{}, federationauth.Credential{}, &federationSpokeStartup{State: federationStartupHub}
+	}
+	if cfg.Fleet.Hub == nil {
+		return federation.LocalEnrollment{}, federationauth.Credential{}, fail(federationStartupActionRequired, "fleet spoke hub binding is missing")
+	}
+	local, ok := enrollments.Local()
+	if !ok || local.Preparation == nil {
+		return federation.LocalEnrollment{}, federationauth.Credential{}, fail(federationStartupActionRequired, "fleet spoke preparation seal is missing")
+	}
+	if local.ProtocolVersion != federation.ProtocolVersion ||
+		local.Preparation.ProtocolVersion != federation.ProtocolVersion {
+		return federation.LocalEnrollment{}, federationauth.Credential{}, fail(federationStartupIncompatible, "fleet spoke enrollment protocol is incompatible")
+	}
+	hub := cfg.Fleet.Hub
+	if local.State == federation.EnrollmentRevoked || local.NodeID != nodeID ||
+		local.SpokeBaseURL != cfg.Fleet.BaseURL ||
+		local.HubID != hub.NodeID ||
+		local.HubURL != hub.BaseURL ||
+		local.Preparation.EnrollmentID != local.EnrollmentID ||
+		local.Preparation.NodeID != local.NodeID ||
+		local.Preparation.HubID != local.HubID {
+		return federation.LocalEnrollment{}, federationauth.Credential{}, fail(federationStartupActionRequired, "fleet spoke config does not match its sealed enrollment")
+	}
+	if database == nil {
+		return federation.LocalEnrollment{}, federationauth.Credential{}, fail(federationStartupActionRequired, "fleet spoke preparation database is unavailable")
+	}
+	preparation, err := database.GetSpokePreparation(ctx)
+	if err != nil || preparation.Phase != db.SpokePreparationSealed ||
+		preparation.EnrollmentID != local.EnrollmentID ||
+		preparation.LocalNodeID != local.NodeID ||
+		preparation.HubNodeID != local.HubID ||
+		preparation.ProtocolVersion != local.ProtocolVersion ||
+		preparation.PreparationDigest != local.Preparation.PreparationDigest ||
+		preparation.PreparationSeal != local.Preparation.Seal {
+		return federation.LocalEnrollment{}, federationauth.Credential{}, fail(federationStartupActionRequired, "fleet spoke preparation state does not match its sealed enrollment")
+	}
+	credential, ok := credentials.Outbound(local.HubID)
+	if !ok || !slices.Contains(credential.Scopes, federationauth.ScopeEnrollmentActivate) {
+		return federation.LocalEnrollment{}, federationauth.Credential{}, fail(federationStartupActionRequired, "fleet spoke hub credential is unavailable")
+	}
+	return local, credential, nil
 }
 
 func activateFederationSpokeAtStartup(
@@ -69,49 +129,14 @@ func activateFederationSpokeAtStartup(
 	credentials *federationauth.Store,
 	httpClient *http.Client,
 ) federationSpokeStartup {
-	if cfg == nil || cfg.Fleet.RoleOrDefault() != config.FleetRoleSpoke {
-		return federationSpokeStartup{State: federationStartupHub}
+	local, credential, early := validateFederationSpokeLocal(
+		ctx, database, cfg, nodeID, enrollments, credentials,
+	)
+	if early != nil {
+		return *early
 	}
 	fail := func(state federationSpokeStartupState, reason string) federationSpokeStartup {
 		return federationSpokeStartup{State: state, Reason: reason}
-	}
-	if cfg.Fleet.Hub == nil {
-		return fail(federationStartupActionRequired, "fleet spoke hub binding is missing")
-	}
-	local, ok := enrollments.Local()
-	if !ok || local.Preparation == nil {
-		return fail(federationStartupActionRequired, "fleet spoke preparation seal is missing")
-	}
-	if local.ProtocolVersion != federation.ProtocolVersion ||
-		local.Preparation.ProtocolVersion != federation.ProtocolVersion {
-		return fail(federationStartupIncompatible, "fleet spoke enrollment protocol is incompatible")
-	}
-	hub := cfg.Fleet.Hub
-	if local.State == federation.EnrollmentRevoked || local.NodeID != nodeID ||
-		local.SpokeBaseURL != cfg.Fleet.BaseURL ||
-		local.HubID != hub.NodeID ||
-		local.HubURL != hub.BaseURL ||
-		local.Preparation.EnrollmentID != local.EnrollmentID ||
-		local.Preparation.NodeID != local.NodeID ||
-		local.Preparation.HubID != local.HubID {
-		return fail(federationStartupActionRequired, "fleet spoke config does not match its sealed enrollment")
-	}
-	if database == nil {
-		return fail(federationStartupActionRequired, "fleet spoke preparation database is unavailable")
-	}
-	preparation, err := database.GetSpokePreparation(ctx)
-	if err != nil || preparation.Phase != db.SpokePreparationSealed ||
-		preparation.EnrollmentID != local.EnrollmentID ||
-		preparation.LocalNodeID != local.NodeID ||
-		preparation.HubNodeID != local.HubID ||
-		preparation.ProtocolVersion != local.ProtocolVersion ||
-		preparation.PreparationDigest != local.Preparation.PreparationDigest ||
-		preparation.PreparationSeal != local.Preparation.Seal {
-		return fail(federationStartupActionRequired, "fleet spoke preparation state does not match its sealed enrollment")
-	}
-	credential, ok := credentials.Outbound(local.HubID)
-	if !ok || !slices.Contains(credential.Scopes, federationauth.ScopeEnrollmentActivate) {
-		return fail(federationStartupActionRequired, "fleet spoke hub credential is unavailable")
 	}
 	if local.State == federation.EnrollmentActive && !cfg.Fleet.Enabled {
 		if err := promoteFederationSpokeCredentialScopes(
@@ -220,7 +245,8 @@ func activateFederationSpokeAtStartup(
 		federationStartupActionRequired,
 		"fleet spoke hub activation failed: "+activationErr.Error(),
 	)
-	result.awaitsFirstActivation = isRetryableSpokeActivationError(activationErr) &&
+	result.retryable = isRetryableSpokeActivationError(activationErr)
+	result.awaitsFirstActivation = result.retryable &&
 		local.State == federation.EnrollmentPending
 	return result
 }
@@ -355,8 +381,13 @@ func maintainFederationSpokeActivation(
 	enrollments *federation.Store,
 	credentials *federationauth.Store,
 	httpClient *http.Client,
+	immediate bool,
 ) {
-	timer := time.NewTimer(nextSpokeActivationRenewal(enrollments, time.Now().UTC()))
+	initialDelay := nextSpokeActivationRenewal(enrollments, time.Now().UTC())
+	if immediate {
+		initialDelay = 0
+	}
+	timer := time.NewTimer(initialDelay)
 	defer timer.Stop()
 	for {
 		select {

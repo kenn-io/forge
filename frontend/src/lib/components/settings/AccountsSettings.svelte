@@ -16,10 +16,12 @@
   let updating = $state<Account | undefined>();
   let restartRequired = $state(false);
   let error = $state("");
+  let accountsVersion = 0;
   const options: SelectDropdownOption[] = repoImportProviders.filter((p) => p.id !== "bitbucket").map((p) => ({ value: p.id, label: p.label }));
   async function refresh(): Promise<void> {
-    try { const result = await listAccounts(); accounts = result.accounts; githubSignIn = result.githubSignIn; error = ""; }
-    catch (err) { error = err instanceof Error ? err.message : "Could not load accounts"; }
+    const version = ++accountsVersion;
+    try { const result = await listAccounts(); if (version === accountsVersion) { accounts = result.accounts; githubSignIn = result.githubSignIn; error = ""; } }
+    catch (err) { if (version === accountsVersion) error = err instanceof Error ? err.message : "Could not load accounts"; }
   }
   onMount(() => { void refresh(); });
 </script>

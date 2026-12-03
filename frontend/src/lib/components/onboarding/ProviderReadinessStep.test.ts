@@ -134,9 +134,13 @@ describe("ProviderReadinessStep", () => {
     await fireEvent.input(within(row).getByLabelText("Token"), { target: { value: "example-token" } });
     await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
     await within(row).findByRole("button", { name: "Choose repositories" });
-    finishList({ accounts: [], githubSignIn: false });
+    finishList({ accounts: [{ kind: "forgejo", host: "code.example.org", ready: false, credential: false }], githubSignIn: false });
     await tick();
     expect(within(row).getByText(/code.example.org/)).toBeTruthy();
+    expect(within(row).getByRole("button", { name: "Choose repositories" })).toBeTruthy();
+    vi.mocked(listAccounts).mockResolvedValueOnce({ accounts: [{ kind: "forgejo", host: "code.example.org", ready: false, credential: true }], githubSignIn: false });
+    await fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(within(row).queryByRole("button", { name: "Choose repositories" })).toBeNull());
   });
 
   it("connects a second Forgejo host", async () => {
@@ -201,7 +205,7 @@ describe("ProviderReadinessStep", () => {
       ],
       hint: true,
     },
-    { name: "CLI unavailable", available: false, accounts: [], hint: false },
+    { name: "CLI unavailable", available: false, accounts: [], hint: true },
     {
       name: "host ready",
       available: true,
@@ -221,7 +225,7 @@ describe("ProviderReadinessStep", () => {
     else expect(screen.queryByText(/For ghe.example.org/)).toBeNull();
   });
 
-  it("explains how to recover a rejected configured token", () => {
+  it("explains how to retry an unverified configured token", () => {
     renderStep({
       ...callbacks,
       tooling: {
@@ -230,7 +234,7 @@ describe("ProviderReadinessStep", () => {
         github_token: { source: "EXAMPLE_TOKEN", ready: false },
       },
     });
-    expect(screen.getByText(/configured.*token/i).textContent).toMatch(/restart/i);
+    expect(screen.getByText(/configured.*token/i).textContent).toMatch(/connectivity/i);
     expect(screen.queryByText(/gh auth login/)).toBeNull();
   });
 });

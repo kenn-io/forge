@@ -23,12 +23,15 @@
   let githubSignIn = $state(false);
   let connected = $state<Record<string, { kind: string; host: string; login: string; ready: boolean; credential: boolean }>>({});
   let restartRequired = $state(false);
+  let accountsVersion = 0;
   const ghReady = $derived(githubAccount(tooling).ready);
   const githubReady = $derived(ghReady || Object.values(connected).some((account) => account.kind === "github" && account.ready));
   const enterpriseHost = $derived(tooling?.gh?.host && tooling.gh.host.toLowerCase() !== "github.com" ? tooling.gh.host : "");
   const providers = repoImportProviders.filter((provider) => provider.id !== "bitbucket");
   function refreshAccounts(): void {
+    const version = ++accountsVersion;
     void listAccounts().then(({ accounts, githubSignIn: enabled }) => {
+      if (version !== accountsVersion) return;
       githubSignIn = enabled;
       for (const account of accounts) {
         const key = `${account.kind}/${account.host}`;
@@ -54,9 +57,9 @@
             <span class:provider-status--ready={ready} class:provider-status--attention={!ready} class="provider-status">{ready ? "Ready" : tooling === undefined ? "Checking" : "Needs attention"}</span>
           </div>
           {#if provider.id === "github" && !ready && tooling?.github_token?.source && !tooling.github_token.ready}
-            <span class="enterprise-hint">The configured GitHub token was rejected. Correct or remove it, then restart Forge.</span>
-          {:else if provider.id === "github" && enterpriseHost && tooling?.gh?.available && !tooling.gh.authenticated && !accounts.some((account) => account.ready && account.host.toLowerCase() === enterpriseHost.toLowerCase())}
-            <span class="enterprise-hint">For {enterpriseHost}, run <code>gh auth login <span class="command-flag">--hostname</span> {enterpriseHost}</code>, then check again.</span>
+            <span class="enterprise-hint">The configured GitHub token could not be verified. Check connectivity and try again. If GitHub rejects the token, correct or remove it and restart Forge.</span>
+          {:else if provider.id === "github" && enterpriseHost && !tooling?.gh?.authenticated && !accounts.some((account) => account.ready && account.host.toLowerCase() === enterpriseHost.toLowerCase())}
+            <span class="enterprise-hint">For {enterpriseHost}, {tooling?.gh?.available ? "run" : "install GitHub CLI, then run"} <code>gh auth login <span class="command-flag">--hostname</span> {enterpriseHost}</code>, then check again.</span>
           {/if}
           {#each accounts.filter((account) => account.ready) as account (account.host)}
             <div class="account-actions">
@@ -67,6 +70,7 @@
           {#if canConnect && expanded === provider.id}
             <div class:after-account={accounts.some((account) => account.ready)}>
               <ProviderConnect provider={provider.id} {...(hasCredential ? { initialHost: "" } : {})} existingHosts={accounts.map((account) => account.host)} {githubSignIn} onCancel={() => { expanded = ""; }} onConnected={(host, login, restart) => {
+                accountsVersion++;
                 connected[`${provider.id}/${host}`] = { kind: provider.id, host, login, ready: restart ? (connected[`${provider.id}/${host}`]?.ready ?? false) : true, credential: true };
                 restartRequired ||= restart;
                 expanded = "";

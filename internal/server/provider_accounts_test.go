@@ -98,19 +98,23 @@ func TestConnectGitHubAccountReportsMissingWriteIdentity(t *testing.T) {
 }
 
 func TestStartCredentialedHostsAppliesCloneHTTPPolicy(t *testing.T) {
-	dir := t.TempDir()
-	content := fmt.Sprintf("data_dir = %q\n%s\n", dir, serverfake.DefaultTestConfigContent)
-	clones := gitclone.New(t.TempDir(), nil)
-	srv, _, cfgPath, syncer := setupTestServerWithConfigContentAndOptions(t, content, &serverfake.MockGH{}, ServerOptions{HostCheckAllowLoopbackAnyPort: true, Clones: clones})
-	srv.SetProviderAccountConnector(nil, func(_ context.Context, _ *config.Config, kind, host string) error {
-		provider := &serverfake.ApiTestGitLabProvider{Ref: platform.RepoRef{Platform: platform.Kind(kind), Host: host}}
-		return syncer.AddProviderHost(platform.Kind(kind), host, ghclient.ProviderHostWiring{Providers: []platform.Provider{provider}})
-	})
-	require.False(t, clones.AllowsInsecureHTTP("gitea", "git.example.org"))
-	content += "[[platforms]]\ntype = \"gitea\"\nhost = \"git.example.org\"\nbase_url = \"http://git.example.org\"\nallow_insecure = true\n"
-	require.NoError(t, os.WriteFile(cfgPath, []byte(content), 0o600))
-	require.True(t, srv.configreload.ApplyConfigChange(t.Context()).Valid)
-	require.True(t, clones.AllowsInsecureHTTP("gitea", "git.example.org"))
+	for _, allow := range []bool{false, true} {
+		t.Run(fmt.Sprintf("allow=%t", allow), func(t *testing.T) {
+			dir := t.TempDir()
+			content := fmt.Sprintf("data_dir = %q\n%s\n", dir, serverfake.DefaultTestConfigContent)
+			clones := gitclone.New(t.TempDir(), nil)
+			srv, _, cfgPath, syncer := setupTestServerWithConfigContentAndOptions(t, content, &serverfake.MockGH{}, ServerOptions{HostCheckAllowLoopbackAnyPort: true, Clones: clones})
+			srv.SetProviderAccountConnector(nil, func(_ context.Context, _ *config.Config, kind, host string) error {
+				provider := &serverfake.ApiTestGitLabProvider{Ref: platform.RepoRef{Platform: platform.Kind(kind), Host: host}}
+				return syncer.AddProviderHost(platform.Kind(kind), host, ghclient.ProviderHostWiring{Providers: []platform.Provider{provider}})
+			})
+			clones.SetAllowInsecureHTTP("gitea", "git.example.org", !allow)
+			content += fmt.Sprintf("[[platforms]]\ntype = \"gitea\"\nhost = \"git.example.org\"\nallow_insecure = %t\n", allow)
+			require.NoError(t, os.WriteFile(cfgPath, []byte(content), 0o600))
+			require.True(t, srv.configreload.ApplyConfigChange(t.Context()).Valid)
+			require.Equal(t, allow, clones.AllowsInsecureHTTP("gitea", "git.example.org"))
+		})
+	}
 }
 
 func testGitHubAccountStartsHostDuringReload(t *testing.T) {

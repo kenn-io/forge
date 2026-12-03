@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { tick } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   connectAccount,
@@ -153,5 +154,22 @@ describe("AccountsSettings", () => {
     );
     expect(screen.getByRole("button", { name: "Replace token" })).toBeTruthy();
     expect(screen.queryByLabelText("Token")).toBeNull();
+  });
+
+  it("keeps the refreshed account when an older list arrives late", async () => {
+    let finishList: (value: Awaited<ReturnType<typeof listAccounts>>) => void = () => {};
+    vi.mocked(listAccounts)
+      .mockReturnValueOnce(new Promise((resolve) => { finishList = resolve; }))
+      .mockResolvedValueOnce({ accounts: [{ kind: "github", host: "github.com", ready: true, credential: true }], githubSignIn: false });
+    vi.mocked(connectAccount).mockResolvedValueOnce({ kind: "github", host: "github.com", login: "user", ready: true, restartRequired: false });
+    renderAccounts();
+    await fireEvent.click(screen.getByRole("button", { name: "Add account" }));
+    await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "example-token" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    await screen.findByRole("button", { name: "Replace token" });
+    finishList({ accounts: [{ kind: "github", host: "github.com", ready: false, credential: false }], githubSignIn: false });
+    await tick();
+    expect(screen.getByRole("button", { name: "Replace token" })).toBeTruthy();
+    expect(screen.getByText("Ready")).toBeTruthy();
   });
 });

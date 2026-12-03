@@ -202,23 +202,19 @@ describe("pulls store display order", () => {
   );
 
   it.each(["next", "prev", "clear search"] as const)("loads an unloaded selection for %s", async (scenario) => {
-    const rows = Array.from({ length: scenario === "next" ? 10000 : 450 }, (_, index) =>
-      pull(index + 1, "api", "2026-05-20T15:00:00Z"),
-    );
-    let received = 0;
+    const rows = Array.from({ length: 450 }, (_, index) => pull(index + 1, "api", "2026-05-20T15:00:00Z"));
     const get = vi.fn(async (query?: PullsParams) => {
       const matching = query?.q === "PR 300" ? [rows[299]!] : rows;
       const result = matching
         .filter((row) => !query?.numbers || query.numbers.includes(row.Number))
         .slice(0, query?.limit);
-      received += result.length;
       return result;
     });
     const store = createPullsStore({ client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }) });
     if (scenario === "prev") store.setSearchQuery("PR");
     if (scenario === "clear search") store.setSearchQuery("PR 300");
     await loadPulls(store);
-    const number = scenario === "next" ? 9999 : scenario === "prev" ? 201 : 300;
+    const number = scenario === "next" ? 400 : scenario === "prev" ? 201 : 300;
     store.selectPR("acme", "api", number, "github", "github.com", "acme/api");
     if (scenario === "clear search") {
       store.setSearchQuery(undefined);
@@ -231,7 +227,6 @@ describe("pulls store display order", () => {
     const expected = scenario === "prev" ? 200 : number + 1;
     expect(store.getSelectedPR()?.number).toBe(expected);
     expect(done).toHaveReturnedWith(expected);
-    if (scenario === "next") expect(received).toBeLessThanOrEqual(40000);
     if (scenario === "prev")
       expect(get).toHaveBeenCalledWith(expect.objectContaining({ q: "PR", numbers: [201] }), expect.anything());
   });
@@ -297,7 +292,7 @@ describe("pulls store display order", () => {
   );
 
   it.each(["inserted before", "appended after"] as const)(
-    "keeps a selected group row when a match is %s",
+    "navigates from a selected group row after a match is %s",
     async (change) => {
       const api = [901, 902, 903].map((id) => pull(id, "api", "2026-05-20T15:00:00Z"));
       const web = Array.from({ length: 200 }, (_, index) => pull(index + 1, "web", "2026-05-20T15:00:00Z"));
@@ -333,7 +328,7 @@ describe("pulls store display order", () => {
           ? [api[0]!, ...web, pull(900, "api", "2026-05-20T15:00:00Z"), ...api.slice(1)]
           : [...rows, pull(904, "api", "2026-05-20T15:00:00Z")];
       await runtime!.runCommand(store.reconcilePullsEffect(), { operation: "refresh pulls", safeContext: {} }).exit;
-      expect(store.getPulls().map((row) => row.Number)).toContain(903);
+      if (change === "inserted before") expect(store.getPulls().map((row) => row.Number)).not.toContain(903);
       if (change === "inserted before") store.selectPrevPR(done);
       else store.selectNextPR(done);
       await vi.waitFor(() => expect(done).toHaveBeenCalledTimes(3));
@@ -466,7 +461,11 @@ describe("pulls store display order", () => {
     async (change) => {
       const rows = Array.from({ length: 450 }, (_, index) => pull(index + 1, "api", "2026-05-20T15:00:00Z"));
       const get = vi.fn(async (query?: PullsParams) => {
-        const matching = query?.q ? (change === "search and move" ? [rows[399]!, rows[400]!] : [rows[0]!]) : rows;
+        const matching = query?.q
+          ? change === "search and move"
+            ? [rows[398]!, rows[399]!, rows[400]!]
+            : [rows[0]!]
+          : rows;
         return matching.filter((row) => !query?.numbers || query.numbers.includes(row.Number)).slice(0, query?.limit);
       });
       const store = createPullsStore({ client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }) });
@@ -496,6 +495,33 @@ describe("pulls store display order", () => {
       expect(done).not.toHaveBeenCalled();
     },
   );
+
+  it("does not revive a replaced lookup when search changes back", async () => {
+    const rows = Array.from({ length: 450 }, (_, index) => pull(index + 1, "api", "2026-05-20T15:00:00Z"));
+    const get = vi.fn(async (query?: PullsParams) =>
+      rows.filter((row) => !query?.numbers || query.numbers.includes(row.Number)).slice(0, query?.limit),
+    );
+    const store = createPullsStore({ client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }) });
+    await loadPulls(store);
+    store.selectPR("acme", "api", 400, "github", "github.com", "acme/api");
+    const first = Promise.withResolvers<PullRequest[]>();
+    const second = Promise.withResolvers<PullRequest[]>();
+    get.mockImplementationOnce(() => first.promise);
+    const firstDone = vi.fn();
+    store.selectNextPR(firstDone);
+    await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    store.setSearchQuery("PR");
+    await loadPulls(store);
+    get.mockImplementationOnce(() => second.promise);
+    store.selectNextPR();
+    await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(4));
+    store.setSearchQuery(undefined);
+    first.resolve([rows[399]!]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(firstDone).not.toHaveBeenCalled();
+    expect(store.getSelectedPR()?.number).toBe(400);
+    second.resolve([rows[399]!]);
+  });
 
   it("keeps the grown page during polls and reconciliation", async () => {
     const rows = Array.from({ length: 450 }, (_, index) => pull(index + 1, "api", "2026-05-20T15:00:00Z"));

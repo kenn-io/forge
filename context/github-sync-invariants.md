@@ -118,7 +118,8 @@ live in [`notifications-in-activity.md`](./notifications-in-activity.md).
   `/rate_limit`). Gate background eligibility on REST via one snapshot-cadence
   check (`backgroundReserveExhausted`). Local `sync_budget_per_hour` rolls on
   its own clock, protects essential discovery reserve, and drops late refunds
-  after window roll.
+  after window roll. Detail drains skip unaffordable items without exhausting
+  the credential.
 - **Activity relay (`relay.go`):** stateless hints only (dropped if over
   budget/cooldown); never advance normal list ETags or fan unassociated check
   events across PRs. Batch Actions hints in the relay, reserve workflow-list

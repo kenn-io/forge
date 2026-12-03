@@ -22,7 +22,7 @@ func TestQueueItemWorstCaseCost(t *testing.T) {
 	}{
 		{name: "GitHub pull request", item: QueueItem{Type: QueueItemPR, Platform: platform.KindGitHub}, want: 26},
 		{name: "GitLab pull request", item: QueueItem{Type: QueueItemPR, Platform: platform.KindGitLab}, want: 22},
-		{name: "GitHub issue", item: QueueItem{Type: QueueItemIssue, Platform: platform.KindGitHub}, want: 4},
+		{name: "GitHub issue", item: QueueItem{Type: QueueItemIssue, Platform: platform.KindGitHub}, want: 5},
 		{name: "Gitea issue", item: QueueItem{Type: QueueItemIssue, Platform: platform.KindGitea}, want: 8},
 	}
 	for _, test := range tests {

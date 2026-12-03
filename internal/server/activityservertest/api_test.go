@@ -349,6 +349,47 @@ func TestAPIListActivity(t *testing.T) {
 	assert.Len(unfiltered.JSON200.Items, len(resp.JSON200.Items))
 }
 
+func TestAPIListActivitySinceOffsets(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	srv, database, _ := setupTestServer(t)
+	client := servertest.SetupTestClient(t, srv)
+	cut := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	at := cut.Add(time.Minute)
+	older := cut.Add(-time.Hour)
+	prID := serverfake.SeedPR(t, database, "acme", "widget", 2, serverfake.WithSeedPRAuthor("Author"), serverfake.WithSeedPRTimes(older, at, at))
+	serverfake.SeedPR(t, database, "acme", "widget", 3, serverfake.WithSeedPRAuthor("Older"), serverfake.WithSeedPRTimes(older, older, older))
+	require.NoError(t, database.UpsertMREvents(t.Context(), []db.MREvent{{MergeRequestID: prID, EventType: "issue_comment", Author: "Author", CreatedAt: at, DedupeKey: "comment"}}))
+	//nolint:forbidigo // Exercise positive offset query encoding.
+	since := cut.In(time.FixedZone("+09:00", 9*60*60)).Format(time.RFC3339)
+	projection := generated.ListActivityQueryProjectionFull
+	resp, err := client.HTTP.ListActivityWithResponse(t.Context(), &generated.ListActivityRequestOptions{Query: &generated.ListActivityQuery{Since: &since, Projection: &projection}})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.NotNil(t, resp.JSON200)
+	var items, subjects []int64
+	for _, item := range resp.JSON200.Items {
+		items = append(items, item.ItemNumber)
+	}
+	for _, subject := range resp.JSON200.ItemActivity {
+		subjects = append(subjects, subject.ItemNumber)
+	}
+	assert.ElementsMatch(t, []int64{2}, items)
+	assert.ElementsMatch(t, []int64{2}, subjects)
+	thread, err := client.HTTP.ListActivityThreadEventsWithResponse(t.Context(), &generated.ListActivityThreadEventsRequestOptions{Query: &generated.ListActivityThreadEventsQuery{
+		Provider: new("github"), PlatformHost: new("github.com"), PlatformRepoID: new(testutil.FixtureRepoID("acme", "widget")), ItemType: new(generated.ListActivityThreadEventsQueryItemTypePr), ItemNumber: new(int64(2)), Since: &since,
+	}})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, thread.StatusCode)
+	require.NotNil(t, thread.JSON200)
+	require.Len(t, thread.JSON200.Items, 1)
+	assert.Equal(t, int64(2), thread.JSON200.Items[0].ItemNumber)
+	authors, err := client.HTTP.ListActivityAuthorsWithResponse(t.Context(), &generated.ListActivityAuthorsRequestOptions{Query: &generated.ListActivityAuthorsQuery{Since: &since}})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, authors.StatusCode)
+	require.NotNil(t, authors.JSON200)
+	assert.ElementsMatch(t, []string{"Author"}, authors.JSON200.Authors)
+}
+
 func TestAPIListActivityLimitBoundary(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	srv, _, _ := setupTestServer(t)

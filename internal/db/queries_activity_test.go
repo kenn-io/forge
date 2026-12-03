@@ -15,6 +15,44 @@ import (
 	"go.kenn.io/forge/platform"
 )
 
+func TestActivitySinceOffsetsMatchUTC(t *testing.T) {
+	t.Parallel()
+	d := openTestDB(t)
+	ctx := t.Context()
+	cut := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Second)
+	repo := insertTestRepo(t, d, "acme", "widget")
+	insertTestMRWithOptions(t, d, testMR(repo, 1, withMRAuthor("Before"), withMRActivity(cut.Add(-time.Second))))
+	insertTestMRWithOptions(t, d, testMR(repo, 2, withMRAuthor("At"), withMRActivity(cut)))
+	parent := insertTestMRWithOptions(t, d, testMR(repo, 4, withMRAuthor("Parent"), withMRActivity(cut.Add(-time.Hour))))
+	require.NoError(t, d.UpsertMREvents(ctx, []MREvent{{MergeRequestID: parent, EventType: "issue_comment", Author: "Commenter", CreatedAt: cut, DedupeKey: "comment"}}))
+	//nolint:forbidigo // Exercise equivalent instants with different offsets.
+	for _, zone := range []*time.Location{time.FixedZone("-05:00", -5*60*60), time.FixedZone("+09:00", 9*60*60)} {
+		input := cut.In(zone).Format(time.RFC3339)
+		t.Run(input, func(t *testing.T) {
+			t.Parallel()
+			since, err := time.Parse(time.RFC3339, input)
+			require.NoError(t, err)
+			items, err := d.ListActivity(ctx, ListActivityOpts{Since: &since, Limit: 50})
+			require.NoError(t, err)
+			var keys []string
+			for _, item := range items {
+				keys = append(keys, fmt.Sprintf("%s:%d", item.ActivityType, item.ItemNumber))
+			}
+			assert.ElementsMatch(t, []string{"new_pr:2", "comment:4"}, keys)
+			subjects, err := d.ListActivitySubjects(ctx, ListActivitySubjectsOpts{Since: &since, Limit: 50})
+			require.NoError(t, err)
+			var numbers []int
+			for _, subject := range subjects {
+				numbers = append(numbers, subject.Subject.Key.ItemNumber)
+			}
+			assert.ElementsMatch(t, []int{2, 4}, numbers)
+			authors, err := d.ListActivityAuthors(ctx, ListActivityAuthorsOpts{Since: &since})
+			require.NoError(t, err)
+			assert.ElementsMatch(t, []string{"At", "Parent"}, authors)
+		})
+	}
+}
+
 func TestListActivity(t *testing.T) { //nolint:tparallel // later subtests observe activity rows inserted into the shared database by earlier subtests.
 	t.Parallel()
 	d := openTestDB(t)
@@ -3283,7 +3321,7 @@ func TestListActivitySubjectsNewestDay(t *testing.T) { //nolint:tparallel // sub
 		{"unparseable cursor", ListActivitySubjectsOpts{Since: new(time.Date(-1, 1, 1, 0, 0, 0, 0, time.UTC)), Before: &ActivitySubjectCursor{ActivityAt: "not a time"}, Limit: 1}, nil, 1},
 		{"search", ListActivitySubjectsOpts{Since: &month, Before: atNow, Search: "ten days", Limit: 1}, []string{"pr:4"}, 1},
 		//nolint:forbidigo // This case exercises a non-UTC since value.
-		{"non-UTC since", ListActivitySubjectsOpts{Since: new(now.Add(-25 * time.Hour).In(time.FixedZone("", 14*60*60))), Before: atNow, Limit: 50}, nil, 1},
+		{"non-UTC since", ListActivitySubjectsOpts{Since: new(now.Add(-25 * time.Hour).In(time.FixedZone("", 14*60*60))), Before: atNow, Limit: 50}, nil, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			want, err := queryActivitySubjects(ctx, d.roStmts, tc.opts)

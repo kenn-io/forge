@@ -233,7 +233,9 @@ describe("SettingsPage", () => {
     await fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${panel}`) }));
     await fireEvent.click(await screen.findByRole("button", { name: "Restart now" }));
 
-    expect((await screen.findAllByText("Waiting for Forge to restart. This page reconnects by itself.")).length).toBeGreaterThan(0);
+    expect(
+      (await screen.findAllByText("Waiting for Forge to restart. This page reconnects by itself.")).length,
+    ).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: "Restarting…" })).toHaveProperty("disabled", true);
     await fireEvent.click(screen.getByRole("button", { name: /^Sync/ }));
     expect(screen.getByRole("combobox", { name: "Sync every: 15 minutes" })).toHaveProperty("disabled", true);

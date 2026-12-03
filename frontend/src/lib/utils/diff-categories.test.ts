@@ -2,7 +2,8 @@ import { describe, expect, it } from "vite-plus/test";
 import type { DiffFile } from "../api/types.js";
 import { categorizeDiffFile } from "./diff-categories.js";
 
-function file(path: string): DiffFile {
+// No generated metadata, so categorization falls back to the path.
+function file(path: string): Omit<DiffFile, "is_generated"> {
   return {
     path,
     old_path: path,
@@ -16,7 +17,7 @@ function file(path: string): DiffFile {
   };
 }
 
-function binaryFile(path: string): DiffFile {
+function binaryFile(path: string): Omit<DiffFile, "is_generated"> {
   return {
     ...file(path),
     is_binary: true,

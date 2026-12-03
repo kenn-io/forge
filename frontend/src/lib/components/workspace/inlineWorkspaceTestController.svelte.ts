@@ -1,5 +1,5 @@
 import type { Attachment } from "svelte/attachments";
-import { vi } from "vite-plus/test";
+import { vi, type Mock } from "vite-plus/test";
 import type { InlineDockMode, InlineWorkspaceController, InlineWorkspaceSurface } from "../../workspace-inline.js";
 
 /**
@@ -14,34 +14,51 @@ import type { InlineDockMode, InlineWorkspaceController, InlineWorkspaceSurface 
  * Prefer `views/viewWorkspaceTestDoubles.svelte.ts` when a spec needs claims to
  * be reactive as well.
  */
+type Controller = InlineWorkspaceController;
+type MockedMember =
+  | "claim"
+  | "release"
+  | "recordCreated"
+  | "recordDeleted"
+  | "reconcile"
+  | "setDockMode"
+  | "notePaneFocused"
+  | "revealWorkspace"
+  | "launchSession"
+  | "focusTerminal"
+  | "openInWorkspaces"
+  | "slotAttachment";
+
+export type TestInlineWorkspaceController = Controller & { [Member in MockedMember]: Mock<Controller[Member]> };
+
 export function createTestController(
   initialMode: InlineDockMode,
   surface: InlineWorkspaceSurface = "prs",
-): InlineWorkspaceController {
+): TestInlineWorkspaceController {
   let mode = $state<InlineDockMode>(initialMode);
 
   return {
     surface,
     effectiveWorkspaceRef: () => null,
-    claim: vi.fn(),
-    release: vi.fn(),
+    claim: vi.fn<Controller["claim"]>(),
+    release: vi.fn<Controller["release"]>(),
     isClaimedFor: () => false,
-    recordCreated: vi.fn(),
-    recordDeleted: vi.fn(),
-    reconcile: vi.fn(),
+    recordCreated: vi.fn<Controller["recordCreated"]>(),
+    recordDeleted: vi.fn<Controller["recordDeleted"]>(),
+    reconcile: vi.fn<Controller["reconcile"]>(),
     getDockMode: () => mode,
-    setDockMode: vi.fn((next: InlineDockMode) => {
+    setDockMode: vi.fn<Controller["setDockMode"]>((next) => {
       mode = next;
     }),
-    notePaneFocused: vi.fn(),
-    revealWorkspace: vi.fn(),
-    launchSession: vi.fn(),
+    notePaneFocused: vi.fn<Controller["notePaneFocused"]>(),
+    revealWorkspace: vi.fn<Controller["revealWorkspace"]>(),
+    launchSession: vi.fn<Controller["launchSession"]>(),
     sessionLaunching: () => false,
     launchTargets: () => null,
-    focusTerminal: vi.fn(),
-    openInWorkspaces: vi.fn(),
+    focusTerminal: vi.fn<Controller["focusTerminal"]>(),
+    openInWorkspaces: vi.fn<Controller["openInWorkspaces"]>(),
     onIdentityInvalidated: () => () => {},
-    slotAttachment: vi.fn((_element: HTMLElement) => {}) satisfies Attachment<HTMLElement>,
+    slotAttachment: vi.fn<Attachment<HTMLElement>>(() => {}),
     // These components thread the controller through without rendering panes.
     promotableSessions: () => [],
     workspacePaneLabel: () => "Workspace",

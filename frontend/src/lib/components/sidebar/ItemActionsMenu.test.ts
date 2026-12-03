@@ -1,8 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { GeneratedProblemResponse } from "../../api/runtime.js";
-import type { Issue, PullRequest } from "../../api/types.js";
+import type { PullRequest } from "../../api/types.js";
 import { createMockApiFetch, mockIssueFixture, mockPullFixture } from "../../../test/mockApiFetch.js";
+import { withoutWorkspace } from "../../testing/api-fixtures.js";
 import { makeGeneratedClient } from "../../testing/generated-client.js";
 import type { ListItemTarget } from "../../stores/item-actions.js";
 import ItemActionsMenu from "./ItemActionsMenuTestHarness.svelte";
@@ -12,10 +13,10 @@ import {
   resetWorkspaceCreatePendingForTest,
 } from "../../stores/workspace-create-pending.svelte.js";
 
-const pullOnGitHub = mockPullFixture(42) as unknown as PullRequest;
+const pullOnGitHub = mockPullFixture(42);
 pullOnGitHub.repo.capabilities = { ...pullOnGitHub.repo.capabilities, merge_credential_rules: true };
-const pullOnMirror = mockPullFixture(84) as unknown as PullRequest;
-const issue = mockIssueFixture(7) as unknown as Issue;
+const pullOnMirror = mockPullFixture(84);
+const issue = mockIssueFixture(7);
 
 const mixed: ListItemTarget[] = [
   { kind: "pull", item: pullOnGitHub },
@@ -137,7 +138,13 @@ describe("ItemActionsMenu with a mixed selection", () => {
   });
 
   it("says when a repository's merge settings could not load instead of loading forever", async () => {
-    const failure = { type: "about:blank", title: "Internal error", status: 500, code: "internal", detail: "boom" };
+    const failure = {
+      type: "about:blank",
+      title: "Internal error",
+      status: 500,
+      code: "internalError" as const,
+      detail: "boom",
+    };
     getRepo.mockRejectedValue(new GeneratedProblemResponse(failure, Response.json(failure, { status: 500 })));
     // A repository no earlier test loaded, so no cached methods hide the failure.
     const gadgets = { ...pullOnGitHub, repo: { ...pullOnGitHub.repo, name: "gadgets", repo_path: "acme/gadgets" } };
@@ -340,13 +347,13 @@ describe("ItemActionsMenu quick actions with a default machine", () => {
     screen.getByRole("menuitem", { name: /^Review/ }).getAttribute("aria-disabled") === "true";
 
   it("leaves the agent check to another default machine", async () => {
-    renderWithDefault({ ...pullOnGitHub, workspace: undefined } as PullRequest, "remote");
+    renderWithDefault(withoutWorkspace(pullOnGitHub), "remote");
     await waitFor(() => expect(getSnapshot).toHaveBeenCalled());
     await waitFor(() => expect(reviewDisabled()).toBe(false));
   });
 
   it("checks this machine's agents when the item already has a local workspace", async () => {
-    renderWithDefault({ ...pullOnGitHub, workspace: { id: "ws-local", status: "ready" } } as PullRequest, "remote");
+    renderWithDefault({ ...pullOnGitHub, workspace: { id: "ws-local", status: "ready" } }, "remote");
     await waitFor(() => expect(getSnapshot).toHaveBeenCalled());
     expect(reviewDisabled()).toBe(true);
   });
@@ -355,11 +362,8 @@ describe("ItemActionsMenu quick actions with a default machine", () => {
     createFleetWorkspace.mockReset().mockResolvedValue({ id: "ws-remote", status: "ready" });
     launchFleetWorkspaceAgentHandoff.mockReset().mockResolvedValue({ initial_message: { state: "delivered" } });
     launchWorkspaceAgentHandoff.mockReset();
-    const remote = { ...pullOnMirror, workspace: undefined } as PullRequest;
-    renderWithDefault(
-      [{ ...pullOnGitHub, workspace: { id: "ws-local", status: "ready" } } as PullRequest, remote],
-      "remote",
-    );
+    const remote = withoutWorkspace(pullOnMirror);
+    renderWithDefault([{ ...pullOnGitHub, workspace: { id: "ws-local", status: "ready" } }, remote], "remote");
     await waitFor(() => expect(reviewDisabled()).toBe(false));
     const review = screen.getByRole("menuitem", { name: /^Review/ });
     expect(review.textContent).toContain("Review on 1 of 2");
@@ -377,7 +381,7 @@ describe("ItemActionsMenu quick actions with a default machine", () => {
     createFleetWorkspace.mockReset();
     launchFleetWorkspaceAgentHandoff.mockReset().mockResolvedValue({ initial_message: { state: "delivered" } });
     launchWorkspaceAgentHandoff.mockReset();
-    const linked = { ...pullOnGitHub, workspace: undefined } as PullRequest;
+    const linked = withoutWorkspace(pullOnGitHub);
     recordWorkspaceCreated(
       {
         provider: linked.repo.provider,
@@ -390,7 +394,7 @@ describe("ItemActionsMenu quick actions with a default machine", () => {
       },
       { id: "ws-remote", status: "ready", hostKey: node, hostLabel: "build-b" },
     );
-    renderWithDefault([linked, { ...pullOnMirror, workspace: undefined } as PullRequest], "self");
+    renderWithDefault([linked, withoutWorkspace(pullOnMirror)], "self");
     await waitFor(() => expect(getSnapshot).toHaveBeenCalled());
     await waitFor(() => expect(reviewDisabled()).toBe(false));
     const review = screen.getByRole("menuitem", { name: /^Review/ });
@@ -403,7 +407,7 @@ describe("ItemActionsMenu quick actions with a default machine", () => {
   });
 
   it("checks this machine's agents when the default names this machine", async () => {
-    renderWithDefault({ ...pullOnGitHub, workspace: undefined } as PullRequest, "self");
+    renderWithDefault(withoutWorkspace(pullOnGitHub), "self");
     await waitFor(() => expect(reviewDisabled()).toBe(true));
   });
 });

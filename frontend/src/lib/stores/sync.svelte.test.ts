@@ -1,12 +1,17 @@
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import type { OwnedAppRuntime } from "../app/runtime.js";
+import type { AppServices, OwnedAppRuntime } from "../app/runtime.js";
+import type { ProblemBody, ProblemCode } from "../api/problems.js";
+import type { TriggerSyncResponse } from "../api/generated/models/triggerSyncResponse.js";
 import type { GeneratedClient } from "../api/generated-api.js";
 import { makeTestAppRuntime } from "../testing/effect-layers.js";
+import { itemAt } from "../testing/arrays.js";
 import { makeGeneratedClient } from "../testing/generated-client.js";
 import { GeneratedProblemResponse } from "../api/runtime.js";
 import type { SyncStatus } from "../api/types.js";
 import { createSyncStore as createRuntimeSyncStore, type SyncStoreOptions } from "./sync.svelte.js";
+
+type TriggerSync = GeneratedClient["SyncService"]["triggerSync"];
 
 let runtime: OwnedAppRuntime | undefined;
 
@@ -30,8 +35,8 @@ describe("sync store", () => {
     const receipt = { instance_id: "instance", generation: 1 };
     const succeeded = { instance_id: "instance", settled_generation: 1, successful_generation: 1 };
     const noRates = () => vi.fn().mockResolvedValue({ provider_pools: {}, local_ceilings: {} });
-    const problem = (code: string, status: number) => {
-      const body = { code, status, title: code, detail: code, type: "about:blank" };
+    const problem = (code: ProblemCode, status: number) => {
+      const body: ProblemBody = { code, status, title: code, detail: code, type: "about:blank" };
       return new GeneratedProblemResponse(body, Response.json(body, { status }));
     };
     const syncStore = (SyncService: Partial<GeneratedClient["SyncService"]>, initial?: SyncStatus) => {
@@ -39,7 +44,7 @@ describe("sync store", () => {
       if (initial) store.setSyncStatus(initial);
       return store;
     };
-    const run = (effect: Effect.Effect<void, unknown>, onFailure: () => void = () => {}) => {
+    const run = (effect: Effect.Effect<unknown, unknown, AppServices>, onFailure: () => void = () => {}) => {
       if (!runtime) throw new Error("test runtime was not initialized");
       return runtime.runCommand(effect, { operation: "first sync", safeContext: {}, onFailure });
     };
@@ -79,8 +84,8 @@ describe("sync store", () => {
     it.each(["request", "observed progress"])(
       "preserves the right sync state on interruption during %s",
       async (phase) => {
-        const post = vi.fn((_params?: unknown, _options?: { signal?: AbortSignal }) => Promise.resolve());
-        post.mockImplementationOnce(() => new Promise<void>(() => {}));
+        const post = vi.fn<TriggerSync>(() => Promise.resolve({}));
+        post.mockImplementationOnce(() => new Promise<TriggerSyncResponse>(() => {}));
         const store = syncStore({ triggerSync: post, getSyncStatus: vi.fn().mockResolvedValue(idle) }, idle);
         const complete = vi.fn();
         store.subscribeSyncComplete(complete);
@@ -90,7 +95,7 @@ describe("sync store", () => {
         if (phase === "observed progress") store.setSyncStatus(running);
         execution.interrupt();
         await Effect.runPromise(execution.await);
-        if (phase === "request") expect(post.mock.calls[0][1]?.signal?.aborted).toBe(true);
+        if (phase === "request") expect(itemAt(post.mock.calls, 0)[1]?.signal?.aborted).toBe(true);
         expect(store.getSyncState()).toEqual(phase === "observed progress" ? running : idle);
         expect(complete).not.toHaveBeenCalled();
       },
@@ -141,7 +146,7 @@ describe("sync store", () => {
         .fn()
         .mockImplementationOnce(() => pending.promise)
         .mockResolvedValue(idle);
-      const post = vi.fn(() => accepted.promise);
+      const post = vi.fn<TriggerSync>(() => accepted.promise);
       const store = syncStore({ triggerSync: post, getSyncStatus: getStatus, getRateLimits: noRates() }, idle);
       const failure = vi.fn();
       const completed = vi.fn();
@@ -183,7 +188,7 @@ describe("sync store", () => {
 
     it("publishes a fast completion received before the sync receipt", async () => {
       const accepted = Promise.withResolvers<typeof receipt>();
-      const post = vi.fn(() => accepted.promise);
+      const post = vi.fn<TriggerSync>(() => accepted.promise);
       const store = syncStore({
         triggerSync: post,
         getSyncStatus: vi.fn().mockRejectedValue(problem("forbidden", 403)),
@@ -258,7 +263,7 @@ describe("sync store", () => {
     });
 
     it("shows sync progress while a retry response is delayed", async () => {
-      const accepted = Promise.withResolvers<void>();
+      const accepted = Promise.withResolvers<TriggerSyncResponse>();
       const post = vi
         .fn()
         .mockRejectedValueOnce(new Error("response lost"))
@@ -272,7 +277,7 @@ describe("sync store", () => {
         current_repo: "acme/project",
         progress: "Syncing pull requests",
       });
-      accepted.resolve();
+      accepted.resolve({});
       await Effect.runPromise(execution.await);
     });
   });
@@ -314,7 +319,7 @@ describe("sync store", () => {
     const baseline = "2026-08-05T12:00:00Z";
     const getStatus = vi.fn(async () => ({ running: false, last_run_at: baseline, last_error: "" }));
     const getRates = vi.fn(async () => ({ provider_pools: {}, local_ceilings: {} }));
-    const post = vi.fn(async () => undefined);
+    const post = vi.fn<TriggerSync>(async () => ({}));
     const store = createSyncStore(
       makeGeneratedClient({ SyncService: { getSyncStatus: getStatus, getRateLimits: getRates, triggerSync: post } }),
     );
@@ -337,7 +342,7 @@ describe("sync store", () => {
     const getStatus = vi.fn().mockResolvedValue({ running: false, last_run_at: completed, last_error: "" });
     if (kind === "fresh") getStatus.mockResolvedValueOnce({ running: false });
     const getRates = vi.fn(async () => ({ provider_pools: {}, local_ceilings: {} }));
-    const post = vi.fn(async () => undefined);
+    const post = vi.fn<TriggerSync>(async () => ({}));
     const store = createSyncStore(
       makeGeneratedClient({ SyncService: { getSyncStatus: getStatus, getRateLimits: getRates, triggerSync: post } }),
     );
@@ -360,13 +365,13 @@ describe("sync store", () => {
   it("reads an authoritative baseline before triggering from null local status", async () => {
     const baseline = "2026-08-05T12:00:00Z";
     const events: string[] = [];
-    const accepted = Promise.withResolvers<void>();
+    const accepted = Promise.withResolvers<TriggerSyncResponse>();
     const getStatus = vi.fn(async () => {
       events.push("GET /sync/status");
       return { running: false, last_run_at: baseline, last_error: "" };
     });
     const getRates = vi.fn(async () => ({ provider_pools: {}, local_ceilings: {} }));
-    const post = vi.fn(() => {
+    const post = vi.fn<TriggerSync>(() => {
       events.push("POST /sync");
       return accepted.promise;
     });
@@ -384,7 +389,7 @@ describe("sync store", () => {
       last_error: "",
     });
 
-    accepted.resolve();
+    accepted.resolve({});
     await vi.waitFor(() => expect(getStatus).toHaveBeenCalledTimes(2));
   });
 
@@ -393,8 +398,8 @@ describe("sync store", () => {
     const repoErrors = [
       { repository: "acme/gone", host: "github.com", error: "404 Not Found", since: "2026-08-05T11:00:00Z" },
     ];
-    const rejected = Promise.withResolvers<void>();
-    const post = vi.fn(() => rejected.promise);
+    const rejected = Promise.withResolvers<TriggerSyncResponse>();
+    const post = vi.fn<TriggerSync>(() => rejected.promise);
     const store = createSyncStore(makeGeneratedClient({ SyncService: { triggerSync: post } }));
     store.setSyncStatus({ running: false, last_run_at: baseline, last_error: "", repo_errors: repoErrors });
 
@@ -412,7 +417,7 @@ describe("sync store", () => {
     const baseline = "2026-08-05T12:00:00Z";
     const staleCompletion = "2026-08-05T12:00:30Z";
     const staleStatus = Promise.withResolvers<{ running: boolean; last_run_at: string; last_error: string }>();
-    const accepted = Promise.withResolvers<void>();
+    const accepted = Promise.withResolvers<TriggerSyncResponse>();
     let statusReads = 0;
     const getStatus = vi.fn(() => {
       statusReads += 1;
@@ -420,7 +425,7 @@ describe("sync store", () => {
       return Promise.resolve({ running: true, last_run_at: baseline, last_error: "" });
     });
     const getRates = vi.fn(async () => ({ provider_pools: {}, local_ceilings: {} }));
-    const post = vi.fn(() => accepted.promise);
+    const post = vi.fn<TriggerSync>(() => accepted.promise);
     const store = createSyncStore(
       makeGeneratedClient({ SyncService: { getSyncStatus: getStatus, getRateLimits: getRates, triggerSync: post } }),
     );
@@ -444,7 +449,7 @@ describe("sync store", () => {
       last_error: "",
     });
 
-    accepted.resolve();
+    accepted.resolve({});
     await vi.waitFor(() => expect(statusReads).toBe(2));
   });
 
@@ -462,6 +467,7 @@ describe("sync store", () => {
           spent: 500,
           remaining: 2500,
           reset_at: "2026-08-05T13:00:00Z",
+          spent_by_kind: { archive: 0, detail: 0, discovery: 0, watched_pr_refresh: 0 },
         },
       },
     };
@@ -479,10 +485,10 @@ describe("sync store", () => {
 
   it("wakes idle polling when a sync starts without an event stream", async () => {
     vi.useFakeTimers();
-    const pendingSync = Promise.withResolvers<void>();
+    const pendingSync = Promise.withResolvers<TriggerSyncResponse>();
     const getStatus = vi.fn(async () => ({ running: false, last_run_at: "", last_error: "" }));
     const getRates = vi.fn(async () => ({ provider_pools: {}, local_ceilings: {} }));
-    const post = vi.fn(() => pendingSync.promise);
+    const post = vi.fn<TriggerSync>(() => pendingSync.promise);
     const store = createSyncStore(
       makeGeneratedClient({ SyncService: { getSyncStatus: getStatus, getRateLimits: getRates, triggerSync: post } }),
     );
@@ -538,7 +544,7 @@ describe("sync store", () => {
       makeGeneratedClient({
         SyncService: {
           getSyncStatus: vi.fn(async () => {
-            const problem = {
+            const problem: ProblemBody = {
               code: "serviceUnavailable",
               detail: "sync status unavailable",
               status: 503,
@@ -564,7 +570,7 @@ describe("sync store", () => {
   });
 
   it("passes selected repo filters as sync priorities", async () => {
-    const post = vi.fn(async (_params?: { priority_repo?: string[] }) => undefined);
+    const post = vi.fn<TriggerSync>(async () => ({}));
     const getStatus = vi.fn(async () => ({ running: false, last_run_at: "", last_error: "" }));
     const getRates = vi.fn(async () => ({ provider_pools: {}, local_ceilings: {} }));
     const store = createSyncStore(
@@ -577,13 +583,13 @@ describe("sync store", () => {
     store.triggerSync();
     await vi.waitFor(() => expect(post).toHaveBeenCalledOnce());
 
-    expect(post.mock.calls[0][0]).toEqual({
+    expect(itemAt(post.mock.calls, 0)[0]).toEqual({
       priority_repo: ["github|github.com/acme/first", "github|github.com/acme/second"],
     });
   });
 
   it("passes one provider-qualified repository as the only sync scope", async () => {
-    const post = vi.fn(async () => undefined);
+    const post = vi.fn<TriggerSync>(async () => ({}));
     const getStatus = vi.fn(async () => ({ running: false, last_run_at: "", last_error: "" }));
     const getRates = vi.fn(async () => ({ provider_pools: {}, local_ceilings: {} }));
     const store = createSyncStore(

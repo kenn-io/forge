@@ -27,7 +27,9 @@ export function pollWhileVisible<E, R, WaitR = never>(
   pollOnce: Effect.Effect<void, E, R>,
   interval: Duration.Input | Effect.Effect<void, never, WaitR>,
   options: PollWhileVisibleOptions = {},
-): Effect.Effect<void, E, R | WaitR> {
+  // NoInfer keeps a contextual type such as Effect.all's from inferring WaitR
+  // as `any` when `interval` is a duration.
+): Effect.Effect<void, E, R | NoInfer<WaitR>> {
   const wait: Effect.Effect<void, never, WaitR> = Effect.isEffect(interval) ? interval : Effect.sleep(interval);
   return Effect.gen(function* () {
     const visibility = yield* DocumentVisibility;

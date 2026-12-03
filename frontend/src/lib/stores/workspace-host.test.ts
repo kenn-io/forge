@@ -224,7 +224,7 @@ describe("workspace host store", () => {
   it("offers the launch targets the hosted view loaded for the workspace this surface shows", () => {
     const prs = getInlineWorkspaceController("prs");
     const remote = { id: "ws-r", status: "ready", hostKey: "devbox:compute-a" };
-    const targets = [{ key: "devbox-agent", label: "Devbox Agent", kind: "agent" as const, available: true }];
+    const targets = [{ key: "devbox-agent", label: "Devbox Agent", kind: "agent", source: "config", available: true }];
     prs.claim(identityA, remote);
     expect(prs.launchTargets()).toBeNull();
     // Another machine's workspace with the same ID is not this one.

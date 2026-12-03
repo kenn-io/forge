@@ -38,9 +38,11 @@ function makeDiff(): DiffResult {
         old_path: "",
         status: "added",
         is_binary: false,
+        is_generated: false,
         is_whitespace_only: false,
         additions: 1,
         deletions: 0,
+        patch: "",
         hunks: [
           {
             old_start: 0,
@@ -64,7 +66,9 @@ describe("reviewThreadContext", () => {
     ["head-unknown", "", "thread-head"],
     ["head-unknown", "thread-head", ""],
   ] as const)("classifies %s thread and diff heads", (expected, threadHead, diffHead) => {
-    expect(reviewThreadSnapshotState(makeThread({ diff_head_sha: threadHead }), diffHead)).toBe(expected);
+    expect(
+      reviewThreadSnapshotState(makeThread(threadHead === undefined ? {} : { diff_head_sha: threadHead }), diffHead),
+    ).toBe(expected);
   });
 
   it("extracts review threads from generated client event casing", () => {

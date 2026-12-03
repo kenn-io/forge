@@ -77,7 +77,7 @@ export function reviewQueueItems(): WorklistItemResponse[] {
       freshness: "changed",
       changes: { new_commits: false, new_comments: 3, ci_from: "success", ci_to: "failure" },
       live: { ...steadyState, comment_count: 4, ci_status: "failure" },
-      pull: { ...mockPullFixture(42), MergeableState: "clean" } as unknown as WorklistItemResponse["pull"],
+      pull: { ...mockPullFixture(42), MergeableState: "clean" },
     }),
     worklistItem({
       position: 1,
@@ -88,7 +88,7 @@ export function reviewQueueItems(): WorklistItemResponse[] {
       section: "Needs a decision",
       note: "Reporter confirmed on two browsers.",
       caveat: "Could be a duplicate of an older report.",
-      issue: mockIssueFixture(7) as unknown as WorklistItemResponse["issue"],
+      issue: mockIssueFixture(7),
     }),
     worklistItem({
       position: 2,
@@ -102,7 +102,7 @@ export function reviewQueueItems(): WorklistItemResponse[] {
       freshness: "changed",
       changes: { new_commits: true, new_comments: 0 },
       live: { ...steadyState, head_sha: "b".repeat(40) },
-      pull: { ...mockPullFixture(84), MergeableState: "dirty" } as unknown as WorklistItemResponse["pull"],
+      pull: { ...mockPullFixture(84), MergeableState: "dirty" },
     }),
     worklistItem({
       position: 3,

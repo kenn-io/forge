@@ -25,6 +25,17 @@ func notificationsEnabledConfig() *config.Config {
 	return &config.Config{}
 }
 
+func TestNotificationSyncRejectsDisabledPolling(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	database := serverfake.OpenTestDB(t)
+	syncer := ghclient.NewSyncer(nil, database, nil, nil, time.Minute, nil, nil)
+	syncer.DisableNotificationSync()
+	s := New(database, syncer, nil, "/", notificationsEnabledConfig(), ServerOptions{})
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/notifications/sync", nil))
+	require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+}
+
 func TestToNotificationResponseRejectsBlankProvider(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)

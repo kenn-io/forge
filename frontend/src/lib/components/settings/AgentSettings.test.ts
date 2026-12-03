@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/svelte";
 import { Effect, Layer } from "effect";
 import type { ComponentProps } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -28,12 +28,10 @@ Object.defineProperty(Element.prototype, "animate", {
 });
 
 import AgentSettings from "./AgentSettings.svelte";
-import SettingsRuntimeHarness from "./SettingsRuntimeHarness.svelte";
+import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
 
 function renderAgentSettings(componentProps: ComponentProps<typeof AgentSettings>) {
-  return render(SettingsRuntimeHarness, {
-    props: { component: AgentSettings, componentProps },
-  });
+  return renderWithAppRuntime(AgentSettings, componentProps);
 }
 
 async function expandAgent(name: string): Promise<void> {

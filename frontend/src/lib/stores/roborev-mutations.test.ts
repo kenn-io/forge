@@ -2,7 +2,7 @@ import { makeRouteMockFetch } from "../testing/test/route-mock-client.js";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { createRoborevClient } from "../api/roborev/client.js";
-import type { FetchFn } from "../api/csrf.js";
+import type { FetchFn } from "../api/request.js";
 import { makeAppRuntime, type OwnedAppRuntime } from "../app/runtime.js";
 import { createJobsStore } from "./roborev/jobs.svelte.js";
 

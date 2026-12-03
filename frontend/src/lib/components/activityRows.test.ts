@@ -280,6 +280,12 @@ describe("activityRepoKey / activityItemKey", () => {
 });
 
 describe("activitySubjectState / isClosedOrMergedActivity", () => {
+  function withoutSubjectState(item: ActivityItem): ActivityItem {
+    const copy = { ...item };
+    delete copy.subject_state;
+    return copy;
+  }
+
   function notification(overrides: Partial<ActivityItem>): ActivityItem {
     return {
       ...item("1", "notification", "alice"),
@@ -314,6 +320,6 @@ describe("activitySubjectState / isClosedOrMergedActivity", () => {
     // Unanchored or unknown-subject notification: empty subject_state, unread
     // item_state, so it is treated as not closed/merged.
     expect(isClosedOrMergedActivity(notification({ subject_state: "" }))).toBe(false);
-    expect(activitySubjectState(notification({ subject_state: undefined }))).toBe("unread");
+    expect(activitySubjectState(withoutSubjectState(notification({})))).toBe("unread");
   });
 });

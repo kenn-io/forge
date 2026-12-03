@@ -565,8 +565,8 @@ func ProviderMutationProblem(err error, provider, host string) huma.StatusError 
 			platform.ErrCodeUnsupportedMediaType,
 			platform.ErrCodeRangeNotSatisfiable:
 			return ProviderCallProblem(err, provider, host)
-		case platform.ErrCodeProviderContract, platform.ErrCodePageLimit:
-			// Contract and page-limit failures are ambiguous after dispatch.
+		case platform.ErrCodeProviderContract, platform.ErrCodePageLimit, platform.ErrCodeTransient:
+			// Contract, page-limit, and transient failures are ambiguous after dispatch.
 		}
 	}
 	return MutationOutcomeUnknown(

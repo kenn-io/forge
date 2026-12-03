@@ -112,7 +112,7 @@ func TestHTTPIdentityResolverBoundsLookupDuration(t *testing.T) { //nolint:paral
 		)
 
 		require.ErrorIs(t, err, context.DeadlineExceeded)
-		assert.Less(t, time.Since(started), time.Second)
+		assert.Equal(t, 20*time.Millisecond, time.Since(started))
 	})
 }
 

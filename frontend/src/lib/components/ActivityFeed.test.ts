@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { ActivityItem, ActivitySubject, WorkspaceActivitySubject } from "../api/types.js";
 import { makeAppRuntime, type OwnedAppRuntime } from "../app/runtime.js";
+import { withoutWorkspace } from "../testing/api-fixtures.js";
 import { cycleLabelFilter as cycleLabel, type LabelFilters } from "../utils/label-filter.js";
 
 const runtimeCapture = vi.hoisted(() => ({ current: undefined as OwnedAppRuntime | undefined }));
@@ -154,7 +155,7 @@ const savedPosition = vi.hoisted(() => ({
 const setScrollPosition = vi.hoisted(() => vi.fn());
 const involvesMe = vi.hoisted(() => ({ value: undefined as "require" | "exclude" | undefined }));
 const unassigned = vi.hoisted(() => ({ value: undefined as "require" | "exclude" | undefined }));
-const markNotificationSeen = vi.hoisted(() => vi.fn(async () => undefined));
+const markNotificationSeen = vi.hoisted(() => vi.fn(async (_item: ActivityItem) => undefined));
 const loadActivity = vi.hoisted(() => vi.fn(async () => undefined));
 const threadLoadError = vi.hoisted(() => ({ value: null as string | null }));
 const retryFailedThreadLoads = vi.hoisted(() => vi.fn());
@@ -499,12 +500,12 @@ describe("ActivityFeed compact mode", () => {
     viewMode.value = "threaded";
     items.value = [];
     itemActivity.value = [
-      workspaceSubject({
-        item_author: "renovate[bot]",
-        item_number: 8,
-        item_title: "Bot-authored parent",
-        workspace: undefined,
-      }),
+      {
+        ...withoutWorkspace(
+          workspaceSubject({ item_author: "renovate[bot]", item_number: 8, item_title: "Bot-authored parent" }),
+        ),
+        event_ledger_revision: "",
+      },
     ];
     workspaceActivity.value = [
       workspaceSubject({
@@ -647,14 +648,14 @@ describe("ActivityFeed compact mode", () => {
         item_number: 2,
         item_title: "Same-repo pull request",
         head_repo_kind: "same_repo",
-        workspace: { id: "ws-2", status: "ready" } as ActivityItem["workspace"],
+        workspace: { id: "ws-2", status: "ready" },
       }),
       activityItem("issue", { item_number: 3, item_title: "Open issue", item_type: "issue" }),
       activityItem("issue-ws", {
         item_number: 4,
         item_title: "Issue with workspace",
         item_type: "issue",
-        workspace: { id: "ws-4", status: "ready" } as ActivityItem["workspace"],
+        workspace: { id: "ws-4", status: "ready" },
       }),
     ];
     const titles = ["Fork pull request", "Same-repo pull request", "Open issue", "Issue with workspace"];

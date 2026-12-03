@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/sv
 import { Effect, Layer } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { RepoPresetCatalogEntry } from "../stores/repo-presets.js";
+import type { GitHubTeam, GitHubTeamRepository } from "../stores/settings-workflow.js";
 import RepoTeamPicker from "./RepoTeamPickerRuntimeHarness.svelte";
 import { installOffsetParentStub, removeOffsetParentStub } from "../../test/stubOffsetParent.js";
 
@@ -9,8 +10,8 @@ beforeAll(installOffsetParentStub);
 afterAll(removeOffsetParentStub);
 
 const { listTeams, listTeamRepos } = vi.hoisted(() => ({
-  listTeams: vi.fn(),
-  listTeamRepos: vi.fn(),
+  listTeams: vi.fn<(host: string, org: string) => Promise<GitHubTeam[]>>(),
+  listTeamRepos: vi.fn<(host: string, org: string, slug: string) => Promise<GitHubTeamRepository[]>>(),
 }));
 
 vi.mock("../stores/settings-workflow.js", async (importOriginal) => {
@@ -167,7 +168,7 @@ describe("RepoTeamPicker", () => {
 
   it("waits for an organization choice when several are configured and drops a replaced team reply", async () => {
     const enterprise = { platform_host: "ghe.example.com", owner: "acme" };
-    let resolveFirst!: (teams: unknown) => void;
+    let resolveFirst!: (teams: GitHubTeam[]) => void;
     listTeams
       .mockImplementationOnce(() => new Promise((resolve) => (resolveFirst = resolve)))
       .mockResolvedValueOnce([{ slug: "platform", name: "Platform" }]);

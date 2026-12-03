@@ -45,9 +45,8 @@ func TestActivityWorkspacesDoNotWaitForSlowMembers(t *testing.T) {
 	cfg.Fleet.PeerTimeout = "1m"
 	srv.ApplyConfig(cfg)
 
-	// Concurrent reads while the member hangs return without it, well before
-	// the peer timeout, and share a single member fan-out.
-	start := time.Now()
+	// Concurrent reads while the member hangs return without it, while the
+	// background refresh is still running, and share a single member fan-out.
 	var wait sync.WaitGroup
 	reads := make([][]fleet.WorkspaceSummary, 3)
 	errs := make([]error, len(reads))
@@ -61,7 +60,10 @@ func TestActivityWorkspacesDoNotWaitForSlowMembers(t *testing.T) {
 		require.NoError(t, errs[index])
 		assert.False(t, hasWorkspace(reads[index], "member-workspace"))
 	}
-	assert.Less(t, time.Since(start), 10*time.Second)
+	srv.activityPeers.mu.Lock()
+	refreshInFlight := srv.activityPeers.refreshed != nil
+	srv.activityPeers.mu.Unlock()
+	assert.True(t, refreshInFlight, "member fan-out must still be in flight when reads return")
 	assert.Equal(t, int32(1), memberReads.Load())
 
 	releaseOnce()

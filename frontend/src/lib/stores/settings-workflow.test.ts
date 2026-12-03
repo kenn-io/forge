@@ -35,7 +35,7 @@ it.layer(SettingsTestLayer, { excludeTestServices: true })("restart", (it) => {
     () =>
       Effect.gen(function* () {
         const workflow = yield* SettingsWorkflow;
-        for (const testCase of ["fleet", "mcp", "lost response", "read errors"] as const) {
+        for (const testCase of ["fleet", "sync", "notifications", "lost response", "read errors"] as const) {
           const settings = makeSettings();
           let posts = 0;
           let reads = 0;
@@ -53,7 +53,12 @@ it.layer(SettingsTestLayer, { excludeTestServices: true })("restart", (it) => {
             return Response.json({
               ...settings,
               fleet: { ...settings.fleet, restart_required: testCase === "fleet" && pending },
-              mcp: { ...settings.mcp, restart_required: testCase !== "fleet" && pending },
+              mcp: {
+                ...settings.mcp,
+                restart_required: ["lost response", "read errors"].includes(testCase) && pending,
+              },
+              sync: { ...settings.sync, restart_required: testCase === "sync" && pending },
+              notifications: { ...settings.notifications, restart_required: testCase === "notifications" && pending },
             });
           });
           const result = yield* workflow.restart;
@@ -88,7 +93,7 @@ it.layer(SettingsTestLayer, { excludeTestServices: true })("restart", (it) => {
       const restarting = yield* Effect.forkChild(workflow.restart);
       yield* Effect.promise(() => readStarted);
       try {
-        const saved = yield* workflow.persist(() => ({ terminal: { font_size: 14 } }));
+        const saved = yield* workflow.persist(() => ({ terminal: { ...settings.terminal, font_size: 14 } }));
         assert.deepStrictEqual(saved, settings);
       } finally {
         releaseRead();
@@ -325,7 +330,7 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
         yield* Fiber.interrupt(read);
         assert.isTrue(requestSignal?.aborted);
 
-        const saved = yield* workflow.persist(() => ({ terminal: { font_size: 14 } }));
+        const saved = yield* workflow.persist(() => ({ terminal: { ...settings.terminal, font_size: 14 } }));
         assert.strictEqual(saved.terminal.font_size, 14);
       } finally {
         releaseRead();
@@ -357,7 +362,9 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
         return Response.json(settings);
       });
       const workflow = yield* SettingsWorkflow;
-      const save = yield* Effect.forkChild(workflow.persist(() => ({ terminal: { font_size: 14 } })));
+      const save = yield* Effect.forkChild(
+        workflow.persist(() => ({ terminal: { ...settings.terminal, font_size: 14 } })),
+      );
       yield* Effect.promise(() => saveStarted);
       const read = yield* Effect.forkChild(workflow.readLocal);
       yield* Effect.yieldNow;
@@ -367,9 +374,52 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
         releaseSave();
       }
       assert.strictEqual((yield* Fiber.join(save)).terminal.font_size, 14);
-      const saved = yield* workflow.persist(() => ({ terminal: { font_size: 16 } }));
+      const saved = yield* workflow.persist(() => ({ terminal: { ...settings.terminal, font_size: 16 } }));
       assert.strictEqual(saved.terminal.font_size, 16);
       assert.deepStrictEqual(requests, ["PUT", "PUT"]);
+    }),
+  );
+
+  it.effect("reconciles notification, retention, and Activity saves after a lost response", () =>
+    Effect.gen(function* () {
+      const workflow = yield* SettingsWorkflow;
+      for (const field of ["notifications", "retention"] as const) {
+        for (const committed of [true, false]) {
+          const settings = makeSettings();
+          const snapshot = {
+            ...settings,
+            notifications: { ...settings.notifications, mode: committed ? ("off" as const) : ("on" as const) },
+            activity: { ...settings.activity, default_branch_retention_days: committed ? 180 : 90 },
+          };
+          vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+            const request = input instanceof Request ? input : new Request(input, init);
+            return request.method === "PUT"
+              ? Promise.reject(new TypeError("response lost"))
+              : Promise.resolve(Response.json(snapshot));
+          });
+          const result = workflow.persist(() =>
+            field === "notifications" ? { notifications: { mode: "off" } } : { sync: { branch_retention_days: 180 } },
+          );
+          if (committed) assert.deepStrictEqual(yield* result, snapshot);
+          else assert.strictEqual((yield* Effect.flip(result))._tag, "TransientTransportError");
+        }
+      }
+      const settings = makeSettings();
+      const { default_branch_retention_days: _retention, ...activity } = {
+        ...settings.activity,
+        hide_bots: !settings.activity.hide_bots,
+      };
+      const saved = {
+        ...settings,
+        activity: { ...Object.fromEntries(Object.entries(activity).reverse()), default_branch_retention_days: 180 },
+      };
+      vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        return request.method === "PUT"
+          ? Promise.reject(new TypeError("response lost"))
+          : Promise.resolve(Response.json(saved));
+      });
+      assert.deepStrictEqual(yield* workflow.persist(() => ({ activity })), saved);
     }),
   );
 
@@ -583,6 +633,7 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
                   name: "api",
                   repo_path: "acme/api",
                   is_glob: false,
+                  issue_pr_references: false,
                   matched_repo_count: 0,
                   hidden_from_ui: false,
                 },
@@ -722,6 +773,7 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
         name: "api",
         repo_path: "acme/api",
         is_glob: false,
+        issue_pr_references: false,
         matched_repo_count: 0,
         hidden_from_ui: false,
       };
@@ -805,6 +857,7 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
           name: "api",
           repo_path: "acme/api",
           is_glob: false,
+          issue_pr_references: false,
           matched_repo_count: 0,
           hidden_from_ui: false,
         },
@@ -855,6 +908,7 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
                   name: "api",
                   repo_path: "acme/api",
                   is_glob: false,
+                  issue_pr_references: false,
                   matched_repo_count: 0,
                   hidden_from_ui: false,
                 },
@@ -947,7 +1001,7 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
   it.effect("returns authoritative detail settings after a save response is lost", () =>
     Effect.gen(function* () {
       const original = makeSettings();
-      const saved = { ...original, detail: { initial_timeline_entry_limit: 80 } };
+      const saved = { ...original, detail: { ...original.detail, initial_timeline_entry_limit: 80 } };
       let committed = false;
       const fetch: typeof globalThis.fetch = (input, init) => {
         const request = input instanceof Request ? input : new Request(input, init);
@@ -969,7 +1023,7 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
   it.effect("does not report detail settings committed when reconciliation returns the prior value", () =>
     Effect.gen(function* () {
       const original = makeSettings();
-      const requested = { initial_timeline_entry_limit: 80 };
+      const requested = { ...original.detail, initial_timeline_entry_limit: 80 };
       const fetch: typeof globalThis.fetch = (input, init) => {
         const request = input instanceof Request ? input : new Request(input, init);
         return request.method === "PUT"
@@ -1061,6 +1115,7 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
           name: "api",
           repo_path: "acme/api",
           is_glob: false,
+          issue_pr_references: false,
           matched_repo_count: 0,
           hidden_from_ui: false,
         },
@@ -1212,6 +1267,7 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
           name: "api",
           repo_path: "acme/api",
           is_glob: false,
+          issue_pr_references: false,
           matched_repo_count: 0,
           hidden_from_ui: false,
         },
@@ -1295,6 +1351,7 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
         name: "api",
         repo_path: "acme/api",
         is_glob: false,
+        issue_pr_references: false,
         matched_repo_count: 1,
         hidden_from_ui: false,
       };

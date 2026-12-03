@@ -50,7 +50,7 @@ describe("sidebar item actions", () => {
           refreshOnStale: Effect.void,
         });
       }),
-      { operation: "earlier label change", safeContext: {} },
+      { operation: "earlier label change", safeContext: {}, onFailure: () => {} },
     );
 
     const settled = vi.fn();
@@ -152,11 +152,7 @@ describe("merging a selection of pull requests", () => {
 
     runListItemAction(
       runtime,
-      [
-        target(21, { workspace: { id: "ws-21" } as PullRequest["workspace"] }),
-        target(22, { CIStatus: "pending" }),
-        target(23),
-      ],
+      [target(21, { workspace: { id: "ws-21", status: "ready" } }), target(22, { CIStatus: "pending" }), target(23)],
       { type: "merge", method: "squash", deleteWorkspaces: true },
       { onSettled: settled },
     );
@@ -179,7 +175,7 @@ describe("merging a selection of pull requests", () => {
       type: "about:blank",
       title: "Conflict",
       status: 409,
-      code: "conflict",
+      code: "conflict" as const,
       detail: "a deferred merge is already waiting for this pull request",
       details: { reason: "already_pending" },
     };
@@ -210,7 +206,7 @@ describe("merging a selection of pull requests", () => {
 
     runListItemAction(
       runtime,
-      [target(21, { workspace: { id: "ws-21" } as PullRequest["workspace"] })],
+      [target(21, { workspace: { id: "ws-21", status: "ready" } })],
       { type: "merge", method: "squash", deleteWorkspaces: true },
       { onSettled: settled },
     );

@@ -266,3 +266,36 @@ func TestGitLabSetIssueAssigneesRetainsAssigneeAbsentFromUserSearch(t *testing.T
 	require.NotNil(issue)
 	assert.Equal([]string{"dana", "alice"}, issue.Assignees)
 }
+
+func TestGitLabIssueMembershipReportsHostWhenRepositoryLookupFails(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	database := dbtest.Open(t)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.EscapedPath() {
+		case "/api/v4/projects/42":
+			http.Error(w, "metadata unavailable", http.StatusServiceUnavailable)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	client, err := gitlabprovider.NewClient(platform.DefaultGitLabHost, staticTokenSource("token"),
+		gitlabprovider.WithBaseURLForTesting(upstream.URL+"/api/v4"), gitlabprovider.WithTransport(http.DefaultTransport))
+	require.NoError(err)
+	repoID := seedProviderRepo(t, database, platform.KindGitLab, platform.DefaultGitLabHost)
+	seedProviderPRAndIssue(t, database, repoID)
+	srv := newLabelTestServer(t, database, client, platform.KindGitLab, platform.DefaultGitLabHost)
+
+	rr := doJSONRequest(t, srv, http.MethodPatch, "/api/v1/issues/gitlab/acme/widget/11/assignees", map[string][]string{
+		"add": {"alice"}, "remove": {},
+	})
+	require.Equal(http.StatusBadGateway, rr.Code, rr.Body.String())
+	var body struct {
+		Details struct {
+			PlatformHost string `json:"platformHost"`
+		} `json:"details"`
+	}
+	require.NoError(json.Unmarshal(rr.Body.Bytes(), &body))
+	require.Equal(platform.DefaultGitLabHost, body.Details.PlatformHost)
+}

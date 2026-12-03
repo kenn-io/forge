@@ -109,6 +109,9 @@ func (s *Handlers) SyncNotifications(ctx context.Context, _ *struct{}) (*itemapi
 	if (*s.Syncer) == nil {
 		return nil, huma.Error503ServiceUnavailable("syncer is not configured")
 	}
+	if !(*s.Syncer).NotificationSyncEnabled() {
+		return nil, huma.Error403Forbidden("notification polling is disabled")
+	}
 	if ok := s.RunBackground(func(bgCtx context.Context) {
 		_ = (*s.Syncer).RunNotificationSync(bgCtx)
 	}); !ok {

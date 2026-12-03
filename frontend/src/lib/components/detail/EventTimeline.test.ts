@@ -1,3 +1,4 @@
+import type { ApplySuggestionRequest } from "../../utils/markdown-suggestions.js";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { Effect } from "effect";
 import { compile } from "svelte/compiler";
@@ -9,7 +10,7 @@ import EventTimeline from "./EventTimeline.svelte";
 import EventTimelineTestHarness from "./EventTimelineTestHarness.svelte";
 import { STORES_KEY } from "../../context.js";
 import { copyToClipboard } from "@kenn-io/kit-ui";
-import type { DiffResult, PREvent } from "../../api/types.js";
+import type { DiffResult, IssueEvent, PREvent } from "../../api/types.js";
 import type { DiffStore } from "../../stores/diff.svelte.js";
 import { createDiffStore } from "../../stores/diff.svelte.js";
 import { makeTestAppRuntime } from "../../testing/effect-layers.js";
@@ -32,10 +33,18 @@ type GlobalWithCSSStyleSheet = {
 };
 let originalResizeObserver: unknown;
 let originalResizeObserverExisted = false;
-let originalReplaceSync: unknown;
+let originalReplaceSync: ((text: string) => void) | undefined;
 let runtime: OwnedAppRuntime;
 
 type EventTimelineTestProps = ComponentProps<typeof EventTimeline> & { filterScope?: string };
+type DeleteComment = (
+  event: PREvent | IssueEvent,
+  callbacks: {
+    readonly onSuccess: () => void;
+    readonly onFailure: (message: string) => void;
+    readonly onSettled: () => void;
+  },
+) => void;
 
 function renderTimeline(options: { props: EventTimelineTestProps; context?: Map<symbol, unknown> }) {
   let timelineProps = options.props;
@@ -61,9 +70,10 @@ beforeAll(() => {
   }
   (globalThis as GlobalWithResizeObserver).ResizeObserver = ResizeObserverStub;
 
-  originalReplaceSync = (globalThis as GlobalWithCSSStyleSheet).CSSStyleSheet?.prototype.replaceSync;
-  if ((globalThis as GlobalWithCSSStyleSheet).CSSStyleSheet?.prototype) {
-    (globalThis as GlobalWithCSSStyleSheet).CSSStyleSheet.prototype.replaceSync ??= function replaceSync(): void {};
+  const styleSheetPrototype = (globalThis as GlobalWithCSSStyleSheet).CSSStyleSheet?.prototype;
+  originalReplaceSync = styleSheetPrototype?.replaceSync;
+  if (styleSheetPrototype) {
+    styleSheetPrototype.replaceSync ??= function replaceSync(): void {};
   }
 });
 
@@ -73,13 +83,12 @@ afterAll(() => {
   } else {
     delete (globalThis as GlobalWithResizeObserver).ResizeObserver;
   }
-  if ((globalThis as GlobalWithCSSStyleSheet).CSSStyleSheet?.prototype) {
+  const styleSheetPrototype = (globalThis as GlobalWithCSSStyleSheet).CSSStyleSheet?.prototype;
+  if (styleSheetPrototype) {
     if (originalReplaceSync) {
-      (globalThis as GlobalWithCSSStyleSheet).CSSStyleSheet.prototype.replaceSync = originalReplaceSync as (
-        text: string,
-      ) => void;
+      styleSheetPrototype.replaceSync = originalReplaceSync;
     } else {
-      delete (globalThis as GlobalWithCSSStyleSheet).CSSStyleSheet.prototype.replaceSync;
+      Reflect.deleteProperty(styleSheetPrototype, "replaceSync");
     }
   }
 });
@@ -96,7 +105,7 @@ type SuggestionApplyCallbacks = {
 };
 
 function suggestionResult(result: SuggestionApplyResult) {
-  return vi.fn((_input: unknown, callbacks: SuggestionApplyCallbacks) => {
+  return vi.fn((_input: ApplySuggestionRequest, callbacks: SuggestionApplyCallbacks) => {
     callbacks.onResult(result);
     callbacks.onSettled();
   });
@@ -160,6 +169,8 @@ function makeDiffStore(overrides: Partial<DiffStore> = {}): DiffStore {
         status: "modified",
         is_binary: false,
         is_whitespace_only: false,
+        is_generated: false,
+        patch: "",
         additions: 2,
         deletions: 0,
         hunks: [
@@ -257,7 +268,7 @@ describe("EventTimeline", () => {
   it("does not restart a failed review context read when loading settles", async () => {
     await Effect.runPromise(runtime.disposeEffect);
     const failure = new GeneratedProblemResponse(
-      { status: 404, title: "Not Found", detail: "Pull request diff unavailable" },
+      { code: "internalError", status: 404, title: "Not Found", detail: "Pull request diff unavailable" },
       new Response(null, { status: 404 }),
     );
     const getPullDiff = vi.fn(async () => {
@@ -1000,7 +1011,7 @@ describe("EventTimeline", () => {
 
   it("blocks concurrent individual and batch suggestion submissions", async () => {
     let resolveApplication: ((value: boolean) => void) | undefined;
-    const applySuggestion = vi.fn((_input: unknown, callbacks: SuggestionApplyCallbacks) => {
+    const applySuggestion = vi.fn((_input: ApplySuggestionRequest, callbacks: SuggestionApplyCallbacks) => {
       resolveApplication = (value) => {
         callbacks.onResult(value);
         callbacks.onSettled();
@@ -1238,7 +1249,7 @@ describe("EventTimeline", () => {
 
   it("clears a batch error before a successful retry", async () => {
     const suggestionResults: SuggestionApplyResult[] = [{ ok: false, error: "pull request state changed" }, true];
-    const applySuggestion = vi.fn((_input: unknown, callbacks: SuggestionApplyCallbacks) => {
+    const applySuggestion = vi.fn((_input: ApplySuggestionRequest, callbacks: SuggestionApplyCallbacks) => {
       callbacks.onResult(suggestionResults.shift() ?? false);
       callbacks.onSettled();
     });
@@ -1887,7 +1898,7 @@ describe("EventTimeline", () => {
         body: "Existing reply after regroup",
       },
     });
-    const props = {
+    const props: EventTimelineTestProps = {
       events: [rootComment],
       provider: "github",
       platformHost: "github.com",
@@ -1896,7 +1907,7 @@ describe("EventTimeline", () => {
       repoPath: "acme/widget",
       number: 7,
       canReplyToThreads: true,
-    } as const;
+    };
     const { container, rerender } = renderTimeline({
       props,
       context: new Map([
@@ -3312,6 +3323,7 @@ describe("EventTimeline", () => {
     const touchActions = Array.from(touchMedia?.cssRules ?? []).find(
       (rule): rule is CSSStyleRule =>
         "selectorText" in rule &&
+        typeof rule.selectorText === "string" &&
         rule.selectorText.includes(".event-timeline") &&
         rule.selectorText.includes(":not(.event-card--commit)"),
     );
@@ -3495,21 +3507,12 @@ describe("EventTimeline", () => {
 
   it("submits comment deletion once and closes after success", async () => {
     let finishDelete: () => void = () => {};
-    const onDeleteComment = vi.fn(
-      (
-        _event: PREvent,
-        callbacks: {
-          readonly onSuccess: () => void;
-          readonly onFailure: (message: string) => void;
-          readonly onSettled: () => void;
-        },
-      ): void => {
-        finishDelete = () => {
-          callbacks.onSuccess();
-          callbacks.onSettled();
-        };
-      },
-    );
+    const onDeleteComment = vi.fn<DeleteComment>((_event, callbacks) => {
+      finishDelete = () => {
+        callbacks.onSuccess();
+        callbacks.onSettled();
+      };
+    });
     const comment = makeEvent({ Body: "Delete me", EventType: "issue_comment", PlatformID: 44 });
     renderTimeline({ props: { events: [comment], onDeleteComment } });
 
@@ -3526,19 +3529,10 @@ describe("EventTimeline", () => {
   });
 
   it("keeps the confirmation open with the provider error after deletion fails", async () => {
-    const onDeleteComment = vi.fn(
-      (
-        _event: PREvent,
-        callbacks: {
-          readonly onSuccess: () => void;
-          readonly onFailure: (message: string) => void;
-          readonly onSettled: () => void;
-        },
-      ): void => {
-        callbacks.onFailure("provider denied deletion");
-        callbacks.onSettled();
-      },
-    );
+    const onDeleteComment = vi.fn<DeleteComment>((_event, callbacks) => {
+      callbacks.onFailure("provider denied deletion");
+      callbacks.onSettled();
+    });
     renderTimeline({
       props: {
         events: [makeEvent({ Body: "Keep me", EventType: "issue_comment", PlatformID: 44 })],
@@ -3556,7 +3550,7 @@ describe("EventTimeline", () => {
   });
 
   it("keeps the confirmation open until the Effect command settles", async () => {
-    const onDeleteComment = vi.fn((_event: PREvent): void => {});
+    const onDeleteComment = vi.fn<DeleteComment>(() => {});
     renderTimeline({
       props: {
         events: [makeEvent({ Body: "Keep me", EventType: "issue_comment", PlatformID: 44 })],
@@ -3679,6 +3673,8 @@ describe("EventTimeline", () => {
             status: "modified",
             is_binary: false,
             is_whitespace_only: false,
+            is_generated: false,
+            patch: "",
             additions: 1,
             deletions: 0,
             hunks: [

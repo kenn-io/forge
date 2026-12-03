@@ -1,9 +1,16 @@
 package platform
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
+	"net/url"
+	"reflect"
 	"time"
+
+	"golang.org/x/net/http2"
 )
 
 type PlatformErrorCode string
@@ -18,6 +25,7 @@ const (
 	ErrCodeUnsupportedCapability     PlatformErrorCode = "unsupported_capability"
 	ErrCodeRepositoryFeatureDisabled PlatformErrorCode = "repository_feature_disabled"
 	ErrCodeProviderContract          PlatformErrorCode = "provider_contract"
+	ErrCodeTransient                 PlatformErrorCode = "transient"
 	ErrCodeProviderNotConfigured     PlatformErrorCode = "provider_not_configured"
 	ErrCodeMissingToken              PlatformErrorCode = "missing_token"
 	ErrCodeInvalidRepoRef            PlatformErrorCode = "invalid_repo_ref"
@@ -48,6 +56,44 @@ const (
 	// because the target branch only accepts merges through its merge queue.
 	ErrCodeMergeQueueRequired PlatformErrorCode = "merge_queue_required"
 )
+
+// Unreachable reports network failures that can clear on their own,
+// including an upstream closing the connection before it responds (io.EOF).
+// TLS verification failures and remote TLS alerts are left out: they need a
+// configuration change.
+func Unreachable(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF) || http2StreamReset(err) || http2GoAway(err) {
+		return true
+	}
+	if opErr, ok := errors.AsType[*net.OpError](err); ok {
+		return opErr.Err == nil || reflect.TypeOf(opErr.Err).PkgPath() != "crypto/tls"
+	}
+	if _, ok := errors.AsType[*net.DNSError](err); ok {
+		return true
+	}
+	urlErr, ok := errors.AsType[*url.Error](err)
+	return ok && urlErr.Timeout()
+}
+
+// http2StreamReset reports an HTTP/2 stream reset. net/http's bundled HTTP/2
+// StreamError converts to the x/net type through its As method.
+func http2StreamReset(err error) bool {
+	_, ok := errors.AsType[http2.StreamError](err)
+	return ok
+}
+
+// net/http does not expose its HTTP/2 GOAWAY error or convert it to the x/net type.
+func http2GoAway(err error) bool {
+	for err != nil {
+		t := reflect.TypeOf(err)
+		if t.Name() == "GoAwayError" && t.PkgPath() == "net/http/internal/http2" {
+			return true
+		}
+		err = errors.Unwrap(err)
+	}
+	return false
+}
 
 var (
 	ErrUnsupportedCapability     = &Error{Code: ErrCodeUnsupportedCapability}

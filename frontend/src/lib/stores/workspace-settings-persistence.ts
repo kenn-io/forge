@@ -32,6 +32,9 @@ interface SaveWorkspaceSettingsOptions {
 }
 
 const WORKSPACE_SETTINGS_KEYS = [
+  "idle_runtime_stop_hours",
+  "adopt_external_agents",
+  "issue_branch_style",
   "default_execution_target",
   "auto_assign_on_create",
   "default_sidebar_view",

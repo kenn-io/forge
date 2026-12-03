@@ -4,8 +4,13 @@ import { tick } from "svelte";
 
 import { projectIssueDetail } from "@kenn-io/kata-ui/packages/kata-ui/src/index.ts";
 
-import type { KataEffectiveLink, KataEffectiveLinksResponse } from "../../api/generated/models/index.js";
+import type {
+  KataEffectiveLink,
+  KataEffectiveLinksResponse,
+  WorkspaceResponse,
+} from "../../api/generated/models/index.js";
 import type { GeneratedClient } from "../../api/generated-api.js";
+import { workspaceResponse } from "../../testing/api-fixtures.js";
 import { makeGeneratedClient } from "../../testing/generated-client.js";
 import { NAVIGATE_KEY } from "../../context.js";
 import type { KataLinksSubject } from "../../stores/kata-links.svelte.js";
@@ -22,8 +27,9 @@ type LinksResponse = KataEffectiveLinksResponse;
 
 const subject: KataLinksSubject = { kind: "workspace", workspaceID: "workspace-1" };
 
-function link(overrides: Partial<Link> = {}): Link {
-  return {
+/** A link with the given fields, leaving out the optional fields named in `omitted`. */
+function link(overrides: Partial<Link> = {}, ...omitted: Array<"direct_link_id" | "title">): Link {
+  const value: Link = {
     daemon_id: "daemon-a",
     daemon_health: "ok",
     api_schema_version: "0.10.0",
@@ -36,6 +42,8 @@ function link(overrides: Partial<Link> = {}): Link {
     direct_link_id: 41,
     ...overrides,
   };
+  for (const key of omitted) delete value[key];
+  return value;
 }
 
 function response(links: Link[], overrides: Partial<LinksResponse> = {}): LinksResponse {
@@ -59,12 +67,13 @@ function detail(apiSchemaVersion = "0.10.0", title = "Keep one Kata UI") {
   };
 }
 
+type KataService = GeneratedClient["KataService"];
 type KataClientMethods = {
-  listLinks?: ReturnType<typeof vi.fn>;
-  getDetail?: ReturnType<typeof vi.fn>;
-  getLaunchTarget?: ReturnType<typeof vi.fn>;
-  createWorkspace?: ReturnType<typeof vi.fn>;
-  deleteLink?: ReturnType<typeof vi.fn>;
+  listLinks?: KataService["listWorkspaceKataLinks"];
+  getDetail?: KataService["getKataIssueDetail"];
+  getLaunchTarget?: KataService["getKataLaunchTarget"];
+  createWorkspace?: KataService["createKataWorkspace"];
+  deleteLink?: KataService["deleteWorkspaceKataLink"];
 };
 
 function forgeClient(methods: KataClientMethods): GeneratedClient {
@@ -187,14 +196,16 @@ describe("KataLinksPanel", () => {
 
   it("only exposes unlink for a direct link and preserves controls after deletion", async () => {
     const direct = link();
-    const inherited = link({
-      daemon_id: "daemon-b",
-      issue_uid: "issue-2",
-      reference: "KT-2",
-      title: "Second task",
-      direct_link_id: undefined,
-      provenance: ["inherited"],
-    });
+    const inherited = link(
+      {
+        daemon_id: "daemon-b",
+        issue_uid: "issue-2",
+        reference: "KT-2",
+        title: "Second task",
+        provenance: ["inherited"],
+      },
+      "direct_link_id",
+    );
     const listLinks = vi
       .fn()
       .mockResolvedValueOnce(response([direct, inherited]))
@@ -213,7 +224,7 @@ describe("KataLinksPanel", () => {
   });
 
   it("keeps unavailable persisted links visible and reports a total hydration outage", async () => {
-    const unavailable = link({ unavailable_reason: "daemon unreachable", title: undefined });
+    const unavailable = link({ unavailable_reason: "daemon unreachable" }, "title");
     const { client } = listAndDetailClient([unavailable], detail(), {
       state: "unavailable",
       diagnostics: [{ daemon_id: "daemon-a", reason: "connection refused" }],
@@ -404,7 +415,7 @@ describe("KataLinksPanel", () => {
       workspace: { available: true, item_key: "item-key", item_type: "kata_task" },
     });
     const createClient = listAndDetailClient([createLink]);
-    const post = vi.fn().mockResolvedValue({ id: "workspace-new" });
+    const post = vi.fn(async () => workspaceResponse({ id: "workspace-new", item_type: "kata_task" }));
     const created = renderPanel(forgeClient({ ...createClient.methods, createWorkspace: post }));
     await screen.findByLabelText("Kata issue detail");
     await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
@@ -423,10 +434,10 @@ describe("KataLinksPanel", () => {
   });
 
   it("shares pending Kata workspace creation across remounts and only navigates the current panel", async () => {
-    let resolveCreate!: (value: { id: string; status: string }) => void;
+    let resolveCreate!: (value: WorkspaceResponse) => void;
     const post = vi.fn(
       () =>
-        new Promise<{ id: string; status: string }>((resolve) => {
+        new Promise<WorkspaceResponse>((resolve) => {
           resolveCreate = resolve;
         }),
     );
@@ -450,7 +461,7 @@ describe("KataLinksPanel", () => {
     await fireEvent.click(pendingButton);
     expect(post).toHaveBeenCalledTimes(1);
 
-    resolveCreate({ id: "workspace-remount", status: "ready" });
+    resolveCreate(workspaceResponse({ id: "workspace-remount", item_type: "kata_task" }));
 
     const openButton = await screen.findByRole("button", { name: "Open workspace" });
     expect(first.navigate).not.toHaveBeenCalled();
@@ -459,10 +470,10 @@ describe("KataLinksPanel", () => {
   });
 
   it("does not let an A-to-B-to-A selection cycle reclaim an older workspace request", async () => {
-    let resolveCreate!: (value: { id: string; status: string }) => void;
+    let resolveCreate!: (value: WorkspaceResponse) => void;
     const post = vi.fn(
       () =>
-        new Promise<{ id: string; status: string }>((resolve) => {
+        new Promise<WorkspaceResponse>((resolve) => {
           resolveCreate = resolve;
         }),
     );
@@ -485,7 +496,7 @@ describe("KataLinksPanel", () => {
     await fireEvent.click(screen.getByRole("button", { name: /KT-2 Second task/ }));
     await fireEvent.click(screen.getByRole("button", { name: /KT-1 Keep one Kata UI/ }));
 
-    resolveCreate({ id: "workspace-cycle", status: "ready" });
+    resolveCreate(workspaceResponse({ id: "workspace-cycle", item_type: "kata_task" }));
 
     await screen.findByRole("button", { name: "Open workspace" });
     expect(panel.navigate).not.toHaveBeenCalled();

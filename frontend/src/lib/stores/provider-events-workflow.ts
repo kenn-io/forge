@@ -618,7 +618,7 @@ interface ConnectionAcknowledgement {
   readonly hints: number;
 }
 
-export const providerEventsProgram = Effect.fn("ProviderEvents.run")(function* <Requirements>(
+export const providerEventsProgram = Effect.fn("ProviderEvents.run")(function* <Requirements = never>(
   options: ProviderEventsProgramOptions<Requirements>,
 ) {
   const checkpoint = yield* ProviderEventsCheckpoint;

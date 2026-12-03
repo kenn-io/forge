@@ -480,11 +480,15 @@ func TestAgentHandoffRejectsInvalidInputBeforeWaiting(t *testing.T) { //nolint:t
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			started := time.Now()
+			waited := false
+			fixture.handler.onAgentHandoffPending = func() {
+				waited = true
+				fixture.handler.CancelAgentHandoffs()
+			}
 			response := fixture.post(t, tc.body)
 			assert.Equal(http.StatusBadRequest, response.Code, response.Body.String())
 			assert.Contains(response.Body.String(), tc.want)
-			assert.Less(time.Since(started), 500*time.Millisecond)
+			assert.False(waited, "invalid input must fail before polling workspace readiness")
 		})
 	}
 	assert.Empty(fixture.handler.runtime.ListSessions("ws-runtime-token"))
@@ -591,12 +595,10 @@ func TestAgentHandoffCancelsOnShutdown(t *testing.T) {
 			fixture := newAgentHandoffFixture(t, "creating")
 			fixture.handler.agentHandoffTimeout = time.Minute
 			pending := make(chan struct{}, 1)
-			if !tc.cancelBeforeRequest {
-				fixture.handler.onAgentHandoffPending = func() {
-					select {
-					case pending <- struct{}{}:
-					default:
-					}
+			fixture.handler.onAgentHandoffPending = func() {
+				select {
+				case pending <- struct{}{}:
+				default:
 				}
 			}
 			if tc.cancelBeforeRequest {
@@ -605,24 +607,28 @@ func TestAgentHandoffCancelsOnShutdown(t *testing.T) {
 			}
 			request := fixture.request(t, map[string]any{"target_key": "codex", "message": "hi"})
 			done := make(chan *httptest.ResponseRecorder, 1)
-			started := time.Now()
 			go func() { done <- fixture.serve(request) }()
 			if !tc.cancelBeforeRequest {
 				select {
 				case <-pending:
-				case <-time.After(3 * time.Second):
+				case <-time.After(10 * time.Second):
 					require.FailNow("handoff did not observe the pending workspace")
 				}
-				started = time.Now()
 				fixture.handler.CancelAgentHandoffs()
 			}
 			var response *httptest.ResponseRecorder
 			select {
 			case response = <-done:
-			case <-time.After(2 * time.Second):
+			case <-time.After(10 * time.Second):
 				require.FailNow("handoff kept waiting after shutdown cancellation")
 			}
-			assert.Less(time.Since(started), time.Second)
+			if tc.cancelBeforeRequest {
+				select {
+				case <-pending:
+					require.Fail("pre-canceled handoff must not enter the pending wait loop")
+				default:
+				}
+			}
 			assert.Equal(http.StatusServiceUnavailable, response.Code, response.Body.String())
 			assert.Contains(response.Body.String(), "agent handoff canceled by shutdown while waiting for workspace to become ready")
 			assert.Empty(fixture.handler.runtime.ListSessions("ws-runtime-token"))

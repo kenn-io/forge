@@ -1,8 +1,8 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { Spinner } from "@kenn-io/kit-ui";
-  import type { CIBucketedChecks } from "../../utils/ci-buckets.js";
-  import CITokenCluster, { composeAriaLabel } from "./CITokenCluster.svelte";
+  import { composeAriaLabel, type CIBucketedChecks } from "../../utils/ci-buckets.js";
+  import CITokenCluster from "./CITokenCluster.svelte";
   import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
   import CircleCheckBigIcon from "@lucide/svelte/icons/circle-check-big";
   import ClockIcon from "@lucide/svelte/icons/clock";

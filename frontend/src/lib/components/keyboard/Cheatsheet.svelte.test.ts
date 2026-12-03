@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
+import { cleanup, fireEvent, screen } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import Cheatsheet from "./Cheatsheet.svelte";
@@ -10,7 +10,7 @@ import {
 import { registerScopedActions, resetRegistry } from "../../stores/keyboard/registry.svelte.js";
 import type { Action } from "../../stores/keyboard/types.js";
 import { resetModalStack } from "../../stores/keyboard/modal-stack.svelte.js";
-import AppRuntimeHarness from "../../../test/AppRuntimeHarness.svelte";
+import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
 import { pressBackdrop } from "../../../test/pressBackdrop";
 
 const noop = (): void => {};
@@ -35,7 +35,7 @@ function sectionByHeader(dialog: Element, header: string): Element | undefined {
 }
 
 function renderCheatsheet() {
-  return render(AppRuntimeHarness, { props: { component: Cheatsheet } });
+  return renderWithAppRuntime(Cheatsheet, {});
 }
 
 describe("Cheatsheet", () => {
@@ -113,7 +113,7 @@ describe("Cheatsheet", () => {
     openCheatsheet();
     await rerender({});
     expect(screen.getByRole("dialog", { name: "Keyboard shortcuts" })).not.toBeNull();
-    const overlay = container.querySelector(".kit-modal-overlay");
+    const overlay = container.querySelector<HTMLElement>(".kit-modal-overlay");
     expect(overlay).not.toBeNull();
     await pressBackdrop(overlay!);
     await rerender({});

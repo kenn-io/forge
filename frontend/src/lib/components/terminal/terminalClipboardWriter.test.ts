@@ -9,7 +9,7 @@ import {
   type TerminalClipboardWriterOptions,
 } from "./terminalClipboardWriter";
 
-const writerScopes: Scope.CloseableScope[] = [];
+const writerScopes: Scope.Closeable[] = [];
 const originalExecCommand = Object.getOwnPropertyDescriptor(document, "execCommand");
 
 async function makeTestWriter(

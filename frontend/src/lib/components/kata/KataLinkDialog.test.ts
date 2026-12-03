@@ -8,10 +8,12 @@ import KataLinkDialog from "./KataLinkDialog.svelte";
 
 const subject: KataLinksSubject = { kind: "workspace", workspaceID: "workspace-1" };
 
+type KataService = GeneratedClient["KataService"];
+
 function clientWith(
-  listDaemons: ReturnType<typeof vi.fn>,
-  listReferences = vi.fn(),
-  createLink = vi.fn(),
+  listDaemons: KataService["listKataDaemons"],
+  listReferences: KataService["listKataReferences"] = vi.fn<KataService["listKataReferences"]>(),
+  createLink: KataService["createWorkspaceKataLink"] = vi.fn<KataService["createWorkspaceKataLink"]>(),
 ): GeneratedClient {
   return makeGeneratedClient({
     KataService: {
@@ -40,7 +42,7 @@ describe("KataLinkDialog", () => {
   });
 
   it("uses the configured default initially and disables unhealthy daemons", async () => {
-    const get = vi.fn().mockResolvedValue({
+    const get = vi.fn<KataService["listKataDaemons"]>().mockResolvedValue({
       daemons: [
         {
           id: "healthy",
@@ -71,7 +73,7 @@ describe("KataLinkDialog", () => {
   });
 
   it("debounces reference search and submits the selected canonical identity", async () => {
-    const get = vi.fn();
+    const get = vi.fn<(operation: string) => void>();
     const listDaemons = vi.fn(() => {
       get("listKataDaemons");
       return Promise.resolve({
@@ -103,7 +105,9 @@ describe("KataLinkDialog", () => {
         ],
       });
     });
-    const post = vi.fn().mockResolvedValue({ state: "complete", diagnostics: [], links: [] });
+    const post = vi
+      .fn<KataService["createWorkspaceKataLink"]>()
+      .mockResolvedValue({ state: "complete", diagnostics: [], links: [] });
     const rendered = renderDialog(clientWith(listDaemons, listReferences, post));
     await screen.findByRole("combobox", { name: /Kata daemon: healthy/ });
     vi.useFakeTimers();

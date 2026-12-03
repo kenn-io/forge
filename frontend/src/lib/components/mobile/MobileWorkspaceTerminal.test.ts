@@ -171,7 +171,10 @@ describe("MobileWorkspaceTerminal", () => {
 
   it("reports a hidden failed open when shown and counts a failed retry", async () => {
     mocks.runtimeClient.getWorkspace.mockRejectedValue(
-      new GeneratedProblemResponse({ title: "Read denied", status: 403 }, new Response(null, { status: 403 })),
+      new GeneratedProblemResponse(
+        { code: "forbidden", title: "Read denied", status: 403 },
+        new Response(null, { status: 403 }),
+      ),
     );
     render(MobileWorkspaceTerminalTestHarness, { props: { ...props, initialVisible: false } });
     await screen.findByText("Read denied");
@@ -183,14 +186,17 @@ describe("MobileWorkspaceTerminal", () => {
         {},
       ),
     );
-    await fireEvent.click(screen.getByRole("button", { name: "Retry", exact: true }));
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await screen.findByText("Read denied");
     await waitFor(() => expect(coreActions).toHaveBeenCalledTimes(2));
   });
 
   it("reports runtime reads that block a queued launch, including reconnect failures", async () => {
     mocks.runtimeClient.getWorkspaceRuntime.mockRejectedValue(
-      new GeneratedProblemResponse({ title: "Runtime denied", status: 403 }, new Response(null, { status: 403 })),
+      new GeneratedProblemResponse(
+        { code: "forbidden", title: "Runtime denied", status: 403 },
+        new Response(null, { status: 403 }),
+      ),
     );
     queueWorkspaceLaunch("ws-a", "helper", undefined);
     render(MobileWorkspaceTerminal, { props });
@@ -211,7 +217,10 @@ describe("MobileWorkspaceTerminal", () => {
       coreActions.mock.calls.filter(([event]) => (event as { event: string }).event === "error_shown"),
     ).toHaveLength(1);
     retry.reject(
-      new GeneratedProblemResponse({ title: "Runtime denied", status: 403 }, new Response(null, { status: 403 })),
+      new GeneratedProblemResponse(
+        { code: "forbidden", title: "Runtime denied", status: 403 },
+        new Response(null, { status: 403 }),
+      ),
     );
     await screen.findByText("Runtime denied");
     await waitFor(() =>
@@ -236,7 +245,7 @@ describe("MobileWorkspaceTerminal", () => {
         coreActions.mock.calls.filter(([event]) => (event as { event: string }).event === "error_shown"),
       ).toHaveLength(1),
     );
-    await fireEvent.click(screen.getByRole("button", { name: "Retry", exact: true }));
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     if (status === "creating") {
       await screen.findByText("Setting up workspace…");
       notify?.({ type: "workspace_status", payload: { id: "ws-a", status: "error" } });
@@ -254,7 +263,10 @@ describe("MobileWorkspaceTerminal", () => {
       mocks.runtimeClient.getWorkspaceRuntime.mockResolvedValue({ ...runtime, launch_targets: [] });
     } else {
       mocks.runtimeClient.launchWorkspaceRuntimeSession.mockRejectedValue(
-        new GeneratedProblemResponse({ title: "Launch refused", status: 400 }, new Response(null, { status: 400 })),
+        new GeneratedProblemResponse(
+          { code: "badRequest", title: "Launch refused", status: 400 },
+          new Response(null, { status: 400 }),
+        ),
       );
     }
     queueWorkspaceLaunch("ws-a", "helper", undefined);
@@ -437,7 +449,7 @@ describe("MobileWorkspaceTerminal", () => {
     const loadsBefore = mocks.runtimeClient.getWorkspace.mock.calls.length;
     mocks.runtimeClient.getWorkspace.mockRejectedValue(
       new GeneratedProblemResponse(
-        { type: "about:blank", title: "Bad gateway", status: 502 },
+        { type: "about:blank", code: "upstreamError", title: "Bad gateway", status: 502 },
         new Response(null, { status: 502 }),
       ),
     );
@@ -549,7 +561,7 @@ describe("MobileWorkspaceTerminal", () => {
       if (state === "rejected") {
         initialRead.reject(
           new GeneratedProblemResponse(
-            { type: "about:blank", title: "Runtime unavailable", status: 500 },
+            { type: "about:blank", code: "internalError", title: "Runtime unavailable", status: 500 },
             new Response(null, { status: 500 }),
           ),
         );

@@ -19,7 +19,7 @@ type SettingsResponse struct {
 	Detail        config.Detail                   `json:"detail"`
 	Sync          SyncSettingsResponse            `json:"sync"`
 	PullRequests  config.PullRequests             `json:"pull_requests"`
-	Workspaces    config.Workspaces               `json:"workspaces"`
+	Workspaces    WorkspaceSettingsResponse       `json:"workspaces"`
 	Issues        config.Issues                   `json:"issues"`
 	Notifications NotificationsSettingsResponse   `json:"notifications"`
 	Terminal      config.Terminal                 `json:"terminal"`
@@ -37,15 +37,23 @@ type SettingsResponse struct {
 	ProviderSettingsLoaded bool `json:"provider_settings_loaded" doc:"Whether hub-owned fields (repositories, presets, activity, detail, sync, pull requests, issues, notifications) hold the effective values. False on a spoke when the hub's settings were not loaded; those fields cannot be edited until they are."`
 }
 
-// syncSettingsResponse reports the effective hourly sync ceiling. The schema
+type WorkspaceSettingsResponse struct {
+	config.Workspaces
+	IssueBranchStyle string `json:"issue_branch_style" enum:"slug,bare"`
+}
+
+// SyncSettingsResponse reports the effective hourly sync ceiling. The schema
 // bounds mirror config.MinSyncBudgetPerHour and config.MaxSyncBudgetPerHour so
 // the UI can reject an out-of-range value before sending it.
 type SyncSettingsResponse struct {
-	BudgetPerHour int `json:"budget_per_hour" minimum:"50" maximum:"15000"`
+	Interval        string `json:"interval"`
+	RestartRequired bool   `json:"restart_required"`
+	BudgetPerHour   int    `json:"budget_per_hour" minimum:"50" maximum:"15000"`
 }
 
 type NotificationsSettingsResponse struct {
-	Enabled bool `json:"enabled"`
+	Mode            string `json:"mode" enum:"on,slower,off"`
+	RestartRequired bool   `json:"restart_required"`
 }
 
 type McpSettingsResponse struct {
@@ -62,21 +70,22 @@ type RoborevSettingsResponse struct {
 }
 
 type UpdateSettingsRequest struct {
-	AirplaneMode *bool                            `json:"airplane_mode,omitempty"`
-	Activity     *config.Activity                 `json:"activity,omitempty"`
-	Detail       *config.Detail                   `json:"detail,omitempty"`
-	Sync         *SyncSettingsUpdate              `json:"sync,omitempty"`
-	PullRequests *config.PullRequests             `json:"pull_requests,omitempty"`
-	Workspaces   *WorkspaceSettingsUpdate         `json:"workspaces,omitempty"`
-	Issues       *config.Issues                   `json:"issues,omitempty"`
-	Terminal     *config.Terminal                 `json:"terminal,omitempty"`
-	ACP          *ACPSettingsUpdate               `json:"acp,omitempty"`
-	Modes        *config.ModeVisibility           `json:"modes,omitempty"`
-	Agents       *[]config.Agent                  `json:"agents,omitempty"`
-	QuickActions *[]config.QuickAction            `json:"quick_actions,omitempty"`
-	KataProjects *[]config.KataProjectRepoMapping `json:"kata_projects,omitempty"`
-	MCP          *McpSettingsUpdate               `json:"mcp,omitempty"`
-	Roborev      *RoborevSettingsUpdate           `json:"roborev,omitempty"`
+	AirplaneMode  *bool                            `json:"airplane_mode,omitempty"`
+	Activity      *config.Activity                 `json:"activity,omitempty"`
+	Detail        *config.Detail                   `json:"detail,omitempty"`
+	Notifications *NotificationsSettingsUpdate     `json:"notifications,omitempty"`
+	Sync          *SyncSettingsUpdate              `json:"sync,omitempty"`
+	PullRequests  *config.PullRequests             `json:"pull_requests,omitempty"`
+	Workspaces    *WorkspaceSettingsUpdate         `json:"workspaces,omitempty"`
+	Issues        *config.Issues                   `json:"issues,omitempty"`
+	Terminal      *config.Terminal                 `json:"terminal,omitempty"`
+	ACP           *ACPSettingsUpdate               `json:"acp,omitempty"`
+	Modes         *config.ModeVisibility           `json:"modes,omitempty"`
+	Agents        *[]config.Agent                  `json:"agents,omitempty"`
+	QuickActions  *[]config.QuickAction            `json:"quick_actions,omitempty"`
+	KataProjects  *[]config.KataProjectRepoMapping `json:"kata_projects,omitempty"`
+	MCP           *McpSettingsUpdate               `json:"mcp,omitempty"`
+	Roborev       *RoborevSettingsUpdate           `json:"roborev,omitempty"`
 }
 
 type ACPSettingsUpdate struct {
@@ -85,6 +94,9 @@ type ACPSettingsUpdate struct {
 }
 
 type WorkspaceSettingsUpdate struct {
+	IdleRuntimeStopHours   *int    `json:"idle_runtime_stop_hours,omitempty" minimum:"0" maximum:"720"`
+	AdoptExternalAgents    *bool   `json:"adopt_external_agents,omitempty"`
+	IssueBranchStyle       *string `json:"issue_branch_style,omitempty" enum:"slug,bare"`
 	DefaultExecutionTarget *string `json:"default_execution_target,omitempty"`
 	ShowAgentStatusInLists *bool   `json:"show_agent_status_in_lists,omitempty"`
 	AutoAssignOnCreate     *bool   `json:"auto_assign_on_create,omitempty"`
@@ -92,8 +104,14 @@ type WorkspaceSettingsUpdate struct {
 	DetailSessionPlacement *string `json:"detail_session_placement,omitempty" enum:"bottom,right,left,top,tab"`
 }
 
+type NotificationsSettingsUpdate struct {
+	Mode *string `json:"mode,omitempty" enum:"on,slower,off"`
+}
+
 type SyncSettingsUpdate struct {
-	BudgetPerHour *int `json:"budget_per_hour,omitempty" minimum:"50" maximum:"15000"`
+	BranchRetentionDays *int    `json:"branch_retention_days,omitempty" enum:"30,90,180,365"`
+	Interval            *string `json:"interval,omitempty" enum:"1m,5m,15m,30m,1h"`
+	BudgetPerHour       *int    `json:"budget_per_hour,omitempty" minimum:"50" maximum:"15000"`
 }
 
 type McpSettingsUpdate struct {

@@ -2,8 +2,8 @@
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { tick } from "svelte";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import type { GeneratedClient } from "../../api/generated-api.js";
+import { afterEach, describe, expect, it, vi, type Mock } from "vite-plus/test";
+import type { RouteMethod, RouteRequest } from "../../testing/test/route-mock-client.js";
 
 vi.mock("./PierreFileContents.svelte", async () => ({
   default: (await import("./RepoBrowserFeatureTestPierreFileContents.svelte")).default,
@@ -33,9 +33,8 @@ const route = {
   mode: "preview",
 } as const;
 
-type TestGetOptions = {
-  params?: { path?: Record<string, string>; query?: Record<string, unknown> };
-};
+type TestGetOptions = RouteRequest;
+type TestClient = { readonly GET: Mock<RouteMethod> };
 
 type TestClientOptions = {
   readmeBlobResponse?: Promise<unknown>;
@@ -310,8 +309,7 @@ describe("RepoBrowserFeature", () => {
     });
 
     await waitFor(() => expect(client.GET).toHaveBeenCalledTimes(10));
-    const calls = (client.GET as unknown as { mock: { calls: Array<[string, TestGetOptions | undefined]> } }).mock
-      .calls;
+    const calls = client.GET.mock.calls;
     const urls = calls.map(([path, options]) => testURL(path, options));
     expect(urls).toContain(
       "/repo/github/acme/widgets/browser/tree?repo_path=acme%2Fwidgets&ref_type=branch&ref_name=main&ref_sha=main-next-sha",
@@ -411,7 +409,7 @@ describe("RepoBrowserFeature", () => {
     const base = testClient();
     let tagTreeAttempts = 0;
     const client = {
-      GET: vi.fn((path: string, options?: TestGetOptions) => {
+      GET: vi.fn<RouteMethod>((path, options) => {
         if (
           testURL(path, options) ===
           "/repo/github/acme/widgets/browser/tree?repo_path=acme%2Fwidgets&ref_type=tag&ref_name=v1.0.0&ref_sha=tag-sha"
@@ -424,9 +422,9 @@ describe("RepoBrowserFeature", () => {
             });
           }
         }
-        return (base.GET as unknown as (path: string, options?: TestGetOptions) => unknown)(path, options);
+        return base.GET(path, options);
       }),
-    } as unknown as GeneratedClient;
+    };
     const onRouteChange = vi.fn();
     render(RepoBrowserFeature, {
       props: {
@@ -760,8 +758,8 @@ describe("RepoBrowserFeature", () => {
       resolveRefs = resolve;
     });
     const base = testClient();
-    const client = {
-      GET: vi.fn((path: string, options?: TestGetOptions) => {
+    const client: TestClient = {
+      GET: vi.fn<RouteMethod>((path, options) => {
         const url = testURL(path, options);
         if (url === "/repo/github/acme/widgets/browser/refs?repo_path=acme%2Fwidgets") {
           return refsPromise;
@@ -813,9 +811,9 @@ describe("RepoBrowserFeature", () => {
         ) {
           return Promise.resolve(lastChangedResponse(commitSha));
         }
-        return (base.GET as unknown as (p: string, o?: TestGetOptions) => Promise<unknown>)(path, options);
+        return base.GET(path, options);
       }),
-    } as unknown as GeneratedClient;
+    };
     const onRouteChange = vi.fn();
     render(RepoBrowserFeature, {
       props: {
@@ -863,8 +861,8 @@ describe("RepoBrowserFeature", () => {
     const commitSha = "1234567890abcdef1234567890abcdef12345678";
     let failRefs = true;
     const base = testClient();
-    const client = {
-      GET: vi.fn((path: string, options?: TestGetOptions) => {
+    const client: TestClient = {
+      GET: vi.fn<RouteMethod>((path, options) => {
         const url = testURL(path, options);
         if (url === "/repo/github/acme/widgets/browser/refs?repo_path=acme%2Fwidgets") {
           if (failRefs) {
@@ -929,9 +927,9 @@ describe("RepoBrowserFeature", () => {
         ) {
           return Promise.resolve(lastChangedResponse(commitSha));
         }
-        return (base.GET as unknown as (p: string, o?: TestGetOptions) => Promise<unknown>)(path, options);
+        return base.GET(path, options);
       }),
-    } as unknown as GeneratedClient;
+    };
     render(RepoBrowserFeature, {
       props: {
         client,
@@ -974,13 +972,13 @@ function setReadonlyNumber(element: HTMLElement, property: "clientWidth", value:
   });
 }
 
-function testClient(clientOptions: TestClientOptions = {}): GeneratedClient {
+function testClient(clientOptions: TestClientOptions = {}): TestClient {
   const refs = clientOptions.refs ?? [
     { type: "branch" as const, name: "main", sha: "main-sha", stale: false },
     { type: "tag" as const, name: "v1.0.0", sha: "tag-sha", stale: false },
   ];
   return {
-    GET: vi.fn(async (path: string, options?: TestGetOptions) => {
+    GET: vi.fn<RouteMethod>(async (path, options) => {
       const url = testURL(path, options);
       const treeEntries = testTreeEntries(clientOptions);
       if (url === "/repo/github/acme/widgets/browser/refs?repo_path=acme%2Fwidgets") {
@@ -1144,7 +1142,7 @@ function testClient(clientOptions: TestClientOptions = {}): GeneratedClient {
         response: new Response(null, { status: 404 }),
       };
     }),
-  } as unknown as GeneratedClient;
+  };
 }
 
 function testTreeEntries(options: TestClientOptions) {
@@ -1179,10 +1177,8 @@ function testURL(path: string, options?: TestGetOptions): string {
   return qs ? `${url}?${qs}` : url;
 }
 
-function requestedURLs(client: GeneratedClient): string[] {
-  return (client.GET as unknown as { mock: { calls: Array<[string, TestGetOptions | undefined]> } }).mock.calls.map(
-    ([path, options]) => testURL(path, options),
-  );
+function requestedURLs(client: TestClient): string[] {
+  return client.GET.mock.calls.map(([path, options]) => testURL(path, options));
 }
 
 function blobResponse(path: string, content: string) {

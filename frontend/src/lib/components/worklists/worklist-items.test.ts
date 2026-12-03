@@ -111,7 +111,7 @@ describe("worklistItemMatchesFilters", () => {
       position: number,
       item_type: "pr",
       number,
-      pull: { ...mockPullFixture(42), Number: number, ...fields } as unknown as WorklistItem["pull"],
+      pull: { ...mockPullFixture(42), Number: number, ...fields },
       ...item,
     });
   }
@@ -121,7 +121,7 @@ describe("worklistItemMatchesFilters", () => {
       position: number,
       item_type: "issue",
       number,
-      issue: { ...mockIssueFixture(7), Number: number, ...fields } as unknown as WorklistItem["issue"],
+      issue: { ...mockIssueFixture(7), Number: number, ...fields },
       ...item,
     });
   }

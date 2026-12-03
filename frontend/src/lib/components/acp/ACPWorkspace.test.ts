@@ -1618,6 +1618,7 @@ describe("ACPWorkspace message links", () => {
         name: "app",
         repo_path: "team/app",
         is_glob: false,
+        issue_pr_references: false,
         matched_repo_count: 1,
         hidden_from_ui: false,
       },
@@ -1711,10 +1712,10 @@ describe("ACPWorkspace rich content", () => {
 
     await push({ busy: false, messages: [...messages, { role: "assistant", text: "The first." }] });
     expect(group.getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByRole("article", { name: "Assistant", exact: true })).toBeTruthy();
+    expect(screen.getByRole("article", { name: "Assistant" })).toBeTruthy();
     await fireEvent.click(group);
     expect(screen.queryByText("Weighing the two approaches")).toBeNull();
-    expect(screen.getByRole("article", { name: "Assistant", exact: true })).toBeTruthy();
+    expect(screen.getByRole("article", { name: "Assistant" })).toBeTruthy();
   });
 
   it("offers copy on a grouped thought only once it stops streaming", async () => {
@@ -2625,10 +2626,8 @@ describe("ACPWorkspace pasted images", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Remove screenshot.png" }));
     expect(screen.queryByRole("img", { name: "screenshot.png" })).toBeNull();
     await fireEvent.paste(input, { clipboardData: { files: [file] } });
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Send", exact: true }).hasAttribute("disabled")).toBe(false),
-    );
-    await fireEvent.click(screen.getByRole("button", { name: "Send", exact: true }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" }).hasAttribute("disabled")).toBe(false));
+    await fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(sentCommands()).toContainEqual(
       expect.objectContaining({
         type: "prompt",
@@ -2651,7 +2650,7 @@ describe("ACPWorkspace pasted images", () => {
     expect(screen.queryByRole("button", { name: "Remove screenshot.png" })).toBeNull();
     await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     expect(screen.getByRole("button", { name: "Remove screenshot.png" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Send", exact: true }).hasAttribute("disabled")).toBe(false);
+    expect(screen.getByRole("button", { name: "Send" }).hasAttribute("disabled")).toBe(false);
   });
 
   it("leaves ordinary text paste to the textarea", async () => {

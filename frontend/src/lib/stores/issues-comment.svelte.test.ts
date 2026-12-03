@@ -7,14 +7,14 @@ import {
   type IssuesStore,
   type IssuesStoreOptions,
 } from "./issues.svelte.js";
-import type { GeneratedClient } from "../api/generated-api.js";
+import type { RouteMockClient } from "../testing/test/route-mock-client.js";
 import { makeTestAppRuntime } from "../testing/effect-layers.js";
 import { runCommentMutationContract, type ContractCommentEvent } from "./comment-mutation-contract.js";
 import { dismissFlash, getFlashes } from "./flash.svelte.js";
 
 let runtime: OwnedAppRuntime | undefined;
 
-type TestIssuesStoreOptions = Omit<IssuesStoreOptions, "runtime"> & { readonly client: GeneratedClient };
+type TestIssuesStoreOptions = Omit<IssuesStoreOptions, "runtime"> & { readonly client: RouteMockClient };
 
 function createIssuesStore(options: TestIssuesStoreOptions) {
   const { client, ...storeOptions } = options;
@@ -132,7 +132,7 @@ describe("createIssuesStore submitIssueComment", () => {
       }),
       PUT: vi.fn(),
       DELETE: vi.fn(),
-    } as unknown as GeneratedClient;
+    };
 
     const store = createIssuesStore({
       client,
@@ -175,7 +175,7 @@ describe("createIssuesStore submitIssueComment", () => {
       }),
       PUT: vi.fn(),
       DELETE: vi.fn(),
-    } as unknown as GeneratedClient;
+    };
 
     const store = createIssuesStore({
       client,

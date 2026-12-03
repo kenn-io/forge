@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/svelte";
 import { Effect, Layer } from "effect";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { ModeVisibility } from "../../api/types.js";
@@ -28,7 +28,7 @@ vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
 });
 
 import ModeVisibilitySettings from "./ModeVisibilitySettings.svelte";
-import SettingsRuntimeHarness from "./SettingsRuntimeHarness.svelte";
+import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
 
 function defaultModes(): ModeVisibility {
   return {
@@ -60,9 +60,7 @@ describe("ModeVisibilitySettings", () => {
     mockPersistSettings.mockReturnValue(Effect.succeed({ modes: updated }));
     const onUpdate = vi.fn();
 
-    render(SettingsRuntimeHarness, {
-      props: { component: ModeVisibilitySettings, componentProps: { modes, onUpdate } },
-    });
+    renderWithAppRuntime(ModeVisibilitySettings, { modes, onUpdate });
 
     expect((screen.getByLabelText("Actions") as HTMLInputElement).checked).toBe(false);
     expect((screen.getByLabelText("Docs") as HTMLInputElement).checked).toBe(false);

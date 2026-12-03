@@ -29,6 +29,16 @@ func (a *ACP) SessionUpdate(_ context.Context, params acpsdk.SessionNotification
 		a.mu.Unlock()
 		return nil
 	}
+	if consumed, changed := a.antigravityStepsLocked(u); consumed {
+		if changed {
+			a.changedLocked()
+		}
+		a.mu.Unlock()
+		if changed {
+			_ = a.persist()
+		}
+		return nil
+	}
 	switch {
 	case u.UserMessageChunk != nil && a.importing:
 		if !a.appendContentLocked("user", u.UserMessageChunk.Content, deref(u.UserMessageChunk.MessageId)) {
@@ -74,9 +84,12 @@ func (a *ACP) SessionUpdate(_ context.Context, params acpsdk.SessionNotification
 			status = string(acpsdk.ToolCallStatusPending)
 		}
 		lineage := toolCallLineage(call.Meta, call.RawInput)
+		// Only the call itself carries agy's MCP marker with the launch title,
+		// so updates never mark an agy launch.
+		subagent := lineage.subagent || antigravitySubagentLaunch(call.Title, string(call.Kind), call.Meta, call.RawInput)
 		a.insertMessageLocked(len(a.state.Messages), ACPMessage{
 			Role: "tool", Turn: turn, Text: call.Title, ToolCallID: string(call.ToolCallId), Status: status,
-			Subagent: lineage.subagent, ParentToolCallID: lineage.parent, Kind: string(call.Kind),
+			Subagent: subagent, ParentToolCallID: lineage.parent, Kind: string(call.Kind),
 			ToolContent: applyTerminalMeta(acpToolContent(call.Content), call.Meta), Locations: acpToolLocations(call.Locations),
 			RawInput: acpRawJSON(call.RawInput), RawOutput: acpRawJSON(call.RawOutput),
 			CreatedAt: time.Now().UTC().Format(time.RFC3339),

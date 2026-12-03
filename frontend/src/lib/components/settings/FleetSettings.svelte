@@ -14,22 +14,21 @@
     SettingsWorkflow,
     settingsErrorMessage,
   } from "../../stores/settings-workflow.js";
-
-  import { restartSettings } from "./restart-settings.js";
+  import RestartSetting from "./RestartSetting.svelte";
 
   interface Props {
     fleet: FleetSettingsType;
     onUpdate: (fleet: FleetSettingsType) => void;
     onRestarted: (settings: Settings) => void;
+    restarting?: boolean;
   }
 
-  let { fleet, onUpdate, onRestarted }: Props = $props();
+  let { fleet, onUpdate, onRestarted, restarting = $bindable(false) }: Props = $props();
 
   const runtime = getAppRuntime();
   // svelte-ignore state_referenced_locally
   let currentFleet = $state(fleet);
   let saving = $state(false);
-  let restarting = $state(false);
   // svelte-ignore state_referenced_locally
   let enabledDraft = $state(currentFleet.enabled);
   // svelte-ignore state_referenced_locally
@@ -92,15 +91,6 @@
   function displayName(name: string | undefined, fallback: string): string {
     const trimmed = name?.trim() ?? "";
     return trimmed === "" ? fallback : trimmed;
-  }
-
-  function restart(): void {
-    restarting = true;
-    restartSettings(runtime, (settings) => {
-      currentFleet = settings.fleet;
-      resetDraft();
-      onRestarted(settings);
-    }, () => { restarting = false; });
   }
 
   function save(): void {
@@ -166,20 +156,9 @@
   </Checkbox>
 
   {#if currentFleet.restart_required}
-    <div class="restart-banner" role="status">
-      <span>
-        {#if restarting}
-          Waiting for Forge to restart. This page reconnects by itself.
-        {:else if isDirty}
-          Save or reset your changes to restart.
-        {:else}
-          Restart required
-        {/if}
-      </span>
-      <Button size="sm" type="button" onclick={restart} disabled={restarting || saving || isDirty}>
-        {restarting ? "Restarting…" : "Restart now"}
-      </Button>
-    </div>
+    <RestartSetting bind:restarting wrap disabled={saving || isDirty} {onRestarted}>
+      {isDirty ? "Save or reset your changes to restart." : "Restart required"}
+    </RestartSetting>
   {/if}
 
   <div class="settings-grid">
@@ -434,21 +413,6 @@
   .field input:disabled {
     color: var(--text-muted);
     background: var(--bg-inset);
-  }
-
-  .restart-banner {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-3);
-    flex-wrap: wrap;
-    margin: 0;
-    padding: 8px 10px;
-    border: 1px solid var(--diff-stale-border);
-    border-radius: var(--radius-sm);
-    color: var(--diff-stale-text);
-    background: var(--diff-stale-bg);
-    font-size: var(--font-size-sm);
   }
 
   .membership-section {

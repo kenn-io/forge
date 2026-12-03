@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import MergeWarningsChip, { type MergeWarningEntry } from "./MergeWarningsChip.svelte";
+import type { MergeWarningEntry } from "./merge-policy.js";
+import MergeWarningsChip from "./MergeWarningsChip.svelte";
 
 const conflictEntry: MergeWarningEntry = {
   kind: "conflict",

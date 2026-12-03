@@ -8,19 +8,24 @@ import {
   type DetailStore,
   type DetailStoreOptions,
 } from "./detail.svelte.js";
-import type { GeneratedClient } from "../api/generated-api.js";
+import type { RouteMockClient } from "../testing/test/route-mock-client.js";
 import { makeTestAppRuntime } from "../testing/effect-layers.js";
 import { runCommentMutationContract, type ContractCommentEvent } from "./comment-mutation-contract.js";
 import { dismissFlash, getFlashes } from "./flash.svelte.js";
 
 let runtime: OwnedAppRuntime | undefined;
 
-type TestDetailStoreOptions = Omit<DetailStoreOptions, "runtime"> & { readonly client: GeneratedClient };
+type TestDetailStoreOptions = Omit<DetailStoreOptions, "runtime"> & { readonly client: RouteMockClient };
 
 function createDetailStore(options: TestDetailStoreOptions) {
   const { client, ...storeOptions } = options;
   runtime = makeTestAppRuntime(client);
   return createRuntimeDetailStore({ ...storeOptions, runtime });
+}
+
+function testRuntime(): OwnedAppRuntime {
+  if (runtime === undefined) throw new Error("test runtime was not initialized");
+  return runtime;
 }
 
 async function loadDetail(store: DetailStore, ...args: Parameters<DetailStore["loadDetail"]>): Promise<void> {
@@ -74,7 +79,7 @@ interface MockDetail {
   repo: {
     provider: string;
     platform_host: string;
-    platform_repo_id: string;
+    platform_repo_id: number;
     owner: string;
     name: string;
     repo_path: string;
@@ -150,10 +155,10 @@ describe("createDetailStore submitComment", () => {
         POST: vi.fn(),
         PUT: vi.fn(),
         DELETE: vi.fn(),
-      } as unknown as GeneratedClient,
+      },
     });
     await loadDetail(store, "octo", "repo", 1, { ...pullRef, sync: false });
-    const execution = runtime.runCommand(store.refreshDetailOnlyEffect("octo", "repo", 1, pullRef), {
+    const execution = testRuntime().runCommand(store.refreshDetailOnlyEffect("octo", "repo", 1, pullRef), {
       operation: "reconcile pull request after provider event",
       safeContext: {},
       onFailure: () => {},
@@ -176,10 +181,10 @@ describe("createDetailStore submitComment", () => {
       .mockImplementationOnce(() => eventRead.promise)
       .mockResolvedValueOnce({ data: makeDetail([], 1) });
     const store = createDetailStore({
-      client: { GET: get, POST: vi.fn(), PUT: vi.fn(), DELETE: vi.fn() } as unknown as GeneratedClient,
+      client: { GET: get, POST: vi.fn(), PUT: vi.fn(), DELETE: vi.fn() },
     });
     await loadDetail(store, "octo", "repo", 1, { ...pullRef, sync: false });
-    const execution = runtime.runCommand(store.refreshDetailOnlyEffect("octo", "repo", 1, pullRef), {
+    const execution = testRuntime().runCommand(store.refreshDetailOnlyEffect("octo", "repo", 1, pullRef), {
       operation: "reconcile pull request after provider event",
       safeContext: {},
       onFailure: () => {},
@@ -209,7 +214,7 @@ describe("createDetailStore submitComment", () => {
         POST: post,
         PUT: vi.fn(),
         DELETE: vi.fn(),
-      } as unknown as GeneratedClient,
+      },
     });
     const firstSettled = Promise.withResolvers<void>();
     const secondSettled = Promise.withResolvers<void>();
@@ -242,7 +247,7 @@ describe("createDetailStore submitComment", () => {
         POST: vi.fn(() => reply.promise),
         PUT: vi.fn(),
         DELETE: vi.fn(() => deletion.promise),
-      } as unknown as GeneratedClient,
+      },
     });
     const replySettled = Promise.withResolvers<void>();
     const deletionSettled = Promise.withResolvers<void>();
@@ -288,7 +293,7 @@ describe("createDetailStore submitComment", () => {
       }),
       PUT: vi.fn(),
       DELETE: vi.fn(),
-    } as unknown as GeneratedClient;
+    };
 
     holder.store = createDetailStore({ client });
 
@@ -319,7 +324,7 @@ describe("createDetailStore submitComment", () => {
       }),
       PUT: vi.fn(),
       DELETE: vi.fn(),
-    } as unknown as GeneratedClient;
+    };
 
     const store = createDetailStore({
       client,

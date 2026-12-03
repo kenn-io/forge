@@ -42,6 +42,7 @@ describe("ToolingStatusBlock", () => {
             user: "wesm",
             host: "github.com",
           },
+          glab: { available: false, authenticated: false },
         },
       },
     });
@@ -89,6 +90,7 @@ describe("ToolingStatusBlock", () => {
         tooling: {
           git: { available: true },
           glab: { available: false, authenticated: false },
+          gh: { available: false, authenticated: false },
         },
       },
     });
@@ -105,6 +107,7 @@ describe("ToolingStatusBlock", () => {
         tooling: {
           git: { available: true },
           gh: { available: true, authenticated: false },
+          glab: { available: false, authenticated: false },
         },
       },
     });
@@ -121,6 +124,7 @@ describe("ToolingStatusBlock", () => {
         tooling: {
           git: { available: true },
           gh: { available: false, authenticated: false },
+          glab: { available: false, authenticated: false },
         },
       },
     });
@@ -136,6 +140,7 @@ describe("ToolingStatusBlock", () => {
         tooling: {
           git: { available: false },
           gh: { available: true, authenticated: true },
+          glab: { available: false, authenticated: false },
         },
       },
     });
@@ -150,6 +155,7 @@ describe("ToolingStatusBlock", () => {
         tooling: {
           git: { available: true },
           gh: { available: true, authenticated: false },
+          glab: { available: false, authenticated: false },
         },
       },
     });
@@ -166,6 +172,7 @@ describe("ToolingStatusBlock", () => {
         tooling: {
           git: { available: true },
           gh: { available: false, authenticated: false },
+          glab: { available: false, authenticated: false },
         },
       },
     });

@@ -69,15 +69,19 @@ function workspaceSubject(overrides: Partial<WorkspaceActivitySubject> = {}): Wo
   };
 }
 
-function itemSubject(overrides: Partial<ActivitySubject> = {}): ActivitySubject {
+/** An item subject with the given fields, leaving out the optional fields named in `omitted`. */
+function itemSubject(overrides: Partial<ActivitySubject> = {}, ...omitted: Array<"item_author">): ActivitySubject {
   const { workspace: _workspace, ...subject } = workspaceSubject();
-  return {
+  const value: ActivitySubject = {
     ...subject,
+    event_ledger_revision: "",
     item_number: 8,
     item_title: "Old pull with recent hidden activity",
     item_url: "https://github.com/acme/widgets/pull/8",
     ...overrides,
   };
+  for (const key of omitted) delete value[key];
+  return value;
 }
 
 const expanded = vi.hoisted(() => ({ value: true }));
@@ -85,7 +89,7 @@ const groupByRepo = vi.hoisted(() => ({ value: false }));
 const hideOrgName = vi.hoisted(() => ({ value: false }));
 const rollUpCommits = vi.hoisted(() => ({ value: false }));
 const toggleThreadItem = vi.hoisted(() => vi.fn());
-const markNotificationSeen = vi.hoisted(() => vi.fn(async () => undefined));
+const markNotificationSeen = vi.hoisted(() => vi.fn(async (_item: ActivityItem) => undefined));
 
 vi.mock("../context.js", () => ({
   getStores: () => ({
@@ -208,7 +212,7 @@ describe("ActivityThreaded collapse", () => {
     const { container } = render(ActivityThreaded, {
       props: {
         items,
-        itemActivity: [itemSubject({ item_author: undefined })],
+        itemActivity: [itemSubject({}, "item_author")],
         onSelectItem: undefined,
       },
     });

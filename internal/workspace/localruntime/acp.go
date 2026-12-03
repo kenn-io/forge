@@ -124,6 +124,11 @@ type ACP struct {
 	// It ends when the agent reports an idle thread after an active one.
 	external     *acpExternalTurn
 	threadStatus string
+	// promptSteering records an agent that steers with a session/prompt sent
+	// during the turn instead of the steering extension. promptSteer is the
+	// newest such steer: only its response ends the turn. See steer.
+	promptSteering bool
+	promptSteer    string
 	// reportsThreadStatus records that the agent reports Codex thread
 	// status, the only signal for when a turn it started itself ends.
 	reportsThreadStatus bool
@@ -131,7 +136,10 @@ type ACP struct {
 	// marks a command that went to the background. agentTurn is a turn the
 	// agent started itself, which only an agent that reportsTurnCost can end.
 	// See acp_background.go.
-	terminals       map[string]bool
+	terminals map[string]bool
+	// stepsCalls holds agy update_steps calls that have not finished; see
+	// acp_antigravity.go.
+	stepsCalls      map[string]bool
 	agentTurn       bool
 	reportsTurnCost bool
 	// takeoverPending records a turn the agent started after a steer that
@@ -333,7 +341,8 @@ type ACPState struct {
 	// prompt per completed turn and pauses when a turn does not end normally.
 	Queue       []ACPQueuedPrompt `json:"queue"`
 	QueuePaused bool              `json:"queuePaused"`
-	// SteeringSupported reports the agent's steering extension. Steers holds
+	// SteeringSupported reports that the agent takes steers, through its
+	// steering extension or as a prompt sent during the turn. Steers holds
 	// prompts accepted to steer the running turn, oldest first. Steering is
 	// true while Steers is not empty.
 	SteeringSupported bool              `json:"steeringSupported"`
@@ -564,6 +573,8 @@ func (a *ACP) connect(ctx context.Context, cwd string, mcpServers []acpsdk.McpSe
 	if err == nil {
 		steering, _ := initialized.Meta["steering"].(map[string]any)
 		a.state.SteeringSupported = steering["supported"] == true
+		a.promptSteering = !a.state.SteeringSupported && acpSteersWithPrompt(initialized.AgentInfo)
+		a.state.SteeringSupported = a.state.SteeringSupported || a.promptSteering
 		if initialized.AgentInfo != nil {
 			a.agentName = initialized.AgentInfo.Name
 		}
@@ -1026,7 +1037,7 @@ var errACPQueueChanged = errors.New("the queue changed")
 // same lock, so a withdrawal or a move either lands first or is refused. A
 // prompt sent at once that finds the chat busy queues instead.
 func (a *ACP) startPromptLocked(prompt ACPQueuedPrompt, queued bool) error {
-	text, submissionID, images, generation := prompt.Text, prompt.ID, prompt.Images, prompt.Generation
+	submissionID, images, generation := prompt.ID, prompt.Images, prompt.Generation
 	a.persistMu.Lock()
 	a.mu.Lock()
 	// A queued prompt was checked when it was queued and runs whoever holds
@@ -1102,32 +1113,7 @@ func (a *ACP) startPromptLocked(prompt ACPQueuedPrompt, queued bool) error {
 	if a.beforePromptWrite != nil {
 		a.beforePromptWrite()
 	}
-	completed := make(chan acpTurnResult, 1)
-	a.mu.Lock()
-	started := a.goLocked(func() {
-		response, err := a.client.Prompt(context.Background(), acpsdk.PromptRequest{
-			SessionId: acpsdk.SessionId(a.sessionID), Prompt: acpPromptContent(text, images),
-			Meta: map[string]any{acpForgeMeta: acpPromptMeta(prompt)},
-		})
-		completed <- acpTurnResult{stopReason: response.StopReason, err: err}
-	})
-	a.mu.Unlock()
-	if !started {
-		completed <- acpTurnResult{err: ErrACPAgentUnavailable}
-	}
-	var err error
-	select {
-	case err = <-written:
-	case result := <-completed:
-		err = result.err
-		// A disconnected SDK can reject a request without attempting a write.
-		select {
-		case writeErr := <-written:
-			completed <- result
-			err = writeErr
-		default:
-		}
-	}
+	completed, err := a.writePrompt(prompt, written)
 	if err != nil {
 		a.mu.Lock()
 		a.state.Busy = false
@@ -1184,6 +1170,39 @@ func (a *ACP) startPromptLocked(prompt ACPQueuedPrompt, queued bool) error {
 	a.mu.Unlock()
 	a.saveTakenEffect("sending a prompt")
 	return nil
+}
+
+// writePrompt sends prompt and returns once the agent received it, or with the
+// error that kept it from the agent. completed carries the agent's response.
+// The caller has set a.promptWritten to written.
+func (a *ACP) writePrompt(prompt ACPQueuedPrompt, written <-chan error) (<-chan acpTurnResult, error) {
+	completed := make(chan acpTurnResult, 1)
+	a.mu.Lock()
+	started := a.goLocked(func() {
+		response, err := a.client.Prompt(context.Background(), acpsdk.PromptRequest{
+			SessionId: acpsdk.SessionId(a.sessionID), Prompt: acpPromptContent(prompt.Text, prompt.Images),
+			Meta: map[string]any{acpForgeMeta: acpPromptMeta(prompt)},
+		})
+		completed <- acpTurnResult{stopReason: response.StopReason, err: err}
+	})
+	a.mu.Unlock()
+	if !started {
+		completed <- acpTurnResult{err: ErrACPAgentUnavailable}
+	}
+	var err error
+	select {
+	case err = <-written:
+	case result := <-completed:
+		err = result.err
+		// A disconnected SDK can reject a request without attempting a write.
+		select {
+		case writeErr := <-written:
+			completed <- result
+			err = writeErr
+		default:
+		}
+	}
+	return completed, err
 }
 
 func (m *Manager) ACP(workspaceID, key string) (ACPChat, error) {

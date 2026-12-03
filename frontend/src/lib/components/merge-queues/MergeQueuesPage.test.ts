@@ -85,7 +85,7 @@ function mkPR(number: number, overrides: Partial<PullRequest> = {}): PullRequest
 }
 
 const queued = (position: number, state: string, enqueuedAt: string): Pick<PullRequest, "merge_queue"> => ({
-  merge_queue: { position, state, enqueued_at: enqueuedAt, observed_at: enqueuedAt },
+  merge_queue: { position, state, enqueued_at: enqueuedAt, branch: "main", observed_at: enqueuedAt },
 });
 
 const fixture = () => [
@@ -98,6 +98,7 @@ const fixture = () => [
       position: 1,
       state: "mergeable",
       enqueued_at: "2026-07-10T15:00:00Z",
+      branch: "main",
       observed_at: "2026-07-10T15:09:00Z",
       estimated_time_to_merge_seconds: 300,
     },
@@ -107,6 +108,7 @@ const fixture = () => [
     merge_queue_removal: {
       reason: "failed_checks",
       removed_at: "2026-07-10T14:40:00Z",
+      branch: "main",
       failed_checks: [{ name: "e2e (chromium)", url: "https://ci.example/run/1" }],
     },
   }),
@@ -178,7 +180,7 @@ describe("MergeQueuesPage", () => {
         Title: "Kicked out",
         MergeableState: "dirty",
         CIChecksJSON: JSON.stringify([{ name: "e2e", status: "completed", conclusion: "failure" }]),
-        merge_queue_removal: { reason: "merge_conflict", removed_at: "2026-07-10T14:40:00Z" },
+        merge_queue_removal: { reason: "merge_conflict", removed_at: "2026-07-10T14:40:00Z", branch: "main" },
       }),
     ]);
 

@@ -3,7 +3,39 @@ import type { GeneratedClient } from "../../api/generated-api.js";
 import type { FetchFn } from "../../api/request.js";
 import { makeGeneratedClient } from "../generated-client.js";
 
-type RouteMethod = (path: string, options?: Record<string, unknown>) => Promise<unknown>;
+/** The request a generated client operation made, as a route mock receives it. */
+export type RouteRequest = {
+  params?: { path?: Record<string, unknown>; query?: Record<string, unknown> };
+  body?: unknown;
+  signal?: AbortSignal;
+};
+export type RouteMethod = (path: string, options?: RouteRequest) => Promise<unknown>;
+
+function routeValue(request: RouteRequest | undefined, location: "path" | "query", name: string): unknown {
+  return request?.params?.[location]?.[name];
+}
+
+/** A numeric path parameter of a mocked request; throws when the request has none. */
+export function routePathNumber(request: RouteRequest | undefined, name: string): number {
+  const value = routeValue(request, "path", name);
+  if (typeof value !== "number") throw new Error(`route path parameter ${name} is not a number`);
+  return value;
+}
+
+/** A string path parameter of a mocked request; throws when the request has none. */
+export function routePathString(request: RouteRequest | undefined, name: string): string {
+  const value = routeValue(request, "path", name);
+  if (typeof value !== "string") throw new Error(`route path parameter ${name} is not a string`);
+  return value;
+}
+
+/** A string field of a mocked request's JSON body, or undefined when it has none. */
+export function routeBodyString(request: RouteRequest | undefined, name: string): string | undefined {
+  const body = request?.body;
+  if (typeof body !== "object" || body === null || !(name in body)) return undefined;
+  const value: unknown = Reflect.get(body, name);
+  return typeof value === "string" ? value : undefined;
+}
 export type RouteMockClient = Partial<Record<"GET" | "POST" | "PUT" | "PATCH" | "DELETE", RouteMethod>>;
 
 function parameterName(name: string): string {
@@ -17,7 +49,11 @@ function decodedValue(value: string): string | number | boolean {
   return value;
 }
 
-async function routeRequestOptions(input: RequestInfo | URL, init: RequestInit | undefined, args: readonly unknown[]) {
+async function routeRequestOptions(
+  input: RequestInfo | URL,
+  init: RequestInit | undefined,
+  args: readonly unknown[],
+): Promise<{ path: string; options: RouteRequest }> {
   const rawURL = input instanceof Request ? input.url : String(input);
   const url = new URL(rawURL, "http://forge.test");
   let path = url.pathname.replace(/^\/api\/v1(?=\/|$)/, "") || "/";

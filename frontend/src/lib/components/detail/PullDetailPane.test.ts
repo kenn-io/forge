@@ -14,7 +14,7 @@ vi.mock("../diff/DiffFilesLayout.svelte", async () => ({
 
 it.each(["detail", "files"])("counts PR %s when the pane and document are visible", async (content) => {
   const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
-  const capture = vi.fn(async () => ({ status: "queued" }));
+  const capture = vi.fn(async (_body: unknown, _options?: unknown) => ({ status: "queued" }));
   const runtime = makeAppRuntime();
   await startTestTelemetry(runtime, capture).ready;
   const api = createMockApiFetch();

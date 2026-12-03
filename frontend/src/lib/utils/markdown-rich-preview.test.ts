@@ -10,6 +10,7 @@ function markdownFile(lines: DiffFile["hunks"][number]["lines"]): DiffFile {
     old_path: "README.md",
     status: "modified",
     is_binary: false,
+    is_generated: false,
     is_whitespace_only: false,
     additions: lines.filter((line) => line.type === "add").length,
     deletions: lines.filter((line) => line.type === "delete").length,

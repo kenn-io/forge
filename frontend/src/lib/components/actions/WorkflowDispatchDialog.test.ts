@@ -8,10 +8,11 @@ vi.mock("../../app/runtime-context.js", () => ({
     },
   }),
 }));
+import type { WorkflowDefinitionResponse } from "../../api/generated/models/workflowDefinitionResponse.js";
 import WorkflowDispatchDialog from "./WorkflowDispatchDialog.svelte";
 import { pressBackdrop } from "../../../test/pressBackdrop";
 
-const workflow = {
+const workflow: WorkflowDefinitionResponse = {
   available: true,
   definition_sha: "sha",
   id: "deploy",
@@ -20,7 +21,7 @@ const workflow = {
   path: "deploy.yml",
   state: "active",
   web_url: "https://github.com/actions/deploy",
-} as const;
+};
 function props() {
   return {
     open: true,

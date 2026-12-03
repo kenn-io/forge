@@ -1,16 +1,17 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/svelte";
 import { Effect, Layer } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { Settings } from "../../api/types.js";
+import * as flash from "../../stores/flash.svelte.js";
 
-type WorkspaceSettings = Settings["workspaces"];
+type WorkspaceSettingsValue = Settings["workspaces"];
 
 const { mockPersistSettings, workspaceStore } = vi.hoisted(() => ({
   mockPersistSettings: vi.fn(),
   workspaceStore: {
     current: undefined as unknown as {
-      getWorkspaceSettings: () => WorkspaceSettings;
-      setWorkspaceSettings: (settings: WorkspaceSettings) => void;
+      getWorkspaceSettings: () => WorkspaceSettingsValue;
+      setWorkspaceSettings: (settings: WorkspaceSettingsValue) => void;
       getRoborevSettings: () => Settings["roborev"];
       setRoborevSettings: (settings: Settings["roborev"]) => void;
     },
@@ -33,16 +34,24 @@ vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
 });
 
 import WorkspaceSettings from "./WorkspaceSettings.svelte";
-import SettingsRuntimeHarness from "./SettingsRuntimeHarness.svelte";
+import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
 import { createSettingsStore } from "../../stores/settings.svelte.js";
 
-const initial: WorkspaceSettings = {
+const initial: WorkspaceSettingsValue = {
   default_execution_target: "",
   auto_assign_on_create: false,
   default_sidebar_view: "diff",
   detail_session_placement: "bottom",
   show_agent_status_in_lists: false,
+  idle_runtime_stop_hours: 0,
+  adopt_external_agents: false,
+  issue_branch_style: "slug",
 };
+
+function renderWorkspaceSettings(onUpdate = vi.fn()) {
+  renderWithAppRuntime(WorkspaceSettings, { onUpdate });
+  return onUpdate;
+}
 
 describe("WorkspaceSettings", () => {
   beforeEach(() => {
@@ -52,14 +61,18 @@ describe("WorkspaceSettings", () => {
   afterEach(() => {
     cleanup();
     mockPersistSettings.mockReset();
+    for (const item of flash.getFlashes()) flash.dismissFlash(item.id);
+  });
+
+  it("explains which sessions idle stop affects", () => {
+    renderWorkspaceSettings();
+    expect(screen.getByText(/Applies to Forge-managed sessions without tmux/)).toBeTruthy();
   });
 
   it("persists list agent status in Forge settings", async () => {
     const saved = { ...initial, show_agent_status_in_lists: true };
     mockPersistSettings.mockReturnValue(Effect.succeed({ workspaces: saved }));
-    render(SettingsRuntimeHarness, {
-      props: { component: WorkspaceSettings, componentProps: { onUpdate: vi.fn() } },
-    });
+    renderWithAppRuntime(WorkspaceSettings, { onUpdate: vi.fn() });
     await fireEvent.click(screen.getByRole("button", { name: "Show agent status in lists" }));
     await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
     expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ workspaces: { show_agent_status_in_lists: true } });
@@ -71,9 +84,7 @@ describe("WorkspaceSettings", () => {
     mockPersistSettings.mockReturnValue(
       Effect.fail({ _tag: "TransientTransportError", operation: "save settings", cause: new Error("save failed") }),
     );
-    render(SettingsRuntimeHarness, {
-      props: { component: WorkspaceSettings, componentProps: { onUpdate } },
-    });
+    renderWithAppRuntime(WorkspaceSettings, { onUpdate });
     await fireEvent.click(screen.getByRole("button", { name: "Show agent status in lists" }));
     await waitFor(() => expect(onUpdate).toHaveBeenCalledTimes(2));
     expect(workspaceStore.current.getWorkspaceSettings()).toEqual(initial);
@@ -86,9 +97,7 @@ describe("WorkspaceSettings", () => {
     const onUpdate = vi.fn();
     const saved = { ...initial, auto_assign_on_create: true };
     mockPersistSettings.mockReturnValue(Effect.succeed({ workspaces: saved }));
-    render(SettingsRuntimeHarness, {
-      props: { component: WorkspaceSettings, componentProps: { onUpdate } },
-    });
+    renderWithAppRuntime(WorkspaceSettings, { onUpdate });
 
     await fireEvent.click(screen.getByRole("button", { name: "Assign new workspace items to me" }));
 
@@ -103,9 +112,7 @@ describe("WorkspaceSettings", () => {
     const onRoborevUpdate = vi.fn();
     const saved = { init_managed_clones: true };
     mockPersistSettings.mockReturnValue(Effect.succeed({ roborev: saved }));
-    render(SettingsRuntimeHarness, {
-      props: { component: WorkspaceSettings, componentProps: { onUpdate, onRoborevUpdate } },
-    });
+    renderWithAppRuntime(WorkspaceSettings, { onUpdate, onRoborevUpdate });
 
     await fireEvent.click(screen.getByRole("button", { name: "Initialize Roborev in managed clones" }));
 
@@ -121,9 +128,7 @@ describe("WorkspaceSettings", () => {
     mockPersistSettings.mockReturnValue(
       Effect.fail({ _tag: "TransientTransportError", operation: "save settings", cause: new Error("save failed") }),
     );
-    render(SettingsRuntimeHarness, {
-      props: { component: WorkspaceSettings, componentProps: { onUpdate, onRoborevUpdate } },
-    });
+    renderWithAppRuntime(WorkspaceSettings, { onUpdate, onRoborevUpdate });
 
     await fireEvent.click(screen.getByRole("button", { name: "Initialize Roborev in managed clones" }));
 
@@ -133,13 +138,51 @@ describe("WorkspaceSettings", () => {
     expect(onUpdate).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["issue_branch_style", "bare", "combobox", "Branch names: Number and title", "Number only"],
+    ["idle_runtime_stop_hours", 4, "combobox", "Stop idle sessions after: Never", "4 hours"],
+    ["adopt_external_agents", true, "button", "Adopt agents started outside Forge", null],
+  ] as const)("saves %s", async (key, value, role, label, option) => {
+    const saved = { ...initial, [key]: value };
+    mockPersistSettings.mockReturnValue(Effect.succeed({ workspaces: saved }));
+    const onUpdate = renderWorkspaceSettings();
+    if (key === "issue_branch_style") expect(screen.getByText("project-a/issue-123-fix-login")).toBeTruthy();
+    await fireEvent.click(screen.getByRole(role, { name: label }));
+    if (option) await fireEvent.click(screen.getByRole("option", { name: option }));
+    await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
+    expect(mockPersistSettings.mock.calls[0]?.[0]()).toEqual({ workspaces: { [key]: value } });
+    expect(onUpdate).toHaveBeenLastCalledWith(saved);
+    if (key === "issue_branch_style") {
+      expect(screen.getByRole("combobox", { name: "Branch names: Number only" })).toBeTruthy();
+      expect(screen.getByText("project-a/issue-123")).toBeTruthy();
+    }
+  });
+
+  it("shows an unlisted idle stop without saving it", async () => {
+    renderWorkspaceSettings();
+    workspaceStore.current.setWorkspaceSettings({ ...initial, idle_runtime_stop_hours: 36 });
+
+    expect(await screen.findByRole("combobox", { name: "Stop idle sessions after: 36 hours" })).toBeTruthy();
+    expect(mockPersistSettings).not.toHaveBeenCalled();
+  });
+
+  it("tells the user when outside-agent adoption cannot be saved", async () => {
+    mockPersistSettings.mockReturnValue(
+      Effect.fail({ _tag: "TransientTransportError", operation: "save settings", cause: new Error("save failed") }),
+    );
+    renderWorkspaceSettings();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Adopt agents started outside Forge" }));
+
+    await waitFor(() => expect(flash.getFlash()).toMatchObject({ tone: "danger" }));
+    expect(flash.getFlash()?.message).toBeTruthy();
+  });
+
   it("saves the default sidebar view without changing automatic assignment", async () => {
     const onUpdate = vi.fn();
     const saved = { ...initial, default_sidebar_view: "item" as const };
     mockPersistSettings.mockReturnValue(Effect.succeed({ workspaces: saved }));
-    render(SettingsRuntimeHarness, {
-      props: { component: WorkspaceSettings, componentProps: { onUpdate } },
-    });
+    renderWithAppRuntime(WorkspaceSettings, { onUpdate });
 
     await fireEvent.click(screen.getByRole("combobox", { name: "Default sidebar view: Diff" }));
     await fireEvent.click(screen.getByRole("option", { name: "PR/Issue" }));
@@ -154,9 +197,7 @@ describe("WorkspaceSettings", () => {
     const onUpdate = vi.fn();
     const saved = { ...initial, detail_session_placement: "right" as const };
     mockPersistSettings.mockReturnValue(Effect.succeed({ workspaces: saved }));
-    render(SettingsRuntimeHarness, {
-      props: { component: WorkspaceSettings, componentProps: { onUpdate } },
-    });
+    renderWithAppRuntime(WorkspaceSettings, { onUpdate });
 
     await fireEvent.click(screen.getByRole("combobox", { name: "Open new sessions from a PR or issue: Bottom" }));
     await fireEvent.click(screen.getByRole("option", { name: "Right" }));
@@ -171,9 +212,7 @@ describe("WorkspaceSettings", () => {
     mockPersistSettings.mockReturnValue(
       Effect.fail({ _tag: "TransientTransportError", operation: "save settings", cause: new Error("save failed") }),
     );
-    render(SettingsRuntimeHarness, {
-      props: { component: WorkspaceSettings, componentProps: { onUpdate } },
-    });
+    renderWithAppRuntime(WorkspaceSettings, { onUpdate });
 
     await fireEvent.click(screen.getByRole("button", { name: "Assign new workspace items to me" }));
 
@@ -186,9 +225,7 @@ describe("WorkspaceSettings", () => {
     const saved = { ...hydrated, default_sidebar_view: "item" as const };
     const onUpdate = vi.fn();
     mockPersistSettings.mockReturnValue(Effect.succeed({ workspaces: saved }));
-    render(SettingsRuntimeHarness, {
-      props: { component: WorkspaceSettings, componentProps: { onUpdate } },
-    });
+    renderWithAppRuntime(WorkspaceSettings, { onUpdate });
 
     workspaceStore.current.setWorkspaceSettings(hydrated);
     await waitFor(() => {

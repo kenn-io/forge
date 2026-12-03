@@ -34,7 +34,7 @@ interface AutocompleteResponse {
 function mockAutocompleteClient() {
   const response = async (
     path: { provider: string; owner: string; name: string; platformHost?: string },
-    query: Record<string, unknown>,
+    query?: Record<string, unknown>,
   ) => {
     runtimeAutocompleteQuery?.({
       path: {

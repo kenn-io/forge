@@ -4,6 +4,7 @@ import { ApiProblemError, TransientTransportError } from "../api/effect-errors.j
 import { ProblemCodes, type ProblemBody } from "../api/problems.js";
 import { CommandQueueClosed } from "../effect/ordered-command-queue.js";
 import { MutationNeedsReview, makeOrderedMutations, providerMutationFailureMessage } from "./ordered-mutations.js";
+import { itemAt } from "../testing/arrays.js";
 
 function staleProblem(): ProblemBody {
   return {
@@ -417,9 +418,9 @@ it.effect("acknowledges commands in acceptance order and continues after failure
       );
 
       assert.deepStrictEqual(yield* Ref.get(observed), [1, 2, 3]);
-      assert.isTrue(Exit.isSuccess(exits[0]));
-      assert.isTrue(Exit.isFailure(exits[1]));
-      assert.isTrue(Exit.isSuccess(exits[2]));
+      assert.isTrue(Exit.isSuccess(itemAt(exits, 0)));
+      assert.isTrue(Exit.isFailure(itemAt(exits, 1)));
+      assert.isTrue(Exit.isSuccess(itemAt(exits, 2)));
     }),
   ),
 );

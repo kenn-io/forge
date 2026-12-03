@@ -398,6 +398,8 @@ type countingRepositoryReader struct {
 	calls atomic.Int32
 }
 
+var _ platform.RepositoryReader = (*countingRepositoryReader)(nil)
+
 func (r *countingRepositoryReader) GetRepository(ctx context.Context, ref platform.RepoRef) (platform.Repository, error) {
 	r.calls.Add(1)
 	return r.RepositoryReader.GetRepository(ctx, ref)

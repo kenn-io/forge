@@ -157,6 +157,7 @@ func TestWorkerRepositoriesCacheFollowsRepositoryTakingOverRoute(t *testing.T) {
 
 func TestRunPassReportsAdmissionDenialAsIdle(t *testing.T) {
 	t.Run("background pause", func(t *testing.T) {
+		t.Parallel()
 		d := dbtest.Open(t)
 		ref := archiveServiceRef(platform.KindGitLab, "gitlab.test", "one")
 		id := archiveServiceSeedRepo(t, d, ref)

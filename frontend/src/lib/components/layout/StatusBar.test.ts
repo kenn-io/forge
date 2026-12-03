@@ -206,19 +206,22 @@ describe("StatusBar Activity counts", () => {
     expect(screen.getByText("1 repos")).toBeTruthy();
   });
 
-  it("counts only pull requests the From fork and Has workspace filters keep", () => {
+  it("counts only the pull requests From fork keeps and the items Has workspace keeps", () => {
     activityState.itemActivity = [
       { ...parentSubject("pr", 7), head_repo_kind: "fork" },
       { ...parentSubject("pr", 9), head_repo_kind: "same_repo" },
       parentSubject("issue", 10),
     ];
-    activityState.workspaceActivity = [{ ...workspaceSubject("pr", 11), head_repo_kind: "fork" }];
+    activityState.workspaceActivity = [
+      { ...workspaceSubject("pr", 11), head_repo_kind: "fork" },
+      workspaceSubject("issue", 12),
+    ];
     activityState.pullAttributeFilters = ["not_fork"];
 
     render(StatusBar);
 
     expect(screen.getByText("1 PRs")).toBeTruthy();
-    expect(screen.getByText("1 issues")).toBeTruthy();
+    expect(screen.getByText("2 issues")).toBeTruthy();
 
     cleanup();
     activityState.pullAttributeFilters = ["has_workspace"];

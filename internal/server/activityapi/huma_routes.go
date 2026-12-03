@@ -838,9 +838,9 @@ func hubActivityInput(input *itemapi.ListActivityInput) (*itemapi.ListActivityIn
 	return &hubInput, local
 }
 
-// keepLocalWorkspaceRows applies has_workspace and no_workspace to pull request rows once this
-// server's workspaces are on them. The hub has already limited its rows, so on a spoke these two
-// filters run after the limit.
+// keepLocalWorkspaceRows applies has_workspace and no_workspace to pull request and issue rows
+// once this server's workspaces are on them. The hub has already limited its rows, so on a spoke
+// these two filters run after the limit.
 func keepLocalWorkspaceRows(response *itemapi.ActivityResponse, attributes []string) {
 	if len(attributes) == 0 {
 		return
@@ -850,7 +850,7 @@ func keepLocalWorkspaceRows(response *itemapi.ActivityResponse, attributes []str
 		if workspace != nil {
 			matches = "has_workspace"
 		}
-		return itemType != "pr" || slices.Contains(attributes, matches)
+		return (itemType != "pr" && itemType != "issue") || slices.Contains(attributes, matches)
 	}
 	response.Items = slices.DeleteFunc(response.Items, func(item itemapi.ActivityItemResponse) bool {
 		return !keep(item.ItemType, item.Workspace)
@@ -1222,6 +1222,7 @@ func (s *Handlers) listActivityRouteCore(ctx context.Context, input *itemapi.Lis
 	}
 	if slices.Contains(opts.PullAttributes, "has_workspace") || slices.Contains(opts.PullAttributes, "no_workspace") {
 		opts.WorkspaceItems = workspaceSnapshot.PullRequestItems()
+		opts.WorkspaceIssues = workspaceSnapshot.IssueItems()
 	}
 
 	// Included terms can surface parents through events beyond the returned page.

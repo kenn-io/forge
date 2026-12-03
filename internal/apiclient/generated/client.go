@@ -29237,9 +29237,11 @@ func (c *Client) ListIssuesWithResponse(ctx context.Context, options *ListIssues
 	queryEncoding := map[string]runtime.QueryEncoding{
 		"assigned":             {Style: "form", Explode: &[]bool{false}[0]},
 		"assignee":             {Style: "form", Explode: &[]bool{false}[0]},
+		"has_workspace":        {Style: "form", Explode: &[]bool{false}[0]},
 		"hide_bots":            {Style: "form", Explode: &[]bool{false}[0]},
 		"involves_me":          {Style: "form", Explode: &[]bool{false}[0]},
 		"limit":                {Style: "form", Explode: &[]bool{false}[0]},
+		"no_workspace":         {Style: "form", Explode: &[]bool{false}[0]},
 		"not_involves_me":      {Style: "form", Explode: &[]bool{false}[0]},
 		"not_referenced_by_pr": {Style: "form", Explode: &[]bool{false}[0]},
 		"numbers":              {Style: "form", Explode: &[]bool{false}[0]},
@@ -47609,9 +47611,11 @@ func (c *Client) ListIssuesRaw(ctx context.Context, httpClient *http.Client, opt
 	queryEncoding := map[string]runtime.QueryEncoding{
 		"assigned":             {Style: "form", Explode: &[]bool{false}[0]},
 		"assignee":             {Style: "form", Explode: &[]bool{false}[0]},
+		"has_workspace":        {Style: "form", Explode: &[]bool{false}[0]},
 		"hide_bots":            {Style: "form", Explode: &[]bool{false}[0]},
 		"involves_me":          {Style: "form", Explode: &[]bool{false}[0]},
 		"limit":                {Style: "form", Explode: &[]bool{false}[0]},
+		"no_workspace":         {Style: "form", Explode: &[]bool{false}[0]},
 		"not_involves_me":      {Style: "form", Explode: &[]bool{false}[0]},
 		"not_referenced_by_pr": {Style: "form", Explode: &[]bool{false}[0]},
 		"numbers":              {Style: "form", Explode: &[]bool{false}[0]},
@@ -55377,9 +55381,11 @@ func NewListIssuesRequest(ctx context.Context, baseURL string, options *ListIssu
 	queryEncoding := map[string]runtime.QueryEncoding{
 		"assigned":             {Style: "form", Explode: &[]bool{false}[0]},
 		"assignee":             {Style: "form", Explode: &[]bool{false}[0]},
+		"has_workspace":        {Style: "form", Explode: &[]bool{false}[0]},
 		"hide_bots":            {Style: "form", Explode: &[]bool{false}[0]},
 		"involves_me":          {Style: "form", Explode: &[]bool{false}[0]},
 		"limit":                {Style: "form", Explode: &[]bool{false}[0]},
+		"no_workspace":         {Style: "form", Explode: &[]bool{false}[0]},
 		"not_involves_me":      {Style: "form", Explode: &[]bool{false}[0]},
 		"not_referenced_by_pr": {Style: "form", Explode: &[]bool{false}[0]},
 		"numbers":              {Style: "form", Explode: &[]bool{false}[0]},
@@ -62400,7 +62406,7 @@ type ListActivityQuery struct {
 	// MergeQueued Keep only activity for open pull requests in a merge queue or set to merge after CI. Wins over hide_merge_queued.
 	MergeQueued *bool `json:"merge_queued,omitempty"`
 
-	// Attributes Comma-separated pull request filters, as on the pull request list: draft, not_draft, approved, not_approved, merge_conflicts, no_merge_conflicts, failed_ci, passed_ci, has_workspace, no_workspace, fork, not_fork, roborev_findings, roborev_clean. They decide only which pull request activity shows; issue and repository activity always passes. draft wins over hide_drafts.
+	// Attributes Comma-separated pull request filters, as on the pull request list: draft, not_draft, approved, not_approved, merge_conflicts, no_merge_conflicts, failed_ci, passed_ci, has_workspace, no_workspace, fork, not_fork, roborev_findings, roborev_clean. They decide only which pull request activity shows, except has_workspace and no_workspace, which also keep issue activity on issues with or without their own workspace on this server. Repository activity always passes. draft wins over hide_drafts.
 	Attributes        *string `json:"attributes,omitempty"`
 	HideDefaultBranch *bool   `json:"hide_default_branch,omitempty"`
 
@@ -62929,6 +62935,12 @@ type ListIssuesQuery struct {
 
 	// HideBots Drop issues a bot account opened: a -bot login suffix on any provider, [bot] on GitHub, and project or group access token users on GitLab.
 	HideBots *bool `json:"hide_bots,omitempty"`
+
+	// HasWorkspace Only include issues with their own workspace on this server. With no_workspace, neither filter applies.
+	HasWorkspace *bool `json:"has_workspace,omitempty"`
+
+	// NoWorkspace Only include issues without their own workspace on this server. With has_workspace, neither filter applies.
+	NoWorkspace *bool `json:"no_workspace,omitempty"`
 }
 
 type SyncIssueQuery struct {

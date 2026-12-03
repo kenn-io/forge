@@ -33,4 +33,8 @@ export type ListIssuesParams = {
   exclude_labels?: string[];
   /** Drop issues a bot account opened: a -bot login suffix on any provider, [bot] on GitHub, and project or group access token users on GitLab. */
   hide_bots?: boolean;
+  /** Only include issues with their own workspace on this server. With no_workspace, neither filter applies. */
+  has_workspace?: boolean;
+  /** Only include issues without their own workspace on this server. With has_workspace, neither filter applies. */
+  no_workspace?: boolean;
 };

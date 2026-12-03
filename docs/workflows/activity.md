@@ -29,14 +29,19 @@ You can filter the queue by:
 - Event type, author, labels, or text
 - Open or closed state
 - Human or bot activity
+- Whether the pull request or issue has a workspace
 - The pull request conditions from the **PRs** filter menu: draft, approved,
-  merge conflicts, merge queued, CI, has a workspace, from a fork, and
+  merge conflicts, merge queued, CI, from a fork, and
   [Roborev findings](../integrations.md#filter-by-roborev-findings)
 
-The Activity filter menu uses the same names and order as the **PRs** filter
-menu, and each condition cycles through off, required, and excluded. Pull
-request conditions apply only to pull request activity; issue activity stays in
-the queue.
+The Activity filter menu combines the **PRs** and **Issues** filter menus, with
+the same names and order, and each condition cycles through off, required, and
+excluded. **Has workspace** is in both lists, so in Activity it applies to pull
+requests and issues alike. The other pull request conditions apply only to pull
+request activity, and issue conditions only to issue activity.
+
+Each event type covers the whole feed. Turning off **Commits** hides commits on
+pull requests as well as default-branch commits.
 
 On GitHub, each pull request commit row shows its original author.
 Default-branch rows use the author from the most recently synced pull request

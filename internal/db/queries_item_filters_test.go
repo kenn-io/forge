@@ -90,7 +90,7 @@ func TestListMergeRequestsWorkspaceForkAndLabelFiltersApplyBeforeLimit(t *testin
 }
 
 // Issue labels and Hide bots apply before the limit; bot authors follow bot-author.ts per provider.
-func TestListIssuesLabelAndBotFiltersApplyBeforeLimit(t *testing.T) { //nolint:tparallel // subtests share the seeded provider repositories and issue-label fixture.
+func TestListIssuesLabelBotAndWorkspaceFiltersApplyBeforeLimit(t *testing.T) { //nolint:tparallel // subtests share the seeded provider repositories and issue-label fixture.
 	t.Parallel()
 	ctx := t.Context()
 	d := openTestDB(t)
@@ -123,6 +123,7 @@ func TestListIssuesLabelAndBotFiltersApplyBeforeLimit(t *testing.T) { //nolint:t
 		}
 		require.NoError(t, d.ReplaceIssueLabels(ctx, row.repoID, id, labels))
 	}
+	issueWorkspaces := []RepoItemNumber{{RepoID: githubID, Number: 1}, {RepoID: githubID, Number: 4}, {RepoID: gitlabID, Number: 3}}
 	for _, tc := range []struct {
 		name string
 		opts ListIssuesOpts
@@ -132,6 +133,11 @@ func TestListIssuesLabelAndBotFiltersApplyBeforeLimit(t *testing.T) { //nolint:t
 		{"hide bots before the limit", ListIssuesOpts{HideBots: true, Labels: []string{"bug"}, Limit: 1}, []int{4}},
 		{"required label in any case", ListIssuesOpts{Labels: []string{"bUg"}}, []int{4, 2, 1}},
 		{"required and excluded labels", ListIssuesOpts{Labels: []string{"bug"}, ExcludeLabels: []string{"DUPLICATE"}, Limit: 1}, []int{2}},
+		// GitLab has no issue 3, so its workspace key must not match GitHub's issue 3.
+		{"with a workspace", ListIssuesOpts{HasWorkspace: true, WorkspaceItems: issueWorkspaces}, []int{4, 1}},
+		{"with a workspace before the limit", ListIssuesOpts{HasWorkspace: true, WorkspaceItems: issueWorkspaces, Limit: 1}, []int{4}},
+		{"without a workspace", ListIssuesOpts{NoWorkspace: true, WorkspaceItems: issueWorkspaces}, []int{10, 9, 8, 7, 6, 5, 3, 2}},
+		{"with a workspace when none exist", ListIssuesOpts{HasWorkspace: true}, []int{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rows, err := d.ListIssues(ctx, tc.opts)
@@ -222,6 +228,7 @@ func TestActivityItemFiltersApplyBeforeLimitToTheirItemType(t *testing.T) { //no
 		return keys
 	}
 	workspaces := []RepoItemNumber{{RepoID: repoID, Number: 2}}
+	workspaceIssues := []RepoItemNumber{{RepoID: repoID, Number: 4}}
 	issues := []string{"issue:6", "issue:5", "issue:4"}
 	pulls := []string{"pr:3", "pr:2", "pr:1"}
 	for _, tc := range []struct {
@@ -234,6 +241,13 @@ func TestActivityItemFiltersApplyBeforeLimitToTheirItemType(t *testing.T) { //no
 		{"not from a fork keeps unknown heads", ListActivityOpts{PullAttributes: []string{"not_fork"}}, append(slices.Clone(issues), "pr:3", "pr:2"), "issue:6"},
 		{"with a workspace narrows only PRs", ListActivityOpts{PullAttributes: []string{"has_workspace"}, WorkspaceItems: workspaces}, append(slices.Clone(issues), "pr:2"), "issue:6"},
 		{"without a workspace", ListActivityOpts{PullAttributes: []string{"no_workspace"}, WorkspaceItems: workspaces}, append(slices.Clone(issues), "pr:3", "pr:1"), "issue:6"},
+		{"issue with a workspace narrows only issues", ListActivityOpts{HasWorkspace: true, WorkspaceIssues: workspaceIssues}, append([]string{"issue:4"}, pulls...), "issue:4"},
+		{"issue without a workspace", ListActivityOpts{NoWorkspace: true, WorkspaceIssues: workspaceIssues}, append([]string{"issue:6", "issue:5"}, pulls...), "issue:6"},
+		{"issue with a workspace when none exist", ListActivityOpts{HasWorkspace: true}, slices.Clone(pulls), "pr:3"},
+		{"PR and issue workspace together", ListActivityOpts{
+			PullAttributes: []string{"has_workspace"}, WorkspaceItems: workspaces,
+			HasWorkspace: true, WorkspaceIssues: workspaceIssues,
+		}, []string{"issue:4", "pr:2"}, "issue:4"},
 		{"Hide bots narrows only issues", ListActivityOpts{HideBotAuthoredIssues: true}, append([]string{"issue:6", "issue:4"}, pulls...), "issue:6"},
 		{"referenced by a PR narrows only issues", ListActivityOpts{ReferencedByPR: true}, append([]string{"issue:5"}, pulls...), "issue:5"},
 		{"not referenced by a PR", ListActivityOpts{NotReferencedByPR: true}, append([]string{"issue:6", "issue:4"}, pulls...), "issue:6"},

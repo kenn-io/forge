@@ -827,6 +827,11 @@ func TestAPIListActivityServerItemFilters(t *testing.T) {
 		RepoOwner: "acme", RepoName: "widget", ItemType: db.WorkspaceItemTypePullRequest,
 		ItemNumber: 91, WorktreePath: t.TempDir(), Status: "ready",
 	}))
+	require.NoError(database.InsertWorkspace(ctx, &db.Workspace{
+		ID: "ws-issue-94", Platform: "github", PlatformHost: "github.com",
+		RepoOwner: "acme", RepoName: "widget", ItemType: db.WorkspaceItemTypeIssue,
+		ItemNumber: 94, WorktreePath: t.TempDir(), Status: "ready",
+	}))
 
 	since := url.QueryEscape(now.Add(-7 * 24 * time.Hour).Format(time.RFC3339))
 	get := func(path string) itemapi.ActivityResponse {
@@ -859,8 +864,8 @@ func TestAPIListActivityServerItemFilters(t *testing.T) {
 	}{
 		{"&attributes=fork", []int{95, 94, 93, 91}},
 		{"&attributes=not_fork", []int{95, 94, 93, 92}},
-		{"&attributes=has_workspace", []int{95, 94, 93, 91}},
-		{"&attributes=no_workspace", []int{95, 94, 93, 92}},
+		{"&attributes=has_workspace", []int{94, 91}},
+		{"&attributes=no_workspace", []int{95, 93, 92}},
 		{"&labels=bUG", []int{93, 92, 91}},
 		{"&labels=bug&exclude_labels=WONTFIX", []int{93, 91}},
 		{"&hide_bot_authored_issues=true", []int{95, 94, 92, 91}},

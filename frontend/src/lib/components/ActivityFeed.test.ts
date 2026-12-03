@@ -640,7 +640,7 @@ describe("ActivityFeed compact mode", () => {
     expect(loadActivity).toHaveBeenCalledTimes(mountedReads + 11);
   });
 
-  it("filters loaded pull request rows by fork and workspace in the browser and leaves issues alone", async () => {
+  it("filters loaded rows by fork and workspace in the browser, and applies workspace to issues too", async () => {
     items.value = [
       activityItem("fork", { item_number: 1, item_title: "Fork pull request", head_repo_kind: "fork" }),
       activityItem("same", {
@@ -650,18 +650,25 @@ describe("ActivityFeed compact mode", () => {
         workspace: { id: "ws-2", status: "ready" } as ActivityItem["workspace"],
       }),
       activityItem("issue", { item_number: 3, item_title: "Open issue", item_type: "issue" }),
+      activityItem("issue-ws", {
+        item_number: 4,
+        item_title: "Issue with workspace",
+        item_type: "issue",
+        workspace: { id: "ws-4", status: "ready" } as ActivityItem["workspace"],
+      }),
     ];
+    const titles = ["Fork pull request", "Same-repo pull request", "Open issue", "Issue with workspace"];
     const visible = (filters: string[]) => {
       pullAttributeFilters.value = filters;
       const view = render(ActivityFeed, { props: { compact: false } });
       const text = view.container.textContent ?? "";
       view.unmount();
-      return ["Fork pull request", "Same-repo pull request", "Open issue"].filter((title) => text.includes(title));
+      return titles.filter((title) => text.includes(title));
     };
 
-    expect(visible(["fork"])).toEqual(["Fork pull request", "Open issue"]);
-    expect(visible(["not_fork"])).toEqual(["Same-repo pull request", "Open issue"]);
-    expect(visible(["has_workspace"])).toEqual(["Same-repo pull request", "Open issue"]);
+    expect(visible(["fork"])).toEqual(["Fork pull request", "Open issue", "Issue with workspace"]);
+    expect(visible(["not_fork"])).toEqual(["Same-repo pull request", "Open issue", "Issue with workspace"]);
+    expect(visible(["has_workspace"])).toEqual(["Same-repo pull request", "Issue with workspace"]);
     expect(visible(["no_workspace"])).toEqual(["Fork pull request", "Open issue"]);
 
     pullAttributeFilters.value = [];
@@ -1060,7 +1067,7 @@ describe("ActivityFeed compact mode", () => {
     expect(row?.querySelector(".chip--kind-issue")).toBeNull();
   });
 
-  it("deselecting Commits hides default-branch commits but keeps PR commits", async () => {
+  it("deselecting Commits hides default-branch and PR commits", async () => {
     render(ActivityFeed, { props: { compact: true } });
 
     await fireEvent.click(screen.getByRole("button", { name: /^Filters/ }));
@@ -1072,7 +1079,6 @@ describe("ActivityFeed compact mode", () => {
       "default_branch_force_push",
       "comment",
       "review",
-      "commit",
       "force_push",
       "notification",
     ]);
@@ -1152,10 +1158,9 @@ describe("ActivityFeed compact mode", () => {
     await fireEvent.click(screen.getByRole("button", { name: /^Filters/ }));
     await fireEvent.click(screen.getByRole("button", { name: "Comments" }));
 
-    // Removing the last top-level event keeps PR timeline commits and
-    // notifications without leaking PR/issue opening rows.
+    // Removing the last event type leaves only notifications, which have their own toggle.
     expect(enabledEvents.value.size).toBe(0);
-    expect(setActivityFilterTypes).toHaveBeenCalledWith(["commit", "notification"]);
+    expect(setActivityFilterTypes).toHaveBeenCalledWith(["notification"]);
   });
 
   it("hides notifications on merged PRs even in a notifications-only feed", () => {

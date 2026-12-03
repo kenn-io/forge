@@ -187,3 +187,15 @@ func (s WorkspaceSubjectSnapshot) PullRequestItems() []db.RepoItemNumber {
 	}
 	return items
 }
+
+// IssueItems lists the issues with their own workspace in the snapshot, the ones whose list
+// rows and Activity carry a workspace reference.
+func (s WorkspaceSubjectSnapshot) IssueItems() []db.RepoItemNumber {
+	items := []db.RepoItemNumber{}
+	for key := range s.OwnReferences {
+		if key.ItemType == db.WorkspaceItemTypeIssue {
+			items = append(items, db.RepoItemNumber{RepoID: key.RepoID, Number: key.ItemNumber})
+		}
+	}
+	return items
+}

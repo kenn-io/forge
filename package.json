@@ -27,7 +27,7 @@
     "yaml": "2.9.1"
   },
   "overrides": {
-    "dompurify": "3.4.17",
+    "dompurify": "3.4.18",
     "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001",
     "vitest": "5.1.1"
   },

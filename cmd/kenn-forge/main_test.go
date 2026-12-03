@@ -780,8 +780,9 @@ func TestResolveProviderReposRetriesPausedPinnedGitLabRepo(t *testing.T) {
 		Platform: "gitlab", PlatformHost: "gitlab.com", Owner: "group", Name: "project", PlatformRepoID: 1001,
 	}}}
 	registry := mustProviderRegistry(t, nil, pausedRepositoryReader{
-		mainTestRepositoryReader: mainTestRepositoryReader{kind: platform.KindGitLab, host: "gitlab.com"},
-		until:                    until,
+		kind:  platform.KindGitLab,
+		host:  "gitlab.com",
+		until: until,
 	})
 	var pauseUntil time.Time
 	repos := resolveProviderRepos(t.Context(), cfg, registry, nil, nil, &pauseUntil)
@@ -1724,6 +1725,7 @@ func TestResolveStartupReposPreservesProviderIdentities(t *testing.T) {
 var (
 	_ platform.RepositoryReader = (*archiveContextRepositoryReader)(nil)
 	_ platform.RepositoryReader = (*mainTestRepositoryReader)(nil)
+	_ platform.RepositoryReader = (*pausedRepositoryReader)(nil)
 )
 
 func TestRestartShutdownResult(t *testing.T) {

@@ -144,7 +144,7 @@ func TestActivityRelayEndToEnd(t *testing.T) {
 		case "/repos/team/project/actions/runs":
 			_, _ = io.WriteString(w, `{"total_count":0,"workflow_runs":[]}`)
 		case "/api/graphql":
-			_, _ = io.WriteString(w, `{"data":{"repository":{"pullRequest":{}}}}`)
+			_, _ = io.WriteString(w, `{"data":{"repository":{"pullRequest":{},"issue":{"timelineItems":{"nodes":[],"pageInfo":{"hasNextPage":false}}}}}}`)
 		case "/users/user-a":
 			_, _ = io.WriteString(w, `{"login":"user-a","name":"Test User"}`)
 		case "/repos/team/project/issues/7/comments", "/repos/team/project/pulls/7/reviews", "/repos/team/project/pulls/7/commits", "/repos/team/project/issues/7/timeline", "/repos/team/project/issues/9/timeline":

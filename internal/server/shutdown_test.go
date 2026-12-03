@@ -11,10 +11,13 @@ import (
 	"testing"
 	"time"
 
+	gh "github.com/google/go-github/v93/github"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/federationauth"
 	"go.kenn.io/forge/internal/providerplane"
+	"go.kenn.io/forge/internal/server/providerapi"
 	serverfake "go.kenn.io/forge/internal/testutil/serverfake"
 )
 
@@ -587,5 +590,51 @@ func TestServerShutdownLetsRequestsThatMustFinishRun(t *testing.T) {
 			require.Equal(http.StatusOK, <-keptStatus)
 			<-readStatus
 		})
+	}
+}
+
+func TestServerShutdownEndsLaunchSpecRefresh(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	fetchStarted := make(chan struct{})
+	markStarted := sync.OnceFunc(func() { close(fetchStarted) })
+	stalledFetch := func(ctx context.Context) error {
+		markStarted()
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	srv, _, _ := setupTestServerWithMock(t, &serverfake.MockGH{
+		GetPullRequestFn: func(ctx context.Context, _, _ string, _ int) (*gh.PullRequest, error) {
+			return nil, stalledFetch(ctx)
+		},
+		GetPullRequestIfChangedFn: func(ctx context.Context, _, _ string, _ int, _ string) (*gh.PullRequest, string, bool, error) {
+			return nil, "", false, stalledFetch(ctx)
+		},
+	})
+	refreshErr := make(chan error, 1)
+	go func() {
+		_, err := srv.federationRefreshWorkspaceLaunchSpec(t.Context(), &providerapi.FederationRefreshWorkspaceLaunchSpecInput{
+			Body: providerplane.WorkspaceLaunchRequest{
+				Repository: providerplane.RepositoryRoute{
+					Provider: "github", PlatformHost: "github.com", Owner: "acme", Name: "widget",
+				},
+				ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: 7,
+			},
+		})
+		refreshErr <- err
+	}()
+	select {
+	case <-fetchStarted:
+	case err := <-refreshErr:
+		require.FailNow("refresh returned before fetching from the provider", "err: %v", err)
+	}
+
+	srv.streamCancel()
+
+	select {
+	case err := <-refreshErr:
+		require.Error(err)
+	case <-time.After(5 * time.Second):
+		require.FailNow("the refresh kept waiting on the provider after shutdown started")
 	}
 }

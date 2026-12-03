@@ -463,7 +463,7 @@ func RouterIdentityRequired(syncer *ghclient.Syncer, repo ghclient.RepoRef) bool
 func (s *Handlers) ProbeWriteCredential(
 	src tokenauth.Source, host string,
 ) WriteCredentialGate {
-	parent := s.BgCtx
+	parent := s.ProbeStop
 	if parent == nil {
 		parent = context.Background()
 	}

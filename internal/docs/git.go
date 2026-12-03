@@ -194,7 +194,11 @@ func isGitRepo(root string) bool {
 }
 
 func (r *Registry) runGitStatus(ctx context.Context, root string) ([]GitStatusEntry, error) {
+	// Without --no-optional-locks, status refreshes the index under
+	// index.lock, and a status killed on request cancellation leaves that
+	// lock behind for every later git write.
 	out, err := r.runGit(ctx, root, nil,
+		"--no-optional-locks",
 		"-c", "color.status=false",
 		"status", "--porcelain=v1", "-z",
 		"--untracked-files=all",

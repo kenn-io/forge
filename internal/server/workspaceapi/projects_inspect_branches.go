@@ -124,8 +124,9 @@ func worktreeDirtyState(ctx context.Context, path string) (bool, int) {
 		}
 		return true, 0
 	}
+	// A status killed on request cancellation must not leave index.lock.
 	output, err := gitDiscoveryOutput(
-		ctx, path, "status", "--porcelain", "--untracked-files=all",
+		ctx, path, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all",
 	)
 	if err != nil {
 		return true, 0

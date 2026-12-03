@@ -283,9 +283,9 @@ type Server struct {
 
 	// streamCtx ends when shutdown starts. It ends work that must not hold
 	// shutdown: markdown media streams, which can play far longer than any
-	// shutdown deadline; the reads and marked operations that ServeHTTP and
-	// ShutdownCancelMiddleware bind to it; and shared credential and Kata
-	// probes that no single request may cancel.
+	// shutdown deadline; the reads that ServeHTTP binds to it; the hub's
+	// launch-spec refresh; and shared credential and Kata probes that no
+	// single request may cancel.
 	streamCtx    context.Context
 	streamCancel context.CancelFunc
 
@@ -511,6 +511,10 @@ func newServer(
 
 	bgBaseCtx, bgCancel := context.WithCancel(context.Background())
 	streamCtx, streamCancel := context.WithCancel(context.Background())
+	// Every request now registers on streamCtx. Make its channel here: a
+	// context creates it on first use, and a channel first made inside a
+	// synctest bubble cannot be used outside that bubble.
+	_ = streamCtx.Done()
 	bgDeadline := &streamapi.ShutdownDeadline{}
 	hostOpts := streamapi.ResolveHostCheckOptions(
 		cfg,
@@ -1205,7 +1209,6 @@ func newServer(
 	api := humago.NewWithPrefix(mux, "/api/v1", activityapi.ApiConfig(basePath))
 	api.UseMiddleware(compression.NewResponseCompressionMiddleware(compression.ResponseCompressionMinSize))
 	api.UseMiddleware(otelmiddleware.OtelSpanMiddleware)
-	api.UseMiddleware(httpapi.ShutdownCancelMiddleware(s.streamCtx))
 	s.registerAPI(api)
 	if !options.ExecutionWorker {
 		s.registerFederationTunnelAPI(api)

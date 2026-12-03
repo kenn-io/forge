@@ -101,7 +101,7 @@ func (s *Server) wireHandlers() {
 		Syncer: &s.syncer,
 	}
 	s.operationapi = &operationapi.Handlers{
-		BgCtx:                  s.bgCtx,
+		ProbeStop:              s.streamCtx,
 		Now:                    &s.now,
 		RepoResolver:           s.repoResolver,
 		WriteCredProbeInFlight: &s.writeCredProbeInFlight,

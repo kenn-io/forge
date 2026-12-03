@@ -62,6 +62,7 @@ type Manager struct {
 	tmuxGraphics              bool
 	tmuxMouseMu               sync.RWMutex
 	tmuxMouse                 bool
+	tmuxOptionsMu             sync.Mutex
 	ptyOwner                  PtyOwnerClient
 	preferPtyOwner            bool
 	retryMu                   sync.Mutex
@@ -5170,8 +5171,7 @@ func (m *Manager) applyTmuxSessionGraphics(
 // panes in marked Forge sessions, and only while graphics are enabled.
 func (m *Manager) ApplyTmuxGraphics(ctx context.Context) error {
 	dedicatedServer := config.IsDefaultTmuxCommand(m.tmuxCmd)
-	enabled := m.currentTmuxGraphics()
-	if !dedicatedServer && !enabled {
+	if !dedicatedServer && !m.currentTmuxGraphics() {
 		return nil
 	}
 	infos, err := m.listTmuxSessionInfos(ctx)
@@ -5179,6 +5179,14 @@ func (m *Manager) ApplyTmuxGraphics(ctx context.Context) error {
 		return err
 	}
 	if len(infos) == 0 {
+		return nil
+	}
+	m.tmuxOptionsMu.Lock()
+	defer m.tmuxOptionsMu.Unlock()
+	// Re-read the live setting under tmuxOptionsMu so a slow startup listing
+	// cannot overwrite a newer settings update that already applied.
+	enabled := m.currentTmuxGraphics()
+	if !dedicatedServer && !enabled {
 		return nil
 	}
 	var errs []error
@@ -5228,6 +5236,8 @@ func (m *Manager) ApplyTmuxMouse(ctx context.Context) error {
 	if len(sessions) == 0 {
 		return nil
 	}
+	m.tmuxOptionsMu.Lock()
+	defer m.tmuxOptionsMu.Unlock()
 	return m.applyTmuxMouse(ctx)
 }
 

@@ -558,13 +558,18 @@ func (s *Syncer) mergeStartupRepoSyncTimesLocked(oldest map[string]time.Time) {
 	}
 }
 
-// OnStartupHostReady stages restart sync pacing for a provider host that
-// finished initializing after Start ran, and schedules a cadence-respecting
-// sync pass only when at least one repository on that host is due or needs a
-// startup retry.
+// OnStartupHostReady restores saved list validators and stages restart sync
+// pacing for a provider host that finished initializing after Start ran,
+// clears its startup gate once pacing is staged, and schedules a
+// cadence-respecting sync pass only when at least one repository on that host
+// is due or needs a startup retry.
 func (s *Syncer) OnStartupHostReady(ctx context.Context, kind platform.Kind, host string) {
 	if !s.SyncEnabled() {
+		s.ClearProviderHostOutage(kind, host)
 		return
+	}
+	if kind == platform.KindGitHub {
+		s.seedListETagsForHost(ctx, host)
 	}
 	matchesHost := func(repo RepoRef) bool {
 		repoKind := repo.Platform
@@ -599,9 +604,12 @@ func (s *Syncer) OnStartupHostReady(ctx context.Context, kind platform.Kind, hos
 
 	// Stage completion times for the goroutine owning the sync run slot instead
 	// of touching nextSyncAfter directly, which an active pass reads and writes
-	// without runMu.
+	// without runMu. Clear the host's Starting gate under runMu right after
+	// staging so no overlapping pass can treat this host as due before its
+	// saved completion times apply.
 	s.runMu.Lock()
 	s.mergeStartupRepoSyncTimesLocked(oldest)
+	s.ClearProviderHostOutage(kind, host)
 	if !due || !s.AutomaticSyncEnabled() {
 		s.runMu.Unlock()
 		return

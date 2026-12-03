@@ -271,3 +271,68 @@ func TestOnStartupHostReadyQueuesFollowUpDuringActiveSync(t *testing.T) {
 	}, 5*time.Second, 20*time.Millisecond, "queued follow-up pass must sync late-starting host's never-synced repo")
 	assert.Zero(hostBRecentCalls.Load(), "recently synced repo on late-starting host remains cadence-paced")
 }
+
+func TestAddProviderHostKeepsStartingGateUntilOnStartupHostReady(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+	ctx := t.Context()
+
+	database := openTestDB(t)
+	recentRef := RepoRef{
+		Platform:     platform.KindGitea,
+		PlatformHost: "gitea.example.test",
+		Owner:        "acme",
+		Name:         "recent",
+		Key:          platform.RepositoryIDKey(501),
+	}
+	recentID, err := reposeed.Seed(ctx, database, verifiedDBRepoIdentity(platformRepoRef(recentRef)))
+	require.NoError(err)
+	recentNow := time.Now().UTC().Add(-1 * time.Minute)
+	require.NoError(database.UpdateRepoSyncCompleted(ctx, recentID, recentNow, ""))
+
+	var syncCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		syncCalls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	t.Cleanup(server.Close)
+
+	registry, err := platform.NewRegistry()
+	require.NoError(err)
+	syncer := NewSyncerWithRegistry(registry, database, nil, []RepoRef{recentRef}, 10*time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	syncer.SetProviderHostOutage(platform.KindGitea, "gitea.example.test", ProviderHostOutage{
+		Reason:   "starting up",
+		Starting: true,
+	})
+
+	rt := NewRateTracker(database, "gitea", "gitea.example.test", "rest")
+	provider, err := gitea.NewClient(
+		"gitea.example.test",
+		testTokenSource("synthetic-token"),
+		gitea.WithBaseURL(server.URL, true),
+		gitea.WithTransport(server.Client().Transport),
+		gitea.WithRateTracker(rt),
+	)
+	require.NoError(err)
+
+	// AddProviderHost registers the client for discovery but keeps the Starting
+	// gate active so an overlapping sync pass cannot treat the recently synced
+	// repository as due before OnStartupHostReady stages its completion time.
+	require.NoError(syncer.AddProviderHost(platform.KindGitea, "gitea.example.test", ProviderHostWiring{
+		Providers:    []platform.Provider{provider},
+		RateTrackers: map[string]*RateTracker{"gitea:gitea.example.test": rt},
+	}))
+	assert.True(syncer.IsProviderHostStarting(platform.KindGitea, "gitea.example.test"))
+
+	syncer.RunOnce(ctx)
+	assert.Zero(syncCalls.Load(), "overlapping sync pass must skip host until OnStartupHostReady stages pacing")
+
+	syncer.OnStartupHostReady(ctx, platform.KindGitea, "gitea.example.test")
+	assert.False(syncer.IsProviderHostStarting(platform.KindGitea, "gitea.example.test"))
+
+	syncer.RunOnce(ctx)
+	assert.Zero(syncCalls.Load(), "recently synced repo stays cadence-paced after OnStartupHostReady")
+}

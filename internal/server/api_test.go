@@ -7529,12 +7529,18 @@ func TestWorkspaceRuntimeRestoreKeepsStoredTmuxShellWithDifferentOwnerMarkerE2E(
 	_, err = os.Stat(sessionPath)
 	require.NoError(err, "stored tmux session should not be killed")
 
-	runtimeResp, err := restartedClient.HTTP.GetWorkspaceRuntimeWithResponse(ctx, &generated.GetWorkspaceRuntimeRequestOptions{PathParams: &generated.GetWorkspaceRuntimePath{ID: ws.ID}})
-	require.NoError(err)
-	require.Equal(http.StatusOK, runtimeResp.StatusCode)
-	require.NotNil(runtimeResp.JSON200)
-	require.NotNil(runtimeResp.JSON200.Sessions)
-	require.Len(runtimeResp.JSON200.Sessions, 1)
+	var runtimeResp *generated.GetWorkspaceRuntimeResp
+	require.Eventually(func() bool {
+		resp, getErr := restartedClient.HTTP.GetWorkspaceRuntimeWithResponse(ctx, &generated.GetWorkspaceRuntimeRequestOptions{PathParams: &generated.GetWorkspaceRuntimePath{ID: ws.ID}})
+		if getErr != nil || resp.StatusCode != http.StatusOK || resp.JSON200 == nil || len(resp.JSON200.Sessions) != 1 {
+			return false
+		}
+		runtimeResp = resp
+		status := resp.JSON200.Sessions[0].Status
+		assert.NotEqual(string(localruntime.SessionStatusError), status)
+		return status == string(localruntime.SessionStatusRunning)
+	}, 5*time.Second, 20*time.Millisecond, "stored tmux shell should become running after background startup recovery")
+	require.NotNil(runtimeResp)
 	assert.Equal(stored[0].SessionKey, runtimeResp.JSON200.Sessions[0].Key)
 	assert.Equal(string(localruntime.SessionStatusRunning), runtimeResp.JSON200.Sessions[0].Status)
 }

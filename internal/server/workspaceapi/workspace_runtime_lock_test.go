@@ -2,6 +2,7 @@ package workspaceapi
 
 import (
 	"context"
+	"encoding/json/v2"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -175,15 +176,64 @@ func TestRuntimeReadDoesNotWaitOnBusyWorkspaceLockDuringStartupRecovery(t *testi
 	release := f.handler.workspaceRuntimeLocks.Lock("workspace")
 	t.Cleanup(release)
 
-	answered := make(chan int, 1)
+	type runtimeResponse struct {
+		status int
+		body   []byte
+	}
+	answered := make(chan runtimeResponse, 1)
 	go func() {
-		status, _ := f.doPath(http.MethodGet, "/workspaces/workspace/runtime", "")
-		answered <- status
+		status, body := f.doPath(http.MethodGet, "/workspaces/workspace/runtime", "")
+		answered <- runtimeResponse{status: status, body: body}
 	}()
 	select {
-	case status := <-answered:
-		assert.Equal(t, http.StatusOK, status)
+	case resp := <-answered:
+		assert.Equal(t, http.StatusOK, resp.status)
+		type runtimeSession struct {
+			Key    string `json:"key"`
+			Status string `json:"status"`
+		}
+		var decoded struct {
+			Sessions []runtimeSession `json:"sessions"`
+		}
+		require.NoError(t, json.Unmarshal(resp.body, &decoded))
+		idx := slices.IndexFunc(decoded.Sessions, func(s runtimeSession) bool {
+			return s.Key == "stored-shell"
+		})
+		require.GreaterOrEqual(t, idx, 0, "stored-shell must be listed")
+		assert.Equal(t, string(localruntime.SessionStatusStarting), decoded.Sessions[idx].Status)
 	case <-time.After(2 * time.Second):
 		require.FailNow(t, "GET /workspaces/{id}/runtime blocked on busy workspaceRuntimeLocks during startup recovery")
 	}
+}
+
+func TestHandleRuntimeSessionExitCleansUpNormalAgentExitDuringStartupRecovery(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+	ctx := t.Context()
+
+	f := newChatFixture(t, localruntime.Options{})
+	require.NoError(f.database.UpsertWorkspaceRuntimeSession(ctx, &db.WorkspaceRuntimeSession{
+		WorkspaceID: "workspace", SessionKey: "live-agent", TargetKey: "custom-agent", Label: "Agent",
+		Kind: string(localruntime.LaunchTargetAgent), Scope: "session", DisplayRegion: "terminal", CreatedAt: chatCreatedAt,
+	}))
+	f.handler.setRuntimeRecoveryPending("live-agent", true)
+
+	exitCode := 0
+	f.handler.HandleRuntimeSessionExit(localruntime.SessionInfo{
+		Key: "live-agent", WorkspaceID: "workspace", TargetKey: "custom-agent",
+		Kind: localruntime.LaunchTargetAgent, Status: localruntime.SessionStatusExited,
+		CreatedAt: chatCreatedAt, ExitCode: &exitCode,
+	})
+
+	f.handler.runtimeRecoveryMu.Lock()
+	stillPending := f.handler.runtimeRecoveryPending["live-agent"]
+	f.handler.runtimeRecoveryMu.Unlock()
+	assert.False(stillPending, "normal agent exit during startup recovery must clear pending recovery")
+
+	stored, err := f.database.ListWorkspaceRuntimeSessions(ctx, "workspace")
+	require.NoError(err)
+	assert.False(slices.ContainsFunc(stored, func(row db.WorkspaceRuntimeSession) bool {
+		return row.SessionKey == "live-agent"
+	}), "normal agent exit during startup recovery must forget its stored row")
 }

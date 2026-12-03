@@ -1251,15 +1251,9 @@ func TestDisablingFederationStopsBackgroundSpokeStartupRetries(t *testing.T) {
 		declaredSecret  = "synthetic-disable-federation-secret-123456"
 	)
 	var joinAttempts atomic.Int32
-	var rejectJoins atomic.Bool
-	rejectJoins.Store(true)
 	hubServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		joinAttempts.Add(1)
-		if rejectJoins.Load() {
-			http.Error(w, "hub temporarily unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		http.Error(w, "unexpected join after federation disabled", http.StatusInternalServerError)
+		http.Error(w, "hub temporarily unavailable", http.StatusServiceUnavailable)
 	}))
 	t.Cleanup(hubServer.Close)
 
@@ -1339,7 +1333,6 @@ func TestDisablingFederationStopsBackgroundSpokeStartupRetries(t *testing.T) {
 	srv.ServeHTTP(putRec, putReq)
 	require.Equal(http.StatusOK, putRec.Code, putRec.Body.String())
 
-	rejectJoins.Store(false)
 	attemptsAfterDisable := joinAttempts.Load()
 	assert.Never(func() bool {
 		return joinAttempts.Load() > attemptsAfterDisable

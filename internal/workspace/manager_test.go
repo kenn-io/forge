@@ -6133,6 +6133,61 @@ func TestManagerApplyTmuxGraphicsDoesNotMutateCustomServer(t *testing.T) {
 	require.NoFileExists(record)
 }
 
+func TestManagerApplyTmuxGraphicsReReadsLiveSettingAfterSlowListing(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	dir := t.TempDir()
+	record := filepath.Join(dir, "record")
+	firstStarted := filepath.Join(dir, "first-started")
+	releaseFirst := filepath.Join(dir, "release-first")
+	firstMarker := filepath.Join(dir, "first-claim")
+	tmuxPath := filepath.Join(dir, "tmux")
+	body := "#!/bin/sh\n" +
+		"TMUX_RECORD=" + shellquote.Join(record) + "\n" +
+		"FIRST_CLAIM=" + shellquote.Join(firstMarker) + "\n" +
+		"FIRST_STARTED=" + shellquote.Join(firstStarted) + "\n" +
+		"RELEASE_FIRST=" + shellquote.Join(releaseFirst) + "\n" +
+		`printf '%s\0' "$#" "$@" >> "$TMUX_RECORD"` + "\n" +
+		`case "$*" in` + "\n" +
+		`  *list-sessions*)` + "\n" +
+		`    if mkdir "$FIRST_CLAIM" 2>/dev/null; then` + "\n" +
+		`      : > "$FIRST_STARTED"` + "\n" +
+		`      while [ ! -f "$RELEASE_FIRST" ]; do sleep 0.01; done` + "\n" +
+		`    fi` + "\n" +
+		`    printf 'sess-A:kenn-forge:test-owner\n'` + "\n" +
+		`    ;;` + "\n" +
+		`  *list-panes*) printf 'pane-A\n';;` + "\n" +
+		`esac` + "\n" +
+		"exit 0\n"
+	require.NoError(os.WriteFile(tmuxPath, []byte(body), 0o755))
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	mgr := newWorkspaceTestManager(t, openTestDB(t), t.TempDir())
+	mgr.SetTmuxGraphics(true)
+
+	startupDone := make(chan error, 1)
+	go func() {
+		startupDone <- mgr.ApplyTmuxGraphics(t.Context())
+	}()
+	require.Eventually(func() bool {
+		_, err := os.Stat(firstStarted)
+		return err == nil
+	}, 5*time.Second, 10*time.Millisecond, "startup list-sessions did not start")
+
+	// Live settings update turns graphics off while startup listing is stalled.
+	mgr.SetTmuxGraphics(false)
+	require.NoError(mgr.ApplyTmuxGraphics(t.Context()))
+
+	// Release the stalled startup call; it must re-read the live setting and
+	// never overwrite allow-passthrough back to on.
+	require.NoError(os.WriteFile(releaseFirst, []byte("go\n"), 0o600))
+	require.NoError(<-startupDone)
+
+	records := readRecorderArgv(t, record)
+	assert.Contains(records, []string{"-L", "kenn-forge", "set-option", "-q", "-g", "allow-passthrough", "off"})
+	assert.NotContains(records, []string{"-L", "kenn-forge", "set-option", "-q", "-g", "allow-passthrough", "on"})
+}
+
 func TestManagerApplyTmuxMouseDoesNotMutateCustomServer(t *testing.T) {
 	require := require.New(t)
 	script, record := writeRecorderScript(t)

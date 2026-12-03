@@ -1139,7 +1139,7 @@ func startProviderPlaneBackground(
 
 	var startSyncerOnce sync.Once
 	var syncerStarted atomic.Bool
-	ensureSyncerStarted := func() bool {
+	ensureSyncerStarted := func(kind platform.Kind, host string) bool {
 		if !startSyncer {
 			return false
 		}
@@ -1147,6 +1147,9 @@ func startProviderPlaneBackground(
 		startSyncerOnce.Do(func() {
 			startedNow = true
 			syncerStarted.Store(true)
+			if host != "" {
+				syncer.ClearProviderHostOutage(kind, host)
+			}
 			syncer.Start(backgroundLoops.ctx)
 		})
 		return startedNow
@@ -1161,9 +1164,10 @@ func startProviderPlaneBackground(
 			slog.Warn("resolve repositories of started provider host", "platform", kind, "host", host, "err", err)
 		}
 		if !startSyncer {
+			syncer.ClearProviderHostOutage(kind, host)
 			return
 		}
-		if ensureSyncerStarted() {
+		if ensureSyncerStarted(kind, host) {
 			return
 		}
 		syncer.OnStartupHostReady(runCtx, kind, host)
@@ -1191,7 +1195,7 @@ func startProviderPlaneBackground(
 		if err := srv.InitializeProviderRepositories(runCtx, resolveRepos); err != nil {
 			slog.Warn("initialize provider repositories", "err", err)
 		}
-		ensureSyncerStarted()
+		ensureSyncerStarted("", "")
 	})
 }
 

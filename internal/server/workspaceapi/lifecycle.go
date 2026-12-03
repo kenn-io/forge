@@ -17,7 +17,6 @@ import (
 const (
 	startupTmuxSettingsTimeout   = 10 * time.Second
 	startupRuntimeRestoreTimeout = 30 * time.Second
-	onDemandRuntimeAttachTimeout = 2 * time.Second
 )
 
 // StartStartupRecovery runs startup tmux orphan reaping, tmux server/pane
@@ -124,8 +123,8 @@ func (h *Handler) startupRestoreFinished() bool {
 // sessions; missing sessions stay for the background startup pass to resume or
 // forget. Opportunistic reads pass waitForLock=false so a busy workspace
 // returns immediately without stalling behind a slow restore or agent launch;
-// explicit terminal attaches pass waitForLock=true and bound both lock wait
-// and backend probes with onDemandRuntimeAttachTimeout.
+// explicit terminal attaches pass waitForLock=true and wait on LockContext
+// using the caller's ctx.
 func (h *Handler) attachWorkspaceStoredRuntimes(
 	ctx context.Context,
 	workspaceID string,
@@ -142,14 +141,12 @@ func (h *Handler) attachWorkspaceStoredRuntimes(
 	if !h.hasAttachableStoredRuntime(ctx, workspaceID, onlySessionKey, idleStopEnabled) {
 		return
 	}
-	attachCtx, cancel := context.WithTimeout(ctx, onDemandRuntimeAttachTimeout)
-	defer cancel()
 	var (
 		unlock func()
 		ok     bool
 	)
 	if waitForLock {
-		unlock, ok = h.workspaceRuntimeLocks.LockContext(attachCtx, workspaceID)
+		unlock, ok = h.workspaceRuntimeLocks.LockContext(ctx, workspaceID)
 	} else {
 		unlock, ok = h.workspaceRuntimeLocks.TryLock(workspaceID)
 	}
@@ -165,28 +162,28 @@ func (h *Handler) attachWorkspaceStoredRuntimes(
 		return
 	}
 	defer h.finishWorkspaceSetup(workspaceID, done)
-	stored, err := h.workspaces.RuntimeSessionsForWorkspace(attachCtx, workspaceID)
+	stored, err := h.workspaces.RuntimeSessionsForWorkspace(ctx, workspaceID)
 	if err != nil {
 		slog.Warn("list stored workspace runtimes to attach", "workspace_id", workspaceID, "err", err)
 		return
 	}
 	live := h.runtime.ListSessions(workspaceID)
 	for _, session := range stored {
-		if attachCtx.Err() != nil {
+		if ctx.Err() != nil {
 			return
 		}
 		if !h.shouldAttachStoredRuntime(session, live, onlySessionKey, idleStopEnabled) {
 			continue
 		}
 		restored := restoredRuntime(session, cwd)
-		if err := h.runtime.RestoreRuntimeSessions(attachCtx, []localruntime.RestoredRuntimeSession{restored}); err != nil {
+		if err := h.runtime.RestoreRuntimeSessions(ctx, []localruntime.RestoredRuntimeSession{restored}); err != nil {
 			slog.Debug("on-demand runtime session attach skipped",
 				"workspace_id", workspaceID,
 				"session_key", session.SessionKey,
 				"err", err)
 			continue
 		}
-		h.finishReattachedRuntime(attachCtx, session)
+		h.finishReattachedRuntime(ctx, session)
 	}
 }
 
@@ -608,6 +605,10 @@ func (h *Handler) restoreStoredRuntimeSession(ctx context.Context, listed db.Wor
 		return nil
 	}
 	if errors.Is(err, localruntime.ErrSessionUnavailable) {
+		if h.runtime.Exited(session.SessionKey) {
+			h.finishReattachedRuntime(ctx, session)
+			return nil
+		}
 		slog.Warn("runtime session unavailable after restore",
 			"workspace_id", session.WorkspaceID,
 			"session_key", session.SessionKey,
@@ -671,12 +672,18 @@ func (h *Handler) HandleRuntimeSessionExit(info localruntime.SessionInfo) {
 	h.runtimeRecoveryMu.Lock()
 	pending := h.runtimeRecoveryPending[info.Key]
 	h.runtimeRecoveryMu.Unlock()
-	if pending {
+	if pending && info.Kind == localruntime.LaunchTargetACP {
 		return
 	}
 	if h.keepAgentAfterTmuxServerLoss(info) {
 		h.invalidateWorkspaceEnrichment(info.WorkspaceID)
 		return
+	}
+	if pending {
+		// A live non-ACP agent or shell finished normally while startup
+		// recovery had marked it pending; clear pending and run normal cleanup
+		// so it does not stay stuck unavailable.
+		h.setRuntimeRecoveryPending(info.Key, false)
 	}
 	h.runtimeRecoveryMu.Lock()
 	delete(h.tmuxServerAtLaunch, info.Key)
@@ -760,6 +767,9 @@ func (h *Handler) keepAgentAfterTmuxServerLoss(info localruntime.SessionInfo) bo
 	h.exitDecisionMu.Lock()
 	defer h.exitDecisionMu.Unlock()
 	if decision, ok := h.exitDecisions[info.Key]; ok && decision.createdAt.Equal(info.CreatedAt) {
+		if decision.keep {
+			h.setRuntimeRecoveryPending(info.Key, true)
+		}
 		return decision.keep
 	}
 	// One read of the record serves the decision and its cleanup, so a status

@@ -124,7 +124,10 @@ func (s *Syncer) AddProviderHost(kind platform.Kind, host string, wiring Provide
 	next.routers = mergedMap(current.routers, wiring.Routers)
 	next.ratePrincipalLabels = mergedMap(current.ratePrincipalLabels, wiring.RatePrincipalLabels)
 	next.outages = maps.Clone(current.outages)
-	delete(next.outages, newProviderHostKey(kind, host))
+	key := newProviderHostKey(kind, host)
+	if !current.outages[key].Starting {
+		delete(next.outages, key)
+	}
 	s.hostState.Store(&next)
 	return nil
 }

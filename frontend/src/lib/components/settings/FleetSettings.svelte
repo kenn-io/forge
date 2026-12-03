@@ -2,9 +2,11 @@
   import { Button, Card, Checkbox, EmptyState, Table } from "@kenn-io/kit-ui";
   import RotateCcwIcon from "@lucide/svelte/icons/rotate-ccw";
   import { Effect } from "effect";
+  import { untrack } from "svelte";
   import type {
     FleetSettings as FleetSettingsType,
     FleetSettingsUpdate,
+    Settings,
   } from "../../api/types.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { showFlash } from "../../stores/flash.svelte.js";
@@ -13,17 +15,21 @@
     settingsErrorMessage,
   } from "../../stores/settings-workflow.js";
 
+  import { restartSettings } from "./restart-settings.js";
+
   interface Props {
     fleet: FleetSettingsType;
     onUpdate: (fleet: FleetSettingsType) => void;
+    onRestarted: (settings: Settings) => void;
   }
 
-  let { fleet, onUpdate }: Props = $props();
+  let { fleet, onUpdate, onRestarted }: Props = $props();
 
   const runtime = getAppRuntime();
   // svelte-ignore state_referenced_locally
   let currentFleet = $state(fleet);
   let saving = $state(false);
+  let restarting = $state(false);
   // svelte-ignore state_referenced_locally
   let enabledDraft = $state(currentFleet.enabled);
   // svelte-ignore state_referenced_locally
@@ -38,8 +44,20 @@
   const isDirty = $derived(
     JSON.stringify(pendingFleet) !== JSON.stringify(savedFleet),
   );
-  const canSave = $derived(!saving && isDirty);
+  const canSave = $derived(!saving && !restarting && isDirty);
   const isHub = $derived(currentFleet.role === "hub");
+
+  $effect(() => {
+    const updated = fleet;
+    untrack(() => {
+      if (enabledDraft === currentFleet.enabled) enabledDraft = updated.enabled;
+      if (peerTimeoutDraft === (currentFleet.peer_timeout ?? "")) peerTimeoutDraft = updated.peer_timeout ?? "";
+      if (includeUnmanagedDetailsDraft === (currentFleet.sessions.include_unmanaged_details ?? false)) {
+        includeUnmanagedDetailsDraft = updated.sessions.include_unmanaged_details ?? false;
+      }
+      currentFleet = updated;
+    });
+  });
 
   function buildPendingFleet(): FleetSettingsUpdate {
     return {
@@ -74,6 +92,15 @@
   function displayName(name: string | undefined, fallback: string): string {
     const trimmed = name?.trim() ?? "";
     return trimmed === "" ? fallback : trimmed;
+  }
+
+  function restart(): void {
+    restarting = true;
+    restartSettings(runtime, (settings) => {
+      currentFleet = settings.fleet;
+      resetDraft();
+      onRestarted(settings);
+    }, () => { restarting = false; });
   }
 
   function save(): void {
@@ -125,7 +152,7 @@
   <Checkbox
     class="toggle-row"
     bind:checked={enabledDraft}
-    disabled={saving}
+    disabled={saving || restarting}
     ariaLabel="Enable fleet federation"
   >
     <span>
@@ -139,7 +166,20 @@
   </Checkbox>
 
   {#if currentFleet.restart_required}
-    <p class="restart-banner">Restart required</p>
+    <div class="restart-banner" role="status">
+      <span>
+        {#if restarting}
+          Waiting for Forge to restart. This page reconnects by itself.
+        {:else if isDirty}
+          Save or reset your changes to restart.
+        {:else}
+          Restart required
+        {/if}
+      </span>
+      <Button size="sm" type="button" onclick={restart} disabled={restarting || saving || isDirty}>
+        {restarting ? "Restarting…" : "Restart now"}
+      </Button>
+    </div>
   {/if}
 
   <div class="settings-grid">
@@ -153,7 +193,7 @@
             : "";
         }}
         placeholder="2s"
-        disabled={saving}
+        disabled={saving || restarting}
         aria-label="Member request timeout"
       />
       <span class="field-help">How long Forge waits for status and health responses from another Forge.</span>
@@ -163,7 +203,7 @@
   <Checkbox
     class="check-row"
     bind:checked={includeUnmanagedDetailsDraft}
-    disabled={saving}
+    disabled={saving || restarting}
     ariaLabel="Include unmanaged tmux details"
   >
     <span>
@@ -271,7 +311,7 @@
       size="sm"
       type="button"
       onclick={resetDraft}
-      disabled={!isDirty || saving}
+      disabled={!isDirty || saving || restarting}
     >
       <RotateCcwIcon size="14" strokeWidth="2.2" aria-hidden="true" />
       Reset
@@ -397,6 +437,11 @@
   }
 
   .restart-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    flex-wrap: wrap;
     margin: 0;
     padding: 8px 10px;
     border: 1px solid var(--diff-stale-border);

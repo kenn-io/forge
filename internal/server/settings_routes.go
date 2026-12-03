@@ -2,8 +2,11 @@ package server
 
 import (
 	"context"
+	"fmt"
+	"net"
 	"net/http"
 
+	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/server/settingsapi"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -20,7 +23,68 @@ func (s *Server) setActiveWorktree(
 	return &struct{}{}, nil
 }
 
+func (s *Server) restartServer(ctx context.Context, _ *struct{}) (*struct{}, error) {
+	if s.options.Restart == nil {
+		return nil, huma.NewError(http.StatusNotImplemented, "Restart Forge the way you started it.")
+	}
+	if err := s.checkRestartConfig(ctx); err != nil {
+		return nil, err
+	}
+	s.options.Restart()
+	return &struct{}{}, nil
+}
+
+func (s *Server) checkRestartConfig(ctx context.Context) error {
+	s.cfgMu.Lock()
+	overrides := s.cfg.RuntimeOverrides()
+	s.cfgMu.Unlock()
+	cfg, err := config.LoadWithOverrides(s.cfgPath, overrides)
+	if err != nil {
+		return huma.Error409Conflict("Cannot load saved settings. Fix the config before restarting.", err)
+	}
+	// The running daemon releases its own addresses on shutdown; every other
+	// destination must be free before it stops.
+	candidates := []string{cfg.ListenAddr()}
+	if addr := cfg.MCPListenAddr(); addr != "" && !cfg.MCPSharesMainListener() {
+		candidates = append(candidates, addr)
+	}
+	for _, addr := range candidates {
+		if overlapsOwnedListener(addr, s.options.OwnedAddrs) {
+			continue
+		}
+		listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
+		if err != nil {
+			return huma.Error409Conflict(fmt.Sprintf("Cannot listen on %s: %v. Choose an available address or port before restarting.", addr, err))
+		}
+		if err := listener.Close(); err != nil {
+			return huma.Error500InternalServerError("Could not check the port.", err)
+		}
+	}
+	return nil
+}
+
+func overlapsOwnedListener(candidate string, owned []string) bool {
+	addr, err := net.ResolveTCPAddr("tcp", candidate)
+	if err != nil || addr.IP == nil {
+		return false
+	}
+	for _, bound := range owned {
+		other, err := net.ResolveTCPAddr("tcp", bound)
+		if err != nil || other.IP == nil || addr.Port != other.Port || (addr.IP.To4() == nil) != (other.IP.To4() == nil) {
+			continue
+		}
+		if addr.IP.Equal(other.IP) || other.IP.IsUnspecified() {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) registerSettingsAPI(api huma.API) {
+	huma.Register(api, huma.Operation{
+		OperationID: "restart-server", Method: http.MethodPost, Path: "/settings/restart",
+		DefaultStatus: http.StatusAccepted, Summary: "Restart Forge", Tags: []string{"Settings"},
+	}, s.restartServer)
 	huma.Register(api, huma.Operation{
 		OperationID: "test-acp-agent",
 		Method:      http.MethodPost,

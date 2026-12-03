@@ -2,9 +2,11 @@
   import RotateCcwIcon from "@lucide/svelte/icons/rotate-ccw";
   import { Button, Checkbox, CodeBlock, NumberInput } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
+  import { untrack } from "svelte";
   import type {
     MCPSettings as MCPSettingsType,
     MCPSettingsUpdate,
+    Settings,
   } from "../../api/types.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { showFlash } from "../../stores/flash.svelte.js";
@@ -13,16 +15,20 @@
     settingsErrorMessage,
   } from "../../stores/settings-workflow.js";
 
+  import { restartSettings } from "./restart-settings.js";
+
   interface Props {
     mcp: MCPSettingsType;
     onUpdate: (mcp: MCPSettingsType) => void;
+    onRestarted: (settings: Settings) => void;
   }
 
-  let { mcp, onUpdate }: Props = $props();
+  let { mcp, onUpdate, onRestarted }: Props = $props();
   const runtime = getAppRuntime();
   // svelte-ignore state_referenced_locally
   let currentMCP = $state(mcp);
   let saving = $state(false);
+  let restarting = $state(false);
   // svelte-ignore state_referenced_locally
   let enabledDraft = $state(mcp.enabled);
   // svelte-ignore state_referenced_locally
@@ -31,6 +37,16 @@
   // svelte-ignore state_referenced_locally
   let diffCacheDraft = $state<number | null>(mcp.diff_cache_mb || null);
   let diffCacheValid = $state(true);
+
+  $effect(() => {
+    const updated = mcp;
+    untrack(() => {
+      if (enabledDraft === currentMCP.enabled) enabledDraft = updated.enabled;
+      if (portValid && (portDraft ?? 0) === (currentMCP.port ?? 0)) portDraft = updated.port || null;
+      if (diffCacheValid && (diffCacheDraft ?? 0) === (currentMCP.diff_cache_mb ?? 0)) diffCacheDraft = updated.diff_cache_mb || null;
+      currentMCP = updated;
+    });
+  });
 
   const parsedPort = $derived(portDraft ?? 0);
   const parsedDiffCache = $derived(diffCacheDraft ?? 0);
@@ -45,7 +61,7 @@
       parsedDiffCache !== (currentMCP.diff_cache_mb ?? 0),
   );
   const canSave = $derived(
-    !saving && isDirty && portValid && diffCacheValid,
+    !saving && !restarting && isDirty && portValid && diffCacheValid,
   );
   const clientConfiguration = $derived.by(() => {
     if (!currentMCP.active_url) return "";
@@ -102,13 +118,23 @@
       },
     );
   }
+
+  function restart(): void {
+    restarting = true;
+    restartSettings(runtime, (settings) => {
+      currentMCP = settings.mcp;
+      resetDraft();
+      onRestarted(settings);
+    }, () => { restarting = false; });
+  }
+
 </script>
 
 <div class="mcp-settings">
   <Checkbox
     class="toggle-row"
     bind:checked={enabledDraft}
-    disabled={saving}
+    disabled={saving || restarting}
     ariaLabel="Enable MCP companion"
   >
     <span>
@@ -131,7 +157,7 @@
         }}
         bind:value={portDraft}
         placeholder="Same as Forge"
-        disabled={saving}
+        disabled={saving || restarting}
         invalid={!portValid}
         ariaLabel="Port"
       />
@@ -152,7 +178,7 @@
         }}
         bind:value={diffCacheDraft}
         placeholder="128"
-        disabled={saving}
+        disabled={saving || restarting}
         invalid={!diffCacheValid}
         ariaLabel="Diff cache"
       >
@@ -167,7 +193,7 @@
       size="sm"
       type="button"
       onclick={resetDraft}
-      disabled={!isDirty || saving}
+      disabled={!isDirty || saving || restarting}
     >
       <RotateCcwIcon size="14" strokeWidth="2.2" aria-hidden="true" />
       Reset
@@ -185,14 +211,30 @@
 
   {#if currentMCP.restart_required}
     <div class="restart-banner" role="status">
-      <strong>Restart required.</strong>
-      {#if currentMCP.enabled && !currentMCP.active_url}
-        The MCP companion will start after the Forge daemon restarts.
-      {:else if !currentMCP.enabled && currentMCP.active_url}
-        The active companion will stop after the Forge daemon restarts.
-      {:else}
-        Restart the Forge daemon to apply these settings.
-      {/if}
+      <div class="restart-text">
+        {#if restarting}
+          Waiting for Forge to restart. This page reconnects by itself.
+        {:else}
+          <strong>Restart required.</strong>
+          {#if isDirty}
+            Save or reset your changes to restart.
+          {:else if currentMCP.enabled && !currentMCP.active_url}
+            The MCP companion will start after Forge restarts.
+          {:else if !currentMCP.enabled && currentMCP.active_url}
+            The active companion will stop after Forge restarts.
+          {:else}
+            Restart Forge to apply these settings.
+          {/if}
+        {/if}
+      </div>
+      <Button
+        size="sm"
+        type="button"
+        onclick={restart}
+        disabled={restarting || saving || isDirty}
+      >
+        {restarting ? "Restarting…" : "Restart now"}
+      </Button>
     </div>
   {/if}
 
@@ -296,6 +338,10 @@
   }
 
   .restart-banner {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--space-3);
     padding: 9px 11px;
     border: 1px solid var(--diff-stale-border);
     border-radius: var(--radius-sm);
@@ -327,6 +373,15 @@
   }
 
   @media (max-width: 640px) {
+    .restart-banner {
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+
+    .restart-text {
+      width: 100%;
+    }
+
     .settings-grid {
       grid-template-columns: minmax(0, 1fr);
     }

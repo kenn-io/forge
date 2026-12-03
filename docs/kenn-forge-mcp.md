@@ -51,7 +51,7 @@ Older versions dropped `enabled = false` when saving. Configurations with no
 `enabled` key and no MCP port start serving `/mcp` after upgrade when the
 default applies, so set `enabled = false` to keep it off.
 
-After changing MCP enablement or its listener port, restart the daemon:
+After changing MCP enablement or its listener port, choose **Restart now** in Settings. You can also restart the daemon in a terminal:
 
 ```sh
 kenn-forge daemon restart

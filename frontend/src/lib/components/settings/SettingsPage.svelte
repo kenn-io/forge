@@ -413,12 +413,18 @@
               onUpdate={(fleet) => {
                 settings = { ...settings!, fleet };
               }}
+              onRestarted={(snapshot) => {
+                settings = { ...settings!, mcp: snapshot.mcp, fleet: snapshot.fleet };
+              }}
             />
           {:else if meta.id === "settings-mcp"}
             <MCPSettings
               mcp={loaded.mcp}
               onUpdate={(mcp) => {
                 settings = { ...settings!, mcp };
+              }}
+              onRestarted={(snapshot) => {
+                settings = { ...settings!, mcp: snapshot.mcp, fleet: snapshot.fleet };
               }}
             />
               {/if}

@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"go.kenn.io/forge/internal/archive"
+	"go.kenn.io/forge/internal/browserlogin"
 	"go.kenn.io/forge/internal/cli/ghcli"
 	"go.kenn.io/forge/internal/cli/serve"
 	"go.kenn.io/forge/internal/config"
@@ -163,6 +164,8 @@ type versionOutput struct {
 func main() {
 	os.Exit(runMain())
 }
+
+var errRestartRequested = errors.New("restart requested")
 
 func runMain() int {
 	closeLog, err := configureLogging(os.Stderr)
@@ -379,13 +382,38 @@ func detachRuntimeSessionsForRestart(executionWorker bool) bool {
 	return executionWorker || cmp.Or(os.Getenv("KENN_FORGE_DEV_RESTART"), "1") == "1"
 }
 
-func run(opts serve.Options) error {
-	return runWithTelemetry(context.Background(), opts, func(opts telemetry.Options) telemetry.Client {
-		return telemetry.NewReporterOrDisabled(opts)
-	})
+// restartShutdownResult stops a restart whose shutdown did not finish. Services
+// and sessions may still be running against a closed database, so the process
+// must exit rather than start a second Forge beside them.
+func restartShutdownResult(result error, shutdownErrs []mainShutdownError) error {
+	if !errors.Is(result, errRestartRequested) || len(shutdownErrs) == 0 {
+		return result
+	}
+	errs := make([]error, 0, len(shutdownErrs))
+	for _, shutdownErr := range shutdownErrs {
+		if !shutdownErr.nonBlockingRestart {
+			errs = append(errs, fmt.Errorf("%s: %w", shutdownErr.message, shutdownErr.err))
+		}
+	}
+	if len(errs) == 0 {
+		return result
+	}
+	return fmt.Errorf("restart aborted, shutdown incomplete: %w", errors.Join(errs...))
 }
 
-func runWithTelemetry(parent context.Context, opts serve.Options, newReporter func(telemetry.Options) telemetry.Client) error {
+func run(opts serve.Options) error {
+	browserSessions := browserlogin.NewSessionStore(time.Now)
+	for {
+		err := runWithTelemetry(context.Background(), opts, func(opts telemetry.Options) telemetry.Client {
+			return telemetry.NewReporterOrDisabled(opts)
+		}, browserSessions)
+		if !errors.Is(err, errRestartRequested) {
+			return err
+		}
+	}
+}
+
+func runWithTelemetry(parent context.Context, opts serve.Options, newReporter func(telemetry.Options) telemetry.Client, browserSessions *browserlogin.Store) (runErr error) {
 	configPath := opts.ConfigPath
 	cfg, err := config.LoadOrCreateWithOverrides(configPath, opts.ConfigOverrides)
 	if err != nil {
@@ -437,6 +465,8 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 		syscall.SIGINT,
 		syscall.SIGTERM,
 	)
+	ctx, cancelRestart := context.WithCancelCause(ctx)
+	defer cancelRestart(nil)
 	stopSignalsOnce := sync.OnceFunc(stopSignals)
 	defer stopSignalsOnce()
 
@@ -474,6 +504,10 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 	ln, mcpLn, err := bindDaemonListeners(cfg)
 	if err != nil {
 		return err
+	}
+	ownedAddrs := []string{ln.Addr().String()}
+	if mcpLn != nil {
+		ownedAddrs = append(ownedAddrs, mcpLn.Addr().String())
 	}
 	mcpListenAddr := cfg.MCPListenAddr()
 	mcpURL := cfg.MCPURL()
@@ -631,7 +665,7 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 		if err := waitForRuntimeShutdownDelay(); err != nil {
 			slog.Warn("test shutdown delay", "err", err)
 		}
-		for _, shutdownErr := range runMainShutdown(
+		shutdownErrs := runMainShutdown(
 			context.Background(),
 			mainShutdownCallbacks{
 				StopSignals: stopSignalsOnce,
@@ -708,9 +742,11 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 					return errors.Join(err, database.Close())
 				},
 			},
-		) {
+		)
+		for _, shutdownErr := range shutdownErrs {
 			slog.Warn(shutdownErr.message, "err", shutdownErr.err)
 		}
+		runErr = restartShutdownResult(runErr, shutdownErrs)
 	}()
 
 	for range readyCount {
@@ -745,6 +781,9 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 
 	if ctx.Err() != nil {
 		slog.Info("shutting down")
+		if errors.Is(context.Cause(ctx), errRestartRequested) {
+			return errRestartRequested
+		}
 		return nil
 	}
 
@@ -930,6 +969,9 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 		database, syncer, cloneMgr, assets,
 		cfg, configPath, server.ServerOptions{
 			ExecutionWorker:                  cfg.ExecutionWorker.Enabled,
+			Restart:                          func() { cancelRestart(errRestartRequested) },
+			BrowserSessions:                  browserSessions,
+			OwnedAddrs:                       ownedAddrs,
 			Devboxes:                         devboxConnections,
 			DaemonAccess:                     daemonAccess,
 			FederationCredentials:            federationCredentials,
@@ -1052,6 +1094,9 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 	select {
 	case <-ctx.Done():
 		slog.Info("shutting down")
+		if errors.Is(context.Cause(ctx), errRestartRequested) {
+			return errRestartRequested
+		}
 		return nil
 	case err := <-profilerSrvDone(profilerSrv):
 		return fmt.Errorf("profiler: %w", err)
@@ -1117,8 +1162,9 @@ type mainShutdownCallbacks struct {
 }
 
 type mainShutdownError struct {
-	message string
-	err     error
+	message            string
+	err                error
+	nonBlockingRestart bool
 }
 
 func runMainShutdown(
@@ -1178,8 +1224,9 @@ func runMainShutdown(
 			ctx, shutdownbudget.TelemetryReporter, callbacks.CloseTelemetry,
 		); err != nil {
 			errs = append(errs, mainShutdownError{
-				message: "close telemetry",
-				err:     err,
+				message:            "close telemetry",
+				err:                err,
+				nonBlockingRestart: true,
 			})
 		}
 	}

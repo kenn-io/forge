@@ -4,9 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { FleetSettings as FleetSettingsType } from "../../api/types.js";
 import * as flash from "../../stores/flash.svelte.js";
 
-const { mockUpdateFleetSettings } = vi.hoisted(() => ({
-  mockUpdateFleetSettings: vi.fn(),
-}));
+const mockUpdateFleetSettings = vi.hoisted(() => vi.fn());
 
 vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../stores/settings-workflow.js")>();
@@ -38,9 +36,9 @@ function fleetSettings(overrides: Partial<FleetSettingsType> = {}): FleetSetting
   };
 }
 
-function renderFleetSettings(fleet: FleetSettingsType, onUpdate = vi.fn()): void {
+function renderFleetSettings(fleet: FleetSettingsType, onUpdate = vi.fn(), onRestarted = vi.fn()): void {
   render(SettingsRuntimeHarness, {
-    props: { component: FleetSettings, componentProps: { fleet, onUpdate } },
+    props: { component: FleetSettings, componentProps: { fleet, onUpdate, onRestarted } },
   });
 }
 
@@ -48,6 +46,35 @@ describe("FleetSettings", () => {
   afterEach(() => {
     cleanup();
     mockUpdateFleetSettings.mockReset();
+  });
+
+  it.each([false, true])("refreshes saved fields while preserving dirty drafts: %s", async (dirty) => {
+    const initial = fleetSettings();
+    const onUpdate = vi.fn();
+    const onRestarted = vi.fn();
+    const view = render(SettingsRuntimeHarness, {
+      props: { component: FleetSettings, componentProps: { fleet: initial, onUpdate, onRestarted } },
+    });
+    if (dirty) {
+      await fireEvent.input(screen.getByLabelText("Member request timeout"), { target: { value: "7s" } });
+    }
+    const updated = fleetSettings({ enabled: true, peer_timeout: "4s" });
+    await view.rerender({ componentProps: { fleet: updated, onUpdate, onRestarted } });
+    await waitFor(() =>
+      expect((screen.getByLabelText("Member request timeout") as HTMLInputElement).value).toBe(dirty ? "7s" : "4s"),
+    );
+    expect((screen.getByRole("checkbox", { name: "Enable fleet federation" }) as HTMLInputElement).checked).toBe(true);
+    if (dirty) {
+      mockUpdateFleetSettings.mockReturnValue(Effect.succeed(updated));
+      await fireEvent.click(screen.getByRole("button", { name: "Save fleet federation" }));
+      await waitFor(() =>
+        expect(mockUpdateFleetSettings).toHaveBeenCalledWith({
+          enabled: true,
+          peer_timeout: "7s",
+          sessions: { include_unmanaged_details: false },
+        }),
+      );
+    }
   });
 
   it("shows hub membership and enrollment state", () => {

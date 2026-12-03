@@ -1701,3 +1701,26 @@ var (
 	_ platform.RepositoryReader = (*archiveContextRepositoryReader)(nil)
 	_ platform.RepositoryReader = (*mainTestRepositoryReader)(nil)
 )
+
+func TestRestartShutdownResult(t *testing.T) {
+	other := errors.New("other error")
+	telemetryErr := errors.New("telemetry close failed")
+	for _, tc := range []struct {
+		name      string
+		result    error
+		callbacks mainShutdownCallbacks
+		want      error
+	}{
+		{name: "primary timeout", result: errRestartRequested, callbacks: mainShutdownCallbacks{ShutdownPrimaryHTTP: func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }}, want: context.DeadlineExceeded},
+		{name: "clean shutdown", result: errRestartRequested, want: errRestartRequested},
+		{name: "other result", result: other, want: other},
+		{name: "telemetry error", result: errRestartRequested, callbacks: mainShutdownCallbacks{CloseTelemetry: func() error { return telemetryErr }}, want: errRestartRequested},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				errs := runMainShutdown(t.Context(), tc.callbacks)
+				assert.ErrorIs(t, restartShutdownResult(tc.result, errs), tc.want)
+			})
+		})
+	}
+}

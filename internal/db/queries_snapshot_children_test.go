@@ -147,6 +147,12 @@ func TestSnapshotBoundUpdatesRejectAdvancedRevision(t *testing.T) {
 	applied, err = database.ClearIssueDetailFetchedSnapshot(ctx, issueID, staleIssueRevision)
 	require.NoError(err)
 	assert.False(applied)
+	applied, err = database.ClearIssueDetailFetchedSnapshot(ctx, issueID, currentIssueRevision)
+	require.NoError(err)
+	require.True(applied)
+	applied, err = database.MarkExistingIssueDetailFetchedSnapshot(ctx, issueID, currentIssueRevision)
+	require.NoError(err)
+	assert.False(applied)
 }
 
 func TestMergeRequestChildSnapshotCommitsProviderActivityAndEventAtomically(t *testing.T) {

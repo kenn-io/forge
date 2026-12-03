@@ -3,7 +3,7 @@
 // that a federation peer requests, and the browser sessions a ticket
 // establishes. Only SHA-256 digests of the secrets are retained, and both
 // stores are bounded so a peer cannot grow them without limit. Nothing is
-// persisted; a daemon restart signs every browser session out.
+// persisted; a process restart signs every browser session out.
 package browserlogin
 
 import (

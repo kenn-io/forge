@@ -1,5 +1,6 @@
 import { afterEach, assert, it, vi } from "@effect/vitest";
-import { Effect, Fiber, Layer } from "effect";
+import { Deferred, Effect, Fiber, Layer } from "effect";
+import { TestClock } from "effect/testing";
 import { GeneratedApiLive } from "../api/generated-api.js";
 import type {
   SettingsResponse as GeneratedSettingsResponse,
@@ -26,6 +27,228 @@ const SettingsTestLayer = Layer.provideMerge(SettingsWorkflowLive, StartupTestLa
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+it.layer(SettingsTestLayer, { excludeTestServices: true })("restart", (it) => {
+  it.effect(
+    "reconnects after restart",
+    () =>
+      Effect.gen(function* () {
+        const workflow = yield* SettingsWorkflow;
+        for (const testCase of ["fleet", "mcp", "lost response", "read errors"] as const) {
+          const settings = makeSettings();
+          let posts = 0;
+          let reads = 0;
+          vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+            const request = input instanceof Request ? input : new Request(input, init);
+            if (request.method === "POST") {
+              posts++;
+              assert.strictEqual(new URL(request.url).pathname, "/api/v1/settings/restart");
+              if (testCase === "lost response") throw new TypeError("response lost");
+              return new Response(null, { status: 202 });
+            }
+            reads++;
+            if (testCase === "read errors" && reads <= 3) throw new TypeError("connection lost");
+            const pending = reads < (testCase === "read errors" ? 5 : 2);
+            return Response.json({
+              ...settings,
+              fleet: { ...settings.fleet, restart_required: testCase === "fleet" && pending },
+              mcp: { ...settings.mcp, restart_required: testCase !== "fleet" && pending },
+            });
+          });
+          const result = yield* workflow.restart;
+          assert.strictEqual(posts, 1);
+          assert.strictEqual(reads, testCase === "read errors" ? 5 : 2);
+          assert.isFalse(result.fleet.restart_required);
+          assert.isFalse(result.mcp.restart_required);
+        }
+      }),
+    20000,
+  );
+  it.effect("allows other saves while waiting for Forge to restart", () =>
+    Effect.gen(function* () {
+      const settings = makeSettings();
+      let releaseRead = () => {};
+      let markReadStarted = () => {};
+      const readStarted = new Promise<void>((resolve) => {
+        markReadStarted = resolve;
+      });
+      const readGate = new Promise<void>((resolve) => {
+        releaseRead = resolve;
+      });
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        if (request.method === "POST") return new Response(null, { status: 202 });
+        if (request.method === "PUT") return Response.json(settings);
+        markReadStarted();
+        await readGate;
+        return Response.json({ ...settings, mcp: { ...settings.mcp, restart_required: false } });
+      });
+      const workflow = yield* SettingsWorkflow;
+      const restarting = yield* Effect.forkChild(workflow.restart);
+      yield* Effect.promise(() => readStarted);
+      try {
+        const saved = yield* workflow.persist(() => ({ terminal: { font_size: 14 } }));
+        assert.deepStrictEqual(saved, settings);
+      } finally {
+        releaseRead();
+      }
+      yield* Fiber.join(restarting);
+    }),
+  );
+});
+
+it.layer(SettingsTestLayer, { buildPerTest: true })("restart timeout", (it) => {
+  it.effect("aborts an in-flight restart at the overall deadline", () =>
+    Effect.gen(function* () {
+      const settings = makeSettings();
+      let release!: (response: Response) => void;
+      const saveStarted = yield* Deferred.make<void>();
+      const postStarted = yield* Deferred.make<void>();
+      const postAborted = yield* Deferred.make<void>();
+      let puts = 0;
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        if (request.method === "PUT" && ++puts === 1) {
+          Effect.runSync(Deferred.succeed(saveStarted, undefined));
+          return new Promise<Response>((resolve) => {
+            release = resolve;
+          });
+        }
+        if (request.method === "POST") {
+          Effect.runSync(Deferred.succeed(postStarted, undefined));
+          return new Promise<Response>((_resolve, reject) => {
+            request.signal.addEventListener(
+              "abort",
+              () => {
+                Effect.runSync(Deferred.succeed(postAborted, undefined));
+                reject(request.signal.reason);
+              },
+              { once: true },
+            );
+          });
+        }
+        return Response.json(settings);
+      });
+      const workflow = yield* SettingsWorkflow;
+      const save = yield* Effect.forkChild(workflow.persist(() => ({ mcp: { enabled: true } })));
+      yield* Deferred.await(saveStarted);
+      const restart = yield* Effect.forkChild(Effect.flip(workflow.restart));
+      yield* TestClock.adjust("235 seconds");
+      release(Response.json(settings));
+      yield* Fiber.join(save);
+      yield* Deferred.await(postStarted);
+      yield* TestClock.adjust("5 seconds");
+      assert.strictEqual((yield* Fiber.join(restart))._tag, "SettingsRestartTimeout");
+      yield* Deferred.await(postAborted);
+      yield* workflow.persist(() => ({ mcp: { enabled: false } }));
+      assert.strictEqual(puts, 2);
+    }),
+  );
+  it.effect("does not restart after expiring behind an earlier save", () =>
+    Effect.gen(function* () {
+      const settings = makeSettings();
+      let release!: (response: Response) => void;
+      const started = yield* Deferred.make<void>();
+      let posts = 0;
+      let puts = 0;
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        if (request.method === "POST") posts++;
+        if (request.method === "PUT" && ++puts === 1) {
+          Effect.runSync(Deferred.succeed(started, undefined));
+          return new Promise<Response>((resolve) => {
+            release = resolve;
+          });
+        }
+        return Response.json(settings);
+      });
+      const workflow = yield* SettingsWorkflow;
+      const save = yield* Effect.forkChild(workflow.persist(() => ({ mcp: { enabled: true } })));
+      yield* Deferred.await(started);
+      const restart = yield* Effect.forkChild(Effect.flip(workflow.restart));
+      yield* TestClock.adjust("4 minutes");
+      assert.strictEqual((yield* Fiber.join(restart))._tag, "SettingsRestartTimeout");
+      release(Response.json(settings));
+      yield* Fiber.join(save);
+      yield* workflow.persist(() => ({ mcp: { enabled: false } }));
+      assert.strictEqual(posts, 0);
+      assert.strictEqual(puts, 2);
+    }),
+  );
+  it.effect("reports a timeout when Forge has not returned after four minutes", () =>
+    Effect.gen(function* () {
+      let posts = 0;
+      let markReadStarted = () => {};
+      const readStarted = new Promise<void>((resolve) => {
+        markReadStarted = resolve;
+      });
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        if (request.method === "POST") {
+          posts++;
+          return new Response(null, { status: 202 });
+        }
+        markReadStarted();
+        return new Promise<Response>((_resolve, reject) => {
+          request.signal.addEventListener("abort", () => reject(request.signal.reason), { once: true });
+        });
+      });
+      const workflow = yield* SettingsWorkflow;
+      const restart = yield* Effect.forkChild(Effect.flip(workflow.restart));
+      yield* Effect.promise(() => readStarted);
+      yield* TestClock.adjust("239 seconds");
+      assert.isUndefined(restart.pollUnsafe());
+      yield* TestClock.adjust("1 second");
+      const failure = yield* Fiber.join(restart);
+      assert.strictEqual(failure._tag, "SettingsRestartTimeout");
+      assert.strictEqual(
+        settingsErrorMessage(failure),
+        "Couldn't confirm Forge restarted. Check its log or try again.",
+      );
+      assert.strictEqual(posts, 1);
+    }),
+  );
+  it.effect("stops a restart request that never finishes and lets later saves run", () =>
+    Effect.gen(function* () {
+      const settings = makeSettings();
+      let puts = 0;
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        if (request.method === "POST") {
+          return new Promise<Response>((_resolve, reject) => {
+            request.signal.addEventListener("abort", () => reject(request.signal.reason), { once: true });
+          });
+        }
+        if (request.method === "PUT") {
+          puts++;
+          return Response.json(settings);
+        }
+        return Response.json({ ...settings, mcp: { ...settings.mcp, restart_required: true } });
+      });
+      const workflow = yield* SettingsWorkflow;
+      const restart = yield* Effect.forkChild(Effect.flip(workflow.restart));
+      yield* TestClock.adjust("10 seconds");
+      yield* workflow.persist(() => ({ mcp: { enabled: true } }));
+      assert.strictEqual(puts, 1);
+      yield* Fiber.interrupt(restart);
+    }),
+  );
+  it.effect("explains sign-in when the restart cleared the browser session", () =>
+    Effect.gen(function* () {
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        if (request.method === "POST") return new Response(null, { status: 202 });
+        return Response.json(
+          { code: "unauthorized", detail: "sign in required", type: "about:blank" },
+          { status: 401 },
+        );
+      });
+      const workflow = yield* SettingsWorkflow;
+      const failure = yield* Effect.flip(workflow.restart);
+      assert.strictEqual(failure._tag, "SettingsRestartSignInRequired");
+    }),
+  );
 });
 
 it.layer(SettingsTestLayer)("ordered settings writes", (it) => {

@@ -303,7 +303,7 @@ name = "widget"
 			cancel()
 		}
 	}}
-	err = runWithTelemetry(ctx, serve.Options{ConfigPath: cfgPath}, func(telemetry.Options) telemetry.Client { return client })
+	err = runWithTelemetry(ctx, serve.Options{ConfigPath: cfgPath}, func(telemetry.Options) telemetry.Client { return client }, nil)
 	require.NoError(err)
 	require.Contains(client.events(), "sync_failed")
 }
@@ -374,7 +374,7 @@ func TestRunSetupFinishedStartupAndClose(t *testing.T) {
 					closed = true
 					return nil
 				}}
-			})
+			}, nil)
 			require.NoError(err)
 			require.NoError(observationErr)
 			require.Equal(mode != "disabled", completed, "completion must persist before the reporter and DB close")

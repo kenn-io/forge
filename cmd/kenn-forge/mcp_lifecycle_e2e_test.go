@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -16,9 +17,16 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/oauth2"
 
+	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/forge/internal/federation"
+	"go.kenn.io/forge/internal/federationauth"
 	"go.kenn.io/forge/internal/procutil"
 	"go.kenn.io/forge/internal/runtimelock"
+	"go.kenn.io/forge/internal/server/authapi"
+	"go.kenn.io/forge/internal/server/browserloginapi"
+	"go.kenn.io/forge/internal/testutil/dbtest"
 )
 
 // TestDaemonServesMCPEndpointThroughLifecycleE2E covers the daemon-owned MCP
@@ -233,4 +241,138 @@ func TestDaemonServesMCPOnSharedBackendPortE2E(t *testing.T) {
 	defer response.Body.Close()
 	require.NoError(json.NewDecoder(response.Body).Decode(&ping))
 	assert.Equal("http://"+appAddr+"/mcp", ping.MCPURL)
+}
+
+func TestSettingsRestartAppliesSavedMCPPortE2E(t *testing.T) {
+	const hubID = "0123456789abcdef0123456789abcdef"
+	const spokeID = "fedcba9876543210fedcba9876543210"
+	const enrollmentID = "11111111111111111111111111111111"
+	bin := buildForge(t)
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "data")
+	require.NoError(t, os.MkdirAll(dataDir, 0o700))
+	cfgPath := filepath.Join(root, "config.toml")
+	appPort, mcpPort := reserveAdjacentPorts(t)
+	writeMinimalConfig(t, cfgPath, dataDir, appPort)
+	cfg, err := config.Load(cfgPath)
+	require.NoError(t, err)
+	cfg.API.RequireAuth = true
+	cfg.Fleet = config.Fleet{Enabled: true, Role: config.FleetRoleHub, BaseURL: "https://hub.example", Members: []config.FleetMember{{NodeID: spokeID, BaseURL: "https://127.0.0.1:1", State: federation.EnrollmentActive}}}
+	require.NoError(t, cfg.Save(cfgPath))
+	database := dbtest.OpenAt(t, cfg.DBPath())
+	require.NoError(t, database.Close())
+	enrollments, err := federation.Open(federation.DefaultStorePath(dataDir), federation.StoreOptions{})
+	require.NoError(t, err)
+	joinToken, err := enrollments.CreateOneTimeToken(federation.Identity{NodeID: hubID, BaseURL: cfg.Fleet.BaseURL}, time.Now().Add(time.Minute))
+	require.NoError(t, err)
+	_, err = enrollments.Begin(t.Context(), joinToken.Token, federation.JoinRequest{EnrollmentID: enrollmentID, NodeID: spokeID, BaseURL: "https://127.0.0.1:1", Platform: "linux", ProtocolVersion: federation.ProtocolVersion, HubCredential: "test-hub-credential"})
+	require.NoError(t, err)
+	require.NoError(t, enrollments.Activate(t.Context(), enrollmentID, time.Now().Add(time.Hour)))
+	credentials, err := federationauth.Open(federationauth.DefaultStorePath(dataDir))
+	require.NoError(t, err)
+	peerToken, err := credentials.MintInbound(spokeID, federationauth.SpokeToHubScopes())
+	require.NoError(t, err)
+	serve := procutil.CommandContext(context.WithoutCancel(t.Context()), bin, "serve", "--config", cfgPath)
+	serve.Stdout, serve.Stderr = os.Stderr, os.Stderr
+	serve.Env = append(os.Environ(), "KENN_FORGE_LOG_LEVEL=warn")
+	require.NoError(t, serve.Start())
+	t.Cleanup(func() {
+		assert.NoError(t, serve.Process.Kill())
+		_ = serve.Wait()
+	})
+	waitForFile(t, runtimelock.AuthTokenPath(dataDir), 10*time.Second)
+	token, err := os.ReadFile(runtimelock.AuthTokenPath(dataDir))
+	require.NoError(t, err)
+	bearer := "Bearer " + strings.TrimSpace(string(token))
+	base := fmt.Sprintf("http://127.0.0.1:%d", appPort)
+	client := &http.Client{Timeout: time.Second}
+	// A fresh database can take longer to migrate on disk-backed test storage.
+	require.Eventually(t, func() bool {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, base+"/api/v1/settings/local", nil)
+		if err != nil {
+			return false
+		}
+		req.Header.Set("Authorization", bearer)
+		resp, err := client.Do(req)
+		if err != nil {
+			return false
+		}
+		defer resp.Body.Close()
+		return resp.StatusCode == http.StatusOK
+	}, 2*time.Minute, 100*time.Millisecond)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, base+"/api/v1/federation/browser-login-tickets", nil)
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer "+peerToken)
+	resp, err := client.Do(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var ticket browserloginapi.BrowserLoginTicketBody
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&ticket))
+	require.NoError(t, resp.Body.Close())
+	loginClient := &http.Client{Timeout: time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	req, err = http.NewRequestWithContext(t.Context(), http.MethodGet, base+"/?login_ticket="+ticket.Ticket, nil)
+	require.NoError(t, err)
+	resp, err = loginClient.Do(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusSeeOther, resp.StatusCode)
+	var sessionCookie *http.Cookie
+	for _, cookie := range resp.Cookies() {
+		if cookie.Name == authapi.BrowserSessionCookieName {
+			sessionCookie = cookie
+		}
+	}
+	require.NotNil(t, sessionCookie)
+	require.NoError(t, resp.Body.Close())
+	req, err = http.NewRequestWithContext(t.Context(), http.MethodPut, base+"/api/v1/settings", strings.NewReader(fmt.Sprintf(`{"mcp":{"enabled":true,"port":%d}}`, mcpPort)))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(sessionCookie)
+	resp, err = client.Do(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.NoError(t, resp.Body.Close())
+	req, err = http.NewRequestWithContext(t.Context(), http.MethodPost, base+"/api/v1/settings/restart", nil)
+	require.NoError(t, err)
+	req.AddCookie(sessionCookie)
+	resp, err = client.Do(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusAccepted, resp.StatusCode)
+	require.NoError(t, resp.Body.Close())
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(mcpPort))
+	require.Eventually(t, func() bool {
+		status, err := runtimelock.Read(dataDir)
+		return err == nil && status.Metadata != nil && status.Metadata.MCPListenAddr == addr
+	}, 30*time.Second, 100*time.Millisecond)
+	status, err := runtimelock.Read(dataDir)
+	require.NoError(t, err)
+	require.Equal(t, serve.Process.Pid, status.Metadata.PID)
+	require.Eventually(t, func() bool {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, base+"/api/v1/settings/local", nil)
+		if err != nil {
+			return false
+		}
+		req.AddCookie(sessionCookie)
+		resp, err := client.Do(req)
+		if err != nil {
+			return false
+		}
+		defer resp.Body.Close()
+		return resp.StatusCode == http.StatusOK
+	}, 2*time.Minute, 100*time.Millisecond)
+	mcpClient := mcp.NewClient(&mcp.Implementation{Name: "restart-test", Version: "test"}, nil)
+	var session *mcp.ClientSession
+	require.Eventually(t, func() bool {
+		var err error
+		session, err = mcpClient.Connect(t.Context(), &mcp.StreamableClientTransport{
+			Endpoint: "http://" + addr + "/mcp",
+			HTTPClient: &http.Client{Transport: &oauth2.Transport{
+				Source: oauth2.StaticTokenSource(&oauth2.Token{AccessToken: strings.TrimSpace(string(token))}),
+			}},
+		}, nil)
+		return err == nil
+	}, 30*time.Second, 100*time.Millisecond)
+	defer session.Close()
+	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "kenn_forge_list_repos"})
+	require.NoError(t, err)
+	require.False(t, result.IsError)
 }

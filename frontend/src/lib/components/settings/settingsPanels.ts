@@ -113,7 +113,7 @@ export const SETTINGS_PANELS: SettingsPanelMeta[] = [
     id: "settings-mcp",
     label: "MCP companion",
     title: "MCP companion",
-    group: "System",
+    group: "Advanced",
     description: "Local MCP access for external clients",
     keywords: "mcp companion server streamable http endpoint agents clients cache port",
   },

@@ -199,6 +199,9 @@ func (o *PushedHeadObserver) RunOnce(ctx context.Context) (PushedHeadPassResult,
 		if !pushedHeadWorkspaceEligible(&ws) {
 			continue
 		}
+		if o.monitor.missing.skip(&ws) {
+			continue
+		}
 
 		repo, mr, ok, err := o.resolveWorkspacePR(ctx, &ws)
 		if err != nil {

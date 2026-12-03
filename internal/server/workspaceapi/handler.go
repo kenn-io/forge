@@ -309,6 +309,7 @@ func New(deps Deps) *Handler {
 	if deps.DB != nil && deps.Workspaces != nil && !deps.ExecutionWorker.Enabled {
 		monitorOptions := workspace.PRMonitorOptions{
 			LaunchSpecs: deps.Workspaces, PullCandidates: deps.PullCandidates,
+			MissingWorktrees: &workspace.MissingWorktrees{},
 			RetireUnresolvedWorkspace: func(_ context.Context, workspaceID string) error {
 				return h.queueWorkspaceRetirement(workspaceID)
 			},

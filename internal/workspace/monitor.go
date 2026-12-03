@@ -35,6 +35,7 @@ type PullCandidateSource interface {
 
 type PRMonitorOptions struct {
 	LaunchSpecs               *Manager
+	MissingWorktrees          *MissingWorktrees
 	PullCandidates            PullCandidateSource
 	RetireUnresolvedWorkspace func(context.Context, string) error
 }
@@ -44,11 +45,15 @@ type PRMonitor struct {
 	launchSpecs               *Manager
 	pullCandidates            PullCandidateSource
 	retireUnresolvedWorkspace func(context.Context, string) error
+	missing                   *MissingWorktrees
 }
 
 func NewPRMonitor(database *db.DB, options ...PRMonitorOptions) *PRMonitor {
-	monitor := &PRMonitor{db: database}
+	monitor := &PRMonitor{db: database, missing: &MissingWorktrees{}}
 	if len(options) > 0 {
+		if options[0].MissingWorktrees != nil {
+			monitor.missing = options[0].MissingWorktrees
+		}
 		monitor.launchSpecs = options[0].LaunchSpecs
 		monitor.pullCandidates = options[0].PullCandidates
 		monitor.retireUnresolvedWorkspace = options[0].RetireUnresolvedWorkspace
@@ -74,6 +79,10 @@ func (m *PRMonitor) RunOnce(
 			continue
 		}
 		if !workspacePRMonitorEligible(&ws) {
+			continue
+		}
+
+		if m.missing.skip(&ws) {
 			continue
 		}
 

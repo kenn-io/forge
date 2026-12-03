@@ -108,6 +108,29 @@ func TestACPAntigravityCommandShowsAsShellCommand(t *testing.T) {
 	}, tool.ToolContent)
 }
 
+// agy may name the command only when the call starts and report the exit
+// code alone when it ends.
+func TestACPAntigravityCommandAcrossSplitUpdates(t *testing.T) {
+	agent := newDetachedACP(t)
+	acpUpdate(t, agent, acpsdk.SessionUpdate{ToolCall: &acpsdk.SessionUpdateToolCall{
+		ToolCallId: "cmd-1", Title: "Run command", Status: acpsdk.ToolCallStatusInProgress,
+		RawInput: map[string]any{"command": "test -f missing.txt", "cwd": "/work"},
+	}})
+	failed := acpsdk.ToolCallStatusFailed
+	acpUpdate(t, agent, acpsdk.SessionUpdate{ToolCallUpdate: &acpsdk.SessionToolCallUpdate{
+		ToolCallId: "cmd-1", Status: &failed, RawOutput: map[string]any{"exit_code": float64(1)},
+	}})
+	acpUpdate(t, agent, acpsdk.SessionUpdate{ToolCallUpdate: &acpsdk.SessionToolCallUpdate{
+		ToolCallId: "cmd-1", Content: []acpsdk.ToolCallContent{acpsdk.ToolContent(acpsdk.TextBlock("not found"))},
+	}})
+	tool := acpToolMessages(t, agent)["cmd-1"]
+	assert.Equal(t, "test -f missing.txt", tool.Text)
+	assert.Equal(t, []ACPToolContent{
+		{Type: "content", Content: &ACPContent{Type: "text", Text: "not found"}},
+		{Type: "terminal", TerminalID: "cmd-1", ExitCode: new(1)},
+	}, tool.ToolContent)
+}
+
 func TestACPAntigravityCommandAliases(t *testing.T) {
 	for name, fields := range map[string]struct{ input, output map[string]any }{
 		"snake case": {
@@ -162,6 +185,10 @@ func TestACPAntigravityMarksSubagentLaunches(t *testing.T) {
 	call("other-kind", "Running start_subagent", acpsdk.ToolKindExecute, nil, nil)
 	completed := acpsdk.ToolCallStatusCompleted
 	acpUpdate(t, agent, acpsdk.SessionUpdate{ToolCallUpdate: &acpsdk.SessionToolCallUpdate{ToolCallId: "start", Status: &completed}})
+	// An update that repeats the launch title without the MCP marker does not
+	// make an MCP tool a subagent.
+	title := "Running start_subagent"
+	acpUpdate(t, agent, acpsdk.SessionUpdate{ToolCallUpdate: &acpsdk.SessionToolCallUpdate{ToolCallId: "mcp-start", Title: &title, Status: &completed}})
 
 	tools := acpToolMessages(t, agent)
 	for _, id := range []string{"start", "ask", "auto", "swarm-add", "swarm-input-add"} {

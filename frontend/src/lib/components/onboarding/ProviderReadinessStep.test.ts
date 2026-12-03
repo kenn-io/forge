@@ -244,4 +244,15 @@ describe("ProviderReadinessStep", () => {
     expect(screen.getByText(/configured.*token/i).textContent).toMatch(/connectivity/i);
     expect(screen.queryByText(/gh auth login/)).toBeNull();
   });
+
+  it("keeps an unverified configured token from reading as ready when an account is listed", async () => {
+    vi.mocked(listAccounts).mockResolvedValueOnce({
+      accounts: [{ kind: "github", host: "github.com", ready: true, credential: false }],
+      githubSignIn: false,
+    });
+    renderStep({ ...callbacks, tooling: { ...tooling, github_token: { source: "EXAMPLE_TOKEN", ready: false } } });
+    await waitFor(() => expect(listAccounts).toHaveBeenCalled());
+    expect(screen.getByText(/configured.*token/i).textContent).toMatch(/connectivity/i);
+    expect(screen.queryByText("Ready")).toBeNull();
+  });
 });

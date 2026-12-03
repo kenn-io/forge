@@ -25,7 +25,10 @@
   let restartRequired = $state(false);
   let accountsVersion = 0;
   const ghReady = $derived(githubAccount(tooling).ready);
-  const githubReady = $derived(ghReady || Object.values(connected).some((account) => account.kind === "github" && account.ready));
+  const tokenFailed = $derived(Boolean(tooling?.github_token?.source) && tooling?.github_token?.ready === false);
+  const githubReady = $derived(
+    !tokenFailed && (ghReady || Object.values(connected).some((account) => account.kind === "github" && account.ready)),
+  );
   const enterpriseHost = $derived(tooling?.gh?.host && tooling.gh.host.toLowerCase() !== "github.com" ? tooling.gh.host : "");
   const providers = repoImportProviders.filter((provider) => provider.id !== "bitbucket");
   function refreshAccounts(): void {

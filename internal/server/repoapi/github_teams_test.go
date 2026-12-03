@@ -25,6 +25,7 @@ import (
 
 type teamFixture struct {
 	ghclient.Client
+	mu               sync.Mutex
 	calls            int
 	orgCalls         int
 	orgMemberCalls   int
@@ -37,7 +38,15 @@ type teamFixture struct {
 	onListOrgMembers func()
 }
 
+func (f *teamFixture) callCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls
+}
+
 func (f *teamFixture) ListOrgTeams(_ context.Context, org string) ([]*gh.Team, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.calls++
 	f.orgCalls++
 	f.org = org
@@ -53,6 +62,8 @@ func (f *teamFixture) ListOrgTeams(_ context.Context, org string) ([]*gh.Team, e
 }
 
 func (f *teamFixture) ListTeamRepositories(_ context.Context, org, _ string) ([]*gh.Repository, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.calls++
 	f.org = org
 	if f.err != nil {
@@ -64,6 +75,8 @@ func (f *teamFixture) ListTeamRepositories(_ context.Context, org, _ string) ([]
 }
 
 func (f *teamFixture) ListTeamMembers(_ context.Context, org, slug string) ([]*gh.User, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.calls++
 	f.memberCalls++
 	f.org = org
@@ -77,12 +90,17 @@ func (f *teamFixture) ListTeamMembers(_ context.Context, org, slug string) ([]*g
 }
 
 func (f *teamFixture) ListOrgMembers(_ context.Context, org string) ([]*gh.User, error) {
+	f.mu.Lock()
 	f.calls++
 	f.orgMemberCalls++
 	f.org = org
-	if f.onListOrgMembers != nil {
-		f.onListOrgMembers()
+	onCall := f.onListOrgMembers
+	f.mu.Unlock()
+	if onCall != nil {
+		onCall()
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -554,24 +572,35 @@ func TestAirplaneModeGitHubTeamLookupsDistinguishUncachedFromCached(t *testing.T
 	}
 	h := &Handlers{Cfg: &cfg, CfgMu: &sync.Mutex{}, Db: database, Now: &nowFn, Syncer: &syncer}
 
-	// Uncached configured org/team lookups must fail in airplane mode instead of treating missing data as empty.
-	require.Error(t, h.EnsureSearchTeamsCached(t.Context(), "@acme"))
+	// Uncached configured org/team lookups must return a non-retryable 409 problem naming the mention.
+	orgErr := h.EnsureSearchTeamsCached(t.Context(), "@acme")
+	require.Error(t, orgErr)
+	var statusErr huma.StatusError
+	require.ErrorAs(t, orgErr, &statusErr)
+	require.Equal(t, http.StatusConflict, statusErr.GetStatus())
+	require.Contains(t, orgErr.Error(), "@acme")
+	require.Contains(t, orgErr.Error(), "Sync settings")
+
 	require.Error(t, h.EnsureSearchTeamsCached(t.Context(), "!@acme"))
-	require.Error(t, h.EnsureSearchTeamsCached(t.Context(), "@acme/payments"))
+	teamErr := h.EnsureSearchTeamsCached(t.Context(), "@acme/payments")
+	require.Error(t, teamErr)
+	require.Contains(t, teamErr.Error(), "@acme/payments")
 	require.Error(t, h.EnsureSearchTeamsCached(t.Context(), "!@acme/payments"))
-	require.Zero(t, onlineFixture.calls)
+	require.Zero(t, onlineFixture.callCount())
 
 	// Populate the cache while online (including a confirmed empty 404 personal account).
 	cfg.AirplaneMode = false
 	require.NoError(t, h.EnsureSearchTeamsCached(t.Context(), "@acme @acme/payments @solo"))
-	callsOnline := onlineFixture.calls
+	callsOnline := onlineFixture.callCount()
 
 	// Re-enable airplane mode well past the TTL: stale cached rosters and confirmed empty rosters still succeed offline.
 	cfg.AirplaneMode = true
 	now = now.Add(24 * time.Hour)
 	require.NoError(t, h.EnsureSearchTeamsCached(t.Context(), "@acme !@acme @acme/payments !@acme/payments @solo"))
-	require.Equal(t, callsOnline, onlineFixture.calls)
+	require.Equal(t, callsOnline, onlineFixture.callCount())
 
-	// A team in the cached org catalog whose members were never fetched still fails offline.
-	require.Error(t, h.EnsureSearchTeamsCached(t.Context(), "@acme/alpha"))
+	// A team in the cached org catalog whose members were never fetched still fails offline with its team mention.
+	alphaErr := h.EnsureSearchTeamsCached(t.Context(), "@acme/alpha")
+	require.Error(t, alphaErr)
+	require.Contains(t, alphaErr.Error(), "@acme/alpha")
 }

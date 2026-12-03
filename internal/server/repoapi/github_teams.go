@@ -30,7 +30,13 @@ const (
 	githubTeamFetchTimeout = 30 * time.Second
 )
 
-var errAirplaneModeUncached = errors.New("GitHub team or organization membership is not cached while airplane mode is enabled")
+type airplaneModeUncachedError struct {
+	mention string
+}
+
+func (e *airplaneModeUncachedError) Error() string {
+	return fmt.Sprintf("no saved members for %s while airplane mode is on", e.mention)
+}
 
 type githubTeamInput struct {
 	PlatformHost string `query:"platform_host" required:"true"`
@@ -103,8 +109,12 @@ func (s *Handlers) teamReader(input githubTeamInput) (ghclient.TeamReader, []con
 }
 
 func teamProblem(err error, host string) error {
-	if errors.Is(err, errAirplaneModeUncached) {
-		return httpapi.ServiceUnavailable("GitHub team and organization membership is not cached locally while airplane mode is enabled. Turn off airplane mode and refresh, then try again.")
+	if offlineErr, ok := errors.AsType[*airplaneModeUncachedError](err); ok {
+		return httpapi.Conflict(
+			httpapi.CodeConflict,
+			fmt.Sprintf("Forge has no saved members for %s while airplane mode is on. Turn off airplane mode in Sync settings, then try again.", offlineErr.mention),
+			nil,
+		)
 	}
 	if _, ok := errors.AsType[*ghclient.MissingRouteError](err); ok {
 		return httpapi.BadRequest(httpapi.CodeBadRequest, "Team lookup needs a GitHub user credential for this organization. In config.toml, add a [[github_owner_tokens]] entry with this organization as owner, its GitHub hostname as host, and token_env or token_file. Restart Forge, then try again. Repository-only tokens are not used.", nil)
@@ -403,13 +413,10 @@ func (s *Handlers) ensureOrgTeamsCached(ctx context.Context, host, owner string,
 	if err != nil {
 		return err
 	}
-	if airplaneMode {
-		if syncedAt == nil {
-			return errAirplaneModeUncached
-		}
-		return nil
+	if airplaneMode && syncedAt == nil {
+		return &airplaneModeUncachedError{mention: "@" + owner}
 	}
-	if syncedAt != nil && now.Sub(*syncedAt) < GitHubTeamCacheTTL {
+	if airplaneMode || (syncedAt != nil && now.Sub(*syncedAt) < GitHubTeamCacheTTL) {
 		return nil
 	}
 	return s.syncWithGitHubTeamReader(
@@ -460,16 +467,16 @@ func (s *Handlers) ensureTeamMembersCached(ctx context.Context, host, owner, slu
 	if team == nil {
 		// Slug is not in the org's team index (e.g. mid-typing "@org/pa"); skip
 		// ListTeamMembers and return any org-level lookup error for direct callers.
+		if _, ok := errors.AsType[*airplaneModeUncachedError](orgErr); ok {
+			return nil, &airplaneModeUncachedError{mention: "@" + owner + "/" + slug}
+		}
 		return nil, orgErr
 	}
 	now := s.teamNow()
-	if airplaneMode {
-		if team.MembersSyncedAt == nil {
-			return nil, errAirplaneModeUncached
-		}
-		return s.Db.ListGitHubTeamMembers(ctx, host, owner, slug)
+	if airplaneMode && team.MembersSyncedAt == nil {
+		return nil, &airplaneModeUncachedError{mention: "@" + owner + "/" + slug}
 	}
-	if team.MembersSyncedAt != nil && now.Sub(*team.MembersSyncedAt) < GitHubTeamCacheTTL {
+	if airplaneMode || (team.MembersSyncedAt != nil && now.Sub(*team.MembersSyncedAt) < GitHubTeamCacheTTL) {
 		return s.Db.ListGitHubTeamMembers(ctx, host, owner, slug)
 	}
 	syncErr := s.syncWithGitHubTeamReader(
@@ -516,13 +523,10 @@ func (s *Handlers) ensureOrgMembersCached(ctx context.Context, host, owner strin
 	if err != nil {
 		return nil, err
 	}
-	if airplaneMode {
-		if syncedAt == nil {
-			return nil, errAirplaneModeUncached
-		}
-		return s.Db.ListGitHubOrgMembers(ctx, host, owner)
+	if airplaneMode && syncedAt == nil {
+		return nil, &airplaneModeUncachedError{mention: "@" + owner}
 	}
-	if syncedAt != nil && now.Sub(*syncedAt) < GitHubTeamCacheTTL {
+	if airplaneMode || (syncedAt != nil && now.Sub(*syncedAt) < GitHubTeamCacheTTL) {
 		return s.Db.ListGitHubOrgMembers(ctx, host, owner)
 	}
 	syncErr := s.syncWithGitHubTeamReader(

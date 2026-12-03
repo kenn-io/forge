@@ -84,20 +84,20 @@ Immediate merge, not a queue target
 ## Provider auto-merge
 - Forge chooses the executor before it sends anything: under the per-pull-request merge lock it
   reads the repository's `autoMergeAllowed` and the pull request's auto-merge state, as the write
-  credential. A repository that allows auto-merge, or a base branch with a merge queue, which takes
-  auto-merge regardless of that setting, gets only the provider's auto-merge (GitHub
+  credential. A repository that allows auto-merge gets only the provider's auto-merge (GitHub
   `enablePullRequestAutoMerge`), which outlives a Forge restart and shows on the provider. A
   refusal returns to the caller (`conflict`) and an unknown outcome returns
   `mutationOutcomeUnknown`; neither falls back to Forge's worker, because a worker beside an
   auto-merge the provider accepted would race it. A failed read also fails the request
-  (`internal/server/pullapi/deferred_merge.go::Handler.useProviderAutoMerge`).
+  (`internal/server/pullapi/deferred_merge.go::useProviderAutoMerge`).
 - Only GraphQL errors that prove nothing ran count as a refusal: `UNPROCESSABLE` (GitHub's answer
   for a merged pull request, observed live), `NOT_FOUND`, and `FORBIDDEN`. Any other error, or one
   without a type, may follow a mutation that ran, so it stays an unknown outcome
   (`platform/github/auto_merge.go::graphQLRefusal`).
-- Forge's worker runs when the provider has no auto-merge, neither the repository nor a merge queue
-  takes it, or the user consented to bypass rules, which auto-merge cannot do. A worker already
-  waiting keeps the merge without a provider read.
+- Forge's worker runs when the provider has no auto-merge, the repository disallows auto-merge
+  (including on a merge-queue branch, where GitHub rejects `enablePullRequestAutoMerge`), or the
+  user consented to bypass rules, which auto-merge cannot do. A worker already waiting keeps the
+  merge without a provider read.
 - Forge never turns auto-merge on for a pull request in any stack, native or branch-inferred:
   GitHub refuses it for stacked pull requests ("Auto-merge is not supported for stacked pull
   requests"), and with the native stack preview off Forge records a native stack as
@@ -149,9 +149,6 @@ Immediate merge, not a queue target
   leaving the queue do not touch it (maintainer decision; reasoning about when a cancel makes the
   merge impossible kept producing ordering bugs)
   (`internal/db/queries_merge_workspace_cleanups.go::scanObservedMergeWorkspaceCleanup`).
-- With the repository setting off, Forge relies on the stored merge queue state to decide whether a
-  queue takes auto-merge, and reads it first when none is stored, as the worker's rules check does
-  (`internal/server/pullapi/deferred_merge.go::Handler.useProviderAutoMerge`).
 - An immediate merge or enqueue replaces a kept deletion with its own choice before its post-merge
   sync, so merging without "delete workspace" keeps the workspace
   (`internal/server/pullapi/routes.go::Handler.mergePRWithBodyAdmitted`). The cleanup pass deletes

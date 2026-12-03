@@ -243,7 +243,7 @@ type MergeQueueMutator interface {
 // merge request.
 type AutoMergeState struct {
 	// RepositoryAllows reports that the repository lets auto-merge be
-	// enabled. A branch with a merge queue accepts it regardless.
+	// enabled.
 	RepositoryAllows bool
 	// MergeableNow reports that the provider would merge the merge request
 	// at once, so it refuses auto-merge for it.

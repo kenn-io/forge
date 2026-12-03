@@ -262,14 +262,7 @@ func (s *Handler) enqueueDeferredMerge(
 	// the stack-aware merge API. A
 	// branch-inferred stack counts: with the native stack preview off, Forge
 	// records a GitHub native stack as one.
-	useAutoMerge := false
-	if stack == nil {
-		useAutoMerge, err = s.useProviderAutoMerge(ctx, repo.ID, mr, autoMerge, body.BypassRules)
-		if err != nil {
-			return deferMergePRBody{}, err
-		}
-	}
-	if useAutoMerge && autoMerge != nil {
+	if stack == nil && useProviderAutoMerge(autoMerge, body.BypassRules) {
 		err := autoMerge.mutator.EnableAutoMerge(
 			ctx, platformRepoRefFromDB(repo.Repo), number,
 			body.CommitTitle, body.CommitMessage, body.Method, expectedHeadSHA,
@@ -369,30 +362,14 @@ func (s *Handler) readProviderAutoMerge(
 
 // useProviderAutoMerge reports whether the provider's auto-merge runs a new
 // deferred merge. Only Forge's worker merges over the rules, so bypass
-// consent keeps it. GitHub refuses auto-merge for a pull request it could
-// merge now, so the worker waits for those checks. A branch with a merge
-// queue takes auto-merge even where the repository setting is off, and
-// enqueues once the checks pass.
-func (s *Handler) useProviderAutoMerge(
-	ctx context.Context, repoID int64, mr *db.MergeRequest, autoMerge *providerAutoMerge, bypassRules bool,
-) (bool, error) {
-	if autoMerge == nil || bypassRules || autoMerge.state.MergeableNow {
-		return false, nil
-	}
-	if autoMerge.state.RepositoryAllows {
-		return true, nil
-	}
-	queue, err := s.db.GetMergeQueueState(ctx, repoID, mr.Number)
-	if err == nil && queue == nil {
-		// Forge has not read this pull request's queue state yet, as in
-		// deferredMergeRules; the merge path relies on a stored read too.
-		s.syncer.RefreshPullRequestMergeQueueForRepository(ctx, repoID, mr.Number)
-		queue, err = s.db.GetMergeQueueState(ctx, repoID, mr.Number)
-	}
-	if err != nil {
-		return false, httpapi.Internal("load merge queue state failed")
-	}
-	return queue != nil && queue.Enabled && queue.BaseBranch == mr.BaseBranch, nil
+// consent keeps it. GitHub refuses auto-merge when the repository setting is
+// off (including on a branch with a merge queue) or for a pull request it
+// could merge now, so Forge's worker waits for those checks.
+func useProviderAutoMerge(autoMerge *providerAutoMerge, bypassRules bool) bool {
+	return autoMerge != nil &&
+		!bypassRules &&
+		!autoMerge.state.MergeableNow &&
+		autoMerge.state.RepositoryAllows
 }
 
 // recordProviderAutoMerge records auto-merge that is on and keeps the

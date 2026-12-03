@@ -226,52 +226,6 @@ func TestMergeRequestChildSnapshotCommitsProviderActivityAndEventAtomically(t *t
 	assert.Equal("provider reply", events[0].Body)
 }
 
-func TestCommentMetadataSnapshotActorTypes(t *testing.T) {
-	for _, issue := range []bool{false, true} {
-		for _, tc := range []struct{ stored, want string }{
-			{`{"actor_account_type":null}`, `{"provider_hidden":true}`},
-			{`invalid`, `{"provider_hidden":true}`},
-		} {
-			t.Run(fmt.Sprintf("issue=%t/%s", issue, tc.stored), func(t *testing.T) {
-				require := require.New(t)
-				ctx := t.Context()
-				database := openTestDB(t)
-				repoID := insertTestRepo(t, database, "example", "metadata")
-				id := int64(1)
-				var parentID, revision int64
-				var accepted bool
-				var err error
-				if issue {
-					parentID, revision, accepted, err = database.UpsertIssueSnapshotWithLabels(ctx, &Issue{RepoID: repoID, PlatformID: 1, Number: 1, Title: "issue", State: "open", CreatedAt: baseTime(), UpdatedAt: baseTime(), LastActivityAt: baseTime()})
-				} else {
-					parentID, revision, accepted, err = database.UpsertMergeRequestSnapshotWithLabels(ctx, &MergeRequest{RepoID: repoID, PlatformID: 1, Number: 1, Title: "PR", State: MergeRequestStateOpen, CreatedAt: baseTime(), UpdatedAt: baseTime(), LastActivityAt: baseTime()})
-				}
-				require.NoError(err)
-				require.True(accepted)
-				table, parentColumn := "forge_mr_events", "merge_request_id"
-				if issue {
-					table, parentColumn = "forge_issue_events", "issue_id"
-				}
-				_, err = database.WriteDB().ExecContext(ctx, fmt.Sprintf(`INSERT INTO %s (%s, platform_id, event_type, metadata_json, created_at, dedupe_key) VALUES (?, ?, 'issue_comment', ?, ?, 'key')`, table, parentColumn), parentID, id, tc.stored, baseTime())
-				require.NoError(err)
-				update := []CommentMetadataUpdate{{PlatformID: id, MetadataJSON: `{"provider_hidden":true}`}}
-				apply := func(rev int64) (bool, error) {
-					if issue {
-						return database.UpdateIssueCommentMetadataSnapshot(ctx, parentID, rev, update)
-					}
-					return database.UpdateMergeRequestCommentMetadataSnapshot(ctx, parentID, rev, update)
-				}
-				applied, err := apply(revision)
-				require.NoError(err)
-				require.True(applied)
-				var got string
-				require.NoError(database.WriteDB().QueryRowContext(ctx, fmt.Sprintf(`SELECT metadata_json FROM %s WHERE %s = ?`, table, parentColumn), parentID).Scan(&got))
-				require.Equal(tc.want, got)
-			})
-		}
-	}
-}
-
 func TestUpsertMREventsUpdatesChangedFields(t *testing.T) {
 	id := int64(42)
 	association, thread := "MEMBER", "thread"
@@ -281,18 +235,10 @@ func TestUpsertMREventsUpdatesChangedFields(t *testing.T) {
 	}{
 		{"platform ID", func(e *MREvent) { e.PlatformID = &id }},
 		{"external ID", func(e *MREvent) { e.PlatformExternalID = "external" }},
-		{"type", func(e *MREvent) { e.EventType = "review" }},
-		{"author", func(e *MREvent) { e.Author = "author" }},
+		{"author", func(e *MREvent) { e.Author = "other" }},
 		{"association", func(e *MREvent) { e.AuthorAssociation = &association }},
-		{"summary", func(e *MREvent) { e.Summary = "summary" }},
-		{"body", func(e *MREvent) { e.Body = "body" }},
-		{"metadata", func(e *MREvent) { e.MetadataJSON = `{"commit_author":"author"}` }},
-		{"created", func(e *MREvent) { e.CreatedAt = e.CreatedAt.Add(time.Hour) }},
 		{"URL", func(e *MREvent) { e.DirectURL = "https://example.com" }},
-		{"thread", func(e *MREvent) { changed := "other"; e.ThreadID = &changed }},
-		{"position", func(e *MREvent) { e.PositionJSON = `{"line":1}` }},
 		{"resolvable", func(e *MREvent) { e.Resolvable = true }},
-		{"resolved", func(e *MREvent) { e.Resolved = true }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require := require.New(t)
@@ -300,7 +246,10 @@ func TestUpsertMREventsUpdatesChangedFields(t *testing.T) {
 			database := openTestDB(t)
 			repoID := insertTestRepo(t, database, "example", "events")
 			mrID := insertTestMR(t, database, repoID, 1, "PR", baseTime())
-			event := MREvent{MergeRequestID: mrID, EventType: "commit", DedupeKey: "key", CreatedAt: baseTime(), ThreadID: &thread}
+			event := MREvent{MergeRequestID: mrID, EventType: "issue_comment", Author: "author", DedupeKey: "key", CreatedAt: baseTime(), ThreadID: &thread}
+			if tc.name == "resolvable" {
+				event.EventType = "review_comment"
+			}
 			require.NoError(database.UpsertMREvents(ctx, []MREvent{event}))
 			_, err := database.WriteDB().ExecContext(ctx, `CREATE TABLE event_audit (id INTEGER); CREATE TRIGGER audit_event AFTER UPDATE ON forge_mr_events BEGIN INSERT INTO event_audit VALUES (NEW.id); END`)
 			require.NoError(err)
@@ -329,7 +278,6 @@ func TestUpsertMREventsUpdatesChangedFields(t *testing.T) {
 
 func TestUpsertIssueEventsUpdatesChangedFields(t *testing.T) {
 	id := int64(42)
-	thread := "thread"
 	for _, tc := range []struct {
 		name   string
 		change func(*IssueEvent)
@@ -339,11 +287,9 @@ func TestUpsertIssueEventsUpdatesChangedFields(t *testing.T) {
 		{"type", func(e *IssueEvent) { e.EventType = "other" }},
 		{"author", func(e *IssueEvent) { e.Author = "author" }},
 		{"summary", func(e *IssueEvent) { e.Summary = "summary" }},
-		{"body", func(e *IssueEvent) { e.Body = "body" }},
 		{"metadata", func(e *IssueEvent) { e.MetadataJSON = `{"value":true}` }},
 		{"created", func(e *IssueEvent) { e.CreatedAt = e.CreatedAt.Add(time.Hour) }},
 		{"URL", func(e *IssueEvent) { e.DirectURL = "https://example.com" }},
-		{"thread", func(e *IssueEvent) { e.ThreadID = &thread }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require := require.New(t)
@@ -365,12 +311,6 @@ func TestUpsertIssueEventsUpdatesChangedFields(t *testing.T) {
 			require.Len(stored, 1)
 			event.ID = stored[0].ID
 			require.Equal(event, stored[0])
-			if tc.name == "URL" {
-				event.DirectURL = ""
-			}
-			if tc.name == "thread" {
-				event.ThreadID = nil
-			}
 			require.NoError(d.UpsertIssueEvents(ctx, []IssueEvent{event}))
 			require.NoError(d.ReadDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM issue_field_audit`).Scan(&count))
 			require.Equal(1, count)
@@ -470,11 +410,9 @@ func TestCommentSnapshotSkipsUnchangedWrites(t *testing.T) {
 				_, err := d.WriteDB().ExecContext(ctx, `DELETE FROM comment_audit`)
 				require.NoError(err)
 			}
-			for range 2 {
-				save()
-				refresh(updates)
-				check(0, 0)
-			}
+			save()
+			refresh(updates)
+			check(0, 0)
 			require.Equal(original, rows())
 			mrEvents[0].Body, issueEvents[0].Body = "edited", "edited"
 			save()

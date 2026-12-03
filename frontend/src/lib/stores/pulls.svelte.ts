@@ -315,7 +315,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
   let searchQuery = $state<string | undefined>(undefined);
   let selectedPR = $state<PullSelection | null>(null);
   type NavigationPress = { step: 1 | -1; done: (() => void) | undefined };
-  type PendingNavigation = { version: number; filters: string; presses: NavigationPress[] };
+  type PendingNavigation = { version: number; current: () => boolean; presses: NavigationPress[] };
   let pendingNavigation: PendingNavigation | undefined;
   let listedVersion: number | undefined; // The selection that a later page may have dropped.
   let activeListParams: PullsParams | undefined;
@@ -539,7 +539,9 @@ export function createPullsStore(opts: PullsStoreOptions) {
   /** False once the selection or the list filters change under a pending move. */
   function navigationGuard(pending: PendingNavigation): () => boolean {
     const key = () => filtersKey(listQuery(activeListParams));
-    return () => selectedPR !== null && selectionVersion === pending.version && key() === pending.filters;
+    const filters = key();
+    return () =>
+      pendingNavigation === pending && selectedPR !== null && selectionVersion === pending.version && key() === filters;
   }
 
   function filtersKey({ limit: _limit, offset: _offset, ...filters }: PullsParams): string {
@@ -585,32 +587,8 @@ export function createPullsStore(opts: PullsStoreOptions) {
   /** Rereads shown repository groups at their loaded length after a new list page. */
   function refreshRepoGroups() {
     return Effect.suspend(() => {
-      const groups = getGroupByRepo() ? [...repoReads.values()] : [];
-      return Effect.forEach(
-        groups,
-        ({ rows }) =>
-          Effect.gen(function* () {
-            const member = rows[0];
-            if (!member) return;
-            const selection = selectedPR;
-            const keepSelected = selection !== null && rows.some((row) => pullMatchesSelection(row, selection));
-            yield* readRepoGroup(member, 0);
-            let group = repoReads.get(pullRepoKey(member));
-            while (
-              keepSelected &&
-              selectedPR === selection &&
-              group &&
-              !group.complete &&
-              !group.rows.some((row) => pullMatchesSelection(row, selection))
-            ) {
-              const previous = group;
-              yield* readRepoGroup(member);
-              group = repoReads.get(pullRepoKey(member));
-              if (group === previous) break;
-            }
-          }),
-        { discard: true },
-      );
+      const members = getGroupByRepo() ? [...repoReads.values()].flatMap(({ rows }) => rows.slice(0, 1)) : [];
+      return Effect.forEach(members, (member) => readRepoGroup(member, 0), { discard: true });
     });
   }
 
@@ -620,14 +598,14 @@ export function createPullsStore(opts: PullsStoreOptions) {
         const { limit: _limit, ...params } = activeListParams;
         activeListParams = params;
       }
-      // Doubling keeps the rows reread for a deep pull proportional to its position.
-      paging.loadMore(listCapped, paging.getLimit());
+      paging.loadMore(listCapped);
       yield* loadPullsEffect();
     });
   }
 
   function drainNavigation(pending: PendingNavigation) {
     const current = navigationGuard(pending);
+    pending.current = current;
     return Effect.gen(function* () {
       // Presses made while rows load join this array and are handled here in order.
       for (const { step, done } of pending.presses) {
@@ -671,12 +649,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
   }
 
   function moveSelection(step: 1 | -1, done?: () => void): void {
-    const filters = filtersKey(listQuery(activeListParams));
-    if (
-      pendingNavigation?.version === selectionVersion &&
-      pendingNavigation.filters === filters &&
-      selectedPR !== null
-    ) {
+    if (pendingNavigation?.current()) {
       pendingNavigation.presses.push({ step, done });
       return;
     }
@@ -685,7 +658,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
       done?.();
       return;
     }
-    pendingNavigation = { version: selectionVersion, filters, presses: [{ step, done }] };
+    pendingNavigation = { version: selectionVersion, current: () => false, presses: [{ step, done }] };
     runtime.runCommand(drainNavigation(pendingNavigation), {
       operation: "load pull requests for navigation",
       safeContext: {},

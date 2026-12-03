@@ -98,9 +98,6 @@ type EventClient struct {
 	connectionKnown bool
 	// outage is the pending outage report, armed when the stream drops.
 	outage *pendingOutage
-	// dropped records a stream drop since the connection was last reported,
-	// so the reconnect reports connected again even when no outage was.
-	dropped bool
 }
 
 type pendingOutage struct {
@@ -308,9 +305,10 @@ func (c *EventClient) consumeFrame(
 // resynchronize refreshes provider state before the connection is reported.
 // A resync on a stream that never dropped leaves the connection reported
 // healthy: the refresh broadcasts data_changed, which updates open views
-// without a hub banner. The first resync after a drop reports connected even
-// when no outage was reported, so a tab whose read failed during the drop
-// clears its banner at once.
+// without a hub banner. A resync that cancels a pending outage report means
+// the stream dropped and came back within the grace period; it reports
+// connected again, so a tab whose read failed during the drop clears its
+// banner at once.
 func (c *EventClient) resynchronize(ctx context.Context) error {
 	if c.onResync != nil {
 		if err := c.onResync(ctx); err != nil {
@@ -319,9 +317,9 @@ func (c *EventClient) resynchronize(ctx context.Context) error {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	pending := c.outage != nil
 	c.cancelOutageLocked()
-	if c.dropped {
-		c.dropped = false
+	if pending {
 		c.reportLocked(true)
 		return nil
 	}
@@ -334,7 +332,6 @@ func (c *EventClient) resynchronize(ctx context.Context) error {
 func (c *EventClient) noteDrop() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.dropped = true
 	if c.outage != nil || (c.connectionKnown && !c.connected) {
 		return
 	}

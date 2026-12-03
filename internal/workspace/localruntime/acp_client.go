@@ -87,15 +87,13 @@ func (a *ACP) SessionUpdate(_ context.Context, params acpsdk.SessionNotification
 		// Only the call itself carries agy's MCP marker with the launch title,
 		// so updates never mark an agy launch.
 		subagent := lineage.subagent || antigravitySubagentLaunch(call.Title, string(call.Kind), call.Meta, call.RawInput)
-		message := ACPMessage{
+		a.insertMessageLocked(len(a.state.Messages), ACPMessage{
 			Role: "tool", Turn: turn, Text: call.Title, ToolCallID: string(call.ToolCallId), Status: status,
 			Subagent: subagent, ParentToolCallID: lineage.parent, Kind: string(call.Kind),
 			ToolContent: applyTerminalMeta(acpToolContent(call.Content), call.Meta), Locations: acpToolLocations(call.Locations),
 			RawInput: acpRawJSON(call.RawInput), RawOutput: acpRawJSON(call.RawOutput),
 			CreatedAt: time.Now().UTC().Format(time.RFC3339),
-		}
-		applyAntigravityCommand(&message, nil, call.RawInput, call.RawOutput)
-		a.insertMessageLocked(len(a.state.Messages), message)
+		})
 		a.refreshBlockedLocked()
 	case u.ToolCallUpdate != nil:
 		a.releaseHeldTextLocked()
@@ -276,7 +274,6 @@ func (a *ACP) updateToolLocked(update *acpsdk.SessionToolCallUpdate) {
 		if item.Role != "tool" || item.ToolCallID != string(update.ToolCallId) {
 			continue
 		}
-		previous := item.ToolContent
 		if update.Title != nil && *update.Title != "" {
 			item.Text = *update.Title
 		}
@@ -298,19 +295,6 @@ func (a *ACP) updateToolLocked(update *acpsdk.SessionToolCallUpdate) {
 		}
 		if update.RawOutput != nil {
 			item.RawOutput = acpRawJSON(update.RawOutput)
-		}
-		// agy splits a command across updates, and a new title or content
-		// collection would hide what its raw fields showed, so the command is
-		// read again from every raw field the chat holds.
-		if update.Title != nil || update.Content != nil || update.RawInput != nil || update.RawOutput != nil {
-			input, output := update.RawInput, update.RawOutput
-			if input == nil {
-				input = storedRawJSON(item.RawInput)
-			}
-			if output == nil {
-				output = storedRawJSON(item.RawOutput)
-			}
-			applyAntigravityCommand(item, previous, input, output)
 		}
 		// Updates may omit the markers; never clear them once seen.
 		lineage := toolCallLineage(update.Meta, update.RawInput)

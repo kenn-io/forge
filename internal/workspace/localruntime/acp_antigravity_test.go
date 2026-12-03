@@ -5,7 +5,6 @@ import (
 
 	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 func acpToolMessages(t *testing.T, agent *ACP) map[string]ACPMessage {
@@ -70,97 +69,6 @@ func TestACPAntigravityUpdateStepsBecomePlan(t *testing.T) {
 	state = publishedACPState(t, agent)
 	assert.Equal(t, []ACPPlanEntry{{Content: "Ship", Priority: "medium", Status: "pending"}}, state.Plan)
 	assert.Empty(t, state.Messages)
-}
-
-// An agy command shows its command line, output, and exit code like any
-// other agent's shell command.
-func TestACPAntigravityCommandShowsAsShellCommand(t *testing.T) {
-	agent := newDetachedACP(t)
-	acpUpdate(t, agent, acpsdk.SessionUpdate{ToolCall: &acpsdk.SessionUpdateToolCall{
-		ToolCallId: "cmd-1", Title: "run_command", Kind: acpsdk.ToolKindExecute, Status: acpsdk.ToolCallStatusInProgress,
-		RawInput: map[string]any{"CommandLine": "cat notes.txt", "Cwd": "/work"},
-	}})
-	tool := acpToolMessages(t, agent)["cmd-1"]
-	assert.Equal(t, "cat notes.txt", tool.Text)
-	assert.Equal(t, "execute", tool.Kind)
-	assert.Empty(t, tool.ToolContent, "a running command has no output yet")
-
-	completed := acpsdk.ToolCallStatusCompleted
-	acpUpdate(t, agent, acpsdk.SessionUpdate{ToolCallUpdate: &acpsdk.SessionToolCallUpdate{
-		ToolCallId: "cmd-1", Status: &completed,
-		RawOutput: map[string]any{"commandLine": "cat notes.txt", "workingDir": "/work", "exitCode": float64(0), "combinedOutput": "hello\n"},
-	}})
-	tool = acpToolMessages(t, agent)["cmd-1"]
-	assert.Equal(t, "cat notes.txt", tool.Text)
-	require.Equal(t, []ACPToolContent{{Type: "terminal", TerminalID: "cmd-1", Output: "hello\n", ExitCode: new(0)}}, tool.ToolContent)
-
-	// A later title or content update does not hide the command or its output.
-	title := "run_command"
-	acpUpdate(t, agent, acpsdk.SessionUpdate{ToolCallUpdate: &acpsdk.SessionToolCallUpdate{
-		ToolCallId: "cmd-1", Title: &title,
-		Content: []acpsdk.ToolCallContent{acpsdk.ToolContent(acpsdk.TextBlock("done"))},
-	}})
-	tool = acpToolMessages(t, agent)["cmd-1"]
-	assert.Equal(t, "cat notes.txt", tool.Text)
-	assert.Equal(t, []ACPToolContent{
-		{Type: "content", Content: &ACPContent{Type: "text", Text: "done"}},
-		{Type: "terminal", TerminalID: "cmd-1", Output: "hello\n", ExitCode: new(0)},
-	}, tool.ToolContent)
-}
-
-// agy may name the command only when the call starts and report the exit
-// code alone when it ends.
-func TestACPAntigravityCommandAcrossSplitUpdates(t *testing.T) {
-	agent := newDetachedACP(t)
-	acpUpdate(t, agent, acpsdk.SessionUpdate{ToolCall: &acpsdk.SessionUpdateToolCall{
-		ToolCallId: "cmd-1", Title: "Run command", Status: acpsdk.ToolCallStatusInProgress,
-		RawInput: map[string]any{"command": "test -f missing.txt", "cwd": "/work"},
-	}})
-	acpUpdate(t, agent, acpsdk.SessionUpdate{ToolCallUpdate: &acpsdk.SessionToolCallUpdate{
-		ToolCallId: "cmd-1", RawOutput: map[string]any{"combined_output": "checking\n"},
-	}})
-	failed := acpsdk.ToolCallStatusFailed
-	acpUpdate(t, agent, acpsdk.SessionUpdate{ToolCallUpdate: &acpsdk.SessionToolCallUpdate{
-		ToolCallId: "cmd-1", Status: &failed, RawOutput: map[string]any{"exit_code": float64(1)},
-	}})
-	acpUpdate(t, agent, acpsdk.SessionUpdate{ToolCallUpdate: &acpsdk.SessionToolCallUpdate{
-		ToolCallId: "cmd-1", Content: []acpsdk.ToolCallContent{acpsdk.ToolContent(acpsdk.TextBlock("not found"))},
-	}})
-	tool := acpToolMessages(t, agent)["cmd-1"]
-	assert.Equal(t, "test -f missing.txt", tool.Text)
-	assert.Equal(t, []ACPToolContent{
-		{Type: "content", Content: &ACPContent{Type: "text", Text: "not found"}},
-		{Type: "terminal", TerminalID: "cmd-1", Output: "checking\n", ExitCode: new(1)},
-	}, tool.ToolContent, "a later content update keeps the output already shown")
-}
-
-func TestACPAntigravityCommandAliases(t *testing.T) {
-	for name, fields := range map[string]struct{ input, output map[string]any }{
-		"snake case": {
-			input:  map[string]any{"command_line": "test -f missing.txt", "working_dir": "/work"},
-			output: map[string]any{"combined_output": "", "exit_code": float64(1)},
-		},
-		"command beside cwd": {
-			input:  map[string]any{"command": "test -f missing.txt", "cwd": "/work"},
-			output: map[string]any{"exit_code": float64(1)},
-		},
-		"output only": {
-			output: map[string]any{"command_line": "test -f missing.txt", "working_dir": "/work", "combined_output": "", "exit_code": float64(1)},
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			agent := newDetachedACP(t)
-			call := &acpsdk.SessionUpdateToolCall{ToolCallId: "cmd-1", Title: "Run command", Status: acpsdk.ToolCallStatusCompleted, RawOutput: fields.output}
-			if fields.input != nil {
-				call.RawInput = fields.input
-			}
-			acpUpdate(t, agent, acpsdk.SessionUpdate{ToolCall: call})
-			tool := acpToolMessages(t, agent)["cmd-1"]
-			assert.Equal(t, "test -f missing.txt", tool.Text)
-			assert.Equal(t, "execute", tool.Kind, "a native command line makes a call without a kind a command")
-			assert.Equal(t, []ACPToolContent{{Type: "terminal", TerminalID: "cmd-1", ExitCode: new(1)}}, tool.ToolContent)
-		})
-	}
 }
 
 func TestACPAntigravityMarksSubagentLaunches(t *testing.T) {

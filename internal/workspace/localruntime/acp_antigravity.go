@@ -1,7 +1,6 @@
 package localruntime
 
 import (
-	"encoding/json/v2"
 	"slices"
 	"strings"
 
@@ -67,101 +66,6 @@ func (a *ACP) antigravityStepsLocked(u acpsdk.SessionUpdate) (consumed, changed 
 	}
 	a.state.Plan = plan
 	return true, true
-}
-
-// applyAntigravityCommand shows an agy command like any other shell command:
-// the command line becomes the execute row's title, and the combined output
-// and exit code become its terminal output. agy names the command
-// CommandLine, command_line, or commandLine, or command beside a working
-// directory; output reports it again when input is gone. A report may carry
-// only the exit code, so the terminal row in previous, the content before an
-// update replaced it, keeps the output already shown.
-func applyAntigravityCommand(item *ACPMessage, previous []ACPToolContent, rawInput, rawOutput any) {
-	input, _ := rawInput.(map[string]any)
-	output, _ := rawOutput.(map[string]any)
-	command := antigravityCommandLine(input, output)
-	if command != "" && (item.Kind == "" || item.Kind == string(acpsdk.ToolKindExecute)) {
-		item.Kind = string(acpsdk.ToolKindExecute)
-		item.Text = command
-	}
-	text, hasText := output["combinedOutput"].(string)
-	if !hasText {
-		text, hasText = output["combined_output"].(string)
-	}
-	code, hasCode := firstNumber(output, "exitCode", "exit_code")
-	// Other agents report exit codes too; only agy's command line or combined
-	// output marks one as agy's.
-	if command == "" && !hasText {
-		return
-	}
-	own := func(c ACPToolContent) bool { return c.Type == "terminal" && c.TerminalID == item.ToolCallID }
-	index := slices.IndexFunc(item.ToolContent, own)
-	if index < 0 {
-		terminal, kept := ACPToolContent{Type: "terminal", TerminalID: item.ToolCallID}, false
-		for _, content := range previous {
-			if own(content) {
-				terminal, kept = content, true
-				break
-			}
-		}
-		if !kept && !hasText && !hasCode {
-			return
-		}
-		item.ToolContent = append(item.ToolContent, terminal)
-		index = len(item.ToolContent) - 1
-	}
-	terminal := &item.ToolContent[index]
-	if hasText {
-		// Each report carries the whole output so far.
-		terminal.Output = text
-	}
-	if hasCode {
-		value := int(code)
-		terminal.ExitCode = &value
-	}
-}
-
-func antigravityCommandLine(input, output map[string]any) string {
-	if command, ok := firstString(input, "CommandLine", "command_line", "commandLine"); ok {
-		return command
-	}
-	// Claude's Bash input also names a command, but never a working directory.
-	if _, cwd := firstString(input, "Cwd", "WorkingDirectory", "working_dir", "workingDir", "cwd"); cwd {
-		if command, ok := firstString(input, "command"); ok {
-			return command
-		}
-	}
-	command, _ := firstString(output, "commandLine", "command_line")
-	return command
-}
-
-// firstString returns the first of keys that holds a non-blank string,
-// trimmed.
-func firstString(fields map[string]any, keys ...string) (string, bool) {
-	for _, key := range keys {
-		if value, _ := fields[key].(string); strings.TrimSpace(value) != "" {
-			return strings.TrimSpace(value), true
-		}
-	}
-	return "", false
-}
-
-func firstNumber(fields map[string]any, keys ...string) (float64, bool) {
-	for _, key := range keys {
-		if value, ok := fields[key].(float64); ok {
-			return value, true
-		}
-	}
-	return 0, false
-}
-
-// storedRawJSON decodes raw tool input or output the chat already holds.
-func storedRawJSON(text string) any {
-	var value any
-	if text == "" || json.Unmarshal([]byte(text), &value) != nil {
-		return nil
-	}
-	return value
 }
 
 var antigravitySubagentTitles = []string{

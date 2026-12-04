@@ -571,7 +571,6 @@ func TestStoreIdlePromptDoesNotFinishAnUnpromptedSession(t *testing.T) {
 }
 
 func TestStoreConcurrentEventCannotOverwriteStopPendingWork(t *testing.T) {
-	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		store := NewStore(t.TempDir())
 		workspace := t.TempDir()

@@ -141,7 +141,7 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 	defer func() { <-s.reportLock }()
 	cwd, err := canonicalWorkspacePath(hook.CWD)
 	if err == nil {
-		if root, gitErr := (gitcmd.Runner{Env: os.Environ(), StripEnv: true, DisableSafeDirectoryForward: true}).Output(ctx, cwd, "rev-parse", "--show-toplevel"); gitErr == nil {
+		if root, gitErr := gitcmd.New().Output(ctx, cwd, "rev-parse", "--show-toplevel"); gitErr == nil {
 			if resolved, resolveErr := canonicalWorkspacePath(strings.TrimSpace(string(root))); resolveErr == nil {
 				cwd = resolved
 			}

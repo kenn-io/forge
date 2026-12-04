@@ -320,6 +320,12 @@ func (c *notificationCursor) next(page platformgithub.NotificationPage) bool {
 		c.page--
 		return c.page > 0
 	}
+	if !page.HasNext && c.before != nil && c.page > 1 {
+		// Recover entries that shifted onto earlier pages during forward paging.
+		c.page--
+		c.descending = true
+		return true
+	}
 	c.page++
 	return page.HasNext
 }

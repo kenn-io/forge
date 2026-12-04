@@ -7032,6 +7032,21 @@ func TestLongRateWaitAndDrainEligibility(t *testing.T) {
 	})
 }
 
+func TestLongRateWaitUsesBackoffSnapshot(t *testing.T) {
+	d := openTestDB(t)
+	tracker := NewPlatformRateTracker(d, "gitlab", "limited.example.com", "host", "rest")
+	tracker.UpdateFromRate(Rate{Limit: 100, Remaining: 100, Reset: time.Now().Add(time.Hour)})
+	backoff, wait := tracker.ShouldBackoff()
+	require.False(t, backoff)
+	assert.Zero(t, wait)
+
+	tracker.UpdateFromRate(Rate{Limit: 100, Remaining: 0, Reset: time.Now().Add(time.Hour)})
+	assert.False(t, shouldSkipLongRateWait(backoff, wait, tracker))
+
+	backoff, wait = tracker.ShouldBackoff()
+	assert.True(t, shouldSkipLongRateWait(backoff, wait, tracker))
+}
+
 func (c *trackingClient) ListOpenPullRequests(
 	_ context.Context, _, _ string,
 ) ([]*gh.PullRequest, error) {

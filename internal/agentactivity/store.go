@@ -133,7 +133,11 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 	}
 
 	state, remove, ok := stateForHook(*hook)
-	s.reportLock <- struct{}{}
+	select {
+	case s.reportLock <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 	defer func() { <-s.reportLock }()
 	cwd, err := canonicalWorkspacePath(hook.CWD)
 	if err == nil {
@@ -142,6 +146,9 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 				cwd = resolved
 			}
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if err == nil {
 		hook.CWD = cwd

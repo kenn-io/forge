@@ -2772,7 +2772,7 @@ func seedNotificationRepos(t *testing.T, d *db.DB) []RepoRef {
 func notificationTestPage(opts NotificationListOptions, threads []NotificationThread) ([]NotificationThread, bool) {
 	threads = slices.DeleteFunc(slices.Clone(threads), func(thread NotificationThread) bool {
 		return (opts.Before != nil && !thread.UpdatedAt.Before(*opts.Before)) ||
-			(opts.Since != nil && thread.UpdatedAt.Before(*opts.Since))
+			(opts.Since != nil && !thread.UpdatedAt.After(*opts.Since))
 	})
 	first := (opts.Page - 1) * 50
 	if first >= len(threads) {
@@ -2780,6 +2780,19 @@ func notificationTestPage(opts NotificationListOptions, threads []NotificationTh
 	}
 	last := min(first+50, len(threads))
 	return threads[first:last], last < len(threads)
+}
+
+func TestNotificationTestPageExcludesSinceBoundary(t *testing.T) {
+	since := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
+	threads := []NotificationThread{
+		{ID: "after", UpdatedAt: since.Add(time.Second)},
+		{ID: "equal", UpdatedAt: since},
+		{ID: "before", UpdatedAt: since.Add(-time.Second)},
+	}
+	page, more := notificationTestPage(NotificationListOptions{Since: &since, Page: 1}, threads)
+	require.False(t, more)
+	require.Len(t, page, 1)
+	assert.Equal(t, "after", page[0].ID)
 }
 
 func TestSyncNotificationsGrowingListsReachActivity(t *testing.T) {

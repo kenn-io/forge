@@ -249,3 +249,28 @@ func TestListNotificationPageUsesBefore(t *testing.T) {
 	require.Len(requests, 1)
 	assert.Equal("2026-05-01T10:00:00Z", requests[0].URL.Query().Get("before"))
 }
+
+func TestListNotificationsUsesBefore(t *testing.T) {
+	var paths []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		assert.Equal(t, "2026-05-01T10:00:00Z", r.URL.Query().Get("before"))
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	defer server.Close()
+	httpClient := server.Client()
+	client, err := github.NewClient(github.ClientConfig{
+		Read: httpClient, Write: httpClient, Notifications: httpClient, Clock: time.Now,
+		APIBase: server.URL + "/api/v3/", UploadBase: server.URL + "/api/uploads/",
+	})
+	require.NoError(t, err)
+	before := time.Date(2026, 5, 1, 12, 0, 0, 0, time.FixedZone("test", 2*60*60))
+	for _, opts := range []platform.NotificationListOptions{
+		{Before: &before},
+		{Before: &before, RepoOwner: "team-a", RepoName: "project-a"},
+	} {
+		_, _, err = client.ListNotifications(t.Context(), opts)
+		require.NoError(t, err)
+	}
+	assert.Equal(t, []string{"/api/v3/notifications", "/api/v3/repos/team-a/project-a/notifications"}, paths)
+}

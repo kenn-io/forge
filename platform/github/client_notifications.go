@@ -23,6 +23,9 @@ func (c *Client) ListNotifications(ctx context.Context, opts platform.Notificati
 	if opts.Since != nil {
 		ghOpts.Since = opts.Since.UTC()
 	}
+	if opts.Before != nil {
+		ghOpts.Before = opts.Before.UTC()
+	}
 	var notifications []*gh.Notification
 	var resp *gh.Response
 	var err error

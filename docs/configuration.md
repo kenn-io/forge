@@ -553,8 +553,8 @@ choice.
 The shared choice can also name an embedding server and the apps allowed to
 send text there. When it lists `kenn-forge` and Forge has no embeddings
 configuration, the Forge that syncs providers embeds through that server at its
-next launch, ahead of the built-in server, and rebuilds its index for the
-server's model. Forge sends `input_type` (`document` or `query`) with each
+next launch, ahead of the built-in server, and rebuilds its index whenever the
+server or its model changes. Forge sends `input_type` (`document` or `query`) with each
 request, so the server must accept that field. An unreadable server choice is
 skipped.
 

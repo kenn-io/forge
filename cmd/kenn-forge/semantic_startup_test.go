@@ -81,6 +81,22 @@ func TestSemanticStartup(t *testing.T) {
 		assert.Equal(t, "org-model", named.LastModel())
 		assert.Equal(t, "document", named.LastInputType())
 	})
+	t.Run("switch between named servers with one model", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
+		dataDir := t.TempDir()
+		for range 2 {
+			named := embedfake.New(t, "cache")
+			recipe := named.Embedder("org-model")
+			require.NoError(t, embedlocal.RecordServer(embedlocal.Server{URL: recipe.BaseURL, Model: recipe.Model, Dimensions: recipe.Dims, Apps: []string{sharedServerApp}}))
+			indexer, err := openSemanticSearch(t.Context(), &config.Config{DataDir: dataDir, SyncInterval: "1h"}, database, localEmbeddingDeps{})
+			require.NoError(t, err)
+			require.NoError(t, indexer.Refresh(t.Context()))
+			require.NoError(t, indexer.Close())
+			assert.Contains(t, named.Inputs(), "Cache is slow")
+		}
+	})
 	t.Run("named server for other apps", func(t *testing.T) {
 		home := t.TempDir()
 		t.Setenv("HOME", home)

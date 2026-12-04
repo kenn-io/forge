@@ -325,7 +325,7 @@ func (c *notificationCursor) next(page platformgithub.NotificationPage) bool {
 }
 
 // Bound the remaining pages with the same server clock used by the watermark.
-func (scan *notificationScan) startPage(page platformgithub.NotificationPage, since *time.Time) *time.Time {
+func (scan *notificationScan) startPage(page platformgithub.NotificationPage, since *time.Time, attemptStartedAt time.Time) *time.Time {
 	scan.lastModified = page.LastModified
 	scan.syncedAt = page.ServerTime
 	scan.started = true
@@ -338,7 +338,7 @@ func (scan *notificationScan) startPage(page platformgithub.NotificationPage, si
 		}
 	}
 	scan.participatingCursor.before, scan.generalCursor.before = bound, bound
-	return correctedNotificationSince(since, scan.startedAt, scan.syncedAt)
+	return correctedNotificationSince(since, attemptStartedAt, scan.syncedAt)
 }
 
 func (s *Syncer) syncNotificationsForIdentity(
@@ -466,7 +466,7 @@ func (s *Syncer) syncNotificationsForIdentity(
 			}
 		}
 		if !scan.started {
-			if value := scan.startPage(page, since); value != nil {
+			if value := scan.startPage(page, since, startedAt); value != nil {
 				since, scan.since = value, value
 				continue
 			}

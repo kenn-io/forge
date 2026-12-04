@@ -4736,6 +4736,48 @@ func TestSyncNotificationsReadsNewThreadWhenLocalClockIsFast(t *testing.T) {
 	}
 }
 
+func TestSyncNotificationsCorrectsClockAfterFailedFirstPage(t *testing.T) {
+	require := require.New(t)
+	d := openTestDB(t)
+	repos := seedNotificationRepos(t, d)[:1]
+	started := time.Now().UTC().Truncate(time.Second)
+	previous := started.Add(-time.Minute)
+	require.NoError(d.UpdateNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", "widget", previous, &previous))
+	serverTime := started.Add(10 * time.Minute)
+	updated := started.Add(-10 * time.Minute)
+	failed := false
+	var requests []NotificationListOptions
+	client := &conditionalNotificationClient{mockClient: &mockClient{}, listNotificationPageFn: func(_ context.Context, opts NotificationListOptions, _ string) (platformgithub.NotificationPage, error) {
+		requests = append(requests, opts)
+		if !failed {
+			failed = true
+			return platformgithub.NotificationPage{}, errors.New("first page failed")
+		}
+		page := platformgithub.NotificationPage{ServerTime: serverTime}
+		if !opts.Participating && opts.Since != nil && updated.After(*opts.Since) {
+			number := 7
+			page.Threads = []NotificationThread{{ID: "target", RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest", ItemNumber: &number, ItemType: "pr", Reason: "mention", UpdatedAt: updated}}
+		}
+		return page, nil
+	}}
+	syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, repos, time.Minute, nil, nil)
+	bucket, err := syncer.bucketKeyForRepo(repos[0], true)
+	require.NoError(err)
+	provider, ok := syncer.notificationClientForHost("github", "github.com")
+	require.True(ok)
+	run := func(at time.Time) error {
+		return syncer.syncNotificationsForIdentity(t.Context(), platform.KindGitHub, "github.com", provider, bucket, repos, at)
+	}
+	require.ErrorContains(run(started), "first page failed")
+	require.NoError(run(started.Add(20 * time.Minute)))
+	require.True(requests[len(requests)-1].Since.Before(updated))
+	require.Len(syncActivityItems(t, d, "notification"), 1)
+	watermark, err := d.GetNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", "widget")
+	require.NoError(err)
+	require.True(watermark.LastSuccessfulSyncAt.Equal(serverTime))
+	require.Equal(&previous, watermark.LastFullSyncAt)
+}
+
 func TestCorrectedNotificationSince(t *testing.T) {
 	serverTime := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
 	behind := serverTime.Add(-time.Minute)

@@ -79,6 +79,7 @@ func TestSemanticStartup(t *testing.T) {
 		require.NoError(t, indexer.Refresh(t.Context()))
 		assert.Contains(t, named.Inputs(), "Cache is slow")
 		assert.Equal(t, "org-model", named.LastModel())
+		assert.Equal(t, "document", named.LastInputType())
 	})
 	t.Run("named server for other apps", func(t *testing.T) {
 		home := t.TempDir()

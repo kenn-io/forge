@@ -28,7 +28,7 @@ func openSemanticSearch(ctx context.Context, cfg *config.Config, database *db.DB
 			slog.Warn("read shared embedding server", "err", err)
 		}
 		if listed {
-			recipe = embedconfig.Embedder{BaseURL: named.URL, Model: named.Model, Dims: named.Dimensions}
+			recipe = embedconfig.Embedder{BaseURL: named.URL, Model: named.Model, Dims: named.Dimensions, InputTypeMode: string(embedconfig.InputTypeRetrieval)}
 		} else {
 			recorded, err := embedlocal.ChoiceRecorded()
 			if err != nil {

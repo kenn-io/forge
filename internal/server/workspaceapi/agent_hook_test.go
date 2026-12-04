@@ -52,6 +52,11 @@ func TestAgentHookCheckoutOwnership(t *testing.T) {
 				WorkspaceID: "workspace", SessionKey: "terminal", TargetKey: "worker",
 				Label: "Worker", Kind: "agent", Scope: "session", TmuxSession: "forge-terminal",
 			}))
+			if tc.conversation {
+				imported, err := database.ImportWorkspaceRuntimeConversation(ctx, "terminal", "claude", "previous")
+				require.NoError(t, err)
+				require.True(t, imported)
+			}
 			activity := agentactivity.NewStore(t.TempDir())
 			handler := New(Deps{DB: database, AgentActivity: activity})
 			send := func(event, reason string) {

@@ -530,8 +530,18 @@ func (h *Handler) restoreStoredRuntimeSession(ctx context.Context, listed db.Wor
 	}
 	session := rows[i]
 	// ACP owners keep running without daemon attachments. Restore only when
-	// this workspace is opened, and retain its row until then.
+	// this workspace is opened, and retain its row until then. If the chat was
+	// already attached or exited before background recovery reached it, finish
+	// recovery instead of re-arming the pending flag (which would block exit
+	// cleanup for unsupervised chats).
 	if session.Kind == string(localruntime.LaunchTargetACP) {
+		attached := slices.ContainsFunc(h.runtime.ListSessions(session.WorkspaceID), func(info localruntime.SessionInfo) bool {
+			return info.Key == session.SessionKey
+		})
+		if attached || h.runtime.Exited(session.SessionKey) {
+			h.finishChatRestore(session)
+			return nil
+		}
 		h.setRuntimeRecoveryPending(session.SessionKey, true)
 		return nil
 	}

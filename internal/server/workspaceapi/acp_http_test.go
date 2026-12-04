@@ -697,6 +697,79 @@ func TestWorkspaceChatRestoreHandlesAnExitTheHookSkipped(t *testing.T) {
 	assert.Len(t, f.storedChats(), 1)
 }
 
+func TestStartupRecoveryFinishesAttachedAndExitedChatsWithoutBlockingCleanup(t *testing.T) {
+	t.Run("attached unsupervised chat cleans up on exit", func(t *testing.T) {
+		f := newChatFixture(t, localruntime.Options{})
+		f.save(false)
+		owner := newChatOwner("generation-1")
+		f.serve(owner)
+
+		// User opens the chat before background startup recovery reaches it.
+		status, data := f.do(http.MethodGet, chatKey+"/chat", "")
+		require.Equal(t, http.StatusOK, status, string(data))
+		require.False(t, f.recoveryPending())
+
+		stored := f.storedChats()
+		require.Len(t, stored, 1)
+		require.NoError(t, f.handler.restoreStoredRuntimeSession(t.Context(), stored[0], false))
+		assert.False(t, f.recoveryPending(), "startup recovery must not re-arm pending recovery on an already attached chat")
+
+		f.stop(owner)
+		require.Eventually(t, func() bool { return len(f.storedChats()) == 0 }, 5*time.Second, 10*time.Millisecond, "exited unsupervised chat should be forgotten")
+		assert.False(t, f.recoveryPending())
+	})
+
+	t.Run("exited unsupervised chat cleans up", func(t *testing.T) {
+		f := newChatFixture(t, localruntime.Options{})
+		f.save(false)
+		owner := newChatOwner("generation-1")
+		f.serve(owner)
+
+		status, data := f.do(http.MethodGet, chatKey+"/chat", "")
+		require.Equal(t, http.StatusOK, status, string(data))
+		// Hold recovery pending so the exit hook skips cleanup while the agent
+		// exits, then verify background recovery finishes cleanup itself.
+		f.handler.setRuntimeRecoveryPending(chatKey, true)
+		f.stop(owner)
+		require.Eventually(t, func() bool { return f.runtime.Exited(chatKey) }, 5*time.Second, 10*time.Millisecond)
+		require.Len(t, f.storedChats(), 1)
+
+		stored := f.storedChats()
+		require.NoError(t, f.handler.restoreStoredRuntimeSession(t.Context(), stored[0], false))
+		require.Eventually(t, func() bool { return len(f.storedChats()) == 0 }, 5*time.Second, 10*time.Millisecond)
+		assert.False(t, f.recoveryPending())
+	})
+
+	t.Run("dormant chat stays pending recovery", func(t *testing.T) {
+		f := newChatFixture(t, localruntime.Options{})
+		f.save(false)
+
+		stored := f.storedChats()
+		require.Len(t, stored, 1)
+		require.NoError(t, f.handler.restoreStoredRuntimeSession(t.Context(), stored[0], false))
+		assert.True(t, f.recoveryPending())
+		assert.Len(t, f.storedChats(), 1)
+	})
+
+	t.Run("exited supervised chat stays retained", func(t *testing.T) {
+		f := newChatFixture(t, localruntime.Options{})
+		f.save(true)
+		owner := newChatOwner("generation-1")
+		f.serve(owner)
+
+		status, data := f.do(http.MethodGet, chatKey+"/chat", "")
+		require.Equal(t, http.StatusOK, status, string(data))
+		f.stop(owner)
+		require.Eventually(t, f.recoveryPending, 5*time.Second, 10*time.Millisecond)
+
+		stored := f.storedChats()
+		require.Len(t, stored, 1)
+		require.NoError(t, f.handler.restoreStoredRuntimeSession(t.Context(), stored[0], false))
+		assert.True(t, f.recoveryPending())
+		assert.Len(t, f.storedChats(), 1)
+	})
+}
+
 // The missing-tmux prune can judge a supervised chat after its runtime saw the
 // agent exit but before the exit hook kept the chat. It keeps the chat, as
 // that hook would.

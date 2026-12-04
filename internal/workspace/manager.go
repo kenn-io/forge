@@ -4227,11 +4227,22 @@ func (m *Manager) MarkTmuxSessionCreated(sessionName string) {
 	m.startupReapMu.Unlock()
 }
 
-func (m *Manager) isTmuxSessionCreatedDuringStartup(sessionName string) bool {
+// reapUnmarkedOrphanTmuxSession checks startup protection and kills an orphan
+// under startupReapMu so a concurrent launcher either claims the session first
+// or waits until kill-session finishes before probing and adopting it.
+func (m *Manager) reapUnmarkedOrphanTmuxSession(ctx context.Context, sessionName string) error {
 	m.startupReapMu.Lock()
-	_, ok := m.startupCreatedTmux[sessionName]
-	m.startupReapMu.Unlock()
-	return ok
+	defer m.startupReapMu.Unlock()
+	if _, ok := m.startupCreatedTmux[sessionName]; ok {
+		return nil
+	}
+	if err := m.killTmuxSession(ctx, sessionName); err != nil &&
+		!isTmuxKillSessionGone(err) {
+		return fmt.Errorf(
+			"kill orphan tmux session %q: %w", sessionName, err,
+		)
+	}
+	return nil
 }
 
 func (m *Manager) finishStartupReap() {
@@ -4311,14 +4322,11 @@ func (m *Manager) ReapOrphanTmuxSessions(ctx context.Context) error {
 	}
 
 	for _, session := range candidates {
-		if live[session.name] || m.isTmuxSessionCreatedDuringStartup(session.name) {
+		if live[session.name] {
 			continue
 		}
-		if err := m.killTmuxSession(ctx, session.name); err != nil &&
-			!isTmuxKillSessionGone(err) {
-			return fmt.Errorf(
-				"kill orphan tmux session %q: %w", session.name, err,
-			)
+		if err := m.reapUnmarkedOrphanTmuxSession(ctx, session.name); err != nil {
+			return err
 		}
 	}
 	return nil

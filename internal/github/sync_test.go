@@ -3042,14 +3042,14 @@ func TestSyncNotificationsRecoversAfterEqualTimestampDeletion(t *testing.T) {
 	started := time.Now().UTC().Truncate(time.Second)
 	lastFull := started.Add(-time.Minute)
 	for _, repo := range repos {
-		require.NoError(d.UpdateNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", repo.Name, started.Add(-20*time.Minute), &lastFull))
+		require.NoError(d.UpdateNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", repo.Name, started.Add(-30*time.Minute), &lastFull))
 	}
-	threads := notificationTestThreads(started.Add(-10*time.Minute), 51)
+	threads := notificationTestThreads(started.Add(-10*time.Minute), 101)
 	for i := range threads {
 		threads[i].UpdatedAt = started.Add(-10 * time.Minute)
 	}
 	number := 7
-	threads[50] = NotificationThread{ID: "target", RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest", SubjectTitle: "Review", WebURL: "https://github.com/acme/widget/pull/7", ItemNumber: &number, ItemType: "pr", Reason: "mention", UpdatedAt: started.Add(-10 * time.Minute)}
+	threads[100] = NotificationThread{ID: "target", RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest", SubjectTitle: "Review", WebURL: "https://github.com/acme/widget/pull/7", ItemNumber: &number, ItemType: "pr", Reason: "mention", UpdatedAt: started.Add(-20 * time.Minute)}
 	budget := NewSyncBudget(50)
 	client := &conditionalNotificationClient{mockClient: &mockClient{budget: budget}, listNotificationPageFn: func(_ context.Context, opts NotificationListOptions, validator string) (platformgithub.NotificationPage, error) {
 		budget.Spend(1)
@@ -3070,12 +3070,18 @@ func TestSyncNotificationsRecoversAfterEqualTimestampDeletion(t *testing.T) {
 	run := func(at time.Time) error {
 		return syncer.syncNotificationsForIdentity(t.Context(), "github", "github.com", provider, bucket, repos, at)
 	}
-	budget.Spend(45)
+	budget.Spend(44)
 	require.ErrorContains(run(started), "sync budget exhausted")
 	threads = threads[1:]
 	syncer.setNotificationValidator(bucket, "old")
 	budget.Reset()
 	require.NoError(run(started.Add(time.Minute)))
+	for _, repo := range repos {
+		watermark, err := d.GetNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", repo.Name)
+		require.NoError(err)
+		require.True(watermark.LastSuccessfulSyncAt.Equal(started.Add(-30 * time.Minute)))
+		require.True(watermark.LastFullSyncAt.Equal(lastFull))
+	}
 	budget.Reset()
 	require.NoError(run(started.Add(2 * time.Minute)))
 	require.Len(syncActivityItems(t, d, "notification"), 1)

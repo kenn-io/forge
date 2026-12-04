@@ -348,21 +348,18 @@ func (scan *notificationScan) startPage(page platformgithub.NotificationPage, si
 	return correctedNotificationSince(since, scan.startedAt, scan.syncedAt)
 }
 
-// Revisit offset pages on the next scan and prevent a validator from skipping them.
+// Revisit the original window when offset pages may have shifted.
 func (scan *notificationScan) watermark() time.Time {
-	watermark := scan.syncedAt
-	if watermark.IsZero() {
-		watermark = scan.startedAt
-	}
 	for _, cursor := range []notificationCursor{scan.participatingCursor, scan.generalCursor} {
 		if !cursor.uncertain.IsZero() {
 			scan.lastModified = ""
-			if cursor.uncertain.Before(watermark) {
-				watermark = cursor.uncertain
-			}
+			return time.Time{}
 		}
 	}
-	return watermark
+	if !scan.syncedAt.IsZero() {
+		return scan.syncedAt
+	}
+	return scan.startedAt
 }
 
 func (s *Syncer) syncNotificationsForIdentity(
@@ -550,11 +547,14 @@ func (s *Syncer) syncNotificationsForIdentity(
 	}
 
 	watermark := scan.watermark()
-	complete := len(repoErrs) == 0
+	complete := len(repoErrs) == 0 && !watermark.IsZero()
 	for _, target := range targets {
 		if !scan.covered[target.repo.RepoID] {
 			complete = false
 			repoErrs = append(repoErrs, fmt.Errorf("notification scan for %s/%s on %s missed earlier pages; retry required", target.repo.Owner, target.repo.Name, host))
+			continue
+		}
+		if watermark.IsZero() {
 			continue
 		}
 		if err := s.db.UpdateNotificationSyncWatermark(

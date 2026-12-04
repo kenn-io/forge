@@ -1235,6 +1235,16 @@ const acpChatState = {
   error: "",
 };
 
+test("dark chat workspace uses the approved canvas color", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await installControllableTerminalWebSockets(page, { acpState: acpChatState });
+  await setupTerminalMocks(page, { runtime: { ...workspaceRuntime, sessions: [acpChatSession] } });
+  await page.goto("/terminal/ws-123");
+  await page.getByRole("tab", { name: "Workspace Chat" }).click();
+  await expect(page.getByLabel("Assistant").first()).toBeVisible();
+  await expect(page.locator(".acp-workspace")).toHaveCSS("background-color", "rgb(12, 13, 16)");
+});
+
 for (const { session, options } of [
   { session: "terminal", options: "Terminal options" },
   { session: "chat", options: "Chat options" },

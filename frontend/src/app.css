@@ -194,9 +194,9 @@
   --diff-stale-text: var(--accent-amber);
 }
 
-/* Dark palette: shared canvas and sidebar, crisp reading sheets, and clean elevation steps for wells and
-   hovers. Muted text and 16%-tinted accents clear AA on every step. Keep
-   kit's high-contrast palette authoritative when enabled. */
+/* Dark palette: shared canvas and sidebar, crisp reading sheets, and clean
+   elevation steps for wells and hovers. Muted text and 16%-tinted accents
+   clear AA on every step. Keep kit's high-contrast palette authoritative when enabled. */
 :root.dark[data-kit-theme="quiet"]:not(.high-contrast) {
   --bg-primary: #0c0d10; /* kit-ui-check-ignore: dark canvas */
   --bg-surface: #0c0d10; /* kit-ui-check-ignore: dark lifted reading surface */
@@ -216,11 +216,9 @@
   --accent-teal: #38d9d0; /* kit-ui-check-ignore: AA on its 16% tint */
   --status-waiting: #d1b370; /* kit-ui-check-ignore: AA on its 16% tint */
   --edge-highlight: rgba(255, 255, 255, 0.08); /* kit-ui-check-ignore: dark top-edge sheen token */
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.55); /* kit-ui-check-ignore: obsidian dark small shadow */
-  --shadow-md: 0 2px 8px rgba(0, 0, 0, 0.6); /* kit-ui-check-ignore: obsidian dark medium shadow */
-  --shadow-lg: 0 10px 28px rgba(0, 0, 0, 0.72); /* kit-ui-check-ignore: obsidian dark popover shadow */
-  --sidebar-list-bg: var(--bg-primary);
-  --sidebar-row-bg: var(--bg-primary);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.55); /* kit-ui-check-ignore: dark small shadow */
+  --shadow-md: 0 2px 8px rgba(0, 0, 0, 0.6); /* kit-ui-check-ignore: dark medium shadow */
+  --shadow-lg: 0 10px 28px rgba(0, 0, 0, 0.72); /* kit-ui-check-ignore: dark popover shadow */
   --sidebar-group-header-bg: #0b0c0f; /* kit-ui-check-ignore: dark sidebar group band */
   --sidebar-row-hover-bg: #171920; /* kit-ui-check-ignore: dark sidebar row hover */
   --bg-row-selected: #1d1f28; /* kit-ui-check-ignore: lifted selected row on the dark rail */

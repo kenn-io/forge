@@ -624,7 +624,13 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
           return;
         }
         const message = providerMutationFailureMessage(failure, "failed to publish review draft");
-        if (isCurrent()) {
+        if (
+          isCurrent() ||
+          (providerMutationProblem(failure)?.code === "mutationOutcomeUnknown" &&
+            enabled &&
+            ref !== null &&
+            mutationKey(ref, number) === mutationKey(publishedRef, publishedNumber))
+        ) {
           if (failure._tag === "MutationNeedsReview") {
             storeError = failure.problem.detail ?? failure.problem.title ?? message;
           } else if (callbacks.onFailure === undefined) {

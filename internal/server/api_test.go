@@ -2791,7 +2791,7 @@ func TestAPIPublishReviewDraftSyncsAfterUncertainPartialPublish(t *testing.T) {
 			require.NoError(json.NewDecoder(publishRR.Body).Decode(&problem))
 			require.Equal("mutationOutcomeUnknown", problem.Code)
 			if partial {
-				require.Equal("The review was partially posted, and the last write may have succeeded. Check the review before retrying; remove any summary or comments already posted.", problem.Detail)
+				require.Equal("The review was partially posted, and the last write may have succeeded. Check the review before retrying. Keep posted comments on the provider; remove their remaining copies from the draft and clear any summary already posted.", problem.Detail)
 			} else {
 				require.Contains(problem.Detail, "Check the review before retrying")
 			}

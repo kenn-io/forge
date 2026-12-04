@@ -619,7 +619,7 @@ func (s *Handler) publishDiffReviewDraft(
 				s.syncAfterReviewDraftPublish(repo.Repo, input.Number)
 			}
 			if unknown {
-				return nil, httpapi.MutationOutcomeUnknown("The review was partially posted, and the last write may have succeeded. Check the review before retrying; remove any summary or comments already posted.", string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo))
+				return nil, httpapi.MutationOutcomeUnknown("The review was partially posted, and the last write may have succeeded. Check the review before retrying. Keep posted comments on the provider; remove their remaining copies from the draft and clear any summary already posted.", string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo))
 			}
 			if mapped := diffReviewPartialPublishProblem(partialErr, repo.Repo); mapped != nil {
 				return nil, mapped

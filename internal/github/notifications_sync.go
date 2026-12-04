@@ -296,6 +296,8 @@ type notificationScan struct {
 	participatingCursor notificationCursor
 	generalCursor       notificationCursor
 	covered             map[int64]bool
+	eligible            map[string]bool
+	started             bool
 }
 
 type notificationCursor struct {
@@ -308,12 +310,16 @@ func (c *notificationCursor) advance(threads []NotificationThread) {
 	oldest := c.before
 	for _, thread := range threads {
 		updatedAt := thread.UpdatedAt.UTC().Truncate(time.Second)
-		if !thread.UpdatedAt.IsZero() && updatedAt.Before(oldest) {
+		if !thread.UpdatedAt.IsZero() && (oldest.IsZero() || updatedAt.Before(oldest)) {
 			oldest = updatedAt
 		}
 	}
+	if oldest.IsZero() {
+		c.page++
+		return
+	}
 	before := oldest.Add(time.Second)
-	if before.Before(c.before) {
+	if c.before.IsZero() || before.Before(c.before) {
 		c.before, c.page = before, 1
 	} else {
 		// Deletions can shift entries across an offset while the scan is paused.
@@ -322,18 +328,19 @@ func (c *notificationCursor) advance(threads []NotificationThread) {
 	}
 }
 
-func (scan *notificationScan) participatingBefore() *time.Time {
-	if scan.participatingCursor.before.IsZero() {
+func (c *notificationCursor) beforePtr() *time.Time {
+	if c.before.IsZero() {
 		return nil
 	}
-	return &scan.participatingCursor.before
+	return &c.before
 }
 
 // Bound the remaining pages with the same server clock used by the watermark.
 func (scan *notificationScan) startPage(page platformgithub.NotificationPage, since *time.Time) *time.Time {
 	scan.lastModified = page.LastModified
 	scan.syncedAt = page.ServerTime
-	bound := scan.startedAt.UTC().Truncate(time.Second)
+	scan.started = true
+	var bound time.Time
 	if !scan.syncedAt.IsZero() {
 		bound = scan.syncedAt.UTC().Truncate(time.Second).Add(time.Second)
 	}
@@ -373,10 +380,12 @@ func (s *Syncer) syncNotificationsForIdentity(
 	s.notificationSyncMu.Unlock()
 	fullSync := false
 	var since *time.Time
+	eligible := map[string]bool{}
 	if scan != nil {
 		fullSync, since = scan.fullSync, scan.since
 	} else {
 		for _, repo := range repos {
+			eligible[notificationRepoKey(platformName, host, repo.Owner, repo.Name)] = true
 			watermark, err := s.db.GetNotificationSyncWatermark(
 				ctx, platformName, host, repo.Owner, repo.Name,
 			)
@@ -452,7 +461,7 @@ func (s *Syncer) syncNotificationsForIdentity(
 	}
 
 	if scan == nil {
-		scan = &notificationScan{startedAt: startedAt, since: since, fullSync: fullSync, participating: map[string]bool{}, participatingCursor: notificationCursor{page: 1}, generalCursor: notificationCursor{page: 1}}
+		scan = &notificationScan{startedAt: startedAt, since: since, fullSync: fullSync, eligible: eligible, participating: map[string]bool{}, participatingCursor: notificationCursor{page: 1}, generalCursor: notificationCursor{page: 1}}
 		s.notificationSyncMu.Lock()
 		if s.notificationScans == nil {
 			s.notificationScans = map[string]*notificationScan{}
@@ -472,7 +481,7 @@ func (s *Syncer) syncNotificationsForIdentity(
 			}
 			var err error
 			page, err = lister(ctx, NotificationListOptions{
-				All: true, Participating: true, Since: since, Before: scan.participatingBefore(), Page: pageNumber,
+				All: true, Participating: true, Since: since, Before: scan.participatingCursor.beforePtr(), Page: pageNumber,
 			}, "")
 			if err != nil {
 				return errors.Join(append(repoErrs, fmt.Errorf(
@@ -480,7 +489,7 @@ func (s *Syncer) syncNotificationsForIdentity(
 				))...)
 			}
 		}
-		if scan.participatingCursor.before.IsZero() {
+		if !scan.started {
 			if value := scan.startPage(page, since); value != nil {
 				since, scan.since = value, value
 				continue
@@ -499,8 +508,10 @@ func (s *Syncer) syncNotificationsForIdentity(
 	}
 
 	verified := make(map[int64]bool, len(targets))
-	for _, target := range targets {
-		verified[target.repo.RepoID] = true
+	for key, target := range targets {
+		if scan.eligible[key] {
+			verified[target.repo.RepoID] = true
+		}
 	}
 	for {
 		pageNumber := scan.generalCursor.page
@@ -508,7 +519,7 @@ func (s *Syncer) syncNotificationsForIdentity(
 			return errors.Join(append(repoErrs, err)...)
 		}
 		page, err := lister(ctx, NotificationListOptions{
-			All: true, Since: since, Before: &scan.generalCursor.before, Page: pageNumber,
+			All: true, Since: since, Before: scan.generalCursor.beforePtr(), Page: pageNumber,
 		}, "")
 		if err != nil {
 			return errors.Join(append(repoErrs, fmt.Errorf(

@@ -286,6 +286,28 @@ describe("createDiffReviewDraftStore", () => {
     expect(getFlash()).toMatchObject({ message: "failed", tone: "danger" });
   });
 
+  it("re-reads the draft after an uncertain publish", async () => {
+    const detail = "The review was partially posted.";
+    const client = mockClient({
+      GET: vi
+        .fn()
+        .mockResolvedValueOnce(draftLoad({ comments: [{ id: "posted" }, { id: "kept" }] }))
+        .mockResolvedValueOnce(draftLoad({ comments: [{ id: "kept" }] })),
+      POST: mockPost(
+        mutation({ error: { code: "mutationOutcomeUnknown", detail }, response: { status: 502, ok: false } }),
+      ),
+    });
+    const store = createStore({ client });
+    const settled = Promise.withResolvers<void>();
+    store.setContext(providerRef({ provider: "gitlab", platformHost: "gitlab.example.com" }), 7, true);
+    await vi.waitFor(() => expect(store.getComments()).toHaveLength(2));
+    store.publish("comment", "summary", { onSettled: settled.resolve });
+    await settled.promise;
+    await vi.waitFor(() => expect(store.getComments()).toEqual([{ id: "kept" }]));
+    expect(client.POST).toHaveBeenCalledOnce();
+    expect(getFlash()).toMatchObject({ message: detail, tone: "danger" });
+  });
+
   it("reloads detail and draft after a stale publish conflict", async () => {
     const client = mockClient({
       GET: vi

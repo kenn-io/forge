@@ -13,6 +13,34 @@ import (
 	"go.kenn.io/forge/platform"
 )
 
+func TestGitLabPublishReviewSummaryFailurePreservesDraft(t *testing.T) {
+	var published, deleted int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v4/projects/42/merge_requests/7/draft_notes":
+			writeJSON(w, `{"id":55}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v4/projects/42/merge_requests/7/notes":
+			http.Error(w, "bad gateway", http.StatusBadGateway)
+		case r.Method == http.MethodPut:
+			published++
+		case r.Method == http.MethodDelete:
+			deleted++
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	client := newTestClient(t, server.URL)
+	result, err := client.PublishDiffReviewDraft(t.Context(), projectRef(), 7, platform.PublishDiffReviewDraftInput{
+		Body: "summary", Comments: []platform.LocalDiffReviewDraftComment{{ID: 123, Body: "comment"}},
+	})
+	require.Error(t, err)
+	assert.Nil(t, result)
+	assert.Zero(t, published)
+	assert.Equal(t, 1, deleted)
+}
+
 func TestGitLabPublishDiffReviewDraftCreatesDraftNotesAndApproves(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

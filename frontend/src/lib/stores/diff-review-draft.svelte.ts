@@ -20,6 +20,7 @@ import {
   invokeMutationFailure,
   ProviderMutations,
   providerMutationFailureMessage,
+  providerMutationProblem,
   type MutationCallbacks,
   type ProviderMutationError,
 } from "./ordered-mutations.js";
@@ -541,14 +542,31 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
           if (requestKey() === key) draft = refreshed;
         });
       }).pipe(Effect.provideService(ProviderMutations, mutations));
-      yield* mutations.submit({
-        key: mutationKey(publishedRef, publishedNumber),
-        baseline: undefined,
-        optimistic: undefined,
-        apply: () => Effect.void,
-        commit,
-        refreshOnStale,
-      });
+      yield* mutations
+        .submit({
+          key: mutationKey(publishedRef, publishedNumber),
+          baseline: undefined,
+          optimistic: undefined,
+          apply: () => Effect.void,
+          commit,
+          refreshOnStale,
+        })
+        .pipe(
+          Effect.tapError((failure) => {
+            if (providerMutationProblem(failure)?.code !== "mutationOutcomeUnknown") return Effect.void;
+            const detailRefresh =
+              opts.onStalePublish?.(publishedRef, publishedNumber).pipe(Effect.catch(() => Effect.void)) ?? Effect.void;
+            const draftRefresh = readDraft(publishedRef, publishedNumber).pipe(
+              Effect.tap((refreshed) =>
+                Effect.sync(() => {
+                  if (isCurrent()) draft = refreshed;
+                }),
+              ),
+              Effect.catch(() => Effect.void),
+            );
+            return Effect.all([detailRefresh, draftRefresh], { concurrency: "unbounded", discard: true });
+          }),
+        );
       yield* Effect.sync(() => {
         mutationAcknowledged = true;
         finishSubmit(submitToken);

@@ -14,6 +14,8 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -32,10 +34,8 @@ import (
 	ghclient "go.kenn.io/forge/internal/github"
 	"go.kenn.io/forge/internal/platformdb"
 	"go.kenn.io/forge/internal/server"
-	"go.kenn.io/forge/internal/server/authapi"
 	"go.kenn.io/forge/internal/server/itemapi"
 	"go.kenn.io/forge/internal/server/operationapi"
-	"go.kenn.io/forge/internal/server/pullapi"
 	"go.kenn.io/forge/internal/stacks"
 	"go.kenn.io/forge/internal/testutil"
 	"go.kenn.io/forge/internal/testutil/dbtest"
@@ -1417,126 +1417,105 @@ func TestAPIGitHubApprovePullRejectsSelfApprovalBeforeProvider(t *testing.T) {
 	assert.False(providerCalled.Load(), "self-approval must be rejected before the provider call")
 }
 
-func TestAPIGitLabPublishReviewDraftSendsSummaryThroughServer(t *testing.T) {
+func TestAPIGitLabPublishReviewDraftRefreshesUnconfirmedWrite(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)
 	assert := assert.New(t)
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Second)
-	providerUpdatedAt := now.Add(time.Minute)
-	var order []string
+	var mu sync.Mutex
+	drafts := map[string]bool{}
+	var published []string
+	calls := map[string]int{}
 	gitlabServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.EscapedPath() {
-		case "/api/v4/projects/4242/merge_requests/7/draft_notes":
-			assert.Equal(http.MethodPost, r.Method)
-			order = append(order, "create-draft")
-			authapi.WriteJSON(w, http.StatusOK, map[string]any{"id": 55, "note": "inline note"})
-		case "/api/v4/projects/4242/merge_requests/7/draft_notes/55/publish":
-			assert.Equal(http.MethodPut, r.Method)
-			order = append(order, "publish-draft")
-			authapi.WriteJSON(w, http.StatusOK, map[string]any{})
-		case "/api/v4/projects/4242/merge_requests/7/notes":
-			assert.Equal(http.MethodPost, r.Method)
-			order = append(order, "summary-note")
-			var body struct {
-				Body string `json:"body"`
-			}
-			if !assert.NoError(json.NewDecoder(r.Body).Decode(&body)) {
-				http.Error(w, "invalid request body", http.StatusBadRequest)
+		path := strings.TrimPrefix(r.URL.EscapedPath(), "/api/v4/projects/4242/merge_requests/7")
+		key := r.Method + " " + strings.TrimPrefix(path, "/")
+		calls[key]++
+		response := `{}`
+		draftID := strings.TrimSuffix(strings.TrimPrefix(path, "/draft_notes/"), "/publish")
+		switch {
+		case key == "POST draft_notes":
+			id := strconv.Itoa(calls[key])
+			drafts[id] = true
+			response = `{"id": ` + id + `}`
+		case r.Method == http.MethodPut && strings.HasSuffix(path, "/publish"), r.Method == http.MethodDelete:
+			// GitLab deletes a draft when it publishes it.
+			if !drafts[draftID] {
+				http.NotFound(w, r)
 				return
 			}
-			assert.Equal("review summary from ui", body.Body)
-			authapi.WriteJSON(w, http.StatusOK, map[string]any{"id": 77, "body": body.Body})
-		case "/api/v4/projects/4242/merge_requests/7/approve":
-			assert.Equal(http.MethodPost, r.Method)
-			order = append(order, "approve")
-			http.Error(w, "approval failed", http.StatusBadRequest)
-		case "/api/v4/projects/4242/merge_requests/7/discussions":
-			assert.Equal(http.MethodGet, r.Method)
-			writeRawJSONForTest(w, `[
-				{
-					"id": "discussion-55",
-					"individual_note": false,
-					"notes": [{
-						"id": 55,
-						"type": "DiscussionNote",
-						"body": "inline note",
-						"author": {"username": "reviewer"},
-						"system": false,
-						"resolvable": true,
-						"resolved": false,
-						"created_at": "`+now.Format(time.RFC3339)+`",
-						"updated_at": "`+now.Format(time.RFC3339)+`",
-						"position": {
-							"base_sha": "base",
-							"start_sha": "merge-base",
-							"head_sha": "gitlab-head",
-							"position_type": "text",
-							"new_path": "src/main.go",
-							"new_line": 41
-						}
-					}]
-				}
-			]`)
-		case "/api/v4/projects/4242/merge_requests/7":
-			assert.Equal(http.MethodGet, r.Method)
-			authapi.WriteJSON(w, http.StatusOK, map[string]any{
-				"id": 7001, "iid": 7,
-				"updated_at": providerUpdatedAt.Format(time.RFC3339),
-			})
+			delete(drafts, draftID)
+			if r.Method == http.MethodPut {
+				published = append(published, draftID)
+			}
+		case key == "GET ":
+			response = `{"id":7001,"iid":7,"project_id":4242,"state":"opened","title":"GitLab provider MR","sha":"gitlab-head","updated_at":"` +
+				now.Add(time.Minute).Format(time.RFC3339) + `"}`
+		case key == "GET discussions":
+			discussions := make([]string, 0, len(published))
+			for _, id := range published {
+				discussions = append(discussions, `{"id":"discussion-`+id+`","notes":[{"id":`+id+
+					`,"type":"DiffNote","body":"note","author":{"username":"reviewer"},"resolvable":true,"created_at":"`+
+					now.Format(time.RFC3339)+`","updated_at":"`+now.Format(time.RFC3339)+
+					`","position":{"base_sha":"base","start_sha":"merge-base","head_sha":"gitlab-head","position_type":"text","new_path":"src/main.go","new_line":41}}]}`)
+			}
+			response = "[" + strings.Join(discussions, ",") + "]"
+		case r.URL.EscapedPath() == "/api/v4/projects/4242":
+			response = `{"id":4242,"path":"project","path_with_namespace":"group/project","name":"Project","namespace":{"full_path":"group"}}`
+		case r.Method == http.MethodGet:
+			response = `[]`
 		default:
 			http.NotFound(w, r)
+			return
 		}
+		if key == "PUT draft_notes/1/publish" {
+			http.Error(w, "bad gateway", http.StatusBadGateway)
+			return
+		}
+		writeRawJSONForTest(w, response)
 	}))
-	defer gitlabServer.Close()
+	t.Cleanup(gitlabServer.Close)
 
 	srv, database, repoID := setupActualGitLabReviewServer(t, gitlabServer.URL, now)
 	require.NoError(database.UpdateDiffSHAs(ctx, repoID, 7, "gitlab-head", "base", "merge-base"))
-
 	basePath := "/api/v1/host/gitlab.example.com/pulls/gl/group/project/7/review-draft"
-	createRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/comments", map[string]any{
-		"body": "inline note",
-		"range": map[string]any{
-			"path":          "src/main.go",
-			"side":          "right",
-			"line":          41,
-			"new_line":      41,
-			"line_type":     "add",
-			"diff_head_sha": "gitlab-head",
-		},
-	})
-
-	require.Equal(http.StatusCreated, createRR.Code, createRR.Body.String())
+	for _, line := range []int{41, 42} {
+		createRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/comments", map[string]any{
+			"body": "line " + strconv.Itoa(line),
+			"range": map[string]any{
+				"path": "src/main.go", "side": "right", "line": line, "new_line": line,
+				"line_type": "add", "diff_head_sha": "gitlab-head",
+			},
+		})
+		require.Equal(http.StatusCreated, createRR.Code, createRR.Body.String())
+	}
 
 	publishRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/publish", map[string]string{
 		"action": "approve",
-		"body":   " review summary from ui ",
 	})
 
-	require.Equal(http.StatusOK, publishRR.Code, publishRR.Body.String())
-	var publishStatus pullapi.ActionStatusBody
-	require.NoError(json.NewDecoder(publishRR.Body).Decode(&publishStatus))
-	assert.Equal("partially_published", publishStatus.Status)
-	assert.Equal([]string{"create-draft", "publish-draft", "summary-note", "approve"}, order)
-
+	assert.Equal(http.StatusBadGateway, publishRR.Code, publishRR.Body.String())
+	var body map[string]any
+	require.NoError(json.Unmarshal(publishRR.Body.Bytes(), &body))
+	assert.Equal("mutationOutcomeUnknown", body["code"])
 	mr, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
 	require.NoError(err)
-	require.NotNil(mr)
 	draft, err := database.GetMRReviewDraft(ctx, mr.ID)
 	require.NoError(err)
-	assert.Nil(draft)
-	threads, err := database.ListMRReviewThreads(ctx, mr.ID)
-	require.NoError(err)
-	require.Len(threads, 1)
-	assert.Equal("discussion-55", threads[0].ProviderThreadID)
-	assert.Equal(now, threads[0].CreatedAt)
-	assert.Equal(now, threads[0].UpdatedAt)
-	freshMR, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
-	require.NoError(err)
-	require.NotNil(freshMR)
-	assert.Equal(providerUpdatedAt, freshMR.UpdatedAt)
-	assert.Equal(providerUpdatedAt, freshMR.LastActivityAt)
+	var kept []string
+	if draft != nil {
+		for _, comment := range draft.Comments {
+			kept = append(kept, comment.Body)
+		}
+	}
+	assert.Equal([]string{"line 41", "line 42"}, kept)
+	assert.Eventually(func() bool {
+		threads, err := database.ListMRReviewThreads(ctx, mr.ID)
+		return err == nil && len(threads) == 1
+	}, 5*time.Second, 10*time.Millisecond)
 }
 
 func setupActualGitLabReviewServer(

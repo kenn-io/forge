@@ -541,6 +541,43 @@ func TestClientArchiveAttemptAllowanceCapsProviderRetries(t *testing.T) {
 	assert.Equal(2, budget.ArchiveSpent())
 }
 
+func TestClientRetriesReadsButNotPostsAfterServerError(t *testing.T) {
+	require := require.New(t)
+	var posts, gets atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.EscapedPath() {
+		case "POST /api/v4/projects/42/merge_requests/7/notes":
+			if posts.Add(1) == 1 {
+				http.Error(w, "bad gateway", http.StatusBadGateway)
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+			writeJSON(w, `{"id": 1, "body": "hello"}`)
+		case "GET /api/v4/projects/42":
+			if gets.Add(1) == 1 {
+				http.Error(w, "bad gateway", http.StatusBadGateway)
+				return
+			}
+			writeJSON(w, `{"id": 42, "path": "project", "path_with_namespace": "group/project", "name": "Project"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	client, err := NewClient(
+		"gitlab.example.com", testTokenSource("token"),
+		WithBaseURLForTesting(server.URL+"/api/v4"), WithTransport(http.DefaultTransport))
+	require.NoError(err)
+
+	_, err = client.CreateMergeRequestComment(t.Context(), projectRef(), 7, "hello")
+	require.Error(err)
+	require.EqualValues(1, posts.Load())
+
+	_, err = client.GetRepository(t.Context(), projectRef())
+	require.NoError(err)
+	require.EqualValues(2, gets.Load())
+}
+
 func TestClientReadsTokenSourceForEachRequest(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

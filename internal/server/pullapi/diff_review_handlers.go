@@ -620,6 +620,10 @@ func (s *Handler) publishDiffReviewDraft(
 			}
 			return &actionStatusOutput{Body: ActionStatusBody{Status: "partially_published"}}, nil
 		}
+		if _, ok := errors.AsType[*platform.DiffReviewPublishUnknownError](err); ok {
+			s.syncAfterProviderMutation(repo.Repo, input.Number, "review_draft_publish", nil)
+			return nil, httpapi.ProviderMutationProblem(err, string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo))
+		}
 		if errors.Is(err, platform.ErrStaleState) {
 			s.syncAfterReviewDraftPublish(repo.Repo, input.Number)
 		}

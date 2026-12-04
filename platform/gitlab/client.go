@@ -121,9 +121,11 @@ func NewClient(host string, source platform.CredentialSource, options ...ClientO
 		return nil, &platform.Error{Code: platform.ErrCodeInvalidArgument, Field: "transport"}
 	}
 
-	clientOptions := []gitlab.ClientOptionFunc{gitlab.WithBaseURL(opts.baseURL)}
+	// GitLab may have saved a POST that a 5xx answered, so never resend one.
+	clientOptions := []gitlab.ClientOptionFunc{gitlab.WithBaseURL(opts.baseURL), gitlab.WithOnlyIdempotentRetries()}
 	if opts.disableRetries {
-		clientOptions = append(clientOptions, gitlab.WithoutRetries())
+		// A per-request retry policy bypasses WithoutRetries but not the retry limit.
+		clientOptions = append(clientOptions, gitlab.WithoutRetries(), gitlab.WithCustomRetryMax(0))
 	}
 	baseTransport := opts.transport
 	if opts.rateTracker != nil {

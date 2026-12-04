@@ -1072,7 +1072,7 @@ func TestWorkspaceRuntimeExitInvalidatesCachedTmuxEnrichment(t *testing.T) {
 		"hook_event_name": "UserPromptSubmit",
 	})
 	require.NoError(err)
-	require.NoError(srv.agentActivity.HandleHook(
+	require.NoError(srv.agentActivity.HandleHook(t.Context(),
 		"codex", bytes.NewReader(payload), "agent-runtime",
 	))
 	srv.workspaceEnrichmentCache["ws-runtime"] = workspaceEnrichmentCacheEntry{

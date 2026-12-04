@@ -380,7 +380,7 @@ func TestRecordingARuntimeKeepsItsSavedConversation(t *testing.T) {
 	_, err := database.RecordWorkspaceRuntimeConversation(ctx, "terminal", "claude", "parent")
 	require.NoError(err)
 	activity := agentactivity.NewStore(t.TempDir())
-	require.NoError(activity.HandleEvent("claude", agentactivity.HookEvent{
+	require.NoError(activity.HandleEvent(t.Context(), "claude", &agentactivity.HookEvent{
 		SessionID: "nested", CWD: worktree, HookEventName: "Stop",
 	}, "terminal"))
 	handler := New(Deps{DB: database, AgentActivity: activity})
@@ -420,7 +420,7 @@ func TestRecordingARuntimeImportsOnlyAnUnambiguousConversation(t *testing.T) {
 			}))
 			activity := agentactivity.NewStore(t.TempDir())
 			for _, sessionID := range sessionIDs {
-				require.NoError(activity.HandleEvent("claude", agentactivity.HookEvent{
+				require.NoError(activity.HandleEvent(t.Context(), "claude", &agentactivity.HookEvent{
 					SessionID: sessionID, CWD: worktree, HookEventName: "SessionStart", Source: "startup",
 				}, "terminal"))
 			}

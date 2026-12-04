@@ -1,6 +1,7 @@
 package agentactivity
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/v2"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"go.kenn.io/kit/atomicfile"
+	gitcmd "go.kenn.io/kit/git/cmd"
 )
 
 type State string
@@ -102,7 +104,7 @@ func NewStoreWithClock(root string, now func() time.Time) *Store {
 	return &Store{root: root, now: now, reportLock: make(chan struct{}, 1)}
 }
 
-func (s *Store) HandleHook(agent string, input io.Reader, runtimeSessionKey string) error {
+func (s *Store) HandleHook(ctx context.Context, agent string, input io.Reader, runtimeSessionKey string) error {
 	if s == nil || strings.TrimSpace(s.root) == "" {
 		return nil
 	}
@@ -110,12 +112,13 @@ func (s *Store) HandleHook(agent string, input io.Reader, runtimeSessionKey stri
 	if err := json.UnmarshalRead(io.LimitReader(input, 1<<20), &hook); err != nil {
 		return fmt.Errorf("decode agent hook: %w", err)
 	}
-	return s.HandleEvent(agent, hook, runtimeSessionKey)
+	return s.HandleEvent(ctx, agent, &hook, runtimeSessionKey)
 }
 
-// HandleEvent records one decoded lifecycle event for a launched runtime
-// session. Events that do not map to a visible activity transition are ignored.
-func (s *Store) HandleEvent(agent string, hook HookEvent, runtimeSessionKey string) error {
+// HandleEvent records activity for a launched runtime session. For eligible
+// hooks, it updates hook.CWD to the Git checkout root, or its canonical path
+// if Git fails, even when the event does not produce an activity report.
+func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, runtimeSessionKey string) error {
 	if s == nil || strings.TrimSpace(s.root) == "" {
 		return nil
 	}
@@ -129,17 +132,26 @@ func (s *Store) HandleEvent(agent string, hook HookEvent, runtimeSessionKey stri
 		return nil
 	}
 
-	state, remove, ok := stateForHook(hook)
-	if !ok {
-		return nil
-	}
+	state, remove, ok := stateForHook(*hook)
 	s.reportLock <- struct{}{}
 	defer func() { <-s.reportLock }()
+	cwd, err := canonicalWorkspacePath(hook.CWD)
+	if err == nil {
+		if root, gitErr := gitcmd.New().Output(ctx, cwd, "rev-parse", "--show-toplevel"); gitErr == nil {
+			if resolved, resolveErr := canonicalWorkspacePath(strings.TrimSpace(string(root))); resolveErr == nil {
+				cwd = resolved
+			}
+		}
+	}
+	if err == nil {
+		hook.CWD = cwd
+	}
 	if remove {
 		return s.remove(agent, hook.SessionID, runtimeSessionKey)
 	}
-
-	cwd, err := canonicalWorkspacePath(hook.CWD)
+	if !ok {
+		return nil
+	}
 	if err == nil {
 		backgroundTasks, _ := hook.BackgroundTasks.([]any)
 		sessionCrons, _ := hook.SessionCrons.([]any)
@@ -153,7 +165,7 @@ func (s *Store) HandleEvent(agent string, hook HookEvent, runtimeSessionKey stri
 			PendingWork:       hook.HookEventName == "Stop" && (len(backgroundTasks) > 0 || len(sessionCrons) > 0),
 		}
 		previous, ok := s.previousReport(agent, hook.SessionID, runtimeSessionKey)
-		if IsIdlePrompt(hook) && (!ok || previous.State != StateWorking && previous.State != StateDone) {
+		if IsIdlePrompt(*hook) && (!ok || previous.State != StateWorking && previous.State != StateDone) {
 			// Claude Code raises idle_prompt after a minute of waiting for
 			// input whatever it is waiting for. Only a recorded turn makes
 			// it a completion: an unanswered question or permission prompt

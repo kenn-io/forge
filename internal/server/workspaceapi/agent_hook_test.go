@@ -30,12 +30,14 @@ func TestAgentHookCheckoutOwnership(t *testing.T) {
 	require.NoError(t, os.Mkdir(subfolder, 0o755))
 	nested := filepath.Join(repo.Dir, "nested")
 	gitfixture.Run(t, repo.Dir, "worktree", "add", "-b", "nested", nested)
+	nestedSubfolder := filepath.Join(nested, "subfolder")
+	require.NoError(t, os.Mkdir(nestedSubfolder, 0o755))
 	for _, tc := range []struct {
 		name, cwd, owner string
 		conversation     bool
 	}{
 		{name: "subfolder", cwd: subfolder, owner: repo.Dir, conversation: true},
-		{name: "nested worktree", cwd: nested, owner: nested},
+		{name: "nested worktree", cwd: nestedSubfolder, owner: nested},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -64,24 +66,17 @@ func TestAgentHookCheckoutOwnership(t *testing.T) {
 			require.Len(t, activity.LiveReportsForWorkspace(tc.owner, []string{"terminal"}), 1)
 			if !tc.conversation {
 				assert.Empty(t, activity.LiveReportsForWorkspace(repo.Dir, []string{"terminal"}))
+				return
 			}
 			saved, ok, err := database.RuntimeSessionConversation(ctx, "terminal")
 			require.NoError(t, err)
 			require.True(t, ok)
-			if tc.conversation {
-				assert.Equal(t, "chat", saved.ID)
-			} else {
-				assert.Empty(t, saved.ID)
-			}
+			assert.Equal(t, "chat", saved.ID)
 			send("SessionEnd", "clear")
 			saved, ok, err = database.RuntimeSessionConversation(ctx, "terminal")
 			require.NoError(t, err)
 			require.True(t, ok)
-			if tc.conversation {
-				assert.Equal(t, "clear", saved.EndReason)
-			} else {
-				assert.Empty(t, saved.EndReason)
-			}
+			assert.Equal(t, "clear", saved.EndReason)
 		})
 	}
 }

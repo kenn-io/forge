@@ -33,10 +33,10 @@ func TestAgentHookCheckoutOwnership(t *testing.T) {
 	nestedSubfolder := filepath.Join(nested, "subfolder")
 	require.NoError(t, os.Mkdir(nestedSubfolder, 0o755))
 	for _, tc := range []struct {
-		name, cwd, owner string
-		conversation     bool
+		name, cwd, owner, source string
+		conversation             bool
 	}{
-		{name: "subfolder", cwd: subfolder, owner: repo.Dir, conversation: true},
+		{name: "subfolder", cwd: subfolder, owner: repo.Dir, source: "clear", conversation: true},
 		{name: "nested worktree", cwd: nestedSubfolder, owner: nested},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -59,15 +59,15 @@ func TestAgentHookCheckoutOwnership(t *testing.T) {
 			}
 			activity := agentactivity.NewStore(t.TempDir())
 			handler := New(Deps{DB: database, AgentActivity: activity})
-			send := func(event, reason string) {
+			send := func(event, reason, source string) {
 				t.Helper()
 				_, err := handler.receiveAgentHook(ctx, &receiveAgentHookInput{
 					Agent: "claude", RuntimeSessionKey: "terminal",
-					Body: agentactivity.HookEvent{SessionID: "chat", CWD: tc.cwd, HookEventName: event, Reason: reason},
+					Body: agentactivity.HookEvent{SessionID: "chat", CWD: tc.cwd, HookEventName: event, Reason: reason, Source: source},
 				})
 				require.NoError(t, err)
 			}
-			send("SessionStart", "")
+			send("SessionStart", "", tc.source)
 			require.Len(t, activity.LiveReportsForWorkspace(tc.owner, []string{"terminal"}), 1)
 			if !tc.conversation {
 				assert.Empty(t, activity.LiveReportsForWorkspace(repo.Dir, []string{"terminal"}))
@@ -77,7 +77,7 @@ func TestAgentHookCheckoutOwnership(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, ok)
 			assert.Equal(t, "chat", saved.ID)
-			send("SessionEnd", "clear")
+			send("SessionEnd", "clear", "")
 			saved, ok, err = database.RuntimeSessionConversation(ctx, "terminal")
 			require.NoError(t, err)
 			require.True(t, ok)

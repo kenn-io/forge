@@ -4211,7 +4211,7 @@ test.describe("workspace launcher", () => {
       const firstLeafStyles = getComputedStyle(firstLeaf);
       const firstViewportStyles = getComputedStyle(firstViewport);
       const secondLeafStyles = getComputedStyle(secondLeaf);
-      const dividerStyles = getComputedStyle(divider);
+      const dividerLineStyles = getComputedStyle(divider, "::before");
       const activeLeafStyles = getComputedStyle(activeLeaf);
       const activeHeaderStyles = getComputedStyle(activeHeader);
       return {
@@ -4227,7 +4227,8 @@ test.describe("workspace launcher", () => {
         splitToTreeBottom: Math.round(treeRect.bottom - splitRect.bottom),
         splitToTreeLeft: Math.round(splitRect.left - treeRect.left),
         splitToTreeTop: Math.round(splitRect.top - treeRect.top),
-        splitterBackgroundVisible: dividerStyles.backgroundColor !== "rgba(0, 0, 0, 0)",
+        splitterBackgroundVisible:
+          dividerLineStyles.backgroundColor !== "rgba(0, 0, 0, 0)" && parseFloat(dividerLineStyles.width) > 0,
         splitterWidth: Math.round(dividerRect.width),
         // The grab margin must reach over the xterm canvases on both sides.
         splitterGrabsBesideLine: [dividerRect.left - 1, dividerRect.right + 1].every(

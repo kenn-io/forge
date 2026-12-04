@@ -1018,6 +1018,9 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 		syncer.SetOnWatchedMRSyncCompleted(func() {
 			srv.Hub().Broadcast(syncevents.Event{Type: "data_changed", Data: struct{}{}})
 		})
+		syncer.SetOnProviderHostOutageChanged(func() {
+			srv.Hub().Broadcast(syncevents.Event{Type: "data_changed", Data: struct{}{}})
+		})
 		wireRepoSynced(ctx, syncer, database, srv.Hub())
 		syncCompleted := fleetapi.WorktreeLinksSyncHook(
 			ctx, database, syncer,

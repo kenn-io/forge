@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -33,6 +35,7 @@ import (
 	"go.kenn.io/forge/internal/server"
 	"go.kenn.io/forge/internal/server/authapi"
 	"go.kenn.io/forge/internal/server/configreload"
+	"go.kenn.io/forge/internal/server/syncevents"
 	"go.kenn.io/forge/internal/stacks"
 	"go.kenn.io/forge/internal/telemetry"
 	"go.kenn.io/forge/internal/testutil/dbtest"
@@ -764,8 +767,61 @@ owner = "acme"
 name = "widget"
 `, port, dataDir), 0o600))
 
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblockMaintenance := func() {
+		releaseOnce.Do(func() { close(release) })
+	}
+	blockOn := func() (<-chan struct{}, func(context.Context)) {
+		started := make(chan struct{})
+		var startedOnce sync.Once
+		return started, func(ctx context.Context) {
+			startedOnce.Do(func() { close(started) })
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+		}
+	}
+	cacheStarted, cacheHook := blockOn()
+	stacksStarted, stacksHook := blockOn()
+	optimizeStarted, optimizeHook := blockOn()
+	t.Cleanup(gitclone.SetBeforeRemoveOldRepoBrowserCachesForTest(cacheHook))
+	t.Cleanup(syncevents.SetBeforeRestoreBranchDerivedStacksForTest(stacksHook))
+	t.Cleanup(db.SetBeforeOptimizeForTest(optimizeHook))
+
 	_, done := startInProcessServe(t, cfgPath, true)
+	t.Cleanup(unblockMaintenance)
+
+	// /healthz must become ready while all three maintenance tasks remain blocked.
 	waitForServeHealthz(t, port, done, 5*time.Second)
+
+	for name, ch := range map[string]<-chan struct{}{
+		"repo-browser cache cleanup":   cacheStarted,
+		"branch-derived stack restore": stacksStarted,
+		"background database optimize": optimizeStarted,
+	} {
+		select {
+		case <-ch:
+		case <-time.After(5 * time.Second):
+			require.FailNowf("maintenance did not start in background", "%s did not start after /healthz", name)
+		}
+	}
+
+	// While blocked, none of the maintenance side effects may have completed yet.
+	_, statErr := os.Stat(oldCacheDir)
+	require.NoError(statErr, "old repo-browser cache must remain blocked until released")
+	checkBefore, err := db.OpenPreparedForTest(dbPath)
+	require.NoError(err)
+	var statTablesBefore int
+	require.NoError(checkBefore.ReadDB().QueryRowContext(
+		t.Context(),
+		"SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_stat1'",
+	).Scan(&statTablesBefore))
+	require.NoError(checkBefore.Close())
+	require.Zero(statTablesBefore, "database optimize must remain blocked until released")
+
+	unblockMaintenance()
 
 	// 1. Old repo-browser cache cleanup completes in the background.
 	require.Eventually(func() bool {
@@ -1437,4 +1493,402 @@ key = "id:88"
 		}
 		return slices.Contains(discoveredNames, "team/alpha") && slices.Contains(discoveredNames, "team/pinned")
 	}, 10*time.Second, 25*time.Millisecond, "uncached wildcard and pinned-ID repos on a pending host must be discovered on startup")
+}
+
+func TestServeNotifiesClientsWhenProviderOutageClearsWithSyncDisabled(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fake CLI helper")
+	}
+	require := require.New(t)
+	assert := assert.New(t)
+
+	// Keep optional default github.com probe blocked so only gitea.test clears
+	// its startup outage during this test.
+	fakeBin := t.TempDir()
+	require.NoError(os.WriteFile(filepath.Join(fakeBin, "gh"), []byte("#!/bin/sh\nexec sleep 60\n"), 0o755))
+	t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	versionStarted := make(chan struct{})
+	var versionOnce sync.Once
+	releaseVersion := make(chan struct{})
+	var releaseOnce sync.Once
+	unblockVersion := func() {
+		releaseOnce.Do(func() { close(releaseVersion) })
+	}
+	giteaServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/version":
+			versionOnce.Do(func() { close(versionStarted) })
+			select {
+			case <-releaseVersion:
+			case <-r.Context().Done():
+				return
+			}
+			_, _ = w.Write([]byte(`{"version":"1.26.0"}`))
+		default:
+			_, _ = w.Write([]byte(`{"id":77,"name":"service","full_name":"team/service","owner":{"login":"team"},"default_branch":"main"}`))
+		}
+	}))
+	t.Cleanup(giteaServer.Close)
+	t.Cleanup(unblockVersion)
+	t.Setenv("KENN_FORGE_GITHUB_TOKEN_UNSET_FOR_TEST", "")
+	t.Setenv("GITEA_OUTAGE_NOTIFY_TOKEN", "synthetic-gitea-outage-token")
+
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "data")
+	require.NoError(os.MkdirAll(dataDir, 0o700))
+	dbPath := filepath.Join(dataDir, "forge.db")
+	database := dbtest.OpenAt(t, dbPath)
+	repoID, err := reposeed.Seed(t.Context(), database, db.RepoIdentity{
+		Platform:     string(platform.KindGitea),
+		PlatformHost: "gitea.test",
+		Owner:        "team",
+		Name:         "service",
+		Key:          platform.RepositoryIDKey(77),
+	})
+	require.NoError(err)
+	now := time.Now().UTC()
+	_, err = database.UpsertMergeRequest(t.Context(), &db.MergeRequest{
+		RepoID:         repoID,
+		PlatformID:     10,
+		Number:         10,
+		Title:          "Open PR",
+		Author:         "alice",
+		State:          db.MergeRequestStateOpen,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+		LastActivityAt: now,
+	})
+	require.NoError(err)
+	require.NoError(database.Close())
+
+	cfgPath := filepath.Join(root, "config.toml")
+	port := reserveFreePort(t)
+	require.NoError(os.WriteFile(cfgPath, fmt.Appendf(nil, `
+host = "127.0.0.1"
+port = %d
+data_dir = %q
+base_path = "/"
+sync_interval = "5m"
+github_token_env = "KENN_FORGE_GITHUB_TOKEN_UNSET_FOR_TEST"
+
+[tmux]
+command = ["kenn-forge-no-such-tmux"]
+
+[[platforms]]
+type = "gitea"
+host = "gitea.test"
+base_url = %q
+allow_insecure = true
+token_env = "GITEA_OUTAGE_NOTIFY_TOKEN"
+
+[[repos]]
+platform = "gitea"
+platform_host = "gitea.test"
+owner = "team"
+name = "service"
+key = "id:77"
+`, port, dataDir, giteaServer.URL), 0o600))
+
+	_, done := startInProcessServe(t, cfgPath, true)
+	t.Cleanup(unblockVersion)
+	waitForServeHealthz(t, port, done, 5*time.Second)
+
+	select {
+	case <-versionStarted:
+	case <-time.After(5 * time.Second):
+		require.FailNow("background Gitea version probe did not start")
+	}
+
+	httpClient := &http.Client{Timeout: 5 * time.Second}
+	type operationState struct {
+		Available bool   `json:"available"`
+		Code      string `json:"code"`
+	}
+	fetchAddCommentOperation := func() operationState {
+		req, reqErr := http.NewRequestWithContext(
+			t.Context(), http.MethodGet,
+			fmt.Sprintf("http://127.0.0.1:%d/api/v1/host/gitea.test/pulls/gitea/team/service/10", port), nil,
+		)
+		require.NoError(reqErr)
+		resp, doErr := httpClient.Do(req)
+		require.NoError(doErr)
+		defer resp.Body.Close()
+		require.Equal(http.StatusOK, resp.StatusCode)
+		var detail struct {
+			Repo struct {
+				Operations map[string]operationState `json:"operations"`
+			} `json:"repo"`
+		}
+		require.NoError(json.NewDecoder(resp.Body).Decode(&detail))
+		op, ok := detail.Repo.Operations["add_comment"]
+		require.True(ok, "pull detail response must include repo.operations.add_comment")
+		return op
+	}
+
+	// While the provider probe is blocked, actions report provider_unavailable.
+	beforeOp := fetchAddCommentOperation()
+	require.False(beforeOp.Available, "actions must report unavailable while startup provider probe is blocked")
+	require.Equal("provider_unavailable", beforeOp.Code)
+
+	// Subscribe to SSE before unblocking the probe so we observe the refresh hint.
+	sseCtx, cancelSSE := context.WithCancel(t.Context())
+	t.Cleanup(cancelSSE)
+	sseReq, err := http.NewRequestWithContext(sseCtx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/api/v1/events", port), nil)
+	require.NoError(err)
+	sseReq.Header.Set("Accept", "text/event-stream")
+	sseClient := &http.Client{}
+	sseResp, err := sseClient.Do(sseReq)
+	require.NoError(err)
+	t.Cleanup(func() { _ = sseResp.Body.Close() })
+	require.Equal(http.StatusOK, sseResp.StatusCode)
+
+	dataChanged := make(chan struct{}, 1)
+	go func() {
+		scanner := bufio.NewScanner(sseResp.Body)
+		for scanner.Scan() {
+			if strings.TrimSpace(scanner.Text()) == "event: data_changed" {
+				select {
+				case dataChanged <- struct{}{}:
+				default:
+				}
+				return
+			}
+		}
+	}()
+
+	unblockVersion()
+
+	select {
+	case <-dataChanged:
+	case <-time.After(5 * time.Second):
+		require.FailNow("clearing startup provider outage under --disable-sync must broadcast data_changed to SSE clients")
+	}
+
+	afterOp := fetchAddCommentOperation()
+	assert.True(afterOp.Available, "actions must become available once startup provider outage clears")
+	assert.Empty(afterOp.Code)
+}
+
+func TestMultiHostStartupKeepsFirstHostPacedDuringOverlappingSync(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	ctx := t.Context()
+
+	database := dbtest.Open(t)
+	recentID, err := reposeed.Seed(ctx, database, db.RepoIdentity{
+		Platform:     string(platform.KindGitea),
+		PlatformHost: "gitea-first.example.test",
+		Owner:        "acme",
+		Name:         "recent",
+		Key:          platform.RepositoryIDKey(601),
+	})
+	require.NoError(err)
+	require.NoError(database.UpdateRepoSyncCompleted(ctx, recentID, time.Now().UTC().Add(-time.Minute), ""))
+
+	releaseHostAVersion := make(chan struct{})
+	var releaseHostAVersionOnce sync.Once
+	unblockHostAVersion := func() {
+		releaseHostAVersionOnce.Do(func() { close(releaseHostAVersion) })
+	}
+	hostADiscoveryStarted := make(chan struct{})
+	var hostADiscoveryOnce sync.Once
+	releaseHostADiscovery := make(chan struct{})
+	var releaseHostADiscoveryOnce sync.Once
+	unblockHostADiscovery := func() {
+		releaseHostADiscoveryOnce.Do(func() { close(releaseHostADiscovery) })
+	}
+	t.Cleanup(unblockHostAVersion)
+	t.Cleanup(unblockHostADiscovery)
+
+	const (
+		recentRepoJSON = `{"id":601,"name":"recent","full_name":"acme/recent","owner":{"login":"acme"},"default_branch":"main"}`
+		dueRepoJSON    = `{"id":602,"name":"due","full_name":"acme/due","owner":{"login":"acme"},"default_branch":"main"}`
+	)
+	var hostARecentCalls, hostADueCalls, hostBDueCalls atomic.Int32
+	serverA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/api/v1/version":
+			select {
+			case <-releaseHostAVersion:
+			case <-r.Context().Done():
+				return
+			}
+			_, _ = io.WriteString(w, `{"version":"1.26.0"}`)
+		case r.URL.Path == "/api/v1/users/acme/repos":
+			hostADiscoveryOnce.Do(func() { close(hostADiscoveryStarted) })
+			select {
+			case <-releaseHostADiscovery:
+			case <-r.Context().Done():
+				return
+			}
+			_, _ = io.WriteString(w, "["+recentRepoJSON+","+dueRepoJSON+"]")
+		case strings.Contains(r.URL.Path, "/acme/recent") || strings.Contains(r.URL.Path, "/repositories/601"):
+			hostARecentCalls.Add(1)
+			_, _ = io.WriteString(w, recentRepoJSON)
+		case strings.Contains(r.URL.Path, "/acme/due") || strings.Contains(r.URL.Path, "/repositories/602"):
+			hostADueCalls.Add(1)
+			if strings.HasSuffix(r.URL.Path, "/acme/due") || strings.HasSuffix(r.URL.Path, "/repositories/602") {
+				_, _ = io.WriteString(w, dueRepoJSON)
+				return
+			}
+			_, _ = io.WriteString(w, `[]`)
+		default:
+			_, _ = io.WriteString(w, `[]`)
+		}
+	}))
+	t.Cleanup(serverA.Close)
+
+	serverB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/api/v1/version":
+			_, _ = io.WriteString(w, `{"version":"1.26.0"}`)
+		case strings.Contains(r.URL.Path, "/acme/fresh") || strings.Contains(r.URL.Path, "/repositories/603"):
+			hostBDueCalls.Add(1)
+			if strings.HasSuffix(r.URL.Path, "/acme/fresh") || strings.HasSuffix(r.URL.Path, "/repositories/603") {
+				_, _ = io.WriteString(w, `{"id":603,"name":"fresh","full_name":"acme/fresh","owner":{"login":"acme"},"default_branch":"main"}`)
+				return
+			}
+			_, _ = io.WriteString(w, `[]`)
+		default:
+			_, _ = io.WriteString(w, `[]`)
+		}
+	}))
+	t.Cleanup(serverB.Close)
+
+	t.Setenv("KENN_FORGE_GITHUB_TOKEN_UNSET_FOR_TEST", "")
+	t.Setenv("GITEA_MULTIHOST_A_TOKEN", "synthetic-token-a")
+	t.Setenv("GITEA_MULTIHOST_B_TOKEN", "synthetic-token-b")
+
+	root := t.TempDir()
+	cfgPath := filepath.Join(root, "config.toml")
+	require.NoError(os.WriteFile(cfgPath, fmt.Appendf(nil, `
+host = "127.0.0.1"
+port = 8099
+data_dir = %q
+base_path = "/"
+sync_interval = "10m"
+github_token_env = "KENN_FORGE_GITHUB_TOKEN_UNSET_FOR_TEST"
+
+[tmux]
+command = ["kenn-forge-no-such-tmux"]
+
+[[platforms]]
+type = "gitea"
+host = "gitea-first.example.test"
+base_url = %q
+allow_insecure = true
+token_env = "GITEA_MULTIHOST_A_TOKEN"
+
+[[platforms]]
+type = "gitea"
+host = "gitea-second.example.test"
+base_url = %q
+allow_insecure = true
+token_env = "GITEA_MULTIHOST_B_TOKEN"
+
+[[repos]]
+platform = "gitea"
+platform_host = "gitea-first.example.test"
+owner = "acme"
+name = "*"
+
+[[repos]]
+platform = "gitea"
+platform_host = "gitea-second.example.test"
+owner = "acme"
+name = "fresh"
+key = "id:603"
+`, root, serverA.URL, serverB.URL), 0o600))
+
+	cfg, err := config.Load(cfgPath)
+	require.NoError(err)
+
+	tokenSources := tokenauth.NewSourceSet(tokenauth.Options{
+		GitHubCLI: func(context.Context, string) (string, error) {
+			return "", tokenauth.ErrMissingToken
+		},
+	})
+	controlPlanes, err := prepareServeControlPlanes(ctx, database, cfg, tokenSources, defaultProviderFactories())
+	require.NoError(err)
+	require.NotNil(controlPlanes.Provider)
+	require.Contains(controlPlanes.PendingHosts, providerHostKey("gitea", "gitea-first.example.test"))
+	require.Contains(controlPlanes.PendingHosts, providerHostKey("gitea", "gitea-second.example.test"))
+
+	cp := controlPlanes.Provider
+	syncer := ghclient.NewSyncerWithRegistry(
+		cp.registry, database, nil, nil,
+		cfg.SyncDuration(), cp.rateTrackers, cp.budgets,
+	)
+	t.Cleanup(syncer.Stop)
+	repos := resolveStartupRepos(ctx, cfg, database, cp.githubRouters)
+	syncer.SetStartupRepos(repos)
+
+	hostRecovery := &providerHostRecovery{
+		database: database, set: tokenSources,
+		factories: defaultProviderFactories(), resolver: ghclient.HTTPIdentityResolver{},
+		syncer: syncer, quota: cp.quotaRegistry,
+		git: controlPlanes.GitRoutes, now: time.Now, wait: waitUntil,
+	}
+	for _, key := range controlPlanes.PendingHosts {
+		hostRecovery.markStarting(key)
+	}
+
+	srv := servertest.NewWithConfig(t, database, syncer, nil, nil, cfg, cfgPath, server.ServerOptions{
+		TokenSources:                       tokenSources,
+		WorktreeDir:                        t.TempDir(),
+		DisableWorkspaceBackgroundMonitors: true,
+	})
+
+	bgLoops := newBackgroundLoopHandle(ctx)
+	t.Cleanup(func() {
+		unblockHostAVersion()
+		unblockHostADiscovery()
+		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = bgLoops.Stop(stopCtx)
+	})
+
+	// Run the production background startup handoff with controlled host
+	// completion order: host B finishes and starts syncing first while host A
+	// is still blocked.
+	startProviderPlaneBackground(bgLoops, srv, syncer, database, hostRecovery, controlPlanes.PendingHosts, true)
+
+	require.Eventually(func() bool {
+		return hostBDueCalls.Load() > 0 && !syncer.IsProviderHostStarting(platform.KindGitea, "gitea-second.example.test") && !syncer.Status().Running
+	}, 5*time.Second, 20*time.Millisecond, "second host must finish startup and sync its due repository first")
+	assert.Zero(hostARecentCalls.Load(), "second host startup pass must not touch still-starting first host")
+
+	// Let host A publish its provider client (AddProviderHost) and enter
+	// hostRecovery.onStarted, then pause right before OnStartupHostReady.
+	unblockHostAVersion()
+	select {
+	case <-hostADiscoveryStarted:
+	case <-time.After(5 * time.Second):
+		require.FailNow("first host did not reach repository discovery after publishing provider")
+	}
+
+	// Host A is now registered in the syncer registry, while OnStartupHostReady
+	// has not staged its saved completion times yet. An overlapping sync pass
+	// must still skip host A so its recently synced repository gets zero calls.
+	_, err = syncer.Registry().Provider(platform.KindGitea, "gitea-first.example.test")
+	require.NoError(err, "first host must already be registered before discovery pauses")
+	assert.True(syncer.IsProviderHostStarting(platform.KindGitea, "gitea-first.example.test"),
+		"first host must keep its Starting gate until OnStartupHostReady stages pacing")
+	syncer.RunOnce(ctx)
+	assert.Zero(hostARecentCalls.Load(), "overlapping sync before OnStartupHostReady must not sync recently synced repo on first host")
+
+	// Release host A so production startProviderPlaneBackground finishes
+	// OnStartupHostReady: its due repo syncs while its recently synced repo
+	// remains cadence-paced with zero requests.
+	unblockHostADiscovery()
+	require.Eventually(func() bool {
+		return hostADueCalls.Load() > 0 && !syncer.IsProviderHostStarting(platform.KindGitea, "gitea-first.example.test") && !syncer.Status().Running
+	}, 5*time.Second, 20*time.Millisecond, "first host due repository must sync once OnStartupHostReady completes")
+	assert.Zero(hostARecentCalls.Load(), "recently synced repository on first host must not sync again")
+	assert.False(syncer.IsProviderHostStarting(platform.KindGitea, "gitea-first.example.test"))
+	assert.False(syncer.IsProviderHostStarting(platform.KindGitea, "gitea-second.example.test"))
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 
 	_ "modernc.org/sqlite"
 
@@ -187,6 +188,20 @@ func (d *DB) init() error {
 	return nil
 }
 
+var beforeOptimizeForTest atomic.Pointer[func(context.Context)]
+
+// SetBeforeOptimizeForTest installs a hook called at the start of Optimize
+// and returns a function that restores the previous hook.
+func SetBeforeOptimizeForTest(fn func(context.Context)) func() {
+	var prev *func(context.Context)
+	if fn != nil {
+		prev = beforeOptimizeForTest.Swap(&fn)
+	} else {
+		prev = beforeOptimizeForTest.Swap(nil)
+	}
+	return func() { beforeOptimizeForTest.Store(prev) }
+}
+
 // Optimize refreshes the statistics the SQLite query planner uses to choose
 // indexes. A store that has never been analyzed gets a full ANALYZE, which
 // takes a few hundred milliseconds on a 160 MB file; once sqlite_stat1
@@ -195,6 +210,9 @@ func (d *DB) init() error {
 // planner guesses, and on a large event table it guessed wrong for the
 // activity feed and merge request detail reads.
 func (d *DB) Optimize(ctx context.Context) (err error) {
+	if hook := beforeOptimizeForTest.Load(); hook != nil {
+		(*hook)(ctx)
+	}
 	// Run PRAGMA optimize on a single connection first so live API reads keep
 	// using the rest of the read pool while SQLite analyzes large tables.
 	if _, err := d.ro.ExecContext(ctx, "PRAGMA optimize=0x10002"); err != nil {

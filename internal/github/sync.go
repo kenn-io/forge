@@ -166,6 +166,10 @@ type Syncer struct {
 	// rows with older timestamps than the feed's top cursor, which the
 	// feed's incremental poll would miss without a full reload nudge.
 	onNotificationSyncComplete func()
+	// onProviderHostOutageChanged fires whenever a configured provider host's
+	// startup or recovery outage state is added, updated, or cleared so
+	// connected clients refresh operation availability even when sync is off.
+	onProviderHostOutageChanged atomic.Pointer[func()]
 	// statusMu serializes status publication and terminal run-slot release so
 	// worker goroutines and later runs cannot deliver out-of-order snapshots.
 	// When both locks are needed, statusMu must be acquired before runMu.
@@ -619,9 +623,12 @@ func (s *Syncer) OnStartupHostReady(ctx context.Context, kind platform.Kind, hos
 	// saved completion times apply.
 	s.runMu.Lock()
 	s.mergeStartupRepoSyncTimesLocked(oldest)
-	s.ClearProviderHostOutage(kind, host)
+	cleared := s.clearProviderHostOutage(kind, host)
 	if !due || !s.AutomaticSyncEnabled() {
 		s.runMu.Unlock()
+		if cleared {
+			s.notifyProviderHostOutageChanged()
+		}
 		return
 	}
 	if s.running.Load() {
@@ -633,11 +640,17 @@ func (s *Syncer) OnStartupHostReady(ctx context.Context, kind platform.Kind, hos
 			s.pendingRun.startupRetryRepos, retry,
 		)
 		s.runMu.Unlock()
+		if cleared {
+			s.notifyProviderHostOutageChanged()
+		}
 		return
 	}
 	s.running.Store(true)
 	s.exclusiveRun = false
 	s.runMu.Unlock()
+	if cleared {
+		s.notifyProviderHostOutageChanged()
+	}
 
 	s.runOnceWithSlot(ctx, false, nil, nil, retry, true, 0)
 }

@@ -64,7 +64,11 @@ func (h *Handler) StartStartupRecovery(tmuxAvailable bool, cleanupTimeout time.D
 		if ctx.Err() != nil {
 			return
 		}
-		recoveryCtx, cancelRecovery := context.WithTimeout(ctx, startupRuntimeRestoreTimeout)
+		restoreTimeout := h.startupRestoreTimeout
+		if restoreTimeout <= 0 {
+			restoreTimeout = startupRuntimeRestoreTimeout
+		}
+		recoveryCtx, cancelRecovery := context.WithTimeout(ctx, restoreTimeout)
 		restored, err := h.restoreRuntimeSessionsOnStartup(recoveryCtx)
 		if err != nil && ctx.Err() == nil {
 			slog.Warn("restore runtime tmux sessions", "err", err)
@@ -503,8 +507,11 @@ func (h *Handler) restoreRuntimeSessionsPass(ctx context.Context, pendingOnly bo
 		}
 		h.runtimeRecoveryMu.Unlock()
 	}
-	for _, session := range stored {
+	for i, session := range stored {
 		if err := h.restoreStoredRuntimeSession(ctx, session, pendingOnly); err != nil {
+			if !pendingOnly {
+				h.retainUnfinishedRuntimesForRecovery(stored[i:])
+			}
 			return len(stored) > 0, err
 		}
 	}
@@ -512,11 +519,29 @@ func (h *Handler) restoreRuntimeSessionsPass(ctx context.Context, pendingOnly bo
 	return len(stored) > 0, nil
 }
 
+func (h *Handler) retainUnfinishedRuntimesForRecovery(remaining []db.WorkspaceRuntimeSession) {
+	for _, session := range remaining {
+		if session.Kind == string(localruntime.LaunchTargetACP) || h.runtime.Exited(session.SessionKey) {
+			continue
+		}
+		if slices.ContainsFunc(h.runtime.ListSessions(session.WorkspaceID), func(info localruntime.SessionInfo) bool {
+			return info.Key == session.SessionKey
+		}) {
+			continue
+		}
+		h.setRuntimeRecoveryPending(session.SessionKey, true)
+	}
+}
+
 // restoreStoredRuntimeSession restores one runtime a recovery pass listed. It
 // holds the workspace's runtime lock and reads the row again under it, so an
 // explicit stop either finishes first and the runtime stays stopped, or waits.
 func (h *Handler) restoreStoredRuntimeSession(ctx context.Context, listed db.WorkspaceRuntimeSession, pendingOnly bool) error {
-	defer h.workspaceRuntimeLocks.Lock(listed.WorkspaceID)()
+	unlock, ok := h.workspaceRuntimeLocks.LockContext(ctx, listed.WorkspaceID)
+	if !ok {
+		return ctx.Err()
+	}
+	defer unlock()
 	rows, err := h.workspaces.RuntimeSessionsForWorkspace(ctx, listed.WorkspaceID)
 	if err != nil {
 		return err

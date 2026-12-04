@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -52,9 +53,26 @@ func (m *Manager) RemoveOldRepoBrowserCaches() {
 	m.RemoveOldRepoBrowserCachesContext(context.Background())
 }
 
+var beforeRemoveOldRepoBrowserCachesForTest atomic.Pointer[func(context.Context)]
+
+// SetBeforeRemoveOldRepoBrowserCachesForTest installs a hook called at the
+// start of RemoveOldRepoBrowserCachesContext and returns a restore function.
+func SetBeforeRemoveOldRepoBrowserCachesForTest(fn func(context.Context)) func() {
+	var prev *func(context.Context)
+	if fn != nil {
+		prev = beforeRemoveOldRepoBrowserCachesForTest.Swap(&fn)
+	} else {
+		prev = beforeRemoveOldRepoBrowserCachesForTest.Swap(nil)
+	}
+	return func() { beforeRemoveOldRepoBrowserCachesForTest.Store(prev) }
+}
+
 // RemoveOldRepoBrowserCachesContext removes browser-only clones left by older
 // releases while honoring ctx cancellation between entries.
 func (m *Manager) RemoveOldRepoBrowserCachesContext(ctx context.Context) {
+	if hook := beforeRemoveOldRepoBrowserCachesForTest.Load(); hook != nil {
+		(*hook)(ctx)
+	}
 	if ctx.Err() != nil {
 		return
 	}

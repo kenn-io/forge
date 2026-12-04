@@ -226,6 +226,8 @@ type Handler struct {
 	// baseRestoreBudget bounds base-terminal restoration within a recovery
 	// pass, leaving the rest of the pass for pending agents.
 	baseRestoreBudget time.Duration
+	// startupRestoreTimeout bounds the startup runtime recovery pass.
+	startupRestoreTimeout time.Duration
 	// cannotReloadChats holds chats whose agent refused to reload them; see
 	// setChatCannotReload. runtimeRecoveryMu guards it.
 	cannotReloadChats map[string]bool
@@ -297,6 +299,7 @@ func New(deps Deps) *Handler {
 		workspaceSetupDone:             make(map[string]chan struct{}),
 		workspaceWarmWake:              make(chan struct{}, 1),
 		baseRestoreBudget:              10 * time.Second,
+		startupRestoreTimeout:          startupRuntimeRestoreTimeout,
 		workspaceDeleting:              make(map[string]*workspaceDeletion),
 		initialMessages:                make(map[initialMessageKey]initialMessageAttempt),
 		tmuxActivity:                   newTmuxActivityTracker(now),

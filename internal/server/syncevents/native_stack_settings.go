@@ -3,10 +3,25 @@ package syncevents
 import (
 	"context"
 	"log/slog"
+	"sync/atomic"
 
 	"go.kenn.io/forge/internal/stacks"
 	"go.kenn.io/forge/platform"
 )
+
+var beforeRestoreBranchDerivedStacksForTest atomic.Pointer[func(context.Context)]
+
+// SetBeforeRestoreBranchDerivedStacksForTest installs a hook called at the
+// start of RestoreBranchDerivedStackProjections and returns a restore function.
+func SetBeforeRestoreBranchDerivedStacksForTest(fn func(context.Context)) func() {
+	var prev *func(context.Context)
+	if fn != nil {
+		prev = beforeRestoreBranchDerivedStacksForTest.Swap(&fn)
+	} else {
+		prev = beforeRestoreBranchDerivedStacksForTest.Swap(nil)
+	}
+	return func() { beforeRestoreBranchDerivedStacksForTest.Store(prev) }
+}
 
 // swapGitHubNativeStackPreferenceLocked publishes the preference while the
 // caller still holds cfgMu, so the order the syncer observes matches the order
@@ -45,6 +60,9 @@ func (s *Handlers) RestoreBranchDerivedStackProjections() {
 		return
 	}
 	ctx := s.BgCtx
+	if hook := beforeRestoreBranchDerivedStacksForTest.Load(); hook != nil {
+		(*hook)(ctx)
+	}
 
 	// Serialize with the sync hooks: an in-flight sync that captured
 	// the preview as enabled must not write native ordering after this

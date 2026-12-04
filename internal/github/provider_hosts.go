@@ -90,6 +90,17 @@ type ProviderHostWiring struct {
 // rest and has since recovered, and clears its outage. Entries that already
 // exist are an error: a host is added at most once.
 func (s *Syncer) AddProviderHost(kind platform.Kind, host string, wiring ProviderHostWiring) error {
+	cleared, err := s.addProviderHostLocked(kind, host, wiring)
+	if err != nil {
+		return err
+	}
+	if cleared {
+		s.notifyProviderHostOutageChanged()
+	}
+	return nil
+}
+
+func (s *Syncer) addProviderHostLocked(kind platform.Kind, host string, wiring ProviderHostWiring) (bool, error) {
 	s.hostStateMu.Lock()
 	defer s.hostStateMu.Unlock()
 	current := s.hosts()
@@ -102,12 +113,12 @@ func (s *Syncer) AddProviderHost(kind platform.Kind, host string, wiring Provide
 		"credential router":          sharedKey(current.routers, wiring.Routers),
 	} {
 		if shared != "" {
-			return fmt.Errorf("add provider host %s/%s: %s %q already exists", kind, host, name, shared)
+			return false, fmt.Errorf("add provider host %s/%s: %s %q already exists", kind, host, name, shared)
 		}
 	}
 	for _, provider := range wiring.Providers {
 		if err := s.directClients.Register(provider); err != nil {
-			return fmt.Errorf("add provider host %s/%s: %w", kind, host, err)
+			return false, fmt.Errorf("add provider host %s/%s: %w", kind, host, err)
 		}
 	}
 	for key, budget := range wiring.Budgets {
@@ -129,28 +140,46 @@ func (s *Syncer) AddProviderHost(kind platform.Kind, host string, wiring Provide
 	next.ratePrincipalLabels = mergedMap(current.ratePrincipalLabels, wiring.RatePrincipalLabels)
 	next.outages = maps.Clone(current.outages)
 	key := NewProviderHostKey(kind, host)
-	if !current.outages[key].Starting {
+	cleared := false
+	if existing, ok := current.outages[key]; ok && !existing.Starting {
 		delete(next.outages, key)
+		cleared = true
 	}
 	s.hostState.Store(&next)
-	return nil
+	return cleared, nil
 }
 
 // SetProviderHostOutage records why a configured provider host is not
 // registered and when it is next retried.
 func (s *Syncer) SetProviderHostOutage(kind platform.Kind, host string, outage ProviderHostOutage) {
+	changed := false
 	s.updateHosts(func(state *providerHostState) {
+		key := NewProviderHostKey(kind, host)
+		if prev, exists := state.outages[key]; exists && prev == outage {
+			return
+		}
 		state.outages = maps.Clone(state.outages)
 		if state.outages == nil {
 			state.outages = make(map[ProviderHostKey]ProviderHostOutage)
 		}
-		state.outages[NewProviderHostKey(kind, host)] = outage
+		state.outages[key] = outage
+		changed = true
 	})
+	if changed {
+		s.notifyProviderHostOutageChanged()
+	}
 }
 
 // ClearProviderHostOutage removes any recorded startup outage for a configured
 // provider host without registering a provider client.
 func (s *Syncer) ClearProviderHostOutage(kind platform.Kind, host string) {
+	if s.clearProviderHostOutage(kind, host) {
+		s.notifyProviderHostOutageChanged()
+	}
+}
+
+func (s *Syncer) clearProviderHostOutage(kind platform.Kind, host string) bool {
+	cleared := false
 	s.updateHosts(func(state *providerHostState) {
 		if len(state.outages) == 0 {
 			return
@@ -161,7 +190,15 @@ func (s *Syncer) ClearProviderHostOutage(kind platform.Kind, host string) {
 		}
 		state.outages = maps.Clone(state.outages)
 		delete(state.outages, key)
+		cleared = true
 	})
+	return cleared
+}
+
+func (s *Syncer) notifyProviderHostOutageChanged() {
+	if fn := s.onProviderHostOutageChanged.Load(); fn != nil && *fn != nil {
+		(*fn)()
+	}
 }
 
 // ProviderHostOutage reports why a configured provider host is unavailable.

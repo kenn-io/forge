@@ -316,3 +316,110 @@ func TestSubmitAgentMessageAttachesStoredRuntimeDuringStartupRecovery(t *testing
 	}, 5*time.Second, 20*time.Millisecond, "reattached agent did not become ready for message delivery")
 	assert.Equal("custom-worker", result.TargetKey)
 }
+
+func TestStartupRecoveryLockWaitRespectsDeadlineAndRetainsUnfinishedWork(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake tmux helper uses POSIX shell")
+	}
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+	ctx := t.Context()
+
+	database := dbtest.Open(t)
+	cwd1 := t.TempDir()
+	cwd2 := t.TempDir()
+	sessionsDir := t.TempDir()
+	fakeTmux := filepath.Join(t.TempDir(), "tmux")
+	require.NoError(os.WriteFile(fakeTmux, []byte(
+		"#!/bin/sh\n"+
+			"case \"$1\" in\n"+
+			"  has-session)\n"+
+			"    name=\"${3#=}\"\n"+
+			"    if [ -f "+sessionsDir+"/\"$name\" ]; then exit 0; fi\n"+
+			"    echo \"can't find session: $name\" >&2\n"+
+			"    exit 1\n"+
+			"    ;;\n"+
+			"  new-session) : > "+sessionsDir+"/\"$4\" ;;\n"+
+			"  *) exit 0 ;;\n"+
+			"esac\n",
+	), 0o755))
+
+	for _, item := range []struct {
+		id, branch, cwd, tmux string
+		createdAt             time.Time
+	}{
+		{id: "ws-1", branch: "work/one", cwd: cwd1, tmux: "forge-ws-1", createdAt: chatCreatedAt.Add(time.Minute)},
+		{id: "ws-2", branch: "work/two", cwd: cwd2, tmux: "forge-ws-2", createdAt: chatCreatedAt},
+	} {
+		require.NoError(database.InsertWorkspace(ctx, &db.Workspace{
+			ID: item.id, Platform: "github", PlatformHost: "github.com",
+			RepoOwner: "acme", RepoName: "widget", ItemType: db.WorkspaceItemTypeAdHoc,
+			ItemKey: db.AdHocWorkspaceItemKey(item.branch), GitHeadRef: item.branch,
+			WorkspaceBranch: item.branch, WorktreePath: item.cwd, Status: "ready",
+			TmuxSession: item.tmux, CreatedAt: item.createdAt,
+		}))
+	}
+	require.NoError(database.UpsertWorkspaceRuntimeSession(ctx, &db.WorkspaceRuntimeSession{
+		WorkspaceID: "ws-1", SessionKey: "chat-1", TargetKey: "acp-agent", Label: "Chat",
+		Kind: string(localruntime.LaunchTargetACP), Scope: "session", DisplayRegion: "chat", CreatedAt: chatCreatedAt,
+	}))
+	require.NoError(database.UpsertWorkspaceRuntimeSession(ctx, &db.WorkspaceRuntimeSession{
+		WorkspaceID: "ws-2", SessionKey: "shell-2", TargetKey: "plain_shell", Label: "Shell",
+		Kind: "plain_shell", Scope: "session", DisplayRegion: "terminal", TmuxSession: "forge-ws-2-shell", CreatedAt: chatCreatedAt,
+	}))
+
+	workspaces := workspacetest.NewManager(t, database, t.TempDir())
+	workspaces.SetTmuxCommand([]string{fakeTmux})
+	rt := localruntime.NewManager(localruntime.Options{TmuxCommand: []string{fakeTmux}})
+	t.Cleanup(rt.Shutdown)
+
+	handler := New(Deps{DB: database, Workspaces: workspaces, Runtime: rt})
+	t.Cleanup(func() {
+		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = handler.Shutdown(shutdownCtx)
+	})
+	handler.baseRestoreBudget = 200 * time.Millisecond     //nolint:kennlint // deadlinetest: busy workspace lock wait must expire within base-terminal budget
+	handler.startupRestoreTimeout = 450 * time.Millisecond //nolint:kennlint // deadlinetest: busy workspace lock wait must expire within startup recovery deadline
+
+	// Simulate starting a saved agent chat on ws-1 before startup recovery reaches it.
+	releaseWS1 := handler.workspaceRuntimeLocks.Lock("ws-1")
+	var releasedWS1 bool
+	unlockWS1 := func() {
+		if !releasedWS1 {
+			releasedWS1 = true
+			releaseWS1()
+		}
+	}
+	t.Cleanup(unlockWS1)
+
+	handler.StartStartupRecovery(false, time.Second)
+	waitCtx, cancelWait := context.WithTimeout(ctx, 2*time.Second)
+	defer cancelWait()
+	require.NoError(handler.WaitStartupRecovery(waitCtx), "startup recovery must respect its deadline while ws-1 lock is held")
+	assert.True(handler.startupRestoreFinished(), "startup recovery completion unblocks periodic missing-tmux pruning")
+
+	handler.runtimeRecoveryMu.Lock()
+	remainingWS1 := handler.baseRestoreRemaining["ws-1"]
+	_, hasWS1 := handler.baseRestoreRemaining["ws-1"]
+	_, hasWS2 := handler.baseRestoreRemaining["ws-2"]
+	shellPending := handler.runtimeRecoveryPending["shell-2"]
+	handler.runtimeRecoveryMu.Unlock()
+	assert.False(remainingWS1)
+	assert.True(hasWS1, "busy ws-1 must remain queued for later base-terminal recovery")
+	assert.True(hasWS2, "later ws-2 must remain queued for later base-terminal recovery")
+	assert.True(shellPending, "unreached non-ACP runtime on ws-2 must stay pending for later recovery")
+
+	// Even while ws-1 stays locked, periodic passes advance the cursor past
+	// ws-1 and restore ws-2's base terminal.
+	require.NoError(handler.restoreRuntimeSessions(ctx, true))
+	require.NoError(handler.restoreRuntimeSessions(ctx, true))
+	assert.FileExists(filepath.Join(sessionsDir, "forge-ws-2"), "later workspace terminal must restore while ws-1 stays busy")
+
+	// Releasing ws-1 lets the next pass finish ws-1 and clear pending base restores.
+	unlockWS1()
+	require.NoError(handler.restoreRuntimeSessions(ctx, true))
+	assert.FileExists(filepath.Join(sessionsDir, "forge-ws-1"), "ws-1 terminal must restore once its lock releases")
+	assert.False(handler.restoringBaseTerminals(), "all base terminals restored so missing-tmux pruning can run")
+}

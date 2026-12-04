@@ -245,12 +245,12 @@ func (rt *RateTracker) advanceLocalCooldown(now time.Time) {
 // quota exhaustion uses a bounded 1/2/4/5-minute cooldown; known quota without a
 // reset retains its existing 60-second retry policy.
 func (rt *RateTracker) ShouldBackoff() (bool, time.Duration) {
-	backoff, wait, _ := rt.BackoffWithDeadline()
+	backoff, wait, _ := rt.BackoffWithProviderReset()
 	return backoff, wait
 }
 
-// BackoffWithDeadline also reports whether the wait has a known deadline.
-func (rt *RateTracker) BackoffWithDeadline() (bool, time.Duration, bool) {
+// BackoffWithProviderReset also reports whether the wait has a provider reset.
+func (rt *RateTracker) BackoffWithProviderReset() (bool, time.Duration, bool) {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	if !rt.localRetryAt.IsZero() {
@@ -258,7 +258,7 @@ func (rt *RateTracker) BackoffWithDeadline() (bool, time.Duration, bool) {
 		if wait <= 0 {
 			return false, 0, false
 		}
-		return true, wait, true
+		return true, wait, false
 	}
 	if rt.remaining != 0 {
 		return false, 0, false

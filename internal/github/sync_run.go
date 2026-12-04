@@ -285,11 +285,11 @@ func (s *Syncer) runWorker(
 		exhausted := s.backgroundReserveExhausted(repo, QuotaResourceREST, false)
 		var backoff bool
 		var wait time.Duration
-		var deadline bool
+		var providerReset bool
 		if rt := s.hosts().rateTrackers[bucket]; rt != nil {
-			backoff, wait, deadline = rt.BackoffWithDeadline()
+			backoff, wait, providerReset = rt.BackoffWithProviderReset()
 		}
-		longWait := backoff && deadline && wait > maxWorkerRateWait
+		longWait := backoff && providerReset && wait > maxWorkerRateWait && withUserRefreshForRepo(ctx, repo).Value(userRefreshKey{}) == nil
 		if exhausted || longWait || s.backgroundPaused(ctx, repo, bucket) {
 			state.results[item.index].Error = "skipped: rate limit throttled"
 			// A pause skips only this repository: a user-refreshed one may share

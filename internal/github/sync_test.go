@@ -6947,6 +6947,46 @@ func TestRunWorkerSkipsNewBackgroundPause(t *testing.T) {
 	assert.Positive(t, healthy.listCalls.Load())
 }
 
+func TestRunWorkerWaitsForManualRefreshAndResetlessCooldown(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		rate    Rate
+		refresh bool
+	}{
+		{name: "manual refresh", rate: Rate{Limit: 5000, Remaining: 0}, refresh: true},
+		{name: "resetless cooldown", rate: Rate{Limit: -1, Remaining: 0}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := openTestDB(t)
+			synctest.Test(t, func(t *testing.T) {
+				bucket := RateBucketKey("gitlab", "limited.example.com", "host")
+				tracker := NewPlatformRateTracker(d, "gitlab", "limited.example.com", "host", "rest")
+				if tc.refresh {
+					tc.rate.Reset = time.Now().Add(time.Hour)
+				}
+				tracker.UpdateFromRate(tc.rate)
+				provider := &syncTestReadProvider{syncTestProvider: syncTestProvider{kind: platform.KindGitLab, host: "limited.example.com"}}
+				registry, err := platform.NewRegistry(provider)
+				require.NoError(t, err)
+				syncer := NewSyncerWithRegistry(registry, d, nil, nil, time.Minute, map[string]*RateTracker{bucket: tracker}, nil)
+				work := make(chan repoWork, 1)
+				work <- repoWork{repo: RepoRef{Platform: platform.KindGitLab, Owner: "a", Name: "repo", PlatformHost: "limited.example.com"}}
+				close(work)
+				var completed, maxShown atomic.Int32
+				var canceled atomic.Bool
+				state := &runState{completed: &completed, maxShown: &maxShown, canceled: &canceled, total: 1, results: make([]RepoSyncResult, 1)}
+				ctx := t.Context()
+				if tc.refresh {
+					ctx = WithUserRefresh(ctx)
+				}
+				syncer.runWorker(ctx, work, state)
+				assert.Empty(t, state.results[0].Error)
+				assert.Positive(t, provider.listMRCalls.Load())
+			})
+		})
+	}
+}
+
 type quotaExhaustingProvider struct {
 	*syncTestReadProvider
 	tracker   *RateTracker

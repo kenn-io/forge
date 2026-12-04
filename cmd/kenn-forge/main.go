@@ -1102,7 +1102,8 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 		})
 	}
 
-	if syncer != nil {
+	// syncer and hostRecovery are built together, so both are set or neither.
+	if syncer != nil && hostRecovery != nil {
 		startProviderPlaneBackground(
 			backgroundLoops, srv, syncer, database, hostRecovery, controlPlanes.PendingHosts, !opts.DisableSync,
 		)

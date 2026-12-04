@@ -2866,6 +2866,38 @@ func TestSyncNotificationsGrowingListsReachActivity(t *testing.T) {
 	}
 }
 
+func TestSyncNotificationsRetainsParticipatingIDsForEligibleRepos(t *testing.T) {
+	require := require.New(t)
+	d := openTestDB(t)
+	repos := seedNotificationRepos(t, d)[:1]
+	started := time.Now().UTC().Truncate(time.Second)
+	number := 7
+	tracked := NotificationThread{ID: "tracked", RepoOwner: "ACME", RepoName: "Widget", SubjectType: "PullRequest", SubjectTitle: "Review", ItemNumber: &number, ItemType: "pr", Reason: "mention", UpdatedAt: started}
+	other := NotificationThread{ID: "other", RepoOwner: "other", RepoName: "repo", UpdatedAt: started}
+	failGeneral := true
+	client := &mockClient{listNotificationsFn: func(_ context.Context, opts NotificationListOptions) ([]NotificationThread, bool, error) {
+		if opts.Participating {
+			return []NotificationThread{tracked, other}, false, nil
+		}
+		if failGeneral {
+			return nil, false, errors.New("listing failed")
+		}
+		return []NotificationThread{tracked, other}, false, nil
+	}}
+	syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, repos, time.Minute, nil, nil)
+	bucket, err := syncer.bucketKeyForRepo(repos[0], true)
+	require.NoError(err)
+	require.ErrorContains(syncer.syncNotificationsForIdentity(t.Context(), platform.KindGitHub, "github.com", client, bucket, repos, started), "listing failed")
+	require.Equal(map[string]bool{"tracked": true}, syncer.notificationScans[bucket].participating)
+	failGeneral = false
+	require.NoError(syncer.syncNotificationsForIdentity(t.Context(), platform.KindGitHub, "github.com", client, bucket, repos, started.Add(time.Minute)))
+	items, err := d.ListNotifications(t.Context(), db.ListNotificationsOpts{State: "all"})
+	require.NoError(err)
+	require.Len(items, 1)
+	require.Equal("tracked", items[0].PlatformNotificationID)
+	require.True(items[0].Participating)
+}
+
 func TestSyncNotificationsWatermarkStaysStableAcrossWindows(t *testing.T) {
 	require := require.New(t)
 	d := openTestDB(t)

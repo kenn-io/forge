@@ -481,7 +481,8 @@ func (s *Syncer) syncNotificationsForIdentity(
 			continue
 		}
 		for _, thread := range page.Threads {
-			if thread.ID != "" {
+			key := notificationRepoKey(platformName, host, thread.RepoOwner, thread.RepoName)
+			if thread.ID != "" && scan.eligible[key] {
 				scan.participating[thread.ID] = true
 			}
 		}

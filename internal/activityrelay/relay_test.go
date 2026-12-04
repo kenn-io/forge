@@ -444,7 +444,7 @@ func TestUnassociatedActionsHints(t *testing.T) {
 
 func TestPendingChecksDoNotCrowdOutActivity(t *testing.T) {
 	t.Parallel()
-	feed := &Broadcaster{maxPendingActions: 4, workflowReserve: 2, subscriberBuffer: 2}
+	feed := &Broadcaster{maxPendingActions: 4}
 	defer feed.Close()
 	hints, cancel := feed.Subscribe()
 	defer cancel()

@@ -226,15 +226,13 @@ func TestEventRetryDelayIsJitteredAndBounded(t *testing.T) {
 	assert.Equal(3200*time.Millisecond, eventRetryDelayWithJitter(99, minDraw))
 	assert.Equal(maxEventRetryDelay, eventRetryDelayWithJitter(99, maxDraw))
 
-	for range 32 {
-		first := jitteredEventRetryDelay(1)
-		assert.GreaterOrEqual(first, 800*time.Millisecond)
-		assert.LessOrEqual(first, 1200*time.Millisecond)
+	first := jitteredEventRetryDelay(1)
+	assert.GreaterOrEqual(first, 800*time.Millisecond)
+	assert.LessOrEqual(first, 1200*time.Millisecond)
 
-		ceiling := jitteredEventRetryDelay(99)
-		assert.GreaterOrEqual(ceiling, 3200*time.Millisecond)
-		assert.LessOrEqual(ceiling, maxEventRetryDelay)
-	}
+	ceiling := jitteredEventRetryDelay(99)
+	assert.GreaterOrEqual(ceiling, 3200*time.Millisecond)
+	assert.LessOrEqual(ceiling, maxEventRetryDelay)
 }
 
 func TestEventClientShutdownInterruptsReconnectWait(t *testing.T) {

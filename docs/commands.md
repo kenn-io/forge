@@ -198,7 +198,10 @@ kenn-forge mcp quickstart
 
 `agent setup` installs lifecycle hooks for installed agents and registers
 Forge's MCP endpoint when the daemon is running with MCP active. Pass
-`--agent NAME` to limit setup to one client.
+`--agent NAME` to limit setup to one client. When you run it in a terminal and
+it writes new or changed Codex hooks, it lists them and asks whether to trust
+them in Codex. The default is no. If you decline, or run setup without a
+terminal, review the hooks in Codex's `/hooks`.
 
 `mcp serve` relays newline-delimited JSON-RPC over stdin and stdout to the
 running Forge daemon's `/mcp` endpoint. It discovers the active listener and

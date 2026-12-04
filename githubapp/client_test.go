@@ -20,8 +20,8 @@ func TestCreateInstallationTokenLargeRepositorySelection(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusCreated)
 		_, _ = fmt.Fprint(w, `{"token":"lookup-token","expires_at":"2026-11-01T00:00:00Z","permissions":{"metadata":"read"},"repositories":[`)
-		// Stream over 16 MiB of repository objects without retaining the fixture.
-		metadata := strings.Repeat("repository metadata ", 15000)
+		// Stream about 1.2 MB, just past the 1 MiB cap token responses once had.
+		metadata := strings.Repeat("repository metadata ", 1000)
 		for i := 1; i <= 60; i++ {
 			if i > 1 {
 				_, _ = io.WriteString(w, ",")

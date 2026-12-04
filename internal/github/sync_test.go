@@ -2799,22 +2799,28 @@ func TestSyncNotificationsGrowingListsReachActivity(t *testing.T) {
 				threads[50] = target
 				threads = append([]NotificationThread{newMention}, threads...)
 			}
-			client := &mockClient{budget: budget, listNotificationsFn: func(_ context.Context, opts NotificationListOptions) ([]NotificationThread, bool, error) {
+			serverTime := started
+			client := &conditionalNotificationClient{mockClient: &mockClient{budget: budget}, listNotificationPageFn: func(_ context.Context, opts NotificationListOptions, _ string) (platformgithub.NotificationPage, error) {
+				budget.Spend(1)
+				list := threads
 				if opts.Participating != participating {
+					list = []NotificationThread{newMention}
 					if participating {
-						return []NotificationThread{target}, false, nil
+						list = []NotificationThread{target}
 					}
-					page, more := notificationTestPage(opts, []NotificationThread{newMention})
-					return page, more, nil
 				}
-				page, more := notificationTestPage(opts, threads)
-				return page, more, nil
+				page := platformgithub.NotificationPage{ServerTime: serverTime}
+				page.Threads, page.HasNext = notificationTestPage(opts, list)
+				return page, nil
 			}}
 			syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, repos, time.Minute, nil, map[string]*SyncBudget{"github.com": budget})
 			bucket, err := syncer.bucketKeyForRepo(repos[0], true)
 			require.NoError(err)
+			provider, ok := syncer.notificationClientForHost("github", "github.com")
+			require.True(ok)
 			run := func(at time.Time) error {
-				return syncer.syncNotificationsForIdentity(t.Context(), platform.KindGitHub, "github.com", client, bucket, repos, at)
+				serverTime = at
+				return syncer.syncNotificationsForIdentity(t.Context(), platform.KindGitHub, "github.com", provider, bucket, repos, at)
 			}
 			for window := range 8 {
 				budget.Reset()

@@ -20,9 +20,6 @@ func (c *Client) ListNotifications(ctx context.Context, opts platform.Notificati
 		Participating: opts.Participating,
 		Page:          page, PerPage: 100,
 	}
-	if opts.Before != nil {
-		ghOpts.Before = opts.Before.UTC()
-	}
 	if opts.Since != nil {
 		ghOpts.Since = opts.Since.UTC()
 	}

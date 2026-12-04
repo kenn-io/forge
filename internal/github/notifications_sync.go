@@ -302,13 +302,13 @@ type notificationScan struct {
 }
 
 type notificationCursor struct {
-	before     time.Time
+	before     *time.Time
 	page       int
 	descending bool
 }
 
 func (c *notificationCursor) discover(page platformgithub.NotificationPage) bool {
-	if c.page == 1 && !c.descending && !c.before.IsZero() && page.HasNext && page.LastPage > 1 {
+	if c.page == 1 && !c.descending && c.before != nil && page.HasNext && page.LastPage > 1 {
 		c.page, c.descending = page.LastPage, true
 		return true
 	}
@@ -320,38 +320,8 @@ func (c *notificationCursor) next(page platformgithub.NotificationPage) bool {
 		c.page--
 		return c.page > 0
 	}
-	if page.HasNext {
-		c.advance(page.Threads)
-		return true
-	}
-	return false
-}
-
-func (c *notificationCursor) advance(threads []NotificationThread) {
-	oldest := c.before
-	for _, thread := range threads {
-		updatedAt := thread.UpdatedAt.UTC().Truncate(time.Second)
-		if !thread.UpdatedAt.IsZero() && (oldest.IsZero() || updatedAt.Before(oldest)) {
-			oldest = updatedAt
-		}
-	}
-	if oldest.IsZero() {
-		c.page++
-		return
-	}
-	before := oldest.Add(time.Second)
-	if c.before.IsZero() || before.Before(c.before) {
-		c.before, c.page = before, 1
-	} else {
-		c.page++
-	}
-}
-
-func (c *notificationCursor) beforePtr() *time.Time {
-	if c.before.IsZero() {
-		return nil
-	}
-	return &c.before
+	c.page++
+	return page.HasNext
 }
 
 // Bound the remaining pages with the same server clock used by the watermark.
@@ -359,22 +329,16 @@ func (scan *notificationScan) startPage(page platformgithub.NotificationPage, si
 	scan.lastModified = page.LastModified
 	scan.syncedAt = page.ServerTime
 	scan.started = true
-	var bound time.Time
+	var bound *time.Time
 	if !scan.syncedAt.IsZero() {
-		bound = scan.syncedAt.UTC().Truncate(time.Second)
-		if modified, err := http.ParseTime(scan.lastModified); err != nil || !modified.Before(bound) {
+		value := scan.syncedAt.UTC().Truncate(time.Second)
+		bound = &value
+		if modified, err := http.ParseTime(scan.lastModified); err != nil || !modified.Before(value) {
 			scan.lastModified = ""
 		}
 	}
 	scan.participatingCursor.before, scan.generalCursor.before = bound, bound
 	return correctedNotificationSince(since, scan.startedAt, scan.syncedAt)
-}
-
-func (scan *notificationScan) watermark() time.Time {
-	if !scan.syncedAt.IsZero() {
-		return scan.syncedAt
-	}
-	return scan.startedAt
 }
 
 func (s *Syncer) syncNotificationsForIdentity(
@@ -493,7 +457,7 @@ func (s *Syncer) syncNotificationsForIdentity(
 			}
 			var err error
 			page, err = lister(ctx, NotificationListOptions{
-				All: true, Participating: true, Since: since, Before: scan.participatingCursor.beforePtr(), Page: pageNumber,
+				All: true, Participating: true, Since: since, Before: scan.participatingCursor.before, Page: pageNumber,
 			}, "")
 			if err != nil {
 				return errors.Join(append(repoErrs, fmt.Errorf(
@@ -520,6 +484,9 @@ func (s *Syncer) syncNotificationsForIdentity(
 		}
 	}
 
+	if scan.syncedAt.IsZero() {
+		scan.syncedAt = scan.startedAt
+	}
 	verified := make(map[int64]bool, len(targets))
 	for key, target := range targets {
 		if scan.eligible[key] {
@@ -532,7 +499,7 @@ func (s *Syncer) syncNotificationsForIdentity(
 			return errors.Join(append(repoErrs, err)...)
 		}
 		page, err := lister(ctx, NotificationListOptions{
-			All: true, Since: since, Before: scan.generalCursor.beforePtr(), Page: pageNumber,
+			All: true, Since: since, Before: scan.generalCursor.before, Page: pageNumber,
 		}, "")
 		if err != nil {
 			return errors.Join(append(repoErrs, fmt.Errorf(
@@ -564,7 +531,6 @@ func (s *Syncer) syncNotificationsForIdentity(
 		}
 	}
 
-	watermark := scan.watermark()
 	complete := len(repoErrs) == 0
 	for _, target := range targets {
 		if !scan.covered[target.repo.RepoID] {
@@ -574,7 +540,7 @@ func (s *Syncer) syncNotificationsForIdentity(
 		}
 		if err := s.db.UpdateNotificationSyncWatermark(
 			ctx, platformName, host, target.repo.Owner, target.repo.Name,
-			watermark, watermarkLastFullSyncAt(target.watermark, scan.startedAt, scan.fullSync),
+			scan.syncedAt, watermarkLastFullSyncAt(target.watermark, scan.startedAt, scan.fullSync),
 		); err != nil {
 			repoErrs = append(repoErrs, fmt.Errorf(
 				"store notification sync watermark for %s/%s on %s: %w",

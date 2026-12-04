@@ -227,7 +227,7 @@ func TestListNotificationPageUsesUserScopedConditionalRequest(t *testing.T) {
 	assert.Equal(lastModified, requests[1].Header.Get("If-Modified-Since"))
 }
 
-func TestListNotificationMethodsUseBefore(t *testing.T) {
+func TestListNotificationPageUsesBefore(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
 	var requests []*http.Request
@@ -246,10 +246,6 @@ func TestListNotificationMethodsUseBefore(t *testing.T) {
 	before := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
 	_, err = client.ListNotificationPage(t.Context(), platform.NotificationListOptions{Before: &before}, "")
 	require.NoError(err)
-	_, _, err = client.ListNotifications(t.Context(), platform.NotificationListOptions{Before: &before})
-	require.NoError(err)
-	require.Len(requests, 2)
-	for _, request := range requests {
-		assert.Equal("2026-05-01T10:00:00Z", request.URL.Query().Get("before"))
-	}
+	require.Len(requests, 1)
+	assert.Equal("2026-05-01T10:00:00Z", requests[0].URL.Query().Get("before"))
 }

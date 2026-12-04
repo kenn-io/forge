@@ -41,10 +41,10 @@ func TestRestoreRuntimeSessionsDropsReportsOfPrunedRuntimes(t *testing.T) {
 
 	activityRoot := t.TempDir()
 	activity := agentactivity.NewStore(activityRoot)
-	require.NoError(activity.HandleEvent(t.Context(), "claude", &agentactivity.HookEvent{
+	require.NoError(activity.HandleEvent("claude", agentactivity.HookEvent{
 		SessionID: "kept", CWD: worktree, HookEventName: "UserPromptSubmit",
 	}, "runtime-kept"))
-	require.NoError(activity.HandleEvent(t.Context(), "claude", &agentactivity.HookEvent{
+	require.NoError(activity.HandleEvent("claude", agentactivity.HookEvent{
 		SessionID: "pruned", CWD: worktree, HookEventName: "UserPromptSubmit",
 	}, "runtime-pruned"))
 	entries, err := os.ReadDir(activityRoot)

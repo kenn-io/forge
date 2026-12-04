@@ -24,6 +24,68 @@ import (
 	"go.kenn.io/forge/internal/testutil/workspacetest"
 )
 
+func TestAgentHookCheckoutOwnership(t *testing.T) {
+	repo := gitfixture.NewRepository(t, false)
+	subfolder := filepath.Join(repo.Dir, "subfolder")
+	require.NoError(t, os.Mkdir(subfolder, 0o755))
+	nested := filepath.Join(repo.Dir, "nested")
+	gitfixture.Run(t, repo.Dir, "worktree", "add", "-b", "nested", nested)
+	for _, tc := range []struct {
+		name, cwd, owner string
+		conversation     bool
+	}{
+		{name: "subfolder", cwd: subfolder, owner: repo.Dir, conversation: true},
+		{name: "nested worktree", cwd: nested, owner: nested},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			database := dbtest.Open(t)
+			require.NoError(t, database.InsertWorkspace(ctx, &db.Workspace{
+				ID: "workspace", Platform: "github", PlatformHost: "github.com",
+				RepoOwner: "acme", RepoName: "widget", ItemType: db.WorkspaceItemTypeAdHoc,
+				ItemKey: db.AdHocWorkspaceItemKey("work/test"), GitHeadRef: "work/test",
+				WorkspaceBranch: "work/test", WorktreePath: repo.Dir, Status: "ready",
+			}))
+			require.NoError(t, database.UpsertWorkspaceRuntimeSession(ctx, &db.WorkspaceRuntimeSession{
+				WorkspaceID: "workspace", SessionKey: "terminal", TargetKey: "worker",
+				Label: "Worker", Kind: "agent", Scope: "session", TmuxSession: "forge-terminal",
+			}))
+			activity := agentactivity.NewStore(t.TempDir())
+			handler := New(Deps{DB: database, AgentActivity: activity})
+			send := func(event, reason string) {
+				t.Helper()
+				_, err := handler.receiveAgentHook(ctx, &receiveAgentHookInput{
+					Agent: "claude", RuntimeSessionKey: "terminal",
+					Body: agentactivity.HookEvent{SessionID: "chat", CWD: tc.cwd, HookEventName: event, Reason: reason},
+				})
+				require.NoError(t, err)
+			}
+			send("SessionStart", "")
+			require.Len(t, activity.LiveReportsForWorkspace(tc.owner, []string{"terminal"}), 1)
+			if !tc.conversation {
+				assert.Empty(t, activity.LiveReportsForWorkspace(repo.Dir, []string{"terminal"}))
+			}
+			saved, ok, err := database.RuntimeSessionConversation(ctx, "terminal")
+			require.NoError(t, err)
+			require.True(t, ok)
+			if tc.conversation {
+				assert.Equal(t, "chat", saved.ID)
+			} else {
+				assert.Empty(t, saved.ID)
+			}
+			send("SessionEnd", "clear")
+			saved, ok, err = database.RuntimeSessionConversation(ctx, "terminal")
+			require.NoError(t, err)
+			require.True(t, ok)
+			if tc.conversation {
+				assert.Equal(t, "clear", saved.EndReason)
+			} else {
+				assert.Empty(t, saved.EndReason)
+			}
+		})
+	}
+}
+
 func TestReceiveAgentHookRecordsActivityAndGeneratesClaudeContext(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
@@ -171,16 +233,14 @@ func TestAgentHooksKeepTheTerminalsOwnConversation(t *testing.T) {
 	assert := assert.New(t)
 	ctx := t.Context()
 	database := dbtest.Open(t)
-	worktree := gitfixture.NewRepository(t, false).Dir
-	subfolder := filepath.Join(worktree, "subfolder")
-	require.NoError(os.Mkdir(subfolder, 0o755))
+	worktree := t.TempDir()
 	require.NoError(database.InsertWorkspace(ctx, &db.Workspace{
 		ID: "workspace", Platform: "github", PlatformHost: "github.com",
 		RepoOwner: "acme", RepoName: "widget", ItemType: db.WorkspaceItemTypeAdHoc,
 		ItemKey: db.AdHocWorkspaceItemKey("work/nested"), GitHeadRef: "work/nested",
 		WorkspaceBranch: "work/nested", WorktreePath: worktree, Status: "ready",
 	}))
-	for _, key := range []string{"terminal", "droid-terminal", "subfolder-terminal"} {
+	for _, key := range []string{"terminal", "droid-terminal"} {
 		require.NoError(database.UpsertWorkspaceRuntimeSession(ctx, &db.WorkspaceRuntimeSession{
 			WorkspaceID: "workspace", SessionKey: key, TargetKey: "worker",
 			Label: "Worker", Kind: "agent", Scope: "session", TmuxSession: "forge-" + key,
@@ -189,9 +249,7 @@ func TestAgentHooksKeepTheTerminalsOwnConversation(t *testing.T) {
 	handler := New(Deps{DB: database, AgentActivity: agentactivity.NewStore(t.TempDir())})
 	send := func(agent, key string, hook agentactivity.HookEvent) {
 		t.Helper()
-		if hook.CWD == "" {
-			hook.CWD = worktree
-		}
+		hook.CWD = worktree
 		_, err := handler.receiveAgentHook(ctx, &receiveAgentHookInput{
 			Agent: agent, RuntimeSessionKey: key, Body: hook,
 		})
@@ -233,11 +291,6 @@ func TestAgentHooksKeepTheTerminalsOwnConversation(t *testing.T) {
 	send("droid", "droid-terminal", agentactivity.HookEvent{SessionID: "first", HookEventName: "Stop"})
 	send("droid", "droid-terminal", agentactivity.HookEvent{SessionID: "second", HookEventName: "Stop"})
 	assert.Equal("second", saved("droid-terminal").ID)
-
-	send("claude", "subfolder-terminal", agentactivity.HookEvent{SessionID: "subfolder", CWD: subfolder, HookEventName: "SessionStart"})
-	assert.Equal("subfolder", saved("subfolder-terminal").ID)
-	send("claude", "subfolder-terminal", agentactivity.HookEvent{SessionID: "subfolder", CWD: subfolder, HookEventName: "SessionEnd", Reason: "clear"})
-	assert.Equal("clear", saved("subfolder-terminal").EndReason)
 }
 
 // Hooks can be lost while no daemon listens, as when the user runs /clear
@@ -327,7 +380,7 @@ func TestRecordingARuntimeKeepsItsSavedConversation(t *testing.T) {
 	_, err := database.RecordWorkspaceRuntimeConversation(ctx, "terminal", "claude", "parent")
 	require.NoError(err)
 	activity := agentactivity.NewStore(t.TempDir())
-	require.NoError(activity.HandleEvent(t.Context(), "claude", &agentactivity.HookEvent{
+	require.NoError(activity.HandleEvent("claude", agentactivity.HookEvent{
 		SessionID: "nested", CWD: worktree, HookEventName: "Stop",
 	}, "terminal"))
 	handler := New(Deps{DB: database, AgentActivity: activity})
@@ -367,7 +420,7 @@ func TestRecordingARuntimeImportsOnlyAnUnambiguousConversation(t *testing.T) {
 			}))
 			activity := agentactivity.NewStore(t.TempDir())
 			for _, sessionID := range sessionIDs {
-				require.NoError(activity.HandleEvent(t.Context(), "claude", &agentactivity.HookEvent{
+				require.NoError(activity.HandleEvent("claude", agentactivity.HookEvent{
 					SessionID: sessionID, CWD: worktree, HookEventName: "SessionStart", Source: "startup",
 				}, "terminal"))
 			}

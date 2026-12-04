@@ -157,7 +157,7 @@ func TestSubmitInitialMessageServiceReturnsDeliveredStateAndRoutesShareAttempt(t
 		CreatedAt: session.CreatedAt,
 	}))
 	activity := agentactivity.NewStore(t.TempDir())
-	require.NoError(activity.HandleEvent(t.Context(), "codex", &agentactivity.HookEvent{
+	require.NoError(activity.HandleEvent("codex", agentactivity.HookEvent{
 		SessionID: "coding-session", CWD: worktree,
 		HookEventName: "UserPromptSubmit",
 	}, session.Key))
@@ -257,7 +257,7 @@ func TestSubmitInitialMessageServiceReturnsDeliveredStateAndRoutesShareAttempt(t
 			CreatedAt: launched.CreatedAt,
 		}))
 		if report {
-			require.NoError(activity.HandleEvent(t.Context(), "codex", &agentactivity.HookEvent{
+			require.NoError(activity.HandleEvent("codex", agentactivity.HookEvent{
 				SessionID: codingSession, CWD: worktree,
 				HookEventName: "UserPromptSubmit",
 			}, launched.Key))

@@ -107,11 +107,11 @@ func TestIdleRuntimeStopParksAgentsAndResumesOnReopen(t *testing.T) { //nolint:p
 		require.NoError(handler.recordRuntimeSession(ctx, ws.ID, info, "session"))
 	}
 	report := func(agentName, sessionID, hook string) {
-		require.NoError(activity.HandleEvent(t.Context(), agentName, &agentactivity.HookEvent{SessionID: sessionID, CWD: worktree, HookEventName: hook}, agent.Key))
+		require.NoError(activity.HandleEvent(agentName, agentactivity.HookEvent{SessionID: sessionID, CWD: worktree, HookEventName: hook}, agent.Key))
 	}
 	// A resumed agent's SessionStart says it continued its conversation.
 	continued := func(key, sessionID string) {
-		require.NoError(activity.HandleEvent(t.Context(), "claude", &agentactivity.HookEvent{SessionID: sessionID, CWD: worktree, HookEventName: "SessionStart", Source: "resume"}, key))
+		require.NoError(activity.HandleEvent("claude", agentactivity.HookEvent{SessionID: sessionID, CWD: worktree, HookEventName: "SessionStart", Source: "resume"}, key))
 	}
 	// Agents restored together must not overwrite each other's evidence.
 	resumedWith := func(key string) string {
@@ -192,7 +192,7 @@ func TestIdleRuntimeStopParksAgentsAndResumesOnReopen(t *testing.T) { //nolint:p
 
 	advance(2 * time.Hour)
 	report("claude", "saved-conversation", "SessionStart")
-	require.NoError(activity.HandleEvent(t.Context(), "claude", &agentactivity.HookEvent{SessionID: "saved-conversation", CWD: worktree, HookEventName: "Notification", NotificationType: "idle_prompt"}, agent.Key))
+	require.NoError(activity.HandleEvent("claude", agentactivity.HookEvent{SessionID: "saved-conversation", CWD: worktree, HookEventName: "Notification", NotificationType: "idle_prompt"}, agent.Key))
 	shellAttached, err := runtime.AttachSession(ws.ID, shell.Key)
 	require.NoError(err)
 	defer shellAttached.Close()
@@ -218,7 +218,7 @@ func TestIdleRuntimeStopParksAgentsAndResumesOnReopen(t *testing.T) { //nolint:p
 	stopIdle()
 	assert.True(running(agent.Key), "a working agent keeps running")
 
-	require.NoError(activity.HandleEvent(t.Context(), "claude", &agentactivity.HookEvent{
+	require.NoError(activity.HandleEvent("claude", agentactivity.HookEvent{
 		SessionID: "saved-conversation", CWD: worktree, HookEventName: "Stop",
 		BackgroundTasks: []any{map[string]any{"id": "task-1", "type": "shell", "status": "running"}},
 	}, agent.Key))
@@ -372,7 +372,7 @@ func TestIdleRuntimeStopParksAgentsAndResumesOnReopen(t *testing.T) { //nolint:p
 	crashed, err := runtime.Launch(ctx, ws.ID, worktree, "worker")
 	require.NoError(err)
 	require.NoError(handler.recordRuntimeSession(ctx, ws.ID, crashed, "session"))
-	require.NoError(activity.HandleEvent(t.Context(), "claude", &agentactivity.HookEvent{SessionID: "crashed-conversation", CWD: worktree, HookEventName: "Stop"}, crashed.Key))
+	require.NoError(activity.HandleEvent("claude", agentactivity.HookEvent{SessionID: "crashed-conversation", CWD: worktree, HookEventName: "Stop"}, crashed.Key))
 	runtime.Shutdown()
 	require.NoError(client.Stop(ctx, crashed.Key))
 	runtime, handler = daemon(time.Hour)
@@ -594,7 +594,7 @@ func TestIdleRuntimeStopParksACPChatAndResumesOnCommand(t *testing.T) {
 	defer runtime.Shutdown()
 	activity := agentactivity.NewStore(t.TempDir())
 	require.NoError(activity.Record(localruntime.ACPActivityAgent, "saved", key, cwd, agentactivity.StateIdle))
-	require.NoError(activity.HandleEvent(t.Context(), "claude", &agentactivity.HookEvent{SessionID: "stale-hook", CWD: cwd, HookEventName: "UserPromptSubmit"}, key))
+	require.NoError(activity.HandleEvent("claude", agentactivity.HookEvent{SessionID: "stale-hook", CWD: cwd, HookEventName: "UserPromptSubmit"}, key))
 	var now atomic.Int64
 	now.Store(time.Now().UnixNano())
 	clock := func() time.Time { return time.Unix(0, now.Load()).UTC() }

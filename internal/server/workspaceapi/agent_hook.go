@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/kit/agenthook"
+	gitcmd "go.kenn.io/kit/git/cmd"
 )
 
 type receiveAgentHookInput struct {
@@ -48,16 +49,21 @@ func (s *Handler) receiveAgentHook(
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	conversationHook := input.Body
+	hook := input.Body
+	if strings.TrimSpace(hook.CWD) != "" {
+		if root, err := gitcmd.New().Output(ctx, hook.CWD, "rev-parse", "--show-toplevel"); err == nil {
+			hook.CWD = strings.TrimSpace(string(root))
+		}
+	}
 	if err := s.agentActivity.HandleEvent(
-		ctx, string(integration), &conversationHook, input.RuntimeSessionKey,
+		string(integration), hook, input.RuntimeSessionKey,
 	); err != nil {
 		slog.Warn("record agent hook activity", "err", err)
 		if input.Body.HookEventName == "SessionEnd" {
 			return nil, httpapi.Internal("record agent hook activity: " + err.Error())
 		}
 	}
-	s.recordAgentConversation(ctx, string(integration), conversationHook, input.RuntimeSessionKey)
+	s.recordAgentConversation(ctx, string(integration), hook, input.RuntimeSessionKey)
 	if err := s.recordExternalAgentHook(ctx, string(integration), input); err != nil {
 		return nil, httpapi.Internal(err.Error())
 	}

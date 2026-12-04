@@ -3367,7 +3367,7 @@ func TestSyncNotificationsReadsAllParticipatingNotificationPages(t *testing.T) {
 						if opts.Page < 6 {
 							return nil, true, nil
 						}
-						return []NotificationThread{{ID: "thread-pr"}}, false, nil
+						return []NotificationThread{{ID: "thread-pr", RepoOwner: "acme", RepoName: "widget"}}, false, nil
 					}
 					listCalls.Add(1)
 					return []NotificationThread{
@@ -3851,7 +3851,7 @@ func TestSyncNotificationsMarksParticipatingThreads(t *testing.T) {
 			"github.com": &mockClient{
 				listNotificationsFn: func(_ context.Context, opts NotificationListOptions) ([]NotificationThread, bool, error) {
 					if opts.Participating {
-						return []NotificationThread{{ID: "thread-1"}}, false, nil
+						return []NotificationThread{{ID: "thread-1", RepoOwner: "acme", RepoName: "widget"}}, false, nil
 					}
 					return []NotificationThread{
 						{

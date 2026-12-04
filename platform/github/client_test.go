@@ -264,7 +264,8 @@ func TestListNotificationsUsesBefore(t *testing.T) {
 		APIBase: server.URL + "/api/v3/", UploadBase: server.URL + "/api/uploads/",
 	})
 	require.NoError(t, err)
-	before := time.Date(2026, 5, 1, 12, 0, 0, 0, time.FixedZone("test", 2*60*60))
+	before, err := time.Parse(time.RFC3339, "2026-05-01T12:00:00+02:00")
+	require.NoError(t, err)
 	for _, opts := range []platform.NotificationListOptions{
 		{Before: &before},
 		{Before: &before, RepoOwner: "team-a", RepoName: "project-a"},

@@ -1,13 +1,18 @@
 <script lang="ts">
-  import { Checkbox, NumberInput, overlayScrollbars, SearchInput } from "@kenn-io/kit-ui";
+  import { Checkbox, NumberInput, overlayScrollbars, SearchInput, SelectDropdown, type SelectDropdownOption } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import Modal from "../shared/Modal.svelte";
   import { onDestroy, untrack } from "svelte";
-  import { DEFAULT_TERMINAL_SETTINGS } from "../../api/types.js";
+  import {
+    DEFAULT_TERMINAL_SETTINGS,
+    type RexStatus,
+    type TerminalBackend,
+    type TerminalSettings as TerminalSettingsType,
+  } from "../../api/types.js";
+  import { executeGeneratedApiRequest } from "../../api/generated-api.js";
   import { schemaConstraints } from "../../api/generated/schema-constraints.js";
   import { getStores } from "../../context.js";
   import { showFlash } from "../../stores/flash.svelte.js";
-  import type { TerminalSettings as TerminalSettingsType } from "../../api/types.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import type { AppExecution } from "../../app/runtime.js";
   import { settingsErrorMessage } from "../../stores/settings-workflow.js";
@@ -44,6 +49,12 @@
   const { settings: settingsStore } = getStores();
   const runtime = getAppRuntime();
   let localFontExecution: AppExecution<void, unknown> | null = null;
+  let rexProbeExecution: AppExecution<void, unknown> | null = null;
+
+  const backendOptions: SelectDropdownOption[] = [
+    { value: "tmux", label: "tmux" },
+    { value: "rex", label: "Rex" },
+  ];
 
   const commonMonospaceFonts = [
     "JetBrains Mono",
@@ -59,6 +70,10 @@
   ];
   let draftReady = $state(false);
   let saving = $state(false);
+  let backendDraft = $state<TerminalBackend>("tmux");
+  let rexEndpointDraft = $state("");
+  let rexStatus = $state.raw<RexStatus | null>(null);
+  let checkingRex = $state(false);
   let fontFamilyDraft = $state("");
   let fontSizeDraft = $state<number | null>(
     DEFAULT_TERMINAL_SETTINGS.font_size,
@@ -160,6 +175,8 @@
 
   function pendingTerminalSettings(): TerminalSettingsType {
     return {
+      backend: backendDraft,
+      rex_endpoint: normalizedRexEndpointDraft,
       font_family: normalizedFontFamilyDraft,
       font_size: fontSizeDraft ?? DEFAULT_TERMINAL_SETTINGS.font_size,
       scrollback: scrollbackDraft ?? DEFAULT_TERMINAL_SETTINGS.scrollback,
@@ -177,12 +194,18 @@
   }
 
   const currentTerminal = $derived(terminal);
+  // The server leaves out an empty socket, and tmux is the default multiplexer.
+  const savedBackend = $derived(currentTerminal.backend ?? "tmux");
+  const savedRexEndpoint = $derived(currentTerminal.rex_endpoint ?? "");
+  const normalizedRexEndpointDraft = $derived(rexEndpointDraft.trim());
   const normalizedFontFamilyDraft = $derived(
     normalizeFontFamily(fontFamilyDraft),
   );
   const pendingTerminal = $derived.by(pendingTerminalSettings);
   const isDirty = $derived(
-    pendingTerminal.font_family !== currentTerminal.font_family ||
+    pendingTerminal.backend !== savedBackend ||
+      pendingTerminal.rex_endpoint !== savedRexEndpoint ||
+      pendingTerminal.font_family !== currentTerminal.font_family ||
       pendingTerminal.font_size !== currentTerminal.font_size ||
       pendingTerminal.scrollback !== currentTerminal.scrollback ||
       pendingTerminal.line_height !== currentTerminal.line_height ||
@@ -195,7 +218,7 @@
       pendingTerminal.retained_sessions !== currentTerminal.retained_sessions
   );
   const isDefaultDraft = $derived(
-    pendingTerminal.font_family === DEFAULT_TERMINAL_SETTINGS.font_family &&
+      pendingTerminal.font_family === DEFAULT_TERMINAL_SETTINGS.font_family &&
       pendingTerminal.font_size === DEFAULT_TERMINAL_SETTINGS.font_size &&
       pendingTerminal.scrollback === DEFAULT_TERMINAL_SETTINGS.scrollback &&
       pendingTerminal.line_height === DEFAULT_TERMINAL_SETTINGS.line_height &&
@@ -252,6 +275,8 @@
   );
 
   function syncDraftFromTerminal(value: TerminalSettingsType): void {
+    backendDraft = value.backend ?? "tmux";
+    rexEndpointDraft = value.rex_endpoint ?? "";
     fontFamilyDraft = value.font_family;
     fontSizeDraft = value.font_size;
     scrollbackDraft = value.scrollback;
@@ -265,6 +290,39 @@
     retainedSessionsDraft = value.retained_sessions;
   }
 
+  // Asks the server whether Rex can back new workspaces, using the socket in
+  // the draft so a new value can be tried before it is saved.
+  function checkRexStatus(): void {
+    checkingRex = true;
+    rexProbeExecution?.interrupt();
+    const endpoint = normalizedRexEndpointDraft;
+    rexProbeExecution = runtime.runCommand(
+      executeGeneratedApiRequest("check Rex status", (client, signal) =>
+        client.SettingsService.getTerminalRexStatus(endpoint ? { endpoint } : undefined, { signal }),
+      ).pipe(
+        Effect.tap((status) =>
+          Effect.sync(() => {
+            rexStatus = status;
+          }),
+        ),
+        Effect.ensuring(
+          Effect.sync(() => {
+            checkingRex = false;
+          }),
+        ),
+        Effect.asVoid,
+      ),
+      {
+        operation: "check Rex status",
+        safeContext: {},
+        onFailure: (failure) => {
+          rexStatus = null;
+          showFlash(settingsErrorMessage(failure));
+        },
+      },
+    );
+  }
+
   $effect(() => {
     if (draftReady) return;
     syncDraftFromTerminal(terminal);
@@ -272,6 +330,7 @@
       livePreviewBaseline = currentTerminal;
     }
     draftReady = true;
+    if (!compact && backendDraft === "rex") untrack(checkRexStatus);
   });
 
   $effect(() => {
@@ -286,6 +345,7 @@
 
   onDestroy(() => {
     localFontExecution?.interrupt();
+    rexProbeExecution?.interrupt();
     if (!livePreview) return;
     if (saving) return;
     restoreTerminalSettingsPreview(settingsStore);
@@ -386,8 +446,14 @@
     });
   }
 
+  // Reset restores the appearance defaults. The multiplexer is a choice about
+  // the host, and the options popover does not even show it, so it stays.
   function reset(): void {
-    syncDraftFromTerminal(DEFAULT_TERMINAL_SETTINGS);
+    syncDraftFromTerminal({
+      ...DEFAULT_TERMINAL_SETTINGS,
+      backend: backendDraft,
+      rex_endpoint: rexEndpointDraft,
+    });
   }
 
 </script>
@@ -398,6 +464,60 @@
   class:compact
   class="terminal-settings"
 >
+  {#if !compact}
+    <div class="backend-section">
+      <div class="backend-row">
+        <div class="backend-copy">
+          <span class="setting-label">Terminal multiplexer</span>
+          <span class="field-help">Applies to new workspaces on this Forge machine. Other machines use their own setting.</span>
+        </div>
+        <SelectDropdown
+          class="backend-select"
+          title="Terminal multiplexer"
+          value={backendDraft}
+          options={backendOptions}
+          disabled={saving}
+          align="end"
+          onchange={(value) => {
+            backendDraft = value === "rex" ? "rex" : "tmux";
+            if (backendDraft === "rex") checkRexStatus();
+          }}
+        />
+      </div>
+
+      {#if backendDraft === "rex"}
+        <div class="rex-status" role="status">
+          {#if checkingRex}
+            <span class="field-help">Checking Rex…</span>
+          {:else if rexStatus?.state === "ready"}
+            <span class="rex-ready">Rex {rexStatus.version} ready</span>
+          {:else if rexStatus}
+            <span class="rex-problem">
+              {rexStatus.detail}
+              {#if rexStatus.state === "not_installed"}
+                <a href="https://www.superlogical.com/rex/docs/installation" target="_blank" rel="noreferrer">Installation guide</a>
+              {/if}
+            </span>
+          {/if}
+          <button class="choose-btn" type="button" disabled={checkingRex || saving} onclick={checkRexStatus}>Check again</button>
+        </div>
+        <label class="font-field" for="terminal-rex-endpoint">
+          <span class="setting-label">Rex socket</span>
+          <input
+            id="terminal-rex-endpoint"
+            class="font-input"
+            type="text"
+            bind:value={rexEndpointDraft}
+            placeholder="Found automatically"
+            disabled={saving}
+            onchange={checkRexStatus}
+          />
+          <span class="field-help">Leave blank to use this account's Rex server.</span>
+        </label>
+      {/if}
+    </div>
+  {/if}
+
   <label class="font-field" for="terminal-font-family">
     <span class="setting-label">Monospace font family</span>
     <div class="font-row">
@@ -796,6 +916,55 @@
     display: flex;
     flex-direction: column;
     gap: 12px;
+  }
+
+  .backend-section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding-bottom: var(--space-4);
+    border-bottom: 1px solid var(--border-muted);
+  }
+
+  .backend-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+  }
+
+  .backend-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .backend-section :global(.backend-select) {
+    flex: 0 0 auto;
+    --kit-select-dropdown-max-width: 140px;
+  }
+
+  .rex-status {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    font-size: var(--font-size-xs);
+  }
+
+  .rex-ready {
+    color: var(--accent-green);
+    font-weight: 600;
+  }
+
+  .rex-problem {
+    color: var(--accent-amber);
+  }
+
+  .rex-problem a {
+    margin-left: var(--space-2);
+    color: var(--accent-blue);
+    text-decoration: underline;
   }
 
   .font-section {

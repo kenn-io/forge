@@ -258,6 +258,7 @@ const (
 	RateLimited                   ProblemErrorCode = "rateLimited"
 	RepoNotFound                  ProblemErrorCode = "repoNotFound"
 	ResyncRequired                ProblemErrorCode = "resyncRequired"
+	RexUnavailable                ProblemErrorCode = "rexUnavailable"
 	ServiceUnavailable            ProblemErrorCode = "serviceUnavailable"
 	SettingsUnavailable           ProblemErrorCode = "settingsUnavailable"
 	SpokePreparationInProgress    ProblemErrorCode = "spokePreparationInProgress"

@@ -2479,12 +2479,15 @@ components:
           type: boolean
         git:
           type: boolean
+        rex:
+          type: boolean
         tmux:
           type: boolean
       required:
         - git
         - gh
         - tmux
+        - rex
       type: object
     Detail:
       additionalProperties: false
@@ -3548,10 +3551,14 @@ components:
           type: boolean
         resourceMetrics:
           type: boolean
+        rexVersion:
+          type: string
         setupHook:
           type: boolean
         teardownHook:
           type: boolean
+        terminalBackend:
+          type: string
         tmuxVersion:
           type: string
       required:
@@ -7281,6 +7288,7 @@ components:
             - rateLimited
             - repoNotFound
             - resyncRequired
+            - rexUnavailable
             - serviceUnavailable
             - settingsUnavailable
             - spokePreparationInProgress
@@ -10039,6 +10047,36 @@ components:
         - accounts
         - candidate_error
       type: object
+    RexStatus:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - /api/v1/schemas/RexStatus.json
+          format: uri
+          readOnly: true
+          type: string
+        api_revision:
+          format: int64
+          type: integer
+        detail:
+          type: string
+        endpoint:
+          type: string
+        state:
+          enum:
+            - ready
+            - not_installed
+            - not_running
+            - unsupported_version
+            - unreachable
+          type: string
+        version:
+          type: string
+      required:
+        - state
+      type: object
     RoborevConfiguredRepositoriesResponse:
       additionalProperties: false
       properties:
@@ -10147,6 +10185,12 @@ components:
           type: string
         requires_local_host:
           type: boolean
+        rex_block_id:
+          type: string
+        rex_endpoint:
+          type: string
+        rex_session_id:
+          type: string
         session_key:
           type: string
         target_key:
@@ -10161,7 +10205,6 @@ components:
         - kind
         - session_key
         - target_key
-        - tmux_session
         - command
         - requires_local_host
       type: object
@@ -11530,6 +11573,11 @@ components:
     Terminal:
       additionalProperties: false
       properties:
+        backend:
+          enum:
+            - tmux
+            - rex
+          type: string
         cursor_blink:
           type: boolean
         font_family:
@@ -11554,6 +11602,8 @@ components:
           maximum: 100
           minimum: 0
           type: integer
+        rex_endpoint:
+          type: string
         scrollback:
           format: int64
           type: integer
@@ -13697,7 +13747,13 @@ components:
           type: string
         repo_owner:
           type: string
+        rex_session_id:
+          type: string
+        rex_session_label:
+          type: string
         status:
+          type: string
+        terminal_backend:
           type: string
         tmux_activity_source:
           type: string
@@ -30457,6 +30513,33 @@ paths:
                 $ref: "#/components/schemas/ProblemError"
           description: Error
       summary: Restart Forge
+      tags:
+        - Settings
+  /settings/terminal/rex:
+    get:
+      operationId: get-terminal-rex-status
+      parameters:
+        - description: Rex socket to check instead of the saved setting, so a new value can be tried before it is saved.
+          explode: false
+          in: query
+          name: endpoint
+          schema:
+            description: Rex socket to check instead of the saved setting, so a new value can be tried before it is saved.
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RexStatus"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      summary: Check Rex terminal server readiness on this host
       tags:
         - Settings
   /snapshot:

@@ -31,6 +31,7 @@ export const ProblemErrorCode = {
   rateLimited: "rateLimited",
   repoNotFound: "repoNotFound",
   resyncRequired: "resyncRequired",
+  rexUnavailable: "rexUnavailable",
   serviceUnavailable: "serviceUnavailable",
   settingsUnavailable: "settingsUnavailable",
   spokePreparationInProgress: "spokePreparationInProgress",

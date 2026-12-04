@@ -5223,3 +5223,32 @@ func TestAccountConnectable(t *testing.T) {
 		t.Run(tc.kind+"/"+tc.host, func(t *testing.T) { require.Equal(t, tc.want, AccountConnectable(tc.kind, tc.host)) })
 	}
 }
+
+func TestTerminalRexConfigRoundTrip(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "rex.sock")
+	cfg, saved := roundTripConfigString(t, "[terminal]\nbackend = \"rex\"\nrex_endpoint = "+strconv.Quote(socket)+"\n")
+	wantEndpoint := "unix://" + socket
+	require.Equal(t, TerminalBackendRex, cfg.TerminalBackend())
+	require.Equal(t, wantEndpoint, cfg.TerminalRexEndpoint())
+	require.Equal(t, TerminalBackendRex, saved.TerminalBackend())
+	require.Equal(t, wantEndpoint, saved.TerminalRexEndpoint())
+
+	cfgURL, savedURL := roundTripConfigString(t, "[terminal]\nbackend = \"rex\"\nrex_endpoint = "+strconv.Quote(wantEndpoint)+"\n")
+	require.Equal(t, wantEndpoint, cfgURL.TerminalRexEndpoint())
+	require.Equal(t, wantEndpoint, savedURL.TerminalRexEndpoint())
+
+	cfgDefault, savedDefault := roundTripConfigString(t, "")
+	require.Equal(t, TerminalBackendTmux, cfgDefault.TerminalBackend())
+	require.Empty(t, cfgDefault.TerminalRexEndpoint())
+	require.Equal(t, TerminalBackendTmux, savedDefault.TerminalBackend())
+
+	for _, bad := range []string{"auto", "screen", "pty"} {
+		_, err := Load(writeConfig(t, "[terminal]\nbackend = "+strconv.Quote(bad)+"\n"))
+		require.ErrorContains(t, err, "terminal.backend")
+	}
+	// A Rex server on another machine cannot run a checkout that lives here.
+	for _, bad := range []string{"relative.sock", "~/rex.sock", "unix://relative.sock", "https://rex.example.test:8443"} {
+		_, err := Load(writeConfig(t, "[terminal]\nrex_endpoint = "+strconv.Quote(bad)+"\n"))
+		require.ErrorContains(t, err, "terminal.rex_endpoint")
+	}
+}

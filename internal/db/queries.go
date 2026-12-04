@@ -5896,7 +5896,7 @@ func (d *DB) ListWorkspaceRuntimeSessions(
 ) ([]WorkspaceRuntimeSession, error) {
 	rows, err := d.roQueryContext(ctx, `
 		SELECT workspace_id, session_key, target_key, label, kind, display_region, scope,
-		       tmux_session, created_at, conversation_agent, conversation_id,
+		       tmux_session, rex_block_id, created_at, conversation_agent, conversation_id,
 		       conversation_end_reason
 		FROM forge_workspace_runtime_sessions
 		WHERE workspace_id = ?
@@ -5917,7 +5917,7 @@ func (d *DB) ListAllWorkspaceRuntimeSessions(
 ) ([]WorkspaceRuntimeSession, error) {
 	rows, err := d.roQueryContext(ctx, `
 		SELECT workspace_id, session_key, target_key, label, kind, display_region, scope,
-		       tmux_session, created_at, conversation_agent, conversation_id,
+		       tmux_session, rex_block_id, created_at, conversation_agent, conversation_id,
 		       conversation_end_reason
 		FROM forge_workspace_runtime_sessions
 		ORDER BY workspace_id, created_at, session_key`,
@@ -5938,7 +5938,7 @@ func (d *DB) ListWorkspaceRuntimeTmuxSessions(
 ) ([]WorkspaceRuntimeSession, error) {
 	rows, err := d.roQueryContext(ctx, `
 		SELECT workspace_id, session_key, target_key, label, kind, display_region, scope,
-		       tmux_session, created_at, conversation_agent, conversation_id,
+		       tmux_session, rex_block_id, created_at, conversation_agent, conversation_id,
 		       conversation_end_reason
 		FROM forge_workspace_runtime_sessions
 		WHERE workspace_id = ? AND tmux_session != ''
@@ -5959,7 +5959,7 @@ func (d *DB) ListAllWorkspaceRuntimeTmuxSessions(
 ) ([]WorkspaceRuntimeSession, error) {
 	rows, err := d.roQueryContext(ctx, `
 		SELECT workspace_id, session_key, target_key, label, kind, display_region, scope,
-		       tmux_session, created_at, conversation_agent, conversation_id,
+		       tmux_session, rex_block_id, created_at, conversation_agent, conversation_id,
 		       conversation_end_reason
 		FROM forge_workspace_runtime_sessions
 		WHERE tmux_session != ''
@@ -6111,7 +6111,7 @@ func scanWorkspaceRuntimeSessions(
 		if err := rows.Scan(
 			&session.WorkspaceID, &session.SessionKey,
 			&session.TargetKey, &session.Label, &session.Kind,
-			&session.DisplayRegion, &session.Scope, &session.TmuxSession,
+			&session.DisplayRegion, &session.Scope, &session.TmuxSession, &session.RexBlockID,
 			&session.CreatedAt, &session.ConversationAgent, &session.ConversationID,
 			&session.ConversationEndReason,
 		); err != nil {

@@ -39,6 +39,8 @@ vi.mock("../../context.js", async (importOriginal) => {
       settings: {
         getQuickActions: () => mocks.quickActions,
         getTerminalSettings: () => ({
+          backend: "tmux",
+          rex_endpoint: "",
           font_family: "",
           font_size: 14,
           scrollback: 1000,

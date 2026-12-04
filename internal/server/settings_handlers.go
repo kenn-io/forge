@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"reflect"
 	"slices"
@@ -15,6 +16,7 @@ import (
 	"go.kenn.io/forge/internal/server/repoapi"
 	"go.kenn.io/forge/internal/server/settingsapi"
 	"go.kenn.io/forge/internal/server/spokeapi"
+	"go.kenn.io/forge/internal/server/workspaceapi"
 	"go.kenn.io/forge/internal/workspace"
 	"go.kenn.io/forge/internal/workspace/localruntime"
 	"go.kenn.io/forge/platform"
@@ -40,6 +42,7 @@ func (s *Server) buildLocalSettingsResponse(
 	workspaces := spokeapi.WorkspaceSettingsResponse{Workspaces: s.cfg.Workspaces, IssueBranchStyle: s.cfg.IssueWorkspaceBranchStyle}
 	issues := s.cfg.Issues
 	terminal := s.cfg.Terminal
+	terminal.Backend = s.cfg.TerminalBackend()
 	acp := s.cfg.ACP
 	modes := spokeapi.CloneModeVisibility(s.cfg.Modes).WithDefaults()
 	agents := spokeapi.CloneConfigAgents(s.cfg.Agents)
@@ -390,6 +393,10 @@ func (s *Server) commitLocalSettings(
 		workspaces.DefaultExecutionTarget = &target
 	}
 
+	if err := s.checkRexBeforeSwitch(ctx, input.Body.Terminal); err != nil {
+		return err
+	}
+
 	s.configReloadMu.Lock()
 	defer s.configReloadMu.Unlock()
 	s.cfgMu.Lock()
@@ -471,7 +478,12 @@ func (s *Server) commitLocalSettings(
 		s.cfg.Issues = *input.Body.Issues
 	}
 	if input.Body.Terminal != nil {
-		s.cfg.Terminal = *input.Body.Terminal
+		terminal := *input.Body.Terminal
+		if terminal.Backend == "" {
+			// A client that does not name the multiplexer keeps the host's choice.
+			terminal.Backend, terminal.RexEndpoint = s.cfg.Terminal.Backend, s.cfg.Terminal.RexEndpoint
+		}
+		s.cfg.Terminal = terminal
 	}
 	if input.Body.ACP != nil {
 		if input.Body.ACP.FontFamily != nil {
@@ -566,6 +578,7 @@ func (s *Server) commitLocalSettings(
 	nativeStacksPrevious := s.syncevents.SwapGitHubNativeStackPreferenceLocked(nativeStacksEnabled)
 	s.settingsapi.RefreshRuntimeTargetsLocked()
 	s.streamapi.ApplyWorkspaceConfigLocked()
+	s.streamapi.ApplyFleetConfigLocked()
 	s.streamapi.ApplyPullConfigLocked()
 	s.streamapi.ApplyIssueConfigLocked()
 	tmuxGraphicsChanged := (prevTerminal.Graphics == nil || *prevTerminal.Graphics) !=
@@ -583,6 +596,53 @@ func (s *Server) commitLocalSettings(
 	}
 
 	return nil
+}
+
+// checkRexBeforeSwitch refuses to point new workspaces at a Rex server that
+// cannot run them, so a switch never leaves workspace creation failing.
+// Saving other terminal settings on a host already using Rex needs no check.
+func (s *Server) checkRexBeforeSwitch(ctx context.Context, terminal *config.Terminal) error {
+	if terminal == nil || terminal.Backend != config.TerminalBackendRex {
+		return nil
+	}
+	endpoint, err := config.NormalizeRexEndpoint(terminal.RexEndpoint)
+	if err != nil {
+		return httpapi.BadRequest(httpapi.CodeBadRequest, err.Error(), nil)
+	}
+	s.cfgMu.Lock()
+	unchanged := s.cfg.TerminalBackend() == config.TerminalBackendRex && s.cfg.TerminalRexEndpoint() == endpoint
+	s.cfgMu.Unlock()
+	if unchanged {
+		return nil
+	}
+	_, err = localruntime.ResolveRexEndpoint(ctx, endpoint)
+	if unavailable, ok := errors.AsType[*localruntime.RexUnavailableError](err); ok {
+		return workspaceapi.RexUnavailableProblem(unavailable)
+	}
+	return err
+}
+
+type getTerminalRexStatusInput struct {
+	Endpoint string `query:"endpoint" doc:"Rex socket to check instead of the saved setting, so a new value can be tried before it is saved."`
+}
+
+type getTerminalRexStatusOutput struct {
+	Body localruntime.RexStatus
+}
+
+// getTerminalRexStatus reports whether Rex can back new workspaces on this
+// host, and what to fix when it cannot.
+func (s *Server) getTerminalRexStatus(
+	ctx context.Context,
+	input *getTerminalRexStatusInput,
+) (*getTerminalRexStatusOutput, error) {
+	endpoint := input.Endpoint
+	if strings.TrimSpace(endpoint) == "" {
+		s.cfgMu.Lock()
+		endpoint = s.cfg.TerminalRexEndpoint()
+		s.cfgMu.Unlock()
+	}
+	return &getTerminalRexStatusOutput{Body: localruntime.ProbeRex(ctx, endpoint)}, nil
 }
 
 func activitySettings(activity config.Activity, retention int) config.Activity {

@@ -5,5 +5,6 @@
 export interface DependencyCapabilities {
   gh: boolean;
   git: boolean;
+  rex: boolean;
   tmux: boolean;
 }

@@ -204,6 +204,7 @@ components:
             - rateLimited
             - repoNotFound
             - resyncRequired
+            - rexUnavailable
             - serviceUnavailable
             - settingsUnavailable
             - spokePreparationInProgress

@@ -245,3 +245,59 @@ it("keeps saved machines visible when discovery fails, then explains an empty as
   await screen.findByText(/No devboxes are assigned to you yet/);
   expect(screen.queryByLabelText("Registry address")).toBeNull();
 });
+
+it("shows which machines run new workspaces in Rex and whether Rex is up", async () => {
+  const capabilities = (terminalBackend: string, rex: boolean) => ({
+    dependencies: { git: true, tmux: true, rex },
+    features: { rexVersion: rex ? "1.0.1" : undefined, terminalBackend },
+  });
+  const api = createMockApiFetch([
+    ({ url }) => {
+      if (url.pathname === "/api/v1/devboxes") return Response.json([connection]);
+      if (url.pathname === "/api/v1/devboxes/discovery") return Response.json(discovery);
+      if (url.pathname === "/api/v1/snapshot")
+        return Response.json({
+          hosts: [
+            { ...selfHost, capabilities: capabilities("rex", true) },
+            { ...devboxHost(true), capabilities: capabilities("rex", false) },
+          ],
+          workspaces: [],
+        });
+      return null;
+    },
+  ]);
+  vi.stubGlobal("fetch", api.fetch);
+  renderWithAppRuntime(DevboxSettings, {});
+
+  expect(await screen.findByText("Rex 1.0.1")).toBeTruthy();
+  expect(await screen.findByText("Rex unavailable")).toBeTruthy();
+});
+
+it("does not mention Rex for a machine that uses tmux", async () => {
+  const api = createMockApiFetch([
+    ({ url }) => {
+      if (url.pathname === "/api/v1/devboxes") return Response.json([connection]);
+      if (url.pathname === "/api/v1/devboxes/discovery") return Response.json(discovery);
+      if (url.pathname === "/api/v1/snapshot")
+        return Response.json({
+          hosts: [
+            {
+              ...selfHost,
+              capabilities: {
+                dependencies: { git: true, tmux: true, rex: true },
+                features: { rexVersion: "1.0.1", terminalBackend: "tmux" },
+              },
+            },
+          ],
+          workspaces: [],
+        });
+      return null;
+    },
+  ]);
+  vi.stubGlobal("fetch", api.fetch);
+  renderWithAppRuntime(DevboxSettings, {});
+
+  // The host name shows only once the snapshot has loaded.
+  await screen.findByText("Studio");
+  expect(screen.queryByText(/Rex/)).toBeNull();
+});

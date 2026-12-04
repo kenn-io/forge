@@ -730,6 +730,7 @@ func (s *Handlers) RefreshRuntimeTargetsLocked() {
 		(*s.Workspaces).SetHideTmuxStatus((*s.Cfg).Terminal.HideTmuxStatus)
 		(*s.Workspaces).SetTmuxGraphics((*s.Cfg).TerminalGraphicsEnabled())
 		(*s.Workspaces).SetTmuxMouse((*s.Cfg).TerminalTmuxMouseEnabled())
+		(*s.Workspaces).SetRexConfig((*s.Cfg).TerminalBackend(), (*s.Cfg).TerminalRexEndpoint())
 	}
 	if (*s.Runtime) == nil {
 		return

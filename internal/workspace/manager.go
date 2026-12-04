@@ -64,6 +64,10 @@ type Manager struct {
 	tmuxMouse                 bool
 	ptyOwner                  PtyOwnerClient
 	preferPtyOwner            bool
+	rexConfigMu               sync.RWMutex
+	rexBackend                string
+	rexEndpoint               string
+	rexLocks                  sync.Map // workspace ID to *sync.Mutex
 	retryMu                   sync.Mutex
 	retryQueued               map[string]bool
 	runtimeTmuxMu             sync.Mutex
@@ -1595,7 +1599,21 @@ func (m *Manager) SetupWithOptions(
 	} else {
 		err = m.newTerminalSession(ctx, terminalWorkspace)
 	}
+	if err != nil && ws.TerminalBackend == TerminalBackendRex {
+		err = rexSetupError{err}
+	}
 	if err != nil {
+		if !preserveWorktree && ws.TerminalBackend == TerminalBackendRex {
+			// A shell may already be running in this directory even if setup
+			// never received its IDs. Its retry must reuse the same checkout.
+			cleanup, cancel := cleanupContext(ctx)
+			shell, readErr := m.db.WorkspaceRexShell(cleanup, ws.ID)
+			cancel()
+			preserveWorktree = readErr != nil || (shell != nil && shell.MayHaveSession())
+			if readErr != nil {
+				err = errors.Join(err, fmt.Errorf("check Rex ownership before checkout rollback: %w", readErr))
+			}
+		}
 		if !preserveWorktree {
 			m.rollbackWorktree(ctx, gitDir, ws, branch)
 		}
@@ -3510,7 +3528,7 @@ func (m *Manager) Delete(
 	// Deleting a workspace on an external worktree leaves its files in place.
 	if !force && !ws.ExternalWorktree {
 		files, checkErr := dirtyFiles(ctx, ws.WorktreePath)
-		if checkErr != nil {
+		if checkErr != nil && !m.rexCheckoutRolledBack(ctx, ws) {
 			// Worktree may be missing/corrupt — surface as a
 			// dirty-state response so the UI can offer force-delete.
 			return []string{
@@ -3528,6 +3546,13 @@ func (m *Manager) Delete(
 		}
 	}
 
+	if ws.TerminalBackend == TerminalBackendRex {
+		unlock := m.lockRexShell(ws.ID)
+		defer unlock()
+		if err := m.closeRexShell(ctx, ws, force); err != nil {
+			return nil, err
+		}
+	}
 	if err := m.cleanupWorkspaceArtifactsForDelete(ctx, ws); err != nil {
 		return nil, err
 	}
@@ -3536,6 +3561,7 @@ func (m *Manager) Delete(
 		return nil, fmt.Errorf("delete workspace record: %w", err)
 	}
 	m.removeWorkspaceSummaryFromCache(id)
+	m.rexLocks.Delete(id)
 	return nil, nil
 }
 
@@ -3980,7 +4006,7 @@ func (m *Manager) cleanupTmuxSession(
 		main    bool
 	}
 	var sessions []cleanupTarget
-	if !usesPtyOwner {
+	if !usesPtyOwner && ws.TerminalBackend != TerminalBackendRex {
 		sessions = append(sessions, cleanupTarget{
 			session: ws.TmuxSession,
 			main:    true,
@@ -4340,7 +4366,7 @@ func (m *Manager) PruneMissingTmuxSessions(ctx context.Context, hooks TmuxPruneH
 			live[ws.TmuxSession] {
 			continue
 		}
-		if m.usesPtyOwnerForWorkspace(&ws) {
+		if m.usesPtyOwnerForWorkspace(&ws) || ws.TerminalBackend == TerminalBackendRex {
 			continue
 		}
 		msg := "tmux session is no longer running: " + ws.TmuxSession
@@ -4754,7 +4780,12 @@ func (m *Manager) stopStoredRuntimeSession(
 ) (bool, error) {
 	m.runtimeTmuxMu.Lock()
 	defer m.runtimeTmuxMu.Unlock()
-	if storedSession.TmuxSession != "" {
+	if storedSession.RexBlockID != "" {
+		// The record stays until Rex confirms the program ended.
+		if err := m.closeRuntimeRexBlock(ctx, workspaceID, storedSession.RexBlockID); err != nil {
+			return true, fmt.Errorf("stop Rex terminal for %q: %w", storedSession.SessionKey, err)
+		}
+	} else if storedSession.TmuxSession != "" {
 		if err := m.killTmuxSession(ctx, storedSession.TmuxSession); err != nil &&
 			!isTmuxKillSessionGone(err) {
 			return true, fmt.Errorf(
@@ -4778,16 +4809,21 @@ func (m *Manager) stopStoredRuntimeSession(
 	return true, nil
 }
 
-// TmuxSessionsForWorkspace returns the persisted workspace tmux
-// session plus stored per-agent sessions. Runtime tmux sessions are
-// stored rather than discovered by naming convention so restart
-// recovery follows explicit ownership state.
+// rexActivityPrefix marks an activity session name as a Rex terminal's block
+// ID. tmux session names cannot contain a colon.
+const rexActivityPrefix = "rex:"
+
+// TmuxSessionsForWorkspace names the terminals whose output shows whether a
+// workspace is working: its base terminal, its runtime tmux sessions, and its
+// Rex shell tabs and agents. TerminalPaneSnapshot reads each name. Runtime
+// terminals come from stored rows, never from a naming convention, so recovery
+// follows explicit ownership.
 func (m *Manager) TmuxSessionsForWorkspace(
 	ctx context.Context,
 	workspaceID string,
 	baseSession string,
 ) ([]string, error) {
-	stored, err := m.db.ListWorkspaceRuntimeTmuxSessions(ctx, workspaceID)
+	stored, err := m.db.ListWorkspaceRuntimeSessions(ctx, workspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -4799,6 +4835,9 @@ func (m *Manager) TmuxSessionsForWorkspace(
 	}
 	for _, storedSession := range stored {
 		session := storedSession.TmuxSession
+		if storedSession.RexBlockID != "" {
+			session = rexActivityPrefix + storedSession.RexBlockID
+		}
 		if session == "" || seen[session] {
 			continue
 		}
@@ -4823,6 +4862,14 @@ func (m *Manager) TerminalPaneSnapshot(
 	ctx context.Context, ws *db.Workspace,
 	session string,
 ) (TerminalPaneSnapshot, error) {
+	if ws != nil && ws.TerminalBackend == TerminalBackendRex {
+		if session == ws.TmuxSession {
+			return m.rexPaneSnapshot(ctx, ws.ID, "")
+		}
+		if blockID, ok := strings.CutPrefix(session, rexActivityPrefix); ok {
+			return m.rexPaneSnapshot(ctx, ws.ID, blockID)
+		}
+	}
 	if ws != nil && session == ws.TmuxSession && m.UsesPtyOwnerForWorkspace(ws) {
 		if m.ptyOwner == nil {
 			return TerminalPaneSnapshot{}, errors.New("pty owner backend unavailable")
@@ -5818,7 +5865,16 @@ func (m *Manager) failSetup(
 	return wrapped
 }
 
+// rexSetupError marks a base terminal failure that came from Rex, so setup
+// does not report it as a tmux failure.
+type rexSetupError struct{ error }
+
+func (e rexSetupError) Unwrap() error { return e.error }
+
 func wrapWorkspaceSetupError(stage string, err error) error {
+	if _, ok := errors.AsType[rexSetupError](err); ok {
+		return fmt.Errorf("start Rex shell: %w", err)
+	}
 	if procutil.IsResourceExhausted(err) {
 		switch stage {
 		case workspaceSetupStageClone:

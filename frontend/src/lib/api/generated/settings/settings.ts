@@ -7,6 +7,7 @@ import type {
   DeleteRepoPathParameters,
   DeleteRepoPresetPathParameters,
   FleetSettingsResponse,
+  GetTerminalRexStatusParams,
   ProbeACPOptionsInputBody,
   ProbeACPOptionsResult,
   RefreshRepoOnHostPathParameters,
@@ -14,6 +15,7 @@ import type {
   RepoPreset,
   RepoUIVisibilityRequest,
   RepoWorktreeBaseRequest,
+  RexStatus,
   SetActiveWorktreeInputBody,
   SettingsResponse,
   StarredRequest,
@@ -571,6 +573,33 @@ export const restartServer = async (options?: Parameters<typeof orvalFetch>[1]):
   return orvalFetch<void>(getRestartServerUrl(), {
     ...options,
     method: "POST",
+  });
+};
+
+export const getGetTerminalRexStatusUrl = (params?: GetTerminalRexStatusParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/settings/terminal/rex?${stringifiedParams}` : `/settings/terminal/rex`;
+};
+
+/**
+ * @summary Check Rex terminal server readiness on this host
+ */
+export const getTerminalRexStatus = async (
+  params?: GetTerminalRexStatusParams,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<RexStatus> => {
+  return orvalFetch<RexStatus>(getGetTerminalRexStatusUrl(params), {
+    ...options,
+    method: "GET",
   });
 };
 

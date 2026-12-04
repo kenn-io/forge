@@ -25,6 +25,8 @@ const {
   runtime,
 } = vi.hoisted(() => {
   const defaults: TerminalSettings = {
+    backend: "tmux",
+    rex_endpoint: "",
     font_family: "",
     font_size: 14,
     scrollback: 1000,
@@ -74,6 +76,8 @@ vi.mock("../../context.js", async (importOriginal) => {
       workspaces: true,
     },
     DEFAULT_TERMINAL_SETTINGS: {
+      backend: "tmux",
+      rex_endpoint: "",
       font_family: "",
       font_size: 14,
       scrollback: 1000,

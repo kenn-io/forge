@@ -1164,6 +1164,15 @@ func (s *Handler) GetWorkspaceService(ctx context.Context, id string) (Workspace
 	}
 	response := s.toCachedWorkspaceResponse(ctx, summary)
 	response.PushState = s.workspaces.ExecutionPushState(ctx, summary)
+	if response.TerminalBackend == workspace.TerminalBackendRex {
+		shell, err := s.db.WorkspaceRexShell(ctx, summary.ID)
+		if err != nil {
+			return WorkspaceResult{}, httpapi.Internal("read workspace Rex session: " + err.Error())
+		}
+		if shell != nil {
+			response.RexSessionID, response.RexSessionLabel = shell.SessionID, shell.SessionLabel
+		}
+	}
 	return WorkspaceResult{Workspace: response}, nil
 }
 
@@ -3028,6 +3037,7 @@ func (s *Handler) recordRuntimeSession(
 			DisplayRegion: session.DisplayRegion,
 			Scope:         scope,
 			TmuxSession:   session.TmuxSession,
+			RexBlockID:    session.RexBlockID,
 			CreatedAt:     session.CreatedAt,
 		},
 	); err != nil {
@@ -3151,6 +3161,20 @@ func (s *Handler) getWorkspaceRuntimeSessionAttachSpec(
 	summary, err := s.getRuntimeWorkspace(ctx, input.ID)
 	if err != nil {
 		return nil, err
+	}
+	rows, err := s.db.ListWorkspaceRuntimeSessions(ctx, summary.ID)
+	if err != nil {
+		return nil, httpapi.Internal("list runtime sessions: " + err.Error())
+	}
+	for _, row := range rows {
+		if row.SessionKey != input.SessionKey || row.RexBlockID == "" {
+			continue
+		}
+		spec, err := s.rexRuntimeAttachSpec(ctx, row)
+		if err != nil {
+			return nil, err
+		}
+		return &runtimeAttachSpecOutput{Body: spec}, nil
 	}
 	if runtimeSessionIsNonTmux(
 		s.runtime.ListSessions(summary.ID),
@@ -3321,7 +3345,19 @@ func (s *Handler) getReadyRuntimeWorkspace(
 	return summary, nil
 }
 
+// RexUnavailableProblem tells a client why Rex cannot be used on this host.
+// details.reason is the Rex state to branch on; the message says how to fix it.
+func RexUnavailableProblem(unavailable *localruntime.RexUnavailableError) error {
+	return httpapi.NewProblem(
+		http.StatusServiceUnavailable, httpapi.CodeRexUnavailable, unavailable.Error(),
+		map[string]any{"reason": string(unavailable.Status.State)},
+	)
+}
+
 func workspaceRuntimeLaunchError(err error) error {
+	if unavailable, ok := errors.AsType[*localruntime.RexUnavailableError](err); ok {
+		return RexUnavailableProblem(unavailable)
+	}
 	msg := err.Error()
 	if errors.Is(err, tokenauth.ErrMissingToken) || errors.Is(err, ptyowner.ErrCommandLineTooLong) {
 		return httpapi.BadRequest(httpapi.CodeBadRequest, msg, nil)

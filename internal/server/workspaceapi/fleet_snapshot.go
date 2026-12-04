@@ -112,6 +112,8 @@ func fleetWorkspaceSessionBackend(backend string) string {
 	switch backend {
 	case workspace.TerminalBackendPtyOwner:
 		return fleet.SessionBackendLocalPTY
+	case workspace.TerminalBackendRex:
+		return fleet.SessionBackendLocalRex
 	case workspace.TerminalBackendTmux:
 		return fleet.SessionBackendLocalTmux
 	default:

@@ -395,6 +395,8 @@ export const mockSettings: SettingsResponse = {
   },
   kata_projects: [],
   terminal: {
+    backend: "tmux",
+    rex_endpoint: "",
     font_family: "",
     font_size: 12,
     scrollback: 1000,

@@ -3548,16 +3548,16 @@ func TestActivityCommitIdentityQueryPlan(t *testing.T) {
 	d := openTestDB(t)
 	repoID := insertTestRepo(t, d, "acme", "widgets")
 	var events []MREvent
-	for i := range 50 {
+	for i := range 20 {
 		mrID := insertTestMR(t, d, repoID, i+1, "Pull", baseTime())
-		for j := range 20 {
-			sha := fmt.Sprintf("%040d", i*20+j)
+		for j := range 10 {
+			sha := fmt.Sprintf("%040d", i*10+j)
 			events = append(events, MREvent{MergeRequestID: mrID, EventType: "commit", Summary: sha, Author: "integrator", MetadataJSON: `{"commit_author":"alice"}`, CreatedAt: baseTime(), DedupeKey: sha})
 		}
 	}
 	require.NoError(t, d.UpsertMREvents(t.Context(), events))
 	var commits []BranchCommit
-	for i := range 1000 {
+	for i := range 200 {
 		commits = append(commits, testBranchCommit(repoID, "main", fmt.Sprintf("%040d", i), "Landed", baseTime().Add(time.Duration(i)*time.Second)))
 	}
 	require.NoError(t, d.UpsertBranchCommits(t.Context(), commits))

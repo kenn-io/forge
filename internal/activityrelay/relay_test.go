@@ -444,11 +444,11 @@ func TestUnassociatedActionsHints(t *testing.T) {
 
 func TestPendingChecksDoNotCrowdOutActivity(t *testing.T) {
 	t.Parallel()
-	feed := new(Broadcaster)
+	feed := &Broadcaster{maxPendingActions: 4, workflowReserve: 2, subscriberBuffer: 2}
 	defer feed.Close()
 	hints, cancel := feed.Subscribe()
 	defer cancel()
-	for number := 1; number <= 1025; number++ {
+	for number := 1; number <= 5; number++ {
 		feed.Publish([]Hint{{Provider: "github", Host: "github.com", RepositoryID: 1001, Target: PullRequestChecks, Number: number}})
 	}
 	for _, target := range []string{PullRequest, Issue, RepositoryRefs, Repository} {

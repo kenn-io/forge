@@ -347,16 +347,20 @@ func TestRelayQueueCoalescesAndSkipsDisabledSync(t *testing.T) {
 func TestRelayQueueReservesRoomForWorkflowUpdates(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
-	queue := &relayQueue{signal: make(chan struct{}, 1)}
-	for number := 1; number <= 1025; number++ {
+	queue := &relayQueue{
+		signal:          make(chan struct{}, 1),
+		limit:           8,
+		workflowReserve: 4,
+	}
+	for number := 1; number <= 9; number++ {
 		queue.push(activityrelay.Hint{Provider: "github", Host: "github.com", RepositoryID: 1001, Target: activityrelay.PullRequestChecks, Number: number})
 	}
 	var expected []activityrelay.Hint
-	for i := range 257 {
+	for i := range 5 {
 		hint := activityrelay.Hint{Provider: "github", Host: "github.com", RepositoryID: int64(2000 + i), Target: activityrelay.WorkflowRuns}
 		queue.push(hint)
 		queue.push(hint)
-		if i < 256 {
+		if i < 4 {
 			expected = append(expected, hint)
 		}
 	}
@@ -370,7 +374,7 @@ func TestRelayQueueReservesRoomForWorkflowUpdates(t *testing.T) {
 		}
 	}
 	require.Equal(expected, workflows, "workflow updates have bounded, coalesced space beyond a full check queue")
-	require.Equal(1024, checks)
+	require.Equal(8, checks)
 }
 
 func TestRelayRepositoryHintsRespectBudgetAdmission(t *testing.T) {

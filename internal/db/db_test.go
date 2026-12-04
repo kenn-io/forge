@@ -43,6 +43,18 @@ func openDBWithMigrations(t *testing.T) *DB {
 	return d
 }
 
+// idsBeyondSQLiteVariableLimit builds an ID slice larger than SQLite's
+// 32,766-variable ceiling (SQLITE_MAX_VARIABLE_NUMBER) so tests prove
+// queries use json_each rather than expanding IDs into bound placeholders.
+func idsBeyondSQLiteVariableLimit(start int64, include ...int64) []int64 {
+	const count = 33_000
+	ids := make([]int64, 0, count+len(include))
+	for i := range int64(count) {
+		ids = append(ids, start+i)
+	}
+	return append(ids, include...)
+}
+
 func TestOpenAndSchema(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)

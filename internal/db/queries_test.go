@@ -2503,11 +2503,7 @@ func TestListMergeRequests_AttachesLabels(t *testing.T) {
 	require.True(mrs[0].Labels[0].IsDefault)
 	require.True(mrs[0].Labels[0].UpdatedAt.Equal(now))
 
-	large := make([]int64, 0, 70_000)
-	for id := int64(1_000_000); id < 1_070_000; id++ {
-		large = append(large, id)
-	}
-	large = append(large, mrID)
+	large := idsBeyondSQLiteVariableLimit(1_000_000, mrID)
 	labels, err := d.loadLabelsForMergeRequests(ctx, large)
 	require.NoError(err)
 	require.Len(labels, 1)
@@ -3469,11 +3465,7 @@ func TestListIssues_AttachesLabels(t *testing.T) {
 	require.True(issues[0].Labels[0].IsDefault)
 	require.True(issues[0].Labels[0].UpdatedAt.Equal(now))
 
-	large := make([]int64, 0, 70_000)
-	for id := int64(1_000_000); id < 1_070_000; id++ {
-		large = append(large, id)
-	}
-	large = append(large, issueID)
+	large := idsBeyondSQLiteVariableLimit(1_000_000, issueID)
 	labels, err := d.loadLabelsForIssues(ctx, large)
 	require.NoError(err)
 	require.Len(labels, 1)
@@ -3494,11 +3486,7 @@ func TestLoadLabelsForIssues_BeyondVariableLimit(t *testing.T) {
 		UpdatedAt:  baseTime(),
 	}}))
 
-	large := make([]int64, 0, 70_000)
-	for id := int64(1_000_000); id < 1_070_000; id++ {
-		large = append(large, id)
-	}
-	large = append(large, issueID)
+	large := idsBeyondSQLiteVariableLimit(1_000_000, issueID)
 	labels, err := d.loadLabelsForIssues(ctx, large)
 	require.NoError(err)
 	require.Len(labels, 1)

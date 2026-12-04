@@ -218,7 +218,15 @@ func TestEventRetryDelayIsJitteredAndBounded(t *testing.T) {
 	assert := assert.New(t)
 	t.Parallel()
 
-	for range 1_000 {
+	minDraw := func(int64) int64 { return 0 }
+	maxDraw := func(n int64) int64 { return n - 1 }
+
+	assert.Equal(800*time.Millisecond, eventRetryDelayWithJitter(1, minDraw))
+	assert.Equal(1200*time.Millisecond, eventRetryDelayWithJitter(1, maxDraw))
+	assert.Equal(3200*time.Millisecond, eventRetryDelayWithJitter(99, minDraw))
+	assert.Equal(maxEventRetryDelay, eventRetryDelayWithJitter(99, maxDraw))
+
+	for range 32 {
 		first := jitteredEventRetryDelay(1)
 		assert.GreaterOrEqual(first, 800*time.Millisecond)
 		assert.LessOrEqual(first, 1200*time.Millisecond)

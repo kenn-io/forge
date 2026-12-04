@@ -373,6 +373,10 @@ func (c *EventClient) reportLocked(connected bool) {
 }
 
 func jitteredEventRetryDelay(failureCount int) time.Duration {
+	return eventRetryDelayWithJitter(failureCount, rand.Int64N)
+}
+
+func eventRetryDelayWithJitter(failureCount int, int64N func(int64) int64) time.Duration {
 	if failureCount < 1 {
 		failureCount = 1
 	}
@@ -388,7 +392,7 @@ func jitteredEventRetryDelay(failureCount int) time.Duration {
 	}
 	// Symmetric 20% jitter prevents a fleet from reconnecting in lockstep.
 	spread := delay / 5
-	jittered := delay - spread + time.Duration(rand.Int64N(int64(spread*2)+1))
+	jittered := delay - spread + time.Duration(int64N(int64(spread*2)+1))
 	if jittered > maxEventRetryDelay {
 		return maxEventRetryDelay
 	}

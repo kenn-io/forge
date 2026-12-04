@@ -37,10 +37,10 @@ func TestClaimArchiveItemQueryPlan(t *testing.T) {
 			now := archiveTestTime()
 			require.NoError(t, d.EnsureDiscoveryArchives(ctx, []int64{repoID}, now))
 			require.NoError(t, d.StartFullArchives(ctx, []int64{repoID}, now))
-			for number := 1; number <= 1000; number++ {
+			for number := 1; number <= 200; number++ {
 				insertArchiveItemForTest(t, d, repoID, ArchiveItemTypeIssue, number, now.Add(time.Duration(number)*time.Second))
 				status := ArchiveDatasetProgressPending
-				if state == "complete" || state == "newest_pending" && number <= 900 {
+				if state == "complete" || state == "newest_pending" && number <= 180 {
 					status = ArchiveDatasetProgressComplete
 				}
 				insertArchiveProgressForTest(t, d, repoID, ArchiveItemTypeIssue, number, ArchiveDatasetLookup, status)

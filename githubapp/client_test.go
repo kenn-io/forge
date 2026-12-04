@@ -21,8 +21,8 @@ func TestCreateInstallationTokenLargeRepositorySelection(t *testing.T) {
 		w.WriteHeader(http.StatusCreated)
 		_, _ = fmt.Fprint(w, `{"token":"lookup-token","expires_at":"2026-11-01T00:00:00Z","permissions":{"metadata":"read"},"repositories":[`)
 		// Stream over 16 MiB of repository objects without retaining the fixture.
-		metadata := strings.Repeat("repository metadata ", 300)
-		for i := 1; i <= 4000; i++ {
+		metadata := strings.Repeat("repository metadata ", 15000)
+		for i := 1; i <= 60; i++ {
 			if i > 1 {
 				_, _ = io.WriteString(w, ",")
 			}
@@ -38,8 +38,8 @@ func TestCreateInstallationTokenLargeRepositorySelection(t *testing.T) {
 		&githubapp.InstallationTokenRequest{Permissions: map[string]string{"metadata": "read"}})
 	require.NoError(t, err)
 	assert.Equal(t, "lookup-token", token.Token)
-	require.Len(t, token.Repositories, 4000)
-	assert.Equal(t, "example-org/project-4000", token.Repositories[3999].FullName)
+	require.Len(t, token.Repositories, 60)
+	assert.Equal(t, "example-org/project-60", token.Repositories[59].FullName)
 }
 
 func TestCreateInstallationToken(t *testing.T) {

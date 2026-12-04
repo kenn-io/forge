@@ -51,6 +51,7 @@ func (c *Client) ListNotifications(ctx context.Context, opts platform.Notificati
 type NotificationPage struct {
 	Threads      []platform.NotificationThread
 	HasNext      bool
+	LastPage     int
 	LastModified string
 	ServerTime   time.Time
 	NotModified  bool
@@ -101,8 +102,9 @@ func (c *Client) ListNotificationPage(
 		return NotificationPage{}, err
 	}
 	page := NotificationPage{
-		Threads: make([]platform.NotificationThread, 0, len(notifications)),
-		HasNext: resp.NextPage != 0,
+		Threads:  make([]platform.NotificationThread, 0, len(notifications)),
+		HasNext:  resp.NextPage != 0,
+		LastPage: resp.LastPage,
 	}
 	if resp.Response != nil {
 		page.LastModified = resp.Header.Get("Last-Modified")

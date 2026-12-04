@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"sort"
 	"strconv"
 	"strings"
@@ -301,9 +302,29 @@ type notificationScan struct {
 }
 
 type notificationCursor struct {
-	before    time.Time
-	page      int
-	uncertain time.Time
+	before     time.Time
+	page       int
+	descending bool
+}
+
+func (c *notificationCursor) discover(page platformgithub.NotificationPage) bool {
+	if c.page == 1 && !c.descending && !c.before.IsZero() && page.HasNext && page.LastPage > 1 {
+		c.page, c.descending = page.LastPage, true
+		return true
+	}
+	return false
+}
+
+func (c *notificationCursor) next(page platformgithub.NotificationPage) bool {
+	if c.descending {
+		c.page--
+		return c.page > 0
+	}
+	if page.HasNext {
+		c.advance(page.Threads)
+		return true
+	}
+	return false
 }
 
 func (c *notificationCursor) advance(threads []NotificationThread) {
@@ -322,9 +343,7 @@ func (c *notificationCursor) advance(threads []NotificationThread) {
 	if c.before.IsZero() || before.Before(c.before) {
 		c.before, c.page = before, 1
 	} else {
-		// Deletions can shift entries across an offset while the scan is paused.
 		c.page++
-		c.uncertain = oldest
 	}
 }
 
@@ -342,20 +361,16 @@ func (scan *notificationScan) startPage(page platformgithub.NotificationPage, si
 	scan.started = true
 	var bound time.Time
 	if !scan.syncedAt.IsZero() {
-		bound = scan.syncedAt.UTC().Truncate(time.Second).Add(time.Second)
+		bound = scan.syncedAt.UTC().Truncate(time.Second)
+		if modified, err := http.ParseTime(scan.lastModified); err != nil || !modified.Before(bound) {
+			scan.lastModified = ""
+		}
 	}
 	scan.participatingCursor.before, scan.generalCursor.before = bound, bound
 	return correctedNotificationSince(since, scan.startedAt, scan.syncedAt)
 }
 
-// Revisit the original window when offset pages may have shifted.
 func (scan *notificationScan) watermark() time.Time {
-	for _, cursor := range []notificationCursor{scan.participatingCursor, scan.generalCursor} {
-		if !cursor.uncertain.IsZero() {
-			scan.lastModified = ""
-			return time.Time{}
-		}
-	}
 	if !scan.syncedAt.IsZero() {
 		return scan.syncedAt
 	}
@@ -492,15 +507,16 @@ func (s *Syncer) syncNotificationsForIdentity(
 				continue
 			}
 		}
+		if scan.participatingCursor.discover(page) {
+			continue
+		}
 		for _, thread := range page.Threads {
 			if thread.ID != "" {
 				scan.participating[thread.ID] = true
 			}
 		}
-		if !page.HasNext {
+		if !scan.participatingCursor.next(page) {
 			scan.participatingDone = true
-		} else {
-			scan.participatingCursor.advance(page.Threads)
 		}
 	}
 
@@ -523,6 +539,9 @@ func (s *Syncer) syncNotificationsForIdentity(
 				"list notifications on %s page %d: %w", host, pageNumber, err,
 			))...)
 		}
+		if scan.generalCursor.discover(page) {
+			continue
+		}
 		if err := s.persistNotificationPage(
 			ctx, platformName, host, targets, scan.participating, page.Threads, pageNumber,
 		); err != nil {
@@ -540,21 +559,17 @@ func (s *Syncer) syncNotificationsForIdentity(
 			}
 			verified = nil
 		}
-		if !page.HasNext {
+		if !scan.generalCursor.next(page) {
 			break
 		}
-		scan.generalCursor.advance(page.Threads)
 	}
 
 	watermark := scan.watermark()
-	complete := len(repoErrs) == 0 && !watermark.IsZero()
+	complete := len(repoErrs) == 0
 	for _, target := range targets {
 		if !scan.covered[target.repo.RepoID] {
 			complete = false
 			repoErrs = append(repoErrs, fmt.Errorf("notification scan for %s/%s on %s missed earlier pages; retry required", target.repo.Owner, target.repo.Name, host))
-			continue
-		}
-		if watermark.IsZero() {
 			continue
 		}
 		if err := s.db.UpdateNotificationSyncWatermark(

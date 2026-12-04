@@ -123,7 +123,7 @@ Bulk actions are local-first; GitHub read-state propagation is asynchronous.
 - Paginate notification lists until the provider reports no next page, never with a fixed page
   cap, which can pin the watermark forever; the shared sync budget is the guardrail
   (`internal/github/notifications_sync.go::Syncer.ensureNotificationBudget`).
-- An unfinished scan resumes in memory after a budget pause, listing error, or save error, using its original time window. Its watermarks use GitHub's time from the first page, the scan's start if that time is absent, or an earlier time when equal timestamps make coverage uncertain. Restarting Forge discards it.
+- An unfinished scan resumes in memory after a budget pause, listing error, or save error, using its original time window. It reads pages from last to first when GitHub supplies the last page. Restarting Forge discards the scan.
 - Top-level manual sync also triggers notification sync; `/notifications/sync` triggers only
   notification sync and returns `202` once accepted.
 - Notification workers stop with the server lifecycle before shared services are torn down.

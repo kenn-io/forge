@@ -184,6 +184,7 @@ func TestListNotificationPageUsesUserScopedConditionalRequest(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Last-Modified", lastModified)
 		w.Header().Set("Date", "Fri, 01 May 2026 10:05:00 GMT")
+		w.Header().Set("Link", `<https://example.com/notifications?page=2>; rel="next", <https://example.com/notifications?page=4>; rel="last"`)
 		_, _ = w.Write([]byte(`[{"id":"1","unread":true,"reason":"mention",
 			"repository":{"name":"project-a","owner":{"login":"team-a"}},
 			"subject":{"title":"Review","type":"PullRequest",
@@ -205,6 +206,7 @@ func TestListNotificationPageUsesUserScopedConditionalRequest(t *testing.T) {
 	require.NoError(err)
 	assert.False(page.NotModified)
 	assert.Equal(lastModified, page.LastModified)
+	assert.Equal(4, page.LastPage)
 	assert.Equal(time.Date(2026, 5, 1, 10, 5, 0, 0, time.UTC), page.ServerTime)
 	require.Len(page.Threads, 1)
 	assert.Equal("project-a", page.Threads[0].RepoName)

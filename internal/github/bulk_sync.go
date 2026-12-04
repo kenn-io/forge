@@ -462,9 +462,18 @@ func (s *Syncer) syncOpenMRFromBulk(
 		currentBulk.ReviewThreads = nil
 		bulk = &currentBulk
 	}
-	if !bulk.CommentsComplete || !bulk.ReviewsComplete ||
+	// A pull request with more history than one bulk page holds reads as
+	// incomplete on every pass. While the provider reports no change since its
+	// last complete fetch, the stored history is still that complete one, so
+	// the fetch time stays and the detail drain re-reads on its own schedule.
+	// Checks change without moving the update time, and a read that raced
+	// another write cannot vouch for what is stored; both still clear it.
+	storedDetailCurrent := commentsCurrent && bulk.CIComplete &&
+		existing != nil && existing.DetailFetchedAt != nil &&
+		!normalized.UpdatedAt.After(*existing.DetailFetchedAt)
+	if !storedDetailCurrent && (!bulk.CommentsComplete || !bulk.ReviewsComplete ||
 		!bulk.ReviewThreadsComplete || !bulk.CommitsComplete ||
-		!bulk.TimelineComplete || !bulk.CIComplete {
+		!bulk.TimelineComplete || !bulk.CIComplete) {
 		detailCleared, err := s.db.ClearMRDetailFetchedSnapshot(ctx, mrID, revision)
 		if err != nil {
 			return fmt.Errorf("clear detail fetch marker for MR #%d: %w", number, err)

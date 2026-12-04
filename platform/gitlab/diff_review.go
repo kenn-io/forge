@@ -102,14 +102,14 @@ func gitlabPublishFailure(
 	mayHaveSaved bool,
 	err error,
 ) (*platform.PublishedDiffReview, error) {
+	if mayHaveSaved {
+		err = &platform.DiffReviewPublishUnknownError{Err: err}
+	}
 	if publishedAny {
 		return &platform.PublishedDiffReview{SubmittedAt: submittedAt}, &platform.DiffReviewPublishPartialError{
 			Err:                 err,
 			PublishedCommentIDs: publishedCommentIDs,
 		}
-	}
-	if mayHaveSaved {
-		return nil, &platform.DiffReviewPublishUnknownError{Err: err}
 	}
 	return nil, err
 }

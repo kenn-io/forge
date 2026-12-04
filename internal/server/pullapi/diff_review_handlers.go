@@ -612,7 +612,8 @@ func (s *Handler) publishDiffReviewDraft(
 				}
 			}
 			ingestErr := s.tryIngestPublishedReviewThreads(ctx, repo.Repo, *mr)
-			if errors.Is(partialErr, platform.ErrStaleState) || ingestErr != nil {
+			_, unknown := errors.AsType[*platform.DiffReviewPublishUnknownError](partialErr)
+			if errors.Is(partialErr, platform.ErrStaleState) || unknown || ingestErr != nil {
 				s.syncAfterReviewDraftPublish(repo.Repo, input.Number)
 			}
 			if mapped := diffReviewPartialPublishProblem(partialErr, repo.Repo); mapped != nil {

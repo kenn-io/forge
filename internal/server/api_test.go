@@ -2709,6 +2709,83 @@ func TestAPIPublishReviewDraftPreservesDraftWhenPartialStatusIsUnknown(t *testin
 	require.Equal("Please tighten this line.", comments[0].Body)
 }
 
+func TestAPIPublishReviewDraftSyncsAfterUncertainPartialPublish(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	caps := platform.Capabilities{
+		ReadRepositories:       true,
+		ReadMergeRequests:      true,
+		ReadIssues:             true,
+		ReadComments:           true,
+		ReadReviewThreads:      true,
+		ReviewDraftMutation:    true,
+		SupportedReviewActions: []platform.ReviewAction{platform.ReviewActionComment},
+	}
+	srv, database, provider, _ := setupGitLabCapabilityServerWithProvider(t, &caps)
+	ctx := t.Context()
+	provider.PublishReviewErr = &platform.DiffReviewPublishPartialError{Err: &platform.DiffReviewPublishUnknownError{Err: errors.New("approval failed")}}
+	provider.MergeRequests[0].HeadSHA = "fresh-head"
+	provider.BlockNextMRFetch.Store(true)
+	provider.MrFetchStarted = make(chan struct{}, 1)
+
+	repo, err := database.GetRepoByIdentity(ctx, db.RepoIdentity{
+		Platform:     "gitlab",
+		PlatformHost: "gitlab.example.com",
+		RepoPath:     "group/project",
+	})
+	require.NoError(err)
+	require.NotNil(repo)
+	mr, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repo.ID, 7)
+	require.NoError(err)
+	require.NotNil(mr)
+	require.NoError(database.UpdateDiffSHAs(ctx, repo.ID, 7, "gitlab-head", "gitlab-base", "gitlab-merge-base"))
+
+	basePath := "/api/v1/host/gitlab.example.com/pulls/gl/group/project/7/review-draft"
+	createRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/comments", map[string]any{
+		"body": "Please tighten this line.",
+		"range": map[string]any{
+			"path":          "internal/server/api_test.go",
+			"side":          "right",
+			"line":          42,
+			"new_line":      42,
+			"line_type":     "add",
+			"diff_head_sha": "gitlab-head",
+			"commit_sha":    "gitlab-head",
+		},
+	})
+
+	require.Equal(http.StatusCreated, createRR.Code, createRR.Body.String())
+
+	publishRR := testutil.DoJSON(
+		t,
+		srv,
+		http.MethodPost,
+		basePath+"/publish",
+		map[string]string{"action": "comment"})
+
+	require.Equal(http.StatusOK, publishRR.Code, publishRR.Body.String())
+	var publishStatus pullapi.ActionStatusBody
+	require.NoError(json.NewDecoder(publishRR.Body).Decode(&publishStatus))
+	require.Equal("partially_published", publishStatus.Status)
+	require.Len(provider.PublishedReviews, 1)
+	draft, err := database.GetMRReviewDraft(ctx, mr.ID)
+	require.NoError(err)
+	require.NotNil(draft)
+	comments, err := database.ListMRReviewDraftComments(ctx, draft.ID)
+	require.NoError(err)
+	require.Len(comments, 1)
+	require.Equal("Please tighten this line.", comments[0].Body)
+	select {
+	case <-provider.MrFetchStarted:
+	case <-time.After(10 * time.Second):
+		require.Fail("background refresh did not reach the provider")
+	}
+	require.Eventually(func() bool {
+		synced, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repo.ID, 7)
+		return err == nil && synced != nil && synced.PlatformHeadSHA == "fresh-head"
+	}, 10*time.Second, 10*time.Millisecond)
+}
+
 func TestAPIPublishReviewDraftPersistsProviderReviewThreads(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)

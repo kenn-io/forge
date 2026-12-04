@@ -36,7 +36,7 @@ func TestGitLabPublishDraftNoteRetry(t *testing.T) {
 		{name: "dial failure", dialError: true, wantCalls: 1, wantNotes: 1},
 		{name: "draft creation", failStage: "create", status: http.StatusBadGateway, wantDeleted: 1, wantUnknown: true},
 		{name: "summary", failStage: "summary", status: http.StatusBadGateway, summary: true, wantDeleted: 2, wantUnknown: true},
-		{name: "publish after summary", failStage: "publish", status: http.StatusBadGateway, summary: true, wantCalls: 1, wantDeleted: 2, wantPartial: true},
+		{name: "publish after summary", failStage: "publish", status: http.StatusBadGateway, summary: true, wantCalls: 1, wantDeleted: 2, wantPartial: true, wantUnknown: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls, notes, created, deleted atomic.Int32
@@ -102,9 +102,10 @@ func TestGitLabPublishDraftNoteRetry(t *testing.T) {
 			var partial *platform.DiffReviewPublishPartialError
 			if tc.wantUnknown {
 				require.ErrorAs(t, err, &unknown)
-			} else if tc.wantPartial {
+			}
+			if tc.wantPartial {
 				require.ErrorAs(t, err, &partial)
-			} else {
+			} else if !tc.wantUnknown {
 				require.NoError(t, err)
 			}
 			assert.Equal(t, tc.wantCalls, calls.Load())

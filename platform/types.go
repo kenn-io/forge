@@ -359,8 +359,7 @@ type DiffReviewPublishPartialError struct {
 	PublishedCommentIDs []int64
 }
 
-// DiffReviewPublishUnknownError means no write was confirmed, but the provider
-// may have saved the last one. The local draft must be kept.
+// DiffReviewPublishUnknownError means the provider may have saved an unconfirmed write.
 type DiffReviewPublishUnknownError struct {
 	Err error
 }

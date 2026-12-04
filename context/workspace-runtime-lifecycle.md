@@ -31,8 +31,9 @@ tmux/ptyowner persistence, idle stop, and terminal transport. See
     what it cannot stop. A runtime Rex could not serve at startup stays
     recovery-pending. Rex keeps an agent's terminal after its program ends,
     so a restart can tell a finished conversation, which is forgotten, from a
-    lost agent, which is resumed; Forge closes the terminal once it has the
-    exit (`localruntime/rex_runtime.go::attachRestoredRexSession`). Activity
+    lost agent, which is resumed; Forge closes the terminal only after the
+    agent's record is forgotten or resumed, so a failed cleanup keeps the exit
+    (`workspaceapi/lifecycle.go::closeEndedRexTerminal`). Activity
     sampling reads Rex tabs and agents by block ID.
     Agent environments reach Rex through the tmux handoff script because Rex
     saves block options to disk.

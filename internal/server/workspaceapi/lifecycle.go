@@ -362,13 +362,16 @@ func (h *Handler) restoreStoredRuntimeSession(ctx context.Context, listed db.Wor
 		h.removeAgentActivityRuntimeSession(session.SessionKey)
 		h.runtime.ForgetAgentExit(session.TmuxSession)
 		h.setRuntimeRecoveryPending(session.SessionKey, false)
+		closeEndedRexTerminal(ctx, session, err)
 		return nil
 	}
 	if gone && workspaceStatusAllowsRecovery(summary.Status) && session.Kind == string(localruntime.LaunchTargetAgent) &&
 		session.ConversationID != "" {
 		if resumeErr := h.resumeWorkspaceAgent(ctx, session, restored); resumeErr != nil {
 			slog.Warn("could not resume workspace agent; retained for recovery", "workspace_id", session.WorkspaceID, "session_key", session.SessionKey, "err", resumeErr)
+			return nil
 		}
+		closeEndedRexTerminal(ctx, session, err)
 		return nil
 	}
 	if errors.Is(err, localruntime.ErrSessionNotFound) {
@@ -387,6 +390,7 @@ func (h *Handler) restoreStoredRuntimeSession(ctx context.Context, listed db.Wor
 		// own, so the forgotten runtime takes its report with it.
 		h.removeAgentActivityRuntimeSession(session.SessionKey)
 		h.setRuntimeRecoveryPending(session.SessionKey, false)
+		closeEndedRexTerminal(ctx, session, err)
 		return nil
 	}
 	if errors.Is(err, localruntime.ErrSessionUnavailable) {
@@ -404,6 +408,23 @@ func (h *Handler) restoreStoredRuntimeSession(ctx context.Context, listed db.Wor
 		return nil
 	}
 	return err
+}
+
+// closeEndedRexTerminal closes the terminal Rex kept to report how a stored
+// agent ended. Recovery calls it only once the record of that agent is
+// forgotten or replaced, so a failed or canceled cleanup leaves the exit for
+// the next start.
+func closeEndedRexTerminal(ctx context.Context, session db.WorkspaceRuntimeSession, restoreErr error) {
+	ended, ok := errors.AsType[*localruntime.AgentEndedError](restoreErr)
+	if !ok {
+		return
+	}
+	if err := ended.Close(context.WithoutCancel(ctx)); err != nil {
+		slog.Warn("close ended Rex terminal",
+			"workspace_id", session.WorkspaceID,
+			"session_key", session.SessionKey,
+			"err", err)
+	}
 }
 
 // reconcileAgentActivityReports drops agent activity reports whose runtime

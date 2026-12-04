@@ -155,12 +155,14 @@ case "$line" in
 esac
 `), 0o700))
 	tests := []struct {
-		name     string
-		line     string
-		wantRows int
+		name         string
+		line         string
+		rejectForget bool
+		wantRows     int
 	}{
 		{name: "a finished conversation is forgotten", line: "finish", wantRows: 0},
 		{name: "a killed agent is kept for recovery", line: "die", wantRows: 1},
+		{name: "a finished conversation Forge failed to forget is forgotten next start", line: "finish", rejectForget: true, wantRows: 0},
 	}
 	for i, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -224,6 +226,22 @@ esac
 			}, 10*time.Second, 20*time.Millisecond)
 			_, err = control.Terminal(ctx, launched.RexBlockID)
 			require.NoError(err, "Rex keeps the ended agent's terminal until Forge has read its exit")
+
+			if tt.rejectForget {
+				_, err = database.WriteDB().ExecContext(ctx, `CREATE TRIGGER reject_runtime_forget
+					BEFORE DELETE ON forge_workspace_runtime_sessions
+					BEGIN SELECT RAISE(ABORT, 'reject forget'); END`)
+				require.NoError(err)
+				_, handler = daemon()
+				require.Error(handler.RestoreRuntimeSessions(ctx))
+				rows, err := database.ListWorkspaceRuntimeSessions(ctx, ws.ID)
+				require.NoError(err)
+				require.Len(rows, 1)
+				_, err = control.Terminal(ctx, launched.RexBlockID)
+				require.NoError(err, "the ended terminal outlives a record Forge could not forget")
+				_, err = database.WriteDB().ExecContext(ctx, `DROP TRIGGER reject_runtime_forget`)
+				require.NoError(err)
+			}
 
 			_, handler = daemon()
 			require.NoError(handler.RestoreRuntimeSessions(ctx))

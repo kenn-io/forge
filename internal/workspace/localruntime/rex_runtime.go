@@ -307,11 +307,13 @@ func attachRestoredRexSession(ctx context.Context, info SessionInfo) (*session, 
 		return nil, fmt.Errorf("%w: %q: %w", ErrSessionUnavailable, info.Key, err)
 	}
 	if exit != nil {
-		// Rex kept the terminal only to report this exit.
-		if err := CloseRexBlock(ctx, info.RexEndpoint, info.RexSessionID, info.RexBlockID); err != nil {
-			slog.Warn("close ended Rex terminal", "session_key", info.Key, "err", err)
+		// Rex kept the terminal only to report this exit. It stays until the
+		// caller has acted on the exit, so a failed cleanup still shows the
+		// next start how the agent ended.
+		return nil, &AgentEndedError{
+			SessionKey: info.Key, Exit: *exit,
+			rexEndpoint: info.RexEndpoint, rexSessionID: info.RexSessionID, rexBlockID: info.RexBlockID,
 		}
-		return nil, &AgentEndedError{SessionKey: info.Key, Exit: *exit}
 	}
 	if !running {
 		return nil, fmt.Errorf("%w: Rex terminal for %q has ended", ErrSessionNotFound, info.Key)

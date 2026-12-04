@@ -20,10 +20,14 @@ type AgentExit struct {
 }
 
 // AgentEndedError reports that a stored agent's program ended while Forge was
-// not attached to it, and how. It is an ErrSessionNotFound.
+// not attached to it, and how. It is an ErrSessionNotFound. Rex keeps the
+// ended terminal as the record of that exit; Close discards it once the caller
+// no longer needs it.
 type AgentEndedError struct {
 	SessionKey string
 	Exit       AgentExit
+
+	rexEndpoint, rexSessionID, rexBlockID string
 }
 
 func (e *AgentEndedError) Error() string {
@@ -31,6 +35,15 @@ func (e *AgentEndedError) Error() string {
 }
 
 func (e *AgentEndedError) Unwrap() error { return ErrSessionNotFound }
+
+// Close ends the terminal that kept the exit. Call it only after the exit is
+// acted on: a closed terminal no longer tells a finished agent from a lost one.
+func (e *AgentEndedError) Close(ctx context.Context) error {
+	if e.rexBlockID == "" {
+		return nil
+	}
+	return CloseRexBlock(ctx, e.rexEndpoint, e.rexSessionID, e.rexBlockID)
+}
 
 // Killed reports whether the agent was ended by a signal rather than
 // finishing: its wrapper died with it, or it died from SIGHUP, SIGKILL, or

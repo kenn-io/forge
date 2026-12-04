@@ -2780,6 +2780,10 @@ func TestAPIPublishReviewDraftSyncsAfterUncertainPartialPublish(t *testing.T) {
 	var problem serverfake.RawProblemDetail
 	require.NoError(json.NewDecoder(publishRR.Body).Decode(&problem))
 	require.Equal("mutationOutcomeUnknown", problem.Code)
+	require.Equal("This review was partially posted, and the last write may also have succeeded. "+
+		"Check the thread and remove any already-posted summary or comments from the draft before publishing again.", problem.Detail)
+	require.Equal("gitlab", problem.Details["provider"])
+	require.Equal("gitlab.example.com", problem.Details["platformHost"])
 	require.Len(provider.PublishedReviews, 1)
 	draft, err = database.GetMRReviewDraft(ctx, mr.ID)
 	require.NoError(err)

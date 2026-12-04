@@ -38,9 +38,9 @@ published review-thread ingestion, or review controls in shared diff UI.
 - Provider publication is irreversible; follow-up thread-ingestion failures preserve the (partially)
   published response and schedule reconciliation.
 - GitLab posts the review summary before publishing inline drafts, so a failed summary leaves the whole
-  local draft intact. An unconfirmed write keeps its local comment: `mutationOutcomeUnknown` when nothing
-  was confirmed, otherwise `partially_published`
-  (`platform/gitlab/diff_review.go::gitlabPublishFailure`).
+  local draft intact. An unconfirmed write keeps its local comment and returns `mutationOutcomeUnknown`,
+  whose detail says the review was partly posted once a write was confirmed; confirmed comments leave the
+  draft and the client re-reads it (`platform/gitlab/diff_review.go::gitlabPublishFailure`).
 - Workspace diffs reuse the renderer with review mode disabled: no composers, draft trays, publish
   actions, or thread-resolution controls, and replacing a pull-request diff with workspace state clears
   the draft store (`frontend/src/lib/components/diff/DiffView.svelte::reviewEnabled`).

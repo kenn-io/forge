@@ -194,12 +194,11 @@
   --diff-stale-text: var(--accent-amber);
 }
 
-/* High-contrast obsidian dark palette: pure-black canvas, recessed sidebar
-   rail, crisp lifted reading sheets, and clean elevation steps for wells and
+/* Dark palette: shared canvas and sidebar, crisp reading sheets, and clean elevation steps for wells and
    hovers. Muted text and 16%-tinted accents clear AA on every step. Keep
    kit's high-contrast palette authoritative when enabled. */
 :root.dark[data-kit-theme="quiet"]:not(.high-contrast) {
-  --bg-primary: #000000; /* kit-ui-check-ignore: obsidian dark canvas */
+  --bg-primary: #0c0d10; /* kit-ui-check-ignore: dark canvas */
   --bg-surface: #0c0d10; /* kit-ui-check-ignore: dark lifted reading surface */
   --bg-inset: #14151a; /* kit-ui-check-ignore: one step above the surface */
   --bg-surface-hover: #1d1f26; /* kit-ui-check-ignore: two steps above the surface */
@@ -220,8 +219,8 @@
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.55); /* kit-ui-check-ignore: obsidian dark small shadow */
   --shadow-md: 0 2px 8px rgba(0, 0, 0, 0.6); /* kit-ui-check-ignore: obsidian dark medium shadow */
   --shadow-lg: 0 10px 28px rgba(0, 0, 0, 0.72); /* kit-ui-check-ignore: obsidian dark popover shadow */
-  --sidebar-list-bg: #050507; /* kit-ui-check-ignore: recessed dark sidebar rail */
-  --sidebar-row-bg: #050507; /* kit-ui-check-ignore: recessed dark sidebar row */
+  --sidebar-list-bg: var(--bg-primary);
+  --sidebar-row-bg: var(--bg-primary);
   --sidebar-group-header-bg: #0b0c0f; /* kit-ui-check-ignore: dark sidebar group band */
   --sidebar-row-hover-bg: #171920; /* kit-ui-check-ignore: dark sidebar row hover */
   --bg-row-selected: #1d1f28; /* kit-ui-check-ignore: lifted selected row on the dark rail */

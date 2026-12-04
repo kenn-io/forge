@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/forge/internal/pathidentity"
 	"go.kenn.io/forge/internal/runtimelock"
 	"go.kenn.io/kit/daemon"
+	"go.kenn.io/kit/safefileio"
 )
 
 const (
@@ -419,6 +420,12 @@ func Publish(record daemon.RuntimeRecord) (string, error) {
 	store, err := Store()
 	if err != nil {
 		return "", err
+	}
+	// The runtime dir also holds clones, and a clone moved in can keep broad
+	// inherited access. Lifecycle calls only validate the store, so startup
+	// publication is where the whole tree gets private permissions again.
+	if err := safefileio.EnsurePrivateDir(store.Dir); err != nil {
+		return "", fmt.Errorf("repair daemon runtime dir permissions: %w", err)
 	}
 	if _, err := store.CleanupDead(); err != nil {
 		return "", fmt.Errorf("clean stale daemon runtime records: %w", err)

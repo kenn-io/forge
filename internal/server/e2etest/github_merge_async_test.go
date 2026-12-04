@@ -1292,6 +1292,10 @@ func TestGitHubMergeNeedingTheAsyncAPIAvoidsTheSynchronousEndpoint(t *testing.T)
 				seedStackBottom(t, database, repoID, tc.native)
 			}
 			srv, syncer := fixture.startServer(t, server.ServerOptions{})
+			// Forge persists a native stack only while the native stack
+			// preview is on; with it off, merge checks rebuild the stack
+			// from branches first.
+			syncer.SetPreferGitHubNativeStacks(tc.native)
 			current := tc.current
 			if current == "" {
 				current = "CLEAN"
@@ -1505,7 +1509,11 @@ func TestGitHubDeferredStackMergeNeverAsksForAutoMerge(t *testing.T) {
 			fixture.upstream.stacked = true
 			fixture.upstream.mergeableState = tc.mergeableState
 			fixture.upstream.mergeStateStatus = "BLOCKED"
-			srv, _ := fixture.startServer(t, server.ServerOptions{})
+			srv, syncer := fixture.startServer(t, server.ServerOptions{})
+			// Forge persists a native stack only while the native stack
+			// preview is on; with it off, merge checks rebuild the stack
+			// from branches first.
+			syncer.SetPreferGitHubNativeStacks(tc.native)
 			eventCtx, cancelEvents := context.WithCancel(t.Context())
 			t.Cleanup(cancelEvents)
 			events, _ := srv.Hub().Subscribe(eventCtx, false)

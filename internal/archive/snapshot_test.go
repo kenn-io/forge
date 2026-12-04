@@ -772,6 +772,9 @@ func TestSnapshotPushRoleEvidence(t *testing.T) {
 func TestDefaultSnapshotWithOpenAndClosedPullComments(t *testing.T) {
 	t.Parallel()
 	database, service, repoID, now := newPullScopeSnapshotFixture(t)
+	// The three open pulls fit this cap; their 18 comments would not, so the
+	// default scope must leave comments out of the preflight count.
+	service.SetSnapshotLimitsForTesting(5, 0)
 	var events []db.MREvent
 	closedAt := now.Add(-time.Minute)
 	for i := range 6 {

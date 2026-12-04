@@ -2057,6 +2057,8 @@
         label: session.label,
         cursorWheelInput: session.kind === "agent",
         disabled: actionsBlocked,
+        t3codeEnvironmentId: session.t3code_environment_id,
+        t3codeThreadId: session.t3code_thread_id,
       });
     }
     // Absences are authoritative only after a server runtime read. During a
@@ -3253,7 +3255,7 @@
     const takesPrompt =
       session.kind === "acp"
         ? session.status === "running" || session.status === "parked"
-        : session.kind === "agent" && session.status === "running";
+        : (session.kind === "agent" || session.kind === "t3code") && session.status === "running";
     return takesPrompt ? session : null;
   }
 
@@ -4832,7 +4834,7 @@
       return;
     }
     const target = admissionRuntime.launch_targets.find((candidate) => candidate.key === pending.targetKey);
-    if (!target || (target.kind !== "agent" && target.kind !== "acp") || !target.available) {
+    if (!target || (target.kind !== "agent" && target.kind !== "acp" && target.kind !== "t3code") || !target.available) {
       if (discardWorkspaceLaunch(workspaceId, workspaceHostKey) === null) return;
       showFlash(`Agent "${pending.targetKey}" could not launch: ${target?.disabled_reason ?? "is not available in this workspace"}`, { tone: "danger" });
       reportWorkspaceOpenError(appRuntime);

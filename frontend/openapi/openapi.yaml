@@ -748,6 +748,7 @@ components:
           enum:
             - terminal
             - acp
+            - t3code
           type: string
       required:
         - key
@@ -10283,6 +10284,10 @@ components:
         label:
           type: string
         status:
+          type: string
+        t3code_environment_id:
+          type: string
+        t3code_thread_id:
           type: string
         target_key:
           type: string

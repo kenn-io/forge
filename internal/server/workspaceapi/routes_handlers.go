@@ -2809,19 +2809,25 @@ func storedRuntimeSessionInfo(
 			label = targetKey
 		}
 	}
+	status := localruntime.SessionStatusError
+	if kind == localruntime.LaunchTargetT3Code && session.T3CodeThreadID != "" {
+		status = localruntime.SessionStatusRunning
+	}
 	return localruntime.SessionInfo{
 		Key:         session.SessionKey,
 		WorkspaceID: session.WorkspaceID,
 		TargetKey:   targetKey,
 		Label:       label,
 		Kind:        kind,
-		Status:      localruntime.SessionStatusError,
+		Status:      status,
 		DisplayRegion: normalizeRuntimeDisplayRegion(session.DisplayRegion, localruntime.SessionInfo{
 			TargetKey: targetKey,
 			Kind:      kind,
 		}),
-		CreatedAt:   session.CreatedAt,
-		TmuxSession: session.TmuxSession,
+		CreatedAt:           session.CreatedAt,
+		TmuxSession:         session.TmuxSession,
+		T3CodeEnvironmentID: session.T3CodeEnvironmentID,
+		T3CodeThreadID:      session.T3CodeThreadID,
 	}
 }
 
@@ -2900,6 +2906,9 @@ func (s *Handler) launchWorkspaceRuntimeService(
 			}
 			return localruntime.SessionInfo{}, httpapi.Internal("prepare agent context: " + err.Error())
 		}
+	}
+	if found && target.Kind == localruntime.LaunchTargetT3Code {
+		return s.launchT3CodeWorkspaceSession(ctx, summary, target, displayRegion, initialMessage)
 	}
 	if acpSessionID != "" {
 		var chats localruntime.ACPWorkspaceChats
@@ -3029,16 +3038,18 @@ func (s *Handler) recordRuntimeSession(
 	if err := s.workspaces.RecordRuntimeSession(
 		ctx,
 		db.WorkspaceRuntimeSession{
-			WorkspaceID:   workspaceID,
-			SessionKey:    session.Key,
-			TargetKey:     session.TargetKey,
-			Label:         session.Label,
-			Kind:          string(session.Kind),
-			DisplayRegion: session.DisplayRegion,
-			Scope:         scope,
-			TmuxSession:   session.TmuxSession,
-			RexBlockID:    session.RexBlockID,
-			CreatedAt:     session.CreatedAt,
+			WorkspaceID:         workspaceID,
+			SessionKey:          session.Key,
+			TargetKey:           session.TargetKey,
+			Label:               session.Label,
+			Kind:                string(session.Kind),
+			DisplayRegion:       session.DisplayRegion,
+			Scope:               scope,
+			TmuxSession:         session.TmuxSession,
+			RexBlockID:          session.RexBlockID,
+			T3CodeEnvironmentID: session.T3CodeEnvironmentID,
+			T3CodeThreadID:      session.T3CodeThreadID,
+			CreatedAt:           session.CreatedAt,
 		},
 	); err != nil {
 		return httpapi.Internal("record runtime session: " + err.Error())

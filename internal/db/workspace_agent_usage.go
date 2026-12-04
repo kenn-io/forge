@@ -20,8 +20,8 @@ func upsertWorkspaceRuntimeSession(
 	_, err := execer.ExecContext(ctx, `
 		INSERT INTO forge_workspace_runtime_sessions
 		    (workspace_id, session_key, target_key, label, kind, display_region, scope,
-		     tmux_session, rex_block_id, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		     tmux_session, rex_block_id, t3code_environment_id, t3code_thread_id, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(workspace_id, session_key) DO UPDATE SET
 		    target_key = excluded.target_key,
 		    label = excluded.label,
@@ -30,10 +30,13 @@ func upsertWorkspaceRuntimeSession(
 		    scope = excluded.scope,
 		    tmux_session = excluded.tmux_session,
 		    rex_block_id = excluded.rex_block_id,
+		    t3code_environment_id = excluded.t3code_environment_id,
+		    t3code_thread_id = excluded.t3code_thread_id,
 		    created_at = excluded.created_at`,
 		session.WorkspaceID, session.SessionKey, session.TargetKey,
 		session.Label, session.Kind, session.DisplayRegion, session.Scope,
-		session.TmuxSession, session.RexBlockID, createdAt,
+		session.TmuxSession, session.RexBlockID,
+		session.T3CodeEnvironmentID, session.T3CodeThreadID, createdAt,
 	)
 	if err != nil {
 		return fmt.Errorf("upsert workspace runtime session: %w", err)
@@ -51,7 +54,7 @@ func (d *DB) RecordWorkspaceRuntimeSession(
 		if err := upsertWorkspaceRuntimeSession(ctx, tx, session); err != nil {
 			return err
 		}
-		if session.Kind != "agent" && session.Kind != "acp" {
+		if session.Kind != "agent" && session.Kind != "acp" && session.Kind != "t3code" {
 			return nil
 		}
 		createdAt := canonicalUTCTime(session.CreatedAt)

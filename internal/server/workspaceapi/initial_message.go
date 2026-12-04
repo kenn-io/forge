@@ -72,7 +72,7 @@ func normalizeAgentMessage(message string, kind localruntime.LaunchTargetKind) (
 	if strings.TrimSpace(message) == "" {
 		return "", 0, errors.New("message must not be blank")
 	}
-	if kind == localruntime.LaunchTargetACP {
+	if kind == localruntime.LaunchTargetACP || kind == localruntime.LaunchTargetT3Code {
 		return message, len(message), nil
 	}
 	for _, value := range message {
@@ -89,11 +89,14 @@ func normalizeAgentMessage(message string, kind localruntime.LaunchTargetKind) (
 
 // runtimeSessionKind is the kind of a workspace's runtime session, or empty
 // when there is none; an unknown session gets the terminal rules.
-func (s *Handler) runtimeSessionKind(workspaceID, sessionKey string) localruntime.LaunchTargetKind {
+func (s *Handler) runtimeSessionKind(ctx context.Context, workspaceID, sessionKey string) localruntime.LaunchTargetKind {
 	for _, session := range s.runtime.ListSessions(workspaceID) {
 		if session.Key == sessionKey {
 			return session.Kind
 		}
+	}
+	if row, err := s.storedT3CodeSession(ctx, workspaceID, sessionKey); err == nil && row != nil {
+		return localruntime.LaunchTargetT3Code
 	}
 	return ""
 }
@@ -148,7 +151,7 @@ func (s *Handler) SubmitInitialMessageService(
 	if targetKey == "" {
 		return InitialMessageResult{}, httpapi.Validation("body.target_key", "target_key is required")
 	}
-	message, _, err := normalizeAgentMessage(req.Message, s.runtimeSessionKind(req.WorkspaceID, req.RuntimeSessionKey))
+	message, _, err := normalizeAgentMessage(req.Message, s.runtimeSessionKind(ctx, req.WorkspaceID, req.RuntimeSessionKey))
 	if err != nil {
 		return InitialMessageResult{}, httpapi.Validation("body.message", err.Error())
 	}
@@ -242,9 +245,14 @@ func (s *Handler) submitAgentMessage(
 			return AgentMessageResult{}, err
 		}
 	}
-	message, messageBytes, err := normalizeAgentMessage(message, s.runtimeSessionKind(workspaceID, runtimeSessionKey))
+	message, messageBytes, err := normalizeAgentMessage(message, s.runtimeSessionKind(ctx, workspaceID, runtimeSessionKey))
 	if err != nil {
 		return AgentMessageResult{}, httpapi.Validation("message", err.Error())
+	}
+	if t3Row, t3Err := s.storedT3CodeSession(ctx, workspaceID, runtimeSessionKey); t3Err != nil {
+		return AgentMessageResult{}, httpapi.Internal("read T3 Code runtime session: " + t3Err.Error())
+	} else if t3Row != nil {
+		return s.submitT3CodeAgentMessage(ctx, t3Row, message, messageBytes)
 	}
 	targetKey := ""
 	for _, session := range s.runtime.ListSessions(workspaceID) {

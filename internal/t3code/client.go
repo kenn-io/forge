@@ -1,0 +1,1022 @@
+// Package t3code discovers, authenticates against, and launches threads on a
+// host-local T3 Code server so Forge can spawn and embed T3 Code chat panels.
+package t3code
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+	"go.kenn.io/forge/internal/procutil"
+	"go.kenn.io/forge/internal/tracing"
+	"go.kenn.io/kit/atomicfile"
+)
+
+const (
+	supportedProtocolVersion = 2
+	pairLabel                = "kenn-forge"
+	httpTimeout              = 15 * time.Second
+	pairTimeout              = 15 * time.Second
+	rpcTimeout               = 30 * time.Second
+	gitTimeout               = 5 * time.Second
+)
+
+var (
+	// ErrServerUnavailable reports that no live local T3 Code server was found.
+	ErrServerUnavailable = errors.New("no running T3 Code server was found on this host")
+	// ErrCLIUnavailable reports that the t3 binary could not be located.
+	ErrCLIUnavailable = errors.New("t3 CLI is not available on this host")
+	// ErrUnsupportedProtocol reports that the T3 Code server does not speak orchestration v2.
+	ErrUnsupportedProtocol = errors.New("T3 Code server does not support orchestration protocol v2")
+)
+
+var safeVersionRE = regexp.MustCompile(`^[0-9A-Za-z._-]+$`)
+
+// RuntimeState mirrors T3 Code's persisted userdata/server-runtime.json.
+type RuntimeState struct {
+	Version       int    `json:"version"`
+	PID           int    `json:"pid"`
+	Host          string `json:"host,omitempty"`
+	Port          int    `json:"port"`
+	Origin        string `json:"origin"`
+	ServerVersion string `json:"serverVersion,omitempty"`
+}
+
+// EnvironmentDescriptor is returned by GET /.well-known/t3/environment.
+type EnvironmentDescriptor struct {
+	EnvironmentID                string `json:"environmentId"`
+	Label                        string `json:"label,omitempty"`
+	ServerVersion                string `json:"serverVersion,omitempty"`
+	OrchestrationProtocolVersion *int   `json:"orchestrationProtocolVersion,omitempty"`
+}
+
+// Session holds an authenticated session cookie for the local T3 Code server.
+type Session struct {
+	Origin        string `json:"origin"`
+	EnvironmentID string `json:"environment_id"`
+	CookieName    string `json:"cookie_name"`
+	CookieValue   string `json:"cookie_value"`
+	PID           int    `json:"pid,omitempty"`
+}
+
+// CookieHeader returns the HTTP Cookie header value for upstream requests.
+func (s *Session) CookieHeader() string {
+	if s == nil || s.CookieName == "" || s.CookieValue == "" {
+		return ""
+	}
+	return s.CookieName + "=" + s.CookieValue
+}
+
+// ModelSelection identifies a T3 Code provider instance and model slug.
+type ModelSelection struct {
+	InstanceID string `json:"instanceId"`
+	Model      string `json:"model"`
+	Options    any    `json:"options,omitempty"`
+}
+
+// LaunchThreadRequest describes a new T3 Code thread bound to a Forge worktree.
+type LaunchThreadRequest struct {
+	WorktreePath   string
+	Branch         string
+	Title          string
+	RepoOwner      string
+	RepoName       string
+	InitialMessage string
+	T3CodeHome     string
+	Command        []string
+}
+
+// LaunchThreadResult identifies the launched thread on the host's T3 Code server.
+type LaunchThreadResult struct {
+	EnvironmentID string
+	ThreadID      string
+	ProjectID     string
+}
+
+// Client manages discovery, pairing, and RPC calls to a local T3 Code server.
+type Client struct {
+	sessionPath string
+	t3Home      string
+	httpClient  *http.Client
+	readState   func(home string) (*RuntimeState, error)
+	pairToken   func(ctx context.Context, home string, state *RuntimeState, command []string) (string, error)
+	pidAliveFn  func(int) bool
+
+	mu      sync.Mutex
+	session *Session
+}
+
+// Option customizes a Client, primarily for tests.
+type Option func(*Client)
+
+// WithT3Home overrides the T3 Code home directory (defaults to $T3CODE_HOME or ~/.t3).
+func WithT3Home(dir string) Option {
+	return func(c *Client) { c.t3Home = dir }
+}
+
+// WithHTTPClient overrides the HTTP client used for loopback requests.
+func WithHTTPClient(client *http.Client) Option {
+	return func(c *Client) { c.httpClient = client }
+}
+
+// WithRuntimeStateReader overrides reading server-runtime.json.
+func WithRuntimeStateReader(fn func(home string) (*RuntimeState, error)) Option {
+	return func(c *Client) { c.readState = fn }
+}
+
+// WithPairTokenFunc overrides running `t3 pair`.
+func WithPairTokenFunc(fn func(ctx context.Context, home string, state *RuntimeState, command []string) (string, error)) Option {
+	return func(c *Client) { c.pairToken = fn }
+}
+
+// WithPIDAliveFunc overrides PID liveness checks.
+func WithPIDAliveFunc(fn func(int) bool) Option {
+	return func(c *Client) { c.pidAliveFn = fn }
+}
+
+// NewClient creates a local T3 Code client. sessionPath, when non-empty,
+// persists the paired session cookie with 0600 permissions so Forge reuses it
+// across restarts instead of minting a new T3 session on every boot.
+func NewClient(sessionPath string, opts ...Option) *Client {
+	transport := tracing.HTTPTransport(&http.Transport{
+		Proxy:                 nil,
+		ResponseHeaderTimeout: httpTimeout,
+	})
+	c := &Client{
+		sessionPath: sessionPath,
+		httpClient: &http.Client{
+			Transport: transport,
+			Timeout:   httpTimeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
+		pidAliveFn: pidAlive,
+	}
+	c.readState = c.defaultReadRuntimeState
+	c.pairToken = c.defaultMintPairToken
+	for _, opt := range opts {
+		opt(c)
+	}
+	return c
+}
+
+// CheckAvailable reports whether a local T3 Code server is running for
+// homeOverride (or the default T3CODE_HOME when empty) without making any
+// network calls or launching subprocesses.
+func (c *Client) CheckAvailable(homeOverride string) (bool, string) {
+	if c == nil {
+		return false, "T3 Code integration is not configured"
+	}
+	home := c.EffectiveHome(homeOverride)
+	if _, err := c.readState(home); err != nil {
+		return false, "T3 Code server is not running"
+	}
+	return true, ""
+}
+
+// EffectiveHome returns the T3 Code data directory for an optional override.
+func (c *Client) EffectiveHome(override string) string {
+	if trimmed := strings.TrimSpace(override); trimmed != "" {
+		return trimmed
+	}
+	if trimmed := strings.TrimSpace(c.t3Home); trimmed != "" {
+		return trimmed
+	}
+	if env := strings.TrimSpace(os.Getenv("T3CODE_HOME")); env != "" {
+		return env
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ".t3"
+	}
+	return filepath.Join(home, ".t3")
+}
+
+// Available reports whether a running local T3 Code server is reachable.
+func (c *Client) Available(ctx context.Context) bool {
+	state, err := c.readState(c.EffectiveHome(""))
+	if err != nil || state == nil {
+		return false
+	}
+	desc, err := c.fetchDescriptor(ctx, state.Origin)
+	return err == nil && desc != nil
+}
+
+// EnsureSession returns a validated, authenticated session for the local T3 Code
+// server. Concurrent callers serialize through the client mutex so only one
+// pairing occurs when the session is absent or invalidated.
+func (c *Client) EnsureSession(ctx context.Context, forceRePair bool) (*Session, error) {
+	return c.ensureSessionForHome(ctx, "", nil, forceRePair)
+}
+
+func (c *Client) ensureSessionForHome(
+	ctx context.Context,
+	homeOverride string,
+	command []string,
+	forceRePair bool,
+) (*Session, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	home := c.EffectiveHome(homeOverride)
+	state, err := c.readState(home)
+	if err != nil {
+		return nil, err
+	}
+	desc, err := c.fetchDescriptor(ctx, state.Origin)
+	if err != nil {
+		return nil, err
+	}
+
+	if !forceRePair {
+		if c.session == nil && homeOverride == "" {
+			c.loadPersistedSessionLocked()
+		}
+		if s := c.session; s != nil &&
+			s.Origin == state.Origin &&
+			s.EnvironmentID == desc.EnvironmentID &&
+			s.CookieName != "" && s.CookieValue != "" {
+			valid, err := c.validateSession(ctx, state.Origin, s.CookieHeader())
+			if err == nil && valid {
+				s.PID = state.PID
+				return cloneSession(s), nil
+			}
+		}
+	}
+
+	token, err := c.pairToken(ctx, home, state, command)
+	if err != nil {
+		return nil, err
+	}
+	cookieName, cookieValue, err := c.exchangePairingToken(ctx, state.Origin, token)
+	if err != nil {
+		return nil, err
+	}
+	session := &Session{
+		Origin:        state.Origin,
+		EnvironmentID: desc.EnvironmentID,
+		CookieName:    cookieName,
+		CookieValue:   cookieValue,
+		PID:           state.PID,
+	}
+	if homeOverride == "" {
+		c.session = session
+		c.savePersistedSessionLocked(session)
+	}
+	return cloneSession(session), nil
+}
+
+// InvalidateSession clears the in-memory cached session so the next request
+// validates or re-pairs against the T3 Code server.
+func (c *Client) InvalidateSession(cookieValue string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.session != nil && (cookieValue == "" || c.session.CookieValue == cookieValue) {
+		c.session = nil
+	}
+}
+
+func cloneSession(s *Session) *Session {
+	if s == nil {
+		return nil
+	}
+	cp := *s
+	return &cp
+}
+
+func (c *Client) loadPersistedSessionLocked() {
+	if c.sessionPath == "" {
+		return
+	}
+	data, err := os.ReadFile(c.sessionPath)
+	if err != nil {
+		return
+	}
+	var saved Session
+	if json.Unmarshal(data, &saved) != nil {
+		return
+	}
+	if saved.Origin == "" || saved.EnvironmentID == "" || saved.CookieName == "" || saved.CookieValue == "" {
+		return
+	}
+	c.session = &saved
+}
+
+func (c *Client) savePersistedSessionLocked(session *Session) {
+	if c.sessionPath == "" || session == nil {
+		return
+	}
+	data, err := json.Marshal(session, json.Deterministic(true))
+	if err != nil {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(c.sessionPath), 0o700); err != nil {
+		return
+	}
+	_ = atomicfile.WriteFile(c.sessionPath, data, atomicfile.WithPerm(0o600))
+}
+
+func (c *Client) defaultReadRuntimeState(home string) (*RuntimeState, error) {
+	path := filepath.Join(home, "userdata", "server-runtime.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, ErrServerUnavailable
+		}
+		return nil, fmt.Errorf("read T3 Code runtime state: %w", err)
+	}
+	var state RuntimeState
+	if err := json.Unmarshal(data, &state); err != nil {
+		return nil, fmt.Errorf("decode T3 Code runtime state: %w", err)
+	}
+	if state.PID <= 0 || state.Port < 1 || state.Port > 65535 || !IsLoopbackOrigin(state.Origin) {
+		return nil, ErrServerUnavailable
+	}
+	if c.pidAliveFn != nil && !c.pidAliveFn(state.PID) {
+		return nil, ErrServerUnavailable
+	}
+	state.Origin = strings.TrimRight(state.Origin, "/")
+	return &state, nil
+}
+
+// IsLoopbackOrigin reports whether rawURL is an http(s) URL targeting localhost/127.0.0.1/::1.
+func IsLoopbackOrigin(rawURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "127.0.0.1" || host == "localhost" || host == "::1"
+}
+
+func (c *Client) fetchDescriptor(ctx context.Context, origin string) (*EnvironmentDescriptor, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/.well-known/t3/environment", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrServerUnavailable, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("T3 Code environment probe returned HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return nil, fmt.Errorf("read T3 Code environment descriptor: %w", err)
+	}
+	var desc EnvironmentDescriptor
+	if err := json.Unmarshal(body, &desc); err != nil {
+		return nil, fmt.Errorf("decode T3 Code environment descriptor: %w", err)
+	}
+	if strings.TrimSpace(desc.EnvironmentID) == "" {
+		return nil, errors.New("T3 Code environment descriptor missing environmentId")
+	}
+	protocol := 1
+	if desc.OrchestrationProtocolVersion != nil {
+		protocol = *desc.OrchestrationProtocolVersion
+	}
+	if protocol != supportedProtocolVersion {
+		return nil, fmt.Errorf("%w (got %d)", ErrUnsupportedProtocol, protocol)
+	}
+	return &desc, nil
+}
+
+func (c *Client) validateSession(ctx context.Context, origin, cookieHeader string) (bool, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/api/auth/session", nil)
+	if err != nil {
+		return false, err
+	}
+	req.Header.Set("Cookie", cookieHeader)
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return false, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return false, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		return false, fmt.Errorf("T3 Code session check returned HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if err != nil {
+		return false, err
+	}
+	var reply struct {
+		Authenticated bool `json:"authenticated"`
+	}
+	if err := json.Unmarshal(body, &reply); err != nil {
+		return false, err
+	}
+	return reply.Authenticated, nil
+}
+
+func (c *Client) defaultMintPairToken(
+	ctx context.Context,
+	home string,
+	state *RuntimeState,
+	command []string,
+) (string, error) {
+	bin := resolveT3Binary(home, state, command)
+	if bin == "" {
+		return "", ErrCLIUnavailable
+	}
+	pairCtx, cancel := context.WithTimeout(ctx, pairTimeout)
+	defer cancel()
+	args := []string{"pair", "--ttl", "5m", "--label", pairLabel}
+	if home != "" {
+		args = append(args, "--base-dir", home)
+	}
+	cmd := procutil.CommandContext(pairCtx, bin, args...)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		if errors.Is(err, exec.ErrNotFound) {
+			return "", ErrCLIUnavailable
+		}
+		detail := strings.TrimSpace(string(output))
+		if detail != "" {
+			return "", fmt.Errorf("t3 pair failed: %s", detail)
+		}
+		return "", fmt.Errorf("t3 pair failed: %w", err)
+	}
+	token := ParsePairToken(string(output))
+	if token == "" {
+		return "", errors.New("t3 pair did not return a token")
+	}
+	return token, nil
+}
+
+// ParsePairToken extracts the pairing token from `t3 pair` output.
+func ParsePairToken(output string) string {
+	for line := range strings.SplitSeq(output, "\n") {
+		line = strings.TrimSpace(line)
+		_, after, ok := strings.Cut(line, "Token:")
+		if !ok {
+			continue
+		}
+		if token := strings.TrimSpace(after); token != "" {
+			return token
+		}
+	}
+	return ""
+}
+
+func resolveT3Binary(home string, state *RuntimeState, command []string) string {
+	if len(command) > 0 && strings.TrimSpace(command[0]) != "" {
+		if resolved, err := exec.LookPath(command[0]); err == nil {
+			return resolved
+		}
+	}
+	if state != nil {
+		ver := strings.TrimSpace(state.ServerVersion)
+		if ver != "" && safeVersionRE.MatchString(ver) && !strings.Contains(ver, "..") {
+			candidate := filepath.Join(home, "runtime", "versions", ver, "t3")
+			if isExecutable(candidate) {
+				return candidate
+			}
+		}
+		if runtime.GOOS == "linux" && state.PID > 0 {
+			if target, err := filepath.EvalSymlinks(fmt.Sprintf("/proc/%d/exe", state.PID)); err == nil {
+				if filepath.Base(target) == "t3" && isExecutable(target) {
+					return target
+				}
+			}
+		}
+	}
+	if resolved, err := exec.LookPath("t3"); err == nil {
+		return resolved
+	}
+	return ""
+}
+
+func isExecutable(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		return true
+	}
+	return info.Mode()&0o111 != 0
+}
+
+func (c *Client) exchangePairingToken(
+	ctx context.Context,
+	origin string,
+	token string,
+) (string, string, error) {
+	payload, err := json.Marshal(map[string]string{"credential": token})
+	if err != nil {
+		return "", "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, origin+"/api/auth/browser-session", bytes.NewReader(payload))
+	if err != nil {
+		return "", "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return "", "", fmt.Errorf("exchange T3 Code pairing token: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", "", fmt.Errorf("T3 Code rejected pairing token (HTTP %d)", resp.StatusCode)
+	}
+	cookies := resp.Cookies()
+	for _, cookie := range cookies {
+		if strings.HasPrefix(cookie.Name, "t3_session") && cookie.Value != "" {
+			return cookie.Name, cookie.Value, nil
+		}
+	}
+	for _, cookie := range cookies {
+		if cookie.Name != "" && cookie.Value != "" {
+			return cookie.Name, cookie.Value, nil
+		}
+	}
+	return "", "", errors.New("T3 Code did not issue a session cookie")
+}
+
+type t3ProjectRepositoryIdentity struct {
+	CanonicalKey string `json:"canonicalKey,omitempty"`
+	Owner        string `json:"owner,omitempty"`
+	Name         string `json:"name,omitempty"`
+	Locator      *struct {
+		RemoteURL string `json:"remoteUrl,omitempty"`
+	} `json:"locator,omitempty"`
+}
+
+type t3Project struct {
+	ID                    string                       `json:"id"`
+	Title                 string                       `json:"title"`
+	WorkspaceRoot         string                       `json:"workspaceRoot"`
+	DeletedAt             *string                      `json:"deletedAt,omitempty"`
+	RepositoryIdentity    *t3ProjectRepositoryIdentity `json:"repositoryIdentity,omitempty"`
+	DefaultModelSelection *ModelSelection              `json:"defaultModelSelection,omitempty"`
+}
+
+// LaunchThread creates a T3 Code thread bound to req.WorktreePath using
+// T3 Code's existing_worktree launch strategy so the thread works directly
+// inside Forge's managed worktree without creating a duplicate checkout.
+func (c *Client) LaunchThread(ctx context.Context, req LaunchThreadRequest) (*LaunchThreadResult, error) {
+	worktreePath := strings.TrimSpace(req.WorktreePath)
+	if worktreePath == "" {
+		return nil, errors.New("worktree path is required to launch a T3 Code thread")
+	}
+	session, err := c.ensureSessionForHome(ctx, req.T3CodeHome, req.Command, false)
+	if err != nil {
+		return nil, err
+	}
+	project, err := c.resolveOrCreateProject(ctx, session, req)
+	if err != nil {
+		return nil, err
+	}
+	modelSelection := project.DefaultModelSelection
+	if modelSelection == nil || strings.TrimSpace(modelSelection.InstanceID) == "" || strings.TrimSpace(modelSelection.Model) == "" {
+		modelSelection, err = c.defaultModelSelection(ctx, session)
+		if err != nil {
+			return nil, err
+		}
+	}
+	title := strings.TrimSpace(req.Title)
+	if title == "" {
+		title = filepath.Base(worktreePath)
+	}
+	strategy := map[string]any{
+		"type":         "existing_worktree",
+		"worktreePath": worktreePath,
+	}
+	if branch := strings.TrimSpace(req.Branch); branch != "" {
+		strategy["branch"] = branch
+	}
+	payload := map[string]any{
+		"commandId":         newUUIDv4(),
+		"projectId":         project.ID,
+		"title":             title,
+		"modelSelection":    modelSelection,
+		"runtimeMode":       "full-access",
+		"interactionMode":   "default",
+		"workspaceStrategy": strategy,
+	}
+	if msg := strings.TrimSpace(req.InitialMessage); msg != "" {
+		payload["initialMessage"] = map[string]any{
+			"text":        msg,
+			"attachments": []any{},
+		}
+	}
+
+	var launchResp struct {
+		ThreadID string `json:"threadId"`
+	}
+	if err := c.callWSRPC(ctx, session, "orchestration.launchThread", payload, &launchResp); err != nil {
+		return nil, fmt.Errorf("launch T3 Code thread: %w", err)
+	}
+	if strings.TrimSpace(launchResp.ThreadID) == "" {
+		return nil, errors.New("T3 Code did not return a threadId")
+	}
+	return &LaunchThreadResult{
+		EnvironmentID: session.EnvironmentID,
+		ThreadID:      launchResp.ThreadID,
+		ProjectID:     project.ID,
+	}, nil
+}
+
+func (c *Client) listProjects(ctx context.Context, session *Session) ([]t3Project, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, session.Origin+"/api/projects", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Cookie", session.CookieHeader())
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("list T3 Code projects: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("list T3 Code projects returned HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil, err
+	}
+	var snapshot struct {
+		Projects []t3Project `json:"projects"`
+	}
+	if err := json.Unmarshal(body, &snapshot); err != nil {
+		return nil, fmt.Errorf("decode T3 Code projects: %w", err)
+	}
+	return snapshot.Projects, nil
+}
+
+func (c *Client) resolveOrCreateProject(
+	ctx context.Context,
+	session *Session,
+	req LaunchThreadRequest,
+) (*t3Project, error) {
+	projects, err := c.listProjects(ctx, session)
+	if err != nil {
+		return nil, err
+	}
+	targetReal := canonicalPath(req.WorktreePath)
+	// 1. Exact or containing workspaceRoot match (deepest wins).
+	var best *t3Project
+	bestLen := -1
+	for i := range projects {
+		if projects[i].DeletedAt != nil {
+			continue
+		}
+		root := canonicalPath(projects[i].WorkspaceRoot)
+		if root == "" {
+			continue
+		}
+		if pathContains(root, targetReal) && len(root) > bestLen {
+			best = &projects[i]
+			bestLen = len(root)
+		}
+	}
+	if best != nil {
+		return best, nil
+	}
+	// 2. Match a T3 project whose repository identity or git remote matches this
+	// worktree's origin (or owner/name), so threads for Forge-managed worktrees
+	// appear under the user's real repository project in T3 Code instead of
+	// creating one project per PR worktree.
+	targetRemote := normalizeGitRemote(gitOriginURL(ctx, req.WorktreePath))
+	if targetRemote == "" && req.RepoOwner != "" && req.RepoName != "" {
+		targetRemote = strings.ToLower(req.RepoOwner + "/" + req.RepoName)
+	}
+	if targetRemote != "" {
+		for i := range projects {
+			if projects[i].DeletedAt != nil {
+				continue
+			}
+			if projectMatchesRemote(ctx, &projects[i], targetRemote) {
+				return &projects[i], nil
+			}
+		}
+	}
+	// 3. Fallback: register this worktree's root so launching never dead-ends
+	// when the repository has never been added to T3 Code.
+	title := strings.TrimSpace(req.RepoName)
+	if title == "" {
+		title = filepath.Base(req.WorktreePath)
+	}
+	if req.RepoOwner != "" && req.RepoName != "" {
+		title = req.RepoOwner + "/" + req.RepoName
+	}
+	return c.createProject(ctx, session, title, req.WorktreePath)
+}
+
+func projectMatchesRemote(ctx context.Context, proj *t3Project, targetRemote string) bool {
+	matches := func(candidate string) bool {
+		if candidate == "" {
+			return false
+		}
+		return candidate == targetRemote ||
+			strings.HasSuffix(candidate, "/"+targetRemote) ||
+			strings.HasSuffix(targetRemote, "/"+candidate)
+	}
+	if id := proj.RepositoryIdentity; id != nil {
+		if matches(normalizeGitRemote(id.CanonicalKey)) {
+			return true
+		}
+		if id.Locator != nil && matches(normalizeGitRemote(id.Locator.RemoteURL)) {
+			return true
+		}
+		if id.Owner != "" && id.Name != "" && matches(strings.ToLower(id.Owner+"/"+id.Name)) {
+			return true
+		}
+	}
+	if proj.WorkspaceRoot != "" {
+		return matches(normalizeGitRemote(gitOriginURL(ctx, proj.WorkspaceRoot)))
+	}
+	return false
+}
+
+func (c *Client) createProject(
+	ctx context.Context,
+	session *Session,
+	title string,
+	workspaceRoot string,
+) (*t3Project, error) {
+	payload, err := json.Marshal(map[string]any{
+		"type":          "project.create",
+		"commandId":     newUUIDv4(),
+		"projectId":     newUUIDv4(),
+		"title":         title,
+		"workspaceRoot": workspaceRoot,
+	})
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, session.Origin+"/api/projects/mutate", bytes.NewReader(payload))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Cookie", session.CookieHeader())
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("create T3 Code project: %w", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("create T3 Code project returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	var created t3Project
+	if err := json.Unmarshal(body, &created); err != nil {
+		return nil, fmt.Errorf("decode created T3 Code project: %w", err)
+	}
+	return &created, nil
+}
+
+type t3ProviderModel struct {
+	Slug      string `json:"slug"`
+	IsDefault bool   `json:"isDefault"`
+}
+
+func (c *Client) defaultModelSelection(ctx context.Context, session *Session) (*ModelSelection, error) {
+	var cfg struct {
+		Providers []struct {
+			InstanceID string            `json:"instanceId"`
+			Enabled    bool              `json:"enabled"`
+			Status     string            `json:"status"`
+			Models     []t3ProviderModel `json:"models"`
+		} `json:"providers"`
+	}
+	if err := c.callWSRPC(ctx, session, "server.getConfig", map[string]any{}, &cfg); err != nil {
+		return nil, fmt.Errorf("read T3 Code providers: %w", err)
+	}
+	pickModel := func(models []t3ProviderModel) string {
+		for _, m := range models {
+			if m.IsDefault && strings.TrimSpace(m.Slug) != "" {
+				return m.Slug
+			}
+		}
+		for _, m := range models {
+			if strings.TrimSpace(m.Slug) != "" {
+				return m.Slug
+			}
+		}
+		return ""
+	}
+	// Prefer an enabled, ready provider first; fall back to any enabled provider with models.
+	for _, readyOnly := range []bool{true, false} {
+		for _, p := range cfg.Providers {
+			if !p.Enabled || strings.TrimSpace(p.InstanceID) == "" {
+				continue
+			}
+			if readyOnly && p.Status != "ready" {
+				continue
+			}
+			if slug := pickModel(p.Models); slug != "" {
+				return &ModelSelection{InstanceID: p.InstanceID, Model: slug}, nil
+			}
+		}
+	}
+	return nil, errors.New("T3 Code has no enabled provider with an available model")
+}
+
+// WebSocketURL builds ws(s)://<origin>/ws?orchestrationProtocol=2 for a loopback origin.
+func WebSocketURL(origin string) (string, error) {
+	u, err := url.Parse(origin)
+	if err != nil {
+		return "", err
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http":
+		u.Scheme = "ws"
+	case "https":
+		u.Scheme = "wss"
+	default:
+		return "", fmt.Errorf("unsupported T3 Code scheme %q", u.Scheme)
+	}
+	u.Path = "/ws"
+	q := u.Query()
+	q.Set("orchestrationProtocol", strconv.Itoa(supportedProtocolVersion))
+	u.RawQuery = q.Encode()
+	return u.String(), nil
+}
+
+func (c *Client) callWSRPC(
+	ctx context.Context,
+	session *Session,
+	tag string,
+	payload any,
+	dest any,
+) error {
+	wsURL, err := WebSocketURL(session.Origin)
+	if err != nil {
+		return err
+	}
+	rpcCtx, cancel := context.WithTimeout(ctx, rpcTimeout)
+	defer cancel()
+	headers := http.Header{}
+	headers.Set("Cookie", session.CookieHeader())
+	headers.Set("Origin", session.Origin)
+	conn, wsResp, err := websocket.Dial(rpcCtx, wsURL, &websocket.DialOptions{
+		HTTPClient: c.httpClient,
+		HTTPHeader: headers,
+	})
+	if wsResp != nil && wsResp.Body != nil {
+		_ = wsResp.Body.Close()
+	}
+	if err != nil {
+		return fmt.Errorf("dial T3 Code websocket: %w", err)
+	}
+	defer func() { _ = conn.CloseNow() }()
+	conn.SetReadLimit(16 << 20)
+
+	reqID := newUUIDv4()
+	frame, err := json.Marshal(map[string]any{
+		"_tag":    "Request",
+		"id":      reqID,
+		"tag":     tag,
+		"payload": payload,
+		"headers": []any{},
+	})
+	if err != nil {
+		return err
+	}
+	if err := conn.Write(rpcCtx, websocket.MessageText, frame); err != nil {
+		return fmt.Errorf("send T3 Code RPC %s: %w", tag, err)
+	}
+
+	for {
+		_, raw, err := conn.Read(rpcCtx)
+		if err != nil {
+			return fmt.Errorf("read T3 Code RPC %s response: %w", tag, err)
+		}
+		var env struct {
+			Tag       string `json:"_tag"`
+			RequestID string `json:"requestId"`
+			Exit      *struct {
+				Tag   string         `json:"_tag"`
+				Value jsontext.Value `json:"value"`
+				Cause jsontext.Value `json:"cause"`
+			} `json:"exit"`
+		}
+		if json.Unmarshal(raw, &env) != nil {
+			continue
+		}
+		if env.Tag != "Exit" || env.RequestID != reqID {
+			continue
+		}
+		if env.Exit == nil {
+			return fmt.Errorf("T3 Code RPC %s returned empty exit", tag)
+		}
+		if env.Exit.Tag != "Success" {
+			return fmt.Errorf("T3 Code RPC %s failed: %s", tag, string(env.Exit.Cause))
+		}
+		if dest == nil {
+			_ = conn.Close(websocket.StatusNormalClosure, "done")
+			return nil
+		}
+		if err := json.Unmarshal(env.Exit.Value, dest); err != nil {
+			return fmt.Errorf("decode T3 Code RPC %s value: %w", tag, err)
+		}
+		_ = conn.Close(websocket.StatusNormalClosure, "done")
+		return nil
+	}
+}
+
+func canonicalPath(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(p); err == nil {
+		p = abs
+	}
+	if resolved, err := filepath.EvalSymlinks(p); err == nil {
+		p = resolved
+	}
+	return filepath.Clean(p)
+}
+
+func pathContains(root, candidate string) bool {
+	rel, err := filepath.Rel(root, candidate)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel))
+}
+
+func gitOriginURL(ctx context.Context, dir string) string {
+	if strings.TrimSpace(dir) == "" {
+		return ""
+	}
+	gitCtx, cancel := context.WithTimeout(ctx, gitTimeout)
+	defer cancel()
+	cmd := procutil.CommandContext(gitCtx, "git", "-C", dir, "config", "--get", "remote.origin.url")
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func normalizeGitRemote(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	raw = strings.TrimSuffix(raw, ".git")
+	raw = strings.TrimSuffix(raw, "/")
+	if strings.Contains(raw, "://") {
+		if u, err := url.Parse(raw); err == nil {
+			host := strings.ToLower(u.Hostname())
+			p := strings.TrimPrefix(strings.ToLower(u.Path), "/")
+			if host != "" && p != "" {
+				return host + "/" + p
+			}
+		}
+	}
+	// SCP-style git@github.com:org/repo
+	if at := strings.IndexByte(raw, '@'); at >= 0 {
+		raw = raw[at+1:]
+	}
+	if colon := strings.IndexByte(raw, ':'); colon >= 0 {
+		host := strings.ToLower(raw[:colon])
+		p := strings.TrimPrefix(strings.ToLower(raw[colon+1:]), "/")
+		if host != "" && p != "" {
+			return host + "/" + p
+		}
+	}
+	return strings.ToLower(raw)
+}
+
+func newUUIDv4() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}

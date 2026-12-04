@@ -942,7 +942,7 @@ type Terminal struct {
 
 type Agent struct {
 	DisableForgeTools bool     `toml:"disable_forge_tools,omitempty" json:"disable_forge_tools,omitempty"`
-	Protocol          string   `toml:"protocol,omitempty" json:"protocol,omitempty" enum:"terminal,acp"`
+	Protocol          string   `toml:"protocol,omitempty" json:"protocol,omitempty" enum:"terminal,acp,t3code"`
 	Key               string   `toml:"key" json:"key"`
 	Label             string   `toml:"label,omitempty" json:"label"`
 	Command           []string `toml:"command,omitempty" json:"command,omitempty" nullable:"false"`
@@ -2652,8 +2652,8 @@ func (c *Config) validateAgents() error {
 		agent := &c.Agents[i]
 		agent.Key = strings.ToLower(strings.TrimSpace(agent.Key))
 		agent.Label = strings.TrimSpace(agent.Label)
-		if agent.Protocol != "" && agent.Protocol != "terminal" && agent.Protocol != "acp" {
-			return fmt.Errorf("config: agents[%d]: protocol must be terminal or acp", i)
+		if agent.Protocol != "" && agent.Protocol != "terminal" && agent.Protocol != "acp" && agent.Protocol != "t3code" {
+			return fmt.Errorf("config: agents[%d]: protocol must be terminal, acp, or t3code", i)
 		}
 		if agent.Key == "" {
 			return fmt.Errorf("config: agents[%d]: key is required", i)
@@ -2678,6 +2678,14 @@ func (c *Config) validateAgents() error {
 		}
 
 		if !agent.EnabledOrDefault() {
+			continue
+		}
+		if agent.Protocol == "t3code" {
+			if len(agent.Command) > 0 && strings.TrimSpace(agent.Command[0]) == "" {
+				return fmt.Errorf(
+					"config: agents[%d]: command first element must be non-empty", i,
+				)
+			}
 			continue
 		}
 		if len(agent.Command) == 0 {

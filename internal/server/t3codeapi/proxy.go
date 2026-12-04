@@ -1,0 +1,602 @@
+// Package t3codeapi serves an authenticated reverse proxy for embedding a
+// host-local T3 Code thread's chat panel inside a Forge workspace pane.
+package t3codeapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/danielgtaylor/huma/v2/adapters/humago"
+	"go.kenn.io/forge/internal/server/httpapi"
+	"go.kenn.io/forge/internal/t3code"
+	"go.kenn.io/forge/internal/tracing"
+)
+
+const (
+	proxyRoutePrefix      = "/api/t3code"
+	maxRewrittenBodyBytes = 8 << 20
+	wsReadLimit           = 32 << 20
+)
+
+// Handlers serves the authenticated T3 Code embed proxy.
+type Handlers struct {
+	Client   *t3code.Client
+	BasePath string
+
+	transport *http.Transport
+	wsClient  *http.Client
+}
+
+// NewHandlers constructs T3 Code proxy handlers bound to client and basePath.
+func NewHandlers(client *t3code.Client, basePath string) *Handlers {
+	baseTransport := &http.Transport{
+		Proxy:                 nil,
+		ResponseHeaderTimeout: 30 * time.Second,
+	}
+	return &Handlers{
+		Client:    client,
+		BasePath:  basePath,
+		transport: baseTransport,
+		wsClient: &http.Client{
+			Transport: &http.Transport{
+				Proxy: nil,
+			},
+		},
+	}
+}
+
+// ProxyAPIConfig returns the Huma config for the hidden /api/t3code/ proxy mount.
+func ProxyAPIConfig() huma.Config {
+	cfg := huma.DefaultConfig("kenn-forge t3code proxy", "0.1.0")
+	cfg.OpenAPIPath = ""
+	cfg.DocsPath = ""
+	cfg.SchemasPath = ""
+	return cfg
+}
+
+// RegisterProxyAPI registers /api/t3code/ proxy operations on a "/api"-prefixed Huma API.
+func (h *Handlers) RegisterProxyAPI(api huma.API) {
+	for _, method := range []string{
+		http.MethodGet,
+		http.MethodPost,
+		http.MethodPut,
+		http.MethodPatch,
+		http.MethodDelete,
+		http.MethodOptions,
+		http.MethodHead,
+	} {
+		op := &huma.Operation{
+			OperationID: "proxy-t3code-" + strings.ToLower(method),
+			Method:      method,
+			Path:        "/t3code/",
+			Hidden:      true,
+		}
+		if method == http.MethodGet {
+			httpapi.AddTransportRoutes(op,
+				httpapi.TransportRoute{
+					Method:    http.MethodGet,
+					Path:      "/api/t3code/ws",
+					Transport: httpapi.TransportWebSocket,
+				},
+			)
+		}
+		api.Adapter().Handle(op, func(ctx huma.Context) {
+			r, w := humago.Unwrap(ctx)
+			h.ServeHTTP(w, r)
+		})
+	}
+}
+
+func (h *Handlers) effectiveProxyBase() string {
+	base := strings.TrimSpace(h.BasePath)
+	if base == "" || base == "/" {
+		return proxyRoutePrefix
+	}
+	return strings.TrimRight(base, "/") + proxyRoutePrefix
+}
+
+func stripProxyPrefix(path string) string {
+	trimmed := strings.TrimPrefix(path, proxyRoutePrefix)
+	if trimmed == "" {
+		return "/"
+	}
+	if !strings.HasPrefix(trimmed, "/") {
+		return "/" + trimmed
+	}
+	return trimmed
+}
+
+// ServeHTTP forwards HTTP and WebSocket requests under /api/t3code/* to the
+// local T3 Code server with Forge's server-held T3 session cookie and injects
+// the chat-panel-only embed shim into HTML responses.
+func (h *Handlers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if h == nil || h.Client == nil {
+		http.Error(w, "T3 Code proxy is not configured", http.StatusServiceUnavailable)
+		return
+	}
+	if strings.EqualFold(strings.TrimSpace(r.Header.Get("Upgrade")), "websocket") {
+		h.serveWebSocket(w, r)
+		return
+	}
+	h.serveHTTPRequest(w, r)
+}
+
+func (h *Handlers) serveHTTPRequest(w http.ResponseWriter, r *http.Request) {
+	session, err := h.Client.EnsureSession(r.Context(), false)
+	if err != nil {
+		writeProxyError(w, err)
+		return
+	}
+	resp, err := h.doUpstreamHTTP(r, session)
+	if err != nil {
+		writeProxyError(w, err)
+		return
+	}
+	if (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) &&
+		(r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		resp.Body.Close()
+		h.Client.InvalidateSession(session.CookieValue)
+		retrySession, retryErr := h.Client.EnsureSession(r.Context(), true)
+		if retryErr != nil {
+			writeProxyError(w, retryErr)
+			return
+		}
+		resp, err = h.doUpstreamHTTP(r, retrySession)
+		if err != nil {
+			writeProxyError(w, err)
+			return
+		}
+	}
+	defer resp.Body.Close()
+
+	contentType := strings.ToLower(resp.Header.Get("Content-Type"))
+	isHTML := strings.Contains(contentType, "text/html")
+	isCSS := strings.Contains(contentType, "text/css")
+
+	copyUpstreamHeaders(w.Header(), resp.Header, isHTML || isCSS)
+	applyEmbedFrameHeaders(w.Header())
+
+	if isHTML || isCSS {
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxRewrittenBodyBytes+1))
+		if readErr != nil {
+			http.Error(w, "failed to read T3 Code response", http.StatusBadGateway)
+			return
+		}
+		if len(body) > maxRewrittenBodyBytes {
+			http.Error(w, "T3 Code response exceeded rewrite limit", http.StatusBadGateway)
+			return
+		}
+		proxyBase := h.effectiveProxyBase()
+		if isHTML {
+			body = rewriteHTML(body, proxyBase)
+		} else {
+			body = rewriteCSS(body, proxyBase)
+		}
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		w.WriteHeader(resp.StatusCode)
+		if r.Method != http.MethodHead {
+			_, _ = w.Write(body)
+		}
+		return
+	}
+
+	w.WriteHeader(resp.StatusCode)
+	if r.Method != http.MethodHead {
+		_, _ = io.Copy(w, resp.Body)
+	}
+}
+
+func (h *Handlers) doUpstreamHTTP(r *http.Request, session *t3code.Session) (*http.Response, error) {
+	upstreamURL, err := url.Parse(session.Origin)
+	if err != nil {
+		return nil, fmt.Errorf("invalid T3 Code origin: %w", err)
+	}
+	upstreamURL.Path = stripProxyPrefix(r.URL.Path)
+	upstreamURL.RawQuery = r.URL.RawQuery
+
+	req, err := http.NewRequestWithContext(r.Context(), r.Method, upstreamURL.String(), r.Body)
+	if err != nil {
+		return nil, err
+	}
+	copyRequestHeaders(req.Header, r.Header)
+	// Request uncompressed bodies over loopback so HTML/CSS rewriting works
+	// directly without gzip/br decoding overhead.
+	req.Header.Set("Accept-Encoding", "identity")
+	req.Header.Set("Cookie", session.CookieHeader())
+	req.Header.Set("Origin", session.Origin)
+	req.Host = upstreamURL.Host
+	if ref := r.Header.Get("Referer"); ref != "" {
+		if refURL, parseErr := url.Parse(ref); parseErr == nil {
+			refURL.Scheme = upstreamURL.Scheme
+			refURL.Host = upstreamURL.Host
+			refURL.Path = stripProxyPrefix(refURL.Path)
+			req.Header.Set("Referer", refURL.String())
+		}
+	}
+
+	rt := tracing.HTTPTransport(h.transport)
+	return rt.RoundTrip(req)
+}
+
+func (h *Handlers) serveWebSocket(w http.ResponseWriter, r *http.Request) {
+	session, err := h.Client.EnsureSession(r.Context(), false)
+	if err != nil {
+		writeProxyError(w, err)
+		return
+	}
+	upstreamConn, resp, err := h.dialUpstreamWS(r.Context(), r, session)
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	if err != nil && resp != nil && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
+		h.Client.InvalidateSession(session.CookieValue)
+		retrySession, retryErr := h.Client.EnsureSession(r.Context(), true)
+		if retryErr == nil {
+			var retryResp *http.Response
+			upstreamConn, retryResp, err = h.dialUpstreamWS(r.Context(), r, retrySession)
+			if retryResp != nil && retryResp.Body != nil {
+				_ = retryResp.Body.Close()
+			}
+		}
+	}
+	if err != nil {
+		slog.Warn("dial upstream T3 Code websocket", "path", r.URL.Path, "err", err)
+		http.Error(w, "T3 Code websocket unavailable", http.StatusBadGateway)
+		return
+	}
+	defer func() { _ = upstreamConn.CloseNow() }()
+	upstreamConn.SetReadLimit(wsReadLimit)
+
+	// Forge's host/origin middleware already validated the browser request
+	// before routing here; skip coder/websocket's strict Origin==Host check so
+	// dev proxies (e.g. Vite changeOrigin) and reverse proxies succeed.
+	acceptOpts := &websocket.AcceptOptions{
+		InsecureSkipVerify: true,
+		CompressionMode:    websocket.CompressionContextTakeover,
+	}
+	if proto := upstreamConn.Subprotocol(); proto != "" {
+		acceptOpts.Subprotocols = []string{proto}
+	}
+	clientConn, err := websocket.Accept(w, r, acceptOpts)
+	if err != nil {
+		slog.Warn("accept browser T3 Code websocket", "path", r.URL.Path, "err", err)
+		return
+	}
+	defer func() { _ = clientConn.CloseNow() }()
+	clientConn.SetReadLimit(wsReadLimit)
+
+	bridgeWebSockets(r.Context(), clientConn, upstreamConn)
+}
+
+func (h *Handlers) dialUpstreamWS(
+	ctx context.Context,
+	r *http.Request,
+	session *t3code.Session,
+) (*websocket.Conn, *http.Response, error) {
+	u, err := url.Parse(session.Origin)
+	if err != nil {
+		return nil, nil, err
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http":
+		u.Scheme = "ws"
+	case "https":
+		u.Scheme = "wss"
+	default:
+		return nil, nil, fmt.Errorf("unsupported scheme %q", u.Scheme)
+	}
+	u.Path = stripProxyPrefix(r.URL.Path)
+	u.RawQuery = r.URL.RawQuery
+
+	headers := http.Header{}
+	headers.Set("Cookie", session.CookieHeader())
+	headers.Set("Origin", session.Origin)
+	if proto := r.Header.Get("Sec-WebSocket-Protocol"); proto != "" {
+		headers.Set("Sec-WebSocket-Protocol", proto)
+	}
+	return websocket.Dial(ctx, u.String(), &websocket.DialOptions{
+		HTTPClient:      h.wsClient,
+		HTTPHeader:      headers,
+		CompressionMode: websocket.CompressionContextTakeover,
+	})
+}
+
+func bridgeWebSockets(ctx context.Context, client, upstream *websocket.Conn) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	pump := func(from, to *websocket.Conn) {
+		defer wg.Done()
+		defer cancel()
+		for {
+			typ, data, err := from.Read(ctx)
+			if err != nil {
+				return
+			}
+			if err := to.Write(ctx, typ, data); err != nil {
+				return
+			}
+		}
+	}
+	go pump(client, upstream)
+	go pump(upstream, client)
+	wg.Wait()
+}
+
+var hopByHopHeaders = map[string]struct{}{
+	"Connection":          {},
+	"Keep-Alive":          {},
+	"Proxy-Authenticate":  {},
+	"Proxy-Authorization": {},
+	"Te":                  {},
+	"Trailer":             {},
+	"Transfer-Encoding":   {},
+	"Upgrade":             {},
+}
+
+func copyRequestHeaders(dst, src http.Header) {
+	for k, vals := range src {
+		canon := http.CanonicalHeaderKey(k)
+		if _, skip := hopByHopHeaders[canon]; skip {
+			continue
+		}
+		// Never leak Forge credentials, cookies, or forwarding headers to T3 Code.
+		switch canon {
+		case "Cookie", "Authorization", "Host", "Origin", "Referer",
+			"X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "Forwarded":
+			continue
+		}
+		for _, v := range vals {
+			dst.Add(canon, v)
+		}
+	}
+}
+
+func copyUpstreamHeaders(dst, src http.Header, rewritingBody bool) {
+	for k, vals := range src {
+		canon := http.CanonicalHeaderKey(k)
+		if _, skip := hopByHopHeaders[canon]; skip {
+			continue
+		}
+		switch canon {
+		case "Set-Cookie", "X-Frame-Options", "Content-Security-Policy":
+			continue
+		case "Content-Length", "Content-Encoding":
+			if rewritingBody {
+				continue
+			}
+		}
+		for _, v := range vals {
+			dst.Add(canon, v)
+		}
+	}
+}
+
+func applyEmbedFrameHeaders(h http.Header) {
+	h.Set("X-Frame-Options", "SAMEORIGIN")
+	h.Set("Content-Security-Policy", "frame-ancestors 'self'")
+}
+
+func writeProxyError(w http.ResponseWriter, err error) {
+	status := http.StatusBadGateway
+	if errors.Is(err, t3code.ErrServerUnavailable) || errors.Is(err, t3code.ErrCLIUnavailable) {
+		status = http.StatusServiceUnavailable
+	}
+	http.Error(w, err.Error(), status)
+}
+
+var (
+	htmlRootAttrRE = regexp.MustCompile(`(\b(?:src|href)\s*=\s*["'])(/[^/"'][^"']*["'])`)
+	cssRootURLRE   = regexp.MustCompile(`(url\(\s*["']?)(/[^/"')][^)]*\))`)
+	headOpenRE     = regexp.MustCompile(`(?i)<head[^>]*>`)
+)
+
+func rewriteHTML(body []byte, proxyBase string) []byte {
+	prefix := strings.TrimRight(proxyBase, "/")
+	out := htmlRootAttrRE.ReplaceAllFunc(body, func(match []byte) []byte {
+		sub := htmlRootAttrRE.FindSubmatch(match)
+		if len(sub) != 3 {
+			return match
+		}
+		attrPrefix, pathPart := sub[1], sub[2]
+		if bytes.HasPrefix(pathPart, []byte(prefix+"/")) {
+			return match
+		}
+		var buf bytes.Buffer
+		buf.Write(attrPrefix)
+		buf.WriteString(prefix)
+		buf.Write(pathPart)
+		return buf.Bytes()
+	})
+	shim := []byte(buildEmbedShimScript(prefix))
+	if loc := headOpenRE.FindIndex(out); loc != nil {
+		var buf bytes.Buffer
+		buf.Grow(len(out) + len(shim))
+		buf.Write(out[:loc[1]])
+		buf.Write(shim)
+		buf.Write(out[loc[1]:])
+		return buf.Bytes()
+	}
+	return append(shim, out...)
+}
+
+func rewriteCSS(body []byte, proxyBase string) []byte {
+	prefix := strings.TrimRight(proxyBase, "/")
+	return cssRootURLRE.ReplaceAllFunc(body, func(match []byte) []byte {
+		sub := cssRootURLRE.FindSubmatch(match)
+		if len(sub) != 3 {
+			return match
+		}
+		urlPrefix, pathPart := sub[1], sub[2]
+		if bytes.HasPrefix(pathPart, []byte(prefix+"/")) {
+			return match
+		}
+		var buf bytes.Buffer
+		buf.Write(urlPrefix)
+		buf.WriteString(prefix)
+		buf.Write(pathPart)
+		return buf.Bytes()
+	})
+}
+
+func buildEmbedShimScript(proxyBase string) string {
+	prefixJSON, _ := json.Marshal(proxyBase)
+	return `<script data-forge-t3-embed="1">(() => {
+const PREFIX = ` + string(prefixJSON) + `;
+const ORIGIN = window.location.origin;
+const WS_ORIGIN = ORIGIN.replace(/^http/, "ws");
+const hasPrefix = (p) => p === PREFIX || p.startsWith(PREFIX + "/");
+const rewritePath = (p) => (typeof p === "string" && p.startsWith("/") && !p.startsWith("//") && !hasPrefix(p)) ? PREFIX + p : p;
+const rewriteUrl = (raw) => {
+  if (typeof raw !== "string" || raw.length === 0) return raw;
+  if (raw.startsWith("/") && !raw.startsWith("//")) return rewritePath(raw);
+  try {
+    const u = new URL(raw, ORIGIN);
+    if (u.origin === ORIGIN || u.origin === WS_ORIGIN) {
+      const next = rewritePath(u.pathname);
+      if (next !== u.pathname) {
+        u.pathname = next;
+        return u.toString();
+      }
+    }
+  } catch {}
+  return raw;
+};
+
+if (hasPrefix(window.location.pathname)) {
+  const stripped = window.location.pathname.slice(PREFIX.length) || "/";
+  try {
+    window.history.replaceState(window.history.state, "", stripped + window.location.search + window.location.hash);
+  } catch {}
+}
+
+const origFetch = window.fetch.bind(window);
+window.fetch = (input, init) => {
+  if (typeof input === "string") return origFetch(rewriteUrl(input), init);
+  if (input instanceof URL) return origFetch(rewriteUrl(input.toString()), init);
+  if (typeof Request !== "undefined" && input instanceof Request) {
+    const nextUrl = rewriteUrl(input.url);
+    if (nextUrl !== input.url) return origFetch(new Request(nextUrl, input), init);
+  }
+  return origFetch(input, init);
+};
+
+const OrigWebSocket = window.WebSocket;
+if (typeof OrigWebSocket === "function") {
+  const PatchedWebSocket = function(url, protocols) {
+    const next = url instanceof URL ? rewriteUrl(url.toString()) : rewriteUrl(url);
+    return protocols === undefined ? new OrigWebSocket(next) : new OrigWebSocket(next, protocols);
+  };
+  PatchedWebSocket.prototype = OrigWebSocket.prototype;
+  Object.setPrototypeOf(PatchedWebSocket, OrigWebSocket);
+  window.WebSocket = PatchedWebSocket;
+}
+
+const OrigEventSource = window.EventSource;
+if (typeof OrigEventSource === "function") {
+  const PatchedEventSource = function(url, init) {
+    const next = url instanceof URL ? rewriteUrl(url.toString()) : rewriteUrl(url);
+    return init === undefined ? new OrigEventSource(next) : new OrigEventSource(next, init);
+  };
+  PatchedEventSource.prototype = OrigEventSource.prototype;
+  Object.setPrototypeOf(PatchedEventSource, OrigEventSource);
+  window.EventSource = PatchedEventSource;
+}
+
+const OrigWorker = window.Worker;
+if (typeof OrigWorker === "function") {
+  const PatchedWorker = function(url, options) {
+    const next = url instanceof URL ? rewriteUrl(url.toString()) : rewriteUrl(url);
+    return options === undefined ? new OrigWorker(next) : new OrigWorker(next, options);
+  };
+  PatchedWorker.prototype = OrigWorker.prototype;
+  Object.setPrototypeOf(PatchedWorker, OrigWorker);
+  window.Worker = PatchedWorker;
+}
+
+const origSetAttr = Element.prototype.setAttribute;
+const urlTags = new Set(["LINK", "SCRIPT", "IMG", "SOURCE", "VIDEO", "AUDIO"]);
+Element.prototype.setAttribute = function(name, value) {
+  const lower = typeof name === "string" ? name.toLowerCase() : "";
+  if ((lower === "href" || lower === "src") && urlTags.has(this.tagName)) {
+    return origSetAttr.call(this, name, rewriteUrl(String(value)));
+  }
+  return origSetAttr.call(this, name, value);
+};
+
+const patchProp = (ctor, prop) => {
+  if (!ctor || !ctor.prototype) return;
+  const desc = Object.getOwnPropertyDescriptor(ctor.prototype, prop);
+  if (!desc || !desc.set) return;
+  Object.defineProperty(ctor.prototype, prop, {
+    configurable: true,
+    enumerable: desc.enumerable,
+    get: desc.get,
+    set(val) { return desc.set.call(this, rewriteUrl(String(val))); },
+  });
+};
+patchProp(window.HTMLLinkElement, "href");
+patchProp(window.HTMLScriptElement, "src");
+patchProp(window.HTMLImageElement, "src");
+patchProp(window.HTMLSourceElement, "src");
+patchProp(window.HTMLMediaElement, "src");
+
+try {
+  window.localStorage.setItem("chat_thread_sidebar_open", "false");
+} catch {}
+
+const installEmbedStyle = () => {
+  if (document.getElementById("forge-t3-embed-style")) return;
+  const style = document.createElement("style");
+  style.id = "forge-t3-embed-style";
+  style.textContent = [
+    '[data-slot="sidebar"],',
+    '[data-slot="sidebar-rail"],',
+    '[data-sidebar="trigger"],',
+    '[data-sidebar-control] {',
+    '  display: none !important;',
+    '}',
+  ].join("\n");
+  (document.head || document.documentElement).appendChild(style);
+};
+installEmbedStyle();
+document.addEventListener("DOMContentLoaded", installEmbedStyle, { once: true });
+
+const applyTheme = (mode) => {
+  if (mode !== "dark" && mode !== "light") return;
+  try {
+    window.localStorage.setItem("t3code:theme-appearance-mode", mode);
+    window.localStorage.setItem("t3code:theme-follow-system", "false");
+    window.localStorage.setItem("t3code:theme", mode);
+    document.documentElement.classList.toggle("dark", mode === "dark");
+    window.dispatchEvent(new StorageEvent("storage", {
+      key: "t3code:theme-appearance-mode",
+      newValue: mode,
+    }));
+  } catch {}
+};
+
+window.addEventListener("message", (event) => {
+  if (event.origin !== ORIGIN) return;
+  const data = event.data;
+  if (!data || typeof data !== "object") return;
+  if (data.type === "forge:t3-theme") applyTheme(data.mode);
+});
+})();</script>`
+}

@@ -25,6 +25,7 @@
     key: string;
     label: string;
     binary: string;
+    protocol?: "terminal" | "acp" | "t3code";
   }
 
   interface EnvRow {
@@ -34,7 +35,7 @@
   }
 
   interface AgentDraft {
-    protocol: "terminal" | "acp";
+    protocol: "terminal" | "acp" | "t3code";
     id: string;
     builtin: boolean;
     key: string;
@@ -54,6 +55,7 @@
     { key: "gemini", label: "Gemini", binary: "gemini" },
     { key: "opencode", label: "opencode", binary: "opencode" },
     { key: "aider", label: "aider", binary: "aider" },
+    { key: "t3code", label: "T3 Code", binary: "t3", protocol: "t3code" },
   ];
 
   let { agents, launchTargets = [], onUpdate }: Props = $props();
@@ -131,7 +133,12 @@
       label,
       binary,
       args: stringifyArgs(command.slice(1)),
-      protocol: agent?.protocol === "acp" ? "acp" : "terminal",
+      protocol:
+        agent?.protocol === "acp"
+          ? "acp"
+          : agent?.protocol === "t3code"
+            ? "t3code"
+            : (builtin?.protocol ?? "terminal"),
       enabled: agent?.enabled ?? true,
       disableForgeTools: agent?.disable_forge_tools ?? false,
       env: envRows(agent?.env),
@@ -142,7 +149,7 @@
   function normalizeAgents(configured: AgentSettingsType[]): AgentSettingsType[] {
     return configured
       .map((agent) => ({
-        ...(agent.protocol === "acp" ? { protocol: agent.protocol } : {}),
+        ...(agent.protocol === "acp" || agent.protocol === "t3code" ? { protocol: agent.protocol } : {}),
         ...(agent.disable_forge_tools ? { disable_forge_tools: true } : {}),
         ...(agent.env && Object.keys(agent.env).length > 0 ? { env: sortedEnv(agent.env) } : {}),
         key: agent.key.trim().toLowerCase(),
@@ -164,7 +171,9 @@
 
   function isDefaultBuiltinAgent(agent: AgentSettingsType): boolean {
     const builtin = builtins.find((candidate) => candidate.key === agent.key);
-    if (!builtin || agent.protocol === "acp" || agent.disable_forge_tools || agent.env) return false;
+    const defaultProtocol = builtin?.protocol ?? "terminal";
+    const actualProtocol = agent.protocol ?? "terminal";
+    if (!builtin || actualProtocol !== defaultProtocol || agent.disable_forge_tools || agent.env) return false;
     if (!agent.enabled || agent.label !== builtin.label) return false;
     const command = agent.command ?? [];
     return (
@@ -190,8 +199,9 @@
       const env = envRecord(draft.env);
 
       if (draft.builtin && builtin) {
+        const defaultProtocol = builtin.protocol ?? "terminal";
         const isDefault =
-          draft.protocol === "terminal" && !draft.disableForgeTools && enabled &&
+          draft.protocol === defaultProtocol && !draft.disableForgeTools && enabled &&
           Object.keys(env).length === 0 &&
           label === builtin.label &&
           binary === builtin.binary &&
@@ -200,7 +210,7 @@
       }
 
       agentsToSave.push({
-        ...(draft.protocol === "acp" ? {protocol: draft.protocol} : {}),
+        ...(draft.protocol === "acp" || draft.protocol === "t3code" ? { protocol: draft.protocol } : {}),
         ...(draft.disableForgeTools ? { disable_forge_tools: true } : {}),
         ...(Object.keys(env).length > 0 ? { env } : {}),
         key,
@@ -215,7 +225,7 @@
   function draftProblem(draft: AgentDraft): string | null {
     const missing = [
       !draft.builtin && draft.key.trim() === "" ? "key" : null,
-      draft.enabled && draft.binary.trim() === "" ? "binary" : null,
+      draft.enabled && draft.protocol !== "t3code" && draft.binary.trim() === "" ? "binary" : null,
     ].filter((field) => field !== null);
     if (missing.length > 0) return `${agentName(draft)} needs a ${missing.join(" and a ")}.`;
     const envError = envProblem(draft.env);
@@ -473,7 +483,7 @@
             onchange={(enabled) => setEnabled(draft, enabled)}
           >
             <LaunchTargetName
-              target={{ kind: draft.protocol === "acp" ? "acp" : "agent", key: draft.key }}
+              target={{ kind: draft.protocol === "acp" ? "acp" : draft.protocol === "t3code" ? "t3code" : "agent", key: draft.key }}
               label={agentName(draft)}
               fallbackIcon
             />
@@ -551,15 +561,15 @@
                 <SelectDropdown
                   title={`${agentName(draft)} experience`}
                   value={draft.protocol}
-                  options={[{value: "terminal", label: "Terminal"}, {value: "acp", label: "ACP chat"}]}
+                  options={[{value: "terminal", label: "Terminal"}, {value: "acp", label: "ACP chat"}, {value: "t3code", label: "T3 Code"}]}
                   disabled={saving}
-                  onchange={(value) => { draft.protocol = value === "acp" ? "acp" : "terminal"; }}
+                  onchange={(value) => { draft.protocol = value === "acp" ? "acp" : value === "t3code" ? "t3code" : "terminal"; }}
                 />
               </div>
             </div>
             <div class="agent-field-group">
               <label class="field">
-                <span>{draft.protocol === "acp" ? "ACP executable" : "Binary"}</span>
+                <span>{draft.protocol === "acp" ? "ACP executable" : draft.protocol === "t3code" ? "t3 binary (optional)" : "Binary"}</span>
                 <input
                   type="text"
                   bind:value={draft.binary}

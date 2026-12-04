@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/forge/internal/server/spokeapi"
 	"go.kenn.io/forge/internal/server/streamapi"
 	"go.kenn.io/forge/internal/server/syncevents"
+	"go.kenn.io/forge/internal/server/t3codeapi"
 	"go.kenn.io/forge/internal/server/telemetryapi"
 )
 
@@ -145,6 +146,7 @@ func (s *Server) wireHandlers() {
 		Client:              roborevclient.NewHTTPClient(roborevEndpoint, roborevConfig.RoborevAuthKey()),
 		RoborevRepositories: &s.roborevRepositories,
 	}
+	s.t3codeapi = t3codeapi.NewHandlers(s.t3Code, s.basePath)
 	s.routepolicy = &routepolicy.Handlers{
 		Db: s.db,
 		BuildVersion: func() string {

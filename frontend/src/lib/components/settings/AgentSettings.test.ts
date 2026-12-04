@@ -287,7 +287,17 @@ describe("AgentSettings", () => {
     });
 
     const names = screen.getAllByRole("checkbox").map((box) => box.closest("label")?.textContent?.trim());
-    expect(names).toEqual(["aider", "Claude", "Codex", "Gemini", "mystery", "opencode", "Pi", "Review Agent"]);
+    expect(names).toEqual([
+      "aider",
+      "Claude",
+      "Codex",
+      "Gemini",
+      "mystery",
+      "opencode",
+      "Pi",
+      "Review Agent",
+      "T3 Code",
+    ]);
 
     const review = screen.getByRole("checkbox", { name: "Review Agent" }).closest("label")!;
     expect(review.querySelector(".kit-harness-icon--openai")).not.toBeNull();
@@ -645,5 +655,37 @@ describe("AgentSettings", () => {
     });
     expect(screen.getByText("review needs a binary.")).toBeTruthy();
     expect(save.disabled).toBe(true);
+  });
+
+  it("saves a custom T3 Code agent without requiring a binary", async () => {
+    const saved = [
+      {
+        key: "t3-team",
+        label: "T3 Team",
+        protocol: "t3code" as const,
+        command: [],
+        enabled: true,
+      },
+    ];
+    mockPersistSettings.mockResolvedValue({ agents: saved });
+    renderAgentSettings({ agents: [], onUpdate: vi.fn() });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Add custom agent" }));
+    await fireEvent.input(screen.getByLabelText("Custom agent key"), {
+      target: { value: "t3-team" },
+    });
+    await fireEvent.input(screen.getByLabelText("Custom agent label"), {
+      target: { value: "T3 Team" },
+    });
+    await fireEvent.click(screen.getByTitle("T3 Team experience"));
+    await fireEvent.click(screen.getByRole("option", { name: "T3 Code" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Save workspace agents" }));
+
+    await waitFor(() =>
+      expect(mockPersistSettings).toHaveBeenCalledWith({
+        agents: saved,
+      }),
+    );
+    expect(mockTestACP).not.toHaveBeenCalled();
   });
 });

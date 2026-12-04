@@ -4158,6 +4158,34 @@ func TestSavePreservesAgents(t *testing.T) {
 	assert.True(reloaded.Agents[0].DisableForgeTools)
 }
 
+func TestSaveAndLoadT3CodeAgentProtocol(t *testing.T) {
+	assert := assert.New(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+
+	cfg := &Config{
+		SyncInterval:   "5m",
+		GitHubTokenEnv: "KENN_FORGE_GITHUB_TOKEN",
+		Host:           "127.0.0.1",
+		Port:           8091,
+		DataDir:        dir,
+		Activity:       Activity{ViewMode: "threaded", TimeRange: "7d"},
+		Agents: []Agent{{
+			Key:      "t3-main",
+			Label:    "T3 Code",
+			Protocol: "t3code",
+		}},
+	}
+	require.NoError(t, cfg.Save(path))
+
+	reloaded, err := Load(path)
+	require.NoError(t, err)
+	require.Len(t, reloaded.Agents, 1)
+	assert.Equal("t3-main", reloaded.Agents[0].Key)
+	assert.Equal("t3code", reloaded.Agents[0].Protocol)
+	assert.Empty(reloaded.Agents[0].Command)
+}
+
 func TestTokenEnvNamesIncludesGlobalPlatformAndPerRepo(t *testing.T) {
 	var nilCfg *Config
 	require.Nil(t, nilCfg.TokenEnvNames())

@@ -35,6 +35,10 @@ var builtinAgents = []LaunchTarget{
 		Key: "aider", Label: "aider", Kind: LaunchTargetAgent,
 		Source: "builtin", Command: []string{"aider"},
 	},
+	{
+		Key: "t3code", Label: "T3 Code", Kind: LaunchTargetT3Code,
+		Source: "builtin", Command: []string{"t3"},
+	},
 }
 
 func ResolveLaunchTargets(
@@ -62,8 +66,11 @@ func ResolveLaunchTargets(
 			Command:           slices.Clone(agent.Command),
 			Env:               maps.Clone(agent.Env),
 		}
-		if agent.Protocol == "acp" {
+		switch agent.Protocol {
+		case "acp":
 			target.Kind = LaunchTargetACP
+		case "t3code":
+			target.Kind = LaunchTargetT3Code
 		}
 		if agent.EnabledOrDefault() {
 			target.Available = true

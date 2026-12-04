@@ -84,7 +84,7 @@
   let openExecution: AppExecution<void, never> | null = null;
   const agentTargets = $derived(
     launchTargets
-      .filter((target) => (target.kind === "agent" || target.kind === "acp") && target.available)
+      .filter((target) => (target.kind === "agent" || target.kind === "acp" || target.kind === "t3code") && target.available)
       .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: "accent" })),
   );
   const blocked = $derived(disabled || busy);

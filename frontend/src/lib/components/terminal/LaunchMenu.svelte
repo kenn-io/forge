@@ -145,7 +145,7 @@
       <div class="popover-heading">{open === "quick" ? "Quick actions" : "Run configurations"}</div>
       {#if open === "quick"}
         {#each sortedQuickActions as action (action.label)}
-          {@const target = launchTargets.find((candidate) => candidate.key === action.agent && (candidate.kind === "agent" || candidate.kind === "acp"))}
+          {@const target = launchTargets.find((candidate) => candidate.key === action.agent && (candidate.kind === "agent" || candidate.kind === "acp" || candidate.kind === "t3code"))}
           <div class="quick-action-row">
             <button
               class="launch-option"

@@ -212,7 +212,9 @@ func (h *Handler) restoreRuntimeSessions(ctx context.Context, pendingOnly bool) 
 		pending := stored[:0]
 		keptAfterLoss := make(map[string]bool)
 		for _, session := range stored {
-			if !h.runtimeRecoveryPending[session.SessionKey] || session.Kind == string(localruntime.LaunchTargetACP) {
+			if !h.runtimeRecoveryPending[session.SessionKey] ||
+				session.Kind == string(localruntime.LaunchTargetACP) ||
+				session.Kind == string(localruntime.LaunchTargetT3Code) {
 				continue
 			}
 			// A runtime refuses to restore a key it saw exit, so an agent
@@ -315,10 +317,14 @@ func (h *Handler) restoreStoredRuntimeSession(ctx context.Context, listed db.Wor
 		return nil
 	}
 	session := rows[i]
-	// ACP owners keep running without daemon attachments. Restore only when
-	// this workspace is opened, and retain its row until then.
+	// ACP owners and T3 Code threads keep running without daemon attachments.
+	// Restore ACP only when opened; T3 Code threads reconnect directly via proxy.
 	if session.Kind == string(localruntime.LaunchTargetACP) {
 		h.setRuntimeRecoveryPending(session.SessionKey, true)
+		return nil
+	}
+	if session.Kind == string(localruntime.LaunchTargetT3Code) {
+		h.setRuntimeRecoveryPending(session.SessionKey, false)
 		return nil
 	}
 	summary, err := h.workspaces.GetSummary(ctx, session.WorkspaceID)

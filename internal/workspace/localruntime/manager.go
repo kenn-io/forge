@@ -84,6 +84,10 @@ type SessionInfo struct {
 	RexEndpoint  string `json:"-"`
 	RexSessionID string `json:"-"`
 	RexBlockID   string `json:"-"`
+	// T3CodeEnvironmentID and T3CodeThreadID locate the thread when T3 Code
+	// runs the session in an embedded chat view.
+	T3CodeEnvironmentID string `json:"t3code_environment_id,omitempty"`
+	T3CodeThreadID      string `json:"t3code_thread_id,omitempty"`
 	// InitialMessageProvided means the opening prompt was passed as a CLI
 	// argument. The caller must not also type it into the terminal.
 	InitialMessageProvided bool `json:"-"`
@@ -203,6 +207,9 @@ type Options struct {
 	// recoverable so terminal bridges do not report a natural process exit.
 	// Normal shutdown behavior is unchanged unless the caller opts in.
 	DetachSessionsForServerRestart bool
+	// T3CodeAvailable checks whether a local T3 Code server is reachable for
+	// the optional T3CODE_HOME override when refreshing LaunchTargets.
+	T3CodeAvailable func(home string) (bool, string)
 }
 
 type Manager struct {
@@ -261,6 +268,7 @@ type Manager struct {
 	knownSessionKeys  func(context.Context, string) ([]string, error)
 	worktreeRoots     []string
 	detachForRestart  bool
+	t3CodeAvailable   func(home string) (bool, string)
 	startLocks        map[string]*sync.Mutex
 	handoffLocks      map[string]*sync.Mutex
 	stoppingWS        map[string]int
@@ -428,6 +436,7 @@ func NewManager(options Options) *Manager {
 		knownSessionKeys:  options.KnownPtyOwnerSessionKeys,
 		worktreeRoots:     dedupeStrings(options.WorktreeRoots),
 		detachForRestart:  options.DetachSessionsForServerRestart,
+		t3CodeAvailable:   options.T3CodeAvailable,
 		startLocks:        make(map[string]*sync.Mutex),
 		handoffLocks:      make(map[string]*sync.Mutex),
 		stoppingWS:        make(map[string]int),
@@ -998,6 +1007,12 @@ func (m *Manager) LaunchTargets() []LaunchTarget {
 	m.mu.Unlock()
 	for i := range targets {
 		targets[i] = refreshBuiltinAvailability(targets[i], exec.LookPath)
+		if targets[i].Kind == LaunchTargetT3Code && targets[i].Available && m.t3CodeAvailable != nil {
+			if ok, reason := m.t3CodeAvailable(targets[i].Env["T3CODE_HOME"]); !ok {
+				targets[i].Available = false
+				targets[i].DisabledReason = reason
+			}
+		}
 	}
 	return targets
 }

@@ -241,6 +241,28 @@ func (s *Handler) recordExternalAgentHook(ctx context.Context, agent string, inp
 		sessionID == "" || strings.TrimSpace(hook.CWD) == "" {
 		return nil
 	}
+	// If this T3 Code thread was launched by Forge as a first-class t3code
+	// runtime session, route its hook activity directly to that session and
+	// skip external adoption so Forge never creates a duplicate mirrored chat.
+	if t3Thread := strings.TrimSpace(input.T3CodeThread); t3Thread != "" {
+		owned, ownedErr := s.db.GetWorkspaceRuntimeSessionByT3CodeThread(ctx, t3Thread)
+		if ownedErr != nil {
+			slog.Warn("lookup forge t3code runtime session", "thread_id", t3Thread, "err", ownedErr)
+		} else if owned != nil {
+			if s.agentActivity != nil {
+				if ws, wsErr := s.db.GetWorkspace(ctx, owned.WorkspaceID); wsErr == nil && ws != nil {
+					hook.CWD = ws.WorktreePath
+					if err := s.agentActivity.HandleEvent(agent, hook, owned.SessionKey); err != nil {
+						slog.Warn("record forge t3code agent activity", "session_key", owned.SessionKey, "err", err)
+						if hook.HookEventName == "SessionEnd" {
+							return fmt.Errorf("record forge t3code agent activity: %w", err)
+						}
+					}
+				}
+			}
+			return nil
+		}
+	}
 	saved, err := s.db.GetExternalAgentSession(ctx, agent, sessionID)
 	if err != nil {
 		slog.Warn("read external agent session", "agent", agent, "err", err)

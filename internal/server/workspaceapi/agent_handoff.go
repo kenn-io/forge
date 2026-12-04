@@ -194,6 +194,11 @@ func (s *Handler) deliverToLiveAgent(
 			break
 		}
 	}
+	if result.Session.Key == "" {
+		if t3Row, t3Err := s.storedT3CodeSession(ctx, workspaceID, sessionKey); t3Err == nil && t3Row != nil {
+			result.Session = storedRuntimeSessionInfo(*t3Row)
+		}
+	}
 	return result, nil
 }
 

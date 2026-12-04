@@ -1603,7 +1603,7 @@ func projectWorktreeLaunchTargets(
 ) []localruntime.LaunchTarget {
 	out := make([]localruntime.LaunchTarget, 0, len(targets))
 	for _, target := range targets {
-		if target.Kind != localruntime.LaunchTargetACP {
+		if target.Kind != localruntime.LaunchTargetACP && target.Kind != localruntime.LaunchTargetT3Code {
 			out = append(out, target)
 		}
 	}

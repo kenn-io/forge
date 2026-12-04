@@ -56,6 +56,8 @@ export interface MountedSession {
   cursorWheelInput?: boolean;
   reconnectOnExit?: boolean;
   disabled?: boolean;
+  t3codeEnvironmentId?: string | undefined;
+  t3codeThreadId?: string | undefined;
 }
 
 let parkingEl: HTMLElement | null = null;
@@ -200,7 +202,9 @@ export function noteSessionMounted(session: MountedSession): void {
       existing.label === session.label &&
       (existing.reconnectOnExit ?? false) === (session.reconnectOnExit ?? false) &&
       (existing.cursorWheelInput ?? false) === (session.cursorWheelInput ?? false) &&
-      (existing.disabled ?? false) === (session.disabled ?? false)
+      (existing.disabled ?? false) === (session.disabled ?? false) &&
+      existing.t3codeEnvironmentId === session.t3codeEnvironmentId &&
+      existing.t3codeThreadId === session.t3codeThreadId
     ) {
       return;
     }

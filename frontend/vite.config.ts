@@ -599,6 +599,7 @@ const config = {
       // Let Forge establish its browser cookie and strip the token, then serve
       // the redirected page through Vite so live reload stays available.
       "^/.*[?&]auth_token=": authBootstrapProxy(apiUrl),
+      "/api/t3code/ws": terminalWebSocketProxy(apiUrl),
       "/api": {
         configure: apiFailureLogging(),
         target: apiUrl,

@@ -212,6 +212,32 @@ func TestResolveLaunchTargetsSkipsSystemKeyAgents(t *testing.T) {
 	assert.Equal("system", findTarget(t, targets, "plain_shell").Source)
 }
 
+func TestResolveLaunchTargetsIncludesT3CodeBuiltinAndConfig(t *testing.T) {
+	targets := ResolveLaunchTargets(
+		[]config.Agent{{
+			Key:      "t3-custom",
+			Label:    "T3 Custom",
+			Protocol: "t3code",
+		}},
+		[]string{"tmux"},
+		fakeLookPath(map[string]string{
+			"t3":   "/usr/local/bin/t3",
+			"tmux": "/usr/bin/tmux",
+		}),
+	)
+
+	assert := assert.New(t)
+	builtin := findTarget(t, targets, "t3code")
+	assert.Equal(LaunchTargetT3Code, builtin.Kind)
+	assert.True(builtin.Kind.IsAgent())
+	assert.True(builtin.Available)
+
+	custom := findTarget(t, targets, "t3-custom")
+	assert.Equal(LaunchTargetT3Code, custom.Kind)
+	assert.Equal("config", custom.Source)
+	assert.True(custom.Available)
+}
+
 func targetsWithKey(targets []LaunchTarget, key string) []LaunchTarget {
 	matches := make([]LaunchTarget, 0, 1)
 	for _, target := range targets {

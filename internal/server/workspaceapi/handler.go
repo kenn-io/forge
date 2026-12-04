@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/forge/internal/providerplane"
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/systemclipboard"
+	"go.kenn.io/forge/internal/t3code"
 	"go.kenn.io/forge/internal/terminal"
 	"go.kenn.io/forge/internal/terminalpaste"
 	"go.kenn.io/forge/internal/workspace"
@@ -90,6 +91,7 @@ type Deps struct {
 	Config              ConfigSnapshot
 	Workspaces          *workspace.Manager
 	Runtime             *localruntime.Manager
+	T3Code              *t3code.Client
 	TerminalClipboard   systemclipboard.Writer
 	TerminalPasteImages *terminalpaste.Store
 	AgentActivity       *agentactivity.Store
@@ -131,6 +133,7 @@ type Handler struct {
 	config              ConfigSnapshot
 	workspaces          *workspace.Manager
 	runtime             *localruntime.Manager
+	t3Code              *t3code.Client
 	terminal            *terminal.Handler
 	clipboard           systemclipboard.Writer
 	pasteImages         *terminalpaste.Store
@@ -264,6 +267,7 @@ func New(deps Deps) *Handler {
 		config:                         cloneConfigSnapshot(deps.Config),
 		workspaces:                     deps.Workspaces,
 		runtime:                        deps.Runtime,
+		t3Code:                         deps.T3Code,
 		clipboard:                      deps.TerminalClipboard,
 		pasteImages:                    deps.TerminalPasteImages,
 		agentActivity:                  deps.AgentActivity,

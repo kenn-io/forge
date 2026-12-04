@@ -198,9 +198,10 @@ func TestListNotificationPageUsesUserScopedConditionalRequest(t *testing.T) {
 	})
 	require.NoError(err)
 	since := time.Date(2026, 5, 1, 9, 0, 0, 0, time.UTC)
+	before := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
 
 	page, err := client.ListNotificationPage(t.Context(), platform.NotificationListOptions{
-		All: true, Participating: true, Since: &since, Page: 1,
+		All: true, Participating: true, Since: &since, Before: &before, Page: 1,
 		RepoOwner: "team-a", RepoName: "project-a",
 	}, "")
 	require.NoError(err)
@@ -223,31 +224,9 @@ func TestListNotificationPageUsesUserScopedConditionalRequest(t *testing.T) {
 		"the listing is host-wide even when a repository is supplied")
 	assert.Equal("true", requests[0].URL.Query().Get("participating"))
 	assert.Equal("2026-05-01T09:00:00Z", requests[0].URL.Query().Get("since"))
+	assert.Equal("2026-05-01T10:00:00Z", requests[0].URL.Query().Get("before"))
 	assert.Empty(requests[0].Header.Get("If-Modified-Since"))
 	assert.Equal(lastModified, requests[1].Header.Get("If-Modified-Since"))
-}
-
-func TestListNotificationPageUsesBefore(t *testing.T) {
-	require := require.New(t)
-	assert := assert.New(t)
-	var requests []*http.Request
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests = append(requests, r)
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`[]`))
-	}))
-	defer server.Close()
-	httpClient := server.Client()
-	client, err := github.NewClient(github.ClientConfig{
-		Read: httpClient, Write: httpClient, Notifications: httpClient, Clock: time.Now,
-		APIBase: server.URL + "/api/v3/", UploadBase: server.URL + "/api/uploads/",
-	})
-	require.NoError(err)
-	before := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
-	_, err = client.ListNotificationPage(t.Context(), platform.NotificationListOptions{Before: &before}, "")
-	require.NoError(err)
-	require.Len(requests, 1)
-	assert.Equal("2026-05-01T10:00:00Z", requests[0].URL.Query().Get("before"))
 }
 
 func TestListNotificationsUsesBefore(t *testing.T) {

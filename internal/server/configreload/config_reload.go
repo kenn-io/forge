@@ -411,12 +411,12 @@ func (s *StartupConfigSnapshot) RestartRequiredFor(cfg *config.Config) bool {
 	if !hubBindingsEqual(s.hubBinding(), candidate.hubBinding()) {
 		return true
 	}
-	s.hub = nil
-	candidate.hub = nil
 	// TokenEnvNames is the boot baseline for runtime strip-env
 	// accumulation, not a startup binding: token env changes hot-reload
 	// through the token sources, so they must not flag a restart.
 	current := *s
+	current.hub = nil
+	candidate.hub = nil
 	current.TokenEnvNames = nil
 	candidate.TokenEnvNames = nil
 	// Reflect-deep-equal handles slice and pointer comparison correctly

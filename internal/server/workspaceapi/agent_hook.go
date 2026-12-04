@@ -49,7 +49,7 @@ func (s *Handler) receiveAgentHook(
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 	if err := s.agentActivity.HandleEvent(
-		string(integration), input.Body, input.RuntimeSessionKey,
+		ctx, string(integration), input.Body, input.RuntimeSessionKey,
 	); err != nil {
 		slog.Warn("record agent hook activity", "err", err)
 		if input.Body.HookEventName == "SessionEnd" {

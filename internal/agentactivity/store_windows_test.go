@@ -135,7 +135,7 @@ func TestStoreRemoveWithLockedLegacyReports(t *testing.T) {
 				releaseCurrent = lockReportForTest(t, path, tc.share)
 			}
 
-			err := endChatSessionForTest(store, "runtime")
+			err := endChatSessionForTest(t, store, "runtime")
 
 			if tc.wantLegacyErr {
 				require.ErrorContains(err, legacy)
@@ -174,7 +174,7 @@ func TestStoreSessionEndAfterLegacyReportEmptied(t *testing.T) {
 	t.Run("repeated", func(t *testing.T) {
 		t.Parallel()
 		store, cwd, legacy, release := emptyLockedLegacyReportForTest(t)
-		require.NoError(t, endChatSessionForTest(store, "runtime"))
+		require.NoError(t, endChatSessionForTest(t, store, "runtime"))
 		release()
 		assert.Empty(t, store.LiveReportsForWorkspace(cwd, []string{"runtime"}))
 		assert.NoFileExists(t, legacy)
@@ -183,7 +183,7 @@ func TestStoreSessionEndAfterLegacyReportEmptied(t *testing.T) {
 		t.Parallel()
 		store, cwd, legacy, release := emptyLockedLegacyReportForTest(t)
 		require.NoError(t, store.Record("claude", "chat", "runtime-b", cwd, StateDone))
-		require.NoError(t, endChatSessionForTest(store, "runtime-b"))
+		require.NoError(t, endChatSessionForTest(t, store, "runtime-b"))
 		assert.Empty(t, store.LiveReportsForWorkspace(cwd, []string{"runtime", "runtime-b"}))
 		release()
 		assert.Empty(t, store.LiveReportsForWorkspace(cwd, []string{"runtime", "runtime-b"}))
@@ -194,7 +194,7 @@ func TestStoreSessionEndAfterLegacyReportEmptied(t *testing.T) {
 		store, cwd, legacy, release := emptyLockedLegacyReportForTest(t)
 		release()
 		release = lockReportForTest(t, legacy, windows.FILE_SHARE_READ)
-		require.NoError(t, endChatSessionForTest(store, "runtime"))
+		require.NoError(t, endChatSessionForTest(t, store, "runtime"))
 		release()
 		assert.Empty(t, store.LiveReportsForWorkspace(cwd, []string{"runtime"}))
 		assert.NoFileExists(t, legacy)
@@ -228,7 +228,7 @@ func emptyLockedLegacyReportForTest(t *testing.T) (*Store, string, string, func(
 	legacy := writeLegacyReportForTest(t, store, cwd)
 	require.NotEmpty(t, store.LiveReportsForWorkspace(cwd, []string{"runtime"}))
 	release := lockReportForTest(t, legacy, shareReadWrite)
-	require.NoError(t, endChatSessionForTest(store, "runtime"))
+	require.NoError(t, endChatSessionForTest(t, store, "runtime"))
 	require.FileExists(t, legacy)
 	require.Empty(t, store.LiveReportsForWorkspace(cwd, []string{"runtime"}))
 	return store, cwd, legacy, release
@@ -248,8 +248,8 @@ func writeLegacyReportForTest(t *testing.T, store *Store, cwd string) string {
 	return legacy
 }
 
-func endChatSessionForTest(store *Store, runtimeSessionKey string) error {
-	return store.HandleEvent(
+func endChatSessionForTest(t *testing.T, store *Store, runtimeSessionKey string) error {
+	return store.HandleEvent(t.Context(),
 		"claude", HookEvent{SessionID: "chat", HookEventName: "SessionEnd"}, runtimeSessionKey,
 	)
 }

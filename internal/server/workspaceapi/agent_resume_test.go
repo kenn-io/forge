@@ -67,7 +67,7 @@ func TestRestoreRuntimeSessionsResumesSavedConversationAfterPtyOwnerLoss(t *test
 			}))
 			activity := agentactivity.NewStore(t.TempDir())
 			if name != "no saved conversation" {
-				require.NoError(activity.HandleEvent("claude", agentactivity.HookEvent{
+				require.NoError(activity.HandleEvent(t.Context(), "claude", agentactivity.HookEvent{
 					SessionID: "saved-conversation", CWD: cwd, HookEventName: "Stop",
 				}, "saved-runtime"))
 			}
@@ -151,7 +151,7 @@ func TestRestoreRuntimeSessionsResumesSavedConversationAfterTmuxLoss(t *testing.
 				DisplayRegion: "workflow",
 			}))
 			activity := agentactivity.NewStore(t.TempDir())
-			require.NoError(activity.HandleEvent("claude", agentactivity.HookEvent{
+			require.NoError(activity.HandleEvent(t.Context(), "claude", agentactivity.HookEvent{
 				SessionID: "saved-conversation", CWD: cwd, HookEventName: "Stop",
 			}, "saved-runtime"))
 			_, err := database.RecordWorkspaceRuntimeConversation(ctx, "saved-runtime", "claude", "saved-conversation")

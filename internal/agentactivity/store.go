@@ -104,7 +104,7 @@ func NewStoreWithClock(root string, now func() time.Time) *Store {
 	return &Store{root: root, now: now, reportLock: make(chan struct{}, 1)}
 }
 
-func (s *Store) HandleHook(agent string, input io.Reader, runtimeSessionKey string) error {
+func (s *Store) HandleHook(ctx context.Context, agent string, input io.Reader, runtimeSessionKey string) error {
 	if s == nil || strings.TrimSpace(s.root) == "" {
 		return nil
 	}
@@ -112,12 +112,12 @@ func (s *Store) HandleHook(agent string, input io.Reader, runtimeSessionKey stri
 	if err := json.UnmarshalRead(io.LimitReader(input, 1<<20), &hook); err != nil {
 		return fmt.Errorf("decode agent hook: %w", err)
 	}
-	return s.HandleEvent(agent, hook, runtimeSessionKey)
+	return s.HandleEvent(ctx, agent, hook, runtimeSessionKey)
 }
 
 // HandleEvent records one decoded lifecycle event for a launched runtime
 // session. Events that do not map to a visible activity transition are ignored.
-func (s *Store) HandleEvent(agent string, hook HookEvent, runtimeSessionKey string) error {
+func (s *Store) HandleEvent(ctx context.Context, agent string, hook HookEvent, runtimeSessionKey string) error {
 	if s == nil || strings.TrimSpace(s.root) == "" {
 		return nil
 	}
@@ -135,18 +135,25 @@ func (s *Store) HandleEvent(agent string, hook HookEvent, runtimeSessionKey stri
 	if !ok {
 		return nil
 	}
-	s.reportLock <- struct{}{}
+	select {
+	case s.reportLock <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 	defer func() { <-s.reportLock }()
 	if remove {
 		return s.remove(agent, hook.SessionID, runtimeSessionKey)
 	}
 	cwd, err := canonicalWorkspacePath(hook.CWD)
 	if err == nil {
-		if root, gitErr := gitcmd.New().Output(context.Background(), cwd, "rev-parse", "--show-toplevel"); gitErr == nil {
+		if root, gitErr := gitcmd.New().Output(ctx, cwd, "rev-parse", "--show-toplevel"); gitErr == nil {
 			if resolved, resolveErr := canonicalWorkspacePath(strings.TrimSpace(string(root))); resolveErr == nil {
 				cwd = resolved
 			}
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if err == nil {
 		backgroundTasks, _ := hook.BackgroundTasks.([]any)

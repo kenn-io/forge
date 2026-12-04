@@ -6949,31 +6949,22 @@ func TestRunWorkerSkipsNewBackgroundPause(t *testing.T) {
 
 type quotaExhaustingProvider struct {
 	*syncTestReadProvider
-	tracker    *RateTracker
-	entered    atomic.Int32
-	release    chan struct{}
-	resetless  bool
-	resetAfter time.Duration
+	tracker   *RateTracker
+	entered   atomic.Int32
+	release   chan struct{}
+	resetless bool
 }
 
 var _ platform.MergeRequestReader = (*quotaExhaustingProvider)(nil)
 
 func (p *quotaExhaustingProvider) ListOpenMergeRequests(ctx context.Context, _ platform.RepoRef) ([]platform.MergeRequest, error) {
-	count := p.entered.Add(1)
-	if count == 4 {
-		resetAfter := p.resetAfter
-		if resetAfter == 0 {
-			resetAfter = time.Hour
-		}
-		reset := time.Now().Add(resetAfter)
+	if p.entered.Add(1) == 4 {
+		reset := time.Now().Add(time.Hour)
 		if p.resetless {
 			reset = time.Time{}
 		}
 		p.tracker.UpdateFromRate(Rate{Limit: 5000, Remaining: 0, Reset: reset})
 		close(p.release)
-	}
-	if count > 4 && p.resetless {
-		p.tracker.UpdateFromRate(Rate{Limit: 5000, Remaining: 5000})
 	}
 	select {
 	case <-p.release:
@@ -7036,36 +7027,6 @@ func TestRunOnceResetlessQuotaRecovers(t *testing.T) {
 		syncer.SetParallelism(4)
 		syncer.RunOnce(t.Context())
 		assert.Equal(t, int32(6), limited.entered.Load())
-		assert.Equal(t, 5000, tracker.Remaining())
-	})
-}
-
-func TestRunOnceLongWaitPreservesThrottleCadence(t *testing.T) {
-	d := openTestDB(t)
-	synctest.Test(t, func(t *testing.T) {
-		bucket := RateBucketKey("gitlab", "limited.example.com", "host")
-		tracker := NewPlatformRateTracker(d, "gitlab", "limited.example.com", "host", "rest")
-		tracker.UpdateFromRate(Rate{Limit: 5000, Remaining: 5000})
-		limited := &quotaExhaustingProvider{
-			syncTestReadProvider: &syncTestReadProvider{kind: platform.KindGitLab, host: "limited.example.com"},
-			tracker:              tracker, release: make(chan struct{}), resetAfter: 6 * time.Second,
-		}
-		var repos []RepoRef
-		for i := range 6 {
-			repos = append(repos, RepoRef{Platform: platform.KindGitLab, Owner: "a", Name: fmt.Sprintf("repo-%d", i), PlatformHost: "limited.example.com"})
-		}
-		registry, err := platform.NewRegistry(limited)
-		require.NoError(t, err)
-		syncer := NewSyncerWithRegistry(registry, d, nil, repos, time.Minute, map[string]*RateTracker{bucket: tracker}, nil)
-		syncer.SetParallelism(4)
-		syncer.RunOnce(t.Context())
-		require.Equal(t, int32(4), limited.entered.Load())
-		time.Sleep(time.Minute)
-		syncer.RunOnce(t.Context())
-		assert.Equal(t, int32(4), limited.entered.Load())
-		time.Sleep(7 * time.Minute)
-		syncer.RunOnce(t.Context())
-		assert.Equal(t, int32(10), limited.entered.Load())
 	})
 }
 

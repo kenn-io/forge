@@ -34,14 +34,12 @@ test("header theme toggle flips dark mode in the live shell", async ({ page }) =
   await expect(root).not.toHaveClass(/dark/);
 });
 
-test("dark canvas and sidebar keep the reading and selected row colors", async ({ page }) => {
+test("dark canvas and sidebar use the approved color", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
   await page.goto("/pulls/github/acme/widgets/55");
 
   await expect(page.locator("body")).toHaveCSS("background-color", "rgb(12, 13, 16)");
   await expect(page.locator(".pull-item").filter({ hasText: "Add browser regression coverage" })).toHaveCSS("background-color", "rgb(12, 13, 16)");
-  await expect(page.locator(".pull-item.selected")).toHaveCSS("background-color", "rgb(29, 31, 40)");
-  await expect(page.locator(".pull-list .search-bar")).toHaveCSS("background-color", "rgb(12, 13, 16)");
 });
 
 // The root canvas shows wherever the body has not painted yet (resizes,

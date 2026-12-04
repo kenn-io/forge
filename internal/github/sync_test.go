@@ -14936,6 +14936,57 @@ type pausedDetailProvider struct {
 	requests  []string
 }
 
+type recoveringDetailProvider struct {
+	*syncTestReadProvider
+	tracker *RateTracker
+}
+
+func (p *recoveringDetailProvider) ListOpenMergeRequests(ctx context.Context, ref platform.RepoRef) ([]platform.MergeRequest, error) {
+	if ref.Name == "first" {
+		p.tracker.UpdateFromRate(Rate{Limit: 5000, Remaining: 0, Reset: time.Now().Add(time.Minute)})
+	}
+	if ref.Name != "selected" {
+		return nil, nil
+	}
+	return p.syncTestReadProvider.ListOpenMergeRequests(ctx, ref)
+}
+
+func TestFullRunDrainsManualRefreshAfterQuotaRecovery(t *testing.T) {
+	d := openTestDB(t)
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		now := time.Now()
+		repos := []RepoRef{
+			{Platform: platform.KindGitLab, PlatformHost: "gitlab.test", Owner: "owner", Name: "first", Key: platform.RepositoryIDKey(1)},
+			{Platform: platform.KindGitLab, PlatformHost: "gitlab.test", Owner: "owner", Name: "background", Key: platform.RepositoryIDKey(2)},
+			{Platform: platform.KindGitLab, PlatformHost: "gitlab.test", Owner: "owner", Name: "selected", Key: platform.RepositoryIDKey(3)},
+		}
+		id, err := reposeed.Seed(ctx, d, verifiedDBRepoIdentity(platformRepoRef(repos[2])))
+		require.NoError(t, err)
+		_, err = d.UpsertMergeRequest(ctx, &db.MergeRequest{RepoID: id, PlatformID: 1, Number: 1, URL: "https://gitlab.test/owner/selected/-/merge_requests/1", State: "open", CreatedAt: now, UpdatedAt: now, LastActivityAt: now})
+		require.NoError(t, err)
+		tracker := NewPlatformRateTracker(d, "gitlab", "gitlab.test", "host", "rest")
+		tracker.UpdateFromRate(Rate{Limit: 5000, Remaining: 5000, Reset: now.Add(time.Hour)})
+		provider := &recoveringDetailProvider{
+			syncTestReadProvider: &syncTestReadProvider{kind: platform.KindGitLab, host: "gitlab.test", mergeRequests: []platform.MergeRequest{{Repo: platformRepoRef(repos[2]), PlatformID: 1, Number: 1, URL: "https://gitlab.test/owner/selected/-/merge_requests/1", State: "open", CreatedAt: now, UpdatedAt: now, LastActivityAt: now}}},
+			tracker:              tracker,
+		}
+		registry, err := platform.NewRegistry(provider)
+		require.NoError(t, err)
+		bucket := RateBucketKey("gitlab", "gitlab.test", "host")
+		syncer := NewSyncerWithRegistry(registry, d, nil, repos, time.Minute, map[string]*RateTracker{bucket: tracker}, map[string]*SyncBudget{bucket: NewSyncBudget(500)})
+		syncer.SetParallelism(1)
+		var results []RepoSyncResult
+		syncer.SetOnSyncCompleted(func(got []RepoSyncResult) { results = got })
+		ctx = context.WithValue(ctx, userRefreshReposKey{}, repos[2:])
+		syncer.runOnceWithSlot(ctx, false, nil, nil, repos[2:], false, 0)
+		require.Len(t, results, 3)
+		assert.Equal(t, "skipped: rate limit throttled", results[1].Error)
+		assert.Empty(t, results[2].Error)
+		assert.Positive(t, provider.getMRCalls.Load())
+	})
+}
+
 var _ platform.MergeRequestReader = (*pausedDetailProvider)(nil)
 
 func (p *pausedDetailProvider) ListOpenMergeRequests(ctx context.Context, ref platform.RepoRef) ([]platform.MergeRequest, error) {

@@ -803,7 +803,15 @@ dispatch:
 	wg.Wait()
 	drainEligibleBuckets := maps.Clone(eligibleBuckets)
 	state.longWait.Range(func(key, _ any) bool {
-		drainEligibleBuckets[key.(string)] = false
+		bucket := key.(string)
+		if rt := s.hosts().rateTrackers[bucket]; rt != nil {
+			backoff, wait, providerReset := rt.BackoffWithProviderReset()
+			if backoff && providerReset && wait > maxWorkerRateWait {
+				drainEligibleBuckets[bucket] = false
+				return true
+			}
+		}
+		state.longWait.Delete(bucket)
 		return true
 	})
 

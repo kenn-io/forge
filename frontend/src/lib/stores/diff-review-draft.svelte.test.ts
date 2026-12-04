@@ -291,8 +291,15 @@ describe("createDiffReviewDraftStore", () => {
     const client = mockClient({
       GET: vi
         .fn()
-        .mockResolvedValueOnce(draftLoad({ comments: [{ id: "posted" }, { id: "kept" }] }))
-        .mockResolvedValueOnce(draftLoad({ comments: [{ id: "kept" }] })),
+        .mockResolvedValueOnce(
+          draftLoad({
+            comments: [
+              { id: "posted", body: "already posted" },
+              { id: "kept", body: "still local" },
+            ],
+          }),
+        )
+        .mockResolvedValueOnce(draftLoad({ comments: [{ id: "kept", body: "still local" }] })),
       POST: mockPost(
         mutation({ error: { code: "mutationOutcomeUnknown", detail }, response: { status: 502, ok: false } }),
       ),
@@ -303,7 +310,7 @@ describe("createDiffReviewDraftStore", () => {
     await vi.waitFor(() => expect(store.getComments()).toHaveLength(2));
     store.publish("comment", "summary", { onSettled: settled.resolve });
     await settled.promise;
-    await vi.waitFor(() => expect(store.getComments()).toEqual([{ id: "kept" }]));
+    await vi.waitFor(() => expect(store.getComments()).toEqual([{ id: "kept", body: "still local" }]));
     expect(client.POST).toHaveBeenCalledOnce();
     expect(getFlash()).toMatchObject({ message: detail, tone: "danger" });
   });

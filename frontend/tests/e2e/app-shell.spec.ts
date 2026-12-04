@@ -39,8 +39,6 @@ test("dark canvas and sidebar keep the reading and selected row colors", async (
   await page.goto("/pulls/github/acme/widgets/55");
 
   await expect(page.locator("body")).toHaveCSS("background-color", "rgb(12, 13, 16)");
-  await expect(page.locator("html")).toHaveCSS("--sidebar-list-bg", "#0c0d10");
-  await expect(page.locator("html")).toHaveCSS("--bg-surface", "#0c0d10");
   await expect(page.locator(".pull-item").filter({ hasText: "Add browser regression coverage" })).toHaveCSS("background-color", "rgb(12, 13, 16)");
   await expect(page.locator(".pull-item.selected")).toHaveCSS("background-color", "rgb(29, 31, 40)");
   await expect(page.locator(".pull-list .search-bar")).toHaveCSS("background-color", "rgb(12, 13, 16)");

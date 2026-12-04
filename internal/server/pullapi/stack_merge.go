@@ -5,7 +5,48 @@ import (
 
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/server/httpapi"
+	"go.kenn.io/forge/internal/stacks"
+	"go.kenn.io/forge/platform"
 )
+
+// stackForMerge loads the stack projection governing merge and deferred-merge
+// checks for repo/number. When GitHub native stacks are disabled and repo
+// still has a persisted native projection (for example after restart before
+// background reconciliation reaches it), this rebuilds repo's branch-derived
+// stacks synchronously under the syncer's stack projection lock first.
+func (s *Handler) stackForMerge(
+	ctx context.Context, repo db.Repo, number int,
+) (*db.Stack, []db.StackMemberWithPR, error) {
+	if repoProviderKind(repo) == platform.KindGitHub &&
+		s.syncer != nil &&
+		!s.syncer.PrefersGitHubNativeStacks() {
+		hasNative, err := s.db.HasNativeStackForRepo(ctx, repo.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if hasNative {
+			var detectErr error
+			s.syncer.RunUnderStackProjection(func() {
+				if s.syncer.PrefersGitHubNativeStacks() {
+					return
+				}
+				stillNative, checkErr := s.db.HasNativeStackForRepo(ctx, repo.ID)
+				if checkErr != nil {
+					detectErr = checkErr
+					return
+				}
+				if !stillNative {
+					return
+				}
+				detectErr = stacks.RunDetection(ctx, s.db, repo.ID)
+			})
+			if detectErr != nil {
+				return nil, nil, detectErr
+			}
+		}
+	}
+	return s.db.GetStackForPRByRepoID(ctx, repo.ID, number)
+}
 
 // midStackBlocker returns the lowest unmerged member below number that a merge
 // of number would leave behind. A native stack has none: the provider merges

@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -599,4 +600,122 @@ func TestLateProviderCredentialRoute(t *testing.T) {
 	require.Equal(t, "other-token", other)
 	_, err = routes.FallbackSource(host).Token(t.Context())
 	require.ErrorIs(t, err, tokenauth.ErrMissingToken)
+}
+
+func TestDelayedStartupProbeFailureDoesNotOverwriteRegisteredHost(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	ctx := t.Context()
+
+	const host = "gitea-race.example.test"
+	key := providerHostKey("gitea", host)
+
+	t.Setenv("GITEA_RACE_PROBE_TOKEN", "bad-initial-token")
+
+	probeStarted := make(chan struct{})
+	var probeStartedOnce sync.Once
+	releaseProbe := make(chan struct{})
+	var releaseProbeOnce sync.Once
+	unblockProbe := func() {
+		releaseProbeOnce.Do(func() { close(releaseProbe) })
+	}
+	t.Cleanup(unblockProbe)
+
+	giteaServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Header.Get("Authorization") == "token bad-initial-token" {
+			probeStartedOnce.Do(func() { close(probeStarted) })
+			select {
+			case <-releaseProbe:
+			case <-r.Context().Done():
+				return
+			}
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"message":"token rejected"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"version":"1.26.0"}`))
+	}))
+	t.Cleanup(giteaServer.Close)
+
+	cfg := &config.Config{
+		Platforms: []config.PlatformConfig{{
+			Type:          "gitea",
+			Host:          host,
+			BaseURL:       giteaServer.URL,
+			AllowInsecure: true,
+			TokenEnv:      "GITEA_RACE_PROBE_TOKEN",
+		}},
+		Repos: []config.Repo{{
+			Platform:     "gitea",
+			PlatformHost: host,
+			Owner:        "acme",
+			Name:         "widget",
+		}},
+	}
+
+	database := dbtest.Open(t)
+	tokenSources := tokenauth.NewSourceSet(tokenauth.Options{})
+	routes, err := buildGitStartup(cfg, tokenSources)
+	require.NoError(err)
+	registry, err := platform.NewRegistry()
+	require.NoError(err)
+	syncer := github.NewSyncerWithRegistry(registry, database, nil, nil, 5*time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+
+	var reloadMu sync.Mutex
+	recovery := &providerHostRecovery{
+		database:  database,
+		set:       tokenSources,
+		factories: defaultProviderFactories(),
+		syncer:    syncer,
+		git:       routes,
+		now:       time.Now,
+		wait:      waitUntil,
+		withConfig: func(_ context.Context, fn func(*config.Config) error) error {
+			reloadMu.Lock()
+			defer reloadMu.Unlock()
+			return fn(cfg)
+		},
+		restartRequired: func(*config.Config, platform.Kind, string) bool { return false },
+		onStarted:       func(context.Context, platform.Kind, string) {},
+	}
+	recovery.markStarting(key)
+
+	attemptDone := make(chan struct{})
+	go recovery.runInitial(ctx, key, func() { close(attemptDone) })
+
+	select {
+	case <-probeStarted:
+	case <-time.After(5 * time.Second):
+		require.FailNow("initial startup probe did not start")
+	}
+
+	// While the initial probe is blocked and about to return a permanent 401,
+	// simulate an account connection/reload saving a working credential and
+	// publishing the host under the same config-reload lock.
+	t.Setenv("GITEA_RACE_PROBE_TOKEN", "good-connected-token")
+	reloadMu.Lock()
+	registerProviderHostTokenSources(cfg, tokenSources, key)
+	publishErr := recovery.publish(ctx, cfg, key)
+	reloadMu.Unlock()
+	require.NoError(publishErr)
+
+	_, err = syncer.Registry().Provider(platform.KindGitea, host)
+	require.NoError(err, "host must be registered after account connect")
+	_, hasOutageBefore := syncer.ProviderHostOutage(platform.KindGitea, host)
+	require.False(hasOutageBefore, "host outage must be cleared after publish")
+
+	// Let the delayed initial probe finish with its stale permanent failure.
+	unblockProbe()
+	select {
+	case <-attemptDone:
+	case <-time.After(5 * time.Second):
+		require.FailNow("initial startup probe did not finish")
+	}
+
+	_, err = syncer.Registry().Provider(platform.KindGitea, host)
+	require.NoError(err, "registered host must stay registered")
+	outage, hasOutage := syncer.ProviderHostOutage(platform.KindGitea, host)
+	assert.False(hasOutage, "delayed startup probe failure must not overwrite registered host with outage %+v", outage)
 }

@@ -314,6 +314,21 @@ func (d *DB) GetStackForPR(
 	)
 }
 
+// HasNativeStackForRepo reports whether repoID currently has any persisted
+// native stack projection.
+func (d *DB) HasNativeStackForRepo(ctx context.Context, repoID int64) (bool, error) {
+	var exists bool
+	err := d.roQueryRowContext(
+		ctx,
+		`SELECT EXISTS(SELECT 1 FROM forge_stacks WHERE repo_id = ? AND native != 0)`,
+		repoID,
+	).Scan(&exists)
+	if err != nil {
+		return false, fmt.Errorf("check native stacks for repo: %w", err)
+	}
+	return exists, nil
+}
+
 // GetStackForPRByRepoID returns the stack and members for a specific PR within
 // one repository, or nil if the PR is not in a stack.
 func (d *DB) GetStackForPRByRepoID(ctx context.Context, repoID int64, number int) (*Stack, []StackMemberWithPR, error) {

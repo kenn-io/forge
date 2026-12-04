@@ -151,10 +151,10 @@ func (s *Handler) enqueueDeferredMerge(
 			map[string]any{"reason": "not_open"},
 		)
 	}
-	if err := s.requireMidStackMergeAllowed(ctx, repo.ID, number); err != nil {
+	if err := s.requireMidStackMergeAllowed(ctx, repo.Repo, number); err != nil {
 		return deferMergePRBody{}, err
 	}
-	stack, members, err := s.db.GetStackForPRByRepoID(ctx, repo.ID, number)
+	stack, members, err := s.stackForMerge(ctx, repo.Repo, number)
 	if err != nil {
 		return deferMergePRBody{}, httpapi.Internal("get stack for pull request failed")
 	}
@@ -1031,7 +1031,7 @@ func (s *Handler) deferredMergeRules(
 	if rules == ghclient.MergeRulesClear {
 		return rules, false
 	}
-	stack, members, err := s.db.GetStackForPRByRepoID(ctx, repo.ID, current.Number)
+	stack, members, err := s.stackForMerge(ctx, repo, current.Number)
 	if err != nil {
 		return rules, false
 	}

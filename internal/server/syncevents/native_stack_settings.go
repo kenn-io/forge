@@ -64,32 +64,40 @@ func (s *Handlers) RestoreBranchDerivedStackProjections() {
 		(*hook)(ctx)
 	}
 
-	// Serialize with the sync hooks: an in-flight sync that captured
-	// the preview as enabled must not write native ordering after this
-	// reconciliation restores branch inference.
+	// Serialize per repository with sync hooks and on-demand merge checks:
+	// an in-flight sync that captured the preview as enabled must not write
+	// native ordering after this reconciliation restores branch inference,
+	// and an early merge on one repository must not wait for every other
+	// repository in the sweep.
 	reconciled := false
-	(*s.Syncer).RunUnderStackProjection(func() {
-		// A later enable may have already landed and projected while this
-		// reconciliation waited for the lock. Replaying the older disable would
-		// overwrite the current preference's projection with branch inference.
-		if (*s.Syncer).PrefersGitHubNativeStacks() {
-			return
+	for _, repoID := range s.nativeStackProjectionRepoIDs(ctx) {
+		if ctx.Err() != nil {
+			break
 		}
-		for _, repoID := range s.nativeStackProjectionRepoIDs(ctx) {
-			if ctx.Err() != nil {
+		stopped := false
+		(*s.Syncer).RunUnderStackProjection(func() {
+			// A later enable may have already landed and projected while this
+			// reconciliation waited for the lock. Replaying the older disable would
+			// overwrite the current preference's projection with branch inference.
+			if (*s.Syncer).PrefersGitHubNativeStacks() {
+				stopped = true
 				return
 			}
 			if err := stacks.RunDetection(ctx, s.Db, repoID); err != nil {
 				if ctx.Err() != nil {
+					stopped = true
 					return
 				}
 				slog.Warn("reconcile stacks after disabling github native metadata",
 					"repo_id", repoID, "err", err)
-				continue
+				return
 			}
 			reconciled = true
+		})
+		if stopped {
+			break
 		}
-	})
+	}
 	if reconciled {
 		(*s.Hub).Broadcast(Event{Type: "data_changed", Data: struct{}{}})
 	}

@@ -512,7 +512,7 @@ func TestConfigReloadAppliesMouseToDedicatedTmuxServer(t *testing.T) { //nolint:
 		HostCheckAllowLoopbackAnyPort: true,
 		WorktreeDir:                   t.TempDir(),
 	})
-	require.NoError(srv.workspaceAPI.WaitStartupRecovery(t.Context()))
+	waitForStartupTmuxOptions(t, record)
 	require.NoError(os.WriteFile(record, nil, 0o600))
 	waitForConfigWatcher(t, srv, 2*time.Second)
 	stream := streamConfigEvents(t, srv)
@@ -538,7 +538,7 @@ func TestConfigReloadAppliesGraphicsToDedicatedTmuxServer(t *testing.T) { //noli
 		HostCheckAllowLoopbackAnyPort: true,
 		WorktreeDir:                   t.TempDir(),
 	})
-	require.NoError(srv.workspaceAPI.WaitStartupRecovery(t.Context()))
+	waitForStartupTmuxOptions(t, record)
 	require.NoError(os.WriteFile(record, nil, 0o600))
 	waitForConfigWatcher(t, srv, 2*time.Second)
 	stream := streamConfigEvents(t, srv)

@@ -1019,7 +1019,6 @@ func TestActiveSpokeRevokedWhileOfflineDeactivatesAndReenrollsSameStart(t *testi
 			name = "reenrolls_live_with_rotated_secret"
 		}
 		t.Run(name, func(t *testing.T) {
-			assert := assert.New(t)
 			require := require.New(t)
 
 			spokeListener, spokeHandler := startTLSListener(t)
@@ -1165,21 +1164,33 @@ func TestActiveSpokeRevokedWhileOfflineDeactivatesAndReenrollsSameStart(t *testi
 				require.Eventually(func() bool {
 					return callPulls() == http.StatusServiceUnavailable
 				}, 10*time.Second, 25*time.Millisecond, "revoked spoke must deactivate and reject provider routes with 503")
-				snapReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/snapshot?include_peers=true", nil)
-				snapReq.Host = "127.0.0.1:8091"
-				snapReq.Header.Set("Authorization", "Bearer spoke-local")
-				snapRec := httptest.NewRecorder()
-				srv.ServeHTTP(snapRec, snapReq)
-				require.Equal(http.StatusOK, snapRec.Code)
-				var snap fleet.Snapshot
-				require.NoError(json.NewDecoder(snapRec.Body).Decode(&snap))
-				var hubError string
-				for _, host := range snap.Hosts {
-					if host.Error != nil && *host.Error != "" {
-						hubError = *host.Error
+				// Lease renewal drops the revoked credential, which already
+				// fails provider routes, before deactivation records the
+				// revocation reason the snapshot reports.
+				snapshotHubError := func() string {
+					snapReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/snapshot?include_peers=true", nil)
+					snapReq.Host = "127.0.0.1:8091"
+					snapReq.Header.Set("Authorization", "Bearer spoke-local")
+					snapRec := httptest.NewRecorder()
+					srv.ServeHTTP(snapRec, snapReq)
+					if snapRec.Code != http.StatusOK {
+						return ""
 					}
+					var snap fleet.Snapshot
+					if err := json.NewDecoder(snapRec.Body).Decode(&snap); err != nil {
+						return ""
+					}
+					var hubError string
+					for _, host := range snap.Hosts {
+						if host.Error != nil && *host.Error != "" {
+							hubError = *host.Error
+						}
+					}
+					return hubError
 				}
-				assert.Contains(hubError, "revoked", "fleet snapshot must report revocation reason after deactivation")
+				require.Eventually(func() bool {
+					return strings.Contains(snapshotHubError(), "revoked")
+				}, 10*time.Second, 25*time.Millisecond, "fleet snapshot must report revocation reason after deactivation")
 			}
 		})
 	}
@@ -1891,4 +1902,121 @@ key = "id:603"
 	assert.Zero(hostARecentCalls.Load(), "recently synced repository on first host must not sync again")
 	assert.False(syncer.IsProviderHostStarting(platform.KindGitea, "gitea-first.example.test"))
 	assert.False(syncer.IsProviderHostStarting(platform.KindGitea, "gitea-second.example.test"))
+}
+
+// Each started host resolves only its own configured repositories; hosts
+// that started earlier keep the repositories their own pass resolved.
+func TestStartedProviderHostsResolveOnlyTheirOwnRepositories(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	ctx := t.Context()
+
+	hostNames := []string{"gitea-one.example.test", "gitea-two.example.test", "gitea-three.example.test"}
+	resolutions := make([]*atomic.Int32, len(hostNames))
+	servers := make([]*httptest.Server, len(hostNames))
+	for i := range hostNames {
+		resolutions[i] = &atomic.Int32{}
+		repoJSON := fmt.Sprintf(`{"id":%d,"name":"widget","full_name":"acme/widget","owner":{"login":"acme"},"default_branch":"main"}`, 700+i)
+		servers[i] = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/api/v1/version":
+				_, _ = io.WriteString(w, `{"version":"1.26.0"}`)
+			case "/api/v1/repos/acme/widget":
+				resolutions[i].Add(1)
+				_, _ = io.WriteString(w, repoJSON)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		t.Cleanup(servers[i].Close)
+	}
+
+	t.Setenv("KENN_FORGE_GITHUB_TOKEN_UNSET_FOR_TEST", "")
+	t.Setenv("GITEA_PER_HOST_TOKEN", "synthetic-token")
+	root := t.TempDir()
+	var toml strings.Builder
+	fmt.Fprintf(&toml, `
+host = "127.0.0.1"
+port = 8099
+data_dir = %q
+base_path = "/"
+sync_interval = "10m"
+github_token_env = "KENN_FORGE_GITHUB_TOKEN_UNSET_FOR_TEST"
+
+[tmux]
+command = ["kenn-forge-no-such-tmux"]
+`, root)
+	for i, host := range hostNames {
+		fmt.Fprintf(&toml, `
+[[platforms]]
+type = "gitea"
+host = %q
+base_url = %q
+allow_insecure = true
+token_env = "GITEA_PER_HOST_TOKEN"
+
+[[repos]]
+platform = "gitea"
+platform_host = %q
+owner = "acme"
+name = "widget"
+`, host, servers[i].URL, host)
+	}
+	cfgPath := filepath.Join(root, "config.toml")
+	require.NoError(os.WriteFile(cfgPath, []byte(toml.String()), 0o600))
+	cfg, err := config.Load(cfgPath)
+	require.NoError(err)
+
+	database := dbtest.Open(t)
+	tokenSources := tokenauth.NewSourceSet(tokenauth.Options{
+		GitHubCLI: func(context.Context, string) (string, error) {
+			return "", tokenauth.ErrMissingToken
+		},
+	})
+	controlPlanes, err := prepareServeControlPlanes(ctx, database, cfg, tokenSources, defaultProviderFactories())
+	require.NoError(err)
+	cp := controlPlanes.Provider
+	syncer := ghclient.NewSyncerWithRegistry(
+		cp.registry, database, nil, nil, cfg.SyncDuration(), cp.rateTrackers, cp.budgets,
+	)
+	t.Cleanup(syncer.Stop)
+	syncer.SetStartupRepos(resolveStartupRepos(ctx, cfg, database, cp.githubRouters))
+	hostRecovery := &providerHostRecovery{
+		database: database, set: tokenSources, factories: defaultProviderFactories(),
+		syncer: syncer, quota: cp.quotaRegistry, git: controlPlanes.GitRoutes,
+		now: time.Now, wait: waitUntil,
+	}
+	for _, key := range controlPlanes.PendingHosts {
+		hostRecovery.markStarting(key)
+	}
+	srv := servertest.NewWithConfig(t, database, syncer, nil, nil, cfg, cfgPath, server.ServerOptions{
+		TokenSources:                       tokenSources,
+		WorktreeDir:                        t.TempDir(),
+		DisableWorkspaceBackgroundMonitors: true,
+	})
+	bgLoops := newBackgroundLoopHandle(ctx)
+
+	startProviderPlaneBackground(bgLoops, srv, syncer, database, hostRecovery, controlPlanes.PendingHosts, false)
+
+	// Without a running syncer, a started host lifts its startup gate after
+	// its repository pass.
+	require.Eventually(func() bool {
+		for _, host := range hostNames {
+			if syncer.IsProviderHostStarting(platform.KindGitea, host) {
+				return false
+			}
+		}
+		return true
+	}, 10*time.Second, 10*time.Millisecond, "every host must finish its startup repository pass")
+	require.NoError(bgLoops.Stop(context.WithoutCancel(ctx)))
+
+	for i, host := range hostNames {
+		assert.Equal(int32(1), resolutions[i].Load(), "repositories of %s resolved more than once", host)
+	}
+	tracked := syncer.TrackedRepos()
+	require.Len(tracked, len(hostNames))
+	for _, repo := range tracked {
+		assert.False(repo.Key.IsZero(), "repository on %s keeps its resolved identity", repo.PlatformHost)
+	}
 }

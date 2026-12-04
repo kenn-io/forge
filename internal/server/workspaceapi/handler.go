@@ -162,6 +162,7 @@ type Handler struct {
 	workspaceDiffCache             *workspaceDiffCache
 	tmuxActivity                   *tmuxActivityTracker
 	idle                           atomic.Pointer[idleRuntimes] // nil while idle stop is off
+	idleMu                         sync.Mutex                   // serializes turning idle stop on and off
 	idleWake                       chan struct{}
 	workspaceEnrichmentMu          sync.Mutex
 	workspaceEnrichmentCache       map[string]workspaceEnrichmentCacheEntry

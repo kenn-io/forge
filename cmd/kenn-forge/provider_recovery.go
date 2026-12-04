@@ -38,8 +38,11 @@ var errProviderHostRestartRequired = errors.New("provider host settings changed 
 
 // errProviderHostOptionalUnavailable marks a host whose only configured token
 // plans are optional and missing credentials, so it stays unconfigured without
-// reporting an outage.
-var errProviderHostOptionalUnavailable = errors.New("optional provider host has no credentials")
+// reporting an outage. It wraps tokenauth.ErrMissingToken because config
+// reloads treat that error as "not started yet" instead of "restart required".
+var errProviderHostOptionalUnavailable = fmt.Errorf(
+	"optional provider host has no credentials: %w", tokenauth.ErrMissingToken,
+)
 
 // providerStartFailure is the verdict on why a provider host failed to start.
 type providerStartFailure struct {
@@ -240,12 +243,8 @@ func (r *providerHostRecovery) validateGitHubAccount(ctx context.Context, host, 
 	return identity.Login, err
 }
 
-// begin records host's start failure on the syncer. When the failure can
-// clear on its own it returns a loop that retries until the host starts.
-func (r *providerHostRecovery) begin(key string, err error) func(context.Context) {
-	return r.beginContext(context.Background(), key, err)
-}
-
+// beginContext records host's start failure on the syncer. When the failure
+// can clear on its own it returns a loop that retries until the host starts.
 func (r *providerHostRecovery) beginContext(ctx context.Context, key string, err error) func(context.Context) {
 	next, keepRetry := r.recordFailure(ctx, key, err, 0)
 	if !keepRetry {
@@ -416,9 +415,10 @@ func (r *providerHostRecovery) publish(ctx context.Context, cfg *config.Config, 
 }
 
 func (r *providerHostRecovery) buildHost(ctx context.Context, cfg *config.Config, key string, reuseExisting bool) (providerControlPlane, error) {
-	// Degraded resolution matches startup: broken archive credentials leave
-	// the ordinary host usable. Background startup passes reuseExisting so
-	// credential reloads accepted while probes run are preserved.
+	// Broken archive credentials leave the ordinary host usable. Background
+	// startup passes reuseExisting so credential reloads accepted while probes
+	// run are preserved; publish runs under the reload lock with the current
+	// configuration, so it registers that configuration's descriptors.
 	sources, failures, err := providerTokenSources(ctx, cfg, r.set, true, true, key, reuseExisting)
 	if err != nil {
 		return providerControlPlane{}, err
@@ -430,7 +430,7 @@ func (r *providerHostRecovery) buildHost(ctx context.Context, cfg *config.Config
 		return providerControlPlane{}, errProviderHostOptionalUnavailable
 	}
 	return buildProviderControlPlaneWithQuota(
-		ctx, r.database, cfg, r.set, sources, r.factories, r.resolver, r.quota, true,
+		ctx, r.database, cfg, r.set, sources, r.factories, r.resolver, r.quota, reuseExisting,
 	)
 }
 

@@ -402,7 +402,6 @@ func (h *Handler) beginDeclaredEnrollment(
 type RevokedSpokeNotice struct {
 	enrollment federation.Enrollment
 	credential federationauth.Credential
-	direct     bool
 }
 
 // ReconcileDeclaredSpokes applies fleet.declared_spokes to the hub's
@@ -477,11 +476,11 @@ func (h *Handler) reconcileDeclaredSpokes(
 			}
 			// Capture the outbound credential before revoking local state so
 			// the spoke is immediately unauthorized while best-effort delivery
-			// runs without holding enrollmentMu or blocking startup.
-			direct := true
-			if member, ok := fleetMember(fleet, enrollment.NodeID); ok && member.OutboundDisabled {
-				direct = false
-			}
+			// runs without holding enrollmentMu or blocking startup. Members
+			// with outbound disabled are reachable only through their tunnel,
+			// which revocation closes, so they get no notice.
+			member, ok := fleetMember(fleet, enrollment.NodeID)
+			direct := !ok || !member.OutboundDisabled
 			credential, hasOutbound := h.credentials.Outbound(enrollment.NodeID)
 			if err := h.revokeEnrollmentState(ctx, enrollment, true); err != nil {
 				errs = append(errs, err)
@@ -495,7 +494,6 @@ func (h *Handler) reconcileDeclaredSpokes(
 				notices = append(notices, RevokedSpokeNotice{
 					enrollment: enrollment,
 					credential: credential,
-					direct:     direct,
 				})
 			}
 		case declared:
@@ -527,7 +525,7 @@ func (h *Handler) NotifyRevokedDeclaredSpokes(ctx context.Context, notices []Rev
 			return
 		}
 		delivered, err := h.deliverSpokeEnrollmentRevocation(
-			ctx, notice.enrollment, notice.credential, notice.direct,
+			ctx, notice.enrollment, notice.credential, true,
 		)
 		if err != nil {
 			slog.Warn(

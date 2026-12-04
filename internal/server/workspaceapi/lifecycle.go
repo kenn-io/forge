@@ -34,7 +34,12 @@ func (h *Handler) StartStartupRecovery(tmuxAvailable bool, cleanupTimeout time.D
 	}
 	done := make(chan struct{})
 	h.startupRestoreDone = done
+	lifecycleCtx := h.lifecycleCtx
 	h.lifecycleMu.Unlock()
+	// Idle stop turns on before HTTP serves, so views, typing, deletions and
+	// shell attaches during recovery find parked runtimes parked. Turning it
+	// on reads only the small saved-activity file.
+	h.syncIdle(lifecycleCtx)
 
 	launched := h.runBackground(func(ctx context.Context) {
 		defer close(done)
@@ -80,26 +85,6 @@ func (h *Handler) StartStartupRecovery(tmuxAvailable bool, cleanupTimeout time.D
 	})
 	if !launched {
 		close(done)
-	}
-}
-
-// WaitStartupRecovery blocks until the background startup tmux and runtime
-// recovery pass finishes or ctx ends.
-func (h *Handler) WaitStartupRecovery(ctx context.Context) error {
-	if h == nil {
-		return nil
-	}
-	h.lifecycleMu.Lock()
-	done := h.startupRestoreDone
-	h.lifecycleMu.Unlock()
-	if done == nil {
-		return nil
-	}
-	select {
-	case <-done:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
 	}
 }
 
@@ -365,9 +350,11 @@ func (h *Handler) RestoreRuntimeSessions(ctx context.Context) error {
 func (h *Handler) restoreRuntimeSessionsOnStartup(ctx context.Context) (bool, error) {
 	// Idle stop turns on or off before recovery reads its marks; off at
 	// startup, it hands what it stopped to recovery and removes its state.
-	if h.syncIdle(ctx) == nil {
+	h.idleMu.Lock()
+	if h.syncIdleLocked(ctx) == nil {
 		h.releaseIdle(ctx)
 	}
+	h.idleMu.Unlock()
 	restored, err := h.restoreRuntimeSessionsPass(ctx, false)
 	if err != nil {
 		return restored, err
@@ -521,7 +508,7 @@ func (h *Handler) restoreRuntimeSessionsPass(ctx context.Context, pendingOnly bo
 
 func (h *Handler) retainUnfinishedRuntimesForRecovery(remaining []db.WorkspaceRuntimeSession) {
 	for _, session := range remaining {
-		if session.Kind == string(localruntime.LaunchTargetACP) || h.runtime.Exited(session.SessionKey) {
+		if h.runtime.Exited(session.SessionKey) {
 			continue
 		}
 		if slices.ContainsFunc(h.runtime.ListSessions(session.WorkspaceID), func(info localruntime.SessionInfo) bool {

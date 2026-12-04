@@ -192,7 +192,7 @@ func TestWireSyncStatusDoesNotReloadDataForRelayConnectionChanges(t *testing.T) 
 	assert.Equal([]string{"sync_status", "sync_status", "data_changed"}, kinds)
 }
 
-func TestBuildServeControlPlanesNodeNeverConstructsProviderPlane(t *testing.T) {
+func TestPrepareServeControlPlanesNodeNeverConstructsProviderPlane(t *testing.T) {
 	assert := assert.New(t)
 	var factoryCalls atomic.Int32
 	var appMints atomic.Int32
@@ -217,7 +217,7 @@ func TestBuildServeControlPlanesNodeNeverConstructsProviderPlane(t *testing.T) {
 			return "provider-token", time.Now().Add(time.Hour), nil
 		},
 	})
-	planes, err := buildServeControlPlanes(
+	planes, err := prepareServeControlPlanes(
 		t.Context(), nil, cfg, set,
 		map[string]providerFactory{
 			"github": func(context.Context, providerFactoryInput) (providerFactoryOutput, error) {
@@ -225,10 +225,10 @@ func TestBuildServeControlPlanesNodeNeverConstructsProviderPlane(t *testing.T) {
 				return providerFactoryOutput{}, nil
 			},
 		},
-		fakeGitHubIdentityResolver{}, false,
 	)
 	require.NoError(t, err)
 	assert.Nil(planes.Provider)
+	assert.Empty(planes.PendingHosts, "a spoke starts no provider hosts in the background")
 	assert.Zero(factoryCalls.Load())
 	assert.Zero(appMints.Load())
 	assert.NotNil(planes.Git.SourceForRepo(
@@ -236,7 +236,7 @@ func TestBuildServeControlPlanesNodeNeverConstructsProviderPlane(t *testing.T) {
 	))
 }
 
-func TestDisableSyncRetainsHubProviderPlaneButNeverCreatesNodePlane(t *testing.T) {
+func TestPrepareServeControlPlanesDefersHubHostsAndSkipsNodePlane(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 	set := tokenauth.NewSourceSet(tokenauth.Options{
@@ -244,30 +244,27 @@ func TestDisableSyncRetainsHubProviderPlaneButNeverCreatesNodePlane(t *testing.T
 			return "", tokenauth.ErrMissingToken
 		},
 	})
-	hub, err := buildServeControlPlanes(
-		t.Context(), dbtest.Open(t), &config.Config{}, set,
-		defaultProviderFactories(), nil, true,
+	hub, err := prepareServeControlPlanes(
+		t.Context(), dbtest.Open(t), &config.Config{}, set, defaultProviderFactories(),
 	)
 	require.NoError(err)
 	require.NotNil(hub.Provider)
 	assert.NotNil(hub.Provider.registry)
-	provider, err := hub.Provider.registry.Provider(
-		platform.KindGitHub, platform.DefaultGitHubHost,
-	)
-	require.NoError(err)
-	assert.NotNil(provider)
+	assert.Empty(hub.Provider.registry.Providers(), "hosts start after readiness")
+	assert.Equal([]string{providerHostKey("github", platform.DefaultGitHubHost)}, hub.PendingHosts)
 
-	spoke, err := buildServeControlPlanes(
+	spoke, err := prepareServeControlPlanes(
 		t.Context(), nil, &config.Config{Fleet: config.Fleet{
 			Enabled: true, Role: config.FleetRoleSpoke,
 			Hub: &config.FleetHub{
 				NodeID:  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 				BaseURL: "https://hub.example",
 			},
-		}}, set, defaultProviderFactories(), nil, true,
+		}}, set, defaultProviderFactories(),
 	)
 	require.NoError(err)
 	assert.Nil(spoke.Provider)
+	assert.Empty(spoke.PendingHosts)
 }
 
 func TestGitStartupAllowsAnonymousReadsButRequiredRoutesFailClosed(t *testing.T) {
@@ -365,7 +362,7 @@ func TestDefaultProviderFactoryPassesGitLabSharedSyncBudget(t *testing.T) {
 }
 
 func resolveProviderReposForTest(ctx context.Context, cfg *config.Config, registry *platform.Registry, database *db.DB, routers map[string]*github.HostRouter) []github.RepoRef {
-	return resolveProviderRepos(ctx, cfg, registry, database, routers, new(time.Time))
+	return resolveProviderReposWithStartupState(ctx, cfg, registry, database, routers, nil, startedProviderHost{}, new(time.Time))
 }
 
 func TestDefaultProviderFactoryUsesGiteaExplicitBaseURL(t *testing.T) {

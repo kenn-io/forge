@@ -371,6 +371,7 @@ func TestOnStartupHostReadySeedsSavedListETagsForLateGitHubHost(t *testing.T) {
 				RateTrackers: map[string]*RateTracker{"github:" + lateHost: rt},
 			}))
 			syncer.OnStartupHostReady(ctx, platform.KindGitHub, lateHost)
+			syncer.wg.Wait() // the pass runs as a tracked background run
 
 			_, pullErr := lateClient.ListOpenPullRequests(ctx, "acme", "widget")
 			_, issueErr := lateClient.ListOpenIssues(ctx, "acme", "widget")

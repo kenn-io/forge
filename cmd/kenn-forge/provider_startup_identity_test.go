@@ -61,7 +61,7 @@ func (r fakeGitHubIdentityResolver) ResolvePAT(
 	)
 }
 
-func TestRegisterProviderTokenSourcesDefersGitHubAppMinting(t *testing.T) {
+func TestPrepareServeControlPlanesDefersGitHubAppMinting(t *testing.T) {
 	require := require.New(t)
 	var mints atomic.Int32
 	cfg := &config.Config{
@@ -82,17 +82,12 @@ func TestRegisterProviderTokenSourcesDefersGitHubAppMinting(t *testing.T) {
 		},
 	})
 
-	sources, err := registerProviderTokenSources(cfg, set)
-	require.NoError(err)
-	require.NotEmpty(sources)
-	require.Zero(mints.Load(), "disabled startup must not mint provider credentials")
-
-	_, err = buildProviderControlPlane(
-		t.Context(), dbtest.Open(t), cfg, set, sources,
-		defaultProviderFactories(), nil,
+	planes, err := prepareServeControlPlanes(
+		t.Context(), dbtest.Open(t), cfg, set, defaultProviderFactories(),
 	)
 	require.NoError(err)
-	require.Zero(mints.Load(), "provider construction must remain lazy")
+	require.Contains(planes.PendingHosts, providerHostKey("github", "github.com"))
+	require.Zero(mints.Load(), "startup before readiness must not mint provider credentials")
 }
 
 func TestBuildProviderControlPlaneAddsDedicatedArchiveGitHubRoute(t *testing.T) {
@@ -122,7 +117,7 @@ func TestBuildProviderControlPlaneAddsDedicatedArchiveGitHubRoute(t *testing.T) 
 			return "app-token", time.Now().Add(time.Hour), nil
 		},
 	})
-	sources, err := registerProviderTokenSources(cfg, set)
+	sources, err := collectProviderTokenSources(t.Context(), cfg, set)
 	require.NoError(err)
 	startup, err := buildProviderControlPlane(
 		t.Context(), database, cfg, set, sources, defaultProviderFactories(),
@@ -178,7 +173,7 @@ func TestBuildProviderControlPlaneDoesNotRequirePATForArchiveOnlyApp(t *testing.
 	assert.NotNil(startup.githubClients["github.com"])
 }
 
-func TestCollectProviderTokenSourcesDegradedKeepsOrdinaryHostWhenArchiveFails(t *testing.T) {
+func TestProviderHostStartKeepsOrdinaryHostWhenArchiveFails(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
 	t.Setenv("ORDINARY_PAT", "ordinary-token")
@@ -201,19 +196,18 @@ func TestCollectProviderTokenSourcesDegradedKeepsOrdinaryHostWhenArchiveFails(t 
 			return "", time.Time{}, errors.New("archive App unavailable")
 		},
 	})
-	sources, _, err := collectProviderTokenSourcesDegraded(t.Context(), cfg, set)
-	require.NoError(err)
-	require.Contains(sources, providerHostKey("github", "github.com"))
-	_, err = sources[providerHostKey("github", "github.com")].Token(t.Context())
-	require.NoError(err)
-	startup, _, err := buildProviderControlPlaneOrDegraded(
-		t.Context(), dbtest.Open(t), cfg, set, sources,
-		defaultProviderFactories(), tokenGitHubIdentityResolver{
+	recovery := &providerHostRecovery{
+		database: dbtest.Open(t), set: set, factories: defaultProviderFactories(),
+		resolver: tokenGitHubIdentityResolver{
 			"ordinary-token": {Key: github.IdentityKey{
 				Host: "github.com", Principal: "user:7",
 			}},
 		},
-	)
+		quota: github.NewQuotaRegistry(),
+	}
+
+	startup, err := recovery.buildHost(t.Context(), cfg, providerHostKey("github", "github.com"), true)
+
 	require.NoError(err)
 	assert.Len(startup.registry.Providers(), 1)
 	route := startup.githubRoutes[tokenauth.Key{
@@ -1497,10 +1491,9 @@ func TestBuildProviderControlPlaneReportsSafeGitHubIdentityResolutionFailure(t *
 	assert.NotContains(t, err.Error(), "super-secret-token")
 }
 
-func TestBuildProviderControlPlaneOrDegradedKeepsServerBootableWhenGitHubUnavailable(t *testing.T) {
+func TestProviderHostStartKeepsServerBootableWhenGitHubUnavailable(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
-	database := dbtest.Open(t)
 	t.Setenv("ORG_A_TOKEN", "org-a-token")
 	cfg := &config.Config{
 		SyncInterval: "5m",
@@ -1514,21 +1507,21 @@ func TestBuildProviderControlPlaneOrDegradedKeepsServerBootableWhenGitHubUnavail
 		}},
 	}
 	require.NoError(cfg.Validate())
-	set := tokenauth.NewSourceSet(tokenauth.Options{})
-	sources, err := collectProviderTokenSources(t.Context(), cfg, set)
-	require.NoError(err)
 
-	startup, _, err := buildProviderControlPlaneOrDegraded(
-		t.Context(), database, cfg, set, sources, defaultProviderFactories(),
+	syncer, failures := startProviderHostsOnce(
+		t, cfg, tokenauth.NewSourceSet(tokenauth.Options{}), defaultProviderFactories(),
 		fakeGitHubIdentityResolver{err: map[string]error{
 			"ORG_A_TOKEN": errors.New("GitHub API unavailable: 503"),
 		}},
 	)
-	require.NoError(err)
-	assert.Empty(startup.registry.Providers())
+
+	assert.Empty(syncer.Registry().Providers())
+	require.Contains(failures, providerHostKey("github", "github.com"))
+	_, ok := syncer.ProviderHostOutage(platform.KindGitHub, "github.com")
+	assert.True(ok)
 }
 
-func TestCollectProviderTokenSourcesDegradedExcludesFailedHost(t *testing.T) {
+func TestProviderHostStartExcludesHostWithFailedCredential(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
 	t.Setenv("FORGE_PAT", "forge-token")
@@ -1547,20 +1540,28 @@ func TestCollectProviderTokenSourcesDegradedExcludesFailedHost(t *testing.T) {
 		}},
 	}
 	require.NoError(cfg.Validate())
+	factories := defaultProviderFactories()
+	factories["forgejo"] = func(_ context.Context, input providerFactoryInput) (providerFactoryOutput, error) {
+		return providerFactoryOutput{provider: mainTestRepositoryReader{
+			kind: platform.KindForgejo, host: input.host,
+		}}, nil
+	}
 
-	sources, _, err := collectProviderTokenSourcesDegraded(
-		t.Context(), cfg, tokenauth.NewSourceSet(tokenauth.Options{}),
+	syncer, failures := startProviderHostsOnce(
+		t, cfg, tokenauth.NewSourceSet(tokenauth.Options{}), factories, nil,
 	)
-	require.NoError(err,
-		"a failing host must degrade instead of failing startup")
-	assert.Contains(sources, providerHostKey("forgejo", "code.example.com"))
-	assert.NotContains(sources, providerHostKey("github", "github.com"))
+
+	_, err := syncer.Registry().Provider(platform.KindForgejo, "code.example.com")
+	require.NoError(err, "a failing host must not keep other hosts from starting")
+	require.ErrorIs(failures[providerHostKey("github", "github.com")], tokenauth.ErrMissingToken)
+	outage, ok := syncer.ProviderHostOutage(platform.KindGitHub, "github.com")
+	require.True(ok)
+	assert.Equal(github.ProviderHostOutage{Reason: "no credential is available"}, outage)
 }
 
-func TestBuildProviderControlPlaneOrDegradedKeepsHealthyProvidersWhenGitHubFails(t *testing.T) {
+func TestProviderHostStartKeepsHealthyProvidersWhenGitHubFails(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
-	database := dbtest.Open(t)
 	t.Setenv("ORG_A_TOKEN", "org-a-token")
 	t.Setenv("GITLAB_PAT", "gitlab-token")
 	cfg := &config.Config{
@@ -1578,30 +1579,26 @@ func TestBuildProviderControlPlaneOrDegradedKeepsHealthyProvidersWhenGitHubFails
 		}},
 	}
 	require.NoError(cfg.Validate())
-	set := tokenauth.NewSourceSet(tokenauth.Options{})
-	sources, _, err := collectProviderTokenSourcesDegraded(t.Context(), cfg, set)
-	require.NoError(err)
 
-	startup, _, err := buildProviderControlPlaneOrDegraded(
-		t.Context(), database, cfg, set, sources, defaultProviderFactories(),
+	syncer, _ := startProviderHostsOnce(
+		t, cfg, tokenauth.NewSourceSet(tokenauth.Options{}), defaultProviderFactories(),
 		fakeGitHubIdentityResolver{err: map[string]error{
 			"ORG_A_TOKEN": errors.New("GitHub API unavailable: 503"),
 		}},
 	)
-	require.NoError(err)
-	require.Len(startup.registry.Providers(), 1,
+
+	require.Len(syncer.Registry().Providers(), 1,
 		"the healthy GitLab host must keep syncing")
-	assert.Empty(startup.githubClients)
-	_, gitLabErr := startup.registry.RepositoryReader(
+	assert.Empty(syncer.GitHubRouters())
+	_, gitLabErr := syncer.Registry().RepositoryReader(
 		platform.KindGitLab, "gitlab.example.com",
 	)
 	assert.NoError(gitLabErr)
 }
 
-func TestBuildProviderControlPlaneOrDegradedIsolatesFailingGitHubHost(t *testing.T) {
+func TestProviderHostStartIsolatesFailingGitHubHost(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
-	database := dbtest.Open(t)
 	t.Setenv("ORG_A_TOKEN", "org-a-token")
 	t.Setenv("GHE_PAT", "ghe-token")
 	cfg := &config.Config{
@@ -1619,12 +1616,9 @@ func TestBuildProviderControlPlaneOrDegradedIsolatesFailingGitHubHost(t *testing
 		}},
 	}
 	require.NoError(cfg.Validate())
-	set := tokenauth.NewSourceSet(tokenauth.Options{})
-	sources, _, err := collectProviderTokenSourcesDegraded(t.Context(), cfg, set)
-	require.NoError(err)
 
-	startup, _, err := buildProviderControlPlaneOrDegraded(
-		t.Context(), database, cfg, set, sources, defaultProviderFactories(),
+	syncer, _ := startProviderHostsOnce(
+		t, cfg, tokenauth.NewSourceSet(tokenauth.Options{}), defaultProviderFactories(),
 		fakeGitHubIdentityResolver{
 			byEnv: map[string]github.GitHubIdentity{
 				"GHE_PAT": {Key: github.IdentityKey{
@@ -1636,10 +1630,11 @@ func TestBuildProviderControlPlaneOrDegradedIsolatesFailingGitHubHost(t *testing
 			},
 		},
 	)
-	require.NoError(err)
-	assert.NotContains(startup.githubClients, "github.com",
+
+	routers := syncer.GitHubRouters()
+	assert.NotContains(routers, "github.com",
 		"the unavailable GitHub host must degrade to cached data")
-	assert.Contains(startup.githubClients, "ghe.example.com",
+	assert.Contains(routers, "ghe.example.com",
 		"the healthy GitHub host must keep syncing")
 }
 

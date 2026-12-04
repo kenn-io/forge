@@ -123,13 +123,16 @@ func (s *Syncer) addProviderHostLocked(kind platform.Kind, host string, wiring P
 			return false, fmt.Errorf("add provider host %s/%s: %w", kind, host, err)
 		}
 	}
-	for key, budget := range wiring.Budgets {
-		if budget == nil {
-			continue
+	for _, budget := range wiring.Budgets {
+		if budget != nil {
+			budget.setPaceLead(s.interval)
 		}
-		budget.setPaceLead(s.interval)
-		if rt := wiring.RateTrackers[key]; rt != nil {
-			rt.SetOnWindowReset(budget.Reset)
+	}
+	// Hosts usually register after SetArchiveService ran, so install the same
+	// reset hook it installs on hosts present at that point.
+	for key, rt := range wiring.RateTrackers {
+		if rt != nil {
+			rt.SetOnWindowReset(s.windowResetHook(wiring.Budgets[key]))
 		}
 	}
 	next := *current

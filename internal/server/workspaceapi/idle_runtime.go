@@ -59,8 +59,15 @@ func newIdleRuntimes(h *Handler) *idleRuntimes {
 
 // syncIdle turns idle stop on or off to match the setting. Turning it on
 // starts the clocks; turning it off hands what it stopped to normal recovery.
-// Only startup and the idle loop call it, one after the other.
+// Startup recovery and the idle loop can call it at the same time, so idleMu
+// serializes each switch.
 func (h *Handler) syncIdle(ctx context.Context) *idleRuntimes {
+	h.idleMu.Lock()
+	defer h.idleMu.Unlock()
+	return h.syncIdleLocked(ctx)
+}
+
+func (h *Handler) syncIdleLocked(ctx context.Context) *idleRuntimes {
 	on := h.configSnapshot().IdleRuntimeStopAfter > 0 && h.runtime != nil
 	current := h.idle.Load()
 	switch {

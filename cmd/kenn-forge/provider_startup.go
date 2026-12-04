@@ -508,27 +508,6 @@ func collectProviderTokenSources(
 	return sources, err
 }
 
-// collectProviderTokenSourcesDegraded resolves provider tokens like
-// collectProviderTokenSources, but a host whose credentials fail is excluded
-// with a warning instead of failing startup, so one provider outage cannot
-// stop sync for healthy hosts. It returns each excluded host's error keyed
-// by providerHostKey. Config-consistency errors still fail.
-func collectProviderTokenSourcesDegraded(
-	ctx context.Context,
-	cfg *config.Config,
-	set *tokenauth.SourceSet,
-) (map[string]tokenauth.Source, map[string]error, error) {
-	return providerTokenSources(ctx, cfg, set, true, true, "", false)
-}
-
-func registerProviderTokenSources(
-	cfg *config.Config,
-	set *tokenauth.SourceSet,
-) (map[string]tokenauth.Source, error) {
-	sources, _, err := providerTokenSources(context.Background(), cfg, set, false, false, "", false)
-	return sources, err
-}
-
 // registerProviderHostTokenSources registers one provider host's credential
 // descriptors into set while the caller holds the config reload lock so live
 // reloads update the same ManagedSource instances instead of racing with slow
@@ -672,9 +651,6 @@ type serveControlPlanes struct {
 	// GitRoutes is Git when this process owns provider routing; recovered
 	// provider hosts upgrade their routes through it.
 	GitRoutes *gitStartup
-	// HostFailures holds the start error of each provider host left out of
-	// Provider, keyed by providerHostKey.
-	HostFailures map[string]error
 	// PendingHosts lists configured provider hosts deferred to background
 	// initialization after HTTP readiness, keyed by providerHostKey.
 	PendingHosts []string
@@ -731,157 +707,6 @@ func prepareServeControlPlanes(
 	result.GitRoutes = gitRoutes
 	result.PendingHosts = configuredProviderHostKeys(cfg)
 	return result, nil
-}
-
-// buildServeControlPlanes is the role boundary for external provider work.
-// Nodes return after constructing lazy Git routing; only hubs resolve
-// provider credentials and construct API clients, rate trackers, and budgets.
-func buildServeControlPlanes(
-	ctx context.Context,
-	database *db.DB,
-	cfg *config.Config,
-	set *tokenauth.SourceSet,
-	factories map[string]providerFactory,
-	resolver github.IdentityResolver,
-	disableSync bool,
-) (serveControlPlanes, error) {
-	if cfg.ExecutionWorker.Enabled {
-		return serveControlPlanes{Git: devbox.NewBrokerClient(cfg.ExecutionWorker.BrokerSocket)}, nil
-	}
-	gitRoutes, err := buildGitStartup(cfg, set)
-	if err != nil {
-		return serveControlPlanes{}, err
-	}
-	result := serveControlPlanes{Git: gitRoutes}
-	if cfg.Fleet.RoleOrDefault() == config.FleetRoleSpoke {
-		return result, nil
-	}
-	var providerSources map[string]tokenauth.Source
-	var hostFailures map[string]error
-	if disableSync {
-		providerSources, err = registerProviderTokenSources(cfg, set)
-	} else {
-		providerSources, hostFailures, err = collectProviderTokenSourcesDegraded(ctx, cfg, set)
-		if err != nil {
-			slog.Warn(
-				"provider credentials unavailable; serving cached data without provider sync",
-				"err", err,
-			)
-			providerSources = nil
-		}
-	}
-	if err != nil && disableSync {
-		return serveControlPlanes{}, err
-	}
-	if disableSync || providerSources == nil {
-		resolver = nil
-	}
-	control, startFailures, err := buildProviderControlPlaneForServe(
-		ctx, database, cfg, set, providerSources, factories, resolver, disableSync,
-	)
-	if err != nil {
-		return serveControlPlanes{}, err
-	}
-	for key, err := range startFailures {
-		if hostFailures == nil {
-			hostFailures = make(map[string]error)
-		}
-		hostFailures[key] = err
-	}
-	result.Provider = &control
-	result.GitRoutes = gitRoutes
-	result.HostFailures = hostFailures
-	gitRoutes.ApplyProviderControlPlane(result.Provider)
-	return result, nil
-}
-
-// providerHostStartupError marks a startup failure attributable to one
-// provider host so degraded startup can drop that host and keep the rest.
-type providerHostStartupError struct {
-	platformName string
-	host         string
-	err          error
-}
-
-func (e *providerHostStartupError) Error() string { return e.err.Error() }
-
-func (e *providerHostStartupError) Unwrap() error { return e.err }
-
-func buildProviderControlPlaneForServe(
-	ctx context.Context,
-	database *db.DB,
-	cfg *config.Config,
-	set *tokenauth.SourceSet,
-	providerSources map[string]tokenauth.Source,
-	factories map[string]providerFactory,
-	resolver github.IdentityResolver,
-	disableSync bool,
-) (providerControlPlane, map[string]error, error) {
-	if disableSync {
-		control, err := buildProviderControlPlane(
-			ctx, database, cfg, set, providerSources, factories, resolver,
-		)
-		return control, nil, err
-	}
-	return buildProviderControlPlaneOrDegraded(
-		ctx, database, cfg, set, providerSources, factories, resolver,
-	)
-}
-
-// buildProviderControlPlaneOrDegraded keeps the local UI available when a remote
-// provider cannot be initialized. Failures attributable to one provider host
-// drop only that host, so healthy hosts keep syncing, and are returned keyed by
-// providerHostKey so the host can be started again later. Anything else falls
-// back to an empty provider registry. The database already contains the last
-// successful sync, which dropped hosts serve until they start.
-func buildProviderControlPlaneOrDegraded(
-	ctx context.Context,
-	database *db.DB,
-	cfg *config.Config,
-	set *tokenauth.SourceSet,
-	providerSources map[string]tokenauth.Source,
-	factories map[string]providerFactory,
-	resolver github.IdentityResolver,
-) (providerControlPlane, map[string]error, error) {
-	sources := providerSources
-	var failures map[string]error
-	for {
-		startup, err := buildProviderControlPlane(
-			ctx, database, cfg, set, sources, factories, resolver,
-		)
-		if err == nil {
-			return startup, failures, nil
-		}
-		if hostErr, ok := errors.AsType[*providerHostStartupError](err); ok {
-			key := providerHostKey(hostErr.platformName, hostErr.host)
-			if _, ok := sources[key]; ok {
-				slog.Warn(
-					"provider host startup unavailable; serving cached data for it without sync",
-					"platform", hostErr.platformName,
-					"host", hostErr.host,
-					"err", hostErr.err,
-				)
-				next := make(map[string]tokenauth.Source, len(sources)-1)
-				for k, v := range sources {
-					if k != key {
-						next[k] = v
-					}
-				}
-				sources = next
-				if failures == nil {
-					failures = make(map[string]error)
-				}
-				failures[key] = hostErr.err
-				continue
-			}
-		}
-		slog.Warn(
-			"provider startup unavailable; serving cached data without provider sync",
-			"err", err,
-		)
-		control, err := buildProviderControlPlane(ctx, database, cfg, set, nil, factories, nil)
-		return control, nil, err
-	}
 }
 
 func buildProviderControlPlane(
@@ -975,13 +800,9 @@ func buildProviderControlPlaneWithQuota(
 			quotaRegistry: startup.quotaRegistry,
 		})
 		if err != nil {
-			return providerControlPlane{}, &providerHostStartupError{
-				platformName: platformName,
-				host:         host,
-				err: fmt.Errorf(
-					"create %s client for %s: %w", platformLabel(platformName), host, err,
-				),
-			}
+			return providerControlPlane{}, fmt.Errorf(
+				"create %s client for %s: %w", platformLabel(platformName), host, err,
+			)
 		}
 		if built.githubClient != nil {
 			if routed := startup.githubClients[host]; routed != nil {
@@ -1119,14 +940,10 @@ func buildGitHubIdentityRuntimes(
 			if err != nil && errors.Is(err, tokenauth.ErrMissingToken) {
 				ordinaryUnavailable = true
 			} else if err != nil {
-				return &providerHostStartupError{
-					platformName: desc.Key.Platform,
-					host:         desc.Key.Host,
-					err: fmt.Errorf(
-						"resolve GitHub identity for %s via %s: %w",
-						desc.Key.Scope, desc.SafeString(), err,
-					),
-				}
+				return fmt.Errorf(
+					"resolve GitHub identity for %s via %s: %w",
+					desc.Key.Scope, desc.SafeString(), err,
+				)
 			} else {
 				writeIdentity = resolvedWrite.identity
 				if writeIdentity.Key.Principal != "" {
@@ -1158,14 +975,10 @@ func buildGitHubIdentityRuntimes(
 						)
 						continue
 					} else {
-						return &providerHostStartupError{
-							platformName: desc.Key.Platform,
-							host:         desc.Key.Host,
-							err: fmt.Errorf(
-								"resolve GitHub identity for %s via %s: %w",
-								desc.Key.Scope, desc.SafeString(), err,
-							),
-						}
+						return fmt.Errorf(
+							"resolve GitHub identity for %s via %s: %w",
+							desc.Key.Scope, desc.SafeString(), err,
+						)
 					}
 				}
 				if writeIdentity.Key.Principal != "" {

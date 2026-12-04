@@ -341,6 +341,7 @@ func TestStartupRecoveryLockWaitRespectsDeadlineAndRetainsUnfinishedWork(t *test
 			"    exit 1\n"+
 			"    ;;\n"+
 			"  new-session) : > "+sessionsDir+"/\"$4\" ;;\n"+
+			"  list-sessions) ls "+sessionsDir+" ;;\n"+
 			"  *) exit 0 ;;\n"+
 			"esac\n",
 	), 0o755))
@@ -362,7 +363,8 @@ func TestStartupRecoveryLockWaitRespectsDeadlineAndRetainsUnfinishedWork(t *test
 	}
 	require.NoError(database.UpsertWorkspaceRuntimeSession(ctx, &db.WorkspaceRuntimeSession{
 		WorkspaceID: "ws-1", SessionKey: "chat-1", TargetKey: "acp-agent", Label: "Chat",
-		Kind: string(localruntime.LaunchTargetACP), Scope: "session", DisplayRegion: "chat", CreatedAt: chatCreatedAt,
+		Kind: string(localruntime.LaunchTargetACP), Scope: "session", DisplayRegion: "chat",
+		TmuxSession: "forge-ws-1-chat", CreatedAt: chatCreatedAt,
 	}))
 	require.NoError(database.UpsertWorkspaceRuntimeSession(ctx, &db.WorkspaceRuntimeSession{
 		WorkspaceID: "ws-2", SessionKey: "shell-2", TargetKey: "plain_shell", Label: "Shell",
@@ -395,10 +397,11 @@ func TestStartupRecoveryLockWaitRespectsDeadlineAndRetainsUnfinishedWork(t *test
 	t.Cleanup(unlockWS1)
 
 	handler.StartStartupRecovery(false, time.Second)
-	waitCtx, cancelWait := context.WithTimeout(ctx, 2*time.Second)
-	defer cancelWait()
-	require.NoError(handler.WaitStartupRecovery(waitCtx), "startup recovery must respect its deadline while ws-1 lock is held")
-	assert.True(handler.startupRestoreFinished(), "startup recovery completion unblocks periodic missing-tmux pruning")
+	handler.lifecycleMu.Lock()
+	startupDone := handler.startupRestoreDone
+	handler.lifecycleMu.Unlock()
+	// Recovery ends at its deadline while the ws-1 lock stays held.
+	<-startupDone
 
 	handler.runtimeRecoveryMu.Lock()
 	remainingWS1 := handler.baseRestoreRemaining["ws-1"]
@@ -422,4 +425,12 @@ func TestStartupRecoveryLockWaitRespectsDeadlineAndRetainsUnfinishedWork(t *test
 	require.NoError(handler.restoreRuntimeSessions(ctx, true))
 	assert.FileExists(filepath.Join(sessionsDir, "forge-ws-1"), "ws-1 terminal must restore once its lock releases")
 	assert.False(handler.restoringBaseTerminals(), "all base terminals restored so missing-tmux pruning can run")
+
+	// The chat recovery never reached waits for its workspace to open, so
+	// the missing-tmux prune keeps its row.
+	handler.runWorkspaceTmuxPrune(ctx)
+	rows, err := workspaces.RuntimeSessionsForWorkspace(ctx, "ws-1")
+	require.NoError(err)
+	assert.True(slices.ContainsFunc(rows, func(row db.WorkspaceRuntimeSession) bool { return row.SessionKey == "chat-1" }),
+		"unreached ACP chat must survive the missing-tmux prune")
 }

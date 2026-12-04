@@ -100,12 +100,14 @@ func TestOnStartupHostReadyPreservesRestartSyncPacing(t *testing.T) {
 	}))
 
 	syncer.OnStartupHostReady(ctx, platform.KindGitea, "gitea.example.test")
+	syncer.wg.Wait() // the pass runs as a tracked background run
 	assert.Zero(recentCalls.Load(), "late-starting host must preserve restart sync pacing for recently synced repos")
 
 	// Adding a never-synced repository on that host must still sync on
 	// OnStartupHostReady via startup retry without forcing recentRef.
 	syncer.SetStartupRepos([]RepoRef{recentRef, neverSyncedRef})
 	syncer.OnStartupHostReady(ctx, platform.KindGitea, "gitea.example.test")
+	syncer.wg.Wait() // the pass runs as a tracked background run
 	assert.Positive(freshCalls.Load(), "never-synced repo on late-starting host must sync immediately")
 	assert.Zero(recentCalls.Load(), "recently synced repo on the same host remains cadence-paced")
 }
@@ -352,8 +354,168 @@ func testAddProviderHostKeepsStartingGate(t *testing.T, outage ProviderHostOutag
 	assert.Zero(syncCalls.Load(), "overlapping sync pass must skip host until OnStartupHostReady stages pacing")
 
 	syncer.OnStartupHostReady(ctx, platform.KindGitea, "gitea.example.test")
+	syncer.wg.Wait() // the pass runs as a tracked background run
 	assert.False(syncer.IsProviderHostStarting(platform.KindGitea, "gitea.example.test"))
 
 	syncer.RunOnce(ctx)
 	assert.Zero(syncCalls.Load(), "recently synced repo stays cadence-paced after OnStartupHostReady")
+}
+
+// Config reloads call OnStartupHostReady while holding the reload lock, so the
+// pass it starts must not run on the caller's goroutine, and Stop must cancel
+// and join it like any other run.
+func TestOnStartupHostReadyHandsPassToTrackedRun(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	ctx := t.Context()
+
+	database := openTestDB(t)
+	ref := RepoRef{
+		Platform:     platform.KindGitea,
+		PlatformHost: "gitea.example.test",
+		Owner:        "acme",
+		Name:         "fresh",
+		Key:          platform.RepositoryIDKey(601),
+	}
+	_, err := reposeed.Seed(ctx, database, verifiedDBRepoIdentity(platformRepoRef(ref)))
+	require.NoError(err)
+
+	entered := make(chan struct{})
+	var enteredOnce atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if enteredOnce.CompareAndSwap(false, true) {
+			close(entered)
+		}
+		<-r.Context().Done()
+	}))
+	t.Cleanup(server.Close)
+
+	registry, err := platform.NewRegistry()
+	require.NoError(err)
+	syncer := NewSyncerWithRegistry(registry, database, nil, []RepoRef{ref}, 10*time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	syncer.SetProviderHostOutage(platform.KindGitea, "gitea.example.test", ProviderHostOutage{
+		Reason:   "starting up",
+		Starting: true,
+	})
+	rt := NewRateTracker(database, "gitea", "gitea.example.test", "rest")
+	provider, err := gitea.NewClient(
+		"gitea.example.test",
+		testTokenSource("synthetic-token"),
+		gitea.WithBaseURL(server.URL, true),
+		gitea.WithTransport(server.Client().Transport),
+		gitea.WithRateTracker(rt),
+	)
+	require.NoError(err)
+	require.NoError(syncer.AddProviderHost(platform.KindGitea, "gitea.example.test", ProviderHostWiring{
+		Providers:    []platform.Provider{provider},
+		RateTrackers: map[string]*RateTracker{"gitea:gitea.example.test": rt},
+	}))
+
+	// The never-synced repository is due, so a pass starts and blocks in the
+	// upstream request. OnStartupHostReady must return while that pass is
+	// still in flight; an inline pass only returns once it has finished.
+	syncer.OnStartupHostReady(ctx, platform.KindGitea, "gitea.example.test")
+	require.True(syncer.running.Load(), "startup-ready pass must still be running when OnStartupHostReady returns")
+	<-entered
+	require.False(syncer.IsProviderHostStarting(platform.KindGitea, "gitea.example.test"))
+
+	// Stop cancels the run's context, which ends the blocked request, and
+	// waits for the pass to unwind.
+	syncer.Stop()
+}
+
+// Hosts register in the background after SetArchiveService runs at startup.
+// A provider rate window reset on such a host must still reset its budget and
+// wake archive work that backed off waiting for quota.
+func TestLateProviderHostWindowResetWakesArchive(t *testing.T) {
+	t.Parallel()
+	assert := assert.New(t)
+	require := require.New(t)
+	database := openTestDB(t)
+
+	registry, err := platform.NewRegistry()
+	require.NoError(err)
+	syncer := NewSyncerWithRegistry(registry, database, nil, nil, 10*time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	syncer.SetArchiveService(&signalingArchiveRunner{})
+
+	rt := NewRateTracker(database, "gitea", "gitea.example.test", "rest")
+	budget := NewSyncBudget(100)
+	require.NoError(syncer.AddProviderHost(platform.KindGitea, "gitea.example.test", ProviderHostWiring{
+		RateTrackers: map[string]*RateTracker{"gitea:gitea.example.test": rt},
+		Budgets:      map[string]*SyncBudget{"gitea:gitea.example.test": budget},
+	}))
+	budget.Spend(40)
+
+	rt.UpdateFromRate(Rate{Remaining: 4990, Limit: 5000, Reset: time.Now().Add(time.Hour)})
+	rt.SetResetAtForTesting(time.Now().Add(-time.Second))
+	rt.UpdateFromRate(Rate{Remaining: 5000, Limit: 5000, Reset: time.Now().Add(2 * time.Hour)})
+
+	assert.Zero(budget.Spent(), "window reset must reset the late host's budget")
+	select {
+	case <-syncer.archiveWake:
+	default:
+		assert.Fail("window reset on a late-registered host must wake archive work")
+	}
+}
+
+// An archived repository on a host that is registered but still starting must
+// not be refreshed by an overlapping pass, and its bucket's cadence must wait
+// for OnStartupHostReady to stage the saved completion time.
+func TestOverlappingPassSkipsArchivedReposOnStartingHost(t *testing.T) {
+	t.Parallel()
+	assert := assert.New(t)
+	require := require.New(t)
+	ctx := t.Context()
+
+	database := openTestDB(t)
+	archivedRef := RepoRef{
+		Platform:     platform.KindGitea,
+		PlatformHost: "gitea.example.test",
+		Owner:        "acme",
+		Name:         "old",
+		Key:          platform.RepositoryIDKey(701),
+		Archived:     true,
+	}
+	_, err := reposeed.Seed(ctx, database, verifiedDBRepoIdentity(platformRepoRef(archivedRef)))
+	require.NoError(err)
+
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	t.Cleanup(server.Close)
+
+	registry, err := platform.NewRegistry()
+	require.NoError(err)
+	syncer := NewSyncerWithRegistry(registry, database, nil, []RepoRef{archivedRef}, 10*time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	syncer.SetProviderHostOutage(platform.KindGitea, "gitea.example.test", ProviderHostOutage{
+		Reason:   "starting up",
+		Starting: true,
+	})
+	rt := NewRateTracker(database, "gitea", "gitea.example.test", "rest")
+	provider, err := gitea.NewClient(
+		"gitea.example.test",
+		testTokenSource("synthetic-token"),
+		gitea.WithBaseURL(server.URL, true),
+		gitea.WithTransport(server.Client().Transport),
+		gitea.WithRateTracker(rt),
+	)
+	require.NoError(err)
+	require.NoError(syncer.AddProviderHost(platform.KindGitea, "gitea.example.test", ProviderHostWiring{
+		Providers:    []platform.Provider{provider},
+		RateTrackers: map[string]*RateTracker{"gitea:gitea.example.test": rt},
+	}))
+
+	syncer.RunOnce(ctx)
+
+	assert.Zero(calls.Load(), "archived repository on a starting host must not be refreshed")
+	syncer.runMu.Lock()
+	_, advanced := syncer.nextSyncAfter["gitea:gitea.example.test"]
+	syncer.runMu.Unlock()
+	assert.False(advanced, "starting host's archived-only bucket must keep its cadence for OnStartupHostReady")
 }

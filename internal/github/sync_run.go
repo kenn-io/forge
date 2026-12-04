@@ -661,6 +661,21 @@ func (s *Syncer) runOnceWithSlot(
 		selectRepos(repos, bypassRepos), nil, true,
 	)
 	ctx = withDrainTimeouts(ctx)
+	hostStarting := func(r RepoRef) bool {
+		return startingAtPassStart[NewProviderHostKey(r.Platform, r.PlatformHost)] ||
+			s.IsProviderHostStarting(r.Platform, r.PlatformHost)
+	}
+	// Archived repositories on a host still starting must not reach the
+	// provider before its saved pacing is staged. They stay in the pass so
+	// dispatch skips them and keeps their bucket's cadence untouched.
+	var startingArchived []RepoRef
+	repos = slices.DeleteFunc(repos, func(r RepoRef) bool {
+		if r.Archived && hostStarting(r) {
+			startingArchived = append(startingArchived, r)
+			return true
+		}
+		return false
+	})
 	repos = s.reconcileArchivedRepos(
 		ctx,
 		repos,
@@ -668,6 +683,7 @@ func (s *Syncer) runOnceWithSlot(
 		bypassRepos,
 		archivedBypassEligibility,
 	)
+	repos = append(repos, startingArchived...)
 	repos = prioritizeRepos(repos, priorityRepos)
 
 	total := len(repos)
@@ -738,8 +754,7 @@ func (s *Syncer) runOnceWithSlot(
 	startingSkippedBuckets := make(map[string]bool)
 dispatch:
 	for i, r := range repos {
-		if startingAtPassStart[NewProviderHostKey(r.Platform, r.PlatformHost)] ||
-			s.IsProviderHostStarting(r.Platform, r.PlatformHost) {
+		if hostStarting(r) {
 			if bucket, err := s.bucketKeyForRepo(r, false); err == nil {
 				startingSkippedBuckets[bucket] = true
 			}

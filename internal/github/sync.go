@@ -652,7 +652,11 @@ func (s *Syncer) OnStartupHostReady(ctx context.Context, kind platform.Kind, hos
 		s.notifyProviderHostOutageChanged()
 	}
 
-	s.runOnceWithSlot(ctx, false, nil, nil, retry, true, 0)
+	// Callers include config reloads holding the reload lock, so hand the
+	// claimed slot to a run Stop cancels and joins instead of syncing inline.
+	if !s.launchClaimedRun(ctx, false, nil, nil, retry, 0) {
+		s.releaseRunSlotWithStatus(nil, 0)
+	}
 }
 
 // Stop signals the background goroutine to exit. Safe to call

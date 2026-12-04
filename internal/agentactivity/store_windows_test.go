@@ -249,6 +249,7 @@ func writeLegacyReportForTest(t *testing.T, store *Store, cwd string) string {
 }
 
 func endChatSessionForTest(t *testing.T, store *Store, runtimeSessionKey string) error {
+	t.Helper()
 	return store.HandleEvent(t.Context(),
 		"claude", HookEvent{SessionID: "chat", HookEventName: "SessionEnd"}, runtimeSessionKey,
 	)

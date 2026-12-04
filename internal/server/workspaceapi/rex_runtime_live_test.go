@@ -136,3 +136,104 @@ func TestLiveRexShellTabSurvivesRexBeingDownAtStartup(t *testing.T) {
 	require.NoError(err)
 	assert.Equal("Workspace", terminal.Label)
 }
+
+// An agent can end while Forge is down. Rex keeps its terminal, so the next
+// start can tell a conversation that finished from an agent that was killed.
+func TestLiveRexAgentThatEndedWhileForgeWasDown(t *testing.T) {
+	socket := os.Getenv("KENN_FORGE_LIVE_REX_SOCKET")
+	if socket == "" {
+		t.Skip("requires a disposable Rex server sharing the test filesystem")
+	}
+	// The agent ends as the line it reads says.
+	agent := filepath.Join(t.TempDir(), "agent")
+	require.NoError(t, os.WriteFile(agent, []byte(`#!/bin/sh
+printf 'agent-ready\n'
+IFS= read -r line
+case "$line" in
+  *finish*) exit 0 ;;
+  *) kill -TERM $$ ;;
+esac
+`), 0o700))
+	tests := []struct {
+		name     string
+		line     string
+		wantRows int
+	}{
+		{name: "a finished conversation is forgotten", line: "finish", wantRows: 0},
+		{name: "a killed agent is kept for recovery", line: "die", wantRows: 1},
+	}
+	for i, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			require := require.New(t)
+			database := dbtest.Open(t)
+			worktree := t.TempDir()
+			ws := &db.Workspace{
+				ID: "ws-rex-ended-" + string(rune('a'+i)), Platform: "github", PlatformHost: "github.com",
+				RepoOwner: "acme", RepoName: "widgets",
+				ItemType: db.WorkspaceItemTypeAdHoc, ItemKey: db.AdHocWorkspaceItemKey("work/rex"), GitHeadRef: "work/rex",
+				WorkspaceBranch: "work/rex", WorktreePath: worktree, Status: "ready", TmuxSession: "forge-rex-ended",
+				TerminalBackend: workspace.TerminalBackendRex, ExternalWorktree: true,
+			}
+			require.NoError(database.InsertWorkspace(ctx, ws))
+			workspaces := workspacetest.NewManager(t, database, t.TempDir())
+			workspaces.SetRexConfig(workspace.TerminalBackendRex, workspace.RexEndpoint(socket))
+			t.Cleanup(func() { _, _ = workspaces.Delete(context.WithoutCancel(ctx), ws.ID, true, nil) })
+			daemon := func() (*localruntime.Manager, *Handler) {
+				return newIdleRuntimeDaemon(t, ws.ID, Deps{DB: database, Workspaces: workspaces}, localruntime.Options{
+					Targets: []localruntime.LaunchTarget{
+						{Key: "agent", Label: "Agent", Kind: localruntime.LaunchTargetAgent, Available: true, Command: []string{agent}},
+					},
+					TmuxEnvironmentDir:             t.TempDir(),
+					RexSessions:                    workspaces,
+					DetachSessionsForServerRestart: true,
+				})
+			}
+
+			runtime, handler := daemon()
+			launched, err := runtime.Launch(ctx, ws.ID, worktree, "agent")
+			require.NoError(err)
+			require.NoError(handler.recordRuntimeSession(ctx, ws.ID, launched, "session"))
+			_, err = database.RecordWorkspaceRuntimeConversation(ctx, launched.Key, "claude", "conversation-1")
+			require.NoError(err)
+			tab, err := runtime.AttachSession(ws.ID, launched.Key)
+			require.NoError(err)
+			var seen strings.Builder
+			require.Eventually(func() bool {
+				select {
+				case chunk := <-tab.Output:
+					seen.Write(chunk)
+				default:
+				}
+				return strings.Contains(seen.String(), "agent-ready")
+			}, 10*time.Second, 10*time.Millisecond)
+			tab.Close()
+			runtime.Shutdown()
+
+			// Forge is down. The agent ends, seen only by Rex.
+			shell, err := database.WorkspaceRexShell(ctx, ws.ID)
+			require.NoError(err)
+			control, err := rex.Dial(ctx, shell.Endpoint)
+			require.NoError(err)
+			defer control.Close()
+			require.NoError(control.Call(ctx, "session.attach", map[string]string{"session_id": shell.SessionID}, nil))
+			require.NoError(control.BlockCall(ctx, shell.SessionID, launched.RexBlockID, "write", map[string]string{"data": tt.line + "\r"}, nil))
+			require.Eventually(func() bool {
+				running, err := localruntime.RexBlockRunning(ctx, shell.Endpoint, shell.SessionID, launched.RexBlockID)
+				return err == nil && !running
+			}, 10*time.Second, 20*time.Millisecond)
+			_, err = control.Terminal(ctx, launched.RexBlockID)
+			require.NoError(err, "Rex keeps the ended agent's terminal until Forge has read its exit")
+
+			_, handler = daemon()
+			require.NoError(handler.RestoreRuntimeSessions(ctx))
+
+			rows, err := database.ListWorkspaceRuntimeSessions(ctx, ws.ID)
+			require.NoError(err)
+			require.Len(rows, tt.wantRows)
+			// The ended terminal is not left behind in the workspace's Rex session.
+			_, err = control.Terminal(ctx, launched.RexBlockID)
+			require.ErrorIs(err, rex.ErrTerminalNotFound)
+		})
+	}
+}

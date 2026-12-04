@@ -168,7 +168,10 @@ done
 	case <-time.After(10 * time.Second):
 		require.Fail(t, "agent exit was not reported")
 	}
-	// Its terminal is gone, so the next daemon to restore it learns it ended.
+	// Rex kept the agent's terminal for its exit status. Forge has that status
+	// now, so the terminal is closed, and the next daemon learns it is gone.
+	_, err = control.Terminal(ctx, info.RexBlockID)
+	require.ErrorIs(t, err, rex.ErrTerminalNotFound)
 	later := newManager()
 	t.Cleanup(later.Shutdown)
 	err = later.RestoreRuntimeSessions(ctx, []RestoredRuntimeSession{restored})

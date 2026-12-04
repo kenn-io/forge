@@ -78,6 +78,9 @@ type rexTerminal struct {
 	attach func(ctx context.Context, opts rex.AttachOptions) (*int, error)
 	// running reports whether the terminal's program still runs.
 	running func(ctx context.Context) (bool, error)
+	// close removes the terminal once its program has ended. Rex keeps an
+	// agent's terminal until then, so its exit status outlasts a Forge restart.
+	close func(ctx context.Context) error
 }
 
 var newRexReattachBackOff = func() backoff.BackOff { return internalretry.DefaultBackOff() }
@@ -90,6 +93,9 @@ func startRexPTY(endpoint, sessionID, blockID string) *rexPTY {
 		},
 		running: func(ctx context.Context) (bool, error) {
 			return RexBlockRunning(ctx, endpoint, sessionID, blockID)
+		},
+		close: func(ctx context.Context) error {
+			return CloseRexBlock(ctx, endpoint, sessionID, blockID)
 		},
 	})
 }
@@ -145,6 +151,11 @@ func (p *rexPTY) run(terminal rexTerminal) {
 	p.mu.Lock()
 	p.exitCode = exitCode
 	p.mu.Unlock()
+	// Forge has the exit now. Close before reporting it, so a terminal Rex
+	// kept is gone by the time anything acts on the exit.
+	if err := terminal.close(context.WithoutCancel(p.ctx)); err != nil {
+		slog.Warn("close ended Rex terminal", "err", err)
+	}
 }
 
 type rexPTYWriter struct{ pty *rexPTY }
@@ -265,6 +276,9 @@ func (m *Manager) startRexSession(
 		Label:     info.Label,
 		Cwd:       cwd,
 		Command:   handoff,
+		// An agent that finishes while Forge is down must not look lost, or
+		// the next start would resume its finished conversation.
+		KeepAfterExit: info.Kind == LaunchTargetAgent,
 	})
 	if err != nil {
 		cleanupHandoff()
@@ -288,9 +302,16 @@ func attachRestoredRexSession(ctx context.Context, info SessionInfo) (*session, 
 	if info.RexEndpoint == "" || info.RexSessionID == "" {
 		return nil, fmt.Errorf("%w: the workspace of %q has no Rex session", ErrSessionNotFound, info.Key)
 	}
-	running, err := RexBlockRunning(ctx, info.RexEndpoint, info.RexSessionID, info.RexBlockID)
+	running, exit, err := rexBlockProgram(ctx, info.RexEndpoint, info.RexSessionID, info.RexBlockID)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %q: %w", ErrSessionUnavailable, info.Key, err)
+	}
+	if exit != nil {
+		// Rex kept the terminal only to report this exit.
+		if err := CloseRexBlock(ctx, info.RexEndpoint, info.RexSessionID, info.RexBlockID); err != nil {
+			slog.Warn("close ended Rex terminal", "session_key", info.Key, "err", err)
+		}
+		return nil, &AgentEndedError{SessionKey: info.Key, Exit: *exit}
 	}
 	if !running {
 		return nil, fmt.Errorf("%w: Rex terminal for %q has ended", ErrSessionNotFound, info.Key)

@@ -351,7 +351,7 @@ func (h *Handler) restoreStoredRuntimeSession(ctx context.Context, listed db.Wor
 	// Resume a missing tmux agent or a gone pty-owner agent from its saved
 	// conversation.
 	gone := errors.Is(err, localruntime.ErrSessionNotFound) || errors.Is(err, ptyowner.ErrOwnerGone)
-	if gone && session.Kind == string(localruntime.LaunchTargetAgent) && h.agentFinishedUnwatched(session) {
+	if gone && session.Kind == string(localruntime.LaunchTargetAgent) && h.agentFinishedUnwatched(session, err) {
 		slog.Info("forget workspace agent that finished while unwatched",
 			"workspace_id", session.WorkspaceID, "session_key", session.SessionKey)
 		if _, forgetErr := h.workspaces.ForgetRuntimeSessionCreatedAt(
@@ -582,11 +582,16 @@ func (h *Handler) keepAgentAfterTmuxServerLoss(info localruntime.SessionInfo) bo
 	return true
 }
 
-// agentFinishedUnwatched reports whether a kept agent's wrapper recorded a
-// normal exit after Forge stopped watching it, as when only Forge's tmux
-// client died and the agent later finished. Such a conversation is over.
-func (h *Handler) agentFinishedUnwatched(session db.WorkspaceRuntimeSession) bool {
+// agentFinishedUnwatched reports whether a kept agent left a normal exit
+// after Forge stopped watching it, as when only Forge's tmux client died and
+// the agent later finished. Such a conversation is over. A tmux agent's
+// wrapper records the exit. Rex keeps the terminal of an agent that ended, and
+// restoreErr carries what it says.
+func (h *Handler) agentFinishedUnwatched(session db.WorkspaceRuntimeSession, restoreErr error) bool {
 	exit, recorded := h.runtime.AgentExit(session.TmuxSession)
+	if ended, ok := errors.AsType[*localruntime.AgentEndedError](restoreErr); ok {
+		exit, recorded = ended.Exit, true
+	}
 	return recorded && exit.Recorded && !exit.Killed() &&
 		!conversationTerminated(session.ConversationEndReason)
 }

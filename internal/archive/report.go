@@ -81,7 +81,7 @@ func (s *Service) report(
 			return report.Model{}, err
 		}
 		if err := report.ValidateDetailedSize(
-			measurement.Records, measurement.TextBytes, s.detailedRecordLimit(), report.MaxDetailedTextBytes,
+			measurement.Records, measurement.TextBytes, s.detailedRecordLimit(),
 		); err != nil {
 			return report.Model{}, err
 		}

@@ -120,12 +120,12 @@ func (e *LimitError) Error() string {
 	)
 }
 
-func ValidateDetailedSize(records int, textBytes int64, maxRecords int, maxTextBytes int64) error {
-	if records <= maxRecords && textBytes <= maxTextBytes {
+func ValidateDetailedSize(records int, textBytes int64, maxRecords int) error {
+	if records <= maxRecords && textBytes <= MaxDetailedTextBytes {
 		return nil
 	}
 	return &LimitError{
 		ObservedRecords: records, MaxRecords: maxRecords,
-		ObservedTextBytes: textBytes, MaxTextBytes: maxTextBytes,
+		ObservedTextBytes: textBytes, MaxTextBytes: MaxDetailedTextBytes,
 	}
 }

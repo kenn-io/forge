@@ -131,7 +131,7 @@ func TestValidateDetailedSizeBoundaries(t *testing.T) {
 			t.Parallel()
 			assert := assert.New(t)
 			require := require.New(t)
-			err := ValidateDetailedSize(tc.records, tc.textBytes, MaxDetailedRecords, MaxDetailedTextBytes)
+			err := ValidateDetailedSize(tc.records, tc.textBytes, MaxDetailedRecords)
 			if tc.wantError {
 				var limit *LimitError
 				require.ErrorAs(err, &limit)

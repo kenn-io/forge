@@ -1,6 +1,7 @@
 package agentactivity
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/v2"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"go.kenn.io/kit/atomicfile"
+	gitcmd "go.kenn.io/kit/git/cmd"
 )
 
 type State string
@@ -138,8 +140,14 @@ func (s *Store) HandleEvent(agent string, hook HookEvent, runtimeSessionKey stri
 	if remove {
 		return s.remove(agent, hook.SessionID, runtimeSessionKey)
 	}
-
 	cwd, err := canonicalWorkspacePath(hook.CWD)
+	if err == nil {
+		if root, gitErr := gitcmd.New().Output(context.Background(), cwd, "rev-parse", "--show-toplevel"); gitErr == nil {
+			if resolved, resolveErr := canonicalWorkspacePath(strings.TrimSpace(string(root))); resolveErr == nil {
+				cwd = resolved
+			}
+		}
+	}
 	if err == nil {
 		backgroundTasks, _ := hook.BackgroundTasks.([]any)
 		sessionCrons, _ := hook.SessionCrons.([]any)

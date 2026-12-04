@@ -17,7 +17,35 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/testutil/gitfixture"
 )
+
+func TestHookCheckoutOwnership(t *testing.T) {
+	repo := gitfixture.NewRepository(t, false)
+	subfolder := filepath.Join(repo.Dir, "subfolder")
+	require.NoError(t, os.Mkdir(subfolder, 0o755))
+	nested := filepath.Join(repo.Dir, "nested")
+	gitfixture.Run(t, repo.Dir, "worktree", "add", "-b", "nested", nested)
+	for _, tc := range []struct {
+		name, cwd, owner string
+	}{
+		{name: "subfolder", cwd: subfolder, owner: repo.Dir},
+		{name: "nested worktree", cwd: nested, owner: nested},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := NewStore(t.TempDir())
+			require.NoError(t, store.HandleEvent("claude", HookEvent{
+				SessionID: "session", CWD: tc.cwd, HookEventName: "PermissionRequest",
+			}, "runtime"))
+			reports := store.LiveReportsForWorkspace(tc.owner, []string{"runtime"})
+			require.Len(t, reports, 1)
+			assert.Equal(t, StateApproval, reports[0].State)
+			if tc.owner == nested {
+				assert.Empty(t, store.LiveReportsForWorkspace(repo.Dir, []string{"runtime"}))
+			}
+		})
+	}
+}
 
 func TestStoreTracksHookLifecycleByRuntimeSession(t *testing.T) {
 	assert := assert.New(t)

@@ -29,7 +29,7 @@ func (s *Server) HasSetupWork(ctx context.Context) (bool, error) {
 			return true, nil
 		}
 	}
-	if s.providerSource != nil && (!s.options.FederationSpokeActive || !s.streamapi.FederationEnabled()) {
+	if s.providerSource != nil && (!s.federationSpokeActive.Load() || !s.streamapi.FederationEnabled()) {
 		return false, nil
 	}
 	var allowedRepoIDs []int64

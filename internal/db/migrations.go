@@ -397,14 +397,23 @@ func reconcileFleetIntegrationSchema(rw *sql.DB) error {
 	if err := ensureColumn(rw, "forge_workspace_runtime_sessions", "display_region", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
-	if _, err := rw.ExecContext(context.Background(), `
-		UPDATE forge_workspace_runtime_sessions
-		SET display_region = CASE
-		    WHEN target_key = 'plain_shell' THEN 'terminal'
-		    ELSE 'workflow'
-		END
-		WHERE display_region = ''
-	`); err != nil {
+	var marker int
+	err := rw.QueryRowContext(
+		context.Background(),
+		`SELECT 1 FROM forge_workspace_runtime_sessions WHERE display_region = '' LIMIT 1`,
+	).Scan(&marker)
+	if err == nil {
+		if _, err := rw.ExecContext(context.Background(), `
+			UPDATE forge_workspace_runtime_sessions
+			SET display_region = CASE
+			    WHEN target_key = 'plain_shell' THEN 'terminal'
+			    ELSE 'workflow'
+			END
+			WHERE display_region = ''
+		`); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 

@@ -22,6 +22,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/semaphore"
+
 	"github.com/kballard/go-shellquote"
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/db"
@@ -62,11 +64,15 @@ type Manager struct {
 	tmuxGraphics              bool
 	tmuxMouseMu               sync.RWMutex
 	tmuxMouse                 bool
+	tmuxOptionsMu             *semaphore.Weighted
 	ptyOwner                  PtyOwnerClient
 	preferPtyOwner            bool
 	retryMu                   sync.Mutex
 	retryQueued               map[string]bool
 	runtimeTmuxMu             sync.Mutex
+	startupReapMu             sync.Mutex
+	startupReapDone           bool
+	startupCreatedTmux        map[string]struct{}
 	issueBranchSlugEnabled    bool
 	summaryCacheMu            sync.RWMutex
 	summaryCache              []WorkspaceSummary
@@ -236,6 +242,7 @@ func NewManager(
 		}
 	}
 	return &Manager{
+		tmuxOptionsMu:          semaphore.NewWeighted(1),
 		db:                     database,
 		worktreeDir:            worktreeDir,
 		repositoryWorktrees:    repositoryWorktrees,
@@ -383,6 +390,14 @@ func (m *Manager) currentHideTmuxStatus() bool {
 	m.hideTmuxStatusMu.RLock()
 	defer m.hideTmuxStatusMu.RUnlock()
 	return m.hideTmuxStatus
+}
+
+// TmuxOptionsMutex returns the lock that serializes tmux graphics and mouse
+// option updates across workspace terminal setup, runtime session launchers,
+// and live settings changes. Waiters acquire it with their context so startup
+// recovery keeps its deadline when another caller holds it on a stalled tmux.
+func (m *Manager) TmuxOptionsMutex() *semaphore.Weighted {
+	return m.tmuxOptionsMu
 }
 
 // SetTmuxGraphics controls graphics passthrough for managed workspace sessions.
@@ -4198,11 +4213,79 @@ func filterDeletedWorkspaceSummaries(
 	return out
 }
 
+// MarkTmuxSessionCreated records a tmux session name that this daemon process
+// is about to create so background startup orphan reaping never kills a
+// session launched concurrently with startup cleanup. Once startup reaping
+// finishes, calls become a no-op so no memory accumulates.
+func (m *Manager) MarkTmuxSessionCreated(sessionName string) {
+	if sessionName == "" {
+		return
+	}
+	m.startupReapMu.Lock()
+	if !m.startupReapDone {
+		if m.startupCreatedTmux == nil {
+			m.startupCreatedTmux = make(map[string]struct{})
+		}
+		m.startupCreatedTmux[sessionName] = struct{}{}
+	}
+	m.startupReapMu.Unlock()
+}
+
+// reapUnmarkedOrphanTmuxSession checks startup protection and kills an orphan
+// under startupReapMu so a concurrent launcher either claims the session first
+// or waits until kill-session finishes before probing and adopting it.
+func (m *Manager) reapUnmarkedOrphanTmuxSession(ctx context.Context, sessionName string) error {
+	m.startupReapMu.Lock()
+	defer m.startupReapMu.Unlock()
+	if _, ok := m.startupCreatedTmux[sessionName]; ok {
+		return nil
+	}
+	if err := m.killTmuxSession(ctx, sessionName); err != nil &&
+		!isTmuxKillSessionGone(err) {
+		return fmt.Errorf(
+			"kill orphan tmux session %q: %w", sessionName, err,
+		)
+	}
+	return nil
+}
+
+func (m *Manager) finishStartupReap() {
+	m.startupReapMu.Lock()
+	m.startupReapDone = true
+	m.startupCreatedTmux = nil
+	m.startupReapMu.Unlock()
+}
+
 // ReapOrphanTmuxSessions kills kenn-forge-managed tmux sessions that no longer
 // correspond to any durable workspace, host, or project-worktree row. This is
 // a conservative startup cleanup for stale sessions left behind by crashes or
 // previous bugs.
 func (m *Manager) ReapOrphanTmuxSessions(ctx context.Context) error {
+	defer m.finishStartupReap()
+
+	// List tmux sessions before querying SQLite so any session created and
+	// persisted after listing cannot appear as a false orphan, and skip any
+	// session marked by this process during startup even before its DB row
+	// commits.
+	sessions, err := m.listTmuxSessionInfos(ctx)
+	if err != nil {
+		if isTmuxCommandUnavailable(err) {
+			return nil
+		}
+		return err
+	}
+	ownerMarker := m.tmuxOwnerMarker()
+	candidates := make([]tmuxSessionInfo, 0, len(sessions))
+	for _, session := range sessions {
+		if !isForgeOwnedTmuxSessionName(session.name) || session.owner != ownerMarker {
+			continue
+		}
+		candidates = append(candidates, session)
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+
 	workspaces, err := m.db.ListWorkspaces(ctx)
 	if err != nil {
 		return fmt.Errorf("list workspaces: %w", err)
@@ -4242,28 +4325,12 @@ func (m *Manager) ReapOrphanTmuxSessions(ctx context.Context) error {
 		}
 	}
 
-	sessions, err := m.listTmuxSessionInfos(ctx)
-	if err != nil {
-		if isTmuxCommandUnavailable(err) {
-			return nil
-		}
-		return err
-	}
-	for _, session := range sessions {
-		if !isForgeOwnedTmuxSessionName(session.name) {
-			continue
-		}
+	for _, session := range candidates {
 		if live[session.name] {
 			continue
 		}
-		if session.owner != m.tmuxOwnerMarker() {
-			continue
-		}
-		if err := m.killTmuxSession(ctx, session.name); err != nil &&
-			!isTmuxKillSessionGone(err) {
-			return fmt.Errorf(
-				"kill orphan tmux session %q: %w", session.name, err,
-			)
+		if err := m.reapUnmarkedOrphanTmuxSession(ctx, session.name); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -4929,6 +4996,7 @@ func (m *Manager) newTmuxSession(
 			cleanupHandoff()
 		}
 	}()
+	m.MarkTmuxSessionCreated(session)
 	cmd := m.tmuxExec(
 		ctx,
 		"new-session", "-d",
@@ -4979,6 +5047,10 @@ func (m *Manager) configureTmuxSession(
 	ctx context.Context,
 	session string,
 ) error {
+	if err := m.tmuxOptionsMu.Acquire(ctx, 1); err != nil {
+		return fmt.Errorf("wait for tmux options lock: %w", err)
+	}
+	defer m.tmuxOptionsMu.Release(1)
 	graphics := m.currentTmuxGraphics()
 	dedicatedServer := config.IsDefaultTmuxCommand(m.tmuxCmd)
 	if dedicatedServer {
@@ -5122,8 +5194,7 @@ func (m *Manager) applyTmuxSessionGraphics(
 // panes in marked Forge sessions, and only while graphics are enabled.
 func (m *Manager) ApplyTmuxGraphics(ctx context.Context) error {
 	dedicatedServer := config.IsDefaultTmuxCommand(m.tmuxCmd)
-	enabled := m.currentTmuxGraphics()
-	if !dedicatedServer && !enabled {
+	if !dedicatedServer && !m.currentTmuxGraphics() {
 		return nil
 	}
 	infos, err := m.listTmuxSessionInfos(ctx)
@@ -5131,6 +5202,16 @@ func (m *Manager) ApplyTmuxGraphics(ctx context.Context) error {
 		return err
 	}
 	if len(infos) == 0 {
+		return nil
+	}
+	if err := m.tmuxOptionsMu.Acquire(ctx, 1); err != nil {
+		return fmt.Errorf("wait for tmux options lock: %w", err)
+	}
+	defer m.tmuxOptionsMu.Release(1)
+	// Re-read the live setting under tmuxOptionsMu so a slow startup listing
+	// cannot overwrite a newer settings update that already applied.
+	enabled := m.currentTmuxGraphics()
+	if !dedicatedServer && !enabled {
 		return nil
 	}
 	var errs []error
@@ -5180,6 +5261,10 @@ func (m *Manager) ApplyTmuxMouse(ctx context.Context) error {
 	if len(sessions) == 0 {
 		return nil
 	}
+	if err := m.tmuxOptionsMu.Acquire(ctx, 1); err != nil {
+		return fmt.Errorf("wait for tmux options lock: %w", err)
+	}
+	defer m.tmuxOptionsMu.Release(1)
 	return m.applyTmuxMouse(ctx)
 }
 

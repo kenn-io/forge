@@ -113,10 +113,8 @@ func (h *backgroundLoopHandle) Stop(ctx context.Context) error {
 	}
 }
 
-func startBackgroundLoops(ctx context.Context, database *db.DB) *backgroundLoopHandle {
-	handle := newBackgroundLoopHandle(ctx)
-	handle.startTickerAfterInterval("database optimize", databaseOptimizeInterval, database.Optimize)
-	return handle
+func startDatabaseOptimizeLoop(handle *backgroundLoopHandle, database *db.DB) {
+	handle.startTicker("database optimize", databaseOptimizeInterval, database.Optimize)
 }
 
 // startTelemetryHeartbeat reports daemon_active daily so long-running servers

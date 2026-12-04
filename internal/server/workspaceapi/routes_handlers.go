@@ -919,8 +919,8 @@ func (s *Handler) createAdHocWorkspaceRouteCore(
 		return nil, err
 	}
 	var repo *db.Repo
-	if s.resolveRepository != nil {
-		repo, err = s.resolveRepository(ctx, providerplane.RepositoryRoute{
+	if resolveRepository := s.currentResolveRepository(); resolveRepository != nil {
+		repo, err = resolveRepository(ctx, providerplane.RepositoryRoute{
 			Provider: input.Provider, PlatformHost: input.PlatformHost,
 			Owner: input.Owner, Name: input.Name,
 		}, repoKey)
@@ -2725,6 +2725,7 @@ func (s *Handler) workspaceRuntimeSessions(
 	s.runtimeRecoveryMu.Unlock()
 	merged := mergeStoredRuntimeSessions(sessions, stored)
 	idle := s.idle.Load()
+	restoring := !s.startupRestoreFinished()
 	for i := range merged {
 		if merged[i].Status != localruntime.SessionStatusError {
 			continue
@@ -2737,6 +2738,14 @@ func (s *Handler) workspaceRuntimeSessions(
 		}
 		if j := slices.IndexFunc(stored, func(session db.WorkspaceRuntimeSession) bool { return session.SessionKey == merged[i].Key }); j >= 0 && idle.Stopped(ctx, stored[j]) {
 			merged[i].Status = localruntime.SessionStatusParked
+			continue
+		}
+		// While background startup recovery is still running, a stored non-ACP
+		// runtime that has not exited or been idle-stopped is still restoring;
+		// report it as starting so terminal panes connect instead of getting
+		// stuck unavailable.
+		if restoring && merged[i].Kind != localruntime.LaunchTargetACP && !s.runtime.Exited(merged[i].Key) {
+			merged[i].Status = localruntime.SessionStatusStarting
 		}
 	}
 	return merged, nil

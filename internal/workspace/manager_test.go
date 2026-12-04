@@ -6129,6 +6129,61 @@ func TestManagerApplyTmuxGraphicsDoesNotMutateCustomServer(t *testing.T) {
 	require.NoFileExists(record)
 }
 
+func TestManagerApplyTmuxGraphicsReReadsLiveSettingAfterSlowListing(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	dir := t.TempDir()
+	record := filepath.Join(dir, "record")
+	firstStarted := filepath.Join(dir, "first-started")
+	releaseFirst := filepath.Join(dir, "release-first")
+	firstMarker := filepath.Join(dir, "first-claim")
+	tmuxPath := filepath.Join(dir, "tmux")
+	body := "#!/bin/sh\n" +
+		"TMUX_RECORD=" + shellquote.Join(record) + "\n" +
+		"FIRST_CLAIM=" + shellquote.Join(firstMarker) + "\n" +
+		"FIRST_STARTED=" + shellquote.Join(firstStarted) + "\n" +
+		"RELEASE_FIRST=" + shellquote.Join(releaseFirst) + "\n" +
+		`printf '%s\0' "$#" "$@" >> "$TMUX_RECORD"` + "\n" +
+		`case "$*" in` + "\n" +
+		`  *list-sessions*)` + "\n" +
+		`    if mkdir "$FIRST_CLAIM" 2>/dev/null; then` + "\n" +
+		`      : > "$FIRST_STARTED"` + "\n" +
+		`      while [ ! -f "$RELEASE_FIRST" ]; do sleep 0.01; done` + "\n" +
+		`    fi` + "\n" +
+		`    printf 'sess-A:kenn-forge:test-owner\n'` + "\n" +
+		`    ;;` + "\n" +
+		`  *list-panes*) printf 'pane-A\n';;` + "\n" +
+		`esac` + "\n" +
+		"exit 0\n"
+	require.NoError(os.WriteFile(tmuxPath, []byte(body), 0o755))
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	mgr := newWorkspaceTestManager(t, openTestDB(t), t.TempDir())
+	mgr.SetTmuxGraphics(true)
+
+	startupDone := make(chan error, 1)
+	go func() {
+		startupDone <- mgr.ApplyTmuxGraphics(t.Context())
+	}()
+	require.Eventually(func() bool {
+		_, err := os.Stat(firstStarted)
+		return err == nil
+	}, 5*time.Second, 10*time.Millisecond, "startup list-sessions did not start")
+
+	// Live settings update turns graphics off while startup listing is stalled.
+	mgr.SetTmuxGraphics(false)
+	require.NoError(mgr.ApplyTmuxGraphics(t.Context()))
+
+	// Release the stalled startup call; it must re-read the live setting and
+	// never overwrite allow-passthrough back to on.
+	require.NoError(os.WriteFile(releaseFirst, []byte("go\n"), 0o600))
+	require.NoError(<-startupDone)
+
+	records := readRecorderArgv(t, record)
+	assert.Contains(records, []string{"-L", "kenn-forge", "set-option", "-q", "-g", "allow-passthrough", "off"})
+	assert.NotContains(records, []string{"-L", "kenn-forge", "set-option", "-q", "-g", "allow-passthrough", "on"})
+}
+
 func TestManagerApplyTmuxMouseDoesNotMutateCustomServer(t *testing.T) {
 	require := require.New(t)
 	script, record := writeRecorderScript(t)
@@ -6652,6 +6707,107 @@ func TestManagerReapOrphanTmuxSessionsKillsUnknownManagedSessions(t *testing.T) 
 		"wrap", "kill-session", "-t",
 		"forge-aaaaaaaaaaaaaaaa-claude",
 	})
+}
+
+func TestManagerReapOrphanTmuxSessionsSkipsStartupCreatedSession(t *testing.T) {
+	assert := assert.New(t)
+	require := require.New(t)
+
+	dir := t.TempDir()
+	record := filepath.Join(dir, "record")
+	script := filepath.Join(dir, "fake-tmux")
+	d := openTestDB(t)
+	mgr := newTestManager(t, d, t.TempDir())
+	const (
+		preexistingOrphan = "forge-aaaaaaaaaaaaaaaa-0123456789abcdef"
+		concurrentLaunch  = "forge-bbbbbbbbbbbbbbbb-0123456789abcdef"
+	)
+	body := "#!/bin/sh\n" +
+		"TMUX_RECORD=" + shellquote.Join(record) + "\n" +
+		"TMUX_TEST_OWNER_MARKER=" + shellquote.Join(mgr.tmuxOwnerMarker()) + "\n" +
+		`printf '%s\0' "$#" "$@" >> "$TMUX_RECORD"` + "\n" +
+		`for a in "$@"; do` + "\n" +
+		`  if [ "$a" = "list-sessions" ]; then` + "\n" +
+		`    printf '` + preexistingOrphan + `:%s\n' "$TMUX_TEST_OWNER_MARKER"` + "\n" +
+		`    printf '` + concurrentLaunch + `:%s\n' "$TMUX_TEST_OWNER_MARKER"` + "\n" +
+		`    exit 0` + "\n" +
+		`  fi` + "\n" +
+		"done\n" +
+		"exit 0\n"
+	require.NoError(os.WriteFile(script, []byte(body), 0o755))
+	mgr.SetTmuxCommand([]string{script, "wrap"})
+
+	// A session marked as created by this daemon process during startup must
+	// not be killed even if its DB row has not been committed yet.
+	mgr.MarkTmuxSessionCreated(concurrentLaunch)
+	require.NoError(mgr.ReapOrphanTmuxSessions(t.Context()))
+
+	argvs := readRecorderArgv(t, record)
+	require.Len(argvs, 2)
+	assert.Equal([]string{"wrap", "kill-session", "-t", preexistingOrphan}, argvs[1])
+	assert.NotContains(argvs, []string{"wrap", "kill-session", "-t", concurrentLaunch})
+}
+
+func TestManagerReapOrphanTmuxSessionsSerializesKillWithMarkTmuxSessionCreated(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake tmux fixture uses POSIX shell")
+	}
+	assert := assert.New(t)
+	require := require.New(t)
+
+	dir := t.TempDir()
+	killStarted := filepath.Join(dir, "kill-started")
+	releaseKill := filepath.Join(dir, "release-kill")
+	script := filepath.Join(dir, "fake-tmux")
+	d := openTestDB(t)
+	mgr := newTestManager(t, d, t.TempDir())
+	const orphan = "forge-cccccccccccccccc-0123456789abcdef"
+	body := "#!/bin/sh\n" +
+		"TMUX_TEST_OWNER_MARKER=" + shellquote.Join(mgr.tmuxOwnerMarker()) + "\n" +
+		"KILL_STARTED=" + shellquote.Join(killStarted) + "\n" +
+		"RELEASE_KILL=" + shellquote.Join(releaseKill) + "\n" +
+		`for a in "$@"; do` + "\n" +
+		`  if [ "$a" = "list-sessions" ]; then` + "\n" +
+		`    printf '` + orphan + `:%s\n' "$TMUX_TEST_OWNER_MARKER"` + "\n" +
+		`    exit 0` + "\n" +
+		`  fi` + "\n" +
+		`  if [ "$a" = "kill-session" ]; then` + "\n" +
+		`    : > "$KILL_STARTED"` + "\n" +
+		`    while [ ! -f "$RELEASE_KILL" ]; do sleep 0.01; done` + "\n" +
+		`    exit 0` + "\n" +
+		`  fi` + "\n" +
+		"done\n" +
+		"exit 0\n"
+	require.NoError(os.WriteFile(script, []byte(body), 0o755))
+	mgr.SetTmuxCommand([]string{script, "wrap"})
+
+	reapDone := make(chan error, 1)
+	go func() {
+		reapDone <- mgr.ReapOrphanTmuxSessions(t.Context())
+	}()
+
+	require.Eventually(func() bool {
+		_, err := os.Stat(killStarted)
+		return err == nil
+	}, 5*time.Second, 10*time.Millisecond, "kill-session did not start")
+
+	// startupReapMu must remain locked across kill-session so a concurrent
+	// MarkTmuxSessionCreated cannot claim and adopt the session before it dies.
+	locked := mgr.startupReapMu.TryLock()
+	if locked {
+		mgr.startupReapMu.Unlock()
+	}
+	assert.False(locked, "startupReapMu must be held during orphan kill-session")
+
+	marked := make(chan struct{})
+	go func() {
+		mgr.MarkTmuxSessionCreated(orphan)
+		close(marked)
+	}()
+
+	require.NoError(os.WriteFile(releaseKill, []byte("go\n"), 0o600))
+	require.NoError(<-reapDone)
+	<-marked
 }
 
 func TestManagerReapOrphanTmuxSessionsKeepsStoredRuntimeSessions(

@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"go.kenn.io/forge/internal/config"
@@ -91,7 +92,7 @@ type StartupConfigSnapshot struct {
 	FleetSessions   config.FleetSessions
 	FleetRole       config.FleetRole
 	FleetBaseURL    string
-	Hub             *fleetHubStartupBinding
+	hub             *atomic.Pointer[fleetHubStartupBinding]
 	RequireAuth     bool
 	TailscaleServe  config.TailscaleServeAPI
 
@@ -104,6 +105,42 @@ type StartupConfigSnapshot struct {
 type fleetHubStartupBinding struct {
 	NodeID  string
 	BaseURL string
+}
+
+// HubBinding returns the resolved hub binding captured at boot or learned once
+// background spoke enrollment finishes.
+func (s *StartupConfigSnapshot) HubBinding() (nodeID, baseURL string, ok bool) {
+	binding := s.hubBinding()
+	if binding == nil {
+		return "", "", false
+	}
+	return binding.NodeID, binding.BaseURL, true
+}
+
+// SetHub atomically updates the resolved hub binding without mutating any
+// other field of the snapshot, so concurrent readers stay race-free.
+func (s *StartupConfigSnapshot) SetHub(nodeID, baseURL string) {
+	if s == nil || s.hub == nil {
+		return
+	}
+	s.hub.Store(&fleetHubStartupBinding{
+		NodeID:  nodeID,
+		BaseURL: baseURL,
+	})
+}
+
+func (s *StartupConfigSnapshot) hubBinding() *fleetHubStartupBinding {
+	if s == nil || s.hub == nil {
+		return nil
+	}
+	return s.hub.Load()
+}
+
+func hubBindingsEqual(a, b *fleetHubStartupBinding) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 type startupPlatformTransport struct {
@@ -155,11 +192,12 @@ func SnapshotStartupConfig(cfg *config.Config) StartupConfigSnapshot {
 	snap.FleetSessions = cfg.Fleet.Sessions
 	snap.FleetRole = cfg.Fleet.RoleOrDefault()
 	snap.FleetBaseURL = cfg.Fleet.BaseURL
+	snap.hub = &atomic.Pointer[fleetHubStartupBinding]{}
 	if cfg.Fleet.Hub != nil {
-		snap.Hub = &fleetHubStartupBinding{
+		snap.hub.Store(&fleetHubStartupBinding{
 			NodeID:  cfg.Fleet.Hub.NodeID,
 			BaseURL: cfg.Fleet.Hub.BaseURL,
-		}
+		})
 	}
 	snap.RequireAuth = cfg.API.RequireAuth
 	snap.TailscaleServe = cfg.API.TailscaleServe
@@ -370,10 +408,15 @@ func (s *StartupConfigSnapshot) RestartRequiredFor(cfg *config.Config) bool {
 		return true
 	}
 	candidate := SnapshotStartupConfig(cfg)
+	if !hubBindingsEqual(s.hubBinding(), candidate.hubBinding()) {
+		return true
+	}
 	// TokenEnvNames is the boot baseline for runtime strip-env
 	// accumulation, not a startup binding: token env changes hot-reload
 	// through the token sources, so they must not flag a restart.
 	current := *s
+	current.hub = nil
+	candidate.hub = nil
 	current.TokenEnvNames = nil
 	candidate.TokenEnvNames = nil
 	// Reflect-deep-equal handles slice and pointer comparison correctly

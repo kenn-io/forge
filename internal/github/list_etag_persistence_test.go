@@ -11,6 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/testutil/reposeed"
+	"go.kenn.io/forge/platform"
 	platformgithub "go.kenn.io/forge/platform/github"
 )
 
@@ -288,4 +290,170 @@ func TestPaginatedListValidatorSurvivesRestartOnlyWhenComplete(t *testing.T) {
 	prs, err := client.ListOpenPullRequests(ctx, "acme", "widget")
 	require.NoError(err)
 	assert.Len(prs, 2)
+}
+
+func TestOnStartupHostReadySeedsSavedListETagsForLateGitHubHost(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	for _, nativeStacks := range []bool{false, true} {
+		name := "rest_stacks"
+		if nativeStacks {
+			name = "native_stacks"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert := assert.New(t)
+			require := require.New(t)
+			d := openTestDB(t)
+			const lateHost = "ghes.example.test"
+			repo := RepoRef{Platform: platform.KindGitHub, PlatformHost: lateHost, Owner: "acme", Name: "widget"}
+			repoID, err := reposeed.Seed(ctx, d, verifiedDBRepoIdentity(platformRepoRef(repo)))
+			require.NoError(err)
+			recent := time.Now().UTC().Add(-1 * time.Minute)
+			require.NoError(d.UpdateRepoSyncCompleted(ctx, repoID, recent, ""))
+
+			var pullConditional, issueConditional atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v3/repos/acme/widget/pulls":
+					if r.Header.Get("If-None-Match") == `"open-pulls"` {
+						pullConditional.Add(1)
+						w.WriteHeader(http.StatusNotModified)
+						return
+					}
+					w.Header().Set("ETag", `"open-pulls"`)
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`[]`))
+				case "/api/v3/repos/acme/widget/issues":
+					if r.Header.Get("If-None-Match") == `"open-issues"` {
+						issueConditional.Add(1)
+						w.WriteHeader(http.StatusNotModified)
+						return
+					}
+					w.Header().Set("ETag", `"open-issues"`)
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`[]`))
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(server.Close)
+
+			// Seed initial ETags via a first-process client, then add an expired validator.
+			seedClient, err := NewClient(testTokenSource("token"), lateHost, nil, nil, WithBaseURLForTesting(server.URL))
+			require.NoError(err)
+			seedSyncer := NewSyncer(map[string]Client{lateHost: seedClient}, d, nil, []RepoRef{repo}, time.Hour, nil, nil)
+			t.Cleanup(seedSyncer.Stop)
+			syncCtx, observed := withListETagObservations(ctx)
+			_, err = seedClient.ListOpenPullRequests(syncCtx, "acme", "widget")
+			require.NoError(err)
+			_, err = seedClient.ListOpenIssues(syncCtx, "acme", "widget")
+			require.NoError(err)
+			seedSyncer.saveListETags(ctx, repo, observed)
+
+			// Restarted syncer starts without the late host registered yet, so
+			// initial seedListETags misses it.
+			registry, err := platform.NewRegistry()
+			require.NoError(err)
+			syncer := NewSyncerWithRegistry(registry, d, nil, []RepoRef{repo}, time.Hour, nil, nil)
+			syncer.SetPreferGitHubNativeStacks(nativeStacks)
+			t.Cleanup(syncer.Stop)
+			syncer.SetProviderHostOutage(platform.KindGitHub, lateHost, ProviderHostOutage{Reason: "starting", Starting: true})
+			syncer.seedListETags(ctx)
+
+			// Register the late host and mark it ready.
+			rt := NewRateTracker(d, "github", lateHost, "rest")
+			lateClient, err := NewClient(testTokenSource("token"), lateHost, rt, nil, WithBaseURLForTesting(server.URL))
+			require.NoError(err)
+			require.NoError(syncer.AddProviderHost(platform.KindGitHub, lateHost, ProviderHostWiring{
+				Providers:    registryFromGitHubClients(map[string]Client{lateHost: lateClient}).Providers(),
+				RateTrackers: map[string]*RateTracker{"github:" + lateHost: rt},
+			}))
+			syncer.OnStartupHostReady(ctx, platform.KindGitHub, lateHost)
+			syncer.wg.Wait() // the pass runs as a tracked background run
+
+			_, pullErr := lateClient.ListOpenPullRequests(ctx, "acme", "widget")
+			_, issueErr := lateClient.ListOpenIssues(ctx, "acme", "widget")
+			assert.True(platformgithub.IsNotModified(issueErr), "saved issue ETag must be seeded for late GitHub host: %v", issueErr)
+			assert.Equal(int32(1), issueConditional.Load())
+			if nativeStacks {
+				require.NoError(pullErr)
+				assert.Zero(pullConditional.Load(), "native stacks must skip seeding pulls? ETag")
+			} else {
+				assert.True(platformgithub.IsNotModified(pullErr), "saved pulls ETag must be seeded for late GitHub host: %v", pullErr)
+				assert.Equal(int32(1), pullConditional.Load())
+			}
+		})
+	}
+}
+
+func TestSeedListETagsRestoresBothDefaultAndEnterpriseHosts(t *testing.T) {
+	t.Parallel()
+	assert := assert.New(t)
+	require := require.New(t)
+	ctx := t.Context()
+	d := openTestDB(t)
+
+	const enterpriseHost = "ghes.example.test"
+	defaultRepo := RepoRef{Platform: platform.KindGitHub, PlatformHost: "github.com", Owner: "acme", Name: "default-repo"}
+	enterpriseRepo := RepoRef{Platform: platform.KindGitHub, PlatformHost: enterpriseHost, Owner: "acme", Name: "enterprise-repo"}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v3/repos/acme/default-repo/pulls":
+			if r.Header.Get("If-None-Match") == `"default-pulls"` {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+			w.Header().Set("ETag", `"default-pulls"`)
+		case "/api/v3/repos/acme/enterprise-repo/pulls":
+			if r.Header.Get("If-None-Match") == `"enterprise-pulls"` {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+			w.Header().Set("ETag", `"enterprise-pulls"`)
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	t.Cleanup(server.Close)
+
+	newPair := func() (Client, Client, *Syncer) {
+		defaultClient, err := NewClient(testTokenSource("token-default"), "github.com", nil, nil, WithBaseURLForTesting(server.URL))
+		require.NoError(err)
+		enterpriseClient, err := NewClient(testTokenSource("token-ghes"), enterpriseHost, nil, nil, WithBaseURLForTesting(server.URL))
+		require.NoError(err)
+		syncer := NewSyncer(
+			map[string]Client{"github.com": defaultClient, enterpriseHost: enterpriseClient},
+			d, nil, []RepoRef{defaultRepo, enterpriseRepo}, time.Hour, nil, nil,
+		)
+		t.Cleanup(syncer.Stop)
+		return defaultClient, enterpriseClient, syncer
+	}
+
+	// First process saves validators for both github.com and the GHES host.
+	defaultClient, enterpriseClient, syncer := newPair()
+	syncCtx, observedDefault := withListETagObservations(ctx)
+	_, err := defaultClient.ListOpenPullRequests(syncCtx, "acme", "default-repo")
+	require.NoError(err)
+	syncer.saveListETags(ctx, defaultRepo, observedDefault)
+
+	syncCtx, observedEnterprise := withListETagObservations(ctx)
+	_, err = enterpriseClient.ListOpenPullRequests(syncCtx, "acme", "enterprise-repo")
+	require.NoError(err)
+	syncer.saveListETags(ctx, enterpriseRepo, observedEnterprise)
+
+	// Restarted process calls seedListETags(ctx) (empty hostFilter = all hosts);
+	// both github.com and the GHES host must get their saved validators back.
+	defaultClient, enterpriseClient, syncer = newPair()
+	syncer.seedListETags(ctx)
+
+	_, err = defaultClient.ListOpenPullRequests(ctx, "acme", "default-repo")
+	assert.True(platformgithub.IsNotModified(err), "github.com ETag must be restored: %v", err)
+	_, err = enterpriseClient.ListOpenPullRequests(ctx, "acme", "enterprise-repo")
+	assert.True(platformgithub.IsNotModified(err), "GHES host ETag must be restored on startup: %v", err)
 }

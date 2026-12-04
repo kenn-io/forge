@@ -604,7 +604,6 @@ base_url = "https://hub.example"
 // repositories no longer tracked.
 func TestNewServerRestoresProjectionWhenNativeStacksBootDisabled(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
-	assert := assert.New(t)
 	require := require.New(t)
 	ctx := t.Context()
 	dir := t.TempDir()
@@ -652,13 +651,16 @@ prefer_github_native_stacks = false
 	t.Cleanup(func() { serverfake.GracefulShutdown(t, srv) })
 	client := servertest.SetupTestClientWithBaseURL(t, srv, "http://127.0.0.1:8091")
 
-	// No sync has run, and the repository is not even tracked.
-	resp, err := client.HTTP.GetPullStackWithResponse(ctx, &generated.GetPullStackRequestOptions{PathParams: &generated.GetPullStackPath{Provider: "gh", Owner: "acme", Name: "widget", Number: int64(10)}})
-	require.NoError(err)
-	require.NotNil(resp.JSON200)
-	require.NotNil(resp.JSON200.Members)
-	assert.Equal([]int64{10, 11}, serverfake.StackMemberNumbers(resp.JSON200.Members),
-		"a server booting with the preview disabled must not serve native ordering")
+	// No sync has run, and the repository is not even tracked. Startup restores
+	// branch-derived stack projections in the background.
+	require.Eventually(func() bool {
+		resp, err := client.HTTP.GetPullStackWithResponse(ctx, &generated.GetPullStackRequestOptions{PathParams: &generated.GetPullStackPath{Provider: "gh", Owner: "acme", Name: "widget", Number: int64(10)}})
+		if err != nil || resp.JSON200 == nil || resp.JSON200.Members == nil {
+			return false
+		}
+		return assert.ObjectsAreEqual([]int64{10, 11}, serverfake.StackMemberNumbers(resp.JSON200.Members))
+	}, 10*time.Second, 20*time.Millisecond,
+		"a server booting with the preview disabled must restore branch-derived stack ordering")
 }
 
 func TestHandleGetSettingsReportsEmptyQuickActionsArray(t *testing.T) {

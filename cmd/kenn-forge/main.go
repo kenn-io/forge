@@ -19,6 +19,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -43,6 +44,7 @@ import (
 	"go.kenn.io/forge/internal/semantic"
 	"go.kenn.io/forge/internal/server"
 	"go.kenn.io/forge/internal/server/authapi"
+	"go.kenn.io/forge/internal/server/configreload"
 	"go.kenn.io/forge/internal/server/fleetapi"
 	"go.kenn.io/forge/internal/server/hostapi"
 	"go.kenn.io/forge/internal/server/mcpapi"
@@ -808,7 +810,7 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 	if err != nil {
 		return fmt.Errorf("open database: %w", err)
 	}
-	backgroundLoops = startBackgroundLoops(ctx, database)
+	backgroundLoops = newBackgroundLoopHandle(ctx)
 	tokenSources := tokenauth.NewSourceSet(tokenauth.Options{
 		GitHubCLI:  config.GitHubCLITokenForHost,
 		GitLabCLI:  config.GitLabCLITokenForHost,
@@ -826,9 +828,8 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 	if !opts.DisableSync {
 		identityResolver = ghclient.HTTPIdentityResolver{}
 	}
-	controlPlanes, err := buildServeControlPlanes(
+	controlPlanes, err := prepareServeControlPlanes(
 		ctx, database, cfg, tokenSources, defaultProviderFactories(),
-		identityResolver, opts.DisableSync,
 	)
 	if err != nil {
 		if ctx.Err() != nil && errors.Is(err, context.Canceled) {
@@ -849,21 +850,24 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 	}
 	configureCloneTransportPolicy(cloneMgr, cfg)
 
-	// Preparation checks Git credential routes, so a declared spoke joins
-	// once the clone manager exists.
+	// Preparation checks Git credential routes, so a declared spoke checks
+	// local enrollment state once the clone manager exists; outbound hub
+	// enrollment and activation run in the background after HTTP readiness.
+	spokeStartupConfig := declaredSpokeStartup{
+		database: database, cfg: cfg, configPath: configPath,
+		nodeID:      runtimeIdentity.LockMetadata.NodeID,
+		enrollments: federationEnrollments, credentials: federationCredentials,
+		clones: cloneMgr,
+	}
 	spokeStartup := federationSpokeStartup{}
+	spokeNeedsBackgroundStart := false
 	if federationEnrollments != nil {
-		spokeStartup, err = startFederationSpoke(ctx, declaredSpokeStartup{
-			database: database, cfg: cfg, configPath: configPath,
-			nodeID:      runtimeIdentity.LockMetadata.NodeID,
-			enrollments: federationEnrollments, credentials: federationCredentials,
-			clones: cloneMgr,
-		})
+		spokeStartup, spokeNeedsBackgroundStart, err = prepareFederationSpokeAtStartup(ctx, spokeStartupConfig)
 		if err != nil {
 			return err
 		}
 	}
-	if cfg.Fleet.RoleOrDefault() == config.FleetRoleSpoke && !spokeStartup.Active() {
+	if cfg.Fleet.RoleOrDefault() == config.FleetRoleSpoke && !spokeStartup.Active() && !spokeNeedsBackgroundStart {
 		slog.Warn(
 			"fleet spoke started with local execution only",
 			"state", spokeStartup.State, "reason", spokeStartup.Reason,
@@ -872,7 +876,6 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 
 	var archiveService *archive.Service
 	var repos []ghclient.RepoRef
-	var hostRecoveryLoops []func(context.Context)
 	if controlPlanes.Provider != nil {
 		controlPlane := controlPlanes.Provider
 		providerPlane = controlPlane
@@ -913,19 +916,15 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 		archiveService.SetMaintenanceInterval(cfg.SyncDuration())
 		archiveService.SetWake(syncer.WakeArchive)
 		syncer.SetArchiveService(archiveService)
-		if err := syncer.SetReposWithContext(ctx, repos, false); err != nil {
-			return fmt.Errorf("prepare archive repositories: %w", err)
-		}
+		syncer.SetStartupRepos(repos)
 		hostRecovery = &providerHostRecovery{
 			database: database, set: tokenSources,
 			factories: defaultProviderFactories(), resolver: identityResolver,
 			syncer: syncer, quota: controlPlane.quotaRegistry,
 			git: controlPlanes.GitRoutes, now: time.Now, wait: waitUntil,
 		}
-		for key, err := range controlPlanes.HostFailures {
-			if loop := hostRecovery.begin(key, err); loop != nil {
-				hostRecoveryLoops = append(hostRecoveryLoops, loop)
-			}
+		for _, key := range controlPlanes.PendingHosts {
+			hostRecovery.markStarting(key)
 		}
 	}
 
@@ -966,6 +965,12 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 		}
 		defer devboxConnections.Close()
 	}
+	// Clone cfg before server construction so background spoke enrollment and
+	// revocation re-enrollment never read or mutate srv's live config without cfgMu.
+	bgSpokeCfg := configreload.CloneReloadedConfig(cfg)
+	var spokeImmediateRenewal atomic.Bool
+	spokeImmediateRenewal.Store(spokeStartup.Active() && cfg.Fleet.Enabled)
+	srvReady := make(chan struct{})
 	srv = server.NewWithConfig(
 		database, syncer, cloneMgr, assets,
 		cfg, configPath, server.ServerOptions{
@@ -980,11 +985,10 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 			FederationSpokeID:                runtimeIdentity.LockMetadata.NodeID,
 			FederationSpokeActive:            spokeStartup.Active(),
 			FederationSpokeUnavailableReason: spokeStartup.Reason,
-			MaintainFederationSpokeActivation: func(ctx context.Context) {
-				maintainFederationSpokeActivation(
-					ctx, database, federationEnrollments, federationCredentials, nil,
-				)
-			},
+			MaintainFederationSpokeActivation: newSpokeActivationLeaseMaintainer(
+				&srv, srvReady, database, federationEnrollments, federationCredentials,
+				nil, &spokeImmediateRenewal, spokeStartupConfig, &bgSpokeCfg,
+			),
 			MCPURL:                          mcpURL,
 			AgentMCPURL:                     "http://" + agentMCPLn.Addr().String() + "/mcp",
 			WorktreeDir:                     filepath.Join(cfg.DataDir, "worktrees"),
@@ -996,7 +1000,7 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 			DetachRuntimeSessionsForRestart: detachRuntimeSessionsForRestart(cfg.ExecutionWorker.Enabled),
 		},
 	)
-	srv.ReconcileDeclaredSpokes(ctx)
+	revokedSpokeNotices := srv.ReconcileDeclaredSpokesLocal(ctx)
 	srv.AttachHTTPServer(httpSrv, ln)
 	setup = startSetupFinished(backgroundLoops, cfg.ExecutionWorker.Enabled, database, telemetryReporter, srv.HasSetupWork)
 	slog.Debug(
@@ -1012,6 +1016,9 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 			srv.Hub().Broadcast(syncevents.Event{Type: "data_changed", Data: struct{}{}})
 		})
 		syncer.SetOnWatchedMRSyncCompleted(func() {
+			srv.Hub().Broadcast(syncevents.Event{Type: "data_changed", Data: struct{}{}})
+		})
+		syncer.SetOnProviderHostOutageChanged(func() {
 			srv.Hub().Broadcast(syncevents.Event{Type: "data_changed", Data: struct{}{}})
 		})
 		wireRepoSynced(ctx, syncer, database, srv.Hub())
@@ -1068,31 +1075,38 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 		srv.SetLocalMCPHandler(mainMCPGate.Wrap(mcpSrv.HTTPHandler()), mcpGuard)
 	}
 	if hostRecovery != nil {
-		hostRecovery.withConfig = srv.WithConfig
-		hostRecovery.restartRequired = func(current *config.Config, kind platform.Kind, host string) bool {
-			return srv.ProviderHostRestartRequired(current, string(kind), host)
-		}
-		hostRecovery.onStarted = func(runCtx context.Context, kind platform.Kind, host string) {
-			resolveStartedProviderHost(runCtx, srv, syncer, database, kind, host)
-		}
 		srv.SetProviderAccountConnector(hostRecovery.validateAccount, func(runCtx context.Context, current *config.Config, kind, host string) error {
 			return hostRecovery.publish(runCtx, current, providerHostKey(kind, host))
 		})
 	}
 	switcher.Swap(srv)
+	close(srvReady)
 
-	if syncer != nil && !opts.DisableSync {
+	startDatabaseOptimizeLoop(backgroundLoops, database)
+	if len(revokedSpokeNotices) > 0 {
 		backgroundLoops.start(func(runCtx context.Context) {
-			pauseUntil, err := initializeProviderRepositories(runCtx, srv, syncer, database)
-			if err != nil {
-				slog.Warn("initialize provider repositories", "err", err)
-			}
-			syncer.Start(runCtx)
-			retryProviderRepositories(runCtx, srv, syncer, database, pauseUntil)
+			srv.NotifyRevokedDeclaredSpokes(runCtx, revokedSpokeNotices)
 		})
-		for _, loop := range hostRecoveryLoops {
-			backgroundLoops.start(loop)
-		}
+	}
+	if spokeNeedsBackgroundStart {
+		bgSpokeStartup := spokeStartupConfig
+		bgSpokeStartup.cfg = &bgSpokeCfg
+		bgSpokeStartup.persistHubBinding = srv.PersistFederationHubBinding
+		srv.StartFederationSpokeStartup(func(runCtx context.Context) {
+			runFederationSpokeStartup(
+				runCtx,
+				bgSpokeStartup,
+				srv.ActivateFederationSpoke,
+				srv.SetFederationSpokeUnavailable,
+			)
+		})
+	}
+
+	// syncer and hostRecovery are built together, so both are set or neither.
+	if syncer != nil && hostRecovery != nil {
+		startProviderPlaneBackground(
+			backgroundLoops, srv, syncer, database, hostRecovery, controlPlanes.PendingHosts, !opts.DisableSync,
+		)
 	}
 
 	select {
@@ -1109,37 +1123,164 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 	}
 }
 
-// resolveStartedProviderHost resolves the configured repositories again now
-// that a provider host started late, so its globs expand and its credential
-// aliases register. The next scheduled pass syncs them, which keeps airplane
-// mode in force.
-func resolveStartedProviderHost(
+func startProviderPlaneBackground(
+	backgroundLoops *backgroundLoopHandle,
+	srv *server.Server,
+	syncer *ghclient.Syncer,
+	database *db.DB,
+	hostRecovery *providerHostRecovery,
+	pendingHosts []string,
+	startSyncer bool,
+) {
+	var discoveredHosts sync.Map
+	isHostStartingForDiscovery := func(kind platform.Kind, host string) bool {
+		if _, started := discoveredHosts.Load(ghclient.NewProviderHostKey(kind, host)); started {
+			return false
+		}
+		return syncer.IsProviderHostStarting(kind, host)
+	}
+	var startSyncerOnce sync.Once
+	ensureSyncerStarted := func() {
+		if !startSyncer {
+			return
+		}
+		startSyncerOnce.Do(func() {
+			syncer.Start(backgroundLoops.ctx)
+		})
+	}
+	// hostStarted records that a host's own repository pass ran, so the
+	// pass after every initial attempt is needed only when none started.
+	var hostStarted atomic.Bool
+
+	hostRecovery.withConfig = srv.WithConfig
+	hostRecovery.restartRequired = func(current *config.Config, kind platform.Kind, host string) bool {
+		return srv.ProviderHostRestartRequired(current, string(kind), host)
+	}
+	hostRecovery.onStarted = func(runCtx context.Context, kind platform.Kind, host string) {
+		// Mark this host ready for live repository discovery before clearing
+		// the syncer's Starting gate, so wildcard and pinned-ID entries expand
+		// against the provider while scheduled syncs still wait for ETags and
+		// saved completion times.
+		discoveredHosts.Store(ghclient.NewProviderHostKey(kind, host), true)
+		hostStarted.Store(true)
+		pauseUntil, err := initializeProviderRepositoriesWithStartupState(
+			runCtx, srv, syncer, database, isHostStartingForDiscovery,
+			providerHostKey(string(kind), host),
+		)
+		if err != nil {
+			slog.Warn("resolve repositories of started provider host", "platform", kind, "host", host, "err", err)
+		}
+		if !startSyncer {
+			syncer.ClearProviderHostOutage(kind, host)
+		} else {
+			// Start the syncer loop while keeping this host's Starting gate
+			// active until OnStartupHostReady stages its saved ETags and
+			// completion times under runMu, so an overlapping host's pass
+			// cannot re-sync recently synced repositories on the first host.
+			ensureSyncerStarted()
+			syncer.OnStartupHostReady(runCtx, kind, host)
+			backgroundLoops.start(func(notifCtx context.Context) {
+				if err := syncer.TriggerStartupNotificationSync(notifCtx); err != nil && notifCtx.Err() == nil {
+					slog.Warn("startup provider notification sync failed", "platform", kind, "host", host, "err", err)
+				}
+			})
+		}
+		if !pauseUntil.IsZero() {
+			backgroundLoops.start(func(retryCtx context.Context) {
+				retryProviderRepositoriesWithStartupState(
+					retryCtx, srv, syncer, database, isHostStartingForDiscovery, pauseUntil,
+				)
+			})
+		}
+	}
+
+	attemptDone := make(chan struct{}, len(pendingHosts))
+	for _, key := range pendingHosts {
+		backgroundLoops.start(func(runCtx context.Context) {
+			hostRecovery.runInitial(runCtx, key, func() {
+				attemptDone <- struct{}{}
+			})
+		})
+	}
+	backgroundLoops.start(func(runCtx context.Context) {
+		for range pendingHosts {
+			select {
+			case <-attemptDone:
+			case <-runCtx.Done():
+				return
+			}
+		}
+		if runCtx.Err() != nil || hostStarted.Load() {
+			return
+		}
+		pauseUntil, err := initializeProviderRepositoriesWithStartupState(
+			runCtx, srv, syncer, database, isHostStartingForDiscovery, "",
+		)
+		if err != nil {
+			slog.Warn("initialize provider repositories", "err", err)
+		}
+		ensureSyncerStarted()
+		retryProviderRepositoriesWithStartupState(
+			runCtx, srv, syncer, database, isHostStartingForDiscovery, pauseUntil,
+		)
+	})
+}
+
+// initializeProviderRepositoriesWithStartupState replaces the tracked
+// repositories with the configured ones. A non-empty startedHost (a
+// providerHostKey) resolves only that host's entries against the provider;
+// the other running hosts keep the repositories the syncer tracks, which
+// their own passes or config reloads resolved under the same reload lock.
+func initializeProviderRepositoriesWithStartupState(
 	ctx context.Context,
 	srv *server.Server,
 	syncer *ghclient.Syncer,
 	database *db.DB,
-	kind platform.Kind,
-	host string,
-) {
-	pauseUntil, err := initializeProviderRepositories(ctx, srv, syncer, database)
-	if err != nil {
-		slog.Warn("resolve repositories of started provider host", "platform", kind, "host", host, "err", err)
-	}
-	retryProviderRepositories(ctx, srv, syncer, database, pauseUntil)
-}
-
-func initializeProviderRepositories(ctx context.Context, srv *server.Server, syncer *ghclient.Syncer, database *db.DB) (time.Time, error) {
+	isHostStarting func(platform.Kind, string) bool,
+	startedHost string,
+) (time.Time, error) {
 	var pauseUntil time.Time
 	err := srv.InitializeProviderRepositories(ctx, func(resolveCtx context.Context, current *config.Config) []ghclient.RepoRef {
-		return resolveProviderRepos(resolveCtx, current, syncer.SyncRegistry(), database, syncer.GitHubRouters(), &pauseUntil)
+		started := startedProviderHost{key: startedHost}
+		if startedHost != "" {
+			started.otherHosts = make(map[string][]ghclient.RepoRef)
+			for _, repo := range syncer.TrackedRepos() {
+				identity := repo.Identity()
+				key := providerHostKey(identity.Provider, identity.PlatformHost)
+				started.otherHosts[key] = append(started.otherHosts[key], repo)
+			}
+		}
+		return resolveProviderReposWithStartupState(
+			resolveCtx, current, syncer.SyncRegistry(), database, syncer.GitHubRouters(),
+			isHostStarting, started, &pauseUntil,
+		)
 	})
 	return pauseUntil, err
 }
 
-func retryProviderRepositories(ctx context.Context, srv *server.Server, syncer *ghclient.Syncer, database *db.DB, pauseUntil time.Time) {
+// startedProviderHost narrows a repository pass to the host that just
+// started. With an empty key the pass resolves every running host.
+type startedProviderHost struct {
+	// key is the providerHostKey of the started host.
+	key string
+	// otherHosts holds the tracked repositories of every host, keyed by
+	// providerHostKey; running hosts other than key keep them.
+	otherHosts map[string][]ghclient.RepoRef
+}
+
+func retryProviderRepositoriesWithStartupState(
+	ctx context.Context,
+	srv *server.Server,
+	syncer *ghclient.Syncer,
+	database *db.DB,
+	isHostStarting func(platform.Kind, string) bool,
+	pauseUntil time.Time,
+) {
 	for !pauseUntil.IsZero() && waitUntil(ctx, pauseUntil) {
 		var err error
-		pauseUntil, err = initializeProviderRepositories(ctx, srv, syncer, database)
+		pauseUntil, err = initializeProviderRepositoriesWithStartupState(
+			ctx, srv, syncer, database, isHostStarting, "",
+		)
 		if err != nil {
 			slog.Warn("retry provider repositories", "err", err)
 			return
@@ -1362,16 +1503,34 @@ func resolveStartupRepos(
 	return set.Refs()
 }
 
-func resolveProviderRepos(
+func resolveProviderReposWithStartupState(
 	ctx context.Context,
 	cfg *config.Config,
 	registry *platform.Registry,
 	database *db.DB,
 	githubRouters map[string]*ghclient.HostRouter,
+	isHostStarting func(platform.Kind, string) bool,
+	started startedProviderHost,
 	pauseUntil *time.Time,
 ) []ghclient.RepoRef {
 	set := ghclient.NewExpandedRepoSet()
+	keptHosts := make(map[string]struct{})
 	for _, raw := range cfg.Repos {
+		hostStarting := isHostStarting != nil && isHostStarting(
+			platform.Kind(raw.PlatformOrDefault()), raw.PlatformHostOrDefault(),
+		)
+		if hostKey := providerHostKey(raw.PlatformOrDefault(), raw.PlatformHostOrDefault()); started.key != "" &&
+			hostKey != started.key && !hostStarting {
+			// The tracked refs of another running host cover all its
+			// entries, so add them once.
+			if _, added := keptHosts[hostKey]; !added {
+				keptHosts[hostKey] = struct{}{}
+				for _, repo := range started.otherHosts[hostKey] {
+					set.Add(repo, true)
+				}
+			}
+			continue
+		}
 		resolveCtx := ctx
 		if raw.PlatformOrDefault() == string(platform.KindGitHub) &&
 			cfg.ResolveGitHubArchiveTokenSource(raw).Key.Host != "" {
@@ -1382,12 +1541,12 @@ func resolveProviderRepos(
 		pinnedKey := raw.RepositoryKey()
 		var expanded []ghclient.RepoRef
 		var err error
-		if !cfg.AirplaneMode {
+		if !cfg.AirplaneMode && !hostStarting {
 			_, expanded, err = ghclient.ResolveConfiguredRepoWithRegistry(
 				resolveCtx, registry, raw,
 			)
 		}
-		if cfg.AirplaneMode || err != nil {
+		if cfg.AirplaneMode || hostStarting || err != nil {
 			if err != nil {
 				ghclient.EarlierBackgroundPause(pauseUntil, err)
 				slog.Warn("resolve configured repo", "err", err)

@@ -250,6 +250,18 @@ func (s *Syncer) SetOnNotificationSyncComplete(fn func()) {
 	s.onNotificationSyncComplete = fn
 }
 
+// SetOnProviderHostOutageChanged registers a callback invoked whenever a
+// provider host's outage state changes (including clearing a startup probe
+// outage), so connected clients refresh available operations independently of
+// background syncing.
+func (s *Syncer) SetOnProviderHostOutageChanged(fn func()) {
+	if fn == nil {
+		s.onProviderHostOutageChanged.Store(nil)
+		return
+	}
+	s.onProviderHostOutageChanged.Store(&fn)
+}
+
 // SetFetchers registers fallback GitHub GraphQL fetchers keyed by platform host.
 func (s *Syncer) SetFetchers(fetchers map[string]*GraphQLFetcher) {
 	s.updateHosts(func(state *providerHostState) { state.fetchers = fetchers })

@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sync/semaphore"
+
 	shellquote "github.com/kballard/go-shellquote"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -958,4 +960,163 @@ func TestTmuxLauncherDeliversDragClipboardDuringRedraw(t *testing.T) {
 			}, 5*time.Second, 20*time.Millisecond, "clipboard delivery must leave only the normal copy buffer")
 		})
 	}
+}
+
+func TestTmuxLauncherReReadsLiveOptionsUnderSharedLock(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake tmux fixture uses POSIX shell")
+	}
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+
+	dir := t.TempDir()
+	record := filepath.Join(dir, "tmux-record")
+	tmuxPath := filepath.Join(dir, "tmux")
+	require.NoError(os.WriteFile(tmuxPath, []byte("#!/bin/sh\n"+
+		"TMUX_RECORD="+shellquote.Join(record)+"\n"+
+		`printf '%s\0' "$#" "$@" >> "$TMUX_RECORD"
+case "$1" in
+  has-session)
+    echo "can't find session: $3" >&2
+    exit 1
+    ;;
+esac
+exit 0
+`), 0o755))
+
+	optionsMu := semaphore.NewWeighted(1)
+	var graphicsLocked, mouseLocked bool
+	assertOptionsMutexHeld := func() bool {
+		if optionsMu.TryAcquire(1) {
+			optionsMu.Release(1)
+			return false
+		}
+		return true
+	}
+
+	launcher := tmuxLauncher{
+		EnvironmentDir: dir,
+		TmuxCommand:    []string{tmuxPath},
+		Session:        "kenn-forge-test",
+		CWD:            dir,
+		Pane: tmuxPaneEnvironment{
+			paneCommand: "exec /bin/sh",
+			keys:        []string{"PATH"},
+			commandEnv:  os.Environ(),
+			clientEnv:   os.Environ(),
+		},
+		OwnerMarker: "kenn-forge:test-owner",
+		Graphics:    true,
+		TmuxMouse:   true,
+		CurrentGraphics: func() bool {
+			graphicsLocked = assertOptionsMutexHeld()
+			return false
+		},
+		CurrentTmuxMouse: func() bool {
+			mouseLocked = assertOptionsMutexHeld()
+			return false
+		},
+		OptionsMu:       optionsMu,
+		ConfigureServer: true,
+	}
+
+	_, err := launcher.prepare(t.Context())
+	require.NoError(err)
+	assert.True(graphicsLocked, "applyOptions must hold OptionsMu while reading CurrentGraphics")
+	assert.True(mouseLocked, "applyOptions must hold OptionsMu while reading CurrentTmuxMouse")
+
+	raw, err := os.ReadFile(record)
+	require.NoError(err)
+	text := string(raw)
+	assert.Contains(text, "allow-passthrough\x00off\x00")
+	assert.Contains(text, "mouse\x00off\x00")
+	assert.NotContains(text, "allow-passthrough\x00on\x00")
+	assert.NotContains(text, "mouse\x00on\x00")
+}
+
+// Startup recovery launches tmux sessions under a deadline. Another caller
+// holding the shared options lock on a stalled tmux command must not hold
+// recovery past that deadline.
+func TestTmuxLauncherOptionsLockWaitHonorsCancellation(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+
+	optionsMu := semaphore.NewWeighted(1)
+	require.True(optionsMu.TryAcquire(1))
+	t.Cleanup(func() { optionsMu.Release(1) })
+	launcher := tmuxLauncher{OptionsMu: optionsMu, ConfigureServer: true}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	type result struct {
+		op  string
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		op, err := launcher.applyOptions(ctx)
+		done <- result{op: op, err: err}
+	}()
+	cancel()
+	got := <-done
+	require.ErrorIs(got.err, context.Canceled)
+	require.Equal("wait for tmux options lock", got.op)
+}
+
+func TestTmuxLauncherMarksSessionBeforeAdoptingExisting(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake tmux fixture uses POSIX shell")
+	}
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+
+	dir := t.TempDir()
+	record := filepath.Join(dir, "tmux-record")
+	tmuxPath := filepath.Join(dir, "tmux")
+	require.NoError(os.WriteFile(tmuxPath, []byte("#!/bin/sh\n"+
+		"TMUX_RECORD="+shellquote.Join(record)+"\n"+
+		`printf '%s\n' "$1" >> "$TMUX_RECORD"
+case "$1" in
+  show-options)
+    printf '%s\n' 'kenn-forge:test-owner'
+    ;;
+esac
+exit 0
+`), 0o755))
+
+	var marked []string
+	var recordSizeAtMark int
+	launcher := tmuxLauncher{
+		EnvironmentDir: dir,
+		TmuxCommand:    []string{tmuxPath},
+		Session:        "kenn-forge-reused",
+		CWD:            dir,
+		Pane: tmuxPaneEnvironment{
+			paneCommand: "exec /bin/sh",
+			keys:        []string{"PATH"},
+			commandEnv:  os.Environ(),
+			clientEnv:   os.Environ(),
+		},
+		OwnerMarker: "kenn-forge:test-owner",
+		LaunchID:    "launch-reused",
+		OnBeforeCreate: func(sessionName string) {
+			marked = append(marked, sessionName)
+			data, _ := os.ReadFile(record)
+			recordSizeAtMark = len(data)
+		},
+	}
+
+	result, err := launcher.prepare(t.Context())
+	require.NoError(err)
+	assert.False(result.Created)
+	assert.Equal([]string{"kenn-forge-reused"}, marked)
+	assert.Zero(recordSizeAtMark, "OnBeforeCreate must mark the session before tmux adoption commands run")
+
+	raw, err := os.ReadFile(record)
+	require.NoError(err)
+	commands := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	assert.Contains(commands, "has-session")
+	assert.Contains(commands, "show-options")
+	assert.NotContains(commands, "new-session")
 }

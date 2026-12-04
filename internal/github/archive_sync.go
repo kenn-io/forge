@@ -39,13 +39,18 @@ func (s *Syncer) SetArchiveService(runner archiveRunner) {
 		if tracker == nil {
 			continue
 		}
-		budget := s.hosts().budgets[key]
-		tracker.SetOnWindowReset(func() {
-			if budget != nil {
-				budget.Reset()
-			}
-			s.WakeArchive()
-		})
+		tracker.SetOnWindowReset(s.windowResetHook(s.hosts().budgets[key]))
+	}
+}
+
+// windowResetHook resets budget when its provider rate window resets and wakes
+// archive work that backed off waiting for that quota.
+func (s *Syncer) windowResetHook(budget *SyncBudget) func() {
+	return func() {
+		if budget != nil {
+			budget.Reset()
+		}
+		s.WakeArchive()
 	}
 }
 

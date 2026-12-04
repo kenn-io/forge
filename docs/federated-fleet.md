@@ -601,14 +601,15 @@ Deploy the hub first, then start the spoke. On startup, the spoke:
    and handing review drafts to the hub.
 3. Activates, like a restart after manual preparation.
 
-Until the spoke activates for the first time, Forge exits with an error if it
-cannot read its secret file, write its config, or reach the hub, and its
-service manager restarts it until all three succeed. After activation, the
+Until the spoke activates for the first time, Forge starts with local work
+available, retries the join in the background when it cannot read its secret
+file, write its config, or reach the hub, and reports the cause in the log and
+the fleet view. After activation, the
 spoke behaves like any enrolled spoke: restarts keep the same enrollment, and a
 hub outage pauses only provider work. If the hub rejects the join or
-preparation finds work it cannot finish, the spoke starts with local execution
-only and logs the reason along with the next step. Fix the cause and restart
-the spoke.
+preparation finds work it cannot finish, the spoke stays on local execution
+only and reports the reason along with the next step in the log and the fleet
+view. Fix the cause and restart the spoke.
 
 If the hub stays unreachable for more than 24 hours after the spoke joins and
 before preparation starts, the hub drops the pending enrollment. Write a new

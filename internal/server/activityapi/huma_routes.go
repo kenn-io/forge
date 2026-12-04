@@ -358,10 +358,20 @@ func (s *Handlers) TriggerSync(
 		if err != nil {
 			return nil, httpapi.Validation("query.only_repo", err.Error())
 		}
+		for _, repo := range repos {
+			if (*s.Syncer).IsProviderHostStarting(repo.Platform, repo.PlatformHost) {
+				return nil, httpapi.ServiceUnavailable(repo.Identity().PlatformHost + " is still starting. Try syncing again in a moment.")
+			}
+		}
 		if !(*s.Syncer).TriggerRunForRepos(context.WithoutCancel(ctx), repos) {
 			return nil, httpapi.ServiceUnavailable("syncer is stopping")
 		}
 		return &triggerSyncOutput{Status: http.StatusAccepted}, nil
+	}
+	if starting := (*s.Syncer).StartingProviderHosts(); len(starting) > 0 {
+		return nil, httpapi.ServiceUnavailable(
+			"Still connecting to " + strings.Join(starting, ", ") + ". Try syncing again in a moment.",
+		)
 	}
 	receipt, accepted := (*s.Syncer).TriggerRunWithPriority(
 		context.WithoutCancel(ctx),

@@ -167,6 +167,15 @@ func (s *Syncer) HostForRepo(owner, name string) string {
 	return s.hostFor(owner, name)
 }
 
+// SetStartupRepos seeds the tracked repository set from stored database rows
+// before HTTP readiness without running archive seeding or lifecycle requeue.
+func (s *Syncer) SetStartupRepos(repos []RepoRef) {
+	s.reposMu.Lock()
+	s.repos = slices.Clone(repos)
+	s.reposMu.Unlock()
+	s.refreshRepoProblemStatus()
+}
+
 // SetRepos atomically replaces the list of repositories to sync.
 func (s *Syncer) SetRepos(repos []RepoRef) {
 	if err := s.SetReposWithContext(WithBackgroundDiscovery(context.Background()), repos, false); err != nil {

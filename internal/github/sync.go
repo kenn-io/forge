@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -103,6 +104,7 @@ type Syncer struct {
 	stopCh                   chan struct{}
 	notificationSyncMu       sync.RWMutex
 	notificationSync         NotificationSyncStatus
+	notificationSyncPending  bool
 	// notificationValidators holds the Last-Modified validator of the last
 	// complete notification pass per user identity; guarded by
 	// notificationSyncMu.
@@ -164,6 +166,10 @@ type Syncer struct {
 	// rows with older timestamps than the feed's top cursor, which the
 	// feed's incremental poll would miss without a full reload nudge.
 	onNotificationSyncComplete func()
+	// onProviderHostOutageChanged fires whenever a configured provider host's
+	// startup or recovery outage state is added, updated, or cleared so
+	// connected clients refresh operation availability even when sync is off.
+	onProviderHostOutageChanged atomic.Pointer[func()]
 	// statusMu serializes status publication and terminal run-slot release so
 	// worker goroutines and later runs cannot deliver out-of-order snapshots.
 	// When both locks are needed, statusMu must be acquired before runMu.
@@ -454,9 +460,9 @@ func (s *Syncer) Start(ctx context.Context) {
 		defer s.wg.Done()
 		defer startCancel()
 		s.seedListETags(startMerged)
-		oldest, retry := s.liveRepoSyncTimes(startMerged)
+		oldest, retry := s.liveRepoSyncTimes(startMerged, nil)
 		s.runMu.Lock()
-		s.startupRepoSyncTimes = oldest
+		s.mergeStartupRepoSyncTimesLocked(oldest)
 		s.runMu.Unlock()
 		if s.AutomaticSyncEnabled() {
 			s.runOnceWithSlot(startMerged, false, nil, nil, retry, false, 0)
@@ -507,8 +513,11 @@ func (s *Syncer) Start(ctx context.Context) {
 }
 
 // liveRepoSyncTimes reads the oldest good completion per credential for tracked
-// live repositories, and collects failed and never-synced repositories.
-func (s *Syncer) liveRepoSyncTimes(ctx context.Context) (map[string]time.Time, []RepoRef) {
+// live repositories (filtered by match when non-nil), and collects failed and
+// never-synced repositories.
+func (s *Syncer) liveRepoSyncTimes(
+	ctx context.Context, match func(RepoRef) bool,
+) (map[string]time.Time, []RepoRef) {
 	if s.db == nil {
 		return nil, nil
 	}
@@ -517,6 +526,9 @@ func (s *Syncer) liveRepoSyncTimes(ctx context.Context) (map[string]time.Time, [
 	now := time.Now().UTC()
 	for _, repo := range s.TrackedRepos() {
 		if repo.Archived {
+			continue
+		}
+		if match != nil && !match(repo) {
 			continue
 		}
 		stored, err := s.db.GetRepoByIdentity(ctx, platformdb.DBRepoIdentity(platformRepoRef(repo)))
@@ -544,6 +556,107 @@ func (s *Syncer) liveRepoSyncTimes(ctx context.Context) (map[string]time.Time, [
 		}
 	}
 	return oldest, retry
+}
+
+func (s *Syncer) mergeStartupRepoSyncTimesLocked(oldest map[string]time.Time) {
+	if len(oldest) == 0 {
+		return
+	}
+	if s.startupRepoSyncTimes == nil {
+		s.startupRepoSyncTimes = make(map[string]time.Time, len(oldest))
+	}
+	for key, last := range oldest {
+		if previous, exists := s.startupRepoSyncTimes[key]; !exists || last.Before(previous) {
+			s.startupRepoSyncTimes[key] = last
+		}
+	}
+}
+
+// OnStartupHostReady restores saved list validators and stages restart sync
+// pacing for a provider host that finished initializing after Start ran,
+// clears its startup gate once pacing is staged, and schedules a
+// cadence-respecting sync pass only when at least one repository on that host
+// is due or needs a startup retry.
+func (s *Syncer) OnStartupHostReady(ctx context.Context, kind platform.Kind, host string) {
+	if !s.SyncEnabled() {
+		s.ClearProviderHostOutage(kind, host)
+		return
+	}
+	if kind == platform.KindGitHub {
+		s.seedListETagsForHost(ctx, host)
+	}
+	matchesHost := func(repo RepoRef) bool {
+		repoKind := repo.Platform
+		if repoKind == "" {
+			repoKind = platform.KindGitHub
+		}
+		repoHost := repo.PlatformHost
+		if repoHost == "" {
+			repoHost = platform.DefaultGitHubHost
+		}
+		return repoKind == kind && strings.EqualFold(repoHost, host)
+	}
+	oldest, retry := s.liveRepoSyncTimes(ctx, matchesHost)
+	now := time.Now().UTC()
+	due := len(retry) > 0
+	if !due {
+		for _, repo := range s.TrackedRepos() {
+			if repo.Archived || !matchesHost(repo) {
+				continue
+			}
+			key, err := s.bucketKeyForRepo(repo, false)
+			if err != nil {
+				continue
+			}
+			last, exists := oldest[key]
+			if !exists || !last.Add(s.interval).After(now) {
+				due = true
+				break
+			}
+		}
+	}
+
+	// Stage completion times for the goroutine owning the sync run slot instead
+	// of touching nextSyncAfter directly, which an active pass reads and writes
+	// without runMu. Clear the host's Starting gate under runMu right after
+	// staging so no overlapping pass can treat this host as due before its
+	// saved completion times apply.
+	s.runMu.Lock()
+	s.mergeStartupRepoSyncTimesLocked(oldest)
+	cleared := s.clearProviderHostOutage(kind, host)
+	if !due || !s.AutomaticSyncEnabled() {
+		s.runMu.Unlock()
+		if cleared {
+			s.notifyProviderHostOutageChanged()
+		}
+		return
+	}
+	if s.running.Load() {
+		// Queue a cadence-respecting follow-up pass when a full sync is already
+		// running so repositories skipped while this host was starting do not
+		// wait until the next periodic tick.
+		s.coalescePendingRunLocked(false, nil, nil)
+		s.pendingRun.startupRetryRepos = appendUniqueRepoRefs(
+			s.pendingRun.startupRetryRepos, retry,
+		)
+		s.runMu.Unlock()
+		if cleared {
+			s.notifyProviderHostOutageChanged()
+		}
+		return
+	}
+	s.running.Store(true)
+	s.exclusiveRun = false
+	s.runMu.Unlock()
+	if cleared {
+		s.notifyProviderHostOutageChanged()
+	}
+
+	// Callers include config reloads holding the reload lock, so hand the
+	// claimed slot to a run Stop cancels and joins instead of syncing inline.
+	if !s.launchClaimedRun(ctx, false, nil, nil, retry, 0) {
+		s.releaseRunSlotWithStatus(nil, 0)
+	}
 }
 
 // Stop signals the background goroutine to exit. Safe to call

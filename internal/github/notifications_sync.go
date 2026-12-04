@@ -89,30 +89,39 @@ func notificationThreadGetterFor(client notificationClient) (notificationThreadG
 }
 
 func (s *Syncer) RunNotificationSync(ctx context.Context) error {
-	if s.notificationSyncDisabled.Load() {
+	if !s.NotificationSyncEnabled() {
 		return nil
 	}
 	if !s.SyncEnabled() {
 		return platform.ErrSyncDisabled
 	}
-	if !s.BeginNotificationSync() {
+	if !s.beginNotificationSync(false) {
 		return nil
 	}
-	err := s.SyncNotifications(ctx)
-	s.FinishNotificationSync(err)
-	// Nudge listeners (the SSE hub) even on a partial error: a run that
-	// errored on one host can still have inserted rows for another, and the
-	// reload it triggers is idempotent.
-	if s.onNotificationSyncComplete != nil {
-		s.onNotificationSyncComplete()
-	}
-	return err
+	return s.runNotificationSyncLoop(ctx)
 }
 
-func (s *Syncer) BeginNotificationSync() bool {
+// TriggerStartupNotificationSync refreshes notifications after a provider host
+// finishes background startup. If a notification sync is already running, it
+// queues one follow-up pass so newly registered hosts are not skipped until
+// the next periodic tick.
+func (s *Syncer) TriggerStartupNotificationSync(ctx context.Context) error {
+	if !s.NotificationSyncEnabled() || !s.AutomaticSyncEnabled() {
+		return nil
+	}
+	if !s.beginNotificationSync(true) {
+		return nil
+	}
+	return s.runNotificationSyncLoop(ctx)
+}
+
+func (s *Syncer) beginNotificationSync(queueIfRunning bool) bool {
 	s.notificationSyncMu.Lock()
 	defer s.notificationSyncMu.Unlock()
 	if s.notificationSync.Running {
+		if queueIfRunning {
+			s.notificationSyncPending = true
+		}
 		return false
 	}
 	s.notificationSync.Running = true
@@ -121,13 +130,34 @@ func (s *Syncer) BeginNotificationSync() bool {
 	return true
 }
 
-func (s *Syncer) FinishNotificationSync(err error) {
-	s.notificationSyncMu.Lock()
-	defer s.notificationSyncMu.Unlock()
-	s.notificationSync.Running = false
-	s.notificationSync.LastFinishedAt = time.Now().UTC()
-	if err != nil {
-		s.notificationSync.LastError = err.Error()
+func (s *Syncer) runNotificationSyncLoop(ctx context.Context) error {
+	for {
+		err := s.SyncNotifications(ctx)
+		s.notificationSyncMu.Lock()
+		rerun := s.notificationSyncPending && ctx.Err() == nil && s.NotificationSyncEnabled() && s.AutomaticSyncEnabled()
+		s.notificationSyncPending = false
+		if rerun {
+			s.notificationSync.LastStartedAt = time.Now().UTC()
+			s.notificationSync.LastError = ""
+			s.notificationSyncMu.Unlock()
+			if s.onNotificationSyncComplete != nil {
+				s.onNotificationSyncComplete()
+			}
+			continue
+		}
+		s.notificationSync.Running = false
+		s.notificationSync.LastFinishedAt = time.Now().UTC()
+		if err != nil {
+			s.notificationSync.LastError = err.Error()
+		}
+		s.notificationSyncMu.Unlock()
+		// Nudge listeners (the SSE hub) even on a partial error: a run that
+		// errored on one host can still have inserted rows for another, and the
+		// reload it triggers is idempotent.
+		if s.onNotificationSyncComplete != nil {
+			s.onNotificationSyncComplete()
+		}
+		return err
 	}
 }
 

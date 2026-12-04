@@ -25,37 +25,40 @@ import (
 // handlers use. The server package builds it in wireHandlers and shares
 // mutable server fields by pointer.
 type Handlers struct {
-	AllowedHostMu             *sync.RWMutex
-	AllowedHosts              *map[string]struct{}
-	BasePath                  *string
-	Bg                        *sync.WaitGroup
-	BgCtx                     context.Context
-	BgMu                      *sync.Mutex
-	BootCfgSnapshot           *configreload.StartupConfigSnapshot
-	Cfg                       **config.Config
-	CfgMu                     *sync.Mutex
-	ConnWG                    *sync.WaitGroup
-	DaemonRequests            *authapi.DaemonRequestPolicy
-	Db                        *dbpkg.DB
-	FleetAPI                  **fleetapi.Handler
-	FleetEnabledAtBoot        *bool
-	HostOpts                  *atomic.Pointer[authapi.HostCheckOptions]
-	Hub                       **syncevents.EventHub
-	HubEvents                 **spokeapi.HubEventLifecycle
-	IssueAPI                  **issueapi.Handler
-	KataAPI                   **kata.Handler
-	PtyOwnerClient            **ptyowner.Client
-	PullAPI                   **pullapi.Handler
-	Runtime                   **localruntime.Manager
-	ShuttingDown              *bool
-	SpokeActivationLease      **spokeapi.HubEventLifecycle
-	TmuxCmd                   *[]string
-	WorkspaceAPI              **workspaceapi.Handler
-	WorkspaceDependentsCancel *context.CancelFunc
-	WorkspaceDependentsCtx    *context.Context
-	WorkspaceDependentsDone   chan struct{}
-	WorkspaceDependentsOnce   *sync.Once
-	WorkspaceDependentsWG     *sync.WaitGroup
-	Workspaces                **workspace.Manager
-	ReconnectStaleEvent       func() syncevents.Event
+	AllowedHostMu              *sync.RWMutex
+	AllowedHosts               *map[string]struct{}
+	BasePath                   *string
+	Bg                         *sync.WaitGroup
+	BgCtx                      context.Context
+	BgMu                       *sync.Mutex
+	BootCfgSnapshot            *configreload.StartupConfigSnapshot
+	Cfg                        **config.Config
+	CfgMu                      *sync.Mutex
+	ConnWG                     *sync.WaitGroup
+	DaemonRequests             *authapi.DaemonRequestPolicy
+	Db                         *dbpkg.DB
+	FleetAPI                   **fleetapi.Handler
+	FleetEnabledAtBoot         *bool
+	HostOpts                   *atomic.Pointer[authapi.HostCheckOptions]
+	Hub                        **syncevents.EventHub
+	HubEvents                  **spokeapi.HubEventLifecycle
+	IssueAPI                   **issueapi.Handler
+	KataAPI                    **kata.Handler
+	PtyOwnerClient             **ptyowner.Client
+	PullAPI                    **pullapi.Handler
+	Runtime                    **localruntime.Manager
+	ShuttingDown               *bool
+	SpokeActivationLease       **spokeapi.HubEventLifecycle
+	SpokeStartup               **spokeapi.HubEventLifecycle
+	TmuxCmd                    *[]string
+	WorkspaceAPI               **workspaceapi.Handler
+	WorkspaceDependentsCancel  *context.CancelFunc
+	WorkspaceDependentsCtx     *context.Context
+	WorkspaceDependentsDone    chan struct{}
+	WorkspaceDependentsMu      *sync.Mutex
+	WorkspaceDependentsOnce    *sync.Once
+	WorkspaceDependentsStopped *bool
+	WorkspaceDependentsWG      *sync.WaitGroup
+	Workspaces                 **workspace.Manager
+	ReconnectStaleEvent        func() syncevents.Event
 }

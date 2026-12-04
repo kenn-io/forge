@@ -88,9 +88,20 @@ func (h *Handler) restoreWorkspaceTerminals(
 		}
 		finished := false
 		if ctx.Err() == nil {
-			unlock := h.workspaceRuntimeLocks.Lock(ws.ID)
-			finished = h.restoreWorkspaceTerminal(ctx, &ws, retainedWorkspaces)
-			unlock()
+			if pendingOnly {
+				// Periodic pending recovery already holds setup admission for
+				// this workspace; re-read the row under the runtime lock so a
+				// deletion cannot be recreated from a stale listing.
+				if unlock, ok := h.workspaceRuntimeLocks.LockContext(ctx, ws.ID); ok {
+					finished = h.restoreCurrentWorkspaceTerminal(ctx, ws.ID, retainedWorkspaces)
+					unlock()
+				}
+			} else {
+				// Startup recovery runs concurrently with live HTTP requests,
+				// so coordinate with workspace setup/deletion and re-read each
+				// workspace under setup admission before ensuring its terminal.
+				finished = h.restoreTerminalAfterServerLoss(ctx, ws.ID, retainedWorkspaces)
+			}
 		}
 		if !finished {
 			unfinished[ws.ID] = true
@@ -146,7 +157,11 @@ func (h *Handler) restoreTerminalsAfterServerLoss(
 // its runtime lock and setup admission, and reports whether the workspace is
 // no longer outstanding.
 func (h *Handler) restoreTerminalAfterServerLoss(ctx context.Context, id string, eligible map[string]bool) bool {
-	defer h.workspaceRuntimeLocks.Lock(id)()
+	unlock, ok := h.workspaceRuntimeLocks.LockContext(ctx, id)
+	if !ok {
+		return false
+	}
+	defer unlock()
 	done, start := h.beginWorkspaceSetup(id)
 	if !start {
 		// Admission without a wait channel means the workspace was
@@ -154,6 +169,10 @@ func (h *Handler) restoreTerminalAfterServerLoss(ctx context.Context, id string,
 		return done == nil
 	}
 	defer h.finishWorkspaceSetup(id, done)
+	return h.restoreCurrentWorkspaceTerminal(ctx, id, eligible)
+}
+
+func (h *Handler) restoreCurrentWorkspaceTerminal(ctx context.Context, id string, eligible map[string]bool) bool {
 	ws, err := h.db.GetWorkspace(ctx, id)
 	switch {
 	case err != nil:

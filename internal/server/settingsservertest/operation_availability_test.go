@@ -1147,6 +1147,10 @@ func TestAPIRepoResponseReportsUnavailableProviderHost(t *testing.T) {
 		reason:  "GitHub on github.com is unavailable: rate limit exceeded",
 		retryAt: "2026-03-04T10:04:00Z",
 	}, {
+		name:   "starting up",
+		outage: ghclient.ProviderHostOutage{Reason: "starting up", Starting: true},
+		reason: "GitHub on github.com is still starting. Try again shortly.",
+	}, {
 		name:   "until restart",
 		outage: ghclient.ProviderHostOutage{Reason: "the provider rejected the credential"},
 		reason: "GitHub on github.com is unavailable: the provider rejected the credential. " +

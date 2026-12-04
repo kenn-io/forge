@@ -132,6 +132,17 @@ func installSettingsTmuxRecorder(t *testing.T) string {
 	return record
 }
 
+// waitForStartupTmuxOptions waits for startup recovery's last tmux option
+// write, the default mouse setting, so commands recorded afterward come from
+// the change under test.
+func waitForStartupTmuxOptions(t *testing.T, record string) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		content, err := os.ReadFile(record)
+		return err == nil && strings.Contains(string(content), " set-option -q -g mouse on\n")
+	}, 5*time.Second, 10*time.Millisecond, "startup recovery did not apply tmux options")
+}
+
 func readSettingsTmuxMouseCommands(t *testing.T, record string) []string {
 	t.Helper()
 	content, err := os.ReadFile(record)
@@ -542,6 +553,7 @@ name = "widget"
 		WorktreeDir:                   t.TempDir(),
 	})
 	waitForConfigWatcher(t, srv, 2*time.Second)
+	waitForStartupTmuxOptions(t, record)
 	stream := streamConfigEvents(t, srv)
 	defer stream.Close()
 	require.NoError(os.WriteFile(record, nil, 0o600))
@@ -587,6 +599,7 @@ name = "widget"
 		HostCheckAllowLoopbackAnyPort: true,
 		WorktreeDir:                   t.TempDir(),
 	})
+	waitForStartupTmuxOptions(t, record)
 	require.NoError(os.WriteFile(record, nil, 0o600))
 
 	srv.cfgMu.Lock()

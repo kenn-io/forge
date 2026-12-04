@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/forge/internal/apiclient/generated"
 	"go.kenn.io/forge/internal/db"
 	ghclient "go.kenn.io/forge/internal/github"
+	"go.kenn.io/forge/internal/stacks"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/platform"
@@ -232,4 +233,138 @@ func TestPullStackReportsMidStackBlockerOnlyForInferredStacks(t *testing.T) {
 		require.NotNil(t, bottom.JSON200.Stack)
 		assert.Nil(t, bottom.JSON200.Stack.MidStackBlocker, "native=%v", native)
 	}
+}
+
+func TestMergeAndDeferMergeReconcileStaleGitHubNativeStackWhenPreferenceDisabled(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	ctx := t.Context()
+	now := time.Date(2026, 7, 24, 12, 0, 0, 0, time.UTC)
+
+	ref := platform.RepoRef{
+		Platform:      platform.KindGitHub,
+		Host:          "github.com",
+		Owner:         "acme",
+		Name:          "widget",
+		RepoPath:      "acme/widget",
+		Key:           platform.RepositoryIDKey(9001),
+		DefaultBranch: "main",
+	}
+	provider := &deferredMergeTestProvider{
+		ref: ref,
+		mergeRequests: []platform.MergeRequest{
+			{
+				Repo: ref, PlatformID: 7010, Number: 10, State: "open",
+				HeadBranch: "feat/base", BaseBranch: "main",
+				HeadSHA: "sha10", BaseSHA: "sha-main",
+				CIStatus: "success",
+			},
+			{
+				Repo: ref, PlatformID: 7011, Number: 11, State: "open",
+				HeadBranch: "feat/tip", BaseBranch: "feat/base",
+				HeadSHA: "sha11", BaseSHA: "sha10",
+				CIStatus: "in_progress",
+			},
+		},
+		ciChecks: map[string][]platform.CICheck{
+			"sha11": {{App: "GitHub", Name: "ci", Status: "in_progress"}},
+		},
+		mergeCh: make(chan deferredMergeTestMergeCall, 1),
+	}
+	registry, err := platform.NewRegistry(provider)
+	require.NoError(err)
+
+	database := dbtest.Open(t)
+	repoID, err := reposeed.Seed(ctx, database, platformdb.DBRepoIdentity(ref))
+	require.NoError(err)
+	require.NoError(database.UpdateRepoProviderObservation(ctx, repoID, db.RepoProviderMetadata{
+		CloneURL:      "https://github.com/acme/widget.git",
+		DefaultBranch: "main",
+	}, nil, nil))
+	require.NoError(database.UpdateRepoViewerCanMerge(ctx, repoID, true))
+	seedPR := func(number int, head, base, headSHA, baseSHA, ciStatus, ciJSON string) {
+		_, upsertErr := database.UpsertMergeRequest(ctx, &db.MergeRequest{
+			RepoID: repoID, PlatformID: int64(7000 + number), Number: number,
+			State: db.MergeRequestStateOpen, Title: head, Author: "alice",
+			HeadBranch: head, BaseBranch: base,
+			HeadRepoCloneURL: "https://github.com/acme/widget.git",
+			PlatformHeadSHA:  headSHA, PlatformBaseSHA: baseSHA,
+			CIStatus: ciStatus, CIChecksJSON: ciJSON,
+			CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
+		})
+		require.NoError(upsertErr)
+	}
+	seedPR(10, "feat/base", "main", "sha10", "sha-main", "success", "[]")
+	seedPR(11, "feat/tip", "feat/base", "sha11", "sha10", "pending", `[{"app":"GitHub","name":"ci","status":"in_progress"}]`)
+
+	seedStaleNativeStack := func() {
+		require.NoError(database.ReplaceGitHubNativeStack(ctx, db.GitHubNativeStack{
+			RepoID: repoID, GitHubID: 9001, Number: 42, Size: 2,
+			BaseRef: "main", IsOpen: true, GitHubCreatedAt: now,
+			ContentFingerprint: "native", LastObservedAt: now,
+			Members: []db.GitHubNativeStackMember{
+				{Position: 1, PullRequestNumber: 11, State: "open", HeadRef: "feat/tip", HeadSHA: "sha11"},
+				{Position: 2, PullRequestNumber: 10, State: "open", HeadRef: "feat/base", HeadSHA: "sha10"},
+			},
+		}))
+		require.NoError(stacks.RunDetectionWithNativeStacks(ctx, database, repoID, []int{42}))
+		stackBefore, _, getErr := database.GetStackForPRByRepoID(ctx, repoID, 11)
+		require.NoError(getErr)
+		require.NotNil(stackBefore)
+		require.True(stackBefore.Native, "fixture must start with a stale native stack projection")
+	}
+
+	syncer := ghclient.NewSyncerWithRegistry(
+		registry, database, nil,
+		[]ghclient.RepoRef{{Platform: platform.KindGitHub, PlatformHost: "github.com", Owner: "acme", Name: "widget"}},
+		time.Minute, nil,
+		map[string]*ghclient.SyncBudget{
+			ghclient.RateBucketKey("github", "github.com", "rest"): ghclient.NewSyncBudget(100),
+		},
+	)
+	t.Cleanup(syncer.Stop)
+	// Boot preference has native stacks disabled, while background stack
+	// restoration has not yet reconciled this repository.
+	syncer.SetPreferGitHubNativeStacks(false)
+
+	_, client := newDeferredMergeHTTPFixture(t, database, syncer, now, 0)
+
+	// 1. Immediate merge must reconcile to branch-derived stacks and reject #11.
+	seedStaleNativeStack()
+	mergeResp, err := client.HTTP.MergePullOnHostWithResponse(ctx, &generated.MergePullOnHostRequestOptions{
+		PathParams: &generated.MergePullOnHostPath{
+			PlatformHost: "github.com", Provider: "github", Owner: "acme", Name: "widget", Number: int64(11),
+		},
+		Body: &generated.MergePRInputBody{
+			Method:          "squash",
+			ExpectedHeadSha: new("sha11"),
+		},
+	})
+	require.Error(err)
+	require.NotNil(mergeResp)
+	require.Equal(http.StatusConflict, mergeResp.StatusCode, string(mergeResp.Body))
+	assert.Contains(string(mergeResp.Body), `"reason":"mid_stack_merge_disallowed"`)
+	assert.Contains(string(mergeResp.Body), `"blocking_number":10`)
+	select {
+	case call := <-provider.mergeCh:
+		require.Failf("unexpected merge", "merge call: %+v", call)
+	default:
+	}
+
+	// 2. Deferred merge must also reconcile a stale native stack and reject #11.
+	seedStaleNativeStack()
+	deferResp, err := client.HTTP.DeferMergePullOnHostWithResponse(ctx, &generated.DeferMergePullOnHostRequestOptions{
+		PathParams: &generated.DeferMergePullOnHostPath{
+			PlatformHost: "github.com", Provider: "github", Owner: "acme", Name: "widget", Number: int64(11),
+		},
+		Body: &generated.MergePRInputBody{
+			Method:          "squash",
+			ExpectedHeadSha: new("sha11"),
+		},
+	})
+	require.Error(err)
+	require.NotNil(deferResp)
+	require.Equal(http.StatusConflict, deferResp.StatusCode, string(deferResp.Body))
+	assert.Contains(string(deferResp.Body), `"reason":"mid_stack_merge_disallowed"`)
+	assert.Contains(string(deferResp.Body), `"blocking_number":10`)
 }

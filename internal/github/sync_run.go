@@ -549,6 +549,15 @@ func (s *Syncer) runOnceWithSlot(
 		}
 	}
 	s.startupRepoSyncTimes = nil
+	// Snapshot hosts still starting when this pass applies startupRepoSyncTimes
+	// so a host that finishes initializing mid-pass stays deferred until the
+	// follow-up pass applies its staged restart pacing.
+	startingAtPassStart := make(map[ProviderHostKey]bool)
+	for key, outage := range s.hosts().outages {
+		if outage.Starting {
+			startingAtPassStart[key] = true
+		}
+	}
 	s.runMu.Unlock()
 	startedAt := time.Now()
 	var terminalStatus *SyncStatus
@@ -665,6 +674,21 @@ func (s *Syncer) runOnceWithSlot(
 		selectRepos(repos, bypassRepos), nil, true,
 	)
 	ctx = withDrainTimeouts(ctx)
+	hostStarting := func(r RepoRef) bool {
+		return startingAtPassStart[NewProviderHostKey(r.Platform, r.PlatformHost)] ||
+			s.IsProviderHostStarting(r.Platform, r.PlatformHost)
+	}
+	// Archived repositories on a host still starting must not reach the
+	// provider before its saved pacing is staged. They stay in the pass so
+	// dispatch skips them and keeps their bucket's cadence untouched.
+	var startingArchived []RepoRef
+	repos = slices.DeleteFunc(repos, func(r RepoRef) bool {
+		if r.Archived && hostStarting(r) {
+			startingArchived = append(startingArchived, r)
+			return true
+		}
+		return false
+	})
 	repos = s.reconcileArchivedRepos(
 		ctx,
 		repos,
@@ -672,6 +696,7 @@ func (s *Syncer) runOnceWithSlot(
 		bypassRepos,
 		archivedBypassEligibility,
 	)
+	repos = append(repos, startingArchived...)
 	repos = prioritizeRepos(repos, priorityRepos)
 
 	total := len(repos)
@@ -740,8 +765,18 @@ func (s *Syncer) runOnceWithSlot(
 	}
 
 	var deferred []repoWork
+	startingSkippedBuckets := make(map[string]bool)
 dispatch:
 	for i, r := range repos {
+		if hostStarting(r) {
+			if bucket, err := s.bucketKeyForRepo(r, false); err == nil {
+				startingSkippedBuckets[bucket] = true
+			}
+			results[i].Error = "skipped: provider host starting up"
+			done := completed.Add(1)
+			s.publishMonotonicProgress(state, done)
+			continue
+		}
 		bucket, err := s.bucketKeyForRepo(r, false)
 		if err != nil {
 			s.recordRunError(state, r, err, err.Error())
@@ -884,6 +919,9 @@ dispatch:
 		// buckets present in both maps.
 		advance := maps.Clone(archivedEligibility)
 		maps.Copy(advance, cadenceEligibleBuckets)
+		for bucket := range startingSkippedBuckets {
+			delete(advance, bucket)
+		}
 		s.advanceNextSync(advance, s.nextSyncAfter, s.interval, startedAt)
 	}
 

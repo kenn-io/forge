@@ -1,6 +1,7 @@
 package db
 
 import (
+	"database/sql"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -117,4 +118,37 @@ func TestProviderStateHandoffAcceptsReviewCommentWithoutCommitSHA(t *testing.T) 
 
 	_, err := payload.Record()
 	require.NoError(t, err)
+}
+
+func TestProviderStateHandoffUsesSingleReadConnection(t *testing.T) {
+	t.Parallel()
+
+	require := require.New(t)
+	assert := assert.New(t)
+	database := openTestDB(t)
+	seedProviderStateTargetForTest(t, database)
+	review := providerReviewDraftForTest("portable draft")
+	_, err := database.ImportProviderReviewDraft(t.Context(), review)
+	require.NoError(err)
+
+	// Hold every read pool slot except one, matching the pool pressure created
+	// while background Optimize reserves read connections.
+	held := make([]*sql.Conn, 0, readPoolSize-1)
+	for range readPoolSize - 1 {
+		conn, err := database.ro.Conn(t.Context())
+		require.NoError(err)
+		held = append(held, conn)
+	}
+	defer func() {
+		for _, conn := range held {
+			_ = conn.Close()
+		}
+	}()
+
+	records, err := database.ListProviderStateForHandoff(t.Context())
+	require.NoError(err)
+	require.Len(records, 1)
+	require.NotNil(records[0].ReviewDraft)
+	assert.Equal(review.Body, records[0].ReviewDraft.Body)
+	assert.Equal(review.Comments, records[0].ReviewDraft.Comments)
 }

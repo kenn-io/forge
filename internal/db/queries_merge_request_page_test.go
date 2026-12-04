@@ -641,10 +641,8 @@ func TestListItemsByNumbersQueryPlan(t *testing.T) { //nolint:tparallel // subte
 		insertTestMR(t, d, repo, number, "pull", baseTime().Add(time.Duration(number)*time.Minute))
 		insertTestIssue(t, d, repo, number, "issue", baseTime().Add(time.Duration(number)*time.Minute))
 	}
-	var stats int
-	err := d.ReadDB().QueryRowContext(t.Context(), "SELECT COUNT(*) FROM sqlite_stat1 WHERE tbl IN ('forge_merge_requests', 'forge_issues')").Scan(&stats)
-	require.NoError(t, err)
-	require.Zero(t, stats)
+	require.Zero(t, plannerStatisticsRows(t, d, "forge_merge_requests"))
+	require.Zero(t, plannerStatisticsRows(t, d, "forge_issues"))
 	filters := []RepoFilter{{Platform: "github", PlatformHost: "github.com", RepoPath: "acme/large"}}
 	numbers := []int64{1, 2}
 	t.Run("pulls", func(t *testing.T) {

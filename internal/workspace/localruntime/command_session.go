@@ -289,17 +289,19 @@ func (m *Manager) commandSessionLaunch(
 		os.Environ(), command, stripEnvVars, spec.Env,
 	)
 	prepared, err := tmuxLauncher{
-		EnvironmentDir:  m.tmuxEnvironmentDir,
-		TmuxCommand:     tmuxCommand,
-		Session:         tmuxSession,
-		CWD:             spec.CWD,
-		Pane:            paneEnv,
-		OwnerMarker:     m.tmuxOwnerMarker,
-		LaunchID:        launchID,
-		HideStatus:      m.currentHideTmuxStatus(),
-		TmuxMouse:       m.currentTmuxMouse(),
-		Graphics:        m.currentTmuxGraphics(),
-		ConfigureServer: configureServer,
+		EnvironmentDir:   m.tmuxEnvironmentDir,
+		TmuxCommand:      tmuxCommand,
+		Session:          tmuxSession,
+		CWD:              spec.CWD,
+		Pane:             paneEnv,
+		OwnerMarker:      m.tmuxOwnerMarker,
+		LaunchID:         launchID,
+		HideStatus:       m.currentHideTmuxStatus(),
+		CurrentTmuxMouse: m.currentTmuxMouse,
+		CurrentGraphics:  m.currentTmuxGraphics,
+		OptionsMu:        m.tmuxOptionsMu,
+		ConfigureServer:  configureServer,
+		OnBeforeCreate:   m.onBeforeCreateTmuxSession,
 	}.prepare(ctx)
 	if err != nil {
 		return launchCommand{}, err

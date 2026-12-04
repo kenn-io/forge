@@ -231,11 +231,13 @@ type Server struct {
 	pullLifecycle          streamapi.PullLifecycle
 	workspaceAPI           *workspaceapi.Handler
 	providerSource         *spokeapi.HubProviderSource
-	providerProxy          *routepolicy.ProviderProxy
+	providerProxy          atomic.Pointer[routepolicy.ProviderProxy]
+	federationSpokeActive  atomic.Bool
 	hubEvents              *spokeapi.HubEventLifecycle
 	// tunnels holds the hub's end of each spoke's tunnel; spokes leave it empty.
 	tunnels              *fleettunnel.Registry
 	spokeActivationLease *spokeapi.HubEventLifecycle
+	spokeStartup         *spokeapi.HubEventLifecycle
 	providerRouteSpoke   bool
 	providerWriteGate    *providerplane.ProviderWriteGate
 	// providerDescriptorBeforeSnapshotForTest marks descriptor admission before
@@ -296,14 +298,16 @@ type Server struct {
 	// workspaceDependents tracks Fleet and repository-browser loops started
 	// after Workspace. Root shutdown drains this group before stopping the
 	// Workspace domain they consume.
-	workspaceDependentsCtx    context.Context
-	workspaceDependentsCancel context.CancelFunc
-	workspaceDependentsWG     sync.WaitGroup
-	workspaceDependentsDone   chan struct{}
-	workspaceDependentsOnce   sync.Once
-	workspaceLifecycleCtx     context.Context
-	workspaceLifecycleCancel  context.CancelFunc
-	workspaceDependencyStop   *streamapi.WorkspaceDependencyShutdown
+	workspaceDependentsMu      sync.Mutex
+	workspaceDependentsStopped bool
+	workspaceDependentsCtx     context.Context
+	workspaceDependentsCancel  context.CancelFunc
+	workspaceDependentsWG      sync.WaitGroup
+	workspaceDependentsDone    chan struct{}
+	workspaceDependentsOnce    sync.Once
+	workspaceLifecycleCtx      context.Context
+	workspaceLifecycleCancel   context.CancelFunc
+	workspaceDependencyStop    *streamapi.WorkspaceDependencyShutdown
 
 	// Handlers for the packages split out of this one; see wireHandlers.
 	activityapi     *activityapi.Handlers
@@ -608,59 +612,14 @@ func newServer(
 		}
 		s.providerWriteGate = providerplane.NewProviderWriteGate(database, restoreDurableState)
 	}
+	s.federationSpokeActive.Store(options.FederationSpokeActive)
 	if cfg != nil && cfg.Fleet.RoleOrDefault() == config.FleetRoleSpoke {
 		s.providerRouteSpoke = true
 		s.providerSource = &spokeapi.HubProviderSource{
 			Db: database, Clones: clones, Enabled: s.streamapi.FederationEnabled,
 		}
-		if options.FederationSpokeActive &&
-			options.MaintainFederationSpokeActivation != nil {
-			s.spokeActivationLease = syncevents.NewHubEventLifecycleStoppingOnCleanReturn(
-				cfg.Fleet.Enabled, options.MaintainFederationSpokeActivation,
-			)
-		}
-		if options.FederationSpokeActive && cfg.Fleet.Hub != nil {
-			client, err := providerplane.NewClient(providerplane.Options{
-				LocalNodeID: options.FederationSpokeID,
-				Hub: providerplane.Hub{
-					NodeID:  cfg.Fleet.Hub.NodeID,
-					BaseURL: cfg.Fleet.Hub.BaseURL,
-				},
-				Credentials: options.FederationCredentials,
-				HTTPClient:  options.FederationHTTPClient,
-			})
-			if err != nil {
-				slog.Error("configure hub provider client", "err", err)
-			} else {
-				s.providerSource.Client = client
-				s.providerProxy = routepolicy.NewProviderProxy(client, s.streamCtx)
-				events, eventsErr := providerplane.NewEventClient(providerplane.EventClientOptions{
-					Client:              client,
-					OnEvent:             s.syncevents.ReceiveHubEvent,
-					OnResync:            s.syncevents.ResynchronizeHubProviderState,
-					OnConnectionChanged: s.syncevents.BroadcastHubConnection,
-				})
-				tunnel, tunnelErr := s.newHubTunnelClient(*cfg.Fleet.Hub, options)
-				if tunnelErr != nil {
-					slog.Error("configure fleet tunnel", "err", tunnelErr)
-				}
-				if eventsErr != nil {
-					slog.Error("configure hub event client", "err", eventsErr)
-				} else {
-					// The tunnel shares the event stream's lifecycle: both follow
-					// fleet.enabled and stop together at shutdown.
-					s.hubEvents = syncevents.NewHubEventLifecycle(
-						cfg.Fleet.Enabled, func(ctx context.Context) {
-							var connections sync.WaitGroup
-							connections.Go(func() { events.Run(ctx) })
-							if tunnel != nil {
-								connections.Go(func() { tunnel.Run(ctx) })
-							}
-							connections.Wait()
-						},
-					)
-				}
-			}
+		if options.FederationSpokeActive {
+			s.configureActiveFederationSpokeLocked(cfg.Fleet.Hub, cfg.Fleet.Enabled)
 		}
 		if s.hubEvents == nil || !cfg.Fleet.Enabled {
 			s.syncevents.BroadcastHubConnection(false)
@@ -901,15 +860,6 @@ func newServer(
 		if clones != nil {
 			s.workspaces.SetClones(clones)
 		}
-		if tmuxAvailable {
-			cleanupCtx, cleanupCancel := context.WithTimeout(
-				context.Background(), streamapi.StartupTmuxCleanupTimeout,
-			)
-			if err := s.workspaces.ReapOrphanTmuxSessions(cleanupCtx); err != nil {
-				slog.Warn("reap orphan tmux sessions", "err", err)
-			}
-			cleanupCancel()
-		}
 		var agents []config.Agent
 		if cfg != nil {
 			agents = cfg.Agents
@@ -947,6 +897,8 @@ func newServer(
 			),
 			TmuxCommand:                    tmuxCmd,
 			TmuxOwnerMarker:                s.workspaces.TmuxOwnerMarker(),
+			OnBeforeCreateTmuxSession:      s.workspaces.MarkTmuxSessionCreated,
+			TmuxOptionsMu:                  s.workspaces.TmuxOptionsMutex(),
 			WrapAgentSessionsInTmux:        cfg.TmuxAgentSessionsEnabled(),
 			HideTmuxStatus:                 hideTmuxStatus,
 			TmuxGraphics:                   terminalGraphics,
@@ -969,7 +921,7 @@ func newServer(
 		providerWorkspaceAutomation = s.providerSource
 		mergeRequestWorktreeSource = s.providerSource
 		workspaceTargetSource = s.providerSource
-		if s.providerSource.Client != nil {
+		if s.providerSource.HasClient() {
 			resolveRepository = s.providerSource.ResolveRepositoryRoute
 		}
 	}
@@ -1145,23 +1097,8 @@ func newServer(
 			}
 		},
 	)
-	if s.workspaces != nil {
-		if err := s.workspaces.ApplyTmuxGraphics(context.Background()); err != nil {
-			slog.Warn("apply startup tmux graphics setting", "err", err)
-		}
-		if err := s.workspaces.ApplyTmuxClipboard(context.Background()); err != nil {
-			slog.Warn("apply startup tmux clipboard setting", "err", err)
-		}
-		if err := s.workspaces.ApplyTmuxMouse(context.Background()); err != nil {
-			slog.Warn("apply startup tmux mouse setting", "err", err)
-		}
-	}
-	recoveryCtx, cancelRecovery := context.WithTimeout(s.workspaceLifecycleCtx, 30*time.Second)
-	s.repoapi.PruneUnconfiguredGitHubTeamCache(recoveryCtx)
-	if err := s.workspaceAPI.RestoreRuntimeSessions(recoveryCtx); err != nil {
-		slog.Warn("restore runtime tmux sessions", "err", err)
-	}
-	cancelRecovery()
+	s.streamapi.RunBackground(s.repoapi.PruneUnconfiguredGitHubTeamCache)
+	s.workspaceAPI.StartStartupRecovery(tmuxAvailable, streamapi.StartupTmuxCleanupTimeout)
 	s.workspaceAPI.Start(s.workspaceLifecycleCtx, options.DisableWorkspaceBackgroundMonitors)
 	s.fleetAPI.Start(
 		s.workspaceLifecycleCtx,
@@ -1175,13 +1112,16 @@ func newServer(
 		s.streamapi.RunWorkspaceDependent(s.spokeActivationLease.Run)
 	}
 	if clones != nil && !options.ExecutionWorker {
-		clones.RemoveOldRepoBrowserCaches()
-		// Seed even when background refresh is disabled: startup also adopts
-		// safe pre-stable-ID clone paths so cached reads survive an upgrade.
-		s.repoBrowserAPI.SeedRefreshRepos(context.Background())
-		if !options.DisableWorkspaceBackgroundMonitors {
-			s.streamapi.RunWorkspaceDependent(s.repoBrowserAPI.RunRefreshLoop)
-		}
+		runRefreshLoop := !options.DisableWorkspaceBackgroundMonitors
+		s.streamapi.RunWorkspaceDependent(func(ctx context.Context) {
+			clones.RemoveOldRepoBrowserCachesContext(ctx)
+			// Seed even when background refresh is disabled: startup also adopts
+			// safe pre-stable-ID clone paths so cached reads survive an upgrade.
+			s.repoBrowserAPI.SeedRefreshRepos(ctx)
+			if runRefreshLoop {
+				s.repoBrowserAPI.RunRefreshLoop(ctx)
+			}
+		})
 	}
 
 	// The syncer's native-stack preference is the transition authority for
@@ -1198,7 +1138,9 @@ func newServer(
 			// exited before reconciling. Stored native ordering would otherwise
 			// keep driving the merge safeguard until each repository next synced,
 			// and forever for repositories no longer tracked.
-			s.syncevents.RestoreBranchDerivedStackProjections()
+			s.streamapi.RunBackground(func(context.Context) {
+				s.syncevents.RestoreBranchDerivedStackProjections()
+			})
 		}
 	}
 
@@ -1282,12 +1224,224 @@ func newServer(
 }
 
 // ReconcileDeclaredSpokes applies fleet.declared_spokes to the hub's
-// enrollments. Config reloads run it; the daemon also runs it at startup
-// because the list may have changed while the daemon was stopped.
+// enrollments. Config reloads run it; startup splits the local revocation from
+// background outbound spoke notifications so HTTP readiness never waits on peer
+// HTTP timeouts.
 func (s *Server) ReconcileDeclaredSpokes(ctx context.Context) {
 	if err := s.fleetAPI.ReconcileDeclaredSpokes(ctx); err != nil {
 		slog.Warn("reconcile declared fleet spokes", "err", err)
 	}
+}
+
+// ReconcileDeclaredSpokesLocal applies all local declared-spoke enrollment and
+// membership changes without making outbound HTTP calls, returning any revoked
+// spokes that should be notified asynchronously.
+func (s *Server) ReconcileDeclaredSpokesLocal(ctx context.Context) []fleetapi.RevokedSpokeNotice {
+	notices, err := s.fleetAPI.ReconcileDeclaredSpokesLocal(ctx)
+	if err != nil {
+		slog.Warn("reconcile declared fleet spokes", "err", err)
+	}
+	return notices
+}
+
+// NotifyRevokedDeclaredSpokes sends best-effort revocation notifications for
+// spokes already revoked locally by ReconcileDeclaredSpokesLocal.
+func (s *Server) NotifyRevokedDeclaredSpokes(ctx context.Context, notices []fleetapi.RevokedSpokeNotice) {
+	s.fleetAPI.NotifyRevokedDeclaredSpokes(ctx, notices)
+}
+
+// PersistFederationHubBinding updates the live server's Fleet.Hub binding and
+// saves config.toml under configReloadMu and cfgMu so a delayed background
+// spoke join never overwrites later settings changes or triggers a spurious
+// restart_required reload event.
+func (s *Server) PersistFederationHubBinding(_ context.Context, binding config.FleetHub) error {
+	if s.cfgPath == "" || s.cfg == nil {
+		return errors.New("server config is unavailable")
+	}
+	s.configReloadMu.Lock()
+	defer s.configReloadMu.Unlock()
+	s.cfgMu.Lock()
+	defer s.cfgMu.Unlock()
+
+	var previousHub *config.FleetHub
+	if s.cfg.Fleet.Hub != nil {
+		copyHub := *s.cfg.Fleet.Hub
+		previousHub = &copyHub
+	}
+	nextHub := binding
+	s.cfg.Fleet.Hub = &nextHub
+	if err := s.cfg.Save(s.cfgPath); err != nil {
+		s.cfg.Fleet.Hub = previousHub
+		return err
+	}
+	s.bootCfgSnapshot.SetHub(nextHub.NodeID, nextHub.BaseURL)
+	return nil
+}
+
+// StartFederationSpokeStartup runs background spoke enrollment and activation
+// under a lifecycle tied to live fleet.enabled changes so disabling federation
+// cancels in-flight retries and re-enabling resumes them.
+func (s *Server) StartFederationSpokeStartup(run func(context.Context)) {
+	if !s.providerRouteSpoke || run == nil {
+		return
+	}
+	s.cfgMu.Lock()
+	if s.federationSpokeActive.Load() {
+		s.cfgMu.Unlock()
+		return
+	}
+	previous := s.spokeStartup
+	enabled := s.streamapi.ActiveFleetConfigSnapshotLocked().Fleet.Enabled
+	lifecycle := syncevents.NewHubEventLifecycleStoppingOnCleanReturn(enabled, run)
+	s.spokeStartup = lifecycle
+	s.cfgMu.Unlock()
+	if previous != nil {
+		previous.SetEnabled(false)
+	}
+	s.streamapi.RunWorkspaceDependent(lifecycle.Run)
+}
+
+// ActivateFederationSpoke transitions a spoke that booted in local-only mode to
+// active hub connectivity once background enrollment/activation succeeds.
+func (s *Server) ActivateFederationSpoke(hub config.FleetHub) {
+	if !s.providerRouteSpoke || s.providerSource == nil {
+		return
+	}
+	s.cfgMu.Lock()
+	if s.federationSpokeActive.Load() {
+		s.cfgMu.Unlock()
+		return
+	}
+	fleetEnabled := s.streamapi.ActiveFleetConfigSnapshotLocked().Fleet.Enabled
+	if !fleetEnabled {
+		s.cfgMu.Unlock()
+		return
+	}
+	hubCopy := hub
+	if s.cfg != nil {
+		if s.cfg.Fleet.Hub == nil {
+			s.cfg.Fleet.Hub = &hubCopy
+		} else {
+			if hubCopy.NodeID != "" {
+				s.cfg.Fleet.Hub.NodeID = hubCopy.NodeID
+			}
+			if hubCopy.Name != "" {
+				s.cfg.Fleet.Hub.Name = hubCopy.Name
+			}
+			if hubCopy.BaseURL != "" {
+				s.cfg.Fleet.Hub.BaseURL = hubCopy.BaseURL
+			}
+		}
+		hubCopy = *s.cfg.Fleet.Hub
+	}
+	s.bootCfgSnapshot.SetHub(hubCopy.NodeID, hubCopy.BaseURL)
+	s.configureActiveFederationSpokeLocked(&hubCopy, fleetEnabled)
+	if s.providerSource != nil && s.providerSource.HasClient() && s.workspaceAPI != nil {
+		s.workspaceAPI.SetResolveRepository(s.providerSource.ResolveRepositoryRoute)
+	}
+	s.federationSpokeActive.Store(true)
+	s.spokeStartup = nil
+	s.fleetAPI.SetFederationStatus(true, "")
+	s.streamapi.ApplyFleetConfigLocked()
+	lease := s.spokeActivationLease
+	events := s.hubEvents
+	s.cfgMu.Unlock()
+
+	if lease != nil {
+		s.streamapi.RunWorkspaceDependent(lease.Run)
+	}
+	if events != nil {
+		s.streamapi.RunWorkspaceDependent(events.Run)
+	}
+}
+
+// DeactivateFederationSpoke transitions an active spoke back to local-only
+// execution when lease renewal detects revocation or suspension, clearing live
+// hub routing and allowing a declared spoke to re-enroll in the same run.
+func (s *Server) DeactivateFederationSpoke(reason string) {
+	if !s.providerRouteSpoke {
+		return
+	}
+	s.cfgMu.Lock()
+	s.federationSpokeActive.Store(false)
+	s.providerProxy.Store(nil)
+	if s.providerSource != nil {
+		s.providerSource.SetClient(nil)
+	}
+	if s.workspaceAPI != nil {
+		s.workspaceAPI.SetResolveRepository(nil)
+	}
+	s.fleetAPI.SetFederationStatus(false, reason)
+	lease := s.spokeActivationLease
+	events := s.hubEvents
+	s.spokeActivationLease = nil
+	s.hubEvents = nil
+	s.cfgMu.Unlock()
+
+	if lease != nil {
+		lease.SetEnabled(false)
+	}
+	if events != nil {
+		events.SetEnabled(false)
+	}
+}
+
+// SetFederationSpokeUnavailable updates the fleet unavailable reason shown for
+// a spoke whose background enrollment or activation ended without activating.
+func (s *Server) SetFederationSpokeUnavailable(reason string) {
+	s.fleetAPI.SetFederationStatus(false, reason)
+}
+
+func (s *Server) configureActiveFederationSpokeLocked(hub *config.FleetHub, fleetEnabled bool) {
+	if s.options.MaintainFederationSpokeActivation != nil && s.spokeActivationLease == nil {
+		s.spokeActivationLease = syncevents.NewHubEventLifecycleStoppingOnCleanReturn(
+			fleetEnabled, s.options.MaintainFederationSpokeActivation,
+		)
+	}
+	if hub == nil {
+		return
+	}
+	client, err := providerplane.NewClient(providerplane.Options{
+		LocalNodeID: s.options.FederationSpokeID,
+		Hub: providerplane.Hub{
+			NodeID:  hub.NodeID,
+			BaseURL: hub.BaseURL,
+		},
+		Credentials: s.options.FederationCredentials,
+		HTTPClient:  s.options.FederationHTTPClient,
+	})
+	if err != nil {
+		slog.Error("configure hub provider client", "err", err)
+		return
+	}
+	s.providerSource.SetClient(client)
+	s.providerProxy.Store(routepolicy.NewProviderProxy(client, s.streamCtx))
+	events, eventsErr := providerplane.NewEventClient(providerplane.EventClientOptions{
+		Client:              client,
+		OnEvent:             s.syncevents.ReceiveHubEvent,
+		OnResync:            s.syncevents.ResynchronizeHubProviderState,
+		OnConnectionChanged: s.syncevents.BroadcastHubConnection,
+	})
+	tunnel, tunnelErr := s.newHubTunnelClient(*hub, s.options)
+	if tunnelErr != nil {
+		slog.Error("configure fleet tunnel", "err", tunnelErr)
+	}
+	if eventsErr != nil {
+		slog.Error("configure hub event client", "err", eventsErr)
+		return
+	}
+	// The tunnel shares the event stream's lifecycle: both follow
+	// fleet.enabled and stop together at shutdown.
+	s.hubEvents = syncevents.NewHubEventLifecycle(
+		fleetEnabled, func(ctx context.Context) {
+			var connections sync.WaitGroup
+			connections.Go(func() { events.Run(ctx) })
+			if tunnel != nil {
+				connections.Go(func() { tunnel.Run(ctx) })
+			}
+			connections.Wait()
+		},
+	)
 }
 
 func preferPtyOwnerForWorkspaces(
@@ -1495,7 +1649,8 @@ func (s *Server) serveProviderRoute(w http.ResponseWriter, r *http.Request) bool
 	if !ok || rule.Owner != routepolicy.ProviderHubOnly {
 		return false
 	}
-	if !s.streamapi.FederationEnabled() || s.providerProxy == nil {
+	proxy := s.providerProxy.Load()
+	if !s.streamapi.FederationEnabled() || proxy == nil {
 		routepolicy.WriteProblemResponse(w, httpapi.HubUnavailable(
 			"provider data is unavailable because the federation hub cannot be reached",
 		))
@@ -1510,7 +1665,7 @@ func (s *Server) serveProviderRoute(w http.ResponseWriter, r *http.Request) bool
 	}
 	requestURL.RawPath = canonicalPath
 	request.URL = &requestURL
-	s.providerProxy.ServeHTTP(w, request, rule)
+	proxy.ServeHTTP(w, request, rule)
 	return true
 }
 

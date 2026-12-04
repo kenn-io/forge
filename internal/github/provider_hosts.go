@@ -3,6 +3,7 @@ package github
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,19 +22,22 @@ type providerHostState struct {
 	fetchers             map[string]*GraphQLFetcher
 	routers              map[string]*HostRouter
 	ratePrincipalLabels  map[string]string
-	outages              map[providerHostKey]ProviderHostOutage
+	outages              map[ProviderHostKey]ProviderHostOutage
 }
 
-type providerHostKey struct {
+// ProviderHostKey canonically identifies a provider kind and host for outage
+// and startup-discovery tracking.
+type ProviderHostKey struct {
 	platform platform.Kind
 	host     string
 }
 
-func newProviderHostKey(kind platform.Kind, host string) providerHostKey {
+// NewProviderHostKey normalizes kind and host into a comparable ProviderHostKey.
+func NewProviderHostKey(kind platform.Kind, host string) ProviderHostKey {
 	if kind == "" {
 		kind = platform.KindGitHub
 	}
-	return providerHostKey{platform: kind, host: canonicalRepoHost(strings.TrimSpace(host))}
+	return ProviderHostKey{platform: kind, host: canonicalRepoHost(strings.TrimSpace(host))}
 }
 
 // ProviderHostOutage describes a configured provider host that is not
@@ -45,6 +49,10 @@ type ProviderHostOutage struct {
 	// RetryAt is when the next start attempt runs. It is zero when the
 	// failure cannot clear on its own and no attempt is scheduled.
 	RetryAt time.Time
+	// Starting reports that the host's initial background startup probe has
+	// not settled yet. Scheduled sync passes skip repositories on starting
+	// hosts without recording sync errors.
+	Starting bool
 }
 
 var emptyProviderHostState = &providerHostState{}
@@ -79,9 +87,22 @@ type ProviderHostWiring struct {
 }
 
 // AddProviderHost registers a provider host that failed to start with the
-// rest and has since recovered, and clears its outage. Entries that already
-// exist are an error: a host is added at most once.
+// rest and has since recovered. A host with a recorded outage stays marked as
+// starting until OnStartupHostReady stages its saved sync state, so callers
+// follow it with OnStartupHostReady or ClearProviderHostOutage. Entries that
+// already exist are an error: a host is added at most once.
 func (s *Syncer) AddProviderHost(kind platform.Kind, host string, wiring ProviderHostWiring) error {
+	changed, err := s.addProviderHostLocked(kind, host, wiring)
+	if err != nil {
+		return err
+	}
+	if changed {
+		s.notifyProviderHostOutageChanged()
+	}
+	return nil
+}
+
+func (s *Syncer) addProviderHostLocked(kind platform.Kind, host string, wiring ProviderHostWiring) (bool, error) {
 	s.hostStateMu.Lock()
 	defer s.hostStateMu.Unlock()
 	current := s.hosts()
@@ -94,21 +115,24 @@ func (s *Syncer) AddProviderHost(kind platform.Kind, host string, wiring Provide
 		"credential router":          sharedKey(current.routers, wiring.Routers),
 	} {
 		if shared != "" {
-			return fmt.Errorf("add provider host %s/%s: %s %q already exists", kind, host, name, shared)
+			return false, fmt.Errorf("add provider host %s/%s: %s %q already exists", kind, host, name, shared)
 		}
 	}
 	for _, provider := range wiring.Providers {
 		if err := s.directClients.Register(provider); err != nil {
-			return fmt.Errorf("add provider host %s/%s: %w", kind, host, err)
+			return false, fmt.Errorf("add provider host %s/%s: %w", kind, host, err)
 		}
 	}
-	for key, budget := range wiring.Budgets {
-		if budget == nil {
-			continue
+	for _, budget := range wiring.Budgets {
+		if budget != nil {
+			budget.setPaceLead(s.interval)
 		}
-		budget.setPaceLead(s.interval)
-		if rt := wiring.RateTrackers[key]; rt != nil {
-			rt.SetOnWindowReset(budget.Reset)
+	}
+	// Hosts usually register after SetArchiveService ran, so install the same
+	// reset hook it installs on hosts present at that point.
+	for key, rt := range wiring.RateTrackers {
+		if rt != nil {
+			rt.SetOnWindowReset(s.windowResetHook(wiring.Budgets[key]))
 		}
 	}
 	next := *current
@@ -120,21 +144,70 @@ func (s *Syncer) AddProviderHost(kind platform.Kind, host string, wiring Provide
 	next.routers = mergedMap(current.routers, wiring.Routers)
 	next.ratePrincipalLabels = mergedMap(current.ratePrincipalLabels, wiring.RatePrincipalLabels)
 	next.outages = maps.Clone(current.outages)
-	delete(next.outages, newProviderHostKey(kind, host))
+	key := NewProviderHostKey(kind, host)
+	changed := false
+	if existing, ok := current.outages[key]; ok && !existing.Starting {
+		// A host with a recorded outage has not registered during this run,
+		// so its saved completion times and list ETags are not staged yet.
+		// A retry that succeeds after a failed first attempt keeps the host
+		// gated like a first start until OnStartupHostReady stages them.
+		next.outages[key] = ProviderHostOutage{Reason: "starting up", Starting: true}
+		changed = true
+	}
 	s.hostState.Store(&next)
-	return nil
+	return changed, nil
 }
 
 // SetProviderHostOutage records why a configured provider host is not
 // registered and when it is next retried.
 func (s *Syncer) SetProviderHostOutage(kind platform.Kind, host string, outage ProviderHostOutage) {
+	changed := false
 	s.updateHosts(func(state *providerHostState) {
+		key := NewProviderHostKey(kind, host)
+		if prev, exists := state.outages[key]; exists && prev == outage {
+			return
+		}
 		state.outages = maps.Clone(state.outages)
 		if state.outages == nil {
-			state.outages = make(map[providerHostKey]ProviderHostOutage)
+			state.outages = make(map[ProviderHostKey]ProviderHostOutage)
 		}
-		state.outages[newProviderHostKey(kind, host)] = outage
+		state.outages[key] = outage
+		changed = true
 	})
+	if changed {
+		s.notifyProviderHostOutageChanged()
+	}
+}
+
+// ClearProviderHostOutage removes any recorded startup outage for a configured
+// provider host without registering a provider client.
+func (s *Syncer) ClearProviderHostOutage(kind platform.Kind, host string) {
+	if s.clearProviderHostOutage(kind, host) {
+		s.notifyProviderHostOutageChanged()
+	}
+}
+
+func (s *Syncer) clearProviderHostOutage(kind platform.Kind, host string) bool {
+	cleared := false
+	s.updateHosts(func(state *providerHostState) {
+		if len(state.outages) == 0 {
+			return
+		}
+		key := NewProviderHostKey(kind, host)
+		if _, ok := state.outages[key]; !ok {
+			return
+		}
+		state.outages = maps.Clone(state.outages)
+		delete(state.outages, key)
+		cleared = true
+	})
+	return cleared
+}
+
+func (s *Syncer) notifyProviderHostOutageChanged() {
+	if fn := s.onProviderHostOutageChanged.Load(); fn != nil && *fn != nil {
+		(*fn)()
+	}
 }
 
 // ProviderHostOutage reports why a configured provider host is unavailable.
@@ -143,8 +216,30 @@ func (s *Syncer) ProviderHostOutage(kind platform.Kind, host string) (ProviderHo
 	if s == nil {
 		return ProviderHostOutage{}, false
 	}
-	outage, ok := s.hosts().outages[newProviderHostKey(kind, host)]
+	outage, ok := s.hosts().outages[NewProviderHostKey(kind, host)]
 	return outage, ok
+}
+
+// IsProviderHostStarting reports whether a configured provider host is still
+// running its initial background startup probe.
+func (s *Syncer) IsProviderHostStarting(kind platform.Kind, host string) bool {
+	outage, ok := s.ProviderHostOutage(kind, host)
+	return ok && outage.Starting
+}
+
+// StartingProviderHosts returns the sorted unique hostnames of configured
+// provider hosts still running initial background startup or staging sync state.
+func (s *Syncer) StartingProviderHosts() []string {
+	if s == nil {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	for key, outage := range s.hosts().outages {
+		if outage.Starting {
+			seen[key.host] = struct{}{}
+		}
+	}
+	return slices.Sorted(maps.Keys(seen))
 }
 
 func mergedMap[V any](current, added map[string]V) map[string]V {

@@ -233,6 +233,27 @@ func (h *Handler) ApplyConfig(snapshot ConfigSnapshot) {
 	h.configMu.Unlock()
 }
 
+// SetFederationStatus updates the spoke's live federation activation state and
+// unavailable reason after background enrollment or activation finishes.
+func (h *Handler) SetFederationStatus(active bool, unavailableReason string) {
+	if h == nil {
+		return
+	}
+	h.configMu.Lock()
+	h.federationActive = active
+	h.federationUnavailableReason = unavailableReason
+	h.configMu.Unlock()
+}
+
+func (h *Handler) federationStatus() (bool, string) {
+	if h == nil {
+		return false, ""
+	}
+	h.configMu.RLock()
+	defer h.configMu.RUnlock()
+	return h.federationActive, h.federationUnavailableReason
+}
+
 func (h *Handler) configSnapshot() ConfigSnapshot {
 	if h == nil {
 		return ConfigSnapshot{}

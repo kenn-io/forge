@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/github"
+	"go.kenn.io/forge/internal/server/configreload"
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
@@ -34,6 +35,14 @@ const (
 // errProviderHostRestartRequired reports that the configuration changed a
 // setting wired at startup, which reloads keep from applying until restart.
 var errProviderHostRestartRequired = errors.New("provider host settings changed since startup")
+
+// errProviderHostOptionalUnavailable marks a host whose only configured token
+// plans are optional and missing credentials, so it stays unconfigured without
+// reporting an outage. It wraps tokenauth.ErrMissingToken because config
+// reloads treat that error as "not started yet" instead of "restart required".
+var errProviderHostOptionalUnavailable = fmt.Errorf(
+	"optional provider host has no credentials: %w", tokenauth.ErrMissingToken,
+)
 
 // providerStartFailure is the verdict on why a provider host failed to start.
 type providerStartFailure struct {
@@ -157,6 +166,40 @@ type providerHostRecovery struct {
 	rateTrackers []*github.RateTracker
 }
 
+// markStarting records that a configured host is initializing in the
+// background so operations report provider_unavailable rather than
+// unsupported_capability while initial probes run.
+func (r *providerHostRecovery) markStarting(key string) {
+	kind, host := splitProviderHostKey(key)
+	r.syncer.SetProviderHostOutage(platform.Kind(kind), host, github.ProviderHostOutage{
+		Reason:   "starting up",
+		Starting: true,
+	})
+}
+
+// runInitial performs a provider host's first start attempt in the background
+// after HTTP readiness, then falls back to retry backoff on transient errors.
+// onInitialAttemptDone is called once after the first attempt completes
+// regardless of outcome.
+func (r *providerHostRecovery) runInitial(ctx context.Context, key string, onInitialAttemptDone func()) {
+	err := r.start(ctx, key)
+	if err == nil {
+		kind, host := splitProviderHostKey(key)
+		slog.Info("provider host started", "platform", kind, "host", host)
+		onInitialAttemptDone()
+		return
+	}
+	if ctx.Err() != nil {
+		onInitialAttemptDone()
+		return
+	}
+	loop := r.beginContext(ctx, key, err)
+	onInitialAttemptDone()
+	if loop != nil {
+		loop(ctx)
+	}
+}
+
 func (r *providerHostRecovery) validateAccount(ctx context.Context, cfg *config.Config, kind, host, token string) (string, error) {
 	if kind == "github" {
 		return r.validateGitHubAccount(ctx, host, token)
@@ -200,17 +243,14 @@ func (r *providerHostRecovery) validateGitHubAccount(ctx context.Context, host, 
 	return identity.Login, err
 }
 
-// begin records host's start failure on the syncer. When the failure can
-// clear on its own it returns a loop that retries until the host starts.
-func (r *providerHostRecovery) begin(key string, err error) func(context.Context) {
-	failure := classifyProviderStartFailure(err, r.now())
-	if !failure.transient {
-		r.markUnavailable(key, failure, time.Time{}, err)
+// beginContext records host's start failure on the syncer. When the failure
+// can clear on its own it returns a loop that retries until the host starts.
+func (r *providerHostRecovery) beginContext(ctx context.Context, key string, err error) func(context.Context) {
+	next, keepRetry := r.recordFailure(ctx, key, err, 0)
+	if !keepRetry {
 		return nil
 	}
-	next := nextProviderStartAttempt(r.now(), failure, 0)
-	r.markUnavailable(key, failure, next, err)
-	return func(ctx context.Context) { r.retry(ctx, key, next) }
+	return func(runCtx context.Context) { r.retry(runCtx, key, next) }
 }
 
 func (r *providerHostRecovery) retry(ctx context.Context, key string, next time.Time) {
@@ -227,14 +267,52 @@ func (r *providerHostRecovery) retry(ctx context.Context, key string, next time.
 		if ctx.Err() != nil {
 			return
 		}
-		failure := classifyProviderStartFailure(err, r.now())
-		if !failure.transient {
-			r.markUnavailable(key, failure, time.Time{}, err)
+		var keepRetry bool
+		next, keepRetry = r.recordFailure(ctx, key, err, failures)
+		if !keepRetry {
 			return
 		}
-		next = nextProviderStartAttempt(r.now(), failure, failures)
-		r.markUnavailable(key, failure, next, err)
 	}
+}
+
+// recordFailure publishes a probe failure under the same config-reload lock
+// used to register provider hosts. If a concurrent account connection or
+// reload already registered the host while the probe was in flight, the stale
+// failure is discarded so it cannot overwrite the live host with an outage.
+func (r *providerHostRecovery) recordFailure(
+	ctx context.Context, key string, startErr error, failures int,
+) (time.Time, bool) {
+	kind, host := splitProviderHostKey(key)
+	var (
+		next      time.Time
+		keepRetry bool
+	)
+	apply := func(*config.Config) error {
+		if _, err := r.syncer.Registry().Provider(platform.Kind(kind), host); err == nil {
+			return nil
+		}
+		if errors.Is(startErr, errProviderHostOptionalUnavailable) {
+			r.syncer.ClearProviderHostOutage(platform.Kind(kind), host)
+			return nil
+		}
+		failure := classifyProviderStartFailure(startErr, r.now())
+		if !failure.transient {
+			r.markUnavailable(key, failure, time.Time{}, startErr)
+			return nil
+		}
+		next = nextProviderStartAttempt(r.now(), failure, failures)
+		r.markUnavailable(key, failure, next, startErr)
+		keepRetry = true
+		return nil
+	}
+	if r.withConfig != nil {
+		if err := r.withConfig(ctx, apply); err != nil {
+			return time.Time{}, false
+		}
+	} else {
+		_ = apply(nil)
+	}
+	return next, keepRetry
 }
 
 func (r *providerHostRecovery) markUnavailable(
@@ -258,16 +336,59 @@ func (r *providerHostRecovery) markUnavailable(
 }
 
 // start builds the host's clients as startup does and adds them to the
-// running syncer.
+// running syncer. Slow credential resolution, identity lookups, and server
+// version probes run outside withConfig so one unreachable host never blocks
+// other hosts or settings reloads.
 func (r *providerHostRecovery) start(ctx context.Context, key string) error {
 	kind, host := splitProviderHostKey(key)
+	var snapshot config.Config
+	alreadyStarted := false
 	if err := r.withConfig(ctx, func(cfg *config.Config) error {
+		if _, err := r.syncer.Registry().Provider(platform.Kind(kind), host); err == nil {
+			alreadyStarted = true
+			return nil
+		}
 		if r.restartRequired(cfg, platform.Kind(kind), host) {
 			return errProviderHostRestartRequired
 		}
-		return r.publish(ctx, cfg, key)
+		registerProviderHostTokenSources(cfg, r.set, key)
+		snapshot = configreload.CloneReloadedConfig(cfg)
+		return nil
 	}); err != nil {
 		return err
+	}
+	if alreadyStarted {
+		return nil
+	}
+	control, err := r.buildHost(ctx, &snapshot, key, true)
+	if err != nil {
+		return err
+	}
+	published := false
+	if err := r.withConfig(ctx, func(cfg *config.Config) error {
+		if _, err := r.syncer.Registry().Provider(platform.Kind(kind), host); err == nil {
+			return nil
+		}
+		if r.restartRequired(cfg, platform.Kind(kind), host) {
+			return errProviderHostRestartRequired
+		}
+		if budgetPerHour := cfg.BudgetPerHour(); budgetPerHour != snapshot.BudgetPerHour() {
+			for _, budget := range control.budgets {
+				if budget != nil {
+					budget.SetLimit(budgetPerHour)
+				}
+			}
+		}
+		if err := r.publishHost(cfg, kind, host, &control); err != nil {
+			return err
+		}
+		published = true
+		return nil
+	}); err != nil {
+		return err
+	}
+	if !published {
+		return nil
 	}
 	// Started outside withConfig: resolving repositories takes the reload
 	// lock itself.
@@ -280,26 +401,45 @@ func (r *providerHostRecovery) publish(ctx context.Context, cfg *config.Config, 
 	if _, err := r.syncer.Registry().Provider(platform.Kind(kind), host); err == nil {
 		return nil
 	}
-	// Degraded resolution matches startup: broken archive credentials leave
-	// the ordinary host usable.
-	sources, failures, err := providerTokenSources(ctx, cfg, r.set, true, true, key)
+	control, err := r.buildHost(ctx, cfg, key, false)
 	if err != nil {
 		return err
+	}
+	if err := r.publishHost(cfg, kind, host, &control); err != nil {
+		return err
+	}
+	if r.syncer.IsProviderHostStarting(platform.Kind(kind), host) {
+		r.syncer.OnStartupHostReady(ctx, platform.Kind(kind), host)
+	}
+	return nil
+}
+
+func (r *providerHostRecovery) buildHost(ctx context.Context, cfg *config.Config, key string, reuseExisting bool) (providerControlPlane, error) {
+	// Broken archive credentials leave the ordinary host usable. Background
+	// startup passes reuseExisting so credential reloads accepted while probes
+	// run are preserved; publish runs under the reload lock with the current
+	// configuration, so it registers that configuration's descriptors.
+	sources, failures, err := providerTokenSources(ctx, cfg, r.set, true, true, key, reuseExisting)
+	if err != nil {
+		return providerControlPlane{}, err
 	}
 	if err := failures[key]; err != nil {
-		return err
+		return providerControlPlane{}, err
 	}
 	if sources[key] == nil {
-		return fmt.Errorf("resolve provider host %s: %w", key, tokenauth.ErrMissingToken)
+		return providerControlPlane{}, errProviderHostOptionalUnavailable
 	}
-	control, err := buildProviderControlPlaneWithQuota(
-		ctx, r.database, cfg, r.set, sources, r.factories, r.resolver, r.quota,
+	return buildProviderControlPlaneWithQuota(
+		ctx, r.database, cfg, r.set, sources, r.factories, r.resolver, r.quota, reuseExisting,
 	)
-	if err != nil {
-		return err
+}
+
+func (r *providerHostRecovery) publishHost(cfg *config.Config, kind, host string, control *providerControlPlane) error {
+	if _, err := r.syncer.Registry().Provider(platform.Kind(kind), host); err == nil {
+		return nil
 	}
 	r.git.ApplyProviderConfig(cfg, r.set, kind, host)
-	r.git.ApplyProviderControlPlane(&control)
+	r.git.ApplyProviderControlPlane(control)
 	if err := r.syncer.AddProviderHost(platform.Kind(kind), host, github.ProviderHostWiring{
 		Providers:            control.registry.Providers(),
 		RateTrackers:         control.rateTrackers,

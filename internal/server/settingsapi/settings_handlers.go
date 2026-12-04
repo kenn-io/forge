@@ -626,11 +626,12 @@ func ClassifyResolveProblem(err error) huma.StatusError {
 func (s *Handlers) FetchProviderSettings(
 	ctx context.Context,
 ) (*spokeapi.ProviderSettingsProjection, error) {
-	if (*s.ProviderSource) == nil || (*s.ProviderSource).Client == nil ||
-		((*s.ProviderSource).Enabled != nil && !(*s.ProviderSource).Enabled()) {
+	source := *s.ProviderSource
+	if source == nil || !source.HasClient() ||
+		(source.Enabled != nil && !source.Enabled()) {
 		return nil, nil
 	}
-	provider, err := (*s.ProviderSource).GetSettings(ctx)
+	provider, err := source.GetSettings(ctx)
 	if err != nil {
 		return nil, err
 	}

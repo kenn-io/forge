@@ -1806,7 +1806,7 @@ func (s *Handler) mergePRWithBodyAdmitted(
 	if mr == nil {
 		return mergePRBody{}, httpapi.NotFound(httpapi.CodePullNotFound, "pull request not found", nil)
 	}
-	if err := s.requireMidStackMergeAllowed(ctx, repo.ID, number); err != nil {
+	if err := s.requireMidStackMergeAllowed(ctx, repo.Repo, number); err != nil {
 		return mergePRBody{}, err
 	}
 	expectedHeadSHA, err := s.preflightMergePR(repo.Row(), mr, number, body)
@@ -2012,12 +2012,12 @@ func (s *Handler) mergePRWithBodyAdmitted(
 	}, nil
 }
 
-func (s *Handler) requireMidStackMergeAllowed(ctx context.Context, repoID int64, number int) error {
+func (s *Handler) requireMidStackMergeAllowed(ctx context.Context, repo db.Repo, number int) error {
 	if s.allowMidStackMerges() {
 		return nil
 	}
 
-	stack, members, err := s.db.GetStackForPRByRepoID(ctx, repoID, number)
+	stack, members, err := s.stackForMerge(ctx, repo, number)
 	if err != nil {
 		return httpapi.Internal("get stack for pull request failed")
 	}
@@ -3107,7 +3107,7 @@ func (s *Handler) synchronousMergeMutatorFor(
 	default:
 		return nil, nil
 	}
-	stack, _, err := s.db.GetStackForPRByRepoID(ctx, repo.ID, mr.Number)
+	stack, _, err := s.stackForMerge(ctx, repo, mr.Number)
 	if err != nil {
 		return nil, httpapi.Internal("get stack for pull request failed")
 	}
@@ -3137,7 +3137,7 @@ func (s *Handler) synchronousMergeMutatorFor(
 func (s *Handler) mergeQueueMutatorFor(
 	ctx context.Context, repo db.Repo, mr *db.MergeRequest,
 ) (platform.MergeQueueMutator, error) {
-	stack, members, err := s.db.GetStackForPRByRepoID(ctx, repo.ID, mr.Number)
+	stack, members, err := s.stackForMerge(ctx, repo, mr.Number)
 	if err != nil {
 		return nil, httpapi.Internal("get stack for pull request failed")
 	}

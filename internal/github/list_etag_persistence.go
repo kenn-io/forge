@@ -91,10 +91,20 @@ func observeIncompleteList(ctx context.Context, u *url.URL) {
 
 // seedListETags restores the list validators saved before a restart.
 func (s *Syncer) seedListETags(ctx context.Context) {
+	s.seedListETagsForHost(ctx, "")
+}
+
+// seedListETagsForHost restores saved GitHub list validators for one host, or
+// every registered GitHub host when hostFilter is empty.
+func (s *Syncer) seedListETagsForHost(ctx context.Context, hostFilter string) {
 	saved, err := s.db.ListRepoListETags(ctx, string(platform.KindGitHub))
 	if err != nil {
 		slog.Warn("load saved list validators failed", "err", err)
 		return
+	}
+	var filterHost string
+	if trimmed := strings.TrimSpace(hostFilter); trimmed != "" {
+		filterHost = canonicalRepoHost(trimmed)
 	}
 	type repoKey struct{ host, owner, name string }
 	byRepo := make(map[repoKey][]platformgithub.ListETag)
@@ -104,6 +114,9 @@ func (s *Syncer) seedListETags(ctx context.Context) {
 	// branch inference would own every stack until the list is read again.
 	nativeStacks := s.PrefersGitHubNativeStacks()
 	for _, etag := range saved {
+		if filterHost != "" && canonicalRepoHost(etag.PlatformHost) != filterHost {
+			continue
+		}
 		if time.Since(etag.CachedAt) >= etagTTL ||
 			(nativeStacks && strings.HasPrefix(etag.Resource, "pulls?")) {
 			continue

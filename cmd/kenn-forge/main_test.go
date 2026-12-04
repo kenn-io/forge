@@ -785,7 +785,7 @@ func TestResolveProviderReposRecordsPausedPinnedGitLabRepo(t *testing.T) {
 		until: until,
 	})
 	var pauseUntil time.Time
-	repos := resolveProviderRepos(t.Context(), cfg, registry, nil, nil, &pauseUntil)
+	repos := resolveProviderReposWithStartupState(t.Context(), cfg, registry, nil, nil, nil, startedProviderHost{}, &pauseUntil)
 	assert.Empty(t, repos)
 	assert.Equal(t, until, pauseUntil)
 }
@@ -922,57 +922,41 @@ func TestBuildProviderControlPlaneKeepsForgeProviderHostsDistinct(t *testing.T) 
 	assert.NotNil(giteaReader)
 }
 
-func TestBuildProviderControlPlaneOrDegradedKeepsHealthyProviderWhenFactoryFails(t *testing.T) {
+func TestProviderHostFactoryFailureKeepsHealthyHostStarting(t *testing.T) {
 	require := require.New(t)
+	assert := assert.New(t)
+	t.Setenv("FORGEJO_TEST_TOKEN", "forgejo-token")
+	t.Setenv("GITEA_TEST_TOKEN", "gitea-token")
+	cfg := &config.Config{Platforms: []config.PlatformConfig{
+		{Type: "forgejo", Host: "forge.example.com", TokenEnv: "FORGEJO_TEST_TOKEN"},
+		{Type: "gitea", Host: "gitea.example.com", TokenEnv: "GITEA_TEST_TOKEN"},
+	}}
+	set := tokenauth.NewSourceSet(tokenauth.Options{
+		GitHubCLI: func(context.Context, string) (string, error) {
+			return "", tokenauth.ErrMissingToken
+		},
+	})
 
-	set := tokenauth.NewSourceSet(tokenauth.Options{})
-	startup, _, err := buildProviderControlPlaneOrDegraded(
-		t.Context(), dbtest.Open(t), &config.Config{}, set,
-		map[string]tokenauth.Source{
-			providerHostKey(string(platform.KindForgejo), "forge.example.com"): mainTestTokenSource(
-				t, string(platform.KindForgejo), "forge.example.com", "FORGEJO_TEST_TOKEN", "forgejo-token",
-			),
-			providerHostKey(string(platform.KindGitea), "gitea.example.com"): mainTestTokenSource(
-				t, string(platform.KindGitea), "gitea.example.com", "GITEA_TEST_TOKEN", "gitea-token",
-			),
+	syncer, failures := startProviderHostsOnce(t, cfg, set, map[string]providerFactory{
+		string(platform.KindForgejo): func(context.Context, providerFactoryInput) (providerFactoryOutput, error) {
+			return providerFactoryOutput{}, errors.New("provider API unavailable")
 		},
-		map[string]providerFactory{
-			string(platform.KindForgejo): func(context.Context, providerFactoryInput) (providerFactoryOutput, error) {
-				return providerFactoryOutput{}, errors.New("provider API unavailable")
-			},
-			string(platform.KindGitea): func(_ context.Context, input providerFactoryInput) (providerFactoryOutput, error) {
-				return providerFactoryOutput{provider: mainTestRepositoryReader{
-					kind: platform.KindGitea,
-					host: input.host,
-				}}, nil
-			},
+		string(platform.KindGitea): func(_ context.Context, input providerFactoryInput) (providerFactoryOutput, error) {
+			return providerFactoryOutput{provider: mainTestRepositoryReader{
+				kind: platform.KindGitea,
+				host: input.host,
+			}}, nil
 		},
-		nil,
-	)
+	}, nil)
+
+	_, err := syncer.Registry().Provider(platform.KindGitea, "gitea.example.com")
 	require.NoError(err)
-	_, err = startup.registry.Provider(platform.KindGitea, "gitea.example.com")
-	require.NoError(err)
-}
-
-func TestBuildProviderControlPlaneForServeReturnsFactoryErrorWhenSyncDisabled(t *testing.T) {
-	require := require.New(t)
-
-	set := tokenauth.NewSourceSet(tokenauth.Options{})
-	_, _, err := buildProviderControlPlaneForServe(
-		t.Context(), dbtest.Open(t), &config.Config{}, set,
-		map[string]tokenauth.Source{
-			providerHostKey(string(platform.KindForgejo), "forge.example.com"): mainTestTokenSource(
-				t, string(platform.KindForgejo), "forge.example.com", "FORGEJO_TEST_TOKEN", "forgejo-token",
-			),
-		},
-		map[string]providerFactory{
-			string(platform.KindForgejo): func(context.Context, providerFactoryInput) (providerFactoryOutput, error) {
-				return providerFactoryOutput{}, errors.New("provider API unavailable")
-			},
-		},
-		nil, true,
-	)
-	require.ErrorContains(err, "create Forgejo client for forge.example.com: provider API unavailable")
+	forgejoKey := providerHostKey(string(platform.KindForgejo), "forge.example.com")
+	assert.NotContains(failures, providerHostKey(string(platform.KindGitea), "gitea.example.com"))
+	require.ErrorContains(failures[forgejoKey], "create Forgejo client for forge.example.com: provider API unavailable")
+	outage, ok := syncer.ProviderHostOutage(platform.KindForgejo, "forge.example.com")
+	require.True(ok)
+	assert.Equal(ghclient.ProviderHostOutage{Reason: "it failed to start"}, outage)
 }
 
 func TestBuildProviderControlPlaneUsesRegisteredFactoryForFutureProvider(t *testing.T) {

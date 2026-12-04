@@ -4,9 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
+
+	"github.com/cenkalti/backoff/v7"
 
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/db"
@@ -15,20 +19,175 @@ import (
 	"go.kenn.io/forge/internal/gitclone"
 	"go.kenn.io/forge/internal/providerplane"
 	"go.kenn.io/forge/internal/server"
+	"go.kenn.io/forge/internal/server/configreload"
 	"go.kenn.io/forge/internal/server/fleetapi"
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/server/spokeapi"
 )
 
 type declaredSpokeStartup struct {
-	database    *db.DB
-	cfg         *config.Config
-	configPath  string
-	nodeID      string
-	enrollments *federation.Store
-	credentials *federationauth.Store
-	clones      *gitclone.Manager
-	httpClient  *http.Client
+	database          *db.DB
+	cfg               *config.Config
+	configPath        string
+	nodeID            string
+	enrollments       *federation.Store
+	credentials       *federationauth.Store
+	clones            *gitclone.Manager
+	httpClient        *http.Client
+	persistHubBinding func(context.Context, config.FleetHub) error
+}
+
+// prepareFederationSpokeAtStartup runs only the local federation spoke checks
+// needed before HTTP readiness, avoiding outbound hub HTTP calls before
+// switcher.Swap. It returns whether a background enrollment/activation loop
+// should run after readiness.
+func prepareFederationSpokeAtStartup(
+	ctx context.Context, startup declaredSpokeStartup,
+) (federationSpokeStartup, bool, error) {
+	cfg := startup.cfg
+	if cfg == nil || cfg.Fleet.RoleOrDefault() != config.FleetRoleSpoke {
+		return federationSpokeStartup{State: federationStartupHub}, false, nil
+	}
+	resolveDeclaredHubBinding(cfg, startup.enrollments)
+	local, ok := startup.enrollments.Local()
+	if ok && local.State == federation.EnrollmentRevoked && cfg.Fleet.Enabled {
+		if err := fleetapi.RevokeLocalEnrollment(
+			ctx, startup.enrollments, startup.credentials, startup.database, local,
+		); err != nil {
+			return federationSpokeStartup{}, false, fmt.Errorf("finish fleet spoke revocation: %w", err)
+		}
+	}
+	local, _, early := validateFederationSpokeLocal(
+		ctx, startup.database, cfg, startup.nodeID, startup.enrollments, startup.credentials,
+	)
+	if early == nil && local.State == federation.EnrollmentActive {
+		if !cfg.Fleet.Enabled || local.ActivationValidUntil.After(time.Now().UTC()) {
+			if scopeErr := promoteFederationSpokeCredentialScopes(startup.credentials, local.HubID); scopeErr != nil {
+				return federationSpokeStartup{ //nolint:nilerr // spoke starts local-only with Reason instead of aborting daemon startup
+					State:  federationStartupActionRequired,
+					Reason: "repair fleet spoke credential scopes: " + scopeErr.Error(),
+				}, false, nil
+			}
+			return federationSpokeStartup{State: federationStartupActive}, false, nil
+		}
+	}
+	if !cfg.Fleet.Enabled {
+		if early != nil {
+			return *early, false, nil
+		}
+		return federationSpokeStartup{
+			State:  federationStartupActionRequired,
+			Reason: "fleet spoke activation cannot complete while federation is disabled",
+		}, false, nil
+	}
+	if !declaredSpoke(cfg) && early != nil {
+		return *early, false, nil
+	}
+	return federationSpokeStartup{
+		State:  federationStartupActionRequired,
+		Reason: "connecting to fleet hub",
+	}, true, nil
+}
+
+// newSpokeActivationLeaseMaintainer builds the server's background lease
+// renewal callback. When renewal stops because the hub revoked or suspended
+// the spoke, it deactivates hub routing and, for a revoked declared spoke,
+// starts background re-enrollment so a rotated secret takes effect without a
+// restart.
+func newSpokeActivationLeaseMaintainer(
+	srvPtr **server.Server,
+	srvReady <-chan struct{},
+	database *db.DB,
+	enrollments *federation.Store,
+	credentials *federationauth.Store,
+	httpClient *http.Client,
+	immediateRenewal *atomic.Bool,
+	baseStartup declaredSpokeStartup,
+	baseCfg *config.Config,
+) func(context.Context) {
+	return func(leaseCtx context.Context) {
+		select {
+		case <-srvReady:
+		case <-leaseCtx.Done():
+			return
+		}
+		srv := *srvPtr
+		maintainFederationSpokeActivation(
+			leaseCtx, database, enrollments, credentials, httpClient,
+			immediateRenewal.Swap(false),
+			func(reason string, revoked bool) {
+				if revoked && declaredSpoke(baseCfg) {
+					srv.DeactivateFederationSpoke(revokedDeclaredSpokeReason)
+					reenrollCfg := configreload.CloneReloadedConfig(baseCfg)
+					reenrollStartup := baseStartup
+					reenrollStartup.cfg = &reenrollCfg
+					reenrollStartup.persistHubBinding = srv.PersistFederationHubBinding
+					srv.StartFederationSpokeStartup(func(runCtx context.Context) {
+						runFederationSpokeStartup(
+							runCtx,
+							reenrollStartup,
+							srv.ActivateFederationSpoke,
+							srv.SetFederationSpokeUnavailable,
+						)
+					})
+					return
+				}
+				srv.DeactivateFederationSpoke(reason)
+			},
+		)
+	}
+}
+
+func formatRetryingSpokeReason(reason string) string {
+	trimmed := strings.TrimSuffix(strings.TrimSpace(reason), ".")
+	if trimmed == "" {
+		return "Retrying."
+	}
+	return trimmed + ". Retrying."
+}
+
+// runFederationSpokeStartup runs declared spoke enrollment/preparation and hub
+// activation in the background after HTTP readiness, retrying transient hub or
+// secret-file failures with exponential backoff until the spoke activates or
+// encounters a non-retryable rejection.
+func runFederationSpokeStartup(
+	ctx context.Context,
+	startup declaredSpokeStartup,
+	onActive func(config.FleetHub),
+	onUnavailable func(string),
+) {
+	policy := backoff.NewExponentialBackOff()
+	policy.InitialInterval = time.Second
+	policy.MaxInterval = spokeActivationRetryInterval
+	_, _ = backoff.Retry(ctx, func() (struct{}, error) {
+		result, err := startFederationSpoke(ctx, startup)
+		if err != nil {
+			if ctx.Err() != nil {
+				return struct{}{}, backoff.Permanent(ctx.Err())
+			}
+			slog.Warn("federation spoke startup deferred; retrying", "err", err)
+			onUnavailable(formatRetryingSpokeReason(err.Error()))
+			return struct{}{}, err
+		}
+		if result.Active() {
+			if startup.cfg != nil && startup.cfg.Fleet.Hub != nil {
+				onActive(*startup.cfg.Fleet.Hub)
+			}
+			slog.Info("fleet spoke activated")
+			return struct{}{}, nil
+		}
+		if result.retryable {
+			slog.Warn("federation spoke activation unavailable; retrying", "reason", result.Reason)
+			onUnavailable(formatRetryingSpokeReason(result.Reason))
+			return struct{}{}, errors.New(result.Reason)
+		}
+		slog.Warn(
+			"fleet spoke started with local execution only",
+			"state", result.State, "reason", result.Reason,
+		)
+		onUnavailable(result.Reason)
+		return struct{}{}, backoff.Permanent(errors.New(result.Reason))
+	}, backoff.WithBackOff(policy), backoff.WithMaxElapsedTime(0))
 }
 
 // startFederationSpoke runs the startup federation steps of kenn-forge serve:
@@ -58,8 +217,8 @@ func startFederationSpoke(
 		startup.enrollments, startup.credentials, startup.httpClient,
 	)
 	// Activation renewal starts only with an active spoke, so a declared
-	// spoke that has never activated exits for its supervisor to retry
-	// instead of staying local-only after the hub recovers.
+	// spoke that has never activated returns an error for the background
+	// startup loop to retry until the hub recovers.
 	if result.awaitsFirstActivation && declaredSpoke(startup.cfg) {
 		return federationSpokeStartup{}, errors.New(result.Reason)
 	}
@@ -78,10 +237,10 @@ func startFederationSpoke(
 
 // enrollDeclaredFederationSpoke joins and prepares a spoke whose config names
 // its hub with fleet.hub.enrollment_secret_file, so that startup activation
-// can run in the same start. It returns a reason when the spoke must start
-// with local execution only. It returns an error, which stops the daemon so
-// its supervisor retries, while an unsealed spoke cannot read its secret or
-// reach its hub.
+// can run in the same start. It returns a reason when the spoke must remain
+// local-only. It returns an error, which runFederationSpokeStartup retries in
+// the background while local work stays available, when an unsealed spoke
+// cannot read its secret or reach its hub.
 func enrollDeclaredFederationSpoke(
 	ctx context.Context, startup declaredSpokeStartup,
 ) (string, error) {
@@ -135,15 +294,20 @@ func enrollDeclaredFederationSpoke(
 			Enrollments: startup.enrollments, Credentials: startup.credentials,
 			NodeID: startup.nodeID, HTTPClient: startup.httpClient,
 			DeclaredSecretDigest: digest,
-			PersistHubBinding: func(_ context.Context, binding config.FleetHub) error {
+			PersistHubBinding: func(persistCtx context.Context, binding config.FleetHub) error {
 				binding.EnrollmentSecretFile = hub.EnrollmentSecretFile
 				previous := cfg.Fleet.Hub
 				cfg.Fleet.Hub = &binding
-				if err := cfg.Save(startup.configPath); err != nil {
-					cfg.Fleet.Hub = previous
-					return err
+				var err error
+				if startup.persistHubBinding != nil {
+					err = startup.persistHubBinding(persistCtx, binding)
+				} else {
+					err = cfg.Save(startup.configPath)
 				}
-				return nil
+				if err != nil {
+					cfg.Fleet.Hub = previous
+				}
+				return err
 			},
 		}.Join(ctx, hub.BaseURL, cfg.Fleet.BaseURL, "", secret)
 		if err != nil {

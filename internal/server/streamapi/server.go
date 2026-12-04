@@ -150,14 +150,26 @@ func (s *Handlers) RunWorkspaceDependent(fn func(context.Context)) {
 	if fn == nil {
 		return
 	}
-	s.WorkspaceDependentsWG.Go(func() {
-		fn((*s.WorkspaceDependentsCtx))
-	})
+	s.WorkspaceDependentsMu.Lock()
+	if *s.WorkspaceDependentsStopped {
+		s.WorkspaceDependentsMu.Unlock()
+		return
+	}
+	ctx := *s.WorkspaceDependentsCtx
+	s.WorkspaceDependentsWG.Add(1)
+	s.WorkspaceDependentsMu.Unlock()
+	go func() {
+		defer s.WorkspaceDependentsWG.Done()
+		fn(ctx)
+	}()
 }
 
 func (s *Handlers) StopWorkspaceDependents() <-chan struct{} {
 	s.WorkspaceDependentsOnce.Do(func() {
+		s.WorkspaceDependentsMu.Lock()
+		*s.WorkspaceDependentsStopped = true
 		(*s.WorkspaceDependentsCancel)()
+		s.WorkspaceDependentsMu.Unlock()
 		go func() {
 			s.WorkspaceDependentsWG.Wait()
 			close(s.WorkspaceDependentsDone)
@@ -381,6 +393,9 @@ func (s *Handlers) ApplyFleetConfigLocked() {
 	if (*s.SpokeActivationLease) != nil {
 		(*s.SpokeActivationLease).SetEnabled(active.Fleet.Enabled)
 	}
+	if (*s.SpokeStartup) != nil {
+		(*s.SpokeStartup).SetEnabled(active.Fleet.Enabled)
+	}
 }
 
 func (s *Handlers) ActiveFleetConfigSnapshotLocked() fleetapi.ConfigSnapshot {
@@ -391,7 +406,8 @@ func (s *Handlers) ActiveFleetConfigSnapshotLocked() fleetapi.ConfigSnapshot {
 		((*s.FleetEnabledAtBoot) || s.DaemonRequests.RequireAPIAuth)
 	snapshot.Fleet.Role = s.BootCfgSnapshot.FleetRole
 	snapshot.Fleet.BaseURL = s.BootCfgSnapshot.FleetBaseURL
-	if s.BootCfgSnapshot.Hub == nil {
+	nodeID, baseURL, hasHub := s.BootCfgSnapshot.HubBinding()
+	if !hasHub {
 		snapshot.Fleet.Hub = nil
 	} else {
 		name, secretFile := "", ""
@@ -400,8 +416,8 @@ func (s *Handlers) ActiveFleetConfigSnapshotLocked() fleetapi.ConfigSnapshot {
 			secretFile = snapshot.Fleet.Hub.EnrollmentSecretFile
 		}
 		snapshot.Fleet.Hub = &config.FleetHub{
-			NodeID: s.BootCfgSnapshot.Hub.NodeID,
-			Name:   name, BaseURL: s.BootCfgSnapshot.Hub.BaseURL,
+			NodeID: nodeID,
+			Name:   name, BaseURL: baseURL,
 			EnrollmentSecretFile: secretFile,
 		}
 	}

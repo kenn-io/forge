@@ -14,6 +14,198 @@ import (
 	"go.kenn.io/forge/internal/workspace/localruntime"
 )
 
+const (
+	startupTmuxSettingsTimeout   = 10 * time.Second
+	startupRuntimeRestoreTimeout = 30 * time.Second
+)
+
+// StartStartupRecovery runs startup tmux orphan reaping, tmux server/pane
+// option application, and runtime session restoration in a background worker
+// owned by the workspace lifecycle. Missing-tmux pruning waits until this pass
+// completes so startup always recovers agents before pruning.
+func (h *Handler) StartStartupRecovery(tmuxAvailable bool, cleanupTimeout time.Duration) {
+	if h == nil {
+		return
+	}
+	h.lifecycleMu.Lock()
+	if h.startupRestoreDone != nil || h.lifecycleStopping {
+		h.lifecycleMu.Unlock()
+		return
+	}
+	done := make(chan struct{})
+	h.startupRestoreDone = done
+	lifecycleCtx := h.lifecycleCtx
+	h.lifecycleMu.Unlock()
+	// Idle stop turns on before HTTP serves, so views, typing, deletions and
+	// shell attaches during recovery find parked runtimes parked. Turning it
+	// on reads only the small saved-activity file.
+	h.syncIdle(lifecycleCtx)
+
+	launched := h.runBackground(func(ctx context.Context) {
+		defer close(done)
+		if tmuxAvailable && h.workspaces != nil {
+			cleanupCtx, cleanupCancel := context.WithTimeout(ctx, cleanupTimeout)
+			if err := h.workspaces.ReapOrphanTmuxSessions(cleanupCtx); err != nil && ctx.Err() == nil {
+				slog.Warn("reap orphan tmux sessions", "err", err)
+			}
+			cleanupCancel()
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if h.workspaces != nil {
+			tmuxCtx, tmuxCancel := context.WithTimeout(ctx, startupTmuxSettingsTimeout)
+			if err := h.workspaces.ApplyTmuxGraphics(tmuxCtx); err != nil && ctx.Err() == nil {
+				slog.Warn("apply startup tmux graphics setting", "err", err)
+			}
+			if err := h.workspaces.ApplyTmuxClipboard(tmuxCtx); err != nil && ctx.Err() == nil {
+				slog.Warn("apply startup tmux clipboard setting", "err", err)
+			}
+			if err := h.workspaces.ApplyTmuxMouse(tmuxCtx); err != nil && ctx.Err() == nil {
+				slog.Warn("apply startup tmux mouse setting", "err", err)
+			}
+			tmuxCancel()
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		restoreTimeout := h.startupRestoreTimeout
+		if restoreTimeout <= 0 {
+			restoreTimeout = startupRuntimeRestoreTimeout
+		}
+		recoveryCtx, cancelRecovery := context.WithTimeout(ctx, restoreTimeout)
+		restored, err := h.restoreRuntimeSessionsOnStartup(recoveryCtx)
+		if err != nil && ctx.Err() == nil {
+			slog.Warn("restore runtime tmux sessions", "err", err)
+		}
+		cancelRecovery()
+		if restored && ctx.Err() == nil {
+			h.hub.Broadcast(Event{Type: "workspace_status", Data: map[string]string{}})
+		}
+	})
+	if !launched {
+		close(done)
+	}
+}
+
+func (h *Handler) startupRestoreFinished() bool {
+	if h == nil {
+		return true
+	}
+	h.lifecycleMu.Lock()
+	done := h.startupRestoreDone
+	h.lifecycleMu.Unlock()
+	if done == nil {
+		return true
+	}
+	select {
+	case <-done:
+		return true
+	default:
+		return false
+	}
+}
+
+// attachWorkspaceStoredRuntimes reattaches live stored non-ACP runtime
+// sessions for one workspace on demand while background startup recovery is
+// still running. It is called only for explicit terminal attachment and waits
+// on LockContext using the caller's ctx; missing sessions stay for the
+// background startup pass to resume or forget.
+func (h *Handler) attachWorkspaceStoredRuntimes(
+	ctx context.Context,
+	workspaceID string,
+	cwd string,
+	onlySessionKey string,
+) {
+	if h == nil || h.workspaces == nil || h.runtime == nil || h.startupRestoreFinished() {
+		return
+	}
+	// Fast-path before taking the workspace lock: skip chat-only or already
+	// attached workspaces completely.
+	idleStopEnabled := h.configSnapshot().IdleRuntimeStopAfter > 0
+	if !h.hasAttachableStoredRuntime(ctx, workspaceID, onlySessionKey, idleStopEnabled) {
+		return
+	}
+	unlock, ok := h.workspaceRuntimeLocks.LockContext(ctx, workspaceID)
+	if !ok {
+		return
+	}
+	defer unlock()
+	if h.startupRestoreFinished() {
+		return
+	}
+	done, admitted := h.beginWorkspaceSetup(workspaceID)
+	if !admitted {
+		return
+	}
+	defer h.finishWorkspaceSetup(workspaceID, done)
+	stored, err := h.workspaces.RuntimeSessionsForWorkspace(ctx, workspaceID)
+	if err != nil {
+		slog.Warn("list stored workspace runtimes to attach", "workspace_id", workspaceID, "err", err)
+		return
+	}
+	live := h.runtime.ListSessions(workspaceID)
+	for _, session := range stored {
+		if ctx.Err() != nil {
+			return
+		}
+		if !h.shouldAttachStoredRuntime(session, live, onlySessionKey, idleStopEnabled) {
+			continue
+		}
+		restored := restoredRuntime(session, cwd)
+		if err := h.runtime.RestoreRuntimeSessions(ctx, []localruntime.RestoredRuntimeSession{restored}); err != nil {
+			slog.Debug("on-demand runtime session attach skipped",
+				"workspace_id", workspaceID,
+				"session_key", session.SessionKey,
+				"err", err)
+			continue
+		}
+		h.finishReattachedRuntime(ctx, session)
+	}
+}
+
+func (h *Handler) hasAttachableStoredRuntime(
+	ctx context.Context,
+	workspaceID string,
+	onlySessionKey string,
+	idleStopEnabled bool,
+) bool {
+	stored, err := h.workspaces.RuntimeSessionsForWorkspace(ctx, workspaceID)
+	if err != nil || len(stored) == 0 {
+		return false
+	}
+	live := h.runtime.ListSessions(workspaceID)
+	return slices.ContainsFunc(stored, func(session db.WorkspaceRuntimeSession) bool {
+		return h.shouldAttachStoredRuntime(session, live, onlySessionKey, idleStopEnabled)
+	})
+}
+
+func (h *Handler) shouldAttachStoredRuntime(
+	session db.WorkspaceRuntimeSession,
+	live []localruntime.SessionInfo,
+	onlySessionKey string,
+	idleStopEnabled bool,
+) bool {
+	if onlySessionKey != "" && session.SessionKey != onlySessionKey {
+		return false
+	}
+	if session.Kind == string(localruntime.LaunchTargetACP) {
+		return false
+	}
+	if slices.ContainsFunc(live, func(info localruntime.SessionInfo) bool {
+		return info.Key == session.SessionKey
+	}) {
+		return false
+	}
+	if h.runtime.Exited(session.SessionKey) {
+		return false
+	}
+	if idleStopEnabled && h.runtime.StoppedMark(session.SessionKey) {
+		return false
+	}
+	return true
+}
+
 // Start launches workspace-owned background work once. The parent context is
 // observed in addition to explicit Shutdown calls so root cancellation cannot
 // strand the domain.
@@ -151,16 +343,24 @@ func (h *Handler) Shutdown(ctx context.Context) error {
 // RestoreRuntimeSessions restores persisted workspace runtime sessions after
 // the runtime manager has been constructed.
 func (h *Handler) RestoreRuntimeSessions(ctx context.Context) error {
+	_, err := h.restoreRuntimeSessionsOnStartup(ctx)
+	return err
+}
+
+func (h *Handler) restoreRuntimeSessionsOnStartup(ctx context.Context) (bool, error) {
 	// Idle stop turns on or off before recovery reads its marks; off at
 	// startup, it hands what it stopped to recovery and removes its state.
-	if h.syncIdle(ctx) == nil {
+	h.idleMu.Lock()
+	if h.syncIdleLocked(ctx) == nil {
 		h.releaseIdle(ctx)
 	}
-	if err := h.restoreRuntimeSessions(ctx, false); err != nil {
-		return err
+	h.idleMu.Unlock()
+	restored, err := h.restoreRuntimeSessionsPass(ctx, false)
+	if err != nil {
+		return restored, err
 	}
 	h.pruneAgentExits(ctx)
-	return nil
+	return restored, nil
 }
 
 // finishReattachedRuntime ends recovery for a runtime that reattached to its
@@ -198,14 +398,19 @@ func (h *Handler) pruneAgentExits(ctx context.Context) {
 }
 
 func (h *Handler) restoreRuntimeSessions(ctx context.Context, pendingOnly bool) error {
+	_, err := h.restoreRuntimeSessionsPass(ctx, pendingOnly)
+	return err
+}
+
+func (h *Handler) restoreRuntimeSessionsPass(ctx context.Context, pendingOnly bool) (bool, error) {
 	if h == nil || h.db == nil || h.runtime == nil || h.workspaces == nil {
-		return nil
+		return false, nil
 	}
 	h.runtimeRecoveryPassMu.Lock()
 	defer h.runtimeRecoveryPassMu.Unlock()
 	stored, err := h.db.ListAllWorkspaceRuntimeSessions(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if pendingOnly {
 		h.runtimeRecoveryMu.Lock()
@@ -227,7 +432,7 @@ func (h *Handler) restoreRuntimeSessions(ctx context.Context, pendingOnly bool) 
 		h.restoreBaseTerminalsAfterLoss(ctx, keptAfterLoss)
 		stored = pending
 		if len(stored) == 0 {
-			return nil
+			return false, nil
 		}
 	}
 	if pendingOnly {
@@ -249,7 +454,7 @@ func (h *Handler) restoreRuntimeSessions(ctx context.Context, pendingOnly bool) 
 		// a terminal while setup or deletion owns the workspace.
 		done, start := h.beginWorkspaceSetup(stored[0].WorkspaceID)
 		if !start {
-			return nil
+			return false, nil
 		}
 		defer h.finishWorkspaceSetup(stored[0].WorkspaceID, done)
 	}
@@ -289,20 +494,41 @@ func (h *Handler) restoreRuntimeSessions(ctx context.Context, pendingOnly bool) 
 		}
 		h.runtimeRecoveryMu.Unlock()
 	}
-	for _, session := range stored {
+	for i, session := range stored {
 		if err := h.restoreStoredRuntimeSession(ctx, session, pendingOnly); err != nil {
-			return err
+			if !pendingOnly {
+				h.retainUnfinishedRuntimesForRecovery(stored[i:])
+			}
+			return len(stored) > 0, err
 		}
 	}
 	h.reconcileAgentActivityReports(ctx)
-	return nil
+	return len(stored) > 0, nil
+}
+
+func (h *Handler) retainUnfinishedRuntimesForRecovery(remaining []db.WorkspaceRuntimeSession) {
+	for _, session := range remaining {
+		if h.runtime.Exited(session.SessionKey) {
+			continue
+		}
+		if slices.ContainsFunc(h.runtime.ListSessions(session.WorkspaceID), func(info localruntime.SessionInfo) bool {
+			return info.Key == session.SessionKey
+		}) {
+			continue
+		}
+		h.setRuntimeRecoveryPending(session.SessionKey, true)
+	}
 }
 
 // restoreStoredRuntimeSession restores one runtime a recovery pass listed. It
 // holds the workspace's runtime lock and reads the row again under it, so an
 // explicit stop either finishes first and the runtime stays stopped, or waits.
 func (h *Handler) restoreStoredRuntimeSession(ctx context.Context, listed db.WorkspaceRuntimeSession, pendingOnly bool) error {
-	defer h.workspaceRuntimeLocks.Lock(listed.WorkspaceID)()
+	unlock, ok := h.workspaceRuntimeLocks.LockContext(ctx, listed.WorkspaceID)
+	if !ok {
+		return ctx.Err()
+	}
+	defer unlock()
 	rows, err := h.workspaces.RuntimeSessionsForWorkspace(ctx, listed.WorkspaceID)
 	if err != nil {
 		return err
@@ -316,8 +542,18 @@ func (h *Handler) restoreStoredRuntimeSession(ctx context.Context, listed db.Wor
 	}
 	session := rows[i]
 	// ACP owners keep running without daemon attachments. Restore only when
-	// this workspace is opened, and retain its row until then.
+	// this workspace is opened, and retain its row until then. If the chat was
+	// already attached or exited before background recovery reached it, finish
+	// recovery instead of re-arming the pending flag (which would block exit
+	// cleanup for unsupervised chats).
 	if session.Kind == string(localruntime.LaunchTargetACP) {
+		attached := slices.ContainsFunc(h.runtime.ListSessions(session.WorkspaceID), func(info localruntime.SessionInfo) bool {
+			return info.Key == session.SessionKey
+		})
+		if attached || h.runtime.Exited(session.SessionKey) {
+			h.finishChatRestore(session)
+			return nil
+		}
 		h.setRuntimeRecoveryPending(session.SessionKey, true)
 		return nil
 	}
@@ -379,6 +615,10 @@ func (h *Handler) restoreStoredRuntimeSession(ctx context.Context, listed db.Wor
 		return nil
 	}
 	if errors.Is(err, localruntime.ErrSessionUnavailable) {
+		if h.runtime.Exited(session.SessionKey) {
+			h.finishReattachedRuntime(ctx, session)
+			return nil
+		}
 		slog.Warn("runtime session unavailable after restore",
 			"workspace_id", session.WorkspaceID,
 			"session_key", session.SessionKey,
@@ -442,12 +682,18 @@ func (h *Handler) HandleRuntimeSessionExit(info localruntime.SessionInfo) {
 	h.runtimeRecoveryMu.Lock()
 	pending := h.runtimeRecoveryPending[info.Key]
 	h.runtimeRecoveryMu.Unlock()
-	if pending {
+	if pending && info.Kind == localruntime.LaunchTargetACP {
 		return
 	}
 	if h.keepAgentAfterTmuxServerLoss(info) {
 		h.invalidateWorkspaceEnrichment(info.WorkspaceID)
 		return
+	}
+	if pending {
+		// A live non-ACP agent or shell finished normally while startup
+		// recovery had marked it pending; clear pending and run normal cleanup
+		// so it does not stay stuck unavailable.
+		h.setRuntimeRecoveryPending(info.Key, false)
 	}
 	h.runtimeRecoveryMu.Lock()
 	delete(h.tmuxServerAtLaunch, info.Key)
@@ -531,6 +777,9 @@ func (h *Handler) keepAgentAfterTmuxServerLoss(info localruntime.SessionInfo) bo
 	h.exitDecisionMu.Lock()
 	defer h.exitDecisionMu.Unlock()
 	if decision, ok := h.exitDecisions[info.Key]; ok && decision.createdAt.Equal(info.CreatedAt) {
+		if decision.keep {
+			h.setRuntimeRecoveryPending(info.Key, true)
+		}
 		return decision.keep
 	}
 	// One read of the record serves the decision and its cleanup, so a status

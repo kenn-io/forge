@@ -8,22 +8,30 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func plannerStatisticsTableExists(t *testing.T, d *DB) bool {
+	t.Helper()
+	var tables int
+	require.NoError(t, d.ReadDB().QueryRowContext(t.Context(),
+		"SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_stat1'").Scan(&tables))
+	return tables == 1
+}
+
 func plannerStatisticsRows(t *testing.T, d *DB, table string) int {
 	t.Helper()
+	if !plannerStatisticsTableExists(t, d) {
+		return 0
+	}
 	var rows int
 	require.NoError(t, d.ReadDB().QueryRowContext(t.Context(),
 		"SELECT COUNT(*) FROM sqlite_stat1 WHERE tbl = ?", table).Scan(&rows))
 	return rows
 }
 
-func TestOpenCreatesPlannerStatistics(t *testing.T) {
+func TestOpenSkipsSynchronousOptimizeUntilRequested(t *testing.T) {
 	t.Parallel()
 
 	d := openDBWithMigrations(t)
-	var tables int
-	require.NoError(t, d.ReadDB().QueryRowContext(t.Context(),
-		"SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_stat1'").Scan(&tables))
-	assert.Equal(t, 1, tables, "opening a store must leave planner statistics behind")
+	assert.False(t, plannerStatisticsTableExists(t, d), "opening a store must not run synchronous ANALYZE/optimize")
 }
 
 func TestOptimizeRecordsStatisticsForPopulatedTables(t *testing.T) {

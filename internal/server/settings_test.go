@@ -112,7 +112,7 @@ func setupTestServerWithConfigContentAndOptions(
 	)
 	t.Cleanup(syncer.Stop)
 	srv := NewWithConfig(
-		database, syncer, nil, nil, cfg, cfgPath,
+		database, syncer, options.Clones, nil, cfg, cfgPath,
 		options,
 	)
 	t.Cleanup(func() { serverfake.GracefulShutdown(t, srv) })

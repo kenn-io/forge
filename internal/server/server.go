@@ -42,6 +42,7 @@ import (
 	"go.kenn.io/forge/internal/ptyowner"
 	ptyownerruntime "go.kenn.io/forge/internal/ptyowner/runtime"
 	"go.kenn.io/forge/internal/semantic"
+	"go.kenn.io/forge/internal/server/accountsapi"
 	"go.kenn.io/forge/internal/server/activityapi"
 	"go.kenn.io/forge/internal/server/archiveapi"
 	"go.kenn.io/forge/internal/server/authapi"
@@ -168,6 +169,9 @@ type Server struct {
 	tokenSources   *tokenauth.SourceSet
 	cfgMu          sync.Mutex
 	configReloadMu sync.Mutex
+
+	providerAccountValidate func(context.Context, *config.Config, string, string, string) (string, error)
+	accountsAPI             *accountsapi.Handler
 	// repoVisibilityMu serializes hidden-from-UI mutations with the orphan
 	// sweep so a visibility write cannot interleave with a concurrent
 	// exact-entry removal and recreate an orphaned preference.
@@ -1321,6 +1325,8 @@ func (s *Server) bootstrapScript() string {
 // ProviderHostRestartRequired reports whether cfg changed a setting that wires
 // the provider host at startup.
 func (s *Server) ProviderHostRestartRequired(cfg *config.Config, platformName, host string) bool {
+	s.cfgMu.Lock()
+	defer s.cfgMu.Unlock()
 	return s.bootCfgSnapshot.ProviderHostRestartRequired(cfg, platformName, host)
 }
 

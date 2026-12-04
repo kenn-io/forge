@@ -392,54 +392,89 @@ describe("OnboardingFlow", () => {
     expect(observedWorkspaceRequests).toEqual([]);
   });
 
-  it("verifies a newly authenticated gh session through repository discovery", async () => {
+  it("refreshes tooling and discovers repositories", async () => {
     mocks.tooling.value = {
       git: { available: true, version: "2.50" },
       gh: { available: true, authenticated: false, host: "github.com" },
       glab: { available: false, authenticated: false },
     };
+    const fetch = globalThis.fetch;
+    let refreshes = 0;
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      if (new URL(request.url).pathname === "/api/v1/tooling-status") {
+        refreshes++;
+        return respond(mocks.tooling.value);
+      }
+      return fetch(input, init);
+    });
     renderFlow(storeFixture().stores);
-
-    expect(screen.getByRole("heading", { name: "Connect a code forge" })).toBeTruthy();
-    expect(screen.getByText("gh auth login")).toBeTruthy();
-    expect(mocks.listUserRepositories).not.toHaveBeenCalled();
-
     await fireEvent.click(screen.getByRole("button", { name: "Check again" }));
     await waitFor(() =>
-      expect(screen.getByRole("heading", { name: "Choose the repositories you maintain" })).toBeTruthy(),
+      expect(mocks.listUserRepositories).toHaveBeenCalledExactlyOnceWith({
+        provider: "github",
+        platformHost: "github.com",
+      }),
     );
-    expect(mocks.listUserRepositories).toHaveBeenCalledOnce();
+    expect(refreshes).toBe(1);
+    expect(await screen.findByRole("heading", { name: "Choose the repositories you maintain" })).toBeTruthy();
   });
 
-  it("keeps enterprise GitHub recovery on the detected host", () => {
-    mocks.tooling.value = {
-      git: { available: true, version: "2.50" },
-      gh: { available: true, authenticated: false, host: "ghe.example.com" },
-      glab: { available: false, authenticated: false },
-    };
+  it("opens repository import for the selected provider and host", async () => {
+    const fetch = globalThis.fetch;
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      if (new URL(request.url).pathname === "/api/v1/accounts") {
+        return respond({
+          accounts: [{ kind: "forgejo", host: "code.example.org", ready: true, credential: true }],
+          githubSignIn: false,
+        });
+      }
+      return fetch(input, init);
+    });
     renderFlow(storeFixture().stores);
-
-    expect(screen.getByText("ghe.example.com")).toBeTruthy();
-    expect(screen.getByText("gh auth login --hostname ghe.example.com")).toBeTruthy();
+    await fireEvent.click(await screen.findByRole("button", { name: "Choose repositories" }));
+    const modal = within(screen.getByRole("dialog", { name: "Add repositories" }));
+    expect(modal.getByText("Forgejo")).toBeTruthy();
+    expect((modal.getByLabelText("Host") as HTMLInputElement).value).toBe("code.example.org");
   });
 
-  it("opens repository settings for GitHub and other providers", async () => {
-    mocks.tooling.value = {
-      git: { available: true, version: "2.50" },
-      gh: { available: false, authenticated: false, host: "github.com" },
-      glab: { available: true, authenticated: true, host: "gitlab.example.com", user: "maintainer" },
-    };
-    const callbacks = renderFlow(storeFixture().stores);
-
-    await fireEvent.click(screen.getByRole("button", { name: "Configure GitHub" }));
-    expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith("/settings?section=settings-repositories");
-    mocks.navigate.mockClear();
-
-    await fireEvent.click(screen.getByRole("button", { name: "Configure Forgejo" }));
-
-    expect(callbacks.onDismiss).not.toHaveBeenCalled();
-    expect(callbacks.onComplete).not.toHaveBeenCalled();
-    expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith("/settings?section=settings-repositories");
+  it("links a spoke's readiness step and repository import to its hub", async () => {
+    const fetch = globalThis.fetch;
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      const path = new URL(request.url).pathname;
+      if (path === "/api/v1/settings/local") {
+        return respond({ fleet: { role: "spoke", hub: { node_id: "hub-node", base_url: "https://hub.example" } } });
+      }
+      if (path === "/api/v1/accounts") {
+        return respond({
+          accounts: [{ kind: "forgejo", host: "code.example.org", ready: true, credential: true }],
+          githubSignIn: false,
+        });
+      }
+      if (path.endsWith("/repos/preview")) {
+        return respond(
+          {
+            code: "missingCredential",
+            status: 400,
+            title: "missingCredential",
+            detail: "No credential",
+            type: "about:blank",
+            details: { provider: "forgejo", platformHost: "code.example.org" },
+          },
+          400,
+        );
+      }
+      return fetch(input, init);
+    });
+    renderFlow(storeFixture().stores);
+    expect(await screen.findByRole("link", { name: "Connect on hub" })).toBeTruthy();
+    await fireEvent.click(await screen.findByRole("button", { name: "Choose repositories" }));
+    const modal = within(screen.getByRole("dialog", { name: "Add repositories" }));
+    await fireEvent.input(modal.getByLabelText("Repository pattern"), { target: { value: "example/*" } });
+    await fireEvent.click(modal.getByRole("button", { name: "Preview" }));
+    expect(await modal.findByRole("link", { name: "Connect on hub" })).toBeTruthy();
   });
 
   it("discovers repositories with a verified token when gh is missing", async () => {

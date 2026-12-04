@@ -237,6 +237,37 @@ func (s *gitStartup) ApplyProviderControlPlane(control *providerControlPlane) {
 	}
 }
 
+// ApplyProviderConfig adds the lazy Git routes for hosts introduced by reload.
+func (s *gitStartup) ApplyProviderConfig(cfg *config.Config, set *tokenauth.SourceSet, kind, host string) {
+	if s == nil {
+		return
+	}
+	s.routesMu.Lock()
+	defer s.routesMu.Unlock()
+	hostKey := tokenauth.Key{Platform: kind, Host: host}
+	for _, plan := range cfg.ProviderTokenSources() {
+		desc := plan.Descriptor
+		if desc.Key.Platform != kind || desc.Key.Host != host {
+			continue
+		}
+		source := set.Upsert(desc)
+		if s.cloneSources[hostKey] == nil {
+			s.cloneSources[hostKey] = source
+		}
+		if kind == string(platform.KindGitHub) {
+			s.githubHosts[host] = struct{}{}
+			if _, ok := s.githubRoutes[desc.Key]; !ok {
+				s.githubRoutes[desc.Key] = gitCredentialRoute{source: source, required: plan.Required}
+			}
+		}
+	}
+	for _, desc := range cfg.CloneTokenDescriptors() {
+		if desc.Key.Host == host {
+			s.cloneAuth[host] = set.Upsert(desc)
+		}
+	}
+}
+
 func (s *gitStartup) SourceForRepo(
 	platformName, host, owner, name string,
 ) tokenauth.Source {
@@ -246,11 +277,15 @@ func (s *gitStartup) SourceForRepo(
 	platformName = strings.ToLower(strings.TrimSpace(platformName))
 	host = strings.ToLower(strings.TrimSpace(host))
 	if platformName != string(platform.KindGitHub) {
+		s.routesMu.RLock()
+		defer s.routesMu.RUnlock()
 		return s.cloneSources[tokenauth.Key{Platform: platformName, Host: host}]
 	}
 	if route, ok := s.githubRouteForRepo(host, owner, name); ok {
 		return route.mutationSource()
 	}
+	s.routesMu.RLock()
+	defer s.routesMu.RUnlock()
 	if _, routed := s.githubHosts[host]; routed {
 		return missingRouteTokenSource{host: host, owner: owner, name: name}
 	}
@@ -325,7 +360,9 @@ func (s *gitStartup) FallbackSource(host string) tokenauth.Source {
 		return nil
 	}
 	host = strings.ToLower(strings.TrimSpace(host))
+	s.routesMu.RLock()
 	clone := s.cloneAuth[host]
+	s.routesMu.RUnlock()
 	if clone != nil && len(clone.Descriptor().Candidates) == 0 {
 		return clone
 	}

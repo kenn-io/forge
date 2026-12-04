@@ -75,6 +75,13 @@ type ToolingStatusCache struct {
 	probedA time.Time
 }
 
+// Invalidate causes the next request to probe the current credentials.
+func (c *ToolingStatusCache) Invalidate() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.body = nil
+}
+
 func (s *Handlers) GetToolingStatus(
 	ctx context.Context, _ *struct{},
 ) (*toolingStatusOutput, error) {

@@ -2,8 +2,13 @@
   import { Button, SelectDropdown, type SelectDropdownOption } from "@kenn-io/kit-ui";
   import { TextInput } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
-  import { onDestroy } from "svelte";
+  import { onDestroy, onMount } from "svelte";
+  import { listAccounts } from "../../api/generated/accounts/accounts.js";
   import type { Settings } from "../../api/types.js";
+  import { problemMissingCredential } from "../../api/problems.js";
+  import type { FleetHub } from "../../api/generated/models/fleetHub.js";
+  import HubAccountsLink from "../accounts/HubAccountsLink.svelte";
+  import ProviderConnect from "../accounts/ProviderConnect.svelte";
   import type { AppExecution } from "../../app/runtime.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { showFlash } from "../../stores/flash.svelte.js";
@@ -31,9 +36,12 @@
     open: boolean;
     onClose: () => void;
     onImported: (settings: Settings) => void;
+    initialProvider?: string;
+    initialHost?: string;
+    hub?: FleetHub | undefined;
   }
 
-  let { open, onClose, onImported }: Props = $props();
+  let { open, onClose, onImported, initialProvider = "github", initialHost, hub }: Props = $props();
   const runtime = getAppRuntime();
 
   const providerOptions: SelectDropdownOption[] = repoImportProviders.map((option) => ({
@@ -55,6 +63,9 @@
   let loading = $state(false);
   let submitting = $state(false);
   let error = $state<string | null>(null);
+  let missingCredential = $state<{ provider: string; host: string } | undefined>();
+  let connecting = $state(false);
+  let githubSignIn = $state(false);
   let previewExecution: AppExecution<void, never> | null = null;
 
   const sortedRows = $derived(sortRows(rows, sort));
@@ -67,8 +78,13 @@
 
   $effect(() => {
     if (!open) resetAll();
+    else {
+      provider = initialProvider;
+      hostInput = initialHost || repoImportProvider(initialProvider).defaultHost;
+    }
   });
 
+  onMount(() => { void listAccounts().then((result) => { githubSignIn = result.githubSignIn; }).catch(() => {}); });
   onDestroy(() => previewExecution?.interrupt());
 
   function resetPreviewState(): void {
@@ -95,6 +111,8 @@
     hostInput = defaultRepoImportProvider.defaultHost;
     resetPreviewState();
     error = null;
+    missingCredential = undefined;
+    connecting = false;
     submitting = false;
   }
 
@@ -103,6 +121,7 @@
     patternInput = value;
     resetPreviewState();
     error = null;
+    missingCredential = undefined;
   }
 
   function handleProviderChange(value: string): void {
@@ -144,6 +163,7 @@
           if (execution === undefined || previewExecution !== execution) return;
           resetPreviewState();
           error = settingsErrorMessage(failure);
+          missingCredential = failure._tag === "ApiProblemError" ? problemMissingCredential(failure.problem) : undefined;
         }),
         onSuccess: (response) => Effect.sync(() => {
           if (execution === undefined || previewExecution !== execution) return;
@@ -278,7 +298,10 @@
       </div>
 
       {#if error}
-        <div class="error-msg" role="alert">{error}</div>
+        <div class="error-msg" role="alert">{error}{#if missingCredential && hub}{" "}<HubAccountsLink {hub} />{:else if missingCredential && !connecting}<Button class="error-action" onclick={() => { connecting = true; }}>Connect {repoImportProvider(missingCredential.provider).label}</Button>{/if}</div>
+        {#if missingCredential && connecting && !hub}
+          <ProviderConnect provider={missingCredential.provider} initialHost={missingCredential.host} fixedHost {githubSignIn} onCancel={() => { connecting = false; }} onConnected={(_host, _login, restart) => { connecting = false; missingCredential = undefined; if (restart) error = "Token saved. Restart Forge to use it."; else handlePreview(); }} />
+        {/if}
       {/if}
 
       {#if rows.length > 0}
@@ -323,13 +346,14 @@
 <style>
   .import-content { display: flex; flex-direction: column; gap: var(--space-5); }
   .footer-status { margin-right: auto; color: var(--text-muted); font-size: var(--font-size-sm); }
-  .preview-form { display: flex; gap: var(--space-4); align-items: end; }
+  .preview-form { display: flex; flex-wrap: wrap; gap: var(--space-4); align-items: end; }
   label { flex: 1; display: flex; flex-direction: column; gap: 6px; font-size: var(--font-size-sm); color: var(--text-secondary); }
   .provider-field { flex: 0 0 120px; }
   .host-field { flex: 0 0 190px; }
   .provider-field :global(.provider-select) { width: 100%; min-width: 0; }
   .provider-field :global(.kit-select-dropdown__trigger) { height: 28px; font-size: var(--font-size-sm); font-weight: 400; }
   .error-msg { color: var(--accent-red); font-size: var(--font-size-sm); }
+  .error-msg :global(.error-action) { margin-left: var(--space-5); }
   .empty-preview { border: 1px dashed var(--border-muted); border-radius: var(--radius-md); padding: 28px; color: var(--text-muted); text-align: center; font-size: var(--font-size-md); }
   .footer-actions { display: flex; gap: 8px; }
 </style>

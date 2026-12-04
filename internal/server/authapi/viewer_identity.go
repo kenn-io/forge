@@ -133,6 +133,22 @@ func authenticatedViewerCacheKey(
 	return strings.Join([]string{string(kind), strings.ToLower(host), credentialKey}, "\x00")
 }
 
+func (s *Handlers) InvalidateAuthenticatedViewerLogins(kind platform.Kind, host string) {
+	prefix := string(kind) + "\x00" + strings.ToLower(host) + "\x00"
+	s.ViewerLoginMu.Lock()
+	defer s.ViewerLoginMu.Unlock()
+	for key := range *s.ViewerLoginCache {
+		if strings.HasPrefix(key, prefix) {
+			delete(*s.ViewerLoginCache, key)
+		}
+	}
+	for key := range *s.ViewerLoginInFlight {
+		if strings.HasPrefix(key, prefix) {
+			delete(*s.ViewerLoginInFlight, key)
+		}
+	}
+}
+
 func (s *Handlers) authenticatedViewerLogin(
 	ctx context.Context,
 	cacheKey string,
@@ -224,10 +240,12 @@ func (s *Handlers) resolveAuthenticatedViewerLogin(
 	}
 
 	s.ViewerLoginMu.Lock()
-	delete((*s.ViewerLoginInFlight), cacheKey)
-	if call.err == nil {
-		(*s.ViewerLoginCache)[cacheKey] = ViewerLoginCacheEntry{
-			login: call.login, FetchedAt: time.Now(),
+	if (*s.ViewerLoginInFlight)[cacheKey] == call {
+		delete(*s.ViewerLoginInFlight, cacheKey)
+		if call.err == nil {
+			(*s.ViewerLoginCache)[cacheKey] = ViewerLoginCacheEntry{
+				login: call.login, FetchedAt: time.Now(),
+			}
 		}
 	}
 	close(call.done)

@@ -73,11 +73,9 @@ binary, run `make install`.
 The commands below assume `kenn-forge` is on your `PATH`. If you ran
 `make build` without `make install`, use `./kenn-forge` instead.
 
-If you use GitHub, an authenticated GitHub CLI gives you the shortest setup
-path:
+Start the daemon:
 
 ```sh
-gh auth login
 kenn-forge daemon start
 ```
 
@@ -95,16 +93,12 @@ tmux, a working local workspace.
 <figure class="workflow-shot">
   <img class="workflow-shot__image workflow-shot__image--light" src="assets/generated/first-run-light.svg" alt="Forge code forge readiness step in light mode">
   <img class="workflow-shot__image workflow-shot__image--dark" src="assets/generated/first-run-dark.svg" alt="Forge code forge readiness step in dark mode">
-  <figcaption>First run accepts a GitHub token or CLI session. Configure GitHub opens Settings.</figcaption>
+  <figcaption>First run connects a provider account from the window.</figcaption>
 </figure>
 
-1. **Connect a code forge.** Continue with an authenticated GitHub CLI or
-   `KENN_FORGE_GITHUB_TOKEN`, or select **Configure GitHub** to open
-   **Settings**. Other provider buttons open **Settings** for that provider or
-   host.
-2. **Choose repositories.** On GitHub, pick from the repositories Forge
-   discovers. For other providers, add repositories in the **Repositories**
-   panel in **Settings**.
+1. **Connect a code forge.** Choose a provider and enter its host and token.
+   When GitHub browser sign-in is available, you can use it instead.
+2. **Choose repositories.** Select repositories from the connected host.
 3. **Run the first sync.** Forge loads pull requests, issues, and activity for
    your configured repositories.
 4. **Open a pull request.** Pick an open item from the synced list.
@@ -150,30 +144,11 @@ kenn-forge agent setup
 Verify the setup with `kenn-forge agent setup --check`, or connect any stdio
 MCP client directly to the running daemon with `kenn-forge mcp serve`.
 
-## Set up credentials manually
+## Manage provider accounts
 
-Most GitHub users can skip this section. Use it when the GitHub CLI is not
-available, or when you connect another provider or host.
-
-To pass a GitHub token directly:
-
-```sh
-export KENN_FORGE_GITHUB_TOKEN=ghp_your_token_here
-kenn-forge daemon start
-```
-
-In PowerShell:
-
-```powershell
-$env:KENN_FORGE_GITHUB_TOKEN = 'ghp_your_token_here'
-kenn-forge.exe daemon start
-```
-
-For another provider or host, set its token environment variable before
-starting Forge. If you prefer `token_env` or `token_file`, start Forge once to
-create `~/.kenn/forge/config.toml`, edit the file, and restart. **Settings**
-chooses provider hosts and repository patterns, and does not store credentials.
-See [Configuration](configuration.md#credentials) for details.
+Open **Settings → Accounts** to connect another provider host. Forge also
+supports credential environment variables and token files; see
+[Configuration](configuration.md#credentials).
 
 ## Connect optional integrations
 

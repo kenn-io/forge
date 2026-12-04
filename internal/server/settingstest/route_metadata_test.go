@@ -17,6 +17,7 @@ import (
 )
 
 var allowedAPITags = map[string]struct{}{
+	"Accounts":         {},
 	"Activity":         {},
 	"Archive":          {},
 	"Docs":             {},

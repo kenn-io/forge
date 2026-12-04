@@ -27,6 +27,14 @@ export const SETTINGS_PANELS: SettingsPanelMeta[] = [
     keywords: "visible modes navigation tabs prs issues docs kata actions github workflows release dispatch",
   },
   {
+    id: "settings-accounts",
+    label: "Accounts",
+    title: "Accounts",
+    group: "Providers",
+    description: "Provider accounts",
+    keywords: "accounts github gitlab forgejo gitea sign in token",
+  },
+  {
     id: "settings-repositories",
     label: "Repositories",
     title: "Repositories",

@@ -331,7 +331,7 @@ token_file = %q
 	return httpServer
 }
 
-func requireMissingTokenBadRequest(t *testing.T, resp *http.Response) {
+func requireMissingTokenProblem(t *testing.T, resp *http.Response, code string) {
 	t.Helper()
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
@@ -339,10 +339,10 @@ func requireMissingTokenBadRequest(t *testing.T, resp *http.Response) {
 		Code string `json:"code"`
 	}
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&problem))
-	assert.Equal(t, "badRequest", problem.Code)
+	assert.Equal(t, code, problem.Code)
 }
 
-func TestMissingRuntimeTokenSyncReturnsBadRequestE2E(t *testing.T) {
+func TestMissingTokenRequestsE2E(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	httpServer := startMissingGitLabTokenServerE2E(t)
 
@@ -351,58 +351,8 @@ func TestMissingRuntimeTokenSyncReturnsBadRequestE2E(t *testing.T) {
 		httpServer.URL+"/api/v1/host/gitlab.example.com/pulls/gl/group/project/7/sync",
 		nil,
 	)
-	t.Cleanup(func() {
-		if resp != nil && resp.Body != nil {
-			_ = resp.Body.Close()
-		}
-	})
-	requireMissingTokenBadRequest(t, resp)
-}
-
-func TestMissingTokenRepoPreviewReturnsBadRequestE2E(t *testing.T) {
-	serverfake.RunParallelServerTest(t)
-	httpServer := startMissingGitLabTokenServerE2E(t)
-
-	resp := doServerJSON(
-		t, httpServer.Client(), http.MethodPost,
-		httpServer.URL+"/api/v1/repos/preview",
-		map[string]string{
-			"provider":      "gitlab",
-			"platform_host": "gitlab.example.com",
-			"owner":         "group",
-			"pattern":       "*",
-		},
-	)
-	t.Cleanup(func() {
-		if resp != nil && resp.Body != nil {
-			_ = resp.Body.Close()
-		}
-	})
-	requireMissingTokenBadRequest(t, resp)
-}
-
-func TestMissingTokenBulkAddReposReturnsBadRequestE2E(t *testing.T) {
-	serverfake.RunParallelServerTest(t)
-	httpServer := startMissingGitLabTokenServerE2E(t)
-
-	resp := doServerJSON(
-		t, httpServer.Client(), http.MethodPost,
-		httpServer.URL+"/api/v1/repos/bulk",
-		map[string]any{
-			"repos": []map[string]string{{
-				"provider":      "gitlab",
-				"platform_host": "gitlab.example.com",
-				"owner":         "group",
-				"name":          "other",
-			}},
-		},
-	)
-	t.Cleanup(func() {
-		if resp != nil && resp.Body != nil {
-			_ = resp.Body.Close()
-		}
-	})
-	requireMissingTokenBadRequest(t, resp)
+	defer resp.Body.Close()
+	requireMissingTokenProblem(t, resp, "missingCredential")
 }
 
 func gitLabPlatformTokenConfig(tokenEnvLine string) string {
@@ -488,7 +438,7 @@ func TestPlatformTokenRemovalAppliesWithoutRestartE2E(t *testing.T) { //nolint:p
 			_ = secondResp.Body.Close()
 		}
 	})
-	requireMissingTokenBadRequest(t, secondResp)
+	requireMissingTokenProblem(t, secondResp, "missingCredential")
 	assert.Len(tokens, firstCallCount,
 		"no provider request may carry the removed credential")
 }

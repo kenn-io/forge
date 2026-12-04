@@ -47,6 +47,7 @@ GitHub `node_id` is never identity; owner/name/`repo_path` is a mutable route.
   -> provider CLI (`gh --hostname`, `glab config get token --host` stripping
   env overrides, `fj` `keys.json` skipping expired OAuth). CLI tokens never
   count as configured credentials and evict only on provider rejection.
+- Config reload starts newly credentialed provider hosts before resolving their configured repositories.
 - **Clones:** select Git auth by exact repo > owner > fallback (never GitHub
   App tokens for smart HTTP). Partition clone storage by stable identity,
   retain earlier bare clones across renames, fail closed when credentials are

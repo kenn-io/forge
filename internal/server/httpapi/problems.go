@@ -28,6 +28,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
@@ -53,6 +54,7 @@ const (
 	CodeHubUnavailable                ProblemCode = "hubUnavailable"
 	CodeInternalError                 ProblemCode = "internalError"
 	CodeIssueNotFound                 ProblemCode = "issueNotFound"
+	CodeMissingCredential             ProblemCode = "missingCredential"
 	CodeMutationOutcomeUnknown        ProblemCode = "mutationOutcomeUnknown"
 	CodeNotFound                      ProblemCode = "notFound"
 	CodePayloadTooLarge               ProblemCode = "payloadTooLarge"
@@ -99,6 +101,7 @@ func allProblemCodes() []ProblemCode {
 		CodeHubUnavailable,
 		CodeInternalError,
 		CodeIssueNotFound,
+		CodeMissingCredential,
 		CodeMutationOutcomeUnknown,
 		CodeNotFound,
 		CodePayloadTooLarge,
@@ -164,7 +167,7 @@ type ProblemError struct {
 
 	// Code is the machine-readable error code drawn from the closed enum
 	// in allProblemCodes(). Frontend logic branches on this value.
-	Code ProblemCode `json:"code" enum:"badRequest,branchConflict,branchInUse,branchProtected,commentNotFound,conflict,destinationExists,forbidden,gitCredentialUnavailable,hookFailed,hubUnavailable,internalError,issueNotFound,mutationOutcomeUnknown,notFound,payloadTooLarge,projectNotFound,pullNotFound,rangeNotSatisfiable,rateLimited,repoNotFound,resyncRequired,serviceUnavailable,settingsUnavailable,spokePreparationInProgress,toolMissing,toolUnauthenticated,unauthorized,unsupportedCapability,unsupportedMediaType,upstreamError,validationError,worklistNotFound,workspaceAlreadyExists,workspaceDeletionInProgress,workspaceDirectoryNotReusable,workspaceNotFound,workspaceSetupInProgress,worktreeDirty" example:"badRequest" doc:"Machine-readable error code. Stable across occurrences."`
+	Code ProblemCode `json:"code" enum:"badRequest,branchConflict,branchInUse,branchProtected,commentNotFound,conflict,destinationExists,forbidden,gitCredentialUnavailable,hookFailed,hubUnavailable,internalError,issueNotFound,missingCredential,mutationOutcomeUnknown,notFound,payloadTooLarge,projectNotFound,pullNotFound,rangeNotSatisfiable,rateLimited,repoNotFound,resyncRequired,serviceUnavailable,settingsUnavailable,spokePreparationInProgress,toolMissing,toolUnauthenticated,unauthorized,unsupportedCapability,unsupportedMediaType,upstreamError,validationError,worklistNotFound,workspaceAlreadyExists,workspaceDeletionInProgress,workspaceDirectoryNotReusable,workspaceNotFound,workspaceSetupInProgress,worktreeDirty" example:"badRequest" doc:"Machine-readable error code. Stable across occurrences."`
 
 	// Details is a free-form map of machine-readable context for this
 	// occurrence (e.g. {capability: "merge_mutation"} or
@@ -587,6 +590,9 @@ func ProviderCallProblemWithDetail(
 		if detail == "" {
 			detail = err.Error()
 		}
+		if config.AccountConnectable(provider, host) {
+			return BadRequest(CodeMissingCredential, detail, platformErrorDetails(provider, host))
+		}
 		return BadRequest(CodeBadRequest, detail, nil)
 	}
 	if errors.Is(err, platform.ErrSyncDisabled) {
@@ -615,14 +621,14 @@ func MapPlatformError(err error) huma.StatusError {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return nil
 	}
-	if errors.Is(err, tokenauth.ErrMissingToken) {
-		return BadRequest(CodeBadRequest, err.Error(), nil)
-	}
 	if errors.Is(err, platform.ErrSyncDisabled) {
 		return ServiceUnavailable(err.Error())
 	}
 	pe, ok := errors.AsType[*platform.Error](err)
 	if !ok {
+		if errors.Is(err, tokenauth.ErrMissingToken) {
+			return BadRequest(CodeBadRequest, err.Error(), nil)
+		}
 		return Upstream(err.Error(), "", "")
 	}
 	provider := string(pe.Provider)
@@ -727,9 +733,12 @@ func MapPlatformError(err error) huma.StatusError {
 			"The requested byte range is outside the media.",
 			platformErrorDetails(provider, host),
 		)
-	case platform.ErrCodeProviderNotConfigured,
-		platform.ErrCodeMissingToken,
-		platform.ErrCodeInvalidRepoRef,
+	case platform.ErrCodeProviderNotConfigured, platform.ErrCodeMissingToken:
+		if config.AccountConnectable(provider, host) {
+			return BadRequest(CodeMissingCredential, err.Error(), platformErrorDetails(provider, host))
+		}
+		return BadRequest(CodeBadRequest, err.Error(), nil)
+	case platform.ErrCodeInvalidRepoRef,
 		platform.ErrCodeInvalidArgument:
 		return BadRequest(CodeBadRequest, err.Error(), nil)
 	default:

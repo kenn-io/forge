@@ -339,10 +339,6 @@ test("missing gh stays usable on the mobile entry route", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`${server.info.base_url}/m`);
     await expect(page.getByRole("heading", { name: "Connect a code forge" })).toBeVisible();
-    const command = page.locator("code").filter({ hasText: /^kenn-forge daemon restart$/ });
-    await expect(command).toBeVisible();
-    await expect(command).toHaveCSS("display", "inline");
-    await expect(command).toHaveCSS("white-space", "normal");
     await expect(page.getByRole("listitem", { name: "Code forge: current" })).toBeVisible();
     for (const provider of ["GitHub", "GitLab", "Forgejo", "Gitea"]) {
       await expect(page.getByRole("img", { name: provider })).toBeVisible();
@@ -350,15 +346,12 @@ test("missing gh stays usable on the mobile entry route", async ({ page }) => {
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth),
     ).toBe(true);
-
-    await page.getByRole("button", { name: "Configure Forgejo" }).click();
-    await expect(page).toHaveURL(`${server.info.base_url}/settings?section=settings-repositories`);
   } finally {
     await server?.stop();
   }
 });
 
-test("Forgejo setup returns from repository settings and syncs the complete provider identity", async ({ page }) => {
+test("Forgejo setup imports and syncs the complete provider identity", async ({ page }) => {
   test.setTimeout(120_000);
 
   let server: IsolatedE2EServer | null = null;
@@ -372,20 +365,15 @@ test("Forgejo setup returns from repository settings and syncs the complete prov
 
     await page.goto(`${server.info.base_url}/`);
     await expect(page.getByRole("heading", { name: "Connect a code forge" })).toBeVisible();
-    await page.getByRole("button", { name: "Configure Forgejo" }).click();
-    await expect(page).toHaveURL(`${server.info.base_url}/settings?section=settings-repositories`);
-    expect(await page.evaluate(() => localStorage.getItem("kenn-forge:first-run-onboarding"))).toBe("active");
+    const forgejo = page.getByRole("listitem").filter({ has: page.getByRole("img", { name: "Forgejo" }) });
+    await forgejo.getByRole("button", { name: "Choose repositories" }).click();
 
-    await page.getByRole("button", { name: "Add repositories…" }).click();
     const dialog = page.getByRole("dialog", { name: "Add repositories" });
-    await dialog.getByRole("combobox", { name: /Provider/ }).click();
-    await dialog.getByRole("option", { name: "Forgejo" }).click();
     await expect(dialog.getByLabel("Host")).toHaveValue("codeberg.org");
     await dialog.getByLabel("Repository pattern").fill("forge-lab/*");
     await dialog.getByRole("button", { name: "Preview" }).click();
     await expect(dialog.getByText("forge-lab/service")).toBeVisible();
     await dialog.getByRole("button", { name: "Add selected repositories" }).click();
-    await page.getByRole("button", { name: "Back to app" }).click();
 
     await expect(page.getByRole("heading", { name: "Open a pull request" })).toBeVisible({ timeout: 30_000 });
     const settingsResponse = await page.request.get(`${server.info.base_url}/api/v1/settings`);

@@ -24,18 +24,20 @@
     type DiscoveredUserRepository,
   } from "../../api/project-intake.ts";
   import type { PullRequest } from "../../api/types.js";
+  import type { FleetHub } from "../../api/generated/models/fleetHub.js";
   import { createPullRequestWorkspace } from "../../api/onboarding.ts";
   import type { AppExecution, AppServices } from "../../app/runtime.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { buildProviderPullRequestRoute } from "../../routes.js";
   import { navigate } from "../../stores/router.svelte.ts";
   import { readErrorMessage } from "../../stores/sync.svelte.js";
-  import { githubAccount, resolveToolingStatus } from "../../stores/tooling-status.svelte.ts";
+  import { githubAccount, refreshToolingStatus, resolveToolingStatus } from "../../stores/tooling-status.svelte.ts";
   import { recordWorkspaceCreated } from "../../stores/workspace-create-pending.svelte.js";
   import { createDefaultWorkspaceTarget } from "../../stores/workspace-target.svelte.js";
   import { SettingsWorkflow, settingsErrorMessage } from "../../stores/settings-workflow.js";
   import type { StoreInstances } from "../../types.js";
   import ProviderReadinessStep from "./ProviderReadinessStep.svelte";
+  import RepoImportModal from "../settings/RepoImportModal.svelte";
 
   type Phase = "repos" | "sync" | "pulls" | "workspace";
   type StepId = "auth" | Phase;
@@ -70,7 +72,11 @@
   let repositoriesLoading = $state(false);
   let repositoryError = $state<string | null>(null);
   let providerConfirmed = $state(false);
-  let ghVerified = $state(false);
+  let importOpen = $state(false);
+  let importProvider = $state("github");
+  let importHost = $state("github.com");
+  let hub = $state.raw<FleetHub | undefined>();
+  let hubExecution: AppExecution<void, never> | undefined;
   let toolingRetrying = $state(false);
   let toolingRetryError = $state<string | null>(null);
   let repoLoadStarted = false;
@@ -109,7 +115,7 @@
   const gh = $derived(tooling?.gh);
   const hasConfiguredRepos = $derived(stores.settings.hasConfiguredRepos());
   const github = $derived(githubAccount(tooling));
-  const ghReady = $derived(hasConfiguredRepos || ghVerified || github.ready);
+  const ghReady = $derived(hasConfiguredRepos || github.ready);
   const githubLabel = $derived.by(() => {
     const host = gh?.host || "github.com";
     if (tooling?.github_token?.source) return `${host} · token`;
@@ -200,7 +206,6 @@
               const available = new Set(result.map((repository) => repository.name_with_owner));
               selectedRepositories = selectedRepositories.filter((name) => available.has(name));
               if (verifyTooling) {
-                ghVerified = true;
                 providerConfirmed = true;
                 runtime.runMicrotask(() => headingEl?.focus(), {
                   operation: "focus onboarding repository step",
@@ -523,7 +528,9 @@
     if (toolingRetrying) return;
     toolingRetrying = true;
     toolingRetryError = null;
-    loadRepositories(true);
+    runtime.runCommand(refreshToolingStatus.pipe(Effect.andThen(Effect.promise(() => tick())), Effect.andThen(Effect.sync(() => loadRepositories(true)))), {
+      operation: "refresh onboarding tooling", safeContext: {}, onFailure: () => {},
+    });
   }
 
   function ciLabel(pull: PullRequest): string {
@@ -559,6 +566,13 @@
 
   onMount(() => {
     onStart();
+    hubExecution = runtime.runCommand(
+      Effect.gen(function* () {
+        const local = yield* (yield* SettingsWorkflow).readLocal;
+        yield* Effect.sync(() => { hub = local.fleet.role === "spoke" ? local.fleet.hub : undefined; });
+      }).pipe(Effect.catch(() => Effect.void)),
+      { operation: "read onboarding fleet hub", safeContext: {}, onFailure: () => {} },
+    );
     unsubscribeSync = stores.sync.subscribeSyncComplete(() => {
       if (phase !== "pulls") return;
       lastPullSync = stores.sync.getSyncState()?.last_run_at ?? "";
@@ -578,6 +592,7 @@
   onDestroy(() => {
     componentDestroyed = true;
     unsubscribeSync?.();
+    hubExecution?.interrupt();
     repositoryExecution?.interrupt();
     configureExecution?.interrupt();
     phaseExecution?.interrupt();
@@ -661,7 +676,8 @@
           retryError={toolingRetryError}
           onContinueGitHub={() => void continueWithGitHub()}
           onCheckAgain={() => void retryTooling()}
-          onOpenSettings={configureAnotherProvider}
+          onChooseRepositories={(provider, host) => { importProvider = provider; importHost = host; importOpen = true; }}
+          {hub}
         />
       {:else if phase === "repos"}
         <div class="step-heading">
@@ -888,6 +904,8 @@
     </main>
   </div>
 </section>
+
+<RepoImportModal open={importOpen} initialProvider={importProvider} initialHost={importHost} {hub} onClose={() => { importOpen = false; }} onImported={(settings) => { stores.settings.setConfiguredRepos(settings.repos); stores.sync.refreshSyncStatus(); }} />
 
 <style>
   .onboarding {

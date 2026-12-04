@@ -248,6 +248,7 @@ const (
 	HubUnavailable                ProblemErrorCode = "hubUnavailable"
 	InternalError                 ProblemErrorCode = "internalError"
 	IssueNotFound                 ProblemErrorCode = "issueNotFound"
+	MissingCredential             ProblemErrorCode = "missingCredential"
 	MutationOutcomeUnknown        ProblemErrorCode = "mutationOutcomeUnknown"
 	NotFound                      ProblemErrorCode = "notFound"
 	PayloadTooLarge               ProblemErrorCode = "payloadTooLarge"

@@ -115,8 +115,9 @@ func (s *Store) HandleHook(ctx context.Context, agent string, input io.Reader, r
 	return s.HandleEvent(ctx, agent, &hook, runtimeSessionKey)
 }
 
-// HandleEvent records one decoded lifecycle event for a launched runtime
-// session. It updates hook.CWD to the checkout root used for the report.
+// HandleEvent records activity for a launched runtime session. For eligible
+// hooks, it updates hook.CWD to the Git checkout root, or its canonical path
+// if Git fails, even when the event does not produce an activity report.
 func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, runtimeSessionKey string) error {
 	if s == nil || strings.TrimSpace(s.root) == "" {
 		return nil

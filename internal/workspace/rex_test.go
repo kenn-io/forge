@@ -46,8 +46,12 @@ func TestRexShellOutageRetainsOwnedBlock(t *testing.T) {
 	require.NoError(t, err)
 	target.SessionID, target.BlockID = "session:a", "block:a"
 	require.NoError(t, d.SaveRexShell(ctx, ws.ID, *target))
-	_, err = m.RexShell(ctx, ws)
-	require.Error(t, err)
+	// A new tab or agent asks for the workspace's session. The caller must
+	// learn that Rex is the cause, to answer with the Rex problem code.
+	_, err = m.RexSession(ctx, ws.ID)
+	var unavailable *localruntime.RexUnavailableError
+	require.ErrorAs(t, err, &unavailable)
+	require.Equal(t, localruntime.RexStateUnreachable, unavailable.Status.State)
 	_, err = m.Delete(ctx, ws.ID, false, nil)
 	require.Error(t, err)
 	stored, err := d.WorkspaceRexShell(ctx, ws.ID)

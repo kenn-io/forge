@@ -136,6 +136,11 @@ func (m *Manager) RexShell(ctx context.Context, ws *db.Workspace) (*db.Workspace
 	if shell != nil {
 		c, err := rex.Dial(ctx, shell.Endpoint)
 		if err != nil {
+			// Say why the workspace's Rex server cannot be used, as a new
+			// workspace is told.
+			if _, unavailable := localruntime.ResolveRexEndpoint(ctx, shell.Endpoint); unavailable != nil {
+				return nil, unavailable
+			}
 			return nil, err
 		}
 		defer c.Close()

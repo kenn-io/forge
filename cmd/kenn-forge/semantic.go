@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"path/filepath"
 	"strings"
 
@@ -25,7 +24,7 @@ func openSemanticSearch(ctx context.Context, cfg *config.Config, database *db.DB
 	if !recipe.Enabled() {
 		named, listed, err := embedlocal.ServerFor(sharedServerApp)
 		if err != nil {
-			slog.Warn("read shared embedding server", "err", err)
+			return nil, fmt.Errorf("read shared embedding server: %w", err)
 		}
 		if listed {
 			recipe = embedconfig.Embedder{BaseURL: named.URL, Model: named.Model, Dims: named.Dimensions, InputTypeMode: string(embedconfig.InputTypeRetrieval), FingerprintSalt: named.URL}

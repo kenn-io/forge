@@ -85,6 +85,18 @@ func TestSemanticStartup(t *testing.T) {
 		require.NoError(t, indexer.Refresh(t.Context()))
 		assert.Contains(t, next.Inputs(), "Cache is slow")
 	})
+	t.Run("unreadable named server", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
+		require.NoError(t, embedlocal.RecordChoice())
+		dir, err := embedlocal.DefaultDir()
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "search-by-meaning-server.json"), []byte(`{"url":"http://127.0.0.1:4600/v1","model":"org-model","dimensions":2,"apps":["kenn-forge"],"policy":"newer"}`), 0o600))
+		indexer, err := openSemanticSearch(t.Context(), &config.Config{DataDir: t.TempDir()}, database, deps)
+		require.ErrorContains(t, err, "read shared embedding server")
+		assert.Nil(t, indexer)
+	})
 	t.Run("named server for other apps", func(t *testing.T) {
 		home := t.TempDir()
 		t.Setenv("HOME", home)

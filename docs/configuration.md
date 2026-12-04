@@ -555,8 +555,8 @@ send text there. When it lists `kenn-forge` and Forge has no embeddings
 configuration, the Forge that syncs providers embeds through that server at its
 next launch, ahead of the built-in server, and rebuilds its index whenever the
 server or its model changes. Forge sends `input_type` (`document` or `query`) with each
-request, so the server must accept that field. An unreadable server choice is
-skipped.
+request, so the server must accept that field. If Forge can't read the server
+choice, it leaves search by meaning off and keeps its index.
 
 To configure an endpoint yourself, for example Ollama:
 

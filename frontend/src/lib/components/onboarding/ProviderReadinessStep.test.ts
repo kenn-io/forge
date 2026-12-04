@@ -255,4 +255,15 @@ describe("ProviderReadinessStep", () => {
     expect(screen.getByText(/configured.*token/i).textContent).toMatch(/connectivity/i);
     expect(screen.queryByText("Ready")).toBeNull();
   });
+
+  it("names an unavailable host and why", async () => {
+    vi.mocked(listAccounts).mockResolvedValueOnce({
+      accounts: [
+        { kind: "forgejo", host: "code.example.org", ready: false, credential: true, reason: "connection refused" },
+      ],
+      githubSignIn: false,
+    });
+    renderStep({ ...callbacks, tooling });
+    expect(await screen.findByText(/code\.example\.org is unavailable: connection refused/)).toBeTruthy();
+  });
 });

@@ -21,7 +21,7 @@
   let { tooling, retrying, retryError, onCheckAgain, onContinueGitHub, onChooseRepositories, hub }: Props = $props();
   let expanded = $state("");
   let githubSignIn = $state(false);
-  let connected = $state<Record<string, { kind: string; host: string; login: string; ready: boolean; credential: boolean }>>({});
+  let connected = $state<Record<string, { kind: string; host: string; login: string; ready: boolean; credential: boolean; reason?: string }>>({});
   let restartRequired = $state(false);
   let accountsVersion = 0;
   const ghReady = $derived(githubAccount(tooling).ready);
@@ -64,6 +64,9 @@
           {:else if provider.id === "github" && enterpriseHost && !tooling?.gh?.authenticated && !accounts.some((account) => account.ready && account.host.toLowerCase() === enterpriseHost.toLowerCase())}
             <span class="enterprise-hint">For {enterpriseHost}, {tooling?.gh?.available ? "run" : "install GitHub CLI, then run"} <code>gh auth login <span class="command-flag">--hostname</span> {enterpriseHost}</code>, then check again.</span>
           {/if}
+          {#each accounts.filter((account) => !account.ready && (account.reason || account.credential)) as account (account.host)}
+            <span class="enterprise-hint">{account.host} is unavailable{account.reason ? `: ${account.reason}` : ""}. Check that it is reachable, then check again.</span>
+          {/each}
           {#each accounts.filter((account) => account.ready) as account (account.host)}
             <div class="account-actions">
               <span>{account.host}{account.login ? ` · @${account.login}` : ""}</span>

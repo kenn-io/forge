@@ -20,6 +20,9 @@ func (c *Client) ListNotifications(ctx context.Context, opts platform.Notificati
 		Participating: opts.Participating,
 		Page:          page, PerPage: 100,
 	}
+	if opts.Before != nil {
+		ghOpts.Before = opts.Before.UTC()
+	}
 	if opts.Since != nil {
 		ghOpts.Since = opts.Since.UTC()
 	}
@@ -73,6 +76,9 @@ func (c *Client) ListNotificationPage(
 	query.Set("participating", strconv.FormatBool(opts.Participating))
 	if opts.Since != nil {
 		query.Set("since", opts.Since.UTC().Format(time.RFC3339))
+	}
+	if opts.Before != nil {
+		query.Set("before", opts.Before.UTC().Format(time.RFC3339))
 	}
 	query.Set("page", strconv.Itoa(max(opts.Page, 1)))
 	query.Set("per_page", "100")

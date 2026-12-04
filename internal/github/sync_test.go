@@ -2758,6 +2758,284 @@ func TestSyncNotificationsReadsAllRepositoryNotificationPages(t *testing.T) {
 	}
 }
 
+func seedNotificationRepos(t *testing.T, d *db.DB) []RepoRef {
+	t.Helper()
+	var repos []RepoRef
+	for _, name := range []string{"widget", "gadget"} {
+		id, err := reposeed.Seed(t.Context(), d, verifiedGitHubRepoIdentity("github.com", "acme", name))
+		require.NoError(t, err)
+		repos = append(repos, RepoRef{Owner: "acme", Name: name, PlatformHost: "github.com", RepoID: id})
+	}
+	return repos
+}
+
+func notificationTestPage(opts NotificationListOptions, threads []NotificationThread) ([]NotificationThread, bool) {
+	threads = slices.DeleteFunc(slices.Clone(threads), func(thread NotificationThread) bool {
+		return (opts.Before != nil && !thread.UpdatedAt.Before(*opts.Before)) ||
+			(opts.Since != nil && thread.UpdatedAt.Before(*opts.Since))
+	})
+	first := (opts.Page - 1) * 50
+	if first >= len(threads) {
+		return nil, false
+	}
+	last := min(first+50, len(threads))
+	return threads[first:last], last < len(threads)
+}
+
+func TestSyncNotificationsGrowingListsReachActivity(t *testing.T) {
+	for _, participating := range []bool{true, false} {
+		t.Run(fmt.Sprintf("participating=%t", participating), func(t *testing.T) {
+			require := require.New(t)
+			d := openTestDB(t)
+			repos := seedNotificationRepos(t, d)[:1]
+			budget := NewSyncBudget(50)
+			number := 7
+			started := time.Now().UTC().Truncate(time.Second)
+			threads := notificationTestThreads(started.Add(-time.Minute), 51)
+			target := NotificationThread{ID: "target", RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest", SubjectTitle: "Review requested", WebURL: "https://github.com/acme/widget/pull/7", ItemNumber: &number, ItemType: "pr", Reason: "mention", UpdatedAt: threads[50].UpdatedAt}
+			newMention := target
+			newMention.ID, newMention.UpdatedAt = "new-mention", started.Add(time.Second)
+			if !participating {
+				threads[50] = target
+				threads = append([]NotificationThread{newMention}, threads...)
+			}
+			client := &mockClient{budget: budget, listNotificationsFn: func(_ context.Context, opts NotificationListOptions) ([]NotificationThread, bool, error) {
+				if opts.Participating != participating {
+					if participating {
+						return []NotificationThread{target}, false, nil
+					}
+					page, more := notificationTestPage(opts, []NotificationThread{newMention})
+					return page, more, nil
+				}
+				page, more := notificationTestPage(opts, threads)
+				return page, more, nil
+			}}
+			syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, repos, time.Minute, nil, map[string]*SyncBudget{"github.com": budget})
+			bucket, err := syncer.bucketKeyForRepo(repos[0], true)
+			require.NoError(err)
+			run := func(at time.Time) error {
+				return syncer.syncNotificationsForIdentity(t.Context(), platform.KindGitHub, "github.com", client, bucket, repos, at)
+			}
+			for window := range 8 {
+				budget.Reset()
+				budget.Spend(48) // One repository check and one page fit in each window.
+				if window > 0 {
+					threads = append(notificationTestThreads(started.Add(time.Duration(window)*time.Minute), 50), threads...)
+				}
+				err := run(started.Add(time.Duration(window) * time.Minute))
+				if err == nil {
+					break
+				}
+				require.ErrorContains(err, "sync budget exhausted")
+			}
+			items, err := d.ListNotifications(t.Context(), db.ListNotificationsOpts{State: "all"})
+			require.NoError(err)
+			var ids []string
+			for _, item := range items {
+				ids = append(ids, item.PlatformNotificationID)
+			}
+			require.Contains(ids, "target")
+			if !participating {
+				budget.Reset()
+				require.NoError(run(started.Add(10 * time.Minute)))
+				items, err = d.ListNotifications(t.Context(), db.ListNotificationsOpts{State: "all"})
+				require.NoError(err)
+				require.Len(items, 2)
+				require.True(items[0].Participating)
+			}
+		})
+	}
+}
+
+func TestSyncNotificationsWatermarkStaysStableAcrossWindows(t *testing.T) {
+	require := require.New(t)
+	d := openTestDB(t)
+	repos := seedNotificationRepos(t, d)
+	budget := NewSyncBudget(50)
+	started := time.Now().UTC().Truncate(time.Second)
+	lastFull := started.Add(-59 * time.Minute)
+	for _, repo := range repos {
+		require.NoError(d.UpdateNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", repo.Name, started.Add(-10*time.Minute), &lastFull))
+	}
+	threads := notificationTestThreads(started.Add(-time.Minute), 51)
+	client := &mockClient{budget: budget, listNotificationsFn: func(_ context.Context, opts NotificationListOptions) ([]NotificationThread, bool, error) {
+		if opts.Participating {
+			return nil, false, nil
+		}
+		page, more := notificationTestPage(opts, threads)
+		return page, more, nil
+	}}
+	syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, repos, time.Minute, nil, map[string]*SyncBudget{"github.com": budget})
+	bucket, err := syncer.bucketKeyForRepo(repos[0], true)
+	require.NoError(err)
+	budget.Spend(46)
+	require.ErrorContains(syncer.syncNotificationsForIdentity(t.Context(), platform.KindGitHub, "github.com", client, bucket, repos, started), "sync budget exhausted")
+	budget.Reset()
+	require.NoError(syncer.syncNotificationsForIdentity(t.Context(), platform.KindGitHub, "github.com", client, bucket, repos, started.Add(2*time.Minute)))
+	watermark, err := d.GetNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", "widget")
+	require.NoError(err)
+	require.True(watermark.LastSuccessfulSyncAt.Equal(started))
+	require.Equal(&lastFull, watermark.LastFullSyncAt)
+}
+
+func notificationTestThreads(at time.Time, count int) []NotificationThread {
+	threads := make([]NotificationThread, count)
+	for i := range threads {
+		threads[i] = NotificationThread{ID: fmt.Sprintf("%d-%d", at.UnixNano(), i), RepoOwner: "other", RepoName: "repo", UpdatedAt: at.Add(-time.Duration(i/2) * time.Second)}
+	}
+	return threads
+}
+
+func TestSyncNotificationsRepositoryRecoveryDuringScan(t *testing.T) {
+	for _, beforeFirstPage := range []bool{true, false} {
+		t.Run(fmt.Sprintf("before-first-page=%t", beforeFirstPage), func(t *testing.T) {
+			require := require.New(t)
+			d := openTestDB(t)
+			now := time.Now().UTC().Truncate(time.Second)
+			repos := seedNotificationRepos(t, d)
+			for _, repo := range repos {
+				require.NoError(d.UpdateNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", repo.Name, now.Add(-time.Minute), &now))
+			}
+			failRepo, failPage, failAll := false, false, false
+			var pages []int
+			threads := make([]NotificationThread, 51)
+			for i := range threads {
+				threads[i] = NotificationThread{ID: strconv.Itoa(i), RepoOwner: "other", RepoName: "repo", UpdatedAt: now.Add(-10 * time.Second)}
+			}
+			client := &conditionalNotificationClient{
+				mockClient: &mockClient{getRepositoryFn: func(_ context.Context, owner, repo string) (*gh.Repository, error) {
+					if failAll || (repo == "gadget" && failRepo) {
+						return nil, errors.New("repository unavailable")
+					}
+					return &gh.Repository{ID: new(testRepoID(owner, repo)), Name: &repo, Owner: &gh.User{Login: &owner}}, nil
+				}},
+				listNotificationPageFn: func(_ context.Context, opts NotificationListOptions, _ string) (platformgithub.NotificationPage, error) {
+					if !opts.Participating {
+						pages = append(pages, opts.Page)
+					}
+					if opts.Participating {
+						return platformgithub.NotificationPage{LastModified: "old", ServerTime: time.Now().UTC()}, nil
+					}
+					if failPage && (beforeFirstPage || opts.Page == 2) {
+						return platformgithub.NotificationPage{}, errors.New("listing failed")
+					}
+					page, more := notificationTestPage(opts, threads)
+					return platformgithub.NotificationPage{Threads: page, HasNext: more}, nil
+				},
+			}
+			syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, repos, time.Minute, nil, nil)
+			require.NoError(syncer.RunNotificationSync(t.Context()))
+			watermarks := make(map[string]time.Time, len(repos))
+			for _, repo := range repos {
+				watermark, err := d.GetNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", repo.Name)
+				require.NoError(err)
+				watermarks[repo.Name] = watermark.LastSuccessfulSyncAt
+			}
+			for i := range threads {
+				threads[i].UpdatedAt = now.Add(-5 * time.Second)
+			}
+			failRepo, failPage = true, true
+			require.ErrorContains(syncer.RunNotificationSync(t.Context()), "listing failed")
+			failAll = true
+			require.ErrorContains(syncer.RunNotificationSync(t.Context()), "repository unavailable")
+			failAll, failRepo, failPage = false, false, false
+			resumePage := len(pages)
+			err := syncer.RunNotificationSync(t.Context())
+			require.Equal(pages[resumePage-1], pages[resumePage])
+			if beforeFirstPage {
+				require.NoError(err)
+			} else {
+				require.ErrorContains(err, "missed earlier pages")
+			}
+			for _, name := range []string{"widget", "gadget"} {
+				watermark, err := d.GetNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", name)
+				require.NoError(err)
+				if beforeFirstPage || name == "widget" {
+					require.True(watermark.LastSuccessfulSyncAt.After(watermarks[name]), name)
+				} else {
+					require.Equal(watermarks[name], watermark.LastSuccessfulSyncAt, name)
+				}
+			}
+		})
+	}
+}
+
+func TestSyncNotificationsReadsThreadWhenLocalClockIsBehind(t *testing.T) {
+	require := require.New(t)
+	d := openTestDB(t)
+	repos := seedNotificationRepos(t, d)
+	started := time.Now().UTC().Truncate(time.Second)
+	serverNow := started.Add(10 * time.Minute) // local clock 10m behind GitHub
+	for _, repo := range repos {
+		require.NoError(d.UpdateNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", repo.Name, started.Add(-time.Hour), &started))
+	}
+	number := 7
+	updated := serverNow.Add(-8 * time.Minute) // = started+2m, real server past
+	client := &conditionalNotificationClient{
+		mockClient: &mockClient{},
+		listNotificationPageFn: func(_ context.Context, opts NotificationListOptions, _ string) (platformgithub.NotificationPage, error) {
+			page := platformgithub.NotificationPage{ServerTime: serverNow}
+			if !opts.Participating && !updated.Before(*opts.Since) && (opts.Before == nil || updated.Before(*opts.Before)) {
+				page.Threads = []NotificationThread{{ID: "t", RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest", SubjectTitle: "Review", WebURL: "https://github.com/acme/widget/pull/7", ItemNumber: &number, ItemType: "pr", Reason: "mention", UpdatedAt: updated}}
+			}
+			return page, nil
+		},
+	}
+	syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, repos, time.Minute, nil, nil)
+	provider, ok := syncer.notificationClientForHost("github", "github.com")
+	require.True(ok)
+	bucket, err := syncer.bucketKeyForRepo(repos[0], true)
+	require.NoError(err)
+	require.NoError(syncer.syncNotificationsForIdentity(t.Context(), "github", "github.com", provider, bucket, repos, started))
+	require.Len(syncActivityItems(t, d, "notification"), 1)
+}
+
+func TestSyncNotificationsRecoversAfterEqualTimestampDeletion(t *testing.T) {
+	require := require.New(t)
+	d := openTestDB(t)
+	repos := seedNotificationRepos(t, d)
+	started := time.Now().UTC().Truncate(time.Second)
+	lastFull := started.Add(-time.Minute)
+	for _, repo := range repos {
+		require.NoError(d.UpdateNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", repo.Name, started.Add(-20*time.Minute), &lastFull))
+	}
+	threads := notificationTestThreads(started.Add(-10*time.Minute), 51)
+	for i := range threads {
+		threads[i].UpdatedAt = started.Add(-10 * time.Minute)
+	}
+	number := 7
+	threads[50] = NotificationThread{ID: "target", RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest", SubjectTitle: "Review", WebURL: "https://github.com/acme/widget/pull/7", ItemNumber: &number, ItemType: "pr", Reason: "mention", UpdatedAt: started.Add(-10 * time.Minute)}
+	budget := NewSyncBudget(50)
+	client := &conditionalNotificationClient{mockClient: &mockClient{budget: budget}, listNotificationPageFn: func(_ context.Context, opts NotificationListOptions, validator string) (platformgithub.NotificationPage, error) {
+		budget.Spend(1)
+		if validator != "" {
+			return platformgithub.NotificationPage{NotModified: true}, nil
+		}
+		page := platformgithub.NotificationPage{ServerTime: started, LastModified: "new"}
+		if !opts.Participating {
+			page.Threads, page.HasNext = notificationTestPage(opts, threads)
+		}
+		return page, nil
+	}}
+	syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, repos, time.Minute, nil, map[string]*SyncBudget{"github.com": budget})
+	bucket, err := syncer.bucketKeyForRepo(repos[0], true)
+	require.NoError(err)
+	provider, ok := syncer.notificationClientForHost("github", "github.com")
+	require.True(ok)
+	run := func(at time.Time) error {
+		return syncer.syncNotificationsForIdentity(t.Context(), "github", "github.com", provider, bucket, repos, at)
+	}
+	budget.Spend(45)
+	require.ErrorContains(run(started), "sync budget exhausted")
+	threads = threads[1:]
+	syncer.setNotificationValidator(bucket, "old")
+	budget.Reset()
+	require.NoError(run(started.Add(time.Minute)))
+	budget.Reset()
+	require.NoError(run(started.Add(2 * time.Minute)))
+	require.Len(syncActivityItems(t, d, "notification"), 1)
+}
+
 func TestSyncNotificationsReadsAllParticipatingNotificationPages(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
@@ -4183,7 +4461,7 @@ func TestRepoProviderObservationRetainsUnknownSettingsAndRepairsFromCompleteSnap
 }
 
 func TestSyncNotificationsReadsNewThreadWhenLocalClockIsFast(t *testing.T) {
-	for _, mode := range []string{"without server time", "fast local clock", "unconditional fallback"} {
+	for _, mode := range []string{"without server time", "interrupted listing", "unconditional fallback"} {
 		t.Run(mode, func(t *testing.T) {
 			require := require.New(t)
 			d := openTestDB(t)
@@ -4196,13 +4474,18 @@ func TestSyncNotificationsReadsNewThreadWhenLocalClockIsFast(t *testing.T) {
 			number := 7
 			updatedAt := serverTime.Add(-30 * time.Second)
 			var requests []NotificationListOptions
+			failed := false
 			client := &conditionalNotificationClient{
 				mockClient: &mockClient{},
 				listNotificationPageFn: func(_ context.Context, opts NotificationListOptions, _ string) (platformgithub.NotificationPage, error) {
 					require.NotNil(opts.Since)
 					requests = append(requests, opts)
+					if mode == "interrupted listing" && !opts.Participating && !failed {
+						failed = true
+						return platformgithub.NotificationPage{}, errors.New("listing interrupted")
+					}
 					page := platformgithub.NotificationPage{}
-					if mode == "fast local clock" {
+					if mode == "interrupted listing" {
 						page.ServerTime = serverTime
 						if !opts.Participating && updatedAt.After(*opts.Since) {
 							page.Threads = []NotificationThread{{
@@ -4225,9 +4508,12 @@ func TestSyncNotificationsReadsNewThreadWhenLocalClockIsFast(t *testing.T) {
 			}
 			syncer := NewSyncer(map[string]Client{"github.com": listingClient}, d, nil,
 				[]RepoRef{{Owner: "acme", Name: "widget", PlatformHost: "github.com"}}, time.Minute, nil, nil)
+			if mode == "interrupted listing" {
+				require.ErrorContains(syncer.SyncNotifications(t.Context()), "listing interrupted")
+			}
 			require.NoError(syncer.SyncNotifications(t.Context()))
-			if mode == "fast local clock" {
-				require.Len(requests, 3)
+			if mode == "interrupted listing" {
+				require.Len(requests, 4)
 				require.True(requests[1].Since.Before(*requests[0].Since))
 				require.Len(syncActivityItems(t, d, "notification"), 1)
 				watermark, err := d.GetNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", "widget")

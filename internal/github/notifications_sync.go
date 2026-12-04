@@ -285,6 +285,79 @@ type notificationRepoTarget struct {
 	watermark *db.NotificationSyncWatermark
 }
 
+type notificationScan struct {
+	startedAt           time.Time
+	syncedAt            time.Time
+	since               *time.Time
+	fullSync            bool
+	lastModified        string
+	participating       map[string]bool
+	participatingDone   bool
+	participatingCursor notificationCursor
+	generalCursor       notificationCursor
+	covered             map[int64]bool
+}
+
+type notificationCursor struct {
+	before    time.Time
+	page      int
+	uncertain time.Time
+}
+
+func (c *notificationCursor) advance(threads []NotificationThread) {
+	oldest := c.before
+	for _, thread := range threads {
+		updatedAt := thread.UpdatedAt.UTC().Truncate(time.Second)
+		if !thread.UpdatedAt.IsZero() && updatedAt.Before(oldest) {
+			oldest = updatedAt
+		}
+	}
+	before := oldest.Add(time.Second)
+	if before.Before(c.before) {
+		c.before, c.page = before, 1
+	} else {
+		// Deletions can shift entries across an offset while the scan is paused.
+		c.page++
+		c.uncertain = oldest
+	}
+}
+
+func (scan *notificationScan) participatingBefore() *time.Time {
+	if scan.participatingCursor.before.IsZero() {
+		return nil
+	}
+	return &scan.participatingCursor.before
+}
+
+// Bound the remaining pages with the same server clock used by the watermark.
+func (scan *notificationScan) startPage(page platformgithub.NotificationPage, since *time.Time) *time.Time {
+	scan.lastModified = page.LastModified
+	scan.syncedAt = page.ServerTime
+	bound := scan.startedAt.UTC().Truncate(time.Second)
+	if !scan.syncedAt.IsZero() {
+		bound = scan.syncedAt.UTC().Truncate(time.Second).Add(time.Second)
+	}
+	scan.participatingCursor.before, scan.generalCursor.before = bound, bound
+	return correctedNotificationSince(since, scan.startedAt, scan.syncedAt)
+}
+
+// Revisit offset pages on the next scan and prevent a validator from skipping them.
+func (scan *notificationScan) watermark() time.Time {
+	watermark := scan.syncedAt
+	if watermark.IsZero() {
+		watermark = scan.startedAt
+	}
+	for _, cursor := range []notificationCursor{scan.participatingCursor, scan.generalCursor} {
+		if !cursor.uncertain.IsZero() {
+			scan.lastModified = ""
+			if cursor.uncertain.Before(watermark) {
+				watermark = cursor.uncertain
+			}
+		}
+	}
+	return watermark
+}
+
 func (s *Syncer) syncNotificationsForIdentity(
 	ctx context.Context,
 	kind platform.Kind,
@@ -295,29 +368,36 @@ func (s *Syncer) syncNotificationsForIdentity(
 	startedAt time.Time,
 ) error {
 	platformName := string(kind)
+	s.notificationSyncMu.Lock()
+	scan := s.notificationScans[bucket]
+	s.notificationSyncMu.Unlock()
 	fullSync := false
 	var since *time.Time
-	for _, repo := range repos {
-		watermark, err := s.db.GetNotificationSyncWatermark(
-			ctx, platformName, host, repo.Owner, repo.Name,
-		)
-		if err != nil {
-			return fmt.Errorf(
-				"load notification sync watermark for %s/%s on %s: %w",
-				repo.Owner, repo.Name, host, err,
+	if scan != nil {
+		fullSync, since = scan.fullSync, scan.since
+	} else {
+		for _, repo := range repos {
+			watermark, err := s.db.GetNotificationSyncWatermark(
+				ctx, platformName, host, repo.Owner, repo.Name,
 			)
+			if err != nil {
+				return fmt.Errorf(
+					"load notification sync watermark for %s/%s on %s: %w",
+					repo.Owner, repo.Name, host, err,
+				)
+			}
+			if watermark == nil || shouldFullSyncNotifications(startedAt, watermark) {
+				fullSync = true
+				continue
+			}
+			value := watermark.LastSuccessfulSyncAt.Add(-notificationSyncSinceOverlap).UTC()
+			if since == nil || value.Before(*since) {
+				since = &value
+			}
 		}
-		if watermark == nil || shouldFullSyncNotifications(startedAt, watermark) {
-			fullSync = true
-			continue
+		if fullSync {
+			since = nil
 		}
-		value := watermark.LastSuccessfulSyncAt.Add(-notificationSyncSinceOverlap).UTC()
-		if since == nil || value.Before(*since) {
-			since = &value
-		}
-	}
-	if fullSync {
-		since = nil
 	}
 	if len(repos) == 0 {
 		return nil
@@ -334,7 +414,7 @@ func (s *Syncer) syncNotificationsForIdentity(
 	// stay unconditional because they exist to observe read-state changes a
 	// validator may not reflect.
 	var firstParticipating *platformgithub.NotificationPage
-	if ifModifiedSince := s.notificationValidator(bucket); !fullSync && ifModifiedSince != "" {
+	if ifModifiedSince := s.notificationValidator(bucket); scan == nil && !fullSync && ifModifiedSince != "" {
 		page, err := lister(ctx, NotificationListOptions{
 			All: true, Participating: true, Since: since, Page: 1,
 		}, ifModifiedSince)
@@ -371,21 +451,28 @@ func (s *Syncer) syncNotificationsForIdentity(
 		return errors.Join(repoErrs...)
 	}
 
-	participating := map[string]bool{}
-	lastModified := ""
-	var syncedAt time.Time
-	adjustedSince := false
-	for pageNumber := 1; ; pageNumber++ {
+	if scan == nil {
+		scan = &notificationScan{startedAt: startedAt, since: since, fullSync: fullSync, participating: map[string]bool{}, participatingCursor: notificationCursor{page: 1}, generalCursor: notificationCursor{page: 1}}
+		s.notificationSyncMu.Lock()
+		if s.notificationScans == nil {
+			s.notificationScans = map[string]*notificationScan{}
+		}
+		s.notificationScans[bucket] = scan
+		s.notificationSyncMu.Unlock()
+	}
+	for !scan.participatingDone {
+		pageNumber := scan.participatingCursor.page
 		var page platformgithub.NotificationPage
 		if pageNumber == 1 && firstParticipating != nil {
 			page = *firstParticipating
+			firstParticipating = nil
 		} else {
 			if err := s.ensureNotificationBudget(lead, client, 1); err != nil {
 				return errors.Join(append(repoErrs, err)...)
 			}
 			var err error
 			page, err = lister(ctx, NotificationListOptions{
-				All: true, Participating: true, Since: since, Page: pageNumber,
+				All: true, Participating: true, Since: since, Before: scan.participatingBefore(), Page: pageNumber,
 			}, "")
 			if err != nil {
 				return errors.Join(append(repoErrs, fmt.Errorf(
@@ -393,34 +480,35 @@ func (s *Syncer) syncNotificationsForIdentity(
 				))...)
 			}
 		}
-		if pageNumber == 1 {
-			lastModified = page.LastModified
-			syncedAt = page.ServerTime
-			if value := correctedNotificationSince(since, startedAt, syncedAt); value != nil && !adjustedSince {
-				since, firstParticipating, pageNumber = value, nil, 0
-				adjustedSince = true
+		if scan.participatingCursor.before.IsZero() {
+			if value := scan.startPage(page, since); value != nil {
+				since, scan.since = value, value
 				continue
 			}
 		}
 		for _, thread := range page.Threads {
 			if thread.ID != "" {
-				participating[thread.ID] = true
+				scan.participating[thread.ID] = true
 			}
 		}
 		if !page.HasNext {
-			break
+			scan.participatingDone = true
+		} else {
+			scan.participatingCursor.advance(page.Threads)
 		}
 	}
 
-	if syncedAt.IsZero() {
-		syncedAt = startedAt
+	verified := make(map[int64]bool, len(targets))
+	for _, target := range targets {
+		verified[target.repo.RepoID] = true
 	}
-	for pageNumber := 1; ; pageNumber++ {
+	for {
+		pageNumber := scan.generalCursor.page
 		if err := s.ensureNotificationBudget(lead, client, 1); err != nil {
 			return errors.Join(append(repoErrs, err)...)
 		}
 		page, err := lister(ctx, NotificationListOptions{
-			All: true, Since: since, Page: pageNumber,
+			All: true, Since: since, Before: &scan.generalCursor.before, Page: pageNumber,
 		}, "")
 		if err != nil {
 			return errors.Join(append(repoErrs, fmt.Errorf(
@@ -428,20 +516,39 @@ func (s *Syncer) syncNotificationsForIdentity(
 			))...)
 		}
 		if err := s.persistNotificationPage(
-			ctx, platformName, host, targets, participating, page.Threads, pageNumber,
+			ctx, platformName, host, targets, scan.participating, page.Threads, pageNumber,
 		); err != nil {
 			return errors.Join(append(repoErrs, err)...)
+		}
+		if verified != nil {
+			if scan.covered == nil {
+				scan.covered = verified
+			} else {
+				for id := range scan.covered {
+					if !verified[id] {
+						delete(scan.covered, id)
+					}
+				}
+			}
+			verified = nil
 		}
 		if !page.HasNext {
 			break
 		}
+		scan.generalCursor.advance(page.Threads)
 	}
 
+	watermark := scan.watermark()
 	complete := len(repoErrs) == 0
 	for _, target := range targets {
+		if !scan.covered[target.repo.RepoID] {
+			complete = false
+			repoErrs = append(repoErrs, fmt.Errorf("notification scan for %s/%s on %s missed earlier pages; retry required", target.repo.Owner, target.repo.Name, host))
+			continue
+		}
 		if err := s.db.UpdateNotificationSyncWatermark(
 			ctx, platformName, host, target.repo.Owner, target.repo.Name,
-			syncedAt, watermarkLastFullSyncAt(target.watermark, startedAt, fullSync),
+			watermark, watermarkLastFullSyncAt(target.watermark, scan.startedAt, scan.fullSync),
 		); err != nil {
 			repoErrs = append(repoErrs, fmt.Errorf(
 				"store notification sync watermark for %s/%s on %s: %w",
@@ -452,9 +559,14 @@ func (s *Syncer) syncNotificationsForIdentity(
 	}
 	// Record the validator only when every repository in the group advanced;
 	// otherwise a later 304 could skip threads a failed repository missed.
-	if complete && lastModified != "" {
-		s.setNotificationValidator(bucket, lastModified)
+	if complete && scan.lastModified != "" {
+		s.setNotificationValidator(bucket, scan.lastModified)
+	} else {
+		s.setNotificationValidator(bucket, "")
 	}
+	s.notificationSyncMu.Lock()
+	delete(s.notificationScans, bucket)
+	s.notificationSyncMu.Unlock()
 	return errors.Join(repoErrs...)
 }
 

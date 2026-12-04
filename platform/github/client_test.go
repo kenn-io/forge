@@ -224,3 +224,30 @@ func TestListNotificationPageUsesUserScopedConditionalRequest(t *testing.T) {
 	assert.Empty(requests[0].Header.Get("If-Modified-Since"))
 	assert.Equal(lastModified, requests[1].Header.Get("If-Modified-Since"))
 }
+
+func TestListNotificationMethodsUseBefore(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	var requests []*http.Request
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests = append(requests, r)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	defer server.Close()
+	httpClient := server.Client()
+	client, err := github.NewClient(github.ClientConfig{
+		Read: httpClient, Write: httpClient, Notifications: httpClient, Clock: time.Now,
+		APIBase: server.URL + "/api/v3/", UploadBase: server.URL + "/api/uploads/",
+	})
+	require.NoError(err)
+	before := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
+	_, err = client.ListNotificationPage(t.Context(), platform.NotificationListOptions{Before: &before}, "")
+	require.NoError(err)
+	_, _, err = client.ListNotifications(t.Context(), platform.NotificationListOptions{Before: &before})
+	require.NoError(err)
+	require.Len(requests, 2)
+	for _, request := range requests {
+		assert.Equal("2026-05-01T10:00:00Z", request.URL.Query().Get("before"))
+	}
+}

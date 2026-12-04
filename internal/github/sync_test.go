@@ -14941,6 +14941,8 @@ type recoveringDetailProvider struct {
 	tracker *RateTracker
 }
 
+var _ platform.MergeRequestReader = (*recoveringDetailProvider)(nil)
+
 func (p *recoveringDetailProvider) ListOpenMergeRequests(ctx context.Context, ref platform.RepoRef) ([]platform.MergeRequest, error) {
 	if ref.Name == "first" {
 		p.tracker.UpdateFromRate(Rate{Limit: 5000, Remaining: 0, Reset: time.Now().Add(time.Minute)})

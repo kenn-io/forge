@@ -191,7 +191,7 @@ func TestACPRuntimeReportsSessionsAndReleasesUnwrittenPrompt(t *testing.T) {
 	require.NoError(err)
 	require.NoError(activity.Record(localruntime.ACPActivityAgent, "acp-session", "chat-runtime", cwd, agentactivity.StateWorking))
 	// A hook identity is not evidence for an ACP runtime.
-	require.NoError(activity.HandleEvent("claude", agentactivity.HookEvent{SessionID: "spoofed", CWD: cwd, HookEventName: "UserPromptSubmit"}, "chat-runtime"))
+	require.NoError(activity.HandleEvent(t.Context(), "claude", &agentactivity.HookEvent{SessionID: "spoofed", CWD: cwd, HookEventName: "UserPromptSubmit"}, "chat-runtime"))
 
 	sessions, err := handler.ListWorkspaceAgentSessionsService(ctx, "workspace")
 	require.NoError(err)

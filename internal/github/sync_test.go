@@ -6965,7 +6965,7 @@ func TestRunWorkerWaitsForManualRefreshAndResetlessCooldown(t *testing.T) {
 					tc.rate.Reset = time.Now().Add(time.Hour)
 				}
 				tracker.UpdateFromRate(tc.rate)
-				provider := &syncTestReadProvider{syncTestProvider: syncTestProvider{kind: platform.KindGitLab, host: "limited.example.com"}}
+				provider := &syncTestReadProvider{kind: platform.KindGitLab, host: "limited.example.com"}
 				registry, err := platform.NewRegistry(provider)
 				require.NoError(t, err)
 				syncer := NewSyncerWithRegistry(registry, d, nil, nil, time.Minute, map[string]*RateTracker{bucket: tracker}, nil)

@@ -193,6 +193,9 @@ type runState struct {
 	// workers had already stopped using. Written by every worker, so it is a
 	// sync.Map rather than the plain eligibility map.
 	exhausted *sync.Map
+	// longWait excludes workers' long-wait skips from follow-on drains without
+	// excluding the bucket from its normal sync cadence.
+	longWait *sync.Map
 }
 
 // repoWork pairs a repo with its index in the configured repo list
@@ -280,29 +283,37 @@ func (s *Syncer) runWorker(
 		// credential occupy the whole pool while repositories on healthy
 		// credentials wait behind it. The next pass re-admits this one.
 		exhausted := s.backgroundReserveExhausted(repo, QuotaResourceREST, false)
-		if exhausted || s.backgroundPaused(ctx, repo, bucket) {
+		var backoff bool
+		var wait time.Duration
+		var providerReset bool
+		if rt := s.hosts().rateTrackers[bucket]; rt != nil {
+			backoff, wait, providerReset = rt.BackoffWithProviderReset()
+		}
+		longWait := backoff && providerReset && wait > maxWorkerRateWait && withUserRefreshForRepo(ctx, repo).Value(userRefreshKey{}) == nil
+		if exhausted || longWait || s.backgroundPaused(ctx, repo, bucket) {
 			state.results[item.index].Error = "skipped: rate limit throttled"
 			// A pause skips only this repository: a user-refreshed one may share
 			// the bucket, and revokeExhaustedBuckets rechecks the pause.
 			if exhausted && state.exhausted != nil {
 				state.exhausted.Store(bucket, struct{}{})
 			}
+			if longWait && state.longWait != nil {
+				state.longWait.Store(bucket, struct{}{})
+			}
 			done := state.completed.Add(1)
 			s.publishMonotonicProgress(state, done)
 			continue
 		}
-		if rt := s.hosts().rateTrackers[bucket]; rt != nil {
-			if backoff, wait := rt.ShouldBackoff(); backoff {
-				s.publishStatus(&SyncStatus{
-					Running:  true,
-					Progress: "rate limited, waiting " + formatRateLimitWait(wait),
-				})
-				select {
-				case <-time.After(wait):
-				case <-ctx.Done():
-					state.canceled.Store(true)
-					return
-				}
+		if backoff {
+			s.publishStatus(&SyncStatus{
+				Running:  true,
+				Progress: "rate limited, waiting " + formatRateLimitWait(wait),
+			})
+			select {
+			case <-time.After(wait):
+			case <-ctx.Done():
+				state.canceled.Store(true)
+				return
 			}
 		}
 		repoName := repo.Owner + "/" + repo.Name
@@ -397,6 +408,8 @@ func (s *Syncer) backgroundPaused(ctx context.Context, repo RepoRef, bucket stri
 	return tracker != nil && !tracker.PausedUntil().IsZero() &&
 		withUserRefreshForRepo(ctx, repo).Value(userRefreshKey{}) == nil
 }
+
+const maxWorkerRateWait = 5 * time.Second
 
 // revokeExhaustedBuckets clears eligibility for credentials that have reached
 // their reserve, or been paused, since eligibility was computed. It folds in the
@@ -718,6 +731,7 @@ func (s *Syncer) runOnceWithSlot(
 		results:                 results,
 		repoHooks:               &repoHooks,
 		exhausted:               &sync.Map{},
+		longWait:                &sync.Map{},
 	}
 	for range workers {
 		wg.Go(func() {
@@ -787,6 +801,19 @@ dispatch:
 	}
 	close(work)
 	wg.Wait()
+	drainEligibleBuckets := maps.Clone(eligibleBuckets)
+	state.longWait.Range(func(key, _ any) bool {
+		bucket := key.(string)
+		if rt := s.hosts().rateTrackers[bucket]; rt != nil {
+			backoff, wait, providerReset := rt.BackoffWithProviderReset()
+			if backoff && providerReset && wait > maxWorkerRateWait {
+				drainEligibleBuckets[bucket] = false
+				return true
+			}
+		}
+		state.longWait.Delete(bucket)
+		return true
+	})
 
 	// Detail drain: fetch full details for highest-priority items
 	// within the per-host budget. Runs after index scan completes.
@@ -797,7 +824,8 @@ dispatch:
 		// repository on a credential can spend the headroom with no later
 		// repository left to observe it.
 		s.revokeExhaustedBuckets(ctx, eligibleBuckets, state, activeRepos)
-		s.drainDetailQueue(ctx, eligibleBuckets, activeRepos)
+		s.revokeExhaustedBuckets(ctx, drainEligibleBuckets, state, activeRepos)
+		s.drainDetailQueue(ctx, drainEligibleBuckets, activeRepos)
 	}
 
 	if !canceled.Load() && ctx.Err() == nil {
@@ -805,7 +833,13 @@ dispatch:
 		// before the comment drain rather than reusing a map the drain that
 		// just ran may have invalidated.
 		s.revokeExhaustedBuckets(ctx, eligibleBuckets, state, activeRepos)
-		s.drainPendingCommentSyncs(ctx, eligibleBuckets)
+		s.revokeExhaustedBuckets(ctx, drainEligibleBuckets, state, activeRepos)
+		s.drainPendingCommentSyncs(ctx, drainEligibleBuckets)
+		for bucket, eligible := range drainEligibleBuckets {
+			if _, skipped := state.longWait.Load(bucket); !eligible && !skipped {
+				eligibleBuckets[bucket] = false
+			}
+		}
 	}
 	if !canceled.Load() && ctx.Err() == nil {
 		s.recordDrainTimeouts(ctx, state, results)

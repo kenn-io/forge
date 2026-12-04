@@ -6947,6 +6947,129 @@ func TestRunWorkerSkipsNewBackgroundPause(t *testing.T) {
 	assert.Positive(t, healthy.listCalls.Load())
 }
 
+func TestRunWorkerWaitsForManualRefreshAndResetlessCooldown(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		rate    Rate
+		refresh bool
+	}{
+		{name: "manual refresh", rate: Rate{Limit: 5000, Remaining: 0}, refresh: true},
+		{name: "resetless cooldown", rate: Rate{Limit: -1, Remaining: 0}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := openTestDB(t)
+			synctest.Test(t, func(t *testing.T) {
+				bucket := RateBucketKey("gitlab", "limited.example.com", "host")
+				tracker := NewPlatformRateTracker(d, "gitlab", "limited.example.com", "host", "rest")
+				if tc.refresh {
+					tc.rate.Reset = time.Now().Add(time.Hour)
+				}
+				tracker.UpdateFromRate(tc.rate)
+				provider := &syncTestReadProvider{kind: platform.KindGitLab, host: "limited.example.com"}
+				registry, err := platform.NewRegistry(provider)
+				require.NoError(t, err)
+				syncer := NewSyncerWithRegistry(registry, d, nil, nil, time.Minute, map[string]*RateTracker{bucket: tracker}, nil)
+				work := make(chan repoWork, 1)
+				work <- repoWork{repo: RepoRef{Platform: platform.KindGitLab, Owner: "a", Name: "repo", PlatformHost: "limited.example.com"}}
+				close(work)
+				var completed, maxShown atomic.Int32
+				var canceled atomic.Bool
+				state := &runState{completed: &completed, maxShown: &maxShown, canceled: &canceled, total: 1, results: make([]RepoSyncResult, 1)}
+				ctx := t.Context()
+				if tc.refresh {
+					ctx = WithUserRefresh(ctx)
+				}
+				syncer.runWorker(ctx, work, state)
+				assert.Empty(t, state.results[0].Error)
+				assert.Positive(t, provider.listMRCalls.Load())
+			})
+		})
+	}
+}
+
+type quotaExhaustingProvider struct {
+	*syncTestReadProvider
+	tracker   *RateTracker
+	entered   atomic.Int32
+	release   chan struct{}
+	resetless bool
+}
+
+var _ platform.MergeRequestReader = (*quotaExhaustingProvider)(nil)
+
+func (p *quotaExhaustingProvider) ListOpenMergeRequests(ctx context.Context, _ platform.RepoRef) ([]platform.MergeRequest, error) {
+	if p.entered.Add(1) == 4 {
+		reset := time.Now().Add(time.Hour)
+		if p.resetless {
+			reset = time.Time{}
+		}
+		p.tracker.UpdateFromRate(Rate{Limit: 5000, Remaining: 0, Reset: reset})
+		close(p.release)
+	}
+	select {
+	case <-p.release:
+		return nil, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func TestRunOnceLongQuotaWaitDoesNotStarveOtherHosts(t *testing.T) {
+	d := openTestDB(t)
+	bucket := RateBucketKey("gitlab", "limited.example.com", "host")
+	tracker := NewPlatformRateTracker(d, "gitlab", "limited.example.com", "host", "rest")
+	tracker.UpdateFromRate(Rate{Limit: 5000, Remaining: 5000, Reset: time.Now().Add(time.Hour)})
+	limited := &quotaExhaustingProvider{
+		syncTestReadProvider: &syncTestReadProvider{kind: platform.KindGitLab, host: "limited.example.com"},
+		tracker:              tracker, release: make(chan struct{}),
+	}
+	healthy := &trackingClient{}
+	var repos []RepoRef
+	for i := range 6 {
+		repos = append(repos, RepoRef{Platform: platform.KindGitLab, Owner: "a", Name: fmt.Sprintf("repo-%d", i), PlatformHost: "limited.example.com"})
+	}
+	repos = append(repos, RepoRef{Owner: "a", Name: "healthy", PlatformHost: "healthy.example.com"})
+	registry, err := platform.NewRegistry(limited, newTestGitHubProvider(t, "healthy.example.com", healthy))
+	require.NoError(t, err)
+	syncer := NewSyncerWithRegistry(registry, d, nil, repos, time.Minute, map[string]*RateTracker{bucket: tracker}, nil)
+	syncer.SetParallelism(4)
+	var results []RepoSyncResult
+	syncer.SetOnSyncCompleted(func(got []RepoSyncResult) { results = got })
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	syncer.RunOnce(ctx)
+	require.Len(t, results, len(repos))
+	assert.Equal(t, int32(4), limited.entered.Load())
+	assert.Equal(t, "skipped: rate limit throttled", results[4].Error)
+	assert.Equal(t, "skipped: rate limit throttled", results[5].Error)
+	assert.Empty(t, results[6].Error)
+	assert.Positive(t, healthy.listCalls.Load())
+	assert.WithinDuration(t, time.Now().Add(8*time.Minute), syncer.nextSyncAfter[bucket], time.Second)
+}
+
+func TestRunOnceResetlessQuotaRecovers(t *testing.T) {
+	d := openTestDB(t)
+	synctest.Test(t, func(t *testing.T) {
+		bucket := RateBucketKey("gitlab", "limited.example.com", "host")
+		tracker := NewPlatformRateTracker(d, "gitlab", "limited.example.com", "host", "rest")
+		tracker.UpdateFromRate(Rate{Limit: 5000, Remaining: 5000})
+		limited := &quotaExhaustingProvider{
+			syncTestReadProvider: &syncTestReadProvider{kind: platform.KindGitLab, host: "limited.example.com"},
+			tracker:              tracker, release: make(chan struct{}), resetless: true,
+		}
+		var repos []RepoRef
+		for i := range 6 {
+			repos = append(repos, RepoRef{Platform: platform.KindGitLab, Owner: "a", Name: fmt.Sprintf("repo-%d", i), PlatformHost: "limited.example.com"})
+		}
+		registry, err := platform.NewRegistry(limited)
+		require.NoError(t, err)
+		syncer := NewSyncerWithRegistry(registry, d, nil, repos, time.Minute, map[string]*RateTracker{bucket: tracker}, nil)
+		syncer.SetParallelism(4)
+		syncer.RunOnce(t.Context())
+		assert.Equal(t, int32(6), limited.entered.Load())
+	})
+}
+
 func (c *trackingClient) ListOpenPullRequests(
 	_ context.Context, _, _ string,
 ) ([]*gh.PullRequest, error) {
@@ -14813,6 +14936,59 @@ type pausedDetailProvider struct {
 	requests  []string
 }
 
+type recoveringDetailProvider struct {
+	*syncTestReadProvider
+	tracker *RateTracker
+}
+
+var _ platform.MergeRequestReader = (*recoveringDetailProvider)(nil)
+
+func (p *recoveringDetailProvider) ListOpenMergeRequests(ctx context.Context, ref platform.RepoRef) ([]platform.MergeRequest, error) {
+	if ref.Name == "first" {
+		p.tracker.UpdateFromRate(Rate{Limit: 5000, Remaining: 0, Reset: time.Now().Add(time.Minute)})
+	}
+	if ref.Name != "selected" {
+		return nil, nil
+	}
+	return p.syncTestReadProvider.ListOpenMergeRequests(ctx, ref)
+}
+
+func TestFullRunDrainsManualRefreshAfterQuotaRecovery(t *testing.T) {
+	d := openTestDB(t)
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		now := time.Now()
+		repos := []RepoRef{
+			{Platform: platform.KindGitLab, PlatformHost: "gitlab.test", Owner: "owner", Name: "first", Key: platform.RepositoryIDKey(1)},
+			{Platform: platform.KindGitLab, PlatformHost: "gitlab.test", Owner: "owner", Name: "background", Key: platform.RepositoryIDKey(2)},
+			{Platform: platform.KindGitLab, PlatformHost: "gitlab.test", Owner: "owner", Name: "selected", Key: platform.RepositoryIDKey(3)},
+		}
+		id, err := reposeed.Seed(ctx, d, verifiedDBRepoIdentity(platformRepoRef(repos[2])))
+		require.NoError(t, err)
+		_, err = d.UpsertMergeRequest(ctx, &db.MergeRequest{RepoID: id, PlatformID: 1, Number: 1, URL: "https://gitlab.test/owner/selected/-/merge_requests/1", State: "open", CreatedAt: now, UpdatedAt: now, LastActivityAt: now})
+		require.NoError(t, err)
+		tracker := NewPlatformRateTracker(d, "gitlab", "gitlab.test", "host", "rest")
+		tracker.UpdateFromRate(Rate{Limit: 5000, Remaining: 5000, Reset: now.Add(time.Hour)})
+		provider := &recoveringDetailProvider{
+			syncTestReadProvider: &syncTestReadProvider{kind: platform.KindGitLab, host: "gitlab.test", mergeRequests: []platform.MergeRequest{{Repo: platformRepoRef(repos[2]), PlatformID: 1, Number: 1, URL: "https://gitlab.test/owner/selected/-/merge_requests/1", State: "open", CreatedAt: now, UpdatedAt: now, LastActivityAt: now}}},
+			tracker:              tracker,
+		}
+		registry, err := platform.NewRegistry(provider)
+		require.NoError(t, err)
+		bucket := RateBucketKey("gitlab", "gitlab.test", "host")
+		syncer := NewSyncerWithRegistry(registry, d, nil, repos, time.Minute, map[string]*RateTracker{bucket: tracker}, map[string]*SyncBudget{bucket: NewSyncBudget(500)})
+		syncer.SetParallelism(1)
+		var results []RepoSyncResult
+		syncer.SetOnSyncCompleted(func(got []RepoSyncResult) { results = got })
+		ctx = context.WithValue(ctx, userRefreshReposKey{}, repos[2:])
+		syncer.runOnceWithSlot(ctx, false, nil, nil, repos[2:], false, 0)
+		require.Len(t, results, 3)
+		assert.Equal(t, "skipped: rate limit throttled", results[1].Error)
+		assert.Empty(t, results[2].Error)
+		assert.Positive(t, provider.getMRCalls.Load())
+	})
+}
+
 var _ platform.MergeRequestReader = (*pausedDetailProvider)(nil)
 
 func (p *pausedDetailProvider) ListOpenMergeRequests(ctx context.Context, ref platform.RepoRef) ([]platform.MergeRequest, error) {
@@ -15777,64 +15953,6 @@ func TestFormatRateLimitWaitUsesSecondsOnlyBelowOneMinute(t *testing.T) {
 			assert.Equal(tt.want, formatRateLimitWait(tt.wait))
 		})
 	}
-}
-
-func TestSyncerRateLimitProgressUsesMinuteScaleWaits(t *testing.T) {
-	assert := assert.New(t)
-	require := require.New(t)
-	d := openTestDB(t)
-
-	rt := NewRateTracker(d, "github.com", "host", "rest")
-	rt.UpdateFromRate(Rate{
-		Remaining: 0,
-		Reset:     time.Now().Add(25*time.Minute + 38*time.Second + 364*time.Millisecond),
-	})
-
-	s := NewSyncer(
-		map[string]Client{"github.com": &mockClient{}},
-		d, nil,
-		[]RepoRef{{Owner: "o", Name: "n", PlatformHost: "github.com"}},
-		time.Hour,
-		map[string]*RateTracker{"github.com": rt},
-		nil,
-	)
-
-	progress := make(chan string, 1)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	s.SetOnStatusChange(func(status *SyncStatus) {
-		if strings.Contains(status.Progress, "rate limited, waiting") {
-			select {
-			case progress <- status.Progress:
-			default:
-			}
-			cancel()
-		}
-	})
-
-	done := make(chan struct{})
-	go func() {
-		s.RunOnce(ctx)
-		close(done)
-	}()
-
-	var got string
-	select {
-	case got = <-progress:
-	case <-time.After(2 * time.Second):
-		require.FailNow("RunOnce did not publish rate-limit progress")
-	}
-
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		require.FailNow("RunOnce did not return after cancel")
-	}
-
-	assert.Contains(got, "rate limited, waiting ")
-	assert.NotContains(got, ".")
-	assert.NotContains(got, "s")
-	assert.Regexp(`rate limited, waiting \d+m$`, got)
 }
 
 // notModifiedErr returns the error shape go-github surfaces when the

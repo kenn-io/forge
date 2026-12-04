@@ -59,15 +59,23 @@ func TestAgentHookCheckoutOwnership(t *testing.T) {
 			}
 			activity := agentactivity.NewStore(t.TempDir())
 			handler := New(Deps{DB: database, AgentActivity: activity})
-			send := func(event, reason, source string) {
+			send := func(sessionID, event, reason, source string) {
 				t.Helper()
 				_, err := handler.receiveAgentHook(ctx, &receiveAgentHookInput{
 					Agent: "claude", RuntimeSessionKey: "terminal",
-					Body: agentactivity.HookEvent{SessionID: "chat", CWD: tc.cwd, HookEventName: event, Reason: reason, Source: source},
+					Body: agentactivity.HookEvent{SessionID: sessionID, CWD: tc.cwd, HookEventName: event, Reason: reason, Source: source},
 				})
 				require.NoError(t, err)
 			}
-			send("SessionStart", "", tc.source)
+			if tc.conversation {
+				send("previous", "SessionEnd", "clear", "")
+				saved, ok, err := database.RuntimeSessionConversation(ctx, "terminal")
+				require.NoError(t, err)
+				require.True(t, ok)
+				assert.Equal(t, "previous", saved.ID)
+				assert.Equal(t, "clear", saved.EndReason)
+			}
+			send("chat", "SessionStart", "", tc.source)
 			require.Len(t, activity.LiveReportsForWorkspace(tc.owner, []string{"terminal"}), 1)
 			if !tc.conversation {
 				assert.Empty(t, activity.LiveReportsForWorkspace(repo.Dir, []string{"terminal"}))
@@ -77,11 +85,7 @@ func TestAgentHookCheckoutOwnership(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, ok)
 			assert.Equal(t, "chat", saved.ID)
-			send("SessionEnd", "clear", "")
-			saved, ok, err = database.RuntimeSessionConversation(ctx, "terminal")
-			require.NoError(t, err)
-			require.True(t, ok)
-			assert.Equal(t, "clear", saved.EndReason)
+			assert.Empty(t, saved.EndReason)
 		})
 	}
 }

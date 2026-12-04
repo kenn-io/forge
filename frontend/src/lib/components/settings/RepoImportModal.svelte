@@ -355,5 +355,5 @@
   .error-msg { color: var(--accent-red); font-size: var(--font-size-sm); }
   .error-msg :global(.error-action) { margin-left: var(--space-5); }
   .empty-preview { border: 1px dashed var(--border-muted); border-radius: var(--radius-md); padding: 28px; color: var(--text-muted); text-align: center; font-size: var(--font-size-md); }
-  .footer-actions { display: flex; gap: 8px; }
+  .footer-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 </style>

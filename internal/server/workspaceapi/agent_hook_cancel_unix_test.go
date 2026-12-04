@@ -6,19 +6,25 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/agentactivity"
+	"go.kenn.io/kit/stacktest"
+	"golang.org/x/sys/unix"
 )
 
 func TestAgentHookCancelStopsCheckoutLookup(t *testing.T) {
 	dir := t.TempDir()
 	marker := filepath.Join(dir, "started")
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "git"), []byte("#!/bin/sh\ncase \"$*\" in *rev-parse*) : > \"$LOOKUP_MARKER\"; exec /bin/sleep 2 ;; esac\n"), 0o755))
+	gate := filepath.Join(dir, "gate")
+	require.NoError(t, unix.Mkfifo(gate, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "git"), []byte("#!/bin/sh\ncase \"$*\" in *rev-parse*) echo $$ > \"$LOOKUP_MARKER\"; exec /bin/cat \"$LOOKUP_GATE\" ;; esac\n"), 0o755))
 	t.Setenv("LOOKUP_MARKER", marker)
+	t.Setenv("LOOKUP_GATE", gate)
 	t.Setenv("PATH", dir)
 	store := agentactivity.NewStore(t.TempDir())
 	handler := New(Deps{AgentActivity: store})
@@ -36,17 +42,31 @@ func TestAgentHookCancelStopsCheckoutLookup(t *testing.T) {
 		cancel()
 		select {
 		case <-done:
-		case <-time.After(4 * time.Second):
+			return
+		default:
+		}
+		if data, err := os.ReadFile(marker); err == nil {
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil {
+				if process, err := os.FindProcess(pid); err == nil {
+					_ = process.Kill()
+				}
+			}
+		}
+		select {
+		case <-done:
+		case <-time.After(30 * time.Second):
+			stacktest.Dump(t)
 			t.Log("hook did not finish during cleanup")
 		}
 	})
-	require.Eventually(t, func() bool { _, err := os.Stat(marker); return err == nil }, time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { data, err := os.ReadFile(marker); return err == nil && len(data) > 0 }, 30*time.Second, 10*time.Millisecond)
 	cancel()
 	select {
 	case err := <-done:
-		assert.NoError(t, err)
 		done <- err
-	case <-time.After(500 * time.Millisecond):
-		assert.Fail(t, "canceled hook did not release the checkout lookup")
+		require.NoError(t, err)
+	case <-time.After(30 * time.Second):
+		stacktest.Dump(t)
+		require.FailNow(t, "canceled hook did not finish")
 	}
 }

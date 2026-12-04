@@ -28,7 +28,7 @@ func openSemanticSearch(ctx context.Context, cfg *config.Config, database *db.DB
 			slog.Warn("read shared embedding server", "err", err)
 		}
 		if listed {
-			recipe = sharedServerRecipe(named)
+			recipe = embedconfig.Embedder{BaseURL: named.URL, Model: named.Model, Dims: named.Dimensions}
 		} else {
 			recorded, err := embedlocal.ChoiceRecorded()
 			if err != nil {
@@ -53,10 +53,6 @@ func openSemanticSearch(ctx context.Context, cfg *config.Config, database *db.DB
 		return nil, err
 	}
 	return semantic.Open(ctx, filepath.Join(cfg.DataDir, semantic.SidecarFile), encoder, database, cfg.SyncDuration())
-}
-
-func sharedServerRecipe(s embedlocal.Server) embedconfig.Embedder {
-	return embedconfig.Embedder{BaseURL: s.URL, Model: s.Model, Dims: s.Dimensions}
 }
 
 func (d localEmbeddingDeps) resolveSemantic(ctx context.Context, builtin bool) (string, bool, error) {

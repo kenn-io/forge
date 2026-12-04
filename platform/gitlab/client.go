@@ -168,13 +168,10 @@ func retryGitLabRequest(ctx context.Context, resp *http.Response, err error) (bo
 		opErr, ok := errors.AsType[*net.OpError](err)
 		return ok && opErr.Op == "dial", nil
 	}
-	if resp == nil {
-		return false, nil
-	}
 	if resp.StatusCode == http.StatusTooManyRequests {
 		return true, nil
 	}
-	if resp.StatusCode < 500 || resp.StatusCode >= 600 || resp.StatusCode == http.StatusNotImplemented || resp.Request == nil {
+	if resp.StatusCode < 500 || resp.StatusCode == http.StatusNotImplemented || resp.Request == nil {
 		return false, nil
 	}
 	switch resp.Request.Method {

@@ -12,6 +12,7 @@
   import { SettingsWorkflow, settingsErrorMessage } from "../../stores/settings-workflow.js";
   import { getRoute, navigate } from "../../stores/router.svelte.js";
   import RepoSettings from "./RepoSettings.svelte";
+  import AccountsSettings from "./AccountsSettings.svelte";
   import ActivitySettings from "./ActivitySettings.svelte";
   import TerminalSettings from "./TerminalSettings.svelte";
   import AppearanceSettings from "./AppearanceSettings.svelte";
@@ -84,7 +85,9 @@
   const providerOwner: SettingsOwner = $derived(
     settings?.fleet.role === "spoke" ? "hub" : "local",
   );
+  const hub = $derived(settings?.fleet.role === "spoke" ? settings.fleet.hub : undefined);
   const providerPanels = new Set([
+    "settings-accounts",
     "settings-repositories",
     "settings-activity",
     "settings-pull-requests",
@@ -282,6 +285,8 @@
             <SettingsSection title={meta.title} description={meta.description}>
               {#if providerOwner === "hub" && !providerReady && providerPanels.has(meta.id)}
                 <p class="state-msg">{providerError ?? "Loading settings from the hub..."}</p>
+              {:else if meta.id === "settings-accounts"}
+            <AccountsSettings {hub} />
               {:else if meta.id === "settings-sync"}
             {#if providerOwner === "local" || providerReady}
               <SyncCadenceSettings
@@ -314,6 +319,7 @@
             <RepoSettings
               repos={loaded.repos}
               owner={providerOwner}
+              {hub}
               onUpdate={(repos) => {
                 settings = { ...settings!, repos };
                 settingsStore.setConfiguredRepos(repos);

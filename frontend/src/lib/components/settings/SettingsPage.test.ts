@@ -81,7 +81,16 @@ vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
 });
 
 vi.mock("./RepoSettings.svelte", async () => ({
-  default: (await import("../../testing/AppViewStub.svelte")).default,
+  default: (await import("./RepoSettingsHubProbe.svelte")).default,
+}));
+vi.mock("../../api/generated/accounts/accounts.js", () => ({
+  listAccounts: vi.fn().mockResolvedValue({
+    accounts: [{ kind: "forgejo", host: "code.example.org", ready: false, credential: false }],
+    githubSignIn: false,
+  }),
+  connectAccount: vi.fn(),
+  exchangeGithubDevice: vi.fn(),
+  startGithubDevice: vi.fn(),
 }));
 vi.mock("./TerminalSettings.svelte", async () => ({
   default: (await import("../../testing/AppViewStub.svelte")).default,
@@ -388,6 +397,23 @@ describe("SettingsPage", () => {
     expect(screen.getByText("General")).toBeTruthy();
     expect(screen.getByText("Advanced", { selector: ".kit-settings__group-title" })).toBeTruthy();
     expect(screen.queryByText("Hub policy")).toBeNull();
+  });
+
+  it("sends a spoke's account and repository panels to its hub", async () => {
+    const local = { ...makeSettings(), provider_settings_loaded: false };
+    local.fleet.role = "spoke";
+    local.fleet.hub = { node_id: "hub-node", base_url: "https://hub.example" };
+    loadLocalSettings.mockReturnValue(Effect.succeed(local));
+    loadSettings.mockReturnValue(
+      Effect.succeed({ ...local, fleet: { ...local.fleet, hub: undefined }, provider_settings_loaded: true }),
+    );
+
+    renderWithAppRuntime(SettingsPage, {});
+    await fireEvent.click(await screen.findByRole("button", { name: /^Accounts/ }));
+
+    expect(await screen.findByText("code.example.org")).toBeTruthy();
+    expect(await screen.findByRole("link", { name: "Connect on hub" })).toBeTruthy();
+    expect(screen.getByTestId("repo-settings-hub").textContent).toBe("https://hub.example");
   });
 
   it("shows local spoke settings while hub settings are unavailable", async () => {

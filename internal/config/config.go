@@ -312,6 +312,31 @@ type PlatformConfig struct {
 	TokenFile     string `toml:"token_file,omitempty" json:"token_file,omitempty"`
 }
 
+// AccountConnectable reports whether the window can connect this provider host.
+func AccountConnectable(kind, host string) bool {
+	switch kind {
+	case "github":
+		return strings.EqualFold(host, "github.com")
+	case "gitlab", "forgejo", "gitea":
+		return host != ""
+	default:
+		return false
+	}
+}
+
+// SetPlatformTokenFile records the credential source for a provider host.
+func (c *Config) SetPlatformTokenFile(kind, host, path string) {
+	for i := range c.Platforms {
+		p := &c.Platforms[i]
+		if p.Type == kind && strings.EqualFold(p.Host, host) {
+			p.TokenEnv = ""
+			p.TokenFile = path
+			return
+		}
+	}
+	c.Platforms = append(c.Platforms, PlatformConfig{Type: kind, Host: host, TokenFile: path})
+}
+
 // GitHubOwnerTokenConfig maps one exact GitHub resource owner to a PAT
 // source. The host defaults to github.com during validation.
 type GitHubOwnerTokenConfig struct {

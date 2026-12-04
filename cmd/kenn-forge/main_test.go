@@ -438,7 +438,7 @@ func TestResolveProviderReposAirplaneModeUsesCachedCatalog(t *testing.T) {
 		called = true
 		return nil, nil
 	}}
-	repos := resolveProviderRepos(t.Context(), &config.Config{
+	repos := resolveProviderReposForTest(t.Context(), &config.Config{
 		AirplaneMode: true,
 		Repos: []config.Repo{
 			{Owner: "acme", Name: "*"},
@@ -480,7 +480,7 @@ func TestResolveProviderReposExpandsConfiguredGlobs(t *testing.T) {
 		},
 	}
 
-	repos := resolveProviderRepos(
+	repos := resolveProviderReposForTest(
 		t.Context(),
 		cfg,
 		mustProviderRegistry(t, map[string]ghclient.Client{"github.com": client}),
@@ -535,7 +535,7 @@ func TestResolveProviderReposUsesArchiveRouteWithoutOrdinaryPAT(t *testing.T) {
 		sawArchiveContext: &sawArchiveContext,
 	})
 
-	repos := resolveProviderRepos(t.Context(), cfg, registry, nil, nil)
+	repos := resolveProviderReposForTest(t.Context(), cfg, registry, nil, nil)
 
 	require.Len(repos, 1)
 	assert.True(t, sawArchiveContext,
@@ -580,7 +580,7 @@ func TestResolveProviderReposPrefersResolvedOverFallbackDuplicates(t *testing.T)
 		},
 	}}
 
-	repos := resolveProviderRepos(
+	repos := resolveProviderReposForTest(
 		t.Context(),
 		cfg,
 		mustProviderRegistry(t, map[string]ghclient.Client{"github.com": client}),
@@ -606,7 +606,7 @@ func TestResolveProviderReposKeepsExactReposWhenResolutionFails(t *testing.T) {
 		Repos: []config.Repo{{Owner: "roborev-dev", Name: "kenn-forge"}},
 	}
 
-	repos := resolveProviderRepos(
+	repos := resolveProviderReposForTest(
 		t.Context(),
 		cfg,
 		mustProviderRegistry(t, nil),
@@ -640,7 +640,7 @@ func TestResolveProviderReposUsesStableIdentityAfterRouteReuse(t *testing.T) {
 		Owner: "acme", Name: "tools", PlatformRepoID: 1001,
 	}}}
 	client := getRepoFailingClient{&testutil.FixtureClient{}}
-	repos := resolveProviderRepos(
+	repos := resolveProviderReposForTest(
 		t.Context(), cfg,
 		mustProviderRegistry(t, map[string]ghclient.Client{"github.com": client}),
 		database, nil,
@@ -650,7 +650,7 @@ func TestResolveProviderReposUsesStableIdentityAfterRouteReuse(t *testing.T) {
 	require.Equal(renamed.Key, repos[0].Key)
 	require.Equal("acme/tools-renamed", repos[0].RepoPath)
 
-	withoutCatalog := resolveProviderRepos(
+	withoutCatalog := resolveProviderReposForTest(
 		t.Context(), cfg,
 		mustProviderRegistry(t, map[string]ghclient.Client{"github.com": client}),
 		nil, nil,
@@ -676,7 +676,7 @@ func TestResolveProviderReposRegistersCredentialAliasForCatalogFallback(t *testi
 		Owner: "acme", Name: "tools", PlatformRepoID: 1001,
 	}}}
 
-	repos := resolveProviderRepos(
+	repos := resolveProviderReposForTest(
 		t.Context(),
 		cfg,
 		mustProviderRegistry(t, map[string]ghclient.Client{"github.com": client}),
@@ -714,7 +714,7 @@ func TestResolveProviderReposFallsBackToDBForOfflineGlobs(t *testing.T) {
 		Repos: []config.Repo{{Owner: "acme", Name: "*"}},
 	}
 
-	repos := resolveProviderRepos(
+	repos := resolveProviderReposForTest(
 		ctx, cfg, mustProviderRegistry(t, nil), database, nil,
 	)
 
@@ -753,7 +753,7 @@ func TestResolveProviderReposUsesProviderRegistryForGitLab(t *testing.T) {
 		host: "gitlab.com",
 	})
 
-	repos := resolveProviderRepos(t.Context(), cfg, registry, nil, nil)
+	repos := resolveProviderReposForTest(t.Context(), cfg, registry, nil, nil)
 
 	assert.Equal([]ghclient.RepoRef{{
 		Platform:           platform.KindGitLab,
@@ -763,6 +763,31 @@ func TestResolveProviderReposUsesProviderRegistryForGitLab(t *testing.T) {
 		RepoPath:           "group/subgroup/project",
 		ConfiguredRepoPath: "group/subgroup/project",
 	}}, repos)
+}
+
+type pausedRepositoryReader struct {
+	mainTestRepositoryReader
+	until time.Time
+}
+
+func (r pausedRepositoryReader) GetRepository(context.Context, platform.RepoRef) (platform.Repository, error) {
+	return platform.Repository{}, &platform.Error{Provider: r.kind, PlatformHost: r.host, Code: platform.ErrCodeRateLimited, ResetAt: &r.until, Err: platform.ErrBackgroundPaused}
+}
+
+func TestResolveProviderReposRecordsPausedPinnedGitLabRepo(t *testing.T) {
+	until := time.Now().Add(time.Minute)
+	cfg := &config.Config{Repos: []config.Repo{{
+		Platform: "gitlab", PlatformHost: "gitlab.com", Owner: "group", Name: "project", PlatformRepoID: 1001,
+	}}}
+	registry := mustProviderRegistry(t, nil, pausedRepositoryReader{
+		kind:  platform.KindGitLab,
+		host:  "gitlab.com",
+		until: until,
+	})
+	var pauseUntil time.Time
+	repos := resolveProviderRepos(t.Context(), cfg, registry, nil, nil, &pauseUntil)
+	assert.Empty(t, repos)
+	assert.Equal(t, until, pauseUntil)
 }
 
 func TestConfigureCloneTransportPolicyUsesExactProviderIdentity(t *testing.T) {
@@ -1100,7 +1125,7 @@ func TestStartupFallbackKeepsPersistedGlobMatchesInAPIs(t *testing.T) {
 			return nil, errors.New("offline")
 		},
 	}
-	repos := resolveProviderRepos(
+	repos := resolveProviderReposForTest(
 		t.Context(),
 		cfg,
 		mustProviderRegistry(t, map[string]ghclient.Client{"github.com": client}),
@@ -1700,6 +1725,7 @@ func TestResolveStartupReposPreservesProviderIdentities(t *testing.T) {
 var (
 	_ platform.RepositoryReader = (*archiveContextRepositoryReader)(nil)
 	_ platform.RepositoryReader = (*mainTestRepositoryReader)(nil)
+	_ platform.RepositoryReader = (*pausedRepositoryReader)(nil)
 )
 
 func TestRestartShutdownResult(t *testing.T) {

@@ -579,6 +579,7 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 		// responses are long-lived by design.
 		IdleTimeout: 60 * time.Second,
 	}
+	hostapi.CloseUnusedConnsOnShutdown(httpSrv)
 
 	var mcpHTTPSrv *http.Server
 	var mcpSwitcher *hostapi.SwitchHandler
@@ -613,6 +614,7 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 			// long-running MCP requests once the grace period expires.
 			BaseContext: func(net.Listener) context.Context { return mcpRequestsCtx },
 		}
+		hostapi.CloseUnusedConnsOnShutdown(mcpHTTPSrv)
 	}
 
 	readyCount := 2
@@ -915,16 +917,14 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 		archiveService.SetWake(syncer.WakeArchive)
 		syncer.SetArchiveService(archiveService)
 		syncer.SetStartupRepos(repos)
-		if len(controlPlanes.PendingHosts) > 0 {
-			hostRecovery = &providerHostRecovery{
-				database: database, set: tokenSources,
-				factories: defaultProviderFactories(), resolver: identityResolver,
-				syncer: syncer, quota: controlPlane.quotaRegistry,
-				git: controlPlanes.GitRoutes, now: time.Now, wait: waitUntil,
-			}
-			for _, key := range controlPlanes.PendingHosts {
-				hostRecovery.markStarting(key)
-			}
+		hostRecovery = &providerHostRecovery{
+			database: database, set: tokenSources,
+			factories: defaultProviderFactories(), resolver: identityResolver,
+			syncer: syncer, quota: controlPlane.quotaRegistry,
+			git: controlPlanes.GitRoutes, now: time.Now, wait: waitUntil,
+		}
+		for _, key := range controlPlanes.PendingHosts {
+			hostRecovery.markStarting(key)
 		}
 	}
 
@@ -1071,6 +1071,22 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 	} else if mcpListenAddr != "" {
 		srv.SetLocalMCPHandler(mainMCPGate.Wrap(mcpSrv.HTTPHandler()), mcpGuard)
 	}
+	if hostRecovery != nil {
+		hostRecovery.withConfig = srv.WithConfig
+		hostRecovery.restartRequired = func(current *config.Config, kind platform.Kind, host string) bool {
+			return srv.ProviderHostRestartRequired(current, string(kind), host)
+		}
+		hostRecovery.onStarted = func(runCtx context.Context, kind platform.Kind, host string) {
+			pauseUntil, err := initializeProviderRepositoriesWithStartupState(runCtx, srv, syncer, database, nil)
+			if err != nil {
+				slog.Warn("resolve repositories of started provider host", "platform", kind, "host", host, "err", err)
+			}
+			retryProviderRepositoriesWithStartupState(runCtx, srv, syncer, database, nil, pauseUntil)
+		}
+		srv.SetProviderAccountConnector(hostRecovery.validateAccount, func(runCtx context.Context, current *config.Config, kind, host string) error {
+			return hostRecovery.publish(runCtx, current, providerHostKey(kind, host))
+		})
+	}
 	switcher.Swap(srv)
 	close(srvReady)
 
@@ -1130,19 +1146,20 @@ func startProviderPlaneBackground(
 		}
 		return syncer.IsProviderHostStarting(kind, host)
 	}
-	resolveRepos := func(resolveCtx context.Context, current *config.Config) []ghclient.RepoRef {
-		return resolveProviderReposWithStartupState(
-			resolveCtx, current, syncer.SyncRegistry(), database, syncer.GitHubRouters(), isHostStartingForDiscovery,
-		)
-	}
 	if len(pendingHosts) == 0 || hostRecovery == nil {
 		backgroundLoops.start(func(runCtx context.Context) {
-			if err := srv.InitializeProviderRepositories(runCtx, resolveRepos); err != nil {
+			pauseUntil, err := initializeProviderRepositoriesWithStartupState(
+				runCtx, srv, syncer, database, isHostStartingForDiscovery,
+			)
+			if err != nil {
 				slog.Warn("initialize provider repositories", "err", err)
 			}
 			if startSyncer {
 				syncer.Start(runCtx)
 			}
+			retryProviderRepositoriesWithStartupState(
+				runCtx, srv, syncer, database, isHostStartingForDiscovery, pauseUntil,
+			)
 		})
 		return
 	}
@@ -1175,21 +1192,31 @@ func startProviderPlaneBackground(
 		// against the provider while scheduled syncs still wait for ETags and
 		// saved completion times.
 		discoveredHosts.Store(ghclient.NewProviderHostKey(kind, host), true)
-		if err := srv.InitializeProviderRepositories(runCtx, resolveRepos); err != nil {
+		pauseUntil, err := initializeProviderRepositoriesWithStartupState(
+			runCtx, srv, syncer, database, isHostStartingForDiscovery,
+		)
+		if err != nil {
 			slog.Warn("resolve repositories of started provider host", "platform", kind, "host", host, "err", err)
 		}
 		if !startSyncer {
 			syncer.ClearProviderHostOutage(kind, host)
-			return
-		}
-		if !ensureSyncerStarted(kind, host) {
-			syncer.OnStartupHostReady(runCtx, kind, host)
-		}
-		backgroundLoops.start(func(notifCtx context.Context) {
-			if err := syncer.TriggerStartupNotificationSync(notifCtx); err != nil && notifCtx.Err() == nil {
-				slog.Warn("startup provider notification sync failed", "platform", kind, "host", host, "err", err)
+		} else {
+			if !ensureSyncerStarted(kind, host) {
+				syncer.OnStartupHostReady(runCtx, kind, host)
 			}
-		})
+			backgroundLoops.start(func(notifCtx context.Context) {
+				if err := syncer.TriggerStartupNotificationSync(notifCtx); err != nil && notifCtx.Err() == nil {
+					slog.Warn("startup provider notification sync failed", "platform", kind, "host", host, "err", err)
+				}
+			})
+		}
+		if !pauseUntil.IsZero() {
+			backgroundLoops.start(func(retryCtx context.Context) {
+				retryProviderRepositoriesWithStartupState(
+					retryCtx, srv, syncer, database, isHostStartingForDiscovery, pauseUntil,
+				)
+			})
+		}
 	}
 
 	attemptDone := make(chan struct{}, len(pendingHosts))
@@ -1211,11 +1238,53 @@ func startProviderPlaneBackground(
 		if runCtx.Err() != nil || syncerStarted.Load() {
 			return
 		}
-		if err := srv.InitializeProviderRepositories(runCtx, resolveRepos); err != nil {
+		pauseUntil, err := initializeProviderRepositoriesWithStartupState(
+			runCtx, srv, syncer, database, isHostStartingForDiscovery,
+		)
+		if err != nil {
 			slog.Warn("initialize provider repositories", "err", err)
 		}
 		ensureSyncerStarted("", "")
+		retryProviderRepositoriesWithStartupState(
+			runCtx, srv, syncer, database, isHostStartingForDiscovery, pauseUntil,
+		)
 	})
+}
+
+func initializeProviderRepositoriesWithStartupState(
+	ctx context.Context,
+	srv *server.Server,
+	syncer *ghclient.Syncer,
+	database *db.DB,
+	isHostStarting func(platform.Kind, string) bool,
+) (time.Time, error) {
+	var pauseUntil time.Time
+	err := srv.InitializeProviderRepositories(ctx, func(resolveCtx context.Context, current *config.Config) []ghclient.RepoRef {
+		return resolveProviderReposWithStartupState(
+			resolveCtx, current, syncer.SyncRegistry(), database, syncer.GitHubRouters(), isHostStarting, &pauseUntil,
+		)
+	})
+	return pauseUntil, err
+}
+
+func retryProviderRepositoriesWithStartupState(
+	ctx context.Context,
+	srv *server.Server,
+	syncer *ghclient.Syncer,
+	database *db.DB,
+	isHostStarting func(platform.Kind, string) bool,
+	pauseUntil time.Time,
+) {
+	for !pauseUntil.IsZero() && waitUntil(ctx, pauseUntil) {
+		var err error
+		pauseUntil, err = initializeProviderRepositoriesWithStartupState(
+			ctx, srv, syncer, database, isHostStarting,
+		)
+		if err != nil {
+			slog.Warn("retry provider repositories", "err", err)
+			return
+		}
+	}
 }
 
 // waitForRuntimeGate is enabled only by an ldflags-injected test build.
@@ -1439,8 +1508,9 @@ func resolveProviderRepos(
 	registry *platform.Registry,
 	database *db.DB,
 	githubRouters map[string]*ghclient.HostRouter,
+	pauseUntil *time.Time,
 ) []ghclient.RepoRef {
-	return resolveProviderReposWithStartupState(ctx, cfg, registry, database, githubRouters, nil)
+	return resolveProviderReposWithStartupState(ctx, cfg, registry, database, githubRouters, nil, pauseUntil)
 }
 
 func resolveProviderReposWithStartupState(
@@ -1450,6 +1520,7 @@ func resolveProviderReposWithStartupState(
 	database *db.DB,
 	githubRouters map[string]*ghclient.HostRouter,
 	isHostStarting func(platform.Kind, string) bool,
+	pauseUntil *time.Time,
 ) []ghclient.RepoRef {
 	set := ghclient.NewExpandedRepoSet()
 	for _, raw := range cfg.Repos {
@@ -1473,6 +1544,7 @@ func resolveProviderReposWithStartupState(
 		}
 		if cfg.AirplaneMode || hostStarting || err != nil {
 			if err != nil {
+				ghclient.EarlierBackgroundPause(pauseUntil, err)
 				slog.Warn("resolve configured repo", "err", err)
 			}
 			if raw.HasNameGlob() {

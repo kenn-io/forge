@@ -279,9 +279,12 @@ func (s *Syncer) runWorker(
 		// began, and holding a worker for up to an hour would let one spent
 		// credential occupy the whole pool while repositories on healthy
 		// credentials wait behind it. The next pass re-admits this one.
-		if s.backgroundReserveExhausted(repo, QuotaResourceREST, false) {
+		exhausted := s.backgroundReserveExhausted(repo, QuotaResourceREST, false)
+		if exhausted || s.backgroundPaused(ctx, repo, bucket) {
 			state.results[item.index].Error = "skipped: rate limit throttled"
-			if state.exhausted != nil {
+			// A pause skips only this repository: a user-refreshed one may share
+			// the bucket, and revokeExhaustedBuckets rechecks the pause.
+			if exhausted && state.exhausted != nil {
 				state.exhausted.Store(bucket, struct{}{})
 			}
 			done := state.completed.Add(1)
@@ -387,13 +390,21 @@ func syncErrorCodeFor(err error) SyncErrorCode {
 	return ""
 }
 
+// backgroundPaused reports whether a server-directed pause holds repo's work. A
+// user refresh of repo bypasses it.
+func (s *Syncer) backgroundPaused(ctx context.Context, repo RepoRef, bucket string) bool {
+	tracker := s.hosts().rateTrackers[bucket]
+	return tracker != nil && !tracker.PausedUntil().IsZero() &&
+		withUserRefreshForRepo(ctx, repo).Value(userRefreshKey{}) == nil
+}
+
 // revokeExhaustedBuckets clears eligibility for credentials that have reached
-// their reserve since eligibility was computed. It folds in the markers workers
-// recorded and re-reads the current pools, because a credential can cross its
-// reserve on the very last repository that uses it, leaving no later worker to
-// notice.
+// their reserve, or been paused, since eligibility was computed. It folds in the
+// markers workers recorded and re-reads the current pools, because a credential
+// can cross its reserve on the very last repository that uses it, leaving no
+// later worker to notice. A paused bucket stays eligible for a user refresh.
 func (s *Syncer) revokeExhaustedBuckets(
-	eligibleBuckets map[string]bool, state *runState, repos []RepoRef,
+	ctx context.Context, eligibleBuckets map[string]bool, state *runState, repos []RepoRef,
 ) {
 	if state != nil && state.exhausted != nil {
 		state.exhausted.Range(func(key, _ any) bool {
@@ -402,11 +413,13 @@ func (s *Syncer) revokeExhaustedBuckets(
 		})
 	}
 	checked := make(map[string]struct{}, len(eligibleBuckets))
+	unpaused := make(map[string]bool, len(eligibleBuckets))
 	for _, repo := range repos {
 		bucket, err := s.bucketKeyForRepo(repo, false)
 		if err != nil || !eligibleBuckets[bucket] {
 			continue
 		}
+		unpaused[bucket] = unpaused[bucket] || !s.backgroundPaused(ctx, repo, bucket)
 		if _, seen := checked[bucket]; seen {
 			continue
 		}
@@ -414,6 +427,9 @@ func (s *Syncer) revokeExhaustedBuckets(
 		if s.backgroundReserveExhausted(repo, QuotaResourceREST, false) {
 			eligibleBuckets[bucket] = false
 		}
+	}
+	for bucket := range checked {
+		eligibleBuckets[bucket] = eligibleBuckets[bucket] && unpaused[bucket]
 	}
 }
 
@@ -640,9 +656,9 @@ func (s *Syncer) runOnceWithSlot(
 	// Computed over the selected set before still-archived refs drop
 	// out, so buckets holding only archived repositories keep an entry
 	// for the cadence advance below.
-	archivedEligibility := s.repoEligibility(repos, nextAfter)
+	archivedEligibility := s.repoEligibility(repos, nextAfter, ctx.Value(userRefreshKey{}) != nil)
 	archivedBypassEligibility := s.repoEligibility(
-		selectRepos(repos, bypassRepos), nil,
+		selectRepos(repos, bypassRepos), nil, true,
 	)
 	ctx = withDrainTimeouts(ctx)
 	repos = s.reconcileArchivedRepos(
@@ -674,9 +690,9 @@ func (s *Syncer) runOnceWithSlot(
 		refreshed := s.refreshRateLimitSnapshots(rateLimitSnapshotCtx)
 		s.clearRecoveredRateLimitGates(refreshed, nextAfter, s.interval)
 	}
-	cadenceEligibleBuckets := s.repoEligibility(repos, nextAfter)
+	cadenceEligibleBuckets := s.repoEligibility(repos, nextAfter, ctx.Value(userRefreshKey{}) != nil)
 	bypassEligibleBuckets := s.repoEligibility(
-		selectRepos(repos, bypassRepos), nil,
+		selectRepos(repos, bypassRepos), nil, true,
 	)
 	eligibleBuckets := maps.Clone(cadenceEligibleBuckets)
 	activeRepos := make([]RepoRef, 0, len(repos))
@@ -800,7 +816,7 @@ dispatch:
 		// bucket rather than trusting only the workers' markers: the last
 		// repository on a credential can spend the headroom with no later
 		// repository left to observe it.
-		s.revokeExhaustedBuckets(eligibleBuckets, state, activeRepos)
+		s.revokeExhaustedBuckets(ctx, eligibleBuckets, state, activeRepos)
 		s.drainDetailQueue(ctx, eligibleBuckets, activeRepos)
 	}
 
@@ -808,7 +824,7 @@ dispatch:
 		// The detail drain spends the same credentials, so re-check again
 		// before the comment drain rather than reusing a map the drain that
 		// just ran may have invalidated.
-		s.revokeExhaustedBuckets(eligibleBuckets, state, activeRepos)
+		s.revokeExhaustedBuckets(ctx, eligibleBuckets, state, activeRepos)
 		s.drainPendingCommentSyncs(ctx, eligibleBuckets)
 	}
 	if !canceled.Load() && ctx.Err() == nil {

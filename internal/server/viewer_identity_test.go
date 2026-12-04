@@ -47,20 +47,18 @@ func (p *viewerIdentityProvider) Capabilities() platform.Capabilities {
 }
 
 func (p *viewerIdentityProvider) AuthenticatedUser(ctx context.Context, ref platform.RepoRef) (string, error) {
-	if p.lookupGate != nil {
+	p.mu.Lock()
+	gate, login, err := p.lookupGate, p.logins[ref.RepoPath], p.errs[ref.RepoPath]
+	p.calls = append(p.calls, ref.RepoPath)
+	p.mu.Unlock()
+	if gate != nil {
 		select {
-		case <-p.lookupGate:
+		case <-gate:
 		case <-ctx.Done():
 			return "", ctx.Err()
 		}
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.calls = append(p.calls, ref.RepoPath)
-	if err := p.errs[ref.RepoPath]; err != nil {
-		return "", err
-	}
-	return p.logins[ref.RepoPath], nil
+	return login, err
 }
 
 func (p *viewerIdentityProvider) AuthenticatedUserCacheKey(ref platform.RepoRef) string {
@@ -170,7 +168,9 @@ func TestResolveAuthenticatedViewerLoginsRefreshesExpiredCredentialCacheInBackgr
 	lookupGate := make(chan struct{})
 	releaseLookup := sync.OnceFunc(func() { close(lookupGate) })
 	t.Cleanup(releaseLookup)
+	provider.mu.Lock()
 	provider.lookupGate = lookupGate
+	provider.mu.Unlock()
 
 	second, err := srv.authapi.ResolveAuthenticatedViewerLogins(t.Context(), nil)
 	require.NoError(err)

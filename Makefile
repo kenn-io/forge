@@ -39,14 +39,6 @@ AIR_BIN := $(shell if command -v air >/dev/null 2>&1; then command -v air; \
 	elif [ -n "$$(go env GOBIN)" ] && [ -x "$$(go env GOBIN)/air$(EXE_SUFFIX)" ]; then printf "%s" "$$(go env GOBIN)/air$(EXE_SUFFIX)"; \
 	elif [ -x "$(GOPATH_FIRST)/bin/air$(EXE_SUFFIX)" ]; then printf "%s" "$(GOPATH_FIRST)/bin/air$(EXE_SUFFIX)"; \
 	fi)
-# Resolve the real NilAway binary, not a mise shim: go vet runs the tool from
-# dependency directories in the module cache, where a shim cannot find the
-# repository's mise.toml.
-NILAWAY_BIN := $(shell if command -v mise >/dev/null 2>&1; then mise which nilaway 2>/dev/null; \
-	elif command -v nilaway >/dev/null 2>&1; then command -v nilaway; \
-	elif [ -n "$$(go env GOBIN)" ] && [ -x "$$(go env GOBIN)/nilaway$(EXE_SUFFIX)" ]; then printf "%s" "$$(go env GOBIN)/nilaway$(EXE_SUFFIX)"; \
-	elif [ -x "$(GOPATH_FIRST)/bin/nilaway$(EXE_SUFFIX)" ]; then printf "%s" "$(GOPATH_FIRST)/bin/nilaway$(EXE_SUFFIX)"; \
-	fi)
 # Compile without absolute source paths so every checkout and worktree shares
 # one Go build cache instead of each compiling its own copy of every package.
 # Read `go env` first so flags saved with `go env -w GOFLAGS=...` survive the
@@ -521,21 +513,12 @@ fmt-check: custom-gcl
 		exit 1; \
 	fi
 
-# Run NilAway against first-party Go packages. Running it as a go vet tool
-# caches results per package in the Go build cache, so unchanged packages are
-# not re-analyzed (a clean re-run takes ~0.5s instead of ~8s). Vet always loads
-# test variants; -exclude-test-files drops diagnostics that involve them.
-nilaway: ensure-embed-dir
-	@if [ -z "$(NILAWAY_BIN)" ]; then \
-		echo "nilaway not found. Install with:" >&2; \
-		echo "mise install" >&2; \
-		exit 1; \
-	fi
-	@module_path="$$(go list -m)" || { \
-		echo "failed to determine module path" >&2; \
-		exit 1; \
-	}; \
-		$(GO_ANALYSIS_ENV) go vet -vettool="$(NILAWAY_BIN)" -include-pkgs="$$module_path" -exclude-test-files ./...
+# Run NilAway against first-party Go packages through custom-gcl. It uses its
+# own config so the normal lint stays fast. golangci-lint caches each
+# package's NilAway facts and results in GOLANGCI_LINT_CACHE, so unchanged
+# packages are not re-analyzed. run.tests is off, so test files are not loaded.
+nilaway: ensure-embed-dir custom-gcl
+	$(GO_ANALYSIS_ENV) $(CUSTOM_GCL) run --config .golangci.nilaway.yml ./...
 
 # Tidy dependencies
 tidy:

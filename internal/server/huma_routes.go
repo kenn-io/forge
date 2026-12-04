@@ -87,6 +87,7 @@ func (s *Server) registerAPI(api huma.API) {
 	s.registerExternalContextAPI(api)
 	s.issueAPI.Register(api)
 	s.providerapi.RegisterProviderRepoAPI(api)
+	s.accountsAPI.Register(api)
 	s.workflowAPI.Register(api)
 	s.worklistAPI.Register(api)
 	s.repoBrowserAPI.Register(api)

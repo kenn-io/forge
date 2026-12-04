@@ -190,6 +190,68 @@ func (s *Server) mutateRepoPresets(
 	return s.settingsOutputResponse(ctx)
 }
 
+// SetProviderAccountConnector supplies validation and late host startup.
+func (s *Server) SetProviderAccountConnector(validate func(context.Context, *config.Config, string, string, string) (string, error), start func(context.Context, *config.Config, string, string) error) {
+	s.providerAccountValidate = validate
+	s.configreload.StartProviderHost = start
+}
+
+func (s *Server) validateProviderAccount(ctx context.Context, kind, host, token string) (string, error) {
+	if s.providerAccountValidate == nil {
+		return "", httpapi.ServiceUnavailable("provider connection is unavailable")
+	}
+	s.cfgMu.Lock()
+	cfg := configreload.CloneReloadedConfig(s.cfg)
+	s.cfgMu.Unlock()
+	return s.providerAccountValidate(ctx, &cfg, kind, host, token)
+}
+
+func (s *Server) connectProviderAccount(ctx context.Context, kind, host, tokenPath string) (bool, error) {
+	if s.cfgPath == "" || s.configreload.StartProviderHost == nil {
+		return false, httpapi.NotFound(httpapi.CodeSettingsUnavailable, "settings not available", nil)
+	}
+	s.cfgMu.Lock()
+	previous := configreload.CloneReloadedConfig(s.cfg)
+	candidate := configreload.CloneReloadedConfig(s.cfg)
+	candidate.SetPlatformTokenFile(kind, host, tokenPath)
+	err := candidate.Validate()
+	if err == nil {
+		err = candidate.Save(s.cfgPath)
+	}
+	s.cfgMu.Unlock()
+	if err != nil {
+		return false, httpapi.Internal("save provider settings")
+	}
+	event := s.configreload.HandleConfigFileChangedLocked()
+	if !event.Valid {
+		if err := previous.Save(s.cfgPath); err != nil {
+			return false, httpapi.Internal("restore provider settings")
+		}
+		return false, httpapi.BadRequest(httpapi.CodeBadRequest, event.Error, nil)
+	}
+	s.toolingStatus.Invalidate()
+	s.authapi.InvalidateAuthenticatedViewerLogins(platform.Kind(kind), host)
+	// Other pending restarts (event.RestartRequired) do not stop this host's
+	// token from taking effect, so scope the answer to the host's own wiring.
+	restartRequired := s.ProviderHostRestartRequired(&candidate, kind, host)
+	if s.syncer == nil {
+		return restartRequired, nil
+	}
+	if kind == string(platform.KindGitHub) {
+		ref := ghclient.RepoRef{Platform: platform.KindGitHub, PlatformHost: host}
+		if !s.syncer.HasGitHubRouter(ref) {
+			return true, nil
+		}
+		_, bound := s.syncer.WriteIdentityForRepo(ref)
+		return restartRequired || !bound, nil
+	}
+	if s.syncer.Registry() != nil {
+		_, startErr := s.syncer.Registry().Provider(platform.Kind(kind), host)
+		restartRequired = restartRequired || startErr != nil
+	}
+	return restartRequired, nil
+}
+
 func (s *Server) createRepoPreset(
 	ctx context.Context, input *settingsapi.CreateRepoPresetInput,
 ) (*settingsapi.SettingsOutput, error) {

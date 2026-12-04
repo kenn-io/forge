@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/github"
 	"go.kenn.io/forge/internal/server/configreload"
+	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
 	"go.kenn.io/forge/platform/gitealike"
@@ -201,6 +203,49 @@ func (r *providerHostRecovery) runInitial(ctx context.Context, key string, onIni
 	}
 }
 
+func (r *providerHostRecovery) validateAccount(ctx context.Context, cfg *config.Config, kind, host, token string) (string, error) {
+	if kind == "github" {
+		return r.validateGitHubAccount(ctx, host, token)
+	}
+	factory := r.factories[kind]
+	if factory == nil {
+		return "", fmt.Errorf("unsupported provider %q", kind)
+	}
+	input := providerFactoryInput{host: host, tokenSource: github.StaticTokenSource(token)}
+	for _, p := range cfg.Platforms {
+		if p.Type == kind && p.Host == host {
+			input.baseURL, input.allowInsecure = p.BaseURL, p.AllowInsecure
+			break
+		}
+	}
+	client, err := factory(ctx, input)
+	if err != nil {
+		return "", err
+	}
+	resolver, ok := client.provider.(platform.AuthenticatedUserResolver)
+	if !ok {
+		return "", errors.New("provider does not support account lookup")
+	}
+	return resolver.AuthenticatedUser(ctx, platform.RepoRef{})
+}
+
+func (r *providerHostRecovery) validateGitHubAccount(ctx context.Context, host, token string) (string, error) {
+	resolver := r.resolver
+	if resolver == nil {
+		resolver = github.HTTPIdentityResolver{}
+	}
+	identity, _, err := resolver.ResolvePAT(ctx, host, github.StaticTokenSource(token))
+	if err == nil && r.git != nil {
+		r.git.routesMu.RLock()
+		route := r.git.githubRoutes[tokenauth.Key{Platform: "github", Host: host}]
+		r.git.routesMu.RUnlock()
+		if route.identityBound && route.writeIdentity.Principal != "" && route.writeIdentity != identity.Key {
+			return "", httpapi.Conflict(httpapi.CodeConflict, "This token belongs to a different GitHub account, so Forge did not save it. To switch accounts, update the GitHub credential Forge uses at startup before restarting.", nil)
+		}
+	}
+	return identity.Login, err
+}
+
 // begin records host's start failure on the syncer. When the failure can
 // clear on its own it returns a loop that retries until the host starts.
 func (r *providerHostRecovery) begin(key string, err error) func(context.Context) {
@@ -280,7 +325,7 @@ func (r *providerHostRecovery) start(ctx context.Context, key string) error {
 	}); err != nil {
 		return err
 	}
-	control, err := r.buildHost(ctx, &snapshot, key)
+	control, err := r.buildHost(ctx, &snapshot, key, true)
 	if err != nil {
 		return err
 	}
@@ -295,7 +340,7 @@ func (r *providerHostRecovery) start(ctx context.Context, key string) error {
 				}
 			}
 		}
-		return r.publishHost(kind, host, &control)
+		return r.publishHost(cfg, kind, host, &control)
 	}); err != nil {
 		return err
 	}
@@ -305,11 +350,29 @@ func (r *providerHostRecovery) start(ctx context.Context, key string) error {
 	return nil
 }
 
-func (r *providerHostRecovery) buildHost(ctx context.Context, cfg *config.Config, key string) (providerControlPlane, error) {
+func (r *providerHostRecovery) publish(ctx context.Context, cfg *config.Config, key string) error {
+	kind, host := splitProviderHostKey(key)
+	if _, err := r.syncer.Registry().Provider(platform.Kind(kind), host); err == nil {
+		return nil
+	}
+	control, err := r.buildHost(ctx, cfg, key, false)
+	if err != nil {
+		return err
+	}
+	if err := r.publishHost(cfg, kind, host, &control); err != nil {
+		return err
+	}
+	if r.syncer.IsProviderHostStarting(platform.Kind(kind), host) {
+		r.syncer.OnStartupHostReady(ctx, platform.Kind(kind), host)
+	}
+	return nil
+}
+
+func (r *providerHostRecovery) buildHost(ctx context.Context, cfg *config.Config, key string, reuseExisting bool) (providerControlPlane, error) {
 	// Degraded resolution matches startup: broken archive credentials leave
-	// the ordinary host usable. Reuse live sources registered under withConfig
-	// so credential reloads accepted while probes run are preserved.
-	sources, failures, err := providerTokenSources(ctx, cfg, r.set, true, true, key, true)
+	// the ordinary host usable. Background startup passes reuseExisting so
+	// credential reloads accepted while probes run are preserved.
+	sources, failures, err := providerTokenSources(ctx, cfg, r.set, true, true, key, reuseExisting)
 	if err != nil {
 		return providerControlPlane{}, err
 	}
@@ -324,7 +387,12 @@ func (r *providerHostRecovery) buildHost(ctx context.Context, cfg *config.Config
 	)
 }
 
-func (r *providerHostRecovery) publishHost(kind, host string, control *providerControlPlane) error {
+func (r *providerHostRecovery) publishHost(cfg *config.Config, kind, host string, control *providerControlPlane) error {
+	if _, err := r.syncer.Registry().Provider(platform.Kind(kind), host); err == nil {
+		return nil
+	}
+	r.git.ApplyProviderConfig(cfg, r.set, kind, host)
+	r.git.ApplyProviderControlPlane(control)
 	if err := r.syncer.AddProviderHost(platform.Kind(kind), host, github.ProviderHostWiring{
 		Providers:            control.registry.Providers(),
 		RateTrackers:         control.rateTrackers,
@@ -340,7 +408,6 @@ func (r *providerHostRecovery) publishHost(kind, host string, control *providerC
 	r.mu.Lock()
 	r.rateTrackers = append(r.rateTrackers, control.allRateTrackers...)
 	r.mu.Unlock()
-	r.git.ApplyProviderControlPlane(control)
 	return nil
 }
 

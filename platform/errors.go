@@ -117,6 +117,9 @@ var (
 // repository-blocking contract error.
 var ErrArchiveAttemptBudget = errors.New("archive wire-attempt allowance exhausted")
 
+// ErrBackgroundPaused marks a process-local provider pause.
+var ErrBackgroundPaused = errors.New("background provider requests paused")
+
 // ErrSyncBudgetExhausted is returned before provider I/O when the process-local
 // emergency ceiling cannot reserve another background wire attempt.
 var ErrSyncBudgetExhausted = errors.New("local sync emergency ceiling exhausted")

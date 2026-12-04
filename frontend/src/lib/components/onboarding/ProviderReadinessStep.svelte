@@ -1,8 +1,13 @@
 <script lang="ts">
-  import { Button, Spinner } from "@kenn-io/kit-ui";
-
+  import { Button } from "@kenn-io/kit-ui";
+  import { onMount } from "svelte";
+  import { listAccounts } from "../../api/generated/accounts/accounts.js";
   import { githubAccount, type ToolingStatusValue } from "../../stores/tooling-status.svelte.ts";
   import ProviderIcon from "../provider/ProviderIcon.svelte";
+  import type { FleetHub } from "../../api/generated/models/fleetHub.js";
+  import HubAccountsLink from "../accounts/HubAccountsLink.svelte";
+  import ProviderConnect from "../accounts/ProviderConnect.svelte";
+  import { repoImportProviders } from "../settings/repoImportProviders.js";
 
   interface Props {
     tooling: ToolingStatusValue | undefined;
@@ -10,145 +15,87 @@
     retryError: string | null;
     onContinueGitHub: () => void;
     onCheckAgain: () => void;
-    onOpenSettings: () => void;
+    onChooseRepositories: (provider: string, host: string) => void;
+    hub?: FleetHub | undefined;
   }
-
-  let {
-    tooling,
-    retrying,
-    retryError,
-    onContinueGitHub,
-    onCheckAgain,
-    onOpenSettings,
-  }: Props = $props();
-
-  const gh = $derived(tooling?.gh);
-  const glab = $derived(tooling?.glab);
-  const token = $derived(tooling?.github_token);
+  let { tooling, retrying, retryError, onCheckAgain, onContinueGitHub, onChooseRepositories, hub }: Props = $props();
+  let expanded = $state("");
+  let githubSignIn = $state(false);
+  let connected = $state<Record<string, { kind: string; host: string; login: string; ready: boolean; credential: boolean; reason?: string }>>({});
+  let restartRequired = $state(false);
+  let accountsVersion = 0;
   const ghReady = $derived(githubAccount(tooling).ready);
-  const glabReady = $derived(glab?.available === true && glab.authenticated === true);
-  const ghHost = $derived(gh?.host || "github.com");
-  const ghLoginCommand = $derived(ghHost === "github.com" ? "gh auth login" : `gh auth login --hostname ${ghHost}`);
-
-  function accountLabel(tool: { host?: string; user?: string } | undefined, fallbackHost: string): string {
-    const host = tool?.host || fallbackHost;
-    return tool?.user ? `${host} · @${tool.user}` : host;
+  const tokenFailed = $derived(Boolean(tooling?.github_token?.source) && tooling?.github_token?.ready === false);
+  const githubReady = $derived(
+    !tokenFailed && (ghReady || Object.values(connected).some((account) => account.kind === "github" && account.ready)),
+  );
+  const enterpriseHost = $derived(tooling?.gh?.host && tooling.gh.host.toLowerCase() !== "github.com" ? tooling.gh.host : "");
+  const providers = repoImportProviders.filter((provider) => provider.id !== "bitbucket");
+  function refreshAccounts(): void {
+    const version = ++accountsVersion;
+    void listAccounts().then(({ accounts, githubSignIn: enabled }) => {
+      if (version !== accountsVersion) return;
+      githubSignIn = enabled;
+      for (const account of accounts) {
+        const key = `${account.kind}/${account.host}`;
+        connected[key] = { ...account, login: connected[key]?.login || "" };
+      }
+    }).catch(() => {});
   }
+  onMount(refreshAccounts);
 </script>
 
 <div class="provider-readiness">
   <div class="provider-statuses" role="list" aria-label="Code forge readiness">
-    <div class="provider-row" role="listitem">
-      <ProviderIcon provider="github" size={20} />
-      <div class="provider-copy">
-        <div class="provider-title">
-          <strong>GitHub</strong>
-          {#if tooling === undefined}
-            <span class="provider-status">Checking</span>
-          {:else if ghReady}
-            <span class="provider-status provider-status--ready">Ready</span>
-          {:else}
-            <span class="provider-status provider-status--attention">Needs attention</span>
+    {#each providers as provider (provider.id)}
+      {@const accounts = Object.values(connected).filter((account) => account.kind === provider.id)}
+      {@const ready = provider.id === "github" ? githubReady : accounts.some((account) => account.ready)}
+      {@const hasCredential = accounts.some((account) => account.credential)}
+      {@const canConnect = !hub && (provider.id !== "github" || (!hasCredential && !ghReady && !enterpriseHost))}
+      <div class="provider-row" role="listitem">
+        <ProviderIcon provider={provider.id} size={20} />
+        <div class="provider-copy">
+          <div class="provider-title">
+            <strong>{provider.label}</strong>
+            <span class:provider-status--ready={ready} class:provider-status--attention={!ready} class="provider-status">{ready ? "Ready" : tooling === undefined ? "Checking" : "Needs attention"}</span>
+          </div>
+          {#if provider.id === "github" && !ready && tooling?.github_token?.source && !tooling.github_token.ready}
+            <span class="enterprise-hint">The configured GitHub token could not be verified. Check connectivity and try again. If GitHub rejects the token, correct or remove it and restart Forge.</span>
+          {:else if provider.id === "github" && enterpriseHost && !tooling?.gh?.authenticated && !accounts.some((account) => account.ready && account.host.toLowerCase() === enterpriseHost.toLowerCase())}
+            <span class="enterprise-hint">For {enterpriseHost}, {tooling?.gh?.available ? "run" : "install GitHub CLI, then run"} <code>gh auth login <span class="command-flag">--hostname</span> {enterpriseHost}</code>, then check again.</span>
+          {/if}
+          {#each accounts.filter((account) => !account.ready && (account.reason || account.credential)) as account (account.host)}
+            <span class="enterprise-hint">{account.host} is unavailable{account.reason ? `: ${account.reason}` : ""}. Check that it is reachable, then check again.</span>
+          {/each}
+          {#each accounts.filter((account) => account.ready) as account (account.host)}
+            <div class="account-actions">
+              <span>{account.host}{account.login ? ` · @${account.login}` : ""}</span>
+              <Button onclick={() => onChooseRepositories(provider.id, account.host)}>Choose repositories</Button>
+            </div>
+          {/each}
+          {#if canConnect && expanded === provider.id}
+            <div class:after-account={accounts.some((account) => account.ready)}>
+              <ProviderConnect provider={provider.id} {...(hasCredential ? { initialHost: "" } : {})} existingHosts={accounts.map((account) => account.host)} {githubSignIn} onCancel={() => { expanded = ""; }} onConnected={(host, login, restart) => {
+                accountsVersion++;
+                connected[`${provider.id}/${host}`] = { kind: provider.id, host, login, ready: restart ? (connected[`${provider.id}/${host}`]?.ready ?? false) : true, credential: true };
+                restartRequired ||= restart;
+                expanded = "";
+                if (provider.id === "github" && !restart) onCheckAgain();
+              }} />
+            </div>
+          {:else if canConnect}
+            <Button onclick={() => { expanded = provider.id; }}>{hasCredential ? "Add host" : "Connect"}</Button>
           {/if}
         </div>
-        {#if tooling === undefined}
-          <span>Checking this host for an authenticated <code>gh</code> installation.</span>
-        {:else if token?.source && ghReady}
-          <span>Token from <code>{token.source}</code>&nbsp;· {ghHost}</span>
-        {:else if token?.source}
-          <span>
-            Couldn't verify the token from <code>{token.source}</code> on {ghHost}. If this keeps happening, check connectivity and the token's repository access. If you change it, run
-            <code>kenn-forge daemon restart</code>.
-          </span>
-        {:else if ghReady}
-          <span><code>gh</code> authenticated · {accountLabel(gh, "github.com")}</span>
-        {:else if gh?.available && token?.env}
-          <span>
-            <code>gh</code> is not authenticated for <code>{ghHost}</code>. Sign in from a terminal, or set
-            <code>{token.env}</code> and run <code>kenn-forge daemon restart</code>.
-          </span>
-        {:else if gh?.available}
-          <span><code>gh</code> is not authenticated for <code>{ghHost}</code>. Sign in from a terminal, then check again.</span>
-        {:else if token?.env}
-          <span>
-            Install and sign in to <code>gh</code>, or set <code>{token.env}</code> and run
-            <code>kenn-forge daemon restart</code>.
-          </span>
-        {:else}
-          <span><code>gh</code> is not installed. Install the GitHub CLI on this host, then check again.</span>
-        {/if}
       </div>
-    </div>
-
-    <div class="provider-row" role="listitem">
-      <ProviderIcon provider="gitlab" size={20} />
-      <div class="provider-copy">
-        <div class="provider-title">
-          <strong>GitLab</strong>
-          {#if tooling === undefined}
-            <span class="provider-status">Checking</span>
-          {:else if glabReady}
-            <span class="provider-status provider-status--ready">CLI ready</span>
-          {:else if glab?.available}
-            <span class="provider-status provider-status--attention">Sign-in needed</span>
-          {:else}
-            <span class="provider-status">Settings</span>
-          {/if}
-        </div>
-        {#if glabReady}
-          <span><code>glab</code> authenticated · {accountLabel(glab, "gitlab.com")}</span>
-        {:else if glab?.available}
-          <span><code>glab</code> is installed but not authenticated. Configure repositories in Settings.</span>
-        {:else}
-          <span>Configure a GitLab host, token, and repositories in Settings.</span>
-        {/if}
-      </div>
-    </div>
-
-    <div class="provider-row" role="listitem">
-      <ProviderIcon provider="forgejo" size={20} />
-      <div class="provider-copy">
-        <div class="provider-title">
-          <strong>Forgejo</strong>
-          <span class="provider-status">Settings</span>
-        </div>
-        <span>Configure your Forgejo host, token, and repositories in Settings.</span>
-      </div>
-    </div>
-
-    <div class="provider-row" role="listitem">
-      <ProviderIcon provider="gitea" size={20} />
-      <div class="provider-copy">
-        <div class="provider-title">
-          <strong>Gitea</strong>
-          <span class="provider-status">Settings</span>
-        </div>
-        <span>Configure your Gitea host, token, and repositories in Settings.</span>
-      </div>
-    </div>
+    {/each}
   </div>
-
-  {#if !ghReady && !token?.source && (gh?.available || token?.env)}
-    <pre class="command"><code>{ghLoginCommand}</code></pre>
-  {/if}
-
-  {#if retryError}
-    <p class="inline-error" role="alert">{retryError}</p>
-  {/if}
-
+  {#if restartRequired}<p>Restart Forge to use this token.</p>{/if}
+  {#if retryError}<p role="alert">{retryError}</p>{/if}
   <div class="readiness-actions">
-    {#if ghReady}
-      <Button tone="info" surface="solid" onclick={onContinueGitHub}>Continue with GitHub</Button>
-    {:else}
-      <Button tone="info" surface="solid" disabled={retrying} onclick={onCheckAgain}>
-        {#if retrying}<Spinner size={13} />{/if}
-        Check again
-      </Button>
-      <Button onclick={onOpenSettings}>Configure GitHub</Button>
-    {/if}
-    <Button onclick={onOpenSettings}>Configure GitLab</Button>
-    <Button onclick={onOpenSettings}>Configure Forgejo</Button>
-    <Button onclick={onOpenSettings}>Configure Gitea</Button>
+    <Button disabled={retrying} onclick={() => { refreshAccounts(); onCheckAgain(); }}>Check again</Button>
+    {#if hub}<HubAccountsLink {hub} />{/if}
+    {#if ghReady}<Button tone="info" surface="solid" onclick={onContinueGitHub}>Continue with GitHub</Button>{/if}
   </div>
 </div>
 
@@ -170,7 +117,7 @@
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     gap: var(--space-4);
-    align-items: center;
+    align-items: start;
     padding: var(--space-5);
     border-bottom: 1px solid var(--border-muted);
   }
@@ -182,11 +129,13 @@
   .provider-copy {
     min-width: 0;
     display: grid;
+    justify-items: start;
     gap: var(--space-2);
   }
 
   .provider-title {
     min-width: 0;
+    width: 100%;
     display: flex;
     align-items: baseline;
     justify-content: space-between;
@@ -197,10 +146,29 @@
     color: var(--text-primary);
   }
 
-  .provider-copy > span {
+  .account-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
+    min-width: 0;
+  }
+
+  .after-account { margin-top: var(--space-3); }
+
+  .enterprise-hint {
+    overflow-wrap: anywhere;
+  }
+
+  .command-flag {
+    white-space: nowrap;
+  }
+
+  .account-actions span {
     color: var(--text-muted);
     font-size: var(--font-size-sm);
     line-height: 1.45;
+    overflow-wrap: anywhere;
   }
 
   .provider-status {
@@ -214,26 +182,8 @@
     color: var(--accent-green);
   }
 
-  .provider-status--attention,
-  .inline-error {
-    color: var(--accent-yellow);
-  }
-
-  code {
-    font-family: var(--font-mono);
-  }
-
-  .command {
-    margin: 0;
-    padding: var(--space-4);
-    border-radius: var(--radius-md);
-    background: var(--bg-inset);
-    color: var(--text-secondary);
-  }
-
-  .inline-error {
-    margin: 0;
-    font-size: var(--font-size-xs);
+  .provider-status--attention {
+    color: var(--accent-amber);
   }
 
   .readiness-actions {

@@ -6,6 +6,7 @@ export type ServerToolingStatus = ToolingStatusBody;
 
 interface ToolingStatusWorkflowService {
   readonly load: Effect.Effect<ServerToolingStatus | undefined, never>;
+  readonly refresh: Effect.Effect<ServerToolingStatus | undefined, never>;
 }
 
 export class ToolingStatusWorkflow extends Context.Service<ToolingStatusWorkflow, ToolingStatusWorkflowService>()(
@@ -26,6 +27,7 @@ export const ToolingStatusWorkflowLive = Layer.effect(ToolingStatusWorkflow)(
 
     return {
       load: Cache.get(cache, "standalone"),
+      refresh: Cache.invalidate(cache, "standalone").pipe(Effect.andThen(Cache.get(cache, "standalone"))),
     };
   }),
 );

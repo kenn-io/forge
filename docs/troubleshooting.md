@@ -28,7 +28,7 @@ kenn-forge serve --config /path/to/config.toml
 
 After changing MCP companion or Fleet settings in **Settings**, save them and select **Restart now** if prompted.
 
-Forge watches `config.toml` and applies changes to repository, activity, terminal, agent, and docs settings while it runs. Startup settings, such as the listen address and port, base path, sync interval, data directory, and provider hosts, take effect only after you restart the daemon. Changing scoped GitHub credential routes, such as `[[github_owner_tokens]]`, or adding or removing a GitHub App also requires a restart:
+Forge watches `config.toml` and applies changes to repository, activity, terminal, agent, and docs settings while it runs. Startup settings, such as the listen address and port, base path, sync interval, and data directory, take effect only after you restart the daemon. A newly credentialed provider host starts on reload. Changing scoped GitHub credential routes, such as `[[github_owner_tokens]]`, or adding or removing a GitHub App also requires a restart:
 
 ```sh
 kenn-forge daemon restart
@@ -42,11 +42,11 @@ Walk through these checks in order:
 
 1. Confirm the repository is listed in `[[repos]]` or **Settings**.
 2. Confirm `platform` and `platform_host` match the provider host.
-3. Confirm the token environment variable or token file is available in the daemon environment.
+3. Open **Settings → Accounts** and connect the provider host, or confirm its configured token source is available to the daemon.
 4. Confirm the token has read access to repository metadata, pull requests or merge requests, issues, comments, commits, tags, releases, and CI or status data.
 5. Confirm that neither the [local sync ceiling](#local-sync-ceiling-reached) nor the provider rate limit is exhausted.
 
-When the configured token source is absent, Forge can pull a token from your provider CLI: `gh auth token --hostname HOST` for GitHub, the `glab` credential for the host on GitLab, and the `fj` keys file entry for the host on Forgejo or Gitea. The unscoped `gh auth token` fallback applies only to `github.com`. To log in to another host, run `gh auth login --hostname HOST`, `glab auth login --hostname HOST`, or `fj --host HOST auth login`. Forge skips expired `fj` OAuth logins until any `fj` command refreshes them.
+Forge can also use existing provider CLI credentials when no token is configured. The GitHub CLI fallback is scoped to its host; Forge skips expired Forgejo and Gitea CLI credentials until they are refreshed.
 
 If you use `[[github_owner_tokens]]`, confirm that the entered owner matches the mapping exactly after case folding, and restart Forge after switching to a PAT issued by a different GitHub user. When an owner route is missing, Forge reports the GitHub host and owner without exposing token material.
 

@@ -56,7 +56,8 @@ func (s *Syncer) reconcileArchivedRepos(
 			skipped = append(skipped, repo.Owner+"/"+repo.Name)
 			continue
 		}
-		resolved, repoID, snapshot, err := s.reconcileRepoIdentityObservation(withDrainRepoTimeout(ctx, repo), repo, true)
+		repoCtx := withUserRefreshForRepo(ctx, repo)
+		resolved, repoID, snapshot, err := s.reconcileRepoIdentityObservation(withDrainRepoTimeout(repoCtx, repo), repo, true)
 		if err != nil {
 			slog.Debug("archived repo metadata refresh failed",
 				"repo", repo.Owner+"/"+repo.Name, "err", err,
@@ -192,12 +193,19 @@ func (s *Syncer) reconcileArchiveRepositoryIfNeeded(
 		refs = append(refs, platformRepoRef(trackedRepo))
 	}
 	// Archive setup may query every tracked repository, not just this one.
-	archiveCtx := context.WithValue(ctx, repoResponseTimeoutKey{}, struct{}{})
+	archiveCtx := archiveSetupContext(ctx)
 	if _, err := s.archiveLifecycle.EnsureConfigured(archiveCtx, refs); err != nil {
 		return fmt.Errorf("reconcile archive repository replacement: %w", err)
 	}
 	s.WakeArchive()
 	return nil
+}
+
+// archiveSetupContext keeps the background timeout marker and drops the
+// requested repository's refresh exemption.
+func archiveSetupContext(ctx context.Context) context.Context {
+	ctx = context.WithValue(ctx, repoResponseTimeoutKey{}, struct{}{})
+	return context.WithValue(ctx, userRefreshKey{}, nil)
 }
 
 func repoRefFromCatalog(previous RepoRef, stored db.Repo, resolved *platform.Repository) RepoRef {

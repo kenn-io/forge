@@ -391,7 +391,7 @@ port = 8091
 	))
 	var problem httpapi.ProblemError
 	require.NoError(json.NewDecoder(rr.Body).Decode(&problem))
-	assert.Equal(httpapi.CodeBadRequest, problem.Code)
+	assert.Equal(httpapi.CodeMissingCredential, problem.Code)
 	assert.Contains(problem.Detail, "provider_not_configured")
 	assert.Contains(problem.Detail, "github.com")
 }

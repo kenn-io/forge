@@ -41,7 +41,8 @@ func (m *Manager) SourceState(ctx context.Context, id string) (SourceState, erro
 		return state, errors.New("workspace has no commit")
 	}
 	state.Head = head
-	cmd := workspaceGitCommand(ctx, ws.WorktreePath, "-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none")
+	// A status killed on request cancellation must not leave index.lock.
+	cmd := workspaceGitCommand(ctx, ws.WorktreePath, "--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none")
 	raw, err := cmd.Output()
 	if err != nil {
 		return state, fmt.Errorf("read workspace status: %w", err)

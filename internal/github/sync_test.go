@@ -7068,6 +7068,29 @@ type trackingClient struct {
 	listCalls atomic.Int32
 }
 
+func TestRunWorkerSkipsNewBackgroundPause(t *testing.T) {
+	d := openTestDB(t)
+	paused := NewPlatformRateTracker(d, "github", "paused.example.com", "host", "rest")
+	paused.Pause(time.Now().Add(time.Hour))
+	healthy := &trackingClient{}
+	syncer := NewSyncer(map[string]Client{"paused.example.com": &trackingClient{}, "healthy.example.com": healthy}, d, nil, nil, time.Minute, map[string]*RateTracker{"paused.example.com": paused}, nil)
+	work := make(chan repoWork, 2)
+	work <- repoWork{index: 0, repo: RepoRef{Owner: "a", Name: "paused", PlatformHost: "paused.example.com"}}
+	work <- repoWork{index: 1, repo: RepoRef{Owner: "a", Name: "healthy", PlatformHost: "healthy.example.com"}}
+	close(work)
+	var completed, maxShown atomic.Int32
+	var errMu sync.Mutex
+	var lastErr, ceilingKey, ceilingReset string
+	var code SyncErrorCode
+	var canceled atomic.Bool
+	state := &runState{completed: &completed, maxShown: &maxShown, errMu: &errMu, lastErr: &lastErr, lastErrorCode: &code, lastErrorCeilingKey: &ceilingKey, lastErrorCeilingResetAt: &ceilingReset, canceled: &canceled, total: 2, results: make([]RepoSyncResult, 2)}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	syncer.runWorker(ctx, work, state)
+	assert.Equal(t, "skipped: rate limit throttled", state.results[0].Error)
+	assert.Positive(t, healthy.listCalls.Load())
+}
+
 func (c *trackingClient) ListOpenPullRequests(
 	_ context.Context, _, _ string,
 ) ([]*gh.PullRequest, error) {
@@ -11290,6 +11313,26 @@ func TestSyncWatchedMRsSerializesConcurrentPasses(t *testing.T) {
 }
 
 func TestWatchedMRsSkipRateLimitedHost(t *testing.T) {
+	t.Run("background pause", func(t *testing.T) {
+		for _, paused := range []bool{false, true} {
+			database := openTestDB(t)
+			tracker := NewPlatformRateTracker(database, "github", "github.com", "host", "rest")
+			if paused {
+				tracker.Pause(time.Now().Add(time.Hour))
+			}
+			client := &detailTrackingClient{}
+			client.singlePR = buildOpenPR(7, time.Now())
+			syncer := NewSyncer(
+				map[string]Client{"github.com": client}, database, nil,
+				[]RepoRef{{Owner: "acme", Name: "app", PlatformHost: "github.com"}},
+				time.Hour, map[string]*RateTracker{"github.com": tracker}, nil,
+			)
+			t.Cleanup(syncer.Stop)
+			syncer.SetWatchedMRs([]WatchedMR{{Owner: "acme", Name: "app", Number: 7}})
+			syncer.syncWatchedMRs(t.Context())
+			assert.Equal(t, !paused, client.getPRCalls.Load() > 0)
+		}
+	})
 	assert := assert.New(t)
 	d := openTestDB(t)
 
@@ -11445,6 +11488,16 @@ func TestWatchedMRRejectsUnmatchedHost(t *testing.T) {
 }
 
 func TestRunOnceSkipsThrottledHosts(t *testing.T) {
+	t.Run("user refresh bypasses pause", func(t *testing.T) {
+		d := openTestDB(t)
+		tracker := NewPlatformRateTracker(d, "github", "paused.example.com", "host", "rest")
+		tracker.Pause(time.Now().Add(time.Minute))
+		client := &trackingClient{}
+		repos := []RepoRef{{Owner: "a", Name: "one", PlatformHost: "paused.example.com"}}
+		syncer := NewSyncer(map[string]Client{"paused.example.com": client}, d, nil, repos, time.Minute, map[string]*RateTracker{"paused.example.com": tracker}, nil)
+		syncer.RunOnce(WithUserRefresh(t.Context()))
+		require.Positive(t, client.listCalls.Load(), "manual sync skipped the repository on the paused host")
+	})
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -12898,6 +12951,24 @@ func TestRunOnceIndexOnly(t *testing.T) {
 }
 
 func TestRunOnceDetailDrain(t *testing.T) {
+	t.Run("pause during sync", func(t *testing.T) {
+		d := openTestDB(t)
+		tracker := NewPlatformRateTracker(d, "github", "github.com", "host", "rest")
+		client := &detailTrackingClient{}
+		client.singlePR = buildOpenPR(1, time.Now())
+		var indexed atomic.Bool
+		client.listOpenPRsFn = func(context.Context, string, string) ([]*gh.PullRequest, error) {
+			indexed.Store(true)
+			tracker.Pause(time.Now().Add(time.Hour))
+			return []*gh.PullRequest{buildOpenPR(1, time.Now())}, nil
+		}
+		repos := []RepoRef{{Owner: "owner", Name: "repo", PlatformHost: "github.com"}}
+		syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, repos, time.Minute, map[string]*RateTracker{"github.com": tracker}, testBudget(500))
+		t.Cleanup(syncer.Stop)
+		syncer.RunOnce(t.Context())
+		require.True(t, indexed.Load())
+		assert.Zero(t, client.getPRCalls.Load())
+	})
 	assert := assert.New(t)
 	require := require.New(t)
 	ctx := t.Context()
@@ -14877,6 +14948,67 @@ func TestScopedRunDrainsDetailsOnlyForSelectedRepos(t *testing.T) {
 	syncer.runOnce(ctx, true, nil, repos[:1])
 
 	assert.Equal(t, []string{"selected"}, detailRepos)
+}
+
+type pausedDetailProvider struct {
+	*syncTestReadProvider
+	transport http.RoundTripper
+	tracker   *RateTracker
+	requests  []string
+}
+
+var _ platform.MergeRequestReader = (*pausedDetailProvider)(nil)
+
+func (p *pausedDetailProvider) ListOpenMergeRequests(ctx context.Context, ref platform.RepoRef) ([]platform.MergeRequest, error) {
+	p.tracker.Pause(time.Now().Add(time.Hour))
+	return p.syncTestReadProvider.ListOpenMergeRequests(ctx, ref)
+}
+
+func (p *pausedDetailProvider) GetMergeRequest(ctx context.Context, ref platform.RepoRef, number int) (platform.MergeRequest, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://example.com/"+ref.Name, nil)
+	if err != nil {
+		return platform.MergeRequest{}, err
+	}
+	resp, err := p.transport.RoundTrip(req)
+	if err != nil {
+		return platform.MergeRequest{}, err
+	}
+	_ = resp.Body.Close()
+	p.requests = append(p.requests, ref.Name)
+	return p.syncTestReadProvider.GetMergeRequest(ctx, ref, number)
+}
+
+func TestScopedRunDrainsDetailsDuringGitLabPause(t *testing.T) {
+	ctx := t.Context()
+	d := openTestDB(t)
+	now := time.Date(2026, 7, 20, 12, 0, 0, 0, time.UTC)
+	repos := []RepoRef{
+		{Platform: platform.KindGitLab, PlatformHost: "gitlab.test", Owner: "owner", Name: "selected", Key: platform.RepositoryIDKey(1)},
+	}
+	id, err := reposeed.Seed(ctx, d, verifiedDBRepoIdentity(platformRepoRef(repos[0])))
+	require.NoError(t, err)
+	_, err = d.UpsertMergeRequest(ctx, &db.MergeRequest{
+		RepoID: id, PlatformID: 1, Number: 1, URL: "https://gitlab.test/owner/selected/-/merge_requests/1",
+		State: "open", CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
+	})
+	require.NoError(t, err)
+	tracker := NewPlatformRateTracker(d, "gitlab", "gitlab.test", "host", "rest")
+	provider := &pausedDetailProvider{
+		syncTestReadProvider: &syncTestReadProvider{kind: platform.KindGitLab, host: "gitlab.test", mergeRequests: []platform.MergeRequest{{Repo: platformRepoRef(repos[0]), PlatformID: 1, Number: 1, URL: "https://gitlab.test/owner/selected/-/merge_requests/1", State: "open", CreatedAt: now, UpdatedAt: now, LastActivityAt: now}}},
+		transport: WrapGitLabSyncBudgetTransport(platform.RoundTripFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+		}), nil, tracker),
+		tracker: tracker,
+	}
+	registry, err := platform.NewRegistry(provider)
+	require.NoError(t, err)
+	bucket := RateBucketKey("gitlab", "gitlab.test", "host")
+	syncer := NewSyncerWithRegistry(registry, d, nil, repos, time.Minute, map[string]*RateTracker{bucket: tracker}, map[string]*SyncBudget{bucket: NewSyncBudget(500)})
+	syncer.SetParallelism(1)
+	t.Cleanup(syncer.Stop)
+	ctx = context.WithValue(ctx, userRefreshReposKey{}, repos[:1])
+	syncer.runOnceWithSlot(ctx, false, nil, nil, repos[:1], false, 0)
+	assert.Equal(t, []string{"selected"}, provider.requests)
 }
 
 // If queued repo intents follow only a mutable route, a rename drops the
@@ -22190,7 +22322,7 @@ func TestRepoEligibilityIgnoresExhaustedGraphQLWhenRESTHasCapacity(t *testing.T)
 
 	bucket, err := syncer.bucketKeyForRepo(repo, false)
 	require.NoError(err)
-	eligible := syncer.repoEligibility([]RepoRef{repo}, map[string]time.Time{})
+	eligible := syncer.repoEligibility([]RepoRef{repo}, map[string]time.Time{}, false)
 
 	assert.True(eligible[bucket],
 		"REST capacity must keep the repository schedulable despite exhausted GraphQL")
@@ -22224,7 +22356,7 @@ func TestRepoEligibilityStopsOnExhaustedRESTWithUnobservedGraphQL(t *testing.T) 
 
 	bucket, err := syncer.bucketKeyForRepo(repo, false)
 	require.NoError(err)
-	eligible := syncer.repoEligibility([]RepoRef{repo}, map[string]time.Time{})
+	eligible := syncer.repoEligibility([]RepoRef{repo}, map[string]time.Time{}, false)
 
 	assert.False(eligible[bucket],
 		"an exhausted REST reserve must stop scheduling regardless of GraphQL")

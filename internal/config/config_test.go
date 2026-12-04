@@ -1837,6 +1837,20 @@ func TestSaveRoundTripTokenFile(t *testing.T) {
 	assert.Equal("/tokens/repo", loaded.Repos[0].TokenFile)
 }
 
+func TestSetPlatformTokenFile(t *testing.T) {
+	cfg := &Config{
+		SyncInterval: defaultSyncInterval, GitHubTokenEnv: defaultGitHubTokenEnv,
+		DefaultPlatformHost: defaultPlatformHost, Host: defaultHost, Port: defaultPort,
+		Platforms: []PlatformConfig{{Type: "gitea", Host: "git.example.org", BaseURL: "https://git.example.org", TokenEnv: "GITEA_TOKEN"}},
+	}
+	cfg.SetPlatformTokenFile("gitea", "git.example.org", "/tokens/gitea")
+	cfg.SetPlatformTokenFile("forgejo", "code.example.org", "/tokens/forgejo")
+	require.Equal(t, []PlatformConfig{
+		{Type: "gitea", Host: "git.example.org", BaseURL: "https://git.example.org", TokenFile: "/tokens/gitea"},
+		{Type: "forgejo", Host: "code.example.org", TokenFile: "/tokens/forgejo"},
+	}, cfg.Platforms)
+}
+
 func TestLoadPlatformConfigGitLabToken(t *testing.T) {
 	assert := assert.New(t)
 	path := writeConfig(t, `
@@ -5191,4 +5205,21 @@ func TestLocalEmbeddingsConfig(t *testing.T) {
 	require.ErrorContains(t, err, "model")
 	_, err = Load(writeConfig(t, "local_embeddings = \"invalid\"\n"))
 	require.ErrorContains(t, err, "must be auto or builtin")
+}
+
+func TestAccountConnectable(t *testing.T) {
+	for _, tc := range []struct {
+		kind, host string
+		want       bool
+	}{
+		{"github", "github.com", true},
+		{"github", "ghe.example.org", false},
+		{"gitlab", "gitlab.com", true},
+		{"forgejo", "code.example.org", true},
+		{"gitea", "git.example.org", true},
+		{"bitbucket", "bitbucket.org", false},
+		{"gitlab", "", false},
+	} {
+		t.Run(tc.kind+"/"+tc.host, func(t *testing.T) { require.Equal(t, tc.want, AccountConnectable(tc.kind, tc.host)) })
+	}
 }

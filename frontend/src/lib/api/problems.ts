@@ -46,6 +46,13 @@ export function problemCapability(problem: ProblemBody): string | undefined {
   return typeof cap === "string" ? cap : undefined;
 }
 
+export function problemMissingCredential(problem: ProblemBody): { provider: string; host: string } | undefined {
+  if (problem.code !== ProblemCodes.missingCredential) return undefined;
+  const provider = problem.details?.["provider"];
+  const host = problem.details?.["platformHost"];
+  return typeof provider === "string" && typeof host === "string" ? { provider, host } : undefined;
+}
+
 // ConflictReason is the details.reason subtype carried by conflict
 // problems on head-bound mutations (merge, approve, review-suggestion
 // apply), per the head binding contract in context/provider-architecture.md

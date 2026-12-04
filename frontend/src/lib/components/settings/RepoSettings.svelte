@@ -14,6 +14,7 @@
   import XIcon from "@lucide/svelte/icons/x";
   import ProviderIcon from "../provider/ProviderIcon.svelte";
   import RepoConfigMenu from "./RepoConfigMenu.svelte";
+  import type { FleetHub } from "../../api/generated/models/fleetHub.js";
   import RepoImportModal from "./RepoImportModal.svelte";
   import RepoPromoteModal from "./RepoPromoteModal.svelte";
   import SettingsOwnerNotice from "./SettingsOwnerNotice.svelte";
@@ -26,9 +27,10 @@
     repos: ConfigRepo[];
     onUpdate: (repos: ConfigRepo[]) => void;
     owner?: SettingsOwner;
+    hub?: FleetHub | undefined;
   }
 
-  let { repos, onUpdate, owner = "local" }: Props = $props();
+  let { repos, onUpdate, owner = "local", hub }: Props = $props();
 
   let importOpen = $state(false);
   let importTrigger = $state<HTMLButtonElement | null>(null);
@@ -329,6 +331,7 @@
 
 <RepoImportModal
   open={importOpen}
+  {hub}
   onClose={closeImportModal}
   onImported={(settings) => {
     onUpdate(settings.repos);

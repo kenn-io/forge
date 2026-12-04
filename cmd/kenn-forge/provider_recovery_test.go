@@ -20,6 +20,7 @@ import (
 
 	"go.kenn.io/forge/githubapp"
 	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/forge/internal/gitclone"
 	"go.kenn.io/forge/internal/github"
 	"go.kenn.io/forge/internal/server/configreload"
 	"go.kenn.io/forge/internal/testutil/dbtest"
@@ -32,6 +33,7 @@ import (
 type scriptedIdentityResolver struct {
 	errs  []error
 	calls *atomic.Int32
+	token *string
 }
 
 func (r scriptedIdentityResolver) ResolvePAT(
@@ -44,6 +46,9 @@ func (r scriptedIdentityResolver) ResolvePAT(
 	token, err := source.Token(tokenauth.WithMutationAuth(ctx))
 	if err != nil {
 		return github.GitHubIdentity{}, "", err
+	}
+	if r.token != nil {
+		*r.token = token
 	}
 	return github.GitHubIdentity{Key: github.IdentityKey{Host: host, Principal: "user:7"}}, token, nil
 }
@@ -533,4 +538,65 @@ func TestProviderHostStartPreservesReloadedCredentialDuringSlowProbe(t *testing.
 	})
 	require.NoError(err)
 	assert.Equal("token reloaded-token", seenAuth.Load(), "published host must use the reloaded credential instead of the pre-reload snapshot")
+}
+
+func TestValidateGitHubAccountChecksRunningIdentity(t *testing.T) {
+	key := tokenauth.Key{Platform: "github", Host: "github.com"}
+	routes := &gitStartup{githubRoutes: map[tokenauth.Key]gitCredentialRoute{}}
+	calls := &atomic.Int32{}
+	var token string
+	recovery := &providerHostRecovery{resolver: scriptedIdentityResolver{calls: calls, token: &token}, git: routes}
+	for _, tc := range []struct {
+		name      string
+		principal string
+		wantError bool
+	}{
+		{name: "no running identity"},
+		{name: "same account", principal: "user:7"},
+		{name: "different account", principal: "user:8", wantError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			identity := github.IdentityKey{}
+			if tc.principal != "" {
+				identity = github.IdentityKey{Host: "github.com", Principal: tc.principal}
+			}
+			routes.githubRoutes[key] = gitCredentialRoute{identityBound: true, writeIdentity: identity}
+			calls.Store(0)
+			_, err := recovery.validateAccount(t.Context(), &config.Config{}, "github", "github.com", "example-token")
+			require.Equal(t, int32(1), calls.Load())
+			require.Equal(t, "example-token", token)
+			if tc.wantError {
+				require.ErrorContains(t, err, "different GitHub account")
+				require.ErrorContains(t, err, "did not save")
+				require.ErrorContains(t, err, "before restarting")
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+func TestLateProviderCredentialRoute(t *testing.T) {
+	t.Setenv("FORGE_LATE_TOKEN", "example-token")
+	const host = "code.example.org"
+	set := tokenauth.NewSourceSet(tokenauth.Options{})
+	routes, err := buildGitStartup(&config.Config{}, set)
+	require.NoError(t, err)
+	manager := gitclone.New(t.TempDir(), routes)
+	require.Error(t, manager.RequireCredentialRoute(t.Context(), "forgejo", host, "team", "project"))
+	cfg := &config.Config{Platforms: []config.PlatformConfig{{Type: "forgejo", Host: host, TokenEnv: "FORGE_LATE_TOKEN"}}}
+	routes.ApplyProviderConfig(cfg, set, "forgejo", host)
+	require.NoError(t, manager.RequireCredentialRoute(t.Context(), "forgejo", host, "team", "project"))
+	token, err := routes.SourceForRepo("forgejo", host, "team", "project").Token(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, "example-token", token)
+	t.Setenv("FORGE_OTHER_TOKEN", "other-token")
+	cfg = &config.Config{Platforms: []config.PlatformConfig{{Type: "forgejo", Host: host, TokenEnv: "FORGE_LATE_TOKEN"}, {Type: "gitlab", Host: host, TokenEnv: "FORGE_OTHER_TOKEN"}}}
+	routes.ApplyProviderConfig(cfg, set, "forgejo", host)
+	routes.ApplyProviderConfig(cfg, set, "gitlab", host)
+	other, err := routes.SourceForRepo("gitlab", host, "team", "project").Token(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, "other-token", other)
+	_, err = routes.FallbackSource(host).Token(t.Context())
+	require.ErrorIs(t, err, tokenauth.ErrMissingToken)
 }

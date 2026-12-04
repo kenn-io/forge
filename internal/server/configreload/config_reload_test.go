@@ -1,14 +1,71 @@
 package configreload
 
 import (
+	"context"
 	"path/filepath"
 	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/config"
+	ghclient "go.kenn.io/forge/internal/github"
+	"go.kenn.io/forge/internal/testutil/serverfake"
+	"go.kenn.io/forge/platform"
 	"go.kenn.io/kit/embedconfig"
 )
+
+func TestReloadPauseRetryMovesToEarlierDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var cfg *config.Config
+		var syncer *ghclient.Syncer
+		var cfgMu, reloadMu sync.Mutex
+		done := make(chan struct{})
+		handlers := Handlers{
+			Cfg: &cfg, Syncer: &syncer, CfgMu: &cfgMu, ConfigReloadMu: &reloadMu,
+			RunBackground: func(fn func(context.Context)) bool {
+				go func() { fn(ctx); close(done) }()
+				return true
+			},
+		}
+		handlers.scheduleReloadPauseRetry(time.Now().Add(time.Hour))
+		handlers.scheduleReloadPauseRetry(time.Now().Add(2 * time.Minute))
+		handlers.scheduleReloadPauseRetry(time.Now().Add(5 * time.Minute))
+		time.Sleep(2 * time.Minute)
+		synctest.Wait()
+		select {
+		case <-done:
+		default:
+			require.FailNow(t, "retry did not run at the earliest deadline")
+		}
+	})
+}
+
+func TestResolveReposForReloadKeepsRenamedRepoCredential(t *testing.T) {
+	router, err := ghclient.NewHostRouter("github.com",
+		&ghclient.Route{Key: ghclient.RouteKey{Host: "github.com", Owner: "team", Name: "old"}, ReadIdentity: ghclient.IdentityKey{Host: "github.com", Principal: "repo-user"}},
+		&ghclient.Route{Key: ghclient.RouteKey{Host: "github.com"}, ReadIdentity: ghclient.IdentityKey{Host: "github.com", Principal: "host-user"}},
+	)
+	require.NoError(t, err)
+	provider := &serverfake.ApiTestGitLabProvider{Ref: platform.RepoRef{Platform: platform.KindGitHub, Host: "github.com", Owner: "team", Name: "new", Key: platform.RepositoryIDKey(123)}}
+	registry, err := platform.NewRegistry(provider)
+	require.NoError(t, err)
+	syncer := ghclient.NewSyncerWithRegistry(registry, nil, nil, nil, time.Minute, nil, nil)
+	syncer.SetGitHubRouters(map[string]*ghclient.HostRouter{"github.com": router})
+	handlers := Handlers{Syncer: &syncer}
+	cfg := &config.Config{Repos: []config.Repo{{Owner: "team", Name: "old"}}}
+
+	refs, skipped := handlers.resolveReposForReload(t.Context(), cfg, nil, new(time.Time))
+	require.Empty(t, skipped)
+	require.Len(t, refs, 1)
+	require.Equal(t, "new", refs[0].Name)
+	identity, err := router.ReadIdentityForRepo("team", "new")
+	require.NoError(t, err)
+	require.Equal(t, "repo-user", identity.Principal)
+}
 
 // A settings write validates its clone, and validation rewrites each declared
 // spoke while hub reconciliation reads the running config without that lock.
@@ -76,6 +133,29 @@ func TestProviderHostRestartRequiredIsScopedToTheHost(t *testing.T) {
 			require.Equal(t, tc.want, snapshot.ProviderHostRestartRequired(tc.cfg, "gitea", "gitea-a.example.test"))
 		})
 	}
+}
+
+func TestAdoptProviderHost(t *testing.T) {
+	boot := &config.Config{}
+	snapshot := SnapshotStartupConfig(boot)
+	changed := CloneReloadedConfig(boot)
+	changed.SetPlatformTokenFile("forgejo", "code.example.org", "/tokens/forgejo")
+	changed.SetPlatformTokenFile("gitea", "git.example.org", "/tokens/gitea")
+	require.True(t, snapshot.AdoptProviderHost(&changed, "forgejo", "code.example.org"))
+	require.False(t, snapshot.ProviderHostRestartRequired(&changed, "forgejo", "code.example.org"))
+	require.True(t, snapshot.ProviderHostRestartRequired(&changed, "gitea", "git.example.org"))
+	require.True(t, snapshot.RestartRequiredFor(&changed))
+	require.True(t, snapshot.AdoptProviderHost(&changed, "gitea", "git.example.org"))
+	require.False(t, snapshot.RestartRequiredFor(&changed))
+
+	plain := &config.Config{Repos: []config.Repo{{Owner: "team", Name: "project"}}}
+	withApp := CloneReloadedConfig(plain)
+	withApp.GitHubApps = []config.GitHubAppConfig{{Host: "github.com", AppID: 1, PrivateKeyPath: "/keys/app.pem", InstallationID: 2, InstallationAccount: "team", RepositorySelection: "all"}}
+	before := SnapshotStartupConfig(plain)
+	after := SnapshotStartupConfig(&withApp)
+	require.NotEqual(t, before.providerHostBinding("github", "github.com").AppSplit, after.providerHostBinding("github", "github.com").AppSplit)
+	require.False(t, before.AdoptProviderHost(&withApp, "github", "github.com"))
+	require.False(t, after.AdoptProviderHost(plain, "github", "github.com"))
 }
 
 func TestEmbeddingsChangeRequiresRestart(t *testing.T) {

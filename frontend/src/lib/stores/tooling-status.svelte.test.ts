@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { makeAppRuntime, type OwnedAppRuntime } from "../app/runtime.js";
-import { resolveToolingStatus, resetToolingStatusForTest } from "./tooling-status.svelte.js";
+import { refreshToolingStatus, resolveToolingStatus, resetToolingStatusForTest } from "./tooling-status.svelte.js";
 import type { ToolingStatusValue } from "./tooling-status.svelte.js";
 
 const serverStatus: ToolingStatusValue = {
@@ -30,6 +30,23 @@ afterEach(async () => {
 });
 
 describe("resolveToolingStatus", () => {
+  it("refreshes a cached status after a connection", async () => {
+    const initial = { ...serverStatus, gh: { available: false, authenticated: false } };
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(toolingResponse(initial))
+      .mockResolvedValue(toolingResponse(serverStatus));
+    vi.stubGlobal("fetch", fetcher);
+    resolveToolingStatus(runtime);
+    await vi.waitFor(() => expect(resolveToolingStatus(runtime)).toEqual(initial));
+    await runtime.runCommand(refreshToolingStatus, {
+      operation: "refresh tooling",
+      safeContext: {},
+      onFailure: () => {},
+    }).exit;
+    expect(resolveToolingStatus(runtime)).toEqual(serverStatus);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
   it("fetches the server probe once in standalone mode", async () => {
     const fetcher = vi.fn(async () => toolingResponse(serverStatus));
     vi.stubGlobal("fetch", fetcher);

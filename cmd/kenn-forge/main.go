@@ -1166,20 +1166,14 @@ func startProviderPlaneBackground(
 
 	var startSyncerOnce sync.Once
 	var syncerStarted atomic.Bool
-	ensureSyncerStarted := func(kind platform.Kind, host string) bool {
+	ensureSyncerStarted := func() {
 		if !startSyncer {
-			return false
+			return
 		}
-		startedNow := false
 		startSyncerOnce.Do(func() {
-			startedNow = true
 			syncerStarted.Store(true)
-			if host != "" {
-				syncer.ClearProviderHostOutage(kind, host)
-			}
 			syncer.Start(backgroundLoops.ctx)
 		})
-		return startedNow
 	}
 
 	hostRecovery.withConfig = srv.WithConfig
@@ -1201,9 +1195,12 @@ func startProviderPlaneBackground(
 		if !startSyncer {
 			syncer.ClearProviderHostOutage(kind, host)
 		} else {
-			if !ensureSyncerStarted(kind, host) {
-				syncer.OnStartupHostReady(runCtx, kind, host)
-			}
+			// Start the syncer loop while keeping this host's Starting gate
+			// active until OnStartupHostReady stages its saved ETags and
+			// completion times under runMu, so an overlapping host's pass
+			// cannot re-sync recently synced repositories on the first host.
+			ensureSyncerStarted()
+			syncer.OnStartupHostReady(runCtx, kind, host)
 			backgroundLoops.start(func(notifCtx context.Context) {
 				if err := syncer.TriggerStartupNotificationSync(notifCtx); err != nil && notifCtx.Err() == nil {
 					slog.Warn("startup provider notification sync failed", "platform", kind, "host", host, "err", err)
@@ -1244,7 +1241,7 @@ func startProviderPlaneBackground(
 		if err != nil {
 			slog.Warn("initialize provider repositories", "err", err)
 		}
-		ensureSyncerStarted("", "")
+		ensureSyncerStarted()
 		retryProviderRepositoriesWithStartupState(
 			runCtx, srv, syncer, database, isHostStartingForDiscovery, pauseUntil,
 		)

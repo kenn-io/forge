@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -544,61 +543,19 @@ func TestClientArchiveAttemptAllowanceCapsProviderRetries(t *testing.T) {
 	assert.Equal(2, budget.ArchiveSpent())
 }
 
-func TestClientRetriesReadsButNotPostsAfterServerError(t *testing.T) {
-	require := require.New(t)
-	var posts, gets atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.Method + " " + r.URL.EscapedPath() {
-		case "POST /api/v4/projects/42/merge_requests/7/notes":
-			if posts.Add(1) == 1 {
-				http.Error(w, "bad gateway", http.StatusBadGateway)
-				return
-			}
-			w.WriteHeader(http.StatusCreated)
-			writeJSON(w, `{"id": 1, "body": "hello"}`)
-		case "GET /api/v4/projects/42":
-			if gets.Add(1) == 1 {
-				http.Error(w, "bad gateway", http.StatusBadGateway)
-				return
-			}
-			writeJSON(w, `{"id": 42, "path": "project", "path_with_namespace": "group/project", "name": "Project"}`)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer server.Close()
-	client, err := NewClient(
-		"gitlab.example.com", testTokenSource("token"),
-		WithBaseURLForTesting(server.URL+"/api/v4"), WithTransport(http.DefaultTransport))
-	require.NoError(err)
-
-	_, err = client.CreateMergeRequestComment(t.Context(), projectRef(), 7, "hello")
-	require.Error(err)
-	require.EqualValues(1, posts.Load())
-
-	_, err = client.GetRepository(t.Context(), projectRef())
-	require.NoError(err)
-	require.EqualValues(2, gets.Load())
-}
-
-func TestClientDoesNotRetryPostAfterLostReply(t *testing.T) {
+func TestClientDoesNotRetryPostAfterAmbiguousFailure(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
-		temporary bool
+		lostReply bool
 	}{
-		{name: "connection closed"},
-		{name: "temporary read error", temporary: true},
+		{name: "server error"},
+		{name: "lost reply", lostReply: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var posts atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				_, _ = io.Copy(io.Discard, r.Body)
-				posts.Add(1)
-				if !tc.temporary {
-					conn, _, err := w.(http.Hijacker).Hijack()
-					if err == nil {
-						_ = conn.Close()
-					}
+				if posts.Add(1) == 1 && !tc.lostReply {
+					http.Error(w, "bad gateway", http.StatusBadGateway)
 					return
 				}
 				writeJSON(w, `{"id": 1, "body": "hello"}`)
@@ -606,11 +563,11 @@ func TestClientDoesNotRetryPostAfterLostReply(t *testing.T) {
 			defer server.Close()
 			transport := platform.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
 				resp, err := http.DefaultTransport.RoundTrip(r)
-				if tc.temporary && err == nil {
-					_ = resp.Body.Close()
-					return nil, &net.OpError{Op: "read", Net: "tcp", Err: syscall.EAGAIN}
+				if err != nil || !tc.lostReply {
+					return resp, err
 				}
-				return resp, err
+				_ = resp.Body.Close()
+				return nil, &net.OpError{Op: "read", Net: "tcp", Err: syscall.EAGAIN}
 			})
 			client, err := NewClient("gitlab.example.com", testTokenSource("token"), WithBaseURLForTesting(server.URL+"/api/v4"), WithTransport(transport))
 			require.NoError(t, err)

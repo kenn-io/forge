@@ -7002,51 +7002,6 @@ func TestRunOnceLongQuotaWaitDoesNotStarveOtherHosts(t *testing.T) {
 	assert.Empty(t, syncer.nextSyncAfter[bucket])
 }
 
-func TestLongRateWaitAndDrainEligibility(t *testing.T) {
-	d := openTestDB(t)
-	tracker := NewPlatformRateTracker(d, "gitlab", "limited.example.com", "host", "rest")
-	bucket := RateBucketKey("gitlab", "limited.example.com", "host")
-	syncer := NewSyncer(nil, d, nil, nil, time.Minute, map[string]*RateTracker{bucket: tracker}, nil)
-	synctest.Test(t, func(t *testing.T) {
-		for _, tc := range []struct {
-			name string
-			rate Rate
-			want bool
-		}{
-			{"five seconds", Rate{Limit: 100, Reset: time.Now().Add(5 * time.Second)}, false},
-			{"thirty seconds", Rate{Limit: 100, Reset: time.Now().Add(30 * time.Second)}, true},
-			{"one hour", Rate{Limit: 100, Reset: time.Now().Add(time.Hour)}, true},
-			{"expired", Rate{Limit: 100, Reset: time.Now().Add(-time.Second)}, false},
-			{"unknown reset", Rate{Limit: 100}, false},
-			{"local cooldown", Rate{}, true},
-		} {
-			tracker.UpdateFromRate(tc.rate)
-			assert.Equal(t, tc.want, syncer.longRateWait(bucket), tc.name)
-		}
-		tracker.UpdateFromRate(Rate{Limit: 100, Reset: time.Now().Add(time.Hour)})
-		repos := []RepoRef{{Platform: platform.KindGitLab, Owner: "a", Name: "limited", PlatformHost: "limited.example.com"}, {Owner: "a", Name: "healthy", PlatformHost: "healthy.example.com"}}
-		eligible := map[string]bool{bucket: true, "healthy.example.com": true}
-		syncer.revokeExhaustedBuckets(t.Context(), eligible, nil, repos)
-		assert.False(t, eligible[bucket])
-		assert.True(t, eligible["healthy.example.com"])
-	})
-}
-
-func TestLongRateWaitUsesBackoffSnapshot(t *testing.T) {
-	d := openTestDB(t)
-	tracker := NewPlatformRateTracker(d, "gitlab", "limited.example.com", "host", "rest")
-	tracker.UpdateFromRate(Rate{Limit: 100, Remaining: 100, Reset: time.Now().Add(time.Hour)})
-	backoff, wait := tracker.ShouldBackoff()
-	require.False(t, backoff)
-	assert.Zero(t, wait)
-
-	tracker.UpdateFromRate(Rate{Limit: 100, Remaining: 0, Reset: time.Now().Add(time.Hour)})
-	assert.False(t, shouldSkipLongRateWait(backoff, wait, tracker))
-
-	backoff, wait = tracker.ShouldBackoff()
-	assert.True(t, shouldSkipLongRateWait(backoff, wait, tracker))
-}
-
 func (c *trackingClient) ListOpenPullRequests(
 	_ context.Context, _, _ string,
 ) ([]*gh.PullRequest, error) {

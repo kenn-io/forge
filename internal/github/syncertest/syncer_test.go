@@ -433,18 +433,19 @@ func TestRunOnceCancelDuringBackoffDoesNotReportSuccess(t *testing.T) {
 	d := openTestDB(t)
 
 	rt := ghclient.NewRateTracker(d, "github.com", "host", "rest")
-	mc := &mockClient{listOpenPRsFn: func(context.Context, string, string) ([]*gh.PullRequest, error) {
-		rt.UpdateFromRate(ghclient.Rate{Limit: 100, Remaining: 0})
-		return nil, nil
-	}}
+	resetAt := time.Now().Add(3 * time.Second)
+	rt.UpdateFromRate(ghclient.Rate{
+		Remaining: 0,
+		Reset:     resetAt,
+	})
+
+	mc := &mockClient{}
 	syncer := ghclient.NewSyncer(
 		map[string]ghclient.Client{"github.com": mc}, d, nil,
-		[]ghclient.RepoRef{{Owner: "o", Name: "first", PlatformHost: "github.com"}, {Owner: "o", Name: "second", PlatformHost: "github.com"}},
+		[]ghclient.RepoRef{{Owner: "o", Name: "r", PlatformHost: "github.com"}},
 		time.Minute,
 		map[string]*ghclient.RateTracker{"github.com": rt}, nil,
 	)
-
-	syncer.SetParallelism(1)
 
 	var completedCalled atomic.Bool
 	syncer.SetOnSyncCompleted(func([]ghclient.RepoSyncResult) {

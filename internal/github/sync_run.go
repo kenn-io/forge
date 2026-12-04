@@ -269,46 +269,44 @@ func (s *Syncer) runWorker(
 			state.results[item.index].Error = errMessage
 			continue
 		}
-		skipRateLimitedRepo := func(markExhausted bool) {
+		// Provider reserve first: this credential's own GitHub pool. The
+		// tracker backoff below is a separate signal (secondary limits and
+		// Retry-After), so both gates apply.
+		//
+		// Crossing the reserve mid-pass skips the repository rather than
+		// sleeping the worker until reset. Dispatch already reports the same
+		// result for buckets that were over their reserve before the pass
+		// began, and holding a worker for up to an hour would let one spent
+		// credential occupy the whole pool while repositories on healthy
+		// credentials wait behind it. The next pass re-admits this one.
+		exhausted := s.backgroundReserveExhausted(repo, QuotaResourceREST, false)
+		var backoff bool
+		var wait time.Duration
+		if rt := s.hosts().rateTrackers[bucket]; rt != nil {
+			backoff, wait = rt.ShouldBackoff()
+		}
+		longWait := backoff && wait > maxWorkerRateWait
+		if exhausted || longWait || s.backgroundPaused(ctx, repo, bucket) {
 			state.results[item.index].Error = "skipped: rate limit throttled"
-			if markExhausted && state.exhausted != nil {
+			// A pause skips only this repository: a user-refreshed one may share
+			// the bucket, and revokeExhaustedBuckets rechecks the pause.
+			if (exhausted || longWait) && state.exhausted != nil {
 				state.exhausted.Store(bucket, struct{}{})
 			}
 			done := state.completed.Add(1)
 			s.publishMonotonicProgress(state, done)
-		}
-		// Provider reserve and tracker backoff are separate signals. Crossing
-		// the reserve skips this repository instead of holding a worker until
-		// reset; the next pass can admit it again.
-		if s.backgroundReserveExhausted(repo, QuotaResourceREST, false) {
-			skipRateLimitedRepo(true)
 			continue
 		}
-		// A server-directed pause skips only this repository: a user-refreshed
-		// one may share the bucket, and revokeExhaustedBuckets rechecks pauses.
-		if s.backgroundPaused(ctx, repo, bucket) {
-			skipRateLimitedRepo(false)
-			continue
-		}
-		if rt := s.hosts().rateTrackers[bucket]; rt != nil {
-			if backoff, wait := rt.ShouldBackoff(); backoff {
-				// Use this backoff result for both decisions. A tracker update
-				// after this check can affect the next repository, but must not
-				// turn this already-admitted repository into an hour-long wait.
-				if shouldSkipLongRateWait(backoff, wait, rt) {
-					skipRateLimitedRepo(true)
-					continue
-				}
-				s.publishStatus(&SyncStatus{
-					Running:  true,
-					Progress: "rate limited, waiting " + formatRateLimitWait(wait),
-				})
-				select {
-				case <-time.After(wait):
-				case <-ctx.Done():
-					state.canceled.Store(true)
-					return
-				}
+		if backoff {
+			s.publishStatus(&SyncStatus{
+				Running:  true,
+				Progress: "rate limited, waiting " + formatRateLimitWait(wait),
+			})
+			select {
+			case <-time.After(wait):
+			case <-ctx.Done():
+				state.canceled.Store(true)
+				return
 			}
 		}
 		repoName := repo.Owner + "/" + repo.Name
@@ -406,19 +404,6 @@ func (s *Syncer) backgroundPaused(ctx context.Context, repo RepoRef, bucket stri
 
 const maxWorkerRateWait = 5 * time.Second
 
-func (s *Syncer) longRateWait(bucket string) bool {
-	tracker := s.hosts().rateTrackers[bucket]
-	if tracker == nil {
-		return false
-	}
-	backoff, wait := tracker.ShouldBackoff()
-	return shouldSkipLongRateWait(backoff, wait, tracker)
-}
-
-func shouldSkipLongRateWait(backoff bool, wait time.Duration, tracker *RateTracker) bool {
-	return backoff && wait > maxWorkerRateWait && tracker != nil && tracker.RetryAt() != nil
-}
-
 // revokeExhaustedBuckets clears eligibility for credentials that have reached
 // their reserve, or been paused, since eligibility was computed. It folds in the
 // markers workers recorded and re-reads the current pools, because a credential
@@ -445,7 +430,7 @@ func (s *Syncer) revokeExhaustedBuckets(
 			continue
 		}
 		checked[bucket] = struct{}{}
-		if s.backgroundReserveExhausted(repo, QuotaResourceREST, false) || s.longRateWait(bucket) {
+		if s.backgroundReserveExhausted(repo, QuotaResourceREST, false) {
 			eligibleBuckets[bucket] = false
 		}
 	}

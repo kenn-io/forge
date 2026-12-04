@@ -39,7 +39,10 @@ test("dark canvas and sidebar use the approved color", async ({ page }) => {
   await page.goto("/pulls/github/acme/widgets/55");
 
   await expect(page.locator("body")).toHaveCSS("background-color", "rgb(12, 13, 16)");
-  await expect(page.locator(".pull-item").filter({ hasText: "Add browser regression coverage" })).toHaveCSS("background-color", "rgb(12, 13, 16)");
+  await expect(page.locator(".pull-item").filter({ hasText: "Add browser regression coverage" })).toHaveCSS(
+    "background-color",
+    "rgb(12, 13, 16)",
+  );
 });
 
 // The root canvas shows wherever the body has not painted yet (resizes,

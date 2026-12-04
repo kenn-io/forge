@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/providerplane"
 	"go.kenn.io/forge/internal/testutil/dbtest"
+	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/internal/testutil/workspacetest"
 )
@@ -170,14 +171,16 @@ func TestAgentHooksKeepTheTerminalsOwnConversation(t *testing.T) {
 	assert := assert.New(t)
 	ctx := t.Context()
 	database := dbtest.Open(t)
-	worktree := t.TempDir()
+	worktree := gitfixture.NewRepository(t, false).Dir
+	subfolder := filepath.Join(worktree, "subfolder")
+	require.NoError(os.Mkdir(subfolder, 0o755))
 	require.NoError(database.InsertWorkspace(ctx, &db.Workspace{
 		ID: "workspace", Platform: "github", PlatformHost: "github.com",
 		RepoOwner: "acme", RepoName: "widget", ItemType: db.WorkspaceItemTypeAdHoc,
 		ItemKey: db.AdHocWorkspaceItemKey("work/nested"), GitHeadRef: "work/nested",
 		WorkspaceBranch: "work/nested", WorktreePath: worktree, Status: "ready",
 	}))
-	for _, key := range []string{"terminal", "droid-terminal"} {
+	for _, key := range []string{"terminal", "droid-terminal", "subfolder-terminal"} {
 		require.NoError(database.UpsertWorkspaceRuntimeSession(ctx, &db.WorkspaceRuntimeSession{
 			WorkspaceID: "workspace", SessionKey: key, TargetKey: "worker",
 			Label: "Worker", Kind: "agent", Scope: "session", TmuxSession: "forge-" + key,
@@ -186,7 +189,9 @@ func TestAgentHooksKeepTheTerminalsOwnConversation(t *testing.T) {
 	handler := New(Deps{DB: database, AgentActivity: agentactivity.NewStore(t.TempDir())})
 	send := func(agent, key string, hook agentactivity.HookEvent) {
 		t.Helper()
-		hook.CWD = worktree
+		if hook.CWD == "" {
+			hook.CWD = worktree
+		}
 		_, err := handler.receiveAgentHook(ctx, &receiveAgentHookInput{
 			Agent: agent, RuntimeSessionKey: key, Body: hook,
 		})
@@ -228,6 +233,11 @@ func TestAgentHooksKeepTheTerminalsOwnConversation(t *testing.T) {
 	send("droid", "droid-terminal", agentactivity.HookEvent{SessionID: "first", HookEventName: "Stop"})
 	send("droid", "droid-terminal", agentactivity.HookEvent{SessionID: "second", HookEventName: "Stop"})
 	assert.Equal("second", saved("droid-terminal").ID)
+
+	send("claude", "subfolder-terminal", agentactivity.HookEvent{SessionID: "subfolder", CWD: subfolder, HookEventName: "SessionStart"})
+	assert.Equal("subfolder", saved("subfolder-terminal").ID)
+	send("claude", "subfolder-terminal", agentactivity.HookEvent{SessionID: "subfolder", CWD: subfolder, HookEventName: "SessionEnd", Reason: "clear"})
+	assert.Equal("clear", saved("subfolder-terminal").EndReason)
 }
 
 // Hooks can be lost while no daemon listens, as when the user runs /clear
@@ -317,7 +327,7 @@ func TestRecordingARuntimeKeepsItsSavedConversation(t *testing.T) {
 	_, err := database.RecordWorkspaceRuntimeConversation(ctx, "terminal", "claude", "parent")
 	require.NoError(err)
 	activity := agentactivity.NewStore(t.TempDir())
-	require.NoError(activity.HandleEvent(t.Context(), "claude", agentactivity.HookEvent{
+	require.NoError(activity.HandleEvent(t.Context(), "claude", &agentactivity.HookEvent{
 		SessionID: "nested", CWD: worktree, HookEventName: "Stop",
 	}, "terminal"))
 	handler := New(Deps{DB: database, AgentActivity: activity})
@@ -357,7 +367,7 @@ func TestRecordingARuntimeImportsOnlyAnUnambiguousConversation(t *testing.T) {
 			}))
 			activity := agentactivity.NewStore(t.TempDir())
 			for _, sessionID := range sessionIDs {
-				require.NoError(activity.HandleEvent(t.Context(), "claude", agentactivity.HookEvent{
+				require.NoError(activity.HandleEvent(t.Context(), "claude", &agentactivity.HookEvent{
 					SessionID: sessionID, CWD: worktree, HookEventName: "SessionStart", Source: "startup",
 				}, "terminal"))
 			}

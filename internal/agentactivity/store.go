@@ -112,12 +112,12 @@ func (s *Store) HandleHook(ctx context.Context, agent string, input io.Reader, r
 	if err := json.UnmarshalRead(io.LimitReader(input, 1<<20), &hook); err != nil {
 		return fmt.Errorf("decode agent hook: %w", err)
 	}
-	return s.HandleEvent(ctx, agent, hook, runtimeSessionKey)
+	return s.HandleEvent(ctx, agent, &hook, runtimeSessionKey)
 }
 
 // HandleEvent records one decoded lifecycle event for a launched runtime
-// session. Events that do not map to a visible activity transition are ignored.
-func (s *Store) HandleEvent(ctx context.Context, agent string, hook HookEvent, runtimeSessionKey string) error {
+// session. It updates hook.CWD to the checkout root used for the report.
+func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, runtimeSessionKey string) error {
 	if s == nil || strings.TrimSpace(s.root) == "" {
 		return nil
 	}
@@ -131,19 +131,13 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook HookEvent, r
 		return nil
 	}
 
-	state, remove, ok := stateForHook(hook)
-	if !ok {
-		return nil
-	}
+	state, remove, ok := stateForHook(*hook)
 	select {
 	case s.reportLock <- struct{}{}:
 	case <-ctx.Done():
 		return ctx.Err()
 	}
 	defer func() { <-s.reportLock }()
-	if remove {
-		return s.remove(agent, hook.SessionID, runtimeSessionKey)
-	}
 	cwd, err := canonicalWorkspacePath(hook.CWD)
 	if err == nil {
 		if root, gitErr := gitcmd.New().Output(ctx, cwd, "rev-parse", "--show-toplevel"); gitErr == nil {
@@ -154,6 +148,15 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook HookEvent, r
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if err == nil {
+		hook.CWD = cwd
+	}
+	if remove {
+		return s.remove(agent, hook.SessionID, runtimeSessionKey)
+	}
+	if !ok {
+		return nil
 	}
 	if err == nil {
 		backgroundTasks, _ := hook.BackgroundTasks.([]any)
@@ -168,7 +171,7 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook HookEvent, r
 			PendingWork:       hook.HookEventName == "Stop" && (len(backgroundTasks) > 0 || len(sessionCrons) > 0),
 		}
 		previous, ok := s.previousReport(agent, hook.SessionID, runtimeSessionKey)
-		if IsIdlePrompt(hook) && (!ok || previous.State != StateWorking && previous.State != StateDone) {
+		if IsIdlePrompt(*hook) && (!ok || previous.State != StateWorking && previous.State != StateDone) {
 			// Claude Code raises idle_prompt after a minute of waiting for
 			// input whatever it is waiting for. Only a recorded turn makes
 			// it a completion: an unanswered question or permission prompt

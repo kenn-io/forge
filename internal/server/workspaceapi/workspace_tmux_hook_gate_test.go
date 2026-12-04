@@ -92,7 +92,7 @@ func TestTmuxEnrichmentSkipsWorkspacesCoveredByHookReports(t *testing.T) { //nol
 	assert.False(result.tmuxComplete, "the fake tmux fails, so the probe is incomplete")
 
 	// A live agent session reporting through hooks makes the probe redundant.
-	require.NoError(activity.HandleEvent(t.Context(), "claude", agentactivity.HookEvent{
+	require.NoError(activity.HandleEvent(t.Context(), "claude", &agentactivity.HookEvent{
 		SessionID: "claude-session", CWD: worktree, HookEventName: "UserPromptSubmit",
 	}, agentRuntime.Key))
 	require.NoError(os.Remove(logPath))
@@ -110,11 +110,11 @@ func TestTmuxEnrichmentSkipsWorkspacesCoveredByHookReports(t *testing.T) { //nol
 	// must not hide the newer event: last activity follows the newest report.
 	secondRuntime, err := runtime.Launch(ctx, workspaceID, worktree, "claude")
 	require.NoError(err)
-	require.NoError(activity.HandleEvent(t.Context(), "claude", agentactivity.HookEvent{
+	require.NoError(activity.HandleEvent(t.Context(), "claude", &agentactivity.HookEvent{
 		SessionID: "second-session", CWD: worktree, HookEventName: "PermissionRequest",
 	}, secondRuntime.Key))
 	now = now.Add(2 * time.Second)
-	require.NoError(activity.HandleEvent(t.Context(), "claude", agentactivity.HookEvent{
+	require.NoError(activity.HandleEvent(t.Context(), "claude", &agentactivity.HookEvent{
 		SessionID: "claude-session", CWD: worktree, HookEventName: "PostToolUse",
 	}, agentRuntime.Key))
 	badge, ok := activity.SnapshotForWorkspace(worktree, []string{agentRuntime.Key, secondRuntime.Key})
@@ -124,7 +124,7 @@ func TestTmuxEnrichmentSkipsWorkspacesCoveredByHookReports(t *testing.T) { //nol
 	require.NotNil(result.response.TmuxLastOutputAt)
 	assert.Equal(now.UTC().Format(time.RFC3339), *result.response.TmuxLastOutputAt,
 		"last activity comes from the newest report, not the priority pick")
-	require.NoError(activity.HandleEvent(t.Context(), "claude", agentactivity.HookEvent{
+	require.NoError(activity.HandleEvent(t.Context(), "claude", &agentactivity.HookEvent{
 		SessionID: "second-session", CWD: worktree, HookEventName: "SessionEnd",
 	}, secondRuntime.Key))
 
@@ -133,7 +133,7 @@ func TestTmuxEnrichmentSkipsWorkspacesCoveredByHookReports(t *testing.T) { //nol
 	assert.True(full.tmuxComplete)
 
 	// Once the session ends its hook report is gone and tmux is probed again.
-	require.NoError(activity.HandleEvent(t.Context(), "claude", agentactivity.HookEvent{
+	require.NoError(activity.HandleEvent(t.Context(), "claude", &agentactivity.HookEvent{
 		SessionID: "claude-session", CWD: worktree, HookEventName: "SessionEnd",
 	}, agentRuntime.Key))
 	_ = handler.workspaceResponseWithTmuxEnrichment(ctx, summary)

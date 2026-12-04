@@ -827,6 +827,11 @@ dispatch:
 		s.revokeExhaustedBuckets(ctx, eligibleBuckets, state, activeRepos)
 		s.revokeExhaustedBuckets(ctx, drainEligibleBuckets, state, activeRepos)
 		s.drainPendingCommentSyncs(ctx, drainEligibleBuckets)
+		for bucket, eligible := range drainEligibleBuckets {
+			if _, skipped := state.longWait.Load(bucket); !eligible && !skipped {
+				eligibleBuckets[bucket] = false
+			}
+		}
 	}
 	if !canceled.Load() && ctx.Err() == nil {
 		s.recordDrainTimeouts(ctx, state, results)

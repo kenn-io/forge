@@ -1,37 +1,45 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import type { TerminalSettings as TerminalSettingsValue } from "../../api/types.js";
+import type { RexStatus, TerminalSettings as TerminalSettingsValue } from "../../api/types.js";
 import { makeAppRuntime, type OwnedAppRuntime } from "../../app/runtime.js";
 import { makeStartupSnapshot } from "../../../test/startupSnapshot.js";
 
-const { mockGetTerminalSettings, mockSetTerminalSettings, mockTerminalStore, mockUpdateSettings, runtime } = vi.hoisted(
-  () => {
-    const defaultTerminal = {
-      font_family: "",
-      font_size: 14,
-      scrollback: 1000,
-      line_height: 1,
-      letter_spacing: 0,
-      cursor_blink: true,
-      font_ligatures: false,
-      hide_tmux_status: false,
-      graphics: true,
-      tmux_mouse: true,
-      retained_sessions: 10,
-    };
-    const store = { terminal: { ...defaultTerminal } };
-    return {
-      mockGetTerminalSettings: vi.fn(() => store.terminal),
-      mockSetTerminalSettings: vi.fn((terminal: typeof defaultTerminal) => {
-        store.terminal = terminal;
-      }),
-      mockTerminalStore: { defaultTerminal, store },
-      mockUpdateSettings: vi.fn(),
-      runtime: { current: undefined as unknown as OwnedAppRuntime },
-    };
-  },
-);
+const {
+  mockGetTerminalSettings,
+  mockRexStatus,
+  mockSetTerminalSettings,
+  mockTerminalStore,
+  mockUpdateSettings,
+  runtime,
+} = vi.hoisted(() => {
+  const defaultTerminal: TerminalSettingsValue = {
+    backend: "tmux",
+    rex_endpoint: "",
+    font_family: "",
+    font_size: 14,
+    scrollback: 1000,
+    line_height: 1,
+    letter_spacing: 0,
+    cursor_blink: true,
+    font_ligatures: false,
+    hide_tmux_status: false,
+    graphics: true,
+    tmux_mouse: true,
+    retained_sessions: 10,
+  };
+  const store = { terminal: { ...defaultTerminal } };
+  return {
+    mockGetTerminalSettings: vi.fn(() => store.terminal),
+    mockSetTerminalSettings: vi.fn((terminal: TerminalSettingsValue) => {
+      store.terminal = terminal;
+    }),
+    mockRexStatus: vi.fn<(endpoint: string | null) => RexStatus>(),
+    mockTerminalStore: { defaultTerminal, store },
+    mockUpdateSettings: vi.fn(),
+    runtime: { current: undefined as unknown as OwnedAppRuntime },
+  };
+});
 
 vi.mock("../../context.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../context.js")>();
@@ -78,12 +86,17 @@ describe("TerminalSettings", () => {
       ...mockTerminalStore.defaultTerminal,
     };
     mockUpdateSettings.mockReset();
+    mockRexStatus.mockReset();
   });
 
   beforeEach(() => {
     runtime.current = makeAppRuntime();
     const fetch: typeof globalThis.fetch = async (input, init) => {
       const request = input instanceof Request ? input : new Request(input, init);
+      const url = new URL(request.url);
+      if (request.method === "GET" && url.pathname === "/api/v1/settings/terminal/rex") {
+        return Response.json(mockRexStatus(url.searchParams.get("endpoint")));
+      }
       const body = await request.clone().json();
       if (
         typeof body !== "object" ||
@@ -147,6 +160,8 @@ describe("TerminalSettings", () => {
   it("enables save after editing and persists the font family", async () => {
     mockUpdateSettings.mockResolvedValue({
       terminal: {
+        backend: "tmux",
+        rex_endpoint: "",
         font_family: '"Iosevka Term", monospace',
         font_size: 14,
         scrollback: 1000,
@@ -165,6 +180,8 @@ describe("TerminalSettings", () => {
     render(TerminalSettings, {
       props: {
         terminal: {
+          backend: "tmux",
+          rex_endpoint: "",
           font_family: "",
           font_size: 14,
           scrollback: 1000,
@@ -197,6 +214,8 @@ describe("TerminalSettings", () => {
     await waitFor(() => {
       expect(mockUpdateSettings).toHaveBeenCalledWith({
         terminal: {
+          backend: "tmux",
+          rex_endpoint: "",
           font_family: '"Iosevka Term", monospace',
           font_size: 14,
           scrollback: 1000,
@@ -213,6 +232,8 @@ describe("TerminalSettings", () => {
     });
     await waitFor(() => {
       expect(onUpdate).toHaveBeenCalledWith({
+        backend: "tmux",
+        rex_endpoint: "",
         font_family: '"Iosevka Term", monospace',
         font_size: 14,
         scrollback: 1000,
@@ -227,6 +248,8 @@ describe("TerminalSettings", () => {
       });
     });
     expect(mockSetTerminalSettings).toHaveBeenCalledWith({
+      backend: "tmux",
+      rex_endpoint: "",
       font_family: '"Iosevka Term", monospace',
       font_size: 14,
       scrollback: 1000,
@@ -244,6 +267,8 @@ describe("TerminalSettings", () => {
   it("persists terminal sizing options", async () => {
     mockUpdateSettings.mockResolvedValue({
       terminal: {
+        backend: "tmux",
+        rex_endpoint: "",
         font_family: "",
         font_size: 18,
         scrollback: 5000,
@@ -262,6 +287,8 @@ describe("TerminalSettings", () => {
     render(TerminalSettings, {
       props: {
         terminal: {
+          backend: "tmux",
+          rex_endpoint: "",
           font_family: "",
           font_size: 14,
           scrollback: 1000,
@@ -296,6 +323,8 @@ describe("TerminalSettings", () => {
     await waitFor(() => {
       expect(mockUpdateSettings).toHaveBeenCalledWith({
         terminal: {
+          backend: "tmux",
+          rex_endpoint: "",
           font_family: "",
           font_size: 18,
           scrollback: 5000,
@@ -315,6 +344,8 @@ describe("TerminalSettings", () => {
   it("persists font ligatures for xterm.js", async () => {
     mockUpdateSettings.mockResolvedValue({
       terminal: {
+        backend: "tmux",
+        rex_endpoint: "",
         font_family: "",
         font_size: 14,
         scrollback: 1000,
@@ -333,6 +364,8 @@ describe("TerminalSettings", () => {
     render(TerminalSettings, {
       props: {
         terminal: {
+          backend: "tmux",
+          rex_endpoint: "",
           font_family: "",
           font_size: 14,
           scrollback: 1000,
@@ -355,6 +388,8 @@ describe("TerminalSettings", () => {
     await waitFor(() => {
       expect(mockUpdateSettings).toHaveBeenCalledWith({
         terminal: {
+          backend: "tmux",
+          rex_endpoint: "",
           font_family: "",
           font_size: 14,
           scrollback: 1000,
@@ -374,6 +409,8 @@ describe("TerminalSettings", () => {
   it("persists hidden tmux status preference for new sessions", async () => {
     mockUpdateSettings.mockResolvedValue({
       terminal: {
+        backend: "tmux",
+        rex_endpoint: "",
         font_family: "",
         font_size: 14,
         scrollback: 1000,
@@ -391,6 +428,8 @@ describe("TerminalSettings", () => {
     render(TerminalSettings, {
       props: {
         terminal: {
+          backend: "tmux",
+          rex_endpoint: "",
           font_family: "",
           font_size: 14,
           scrollback: 1000,
@@ -413,6 +452,8 @@ describe("TerminalSettings", () => {
     await waitFor(() => {
       expect(mockUpdateSettings).toHaveBeenCalledWith({
         terminal: {
+          backend: "tmux",
+          rex_endpoint: "",
           font_family: "",
           font_size: 14,
           scrollback: 1000,
@@ -482,6 +523,8 @@ describe("TerminalSettings", () => {
       render(TerminalSettings, {
         props: {
           terminal: {
+            backend: "tmux",
+            rex_endpoint: "",
             font_family: "",
             font_size: 14,
             scrollback: 1000,
@@ -515,6 +558,8 @@ describe("TerminalSettings", () => {
   it("normalizes empty numeric drafts before saving", async () => {
     mockUpdateSettings.mockResolvedValue({
       terminal: {
+        backend: "tmux",
+        rex_endpoint: "",
         font_family: "",
         font_size: 14,
         scrollback: 1000,
@@ -532,6 +577,8 @@ describe("TerminalSettings", () => {
     render(TerminalSettings, {
       props: {
         terminal: {
+          backend: "tmux",
+          rex_endpoint: "",
           font_family: "",
           font_size: 18,
           scrollback: 5000,
@@ -565,6 +612,8 @@ describe("TerminalSettings", () => {
     await waitFor(() => {
       expect(mockUpdateSettings).toHaveBeenCalledWith({
         terminal: {
+          backend: "tmux",
+          rex_endpoint: "",
           font_family: "",
           font_size: 14,
           scrollback: 1000,
@@ -585,6 +634,8 @@ describe("TerminalSettings", () => {
     const { unmount } = render(TerminalSettings, {
       props: {
         terminal: {
+          backend: "tmux",
+          rex_endpoint: "",
           font_family: "",
           font_size: 14,
           scrollback: 1000,
@@ -607,6 +658,8 @@ describe("TerminalSettings", () => {
       target: { value: "19" },
     });
     expect(mockSetTerminalSettings).toHaveBeenLastCalledWith({
+      backend: "tmux",
+      rex_endpoint: "",
       font_family: "",
       font_size: 19,
       scrollback: 1000,
@@ -623,6 +676,8 @@ describe("TerminalSettings", () => {
     unmount();
 
     expect(mockSetTerminalSettings).toHaveBeenLastCalledWith({
+      backend: "tmux",
+      rex_endpoint: "",
       font_family: "",
       font_size: 14,
       scrollback: 1000,
@@ -640,6 +695,8 @@ describe("TerminalSettings", () => {
   it("keeps the saved live preview baseline when unmounted after saving", async () => {
     mockUpdateSettings.mockResolvedValue({
       terminal: {
+        backend: "tmux",
+        rex_endpoint: "",
         font_family: "",
         font_size: 19,
         scrollback: 1000,
@@ -656,6 +713,8 @@ describe("TerminalSettings", () => {
     const { unmount } = render(TerminalSettings, {
       props: {
         terminal: {
+          backend: "tmux",
+          rex_endpoint: "",
           font_family: "",
           font_size: 14,
           scrollback: 1000,
@@ -686,6 +745,8 @@ describe("TerminalSettings", () => {
 
     expect(mockSetTerminalSettings).not.toHaveBeenCalled();
     expect(mockGetTerminalSettings()).toEqual({
+      backend: "tmux",
+      rex_endpoint: "",
       font_family: "",
       font_size: 19,
       scrollback: 1000,
@@ -704,6 +765,8 @@ describe("TerminalSettings", () => {
     render(TerminalSettings, {
       props: {
         terminal: {
+          backend: "tmux",
+          rex_endpoint: "",
           font_family: "",
           font_size: 14,
           scrollback: 1000,
@@ -727,6 +790,8 @@ describe("TerminalSettings", () => {
     });
 
     expect(mockSetTerminalSettings).toHaveBeenLastCalledWith({
+      backend: "tmux",
+      rex_endpoint: "",
       font_family: "",
       font_size: 19,
       scrollback: 1000,
@@ -745,6 +810,8 @@ describe("TerminalSettings", () => {
     render(TerminalSettings, {
       props: {
         terminal: {
+          backend: "tmux",
+          rex_endpoint: "",
           font_family: "",
           font_size: 14,
           scrollback: 1000,
@@ -807,6 +874,8 @@ describe("TerminalSettings", () => {
     mockUpdateSettings.mockResolvedValue({
       terminal: {
         ...mockTerminalStore.defaultTerminal,
+        backend: "tmux",
+        rex_endpoint: "",
         font_family: selectedFontFamily,
       },
     });
@@ -827,11 +896,15 @@ describe("TerminalSettings", () => {
       expect(mockUpdateSettings).toHaveBeenCalledWith({
         terminal: {
           ...mockTerminalStore.defaultTerminal,
+          backend: "tmux",
+          rex_endpoint: "",
           font_family: selectedFontFamily,
         },
       });
       expect(onUpdate).toHaveBeenCalledWith({
         ...mockTerminalStore.defaultTerminal,
+        backend: "tmux",
+        rex_endpoint: "",
         font_family: selectedFontFamily,
       });
     });
@@ -841,6 +914,8 @@ describe("TerminalSettings", () => {
     render(TerminalSettings, {
       props: {
         terminal: {
+          backend: "tmux",
+          rex_endpoint: "",
           font_family: '"Iosevka Term", "SF Mono", Menlo, monospace',
           font_size: 14,
           scrollback: 1000,
@@ -863,5 +938,90 @@ describe("TerminalSettings", () => {
     expect((screen.getByLabelText("Monospace font family") as HTMLInputElement).value).toBe(
       '"Fira Code", "SF Mono", Menlo, monospace',
     );
+  });
+
+  it("checks Rex when it is chosen and saves the switch", async () => {
+    mockRexStatus.mockReturnValue({ state: "ready", version: "1.0.1", endpoint: "unix:///run/user/1000/rex.sock" });
+    const updated: TerminalSettingsValue = { ...mockTerminalStore.defaultTerminal, backend: "rex" };
+    mockUpdateSettings.mockResolvedValue({ terminal: updated });
+    const onUpdate = vi.fn();
+    render(TerminalSettings, {
+      props: { terminal: { ...mockTerminalStore.defaultTerminal }, onUpdate },
+    });
+    // A host on tmux is not probed until Rex is chosen.
+    expect(mockRexStatus).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText(/^Rex socket/)).toBeNull();
+
+    await fireEvent.click(screen.getByTitle("Terminal multiplexer"));
+    await fireEvent.click(screen.getByRole("option", { name: "Rex" }));
+
+    expect(await screen.findByText("Rex 1.0.1 ready")).toBeTruthy();
+    expect(mockRexStatus).toHaveBeenCalledWith(null);
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(mockUpdateSettings).toHaveBeenCalledWith({ terminal: updated });
+      expect(onUpdate).toHaveBeenCalledWith(updated);
+    });
+  });
+
+  it("says what to fix when Rex is not ready and rechecks the socket being typed", async () => {
+    mockRexStatus.mockImplementation((endpoint) =>
+      endpoint === "/srv/rex/server.sock"
+        ? { state: "ready", version: "1.0.2", endpoint: "unix:///srv/rex/server.sock" }
+        : {
+            state: "not_running",
+            detail: "Rex is installed, but its server is not running. Start it with `rex server start`.",
+          },
+    );
+    render(TerminalSettings, {
+      props: { terminal: { ...mockTerminalStore.defaultTerminal, backend: "rex" }, onUpdate: vi.fn() },
+    });
+
+    // A host already on Rex shows its state without being asked.
+    expect(await screen.findByText(/Start it with `rex server start`/)).toBeTruthy();
+
+    const socket = screen.getByLabelText(/^Rex socket/);
+    await fireEvent.input(socket, { target: { value: " /srv/rex/server.sock " } });
+    await fireEvent.change(socket);
+
+    expect(await screen.findByText("Rex 1.0.2 ready")).toBeTruthy();
+    expect(mockRexStatus).toHaveBeenLastCalledWith("/srv/rex/server.sock");
+    expect(screen.queryByText(/Start it with/)).toBeNull();
+  });
+
+  it("keeps a Rex host on Rex when the options popover is reset and saved", async () => {
+    const rexHost: TerminalSettingsValue = {
+      ...mockTerminalStore.defaultTerminal,
+      backend: "rex",
+      rex_endpoint: "unix:///srv/rex/server.sock",
+      font_size: 18,
+    };
+    mockTerminalStore.store.terminal = rexHost;
+    // Only the appearance returns to its default.
+    const updated: TerminalSettingsValue = { ...rexHost, font_size: 14 };
+    mockUpdateSettings.mockResolvedValue({ terminal: updated });
+    // The popover has no multiplexer control to notice a change in.
+    render(TerminalSettings, { props: { terminal: rexHost, onUpdate: vi.fn(), compact: true } });
+    expect(screen.queryByTitle("Terminal multiplexer")).toBeNull();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(mockUpdateSettings).toHaveBeenCalledWith({ terminal: updated });
+    });
+  });
+
+  it("links to the install guide when Rex is missing", async () => {
+    mockRexStatus.mockReturnValue({
+      state: "not_installed",
+      detail: "Rex is not installed on this host. Install Rex 1.0.1 or later.",
+    });
+    render(TerminalSettings, {
+      props: { terminal: { ...mockTerminalStore.defaultTerminal, backend: "rex" }, onUpdate: vi.fn() },
+    });
+
+    const guide = (await screen.findByRole("link", { name: "Installation guide" })) as HTMLAnchorElement;
+    expect(guide.href).toBe("https://www.superlogical.com/rex/docs/installation");
   });
 });

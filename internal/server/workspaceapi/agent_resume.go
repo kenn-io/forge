@@ -63,7 +63,8 @@ func (h *Handler) recordRestartedRuntime(ctx context.Context, stored db.Workspac
 func restoredRuntime(stored db.WorkspaceRuntimeSession, cwd string) localruntime.RestoredRuntimeSession {
 	return localruntime.RestoredRuntimeSession{
 		WorkspaceID: stored.WorkspaceID, SessionKey: stored.SessionKey, TargetKey: stored.TargetKey, Label: stored.Label,
-		Kind: localruntime.LaunchTargetKind(stored.Kind), TmuxSession: stored.TmuxSession, CWD: cwd, CreatedAt: stored.CreatedAt,
+		Kind: localruntime.LaunchTargetKind(stored.Kind), TmuxSession: stored.TmuxSession, RexBlockID: stored.RexBlockID,
+		CWD: cwd, CreatedAt: stored.CreatedAt,
 	}
 }
 
@@ -168,7 +169,7 @@ func (h *Handler) restoreTerminalAfterServerLoss(ctx context.Context, id string,
 // restoreWorkspaceTerminal ensures a workspace's base terminal and reports
 // whether the workspace is finished: restored, or not one recovery restores.
 func (h *Handler) restoreWorkspaceTerminal(ctx context.Context, ws *db.Workspace, retainedWorkspaces map[string]bool) bool {
-	if h.workspaces.UsesPtyOwnerForWorkspace(ws) {
+	if ws.TerminalBackend == workspace.TerminalBackendRex || h.workspaces.UsesPtyOwnerForWorkspace(ws) {
 		return true
 	}
 	if !workspaceStatusAllowsRecovery(ws.Status) || ws.TmuxSession == "" ||

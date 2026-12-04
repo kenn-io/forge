@@ -11682,6 +11682,31 @@ func (o *UpdateRepoPresetRequestOptions) GetHeader() (map[string]string, error) 
 	return nil, nil
 }
 
+// GetTerminalRexStatusRequestOptions is the options needed to make a request to GetTerminalRexStatus.
+type GetTerminalRexStatusRequestOptions struct {
+	Query *GetTerminalRexStatusQuery
+}
+
+// GetPathParams returns the path params as a map.
+func (o *GetTerminalRexStatusRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *GetTerminalRexStatusRequestOptions) GetQuery() (map[string]any, error) {
+	return paramcodec.Map(o.Query)
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *GetTerminalRexStatusRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *GetTerminalRexStatusRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // GetSnapshotRequestOptions is the options needed to make a request to GetSnapshot.
 type GetSnapshotRequestOptions struct {
 	Query *GetSnapshotQuery
@@ -13932,6 +13957,7 @@ type ClientInterface interface {
 	DeleteRepoPresetWithResponse(ctx context.Context, options *DeleteRepoPresetRequestOptions, reqEditors ...runtime.RequestEditorFn) (*DeleteRepoPresetResp, error)
 	UpdateRepoPresetWithResponse(ctx context.Context, options *UpdateRepoPresetRequestOptions, reqEditors ...runtime.RequestEditorFn) (*UpdateRepoPresetResp, error)
 	RestartServerWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*RestartServerResp, error)
+	GetTerminalRexStatusWithResponse(ctx context.Context, options *GetTerminalRexStatusRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetTerminalRexStatusResp, error)
 	GetSnapshotWithResponse(ctx context.Context, options *GetSnapshotRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetSnapshotResp, error)
 	GetSnapshotAggregateWithResponse(ctx context.Context, options *GetSnapshotAggregateRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetSnapshotAggregateResp, error)
 	GetSnapshotRawWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetSnapshotRawResp, error)
@@ -39921,6 +39947,78 @@ func (c *Client) RestartServerWithResponse(ctx context.Context, reqEditors ...ru
 	}
 }
 
+// GetTerminalRexStatus Check Rex terminal server readiness on this host
+func (c *Client) GetTerminalRexStatusWithResponse(ctx context.Context, options *GetTerminalRexStatusRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetTerminalRexStatusResp, error) {
+	var err error
+
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"endpoint": {Style: "form", Explode: &[]bool{false}[0]},
+	}
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:    c.apiClient.GetBaseURL() + "/settings/terminal/rex",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/settings/terminal/rex")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &GetTerminalRexStatusResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
+		problem := new(GetTerminalRexStatusErrorResponse)
+		if err := json.Unmarshal(resp.Content, problem); err != nil {
+			return out, fmt.Errorf("decode API error response: %w", err)
+		}
+		out.Error = problem
+	}
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(GetTerminalRexStatusResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetTerminalRexStatusResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(GetTerminalRexStatusErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetTerminalRexStatusErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
 // GetSnapshot Read the workspace snapshot
 func (c *Client) GetSnapshotWithResponse(ctx context.Context, options *GetSnapshotRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetSnapshotResp, error) {
 	var err error
@@ -50786,6 +50884,25 @@ func (c *Client) RestartServerRaw(ctx context.Context, httpClient *http.Client, 
 	return httpClient.Do(req)
 }
 
+// GetTerminalRexStatusRaw returns an unread response. The caller must close its body.
+func (c *Client) GetTerminalRexStatusRaw(ctx context.Context, httpClient *http.Client, options *GetTerminalRexStatusRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
+
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"endpoint": {Style: "form", Explode: &[]bool{false}[0]},
+	}
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:    c.apiClient.GetBaseURL() + "/settings/terminal/rex",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
+	}
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return httpClient.Do(req)
+}
+
 // GetSnapshotRaw returns an unread response. The caller must close its body.
 func (c *Client) GetSnapshotRaw(ctx context.Context, httpClient *http.Client, options *GetSnapshotRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
@@ -58823,6 +58940,26 @@ func NewRestartServerRequest(ctx context.Context, baseURL string, reqEditors ...
 	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 }
 
+// NewGetTerminalRexStatusRequest constructs a typed request for a caller-owned transport.
+func NewGetTerminalRexStatusRequest(ctx context.Context, baseURL string, options *GetTerminalRexStatusRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
+	apiClient, err := runtime.NewAPIClient(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	c := NewClient(apiClient)
+
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"endpoint": {Style: "form", Explode: &[]bool{false}[0]},
+	}
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:    c.apiClient.GetBaseURL() + "/settings/terminal/rex",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
+	}
+	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+}
+
 // NewGetSnapshotRequest constructs a typed request for a caller-owned transport.
 func NewGetSnapshotRequest(ctx context.Context, baseURL string, options *GetSnapshotRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
 	apiClient, err := runtime.NewAPIClient(baseURL)
@@ -60312,6 +60449,7 @@ const (
 	ProblemErrorCodeRateLimited                   ProblemErrorCode = "rateLimited"
 	ProblemErrorCodeRepoNotFound                  ProblemErrorCode = "repoNotFound"
 	ProblemErrorCodeResyncRequired                ProblemErrorCode = "resyncRequired"
+	ProblemErrorCodeRexUnavailable                ProblemErrorCode = "rexUnavailable"
 	ProblemErrorCodeServiceUnavailable            ProblemErrorCode = "serviceUnavailable"
 	ProblemErrorCodeSettingsUnavailable           ProblemErrorCode = "settingsUnavailable"
 	ProblemErrorCodeSpokePreparationInProgress    ProblemErrorCode = "spokePreparationInProgress"
@@ -60342,6 +60480,16 @@ const (
 	RelayActivityTargetWorkflowRuns      RelayActivityTarget = "workflow_runs"
 )
 
+type RexStatusState string
+
+const (
+	RexStatusStateNotInstalled       RexStatusState = "not_installed"
+	RexStatusStateNotRunning         RexStatusState = "not_running"
+	RexStatusStateReady              RexStatusState = "ready"
+	RexStatusStateUnreachable        RexStatusState = "unreachable"
+	RexStatusStateUnsupportedVersion RexStatusState = "unsupported_version"
+)
+
 type SyncSettingsUpdateBranchRetentionDays int64
 
 const (
@@ -60365,6 +60513,13 @@ type SyncStatusLastErrorCode string
 
 const (
 	SyncStatusLastErrorCodeLocalSyncCeilingExhausted SyncStatusLastErrorCode = "localSyncCeilingExhausted"
+)
+
+type TerminalBackend string
+
+const (
+	TerminalBackendRex  TerminalBackend = "rex"
+	TerminalBackendTmux TerminalBackend = "tmux"
 )
 
 type WorkerWorkspaceTargetRequestType string
@@ -64076,6 +64231,11 @@ type ListGithubTeamRepositoriesQuery struct {
 	Org          string `json:"org"`
 }
 
+type GetTerminalRexStatusQuery struct {
+	// Endpoint Rex socket to check instead of the saved setting, so a new value can be tried before it is saved.
+	Endpoint *string `json:"endpoint,omitempty"`
+}
+
 type GetSnapshotQuery struct {
 	// IncludePeers Include the federation aggregate projected for this spoke.
 	IncludePeers *bool `json:"include_peers,omitempty"`
@@ -65633,6 +65793,10 @@ type UpdateRepoPresetResponse = SettingsResponse
 type UpdateRepoPresetErrorResponse = ProblemError
 
 type RestartServerErrorResponse = ProblemError
+
+type GetTerminalRexStatusResponse = RexStatus
+
+type GetTerminalRexStatusErrorResponse = ProblemError
 
 type GetSnapshotResponse = Snapshot
 
@@ -69335,6 +69499,15 @@ type RestartServerResp struct {
 	ApplicationProblemPlusJSONDefault *RestartServerErrorResponse
 }
 
+type GetTerminalRexStatusResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	Error                             *GetTerminalRexStatusErrorResponse
+	JSON200                           *GetTerminalRexStatusResponse
+	ApplicationProblemPlusJSONDefault *GetTerminalRexStatusErrorResponse
+}
+
 type GetSnapshotResp struct {
 	HTTPResponse                      *http.Response
 	Body                              []byte
@@ -70851,6 +71024,7 @@ type DeferMergePRBody struct {
 type DependencyCapabilities struct {
 	Gh   bool `json:"gh"`
 	Git  bool `json:"git"`
+	Rex  bool `json:"rex"`
 	Tmux bool `json:"tmux"`
 }
 
@@ -71265,8 +71439,10 @@ type ExternalContextSourcesResponse struct {
 type FeatureCapabilities struct {
 	MoshAttach      bool    `json:"moshAttach"`
 	ResourceMetrics bool    `json:"resourceMetrics"`
+	RexVersion      *string `json:"rexVersion,omitempty"`
 	SetupHook       bool    `json:"setupHook"`
 	TeardownHook    bool    `json:"teardownHook"`
+	TerminalBackend *string `json:"terminalBackend,omitempty"`
 	TmuxVersion     *string `json:"tmuxVersion,omitempty"`
 }
 
@@ -73872,6 +74048,16 @@ type ReviewerAccounts struct {
 	CandidateError string            `json:"candidate_error"`
 }
 
+type RexStatus struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema      *string        `json:"$schema,omitempty"`
+	APIRevision *int64         `json:"api_revision,omitempty"`
+	Detail      *string        `json:"detail,omitempty"`
+	Endpoint    *string        `json:"endpoint,omitempty"`
+	State       RexStatusState `json:"state"`
+	Version     *string        `json:"version,omitempty"`
+}
+
 type RoborevConfiguredRepositoriesResponse struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema       *string                               `json:"$schema,omitempty"`
@@ -73915,9 +74101,12 @@ type RuntimeAttachSpecResponse struct {
 	Command           []string `json:"command"`
 	Kind              string   `json:"kind"`
 	RequiresLocalHost bool     `json:"requires_local_host"`
+	RexBlockID        *string  `json:"rex_block_id,omitempty"`
+	RexEndpoint       *string  `json:"rex_endpoint,omitempty"`
+	RexSessionID      *string  `json:"rex_session_id,omitempty"`
 	SessionKey        string   `json:"session_key"`
 	TargetKey         string   `json:"target_key"`
-	TmuxSession       string   `json:"tmux_session"`
+	TmuxSession       *string  `json:"tmux_session,omitempty"`
 	Version           int64    `json:"version"`
 }
 
@@ -74403,17 +74592,19 @@ type TelemetryEventResponse struct {
 }
 
 type Terminal struct {
-	CursorBlink      bool    `json:"cursor_blink"`
-	FontFamily       string  `json:"font_family"`
-	FontLigatures    bool    `json:"font_ligatures"`
-	FontSize         int64   `json:"font_size"`
-	Graphics         bool    `json:"graphics"`
-	HideTmuxStatus   bool    `json:"hide_tmux_status"`
-	LetterSpacing    int64   `json:"letter_spacing"`
-	LineHeight       float64 `json:"line_height"`
-	RetainedSessions int64   `json:"retained_sessions"`
-	Scrollback       int64   `json:"scrollback"`
-	TmuxMouse        bool    `json:"tmux_mouse"`
+	Backend          *TerminalBackend `json:"backend,omitempty"`
+	CursorBlink      bool             `json:"cursor_blink"`
+	FontFamily       string           `json:"font_family"`
+	FontLigatures    bool             `json:"font_ligatures"`
+	FontSize         int64            `json:"font_size"`
+	Graphics         bool             `json:"graphics"`
+	HideTmuxStatus   bool             `json:"hide_tmux_status"`
+	LetterSpacing    int64            `json:"letter_spacing"`
+	LineHeight       float64          `json:"line_height"`
+	RetainedSessions int64            `json:"retained_sessions"`
+	RexEndpoint      *string          `json:"rex_endpoint,omitempty"`
+	Scrollback       int64            `json:"scrollback"`
+	TmuxMouse        bool             `json:"tmux_mouse"`
 }
 
 type TerminalClipboardInputBody struct {
@@ -75244,7 +75435,10 @@ type WorkspaceResponse struct {
 	Repo               RepoRefResponse                  `json:"repo"`
 	RepoName           string                           `json:"repo_name"`
 	RepoOwner          string                           `json:"repo_owner"`
+	RexSessionID       *string                          `json:"rex_session_id,omitempty"`
+	RexSessionLabel    *string                          `json:"rex_session_label,omitempty"`
 	Status             string                           `json:"status"`
+	TerminalBackend    *string                          `json:"terminal_backend,omitempty"`
 	TmuxActivitySource string                           `json:"tmux_activity_source"`
 	TmuxLastOutputAt   *string                          `json:"tmux_last_output_at"`
 	TmuxPaneTitle      *string                          `json:"tmux_pane_title,omitempty"`

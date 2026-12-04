@@ -20,8 +20,8 @@ func upsertWorkspaceRuntimeSession(
 	_, err := execer.ExecContext(ctx, `
 		INSERT INTO forge_workspace_runtime_sessions
 		    (workspace_id, session_key, target_key, label, kind, display_region, scope,
-		     tmux_session, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		     tmux_session, rex_block_id, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(workspace_id, session_key) DO UPDATE SET
 		    target_key = excluded.target_key,
 		    label = excluded.label,
@@ -29,10 +29,11 @@ func upsertWorkspaceRuntimeSession(
 		    display_region = excluded.display_region,
 		    scope = excluded.scope,
 		    tmux_session = excluded.tmux_session,
+		    rex_block_id = excluded.rex_block_id,
 		    created_at = excluded.created_at`,
 		session.WorkspaceID, session.SessionKey, session.TargetKey,
 		session.Label, session.Kind, session.DisplayRegion, session.Scope,
-		session.TmuxSession, createdAt,
+		session.TmuxSession, session.RexBlockID, createdAt,
 	)
 	if err != nil {
 		return fmt.Errorf("upsert workspace runtime session: %w", err)

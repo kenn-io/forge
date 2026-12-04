@@ -281,6 +281,7 @@ var ProviderRouteDeclarations = []ProviderRouteRule{
 	{OperationID: "get-snapshot-aggregate", Owner: NodeLocal},
 	{OperationID: "get-snapshot-raw", Owner: NodeLocal},
 	{OperationID: "get-sync-status", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderRead},
+	{OperationID: "get-terminal-rex-status", Owner: NodeLocal},
 	{OperationID: "get-tooling-status", Owner: NodeLocal},
 	{OperationID: "get-version", Owner: NodeLocal},
 	{OperationID: "get-workspace", Owner: NodeLocal},

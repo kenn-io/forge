@@ -164,12 +164,13 @@ type RawWorktree struct {
 
 // Session backend vocabulary for RawWorktree.SessionBackend and
 // WorktreeSummary.SessionBackend. These are generic terminal-backend
-// descriptors: a local PTY-owner-managed terminal or a local tmux session.
+// descriptors for local PTY-owner, tmux, or Rex workspace terminals.
 // Federation preserves the owning spoke's backend because terminal traffic is
 // bridged over WebSocket without changing the spoke-local session model.
 const (
 	SessionBackendLocalPTY  = "localPTY"
 	SessionBackendLocalTmux = "localTmux"
+	SessionBackendLocalRex  = "localRex"
 )
 
 type RawSession struct {
@@ -315,6 +316,7 @@ type DependencyCapabilities struct {
 	Git  bool `json:"git"`
 	Gh   bool `json:"gh"`
 	Tmux bool `json:"tmux"`
+	Rex  bool `json:"rex"`
 }
 
 type FeatureCapabilities struct {
@@ -323,6 +325,8 @@ type FeatureCapabilities struct {
 	TeardownHook    bool   `json:"teardownHook"`
 	MoshAttach      bool   `json:"moshAttach"`
 	TmuxVersion     string `json:"tmuxVersion,omitempty"`
+	RexVersion      string `json:"rexVersion,omitempty"`
+	TerminalBackend string `json:"terminalBackend,omitempty"`
 }
 
 // Capabilities groups command, dependency, and feature availability for a host.

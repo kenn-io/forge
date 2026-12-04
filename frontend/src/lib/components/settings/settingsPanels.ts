@@ -83,7 +83,7 @@ export const SETTINGS_PANELS: SettingsPanelMeta[] = [
     group: "Workspace",
     description: "Workspace behavior, list indicators, terminal and ACP appearance",
     keywords:
-      "workspace create pull request issue assign self assignee ownership branch names naming slug idle stop sessions hours adopt external outside agents agent status working approval input done lists activity terminal ACP harness chat appearance font size cursor scrollback ligatures retained sessions retention tmux graphics",
+      "workspace create pull request issue assign self assignee ownership branch names naming slug idle stop sessions hours adopt external outside agents agent status working approval input done lists activity terminal ACP harness chat appearance font size cursor scrollback ligatures retained sessions retention tmux rex multiplexer graphics",
   },
   {
     id: "settings-kata-projects",

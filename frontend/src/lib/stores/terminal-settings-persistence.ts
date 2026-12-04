@@ -40,6 +40,8 @@ export interface TerminalSettingsHydration {
 const saveQueues = new WeakMap<TerminalSettingsStore, SaveQueue>();
 const previews = new WeakMap<TerminalSettingsStore, TerminalSettingsPreview>();
 const TERMINAL_SETTINGS_KEYS = [
+  "backend",
+  "rex_endpoint",
   "font_family",
   "font_size",
   "scrollback",
@@ -58,7 +60,7 @@ function changedKeys(settings: Partial<Record<keyof TerminalSettings, unknown>>)
 }
 
 function isDeferredSetting(key: keyof TerminalSettings): boolean {
-  return key === "retained_sessions";
+  return key === "retained_sessions" || key === "backend" || key === "rex_endpoint";
 }
 
 function immediateSettings(settings: Partial<TerminalSettings>): Partial<TerminalSettings> {

@@ -898,6 +898,10 @@ type Issues struct {
 }
 
 const (
+	TerminalBackendTmux = "tmux"
+	TerminalBackendRex  = "rex"
+
+	DefaultTerminalBackend          = TerminalBackendTmux
 	DefaultTerminalFontSize         = 12
 	DefaultTerminalScrollback       = 1000
 	DefaultTerminalLineHeight       = 1.0
@@ -916,6 +920,13 @@ type ACP struct {
 }
 
 type Terminal struct {
+	// Backend is the multiplexer new workspaces use. Workspaces keep the one
+	// they were created with. A settings update that leaves it out keeps the
+	// host's current choice.
+	Backend string `toml:"backend,omitempty" json:"backend,omitempty" enum:"tmux,rex"`
+	// RexEndpoint overrides the Rex server's socket. Empty finds the
+	// account's own server.
+	RexEndpoint      string  `toml:"rex_endpoint,omitempty" json:"rex_endpoint,omitempty"`
 	FontFamily       string  `toml:"font_family,omitempty" json:"font_family"`
 	FontSize         int     `toml:"font_size,omitempty" json:"font_size"`
 	Scrollback       int     `toml:"scrollback,omitempty" json:"scrollback"`
@@ -1444,6 +1455,15 @@ func EnsureDefault(path string) error {
 		return nil
 	}
 	return fmt.Errorf("writing default config: %w", err)
+}
+
+// Default returns a validated Config populated with default values.
+func Default() (*Config, error) {
+	cfg, err := decodeConfig("", nil, Overrides{})
+	if err != nil {
+		return nil, err
+	}
+	return cfg, cfg.validate()
 }
 
 func Load(path string) (*Config, error) {
@@ -1975,6 +1995,16 @@ func (c *Config) validate() error {
 	if c.ACP.FontSize < 8 || c.ACP.FontSize > 32 {
 		return fmt.Errorf("config: invalid acp.font_size %d: must be between 8 and 32", c.ACP.FontSize)
 	}
+	backend, err := NormalizeTerminalBackend(c.Terminal.Backend)
+	if err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	c.Terminal.Backend = backend
+	rexEndpoint, err := NormalizeRexEndpoint(c.Terminal.RexEndpoint)
+	if err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	c.Terminal.RexEndpoint = rexEndpoint
 	c.Terminal.FontFamily = strings.TrimSpace(c.Terminal.FontFamily)
 	if c.Terminal.FontSize == 0 {
 		c.Terminal.FontSize = DefaultTerminalFontSize
@@ -4005,6 +4035,59 @@ func (c *Config) ShellCommand() []string {
 		return nil
 	}
 	return slices.Clone(c.Shell.Command)
+}
+
+// TerminalBackend returns the multiplexer new workspaces use: "tmux" unless
+// the host opted in to "rex".
+func (c *Config) TerminalBackend() string {
+	if c == nil || c.Terminal.Backend == "" {
+		return DefaultTerminalBackend
+	}
+	return c.Terminal.Backend
+}
+
+// TerminalRexEndpoint returns the Rex endpoint override as unix://PATH, or
+// empty when Forge should find the account's own Rex server.
+func (c *Config) TerminalRexEndpoint() string {
+	if c == nil {
+		return ""
+	}
+	return c.Terminal.RexEndpoint
+}
+
+// NormalizeTerminalBackend trims and validates a terminal.backend value.
+// Empty defaults to "tmux".
+func NormalizeTerminalBackend(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", TerminalBackendTmux:
+		return TerminalBackendTmux, nil
+	case TerminalBackendRex:
+		return TerminalBackendRex, nil
+	default:
+		return "", fmt.Errorf("terminal.backend must be %q or %q", TerminalBackendTmux, TerminalBackendRex)
+	}
+}
+
+// NormalizeRexEndpoint canonicalizes a terminal.rex_endpoint override to
+// unix://PATH. It accepts an absolute socket path with or without the unix://
+// prefix. Empty means Forge finds the account's own Rex server.
+func NormalizeRexEndpoint(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	socket := trimmed
+	if rest, ok := strings.CutPrefix(trimmed, "unix://"); ok {
+		unescaped, err := url.PathUnescape(rest)
+		if err != nil {
+			return "", errors.New("terminal.rex_endpoint must be an absolute socket path")
+		}
+		socket = unescaped
+	}
+	if !filepath.IsAbs(socket) {
+		return "", errors.New("terminal.rex_endpoint must be an absolute socket path")
+	}
+	return (&url.URL{Scheme: "unix", Path: socket}).String(), nil
 }
 
 // TerminalTmuxMouseEnabled reports whether Forge-managed tmux sessions should

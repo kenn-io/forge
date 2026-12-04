@@ -26,7 +26,7 @@ import (
 // only from the bounded fleet tmux monitor cache.
 func (s *Handler) buildLocalRaw(ctx context.Context) (fleet.RawSnapshot, error) {
 	configSnapshot := s.configSnapshot()
-	caps := fleet.Probe(ctx, configSnapshot.TmuxCommand)
+	caps := fleet.Probe(ctx, configSnapshot.TmuxCommand, configSnapshot.TerminalBackend, configSnapshot.RexEndpoint)
 	hostname := hostnameOrEmpty()
 	raw := fleet.RawSnapshot{
 		ProtocolVersion: federation.ProtocolVersion,
@@ -208,7 +208,22 @@ func (s *Handler) buildLocalRaw(ctx context.Context) (fleet.RawSnapshot, error) 
 			}
 			wtKey := "worktree:" + normPath(sum.WorktreePath)
 			addWorktree(&order, wtByPath, worktreeFromWorkspace(sum, wtKey, projKey))
-			owned, err := ownedTmuxSessionsForWorkspace(ctx, s, sum, wtKey)
+			if sum.Status == "ready" && sum.TmuxSession != "" {
+				base := fleet.RawSession{
+					ScopedKey: "session:" + sum.ID + ":main", WorktreeKey: wtKey,
+					Status: "running", Label: sum.TmuxSession, RuntimeKind: "tmux",
+				}
+				if sum.SessionBackend == fleet.SessionBackendLocalRex {
+					base.RuntimeKind = "rex"
+				} else {
+					ownedTmux = append(ownedTmux, fleetOwnedTmuxSession{
+						Name: sum.TmuxSession, WorktreeKey: wtKey, SessionScopedKey: base.ScopedKey,
+						CreatedAt: parseFleetWorkspaceTime(sum.CreatedAt),
+					})
+				}
+				raw.Sessions = append(raw.Sessions, base)
+			}
+			owned, err := ownedRuntimeTmuxSessionsForWorkspace(ctx, s, sum.ID, wtKey)
 			if err != nil {
 				return fleet.RawSnapshot{}, err
 			}
@@ -382,32 +397,20 @@ func worktreeFromWorkspace(sum fleet.RawWorkspace, wtKey, projKey string) fleet.
 	return wt
 }
 
-func ownedTmuxSessionsForWorkspace(
+func ownedRuntimeTmuxSessionsForWorkspace(
 	ctx context.Context,
 	s *Handler,
-	sum fleet.RawWorkspace,
-	wtKey string,
+	workspaceID, wtKey string,
 ) ([]fleetOwnedTmuxSession, error) {
 	var out []fleetOwnedTmuxSession
-	if sum.Status == "ready" && sum.TmuxSession != "" {
-		out = append(out, fleetOwnedTmuxSession{
-			Name:             sum.TmuxSession,
-			WorktreeKey:      wtKey,
-			SessionScopedKey: "session:" + sum.ID + ":main",
-			RuntimeKind:      "tmux",
-			Status:           "running",
-			Label:            sum.TmuxSession,
-			CreatedAt:        parseFleetWorkspaceTime(sum.CreatedAt),
-		})
-	}
 	if s.db == nil {
 		return out, nil
 	}
-	stored, err := s.db.ListWorkspaceRuntimeTmuxSessions(ctx, sum.ID)
+	stored, err := s.db.ListWorkspaceRuntimeTmuxSessions(ctx, workspaceID)
 	if err != nil {
 		return nil, err
 	}
-	runtimeByKey := runtimeSessionByKey(s, sum.ID)
+	runtimeByKey := runtimeSessionByKey(s, workspaceID)
 	for _, storedSession := range stored {
 		if storedSession.TmuxSession == "" || storedSession.TargetKey == "" {
 			continue

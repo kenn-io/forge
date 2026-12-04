@@ -136,6 +136,13 @@ func (s *Server) registerSettingsAPI(api huma.API) {
 		Tags:        []string{"Settings"},
 	}, s.updateSettings)
 	huma.Register(api, huma.Operation{
+		OperationID: "get-terminal-rex-status",
+		Method:      http.MethodGet,
+		Path:        "/settings/terminal/rex",
+		Summary:     "Check Rex terminal server readiness on this host",
+		Tags:        []string{"Settings"},
+	}, s.getTerminalRexStatus)
+	huma.Register(api, huma.Operation{
 		OperationID: "create-repo-preset",
 		Method:      http.MethodPost, Path: "/settings/repo-presets",
 		DefaultStatus: http.StatusCreated,

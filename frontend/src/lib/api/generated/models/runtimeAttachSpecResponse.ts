@@ -8,8 +8,11 @@ export interface RuntimeAttachSpecResponse {
   command: string[];
   kind: string;
   requires_local_host: boolean;
+  rex_block_id?: string;
+  rex_endpoint?: string;
+  rex_session_id?: string;
   session_key: string;
   target_key: string;
-  tmux_session: string;
+  tmux_session?: string;
   version: number;
 }

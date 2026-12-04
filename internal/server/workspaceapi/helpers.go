@@ -184,6 +184,7 @@ func toWorkspaceResponse(summary *db.WorkspaceSummary) workspaceResponse {
 		GitHeadRef:         summary.GitHeadRef,
 		WorktreePath:       summary.WorktreePath,
 		TmuxSession:        summary.TmuxSession,
+		TerminalBackend:    summary.TerminalBackend,
 		Status:             summary.Status,
 		EnrichmentStatus:   workspaceEnrichmentNotApplicable,
 		TmuxActivitySource: tmuxActivitySourceUnknown,

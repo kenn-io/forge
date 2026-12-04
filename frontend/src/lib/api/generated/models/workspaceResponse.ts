@@ -57,7 +57,10 @@ export interface WorkspaceResponse {
   repo: RepoRefResponse;
   repo_name: string;
   repo_owner: string;
+  rex_session_id?: string;
+  rex_session_label?: string;
   status: string;
+  terminal_backend?: string;
   tmux_activity_source: string;
   /** @nullable */
   tmux_last_output_at: string | null;

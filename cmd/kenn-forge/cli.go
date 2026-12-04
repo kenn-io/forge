@@ -82,6 +82,7 @@ func newRootCommand(opts cliOptions) *cobra.Command {
 			StdinIsTerminal:       stdinIsTerminal(opts.Stdin),
 		}),
 		newMCPCommand(opts.Stdout, loadMCPQuickstart),
+		newTerminalCommand(opts.Stdout),
 		ghcli.NewCommand(),
 		githubappcli.NewCommand(opts.Stdout),
 		newPtyOwnerCommand(),

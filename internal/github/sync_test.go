@@ -3066,11 +3066,14 @@ func TestSyncNotificationsNewRepositoryKeepsOlderWatermarkDuringScan(t *testing.
 	fail := true
 	number := 7
 	thread := NotificationThread{ID: "older", RepoOwner: "acme", RepoName: "gadget", SubjectType: "PullRequest", SubjectTitle: "Review", WebURL: "https://github.com/acme/gadget/pull/7", ItemNumber: &number, ItemType: "pr", Reason: "mention", UpdatedAt: started.Add(-90 * time.Minute)}
-	client := &conditionalNotificationClient{mockClient: &mockClient{}, listNotificationPageFn: func(_ context.Context, opts NotificationListOptions, _ string) (platformgithub.NotificationPage, error) {
+	client := &conditionalNotificationClient{mockClient: &mockClient{}, listNotificationPageFn: func(_ context.Context, opts NotificationListOptions, validator string) (platformgithub.NotificationPage, error) {
+		if validator != "" {
+			return platformgithub.NotificationPage{NotModified: true}, nil
+		}
 		if !opts.Participating && fail {
 			return platformgithub.NotificationPage{}, errors.New("listing failed")
 		}
-		page := platformgithub.NotificationPage{ServerTime: started, LastModified: "validator"}
+		page := platformgithub.NotificationPage{ServerTime: started, LastModified: started.Add(-time.Minute).Format(http.TimeFormat)}
 		if !opts.Participating && (opts.Since == nil || !thread.UpdatedAt.Before(*opts.Since)) {
 			page.Threads = []NotificationThread{thread}
 		}

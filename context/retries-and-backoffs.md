@@ -39,6 +39,7 @@ GitLab 429 responses pause background requests and repository discovery, never u
 
 - Rate-limit gates wait for quota resets or an observed-throttling cooldown; they
   never retry mutations automatically.
+- Sync workers skip quota waits with a known deadline over five seconds and recheck before follow-on drains. Shorter waits and the 60-second unknown-reset fallback still wait.
 - GitHub GraphQL `Retry-After` pauses budgeted background reads on that credential;
   manual syncs and unmarked reads retain their timing (`internal/github/quota.go::quotaTransport.RoundTrip`).
 - Never wrap rate-limit paths in `backoff.Retry`, `RetryAfterError`, or a new retry

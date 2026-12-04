@@ -279,7 +279,7 @@ func (s *Syncer) runWorker(
 		// began, and holding a worker for up to an hour would let one spent
 		// credential occupy the whole pool while repositories on healthy
 		// credentials wait behind it. The next pass re-admits this one.
-		exhausted := s.backgroundReserveExhausted(repo, QuotaResourceREST, false)
+		exhausted := s.backgroundReserveExhausted(repo, QuotaResourceREST, false) || s.longRateWait(bucket)
 		if exhausted || s.backgroundPaused(ctx, repo, bucket) {
 			state.results[item.index].Error = "skipped: rate limit throttled"
 			// A pause skips only this repository: a user-refreshed one may share
@@ -398,6 +398,17 @@ func (s *Syncer) backgroundPaused(ctx context.Context, repo RepoRef, bucket stri
 		withUserRefreshForRepo(ctx, repo).Value(userRefreshKey{}) == nil
 }
 
+const maxWorkerRateWait = 5 * time.Second
+
+func (s *Syncer) longRateWait(bucket string) bool {
+	tracker := s.hosts().rateTrackers[bucket]
+	if tracker == nil {
+		return false
+	}
+	backoff, wait := tracker.ShouldBackoff()
+	return backoff && wait > maxWorkerRateWait && tracker.RetryAt() != nil
+}
+
 // revokeExhaustedBuckets clears eligibility for credentials that have reached
 // their reserve, or been paused, since eligibility was computed. It folds in the
 // markers workers recorded and re-reads the current pools, because a credential
@@ -424,7 +435,7 @@ func (s *Syncer) revokeExhaustedBuckets(
 			continue
 		}
 		checked[bucket] = struct{}{}
-		if s.backgroundReserveExhausted(repo, QuotaResourceREST, false) {
+		if s.backgroundReserveExhausted(repo, QuotaResourceREST, false) || s.longRateWait(bucket) {
 			eligibleBuckets[bucket] = false
 		}
 	}

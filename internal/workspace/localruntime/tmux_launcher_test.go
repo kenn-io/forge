@@ -10,9 +10,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/sync/semaphore"
 
 	shellquote "github.com/kballard/go-shellquote"
 	"github.com/stretchr/testify/assert"
@@ -984,11 +985,11 @@ esac
 exit 0
 `), 0o755))
 
-	var optionsMu sync.Mutex
+	optionsMu := semaphore.NewWeighted(1)
 	var graphicsLocked, mouseLocked bool
 	assertOptionsMutexHeld := func() bool {
-		if optionsMu.TryLock() {
-			optionsMu.Unlock()
+		if optionsMu.TryAcquire(1) {
+			optionsMu.Release(1)
 			return false
 		}
 		return true
@@ -1016,7 +1017,7 @@ exit 0
 			mouseLocked = assertOptionsMutexHeld()
 			return false
 		},
-		OptionsMu:       &optionsMu,
+		OptionsMu:       optionsMu,
 		ConfigureServer: true,
 	}
 
@@ -1032,6 +1033,34 @@ exit 0
 	assert.Contains(text, "mouse\x00off\x00")
 	assert.NotContains(text, "allow-passthrough\x00on\x00")
 	assert.NotContains(text, "mouse\x00on\x00")
+}
+
+// Startup recovery launches tmux sessions under a deadline. Another caller
+// holding the shared options lock on a stalled tmux command must not hold
+// recovery past that deadline.
+func TestTmuxLauncherOptionsLockWaitHonorsCancellation(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+
+	optionsMu := semaphore.NewWeighted(1)
+	require.True(optionsMu.TryAcquire(1))
+	t.Cleanup(func() { optionsMu.Release(1) })
+	launcher := tmuxLauncher{OptionsMu: optionsMu, ConfigureServer: true}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	type result struct {
+		op  string
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		op, err := launcher.applyOptions(ctx)
+		done <- result{op: op, err: err}
+	}()
+	cancel()
+	got := <-done
+	require.ErrorIs(got.err, context.Canceled)
+	require.Equal("wait for tmux options lock", got.op)
 }
 
 func TestTmuxLauncherMarksSessionBeforeAdoptingExisting(t *testing.T) {

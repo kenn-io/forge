@@ -110,6 +110,9 @@ func startDegraded(t *testing.T, resolver github.IdentityResolver, now time.Time
 		},
 		onStarted: func(_ context.Context, kind platform.Kind, host string) {
 			h.started = append(h.started, providerHostKey(string(kind), host))
+			// The syncer never starts here, so mirror main's onStarted
+			// without a running syncer and lift the host's startup gate.
+			h.syncer.ClearProviderHostOutage(kind, host)
 		},
 	}
 	return h
@@ -225,7 +228,11 @@ func startDegradedGitea(t *testing.T, handler http.Handler, now time.Time) *gite
 			h.waits = append(h.waits, at)
 			return true
 		},
-		onStarted: func(context.Context, platform.Kind, string) {},
+		// The syncer never starts here, so mirror main's onStarted without a
+		// running syncer and lift the host's startup gate.
+		onStarted: func(_ context.Context, kind platform.Kind, host string) {
+			h.syncer.ClearProviderHostOutage(kind, host)
+		},
 	}
 	return h
 }

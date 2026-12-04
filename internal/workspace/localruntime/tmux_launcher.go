@@ -11,8 +11,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
+
+	"golang.org/x/sync/semaphore"
 
 	shellquote "github.com/kballard/go-shellquote"
 	"go.kenn.io/forge/internal/config"
@@ -190,7 +191,7 @@ type tmuxLauncher struct {
 	Graphics         bool
 	CurrentTmuxMouse func() bool
 	CurrentGraphics  func() bool
-	OptionsMu        *sync.Mutex
+	OptionsMu        *semaphore.Weighted
 	ConfigureServer  bool
 	OnBeforeCreate   func(sessionName string)
 }
@@ -265,8 +266,10 @@ func (l tmuxLauncher) prepareExisting(ctx context.Context) (tmuxLaunchResult, er
 
 func (l tmuxLauncher) applyOptions(ctx context.Context) (string, error) {
 	if l.OptionsMu != nil {
-		l.OptionsMu.Lock()
-		defer l.OptionsMu.Unlock()
+		if err := l.OptionsMu.Acquire(ctx, 1); err != nil {
+			return "wait for tmux options lock", err
+		}
+		defer l.OptionsMu.Release(1)
 	}
 	// Re-read live settings under OptionsMu so a delayed startup restore cannot
 	// overwrite a newer graphics or mouse setting already applied to tmux.

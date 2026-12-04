@@ -274,6 +274,30 @@ func TestOnStartupHostReadyQueuesFollowUpDuringActiveSync(t *testing.T) {
 
 func TestAddProviderHostKeepsStartingGateUntilOnStartupHostReady(t *testing.T) {
 	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		outage ProviderHostOutage
+	}{
+		{name: "first attempt", outage: ProviderHostOutage{Reason: "starting up", Starting: true}},
+		{
+			// A transient first failure replaces the Starting gate with a
+			// retry outage; the retry that succeeds must not unblock sync
+			// before the host's saved pacing is staged.
+			name: "retry after failed first attempt",
+			outage: ProviderHostOutage{
+				Reason: "provider unreachable", RetryAt: time.Now().UTC().Add(time.Minute),
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			testAddProviderHostKeepsStartingGate(t, tc.outage)
+		})
+	}
+}
+
+func testAddProviderHostKeepsStartingGate(t *testing.T, outage ProviderHostOutage) {
+	t.Helper()
 	require := require.New(t)
 	assert := assert.New(t)
 	ctx := t.Context()
@@ -303,10 +327,7 @@ func TestAddProviderHostKeepsStartingGateUntilOnStartupHostReady(t *testing.T) {
 	require.NoError(err)
 	syncer := NewSyncerWithRegistry(registry, database, nil, []RepoRef{recentRef}, 10*time.Minute, nil, nil)
 	t.Cleanup(syncer.Stop)
-	syncer.SetProviderHostOutage(platform.KindGitea, "gitea.example.test", ProviderHostOutage{
-		Reason:   "starting up",
-		Starting: true,
-	})
+	syncer.SetProviderHostOutage(platform.KindGitea, "gitea.example.test", outage)
 
 	rt := NewRateTracker(database, "gitea", "gitea.example.test", "rest")
 	provider, err := gitea.NewClient(

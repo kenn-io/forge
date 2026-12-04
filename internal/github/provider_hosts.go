@@ -87,14 +87,16 @@ type ProviderHostWiring struct {
 }
 
 // AddProviderHost registers a provider host that failed to start with the
-// rest and has since recovered, and clears its outage. Entries that already
-// exist are an error: a host is added at most once.
+// rest and has since recovered. A host with a recorded outage stays marked as
+// starting until OnStartupHostReady stages its saved sync state, so callers
+// follow it with OnStartupHostReady or ClearProviderHostOutage. Entries that
+// already exist are an error: a host is added at most once.
 func (s *Syncer) AddProviderHost(kind platform.Kind, host string, wiring ProviderHostWiring) error {
-	cleared, err := s.addProviderHostLocked(kind, host, wiring)
+	changed, err := s.addProviderHostLocked(kind, host, wiring)
 	if err != nil {
 		return err
 	}
-	if cleared {
+	if changed {
 		s.notifyProviderHostOutageChanged()
 	}
 	return nil
@@ -140,13 +142,17 @@ func (s *Syncer) addProviderHostLocked(kind platform.Kind, host string, wiring P
 	next.ratePrincipalLabels = mergedMap(current.ratePrincipalLabels, wiring.RatePrincipalLabels)
 	next.outages = maps.Clone(current.outages)
 	key := NewProviderHostKey(kind, host)
-	cleared := false
+	changed := false
 	if existing, ok := current.outages[key]; ok && !existing.Starting {
-		delete(next.outages, key)
-		cleared = true
+		// A host with a recorded outage has not registered during this run,
+		// so its saved completion times and list ETags are not staged yet.
+		// A retry that succeeds after a failed first attempt keeps the host
+		// gated like a first start until OnStartupHostReady stages them.
+		next.outages[key] = ProviderHostOutage{Reason: "starting up", Starting: true}
+		changed = true
 	}
 	s.hostState.Store(&next)
-	return cleared, nil
+	return changed, nil
 }
 
 // SetProviderHostOutage records why a configured provider host is not

@@ -22,6 +22,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"golang.org/x/sync/semaphore"
+
 	"go.kenn.io/forge/internal/agentactivity"
 	"go.kenn.io/forge/internal/codexhooks"
 	"go.kenn.io/forge/internal/config"
@@ -162,7 +164,7 @@ type Options struct {
 	OnBeforeCreateTmuxSession func(sessionName string)
 	// TmuxOptionsMu serializes tmux graphics and mouse option updates with
 	// workspace terminal setup and live settings changes.
-	TmuxOptionsMu *sync.Mutex
+	TmuxOptionsMu *semaphore.Weighted
 	// WrapAgentSessionsInTmux starts agent targets under tmux when
 	// the tmux launch target is available. Other sessions are started
 	// through PtyOwnerRuntime.
@@ -245,7 +247,7 @@ type Manager struct {
 	tmuxCommand               []string
 	tmuxOwnerMarker           string
 	onBeforeCreateTmuxSession func(sessionName string)
-	tmuxOptionsMu             *sync.Mutex
+	tmuxOptionsMu             *semaphore.Weighted
 	wrapAgentsInTmux          bool
 	hideTmuxStatus            bool
 	tmuxMouse                 bool

@@ -22,6 +22,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/semaphore"
+
 	"github.com/kballard/go-shellquote"
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/db"
@@ -62,7 +64,7 @@ type Manager struct {
 	tmuxGraphics              bool
 	tmuxMouseMu               sync.RWMutex
 	tmuxMouse                 bool
-	tmuxOptionsMu             sync.Mutex
+	tmuxOptionsMu             *semaphore.Weighted
 	ptyOwner                  PtyOwnerClient
 	preferPtyOwner            bool
 	retryMu                   sync.Mutex
@@ -240,6 +242,7 @@ func NewManager(
 		}
 	}
 	return &Manager{
+		tmuxOptionsMu:          semaphore.NewWeighted(1),
 		db:                     database,
 		worktreeDir:            worktreeDir,
 		repositoryWorktrees:    repositoryWorktrees,
@@ -389,11 +392,12 @@ func (m *Manager) currentHideTmuxStatus() bool {
 	return m.hideTmuxStatus
 }
 
-// TmuxOptionsMutex returns the mutex that serializes tmux graphics and mouse
+// TmuxOptionsMutex returns the lock that serializes tmux graphics and mouse
 // option updates across workspace terminal setup, runtime session launchers,
-// and live settings changes.
-func (m *Manager) TmuxOptionsMutex() *sync.Mutex {
-	return &m.tmuxOptionsMu
+// and live settings changes. Waiters acquire it with their context so startup
+// recovery keeps its deadline when another caller holds it on a stalled tmux.
+func (m *Manager) TmuxOptionsMutex() *semaphore.Weighted {
+	return m.tmuxOptionsMu
 }
 
 // SetTmuxGraphics controls graphics passthrough for managed workspace sessions.
@@ -5043,8 +5047,10 @@ func (m *Manager) configureTmuxSession(
 	ctx context.Context,
 	session string,
 ) error {
-	m.tmuxOptionsMu.Lock()
-	defer m.tmuxOptionsMu.Unlock()
+	if err := m.tmuxOptionsMu.Acquire(ctx, 1); err != nil {
+		return fmt.Errorf("wait for tmux options lock: %w", err)
+	}
+	defer m.tmuxOptionsMu.Release(1)
 	graphics := m.currentTmuxGraphics()
 	dedicatedServer := config.IsDefaultTmuxCommand(m.tmuxCmd)
 	if dedicatedServer {
@@ -5198,8 +5204,10 @@ func (m *Manager) ApplyTmuxGraphics(ctx context.Context) error {
 	if len(infos) == 0 {
 		return nil
 	}
-	m.tmuxOptionsMu.Lock()
-	defer m.tmuxOptionsMu.Unlock()
+	if err := m.tmuxOptionsMu.Acquire(ctx, 1); err != nil {
+		return fmt.Errorf("wait for tmux options lock: %w", err)
+	}
+	defer m.tmuxOptionsMu.Release(1)
 	// Re-read the live setting under tmuxOptionsMu so a slow startup listing
 	// cannot overwrite a newer settings update that already applied.
 	enabled := m.currentTmuxGraphics()
@@ -5253,8 +5261,10 @@ func (m *Manager) ApplyTmuxMouse(ctx context.Context) error {
 	if len(sessions) == 0 {
 		return nil
 	}
-	m.tmuxOptionsMu.Lock()
-	defer m.tmuxOptionsMu.Unlock()
+	if err := m.tmuxOptionsMu.Acquire(ctx, 1); err != nil {
+		return fmt.Errorf("wait for tmux options lock: %w", err)
+	}
+	defer m.tmuxOptionsMu.Release(1)
 	return m.applyTmuxMouse(ctx)
 }
 

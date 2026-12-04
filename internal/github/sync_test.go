@@ -2884,6 +2884,57 @@ func TestSyncNotificationsWatermarkStaysStableAcrossWindows(t *testing.T) {
 	require.Equal(&lastFull, watermark.LastFullSyncAt)
 }
 
+func TestSyncNotificationsLegacyPaginationResumesAcrossWindows(t *testing.T) {
+	require := require.New(t)
+	d := openTestDB(t)
+	repos := seedNotificationRepos(t, d)[:1]
+	started := time.Now().UTC().Truncate(time.Second)
+	previous := started.Add(-time.Minute)
+	require.NoError(d.UpdateNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", "widget", previous, &previous))
+	budget := NewSyncBudget(50)
+	threads := notificationTestThreads(started.Add(-30*time.Second), 51)
+	number := 7
+	threads[50] = NotificationThread{ID: "target", RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest", SubjectTitle: "Review", WebURL: "https://github.com/acme/widget/pull/7", ItemNumber: &number, ItemType: "pr", Reason: "mention", UpdatedAt: started.Add(-time.Minute)}
+	var pages []struct {
+		participating bool
+		page          int
+	}
+	client := &mockClient{budget: budget, listNotificationsFn: func(_ context.Context, opts NotificationListOptions) ([]NotificationThread, bool, error) {
+		pages = append(pages, struct {
+			participating bool
+			page          int
+		}{opts.Participating, opts.Page})
+		page, more := notificationTestPage(opts, threads)
+		return page, more, nil
+	}}
+	syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, repos, time.Minute, nil, map[string]*SyncBudget{"github.com": budget})
+	bucket, err := syncer.bucketKeyForRepo(repos[0], true)
+	require.NoError(err)
+	for window := range 4 {
+		budget.Reset()
+		budget.Spend(48)
+		err = syncer.syncNotificationsForIdentity(t.Context(), "github", "github.com", client, bucket, repos, started.Add(time.Duration(window)*time.Minute))
+		watermark, getErr := d.GetNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", "widget")
+		require.NoError(getErr)
+		if window < 3 {
+			require.ErrorContains(err, "sync budget exhausted")
+			require.True(watermark.LastSuccessfulSyncAt.Equal(previous))
+		} else {
+			require.NoError(err)
+			require.True(watermark.LastSuccessfulSyncAt.Equal(started))
+		}
+	}
+	require.Equal([]struct {
+		participating bool
+		page          int
+	}{{true, 1}, {true, 2}, {false, 1}, {false, 2}}, pages)
+	items, err := d.ListNotifications(t.Context(), db.ListNotificationsOpts{State: "all"})
+	require.NoError(err)
+	require.Len(items, 1)
+	require.Equal("target", items[0].PlatformNotificationID)
+	require.True(items[0].Participating)
+}
+
 func notificationTestThreads(at time.Time, count int) []NotificationThread {
 	threads := make([]NotificationThread, count)
 	for i := range threads {

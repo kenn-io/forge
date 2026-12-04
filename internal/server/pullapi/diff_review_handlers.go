@@ -616,6 +616,9 @@ func (s *Handler) publishDiffReviewDraft(
 			if errors.Is(partialErr, platform.ErrStaleState) || unknown || ingestErr != nil {
 				s.syncAfterReviewDraftPublish(repo.Repo, input.Number)
 			}
+			if unknown {
+				return nil, httpapi.ProviderMutationProblem(partialErr, string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo))
+			}
 			if mapped := diffReviewPartialPublishProblem(partialErr, repo.Repo); mapped != nil {
 				return nil, mapped
 			}

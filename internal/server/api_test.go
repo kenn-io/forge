@@ -2723,7 +2723,6 @@ func TestAPIPublishReviewDraftSyncsAfterUncertainPartialPublish(t *testing.T) {
 	}
 	srv, database, provider, _ := setupGitLabCapabilityServerWithProvider(t, &caps)
 	ctx := t.Context()
-	provider.PublishReviewErr = &platform.DiffReviewPublishPartialError{Err: &platform.DiffReviewPublishUnknownError{Err: errors.New("approval failed")}}
 	provider.MergeRequests[0].HeadSHA = "fresh-head"
 	provider.BlockNextMRFetch.Store(true)
 	provider.MrFetchStarted = make(chan struct{}, 1)
@@ -2755,23 +2754,37 @@ func TestAPIPublishReviewDraftSyncsAfterUncertainPartialPublish(t *testing.T) {
 	})
 
 	require.Equal(http.StatusCreated, createRR.Code, createRR.Body.String())
+	draft, err := database.GetMRReviewDraft(ctx, mr.ID)
+	require.NoError(err)
+	require.NotNil(draft)
+	comments, err := database.ListMRReviewDraftComments(ctx, draft.ID)
+	require.NoError(err)
+	require.Len(comments, 1)
+	confirmed, err := database.CreateMRReviewDraftComment(ctx, draft.ID, db.MRReviewDraftCommentInput{
+		Body: "Already published.", Range: comments[0].Range,
+	})
+	require.NoError(err)
+	provider.PublishReviewErr = &platform.DiffReviewPublishPartialError{
+		Err:                 &platform.DiffReviewPublishUnknownError{Err: &platform.Error{Code: platform.ErrCodeTransient}},
+		PublishedCommentIDs: []int64{confirmed.ID},
+	}
 
 	publishRR := testutil.DoJSON(
 		t,
 		srv,
 		http.MethodPost,
 		basePath+"/publish",
-		map[string]string{"action": "comment"})
+		map[string]string{"action": "comment", "body": "Review summary"})
 
-	require.Equal(http.StatusOK, publishRR.Code, publishRR.Body.String())
-	var publishStatus pullapi.ActionStatusBody
-	require.NoError(json.NewDecoder(publishRR.Body).Decode(&publishStatus))
-	require.Equal("partially_published", publishStatus.Status)
+	require.Equal(http.StatusBadGateway, publishRR.Code, publishRR.Body.String())
+	var problem serverfake.RawProblemDetail
+	require.NoError(json.NewDecoder(publishRR.Body).Decode(&problem))
+	require.Equal("mutationOutcomeUnknown", problem.Code)
 	require.Len(provider.PublishedReviews, 1)
-	draft, err := database.GetMRReviewDraft(ctx, mr.ID)
+	draft, err = database.GetMRReviewDraft(ctx, mr.ID)
 	require.NoError(err)
 	require.NotNil(draft)
-	comments, err := database.ListMRReviewDraftComments(ctx, draft.ID)
+	comments, err = database.ListMRReviewDraftComments(ctx, draft.ID)
 	require.NoError(err)
 	require.Len(comments, 1)
 	require.Equal("Please tighten this line.", comments[0].Body)

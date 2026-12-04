@@ -645,7 +645,11 @@ func (c *Client) LaunchThread(ctx context.Context, req LaunchThreadRequest) (*La
 }
 
 func (c *Client) listProjects(ctx context.Context, session *Session) ([]t3Project, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, session.Origin+"/api/projects", nil)
+	endpoint, err := url.JoinPath(session.Origin, "api", "projects")
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -772,7 +776,11 @@ func (c *Client) createProject(
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, session.Origin+"/api/projects/mutate", bytes.NewReader(payload))
+	endpoint, err := url.JoinPath(session.Origin, "api", "projects", "mutate")
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return nil, err
 	}

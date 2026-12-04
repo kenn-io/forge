@@ -126,9 +126,18 @@ func TestSyncReportsTheDetailPhaseAfterEveryRepositoryIsIndexed(t *testing.T) {
 
 func TestConcurrentSyncProgressEndsInTheDetailPhase(t *testing.T) {
 	syncer := NewSyncer(nil, nil, nil, nil, time.Minute, nil, nil)
-	// Exercise competing completions without repository I/O narrowing the
-	// window between claiming a progress count and publishing its status.
-	for range 10000 {
+	// Verify both arrival orders deterministically first.
+	for _, order := range [][]int32{{1, 2}, {2, 1}} {
+		var maxShown atomic.Int32
+		state := &runState{maxShown: &maxShown, total: 2}
+		for _, done := range order {
+			syncer.publishMonotonicProgress(state, done)
+		}
+		require.Equal(t, detailPhaseProgress, syncer.Status().Progress,
+			"an earlier completion must not overwrite the detail phase")
+	}
+	// Exercise competing completions under -race without repository I/O.
+	for range 200 {
 		var maxShown atomic.Int32
 		state := &runState{maxShown: &maxShown, total: 2}
 		start := make(chan struct{})

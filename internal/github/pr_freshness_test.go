@@ -746,6 +746,7 @@ func TestDetailDrainMixedQueueWithMeteredRequests(t *testing.T) {
 			if test.failedMark {
 				h.gql.set(func(g *freshnessGraphQLServer) { g.issueMinimized = true })
 			}
+			beforeDrain := time.Now().UTC()
 			h.drain(t)
 			issue, err := h.syncer.db.GetIssueByRepoIDAndNumber(t.Context(), h.repoID, 8)
 			require.NoError(t, err)
@@ -756,7 +757,7 @@ func TestDetailDrainMixedQueueWithMeteredRequests(t *testing.T) {
 				mr, err := h.syncer.db.GetMergeRequestByRepoIDAndNumber(t.Context(), h.repoID, 7)
 				require.NoError(t, err)
 				require.NotNil(t, mr.DetailFetchedAt)
-				assert.Greater(t, time.Since(*mr.DetailFetchedAt), 30*time.Minute)
+				assert.True(t, mr.DetailFetchedAt.Before(beforeDrain.Add(-30*time.Minute)), "the PR must stay due")
 			}
 			assert.Zero(t, prReads.Load())
 		})
@@ -863,6 +864,7 @@ func TestDetailDrainMatchingProbeHonorsRESTReserve(t *testing.T) {
 				return &gh.Repository{ID: &id, Name: new("app"), Owner: &gh.User{Login: &owner}}, nil
 			}
 
+			beforeDrain := time.Now().UTC()
 			h.drain(t)
 			assert.Equal(t, int64(2), h.gql.probes.Load(), "a matching probe ran before REST quota fell")
 			assert.Zero(t, identityReads.Load(), "the reserve must gate repository verification")
@@ -870,7 +872,7 @@ func TestDetailDrainMatchingProbeHonorsRESTReserve(t *testing.T) {
 			mr, err := h.syncer.db.GetMergeRequestByRepoIDAndNumber(t.Context(), h.repoID, 7)
 			require.NoError(t, err)
 			require.NotNil(t, mr.DetailFetchedAt)
-			assert.Greater(t, time.Since(*mr.DetailFetchedAt), 30*time.Minute, "the PR must stay due")
+			assert.True(t, mr.DetailFetchedAt.Before(beforeDrain.Add(-30*time.Minute)), "the PR must stay due")
 		})
 	}
 }

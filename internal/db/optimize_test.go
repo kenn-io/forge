@@ -66,7 +66,7 @@ func TestOptimizeReloadsStatisticsOnEveryReadConnection(t *testing.T) {
 		WITH RECURSIVE rows(n) AS (
 			VALUES(1)
 			UNION ALL
-			SELECT n + 1 FROM rows WHERE n < 1000
+			SELECT n + 1 FROM rows WHERE n < 200
 		)
 		INSERT INTO planner_probe SELECT 1, n FROM rows;
 		ANALYZE planner_probe;

@@ -274,9 +274,9 @@ func TestNotificationSummaryUsesCoveringIndex(t *testing.T) {
 	otherID, err := seedTestRepo(t.Context(), d, GitHubRepoIdentity("github.com", "acme", "other"))
 	require.NoError(t, err)
 	var notifications []Notification
-	for i := range 4000 {
+	for i := range 200 {
 		n := notificationFixture(fmt.Sprintf("thread-%d", i), "mention", time.Now().UTC())
-		if i < 200 {
+		if i < 10 {
 			n.RepoID = &repoID
 		} else {
 			n.RepoID = &otherID

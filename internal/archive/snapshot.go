@@ -134,7 +134,9 @@ func (s *Service) snapshot(ctx context.Context, opts SnapshotOptions, afterCover
 	if err != nil {
 		return result, err
 	}
-	if measurement.Records > snapshot.MaxRecords || measurement.TextBytes > snapshot.MaxBytes {
+	maxRecords := s.snapshotRecordLimit()
+	maxBytes := s.snapshotByteLimit()
+	if measurement.Records > maxRecords || measurement.TextBytes > int64(maxBytes) {
 		return snapshot.ArchiveSnapshot{}, snapshot.ErrTooLarge
 	}
 	items, err := db.LoadArchiveSnapshotItems(ctx, tx, repoIDs, start, end, opts.IssueScope == "open", opts.PullRequestScope == "recently_closed", result.ObservedAt)
@@ -148,7 +150,7 @@ func (s *Service) snapshot(ctx context.Context, opts SnapshotOptions, afterCover
 		repo := repos[row.RepoID]
 		bodyLimit := 8192
 		if opts.PullRequestScope == "recently_closed" && row.Kind == "pull_request" && row.BodyClass == 1 {
-			bodyLimit = snapshot.MaxBytes
+			bodyLimit = maxBytes
 		}
 		body, cut := snapshotText(row.Body, bodyLimit)
 		labels := []string{}
@@ -301,7 +303,7 @@ func (s *Service) snapshot(ctx context.Context, opts SnapshotOptions, afterCover
 		}
 		for _, row := range comments {
 			pull := &result.PullRequests[pullPositions[row.MergeRequestID]]
-			body, cut := snapshotText(row.Body, snapshot.MaxBytes)
+			body, cut := snapshotText(row.Body, maxBytes)
 			pull.Comments = append(pull.Comments, snapshot.SnapshotComment{ID: pull.ID + "/comment/" + url.QueryEscape(row.Key), Author: row.Author, AuthorAssociation: row.AuthorAssociation, Body: body, BodyTruncated: cut, URL: row.URL, CreatedAt: row.CreatedAt.UTC()})
 		}
 		for _, ref := range refs {
@@ -321,7 +323,7 @@ func (s *Service) snapshot(ctx context.Context, opts SnapshotOptions, afterCover
 	if err != nil {
 		return result, err
 	}
-	if len(encoded) > snapshot.MaxBytes {
+	if len(encoded) > maxBytes {
 		return snapshot.ArchiveSnapshot{}, snapshot.ErrTooLarge
 	}
 	if err := tx.Commit(); err != nil {

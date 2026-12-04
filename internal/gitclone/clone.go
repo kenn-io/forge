@@ -96,6 +96,9 @@ type Manager struct {
 	// ancestryVisitBudget overrides maxAncestryVisits when positive; tests
 	// use it to exercise the budget without building enormous histories.
 	ancestryVisitBudget int
+	// repoBrowserRefLimit overrides RepoBrowserRefLimit when positive; tests
+	// use it to exercise ref capping without creating hundreds of git refs.
+	repoBrowserRefLimit int
 	transportPolicyMu   sync.RWMutex
 	allowInsecureHTTP   map[string]struct{}
 	blockRemoteNetwork  bool

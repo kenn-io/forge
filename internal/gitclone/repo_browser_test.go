@@ -117,17 +117,18 @@ func TestRepoBrowserListRefsDisambiguatesBranchAndTag(t *testing.T) {
 func TestRepoBrowserListRefsCapsLargeRefSets(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
-	refs := make([]RepoBrowserRef, RepoBrowserRefLimit+1)
+	const limit = 5
+	refs := make([]RepoBrowserRef, limit+1)
 	for i := range refs {
 		refs[i] = RepoBrowserRef{Type: RepoBrowserRefBranch, Name: fmt.Sprintf("branch-%04d", i), SHA: fmt.Sprintf("%040d", i)}
 	}
 
-	capped, truncated := capRepoBrowserRefs(refs)
+	capped, truncated := capRepoBrowserRefs(refs, limit)
 
 	assert.True(truncated)
-	require.Len(capped, RepoBrowserRefLimit)
+	require.Len(capped, limit)
 	assert.Equal("branch-0000", capped[0].Name)
-	assert.Equal(fmt.Sprintf("branch-%04d", RepoBrowserRefLimit-1), capped[len(capped)-1].Name)
+	assert.Equal(fmt.Sprintf("branch-%04d", limit-1), capped[len(capped)-1].Name)
 }
 
 func TestEnsureRepoBrowserCloneDoesNotFetchTagsForExistingClone(t *testing.T) {
@@ -650,11 +651,14 @@ func TestListRepoBrowserRefsKeepsBranchesWhenTagsExceedLimit(t *testing.T) {
 	clonePath, err := mgr.repoBrowserClonePath(repo)
 	require.NoError(err)
 
-	// Add a second branch plus more than RepoBrowserRefLimit browser tags so
+	const refLimit = 6
+	mgr.SetRepoBrowserRefLimitForTesting(refLimit)
+
+	// Add a second branch plus more than refLimit browser tags so
 	// tags outnumber the shared cap.
 	var stdin strings.Builder
 	fmt.Fprintf(&stdin, "update refs/remotes/origin/release\x00%s\x00\x00", mainSHA)
-	for i := range RepoBrowserRefLimit + 5 {
+	for i := range refLimit + 5 {
 		fmt.Fprintf(&stdin, "update %sv%04d\x00%s\x00\x00", repoBrowserTagRefPrefix, i, mainSHA)
 	}
 	_, err = mgr.gitWithInput(t.Context(), clonePath, []byte(stdin.String()), "update-ref", "-z", "--stdin")
@@ -663,7 +667,7 @@ func TestListRepoBrowserRefsKeepsBranchesWhenTagsExceedLimit(t *testing.T) {
 	refs, defRef, truncated, err := mgr.ListRepoBrowserRefs(t.Context(), repo, "main")
 	require.NoError(err)
 	assert.True(truncated)
-	assert.Len(refs, RepoBrowserRefLimit)
+	assert.Len(refs, refLimit)
 	assert.Equal(RepoBrowserRef{Type: RepoBrowserRefBranch, Name: "main", SHA: mainSHA}, defRef)
 	assert.Contains(refs, RepoBrowserRef{Type: RepoBrowserRefBranch, Name: "main", SHA: mainSHA})
 	assert.Contains(refs, RepoBrowserRef{Type: RepoBrowserRefBranch, Name: "release", SHA: mainSHA})
@@ -680,7 +684,7 @@ func TestListRepoBrowserRefsKeepsBranchesWhenTagsExceedLimit(t *testing.T) {
 		}
 	}
 	assert.Equal(2, branchCount)
-	assert.Equal(RepoBrowserRefLimit-2, tagCount)
+	assert.Equal(refLimit-2, tagCount)
 }
 
 func TestEnsureRepoBrowserCloneUnshallowsShallowMainClone(t *testing.T) {
@@ -1119,21 +1123,22 @@ func TestRepoBrowserRefNamesResolveAsExactRefs(t *testing.T) {
 func TestRepoBrowserListTreeReaderStopsAtEntryLimit(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
+	const entryLimit = 5
 	var input strings.Builder
-	for i := range RepoBrowserTreeEntryLimit + 1 {
+	for i := range entryLimit + 1 {
 		_, err := fmt.Fprintf(&input, "100644 blob %040d %d\tfile-%05d.txt\x00", i, i, i)
 		require.NoError(err)
 	}
 	canceled := false
 
-	entries, truncated, err := readRepoBrowserTreeEntries(strings.NewReader(input.String()), func() {
+	entries, truncated, err := readRepoBrowserTreeEntries(strings.NewReader(input.String()), entryLimit, func() {
 		canceled = true
 	})
 
 	require.NoError(err)
 	assert.True(truncated)
 	assert.True(canceled)
-	assert.Len(entries, RepoBrowserTreeEntryLimit)
+	assert.Len(entries, entryLimit)
 }
 
 func TestRepoBrowserListTreeIncludesTrackedDotfiles(t *testing.T) {

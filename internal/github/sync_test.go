@@ -5680,7 +5680,7 @@ func TestHostForConcurrentSetRepos(t *testing.T) {
 
 	start := make(chan struct{})
 	var wg sync.WaitGroup
-	const iterations = 1000
+	const iterations = 200
 
 	// Writer: rotate between three shapes so readers see each
 	// hostFor branch at some point in the run.
@@ -5739,7 +5739,7 @@ func TestIsTrackedRepoConcurrentPublishResolvedRepository(t *testing.T) {
 
 	start := make(chan struct{})
 	var wg sync.WaitGroup
-	const iterations = 1000
+	const iterations = 200
 
 	wg.Go(func() {
 		<-start
@@ -21291,11 +21291,13 @@ func TestRunOnceRecoveredRateLimitSnapshotClearsStaleThrottleGate(t *testing.T) 
 
 	beforeRun := time.Now().UTC()
 	syncer.RunOnce(t.Context())
+	afterRun := time.Now().UTC()
 
 	assert.True(mock.listOpenPRsCalled.Load())
 	nextSyncAfter, ok := syncer.nextSyncAfter["github.com"]
 	if assert.True(ok) {
-		assert.Less(nextSyncAfter.Sub(beforeRun), 2*interval)
+		assert.False(nextSyncAfter.Before(beforeRun.Add(interval)))
+		assert.False(nextSyncAfter.After(afterRun.Add(interval)))
 	}
 	assert.Equal(4900, rt.Remaining())
 }

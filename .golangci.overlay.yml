@@ -43,6 +43,8 @@ linters:
     custom:
       kennlint:
         settings:
+          benchtest:
+            enabled: true
           # Schema CHECK constraints are an intentional SQLite invariant
           # (context/db-migrations.md). Historical migrations are immutable.
           disable: [sqlcheck]

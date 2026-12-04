@@ -216,3 +216,35 @@ func TestLocalEmbeddingsCachedResolution(t *testing.T) {
 	assert.Equal(t, "http://127.0.0.1:1234/v1", endpoint)
 	assert.Equal(t, 2, calls)
 }
+
+func TestLocalEmbeddingsSwitchFromSharedServer(t *testing.T) {
+	for _, yes := range []bool{false, true} {
+		t.Run(strconv.FormatBool(yes), func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+			require.NoError(t, embedlocal.RecordServer(embedlocal.Server{URL: "http://127.0.0.1:4600/v1", Model: "org-model", Dimensions: 768, Apps: []string{sharedServerApp}}))
+			path := filepath.Join(t.TempDir(), "config.toml")
+			deps := localEmbeddingDeps{endpoint: func(context.Context, embedlocal.Options) (string, error) { return "http://127.0.0.1:1234/v1", nil }}
+			var output bytes.Buffer
+			cmd := newEmbeddingsCommand(strings.NewReader(""), &bytes.Buffer{}, &output, deps)
+			args := []string{"local", "--config", path}
+			if yes {
+				args = append(args, "--yes")
+			}
+			cmd.SetArgs(args)
+			err := cmd.ExecuteContext(t.Context())
+			assert.Contains(t, output.String(), "will rebuild the semantic index")
+			if !yes {
+				require.ErrorContains(t, err, "non-interactive setup requires --yes")
+				assert.NoFileExists(t, path)
+				return
+			}
+			require.NoError(t, err)
+			cfg, err := config.Load(path)
+			require.NoError(t, err)
+			assert.Equal(t, "builtin", cfg.LocalEmbeddings)
+			assert.Equal(t, config.DefaultLocalEmbeddingRecipe(), cfg.Embeddings)
+		})
+	}
+}

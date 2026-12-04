@@ -59,6 +59,11 @@ func newEmbeddingsCommand(stdin io.Reader, stdout, stderr io.Writer, deps localE
 		recipe := cfg.Embeddings
 		local := cfg.LocalEmbeddings
 		rebuild := switching && !config.LocalEmbeddingCompatible(recipe)
+		if !recipe.Enabled() {
+			if named, listed, _ := embedlocal.ServerFor(sharedServerApp); listed {
+				switching, rebuild = true, !config.LocalEmbeddingCompatible(sharedServerRecipe(named))
+			}
+		}
 		if rebuild || !cfg.Embeddings.Enabled() {
 			recipe = config.DefaultLocalEmbeddingRecipe()
 		}

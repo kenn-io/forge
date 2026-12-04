@@ -359,15 +359,6 @@ type DiffReviewPublishPartialError struct {
 	PublishedCommentIDs []int64
 }
 
-// DiffReviewPublishUnknownError means the provider may have saved an unconfirmed write.
-type DiffReviewPublishUnknownError struct {
-	Err error
-}
-
-func (e *DiffReviewPublishUnknownError) Error() string { return e.Err.Error() }
-
-func (e *DiffReviewPublishUnknownError) Unwrap() error { return e.Err }
-
 func (e *DiffReviewPublishPartialError) Error() string {
 	if e == nil || e.Err == nil {
 		return "diff review partially published"

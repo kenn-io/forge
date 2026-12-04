@@ -612,21 +612,13 @@ func (s *Handler) publishDiffReviewDraft(
 				}
 			}
 			ingestErr := s.tryIngestPublishedReviewThreads(ctx, repo.Repo, *mr)
-			_, unknown := errors.AsType[*platform.DiffReviewPublishUnknownError](partialErr)
-			if errors.Is(partialErr, platform.ErrStaleState) || unknown || ingestErr != nil {
+			if errors.Is(partialErr, platform.ErrStaleState) || ingestErr != nil {
 				s.syncAfterReviewDraftPublish(repo.Repo, input.Number)
-			}
-			if unknown {
-				return nil, httpapi.MutationOutcomeUnknown(partialPublishOutcomeUnknownDetail, string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo))
 			}
 			if mapped := diffReviewPartialPublishProblem(partialErr, repo.Repo); mapped != nil {
 				return nil, mapped
 			}
 			return &actionStatusOutput{Body: ActionStatusBody{Status: "partially_published"}}, nil
-		}
-		if _, ok := errors.AsType[*platform.DiffReviewPublishUnknownError](err); ok {
-			s.syncAfterProviderMutation(repo.Repo, input.Number, "review_draft_publish", nil)
-			return nil, httpapi.ProviderMutationProblem(err, string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo))
 		}
 		if errors.Is(err, platform.ErrStaleState) {
 			s.syncAfterReviewDraftPublish(repo.Repo, input.Number)
@@ -646,9 +638,6 @@ func (s *Handler) publishDiffReviewDraft(
 	}
 	return &actionStatusOutput{Body: ActionStatusBody{Status: "published"}}, nil
 }
-
-const partialPublishOutcomeUnknownDetail = "This review was partially posted, and the last write may also have succeeded. " +
-	"Check the thread and remove any already-posted summary or comments from the draft before publishing again."
 
 func (s *Handler) tryIngestPublishedReviewThreads(
 	ctx context.Context,

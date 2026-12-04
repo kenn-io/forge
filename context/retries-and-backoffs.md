@@ -20,9 +20,8 @@ GitLab 429 responses pause background requests and repository discovery, never u
 
 - Transient retry goes through `internal/retry`, only for idempotent operations,
   and only for errors the caller's classifier marks transient (`internal/retry/retry.go`).
-- GitLab POSTs are never resent after a 5xx, because GitLab may have saved them; reads still retry.
-  Publishing a draft note is a PUT with the same risk, so it retries only a 429 or a failed dial
-  (`platform/gitlab/diff_review.go::retryDraftPublish`).
+- GitLab POSTs are never resent after a 5xx or a lost reply, because GitLab may have saved them; reads still retry.
+  If creating or publishing a draft note ends unconfirmed, GitLab may hold an unpublished draft Forge cannot identify; remove it in GitLab before retrying.
 - Never stack transient retry on paths that already retry, such as the
   `internal/github` REST client.
 - Frontend idempotent reads use `retryIdempotentRead`; never add custom retry loops.

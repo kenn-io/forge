@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
-	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -39,16 +37,40 @@ func (c *Client) PublishDiffReviewDraft(
 			gitlab.WithContext(ctx),
 		)
 		if err != nil {
-			return gitlabPublishFailure(submittedAt, false, nil, gitLabMayHaveSaved(err), c.discardDraftNotes(ctx, pid, int64(number), createdDraftIDs, c.mapGitLabError("create_draft_note", err)))
+			if cleanupErr := c.deleteDraftNotes(ctx, pid, int64(number), createdDraftIDs); cleanupErr != nil {
+				return nil, fmt.Errorf("%w; cleanup failed: %w", c.mapGitLabError("create_draft_note", err), cleanupErr)
+			}
+			return nil, c.mapGitLabError("create_draft_note", err)
 		}
 		if draftNote != nil && draftNote.ID > 0 {
 			createdDraftIDs = append(createdDraftIDs, draftNote.ID)
 		}
 	}
-	publishedAny := false
+	publishedAnyDraft := false
+	for i, draftID := range createdDraftIDs {
+		if _, err := c.api.DraftNotes.PublishDraftNote(pid, int64(number), draftID, gitlab.WithContext(ctx)); err != nil {
+			if publishedAnyDraft {
+				mappedErr := c.mapGitLabError("publish_draft_note", err)
+				if cleanupErr := c.deleteDraftNotes(ctx, pid, int64(number), createdDraftIDs[i:]); cleanupErr != nil {
+					mappedErr = fmt.Errorf("%w; cleanup failed: %w", mappedErr, cleanupErr)
+				}
+				return &platform.PublishedDiffReview{SubmittedAt: submittedAt}, &platform.DiffReviewPublishPartialError{
+					Err:                 mappedErr,
+					PublishedCommentIDs: publishedCommentIDs,
+				}
+			}
+			if cleanupErr := c.deleteDraftNotes(ctx, pid, int64(number), createdDraftIDs); cleanupErr != nil {
+				return nil, fmt.Errorf("%w; cleanup failed: %w", c.mapGitLabError("publish_draft_note", err), cleanupErr)
+			}
+			return nil, c.mapGitLabError("publish_draft_note", err)
+		}
+		publishedAnyDraft = true
+		if i < len(input.Comments) && input.Comments[i].ID > 0 {
+			publishedCommentIDs = append(publishedCommentIDs, input.Comments[i].ID)
+		}
+	}
+	publishedAny := publishedAnyDraft
 	publishedSummary := false
-	// Post the summary before any draft goes public: if it fails, nothing is
-	// published and the caller keeps the whole review.
 	if body := strings.TrimSpace(input.Body); body != "" {
 		if _, _, err := c.api.Notes.CreateMergeRequestNote(
 			pid,
@@ -56,24 +78,15 @@ func (c *Client) PublishDiffReviewDraft(
 			&gitlab.CreateMergeRequestNoteOptions{Body: &body},
 			gitlab.WithContext(ctx),
 		); err != nil {
-			return gitlabPublishFailure(submittedAt, false, nil, gitLabMayHaveSaved(err), c.discardDraftNotes(ctx, pid, int64(number), createdDraftIDs, c.mapGitLabError("create_merge_request_note", err)))
+			return gitlabPublishFailure(submittedAt, publishedAny, publishedCommentIDs, c.mapGitLabError("create_merge_request_note", err))
 		}
 		publishedAny = true
 		publishedSummary = true
 	}
-	for i, draftID := range createdDraftIDs {
-		if _, err := c.api.DraftNotes.PublishDraftNote(pid, int64(number), draftID, gitlab.WithContext(ctx), gitlab.WithRequestRetry(retryDraftPublish)); err != nil {
-			return gitlabPublishFailure(submittedAt, publishedAny, publishedCommentIDs, gitLabMayHaveSaved(err), c.discardDraftNotes(ctx, pid, int64(number), createdDraftIDs[i:], c.mapGitLabError("publish_draft_note", err)))
-		}
-		publishedAny = true
-		if i < len(input.Comments) && input.Comments[i].ID > 0 {
-			publishedCommentIDs = append(publishedCommentIDs, input.Comments[i].ID)
-		}
-	}
 	if input.Action == platform.ReviewActionApprove {
 		sha := reviewHeadSHA(input)
 		if sha == "" {
-			return gitlabPublishFailure(submittedAt, publishedAny, publishedCommentIDs, false, errors.New("approve_merge_request: missing review head sha"))
+			return gitlabPublishFailure(submittedAt, publishedAny, publishedCommentIDs, errors.New("approve_merge_request: missing review head sha"))
 		}
 		_, _, err := c.api.MergeRequestApprovals.ApproveMergeRequest(
 			pid,
@@ -89,7 +102,7 @@ func (c *Client) PublishDiffReviewDraft(
 					platformErr.Hint = "the review summary was already posted; retrying will repeat it"
 				}
 			}
-			return gitlabPublishFailure(submittedAt, publishedAny, publishedCommentIDs, gitLabMayHaveSaved(err), mappedErr)
+			return gitlabPublishFailure(submittedAt, publishedAny, publishedCommentIDs, mappedErr)
 		}
 	}
 	return &platform.PublishedDiffReview{SubmittedAt: submittedAt}, nil
@@ -99,12 +112,8 @@ func gitlabPublishFailure(
 	submittedAt time.Time,
 	publishedAny bool,
 	publishedCommentIDs []int64,
-	mayHaveSaved bool,
 	err error,
 ) (*platform.PublishedDiffReview, error) {
-	if mayHaveSaved {
-		err = &platform.DiffReviewPublishUnknownError{Err: err}
-	}
 	if publishedAny {
 		return &platform.PublishedDiffReview{SubmittedAt: submittedAt}, &platform.DiffReviewPublishPartialError{
 			Err:                 err,
@@ -112,34 +121,6 @@ func gitlabPublishFailure(
 		}
 	}
 	return nil, err
-}
-
-// Publishing a draft uses PUT but may create a note before a 5xx response.
-func retryDraftPublish(_ context.Context, resp *http.Response, err error) (bool, error) {
-	return isDialError(err) || resp != nil && resp.StatusCode == http.StatusTooManyRequests, nil
-}
-
-// isDialError reports a failure to connect, so no request was sent.
-func isDialError(err error) bool {
-	opErr, ok := errors.AsType[*net.OpError](err)
-	return ok && opErr.Op == "dial"
-}
-
-// gitLabMayHaveSaved reports whether a failed write could still have been saved:
-// GitLab neither refused it with a 4xx nor was unreachable.
-func gitLabMayHaveSaved(err error) bool {
-	if gitlabErr, ok := errors.AsType[*gitlab.ErrorResponse](err); ok {
-		return gitlabErr.StatusCode >= http.StatusInternalServerError
-	}
-	return !errors.Is(err, gitlab.ErrNotFound) && !isDialError(err)
-}
-
-// discardDraftNotes removes unpublished drafts after err and adds any cleanup failure to it.
-func (c *Client) discardDraftNotes(ctx context.Context, pid any, number int64, draftIDs []int64, err error) error {
-	if cleanupErr := c.deleteDraftNotes(ctx, pid, number, draftIDs); cleanupErr != nil {
-		return fmt.Errorf("%w; cleanup failed: %w", err, cleanupErr)
-	}
-	return err
 }
 
 func (c *Client) deleteDraftNotes(ctx context.Context, pid any, number int64, draftIDs []int64) error {

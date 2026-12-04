@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -576,6 +579,46 @@ func TestClientRetriesReadsButNotPostsAfterServerError(t *testing.T) {
 	_, err = client.GetRepository(t.Context(), projectRef())
 	require.NoError(err)
 	require.EqualValues(2, gets.Load())
+}
+
+func TestClientDoesNotRetryPostAfterLostReply(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		temporary bool
+	}{
+		{name: "connection closed"},
+		{name: "temporary read error", temporary: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var posts atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				posts.Add(1)
+				if !tc.temporary {
+					conn, _, err := w.(http.Hijacker).Hijack()
+					if err == nil {
+						_ = conn.Close()
+					}
+					return
+				}
+				writeJSON(w, `{"id": 1, "body": "hello"}`)
+			}))
+			defer server.Close()
+			transport := platform.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				resp, err := http.DefaultTransport.RoundTrip(r)
+				if tc.temporary && err == nil {
+					_ = resp.Body.Close()
+					return nil, &net.OpError{Op: "read", Net: "tcp", Err: syscall.EAGAIN}
+				}
+				return resp, err
+			})
+			client, err := NewClient("gitlab.example.com", testTokenSource("token"), WithBaseURLForTesting(server.URL+"/api/v4"), WithTransport(transport))
+			require.NoError(t, err)
+			_, err = client.CreateMergeRequestComment(t.Context(), projectRef(), 7, "hello")
+			require.Error(t, err)
+			require.EqualValues(t, 1, posts.Load())
+		})
+	}
 }
 
 func TestClientReadsTokenSourceForEachRequest(t *testing.T) {

@@ -20,7 +20,6 @@ import {
   invokeMutationFailure,
   ProviderMutations,
   providerMutationFailureMessage,
-  providerMutationProblem,
   type MutationCallbacks,
   type ProviderMutationError,
 } from "./ordered-mutations.js";
@@ -606,15 +605,15 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
           showFlash("Review was published, but the latest draft could not be refreshed.", { tone: "danger" });
           return;
         }
-        const current = isCurrent();
         const message = providerMutationFailureMessage(failure, "failed to publish review draft");
-        if (current && failure._tag === "MutationNeedsReview") {
-          storeError = failure.problem.detail ?? failure.problem.title ?? message;
-        } else if (current && callbacks.onFailure === undefined) {
-          showFlash(message, { tone: "danger" });
+        if (isCurrent()) {
+          if (failure._tag === "MutationNeedsReview") {
+            storeError = failure.problem.detail ?? failure.problem.title ?? message;
+          } else if (callbacks.onFailure === undefined) {
+            showFlash(message, { tone: "danger" });
+          }
         }
         invokeMutationFailure(callbacks.onFailure, message);
-        if (current && providerMutationProblem(failure)?.code === "mutationOutcomeUnknown") loadDraft();
       },
     });
   }

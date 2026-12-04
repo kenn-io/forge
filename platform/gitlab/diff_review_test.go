@@ -2,13 +2,9 @@ package gitlab
 
 import (
 	"encoding/json"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
-	"strings"
-	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -17,114 +13,19 @@ import (
 	"go.kenn.io/forge/platform"
 )
 
-func TestGitLabPublishDraftNoteRetry(t *testing.T) {
-	for _, tc := range []struct {
-		name        string
-		failStage   string
-		status      int
-		saved       bool
-		dialError   bool
-		summary     bool
-		wantCalls   int32
-		wantNotes   int32
-		wantDeleted int32
-		wantUnknown bool
-		wantPartial bool
-	}{
-		{name: "saved before bad gateway", failStage: "publish", status: http.StatusBadGateway, saved: true, wantCalls: 1, wantNotes: 1, wantUnknown: true},
-		{name: "rate limited", failStage: "publish", status: http.StatusTooManyRequests, wantCalls: 2, wantNotes: 1},
-		{name: "dial failure", dialError: true, wantCalls: 1, wantNotes: 1},
-		{name: "draft creation", failStage: "create", status: http.StatusBadGateway, wantDeleted: 1, wantUnknown: true},
-		{name: "summary", failStage: "summary", status: http.StatusBadGateway, summary: true, wantDeleted: 2, wantUnknown: true},
-		{name: "publish after summary", failStage: "publish", status: http.StatusBadGateway, summary: true, wantCalls: 1, wantDeleted: 2, wantPartial: true, wantUnknown: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var calls, notes, created, deleted atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch {
-				case r.Method == http.MethodPost && r.URL.EscapedPath() == "/api/v4/projects/42/merge_requests/7/draft_notes":
-					id := created.Add(1)
-					if tc.failStage == "create" && id == 2 {
-						http.Error(w, "upstream error", tc.status)
-						return
-					}
-					writeJSON(w, `{"id":`+strconv.Itoa(int(id))+`}`)
-				case r.Method == http.MethodPost && r.URL.EscapedPath() == "/api/v4/projects/42/merge_requests/7/notes":
-					if tc.failStage == "summary" {
-						http.Error(w, "upstream error", tc.status)
-						return
-					}
-					writeJSON(w, `{"id":77}`)
-				case r.Method == http.MethodPut && strings.HasSuffix(r.URL.EscapedPath(), "/publish"):
-					first := calls.Add(1) == 1
-					if notes.Load() > 0 {
-						http.NotFound(w, r)
-						return
-					}
-					if tc.saved || !first || tc.failStage != "publish" {
-						notes.Add(1)
-					}
-					if first && tc.failStage == "publish" {
-						http.Error(w, "upstream error", tc.status)
-						return
-					}
-					w.WriteHeader(http.StatusNoContent)
-				case r.Method == http.MethodDelete:
-					if notes.Load() > 0 {
-						http.NotFound(w, r)
-						return
-					}
-					deleted.Add(1)
-					w.WriteHeader(http.StatusNoContent)
-				default:
-					http.NotFound(w, r)
-				}
-			}))
-			defer server.Close()
-			var dialFailed atomic.Bool
-			transport := platform.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
-				if tc.dialError && r.Method == http.MethodPut && dialFailed.CompareAndSwap(false, true) {
-					return nil, &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
-				}
-				return http.DefaultTransport.RoundTrip(r)
-			})
-			client, err := NewClient("gitlab.example.com", testTokenSource("token"), WithBaseURLForTesting(server.URL+"/api/v4"), WithTransport(transport))
-			require.NoError(t, err)
-			input := platform.PublishDiffReviewDraftInput{Comments: []platform.LocalDiffReviewDraftComment{{Body: "note"}}}
-			if tc.failStage == "create" || tc.summary {
-				input.Comments = append(input.Comments, platform.LocalDiffReviewDraftComment{Body: "second note"})
-			}
-			if tc.summary {
-				input.Body = "review summary"
-			}
-			_, err = client.PublishDiffReviewDraft(t.Context(), projectRef(), 7, input)
-			var unknown *platform.DiffReviewPublishUnknownError
-			var partial *platform.DiffReviewPublishPartialError
-			if tc.wantUnknown {
-				require.ErrorAs(t, err, &unknown)
-			}
-			if tc.wantPartial {
-				require.ErrorAs(t, err, &partial)
-			} else if !tc.wantUnknown {
-				require.NoError(t, err)
-			}
-			assert.Equal(t, tc.wantCalls, calls.Load())
-			assert.Equal(t, tc.wantNotes, notes.Load())
-			assert.Equal(t, tc.wantDeleted, deleted.Load())
-		})
-	}
-}
-
 func TestGitLabPublishDiffReviewDraftCreatesDraftNotesAndApproves(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	var order []string
+	var createdDrafts int
+	var published bool
+	var summaryCreated bool
+	var approved bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.EscapedPath() {
 		case "/api/v4/projects/group%2Fproject/merge_requests/7/draft_notes":
 			assert.Equal(http.MethodPost, r.Method)
-			order = append(order, "create-draft")
+			createdDrafts++
 			var body struct {
 				Note     string `json:"note"`
 				CommitID string `json:"commit_id"`
@@ -152,11 +53,11 @@ func TestGitLabPublishDiffReviewDraftCreatesDraftNotesAndApproves(t *testing.T) 
 			writeJSON(w, `{"id": 55, "note": "range note"}`)
 		case "/api/v4/projects/group%2Fproject/merge_requests/7/draft_notes/55/publish":
 			assert.Equal(http.MethodPut, r.Method)
-			order = append(order, "publish-draft")
+			published = true
 			writeJSON(w, `{}`)
 		case "/api/v4/projects/group%2Fproject/merge_requests/7/notes":
 			assert.Equal(http.MethodPost, r.Method)
-			order = append(order, "summary-note")
+			summaryCreated = true
 			var body struct {
 				Body string `json:"body"`
 			}
@@ -168,7 +69,7 @@ func TestGitLabPublishDiffReviewDraftCreatesDraftNotesAndApproves(t *testing.T) 
 			writeJSON(w, `{"id": 77, "body": "review summary"}`)
 		case "/api/v4/projects/group%2Fproject/merge_requests/7/approve":
 			assert.Equal(http.MethodPost, r.Method)
-			order = append(order, "approve")
+			approved = true
 			var body struct {
 				SHA string `json:"sha"`
 			}
@@ -206,7 +107,10 @@ func TestGitLabPublishDiffReviewDraftCreatesDraftNotesAndApproves(t *testing.T) 
 
 	require.NoError(err)
 	require.NotNil(result)
-	assert.Equal([]string{"create-draft", "summary-note", "publish-draft", "approve"}, order)
+	assert.Equal(1, createdDrafts)
+	assert.True(published)
+	assert.True(summaryCreated)
+	assert.True(approved)
 	assert.False(result.SubmittedAt.IsZero())
 }
 

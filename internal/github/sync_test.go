@@ -6949,17 +6949,31 @@ func TestRunWorkerSkipsNewBackgroundPause(t *testing.T) {
 
 type quotaExhaustingProvider struct {
 	*syncTestReadProvider
-	tracker *RateTracker
-	entered atomic.Int32
-	release chan struct{}
+	tracker    *RateTracker
+	entered    atomic.Int32
+	release    chan struct{}
+	resetless  bool
+	resetAfter time.Duration
 }
 
 var _ platform.MergeRequestReader = (*quotaExhaustingProvider)(nil)
 
 func (p *quotaExhaustingProvider) ListOpenMergeRequests(ctx context.Context, _ platform.RepoRef) ([]platform.MergeRequest, error) {
-	if p.entered.Add(1) == 4 {
-		p.tracker.UpdateFromRate(Rate{Limit: 5000, Remaining: 0, Reset: time.Now().Add(time.Hour)})
+	count := p.entered.Add(1)
+	if count == 4 {
+		resetAfter := p.resetAfter
+		if resetAfter == 0 {
+			resetAfter = time.Hour
+		}
+		reset := time.Now().Add(resetAfter)
+		if p.resetless {
+			reset = time.Time{}
+		}
+		p.tracker.UpdateFromRate(Rate{Limit: 5000, Remaining: 0, Reset: reset})
 		close(p.release)
+	}
+	if count > 4 && p.resetless {
+		p.tracker.UpdateFromRate(Rate{Limit: 5000, Remaining: 5000})
 	}
 	select {
 	case <-p.release:
@@ -6999,7 +7013,60 @@ func TestRunOnceLongQuotaWaitDoesNotStarveOtherHosts(t *testing.T) {
 	assert.Equal(t, "skipped: rate limit throttled", results[5].Error)
 	assert.Empty(t, results[6].Error)
 	assert.Positive(t, healthy.listCalls.Load())
-	assert.Empty(t, syncer.nextSyncAfter[bucket])
+	assert.WithinDuration(t, time.Now().Add(8*time.Minute), syncer.nextSyncAfter[bucket], time.Second)
+}
+
+func TestRunOnceResetlessQuotaRecovers(t *testing.T) {
+	d := openTestDB(t)
+	synctest.Test(t, func(t *testing.T) {
+		bucket := RateBucketKey("gitlab", "limited.example.com", "host")
+		tracker := NewPlatformRateTracker(d, "gitlab", "limited.example.com", "host", "rest")
+		tracker.UpdateFromRate(Rate{Limit: 5000, Remaining: 5000})
+		limited := &quotaExhaustingProvider{
+			syncTestReadProvider: &syncTestReadProvider{kind: platform.KindGitLab, host: "limited.example.com"},
+			tracker:              tracker, release: make(chan struct{}), resetless: true,
+		}
+		var repos []RepoRef
+		for i := range 6 {
+			repos = append(repos, RepoRef{Platform: platform.KindGitLab, Owner: "a", Name: fmt.Sprintf("repo-%d", i), PlatformHost: "limited.example.com"})
+		}
+		registry, err := platform.NewRegistry(limited)
+		require.NoError(t, err)
+		syncer := NewSyncerWithRegistry(registry, d, nil, repos, time.Minute, map[string]*RateTracker{bucket: tracker}, nil)
+		syncer.SetParallelism(4)
+		syncer.RunOnce(t.Context())
+		assert.Equal(t, int32(6), limited.entered.Load())
+		assert.Equal(t, 5000, tracker.Remaining())
+	})
+}
+
+func TestRunOnceLongWaitPreservesThrottleCadence(t *testing.T) {
+	d := openTestDB(t)
+	synctest.Test(t, func(t *testing.T) {
+		bucket := RateBucketKey("gitlab", "limited.example.com", "host")
+		tracker := NewPlatformRateTracker(d, "gitlab", "limited.example.com", "host", "rest")
+		tracker.UpdateFromRate(Rate{Limit: 5000, Remaining: 5000})
+		limited := &quotaExhaustingProvider{
+			syncTestReadProvider: &syncTestReadProvider{kind: platform.KindGitLab, host: "limited.example.com"},
+			tracker:              tracker, release: make(chan struct{}), resetAfter: 6 * time.Second,
+		}
+		var repos []RepoRef
+		for i := range 6 {
+			repos = append(repos, RepoRef{Platform: platform.KindGitLab, Owner: "a", Name: fmt.Sprintf("repo-%d", i), PlatformHost: "limited.example.com"})
+		}
+		registry, err := platform.NewRegistry(limited)
+		require.NoError(t, err)
+		syncer := NewSyncerWithRegistry(registry, d, nil, repos, time.Minute, map[string]*RateTracker{bucket: tracker}, nil)
+		syncer.SetParallelism(4)
+		syncer.RunOnce(t.Context())
+		require.Equal(t, int32(4), limited.entered.Load())
+		time.Sleep(time.Minute)
+		syncer.RunOnce(t.Context())
+		assert.Equal(t, int32(4), limited.entered.Load())
+		time.Sleep(7 * time.Minute)
+		syncer.RunOnce(t.Context())
+		assert.Equal(t, int32(10), limited.entered.Load())
+	})
 }
 
 func (c *trackingClient) ListOpenPullRequests(

@@ -193,6 +193,9 @@ type runState struct {
 	// workers had already stopped using. Written by every worker, so it is a
 	// sync.Map rather than the plain eligibility map.
 	exhausted *sync.Map
+	// longWait excludes workers' long-wait skips from follow-on drains without
+	// excluding the bucket from its normal sync cadence.
+	longWait *sync.Map
 }
 
 // repoWork pairs a repo with its index in the configured repo list
@@ -282,16 +285,20 @@ func (s *Syncer) runWorker(
 		exhausted := s.backgroundReserveExhausted(repo, QuotaResourceREST, false)
 		var backoff bool
 		var wait time.Duration
+		var deadline bool
 		if rt := s.hosts().rateTrackers[bucket]; rt != nil {
-			backoff, wait = rt.ShouldBackoff()
+			backoff, wait, deadline = rt.BackoffWithDeadline()
 		}
-		longWait := backoff && wait > maxWorkerRateWait
+		longWait := backoff && deadline && wait > maxWorkerRateWait
 		if exhausted || longWait || s.backgroundPaused(ctx, repo, bucket) {
 			state.results[item.index].Error = "skipped: rate limit throttled"
 			// A pause skips only this repository: a user-refreshed one may share
 			// the bucket, and revokeExhaustedBuckets rechecks the pause.
-			if (exhausted || longWait) && state.exhausted != nil {
+			if exhausted && state.exhausted != nil {
 				state.exhausted.Store(bucket, struct{}{})
+			}
+			if longWait && state.longWait != nil {
+				state.longWait.Store(bucket, struct{}{})
 			}
 			done := state.completed.Add(1)
 			s.publishMonotonicProgress(state, done)
@@ -724,6 +731,7 @@ func (s *Syncer) runOnceWithSlot(
 		results:                 results,
 		repoHooks:               &repoHooks,
 		exhausted:               &sync.Map{},
+		longWait:                &sync.Map{},
 	}
 	for range workers {
 		wg.Go(func() {
@@ -793,6 +801,11 @@ dispatch:
 	}
 	close(work)
 	wg.Wait()
+	drainEligibleBuckets := maps.Clone(eligibleBuckets)
+	state.longWait.Range(func(key, _ any) bool {
+		drainEligibleBuckets[key.(string)] = false
+		return true
+	})
 
 	// Detail drain: fetch full details for highest-priority items
 	// within the per-host budget. Runs after index scan completes.
@@ -803,7 +816,8 @@ dispatch:
 		// repository on a credential can spend the headroom with no later
 		// repository left to observe it.
 		s.revokeExhaustedBuckets(ctx, eligibleBuckets, state, activeRepos)
-		s.drainDetailQueue(ctx, eligibleBuckets, activeRepos)
+		s.revokeExhaustedBuckets(ctx, drainEligibleBuckets, state, activeRepos)
+		s.drainDetailQueue(ctx, drainEligibleBuckets, activeRepos)
 	}
 
 	if !canceled.Load() && ctx.Err() == nil {
@@ -811,7 +825,8 @@ dispatch:
 		// before the comment drain rather than reusing a map the drain that
 		// just ran may have invalidated.
 		s.revokeExhaustedBuckets(ctx, eligibleBuckets, state, activeRepos)
-		s.drainPendingCommentSyncs(ctx, eligibleBuckets)
+		s.revokeExhaustedBuckets(ctx, drainEligibleBuckets, state, activeRepos)
+		s.drainPendingCommentSyncs(ctx, drainEligibleBuckets)
 	}
 	if !canceled.Load() && ctx.Err() == nil {
 		s.recordDrainTimeouts(ctx, state, results)

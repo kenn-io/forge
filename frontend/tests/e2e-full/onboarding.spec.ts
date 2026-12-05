@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { createGitTestRepository } from "../../../scripts/test-git-fixture.mjs";
 import os from "node:os";
 import path from "node:path";
@@ -151,7 +151,7 @@ for (const recovery of [false, true])
       const response = await page.request.get(`${server.info.base_url}/api/v1/projects`);
       const body = (await response.json()) as { projects: { local_path: string }[] };
       expect(body.projects).toHaveLength(1);
-      expect(body.projects[0]?.local_path).toBe(repo.root);
+      expect(body.projects[0]?.local_path).toBe(realpathSync(repo.root));
     } finally {
       await server?.stop();
       if (previousHome === undefined) delete process.env.HOME;

@@ -37,7 +37,10 @@ func TestNormalizeGitRemote(t *testing.T) {
 	assert.Equal(t, "github.com/org/repo", normalizeGitRemote("https://github.com/Org/Repo.git"))
 	assert.Equal(t, "github.com/org/repo", normalizeGitRemote("git@github.com:org/repo.git"))
 	assert.Equal(t, "github.com/org/repo", normalizeGitRemote("ssh://git@github.com/org/repo"))
-	// A port is part of the server's identity in every form.
+	// As in T3 Code, trailing slashes and ".git" in any case go.
+	assert.Equal(t, "github.com/org/repo", normalizeGitRemote("https://github.com/org/repo.git/"))
+	assert.Equal(t, "github.com/org/repo", normalizeGitRemote("https://github.com/org/repo.GIT"))
+	// The configured remote keeps its port in every form.
 	for _, form := range []string{
 		"https://git.example.com:8443/Org/Repo.git",
 		"ssh://git@git.example.com:8443/org/repo",
@@ -97,7 +100,7 @@ func newFakeT3(t *testing.T) *fakeT3 {
 	f.echoThread.Store("")
 	f.forceStopOutcome.Store("killed")
 	f.providers = []map[string]any{{
-		"instanceId": "codex", "enabled": true, "status": "ready",
+		"instanceId": "codex", "driver": "codex", "enabled": true, "status": "ready",
 		"models": []map[string]any{{"slug": "gpt-default", "isDefault": true}},
 	}}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
@@ -387,6 +390,58 @@ func TestLaunchThreadMatchesProjectOnTheSameGitHost(t *testing.T) {
 	assert.Equal(t, worktreeDir, created["workspaceRoot"])
 }
 
+// With no default model, T3 Code v0.1.13's composer takes the first provider
+// group before any other, and never a provider in error.
+func TestLaunchWithoutADefaultModelPicksTheProviderT3CodeWould(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	worktreeDir := t.TempDir()
+	provider := func(id, status string) map[string]any {
+		return map[string]any{
+			"instanceId": id, "driver": id, "enabled": true, "status": status,
+			"models": []map[string]any{{"slug": id + "-model", "isDefault": true}},
+		}
+	}
+	for name, tc := range map[string]struct {
+		providers []map[string]any
+		want      string
+	}{
+		"a first group with a warning beats a later ready provider": {
+			[]map[string]any{provider("codex", "warning"), provider("claudeAgent", "ready")}, "codex-model",
+		},
+		"a provider in error is never picked": {
+			[]map[string]any{provider("codex", "error")}, "",
+		},
+		"an unavailable first group falls through to the next": {
+			[]map[string]any{func() map[string]any {
+				p := provider("codex", "ready")
+				p["availability"] = "unavailable"
+				return p
+			}(), provider("claudeAgent", "warning")}, "claudeAgent-model",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fake := newFakeT3(t)
+			fake.projects = []map[string]any{{"id": "proj-1", "title": "demo", "workspaceRoot": worktreeDir}}
+			fake.providers = tc.providers
+			var pid, pairCalls atomic.Int32
+			pid.Store(100)
+			_, err := launch(ctx, fake.client(t, &pid, &pairCalls), "thread-1", LaunchThreadRequest{WorktreePath: worktreeDir})
+			if tc.want == "" {
+				require.Error(t, err)
+				assert.Empty(t, fake.calls("orchestration.launchThread"))
+				return
+			}
+			require.NoError(t, err)
+			launches := fake.calls("orchestration.launchThread")
+			require.Len(t, launches, 1)
+			selection, _ := launches[0]["modelSelection"].(map[string]any)
+			assert.Equal(t, tc.want, selection["model"])
+		})
+	}
+}
+
 // T3 Code v0.1.13 keys a repository by host and path without a port
 // (parseGitRemoteRepository), so Forge joins the project T3 Code itself
 // would give the worktree.
@@ -396,6 +451,9 @@ func TestLaunchMatchesProjectByT3RepositoryIdentity(t *testing.T) {
 	identity := func(key, remote string) map[string]any {
 		return map[string]any{"canonicalKey": key, "locator": map[string]any{"source": "git-remote", "remoteName": "origin", "remoteUrl": remote}}
 	}
+	// T3 Code keys a fork by its upstream remote and records its origin.
+	forkIdentity := identity("github.com/acme/widgets", "git@github.com:acme/widgets.git")
+	forkIdentity["origin"] = map[string]any{"canonicalKey": "github.com/someone/widgets", "remoteUrl": "git@github.com:someone/widgets.git"}
 	for name, tc := range map[string]struct {
 		origin   string
 		identity map[string]any
@@ -421,6 +479,12 @@ func TestLaunchMatchesProjectByT3RepositoryIdentity(t *testing.T) {
 		},
 		"another host": {
 			"https://git.example.com/acme/widgets.git", identity("gitlab.example.com/acme/widgets", "https://gitlab.example.com/acme/widgets.git"), false,
+		},
+		"a fork's origin, not its upstream, names the project": {
+			"git@github.com:someone/widgets.git", forkIdentity, true,
+		},
+		"the upstream does not claim a fork's project": {
+			"git@github.com:acme/widgets.git", forkIdentity, false,
 		},
 		"a locator without a key must match exactly": {
 			"https://git.example.com:3000/acme/widgets.git",
@@ -555,8 +619,8 @@ func TestLaunchUsesTheModelT3CodeWouldPick(t *testing.T) {
 		"an override for a provider the project disabled is skipped": {plainProject, map[string]any{
 			"defaultModelSelection": model("codex", "global"),
 			"projectSettingsOverrides": override(map[string]any{
-				"defaultModelSelection": model("claude", "project"),
-				"providerInstances":     map[string]any{"claude": map[string]any{"enabled": false}},
+				"defaultModelSelection": model("claudeAgent", "project"),
+				"providerInstances":     map[string]any{"claudeAgent": map[string]any{"enabled": false}},
 			}),
 		}, "global"},
 		"a hidden override model is skipped": {plainProject, map[string]any{
@@ -570,7 +634,7 @@ func TestLaunchUsesTheModelT3CodeWouldPick(t *testing.T) {
 			"providerModelPreferences": map[string]any{"codex": map[string]any{"hiddenModels": []string{"mine"}}},
 			"providerInstances":        map[string]any{"codex": map[string]any{"config": map[string]any{"customModels": []any{map[string]any{"slug": "mine"}}}}},
 		}, "mine"},
-		"the provider scan skips a provider the project disabled": {plainProject, map[string]any{
+		"the provider scan skips a disabled provider and prefers a built-in model": {plainProject, map[string]any{
 			"projectSettingsOverrides": override(map[string]any{
 				"providerInstances": map[string]any{"codex": map[string]any{"enabled": false}},
 			}),
@@ -581,8 +645,12 @@ func TestLaunchUsesTheModelT3CodeWouldPick(t *testing.T) {
 			fake := newFakeT3(t)
 			fake.projects = []map[string]any{tc.project}
 			fake.providers = append(fake.providers, map[string]any{
-				"instanceId": "claude", "enabled": true, "status": "ready",
-				"models": []map[string]any{{"slug": "claude-default", "isDefault": true}},
+				"instanceId": "claudeAgent", "driver": "claudeAgent", "enabled": true, "status": "ready",
+				// T3 Code picks a built-in model over a custom default.
+				"models": []map[string]any{
+					{"slug": "claude-custom", "isDefault": true, "isCustom": true},
+					{"slug": "claude-default"},
+				},
 			})
 			tc.settings["defaultRuntimeMode"] = "full-access"
 			fake.settings = tc.settings

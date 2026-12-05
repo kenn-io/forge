@@ -614,6 +614,12 @@ type t3ProjectRepositoryIdentity struct {
 	Locator      *struct {
 		RemoteURL string `json:"remoteUrl,omitempty"`
 	} `json:"locator,omitempty"`
+	// Origin is the project's origin remote when it differs from the remote
+	// T3 Code keys the project by, as in a fork with an upstream remote.
+	Origin *struct {
+		CanonicalKey string `json:"canonicalKey,omitempty"`
+		RemoteURL    string `json:"remoteUrl,omitempty"`
+	} `json:"origin,omitempty"`
 }
 
 type t3Project struct {
@@ -886,8 +892,11 @@ func (c *Client) newThreadDefaults(ctx context.Context, session *Session, projec
 	if model := settings.projectDefaultModel(project); model != nil && strings.TrimSpace(model.InstanceID) != "" && strings.TrimSpace(model.Model) != "" {
 		return model, runtimeMode, nil
 	}
-	model, err := c.defaultModelSelection(ctx, session, func(instanceID string) bool {
-		return settings.providerEnabled(project.ID, instanceID)
+	model, err := c.defaultModelSelection(ctx, session, func(instanceID string) (bool, bool) {
+		if enabled := settings.ProjectSettingsOverrides[project.ID].ProviderInstances[instanceID].Enabled; enabled != nil {
+			return *enabled, true
+		}
+		return false, false
 	})
 	if err != nil {
 		return nil, "", err
@@ -999,18 +1008,26 @@ func identityMatches(proj *t3Project, targetRemote string) (match, known bool) {
 	if id == nil {
 		return false, false
 	}
+	// Forge names a worktree's repository by its origin remote, so compare
+	// it with the project's origin. T3 Code records that separately only
+	// when it differs from the remote the project is keyed by.
+	remote, key := "", id.CanonicalKey
+	if id.Locator != nil {
+		remote = id.Locator.RemoteURL
+	}
+	if id.Origin != nil {
+		remote, key = id.Origin.RemoteURL, id.Origin.CanonicalKey
+	}
 	// The same configured remote matches even when it is an SSH host alias
 	// that Forge, unlike T3 Code, does not resolve.
-	if id.Locator != nil {
-		if remote := normalizeGitRemote(id.Locator.RemoteURL); remote != "" {
-			if remote == targetRemote {
-				return true, true
-			}
-			known = true
+	if remote := normalizeGitRemote(remote); remote != "" {
+		if remote == targetRemote {
+			return true, true
 		}
+		known = true
 	}
-	if key := normalizeGitRemote(id.CanonicalKey); strings.Contains(key, "/") {
-		host, _, path := splitRemote(targetRemote)
+	if key := normalizeGitRemote(key); strings.Contains(key, "/") {
+		host, path := splitRemote(targetRemote)
 		return host != "" && key == host+"/"+path, true
 	}
 	return false, known
@@ -1029,22 +1046,23 @@ func projectMatchesRemote(ctx context.Context, proj *t3Project, targetRemote str
 	return normalizeGitRemote(gitOriginURL(ctx, proj.WorkspaceRoot)) == targetRemote
 }
 
-// splitRemote splits a normalizeGitRemote result into host, port, and path.
-func splitRemote(remote string) (host, port, path string) {
+// splitRemote splits a normalizeGitRemote result into its host, without a
+// port, and its path.
+func splitRemote(remote string) (host, path string) {
 	authority, path, ok := strings.Cut(remote, "/")
 	if !ok || path == "" {
-		return "", "", ""
+		return "", ""
 	}
 	if strings.HasPrefix(authority, "[") {
 		// A bracketed IPv6 host holds colons, so the port follows "]".
 		end := strings.IndexByte(authority, ']')
 		if end < 0 {
-			return "", "", ""
+			return "", ""
 		}
-		return authority[:end+1], strings.TrimPrefix(authority[end+1:], ":"), path
+		return authority[:end+1], path
 	}
-	host, port, _ = strings.Cut(authority, ":")
-	return host, port, path
+	host, _, _ = strings.Cut(authority, ":")
+	return host, path
 }
 
 func (c *Client) createProject(
@@ -1098,48 +1116,90 @@ func (c *Client) createProject(
 type t3ProviderModel struct {
 	Slug      string `json:"slug"`
 	IsDefault bool   `json:"isDefault"`
+	IsCustom  bool   `json:"isCustom"`
 }
 
-func (c *Client) defaultModelSelection(ctx context.Context, session *Session, projectAllows func(string) bool) (*ModelSelection, error) {
+// defaultModelSelection picks the model T3 Code's composer gives a project
+// with no default model (resolveProjectDefaultProviderModelSelection): the
+// first provider group, then all providers, each taking a ready provider
+// before any other usable one. projectEnabled reports the project's own
+// setting for a provider instance, if it has one.
+func (c *Client) defaultModelSelection(ctx context.Context, session *Session, projectEnabled func(string) (enabled, set bool)) (*ModelSelection, error) {
+	type provider struct {
+		InstanceID   string            `json:"instanceId"`
+		Driver       string            `json:"driver"`
+		Enabled      bool              `json:"enabled"`
+		Status       string            `json:"status"`
+		Availability string            `json:"availability"`
+		Models       []t3ProviderModel `json:"models"`
+	}
 	var cfg struct {
-		Providers []struct {
-			InstanceID string            `json:"instanceId"`
-			Enabled    bool              `json:"enabled"`
-			Status     string            `json:"status"`
-			Models     []t3ProviderModel `json:"models"`
-		} `json:"providers"`
+		Providers []provider `json:"providers"`
 	}
 	if err := c.callWSRPC(ctx, session, "server.getConfig", map[string]any{}, &cfg); err != nil {
 		return nil, fmt.Errorf("read T3 Code providers: %w", err)
 	}
-	pickModel := func(models []t3ProviderModel) string {
-		for _, m := range models {
-			if m.IsDefault && strings.TrimSpace(m.Slug) != "" {
-				return m.Slug
-			}
+	// Picker order: providers grouped by driver in the order T3 Code lists
+	// them, each driver's default instance (named after the driver) first.
+	var order []string
+	groups := map[string][]provider{}
+	for _, p := range cfg.Providers {
+		if strings.TrimSpace(p.InstanceID) == "" {
+			continue
 		}
-		for _, m := range models {
-			if strings.TrimSpace(m.Slug) != "" {
-				return m.Slug
-			}
+		if enabled, set := projectEnabled(p.InstanceID); set {
+			p.Enabled = enabled
 		}
-		return ""
-	}
-	// Prefer an enabled, ready provider first; fall back to any enabled provider with models.
-	for _, readyOnly := range []bool{true, false} {
-		for _, p := range cfg.Providers {
-			if !p.Enabled || strings.TrimSpace(p.InstanceID) == "" || !projectAllows(p.InstanceID) {
-				continue
-			}
-			if readyOnly && p.Status != "ready" {
-				continue
-			}
-			if slug := pickModel(p.Models); slug != "" {
-				return &ModelSelection{InstanceID: p.InstanceID, Model: slug}, nil
-			}
+		if _, ok := groups[p.Driver]; !ok {
+			order = append(order, p.Driver)
+		}
+		if p.InstanceID == p.Driver {
+			groups[p.Driver] = append([]provider{p}, groups[p.Driver]...)
+		} else {
+			groups[p.Driver] = append(groups[p.Driver], p)
 		}
 	}
-	return nil, errors.New("T3 Code has no enabled provider with an available model")
+	var entries []provider
+	for _, driver := range order {
+		entries = append(entries, groups[driver]...)
+	}
+	usable := func(p provider) bool { return p.Enabled && p.Availability != "unavailable" }
+	// T3 Code also counts a warning provider with a working sub-provider as
+	// ready; Forge reaches it in the second pass instead.
+	choose := func(candidates []provider) *provider {
+		for _, ready := range []bool{true, false} {
+			for i, p := range candidates {
+				if usable(p) && (p.Status == "ready" || (!ready && p.Status != "error")) {
+					return &candidates[i]
+				}
+			}
+		}
+		return nil
+	}
+	var chosen *provider
+	if len(entries) > 0 {
+		chosen = choose(groups[entries[0].Driver])
+	}
+	if chosen == nil {
+		chosen = choose(entries)
+	}
+	if chosen == nil {
+		return nil, errors.New("T3 Code has no enabled provider to start a thread with")
+	}
+	// getDefaultProviderInstanceModel: the built-in default, then the first
+	// built-in model, then the first model of any kind.
+	for _, want := range []func(t3ProviderModel) bool{
+		func(m t3ProviderModel) bool { return m.IsDefault && !m.IsCustom },
+		func(m t3ProviderModel) bool { return !m.IsCustom },
+		func(t3ProviderModel) bool { return true },
+	} {
+		for _, m := range chosen.Models {
+			if want(m) && strings.TrimSpace(m.Slug) != "" {
+				return &ModelSelection{InstanceID: chosen.InstanceID, Model: m.Slug}, nil
+			}
+		}
+	}
+	return nil, fmt.Errorf("T3 Code provider %q lists no models", chosen.InstanceID)
 }
 
 // WebSocketURL builds ws(s)://<origin>/ws?orchestrationProtocol=2 for a loopback origin.
@@ -1286,9 +1346,14 @@ func normalizeGitRemote(raw string) string {
 	if raw == "" {
 		return ""
 	}
-	raw = strings.TrimSuffix(raw, ".git")
-	raw = strings.TrimSuffix(raw, "/")
-	// A port names a different server, so it stays part of the identity.
+	// As T3 Code's lowerCaseRemote: trailing slashes, then a ".git" in any
+	// case.
+	raw = strings.TrimRight(raw, "/")
+	if strings.HasSuffix(strings.ToLower(raw), ".git") {
+		raw = raw[:len(raw)-len(".git")]
+	}
+	// The port stays so configured remotes compare as written. T3 Code's
+	// repository key has none; see identityMatches.
 	if strings.Contains(raw, "://") {
 		if u, err := url.Parse(raw); err == nil {
 			host := strings.ToLower(u.Host)

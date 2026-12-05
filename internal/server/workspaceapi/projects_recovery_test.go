@@ -18,7 +18,7 @@ import (
 )
 
 func TestRestoredProjectReconciledOnRegistration(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "restored")
+	path := filepath.Join(gitfixture.ScratchDir(t), "restored")
 	require.NoError(t, os.MkdirAll(path, 0o755))
 	gitfixture.Run(t, path, "init", "--initial-branch=main")
 	srv, database := servertest.SetupTestServer(t)

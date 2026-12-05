@@ -434,13 +434,32 @@ describe("OnboardingFlow", () => {
       Effect.succeed({ repositories: [{ name: "alpha", local_path: "/code/alpha", added: false }] }),
     );
     const fallback = globalThis.fetch;
-    const fetchSpy = vi.fn((input: RequestInfo | URL, init?: RequestInit) => fallback(input, init));
+    const fetchSpy = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      const path = new URL(request.url).pathname;
+      if (path === "/api/v1/accounts")
+        return Response.json({
+          accounts: [{ kind: "forgejo", host: "code.example.org", ready: true, credential: true }],
+          githubSignIn: false,
+        });
+      if (path === "/api/v1/filesystem/validate-repo")
+        return Response.json({ is_valid: true, root_path: "/code/alpha" });
+      if (path === "/api/v1/projects" && request.method === "POST")
+        return Response.json({
+          id: "a",
+          display_name: "alpha",
+          local_path: "/code/alpha",
+          created_at: "",
+          updated_at: "",
+        });
+      return fallback(input, init);
+    });
     vi.stubGlobal("fetch", fetchSpy);
     renderFlow(storeFixture().stores);
     await fireEvent.click(await screen.findByRole("checkbox", { name: /alpha/ }));
-    const row = screen.getByText("GitLab, Forgejo, or Gitea").closest<HTMLElement>('[role="listitem"]')!;
-    await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
-    expect(screen.getByText("Forgejo", { selector: "strong" })).toBeTruthy();
+    const row = (await screen.findByText("Forgejo", { selector: "strong" })).closest<HTMLElement>('[role="listitem"]')!;
+    await fireEvent.click(await within(row).findByRole("button", { name: "Choose repositories" }));
+    await screen.findByRole("dialog", { name: "Add repositories" });
     expect((screen.getByRole("checkbox", { name: /alpha/ }) as HTMLInputElement).checked).toBe(true);
     expect(
       fetchSpy.mock.calls.some(([input, init]) => {

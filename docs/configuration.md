@@ -550,6 +550,17 @@ local to Forge, and a saved built-in configuration enables Forge without
 recording shared consent. Forge has no setting or command to clear the shared
 choice.
 
+The shared choice can also name an embedding server and the apps allowed to
+send text there. When it lists `kenn-forge` and Forge has no embeddings
+configuration, the Forge that syncs providers embeds through that server at its
+next launch, ahead of the built-in server, and rebuilds its index when the
+model changes. Forge sends `input_type` (`document` or `query`) with each
+request, so the server must accept that field. `kenn-forge embeddings local`
+asks before replacing a listed shared server and rebuilding the index.
+If a new server uses different weights under the same model name and
+dimensions, Forge keeps the existing index; stop Forge, remove `semantic.db`
+from its data directory, and restart Forge to rebuild it.
+
 To configure an endpoint yourself, for example Ollama:
 
 ```toml

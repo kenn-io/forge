@@ -9,8 +9,12 @@ import (
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/semantic"
+	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
 )
+
+// sharedServerApp is the name a shared embedding server lists to let Forge use it.
+const sharedServerApp = "kenn-forge"
 
 // openSemanticSearch opens the embedding index for the configured endpoint.
 // The caller closes it after the indexer and every search have stopped.
@@ -18,15 +22,23 @@ func openSemanticSearch(ctx context.Context, cfg *config.Config, database *db.DB
 	recipe := cfg.Embeddings
 	builtin := cfg.LocalEmbeddings == "builtin"
 	if !recipe.Enabled() {
-		recorded, err := embedlocal.ChoiceRecorded()
+		named, listed, err := embedlocal.ServerFor(sharedServerApp)
 		if err != nil {
-			return nil, fmt.Errorf("read search by meaning choice: %w", err)
+			return nil, fmt.Errorf("read shared embedding server: %w", err)
 		}
-		if !recorded {
-			return nil, nil
+		if listed {
+			recipe = embedconfig.Embedder{BaseURL: named.URL, Model: named.Model, Dims: named.Dimensions, InputTypeMode: string(embedconfig.InputTypeRetrieval)}
+		} else {
+			recorded, err := embedlocal.ChoiceRecorded()
+			if err != nil {
+				return nil, fmt.Errorf("read search by meaning choice: %w", err)
+			}
+			if !recorded {
+				return nil, nil
+			}
+			recipe = config.DefaultLocalEmbeddingRecipe()
+			builtin = true
 		}
-		recipe = config.DefaultLocalEmbeddingRecipe()
-		builtin = true
 	}
 	var resolve func(context.Context) (string, bool, error)
 	if strings.TrimSpace(recipe.BaseURL) == "" {

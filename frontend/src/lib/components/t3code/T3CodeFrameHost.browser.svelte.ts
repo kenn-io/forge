@@ -415,6 +415,31 @@ describe("T3CodeFrameHost in a terminal split", () => {
     await vi.waitFor(() => expect(showHere(keyB)).not.toBeNull(), WAIT);
   });
 
+  it("opens Forge's palette from inside the chat", async () => {
+    const frame = await frameOver(keyB);
+    const seen: KeyboardEvent[] = [];
+    const listener = (event: KeyboardEvent) => seen.push(event);
+    window.addEventListener("keydown", listener);
+    try {
+      const chord = new KeyboardEvent("keydown", {
+        key: "K",
+        code: "KeyK",
+        ctrlKey: true,
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      frame.contentWindow!.dispatchEvent(chord);
+      const plain = new KeyboardEvent("keydown", { key: "k", bubbles: true, cancelable: true });
+      frame.contentWindow!.dispatchEvent(plain);
+
+      expect(chord.defaultPrevented).toBe(true);
+      expect(seen.map((event) => [event.key, event.ctrlKey, event.shiftKey])).toEqual([["K", true, true]]);
+    } finally {
+      window.removeEventListener("keydown", listener);
+    }
+  });
+
   it("moves the chat and its keyboard focus when the button is clicked", async () => {
     const frame = await frameOver(keyB);
     const button = page.elementLocator(slotOf(keyA)).getByRole("button", { name: "Show chat here" });

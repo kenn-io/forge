@@ -1405,7 +1405,16 @@ export const WorkspaceRuntimePortLive = Effect.gen(function* () {
             ),
       );
       const remote = normalizeWorkspaceRuntime(yield* decodeFleetWorkspaceRuntime(data));
-      return { ...remote, launch_targets: remote.launch_targets.filter(launchTargetWorksOnRemoteHost) };
+      // Keep targets this host cannot embed, unavailable, so a quick action
+      // for one is refused with the reason instead of matching another agent.
+      return {
+        ...remote,
+        launch_targets: remote.launch_targets.map((target) =>
+          launchTargetWorksOnRemoteHost(target)
+            ? target
+            : { ...target, available: false, disabled_reason: `${target.label} is not available on other machines` },
+        ),
+      };
     }
     const runtime = yield* api.execute("load workspace runtime", (signal) =>
       api.client.WorkspacesService.getWorkspaceRuntime({ id: workspaceId }, viewing === true ? { viewing } : {}, {

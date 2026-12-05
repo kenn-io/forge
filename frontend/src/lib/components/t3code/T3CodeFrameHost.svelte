@@ -2,6 +2,7 @@
   import { untrack } from "svelte";
   import type { Attachment } from "svelte/attachments";
   import { configuredT3CodeBasePath, t3CodeThreadEmbedPath } from "../../api/runtime-base.js";
+  import { isTerminalPaletteShortcut } from "../../stores/keyboard/dispatch.svelte.js";
   import { isDark } from "../../stores/theme.svelte.js";
   import {
     getSessionSlotElement,
@@ -93,8 +94,26 @@
       const win = doc.defaultView;
       if (win) {
         const relay = () => relayFrameFocus();
+        // Keys typed in the chat stay in its window. The palette chord opens
+        // Forge's palette from there too, as it does from a terminal.
+        const forwardPalette = (event: KeyboardEvent) => {
+          if (!isTerminalPaletteShortcut(event)) return;
+          event.preventDefault();
+          window.dispatchEvent(
+            new KeyboardEvent("keydown", {
+              key: event.key,
+              code: event.code,
+              ctrlKey: event.ctrlKey,
+              metaKey: event.metaKey,
+              shiftKey: event.shiftKey,
+              altKey: event.altKey,
+              cancelable: true,
+            }),
+          );
+        };
         win.addEventListener("focus", relay);
         win.addEventListener("blur", relay);
+        win.addEventListener("keydown", forwardPalette);
         removeFrameFocusListeners = () => {
           // After the frame navigates to another origin its window denies
           // access. The old document's window is gone then, and its
@@ -102,6 +121,7 @@
           try {
             win.removeEventListener("focus", relay);
             win.removeEventListener("blur", relay);
+            win.removeEventListener("keydown", forwardPalette);
           } catch {}
         };
       }

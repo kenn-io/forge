@@ -113,6 +113,8 @@ func (p *deferredMergeProviderBase) ListCIChecks(
 	_ platform.RepoRef,
 	sha string,
 ) ([]platform.CICheck, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	if p.ciErr != nil {
 		return nil, p.ciErr
 	}

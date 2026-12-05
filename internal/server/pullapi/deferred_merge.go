@@ -545,6 +545,10 @@ func (s *Handler) runDeferredMerge(
 			if ci == "passed" {
 				ci = stackCI
 				missingCapturedOnly = stackMissingOnly
+			} else if ci == "pending" && stackCI == "pending" && !stackMissingOnly {
+				// Active CI is still running below the target, so do not count
+				// this poll toward the vanished-check cap.
+				missingCapturedOnly = false
 			}
 		}
 		rules, queue := "", false
@@ -1322,8 +1326,6 @@ func deferredMergeCheckStateDetail(aggregateStatus string, keys []deferredMergeC
 			// GraphQL check runs can omit checkSuite.app while REST populates
 			// it; match by unique check name when App was empty at queue time.
 			check, ok = byName[key.Name]
-		} else if !ok && key.App != "" {
-			check, ok = byKey[deferredMergeCheckKey{App: "", Name: key.Name}]
 		}
 		if !ok {
 			pending = true

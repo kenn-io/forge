@@ -3758,14 +3758,20 @@
               </p>
             {:else if canMergeAction && !mergePending && !mergeQueueEntry && !stateConflict && autoMergeEnabled && mergeCI(pr) === "passed" && !branchBehindBlocksMerge && !reviewBlocksMerge(pr, mergeState)}
               {@const providerName = providerDisplayLabel(detail.repo?.provider ?? provider)}
+              {@const ciConfirmedPassed = ["success", "passed"].includes(pr.CIStatus.trim().toLowerCase())}
               <p class="merge-blocked-notice" role="status">
                 {#if mergeState?.disabledReason !== undefined}
                   Auto-merge is enabled, but branch protection or repository rules block merging.
                   {#if canonicalProvider(detail.repo?.provider ?? provider) === "github" && pr.URL}
                     <a href={pr.URL} target="_blank" rel="noopener noreferrer">GitHub's merge box names the rule</a>
                   {/if}
-                {:else}
+                {:else if ciConfirmedPassed}
                   Auto-merge is enabled on {providerName}; CI has passed, so it is waiting on other merge requirements.
+                  {#if pr.URL}
+                    <a href={pr.URL} target="_blank" rel="noopener noreferrer">View on {providerName}</a>
+                  {/if}
+                {:else}
+                  Auto-merge is enabled on {providerName} and waiting on its merge requirements.
                   {#if pr.URL}
                     <a href={pr.URL} target="_blank" rel="noopener noreferrer">View on {providerName}</a>
                   {/if}

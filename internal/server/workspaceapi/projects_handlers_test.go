@@ -362,3 +362,27 @@ func TestCreateProjectWorkspaceRejectsMissingAndStaleProjects(t *testing.T) {
 	require.True(ok)
 	require.Equal(http.StatusConflict, problem.Status)
 }
+
+func TestDeleteProjectWithManagedWorkspacePreservesWorktreeSession(t *testing.T) {
+	require := require.New(t)
+	database := dbtest.Open(t)
+	project, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "example", LocalPath: t.TempDir()})
+	require.NoError(err)
+	worktree, err := database.CreateProjectWorktree(t.Context(), db.CreateProjectWorktreeInput{ProjectID: project.ID, Branch: "main", Path: t.TempDir()})
+	require.NoError(err)
+	require.NoError(database.UpsertProjectWorktreeTmuxSession(t.Context(), &db.ProjectWorktreeTmuxSession{
+		WorktreeID: worktree.ID, SessionKey: "session", SessionName: "fixture", TargetKey: "shell", CreatedAt: time.Now(),
+	}))
+	require.NoError(database.InsertWorkspace(t.Context(), &db.Workspace{
+		ID: "workspace", ProjectID: project.ID, RepoName: project.DisplayName, ItemType: db.WorkspaceItemTypeAdHoc,
+		ItemKey: "adhoc:feature", GitHeadRef: "feature", WorktreePath: t.TempDir(), Status: "ready",
+	}))
+	handler := New(Deps{DB: database, TmuxCommand: []string{"true"}})
+	_, err = handler.deleteProject(t.Context(), &projectIDInput{ProjectID: project.ID})
+	problem, ok := errors.AsType[*httpapi.ProblemError](err)
+	require.True(ok)
+	require.Equal(http.StatusConflict, problem.Status)
+	sessions, err := database.ListProjectWorktreeTmuxSessions(t.Context(), worktree.ID)
+	require.NoError(err)
+	require.Len(sessions, 1)
+}

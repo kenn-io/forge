@@ -213,20 +213,20 @@ describe("NewWorkspaceDialog", () => {
             ],
           },
         });
-      if (path === "/repos") return Promise.resolve({ data: [] });
+      if (path === "/repos") return Promise.resolve({ data: [repoFixture("acme", "widget", 1001)] });
       return Promise.resolve({ data: { hosts: [] } });
     });
     await renderDialog();
-    await waitFor(() => expect(repoPicker().textContent).toContain("example"));
+    await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
     await fireEvent.click(repoPicker());
     expect(screen.getByRole("option", { name: /example.*This computer/ })).toBeTruthy();
-    expect(screen.queryByRole("option", { name: /linked/ })).toBeNull();
-    await fireEvent.mouseDown(screen.getByRole("option", { name: /example/ }));
+    expect(screen.getByRole("option", { name: /linked.*This computer/ })).toBeTruthy();
+    await fireEvent.mouseDown(screen.getByRole("option", { name: /linked/ }));
     await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
     await waitFor(() =>
       expect(mockPost).toHaveBeenCalledWith(
         "/projects/{project_id}/workspaces",
-        expect.objectContaining({ params: { path: { project_id: "local-id" } }, body: {} }),
+        expect.objectContaining({ params: { path: { project_id: "linked-id" } }, body: {} }),
       ),
     );
   });

@@ -442,7 +442,7 @@ func buildWorkspaceSummaries(
 	for _, workspace := range raw {
 		repository := workspace.Repository
 		summary := WorkspaceSummary{
-			ID: workspace.ID,
+			ID: workspace.ID, ProjectID: workspace.ProjectID,
 			Repo: WorkspaceRepositorySummary{
 				Provider: repository.Provider, PlatformHost: repository.PlatformHost,
 				Key:      repository.Key,

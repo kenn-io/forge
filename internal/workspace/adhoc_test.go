@@ -749,3 +749,22 @@ func TestProjectWorkspaceBranchIdentityIsScopedToProject(t *testing.T) {
 	_, err = manager.CreateAdHocFromProject(t.Context(), p2, CreateAdHocOptions{BranchName: "feature/shared"})
 	require.NoError(err)
 }
+
+func TestProjectWorkspaceStartsFromRemoteTrackingDefaultBranch(t *testing.T) {
+	require := require.New(t)
+	local := gitfixture.ScratchDir(t)
+	initFingerprintRepo(t, local)
+	runWorkspaceTestGit(t, local, "update-ref", "refs/remotes/origin/main", "HEAD")
+	runWorkspaceTestGit(t, local, "checkout", "-b", "other")
+	runWorkspaceTestGit(t, local, "branch", "-D", "main")
+	database := openTestDB(t)
+	project, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "example", LocalPath: local, DefaultBranch: "main"})
+	require.NoError(err)
+	manager := newTestManager(t, database, t.TempDir())
+	tmux, _ := writeRecorderScript(t)
+	manager.SetTmuxCommand([]string{tmux})
+	ws, err := manager.CreateAdHocFromProject(t.Context(), project, CreateAdHocOptions{BranchName: "feature/test"})
+	require.NoError(err)
+	require.NoError(manager.Setup(t.Context(), ws))
+	require.Equal(strings.TrimSpace(string(runWorkspaceTestGit(t, local, "rev-parse", "refs/remotes/origin/main"))), strings.TrimSpace(string(runWorkspaceTestGit(t, ws.WorktreePath, "rev-parse", "HEAD"))))
+}

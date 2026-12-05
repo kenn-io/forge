@@ -186,19 +186,18 @@ func (d *DB) ListProjects(ctx context.Context) ([]Project, error) {
 	return projects, nil
 }
 
-// DeleteProject removes a registered project and, through ON DELETE CASCADE, its
-// worktrees and their stored runtime tmux sessions. Returns ErrProjectNotFound
-// when no project matches the id so the caller can map the result to a 404
-// rather than a misleading success.
+// ProjectHasWorkspaces reports whether managed workspaces still reference a project.
+func (d *DB) ProjectHasWorkspaces(ctx context.Context, id string) (bool, error) {
+	var exists bool
+	err := d.roQueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM forge_workspaces WHERE project_id = ?)`, id).Scan(&exists)
+	return exists, err
+}
+
+// DeleteProject removes a registered project and its worktrees when no managed
+// workspace references it. A missing project returns ErrProjectNotFound.
 func (d *DB) DeleteProject(ctx context.Context, id string) error {
-	res, err := d.execContext(ctx,
-		`DELETE FROM forge_projects WHERE id = ?`, id,
-	)
+	res, err := d.execContext(ctx, `DELETE FROM forge_projects WHERE id = ? AND NOT EXISTS (SELECT 1 FROM forge_workspaces WHERE project_id = ?)`, id, id)
 	if err != nil {
-		var count int
-		if lookupErr := d.roQueryRowContext(ctx, `SELECT COUNT(*) FROM forge_workspaces WHERE project_id = ?`, id).Scan(&count); lookupErr == nil && count > 0 {
-			return ErrProjectHasWorkspaces
-		}
 		return fmt.Errorf("delete project: %w", err)
 	}
 	affected, err := res.RowsAffected()
@@ -206,7 +205,10 @@ func (d *DB) DeleteProject(ctx context.Context, id string) error {
 		return fmt.Errorf("delete project rows affected: %w", err)
 	}
 	if affected == 0 {
-		return ErrProjectNotFound
+		if _, err := d.GetProjectByID(ctx, id); err != nil {
+			return err
+		}
+		return ErrProjectHasWorkspaces
 	}
 	return nil
 }

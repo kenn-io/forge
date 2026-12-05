@@ -104,3 +104,31 @@ func TestDeleteProjectWorktreeScopedToProject(t *testing.T) {
 	_, err = d.GetProjectWorktreeByID(ctx, wt.ID)
 	require.NoError(err, "the worktree survives a mismatched-project delete")
 }
+
+func TestDeleteProjectReturnsActualDeleteError(t *testing.T) {
+	database := openTestDB(t)
+	project, err := database.CreateProject(t.Context(), CreateProjectInput{DisplayName: "example", LocalPath: t.TempDir()})
+	require.NoError(t, err)
+	_, err = database.WriteDB().ExecContext(t.Context(), `CREATE TRIGGER reject_project_delete BEFORE DELETE ON forge_projects BEGIN SELECT RAISE(ABORT, 'delete rejected'); END`)
+	require.NoError(t, err)
+	err = database.DeleteProject(t.Context(), project.ID)
+	require.ErrorContains(t, err, "delete rejected")
+	require.NotErrorIs(t, err, ErrProjectHasWorkspaces)
+}
+
+func TestDeleteProjectDoesNotHideWriteFailure(t *testing.T) {
+	require := require.New(t)
+	database := openTestDB(t)
+	project, err := database.CreateProject(t.Context(), CreateProjectInput{DisplayName: "example", LocalPath: t.TempDir()})
+	require.NoError(err)
+	require.NoError(database.InsertWorkspace(t.Context(), &Workspace{
+		ID: "workspace", ProjectID: project.ID, RepoName: project.DisplayName, ItemType: WorkspaceItemTypeAdHoc,
+		ItemKey: "adhoc:feature", GitHeadRef: "feature", WorktreePath: t.TempDir(), Status: "ready",
+	}))
+	database.WriteDB().SetMaxOpenConns(1)
+	_, err = database.WriteDB().ExecContext(t.Context(), `PRAGMA query_only = ON`)
+	require.NoError(err)
+	err = database.DeleteProject(t.Context(), project.ID)
+	require.ErrorContains(err, "readonly")
+	require.NotErrorIs(err, ErrProjectHasWorkspaces)
+}

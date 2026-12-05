@@ -8417,6 +8417,8 @@ components:
           type: string
         mrTitle:
           type: string
+        projectID:
+          type: string
         repoPrivate:
           type: boolean
         repository:
@@ -14017,6 +14019,8 @@ components:
         mr_title:
           type: string
         platform_host:
+          type: string
+        project_id:
           type: string
         repo:
           $ref: "#/components/schemas/WorkspaceRepositorySummary"

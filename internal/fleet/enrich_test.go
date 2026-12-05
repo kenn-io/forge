@@ -880,3 +880,9 @@ func TestBuildEnrichedNormalizesWorktreeTimestamps(t *testing.T) {
 	require.NotNil(w.LastPolledAt)
 	assert.Equal("2026-05-30T08:30:00.000Z", *w.LastPolledAt, "LastPolledAt must be canonicalized via the shared normalizer")
 }
+
+func TestWorkspaceSummaryCarriesProjectIdentity(t *testing.T) {
+	got := buildWorkspaceSummaries([]RawWorkspace{{ID: "workspace", ProjectID: "project"}}, nil, "")
+	require.Len(t, got, 1)
+	require.Equal(t, "project", got[0].ProjectID)
+}

@@ -195,6 +195,7 @@ type RawSession struct {
 // fills execution fields and source-link visibility; provider display fields
 // are populated by the hub after aggregate construction.
 type RawWorkspace struct {
+	ProjectID             string             `json:"projectID,omitempty"`
 	HostKey               string             `json:"hostKey,omitempty"`
 	ID                    string             `json:"id"`
 	Repository            RepositoryIdentity `json:"repository"`
@@ -500,6 +501,7 @@ type WorkspaceKataSummary struct {
 // WorkspaceSummary is the projected workspace-list contract. Remote host
 // attribution is omitted for the observer's own local workspaces.
 type WorkspaceSummary struct {
+	ProjectID           string                     `json:"project_id,omitempty"`
 	ID                  string                     `json:"id"`
 	Repo                WorkspaceRepositorySummary `json:"repo"`
 	PlatformHost        string                     `json:"platform_host"`

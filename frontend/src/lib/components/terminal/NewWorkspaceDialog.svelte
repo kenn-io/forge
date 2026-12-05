@@ -269,7 +269,7 @@
           firstRepoKey = catalogRows.length ? repoOption(catalogRows[0]!).key : "";
           repos = [
             ...catalogRows.map(repoOption),
-            ...projectRows.filter((project) => !project.platform_identity).map((project) => ({
+            ...projectRows.map((project) => ({
               key: `project:${project.id}`, projectId: project.id, provider: "", platformHost: "This computer",
               repositoryKey: undefined, owner: "", name: project.display_name, label: project.display_name,
             })),

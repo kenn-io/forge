@@ -331,7 +331,7 @@
   const grouped = $derived.by<WorkspaceGroup[]>(() => {
     const groups: WorkspaceGroup[] = [];
     for (const ws of unpinnedWorkspaces) {
-      const key = repoIdentityKey(workspaceRepoIdentity(ws));
+      const key = workspaceRepoGroupKey(ws);
       const group = groups.find((candidate) => candidate.key === key);
       if (group) {
         group.items.push(ws);
@@ -499,7 +499,7 @@
     const key = workspaceRowKey(ws);
     if (isPinned(ws)) {
       pinnedWorkspaceKeys = pinnedWorkspaceKeys.filter((candidate) => candidate !== key);
-      const groupKey = repoIdentityKey(workspaceRepoIdentity(ws));
+      const groupKey = workspaceRepoGroupKey(ws);
       collapsedGroups = collapsedGroups.filter((candidate) => candidate !== groupKey);
     } else {
       pinnedWorkspaceKeys = [...pinnedWorkspaceKeys, key];
@@ -599,7 +599,7 @@
     }
     const members = applyManualOrder(
       workspaces.filter((ws) =>
-        !isPinned(ws) && repoReorderGroup(repoIdentityKey(workspaceRepoIdentity(ws))) === group
+        !isPinned(ws) && repoReorderGroup(workspaceRepoGroupKey(ws)) === group
       ),
       workspaceRowKey,
       workspaceOrderKeys,
@@ -992,6 +992,10 @@
 
   function shortBranch(ref: string): string {
     return ref.replace(/^refs\/heads\//, "");
+  }
+
+  function workspaceRepoGroupKey(ws: Workspace): string {
+    return ws.project_id ? `${ws.fleet_host_key ?? ""}|project|${ws.project_id}` : repoIdentityKey(workspaceRepoIdentity(ws));
   }
 
   function workspaceRepoIdentity(ws: Workspace): RepoLabelIdentity {

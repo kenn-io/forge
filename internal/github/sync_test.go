@@ -19218,8 +19218,9 @@ func TestSyncOpenMRFromBulkLeavesDetailStaleWhenReviewThreadsAreIncomplete(t *te
 	require.NotNil(mr)
 	require.NotNil(mr.DetailFetchedAt)
 
+	// The pull request changed after that fetch and no longer fits the page.
 	err = syncer.syncOpenMRFromBulk(ctx, repo, repoID, snapshotRevisions(t, syncer.db, repoID, db.ArchiveItemTypeMergeRequest), time.Time{}, &BulkPR{
-		PR:                    buildOpenPR(1, now),
+		PR:                    buildOpenPR(1, mr.DetailFetchedAt.Add(time.Minute)),
 		CommentsComplete:      true,
 		ReviewsComplete:       true,
 		ReviewThreadsComplete: false,
@@ -19238,6 +19239,76 @@ func TestSyncOpenMRFromBulkLeavesDetailStaleWhenReviewThreadsAreIncomplete(t *te
 	require.Len(threads, 1)
 	assert.Equal("thread-1", threads[0].ProviderThreadID)
 	assert.Zero(client.listIssueCommentsCalled.Load())
+}
+
+func TestSyncOpenMRFromBulkKeepsDetailTimeWhenAnOversizedPRIsUnchanged(t *testing.T) {
+	t.Parallel()
+	updated := time.Date(2026, 5, 20, 12, 0, 0, 0, time.UTC)
+	fetched := updated.Add(time.Hour)
+	for _, tc := range []struct {
+		name      string
+		updatedAt time.Time
+		headSHA   string
+		bulk      BulkPR
+		want      *time.Time
+	}{
+		{
+			name: "more commits than the page holds and no change since the fetch", updatedAt: updated,
+			bulk: BulkPR{CommentsComplete: true, ReviewsComplete: true, ReviewThreadsComplete: true, TimelineComplete: true, CIComplete: true},
+			want: &fetched,
+		},
+		{
+			name: "more commits than the page holds and a change after the fetch", updatedAt: fetched.Add(time.Minute),
+			bulk: BulkPR{CommentsComplete: true, ReviewsComplete: true, ReviewThreadsComplete: true, TimelineComplete: true, CIComplete: true},
+		},
+		{
+			// The fetch time is stamped when a fetch ends, so a push during
+			// that fetch has an earlier update time.
+			name: "more commits than the page holds and a push during the fetch", updatedAt: fetched.Add(-time.Minute), headSHA: "pushed-during-fetch",
+			bulk: BulkPR{CommentsComplete: true, ReviewsComplete: true, ReviewThreadsComplete: true, TimelineComplete: true, CIComplete: true},
+		},
+		{
+			name: "more commits than the page holds and a comment during the fetch", updatedAt: fetched.Add(-time.Minute),
+			bulk: BulkPR{CommentsComplete: true, ReviewsComplete: true, ReviewThreadsComplete: true, TimelineComplete: true, CIComplete: true},
+		},
+		{
+			// Checks change without changing the update time.
+			name: "more checks than the page holds", updatedAt: updated,
+			bulk: BulkPR{CommentsComplete: true, ReviewsComplete: true, ReviewThreadsComplete: true, CommitsComplete: true, TimelineComplete: true},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			database := openTestDB(t)
+			repo := RepoRef{Owner: "owner", Name: "repo", PlatformHost: "github.com"}
+			repoID, err := reposeed.Seed(ctx, database, verifiedGitHubRepoIdentity("github.com", repo.Owner, repo.Name))
+			require.NoError(t, err)
+			stored, err := NormalizePR(repoID, buildOpenPR(1, updated))
+			require.NoError(t, err)
+			stored.DetailFetchedAt = &fetched
+			_, err = database.UpsertMergeRequest(ctx, stored)
+			require.NoError(t, err)
+			syncer := NewSyncer(
+				map[string]Client{"github.com": &mockClient{}}, database, nil, []RepoRef{repo},
+				time.Minute, nil, nil,
+			)
+
+			bulk := tc.bulk
+			bulk.PR = buildOpenPR(1, tc.updatedAt)
+			if tc.headSHA != "" {
+				bulk.PR = buildOpenPRWithSHA(1, tc.updatedAt, tc.headSHA)
+			}
+			require.NoError(t, syncer.syncOpenMRFromBulk(
+				ctx, repo, repoID, snapshotRevisions(t, database, repoID, db.ArchiveItemTypeMergeRequest), time.Time{}, &bulk, false,
+			))
+
+			mr, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 1)
+			require.NoError(t, err)
+			require.NotNil(t, mr)
+			assert.Equal(t, tc.want, mr.DetailFetchedAt)
+		})
+	}
 }
 
 // TestSyncOpenMRFromBulkPersistsWorkflowApproval verifies the GraphQL

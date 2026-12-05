@@ -53,6 +53,8 @@ type t3Fixture struct {
 	failStopThread atomic.Value
 	// stillStopping makes force-stop answer "releasing".
 	stillStopping atomic.Bool
+	// home is the T3 Code home holding the fake CLI.
+	home string
 
 	mu        sync.Mutex
 	rpcs      []fakeRPCCall
@@ -86,6 +88,7 @@ func newT3Fixture(t *testing.T) *t3Fixture {
 
 	// Forge runs the t3 CLI from the running server's version directory.
 	home := t.TempDir()
+	f.home = home
 	f.settled = filepath.Join(t.TempDir(), "settled")
 	require.NoError(t, os.WriteFile(f.settled, []byte("false"), 0o600))
 	f.sendRecord = filepath.Join(t.TempDir(), "sends")
@@ -807,6 +810,21 @@ func TestT3CodeStillStoppingAnswers503(t *testing.T) {
 	rows, err := f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
 	require.NoError(t, err)
 	assert.Len(t, rows, 1, "Forge keeps tracking an agent T3 Code may still run")
+}
+
+// A missing t3 CLI is retryable once T3 Code is reinstalled, so Stop answers
+// 503 and keeps the session.
+func TestT3CodeStopWithoutTheCLIAnswers503(t *testing.T) { //nolint:paralleltest // empties PATH
+	f := newT3Fixture(t)
+	session := f.launch(t)
+	require.NoError(t, os.RemoveAll(filepath.Join(f.home, "runtime", "versions")))
+	t.Setenv("PATH", t.TempDir())
+
+	rec := f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID+"/runtime/sessions/"+session.Key, nil, nil)
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+	rows, err := f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
+	require.NoError(t, err)
+	assert.Len(t, rows, 1)
 }
 
 func TestT3CodeLaunchRejectsAnACPSessionToResume(t *testing.T) {

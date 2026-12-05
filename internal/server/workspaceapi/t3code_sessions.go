@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os/exec"
 	"strings"
 	"time"
 	"uuid"
@@ -214,6 +215,10 @@ func (s *Handler) stopRunningT3CodeThread(ctx context.Context, threadID string) 
 	case errors.Is(err, errT3CodeThreadMissing):
 		// A launch T3 Code never started has nothing to stop.
 		return nil
+	case err != nil && ctx.Err() == nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, exec.ErrNotFound)):
+		// T3 Code's CLI did not answer, or is gone, so trying again later
+		// can work.
+		return fmt.Errorf("%w: read T3 Code thread: %w", t3code.ErrServerUnavailable, err)
 	case err != nil:
 		return fmt.Errorf("read T3 Code thread: %w", err)
 	case state.Settled:

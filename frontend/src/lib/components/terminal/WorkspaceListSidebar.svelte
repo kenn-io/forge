@@ -1019,7 +1019,7 @@
   }
 
   function repoLabel(ws: Workspace): string {
-    if (ws.project_id && ws.project_path && workspaces.some((other) => other.project_id && workspaceGroupKey(other) !== workspaceGroupKey(ws) && other.repo_name === ws.repo_name)) {
+    if (ws.project_id && ws.project_path) {
       return `${ws.repo_name} · ${ws.project_path}`;
     }
     return ws.platform_host ? repoLabelFormatter.format(workspaceRepoIdentity(ws)) : ws.repo_name;

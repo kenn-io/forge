@@ -159,6 +159,16 @@
         pendingFocus = key;
         return false;
       },
+      // T3 Code reads a thread link's `prompt` parameter into that thread's
+      // composer, asks before replacing a draft already there, and then
+      // drops the parameter from its URL.
+      draft: (key, prompt) => {
+        if (!shown || owner?.hostKey !== key || owner.disabled) return false;
+        post({ type: "forge:t3-navigate", path: `${threadPath(owner)}?${new URLSearchParams({ prompt })}` });
+        node.focus();
+        relayFrameFocus();
+        return true;
+      },
       retry: () => {
         escapeReset = false;
         setT3CodeFrameStatus("loading");

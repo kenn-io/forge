@@ -12,7 +12,7 @@ import {
   sessionHostKey,
   setSessionSlotVisible,
 } from "../../stores/session-host.svelte.ts";
-import { claimT3CodeFrame, resetT3CodeFrameForTest } from "../../stores/t3code-frame.svelte.ts";
+import { claimT3CodeFrame, draftT3CodeFramePrompt, resetT3CodeFrameForTest } from "../../stores/t3code-frame.svelte.ts";
 import SessionTerminalPool from "../terminal/SessionTerminalPoolRuntimeHarness.svelte";
 import T3CodeSplitTreeHarness from "./T3CodeSplitTreeHarness.svelte";
 
@@ -233,6 +233,27 @@ describe("T3CodeFrameHost", () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(document.activeElement).toBe(field);
     field.remove();
+  });
+
+  it("hands a draft to the shown thread as a prompt link and gives the frame the keyboard", async () => {
+    mountT3Session(threadA, "thread-a");
+    mountT3Session(threadB, "thread-b");
+    mountPool();
+    show(threadA, slotA);
+    const frame = await waitForShownFrame(slotA);
+
+    expect(draftT3CodeFramePrompt(threadB, "Review this")).toBe(false);
+    expect(draftT3CodeFramePrompt(threadA, "Review this & that\nthen stop")).toBe(true);
+
+    await vi.waitFor(
+      () => expect(navigations(frame).at(-1)).toBe("/env-local/thread-a?prompt=Review+this+%26+that%0Athen+stop"),
+      WAIT,
+    );
+    expect(new URLSearchParams((navigations(frame).at(-1) as string).split("?")[1]).get("prompt")).toBe(
+      "Review this & that\nthen stop",
+    );
+    expect(navigations(frame).some((path) => (path as string).startsWith("/env-local/thread-b"))).toBe(false);
+    await vi.waitFor(() => expect(document.activeElement).toBe(frame), WAIT);
   });
 
   it("follows a slot that moves without changing size", async () => {

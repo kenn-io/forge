@@ -5,6 +5,7 @@
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import ZapIcon from "@lucide/svelte/icons/zap";
   import SendIcon from "@lucide/svelte/icons/send";
+  import PencilIcon from "@lucide/svelte/icons/pencil";
   import LaunchTargetName from "./LaunchTargetName.svelte";
   import { visibleLaunchTargets } from "./launchTargets";
   import { sortQuickActionsByLabel } from "../../stores/workspace-quick-actions.js";
@@ -25,6 +26,8 @@
     /** The agent session showing beside this menu. Each quick action can then send its prompt there instead of launching. */
     currentSession?: { label: string } | null;
     onQuickActionInSession?: (action: QuickAction) => void;
+    /** Set when the session's composer can take the prompt as a draft to edit before sending. */
+    onQuickActionDraftInSession?: ((action: QuickAction) => void) | undefined;
   }
 
   const {
@@ -39,6 +42,7 @@
     onQuickAction,
     currentSession = null,
     onQuickActionInSession,
+    onQuickActionDraftInSession,
   }: LaunchMenuProps = $props();
 
   let open = $state<"launch" | "quick" | null>(null);
@@ -158,16 +162,30 @@
             {#if canSendToSession && currentSession && onQuickActionInSession}
               <!-- The session is already running, so the action's own agent
                    being unavailable does not block this. -->
-              <button
-                class="send-to-session"
-                type="button"
-                disabled={disabled}
-                aria-label={`Send ${action.label} to ${currentSession.label}`}
-                title={`Send to ${currentSession.label}, open in this pane`}
-                onclick={() => { open = null; onQuickActionInSession(action); }}
-              >
-                <SendIcon size="12" strokeWidth="2.2" aria-hidden="true" />
-              </button>
+              <div class="session-actions">
+                {#if onQuickActionDraftInSession}
+                  <button
+                    class="send-to-session draft-in-session"
+                    type="button"
+                    disabled={disabled}
+                    aria-label={`Edit ${action.label} in ${currentSession.label}`}
+                    title={`Put in ${currentSession.label}'s message box to edit before sending`}
+                    onclick={() => { open = null; onQuickActionDraftInSession(action); }}
+                  >
+                    <PencilIcon size="12" strokeWidth="2.2" aria-hidden="true" />
+                  </button>
+                {/if}
+                <button
+                  class="send-to-session"
+                  type="button"
+                  disabled={disabled}
+                  aria-label={`Send ${action.label} to ${currentSession.label}`}
+                  title={`Send to ${currentSession.label}, open in this pane`}
+                  onclick={() => { open = null; onQuickActionInSession(action); }}
+                >
+                  <SendIcon size="12" strokeWidth="2.2" aria-hidden="true" />
+                </button>
+              </div>
             {/if}
           </div>
         {/each}
@@ -295,10 +313,19 @@
     padding-right: 32px;
   }
 
-  .send-to-session {
+  .quick-action-row:has(.draft-in-session) .launch-option {
+    padding-right: 56px;
+  }
+
+  .session-actions {
     position: absolute;
     top: 2px;
     right: 2px;
+    display: flex;
+    gap: 2px;
+  }
+
+  .send-to-session {
     display: inline-flex;
     align-items: center;
     justify-content: center;

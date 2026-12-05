@@ -366,6 +366,27 @@ func TestT3CodeBareSessionTakesItsInitialMessage(t *testing.T) {
 	assert.Equal(t, "thread\nsend\n--\n"+session.T3CodeThreadID+"\n-\nstdin=start with the failing test\n", string(sent))
 }
 
+// A quick action sent to the open T3 Code chat names its session: the prompt
+// goes to that thread as its next turn and nothing launches.
+func TestT3CodeLiveSessionTakesAHandoffNamingIt(t *testing.T) {
+	t.Parallel()
+	f := newT3Fixture(t)
+	session := f.launch(t)
+
+	rec := f.do(t, http.MethodPost, "/api/v1/workspaces/"+f.wsID+"/runtime/agent-handoffs",
+		map[string]any{"session_key": session.Key, "message": "review this change"}, nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var handoff WorkspaceAgentHandoffResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &handoff))
+	assert.Equal(t, session.Key, handoff.Session.Key)
+	assert.Equal(t, initialMessageDelivered, handoff.InitialMessage.State)
+
+	sent, err := os.ReadFile(f.sendRecord)
+	require.NoError(t, err)
+	assert.Equal(t, "thread\nsend\n--\n"+session.T3CodeThreadID+"\n-\nstdin=review this change\n", string(sent))
+	assert.Len(t, f.calls("orchestration.launchThread"), 1, "the handoff launched no second thread")
+}
+
 // Not parallel: it counts goroutines waiting on a launch across the whole test
 // binary, so another test's launch must not run at the same time.
 func TestT3CodeOverlappingLaunchesShareOneThread(t *testing.T) { //nolint:paralleltest // reads every goroutine's stack

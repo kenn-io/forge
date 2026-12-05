@@ -5914,6 +5914,8 @@ components:
     LocalRepository:
       additionalProperties: false
       properties:
+        added:
+          type: boolean
         local_path:
           type: string
         name:
@@ -5921,6 +5923,7 @@ components:
       required:
         - name
         - local_path
+        - added
       type: object
     LocalSyncCeilingStatus:
       additionalProperties: false

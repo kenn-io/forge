@@ -3,6 +3,7 @@
  */
 
 export interface LocalRepository {
+  added: boolean;
   local_path: string;
   name: string;
 }

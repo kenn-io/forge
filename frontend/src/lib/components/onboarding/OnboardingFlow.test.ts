@@ -398,7 +398,7 @@ describe("OnboardingFlow", () => {
 
   it("finishes with local repositories when GitHub is ready", async () => {
     mocks.listLocalRepositories.mockReturnValue(
-      Effect.succeed({ repositories: [{ name: "alpha", local_path: "/code/alpha" }] }),
+      Effect.succeed({ repositories: [{ name: "alpha", local_path: "/code/alpha", added: false }] }),
     );
     const registered: string[] = [];
     const fallback = globalThis.fetch;
@@ -421,7 +421,7 @@ describe("OnboardingFlow", () => {
       return fallback(input, init);
     });
     const callbacks = renderFlow(storeFixture().stores);
-    await screen.findByText("alpha");
+    await fireEvent.click(await screen.findByRole("checkbox", { name: /alpha/ }));
     await fireEvent.click(screen.getByRole("button", { name: "Continue with 1 repository" }));
     await waitFor(() => expect(callbacks.onComplete).toHaveBeenCalledOnce());
     expect(registered).toEqual(["/code/alpha"]);
@@ -430,7 +430,7 @@ describe("OnboardingFlow", () => {
 
   it("saves local selections before opening a host and locks them while saving", async () => {
     mocks.listLocalRepositories.mockReturnValue(
-      Effect.succeed({ repositories: [{ name: "alpha", local_path: "/code/alpha" }] }),
+      Effect.succeed({ repositories: [{ name: "alpha", local_path: "/code/alpha", added: false }] }),
     );
     let finish!: () => void;
     const pending = new Promise<void>((resolve) => {
@@ -456,11 +456,44 @@ describe("OnboardingFlow", () => {
     });
     renderFlow(storeFixture().stores);
     const checkbox = (await screen.findByRole("checkbox", { name: /alpha/ })) as HTMLInputElement;
+    await fireEvent.click(checkbox);
     await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
     await waitFor(() => expect(checkbox.disabled).toBe(true));
     expect(screen.queryByRole("dialog", { name: "Add repositories" })).toBeNull();
     finish();
     expect(await screen.findByRole("dialog", { name: "Add repositories" })).toBeTruthy();
+  });
+
+  it.each(["Continue with GitHub", "Connect"])("does not register unchecked discoveries on %s", async (action) => {
+    mocks.listLocalRepositories.mockReturnValue(
+      Effect.succeed({ repositories: [{ name: "alpha", local_path: "/code/alpha", added: false }] }),
+    );
+    const fallback = globalThis.fetch;
+    const requests: string[] = [];
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      if (new URL(request.url).pathname === "/api/v1/projects" && request.method === "POST") requests.push(request.url);
+      return fallback(input, init);
+    });
+    renderFlow(storeFixture().stores);
+    const checkbox = (await screen.findByRole("checkbox", { name: /alpha/ })) as HTMLInputElement;
+    expect(checkbox.checked).toBe(false);
+    await fireEvent.click(screen.getByRole("button", { name: action }));
+    if (action === "Connect") expect(await screen.findByRole("dialog", { name: "Add repositories" })).toBeTruthy();
+    else expect(await screen.findByRole("heading", { name: "Choose the repositories you maintain" })).toBeTruthy();
+    expect(requests).toEqual([]);
+  });
+
+  it("finishes with an already registered repository after resuming setup", async () => {
+    mocks.listLocalRepositories.mockReturnValue(
+      Effect.succeed({ repositories: [{ name: "alpha", local_path: "/code/alpha", added: true }] }),
+    );
+    const callbacks = renderFlow(storeFixture().stores);
+    const checkbox = (await screen.findByRole("checkbox", { name: /alpha.*Added/ })) as HTMLInputElement;
+    expect(checkbox.checked).toBe(true);
+    expect(checkbox.disabled).toBe(true);
+    await fireEvent.click(screen.getByRole("button", { name: "Continue with 1 repository" }));
+    await waitFor(() => expect(callbacks.onComplete).toHaveBeenCalledOnce());
   });
 
   it("refreshes tooling and discovers repositories", async () => {

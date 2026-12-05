@@ -108,55 +108,58 @@ async function configureWidgetRepository(page: Page, baseURL: string): Promise<v
   await expect(page.getByRole("heading", { name: "Open a pull request" })).toBeVisible({ timeout: 30_000 });
 }
 
-for (const recovery of [false, true]) test(`registers a discovered local repository${recovery ? " after GitHub recovery" : ""}`, async ({ page }) => {
-  const home = mkdtempSync(path.join(os.tmpdir(), "forge-onboarding-home-"));
-  const previousHome = process.env.HOME;
-  let server: IsolatedE2EServer | null = null;
-  const cleanups: Array<() => void> = [];
-  try {
-    mkdirSync(path.join(home, "code"), { recursive: true });
-    const repo = createGitTestRepository({ after: (cleanup: () => void) => cleanups.push(cleanup) });
-    symlinkSync(repo.root, path.join(home, "code", "alpha"), "dir");
-    process.env.HOME = home;
-    server = await startIsolatedE2EServerWithOptions({ freshProcess: true });
-    await removeConfiguredRepositories(page, server.info.base_url);
-    await page.route("**/api/v1/tooling-status", (route) =>
-      route.fulfill({
-        json: {
-          git: { available: true },
-          gh: { available: false, authenticated: false },
-          glab: { available: false, authenticated: false },
-        },
-      }),
-    );
-    await page.route("**/api/v1/accounts", (route) => route.fulfill({ json: { accounts: [], githubSignIn: false } }));
-    if (recovery) {
-      await page.route("**/api/v1/platform/user-repositories**", (route) => route.fulfill({ json: { repositories: [] } }));
+for (const recovery of [false, true])
+  test(`registers a discovered local repository${recovery ? " after GitHub recovery" : ""}`, async ({ page }) => {
+    const home = mkdtempSync(path.join(os.tmpdir(), "forge-onboarding-home-"));
+    const previousHome = process.env.HOME;
+    let server: IsolatedE2EServer | null = null;
+    const cleanups: Array<() => void> = [];
+    try {
+      mkdirSync(path.join(home, "code"), { recursive: true });
+      const repo = createGitTestRepository({ after: (cleanup: () => void) => cleanups.push(cleanup) });
+      symlinkSync(repo.root, path.join(home, "code", "alpha"), "dir");
+      process.env.HOME = home;
+      server = await startIsolatedE2EServerWithOptions({ freshProcess: true });
+      await removeConfiguredRepositories(page, server.info.base_url);
+      await page.route("**/api/v1/tooling-status", (route) =>
+        route.fulfill({
+          json: {
+            git: { available: true },
+            gh: { available: false, authenticated: false },
+            glab: { available: false, authenticated: false },
+          },
+        }),
+      );
+      await page.route("**/api/v1/accounts", (route) => route.fulfill({ json: { accounts: [], githubSignIn: false } }));
+      if (recovery) {
+        await page.route("**/api/v1/platform/user-repositories**", (route) =>
+          route.fulfill({ json: { repositories: [] } }),
+        );
+      }
+      await page.goto(`${server.info.base_url}/`);
+      await expect(page.getByRole("heading", { name: "Which repositories do you work on?" })).toBeVisible();
+      await page.getByRole("checkbox", { name: /alpha/ }).check();
+      if (recovery) {
+        const github = page.getByRole("listitem").filter({ has: page.getByText("GitHub", { exact: true }) });
+        await github.getByRole("button", { name: "Connect" }).click();
+        await github.getByRole("button", { name: "Check again" }).click();
+        await expect(page.getByRole("heading", { name: "Choose the repositories you maintain" })).toBeVisible();
+      } else {
+        await page.getByRole("button", { name: "Continue with 1 repository" }).click();
+        await expect(page).toHaveURL(/\/workspaces$/);
+      }
+      const response = await page.request.get(`${server.info.base_url}/api/v1/projects`);
+      const body = (await response.json()) as { projects: { local_path: string }[] };
+      expect(body.projects).toHaveLength(1);
+      expect(body.projects[0]?.local_path).toBe(repo.root);
+    } finally {
+      await server?.stop();
+      if (previousHome === undefined) delete process.env.HOME;
+      else process.env.HOME = previousHome;
+      for (const cleanup of cleanups) cleanup();
+      rmSync(home, { recursive: true, force: true });
     }
-    await page.goto(`${server.info.base_url}/`);
-    await expect(page.getByRole("heading", { name: "Which repositories do you work on?" })).toBeVisible();
-    await page.getByRole("checkbox", { name: /alpha/ }).check();
-    if (recovery) {
-      const github = page.getByRole("listitem").filter({ has: page.getByText("GitHub", { exact: true }) });
-      await github.getByRole("button", { name: "Connect" }).click();
-      await github.getByRole("button", { name: "Check again" }).click();
-      await expect(page.getByRole("heading", { name: "Choose the repositories you maintain" })).toBeVisible();
-    } else {
-      await page.getByRole("button", { name: "Continue with 1 repository" }).click();
-      await expect(page).toHaveURL(/\/workspaces$/);
-    }
-    const response = await page.request.get(`${server.info.base_url}/api/v1/projects`);
-    const body = (await response.json()) as { projects: { local_path: string }[] };
-    expect(body.projects).toHaveLength(1);
-    expect(body.projects[0]?.local_path).toBe(repo.root);
-  } finally {
-    await server?.stop();
-    if (previousHome === undefined) delete process.env.HOME;
-    else process.env.HOME = previousHome;
-    for (const cleanup of cleanups) cleanup();
-    rmSync(home, { recursive: true, force: true });
-  }
-});
+  });
 
 test("shows the empty pull list when repository sync is deferred", async ({ page }) => {
   let server: IsolatedE2EServer | null = null;

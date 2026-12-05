@@ -516,10 +516,12 @@ func TestT3CodeUncertainLaunchStaysStoppable(t *testing.T) {
 	f := newT3Fixture(t)
 	f.launchOutcome.Store("drop")
 	rec := f.do(t, http.MethodPost, "/api/v1/workspaces/"+f.wsID+"/runtime/sessions", map[string]any{"target_key": "t3code"}, nil)
-	require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+	// T3 Code may be running the thread, so Forge keeps tracking it and
+	// shows it instead of reporting a failure that invites a second launch.
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	rows, err := f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
 	require.NoError(t, err)
-	require.Len(t, rows, 1, "T3 Code may be running the thread, so Forge keeps tracking it")
+	require.Len(t, rows, 1)
 
 	// T3 Code never started it: stopping finds nothing to stop.
 	require.NoError(t, os.WriteFile(f.settled, []byte("missing"), 0o600))
@@ -536,7 +538,10 @@ func TestT3CodeUncertainLaunchNeverResendsItsPrompt(t *testing.T) {
 	f.launchOutcome.Store("drop")
 	rec := f.do(t, http.MethodPost, "/api/v1/workspaces/"+f.wsID+"/runtime/agent-handoffs",
 		map[string]any{"target_key": "t3code", "message": "fix the bug"}, nil)
-	require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var handoff WorkspaceAgentHandoffResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &handoff))
+	assert.Equal(t, initialMessageUncertain, handoff.InitialMessage.State, "the prompt may already be with T3 Code")
 	rows, err := f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
@@ -615,13 +620,13 @@ func TestT3CodeLaunchThatNeverReachedT3LeavesNoSession(t *testing.T) {
 }
 
 // T3 Code can fail after it has started the thread, so a failure it answers
-// leaves the session tracked while the thread exists.
+// leaves the session tracked, and shown, while the thread exists.
 func TestT3CodeFailedLaunchOfAnExistingThreadStaysTracked(t *testing.T) {
 	t.Parallel()
 	f := newT3Fixture(t)
 	f.launchOutcome.Store("refuse")
 	rec := f.do(t, http.MethodPost, "/api/v1/workspaces/"+f.wsID+"/runtime/sessions", map[string]any{"target_key": "t3code"}, nil)
-	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	rows, err := f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
 	require.NoError(t, err)
 	assert.Len(t, rows, 1)

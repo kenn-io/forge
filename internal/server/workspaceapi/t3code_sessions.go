@@ -141,12 +141,17 @@ func (s *Handler) launchT3CodeThread(
 			s.releaseInitialMessageAttempt(summary.ID, session.Key, attempt)
 		}
 		s.forgetUnlaunchedT3CodeSession(cleanupCtx, summary.ID, session.Key)
-	} else if session.InitialMessageProvided {
-		// T3 Code may have started the thread with its prompt: the session
-		// stays, so Stop or deletion can still stop it.
+		return localruntime.SessionInfo{}, t3LaunchError(err)
+	}
+	// T3 Code may have started the thread with its prompt. The session stays
+	// and is returned, so the user sees it, can stop it, and is not led to
+	// launch a second thread with the same prompt.
+	slog.Warn("T3 Code launch outcome unknown; keeping its session",
+		"workspace_id", summary.ID, "session_key", session.Key, "thread_id", threadID, "err", err)
+	if session.InitialMessageProvided {
 		s.finishInitialMessageAttempt(summary.ID, session.Key, initialMessageUncertain)
 	}
-	return localruntime.SessionInfo{}, t3LaunchError(err)
+	return session, nil
 }
 
 // t3CodeLaunchStartedNothing reports whether a failed launch is known to

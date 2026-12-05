@@ -1191,23 +1191,27 @@ func normalizeGitRemote(raw string) string {
 	}
 	raw = strings.TrimSuffix(raw, ".git")
 	raw = strings.TrimSuffix(raw, "/")
+	// A port names a different server, so it stays part of the identity.
 	if strings.Contains(raw, "://") {
 		if u, err := url.Parse(raw); err == nil {
-			host := strings.ToLower(u.Hostname())
+			host := strings.ToLower(u.Host)
 			p := strings.TrimPrefix(strings.ToLower(u.Path), "/")
 			if host != "" && p != "" {
 				return host + "/" + p
 			}
 		}
 	}
-	// SCP-style git@github.com:org/repo
 	if at := strings.IndexByte(raw, '@'); at >= 0 {
 		raw = raw[at+1:]
 	}
 	if colon := strings.IndexByte(raw, ':'); colon >= 0 {
-		host := strings.ToLower(raw[:colon])
-		p := strings.TrimPrefix(strings.ToLower(raw[colon+1:]), "/")
-		if host != "" && p != "" {
+		host, rest := strings.ToLower(raw[:colon]), strings.ToLower(raw[colon+1:])
+		// host:port/owner/repo is an identifier with a port; anything else
+		// after the colon is an SCP-style path, as in git@host:owner/repo.
+		if port, p, ok := strings.Cut(rest, "/"); ok && port != "" && strings.Trim(port, "0123456789") == "" {
+			return host + ":" + port + "/" + p
+		}
+		if p := strings.TrimPrefix(rest, "/"); host != "" && p != "" {
 			return host + "/" + p
 		}
 	}

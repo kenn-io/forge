@@ -37,6 +37,15 @@ func TestNormalizeGitRemote(t *testing.T) {
 	assert.Equal(t, "github.com/org/repo", normalizeGitRemote("https://github.com/Org/Repo.git"))
 	assert.Equal(t, "github.com/org/repo", normalizeGitRemote("git@github.com:org/repo.git"))
 	assert.Equal(t, "github.com/org/repo", normalizeGitRemote("ssh://git@github.com/org/repo"))
+	// A port is part of the server's identity in every form.
+	for _, form := range []string{
+		"https://git.example.com:8443/Org/Repo.git",
+		"ssh://git@git.example.com:8443/org/repo",
+		"git.example.com:8443/org/repo",
+	} {
+		assert.Equal(t, "git.example.com:8443/org/repo", normalizeGitRemote(form), form)
+	}
+	assert.NotEqual(t, normalizeGitRemote("https://git.example.com:8443/org/repo"), normalizeGitRemote("https://git.example.com/org/repo"))
 }
 
 const fakeCookie = "t3_session=secret-cookie"

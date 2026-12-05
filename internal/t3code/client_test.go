@@ -387,8 +387,9 @@ func TestLaunchThreadMatchesProjectOnTheSameGitHost(t *testing.T) {
 	assert.Equal(t, worktreeDir, created["workspaceRoot"])
 }
 
-// T3 Code v0.1.13 keys a repository by host and path without a port, and
-// keeps the configured remote URL in its locator.
+// T3 Code v0.1.13 keys a repository by host and path without a port
+// (parseGitRemoteRepository), so Forge joins the project T3 Code itself
+// would give the worktree.
 func TestLaunchMatchesProjectByT3RepositoryIdentity(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -406,8 +407,8 @@ func TestLaunchMatchesProjectByT3RepositoryIdentity(t *testing.T) {
 		"same port matches": {
 			"https://git.example.com:3000/acme/widgets.git", identity("git.example.com/acme/widgets", "https://git.example.com:3000/acme/widgets.git"), true,
 		},
-		"a locator on another port is another server": {
-			"https://git.example.com:3000/acme/widgets.git", identity("git.example.com/acme/widgets", "https://git.example.com:4000/acme/widgets.git"), false,
+		"T3 Code's key names one repository on every port": {
+			"https://git.example.com:3000/acme/widgets.git", identity("git.example.com/acme/widgets", "https://git.example.com/acme/widgets.git"), true,
 		},
 		"key resolves an SSH host alias": {
 			"git@github.com:acme/widgets.git", identity("github.com/acme/widgets", "git@github-work:acme/widgets.git"), true,

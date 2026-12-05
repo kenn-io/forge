@@ -990,33 +990,25 @@ func (c *Client) resolveOrCreateProject(
 }
 
 // identityMatches reports whether a project's repository identity names
-// targetRemote, and whether it names any repository at all. T3 Code's
-// canonical key has no port and resolves SSH host aliases, so it matches the
-// target's host and path on any port. The locator is the remote as
-// configured, so it must match exactly, and a locator on another port of the
-// same host names another server.
+// targetRemote, and whether it names any repository at all. Forge uses
+// T3 Code's own identity: its canonical key, which has no port and resolves
+// SSH host aliases, so remotes T3 Code treats as one repository share a
+// project. Only a project without a key falls back to its locator.
 func identityMatches(proj *t3Project, targetRemote string) (match, known bool) {
 	id := proj.RepositoryIdentity
 	if id == nil {
 		return false, false
 	}
+	if key := normalizeGitRemote(id.CanonicalKey); strings.Contains(key, "/") {
+		host, _, path := splitRemote(targetRemote)
+		return host != "" && key == host+"/"+path, true
+	}
 	if id.Locator != nil {
 		if remote := normalizeGitRemote(id.Locator.RemoteURL); remote != "" {
-			if remote == targetRemote {
-				return true, true
-			}
-			if portConflict(remote, targetRemote) {
-				return false, true
-			}
-			known = true
+			return remote == targetRemote, true
 		}
 	}
-	if key := normalizeGitRemote(id.CanonicalKey); strings.Contains(key, "/") {
-		kHost, kPort, kPath := splitRemote(key)
-		tHost, tPort, tPath := splitRemote(targetRemote)
-		return kHost != "" && kHost == tHost && kPath == tPath && (kPort == "" || kPort == tPort), true
-	}
-	return false, known
+	return false, false
 }
 
 // projectMatchesRemote compares host-qualified repository identities.
@@ -1030,14 +1022,6 @@ func projectMatchesRemote(ctx context.Context, proj *t3Project, targetRemote str
 		return false
 	}
 	return normalizeGitRemote(gitOriginURL(ctx, proj.WorkspaceRoot)) == targetRemote
-}
-
-// portConflict reports two normalized remotes with the same host and path on
-// different explicit ports.
-func portConflict(a, b string) bool {
-	aHost, aPort, aPath := splitRemote(a)
-	bHost, bPort, bPath := splitRemote(b)
-	return aHost != "" && aHost == bHost && aPath == bPath && aPort != "" && bPort != "" && aPort != bPort
 }
 
 // splitRemote splits a normalizeGitRemote result into host, port, and path.

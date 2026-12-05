@@ -31,6 +31,7 @@ import {
   pendingWorkspaceLaunch,
 } from "../../stores/workspace-create-pending.svelte.js";
 import type { TabbedPanelSplitEdge } from "../shared/tabbed-panel-layout.js";
+import { launchTargetWorksOnRemoteHost } from "./launchTargets.js";
 import type { WorkflowPreset } from "./workflow-presets.js";
 import { decodeWorkspaceDetail, type WorkspaceDetail } from "./workspace-detail.js";
 
@@ -1403,7 +1404,17 @@ export const WorkspaceRuntimePortLive = Effect.gen(function* () {
               { signal },
             ),
       );
-      return normalizeWorkspaceRuntime(yield* decodeFleetWorkspaceRuntime(data));
+      const remote = normalizeWorkspaceRuntime(yield* decodeFleetWorkspaceRuntime(data));
+      // Keep targets this host cannot embed, unavailable, so a quick action
+      // for one is refused with the reason instead of matching another agent.
+      return {
+        ...remote,
+        launch_targets: remote.launch_targets.map((target) =>
+          launchTargetWorksOnRemoteHost(target)
+            ? target
+            : { ...target, available: false, disabled_reason: `${target.label} is not available on other machines` },
+        ),
+      };
     }
     const runtime = yield* api.execute("load workspace runtime", (signal) =>
       api.client.WorkspacesService.getWorkspaceRuntime({ id: workspaceId }, viewing === true ? { viewing } : {}, {

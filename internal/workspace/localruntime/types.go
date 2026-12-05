@@ -5,6 +5,7 @@ type LaunchTargetKind string
 const (
 	LaunchTargetAgent      LaunchTargetKind = "agent"
 	LaunchTargetACP        LaunchTargetKind = "acp"
+	LaunchTargetT3Code     LaunchTargetKind = "t3code"
 	LaunchTargetShell      LaunchTargetKind = "shell"
 	LaunchTargetPlainShell LaunchTargetKind = "plain_shell"
 	// LaunchTargetCommand marks sessions launched from a caller-supplied command
@@ -26,4 +27,6 @@ type LaunchTarget struct {
 	Env map[string]string `json:"-"`
 }
 
-func (k LaunchTargetKind) IsAgent() bool { return k == LaunchTargetAgent || k == LaunchTargetACP }
+func (k LaunchTargetKind) IsAgent() bool {
+	return k == LaunchTargetAgent || k == LaunchTargetACP || k == LaunchTargetT3Code
+}

@@ -148,6 +148,43 @@ describe("WorkspaceRuntimeWorkflow", () => {
     ),
   );
 
+  it.effect("keeps a remote host's T3 Code target, unavailable", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const originalFetch = globalThis.fetch;
+        const body = {
+          launch_targets: [
+            { key: "helper", label: "Helper", kind: "agent", source: "config", available: true },
+            { key: "t3code", label: "T3 Code", kind: "t3code", source: "builtin", available: true },
+          ],
+          sessions: [],
+        };
+        const fetchImpl: typeof fetch = async () =>
+          new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            globalThis.fetch = fetchImpl;
+          }),
+          () =>
+            Effect.sync(() => {
+              globalThis.fetch = originalFetch;
+            }),
+        );
+        const port = yield* WorkspaceRuntimePortLive.pipe(Effect.provide(GeneratedApiLive));
+
+        const runtime = yield* port.read({ workspaceId: "ws-1", hostKey: "peer-one" });
+
+        const targets = runtime.launch_targets.map((target) => [target.key, target.available, target.disabled_reason]);
+        // Quick actions find T3 Code and refuse it, instead of matching this
+        // Forge's agent of the same key.
+        assert.deepStrictEqual(targets, [
+          ["helper", true, undefined],
+          ["t3code", false, "T3 Code is not available on other machines"],
+        ]);
+      }),
+    ),
+  );
+
   it.effect("shares an in-flight runtime read for one owner", () =>
     Effect.scoped(
       Effect.gen(function* () {

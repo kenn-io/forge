@@ -942,7 +942,7 @@ type Terminal struct {
 
 type Agent struct {
 	DisableForgeTools bool     `toml:"disable_forge_tools,omitempty" json:"disable_forge_tools,omitempty"`
-	Protocol          string   `toml:"protocol,omitempty" json:"protocol,omitempty" enum:"terminal,acp"`
+	Protocol          string   `toml:"protocol,omitempty" json:"protocol,omitempty" enum:"terminal,acp,t3code"`
 	Key               string   `toml:"key" json:"key"`
 	Label             string   `toml:"label,omitempty" json:"label"`
 	Command           []string `toml:"command,omitempty" json:"command,omitempty" nullable:"false"`
@@ -2652,8 +2652,8 @@ func (c *Config) validateAgents() error {
 		agent := &c.Agents[i]
 		agent.Key = strings.ToLower(strings.TrimSpace(agent.Key))
 		agent.Label = strings.TrimSpace(agent.Label)
-		if agent.Protocol != "" && agent.Protocol != "terminal" && agent.Protocol != "acp" {
-			return fmt.Errorf("config: agents[%d]: protocol must be terminal or acp", i)
+		if agent.Protocol != "" && agent.Protocol != "terminal" && agent.Protocol != "acp" && agent.Protocol != "t3code" {
+			return fmt.Errorf("config: agents[%d]: protocol must be terminal, acp, or t3code", i)
 		}
 		if agent.Key == "" {
 			return fmt.Errorf("config: agents[%d]: key is required", i)
@@ -2678,6 +2678,22 @@ func (c *Config) validateAgents() error {
 		}
 
 		if !agent.EnabledOrDefault() {
+			continue
+		}
+		if agent.Protocol == "t3code" {
+			// Forge talks to the host's own T3 Code server and t3 CLI, so a
+			// command or T3 Code home here would be ignored.
+			// T3 Code runs the agent in its own server, so the agent sees none
+			// of Forge's environment or tools either.
+			if len(agent.Command) > 0 {
+				return fmt.Errorf("config: agents[%d]: a t3code agent uses the host's T3 Code and takes no command", i)
+			}
+			if len(agent.Env) > 0 {
+				return fmt.Errorf("config: agents[%d]: a t3code agent runs in T3 Code and takes no env", i)
+			}
+			if agent.DisableForgeTools {
+				return fmt.Errorf("config: agents[%d]: a t3code agent runs in T3 Code and takes no disable_forge_tools", i)
+			}
 			continue
 		}
 		if len(agent.Command) == 0 {

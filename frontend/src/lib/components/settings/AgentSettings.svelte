@@ -25,6 +25,7 @@
     key: string;
     label: string;
     binary: string;
+    protocol?: "terminal" | "acp" | "t3code";
   }
 
   interface EnvRow {
@@ -34,7 +35,7 @@
   }
 
   interface AgentDraft {
-    protocol: "terminal" | "acp";
+    protocol: "terminal" | "acp" | "t3code";
     id: string;
     builtin: boolean;
     key: string;
@@ -54,6 +55,7 @@
     { key: "gemini", label: "Gemini", binary: "gemini" },
     { key: "opencode", label: "opencode", binary: "opencode" },
     { key: "aider", label: "aider", binary: "aider" },
+    { key: "t3code", label: "T3 Code", binary: "t3", protocol: "t3code" },
   ];
 
   let { agents, launchTargets = [], onUpdate }: Props = $props();
@@ -115,6 +117,19 @@
     return [draft.label, draft.key, draft.binary].some((value) => value.toLowerCase().includes(needle));
   }
 
+  // A built-in agent such as Claude names a program T3 Code does not run, so
+  // only the T3 Code built-in and custom agents offer T3 Code.
+  function experienceOptions(draft: AgentDraft) {
+    const options = [
+      { value: "terminal", label: "Terminal" },
+      { value: "acp", label: "ACP chat" },
+    ];
+    if (!draft.builtin || draft.key === "t3code" || draft.protocol === "t3code") {
+      options.push({ value: "t3code", label: "T3 Code" });
+    }
+    return options;
+  }
+
   function draftFromAgent(
     builtin: BuiltinAgent | null,
     agent: AgentSettingsType | undefined,
@@ -131,7 +146,13 @@
       label,
       binary,
       args: stringifyArgs(command.slice(1)),
-      protocol: agent?.protocol === "acp" ? "acp" : "terminal",
+      // A configured agent that omits protocol is terminal; only an
+      // unconfigured built-in takes the built-in's own protocol.
+      protocol: agent
+        ? agent.protocol === "acp" || agent.protocol === "t3code"
+          ? agent.protocol
+          : "terminal"
+        : (builtin?.protocol ?? "terminal"),
       enabled: agent?.enabled ?? true,
       disableForgeTools: agent?.disable_forge_tools ?? false,
       env: envRows(agent?.env),
@@ -142,7 +163,7 @@
   function normalizeAgents(configured: AgentSettingsType[]): AgentSettingsType[] {
     return configured
       .map((agent) => ({
-        ...(agent.protocol === "acp" ? { protocol: agent.protocol } : {}),
+        ...(agent.protocol === "acp" || agent.protocol === "t3code" ? { protocol: agent.protocol } : {}),
         ...(agent.disable_forge_tools ? { disable_forge_tools: true } : {}),
         ...(agent.env && Object.keys(agent.env).length > 0 ? { env: sortedEnv(agent.env) } : {}),
         key: agent.key.trim().toLowerCase(),
@@ -164,7 +185,9 @@
 
   function isDefaultBuiltinAgent(agent: AgentSettingsType): boolean {
     const builtin = builtins.find((candidate) => candidate.key === agent.key);
-    if (!builtin || agent.protocol === "acp" || agent.disable_forge_tools || agent.env) return false;
+    const defaultProtocol = builtin?.protocol ?? "terminal";
+    const actualProtocol = agent.protocol ?? "terminal";
+    if (!builtin || actualProtocol !== defaultProtocol || agent.disable_forge_tools || agent.env) return false;
     if (!agent.enabled || agent.label !== builtin.label) return false;
     const command = agent.command ?? [];
     return (
@@ -186,22 +209,26 @@
       const binary = draft.binary.trim();
       const args = parseArgs(draft.args);
       const label = (draft.label.trim() || builtin?.label || key);
-      const command = binary === "" ? [] : [binary, ...args];
-      const env = envRecord(draft.env);
+      // T3 Code runs the agent inside the host's own T3 Code server, so it
+      // never carries a command, environment, or Forge tools setting.
+      const t3code = draft.protocol === "t3code";
+      const command = t3code || binary === "" ? [] : [binary, ...args];
+      const env = t3code ? {} : envRecord(draft.env);
+      const disableForgeTools = !t3code && draft.disableForgeTools;
 
       if (draft.builtin && builtin) {
+        const defaultProtocol = builtin.protocol ?? "terminal";
         const isDefault =
-          draft.protocol === "terminal" && !draft.disableForgeTools && enabled &&
+          draft.protocol === defaultProtocol && !disableForgeTools && enabled &&
           Object.keys(env).length === 0 &&
           label === builtin.label &&
-          binary === builtin.binary &&
-          args.length === 0;
+          (t3code || (binary === builtin.binary && args.length === 0));
         if (isDefault && !preservedDefaultKeys.has(key)) continue;
       }
 
       agentsToSave.push({
-        ...(draft.protocol === "acp" ? {protocol: draft.protocol} : {}),
-        ...(draft.disableForgeTools ? { disable_forge_tools: true } : {}),
+        ...(draft.protocol === "acp" || draft.protocol === "t3code" ? { protocol: draft.protocol } : {}),
+        ...(disableForgeTools ? { disable_forge_tools: true } : {}),
         ...(Object.keys(env).length > 0 ? { env } : {}),
         key,
         label,
@@ -215,10 +242,10 @@
   function draftProblem(draft: AgentDraft): string | null {
     const missing = [
       !draft.builtin && draft.key.trim() === "" ? "key" : null,
-      draft.enabled && draft.binary.trim() === "" ? "binary" : null,
+      draft.enabled && draft.protocol !== "t3code" && draft.binary.trim() === "" ? "binary" : null,
     ].filter((field) => field !== null);
     if (missing.length > 0) return `${agentName(draft)} needs a ${missing.join(" and a ")}.`;
-    const envError = envProblem(draft.env);
+    const envError = draft.protocol === "t3code" ? null : envProblem(draft.env);
     if (envError !== null) return `${agentName(draft)} ${envError}.`;
     return null;
   }
@@ -308,7 +335,7 @@
   function resetBuiltin(draft: AgentDraft): void {
     const builtin = builtins.find((candidate) => candidate.key === draft.key);
     if (!builtin) return;
-    draft.protocol = "terminal";
+    draft.protocol = builtin.protocol ?? "terminal";
     draft.label = builtin.label;
     draft.binary = builtin.binary;
     draft.args = "";
@@ -473,7 +500,7 @@
             onchange={(enabled) => setEnabled(draft, enabled)}
           >
             <LaunchTargetName
-              target={{ kind: draft.protocol === "acp" ? "acp" : "agent", key: draft.key }}
+              target={{ kind: draft.protocol === "acp" ? "acp" : draft.protocol === "t3code" ? "t3code" : "agent", key: draft.key }}
               label={agentName(draft)}
               fallbackIcon
             />
@@ -551,71 +578,73 @@
                 <SelectDropdown
                   title={`${agentName(draft)} experience`}
                   value={draft.protocol}
-                  options={[{value: "terminal", label: "Terminal"}, {value: "acp", label: "ACP chat"}]}
+                  options={experienceOptions(draft)}
                   disabled={saving}
-                  onchange={(value) => { draft.protocol = value === "acp" ? "acp" : "terminal"; }}
+                  onchange={(value) => { draft.protocol = value === "acp" ? "acp" : value === "t3code" ? "t3code" : "terminal"; }}
                 />
               </div>
             </div>
-            <div class="agent-field-group">
-              <label class="field">
-                <span>{draft.protocol === "acp" ? "ACP executable" : "Binary"}</span>
-                <input
-                  type="text"
-                  bind:value={draft.binary}
-                  aria-label={`${agentName(draft)} binary`}
-                  disabled={saving || !draft.enabled}
-                  placeholder={draft.key || "agent"}
-                />
-              </label>
+            {#if draft.protocol !== "t3code"}
+              <div class="agent-field-group">
+                <label class="field">
+                  <span>{draft.protocol === "acp" ? "ACP executable" : "Binary"}</span>
+                  <input
+                    type="text"
+                    bind:value={draft.binary}
+                    aria-label={`${agentName(draft)} binary`}
+                    disabled={saving || !draft.enabled}
+                    placeholder={draft.key || "agent"}
+                  />
+                </label>
 
-              <label class="field field--args">
-                <span>Arguments</span>
-                <input
-                  type="text"
-                  bind:value={draft.args}
-                  aria-label={`${agentName(draft)} arguments`}
-                  disabled={saving || !draft.enabled}
-                  placeholder="--flag value"
-                />
-              </label>
-            </div>
-            <div class="env-group">
-              <span class="env-heading">Environment</span>
-              {#each draft.env as row, index (row.id)}
-                <div class="env-row">
+                <label class="field field--args">
+                  <span>Arguments</span>
                   <input
                     type="text"
-                    bind:value={row.name}
-                    aria-label={`${agentName(draft)} environment variable ${index + 1} name`}
-                    disabled={saving}
-                    placeholder="NAME"
-                    spellcheck="false"
+                    bind:value={draft.args}
+                    aria-label={`${agentName(draft)} arguments`}
+                    disabled={saving || !draft.enabled}
+                    placeholder="--flag value"
                   />
-                  <input
-                    type="text"
-                    bind:value={row.value}
-                    aria-label={`${agentName(draft)} environment variable ${index + 1} value`}
-                    disabled={saving}
-                    placeholder="value"
-                    spellcheck="false"
-                  />
-                  <IconButton
-                    size="sm"
-                    title="Remove variable"
-                    ariaLabel={`Remove ${agentName(draft)} environment variable ${index + 1}`}
-                    disabled={saving}
-                    onclick={() => removeEnvRow(draft, row.id)}
-                  >
-                    <TrashIcon size="13" strokeWidth="2" aria-hidden="true" />
-                  </IconButton>
-                </div>
-              {/each}
-              <button class="add-btn env-add" type="button" disabled={saving} onclick={() => addEnvRow(draft)}>
-                <PlusIcon size="13" strokeWidth="2" aria-hidden="true" />
-                <span>Add variable</span>
-              </button>
-            </div>
+                </label>
+              </div>
+              <div class="env-group">
+                <span class="env-heading">Environment</span>
+                {#each draft.env as row, index (row.id)}
+                  <div class="env-row">
+                    <input
+                      type="text"
+                      bind:value={row.name}
+                      aria-label={`${agentName(draft)} environment variable ${index + 1} name`}
+                      disabled={saving}
+                      placeholder="NAME"
+                      spellcheck="false"
+                    />
+                    <input
+                      type="text"
+                      bind:value={row.value}
+                      aria-label={`${agentName(draft)} environment variable ${index + 1} value`}
+                      disabled={saving}
+                      placeholder="value"
+                      spellcheck="false"
+                    />
+                    <IconButton
+                      size="sm"
+                      title="Remove variable"
+                      ariaLabel={`Remove ${agentName(draft)} environment variable ${index + 1}`}
+                      disabled={saving}
+                      onclick={() => removeEnvRow(draft, row.id)}
+                    >
+                      <TrashIcon size="13" strokeWidth="2" aria-hidden="true" />
+                    </IconButton>
+                  </div>
+                {/each}
+                <button class="add-btn env-add" type="button" disabled={saving} onclick={() => addEnvRow(draft)}>
+                  <PlusIcon size="13" strokeWidth="2" aria-hidden="true" />
+                  <span>Add variable</span>
+                </button>
+              </div>
+            {/if}
             {#if draft.protocol === "acp"}
               <div class="acp-check">
                 <Button disabled={saving || testing || !draft.binary.trim()} onclick={() => testAgent(draft)}>

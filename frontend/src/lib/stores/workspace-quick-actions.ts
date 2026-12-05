@@ -38,7 +38,8 @@ export function quickActionTarget(
   launchTargets: readonly LaunchTarget[],
 ): LaunchTarget | undefined {
   return launchTargets.find(
-    (target) => target.key === action.agent && (target.kind === "agent" || target.kind === "acp"),
+    (target) =>
+      target.key === action.agent && (target.kind === "agent" || target.kind === "acp" || target.kind === "t3code"),
   );
 }
 

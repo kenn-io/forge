@@ -68,7 +68,9 @@ export function dispatchKeydown(event: KeyboardEvent, contextProvider: () => Con
   runHandler(matchingActions[0]!, ctx, runtime);
 }
 
-function isTerminalPaletteShortcut(event: KeyboardEvent): boolean {
+/** The command palette chord, which reaches Forge even from inside a terminal
+ *  or an embedded chat. */
+export function isTerminalPaletteShortcut(event: KeyboardEvent): boolean {
   return event.key.toLowerCase() === "k" && (event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey;
 }
 

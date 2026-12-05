@@ -1006,7 +1006,7 @@ printf 'sent\n' >> ` + sendRecord + "\n"
 		// deadline that expires while it runs, which would race the wall clock.
 		ctx, cancel := context.WithDeadline(t.Context(), time.Now())
 		defer cancel()
-		assert.EqualError(t, sendToT3CodeThread(ctx, session.T3CodeThreadID, prompt.Text),
+		assert.EqualError(t, sendToT3CodeThread(ctx, "t3", session.T3CodeThreadID, prompt.Text),
 			"T3 Code didn't confirm it got this prompt in time. Check the T3 Code thread, including its queued messages, before you send it again")
 	})
 }
@@ -1387,14 +1387,35 @@ func TestDeletingAnAdoptedWorkspaceKeepsTheWorktreeAndStaysDeleted(t *testing.T)
 	assert.Empty(workspaces, "the session came back after its workspace was deleted")
 }
 
+// A t3 that disappeared after the thread check never received the prompt, so
+// the send reports it as not sent, which frees the prompt to be sent again.
+func TestSendToT3CodeThreadWithoutTheCLIReportsNotSent(t *testing.T) {
+	t.Parallel()
+	err := sendToT3CodeThread(t.Context(), filepath.Join(t.TempDir(), "t3"), "thread-1", "hello")
+	_, notSent := errors.AsType[t3PromptNotSentError](err)
+	assert.True(t, notSent, "got %v", err)
+	assert.ErrorIs(t, err, errT3CLINotFound)
+}
+
 // writeFakeT3CLI writes a fake `t3` binary that reads `true`/`false` from
 // settledFile for `t3 thread show` and records every `t3 thread send` call.
 func writeFakeT3CLI(t *testing.T, settledFile, sendRecord string) string {
 	t.Helper()
 	bin := t.TempDir()
+	// A settled file holding "missing" answers like T3 Code v0.1.13 does for
+	// an unknown thread, and "unreachable" like it does when its server
+	// cannot be reached.
 	script := `#!/bin/sh
 if [ "$1" = "thread" ] && [ "$2" = "show" ]; then
   settled=$(cat ` + settledFile + `)
+  if [ "$settled" = "missing" ]; then
+    printf 'Thread %s is no longer available.\n' "$6" >&2
+    exit 1
+  fi
+  if [ "$settled" = "unreachable" ]; then
+    printf 'Could not reach the T3 Code server at http://127.0.0.1:3774.\n' >&2
+    exit 1
+  fi
   printf '{"thread":{"settled":%s}}\n' "$settled"
   exit 0
 fi
@@ -1539,37 +1560,48 @@ func TestSettlingT3CodeThreadBreaksLinkAndUnsettlingDoesNotRenew(t *testing.T) {
 
 // Sending a prompt right after a thread is settled (before the periodic pass
 // polls T3 Code) breaks the link immediately and never calls `t3 thread send`.
-func TestPromptRefusedAndLinkBrokenWhenT3CodeThreadSettledBeforePass(t *testing.T) {
-	assert := assert.New(t)
-	f := newExternalSessionFixture(t)
-	settledFile := filepath.Join(t.TempDir(), "settled")
-	sendRecord := filepath.Join(t.TempDir(), "sends")
-	require.NoError(t, os.WriteFile(settledFile, []byte("false"), 0o600))
-	t.Setenv("PATH", writeFakeT3CLI(t, settledFile, sendRecord)+string(os.PathListSeparator)+os.Getenv("PATH"))
+// A thread T3 Code reports missing may still be committed by a launch whose
+// reply was lost, so the prompt is refused without breaking the link.
+func TestPromptToASettledOrMissingT3CodeThreadBeforePass(t *testing.T) {
+	for name, tc := range map[string]struct {
+		state    string
+		status   int
+		unlinked bool
+	}{
+		"settled": {"true", http.StatusConflict, true},
+		"missing": {"missing", http.StatusServiceUnavailable, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert := assert.New(t)
+			f := newExternalSessionFixture(t)
+			settledFile := filepath.Join(t.TempDir(), "settled")
+			sendRecord := filepath.Join(t.TempDir(), "sends")
+			require.NoError(t, os.WriteFile(settledFile, []byte("false"), 0o600))
+			t.Setenv("PATH", writeFakeT3CLI(t, settledFile, sendRecord)+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-	f.openPull(t, "feature/login", f.head)
-	f.hook(t, "claude", "session-1", "UserPromptSubmit", t3CodeHeaders())
-	f.pass(t)
-	ws, rows := f.adopted(t)
-	key := rows[0].SessionKey
+			f.openPull(t, "feature/login", f.head)
+			f.hook(t, "claude", "session-1", "UserPromptSubmit", t3CodeHeaders())
+			f.pass(t)
+			ws, rows := f.adopted(t)
+			key := rows[0].SessionKey
 
-	// Settle without running f.pass(t).
-	require.NoError(t, os.WriteFile(settledFile, []byte("true"), 0o600))
+			require.NoError(t, os.WriteFile(settledFile, []byte(tc.state), 0o600))
 
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
-		"/api/v1/workspaces/"+ws.ID+"/runtime/sessions/"+key+"/chat/commands",
-		strings.NewReader(`{"type":"prompt","text":"too late","id":"p1"}`))
-	req.Header.Set("Content-Type", "application/json")
-	recorder := httptest.NewRecorder()
-	f.mux.ServeHTTP(recorder, req)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
+				"/api/v1/workspaces/"+ws.ID+"/runtime/sessions/"+key+"/chat/commands",
+				strings.NewReader(`{"type":"prompt","text":"too late","id":"p1"}`))
+			req.Header.Set("Content-Type", "application/json")
+			recorder := httptest.NewRecorder()
+			f.mux.ServeHTTP(recorder, req)
 
-	assert.Equal(http.StatusConflict, recorder.Code, recorder.Body.String())
-	assert.Contains(recorder.Body.String(), `"reason":"external_agent"`)
-	assert.NoFileExists(sendRecord, "t3 thread send must not run on a settled thread")
+			assert.Equal(tc.status, recorder.Code, recorder.Body.String())
+			assert.NoFileExists(sendRecord, "t3 thread send must not run")
 
-	unlinked, err := f.database.IsT3CodeThreadUnlinked(t.Context(), t3CodeHeaders()["X-Kenn-Forge-T3code-Thread"])
-	require.NoError(t, err)
-	assert.True(unlinked)
+			unlinked, err := f.database.IsT3CodeThreadUnlinked(t.Context(), t3CodeHeaders()["X-Kenn-Forge-T3code-Thread"])
+			require.NoError(t, err)
+			assert.Equal(tc.unlinked, unlinked)
+		})
+	}
 }
 
 // Resuming an unlinked T3 Code session outside T3 Code (for example in a Herdr

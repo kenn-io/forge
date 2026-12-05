@@ -71,11 +71,13 @@ import (
 	"go.kenn.io/forge/internal/server/statuslog"
 	"go.kenn.io/forge/internal/server/streamapi"
 	"go.kenn.io/forge/internal/server/syncevents"
+	"go.kenn.io/forge/internal/server/t3codeapi"
 	"go.kenn.io/forge/internal/server/telemetryapi"
 	"go.kenn.io/forge/internal/server/workflowapi"
 	"go.kenn.io/forge/internal/server/worklistapi"
 	"go.kenn.io/forge/internal/server/workspaceapi"
 	"go.kenn.io/forge/internal/systemclipboard"
+	"go.kenn.io/forge/internal/t3code"
 	"go.kenn.io/forge/internal/telemetry"
 	"go.kenn.io/forge/internal/terminalpaste"
 	"go.kenn.io/forge/internal/tokenauth"
@@ -324,6 +326,8 @@ type Server struct {
 	spokeapi        *spokeapi.Handlers
 	streamapi       *streamapi.Handlers
 	syncevents      *syncevents.Handlers
+	t3Code          *t3code.Client
+	t3codeapi       *t3codeapi.Handlers
 	telemetryapi    *telemetryapi.Handlers
 }
 
@@ -588,6 +592,11 @@ func newServer(
 		streamCancel:            streamCancel,
 		bgDeadline:              bgDeadline,
 		workspaceDependentsDone: make(chan struct{}),
+	}
+	// The T3 Code client must exist before wireHandlers and the runtime
+	// manager capture it. Execution workers never serve the embedded chat.
+	if !options.ExecutionWorker && options.WorktreeDir != "" {
+		s.t3Code = t3code.NewClient(filepath.Join(filepath.Dir(options.WorktreeDir), "t3code-session.json"))
 	}
 	s.wireHandlers()
 	s.browserLoginTickets = browserlogin.NewTicketStore(func() time.Time { return s.now() })
@@ -961,6 +970,7 @@ func newServer(
 			RexSessions:                    s.workspaces,
 			KnownPtyOwnerSessionKeys:       s.workspaces.RuntimeSessionKeysForWorkspace,
 			DetachSessionsForServerRestart: options.DetachRuntimeSessionsForRestart,
+			T3CodeAvailable:                s.t3Code.CheckAvailable,
 		})
 	}
 	var providerWorkspaceAutomation workspaceapi.ProviderWorkspaceAutomation
@@ -986,6 +996,7 @@ func newServer(
 		Config:              streamapi.WorkspaceConfigSnapshot(cfg, tmuxCmd),
 		Workspaces:          s.workspaces,
 		Runtime:             s.runtime,
+		T3Code:              s.t3Code,
 		TerminalClipboard:   terminalClipboard,
 		TerminalPasteImages: terminalPasteImages,
 		AgentActivity:       agentactivity.NewStore(agentActivityDir(options.WorktreeDir)),
@@ -1237,6 +1248,13 @@ func newServer(
 			mux, "/api", roborevapi.RoborevProxyAPIConfig(),
 		)
 		s.roborevapi.RegisterRoborevProxyAPI(roborevAPI)
+	}
+	// T3 Code embedded chat proxy
+	if s.t3Code != nil && s.t3codeapi != nil {
+		t3ProxyAPI := humago.NewWithPrefix(
+			mux, "/api", t3codeapi.ProxyAPIConfig(),
+		)
+		s.t3codeapi.RegisterProxyAPI(t3ProxyAPI)
 	}
 
 	s.registerMCPRoute(humago.NewAdapter(mux, ""))

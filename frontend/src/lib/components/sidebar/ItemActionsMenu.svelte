@@ -117,11 +117,12 @@
   }
 
   // An agent this Forge cannot run still runs on the items that go elsewhere.
+  // This Forge's agents say nothing about another machine's, which may give
+  // the same key another agent, so that machine checks its own.
   function quickActionPlan(action: QuickAction) {
     const localReason = quickActionDisabledReason(action, launchTargets);
-    if (!localReason) return { items: targets, reason: "" };
-    const items = targets.filter(runsOnAnotherMachine);
-    return { items, reason: items.length === 0 ? localReason : "" };
+    const items = targets.filter((target) => runsOnAnotherMachine(target) || !localReason);
+    return { items, reason: items.length > 0 ? "" : localReason };
   }
 
   // Choosing closes the menu, which drops the resolved default, so a choice

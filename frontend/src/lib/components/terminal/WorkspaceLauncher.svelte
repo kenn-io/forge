@@ -75,7 +75,7 @@
   const resumeTarget = $derived(acpTargets.find((target) => target.key === acpResume?.targetKey));
 
   function quickActionTarget(action: QuickAction): LaunchTarget | undefined {
-    return launchTargets.find((target) => target.key === action.agent && (target.kind === "agent" || target.kind === "acp"));
+    return launchTargets.find((target) => target.key === action.agent && (target.kind === "agent" || target.kind === "acp" || target.kind === "t3code"));
   }
 
   function quickActionDisabledReason(action: QuickAction): string {

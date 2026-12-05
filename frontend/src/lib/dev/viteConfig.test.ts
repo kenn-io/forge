@@ -59,6 +59,10 @@ describe("vite config", () => {
       ws: true,
     });
     expect(proxy["/ws"]).not.toHaveProperty("configure");
+    expect(proxy["/api/t3code/ws"]).toMatchObject({
+      changeOrigin: true,
+      ws: true,
+    });
   });
 
   it("requires explicit opt-in for websocket proxy diagnostics", () => {

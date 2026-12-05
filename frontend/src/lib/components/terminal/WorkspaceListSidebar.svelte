@@ -2161,8 +2161,10 @@
   {#if quickActions.length > 0}
     <MenuSeparator />
     {#each quickActions as action (quickActionKey(action))}
+      <!-- A workspace on another fleet member is left to that member, which
+           checks its own agents; this Forge's may give the key another agent. -->
       {@const localReason = quickActionDisabledReason(action, launchTargets)}
-      {@const eligible = localReason ? targets.filter(onOtherFleetMember) : targets}
+      {@const eligible = targets.filter((ws) => !localReason || onOtherFleetMember(ws))}
       {@const reason = eligible.length === 0 ? localReason || "Not available in these workspaces" : ""}
       {@const agent = quickActionAgentLabel(action)}
       <MenuItem disabled={reason !== ""} textValue={`${action.label} ${agent}`} onselect={() => chooseQuickAction(action, eligible)}>

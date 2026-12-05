@@ -4051,6 +4051,21 @@ key = "codex"
 	)
 }
 
+func TestLoadT3CodeAgentRejectsSettingsItWouldIgnore(t *testing.T) {
+	for name, extra := range map[string]string{
+		"command":             `command = ["env", "t3"]`,
+		"env":                 `env = { SOME_SETTING = "value" }`,
+		"disable_forge_tools": `disable_forge_tools = true`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := writeConfig(t, "\n[[agents]]\nkey = \"t3code\"\nprotocol = \"t3code\"\n"+extra+"\n")
+			_, err := Load(path)
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "takes no "+name)
+		})
+	}
+}
+
 func TestLoadAgentAllowsDisabledMissingCommand(t *testing.T) {
 	path := writeConfig(t, `
 [[agents]]
@@ -4156,6 +4171,34 @@ func TestSavePreservesAgents(t *testing.T) {
 	)
 	assert.False(reloaded.Agents[1].EnabledOrDefault())
 	assert.True(reloaded.Agents[0].DisableForgeTools)
+}
+
+func TestSaveAndLoadT3CodeAgentProtocol(t *testing.T) {
+	assert := assert.New(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+
+	cfg := &Config{
+		SyncInterval:   "5m",
+		GitHubTokenEnv: "KENN_FORGE_GITHUB_TOKEN",
+		Host:           "127.0.0.1",
+		Port:           8091,
+		DataDir:        dir,
+		Activity:       Activity{ViewMode: "threaded", TimeRange: "7d"},
+		Agents: []Agent{{
+			Key:      "t3-main",
+			Label:    "T3 Code",
+			Protocol: "t3code",
+		}},
+	}
+	require.NoError(t, cfg.Save(path))
+
+	reloaded, err := Load(path)
+	require.NoError(t, err)
+	require.Len(t, reloaded.Agents, 1)
+	assert.Equal("t3-main", reloaded.Agents[0].Key)
+	assert.Equal("t3code", reloaded.Agents[0].Protocol)
+	assert.Empty(reloaded.Agents[0].Command)
 }
 
 func TestTokenEnvNamesIncludesGlobalPlatformAndPerRepo(t *testing.T) {

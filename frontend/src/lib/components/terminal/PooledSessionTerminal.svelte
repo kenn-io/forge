@@ -5,6 +5,7 @@
   import { nextAnimationFrame } from "../../browser/animation-frame.js";
   import { documentVisible } from "../../browser/document-visible.svelte.js";
   import ACPWorkspace from "../acp/ACPWorkspace.svelte";
+  import T3CodeWorkspace from "../t3code/T3CodeWorkspace.svelte";
   import TerminalPane from "./TerminalPane.svelte";
   import { focusIsSacred } from "./terminal-focus.ts";
   import { createWorkspaceSwitchPaneTimer } from "../../instrumentation/workspaceSwitchTiming.js";
@@ -34,6 +35,7 @@
   let wrapper = $state<HTMLElement | null>(null);
   let terminalPane = $state<TerminalPane | null>(null);
   let chat = $state<ACPWorkspace | null>(null);
+  let t3codePane = $state<T3CodeWorkspace | null>(null);
   // True only once the wrapper actually sits in its destination and the browser
   // has laid it out. Activating a terminal earlier makes the fit addon measure
   // the parking node and resize the real tmux pane to one row.
@@ -178,6 +180,11 @@
                 return;
               }
               const focusTerminal = () => {
+                if (session.kind === "t3code") {
+                  // The chat frame is shared and lives outside this wrapper.
+                  if (!t3codePane?.focus()) node.focus();
+                  return;
+                }
                 terminalPane?.focus({ soft: requested !== "explicit" });
                 if (!node.contains(document.activeElement)) node.focus();
               };
@@ -239,6 +246,8 @@
 >
   {#if session.kind === "acp"}
     <ACPWorkspace bind:this={chat} websocketPath={session.websocketPath} sessionKey={session.hostKey} label={session.label ?? "Agent"} status={session.status} active={active && attached} disabled={session.disabled ?? false} {onConnectionChange} {onHoldingChange} {onExit} />
+  {:else if session.kind === "t3code"}
+    <T3CodeWorkspace bind:this={t3codePane} hostKey={session.hostKey} environmentId={session.t3codeEnvironmentId} threadId={session.t3codeThreadId} fleetHostKey={session.fleetHostKey} label={session.label ?? "T3 Code"} active={active && attached} disabled={session.disabled ?? false} {onConnectionChange} />
   {:else if showTerminal}
   {#key stoppedShell}
   <TerminalPane

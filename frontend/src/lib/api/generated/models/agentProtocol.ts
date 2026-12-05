@@ -7,4 +7,5 @@ export type AgentProtocol = (typeof AgentProtocol)[keyof typeof AgentProtocol];
 export const AgentProtocol = {
   terminal: "terminal",
   acp: "acp",
+  t3code: "t3code",
 } as const;

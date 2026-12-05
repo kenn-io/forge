@@ -14,6 +14,7 @@
   import PackagePlusIcon from "@lucide/svelte/icons/package-plus";
   import ZapIcon from "@lucide/svelte/icons/zap";
   import { launchTargetHarness } from "../terminal/agentHarness";
+  import { launchTargetWorksOnRemoteHost } from "../terminal/launchTargets";
   import LaunchTargetName from "../terminal/LaunchTargetName.svelte";
   import { Effect } from "effect";
   import { tick, type Snippet } from "svelte";
@@ -31,6 +32,13 @@
     label: string;
     busyLabel?: string;
     launchTargets: LaunchTarget[];
+    /**
+     * This Forge's launch targets, which decide what quick actions can run
+     * here. Defaults to launchTargets. For a workspace on another machine,
+     * pass them once launchTargets hold that machine's own list, which then
+     * decides; leave them out while it is unknown.
+     */
+    quickActionTargets?: LaunchTarget[] | undefined;
     busy?: boolean;
     disabled?: boolean;
     disabledReason?: string;
@@ -52,7 +60,7 @@
     primary?: Snippet;
     /** A session launch is starting: the launch menu waits for it, quick actions do not. */
     launchBusy?: boolean;
-    /** Quick actions run on another machine, which checks its own agents. */
+    /** The workspace runs on another machine, which checks its own agents. */
     remoteHost?: boolean;
   }
 
@@ -60,6 +68,7 @@
     label,
     busyLabel = "Creating…",
     launchTargets,
+    quickActionTargets,
     busy = false,
     disabled = false,
     disabledReason = "",
@@ -85,7 +94,12 @@
   let openExecution: AppExecution<void, never> | null = null;
   const agentTargets = $derived(
     launchTargets
-      .filter((target) => (target.kind === "agent" || target.kind === "acp") && target.available)
+      .filter(
+        (target) =>
+          (target.kind === "agent" || target.kind === "acp" || target.kind === "t3code") &&
+          target.available &&
+          (!remoteHost || launchTargetWorksOnRemoteHost(target)),
+      )
       .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: "accent" })),
   );
   const blocked = $derived(disabled || busy);
@@ -97,12 +111,27 @@
   const launchMenuLabel = $derived(primary ? "Launch an agent" : `${label} options`);
   const launchMenuTitle = $derived(primary ? "Launch an agent" : "Create and launch an agent");
 
-  function quickActionTarget(action: QuickAction): LaunchTarget | undefined {
-    return findQuickActionTarget(action, launchTargets);
+  // The workspace's own targets decide when they name the action's agent.
+  // quickActionTargets covers agents the launch list leaves out, such as T3
+  // Code on another machine.
+  function quickActionTargetsFor(action: QuickAction): LaunchTarget[] {
+    if (!quickActionTargets || findQuickActionTarget(action, launchTargets)) return launchTargets;
+    return quickActionTargets;
   }
 
+  function quickActionTarget(action: QuickAction): LaunchTarget | undefined {
+    return findQuickActionTarget(action, quickActionTargetsFor(action));
+  }
+
+  // For a workspace on another machine, launchTargets are that machine's own
+  // when quickActionTargets come along, and they decide, including T3 Code it
+  // marks unavailable there. Without them, this Forge's agents say nothing
+  // about the other machine's, which may give a key another agent, so that
+  // machine checks its own.
   function quickActionDisabledReason(action: QuickAction): string {
-    return quickActionUnavailableReason(action, launchTargets, remoteHost);
+    if (!remoteHost) return quickActionUnavailableReason(action, quickActionTargetsFor(action));
+    if (quickActionTargets === undefined) return "";
+    return quickActionUnavailableReason(action, launchTargets);
   }
 
   function enabledItems(): HTMLButtonElement[] {

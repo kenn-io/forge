@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/forge/internal/providerplane"
 	"go.kenn.io/forge/internal/ptyowner"
 	"go.kenn.io/forge/internal/server/httpapi"
+	"go.kenn.io/forge/internal/t3code"
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/internal/workspace"
 	"go.kenn.io/forge/internal/workspace/localruntime"
@@ -2809,19 +2810,25 @@ func storedRuntimeSessionInfo(
 			label = targetKey
 		}
 	}
+	status := localruntime.SessionStatusError
+	if kind == localruntime.LaunchTargetT3Code && session.T3CodeThreadID != "" {
+		status = localruntime.SessionStatusRunning
+	}
 	return localruntime.SessionInfo{
 		Key:         session.SessionKey,
 		WorkspaceID: session.WorkspaceID,
 		TargetKey:   targetKey,
 		Label:       label,
 		Kind:        kind,
-		Status:      localruntime.SessionStatusError,
+		Status:      status,
 		DisplayRegion: normalizeRuntimeDisplayRegion(session.DisplayRegion, localruntime.SessionInfo{
 			TargetKey: targetKey,
 			Kind:      kind,
 		}),
-		CreatedAt:   session.CreatedAt,
-		TmuxSession: session.TmuxSession,
+		CreatedAt:           session.CreatedAt,
+		TmuxSession:         session.TmuxSession,
+		T3CodeEnvironmentID: session.T3CodeEnvironmentID,
+		T3CodeThreadID:      session.T3CodeThreadID,
 	}
 }
 
@@ -2900,6 +2907,12 @@ func (s *Handler) launchWorkspaceRuntimeService(
 			}
 			return localruntime.SessionInfo{}, httpapi.Internal("prepare agent context: " + err.Error())
 		}
+	}
+	if found && target.Kind == localruntime.LaunchTargetT3Code {
+		if acpSessionID != "" {
+			return localruntime.SessionInfo{}, httpapi.Validation("body.acp_session_id", "acp_session_id applies only to ACP targets")
+		}
+		return s.launchT3CodeWorkspaceSession(ctx, summary, target, displayRegion, initialMessage)
 	}
 	if acpSessionID != "" {
 		var chats localruntime.ACPWorkspaceChats
@@ -3029,16 +3042,18 @@ func (s *Handler) recordRuntimeSession(
 	if err := s.workspaces.RecordRuntimeSession(
 		ctx,
 		db.WorkspaceRuntimeSession{
-			WorkspaceID:   workspaceID,
-			SessionKey:    session.Key,
-			TargetKey:     session.TargetKey,
-			Label:         session.Label,
-			Kind:          string(session.Kind),
-			DisplayRegion: session.DisplayRegion,
-			Scope:         scope,
-			TmuxSession:   session.TmuxSession,
-			RexBlockID:    session.RexBlockID,
-			CreatedAt:     session.CreatedAt,
+			WorkspaceID:         workspaceID,
+			SessionKey:          session.Key,
+			TargetKey:           session.TargetKey,
+			Label:               session.Label,
+			Kind:                string(session.Kind),
+			DisplayRegion:       session.DisplayRegion,
+			Scope:               scope,
+			TmuxSession:         session.TmuxSession,
+			RexBlockID:          session.RexBlockID,
+			T3CodeEnvironmentID: session.T3CodeEnvironmentID,
+			T3CodeThreadID:      session.T3CodeThreadID,
+			CreatedAt:           session.CreatedAt,
 		},
 	); err != nil {
 		return httpapi.Internal("record runtime session: " + err.Error())
@@ -3111,8 +3126,26 @@ func (s *Handler) stopWorkspaceRuntimeSession(
 		return nil, err
 	}
 	// Recovery reads the row again under this lock, so a stopped runtime
-	// stays stopped.
-	defer s.workspaceRuntimeLocks.Lock(summary.ID)()
+	// stays stopped, and a T3 Code launch holds it until its outcome is known.
+	unlock := s.workspaceRuntimeLocks.Lock(summary.ID)
+	defer unlock()
+	t3Row, err := s.storedT3CodeSession(ctx, summary.ID, input.SessionKey)
+	if err != nil {
+		return nil, httpapi.Internal("read T3 Code session: " + err.Error())
+	}
+	if t3Row != nil {
+		if err := s.stopT3CodeThread(ctx, t3Row.T3CodeThreadID); err != nil {
+			if errors.Is(err, t3code.ErrServerUnavailable) || errors.Is(err, t3code.ErrStillStopping) ||
+				errors.Is(err, errT3CodeThreadNotFound) {
+				return nil, httpapi.ServiceUnavailable(err.Error())
+			}
+			return nil, httpapi.Internal("stop T3 Code thread: " + err.Error())
+		}
+		// The thread has stopped, so its session ends even if the request is
+		// canceled now; the runtime manager never ran it.
+		s.endT3CodeSession(ctx, summary.ID, input.SessionKey)
+		return nil, nil
+	}
 	if err := s.runtime.Stop(
 		ctx, summary.ID, input.SessionKey,
 	); err != nil {
@@ -3447,6 +3480,10 @@ func (s *Handler) DeleteWorkspace(
 		}
 		if errors.Is(err, workspace.ErrWorkspaceNotFound) {
 			return nil, httpapi.NotFound(httpapi.CodeWorkspaceNotFound, err.Error(), nil)
+		}
+		if errors.Is(err, t3code.ErrServerUnavailable) || errors.Is(err, t3code.ErrStillStopping) ||
+			errors.Is(err, errT3CodeThreadNotFound) {
+			return nil, httpapi.ServiceUnavailable(err.Error())
 		}
 		return nil, httpapi.Internal("delete workspace: " + err.Error())
 	}

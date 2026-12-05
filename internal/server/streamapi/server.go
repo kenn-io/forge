@@ -631,6 +631,16 @@ func CheckCrossOrigin(w http.ResponseWriter, r *http.Request, trustReverseProxy 
 	return true
 }
 
+// CheckOriginForAnyMethod applies CheckCrossOrigin's policy to a request of
+// any method, including GETs and WebSocket handshakes the mutation policy
+// lets through, for routes that answer with credentials another site must not
+// read. Returns false after writing the rejection.
+func CheckOriginForAnyMethod(w http.ResponseWriter, r *http.Request, trustReverseProxy bool) bool {
+	handshake := r.Clone(r.Context())
+	handshake.Method = http.MethodPost
+	return CheckCrossOrigin(w, handshake, trustReverseProxy)
+}
+
 // adoptListenerHostPort repoints the Host-check bind at the listener's actual
 // authority. Besides kernel-assigned ports, this normalizes IP literals to the
 // form net/http places in direct request Host headers.

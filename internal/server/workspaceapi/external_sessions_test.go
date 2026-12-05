@@ -1393,12 +1393,17 @@ func writeFakeT3CLI(t *testing.T, settledFile, sendRecord string) string {
 	t.Helper()
 	bin := t.TempDir()
 	// A settled file holding "missing" answers like T3 Code v0.1.13 does for
-	// an unknown thread.
+	// an unknown thread, and "unreachable" like it does when its server
+	// cannot be reached.
 	script := `#!/bin/sh
 if [ "$1" = "thread" ] && [ "$2" = "show" ]; then
   settled=$(cat ` + settledFile + `)
   if [ "$settled" = "missing" ]; then
     printf 'Thread %s is no longer available.\n' "$6" >&2
+    exit 1
+  fi
+  if [ "$settled" = "unreachable" ]; then
+    printf 'Could not reach the T3 Code server at http://127.0.0.1:3774.\n' >&2
     exit 1
   fi
   printf '{"thread":{"settled":%s}}\n' "$settled"

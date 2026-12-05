@@ -218,6 +218,15 @@ func (s *Handler) stopT3CodeThread(ctx context.Context, threadID string) error {
 	return s.unlinkT3CodeThread(cleanupCtx, threadID)
 }
 
+// t3CodeServerDown reports a `t3 thread show` failure that says no T3 Code
+// server is running or reachable (ThreadServerNotRunningError and
+// ThreadServerUnreachableError in T3 Code v0.1.13's CLI).
+func t3CodeServerDown(err error) bool {
+	checkErr, ok := errors.AsType[*t3ThreadCheckError](err)
+	return ok && (strings.Contains(checkErr.stderr, "No running T3 Code server uses") ||
+		strings.Contains(checkErr.stderr, "Could not reach the T3 Code server"))
+}
+
 // errT3CodeThreadNotFound refuses to stop a thread T3 Code does not report:
 // it may be one a lost launch reply has yet to start, or one deleted in
 // T3 Code.
@@ -232,9 +241,10 @@ func (s *Handler) stopRunningT3CodeThread(ctx context.Context, threadID string) 
 		// can read the thread before T3 Code commits it; Forge keeps
 		// tracking it. A forced deletion lets it go.
 		return errT3CodeThreadNotFound
-	case err != nil && ctx.Err() == nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, exec.ErrNotFound)):
-		// T3 Code's CLI did not answer, or is gone, so trying again later
-		// can work.
+	case err != nil && ctx.Err() == nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, exec.ErrNotFound) ||
+		t3CodeServerDown(err)):
+		// T3 Code's CLI did not answer, is gone, or found no server it could
+		// reach, so trying again later can work.
 		return fmt.Errorf("%w: read T3 Code thread: %w", t3code.ErrServerUnavailable, err)
 	case err != nil:
 		return fmt.Errorf("read T3 Code thread: %w", err)

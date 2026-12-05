@@ -974,6 +974,21 @@ func TestT3CodeStopRequestCanceledAfterTheStopEndsTheSession(t *testing.T) {
 	assert.Empty(t, rows)
 }
 
+// T3 Code's CLI reports a server it cannot reach, so Stop answers 503 and
+// keeps the session for a retry.
+func TestT3CodeStopWithAnUnreachableServerAnswers503(t *testing.T) {
+	t.Parallel()
+	f := newT3Fixture(t)
+	session := f.launch(t)
+	require.NoError(t, os.WriteFile(f.settled, []byte("unreachable"), 0o600))
+
+	rec := f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID+"/runtime/sessions/"+session.Key, nil, nil)
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+	rows, err := f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
+	require.NoError(t, err)
+	assert.Len(t, rows, 1)
+}
+
 func TestT3CodeLaunchRejectsAnACPSessionToResume(t *testing.T) {
 	t.Parallel()
 	f := newT3Fixture(t)

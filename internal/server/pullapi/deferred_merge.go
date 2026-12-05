@@ -170,10 +170,6 @@ func (s *Handler) enqueueDeferredMerge(
 		}
 		queueChecksNoCI = queue != nil
 	}
-	below, belowPending, err := s.nativeStackWaitsBelow(ctx, repo.Repo, stack, members, number, queueChecksNoCI)
-	if err != nil {
-		return deferMergePRBody{}, err
-	}
 	expectedHeadSHA, err := s.preflightMergePR(repo.Row(), mr, number, body)
 	if err != nil {
 		return deferMergePRBody{}, err
@@ -221,6 +217,13 @@ func (s *Handler) enqueueDeferredMerge(
 			return deferMergePRBody{}, err
 		}
 		return deferMergePRBody{Status: "queued", PendingChecks: len(pendingKeys)}, nil
+	}
+	// The stack members below are CI checks too, so they come after the read
+	// above: a retry finds an accepted stack auto-merge even after CI below
+	// has failed.
+	below, belowPending, err := s.nativeStackWaitsBelow(ctx, repo.Repo, stack, members, number, queueChecksNoCI)
+	if err != nil {
+		return deferMergePRBody{}, err
 	}
 	aggregateState := deferredMergeAggregateState(mr.CIStatus)
 	if aggregateState == "failed" {

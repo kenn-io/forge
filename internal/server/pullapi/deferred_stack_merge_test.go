@@ -268,6 +268,23 @@ func TestDeferMergeInNativeStackHandsOffToProviderAutoMerge(t *testing.T) {
 	f.assertNoMerge(t)
 }
 
+// A retry after a lost answer finds the stack auto-merge on even though CI
+// below failed since, as a retry for a single pull request does.
+func TestDeferMergeRetryInNativeStackFindsAutoMergeOnAfterCIBelowFails(t *testing.T) {
+	f := newNativeStackDeferFixture(t, nativeStackDeferOptions{
+		bottom:           db.MergeRequest{CIStatus: "success", CIChecksJSON: passedChecksJSON(t)},
+		bottomChecks:     []platform.CICheck{{App: "GitLab", Name: "pipeline", Status: "completed", Conclusion: "failure"}},
+		autoMergeAllowed: true,
+	})
+	f.provider.setAutoMerge(true)
+
+	resp := f.deferTarget(t)
+	require.Equal(t, http.StatusAccepted, resp.StatusCode, string(resp.Body))
+	assert.False(t, f.workerQueued(t))
+	assert.True(t, f.pending(t))
+	f.assertNoAutoMergeRequest(t)
+}
+
 // The worker runs a stack merge the provider's auto-merge cannot: in a
 // repository that disallows auto-merge, and for a stack Forge inferred from
 // branches, which GitHub may not merge as a stack.

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -148,15 +149,27 @@ func (pr *autoMergeStatePullRequest) autoMergeOn() bool {
 func (c *Client) readPullRequestAutoMergeState(
 	ctx context.Context, owner, repo string, number int,
 ) (pullRequestAutoMergeStateResponse, error) {
+	read := func(query string) (pullRequestAutoMergeStateResponse, error) {
+		var state pullRequestAutoMergeStateResponse
+		err := c.postWriteGraphQL(ctx, graphQLRequest{
+			Query:     query,
+			Variables: map[string]any{"owner": owner, "repo": repo, "number": number},
+		}, &state)
+		return state, err
+	}
 	query := pullRequestAutoMergeStateQuery
 	if c.platformHost == "github.com" {
 		query = pullRequestStackAutoMergeStateQuery
 	}
-	var state pullRequestAutoMergeStateResponse
-	if err := c.postWriteGraphQL(ctx, graphQLRequest{
-		Query:     query,
-		Variables: map[string]any{"owner": owner, "repo": repo, "number": number},
-	}, &state); err != nil {
+	state, err := read(query)
+	// A credential without native stacks in its schema rejects the stack
+	// fields; its pull requests cannot be in a native stack, so the plain
+	// read answers for them.
+	if err == nil && query == pullRequestStackAutoMergeStateQuery && len(state.Errors) > 0 &&
+		IsNativeStackSchemaRejection(errors.New(joinGraphQLErrorMessages(state.Errors))) {
+		state, err = read(pullRequestAutoMergeStateQuery)
+	}
+	if err != nil {
 		return state, fmt.Errorf("reading auto-merge on %s/%s#%d: %w", owner, repo, number, err)
 	}
 	if len(state.Errors) > 0 {

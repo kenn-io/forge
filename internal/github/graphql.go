@@ -647,7 +647,7 @@ func (g *GraphQLFetcher) fetchRepoPRs(ctx context.Context, owner, name string, n
 	result, err := g.fetchRepoPRsWithPageSize(
 		ctx, owner, name, topLevelPageSize, includeNativeStacks, nodeIDs, full,
 	)
-	if err != nil && includeNativeStacks && isNativeStackSchemaRejection(err) {
+	if err != nil && includeNativeStacks && platformgithub.IsNativeStackSchemaRejection(err) {
 		// Retrying the same shape cannot help: the host's schema has no
 		// preview stack fields. Drop them and keep bulk fetch instead of
 		// degrading every cycle to the REST index. REST-derived stack hints
@@ -674,30 +674,6 @@ func (g *GraphQLFetcher) fetchRepoPRs(ctx context.Context, owner, name string, n
 		)
 	}
 	return result, err
-}
-
-// isNativeStackSchemaRejection reports whether err is GraphQL schema validation
-// rejecting the preview-only stack fields rather than a transient or
-// complexity-related failure.
-func isNativeStackSchemaRejection(err error) bool {
-	if err == nil {
-		return false
-	}
-	message := strings.ToLower(err.Error())
-	if !strings.Contains(message, "stack") {
-		return false
-	}
-	for _, phrase := range []string{
-		"doesn't exist on type",
-		"does not exist on type",
-		"cannot query field",
-		"unknown field",
-	} {
-		if strings.Contains(message, phrase) {
-			return true
-		}
-	}
-	return false
 }
 
 func (g *GraphQLFetcher) fetchRepoPRsWithPageSize(

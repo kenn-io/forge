@@ -133,6 +133,31 @@ func TestStackedPullRequestAutoMergeIncludesTheStack(t *testing.T) {
 	})
 }
 
+// A github.com credential whose schema lacks native stacks still reads
+// auto-merge, so deferral and cancel keep working for its pull requests.
+func TestAutoMergeStateFallsBackWhenTheSchemaRejectsStackFields(t *testing.T) {
+	c, requests := newDotComAutoMergeTestClient(t,
+		`{"errors":[{"message":"Field 'stack' doesn't exist on type 'PullRequest'"}]}`,
+		`{"data":{"repository":{"autoMergeAllowed":true,"pullRequest":{"id":"PR_node","mergeStateStatus":"BLOCKED","autoMergeRequest":{"enabledAt":"2026-11-04T12:00:00Z"}}}}}`)
+
+	state, err := c.PullRequestAutoMergeState(t.Context(), "acme", "widget", 7)
+	require.NoError(t, err)
+	assert.Equal(t, platform.AutoMergeState{RepositoryAllows: true, Enabled: true}, state)
+	require.Len(t, *requests, 2)
+	assert.Equal(t, pullRequestAutoMergeStateQuery, (*requests)[1].Query)
+}
+
+// Any other error from the stack-aware read is not a missing schema, so it
+// fails the read instead of retrying.
+func TestAutoMergeStateKeepsOtherErrorsFromTheStackRead(t *testing.T) {
+	c, requests := newDotComAutoMergeTestClient(t,
+		`{"errors":[{"type":"FORBIDDEN","message":"Resource not accessible by integration"}]}`, "")
+
+	_, err := c.PullRequestAutoMergeState(t.Context(), "acme", "widget", 7)
+	require.ErrorContains(t, err, "Resource not accessible")
+	assert.Len(t, *requests, 1)
+}
+
 // Enterprise Server has no native stacks, and its schema rejects the fields
 // that read them.
 func TestEnterpriseServerAutoMergeStateDoesNotAskAboutStacks(t *testing.T) {

@@ -104,7 +104,8 @@ Immediate merge, not a queue target
   once all of them pass (observed live). It reports the request on every pull request it covers
   only through `autoMergeRequest(includeStack: true)`; the plain field is set only on the one it
   was enabled on. The GitHub client reads `stack` on github.com and picks the stack mutations
-  itself; Enterprise Server's schema has neither field
+  itself; Enterprise Server's schema has neither field, and a github.com credential whose schema
+  rejects them falls back to the plain read
   (`platform/github/auto_merge.go::Client.readPullRequestAutoMergeState`).
 - A branch-inferred stack keeps the worker: with the native stack preview off, Forge records a
   native stack as branch-inferred and cannot tell whether GitHub would refuse auto-merge. The
@@ -139,7 +140,8 @@ Immediate merge, not a queue target
   (`platform/github/auto_merge.go::Client.PullRequestAutoMergeState`).
 - Auto-merge already on is a success for a plain deferral, so a retry after a lost answer records it
   and keeps a requested workspace deletion; a deferral with bypass consent gets `already_pending`.
-  The read runs before the CI checks, so that retry works after CI has passed or failed.
+  The read runs before the CI checks, including those on stack members below, so that retry
+  works after CI has passed or failed.
 - On a merge-queue branch GitHub's auto-merge enqueues once the checks pass and ignores the
   method, title, and message, as `gh pr merge --auto` does.
 - Auto-merge waits on every requirement GitHub enforces, reviews included, and survives new pushes

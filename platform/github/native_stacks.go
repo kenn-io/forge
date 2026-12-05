@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"time"
 
 	gh "github.com/google/go-github/v93/github"
@@ -255,4 +256,28 @@ func NativeStackFingerprint(stack NativeStack) string {
 	payload, _ := json.Marshal(canonical)
 	sum := sha256.Sum256(payload)
 	return hex.EncodeToString(sum[:])
+}
+
+// IsNativeStackSchemaRejection reports whether err is GraphQL schema validation
+// rejecting the preview-only stack fields rather than a transient or
+// complexity-related failure.
+func IsNativeStackSchemaRejection(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := strings.ToLower(err.Error())
+	if !strings.Contains(message, "stack") {
+		return false
+	}
+	for _, phrase := range []string{
+		"doesn't exist on type",
+		"does not exist on type",
+		"cannot query field",
+		"unknown field",
+	} {
+		if strings.Contains(message, phrase) {
+			return true
+		}
+	}
+	return false
 }

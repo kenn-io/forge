@@ -8,6 +8,31 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestWorkspaceProjectMigrationUpgradesMainVersion110(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "workspace-main-v110.db")
+	openAtVersionForTest(t, path, 109, func(raw *sql.DB) {
+		_, err := raw.ExecContext(t.Context(), `
+			ALTER TABLE forge_workspace_runtime_sessions ADD COLUMN t3code_environment_id TEXT NOT NULL DEFAULT '';
+			ALTER TABLE forge_workspace_runtime_sessions ADD COLUMN t3code_thread_id TEXT NOT NULL DEFAULT '';
+			UPDATE schema_migrations SET version = 110, dirty = false`)
+		require.NoError(t, err)
+	})
+	database, err := Open(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	project, err := database.CreateProject(t.Context(), CreateProjectInput{DisplayName: "site", LocalPath: "/work/site"})
+	require.NoError(t, err)
+	require.NoError(t, database.InsertWorkspace(t.Context(), &Workspace{
+		ID: "local", ProjectID: project.ID, RepoName: "site", ItemType: WorkspaceItemTypeAdHoc,
+		ItemKey: AdHocWorkspaceItemKey("feature"), GitHeadRef: "feature", WorktreePath: "/worktree/site", Status: "ready",
+	}))
+	ws, err := database.GetWorkspace(t.Context(), "local")
+	require.NoError(t, err)
+	require.NotNil(t, ws)
+	require.Equal(t, project.ID, ws.ProjectID)
+	assertDatabaseIntegrityForTest(t, database.ReadDB())
+}
+
 func TestWorkspaceProjectMigrationPreservesExistingWorkspace(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "workspace-v109.db")
 	openAtVersionForTest(t, path, 109, func(raw *sql.DB) {
@@ -32,7 +57,7 @@ func TestWorkspaceProjectMigrationDownRejectsAmbiguousWorkspaceIdentities(t *tes
 	t.Parallel()
 	raw, migrator := openMigratorForTest(t, filepath.Join(t.TempDir(), "workspace-project-down.db"))
 	t.Cleanup(func() { _, _ = migrator.Close() })
-	require.NoError(t, migrator.Migrate(110))
+	require.NoError(t, migrator.Migrate(111))
 	_, err := raw.ExecContext(t.Context(), `
 		INSERT INTO forge_projects (id, display_name, local_path) VALUES
 			('prj_work', 'site', '/work/site'), ('prj_personal', 'site', '/personal/site');
@@ -63,7 +88,7 @@ func TestWorkspaceProjectMigrationDownPreservesUnambiguousWorkspace(t *testing.T
 	t.Parallel()
 	raw, migrator := openMigratorForTest(t, filepath.Join(t.TempDir(), "workspace-project-down-clear.db"))
 	t.Cleanup(func() { _, _ = migrator.Close() })
-	require.NoError(t, migrator.Migrate(110))
+	require.NoError(t, migrator.Migrate(111))
 	_, err := raw.ExecContext(t.Context(), `
 		INSERT INTO forge_projects (id, display_name, local_path) VALUES ('prj_work', 'site', '/work/site');
 		INSERT INTO forge_workspaces (id, platform, platform_host, repo_owner, repo_name, item_type, item_number, item_key, git_head_ref, worktree_path, tmux_session, project_id)

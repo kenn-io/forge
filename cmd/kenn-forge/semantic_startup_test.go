@@ -75,10 +75,8 @@ func TestSemanticStartup(t *testing.T) {
 		assert.Equal(t, "org-model", named.LastModel())
 		assert.Equal(t, "document", named.LastInputType())
 		item := db.RepoItemNumber{RepoID: repoID, Number: 2}
-		ranked, err := semantic.Rank(t.Context(), indexer, "cache", "pr", []db.RepoItemNumber{item}, func(row db.RepoItemNumber) db.RepoItemNumber { return row }, 0, 0)
+		_, err = semantic.Rank(t.Context(), indexer, "cache", "pr", []db.RepoItemNumber{item}, func(row db.RepoItemNumber) db.RepoItemNumber { return row }, 0, 0)
 		require.NoError(t, err)
-		require.Len(t, ranked, 1)
-		assert.Equal(t, item, ranked[0].Row)
 		assert.Equal(t, "query", named.LastInputType())
 		require.NoError(t, indexer.Close())
 

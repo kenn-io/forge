@@ -723,6 +723,13 @@ func TestLaunchUsesTheModelT3CodeWouldPick(t *testing.T) {
 			"defaultModelSelection": model("codex", "global"),
 			"providerInstances":     map[string]any{"codex": map[string]any{"driver": "codex", "config": map[string]any{"enabled": false}}},
 		}, "claude-default"},
+		"a driver config of an unexpected shape is ignored, as T3 Code does": {plainProject, map[string]any{
+			"defaultModelSelection": model("codex", "global"),
+			"providerInstances": map[string]any{
+				"codex":       map[string]any{"driver": "codex", "config": "set by hand"},
+				"claudeAgent": map[string]any{"driver": "claudeAgent", "config": map[string]any{"enabled": "yes", "customModels": 3}},
+			},
+		}, "global"},
 		"a project can enable a provider the machine disabled": {plainProject, map[string]any{
 			"defaultModelSelection":    model("codex", "global"),
 			"providerInstances":        map[string]any{"codex": map[string]any{"driver": "codex", "enabled": false}},

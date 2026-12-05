@@ -811,16 +811,37 @@ type t3Settings struct {
 	ProjectSettingsFolded    bool                         `json:"projectSettingsFolded"`
 	ProjectSettingsOverrides map[string]t3ProjectOverride `json:"projectSettingsOverrides"`
 	ProviderInstances        map[string]struct {
-		Driver  string `json:"driver"`
-		Enabled *bool  `json:"enabled"`
-		Config  struct {
-			Enabled      *bool            `json:"enabled"`
-			CustomModels []jsontext.Value `json:"customModels"`
-		} `json:"config"`
+		Driver  string           `json:"driver"`
+		Enabled *bool            `json:"enabled"`
+		Config  t3InstanceConfig `json:"config"`
 	} `json:"providerInstances"`
 	ProviderModelPreferences map[string]struct {
 		HiddenModels []string `json:"hiddenModels"`
 	} `json:"providerModelPreferences"`
+}
+
+// t3InstanceConfig is the part of a provider instance's driver config Forge
+// reads. T3 Code stores the config as any JSON value and ignores fields of
+// the wrong type, so this does too instead of failing the whole settings
+// read.
+type t3InstanceConfig struct {
+	Enabled      *bool
+	CustomModels []jsontext.Value
+}
+
+func (c *t3InstanceConfig) UnmarshalJSON(data []byte) error {
+	var fields map[string]jsontext.Value
+	if json.Unmarshal(data, &fields) != nil {
+		return nil
+	}
+	var enabled bool
+	if raw, ok := fields["enabled"]; ok && json.Unmarshal(raw, &enabled) == nil {
+		c.Enabled = &enabled
+	}
+	if raw, ok := fields["customModels"]; ok {
+		_ = json.Unmarshal(raw, &c.CustomModels)
+	}
+	return nil
 }
 
 // t3DefaultDisabledDrivers and t3DefaultEnabledInstances are T3 Code

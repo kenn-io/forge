@@ -6950,6 +6950,8 @@ describe("WorkspaceTerminalView", () => {
           platform_host: "",
           repo_owner: "",
           repo_name: "example",
+          project_id: "project",
+          project_path: "/work/example",
           item_type: "adhoc",
           item_number: 0,
           git_head_ref: "kenn-forge/work-1234",
@@ -6959,7 +6961,9 @@ describe("WorkspaceTerminalView", () => {
       return originalFetch(input, init);
     });
     const { container } = render(WorkspaceTerminalView, { props: { workspaceId: "ws-1" } });
-    await waitFor(() => expect(container.querySelector(".header-name")?.textContent?.trim()).toBe("example"));
+    await waitFor(() =>
+      expect(container.querySelector(".header-name")?.textContent?.trim()).toBe("example · /work/example"),
+    );
     expect(container.querySelector(".header-branch")?.textContent?.trim()).toBe("kenn-forge/work-1234");
   });
 

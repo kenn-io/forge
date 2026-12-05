@@ -3182,6 +3182,31 @@ describe("WorkspaceListSidebar", () => {
     expect(screen.getByText("site · /personal/site")).toBeTruthy();
   });
 
+  it("shows the registered path for a single project", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        workspaces: [
+          {
+            ...workspaceFixture({
+              id: "one",
+              provider: "",
+              platformHost: "",
+              owner: "",
+              name: "site",
+              number: 0,
+              itemType: "adhoc",
+              branch: "feature",
+            }),
+            project_id: "project",
+            project_path: "/work/site",
+          },
+        ],
+      },
+    });
+    render(WorkspaceListSidebar, { props: { selectedId: "one" } });
+    expect(await screen.findByText("site · /work/site")).toBeTruthy();
+  });
+
   it("shows local workspace names without offering push", async () => {
     mockGet.mockResolvedValue({
       data: {

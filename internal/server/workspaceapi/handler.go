@@ -375,8 +375,9 @@ func (s *Handler) Register(api huma.API) {
 	s.registerProjects(api)
 }
 
-// RegisterExecution registers only workspace, agent, and terminal operations.
+// RegisterExecution registers workspace, local-project intake, agent, and terminal operations.
 func (s *Handler) RegisterExecution(api huma.API) {
+	s.registerWorkspaceProjects(api)
 	s.RegisterTerminalClipboard(api, true)
 	s.registerTerminalPasteImage(api)
 	huma.Register(api, huma.Operation{
@@ -546,6 +547,18 @@ func (s *Handler) RegisterExecution(api huma.API) {
 
 func (s *Handler) registerProjects(api huma.API) {
 	huma.Register(api, huma.Operation{
+		OperationID:   "delete-project",
+		Method:        http.MethodDelete,
+		Path:          "/projects/{project_id}",
+		DefaultStatus: http.StatusNoContent,
+		Summary:       "Delete project",
+		Tags:          []string{"Projects"},
+	}, s.deleteProject)
+	s.registerProjectWorktrees(api)
+}
+
+func (s *Handler) registerWorkspaceProjects(api huma.API) {
+	huma.Register(api, huma.Operation{
 		OperationID: "create-project-workspace", Method: http.MethodPost,
 		Path: "/projects/{project_id}/workspaces", DefaultStatus: http.StatusAccepted,
 		Summary: "Create project workspace", Tags: []string{"Projects"},
@@ -572,14 +585,9 @@ func (s *Handler) registerProjects(api huma.API) {
 		Summary:     "Get project",
 		Tags:        []string{"Projects"},
 	}, s.getProject)
-	huma.Register(api, huma.Operation{
-		OperationID:   "delete-project",
-		Method:        http.MethodDelete,
-		Path:          "/projects/{project_id}",
-		DefaultStatus: http.StatusNoContent,
-		Summary:       "Delete project",
-		Tags:          []string{"Projects"},
-	}, s.deleteProject)
+}
+
+func (s *Handler) registerProjectWorktrees(api huma.API) {
 	huma.Register(api, huma.Operation{
 		OperationID:   "register-worktree",
 		Method:        http.MethodPost,

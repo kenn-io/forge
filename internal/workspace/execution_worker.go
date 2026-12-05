@@ -70,7 +70,7 @@ func (m *Manager) configureExecutionWorktree(ctx context.Context, dir, remote st
 			return err
 		}
 		branch = strings.TrimSpace(branch)
-		if branch != "" {
+		if branch != "" && remote != "" {
 			tracked, _ := gitConfigValue(ctx, dir, "branch."+branch+".remote")
 			if strings.TrimSpace(tracked) == "" {
 				// A newly created development branch can be pushed from Forge before

@@ -1,15 +1,19 @@
 package workspaceapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -18,8 +22,71 @@ import (
 	"go.kenn.io/forge/internal/devbox"
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/testutil/dbtest"
+	"go.kenn.io/forge/internal/testutil/gitfixture"
+	"go.kenn.io/forge/internal/testutil/workspacetest"
 	"go.kenn.io/forge/platform"
 )
+
+func TestExecutionWorkerLocalProjectRoutes(t *testing.T) {
+	t.Parallel()
+	database := dbtest.Open(t)
+	repo := gitfixture.NewRepository(t, false)
+	manager := workspacetest.NewManager(t, database, t.TempDir())
+	manager.SetExecutionWorker(config.ExecutionWorker{Enabled: true, CommitName: "Developer", CommitEmail: "developer@example.com", BrokerSocket: filepath.Join(t.TempDir(), "broker.sock")}, "/opt/example/forge")
+	handler := New(Deps{DB: database, Workspaces: manager, ExecutionWorker: config.ExecutionWorker{Enabled: true, BrokerSocket: filepath.Join(t.TempDir(), "broker.sock")}})
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), time.Second)
+		defer cancel()
+		require.NoError(t, handler.Shutdown(ctx))
+	})
+	mux := http.NewServeMux()
+	api := humago.New(mux, huma.DefaultConfig("test", "1"))
+	handler.RegisterExecution(api)
+	handler.RegisterWorker(api)
+	request := func(method, path string, body any) *httptest.ResponseRecorder {
+		payload, err := json.Marshal(body)
+		require.NoError(t, err)
+		r := httptest.NewRequestWithContext(t.Context(), method, path, bytes.NewReader(payload))
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		return w
+	}
+	registered := request(http.MethodPost, "/projects", map[string]any{"local_path": repo.Dir, "display_name": "site"})
+	require.Equal(t, http.StatusCreated, registered.Code, registered.Body.String())
+	var project struct {
+		ID string `json:"id"`
+	}
+	require.NoError(t, json.Unmarshal(registered.Body.Bytes(), &project))
+	require.NotEmpty(t, project.ID)
+	listed := request(http.MethodGet, "/projects", nil)
+	require.Equal(t, http.StatusOK, listed.Code, listed.Body.String())
+	assert.Contains(t, listed.Body.String(), project.ID)
+	created := request(http.MethodPost, "/projects/"+project.ID+"/workspaces", map[string]any{"branch": "feature"})
+	require.Equal(t, http.StatusAccepted, created.Code, created.Body.String())
+	assert.Contains(t, created.Body.String(), project.ID)
+	var createdWorkspace struct {
+		ID string `json:"id"`
+	}
+	require.NoError(t, json.Unmarshal(created.Body.Bytes(), &createdWorkspace))
+	require.NotEmpty(t, createdWorkspace.ID)
+	require.Eventually(t, func() bool {
+		ws, err := database.GetWorkspace(t.Context(), createdWorkspace.ID)
+		return err == nil && ws != nil && ws.Status == "ready"
+	}, 10*time.Second, 50*time.Millisecond)
+	push := request(http.MethodPost, "/workspaces/"+createdWorkspace.ID+"/push", nil)
+	assert.Equal(t, http.StatusBadRequest, push.Code, push.Body.String())
+	provider := request(http.MethodPost, "/worker/workspaces", map[string]any{
+		"repository": map[string]any{"provider": "gitlab", "platform_host": "gitlab.com", "owner": "acme", "name": "site", "clone_url": "", "default_branch": "main"},
+		"branch":     "feature", "reuse_existing_branch": false,
+	})
+	assert.Equal(t, http.StatusBadRequest, provider.Code, provider.Body.String())
+	provider = request(http.MethodPost, "/worker/workspaces", map[string]any{
+		"repository": map[string]any{"provider": "github", "platform_host": "github.com", "owner": "acme", "name": "site", "clone_url": "", "default_branch": "main"},
+		"branch":     "feature", "reuse_existing_branch": false,
+	})
+	assert.Equal(t, http.StatusForbidden, provider.Code, provider.Body.String())
+}
 
 // serveWorkerCredential answers broker credential requests on a Unix socket
 // with a credential for the given integer GitHub repository ID.

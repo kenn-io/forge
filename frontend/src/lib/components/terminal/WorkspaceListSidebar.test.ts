@@ -3207,6 +3207,69 @@ describe("WorkspaceListSidebar", () => {
     expect(await screen.findByText("site · /work/site")).toBeTruthy();
   });
 
+  it("identifies a local workspace by path and branch in action confirmations", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        workspaces: [
+          {
+            ...workspaceFixture({
+              id: "local",
+              provider: "",
+              platformHost: "",
+              owner: "",
+              name: "site",
+              number: 0,
+              itemType: "adhoc",
+              branch: "feature",
+            }),
+            project_id: "project",
+            project_path: "/work/site",
+          },
+        ],
+      },
+    });
+    const { container } = render(WorkspaceListSidebar, { props: { selectedId: "local" } });
+    await screen.findByText("feature");
+    await fireEvent.contextMenu(container.querySelector(".ws-row")!);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Delete workspace..." }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete workspace?" });
+    expect(dialog.textContent).toContain("site · /work/site · feature");
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await fireEvent.contextMenu(container.querySelector(".ws-row")!);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Stop all sessions..." }));
+    const stop = await screen.findByRole("dialog", { name: "Stop all sessions?" });
+    expect(stop.textContent).toContain("site · /work/site · feature");
+    await fireEvent.click(within(stop).getByRole("button", { name: "Cancel" }));
+    mockDelete
+      .mockResolvedValueOnce({
+        error: {
+          type: "about:blank",
+          title: "Conflict",
+          status: 409,
+          code: "worktreeDirty",
+          detail: "uncommitted changes",
+        },
+        response: new Response(null, { status: 409 }),
+      })
+      .mockResolvedValueOnce({
+        error: { type: "about:blank", title: "Conflict", status: 409, code: "conflict", detail: "delete failed" },
+        response: new Response(null, { status: 409 }),
+      });
+    await fireEvent.contextMenu(container.querySelector(".ws-row")!);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Delete workspace..." }));
+    await fireEvent.click(
+      within(await screen.findByRole("dialog", { name: "Delete workspace?" })).getByRole("button", {
+        name: "Delete workspace",
+      }),
+    );
+    const force = await screen.findByRole("dialog", { name: "Force delete workspace?" });
+    expect(force.textContent).toContain("site · /work/site · feature");
+    await fireEvent.click(within(force).getByRole("button", { name: "Force delete workspace" }));
+    await waitFor(() =>
+      expect(getFlashes().map((flash) => flash.message)).toContain("site · /work/site · feature: delete failed"),
+    );
+  });
+
   it("shows local workspace names without offering push", async () => {
     mockGet.mockResolvedValue({
       data: {

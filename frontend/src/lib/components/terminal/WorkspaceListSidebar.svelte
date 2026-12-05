@@ -725,6 +725,15 @@
     return ws.mr_title ?? ws.git_head_ref;
   }
 
+  function workspaceActionLabel(ws: Workspace): string {
+    if (ws.project_id) return [ws.repo_name, ws.project_path, ws.git_head_ref].filter(Boolean).join(" · ");
+    return displayName(ws);
+  }
+
+  function workspaceActionFailure(ws: Workspace, message: string): string {
+    return ws.project_id ? `${workspaceActionLabel(ws)}: ${message}` : message;
+  }
+
   function kataIdentityLabel(ws: Workspace): string {
     return (
       ws.kata?.short_id?.trim() ||
@@ -1230,7 +1239,7 @@
     runtime.runCommand(refresh.pipe(Effect.tap(() => Effect.sync(requestApplicationWorkspaceRefresh))), {
       operation: "refresh workspace status",
       safeContext: { workspaceId: ws.id, remote: Boolean(ws.fleet_host_key) },
-      onFailure: (failure) => showFlash(failureMessage(failure, "Refresh failed."), { tone: "danger" }),
+      onFailure: (failure) => showFlash(workspaceActionFailure(ws, failureMessage(failure, "Refresh failed.")), { tone: "danger" }),
     });
   }
 
@@ -1332,7 +1341,7 @@
       {
         operation: `${action} workspace branch`,
         safeContext: { workspaceId: ws.id, remote: Boolean(ws.fleet_host_key) },
-        onFailure: (failure) => showFlash(failureMessage(failure, `${label} failed.`), { tone: "danger" }),
+        onFailure: (failure) => showFlash(workspaceActionFailure(ws, failureMessage(failure, `${label} failed.`)), { tone: "danger" }),
       },
     );
   }
@@ -1370,7 +1379,7 @@
             const pulled = outcomes.filter(({ result }) => Result.isSuccess(result)).length;
             const problems = outcomes.flatMap(({ ws, result }) => {
               const problem = Result.isFailure(result) ? bulkPullProblem(result.failure) : null;
-              return problem === null ? [] : [`${displayName(ws)}: ${problem}.`];
+              return problem === null ? [] : [`${workspaceActionLabel(ws)}: ${problem}.`];
             });
             const current = outcomes.length - pulled - problems.length;
             const counts = [
@@ -1419,7 +1428,7 @@
     clearMultiSelection();
     runQuickActionOnWorkspaces(
       runtime,
-      targets.map((ws) => ({ id: ws.id, hostKey: ws.fleet_host_key ?? undefined, label: displayName(ws) })),
+      targets.map((ws) => ({ id: ws.id, hostKey: ws.fleet_host_key ?? undefined, label: workspaceActionLabel(ws) })),
       action,
     );
   }
@@ -1430,7 +1439,7 @@
   }
 
   function workspaceListMessage(verb: string, targets: Workspace[]): string {
-    const names = targets.slice(0, 3).map((ws) => `"${displayName(ws)}"`);
+    const names = targets.slice(0, 3).map((ws) => `"${workspaceActionLabel(ws)}"`);
     const more = targets.length - names.length;
     return `${verb} ${names.join(", ")}${more > 0 ? ` and ${more} more` : ""}?`;
   }
@@ -1446,7 +1455,7 @@
     claimWorkspaceActions(targets, "stop");
     stopSessionsInWorkspaces(
       runtime,
-      targets.map((ws) => ({ workspaceId: ws.id, hostKey: ws.fleet_host_key ?? undefined, label: displayName(ws), ws })),
+      targets.map((ws) => ({ workspaceId: ws.id, hostKey: ws.fleet_host_key ?? undefined, label: workspaceActionLabel(ws), ws })),
       ({ ws }) => {
         finishWorkspaceAction(ws);
         requestApplicationWorkspaceRefresh();
@@ -1473,7 +1482,7 @@
       {
         operation: "reveal workspace path",
         safeContext: { workspaceId: ws.id, remote: Boolean(ws.fleet_host_key) },
-        onFailure: (failure) => showFlash(failureMessage(failure, `${label} failed.`), { tone: "danger" }),
+        onFailure: (failure) => showFlash(workspaceActionFailure(ws, failureMessage(failure, `${label} failed.`)), { tone: "danger" }),
       },
     );
   }
@@ -1589,7 +1598,7 @@
             openDeleteWorkspaceDialog(ws, true);
             return;
           }
-          showFlash(`${displayName(ws)}: ${deleteFailureMessage(failure)}`, { tone: "danger" });
+          showFlash(`${workspaceActionLabel(ws)}: ${deleteFailureMessage(failure)}`, { tone: "danger" });
         },
       },
     );
@@ -1626,7 +1635,7 @@
           Effect.sync(() => {
             requestApplicationWorkspaceRefresh();
             const failures = outcomes.flatMap(({ ws, result }) =>
-              Result.isFailure(result) ? [`${displayName(ws)}: ${deleteFailureMessage(result.failure)}`] : [],
+              Result.isFailure(result) ? [`${workspaceActionLabel(ws)}: ${deleteFailureMessage(result.failure)}`] : [],
             );
             if (outcomes.some(({ ws, result }) => Result.isSuccess(result) && isSelectedWorkspace(ws))) {
               navigate("/workspaces");
@@ -2335,7 +2344,7 @@
   open={deleteConfirmWorkspace !== null && hostVisible}
   title={deleteConfirmForce ? "Force delete workspace?" : deleteConfirmWorkspace?.status === "deletion_failed" ? "Retry workspace deletion?" : "Delete workspace?"}
   message={deleteConfirmWorkspace
-    ? `Delete workspace "${displayName(deleteConfirmWorkspace)}"?`
+    ? `Delete workspace "${workspaceActionLabel(deleteConfirmWorkspace)}"?`
     : ""}
   hint={deleteConfirmForce
     ? "This discards uncommitted changes and removes the managed worktree and runtime sessions."

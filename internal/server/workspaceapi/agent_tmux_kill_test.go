@@ -790,6 +790,8 @@ func TestAgentFinishedUnwatchedReadsTheExitRexKept(t *testing.T) {
 		"an agent that exits with an error still ended by itself")
 	assert.False(t, handler.agentFinishedUnwatched(session, ended(localruntime.AgentExit{Status: -1})),
 		"an agent a signal ended did not finish")
+	assert.False(t, handler.agentFinishedUnwatched(session, ended(localruntime.AgentExit{Recorded: true, Status: 143})),
+		"a launcher script reports its agent's SIGTERM as a normal exit with status 143")
 	assert.False(t, handler.agentFinishedUnwatched(session, localruntime.ErrSessionNotFound),
 		"a terminal that is gone without a status is a lost agent")
 	session.ConversationEndReason = "other"

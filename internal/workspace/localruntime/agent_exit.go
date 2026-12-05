@@ -47,7 +47,10 @@ func (e *AgentEndedError) Close(ctx context.Context) error {
 
 // Killed reports whether the agent was ended by a signal rather than
 // finishing: its wrapper died with it, or it died from SIGHUP, SIGKILL, or
-// SIGTERM, as on a host shutdown.
+// SIGTERM, as on a host shutdown. Rex reports a direct signal death with no
+// status, but an agent started through a launcher script reports the same
+// death as a normal exit with status 128 plus the signal, so those statuses
+// count as signals for Rex too.
 func (e AgentExit) Killed() bool {
 	if !e.Recorded {
 		return true

@@ -44,6 +44,12 @@ launching a new one. A chat receives the prompt as a message, and a terminal
 agent has it typed and submitted, regardless of which agent the quick action
 names. Shells have no send icon.
 
+A T3 Code thread takes the sent prompt as its next turn. Its row also has a
+pencil icon, which puts the prompt in the thread's message box instead, so you
+can edit it before you send it. If the message box already holds a draft,
+T3 Code asks before replacing it. The pencil icon appears only for T3 Code
+running on this machine.
+
 ### Choose a machine in a fleet
 
 On a fleet hub, **New workspace** includes a **Run on** selector where you can

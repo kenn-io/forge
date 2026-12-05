@@ -18,6 +18,7 @@ let claims = $state<readonly SessionHostKey[]>([]);
 
 interface T3CodeFrameController {
   focus: (key: SessionHostKey) => boolean;
+  draft: (key: SessionHostKey, prompt: string) => boolean;
   retry: () => void;
 }
 let controller: T3CodeFrameController | null = null;
@@ -58,6 +59,14 @@ export function registerT3CodeFrame(next: T3CodeFrameController): () => void {
  */
 export function focusT3CodeFrame(key: SessionHostKey): boolean {
   return controller?.focus(key) ?? false;
+}
+
+/**
+ * Put a prompt in this session's T3 Code composer for the user to edit and
+ * send. False when the frame is not showing this session's thread.
+ */
+export function draftT3CodeFramePrompt(key: SessionHostKey, prompt: string): boolean {
+  return controller?.draft(key, prompt) ?? false;
 }
 
 export function retryT3CodeFrame(): void {

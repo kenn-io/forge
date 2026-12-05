@@ -176,6 +176,7 @@
   import type { AppServices } from "../../app/runtime.js";
   import { settingsErrorMessage } from "../../stores/settings-workflow.js";
   import { showFlash } from "../../stores/flash.svelte.js";
+  import { draftT3CodeFramePrompt } from "../../stores/t3code-frame.svelte.ts";
   import {
     claimWorkspaceLaunch,
     queueWorkspaceLaunch,
@@ -3291,6 +3292,18 @@
     });
   }
 
+  // A T3 Code chat can also take the prompt as a draft to edit before sending.
+  // Only this machine's T3 Code is embedded, so a remote session sends only.
+  function quickActionDraftHandler(session: RuntimeSession | null): ((action: QuickAction) => void) | undefined {
+    if (session?.kind !== "t3code" || workspaceHostKey !== undefined) return undefined;
+    return (action) => {
+      if (!workspaceId || actionsBlocked) return;
+      if (!draftT3CodeFramePrompt(sessionHostKeyFor(session), action.prompt)) {
+        showFlash(`"${action.label}" was not put in ${session.label}: its chat is not showing.`, { tone: "danger" });
+      }
+    };
+  }
+
   function startAcceptedWorkspaceLaunchReconciliation(
     acceptedWorkspaceId: string,
     acceptedWorkspaceHostKey: string | undefined,
@@ -5237,6 +5250,7 @@
                     onQuickAction={handleQuickAction}
                     currentSession={currentQuickActionSession}
                     onQuickActionInSession={(action) => { if (currentQuickActionSession) sendQuickActionToSession(action, currentQuickActionSession); }}
+                    onQuickActionDraftInSession={quickActionDraftHandler(currentQuickActionSession)}
                     onLaunch={(key) => handleLaunch(key)}
                   />
                 {/if}
@@ -5342,6 +5356,7 @@
                             onQuickAction={(action) => handleQuickAction(action, { surface: "workflow", id: leaf.id })}
                             currentSession={leafSession}
                             onQuickActionInSession={(action) => { if (leafSession) sendQuickActionToSession(action, leafSession); }}
+                            onQuickActionDraftInSession={quickActionDraftHandler(leafSession)}
                             onLaunch={(key) => handleLaunch(key, undefined, { surface: "workflow", id: leaf.id })}
                           />
                         </div>
@@ -5902,6 +5917,7 @@
       onQuickAction={handleQuickAction}
       currentSession={currentQuickActionSession}
       onQuickActionInSession={(action) => { if (currentQuickActionSession) sendQuickActionToSession(action, currentQuickActionSession); }}
+      onQuickActionDraftInSession={quickActionDraftHandler(currentQuickActionSession)}
       onLaunch={(key) => void handleLaunch(key)}
     />
   {/if}
@@ -5942,6 +5958,7 @@
       onQuickAction={(action) => handleQuickAction(action, launchLeaf)}
       currentSession={paneSession}
       onQuickActionInSession={(action) => { if (paneSession) sendQuickActionToSession(action, paneSession); }}
+      onQuickActionDraftInSession={quickActionDraftHandler(paneSession)}
     />
   {/if}
   {#if workspaceLive && workspace?.status === "ready"}

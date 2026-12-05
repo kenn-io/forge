@@ -21,7 +21,7 @@ function opacity(name: string): string {
   return getComputedStyle(page.getByRole("button", { name }).element()).opacity;
 }
 
-async function openMenu(): Promise<void> {
+async function openMenu(extra: Record<string, unknown> = {}): Promise<void> {
   host = document.createElement("div");
   host.style.cssText = "position: fixed; left: 300px; top: 20px;";
   document.body.append(host);
@@ -38,6 +38,7 @@ async function openMenu(): Promise<void> {
       onQuickAction: () => {},
       onQuickActionInSession: () => {},
       currentSession: { label: "Helper" },
+      ...extra,
     },
   });
   await page.getByRole("button", { name: "Quick actions" }).click();
@@ -71,4 +72,26 @@ it.runIf(canHover)("shows a row's send button only while that row is hovered or 
 it.runIf(!canHover)("keeps every send button visible when the pointer cannot hover", async () => {
   await openMenu();
   expect([opacity("Send review to Helper"), opacity("Send triage to Helper")]).toEqual(["1", "1"]);
+});
+
+it.runIf(canHover)("puts a draft button beside the send button, inside the row and clear of its label", async () => {
+  const drafted: string[] = [];
+  await openMenu({ onQuickActionDraftInSession: (action: { label: string }) => drafted.push(action.label) });
+  await userEvent.hover(page.getByRole("button", { name: "review", exact: true }));
+  await expect.poll(() => [opacity("Edit review in Helper"), opacity("Send review to Helper")]).toEqual(["1", "1"]);
+
+  const rect = (name: string) => page.getByRole("button", { name, exact: true }).element().getBoundingClientRect();
+  const row = rect("review");
+  const edit = rect("Edit review in Helper");
+  const send = rect("Send review to Helper");
+  const label = page
+    .getByRole("button", { name: "review", exact: true })
+    .element()
+    .querySelector(".launch-target-label")!;
+  expect(edit.right).toBeLessThanOrEqual(send.left);
+  expect(send.right).toBeLessThanOrEqual(row.right);
+  expect(label.getBoundingClientRect().right).toBeLessThanOrEqual(edit.left);
+
+  await page.getByRole("button", { name: "Edit review in Helper" }).click();
+  expect(drafted).toEqual(["review"]);
 });

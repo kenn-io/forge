@@ -223,7 +223,7 @@ func TestLocalEmbeddingsSwitchFromSharedServer(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("HOME", home)
 			t.Setenv("USERPROFILE", home)
-			require.NoError(t, embedlocal.RecordServer(embedlocal.Server{URL: "http://127.0.0.1:4600/v1", Model: "nomic-embed-text", Dimensions: 768, Apps: []string{"kenn-forge"}}))
+			require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{URL: "http://127.0.0.1:4600/v1", Model: "nomic-embed-text", Dimensions: 768, Apps: []string{"kenn-forge"}}))
 			path := filepath.Join(t.TempDir(), "config.toml")
 			deps := localEmbeddingDeps{endpoint: func(context.Context, embedlocal.Options) (string, error) { return "http://127.0.0.1:1234/v1", nil }}
 			var output bytes.Buffer

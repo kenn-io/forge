@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -124,6 +125,8 @@ func NewClient(host string, source platform.CredentialSource, options ...ClientO
 	clientOptions := []gitlab.ClientOptionFunc{gitlab.WithBaseURL(opts.baseURL)}
 	if opts.disableRetries {
 		clientOptions = append(clientOptions, gitlab.WithoutRetries())
+	} else {
+		clientOptions = append(clientOptions, gitlab.WithCustomRetry(retryGitLabRequest))
 	}
 	baseTransport := opts.transport
 	if opts.rateTracker != nil {
@@ -155,6 +158,28 @@ func NewClient(host string, source platform.CredentialSource, options ...ClientO
 		projectCloneURLs:  make(map[int64]string),
 		optionalContext:   opts.optionalContext,
 	}, nil
+}
+
+func retryGitLabRequest(ctx context.Context, resp *http.Response, err error) (bool, error) {
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	if err != nil {
+		opErr, ok := errors.AsType[*net.OpError](err)
+		return ok && opErr.Op == "dial", nil
+	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return true, nil
+	}
+	if resp.StatusCode < 500 || resp.StatusCode == http.StatusNotImplemented || resp.Request == nil {
+		return false, nil
+	}
+	switch resp.Request.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodPut, http.MethodDelete:
+		return true, nil
+	default:
+		return false, nil
+	}
 }
 
 // TrackRates reports each response's rate-limit headers to rateTracker. Callers

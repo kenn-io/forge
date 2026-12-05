@@ -35,7 +35,6 @@ import (
 	"go.kenn.io/forge/internal/server/authapi"
 	"go.kenn.io/forge/internal/server/itemapi"
 	"go.kenn.io/forge/internal/server/operationapi"
-	"go.kenn.io/forge/internal/server/pullapi"
 	"go.kenn.io/forge/internal/stacks"
 	"go.kenn.io/forge/internal/testutil"
 	"go.kenn.io/forge/internal/testutil/dbtest"
@@ -1514,11 +1513,11 @@ func TestAPIGitLabPublishReviewDraftSendsSummaryThroughServer(t *testing.T) {
 		"body":   " review summary from ui ",
 	})
 
-	require.Equal(http.StatusOK, publishRR.Code, publishRR.Body.String())
-	var publishStatus pullapi.ActionStatusBody
-	require.NoError(json.NewDecoder(publishRR.Body).Decode(&publishStatus))
-	assert.Equal("partially_published", publishStatus.Status)
-	assert.Equal([]string{"create-draft", "publish-draft", "summary-note", "approve"}, order)
+	require.Equal(http.StatusBadGateway, publishRR.Code, publishRR.Body.String())
+	var problem serverfake.RawProblemDetail
+	require.NoError(json.NewDecoder(publishRR.Body).Decode(&problem))
+	assert.Equal("mutationOutcomeUnknown", problem.Code)
+	assert.Equal([]string{"create-draft", "summary-note", "publish-draft", "approve"}, order)
 
 	mr, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
 	require.NoError(err)

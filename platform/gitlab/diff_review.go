@@ -46,10 +46,22 @@ func (c *Client) PublishDiffReviewDraft(
 			createdDraftIDs = append(createdDraftIDs, draftNote.ID)
 		}
 	}
-	publishedAnyDraft := false
+	publishedAny := false
+	publishedSummary := false
+	if body := strings.TrimSpace(input.Body); body != "" {
+		if _, _, err := c.api.Notes.CreateMergeRequestNote(pid, int64(number), &gitlab.CreateMergeRequestNoteOptions{Body: &body}, gitlab.WithContext(ctx)); err != nil {
+			mappedErr := c.mapGitLabError("create_merge_request_note", err)
+			if cleanupErr := c.deleteDraftNotes(ctx, pid, int64(number), createdDraftIDs); cleanupErr != nil {
+				mappedErr = fmt.Errorf("%w; cleanup failed: %w", mappedErr, cleanupErr)
+			}
+			return nil, mappedErr
+		}
+		publishedAny = true
+		publishedSummary = true
+	}
 	for i, draftID := range createdDraftIDs {
 		if _, err := c.api.DraftNotes.PublishDraftNote(pid, int64(number), draftID, gitlab.WithContext(ctx)); err != nil {
-			if publishedAnyDraft {
+			if publishedAny {
 				mappedErr := c.mapGitLabError("publish_draft_note", err)
 				if cleanupErr := c.deleteDraftNotes(ctx, pid, int64(number), createdDraftIDs[i:]); cleanupErr != nil {
 					mappedErr = fmt.Errorf("%w; cleanup failed: %w", mappedErr, cleanupErr)
@@ -64,24 +76,10 @@ func (c *Client) PublishDiffReviewDraft(
 			}
 			return nil, c.mapGitLabError("publish_draft_note", err)
 		}
-		publishedAnyDraft = true
+		publishedAny = true
 		if i < len(input.Comments) && input.Comments[i].ID > 0 {
 			publishedCommentIDs = append(publishedCommentIDs, input.Comments[i].ID)
 		}
-	}
-	publishedAny := publishedAnyDraft
-	publishedSummary := false
-	if body := strings.TrimSpace(input.Body); body != "" {
-		if _, _, err := c.api.Notes.CreateMergeRequestNote(
-			pid,
-			int64(number),
-			&gitlab.CreateMergeRequestNoteOptions{Body: &body},
-			gitlab.WithContext(ctx),
-		); err != nil {
-			return gitlabPublishFailure(submittedAt, publishedAny, publishedCommentIDs, c.mapGitLabError("create_merge_request_note", err))
-		}
-		publishedAny = true
-		publishedSummary = true
 	}
 	if input.Action == platform.ReviewActionApprove {
 		sha := reviewHeadSHA(input)

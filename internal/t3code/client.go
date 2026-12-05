@@ -991,33 +991,32 @@ func (c *Client) resolveOrCreateProject(
 
 // identityMatches reports whether a project's repository identity names
 // targetRemote, and whether it names any repository at all. T3 Code's
-// canonical key has no port and resolves SSH host aliases; the locator is the
-// remote as configured. Either one matching is enough, but a locator on
-// another port of the same host names another server.
+// canonical key has no port and resolves SSH host aliases, so it matches the
+// target's host and path on any port. The locator is the remote as
+// configured, so it must match exactly, and a locator on another port of the
+// same host names another server.
 func identityMatches(proj *t3Project, targetRemote string) (match, known bool) {
 	id := proj.RepositoryIdentity
 	if id == nil {
 		return false, false
 	}
-	var names []string
 	if id.Locator != nil {
-		names = append(names, normalizeGitRemote(id.Locator.RemoteURL))
+		if remote := normalizeGitRemote(id.Locator.RemoteURL); remote != "" {
+			if remote == targetRemote {
+				return true, true
+			}
+			if portConflict(remote, targetRemote) {
+				return false, true
+			}
+			known = true
+		}
 	}
 	if key := normalizeGitRemote(id.CanonicalKey); strings.Contains(key, "/") {
-		names = append(names, key)
+		kHost, kPort, kPath := splitRemote(key)
+		tHost, tPort, tPath := splitRemote(targetRemote)
+		return kHost != "" && kHost == tHost && kPath == tPath && (kPort == "" || kPort == tPort), true
 	}
-	for _, name := range names {
-		if name == "" {
-			continue
-		}
-		known = true
-		same, otherPort := sameRepository(name, targetRemote)
-		if otherPort {
-			return false, true
-		}
-		match = match || same
-	}
-	return match, known
+	return false, known
 }
 
 // projectMatchesRemote compares host-qualified repository identities.
@@ -1030,23 +1029,15 @@ func projectMatchesRemote(ctx context.Context, proj *t3Project, targetRemote str
 	if proj.WorkspaceRoot == "" {
 		return false
 	}
-	same, _ := sameRepository(normalizeGitRemote(gitOriginURL(ctx, proj.WorkspaceRoot)), targetRemote)
-	return same
+	return normalizeGitRemote(gitOriginURL(ctx, proj.WorkspaceRoot)) == targetRemote
 }
 
-// sameRepository compares two normalized remotes. They name the same
-// repository when host and path match and, if both name a port, the ports
-// match; otherPort reports host and path matching on different ports.
-func sameRepository(a, b string) (same, otherPort bool) {
+// portConflict reports two normalized remotes with the same host and path on
+// different explicit ports.
+func portConflict(a, b string) bool {
 	aHost, aPort, aPath := splitRemote(a)
 	bHost, bPort, bPath := splitRemote(b)
-	if aHost == "" || aHost != bHost || aPath != bPath {
-		return false, false
-	}
-	if aPort != "" && bPort != "" && aPort != bPort {
-		return false, true
-	}
-	return true, false
+	return aHost != "" && aHost == bHost && aPath == bPath && aPort != "" && bPort != "" && aPort != bPort
 }
 
 // splitRemote splits a normalizeGitRemote result into host, port, and path.

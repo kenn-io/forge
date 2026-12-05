@@ -418,6 +418,11 @@ func TestLaunchMatchesProjectByT3RepositoryIdentity(t *testing.T) {
 		"another host": {
 			"https://git.example.com/acme/widgets.git", identity("gitlab.example.com/acme/widgets", "https://gitlab.example.com/acme/widgets.git"), false,
 		},
+		"a locator without a key must match exactly": {
+			"https://git.example.com:3000/acme/widgets.git",
+			map[string]any{"locator": map[string]any{"source": "git-remote", "remoteName": "origin", "remoteUrl": "https://git.example.com/acme/widgets.git"}},
+			false,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

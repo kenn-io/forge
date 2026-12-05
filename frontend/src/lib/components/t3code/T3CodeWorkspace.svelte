@@ -47,6 +47,13 @@
     if (usesFrame) claimT3CodeFrame(hostKey);
   }
 
+  function claimOnPress(event: PointerEvent): void {
+    // A press on "Show chat here" claims and focuses from its own click.
+    // Claiming on the press would remove the button before that click.
+    if (event.target instanceof Element && event.target.closest("button")) return;
+    claim();
+  }
+
   $effect(() => {
     if (!usesFrame || !active) return;
     const key = hostKey;
@@ -75,7 +82,7 @@
   class={["t3code-workspace", disabled && "disabled", !active && "inactive"]}
   role="presentation"
   inert={disabled}
-  onpointerdown={claim}
+  onpointerdown={claimOnPress}
 >
   {#if remote}
     <div class="t3code-empty" role="status">

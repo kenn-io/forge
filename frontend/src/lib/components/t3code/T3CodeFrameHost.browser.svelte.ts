@@ -415,6 +415,16 @@ describe("T3CodeFrameHost in a terminal split", () => {
     await vi.waitFor(() => expect(showHere(keyB)).not.toBeNull(), WAIT);
   });
 
+  it("moves the chat and its keyboard focus when the button is clicked", async () => {
+    const frame = await frameOver(keyB);
+    const button = page.elementLocator(slotOf(keyA)).getByRole("button", { name: "Show chat here" });
+
+    await button.click();
+
+    expect(await frameOver(keyA)).toBe(frame);
+    await vi.waitFor(() => expect(document.activeElement).toBe(frame), WAIT);
+  });
+
   it("selects the chat whose frame takes the keyboard", async () => {
     // Both chats claim the frame as they attach; chat B, attached last, holds it.
     await frameOver(keyB);

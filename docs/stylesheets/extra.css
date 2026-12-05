@@ -286,3 +286,19 @@
 .md-header__topic + .md-header__topic {
   display: none;
 }
+
+/* The theme hides the header logo below 76.25em; keep the app icon beside the
+   menu button on narrow screens too. */
+@media screen and (max-width: 76.234375em) {
+  .md-header__button.md-logo {
+    display: block;
+  }
+}
+
+/* With the logo shown, the site title needs about 323px before it truncates. */
+@media screen and (max-width: 22.4375em) {
+  .md-header__button {
+    margin-right: 0;
+    margin-left: 0;
+  }
+}

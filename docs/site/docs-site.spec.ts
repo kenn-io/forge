@@ -60,6 +60,16 @@ test("serves the canonical favicon", async ({ page }) => {
   const response = await page.request.get(faviconURL.toString());
   expect(response.ok()).toBe(true);
   expect(await response.text()).toContain('aria-label="kenn-forge"');
+
+  for (const viewport of [
+    { width: 1280, height: 800 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(viewport);
+    const logo = page.locator(".md-header__button.md-logo img");
+    await expect(logo).toBeVisible();
+    expect(new URL((await logo.getAttribute("src")) ?? "", page.url()).pathname).toBe(faviconURL.pathname);
+  }
 });
 
 test("opens only the active generated workflow screenshot in a lightbox", async ({ page }) => {
@@ -425,8 +435,15 @@ test("serves the marketing pitch page at the site root", async ({ page }) => {
   expect(heroSrc).toMatch(/^\/docs\/assets\/generated\//);
   const heroResponse = await page.request.get(new URL(heroSrc ?? "", page.url()).toString());
   expect(heroResponse.ok()).toBe(true);
-  await expect(page.locator(".site-nav a[href='/guide/']")).toBeVisible();
-  await expect(page.locator(".site-nav a[href='/docs/']")).toBeVisible();
+  await expect(page.locator(".nav-links a[href='/guide/']")).toBeVisible();
+  await expect(page.locator(".nav-links a[href='/docs/']")).toBeVisible();
+  await expect(page.locator(".nav-menu")).toBeHidden();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator(".nav-links")).toBeHidden();
+  await page.locator(".nav-menu summary").click();
+  await expect(page.locator(".nav-menu a[href='/guide/']")).toBeVisible();
+  await expect(page.locator(".nav-menu a[href='/docs/']")).toBeVisible();
 });
 
 test("guide stops deep-link into the operating docs", async ({ page }) => {

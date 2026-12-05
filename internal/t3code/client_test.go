@@ -46,6 +46,14 @@ func TestNormalizeGitRemote(t *testing.T) {
 		assert.Equal(t, "git.example.com:8443/org/repo", normalizeGitRemote(form), form)
 	}
 	assert.NotEqual(t, normalizeGitRemote("https://git.example.com:8443/org/repo"), normalizeGitRemote("https://git.example.com/org/repo"))
+	// An SSH remote's path can start with digits; it is not a port.
+	assert.Equal(t, "git.example.com/123/repo", normalizeGitRemote("git@git.example.com:123/repo.git"))
+	assert.NotEqual(t, normalizeGitRemote("git@git.example.com:8443/org/repo.git"), normalizeGitRemote("https://git.example.com:8443/org/repo.git"))
+	// Bracketed IPv6 hosts keep their colons.
+	assert.Equal(t, "[::1]:8443/acme/widgets", normalizeGitRemote("https://[::1]:8443/acme/widgets"))
+	assert.Equal(t, "[::1]:8443/acme/widgets", normalizeGitRemote("[::1]:8443/acme/widgets"))
+	assert.Equal(t, "github.com/org/repo", normalizeGitRemote("github.com:org/repo"))
+	assert.Equal(t, "github.com/org/repo", normalizeGitRemote("github.com/org/repo"))
 }
 
 const fakeCookie = "t3_session=secret-cookie"

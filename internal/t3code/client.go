@@ -1201,17 +1201,38 @@ func normalizeGitRemote(raw string) string {
 			}
 		}
 	}
+	// user@host:path is an SSH remote: everything after the colon is the
+	// path, even when it starts with digits.
 	if at := strings.IndexByte(raw, '@'); at >= 0 {
-		raw = raw[at+1:]
+		rest := raw[at+1:]
+		if colon := strings.IndexByte(rest, ':'); colon > 0 && !strings.HasPrefix(rest, "[") {
+			if p := strings.TrimPrefix(strings.ToLower(rest[colon+1:]), "/"); p != "" {
+				return strings.ToLower(rest[:colon]) + "/" + p
+			}
+		}
+		raw = rest
 	}
-	if colon := strings.IndexByte(raw, ':'); colon >= 0 {
-		host, rest := strings.ToLower(raw[:colon]), strings.ToLower(raw[colon+1:])
-		// host:port/owner/repo is an identifier with a port; anything else
-		// after the colon is an SCP-style path, as in git@host:owner/repo.
-		if port, p, ok := strings.Cut(rest, "/"); ok && port != "" && strings.Trim(port, "0123456789") == "" {
+	// Otherwise the host, which may be a bracketed IPv6 address, is followed
+	// by :port/path, by :path in SCP style, or by /path.
+	host, rest := raw, ""
+	if strings.HasPrefix(raw, "[") {
+		if end := strings.IndexByte(raw, ']'); end > 0 {
+			host, rest = raw[:end+1], raw[end+1:]
+		}
+	} else if i := strings.IndexAny(raw, ":/"); i >= 0 {
+		host, rest = raw[:i], raw[i:]
+	}
+	host, rest = strings.ToLower(host), strings.ToLower(rest)
+	switch {
+	case strings.HasPrefix(rest, ":"):
+		if port, p, ok := strings.Cut(rest[1:], "/"); ok && port != "" && strings.Trim(port, "0123456789") == "" {
 			return host + ":" + port + "/" + p
 		}
-		if p := strings.TrimPrefix(rest, "/"); host != "" && p != "" {
+		if p := strings.TrimPrefix(rest[1:], "/"); p != "" {
+			return host + "/" + p
+		}
+	case strings.HasPrefix(rest, "/"):
+		if p := strings.TrimPrefix(rest, "/"); p != "" {
 			return host + "/" + p
 		}
 	}

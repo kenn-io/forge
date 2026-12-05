@@ -3,10 +3,13 @@ package workspaceapi
 import (
 	"context"
 	"errors"
+	"net/http"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/gitclone"
 	"go.kenn.io/forge/internal/providerplane"
@@ -15,6 +18,29 @@ import (
 	"go.kenn.io/forge/internal/testutil/workspacetest"
 	"go.kenn.io/forge/internal/workspace"
 )
+
+func TestPushProjectWorkspaceOnExecutionWorker(t *testing.T) {
+	t.Parallel()
+	database := dbtest.Open(t)
+	project, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "example", LocalPath: t.TempDir()})
+	require.NoError(t, err)
+	require.NoError(t, database.InsertWorkspace(t.Context(), &db.Workspace{
+		ID: "project-workspace", ProjectID: project.ID, RepoName: project.DisplayName,
+		ItemType: db.WorkspaceItemTypeAdHoc, ItemKey: db.AdHocWorkspaceItemKey("feature"),
+		GitHeadRef: "feature", WorktreePath: t.TempDir(), Status: "ready",
+	}))
+	handler := New(Deps{
+		DB: database, Workspaces: workspacetest.NewManager(t, database, t.TempDir()),
+		ExecutionWorker: config.ExecutionWorker{Enabled: true, BrokerSocket: filepath.Join(t.TempDir(), "broker.sock")},
+	})
+	t.Cleanup(func() { _ = handler.Shutdown(context.Background()) })
+
+	_, err = handler.pushWorkspaceBranch(t.Context(), &workspaceBranchActionInput{ID: "project-workspace"})
+	var problem *httpapi.ProblemError
+	require.ErrorAs(t, err, &problem)
+	assert.Equal(t, http.StatusBadRequest, problem.Status)
+	assert.Equal(t, httpapi.CodeUnsupportedCapability, problem.Code)
+}
 
 func TestRevealWorkspaceOpensWorkspacePath(t *testing.T) { //nolint:paralleltest // writes package variable revealWorkspacePath
 	require := require.New(t)

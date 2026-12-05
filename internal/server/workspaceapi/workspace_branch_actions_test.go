@@ -33,7 +33,7 @@ func TestPushProjectWorkspaceOnExecutionWorker(t *testing.T) {
 		DB: database, Workspaces: workspacetest.NewManager(t, database, t.TempDir()),
 		ExecutionWorker: config.ExecutionWorker{Enabled: true, BrokerSocket: filepath.Join(t.TempDir(), "broker.sock")},
 	})
-	t.Cleanup(func() { _ = handler.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = handler.Shutdown(t.Context()) })
 
 	_, err = handler.pushWorkspaceBranch(t.Context(), &workspaceBranchActionInput{ID: "project-workspace"})
 	var problem *httpapi.ProblemError

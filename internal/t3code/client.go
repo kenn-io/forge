@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -251,8 +252,8 @@ func (c *Client) ResolveBinary() string {
 
 // EnsureSession returns an authenticated session for the host's T3 Code
 // server. A session cached for the same running server is returned without
-// network calls, so concurrent proxy requests never wait on each other's T3
-// round trips. Callers that see T3 reject the session invalidate it and call
+// network calls, so proxy requests do not wait on each other; they wait only
+// while the client lock is held to revalidate or pair. Callers that see T3 reject the session invalidate it and call
 // again with forceRePair. Pairing and revalidation run under the client lock so
 // only one pairing happens at a time.
 func (c *Client) EnsureSession(ctx context.Context, forceRePair bool) (*Session, error) {
@@ -629,6 +630,7 @@ type t3Project struct {
 	Title                 string                       `json:"title"`
 	WorkspaceRoot         string                       `json:"workspaceRoot"`
 	DeletedAt             *string                      `json:"deletedAt,omitempty"`
+	ArchivedAt            *string                      `json:"archivedAt,omitempty"`
 	RepositoryIdentity    *t3ProjectRepositoryIdentity `json:"repositoryIdentity,omitempty"`
 	DefaultModelSelection *ModelSelection              `json:"defaultModelSelection,omitempty"`
 }
@@ -831,10 +833,9 @@ type t3InstanceConfig struct {
 }
 
 func (c *t3InstanceConfig) UnmarshalJSON(data []byte) error {
+	// A config that is not an object has none of these fields.
 	var fields map[string]jsontext.Value
-	if json.Unmarshal(data, &fields) != nil {
-		return nil
-	}
+	_ = json.Unmarshal(data, &fields)
 	// A null "enabled" leaves the setting unspecified, as in T3 Code.
 	if raw, ok := fields["enabled"]; ok {
 		var enabled *bool
@@ -999,10 +1000,14 @@ func (c *Client) resolveOrCreateProject(
 			live = append(live, &projects[i])
 		}
 	}
+	// T3 Code prefers an active project to an archived one.
+	slices.SortStableFunc(live, func(a, b *t3Project) int {
+		return boolRank(a.ArchivedAt != nil) - boolRank(b.ArchivedAt != nil)
+	})
 	// 1. A project rooted at this worktree.
 	for _, proj := range live {
 		if root := canonicalPath(proj.WorkspaceRoot); root != "" && root == targetReal {
-			return proj, nil
+			return c.unarchiveProject(ctx, session, proj)
 		}
 	}
 	// 2. A project for the same repository on the same host, so threads for
@@ -1015,7 +1020,7 @@ func (c *Client) resolveOrCreateProject(
 	if targetRemote != "" {
 		for _, proj := range live {
 			if projectMatchesRemote(ctx, proj, targetRemote) {
-				return proj, nil
+				return c.unarchiveProject(ctx, session, proj)
 			}
 		}
 	}
@@ -1033,7 +1038,7 @@ func (c *Client) resolveOrCreateProject(
 		best = proj
 	}
 	if best != nil {
-		return best, nil
+		return c.unarchiveProject(ctx, session, best)
 	}
 	// 4. Register this worktree so launching never dead-ends when the
 	// repository has never been added to T3 Code.
@@ -1134,13 +1139,47 @@ func (c *Client) createProject(
 	title string,
 	workspaceRoot string,
 ) (*t3Project, error) {
-	payload, err := json.Marshal(map[string]any{
+	body, err := c.mutateProject(ctx, session, map[string]any{
 		"type":          "project.create",
 		"commandId":     uuid.NewV4().String(),
 		"projectId":     uuid.NewV4().String(),
 		"title":         title,
 		"workspaceRoot": workspaceRoot,
 	})
+	if err != nil {
+		return nil, fmt.Errorf("create T3 Code project: %w", err)
+	}
+	var created t3Project
+	if err := json.Unmarshal(body, &created); err != nil {
+		return nil, fmt.Errorf("decode created T3 Code project: %w", err)
+	}
+	if strings.TrimSpace(created.ID) == "" {
+		return nil, errors.New("T3 Code did not return the created project's id")
+	}
+	return &created, nil
+}
+
+// unarchiveProject brings back an archived project a new thread goes into,
+// as T3 Code does when a folder is opened again, so the thread does not
+// land out of sight. A failure leaves the project archived but still usable.
+func (c *Client) unarchiveProject(ctx context.Context, session *Session, proj *t3Project) (*t3Project, error) {
+	if proj.ArchivedAt == nil {
+		return proj, nil
+	}
+	if _, err := c.mutateProject(ctx, session, map[string]any{
+		"type":      "project.update",
+		"commandId": uuid.NewV4().String(),
+		"projectId": proj.ID,
+		"archived":  false,
+	}); err != nil {
+		slog.Warn("unarchive T3 Code project", "project_id", proj.ID, "err", err)
+	}
+	return proj, nil
+}
+
+// mutateProject sends one project command to T3 Code and returns its reply.
+func (c *Client) mutateProject(ctx context.Context, session *Session, command map[string]any) ([]byte, error) {
+	payload, err := json.Marshal(command)
 	if err != nil {
 		return nil, err
 	}
@@ -1156,7 +1195,7 @@ func (c *Client) createProject(
 	req.Header.Set("Cookie", session.CookieHeader())
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("create T3 Code project: %w", err)
+		return nil, err
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -1164,16 +1203,16 @@ func (c *Client) createProject(
 		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("create T3 Code project returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return nil, fmt.Errorf("T3 Code returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
-	var created t3Project
-	if err := json.Unmarshal(body, &created); err != nil {
-		return nil, fmt.Errorf("decode created T3 Code project: %w", err)
+	return body, nil
+}
+
+func boolRank(b bool) int {
+	if b {
+		return 1
 	}
-	if strings.TrimSpace(created.ID) == "" {
-		return nil, errors.New("T3 Code did not return the created project's id")
-	}
-	return &created, nil
+	return 0
 }
 
 type t3ProviderModel struct {
@@ -1435,13 +1474,23 @@ func gitOriginURL(ctx context.Context, dir string) string {
 	defer cancel()
 	// Git fetches from the first URL of a remote with several, and so does
 	// T3 Code; --get would return the last.
-	cmd := procutil.CommandContext(gitCtx, "git", "-C", dir, "config", "--get-all", "remote.origin.url")
-	out, err := cmd.Output()
+	out, err := procutil.CommandContext(gitCtx, "git", "-C", dir, "config", "--get-all", "remote.origin.url").Output()
 	if err != nil {
 		return ""
 	}
-	first, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
-	return strings.TrimSpace(first)
+	configured, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+	configured = strings.TrimSpace(configured)
+	// As T3 Code does, a configured URL that names a host wins over a
+	// url.*.insteadOf rewrite, but a shorthand such as gh:owner/repo means
+	// something only once git expands it.
+	if host, _ := splitRemote(normalizeGitRemote(configured)); strings.Contains(host, ".") {
+		return configured
+	}
+	expanded, err := procutil.CommandContext(gitCtx, "git", "-C", dir, "remote", "get-url", "origin").Output()
+	if err != nil {
+		return configured
+	}
+	return strings.TrimSpace(string(expanded))
 }
 
 func normalizeGitRemote(raw string) string {

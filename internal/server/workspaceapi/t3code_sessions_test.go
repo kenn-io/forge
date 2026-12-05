@@ -25,6 +25,7 @@ import (
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/t3code"
 	"go.kenn.io/forge/internal/testutil/dbtest"
+	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/testutil/workspacetest"
 	"go.kenn.io/forge/internal/workspace/localruntime"
 )
@@ -317,6 +318,9 @@ func TestT3CodeWorkspaceSessionLifecycleAndHookRouting(t *testing.T) {
 	assert := assert.New(t)
 	f := newT3Fixture(t)
 	ctx := t.Context()
+	// T3 Code gets the branch checked out in the worktree.
+	gitfixture.Run(t, f.worktree, "init", "-q")
+	gitfixture.Run(t, f.worktree, "checkout", "-q", "-b", "feat/demo")
 
 	// 1. A handoff launches a thread with the opening prompt.
 	handoffRec := f.do(t, http.MethodPost, "/api/v1/workspaces/"+f.wsID+"/runtime/agent-handoffs", map[string]any{

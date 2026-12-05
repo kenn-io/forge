@@ -596,6 +596,67 @@ func TestLaunchUsesTheFirstOriginURL(t *testing.T) {
 	assert.Equal(t, "first", res.ProjectID)
 }
 
+// A shorthand remote names a repository only once git expands it, as in
+// T3 Code's own resolver test.
+func TestLaunchExpandsAShorthandOrigin(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	worktreeDir := gitfixture.ScratchDir(t)
+	gitfixture.Run(t, worktreeDir, "init", "-q")
+	gitfixture.Run(t, worktreeDir, "remote", "add", "origin", "gh:acme/widgets.git")
+	gitfixture.Run(t, worktreeDir, "config", "url.https://github.com/.insteadOf", "gh:")
+	fake := newFakeT3(t)
+	fake.projects = []map[string]any{{
+		"id": "widgets", "title": "widgets", "workspaceRoot": t.TempDir(),
+		"repositoryIdentity": map[string]any{"canonicalKey": "github.com/acme/widgets"},
+	}}
+	var pid, pairCalls atomic.Int32
+	pid.Store(100)
+	res, err := launch(ctx, fake.client(t, &pid, &pairCalls), "thread-1", LaunchThreadRequest{WorktreePath: worktreeDir})
+	require.NoError(t, err)
+	assert.Equal(t, "widgets", res.ProjectID)
+}
+
+// T3 Code prefers an active project, and brings back an archived one it
+// opens again.
+func TestLaunchPrefersAnActiveProjectAndUnarchivesAReusedOne(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	worktreeDir := gitfixture.ScratchDir(t)
+	gitfixture.Run(t, worktreeDir, "init", "-q")
+	gitfixture.Run(t, worktreeDir, "remote", "add", "origin", "git@github.com:acme/widgets.git")
+	identity := map[string]any{"canonicalKey": "github.com/acme/widgets"}
+	archived := map[string]any{
+		"id": "archived", "title": "widgets", "workspaceRoot": t.TempDir(),
+		"repositoryIdentity": identity, "archivedAt": "2026-01-01T00:00:00Z",
+	}
+	active := map[string]any{"id": "active", "title": "widgets", "workspaceRoot": t.TempDir(), "repositoryIdentity": identity}
+
+	fake := newFakeT3(t)
+	fake.projects = []map[string]any{archived, active}
+	var pid, pairCalls atomic.Int32
+	pid.Store(100)
+	client := fake.client(t, &pid, &pairCalls)
+	res, err := launch(ctx, client, "thread-1", LaunchThreadRequest{WorktreePath: worktreeDir})
+	require.NoError(t, err)
+	assert.Equal(t, "active", res.ProjectID)
+
+	fake.mu.Lock()
+	fake.projects = []map[string]any{archived}
+	assert.Nil(t, fake.createdProject, "an active project needs no change")
+	fake.mu.Unlock()
+	res, err = launch(ctx, client, "thread-2", LaunchThreadRequest{WorktreePath: worktreeDir})
+	require.NoError(t, err)
+	assert.Equal(t, "archived", res.ProjectID)
+	fake.mu.Lock()
+	update := fake.createdProject
+	fake.mu.Unlock()
+	require.NotNil(t, update)
+	assert.Equal(t, "project.update", update["type"])
+	assert.Equal(t, "archived", update["projectId"])
+	assert.Equal(t, false, update["archived"])
+}
+
 func TestForceStopAndSettleThread(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

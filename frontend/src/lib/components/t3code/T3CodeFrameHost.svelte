@@ -96,8 +96,13 @@
         win.addEventListener("focus", relay);
         win.addEventListener("blur", relay);
         removeFrameFocusListeners = () => {
-          win.removeEventListener("focus", relay);
-          win.removeEventListener("blur", relay);
+          // After the frame navigates to another origin its window denies
+          // access. The old document's window is gone then, and its
+          // listeners with it, so there is nothing left to remove.
+          try {
+            win.removeEventListener("focus", relay);
+            win.removeEventListener("blur", relay);
+          } catch {}
         };
       }
       setT3CodeFrameStatus("loaded");

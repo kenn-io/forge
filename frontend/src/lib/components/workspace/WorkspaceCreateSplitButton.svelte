@@ -110,12 +110,20 @@
   const launchMenuLabel = $derived(primary ? "Launch an agent" : `${label} options`);
   const launchMenuTitle = $derived(primary ? "Launch an agent" : "Create and launch an agent");
 
+  // The workspace's own targets decide when they name the action's agent.
+  // quickActionTargets covers agents the launch list leaves out, such as T3
+  // Code on another machine.
+  function quickActionTargetsFor(action: QuickAction): LaunchTarget[] {
+    if (!quickActionTargets || findQuickActionTarget(action, launchTargets)) return launchTargets;
+    return quickActionTargets;
+  }
+
   function quickActionTarget(action: QuickAction): LaunchTarget | undefined {
-    return findQuickActionTarget(action, quickActionTargets ?? launchTargets);
+    return findQuickActionTarget(action, quickActionTargetsFor(action));
   }
 
   function quickActionDisabledReason(action: QuickAction): string {
-    return quickActionUnavailableReason(action, quickActionTargets ?? launchTargets, remoteHost);
+    return quickActionUnavailableReason(action, quickActionTargetsFor(action), remoteHost);
   }
 
   function enabledItems(): HTMLButtonElement[] {

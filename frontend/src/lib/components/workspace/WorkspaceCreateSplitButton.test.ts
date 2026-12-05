@@ -333,6 +333,44 @@ describe("WorkspaceCreateSplitButton quick actions", () => {
     expect((screen.getByRole("menuitem", { name: /Ghost/ }) as HTMLButtonElement).disabled).toBe(!remoteHost);
   });
 
+  it("uses the remote workspace's own agent when it shares a key with local T3 Code", async () => {
+    // Keys and protocols are configured per machine: here "t3code" is an
+    // ordinary terminal agent on the remote workspace's machine.
+    const remoteAgent: LaunchTarget = {
+      key: "t3code",
+      label: "Remote agent",
+      kind: "agent",
+      source: "config",
+      available: true,
+    };
+    const localT3: LaunchTarget = {
+      key: "t3code",
+      label: "T3 Code",
+      kind: "t3code",
+      source: "builtin",
+      available: true,
+    };
+    const onQuickAction = vi.fn();
+    const chat = { label: "Chat", agent: "t3code", prompt: "summarize this change" };
+    render(WorkspaceCreateSplitButton, {
+      props: {
+        label: "Create Workspace",
+        launchTargets: [...targets, remoteAgent],
+        quickActionTargets: [...targets, localT3],
+        onCreate: vi.fn(),
+        onQuickAction,
+        quickActions: [chat],
+        remoteHost: true,
+      },
+    });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Quick actions" }));
+    const item = screen.getByRole("menuitem", { name: /Chat/ }) as HTMLButtonElement;
+    expect(item.disabled).toBe(false);
+    await fireEvent.click(item);
+    expect(onQuickAction).toHaveBeenCalledWith(chat);
+  });
+
   it("lists quick actions by title, ignoring case", async () => {
     render(WorkspaceCreateSplitButton, {
       props: {

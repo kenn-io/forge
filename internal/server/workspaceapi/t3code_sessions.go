@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 	"time"
+	"uuid"
 
 	"golang.org/x/sync/singleflight"
 
@@ -20,8 +21,9 @@ import (
 // requests waiting on it, so a disconnect cannot strand a started thread.
 const t3LaunchTimeout = 2 * time.Minute
 
-// t3StopTimeout bounds stopping a thread Forge could not record.
-const t3StopTimeout = 30 * time.Second
+// t3CleanupTimeout bounds forgetting a session whose launch failed, which
+// may run after the launch's own deadline.
+const t3CleanupTimeout = 30 * time.Second
 
 // launchT3CodeWorkspaceSession starts a T3 Code thread in the workspace
 // worktree. A double-click sends the same launch twice, so requests that
@@ -77,7 +79,35 @@ func (s *Handler) launchT3CodeThread(
 	if err != nil {
 		return localruntime.SessionInfo{}, httpapi.Internal("allocate T3 Code session key: " + err.Error())
 	}
-	res, err := s.t3Code.LaunchThread(ctx, t3code.LaunchThreadRequest{
+	environmentID, err := s.t3Code.EnvironmentID(ctx)
+	if err != nil {
+		return localruntime.SessionInfo{}, t3LaunchError(err)
+	}
+	label := strings.TrimSpace(target.Label)
+	if label == "" {
+		label = target.Key
+	}
+	// Forge names the thread and records it before T3 Code starts it, so
+	// stopping the session or deleting the workspace can always find it.
+	session := localruntime.SessionInfo{
+		Key:                    key,
+		WorkspaceID:            summary.ID,
+		TargetKey:              target.Key,
+		Label:                  label,
+		Kind:                   localruntime.LaunchTargetT3Code,
+		Status:                 localruntime.SessionStatusRunning,
+		CreatedAt:              s.now().UTC(),
+		T3CodeEnvironmentID:    environmentID,
+		T3CodeThreadID:         uuid.NewV4().String(),
+		InitialMessageProvided: strings.TrimSpace(initialMessage) != "",
+	}
+	session.DisplayRegion = normalizeRuntimeDisplayRegion(displayRegion, session)
+	if err := s.recordRuntimeSession(ctx, summary.ID, session, "session"); err != nil {
+		return localruntime.SessionInfo{}, err
+	}
+	_, err = s.t3Code.LaunchThread(ctx, t3code.LaunchThreadRequest{
+		ThreadID:       session.T3CodeThreadID,
+		CommandID:      uuid.NewV4().String(),
 		WorktreePath:   summary.WorktreePath,
 		Branch:         summary.WorkspaceBranch,
 		Title:          workspaceT3ThreadTitle(summary),
@@ -87,42 +117,19 @@ func (s *Handler) launchT3CodeThread(
 		InitialMessage: initialMessage,
 	})
 	if err != nil {
-		if errors.Is(err, t3code.ErrServerUnavailable) || errors.Is(err, t3code.ErrCLIUnavailable) {
-			return localruntime.SessionInfo{}, httpapi.ServiceUnavailable(err.Error())
-		}
-		return localruntime.SessionInfo{}, httpapi.Internal("launch T3 Code thread: " + err.Error())
-	}
-	label := strings.TrimSpace(target.Label)
-	if label == "" {
-		label = target.Key
-	}
-	session := localruntime.SessionInfo{
-		Key:                    key,
-		WorkspaceID:            summary.ID,
-		TargetKey:              target.Key,
-		Label:                  label,
-		Kind:                   localruntime.LaunchTargetT3Code,
-		Status:                 localruntime.SessionStatusRunning,
-		CreatedAt:              s.now().UTC(),
-		T3CodeEnvironmentID:    res.EnvironmentID,
-		T3CodeThreadID:         res.ThreadID,
-		InitialMessageProvided: strings.TrimSpace(initialMessage) != "",
-	}
-	session.DisplayRegion = normalizeRuntimeDisplayRegion(displayRegion, session)
-	if err := s.recordRuntimeSession(ctx, summary.ID, session, "session"); err != nil {
-		// Forge cannot show or stop a thread it did not record. The launch's
-		// deadline may be what failed, so record it again with a fresh one;
-		// otherwise stop the thread T3 already started. Its history stays in
-		// T3 Code.
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), t3StopTimeout)
-		defer cancel()
-		if retryErr := s.recordRuntimeSession(cleanupCtx, summary.ID, session, "session"); retryErr != nil {
-			if stopErr := s.stopT3CodeThread(cleanupCtx, res.ThreadID); stopErr != nil {
-				slog.Error("T3 Code thread is running but Forge could not record or stop it",
-					"workspace_id", summary.ID, "thread_id", res.ThreadID, "record_err", retryErr, "stop_err", stopErr)
+		if errors.Is(err, t3code.ErrLaunchNotSent) || errors.Is(err, t3code.ErrLaunchRefused) {
+			// T3 Code has no such thread, so the session is gone too.
+			forgetCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), t3CleanupTimeout)
+			defer cancel()
+			if forgetErr := s.workspaces.ForgetRuntimeSession(forgetCtx, summary.ID, session.Key); forgetErr != nil {
+				slog.Warn("forget T3 Code session that never launched",
+					"workspace_id", summary.ID, "session_key", session.Key, "err", forgetErr)
 			}
-			return localruntime.SessionInfo{}, err
 		}
+		// Otherwise T3 Code may have started the thread: the session stays,
+		// so Stop or deletion can still stop it.
+		s.invalidateWorkspaceEnrichment(summary.ID)
+		return localruntime.SessionInfo{}, t3LaunchError(err)
 	}
 	s.invalidateWorkspaceEnrichment(summary.ID)
 	if session.InitialMessageProvided {
@@ -134,6 +141,13 @@ func (s *Handler) launchT3CodeThread(
 	return session, nil
 }
 
+func t3LaunchError(err error) error {
+	if errors.Is(err, t3code.ErrServerUnavailable) || errors.Is(err, t3code.ErrCLIUnavailable) {
+		return httpapi.ServiceUnavailable(err.Error())
+	}
+	return httpapi.Internal("launch T3 Code thread: " + err.Error())
+}
+
 // stopT3CodeThread ends the agent in a Forge-launched T3 Code thread, settles
 // the thread, and unlinks it so its later hooks are not adopted as a new
 // external session. The thread and its history stay in T3 Code. With no T3
@@ -143,6 +157,8 @@ func (s *Handler) stopT3CodeThread(ctx context.Context, threadID string) error {
 	if s.t3Code != nil {
 		err := s.t3Code.ForceStopThread(ctx, threadID)
 		switch {
+		case errors.Is(err, t3code.ErrThreadNotFound):
+			// A launch T3 Code never started has nothing to stop.
 		case err != nil && !s.t3Code.ServerAbsent():
 			return err
 		case err != nil:

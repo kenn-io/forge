@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -369,4 +370,16 @@ func TestServerAbsentOnlyWhenConfirmed(t *testing.T) {
 		return nil, os.ErrPermission
 	}))
 	assert.False(t, unreadable.ServerAbsent(), "an unreadable runtime file does not prove the server is gone")
+}
+
+func TestServerAbsentReadsTheRuntimeFile(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	client := NewClient("", WithT3Home(home))
+	assert.True(t, client.ServerAbsent(), "no runtime file means no server")
+
+	require.NoError(t, os.MkdirAll(filepath.Join(home, "userdata"), 0o755))
+	runtimeFile := filepath.Join(home, "userdata", "server-runtime.json")
+	require.NoError(t, os.WriteFile(runtimeFile, []byte(`{"pid":`+strconv.Itoa(os.Getpid())+`}`), 0o600))
+	assert.False(t, client.ServerAbsent(), "a live process with malformed metadata may still run the agent")
 }

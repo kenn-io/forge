@@ -41,6 +41,10 @@ type t3Fixture struct {
 	sendRecord string
 	settled    string
 	failStop   atomic.Bool
+	// launchOutcome makes every launch "refuse" (T3 answers a failure) or
+	// "drop" (T3 closes the connection without answering).
+	launchOutcome atomic.Value
+	unknownThread atomic.Bool
 
 	mu        sync.Mutex
 	rpcs      []fakeRPCCall
@@ -171,13 +175,25 @@ func (f *t3Fixture) serveRPC(w http.ResponseWriter, r *http.Request) {
 		if gate != nil {
 			<-gate
 		}
-		value = map[string]any{"threadId": fmt.Sprintf("thread-%d", n)}
+		if outcome, _ := f.launchOutcome.Load().(string); outcome == "drop" {
+			return
+		}
+		threadID, _ := req.Payload["threadId"].(string)
+		if threadID == "" {
+			threadID = fmt.Sprintf("thread-%d", n)
+		}
+		value = map[string]any{"threadId": threadID}
 	case "server.getSettings":
 		value = map[string]any{"defaultRuntimeMode": "full-access"}
 	}
 	exit := map[string]any{"_tag": "Success", "value": value}
-	if req.Tag == "orchestration.forceStopThread" && f.failStop.Load() {
+	switch {
+	case req.Tag == "orchestration.forceStopThread" && f.unknownThread.Load():
+		exit = map[string]any{"_tag": "Failure", "cause": map[string]any{"_tag": "ProjectionStoreThreadNotFoundError"}}
+	case req.Tag == "orchestration.forceStopThread" && f.failStop.Load():
 		exit = map[string]any{"_tag": "Failure", "cause": "agent did not stop"}
+	case req.Tag == "orchestration.launchThread" && f.launchOutcome.Load() == "refuse":
+		exit = map[string]any{"_tag": "Failure", "cause": "provider instance disabled"}
 	}
 	reply, _ := json.Marshal(map[string]any{"_tag": "Exit", "requestId": req.ID, "exit": exit})
 	_ = conn.Write(r.Context(), websocket.MessageText, reply)
@@ -449,4 +465,50 @@ func TestT3CodeStopKeepsTheSessionWhenTheAgentDoesNotStop(t *testing.T) {
 	unlinked, err := f.database.IsT3CodeThreadUnlinked(t.Context(), session.T3CodeThreadID)
 	require.NoError(t, err)
 	assert.False(t, unlinked)
+}
+
+func TestT3CodeLaunchRecordsTheThreadForgeNamed(t *testing.T) {
+	t.Parallel()
+	f := newT3Fixture(t)
+	session := f.launch(t)
+	launches := f.calls("orchestration.launchThread")
+	require.Len(t, launches, 1)
+	assert.Equal(t, session.T3CodeThreadID, launches[0]["threadId"], "T3 Code starts the thread Forge recorded")
+	rows, err := f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, session.T3CodeThreadID, rows[0].T3CodeThreadID)
+}
+
+func TestT3CodeRefusedLaunchLeavesNoSession(t *testing.T) {
+	t.Parallel()
+	f := newT3Fixture(t)
+	f.launchOutcome.Store("refuse")
+	rec := f.do(t, http.MethodPost, "/api/v1/workspaces/"+f.wsID+"/runtime/sessions", map[string]any{"target_key": "t3code"}, nil)
+	require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+	assert.Equal(t, int32(2), f.launches.Load(), "Forge resends the same launch once to learn its outcome")
+	launches := f.calls("orchestration.launchThread")
+	assert.Equal(t, launches[0]["commandId"], launches[1]["commandId"])
+	rows, err := f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
+	require.NoError(t, err)
+	assert.Empty(t, rows)
+}
+
+func TestT3CodeUncertainLaunchStaysStoppable(t *testing.T) {
+	t.Parallel()
+	f := newT3Fixture(t)
+	f.launchOutcome.Store("drop")
+	rec := f.do(t, http.MethodPost, "/api/v1/workspaces/"+f.wsID+"/runtime/sessions", map[string]any{"target_key": "t3code"}, nil)
+	require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+	rows, err := f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1, "T3 Code may be running the thread, so Forge keeps tracking it")
+
+	// T3 Code never started it: stopping finds nothing to stop.
+	f.unknownThread.Store(true)
+	stop := f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID+"/runtime/sessions/"+rows[0].SessionKey, nil, nil)
+	require.Equal(t, http.StatusNoContent, stop.Code, stop.Body.String())
+	rows, err = f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
+	require.NoError(t, err)
+	assert.Empty(t, rows)
 }

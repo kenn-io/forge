@@ -218,12 +218,20 @@ func (s *Handler) stopT3CodeThread(ctx context.Context, threadID string) error {
 	return s.unlinkT3CodeThread(cleanupCtx, threadID)
 }
 
+// errT3CodeThreadNotFound refuses to stop a thread T3 Code does not report:
+// it may be one a lost launch reply has yet to start, or one deleted in
+// T3 Code.
+var errT3CodeThreadNotFound = errors.New("T3 Code does not have this thread yet, or it was deleted in T3 Code; try again shortly, or force the workspace deletion")
+
 func (s *Handler) stopRunningT3CodeThread(ctx context.Context, threadID string) error {
 	state, err := readT3CodeThreadState(ctx, s.t3CLI(), threadID)
 	switch {
 	case errors.Is(err, errT3CodeThreadMissing):
-		// A launch T3 Code never started has nothing to stop.
-		return nil
+		// T3 Code reports a thread it has not committed yet as missing, and
+		// a launch whose reply was lost can still commit it, so Forge keeps
+		// tracking it (model-checked in go-modelcheck examples/t3code
+		// TestStopDuringUnknownLaunch). A forced deletion lets it go.
+		return errT3CodeThreadNotFound
 	case err != nil && ctx.Err() == nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, exec.ErrNotFound)):
 		// T3 Code's CLI did not answer, or is gone, so trying again later
 		// can work.

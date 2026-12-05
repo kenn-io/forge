@@ -643,7 +643,7 @@ func TestT3CodeRefusedLaunchLeavesNoSession(t *testing.T) {
 	assert.False(t, counted, "a launch T3 Code refused is not counted as agent usage")
 }
 
-func TestT3CodeUncertainLaunchStaysStoppable(t *testing.T) {
+func TestT3CodeUncertainLaunchStaysTracked(t *testing.T) {
 	t.Parallel()
 	f := newT3Fixture(t)
 	f.launchOutcome.Store("drop")
@@ -655,13 +655,21 @@ func TestT3CodeUncertainLaunchStaysStoppable(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 
-	// T3 Code never started it: stopping finds nothing to stop.
+	// T3 Code does not report the thread yet, but it may still start it, so
+	// Stop keeps tracking it and answers 503.
 	require.NoError(t, os.WriteFile(f.settled, []byte("missing"), 0o600))
 	stop := f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID+"/runtime/sessions/"+rows[0].SessionKey, nil, nil)
-	require.Equal(t, http.StatusNoContent, stop.Code, stop.Body.String())
+	require.Equal(t, http.StatusServiceUnavailable, stop.Code, stop.Body.String())
 	rows, err = f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
 	require.NoError(t, err)
-	assert.Empty(t, rows)
+	require.Len(t, rows, 1)
+	unlinked, err := f.database.IsT3CodeThreadUnlinked(t.Context(), rows[0].T3CodeThreadID)
+	require.NoError(t, err)
+	assert.False(t, unlinked)
+
+	// A forced deletion lets it go.
+	deleted := f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID+"?force=true", nil, nil)
+	require.Equal(t, http.StatusNoContent, deleted.Code, deleted.Body.String())
 }
 
 func TestT3CodeUncertainLaunchNeverResendsItsPrompt(t *testing.T) {

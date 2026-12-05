@@ -17,10 +17,11 @@ export function shouldStartOnboarding(
   page: Page,
   hasConfiguredRepos: boolean,
   storedState: OnboardingState | null,
+  hasLocalProjects = false,
 ): boolean {
   if (!onboardingEntryPages.has(page)) return false;
   if (storedState === "dismissed") return false;
-  if (!hasConfiguredRepos) return true;
+  if (!hasConfiguredRepos && !hasLocalProjects) return true;
   return storedState === "active";
 }
 

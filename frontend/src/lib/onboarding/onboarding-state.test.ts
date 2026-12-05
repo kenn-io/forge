@@ -23,7 +23,8 @@ describe("first-run onboarding state", () => {
     expect(shouldStartOnboarding("activity", true, null)).toBe(false);
     expect(shouldStartOnboarding("activity", true, "active")).toBe(true);
     expect(shouldStartOnboarding("activity", false, "dismissed")).toBe(false);
-    expect(shouldStartOnboarding("activity", false, "complete")).toBe(true);
+    expect(shouldStartOnboarding("activity", false, "complete", true)).toBe(false);
+    expect(shouldStartOnboarding("activity", false, "complete", false)).toBe(true);
   });
 
   it("keeps dismissal session-scoped while persisting active and complete states", () => {

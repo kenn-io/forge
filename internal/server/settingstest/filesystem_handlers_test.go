@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
 	serverfake "go.kenn.io/forge/internal/testutil/serverfake"
 	servertest "go.kenn.io/forge/internal/testutil/servertest"
@@ -129,4 +130,34 @@ func TestFilesystemValidateRepo(t *testing.T) {
 	valid, _, message = decode(filepath.Join(t.TempDir(), "missing"))
 	assert.False(valid)
 	assert.Equal("Directory not found", message)
+}
+
+func TestFilesystemRepositories(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	code := filepath.Join(home, "code")
+	for _, name := range []string{"alpha", "beta"} {
+		path := filepath.Join(code, name)
+		require.NoError(t, os.MkdirAll(path, 0o755))
+		gitfixture.Run(t, path, "init", "--initial-branch=main")
+	}
+	require.NoError(t, os.MkdirAll(filepath.Join(code, "plain"), 0o755))
+	srv, database := servertest.SetupTestServer(t)
+	_, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "alpha", LocalPath: filepath.Join(code, "alpha")})
+	require.NoError(t, err)
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+	resp := serverfake.HttpDo(t, ts, http.MethodGet, "/api/v1/filesystem/repositories", nil)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var body struct {
+		Repositories []struct {
+			Name      string `json:"name"`
+			LocalPath string `json:"local_path"`
+		} `json:"repositories"`
+	}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+	require.Len(t, body.Repositories, 1)
+	assert.Equal(t, "beta", body.Repositories[0].Name)
+	assert.Equal(t, filepath.Join(code, "beta"), body.Repositories[0].LocalPath)
 }

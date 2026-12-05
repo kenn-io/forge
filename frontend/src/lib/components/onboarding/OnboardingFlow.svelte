@@ -37,6 +37,8 @@
   import { SettingsWorkflow, settingsErrorMessage } from "../../stores/settings-workflow.js";
   import type { StoreInstances } from "../../types.js";
   import ProviderReadinessStep from "./ProviderReadinessStep.svelte";
+  import LocalRepositoriesStep from "./LocalRepositoriesStep.svelte";
+  import { LocalRepositories } from "../../onboarding/local-repositories.svelte.js";
   import RepoImportModal from "../settings/RepoImportModal.svelte";
 
   type Phase = "repos" | "sync" | "pulls" | "workspace";
@@ -51,7 +53,7 @@
   }
 
   const steps: Array<{ id: StepId; label: string }> = [
-    { id: "auth", label: "Code forge" },
+    { id: "auth", label: "Repositories" },
     { id: "repos", label: "Choose repos" },
     { id: "sync", label: "First sync" },
     { id: "pulls", label: "Open a PR" },
@@ -65,6 +67,9 @@
   );
   let hadConfiguredRepos = untrack(() => stores.settings.hasConfiguredRepos());
   let headingEl = $state<HTMLHeadingElement>();
+  const local = new LocalRepositories();
+  const localCount = $derived(local.rows.filter((row) => row.checked).length);
+  let localExecution: AppExecution<void, never> | undefined;
 
   let repositories = $state.raw<DiscoveredUserRepository[]>([]);
   let repositoryFilter = $state("");
@@ -137,6 +142,14 @@
       selectedRepositories.includes(repository.name_with_owner),
     ),
   );
+
+  function commitLocal(next: () => void): void {
+    if (local.busy) return;
+    runtime.runCommand(local.commit().pipe(
+      Effect.tap((ok) => Effect.sync(() => { if (ok && !componentDestroyed) next(); })),
+      Effect.asVoid,
+    ), { operation: "register onboarding repositories", safeContext: {}, onFailure: () => {} });
+  }
 
   function errorMessage(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
@@ -566,6 +579,7 @@
 
   onMount(() => {
     onStart();
+    localExecution = runtime.runCommand(local.scan(), { operation: "scan local repositories", safeContext: {}, onFailure: () => {} });
     hubExecution = runtime.runCommand(
       Effect.gen(function* () {
         const local = yield* (yield* SettingsWorkflow).readLocal;
@@ -591,6 +605,7 @@
 
   onDestroy(() => {
     componentDestroyed = true;
+    localExecution?.interrupt();
     unsubscribeSync?.();
     hubExecution?.interrupt();
     repositoryExecution?.interrupt();
@@ -607,7 +622,7 @@
       <img src={iconSrc} alt="" aria-hidden="true" />
       <span>kenn-forge</span>
     </div>
-    <button type="button" class="quiet-action" onclick={onDismiss}>
+    <button type="button" class="quiet-action" disabled={local.busy} onclick={onDismiss}>
       I’ll do this later
     </button>
   </header>
@@ -661,24 +676,27 @@
     <main class="onboarding-main" {@attach overlayScrollbars({ axis: "both" })}>
       {#if activeStep === "auth"}
         <div class="step-heading">
-          <PageHeader
-            title="Connect a code forge"
-            description="Choose how Kenn Forge should reach the repositories you maintain. Credentials stay on this host."
-            focusable
-            bind:titleElement={headingEl}
-          >
+          <PageHeader title="Which repositories do you work on?" description="Start with the ones on this computer. Connect a code host later to see pull requests." focusable bind:titleElement={headingEl}>
             {#snippet before()}<p class="step-number">STEP 1 OF 5</p>{/snippet}
           </PageHeader>
         </div>
+        <LocalRepositoriesStep {local} />
         <ProviderReadinessStep
           {tooling}
+          busy={local.busy || local.loading}
           retrying={toolingRetrying}
           retryError={toolingRetryError}
-          onContinueGitHub={() => void continueWithGitHub()}
           onCheckAgain={() => void retryTooling()}
-          onChooseRepositories={(provider, host) => { importProvider = provider; importHost = host; importOpen = true; }}
+          onChooseRepositories={(provider, host) => commitLocal(() => { importProvider = provider; importHost = host; importOpen = true; })}
           {hub}
         />
+        <div class="step-actions step-actions--end">
+          {#if ghReady}<Button disabled={local.busy || local.loading} onclick={() => commitLocal(continueWithGitHub)}>Continue with GitHub</Button>{/if}
+          <Button tone="info" surface="solid" disabled={local.busy || local.loading || localCount === 0} onclick={() => commitLocal(() => { onComplete(); navigate("/workspaces"); })}>
+            {#if local.busy}<Spinner size={13} />{/if}
+            {#if localCount === 0}Choose a repository{:else}Continue with {localCount} {localCount === 1 ? "repository" : "repositories"}{/if}
+          </Button>
+        </div>
       {:else if phase === "repos"}
         <div class="step-heading">
           <PageHeader

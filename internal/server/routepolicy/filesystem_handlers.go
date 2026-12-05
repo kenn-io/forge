@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"go.kenn.io/forge/internal/server/httpapi"
@@ -37,6 +38,57 @@ type filesystemValidateRepoOutput struct {
 		RootPath string `json:"root_path,omitempty"`
 		Message  string `json:"message,omitempty"`
 	}
+}
+
+type localRepository struct {
+	Name      string `json:"name"`
+	LocalPath string `json:"local_path"`
+}
+
+type filesystemRepositoriesOutput struct {
+	Body struct {
+		Repositories []localRepository `json:"repositories"`
+	}
+}
+
+func (s *Handlers) ListFilesystemRepositories(ctx context.Context, _ *struct{}) (*filesystemRepositoriesOutput, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, httpapi.Internal("resolve home directory: " + err.Error())
+	}
+	projects, err := s.Db.ListProjects(ctx)
+	if err != nil {
+		return nil, httpapi.Internal("list projects: " + err.Error())
+	}
+	seen := make(map[string]bool)
+	for _, project := range projects {
+		seen[project.LocalPath] = true
+	}
+	out := &filesystemRepositoriesOutput{}
+	out.Body.Repositories = []localRepository{}
+	for _, folder := range []string{"code", "src", "projects", "dev", "repos", "git", "Developer"} {
+		dir := filepath.Join(home, folder)
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if !completionEntryIsDir(dir, entry) {
+				continue
+			}
+			path, err := filepath.EvalSymlinks(filepath.Join(dir, entry.Name()))
+			if err != nil || seen[path] {
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(path, ".git")); err != nil {
+				continue
+			}
+			seen[path] = true
+			out.Body.Repositories = append(out.Body.Repositories, localRepository{Name: entry.Name(), LocalPath: path})
+		}
+	}
+	sort.Slice(out.Body.Repositories, func(i, j int) bool { return out.Body.Repositories[i].LocalPath < out.Body.Repositories[j].LocalPath })
+	return out, nil
 }
 
 func (s *Handlers) CompleteFilesystemPath(

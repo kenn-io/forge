@@ -1190,40 +1190,46 @@ func (c *Client) defaultModelSelection(ctx context.Context, session *Session, pr
 		}
 		return false
 	}
-	choose := func(candidates []provider) *provider {
+	// getDefaultProviderInstanceModel: the built-in default, then the first
+	// built-in model, then the first model of any kind. T3 Code falls back
+	// to a built-in model name for a provider that lists none; Forge has no
+	// copy of those names, so it skips such a provider instead.
+	pickModel := func(p provider) string {
+		for _, want := range []func(t3ProviderModel) bool{
+			func(m t3ProviderModel) bool { return m.IsDefault && !m.IsCustom },
+			func(m t3ProviderModel) bool { return !m.IsCustom },
+			func(t3ProviderModel) bool { return true },
+		} {
+			for _, m := range p.Models {
+				if want(m) && strings.TrimSpace(m.Slug) != "" {
+					return m.Slug
+				}
+			}
+		}
+		return ""
+	}
+	choose := func(candidates []provider) *ModelSelection {
 		for _, first := range []bool{true, false} {
-			for i, p := range candidates {
-				if usable(p) && (healthy(p) || (!first && p.Status != "error")) {
-					return &candidates[i]
+			for _, p := range candidates {
+				if !usable(p) || !(healthy(p) || (!first && p.Status != "error")) {
+					continue
+				}
+				if model := pickModel(p); model != "" {
+					return &ModelSelection{InstanceID: p.InstanceID, Model: model}
 				}
 			}
 		}
 		return nil
 	}
-	var chosen *provider
 	if len(entries) > 0 {
-		chosen = choose(groups[entries[0].Driver])
-	}
-	if chosen == nil {
-		chosen = choose(entries)
-	}
-	if chosen == nil {
-		return nil, errors.New("T3 Code has no enabled provider to start a thread with")
-	}
-	// getDefaultProviderInstanceModel: the built-in default, then the first
-	// built-in model, then the first model of any kind.
-	for _, want := range []func(t3ProviderModel) bool{
-		func(m t3ProviderModel) bool { return m.IsDefault && !m.IsCustom },
-		func(m t3ProviderModel) bool { return !m.IsCustom },
-		func(t3ProviderModel) bool { return true },
-	} {
-		for _, m := range chosen.Models {
-			if want(m) && strings.TrimSpace(m.Slug) != "" {
-				return &ModelSelection{InstanceID: chosen.InstanceID, Model: m.Slug}, nil
-			}
+		if selection := choose(groups[entries[0].Driver]); selection != nil {
+			return selection, nil
 		}
 	}
-	return nil, fmt.Errorf("T3 Code provider %q lists no models", chosen.InstanceID)
+	if selection := choose(entries); selection != nil {
+		return selection, nil
+	}
+	return nil, errors.New("T3 Code has no enabled provider with a model to start a thread with")
 }
 
 // WebSocketURL builds ws(s)://<origin>/ws?orchestrationProtocol=2 for a loopback origin.

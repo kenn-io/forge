@@ -423,6 +423,13 @@ func TestLaunchWithoutADefaultModelPicksTheProviderT3CodeWould(t *testing.T) {
 				}(),
 			}, "works-model",
 		},
+		"a provider listing no models is passed over": {
+			[]map[string]any{func() map[string]any {
+				p := provider("codex", "ready")
+				p["models"] = []map[string]any{}
+				return p
+			}(), provider("claudeAgent", "ready")}, "claudeAgent-model",
+		},
 		"a provider in error is never picked": {
 			[]map[string]any{provider("codex", "error")}, "",
 		},

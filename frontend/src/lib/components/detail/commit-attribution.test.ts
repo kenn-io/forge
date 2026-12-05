@@ -36,6 +36,11 @@ describe("commitAttribution", () => {
     ["Generated with VS Code Copilot", "vscode", "VS Code Copilot"],
     ["Generated with OpenClaw", "openclaw", "OpenClaw"],
     ["Co-authored-by: Z.ai <agent@example.com>", "zai", "ZCode"],
+    ["Co-authored-by: Factory Droid <agent@example.com>", "factory", "Factory Droid"],
+    ["Generated with Factory", "factory", "Factory Droid"],
+    ["Generated with fx", "fx", "fx"],
+    ["Generated with Open Interpreter", "open-interpreter", "Open Interpreter"],
+    ["Co-authored-by: Muse Personal <agent@example.com>", "muse-personal", "Muse Personal"],
   ])("recognizes catalog names in %s", (line, harness, name) => {
     expect(commitAttribution(`fix: preserve selection\n\n${line}`)).toEqual({
       message: "fix: preserve selection",

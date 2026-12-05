@@ -211,11 +211,12 @@ func (c *Client) Home() string {
 	return filepath.Join(home, ".t3")
 }
 
-// ServerRunning reports whether the host's T3 Code server runtime file names a
-// live loopback server. It makes no network calls.
-func (c *Client) ServerRunning() bool {
+// ServerAbsent reports whether the host has confirmably no T3 Code server
+// running: its runtime file is missing or names a dead process. An unreadable
+// runtime file proves nothing, so it is not absence. It makes no network calls.
+func (c *Client) ServerAbsent() bool {
 	_, err := c.readState(c.Home())
-	return err == nil
+	return errors.Is(err, ErrServerUnavailable)
 }
 
 // ResolveBinary returns the t3 CLI for the host's T3 Code server, or "" when
@@ -306,13 +307,20 @@ func (c *Client) revalidateOrPair(ctx context.Context, forceRePair bool) (*Sessi
 	return cloneSession(session), nil
 }
 
-// InvalidateSession clears the in-memory cached session so the next request
-// validates or re-pairs against the T3 Code server.
+// InvalidateSession forgets the cached session T3 Code rejected, in memory
+// and on disk, so the next request validates or pairs again instead of
+// reloading the rejected cookie.
 func (c *Client) InvalidateSession(cookieValue string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.session == nil {
+		c.loadPersistedSessionLocked()
+	}
 	if c.session != nil && (cookieValue == "" || c.session.CookieValue == cookieValue) {
 		c.session = nil
+		if c.sessionPath != "" {
+			_ = os.Remove(c.sessionPath)
+		}
 	}
 }
 

@@ -110,16 +110,19 @@ func (s *Handler) launchT3CodeThread(
 	}
 	session.DisplayRegion = normalizeRuntimeDisplayRegion(displayRegion, session)
 	if err := s.recordRuntimeSession(ctx, summary.ID, session, "session"); err != nil {
-		// Forge cannot show or stop a thread it did not record, so stop the
-		// one T3 already started, even if the launch's own deadline has
-		// passed. Its history stays in T3 Code.
-		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), t3StopTimeout)
+		// Forge cannot show or stop a thread it did not record. The launch's
+		// deadline may be what failed, so record it again with a fresh one;
+		// otherwise stop the thread T3 already started. Its history stays in
+		// T3 Code.
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), t3StopTimeout)
 		defer cancel()
-		if stopErr := s.stopT3CodeThread(stopCtx, res.ThreadID); stopErr != nil {
-			slog.Warn("stop unrecorded T3 Code thread",
-				"workspace_id", summary.ID, "thread_id", res.ThreadID, "err", stopErr)
+		if retryErr := s.recordRuntimeSession(cleanupCtx, summary.ID, session, "session"); retryErr != nil {
+			if stopErr := s.stopT3CodeThread(cleanupCtx, res.ThreadID); stopErr != nil {
+				slog.Error("T3 Code thread is running but Forge could not record or stop it",
+					"workspace_id", summary.ID, "thread_id", res.ThreadID, "record_err", retryErr, "stop_err", stopErr)
+			}
+			return localruntime.SessionInfo{}, err
 		}
-		return localruntime.SessionInfo{}, err
 	}
 	s.invalidateWorkspaceEnrichment(summary.ID)
 	if session.InitialMessageProvided {
@@ -140,7 +143,7 @@ func (s *Handler) stopT3CodeThread(ctx context.Context, threadID string) error {
 	if s.t3Code != nil {
 		err := s.t3Code.ForceStopThread(ctx, threadID)
 		switch {
-		case err != nil && s.t3Code.ServerRunning():
+		case err != nil && !s.t3Code.ServerAbsent():
 			return err
 		case err != nil:
 		default:

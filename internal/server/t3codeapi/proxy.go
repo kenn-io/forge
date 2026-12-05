@@ -658,14 +658,14 @@ const applyTheme = (mode) => {
   } catch {}
 };
 
-// Switch threads inside the loaded app, the way T3 Code's own router does,
-// so opening another thread never reloads T3 Code.
+// Switch threads inside the loaded app so opening another thread never
+// reloads T3 Code. T3 Code's router hears replaceState too; replacing keeps
+// the browser's Back button following Forge instead of the frame's threads.
 const navigateTo = (path) => {
   if (typeof path !== "string" || !path.startsWith("/") || path.startsWith("//")) return;
   if (window.location.pathname === path) return;
   const current = (window.history.state && typeof window.history.state === "object") ? window.history.state : {};
-  const nextIndex = typeof current.__TSR_index === "number" ? current.__TSR_index + 1 : 1;
-  window.history.pushState({ ...current, __TSR_index: nextIndex }, "", path);
+  window.history.replaceState({ ...current }, "", path);
 };
 
 window.addEventListener("message", (event) => {

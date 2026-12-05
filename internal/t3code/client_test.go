@@ -340,3 +340,33 @@ func TestForceStopAndSettleThread(t *testing.T) {
 	assert.Equal(t, "thread.settle", commands[0]["type"])
 	assert.Equal(t, "thread-42", commands[0]["threadId"])
 }
+
+func TestInvalidatedSessionIsNotReloadedFromDisk(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	fake := newFakeT3(t)
+	var pid, pairCalls atomic.Int32
+	pid.Store(100)
+	client := fake.client(t, &pid, &pairCalls)
+	session, err := client.EnsureSession(ctx, false)
+	require.NoError(t, err)
+
+	// T3 rejected the cookie: the next request pairs again rather than
+	// trusting the copy saved on disk.
+	client.InvalidateSession(session.CookieValue)
+	_, err = client.EnsureSession(ctx, false)
+	require.NoError(t, err)
+	assert.Equal(t, int32(2), pairCalls.Load())
+}
+
+func TestServerAbsentOnlyWhenConfirmed(t *testing.T) {
+	t.Parallel()
+	absent := NewClient("", WithRuntimeStateReader(func(string) (*RuntimeState, error) {
+		return nil, ErrServerUnavailable
+	}))
+	assert.True(t, absent.ServerAbsent())
+	unreadable := NewClient("", WithRuntimeStateReader(func(string) (*RuntimeState, error) {
+		return nil, os.ErrPermission
+	}))
+	assert.False(t, unreadable.ServerAbsent(), "an unreadable runtime file does not prove the server is gone")
+}

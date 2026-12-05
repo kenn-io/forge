@@ -52,6 +52,9 @@ var (
 	ErrLaunchRefused = errors.New("T3 Code refused the launch")
 	// ErrThreadNotFound reports that T3 Code has no thread with the given id.
 	ErrThreadNotFound = errors.New("T3 Code has no such thread")
+	// errRPCNotSent reports an RPC whose WebSocket never opened, so T3 Code
+	// never received it.
+	errRPCNotSent = errors.New("T3 Code RPC was not sent")
 )
 
 // RPCFailureError is a T3 Code RPC that T3 answered with a failure.
@@ -638,13 +641,18 @@ func (c *Client) LaunchThread(ctx context.Context, req LaunchThreadRequest) (*La
 		ThreadID string `json:"threadId"`
 	}
 	err = c.callWSRPC(ctx, session, "orchestration.launchThread", payload, &launchResp)
+	neverSent := errors.Is(err, errRPCNotSent)
 	if err != nil && ctx.Err() == nil {
 		// T3 replays a launch whose command it already accepted, so resending
 		// the same command learns whether the first one started the thread.
 		err = c.callWSRPC(ctx, session, "orchestration.launchThread", payload, &launchResp)
+		neverSent = neverSent && errors.Is(err, errRPCNotSent)
 	}
 	if rpcErr, ok := errors.AsType[*RPCFailureError](err); ok {
 		return nil, fmt.Errorf("%w: %w", ErrLaunchRefused, rpcErr)
+	}
+	if neverSent {
+		return nil, fmt.Errorf("%w: %w", ErrLaunchNotSent, err)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("launch T3 Code thread: %w", err)
@@ -1060,7 +1068,7 @@ func (c *Client) callWSRPC(
 		_ = wsResp.Body.Close()
 	}
 	if err != nil {
-		return fmt.Errorf("dial T3 Code websocket: %w", err)
+		return fmt.Errorf("%w: dial T3 Code websocket: %w", errRPCNotSent, err)
 	}
 	defer func() { _ = conn.CloseNow() }()
 	conn.SetReadLimit(16 << 20)

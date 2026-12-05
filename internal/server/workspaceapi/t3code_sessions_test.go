@@ -41,10 +41,12 @@ type t3Fixture struct {
 	sendRecord string
 	settled    string
 	failStop   atomic.Bool
-	// launchOutcome makes every launch "refuse" (T3 answers a failure) or
-	// "drop" (T3 closes the connection without answering).
+	// launchOutcome makes every launch "refuse" (T3 answers a failure),
+	// "drop" (T3 closes the connection without answering), or "unreachable"
+	// (T3 stops accepting connections after the launch's settings read).
 	launchOutcome atomic.Value
 	unknownThread atomic.Bool
+	settingsRead  atomic.Bool
 
 	mu        sync.Mutex
 	rpcs      []fakeRPCCall
@@ -140,6 +142,10 @@ func (f *t3Fixture) serveT3(w http.ResponseWriter, r *http.Request) {
 		}}})
 		_, _ = w.Write(body)
 	case "/ws":
+		if f.launchOutcome.Load() == "unreachable" && f.settingsRead.Load() {
+			http.Error(w, "shutting down", http.StatusServiceUnavailable)
+			return
+		}
 		f.serveRPC(w, r)
 	default:
 		http.NotFound(w, r)
@@ -185,6 +191,7 @@ func (f *t3Fixture) serveRPC(w http.ResponseWriter, r *http.Request) {
 		value = map[string]any{"threadId": threadID}
 	case "server.getSettings":
 		value = map[string]any{"defaultRuntimeMode": "full-access"}
+		f.settingsRead.Store(true)
 	}
 	exit := map[string]any{"_tag": "Success", "value": value}
 	switch {
@@ -583,4 +590,19 @@ func TestT3CodeStopWaitsForItsLaunch(t *testing.T) { //nolint:paralleltest // re
 	rows, err := f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
 	require.NoError(t, err)
 	assert.Empty(t, rows)
+}
+
+func TestT3CodeLaunchThatNeverReachedT3LeavesNoSession(t *testing.T) {
+	t.Parallel()
+	f := newT3Fixture(t)
+	f.launchOutcome.Store("unreachable")
+	rec := f.do(t, http.MethodPost, "/api/v1/workspaces/"+f.wsID+"/runtime/sessions", map[string]any{"target_key": "t3code"}, nil)
+	require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+	assert.Zero(t, f.launches.Load(), "no launch reached T3 Code")
+	rows, err := f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
+	require.NoError(t, err)
+	assert.Empty(t, rows)
+	_, counted, err := f.database.PreferredWorkspaceAgentTarget(t.Context(), time.Time{}, []string{"t3code"})
+	require.NoError(t, err)
+	assert.False(t, counted)
 }

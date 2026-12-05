@@ -18,6 +18,38 @@ import (
 	"go.kenn.io/forge/platform"
 )
 
+func TestRefreshLocalProjectWorkspaceWithSyncer(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	database := dbtest.Open(t)
+	project, err := database.CreateProject(t.Context(), db.CreateProjectInput{
+		DisplayName: "site", LocalPath: t.TempDir(), DefaultBranch: "main",
+	})
+	require.NoError(err)
+	require.NoError(database.InsertWorkspace(t.Context(), &db.Workspace{
+		ID: "local", ProjectID: project.ID, RepoName: "site", ItemType: db.WorkspaceItemTypeAdHoc,
+		ItemKey: db.AdHocWorkspaceItemKey("feature"), GitHeadRef: "feature", WorktreePath: t.TempDir(), Status: "ready", CreatedAt: time.Now().UTC(),
+	}))
+	syncer := ghclient.NewSyncer(nil, database, nil, nil, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	manager := workspacetest.NewManager(t, database, t.TempDir())
+	var events []string
+	handler := New(Deps{DB: database, Workspaces: manager, Syncer: syncer, Broadcast: func(event Event) uint64 {
+		events = append(events, event.Type)
+		return 0
+	}})
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), time.Second)
+		defer cancel()
+		require.NoError(handler.Shutdown(ctx))
+	})
+	output, err := handler.refreshWorkspace(t.Context(), &refreshWorkspaceInput{ID: "local"})
+	require.NoError(err)
+	require.Equal("local", output.Body.ID)
+	require.Equal(project.ID, output.Body.ProjectID)
+	require.Contains(events, "workspace_status")
+}
+
 func TestRefreshProviderWorkspaceFactsSyncsOnlyRequestedItem(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

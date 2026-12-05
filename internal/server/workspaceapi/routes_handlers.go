@@ -1205,7 +1205,7 @@ func (s *Handler) refreshWorkspace(
 		response.PushState = s.workspaces.ExecutionPushState(ctx, summary)
 		return &refreshWorkspaceOutput{Body: response}, nil
 	}
-	if s.syncer == nil {
+	if s.syncer == nil || summary.ProjectID != "" {
 		workspace := summary.Workspace
 		if _, err := s.workspaces.RefreshWorkspaceLaunchSpec(ctx, &workspace); err != nil {
 			return nil, workspaceLaunchSpecProblem(err)

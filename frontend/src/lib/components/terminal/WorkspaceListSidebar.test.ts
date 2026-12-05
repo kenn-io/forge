@@ -3198,8 +3198,6 @@ describe("WorkspaceListSidebar", () => {
               branch: "kenn-forge/work-1234",
               title: "Local workspace",
             }),
-            branch_upstream_missing: true,
-            commits_ahead: 2,
           },
         ],
       },
@@ -3215,6 +3213,76 @@ describe("WorkspaceListSidebar", () => {
     expect(screen.getAllByText("kenn-forge/work-1234")).toHaveLength(1);
     await fireEvent.contextMenu(container.querySelector(".ws-row")!);
     expect(screen.queryByRole("menuitem", { name: /Push branch/ })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: /Pull remote changes/ })).toBeNull();
+  });
+
+  it.each([
+    { status: { commits_ahead: 2, commits_behind: 0 }, label: "Push branch", count: "2 ahead" },
+    { status: { commits_ahead: 0, commits_behind: 3 }, label: "Pull remote changes", count: "3 behind" },
+    { status: { branch_upstream_missing: true }, label: "Push branch", count: null },
+  ])("offers $label for a local workspace with an upstream", async ({ status, label, count }) => {
+    mockGet.mockResolvedValue({
+      data: {
+        workspaces: [
+          {
+            ...workspaceFixture({
+              id: "local-sync",
+              provider: "",
+              platformHost: "",
+              owner: "",
+              name: "example",
+              number: 0,
+              itemType: "adhoc",
+              branch: "feature",
+            }),
+            project_id: "project",
+            ...status,
+          },
+        ],
+      },
+    });
+    mockPost.mockResolvedValue({ data: {}, response: { ok: true, status: 200 } });
+    const { container } = render(WorkspaceListSidebar, { props: { selectedId: "local-sync" } });
+    await screen.findByText("feature");
+    if (count) expect(container.querySelector(".push-state")?.getAttribute("title")).toContain(count);
+    await fireEvent.contextMenu(container.querySelector(".ws-row")!);
+    await fireEvent.click(screen.getByRole("menuitem", { name: new RegExp(label) }));
+    const action = label === "Push branch" ? "push" : "pull";
+    await waitFor(() =>
+      expect(mockPost).toHaveBeenCalledWith(
+        `/workspaces/{id}/${action}`,
+        expect.objectContaining({ params: { path: { id: "local-sync" } } }),
+      ),
+    );
+  });
+
+  it("hides PR-head comparison counts and branch sync for local workspaces", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        workspaces: [
+          {
+            ...workspaceFixture({
+              id: "local-pr-head",
+              provider: "",
+              platformHost: "",
+              owner: "",
+              name: "example",
+              number: 0,
+              itemType: "adhoc",
+              branch: "feature",
+              commitsAhead: 2,
+            }),
+            project_id: "project",
+            commits_vs_pr_head: true,
+          },
+        ],
+      },
+    });
+    const { container } = render(WorkspaceListSidebar, { props: { selectedId: "local-pr-head" } });
+    await screen.findByText("feature");
+    expect(container.querySelector(".push-state")).toBeNull();
+    await fireEvent.contextMenu(container.querySelector(".ws-row")!);
+    expect(screen.queryByRole("menuitem", { name: /Push branch|Pull remote changes/ })).toBeNull();
   });
 
   it("offers the first push when the configured upstream branch is missing", async () => {

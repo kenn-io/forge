@@ -3179,7 +3179,7 @@ func (m *Manager) addWorktreeLocked(
 		if _, exists, err := gitRefSHA(ctx, gitDir.path, spec.SourceRevision+"^{commit}"); err != nil {
 			return "", err
 		} else if !exists {
-			run := m.branchSyncGit(ws.Platform, ws.PlatformHost, ws.RepoOwner, ws.RepoName)
+			run := m.branchSyncGit(ws.Platform, ws.PlatformHost, ws.RepoOwner, ws.RepoName, false)
 			if _, err := run(ctx, gitDir.path, gitDir.remote, "-c", "core.hooksPath=", "fetch", "--no-tags", gitDir.remote, spec.SourceRevision); err != nil {
 				return "", fmt.Errorf("fetch source revision: %w", err)
 			}

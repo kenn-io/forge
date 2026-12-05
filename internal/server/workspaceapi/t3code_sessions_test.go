@@ -405,6 +405,11 @@ func TestT3CodeInitialMessageToADeletedThreadEndsTheSession(t *testing.T) {
 	t.Parallel()
 	f := newT3Fixture(t)
 	session := f.launch(t)
+	hookRec := f.do(t, http.MethodPost, "/api/v1/agent-hooks/claude", map[string]any{
+		"session_id": "claude-sub-1", "cwd": f.worktree, "hook_event_name": "UserPromptSubmit",
+	}, map[string]string{"X-Kenn-Forge-T3code-Thread": session.T3CodeThreadID})
+	require.Equal(t, http.StatusOK, hookRec.Code, hookRec.Body.String())
+	require.Len(t, f.activity.LiveReportsForWorkspace(f.worktree, []string{session.Key}), 1)
 	require.NoError(t, os.WriteFile(f.settled, []byte("missing"), 0o600))
 
 	rec := f.do(t, http.MethodPost,
@@ -414,6 +419,7 @@ func TestT3CodeInitialMessageToADeletedThreadEndsTheSession(t *testing.T) {
 	rows, err := f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
 	require.NoError(t, err)
 	assert.Empty(t, rows)
+	assert.Empty(t, f.activity.LiveReportsForWorkspace(f.worktree, []string{session.Key}), "an ended session keeps no activity")
 	assert.NoFileExists(t, f.sendRecord)
 }
 

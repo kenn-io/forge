@@ -344,6 +344,7 @@ func (s *Handler) endT3CodeSession(ctx context.Context, workspaceID, sessionKey 
 	if err := s.workspaces.ForgetRuntimeSession(ctx, workspaceID, sessionKey); err != nil {
 		slog.Warn("forget ended T3 Code session", "session_key", sessionKey, "err", err)
 	}
+	s.removeAgentActivityRuntimeSession(sessionKey)
 	s.invalidateWorkspaceEnrichment(workspaceID)
 }
 

@@ -17,6 +17,8 @@ import { makeTestAppRuntime } from "../../testing/effect-layers.js";
 import { makeGeneratedClient } from "../../testing/generated-client.js";
 import { GeneratedProblemResponse } from "../../api/runtime.js";
 import { getStackDepth, resetModalStack } from "../../stores/keyboard/modal-stack.svelte.js";
+import type { MutationCallbacks } from "../../stores/ordered-mutations.js";
+import type { CommentReactionContent } from "./comment-reactions.js";
 
 vi.mock("@kenn-io/kit-ui", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@kenn-io/kit-ui")>()),
@@ -44,6 +46,11 @@ type DeleteComment = (
     readonly onFailure: (message: string) => void;
     readonly onSettled: () => void;
   },
+) => void;
+type ReactToComment = (
+  event: PREvent | IssueEvent,
+  content: CommentReactionContent,
+  callbacks: MutationCallbacks,
 ) => void;
 
 function renderTimeline(options: { props: EventTimelineTestProps; context?: Map<symbol, unknown> }) {
@@ -3300,6 +3307,75 @@ describe("EventTimeline", () => {
     expect(screen.getByRole("button", { name: "Delete comment" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Copy direct link" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Copy comment" })).toBeTruthy();
+  });
+
+  it("adds a reaction from a conversation comment's action menu and stays busy until it settles", async () => {
+    const onReactToComment = vi.fn<ReactToComment>();
+    renderTimeline({
+      props: {
+        events: [
+          makeEvent({ Body: "Looks good", EventType: "issue_comment", PlatformID: 44 }),
+          makeEvent({ ID: 2, Body: "Another comment", EventType: "issue_comment", PlatformID: 45 }),
+        ],
+        onReactToComment,
+      },
+    });
+
+    const triggers = screen.getAllByRole("button", { name: "Add reaction" });
+    const trigger = triggers[0]!;
+    const otherTrigger = triggers[1]!;
+    await fireEvent.click(trigger);
+    const menu = screen.getByRole("menu", { name: "Reactions" });
+    const names = ["Thumbs up", "Thumbs down", "Laugh", "Hooray", "Confused", "Heart", "Rocket", "Eyes"];
+    expect(within(menu).getAllByRole("menuitem")).toHaveLength(names.length);
+    for (const name of names) expect(within(menu).getByRole("menuitem", { name })).toBeTruthy();
+
+    await fireEvent.click(within(menu).getByRole("menuitem", { name: "Rocket" }));
+
+    expect(onReactToComment).toHaveBeenCalledTimes(1);
+    const [event, content, callbacks] = onReactToComment.mock.calls[0]!;
+    expect(event).toMatchObject({ PlatformID: 44 });
+    expect(content).toBe("rocket");
+    expect(screen.queryByRole("menu", { name: "Reactions" })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    await fireEvent.click(otherTrigger);
+    await fireEvent.click(
+      within(screen.getByRole("menu", { name: "Reactions" })).getByRole("menuitem", { name: "Eyes" }),
+    );
+    const [otherEvent, , otherCallbacks] = onReactToComment.mock.calls[1]!;
+    expect(otherEvent).toMatchObject({ PlatformID: 45 });
+    expect(trigger.getAttribute("aria-disabled")).toBe("true");
+    await fireEvent.click(trigger);
+    expect(screen.queryByRole("menu", { name: "Reactions" })).toBeNull();
+
+    callbacks.onSettled?.();
+    await waitFor(() => expect(trigger.getAttribute("aria-disabled")).not.toBe("true"));
+    expect(otherTrigger.getAttribute("aria-disabled")).toBe("true");
+    otherCallbacks.onSettled?.();
+    await waitFor(() => expect(otherTrigger.getAttribute("aria-disabled")).not.toBe("true"));
+  });
+
+  it("offers reactions in compact rows but not for review comments or without a handler", () => {
+    const { unmount } = renderTimeline({
+      props: {
+        activityViewMode: "compact",
+        events: [
+          makeEvent({ ID: 1, Body: "Compact comment", EventType: "issue_comment", PlatformID: 44 }),
+          makeEvent({ ID: 2, Body: "Inline note", EventType: "review_comment", PlatformID: 45 }),
+        ],
+        onReactToComment: vi.fn(),
+      },
+    });
+    expect(screen.getAllByRole("button", { name: "Add reaction" })).toHaveLength(1);
+    unmount();
+
+    renderTimeline({
+      props: {
+        events: [makeEvent({ Body: "No reactions here", EventType: "issue_comment", PlatformID: 44 })],
+        onReactToComment: undefined,
+      },
+    });
+    expect(screen.queryByRole("button", { name: "Add reaction" })).toBeNull();
   });
 
   it("reveals detail-card actions on hover, focus, and touch without hiding commit SHAs", () => {

@@ -6,6 +6,7 @@ export function providerCapabilities(overrides: Partial<ProviderCapabilities> = 
   return {
     assignee_mutation: false,
     comment_mutation: false,
+    comment_reaction: false,
     draft_mutation: false,
     issue_mutation: false,
     label_mutation: false,
@@ -65,6 +66,7 @@ export function repoOperations(overrides: Partial<RepoOperations> = {}): RepoOpe
     mark_draft: available,
     mark_ready_for_review: available,
     merge_pr: available,
+    react_comment: available,
     remove_label: available,
     reopen_issue: available,
     reopen_pr: available,

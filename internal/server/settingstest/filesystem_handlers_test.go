@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -161,6 +162,9 @@ func TestFilesystemRepositories(t *testing.T) {
 	require.NoError(t, os.MkdirAll(custom, 0o755))
 	_, err = database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "custom", LocalPath: custom})
 	require.NoError(t, err)
+	stale, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "stale", LocalPath: filepath.Join(home, "missing")})
+	require.NoError(t, err)
+	require.NoError(t, database.MarkProjectStale(t.Context(), stale.ID, time.Now()))
 	ts := httptest.NewServer(srv)
 	defer ts.Close()
 	resp := serverfake.HttpDo(t, ts, http.MethodGet, "/api/v1/filesystem/repositories", nil)

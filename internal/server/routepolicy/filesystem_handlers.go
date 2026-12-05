@@ -66,6 +66,9 @@ func (s *Handlers) ListFilesystemRepositories(ctx context.Context, _ *struct{}) 
 	out := &filesystemRepositoriesOutput{}
 	out.Body.Repositories = []localRepository{}
 	for _, project := range projects {
+		if project.IsStale {
+			continue
+		}
 		path, err := pathidentity.CanonicalExisting(project.LocalPath)
 		if err != nil {
 			path = filepath.Clean(project.LocalPath)

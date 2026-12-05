@@ -135,15 +135,25 @@ func TestFilesystemValidateRepo(t *testing.T) {
 func TestFilesystemRepositories(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	physical, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
 	code := filepath.Join(home, "code")
-	for _, name := range []string{"alpha", "beta"} {
+	if err := os.Symlink(physical, code); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	for _, name := range []string{"alpha", "beta", "bare"} {
 		path := filepath.Join(code, name)
 		require.NoError(t, os.MkdirAll(path, 0o755))
-		gitfixture.Run(t, path, "init", "--initial-branch=main")
+		if name == "bare" {
+			gitfixture.Run(t, path, "init", "--bare")
+		} else {
+			gitfixture.Run(t, path, "init", "--initial-branch=main")
+		}
 	}
 	require.NoError(t, os.MkdirAll(filepath.Join(code, "plain"), 0o755))
 	srv, database := servertest.SetupTestServer(t)
-	_, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "alpha", LocalPath: filepath.Join(code, "alpha")})
+	_, err = database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "alpha", LocalPath: filepath.Join(code, "alpha")})
 	require.NoError(t, err)
 	ts := httptest.NewServer(srv)
 	defer ts.Close()
@@ -154,10 +164,16 @@ func TestFilesystemRepositories(t *testing.T) {
 		Repositories []struct {
 			Name      string `json:"name"`
 			LocalPath string `json:"local_path"`
+			Added     bool   `json:"added"`
 		} `json:"repositories"`
 	}
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
-	require.Len(t, body.Repositories, 1)
-	assert.Equal(t, "beta", body.Repositories[0].Name)
-	assert.Equal(t, filepath.Join(code, "beta"), body.Repositories[0].LocalPath)
+	require.Len(t, body.Repositories, 3)
+	var names []string
+	for _, repo := range body.Repositories {
+		names = append(names, repo.Name)
+		assert.Equal(t, filepath.Join(physical, repo.Name), repo.LocalPath)
+		assert.Equal(t, repo.Name == "alpha", repo.Added)
+	}
+	assert.ElementsMatch(t, []string{"alpha", "beta", "bare"}, names)
 }

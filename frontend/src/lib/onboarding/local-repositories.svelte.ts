@@ -28,8 +28,14 @@ export class LocalRepositories {
         },
         onSuccess: ({ repositories }) => {
           for (const repo of repositories) {
-            if (!this.rows.some((row) => row.path === repo.local_path)) {
-              this.rows.push({ path: repo.local_path, name: repo.name, checked: true, added: false });
+            const existing = this.rows.find((row) => row.path === repo.local_path);
+            if (existing) {
+              if (repo.added) {
+                existing.added = true;
+                existing.checked = true;
+              }
+            } else {
+              this.rows.push({ path: repo.local_path, name: repo.name, checked: repo.added, added: repo.added });
             }
           }
         },

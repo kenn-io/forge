@@ -13,7 +13,7 @@
   {#each local.rows as row (row.path)}
     <div class="row">
       <Checkbox checked={row.checked} disabled={local.busy || row.added} onchange={(checked) => { row.checked = checked; }}>
-        <span class="copy">{#if row.name}<strong>{row.name}</strong>{/if}<span>{row.path}</span></span>
+        <span class="copy">{#if row.name}<strong>{row.name}{row.added ? " · Added" : ""}</strong>{/if}<span>{row.path}{!row.name && row.added ? " · Added" : ""}</span></span>
       </Checkbox>
       {#if row.error}<p role="alert">{row.path}: {row.error}</p>{/if}
     </div>

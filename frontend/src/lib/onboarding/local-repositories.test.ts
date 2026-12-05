@@ -13,7 +13,7 @@ vi.mock("../api/project-intake.js", async (original) => ({
 
 describe("local repositories", () => {
   it("keeps a typed path when a scan finishes later", async () => {
-    let finish!: (value: { repositories: { name: string; local_path: string }[] }) => void;
+    let finish!: (value: { repositories: { name: string; local_path: string; added: boolean }[] }) => void;
     mocks.scan.mockReturnValue(
       Effect.promise(
         () =>
@@ -25,9 +25,28 @@ describe("local repositories", () => {
     const local = new LocalRepositories();
     const scan = Effect.runPromise(local.scan().pipe(Effect.provideService(GeneratedApi, {} as never)));
     local.add("/code/manual");
-    finish({ repositories: [{ name: "found", local_path: "/code/found" }] });
+    finish({ repositories: [{ name: "found", local_path: "/code/found", added: false }] });
     await scan;
     expect(local.rows.map((row) => row.path)).toEqual(["/code/manual", "/code/found"]);
+  });
+
+  it("leaves discoveries unselected and retains registered repositories", async () => {
+    mocks.scan.mockReturnValue(
+      Effect.succeed({
+        repositories: [
+          { name: "new", local_path: "/code/new", added: false },
+          { name: "saved", local_path: "/code/saved", added: true },
+        ],
+      }),
+    );
+    const local = new LocalRepositories();
+    await Effect.runPromise(local.scan().pipe(Effect.provideService(GeneratedApi, {} as never)));
+    expect(local.rows.map(({ path, checked, added }) => ({ path, checked, added }))).toEqual([
+      { path: "/code/new", checked: false, added: false },
+      { path: "/code/saved", checked: true, added: true },
+    ]);
+    local.add("/code/manual");
+    expect(local.rows[2]?.checked).toBe(true);
   });
 
   it("retries failed paths without registering successes twice", async () => {

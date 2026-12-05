@@ -134,8 +134,8 @@ test("finishes setup with local repositories and stays complete after reload", a
     await page.route("**/api/v1/accounts", (route) => route.fulfill({ json: { accounts: [], githubSignIn: false } }));
     await page.goto(`${server.info.base_url}/`);
     await expect(page.getByRole("heading", { name: "Which repositories do you work on?" })).toBeVisible();
-    await expect(page.getByRole("checkbox", { name: /alpha/ })).toBeChecked();
-    await expect(page.getByRole("checkbox", { name: /beta/ })).toBeChecked();
+    await page.getByRole("checkbox", { name: /alpha/ }).check();
+    await page.getByRole("checkbox", { name: /beta/ }).check();
     await page.getByRole("button", { name: "Continue with 2 repositories" }).click();
     await expect(page).toHaveURL(/\/workspaces$/);
     await page.reload();
@@ -149,6 +149,15 @@ test("finishes setup with local repositories and stays complete after reload", a
     await page.goto(`${server.info.base_url}/`);
     await projectsLoaded;
     await expect(page.getByRole("heading", { name: "Which repositories do you work on?" })).toHaveCount(0);
+    await page.evaluate(() => localStorage.setItem("kenn-forge:first-run-onboarding", "active"));
+    await page.reload();
+    for (const name of ["alpha", "beta"]) {
+      const saved = page.getByRole("checkbox", { name: new RegExp(`${name}.*Added`) });
+      await expect(saved).toBeChecked();
+      await expect(saved).toBeDisabled();
+    }
+    await page.getByRole("button", { name: "Continue with 2 repositories" }).click();
+    await expect(page).toHaveURL(/\/workspaces$/);
     for (const project of body.projects) {
       const deleted = await page.request.delete(
         `${server.info.base_url}/api/v1/projects/${encodeURIComponent(project.id)}`,

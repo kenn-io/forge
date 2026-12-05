@@ -72626,6 +72626,7 @@ type LocalPreparationSeal struct {
 }
 
 type LocalRepository struct {
+	Added     bool   `json:"added"`
 	LocalPath string `json:"local_path"`
 	Name      string `json:"name"`
 }

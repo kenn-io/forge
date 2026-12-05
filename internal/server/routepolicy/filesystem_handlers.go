@@ -43,6 +43,7 @@ type filesystemValidateRepoOutput struct {
 type localRepository struct {
 	Name      string `json:"name"`
 	LocalPath string `json:"local_path"`
+	Added     bool   `json:"added"`
 }
 
 type filesystemRepositoriesOutput struct {
@@ -60,10 +61,15 @@ func (s *Handlers) ListFilesystemRepositories(ctx context.Context, _ *struct{}) 
 	if err != nil {
 		return nil, httpapi.Internal("list projects: " + err.Error())
 	}
-	seen := make(map[string]bool)
+	registered := make(map[string]bool)
 	for _, project := range projects {
-		seen[project.LocalPath] = true
+		path, err := filepath.EvalSymlinks(project.LocalPath)
+		if err != nil {
+			path = filepath.Clean(project.LocalPath)
+		}
+		registered[path] = true
 	}
+	seen := make(map[string]bool)
 	out := &filesystemRepositoriesOutput{}
 	out.Body.Repositories = []localRepository{}
 	for _, folder := range []string{"code", "src", "projects", "dev", "repos", "git", "Developer"} {
@@ -81,10 +87,18 @@ func (s *Handlers) ListFilesystemRepositories(ctx context.Context, _ *struct{}) 
 				continue
 			}
 			if _, err := os.Stat(filepath.Join(path, ".git")); err != nil {
-				continue
+				output, err := gitDiscoveryOutput(ctx, path, "rev-parse", "--is-bare-repository", "--absolute-git-dir")
+				bare, gitDir, ok := strings.Cut(output, "\n")
+				if err != nil || !ok || bare != "true" {
+					continue
+				}
+				root, err := filepath.EvalSymlinks(filepath.FromSlash(strings.TrimSuffix(gitDir, "\n")))
+				if err != nil || root != path {
+					continue
+				}
 			}
 			seen[path] = true
-			out.Body.Repositories = append(out.Body.Repositories, localRepository{Name: entry.Name(), LocalPath: path})
+			out.Body.Repositories = append(out.Body.Repositories, localRepository{Name: entry.Name(), LocalPath: path, Added: registered[path]})
 		}
 	}
 	sort.Slice(out.Body.Repositories, func(i, j int) bool { return out.Body.Repositories[i].LocalPath < out.Body.Repositories[j].LocalPath })

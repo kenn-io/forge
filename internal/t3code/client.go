@@ -48,10 +48,10 @@ var (
 	ErrUnsupportedProtocol = errors.New("T3 Code server does not support orchestration protocol v2")
 	// ErrLaunchNotSent reports a launch that failed before T3 Code received it.
 	ErrLaunchNotSent = errors.New("T3 Code did not receive the launch")
-	// ErrLaunchRefused reports a launch T3 Code answered and did not accept.
-	ErrLaunchRefused = errors.New("T3 Code refused the launch")
-	// ErrThreadNotFound reports that T3 Code has no thread with the given id.
-	ErrThreadNotFound = errors.New("T3 Code has no such thread")
+	// ErrLaunchFailed reports a launch T3 Code answered with a failure. T3
+	// Code can fail after it has already started the thread, so the thread
+	// may exist.
+	ErrLaunchFailed = errors.New("T3 Code reported a launch failure")
 	// errRPCNotSent reports an RPC whose WebSocket never opened, so T3 Code
 	// never received it.
 	errRPCNotSent = errors.New("T3 Code RPC was not sent")
@@ -124,13 +124,6 @@ type LaunchThreadRequest struct {
 	RepoOwner      string
 	RepoName       string
 	InitialMessage string
-}
-
-// LaunchThreadResult identifies the launched thread on the host's T3 Code server.
-type LaunchThreadResult struct {
-	EnvironmentID string
-	ThreadID      string
-	ProjectID     string
 }
 
 // Client manages discovery, pairing, and RPC calls to a local T3 Code server.
@@ -632,75 +625,39 @@ type t3Project struct {
 // LaunchThread creates a T3 Code thread bound to req.WorktreePath using
 // T3 Code's existing_worktree launch strategy so the thread works directly
 // inside Forge's managed worktree without creating a duplicate checkout.
-func (c *Client) LaunchThread(ctx context.Context, req LaunchThreadRequest) (*LaunchThreadResult, error) {
-	payload, session, projectID, err := c.launchPayload(ctx, req)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrLaunchNotSent, err)
-	}
-	var launchResp struct {
-		ThreadID string `json:"threadId"`
-	}
-	err = c.callWSRPC(ctx, session, "orchestration.launchThread", payload, &launchResp)
-	neverSent := errors.Is(err, errRPCNotSent)
-	if err != nil && ctx.Err() == nil {
-		// T3 replays a launch whose command it already accepted, so resending
-		// the same command learns whether the first one started the thread.
-		err = c.callWSRPC(ctx, session, "orchestration.launchThread", payload, &launchResp)
-		neverSent = neverSent && errors.Is(err, errRPCNotSent)
-	}
-	if rpcErr, ok := errors.AsType[*RPCFailureError](err); ok {
-		return nil, fmt.Errorf("%w: %w", ErrLaunchRefused, rpcErr)
-	}
-	if neverSent {
-		return nil, fmt.Errorf("%w: %w", ErrLaunchNotSent, err)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("launch T3 Code thread: %w", err)
-	}
-	if strings.TrimSpace(launchResp.ThreadID) == "" {
-		return nil, errors.New("T3 Code did not return a threadId")
-	}
-	return &LaunchThreadResult{
-		EnvironmentID: session.EnvironmentID,
-		ThreadID:      launchResp.ThreadID,
-		ProjectID:     projectID,
-	}, nil
+// PreparedLaunch is a launch ready to send: T3 Code's session, project,
+// model, and runtime mode are resolved.
+type PreparedLaunch struct {
+	EnvironmentID string
+	ProjectID     string
+	threadID      string
+	session       *Session
+	payload       map[string]any
 }
 
-// EnvironmentID returns the id of the host's T3 Code environment.
-func (c *Client) EnvironmentID(ctx context.Context) (string, error) {
-	session, err := c.revalidateOrPair(ctx, false)
-	if err != nil {
-		return "", err
-	}
-	return session.EnvironmentID, nil
-}
-
-func (c *Client) launchPayload(ctx context.Context, req LaunchThreadRequest) (map[string]any, *Session, string, error) {
+// PrepareLaunch resolves everything a launch needs from T3 Code without
+// starting anything, so callers can record the thread before sending it.
+func (c *Client) PrepareLaunch(ctx context.Context, req LaunchThreadRequest) (*PreparedLaunch, error) {
 	worktreePath := strings.TrimSpace(req.WorktreePath)
 	if worktreePath == "" {
-		return nil, nil, "", errors.New("worktree path is required to launch a T3 Code thread")
+		return nil, errors.New("worktree path is required to launch a T3 Code thread")
+	}
+	if strings.TrimSpace(req.ThreadID) == "" {
+		return nil, errors.New("thread id is required to launch a T3 Code thread")
 	}
 	// Launching is rare, so confirm the session with T3 instead of trusting
 	// the cache.
 	session, err := c.revalidateOrPair(ctx, false)
 	if err != nil {
-		return nil, nil, "", err
+		return nil, err
 	}
 	project, err := c.resolveOrCreateProject(ctx, session, req)
 	if err != nil {
-		return nil, nil, "", err
+		return nil, err
 	}
-	modelSelection := project.DefaultModelSelection
-	if modelSelection == nil || strings.TrimSpace(modelSelection.InstanceID) == "" || strings.TrimSpace(modelSelection.Model) == "" {
-		modelSelection, err = c.defaultModelSelection(ctx, session)
-		if err != nil {
-			return nil, nil, "", err
-		}
-	}
-	runtimeMode, err := c.defaultRuntimeMode(ctx, session, project.ID)
+	modelSelection, runtimeMode, err := c.newThreadDefaults(ctx, session, project)
 	if err != nil {
-		return nil, nil, "", err
+		return nil, err
 	}
 	title := strings.TrimSpace(req.Title)
 	if title == "" {
@@ -719,6 +676,7 @@ func (c *Client) launchPayload(ctx context.Context, req LaunchThreadRequest) (ma
 	}
 	payload := map[string]any{
 		"commandId":         commandID,
+		"threadId":          req.ThreadID,
 		"projectId":         project.ID,
 		"title":             title,
 		"modelSelection":    modelSelection,
@@ -726,73 +684,137 @@ func (c *Client) launchPayload(ctx context.Context, req LaunchThreadRequest) (ma
 		"interactionMode":   "default",
 		"workspaceStrategy": strategy,
 	}
-	if req.ThreadID != "" {
-		payload["threadId"] = req.ThreadID
-	}
 	if strings.TrimSpace(req.InitialMessage) != "" {
 		payload["initialMessage"] = map[string]any{
 			"text":        req.InitialMessage,
 			"attachments": []any{},
 		}
 	}
-	return payload, session, project.ID, nil
+	return &PreparedLaunch{
+		EnvironmentID: session.EnvironmentID,
+		ProjectID:     project.ID,
+		threadID:      req.ThreadID,
+		session:       session,
+		payload:       payload,
+	}, nil
 }
 
-// ForceStopThread ends the agent working in threadID and keeps the thread's
-// history. A thread with nothing running stays as it is.
+// SendLaunch asks T3 Code to start a prepared thread. If no reply arrives,
+// it resends the same command once: T3 Code replays a command it already
+// accepted. A launch T3 Code answers with a failure is not resent, because
+// T3 Code may have started the thread before failing.
+func (c *Client) SendLaunch(ctx context.Context, launch *PreparedLaunch) error {
+	var reply struct {
+		ThreadID string `json:"threadId"`
+	}
+	err := c.callWSRPC(ctx, launch.session, "orchestration.launchThread", launch.payload, &reply)
+	neverSent := errors.Is(err, errRPCNotSent)
+	if _, answered := errors.AsType[*RPCFailureError](err); err != nil && !answered && ctx.Err() == nil {
+		err = c.callWSRPC(ctx, launch.session, "orchestration.launchThread", launch.payload, &reply)
+		neverSent = neverSent && errors.Is(err, errRPCNotSent)
+	}
+	if rpcErr, ok := errors.AsType[*RPCFailureError](err); ok {
+		return fmt.Errorf("%w: %w", ErrLaunchFailed, rpcErr)
+	}
+	if neverSent {
+		return fmt.Errorf("%w: %w", ErrLaunchNotSent, err)
+	}
+	if err != nil {
+		return fmt.Errorf("launch T3 Code thread: %w", err)
+	}
+	// T3 Code starts the thread under the id Forge chose. Any other id would
+	// leave Forge tracking a thread that does not exist.
+	if reply.ThreadID != launch.threadID {
+		return fmt.Errorf("T3 Code started thread %q instead of %q", reply.ThreadID, launch.threadID)
+	}
+	return nil
+}
+
+// StopThread interrupts the thread's running turn and holds its queue, so a
+// queued follow-up does not start, and stops its delegated tasks. This is
+// T3 Code's own Stop.
+func (c *Client) StopThread(ctx context.Context, threadID string) error {
+	return c.dispatch(ctx, map[string]any{
+		"type":      "thread.stop",
+		"commandId": uuid.NewV4().String(),
+		"threadId":  threadID,
+	}, "stop T3 Code thread")
+}
+
+// ForceStopThread kills the thread's agent processes when its agent ignores
+// Stop, keeping the thread's history.
 func (c *Client) ForceStopThread(ctx context.Context, threadID string) error {
 	session, err := c.revalidateOrPair(ctx, false)
 	if err != nil {
 		return err
 	}
-	err = c.callWSRPC(ctx, session, "orchestration.forceStopThread", map[string]any{"threadId": threadID}, nil)
-	// T3 Code reports an unknown thread as ProjectionStoreThreadNotFoundError.
-	if rpcErr, ok := errors.AsType[*RPCFailureError](err); ok && strings.Contains(rpcErr.Cause, "ThreadNotFound") {
-		return fmt.Errorf("%w: %w", ErrThreadNotFound, rpcErr)
-	}
-	if err != nil {
-		return fmt.Errorf("stop T3 Code thread: %w", err)
+	if err := c.callWSRPC(ctx, session, "orchestration.forceStopThread", map[string]any{"threadId": threadID}, nil); err != nil {
+		return fmt.Errorf("force-stop T3 Code thread: %w", err)
 	}
 	return nil
 }
 
 // SettleThread marks threadID settled in T3 Code, which keeps the thread and
-// its history. T3 refuses to settle a running thread, so stop it first.
+// its history. T3 Code refuses while the thread runs or has a queued message.
 func (c *Client) SettleThread(ctx context.Context, threadID string) error {
+	return c.dispatch(ctx, map[string]any{
+		"type":      "thread.settle",
+		"commandId": uuid.NewV4().String(),
+		"threadId":  threadID,
+	}, "settle T3 Code thread")
+}
+
+func (c *Client) dispatch(ctx context.Context, command map[string]any, action string) error {
 	session, err := c.revalidateOrPair(ctx, false)
 	if err != nil {
 		return err
 	}
-	command := map[string]any{
-		"type":      "thread.settle",
-		"commandId": uuid.NewV4().String(),
-		"threadId":  threadID,
-	}
 	if err := c.callWSRPC(ctx, session, "orchestration.dispatchCommand", command, nil); err != nil {
-		return fmt.Errorf("settle T3 Code thread: %w", err)
+		return fmt.Errorf("%s: %w", action, err)
 	}
 	return nil
 }
 
-// defaultRuntimeMode returns the runtime mode the user chose in T3 Code for new
-// threads in projectID, so Forge does not grant more access than T3 would.
-func (c *Client) defaultRuntimeMode(ctx context.Context, session *Session, projectID string) (string, error) {
+// newThreadDefaults returns the model and runtime mode T3 Code gives a new
+// thread in project: the project's settings, then the user's defaults, then
+// T3 Code's fallback model, so Forge's threads match threads started in
+// T3 Code.
+func (c *Client) newThreadDefaults(ctx context.Context, session *Session, project *t3Project) (*ModelSelection, string, error) {
+	type defaults struct {
+		DefaultModelSelection *ModelSelection `json:"defaultModelSelection"`
+		DefaultRuntimeMode    string          `json:"defaultRuntimeMode"`
+	}
 	var settings struct {
-		DefaultRuntimeMode       string `json:"defaultRuntimeMode"`
-		ProjectSettingsOverrides map[string]struct {
-			DefaultRuntimeMode string `json:"defaultRuntimeMode"`
-		} `json:"projectSettingsOverrides"`
+		defaults
+		FallbackModelSelection   *ModelSelection     `json:"fallbackModelSelection"`
+		ProjectSettingsOverrides map[string]defaults `json:"projectSettingsOverrides"`
 	}
 	if err := c.callWSRPC(ctx, session, "server.getSettings", map[string]any{}, &settings); err != nil {
-		return "", fmt.Errorf("read T3 Code settings: %w", err)
+		return nil, "", fmt.Errorf("read T3 Code settings: %w", err)
 	}
-	if mode := strings.TrimSpace(settings.ProjectSettingsOverrides[projectID].DefaultRuntimeMode); mode != "" {
-		return mode, nil
+	override := settings.ProjectSettingsOverrides[project.ID]
+	runtimeMode := strings.TrimSpace(override.DefaultRuntimeMode)
+	if runtimeMode == "" {
+		runtimeMode = strings.TrimSpace(settings.DefaultRuntimeMode)
 	}
-	if mode := strings.TrimSpace(settings.DefaultRuntimeMode); mode != "" {
-		return mode, nil
+	if runtimeMode == "" {
+		return nil, "", errors.New("T3 Code settings have no default runtime mode")
 	}
-	return "", errors.New("T3 Code settings have no default runtime mode")
+	for _, candidate := range []*ModelSelection{
+		override.DefaultModelSelection,
+		settings.DefaultModelSelection,
+		settings.FallbackModelSelection,
+		project.DefaultModelSelection,
+	} {
+		if candidate != nil && strings.TrimSpace(candidate.InstanceID) != "" && strings.TrimSpace(candidate.Model) != "" {
+			return candidate, runtimeMode, nil
+		}
+	}
+	model, err := c.defaultModelSelection(ctx, session)
+	if err != nil {
+		return nil, "", err
+	}
+	return model, runtimeMode, nil
 }
 
 func (c *Client) listProjects(ctx context.Context, session *Session) ([]t3Project, error) {

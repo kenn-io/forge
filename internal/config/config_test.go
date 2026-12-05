@@ -4053,8 +4053,9 @@ key = "codex"
 
 func TestLoadT3CodeAgentRejectsSettingsItWouldIgnore(t *testing.T) {
 	for name, extra := range map[string]string{
-		"command":     `command = ["env", "t3"]`,
-		"T3CODE_HOME": `env = { T3CODE_HOME = "/elsewhere" }`,
+		"command":             `command = ["env", "t3"]`,
+		"env":                 `env = { SOME_SETTING = "value" }`,
+		"disable_forge_tools": `disable_forge_tools = true`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := writeConfig(t, "\n[[agents]]\nkey = \"t3code\"\nprotocol = \"t3code\"\n"+extra+"\n")

@@ -1392,9 +1392,15 @@ func TestDeletingAnAdoptedWorkspaceKeepsTheWorktreeAndStaysDeleted(t *testing.T)
 func writeFakeT3CLI(t *testing.T, settledFile, sendRecord string) string {
 	t.Helper()
 	bin := t.TempDir()
+	// A settled file holding "missing" answers like T3 Code v0.1.13 does for
+	// an unknown thread.
 	script := `#!/bin/sh
 if [ "$1" = "thread" ] && [ "$2" = "show" ]; then
   settled=$(cat ` + settledFile + `)
+  if [ "$settled" = "missing" ]; then
+    printf 'Thread %s is no longer available.\n' "$6" >&2
+    exit 1
+  fi
   printf '{"thread":{"settled":%s}}\n' "$settled"
   exit 0
 fi

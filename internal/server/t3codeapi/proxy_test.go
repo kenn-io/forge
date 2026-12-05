@@ -2,6 +2,7 @@ package t3codeapi
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -110,8 +111,8 @@ func TestProxyHTTPAndWebSocket(t *testing.T) {
 	)
 
 	proxyHandlers := NewHandlers(client, "/")
-	proxyHandlers.CheckWebSocketOrigin = func(w http.ResponseWriter, r *http.Request) bool {
-		return streamapi.CheckWebSocketOrigin(w, r, false)
+	proxyHandlers.CheckOrigin = func(w http.ResponseWriter, r *http.Request) bool {
+		return streamapi.CheckOriginForAnyMethod(w, r, false)
 	}
 	proxySrv := httptest.NewServer(proxyHandlers)
 	t.Cleanup(proxySrv.Close)
@@ -192,4 +193,88 @@ func TestProxyHTTPAndWebSocket(t *testing.T) {
 	_, reply, err := conn.Read(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, "echo:ping", string(reply))
+}
+
+func TestProxyKeepsTheT3SessionSameOriginAndRenewsIt(t *testing.T) {
+	t.Parallel()
+	var pairs, upstreamHits atomic.Int32
+	var signedOut atomic.Bool
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cookie := r.Header.Get("Cookie")
+		switch r.URL.Path {
+		case "/.well-known/t3/environment":
+			_, _ = w.Write([]byte(`{"environmentId":"env-1","orchestrationProtocolVersion":2}`))
+			return
+		case "/api/auth/browser-session":
+			http.SetCookie(w, &http.Cookie{Name: "t3_session", Value: fmt.Sprintf("tok-%d", pairs.Load()), Path: "/"})
+			return
+		}
+		upstreamHits.Add(1)
+		switch r.URL.Path {
+		case "/api/auth/session":
+			// T3 Code stops accepting the first cookie it issued.
+			authenticated := cookie != "" && (!signedOut.Load() || cookie != "t3_session=tok-1")
+			_, _ = fmt.Fprintf(w, `{"authenticated":%t}`, authenticated)
+		case "/api/projects":
+			// T3 Code lets any origin read its API without a cookie.
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+			_, _ = w.Write([]byte(`{"projects":[]}`))
+		case "/api/policy":
+			http.Error(w, "preview tunnels are off", http.StatusForbidden)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	client := t3code.NewClient(
+		filepath.Join(t.TempDir(), "t3-session.json"),
+		t3code.WithRuntimeStateReader(func(string) (*t3code.RuntimeState, error) {
+			return &t3code.RuntimeState{Version: 1, PID: os.Getpid(), Port: 3774, Origin: upstream.URL}, nil
+		}),
+		t3code.WithPairTokenFunc(func(context.Context, string, *t3code.RuntimeState) (string, error) {
+			pairs.Add(1)
+			return "pair-tok", nil
+		}),
+	)
+	handlers := NewHandlers(client, "/")
+	handlers.CheckOrigin = func(w http.ResponseWriter, r *http.Request) bool {
+		return streamapi.CheckOriginForAnyMethod(w, r, false)
+	}
+	proxy := httptest.NewServer(handlers)
+	t.Cleanup(proxy.Close)
+	get := func(path string, header http.Header) (int, http.Header, string) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, proxy.URL+path, nil)
+		require.NoError(t, err)
+		req.Header = header
+		resp, err := noRedirects.Do(req)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		return resp.StatusCode, resp.Header, string(body)
+	}
+	sameOrigin := http.Header{"Sec-Fetch-Site": []string{"same-origin"}}
+
+	// Another site can neither read the API through Forge's session nor be
+	// told it may.
+	status, _, _ := get("/api/t3code/api/projects", http.Header{"Origin": []string{"https://evil.example"}, "Sec-Fetch-Site": []string{"cross-site"}})
+	assert.Equal(t, http.StatusForbidden, status)
+	assert.Zero(t, upstreamHits.Load(), "a cross-site request never reaches T3 Code")
+	status, header, _ := get("/api/t3code/api/projects", sameOrigin)
+	assert.Equal(t, http.StatusOK, status)
+	assert.Empty(t, header.Get("Access-Control-Allow-Origin"))
+
+	// A 403 refuses an action for a valid session, so the session is kept.
+	status, _, _ = get("/api/t3code/api/policy", sameOrigin)
+	assert.Equal(t, http.StatusForbidden, status)
+	assert.Equal(t, int32(1), pairs.Load())
+
+	// T3 Code reports the cookie signed out on its session check: Forge pairs
+	// again and answers with the new session.
+	signedOut.Store(true)
+	status, _, body := get("/api/t3code/api/auth/session", sameOrigin)
+	assert.Equal(t, http.StatusOK, status)
+	assert.JSONEq(t, `{"authenticated":true}`, body)
+	assert.Equal(t, int32(2), pairs.Load())
 }

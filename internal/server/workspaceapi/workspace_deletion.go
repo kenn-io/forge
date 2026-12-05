@@ -166,7 +166,7 @@ func (s *Handler) runWorkspaceDeletion(
 			if err := s.runtime.WaitLaunches(stopCtx, id); err != nil {
 				return err
 			}
-			if err := s.stopWorkspaceT3CodeThreads(stopCtx, id); err != nil {
+			if err := s.stopWorkspaceT3CodeThreads(stopCtx, id, force); err != nil {
 				return err
 			}
 			removed := make(map[string]struct{}, len(sessions))

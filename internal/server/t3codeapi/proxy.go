@@ -36,11 +36,10 @@ const (
 type Handlers struct {
 	Client   *t3code.Client
 	BasePath string
-	// CheckWebSocketOrigin rejects a cross-origin browser handshake and
-	// returns false after writing the response. The proxy hands the
-	// connection Forge's own T3 Code session, so another site must not open
-	// it.
-	CheckWebSocketOrigin func(http.ResponseWriter, *http.Request) bool
+	// CheckOrigin rejects a cross-origin browser request of any method and
+	// returns false after writing the response. The proxy answers with
+	// Forge's own T3 Code session, so another site must not read or open it.
+	CheckOrigin func(http.ResponseWriter, *http.Request) bool
 
 	transport http.RoundTripper
 	wsClient  *http.Client
@@ -129,8 +128,11 @@ func stripProxyPrefix(path string) string {
 // local T3 Code server with Forge's server-held T3 session cookie and injects
 // the chat-panel-only embed shim into HTML responses.
 func (h *Handlers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if h == nil || h.Client == nil {
+	if h == nil || h.Client == nil || h.CheckOrigin == nil {
 		http.Error(w, "T3 Code proxy is not configured", http.StatusServiceUnavailable)
+		return
+	}
+	if !h.CheckOrigin(w, r) {
 		return
 	}
 	if strings.EqualFold(strings.TrimSpace(r.Header.Get("Upgrade")), "websocket") {
@@ -151,7 +153,10 @@ func (h *Handlers) serveHTTPRequest(w http.ResponseWriter, r *http.Request) {
 		writeProxyError(w, err)
 		return
 	}
-	rejected := resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden
+	// T3 Code answers a cookie it no longer accepts with 401, or with 200
+	// {"authenticated":false} on its session check. A 403 refuses an action
+	// for a valid session, so it keeps the cookie.
+	rejected := resp.StatusCode == http.StatusUnauthorized || sessionCheckSignedOut(r, resp)
 	if rejected {
 		// The next request pairs again instead of reusing the cached cookie.
 		h.Client.InvalidateSession(session.CookieValue)
@@ -181,7 +186,9 @@ func (h *Handlers) serveHTTPRequest(w http.ResponseWriter, r *http.Request) {
 	// The policy alone identifies it: a 304 reply carries no Content-Type.
 	isAppShell := strings.TrimSpace(resp.Header.Get("Content-Security-Policy")) == t3AppShellFramePolicy
 	isHTML := isAppShell && strings.Contains(contentType, "text/html")
-	isCSS := strings.Contains(contentType, "text/css")
+	// Only T3 Code's own stylesheets point at its root; a stylesheet served
+	// as a preview or download keeps its bytes.
+	isCSS := strings.Contains(contentType, "text/css") && strings.HasPrefix(stripProxyPrefix(r.URL.Path), "/assets/")
 	rewriting := hasBody && (isHTML || isCSS)
 
 	copyUpstreamHeaders(w.Header(), resp.Header, rewriting, isAppShell)
@@ -246,7 +253,15 @@ func (h *Handlers) doUpstreamHTTP(r *http.Request, session *t3code.Session) (*ht
 		if refURL, parseErr := url.Parse(ref); parseErr == nil {
 			refURL.Scheme = upstreamURL.Scheme
 			refURL.Host = upstreamURL.Host
-			refURL.Path = stripProxyPrefix(refURL.Path)
+			if rest, ok := strings.CutPrefix(refURL.Path, h.effectiveProxyBase()); ok {
+				refURL.Path = rest
+				if refURL.Path == "" {
+					refURL.Path = "/"
+				}
+			} else {
+				refURL.Path = stripProxyPrefix(refURL.Path)
+			}
+			refURL.RawPath = ""
 			req.Header.Set("Referer", refURL.String())
 		}
 	}
@@ -255,12 +270,6 @@ func (h *Handlers) doUpstreamHTTP(r *http.Request, session *t3code.Session) (*ht
 }
 
 func (h *Handlers) serveWebSocket(w http.ResponseWriter, r *http.Request) {
-	if h.CheckWebSocketOrigin == nil || !h.CheckWebSocketOrigin(w, r) {
-		if h.CheckWebSocketOrigin == nil {
-			http.Error(w, "T3 Code proxy is not configured", http.StatusServiceUnavailable)
-		}
-		return
-	}
 	session, err := h.Client.EnsureSession(r.Context(), false)
 	if err != nil {
 		writeProxyError(w, err)
@@ -270,7 +279,7 @@ func (h *Handlers) serveWebSocket(w http.ResponseWriter, r *http.Request) {
 	if resp != nil && resp.Body != nil {
 		_ = resp.Body.Close()
 	}
-	if err != nil && resp != nil && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
+	if err != nil && resp != nil && resp.StatusCode == http.StatusUnauthorized {
 		h.Client.InvalidateSession(session.CookieValue)
 		retrySession, retryErr := h.Client.EnsureSession(r.Context(), true)
 		if retryErr == nil {
@@ -289,7 +298,7 @@ func (h *Handlers) serveWebSocket(w http.ResponseWriter, r *http.Request) {
 	defer func() { _ = upstreamConn.CloseNow() }()
 	upstreamConn.SetReadLimit(wsReadLimit)
 
-	// CheckWebSocketOrigin already compared the browser Origin with Forge's
+	// CheckOrigin already compared the browser Origin with Forge's
 	// public authority, including trusted reverse proxies and Vite's
 	// same-origin dev proxy. coder/websocket compares only the raw Host.
 	acceptOpts := &websocket.AcceptOptions{
@@ -336,10 +345,16 @@ func (h *Handlers) dialUpstreamWS(
 	headers := http.Header{}
 	headers.Set("Cookie", session.CookieHeader())
 	headers.Set("Origin", session.Origin)
-	if proto := r.Header.Get("Sec-WebSocket-Protocol"); proto != "" {
-		headers.Set("Sec-WebSocket-Protocol", proto)
+	var subprotocols []string
+	for _, value := range r.Header.Values("Sec-WebSocket-Protocol") {
+		for proto := range strings.SplitSeq(value, ",") {
+			if proto = strings.TrimSpace(proto); proto != "" {
+				subprotocols = append(subprotocols, proto)
+			}
+		}
 	}
 	return websocket.Dial(ctx, u.String(), &websocket.DialOptions{
+		Subprotocols:    subprotocols,
 		HTTPClient:      h.wsClient,
 		HTTPHeader:      headers,
 		CompressionMode: websocket.CompressionContextTakeover,
@@ -410,9 +425,16 @@ func copyUpstreamHeaders(dst, src http.Header, rewritingBody, appShell bool) {
 		if _, skip := hopByHopHeaders[canon]; skip {
 			continue
 		}
-		switch canon {
-		case "Set-Cookie":
+		switch {
+		case canon == "Set-Cookie":
 			continue
+		// T3 Code allows any origin to read its API because a browser sends
+		// another site no T3 cookie. Through the proxy the reply carries
+		// Forge's session, so it must stay same-origin.
+		case strings.HasPrefix(canon, "Access-Control-"):
+			continue
+		}
+		switch canon {
 		case "X-Frame-Options", "Content-Security-Policy":
 			if appShell {
 				continue
@@ -426,6 +448,24 @@ func copyUpstreamHeaders(dst, src http.Header, rewritingBody, appShell bool) {
 			dst.Add(canon, v)
 		}
 	}
+}
+
+// sessionCheckSignedOut reports whether T3 Code's session check answered that
+// the cookie is not signed in. The body is kept for the browser.
+func sessionCheckSignedOut(r *http.Request, resp *http.Response) bool {
+	if resp.StatusCode != http.StatusOK || stripProxyPrefix(r.URL.Path) != "/api/auth/session" {
+		return false
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	_ = resp.Body.Close()
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	if err != nil {
+		return false
+	}
+	var reply struct {
+		Authenticated *bool `json:"authenticated"`
+	}
+	return json.Unmarshal(body, &reply) == nil && reply.Authenticated != nil && !*reply.Authenticated
 }
 
 // rewriteLocation keeps redirects inside the proxy. T3 Code redirects to a
@@ -597,7 +637,7 @@ if (typeof OrigWorker === "function") {
 }
 
 const origSetAttr = Element.prototype.setAttribute;
-const urlTags = new Set(["LINK", "SCRIPT", "IMG", "SOURCE", "VIDEO", "AUDIO"]);
+const urlTags = new Set(["LINK", "SCRIPT", "IMG", "SOURCE", "VIDEO", "AUDIO", "IFRAME", "EMBED"]);
 Element.prototype.setAttribute = function(name, value) {
   const lower = typeof name === "string" ? name.toLowerCase() : "";
   if ((lower === "href" || lower === "src") && urlTags.has(this.tagName)) {
@@ -622,6 +662,8 @@ patchProp(window.HTMLScriptElement, "src");
 patchProp(window.HTMLImageElement, "src");
 patchProp(window.HTMLSourceElement, "src");
 patchProp(window.HTMLMediaElement, "src");
+patchProp(window.HTMLIFrameElement, "src");
+patchProp(window.HTMLEmbedElement, "src");
 
 try {
   window.localStorage.setItem("chat_thread_sidebar_open", "false");

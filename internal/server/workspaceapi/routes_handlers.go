@@ -2908,6 +2908,9 @@ func (s *Handler) launchWorkspaceRuntimeService(
 		}
 	}
 	if found && target.Kind == localruntime.LaunchTargetT3Code {
+		if acpSessionID != "" {
+			return localruntime.SessionInfo{}, httpapi.Validation("body.acp_session_id", "acp_session_id applies only to ACP targets")
+		}
 		return s.launchT3CodeWorkspaceSession(ctx, summary, target, displayRegion, initialMessage)
 	}
 	if acpSessionID != "" {

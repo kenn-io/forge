@@ -2683,11 +2683,16 @@ func (c *Config) validateAgents() error {
 		if agent.Protocol == "t3code" {
 			// Forge talks to the host's own T3 Code server and t3 CLI, so a
 			// command or T3 Code home here would be ignored.
+			// T3 Code runs the agent in its own server, so the agent sees none
+			// of Forge's environment or tools either.
 			if len(agent.Command) > 0 {
 				return fmt.Errorf("config: agents[%d]: a t3code agent uses the host's T3 Code and takes no command", i)
 			}
-			if _, ok := agent.Env["T3CODE_HOME"]; ok {
-				return fmt.Errorf("config: agents[%d]: a t3code agent uses the host's T3 Code and takes no T3CODE_HOME", i)
+			if len(agent.Env) > 0 {
+				return fmt.Errorf("config: agents[%d]: a t3code agent runs in T3 Code and takes no env", i)
+			}
+			if agent.DisableForgeTools {
+				return fmt.Errorf("config: agents[%d]: a t3code agent runs in T3 Code and takes no disable_forge_tools", i)
 			}
 			continue
 		}

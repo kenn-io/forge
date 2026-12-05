@@ -44,11 +44,17 @@ const fakeCookie = "t3_session=secret-cookie"
 // fakeT3 is a T3 Code server that speaks the HTTP and WebSocket RPC calls
 // Forge makes, records them, and counts every HTTP request.
 type fakeT3 struct {
-	srv            *httptest.Server
-	projects       []map[string]any
-	settings       map[string]any
-	sessionStatus  atomic.Int32
-	requests       atomic.Int32
+	srv           *httptest.Server
+	projects      []map[string]any
+	settings      map[string]any
+	sessionStatus atomic.Int32
+	requests      atomic.Int32
+	// firstLaunch makes the first launch "drop" its reply or "fail".
+	firstLaunch   atomic.Value
+	launchReplies atomic.Int32
+	// echoThread, when set, is the thread id T3 answers instead of the
+	// requested one.
+	echoThread     atomic.Value
 	mu             sync.Mutex
 	rpcs           []fakeRPC
 	createdProject map[string]any
@@ -63,6 +69,8 @@ func newFakeT3(t *testing.T) *fakeT3 {
 	t.Helper()
 	f := &fakeT3{settings: map[string]any{"defaultRuntimeMode": "full-access"}}
 	f.sessionStatus.Store(http.StatusOK)
+	f.firstLaunch.Store("")
+	f.echoThread.Store("")
 	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.srv.Close)
 	return f
@@ -150,7 +158,24 @@ func (f *fakeT3) serveRPC(w http.ResponseWriter, r *http.Request) {
 	var value any = map[string]any{}
 	switch req.Tag {
 	case "orchestration.launchThread":
-		value = map[string]any{"threadId": "thread-42"}
+		if f.launchReplies.Add(1) == 1 {
+			switch f.firstLaunch.Load() {
+			case "drop":
+				return
+			case "fail":
+				failure, _ := json.Marshal(map[string]any{
+					"_tag": "Exit", "requestId": req.ID,
+					"exit": map[string]any{"_tag": "Failure", "cause": "projection read failed"},
+				})
+				_ = conn.Write(r.Context(), websocket.MessageText, failure)
+				return
+			}
+		}
+		threadID, _ := req.Payload["threadId"].(string)
+		if echo, _ := f.echoThread.Load().(string); echo != "" {
+			threadID = echo
+		}
+		value = map[string]any{"threadId": threadID}
 	case "server.getSettings":
 		f.mu.Lock()
 		value = f.settings
@@ -182,6 +207,16 @@ func (f *fakeT3) client(t *testing.T, pid *atomic.Int32, pairCalls *atomic.Int32
 	)
 }
 
+// launch prepares and sends a launch of a thread named threadID.
+func launch(ctx context.Context, client *Client, threadID string, req LaunchThreadRequest) (*PreparedLaunch, error) {
+	req.ThreadID = threadID
+	prepared, err := client.PrepareLaunch(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	return prepared, client.SendLaunch(ctx, prepared)
+}
+
 func TestClientLaunchThreadPairsAndUsesExistingWorktree(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -201,7 +236,7 @@ func TestClientLaunchThreadPairsAndUsesExistingWorktree(t *testing.T) {
 	pid.Store(int32(os.Getpid()))
 	client := fake.client(t, &pid, &pairCalls)
 
-	res, err := client.LaunchThread(ctx, LaunchThreadRequest{
+	res, err := launch(ctx, client, "thread-42", LaunchThreadRequest{
 		WorktreePath:   worktreeDir,
 		Branch:         "feat/demo",
 		Title:          "PR #42",
@@ -209,7 +244,6 @@ func TestClientLaunchThreadPairsAndUsesExistingWorktree(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "env-1", res.EnvironmentID)
-	assert.Equal(t, "thread-42", res.ThreadID)
 	assert.Equal(t, "proj-1", res.ProjectID)
 	assert.Equal(t, int32(1), pairCalls.Load())
 
@@ -222,12 +256,13 @@ func TestClientLaunchThreadPairsAndUsesExistingWorktree(t *testing.T) {
 	assert.Equal(t, worktreeDir, strategy["worktreePath"])
 	assert.Equal(t, "feat/demo", strategy["branch"])
 	assert.Equal(t, "approval-required", launched["runtimeMode"], "the project's T3 runtime mode wins over the global one")
+	assert.Equal(t, "thread-42", launched["threadId"], "T3 Code starts the thread Forge named")
 	initialMsg, ok := launched["initialMessage"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, "    indented code\nkeep trailing space ", initialMsg["text"])
 
 	// A second launch reuses the persisted cookie without pairing again.
-	_, err = client.LaunchThread(ctx, LaunchThreadRequest{WorktreePath: worktreeDir, Title: "Blank launch"})
+	_, err = launch(ctx, client, "thread-43", LaunchThreadRequest{WorktreePath: worktreeDir, Title: "Blank launch"})
 	require.NoError(t, err)
 	assert.Equal(t, int32(1), pairCalls.Load())
 	launches = fake.calls("orchestration.launchThread")
@@ -301,7 +336,7 @@ func TestLaunchThreadMatchesProjectOnTheSameGitHost(t *testing.T) {
 	pid.Store(100)
 	client := fake.client(t, &pid, &pairCalls)
 
-	res, err := client.LaunchThread(ctx, LaunchThreadRequest{WorktreePath: worktreeDir, RepoOwner: "acme", RepoName: "widgets"})
+	res, err := launch(ctx, client, "thread-1", LaunchThreadRequest{WorktreePath: worktreeDir, RepoOwner: "acme", RepoName: "widgets"})
 	require.NoError(t, err)
 	assert.Equal(t, "same-host", res.ProjectID)
 
@@ -312,7 +347,7 @@ func TestLaunchThreadMatchesProjectOnTheSameGitHost(t *testing.T) {
 	fake.projects = fake.projects[:1]
 	fake.projects[0]["workspaceRoot"] = filepath.Dir(worktreeDir)
 	fake.mu.Unlock()
-	res, err = client.LaunchThread(ctx, LaunchThreadRequest{WorktreePath: worktreeDir, RepoOwner: "acme", RepoName: "widgets"})
+	res, err = launch(ctx, client, "thread-2", LaunchThreadRequest{WorktreePath: worktreeDir, RepoOwner: "acme", RepoName: "widgets"})
 	require.NoError(t, err)
 	assert.NotEqual(t, "other-host", res.ProjectID)
 	fake.mu.Lock()
@@ -382,4 +417,90 @@ func TestServerAbsentReadsTheRuntimeFile(t *testing.T) {
 	runtimeFile := filepath.Join(home, "userdata", "server-runtime.json")
 	require.NoError(t, os.WriteFile(runtimeFile, []byte(`{"pid":`+strconv.Itoa(os.Getpid())+`}`), 0o600))
 	assert.False(t, client.ServerAbsent(), "a live process with malformed metadata may still run the agent")
+}
+
+func TestLaunchUsesTheModelT3CodeWouldPick(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	worktreeDir := t.TempDir()
+	project := map[string]any{
+		"id": "proj-1", "title": "demo", "workspaceRoot": worktreeDir,
+		"defaultModelSelection": map[string]any{"instanceId": "legacy", "model": "legacy-model"},
+	}
+	model := func(name string) map[string]any { return map[string]any{"instanceId": "codex", "model": name} }
+	for name, tc := range map[string]struct {
+		settings map[string]any
+		want     string
+	}{
+		"project setting": {map[string]any{
+			"defaultRuntimeMode":       "full-access",
+			"defaultModelSelection":    model("global"),
+			"projectSettingsOverrides": map[string]any{"proj-1": map[string]any{"defaultModelSelection": model("project")}},
+		}, "project"},
+		"user default": {map[string]any{
+			"defaultRuntimeMode": "full-access", "defaultModelSelection": model("global"), "fallbackModelSelection": model("fallback"),
+		}, "global"},
+		"fallback model": {map[string]any{"defaultRuntimeMode": "full-access", "fallbackModelSelection": model("fallback")}, "fallback"},
+		"legacy project": {map[string]any{"defaultRuntimeMode": "full-access"}, "legacy-model"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fake := newFakeT3(t)
+			fake.projects = []map[string]any{project}
+			fake.settings = tc.settings
+			var pid, pairCalls atomic.Int32
+			pid.Store(100)
+			_, err := launch(ctx, fake.client(t, &pid, &pairCalls), "thread-1", LaunchThreadRequest{WorktreePath: worktreeDir})
+			require.NoError(t, err)
+			launches := fake.calls("orchestration.launchThread")
+			require.Len(t, launches, 1)
+			selection, _ := launches[0]["modelSelection"].(map[string]any)
+			assert.Equal(t, tc.want, selection["model"])
+		})
+	}
+}
+
+func TestSendLaunchOutcomes(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	worktreeDir := t.TempDir()
+	setup := func(t *testing.T) (*fakeT3, *Client) {
+		t.Helper()
+		fake := newFakeT3(t)
+		fake.projects = []map[string]any{{
+			"id": "proj-1", "title": "demo", "workspaceRoot": worktreeDir,
+			"defaultModelSelection": map[string]any{"instanceId": "codex", "model": "m"},
+		}}
+		var pid, pairCalls atomic.Int32
+		pid.Store(100)
+		return fake, fake.client(t, &pid, &pairCalls)
+	}
+
+	t.Run("lost reply then replay", func(t *testing.T) {
+		t.Parallel()
+		fake, client := setup(t)
+		fake.firstLaunch.Store("drop")
+		_, err := launch(ctx, client, "thread-1", LaunchThreadRequest{WorktreePath: worktreeDir})
+		require.NoError(t, err)
+		launches := fake.calls("orchestration.launchThread")
+		require.Len(t, launches, 2)
+		assert.Equal(t, launches[0]["commandId"], launches[1]["commandId"], "the resend replays the same command")
+	})
+
+	t.Run("answered failure is not resent", func(t *testing.T) {
+		t.Parallel()
+		fake, client := setup(t)
+		fake.firstLaunch.Store("fail")
+		_, err := launch(ctx, client, "thread-1", LaunchThreadRequest{WorktreePath: worktreeDir})
+		require.ErrorIs(t, err, ErrLaunchFailed)
+		assert.Len(t, fake.calls("orchestration.launchThread"), 1)
+	})
+
+	t.Run("another thread id", func(t *testing.T) {
+		t.Parallel()
+		fake, client := setup(t)
+		fake.echoThread.Store("thread-other")
+		_, err := launch(ctx, client, "thread-1", LaunchThreadRequest{WorktreePath: worktreeDir})
+		require.ErrorContains(t, err, "thread-other")
+	})
 }

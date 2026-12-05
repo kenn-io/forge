@@ -631,11 +631,11 @@ func CheckCrossOrigin(w http.ResponseWriter, r *http.Request, trustReverseProxy 
 	return true
 }
 
-// CheckWebSocketOrigin applies CheckCrossOrigin to a browser WebSocket
-// handshake. A handshake is a GET, which the mutation policy otherwise lets
-// through, but it opens a channel that can mutate. Returns false after writing
-// the rejection.
-func CheckWebSocketOrigin(w http.ResponseWriter, r *http.Request, trustReverseProxy bool) bool {
+// CheckOriginForAnyMethod applies CheckCrossOrigin's policy to a request of
+// any method, including GETs and WebSocket handshakes the mutation policy
+// lets through, for routes that answer with credentials another site must not
+// read. Returns false after writing the rejection.
+func CheckOriginForAnyMethod(w http.ResponseWriter, r *http.Request, trustReverseProxy bool) bool {
 	handshake := r.Clone(r.Context())
 	handshake.Method = http.MethodPost
 	return CheckCrossOrigin(w, handshake, trustReverseProxy)

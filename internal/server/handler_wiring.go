@@ -148,8 +148,8 @@ func (s *Server) wireHandlers() {
 		RoborevRepositories: &s.roborevRepositories,
 	}
 	s.t3codeapi = t3codeapi.NewHandlers(s.t3Code, s.basePath)
-	s.t3codeapi.CheckWebSocketOrigin = func(w http.ResponseWriter, r *http.Request) bool {
-		return streamapi.CheckWebSocketOrigin(w, r, s.hostOpts.Load().TrustReverseProxy)
+	s.t3codeapi.CheckOrigin = func(w http.ResponseWriter, r *http.Request) bool {
+		return streamapi.CheckOriginForAnyMethod(w, r, s.hostOpts.Load().TrustReverseProxy)
 	}
 	s.routepolicy = &routepolicy.Handlers{
 		Db: s.db,

@@ -935,6 +935,20 @@ func (s *Handler) t3CLI() string {
 
 // checkT3CodeThreadSettled asks T3 Code's CLI, bin, whether thread is settled.
 func checkT3CodeThreadSettled(ctx context.Context, bin, thread string) (bool, error) {
+	state, err := readT3CodeThreadState(ctx, bin, thread)
+	return state.Settled, err
+}
+
+// errT3CodeThreadMissing reports that T3 Code has no thread with the id.
+var errT3CodeThreadMissing = errors.New("T3 Code has no such thread")
+
+// t3CodeThreadState is what `t3 thread show` reports about a thread.
+type t3CodeThreadState struct {
+	Settled bool `json:"settled"`
+}
+
+// readT3CodeThreadState asks T3 Code's CLI, bin, for thread's state.
+func readT3CodeThreadState(ctx context.Context, bin, thread string) (t3CodeThreadState, error) {
 	checkCtx, cancel := context.WithTimeout(ctx, t3CodeThreadCheckTimeout)
 	defer cancel()
 	cmd := procutil.CommandContext(checkCtx, bin, "thread", "show", "--json", "--messages", "0", "--", thread)
@@ -942,24 +956,26 @@ func checkT3CodeThreadSettled(ctx context.Context, bin, thread string) (bool, er
 	output, err := cmd.Output()
 	if err != nil {
 		if errors.Is(checkCtx.Err(), context.DeadlineExceeded) {
-			return false, context.DeadlineExceeded
+			return t3CodeThreadState{}, context.DeadlineExceeded
 		}
 		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 			if message := strings.TrimSpace(string(exitErr.Stderr)); message != "" {
-				return false, &t3ThreadCheckError{stderr: message, err: err}
+				// T3 Code v0.1.13 answers an unknown thread this way.
+				if strings.Contains(message, "is no longer available") {
+					err = fmt.Errorf("%w: %w", errT3CodeThreadMissing, err)
+				}
+				return t3CodeThreadState{}, &t3ThreadCheckError{stderr: message, err: err}
 			}
 		}
-		return false, err
+		return t3CodeThreadState{}, err
 	}
 	var reply struct {
-		Thread struct {
-			Settled bool `json:"settled"`
-		} `json:"thread"`
+		Thread t3CodeThreadState `json:"thread"`
 	}
 	if err := json.Unmarshal(output, &reply); err != nil {
-		return false, fmt.Errorf("decode t3 thread show: %w", err)
+		return t3CodeThreadState{}, fmt.Errorf("decode t3 thread show: %w", err)
 	}
-	return reply.Thread.Settled, nil
+	return reply.Thread, nil
 }
 
 // sendToT3CodeThread gives a prompt to a T3 Code thread through T3 Code's CLI,

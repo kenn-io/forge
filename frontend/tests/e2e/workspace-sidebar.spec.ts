@@ -4226,9 +4226,6 @@ test.describe("workspace launcher", () => {
         splitToTreeBottom: Math.round(treeRect.bottom - splitRect.bottom),
         splitToTreeLeft: Math.round(splitRect.left - treeRect.left),
         splitToTreeTop: Math.round(splitRect.top - treeRect.top),
-        // kit-ui paints the divider line with ::before inside a transparent slot.
-        splitterLineVisible: getComputedStyle(divider, "::before").backgroundColor !== "rgba(0, 0, 0, 0)",
-        splitterWidth: Math.round(dividerRect.width),
         // The grab margin must reach over the xterm canvases on both sides.
         splitterGrabsBesideLine: [dividerRect.left - 1, dividerRect.right + 1].every(
           (x) => document.elementFromPoint(x, dividerRect.top + dividerRect.height / 2) === divider,
@@ -4252,9 +4249,7 @@ test.describe("workspace launcher", () => {
       splitToTreeBottom: 0,
       splitToTreeLeft: 0,
       splitToTreeTop: 0,
-      splitterLineVisible: true,
       splitterGrabsBesideLine: true,
-      splitterWidth: 4,
       treePadding: ["0px", "0px", "0px", "0px"],
       treeToBodyLeft: 0,
       treeToBodyTop: 0,

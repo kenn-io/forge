@@ -533,6 +533,7 @@ const config = {
       "@lucide/svelte/icons/inbox",
       "@lucide/svelte/icons/info",
       "@lucide/svelte/icons/keyboard",
+      "@lucide/svelte/icons/laptop",
       "@lucide/svelte/icons/layers",
       "@lucide/svelte/icons/layers-2",
       "@lucide/svelte/icons/layout-panel-left",

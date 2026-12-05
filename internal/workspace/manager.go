@@ -1540,7 +1540,7 @@ func (m *Manager) SetupWithOptions(
 		remote = gitSetupDir.remote
 	}
 	nextStage("finalize")
-	if err := m.configureExecutionWorktree(ctx, ws.WorktreePath, remote); err != nil {
+	if err := m.configureExecutionWorktree(ctx, ws.WorktreePath, remote, ws.ProjectID != ""); err != nil {
 		return m.failSetup(ctx, ws.ID, workspaceSetupStageWorktree, err)
 	}
 	if ws.ItemType == db.WorkspaceItemTypePullRequest && ws.MRHeadRepo != nil {
@@ -2620,7 +2620,7 @@ func ValidateWorktreeBasePath(
 	if strings.TrimSpace(insideWorkTree) != "true" {
 		return WorktreeBase{}, fmt.Errorf("path is not a git worktree: %s", abs)
 	}
-	if err := validateNoExecutableLocalGitConfig(ctx, abs, ""); err != nil {
+	if err := validateNoExecutableLocalGitConfig(ctx, abs, "", false); err != nil {
 		return WorktreeBase{}, err
 	}
 	remote, err := resolveWorktreeBaseRemote(
@@ -2673,12 +2673,15 @@ func workspaceRepoIdentity(
 	}, nil
 }
 
-func validateNoExecutableLocalGitConfig(ctx context.Context, dir, managedHelper string) error {
+func validateNoExecutableLocalGitConfig(ctx context.Context, dir, managedHelper string, allowCredentialHelpers bool) error {
 	keys, err := localGitConfigKeys(ctx, dir)
 	if err != nil {
 		return fmt.Errorf("inspect executable local git config: %w", err)
 	}
 	for _, key := range keys {
+		if allowCredentialHelpers && strings.HasPrefix(strings.ToLower(key), "credential.") && strings.HasSuffix(strings.ToLower(key), ".helper") {
+			continue
+		}
 		if strings.EqualFold(key, "credential.helper") && managedHelper != "" {
 			out, err := procutil.Output(ctx, workspaceGitCommand(ctx, dir, "config", "--local", "--get-all", key), "git subprocess capacity")
 			if err != nil {

@@ -2896,7 +2896,7 @@ func (s *Handler) launchWorkspaceRuntimeService(
 		return localruntime.SessionInfo{}, httpapi.BadRequest(httpapi.CodeBadRequest, fmt.Sprintf("target %q not available: %s", targetKey, reason), nil)
 	}
 	if found && target.Kind.IsAgent() {
-		if err := s.workspaces.ValidateExecutionIdentity(ctx, summary.WorktreePath); err != nil {
+		if err := s.workspaces.ValidateExecutionIdentity(ctx, summary.ID, summary.WorktreePath); err != nil {
 			return localruntime.SessionInfo{}, httpapi.Validation("identity", err.Error())
 		}
 		if err := s.workspaces.PrepareAgentLaunchContext(

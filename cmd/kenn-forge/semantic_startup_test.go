@@ -82,7 +82,10 @@ func TestSemanticStartup(t *testing.T) {
 
 		named.ResetInputs()
 		recipe = named.Embedder("new-model")
-		require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{URL: recipe.BaseURL, Model: recipe.Model, Dimensions: recipe.Dims, Apps: []string{"kenn-forge"}}))
+		current, listed, err := embedlocal.ServerFor(sharedServerApp)
+		require.NoError(t, err)
+		require.True(t, listed)
+		require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{URL: recipe.BaseURL, Model: recipe.Model, Dimensions: recipe.Dims, Apps: []string{"kenn-forge"}, Revision: current.Revision}))
 		indexer, err = openSemanticSearch(t.Context(), &config.Config{DataDir: dataDir, SyncInterval: "1h"}, database, localEmbeddingDeps{})
 		require.NoError(t, err)
 		require.NoError(t, indexer.Refresh(t.Context()))

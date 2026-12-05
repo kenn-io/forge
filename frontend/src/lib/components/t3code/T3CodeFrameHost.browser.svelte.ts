@@ -438,6 +438,13 @@ describe("T3CodeFrameHost in a terminal split", () => {
     } finally {
       pane.remove();
     }
+
+    // A source removed mid-drag sends no dragend here; the next pointer
+    // move after the drag still frees the chat.
+    document.body.dispatchEvent(new DragEvent("dragstart", { bubbles: true }));
+    await vi.waitFor(() => expect(getComputedStyle(frame).pointerEvents).toBe("none"), WAIT);
+    document.body.dispatchEvent(new PointerEvent("pointermove", { bubbles: true }));
+    await vi.waitFor(() => expect(getComputedStyle(frame).pointerEvents).not.toBe("none"), WAIT);
   });
 
   it("opens Forge's palette from inside the chat", async () => {

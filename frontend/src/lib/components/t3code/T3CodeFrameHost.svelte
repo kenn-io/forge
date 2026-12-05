@@ -263,12 +263,15 @@
 <!-- A drag that starts in Forge, such as a session or tab, goes to the pane's
      drop zones under the chat. A file dragged in from outside starts no drag
      here, so it still reaches the chat. The end is heard in the capture
-     phase, because a pane's drop handler stops the drop there. -->
+     phase, because a pane's drop handler stops the drop there. A source
+     removed mid-drag never sends dragend here, but the browser sends no
+     pointer events during a drag, so the next one means it is over. -->
 <svelte:document
   onfocusin={dropFocusTakenElsewhere}
   ondragstart={() => (forgeDragging = true)}
   ondragendcapture={() => (forgeDragging = false)}
   ondropcapture={() => (forgeDragging = false)}
+  onpointermovecapture={() => (forgeDragging = false)}
 />
 
 {#if sessions.length > 0}

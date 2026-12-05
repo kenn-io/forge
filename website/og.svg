@@ -1,0 +1,141 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630" role="img" aria-label="Kenn Forge: your code forge at the speed of local. Synced PRs, issues, diffs, and agent workspaces.">
+  <defs>
+    <linearGradient id="heat-line" x1="0" y1="0" x2="1200" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f3a13c" stop-opacity="0" />
+      <stop offset="22%" stop-color="#e8663e" stop-opacity="0.85" />
+      <stop offset="50%" stop-color="#f3a13c" stop-opacity="1" />
+      <stop offset="62%" stop-color="#ffc878" stop-opacity="1" />
+      <stop offset="78%" stop-color="#f3a13c" stop-opacity="0.7" />
+      <stop offset="100%" stop-color="#f3a13c" stop-opacity="0" />
+    </linearGradient>
+
+    <radialGradient id="top-ember" cx="600" cy="135" r="560" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f3a13c" stop-opacity="0.16" />
+      <stop offset="50%" stop-color="#f3a13c" stop-opacity="0.05" />
+      <stop offset="100%" stop-color="#f3a13c" stop-opacity="0" />
+    </radialGradient>
+
+    <radialGradient id="mark-glow" cx="600" cy="138" r="124" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f3a13c" stop-opacity="0.28" />
+      <stop offset="55%" stop-color="#f3a13c" stop-opacity="0.08" />
+      <stop offset="100%" stop-color="#f3a13c" stop-opacity="0" />
+    </radialGradient>
+
+    <radialGradient id="bottom-ember" cx="600" cy="630" r="540" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f3a13c" stop-opacity="0.08" />
+      <stop offset="100%" stop-color="#f3a13c" stop-opacity="0" />
+    </radialGradient>
+
+    <radialGradient id="grid-fade" cx="600" cy="240" r="740" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.85" />
+      <stop offset="62%" stop-color="#ffffff" stop-opacity="0.38" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+    </radialGradient>
+
+    <mask id="grid-mask">
+      <rect width="1200" height="630" fill="url(#grid-fade)" />
+    </mask>
+
+    <pattern id="forge-grid" width="56" height="56" x="40" y="0" patternUnits="userSpaceOnUse">
+      <path d="M 0 0 V 56" fill="none" stroke="#292219" stroke-width="1" />
+    </pattern>
+
+    <linearGradient id="divider-line" x1="510" y1="0" x2="690" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f3a13c" stop-opacity="0" />
+      <stop offset="50%" stop-color="#f3a13c" stop-opacity="0.65" />
+      <stop offset="100%" stop-color="#f3a13c" stop-opacity="0" />
+    </linearGradient>
+  </defs>
+
+  <!-- Base canvas -->
+  <rect width="1200" height="630" fill="#0d0c0a" />
+
+  <!-- Subtle vertical forge grid and ambient ember glows -->
+  <rect width="1200" height="630" fill="url(#forge-grid)" mask="url(#grid-mask)" />
+  <rect width="1200" height="630" fill="url(#top-ember)" />
+  <rect width="1200" height="630" fill="url(#bottom-ember)" />
+
+  <!-- Signature top heat line -->
+  <rect x="0" y="0" width="1200" height="4" fill="url(#heat-line)" />
+
+  <!-- Central 630x630 safe area (x = 285..915) -->
+  <g>
+    <!-- Soft ember halo behind the logo mark -->
+    <circle cx="600" cy="138" r="124" fill="url(#mark-glow)" />
+
+    <!-- Canonical Kenn Forge mark (120x120 centered at x=600, y=138) -->
+    <g transform="translate(540 78) scale(0.234375)">
+      <rect width="512" height="512" rx="104" fill="#20272d" />
+      <rect x="4" y="4" width="504" height="504" rx="100" fill="none" stroke="#f3a13c" stroke-opacity="0.24" stroke-width="8" />
+      <g transform="translate(256 256) scale(1.153) translate(-256 -256)">
+        <path d="M186 120c-42 0-44 32-44 63v34c0 23-20 35-42 39 22 4 42 16 42 39v34c0 31 2 63 44 63" fill="none" stroke="#f7fbff" stroke-width="34" stroke-linecap="round" stroke-linejoin="round" />
+        <path d="M326 120c42 0 44 32 44 63v34c0 23 20 35 42 39-22 4-42 16-42 39v34c0 31 2 63-44 63" fill="none" stroke="#f7fbff" stroke-width="34" stroke-linecap="round" stroke-linejoin="round" />
+        <path d="M220 192h72" stroke="#4cc46c" stroke-linecap="round" stroke-width="24" />
+        <path d="M220 256h72" stroke="#f3b13f" stroke-linecap="round" stroke-width="24" />
+        <path d="M220 320h72" stroke="#e34b3f" stroke-linecap="round" stroke-width="24" />
+      </g>
+    </g>
+
+    <!-- Wordmark -->
+    <text
+      x="600"
+      y="276"
+      text-anchor="middle"
+      fill="#ece7df"
+      font-family="'MesloLGS NF', 'MesloLGS Nerd Font', ui-monospace, 'SF Mono', Menlo, Consolas, monospace"
+      font-size="68"
+      font-weight="700"
+      letter-spacing="-1.5"
+    >Kenn Forge</text>
+
+    <!-- Subtle ember hairline divider -->
+    <rect x="510" y="310" width="180" height="2" rx="1" fill="url(#divider-line)" />
+
+    <!-- Two-line headline -->
+    <text
+      x="600"
+      y="362"
+      text-anchor="middle"
+      fill="#ece7df"
+      font-family="'MesloLGS NF', 'MesloLGS Nerd Font', ui-monospace, 'SF Mono', Menlo, Consolas, monospace"
+      font-size="32"
+      font-weight="700"
+      letter-spacing="-0.6"
+    >Your code forge,</text>
+    <text
+      x="600"
+      y="404"
+      text-anchor="middle"
+      font-family="'MesloLGS NF', 'MesloLGS Nerd Font', ui-monospace, 'SF Mono', Menlo, Consolas, monospace"
+      font-size="32"
+      font-weight="700"
+      letter-spacing="-0.6"
+    ><tspan fill="#f3a13c">at the speed of local</tspan><tspan fill="#ece7df">.</tspan></text>
+
+    <!-- Supporting subtitle -->
+    <text
+      x="600"
+      y="448"
+      text-anchor="middle"
+      fill="#a89e91"
+      font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif"
+      font-size="21"
+      font-weight="500"
+    >Synced PRs, issues, diffs, and agent workspaces</text>
+
+    <!-- Domain pill -->
+    <g>
+      <rect x="480" y="486" width="240" height="44" rx="22" fill="#15120e" stroke="#3d3020" stroke-width="1.5" />
+      <text
+        x="600"
+        y="515"
+        text-anchor="middle"
+        fill="#a89e91"
+        font-family="'MesloLGS NF', 'MesloLGS Nerd Font', ui-monospace, 'SF Mono', Menlo, Consolas, monospace"
+        font-size="20"
+        font-weight="700"
+        letter-spacing="0.4"
+      >forge.kenn.io</text>
+    </g>
+  </g>
+</svg>

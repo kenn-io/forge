@@ -36,8 +36,13 @@ const (
 type Handlers struct {
 	Client   *t3code.Client
 	BasePath string
+	// CheckWebSocketOrigin rejects a cross-origin browser handshake and
+	// returns false after writing the response. The proxy hands the
+	// connection Forge's own T3 Code session, so another site must not open
+	// it.
+	CheckWebSocketOrigin func(http.ResponseWriter, *http.Request) bool
 
-	transport *http.Transport
+	transport http.RoundTripper
 	wsClient  *http.Client
 }
 
@@ -50,7 +55,7 @@ func NewHandlers(client *t3code.Client, basePath string) *Handlers {
 	return &Handlers{
 		Client:    client,
 		BasePath:  basePath,
-		transport: baseTransport,
+		transport: tracing.HTTPTransport(baseTransport),
 		wsClient: &http.Client{
 			Transport: &http.Transport{
 				Proxy: nil,
@@ -164,13 +169,23 @@ func (h *Handlers) serveHTTPRequest(w http.ResponseWriter, r *http.Request) {
 	defer resp.Body.Close()
 
 	contentType := strings.ToLower(resp.Header.Get("Content-Type"))
-	isHTML := strings.Contains(contentType, "text/html")
-	isCSS := strings.Contains(contentType, "text/css")
+	hasBody := r.Method != http.MethodHead &&
+		resp.StatusCode != http.StatusNotModified && resp.StatusCode != http.StatusNoContent
+	// T3 Code marks its app shell as unframeable. Only that document gets the
+	// embed script and Forge's framing policy; previews and downloads keep
+	// T3's own sandbox policy.
+	isAppShell := hasBody && strings.Contains(contentType, "text/html") &&
+		strings.TrimSpace(resp.Header.Get("Content-Security-Policy")) == t3AppShellFramePolicy
+	isCSS := hasBody && strings.Contains(contentType, "text/css")
+	rewriting := isAppShell || isCSS
 
-	copyUpstreamHeaders(w.Header(), resp.Header, isHTML || isCSS)
-	applyEmbedFrameHeaders(w.Header())
+	copyUpstreamHeaders(w.Header(), resp.Header, rewriting, isAppShell)
+	rewriteLocation(w.Header(), resp.Request.URL, h.effectiveProxyBase())
+	if isAppShell {
+		applyEmbedFrameHeaders(w.Header())
+	}
 
-	if isHTML || isCSS {
+	if rewriting {
 		body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxRewrittenBodyBytes+1))
 		if readErr != nil {
 			http.Error(w, "failed to read T3 Code response", http.StatusBadGateway)
@@ -181,7 +196,7 @@ func (h *Handlers) serveHTTPRequest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		proxyBase := h.effectiveProxyBase()
-		if isHTML {
+		if isAppShell {
 			body = rewriteHTML(body, proxyBase)
 		} else {
 			body = rewriteCSS(body, proxyBase)
@@ -206,6 +221,9 @@ func (h *Handlers) doUpstreamHTTP(r *http.Request, session *t3code.Session) (*ht
 		return nil, fmt.Errorf("invalid T3 Code origin: %w", err)
 	}
 	upstreamURL.Path = stripProxyPrefix(r.URL.Path)
+	if r.URL.RawPath != "" {
+		upstreamURL.RawPath = stripProxyPrefix(r.URL.RawPath)
+	}
 	upstreamURL.RawQuery = r.URL.RawQuery
 
 	req, err := http.NewRequestWithContext(r.Context(), r.Method, upstreamURL.String(), r.Body)
@@ -228,11 +246,16 @@ func (h *Handlers) doUpstreamHTTP(r *http.Request, session *t3code.Session) (*ht
 		}
 	}
 
-	rt := tracing.HTTPTransport(h.transport)
-	return rt.RoundTrip(req)
+	return h.transport.RoundTrip(req)
 }
 
 func (h *Handlers) serveWebSocket(w http.ResponseWriter, r *http.Request) {
+	if h.CheckWebSocketOrigin == nil || !h.CheckWebSocketOrigin(w, r) {
+		if h.CheckWebSocketOrigin == nil {
+			http.Error(w, "T3 Code proxy is not configured", http.StatusServiceUnavailable)
+		}
+		return
+	}
 	session, err := h.Client.EnsureSession(r.Context(), false)
 	if err != nil {
 		writeProxyError(w, err)
@@ -261,9 +284,9 @@ func (h *Handlers) serveWebSocket(w http.ResponseWriter, r *http.Request) {
 	defer func() { _ = upstreamConn.CloseNow() }()
 	upstreamConn.SetReadLimit(wsReadLimit)
 
-	// Forge's host/origin middleware already validated the browser request
-	// before routing here; skip coder/websocket's strict Origin==Host check so
-	// dev proxies (e.g. Vite changeOrigin) and reverse proxies succeed.
+	// CheckWebSocketOrigin already compared the browser Origin with Forge's
+	// public authority, including trusted reverse proxies and Vite's
+	// same-origin dev proxy. coder/websocket compares only the raw Host.
 	acceptOpts := &websocket.AcceptOptions{
 		InsecureSkipVerify: true,
 		CompressionMode:    websocket.CompressionContextTakeover,
@@ -300,6 +323,9 @@ func (h *Handlers) dialUpstreamWS(
 		return nil, nil, fmt.Errorf("unsupported scheme %q", u.Scheme)
 	}
 	u.Path = stripProxyPrefix(r.URL.Path)
+	if r.URL.RawPath != "" {
+		u.RawPath = stripProxyPrefix(r.URL.RawPath)
+	}
 	u.RawQuery = r.URL.RawQuery
 
 	headers := http.Header{}
@@ -356,10 +382,12 @@ func copyRequestHeaders(dst, src http.Header) {
 		if _, skip := hopByHopHeaders[canon]; skip {
 			continue
 		}
-		// Never leak Forge credentials, cookies, or forwarding headers to T3 Code.
-		switch canon {
-		case "Cookie", "Authorization", "Host", "Origin", "Referer",
-			"X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "Forwarded":
+		// Never leak Forge credentials, cookies, identity, or forwarding
+		// headers to T3 Code.
+		switch {
+		case canon == "Cookie", canon == "Authorization", canon == "Host", canon == "Origin",
+			canon == "Referer", canon == "Forwarded",
+			strings.HasPrefix(canon, "X-Forwarded-"), strings.HasPrefix(canon, "Tailscale-"):
 			continue
 		}
 		for _, v := range vals {
@@ -368,15 +396,22 @@ func copyRequestHeaders(dst, src http.Header) {
 	}
 }
 
-func copyUpstreamHeaders(dst, src http.Header, rewritingBody bool) {
+// t3AppShellFramePolicy is the policy T3 Code serves its app shell with.
+const t3AppShellFramePolicy = "frame-ancestors 'none'"
+
+func copyUpstreamHeaders(dst, src http.Header, rewritingBody, appShell bool) {
 	for k, vals := range src {
 		canon := http.CanonicalHeaderKey(k)
 		if _, skip := hopByHopHeaders[canon]; skip {
 			continue
 		}
 		switch canon {
-		case "Set-Cookie", "X-Frame-Options", "Content-Security-Policy":
+		case "Set-Cookie":
 			continue
+		case "X-Frame-Options", "Content-Security-Policy":
+			if appShell {
+				continue
+			}
 		case "Content-Length", "Content-Encoding":
 			if rewritingBody {
 				continue
@@ -386,6 +421,32 @@ func copyUpstreamHeaders(dst, src http.Header, rewritingBody bool) {
 			dst.Add(canon, v)
 		}
 	}
+}
+
+// rewriteLocation keeps redirects inside the proxy. T3 Code redirects to a
+// root-relative path or to its own origin.
+func rewriteLocation(h http.Header, upstream *url.URL, proxyBase string) {
+	location := h.Get("Location")
+	if location == "" || upstream == nil {
+		return
+	}
+	target, err := url.Parse(location)
+	if err != nil {
+		return
+	}
+	if target.IsAbs() {
+		if target.Scheme != upstream.Scheme || target.Host != upstream.Host {
+			return
+		}
+	} else if !strings.HasPrefix(target.Path, "/") || strings.HasPrefix(location, "//") {
+		return
+	}
+	rewritten := url.URL{
+		Path:     strings.TrimRight(proxyBase, "/") + target.Path,
+		RawQuery: target.RawQuery,
+		Fragment: target.Fragment,
+	}
+	h.Set("Location", rewritten.String())
 }
 
 func applyEmbedFrameHeaders(h http.Header) {
@@ -592,11 +653,22 @@ const applyTheme = (mode) => {
   } catch {}
 };
 
+// Switch threads inside the loaded app, the way T3 Code's own router does,
+// so opening another thread never reloads T3 Code.
+const navigateTo = (path) => {
+  if (typeof path !== "string" || !path.startsWith("/") || path.startsWith("//")) return;
+  if (window.location.pathname === path) return;
+  const current = (window.history.state && typeof window.history.state === "object") ? window.history.state : {};
+  const nextIndex = typeof current.__TSR_index === "number" ? current.__TSR_index + 1 : 1;
+  window.history.pushState({ ...current, __TSR_index: nextIndex }, "", path);
+};
+
 window.addEventListener("message", (event) => {
-  if (event.origin !== ORIGIN) return;
+  if (event.origin !== ORIGIN || event.source !== window.parent) return;
   const data = event.data;
   if (!data || typeof data !== "object") return;
   if (data.type === "forge:t3-theme") applyTheme(data.mode);
+  if (data.type === "forge:t3-navigate") navigateTo(data.path);
 });
 })();</script>`
 }

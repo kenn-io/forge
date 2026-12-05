@@ -593,6 +593,11 @@ func newServer(
 		bgDeadline:              bgDeadline,
 		workspaceDependentsDone: make(chan struct{}),
 	}
+	// The T3 Code client must exist before wireHandlers and the runtime
+	// manager capture it. Execution workers never serve the embedded chat.
+	if !options.ExecutionWorker && options.WorktreeDir != "" {
+		s.t3Code = t3code.NewClient(filepath.Join(filepath.Dir(options.WorktreeDir), "t3code-session.json"))
+	}
 	s.wireHandlers()
 	s.browserLoginTickets = browserlogin.NewTicketStore(func() time.Time { return s.now() })
 	var contextSources []config.ExternalContextSource
@@ -1155,14 +1160,6 @@ func newServer(
 			}
 		},
 	)
-	var t3SessionPath string
-	if options.WorktreeDir != "" {
-		t3SessionPath = filepath.Join(filepath.Dir(options.WorktreeDir), "t3code-session.json")
-	}
-	s.t3Code = t3code.NewClient(t3SessionPath)
-	if s.t3codeapi != nil {
-		s.t3codeapi.Client = s.t3Code
-	}
 	if s.workspaces != nil {
 		if err := s.workspaces.ApplyTmuxGraphics(context.Background()); err != nil {
 			slog.Warn("apply startup tmux graphics setting", "err", err)
@@ -1253,7 +1250,7 @@ func newServer(
 		s.roborevapi.RegisterRoborevProxyAPI(roborevAPI)
 	}
 	// T3 Code embedded chat proxy
-	if !options.ExecutionWorker && s.t3codeapi != nil {
+	if s.t3Code != nil && s.t3codeapi != nil {
 		t3ProxyAPI := humago.NewWithPrefix(
 			mux, "/api", t3codeapi.ProxyAPIConfig(),
 		)

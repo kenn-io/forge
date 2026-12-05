@@ -4051,6 +4051,20 @@ key = "codex"
 	)
 }
 
+func TestLoadT3CodeAgentRejectsSettingsItWouldIgnore(t *testing.T) {
+	for name, extra := range map[string]string{
+		"command":     `command = ["env", "t3"]`,
+		"T3CODE_HOME": `env = { T3CODE_HOME = "/elsewhere" }`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := writeConfig(t, "\n[[agents]]\nkey = \"t3code\"\nprotocol = \"t3code\"\n"+extra+"\n")
+			_, err := Load(path)
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "takes no "+name)
+		})
+	}
+}
+
 func TestLoadAgentAllowsDisabledMissingCommand(t *testing.T) {
 	path := writeConfig(t, `
 [[agents]]

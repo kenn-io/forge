@@ -8,13 +8,19 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/coder/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/server/streamapi"
 	"go.kenn.io/forge/internal/t3code"
 )
+
+var noRedirects = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
+}}
 
 func TestRewriteHTMLAndCSS(t *testing.T) {
 	t.Parallel()
@@ -22,9 +28,8 @@ func TestRewriteHTMLAndCSS(t *testing.T) {
 	got := string(rewriteHTML([]byte(html), "/api/t3code"))
 	assert.Contains(t, got, `href="/api/t3code/favicon.ico"`)
 	assert.Contains(t, got, `src="/api/t3code/assets/index.js"`)
-	assert.Contains(t, got, `data-forge-t3-embed="1"`)
-	assert.Contains(t, got, `const PREFIX = "/api/t3code";`)
-	assert.Contains(t, got, `[data-slot="sidebar"]`)
+	// The frontend counts a frame as loaded only when this marker is present.
+	assert.Contains(t, got, `<script data-forge-t3-embed="1">`)
 
 	css := `@font-face{src:url(/assets/font.woff2);background:url("/api/t3code/already.png")}`
 	gotCSS := string(rewriteCSS([]byte(css), "/api/t3code"))
@@ -34,8 +39,9 @@ func TestRewriteHTMLAndCSS(t *testing.T) {
 
 func TestProxyHTTPAndWebSocket(t *testing.T) {
 	t.Parallel()
-	var seenCookie string
+	var seenCookie, seenTailscale string
 	var seenForgeCookie bool
+	var wsDials atomic.Int32
 
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -50,7 +56,20 @@ func TestProxyHTTPAndWebSocket(t *testing.T) {
 		case "/api/auth/browser-session":
 			http.SetCookie(w, &http.Cookie{Name: "t3_session", Value: "upstream-tok", Path: "/"})
 			w.WriteHeader(http.StatusOK)
+		case "/preview.html":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+			_, _ = w.Write([]byte(`<html><head></head><body>agent output</body></html>`))
+		case "/old":
+			seenTailscale = r.Header.Get("Tailscale-User-Login")
+			http.Redirect(w, r, "/env-1/thread-9?from=old", http.StatusFound)
 		case "/env-1/thread-9":
+			if r.Header.Get("If-None-Match") == `"v1"` {
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
 			seenCookie = r.Header.Get("Cookie")
 			seenForgeCookie = strings.Contains(seenCookie, "forge_auth")
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -59,6 +78,7 @@ func TestProxyHTTPAndWebSocket(t *testing.T) {
 			http.SetCookie(w, &http.Cookie{Name: "t3_session", Value: "should-be-stripped"})
 			_, _ = w.Write([]byte(`<!doctype html><html><head><script src="/assets/app.js"></script></head><body>ok</body></html>`))
 		case "/ws":
+			wsDials.Add(1)
 			if r.Header.Get("Cookie") != "t3_session=upstream-tok" {
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
 				return
@@ -84,12 +104,15 @@ func TestProxyHTTPAndWebSocket(t *testing.T) {
 		t3code.WithRuntimeStateReader(func(string) (*t3code.RuntimeState, error) {
 			return &t3code.RuntimeState{Version: 1, PID: os.Getpid(), Port: 3774, Origin: upstream.URL}, nil
 		}),
-		t3code.WithPairTokenFunc(func(context.Context, string, *t3code.RuntimeState, []string) (string, error) {
+		t3code.WithPairTokenFunc(func(context.Context, string, *t3code.RuntimeState) (string, error) {
 			return "pair-tok", nil
 		}),
 	)
 
 	proxyHandlers := NewHandlers(client, "/")
+	proxyHandlers.CheckWebSocketOrigin = func(w http.ResponseWriter, r *http.Request) bool {
+		return streamapi.CheckWebSocketOrigin(w, r, false)
+	}
 	proxySrv := httptest.NewServer(proxyHandlers)
 	t.Cleanup(proxySrv.Close)
 
@@ -111,10 +134,51 @@ func TestProxyHTTPAndWebSocket(t *testing.T) {
 	assert.Contains(t, string(body), `src="/api/t3code/assets/app.js"`)
 	assert.Contains(t, string(body), `data-forge-t3-embed="1"`)
 
+	get := func(path string, header http.Header) (int, http.Header, string) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, proxySrv.URL+path, nil)
+		require.NoError(t, err)
+		req.Header = header
+		resp, err := noRedirects.Do(req)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		return resp.StatusCode, resp.Header, string(body)
+	}
+
+	// A preview keeps T3's sandbox policy and gets no embed script.
+	_, preview, previewBody := get("/api/t3code/preview.html", nil)
+	assert.Equal(t, "default-src 'none'; sandbox", preview.Get("Content-Security-Policy"))
+	assert.NotContains(t, previewBody, "data-forge-t3-embed")
+
+	// Redirects stay inside the proxy, and Forge identity headers stay home.
+	redirectStatus, redirect, _ := get("/api/t3code/old", http.Header{"Tailscale-User-Login": []string{"someone@example.com"}})
+	assert.Equal(t, http.StatusFound, redirectStatus)
+	assert.Equal(t, "/api/t3code/env-1/thread-9?from=old", redirect.Get("Location"))
+	assert.Empty(t, seenTailscale)
+
+	// An unchanged app shell has no body to rewrite.
+	notModified, _, notModifiedBody := get("/api/t3code/env-1/thread-9", http.Header{"If-None-Match": []string{`"v1"`}})
+	assert.Equal(t, http.StatusNotModified, notModified)
+	assert.Empty(t, notModifiedBody)
+
 	wsURL := strings.Replace(proxySrv.URL, "http://", "ws://", 1) + "/api/t3code/ws?orchestrationProtocol=2"
-	// Simulate a dev proxy (e.g. Vite changeOrigin) where browser Origin differs from backend Host.
+
+	// Another site cannot open the socket that carries Forge's T3 session.
+	_, crossResp, err := websocket.Dial(t.Context(), wsURL, &websocket.DialOptions{
+		HTTPHeader: http.Header{"Origin": []string{"https://evil.example"}, "Sec-Fetch-Site": []string{"cross-site"}},
+	})
+	require.Error(t, err)
+	require.NotNil(t, crossResp)
+	_ = crossResp.Body.Close()
+	assert.Equal(t, http.StatusForbidden, crossResp.StatusCode)
+	assert.Zero(t, wsDials.Load(), "a rejected handshake never reaches T3 Code")
+
+	// Vite's dev proxy rewrites Host, but the browser reports the request as
+	// same-origin.
 	conn, wsResp, err := websocket.Dial(t.Context(), wsURL, &websocket.DialOptions{
-		HTTPHeader: http.Header{"Origin": []string{"http://localhost:5174"}},
+		HTTPHeader: http.Header{"Origin": []string{"http://localhost:5174"}, "Sec-Fetch-Site": []string{"same-origin"}},
 	})
 	if wsResp != nil && wsResp.Body != nil {
 		_ = wsResp.Body.Close()

@@ -207,9 +207,9 @@ type Options struct {
 	// recoverable so terminal bridges do not report a natural process exit.
 	// Normal shutdown behavior is unchanged unless the caller opts in.
 	DetachSessionsForServerRestart bool
-	// T3CodeAvailable checks whether a local T3 Code server is reachable for
-	// the optional T3CODE_HOME override when refreshing LaunchTargets.
-	T3CodeAvailable func(home string) (bool, string)
+	// T3CodeAvailable reports whether the host's T3 Code server is running,
+	// and why not, when refreshing LaunchTargets.
+	T3CodeAvailable func() (bool, string)
 }
 
 type Manager struct {
@@ -268,7 +268,7 @@ type Manager struct {
 	knownSessionKeys  func(context.Context, string) ([]string, error)
 	worktreeRoots     []string
 	detachForRestart  bool
-	t3CodeAvailable   func(home string) (bool, string)
+	t3CodeAvailable   func() (bool, string)
 	startLocks        map[string]*sync.Mutex
 	handoffLocks      map[string]*sync.Mutex
 	stoppingWS        map[string]int
@@ -557,6 +557,11 @@ func (m *Manager) launch(ctx context.Context, workspaceID, cwd, targetKey string
 		if len(target.Command) == 0 {
 			target.Command = defaultShellCommand()
 		}
+	}
+	if target.Kind == LaunchTargetT3Code {
+		// The workspace API starts T3 Code threads; the manager has no
+		// process to run for them.
+		return SessionInfo{}, fmt.Errorf("target %q runs in T3 Code and launches only in a workspace", targetKey)
 	}
 	if len(target.Command) == 0 || target.Command[0] == "" {
 		return SessionInfo{}, fmt.Errorf(
@@ -1007,13 +1012,8 @@ func (m *Manager) LaunchTargets() []LaunchTarget {
 	m.mu.Unlock()
 	for i := range targets {
 		targets[i] = refreshBuiltinAvailability(targets[i], exec.LookPath)
-		if targets[i].Kind == LaunchTargetT3Code && targets[i].Available && m.t3CodeAvailable != nil {
-			if ok, reason := m.t3CodeAvailable(targets[i].Env["T3CODE_HOME"]); !ok {
-				targets[i].Available = false
-				targets[i].DisabledReason = reason
-			}
-		}
 	}
+	ApplyT3CodeAvailability(targets, m.t3CodeAvailable)
 	return targets
 }
 
@@ -1661,6 +1661,24 @@ func (m *Manager) EndStopping(workspaceID string) {
 		delete(m.stoppingWS, workspaceID)
 	}
 	m.mu.Unlock()
+}
+
+// BeginLaunch admits a launch that runs outside the manager, such as a T3
+// Code thread, so StopWorkspace and WaitLaunches wait for it. It fails while
+// the workspace is stopping. Each successful call needs one EndLaunch.
+func (m *Manager) BeginLaunch(workspaceID string) error {
+	return m.claimInflight(workspaceID)
+}
+
+// EndLaunch releases a launch admitted by BeginLaunch.
+func (m *Manager) EndLaunch(workspaceID string) {
+	m.releaseInflight(workspaceID)
+}
+
+// WaitLaunches waits for every launch admitted before it was called. Callers
+// hold BeginStopping so no new launch is admitted meanwhile.
+func (m *Manager) WaitLaunches(ctx context.Context, workspaceID string) error {
+	return m.waitInflight(ctx, workspaceID)
 }
 
 // claimInflight registers a starting Launch so a

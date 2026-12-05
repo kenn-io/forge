@@ -5,7 +5,6 @@ package t3code
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -22,11 +21,13 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"uuid"
 
 	"github.com/coder/websocket"
 	"go.kenn.io/forge/internal/procutil"
 	"go.kenn.io/forge/internal/tracing"
 	"go.kenn.io/kit/atomicfile"
+	"go.kenn.io/kit/daemon"
 )
 
 const (
@@ -96,11 +97,10 @@ type LaunchThreadRequest struct {
 	WorktreePath   string
 	Branch         string
 	Title          string
+	PlatformHost   string
 	RepoOwner      string
 	RepoName       string
 	InitialMessage string
-	T3CodeHome     string
-	Command        []string
 }
 
 // LaunchThreadResult identifies the launched thread on the host's T3 Code server.
@@ -116,7 +116,7 @@ type Client struct {
 	t3Home      string
 	httpClient  *http.Client
 	readState   func(home string) (*RuntimeState, error)
-	pairToken   func(ctx context.Context, home string, state *RuntimeState, command []string) (string, error)
+	pairToken   func(ctx context.Context, home string, state *RuntimeState) (string, error)
 	pidAliveFn  func(int) bool
 
 	mu      sync.Mutex
@@ -142,7 +142,7 @@ func WithRuntimeStateReader(fn func(home string) (*RuntimeState, error)) Option 
 }
 
 // WithPairTokenFunc overrides running `t3 pair`.
-func WithPairTokenFunc(fn func(ctx context.Context, home string, state *RuntimeState, command []string) (string, error)) Option {
+func WithPairTokenFunc(fn func(ctx context.Context, home string, state *RuntimeState) (string, error)) Option {
 	return func(c *Client) { c.pairToken = fn }
 }
 
@@ -168,7 +168,7 @@ func NewClient(sessionPath string, opts ...Option) *Client {
 				return http.ErrUseLastResponse
 			},
 		},
-		pidAliveFn: pidAlive,
+		pidAliveFn: daemon.ProcessAlive,
 	}
 	c.readState = c.defaultReadRuntimeState
 	c.pairToken = c.defaultMintPairToken
@@ -178,25 +178,26 @@ func NewClient(sessionPath string, opts ...Option) *Client {
 	return c
 }
 
-// CheckAvailable reports whether a local T3 Code server is running for
-// homeOverride (or the default T3CODE_HOME when empty) without making any
-// network calls or launching subprocesses.
-func (c *Client) CheckAvailable(homeOverride string) (bool, string) {
+// CheckAvailable reports whether the host's T3 Code server is running and its
+// t3 CLI can be found, without making network calls or starting processes.
+func (c *Client) CheckAvailable() (bool, string) {
 	if c == nil {
 		return false, "T3 Code integration is not configured"
 	}
-	home := c.EffectiveHome(homeOverride)
-	if _, err := c.readState(home); err != nil {
+	home := c.Home()
+	state, err := c.readState(home)
+	if err != nil {
 		return false, "T3 Code server is not running"
+	}
+	if resolveT3Binary(home, state) == "" {
+		return false, ErrCLIUnavailable.Error()
 	}
 	return true, ""
 }
 
-// EffectiveHome returns the T3 Code data directory for an optional override.
-func (c *Client) EffectiveHome(override string) string {
-	if trimmed := strings.TrimSpace(override); trimmed != "" {
-		return trimmed
-	}
+// Home returns the T3 Code data directory: $T3CODE_HOME, or ~/.t3, the same
+// directory the t3 CLI uses.
+func (c *Client) Home() string {
 	if trimmed := strings.TrimSpace(c.t3Home); trimmed != "" {
 		return trimmed
 	}
@@ -210,33 +211,45 @@ func (c *Client) EffectiveHome(override string) string {
 	return filepath.Join(home, ".t3")
 }
 
-// Available reports whether a running local T3 Code server is reachable.
-func (c *Client) Available(ctx context.Context) bool {
-	state, err := c.readState(c.EffectiveHome(""))
-	if err != nil || state == nil {
-		return false
+// ResolveBinary returns the t3 CLI for the host's T3 Code server, or "" when
+// none is found.
+func (c *Client) ResolveBinary() string {
+	home := c.Home()
+	state, err := c.readState(home)
+	if err != nil {
+		state = nil
 	}
-	desc, err := c.fetchDescriptor(ctx, state.Origin)
-	return err == nil && desc != nil
+	return resolveT3Binary(home, state)
 }
 
-// EnsureSession returns a validated, authenticated session for the local T3 Code
-// server. Concurrent callers serialize through the client mutex so only one
-// pairing occurs when the session is absent or invalidated.
+// EnsureSession returns an authenticated session for the host's T3 Code
+// server. A session cached for the same running server is returned without
+// network calls, so concurrent proxy requests never wait on each other's T3
+// round trips. Callers that see T3 reject the session invalidate it and call
+// again with forceRePair. Pairing and revalidation run under the client lock so
+// only one pairing happens at a time.
 func (c *Client) EnsureSession(ctx context.Context, forceRePair bool) (*Session, error) {
-	return c.ensureSessionForHome(ctx, "", nil, forceRePair)
+	if !forceRePair {
+		c.mu.Lock()
+		if c.session == nil {
+			c.loadPersistedSessionLocked()
+		}
+		cached := cloneSession(c.session)
+		c.mu.Unlock()
+		if cached != nil {
+			if state, err := c.readState(c.Home()); err == nil && state.Origin == cached.Origin && state.PID == cached.PID {
+				return cached, nil
+			}
+		}
+	}
+	return c.revalidateOrPair(ctx, forceRePair)
 }
 
-func (c *Client) ensureSessionForHome(
-	ctx context.Context,
-	homeOverride string,
-	command []string,
-	forceRePair bool,
-) (*Session, error) {
+func (c *Client) revalidateOrPair(ctx context.Context, forceRePair bool) (*Session, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	home := c.EffectiveHome(homeOverride)
+	home := c.Home()
 	state, err := c.readState(home)
 	if err != nil {
 		return nil, err
@@ -246,23 +259,27 @@ func (c *Client) ensureSessionForHome(
 		return nil, err
 	}
 
-	if !forceRePair {
-		if c.session == nil && homeOverride == "" {
-			c.loadPersistedSessionLocked()
+	if c.session == nil {
+		c.loadPersistedSessionLocked()
+	}
+	if s := c.session; !forceRePair && s != nil &&
+		s.Origin == state.Origin &&
+		s.EnvironmentID == desc.EnvironmentID &&
+		s.CookieName != "" && s.CookieValue != "" {
+		valid, err := c.validateSession(ctx, state.Origin, s.CookieHeader())
+		if err != nil {
+			// A failed check says nothing about the cookie, so do not mint a
+			// new T3 session for it.
+			return nil, fmt.Errorf("check T3 Code session: %w", err)
 		}
-		if s := c.session; s != nil &&
-			s.Origin == state.Origin &&
-			s.EnvironmentID == desc.EnvironmentID &&
-			s.CookieName != "" && s.CookieValue != "" {
-			valid, err := c.validateSession(ctx, state.Origin, s.CookieHeader())
-			if err == nil && valid {
-				s.PID = state.PID
-				return cloneSession(s), nil
-			}
+		if valid {
+			s.PID = state.PID
+			c.savePersistedSessionLocked(s)
+			return cloneSession(s), nil
 		}
 	}
 
-	token, err := c.pairToken(ctx, home, state, command)
+	token, err := c.pairToken(ctx, home, state)
 	if err != nil {
 		return nil, err
 	}
@@ -277,10 +294,8 @@ func (c *Client) ensureSessionForHome(
 		CookieValue:   cookieValue,
 		PID:           state.PID,
 	}
-	if homeOverride == "" {
-		c.session = session
-		c.savePersistedSessionLocked(session)
-	}
+	c.session = session
+	c.savePersistedSessionLocked(session)
 	return cloneSession(session), nil
 }
 
@@ -357,10 +372,11 @@ func (c *Client) defaultReadRuntimeState(home string) (*RuntimeState, error) {
 	return &state, nil
 }
 
-// IsLoopbackOrigin reports whether rawURL is an http(s) URL targeting localhost/127.0.0.1/::1.
+// IsLoopbackOrigin reports whether rawURL is a bare http(s) origin on
+// localhost, 127.0.0.1, or ::1.
 func IsLoopbackOrigin(rawURL string) bool {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil {
+	if err != nil || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
 		return false
 	}
 	scheme := strings.ToLower(u.Scheme)
@@ -439,9 +455,8 @@ func (c *Client) defaultMintPairToken(
 	ctx context.Context,
 	home string,
 	state *RuntimeState,
-	command []string,
 ) (string, error) {
-	bin := resolveT3Binary(home, state, command)
+	bin := resolveT3Binary(home, state)
 	if bin == "" {
 		return "", ErrCLIUnavailable
 	}
@@ -452,14 +467,16 @@ func (c *Client) defaultMintPairToken(
 		args = append(args, "--base-dir", home)
 	}
 	cmd := procutil.CommandContext(pairCtx, bin, args...)
-	output, err := cmd.CombinedOutput()
+	// Only stderr goes into the error: stdout carries the pairing token.
+	output, err := cmd.Output()
 	if err != nil {
 		if errors.Is(err, exec.ErrNotFound) {
 			return "", ErrCLIUnavailable
 		}
-		detail := strings.TrimSpace(string(output))
-		if detail != "" {
-			return "", fmt.Errorf("t3 pair failed: %s", detail)
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
+			if detail := strings.TrimSpace(string(exitErr.Stderr)); detail != "" {
+				return "", fmt.Errorf("t3 pair failed: %s", detail)
+			}
 		}
 		return "", fmt.Errorf("t3 pair failed: %w", err)
 	}
@@ -485,12 +502,7 @@ func ParsePairToken(output string) string {
 	return ""
 }
 
-func resolveT3Binary(home string, state *RuntimeState, command []string) string {
-	if len(command) > 0 && strings.TrimSpace(command[0]) != "" {
-		if resolved, err := exec.LookPath(command[0]); err == nil {
-			return resolved
-		}
-	}
+func resolveT3Binary(home string, state *RuntimeState) string {
 	if state != nil {
 		ver := strings.TrimSpace(state.ServerVersion)
 		if ver != "" && safeVersionRE.MatchString(ver) && !strings.Contains(ver, "..") {
@@ -586,7 +598,9 @@ func (c *Client) LaunchThread(ctx context.Context, req LaunchThreadRequest) (*La
 	if worktreePath == "" {
 		return nil, errors.New("worktree path is required to launch a T3 Code thread")
 	}
-	session, err := c.ensureSessionForHome(ctx, req.T3CodeHome, req.Command, false)
+	// Launching is rare, so confirm the session with T3 instead of trusting
+	// the cache.
+	session, err := c.revalidateOrPair(ctx, false)
 	if err != nil {
 		return nil, err
 	}
@@ -601,6 +615,10 @@ func (c *Client) LaunchThread(ctx context.Context, req LaunchThreadRequest) (*La
 			return nil, err
 		}
 	}
+	runtimeMode, err := c.defaultRuntimeMode(ctx, session, project.ID)
+	if err != nil {
+		return nil, err
+	}
 	title := strings.TrimSpace(req.Title)
 	if title == "" {
 		title = filepath.Base(worktreePath)
@@ -613,17 +631,17 @@ func (c *Client) LaunchThread(ctx context.Context, req LaunchThreadRequest) (*La
 		strategy["branch"] = branch
 	}
 	payload := map[string]any{
-		"commandId":         newUUIDv4(),
+		"commandId":         uuid.NewV4().String(),
 		"projectId":         project.ID,
 		"title":             title,
 		"modelSelection":    modelSelection,
-		"runtimeMode":       "full-access",
+		"runtimeMode":       runtimeMode,
 		"interactionMode":   "default",
 		"workspaceStrategy": strategy,
 	}
-	if msg := strings.TrimSpace(req.InitialMessage); msg != "" {
+	if strings.TrimSpace(req.InitialMessage) != "" {
 		payload["initialMessage"] = map[string]any{
-			"text":        msg,
+			"text":        req.InitialMessage,
 			"attachments": []any{},
 		}
 	}
@@ -642,6 +660,58 @@ func (c *Client) LaunchThread(ctx context.Context, req LaunchThreadRequest) (*La
 		ThreadID:      launchResp.ThreadID,
 		ProjectID:     project.ID,
 	}, nil
+}
+
+// ForceStopThread ends the agent working in threadID and keeps the thread's
+// history. A thread with nothing running stays as it is.
+func (c *Client) ForceStopThread(ctx context.Context, threadID string) error {
+	session, err := c.revalidateOrPair(ctx, false)
+	if err != nil {
+		return err
+	}
+	if err := c.callWSRPC(ctx, session, "orchestration.forceStopThread", map[string]any{"threadId": threadID}, nil); err != nil {
+		return fmt.Errorf("stop T3 Code thread: %w", err)
+	}
+	return nil
+}
+
+// SettleThread marks threadID settled in T3 Code, which keeps the thread and
+// its history. T3 refuses to settle a running thread, so stop it first.
+func (c *Client) SettleThread(ctx context.Context, threadID string) error {
+	session, err := c.revalidateOrPair(ctx, false)
+	if err != nil {
+		return err
+	}
+	command := map[string]any{
+		"type":      "thread.settle",
+		"commandId": uuid.NewV4().String(),
+		"threadId":  threadID,
+	}
+	if err := c.callWSRPC(ctx, session, "orchestration.dispatchCommand", command, nil); err != nil {
+		return fmt.Errorf("settle T3 Code thread: %w", err)
+	}
+	return nil
+}
+
+// defaultRuntimeMode returns the runtime mode the user chose in T3 Code for new
+// threads in projectID, so Forge does not grant more access than T3 would.
+func (c *Client) defaultRuntimeMode(ctx context.Context, session *Session, projectID string) (string, error) {
+	var settings struct {
+		DefaultRuntimeMode       string `json:"defaultRuntimeMode"`
+		ProjectSettingsOverrides map[string]struct {
+			DefaultRuntimeMode string `json:"defaultRuntimeMode"`
+		} `json:"projectSettingsOverrides"`
+	}
+	if err := c.callWSRPC(ctx, session, "server.getSettings", map[string]any{}, &settings); err != nil {
+		return "", fmt.Errorf("read T3 Code settings: %w", err)
+	}
+	if mode := strings.TrimSpace(settings.ProjectSettingsOverrides[projectID].DefaultRuntimeMode); mode != "" {
+		return mode, nil
+	}
+	if mode := strings.TrimSpace(settings.DefaultRuntimeMode); mode != "" {
+		return mode, nil
+	}
+	return "", errors.New("T3 Code settings have no default runtime mode")
 }
 
 func (c *Client) listProjects(ctx context.Context, session *Session) ([]t3Project, error) {
@@ -685,45 +755,45 @@ func (c *Client) resolveOrCreateProject(
 		return nil, err
 	}
 	targetReal := canonicalPath(req.WorktreePath)
-	// 1. Exact or containing workspaceRoot match (deepest wins).
-	var best *t3Project
-	bestLen := -1
+	live := make([]*t3Project, 0, len(projects))
 	for i := range projects {
-		if projects[i].DeletedAt != nil {
-			continue
+		if projects[i].DeletedAt == nil {
+			live = append(live, &projects[i])
 		}
-		root := canonicalPath(projects[i].WorkspaceRoot)
-		if root == "" {
-			continue
+	}
+	// 1. A project rooted at this worktree.
+	for _, proj := range live {
+		if root := canonicalPath(proj.WorkspaceRoot); root != "" && root == targetReal {
+			return proj, nil
 		}
-		if pathContains(root, targetReal) && len(root) > bestLen {
-			best = &projects[i]
-			bestLen = len(root)
+	}
+	// 2. A project for the same repository on the same host, so threads for
+	// Forge worktrees appear under the user's repository project instead of
+	// one new project per worktree.
+	targetRemote := normalizeGitRemote(gitOriginURL(ctx, req.WorktreePath))
+	if targetRemote == "" && req.PlatformHost != "" && req.RepoOwner != "" && req.RepoName != "" {
+		targetRemote = strings.ToLower(req.PlatformHost + "/" + req.RepoOwner + "/" + req.RepoName)
+	}
+	if targetRemote != "" {
+		for _, proj := range live {
+			if projectMatchesRemote(ctx, proj, targetRemote) {
+				return proj, nil
+			}
+		}
+	}
+	// 3. The deepest project whose root contains this worktree.
+	var best *t3Project
+	for _, proj := range live {
+		root := canonicalPath(proj.WorkspaceRoot)
+		if root != "" && pathContains(root, targetReal) && (best == nil || len(root) > len(canonicalPath(best.WorkspaceRoot))) {
+			best = proj
 		}
 	}
 	if best != nil {
 		return best, nil
 	}
-	// 2. Match a T3 project whose repository identity or git remote matches this
-	// worktree's origin (or owner/name), so threads for Forge-managed worktrees
-	// appear under the user's real repository project in T3 Code instead of
-	// creating one project per PR worktree.
-	targetRemote := normalizeGitRemote(gitOriginURL(ctx, req.WorktreePath))
-	if targetRemote == "" && req.RepoOwner != "" && req.RepoName != "" {
-		targetRemote = strings.ToLower(req.RepoOwner + "/" + req.RepoName)
-	}
-	if targetRemote != "" {
-		for i := range projects {
-			if projects[i].DeletedAt != nil {
-				continue
-			}
-			if projectMatchesRemote(ctx, &projects[i], targetRemote) {
-				return &projects[i], nil
-			}
-		}
-	}
-	// 3. Fallback: register this worktree's root so launching never dead-ends
-	// when the repository has never been added to T3 Code.
+	// 4. Register this worktree so launching never dead-ends when the
+	// repository has never been added to T3 Code.
 	title := strings.TrimSpace(req.RepoName)
 	if title == "" {
 		title = filepath.Base(req.WorktreePath)
@@ -734,30 +804,27 @@ func (c *Client) resolveOrCreateProject(
 	return c.createProject(ctx, session, title, req.WorktreePath)
 }
 
+// projectMatchesRemote compares host-qualified repository identities.
+// Owner and name alone never match, because the same owner/name can exist on
+// another host.
 func projectMatchesRemote(ctx context.Context, proj *t3Project, targetRemote string) bool {
-	matches := func(candidate string) bool {
-		if candidate == "" {
+	if id := proj.RepositoryIdentity; id != nil {
+		if key := normalizeGitRemote(id.CanonicalKey); key != "" && key == targetRemote {
+			return true
+		}
+		if id.Locator != nil {
+			if remote := normalizeGitRemote(id.Locator.RemoteURL); remote != "" {
+				return remote == targetRemote
+			}
+		}
+		if id.CanonicalKey != "" {
 			return false
 		}
-		return candidate == targetRemote ||
-			strings.HasSuffix(candidate, "/"+targetRemote) ||
-			strings.HasSuffix(targetRemote, "/"+candidate)
 	}
-	if id := proj.RepositoryIdentity; id != nil {
-		if matches(normalizeGitRemote(id.CanonicalKey)) {
-			return true
-		}
-		if id.Locator != nil && matches(normalizeGitRemote(id.Locator.RemoteURL)) {
-			return true
-		}
-		if id.Owner != "" && id.Name != "" && matches(strings.ToLower(id.Owner+"/"+id.Name)) {
-			return true
-		}
+	if proj.WorkspaceRoot == "" {
+		return false
 	}
-	if proj.WorkspaceRoot != "" {
-		return matches(normalizeGitRemote(gitOriginURL(ctx, proj.WorkspaceRoot)))
-	}
-	return false
+	return normalizeGitRemote(gitOriginURL(ctx, proj.WorkspaceRoot)) == targetRemote
 }
 
 func (c *Client) createProject(
@@ -768,8 +835,8 @@ func (c *Client) createProject(
 ) (*t3Project, error) {
 	payload, err := json.Marshal(map[string]any{
 		"type":          "project.create",
-		"commandId":     newUUIDv4(),
-		"projectId":     newUUIDv4(),
+		"commandId":     uuid.NewV4().String(),
+		"projectId":     uuid.NewV4().String(),
 		"title":         title,
 		"workspaceRoot": workspaceRoot,
 	})
@@ -801,6 +868,9 @@ func (c *Client) createProject(
 	var created t3Project
 	if err := json.Unmarshal(body, &created); err != nil {
 		return nil, fmt.Errorf("decode created T3 Code project: %w", err)
+	}
+	if strings.TrimSpace(created.ID) == "" {
+		return nil, errors.New("T3 Code did not return the created project's id")
 	}
 	return &created, nil
 }
@@ -902,7 +972,7 @@ func (c *Client) callWSRPC(
 	defer func() { _ = conn.CloseNow() }()
 	conn.SetReadLimit(16 << 20)
 
-	reqID := newUUIDv4()
+	reqID := uuid.NewV4().String()
 	frame, err := json.Marshal(map[string]any{
 		"_tag":    "Request",
 		"id":      reqID,
@@ -1019,12 +1089,4 @@ func normalizeGitRemote(raw string) string {
 		}
 	}
 	return strings.ToLower(raw)
-}
-
-func newUUIDv4() string {
-	var b [16]byte
-	_, _ = rand.Read(b[:])
-	b[6] = (b[6] & 0x0f) | 0x40
-	b[8] = (b[8] & 0x3f) | 0x80
-	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }

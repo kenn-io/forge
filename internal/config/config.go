@@ -2681,10 +2681,13 @@ func (c *Config) validateAgents() error {
 			continue
 		}
 		if agent.Protocol == "t3code" {
-			if len(agent.Command) > 0 && strings.TrimSpace(agent.Command[0]) == "" {
-				return fmt.Errorf(
-					"config: agents[%d]: command first element must be non-empty", i,
-				)
+			// Forge talks to the host's own T3 Code server and t3 CLI, so a
+			// command or T3 Code home here would be ignored.
+			if len(agent.Command) > 0 {
+				return fmt.Errorf("config: agents[%d]: a t3code agent uses the host's T3 Code and takes no command", i)
+			}
+			if _, ok := agent.Env["T3CODE_HOME"]; ok {
+				return fmt.Errorf("config: agents[%d]: a t3code agent uses the host's T3 Code and takes no T3CODE_HOME", i)
 			}
 			continue
 		}

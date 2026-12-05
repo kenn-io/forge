@@ -104,6 +104,10 @@ daemon; coding-agent hooks relay via `kenn-forge agent-hook`).
   preflight passes (or force skips it), clears activity reports/stop marks,
   and tears down worktree/DB only after runtimes stop. Publish confirmed absence
   before presenter teardown.
+- T3 Code threads run outside the runtime manager but take its launch
+  admission (`BeginLaunch`/`EndLaunch`). Deletion waits for admitted launches
+  (`WaitLaunches`), then force-stops and settles every recorded thread. Stop
+  and delete never delete a T3 Code thread.
 - Queued/auto-merge workspace deletions persist durably and execute on the
   owning daemon when merged (`resolveMergeWorkspaceCleanups`).
 - **Shutdown order (`internal/server/server.go::Server.Shutdown`):** close pull

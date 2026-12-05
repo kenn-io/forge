@@ -9,6 +9,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/workspace/localruntime"
 )
@@ -178,6 +179,16 @@ func (s *Handler) SubmitInitialMessageService(
 			break
 		}
 	}
+	// A T3 Code thread is recorded but never in the runtime manager.
+	var t3Row *db.WorkspaceRuntimeSession
+	if liveTarget == "" {
+		if t3Row, err = s.storedT3CodeSession(ctx, req.WorkspaceID, req.RuntimeSessionKey); err != nil {
+			return InitialMessageResult{}, httpapi.Internal("read T3 Code session failed")
+		}
+		if t3Row != nil {
+			liveTarget = strings.ToLower(strings.TrimSpace(t3Row.TargetKey))
+		}
+	}
 	if liveTarget == "" {
 		return InitialMessageResult{}, httpapi.Conflict(
 			httpapi.CodeConflict, "agent runtime session is not live", nil,
@@ -192,7 +203,12 @@ func (s *Handler) SubmitInitialMessageService(
 	if !reserved {
 		return existingInitialMessageAttemptResult(attempt, proposed)
 	}
-	if err := s.runtime.SubmitInitialMessage(ctx, req.WorkspaceID, req.RuntimeSessionKey, message, messageSender(req.FromAgent)); err != nil {
+	if t3Row != nil {
+		err = s.deliverToT3CodeThread(ctx, t3Row.T3CodeThreadID, localruntime.ACPCommand{Type: "prompt", Text: message})
+	} else {
+		err = s.runtime.SubmitInitialMessage(ctx, req.WorkspaceID, req.RuntimeSessionKey, message, messageSender(req.FromAgent))
+	}
+	if err != nil {
 		return s.handleInitialMessageSubmitError(
 			req.WorkspaceID, req.RuntimeSessionKey, proposed, err,
 		)
@@ -326,8 +342,10 @@ func (s *Handler) handleInitialMessageSubmitError(
 		s.releaseInitialMessageAttempt(workspaceID, runtimeSessionKey, proposed)
 		return InitialMessageResult{}, ErrInitialMessageInputModeNotReady
 	}
-	// A supervised chat refuses the message before anything is written.
-	if errors.Is(err, localruntime.ErrInitialMessageNotWritten) ||
+	// A supervised chat, or a settled or unlinked T3 Code thread, refuses the
+	// message before anything is written.
+	_, refused := errors.AsType[localruntime.ACPMirrorRefusalError](err)
+	if refused || errors.Is(err, localruntime.ErrInitialMessageNotWritten) ||
 		errors.Is(err, localruntime.ErrACPSupervised) {
 		s.releaseInitialMessageAttempt(workspaceID, runtimeSessionKey, proposed)
 		return InitialMessageResult{}, httpapi.Conflict(

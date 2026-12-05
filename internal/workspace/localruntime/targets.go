@@ -105,6 +105,13 @@ func refreshBuiltinAvailability(target LaunchTarget, lookPath lookPathFunc) Laun
 	if target.Source != "builtin" {
 		return target
 	}
+	if target.Kind == LaunchTargetT3Code {
+		// ApplyT3CodeAvailability decides from the host's T3 Code server, whose
+		// t3 CLI need not be on PATH.
+		target.Available = true
+		target.DisabledReason = ""
+		return target
+	}
 	if _, err := lookPath(target.Command[0]); err != nil {
 		target.Available = false
 		target.DisabledReason = target.Command[0] + " not found on PATH"
@@ -113,6 +120,25 @@ func refreshBuiltinAvailability(target LaunchTarget, lookPath lookPathFunc) Laun
 		target.DisabledReason = ""
 	}
 	return target
+}
+
+// ApplyT3CodeAvailability marks enabled T3 Code targets unavailable unless
+// check confirms the host's T3 Code server is running. A nil check means the
+// host has no T3 Code integration.
+func ApplyT3CodeAvailability(targets []LaunchTarget, check func() (bool, string)) {
+	for i := range targets {
+		if targets[i].Kind != LaunchTargetT3Code || !targets[i].Available {
+			continue
+		}
+		ok, reason := false, "T3 Code integration is not configured"
+		if check != nil {
+			ok, reason = check()
+		}
+		if !ok {
+			targets[i].Available = false
+			targets[i].DisabledReason = reason
+		}
+	}
 }
 
 func shellTarget(

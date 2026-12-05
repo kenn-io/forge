@@ -428,7 +428,7 @@ func (s *Handler) checkLinkedT3CodeThreads(ctx context.Context, sessions []db.Ex
 		if !s.externalSessions.startT3CodeCheck(threadID) {
 			continue
 		}
-		settled, err := checkT3CodeThreadSettled(ctx, threadID)
+		settled, err := checkT3CodeThreadSettled(ctx, s.t3CLI(), threadID)
 		if err != nil {
 			if !errors.Is(err, exec.ErrNotFound) && ctx.Err() == nil {
 				slog.Warn("check t3code thread settled state", "thread_id", threadID, "err", err)
@@ -556,7 +556,7 @@ func (s *Handler) adoptExternalSession(
 		} else if unlinked {
 			return nil
 		}
-		if settled, err := checkT3CodeThreadSettled(ctx, session.T3CodeThreadID); err == nil && settled {
+		if settled, err := checkT3CodeThreadSettled(ctx, s.t3CLI(), session.T3CodeThreadID); err == nil && settled {
 			if err := s.unlinkT3CodeThread(ctx, session.T3CodeThreadID); err != nil {
 				return err
 			}
@@ -885,7 +885,7 @@ func (s *Handler) deliverToT3CodeThread(ctx context.Context, thread string, comm
 	if command.Type != "prompt" {
 		return errT3CodeStop
 	}
-	settled, err := checkT3CodeThreadSettled(ctx, thread)
+	settled, err := checkT3CodeThreadSettled(ctx, s.t3CLI(), thread)
 	if err != nil {
 		if errors.Is(err, exec.ErrNotFound) {
 			return errT3CLINotFound
@@ -912,14 +912,25 @@ func (s *Handler) deliverToT3CodeThread(ctx context.Context, thread string, comm
 	} else if unlinked {
 		return errT3CodeUnlinked
 	}
-	return sendToT3CodeThread(ctx, thread, command.Text)
+	return sendToT3CodeThread(ctx, s.t3CLI(), thread, command.Text)
 }
 
-// checkT3CodeThreadSettled asks T3 Code's CLI whether thread is settled.
-func checkT3CodeThreadSettled(ctx context.Context, thread string) (bool, error) {
+// t3CLI returns the t3 executable for the host's T3 Code server, falling back
+// to t3 on PATH.
+func (s *Handler) t3CLI() string {
+	if s.t3Code != nil {
+		if bin := s.t3Code.ResolveBinary(); bin != "" {
+			return bin
+		}
+	}
+	return "t3"
+}
+
+// checkT3CodeThreadSettled asks T3 Code's CLI, bin, whether thread is settled.
+func checkT3CodeThreadSettled(ctx context.Context, bin, thread string) (bool, error) {
 	checkCtx, cancel := context.WithTimeout(ctx, t3CodeThreadCheckTimeout)
 	defer cancel()
-	cmd := procutil.CommandContext(checkCtx, "t3", "thread", "show", "--json", "--messages", "0", "--", thread)
+	cmd := procutil.CommandContext(checkCtx, bin, "thread", "show", "--json", "--messages", "0", "--", thread)
 	cmd.Env = localruntime.SessionEnvironment(os.Environ(), nil)
 	output, err := cmd.Output()
 	if err != nil {
@@ -947,12 +958,12 @@ func checkT3CodeThreadSettled(ctx context.Context, thread string) (bool, error) 
 // sendToT3CodeThread gives a prompt to a T3 Code thread through T3 Code's CLI,
 // which signs in on its own. T3 Code runs it as the thread's next turn, so the
 // thread and the agent's transcript both record it.
-func sendToT3CodeThread(ctx context.Context, thread, text string) error {
+func sendToT3CodeThread(ctx context.Context, bin, thread, text string) error {
 	ctx, cancel := context.WithTimeout(ctx, externalDeliverTimeout)
 	defer cancel()
 	// The prompt goes on stdin, so text that starts with a dash is never read
 	// as a flag.
-	cmd := procutil.CommandContext(ctx, "t3", "thread", "send", "--", thread, "-")
+	cmd := procutil.CommandContext(ctx, bin, "thread", "send", "--", thread, "-")
 	cmd.Stdin = strings.NewReader(text)
 	cmd.Env = localruntime.SessionEnvironment(os.Environ(), nil)
 	output, err := cmd.CombinedOutput()

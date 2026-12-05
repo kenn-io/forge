@@ -160,6 +160,15 @@ func (s *Handler) runWorkspaceDeletion(
 			}
 			sessions := s.runtime.ListSessions(id)
 			s.runtime.StopWorkspace(stopCtx, id)
+			// T3 Code threads run outside the runtime manager. Wait for
+			// launches still starting, then stop every recorded thread
+			// before the worktree is removed.
+			if err := s.runtime.WaitLaunches(stopCtx, id); err != nil {
+				return err
+			}
+			if err := s.stopWorkspaceT3CodeThreads(stopCtx, id); err != nil {
+				return err
+			}
 			removed := make(map[string]struct{}, len(sessions))
 			for _, session := range sessions {
 				s.removeAgentActivityRuntimeSession(session.Key)

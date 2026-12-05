@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -25,6 +27,8 @@ func TestParsePairTokenAndLoopbackOrigin(t *testing.T) {
 	assert.True(t, IsLoopbackOrigin("http://[::1]:3774"))
 	assert.False(t, IsLoopbackOrigin("https://example.com"))
 	assert.False(t, IsLoopbackOrigin("ftp://127.0.0.1:3774"))
+	assert.False(t, IsLoopbackOrigin("http://user@127.0.0.1:3774"))
+	assert.False(t, IsLoopbackOrigin("http://127.0.0.1:3774/elsewhere"))
 }
 
 func TestNormalizeGitRemote(t *testing.T) {
@@ -34,107 +38,173 @@ func TestNormalizeGitRemote(t *testing.T) {
 	assert.Equal(t, "github.com/org/repo", normalizeGitRemote("ssh://git@github.com/org/repo"))
 }
 
-func TestClientLaunchThreadPairsAndUsesExistingWorktree(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
+const fakeCookie = "t3_session=secret-cookie"
 
-	var pairCalls atomic.Int32
-	var launchedPayload map[string]any
-	worktreeDir := t.TempDir()
+// fakeT3 is a T3 Code server that speaks the HTTP and WebSocket RPC calls
+// Forge makes, records them, and counts every HTTP request.
+type fakeT3 struct {
+	srv            *httptest.Server
+	projects       []map[string]any
+	settings       map[string]any
+	sessionStatus  atomic.Int32
+	requests       atomic.Int32
+	mu             sync.Mutex
+	rpcs           []fakeRPC
+	createdProject map[string]any
+}
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/.well-known/t3/environment":
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"environmentId":"env-1","orchestrationProtocolVersion":2,"serverVersion":"0.1.13"}`))
-		case "/api/auth/session":
-			if r.Header.Get("Cookie") == "t3_session=secret-cookie" {
-				_, _ = w.Write([]byte(`{"authenticated":true}`))
-				return
-			}
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-		case "/api/auth/browser-session":
-			http.SetCookie(w, &http.Cookie{Name: "t3_session", Value: "secret-cookie", Path: "/"})
-			w.WriteHeader(http.StatusOK)
-		case "/api/projects":
-			if r.Header.Get("Cookie") != "t3_session=secret-cookie" {
-				http.Error(w, "unauthorized", http.StatusUnauthorized)
-				return
-			}
-			resp, _ := json.Marshal(map[string]any{
-				"projects": []map[string]any{{
-					"id":            "proj-1",
-					"title":         "demo",
-					"workspaceRoot": worktreeDir,
-					"defaultModelSelection": map[string]any{
-						"instanceId": "claude:default",
-						"model":      "claude-sonnet-4-6",
-					},
-				}},
-			})
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write(resp)
-		case "/ws":
-			if r.Header.Get("Cookie") != "t3_session=secret-cookie" {
-				http.Error(w, "unauthorized", http.StatusUnauthorized)
-				return
-			}
-			if r.URL.Query().Get("orchestrationProtocol") != "2" {
-				http.Error(w, "bad protocol", http.StatusBadRequest)
-				return
-			}
-			conn, err := websocket.Accept(w, r, nil)
-			if err != nil {
-				return
-			}
-			defer conn.CloseNow()
-			_, data, err := conn.Read(r.Context())
-			if err != nil {
-				return
-			}
-			var req struct {
-				ID      string         `json:"id"`
-				Tag     string         `json:"tag"`
-				Payload map[string]any `json:"payload"`
-			}
-			if err := json.Unmarshal(data, &req); err != nil {
-				return
-			}
-			if req.Tag == "orchestration.launchThread" {
-				launchedPayload = req.Payload
-				reply, _ := json.Marshal(map[string]any{
-					"_tag":      "Exit",
-					"requestId": req.ID,
-					"exit": map[string]any{
-						"_tag":  "Success",
-						"value": map[string]any{"threadId": "thread-42"},
-					},
-				})
-				_ = conn.Write(r.Context(), websocket.MessageText, reply)
-			}
-		default:
-			http.NotFound(w, r)
+type fakeRPC struct {
+	Tag     string
+	Payload map[string]any
+}
+
+func newFakeT3(t *testing.T) *fakeT3 {
+	t.Helper()
+	f := &fakeT3{settings: map[string]any{"defaultRuntimeMode": "full-access"}}
+	f.sessionStatus.Store(http.StatusOK)
+	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+func (f *fakeT3) calls(tag string) []map[string]any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []map[string]any
+	for _, rpc := range f.rpcs {
+		if rpc.Tag == tag {
+			out = append(out, rpc.Payload)
 		}
-	}))
-	t.Cleanup(srv.Close)
+	}
+	return out
+}
 
-	sessionFile := filepath.Join(t.TempDir(), "t3code-session.json")
-	client := NewClient(
-		sessionFile,
+func (f *fakeT3) serve(w http.ResponseWriter, r *http.Request) {
+	f.requests.Add(1)
+	authed := r.Header.Get("Cookie") == fakeCookie
+	switch r.URL.Path {
+	case "/.well-known/t3/environment":
+		_, _ = w.Write([]byte(`{"environmentId":"env-1","orchestrationProtocolVersion":2,"serverVersion":"0.1.13"}`))
+	case "/api/auth/session":
+		if status := int(f.sessionStatus.Load()); status != http.StatusOK {
+			http.Error(w, "unavailable", status)
+			return
+		}
+		if !authed {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`{"authenticated":true}`))
+	case "/api/auth/browser-session":
+		http.SetCookie(w, &http.Cookie{Name: "t3_session", Value: "secret-cookie", Path: "/"})
+	case "/api/projects":
+		if !authed {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		f.mu.Lock()
+		resp, _ := json.Marshal(map[string]any{"projects": f.projects})
+		f.mu.Unlock()
+		_, _ = w.Write(resp)
+	case "/api/projects/mutate":
+		var body map[string]any
+		_ = json.UnmarshalRead(r.Body, &body)
+		f.mu.Lock()
+		f.createdProject = body
+		f.mu.Unlock()
+		resp, _ := json.Marshal(map[string]any{"id": body["projectId"], "title": body["title"], "workspaceRoot": body["workspaceRoot"]})
+		_, _ = w.Write(resp)
+	case "/ws":
+		if !authed {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		f.serveRPC(w, r)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (f *fakeT3) serveRPC(w http.ResponseWriter, r *http.Request) {
+	conn, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer conn.CloseNow()
+	_, data, err := conn.Read(r.Context())
+	if err != nil {
+		return
+	}
+	var req struct {
+		ID      string         `json:"id"`
+		Tag     string         `json:"tag"`
+		Payload map[string]any `json:"payload"`
+	}
+	if json.Unmarshal(data, &req) != nil {
+		return
+	}
+	f.mu.Lock()
+	f.rpcs = append(f.rpcs, fakeRPC{Tag: req.Tag, Payload: req.Payload})
+	f.mu.Unlock()
+	var value any = map[string]any{}
+	switch req.Tag {
+	case "orchestration.launchThread":
+		value = map[string]any{"threadId": "thread-42"}
+	case "server.getSettings":
+		f.mu.Lock()
+		value = f.settings
+		f.mu.Unlock()
+	case "server.getConfig":
+		value = map[string]any{"providers": []map[string]any{{
+			"instanceId": "codex", "enabled": true, "status": "ready",
+			"models": []map[string]any{{"slug": "gpt-default", "isDefault": true}},
+		}}}
+	}
+	reply, _ := json.Marshal(map[string]any{
+		"_tag": "Exit", "requestId": req.ID,
+		"exit": map[string]any{"_tag": "Success", "value": value},
+	})
+	_ = conn.Write(r.Context(), websocket.MessageText, reply)
+}
+
+func (f *fakeT3) client(t *testing.T, pid *atomic.Int32, pairCalls *atomic.Int32) *Client {
+	t.Helper()
+	return NewClient(
+		filepath.Join(t.TempDir(), "t3code-session.json"),
 		WithRuntimeStateReader(func(string) (*RuntimeState, error) {
-			return &RuntimeState{Version: 1, PID: os.Getpid(), Port: 3774, Origin: srv.URL}, nil
+			return &RuntimeState{Version: 1, PID: int(pid.Load()), Port: 3774, Origin: f.srv.URL}, nil
 		}),
-		WithPairTokenFunc(func(context.Context, string, *RuntimeState, []string) (string, error) {
+		WithPairTokenFunc(func(context.Context, string, *RuntimeState) (string, error) {
 			pairCalls.Add(1)
 			return "pair-token-1", nil
 		}),
 	)
+}
+
+func TestClientLaunchThreadPairsAndUsesExistingWorktree(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	worktreeDir := t.TempDir()
+	fake := newFakeT3(t)
+	fake.projects = []map[string]any{{
+		"id": "proj-1", "title": "demo", "workspaceRoot": worktreeDir,
+		"defaultModelSelection": map[string]any{"instanceId": "claude:default", "model": "claude-sonnet-4-6"},
+	}}
+	fake.settings = map[string]any{
+		"defaultRuntimeMode": "full-access",
+		"projectSettingsOverrides": map[string]any{
+			"proj-1": map[string]any{"defaultRuntimeMode": "approval-required"},
+		},
+	}
+	var pid, pairCalls atomic.Int32
+	pid.Store(int32(os.Getpid()))
+	client := fake.client(t, &pid, &pairCalls)
 
 	res, err := client.LaunchThread(ctx, LaunchThreadRequest{
 		WorktreePath:   worktreeDir,
 		Branch:         "feat/demo",
 		Title:          "PR #42",
-		InitialMessage: "fix the bug",
+		InitialMessage: "    indented code\nkeep trailing space ",
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "env-1", res.EnvironmentID)
@@ -142,23 +212,131 @@ func TestClientLaunchThreadPairsAndUsesExistingWorktree(t *testing.T) {
 	assert.Equal(t, "proj-1", res.ProjectID)
 	assert.Equal(t, int32(1), pairCalls.Load())
 
-	strategy, ok := launchedPayload["workspaceStrategy"].(map[string]any)
+	launches := fake.calls("orchestration.launchThread")
+	require.Len(t, launches, 1)
+	launched := launches[0]
+	strategy, ok := launched["workspaceStrategy"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, "existing_worktree", strategy["type"])
 	assert.Equal(t, worktreeDir, strategy["worktreePath"])
 	assert.Equal(t, "feat/demo", strategy["branch"])
-	initialMsg, ok := launchedPayload["initialMessage"].(map[string]any)
+	assert.Equal(t, "approval-required", launched["runtimeMode"], "the project's T3 runtime mode wins over the global one")
+	initialMsg, ok := launched["initialMessage"].(map[string]any)
 	require.True(t, ok)
-	assert.Equal(t, "fix the bug", initialMsg["text"])
+	assert.Equal(t, "    indented code\nkeep trailing space ", initialMsg["text"])
 
 	// A second launch reuses the persisted cookie without pairing again.
-	res2, err := client.LaunchThread(ctx, LaunchThreadRequest{
-		WorktreePath: worktreeDir,
-		Title:        "Blank launch",
-	})
+	_, err = client.LaunchThread(ctx, LaunchThreadRequest{WorktreePath: worktreeDir, Title: "Blank launch"})
 	require.NoError(t, err)
-	assert.Equal(t, "thread-42", res2.ThreadID)
 	assert.Equal(t, int32(1), pairCalls.Load())
-	_, hasInitial := launchedPayload["initialMessage"]
+	launches = fake.calls("orchestration.launchThread")
+	require.Len(t, launches, 2)
+	_, hasInitial := launches[1]["initialMessage"]
 	assert.False(t, hasInitial)
+	assert.NotEqual(t, launches[0]["commandId"], launches[1]["commandId"])
+}
+
+func TestEnsureSessionReturnsCachedSessionWithoutCallingT3(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	fake := newFakeT3(t)
+	var pid, pairCalls atomic.Int32
+	pid.Store(100)
+	client := fake.client(t, &pid, &pairCalls)
+
+	first, err := client.EnsureSession(ctx, false)
+	require.NoError(t, err)
+	require.Equal(t, int32(1), pairCalls.Load())
+	before := fake.requests.Load()
+
+	second, err := client.EnsureSession(ctx, false)
+	require.NoError(t, err)
+	assert.Equal(t, first.CookieValue, second.CookieValue)
+	assert.Equal(t, before, fake.requests.Load(), "a cached session for the same server needs no request to T3")
+
+	// A restarted server is checked again before its session is trusted.
+	pid.Store(101)
+	_, err = client.EnsureSession(ctx, false)
+	require.NoError(t, err)
+	assert.Greater(t, fake.requests.Load(), before)
+	assert.Equal(t, int32(1), pairCalls.Load(), "the still-valid cookie is kept")
+}
+
+func TestEnsureSessionDoesNotPairWhenTheSessionCheckFails(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	fake := newFakeT3(t)
+	var pid, pairCalls atomic.Int32
+	pid.Store(100)
+	client := fake.client(t, &pid, &pairCalls)
+	_, err := client.EnsureSession(ctx, false)
+	require.NoError(t, err)
+
+	fake.sessionStatus.Store(http.StatusInternalServerError)
+	pid.Store(101)
+	_, err = client.EnsureSession(ctx, false)
+	require.Error(t, err)
+	assert.Equal(t, int32(1), pairCalls.Load(), "a failed check says nothing about the cookie")
+}
+
+func TestLaunchThreadMatchesProjectOnTheSameGitHost(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	worktreeDir := t.TempDir()
+	for _, args := range [][]string{{"init", "-q"}, {"remote", "add", "origin", "git@github.com:acme/widgets.git"}} {
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", worktreeDir}, args...)...)
+		require.NoError(t, cmd.Run())
+	}
+	fake := newFakeT3(t)
+	fake.projects = []map[string]any{
+		{
+			"id": "other-host", "title": "widgets", "workspaceRoot": t.TempDir(),
+			"repositoryIdentity": map[string]any{"canonicalKey": "gitlab.example.com/acme/widgets", "owner": "acme", "name": "widgets"},
+		},
+		{
+			"id": "same-host", "title": "widgets", "workspaceRoot": t.TempDir(),
+			"repositoryIdentity": map[string]any{"canonicalKey": "github.com/acme/widgets", "owner": "acme", "name": "widgets"},
+		},
+	}
+	var pid, pairCalls atomic.Int32
+	pid.Store(100)
+	client := fake.client(t, &pid, &pairCalls)
+
+	res, err := client.LaunchThread(ctx, LaunchThreadRequest{WorktreePath: worktreeDir, RepoOwner: "acme", RepoName: "widgets"})
+	require.NoError(t, err)
+	assert.Equal(t, "same-host", res.ProjectID)
+
+	// With only the other host's project, Forge creates one instead of
+	// borrowing a project for a different repository.
+	fake.mu.Lock()
+	fake.projects = fake.projects[:1]
+	fake.mu.Unlock()
+	res, err = client.LaunchThread(ctx, LaunchThreadRequest{WorktreePath: worktreeDir, RepoOwner: "acme", RepoName: "widgets"})
+	require.NoError(t, err)
+	assert.NotEqual(t, "other-host", res.ProjectID)
+	fake.mu.Lock()
+	created := fake.createdProject
+	fake.mu.Unlock()
+	require.NotNil(t, created)
+	assert.Equal(t, worktreeDir, created["workspaceRoot"])
+}
+
+func TestForceStopAndSettleThread(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	fake := newFakeT3(t)
+	var pid, pairCalls atomic.Int32
+	pid.Store(100)
+	client := fake.client(t, &pid, &pairCalls)
+
+	require.NoError(t, client.ForceStopThread(ctx, "thread-42"))
+	require.NoError(t, client.SettleThread(ctx, "thread-42"))
+
+	stops := fake.calls("orchestration.forceStopThread")
+	require.Len(t, stops, 1)
+	assert.Equal(t, map[string]any{"threadId": "thread-42"}, stops[0])
+	commands := fake.calls("orchestration.dispatchCommand")
+	require.Len(t, commands, 1)
+	assert.Equal(t, "thread.settle", commands[0]["type"])
+	assert.Equal(t, "thread-42", commands[0]["threadId"])
 }

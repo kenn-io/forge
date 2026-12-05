@@ -1006,7 +1006,7 @@ printf 'sent\n' >> ` + sendRecord + "\n"
 		// deadline that expires while it runs, which would race the wall clock.
 		ctx, cancel := context.WithDeadline(t.Context(), time.Now())
 		defer cancel()
-		assert.EqualError(t, sendToT3CodeThread(ctx, session.T3CodeThreadID, prompt.Text),
+		assert.EqualError(t, sendToT3CodeThread(ctx, "t3", session.T3CodeThreadID, prompt.Text),
 			"T3 Code didn't confirm it got this prompt in time. Check the T3 Code thread, including its queued messages, before you send it again")
 	})
 }

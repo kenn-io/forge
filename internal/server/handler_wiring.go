@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"net/http"
 
 	roborevclient "go.kenn.io/forge/internal/apiclient/roborev"
 	"go.kenn.io/forge/internal/config"
@@ -147,6 +148,9 @@ func (s *Server) wireHandlers() {
 		RoborevRepositories: &s.roborevRepositories,
 	}
 	s.t3codeapi = t3codeapi.NewHandlers(s.t3Code, s.basePath)
+	s.t3codeapi.CheckWebSocketOrigin = func(w http.ResponseWriter, r *http.Request) bool {
+		return streamapi.CheckWebSocketOrigin(w, r, s.hostOpts.Load().TrustReverseProxy)
+	}
 	s.routepolicy = &routepolicy.Handlers{
 		Db: s.db,
 		BuildVersion: func() string {

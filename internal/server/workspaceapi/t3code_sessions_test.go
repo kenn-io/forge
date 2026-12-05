@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/v2"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,233 +29,375 @@ import (
 	"go.kenn.io/forge/internal/workspace/localruntime"
 )
 
-func TestT3CodeWorkspaceSessionLifecycleAndHookRouting(t *testing.T) {
-	t.Parallel()
+// t3Fixture serves a workspace handler wired to a fake T3 Code server and a
+// fake t3 CLI installed where Forge finds the running server's binary.
+type t3Fixture struct {
+	database   *db.DB
+	handler    *Handler
+	mux        *http.ServeMux
+	activity   *agentactivity.Store
+	wsID       string
+	worktree   string
+	sendRecord string
+
+	mu        sync.Mutex
+	rpcs      []fakeRPCCall
+	launches  atomic.Int32
+	launchGap chan struct{}
+}
+
+type fakeRPCCall struct {
+	Tag     string
+	Payload map[string]any
+}
+
+func newT3Fixture(t *testing.T) *t3Fixture {
+	t.Helper()
 	ctx := t.Context()
-	require := require.New(t)
-	assert := assert.New(t)
-
-	database := dbtest.Open(t)
-	worktree := t.TempDir()
-	wsID := "ws-t3code-lifecycle"
-	require.NoError(database.InsertWorkspace(ctx, &db.Workspace{
-		ID:              wsID,
-		Platform:        "github",
-		PlatformHost:    "github.com",
-		RepoOwner:       "acme",
-		RepoName:        "widget",
-		ItemType:        db.WorkspaceItemTypePullRequest,
-		ItemKey:         "pr:42",
-		ItemNumber:      42,
-		GitHeadRef:      "feat/demo",
-		WorkspaceBranch: "feat/demo",
-		WorktreePath:    worktree,
-		Status:          "ready",
+	f := &t3Fixture{database: dbtest.Open(t), worktree: t.TempDir(), wsID: "ws-t3code"}
+	require.NoError(t, f.database.InsertWorkspace(ctx, &db.Workspace{
+		ID: f.wsID, Platform: "github", PlatformHost: "github.com", RepoOwner: "acme", RepoName: "widget",
+		ItemType: db.WorkspaceItemTypePullRequest, ItemKey: "pr:42", ItemNumber: 42,
+		GitHeadRef: "feat/demo", WorkspaceBranch: "feat/demo", WorktreePath: f.worktree, Status: "ready",
+		// Deleting leaves an external worktree's files in place, so the
+		// test needs no git repository.
+		ExternalWorktree: true,
 	}))
 
-	var capturedLaunch map[string]any
-	t3Server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/.well-known/t3/environment":
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"environmentId":"env-test","orchestrationProtocolVersion":2,"serverVersion":"0.1.13"}`))
-		case "/api/auth/session":
-			if r.Header.Get("Cookie") == "t3_session=cookie-1" {
-				_, _ = w.Write([]byte(`{"authenticated":true}`))
-				return
-			}
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-		case "/api/auth/browser-session":
-			http.SetCookie(w, &http.Cookie{Name: "t3_session", Value: "cookie-1", Path: "/"})
-			w.WriteHeader(http.StatusOK)
-		case "/api/projects":
-			body, _ := json.Marshal(map[string]any{
-				"projects": []map[string]any{{
-					"id":            "proj-test",
-					"title":         "widget",
-					"workspaceRoot": worktree,
-					"defaultModelSelection": map[string]any{
-						"instanceId": "claude:default",
-						"model":      "claude-sonnet-4-6",
-					},
-				}},
-			})
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write(body)
-		case "/ws":
-			conn, err := websocket.Accept(w, r, nil)
-			if err != nil {
-				return
-			}
-			defer conn.CloseNow()
-			_, data, err := conn.Read(r.Context())
-			if err != nil {
-				return
-			}
-			var req struct {
-				ID      string         `json:"id"`
-				Tag     string         `json:"tag"`
-				Payload map[string]any `json:"payload"`
-			}
-			if err := json.Unmarshal(data, &req); err != nil {
-				return
-			}
-			capturedLaunch = req.Payload
-			reply, _ := json.Marshal(map[string]any{
-				"_tag":      "Exit",
-				"requestId": req.ID,
-				"exit": map[string]any{
-					"_tag":  "Success",
-					"value": map[string]any{"threadId": "thread-99"},
-				},
-			})
-			_ = conn.Write(r.Context(), websocket.MessageText, reply)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	t.Cleanup(t3Server.Close)
+	server := httptest.NewServer(http.HandlerFunc(f.serveT3))
+	t.Cleanup(server.Close)
 
-	t3Client := t3code.NewClient(
+	// Forge runs the t3 CLI from the running server's version directory.
+	home := t.TempDir()
+	settled := filepath.Join(t.TempDir(), "settled")
+	require.NoError(t, os.WriteFile(settled, []byte("false"), 0o600))
+	f.sendRecord = filepath.Join(t.TempDir(), "sends")
+	versionDir := filepath.Join(home, "runtime", "versions", "0.1.13")
+	require.NoError(t, os.MkdirAll(versionDir, 0o755))
+	cli, err := os.ReadFile(filepath.Join(writeFakeT3CLI(t, settled, f.sendRecord), "t3"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(versionDir, "t3"), cli, 0o755))
+
+	client := t3code.NewClient(
 		filepath.Join(t.TempDir(), "t3code-session.json"),
+		t3code.WithT3Home(home),
 		t3code.WithRuntimeStateReader(func(string) (*t3code.RuntimeState, error) {
-			return &t3code.RuntimeState{Version: 1, PID: os.Getpid(), Port: 3774, Origin: t3Server.URL}, nil
+			return &t3code.RuntimeState{Version: 1, PID: os.Getpid(), Port: 3774, Origin: server.URL, ServerVersion: "0.1.13"}, nil
 		}),
-		t3code.WithPairTokenFunc(func(context.Context, string, *t3code.RuntimeState, []string) (string, error) {
+		t3code.WithPairTokenFunc(func(context.Context, string, *t3code.RuntimeState) (string, error) {
 			return "pair-token", nil
 		}),
 	)
 
 	enabled := true
-	agents := []config.Agent{{
-		Key:      "t3code",
-		Label:    "T3 Code",
-		Protocol: "t3code",
-		Enabled:  &enabled,
-	}}
-	manager := workspacetest.NewManager(t, database, t.TempDir())
-	activityStore := agentactivity.NewStore(t.TempDir())
-	handler := New(Deps{
-		DB:         database,
-		Workspaces: manager,
+	agents := []config.Agent{{Key: "t3code", Label: "T3 Code", Protocol: "t3code", Enabled: &enabled}}
+	f.activity = agentactivity.NewStore(t.TempDir())
+	f.handler = New(Deps{
+		DB:         f.database,
+		Workspaces: workspacetest.NewManager(t, f.database, t.TempDir()),
 		Runtime: localruntime.NewManager(localruntime.Options{
-			ACPSessionsDir: t.TempDir(),
-			Targets:        localruntime.ResolveLaunchTargets(agents, nil, nil),
+			ACPSessionsDir:  t.TempDir(),
+			Targets:         localruntime.ResolveLaunchTargets(agents, nil, nil),
+			T3CodeAvailable: client.CheckAvailable,
 		}),
-		AgentActivity:      activityStore,
-		T3Code:             t3Client,
+		AgentActivity:      f.activity,
+		T3Code:             client,
 		EnrichmentDisabled: true,
 	})
-	handler.ApplyConfig(ConfigSnapshot{
-		AdoptExternalAgents: true,
-		Agents:              agents,
-	})
+	f.handler.ApplyConfig(ConfigSnapshot{AdoptExternalAgents: true, Agents: agents})
 	t.Cleanup(func() {
 		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
 		defer cancel()
-		require.NoError(handler.Shutdown(shutdownCtx))
+		require.NoError(t, f.handler.Shutdown(shutdownCtx))
 	})
+	f.mux = http.NewServeMux()
+	f.handler.Register(humago.NewWithPrefix(f.mux, "/api/v1", huma.DefaultConfig("workspace test", "1")))
+	return f
+}
 
-	mux := http.NewServeMux()
-	handler.Register(humago.NewWithPrefix(mux, "/api/v1", huma.DefaultConfig("workspace test", "1")))
-
-	do := func(method, path string, payload any, headers map[string]string) *httptest.ResponseRecorder {
-		var body *bytes.Reader
-		if payload != nil {
-			raw, err := json.Marshal(payload)
-			require.NoError(err)
-			body = bytes.NewReader(raw)
-		} else {
-			body = bytes.NewReader(nil)
+func (f *t3Fixture) serveT3(w http.ResponseWriter, r *http.Request) {
+	switch r.URL.Path {
+	case "/.well-known/t3/environment":
+		_, _ = w.Write([]byte(`{"environmentId":"env-test","orchestrationProtocolVersion":2,"serverVersion":"0.1.13"}`))
+	case "/api/auth/session":
+		if r.Header.Get("Cookie") == "t3_session=cookie-1" {
+			_, _ = w.Write([]byte(`{"authenticated":true}`))
+			return
 		}
-		req := httptest.NewRequestWithContext(ctx, method, path, body)
-		if payload != nil {
-			req.Header.Set("Content-Type", "application/json")
-		}
-		for k, v := range headers {
-			req.Header.Set(k, v)
-		}
-		rec := httptest.NewRecorder()
-		mux.ServeHTTP(rec, req)
-		return rec
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	case "/api/auth/browser-session":
+		http.SetCookie(w, &http.Cookie{Name: "t3_session", Value: "cookie-1", Path: "/"})
+	case "/api/projects":
+		body, _ := json.Marshal(map[string]any{"projects": []map[string]any{{
+			"id": "proj-test", "title": "widget", "workspaceRoot": f.worktree,
+			"defaultModelSelection": map[string]any{"instanceId": "claude:default", "model": "claude-sonnet-4-6"},
+		}}})
+		_, _ = w.Write(body)
+	case "/ws":
+		f.serveRPC(w, r)
+	default:
+		http.NotFound(w, r)
 	}
+}
 
-	// 1. Launch a t3code runtime session via agent-handoffs with an initial prompt.
-	handoffRec := do(http.MethodPost, "/api/v1/workspaces/"+wsID+"/runtime/agent-handoffs", map[string]any{
-		"target_key": "t3code",
-		"message":    "investigate flaky test",
+func (f *t3Fixture) serveRPC(w http.ResponseWriter, r *http.Request) {
+	conn, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer conn.CloseNow()
+	_, data, err := conn.Read(r.Context())
+	if err != nil {
+		return
+	}
+	var req struct {
+		ID      string         `json:"id"`
+		Tag     string         `json:"tag"`
+		Payload map[string]any `json:"payload"`
+	}
+	if json.Unmarshal(data, &req) != nil {
+		return
+	}
+	f.mu.Lock()
+	f.rpcs = append(f.rpcs, fakeRPCCall{Tag: req.Tag, Payload: req.Payload})
+	gate := f.launchGap
+	f.mu.Unlock()
+	var value any = map[string]any{}
+	switch req.Tag {
+	case "orchestration.launchThread":
+		n := f.launches.Add(1)
+		if gate != nil {
+			<-gate
+		}
+		value = map[string]any{"threadId": fmt.Sprintf("thread-%d", n)}
+	case "server.getSettings":
+		value = map[string]any{"defaultRuntimeMode": "full-access"}
+	}
+	reply, _ := json.Marshal(map[string]any{
+		"_tag": "Exit", "requestId": req.ID,
+		"exit": map[string]any{"_tag": "Success", "value": value},
+	})
+	_ = conn.Write(r.Context(), websocket.MessageText, reply)
+}
+
+func (f *t3Fixture) calls(tag string) []map[string]any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []map[string]any
+	for _, rpc := range f.rpcs {
+		if rpc.Tag == tag {
+			out = append(out, rpc.Payload)
+		}
+	}
+	return out
+}
+
+func (f *t3Fixture) do(t *testing.T, method, path string, payload any, headers map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	body := bytes.NewReader(nil)
+	if payload != nil {
+		raw, err := json.Marshal(payload)
+		require.NoError(t, err)
+		body = bytes.NewReader(raw)
+	}
+	req := httptest.NewRequestWithContext(t.Context(), method, path, body)
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	f.mux.ServeHTTP(rec, req)
+	return rec
+}
+
+func (f *t3Fixture) launch(t *testing.T) localruntime.SessionInfo {
+	t.Helper()
+	rec := f.do(t, http.MethodPost, "/api/v1/workspaces/"+f.wsID+"/runtime/sessions", map[string]any{"target_key": "t3code"}, nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var session localruntime.SessionInfo
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &session))
+	return session
+}
+
+// assertStoppedAndSettled checks that Forge stopped the thread's agent,
+// settled the thread without deleting it, and stopped following it.
+func (f *t3Fixture) assertStoppedAndSettled(t *testing.T, threadID string) {
+	t.Helper()
+	stops := f.calls("orchestration.forceStopThread")
+	require.NotEmpty(t, stops)
+	assert.Equal(t, threadID, stops[len(stops)-1]["threadId"])
+	var settled bool
+	for _, command := range f.calls("orchestration.dispatchCommand") {
+		assert.NotEqual(t, "thread.delete", command["type"], "Forge never deletes a T3 Code thread")
+		if command["type"] == "thread.settle" && command["threadId"] == threadID {
+			settled = true
+		}
+	}
+	assert.True(t, settled, "the stopped thread is settled in T3 Code")
+	unlinked, err := f.database.IsT3CodeThreadUnlinked(t.Context(), threadID)
+	require.NoError(t, err)
+	assert.True(t, unlinked)
+}
+
+func TestT3CodeWorkspaceSessionLifecycleAndHookRouting(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+	f := newT3Fixture(t)
+	ctx := t.Context()
+
+	// 1. A handoff launches a thread with the opening prompt.
+	handoffRec := f.do(t, http.MethodPost, "/api/v1/workspaces/"+f.wsID+"/runtime/agent-handoffs", map[string]any{
+		"target_key": "t3code", "message": "investigate flaky test",
 	}, nil)
 	require.Equal(http.StatusOK, handoffRec.Code, handoffRec.Body.String())
-
 	var handoff WorkspaceAgentHandoffResponse
 	require.NoError(json.Unmarshal(handoffRec.Body.Bytes(), &handoff))
 	launched := handoff.Session
 	assert.Equal(localruntime.LaunchTargetT3Code, launched.Kind)
 	assert.Equal(localruntime.SessionStatusRunning, launched.Status)
 	assert.Equal("env-test", launched.T3CodeEnvironmentID)
-	assert.Equal("thread-99", launched.T3CodeThreadID)
 	assert.Equal(initialMessageDelivered, handoff.InitialMessage.State)
 
-	strategy, ok := capturedLaunch["workspaceStrategy"].(map[string]any)
+	launches := f.calls("orchestration.launchThread")
+	require.Len(launches, 1)
+	strategy, ok := launches[0]["workspaceStrategy"].(map[string]any)
 	require.True(ok)
 	assert.Equal("existing_worktree", strategy["type"])
-	assert.Equal(worktree, strategy["worktreePath"])
+	assert.Equal(f.worktree, strategy["worktreePath"])
 	assert.Equal("feat/demo", strategy["branch"])
-	initialMsg, ok := capturedLaunch["initialMessage"].(map[string]any)
+	initialMsg, ok := launches[0]["initialMessage"].(map[string]any)
 	require.True(ok)
 	assert.Equal("investigate flaky test", initialMsg["text"])
 
-	// 1b. Launching a bare t3code session via /runtime/sessions also works.
-	bareRec := do(http.MethodPost, "/api/v1/workspaces/"+wsID+"/runtime/sessions", map[string]any{
-		"target_key": "t3code",
-	}, nil)
-	require.Equal(http.StatusOK, bareRec.Code, bareRec.Body.String())
-	var bare localruntime.SessionInfo
-	require.NoError(json.Unmarshal(bareRec.Body.Bytes(), &bare))
-	assert.Equal(localruntime.LaunchTargetT3Code, bare.Kind)
-	_, hasBareInitial := capturedLaunch["initialMessage"]
-	assert.False(hasBareInitial)
-	require.Equal(http.StatusNoContent, do(http.MethodDelete, "/api/v1/workspaces/"+wsID+"/runtime/sessions/"+bare.Key, nil, nil).Code)
-
-	// 2. Listing workspace runtime returns the persisted t3code session as running.
-	runtimeRec := do(http.MethodGet, "/api/v1/workspaces/"+wsID+"/runtime", nil, nil)
+	// 2. The workspace runtime lists the recorded thread as running.
+	runtimeRec := f.do(t, http.MethodGet, "/api/v1/workspaces/"+f.wsID+"/runtime", nil, nil)
 	require.Equal(http.StatusOK, runtimeRec.Code, runtimeRec.Body.String())
 	var runtimeResp workspaceRuntimeResponse
 	require.NoError(json.Unmarshal(runtimeRec.Body.Bytes(), &runtimeResp))
 	require.Len(runtimeResp.Sessions, 1)
 	assert.Equal(launched.Key, runtimeResp.Sessions[0].Key)
-	assert.Equal(localruntime.LaunchTargetT3Code, runtimeResp.Sessions[0].Kind)
-	assert.Equal(localruntime.SessionStatusRunning, runtimeResp.Sessions[0].Status)
-	assert.Equal("env-test", runtimeResp.Sessions[0].T3CodeEnvironmentID)
-	assert.Equal("thread-99", runtimeResp.Sessions[0].T3CodeThreadID)
+	assert.Equal(launched.T3CodeThreadID, runtimeResp.Sessions[0].T3CodeThreadID)
 
-	// 3. Agent hook carrying this Forge-owned T3 Code thread routes activity to
-	// the Forge runtime session and does not record an external session for adoption.
-	hookRec := do(http.MethodPost, "/api/v1/agent-hooks/claude", map[string]any{
-		"session_id":      "claude-sub-1",
-		"cwd":             worktree,
-		"hook_event_name": "UserPromptSubmit",
-	}, map[string]string{
-		"X-Kenn-Forge-T3code-Thread": "thread-99",
-	})
+	// 3. A hook from this Forge-owned thread reports to its runtime session
+	// and is not queued for external adoption.
+	hookHeaders := map[string]string{"X-Kenn-Forge-T3code-Thread": launched.T3CodeThreadID}
+	hookRec := f.do(t, http.MethodPost, "/api/v1/agent-hooks/claude", map[string]any{
+		"session_id": "claude-sub-1", "cwd": f.worktree, "hook_event_name": "UserPromptSubmit",
+	}, hookHeaders)
 	require.Equal(http.StatusOK, hookRec.Code, hookRec.Body.String())
-
-	externals, err := database.ListActiveExternalAgentSessions(ctx)
+	externals, err := f.database.ListActiveExternalAgentSessions(ctx)
 	require.NoError(err)
 	assert.Empty(externals, "Forge-owned t3code thread must not be queued for external adoption")
-
-	reports := activityStore.LiveReportsForWorkspace(worktree, []string{launched.Key})
-	require.Len(reports, 1, "activity should be recorded against the Forge t3code runtime session")
+	reports := f.activity.LiveReportsForWorkspace(f.worktree, []string{launched.Key})
+	require.Len(reports, 1)
 	assert.Equal(launched.Key, reports[0].RuntimeSessionKey)
-	assert.Equal(agentactivity.StateWorking, reports[0].State)
 
-	// 4. Stopping the t3code session removes it from Forge without error.
-	stopRec := do(http.MethodDelete, "/api/v1/workspaces/"+wsID+"/runtime/sessions/"+launched.Key, nil, nil)
+	// 4. Stopping the session stops and settles the thread, and its later
+	// hooks are never adopted as a new workspace.
+	stopRec := f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID+"/runtime/sessions/"+launched.Key, nil, nil)
 	require.Equal(http.StatusNoContent, stopRec.Code, stopRec.Body.String())
+	f.assertStoppedAndSettled(t, launched.T3CodeThreadID)
 
-	runtimeRecAfter := do(http.MethodGet, "/api/v1/workspaces/"+wsID+"/runtime", nil, nil)
-	require.Equal(http.StatusOK, runtimeRecAfter.Code, runtimeRecAfter.Body.String())
+	runtimeRecAfter := f.do(t, http.MethodGet, "/api/v1/workspaces/"+f.wsID+"/runtime", nil, nil)
 	var runtimeRespAfter workspaceRuntimeResponse
 	require.NoError(json.Unmarshal(runtimeRecAfter.Body.Bytes(), &runtimeRespAfter))
 	assert.Empty(runtimeRespAfter.Sessions)
+
+	lateRec := f.do(t, http.MethodPost, "/api/v1/agent-hooks/claude", map[string]any{
+		"session_id": "claude-sub-1", "cwd": f.worktree, "hook_event_name": "PostToolUse",
+	}, hookHeaders)
+	require.Equal(http.StatusOK, lateRec.Code, lateRec.Body.String())
+	workspaces, err := f.database.ListWorkspaces(ctx)
+	require.NoError(err)
+	assert.Len(workspaces, 1, "a stopped thread's hooks create no workspace")
+}
+
+func TestT3CodeBareSessionTakesItsInitialMessage(t *testing.T) {
+	t.Parallel()
+	f := newT3Fixture(t)
+	session := f.launch(t)
+
+	rec := f.do(t, http.MethodPost,
+		"/api/v1/workspaces/"+f.wsID+"/runtime/sessions/"+session.Key+"/initial-message",
+		map[string]any{"target_key": "t3code", "message": "start with the failing test"}, nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var status agentInitialMessageStatusResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &status))
+	assert.Equal(t, initialMessageDelivered, status.State)
+
+	sent, err := os.ReadFile(f.sendRecord)
+	require.NoError(t, err)
+	assert.Equal(t, "thread\nsend\n--\n"+session.T3CodeThreadID+"\n-\nstdin=start with the failing test\n", string(sent))
+}
+
+// Not parallel: it counts goroutines waiting on a launch across the whole test
+// binary, so another test's launch must not run at the same time.
+func TestT3CodeOverlappingLaunchesShareOneThread(t *testing.T) { //nolint:paralleltest // reads every goroutine's stack
+	f := newT3Fixture(t)
+	gate := make(chan struct{})
+	f.mu.Lock()
+	f.launchGap = gate
+	f.mu.Unlock()
+
+	var inHandler atomic.Int32
+	counted := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		inHandler.Add(1)
+		f.mux.ServeHTTP(w, r)
+	})
+	results := make([]localruntime.SessionInfo, 2)
+	var wg sync.WaitGroup
+	for i := range results {
+		wg.Go(func() {
+			raw, _ := json.Marshal(map[string]any{"target_key": "t3code"})
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
+				"/api/v1/workspaces/"+f.wsID+"/runtime/sessions", bytes.NewReader(raw))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			counted.ServeHTTP(rec, req)
+			if assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String()) {
+				assert.NoError(t, json.Unmarshal(rec.Body.Bytes(), &results[i]))
+			}
+		})
+	}
+	// Hold the first launch at T3 until both requests wait on a launch, as a
+	// double-click does. A request waits there only after joining a launch,
+	// and a second launch of its own would reach T3 first.
+	require.Eventually(t, func() bool {
+		stacks := make([]byte, 1<<22)
+		stacks = stacks[:runtime.Stack(stacks, true)]
+		return f.launches.Load() == 1 && inHandler.Load() == 2 &&
+			bytes.Count(stacks, []byte("workspaceapi.awaitT3Launch(")) == 2
+	}, 10*time.Second, 5*time.Millisecond)
+	close(gate)
+	wg.Wait()
+
+	assert.Equal(t, int32(1), f.launches.Load(), "overlapping launches start one T3 Code thread")
+	assert.Equal(t, results[0].Key, results[1].Key)
+	rows, err := f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
+	require.NoError(t, err)
+	assert.Len(t, rows, 1)
+}
+
+func TestDeletingWorkspaceStopsAndSettlesItsT3CodeThreads(t *testing.T) {
+	t.Parallel()
+	f := newT3Fixture(t)
+	session := f.launch(t)
+
+	rec := f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID, nil, nil)
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	f.assertStoppedAndSettled(t, session.T3CodeThreadID)
+	ws, err := f.database.GetWorkspace(t.Context(), f.wsID)
+	require.NoError(t, err)
+	assert.Nil(t, ws)
+}
+
+func TestT3CodeTargetsLaunchOnlyInAWorkspace(t *testing.T) {
+	t.Parallel()
+	f := newT3Fixture(t)
+	_, err := f.handler.runtime.Launch(t.Context(), f.wsID, f.worktree, "t3code")
+	require.ErrorContains(t, err, "runs in T3 Code")
+	assert.Zero(t, f.launches.Load())
 }

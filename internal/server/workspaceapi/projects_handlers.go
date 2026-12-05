@@ -1561,6 +1561,13 @@ func (s *Handler) launchProjectWorktreeRuntimeSession(
 				nil,
 			)
 		}
+		if target.Key == targetKey && target.Kind == localruntime.LaunchTargetT3Code {
+			return nil, httpapi.BadRequest(
+				httpapi.CodeBadRequest,
+				"T3 Code targets launch only in a workspace",
+				nil,
+			)
+		}
 	}
 
 	scope := projectWorktreeRuntimeScope(worktree.ID)

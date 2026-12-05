@@ -1203,17 +1203,12 @@ func normalizeGitRemote(raw string) string {
 	}
 	// user@host:path is an SSH remote: everything after the colon is the
 	// path, even when it starts with digits.
+	sshUser := false
 	if at := strings.IndexByte(raw, '@'); at >= 0 {
-		rest := raw[at+1:]
-		if colon := strings.IndexByte(rest, ':'); colon > 0 && !strings.HasPrefix(rest, "[") {
-			if p := strings.TrimPrefix(strings.ToLower(rest[colon+1:]), "/"); p != "" {
-				return strings.ToLower(rest[:colon]) + "/" + p
-			}
-		}
-		raw = rest
+		raw, sshUser = raw[at+1:], true
 	}
-	// Otherwise the host, which may be a bracketed IPv6 address, is followed
-	// by :port/path, by :path in SCP style, or by /path.
+	// The host, which may be a bracketed IPv6 address, is followed by
+	// :port/path, by :path in SCP style, or by /path.
 	host, rest := raw, ""
 	if strings.HasPrefix(raw, "[") {
 		if end := strings.IndexByte(raw, ']'); end > 0 {
@@ -1225,7 +1220,8 @@ func normalizeGitRemote(raw string) string {
 	host, rest = strings.ToLower(host), strings.ToLower(rest)
 	switch {
 	case strings.HasPrefix(rest, ":"):
-		if port, p, ok := strings.Cut(rest[1:], "/"); ok && port != "" && strings.Trim(port, "0123456789") == "" {
+		port, p, ok := strings.Cut(rest[1:], "/")
+		if !sshUser && ok && port != "" && strings.Trim(port, "0123456789") == "" {
 			return host + ":" + port + "/" + p
 		}
 		if p := strings.TrimPrefix(rest[1:], "/"); p != "" {

@@ -52,6 +52,9 @@ func TestNormalizeGitRemote(t *testing.T) {
 	// Bracketed IPv6 hosts keep their colons.
 	assert.Equal(t, "[::1]:8443/acme/widgets", normalizeGitRemote("https://[::1]:8443/acme/widgets"))
 	assert.Equal(t, "[::1]:8443/acme/widgets", normalizeGitRemote("[::1]:8443/acme/widgets"))
+	assert.Equal(t, "[::1]/123/repo", normalizeGitRemote("git@[::1]:123/repo.git"))
+	assert.Equal(t, "[::1]/org/repo", normalizeGitRemote("git@[::1]:org/repo.git"))
+	assert.NotEqual(t, normalizeGitRemote("git@[::1]:8443/org/repo"), normalizeGitRemote("https://[::1]:8443/org/repo"))
 	assert.Equal(t, "github.com/org/repo", normalizeGitRemote("github.com:org/repo"))
 	assert.Equal(t, "github.com/org/repo", normalizeGitRemote("github.com/org/repo"))
 }

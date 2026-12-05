@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,6 +26,7 @@ import (
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/testutil/reposeed"
+	"go.kenn.io/forge/internal/testutil/tokenauthtest"
 	"go.kenn.io/forge/platform"
 )
 
@@ -2420,6 +2423,211 @@ func TestDeferredMergeBypassesRulesWithConsent(t *testing.T) {
 	default:
 		require.FailNow("a consented bypass must merge")
 	}
+}
+
+func TestDeferredMergeFailsClosedPromptlyWhenCapturedCheckDisappears(t *testing.T) {
+	require := require.New(t)
+	ctx := t.Context()
+	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
+	ref := platform.RepoRef{
+		Platform:      platform.KindGitLab,
+		Host:          "gitlab.example.com",
+		Owner:         "group",
+		Name:          "project",
+		RepoPath:      "group/project",
+		Key:           platform.RepositoryIDKey(4242),
+		DefaultBranch: "main",
+	}
+	provider := &deferredMergeTestProvider{
+		ref: ref,
+		mergeRequests: []platform.MergeRequest{{
+			Repo: ref, PlatformID: 7001, Number: 7,
+			URL:   "https://gitlab.example.com/group/project/-/merge_requests/7",
+			Title: "Defer merge", Author: "ada", State: "open",
+			HeadBranch: "feature", BaseBranch: "main",
+			HeadSHA: "head-sha", BaseSHA: "base-sha", CIStatus: "success",
+			CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
+		}},
+		// Only the replacement check is reported; the check captured at queue
+		// time ("old-matrix") never returns.
+		ciChecks: map[string][]platform.CICheck{
+			"head-sha": {{App: "GitLab", Name: "new-matrix", Status: "completed", Conclusion: "success"}},
+		},
+		mergeCh: make(chan deferredMergeTestMergeCall, 1),
+	}
+	srv, database, repoID, _ := newDeferredMergeRouteServer(
+		t, provider, ref, now,
+		[]db.CICheck{{App: "GitLab", Name: "old-matrix", Status: "in_progress"}},
+	)
+	events, _ := srv.Hub().Subscribe(ctx, false)
+
+	_, err := srv.handler.enqueueDeferredMerge(
+		ctx, "gitlab", ref.Host, ref.Owner, ref.Name, 7,
+		mergePRInputBody{Method: "squash", ExpectedHeadSHA: "head-sha"},
+		5*time.Millisecond, time.Hour,
+	)
+	require.NoError(err)
+
+	var completed DeferredMergeCompletedPayload
+	for completed.Status == "" {
+		select {
+		case ev := <-events:
+			if ev.Event.Type != "deferred_merge_completed" {
+				continue
+			}
+			payload, ok := ev.Event.Data.(DeferredMergeCompletedPayload)
+			require.True(ok)
+			completed = payload
+		case <-time.After(2 * time.Second):
+			require.FailNow("worker stayed stuck instead of failing closed after missing check cap")
+		}
+	}
+	require.Equal("failed", completed.Status)
+	require.Contains(completed.Error, "no longer reported")
+	repo, err := database.GetRepoByID(ctx, repoID)
+	require.NoError(err)
+	require.False(srv.handler.DeferredMergeInFlight(*repo, 7))
+	select {
+	case call := <-provider.mergeCh:
+		require.Failf("merged despite vanished captured check", "merge call: %+v", call)
+	default:
+	}
+}
+
+func TestDeferredMergeFailsPromptlyWhenRulesStayUnconfirmed(t *testing.T) {
+	require := require.New(t)
+	ctx := t.Context()
+	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
+
+	var rulesReads atomic.Int32
+	githubAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/graphql"):
+			// First call is AutoMergeState (disallow auto-merge so the worker runs);
+			// subsequent calls are ReadMergeRules returning UNKNOWN.
+			var payload struct {
+				Query string `json:"query"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&payload)
+			if strings.Contains(payload.Query, "autoMergeAllowed") {
+				_, _ = w.Write([]byte(`{"data":{"repository":{"autoMergeAllowed":false,"pullRequest":{"id":"PR_7","mergeStateStatus":"BLOCKED","autoMergeRequest":null}}}}`))
+				return
+			}
+			if strings.Contains(payload.Query, "mergeQueue") {
+				_, _ = w.Write([]byte(`{"data":{"repository":{"mergeQueue":null,"pullRequest":{"baseRefName":"main","mergeQueueEntry":null,"timelineItems":{"nodes":[]}}}}}`))
+				return
+			}
+			rulesReads.Add(1)
+			_, _ = w.Write([]byte(`{"data":{"repository":{"pullRequest":{"mergeStateStatus":"UNKNOWN","viewerCanMergeAsAdmin":false}}}}`))
+		case strings.HasSuffix(r.URL.Path, "/commits/head-sha/check-runs"):
+			_, _ = w.Write([]byte(`{"total_count":1,"check_runs":[{"id":1,"name":"build","status":"completed","conclusion":"success","app":{"name":"GitHub Actions"}}]}`))
+		case strings.HasSuffix(r.URL.Path, "/commits/head-sha/status"):
+			_, _ = w.Write([]byte(`{"state":"success","total_count":0,"statuses":[]}`))
+		case strings.HasSuffix(r.URL.Path, "/rules/branches/main"):
+			_, _ = w.Write([]byte(`[]`))
+		case strings.HasSuffix(r.URL.Path, "/branches/main"):
+			_, _ = w.Write([]byte(`{"name":"main","protection":{"enabled":false}}`))
+		case strings.HasSuffix(r.URL.Path, "/actions/runs"):
+			_, _ = w.Write([]byte(`{"total_count":0,"workflow_runs":[]}`))
+		case strings.HasSuffix(r.URL.Path, "/pulls/7"):
+			_, _ = w.Write([]byte(`{"id":7001,"number":7,"state":"open","title":"Defer merge","mergeable_state":"blocked","head":{"ref":"feature","sha":"head-sha"},"base":{"ref":"main","sha":"base-sha"},"user":{"login":"ada"},"created_at":"2026-11-04T12:00:00Z","updated_at":"2026-11-04T12:00:00Z"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(githubAPI.Close)
+
+	ghClient, err := ghclient.NewClient(
+		tokenauthtest.Source("token"), "github.com", nil, nil,
+		ghclient.WithBaseURLForTesting(githubAPI.URL),
+	)
+	require.NoError(err)
+
+	database := dbtest.Open(t)
+	ref := db.RepoIdentity{
+		Platform:     "github",
+		PlatformHost: "github.com",
+		Key:          platform.RepositoryIDKey(1),
+		Owner:        "acme",
+		Name:         "widget",
+		RepoPath:     "acme/widget",
+	}
+	repoID, err := reposeed.Seed(ctx, database, ref)
+	require.NoError(err)
+	_, err = database.UpsertMergeRequest(ctx, &db.MergeRequest{
+		RepoID:          repoID,
+		PlatformID:      7001,
+		Number:          7,
+		URL:             "https://github.com/acme/widget/pull/7",
+		Title:           "Defer merge",
+		Author:          "ada",
+		State:           "open",
+		HeadBranch:      "feature",
+		BaseBranch:      "main",
+		PlatformHeadSHA: "head-sha",
+		PlatformBaseSHA: "base-sha",
+		CIStatus:        "pending",
+		CIChecksJSON:    mustDeferredMergeChecksJSON(t, []db.CICheck{{App: "GitHub Actions", Name: "build", Status: "in_progress"}}),
+		CIHadPending:    true,
+		CreatedAt:       now,
+		UpdatedAt:       now,
+		LastActivityAt:  now,
+	})
+	require.NoError(err)
+	require.NoError(database.UpdateDiffSHAs(ctx, repoID, 7, "head-sha", "base-sha", "base-sha"))
+
+	syncer := ghclient.NewSyncer(
+		map[string]ghclient.Client{"github.com": ghClient},
+		database, nil,
+		[]ghclient.RepoRef{{
+			Platform:     platform.KindGitHub,
+			PlatformHost: "github.com",
+			Owner:        "acme",
+			Name:         "widget",
+			RepoPath:     "acme/widget",
+			Key:          ref.Key,
+		}},
+		time.Minute, nil, nil,
+	)
+	syncer.SetFetchers(map[string]*ghclient.GraphQLFetcher{
+		"github.com": ghclient.NewGraphQLFetcher(
+			tokenauthtest.Source("token"), "github.com", nil, nil,
+			ghclient.WithGraphQLEndpointForTesting(githubAPI.URL+"/graphql"),
+		),
+	})
+	t.Cleanup(syncer.Stop)
+
+	srv, _ := newDeferredMergeHTTPFixture(t, database, syncer, now, time.Hour)
+	events, _ := srv.Hub().Subscribe(ctx, false)
+
+	_, err = srv.handler.enqueueDeferredMerge(
+		ctx, "github", "github.com", "acme", "widget", 7,
+		mergePRInputBody{Method: "squash", ExpectedHeadSHA: "head-sha"},
+		5*time.Millisecond, time.Hour,
+	)
+	require.NoError(err)
+
+	var completed DeferredMergeCompletedPayload
+	for completed.Status == "" {
+		select {
+		case ev := <-events:
+			if ev.Event.Type != "deferred_merge_completed" {
+				continue
+			}
+			payload, ok := ev.Event.Data.(DeferredMergeCompletedPayload)
+			require.True(ok)
+			completed = payload
+		case <-time.After(2 * time.Second):
+			require.FailNow("worker stayed stuck instead of failing after rules retry cap")
+		}
+	}
+	require.Equal("failed", completed.Status)
+	require.Contains(completed.Error, "could not confirm the pull request's merge state")
+	require.Equal(int32(deferredMergeMaxRulesRetries), rulesReads.Load())
+	repo, err := database.GetRepoByID(ctx, repoID)
+	require.NoError(err)
+	require.False(srv.handler.DeferredMergeInFlight(*repo, 7))
 }
 
 var (

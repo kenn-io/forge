@@ -22,8 +22,10 @@ import (
 )
 
 const (
-	deferredMergePollInterval   = time.Minute
-	defaultDeferredMergeMaxWait = 24 * time.Hour
+	deferredMergePollInterval         = time.Minute
+	defaultDeferredMergeMaxWait       = 24 * time.Hour
+	deferredMergeMaxRulesRetries      = 10
+	deferredMergeMaxMissingCheckPolls = 5
 )
 
 type deferredMergeCheckKey struct {
@@ -517,8 +519,10 @@ func (s *Handler) runDeferredMerge(
 	timeout := time.NewTimer(maxWait)
 	defer timeout.Stop()
 	waitingOnRules := false
+	rulesRetries := 0
+	missingCheckPolls := 0
 	for {
-		ci, err := s.refreshDeferredMergeCI(ctx, repo, number, pendingKeys, queuedTarget)
+		ci, missingCapturedOnly, err := s.refreshDeferredMergeCI(ctx, repo, number, pendingKeys, queuedTarget)
 		if err != nil {
 			if errors.Is(err, errDeferredMergeTargetMerged) {
 				return
@@ -533,13 +537,14 @@ func (s *Handler) runDeferredMerge(
 			// A native stack merge lands the members below with the target,
 			// so it also waits for their CI, and a failure there ends the
 			// wait as one on the target does.
-			stackCI, err := s.nativeStackMembersCI(ctx, repo, below)
+			stackCI, stackMissingOnly, err := s.nativeStackMembersCI(ctx, repo, below)
 			if err != nil {
 				s.broadcastDeferredMergeFailure(repo, number, deferredMergeHeadSHA(body, queuedTarget.HeadSHA), err.Error(), handle)
 				return
 			}
 			if ci == "passed" {
 				ci = stackCI
+				missingCapturedOnly = stackMissingOnly
 			}
 		}
 		rules, queue := "", false
@@ -566,7 +571,21 @@ func (s *Handler) runDeferredMerge(
 			failure = "merge needs a bypass of branch protection or repository rules; it was not performed"
 		case deferredMergeRetryRules:
 			waitingOnRules = true
+			missingCheckPolls = 0
+			rulesRetries++
+			if rulesRetries >= deferredMergeMaxRulesRetries {
+				failure = "Forge could not confirm the pull request's merge state; merge was not performed"
+			}
 		case deferredMergeWaitForCI:
+			rulesRetries = 0
+			if missingCapturedOnly {
+				missingCheckPolls++
+				if missingCheckPolls >= deferredMergeMaxMissingCheckPolls {
+					failure = "a CI check that was pending when the merge was queued is no longer reported; merge was not performed"
+				}
+			} else {
+				missingCheckPolls = 0
+			}
 		}
 		if failure != "" {
 			s.broadcastDeferredMergeFailure(repo, number, deferredMergeHeadSHA(body, queuedTarget.HeadSHA), failure, handle)
@@ -690,17 +709,19 @@ func (s *Handler) nativeStackWaitsBelow(
 // fails the merge when one failed or is no longer mergeable, or has unknown CI
 // when it had CI as the merge was queued. A pull request merged since then no
 // longer lands.
-func (s *Handler) nativeStackMembersCI(ctx context.Context, repo db.Repo, below []nativeStackWait) (string, error) {
+func (s *Handler) nativeStackMembersCI(ctx context.Context, repo db.Repo, below []nativeStackWait) (string, bool, error) {
 	state := "passed"
+	missingCapturedOnly := false
+	hasActivePending := false
 	for _, wait := range below {
 		number := wait.number
 		gone := fmt.Errorf("#%d no longer exists; merge was not performed", number)
 		mr, err := s.visibleMergeRequest(ctx, repo.ID, number)
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
 		if mr == nil {
-			return "", gone
+			return "", false, gone
 		}
 		if mr.State == db.MergeRequestStateMerged {
 			continue
@@ -709,39 +730,44 @@ func (s *Handler) nativeStackMembersCI(ctx context.Context, repo db.Repo, below 
 			ctx, mergeRequestRepoRef(repo), repo.ID, number, mr.PlatformHeadSHA,
 		)
 		if err != nil {
-			return "", fmt.Errorf("refreshing CI on #%d: %w", number, err)
+			return "", false, fmt.Errorf("refreshing CI on #%d: %w", number, err)
 		}
 		if len(warnings) > 0 {
-			return "", fmt.Errorf(
+			return "", false, fmt.Errorf(
 				"could not refresh CI checks on #%d; merge was not performed: %s",
 				number, strings.Join(warnings, "; "),
 			)
 		}
 		if mr, err = s.visibleMergeRequest(ctx, repo.ID, number); err != nil {
-			return "", err
+			return "", false, err
 		}
 		if mr == nil {
-			return "", gone
+			return "", false, gone
 		}
 		if reason := nativeStackMemberBlocked(mr); reason != "" {
-			return "", errors.New(reason + ", and the stack merge would land it; merge was not performed")
+			return "", false, errors.New(reason + ", and the stack merge would land it; merge was not performed")
 		}
-		ci, err := deferredMergeCheckState(mr.CIStatus, wait.keys, mr.CIChecksJSON)
+		ci, memberMissingOnly, err := deferredMergeCheckStateDetail(mr.CIStatus, wait.keys, mr.CIChecksJSON)
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
 		switch ci {
 		case "failed":
-			return "", fmt.Errorf("CI failed on #%d, and the stack merge would land it; merge was not performed", number)
+			return "", false, fmt.Errorf("CI failed on #%d, and the stack merge would land it; merge was not performed", number)
 		case "unknown":
 			if !wait.noCI {
-				return "", fmt.Errorf("CI status of #%d is unavailable after refresh; merge was not performed", number)
+				return "", false, fmt.Errorf("CI status of #%d is unavailable after refresh; merge was not performed", number)
 			}
 		case "pending":
 			state = "pending"
+			if memberMissingOnly {
+				missingCapturedOnly = true
+			} else {
+				hasActivePending = true
+			}
 		}
 	}
-	return state, nil
+	return state, state == "pending" && missingCapturedOnly && !hasActivePending, nil
 }
 
 // nativeStackMemberBlocked says why the stack merge cannot land a pull request
@@ -765,19 +791,19 @@ func (s *Handler) refreshDeferredMergeCI(
 	number int,
 	pendingKeys []deferredMergeCheckKey,
 	queuedTarget deferredMergeTargetSnapshot,
-) (string, error) {
+) (string, bool, error) {
 	mr, err := s.visibleMergeRequest(ctx, repo.ID, number)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if mr == nil {
-		return "", errors.New("pull request no longer exists")
+		return "", false, errors.New("pull request no longer exists")
 	}
 	if err := deferredMergeTargetMatchesDB(mr, queuedTarget); err != nil {
-		return "", err
+		return "", false, err
 	}
 	if err := deferredMergeRequireOpenDB(mr); err != nil {
-		return "", err
+		return "", false, err
 	}
 	warnings, err := s.syncer.RefreshMRCIStatusOnProvider(
 		ctx,
@@ -787,23 +813,23 @@ func (s *Handler) refreshDeferredMergeCI(
 		queuedTarget.HeadSHA,
 	)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if len(warnings) > 0 {
-		return "", errors.New("could not refresh CI checks; deferred merge was not performed: " + strings.Join(warnings, "; "))
+		return "", false, errors.New("could not refresh CI checks; deferred merge was not performed: " + strings.Join(warnings, "; "))
 	}
 	refreshed, err := s.visibleMergeRequest(ctx, repo.ID, number)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if refreshed == nil {
-		return "", errors.New("pull request no longer exists after CI refresh")
+		return "", false, errors.New("pull request no longer exists after CI refresh")
 	}
 	if err := deferredMergeTargetMatchesDB(refreshed, queuedTarget); err != nil {
-		return "", err
+		return "", false, err
 	}
 	if err := deferredMergeRequireOpenDB(refreshed); err != nil {
-		return "", err
+		return "", false, err
 	}
 	s.publish(Event{
 		Type: "pr_ci_refreshed",
@@ -819,7 +845,7 @@ func (s *Handler) refreshDeferredMergeCI(
 			Warnings:     []string{},
 		},
 	})
-	return deferredMergeCheckState(refreshed.CIStatus, pendingKeys, refreshed.CIChecksJSON)
+	return deferredMergeCheckStateDetail(refreshed.CIStatus, pendingKeys, refreshed.CIChecksJSON)
 }
 
 func (s *Handler) refreshPendingDeferredMergeCheckKeys(
@@ -1246,22 +1272,35 @@ func pendingDeferredMergeCheckKeys(checksJSON string) ([]deferredMergeCheckKey, 
 }
 
 func deferredMergeCheckState(aggregateStatus string, keys []deferredMergeCheckKey, checksJSON string) (string, error) {
+	state, _, err := deferredMergeCheckStateDetail(aggregateStatus, keys, checksJSON)
+	return state, err
+}
+
+// deferredMergeCheckStateDetail evaluates the current CI snapshot against the
+// checks pending at queue time. missingCapturedOnly reports that aggregate CI
+// passed and no current check is pending, so the merge is waiting solely on
+// captured check keys that vanished from the provider's response.
+func deferredMergeCheckStateDetail(aggregateStatus string, keys []deferredMergeCheckKey, checksJSON string) (string, bool, error) {
 	aggregateState := deferredMergeAggregateState(aggregateStatus)
 	if aggregateState == "failed" {
-		return "failed", nil
+		return "failed", false, nil
 	}
 	checks, err := decodeCIChecks(checksJSON)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	// Kenn Forge does not have a provider-neutral required-check model. Deferred
 	// merge therefore fails closed: the checks that were pending when queued
 	// must pass, and the current refreshed snapshot must contain no failed or
 	// still-pending checks before the merge is attempted.
 	byKey := make(map[deferredMergeCheckKey]db.CICheck, len(checks))
+	byName := make(map[string]db.CICheck, len(checks))
+	nameCount := make(map[string]int, len(checks))
 	currentPending := false
 	for _, check := range checks {
 		byKey[deferredMergeCheckKey{App: check.App, Name: check.Name}] = check
+		byName[check.Name] = check
+		nameCount[check.Name]++
 		if check.Status != "completed" {
 			currentPending = true
 			continue
@@ -1269,17 +1308,26 @@ func deferredMergeCheckState(aggregateStatus string, keys []deferredMergeCheckKe
 		switch check.Conclusion {
 		case "success", "neutral", "skipped":
 		default:
-			return "failed", nil
+			return "failed", false, nil
 		}
 	}
 	if aggregateState == "unknown" {
-		return "unknown", nil
+		return "unknown", false, nil
 	}
 	pending := false
+	missingCaptured := false
 	for _, key := range keys {
 		check, ok := byKey[key]
+		if !ok && key.App == "" && nameCount[key.Name] == 1 {
+			// GraphQL check runs can omit checkSuite.app while REST populates
+			// it; match by unique check name when App was empty at queue time.
+			check, ok = byName[key.Name]
+		} else if !ok && key.App != "" {
+			check, ok = byKey[deferredMergeCheckKey{App: "", Name: key.Name}]
+		}
 		if !ok {
 			pending = true
+			missingCaptured = true
 			continue
 		}
 		if check.Status != "completed" {
@@ -1289,19 +1337,19 @@ func deferredMergeCheckState(aggregateStatus string, keys []deferredMergeCheckKe
 		switch check.Conclusion {
 		case "success", "neutral", "skipped":
 		default:
-			return "failed", nil
+			return "failed", false, nil
 		}
 	}
 	if pending {
-		return "pending", nil
+		return "pending", missingCaptured && !currentPending && aggregateState == "passed", nil
 	}
 	if currentPending {
-		return "pending", nil
+		return "pending", false, nil
 	}
 	if aggregateState != "passed" {
-		return "pending", nil
+		return "pending", false, nil
 	}
-	return "passed", nil
+	return "passed", false, nil
 }
 
 func deferredMergeAggregateState(status string) string {

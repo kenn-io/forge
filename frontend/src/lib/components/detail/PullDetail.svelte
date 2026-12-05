@@ -1076,6 +1076,16 @@
   const deferredMergePending = $derived(
     detailStore.getDetail()?.deferred_merge_pending ?? false,
   );
+  const autoMergeEnabled = $derived(
+    detailStore.getDetail()?.auto_merge_enabled ?? false,
+  );
+  // Provider auto-merge waits on every requirement the provider enforces (not
+  // only CI). Once CI is no longer pending, calling it "Merging after CI"
+  // misleads the user into thinking Forge is stuck waiting on passed checks.
+  const autoMergeWaitingBeyondCI = $derived.by(() => {
+    const pr = detailStore.getDetail()?.merge_request;
+    return autoMergeEnabled && pr !== undefined && mergeCI(pr) !== "pending";
+  });
   const mergePending = $derived(!stalePR && detailStore.isPullMerging(mutationRef, number));
   // GitHub merge queue state. The entry is present while the PR waits in
   // the queue; the removal persists (server state) after the queue drops
@@ -1362,9 +1372,19 @@
     if (mergeQueueEntry) {
       return { label: "In merge queue", shortLabel: "Queued", icon: "queue", hasMenu: false };
     }
-    // The deferred merge is Forge's own wait for CI. GitHub has not queued
-    // anything yet, so its label must not read as a merge queue entry.
+    // A deferred merge may be Forge's CI-wait worker or the provider's own
+    // auto-merge. GitHub has not queued anything yet, so neither label may read
+    // as a merge queue entry; once CI is no longer pending, provider auto-merge
+    // is waiting on non-CI requirements rather than CI.
     if (deferredMergePending) {
+      if (autoMergeWaitingBeyondCI) {
+        return {
+          label: "Auto-merge enabled",
+          shortLabel: "Auto-merge",
+          icon: "deferred",
+          hasMenu: false,
+        };
+      }
       return {
         label: mergeQueueTarget ? "Queueing after CI" : "Merging after CI",
         shortLabel: "Waiting",
@@ -3079,7 +3099,7 @@
         {@const mergeGate = operationGate(mergeOp)}
         {@const mergeOpUnavailable = mergeGate.unavailable}
         {#if mergePending}
-          {@const pendingLabel = mergeQueueEntry ? "Removing from merge queue" : deferredMergePending ? "Cancelling queued merge" : mergeQueueTarget ? "Adding to merge queue" : "Merging"}
+          {@const pendingLabel = mergeQueueEntry ? "Removing from merge queue" : autoMergeWaitingBeyondCI ? "Cancelling auto-merge" : deferredMergePending ? "Cancelling queued merge" : mergeQueueTarget ? "Adding to merge queue" : "Merging"}
           <Button class="btn--merge" disabled tone="success" surface="soft" size="sm" label={mergeQueueEntry ? "Removing" : deferredMergePending ? "Cancelling" : mergeQueueTarget ? "Adding" : "Merging"} ariaLabel={pendingLabel}>
             <Spinner size={14} label={pendingLabel} />
           </Button>
@@ -3093,9 +3113,11 @@
             : stateConflict && !deferredMergePending
               ? "Refresh and re-review the pull request before merging"
               : mergeBlockedReason(pr)
-                ?? (deferredMergePending
-                  ? "Cancel queued merge"
-                  : "")}
+                ?? (autoMergeWaitingBeyondCI
+                  ? "Cancel auto-merge"
+                  : deferredMergePending
+                    ? "Cancel queued merge"
+                    : "")}
           <Button
             class={mergeQueueEntry
               ? "btn--merge btn--merge-in-queue"
@@ -3732,6 +3754,21 @@
                 Merge unavailable: {mergeBlocked}.
                 {#if mergeDisabledByProvider && canonicalProvider(detail.repo?.provider ?? provider) === "github" && pr.URL}
                   <a href={pr.URL} target="_blank" rel="noopener noreferrer">GitHub's merge box names the rule</a>
+                {/if}
+              </p>
+            {:else if canMergeAction && !mergePending && !mergeQueueEntry && !stateConflict && autoMergeEnabled && mergeCI(pr) === "passed" && !branchBehindBlocksMerge && !reviewBlocksMerge(pr, mergeState)}
+              {@const providerName = providerDisplayLabel(detail.repo?.provider ?? provider)}
+              <p class="merge-blocked-notice" role="status">
+                {#if mergeState?.disabledReason !== undefined}
+                  Auto-merge is enabled, but branch protection or repository rules block merging.
+                  {#if canonicalProvider(detail.repo?.provider ?? provider) === "github" && pr.URL}
+                    <a href={pr.URL} target="_blank" rel="noopener noreferrer">GitHub's merge box names the rule</a>
+                  {/if}
+                {:else}
+                  Auto-merge is enabled on {providerName}; CI has passed, so it is waiting on other merge requirements.
+                  {#if pr.URL}
+                    <a href={pr.URL} target="_blank" rel="noopener noreferrer">View on {providerName}</a>
+                  {/if}
                 {/if}
               </p>
             {/if}

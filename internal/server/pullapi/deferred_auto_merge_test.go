@@ -153,7 +153,7 @@ func (f *autoMergeFixture) deferMerge(t *testing.T, body generated.MergePRInputB
 	return resp
 }
 
-func (f *autoMergeFixture) pending(t *testing.T) bool {
+func (f *autoMergeFixture) detail(t *testing.T) *generated.MergeRequestDetailResponse {
 	t.Helper()
 	resp, err := f.client.HTTP.GetPullOnHostWithResponse(t.Context(), &generated.GetPullOnHostRequestOptions{
 		PathParams: &generated.GetPullOnHostPath{
@@ -162,7 +162,12 @@ func (f *autoMergeFixture) pending(t *testing.T) bool {
 	})
 	require.NoError(t, err)
 	require.Equal(t, 200, resp.StatusCode, string(resp.Body))
-	return resp.JSON200.DeferredMergePending
+	return resp.JSON200
+}
+
+func (f *autoMergeFixture) pending(t *testing.T) bool {
+	t.Helper()
+	return f.detail(t).DeferredMergePending
 }
 
 // enableCall returns the provider's auto-merge request. Every request is made
@@ -206,7 +211,9 @@ func TestDeferMergeHandsOffToProviderAutoMerge(t *testing.T) {
 		Number: 7, CommitTitle: title, CommitMessage: message, Method: "squash", ExpectedHeadSHA: head,
 	}, f.enableCall(t))
 	assert.False(t, f.workerQueued(t), "the provider merges; Forge runs no worker")
-	assert.True(t, f.pending(t))
+	detail := f.detail(t)
+	assert.True(t, detail.DeferredMergePending)
+	assert.Equal(t, new(true), detail.AutoMergeEnabled)
 
 	// The provider cancels auto-merge (a push without write access, or a
 	// user on the provider), and the next sync reads it off.
@@ -214,7 +221,9 @@ func TestDeferMergeHandsOffToProviderAutoMerge(t *testing.T) {
 	require.NoError(f.srv.handler.syncer.SyncMROnProvider(
 		t.Context(), f.ref.Platform, f.ref.Host, f.ref.Owner, f.ref.Name, 7,
 	))
-	assert.False(t, f.pending(t))
+	detail = f.detail(t)
+	assert.False(t, detail.DeferredMergePending)
+	assert.False(t, detail.AutoMergeEnabled != nil && *detail.AutoMergeEnabled)
 }
 
 func TestDeferMergeRetryFindsAutoMergeOnAndKeepsWorkspaceDeletion(t *testing.T) {

@@ -405,7 +405,7 @@ func TestDeferMergeInNativeStackWaitsForACheckBelowThatARefreshDrops(t *testing.
 
 	completed := f.completion(t)
 	assert.Equal(t, "failed", completed.Status)
-	assert.Contains(t, completed.Error, "timed out waiting for pending CI checks")
+	assert.Contains(t, completed.Error, "no longer reported")
 	assert.Greater(t, f.staged.bottomReads.Load(), int32(2), "the worker read CI below more than once")
 	f.assertNoMerge(t)
 }

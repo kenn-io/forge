@@ -32,13 +32,15 @@ const conversationCommentFreshnessFields = `
 // prCommonFreshnessFields is shared by the watched and drain probes. Comments
 // come most recently updated first, so an edit or a moderation on a recent
 // comment is in the page. The base commit catches a base push that changes
-// nothing else. The check counts change as checks start and finish.
+// nothing else. Auto-merge catches external toggles that leave updatedAt
+// unchanged. The check counts change as checks start and finish.
 const prCommonFreshnessFields = `
   updatedAt
   state
   headRefOid
   baseRefOid
-  mergeStateStatus` + conversationCommentFreshnessFields + `
+  mergeStateStatus
+  autoMergeRequest { enabledAt }` + conversationCommentFreshnessFields + `
   reviews(last: 50) { totalCount nodes { updatedAt state } }
   commits(last: 1) {
     nodes {

@@ -994,53 +994,28 @@ func (c *Client) resolveOrCreateProject(
 		return nil, err
 	}
 	targetReal := canonicalPath(req.WorktreePath)
-	live := make([]*t3Project, 0, len(projects))
+	// T3 Code prefers an active project to an archived one, so archived
+	// projects are tried only when no active project fits.
+	var active, archived []*t3Project
 	for i := range projects {
-		if projects[i].DeletedAt == nil {
-			live = append(live, &projects[i])
+		switch proj := &projects[i]; {
+		case proj.DeletedAt != nil:
+		case proj.ArchivedAt == nil:
+			active = append(active, proj)
+		default:
+			archived = append(archived, proj)
 		}
 	}
-	// T3 Code prefers an active project to an archived one.
-	slices.SortStableFunc(live, func(a, b *t3Project) int {
-		return boolRank(a.ArchivedAt != nil) - boolRank(b.ArchivedAt != nil)
-	})
-	// 1. A project rooted at this worktree.
-	for _, proj := range live {
-		if root := canonicalPath(proj.WorkspaceRoot); root != "" && root == targetReal {
-			return c.unarchiveProject(ctx, session, proj)
-		}
-	}
-	// 2. A project for the same repository on the same host, so threads for
-	// Forge worktrees appear under the user's repository project instead of
-	// one new project per worktree.
 	targetRemote := normalizeGitRemote(gitOriginURL(ctx, req.WorktreePath))
 	if targetRemote == "" && req.PlatformHost != "" && req.RepoOwner != "" && req.RepoName != "" {
 		targetRemote = strings.ToLower(req.PlatformHost + "/" + req.RepoOwner + "/" + req.RepoName)
 	}
-	if targetRemote != "" {
-		for _, proj := range live {
-			if projectMatchesRemote(ctx, proj, targetRemote) {
-				return c.unarchiveProject(ctx, session, proj)
-			}
+	for _, group := range [][]*t3Project{active, archived} {
+		if proj := matchProject(ctx, group, targetReal, targetRemote); proj != nil {
+			return c.unarchiveProject(ctx, session, proj)
 		}
 	}
-	// 3. The deepest project whose root contains this worktree, unless its
-	// repository identity names another repository.
-	var best *t3Project
-	for _, proj := range live {
-		root := canonicalPath(proj.WorkspaceRoot)
-		if root == "" || !pathContains(root, targetReal) || (best != nil && len(root) <= len(canonicalPath(best.WorkspaceRoot))) {
-			continue
-		}
-		if targetRemote != "" && projectNamesOtherRepository(ctx, proj, targetRemote) {
-			continue
-		}
-		best = proj
-	}
-	if best != nil {
-		return c.unarchiveProject(ctx, session, best)
-	}
-	// 4. Register this worktree so launching never dead-ends when the
+	// Register this worktree so launching never dead-ends when the
 	// repository has never been added to T3 Code.
 	title := strings.TrimSpace(req.RepoName)
 	if title == "" {
@@ -1098,6 +1073,38 @@ func projectMatchesRemote(ctx context.Context, proj *t3Project, targetRemote str
 		return false
 	}
 	return normalizeGitRemote(gitOriginURL(ctx, proj.WorkspaceRoot)) == targetRemote
+}
+
+// matchProject picks the project a worktree belongs to: one rooted at the
+// worktree, then one for the same repository on the same host, so threads
+// for Forge worktrees appear under the user's repository project instead of
+// one new project per worktree, then the deepest project whose root
+// contains the worktree, unless it names another repository.
+func matchProject(ctx context.Context, projects []*t3Project, targetReal, targetRemote string) *t3Project {
+	for _, proj := range projects {
+		if root := canonicalPath(proj.WorkspaceRoot); root != "" && root == targetReal {
+			return proj
+		}
+	}
+	if targetRemote != "" {
+		for _, proj := range projects {
+			if projectMatchesRemote(ctx, proj, targetRemote) {
+				return proj
+			}
+		}
+	}
+	var best *t3Project
+	for _, proj := range projects {
+		root := canonicalPath(proj.WorkspaceRoot)
+		if root == "" || !pathContains(root, targetReal) || (best != nil && len(root) <= len(canonicalPath(best.WorkspaceRoot))) {
+			continue
+		}
+		if targetRemote != "" && projectNamesOtherRepository(ctx, proj, targetRemote) {
+			continue
+		}
+		best = proj
+	}
+	return best
 }
 
 // projectNamesOtherRepository reports whether a project is known to be for
@@ -1206,13 +1213,6 @@ func (c *Client) mutateProject(ctx context.Context, session *Session, command ma
 		return nil, fmt.Errorf("T3 Code returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 	return body, nil
-}
-
-func boolRank(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
 }
 
 type t3ProviderModel struct {
@@ -1483,7 +1483,8 @@ func gitOriginURL(ctx context.Context, dir string) string {
 	// As T3 Code does, a configured URL that names a host wins over a
 	// url.*.insteadOf rewrite, but a shorthand such as gh:owner/repo means
 	// something only once git expands it.
-	if host, _ := splitRemote(normalizeGitRemote(configured)); strings.Contains(host, ".") {
+	host, _ := splitRemote(normalizeGitRemote(configured))
+	if strings.Contains(configured, "://") || strings.Contains(configured, "@") || strings.Contains(host, ".") {
 		return configured
 	}
 	expanded, err := procutil.CommandContext(gitCtx, "git", "-C", dir, "remote", "get-url", "origin").Output()

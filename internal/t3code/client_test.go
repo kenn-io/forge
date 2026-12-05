@@ -641,6 +641,16 @@ func TestLaunchPrefersAnActiveProjectAndUnarchivesAReusedOne(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "active", res.ProjectID)
 
+	// An active project for the repository beats an archived one rooted at
+	// the worktree itself.
+	rootedArchive := map[string]any{"id": "rooted", "title": "widgets", "workspaceRoot": worktreeDir, "archivedAt": "2026-01-01T00:00:00Z"}
+	fake.mu.Lock()
+	fake.projects = []map[string]any{rootedArchive, active}
+	fake.mu.Unlock()
+	res, err = launch(ctx, client, "thread-3", LaunchThreadRequest{WorktreePath: worktreeDir})
+	require.NoError(t, err)
+	assert.Equal(t, "active", res.ProjectID)
+
 	fake.mu.Lock()
 	fake.projects = []map[string]any{archived}
 	assert.Nil(t, fake.createdProject, "an active project needs no change")
@@ -655,6 +665,47 @@ func TestLaunchPrefersAnActiveProjectAndUnarchivesAReusedOne(t *testing.T) {
 	assert.Equal(t, "project.update", update["type"])
 	assert.Equal(t, "archived", update["projectId"])
 	assert.Equal(t, false, update["archived"])
+}
+
+// A configured URL that names a host wins over a url.*.insteadOf rewrite,
+// even when the host has no dot.
+func TestLaunchKeepsAnExplicitOriginHost(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	worktreeDir := gitfixture.ScratchDir(t)
+	gitfixture.Run(t, worktreeDir, "init", "-q")
+	gitfixture.Run(t, worktreeDir, "remote", "add", "origin", "https://gitlab/acme/widgets.git")
+	gitfixture.Run(t, worktreeDir, "config", "url.https://mirror.example.com/.insteadOf", "https://gitlab/")
+	fake := newFakeT3(t)
+	fake.projects = []map[string]any{{
+		"id": "widgets", "title": "widgets", "workspaceRoot": t.TempDir(),
+		"repositoryIdentity": map[string]any{"canonicalKey": "gitlab/acme/widgets"},
+	}}
+	var pid, pairCalls atomic.Int32
+	pid.Store(100)
+	res, err := launch(ctx, fake.client(t, &pid, &pairCalls), "thread-1", LaunchThreadRequest{WorktreePath: worktreeDir})
+	require.NoError(t, err)
+	assert.Equal(t, "widgets", res.ProjectID)
+}
+
+// A detached HEAD has no branch for T3 Code to record.
+func TestLaunchSendsNoBranchForADetachedHead(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	repo := gitfixture.NewRepository(t, false)
+	worktreeDir := repo.Dir
+	gitfixture.Run(t, worktreeDir, "checkout", "-q", "--detach")
+	fake := newFakeT3(t)
+	fake.projects = []map[string]any{{"id": "proj-1", "title": "demo", "workspaceRoot": worktreeDir}}
+	var pid, pairCalls atomic.Int32
+	pid.Store(100)
+	_, err := launch(ctx, fake.client(t, &pid, &pairCalls), "thread-1", LaunchThreadRequest{WorktreePath: worktreeDir})
+	require.NoError(t, err)
+	launches := fake.calls("orchestration.launchThread")
+	require.Len(t, launches, 1)
+	strategy, _ := launches[0]["workspaceStrategy"].(map[string]any)
+	assert.Equal(t, worktreeDir, strategy["worktreePath"])
+	assert.NotContains(t, strategy, "branch")
 }
 
 func TestForceStopAndSettleThread(t *testing.T) {

@@ -143,8 +143,10 @@ svg {
 
 .brand {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 0.55rem;
+  white-space: nowrap;
   font-family: var(--font-mono);
   font-weight: 700;
   font-size: 1rem;
@@ -157,12 +159,14 @@ svg {
 }
 
 .brand svg {
+  flex-shrink: 0;
   width: 1.5rem;
   height: 1.5rem;
   border-radius: 6px;
 }
 
-.site-nav {
+.site-nav,
+.nav-links {
   display: flex;
   align-items: center;
   gap: 1.4rem;
@@ -172,6 +176,7 @@ svg {
   font-family: var(--font-mono);
   font-size: 0.85rem;
   color: var(--text-dim);
+  white-space: nowrap;
 }
 
 .site-nav a:hover {
@@ -192,9 +197,61 @@ svg {
 }
 
 .site-nav .repo svg {
+  flex-shrink: 0;
   width: 1rem;
   height: 1rem;
   fill: currentColor;
+}
+
+/* The text links fold into this menu only where they cannot fit inline. */
+.nav-menu {
+  display: none;
+  position: relative;
+}
+
+.nav-menu summary {
+  display: flex;
+  padding: 0.4rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--text-dim);
+  cursor: pointer;
+  list-style: none;
+}
+
+.nav-menu summary::-webkit-details-marker {
+  display: none;
+}
+
+.nav-menu summary:hover,
+.nav-menu[open] summary {
+  color: var(--text);
+}
+
+.nav-menu summary svg {
+  width: 1rem;
+  height: 1rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.nav-menu-links {
+  position: absolute;
+  top: calc(100% + 0.5rem);
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 10rem;
+  padding: 0.35rem;
+  background: var(--bg-raise);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.nav-menu-links a {
+  padding: 0.5rem 0.65rem;
 }
 
 /* ---------- buttons ---------- */
@@ -806,14 +863,6 @@ kbd {
 }
 
 @media (max-width: 640px) {
-  .site-nav {
-    gap: 0.9rem;
-  }
-
-  .site-nav .repo-name {
-    display: none;
-  }
-
   .questions ol {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -846,5 +895,29 @@ kbd {
 
   .contents a:last-child {
     border-bottom: 0;
+  }
+}
+
+/* The header sizes in rem, so its breakpoints use em to follow a larger
+   browser default font. */
+@media (max-width: 40em) {
+  .site-nav,
+  .nav-links {
+    gap: 0.9rem;
+  }
+
+  .site-nav .repo-name {
+    display: none;
+  }
+}
+
+/* With every text link inline, the header row needs 26.25em (420px). */
+@media (max-width: 26.25em) {
+  .nav-links {
+    display: none;
+  }
+
+  .nav-menu {
+    display: block;
   }
 }

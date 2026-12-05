@@ -60,6 +60,22 @@ test("serves the canonical favicon", async ({ page }) => {
   const response = await page.request.get(faviconURL.toString());
   expect(response.ok()).toBe(true);
   expect(await response.text()).toContain('aria-label="kenn-forge"');
+
+  for (const viewport of [
+    { width: 1280, height: 800 },
+    { width: 390, height: 844 },
+    { width: 320, height: 700 },
+  ]) {
+    await page.setViewportSize(viewport);
+    const logo = page.locator(".md-header__button.md-logo img");
+    await expect(logo).toBeVisible();
+    expect(new URL((await logo.getAttribute("src")) ?? "", page.url()).pathname).toBe(faviconURL.pathname);
+    // The site title fits beside the logo without truncating.
+    const title = await page
+      .locator(".md-header__topic:first-child .md-ellipsis")
+      .evaluate((element) => ({ need: element.scrollWidth, have: element.clientWidth }));
+    expect(title.need).toBeLessThanOrEqual(title.have);
+  }
 });
 
 test("opens only the active generated workflow screenshot in a lightbox", async ({ page }) => {
@@ -425,8 +441,40 @@ test("serves the marketing pitch page at the site root", async ({ page }) => {
   expect(heroSrc).toMatch(/^\/docs\/assets\/generated\//);
   const heroResponse = await page.request.get(new URL(heroSrc ?? "", page.url()).toString());
   expect(heroResponse.ok()).toBe(true);
-  await expect(page.locator(".site-nav a[href='/guide/']")).toBeVisible();
-  await expect(page.locator(".site-nav a[href='/docs/']")).toBeVisible();
+  await expect(page.locator(".nav-links a[href='/guide/']")).toBeVisible();
+  await expect(page.locator(".nav-links a[href='/docs/']")).toBeVisible();
+  await expect(page.locator(".nav-menu")).toBeHidden();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator(".nav-links")).toBeHidden();
+  await page.locator(".nav-menu summary").click();
+  await expect(page.locator(".nav-menu a[href='/guide/']")).toBeVisible();
+  await expect(page.locator(".nav-menu a[href='/docs/']")).toBeVisible();
+
+  // Each phone width keeps the brand, links or menu, and GitHub icon on one row.
+  for (const width of [320, 430]) {
+    await page.setViewportSize({ width, height: 844 });
+    const row = await page.evaluate(() => {
+      const wordmark = document.createRange();
+      wordmark.selectNodeContents(document.querySelector(".brand span")!);
+      const controls = [".brand", ".site-nav a.repo svg", ".nav-links", ".nav-menu summary"]
+        .map((selector) => document.querySelector(selector)!.getBoundingClientRect())
+        .filter((box) => box.width > 0);
+      return {
+        wordmarkLines: wordmark.getClientRects().length,
+        controls: controls.length,
+        centers: controls.map((box) => Math.round(box.top + box.height / 2)),
+        right: Math.max(...controls.map((box) => box.right)),
+        innerWidth,
+        scrollWidth: document.documentElement.scrollWidth,
+      };
+    });
+    expect(row.wordmarkLines).toBe(1);
+    expect(row.controls).toBe(3);
+    expect(Math.max(...row.centers) - Math.min(...row.centers)).toBeLessThanOrEqual(1);
+    expect(row.right).toBeLessThanOrEqual(row.innerWidth);
+    expect(row.scrollWidth).toBeLessThanOrEqual(row.innerWidth);
+  }
 });
 
 test("guide stops deep-link into the operating docs", async ({ page }) => {

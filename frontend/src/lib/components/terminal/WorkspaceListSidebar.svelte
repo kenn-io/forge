@@ -1092,7 +1092,6 @@
   }
 
   function canPush(ws: Workspace): boolean {
-    if (isLocalWorkspace(ws)) return false;
     if (ws.commits_vs_pr_head === true) return false;
     const ahead = ws.commits_ahead ?? 0;
     const behind = ws.commits_behind ?? 0;
@@ -1100,7 +1099,6 @@
   }
 
   function canPull(ws: Workspace): boolean {
-    if (isLocalWorkspace(ws)) return false;
     if (ws.commits_vs_pr_head === true) return false;
     const ahead = ws.commits_ahead ?? 0;
     const behind = ws.commits_behind ?? 0;
@@ -1901,7 +1899,7 @@
           {@const dels = ws.mr_deletions}
           {@const ahead = ws.commits_ahead ?? 0}
           {@const behind = ws.commits_behind ?? 0}
-          {@const showPush = !isLocalWorkspace(ws) && (ahead > 0 || behind > 0)}
+          {@const showPush = (ahead > 0 || behind > 0) && !(isLocalWorkspace(ws) && ws.commits_vs_pr_head === true)}
           {@const agentState = agentStatePresentation(ws)}
           {@const sortTimestamp = workspaceListSortTimestamp(ws, sortMode)}
           {@const workspaceReadable = workspaceOperationAvailable(ws, "workspaceRead") && workspaceOperationAvailable(ws, "terminalAttach")}

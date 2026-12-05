@@ -1190,8 +1190,9 @@
   });
 
   // The detail header launches into this workspace, so it offers this machine's agents.
+  // Until the runtime loads its list is unknown, not empty, so none is published.
   $effect(() => {
-    if (!embeddedWorkspace) return;
+    if (!embeddedWorkspace || !runtimeLive) return;
     const key = { workspaceId, hostKey: workspaceHostKey };
     const targets = launchTargets;
     untrack(() => publishHostedLaunchTargets(key, targets));

@@ -263,7 +263,6 @@ func (s *Handler) stopWorkspaceT3CodeThreads(ctx context.Context, workspaceID st
 	if err != nil {
 		return err
 	}
-	var stopped []string
 	for _, item := range stored {
 		if item.Kind != string(localruntime.LaunchTargetT3Code) || item.T3CodeThreadID == "" {
 			continue
@@ -277,14 +276,11 @@ func (s *Handler) stopWorkspaceT3CodeThreads(ctx context.Context, workspaceID st
 				return unlinkErr
 			}
 		case err != nil:
-			// The deletion is refused, but the threads already stopped are
-			// settled and unlinked, so their sessions have ended.
-			for _, key := range stopped {
-				s.endT3CodeSession(ctx, workspaceID, key)
-			}
 			return fmt.Errorf("stop T3 Code thread %s: %w", item.T3CodeThreadID, err)
 		default:
-			stopped = append(stopped, item.SessionKey)
+			// The thread is settled and unlinked, so its session has ended
+			// even if a later step refuses the deletion.
+			s.endT3CodeSession(ctx, workspaceID, item.SessionKey)
 		}
 	}
 	return nil
@@ -341,6 +337,10 @@ func (s *Handler) storedT3CodeSession(
 // endT3CodeSession forgets a session whose thread was settled or deleted in
 // T3 Code, because the thread can never run again.
 func (s *Handler) endT3CodeSession(ctx context.Context, workspaceID, sessionKey string) {
+	// The thread has already ended, so a canceled request must not keep its
+	// session listed.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), t3CleanupTimeout)
+	defer cancel()
 	if err := s.workspaces.ForgetRuntimeSession(ctx, workspaceID, sessionKey); err != nil {
 		slog.Warn("forget ended T3 Code session", "session_key", sessionKey, "err", err)
 	}

@@ -3901,12 +3901,15 @@ func (m *Manager) workspaceCleanupGitDir(
 		}
 	}
 	if ws.ProjectID != "" {
-		project, err := m.workspaceProject(ctx, ws)
+		gitDir, err := m.workspaceProjectCleanupDir(ctx, ws)
 		if err != nil {
 			return "", false, err
 		}
-		owned, err := m.gitDirOwnsCleanupWorktree(ctx, project.LocalPath, ws.WorktreePath, ws.ID)
-		return project.LocalPath, owned, err
+		if gitDir == "" {
+			return "", false, nil
+		}
+		owned, err := m.gitDirOwnsCleanupWorktree(ctx, gitDir, ws.WorktreePath, ws.ID)
+		return gitDir, owned, err
 	}
 	repo, err := m.workspaceRepositoryRef(ctx, ws)
 	if err != nil {
@@ -3964,12 +3967,15 @@ func (m *Manager) workspaceRegisteredCleanupGitDir(
 	ctx context.Context, ws *Workspace,
 ) (string, bool, error) {
 	if ws.ProjectID != "" {
-		project, err := m.workspaceProject(ctx, ws)
+		gitDir, err := m.workspaceProjectCleanupDir(ctx, ws)
 		if err != nil {
 			return "", false, err
 		}
-		stale, err := m.gitDirHasStaleWorktreeRegistration(ctx, project.LocalPath, ws.WorktreePath)
-		return project.LocalPath, stale, err
+		if gitDir == "" {
+			return "", false, nil
+		}
+		stale, err := m.gitDirHasStaleWorktreeRegistration(ctx, gitDir, ws.WorktreePath)
+		return gitDir, stale, err
 	}
 	repo, err := m.workspaceRepositoryRef(ctx, ws)
 	if err != nil {
@@ -4013,6 +4019,19 @@ func (m *Manager) workspaceRegisteredCleanupGitDir(
 		}
 	}
 	return "", false, nil
+}
+
+func (m *Manager) workspaceProjectCleanupDir(ctx context.Context, ws *Workspace) (string, error) {
+	project, err := m.workspaceProject(ctx, ws)
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Stat(project.LocalPath); errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	} else if err != nil {
+		return "", err
+	}
+	return project.LocalPath, nil
 }
 
 // observeWorkspaceRegistration is advisory: cleanup and recovery revalidate

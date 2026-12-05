@@ -524,6 +524,9 @@ func TestLaunchMatchesProjectByT3RepositoryIdentity(t *testing.T) {
 		"the same SSH host alias": {
 			"git@github-work:acme/widgets.git", identity("github.com/acme/widgets", "git@github-work:acme/widgets.git"), true,
 		},
+		"GitLab's SSH over port 443": {
+			"ssh://git@altssh.gitlab.com:443/group/project.git", identity("gitlab.com/group/project", "https://gitlab.com/group/project.git"), true,
+		},
 		"bracketed IPv6 key": {
 			"ssh://git@[fd00::1]:2222/acme/widgets.git", identity("[fd00::1]/acme/widgets", "ssh://git@[fd00::1]:2222/acme/widgets.git"), true,
 		},
@@ -714,6 +717,31 @@ func TestLaunchExpandsAHostlessOriginURL(t *testing.T) {
 	res, err := launch(ctx, fake.client(t, &pid, &pairCalls), "thread-1", LaunchThreadRequest{WorktreePath: worktreeDir})
 	require.NoError(t, err)
 	assert.Equal(t, "widgets", res.ProjectID)
+}
+
+// T3 Code renames a branch it takes for its own temporary one when a launch
+// carries a prompt, so Forge leaves such a name out then.
+func TestLaunchKeepsATemporaryLookingBranchFromBeingRenamed(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	worktreeDir := gitfixture.ScratchDir(t)
+	gitfixture.Run(t, worktreeDir, "init", "-q")
+	gitfixture.Run(t, worktreeDir, "checkout", "-q", "-b", "t3/1234abcd")
+	fake := newFakeT3(t)
+	fake.projects = []map[string]any{{"id": "proj-1", "title": "demo", "workspaceRoot": worktreeDir}}
+	var pid, pairCalls atomic.Int32
+	pid.Store(100)
+	client := fake.client(t, &pid, &pairCalls)
+	_, err := launch(ctx, client, "thread-1", LaunchThreadRequest{WorktreePath: worktreeDir, InitialMessage: "fix the bug"})
+	require.NoError(t, err)
+	_, err = launch(ctx, client, "thread-2", LaunchThreadRequest{WorktreePath: worktreeDir})
+	require.NoError(t, err)
+	launches := fake.calls("orchestration.launchThread")
+	require.Len(t, launches, 2)
+	prompted, _ := launches[0]["workspaceStrategy"].(map[string]any)
+	assert.NotContains(t, prompted, "branch", "a prompted launch would let T3 Code rename the branch")
+	bare, _ := launches[1]["workspaceStrategy"].(map[string]any)
+	assert.Equal(t, "t3/1234abcd", bare["branch"])
 }
 
 // A detached HEAD has no branch for T3 Code to record.

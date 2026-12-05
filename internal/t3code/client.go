@@ -635,6 +635,12 @@ type t3Project struct {
 	DefaultModelSelection *ModelSelection              `json:"defaultModelSelection,omitempty"`
 }
 
+// t3TemporaryBranch matches the branch names T3 Code v0.1.13 makes for its
+// own worktrees (isTemporaryWorktreeBranch in packages/shared/src/git.ts).
+var t3TemporaryBranch = regexp.MustCompile(
+	`^(?:t3[-/][0-9a-f]{8}|t3code(?:[-/][0-9a-f]{8}|/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}))$`,
+)
+
 // PreparedLaunch is a launch ready to send: T3 Code's session, project,
 // model, and runtime mode are resolved. The thread uses T3 Code's
 // existing_worktree strategy, so it works in Forge's worktree instead of a
@@ -680,8 +686,11 @@ func (c *Client) PrepareLaunch(ctx context.Context, req LaunchThreadRequest) (*P
 		"worktreePath": worktreePath,
 	}
 	// T3 Code records the branch and looks up its pull request by it, so it
-	// is the branch checked out now, or none when HEAD is detached.
-	if branch := gitCurrentBranch(ctx, worktreePath); branch != "" {
+	// is the branch checked out now, or none when HEAD is detached. T3 Code
+	// renames a branch it takes for its own temporary one when the launch
+	// carries a prompt, so such a name is left out then.
+	branch := gitCurrentBranch(ctx, worktreePath)
+	if branch != "" && !(strings.TrimSpace(req.InitialMessage) != "" && t3TemporaryBranch.MatchString(strings.ToLower(branch))) {
 		strategy["branch"] = branch
 	}
 	commandID := req.CommandID
@@ -1057,6 +1066,11 @@ func identityMatches(proj *t3Project, targetRemote string) (match, known bool) {
 	}
 	if key := normalizeGitRemote(key); strings.Contains(key, "/") {
 		host, path := splitRemote(targetRemote)
+		// GitLab's SSH over port 443 uses altssh.gitlab.com, which T3 Code
+		// keys as gitlab.com.
+		if host == "altssh.gitlab.com" {
+			host = "gitlab.com"
+		}
 		return host != "" && key == host+"/"+path, true
 	}
 	return false, known

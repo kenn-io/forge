@@ -479,9 +479,12 @@ func sessionCheckSignedOut(r *http.Request, resp *http.Response) bool {
 	if resp.StatusCode != http.StatusOK || stripProxyPrefix(r.URL.Path) != "/api/auth/session" {
 		return false
 	}
+	// Put back what was read, so the browser still gets the whole reply.
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-	_ = resp.Body.Close()
-	resp.Body = io.NopCloser(bytes.NewReader(body))
+	resp.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(body), resp.Body), resp.Body}
 	if err != nil {
 		return false
 	}

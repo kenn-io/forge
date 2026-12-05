@@ -54,6 +54,10 @@ func TestProxyHTTPAndWebSocket(t *testing.T) {
 			_, _ = w.Write([]byte(`{"environmentId":"env-1","orchestrationProtocolVersion":2}`))
 		case "/api/auth/session":
 			if r.Header.Get("Cookie") == "t3_session=upstream-tok" {
+				if r.URL.Query().Has("large") {
+					_, _ = w.Write([]byte(`{"authenticated":true,"pad":"` + strings.Repeat("x", 100<<10) + `"}`))
+					return
+				}
 				_, _ = w.Write([]byte(`{"authenticated":true}`))
 				return
 			}
@@ -180,6 +184,12 @@ func TestProxyHTTPAndWebSocket(t *testing.T) {
 	assert.Empty(t, notModifiedBody)
 	assert.Equal(t, "frame-ancestors 'self'", notModifiedHeader.Get("Content-Security-Policy"))
 	assert.Equal(t, "SAMEORIGIN", notModifiedHeader.Get("X-Frame-Options"))
+
+	// A session check larger than Forge reads to inspect it still arrives
+	// whole.
+	sessionStatus, _, sessionBody := get("/api/t3code/api/auth/session?large=1", nil)
+	assert.Equal(t, http.StatusOK, sessionStatus)
+	assert.Len(t, sessionBody, len(`{"authenticated":true,"pad":""}`)+100<<10)
 
 	// An upload reaches T3 Code with its length, so T3 Code can check its
 	// size before reading it.

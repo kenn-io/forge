@@ -863,15 +863,6 @@ kbd {
 }
 
 @media (max-width: 640px) {
-  .site-nav,
-  .nav-links {
-    gap: 0.9rem;
-  }
-
-  .site-nav .repo-name {
-    display: none;
-  }
-
   .questions ol {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -907,8 +898,21 @@ kbd {
   }
 }
 
-/* With every text link inline, the header row needs about 420px. */
-@media (max-width: 420px) {
+/* The header sizes in rem, so its breakpoints use em to follow a larger
+   browser default font. */
+@media (max-width: 40em) {
+  .site-nav,
+  .nav-links {
+    gap: 0.9rem;
+  }
+
+  .site-nav .repo-name {
+    display: none;
+  }
+}
+
+/* With every text link inline, the header row needs 26.25em (420px). */
+@media (max-width: 26.25em) {
   .nav-links {
     display: none;
   }

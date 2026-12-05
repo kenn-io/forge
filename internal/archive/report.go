@@ -80,7 +80,9 @@ func (s *Service) report(
 		if err != nil {
 			return report.Model{}, err
 		}
-		if err := report.ValidateDetailedSize(measurement.Records, measurement.TextBytes); err != nil {
+		if err := report.ValidateDetailedSize(
+			measurement.Records, measurement.TextBytes, s.detailedRecordLimit(),
+		); err != nil {
 			return report.Model{}, err
 		}
 		activityRows, err = db.LoadArchiveReportActivity(ctx, tx, repoIDs, opts.Start, opts.End)

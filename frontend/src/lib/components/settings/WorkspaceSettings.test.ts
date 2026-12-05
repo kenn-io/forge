@@ -66,7 +66,7 @@ describe("WorkspaceSettings", () => {
 
   it("explains which sessions idle stop affects", () => {
     renderWorkspaceSettings();
-    expect(screen.getByText(/Applies to Forge-managed sessions without tmux/)).toBeTruthy();
+    expect(screen.getByText(/Applies to Forge-managed sessions outside tmux and Rex/)).toBeTruthy();
   });
 
   it("persists list agent status in Forge settings", async () => {

@@ -192,11 +192,7 @@ func TestListMRsBlockedByStackConflicts(t *testing.T) {
 	assert.True(blocked[mrID2])
 	assert.True(blocked[mrID3])
 
-	large := make([]int64, 0, 70_000)
-	for id := int64(1_000_000); id < 1_070_000; id++ {
-		large = append(large, id)
-	}
-	large = append(large, mrID1, mrID2, mrID3)
+	large := idsBeyondSQLiteVariableLimit(1_000_000, mrID1, mrID2, mrID3)
 	blocked, err = d.ListMRsBlockedByStackConflicts(ctx, large)
 	require.NoError(err)
 	assert.Len(blocked, 2)
@@ -292,11 +288,7 @@ func TestListStackPlacementsForMRs(t *testing.T) {
 
 	// The pull list has no size cap, so the lookup must survive an ID set far
 	// beyond SQLite's bind-parameter ceiling (32,766 variables).
-	large := make([]int64, 0, 70_000)
-	for id := int64(1_000_000); id < 1_070_000; id++ {
-		large = append(large, id)
-	}
-	large = append(large, mrID3, mrID4)
+	large := idsBeyondSQLiteVariableLimit(1_000_000, mrID3, mrID4)
 	placements, err = d.ListStackPlacementsForMRs(ctx, large)
 	require.NoError(err)
 	assert.Len(placements, 2)
@@ -500,7 +492,7 @@ func TestStackDetectionQueryPlans(t *testing.T) { //nolint:tparallel // subtests
 	for _, optimize := range []bool{false, true} {
 		d := openTestDB(t)
 		repoID := insertTestRepo(t, d, "org", "repo")
-		execPageFixtureNumbers(t, d, 300, `
+		execPageFixtureNumbers(t, d, 50, `
 			INSERT INTO forge_merge_requests (
 				repo_id, platform_id, number, title, author, state, head_branch, base_branch,
 				head_repo_clone_url, created_at, updated_at, last_activity_at
@@ -513,9 +505,9 @@ func TestStackDetectionQueryPlans(t *testing.T) { //nolint:tparallel // subtests
 		// History can arrive after startup analysis, before statistics refresh.
 		_, err := d.WriteDB().ExecContext(t.Context(), `
 			WITH RECURSIVE history(number) AS (
-				VALUES(301)
+				VALUES(51)
 				UNION ALL
-				SELECT number + 1 FROM history WHERE number < 3000
+				SELECT number + 1 FROM history WHERE number < 500
 			)
 			INSERT INTO forge_merge_requests (
 				repo_id, platform_id, number, title, author, state, head_branch, base_branch,

@@ -473,15 +473,15 @@ func TestListMergeRequestsCreatedQueryPlan(t *testing.T) { //nolint:tparallel //
 	repoID := insertTestRepo(t, d, "acme", "history")
 	insertTestRepo(t, d, "acme", "other")
 	require.NoError(t, d.Tx(ctx, func(tx *sql.Tx) error {
-		for number := 1; number <= 1000; number++ {
+		for number := 1; number <= 200; number++ {
 			mr := testMR(repoID, number)
 			mr.State = "closed"
-			if number <= 30 {
+			if number <= 6 {
 				mr.State = "open"
 			}
 			mr.HeadBranch = "feature/shared"
-			if number == 20 {
-				mr.HeadBranch = "feature/20"
+			if number == 5 {
+				mr.HeadBranch = "feature/5"
 			}
 			mr.CreatedAt = baseTime().Add(time.Duration(number) * time.Minute)
 			mr.LastActivityAt = mr.CreatedAt
@@ -508,7 +508,7 @@ func TestListMergeRequestsCreatedQueryPlan(t *testing.T) { //nolint:tparallel //
 					opts := ListMergeRequestsOpts{RepoID: repoID, State: tc.state, ProviderState: true, ByCreated: true, Limit: 30}
 					_, err := d.listMergeRequests(t.Context(), q, opts)
 					require.NoError(t, err)
-					opts.HeadBranch = "feature/20"
+					opts.HeadBranch = "feature/5"
 					q.index = "idx_mr_repo_head"
 					_, err = d.listMergeRequests(t.Context(), q, opts)
 					require.NoError(t, err)

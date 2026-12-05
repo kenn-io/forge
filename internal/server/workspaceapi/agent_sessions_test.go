@@ -74,27 +74,27 @@ func TestListWorkspaceAgentSessionsProjectsOnlySupportedLiveAgentReports(t *test
 	require.NoError(err)
 
 	activity := agentactivity.NewStore(t.TempDir())
-	require.NoError(activity.HandleEvent("codex", agentactivity.HookEvent{
+	require.NoError(activity.HandleEvent(t.Context(), "codex", &agentactivity.HookEvent{
 		SessionID: "shared-session", CWD: worktree,
 		HookEventName: "UserPromptSubmit",
 	}, agentRuntime.Key))
-	require.NoError(activity.HandleEvent("claude", agentactivity.HookEvent{
+	require.NoError(activity.HandleEvent(t.Context(), "claude", &agentactivity.HookEvent{
 		SessionID: "shared-session", CWD: worktree,
 		HookEventName: "Stop",
 	}, agentRuntime.Key))
-	require.NoError(activity.HandleEvent("unsupported-agent", agentactivity.HookEvent{
+	require.NoError(activity.HandleEvent(t.Context(), "unsupported-agent", &agentactivity.HookEvent{
 		SessionID: "unsupported", CWD: worktree,
 		HookEventName: "UserPromptSubmit",
 	}, agentRuntime.Key))
-	require.NoError(activity.HandleEvent("codex", agentactivity.HookEvent{
+	require.NoError(activity.HandleEvent(t.Context(), "codex", &agentactivity.HookEvent{
 		SessionID: "shell", CWD: worktree,
 		HookEventName: "UserPromptSubmit",
 	}, shellRuntime.Key))
-	require.NoError(activity.HandleEvent("codex", agentactivity.HookEvent{
+	require.NoError(activity.HandleEvent(t.Context(), "codex", &agentactivity.HookEvent{
 		SessionID: "dead", CWD: worktree,
 		HookEventName: "UserPromptSubmit",
 	}, "dead-runtime"))
-	require.NoError(activity.HandleEvent("codex", agentactivity.HookEvent{
+	require.NoError(activity.HandleEvent(t.Context(), "codex", &agentactivity.HookEvent{
 		SessionID: "wrong-cwd", CWD: t.TempDir(),
 		HookEventName: "UserPromptSubmit",
 	}, agentRuntime.Key))

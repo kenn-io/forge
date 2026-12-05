@@ -332,6 +332,17 @@ func (h *Handler) restoreStoredRuntimeSession(ctx context.Context, listed db.Wor
 		session = h.importReportedConversation(ctx, session, summary.WorktreePath)
 	}
 	restored := restoredRuntime(session, summary.WorktreePath)
+	if restored.RexBlockID != "" {
+		// A terminal lives in its workspace's Rex session. Without one, restore
+		// reports the terminal gone.
+		shell, err := h.db.WorkspaceRexShell(ctx, session.WorkspaceID)
+		if err != nil {
+			return err
+		}
+		if shell != nil {
+			restored.Rex = localruntime.RexSession{Endpoint: shell.Endpoint, SessionID: shell.SessionID}
+		}
+	}
 	err = h.runtime.RestoreRuntimeSessions(ctx, []localruntime.RestoredRuntimeSession{restored})
 	if err == nil {
 		h.finishReattachedRuntime(ctx, session)
@@ -385,6 +396,11 @@ func (h *Handler) restoreStoredRuntimeSession(ctx context.Context, listed db.Wor
 			"target_key", session.TargetKey,
 			"tmux_session", session.TmuxSession,
 			"err", err)
+		if session.RexBlockID != "" {
+			// Rex can be down while Forge starts. The program still runs there, so
+			// the periodic pass attaches it once Rex answers.
+			h.setRuntimeRecoveryPending(session.SessionKey, true)
+		}
 		return nil
 	}
 	return err

@@ -64,6 +64,7 @@ const (
 	CodeRateLimited                   ProblemCode = "rateLimited"
 	CodeRepoNotFound                  ProblemCode = "repoNotFound"
 	CodeResyncRequired                ProblemCode = "resyncRequired"
+	CodeRexUnavailable                ProblemCode = "rexUnavailable"
 	CodeServiceUnavailable            ProblemCode = "serviceUnavailable"
 	CodeSettingsUnavailable           ProblemCode = "settingsUnavailable"
 	CodeSpokePreparationInProgress    ProblemCode = "spokePreparationInProgress"
@@ -111,6 +112,7 @@ func allProblemCodes() []ProblemCode {
 		CodeRateLimited,
 		CodeRepoNotFound,
 		CodeResyncRequired,
+		CodeRexUnavailable,
 		CodeServiceUnavailable,
 		CodeSettingsUnavailable,
 		CodeSpokePreparationInProgress,
@@ -167,7 +169,7 @@ type ProblemError struct {
 
 	// Code is the machine-readable error code drawn from the closed enum
 	// in allProblemCodes(). Frontend logic branches on this value.
-	Code ProblemCode `json:"code" enum:"badRequest,branchConflict,branchInUse,branchProtected,commentNotFound,conflict,destinationExists,forbidden,gitCredentialUnavailable,hookFailed,hubUnavailable,internalError,issueNotFound,missingCredential,mutationOutcomeUnknown,notFound,payloadTooLarge,projectNotFound,pullNotFound,rangeNotSatisfiable,rateLimited,repoNotFound,resyncRequired,serviceUnavailable,settingsUnavailable,spokePreparationInProgress,toolMissing,toolUnauthenticated,unauthorized,unsupportedCapability,unsupportedMediaType,upstreamError,validationError,worklistNotFound,workspaceAlreadyExists,workspaceDeletionInProgress,workspaceDirectoryNotReusable,workspaceNotFound,workspaceSetupInProgress,worktreeDirty" example:"badRequest" doc:"Machine-readable error code. Stable across occurrences."`
+	Code ProblemCode `json:"code" enum:"badRequest,branchConflict,branchInUse,branchProtected,commentNotFound,conflict,destinationExists,forbidden,gitCredentialUnavailable,hookFailed,hubUnavailable,internalError,issueNotFound,missingCredential,mutationOutcomeUnknown,notFound,payloadTooLarge,projectNotFound,pullNotFound,rangeNotSatisfiable,rateLimited,repoNotFound,resyncRequired,rexUnavailable,serviceUnavailable,settingsUnavailable,spokePreparationInProgress,toolMissing,toolUnauthenticated,unauthorized,unsupportedCapability,unsupportedMediaType,upstreamError,validationError,worklistNotFound,workspaceAlreadyExists,workspaceDeletionInProgress,workspaceDirectoryNotReusable,workspaceNotFound,workspaceSetupInProgress,worktreeDirty" example:"badRequest" doc:"Machine-readable error code. Stable across occurrences."`
 
 	// Details is a free-form map of machine-readable context for this
 	// occurrence (e.g. {capability: "merge_mutation"} or

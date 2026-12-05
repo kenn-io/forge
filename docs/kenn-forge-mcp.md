@@ -11,8 +11,10 @@ To verify the connection, run `kenn-forge agent setup --check`, or pass
 terminals, export `KENN_FORGE_API_TOKEN` from the reported `token_path` when
 authentication is enabled.
 
-After you upgrade Forge, rerun setup to update existing hooks, and review the
-updated Codex hooks in `/hooks`.
+After you upgrade Forge, rerun setup to update existing hooks. In a terminal,
+setup lists new or changed Codex hooks and asks whether to trust them; the
+default is no. If you decline, or setup doesn't ask, review new or changed hooks
+in Codex's `/hooks`.
 
 `kenn_forge_list_activity`, `kenn_forge_search_items`,
 `kenn_forge_find_review_candidates`, `kenn_forge_get_item_context`, and

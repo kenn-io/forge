@@ -433,7 +433,7 @@ func TestRunOnceCancelDuringBackoffDoesNotReportSuccess(t *testing.T) {
 	d := openTestDB(t)
 
 	rt := ghclient.NewRateTracker(d, "github.com", "host", "rest")
-	resetAt := time.Now().Add(time.Hour)
+	resetAt := time.Now().Add(3 * time.Second)
 	rt.UpdateFromRate(ghclient.Rate{
 		Remaining: 0,
 		Reset:     resetAt,

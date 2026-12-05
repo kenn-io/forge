@@ -181,10 +181,13 @@ func (s *Syncer) drainDetailQueue(
 		// Admit full reads before identity verification spends their headroom.
 		// Re-read the provider reserve per item because a long drain can
 		// reach it after starting with headroom.
-		if exhausted[bucket] || s.backgroundReserveExhausted(repo, QuotaResourceREST, false) ||
-			(!probeMatches && !budget.CanSpend(qi.WorstCaseCost())) {
+		if exhausted[bucket] || s.backgroundReserveExhausted(repo, QuotaResourceREST, false) {
 			probe.abandon()
 			exhausted[bucket] = true
+			continue
+		}
+		if !probeMatches && !budget.CanSpend(qi.WorstCaseCost()) {
+			probe.abandon()
 			continue
 		}
 		resolution, fresh := repoResolutions.resolve(ctx, s, repo)
@@ -231,10 +234,9 @@ func (s *Syncer) drainDetailQueue(
 			}
 			// A failed freshness mark falls back to a full read, which still
 			// needs admission even though the matching probe did not.
-			if !budget.CanSpend(qi.WorstCaseCost()) ||
-				s.backgroundReserveExhausted(repo, QuotaResourceREST, false) {
+			if reserve := s.backgroundReserveExhausted(repo, QuotaResourceREST, false); reserve || !budget.CanSpend(qi.WorstCaseCost()) {
 				probe.abandon()
-				exhausted[bucket] = true
+				exhausted[bucket] = reserve
 				continue
 			}
 		}

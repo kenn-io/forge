@@ -1714,7 +1714,10 @@ type WorkspaceRuntimeSession struct {
 	DisplayRegion string
 	Scope         string
 	TmuxSession   string
-	CreatedAt     time.Time
+	// RexBlockID names the terminal in the workspace's Rex session that runs
+	// the runtime. It is empty unless Rex runs it.
+	RexBlockID string
+	CreatedAt  time.Time
 	// ConversationAgent and ConversationID name the conversation the agent
 	// last reported through its hooks; recovery resumes it.
 	ConversationAgent string

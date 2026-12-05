@@ -79,6 +79,11 @@ type SessionInfo struct {
 	ExitedAt      *time.Time       `json:"exited_at,omitempty"`
 	ExitCode      *int             `json:"exit_code,omitempty"`
 	TmuxSession   string           `json:"-"`
+	// RexEndpoint, RexSessionID, and RexBlockID locate the terminal when Rex
+	// runs the session.
+	RexEndpoint  string `json:"-"`
+	RexSessionID string `json:"-"`
+	RexBlockID   string `json:"-"`
 	// InitialMessageProvided means the opening prompt was passed as a CLI
 	// argument. The caller must not also type it into the terminal.
 	InitialMessageProvided bool `json:"-"`
@@ -110,8 +115,12 @@ type RestoredRuntimeSession struct {
 	Label       string
 	Kind        LaunchTargetKind
 	TmuxSession string
-	CWD         string
-	CreatedAt   time.Time
+	// Rex locates the terminal of a session that Rex runs.
+	Rex RexSession
+	// RexBlockID is empty unless Rex runs the session.
+	RexBlockID string
+	CWD        string
+	CreatedAt  time.Time
 	// AttachOnly attaches an ACP chat's running, compatible owner and starts,
 	// replaces, or reloads nothing. A chat with no such owner, or one another
 	// caller is starting, returns ErrACPNotRunning.
@@ -179,6 +188,9 @@ type Options struct {
 	// PtyOwnerRuntime starts non-tmux runtime PTYs through the durable PTY
 	// owner so server restarts can detach and reconnect later.
 	PtyOwnerRuntime ptyownerruntime.Owner
+	// RexSessions routes launches for a workspace that uses Rex into its Rex
+	// session. Nil keeps every workspace on tmux or the PTY owner.
+	RexSessions RexSessions
 	// KnownPtyOwnerSessionKeys returns durable session keys that may no longer
 	// have an in-memory attachment after a server restart.
 	KnownPtyOwnerSessionKeys func(context.Context, string) ([]string, error)
@@ -245,6 +257,7 @@ type Manager struct {
 	stripEnvVars      []string
 	onSessionExit     func(SessionInfo)
 	ptyOwnerRuntime   ptyownerruntime.Owner
+	rexSessions       RexSessions
 	knownSessionKeys  func(context.Context, string) ([]string, error)
 	worktreeRoots     []string
 	detachForRestart  bool
@@ -411,6 +424,7 @@ func NewManager(options Options) *Manager {
 		stripEnvVars:      dedupeStrings(options.StripEnvVars),
 		onSessionExit:     options.OnSessionExit,
 		ptyOwnerRuntime:   options.PtyOwnerRuntime,
+		rexSessions:       options.RexSessions,
 		knownSessionKeys:  options.KnownPtyOwnerSessionKeys,
 		worktreeRoots:     dedupeStrings(options.WorktreeRoots),
 		detachForRestart:  options.DetachSessionsForServerRestart,
@@ -614,8 +628,14 @@ func (m *Manager) launch(ctx context.Context, workspaceID, cwd, targetKey string
 	// The runtime starts before its pane does, so even the agent's first hook
 	// is never older than the runtime it reports for.
 	createdAt := time.Now().UTC()
+	rexSession, err := m.rexSessionForLaunch(ctx, workspaceID, target)
+	if err != nil {
+		return SessionInfo{}, err
+	}
 	var launch launchCommand
 	switch {
+	case rexSession.SessionID != "":
+		// Rex runs the target's own command in a window of the workspace session.
 	case resume != nil:
 		launch, err = m.importACPLaunchCommand(ctx, target, workspaceID, key, cwd, *resume, acpOptions)
 		if err == nil {
@@ -646,7 +666,7 @@ func (m *Manager) launch(ctx context.Context, workspaceID, cwd, targetKey string
 		"tmux_session", launch.TmuxSession,
 	)
 
-	started, err := m.startOwnedSession(ctx, SessionInfo{
+	info := SessionInfo{
 		InitialMessageProvided: initialMessageProvided,
 		Key:                    key,
 		WorkspaceID:            workspaceID,
@@ -658,7 +678,13 @@ func (m *Manager) launch(ctx context.Context, workspaceID, cwd, targetKey string
 		TmuxSession:            launch.TmuxSession,
 		tmuxLaunchID:           launch.TmuxLaunchID,
 		Reused:                 launch.TmuxSession != "" && !launch.TmuxCreated,
-	}, launch.Command, cwd, m.currentStripEnvVars(), launch.Env)
+	}
+	var started *session
+	if rexSession.SessionID != "" {
+		started, err = m.startRexSession(ctx, rexSession, info, target, cwd)
+	} else {
+		started, err = m.startOwnedSession(ctx, info, launch.Command, cwd, m.currentStripEnvVars(), launch.Env)
+	}
 	if err != nil {
 		if importSession {
 			// No chat holds the session, so it stays available to resume.
@@ -819,7 +845,7 @@ func (m *Manager) startRestoredSession(
 			return err
 		}
 	}
-	if restored.Kind != LaunchTargetACP && tmuxSession == "" && m.ptyOwnerRuntime == nil {
+	if restored.Kind != LaunchTargetACP && tmuxSession == "" && restored.RexBlockID == "" && m.ptyOwnerRuntime == nil {
 		return fmt.Errorf(
 			"%w: %q: pty owner runtime unavailable",
 			ErrSessionUnavailable, key,
@@ -890,6 +916,9 @@ func (m *Manager) startRestoredSession(
 	var started *session
 	if info.Kind == LaunchTargetACP {
 		started, err = m.restoreACP(ctx, info, restored.CWD, restored.AttachOnly)
+	} else if restored.RexBlockID != "" {
+		info.RexEndpoint, info.RexSessionID, info.RexBlockID = restored.Rex.Endpoint, restored.Rex.SessionID, restored.RexBlockID
+		started, err = attachRestoredRexSession(ctx, info)
 	} else if tmuxSession == "" {
 		started, err = attachPtyOwnerSession(ctx, m.ptyOwnerRuntime, info)
 	} else {
@@ -1305,6 +1334,9 @@ func (m *Manager) StopWorkspace(
 				"session_key", s.snapshot().Key,
 				"err", err,
 			)
+			// A terminal Rex could not stop stays attached. Let go of it, or the
+			// wait below never ends. Deleting the workspace ends its Rex session.
+			s.detach()
 		}
 	}
 	m.stopKnownPtyOwnerSessions(ctx, workspaceID, stopping)
@@ -1338,7 +1370,20 @@ func (m *Manager) stopSession(ctx context.Context, s *session) error {
 	if s.acp != nil {
 		return nil
 	}
-	return s.stop(ctx)
+	err := s.stop(ctx)
+	if err != nil && s.snapshot().RexBlockID != "" {
+		// Rex could not confirm the stop, so the program still runs and stays
+		// attached. Its own exit must still reach the exit handler.
+		s.clearStopRequested()
+		select {
+		case <-s.done:
+			// The program exited while the stop was pending, and its watcher
+			// took the exit for the stop's doing.
+			m.reportSessionExit(s.snapshot(), s)
+		default:
+		}
+	}
+	return err
 }
 
 func (m *Manager) stopKnownPtyOwnerSessions(
@@ -2371,6 +2416,12 @@ func (m *Manager) watchSession(
 	if s.wasStopRequested() {
 		return
 	}
+	m.reportSessionExit(info, s)
+}
+
+// reportSessionExit records that s exited by itself and tells the exit
+// handler. Only the first report of a session has any effect.
+func (m *Manager) reportSessionExit(info SessionInfo, s *session) {
 	if m.removeExitedSession(info, s) && m.onSessionExit != nil {
 		defer m.exitCallbacks.Done()
 		m.onSessionExit(info)
@@ -3092,6 +3143,12 @@ func (s *session) markStopRequested() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.stopRequested = true
+}
+
+func (s *session) clearStopRequested() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stopRequested = false
 }
 
 func (s *session) wasStopRequested() bool {

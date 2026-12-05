@@ -1652,10 +1652,10 @@ func (p *archiveServiceProvider) ListMergeRequestsPage(_ context.Context, ref pl
 	return platform.Page[platform.MergeRequest]{Items: []platform.MergeRequest{archiveTestMergeRequest(ref)}, Exhausted: true}, nil
 }
 
-func newArchiveTestService(t *testing.T, database *db.DB, registry *platform.Registry, refs []platform.RepoRef, admission Admission, now time.Time) *Service {
-	t.Helper()
+func newArchiveTestService(tb testing.TB, database *db.DB, registry *platform.Registry, refs []platform.RepoRef, admission Admission, now time.Time) *Service {
+	tb.Helper()
 	service, err := NewService(database, registry, admission, archiveTestSource{refs: refs}, nil, fixedClock{value: now})
-	require.NoError(t, err)
+	require.NoError(tb, err)
 	return service
 }
 
@@ -1668,10 +1668,10 @@ func archiveServiceRef(kind platform.Kind, host, name string) platform.RepoRef {
 	return ref
 }
 
-func archiveServiceSeedRepo(t *testing.T, database *db.DB, ref platform.RepoRef) int64 {
-	t.Helper()
-	id, err := reposeed.Seed(t.Context(), database, platformdb.DBRepoIdentity(ref))
-	require.NoError(t, err)
+func archiveServiceSeedRepo(tb testing.TB, database *db.DB, ref platform.RepoRef) int64 {
+	tb.Helper()
+	id, err := reposeed.Seed(tb.Context(), database, platformdb.DBRepoIdentity(ref))
+	require.NoError(tb, err)
 	return id
 }
 

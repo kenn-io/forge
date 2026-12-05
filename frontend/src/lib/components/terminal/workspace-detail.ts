@@ -29,6 +29,9 @@ export type WorkspaceDetail = Pick<
       | "commits_ahead"
       | "commits_vs_pr_head"
       | "branch_upstream_missing"
+      | "terminal_backend"
+      | "rex_session_id"
+      | "rex_session_label"
     >
   > & {
     readonly associated_pr_number?: Exclude<GeneratedWorkspace["associated_pr_number"], undefined> | null;
@@ -104,7 +107,10 @@ const WorkspaceDetailSchema = Schema.Struct({
   repo: Repo,
   repo_name: Schema.String,
   repo_owner: Schema.String,
+  rex_session_id: Schema.optionalKey(Schema.String),
+  rex_session_label: Schema.optionalKey(Schema.String),
   status: Schema.String,
+  terminal_backend: Schema.optionalKey(Schema.String),
   tmux_session: Schema.String,
   worktree_dirty: Schema.optionalKey(Schema.Boolean),
   worktree_path: Schema.String,

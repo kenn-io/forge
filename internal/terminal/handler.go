@@ -135,6 +135,22 @@ func (h *Handler) ServeHTTP(
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
+	if ws.TerminalBackend == workspace.TerminalBackendRex {
+		shell, err := h.Workspaces.RexShell(ctx, ws)
+		if err != nil {
+			slog.Error("open Rex workspace shell", "workspace_id", id, "err", err)
+			attachSpan.SetAttributes(attribute.Bool("error", true))
+			conn.Close(websocket.StatusInternalError, "Rex workspace shell unavailable")
+			return
+		}
+		endAttachSpan()
+		serveRexTerminal(ctx, conn, shell, geometry, r.URL.Query().Get("resize_active") != "0", func() {
+			if h.Typed != nil {
+				h.Typed(id)
+			}
+		})
+		return
+	}
 	if h.Workspaces.UsesPtyOwnerForWorkspace(ws) {
 		if err := h.Workspaces.EnsureTerminal(ctx, ws); err != nil {
 			slog.Error("ensure pty owner", "err", err)

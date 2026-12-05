@@ -424,11 +424,11 @@ func (i *idleRuntimes) stopWorkspace(ctx context.Context, ws *db.Workspace) erro
 // comes back fresh. An agent may once no conversation in it is working and it
 // can resume; a pending question or approval is lost. A hook agent that is
 // idle has nothing to resume unless its session continued an earlier
-// conversation (Report.Continued). Tmux, command and other sessions never
-// stop.
+// conversation (Report.Continued). Tmux, Rex, command and other sessions
+// never stop.
 func (i *idleRuntimes) stoppable(ctx context.Context, ws *db.Workspace, row db.WorkspaceRuntimeSession) bool {
 	h := i.h
-	if row.TmuxSession != "" || h.runtime.PtyOwnerGone(ctx, ws.ID, row.SessionKey) {
+	if row.TmuxSession != "" || row.RexBlockID != "" || h.runtime.PtyOwnerGone(ctx, ws.ID, row.SessionKey) {
 		return false
 	}
 	kind := localruntime.LaunchTargetKind(row.Kind)

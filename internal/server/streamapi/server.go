@@ -342,6 +342,8 @@ func FleetConfigSnapshot(cfg *config.Config, tmuxCommand []string) fleetapi.Conf
 		PlatformAuthConfig:  platformAuth,
 		PlatformAuthEnabled: !cfg.ExecutionWorker.Enabled,
 		TmuxCommand:         slices.Clone(tmuxCommand),
+		TerminalBackend:     cfg.TerminalBackend(),
+		RexEndpoint:         cfg.TerminalRexEndpoint(),
 	}
 }
 

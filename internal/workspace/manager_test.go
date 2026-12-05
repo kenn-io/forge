@@ -25,6 +25,7 @@ import (
 	managed "go.kenn.io/kit/git/managed"
 	"go.kenn.io/kwt/worktree"
 
+	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/testutil/gitsafe"
 	"go.kenn.io/forge/internal/testutil/reposeed"
 
@@ -5692,7 +5693,7 @@ func setupHTTPWorktreeBaseForWorkspaceGitTest(
 	t *testing.T, branch string,
 ) (repo, remote, platformHost string) {
 	t.Helper()
-	root := t.TempDir()
+	root := gitfixture.ScratchDir(t)
 	remote = filepath.Join(root, "acme", "widget.git")
 	repo = filepath.Join(root, "repo")
 	require.NoError(t, os.MkdirAll(filepath.Dir(remote), 0o755))

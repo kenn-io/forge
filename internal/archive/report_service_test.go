@@ -243,10 +243,11 @@ func TestArchiveServiceDetailedReportLimitDoesNotLimitSummary(t *testing.T) {
 	registry, err := platform.NewRegistry(provider)
 	require.NoError(err)
 	service := newArchiveTestService(t, database, registry, []platform.RepoRef{ref}, nil, now)
+	service.maxDetailedRecords = 4
 	requireEnsureConfigured(t, service, []platform.RepoRef{ref})
 	_, err = database.WriteDB().ExecContext(t.Context(), `
 		WITH RECURSIVE sequence(n) AS (
-			VALUES(1) UNION ALL SELECT n + 1 FROM sequence WHERE n < 10001
+			VALUES(1) UNION ALL SELECT n + 1 FROM sequence WHERE n < 5
 		)
 		INSERT INTO forge_issues (
 			repo_id, platform_id, platform_external_id, number, title, state,
@@ -257,7 +258,7 @@ func TestArchiveServiceDetailedReportLimitDoesNotLimitSummary(t *testing.T) {
 
 	summary, err := service.Report(t.Context(), ReportOptions{Start: now.Add(-time.Hour), End: now.Add(time.Hour)})
 	require.NoError(err)
-	assert.Equal(10_001, summary.Totals.IssuesOpened)
+	assert.Equal(5, summary.Totals.IssuesOpened)
 	assert.Empty(summary.Activity)
 
 	_, err = service.Report(t.Context(), ReportOptions{
@@ -265,8 +266,8 @@ func TestArchiveServiceDetailedReportLimitDoesNotLimitSummary(t *testing.T) {
 	})
 	var limit *report.LimitError
 	require.ErrorAs(err, &limit)
-	assert.Equal(10_001, limit.ObservedRecords)
-	assert.Equal(report.MaxDetailedRecords, limit.MaxRecords)
+	assert.Equal(5, limit.ObservedRecords)
+	assert.Equal(4, limit.MaxRecords)
 }
 
 func TestBuildArchiveReportKeepsContributorIdentityProviderScoped(t *testing.T) {

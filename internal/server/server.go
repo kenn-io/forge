@@ -865,6 +865,9 @@ func newServer(
 		}
 		s.workspaces.SetRequireProviderCredential(s.providerRouteSpoke || options.ExecutionWorker)
 		s.workspaces.SetTmuxCommand(tmuxCmd)
+		if cfg != nil {
+			s.workspaces.SetRexConfig(cfg.TerminalBackend(), cfg.TerminalRexEndpoint())
+		}
 		s.workspaces.UpdateTmuxStripEnvVars(s.runtimeStripEnvVars)
 		s.workspaces.SetHideTmuxStatus(hideTmuxStatus)
 		s.workspaces.SetTmuxGraphics(terminalGraphics)
@@ -955,6 +958,7 @@ func newServer(
 			ShellCommand:                   cfg.ShellCommand(),
 			OnSessionExit:                  s.streamapi.HandleRuntimeSessionExit,
 			PtyOwnerRuntime:                runtimePtyOwner,
+			RexSessions:                    s.workspaces,
 			KnownPtyOwnerSessionKeys:       s.workspaces.RuntimeSessionKeysForWorkspace,
 			DetachSessionsForServerRestart: options.DetachRuntimeSessionsForRestart,
 		})

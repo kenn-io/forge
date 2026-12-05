@@ -785,10 +785,61 @@ Sessions started by older versions that used the default tmux server keep
 running there after an upgrade, though Forge no longer sees them. Reattach or
 clean them up with plain `tmux ls` and `tmux kill-session`.
 
+### Rex workspaces
+
+On a host with a running [Rex](https://www.superlogical.com/rex/docs) 1.0.1 or
+later server, new workspaces can run their terminals in Rex. Each workspace gets
+one Rex session, named after its repository and pull request, issue, or branch.
+The workspace shell, each shell tab, and each terminal agent is a named window
+in that session, so the Rex apps show the same tabs as Forge.
+
+Choose **Settings → Workspaces → Terminal multiplexer → Rex**, or run:
+
+```sh
+kenn-forge terminal use rex
+```
+
+Forge finds your account's Rex server and switches only when that server can
+run workspaces. If it cannot, Forge says what to fix, such as starting the
+server with `rex server start`. `kenn-forge terminal status` reports the same
+check. Add `--json` to either command for scripts and agents.
+
+The switch applies to new workspaces without a restart. A workspace keeps the
+multiplexer it was created with. A remote workspace uses the setting on the
+machine that runs it. **Settings → Workspaces → Workspace machines** marks each
+machine that uses Rex, and flags one whose Rex server is down.
+
+To use a Rex server other than your account's own, enter its socket under
+**Rex socket**, pass `--rex-endpoint`, or set it in `config.toml`:
+
+```toml
+[terminal]
+backend = "rex"
+rex_endpoint = "/run/user/1000/rex/server.sock"
+```
+
+The Rex server must run on the same machine as the workspace.
+
+Browser tabs and Rex apps share each terminal. Shells and terminal agents keep
+running in Rex while Forge restarts, and their tabs reconnect afterwards. If
+the connection to Rex drops, Forge reconnects and leaves the program running.
+Rex accepts UTF-8 input. Programs using legacy byte-encoded mouse coordinates
+can misread clicks in larger terminals.
+
+Deleting a workspace closes its whole Rex session, including windows added in
+a Rex app. If Forge cannot reach or identify the session, deletion keeps the
+workspace so you can retry. Force deletion removes the workspace and leaves any
+remaining session for you to close in Rex.
+
+Run `kenn-forge terminal use tmux` to return new workspaces to tmux. Keep Rex
+running for workspaces that already use it. Restarting Rex can end their
+programs.
+
 ### Stopping idle workspaces
 
 Without tmux, such as on Windows, each workspace's agents and shells keep
-running until you delete the workspace, holding their consoles. To stop them in
+running until you delete the workspace, holding their consoles. Sessions that
+run in tmux or Rex are never stopped this way. To stop them in
 workspaces nobody has looked at for a set number of hours, choose **Settings →
 Workspaces → Stop idle sessions after**, or configure an idle timeout:
 

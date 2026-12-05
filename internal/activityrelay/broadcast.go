@@ -22,11 +22,21 @@ type Broadcaster struct {
 	subscribers  map[chan Hint]struct{}
 	actions      map[Hint]struct{}
 	actionsTimer *time.Timer
+
+	// Optional test override; zero uses the package default.
+	maxPendingActions int
+}
+
+func (b *Broadcaster) pendingLimit() int {
+	if b.maxPendingActions > 0 {
+		return b.maxPendingActions
+	}
+	return maxPendingActions
 }
 
 // Subscribe registers a receiver. The returned cancel function releases it.
 func (b *Broadcaster) Subscribe() (<-chan Hint, func()) {
-	ch := make(chan Hint, maxPendingActions+workflowReserve+subscriberBuffer)
+	ch := make(chan Hint, b.pendingLimit()+workflowReserve+subscriberBuffer)
 	b.mu.Lock()
 	if b.subscribers == nil {
 		b.subscribers = make(map[chan Hint]struct{})
@@ -50,7 +60,7 @@ func (b *Broadcaster) Publish(hints []Hint) {
 			b.publishLocked(hint)
 			continue
 		}
-		limit := maxPendingActions
+		limit := b.pendingLimit()
 		if hint.Target == WorkflowRuns {
 			limit += workflowReserve
 		}
@@ -81,7 +91,7 @@ func (b *Broadcaster) Publish(hints []Hint) {
 }
 
 func (b *Broadcaster) publishLocked(hint Hint) {
-	limit := maxPendingActions
+	limit := b.pendingLimit()
 	if hint.Target == WorkflowRuns {
 		limit += workflowReserve
 	}

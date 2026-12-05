@@ -5,11 +5,41 @@ tmux/ptyowner persistence, idle stop, and terminal transport. See
 [`workspace-apis.md`](./workspace-apis.md) for API scope and
 [`fleet-architecture.md`](./fleet-architecture.md) for hub launch specs.
 
+- **Rex backend:** `terminal.backend = "rex"` gives new workspaces one Rex
+  session holding the base shell and every shell tab and terminal agent as a
+  labeled window; ACP chats keep their own owners. A workspace keeps the backend
+  and Rex socket it was created with.
+  - Settings and `kenn-forge terminal use` refuse to switch to a Rex server that
+    cannot run workspaces; hand-edited config is not probed
+    (`internal/server/settings_handlers.go::Server.checkRexBeforeSwitch`).
+  - Speak Rex only through `go.kenn.io/kwt/rex`; never copy its wire protocol.
+    The Rex server must be a local socket: checkouts and agent launch files exist
+    only on the workspace host (`localruntime/rex_client.go::ProbeRex`).
+  - Base shell creates are keyed (API revision 31). After an unrecorded reply,
+    find the request-labeled block inside the expected session, and keep the
+    checkout while that create is unconfirmed. The readable label replaces the
+    request label only after the IDs are saved. Only a missing target or an
+    exited child warrants replacement; keep sibling windows and their focus.
+  - Deletion owns the session and never creates one. Save a recovered identity
+    before destroying it. A rolled-back checkout passes deletion preflight only
+    when the path is absent and the create was refused or never sent.
+  - A lost attachment is not an exit: reattach until Rex reports an exit status
+    or confirms the terminal gone (`localruntime/rex_runtime.go::rexPTY.run`).
+    A stop keeps the record and attachment until Rex confirms the program
+    ended, and an exit during or after a failed stop is still handled
+    (`localruntime/manager.go::stopSession`); workspace deletion detaches
+    what it cannot stop. A runtime Rex could not serve at startup stays
+    recovery-pending. Activity sampling reads Rex tabs and agents by block ID.
+    Agent environments reach Rex through the tmux handoff script because Rex
+    saves block options to disk.
+  - Rex runtimes follow tmux policy: never idle-stopped, and tmux prune and
+    startup repair skip them.
+
 ## Process Model And Remote Context
 
 Keep three layers distinct: persisted workspace + worktree, durable base `tmux`
 terminal, and launched sessions/shell drawer (tmux-backed when available,
-`ptyowner` otherwise; `acp-owner` runs inside a terminal and outlives the
+`ptyowner` otherwise, Rex windows in a Rex workspace; `acp-owner` runs inside a terminal and outlives the
 daemon; coding-agent hooks relay via `kenn-forge agent-hook`).
 
 - Devbox controllers supply leased PR/issue launch context; expired context

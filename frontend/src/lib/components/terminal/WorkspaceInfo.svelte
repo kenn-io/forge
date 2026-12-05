@@ -68,6 +68,13 @@
         <dd>{workspace.repo_owner}/{workspace.repo_name}{#if workspace.item_number > 0}{` #${workspace.item_number}`}{/if}</dd>
         <dt>Branch</dt>
         <dd><code>{workspace.git_head_ref}</code></dd>
+        {#if workspace.rex_session_label}
+          <dt>Rex session</dt>
+          <dd class="worktree-path">
+            <code>{workspace.rex_session_label}</code>
+            <CopyButton text={workspace.rex_session_label} ariaLabel="Copy Rex session name" title="Copy Rex session name" />
+          </dd>
+        {/if}
         <dt>Worktree</dt>
         <dd class="worktree-path">
           <code>{workspace.worktree_path}</code>

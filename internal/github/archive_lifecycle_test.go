@@ -1649,9 +1649,9 @@ func TestGitHubArchiveAdmissionAllowsAStartedItemToSpendDownToTheReserve(t *test
 	syncer.SetQuotaRegistry(registry)
 	syncer.now = func() time.Time { return now }
 	registry.UpdateSnapshot(identity, QuotaResourceREST,
-		Rate{Limit: 5000, Remaining: 4500, Reset: reset})
+		Rate{Limit: 1200, Remaining: 1080, Reset: reset})
 	registry.UpdateSnapshot(identity, QuotaResourceGraphQL,
-		Rate{Limit: 5000, Remaining: 4500, Reset: reset})
+		Rate{Limit: 1200, Remaining: 1080, Reset: reset})
 	ref := platform.RepoRef{
 		Platform: platform.KindGitHub, Host: "github.test",
 		Owner: "acme", Name: "widget",
@@ -1661,10 +1661,10 @@ func TestGitHubArchiveAdmissionAllowsAStartedItemToSpendDownToTheReserve(t *test
 	require.NoError(err)
 	require.True(admission.Allowed)
 	t.Cleanup(func() { admission.Complete(nil, false) })
-	// Halfway through the window the archive floor is 3000, so 1500 is free
+	// Halfway through the window the archive floor is 720, so 360 is free
 	// to start items on. A started item is held to the limit/5 reserve of
-	// 1000 instead, so one too large for that 1500 still finishes.
-	for range 3500 {
+	// 240 instead, so one too large for that 360 still finishes.
+	for range 840 {
 		assert.True(ConsumeArchiveAttemptAllowance(admission.Context))
 	}
 	assert.False(ConsumeArchiveAttemptAllowance(admission.Context))

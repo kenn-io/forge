@@ -1,0 +1,318 @@
+package localruntime
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/cenkalti/backoff/v7"
+	"go.kenn.io/kwt/rex"
+
+	"go.kenn.io/forge/internal/agentactivity"
+	"go.kenn.io/forge/internal/ptysize"
+	internalretry "go.kenn.io/forge/internal/retry"
+)
+
+// RexSession locates the Rex session that holds a workspace's terminals.
+type RexSession struct {
+	Endpoint  string
+	SessionID string
+}
+
+// RexSessions finds the Rex session of a workspace whose terminals Rex runs.
+// The zero RexSession means the workspace uses tmux or the PTY owner.
+type RexSessions interface {
+	RexSession(ctx context.Context, workspaceID string) (RexSession, error)
+}
+
+type rexSessionLifecycle struct {
+	endpoint  string
+	sessionID string
+	blockID   string
+	pty       *rexPTY
+}
+
+func (l rexSessionLifecycle) Detach() { l.pty.Close() }
+
+// Stop ends the program. While Rex cannot confirm that, the attachment stays,
+// so the session still shows as running and can be stopped again.
+func (l rexSessionLifecycle) Stop(ctx context.Context) error {
+	if err := CloseRexBlock(ctx, l.endpoint, l.sessionID, l.blockID); err != nil {
+		return err
+	}
+	l.pty.Close()
+	return nil
+}
+
+// rexPTY keeps one attachment to a Rex terminal for as long as its program
+// runs. Rex owns the program, so a lost connection is not an exit: the
+// attachment reconnects until Rex reports the program's exit status or
+// confirms the terminal is gone.
+type rexPTY struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+	output chan []byte
+	done   chan struct{}
+	input  chan []byte
+	sizes  chan rex.Size
+
+	mu       sync.Mutex
+	size     rex.Size
+	exitCode int
+}
+
+// rexInputWait bounds how long typed input waits for a reconnecting terminal.
+const rexInputWait = 5 * time.Second
+
+var errRexTerminalClosed = errors.New("the Rex terminal is closed")
+
+// rexTerminal is the part of Rex one attachment uses. Tests replace it.
+type rexTerminal struct {
+	// attach shows the terminal until its program exits or the attachment ends.
+	attach func(ctx context.Context, opts rex.AttachOptions) (*int, error)
+	// running reports whether the terminal's program still runs.
+	running func(ctx context.Context) (bool, error)
+}
+
+var newRexReattachBackOff = func() backoff.BackOff { return internalretry.DefaultBackOff() }
+
+func startRexPTY(endpoint, sessionID, blockID string) *rexPTY {
+	return attachRexPTY(rexTerminal{
+		attach: func(ctx context.Context, opts rex.AttachOptions) (*int, error) {
+			opts.SessionID, opts.BlockID = sessionID, blockID
+			return rex.Attach(ctx, endpoint, opts)
+		},
+		running: func(ctx context.Context) (bool, error) {
+			return RexBlockRunning(ctx, endpoint, sessionID, blockID)
+		},
+	})
+}
+
+func attachRexPTY(terminal rexTerminal) *rexPTY {
+	ctx, cancel := context.WithCancel(context.Background())
+	p := &rexPTY{
+		ctx:      ctx,
+		cancel:   cancel,
+		output:   make(chan []byte, 64),
+		done:     make(chan struct{}),
+		input:    make(chan []byte, 64),
+		sizes:    make(chan rex.Size, 1),
+		size:     rex.Size{Columns: 120, Rows: 30},
+		exitCode: -1,
+	}
+	go p.run(terminal)
+	return p
+}
+
+func (p *rexPTY) run(terminal rexTerminal) {
+	defer close(p.done)
+	defer close(p.output)
+	exitCode, err := backoff.Retry(p.ctx, func() (int, error) {
+		p.mu.Lock()
+		size := p.size
+		p.mu.Unlock()
+		exit, err := terminal.attach(p.ctx, rex.AttachOptions{
+			In: p.input, Out: rexPTYWriter{p}, Sizes: p.sizes, Size: size,
+		})
+		if exit != nil {
+			return *exit, nil
+		}
+		if p.ctx.Err() != nil {
+			return -1, backoff.Permanent(p.ctx.Err())
+		}
+		running, probeErr := terminal.running(p.ctx)
+		if probeErr == nil && !running {
+			// The program ended while nothing was attached to see its status.
+			return -1, nil
+		}
+		return -1, errors.Join(errors.New("lost the Rex terminal attachment"), err, probeErr)
+	},
+		backoff.WithBackOff(newRexReattachBackOff()),
+		backoff.WithMaxElapsedTime(0),
+		backoff.WithNotify(func(err error, next time.Duration) {
+			slog.Warn("reattaching to Rex terminal", "next", next, "err", err)
+		}),
+	)
+	if err != nil {
+		return
+	}
+	p.mu.Lock()
+	p.exitCode = exitCode
+	p.mu.Unlock()
+}
+
+type rexPTYWriter struct{ pty *rexPTY }
+
+func (w rexPTYWriter) Write(b []byte) (int, error) {
+	select {
+	case w.pty.output <- bytes.Clone(b):
+		return len(b), nil
+	case <-w.pty.ctx.Done():
+		return 0, w.pty.ctx.Err()
+	}
+}
+
+func (p *rexPTY) Output() <-chan []byte { return p.output }
+func (p *rexPTY) Done() <-chan struct{} { return p.done }
+
+func (p *rexPTY) Write(data []byte) error {
+	select {
+	case <-p.done:
+		return errRexTerminalClosed
+	default:
+	}
+	wait := time.NewTimer(rexInputWait)
+	defer wait.Stop()
+	select {
+	case p.input <- bytes.Clone(data):
+		return nil
+	case <-p.done:
+		return errRexTerminalClosed
+	case <-wait.C:
+		return errors.New("the Rex terminal is not accepting input")
+	}
+}
+
+// Resize keeps only the newest size. The attachment applies it when it is
+// connected and starts from it after a reconnect.
+func (p *rexPTY) Resize(geometry ptysize.Geometry) error {
+	normalized := ptysize.Normalize(geometry)
+	size := rex.Size{Columns: normalized.Cols, Rows: normalized.Rows}
+	p.mu.Lock()
+	p.size = size
+	p.mu.Unlock()
+	for {
+		select {
+		case p.sizes <- size:
+			return nil
+		default:
+		}
+		select {
+		case <-p.sizes:
+		default:
+		}
+	}
+}
+
+func (p *rexPTY) ExitCode() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.exitCode
+}
+
+// Close detaches. The program keeps running in Rex.
+func (p *rexPTY) Close() { p.cancel() }
+
+// rexSessionForLaunch returns the workspace's Rex session when Rex should run
+// target. Chats keep their own process owner, which no terminal backs.
+func (m *Manager) rexSessionForLaunch(ctx context.Context, workspaceID string, target LaunchTarget) (RexSession, error) {
+	if m.rexSessions == nil || (target.Kind != LaunchTargetAgent && target.Kind != LaunchTargetPlainShell) {
+		return RexSession{}, nil
+	}
+	return m.rexSessions.RexSession(ctx, workspaceID)
+}
+
+// startRexSession runs target in a new window of the workspace's Rex session.
+func (m *Manager) startRexSession(
+	ctx context.Context,
+	rexSession RexSession,
+	info SessionInfo,
+	target LaunchTarget,
+	cwd string,
+) (*session, error) {
+	command := target.Command
+	extraEnv := target.Env
+	if target.Kind == LaunchTargetAgent {
+		extraEnv = m.terminalAgentEnv(target)
+	}
+	if len(command) == 0 || command[0] == "" {
+		return nil, errors.New("session command is empty")
+	}
+	resolvedPath, err := resolveExecutable(command[0])
+	if err != nil {
+		return nil, err
+	}
+	resolvedCommand := append([]string{resolvedPath}, command[1:]...)
+
+	policy := tmuxAgentEnvPolicy
+	if info.Kind == LaunchTargetPlainShell {
+		policy = tmuxShellEnvPolicy
+	}
+	env := maps.Clone(extraEnv)
+	if env == nil {
+		env = map[string]string{}
+	}
+	env[agentactivity.RuntimeSessionKeyEnv] = info.Key
+	// Rex saves a terminal's options to disk, so credentials reach the program
+	// through the same private, self-deleting script a tmux pane uses. Rex's
+	// own per-terminal variables pass through it untouched.
+	pane := paneEnvironmentFromEnvWithPaneLocals(
+		policy.environment(os.Environ(), m.currentStripEnvVars()), env, resolvedCommand,
+		[]string{"TERM", "REX_SESSION", "REX_BLOCK"},
+	)
+	handoff, cleanupHandoff, err := paneHandoffArgv(m.tmuxEnvironmentDir, pane)
+	if err != nil {
+		return nil, err
+	}
+	created, err := NewRexCommandWindow(ctx, rexSession.Endpoint, RexCommandWindow{
+		SessionID: rexSession.SessionID,
+		Label:     info.Label,
+		Cwd:       cwd,
+		Command:   handoff,
+	})
+	if err != nil {
+		cleanupHandoff()
+		return nil, fmt.Errorf("start Rex terminal: %w", err)
+	}
+	info.RexEndpoint, info.RexSessionID, info.RexBlockID = rexSession.Endpoint, created.SessionID, created.BlockID
+	slog.Debug(
+		"runtime session rex window started",
+		"workspace_id", info.WorkspaceID,
+		"session_key", info.Key,
+		"target_key", info.TargetKey,
+		"rex_session_id", info.RexSessionID,
+		"rex_block_id", info.RexBlockID,
+	)
+	return newRexSession(info, startRexPTY(info.RexEndpoint, info.RexSessionID, info.RexBlockID)), nil
+}
+
+// attachRestoredRexSession reconnects to a terminal that kept running in Rex
+// while Forge was down.
+func attachRestoredRexSession(ctx context.Context, info SessionInfo) (*session, error) {
+	if info.RexEndpoint == "" || info.RexSessionID == "" {
+		return nil, fmt.Errorf("%w: the workspace of %q has no Rex session", ErrSessionNotFound, info.Key)
+	}
+	running, err := RexBlockRunning(ctx, info.RexEndpoint, info.RexSessionID, info.RexBlockID)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %q: %w", ErrSessionUnavailable, info.Key, err)
+	}
+	if !running {
+		return nil, fmt.Errorf("%w: Rex terminal for %q has ended", ErrSessionNotFound, info.Key)
+	}
+	return newRexSession(info, startRexPTY(info.RexEndpoint, info.RexSessionID, info.RexBlockID)), nil
+}
+
+func newRexSession(info SessionInfo, pty *rexPTY) *session {
+	info.Status = SessionStatusRunning
+	s := &session{
+		info: info,
+		pty:  pty,
+		lifecycle: rexSessionLifecycle{
+			endpoint:  info.RexEndpoint,
+			sessionID: info.RexSessionID,
+			blockID:   info.RexBlockID,
+			pty:       pty,
+		},
+		done:        make(chan struct{}),
+		outputDone:  make(chan struct{}),
+		subscribers: make(map[chan []byte]struct{}),
+	}
+	go s.drainOutput()
+	return s
+}

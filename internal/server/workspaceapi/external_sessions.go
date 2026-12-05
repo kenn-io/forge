@@ -306,7 +306,7 @@ func (s *Handler) recordExternalAgentHook(ctx context.Context, agent string, inp
 	}
 	// The chat's agent status comes from these events, as a launched agent's does.
 	hook.CWD = ws.WorktreePath
-	if err := s.agentActivity.HandleEvent(agent, hook, saved.RuntimeSessionKey); err != nil {
+	if err := s.agentActivity.HandleEvent(ctx, agent, &hook, saved.RuntimeSessionKey); err != nil {
 		slog.Warn("record mirrored agent activity", "session_key", saved.RuntimeSessionKey, "err", err)
 		// A report SessionEnd fails to clear would show the agent working
 		// indefinitely, so the hook fails as a launched agent's does.
@@ -617,7 +617,7 @@ func (s *Handler) adoptExternalSession(
 		// Hooks before adoption had no chat to report to; the latest one says
 		// whether the agent is mid-turn now.
 		hook.CWD = ws.WorktreePath
-		if err := s.agentActivity.HandleEvent(session.Agent, hook, key); err != nil {
+		if err := s.agentActivity.HandleEvent(ctx, session.Agent, &hook, key); err != nil {
 			slog.Warn("record mirrored agent activity", "session_key", key, "err", err)
 		}
 	}

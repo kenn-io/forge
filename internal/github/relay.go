@@ -185,13 +185,31 @@ type relayQueue struct {
 	order   []activityrelay.Hint
 	pending map[activityrelay.Hint]struct{}
 	signal  chan struct{}
+
+	// Optional test overrides; non-positive values use the package defaults.
+	limit           int
+	workflowReserve int
+}
+
+func (q *relayQueue) queueLimit() int {
+	if q.limit > 0 {
+		return q.limit
+	}
+	return relayQueueLimit
+}
+
+func (q *relayQueue) workflowReserveLimit() int {
+	if q.workflowReserve > 0 {
+		return q.workflowReserve
+	}
+	return relayWorkflowReserve
 }
 
 func (q *relayQueue) push(hint activityrelay.Hint) {
 	q.mu.Lock()
-	limit := relayQueueLimit
+	limit := q.queueLimit()
 	if hint.Target == activityrelay.WorkflowRuns {
-		limit += relayWorkflowReserve
+		limit += q.workflowReserveLimit()
 	}
 	if _, waiting := q.pending[hint]; !waiting && len(q.order) < limit {
 		if q.pending == nil {

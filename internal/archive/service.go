@@ -11,9 +11,10 @@ import (
 	"sync"
 	"time"
 
-	"go.kenn.io/forge/internal/platformdb"
-
+	"go.kenn.io/forge/internal/archive/report"
+	"go.kenn.io/forge/internal/archive/snapshot"
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/platformdb"
 	"go.kenn.io/forge/platform"
 )
 
@@ -132,6 +133,39 @@ type Service struct {
 	// shared with interactive reads, so unbounded exports could take every
 	// connection and stall short reads behind them.
 	snapshotSlots chan struct{}
+
+	// Optional test overrides; non-positive values use package defaults.
+	maxDetailedRecords int
+	maxSnapshotRecords int
+	maxSnapshotBytes   int
+}
+
+// SetSnapshotLimitsForTesting overrides the snapshot record and byte caps on
+// this Service instance. Non-positive values keep the default caps.
+func (s *Service) SetSnapshotLimitsForTesting(maxRecords, maxBytes int) {
+	s.maxSnapshotRecords = maxRecords
+	s.maxSnapshotBytes = maxBytes
+}
+
+func (s *Service) detailedRecordLimit() int {
+	if s.maxDetailedRecords > 0 {
+		return s.maxDetailedRecords
+	}
+	return report.MaxDetailedRecords
+}
+
+func (s *Service) snapshotRecordLimit() int {
+	if s.maxSnapshotRecords > 0 {
+		return s.maxSnapshotRecords
+	}
+	return snapshot.MaxRecords
+}
+
+func (s *Service) snapshotByteLimit() int {
+	if s.maxSnapshotBytes > 0 {
+		return s.maxSnapshotBytes
+	}
+	return snapshot.MaxBytes
 }
 
 // maxConcurrentSnapshots leaves most of the read pool free for interactive

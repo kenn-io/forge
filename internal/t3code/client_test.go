@@ -688,6 +688,26 @@ func TestLaunchKeepsAnExplicitOriginHost(t *testing.T) {
 	assert.Equal(t, "widgets", res.ProjectID)
 }
 
+// A URL with a scheme but no host, such as file:///..., is expanded by git.
+func TestLaunchExpandsAHostlessOriginURL(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	worktreeDir := gitfixture.ScratchDir(t)
+	gitfixture.Run(t, worktreeDir, "init", "-q")
+	gitfixture.Run(t, worktreeDir, "remote", "add", "origin", "file:///repos/widgets.git")
+	gitfixture.Run(t, worktreeDir, "config", "url.https://github.com/acme/.insteadOf", "file:///repos/")
+	fake := newFakeT3(t)
+	fake.projects = []map[string]any{{
+		"id": "widgets", "title": "widgets", "workspaceRoot": t.TempDir(),
+		"repositoryIdentity": map[string]any{"canonicalKey": "github.com/acme/widgets"},
+	}}
+	var pid, pairCalls atomic.Int32
+	pid.Store(100)
+	res, err := launch(ctx, fake.client(t, &pid, &pairCalls), "thread-1", LaunchThreadRequest{WorktreePath: worktreeDir})
+	require.NoError(t, err)
+	assert.Equal(t, "widgets", res.ProjectID)
+}
+
 // A detached HEAD has no branch for T3 Code to record.
 func TestLaunchSendsNoBranchForADetachedHead(t *testing.T) {
 	t.Parallel()

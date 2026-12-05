@@ -1484,7 +1484,11 @@ func gitOriginURL(ctx context.Context, dir string) string {
 	// url.*.insteadOf rewrite, but a shorthand such as gh:owner/repo means
 	// something only once git expands it.
 	host, _ := splitRemote(normalizeGitRemote(configured))
-	if strings.Contains(configured, "://") || strings.Contains(configured, "@") || strings.Contains(host, ".") {
+	namesHost := strings.Contains(configured, "@") || strings.Contains(host, ".")
+	if u, err := url.Parse(configured); err == nil && u.Scheme != "" && strings.Contains(configured, "://") {
+		namesHost = u.Host != ""
+	}
+	if namesHost {
 		return configured
 	}
 	expanded, err := procutil.CommandContext(gitCtx, "git", "-C", dir, "remote", "get-url", "origin").Output()

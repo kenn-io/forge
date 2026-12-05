@@ -22,7 +22,7 @@
     </div>
   {/each}
   <div class="path">
-    <TextInput ariaLabel="Absolute repository path" placeholder="/home/you/work/app" bind:value={local.draft} disabled={local.busy} onkeydown={(event) => { if (event.key === "Enter") addDraft(); }} />
+    <TextInput ariaLabel="Absolute repository path" placeholder="/path/to/repository" bind:value={local.draft} disabled={local.busy} onkeydown={(event) => { if (event.key === "Enter") addDraft(); }} />
     <Button disabled={local.busy || !local.draft.trim()} onclick={addDraft}>Add</Button>
   </div>
 </div>

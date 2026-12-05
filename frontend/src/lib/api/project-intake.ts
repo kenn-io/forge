@@ -68,6 +68,7 @@ const Project = Schema.Struct({
   default_branch: Schema.optionalKey(Schema.String),
   display_name: Schema.String,
   id: Schema.String,
+  is_stale: Schema.optionalKey(Schema.Boolean),
   local_path: Schema.String,
   platform_identity: Schema.optionalKey(PlatformIdentity),
   updated_at: Schema.String,

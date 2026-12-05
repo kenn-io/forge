@@ -71,12 +71,8 @@ func (m *Manager) rememberHotWorktreeRepository(ctx context.Context, gitDir, wor
 	if err != nil {
 		return err
 	}
-	startRef := "HEAD"
-	if remote != "" {
-		startRef = remoteShorthandRef(remote, "HEAD")
-	}
 	data, err := json.Marshal(hotWorktreeRepository{
-		CommonDir: commonDir, WorkspacePath: workspacePath, StartRef: startRef,
+		CommonDir: commonDir, WorkspacePath: workspacePath, StartRef: remoteShorthandRef(remote, "HEAD"),
 	})
 	if err != nil {
 		return err

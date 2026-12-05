@@ -61,9 +61,3 @@ func TestFleetSnapshotUsesWorkspaceOwnedSummaryContract(t *testing.T) {
 	assert.NotContains(string(encoded), "Provider title")
 	assert.Empty(h.RuntimeSnapshot("ws-fleet"))
 }
-
-func TestFleetSnapshotCarriesLocalProjectIdentity(t *testing.T) {
-	summary := db.WorkspaceSummary{Workspace: db.Workspace{ID: "workspace", ProjectID: "project"}}
-	raw := rawWorkspaceFromSummary(summary, workspaceResponse{})
-	require.Equal(t, "project", raw.ProjectID)
-}

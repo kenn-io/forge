@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"go.kenn.io/forge/internal/db"
 )
 
 // ProjectForObserver replaces the observer's aggregate entries with fresh
@@ -442,11 +444,11 @@ func buildWorkspaceSummaries(
 	for _, workspace := range raw {
 		repository := workspace.Repository
 		summary := WorkspaceSummary{
-			ID: workspace.ID, ProjectID: workspace.ProjectID,
+			ID: workspace.ID,
 			Repo: WorkspaceRepositorySummary{
 				Provider: repository.Provider, PlatformHost: repository.PlatformHost,
 				Key:      repository.Key,
-				RepoPath: repository.Owner + "/" + repository.Name,
+				RepoPath: db.RepoPath(repository.Owner, repository.Name),
 				Owner:    repository.Owner, Name: repository.Name,
 				Private: workspace.RepoPrivate,
 			},

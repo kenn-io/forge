@@ -737,9 +737,9 @@ func TestProjectWorkspaceBranchIdentityIsScopedToProject(t *testing.T) {
 	second := gitfixture.ScratchDir(t)
 	initFingerprintRepo(t, first)
 	initFingerprintRepo(t, second)
-	p1, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "one", LocalPath: first})
+	p1, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "site", LocalPath: first})
 	require.NoError(err)
-	p2, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "two", LocalPath: second})
+	p2, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "site", LocalPath: second})
 	require.NoError(err)
 	manager := newTestManager(t, database, t.TempDir())
 	_, err = manager.CreateAdHocFromProject(t.Context(), p1, CreateAdHocOptions{BranchName: "feature/shared"})
@@ -750,15 +750,16 @@ func TestProjectWorkspaceBranchIdentityIsScopedToProject(t *testing.T) {
 	require.NoError(err)
 }
 
-func TestProjectWorkspaceStartsFromRemoteTrackingDefaultBranch(t *testing.T) {
+func TestProjectWorkspaceStartsFromCheckoutHead(t *testing.T) {
 	require := require.New(t)
 	local := gitfixture.ScratchDir(t)
 	initFingerprintRepo(t, local)
-	runWorkspaceTestGit(t, local, "update-ref", "refs/remotes/origin/main", "HEAD")
+	runWorkspaceTestGit(t, local, "update-ref", "refs/remotes/origin/release/stable", "HEAD")
 	runWorkspaceTestGit(t, local, "checkout", "-b", "other")
 	runWorkspaceTestGit(t, local, "branch", "-D", "main")
+	runWorkspaceTestGit(t, local, "commit", "--allow-empty", "-m", "checkout commit")
 	database := openTestDB(t)
-	project, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "example", LocalPath: local, DefaultBranch: "main"})
+	project, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "example", LocalPath: local, DefaultBranch: "release/stable"})
 	require.NoError(err)
 	manager := newTestManager(t, database, t.TempDir())
 	tmux, _ := writeRecorderScript(t)
@@ -766,5 +767,5 @@ func TestProjectWorkspaceStartsFromRemoteTrackingDefaultBranch(t *testing.T) {
 	ws, err := manager.CreateAdHocFromProject(t.Context(), project, CreateAdHocOptions{BranchName: "feature/test"})
 	require.NoError(err)
 	require.NoError(manager.Setup(t.Context(), ws))
-	require.Equal(strings.TrimSpace(string(runWorkspaceTestGit(t, local, "rev-parse", "refs/remotes/origin/main"))), strings.TrimSpace(string(runWorkspaceTestGit(t, ws.WorktreePath, "rev-parse", "HEAD"))))
+	require.Equal(strings.TrimSpace(string(runWorkspaceTestGit(t, local, "rev-parse", "HEAD"))), strings.TrimSpace(string(runWorkspaceTestGit(t, ws.WorktreePath, "rev-parse", "HEAD"))))
 }

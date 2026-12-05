@@ -49,6 +49,7 @@ type registerProjectInput struct {
 }
 
 type projectResponse struct {
+	IsStale          bool                     `json:"is_stale,omitempty"`
 	ID               string                   `json:"id"`
 	DisplayName      string                   `json:"display_name"`
 	LocalPath        string                   `json:"local_path"`
@@ -544,11 +545,20 @@ func (s *Handler) createProjectWorkspace(ctx context.Context, input *createProje
 			return nil, httpapi.Internal("lookup workspace: " + lookupErr.Error())
 		}
 		if existing != nil {
-			return nil, httpapi.Conflict(httpapi.CodeConflict, "workspace already exists for this branch", nil)
+			return s.existingAdHocWorkspaceResponse(ctx, existing.ID)
 		}
 	}
 	ws, err := s.workspaces.CreateAdHocFromProject(ctx, project, workspace.CreateAdHocOptions{BranchName: branch})
 	if errors.Is(err, workspace.ErrWorkspaceDuplicate) {
+		if branch != "" {
+			existing, lookupErr := s.db.GetWorkspaceByItemKeyForProject(ctx, project.ID, db.WorkspaceItemTypeAdHoc, db.AdHocWorkspaceItemKey(branch))
+			if lookupErr != nil {
+				return nil, httpapi.Internal("lookup workspace: " + lookupErr.Error())
+			}
+			if existing != nil {
+				return s.existingAdHocWorkspaceResponse(ctx, existing.ID)
+			}
+		}
 		return nil, httpapi.Conflict(httpapi.CodeConflict, "workspace already exists for this branch", nil)
 	}
 	if err != nil {
@@ -2137,6 +2147,7 @@ func RuntimeLaunchError(err error) error {
 
 func projectResponseFromDB(p *db.Project) projectResponse {
 	resp := projectResponse{
+		IsStale:       p.IsStale,
 		ID:            p.ID,
 		DisplayName:   p.DisplayName,
 		LocalPath:     p.LocalPath,

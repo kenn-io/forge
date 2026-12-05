@@ -203,6 +203,14 @@ describe("NewWorkspaceDialog", () => {
             projects: [
               { id: "local-id", display_name: "example", local_path: "/example", created_at: "", updated_at: "" },
               {
+                id: "stale-id",
+                display_name: "gone",
+                local_path: "/gone",
+                is_stale: true,
+                created_at: "",
+                updated_at: "",
+              },
+              {
                 id: "linked-id",
                 display_name: "linked",
                 local_path: "/linked",
@@ -219,9 +227,15 @@ describe("NewWorkspaceDialog", () => {
     await renderDialog();
     await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
     await fireEvent.click(repoPicker());
+    const labels = screen.getAllByRole("option").map((option) => option.textContent ?? "");
+    expect(labels.findIndex((label) => label.includes("acme/widget"))).toBeLessThan(
+      labels.findIndex((label) => label.includes("example")),
+    );
     expect(screen.getByRole("option", { name: /example.*This computer/ })).toBeTruthy();
     expect(screen.getByRole("option", { name: /linked.*This computer/ })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: /gone/ })).toBeNull();
     await fireEvent.mouseDown(screen.getByRole("option", { name: /linked/ }));
+    expect(screen.getByText("Branches from the current checkout in a new worktree.")).toBeTruthy();
     await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
     await waitFor(() =>
       expect(mockPost).toHaveBeenCalledWith(
@@ -229,6 +243,40 @@ describe("NewWorkspaceDialog", () => {
         expect.objectContaining({ params: { path: { project_id: "linked-id" } }, body: {} }),
       ),
     );
+  });
+
+  it("restores a remembered project after loading a cached catalog", async () => {
+    mockGet.mockImplementation((path: string) => {
+      if (path === "/projects") return Promise.resolve({ data: { projects: [] } });
+      if (path === "/repos") return Promise.resolve({ data: [repoFixture("acme", "widget", 1001)] });
+      return Promise.resolve({ data: { hosts: [] } });
+    });
+    const first = await renderDialog();
+    await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
+    first.unmount();
+    localStorage.setItem("kenn-forge:workspace:new_repo", "project:local-id");
+    const projects = Promise.withResolvers<unknown>();
+    mockGet.mockImplementation((path: string) => {
+      if (path === "/projects") return projects.promise;
+      if (path === "/repos") return Promise.resolve({ data: [repoFixture("acme", "widget", 1001)] });
+      return Promise.resolve({ data: { hosts: [] } });
+    });
+    await renderDialog();
+    projects.resolve({
+      data: {
+        projects: [
+          {
+            id: "local-id",
+            display_name: "example",
+            local_path: "/example",
+            is_stale: false,
+            created_at: "",
+            updated_at: "",
+          },
+        ],
+      },
+    });
+    await waitFor(() => expect(repoPicker().textContent).toContain("example"));
   });
 
   it("creates a workspace for the selected repo with no branch when the field is empty", async () => {

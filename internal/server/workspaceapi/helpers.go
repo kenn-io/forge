@@ -172,7 +172,7 @@ func toWorkspaceResponse(summary *db.WorkspaceSummary) workspaceResponse {
 		Repo: httpapi.RepoRefResponse{
 			Provider: summary.Platform, PlatformHost: summary.PlatformHost,
 			Key:      summary.RepoKey,
-			RepoPath: summary.RepoOwner + "/" + summary.RepoName,
+			RepoPath: db.RepoPath(summary.RepoOwner, summary.RepoName),
 			Owner:    summary.RepoOwner, Name: summary.RepoName,
 		},
 		PlatformHost:       summary.PlatformHost,

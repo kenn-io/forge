@@ -313,6 +313,7 @@ func TestRexSessionLabelNamesTheWorkspace(t *testing.T) {
 	}{
 		{name: "pull request", ws: Workspace{RepoOwner: "acme", RepoName: "widget", ItemNumber: 42, WorkspaceBranch: "feature/thing"}, want: "forge · acme/widget #42"},
 		{name: "branch workspace", ws: Workspace{RepoOwner: "acme", RepoName: "widget", WorkspaceBranch: "spike/rex"}, want: "forge · acme/widget · spike/rex"},
+		{name: "local workspace", ws: Workspace{RepoName: "widget", WorkspaceBranch: "spike/rex"}, want: "forge · widget · spike/rex"},
 		{name: "branch not known until setup", ws: Workspace{RepoOwner: "acme", RepoName: "widget", WorkspaceBranch: workspaceBranchUnknown, GitHeadRef: "main"}, want: "forge · acme/widget · main"},
 		{name: "no branch", ws: Workspace{RepoOwner: "acme", RepoName: "widget"}, want: "forge · acme/widget"},
 	}

@@ -253,11 +253,13 @@ func launch(ctx context.Context, client *Client, threadID string, req LaunchThre
 func TestClientLaunchThreadPairsAndUsesExistingWorktree(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	worktreeDir := t.TempDir()
+	worktreeDir := gitfixture.ScratchDir(t)
+	gitfixture.Run(t, worktreeDir, "init", "-q")
+	gitfixture.Run(t, worktreeDir, "checkout", "-q", "-b", "feat/demo")
 	fake := newFakeT3(t)
 	fake.projects = []map[string]any{{
 		"id": "proj-1", "title": "demo", "workspaceRoot": worktreeDir,
-		"defaultModelSelection": map[string]any{"instanceId": "claude:default", "model": "claude-sonnet-4-6"},
+		"defaultModelSelection": map[string]any{"instanceId": "claudeAgent", "model": "claude-sonnet-4-6"},
 	}}
 	fake.settings = map[string]any{
 		"defaultRuntimeMode": "full-access",
@@ -271,7 +273,6 @@ func TestClientLaunchThreadPairsAndUsesExistingWorktree(t *testing.T) {
 
 	res, err := launch(ctx, client, "thread-42", LaunchThreadRequest{
 		WorktreePath:   worktreeDir,
-		Branch:         "feat/demo",
 		Title:          "PR #42",
 		InitialMessage: "    indented code\nkeep trailing space ",
 	})
@@ -726,7 +727,8 @@ func TestLaunchUsesTheModelT3CodeWouldPick(t *testing.T) {
 		"a driver config of an unexpected shape is ignored, as T3 Code does": {plainProject, map[string]any{
 			"defaultModelSelection": model("codex", "global"),
 			"providerInstances": map[string]any{
-				"codex":       map[string]any{"driver": "codex", "config": "set by hand"},
+				"codex":       map[string]any{"driver": "codex", "config": map[string]any{"enabled": nil}},
+				"cursor":      map[string]any{"driver": "cursor", "config": "set by hand"},
 				"claudeAgent": map[string]any{"driver": "claudeAgent", "config": map[string]any{"enabled": "yes", "customModels": 3}},
 			},
 		}, "global"},

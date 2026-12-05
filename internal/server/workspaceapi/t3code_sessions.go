@@ -85,7 +85,6 @@ func (s *Handler) launchT3CodeThread(
 		ThreadID:       threadID,
 		CommandID:      uuid.NewV4().String(),
 		WorktreePath:   summary.WorktreePath,
-		Branch:         summary.WorkspaceBranch,
 		Title:          workspaceT3ThreadTitle(summary),
 		PlatformHost:   summary.PlatformHost,
 		RepoOwner:      summary.RepoOwner,

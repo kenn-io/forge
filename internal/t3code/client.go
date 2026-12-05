@@ -122,7 +122,6 @@ type LaunchThreadRequest struct {
 	ThreadID       string
 	CommandID      string
 	WorktreePath   string
-	Branch         string
 	Title          string
 	PlatformHost   string
 	RepoOwner      string
@@ -678,7 +677,9 @@ func (c *Client) PrepareLaunch(ctx context.Context, req LaunchThreadRequest) (*P
 		"type":         "existing_worktree",
 		"worktreePath": worktreePath,
 	}
-	if branch := strings.TrimSpace(req.Branch); branch != "" {
+	// T3 Code records the branch and looks up its pull request by it, so it
+	// is the branch checked out now, or none when HEAD is detached.
+	if branch := gitCurrentBranch(ctx, worktreePath); branch != "" {
 		strategy["branch"] = branch
 	}
 	commandID := req.CommandID
@@ -834,9 +835,12 @@ func (c *t3InstanceConfig) UnmarshalJSON(data []byte) error {
 	if json.Unmarshal(data, &fields) != nil {
 		return nil
 	}
-	var enabled bool
-	if raw, ok := fields["enabled"]; ok && json.Unmarshal(raw, &enabled) == nil {
-		c.Enabled = &enabled
+	// A null "enabled" leaves the setting unspecified, as in T3 Code.
+	if raw, ok := fields["enabled"]; ok {
+		var enabled *bool
+		if json.Unmarshal(raw, &enabled) == nil {
+			c.Enabled = enabled
+		}
 	}
 	if raw, ok := fields["customModels"]; ok {
 		_ = json.Unmarshal(raw, &c.CustomModels)
@@ -1411,6 +1415,16 @@ func pathContains(root, candidate string) bool {
 		return false
 	}
 	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel))
+}
+
+func gitCurrentBranch(ctx context.Context, dir string) string {
+	gitCtx, cancel := context.WithTimeout(ctx, gitTimeout)
+	defer cancel()
+	out, err := procutil.CommandContext(gitCtx, "git", "-C", dir, "branch", "--show-current").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
 
 func gitOriginURL(ctx context.Context, dir string) string {

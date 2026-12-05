@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -15,6 +14,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/testutil/gitfixture"
 )
 
 func TestParsePairTokenAndLoopbackOrigin(t *testing.T) {
@@ -282,11 +282,9 @@ func TestEnsureSessionDoesNotPairWhenTheSessionCheckFails(t *testing.T) {
 func TestLaunchThreadMatchesProjectOnTheSameGitHost(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	worktreeDir := t.TempDir()
-	for _, args := range [][]string{{"init", "-q"}, {"remote", "add", "origin", "git@github.com:acme/widgets.git"}} {
-		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", worktreeDir}, args...)...)
-		require.NoError(t, cmd.Run())
-	}
+	worktreeDir := gitfixture.ScratchDir(t)
+	gitfixture.Run(t, worktreeDir, "init", "-q")
+	gitfixture.Run(t, worktreeDir, "remote", "add", "origin", "git@github.com:acme/widgets.git")
 	fake := newFakeT3(t)
 	fake.projects = []map[string]any{
 		{
@@ -307,9 +305,11 @@ func TestLaunchThreadMatchesProjectOnTheSameGitHost(t *testing.T) {
 	assert.Equal(t, "same-host", res.ProjectID)
 
 	// With only the other host's project, Forge creates one instead of
-	// borrowing a project for a different repository.
+	// borrowing a project for a different repository, even one whose root
+	// contains the worktree.
 	fake.mu.Lock()
 	fake.projects = fake.projects[:1]
+	fake.projects[0]["workspaceRoot"] = filepath.Dir(worktreeDir)
 	fake.mu.Unlock()
 	res, err = client.LaunchThread(ctx, LaunchThreadRequest{WorktreePath: worktreeDir, RepoOwner: "acme", RepoName: "widgets"})
 	require.NoError(t, err)

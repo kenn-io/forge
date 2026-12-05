@@ -39,6 +39,8 @@ type t3Fixture struct {
 	wsID       string
 	worktree   string
 	sendRecord string
+	settled    string
+	failStop   atomic.Bool
 
 	mu        sync.Mutex
 	rpcs      []fakeRPCCall
@@ -69,12 +71,12 @@ func newT3Fixture(t *testing.T) *t3Fixture {
 
 	// Forge runs the t3 CLI from the running server's version directory.
 	home := t.TempDir()
-	settled := filepath.Join(t.TempDir(), "settled")
-	require.NoError(t, os.WriteFile(settled, []byte("false"), 0o600))
+	f.settled = filepath.Join(t.TempDir(), "settled")
+	require.NoError(t, os.WriteFile(f.settled, []byte("false"), 0o600))
 	f.sendRecord = filepath.Join(t.TempDir(), "sends")
 	versionDir := filepath.Join(home, "runtime", "versions", "0.1.13")
 	require.NoError(t, os.MkdirAll(versionDir, 0o755))
-	cli, err := os.ReadFile(filepath.Join(writeFakeT3CLI(t, settled, f.sendRecord), "t3"))
+	cli, err := os.ReadFile(filepath.Join(writeFakeT3CLI(t, f.settled, f.sendRecord), "t3"))
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(versionDir, "t3"), cli, 0o755))
 
@@ -173,10 +175,11 @@ func (f *t3Fixture) serveRPC(w http.ResponseWriter, r *http.Request) {
 	case "server.getSettings":
 		value = map[string]any{"defaultRuntimeMode": "full-access"}
 	}
-	reply, _ := json.Marshal(map[string]any{
-		"_tag": "Exit", "requestId": req.ID,
-		"exit": map[string]any{"_tag": "Success", "value": value},
-	})
+	exit := map[string]any{"_tag": "Success", "value": value}
+	if req.Tag == "orchestration.forceStopThread" && f.failStop.Load() {
+		exit = map[string]any{"_tag": "Failure", "cause": "agent did not stop"}
+	}
+	reply, _ := json.Marshal(map[string]any{"_tag": "Exit", "requestId": req.ID, "exit": exit})
 	_ = conn.Write(r.Context(), websocket.MessageText, reply)
 }
 
@@ -347,6 +350,10 @@ func TestT3CodeOverlappingLaunchesShareOneThread(t *testing.T) { //nolint:parall
 		inHandler.Add(1)
 		f.mux.ServeHTTP(w, r)
 	})
+	// Release the held launch even when an assertion below fails, so the
+	// fake T3 server can shut down.
+	var release sync.Once
+	t.Cleanup(func() { release.Do(func() { close(gate) }) })
 	results := make([]localruntime.SessionInfo, 2)
 	var wg sync.WaitGroup
 	for i := range results {
@@ -371,7 +378,7 @@ func TestT3CodeOverlappingLaunchesShareOneThread(t *testing.T) { //nolint:parall
 		return f.launches.Load() == 1 && inHandler.Load() == 2 &&
 			bytes.Count(stacks, []byte("workspaceapi.awaitT3Launch(")) == 2
 	}, 10*time.Second, 5*time.Millisecond)
-	close(gate)
+	release.Do(func() { close(gate) })
 	wg.Wait()
 
 	assert.Equal(t, int32(1), f.launches.Load(), "overlapping launches start one T3 Code thread")
@@ -400,4 +407,46 @@ func TestT3CodeTargetsLaunchOnlyInAWorkspace(t *testing.T) {
 	_, err := f.handler.runtime.Launch(t.Context(), f.wsID, f.worktree, "t3code")
 	require.ErrorContains(t, err, "runs in T3 Code")
 	assert.Zero(t, f.launches.Load())
+}
+
+func TestT3CodeInitialMessageRetriesAfterAFailureBeforeSending(t *testing.T) {
+	t.Parallel()
+	f := newT3Fixture(t)
+	session := f.launch(t)
+	submit := func() *httptest.ResponseRecorder {
+		return f.do(t, http.MethodPost,
+			"/api/v1/workspaces/"+f.wsID+"/runtime/sessions/"+session.Key+"/initial-message",
+			map[string]any{"target_key": "t3code", "message": "start here"}, nil)
+	}
+
+	// T3 Code answers the thread check with something Forge cannot read, so
+	// Forge never sends the prompt.
+	require.NoError(t, os.WriteFile(f.settled, []byte("garbled"), 0o600))
+	rec := submit()
+	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	_, err := os.Stat(f.sendRecord)
+	require.ErrorIs(t, err, os.ErrNotExist)
+
+	require.NoError(t, os.WriteFile(f.settled, []byte("false"), 0o600))
+	rec = submit()
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	sent, err := os.ReadFile(f.sendRecord)
+	require.NoError(t, err)
+	assert.Contains(t, string(sent), "stdin=start here")
+}
+
+func TestT3CodeStopKeepsTheSessionWhenTheAgentDoesNotStop(t *testing.T) {
+	t.Parallel()
+	f := newT3Fixture(t)
+	session := f.launch(t)
+	f.failStop.Store(true)
+
+	rec := f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID+"/runtime/sessions/"+session.Key, nil, nil)
+	require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+	rows, err := f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
+	require.NoError(t, err)
+	assert.Len(t, rows, 1, "Forge keeps tracking an agent it could not stop")
+	unlinked, err := f.database.IsT3CodeThreadUnlinked(t.Context(), session.T3CodeThreadID)
+	require.NoError(t, err)
+	assert.False(t, unlinked)
 }

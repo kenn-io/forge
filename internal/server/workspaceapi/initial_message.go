@@ -343,9 +343,11 @@ func (s *Handler) handleInitialMessageSubmitError(
 		return InitialMessageResult{}, ErrInitialMessageInputModeNotReady
 	}
 	// A supervised chat, or a settled or unlinked T3 Code thread, refuses the
-	// message before anything is written.
+	// message before anything is written. A T3 Code failure before sending
+	// leaves the message unsent too, so it can be submitted again.
 	_, refused := errors.AsType[localruntime.ACPMirrorRefusalError](err)
-	if refused || errors.Is(err, localruntime.ErrInitialMessageNotWritten) ||
+	_, notSent := errors.AsType[t3PromptNotSentError](err)
+	if refused || notSent || errors.Is(err, localruntime.ErrInitialMessageNotWritten) ||
 		errors.Is(err, localruntime.ErrACPSupervised) {
 		s.releaseInitialMessageAttempt(workspaceID, runtimeSessionKey, proposed)
 		return InitialMessageResult{}, httpapi.Conflict(

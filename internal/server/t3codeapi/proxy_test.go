@@ -158,10 +158,13 @@ func TestProxyHTTPAndWebSocket(t *testing.T) {
 	assert.Equal(t, "/api/t3code/env-1/thread-9?from=old", redirect.Get("Location"))
 	assert.Empty(t, seenTailscale)
 
-	// An unchanged app shell has no body to rewrite.
-	notModified, _, notModifiedBody := get("/api/t3code/env-1/thread-9", http.Header{"If-None-Match": []string{`"v1"`}})
+	// An unchanged app shell has no body to rewrite, but keeps Forge's
+	// framing policy so the cached shell can still load in the frame.
+	notModified, notModifiedHeader, notModifiedBody := get("/api/t3code/env-1/thread-9", http.Header{"If-None-Match": []string{`"v1"`}})
 	assert.Equal(t, http.StatusNotModified, notModified)
 	assert.Empty(t, notModifiedBody)
+	assert.Equal(t, "frame-ancestors 'self'", notModifiedHeader.Get("Content-Security-Policy"))
+	assert.Equal(t, "SAMEORIGIN", notModifiedHeader.Get("X-Frame-Options"))
 
 	wsURL := strings.Replace(proxySrv.URL, "http://", "ws://", 1) + "/api/t3code/ws?orchestrationProtocol=2"
 

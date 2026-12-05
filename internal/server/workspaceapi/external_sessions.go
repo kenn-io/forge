@@ -888,16 +888,16 @@ func (s *Handler) deliverToT3CodeThread(ctx context.Context, thread string, comm
 	settled, err := checkT3CodeThreadSettled(ctx, s.t3CLI(), thread)
 	if err != nil {
 		if errors.Is(err, exec.ErrNotFound) {
-			return errT3CLINotFound
+			return t3PromptNotSentError{errT3CLINotFound}
 		}
 		if errors.Is(err, context.DeadlineExceeded) {
-			return errors.New("T3 Code didn't answer in time, so Forge didn't send this prompt. Try again")
+			return t3PromptNotSentError{errors.New("T3 Code didn't answer in time, so Forge didn't send this prompt. Try again")}
 		}
 		if checkErr, ok := errors.AsType[*t3ThreadCheckError](err); ok && checkErr.stderr != "" {
-			return fmt.Errorf("T3 Code didn't confirm thread status, so Forge didn't send this prompt: %s", checkErr.stderr)
+			return t3PromptNotSentError{fmt.Errorf("T3 Code didn't confirm thread status, so Forge didn't send this prompt: %s", checkErr.stderr)}
 		}
 		slog.Warn("check t3code thread settled state before delivery", "thread_id", thread, "err", err)
-		return errors.New("T3 Code sent an answer Forge couldn't read, so Forge didn't send this prompt. Try again")
+		return t3PromptNotSentError{errors.New("T3 Code sent an answer Forge couldn't read, so Forge didn't send this prompt. Try again")}
 	}
 	if settled {
 		if unlinkErr := s.unlinkT3CodeThread(ctx, thread); unlinkErr != nil {
@@ -908,12 +908,19 @@ func (s *Handler) deliverToT3CodeThread(ctx context.Context, thread string, comm
 	// Deleting the workspace while `t3 thread show` runs unlinks the thread;
 	// recheck before delivering the prompt.
 	if unlinked, err := s.db.IsT3CodeThreadUnlinked(ctx, thread); err != nil {
-		return err
+		return t3PromptNotSentError{err}
 	} else if unlinked {
 		return errT3CodeUnlinked
 	}
 	return sendToT3CodeThread(ctx, s.t3CLI(), thread, command.Text)
 }
+
+// t3PromptNotSentError is a delivery failure before Forge handed the prompt to
+// T3 Code, so the prompt can be sent again.
+type t3PromptNotSentError struct{ err error }
+
+func (e t3PromptNotSentError) Error() string { return e.err.Error() }
+func (e t3PromptNotSentError) Unwrap() error { return e.err }
 
 // t3CLI returns the t3 executable for the host's T3 Code server, falling back
 // to t3 on PATH.

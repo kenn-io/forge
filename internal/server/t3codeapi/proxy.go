@@ -151,10 +151,14 @@ func (h *Handlers) serveHTTPRequest(w http.ResponseWriter, r *http.Request) {
 		writeProxyError(w, err)
 		return
 	}
-	if (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) &&
-		(r.Method == http.MethodGet || r.Method == http.MethodHead) {
-		resp.Body.Close()
+	rejected := resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden
+	if rejected {
+		// The next request pairs again instead of reusing the cached cookie.
 		h.Client.InvalidateSession(session.CookieValue)
+	}
+	// Only safe methods are replayed: T3 may have acted on a rejected write.
+	if rejected && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		resp.Body.Close()
 		retrySession, retryErr := h.Client.EnsureSession(r.Context(), true)
 		if retryErr != nil {
 			writeProxyError(w, retryErr)
@@ -171,13 +175,14 @@ func (h *Handlers) serveHTTPRequest(w http.ResponseWriter, r *http.Request) {
 	contentType := strings.ToLower(resp.Header.Get("Content-Type"))
 	hasBody := r.Method != http.MethodHead &&
 		resp.StatusCode != http.StatusNotModified && resp.StatusCode != http.StatusNoContent
-	// T3 Code marks its app shell as unframeable. Only that document gets the
-	// embed script and Forge's framing policy; previews and downloads keep
-	// T3's own sandbox policy.
-	isAppShell := hasBody && strings.Contains(contentType, "text/html") &&
-		strings.TrimSpace(resp.Header.Get("Content-Security-Policy")) == t3AppShellFramePolicy
-	isCSS := hasBody && strings.Contains(contentType, "text/css")
-	rewriting := isAppShell || isCSS
+	// T3 Code marks its app shell as unframeable. Only that document gets
+	// Forge's framing policy, including on HEAD and 304 replies, and the embed
+	// script; previews and downloads keep T3's own sandbox policy.
+	// The policy alone identifies it: a 304 reply carries no Content-Type.
+	isAppShell := strings.TrimSpace(resp.Header.Get("Content-Security-Policy")) == t3AppShellFramePolicy
+	isHTML := isAppShell && strings.Contains(contentType, "text/html")
+	isCSS := strings.Contains(contentType, "text/css")
+	rewriting := hasBody && (isHTML || isCSS)
 
 	copyUpstreamHeaders(w.Header(), resp.Header, rewriting, isAppShell)
 	rewriteLocation(w.Header(), resp.Request.URL, h.effectiveProxyBase())
@@ -196,7 +201,7 @@ func (h *Handlers) serveHTTPRequest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		proxyBase := h.effectiveProxyBase()
-		if isAppShell {
+		if isHTML {
 			body = rewriteHTML(body, proxyBase)
 		} else {
 			body = rewriteCSS(body, proxyBase)

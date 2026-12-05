@@ -20,6 +20,9 @@ import (
 // requests waiting on it, so a disconnect cannot strand a started thread.
 const t3LaunchTimeout = 2 * time.Minute
 
+// t3StopTimeout bounds stopping a thread Forge could not record.
+const t3StopTimeout = 30 * time.Second
+
 // launchT3CodeWorkspaceSession starts a T3 Code thread in the workspace
 // worktree. A double-click sends the same launch twice, so requests that
 // overlap an identical launch in flight share its thread instead of starting
@@ -108,8 +111,11 @@ func (s *Handler) launchT3CodeThread(
 	session.DisplayRegion = normalizeRuntimeDisplayRegion(displayRegion, session)
 	if err := s.recordRuntimeSession(ctx, summary.ID, session, "session"); err != nil {
 		// Forge cannot show or stop a thread it did not record, so stop the
-		// one T3 already started. Its history stays in T3 Code.
-		if stopErr := s.stopT3CodeThread(ctx, res.ThreadID); stopErr != nil {
+		// one T3 already started, even if the launch's own deadline has
+		// passed. Its history stays in T3 Code.
+		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), t3StopTimeout)
+		defer cancel()
+		if stopErr := s.stopT3CodeThread(stopCtx, res.ThreadID); stopErr != nil {
 			slog.Warn("stop unrecorded T3 Code thread",
 				"workspace_id", summary.ID, "thread_id", res.ThreadID, "err", stopErr)
 		}
@@ -128,14 +134,15 @@ func (s *Handler) launchT3CodeThread(
 // stopT3CodeThread ends the agent in a Forge-launched T3 Code thread, settles
 // the thread, and unlinks it so its later hooks are not adopted as a new
 // external session. The thread and its history stay in T3 Code. With no T3
-// Code server running, nothing is left to stop.
+// Code server running, nothing is left to stop; a server that runs but does
+// not answer may still be running the agent, so that is an error.
 func (s *Handler) stopT3CodeThread(ctx context.Context, threadID string) error {
 	if s.t3Code != nil {
 		err := s.t3Code.ForceStopThread(ctx, threadID)
 		switch {
-		case errors.Is(err, t3code.ErrServerUnavailable):
-		case err != nil:
+		case err != nil && s.t3Code.ServerRunning():
 			return err
+		case err != nil:
 		default:
 			// The agent is already stopped, so a refused settle, such as for
 			// a queued message, leaves nothing running.

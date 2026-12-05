@@ -211,6 +211,13 @@ func (c *Client) Home() string {
 	return filepath.Join(home, ".t3")
 }
 
+// ServerRunning reports whether the host's T3 Code server runtime file names a
+// live loopback server. It makes no network calls.
+func (c *Client) ServerRunning() bool {
+	_, err := c.readState(c.Home())
+	return err == nil
+}
+
 // ResolveBinary returns the t3 CLI for the host's T3 Code server, or "" when
 // none is found.
 func (c *Client) ResolveBinary() string {
@@ -781,9 +788,13 @@ func (c *Client) resolveOrCreateProject(
 			}
 		}
 	}
-	// 3. The deepest project whose root contains this worktree.
+	// 3. The deepest project whose root contains this worktree, unless its
+	// repository identity names another repository.
 	var best *t3Project
 	for _, proj := range live {
+		if known := projectRemote(proj); targetRemote != "" && known != "" && known != targetRemote {
+			continue
+		}
 		root := canonicalPath(proj.WorkspaceRoot)
 		if root != "" && pathContains(root, targetReal) && (best == nil || len(root) > len(canonicalPath(best.WorkspaceRoot))) {
 			best = proj
@@ -802,6 +813,22 @@ func (c *Client) resolveOrCreateProject(
 		title = req.RepoOwner + "/" + req.RepoName
 	}
 	return c.createProject(ctx, session, title, req.WorktreePath)
+}
+
+// projectRemote returns the host-qualified repository a project's identity
+// names, or "" when T3 Code does not know it.
+func projectRemote(proj *t3Project) string {
+	id := proj.RepositoryIdentity
+	if id == nil {
+		return ""
+	}
+	if key := normalizeGitRemote(id.CanonicalKey); strings.Count(key, "/") >= 2 {
+		return key
+	}
+	if id.Locator != nil {
+		return normalizeGitRemote(id.Locator.RemoteURL)
+	}
+	return ""
 }
 
 // projectMatchesRemote compares host-qualified repository identities.

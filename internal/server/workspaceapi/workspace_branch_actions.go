@@ -31,6 +31,9 @@ func (s *Handler) pushWorkspaceBranch(
 		if err != nil {
 			return nil, err
 		}
+		if summary.ProjectID != "" {
+			return nil, httpapi.BadRequest(httpapi.CodeUnsupportedCapability, "Local project workspaces cannot push from an execution worker", nil)
+		}
 		if _, err := s.workerBroker.Credential(ctx, summary.RepoOwner+"/"+summary.RepoName, "push"); err != nil {
 			return nil, httpapi.Forbidden(err.Error(), nil)
 		}

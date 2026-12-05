@@ -18803,6 +18803,7 @@ func TestSyncOpenMRFromBulkKeepsDetailTimeWhenAnOversizedPRIsUnchanged(t *testin
 	for _, tc := range []struct {
 		name      string
 		updatedAt time.Time
+		headSHA   string
 		bulk      BulkPR
 		want      *time.Time
 	}{
@@ -18813,6 +18814,16 @@ func TestSyncOpenMRFromBulkKeepsDetailTimeWhenAnOversizedPRIsUnchanged(t *testin
 		},
 		{
 			name: "more commits than the page holds and a change after the fetch", updatedAt: fetched.Add(time.Minute),
+			bulk: BulkPR{CommentsComplete: true, ReviewsComplete: true, ReviewThreadsComplete: true, TimelineComplete: true, CIComplete: true},
+		},
+		{
+			// The fetch time is stamped when a fetch ends, so a push during
+			// that fetch has an earlier update time.
+			name: "more commits than the page holds and a push during the fetch", updatedAt: fetched.Add(-time.Minute), headSHA: "pushed-during-fetch",
+			bulk: BulkPR{CommentsComplete: true, ReviewsComplete: true, ReviewThreadsComplete: true, TimelineComplete: true, CIComplete: true},
+		},
+		{
+			name: "more commits than the page holds and a comment during the fetch", updatedAt: fetched.Add(-time.Minute),
 			bulk: BulkPR{CommentsComplete: true, ReviewsComplete: true, ReviewThreadsComplete: true, TimelineComplete: true, CIComplete: true},
 		},
 		{
@@ -18840,6 +18851,9 @@ func TestSyncOpenMRFromBulkKeepsDetailTimeWhenAnOversizedPRIsUnchanged(t *testin
 
 			bulk := tc.bulk
 			bulk.PR = buildOpenPR(1, tc.updatedAt)
+			if tc.headSHA != "" {
+				bulk.PR = buildOpenPRWithSHA(1, tc.updatedAt, tc.headSHA)
+			}
 			require.NoError(t, syncer.syncOpenMRFromBulk(
 				ctx, repo, repoID, snapshotRevisions(t, database, repoID, db.ArchiveItemTypeMergeRequest), time.Time{}, &bulk, false,
 			))

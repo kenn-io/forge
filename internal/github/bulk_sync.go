@@ -463,13 +463,17 @@ func (s *Syncer) syncOpenMRFromBulk(
 		bulk = &currentBulk
 	}
 	// A pull request with more history than one bulk page holds reads as
-	// incomplete on every pass. While the provider reports no change since its
-	// last complete fetch, the stored history is still that complete one, so
-	// the fetch time stays and the detail drain re-reads on its own schedule.
+	// incomplete on every pass. While the provider reports the same head and
+	// update time as the stored pull request, and no change since its last
+	// complete fetch, the stored history is still that complete one, so the
+	// fetch time stays and the detail drain re-reads on its own schedule. The
+	// fetch time is stamped when a fetch ends, so a push or comment during that
+	// fetch can predate it; the stored head and update time catch those.
 	// Checks change without moving the update time, and a read that raced
 	// another write cannot vouch for what is stored; both still clear it.
 	storedDetailCurrent := commentsCurrent && bulk.CIComplete &&
-		existing != nil && existing.DetailFetchedAt != nil &&
+		existing != nil && existing.DetailFetchedAt != nil && !headChanged &&
+		normalized.UpdatedAt.Equal(existing.UpdatedAt) &&
 		!normalized.UpdatedAt.After(*existing.DetailFetchedAt)
 	if !storedDetailCurrent && (!bulk.CommentsComplete || !bulk.ReviewsComplete ||
 		!bulk.ReviewThreadsComplete || !bulk.CommitsComplete ||

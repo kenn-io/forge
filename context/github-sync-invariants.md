@@ -20,8 +20,9 @@ live in [`notifications-in-activity.md`](./notifications-in-activity.md).
 - **Detail-fetched honesty:** marking an item detail-fetched requires comments,
   reviews, review threads, commits, and system timeline events to match that
   claim. A bulk PR read that overflows its history pages keeps the mark while
-  `updated_at` is no later than it; a change, overflowing checks, or a write
-  that raced the read clears it. `last_activity_at` is the provider's
+  its head and `updated_at` match the stored PR and `updated_at` is no later
+  than the mark; a change, overflowing checks, or a write that raced the read
+  clears it. `last_activity_at` is the provider's
   authoritative `updated_at` (never notification `source_updated_at` or local
   clocks). Only comment sync writes `comment_count`.
 - **Cadence and modes:** airplane mode pauses scheduled passes after the

@@ -85,7 +85,6 @@
                 if (!restart) expanded = "";
                 if (provider.id === "github" && !restart) onCheckAgain();
               }} />{/if}
-              {#if restartRequired}<p>Restart Forge to use this token.</p>{/if}
               {#if retryError}<p role="alert">{retryError}</p>{/if}
               <div class="readiness-actions"><Button disabled={busy || retrying} onclick={() => { refreshAccounts(); onCheckAgain(); }}>Check again</Button>{#if hub}<HubAccountsLink {hub} />{/if}</div>
             {:else if canConnect}
@@ -98,7 +97,7 @@
       {/if}
     {/each}
   </div>
-
+  {#if restartRequired}<p>Restart Forge to use this token.</p>{/if}
 </div>
 
 <style>

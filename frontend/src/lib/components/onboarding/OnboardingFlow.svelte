@@ -220,10 +220,12 @@
               const available = new Set(result.map((repository) => repository.name_with_owner));
               selectedRepositories = selectedRepositories.filter((name) => available.has(name));
               if (verifyTooling) {
-                providerConfirmed = true;
-                runtime.runMicrotask(() => headingEl?.focus(), {
-                  operation: "focus onboarding repository step",
-                  safeContext: {},
+                commitLocal(() => {
+                  providerConfirmed = true;
+                  runtime.runMicrotask(() => headingEl?.focus(), {
+                    operation: "focus onboarding repository step",
+                    safeContext: {},
+                  });
                 });
               }
             }),

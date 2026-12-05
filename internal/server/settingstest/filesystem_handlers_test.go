@@ -87,7 +87,7 @@ func TestFilesystemValidateRepo(t *testing.T) {
 	ts := httptest.NewServer(srv)
 	defer ts.Close()
 
-	repo := filepath.Join(t.TempDir(), "repo")
+	repo := filepath.Join(gitfixture.ScratchDir(t), "repo")
 	require.NoError(os.MkdirAll(repo, 0o755))
 	gitfixture.Run(t, repo, "init", "--initial-branch=main")
 	gitfixture.Run(t, repo, "config", "user.email", "test@example.com")
@@ -124,7 +124,7 @@ func TestFilesystemValidateRepo(t *testing.T) {
 	assert.True(valid)
 	assert.Equal(filepath.Base(repo), filepath.Base(rootPath))
 
-	valid, _, message := decode(t.TempDir())
+	valid, _, message := decode(gitfixture.ScratchDir(t))
 	assert.False(valid)
 	assert.Equal("Not a git repository", message)
 
@@ -134,10 +134,10 @@ func TestFilesystemValidateRepo(t *testing.T) {
 }
 
 func TestFilesystemRepositories(t *testing.T) {
-	home := t.TempDir()
+	home := gitfixture.ScratchDir(t)
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	physical, err := filepath.EvalSymlinks(t.TempDir())
+	physical, err := filepath.EvalSymlinks(gitfixture.ScratchDir(t))
 	require.NoError(t, err)
 	code := filepath.Join(home, "code")
 	require.NoError(t, os.Symlink(physical, code))

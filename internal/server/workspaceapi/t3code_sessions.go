@@ -205,7 +205,10 @@ func (s *Handler) stopT3CodeThread(ctx context.Context, threadID string) error {
 	if err := s.stopRunningT3CodeThread(ctx, threadID); err != nil {
 		return err
 	}
-	return s.unlinkT3CodeThread(ctx, threadID)
+	// The thread is stopped, so a canceled request must not skip unlinking it.
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), t3CleanupTimeout)
+	defer cancel()
+	return s.unlinkT3CodeThread(cleanupCtx, threadID)
 }
 
 func (s *Handler) stopRunningT3CodeThread(ctx context.Context, threadID string) error {

@@ -227,10 +227,10 @@ func (s *Handler) stopRunningT3CodeThread(ctx context.Context, threadID string) 
 	state, err := readT3CodeThreadState(ctx, s.t3CLI(), threadID)
 	switch {
 	case errors.Is(err, errT3CodeThreadMissing):
-		// T3 Code reports a thread it has not committed yet as missing, and
-		// a launch whose reply was lost can still commit it, so Forge keeps
-		// tracking it (model-checked in go-modelcheck examples/t3code
-		// TestStopDuringUnknownLaunch). A forced deletion lets it go.
+		// T3 Code reports a thread it has not committed yet as missing. A
+		// launch whose reply was lost releases the workspace lock, so Stop
+		// can read the thread before T3 Code commits it; Forge keeps
+		// tracking it. A forced deletion lets it go.
 		return errT3CodeThreadNotFound
 	case err != nil && ctx.Err() == nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, exec.ErrNotFound)):
 		// T3 Code's CLI did not answer, or is gone, so trying again later
@@ -389,6 +389,10 @@ func (s *Handler) submitT3CodeAgentMessage(
 		}
 		if refusal, ok := errors.AsType[localruntime.ACPMirrorRefusalError](err); ok {
 			return AgentMessageResult{}, httpapi.Conflict(httpapi.CodeConflict, string(refusal), nil)
+		}
+		// Nothing reached T3 Code, so sending again later can work.
+		if _, ok := errors.AsType[t3PromptNotSentError](err); ok {
+			return AgentMessageResult{}, httpapi.ServiceUnavailable(err.Error())
 		}
 		return AgentMessageResult{}, httpapi.Internal(err.Error())
 	}

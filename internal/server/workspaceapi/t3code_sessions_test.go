@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -25,6 +26,7 @@ import (
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/federationauth"
+	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/t3code"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
@@ -433,6 +435,24 @@ func TestT3CodeBareSessionTakesItsInitialMessage(t *testing.T) {
 	sent, err := os.ReadFile(f.sendRecord)
 	require.NoError(t, err)
 	assert.Equal(t, "thread\nsend\n--\n"+session.T3CodeThreadID+"\n-\nstdin=start with the failing test\n", string(sent))
+}
+
+// A follow-up to a thread T3 Code does not report yet is refused as
+// retryable, and the session stays tracked.
+func TestT3CodeAgentMessageToAMissingThreadAnswers503(t *testing.T) {
+	t.Parallel()
+	f := newT3Fixture(t)
+	session := f.launch(t)
+	require.NoError(t, os.WriteFile(f.settled, []byte("missing"), 0o600))
+
+	_, err := f.handler.SubmitAgentMessageService(t.Context(), f.wsID, session.Key, "next step")
+	problem, ok := errors.AsType[*httpapi.ProblemError](err)
+	require.True(t, ok, "got %v", err)
+	assert.Equal(t, http.StatusServiceUnavailable, problem.Status)
+	rows, err := f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
+	require.NoError(t, err)
+	assert.Len(t, rows, 1)
+	assert.NoFileExists(t, f.sendRecord)
 }
 
 // A thread settled in T3 Code before its opening prompt ends the session,

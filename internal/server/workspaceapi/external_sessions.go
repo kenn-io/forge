@@ -891,8 +891,8 @@ func (s *Handler) deliverToT3CodeThread(ctx context.Context, thread string, comm
 	settled, err := checkT3CodeThreadSettled(ctx, s.t3CLI(), thread)
 	// T3 Code reports a thread it has not committed yet as missing, as it
 	// does one deleted from T3 Code, so a missing thread is not ended: a
-	// launch whose reply was lost can still commit it (model-checked in
-	// go-modelcheck examples/t3code TestPromptDuringLaunch).
+	// prompt can read it while a launch is in flight, or after a launch
+	// whose reply was lost, before T3 Code commits it.
 	if errors.Is(err, errT3CodeThreadMissing) {
 		return t3PromptNotSentError{errors.New("T3 Code has no such thread yet, or it was deleted in T3 Code, so Forge didn't send this prompt")}
 	}

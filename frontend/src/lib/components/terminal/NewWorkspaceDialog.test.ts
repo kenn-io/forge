@@ -235,6 +235,7 @@ describe("NewWorkspaceDialog", () => {
     expect(screen.getByRole("option", { name: /linked.*This computer/ })).toBeTruthy();
     expect(screen.queryByRole("option", { name: /gone/ })).toBeNull();
     await fireEvent.mouseDown(screen.getByRole("option", { name: /linked/ }));
+    expect(repoPicker().textContent).toContain("linked · This computer");
     expect(screen.getByText("Branches from the current checkout in a new worktree.")).toBeTruthy();
     await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
     await waitFor(() =>

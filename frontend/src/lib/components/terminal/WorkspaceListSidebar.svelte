@@ -718,6 +718,7 @@
   }
 
   function displayName(ws: Workspace): string {
+    if (!ws.platform_host && ws.item_type === "adhoc") return ws.repo_name;
     if (ws.item_type === "kata_task") {
       return ws.kata?.title?.trim() || ws.git_head_ref;
     }

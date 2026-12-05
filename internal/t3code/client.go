@@ -993,22 +993,27 @@ func (c *Client) resolveOrCreateProject(
 // targetRemote, and whether it names any repository at all. Forge uses
 // T3 Code's own identity: its canonical key, which has no port and resolves
 // SSH host aliases, so remotes T3 Code treats as one repository share a
-// project. Only a project without a key falls back to its locator.
+// project. The project's configured remote also matches as written.
 func identityMatches(proj *t3Project, targetRemote string) (match, known bool) {
 	id := proj.RepositoryIdentity
 	if id == nil {
 		return false, false
 	}
+	// The same configured remote matches even when it is an SSH host alias
+	// that Forge, unlike T3 Code, does not resolve.
+	if id.Locator != nil {
+		if remote := normalizeGitRemote(id.Locator.RemoteURL); remote != "" {
+			if remote == targetRemote {
+				return true, true
+			}
+			known = true
+		}
+	}
 	if key := normalizeGitRemote(id.CanonicalKey); strings.Contains(key, "/") {
 		host, _, path := splitRemote(targetRemote)
 		return host != "" && key == host+"/"+path, true
 	}
-	if id.Locator != nil {
-		if remote := normalizeGitRemote(id.Locator.RemoteURL); remote != "" {
-			return remote == targetRemote, true
-		}
-	}
-	return false, false
+	return false, known
 }
 
 // projectMatchesRemote compares host-qualified repository identities.

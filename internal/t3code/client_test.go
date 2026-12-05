@@ -413,6 +413,9 @@ func TestLaunchMatchesProjectByT3RepositoryIdentity(t *testing.T) {
 		"key resolves an SSH host alias": {
 			"git@github.com:acme/widgets.git", identity("github.com/acme/widgets", "git@github-work:acme/widgets.git"), true,
 		},
+		"the same SSH host alias": {
+			"git@github-work:acme/widgets.git", identity("github.com/acme/widgets", "git@github-work:acme/widgets.git"), true,
+		},
 		"bracketed IPv6 key": {
 			"ssh://git@[fd00::1]:2222/acme/widgets.git", identity("[fd00::1]/acme/widgets", "ssh://git@[fd00::1]:2222/acme/widgets.git"), true,
 		},

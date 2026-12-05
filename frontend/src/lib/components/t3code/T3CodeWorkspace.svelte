@@ -50,7 +50,7 @@
   function claimOnPress(event: PointerEvent): void {
     // A press on "Show chat here" claims and focuses from its own click.
     // Claiming on the press would remove the button before that click.
-    if (event.target instanceof Element && event.target.closest("button")) return;
+    if (event.target instanceof Element && event.target.closest(".t3code-show-here")) return;
     claim();
   }
 
@@ -104,7 +104,7 @@
     </div>
   {:else if !ownsFrame}
     <div class="t3code-empty">
-      <Button onclick={() => focus()}>Show chat here</Button>
+      <Button class="t3code-show-here" onclick={() => focus()}>Show chat here</Button>
     </div>
   {/if}
 </div>

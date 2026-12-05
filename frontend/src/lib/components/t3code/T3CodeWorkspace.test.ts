@@ -8,7 +8,7 @@ import {
   sessionHostKey,
   setSessionSlotVisible,
 } from "../../stores/session-host.svelte.ts";
-import { resetT3CodeFrameForTest } from "../../stores/t3code-frame.svelte.ts";
+import { claimT3CodeFrame, resetT3CodeFrameForTest, t3CodeFrameOwner } from "../../stores/t3code-frame.svelte.ts";
 import T3CodeFrameHost from "./T3CodeFrameHost.svelte";
 import T3CodeWorkspace from "./T3CodeWorkspace.svelte";
 
@@ -128,6 +128,19 @@ describe("T3CodeWorkspace", () => {
 
     expect(screen.queryByRole("alert")).toBeNull();
     expect(onConnectionChange).toHaveBeenLastCalledWith(true);
+  });
+
+  it("moves the chat to a pane whose Retry is pressed", async () => {
+    const { frame } = renderWorkspace();
+    serveFrame(frame(), "<head></head><body>upstream unavailable</body>", "/api/t3code/env-local/thread-123");
+    await fireEvent.load(frame());
+    // Another visible chat holds the shared frame.
+    claimT3CodeFrame("other-chat" as typeof hostKey);
+    flushSync();
+
+    await fireEvent.pointerDown(screen.getByRole("button", { name: "Retry" }));
+
+    expect(t3CodeFrameOwner()).toBe(hostKey);
   });
 
   it("points an escaped frame back at the proxy once, then shows Retry if it escapes again", async () => {

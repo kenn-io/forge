@@ -249,7 +249,7 @@
 
   const docsAPI = createDocsAPI();
   $effect(() => {
-    const page = getPage();
+    const page = untrack(getPage);
     if (!appReady || onboardingState !== "complete" || stores?.settings.hasConfiguredRepos()) return;
     onboardingHasLocalProjects = null;
     const execution = untrack(() => appRuntime.runCommand(

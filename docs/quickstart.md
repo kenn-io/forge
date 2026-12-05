@@ -87,8 +87,14 @@ Open `http://127.0.0.1:8091` in your browser. Forge creates
 
 ## Complete first-run setup
 
-The setup flow takes you to a synced pull request and, on a host with Git and
-tmux, a working local workspace.
+Setup can add local repositories and open Workspaces. Connect a code host to
+sync pull requests and start a workspace from one.
+
+<figure class="workflow-shot">
+  <img class="workflow-shot__image workflow-shot__image--light" src="assets/generated/first-run-light.svg" alt="Forge local repository setup in light mode">
+  <img class="workflow-shot__image workflow-shot__image--dark" src="assets/generated/first-run-dark.svg" alt="Forge local repository setup in dark mode">
+  <figcaption>First run starts with repositories on this computer.</figcaption>
+</figure>
 
 1. **Choose local repositories.** Select the checkouts Forge finds, or add another path. Finish here to open Workspaces without connecting an account.
 2. **Connect a code host.** Choose GitHub, GitLab, Forgejo, or Gitea to add pull requests and reviews.

@@ -264,6 +264,29 @@ describe("App feature routes", () => {
     }
   });
 
+  it("does not rescan local repositories on navigation", async () => {
+    localStorage.setItem("kenn-forge:first-run-onboarding", "complete");
+    startup.emptyConfiguredRepos = true;
+    const listFilesystemRepositories = vi.fn(async () => ({
+      repositories: [{ name: "repo", local_path: "/code/repo", added: true }],
+    }));
+    const runtime = makeTestAppRuntime(makeGeneratedClient({ SystemService: { listFilesystemRepositories } }));
+    const { default: App } = await import("./App.svelte");
+    const { replaceUrl } = await import("./lib/stores/router.svelte.ts");
+    try {
+      render(App, { target: createAppTarget(), props: { runtime } });
+      await waitFor(() => expect(listFilesystemRepositories).toHaveBeenCalledOnce());
+      for (const page of ["/issues", "/pulls", "/issues"]) {
+        replaceUrl(page);
+        await tick();
+      }
+      expect(listFilesystemRepositories).toHaveBeenCalledOnce();
+    } finally {
+      cleanup();
+      await Effect.runPromise(runtime.disposeEffect);
+    }
+  });
+
   it.each([
     { added: false, opens: true },
     { added: true, opens: false },

@@ -7,6 +7,8 @@ sync invariants.
 
 ## Package Split And Onboarding
 
+Setup starts with local repositories and can finish without connecting a code host.
+
 ```text
 platform (public)            -> neutral types, capability interfaces, typed errors, registry
 platform/<provider> (public) -> provider API transport, normalized into platform types

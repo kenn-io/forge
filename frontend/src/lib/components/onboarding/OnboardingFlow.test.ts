@@ -590,10 +590,9 @@ describe("OnboardingFlow", () => {
     });
     renderFlow(storeFixture().stores);
     await fireEvent.click(
-      within(screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!).getByRole(
-        "button",
-        { name: "Connect" },
-      ),
+      await within(
+        screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!,
+      ).findByRole("button", { name: "Details" }),
     );
     expect(await screen.findByRole("link", { name: "Connect on hub" })).toBeTruthy();
     await fireEvent.click(await screen.findByRole("button", { name: "Choose repositories" }));

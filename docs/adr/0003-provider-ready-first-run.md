@@ -4,7 +4,7 @@ Date: 2026-08-02
 
 ## Status
 
-Superseded by the local-repository first-run flow
+Superseded by the decision below
 
 ## Context
 

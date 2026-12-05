@@ -378,9 +378,16 @@ func TestT3CodeWorkspaceSessionLifecycleAndHookRouting(t *testing.T) {
 	assert.Equal(launched.Key, reports[0].RuntimeSessionKey)
 	// A Forge chat agent cannot list or resume the conversation T3 Code runs,
 	// even after its agent goes idle and its activity report ends.
+	// An agent the thread's agent starts in the same worktree reports under
+	// the same thread, and its conversation is held too.
+	childRec := f.do(t, http.MethodPost, "/api/v1/agent-hooks/claude", map[string]any{
+		"session_id": "claude-child", "cwd": f.worktree, "hook_event_name": "UserPromptSubmit",
+	}, hookHeaders)
+	require.Equal(http.StatusOK, childRec.Code, childRec.Body.String())
 	chats, err := f.handler.heldWorkspaceChats(ctx, f.wsID, f.worktree)
 	require.NoError(err)
 	assert.Equal("T3 Code", chats.External["claude-sub-1"])
+	assert.Equal("T3 Code", chats.External["claude-child"])
 	endRec := f.do(t, http.MethodPost, "/api/v1/agent-hooks/claude", map[string]any{
 		"session_id": "claude-sub-1", "cwd": f.worktree, "hook_event_name": "SessionEnd",
 	}, hookHeaders)
@@ -388,6 +395,7 @@ func TestT3CodeWorkspaceSessionLifecycleAndHookRouting(t *testing.T) {
 	chats, err = f.handler.heldWorkspaceChats(ctx, f.wsID, f.worktree)
 	require.NoError(err)
 	assert.Equal("T3 Code", chats.External["claude-sub-1"])
+	assert.Equal("T3 Code", chats.External["claude-child"])
 
 	// 4. Stopping the session stops and settles the thread, and its later
 	// hooks are never adopted as a new workspace.
@@ -675,7 +683,16 @@ func TestT3CodeUncertainLaunchStaysTracked(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, unlinked)
 
-	// A forced deletion lets it go.
+	// A deletion refuses too, keeping the workspace and the thread's
+	// session, and a forced deletion lets it go.
+	refused := f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID, nil, nil)
+	require.Equal(t, http.StatusServiceUnavailable, refused.Code, refused.Body.String())
+	rows, err = f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	unlinked, err = f.database.IsT3CodeThreadUnlinked(t.Context(), rows[0].T3CodeThreadID)
+	require.NoError(t, err)
+	assert.False(t, unlinked)
 	deleted := f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID+"?force=true", nil, nil)
 	require.Equal(t, http.StatusNoContent, deleted.Code, deleted.Body.String())
 }

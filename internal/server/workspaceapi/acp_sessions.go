@@ -142,14 +142,30 @@ func (s *Handler) heldWorkspaceChats(ctx context.Context, workspaceID, worktreeP
 		if err != nil {
 			return chats, httpapi.Internal("list runtime sessions: " + err.Error())
 		}
+		// The row saves the thread's own conversation; an agent it starts in
+		// the same worktree reports under the same session, so live activity
+		// adds those.
+		var held []string
+		var keys []string
 		for _, item := range stored {
-			if item.Kind != string(localruntime.LaunchTargetT3Code) || item.ConversationID == "" {
+			if item.Kind != string(localruntime.LaunchTargetT3Code) {
 				continue
 			}
+			keys = append(keys, item.SessionKey)
+			if item.ConversationID != "" {
+				held = append(held, item.ConversationID)
+			}
+		}
+		if s.agentActivity != nil {
+			for _, report := range s.agentActivity.LiveReportsForWorkspace(worktreePath, keys) {
+				held = append(held, report.SessionID)
+			}
+		}
+		for _, id := range held {
 			if chats.External == nil {
 				chats.External = make(map[string]string)
 			}
-			chats.External[item.ConversationID] = "T3 Code"
+			chats.External[id] = "T3 Code"
 		}
 	}
 	return chats, nil

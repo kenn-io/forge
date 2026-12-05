@@ -1211,10 +1211,8 @@ func (c *Client) defaultModelSelection(ctx context.Context, session *Session, pr
 	choose := func(candidates []provider) *ModelSelection {
 		for _, first := range []bool{true, false} {
 			for _, p := range candidates {
-				if !usable(p) || !(healthy(p) || (!first && p.Status != "error")) {
-					continue
-				}
-				if model := pickModel(p); model != "" {
+				eligible := usable(p) && (healthy(p) || (!first && p.Status != "error"))
+				if model := pickModel(p); eligible && model != "" {
 					return &ModelSelection{InstanceID: p.InstanceID, Model: model}
 				}
 			}

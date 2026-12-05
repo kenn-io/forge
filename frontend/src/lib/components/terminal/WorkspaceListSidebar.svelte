@@ -1092,6 +1092,7 @@
   }
 
   function canPush(ws: Workspace): boolean {
+    if (ws.project_id && ws.fleet_host_key?.startsWith("devbox:")) return false;
     if (ws.commits_vs_pr_head === true) return false;
     const ahead = ws.commits_ahead ?? 0;
     const behind = ws.commits_behind ?? 0;

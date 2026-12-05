@@ -3254,6 +3254,48 @@ describe("WorkspaceListSidebar", () => {
     );
   });
 
+  it.each([
+    { project: true, status: { commits_ahead: 2, commits_behind: 0 }, action: null },
+    { project: true, status: { branch_upstream_missing: true }, action: null },
+    { project: true, status: { commits_ahead: 0, commits_behind: 3 }, action: "Pull remote changes" },
+    { project: false, status: { commits_ahead: 2, commits_behind: 0 }, action: "Push branch" },
+  ])("shows the supported devbox branch action for $status", async ({ project, status, action }) => {
+    mockGet.mockResolvedValue({
+      data: {
+        workspaces: [
+          {
+            ...workspaceFixture({
+              id: "worker-sync",
+              provider: project ? "" : "github",
+              platformHost: project ? "" : "github.com",
+              owner: project ? "" : "acme",
+              name: "example",
+              number: 0,
+              itemType: "adhoc",
+              branch: "feature",
+            }),
+            ...(project ? { project_id: "project" } : {}),
+            fleet_host_key: "devbox:worker",
+            ...status,
+          },
+        ],
+        hosts: [
+          {
+            configKey: "devbox:worker",
+            kind: "devbox",
+            name: "Worker",
+            operationAvailability: { workspaceWrite: { available: true } },
+          },
+        ],
+      },
+    });
+    const { container } = render(WorkspaceListSidebar, { props: { selectedId: "worker-sync" } });
+    await waitFor(() => expect(container.querySelector(".ws-row")).toBeTruthy());
+    await fireEvent.contextMenu(container.querySelector(".ws-row")!);
+    if (action) expect(screen.getByRole("menuitem", { name: new RegExp(action) })).toBeTruthy();
+    else expect(screen.queryByRole("menuitem", { name: /Push branch|Pull remote changes/ })).toBeNull();
+  });
+
   it("hides PR-head comparison counts and branch sync for local workspaces", async () => {
     mockGet.mockResolvedValue({
       data: {

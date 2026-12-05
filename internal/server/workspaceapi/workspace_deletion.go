@@ -45,7 +45,7 @@ func workspaceDeletedEvent(ws *db.Workspace) workspaceDeletedEventData {
 		PlatformHost: ws.PlatformHost,
 		Owner:        ws.RepoOwner,
 		Name:         ws.RepoName,
-		RepoPath:     ws.RepoOwner + "/" + ws.RepoName,
+		RepoPath:     db.RepoPath(ws.RepoOwner, ws.RepoName),
 		Number:       ws.ItemNumber,
 		ItemType:     ws.ItemType,
 	}

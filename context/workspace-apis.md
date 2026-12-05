@@ -32,6 +32,7 @@ for hub launch specs.
   `adhoc:<branch>`, `item_number = 0`; once pushed, `associated_pr_number`
   becomes display/link identity while `Source*` stays empty), `POST /kata/workspaces`
   (keyed by `daemon_id + issue_uid`, never syncing provider rows).
+- `POST /projects/{project_id}/workspaces` creates an ad-hoc workspace from a local project on this machine, without a provider remote.
 - Creation is event-confirmed (`workspace_created` carries persisted ID and
   `created` flag); endpoints may return 202 for an existing workspace. Close
   SQLite cursors before per-workspace reads on the bounded read pool.

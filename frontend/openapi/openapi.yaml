@@ -2360,6 +2360,19 @@ components:
         suppress_auto_assign:
           type: boolean
       type: object
+    CreateProjectWorkspaceInputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - /api/v1/schemas/CreateProjectWorkspaceInputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        branch:
+          type: string
+      type: object
     CreateWorkspaceInputBody:
       additionalProperties: false
       properties:
@@ -7404,6 +7417,8 @@ components:
           type: string
         id:
           type: string
+        is_stale:
+          type: boolean
         local_path:
           type: string
         platform_identity:
@@ -8407,6 +8422,10 @@ components:
         mrState:
           type: string
         mrTitle:
+          type: string
+        projectID:
+          type: string
+        projectPath:
           type: string
         repoPrivate:
           type: boolean
@@ -12971,6 +12990,8 @@ components:
           type: string
         PlatformHost:
           type: string
+        ProjectID:
+          type: string
         RepoID:
           format: int64
           type: integer
@@ -12989,6 +13010,7 @@ components:
         WorktreePath:
           type: string
       required:
+        - ProjectID
         - ID
         - Platform
         - PlatformHost
@@ -13778,6 +13800,10 @@ components:
           type: string
         platform_host:
           type: string
+        project_id:
+          type: string
+        project_path:
+          type: string
         push_state:
           $ref: "#/components/schemas/PushState"
         repo:
@@ -14009,6 +14035,10 @@ components:
         mr_title:
           type: string
         platform_host:
+          type: string
+        project_id:
+          type: string
+        project_path:
           type: string
         repo:
           $ref: "#/components/schemas/WorkspaceRepositorySummary"
@@ -25988,6 +26018,37 @@ paths:
                 $ref: "#/components/schemas/ProblemError"
           description: Error
       summary: List launch targets
+      tags:
+        - Projects
+  /projects/{project_id}/workspaces:
+    post:
+      operationId: create-project-workspace
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateProjectWorkspaceInputBody"
+        required: true
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkspaceResponse"
+          description: Accepted
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      summary: Create project workspace
       tags:
         - Projects
   /projects/{project_id}/worktrees:

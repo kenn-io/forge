@@ -10,6 +10,7 @@ export interface ProjectResponse {
   default_branch?: string;
   display_name: string;
   id: string;
+  is_stale?: boolean;
   local_path: string;
   platform_identity?: PlatformIdentityPayload;
   updated_at: string;

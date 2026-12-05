@@ -41,7 +41,7 @@ func (m *Manager) applyExecutionSource(ctx context.Context, summary *WorkspaceSu
 	return nil
 }
 
-func (m *Manager) configureExecutionWorktree(ctx context.Context, dir, remote string) error {
+func (m *Manager) configureExecutionWorktree(ctx context.Context, dir, remote string, localProject bool) error {
 	if !m.executionWorker.Enabled {
 		return nil
 	}
@@ -50,19 +50,24 @@ func (m *Manager) configureExecutionWorktree(ctx context.Context, dir, remote st
 		return err
 	}
 	return m.withRepoLockForGitDir(ctx, commonDir, func(scope *worktree.Scope) error {
-		for _, args := range [][]string{
+		settings := [][]string{
 			{"config", "--local", "user.useConfigOnly", "true"},
 			{"config", "--local", "user.name", m.executionWorker.CommitName},
 			{"config", "--local", "user.email", m.executionWorker.CommitEmail},
-			{"config", "--local", "credential.useHttpPath", "true"},
-			{"config", "--local", "--replace-all", "credential.helper", ""},
-			{"config", "--local", "--add", "credential.helper", m.credentialHelper},
-		} {
+		}
+		if !localProject {
+			settings = append(settings,
+				[]string{"config", "--local", "credential.useHttpPath", "true"},
+				[]string{"config", "--local", "--replace-all", "credential.helper", ""},
+				[]string{"config", "--local", "--add", "credential.helper", m.credentialHelper},
+			)
+		}
+		for _, args := range settings {
 			if _, err := scope.RunGit(ctx, dir, args...); err != nil {
 				return fmt.Errorf("configure execution worktree: %w", err)
 			}
 		}
-		if err := m.ValidateExecutionIdentity(ctx, dir); err != nil {
+		if err := m.validateExecutionIdentity(ctx, dir, localProject); err != nil {
 			return err
 		}
 		branch, err := gitOutput(ctx, dir, "branch", "--show-current")
@@ -70,7 +75,7 @@ func (m *Manager) configureExecutionWorktree(ctx context.Context, dir, remote st
 			return err
 		}
 		branch = strings.TrimSpace(branch)
-		if branch != "" {
+		if branch != "" && remote != "" {
 			tracked, _ := gitConfigValue(ctx, dir, "branch."+branch+".remote")
 			if strings.TrimSpace(tracked) == "" {
 				// A newly created development branch can be pushed from Forge before
@@ -84,7 +89,21 @@ func (m *Manager) configureExecutionWorktree(ctx context.Context, dir, remote st
 	})
 }
 
-func (m *Manager) ValidateExecutionIdentity(ctx context.Context, dir string) error {
+func (m *Manager) ValidateExecutionIdentity(ctx context.Context, workspaceID, dir string) error {
+	if !m.executionWorker.Enabled {
+		return nil
+	}
+	ws, err := m.db.GetWorkspace(ctx, workspaceID)
+	if err != nil {
+		return err
+	}
+	if ws == nil {
+		return ErrWorkspaceNotFound
+	}
+	return m.validateExecutionIdentity(ctx, dir, ws.ProjectID != "")
+}
+
+func (m *Manager) validateExecutionIdentity(ctx context.Context, dir string, localProject bool) error {
 	if !m.executionWorker.Enabled {
 		return nil
 	}
@@ -98,7 +117,7 @@ func (m *Manager) ValidateExecutionIdentity(ctx context.Context, dir string) err
 			return fmt.Errorf("%w: %s must match the enrolled developer", ErrExecutionIdentity, setting.key)
 		}
 	}
-	return validateNoExecutableLocalGitConfig(ctx, dir, m.credentialHelper)
+	return validateNoExecutableLocalGitConfig(ctx, dir, m.credentialHelper, localProject)
 }
 
 // ExecutionPushState observes the local branch and upstream without a network mutation.

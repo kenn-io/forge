@@ -5028,6 +5028,13 @@ func workspaceKataMetadataJSON(ws *Workspace) (string, error) {
 	return string(data), nil
 }
 
+const workspaceSelectTail = `w.repo_id, w.item_type, w.item_number, w.item_key, w.associated_pr_number,
+ w.git_head_ref, w.mr_head_repo, w.workspace_branch, w.worktree_path, w.tmux_session,
+ w.terminal_backend, w.status, w.error_message, w.created_at, w.kata_metadata,
+ w.external_worktree, COALESCE(w.project_id, '')`
+
+const workspaceSelectColumns = `w.id, w.platform, w.platform_host, w.repo_owner, w.repo_name, ` + workspaceSelectTail
+
 func (d *DB) scanWorkspace(
 	ctx context.Context,
 	scanner interface{ Scan(...any) error },
@@ -5042,6 +5049,14 @@ func (d *DB) scanWorkspace(
 func (d *DB) resolveWorkspaceRepository(
 	ctx context.Context, ws *Workspace,
 ) (*Workspace, error) {
+	if ws.ProjectID != "" {
+		project, err := d.GetProjectByID(ctx, ws.ProjectID)
+		if err != nil {
+			return nil, err
+		}
+		ws.RepoName = project.DisplayName
+		return ws, nil
+	}
 	if ws.RepoID == 0 {
 		return ws, nil
 	}
@@ -5070,7 +5085,7 @@ func scanWorkspaceRow(
 		&ws.ItemType, &ws.ItemNumber, &ws.ItemKey, &ws.AssociatedPRNumber,
 		&ws.GitHeadRef, &ws.MRHeadRepo, &ws.WorkspaceBranch,
 		&ws.WorktreePath, &ws.TmuxSession, &ws.TerminalBackend, &ws.Status,
-		&ws.ErrorMessage, &ws.CreatedAt, &kataMetadataJSON, &ws.ExternalWorktree,
+		&ws.ErrorMessage, &ws.CreatedAt, &kataMetadataJSON, &ws.ExternalWorktree, &ws.ProjectID,
 	)
 	if err != nil {
 		return nil, err
@@ -5126,13 +5141,19 @@ func (d *DB) prepareWorkspaceInsert(
 	var prepared preparedWorkspaceInsert
 	var err error
 	requestedRepoID := ws.RepoID
-	ws.Platform, ws.PlatformHost, ws.RepoOwner, ws.RepoName,
-		prepared.repoOwnerKey, prepared.repoNameKey, prepared.repoPathKey,
-		prepared.repoID, err = d.canonicalizeWorkspaceRepo(
-		ctx, ws.Platform, ws.PlatformHost, ws.RepoOwner, ws.RepoName,
-	)
-	if err != nil {
-		return preparedWorkspaceInsert{}, err
+	if ws.ProjectID != "" {
+		prepared.repoNameKey = strings.ToLower(strings.TrimSpace(ws.RepoName))
+		prepared.repoPathKey = "/" + prepared.repoNameKey
+		ws.RepoName = prepared.repoNameKey
+	} else {
+		ws.Platform, ws.PlatformHost, ws.RepoOwner, ws.RepoName,
+			prepared.repoOwnerKey, prepared.repoNameKey, prepared.repoPathKey,
+			prepared.repoID, err = d.canonicalizeWorkspaceRepo(
+			ctx, ws.Platform, ws.PlatformHost, ws.RepoOwner, ws.RepoName,
+		)
+		if err != nil {
+			return preparedWorkspaceInsert{}, err
+		}
 	}
 	if requestedRepoID != 0 && requestedRepoID != prepared.repoID {
 		return preparedWorkspaceInsert{}, fmt.Errorf(
@@ -5169,15 +5190,15 @@ func insertPreparedWorkspace(
 		     item_type, item_number, item_key, associated_pr_number,
 		     git_head_ref, mr_head_repo, workspace_branch,
 		     worktree_path, tmux_session, terminal_backend, status,
-		     error_message, kata_metadata, external_worktree)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		     error_message, kata_metadata, external_worktree, project_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		ws.ID, ws.Platform, ws.PlatformHost, ws.RepoOwner, ws.RepoName,
 		sql.NullInt64{Int64: prepared.repoID, Valid: prepared.repoID != 0},
 		prepared.repoOwnerKey, prepared.repoNameKey, prepared.repoPathKey,
 		ws.ItemType, ws.ItemNumber, prepared.itemKey, ws.AssociatedPRNumber,
 		ws.GitHeadRef, ws.MRHeadRepo, ws.WorkspaceBranch,
 		ws.WorktreePath, ws.TmuxSession, ws.TerminalBackend, ws.Status,
-		ws.ErrorMessage, prepared.kataMetadataJSON, ws.ExternalWorktree,
+		ws.ErrorMessage, prepared.kataMetadataJSON, ws.ExternalWorktree, sql.NullString{String: ws.ProjectID, Valid: ws.ProjectID != ""},
 	)
 	if err != nil {
 		return fmt.Errorf("insert workspace: %w", err)
@@ -5190,12 +5211,7 @@ func (d *DB) GetWorkspace(
 	ctx context.Context, id string,
 ) (*Workspace, error) {
 	ws, err := d.scanWorkspace(ctx, d.roQueryRowContext(ctx, `
-		SELECT id, platform, platform_host, repo_owner, repo_name, repo_id,
-		       item_type, item_number, item_key, associated_pr_number,
-		       git_head_ref, mr_head_repo, workspace_branch,
-		       worktree_path, tmux_session, terminal_backend, status,
-		       error_message, created_at, kata_metadata, external_worktree
-		FROM forge_workspaces WHERE id = ?`, id,
+		SELECT `+workspaceSelectColumns+` FROM forge_workspaces w WHERE id = ?`, id,
 	))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -5250,12 +5266,7 @@ func (d *DB) GetWorkspaceLinkedToMRForProvider(
 		provider, platformHost, owner, name, repoID,
 	)
 	query := `
-		SELECT id, platform, platform_host, repo_owner, repo_name, repo_id,
-		       item_type, item_number, item_key, associated_pr_number,
-		       git_head_ref, mr_head_repo, workspace_branch,
-		       worktree_path, tmux_session, terminal_backend, status,
-		       error_message, created_at, kata_metadata, external_worktree
-			FROM forge_workspaces
+		SELECT ` + workspaceSelectColumns + ` FROM forge_workspaces w
 			WHERE (` + predicate + `)
 			  AND (
 			    (item_type = ? AND item_number = ?)
@@ -5304,12 +5315,7 @@ func (d *DB) getWorkspaceByMR(
 		provider, platformHost, owner, name, repoID,
 	)
 	query := `
-		SELECT id, platform, platform_host, repo_owner, repo_name, repo_id,
-		       item_type, item_number, item_key, associated_pr_number,
-		       git_head_ref, mr_head_repo, workspace_branch,
-		       worktree_path, tmux_session, terminal_backend, status,
-		       error_message, created_at, kata_metadata, external_worktree
-			FROM forge_workspaces
+		SELECT ` + workspaceSelectColumns + ` FROM forge_workspaces w
 			WHERE item_type = ? AND item_number = ?
 			  AND (` + predicate + `)`
 	args := append([]any{WorkspaceItemTypePullRequest, mrNumber}, lookupArgs...)
@@ -5362,12 +5368,7 @@ func (d *DB) getWorkspaceByIssue(
 		provider, platformHost, owner, name, repoID,
 	)
 	query := `
-		SELECT id, platform, platform_host, repo_owner, repo_name, repo_id,
-		       item_type, item_number, item_key, associated_pr_number,
-		       git_head_ref, mr_head_repo, workspace_branch,
-		       worktree_path, tmux_session, terminal_backend, status,
-		       error_message, created_at, kata_metadata, external_worktree
-		FROM forge_workspaces
+		SELECT ` + workspaceSelectColumns + ` FROM forge_workspaces w
 		WHERE item_type = ? AND item_number = ?
 		  AND (` + predicate + `)`
 	args := append([]any{WorkspaceItemTypeIssue, issueNumber}, lookupArgs...)
@@ -5379,6 +5380,15 @@ func (d *DB) getWorkspaceByIssue(
 		return nil, fmt.Errorf("get workspace by issue: %w", err)
 	}
 	return ws, nil
+}
+
+// GetWorkspaceByItemKeyForProject looks up a project-backed workspace.
+func (d *DB) GetWorkspaceByItemKeyForProject(ctx context.Context, projectID, itemType, itemKey string) (*Workspace, error) {
+	ws, err := d.scanWorkspace(ctx, d.roQueryRowContext(ctx, `SELECT `+workspaceSelectColumns+` FROM forge_workspaces w WHERE project_id = ? AND item_type = ? AND item_key = ?`, projectID, itemType, itemKey))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return ws, err
 }
 
 func (d *DB) GetWorkspaceByItemKeyForProvider(
@@ -5402,12 +5412,7 @@ func (d *DB) GetWorkspaceByItemKeyForProvider(
 		provider, platformHost, owner, name, repoID,
 	)
 	query := `
-		SELECT id, platform, platform_host, repo_owner, repo_name, repo_id,
-		       item_type, item_number, item_key, associated_pr_number,
-		       git_head_ref, mr_head_repo, workspace_branch,
-		       worktree_path, tmux_session, terminal_backend, status,
-		       error_message, created_at, kata_metadata, external_worktree
-		FROM forge_workspaces
+		SELECT ` + workspaceSelectColumns + ` FROM forge_workspaces w
 		WHERE item_type = ? AND item_key = ?
 		  AND (` + predicate + `)`
 	args := append([]any{itemType, itemKey}, lookupArgs...)
@@ -5434,12 +5439,7 @@ func (d *DB) GetKataWorkspaceByIssue(
 		return nil, nil
 	}
 	ws, err := d.scanWorkspace(ctx, d.roQueryRowContext(ctx, `
-		SELECT id, platform, platform_host, repo_owner, repo_name, repo_id,
-		       item_type, item_number, item_key, associated_pr_number,
-		       git_head_ref, mr_head_repo, workspace_branch,
-		       worktree_path, tmux_session, terminal_backend, status,
-		       error_message, created_at, kata_metadata, external_worktree
-		FROM forge_workspaces
+		SELECT `+workspaceSelectColumns+` FROM forge_workspaces w
 		WHERE item_type = ?
 		  AND json_extract(kata_metadata, '$.daemon_id') = ?
 		  AND json_extract(kata_metadata, '$.issue_uid') = ?
@@ -5461,16 +5461,10 @@ func (d *DB) ListWorkspaces(
 	ctx context.Context,
 ) ([]Workspace, error) {
 	rows, err := d.roQueryContext(ctx, `
-		SELECT w.id,
-		       COALESCE(r.platform, w.platform),
-		       COALESCE(r.platform_host, w.platform_host),
+		SELECT w.id, COALESCE(r.platform, w.platform), COALESCE(r.platform_host, w.platform_host),
 		       COALESCE(r.owner, w.repo_owner),
-		       COALESCE(r.name, w.repo_name),
-		       w.repo_id,
-		       w.item_type, w.item_number, w.item_key, w.associated_pr_number,
-		       w.git_head_ref, w.mr_head_repo, w.workspace_branch,
-		       w.worktree_path, w.tmux_session, w.terminal_backend, w.status,
-		       w.error_message, w.created_at, w.kata_metadata, w.external_worktree
+		       COALESCE(r.name, (SELECT p.display_name FROM forge_projects p WHERE p.id = w.project_id), w.repo_name),
+		       `+workspaceSelectTail+`
 		FROM forge_workspaces w
 		LEFT JOIN forge_repos r
 		  ON r.id = w.repo_id AND r.lifecycle_state = 'active'
@@ -6253,12 +6247,12 @@ const workspaceSummaryColumns = `
 	COALESCE(r.platform, w.platform),
 	COALESCE(r.platform_host, w.platform_host),
 	COALESCE(r.owner, w.repo_owner),
-	COALESCE(r.name, w.repo_name),
+	COALESCE(r.name, (SELECT p.display_name FROM forge_projects p WHERE p.id = w.project_id), w.repo_name),
 	w.repo_id,
 	w.item_type, w.item_number, w.item_key, w.associated_pr_number,
 	w.git_head_ref, w.mr_head_repo, w.workspace_branch,
 	w.worktree_path, w.tmux_session, w.terminal_backend, w.status,
-	w.error_message, w.created_at, w.kata_metadata, w.external_worktree,
+	w.error_message, w.created_at, w.kata_metadata, w.external_worktree, COALESCE(w.project_id, ''), COALESCE(p.local_path, ''),
 	r.id, r.platform_repo_id, r.bitbucket_repository_uuid, r.is_private,
 	CASE
 	    WHEN r.id IS NULL THEN 0
@@ -6319,6 +6313,7 @@ const workspaceSummaryColumns = `
 // ListWorkspaceSummaries and GetWorkspaceSummary.
 const workspaceSummaryJoins = `
 	FROM forge_workspaces w
+	LEFT JOIN forge_projects p ON p.id = w.project_id
 	LEFT JOIN forge_repos r
 	    ON r.id = w.repo_id
 	   AND r.lifecycle_state = 'active'
@@ -6364,7 +6359,7 @@ func scanWorkspaceSummary(
 		&s.ItemType, &s.ItemNumber, &s.ItemKey, &s.AssociatedPRNumber,
 		&s.GitHeadRef, &s.MRHeadRepo, &s.WorkspaceBranch,
 		&s.WorktreePath, &s.TmuxSession, &s.TerminalBackend, &s.Status,
-		&s.ErrorMessage, &s.CreatedAt, &kataMetadataJSON, &s.ExternalWorktree,
+		&s.ErrorMessage, &s.CreatedAt, &kataMetadataJSON, &s.ExternalWorktree, &s.ProjectID, &s.ProjectPath,
 		&repoID, keyID, keyUUID, &s.RepoPrivate,
 		&s.SourceItemVisible, &s.AssociatedPRVisible,
 		&s.SourceTitle, &s.SourceState, &s.SourceURL,

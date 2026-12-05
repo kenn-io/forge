@@ -1417,9 +1417,18 @@ func kataWorkspaceItemKeyPart(value string) string {
 	return base64.RawURLEncoding.EncodeToString([]byte(value))
 }
 
+// RepoPath formats a repository identity for display.
+func RepoPath(owner, name string) string {
+	if owner == "" {
+		return name
+	}
+	return owner + "/" + name
+}
+
 // Workspace represents a kenn-forge-managed git worktree linked to a
 // pull request, provider issue, or external Kata task.
 type Workspace struct {
+	ProjectID          string
 	ID                 string
 	Platform           string
 	PlatformHost       string
@@ -1668,6 +1677,7 @@ type UnpreparedWorkspace struct {
 // WorkspaceSummary extends Workspace with joined source-item metadata.
 type WorkspaceSummary struct {
 	Workspace
+	ProjectPath string
 	RepoID      int64
 	RepoKey     platform.RepositoryKey
 	RepoPrivate *bool

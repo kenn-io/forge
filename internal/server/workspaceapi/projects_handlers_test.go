@@ -31,6 +31,7 @@ import (
 	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/testutil/gitsafe"
 	"go.kenn.io/forge/internal/testutil/reposeed"
+	"go.kenn.io/forge/internal/testutil/workspacetest"
 	"go.kenn.io/forge/internal/workspace"
 	"go.kenn.io/forge/internal/workspace/localruntime"
 	"go.kenn.io/forge/platform"
@@ -343,4 +344,69 @@ func TestForgetProjectWorktreeRuntimeSessionIfExitedWaitsForBusyWriter(t *testin
 	rows, err := database.ListProjectWorktreeTmuxSessions(ctx, worktree.ID)
 	require.NoError(err)
 	require.Empty(rows)
+}
+
+func TestCreateProjectWorkspaceRejectsMissingAndStaleProjects(t *testing.T) {
+	require := require.New(t)
+	database := dbtest.Open(t)
+	handler := New(Deps{DB: database, Workspaces: workspacetest.NewManager(t, database, t.TempDir())})
+	_, err := handler.createProjectWorkspace(t.Context(), &createProjectWorkspaceInput{ProjectID: "missing"})
+	problem, ok := errors.AsType[*httpapi.ProblemError](err)
+	require.True(ok)
+	require.Equal(http.StatusNotFound, problem.Status)
+	project, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "example", LocalPath: t.TempDir()})
+	require.NoError(err)
+	require.NoError(database.MarkProjectStale(t.Context(), project.ID, time.Now()))
+	listed, err := handler.listProjects(t.Context(), nil)
+	require.NoError(err)
+	require.Len(listed.Body.Projects, 1)
+	require.True(listed.Body.Projects[0].IsStale)
+	_, err = handler.createProjectWorkspace(t.Context(), &createProjectWorkspaceInput{ProjectID: project.ID})
+	problem, ok = errors.AsType[*httpapi.ProblemError](err)
+	require.True(ok)
+	require.Equal(http.StatusConflict, problem.Status)
+}
+
+func TestCreateProjectWorkspaceReturnsExistingBranch(t *testing.T) {
+	require := require.New(t)
+	database := dbtest.Open(t)
+	project, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "example", LocalPath: t.TempDir()})
+	require.NoError(err)
+	require.NoError(database.InsertWorkspace(t.Context(), &db.Workspace{
+		ID: "existing", ProjectID: project.ID, RepoName: project.DisplayName, ItemType: db.WorkspaceItemTypeAdHoc,
+		ItemKey: db.AdHocWorkspaceItemKey("feature"), GitHeadRef: "feature", WorktreePath: t.TempDir(), Status: "ready",
+	}))
+	handler := New(Deps{DB: database, Workspaces: workspacetest.NewManager(t, database, t.TempDir())})
+	input := &createProjectWorkspaceInput{ProjectID: project.ID}
+	branch := "feature"
+	input.Body.Branch = &branch
+	result, err := handler.createProjectWorkspace(t.Context(), input)
+	require.NoError(err)
+	require.Equal(http.StatusAccepted, result.Status)
+	require.Equal("existing", result.Body.ID)
+	require.False(result.Body.Created)
+}
+
+func TestDeleteProjectWithManagedWorkspacePreservesWorktreeSession(t *testing.T) {
+	require := require.New(t)
+	database := dbtest.Open(t)
+	project, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "example", LocalPath: t.TempDir()})
+	require.NoError(err)
+	worktree, err := database.CreateProjectWorktree(t.Context(), db.CreateProjectWorktreeInput{ProjectID: project.ID, Branch: "main", Path: t.TempDir()})
+	require.NoError(err)
+	require.NoError(database.UpsertProjectWorktreeTmuxSession(t.Context(), &db.ProjectWorktreeTmuxSession{
+		WorktreeID: worktree.ID, SessionKey: "session", SessionName: "fixture", TargetKey: "shell", CreatedAt: time.Now(),
+	}))
+	require.NoError(database.InsertWorkspace(t.Context(), &db.Workspace{
+		ID: "workspace", ProjectID: project.ID, RepoName: project.DisplayName, ItemType: db.WorkspaceItemTypeAdHoc,
+		ItemKey: "adhoc:feature", GitHeadRef: "feature", WorktreePath: t.TempDir(), Status: "ready",
+	}))
+	handler := New(Deps{DB: database, TmuxCommand: []string{"true"}})
+	_, err = handler.deleteProject(t.Context(), &projectIDInput{ProjectID: project.ID})
+	problem, ok := errors.AsType[*httpapi.ProblemError](err)
+	require.True(ok)
+	require.Equal(http.StatusConflict, problem.Status)
+	sessions, err := database.ListProjectWorktreeTmuxSessions(t.Context(), worktree.ID)
+	require.NoError(err)
+	require.Len(sessions, 1)
 }

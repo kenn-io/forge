@@ -31,16 +31,16 @@ type branchUpstream struct {
 type networkedBranchGit func(ctx context.Context, dir, remote string, args ...string) (string, error)
 
 // branchSyncGit returns the runner used for the networked steps of branch
-// push/pull. With clone management configured it routes fetch and push through
+// push/pull. For provider workspaces with clone management it routes fetch and push through
 // the authenticated gitclone runner so the provider host's PAT or GitHub App
 // credential is injected, expired tokens are re-resolved on auth failure, and
-// raw git remote output is redacted out of returned errors. Without clone
-// management (unmanaged local checkouts and unit tests) it falls back to plain
-// git, which carries no injected credential.
+// raw git remote output is redacted out of returned errors. Project-backed
+// workspaces and callers without clone management use plain git, which carries
+// no injected credential.
 func (m *Manager) branchSyncGit(
-	platformName, platformHost, owner, name string,
+	platformName, platformHost, owner, name string, localProject bool,
 ) networkedBranchGit {
-	if m.clones == nil {
+	if m.clones == nil || localProject {
 		return func(ctx context.Context, dir, _ string, args ...string) (string, error) {
 			cmd := workspaceGitCommand(ctx, dir, args...)
 			out, err := procutil.Output(ctx, cmd, "git subprocess capacity")
@@ -90,7 +90,7 @@ func (m *Manager) PushWorktreeBranch(
 	if requireCredential {
 		ctx = gitclone.WithRequiredCredential(ctx)
 	}
-	run := m.branchSyncGit(platformName, platformHost, owner, name)
+	run := m.branchSyncGit(platformName, platformHost, owner, name, validated != nil && validated.ProjectID != "")
 	return pushWorktreeBranch(ctx, m.branchSyncFetchRecovery(run, validated), dir)
 }
 
@@ -117,7 +117,7 @@ func (m *Manager) PullWorktreeBranch(
 	if requireCredential {
 		ctx = gitclone.WithRequiredCredential(ctx)
 	}
-	run := m.branchSyncGit(platformName, platformHost, owner, name)
+	run := m.branchSyncGit(platformName, platformHost, owner, name, validated != nil && validated.ProjectID != "")
 	return pullWorktreeBranch(ctx, m.branchSyncFetchRecovery(run, validated), dir)
 }
 

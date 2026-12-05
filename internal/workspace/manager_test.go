@@ -3718,6 +3718,51 @@ func TestFetchWorkspaceBaseUsesResolvedRemoteNamespace(t *testing.T) {
 	assert.Equal([]string{"remote", "set-head", "upstream", "-a"}, calls[1][2:])
 }
 
+func TestDeleteLocalProjectWorkspaceWithMissingCheckout(t *testing.T) {
+	for _, worktreePresent := range []bool{false, true} {
+		t.Run(fmt.Sprintf("worktree-present-%t", worktreePresent), func(t *testing.T) {
+			database := openTestDB(t)
+			repo := setupLocalWorktreeBaseForWorkspaceGitTest(t, "main")
+			worktreePath := filepath.Join(t.TempDir(), "workspace")
+			runWorkspaceTestGit(t, repo, "worktree", "add", worktreePath, "-b", "feature", "HEAD")
+			require.NoError(t, os.WriteFile(filepath.Join(worktreePath, "uncommitted.txt"), []byte("keep me"), 0o600))
+			project, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "site", LocalPath: repo})
+			require.NoError(t, err)
+			ws := &Workspace{
+				ID: "local-missing", ProjectID: project.ID, RepoName: "site", ItemType: db.WorkspaceItemTypeAdHoc,
+				ItemKey: db.AdHocWorkspaceItemKey("feature"), GitHeadRef: "feature", WorkspaceBranch: "feature", WorktreePath: worktreePath, Status: "ready",
+			}
+			require.NoError(t, database.InsertWorkspace(t.Context(), ws))
+			relocated := filepath.Join(t.TempDir(), "relocated")
+			require.NoError(t, os.Rename(repo, relocated))
+			if !worktreePresent {
+				require.NoError(t, os.Rename(worktreePath, filepath.Join(t.TempDir(), "moved-worktree")))
+			}
+			registrations := string(runWorkspaceTestGit(t, relocated, "worktree", "list", "--porcelain"))
+			require.Contains(t, registrations, "worktree "+worktreePath)
+			mgr := newTestManager(t, database, t.TempDir())
+			dirty, err := mgr.Delete(t.Context(), ws.ID, true, nil)
+			require.NoError(t, err)
+			require.Empty(t, dirty)
+			remaining, err := database.GetWorkspace(t.Context(), ws.ID)
+			require.NoError(t, err)
+			require.Nil(t, remaining)
+			require.NoError(t, database.DeleteProject(t.Context(), project.ID))
+			registrations = string(runWorkspaceTestGit(t, relocated, "worktree", "list", "--porcelain"))
+			assert.Contains(t, registrations, "worktree "+worktreePath)
+			assert.Contains(t, registrations, "branch refs/heads/feature")
+			if worktreePresent {
+				paths, err := filepath.Glob(worktreePath + ".orphaned-*")
+				require.NoError(t, err)
+				require.Len(t, paths, 1)
+				content, err := os.ReadFile(filepath.Join(paths[0], "uncommitted.txt"))
+				require.NoError(t, err)
+				assert.Equal(t, "keep me", string(content))
+			}
+		})
+	}
+}
+
 func TestCleanupPreservesExistingWorktreeWhenConfiguredBaseChanges(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

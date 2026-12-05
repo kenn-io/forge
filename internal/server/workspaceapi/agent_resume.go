@@ -23,7 +23,7 @@ func (h *Handler) resumeWorkspaceAgent(ctx context.Context, stored db.WorkspaceR
 	if restored.Kind != localruntime.LaunchTargetAgent || stored.ConversationID == "" {
 		return errors.New("no saved agent conversation")
 	}
-	if err := h.workspaces.ValidateExecutionIdentity(ctx, restored.CWD); err != nil {
+	if err := h.workspaces.ValidateExecutionIdentity(ctx, restored.WorkspaceID, restored.CWD); err != nil {
 		return fmt.Errorf("validate resumed agent identity: %w", err)
 	}
 	if err := h.workspaces.PrepareAgentLaunchContext(ctx, workspace.PrepareAgentLaunchContextOptions{

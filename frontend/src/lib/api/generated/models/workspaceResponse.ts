@@ -53,6 +53,8 @@ export interface WorkspaceResponse {
   mr_state?: string;
   mr_title?: string;
   platform_host: string;
+  project_id?: string;
+  project_path?: string;
   push_state?: PushState;
   repo: RepoRefResponse;
   repo_name: string;

@@ -168,11 +168,11 @@ func toWorkspaceResponse(summary *db.WorkspaceSummary) workspaceResponse {
 		headRepoKind = mrHeadRepoKind(summary.ItemType, summary.MRHeadRepo)
 	}
 	return workspaceResponse{
-		ID: summary.ID,
+		ID: summary.ID, ProjectID: summary.ProjectID, ProjectPath: summary.ProjectPath,
 		Repo: httpapi.RepoRefResponse{
 			Provider: summary.Platform, PlatformHost: summary.PlatformHost,
 			Key:      summary.RepoKey,
-			RepoPath: summary.RepoOwner + "/" + summary.RepoName,
+			RepoPath: db.RepoPath(summary.RepoOwner, summary.RepoName),
 			Owner:    summary.RepoOwner, Name: summary.RepoName,
 		},
 		PlatformHost:       summary.PlatformHost,

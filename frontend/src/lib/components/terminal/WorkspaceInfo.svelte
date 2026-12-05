@@ -65,7 +65,7 @@
       <strong>{workspace.mr_title || workspace.git_head_ref}</strong>
       <dl>
         <dt>Repository</dt>
-        <dd>{workspace.repo_owner}/{workspace.repo_name}{#if workspace.item_number > 0}{` #${workspace.item_number}`}{/if}</dd>
+        <dd>{#if workspace.repo_owner}{workspace.repo_owner}/{/if}{workspace.repo_name}{#if workspace.item_number > 0}{` #${workspace.item_number}`}{/if}</dd>
         <dt>Branch</dt>
         <dd><code>{workspace.git_head_ref}</code></dd>
         {#if workspace.rex_session_label}

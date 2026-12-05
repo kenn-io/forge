@@ -31,10 +31,13 @@ func (s *Handler) pushWorkspaceBranch(
 		if err != nil {
 			return nil, err
 		}
+		if summary.ProjectID != "" {
+			return nil, httpapi.BadRequest(httpapi.CodeUnsupportedCapability, "Local project workspaces cannot push from an execution worker", nil)
+		}
 		if _, err := s.workerBroker.Credential(ctx, summary.RepoOwner+"/"+summary.RepoName, "push"); err != nil {
 			return nil, httpapi.Forbidden(err.Error(), nil)
 		}
-		if err := s.workspaces.ValidateExecutionIdentity(ctx, summary.WorktreePath); err != nil {
+		if err := s.workspaces.ValidateExecutionIdentity(ctx, summary.ID, summary.WorktreePath); err != nil {
 			return nil, httpapi.Validation("identity", err.Error())
 		}
 	}

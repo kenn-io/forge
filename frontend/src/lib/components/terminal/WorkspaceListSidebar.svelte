@@ -332,7 +332,7 @@
   const grouped = $derived.by<WorkspaceGroup[]>(() => {
     const groups: WorkspaceGroup[] = [];
     for (const ws of unpinnedWorkspaces) {
-      const key = repoIdentityKey(workspaceRepoIdentity(ws));
+      const key = workspaceGroupKey(ws);
       const group = groups.find((candidate) => candidate.key === key);
       if (group) {
         group.items.push(ws);
@@ -500,7 +500,7 @@
     const key = workspaceRowKey(ws);
     if (isPinned(ws)) {
       pinnedWorkspaceKeys = pinnedWorkspaceKeys.filter((candidate) => candidate !== key);
-      const groupKey = repoIdentityKey(workspaceRepoIdentity(ws));
+      const groupKey = workspaceGroupKey(ws);
       collapsedGroups = collapsedGroups.filter((candidate) => candidate !== groupKey);
     } else {
       pinnedWorkspaceKeys = [...pinnedWorkspaceKeys, key];
@@ -600,7 +600,7 @@
     }
     const members = applyManualOrder(
       workspaces.filter((ws) =>
-        !isPinned(ws) && repoReorderGroup(repoIdentityKey(workspaceRepoIdentity(ws))) === group
+        !isPinned(ws) && repoReorderGroup(workspaceGroupKey(ws)) === group
       ),
       workspaceRowKey,
       workspaceOrderKeys,
@@ -718,10 +718,20 @@
   }
 
   function displayName(ws: Workspace): string {
+    if (!ws.platform_host && ws.item_type === "adhoc") return ws.repo_name;
     if (ws.item_type === "kata_task") {
       return ws.kata?.title?.trim() || ws.git_head_ref;
     }
     return ws.mr_title ?? ws.git_head_ref;
+  }
+
+  function workspaceActionLabel(ws: Workspace): string {
+    if (ws.project_id) return [ws.repo_name, ws.project_path, ws.git_head_ref].filter(Boolean).join(" · ");
+    return displayName(ws);
+  }
+
+  function workspaceActionFailure(ws: Workspace, message: string): string {
+    return ws.project_id ? `${workspaceActionLabel(ws)}: ${message}` : message;
   }
 
   function kataIdentityLabel(ws: Workspace): string {
@@ -1005,17 +1015,24 @@
     };
   }
 
+  function workspaceGroupKey(ws: Workspace): string {
+    return ws.project_id ? `project:${ws.fleet_host_key ?? "self"}:${ws.project_id}` : repoIdentityKey(workspaceRepoIdentity(ws));
+  }
+
   function workspaceRepoFilterIdentity(ws: Workspace): RepoFilterIdentity {
     return {
       ...(ws.repo?.provider === undefined ? {} : { provider: ws.repo.provider }),
       platformHost: ws.platform_host,
-      repoPath: ws.repo?.repo_path ?? `${ws.repo_owner}/${ws.repo_name}`,
+      repoPath: ws.repo?.repo_path ?? (ws.repo_owner ? `${ws.repo_owner}/${ws.repo_name}` : ws.repo_name),
       isGlob: false,
     };
   }
 
   function repoLabel(ws: Workspace): string {
-    return repoLabelFormatter.format(workspaceRepoIdentity(ws));
+    if (ws.project_id && ws.project_path) {
+      return `${ws.repo_name} · ${ws.project_path}`;
+    }
+    return ws.platform_host ? repoLabelFormatter.format(workspaceRepoIdentity(ws)) : ws.repo_name;
   }
 
   function workspaceProvider(ws: Workspace): string | undefined {
@@ -1066,7 +1083,7 @@
       platformHost: ws.platform_host,
       owner: ws.repo_owner,
       name: ws.repo_name,
-      repoPath: ws.repo?.repo_path ?? `${ws.repo_owner}/${ws.repo_name}`,
+      repoPath: ws.repo?.repo_path ?? (ws.repo_owner ? `${ws.repo_owner}/${ws.repo_name}` : ws.repo_name),
       number: itemNumber,
       itemType: ws.item_type === "issue" ? "issue" : "pr",
     }) ?? null;
@@ -1080,7 +1097,12 @@
 
   // Counts measured against the PR head ref (fork PRs) name no push or pull
   // target: the branch has no upstream, so branch sync would only fail.
+  function isLocalWorkspace(ws: Workspace): boolean {
+    return !ws.platform_host;
+  }
+
   function canPush(ws: Workspace): boolean {
+    if (ws.project_id && ws.fleet_host_key?.startsWith("devbox:")) return false;
     if (ws.commits_vs_pr_head === true) return false;
     const ahead = ws.commits_ahead ?? 0;
     const behind = ws.commits_behind ?? 0;
@@ -1217,7 +1239,7 @@
     runtime.runCommand(refresh.pipe(Effect.tap(() => Effect.sync(requestApplicationWorkspaceRefresh))), {
       operation: "refresh workspace status",
       safeContext: { workspaceId: ws.id, remote: Boolean(ws.fleet_host_key) },
-      onFailure: (failure) => showFlash(failureMessage(failure, "Refresh failed."), { tone: "danger" }),
+      onFailure: (failure) => showFlash(workspaceActionFailure(ws, failureMessage(failure, "Refresh failed.")), { tone: "danger" }),
     });
   }
 
@@ -1319,7 +1341,7 @@
       {
         operation: `${action} workspace branch`,
         safeContext: { workspaceId: ws.id, remote: Boolean(ws.fleet_host_key) },
-        onFailure: (failure) => showFlash(failureMessage(failure, `${label} failed.`), { tone: "danger" }),
+        onFailure: (failure) => showFlash(workspaceActionFailure(ws, failureMessage(failure, `${label} failed.`)), { tone: "danger" }),
       },
     );
   }
@@ -1357,7 +1379,7 @@
             const pulled = outcomes.filter(({ result }) => Result.isSuccess(result)).length;
             const problems = outcomes.flatMap(({ ws, result }) => {
               const problem = Result.isFailure(result) ? bulkPullProblem(result.failure) : null;
-              return problem === null ? [] : [`${displayName(ws)}: ${problem}.`];
+              return problem === null ? [] : [`${workspaceActionLabel(ws)}: ${problem}.`];
             });
             const current = outcomes.length - pulled - problems.length;
             const counts = [
@@ -1406,7 +1428,7 @@
     clearMultiSelection();
     runQuickActionOnWorkspaces(
       runtime,
-      targets.map((ws) => ({ id: ws.id, hostKey: ws.fleet_host_key ?? undefined, label: displayName(ws) })),
+      targets.map((ws) => ({ id: ws.id, hostKey: ws.fleet_host_key ?? undefined, label: workspaceActionLabel(ws) })),
       action,
     );
   }
@@ -1417,7 +1439,7 @@
   }
 
   function workspaceListMessage(verb: string, targets: Workspace[]): string {
-    const names = targets.slice(0, 3).map((ws) => `"${displayName(ws)}"`);
+    const names = targets.slice(0, 3).map((ws) => `"${workspaceActionLabel(ws)}"`);
     const more = targets.length - names.length;
     return `${verb} ${names.join(", ")}${more > 0 ? ` and ${more} more` : ""}?`;
   }
@@ -1433,7 +1455,7 @@
     claimWorkspaceActions(targets, "stop");
     stopSessionsInWorkspaces(
       runtime,
-      targets.map((ws) => ({ workspaceId: ws.id, hostKey: ws.fleet_host_key ?? undefined, label: displayName(ws), ws })),
+      targets.map((ws) => ({ workspaceId: ws.id, hostKey: ws.fleet_host_key ?? undefined, label: workspaceActionLabel(ws), ws })),
       ({ ws }) => {
         finishWorkspaceAction(ws);
         requestApplicationWorkspaceRefresh();
@@ -1460,7 +1482,7 @@
       {
         operation: "reveal workspace path",
         safeContext: { workspaceId: ws.id, remote: Boolean(ws.fleet_host_key) },
-        onFailure: (failure) => showFlash(failureMessage(failure, `${label} failed.`), { tone: "danger" }),
+        onFailure: (failure) => showFlash(workspaceActionFailure(ws, failureMessage(failure, `${label} failed.`)), { tone: "danger" }),
       },
     );
   }
@@ -1576,7 +1598,7 @@
             openDeleteWorkspaceDialog(ws, true);
             return;
           }
-          showFlash(`${displayName(ws)}: ${deleteFailureMessage(failure)}`, { tone: "danger" });
+          showFlash(`${workspaceActionLabel(ws)}: ${deleteFailureMessage(failure)}`, { tone: "danger" });
         },
       },
     );
@@ -1613,7 +1635,7 @@
           Effect.sync(() => {
             requestApplicationWorkspaceRefresh();
             const failures = outcomes.flatMap(({ ws, result }) =>
-              Result.isFailure(result) ? [`${displayName(ws)}: ${deleteFailureMessage(result.failure)}`] : [],
+              Result.isFailure(result) ? [`${workspaceActionLabel(ws)}: ${deleteFailureMessage(result.failure)}`] : [],
             );
             if (outcomes.some(({ ws, result }) => Result.isSuccess(result) && isSelectedWorkspace(ws))) {
               navigate("/workspaces");
@@ -1882,11 +1904,13 @@
     {/snippet}
 
     {#snippet workspaceRow(ws: Workspace, showRepo: boolean, reorderGroup: string | null)}
+          {@const localGrouped = !showRepo && isLocalWorkspace(ws) && ws.item_type === "adhoc"}
+          {@const rowName = localGrouped ? shortBranch(ws.git_head_ref) : ws.project_id && !ws.platform_host ? repoLabel(ws) : displayName(ws)}
           {@const adds = ws.mr_additions}
           {@const dels = ws.mr_deletions}
           {@const ahead = ws.commits_ahead ?? 0}
           {@const behind = ws.commits_behind ?? 0}
-          {@const showPush = ahead > 0 || behind > 0}
+          {@const showPush = (ahead > 0 || behind > 0) && !(isLocalWorkspace(ws) && ws.commits_vs_pr_head === true)}
           {@const agentState = agentStatePresentation(ws)}
           {@const sortTimestamp = workspaceListSortTimestamp(ws, sortMode)}
           {@const workspaceReadable = workspaceOperationAvailable(ws, "workspaceRead") && workspaceOperationAvailable(ws, "terminalAttach")}
@@ -1953,7 +1977,7 @@
                   label={workspaceStatusLabel(ws)}
                   size={6}
                 />
-                <span class="ws-name">{displayName(ws)}</span>
+                <span class="ws-name">{rowName}</span>
                 {#if showWorkspaceHostBadges}
                   <span
                     class="workspace-host-badge"
@@ -1988,10 +2012,10 @@
                 {/if}
               </div>
               <div class="ws-row-meta">
-                {#if showRepo}
+                {#if showRepo && !(isLocalWorkspace(ws) && ws.item_type === "adhoc")}
                   <span
                     class="repo-context"
-                    title={`${ws.platform_host}/${ws.repo_owner}/${ws.repo_name}`}
+                    title={ws.platform_host ? `${ws.platform_host}/${ws.repo_owner}/${ws.repo_name}` : ws.repo_name}
                   >
                     {#if showProviderIcons && workspaceProvider(ws)}
                       <ProviderIcon
@@ -2004,7 +2028,7 @@
                     <RepoPrivateIcon isPrivate={ws.repo?.private} />
                   </span>
                 {/if}
-                <span class="branch-chip" title={ws.git_head_ref}>
+                {#if !localGrouped}<span class="branch-chip" title={ws.git_head_ref}>
                   <GitBranchIcon
                     class="branch-icon"
                     size="10"
@@ -2014,7 +2038,7 @@
                   <span class="branch-name">
                     {shortBranch(ws.git_head_ref)}
                   </span>
-                </span>
+                </span>{/if}
                 {#if ws.worktree_dirty}
                   <!-- The dirty pencil follows the branch chip, not the aside
                        column: there it would either stack as a third line under
@@ -2114,9 +2138,9 @@
           </div>
           <SidebarTitlePopover
             target={rowEls[workspaceRowKey(ws)] ?? undefined}
-            title={displayName(ws)}
+            title={rowName}
             repository={repoLabel(ws)}
-            branch={shortBranch(ws.git_head_ref)}
+            branch={localGrouped ? undefined : shortBranch(ws.git_head_ref)}
             truncationSelector=".ws-name"
             details={hoverDetails}
           />
@@ -2320,7 +2344,7 @@
   open={deleteConfirmWorkspace !== null && hostVisible}
   title={deleteConfirmForce ? "Force delete workspace?" : deleteConfirmWorkspace?.status === "deletion_failed" ? "Retry workspace deletion?" : "Delete workspace?"}
   message={deleteConfirmWorkspace
-    ? `Delete workspace "${displayName(deleteConfirmWorkspace)}"?`
+    ? `Delete workspace "${workspaceActionLabel(deleteConfirmWorkspace)}"?`
     : ""}
   hint={deleteConfirmForce
     ? "This discards uncommitted changes and removes the managed worktree and runtime sessions."

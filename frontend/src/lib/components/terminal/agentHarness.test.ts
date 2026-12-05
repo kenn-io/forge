@@ -18,6 +18,10 @@ describe("harnessForAgentKey", () => {
     expect(harnessForAgentKey("codex_review")).toBe("openai");
     expect(harnessForAgentKey("Cursor Agent")).toBe("cursor");
     expect(harnessForAgentKey("cortex-code")).toBe("snowflake");
+    expect(harnessForAgentKey("factory-droid")).toBe("factory");
+    expect(harnessForAgentKey("fx")).toBe("fx");
+    expect(harnessForAgentKey("open-interpreter")).toBe("open-interpreter");
+    expect(harnessForAgentKey("muse-personal")).toBe("muse-personal");
   });
 
   it("falls back to a bare string prefix for names long enough to be unambiguous", () => {

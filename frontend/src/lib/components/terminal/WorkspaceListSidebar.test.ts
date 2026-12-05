@@ -3152,6 +3152,36 @@ describe("WorkspaceListSidebar", () => {
     });
   });
 
+  it("groups workspaces from same-named local repositories separately", async () => {
+    const local = workspaceFixture({
+      id: "one",
+      provider: "",
+      platformHost: "",
+      owner: "",
+      name: "site",
+      number: 0,
+      itemType: "adhoc",
+      branch: "feature",
+    });
+    mockGet.mockResolvedValue({
+      data: {
+        workspaces: [
+          { ...local, project_id: "work", project_path: "/work/site" },
+          { ...local, id: "two", project_id: "personal", project_path: "/personal/site" },
+        ],
+      },
+    });
+    const { container } = render(WorkspaceListSidebar, { props: { selectedId: "one" } });
+    await screen.findByText("site · /work/site");
+    expect(screen.getByText("site · /personal/site")).toBeTruthy();
+    expect(container.querySelectorAll(".ws-row")).toHaveLength(2);
+    expect(screen.getAllByText("feature")).toHaveLength(2);
+    await fireEvent.click(screen.getByTitle("Filter workspaces"));
+    await fireEvent.click(screen.getByRole("button", { name: "Created" }));
+    expect(screen.getByText("site · /work/site")).toBeTruthy();
+    expect(screen.getByText("site · /personal/site")).toBeTruthy();
+  });
+
   it("shows local workspace names without offering push", async () => {
     mockGet.mockResolvedValue({
       data: {

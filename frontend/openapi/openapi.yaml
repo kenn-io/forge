@@ -8423,6 +8423,10 @@ components:
           type: string
         mrTitle:
           type: string
+        projectID:
+          type: string
+        projectPath:
+          type: string
         repoPrivate:
           type: boolean
         repository:
@@ -13796,6 +13800,10 @@ components:
           type: string
         platform_host:
           type: string
+        project_id:
+          type: string
+        project_path:
+          type: string
         push_state:
           $ref: "#/components/schemas/PushState"
         repo:
@@ -14027,6 +14035,10 @@ components:
         mr_title:
           type: string
         platform_host:
+          type: string
+        project_id:
+          type: string
+        project_path:
           type: string
         repo:
           $ref: "#/components/schemas/WorkspaceRepositorySummary"

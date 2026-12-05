@@ -332,7 +332,7 @@
   const grouped = $derived.by<WorkspaceGroup[]>(() => {
     const groups: WorkspaceGroup[] = [];
     for (const ws of unpinnedWorkspaces) {
-      const key = repoIdentityKey(workspaceRepoIdentity(ws));
+      const key = workspaceGroupKey(ws);
       const group = groups.find((candidate) => candidate.key === key);
       if (group) {
         group.items.push(ws);
@@ -500,7 +500,7 @@
     const key = workspaceRowKey(ws);
     if (isPinned(ws)) {
       pinnedWorkspaceKeys = pinnedWorkspaceKeys.filter((candidate) => candidate !== key);
-      const groupKey = repoIdentityKey(workspaceRepoIdentity(ws));
+      const groupKey = workspaceGroupKey(ws);
       collapsedGroups = collapsedGroups.filter((candidate) => candidate !== groupKey);
     } else {
       pinnedWorkspaceKeys = [...pinnedWorkspaceKeys, key];
@@ -600,7 +600,7 @@
     }
     const members = applyManualOrder(
       workspaces.filter((ws) =>
-        !isPinned(ws) && repoReorderGroup(repoIdentityKey(workspaceRepoIdentity(ws))) === group
+        !isPinned(ws) && repoReorderGroup(workspaceGroupKey(ws)) === group
       ),
       workspaceRowKey,
       workspaceOrderKeys,
@@ -1006,6 +1006,10 @@
     };
   }
 
+  function workspaceGroupKey(ws: Workspace): string {
+    return ws.project_id ? `project:${ws.fleet_host_key ?? "self"}:${ws.project_id}` : repoIdentityKey(workspaceRepoIdentity(ws));
+  }
+
   function workspaceRepoFilterIdentity(ws: Workspace): RepoFilterIdentity {
     return {
       ...(ws.repo?.provider === undefined ? {} : { provider: ws.repo.provider }),
@@ -1016,6 +1020,9 @@
   }
 
   function repoLabel(ws: Workspace): string {
+    if (ws.project_id && ws.project_path && workspaces.some((other) => other.project_id && workspaceGroupKey(other) !== workspaceGroupKey(ws) && other.repo_name === ws.repo_name)) {
+      return `${ws.repo_name} · ${ws.project_path}`;
+    }
     return ws.platform_host ? repoLabelFormatter.format(workspaceRepoIdentity(ws)) : ws.repo_name;
   }
 
@@ -1890,7 +1897,7 @@
 
     {#snippet workspaceRow(ws: Workspace, showRepo: boolean, reorderGroup: string | null)}
           {@const localGrouped = !showRepo && isLocalWorkspace(ws) && ws.item_type === "adhoc"}
-          {@const rowName = localGrouped ? shortBranch(ws.git_head_ref) : displayName(ws)}
+          {@const rowName = localGrouped ? shortBranch(ws.git_head_ref) : ws.project_id && !ws.platform_host ? repoLabel(ws) : displayName(ws)}
           {@const adds = ws.mr_additions}
           {@const dels = ws.mr_deletions}
           {@const ahead = ws.commits_ahead ?? 0}

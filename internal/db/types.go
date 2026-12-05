@@ -1677,6 +1677,7 @@ type UnpreparedWorkspace struct {
 // WorkspaceSummary extends Workspace with joined source-item metadata.
 type WorkspaceSummary struct {
 	Workspace
+	ProjectPath string
 	RepoID      int64
 	RepoKey     platform.RepositoryKey
 	RepoPrivate *bool

@@ -92,6 +92,7 @@
   type RepoOption = {
     key: string;
     projectId?: string;
+    localPath?: string;
     provider: string;
     platformHost: string;
     repositoryKey: RepositoryKey | undefined;
@@ -269,7 +270,7 @@
           repos = [
             ...catalogRows.map(repoOption),
             ...projectRows.filter((project) => !project.is_stale).map((project) => ({
-              key: `project:${project.id}`, projectId: project.id, provider: "", platformHost: "This computer",
+              key: `project:${project.id}`, projectId: project.id, localPath: project.local_path, provider: "", platformHost: "This computer",
               repositoryKey: undefined, owner: "", name: project.display_name, label: project.display_name,
             })),
           ];
@@ -386,7 +387,11 @@
   }
 
   const repoRows = $derived<TypeaheadOption[]>(
-    repos.map((repo) => ({ name: repo.key, label: repo.label, displayLabel: repo.projectId ? `${repo.label} · This computer` : repo.label, meta: repo.platformHost })),
+    repos.map((repo) => {
+      const duplicate = repo.projectId && repos.some((other) => other.projectId && other.projectId !== repo.projectId && other.name === repo.name);
+      const label = duplicate ? `${repo.label} · ${repo.localPath}` : repo.label;
+      return { name: repo.key, label, displayLabel: repo.projectId ? `${label} · This computer` : label, meta: repo.platformHost };
+    }),
   );
 
   const selected = $derived(repos.find((repo) => repo.key === selectedKey) ?? null);
@@ -763,7 +768,6 @@
           value={selectedKey}
           fallbackLabel={repoFallbackLabel}
           placeholder="Filter repositories"
-          placement="top"
           title="Repository"
           emptyLabel="No repositories match"
           loading={reposLoading}
@@ -967,6 +971,18 @@
   .repo-field {
     --typeahead-min-width: 0;
     --typeahead-max-width: 100%;
+  }
+
+  .repo-field :global(.kit-typeahead__panel) {
+    position: static !important;
+    width: 100% !important;
+    max-height: min(160px, 30vh);
+    margin-top: 4px;
+  }
+
+  .repo-field :global(.kit-typeahead__input--over-trigger) {
+    height: var(--typeahead-control-height, 26px);
+    bottom: auto;
   }
 
   .field-label {

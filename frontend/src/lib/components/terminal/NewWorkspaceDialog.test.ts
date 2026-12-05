@@ -246,6 +246,44 @@ describe("NewWorkspaceDialog", () => {
     );
   });
 
+  it("distinguishes local repositories with the same name", async () => {
+    mockGet.mockImplementation((path: string) =>
+      Promise.resolve({
+        data:
+          path === "/projects"
+            ? {
+                projects: [
+                  { id: "work", display_name: "site", local_path: "/work/site", created_at: "", updated_at: "" },
+                  {
+                    id: "personal",
+                    display_name: "site",
+                    local_path: "/personal/site",
+                    created_at: "",
+                    updated_at: "",
+                  },
+                ],
+              }
+            : path === "/repos"
+              ? []
+              : { hosts: [] },
+      }),
+    );
+    await renderDialog();
+    await waitFor(() => expect(repoPicker().textContent).toContain("site"));
+    await fireEvent.click(repoPicker());
+    expect(screen.getByRole("option", { name: /site.*\/work\/site/ })).toBeTruthy();
+    expect(screen.getByRole("option", { name: /site.*\/personal\/site/ })).toBeTruthy();
+    await fireEvent.mouseDown(screen.getByRole("option", { name: /site.*\/personal\/site/ }));
+    expect(repoPicker().textContent).toContain("/personal/site");
+    await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
+    await waitFor(() =>
+      expect(mockPost).toHaveBeenCalledWith(
+        "/projects/{project_id}/workspaces",
+        expect.objectContaining({ params: { path: { project_id: "personal" } } }),
+      ),
+    );
+  });
+
   it("restores a remembered project after loading a cached catalog", async () => {
     mockGet.mockImplementation((path: string) => {
       if (path === "/projects") return Promise.resolve({ data: { projects: [] } });

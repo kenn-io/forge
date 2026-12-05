@@ -196,6 +196,8 @@ type RawSession struct {
 // are populated by the hub after aggregate construction.
 type RawWorkspace struct {
 	HostKey               string             `json:"hostKey,omitempty"`
+	ProjectID             string             `json:"projectID,omitempty"`
+	ProjectPath           string             `json:"projectPath,omitempty"`
 	ID                    string             `json:"id"`
 	Repository            RepositoryIdentity `json:"repository"`
 	RepoPrivate           *bool              `json:"repoPrivate,omitempty"`
@@ -501,6 +503,8 @@ type WorkspaceKataSummary struct {
 // attribution is omitted for the observer's own local workspaces.
 type WorkspaceSummary struct {
 	ID                  string                     `json:"id"`
+	ProjectID           string                     `json:"project_id,omitempty"`
+	ProjectPath         string                     `json:"project_path,omitempty"`
 	Repo                WorkspaceRepositorySummary `json:"repo"`
 	PlatformHost        string                     `json:"platform_host"`
 	RepoOwner           string                     `json:"repo_owner"`

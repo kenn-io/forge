@@ -39,6 +39,8 @@ export interface RawWorkspace {
   mrReviewDecision?: string;
   mrState?: string;
   mrTitle?: string;
+  projectID?: string;
+  projectPath?: string;
   repoPrivate?: boolean;
   repository: RepositoryIdentity;
   sessionBackend?: string;

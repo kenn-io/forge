@@ -172,6 +172,7 @@ func TestFilesystemRepositories(t *testing.T) {
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	var body struct {
+		HomeDir      string `json:"home_dir"`
 		Repositories []struct {
 			Name      string `json:"name"`
 			LocalPath string `json:"local_path"`
@@ -179,6 +180,7 @@ func TestFilesystemRepositories(t *testing.T) {
 		} `json:"repositories"`
 	}
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+	assert.Equal(t, home, body.HomeDir)
 	expected := map[string]struct {
 		path  string
 		added bool

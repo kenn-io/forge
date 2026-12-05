@@ -141,7 +141,7 @@ for (const recovery of [false, true])
       await page.getByRole("checkbox", { name: /alpha/ }).check();
       if (recovery) {
         const github = page.getByRole("listitem").filter({ has: page.getByText("GitHub", { exact: true }) });
-        await github.getByRole("button", { name: "Connect" }).click();
+        await github.getByRole("button", { name: "Sign in with GitHub" }).click();
         await github.getByRole("button", { name: "Check again" }).click();
         await expect(page.getByRole("heading", { name: "Choose the repositories you maintain" })).toBeVisible();
       } else {

@@ -20,6 +20,7 @@ export class LocalRepositories {
   busy = $state(false);
   error = $state<string | null>(null);
   draft = $state("");
+  homeDir = $state("");
 
   scan() {
     return listLocalRepositories().pipe(
@@ -27,7 +28,8 @@ export class LocalRepositories {
         onFailure: (failure) => {
           this.error = projectIntakeFailureMessage(failure);
         },
-        onSuccess: ({ repositories }) => {
+        onSuccess: ({ repositories, home_dir }) => {
+          this.homeDir = home_dir;
           for (const repo of repositories) {
             const existing = this.rows.find((row) => row.path === repo.local_path);
             if (existing) {
@@ -36,7 +38,7 @@ export class LocalRepositories {
                 existing.checked = true;
               }
             } else {
-              this.rows.push({ path: repo.local_path, name: repo.name, checked: repo.added, added: repo.added });
+              this.rows.push({ path: repo.local_path, name: repo.name, checked: true, added: repo.added });
             }
           }
         },

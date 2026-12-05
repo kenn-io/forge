@@ -1964,6 +1964,7 @@
   });
 
   function displayName(ws: Workspace): string {
+    if (!ws.platform_host && ws.item_type === "adhoc") return ws.repo_name;
     return ws.mr_title ?? ws.git_head_ref;
   }
 

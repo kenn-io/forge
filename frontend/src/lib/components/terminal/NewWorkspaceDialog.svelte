@@ -386,7 +386,7 @@
   }
 
   const repoRows = $derived<TypeaheadOption[]>(
-    repos.map((repo) => ({ name: repo.key, label: repo.label, meta: repo.platformHost })),
+    repos.map((repo) => ({ name: repo.key, label: repo.label, displayLabel: repo.projectId ? `${repo.label} · This computer` : repo.label, meta: repo.platformHost })),
   );
 
   const selected = $derived(repos.find((repo) => repo.key === selectedKey) ?? null);
@@ -761,6 +761,7 @@
           value={selectedKey}
           fallbackLabel={repoFallbackLabel}
           placeholder="Filter repositories"
+          placement="top"
           title="Repository"
           emptyLabel="No repositories match"
           loading={reposLoading}

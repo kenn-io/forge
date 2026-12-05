@@ -6939,6 +6939,29 @@ describe("WorkspaceTerminalView", () => {
     await waitFor(() => expect(workspaceControlsBusy()).toBe(false));
   });
 
+  it("names a local workspace after its project in the header", async () => {
+    const originalFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: Request | URL | string, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      if (new URL(request.url).pathname === "/api/v1/workspaces/ws-1") {
+        return Response.json({
+          ...workspaceResponse,
+          platform_host: "",
+          repo_owner: "",
+          repo_name: "example",
+          item_type: "adhoc",
+          item_number: 0,
+          git_head_ref: "kenn-forge/work-1234",
+          repo: { provider: "", platform_host: "", owner: "", name: "example", repo_path: "example" },
+        });
+      }
+      return originalFetch(input, init);
+    });
+    const { container } = render(WorkspaceTerminalView, { props: { workspaceId: "ws-1" } });
+    await waitFor(() => expect(container.querySelector(".header-name")?.textContent?.trim()).toBe("example"));
+    expect(container.querySelector(".header-branch")?.textContent?.trim()).toBe("kenn-forge/work-1234");
+  });
+
   it.each([false, true])("keeps workspace controls in the title row (split: %s)", async (split) => {
     if (split) {
       mocks.getWorkspaceRuntime.mockResolvedValue(runtimeWithTwoWorkflowSessions());

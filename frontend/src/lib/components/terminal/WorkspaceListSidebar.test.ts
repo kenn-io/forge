@@ -3162,6 +3162,8 @@ describe("WorkspaceListSidebar", () => {
               owner: "",
               name: "example",
               number: 0,
+              itemType: "adhoc",
+              branch: "kenn-forge/work-1234",
               title: "Local workspace",
             }),
             branch_upstream_missing: true,
@@ -3171,8 +3173,8 @@ describe("WorkspaceListSidebar", () => {
       },
     });
     const { container } = render(WorkspaceListSidebar, { props: { selectedId: "local" } });
-    await screen.findByText("Local workspace");
-    expect(screen.getByText("example")).toBeTruthy();
+    await screen.findByText("kenn-forge/work-1234");
+    expect(screen.getAllByText("example")).toHaveLength(2);
     expect(container.querySelector(".push-state")).toBeNull();
     await fireEvent.contextMenu(container.querySelector(".ws-row")!);
     expect(screen.queryByRole("menuitem", { name: /Push branch/ })).toBeNull();

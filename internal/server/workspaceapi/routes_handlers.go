@@ -3013,6 +3013,10 @@ func (s *Handler) forgetRecordedRuntimeSessionIfExited(
 	}
 	if forgotten {
 		s.runtime.ForgetAgentExit(session.TmuxSession)
+		// The caller may not know the Rex terminal, so take it from the exit.
+		if exited, ok := s.runtime.ExitedSession(session.Key); ok && exited.CreatedAt.Equal(session.CreatedAt) {
+			closeExitedRexTerminal(ctx, exited)
+		}
 	}
 	s.invalidateWorkspaceEnrichment(session.WorkspaceID)
 }

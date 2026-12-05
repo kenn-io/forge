@@ -3,18 +3,46 @@ package localruntime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 )
 
-// AgentExit is how a tmux-backed agent's pane process ended.
+// AgentExit is how an agent's process ended, from its tmux pane wrapper's
+// record or from the terminal Rex kept for it.
 type AgentExit struct {
-	// Recorded reports that the pane wrapper outlived the agent and saved its
-	// status. A started agent without a record had its wrapper killed too.
+	// Recorded reports that the agent left an exit status. In tmux, a started
+	// agent without one had its wrapper killed too. In Rex, a signal ended it.
 	Recorded bool
 	Status   int
+}
+
+// AgentEndedError reports that a stored agent's program ended while Forge was
+// not attached to it, and how. It is an ErrSessionNotFound. Rex keeps the
+// ended terminal as the record of that exit; Close discards it once the caller
+// no longer needs it.
+type AgentEndedError struct {
+	SessionKey string
+	Exit       AgentExit
+
+	rexEndpoint, rexSessionID, rexBlockID string
+}
+
+func (e *AgentEndedError) Error() string {
+	return fmt.Sprintf("%v: the program of %q ended while unwatched", ErrSessionNotFound, e.SessionKey)
+}
+
+func (e *AgentEndedError) Unwrap() error { return ErrSessionNotFound }
+
+// Close ends the terminal that kept the exit. Call it only after the exit is
+// acted on: a closed terminal no longer tells a finished agent from a lost one.
+func (e *AgentEndedError) Close(ctx context.Context) error {
+	if e.rexBlockID == "" {
+		return nil
+	}
+	return CloseRexBlock(ctx, e.rexEndpoint, e.rexSessionID, e.rexBlockID)
 }
 
 // Killed reports whether the agent was ended by a signal rather than

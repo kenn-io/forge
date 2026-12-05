@@ -263,6 +263,32 @@ function normalizedAgents(agents: Agent[]): Agent[] {
   }));
 }
 
+// The server leaves an empty Rex socket out of its answer and returns a socket
+// path as a unix:// URL. A request that names no multiplexer keeps the host's
+// multiplexer and socket.
+function terminalMatchesRequest(
+  saved: SettingsSnapshot["terminal"],
+  request: NonNullable<UpdateSettingsRequest["terminal"]>,
+): boolean {
+  const { backend: savedBackend, rex_endpoint: savedSocket, ...savedDisplay } = saved;
+  const { backend, rex_endpoint: socket, ...display } = request;
+  return (
+    sameValue(savedDisplay, display) &&
+    (backend === undefined || (savedBackend === backend && rexSocketPath(savedSocket) === rexSocketPath(socket)))
+  );
+}
+
+function rexSocketPath(endpoint: string | undefined): string {
+  const trimmed = (endpoint ?? "").trim();
+  if (!trimmed.startsWith("unix://")) return trimmed;
+  const path = trimmed.slice("unix://".length);
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
+}
+
 function settingsMatchRequest(settings: SettingsSnapshot, request: UpdateSettingsRequest): boolean {
   return (
     (request.acp === undefined ||
@@ -294,7 +320,7 @@ function settingsMatchRequest(settings: SettingsSnapshot, request: UpdateSetting
           ? settings.activity.default_branch_retention_days === value
           : settings.sync[key as keyof typeof settings.sync] === value,
       )) &&
-    (request.terminal === undefined || sameValue(settings.terminal, request.terminal)) &&
+    (request.terminal === undefined || terminalMatchesRequest(settings.terminal, request.terminal)) &&
     (request.workspaces === undefined ||
       Object.entries(request.workspaces).every(
         ([key, value]) => settings.workspaces[key as keyof typeof settings.workspaces] === value,

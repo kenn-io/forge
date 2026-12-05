@@ -691,11 +691,11 @@ question all assumptions
 """
 ```
 
-`agent` references a workspace agent key, and labels must be unique regardless
-of case. Prompts can contain printable text and line breaks up to 64 KiB,
-matching the rules for a terminal agent's first message. If a quick action's
-agent is missing or unavailable, the action stays visible but disabled until
-you fix the agent.
+`agent` references a workspace agent key, and each label and agent pair must be
+unique regardless of case. Prompts can contain printable text and line breaks up
+to 64 KiB, matching the rules for a terminal agent's first message. If a quick
+action's agent is missing or unavailable, the action stays visible but disabled
+until you fix the agent.
 
 For an ACP chat agent with `protocol = "acp"`, a quick action can also pick the
 chat's model, mode, effort, or any other option the agent offers. Under

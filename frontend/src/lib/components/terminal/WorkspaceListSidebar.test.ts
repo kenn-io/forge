@@ -3711,6 +3711,40 @@ describe("WorkspaceListSidebar", () => {
     );
   });
 
+  it("lists same-label quick actions by agent and runs the selected one", async () => {
+    quickActions = [
+      { label: "triage-pr", agent: "helper", prompt: "/triage-pr helper" },
+      { label: "triage-pr", agent: "other", prompt: "/triage-pr other" },
+    ];
+    mockGet.mockResolvedValue({ data: { workspaces: sortFixtures() } });
+    mockPost.mockResolvedValue({
+      data: {
+        session: { key: "runtime-1", target_key: "helper" },
+        initial_message: { state: "delivered", target_key: "helper", message_bytes: 17 },
+      },
+    });
+    render(WorkspaceListSidebar, { props: { selectedId: "ws-new" } });
+    const row = (await screen.findByText("Most recently active")).closest<HTMLElement>(".ws-row")!;
+
+    await fireEvent.contextMenu(row);
+    const items = screen.getAllByRole("menuitem", { name: /^triage-pr/ });
+    expect(items.map((item) => item.textContent?.replace(/\s+/g, " ").trim())).toEqual([
+      "triage-pr Helper",
+      'triage-pr Agent "other" is not configured',
+    ]);
+    expect(items[1]?.getAttribute("aria-disabled")).toBe("true");
+    await fireEvent.click(items[0]!);
+    await waitFor(() =>
+      expect(mockPost).toHaveBeenCalledWith(
+        "/workspaces/{id}/runtime/agent-handoffs",
+        expect.objectContaining({
+          params: { path: { id: "ws-mid" } },
+          body: { target_key: "helper", message: "/triage-pr helper" },
+        }),
+      ),
+    );
+  });
+
   it("runs a quick action on another fleet member whose agent this machine lacks", async () => {
     quickActions = [{ label: "Triage", agent: "remote-only", prompt: "Triage this change" }];
     const [local] = sortFixtures();

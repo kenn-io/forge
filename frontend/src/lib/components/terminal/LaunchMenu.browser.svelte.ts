@@ -56,13 +56,13 @@ it.runIf(canHover)("shows a row's send button only while that row is hovered or 
   // resting state.
   expect([opacity("Send review to Helper"), opacity("Send triage to Helper")]).toEqual(["0", "0"]);
 
-  await userEvent.hover(page.getByRole("button", { name: "review", exact: true }));
+  await userEvent.hover(page.getByRole("button", { name: "review Codex", exact: true }));
   await expect.poll(() => [opacity("Send review to Helper"), opacity("Send triage to Helper")]).toEqual(["1", "0"]);
 
   await userEvent.hover(page.getByRole("button", { name: "Quick actions" }));
   await expect.poll(() => opacity("Send review to Helper")).toBe("0");
 
-  page.getByRole("button", { name: "review", exact: true }).element().focus();
+  page.getByRole("button", { name: "review Codex", exact: true }).element().focus();
   await userEvent.tab();
   expect(document.activeElement?.getAttribute("aria-label")).toBe("Send review to Helper");
   await expect.poll(() => [opacity("Send review to Helper"), opacity("Send triage to Helper")]).toEqual(["1", "0"]);

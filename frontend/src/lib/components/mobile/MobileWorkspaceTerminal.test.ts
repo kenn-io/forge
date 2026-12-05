@@ -1254,5 +1254,59 @@ describe("MobileWorkspaceTerminal", () => {
         ),
       );
     });
+
+    it("lists same-label quick actions separately by agent on the base shell", async () => {
+      mocks.quickActions = [
+        { label: "triage-pr", agent: "claude-acp", prompt: "/triage-pr claude" },
+        { label: "triage-pr", agent: "antigravity-acp", prompt: "/triage-pr agy" },
+      ];
+      mocks.runtimeClient.getWorkspaceRuntime.mockResolvedValue({
+        ...runtime,
+        launch_targets: [
+          ...runtime.launch_targets,
+          {
+            key: "claude-acp",
+            label: "Claude (ACP)",
+            kind: "acp",
+            source: "builtin",
+            command: ["claude"],
+            available: true,
+          },
+          {
+            key: "antigravity-acp",
+            label: "Antigravity (ACP)",
+            kind: "acp",
+            source: "builtin",
+            command: ["agy"],
+            available: true,
+          },
+        ],
+      });
+      mocks.runtimeClient.launchWorkspaceAgentHandoff.mockResolvedValue({
+        session: acpSession,
+        initial_message: { state: "delivered", target_key: "claude-acp", message_bytes: 17 },
+      });
+      render(MobileWorkspaceTerminal, { props });
+
+      await fireEvent.click(await screen.findByRole("button", { name: "Terminal options" }));
+      await fireEvent.click(
+        within(await screen.findByRole("dialog", { name: "Terminal options" })).getByRole("button", {
+          name: /Quick actions/,
+        }),
+      );
+      const sheet = within(await screen.findByRole("dialog", { name: "Quick actions" }));
+      expect(
+        sheet.getAllByRole("button", { name: /^triage-pr/ }).map((button) => button.getAttribute("aria-label")),
+      ).toEqual(["triage-pr Antigravity (ACP)", "triage-pr Claude (ACP)"]);
+
+      await fireEvent.click(sheet.getByRole("button", { name: "triage-pr Claude (ACP)" }));
+      await waitFor(() =>
+        expect(mocks.runtimeClient.launchWorkspaceAgentHandoff).toHaveBeenCalledExactlyOnceWith(
+          { id: "ws-a" },
+          { target_key: "claude-acp", message: "/triage-pr claude" },
+          expect.anything(),
+        ),
+      );
+    });
   });
 });

@@ -410,4 +410,80 @@ describe("ItemActionsMenu quick actions with a default machine", () => {
     renderWithDefault(withoutWorkspace(pullOnGitHub), "self");
     await waitFor(() => expect(reviewDisabled()).toBe(true));
   });
+
+  it("keeps per-agent eligibility separate when quick actions share a label", async () => {
+    createFleetWorkspace.mockReset().mockResolvedValue({ id: "ws-remote", status: "ready" });
+    launchFleetWorkspaceAgentHandoff.mockReset().mockResolvedValue({ initial_message: { state: "delivered" } });
+    launchWorkspaceAgentHandoff.mockReset().mockResolvedValue({ initial_message: { state: "delivered" } });
+    getSnapshot.mockReset().mockResolvedValue({
+      hosts: [
+        {
+          configKey: node,
+          kind: "remote",
+          name: "build-b",
+          operationAvailability: { workspaceWrite: { available: true } },
+        },
+      ],
+    });
+    const settings = createSettingsStore();
+    settings.setLaunchTargets([
+      {
+        key: "claude-acp",
+        label: "Claude (ACP)",
+        kind: "acp",
+        source: "builtin",
+        command: ["claude"],
+        available: true,
+        disabled_reason: "",
+      },
+    ]);
+    settings.setQuickActions([
+      { label: "triage-pr", agent: "claude-acp", prompt: "/triage-pr claude" },
+      { label: "triage-pr", agent: "antigravity-acp", prompt: "/triage-pr agy" },
+    ]);
+    settings.setWorkspaceSettings({ ...settings.getWorkspaceSettings(), default_execution_target: node });
+
+    const localPull = { ...pullOnGitHub, workspace: { id: "ws-local", status: "ready" } };
+    const remotePull = withoutWorkspace(pullOnMirror);
+    render(ItemActionsMenu, {
+      props: {
+        client: makeGeneratedClient({
+          FleetService: { getSnapshot, createFleetWorkspace, launchFleetWorkspaceAgentHandoff },
+          WorkspacesService: { launchWorkspaceAgentHandoff },
+        }),
+        settings,
+        anchor: { x: 10, y: 10 },
+        returnFocus: undefined,
+        targets: [
+          { kind: "pull" as const, item: localPull },
+          { kind: "pull" as const, item: remotePull },
+        ],
+        selectionActive: false,
+        onClearSelection: () => {},
+        onChanged: () => {},
+      },
+    });
+
+    await waitFor(() => expect(getSnapshot).toHaveBeenCalled());
+    await waitFor(() => {
+      const items = screen.getAllByRole("menuitem", { name: /^triage-pr/ });
+      expect(items).toHaveLength(2);
+      expect(items[0]?.getAttribute("aria-disabled")).not.toBe("true");
+    });
+
+    const [antigravityItem, claudeItem] = screen.getAllByRole("menuitem", { name: /^triage-pr/ });
+    expect(antigravityItem?.textContent).toContain("triage-pr on 1 of 2");
+    expect(antigravityItem?.textContent).toContain("antigravity-acp");
+    expect(claudeItem?.textContent).toContain("triage-pr on 2 PRs");
+    expect(claudeItem?.textContent).toContain("Claude (ACP)");
+
+    await fireEvent.click(antigravityItem!);
+    await waitFor(() => expect(launchFleetWorkspaceAgentHandoff).toHaveBeenCalledOnce());
+    expect(launchFleetWorkspaceAgentHandoff).toHaveBeenCalledWith(
+      { hostKey: node, id: "ws-remote" },
+      { target_key: "antigravity-acp", message: "/triage-pr agy" },
+      expect.anything(),
+    );
+    expect(launchWorkspaceAgentHandoff).not.toHaveBeenCalled();
+  });
 });

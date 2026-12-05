@@ -1037,6 +1037,15 @@ func (c *Client) resolveOrCreateProject(
 	return c.createProject(ctx, session, title, req.WorktreePath)
 }
 
+// t3SSHHostAliases are the SSH hosts T3 Code v0.1.13 keys under their
+// forge's web host: GitLab's SSH over port 443 and Bitbucket Cloud's SSH
+// hosts.
+var t3SSHHostAliases = map[string]string{
+	"altssh.gitlab.com":    "gitlab.com",
+	"ssh.bitbucket.org":    "bitbucket.org",
+	"altssh.bitbucket.org": "bitbucket.org",
+}
+
 // identityMatches reports whether a project's repository identity names
 // targetRemote, and whether it names any repository at all. Forge uses
 // T3 Code's own identity: its canonical key, which has no port and resolves
@@ -1067,10 +1076,8 @@ func identityMatches(proj *t3Project, targetRemote string) (match, known bool) {
 	}
 	if key := normalizeGitRemote(key); strings.Contains(key, "/") {
 		host, path := splitRemote(targetRemote)
-		// GitLab's SSH over port 443 uses altssh.gitlab.com, which T3 Code
-		// keys as gitlab.com.
-		if host == "altssh.gitlab.com" {
-			host = "gitlab.com"
+		if alias, ok := t3SSHHostAliases[host]; ok {
+			host = alias
 		}
 		return host != "" && key == host+"/"+path, true
 	}

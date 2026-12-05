@@ -527,6 +527,9 @@ func TestLaunchMatchesProjectByT3RepositoryIdentity(t *testing.T) {
 		"GitLab's SSH over port 443": {
 			"ssh://git@altssh.gitlab.com:443/group/project.git", identity("gitlab.com/group/project", "https://gitlab.com/group/project.git"), true,
 		},
+		"Bitbucket Cloud's SSH host": {
+			"git@altssh.bitbucket.org:acme/widgets.git", identity("bitbucket.org/acme/widgets", "https://bitbucket.org/acme/widgets.git"), true,
+		},
 		"bracketed IPv6 key": {
 			"ssh://git@[fd00::1]:2222/acme/widgets.git", identity("[fd00::1]/acme/widgets", "ssh://git@[fd00::1]:2222/acme/widgets.git"), true,
 		},

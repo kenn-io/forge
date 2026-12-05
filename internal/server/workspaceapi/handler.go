@@ -18,12 +18,14 @@ import (
 	"go.kenn.io/forge/internal/providerplane"
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/systemclipboard"
+	"go.kenn.io/forge/internal/t3code"
 	"go.kenn.io/forge/internal/terminal"
 	"go.kenn.io/forge/internal/terminalpaste"
 	"go.kenn.io/forge/internal/workspace"
 	"go.kenn.io/forge/internal/workspace/localruntime"
 	"go.kenn.io/forge/platform"
 	"go.kenn.io/kwt/worktree"
+	"golang.org/x/sync/singleflight"
 )
 
 // Event is the workspace domain's event-hub-neutral broadcast payload.
@@ -90,6 +92,7 @@ type Deps struct {
 	Config              ConfigSnapshot
 	Workspaces          *workspace.Manager
 	Runtime             *localruntime.Manager
+	T3Code              *t3code.Client
 	TerminalClipboard   systemclipboard.Writer
 	TerminalPasteImages *terminalpaste.Store
 	AgentActivity       *agentactivity.Store
@@ -131,6 +134,7 @@ type Handler struct {
 	config              ConfigSnapshot
 	workspaces          *workspace.Manager
 	runtime             *localruntime.Manager
+	t3Code              *t3code.Client
 	terminal            *terminal.Handler
 	clipboard           systemclipboard.Writer
 	pasteImages         *terminalpaste.Store
@@ -195,6 +199,8 @@ type Handler struct {
 	// resumes, and explicit stops, so slow work in one workspace never holds
 	// up another's.
 	workspaceRuntimeLocks httpapi.KeyedLocks
+	// t3Launches joins overlapping identical T3 Code launches into one thread.
+	t3Launches singleflight.Group
 	// runtimeRecoveryPassMu serializes recovery passes with each other. It
 	// guards runtimeRecoveryCursor and keeps the base-terminal bookkeeping a
 	// pass reads and rewrites around its I/O from interleaving.
@@ -264,6 +270,7 @@ func New(deps Deps) *Handler {
 		config:                         cloneConfigSnapshot(deps.Config),
 		workspaces:                     deps.Workspaces,
 		runtime:                        deps.Runtime,
+		t3Code:                         deps.T3Code,
 		clipboard:                      deps.TerminalClipboard,
 		pasteImages:                    deps.TerminalPasteImages,
 		agentActivity:                  deps.AgentActivity,

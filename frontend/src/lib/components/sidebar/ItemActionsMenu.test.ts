@@ -310,7 +310,11 @@ describe("ItemActionsMenu quick actions with a default machine", () => {
     resetWorkspaceCreatePendingForTest();
   });
 
-  function renderWithDefault(items: PullRequest | PullRequest[], hostKind: "self" | "remote") {
+  function renderWithDefault(
+    items: PullRequest | PullRequest[],
+    hostKind: "self" | "remote",
+    configure?: (settings: ReturnType<typeof createSettingsStore>) => void,
+  ) {
     getSnapshot.mockReset().mockResolvedValue({
       hosts: [
         {
@@ -326,6 +330,7 @@ describe("ItemActionsMenu quick actions with a default machine", () => {
     settings.setLaunchTargets([]);
     settings.setQuickActions([{ label: "Review", agent: "helper", prompt: "Review this change" }]);
     settings.setWorkspaceSettings({ ...settings.getWorkspaceSettings(), default_execution_target: node });
+    configure?.(settings);
     return render(ItemActionsMenu, {
       props: {
         client: makeGeneratedClient({
@@ -404,6 +409,44 @@ describe("ItemActionsMenu quick actions with a default machine", () => {
     expect(launchFleetWorkspaceAgentHandoff.mock.calls[0]?.[0]).toEqual({ hostKey: node, id: "ws-remote" });
     expect(createFleetWorkspace).not.toHaveBeenCalled();
     expect(launchWorkspaceAgentHandoff).not.toHaveBeenCalled();
+  });
+
+  describe("with a T3 Code quick action", () => {
+    const withT3Code = (settings: ReturnType<typeof createSettingsStore>) => {
+      settings.setLaunchTargets([
+        { key: "t3code", label: "T3 Code", kind: "t3code", source: "builtin", available: true },
+      ]);
+      settings.setQuickActions([{ label: "Chat", agent: "t3code", prompt: "Summarize this change" }]);
+    };
+    const chat = () => screen.getByRole("menuitem", { name: /^Chat/ });
+
+    it("leaves an item whose workspace would go to another machine to that machine", async () => {
+      // This machine's T3 Code is down, but the other machine checks its own
+      // agents and refuses T3 Code itself.
+      renderWithDefault(withoutWorkspace(pullOnGitHub), "remote", (settings) => {
+        settings.setLaunchTargets([
+          {
+            key: "t3code",
+            label: "T3 Code",
+            kind: "t3code",
+            source: "builtin",
+            available: false,
+            disabled_reason: "T3 Code server is not running",
+          },
+        ]);
+        settings.setQuickActions([{ label: "Chat", agent: "t3code", prompt: "Summarize this change" }]);
+      });
+      await waitFor(() => expect(getSnapshot).toHaveBeenCalled());
+      await waitFor(() => expect(chat().getAttribute("aria-disabled")).not.toBe("true"));
+      expect(chat().textContent).not.toContain("server is not running");
+    });
+
+    it("offers it when the default names this machine", async () => {
+      renderWithDefault(withoutWorkspace(pullOnGitHub), "self", withT3Code);
+      await waitFor(() => expect(getSnapshot).toHaveBeenCalled());
+      await waitFor(() => expect(chat().getAttribute("aria-disabled")).not.toBe("true"));
+      expect(chat().textContent).toContain("T3 Code");
+    });
   });
 
   it("checks this machine's agents when the default names this machine", async () => {

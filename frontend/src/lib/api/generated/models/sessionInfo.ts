@@ -13,6 +13,8 @@ export interface SessionInfo {
   kind: string;
   label: string;
   status: string;
+  t3code_environment_id?: string;
+  t3code_thread_id?: string;
   target_key: string;
   workspace_id: string;
 }

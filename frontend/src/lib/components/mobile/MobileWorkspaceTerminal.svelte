@@ -233,16 +233,16 @@
     ];
   }
 
-  const selectedChat = $derived(selectedSession?.runtimeSession?.kind === "acp");
+  const selectedChat = $derived(selectedSession?.runtimeSession?.kind === "acp" || selectedSession?.runtimeSession?.kind === "t3code");
   // Shells never take quick-action prompts as input; an ACP chat (even parked,
-  // since its first message starts its agent) or a running terminal agent does.
+  // since its first message starts its agent) or a running terminal/T3 Code agent does.
   const quickActionTargetSession = $derived.by((): RuntimeSession | null => {
     const session = selectedSession?.runtimeSession;
     if (!session) return null;
     if (session.kind === "acp") {
       return session.status === "running" || session.status === "parked" ? session : null;
     }
-    if (session.kind === "agent" && session.status === "running" && supportsHandoff) {
+    if ((session.kind === "agent" || session.kind === "t3code") && session.status === "running" && supportsHandoff) {
       return session;
     }
     return null;
@@ -291,6 +291,8 @@
         label: session.label,
         cursorWheelInput: session.cursorWheelInput,
         reconnectOnExit: session.runtimeSession === null,
+        t3codeEnvironmentId: session.runtimeSession?.t3code_environment_id,
+        t3codeThreadId: session.runtimeSession?.t3code_thread_id,
       });
     }
     for (const key of ownedHostKeys) {
@@ -380,7 +382,7 @@
       return;
     }
     const launchTarget = next.launch_targets.find((candidate) => candidate.key === pending.targetKey);
-    if (!launchTarget || (launchTarget.kind !== "agent" && launchTarget.kind !== "acp") || !launchTarget.available) {
+    if (!launchTarget || (launchTarget.kind !== "agent" && launchTarget.kind !== "acp" && launchTarget.kind !== "t3code") || !launchTarget.available) {
       if (discardWorkspaceLaunch(workspaceId, hostKey) !== null) {
         showFlash(`Agent "${pending.targetKey}" could not launch: ${launchTarget?.disabled_reason ?? "not available"}`, { tone: "danger" });
         reportWorkspaceOpenError(appRuntime);

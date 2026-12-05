@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/forge/internal/server/authapi"
 	"go.kenn.io/forge/internal/server/roborevapi"
 	"go.kenn.io/forge/internal/server/routepolicy"
+	"go.kenn.io/forge/internal/server/t3codeapi"
 	"go.kenn.io/forge/internal/server/workspaceapi"
 )
 
@@ -108,6 +109,11 @@ func NewTransportInventory() (routepolicy.TransportInventory, error) {
 		mux, "/api", roborevapi.RoborevProxyAPIConfig(), recorder, "",
 	)
 	s.roborevapi.RegisterRoborevProxyAPI(roborevAPI)
+
+	t3codeAPI := routepolicy.NewRecordingAPI(
+		mux, "/api", t3codeapi.ProxyAPIConfig(), recorder, "",
+	)
+	s.t3codeapi.RegisterProxyAPI(t3codeAPI)
 
 	if len(recorder.Errs) > 0 {
 		return routepolicy.TransportInventory{}, recorder.Errs[0]

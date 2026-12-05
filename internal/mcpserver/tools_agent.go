@@ -223,13 +223,16 @@ func (s *Server) listWorkspaceAgentSessions(
 }
 
 // agentProtocol maps a runtime launch kind to the MCP agent protocol. Terminal
-// agents are driven through their PTY; ACP agents through their chat session.
+// agents are driven through their PTY, ACP agents through their chat session,
+// and T3 Code agents through their T3 Code thread.
 func agentProtocol(kind string) (string, bool) {
 	switch kind {
 	case "agent":
 		return "terminal", true
 	case "acp":
 		return "acp", true
+	case "t3code":
+		return "t3code", true
 	}
 	return "", false
 }

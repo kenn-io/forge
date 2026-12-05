@@ -84,6 +84,10 @@ type SessionInfo struct {
 	RexEndpoint  string `json:"-"`
 	RexSessionID string `json:"-"`
 	RexBlockID   string `json:"-"`
+	// T3CodeEnvironmentID and T3CodeThreadID locate the thread when T3 Code
+	// runs the session in an embedded chat view.
+	T3CodeEnvironmentID string `json:"t3code_environment_id,omitempty"`
+	T3CodeThreadID      string `json:"t3code_thread_id,omitempty"`
 	// InitialMessageProvided means the opening prompt was passed as a CLI
 	// argument. The caller must not also type it into the terminal.
 	InitialMessageProvided bool `json:"-"`
@@ -203,6 +207,9 @@ type Options struct {
 	// recoverable so terminal bridges do not report a natural process exit.
 	// Normal shutdown behavior is unchanged unless the caller opts in.
 	DetachSessionsForServerRestart bool
+	// T3CodeAvailable reports whether the host's T3 Code server is running,
+	// and why not, when refreshing LaunchTargets.
+	T3CodeAvailable func() (bool, string)
 }
 
 type Manager struct {
@@ -261,6 +268,7 @@ type Manager struct {
 	knownSessionKeys  func(context.Context, string) ([]string, error)
 	worktreeRoots     []string
 	detachForRestart  bool
+	t3CodeAvailable   func() (bool, string)
 	startLocks        map[string]*sync.Mutex
 	handoffLocks      map[string]*sync.Mutex
 	stoppingWS        map[string]int
@@ -428,6 +436,7 @@ func NewManager(options Options) *Manager {
 		knownSessionKeys:  options.KnownPtyOwnerSessionKeys,
 		worktreeRoots:     dedupeStrings(options.WorktreeRoots),
 		detachForRestart:  options.DetachSessionsForServerRestart,
+		t3CodeAvailable:   options.T3CodeAvailable,
 		startLocks:        make(map[string]*sync.Mutex),
 		handoffLocks:      make(map[string]*sync.Mutex),
 		stoppingWS:        make(map[string]int),
@@ -548,6 +557,11 @@ func (m *Manager) launch(ctx context.Context, workspaceID, cwd, targetKey string
 		if len(target.Command) == 0 {
 			target.Command = defaultShellCommand()
 		}
+	}
+	if target.Kind == LaunchTargetT3Code {
+		// The workspace API starts T3 Code threads; the manager has no
+		// process to run for them.
+		return SessionInfo{}, fmt.Errorf("target %q runs in T3 Code and launches only in a workspace", targetKey)
 	}
 	if len(target.Command) == 0 || target.Command[0] == "" {
 		return SessionInfo{}, fmt.Errorf(
@@ -999,6 +1013,7 @@ func (m *Manager) LaunchTargets() []LaunchTarget {
 	for i := range targets {
 		targets[i] = refreshBuiltinAvailability(targets[i], exec.LookPath)
 	}
+	ApplyT3CodeAvailability(targets, m.t3CodeAvailable)
 	return targets
 }
 
@@ -1646,6 +1661,24 @@ func (m *Manager) EndStopping(workspaceID string) {
 		delete(m.stoppingWS, workspaceID)
 	}
 	m.mu.Unlock()
+}
+
+// BeginLaunch admits a launch that runs outside the manager, such as a T3
+// Code thread, so StopWorkspace and WaitLaunches wait for it. It fails while
+// the workspace is stopping. Each successful call needs one EndLaunch.
+func (m *Manager) BeginLaunch(workspaceID string) error {
+	return m.claimInflight(workspaceID)
+}
+
+// EndLaunch releases a launch admitted by BeginLaunch.
+func (m *Manager) EndLaunch(workspaceID string) {
+	m.releaseInflight(workspaceID)
+}
+
+// WaitLaunches waits for every launch admitted before it was called. Callers
+// hold BeginStopping so no new launch is admitted meanwhile.
+func (m *Manager) WaitLaunches(ctx context.Context, workspaceID string) error {
+	return m.waitInflight(ctx, workspaceID)
 }
 
 // claimInflight registers a starting Launch so a

@@ -9,6 +9,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/workspace/localruntime"
 )
@@ -72,7 +73,7 @@ func normalizeAgentMessage(message string, kind localruntime.LaunchTargetKind) (
 	if strings.TrimSpace(message) == "" {
 		return "", 0, errors.New("message must not be blank")
 	}
-	if kind == localruntime.LaunchTargetACP {
+	if kind == localruntime.LaunchTargetACP || kind == localruntime.LaunchTargetT3Code {
 		return message, len(message), nil
 	}
 	for _, value := range message {
@@ -89,11 +90,14 @@ func normalizeAgentMessage(message string, kind localruntime.LaunchTargetKind) (
 
 // runtimeSessionKind is the kind of a workspace's runtime session, or empty
 // when there is none; an unknown session gets the terminal rules.
-func (s *Handler) runtimeSessionKind(workspaceID, sessionKey string) localruntime.LaunchTargetKind {
+func (s *Handler) runtimeSessionKind(ctx context.Context, workspaceID, sessionKey string) localruntime.LaunchTargetKind {
 	for _, session := range s.runtime.ListSessions(workspaceID) {
 		if session.Key == sessionKey {
 			return session.Kind
 		}
+	}
+	if row, err := s.storedT3CodeSession(ctx, workspaceID, sessionKey); err == nil && row != nil {
+		return localruntime.LaunchTargetT3Code
 	}
 	return ""
 }
@@ -148,7 +152,7 @@ func (s *Handler) SubmitInitialMessageService(
 	if targetKey == "" {
 		return InitialMessageResult{}, httpapi.Validation("body.target_key", "target_key is required")
 	}
-	message, _, err := normalizeAgentMessage(req.Message, s.runtimeSessionKind(req.WorkspaceID, req.RuntimeSessionKey))
+	message, _, err := normalizeAgentMessage(req.Message, s.runtimeSessionKind(ctx, req.WorkspaceID, req.RuntimeSessionKey))
 	if err != nil {
 		return InitialMessageResult{}, httpapi.Validation("body.message", err.Error())
 	}
@@ -175,6 +179,16 @@ func (s *Handler) SubmitInitialMessageService(
 			break
 		}
 	}
+	// A T3 Code thread is recorded but never in the runtime manager.
+	var t3Row *db.WorkspaceRuntimeSession
+	if liveTarget == "" {
+		if t3Row, err = s.storedT3CodeSession(ctx, req.WorkspaceID, req.RuntimeSessionKey); err != nil {
+			return InitialMessageResult{}, httpapi.Internal("read T3 Code session failed")
+		}
+		if t3Row != nil {
+			liveTarget = strings.ToLower(strings.TrimSpace(t3Row.TargetKey))
+		}
+	}
 	if liveTarget == "" {
 		return InitialMessageResult{}, httpapi.Conflict(
 			httpapi.CodeConflict, "agent runtime session is not live", nil,
@@ -189,7 +203,15 @@ func (s *Handler) SubmitInitialMessageService(
 	if !reserved {
 		return existingInitialMessageAttemptResult(attempt, proposed)
 	}
-	if err := s.runtime.SubmitInitialMessage(ctx, req.WorkspaceID, req.RuntimeSessionKey, message, messageSender(req.FromAgent)); err != nil {
+	if t3Row != nil {
+		err = s.deliverToT3CodeThread(ctx, t3Row.T3CodeThreadID, localruntime.ACPCommand{Type: "prompt", Text: message})
+		if errors.Is(err, errT3CodeUnlinked) {
+			s.endT3CodeSession(ctx, req.WorkspaceID, req.RuntimeSessionKey)
+		}
+	} else {
+		err = s.runtime.SubmitInitialMessage(ctx, req.WorkspaceID, req.RuntimeSessionKey, message, messageSender(req.FromAgent))
+	}
+	if err != nil {
 		return s.handleInitialMessageSubmitError(
 			req.WorkspaceID, req.RuntimeSessionKey, proposed, err,
 		)
@@ -242,9 +264,14 @@ func (s *Handler) submitAgentMessage(
 			return AgentMessageResult{}, err
 		}
 	}
-	message, messageBytes, err := normalizeAgentMessage(message, s.runtimeSessionKind(workspaceID, runtimeSessionKey))
+	message, messageBytes, err := normalizeAgentMessage(message, s.runtimeSessionKind(ctx, workspaceID, runtimeSessionKey))
 	if err != nil {
 		return AgentMessageResult{}, httpapi.Validation("message", err.Error())
+	}
+	if t3Row, t3Err := s.storedT3CodeSession(ctx, workspaceID, runtimeSessionKey); t3Err != nil {
+		return AgentMessageResult{}, httpapi.Internal("read T3 Code runtime session: " + t3Err.Error())
+	} else if t3Row != nil {
+		return s.submitT3CodeAgentMessage(ctx, t3Row, message, messageBytes)
 	}
 	targetKey := ""
 	for _, session := range s.runtime.ListSessions(workspaceID) {
@@ -318,8 +345,12 @@ func (s *Handler) handleInitialMessageSubmitError(
 		s.releaseInitialMessageAttempt(workspaceID, runtimeSessionKey, proposed)
 		return InitialMessageResult{}, ErrInitialMessageInputModeNotReady
 	}
-	// A supervised chat refuses the message before anything is written.
-	if errors.Is(err, localruntime.ErrInitialMessageNotWritten) ||
+	// A supervised chat, or a settled or unlinked T3 Code thread, refuses the
+	// message before anything is written. A T3 Code failure before sending
+	// leaves the message unsent too, so it can be submitted again.
+	_, refused := errors.AsType[localruntime.ACPMirrorRefusalError](err)
+	_, notSent := errors.AsType[t3PromptNotSentError](err)
+	if refused || notSent || errors.Is(err, localruntime.ErrInitialMessageNotWritten) ||
 		errors.Is(err, localruntime.ErrACPSupervised) {
 		s.releaseInitialMessageAttempt(workspaceID, runtimeSessionKey, proposed)
 		return InitialMessageResult{}, httpapi.Conflict(

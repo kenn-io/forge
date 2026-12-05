@@ -687,6 +687,54 @@ describe("NewWorkspaceDialog", () => {
     expect(mockNavigate).toHaveBeenCalledWith("/terminal/fleet/build-node/ws-new");
   });
 
+  it("offers T3 Code only for a workspace on this machine", async () => {
+    configuredLaunchTargets = [
+      ...launchTargets,
+      { key: "t3code", label: "T3 Code", kind: "t3code", source: "builtin", available: true },
+    ];
+    mockGet.mockImplementation((path: string) => {
+      if (path === "/repos") return Promise.resolve({ data: [repoFixture("acme", "widget", 1001)] });
+      if (path === "/snapshot") {
+        return Promise.resolve({
+          data: {
+            hosts: [
+              {
+                configKey: "hub-node",
+                federationRole: "hub",
+                kind: "self",
+                name: "Studio hub",
+                operationAvailability: { workspaceWrite: { available: true } },
+              },
+              {
+                configKey: "build-node",
+                federationRole: "spoke",
+                kind: "remote",
+                name: "Build spoke",
+                operationAvailability: { workspaceWrite: { available: true } },
+              },
+            ],
+          },
+        });
+      }
+      throw new Error(`unexpected GET ${path}`);
+    });
+    await renderDialog();
+    const agentChoices = async () => {
+      await fireEvent.click(screen.getByRole("button", { name: "Create workspace options" }));
+      const names = screen.getAllByRole("menuitem").map((item) => item.textContent?.trim());
+      await fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+      await waitFor(() => expect(screen.queryByRole("menuitem")).toBeNull());
+      return names;
+    };
+
+    const machine = await screen.findByRole("combobox", { name: "Workspace machine: Studio hub (this machine)" });
+    expect(await agentChoices()).toEqual(["Codex", "T3 Code"]);
+
+    await fireEvent.click(machine);
+    await fireEvent.click(screen.getByRole("option", { name: "Build spoke" }));
+    expect(await agentChoices()).toEqual(["Codex"]);
+  });
+
   it("defaults a spoke to the fleet member its setting names by origin", async () => {
     preferredTarget = "https://build-b.example.test";
     mockGet.mockImplementation((path: string) => {

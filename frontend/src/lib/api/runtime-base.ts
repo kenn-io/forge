@@ -19,6 +19,14 @@ export function configuredRoborevBasePath(basePath = runtimeBasePath()): string 
   return `${basePathPrefix(basePath)}/api/roborev`;
 }
 
+export function configuredT3CodeBasePath(basePath = runtimeBasePath()): string {
+  return `${basePathPrefix(basePath)}/api/t3code`;
+}
+
+export function t3CodeThreadEmbedPath(environmentId: string, threadId: string, basePath = runtimeBasePath()): string {
+  return `${configuredT3CodeBasePath(basePath)}/${encodeURIComponent(environmentId)}/${encodeURIComponent(threadId)}`;
+}
+
 export function configuredAPIBaseURL(basePath = runtimeBasePath()): string {
   const origin = typeof window === "undefined" ? "http://localhost" : window.location.origin;
   return new URL(configuredAPIBasePath(basePath), origin).toString();

@@ -387,9 +387,9 @@ func normalizeSpawnInitialMessage(message string) (string, error) {
 }
 
 // checkInitialMessageForProtocol applies the limits of pasted terminal input.
-// ACP prompts are protocol messages with no further limits.
+// ACP and T3 Code prompts are protocol messages with no further limits.
 func checkInitialMessageForProtocol(message, protocol string) error {
-	if protocol == "acp" {
+	if protocol == "acp" || protocol == "t3code" {
 		return nil
 	}
 	for _, value := range message {

@@ -63,6 +63,7 @@ func (s *Server) buildLocalSettingsResponse(
 	fleetSettings := s.settingsapi.BuildFleetSettingsResponseLocked()
 	s.cfgMu.Unlock()
 	launchTargets := localruntime.ResolveLaunchTargets(agents, tmuxCommand, nil)
+	localruntime.ApplyT3CodeAvailability(launchTargets, s.t3Code.CheckAvailable)
 	if launchTargets == nil {
 		launchTargets = []localruntime.LaunchTarget{}
 	}

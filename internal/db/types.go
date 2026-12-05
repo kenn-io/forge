@@ -1717,7 +1717,11 @@ type WorkspaceRuntimeSession struct {
 	// RexBlockID names the terminal in the workspace's Rex session that runs
 	// the runtime. It is empty unless Rex runs it.
 	RexBlockID string
-	CreatedAt  time.Time
+	// T3CodeEnvironmentID and T3CodeThreadID identify the thread on the host's
+	// T3 Code server when this runtime session is an embedded T3 Code thread.
+	T3CodeEnvironmentID string
+	T3CodeThreadID      string
+	CreatedAt           time.Time
 	// ConversationAgent and ConversationID name the conversation the agent
 	// last reported through its hooks; recovery resumes it.
 	ConversationAgent string

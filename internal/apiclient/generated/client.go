@@ -60126,6 +60126,7 @@ type AgentProtocol string
 
 const (
 	AgentProtocolAcp      AgentProtocol = "acp"
+	AgentProtocolT3Code   AgentProtocol = "t3code"
 	AgentProtocolTerminal AgentProtocol = "terminal"
 )
 
@@ -74129,17 +74130,19 @@ type SecurityAlertIdentifierResponse struct {
 
 type SessionInfo struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema        *string    `json:"$schema,omitempty"`
-	CreatedAt     time.Time  `json:"created_at"`
-	DisplayRegion string     `json:"display_region"`
-	ExitCode      *int64     `json:"exit_code,omitempty"`
-	ExitedAt      *time.Time `json:"exited_at,omitempty"`
-	Key           string     `json:"key"`
-	Kind          string     `json:"kind"`
-	Label         string     `json:"label"`
-	Status        string     `json:"status"`
-	TargetKey     string     `json:"target_key"`
-	WorkspaceID   string     `json:"workspace_id"`
+	Schema              *string    `json:"$schema,omitempty"`
+	CreatedAt           time.Time  `json:"created_at"`
+	DisplayRegion       string     `json:"display_region"`
+	ExitCode            *int64     `json:"exit_code,omitempty"`
+	ExitedAt            *time.Time `json:"exited_at,omitempty"`
+	Key                 string     `json:"key"`
+	Kind                string     `json:"kind"`
+	Label               string     `json:"label"`
+	Status              string     `json:"status"`
+	T3CodeEnvironmentID *string    `json:"t3code_environment_id,omitempty"`
+	T3CodeThreadID      *string    `json:"t3code_thread_id,omitempty"`
+	TargetKey           string     `json:"target_key"`
+	WorkspaceID         string     `json:"workspace_id"`
 }
 
 type SessionSummary struct {

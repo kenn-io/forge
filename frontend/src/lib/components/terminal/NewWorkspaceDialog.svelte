@@ -374,6 +374,8 @@
   );
 
   const selected = $derived(repos.find((repo) => repo.key === selectedKey) ?? null);
+  // Only a repository workspace can go to another machine.
+  const remoteHostKey = $derived(source === "repository" && selectedWorkspaceHostKey ? selectedWorkspaceHostKey : undefined);
   const selectedWorkspaceHost = $derived(
     workspaceHosts.find((host) => selectedWorkspaceHostKey ? host.configKey === selectedWorkspaceHostKey : host.kind === "self") ?? null,
   );
@@ -529,7 +531,7 @@
     const repo = selected;
     const kataReference = selectedKataReference;
     const requestedSource = source;
-    const remoteWorkspaceHostKey = requestedSource === "repository" && selectedWorkspaceHostKey ? selectedWorkspaceHostKey : undefined;
+    const remoteWorkspaceHostKey = remoteHostKey;
     const daemonID = selectedDaemonID;
     if (requestedSource === "repository" && workspaceTargetReason) {
       error = workspaceTargetReason;
@@ -885,6 +887,7 @@
         label={source === "repository" ? "Create workspace" : "Create or open workspace"}
         busyLabel={source === "repository" ? "Creating…" : "Opening workspace…"}
         launchTargets={settings.getLaunchTargets()}
+        remoteHost={remoteHostKey !== undefined}
         busy={submitting || kataWorkspaceCreatePending}
         disabled={!canSubmit || kataWorkspaceCreatePending}
         disabledReason={source === "repository" ? "Pick a repository." : "Pick a Kata issue."}

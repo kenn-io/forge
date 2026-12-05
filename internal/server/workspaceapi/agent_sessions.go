@@ -79,8 +79,14 @@ func (s *Handler) ListWorkspaceAgentSessionsService(
 			httpapi.CodeWorkspaceNotFound, "workspace not found", nil,
 		)
 	}
+	// The merged inventory includes T3 Code threads, which run outside the
+	// runtime manager.
+	sessions, err := s.workspaceRuntimeSessions(ctx, summary.ID)
+	if err != nil {
+		return nil, httpapi.Internal("list workspace runtime sessions failed")
+	}
 	liveByKey := make(map[string]localruntime.SessionInfo)
-	for _, session := range s.runtime.ListSessions(summary.ID) {
+	for _, session := range sessions {
 		if !session.Kind.IsAgent() ||
 			(session.Status != localruntime.SessionStatusStarting &&
 				session.Status != localruntime.SessionStatusRunning) {

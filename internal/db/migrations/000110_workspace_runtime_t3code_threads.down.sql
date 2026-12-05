@@ -1,0 +1,2 @@
+ALTER TABLE forge_workspace_runtime_sessions DROP COLUMN t3code_thread_id;
+ALTER TABLE forge_workspace_runtime_sessions DROP COLUMN t3code_environment_id;

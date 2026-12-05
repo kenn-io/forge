@@ -36,6 +36,7 @@
   const status = $derived(t3CodeFrameStatus());
   const proxyPrefix = $derived(configuredT3CodeBasePath());
 
+  let forgeDragging = $state(false);
   let iframeEl = $state<HTMLIFrameElement | null>(null);
   let rect = $state<DOMRectReadOnly | null>(null);
   let reloadNonce = $state(0);
@@ -259,14 +260,22 @@
   });
 </script>
 
-<svelte:document onfocusin={dropFocusTakenElsewhere} />
+<!-- A drag that starts in Forge, such as a session or tab, goes to the pane's
+     drop zones under the chat. A file dragged in from outside starts no drag
+     here, so it still reaches the chat. -->
+<svelte:document
+  onfocusin={dropFocusTakenElsewhere}
+  ondragstart={() => (forgeDragging = true)}
+  ondragend={() => (forgeDragging = false)}
+  ondrop={() => (forgeDragging = false)}
+/>
 
 {#if sessions.length > 0}
   {#key reloadNonce}
     <iframe
       bind:this={iframeEl}
       {@attach frameAttachment}
-      class={["t3code-shared-frame", shown && "shown", owner?.disabled && "disabled"]}
+      class={["t3code-shared-frame", shown && "shown", owner?.disabled && "disabled", forgeDragging && "forge-dragging"]}
       style:left={rect ? `${rect.left}px` : undefined}
       style:top={rect ? `${rect.top}px` : undefined}
       style:width={rect ? `${rect.width}px` : undefined}
@@ -294,6 +303,10 @@
     display: block;
     background: transparent;
     visibility: hidden;
+  }
+
+  .t3code-shared-frame.forge-dragging {
+    pointer-events: none;
   }
 
   .t3code-shared-frame.shown {

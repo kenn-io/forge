@@ -415,6 +415,17 @@ describe("T3CodeFrameHost in a terminal split", () => {
     await vi.waitFor(() => expect(showHere(keyB)).not.toBeNull(), WAIT);
   });
 
+  it("lets a drag that starts in Forge reach the pane under the chat", async () => {
+    const frame = await frameOver(keyB);
+    expect(getComputedStyle(frame).pointerEvents).not.toBe("none");
+
+    document.body.dispatchEvent(new DragEvent("dragstart", { bubbles: true }));
+    await vi.waitFor(() => expect(getComputedStyle(frame).pointerEvents).toBe("none"), WAIT);
+
+    document.body.dispatchEvent(new DragEvent("dragend", { bubbles: true }));
+    await vi.waitFor(() => expect(getComputedStyle(frame).pointerEvents).not.toBe("none"), WAIT);
+  });
+
   it("opens Forge's palette from inside the chat", async () => {
     const frame = await frameOver(keyB);
     const seen: KeyboardEvent[] = [];

@@ -56,6 +56,8 @@ type t3Fixture struct {
 	stillStopping atomic.Bool
 	// home is the T3 Code home holding the fake CLI.
 	home string
+	// onSettle runs when T3 Code receives a settle, before it answers.
+	onSettle func()
 
 	mu        sync.Mutex
 	rpcs      []fakeRPCCall
@@ -74,7 +76,7 @@ type fakeRPCCall struct {
 func newT3Fixture(t *testing.T) *t3Fixture {
 	t.Helper()
 	ctx := t.Context()
-	f := &t3Fixture{database: dbtest.Open(t), worktree: t.TempDir(), wsID: "ws-t3code"}
+	f := &t3Fixture{database: dbtest.Open(t), worktree: gitfixture.ScratchDir(t), wsID: "ws-t3code"}
 	require.NoError(t, f.database.InsertWorkspace(ctx, &db.Workspace{
 		ID: f.wsID, Platform: "github", PlatformHost: "github.com", RepoOwner: "acme", RepoName: "widget",
 		ItemType: db.WorkspaceItemTypePullRequest, ItemKey: "pr:42", ItemNumber: 42,
@@ -227,6 +229,10 @@ func (f *t3Fixture) serveRPC(w http.ResponseWriter, r *http.Request) {
 			threadID = fmt.Sprintf("thread-%d", n)
 		}
 		value = map[string]any{"threadId": threadID}
+	case "orchestration.dispatchCommand":
+		if req.Payload["type"] == "thread.settle" && f.onSettle != nil {
+			f.onSettle()
+		}
 	case "orchestration.forceStopThread":
 		if f.stillStopping.Load() {
 			value = map[string]any{"outcome": "releasing", "sharedWithThreadIds": []string{}}
@@ -829,6 +835,23 @@ func TestT3CodeStopWithoutTheCLIAnswers503(t *testing.T) { //nolint:paralleltest
 	rows, err := f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
 	require.NoError(t, err)
 	assert.Len(t, rows, 1)
+}
+
+// A request canceled after T3 Code stopped the thread still unlinks it, so
+// its later hooks are never adopted as a new workspace.
+func TestT3CodeStopUnlinksTheThreadWhenTheRequestIsCanceled(t *testing.T) {
+	t.Parallel()
+	f := newT3Fixture(t)
+	session := f.launch(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	f.onSettle = cancel
+
+	require.NoError(t, f.handler.stopT3CodeThread(ctx, session.T3CodeThreadID))
+	require.Error(t, ctx.Err(), "the request was canceled during the stop")
+	unlinked, err := f.database.IsT3CodeThreadUnlinked(t.Context(), session.T3CodeThreadID)
+	require.NoError(t, err)
+	assert.True(t, unlinked)
 }
 
 func TestT3CodeLaunchRejectsAnACPSessionToResume(t *testing.T) {

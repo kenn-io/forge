@@ -6,5 +6,6 @@ import type { LocalRepository } from "./localRepository.ts";
 export interface FilesystemRepositoriesOutputBody {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
+  home_dir: string;
   repositories: LocalRepository[];
 }

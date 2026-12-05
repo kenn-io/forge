@@ -224,7 +224,7 @@ describe("OnboardingFlow", () => {
       return Response.json({});
     });
     vi.clearAllMocks();
-    mocks.listLocalRepositories.mockReturnValue(Effect.succeed({ repositories: [] }));
+    mocks.listLocalRepositories.mockReturnValue(Effect.succeed({ home_dir: "/home/user", repositories: [] }));
     mocks.tooling.value = {
       git: { available: true, version: "2.50" },
       gh: { available: true, authenticated: true, host: "github.com", user: "maintainer" },
@@ -399,7 +399,7 @@ describe("OnboardingFlow", () => {
 
   it("finishes with selected local repositories", async () => {
     mocks.listLocalRepositories.mockReturnValue(
-      Effect.succeed({ repositories: [{ name: "alpha", local_path: "/code/alpha", added: false }] }),
+      Effect.succeed({ home_dir: "/home/user", repositories: [{ name: "alpha", local_path: "/home/user/code/alpha", added: false }] }),
     );
     const registered: string[] = [];
     const fallback = globalThis.fetch;
@@ -407,7 +407,7 @@ describe("OnboardingFlow", () => {
       const request = input instanceof Request ? input : new Request(input, init);
       const url = new URL(request.url);
       if (url.pathname === "/api/v1/filesystem/validate-repo")
-        return Response.json({ is_valid: true, root_path: "/code/alpha" });
+        return Response.json({ is_valid: true, root_path: "/home/user/code/alpha" });
       if (url.pathname === "/api/v1/projects" && request.method === "POST") {
         const body = (await request.json()) as { local_path: string };
         registered.push(body.local_path);
@@ -422,16 +422,21 @@ describe("OnboardingFlow", () => {
       return fallback(input, init);
     });
     const callbacks = renderFlow(storeFixture().stores);
-    await fireEvent.click(await screen.findByRole("checkbox", { name: /alpha/ }));
+    const checkbox = (await screen.findByRole("checkbox", { name: /alpha/ })) as HTMLInputElement;
+    expect(checkbox.checked).toBe(true);
+    expect(screen.getByText("~/code/alpha")).toBeTruthy();
+    await fireEvent.click(checkbox);
+    expect((screen.getByRole("button", { name: "Choose a repository" }) as HTMLButtonElement).disabled).toBe(true);
+    await fireEvent.click(checkbox);
     await fireEvent.click(screen.getByRole("button", { name: "Continue with 1 repository" }));
     await waitFor(() => expect(callbacks.onComplete).toHaveBeenCalledOnce());
-    expect(registered).toEqual(["/code/alpha"]);
+    expect(registered).toEqual(["/home/user/code/alpha"]);
     expect(mocks.navigate).toHaveBeenCalledWith("/workspaces");
   });
 
   it("does not register selected repositories when opening a host", async () => {
     mocks.listLocalRepositories.mockReturnValue(
-      Effect.succeed({ repositories: [{ name: "alpha", local_path: "/code/alpha", added: false }] }),
+      Effect.succeed({ home_dir: "/home/user", repositories: [{ name: "alpha", local_path: "/code/alpha", added: false }] }),
     );
     const fallback = globalThis.fetch;
     const fetchSpy = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -456,7 +461,7 @@ describe("OnboardingFlow", () => {
     });
     vi.stubGlobal("fetch", fetchSpy);
     renderFlow(storeFixture().stores);
-    await fireEvent.click(await screen.findByRole("checkbox", { name: /alpha/ }));
+    expect((await screen.findByRole("checkbox", { name: /alpha/ }) as HTMLInputElement).checked).toBe(true);
     const row = (await screen.findByText("Forgejo", { selector: "strong" })).closest<HTMLElement>('[role="listitem"]')!;
     await fireEvent.click(await within(row).findByRole("button", { name: "Choose repositories" }));
     await screen.findByRole("dialog", { name: "Add repositories" });
@@ -471,7 +476,7 @@ describe("OnboardingFlow", () => {
 
   it("keeps a failed local selection after importing a host repository", async () => {
     mocks.listLocalRepositories.mockReturnValue(
-      Effect.succeed({ repositories: [{ name: "missing", local_path: "/code/missing", added: false }] }),
+      Effect.succeed({ home_dir: "/home/user", repositories: [{ name: "missing", local_path: "/code/missing", added: false }] }),
     );
     const fallback = globalThis.fetch;
     vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -509,7 +514,7 @@ describe("OnboardingFlow", () => {
     });
     const fixture = storeFixture();
     renderFlow(fixture.stores);
-    await fireEvent.click(await screen.findByRole("checkbox", { name: /missing/ }));
+    expect((await screen.findByRole("checkbox", { name: /missing/ }) as HTMLInputElement).checked).toBe(true);
     await fireEvent.click(await screen.findByRole("button", { name: "Choose repositories" }));
     await fireEvent.input(screen.getByLabelText("Repository pattern"), { target: { value: "acme/*" } });
     await fireEvent.click(screen.getByRole("button", { name: "Preview" }));
@@ -524,7 +529,7 @@ describe("OnboardingFlow", () => {
 
   it("finishes with an already registered repository after resuming setup", async () => {
     mocks.listLocalRepositories.mockReturnValue(
-      Effect.succeed({ repositories: [{ name: "alpha", local_path: "/code/alpha", added: true }] }),
+      Effect.succeed({ home_dir: "/home/user", repositories: [{ name: "alpha", local_path: "/code/alpha", added: true }] }),
     );
     const callbacks = renderFlow(storeFixture().stores);
     const checkbox = (await screen.findByRole("checkbox", { name: /alpha.*Added/ })) as HTMLInputElement;
@@ -554,7 +559,7 @@ describe("OnboardingFlow", () => {
     await fireEvent.click(
       within(screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!).getByRole(
         "button",
-        { name: "Connect" },
+        { name: "Sign in with GitHub" },
       ),
     );
     await fireEvent.click(screen.getByRole("button", { name: "Check again" }));

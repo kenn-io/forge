@@ -3944,11 +3944,14 @@ components:
           format: uri
           readOnly: true
           type: string
+        home_dir:
+          type: string
         repositories:
           items:
             $ref: "#/components/schemas/LocalRepository"
           type: array
       required:
+        - home_dir
         - repositories
       type: object
     FilesystemValidateRepoOutputBody:

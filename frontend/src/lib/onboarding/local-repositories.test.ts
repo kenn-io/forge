@@ -14,7 +14,7 @@ vi.mock("../api/project-intake.js", async (original) => ({
 
 describe("local repositories", () => {
   it("keeps a typed path when a scan finishes later", async () => {
-    let finish!: (value: { repositories: { name: string; local_path: string; added: boolean }[] }) => void;
+    let finish!: (value: { home_dir: string; repositories: { name: string; local_path: string; added: boolean }[] }) => void;
     mocks.scan.mockReturnValue(
       Effect.promise(
         () =>
@@ -26,14 +26,15 @@ describe("local repositories", () => {
     const local = new LocalRepositories();
     const scan = Effect.runPromise(local.scan().pipe(Effect.provideService(GeneratedApi, {} as never)));
     local.add("/code/manual");
-    finish({ repositories: [{ name: "found", local_path: "/code/found", added: false }] });
+    finish({ home_dir: "/home/user", repositories: [{ name: "found", local_path: "/code/found", added: false }] });
     await scan;
     expect(local.rows.map((row) => row.path)).toEqual(["/code/manual", "/code/found"]);
   });
 
-  it("leaves discoveries unselected and retains registered repositories", async () => {
+  it("selects discoveries and retains registered repositories", async () => {
     mocks.scan.mockReturnValue(
       Effect.succeed({
+        home_dir: "/home/user",
         repositories: [
           { name: "new", local_path: "/code/new", added: false },
           { name: "saved", local_path: "/code/saved", added: true },
@@ -43,7 +44,7 @@ describe("local repositories", () => {
     const local = new LocalRepositories();
     await Effect.runPromise(local.scan().pipe(Effect.provideService(GeneratedApi, {} as never)));
     expect(local.rows.map(({ path, checked, added }) => ({ path, checked, added }))).toEqual([
-      { path: "/code/new", checked: false, added: false },
+      { path: "/code/new", checked: true, added: false },
       { path: "/code/saved", checked: true, added: true },
     ]);
   });

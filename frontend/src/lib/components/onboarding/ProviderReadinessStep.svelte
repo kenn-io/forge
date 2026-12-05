@@ -1,5 +1,7 @@
 <script lang="ts">
   import { Button } from "@kenn-io/kit-ui";
+  import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
+  import GlobeIcon from "@lucide/svelte/icons/globe";
   import { onMount } from "svelte";
   import { listAccounts } from "../../api/generated/accounts/accounts.js";
   import { githubAccount, type ToolingStatusValue } from "../../stores/tooling-status.svelte.ts";
@@ -52,12 +54,10 @@
   <div class="provider-statuses" role="list" aria-label="Code forge readiness">
     {#each providers as provider (provider.id)}
       {#if provider.id === "gitlab"}
-        <div class="provider-row" role="listitem">
-          <ProviderIcon provider="gitlab" size={20} />
-          <div class="provider-copy">
-            <strong>GitLab, Forgejo, or Gitea</strong>
-            <Button disabled={busy} onclick={() => { showOther = !(showOther ?? otherReady); }}>{(showOther ?? otherReady) ? "Hide" : "Connect"}</Button>
-          </div>
+        <div role="listitem">
+          <button class="other-row" type="button" disabled={busy} aria-expanded={showOther ?? otherReady} onclick={() => { showOther = !(showOther ?? otherReady); }}>
+            <GlobeIcon size={20} /><strong>GitLab, Forgejo, or Gitea</strong><ChevronRightIcon size={16} />
+          </button>
         </div>
       {/if}
       {#if provider.id === "github" || (showOther ?? otherReady)}
@@ -69,7 +69,7 @@
           <ProviderIcon provider={provider.id} size={20} />
           <div class="provider-copy">
             <div class="provider-title"><strong>{provider.label}</strong>{#if ready}<span class="provider-status provider-status--ready">Ready</span>{/if}</div>
-            {#if provider.id === "github"}<span>Adds pull requests and reviews</span>{/if}
+            {#if provider.id === "github"}<span>Adds pull requests and reviews for these repositories</span>{/if}
             {#if provider.id === "github" && ghReady}<Button disabled={busy} onclick={onContinueGitHub}>Continue with GitHub</Button>{/if}
             {#each accounts.filter((account) => account.ready) as account (account.host)}
               <div class="account-actions"><span>{account.host}{account.login ? ` · @${account.login}` : ""}</span><Button disabled={busy} onclick={() => onChooseRepositories(provider.id, account.host)}>Choose repositories</Button></div>
@@ -88,7 +88,7 @@
               {#if retryError}<p role="alert">{retryError}</p>{/if}
               <div class="readiness-actions"><Button disabled={busy || retrying} onclick={() => { refreshAccounts(); onCheckAgain(); }}>Check again</Button>{#if hub}<HubAccountsLink {hub} />{/if}</div>
             {:else if canConnect}
-              <Button disabled={busy} onclick={() => { expanded = provider.id; }}>{hasCredential && ready ? "Add host" : "Connect"}</Button>
+              <div class="connect-action"><Button disabled={busy} onclick={() => { expanded = provider.id; }}>{hasCredential && ready ? "Add host" : provider.id === "github" ? "Sign in with GitHub" : "Connect"}</Button></div>
             {:else if !ready || hub || (provider.id === "github" && enterpriseHost)}
               <Button disabled={busy} onclick={() => { expanded = provider.id; }}>Details</Button>
             {/if}
@@ -128,12 +128,23 @@
     border-bottom: 0;
   }
 
+  .other-row { width: 100%; display: flex; align-items: center; gap: var(--space-4); padding: var(--space-5); border: 0; border-top: 1px solid var(--border-muted); background: transparent; color: var(--text-primary); font: inherit; text-align: left; cursor: pointer; }
+  .other-row :global(svg) { color: var(--text-muted); }
+  .other-row :global(svg:last-child) { margin-left: auto; }
+  .other-row[aria-expanded="true"] :global(svg:last-child) { transform: rotate(90deg); }
+  .other-row:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+
   .provider-copy {
     min-width: 0;
     display: grid;
     justify-items: start;
     gap: var(--space-2);
   }
+  .provider-copy > span { color: var(--text-muted); font-size: var(--font-size-sm); }
+
+  .provider-row:has(.connect-action) .provider-copy { grid-template-columns: minmax(0, 1fr) auto; }
+  .provider-row:has(.connect-action) .provider-title { grid-column: 1; }
+  .provider-row:has(.connect-action) .connect-action { grid-column: 2; grid-row: 1 / 3; align-self: center; }
 
   .provider-title {
     min-width: 0;

@@ -49,6 +49,7 @@ type localRepository struct {
 
 type filesystemRepositoriesOutput struct {
 	Body struct {
+		HomeDir      string            `json:"home_dir"`
 		Repositories []localRepository `json:"repositories"`
 	}
 }
@@ -64,6 +65,7 @@ func (s *Handlers) ListFilesystemRepositories(ctx context.Context, _ *struct{}) 
 	}
 	seen := make(map[string]int)
 	out := &filesystemRepositoriesOutput{}
+	out.Body.HomeDir = home
 	out.Body.Repositories = []localRepository{}
 	for _, project := range projects {
 		if project.IsStale {

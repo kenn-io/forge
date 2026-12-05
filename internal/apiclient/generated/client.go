@@ -71696,6 +71696,7 @@ type FilesystemCompleteOutputBody struct {
 type FilesystemRepositoriesOutputBody struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema       *string           `json:"$schema,omitempty"`
+	HomeDir      string            `json:"home_dir"`
 	Repositories []LocalRepository `json:"repositories"`
 }
 

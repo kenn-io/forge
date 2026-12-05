@@ -695,7 +695,7 @@
           onContinueGitHub={() => commitLocal(continueWithGitHub)}
           {hub}
         />
-        <div class="step-actions step-actions--end">
+        <div class="step-actions">
           <Button tone="info" surface="solid" disabled={local.busy || local.loading || (!localRecovery && localCount === 0)} onclick={() => commitLocal(() => { if (localRecovery) localRecovery = false; else { onComplete(); navigate("/workspaces"); } })}>
             {#if local.busy}<Spinner size={13} />{/if}
             {#if localRecovery}Continue{:else if localCount === 0}Choose a repository{:else}Continue with {localCount} {localCount === 1 ? "repository" : "repositories"}{/if}

@@ -3933,6 +3933,26 @@ components:
       required:
         - completions
       type: object
+    FilesystemRepositoriesOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - /api/v1/schemas/FilesystemRepositoriesOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        home_dir:
+          type: string
+        repositories:
+          items:
+            $ref: "#/components/schemas/LocalRepository"
+          type: array
+      required:
+        - home_dir
+        - repositories
+      type: object
     FilesystemValidateRepoOutputBody:
       additionalProperties: false
       properties:
@@ -5892,6 +5912,20 @@ components:
         - protocol_version
         - preparation_digest
         - preparation_seal
+      type: object
+    LocalRepository:
+      additionalProperties: false
+      properties:
+        added:
+          type: boolean
+        local_path:
+          type: string
+        name:
+          type: string
+      required:
+        - name
+        - local_path
+        - added
       type: object
     LocalSyncCeilingStatus:
       additionalProperties: false
@@ -17634,6 +17668,25 @@ paths:
                 $ref: "#/components/schemas/ProblemError"
           description: Error
       summary: Complete a local filesystem path
+      tags:
+        - System
+  /filesystem/repositories:
+    get:
+      operationId: list-filesystem-repositories
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FilesystemRepositoriesOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      summary: List local repositories
       tags:
         - System
   /filesystem/validate-repo:

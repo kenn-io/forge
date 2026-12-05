@@ -5,8 +5,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
+	"go.kenn.io/forge/internal/pathidentity"
 	"go.kenn.io/forge/internal/server/httpapi"
 )
 
@@ -37,6 +39,78 @@ type filesystemValidateRepoOutput struct {
 		RootPath string `json:"root_path,omitempty"`
 		Message  string `json:"message,omitempty"`
 	}
+}
+
+type localRepository struct {
+	Name      string `json:"name"`
+	LocalPath string `json:"local_path"`
+	Added     bool   `json:"added"`
+}
+
+type filesystemRepositoriesOutput struct {
+	Body struct {
+		HomeDir      string            `json:"home_dir"`
+		Repositories []localRepository `json:"repositories"`
+	}
+}
+
+func (s *Handlers) ListFilesystemRepositories(ctx context.Context, _ *struct{}) (*filesystemRepositoriesOutput, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, httpapi.Internal("resolve home directory: " + err.Error())
+	}
+	projects, err := s.Db.ListProjects(ctx)
+	if err != nil {
+		return nil, httpapi.Internal("list projects: " + err.Error())
+	}
+	seen := make(map[string]int)
+	out := &filesystemRepositoriesOutput{}
+	out.Body.HomeDir = home
+	out.Body.Repositories = []localRepository{}
+	for _, project := range projects {
+		if project.IsStale {
+			continue
+		}
+		path, err := pathidentity.CanonicalExisting(project.LocalPath)
+		if err != nil {
+			path = filepath.Clean(project.LocalPath)
+		}
+		if _, ok := seen[path]; !ok {
+			seen[path] = len(out.Body.Repositories)
+			out.Body.Repositories = append(out.Body.Repositories, localRepository{Name: project.DisplayName, LocalPath: project.LocalPath, Added: true})
+		}
+	}
+	for _, folder := range []string{"code", "src", "projects", "dev", "repos", "git", "Developer"} {
+		dir := filepath.Join(home, folder)
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if !completionEntryIsDir(dir, entry) {
+				continue
+			}
+			path, err := pathidentity.CanonicalExisting(filepath.Join(dir, entry.Name()))
+			if err != nil {
+				continue
+			}
+			if _, ok := seen[path]; ok {
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(path, ".git")); err != nil {
+				head, headErr := os.Stat(filepath.Join(path, "HEAD"))
+				objects, objectsErr := os.Stat(filepath.Join(path, "objects"))
+				refs, refsErr := os.Stat(filepath.Join(path, "refs"))
+				if headErr != nil || head.IsDir() || objectsErr != nil || !objects.IsDir() || refsErr != nil || !refs.IsDir() {
+					continue
+				}
+			}
+			seen[path] = len(out.Body.Repositories)
+			out.Body.Repositories = append(out.Body.Repositories, localRepository{Name: entry.Name(), LocalPath: path})
+		}
+	}
+	sort.Slice(out.Body.Repositories, func(i, j int) bool { return out.Body.Repositories[i].LocalPath < out.Body.Repositories[j].LocalPath })
+	return out, nil
 }
 
 func (s *Handlers) CompleteFilesystemPath(

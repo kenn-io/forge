@@ -69,6 +69,7 @@
     searchKataReferences,
   } from "./lib/api/kata/integration.js";
   import { createDocsAPI } from "./lib/api/docs/api.js";
+  import { listLocalRepositories } from "./lib/api/project-intake.js";
   import { FlashBanner, overlayScrollbars, Spinner } from "@kenn-io/kit-ui";
   import { showFlash } from "./lib/stores/flash.svelte.js";
   import { isSafeExternalHTTPURL } from "./lib/utils/safe-external-url.js";
@@ -236,6 +237,7 @@
   let docsLoadError = $state<string | null>(null);
   let docsRetryFailures = 0;
   let onboardingState = $state<OnboardingState | null>(readOnboardingState());
+  let onboardingHasLocalProjects = $state<boolean | null>(null);
   let docsFeatureLoadExecution: AppExecution<void, never> | undefined;
   let docsRoute = $state<DocsRouteState>({
     mode: "docs",
@@ -246,13 +248,30 @@
   const appIconSrc = __FORGE_APP_ICON__;
 
   const docsAPI = createDocsAPI();
+  $effect(() => {
+    const page = untrack(getPage);
+    if (!appReady || onboardingState !== "complete" || stores?.settings.hasConfiguredRepos()) return;
+    onboardingHasLocalProjects = null;
+    const execution = untrack(() => appRuntime.runCommand(
+      listLocalRepositories().pipe(
+        Effect.match({
+          onSuccess: (result) => { onboardingHasLocalProjects = result.repositories.some((repository) => repository.added); },
+          onFailure: () => {},
+        }),
+      ),
+      { operation: "list onboarding projects", safeContext: { page }, onFailure: () => {} },
+    ));
+    return () => execution.interrupt();
+  });
   const onboardingActive = $derived(
     appReady
       && stores?.settings.isSettingsLoaded() === true
+      && (onboardingState !== "complete" || stores.settings.hasConfiguredRepos() || onboardingHasLocalProjects !== null)
       && shouldStartOnboarding(
         getPage(),
         stores.settings.hasConfiguredRepos(),
         onboardingState,
+        onboardingHasLocalProjects === true,
       ),
   );
 

@@ -8,6 +8,11 @@ import { InvalidExternalPayload, type ApiProblemError, type TransientTransportEr
 import { executeGeneratedApiRequest, executeOpaqueGeneratedApiRequest, GeneratedApi } from "./generated-api.js";
 
 export type ProjectResponse = GeneratedProjectResponse;
+export const listLocalRepositories = Effect.fn("ProjectIntake.listLocalRepositories")(function* () {
+  return yield* executeGeneratedApiRequest("list local repositories", (client, signal) =>
+    client.SystemService.listFilesystemRepositories({ signal }),
+  );
+});
 export type UserRepository = GeneratedUserRepository;
 export interface DiscoveredUserRepository extends UserRepository {
   provider: "github";

@@ -1082,7 +1082,7 @@ func (s *Handler) adHocWorkspaceCreateError(
 	// A racing create for the same branch loses on the workspace unique
 	// index; hand back the winner instead of a conflict the caller cannot
 	// act on.
-	if itemKey != "" && errors.Is(err, workspace.ErrWorkspaceDuplicate) {
+	if repo != nil && itemKey != "" && errors.Is(err, workspace.ErrWorkspaceDuplicate) {
 		existing, existingErr := s.adHocWorkspaceForBranch(ctx, repo, itemKey, sourceRevision)
 		if existingErr == nil && existing != nil {
 			return existing, nil

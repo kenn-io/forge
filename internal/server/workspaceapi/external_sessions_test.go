@@ -1543,11 +1543,19 @@ func TestSettlingT3CodeThreadBreaksLinkAndUnsettlingDoesNotRenew(t *testing.T) {
 	}
 }
 
-// Sending a prompt right after a thread is settled or deleted in T3 Code
-// (before the periodic pass polls T3 Code) breaks the link immediately and
-// never calls `t3 thread send`.
-func TestPromptRefusedAndLinkBrokenWhenT3CodeThreadEndsBeforePass(t *testing.T) {
-	for name, state := range map[string]string{"settled": "true", "deleted": "missing"} {
+// Sending a prompt right after a thread is settled (before the periodic pass
+// polls T3 Code) breaks the link immediately and never calls `t3 thread send`.
+// A thread T3 Code reports missing may still be committed by a launch whose
+// reply was lost, so the prompt is refused without breaking the link.
+func TestPromptToASettledOrMissingT3CodeThreadBeforePass(t *testing.T) {
+	for name, tc := range map[string]struct {
+		state    string
+		status   int
+		unlinked bool
+	}{
+		"settled": {"true", http.StatusConflict, true},
+		"missing": {"missing", http.StatusServiceUnavailable, false},
+	} {
 		t.Run(name, func(t *testing.T) {
 			assert := assert.New(t)
 			f := newExternalSessionFixture(t)
@@ -1562,8 +1570,7 @@ func TestPromptRefusedAndLinkBrokenWhenT3CodeThreadEndsBeforePass(t *testing.T) 
 			ws, rows := f.adopted(t)
 			key := rows[0].SessionKey
 
-			// End the thread without running f.pass(t).
-			require.NoError(t, os.WriteFile(settledFile, []byte(state), 0o600))
+			require.NoError(t, os.WriteFile(settledFile, []byte(tc.state), 0o600))
 
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
 				"/api/v1/workspaces/"+ws.ID+"/runtime/sessions/"+key+"/chat/commands",
@@ -1572,13 +1579,12 @@ func TestPromptRefusedAndLinkBrokenWhenT3CodeThreadEndsBeforePass(t *testing.T) 
 			recorder := httptest.NewRecorder()
 			f.mux.ServeHTTP(recorder, req)
 
-			assert.Equal(http.StatusConflict, recorder.Code, recorder.Body.String())
-			assert.Contains(recorder.Body.String(), `"reason":"external_agent"`)
-			assert.NoFileExists(sendRecord, "t3 thread send must not run on an ended thread")
+			assert.Equal(tc.status, recorder.Code, recorder.Body.String())
+			assert.NoFileExists(sendRecord, "t3 thread send must not run")
 
 			unlinked, err := f.database.IsT3CodeThreadUnlinked(t.Context(), t3CodeHeaders()["X-Kenn-Forge-T3code-Thread"])
 			require.NoError(t, err)
-			assert.True(unlinked)
+			assert.Equal(tc.unlinked, unlinked)
 		})
 	}
 }

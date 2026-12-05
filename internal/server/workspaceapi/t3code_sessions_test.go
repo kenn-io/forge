@@ -419,8 +419,9 @@ func TestT3CodeBareSessionTakesItsInitialMessage(t *testing.T) {
 	assert.Equal(t, "thread\nsend\n--\n"+session.T3CodeThreadID+"\n-\nstdin=start with the failing test\n", string(sent))
 }
 
-// A thread deleted in T3 Code before its opening prompt ends the session.
-func TestT3CodeInitialMessageToADeletedThreadEndsTheSession(t *testing.T) {
+// A thread settled in T3 Code before its opening prompt ends the session,
+// along with its activity.
+func TestT3CodeInitialMessageToASettledThreadEndsTheSession(t *testing.T) {
 	t.Parallel()
 	f := newT3Fixture(t)
 	session := f.launch(t)
@@ -429,7 +430,7 @@ func TestT3CodeInitialMessageToADeletedThreadEndsTheSession(t *testing.T) {
 	}, map[string]string{"X-Kenn-Forge-T3code-Thread": session.T3CodeThreadID})
 	require.Equal(t, http.StatusOK, hookRec.Code, hookRec.Body.String())
 	require.Len(t, f.activity.LiveReportsForWorkspace(f.worktree, []string{session.Key}), 1)
-	require.NoError(t, os.WriteFile(f.settled, []byte("missing"), 0o600))
+	require.NoError(t, os.WriteFile(f.settled, []byte("true"), 0o600))
 
 	rec := f.do(t, http.MethodPost,
 		"/api/v1/workspaces/"+f.wsID+"/runtime/sessions/"+session.Key+"/initial-message",
@@ -440,6 +441,28 @@ func TestT3CodeInitialMessageToADeletedThreadEndsTheSession(t *testing.T) {
 	assert.Empty(t, rows)
 	assert.Empty(t, f.activity.LiveReportsForWorkspace(f.worktree, []string{session.Key}), "an ended session keeps no activity")
 	assert.NoFileExists(t, f.sendRecord)
+}
+
+// T3 Code reports a thread it has not committed yet as missing, so an
+// opening prompt to a missing thread is refused and the session stays
+// tracked: a launch whose reply was lost can still commit the thread.
+func TestT3CodeInitialMessageToAMissingThreadKeepsTheSession(t *testing.T) {
+	t.Parallel()
+	f := newT3Fixture(t)
+	session := f.launch(t)
+	require.NoError(t, os.WriteFile(f.settled, []byte("missing"), 0o600))
+
+	rec := f.do(t, http.MethodPost,
+		"/api/v1/workspaces/"+f.wsID+"/runtime/sessions/"+session.Key+"/initial-message",
+		map[string]any{"target_key": "t3code", "message": "start with the failing test"}, nil)
+	require.GreaterOrEqual(t, rec.Code, 400, rec.Body.String())
+	rows, err := f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
+	require.NoError(t, err)
+	assert.Len(t, rows, 1)
+	assert.NoFileExists(t, f.sendRecord)
+	unlinked, err := f.database.IsT3CodeThreadUnlinked(t.Context(), session.T3CodeThreadID)
+	require.NoError(t, err)
+	assert.False(t, unlinked)
 }
 
 // Not parallel: it counts goroutines waiting on a launch across the whole test

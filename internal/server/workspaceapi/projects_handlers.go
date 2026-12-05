@@ -333,9 +333,6 @@ func (s *Handler) registerProject(
 	if rawPath == "" {
 		return nil, httpapi.Validation("body.local_path", "local_path is required")
 	}
-	if !filepath.IsAbs(rawPath) {
-		return nil, httpapi.Validation("body.local_path", "local_path must be absolute")
-	}
 	abs, err := filepath.Abs(rawPath)
 	if err != nil {
 		return nil, httpapi.Validation("body.local_path", "resolve local_path: "+err.Error())

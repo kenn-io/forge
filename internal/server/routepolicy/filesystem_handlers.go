@@ -92,8 +92,7 @@ func (s *Handlers) ListFilesystemRepositories(ctx context.Context, _ *struct{}) 
 			if err != nil {
 				continue
 			}
-			if index, ok := seen[path]; ok {
-				out.Body.Repositories[index].Name = entry.Name()
+			if _, ok := seen[path]; ok {
 				continue
 			}
 			if _, err := os.Stat(filepath.Join(path, ".git")); err != nil {
@@ -184,10 +183,6 @@ func (s *Handlers) ValidateFilesystemRepo(
 ) (*filesystemValidateRepoOutput, error) {
 	path := filepath.Clean(input.Path)
 	out := &filesystemValidateRepoOutput{}
-	if !filepath.IsAbs(input.Path) {
-		out.Body.Message = "Enter an absolute repository path."
-		return out, nil
-	}
 
 	info, err := os.Stat(path)
 	if err != nil {

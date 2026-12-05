@@ -238,32 +238,6 @@ describe("App feature routes", () => {
     await Effect.runPromise(appRuntime.disposeEffect);
   });
 
-  it("keeps completed setup closed when local projects cannot be read", async () => {
-    localStorage.setItem("kenn-forge:first-run-onboarding", "complete");
-    startup.emptyConfiguredRepos = true;
-    const listFilesystemRepositories = vi.fn(async () => {
-      throw new Error("unavailable");
-    });
-    const runtime = makeTestAppRuntime(makeGeneratedClient({ SystemService: { listFilesystemRepositories } }));
-    let projectRead: Promise<unknown> | undefined;
-    const runCommand: OwnedAppRuntime["runCommand"] = (program, options) => {
-      const execution = runtime.runCommand(program, options);
-      if (options.operation === "list onboarding projects") projectRead = execution.exit;
-      return execution;
-    };
-    const { default: App } = await import("./App.svelte");
-    try {
-      render(App, { target: createAppTarget(), props: { runtime: { ...runtime, runCommand } } });
-      await waitFor(() => expect(listFilesystemRepositories).toHaveBeenCalled());
-      await projectRead;
-      await tick();
-      expect(screen.queryByRole("region", { name: "Kenn Forge first-run setup" })).toBeNull();
-    } finally {
-      cleanup();
-      await Effect.runPromise(runtime.disposeEffect);
-    }
-  });
-
   it("does not rescan local repositories on navigation", async () => {
     localStorage.setItem("kenn-forge:first-run-onboarding", "complete");
     startup.emptyConfiguredRepos = true;
@@ -290,17 +264,27 @@ describe("App feature routes", () => {
   it.each([
     { added: false, opens: true },
     { added: true, opens: false },
+    { added: null, opens: false },
   ])("reopens completed setup only without available registered projects", async ({ added, opens }) => {
     localStorage.setItem("kenn-forge:first-run-onboarding", "complete");
     startup.emptyConfiguredRepos = true;
-    const listFilesystemRepositories = vi.fn(async () => ({
-      repositories: [{ name: "repo", local_path: "/code/repo", added }],
-    }));
+    const listFilesystemRepositories = vi.fn(async () => {
+      if (added === null) throw new Error("unavailable");
+      return { repositories: [{ name: "repo", local_path: "/code/repo", added }] };
+    });
     const runtime = makeTestAppRuntime(makeGeneratedClient({ SystemService: { listFilesystemRepositories } }));
+    let projectRead: Promise<unknown> | undefined;
+    const runCommand: OwnedAppRuntime["runCommand"] = (program, options) => {
+      const execution = runtime.runCommand(program, options);
+      if (options.operation === "list onboarding projects") projectRead = execution.exit;
+      return execution;
+    };
     const { default: App } = await import("./App.svelte");
     try {
-      render(App, { target: createAppTarget(), props: { runtime } });
+      render(App, { target: createAppTarget(), props: { runtime: { ...runtime, runCommand } } });
       await waitFor(() => expect(listFilesystemRepositories).toHaveBeenCalled());
+      await projectRead;
+      await tick();
       await waitFor(() =>
         expect(Boolean(screen.queryByRole("region", { name: "Kenn Forge first-run setup" }))).toBe(opens),
       );

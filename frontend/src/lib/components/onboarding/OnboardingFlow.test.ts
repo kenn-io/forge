@@ -397,7 +397,7 @@ describe("OnboardingFlow", () => {
     expect(observedWorkspaceRequests).toEqual([]);
   });
 
-  it("finishes with local repositories when GitHub is ready", async () => {
+  it("finishes with selected local repositories", async () => {
     mocks.listLocalRepositories.mockReturnValue(
       Effect.succeed({ repositories: [{ name: "alpha", local_path: "/code/alpha", added: false }] }),
     );
@@ -433,12 +433,21 @@ describe("OnboardingFlow", () => {
     mocks.listLocalRepositories.mockReturnValue(
       Effect.succeed({ repositories: [{ name: "alpha", local_path: "/code/alpha", added: false }] }),
     );
+    const fallback = globalThis.fetch;
+    const fetchSpy = vi.fn((input: RequestInfo | URL, init?: RequestInit) => fallback(input, init));
+    vi.stubGlobal("fetch", fetchSpy);
     renderFlow(storeFixture().stores);
     await fireEvent.click(await screen.findByRole("checkbox", { name: /alpha/ }));
     const row = screen.getByText("GitLab, Forgejo, or Gitea").closest<HTMLElement>('[role="listitem"]')!;
     await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
     expect(screen.getByText("Forgejo", { selector: "strong" })).toBeTruthy();
     expect((screen.getByRole("checkbox", { name: /alpha/ }) as HTMLInputElement).checked).toBe(true);
+    expect(
+      fetchSpy.mock.calls.some(([input, init]) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        return new URL(request.url).pathname === "/api/v1/projects" && request.method === "POST";
+      }),
+    ).toBe(false);
   });
 
   it("keeps a failed local selection after importing a host repository", async () => {

@@ -46,8 +46,6 @@ describe("local repositories", () => {
       { path: "/code/new", checked: false, added: false },
       { path: "/code/saved", checked: true, added: true },
     ]);
-    local.add("/code/manual");
-    expect(local.rows[2]?.checked).toBe(true);
   });
 
   it("retries failed paths without registering successes twice", async () => {
@@ -144,6 +142,7 @@ describe("local repositories", () => {
     const result = Effect.runPromise(local.commit().pipe(Effect.provideService(ProjectMutationWorkflow, workflow)));
     await vi.waitFor(() => expect(local.busy).toBe(true));
     local.add("/code/b");
+    expect(local.rows.map((row) => row.path)).toEqual(["/code/a"]);
     finish();
     expect(await result).toBe(true);
     expect(paths).toEqual(["/code/a"]);

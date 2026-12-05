@@ -613,6 +613,34 @@ func TestFleetSnapshotProjectWorktreeRuntimeE2E(t *testing.T) {
 	require.NotNil(summarySessionByScopedKey(snap.Sessions, sessionScopedKey))
 }
 
+func TestFleetSnapshotLocalWorkspaceProjectIdentityE2E(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	ts, database := bootFleetServer(t, nil)
+	ctx := t.Context()
+	projectPath := filepath.Join(t.TempDir(), "site")
+	project, err := database.CreateProject(ctx, dbpkg.CreateProjectInput{
+		DisplayName: "site", LocalPath: projectPath, DefaultBranch: "main",
+	})
+	require.NoError(err)
+	require.NoError(database.InsertWorkspace(ctx, &dbpkg.Workspace{
+		ID: "local-site", ProjectID: project.ID, RepoName: "site", ItemType: dbpkg.WorkspaceItemTypeAdHoc,
+		ItemKey: "feature", GitHeadRef: "feature", WorktreePath: filepath.Join(t.TempDir(), "worktree"), Status: "ready", CreatedAt: time.Now().UTC(),
+	}))
+	var snapshot fleet.Snapshot
+	getJSON(t, ts, "/api/v1/snapshot", &snapshot)
+	require.Len(snapshot.Workspaces, 1)
+	require.Equal(project.ID, snapshot.Workspaces[0].ProjectID)
+	require.Equal(projectPath, snapshot.Workspaces[0].ProjectPath)
+	var response struct {
+		ProjectID   string `json:"project_id"`
+		ProjectPath string `json:"project_path"`
+	}
+	getJSON(t, ts, "/api/v1/workspaces/local-site", &response)
+	require.Equal(project.ID, response.ProjectID)
+	require.Equal(projectPath, response.ProjectPath)
+}
+
 func TestFleetSnapshotEmptyTmuxServerE2E(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)

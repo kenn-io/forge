@@ -23,6 +23,8 @@ export type WorkspaceDetail = Pick<
     Pick<
       GeneratedWorkspace,
       | "item_key"
+      | "project_id"
+      | "project_path"
       | "kata"
       | "commit_attribution"
       | "worktree_dirty"
@@ -104,6 +106,8 @@ const WorkspaceDetailSchema = Schema.Struct({
   mr_state: Schema.optionalKey(Schema.NullOr(Schema.String)),
   mr_title: Schema.optionalKey(Schema.NullOr(Schema.String)),
   platform_host: Schema.String,
+  project_id: Schema.optionalKey(Schema.String),
+  project_path: Schema.optionalKey(Schema.String),
   repo: Repo,
   repo_name: Schema.String,
   repo_owner: Schema.String,

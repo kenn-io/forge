@@ -1,6 +1,6 @@
 <script lang="ts">
   import ErrorShown from "../shared/ErrorShown.svelte";
-  import { Effect } from "effect";
+  import { Effect, Result } from "effect";
   import { untrack } from "svelte";
   import { getStores } from "../../context.js";
   import WorkspaceCreateSplitButton from "../workspace/WorkspaceCreateSplitButton.svelte";
@@ -23,6 +23,7 @@
     type TransientTransportError,
   } from "../../api/effect-errors.js";
   import { executeGeneratedApiRequest } from "../../api/generated-api.js";
+  import { listProjects, createProjectWorkspace } from "../../api/project-intake.js";
   import { RepositoryReads } from "../../api/repository-reads.js";
   import { isTransientPickerReadFailure, retryIdempotentRead } from "../../api/retry-policy.js";
   import { repositoryKeyFromCatalog, repositoryKeyToWire, type RepositoryKey } from "../../api/repository-key.js";
@@ -90,6 +91,8 @@
 
   type RepoOption = {
     key: string;
+    projectId?: string;
+    localPath?: string;
     provider: string;
     platformHost: string;
     repositoryKey: RepositoryKey | undefined;
@@ -235,9 +238,9 @@
     }
     const lastUsed = getLastUsedNewWorkspaceRepoKey();
     if (lastUsed) {
-      return repos.find((repo) => repo.repositoryKey && repoIdentityKey(repo) === lastUsed)?.key ?? "";
+      return repos.find((repo) => repo.projectId ? repo.key === lastUsed : repo.repositoryKey && repoIdentityKey(repo) === lastUsed)?.key ?? "";
     }
-    return repos[0]?.key ?? "";
+    return repos[0]?.key || "";
   }
 
   function loadRepositories(session: object): void {
@@ -246,35 +249,49 @@
     repoLoadExecution = untrack(() => runtime.runCommand(
       Effect.gen(function* () {
         const reads = yield* RepositoryReads;
+        let cachedSelection: string | undefined;
         yield* Effect.sync(() => {
           if (activeSession !== session || reads.snapshot === undefined || repos.length > 0) return;
           repos = reads.snapshot.map(repoOption);
           selectedKey = defaultRepoSelection();
+          cachedSelection = selectedKey;
           if (repos.length > 0) reposLoading = false;
         });
-        const loaded = yield* retryIdempotentRead(reads.refresh, isTransientPickerReadFailure);
+        const [catalog, projects] = yield* Effect.all([
+          Effect.result(retryIdempotentRead(reads.refresh, isTransientPickerReadFailure)),
+          Effect.result(listProjects()),
+        ], { concurrency: 2 });
         yield* Effect.sync(() => {
           if (activeSession !== session) return;
           reposLoading = false;
           const previous = repos.find((repo) => repo.key === selectedKey);
-          repos = loaded.map(repoOption);
-          // Follow the selected identity across renames. A replacement at its
-          // old route must never become the selection.
-          selectedKey = previous
-            ? repos.find((repo) => repo.repositoryKey && repoIdentityKey(repo) === repoIdentityKey(previous))?.key ?? ""
+          const catalogRows = Result.isSuccess(catalog) ? catalog.success : reads.snapshot ?? [];
+          const projectRows = Result.isSuccess(projects) ? projects.success.projects ?? [] : [];
+          repos = [
+            ...catalogRows.map(repoOption),
+            ...projectRows.filter((project) => !project.is_stale).map((project) => ({
+              key: `project:${project.id}`, projectId: project.id, localPath: project.local_path, provider: "", platformHost: "This computer",
+              repositoryKey: undefined, owner: "", name: project.display_name, label: project.display_name,
+            })),
+          ];
+          const failure = Result.isFailure(catalog) ? catalog.failure : Result.isFailure(projects) ? projects.failure : null;
+          reposError = failure instanceof ApiProblemError
+            ? apiErrorMessage(failure.problem, "Could not load repositories")
+            : failure ? "Could not load repositories" : null;
+          selectedKey = cachedSelection === "" && selectedKey === cachedSelection ? defaultRepoSelection() : previous
+            ? repos.find((repo) => previous.projectId ? repo.projectId === previous.projectId : repo.repositoryKey && repoIdentityKey(repo) === repoIdentityKey(previous))?.key ?? ""
             : defaultRepoSelection();
         });
       }),
       {
         operation: "load repositories for a new workspace",
         safeContext: {},
-        onFailure: (failure) => {
+        onFailure: () => {
           if (activeSession !== session) return;
           reposLoading = false;
-          reposError = failure instanceof ApiProblemError
-            ? apiErrorMessage(failure.problem, "Could not load repositories")
-            : "Could not load repositories";
+          reposError = "Could not load repositories";
         },
+
       },
     ));
   }
@@ -370,7 +387,11 @@
   }
 
   const repoRows = $derived<TypeaheadOption[]>(
-    repos.map((repo) => ({ name: repo.key, label: repo.label, meta: repo.platformHost })),
+    repos.map((repo) => {
+      const duplicate = repo.projectId && repos.some((other) => other.projectId && other.projectId !== repo.projectId && other.name === repo.name);
+      const label = duplicate ? `${repo.label} · ${repo.localPath}` : repo.label;
+      return { name: repo.key, label, displayLabel: repo.projectId ? `${label} · This computer` : label, meta: repo.platformHost };
+    }),
   );
 
   const selected = $derived(repos.find((repo) => repo.key === selectedKey) ?? null);
@@ -379,6 +400,7 @@
   );
   const workspaceTargetReason = $derived.by(() => {
     if (!selected) return "";
+    if (selected.projectId && selectedWorkspaceHostKey) return "This repository is only on this computer.";
     if (selectedWorkspaceHostKey.startsWith("devbox:")) {
       const reason = devboxRepositoryUnavailableReason(selected);
       if (reason) return reason;
@@ -465,7 +487,7 @@
 
   const canSubmit = $derived(
     source === "repository"
-      ? !!selected?.repositoryKey && workspaceTargetReason === ""
+      ? !!(selected?.projectId || selected?.repositoryKey) && workspaceTargetReason === ""
       : selectedKataReference !== null && selectedDaemonUsable,
   );
 
@@ -535,7 +557,7 @@
       error = workspaceTargetReason;
       return;
     }
-    if (requestedSource === "repository" && !repo?.repositoryKey) {
+    if (requestedSource === "repository" && !repo?.repositoryKey && !repo?.projectId) {
       error = "Pick a repository.";
       return;
     }
@@ -569,6 +591,7 @@
     submitting = true;
     const createProgram = requestedSource === "repository" && repo
       ? (() => {
+          if (repo.projectId) return createProjectWorkspace(repo.projectId, requested || undefined).pipe(Effect.map(normalizeCreatedWorkspace));
           const ref = {
             provider: repo.provider,
             platformHost: repo.platformHost,
@@ -645,7 +668,7 @@
           if (launchTargetKey) queueWorkspaceLaunch(workspaceId, launchTargetKey, remoteWorkspaceHostKey);
           // The workspace exists either way, so it stays the last-used repo; only
           // the navigation is abandoned when the user moved on.
-          if (requestedSource === "repository" && repo) rememberNewWorkspaceRepoKey(repoIdentityKey(repo));
+          if (requestedSource === "repository" && repo) rememberNewWorkspaceRepoKey(repo.projectId ? repo.key : repoIdentityKey(repo));
         }),
       ),
       Effect.tap((workspaceId) =>
@@ -777,7 +800,7 @@
         />
         <small class="field-hint">
           <GitBranchIcon size="11" strokeWidth="2" aria-hidden="true" />
-          Branches from the repository's default branch in a new worktree.
+          {selected?.projectId ? "Branches from the current checkout in a new worktree." : "Branches from the repository's default branch in a new worktree."}
         </small>
       </label>
 
@@ -945,6 +968,18 @@
   .repo-field {
     --typeahead-min-width: 0;
     --typeahead-max-width: 100%;
+  }
+
+  .repo-field :global(.kit-typeahead__panel) {
+    position: static !important;
+    width: 100% !important;
+    max-height: min(160px, 30vh);
+    margin-top: 4px;
+  }
+
+  .repo-field :global(.kit-typeahead__input--over-trigger) {
+    height: var(--typeahead-control-height, 26px);
+    bottom: auto;
   }
 
   .field-label {

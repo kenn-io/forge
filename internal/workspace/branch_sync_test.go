@@ -321,6 +321,40 @@ func TestWorktreeBranchSyncUsesNonOriginRemote(t *testing.T) {
 	assert.Equal(Divergence{}, div)
 }
 
+func TestProjectWorkspaceBranchSyncWithCloneManager(t *testing.T) {
+	require := require.New(t)
+	work := gitfixture.DivergenceWorktree(t)
+	remote := filepath.Join(filepath.Dir(work), "remote.git")
+	database := openTestDB(t)
+	project, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "site", LocalPath: work, DefaultBranch: "main"})
+	require.NoError(err)
+	ws := &db.Workspace{
+		ID: "local-sync", ProjectID: project.ID, RepoName: "site", ItemType: db.WorkspaceItemTypeAdHoc,
+		ItemKey: db.AdHocWorkspaceItemKey("feature"), GitHeadRef: "feature", WorktreePath: work, Status: "ready", CreatedAt: time.Now().UTC(),
+	}
+	require.NoError(database.InsertWorkspace(t.Context(), ws))
+	manager := newWorkspaceTestManager(t, database, t.TempDir())
+	clones := gitclone.New(t.TempDir(), nil)
+	t.Cleanup(clones.Wait)
+	manager.SetClones(clones)
+	require.NoError(os.WriteFile(filepath.Join(work, "f.txt"), []byte("local change\n"), 0o644))
+	runWorkspaceTestGit(t, work, "add", ".")
+	runWorkspaceTestGit(t, work, "commit", "-m", "local change")
+	require.NoError(manager.PushWorktreeBranch(t.Context(), ws.ID, "", "", "", "site", work))
+	require.Equal(gitfixture.SHA(t, work, "HEAD"), gitfixture.SHA(t, remote, "refs/heads/feature"))
+
+	other := filepath.Join(filepath.Dir(work), "other")
+	runWorkspaceTestGit(t, filepath.Dir(work), "clone", "--branch", "feature", remote, other)
+	runWorkspaceTestGit(t, other, "config", "user.email", "other@example.com")
+	runWorkspaceTestGit(t, other, "config", "user.name", "Other")
+	require.NoError(os.WriteFile(filepath.Join(other, "f.txt"), []byte("remote change\n"), 0o644))
+	runWorkspaceTestGit(t, other, "add", ".")
+	runWorkspaceTestGit(t, other, "commit", "-m", "remote change")
+	runWorkspaceTestGit(t, other, "push", "origin", "feature")
+	require.NoError(manager.PullWorktreeBranch(t.Context(), ws.ID, "", "", "", "site", work))
+	require.Equal(gitfixture.SHA(t, other, "HEAD"), gitfixture.SHA(t, work, "HEAD"))
+}
+
 func TestPullWorktreeBranchRejectsDirtyWorktree(t *testing.T) {
 	require := require.New(t)
 	work := gitfixture.DivergenceWorktree(t)

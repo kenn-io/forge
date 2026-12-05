@@ -27,6 +27,7 @@ import (
 	"go.kenn.io/forge/internal/projects"
 	"go.kenn.io/forge/internal/providerplane"
 	"go.kenn.io/forge/internal/server/httpapi"
+	"go.kenn.io/forge/internal/workspace"
 	"go.kenn.io/forge/internal/workspace/localruntime"
 	"go.kenn.io/forge/platform"
 )
@@ -48,6 +49,7 @@ type registerProjectInput struct {
 }
 
 type projectResponse struct {
+	IsStale          bool                     `json:"is_stale,omitempty"`
 	ID               string                   `json:"id"`
 	DisplayName      string                   `json:"display_name"`
 	LocalPath        string                   `json:"local_path"`
@@ -515,6 +517,66 @@ func (s *Handler) getProject(
 	return &getProjectOutput{Body: projectResponseFromDB(project)}, nil
 }
 
+type createProjectWorkspaceInput struct {
+	ProjectID string `path:"project_id"`
+	Body      struct {
+		Branch *string `json:"branch,omitempty"`
+	}
+}
+
+func (s *Handler) createProjectWorkspace(ctx context.Context, input *createProjectWorkspaceInput) (*createWorkspaceOutput, error) {
+	if s.workspaces == nil {
+		return nil, httpapi.ServiceUnavailable("workspace manager not configured")
+	}
+	project, err := s.db.GetProjectByID(ctx, input.ProjectID)
+	if errors.Is(err, db.ErrProjectNotFound) {
+		return nil, httpapi.NotFound(httpapi.CodeProjectNotFound, "project not found", nil)
+	}
+	if err != nil {
+		return nil, httpapi.Internal("get project: " + err.Error())
+	}
+	if project.IsStale {
+		return nil, httpapi.Conflict(httpapi.CodeConflict, "project is unavailable", nil)
+	}
+	branch := strings.TrimSpace(derefString(input.Body.Branch))
+	if branch != "" {
+		existing, lookupErr := s.db.GetWorkspaceByItemKeyForProject(ctx, project.ID, db.WorkspaceItemTypeAdHoc, db.AdHocWorkspaceItemKey(branch))
+		if lookupErr != nil {
+			return nil, httpapi.Internal("lookup workspace: " + lookupErr.Error())
+		}
+		if existing != nil {
+			return s.existingAdHocWorkspaceResponse(ctx, existing.ID)
+		}
+	}
+	ws, err := s.workspaces.CreateAdHocFromProject(ctx, project, workspace.CreateAdHocOptions{BranchName: branch})
+	if errors.Is(err, workspace.ErrWorkspaceDuplicate) {
+		if branch != "" {
+			existing, lookupErr := s.db.GetWorkspaceByItemKeyForProject(ctx, project.ID, db.WorkspaceItemTypeAdHoc, db.AdHocWorkspaceItemKey(branch))
+			if lookupErr != nil {
+				return nil, httpapi.Internal("lookup workspace: " + lookupErr.Error())
+			}
+			if existing != nil {
+				return s.existingAdHocWorkspaceResponse(ctx, existing.ID)
+			}
+		}
+		return nil, httpapi.Conflict(httpapi.CodeConflict, "workspace already exists for this branch", nil)
+	}
+	if err != nil {
+		return s.adHocWorkspaceCreateError(ctx, nil, "", "", err)
+	}
+	s.runWorkspaceSetup(ws)
+	summary, err := s.workspaces.GetSummary(ctx, ws.ID)
+	if err != nil {
+		return nil, httpapi.Internal("get workspace summary: " + err.Error())
+	}
+	if summary == nil {
+		return nil, httpapi.Internal("workspace summary missing after create")
+	}
+	response := s.toWorkspaceResponse(ctx, summary)
+	response.Created = true
+	return &createWorkspaceOutput{Status: http.StatusAccepted, Body: response}, nil
+}
+
 // deleteProject handles DELETE /api/v1/projects/{project_id}. Live runtime
 // sessions on the project's worktrees are stopped (and their tmux sessions
 // killed) before the rows go away, so the delete cannot orphan running tmux
@@ -531,6 +593,13 @@ func (s *Handler) deleteProject(
 		}
 		return nil, httpapi.Internal("list project worktrees: " + err.Error())
 	}
+	hasWorkspaces, err := s.db.ProjectHasWorkspaces(ctx, input.ProjectID)
+	if err != nil {
+		return nil, httpapi.Internal("check project workspaces: " + err.Error())
+	}
+	if hasWorkspaces {
+		return nil, httpapi.Conflict(httpapi.CodeConflict, "project has managed workspaces", nil)
+	}
 	for _, worktree := range worktrees {
 		release, err := s.stopWorktreeRuntimeState(ctx, worktree.ID)
 		defer release()
@@ -541,6 +610,9 @@ func (s *Handler) deleteProject(
 		}
 	}
 	if err := s.db.DeleteProject(ctx, input.ProjectID); err != nil {
+		if errors.Is(err, db.ErrProjectHasWorkspaces) {
+			return nil, httpapi.Conflict(httpapi.CodeConflict, "project has managed workspaces", nil)
+		}
 		if errors.Is(err, db.ErrProjectNotFound) {
 			return nil, httpapi.NotFound(httpapi.CodeProjectNotFound, "project not found", nil)
 		}
@@ -2075,6 +2147,7 @@ func RuntimeLaunchError(err error) error {
 
 func projectResponseFromDB(p *db.Project) projectResponse {
 	resp := projectResponse{
+		IsStale:       p.IsStale,
 		ID:            p.ID,
 		DisplayName:   p.DisplayName,
 		LocalPath:     p.LocalPath,

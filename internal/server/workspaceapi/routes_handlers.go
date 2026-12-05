@@ -1023,7 +1023,11 @@ func (s *Handler) adHocWorkspaceForBranch(
 	if savedRevision != sourceRevision {
 		return nil, httpapi.Validation("source_revision", "branch already has a different source revision")
 	}
-	summary, err := s.workspaces.GetSummary(ctx, existing.ID)
+	return s.existingAdHocWorkspaceResponse(ctx, existing.ID)
+}
+
+func (s *Handler) existingAdHocWorkspaceResponse(ctx context.Context, id string) (*createWorkspaceOutput, error) {
+	summary, err := s.workspaces.GetSummary(ctx, id)
 	if err != nil {
 		return nil, httpapi.Internal("get workspace summary: " + err.Error())
 	}
@@ -1078,7 +1082,7 @@ func (s *Handler) adHocWorkspaceCreateError(
 	// A racing create for the same branch loses on the workspace unique
 	// index; hand back the winner instead of a conflict the caller cannot
 	// act on.
-	if itemKey != "" && errors.Is(err, workspace.ErrWorkspaceDuplicate) {
+	if repo != nil && itemKey != "" && errors.Is(err, workspace.ErrWorkspaceDuplicate) {
 		existing, existingErr := s.adHocWorkspaceForBranch(ctx, repo, itemKey, sourceRevision)
 		if existingErr == nil && existing != nil {
 			return existing, nil
@@ -1200,7 +1204,7 @@ func (s *Handler) refreshWorkspace(
 		response.PushState = s.workspaces.ExecutionPushState(ctx, summary)
 		return &refreshWorkspaceOutput{Body: response}, nil
 	}
-	if s.syncer == nil {
+	if s.syncer == nil || summary.ProjectID != "" {
 		workspace := summary.Workspace
 		if _, err := s.workspaces.RefreshWorkspaceLaunchSpec(ctx, &workspace); err != nil {
 			return nil, workspaceLaunchSpecProblem(err)

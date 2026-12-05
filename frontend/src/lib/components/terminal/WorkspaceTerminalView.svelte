@@ -1964,6 +1964,7 @@
   });
 
   function displayName(ws: Workspace): string {
+    if (!ws.platform_host && ws.item_type === "adhoc") return ws.repo_name;
     return ws.mr_title ?? ws.git_head_ref;
   }
 
@@ -5067,10 +5068,11 @@
              has always been: no per-leaf strip exists there, so the chrome is the
              only thing left to carry these. -->
         {#if !controlsInPane}
+          {@const headerName = workspace.project_id && workspace.project_path ? `${displayName(workspace)} · ${workspace.project_path}` : displayName(workspace)}
           <div class="header-bar" class:header-bar--compact={compactHeader}>
             <div class="header-start">
-              <span class="header-name" title={displayName(workspace)}>
-                {displayName(workspace)}
+              <span class="header-name" title={headerName}>
+                {headerName}
               </span>
               <code class="header-branch" title={workspace.git_head_ref}>
                 {workspace.git_head_ref}

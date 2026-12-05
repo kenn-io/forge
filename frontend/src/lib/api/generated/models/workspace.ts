@@ -19,6 +19,7 @@ export interface Workspace {
   MRHeadRepo: string | null;
   Platform: string;
   PlatformHost: string;
+  ProjectID: string;
   RepoID: number;
   RepoName: string;
   RepoOwner: string;

@@ -7,7 +7,7 @@ import { workspaceEventStream } from "../components/terminal/workspace-event-str
 import { pollWhileVisible } from "../effect/poll-while-visible.js";
 import type { WorkspaceEventsNotification } from "./events.svelte.js";
 
-type Repository = { provider: string; platformHost?: string | undefined };
+type Repository = { provider: string; platformHost?: string | undefined; projectId?: string | undefined };
 
 /** A machine a workspace can be created on; hostKey is unset for this Forge. */
 export type WorkspaceHostChoice = { readonly hostKey: string | undefined; readonly label: string };
@@ -24,6 +24,7 @@ export function workspaceTargetUnavailableReason(
   repo: Repository,
   availabilityFresh: boolean,
 ): string {
+  if (repo.projectId && host.kind !== "self") return "This repository is only on this computer.";
   if (host.kind === "devbox") {
     const reason = devboxRepositoryUnavailableReason(repo);
     if (reason) return reason;

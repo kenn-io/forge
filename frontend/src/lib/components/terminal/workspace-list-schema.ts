@@ -63,6 +63,8 @@ export type WorkspaceListItem = Pick<
     readonly tmux_pane_title?: string | null;
     readonly fleet_host_key?: string;
     readonly fleet_host_name?: string;
+    readonly project_id?: string;
+    readonly project_path?: string;
     readonly visible?: boolean;
   };
 
@@ -126,6 +128,8 @@ const Workspace = Schema.Struct({
   mr_state: Schema.optionalKey(Schema.NullOr(Schema.String)),
   mr_title: Schema.optionalKey(Schema.NullOr(Schema.String)),
   platform_host: Schema.String,
+  project_id: Schema.optionalKey(Schema.String),
+  project_path: Schema.optionalKey(Schema.String),
   repo: Schema.optionalKey(Repo),
   repo_name: Schema.String,
   repo_owner: Schema.String,

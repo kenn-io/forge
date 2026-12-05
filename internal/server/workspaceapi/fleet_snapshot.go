@@ -67,7 +67,7 @@ func rawWorkspaceFromSummary(
 	response workspaceResponse,
 ) fleet.RawWorkspace {
 	workspace := fleet.RawWorkspace{
-		ID: summary.ID,
+		ID: summary.ID, ProjectID: summary.ProjectID, ProjectPath: summary.ProjectPath,
 		Repository: fleet.RepositoryIdentity{
 			Provider: summary.Platform, PlatformHost: summary.PlatformHost,
 			Key:   summary.RepoKey,

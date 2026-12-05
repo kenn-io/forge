@@ -132,6 +132,7 @@ var ProviderRouteDeclarations = []ProviderRouteRule{
 	{OperationID: "create-pull-request-kata-link", Owner: NodeLocal},
 	{OperationID: "create-pull-request-kata-link-on-host", Owner: NodeLocal},
 	{OperationID: "create-repo-preset", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderWrite},
+	{OperationID: "create-project-workspace", Owner: NodeLocal},
 	{OperationID: "create-repo-workspace", Owner: NodeLocal},
 	{OperationID: "create-repo-workspace-on-host", Owner: NodeLocal},
 	{OperationID: "create-worker-workspace", Owner: NodeLocal},

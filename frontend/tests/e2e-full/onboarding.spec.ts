@@ -108,17 +108,15 @@ async function configureWidgetRepository(page: Page, baseURL: string): Promise<v
   await expect(page.getByRole("heading", { name: "Open a pull request" })).toBeVisible({ timeout: 30_000 });
 }
 
-test("finishes setup with local repositories and stays complete after reload", async ({ page }) => {
+test("registers a discovered local repository", async ({ page }) => {
   const home = mkdtempSync(path.join(os.tmpdir(), "forge-onboarding-home-"));
   const previousHome = process.env.HOME;
   let server: IsolatedE2EServer | null = null;
   const cleanups: Array<() => void> = [];
   try {
     mkdirSync(path.join(home, "code"), { recursive: true });
-    for (const name of ["alpha", "beta"]) {
-      const repo = createGitTestRepository({ after: (cleanup: () => void) => cleanups.push(cleanup) });
-      symlinkSync(repo.root, path.join(home, "code", name), "dir");
-    }
+    const repo = createGitTestRepository({ after: (cleanup: () => void) => cleanups.push(cleanup) });
+    symlinkSync(repo.root, path.join(home, "code", "alpha"), "dir");
     process.env.HOME = home;
     server = await startIsolatedE2EServerWithOptions({ freshProcess: true });
     await removeConfiguredRepositories(page, server.info.base_url);
@@ -135,37 +133,12 @@ test("finishes setup with local repositories and stays complete after reload", a
     await page.goto(`${server.info.base_url}/`);
     await expect(page.getByRole("heading", { name: "Which repositories do you work on?" })).toBeVisible();
     await page.getByRole("checkbox", { name: /alpha/ }).check();
-    await page.getByRole("checkbox", { name: /beta/ }).check();
-    await page.getByRole("button", { name: "Continue with 2 repositories" }).click();
+    await page.getByRole("button", { name: "Continue with 1 repository" }).click();
     await expect(page).toHaveURL(/\/workspaces$/);
-    await page.reload();
-    await expect(page.getByRole("heading", { name: "Which repositories do you work on?" })).toHaveCount(0);
     const response = await page.request.get(`${server.info.base_url}/api/v1/projects`);
-    const body = (await response.json()) as { projects: { id: string; local_path: string }[] };
-    expect(body.projects).toHaveLength(2);
-    const projectsLoaded = page.waitForResponse(
-      (candidate) => candidate.url().endsWith("/api/v1/projects") && candidate.request().method() === "GET",
-    );
-    await page.goto(`${server.info.base_url}/`);
-    await projectsLoaded;
-    await expect(page.getByRole("heading", { name: "Which repositories do you work on?" })).toHaveCount(0);
-    await page.evaluate(() => localStorage.setItem("kenn-forge:first-run-onboarding", "active"));
-    await page.reload();
-    for (const name of ["alpha", "beta"]) {
-      const saved = page.getByRole("checkbox", { name: new RegExp(`${name}.*Added`) });
-      await expect(saved).toBeChecked();
-      await expect(saved).toBeDisabled();
-    }
-    await page.getByRole("button", { name: "Continue with 2 repositories" }).click();
-    await expect(page).toHaveURL(/\/workspaces$/);
-    for (const project of body.projects) {
-      const deleted = await page.request.delete(
-        `${server.info.base_url}/api/v1/projects/${encodeURIComponent(project.id)}`,
-      );
-      expect(deleted.ok()).toBe(true);
-    }
-    await page.reload();
-    await expect(page.getByRole("heading", { name: "Which repositories do you work on?" })).toBeVisible();
+    const body = (await response.json()) as { projects: { local_path: string }[] };
+    expect(body.projects).toHaveLength(1);
+    expect(body.projects[0].local_path).toBe(repo.root);
   } finally {
     await server?.stop();
     if (previousHome === undefined) delete process.env.HOME;

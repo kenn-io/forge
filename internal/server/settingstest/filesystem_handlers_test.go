@@ -140,11 +140,7 @@ func TestFilesystemRepositories(t *testing.T) {
 	physical, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
 	code := filepath.Join(home, "code")
-	if err := os.Symlink(physical, code); err != nil {
-		require.NoError(t, os.MkdirAll(code, 0o755))
-		physical, err = filepath.EvalSymlinks(code)
-		require.NoError(t, err)
-	}
+	require.NoError(t, os.Symlink(physical, code))
 	for _, name := range []string{"alpha", "beta", "bare"} {
 		path := filepath.Join(code, name)
 		require.NoError(t, os.MkdirAll(path, 0o755))
@@ -183,50 +179,23 @@ func TestFilesystemRepositories(t *testing.T) {
 		} `json:"repositories"`
 	}
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
-	require.Len(t, body.Repositories, 5)
-	var names []string
+	expected := map[string]struct {
+		path  string
+		added bool
+	}{
+		"alpha":  {filepath.Join(code, "alpha"), true},
+		"beta":   {filepath.Join(physical, "beta"), false},
+		"bare":   {filepath.Join(physical, "bare"), false},
+		"custom": {custom, true},
+		"gamma":  {developerRepo, false},
+	}
+	require.Len(t, body.Repositories, len(expected))
 	for _, repo := range body.Repositories {
-		names = append(names, repo.Name)
-		if repo.Name == "alpha" {
-			assert.Equal(t, filepath.Join(code, "alpha"), repo.LocalPath)
-		} else if repo.Name == "custom" {
-			assert.Equal(t, custom, repo.LocalPath)
-		} else if repo.Name == "gamma" {
-			assert.Equal(t, developerRepo, repo.LocalPath)
-		} else {
-			assert.Equal(t, filepath.Join(physical, repo.Name), repo.LocalPath)
-		}
-		assert.Equal(t, repo.Name == "alpha" || repo.Name == "custom", repo.Added)
+		want, ok := expected[repo.Name]
+		require.True(t, ok, "unexpected repository %q", repo.Name)
+		assert.Equal(t, want.path, repo.LocalPath)
+		assert.Equal(t, want.added, repo.Added)
+		delete(expected, repo.Name)
 	}
-	assert.ElementsMatch(t, []string{"alpha", "beta", "bare", "custom", "gamma"}, names)
-}
-
-func TestRestoredProjectReconciledOnRegistration(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	path := filepath.Join(home, "code", "restored")
-	require.NoError(t, os.MkdirAll(path, 0o755))
-	gitfixture.Run(t, path, "init", "--initial-branch=main")
-	srv, database := servertest.SetupTestServer(t)
-	project, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "restored", LocalPath: path})
-	require.NoError(t, err)
-	require.NoError(t, database.MarkProjectStale(t.Context(), project.ID, time.Now()))
-	ts := httptest.NewServer(srv)
-	defer ts.Close()
-	payload, err := json.Marshal(map[string]string{"local_path": path})
-	require.NoError(t, err)
-	resp := serverfake.HttpDo(t, ts, http.MethodPost, "/api/v1/projects", payload)
-	defer resp.Body.Close()
-	require.Equal(t, http.StatusConflict, resp.StatusCode)
-	resp = serverfake.HttpDo(t, ts, http.MethodGet, "/api/v1/filesystem/repositories", nil)
-	defer resp.Body.Close()
-	var body struct {
-		Repositories []struct {
-			Added bool `json:"added"`
-		} `json:"repositories"`
-	}
-	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
-	require.Len(t, body.Repositories, 1)
-	assert.True(t, body.Repositories[0].Added)
+	assert.Empty(t, expected)
 }

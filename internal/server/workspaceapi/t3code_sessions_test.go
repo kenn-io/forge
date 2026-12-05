@@ -376,8 +376,16 @@ func TestT3CodeWorkspaceSessionLifecycleAndHookRouting(t *testing.T) {
 	reports := f.activity.LiveReportsForWorkspace(f.worktree, []string{launched.Key})
 	require.Len(reports, 1)
 	assert.Equal(launched.Key, reports[0].RuntimeSessionKey)
-	// A Forge chat agent cannot list or resume the conversation T3 Code runs.
+	// A Forge chat agent cannot list or resume the conversation T3 Code runs,
+	// even after its agent goes idle and its activity report ends.
 	chats, err := f.handler.heldWorkspaceChats(ctx, f.wsID, f.worktree)
+	require.NoError(err)
+	assert.Equal("T3 Code", chats.External["claude-sub-1"])
+	endRec := f.do(t, http.MethodPost, "/api/v1/agent-hooks/claude", map[string]any{
+		"session_id": "claude-sub-1", "cwd": f.worktree, "hook_event_name": "SessionEnd",
+	}, hookHeaders)
+	require.Equal(http.StatusOK, endRec.Code, endRec.Body.String())
+	chats, err = f.handler.heldWorkspaceChats(ctx, f.wsID, f.worktree)
 	require.NoError(err)
 	assert.Equal("T3 Code", chats.External["claude-sub-1"])
 
@@ -897,12 +905,17 @@ func TestT3CodeLaunchFromAFleetPeerIsRefused(t *testing.T) {
 	t.Parallel()
 	f := newT3Fixture(t)
 	ctx := federationauth.WithPrincipal(t.Context(), federationauth.Principal{NodeID: "peer-node"})
-	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/workspaces/"+f.wsID+"/runtime/sessions",
-		strings.NewReader(`{"target_key":"t3code"}`))
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	f.mux.ServeHTTP(rec, req)
-	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	// Both a launch and a quick action's handoff, which runs past the request.
+	for path, body := range map[string]string{
+		"/runtime/sessions":       `{"target_key":"t3code"}`,
+		"/runtime/agent-handoffs": `{"target_key":"t3code","message":"Summarize this change"}`,
+	} {
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/workspaces/"+f.wsID+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		f.mux.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusConflict, rec.Code, "%s: %s", path, rec.Body.String())
+	}
 	assert.Empty(t, f.calls("orchestration.launchThread"))
 }
 

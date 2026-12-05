@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/forge/internal/federationauth"
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/workspace/agenthandoff"
 	"go.kenn.io/forge/internal/workspace/localruntime"
@@ -141,7 +142,13 @@ func (s *Handler) LaunchWorkspaceAgentHandoffService(
 		return WorkspaceAgentHandoffResult{}, err
 	}
 
-	handoffCtx, cancel := context.WithTimeout(s.agentHandoffContext(), s.agentHandoffTimeoutOrDefault())
+	// The handoff outlives the request, but keeps who asked for it: a fleet
+	// peer cannot start a T3 Code thread here.
+	parent := s.agentHandoffContext()
+	if principal, ok := federationauth.PrincipalFromContext(ctx); ok {
+		parent = federationauth.WithPrincipal(parent, principal)
+	}
+	handoffCtx, cancel := context.WithTimeout(parent, s.agentHandoffTimeoutOrDefault())
 	defer cancel()
 
 	if err := s.waitForWorkspaceReady(handoffCtx, req.WorkspaceID); err != nil {

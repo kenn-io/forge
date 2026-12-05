@@ -252,6 +252,9 @@ func (s *Handler) recordExternalAgentHook(ctx context.Context, agent string, inp
 			if s.agentActivity != nil {
 				if ws, wsErr := s.db.GetWorkspace(ctx, owned.WorkspaceID); wsErr == nil && ws != nil {
 					hook.CWD = ws.WorktreePath
+					// The row keeps the conversation after its activity
+					// report ends, so it stays held against resume.
+					s.recordAgentConversation(ctx, agent, hook, owned.SessionKey)
 					if err := s.agentActivity.HandleEvent(ctx, agent, &hook, owned.SessionKey); err != nil {
 						slog.Warn("record forge t3code agent activity", "session_key", owned.SessionKey, "err", err)
 						if hook.HookEventName == "SessionEnd" {

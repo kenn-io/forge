@@ -134,25 +134,22 @@ func (s *Handler) heldWorkspaceChats(ctx context.Context, workspaceID, worktreeP
 			}
 		}
 	}
-	// A thread Forge launched in T3 Code reports its agent's conversation as
-	// activity on its runtime session, not as an external session, and
-	// T3 Code still runs that conversation.
-	if s.agentActivity != nil && s.workspaces != nil {
+	// A thread Forge launched in T3 Code saves its agent's conversation on
+	// its runtime row, not as an external session, and T3 Code still owns
+	// that conversation, even while its agent is idle.
+	if s.workspaces != nil {
 		stored, err := s.workspaces.RuntimeSessionsForWorkspace(ctx, workspaceID)
 		if err != nil {
 			return chats, httpapi.Internal("list runtime sessions: " + err.Error())
 		}
-		var keys []string
 		for _, item := range stored {
-			if item.Kind == string(localruntime.LaunchTargetT3Code) {
-				keys = append(keys, item.SessionKey)
+			if item.Kind != string(localruntime.LaunchTargetT3Code) || item.ConversationID == "" {
+				continue
 			}
-		}
-		for _, report := range s.agentActivity.LiveReportsForWorkspace(worktreePath, keys) {
 			if chats.External == nil {
 				chats.External = make(map[string]string)
 			}
-			chats.External[report.SessionID] = "T3 Code"
+			chats.External[item.ConversationID] = "T3 Code"
 		}
 	}
 	return chats, nil

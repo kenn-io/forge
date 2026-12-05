@@ -15,6 +15,7 @@
     type SessionHostKey,
   } from "../../stores/session-host.svelte.ts";
   import PooledSessionTerminal from "./PooledSessionTerminal.svelte";
+  import T3CodeFrameHost from "../t3code/T3CodeFrameHost.svelte";
 
   const { settings: settingsStore } = getStores();
 
@@ -68,6 +69,10 @@
     onHoldingChange={(holding) => noteSessionHolding(session.hostKey, holding)}
   />
 {/each}
+
+<!-- Outside the session wrappers for the same reason: they are reparented, and
+     moving an iframe reloads it. -->
+<T3CodeFrameHost />
 
 <style>
   .session-pool-parking {

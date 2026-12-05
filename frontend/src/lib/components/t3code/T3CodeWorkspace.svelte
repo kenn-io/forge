@@ -1,127 +1,99 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { Button, Spinner } from "@kenn-io/kit-ui";
-  import { configuredT3CodeBasePath, t3CodeThreadEmbedPath } from "../../api/runtime-base.js";
-  import { isDark } from "../../stores/theme.svelte.js";
+  import type { SessionHostKey } from "../../stores/session-host.svelte.ts";
+  import {
+    claimT3CodeFrame,
+    focusT3CodeFrame,
+    releaseT3CodeFrame,
+    retryT3CodeFrame,
+    t3CodeFrameStatus,
+  } from "../../stores/t3code-frame.svelte.ts";
 
   interface Props {
+    hostKey: SessionHostKey;
     environmentId?: string | undefined;
     threadId?: string | undefined;
     label: string;
     active: boolean;
     disabled?: boolean;
+    /** Set when the workspace runs on another fleet host or devbox. */
+    fleetHostKey?: string | undefined;
     onConnectionChange?: (connected: boolean) => void;
   }
 
   let {
+    hostKey,
     environmentId = "",
     threadId = "",
     label,
     active,
     disabled = false,
+    fleetHostKey = undefined,
     onConnectionChange,
   }: Props = $props();
 
-  let iframeEl = $state<HTMLIFrameElement | null>(null);
-  let loaded = $state(false);
-  let loadError = $state(false);
-  let reloadNonce = $state(0);
-
+  // The chat itself is the page's shared frame (T3CodeFrameHost), laid over
+  // this slot while this session owns it. This component is the slot's
+  // stand-in: it claims the frame and shows the frame's load state.
+  const remote = $derived(fleetHostKey !== undefined);
   const hasThread = $derived(environmentId.trim() !== "" && threadId.trim() !== "");
-  const embedSrc = $derived(
-    hasThread ? t3CodeThreadEmbedPath(environmentId.trim(), threadId.trim()) : "",
-  );
-  const proxyPrefix = $derived(configuredT3CodeBasePath());
+  const usesFrame = $derived(!remote && hasThread);
+  const status = $derived(t3CodeFrameStatus());
 
-  function postThemeToFrame(): void {
-    const win = iframeEl?.contentWindow;
-    if (!win || typeof window === "undefined") return;
-    const mode = isDark() ? "dark" : "light";
-    try {
-      win.postMessage({ type: "forge:t3-theme", mode }, window.location.origin);
-    } catch {
-      // Frame may not be ready yet.
-    }
-  }
-
-  function handleLoad(): void {
-    // Guard against the embedded SPA reloading onto a non-proxied Forge path.
-    try {
-      const framePath = iframeEl?.contentWindow?.location.pathname ?? "";
-      if (
-        framePath !== "" &&
-        !framePath.startsWith(proxyPrefix) &&
-        !framePath.startsWith(`/${encodeURIComponent(environmentId.trim())}/`)
-      ) {
-        if (iframeEl && embedSrc) {
-          iframeEl.src = embedSrc;
-          return;
-        }
-      }
-    } catch {
-      // Cross-origin access error; leave frame alone.
-    }
-    loaded = true;
-    loadError = false;
-    onConnectionChange?.(true);
-    postThemeToFrame();
-  }
-
-  function handleError(): void {
-    loaded = false;
-    loadError = true;
-    onConnectionChange?.(false);
-  }
-
-  function reloadFrame(): void {
-    loaded = false;
-    loadError = false;
-    reloadNonce += 1;
+  function claim(): void {
+    if (usesFrame) claimT3CodeFrame(hostKey);
   }
 
   $effect(() => {
-    void isDark();
-    if (loaded) postThemeToFrame();
+    if (!usesFrame || !active) return;
+    const key = hostKey;
+    untrack(() => claimT3CodeFrame(key));
+    return () => releaseT3CodeFrame(key);
   });
 
+  // Every local session shares the frame, so they share its connection.
   $effect(() => {
-    if (!hasThread) {
-      onConnectionChange?.(false);
-    }
+    const connected = usesFrame ? (status === "loaded" ? true : status === "error" ? false : null) : false;
+    if (connected === null) return;
+    untrack(() => onConnectionChange?.(connected));
   });
 
-  export function focus(): void {
-    iframeEl?.focus();
+  /** Focus the chat; false when there is no frame to take focus. */
+  export function focus(): boolean {
+    if (!usesFrame) return false;
+    claim();
+    return focusT3CodeFrame();
   }
 </script>
 
-<div class={["t3code-workspace", disabled && "disabled", !active && "inactive"]}>
-  {#if !hasThread}
+<!-- With two T3 Code panes on screen, the frame shows in the latest one; a
+     click on the other moves it there. Keyboard users get there through
+     focus(). -->
+<div
+  class={["t3code-workspace", disabled && "disabled", !active && "inactive"]}
+  role="presentation"
+  inert={disabled}
+  onpointerdown={claim}
+>
+  {#if remote}
+    <div class="t3code-empty" role="status">
+      <p>The T3 Code chat opens on the host that runs this workspace.</p>
+    </div>
+  {:else if !hasThread}
     <div class="t3code-empty" role="status">
       <p>T3 Code thread metadata is missing for {label}.</p>
     </div>
-  {:else if loadError}
+  {:else if status === "error"}
     <div class="t3code-empty" role="alert">
       <p>Could not load the T3 Code chat panel for {label}. Check that the T3 Code server is running on this host.</p>
-      <Button onclick={reloadFrame}>Retry</Button>
+      <Button onclick={retryT3CodeFrame}>Retry</Button>
     </div>
-  {:else}
-    {#if !loaded}
-      <div class="t3code-loading" role="status">
-        <Spinner size={18} label="" />
-        <span>Connecting to T3 Code…</span>
-      </div>
-    {/if}
-    {#key `${embedSrc}:${reloadNonce}`}
-      <iframe
-        bind:this={iframeEl}
-        class={["t3code-frame", loaded && "loaded"]}
-        src={embedSrc}
-        title={`${label} chat`}
-        allow="clipboard-read; clipboard-write"
-        onload={handleLoad}
-        onerror={handleError}
-      ></iframe>
-    {/key}
+  {:else if status === "loading"}
+    <div class="t3code-loading" role="status">
+      <Spinner size={18} label="" />
+      <span>Connecting to T3 Code…</span>
+    </div>
   {/if}
 </div>
 
@@ -141,21 +113,6 @@
   .t3code-workspace.disabled {
     pointer-events: none;
     opacity: 0.7;
-  }
-
-  .t3code-frame {
-    flex: 1 1 auto;
-    width: 100%;
-    height: 100%;
-    border: 0;
-    display: block;
-    background: transparent;
-    opacity: 0;
-    transition: opacity 120ms ease;
-  }
-
-  .t3code-frame.loaded {
-    opacity: 1;
   }
 
   .t3code-loading,

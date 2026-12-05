@@ -613,6 +613,24 @@ describe("MobileWorkspaceTerminal", () => {
     }
   });
 
+  it.each([
+    { hostKey: undefined, offersT3Code: true },
+    { hostKey: "peer-one", offersT3Code: false },
+  ])("offers T3 Code only for a workspace on this host (hostKey: $hostKey)", async ({ hostKey, offersT3Code }) => {
+    const launchTargets = [
+      { key: "helper", label: "Helper", kind: "agent", available: true, source: "config" },
+      { key: "t3code", label: "T3 Code", kind: "t3code", available: true, source: "builtin" },
+    ];
+    mocks.runtimeClient.getWorkspaceRuntime.mockResolvedValue({ ...runtime, launch_targets: launchTargets });
+    mocks.runtimeClient.getFleetWorkspaceRuntime.mockResolvedValue({ ...runtime, launch_targets: launchTargets });
+    render(MobileWorkspaceTerminal, { props: { ...props, ...(hostKey === undefined ? {} : { hostKey }) } });
+    await fireEvent.click(await screen.findByRole("button", { name: "Terminal options" }));
+    await fireEvent.click(await screen.findByRole("button", { name: /New terminal/ }));
+    const sheet = within(await screen.findByRole("dialog", { name: "Launch workspace session" }));
+    expect(sheet.getByRole("button", { name: /Helper/ })).toBeTruthy();
+    expect(sheet.queryByRole("button", { name: /T3 Code/ }) !== null).toBe(offersT3Code);
+  });
+
   it("tells the host it is viewing only while the page is shown", async () => {
     const view = render(MobileWorkspaceTerminal, { props: { ...props, visible: false } });
     await waitFor(() => expect(mocks.runtimeClient.getWorkspaceRuntime).toHaveBeenCalledOnce());

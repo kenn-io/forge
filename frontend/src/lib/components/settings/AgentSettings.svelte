@@ -133,12 +133,13 @@
       label,
       binary,
       args: stringifyArgs(command.slice(1)),
-      protocol:
-        agent?.protocol === "acp"
-          ? "acp"
-          : agent?.protocol === "t3code"
-            ? "t3code"
-            : (builtin?.protocol ?? "terminal"),
+      // A configured agent that omits protocol is terminal; only an
+      // unconfigured built-in takes the built-in's own protocol.
+      protocol: agent
+        ? agent.protocol === "acp" || agent.protocol === "t3code"
+          ? agent.protocol
+          : "terminal"
+        : (builtin?.protocol ?? "terminal"),
       enabled: agent?.enabled ?? true,
       disableForgeTools: agent?.disable_forge_tools ?? false,
       env: envRows(agent?.env),
@@ -195,7 +196,9 @@
       const binary = draft.binary.trim();
       const args = parseArgs(draft.args);
       const label = (draft.label.trim() || builtin?.label || key);
-      const command = binary === "" ? [] : [binary, ...args];
+      // T3 Code always runs the host's own install, so it never carries a command.
+      const t3code = draft.protocol === "t3code";
+      const command = t3code || binary === "" ? [] : [binary, ...args];
       const env = envRecord(draft.env);
 
       if (draft.builtin && builtin) {
@@ -204,8 +207,7 @@
           draft.protocol === defaultProtocol && !draft.disableForgeTools && enabled &&
           Object.keys(env).length === 0 &&
           label === builtin.label &&
-          binary === builtin.binary &&
-          args.length === 0;
+          (t3code || (binary === builtin.binary && args.length === 0));
         if (isDefault && !preservedDefaultKeys.has(key)) continue;
       }
 
@@ -318,7 +320,7 @@
   function resetBuiltin(draft: AgentDraft): void {
     const builtin = builtins.find((candidate) => candidate.key === draft.key);
     if (!builtin) return;
-    draft.protocol = "terminal";
+    draft.protocol = builtin.protocol ?? "terminal";
     draft.label = builtin.label;
     draft.binary = builtin.binary;
     draft.args = "";
@@ -567,29 +569,31 @@
                 />
               </div>
             </div>
-            <div class="agent-field-group">
-              <label class="field">
-                <span>{draft.protocol === "acp" ? "ACP executable" : draft.protocol === "t3code" ? "t3 binary (optional)" : "Binary"}</span>
-                <input
-                  type="text"
-                  bind:value={draft.binary}
-                  aria-label={`${agentName(draft)} binary`}
-                  disabled={saving || !draft.enabled}
-                  placeholder={draft.key || "agent"}
-                />
-              </label>
+            {#if draft.protocol !== "t3code"}
+              <div class="agent-field-group">
+                <label class="field">
+                  <span>{draft.protocol === "acp" ? "ACP executable" : "Binary"}</span>
+                  <input
+                    type="text"
+                    bind:value={draft.binary}
+                    aria-label={`${agentName(draft)} binary`}
+                    disabled={saving || !draft.enabled}
+                    placeholder={draft.key || "agent"}
+                  />
+                </label>
 
-              <label class="field field--args">
-                <span>Arguments</span>
-                <input
-                  type="text"
-                  bind:value={draft.args}
-                  aria-label={`${agentName(draft)} arguments`}
-                  disabled={saving || !draft.enabled}
-                  placeholder="--flag value"
-                />
-              </label>
-            </div>
+                <label class="field field--args">
+                  <span>Arguments</span>
+                  <input
+                    type="text"
+                    bind:value={draft.args}
+                    aria-label={`${agentName(draft)} arguments`}
+                    disabled={saving || !draft.enabled}
+                    placeholder="--flag value"
+                  />
+                </label>
+              </div>
+            {/if}
             <div class="env-group">
               <span class="env-heading">Environment</span>
               {#each draft.env as row, index (row.id)}

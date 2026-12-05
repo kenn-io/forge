@@ -181,8 +181,8 @@
               }
               const focusTerminal = () => {
                 if (session.kind === "t3code") {
-                  t3codePane?.focus();
-                  if (!node.contains(document.activeElement)) node.focus();
+                  // The chat frame is shared and lives outside this wrapper.
+                  if (!t3codePane?.focus()) node.focus();
                   return;
                 }
                 terminalPane?.focus({ soft: requested !== "explicit" });
@@ -247,7 +247,7 @@
   {#if session.kind === "acp"}
     <ACPWorkspace bind:this={chat} websocketPath={session.websocketPath} sessionKey={session.hostKey} label={session.label ?? "Agent"} status={session.status} active={active && attached} disabled={session.disabled ?? false} {onConnectionChange} {onHoldingChange} {onExit} />
   {:else if session.kind === "t3code"}
-    <T3CodeWorkspace bind:this={t3codePane} environmentId={session.t3codeEnvironmentId} threadId={session.t3codeThreadId} label={session.label ?? "T3 Code"} active={active && attached} disabled={session.disabled ?? false} {onConnectionChange} />
+    <T3CodeWorkspace bind:this={t3codePane} hostKey={session.hostKey} environmentId={session.t3codeEnvironmentId} threadId={session.t3codeThreadId} fleetHostKey={session.fleetHostKey} label={session.label ?? "T3 Code"} active={active && attached} disabled={session.disabled ?? false} {onConnectionChange} />
   {:else if showTerminal}
   {#key stoppedShell}
   <TerminalPane

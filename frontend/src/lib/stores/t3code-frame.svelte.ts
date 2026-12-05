@@ -1,0 +1,68 @@
+import type { SessionHostKey } from "./session-host.svelte.ts";
+
+/**
+ * The page's one T3 Code frame, shared by every local T3 Code session.
+ *
+ * Moving an iframe in the DOM reloads it, and the session pool reparents each
+ * session's subtree between slots. So the frame lives in `T3CodeFrameHost`,
+ * outside the reparented subtrees, sits over the slot of the session that owns
+ * it, and switches threads in place instead of booting T3 Code once per thread.
+ */
+
+export type T3CodeFrameStatus = "loading" | "loaded" | "error";
+
+let status = $state<T3CodeFrameStatus>("loading");
+// Sessions on screen, most recently shown last. The last one owns the frame:
+// two T3 Code panes can be visible at once, but there is only one frame.
+let claims = $state<readonly SessionHostKey[]>([]);
+
+interface T3CodeFrameController {
+  focus: () => boolean;
+  retry: () => void;
+}
+let controller: T3CodeFrameController | null = null;
+
+export function t3CodeFrameStatus(): T3CodeFrameStatus {
+  return status;
+}
+
+export function setT3CodeFrameStatus(next: T3CodeFrameStatus): void {
+  status = next;
+}
+
+export function t3CodeFrameOwner(): SessionHostKey | null {
+  return claims.at(-1) ?? null;
+}
+
+/** Put the frame over this session's slot, taking it from any other. */
+export function claimT3CodeFrame(key: SessionHostKey): void {
+  if (claims.at(-1) === key) return;
+  claims = [...claims.filter((candidate) => candidate !== key), key];
+}
+
+export function releaseT3CodeFrame(key: SessionHostKey): void {
+  if (!claims.includes(key)) return;
+  claims = claims.filter((candidate) => candidate !== key);
+}
+
+export function registerT3CodeFrame(next: T3CodeFrameController): () => void {
+  controller = next;
+  return () => {
+    if (controller === next) controller = null;
+  };
+}
+
+/** Focus the frame; false when there is no frame to focus. */
+export function focusT3CodeFrame(): boolean {
+  return controller?.focus() ?? false;
+}
+
+export function retryT3CodeFrame(): void {
+  controller?.retry();
+}
+
+export function resetT3CodeFrameForTest(): void {
+  status = "loading";
+  claims = [];
+  controller = null;
+}

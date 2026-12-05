@@ -657,17 +657,10 @@ describe("AgentSettings", () => {
     expect(save.disabled).toBe(true);
   });
 
-  it("saves a custom T3 Code agent without requiring a binary", async () => {
-    const saved = [
-      {
-        key: "t3-team",
-        label: "T3 Team",
-        protocol: "t3code" as const,
-        command: [],
-        enabled: true,
-      },
-    ];
-    mockPersistSettings.mockResolvedValue({ agents: saved });
+  it("saves a custom T3 Code agent without the command typed before switching to T3 Code", async () => {
+    mockPersistSettings.mockResolvedValue({
+      agents: [{ key: "t3-team", label: "T3 Team", protocol: "t3code", command: [], enabled: true }],
+    });
     renderAgentSettings({ agents: [], onUpdate: vi.fn() });
 
     await fireEvent.click(screen.getByRole("button", { name: "Add custom agent" }));
@@ -677,15 +670,77 @@ describe("AgentSettings", () => {
     await fireEvent.input(screen.getByLabelText("Custom agent label"), {
       target: { value: "T3 Team" },
     });
+    await fireEvent.input(screen.getByLabelText("T3 Team binary"), { target: { value: "/opt/t3" } });
+    await fireEvent.input(screen.getByLabelText("T3 Team arguments"), { target: { value: "--port 9" } });
     await fireEvent.click(screen.getByTitle("T3 Team experience"));
     await fireEvent.click(screen.getByRole("option", { name: "T3 Code" }));
+
+    expect(screen.queryByLabelText("T3 Team binary")).toBeNull();
+    expect(screen.queryByLabelText("T3 Team arguments")).toBeNull();
+
     await fireEvent.click(screen.getByRole("button", { name: "Save workspace agents" }));
 
     await waitFor(() =>
       expect(mockPersistSettings).toHaveBeenCalledWith({
-        agents: saved,
+        agents: [{ key: "t3-team", label: "T3 Team", protocol: "t3code", command: [], enabled: true }],
       }),
     );
     expect(mockTestACP).not.toHaveBeenCalled();
+  });
+
+  it("drops a stale command from a saved T3 Code agent and hides the command fields", async () => {
+    mockPersistSettings.mockResolvedValue({ agents: [] });
+    renderAgentSettings({
+      agents: [{ key: "t3code", label: "T3 Code", protocol: "t3code", command: ["/opt/t3"], enabled: true }],
+      onUpdate: vi.fn(),
+    });
+
+    await expandAgent("T3 Code");
+    expect(screen.queryByLabelText("T3 Code binary")).toBeNull();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Save workspace agents" }));
+    await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledWith({ agents: [] }));
+  });
+
+  it("keeps the T3 Code built-in saved as Terminal through an unrelated save", async () => {
+    mockPersistSettings.mockResolvedValue({ agents: [] });
+    renderAgentSettings({
+      agents: [{ key: "t3code", label: "T3 Code", command: ["t3"], enabled: true }],
+      onUpdate: vi.fn(),
+    });
+
+    await expandAgent("T3 Code");
+    expect(screen.getByTitle("T3 Code experience").textContent).toContain("Terminal");
+    expect((screen.getByLabelText("T3 Code binary") as HTMLInputElement).value).toBe("t3");
+
+    await expandAgent("Claude");
+    await fireEvent.input(screen.getByLabelText("Claude binary"), { target: { value: "/opt/claude" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Save workspace agents" }));
+
+    await waitFor(() =>
+      expect(mockPersistSettings).toHaveBeenCalledWith({
+        agents: [
+          { key: "claude", label: "Claude", command: ["/opt/claude"], enabled: true },
+          { key: "t3code", label: "T3 Code", command: ["t3"], enabled: true },
+        ],
+      }),
+    );
+  });
+
+  it("resets the T3 Code built-in to its T3 Code experience", async () => {
+    mockPersistSettings.mockResolvedValue({ agents: [] });
+    renderAgentSettings({
+      agents: [{ key: "t3code", label: "T3 Code", command: ["t3"], enabled: true }],
+      onUpdate: vi.fn(),
+    });
+
+    await expandAgent("T3 Code");
+    await fireEvent.click(screen.getByRole("button", { name: "Reset T3 Code" }));
+
+    expect(screen.getByTitle("T3 Code experience").textContent).toContain("T3 Code");
+    expect(screen.queryByLabelText("T3 Code binary")).toBeNull();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Save workspace agents" }));
+    await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledWith({ agents: [] }));
   });
 });

@@ -1,0 +1,198 @@
+<script lang="ts">
+  import { untrack } from "svelte";
+  import type { Attachment } from "svelte/attachments";
+  import { configuredT3CodeBasePath, t3CodeThreadEmbedPath } from "../../api/runtime-base.js";
+  import { isDark } from "../../stores/theme.svelte.js";
+  import {
+    getSessionSlotElement,
+    isSessionSlotVisible,
+    mountedSessions,
+    type MountedSession,
+  } from "../../stores/session-host.svelte.ts";
+  import {
+    registerT3CodeFrame,
+    setT3CodeFrameStatus,
+    t3CodeFrameOwner,
+    t3CodeFrameStatus,
+  } from "../../stores/t3code-frame.svelte.ts";
+
+  // The single T3 Code frame for every local T3 Code session. It sits over the
+  // owning session's slot and is never moved in the DOM, because moving an
+  // iframe reloads it. A session on another fleet host has no frame here.
+  const sessions = $derived(
+    mountedSessions().filter(
+      (session) =>
+        session.kind === "t3code" &&
+        session.fleetHostKey === undefined &&
+        (session.t3codeEnvironmentId ?? "").trim() !== "" &&
+        (session.t3codeThreadId ?? "").trim() !== "",
+    ),
+  );
+  const ownerKey = $derived(t3CodeFrameOwner());
+  const owner = $derived(sessions.find((session) => session.hostKey === ownerKey) ?? null);
+  const slot = $derived(owner !== null && isSessionSlotVisible(owner.hostKey) ? getSessionSlotElement(owner.hostKey) : null);
+  const status = $derived(t3CodeFrameStatus());
+  const proxyPrefix = $derived(configuredT3CodeBasePath());
+
+  let iframeEl = $state<HTMLIFrameElement | null>(null);
+  let rect = $state<DOMRectReadOnly | null>(null);
+  let reloadNonce = $state(0);
+  // Set after one reset from an escaped frame so a frame that keeps escaping
+  // falls through to the error state instead of looping.
+  let escapeReset = false;
+
+  const shown = $derived(slot !== null && rect !== null && rect.width > 0 && rect.height > 0 && status === "loaded");
+
+  function threadPath(session: MountedSession): string {
+    return `/${encodeURIComponent((session.t3codeEnvironmentId ?? "").trim())}/${encodeURIComponent((session.t3codeThreadId ?? "").trim())}`;
+  }
+
+  // The thread the frame boots into: the visible session's, or any mounted one
+  // so a hidden session keeps T3 Code warm for when it shows.
+  function embedSrc(): string {
+    const session = owner ?? sessions[0];
+    if (!session) return "";
+    return t3CodeThreadEmbedPath((session.t3codeEnvironmentId ?? "").trim(), (session.t3codeThreadId ?? "").trim());
+  }
+
+  // Read once per frame, so a thread switch posts a navigation instead of
+  // changing `src`. Only Retry, which recreates the frame, loads a new URL.
+  function initialSrc(): string {
+    return untrack(embedSrc);
+  }
+
+  function post(message: unknown): void {
+    const win = iframeEl?.contentWindow;
+    if (!win) return;
+    try {
+      win.postMessage(message, window.location.origin);
+    } catch {
+      // Frame may not be ready yet.
+    }
+  }
+
+  // Browsers fire `load`, not `error`, for HTTP error pages, so only a document
+  // carrying the proxy's injected embed script counts as T3 Code. The script
+  // strips the proxy prefix from the frame URL, so a reload inside the frame
+  // requests `/<env>/<thread>` from Forge and gets Forge's own app back.
+  function handleLoad(): void {
+    // contentDocument is null for a cross-origin document, which is not T3 Code.
+    const doc = iframeEl?.contentDocument ?? null;
+    if (doc?.querySelector('script[data-forge-t3-embed="1"]')) {
+      escapeReset = false;
+      setT3CodeFrameStatus("loaded");
+      return;
+    }
+    const framePath = doc?.location?.pathname ?? "";
+    const escaped = framePath !== "" && framePath !== proxyPrefix && !framePath.startsWith(`${proxyPrefix}/`);
+    const src = embedSrc();
+    if (escaped && !escapeReset && iframeEl && src) {
+      escapeReset = true;
+      setT3CodeFrameStatus("loading");
+      iframeEl.src = src;
+      return;
+    }
+    setT3CodeFrameStatus("error");
+  }
+
+  function handleError(): void {
+    setT3CodeFrameStatus("error");
+  }
+
+  const frameAttachment: Attachment<HTMLIFrameElement> = (node) => {
+    setT3CodeFrameStatus("loading");
+    const unregister = registerT3CodeFrame({
+      focus: () => {
+        node.focus();
+        return document.activeElement === node;
+      },
+      retry: () => {
+        escapeReset = false;
+        setT3CodeFrameStatus("loading");
+        reloadNonce += 1;
+      },
+    });
+    return () => {
+      unregister();
+      setT3CodeFrameStatus("loading");
+    };
+  };
+
+  // Follow the owning slot. A pane resize or a viewport change resizes the
+  // slot or the document; a move to another pane changes the slot itself.
+  $effect(() => {
+    const el = slot;
+    if (el === null) {
+      rect = null;
+      return;
+    }
+    const measure = () => {
+      rect = el.getBoundingClientRect();
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    observer.observe(document.documentElement);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  });
+
+  $effect(() => {
+    if (status !== "loaded" || owner === null) return;
+    const path = threadPath(owner);
+    untrack(() => post({ type: "forge:t3-navigate", path }));
+  });
+
+  $effect(() => {
+    const mode = isDark() ? "dark" : "light";
+    if (status !== "loaded") return;
+    untrack(() => post({ type: "forge:t3-theme", mode }));
+  });
+</script>
+
+{#if sessions.length > 0}
+  {#key reloadNonce}
+    <iframe
+      bind:this={iframeEl}
+      {@attach frameAttachment}
+      class={["t3code-shared-frame", shown && "shown", owner?.disabled && "disabled"]}
+      style:left={rect ? `${rect.left}px` : undefined}
+      style:top={rect ? `${rect.top}px` : undefined}
+      style:width={rect ? `${rect.width}px` : undefined}
+      style:height={rect ? `${rect.height}px` : undefined}
+      src={initialSrc()}
+      title={`${owner?.label ?? "T3 Code"} chat`}
+      allow="clipboard-read; clipboard-write"
+      inert={!shown || (owner?.disabled ?? false)}
+      onload={handleLoad}
+      onerror={handleError}
+    ></iframe>
+  {/key}
+{/if}
+
+<style>
+  .t3code-shared-frame {
+    position: fixed;
+    left: 0;
+    top: 0;
+    width: 0;
+    height: 0;
+    /* Above the slot's own placeholder, which paints later in the tree. */
+    z-index: 1;
+    border: 0;
+    display: block;
+    background: transparent;
+    visibility: hidden;
+  }
+
+  .t3code-shared-frame.shown {
+    visibility: visible;
+  }
+
+  .t3code-shared-frame.disabled {
+    opacity: 0.7;
+  }
+</style>

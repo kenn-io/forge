@@ -267,6 +267,17 @@ const browserTestProject = defineProject(async () => {
         name: "browser-test-never-responds",
         configureServer(server) {
           server.middlewares.use("/__browser-test/never-responds", () => {});
+          // A stand-in for the T3 Code proxy: a page carrying the embed script
+          // marker that records the messages Forge posts to it
+          // (T3CodeFrameHost.browser.svelte.ts).
+          server.middlewares.use("/__browser-test/t3code/api/t3code/", (_req, res) => {
+            res.setHeader("Content-Type", "text/html");
+            res.end(
+              '<!doctype html><script data-forge-t3-embed="1">window.forgeMessages = [];' +
+                'addEventListener("message", (e) => { if (e.source === parent && e.origin === location.origin) forgeMessages.push(e.data); });' +
+                "</script>",
+            );
+          });
         },
       },
     ],

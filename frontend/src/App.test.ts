@@ -243,6 +243,7 @@ describe("App feature routes", () => {
     startup.emptyConfiguredRepos = true;
     const listFilesystemRepositories = vi.fn(async () => ({
       repositories: [{ name: "repo", local_path: "/code/repo", added: true }],
+      home_dir: "/home/user",
     }));
     const runtime = makeTestAppRuntime(makeGeneratedClient({ SystemService: { listFilesystemRepositories } }));
     const { default: App } = await import("./App.svelte");
@@ -270,7 +271,7 @@ describe("App feature routes", () => {
     startup.emptyConfiguredRepos = true;
     const listFilesystemRepositories = vi.fn(async () => {
       if (added === null) throw new Error("unavailable");
-      return { repositories: [{ name: "repo", local_path: "/code/repo", added }] };
+      return { repositories: [{ name: "repo", local_path: "/code/repo", added }], home_dir: "/home/user" };
     });
     const runtime = makeTestAppRuntime(makeGeneratedClient({ SystemService: { listFilesystemRepositories } }));
     let projectRead: Promise<unknown> | undefined;

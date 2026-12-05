@@ -49,6 +49,10 @@ type t3Fixture struct {
 	settingsRead  atomic.Bool
 	// serverDown reports T3 Code's server as not running.
 	serverDown atomic.Bool
+	// failStopThread names one thread whose force-stop fails.
+	failStopThread atomic.Value
+	// stillStopping makes force-stop answer "releasing".
+	stillStopping atomic.Bool
 
 	mu        sync.Mutex
 	rpcs      []fakeRPCCall
@@ -167,7 +171,7 @@ func (f *t3Fixture) serveT3(w http.ResponseWriter, r *http.Request) {
 	case "/api/projects":
 		body, _ := json.Marshal(map[string]any{"projects": []map[string]any{{
 			"id": "proj-test", "title": "widget", "workspaceRoot": f.worktree,
-			"defaultModelSelection": map[string]any{"instanceId": "claude:default", "model": "claude-sonnet-4-6"},
+			"defaultModelSelection": map[string]any{"instanceId": "claudeAgent", "model": "claude-sonnet-4-6"},
 		}}})
 		_, _ = w.Write(body)
 	case "/ws":
@@ -219,6 +223,10 @@ func (f *t3Fixture) serveRPC(w http.ResponseWriter, r *http.Request) {
 			threadID = fmt.Sprintf("thread-%d", n)
 		}
 		value = map[string]any{"threadId": threadID}
+	case "orchestration.forceStopThread":
+		if f.stillStopping.Load() {
+			value = map[string]any{"outcome": "releasing", "sharedWithThreadIds": []string{}}
+		}
 	case "server.getSettings":
 		if settingsGate != nil {
 			<-settingsGate
@@ -230,7 +238,7 @@ func (f *t3Fixture) serveRPC(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case req.Tag == "orchestration.dispatchCommand" && req.Payload["type"] == "thread.settle" && f.failSettle.Load():
 		exit = map[string]any{"_tag": "Failure", "cause": "Thread has a queued message. Send it or remove it from the queue before settling."}
-	case req.Tag == "orchestration.forceStopThread" && f.failStop.Load():
+	case req.Tag == "orchestration.forceStopThread" && (f.failStop.Load() || f.failStopThread.Load() == req.Payload["threadId"]):
 		exit = map[string]any{"_tag": "Failure", "cause": "agent did not stop"}
 	case req.Tag == "orchestration.launchThread" && f.launchOutcome.Load() == "refuse":
 		exit = map[string]any{"_tag": "Failure", "cause": "provider instance disabled"}
@@ -750,6 +758,49 @@ func TestForcedDeletionProceedsWhenT3CodeCannotStopTheThread(t *testing.T) {
 	unlinked, err := f.database.IsT3CodeThreadUnlinked(t.Context(), session.T3CodeThreadID)
 	require.NoError(t, err)
 	assert.True(t, unlinked)
+}
+
+// A deletion refused partway still ends the sessions of the threads it
+// already stopped, because those threads are settled.
+func TestRefusedDeletionEndsTheT3CodeSessionsItStopped(t *testing.T) {
+	t.Parallel()
+	f := newT3Fixture(t)
+	first := f.launch(t)
+	second := f.launch(t)
+	rows, err := f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	// Deletion stops the threads in the order the rows are stored.
+	stoppedFirst, failing := first, second
+	if rows[0].SessionKey == second.Key {
+		stoppedFirst, failing = second, first
+	}
+	f.failStopThread.Store(failing.T3CodeThreadID)
+
+	rec := f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID, nil, nil)
+	require.NotEqual(t, http.StatusNoContent, rec.Code)
+	rows, err = f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, failing.Key, rows[0].SessionKey)
+	assert.NotEqual(t, stoppedFirst.Key, rows[0].SessionKey)
+}
+
+// T3 Code answers a force-stop it is still carrying out with "releasing";
+// Stop and deletion refuse with 503 so the user tries again.
+func TestT3CodeStillStoppingAnswers503(t *testing.T) {
+	t.Parallel()
+	f := newT3Fixture(t)
+	session := f.launch(t)
+	f.stillStopping.Store(true)
+
+	rec := f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID+"/runtime/sessions/"+session.Key, nil, nil)
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+	rec = f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID, nil, nil)
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+	rows, err := f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
+	require.NoError(t, err)
+	assert.Len(t, rows, 1, "Forge keeps tracking an agent T3 Code may still run")
 }
 
 func TestT3CodeLaunchRejectsAnACPSessionToResume(t *testing.T) {

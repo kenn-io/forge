@@ -53,6 +53,9 @@ var (
 	// Code can fail after it has already started the thread, so the thread
 	// may exist.
 	ErrLaunchFailed = errors.New("T3 Code reported a launch failure")
+	// ErrStillStopping reports a force-stop T3 Code is still carrying out,
+	// so the agent may still run. Trying again later can succeed.
+	ErrStillStopping = errors.New("T3 Code is still stopping the thread's agent; try again shortly")
 	// errRPCNotSent reports an RPC whose WebSocket never opened, so T3 Code
 	// never received it.
 	errRPCNotSent = errors.New("T3 Code RPC was not sent")
@@ -764,7 +767,7 @@ func (c *Client) ForceStopThread(ctx context.Context, threadID string) error {
 		return fmt.Errorf("force-stop T3 Code thread: %w", err)
 	}
 	if result.Outcome == "releasing" {
-		return errors.New("T3 Code is still stopping the thread's agent; try again shortly")
+		return ErrStillStopping
 	}
 	return nil
 }
@@ -808,8 +811,10 @@ type t3Settings struct {
 	ProjectSettingsFolded    bool                         `json:"projectSettingsFolded"`
 	ProjectSettingsOverrides map[string]t3ProjectOverride `json:"projectSettingsOverrides"`
 	ProviderInstances        map[string]struct {
-		Enabled *bool `json:"enabled"`
+		Driver  string `json:"driver"`
+		Enabled *bool  `json:"enabled"`
 		Config  struct {
+			Enabled      *bool            `json:"enabled"`
 			CustomModels []jsontext.Value `json:"customModels"`
 		} `json:"config"`
 	} `json:"providerInstances"`
@@ -818,17 +823,33 @@ type t3Settings struct {
 	} `json:"providerModelPreferences"`
 }
 
-// providerEnabled reports whether projectID may use a provider instance: the
-// project's setting, then the instance's. T3 Code also reads per-driver
-// defaults, which Forge treats as enabled.
+// t3DefaultDisabledDrivers and t3DefaultEnabledInstances are T3 Code
+// v0.1.13's defaults for provider instances the user has not configured
+// (packages/contracts/src/settings.ts).
+var (
+	t3DefaultDisabledDrivers  = []string{"cursor", "grok", "fx", "kiro", "muse", "pi", "opencode", "antigravity"}
+	t3DefaultEnabledInstances = []string{"codex", "claudeAgent"}
+)
+
+// providerEnabled reports whether projectID may use a provider instance, as
+// T3 Code's resolveProjectProviderInstanceEnabled does: the project's
+// setting, then the machine's configuration of the instance, then T3 Code's
+// default for an instance nobody configured.
 func (s *t3Settings) providerEnabled(projectID, instanceID string) bool {
 	if enabled := s.ProjectSettingsOverrides[projectID].ProviderInstances[instanceID].Enabled; enabled != nil {
 		return *enabled
 	}
-	if instance, ok := s.ProviderInstances[instanceID]; ok && instance.Enabled != nil {
-		return *instance.Enabled
+	instance, ok := s.ProviderInstances[instanceID]
+	if !ok {
+		return slices.Contains(t3DefaultEnabledInstances, instanceID)
 	}
-	return true
+	switch {
+	case instance.Enabled != nil && !*instance.Enabled, instance.Config.Enabled != nil && !*instance.Config.Enabled:
+		return false
+	case instance.Enabled != nil || instance.Config.Enabled != nil:
+		return true
+	}
+	return !slices.Contains(t3DefaultDisabledDrivers, instance.Driver)
 }
 
 // modelHidden reports whether the user hid model in T3 Code's model picker.
@@ -892,11 +913,8 @@ func (c *Client) newThreadDefaults(ctx context.Context, session *Session, projec
 	if model := settings.projectDefaultModel(project); model != nil && strings.TrimSpace(model.InstanceID) != "" && strings.TrimSpace(model.Model) != "" {
 		return model, runtimeMode, nil
 	}
-	model, err := c.defaultModelSelection(ctx, session, func(instanceID string) (bool, bool) {
-		if enabled := settings.ProjectSettingsOverrides[project.ID].ProviderInstances[instanceID].Enabled; enabled != nil {
-			return *enabled, true
-		}
-		return false, false
+	model, err := c.defaultModelSelection(ctx, session, func(instanceID string) bool {
+		return settings.providerEnabled(project.ID, instanceID)
 	})
 	if err != nil {
 		return nil, "", err
@@ -975,7 +993,7 @@ func (c *Client) resolveOrCreateProject(
 	// repository identity names another repository.
 	var best *t3Project
 	for _, proj := range live {
-		if match, known := identityMatches(proj, targetRemote); targetRemote != "" && known && !match {
+		if targetRemote != "" && projectNamesOtherRepository(ctx, proj, targetRemote) {
 			continue
 		}
 		root := canonicalPath(proj.WorkspaceRoot)
@@ -1044,6 +1062,20 @@ func projectMatchesRemote(ctx context.Context, proj *t3Project, targetRemote str
 		return false
 	}
 	return normalizeGitRemote(gitOriginURL(ctx, proj.WorkspaceRoot)) == targetRemote
+}
+
+// projectNamesOtherRepository reports whether a project is known to be for
+// a repository other than targetRemote: by T3 Code's identity, or, when T3
+// Code has none yet, by the git origin of the project's folder.
+func projectNamesOtherRepository(ctx context.Context, proj *t3Project, targetRemote string) bool {
+	if match, known := identityMatches(proj, targetRemote); known {
+		return !match
+	}
+	if proj.WorkspaceRoot == "" {
+		return false
+	}
+	origin := normalizeGitRemote(gitOriginURL(ctx, proj.WorkspaceRoot))
+	return origin != "" && origin != targetRemote
 }
 
 // splitRemote splits a normalizeGitRemote result into its host, without a
@@ -1123,9 +1155,10 @@ type t3ProviderModel struct {
 // defaultModelSelection picks the model T3 Code's composer gives a project
 // with no default model (resolveProjectDefaultProviderModelSelection): the
 // first provider group, then all providers, each taking a ready provider
-// before any other usable one. projectEnabled reports the project's own
-// setting for a provider instance, if it has one.
-func (c *Client) defaultModelSelection(ctx context.Context, session *Session, projectEnabled func(string) (enabled, set bool)) (*ModelSelection, error) {
+// before any other usable one. enabled reports whether the project may use
+// a provider instance; the provider list's own flag also counts instances
+// another project enabled.
+func (c *Client) defaultModelSelection(ctx context.Context, session *Session, enabled func(string) bool) (*ModelSelection, error) {
 	type provider struct {
 		InstanceID   string            `json:"instanceId"`
 		Driver       string            `json:"driver"`
@@ -1152,9 +1185,7 @@ func (c *Client) defaultModelSelection(ctx context.Context, session *Session, pr
 		if strings.TrimSpace(p.InstanceID) == "" {
 			continue
 		}
-		if enabled, set := projectEnabled(p.InstanceID); set {
-			p.Enabled = enabled
-		}
+		p.Enabled = enabled(p.InstanceID)
 		if _, ok := groups[p.Driver]; !ok {
 			order = append(order, p.Driver)
 		}
@@ -1361,12 +1392,15 @@ func gitOriginURL(ctx context.Context, dir string) string {
 	}
 	gitCtx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	cmd := procutil.CommandContext(gitCtx, "git", "-C", dir, "config", "--get", "remote.origin.url")
+	// Git fetches from the first URL of a remote with several, and so does
+	// T3 Code; --get would return the last.
+	cmd := procutil.CommandContext(gitCtx, "git", "-C", dir, "config", "--get-all", "remote.origin.url")
 	out, err := cmd.Output()
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(string(out))
+	first, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+	return strings.TrimSpace(first)
 }
 
 func normalizeGitRemote(raw string) string {

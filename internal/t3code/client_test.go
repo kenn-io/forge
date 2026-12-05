@@ -402,12 +402,21 @@ func TestLaunchWithoutADefaultModelPicksTheProviderT3CodeWould(t *testing.T) {
 			"models": []map[string]any{{"slug": id + "-model", "isDefault": true}},
 		}
 	}
+	// instances configures provider instances in the machine's settings.
+	instances := func(ids ...string) map[string]any {
+		out := map[string]any{}
+		for _, id := range ids {
+			out[id] = map[string]any{"driver": "opencode", "enabled": true}
+		}
+		return map[string]any{"providerInstances": out}
+	}
 	for name, tc := range map[string]struct {
 		providers []map[string]any
+		settings  map[string]any
 		want      string
 	}{
 		"a first group with a warning beats a later ready provider": {
-			[]map[string]any{provider("codex", "warning"), provider("claudeAgent", "ready")}, "codex-model",
+			[]map[string]any{provider("codex", "warning"), provider("claudeAgent", "ready")}, nil, "codex-model",
 		},
 		"a warning with a working sub-provider counts as ready": {
 			[]map[string]any{
@@ -421,24 +430,31 @@ func TestLaunchWithoutADefaultModelPicksTheProviderT3CodeWould(t *testing.T) {
 					p["driver"] = "opencode"
 					return p
 				}(),
-			}, "works-model",
+			}, instances("opencode", "opencode-2"), "works-model",
 		},
 		"a provider listing no models is passed over": {
 			[]map[string]any{func() map[string]any {
 				p := provider("codex", "ready")
 				p["models"] = []map[string]any{}
 				return p
-			}(), provider("claudeAgent", "ready")}, "claudeAgent-model",
+			}(), provider("claudeAgent", "ready")}, nil, "claudeAgent-model",
+		},
+		"a provider the machine disabled is never picked": {
+			// T3 Code lists an instance as enabled when any project enables
+			// it, but the machine's setting decides for this project.
+			[]map[string]any{provider("codex", "error"), provider("claudeAgent", "ready")},
+			map[string]any{"providerInstances": map[string]any{"claudeAgent": map[string]any{"driver": "claudeAgent", "enabled": false}}},
+			"",
 		},
 		"a provider in error is never picked": {
-			[]map[string]any{provider("codex", "error")}, "",
+			[]map[string]any{provider("codex", "error")}, nil, "",
 		},
 		"an unavailable first group falls through to the next": {
 			[]map[string]any{func() map[string]any {
 				p := provider("codex", "ready")
 				p["availability"] = "unavailable"
 				return p
-			}(), provider("claudeAgent", "warning")}, "claudeAgent-model",
+			}(), provider("claudeAgent", "warning")}, nil, "claudeAgent-model",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -446,6 +462,10 @@ func TestLaunchWithoutADefaultModelPicksTheProviderT3CodeWould(t *testing.T) {
 			fake := newFakeT3(t)
 			fake.projects = []map[string]any{{"id": "proj-1", "title": "demo", "workspaceRoot": worktreeDir}}
 			fake.providers = tc.providers
+			if tc.settings != nil {
+				tc.settings["defaultRuntimeMode"] = "full-access"
+				fake.settings = tc.settings
+			}
 			var pid, pairCalls atomic.Int32
 			pid.Store(100)
 			_, err := launch(ctx, fake.client(t, &pid, &pairCalls), "thread-1", LaunchThreadRequest{WorktreePath: worktreeDir})
@@ -529,6 +549,47 @@ func TestLaunchMatchesProjectByT3RepositoryIdentity(t *testing.T) {
 			assert.Equal(t, tc.match, res.ProjectID == "repo-project", "project %s", res.ProjectID)
 		})
 	}
+}
+
+// A repository inside another's folder never joins the outer repository's
+// project, even before T3 Code has worked out that project's identity.
+func TestLaunchDoesNotJoinAnEnclosingRepositorysProject(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	outer := gitfixture.ScratchDir(t)
+	gitfixture.Run(t, outer, "init", "-q")
+	gitfixture.Run(t, outer, "remote", "add", "origin", "git@github.com:acme/outer.git")
+	inner := filepath.Join(outer, "vendor", "inner")
+	require.NoError(t, os.MkdirAll(inner, 0o755))
+	gitfixture.Run(t, inner, "init", "-q")
+	gitfixture.Run(t, inner, "remote", "add", "origin", "git@github.com:acme/inner.git")
+	fake := newFakeT3(t)
+	fake.projects = []map[string]any{{"id": "outer", "title": "outer", "workspaceRoot": outer}}
+	var pid, pairCalls atomic.Int32
+	pid.Store(100)
+	res, err := launch(ctx, fake.client(t, &pid, &pairCalls), "thread-1", LaunchThreadRequest{WorktreePath: inner})
+	require.NoError(t, err)
+	assert.NotEqual(t, "outer", res.ProjectID)
+}
+
+// Git and T3 Code name a remote with several URLs by its first.
+func TestLaunchUsesTheFirstOriginURL(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	worktreeDir := gitfixture.ScratchDir(t)
+	gitfixture.Run(t, worktreeDir, "init", "-q")
+	gitfixture.Run(t, worktreeDir, "remote", "add", "origin", "git@github.com:acme/first.git")
+	gitfixture.Run(t, worktreeDir, "config", "--add", "remote.origin.url", "git@github.com:acme/second.git")
+	fake := newFakeT3(t)
+	fake.projects = []map[string]any{
+		{"id": "second", "title": "second", "workspaceRoot": t.TempDir(), "repositoryIdentity": map[string]any{"canonicalKey": "github.com/acme/second"}},
+		{"id": "first", "title": "first", "workspaceRoot": t.TempDir(), "repositoryIdentity": map[string]any{"canonicalKey": "github.com/acme/first"}},
+	}
+	var pid, pairCalls atomic.Int32
+	pid.Store(100)
+	res, err := launch(ctx, fake.client(t, &pid, &pairCalls), "thread-1", LaunchThreadRequest{WorktreePath: worktreeDir})
+	require.NoError(t, err)
+	assert.Equal(t, "first", res.ProjectID)
 }
 
 func TestForceStopAndSettleThread(t *testing.T) {

@@ -30,6 +30,7 @@
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { buildProviderPullRequestRoute } from "../../routes.js";
   import { navigate } from "../../stores/router.svelte.ts";
+  import { showFlash } from "../../stores/flash.svelte.js";
   import { readErrorMessage } from "../../stores/sync.svelte.js";
   import { githubAccount, refreshToolingStatus, resolveToolingStatus } from "../../stores/tooling-status.svelte.ts";
   import { recordWorkspaceCreated } from "../../stores/workspace-create-pending.svelte.js";
@@ -68,7 +69,7 @@
   let hadConfiguredRepos = untrack(() => stores.settings.hasConfiguredRepos());
   let headingEl = $state<HTMLHeadingElement>();
   const local = new LocalRepositories();
-  const localCount = $derived(local.rows.filter((row) => row.checked).length);
+  const localCount = $derived(local.rows.filter((row) => row.checked).length + (local.draft.trim() && !local.rows.some((row) => row.path === local.draft.trim() && row.checked) ? 1 : 0));
   let localExecution: AppExecution<void, never> | undefined;
 
   let repositories = $state.raw<DiscoveredUserRepository[]>([]);
@@ -687,11 +688,11 @@
           retrying={toolingRetrying}
           retryError={toolingRetryError}
           onCheckAgain={() => void retryTooling()}
-          onChooseRepositories={(provider, host) => commitLocal(() => { importProvider = provider; importHost = host; importOpen = true; })}
+          onChooseRepositories={(provider, host) => { importProvider = provider; importHost = host; importOpen = true; }}
+          onContinueGitHub={() => commitLocal(continueWithGitHub)}
           {hub}
         />
         <div class="step-actions step-actions--end">
-          {#if ghReady}<Button disabled={local.busy || local.loading} onclick={() => commitLocal(continueWithGitHub)}>Continue with GitHub</Button>{/if}
           <Button tone="info" surface="solid" disabled={local.busy || local.loading || localCount === 0} onclick={() => commitLocal(() => { onComplete(); navigate("/workspaces"); })}>
             {#if local.busy}<Spinner size={13} />{/if}
             {#if localCount === 0}Choose a repository{:else}Continue with {localCount} {localCount === 1 ? "repository" : "repositories"}{/if}
@@ -923,7 +924,7 @@
   </div>
 </section>
 
-<RepoImportModal open={importOpen} initialProvider={importProvider} initialHost={importHost} {hub} onClose={() => { importOpen = false; }} onImported={(settings) => { stores.settings.setConfiguredRepos(settings.repos); stores.sync.refreshSyncStatus(); }} />
+<RepoImportModal open={importOpen} initialProvider={importProvider} initialHost={importHost} {hub} onClose={() => { importOpen = false; }} onImported={(settings) => { runtime.runCommand(local.commit().pipe(Effect.tap((ok) => Effect.sync(() => { if (!ok) showFlash("Some local repositories could not be added.", { tone: "danger" }); stores.settings.setConfiguredRepos(settings.repos); stores.sync.refreshSyncStatus(); })), Effect.asVoid), { operation: "register onboarding repositories", safeContext: {}, onFailure: () => {} }); }} />
 
 <style>
   .onboarding {

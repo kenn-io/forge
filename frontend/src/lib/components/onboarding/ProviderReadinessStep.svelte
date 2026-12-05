@@ -7,18 +7,21 @@
   import type { FleetHub } from "../../api/generated/models/fleetHub.js";
   import HubAccountsLink from "../accounts/HubAccountsLink.svelte";
   import ProviderConnect from "../accounts/ProviderConnect.svelte";
+  import { repoImportProviders } from "../settings/repoImportProviders.js";
 
   interface Props {
     tooling: ToolingStatusValue | undefined;
     retrying: boolean;
     retryError: string | null;
     onCheckAgain: () => void;
+    onContinueGitHub: () => void;
     onChooseRepositories: (provider: string, host: string) => void;
     busy: boolean;
     hub?: FleetHub | undefined;
   }
-  let { tooling, retrying, retryError, onCheckAgain, onChooseRepositories, hub, busy }: Props = $props();
+  let { tooling, retrying, retryError, onCheckAgain, onContinueGitHub, onChooseRepositories, hub, busy }: Props = $props();
   let expanded = $state("");
+  let showOther = $state<boolean | null>(null);
   let githubSignIn = $state(false);
   let connected = $state<Record<string, { kind: string; host: string; login: string; ready: boolean; credential: boolean; reason?: string }>>({});
   let restartRequired = $state(false);
@@ -29,9 +32,8 @@
     !tokenFailed && (ghReady || Object.values(connected).some((account) => account.kind === "github" && account.ready)),
   );
   const enterpriseHost = $derived(tooling?.gh?.host && tooling.gh.host.toLowerCase() !== "github.com" ? tooling.gh.host : "");
-  const accounts = $derived(Object.values(connected).filter((account) => account.kind === "github"));
-  const hasCredential = $derived(accounts.some((account) => account.credential));
-  const canConnect = $derived(!hub && !hasCredential && !ghReady && !enterpriseHost);
+  const providers = repoImportProviders.filter((provider) => provider.id !== "bitbucket");
+  const otherReady = $derived(Object.values(connected).some((account) => account.kind !== "github" && account.ready));
   function refreshAccounts(): void {
     const version = ++accountsVersion;
     void listAccounts().then(({ accounts, githubSignIn: enabled }) => {
@@ -48,56 +50,51 @@
 
 <div class="provider-readiness" inert={busy}>
   <div class="provider-statuses" role="list" aria-label="Code forge readiness">
-    <div class="provider-row" role="listitem">
-      <ProviderIcon provider="github" size={20} />
-      <div class="provider-copy">
-        <div class="provider-title">
-          <strong>GitHub</strong>
-          {#if githubReady}<span class="provider-status provider-status--ready">{githubAccount(tooling).user ? `Signed in as @${githubAccount(tooling).user}` : "Signed in"}</span>{/if}
-        </div>
-        <Button disabled={busy} onclick={() => { expanded = expanded ? "" : "github"; }}>{githubReady ? "GitHub details" : "Sign in with GitHub"}</Button>
-        {#if expanded}
-          {#if !githubReady && tooling?.github_token?.source && !tooling.github_token.ready}
-            <span class="enterprise-hint">The configured GitHub token could not be verified. Check connectivity and try again. If GitHub rejects the token, correct or remove it and restart Forge.</span>
-          {:else if enterpriseHost && !tooling?.gh?.authenticated && !accounts.some((account) => account.ready && account.host.toLowerCase() === enterpriseHost.toLowerCase())}
-            <span class="enterprise-hint">For {enterpriseHost}, {tooling?.gh?.available ? "run" : "install GitHub CLI, then run"} <code>gh auth login <span class="command-flag">--hostname</span> {enterpriseHost}</code>, then check again.</span>
-          {/if}
-          {#each accounts.filter((account) => !account.ready && (account.reason || account.credential)) as account (account.host)}
-            <span class="enterprise-hint">{account.host} is unavailable{account.reason ? `: ${account.reason}` : ""}. Check that it is reachable, then check again.</span>
-          {/each}
-          {#each accounts.filter((account) => account.ready) as account (account.host)}
-            <div class="account-actions">
-              <span>{account.host}{account.login ? ` · @${account.login}` : ""}</span>
-              <Button disabled={busy} onclick={() => onChooseRepositories("github", account.host)}>Choose repositories</Button>
-            </div>
-          {/each}
-          {#if canConnect}
-            <ProviderConnect provider="github" existingHosts={accounts.map((account) => account.host)} {githubSignIn} onCancel={() => { expanded = ""; }} onConnected={(host, login, restart) => {
-              accountsVersion++;
-              connected[`github/${host}`] = { kind: "github", host, login, ready: restart ? (connected[`github/${host}`]?.ready ?? false) : true, credential: true };
-              restartRequired ||= restart;
-              if (!restart) onCheckAgain();
-            }} />
-          {/if}
-          {#if restartRequired}<p>Restart Forge to use this token.</p>{/if}
-          {#if retryError}<p role="alert">{retryError}</p>{/if}
-          <div class="readiness-actions">
-            <Button disabled={busy || retrying} onclick={() => { refreshAccounts(); onCheckAgain(); }}>Check again</Button>
-            {#if hub}<HubAccountsLink {hub} />{/if}
+    {#each providers as provider (provider.id)}
+      {#if provider.id === "gitlab"}
+        <div class="provider-row" role="listitem">
+          <ProviderIcon provider="gitlab" size={20} />
+          <div class="provider-copy">
+            <strong>GitLab, Forgejo, or Gitea</strong>
+            <Button disabled={busy} onclick={() => { showOther = !(showOther ?? otherReady); }}>{(showOther ?? otherReady) ? "Hide" : "Connect"}</Button>
           </div>
-        {/if}
-      </div>
-    </div>
-    <div class="provider-row" role="listitem">
-      <ProviderIcon provider="gitlab" size={20} />
-      <div class="provider-copy">
-        <strong>GitLab, Forgejo, or Gitea</strong>
-        {#each Object.values(connected).filter((account) => ["gitlab", "forgejo", "gitea"].includes(account.kind) && account.ready) as account (`${account.kind}/${account.host}`)}
-          <div class="account-actions"><span>{account.host}{account.login ? ` · @${account.login}` : ""}</span><Button disabled={busy} onclick={() => onChooseRepositories(account.kind, account.host)}>Choose repositories</Button></div>
-        {/each}
-        <Button disabled={busy} onclick={() => onChooseRepositories("gitlab", "gitlab.com")}>Connect</Button>
-      </div>
-    </div>
+        </div>
+      {/if}
+      {#if provider.id === "github" || (showOther ?? otherReady)}
+        {@const accounts = Object.values(connected).filter((account) => account.kind === provider.id)}
+        {@const ready = provider.id === "github" ? githubReady : accounts.some((account) => account.ready)}
+        {@const hasCredential = accounts.some((account) => account.credential)}
+        {@const canConnect = !hub && (provider.id !== "github" || (!hasCredential && !ghReady && !enterpriseHost))}
+        <div class="provider-row" role="listitem">
+          <ProviderIcon provider={provider.id} size={20} />
+          <div class="provider-copy">
+            <div class="provider-title"><strong>{provider.label}</strong>{#if ready}<span class="provider-status provider-status--ready">Ready</span>{/if}</div>
+            {#if provider.id === "github"}<span>Adds pull requests and reviews</span>{/if}
+            {#if provider.id === "github" && ghReady}<Button disabled={busy} onclick={onContinueGitHub}>Continue with GitHub</Button>{/if}
+            {#each accounts.filter((account) => account.ready) as account (account.host)}
+              <div class="account-actions"><span>{account.host}{account.login ? ` · @${account.login}` : ""}</span><Button disabled={busy} onclick={() => onChooseRepositories(provider.id, account.host)}>Choose repositories</Button></div>
+            {/each}
+            {#if expanded === provider.id}
+              {#if provider.id === "github" && tokenFailed}<span class="enterprise-hint">The configured GitHub token could not be verified. Check connectivity and try again. If GitHub rejects the token, correct or remove it and restart Forge.</span>
+              {:else if provider.id === "github" && enterpriseHost && !tooling?.gh?.authenticated && !accounts.some((account) => account.ready && account.host.toLowerCase() === enterpriseHost.toLowerCase())}<span class="enterprise-hint">For {enterpriseHost}, {tooling?.gh?.available ? "run" : "install GitHub CLI, then run"} <code>gh auth login --hostname {enterpriseHost}</code>, then check again.</span>{/if}
+              {#each accounts.filter((account) => !account.ready && (account.reason || account.credential)) as account (account.host)}<span class="enterprise-hint">{account.host} is unavailable{account.reason ? `: ${account.reason}` : ""}.</span>{/each}
+              {#if canConnect}<ProviderConnect provider={provider.id} {...(hasCredential ? { initialHost: "" } : {})} existingHosts={accounts.map((account) => account.host)} {githubSignIn} onCancel={() => { expanded = ""; }} onConnected={(host, login, restart) => {
+                accountsVersion++;
+                connected[`${provider.id}/${host}`] = { kind: provider.id, host, login, ready: restart ? (connected[`${provider.id}/${host}`]?.ready ?? false) : true, credential: true };
+                restartRequired ||= restart;
+                if (!restart) expanded = "";
+                if (provider.id === "github" && !restart) onCheckAgain();
+              }} />{/if}
+              {#if restartRequired}<p>Restart Forge to use this token.</p>{/if}
+              {#if retryError}<p role="alert">{retryError}</p>{/if}
+              <div class="readiness-actions"><Button disabled={busy || retrying} onclick={() => { refreshAccounts(); onCheckAgain(); }}>Check again</Button>{#if hub}<HubAccountsLink {hub} />{/if}</div>
+            {:else if canConnect || !ready || provider.id === "github"}
+              <Button disabled={busy} onclick={() => { expanded = provider.id; }}>{hasCredential && ready ? "Add host" : "Connect"}</Button>
+            {/if}
+          </div>
+        </div>
+      {/if}
+    {/each}
   </div>
 
 </div>
@@ -160,10 +157,6 @@
 
   .enterprise-hint {
     overflow-wrap: anywhere;
-  }
-
-  .command-flag {
-    white-space: nowrap;
   }
 
   .account-actions span {

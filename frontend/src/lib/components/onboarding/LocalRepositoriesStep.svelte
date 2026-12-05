@@ -2,7 +2,10 @@
   import { Button, Checkbox, Spinner, TextInput } from "@kenn-io/kit-ui";
   import type { LocalRepositories } from "../../onboarding/local-repositories.svelte.js";
   let { local }: { local: LocalRepositories } = $props();
-  let path = $state("");
+  function addDraft() {
+    local.add(local.draft);
+    local.draft = "";
+  }
 </script>
 
 <h2>On this computer</h2>
@@ -19,8 +22,8 @@
     </div>
   {/each}
   <div class="path">
-    <TextInput ariaLabel="Repository path" placeholder="/path/to/repository" bind:value={path} disabled={local.busy} />
-    <Button disabled={local.busy || !path.trim()} onclick={() => { local.add(path); path = ""; }}>Add</Button>
+    <TextInput ariaLabel="Absolute repository path" placeholder="/home/you/work/app" bind:value={local.draft} disabled={local.busy} onkeydown={(event) => { if (event.key === "Enter") addDraft(); }} />
+    <Button disabled={local.busy || !local.draft.trim()} onclick={addDraft}>Add</Button>
   </div>
 </div>
 

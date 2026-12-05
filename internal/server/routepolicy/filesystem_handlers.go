@@ -62,17 +62,19 @@ func (s *Handlers) ListFilesystemRepositories(ctx context.Context, _ *struct{}) 
 	if err != nil {
 		return nil, httpapi.Internal("list projects: " + err.Error())
 	}
-	registered := make(map[string]bool)
+	seen := make(map[string]int)
+	out := &filesystemRepositoriesOutput{}
+	out.Body.Repositories = []localRepository{}
 	for _, project := range projects {
 		path, err := pathidentity.CanonicalExisting(project.LocalPath)
 		if err != nil {
 			path = filepath.Clean(project.LocalPath)
 		}
-		registered[path] = true
+		if _, ok := seen[path]; !ok {
+			seen[path] = len(out.Body.Repositories)
+			out.Body.Repositories = append(out.Body.Repositories, localRepository{Name: project.DisplayName, LocalPath: project.LocalPath, Added: true})
+		}
 	}
-	seen := make(map[string]bool)
-	out := &filesystemRepositoriesOutput{}
-	out.Body.Repositories = []localRepository{}
 	for _, folder := range []string{"code", "src", "projects", "dev", "repos", "git", "Developer"} {
 		dir := filepath.Join(home, folder)
 		entries, err := os.ReadDir(dir)
@@ -84,22 +86,23 @@ func (s *Handlers) ListFilesystemRepositories(ctx context.Context, _ *struct{}) 
 				continue
 			}
 			path, err := pathidentity.CanonicalExisting(filepath.Join(dir, entry.Name()))
-			if err != nil || seen[path] {
+			if err != nil {
+				continue
+			}
+			if index, ok := seen[path]; ok {
+				out.Body.Repositories[index].Name = entry.Name()
 				continue
 			}
 			if _, err := os.Stat(filepath.Join(path, ".git")); err != nil {
-				output, err := gitDiscoveryOutput(ctx, path, "rev-parse", "--is-bare-repository", "--absolute-git-dir")
-				bare, gitDir, ok := strings.Cut(output, "\n")
-				if err != nil || !ok || bare != "true" {
-					continue
-				}
-				root, err := pathidentity.CanonicalExisting(filepath.FromSlash(strings.TrimSuffix(gitDir, "\n")))
-				if err != nil || root != path {
+				head, headErr := os.Stat(filepath.Join(path, "HEAD"))
+				objects, objectsErr := os.Stat(filepath.Join(path, "objects"))
+				refs, refsErr := os.Stat(filepath.Join(path, "refs"))
+				if headErr != nil || head.IsDir() || objectsErr != nil || !objects.IsDir() || refsErr != nil || !refs.IsDir() {
 					continue
 				}
 			}
-			seen[path] = true
-			out.Body.Repositories = append(out.Body.Repositories, localRepository{Name: entry.Name(), LocalPath: path, Added: registered[path]})
+			seen[path] = len(out.Body.Repositories)
+			out.Body.Repositories = append(out.Body.Repositories, localRepository{Name: entry.Name(), LocalPath: path})
 		}
 	}
 	sort.Slice(out.Body.Repositories, func(i, j int) bool { return out.Body.Repositories[i].LocalPath < out.Body.Repositories[j].LocalPath })

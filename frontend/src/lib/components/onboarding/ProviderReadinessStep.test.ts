@@ -90,7 +90,13 @@ describe("ProviderReadinessStep", () => {
     const forgejo = screen.getByText("Forgejo", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
     await fireEvent.click(within(forgejo).getByRole("button", { name: "Connect" }));
     expect(screen.getByText("Restart Forge to use this token.")).toBeTruthy();
-    vi.mocked(connectAccount).mockResolvedValueOnce({ kind: "forgejo", host: "code.example.org", login: "user", ready: true, restartRequired: false });
+    vi.mocked(connectAccount).mockResolvedValueOnce({
+      kind: "forgejo",
+      host: "code.example.org",
+      login: "user",
+      ready: true,
+      restartRequired: false,
+    });
     await fireEvent.input(within(forgejo).getByLabelText("Host"), { target: { value: "code.example.org" } });
     await fireEvent.input(within(forgejo).getByLabelText("Token"), { target: { value: "example-token" } });
     await fireEvent.click(within(forgejo).getByRole("button", { name: "Connect" }));

@@ -117,6 +117,7 @@ function storeFixture(
         last_error: "",
       }),
       triggerSync,
+      refreshSyncStatus: vi.fn(),
       triggerOnboardingSyncEffect: triggerSyncEffect,
       getRateLimits: () => ({ provider_pools: {}, local_ceilings: {} }),
       subscribeSyncComplete: () => () => {},
@@ -438,6 +439,59 @@ describe("OnboardingFlow", () => {
     await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
     expect(screen.getByText("Forgejo", { selector: "strong" })).toBeTruthy();
     expect((screen.getByRole("checkbox", { name: /alpha/ }) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it("keeps a failed local selection after importing a host repository", async () => {
+    mocks.listLocalRepositories.mockReturnValue(
+      Effect.succeed({ repositories: [{ name: "missing", local_path: "/code/missing", added: false }] }),
+    );
+    const fallback = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      const path = new URL(request.url).pathname;
+      if (path === "/api/v1/accounts")
+        return Response.json({
+          accounts: [{ kind: "forgejo", host: "code.example.org", ready: true, credential: true }],
+          githubSignIn: false,
+        });
+      if (path.endsWith("/repos/preview"))
+        return Response.json({
+          provider: "forgejo",
+          platform_host: "code.example.org",
+          owner: "acme",
+          pattern: "*",
+          repos: [
+            {
+              provider: "forgejo",
+              platform_host: "code.example.org",
+              owner: "acme",
+              name: "repo",
+              repo_path: "acme/repo",
+              private: false,
+              fork: false,
+              pushed_at: "2026-01-01T00:00:00Z",
+              already_configured: false,
+            },
+          ],
+        });
+      if (path.endsWith("/repos/bulk")) return Response.json({ repos: [configuredRepo()] });
+      if (path === "/api/v1/filesystem/validate-repo")
+        return Response.json({ is_valid: false, message: "Directory not found" });
+      return fallback(input, init);
+    });
+    const fixture = storeFixture();
+    renderFlow(fixture.stores);
+    await fireEvent.click(await screen.findByRole("checkbox", { name: /missing/ }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Choose repositories" }));
+    await fireEvent.input(screen.getByLabelText("Repository pattern"), { target: { value: "acme/*" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    await screen.findByText("acme/repo");
+    await fireEvent.click(screen.getByRole("button", { name: "Add selected repositories" }));
+    expect(await screen.findByText(/Directory not found/)).toBeTruthy();
+    expect(fixture.stores.settings.hasConfiguredRepos()).toBe(true);
+    await fireEvent.click(screen.getByRole("checkbox", { name: /missing/ }));
+    await fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByRole("heading", { name: "Open a pull request" })).toBeTruthy();
   });
 
   it("finishes with an already registered repository after resuming setup", async () => {

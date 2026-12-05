@@ -1008,13 +1008,13 @@
     return {
       ...(ws.repo?.provider === undefined ? {} : { provider: ws.repo.provider }),
       platformHost: ws.platform_host,
-      repoPath: ws.repo?.repo_path ?? `${ws.repo_owner}/${ws.repo_name}`,
+      repoPath: ws.repo?.repo_path ?? (ws.repo_owner ? `${ws.repo_owner}/${ws.repo_name}` : ws.repo_name),
       isGlob: false,
     };
   }
 
   function repoLabel(ws: Workspace): string {
-    return repoLabelFormatter.format(workspaceRepoIdentity(ws));
+    return ws.platform_host ? repoLabelFormatter.format(workspaceRepoIdentity(ws)) : ws.repo_name;
   }
 
   function workspaceProvider(ws: Workspace): string | undefined {
@@ -1065,7 +1065,7 @@
       platformHost: ws.platform_host,
       owner: ws.repo_owner,
       name: ws.repo_name,
-      repoPath: ws.repo?.repo_path ?? `${ws.repo_owner}/${ws.repo_name}`,
+      repoPath: ws.repo?.repo_path ?? (ws.repo_owner ? `${ws.repo_owner}/${ws.repo_name}` : ws.repo_name),
       number: itemNumber,
       itemType: ws.item_type === "issue" ? "issue" : "pr",
     }) ?? null;
@@ -1990,7 +1990,7 @@
                 {#if showRepo}
                   <span
                     class="repo-context"
-                    title={`${ws.platform_host}/${ws.repo_owner}/${ws.repo_name}`}
+                    title={ws.platform_host ? `${ws.platform_host}/${ws.repo_owner}/${ws.repo_name}` : ws.repo_name}
                   >
                     {#if showProviderIcons && workspaceProvider(ws)}
                       <ProviderIcon

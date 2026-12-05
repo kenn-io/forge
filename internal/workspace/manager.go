@@ -995,6 +995,44 @@ func (m *Manager) CreateAdHoc(
 	return ws, nil
 }
 
+// CreateAdHocFromProject persists an ad-hoc workspace rooted in a local project.
+func (m *Manager) CreateAdHocFromProject(ctx context.Context, project *db.Project, opts CreateAdHocOptions) (*Workspace, error) {
+	id, err := newWorkspaceID()
+	if err != nil {
+		return nil, err
+	}
+	branch := strings.TrimSpace(opts.BranchName)
+	if branch == "" {
+		branch = adHocWorkspaceBranch(id)
+	}
+	if err := validateLocalBranchName(ctx, project.LocalPath, branch); err != nil {
+		return nil, err
+	}
+	requested := branch
+	branch, err = m.workspaceBranchForExistingLocalBranch(ctx, project.LocalPath, branch, false, true)
+	attempt := 0
+	if err != nil {
+		if _, ok := errors.AsType[*WorkspaceBranchConflictError](err); !ok {
+			return nil, err
+		}
+		branch, attempt, err = m.nextAvailableAdHocBranchName(ctx, project.LocalPath, requested, id, 0)
+		if err != nil {
+			return nil, err
+		}
+	}
+	repoDir := filepath.Join(m.worktreeDir, "local", project.ID)
+	ws := &Workspace{
+		ID: id, ProjectID: project.ID, RepoName: project.DisplayName,
+		ItemType: db.WorkspaceItemTypeAdHoc, TmuxSession: "forge-" + id,
+		TerminalBackend: m.PreferredTerminalBackend(), Status: "creating",
+	}
+	setAdHocWorkspaceIdentity(ws, repoDir, branch, branch)
+	if err := m.persistAdHocWorkspace(ctx, ws, repoDir, project.LocalPath, requested, attempt, nil); err != nil {
+		return nil, fmt.Errorf("insert workspace: %w", err)
+	}
+	return ws, nil
+}
+
 func (m *Manager) persistAdHocWorkspace(
 	ctx context.Context,
 	ws *Workspace,
@@ -1341,6 +1379,7 @@ func (m *Manager) verifyWorkspaceRepositoryCurrent(
 			return ErrWorkspaceNotFound
 		}
 		if current != nil {
+			current.ProjectStartRef = ws.ProjectStartRef
 			*ws = *current
 		}
 	}
@@ -1431,6 +1470,16 @@ func (m *Manager) SetupWithOptions(
 	// stable repository identity before any Git or provider access.
 	if err := m.verifyWorkspaceRepository(ctx, ws); err != nil {
 		return m.failSetup(ctx, ws.ID, workspaceSetupStageSetup, err)
+	}
+	if ws.ProjectID != "" {
+		project, err := m.db.GetProjectByID(ctx, ws.ProjectID)
+		if err != nil {
+			return m.failSetup(ctx, ws.ID, workspaceSetupStageSetup, err)
+		}
+		ws.ProjectStartRef = strings.TrimSpace(project.DefaultBranch)
+		if ws.ProjectStartRef == "" {
+			ws.ProjectStartRef = "HEAD"
+		}
 	}
 	if ws.ExternalWorktree {
 		return m.setupExternalWorktree(ctx, ws)
@@ -2022,6 +2071,25 @@ func (m *Manager) existingWorkspaceWorktreeProvenance(
 	commonDir string,
 	ws *Workspace,
 ) (workspaceWorktreeProvenance, error) {
+	if ws.ProjectID != "" {
+		project, err := m.db.GetProjectByID(ctx, ws.ProjectID)
+		if err != nil {
+			return workspaceWorktreeProvenance{}, err
+		}
+		baseDir, err := worktreeCommonGitDir(ctx, project.LocalPath)
+		if err != nil {
+			return workspaceWorktreeProvenance{}, err
+		}
+		actual, err := canonicalFilesystemPath(commonDir)
+		if err != nil {
+			return workspaceWorktreeProvenance{}, err
+		}
+		expected, err := canonicalFilesystemPath(baseDir)
+		if err != nil {
+			return workspaceWorktreeProvenance{}, err
+		}
+		return workspaceWorktreeProvenance{localBase: true, reusable: actual == expected}, nil
+	}
 	usesManagedClone, err := m.existingWorktreeUsesManagedClone(ctx, commonDir, ws)
 	if err != nil {
 		return workspaceWorktreeProvenance{}, err
@@ -2391,6 +2459,13 @@ func (m *Manager) workspaceSetupGitDir(
 	worktreeBasePath string,
 	launchSpec *WorkspaceLaunchSpec,
 ) (workspaceGitDir, error) {
+	if ws.ProjectID != "" {
+		project, err := m.db.GetProjectByID(ctx, ws.ProjectID)
+		if err != nil {
+			return workspaceGitDir{}, err
+		}
+		return workspaceGitDir{path: project.LocalPath, localBase: true}, nil
+	}
 	repo, err := m.workspaceRepositoryRef(ctx, ws)
 	if err != nil {
 		return workspaceGitDir{}, err
@@ -3423,6 +3498,12 @@ func (m *Manager) addPreferredWorktree(
 }
 
 func workspaceStartRef(ws *Workspace, remote string) string {
+	if ws.ProjectID != "" {
+		if ws.ProjectStartRef != "" {
+			return ws.ProjectStartRef
+		}
+		return "HEAD"
+	}
 	if workspaceUsesOriginHead(ws) {
 		return remoteShorthandRef(remote, "HEAD")
 	}
@@ -3839,6 +3920,14 @@ func (m *Manager) workspaceCleanupGitDir(
 			return commonDir, true, nil
 		}
 	}
+	if ws.ProjectID != "" {
+		project, err := m.db.GetProjectByID(ctx, ws.ProjectID)
+		if err != nil {
+			return "", false, err
+		}
+		owned, err := m.gitDirOwnsCleanupWorktree(ctx, project.LocalPath, ws.WorktreePath, ws.ID)
+		return project.LocalPath, owned, err
+	}
 	repo, err := m.workspaceRepositoryRef(ctx, ws)
 	if err != nil {
 		return "", false, err
@@ -3894,6 +3983,14 @@ func (m *Manager) workspaceCleanupGitDir(
 func (m *Manager) workspaceRegisteredCleanupGitDir(
 	ctx context.Context, ws *Workspace,
 ) (string, bool, error) {
+	if ws.ProjectID != "" {
+		project, err := m.db.GetProjectByID(ctx, ws.ProjectID)
+		if err != nil {
+			return "", false, err
+		}
+		stale, err := m.gitDirHasStaleWorktreeRegistration(ctx, project.LocalPath, ws.WorktreePath)
+		return project.LocalPath, stale, err
+	}
 	repo, err := m.workspaceRepositoryRef(ctx, ws)
 	if err != nil {
 		return "", false, err
@@ -5458,6 +5555,9 @@ func (m *Manager) fetchWorkspaceBase(
 	requireRemoteHead bool,
 	managedClone bool,
 ) error {
+	if remote == "" {
+		return nil
+	}
 	run := runGitWithoutHooks
 	if m.clones != nil {
 		run = func(ctx context.Context, dir string, args ...string) error {

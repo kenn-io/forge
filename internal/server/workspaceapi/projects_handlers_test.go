@@ -31,6 +31,7 @@ import (
 	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/testutil/gitsafe"
 	"go.kenn.io/forge/internal/testutil/reposeed"
+	"go.kenn.io/forge/internal/testutil/workspacetest"
 	"go.kenn.io/forge/internal/workspace"
 	"go.kenn.io/forge/internal/workspace/localruntime"
 	"go.kenn.io/forge/platform"
@@ -343,4 +344,21 @@ func TestForgetProjectWorktreeRuntimeSessionIfExitedWaitsForBusyWriter(t *testin
 	rows, err := database.ListProjectWorktreeTmuxSessions(ctx, worktree.ID)
 	require.NoError(err)
 	require.Empty(rows)
+}
+
+func TestCreateProjectWorkspaceRejectsMissingAndStaleProjects(t *testing.T) {
+	require := require.New(t)
+	database := dbtest.Open(t)
+	handler := New(Deps{DB: database, Workspaces: workspacetest.NewManager(t, database, t.TempDir())})
+	_, err := handler.createProjectWorkspace(t.Context(), &createProjectWorkspaceInput{ProjectID: "missing"})
+	problem, ok := errors.AsType[*httpapi.ProblemError](err)
+	require.True(ok)
+	require.Equal(http.StatusNotFound, problem.Status)
+	project, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "example", LocalPath: t.TempDir()})
+	require.NoError(err)
+	require.NoError(database.MarkProjectStale(t.Context(), project.ID, time.Now()))
+	_, err = handler.createProjectWorkspace(t.Context(), &createProjectWorkspaceInput{ProjectID: project.ID})
+	problem, ok = errors.AsType[*httpapi.ProblemError](err)
+	require.True(ok)
+	require.Equal(http.StatusConflict, problem.Status)
 }

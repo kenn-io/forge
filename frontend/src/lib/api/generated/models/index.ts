@@ -176,6 +176,8 @@ export * from "./createIssueWorkspaceHostInputBody.ts";
 export * from "./createIssueWorkspaceInputBody.ts";
 export * from "./createIssueWorkspaceOnHostPathParameters.ts";
 export * from "./createIssueWorkspacePathParameters.ts";
+export * from "./createProjectWorkspaceInputBody.ts";
+export * from "./createProjectWorkspacePathParameters.ts";
 export * from "./createPrReviewDraftCommentOnHostPathParameters.ts";
 export * from "./createPrReviewDraftCommentPathParameters.ts";
 export * from "./createPullRequestKataLinkOnHostPathParameters.ts";

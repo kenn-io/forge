@@ -539,6 +539,11 @@ func (s *Handler) RegisterExecution(api huma.API) {
 
 func (s *Handler) registerProjects(api huma.API) {
 	huma.Register(api, huma.Operation{
+		OperationID: "create-project-workspace", Method: http.MethodPost,
+		Path: "/projects/{project_id}/workspaces", DefaultStatus: http.StatusAccepted,
+		Summary: "Create project workspace", Tags: []string{"Projects"},
+	}, s.createProjectWorkspace)
+	huma.Register(api, huma.Operation{
 		OperationID:   "register-project",
 		Method:        http.MethodPost,
 		Path:          "/projects",

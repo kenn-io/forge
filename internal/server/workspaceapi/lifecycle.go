@@ -526,7 +526,12 @@ func (h *Handler) forgetExitedRuntime(ctx context.Context, info localruntime.Ses
 			"err", forgetErr)
 		return
 	}
-	if forgotten && h.runtime != nil {
+	if !forgotten {
+		// The launch may not have recorded the row yet. Its post-record
+		// reconciliation deletes the row and then discards the exit record.
+		return
+	}
+	if h.runtime != nil {
 		h.runtime.ForgetAgentExit(info.TmuxSession)
 	}
 	closeExitedRexTerminal(ctx, info)
@@ -539,7 +544,7 @@ func closeExitedRexTerminal(ctx context.Context, info localruntime.SessionInfo) 
 	if info.Kind != localruntime.LaunchTargetAgent || info.RexBlockID == "" {
 		return
 	}
-	if err := localruntime.CloseRexBlock(ctx, info.RexEndpoint, info.RexSessionID, info.RexBlockID); err != nil {
+	if err := localruntime.CloseRexBlock(context.WithoutCancel(ctx), info.RexEndpoint, info.RexSessionID, info.RexBlockID); err != nil {
 		slog.Warn("close exited Rex terminal",
 			"workspace_id", info.WorkspaceID,
 			"session_key", info.Key,

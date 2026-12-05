@@ -267,8 +267,20 @@ func TestLiveRexAgentThatFinishesWhileForgeWatches(t *testing.T) {
 	}
 	agent := filepath.Join(t.TempDir(), "agent")
 	require.NoError(t, os.WriteFile(agent, []byte("#!/bin/sh\nprintf 'agent-ready\\n'\nIFS= read -r line\nexit 0\n"), 0o700))
-	for i, rejectForget := range []bool{false, true} {
-		t.Run(map[bool]string{false: "forgotten at once", true: "forgotten next start after a failed delete"}[rejectForget], func(t *testing.T) {
+	tests := []struct {
+		name         string
+		rejectForget bool
+		// recordAfterExit records the row only after the exit was handled, as
+		// when a fast agent exits before its launch finishes.
+		recordAfterExit bool
+	}{
+		{name: "forgotten at once"},
+		{name: "forgotten next start after a failed delete", rejectForget: true},
+		{name: "forgotten once a late record lands", recordAfterExit: true},
+	}
+	for i, tt := range tests {
+		rejectForget := tt.rejectForget
+		t.Run(tt.name, func(t *testing.T) {
 			ctx := t.Context()
 			require := require.New(t)
 			database := dbtest.Open(t)
@@ -305,9 +317,11 @@ func TestLiveRexAgentThatFinishesWhileForgeWatches(t *testing.T) {
 			runtime, handler = daemon()
 			launched, err := runtime.Launch(ctx, ws.ID, worktree, "agent")
 			require.NoError(err)
-			require.NoError(handler.recordRuntimeSession(ctx, ws.ID, launched, "session"))
-			_, err = database.RecordWorkspaceRuntimeConversation(ctx, launched.Key, "claude", "conversation-1")
-			require.NoError(err)
+			if !tt.recordAfterExit {
+				require.NoError(handler.recordRuntimeSession(ctx, ws.ID, launched, "session"))
+				_, err = database.RecordWorkspaceRuntimeConversation(ctx, launched.Key, "claude", "conversation-1")
+				require.NoError(err)
+			}
 			tab, err := runtime.AttachSession(ws.ID, launched.Key)
 			require.NoError(err)
 			defer tab.Close()
@@ -339,6 +353,14 @@ func TestLiveRexAgentThatFinishesWhileForgeWatches(t *testing.T) {
 			case <-handled:
 			case <-time.After(10 * time.Second):
 				require.Fail("the agent's exit was not handled")
+			}
+			if tt.recordAfterExit {
+				// The exit found no row to delete, so the terminal keeps the
+				// exit until the late record is reconciled.
+				_, err = control.Terminal(ctx, launched.RexBlockID)
+				require.NoError(err, "the kept terminal outlives an exit that found no record to forget")
+				require.NoError(handler.recordRuntimeSession(ctx, ws.ID, launched, "session"))
+				handler.forgetRecordedRuntimeSessionIfExited(ctx, launched)
 			}
 			rows, err := database.ListWorkspaceRuntimeSessions(ctx, ws.ID)
 			require.NoError(err)

@@ -35,6 +35,8 @@ type workspaceResponse struct {
 	PushState             *devbox.PushState         `json:"push_state,omitempty"`
 	CommitAttribution     *devbox.Attribution       `json:"commit_attribution,omitempty"`
 	ID                    string                    `json:"id"`
+	ProjectID             string                    `json:"project_id,omitempty"`
+	ProjectPath           string                    `json:"project_path,omitempty"`
 	Repo                  httpapi.RepoRefResponse   `json:"repo"`
 	PlatformHost          string                    `json:"platform_host"`
 	RepoOwner             string                    `json:"repo_owner"`

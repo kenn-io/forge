@@ -278,3 +278,60 @@ func TestProxyKeepsTheT3SessionSameOriginAndRenewsIt(t *testing.T) {
 	assert.JSONEq(t, `{"authenticated":true}`, body)
 	assert.Equal(t, int32(2), pairs.Load())
 }
+
+func TestProxyNegotiatesTheSubprotocolT3CodeChooses(t *testing.T) {
+	t.Parallel()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/.well-known/t3/environment":
+			_, _ = w.Write([]byte(`{"environmentId":"env-1","orchestrationProtocolVersion":2}`))
+		case "/api/auth/session":
+			_, _ = w.Write([]byte(`{"authenticated":true}`))
+		case "/api/auth/browser-session":
+			http.SetCookie(w, &http.Cookie{Name: "t3_session", Value: "tok", Path: "/"})
+		case "/ws":
+			conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"t3.v2"}})
+			if err != nil {
+				return
+			}
+			defer conn.CloseNow()
+			typ, msg, err := conn.Read(r.Context())
+			if err != nil {
+				return
+			}
+			_ = conn.Write(r.Context(), typ, append([]byte(conn.Subprotocol()+":"), msg...))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	client := t3code.NewClient(
+		filepath.Join(t.TempDir(), "t3-session.json"),
+		t3code.WithRuntimeStateReader(func(string) (*t3code.RuntimeState, error) {
+			return &t3code.RuntimeState{Version: 1, PID: os.Getpid(), Port: 3774, Origin: upstream.URL}, nil
+		}),
+		t3code.WithPairTokenFunc(func(context.Context, string, *t3code.RuntimeState) (string, error) {
+			return "pair-tok", nil
+		}),
+	)
+	handlers := NewHandlers(client, "/")
+	handlers.CheckOrigin = func(w http.ResponseWriter, r *http.Request) bool {
+		return streamapi.CheckOriginForAnyMethod(w, r, false)
+	}
+	proxy := httptest.NewServer(handlers)
+	t.Cleanup(proxy.Close)
+
+	conn, resp, err := websocket.Dial(t.Context(), strings.Replace(proxy.URL, "http://", "ws://", 1)+"/api/t3code/ws", &websocket.DialOptions{
+		Subprotocols: []string{"t3.v1", "t3.v2"},
+	})
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	require.NoError(t, err)
+	defer func() { _ = conn.CloseNow() }()
+	assert.Equal(t, "t3.v2", conn.Subprotocol())
+	require.NoError(t, conn.Write(t.Context(), websocket.MessageText, []byte("ping")))
+	_, reply, err := conn.Read(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "t3.v2:ping", string(reply), "T3 Code chose the protocol the browser sees")
+}

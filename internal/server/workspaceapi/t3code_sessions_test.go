@@ -52,6 +52,9 @@ type t3Fixture struct {
 	rpcs      []fakeRPCCall
 	launches  atomic.Int32
 	launchGap chan struct{}
+	// settingsGap holds T3's settings reply, which a launch reads while it
+	// prepares.
+	settingsGap chan struct{}
 }
 
 type fakeRPCCall struct {
@@ -173,6 +176,7 @@ func (f *t3Fixture) serveRPC(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.rpcs = append(f.rpcs, fakeRPCCall{Tag: req.Tag, Payload: req.Payload})
 	gate := f.launchGap
+	settingsGate := f.settingsGap
 	f.mu.Unlock()
 	var value any = map[string]any{}
 	switch req.Tag {
@@ -190,6 +194,9 @@ func (f *t3Fixture) serveRPC(w http.ResponseWriter, r *http.Request) {
 		}
 		value = map[string]any{"threadId": threadID}
 	case "server.getSettings":
+		if settingsGate != nil {
+			<-settingsGate
+		}
 		value = map[string]any{"defaultRuntimeMode": "full-access"}
 		f.settingsRead.Store(true)
 	}
@@ -669,4 +676,49 @@ func TestT3CodeLaunchRejectsAnACPSessionToResume(t *testing.T) {
 		map[string]any{"target_key": "t3code", "acp_session_id": "acp-1"}, nil)
 	assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 	assert.Zero(t, f.launches.Load())
+}
+
+// A launch is admitted before it prepares, so deleting the workspace while
+// T3 Code is slow to answer waits for the launch and then stops its thread.
+// Not parallel: it reads every goroutine's stack to see deletion waiting.
+func TestDeletingWorkspaceWaitsForALaunchStillPreparing(t *testing.T) { //nolint:paralleltest // reads every goroutine's stack
+	f := newT3Fixture(t)
+	gate := make(chan struct{})
+	var release sync.Once
+	t.Cleanup(func() { release.Do(func() { close(gate) }) })
+	f.mu.Lock()
+	f.settingsGap = gate
+	f.mu.Unlock()
+
+	var session localruntime.SessionInfo
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		rec := f.do(t, http.MethodPost, "/api/v1/workspaces/"+f.wsID+"/runtime/sessions", map[string]any{"target_key": "t3code"}, nil)
+		if assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String()) {
+			assert.NoError(t, json.Unmarshal(rec.Body.Bytes(), &session))
+		}
+	})
+	require.Eventually(t, func() bool { return len(f.calls("server.getSettings")) == 1 }, 10*time.Second, 5*time.Millisecond)
+	var deleted atomic.Bool
+	wg.Go(func() {
+		rec := f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID, nil, nil)
+		assert.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+		deleted.Store(true)
+	})
+	// Release T3 Code only once deletion is waiting for launches, or has
+	// already finished without waiting.
+	require.Eventually(t, func() bool {
+		stacks := make([]byte, 1<<22)
+		stacks = stacks[:runtime.Stack(stacks, true)]
+		return deleted.Load() || bytes.Contains(stacks, []byte("(*Manager).waitInflight("))
+	}, 10*time.Second, 5*time.Millisecond)
+	assert.False(t, deleted.Load(), "deletion waits for the launch still preparing")
+	release.Do(func() { close(gate) })
+	wg.Wait()
+
+	require.NotEmpty(t, session.T3CodeThreadID)
+	f.assertStoppedAndSettled(t, session.T3CodeThreadID)
+	ws, err := f.database.GetWorkspace(t.Context(), f.wsID)
+	require.NoError(t, err)
+	assert.Nil(t, ws)
 }

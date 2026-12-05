@@ -140,7 +140,9 @@ func TestFilesystemRepositories(t *testing.T) {
 	require.NoError(t, err)
 	code := filepath.Join(home, "code")
 	if err := os.Symlink(physical, code); err != nil {
-		t.Skipf("symlink unavailable: %v", err)
+		require.NoError(t, os.MkdirAll(code, 0o755))
+		physical, err = filepath.EvalSymlinks(code)
+		require.NoError(t, err)
 	}
 	for _, name := range []string{"alpha", "beta", "bare"} {
 		path := filepath.Join(code, name)

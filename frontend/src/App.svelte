@@ -256,7 +256,7 @@
       executeGeneratedApiRequest("list onboarding projects", (client, signal) => client.ProjectsService.listProjects({ signal })).pipe(
         Effect.match({
           onSuccess: (result) => { onboardingHasLocalProjects = result.projects.length > 0; },
-          onFailure: () => { onboardingHasLocalProjects = false; },
+          onFailure: () => {},
         }),
       ),
       { operation: "list onboarding projects", safeContext: { page }, onFailure: () => {} },

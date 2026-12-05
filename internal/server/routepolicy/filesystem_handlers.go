@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"go.kenn.io/forge/internal/pathidentity"
 	"go.kenn.io/forge/internal/server/httpapi"
 )
 
@@ -63,7 +64,7 @@ func (s *Handlers) ListFilesystemRepositories(ctx context.Context, _ *struct{}) 
 	}
 	registered := make(map[string]bool)
 	for _, project := range projects {
-		path, err := filepath.EvalSymlinks(project.LocalPath)
+		path, err := pathidentity.CanonicalExisting(project.LocalPath)
 		if err != nil {
 			path = filepath.Clean(project.LocalPath)
 		}
@@ -82,7 +83,7 @@ func (s *Handlers) ListFilesystemRepositories(ctx context.Context, _ *struct{}) 
 			if !completionEntryIsDir(dir, entry) {
 				continue
 			}
-			path, err := filepath.EvalSymlinks(filepath.Join(dir, entry.Name()))
+			path, err := pathidentity.CanonicalExisting(filepath.Join(dir, entry.Name()))
 			if err != nil || seen[path] {
 				continue
 			}
@@ -92,7 +93,7 @@ func (s *Handlers) ListFilesystemRepositories(ctx context.Context, _ *struct{}) 
 				if err != nil || !ok || bare != "true" {
 					continue
 				}
-				root, err := filepath.EvalSymlinks(filepath.FromSlash(strings.TrimSuffix(gitDir, "\n")))
+				root, err := pathidentity.CanonicalExisting(filepath.FromSlash(strings.TrimSuffix(gitDir, "\n")))
 				if err != nil || root != path {
 					continue
 				}

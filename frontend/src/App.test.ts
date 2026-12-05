@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { Cause, Effect } from "effect";
+import { tick } from "svelte";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import * as telemetry from "./lib/app/telemetry.js";
 import { mountApplication } from "./lib/app/mount.js";
@@ -18,6 +19,7 @@ const featureImports = vi.hoisted(() => ({
 
 const startup = vi.hoisted(() => ({
   autoReady: true,
+  emptyConfiguredRepos: false,
   readyCallbacks: [] as Array<() => void>,
 }));
 
@@ -27,6 +29,18 @@ const kataIntegration = vi.hoisted(() => ({
   resolveUID: vi.fn(),
   launch: vi.fn(),
 }));
+
+vi.mock("./lib/app-stores.svelte.js", async (original) => {
+  const actual = await original<typeof import("./lib/app-stores.svelte.js")>();
+  return {
+    ...actual,
+    createAppStores: (...args: Parameters<typeof actual.createAppStores>) => {
+      const stores = actual.createAppStores(...args);
+      if (startup.emptyConfiguredRepos) stores.stores.settings.setConfiguredRepos([]);
+      return stores;
+    },
+  };
+});
 
 vi.mock("./lib/Provider.svelte", async () => ({
   default: (await import("./lib/testing/AppProviderMock.svelte")).default,
@@ -199,6 +213,7 @@ const appRuntime = makeTestAppRuntime(makeGeneratedClient());
 describe("App feature routes", () => {
   beforeEach(async () => {
     localStorage.clear();
+    startup.emptyConfiguredRepos = false;
     vi.clearAllMocks();
     featureImports.docs = 0;
     featureImports.failDocsOnce = false;
@@ -221,6 +236,32 @@ describe("App feature routes", () => {
 
   afterAll(async () => {
     await Effect.runPromise(appRuntime.disposeEffect);
+  });
+
+  it("keeps completed setup closed when local projects cannot be read", async () => {
+    localStorage.setItem("kenn-forge:first-run-onboarding", "complete");
+    startup.emptyConfiguredRepos = true;
+    const listProjects = vi.fn(async () => {
+      throw new Error("unavailable");
+    });
+    const runtime = makeTestAppRuntime(makeGeneratedClient({ ProjectsService: { listProjects } }));
+    let projectRead: Promise<unknown> | undefined;
+    const runCommand: OwnedAppRuntime["runCommand"] = (program, options) => {
+      const execution = runtime.runCommand(program, options);
+      if (options.operation === "list onboarding projects") projectRead = execution.exit;
+      return execution;
+    };
+    const { default: App } = await import("./App.svelte");
+    try {
+      render(App, { target: createAppTarget(), props: { runtime: { ...runtime, runCommand } } });
+      await waitFor(() => expect(listProjects).toHaveBeenCalled());
+      await projectRead;
+      await tick();
+      expect(screen.queryByRole("region", { name: "Kenn Forge first-run setup" })).toBeNull();
+    } finally {
+      cleanup();
+      await Effect.runPromise(runtime.disposeEffect);
+    }
   });
 
   it("preserves structured replace navigation through application context", async () => {

@@ -267,8 +267,9 @@ describe("MergeModal native stack target", () => {
     });
 
     expect(normalized(screen.getByText(/CI is still running on/).textContent)).toBe(
-      "CI is still running on #11. Forge merges the stack once every included pull request passes CI, and " +
-        "stops waiting if it restarts.",
+      "CI is still running on #11. If GitHub accepts auto-merge for this pull request, GitHub merges the stack " +
+        "once the required checks and reviews pass on every included pull request; otherwise Forge merges it " +
+        "only if every included pull request passes CI.",
     );
     await fireEvent.click(screen.getByRole("button", { name: "Merge after CI" }));
 
@@ -289,8 +290,9 @@ describe("MergeModal native stack target", () => {
     });
 
     expect(normalized(screen.getByText(/CI is still running on/).textContent)).toBe(
-      "CI is still running on #11 and #12. Forge adds the stack to the merge queue once every included pull " +
-        "request passes CI, and stops waiting if it restarts.",
+      "CI is still running on #11 and #12. If GitHub accepts auto-merge for this pull request, GitHub adds the " +
+        "stack to the merge queue once the required checks and reviews pass on every included pull request; " +
+        "otherwise Forge adds it only if every included pull request passes CI.",
     );
     await fireEvent.click(screen.getByRole("button", { name: "Add to queue after CI" }));
 
@@ -638,6 +640,28 @@ describe("MergeModal acknowledged merge commands", () => {
     await fireEvent.click(screen.getByRole("checkbox", { name: "Bypass branch protection and repository rules" }));
 
     expect(note()).toBe("CI is still running. This will merge only if the checks that are pending now pass.");
+  });
+
+  it("describes Forge's own wait for a stack once the user chooses to bypass", async () => {
+    const { container } = render(MergeModal, {
+      props: {
+        ...baseProps,
+        number: 12,
+        expectedHeadSha: "head-12",
+        immediateMergeBlocked: true,
+        canBypassRules: true,
+        nativeStack: nativeStack([{ number: 11, ci_status: "pending" }, { number: 12 }]),
+      },
+    });
+    const note = () => normalized(container.querySelector(".ci-defer-note")?.textContent ?? null);
+    expect(note()).toContain("GitHub merges the stack once the required checks and reviews pass");
+
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Bypass branch protection and repository rules" }));
+
+    expect(note()).toBe(
+      "CI is still running on #11. Forge merges the stack once every included pull request passes CI, and " +
+        "stops waiting if it restarts.",
+    );
   });
 
   it("queues a merge after CI without bypass consent by default", async () => {

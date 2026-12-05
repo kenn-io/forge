@@ -25,6 +25,55 @@ query($owner: String!, $repo: String!, $number: Int!) {
   }
 }`
 
+// pullRequestStackAutoMergeStateQuery also reads native stack membership and
+// the auto-merge request that covers a stack. Only github.com has native
+// stacks; Enterprise Server's schema has neither field.
+const pullRequestStackAutoMergeStateQuery = `
+query($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) {
+    autoMergeAllowed
+    pullRequest(number: $number) {
+      id
+      mergeStateStatus
+      stack {
+        number
+      }
+      autoMergeRequest {
+        enabledAt
+      }
+      stackAutoMergeRequest: autoMergeRequest(includeStack: true) {
+        enabledAt
+      }
+    }
+  }
+}`
+
+// enableStackAutoMergeMutation turns on auto-merge for a pull request and
+// the unmerged pull requests below it in its native stack.
+const enableStackAutoMergeMutation = `
+mutation($pullRequestId: ID!, $mergeMethod: PullRequestMergeMethod, $commitHeadline: String, $commitBody: String, $expectedHeadOid: GitObjectID) {
+  enablePullRequestAutoMerge(input: {pullRequestId: $pullRequestId, mergeMethod: $mergeMethod, commitHeadline: $commitHeadline, commitBody: $commitBody, expectedHeadOid: $expectedHeadOid, includeStack: true}) {
+    pullRequest {
+      autoMergeRequest(includeStack: true) {
+        enabledAt
+      }
+    }
+  }
+}`
+
+// disableStackAutoMergeMutation turns off the auto-merge request that covers
+// a pull request's native stack, for every pull request it covers.
+const disableStackAutoMergeMutation = `
+mutation($pullRequestId: ID!) {
+  disablePullRequestAutoMerge(input: {pullRequestId: $pullRequestId, includeStack: true}) {
+    pullRequest {
+      autoMergeRequest(includeStack: true) {
+        enabledAt
+      }
+    }
+  }
+}`
+
 const enablePullRequestAutoMergeMutation = `
 mutation($pullRequestId: ID!, $mergeMethod: PullRequestMergeMethod, $commitHeadline: String, $commitBody: String, $expectedHeadOid: GitObjectID) {
   enablePullRequestAutoMerge(input: {pullRequestId: $pullRequestId, mergeMethod: $mergeMethod, commitHeadline: $commitHeadline, commitBody: $commitBody, expectedHeadOid: $expectedHeadOid}) {
@@ -65,14 +114,32 @@ type pullRequestAutoMergeStateResponse struct {
 	Errors []graphQLError `json:"errors"`
 	Data   struct {
 		Repository *struct {
-			AutoMergeAllowed bool `json:"autoMergeAllowed"`
-			PullRequest      *struct {
-				ID               string                   `json:"id"`
-				MergeStateStatus string                   `json:"mergeStateStatus"`
-				AutoMergeRequest *graphQLAutoMergeRequest `json:"autoMergeRequest"`
-			} `json:"pullRequest"`
+			AutoMergeAllowed bool                       `json:"autoMergeAllowed"`
+			PullRequest      *autoMergeStatePullRequest `json:"pullRequest"`
 		} `json:"repository"`
 	} `json:"data"`
+}
+
+type autoMergeStatePullRequest struct {
+	ID               string                   `json:"id"`
+	MergeStateStatus string                   `json:"mergeStateStatus"`
+	Stack            *struct{}                `json:"stack"`
+	AutoMergeRequest *graphQLAutoMergeRequest `json:"autoMergeRequest"`
+	// StackAutoMergeRequest is the request that covers the pull request's
+	// native stack. GitHub reports it on every pull request it covers, while
+	// AutoMergeRequest is set only on the one it was enabled on.
+	StackAutoMergeRequest *graphQLAutoMergeRequest `json:"stackAutoMergeRequest"`
+}
+
+// inStack reports a pull request in a native stack. GitHub refuses auto-merge
+// for one unless the mutation includes the stack.
+func (pr *autoMergeStatePullRequest) inStack() bool {
+	return pr.Stack != nil
+}
+
+// autoMergeOn reports an auto-merge request that will merge the pull request.
+func (pr *autoMergeStatePullRequest) autoMergeOn() bool {
+	return pr.AutoMergeRequest != nil || pr.StackAutoMergeRequest != nil
 }
 
 // readPullRequestAutoMergeState reads the repository's auto-merge setting and
@@ -81,9 +148,13 @@ type pullRequestAutoMergeStateResponse struct {
 func (c *Client) readPullRequestAutoMergeState(
 	ctx context.Context, owner, repo string, number int,
 ) (pullRequestAutoMergeStateResponse, error) {
+	query := pullRequestAutoMergeStateQuery
+	if c.platformHost == "github.com" {
+		query = pullRequestStackAutoMergeStateQuery
+	}
 	var state pullRequestAutoMergeStateResponse
 	if err := c.postWriteGraphQL(ctx, graphQLRequest{
-		Query:     pullRequestAutoMergeStateQuery,
+		Query:     query,
 		Variables: map[string]any{"owner": owner, "repo": repo, "number": number},
 	}, &state); err != nil {
 		return state, fmt.Errorf("reading auto-merge on %s/%s#%d: %w", owner, repo, number, err)
@@ -117,7 +188,7 @@ func (c *Client) PullRequestAutoMergeState(
 	return platform.AutoMergeState{
 		RepositoryAllows: state.Data.Repository.AutoMergeAllowed,
 		MergeableNow:     mergeableNow(pr.MergeStateStatus),
-		Enabled:          pr.AutoMergeRequest != nil,
+		Enabled:          pr.autoMergeOn(),
 	}, nil
 }
 
@@ -136,7 +207,9 @@ func mergeableNow(mergeStateStatus string) bool {
 // requirements pass. On a branch with a merge queue GitHub adds it to the
 // queue instead and ignores the method, title, and message. Auto-merge that
 // is already on counts as success. A platform.ErrCodeConflict error carries
-// GitHub's refusal, such as a pull request that can already merge.
+// GitHub's refusal, such as a pull request that can already merge. For a pull
+// request in a native stack it also turns auto-merge on for the pull requests
+// below it, which GitHub merges together once all of them pass.
 func (c *Client) EnablePullRequestAutoMerge(
 	ctx context.Context, owner, repo string, number int,
 	commitTitle, commitMessage, method, expectedHeadSHA string,
@@ -145,12 +218,17 @@ func (c *Client) EnablePullRequestAutoMerge(
 	if err != nil {
 		return err
 	}
-	if state.Data.Repository.PullRequest.AutoMergeRequest != nil {
+	pr := state.Data.Repository.PullRequest
+	if pr.autoMergeOn() {
 		return nil
+	}
+	mutation := enablePullRequestAutoMergeMutation
+	if pr.inStack() {
+		mutation = enableStackAutoMergeMutation
 	}
 
 	variables := map[string]any{
-		"pullRequestId":   state.Data.Repository.PullRequest.ID,
+		"pullRequestId":   pr.ID,
 		"mergeMethod":     strings.ToUpper(method),
 		"commitHeadline":  nil,
 		"commitBody":      nil,
@@ -176,7 +254,7 @@ func (c *Client) EnablePullRequestAutoMerge(
 		} `json:"data"`
 	}
 	if err := c.postWriteGraphQL(ctx, graphQLRequest{
-		Query:     enablePullRequestAutoMergeMutation,
+		Query:     mutation,
 		Variables: variables,
 	}, &result); err != nil {
 		return fmt.Errorf("enabling auto-merge on %s/%s#%d: %w", owner, repo, number, err)
@@ -221,14 +299,21 @@ func graphQLRefusal(errs []graphQLError) bool {
 }
 
 // DisablePullRequestAutoMerge turns off auto-merge as the write credential.
-// Auto-merge already off counts as success.
+// Auto-merge already off counts as success. For a pull request in a native
+// stack it turns off the request that covers the stack, which stops the
+// merge for every pull request in it.
 func (c *Client) DisablePullRequestAutoMerge(ctx context.Context, owner, repo string, number int) error {
 	state, err := c.readPullRequestAutoMergeState(ctx, owner, repo, number)
 	if err != nil {
 		return err
 	}
-	if state.Data.Repository.PullRequest.AutoMergeRequest == nil {
+	pr := state.Data.Repository.PullRequest
+	if !pr.autoMergeOn() {
 		return nil
+	}
+	mutation := disablePullRequestAutoMergeMutation
+	if pr.inStack() {
+		mutation = disableStackAutoMergeMutation
 	}
 	var result struct {
 		Errors []graphQLError `json:"errors"`
@@ -241,8 +326,8 @@ func (c *Client) DisablePullRequestAutoMerge(ctx context.Context, owner, repo st
 		} `json:"data"`
 	}
 	if err := c.postWriteGraphQL(ctx, graphQLRequest{
-		Query:     disablePullRequestAutoMergeMutation,
-		Variables: map[string]any{"pullRequestId": state.Data.Repository.PullRequest.ID},
+		Query:     mutation,
+		Variables: map[string]any{"pullRequestId": pr.ID},
 	}, &result); err != nil {
 		return fmt.Errorf("disabling auto-merge on %s/%s#%d: %w", owner, repo, number, err)
 	}

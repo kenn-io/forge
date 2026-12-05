@@ -105,6 +105,34 @@ func TestLiveReviewThreadGraphQLQueriesValidateAgainstGitHub(t *testing.T) {
 	require.Equal("NOT_FOUND", disable.Errors[0].Type,
 		"disable auto-merge mutation should validate and fail only on the missing pull request")
 
+	var stackState struct {
+		Errors []graphQLError `json:"errors"`
+	}
+	require.NoError(client.postWriteGraphQL(ctx, graphQLRequest{
+		Query:     pullRequestStackAutoMergeStateQuery,
+		Variables: map[string]any{"owner": "kenn-io", "repo": "forge", "number": 830},
+	}, &stackState))
+	require.Empty(stackState.Errors, "stack auto-merge state query should validate against GitHub")
+
+	for name, mutation := range map[string]string{
+		"enable stack auto-merge":  enableStackAutoMergeMutation,
+		"disable stack auto-merge": disableStackAutoMergeMutation,
+	} {
+		var stackMutation struct {
+			Errors []graphQLError `json:"errors"`
+		}
+		require.NoError(client.postWriteGraphQL(ctx, graphQLRequest{
+			Query: mutation,
+			Variables: map[string]any{
+				"pullRequestId": "PR_doesnotexist", "mergeMethod": "SQUASH",
+				"commitHeadline": nil, "commitBody": nil, "expectedHeadOid": nil,
+			},
+		}, &stackMutation))
+		require.Len(stackMutation.Errors, 1, name)
+		require.Equal("NOT_FOUND", stackMutation.Errors[0].Type,
+			"%s mutation should validate and fail only on the missing pull request", name)
+	}
+
 	var entry struct {
 		Errors []graphQLError `json:"errors"`
 	}

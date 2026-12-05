@@ -480,10 +480,15 @@
       {:else if landingCIPending}
         <!-- On GitHub the deferred merge goes to GitHub auto-merge, which
              follows the branch's required checks, unless it bypasses rules.
-             GitHub's API refuses auto-merge for stacked pull requests, so a
-             native stack merge waits in Forge's worker. -->
+             For a native stack GitHub's auto-merge covers every pull request
+             below the target. -->
         <div class="ci-defer-note">
-          {#if nativeStackMerge}
+          {#if nativeStackMerge && provider === "github" && !sendsBypass}
+            CI is still running on {numberList(pendingNumbers)}. If GitHub accepts auto-merge for this pull request, GitHub
+            {mergeQueue ? "adds" : "merges"} {stackLandingCount ? "the stack" : "it"}{mergeQueue ? " to the merge queue" : ""}
+            once the required checks and reviews pass{stackLandingCount ? " on every included pull request" : ""}; otherwise
+            Forge {mergeQueue ? "adds" : "merges"} it only if {stackLandingCount ? "every included pull request passes CI" : "CI passes"}.
+          {:else if nativeStackMerge}
             CI is still running on {numberList(pendingNumbers)}. Forge
             {mergeQueue ? "adds" : "merges"} {stackLandingCount ? "the stack" : "it"}{mergeQueue ? " to the merge queue" : ""}
             once {stackLandingCount ? "every included pull request passes CI" : "CI passes"}, and stops waiting if it restarts.

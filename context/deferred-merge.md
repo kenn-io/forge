@@ -96,18 +96,24 @@ Immediate merge, not a queue target
   (`platform/github/auto_merge.go::graphQLRefusal`).
 - Forge's worker runs when the provider has no auto-merge, the repository disallows auto-merge
   (including on a merge-queue branch, where GitHub rejects `enablePullRequestAutoMerge`), or the
-  user consented to bypass rules, which auto-merge cannot do. A worker already waiting keeps the
-  merge without a provider read.
-- Forge never turns auto-merge on for a pull request in any stack, native or branch-inferred:
-  GitHub refuses it for stacked pull requests ("Auto-merge is not supported for stacked pull
-  requests"), and with the native stack preview off Forge records a native stack as
-  branch-inferred. Such a pull request gets the worker, which waits for the checks and then
-  merges or enqueues through merge-async, the only GitHub merge API that takes a stack.
-  merge-async has no merge-when-ready action, so the worker's wait stands in for it. Auto-merge
-  already on still counts as the deferral
+  user consented to bypass rules, which auto-merge cannot do, or the pull request is in a
+  branch-inferred stack. A worker already waiting keeps the merge without a provider read.
+- For a pull request in a GitHub native stack, auto-merge must include the stack: GitHub refuses
+  the plain mutation ("Auto-merge is not supported for stacked pull requests"). With
+  `includeStack` it covers the unmerged pull requests below and merges them together, bottom up,
+  once all of them pass (observed live). It reports the request on every pull request it covers
+  only through `autoMergeRequest(includeStack: true)`; the plain field is set only on the one it
+  was enabled on. The GitHub client reads `stack` on github.com and picks the stack mutations
+  itself; Enterprise Server's schema has neither field
+  (`platform/github/auto_merge.go::Client.readPullRequestAutoMergeState`).
+- A branch-inferred stack keeps the worker: with the native stack preview off, Forge records a
+  native stack as branch-inferred and cannot tell whether GitHub would refuse auto-merge. The
+  worker waits for the checks and then merges or enqueues through merge-async, which has no
+  merge-when-ready action. Auto-merge already on still counts as the deferral
   (`internal/server/pullapi/deferred_merge.go::Handler.enqueueDeferredMerge`).
-- A native stack deferral also waits for CI on every unmerged pull request below the target,
-  since the stack merge lands them together. Each one's CI is refreshed when the merge is queued,
+- When the worker runs a native stack deferral, it also waits for CI on every unmerged pull request
+  below the target, since the stack merge lands them together. The refusals up front below apply
+  to both executors. Each one's CI is refreshed when the merge is queued,
   and then goes through the target's own check (`deferredMergeCheckState`): the checks the
   provider reports pending on it at queue time must pass, and
   unknown CI fails closed, so one with no CI status is refused up front. It is also refused with

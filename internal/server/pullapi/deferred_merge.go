@@ -257,12 +257,12 @@ func (s *Handler) enqueueDeferredMerge(
 			map[string]any{"reason": "no_pending_checks"},
 		)
 	}
-	// GitHub refuses to turn auto-merge on for a pull request in a stack, so
-	// the worker waits for the checks and then merges or enqueues it through
-	// the stack-aware merge API. A
-	// branch-inferred stack counts: with the native stack preview off, Forge
-	// records a GitHub native stack as one.
-	if stack == nil && autoMerge != nil && useProviderAutoMerge(autoMerge, body.BypassRules) {
+	// GitHub's auto-merge of a pull request in a native stack covers the pull
+	// requests below it and merges them together once all of them pass. A
+	// branch-inferred stack keeps the worker: with the native stack preview
+	// off, Forge records a GitHub native stack as one, and Forge cannot tell
+	// whether GitHub would refuse it.
+	if (stack == nil || stack.Native) && autoMerge != nil && useProviderAutoMerge(autoMerge, body.BypassRules) {
 		err := autoMerge.mutator.EnableAutoMerge(
 			ctx, platformRepoRefFromDB(repo.Repo), number,
 			body.CommitTitle, body.CommitMessage, body.Method, expectedHeadSHA,

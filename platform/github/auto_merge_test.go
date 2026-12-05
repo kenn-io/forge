@@ -44,6 +44,106 @@ func newAutoMergeTestClient(t *testing.T, mutationResponse string) (*Client, *[]
 	}, &requests
 }
 
+// newDotComAutoMergeTestClient is a github.com client whose GraphQL endpoint
+// answers the first request, the state read, with state and every later one
+// with mutationResponse.
+func newDotComAutoMergeTestClient(t *testing.T, state, mutationResponse string) (*Client, *[]graphQLRequest) {
+	t.Helper()
+	var requests []graphQLRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req graphQLRequest
+		if err := json.UnmarshalRead(r.Body, &req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		requests = append(requests, req)
+		w.Header().Set("Content-Type", "application/json")
+		if len(requests) == 1 {
+			_, _ = io.WriteString(w, state)
+			return
+		}
+		_, _ = io.WriteString(w, mutationResponse)
+	}))
+	t.Cleanup(srv.Close)
+	return &Client{
+		now:             time.Now,
+		platformHost:    "github.com",
+		graphQLContext:  func(ctx context.Context) context.Context { return ctx },
+		httpClient:      srv.Client(),
+		graphQLEndpoint: srv.URL,
+	}, &requests
+}
+
+// GitHub refuses auto-merge for a pull request in a native stack unless the
+// mutation includes the stack ("Auto-merge is not supported for stacked pull
+// requests"), and reports the stack's request on every pull request it covers.
+func TestStackedPullRequestAutoMergeIncludesTheStack(t *testing.T) {
+	const (
+		stackedOff = `{"data":{"repository":{"autoMergeAllowed":true,"pullRequest":{"id":"PR_node","mergeStateStatus":"BLOCKED","stack":{"number":3},"autoMergeRequest":null,"stackAutoMergeRequest":null}}}}`
+		// A pull request below the one auto-merge was enabled on.
+		coveredBelow = `{"data":{"repository":{"autoMergeAllowed":true,"pullRequest":{"id":"PR_node","mergeStateStatus":"BLOCKED","stack":{"number":3},"autoMergeRequest":null,"stackAutoMergeRequest":{"enabledAt":"2026-11-04T12:00:00Z"}}}}}`
+		unstackedOff = `{"data":{"repository":{"autoMergeAllowed":true,"pullRequest":{"id":"PR_node","mergeStateStatus":"BLOCKED","stack":null,"autoMergeRequest":null,"stackAutoMergeRequest":null}}}}`
+		unstackedOn  = `{"data":{"repository":{"autoMergeAllowed":true,"pullRequest":{"id":"PR_node","mergeStateStatus":"BLOCKED","stack":null,"autoMergeRequest":{"enabledAt":"2026-11-04T12:00:00Z"},"stackAutoMergeRequest":null}}}}`
+		enabled      = `{"data":{"enablePullRequestAutoMerge":{"pullRequest":{"autoMergeRequest":{"enabledAt":"2026-11-04T12:00:00Z"}}}}}`
+		disabled     = `{"data":{"disablePullRequestAutoMerge":{"pullRequest":{"autoMergeRequest":null}}}}`
+	)
+
+	t.Run("state of a pull request the stack request covers", func(t *testing.T) {
+		c, requests := newDotComAutoMergeTestClient(t, coveredBelow, "")
+		state, err := c.PullRequestAutoMergeState(t.Context(), "acme", "widget", 6)
+		require.NoError(t, err)
+		assert.Equal(t, platform.AutoMergeState{RepositoryAllows: true, Enabled: true}, state)
+		assert.Contains(t, (*requests)[0].Query, "autoMergeRequest(includeStack: true)")
+	})
+
+	t.Run("enable in a stack", func(t *testing.T) {
+		c, requests := newDotComAutoMergeTestClient(t, stackedOff, enabled)
+		require.NoError(t, c.EnablePullRequestAutoMerge(t.Context(), "acme", "widget", 7, "", "", "squash", "head-sha"))
+		require.Len(t, *requests, 2)
+		assert.Contains(t, (*requests)[1].Query, "includeStack: true}")
+		assert.Equal(t, "PR_node", (*requests)[1].Variables["pullRequestId"])
+		assert.Equal(t, "head-sha", (*requests)[1].Variables["expectedHeadOid"])
+	})
+
+	t.Run("enable outside a stack", func(t *testing.T) {
+		c, requests := newDotComAutoMergeTestClient(t, unstackedOff, enabled)
+		require.NoError(t, c.EnablePullRequestAutoMerge(t.Context(), "acme", "widget", 7, "", "", "squash", "head-sha"))
+		require.Len(t, *requests, 2)
+		assert.NotContains(t, (*requests)[1].Query, "includeStack")
+	})
+
+	t.Run("enable on a pull request the stack request already covers", func(t *testing.T) {
+		c, requests := newDotComAutoMergeTestClient(t, coveredBelow, "")
+		require.NoError(t, c.EnablePullRequestAutoMerge(t.Context(), "acme", "widget", 6, "", "", "squash", ""))
+		assert.Len(t, *requests, 1, "auto-merge already on sends no mutation")
+	})
+
+	t.Run("disable from a pull request the stack request covers", func(t *testing.T) {
+		c, requests := newDotComAutoMergeTestClient(t, coveredBelow, disabled)
+		require.NoError(t, c.DisablePullRequestAutoMerge(t.Context(), "acme", "widget", 6))
+		require.Len(t, *requests, 2)
+		assert.Contains(t, (*requests)[1].Query, "disablePullRequestAutoMerge(input: {pullRequestId: $pullRequestId, includeStack: true})")
+	})
+
+	t.Run("disable outside a stack", func(t *testing.T) {
+		c, requests := newDotComAutoMergeTestClient(t, unstackedOn, disabled)
+		require.NoError(t, c.DisablePullRequestAutoMerge(t.Context(), "acme", "widget", 7))
+		require.Len(t, *requests, 2)
+		assert.NotContains(t, (*requests)[1].Query, "includeStack")
+	})
+}
+
+// Enterprise Server has no native stacks, and its schema rejects the fields
+// that read them.
+func TestEnterpriseServerAutoMergeStateDoesNotAskAboutStacks(t *testing.T) {
+	c, requests := newAutoMergeTestClient(t, "")
+	c.platformHost = "ghe.example.com"
+	_, err := c.PullRequestAutoMergeState(t.Context(), "acme", "widget", 7)
+	require.NoError(t, err)
+	assert.NotContains(t, (*requests)[0].Query, "stack")
+	assert.NotContains(t, (*requests)[0].Query, "includeStack")
+}
+
 func TestEnablePullRequestAutoMergeSendsMergeChoices(t *testing.T) {
 	require := require.New(t)
 	c, requests := newAutoMergeTestClient(t,

@@ -17,8 +17,9 @@ import (
 	"go.kenn.io/forge/platform"
 )
 
-// nativeStackDeferFixture is a native stack of #6 below #7 on a provider whose
-// repository allows auto-merge. #7's CI is pending as stored and passes on
+// nativeStackDeferFixture is a native stack of #6 below #7 on a provider with
+// auto-merge. Unless autoMergeAllowed is set, the repository disallows it, so
+// Forge's worker runs the merge. #7's CI is pending as stored and passes on
 // the provider. A deferred merge of #7 lands #6 with it.
 type nativeStackDeferFixture struct {
 	*autoMergeFixture
@@ -82,6 +83,10 @@ type nativeStackDeferOptions struct {
 	queue bool
 	// targetNoCI stores #7 with no CI, and the provider reports none for it.
 	targetNoCI bool
+	// autoMergeAllowed lets the repository use the provider's auto-merge.
+	autoMergeAllowed bool
+	// branchInferred records the stack as inferred from branches, not native.
+	branchInferred bool
 }
 
 func newNativeStackDeferFixture(t *testing.T, opts nativeStackDeferOptions) *nativeStackDeferFixture {
@@ -130,7 +135,7 @@ func newNativeStackDeferFixture(t *testing.T, opts nativeStackDeferOptions) *nat
 	}
 	provider := &autoMergeTestProvider{
 		deferredMergeTestProvider: inner,
-		allowed:                   true,
+		allowed:                   opts.autoMergeAllowed,
 		enableCh:                  make(chan deferredMergeTestMergeCall, 2),
 	}
 	staged := &stagedCIProvider{
@@ -167,7 +172,7 @@ func newNativeStackDeferFixture(t *testing.T, opts nativeStackDeferOptions) *nat
 	require.NoError(t, err)
 	target, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
 	require.NoError(t, err)
-	stackID, err := database.UpsertStack(ctx, repoID, 6, "feature", true)
+	stackID, err := database.UpsertStack(ctx, repoID, 6, "feature", !opts.branchInferred)
 	require.NoError(t, err)
 	require.NoError(t, database.ReplaceStackMembers(ctx, stackID, []db.StackMember{
 		{StackID: stackID, MergeRequestID: bottomID, Position: 1},
@@ -243,25 +248,61 @@ func passedChecksJSON(t *testing.T) string {
 
 var passedChecks = []platform.CICheck{{App: "GitLab", Name: "pipeline", Status: "completed", Conclusion: "success"}}
 
-func TestDeferMergeInNativeStackRunsWorkerInsteadOfProviderAutoMerge(t *testing.T) {
+// The provider's auto-merge of the target covers the stack below it, so
+// Forge's worker does not wait beside it.
+func TestDeferMergeInNativeStackHandsOffToProviderAutoMerge(t *testing.T) {
 	f := newNativeStackDeferFixture(t, nativeStackDeferOptions{
-		bottom:       db.MergeRequest{CIStatus: "success", CIChecksJSON: passedChecksJSON(t)},
-		bottomChecks: passedChecks,
+		bottom:           db.MergeRequest{CIStatus: "success", CIChecksJSON: passedChecksJSON(t)},
+		bottomChecks:     passedChecks,
+		autoMergeAllowed: true,
 	})
 
 	resp := f.deferTarget(t)
 	require.Equal(t, http.StatusAccepted, resp.StatusCode, string(resp.Body))
 
-	completed := f.completion(t)
-	assert.Equal(t, "merged", completed.Status, completed.Error)
-	select {
-	case call := <-f.provider.mergeCh:
-		assert.Equal(t, 7, call.Number)
-		assert.Equal(t, "head-sha", call.ExpectedHeadSHA)
-	default:
-		require.FailNow(t, "the worker did not merge the stack")
+	call := f.enableCall(t)
+	assert.Equal(t, 7, call.Number)
+	assert.Equal(t, "head-sha", call.ExpectedHeadSHA)
+	assert.False(t, f.workerQueued(t), "the worker must not run beside the provider's auto-merge")
+	assert.True(t, f.pending(t))
+	f.assertNoMerge(t)
+}
+
+// The worker runs a stack merge the provider's auto-merge cannot: in a
+// repository that disallows auto-merge, and for a stack Forge inferred from
+// branches, which GitHub may not merge as a stack.
+func TestDeferMergeInStackRunsWorkerWithoutProviderAutoMerge(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		opts nativeStackDeferOptions
+	}{
+		{name: "repository disallows auto-merge", opts: nativeStackDeferOptions{}},
+		{name: "branch-inferred stack", opts: nativeStackDeferOptions{autoMergeAllowed: true, branchInferred: true}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := tt.opts
+			opts.bottom = db.MergeRequest{CIStatus: "success", CIChecksJSON: passedChecksJSON(t)}
+			opts.bottomChecks = passedChecks
+			f := newNativeStackDeferFixture(t, opts)
+			// A branch-inferred stack refuses a merge above its bottom
+			// unless mid-stack merges are on.
+			f.srv.handler.ApplyConfig(ConfigSnapshot{AllowMidStackMerges: true})
+
+			resp := f.deferTarget(t)
+			require.Equal(t, http.StatusAccepted, resp.StatusCode, string(resp.Body))
+
+			completed := f.completion(t)
+			assert.Equal(t, "merged", completed.Status, completed.Error)
+			select {
+			case call := <-f.provider.mergeCh:
+				assert.Equal(t, 7, call.Number)
+				assert.Equal(t, "head-sha", call.ExpectedHeadSHA)
+			default:
+				require.FailNow(t, "the worker did not merge the stack")
+			}
+			f.assertNoAutoMergeRequest(t)
+		})
 	}
-	f.assertNoAutoMergeRequest(t)
 }
 
 // A member below that waiting cannot make ready refuses the merge up front.

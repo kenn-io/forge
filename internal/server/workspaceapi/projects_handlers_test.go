@@ -357,10 +357,34 @@ func TestCreateProjectWorkspaceRejectsMissingAndStaleProjects(t *testing.T) {
 	project, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "example", LocalPath: t.TempDir()})
 	require.NoError(err)
 	require.NoError(database.MarkProjectStale(t.Context(), project.ID, time.Now()))
+	listed, err := handler.listProjects(t.Context(), nil)
+	require.NoError(err)
+	require.Len(listed.Body.Projects, 1)
+	require.True(listed.Body.Projects[0].IsStale)
 	_, err = handler.createProjectWorkspace(t.Context(), &createProjectWorkspaceInput{ProjectID: project.ID})
 	problem, ok = errors.AsType[*httpapi.ProblemError](err)
 	require.True(ok)
 	require.Equal(http.StatusConflict, problem.Status)
+}
+
+func TestCreateProjectWorkspaceReturnsExistingBranch(t *testing.T) {
+	require := require.New(t)
+	database := dbtest.Open(t)
+	project, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "example", LocalPath: t.TempDir()})
+	require.NoError(err)
+	require.NoError(database.InsertWorkspace(t.Context(), &db.Workspace{
+		ID: "existing", ProjectID: project.ID, RepoName: project.DisplayName, ItemType: db.WorkspaceItemTypeAdHoc,
+		ItemKey: db.AdHocWorkspaceItemKey("feature"), GitHeadRef: "feature", WorktreePath: t.TempDir(), Status: "ready",
+	}))
+	handler := New(Deps{DB: database, Workspaces: workspacetest.NewManager(t, database, t.TempDir())})
+	input := &createProjectWorkspaceInput{ProjectID: project.ID}
+	branch := "feature"
+	input.Body.Branch = &branch
+	result, err := handler.createProjectWorkspace(t.Context(), input)
+	require.NoError(err)
+	require.Equal(http.StatusAccepted, result.Status)
+	require.Equal("existing", result.Body.ID)
+	require.False(result.Body.Created)
 }
 
 func TestDeleteProjectWithManagedWorkspacePreservesWorktreeSession(t *testing.T) {

@@ -54,7 +54,7 @@ const rexBaseShellLabel = "Workspace"
 
 // RexSessionLabel names a workspace's session as Rex's apps and CLI show it.
 func RexSessionLabel(ws *db.Workspace) string {
-	label := "forge · " + ws.RepoOwner + "/" + ws.RepoName
+	label := "forge · " + db.RepoPath(ws.RepoOwner, ws.RepoName)
 	branch := ws.WorkspaceBranch
 	if branch == "" || branch == workspaceBranchUnknown {
 		branch = ws.GitHeadRef

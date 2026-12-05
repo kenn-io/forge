@@ -159,12 +159,7 @@ func (d *DB) GetWorkspaceByLaunchSpecIdentity(
 	}
 	keyID, keyUUID := repositoryKeyArgs(identity.Key)
 	workspace, err := d.scanWorkspace(ctx, d.roQueryRowContext(ctx, `
-		SELECT w.id, w.platform, w.platform_host, w.repo_owner, w.repo_name,
-		       w.repo_id,
-		       w.item_type, w.item_number, w.item_key, w.associated_pr_number,
-		       w.git_head_ref, w.mr_head_repo, w.workspace_branch,
-		       w.worktree_path, w.tmux_session, w.terminal_backend, w.status,
-		       w.error_message, w.created_at, w.kata_metadata, w.external_worktree, COALESCE(w.project_id, '')
+		SELECT `+workspaceSelectColumns+`
 		FROM forge_workspaces w
 		JOIN forge_workspace_launch_specs launch ON launch.workspace_id = w.id
 		WHERE lower(json_extract(launch.spec_json, '$.repository.provider')) = ?
@@ -359,12 +354,7 @@ func (d *DB) ListUnpreparedProviderWorkspacesAt(
 	now time.Time,
 ) ([]UnpreparedWorkspace, error) {
 	rows, err := d.roQueryContext(ctx, `
-		SELECT id, platform, platform_host, repo_owner, repo_name, repo_id,
-		       item_type, item_number, item_key, associated_pr_number,
-		       git_head_ref, mr_head_repo, workspace_branch,
-		       worktree_path, tmux_session, terminal_backend, status,
-		       error_message, created_at, kata_metadata, external_worktree, COALESCE(project_id, '')
-		FROM forge_workspaces
+		SELECT `+workspaceSelectColumns+` FROM forge_workspaces w
 		WHERE item_type IN ('pull_request', 'issue')
 		ORDER BY id`)
 	if err != nil {

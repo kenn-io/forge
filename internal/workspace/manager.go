@@ -920,17 +920,6 @@ func (m *Manager) CreateAdHoc(
 		return nil, err
 	}
 
-	gitHeadRef := strings.TrimSpace(opts.BranchName)
-	if gitHeadRef == "" {
-		gitHeadRef = adHocWorkspaceBranch(id)
-	}
-	requestedBranch := gitHeadRef
-	if err := validateLocalBranchName(ctx, "", gitHeadRef); err != nil {
-		return nil, err
-	}
-
-	workspaceBranch := gitHeadRef
-	nextHashAttempt := 0
 	repoRef := workspaceRepoRef{
 		ID: repo.ID, Platform: repo.Platform, PlatformHost: platformHost,
 		Key: repo.Key, Owner: owner, Name: name,
@@ -944,25 +933,12 @@ func (m *Manager) CreateAdHoc(
 	if err != nil {
 		return nil, err
 	}
-	if ok {
-		branch, err := m.workspaceBranchForExistingLocalBranch(
-			ctx, branchDir, gitHeadRef, opts.ReuseExistingBranch, localBase,
-		)
-		if err != nil {
-			if _, ok := errors.AsType[*WorkspaceBranchConflictError](err); !ok {
-				return nil, err
-			}
-			branch, nextHashAttempt, err = m.nextAvailableAdHocBranchName(
-				ctx, branchDir, requestedBranch, id, nextHashAttempt,
-			)
-			if err != nil {
-				return nil, err
-			}
-		}
-		workspaceBranch = branch
+	if !ok {
+		branchDir = ""
 	}
-	if workspaceBranch != "" {
-		gitHeadRef = workspaceBranch
+	gitHeadRef, workspaceBranch, requestedBranch, nextHashAttempt, err := m.pickAdHocBranch(ctx, branchDir, opts.BranchName, id, opts.ReuseExistingBranch, localBase)
+	if err != nil {
+		return nil, err
 	}
 
 	ws := &Workspace{
@@ -1001,24 +977,9 @@ func (m *Manager) CreateAdHocFromProject(ctx context.Context, project *db.Projec
 	if err != nil {
 		return nil, err
 	}
-	branch := strings.TrimSpace(opts.BranchName)
-	if branch == "" {
-		branch = adHocWorkspaceBranch(id)
-	}
-	if err := validateLocalBranchName(ctx, project.LocalPath, branch); err != nil {
-		return nil, err
-	}
-	requested := branch
-	branch, err = m.workspaceBranchForExistingLocalBranch(ctx, project.LocalPath, branch, false, true)
-	attempt := 0
+	branch, _, requested, attempt, err := m.pickAdHocBranch(ctx, project.LocalPath, opts.BranchName, id, false, true)
 	if err != nil {
-		if _, ok := errors.AsType[*WorkspaceBranchConflictError](err); !ok {
-			return nil, err
-		}
-		branch, attempt, err = m.nextAvailableAdHocBranchName(ctx, project.LocalPath, requested, id, 0)
-		if err != nil {
-			return nil, err
-		}
+		return nil, err
 	}
 	repoDir := filepath.Join(m.worktreeDir, "local", project.ID)
 	ws := &Workspace{
@@ -1031,6 +992,35 @@ func (m *Manager) CreateAdHocFromProject(ctx context.Context, project *db.Projec
 		return nil, fmt.Errorf("insert workspace: %w", err)
 	}
 	return ws, nil
+}
+
+func (m *Manager) pickAdHocBranch(ctx context.Context, dir, requested, id string, reuse, localBase bool) (string, string, string, int, error) {
+	branch := strings.TrimSpace(requested)
+	if branch == "" {
+		branch = adHocWorkspaceBranch(id)
+	}
+	requested = branch
+	if err := validateLocalBranchName(ctx, dir, branch); err != nil {
+		return "", "", "", 0, err
+	}
+	managed, attempt := branch, 0
+	if dir != "" {
+		var err error
+		managed, err = m.workspaceBranchForExistingLocalBranch(ctx, dir, branch, reuse, localBase)
+		if err != nil {
+			if _, ok := errors.AsType[*WorkspaceBranchConflictError](err); !ok {
+				return "", "", "", 0, err
+			}
+			managed, attempt, err = m.nextAvailableAdHocBranchName(ctx, dir, requested, id, 0)
+			if err != nil {
+				return "", "", "", 0, err
+			}
+		}
+	}
+	if managed != "" {
+		branch = managed
+	}
+	return branch, managed, requested, attempt, nil
 }
 
 func (m *Manager) persistAdHocWorkspace(
@@ -1379,7 +1369,6 @@ func (m *Manager) verifyWorkspaceRepositoryCurrent(
 			return ErrWorkspaceNotFound
 		}
 		if current != nil {
-			current.ProjectStartRef = ws.ProjectStartRef
 			*ws = *current
 		}
 	}
@@ -1470,16 +1459,6 @@ func (m *Manager) SetupWithOptions(
 	// stable repository identity before any Git or provider access.
 	if err := m.verifyWorkspaceRepository(ctx, ws); err != nil {
 		return m.failSetup(ctx, ws.ID, workspaceSetupStageSetup, err)
-	}
-	if ws.ProjectID != "" {
-		project, err := m.db.GetProjectByID(ctx, ws.ProjectID)
-		if err != nil {
-			return m.failSetup(ctx, ws.ID, workspaceSetupStageSetup, err)
-		}
-		ws.ProjectStartRef = strings.TrimSpace(project.DefaultBranch)
-		if ws.ProjectStartRef == "" {
-			ws.ProjectStartRef = "HEAD"
-		}
 	}
 	if ws.ExternalWorktree {
 		return m.setupExternalWorktree(ctx, ws)
@@ -2072,7 +2051,7 @@ func (m *Manager) existingWorkspaceWorktreeProvenance(
 	ws *Workspace,
 ) (workspaceWorktreeProvenance, error) {
 	if ws.ProjectID != "" {
-		project, err := m.db.GetProjectByID(ctx, ws.ProjectID)
+		project, err := m.workspaceProject(ctx, ws)
 		if err != nil {
 			return workspaceWorktreeProvenance{}, err
 		}
@@ -2453,6 +2432,10 @@ func worktreeCurrentBranch(ctx context.Context, path string) (string, error) {
 	return strings.TrimSpace(out), nil
 }
 
+func (m *Manager) workspaceProject(ctx context.Context, ws *Workspace) (*db.Project, error) {
+	return m.db.GetProjectByID(ctx, ws.ProjectID)
+}
+
 func (m *Manager) workspaceSetupGitDir(
 	ctx context.Context,
 	ws *Workspace,
@@ -2460,11 +2443,7 @@ func (m *Manager) workspaceSetupGitDir(
 	launchSpec *WorkspaceLaunchSpec,
 ) (workspaceGitDir, error) {
 	if ws.ProjectID != "" {
-		project, err := m.db.GetProjectByID(ctx, ws.ProjectID)
-		if err != nil {
-			return workspaceGitDir{}, err
-		}
-		ws.ProjectStartRef, err = projectWorkspaceStartRef(ctx, project)
+		project, err := m.workspaceProject(ctx, ws)
 		if err != nil {
 			return workspaceGitDir{}, err
 		}
@@ -2928,6 +2907,9 @@ func remoteBaseFetchRefspec(remote string) string {
 }
 
 func remoteShorthandRef(remote, name string) string {
+	if remote == "" {
+		return name
+	}
 	return remote + "/" + name
 }
 
@@ -3501,36 +3483,7 @@ func (m *Manager) addPreferredWorktree(
 	return "", nil
 }
 
-func projectWorkspaceStartRef(ctx context.Context, project *db.Project) (string, error) {
-	branch := strings.TrimSpace(project.DefaultBranch)
-	if branch == "" {
-		return "HEAD", nil
-	}
-	candidates := []string{"refs/heads/" + branch, "refs/remotes/origin/" + branch}
-	if strings.HasPrefix(branch, "refs/heads/") || strings.HasPrefix(branch, "refs/remotes/") {
-		candidates = []string{branch}
-	} else if strings.HasPrefix(branch, "origin/") {
-		candidates = append(candidates, "refs/remotes/"+branch)
-	}
-	for _, ref := range candidates {
-		_, exists, err := gitRefSHA(ctx, project.LocalPath, ref)
-		if err != nil {
-			return "", fmt.Errorf("inspect project default branch: %w", err)
-		}
-		if exists {
-			return ref, nil
-		}
-	}
-	return "", fmt.Errorf("project default branch %q not found", branch)
-}
-
 func workspaceStartRef(ws *Workspace, remote string) string {
-	if ws.ProjectID != "" {
-		if ws.ProjectStartRef != "" {
-			return ws.ProjectStartRef
-		}
-		return "HEAD"
-	}
 	if workspaceUsesOriginHead(ws) {
 		return remoteShorthandRef(remote, "HEAD")
 	}
@@ -3948,7 +3901,7 @@ func (m *Manager) workspaceCleanupGitDir(
 		}
 	}
 	if ws.ProjectID != "" {
-		project, err := m.db.GetProjectByID(ctx, ws.ProjectID)
+		project, err := m.workspaceProject(ctx, ws)
 		if err != nil {
 			return "", false, err
 		}
@@ -4011,7 +3964,7 @@ func (m *Manager) workspaceRegisteredCleanupGitDir(
 	ctx context.Context, ws *Workspace,
 ) (string, bool, error) {
 	if ws.ProjectID != "" {
-		project, err := m.db.GetProjectByID(ctx, ws.ProjectID)
+		project, err := m.workspaceProject(ctx, ws)
 		if err != nil {
 			return "", false, err
 		}

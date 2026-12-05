@@ -107,7 +107,6 @@
 
   let repos = $state.raw<RepoOption[]>([]);
   let reposLoading = $state(false);
-  let firstRepoKey = "";
   let reposError = $state<string | null>(null);
   let selectedKey = $state("");
   let branch = $state("");
@@ -240,7 +239,7 @@
     if (lastUsed) {
       return repos.find((repo) => repo.projectId ? repo.key === lastUsed : repo.repositoryKey && repoIdentityKey(repo) === lastUsed)?.key ?? "";
     }
-    return firstRepoKey || repos[0]?.key || "";
+    return repos[0]?.key || "";
   }
 
   function loadRepositories(session: object): void {
@@ -249,11 +248,12 @@
     repoLoadExecution = untrack(() => runtime.runCommand(
       Effect.gen(function* () {
         const reads = yield* RepositoryReads;
+        let cachedSelection: string | undefined;
         yield* Effect.sync(() => {
           if (activeSession !== session || reads.snapshot === undefined || repos.length > 0) return;
           repos = reads.snapshot.map(repoOption);
-          firstRepoKey = repos[0]?.key ?? "";
           selectedKey = defaultRepoSelection();
+          cachedSelection = selectedKey;
           if (repos.length > 0) reposLoading = false;
         });
         const [catalog, projects] = yield* Effect.all([
@@ -266,19 +266,18 @@
           const previous = repos.find((repo) => repo.key === selectedKey);
           const catalogRows = Result.isSuccess(catalog) ? catalog.success : reads.snapshot ?? [];
           const projectRows = Result.isSuccess(projects) ? projects.success.projects ?? [] : [];
-          firstRepoKey = catalogRows.length ? repoOption(catalogRows[0]!).key : "";
           repos = [
             ...catalogRows.map(repoOption),
-            ...projectRows.map((project) => ({
+            ...projectRows.filter((project) => !project.is_stale).map((project) => ({
               key: `project:${project.id}`, projectId: project.id, provider: "", platformHost: "This computer",
               repositoryKey: undefined, owner: "", name: project.display_name, label: project.display_name,
             })),
-          ].sort((a, b) => a.label.localeCompare(b.label));
+          ];
           const failure = Result.isFailure(catalog) ? catalog.failure : Result.isFailure(projects) ? projects.failure : null;
           reposError = failure instanceof ApiProblemError
             ? apiErrorMessage(failure.problem, "Could not load repositories")
             : failure ? "Could not load repositories" : null;
-          selectedKey = previous
+          selectedKey = cachedSelection !== undefined && selectedKey === cachedSelection ? defaultRepoSelection() : previous
             ? repos.find((repo) => previous.projectId ? repo.projectId === previous.projectId : repo.repositoryKey && repoIdentityKey(repo) === repoIdentityKey(previous))?.key ?? ""
             : defaultRepoSelection();
         });
@@ -286,7 +285,11 @@
       {
         operation: "load repositories for a new workspace",
         safeContext: {},
-        onFailure: () => {},
+        onFailure: () => {
+          if (activeSession !== session) return;
+          reposLoading = false;
+          reposError = "Could not load repositories";
+        },
 
       },
     ));
@@ -320,7 +323,6 @@
     workspaceHostChosen = false;
     submitting = false;
     repos = [];
-    firstRepoKey = "";
     selectedKey = "";
     reposError = null;
     reposLoading = requestedSource === "repository";
@@ -364,7 +366,6 @@
     error = null;
     suggestedBranch = null;
     repos = [];
-    firstRepoKey = "";
     selectedKey = "";
     reposError = null;
     const session = {};
@@ -796,7 +797,7 @@
         />
         <small class="field-hint">
           <GitBranchIcon size="11" strokeWidth="2" aria-hidden="true" />
-          Branches from the repository's default branch in a new worktree.
+          {selected?.projectId ? "Branches from the current checkout in a new worktree." : "Branches from the repository's default branch in a new worktree."}
         </small>
       </label>
 

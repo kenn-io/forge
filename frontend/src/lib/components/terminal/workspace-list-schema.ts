@@ -28,7 +28,6 @@ export type WorkspaceListItem = Pick<
   | "worktree_path"
 > &
   Partial<Pick<GeneratedWorkspace, "item_key" | "kata" | "worktree_dirty">> & {
-    readonly project_id?: string;
     readonly agent_state?: GeneratedWorkspace["agent_state"] | null;
     readonly agent_state_updated_at?: string | null;
     readonly associated_pr_number?: Exclude<GeneratedWorkspace["associated_pr_number"], undefined> | null;
@@ -127,7 +126,6 @@ const Workspace = Schema.Struct({
   mr_state: Schema.optionalKey(Schema.NullOr(Schema.String)),
   mr_title: Schema.optionalKey(Schema.NullOr(Schema.String)),
   platform_host: Schema.String,
-  project_id: Schema.optionalKey(Schema.String),
   repo: Schema.optionalKey(Repo),
   repo_name: Schema.String,
   repo_owner: Schema.String,

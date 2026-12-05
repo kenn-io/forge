@@ -1024,7 +1024,11 @@ func (s *Handler) adHocWorkspaceForBranch(
 	if savedRevision != sourceRevision {
 		return nil, httpapi.Validation("source_revision", "branch already has a different source revision")
 	}
-	summary, err := s.workspaces.GetSummary(ctx, existing.ID)
+	return s.existingAdHocWorkspaceResponse(ctx, existing.ID)
+}
+
+func (s *Handler) existingAdHocWorkspaceResponse(ctx context.Context, id string) (*createWorkspaceOutput, error) {
+	summary, err := s.workspaces.GetSummary(ctx, id)
 	if err != nil {
 		return nil, httpapi.Internal("get workspace summary: " + err.Error())
 	}

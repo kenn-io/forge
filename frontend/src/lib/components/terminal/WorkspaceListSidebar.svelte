@@ -332,7 +332,7 @@
   const grouped = $derived.by<WorkspaceGroup[]>(() => {
     const groups: WorkspaceGroup[] = [];
     for (const ws of unpinnedWorkspaces) {
-      const key = workspaceRepoGroupKey(ws);
+      const key = repoIdentityKey(workspaceRepoIdentity(ws));
       const group = groups.find((candidate) => candidate.key === key);
       if (group) {
         group.items.push(ws);
@@ -500,7 +500,7 @@
     const key = workspaceRowKey(ws);
     if (isPinned(ws)) {
       pinnedWorkspaceKeys = pinnedWorkspaceKeys.filter((candidate) => candidate !== key);
-      const groupKey = workspaceRepoGroupKey(ws);
+      const groupKey = repoIdentityKey(workspaceRepoIdentity(ws));
       collapsedGroups = collapsedGroups.filter((candidate) => candidate !== groupKey);
     } else {
       pinnedWorkspaceKeys = [...pinnedWorkspaceKeys, key];
@@ -600,7 +600,7 @@
     }
     const members = applyManualOrder(
       workspaces.filter((ws) =>
-        !isPinned(ws) && repoReorderGroup(workspaceRepoGroupKey(ws)) === group
+        !isPinned(ws) && repoReorderGroup(repoIdentityKey(workspaceRepoIdentity(ws))) === group
       ),
       workspaceRowKey,
       workspaceOrderKeys,
@@ -995,10 +995,6 @@
     return ref.replace(/^refs\/heads\//, "");
   }
 
-  function workspaceRepoGroupKey(ws: Workspace): string {
-    return ws.project_id ? `${ws.fleet_host_key ?? ""}|project|${ws.project_id}` : repoIdentityKey(workspaceRepoIdentity(ws));
-  }
-
   function workspaceRepoIdentity(ws: Workspace): RepoLabelIdentity {
     return {
       provider: ws.repo?.provider ?? "",
@@ -1084,7 +1080,12 @@
 
   // Counts measured against the PR head ref (fork PRs) name no push or pull
   // target: the branch has no upstream, so branch sync would only fail.
+  function isLocalWorkspace(ws: Workspace): boolean {
+    return !ws.platform_host;
+  }
+
   function canPush(ws: Workspace): boolean {
+    if (isLocalWorkspace(ws)) return false;
     if (ws.commits_vs_pr_head === true) return false;
     const ahead = ws.commits_ahead ?? 0;
     const behind = ws.commits_behind ?? 0;
@@ -1092,6 +1093,7 @@
   }
 
   function canPull(ws: Workspace): boolean {
+    if (isLocalWorkspace(ws)) return false;
     if (ws.commits_vs_pr_head === true) return false;
     const ahead = ws.commits_ahead ?? 0;
     const behind = ws.commits_behind ?? 0;
@@ -1890,7 +1892,7 @@
           {@const dels = ws.mr_deletions}
           {@const ahead = ws.commits_ahead ?? 0}
           {@const behind = ws.commits_behind ?? 0}
-          {@const showPush = ahead > 0 || behind > 0}
+          {@const showPush = !isLocalWorkspace(ws) && (ahead > 0 || behind > 0)}
           {@const agentState = agentStatePresentation(ws)}
           {@const sortTimestamp = workspaceListSortTimestamp(ws, sortMode)}
           {@const workspaceReadable = workspaceOperationAvailable(ws, "workspaceRead") && workspaceOperationAvailable(ws, "terminalAttach")}

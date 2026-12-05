@@ -7417,6 +7417,8 @@ components:
           type: string
         id:
           type: string
+        is_stale:
+          type: boolean
         local_path:
           type: string
         platform_identity:
@@ -8420,8 +8422,6 @@ components:
         mrState:
           type: string
         mrTitle:
-          type: string
-        projectID:
           type: string
         repoPrivate:
           type: boolean
@@ -14027,8 +14027,6 @@ components:
         mr_title:
           type: string
         platform_host:
-          type: string
-        project_id:
           type: string
         repo:
           $ref: "#/components/schemas/WorkspaceRepositorySummary"

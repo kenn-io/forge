@@ -58,6 +58,64 @@ func TestBuildLocalRawCorrelatesRenamedRepositoryByStableIdentity(t *testing.T) 
 	}
 }
 
+func TestBuildLocalRawCorrelatesLocalWorkspacesByProjectID(t *testing.T) {
+	require := require.New(t)
+	database := dbtest.Open(t)
+	ctx := t.Context()
+	srv := newTestHandlerWithWorkspaceManager(t, database)
+	var summaries []fleet.RawWorkspace
+	want := map[string]string{}
+	for _, name := range []string{"first", "second"} {
+		project, err := database.CreateProject(ctx, db.CreateProjectInput{
+			DisplayName: "app", LocalPath: filepath.Join(t.TempDir(), name), DefaultBranch: "main",
+		})
+		require.NoError(err)
+		path := filepath.Join(t.TempDir(), name+"-worktree")
+		summaries = append(summaries, fleet.RawWorkspace{
+			ID: name, ProjectID: project.ID, Repository: fleet.RepositoryIdentity{Name: "app"},
+			ItemType: db.WorkspaceItemTypeAdHoc, WorktreePath: path,
+		})
+		want[normPath(path)] = "repo:" + normPath(project.LocalPath)
+	}
+	srv.workspaceSnapshot = func(context.Context) (workspaceapi.FleetSnapshot, error) {
+		return workspaceapi.FleetSnapshot{Workspaces: summaries}, nil
+	}
+	raw, err := srv.buildLocalRaw(ctx)
+	require.NoError(err)
+	require.Len(raw.Projects, 2)
+	for path, projectKey := range want {
+		require.Equal(projectKey, requireRawWorktree(t, raw.Worktrees, path).ProjectKey)
+	}
+}
+
+func TestBuildLocalRawSeparatesSynthesizedRepositoriesByStableIdentity(t *testing.T) {
+	require := require.New(t)
+	database := dbtest.Open(t)
+	srv := newTestHandlerWithWorkspaceManager(t, database)
+	var summaries []fleet.RawWorkspace
+	for i, id := range []int64{1001, 1002, 1001} {
+		summaries = append(summaries, fleet.RawWorkspace{
+			ID: string(rune('a' + i)),
+			Repository: fleet.RepositoryIdentity{
+				Provider: "github", PlatformHost: "github.com", Owner: "acme", Name: "app",
+				Key: platform.RepositoryIDKey(id),
+			},
+			ItemType: db.WorkspaceItemTypeAdHoc, WorktreePath: filepath.Join(t.TempDir(), "worktree"),
+		})
+	}
+	srv.workspaceSnapshot = func(context.Context) (workspaceapi.FleetSnapshot, error) {
+		return workspaceapi.FleetSnapshot{Workspaces: summaries}, nil
+	}
+	raw, err := srv.buildLocalRaw(t.Context())
+	require.NoError(err)
+	require.Len(raw.Projects, 2)
+	first := requireRawWorktree(t, raw.Worktrees, normPath(summaries[0].WorktreePath))
+	second := requireRawWorktree(t, raw.Worktrees, normPath(summaries[1].WorktreePath))
+	repeated := requireRawWorktree(t, raw.Worktrees, normPath(summaries[2].WorktreePath))
+	require.NotEqual(first.ProjectKey, second.ProjectKey)
+	require.Equal(first.ProjectKey, repeated.ProjectKey)
+}
+
 func TestBuildLocalRawSynthesizesAndDedupes(t *testing.T) {
 	require := require.New(t)
 	database := dbtest.Open(t)
@@ -134,7 +192,7 @@ func TestBuildLocalRawSynthesizedProjectFillsDefaultBranchFromSyncedRepo(t *test
 	raw, err := srv.buildLocalRaw(ctx)
 	require.NoError(err)
 
-	proj := requireRawProjectScoped(t, raw.Projects, "repo:github:github.com:o/synced")
+	proj := requireRawProjectScoped(t, raw.Projects, "repo:github:github.com:id:1002")
 	require.True(proj.IsSynthesized, "orphan-workspace project is synthesized")
 	require.Equal("trunk", proj.DefaultBranch, "default branch comes from the synced repo row")
 	require.Empty(proj.RootPath, "synthesized project still has no local checkout root")

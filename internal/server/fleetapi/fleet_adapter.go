@@ -45,6 +45,7 @@ func (s *Handler) buildLocalRaw(ctx context.Context) (fleet.RawSnapshot, error) 
 	raw.PlatformAuthenticated = s.fleetPlatformAuthMonitor.authenticated()
 
 	projByScoped := map[string]bool{}
+	projByID := map[string]string{}
 	projByStableIdentity := map[string]string{}
 	projByRoute := map[string]string{}
 	wtByPath := map[string]*fleet.RawWorktree{}
@@ -96,6 +97,7 @@ func (s *Handler) buildLocalRaw(ctx context.Context) (fleet.RawSnapshot, error) 
 		}
 		raw.Projects = append(raw.Projects, rp)
 		projByScoped[key] = true
+		projByID[p.ID] = key
 
 		pws, err := s.db.ListProjectWorktrees(ctx, p.ID)
 		if err != nil {
@@ -187,7 +189,9 @@ func (s *Handler) buildLocalRaw(ctx context.Context) (fleet.RawSnapshot, error) 
 			sum := summaries[i]
 			var projKey string
 			var ok bool
-			if stableKey := stableIdentityKey(sum.Repository); stableKey != "" {
+			if sum.ProjectID != "" {
+				projKey, ok = projByID[sum.ProjectID]
+			} else if stableKey := stableIdentityKey(sum.Repository); stableKey != "" {
 				projKey, ok = projByStableIdentity[stableKey]
 			} else {
 				projKey, ok = projByRoute[routeIdentityKey(sum.Repository)]
@@ -196,10 +200,17 @@ func (s *Handler) buildLocalRaw(ctx context.Context) (fleet.RawSnapshot, error) 
 				projKey = "repo:" + sum.Repository.Provider + ":" +
 					sum.Repository.PlatformHost + ":" + sum.Repository.Owner + "/" +
 					sum.Repository.Name
+				if sum.ProjectID != "" {
+					projKey = "repo:project:" + sum.ProjectID
+				} else if !sum.Repository.Key.IsZero() {
+					projKey = "repo:" + sum.Repository.Provider + ":" + sum.Repository.PlatformHost + ":id:" + sum.Repository.Key.String()
+				}
 				if !projByScoped[projKey] {
 					raw.Projects = append(raw.Projects, s.synthesizedWorkspaceProject(ctx, sum, projKey))
 					projByScoped[projKey] = true
-					if stableKey := stableIdentityKey(sum.Repository); stableKey != "" {
+					if sum.ProjectID != "" {
+						projByID[sum.ProjectID] = projKey
+					} else if stableKey := stableIdentityKey(sum.Repository); stableKey != "" {
 						projByStableIdentity[stableKey] = projKey
 					} else {
 						projByRoute[routeIdentityKey(sum.Repository)] = projKey

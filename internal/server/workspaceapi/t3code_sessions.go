@@ -236,6 +236,24 @@ func (s *Handler) stopRunningT3CodeThread(ctx context.Context, threadID string) 
 	return nil
 }
 
+// requireT3CodeToStopThreads fails when the workspace has T3 Code threads
+// and T3 Code is down, so they cannot be stopped.
+func (s *Handler) requireT3CodeToStopThreads(ctx context.Context, workspaceID string) error {
+	if s.t3Code != nil && !s.t3Code.ServerAbsent() {
+		return nil
+	}
+	stored, err := s.workspaces.RuntimeSessionsForWorkspace(ctx, workspaceID)
+	if err != nil {
+		return err
+	}
+	for _, item := range stored {
+		if item.Kind == string(localruntime.LaunchTargetT3Code) && item.T3CodeThreadID != "" {
+			return fmt.Errorf("%w: start T3 Code to stop its thread", t3code.ErrServerUnavailable)
+		}
+	}
+	return nil
+}
+
 // stopWorkspaceT3CodeThreads stops every T3 Code thread recorded for the
 // workspace. Callers hold BeginStopping and have waited for admitted launches,
 // so no thread is recorded after this reads the rows. A forced deletion goes
@@ -312,6 +330,15 @@ func (s *Handler) storedT3CodeSession(
 	return nil, nil
 }
 
+// endT3CodeSession forgets a session whose thread was settled or deleted in
+// T3 Code, because the thread can never run again.
+func (s *Handler) endT3CodeSession(ctx context.Context, workspaceID, sessionKey string) {
+	if err := s.workspaces.ForgetRuntimeSession(ctx, workspaceID, sessionKey); err != nil {
+		slog.Warn("forget ended T3 Code session", "session_key", sessionKey, "err", err)
+	}
+	s.invalidateWorkspaceEnrichment(workspaceID)
+}
+
 func (s *Handler) submitT3CodeAgentMessage(
 	ctx context.Context,
 	row *db.WorkspaceRuntimeSession,
@@ -327,11 +354,7 @@ func (s *Handler) submitT3CodeAgentMessage(
 			"err", err,
 		)
 		if errors.Is(err, errT3CodeUnlinked) {
-			// The thread was settled in T3 Code, so the session has ended.
-			if forgetErr := s.workspaces.ForgetRuntimeSession(ctx, row.WorkspaceID, row.SessionKey); forgetErr != nil {
-				slog.Warn("forget settled T3 Code session", "session_key", row.SessionKey, "err", forgetErr)
-			}
-			s.invalidateWorkspaceEnrichment(row.WorkspaceID)
+			s.endT3CodeSession(ctx, row.WorkspaceID, row.SessionKey)
 		}
 		if refusal, ok := errors.AsType[localruntime.ACPMirrorRefusalError](err); ok {
 			return AgentMessageResult{}, httpapi.Conflict(httpapi.CodeConflict, string(refusal), nil)

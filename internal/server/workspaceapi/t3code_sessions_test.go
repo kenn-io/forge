@@ -115,6 +115,7 @@ func newT3Fixture(t *testing.T) *t3Fixture {
 			ACPSessionsDir:  t.TempDir(),
 			Targets:         localruntime.ResolveLaunchTargets(agents, nil, nil),
 			T3CodeAvailable: client.CheckAvailable,
+			PtyOwnerRuntime: newInitialMessagePTYOwner(),
 		}),
 		AgentActivity:      f.activity,
 		T3Code:             client,
@@ -371,6 +372,23 @@ func TestT3CodeBareSessionTakesItsInitialMessage(t *testing.T) {
 	assert.Equal(t, "thread\nsend\n--\n"+session.T3CodeThreadID+"\n-\nstdin=start with the failing test\n", string(sent))
 }
 
+// A thread deleted in T3 Code before its opening prompt ends the session.
+func TestT3CodeInitialMessageToADeletedThreadEndsTheSession(t *testing.T) {
+	t.Parallel()
+	f := newT3Fixture(t)
+	session := f.launch(t)
+	require.NoError(t, os.WriteFile(f.settled, []byte("missing"), 0o600))
+
+	rec := f.do(t, http.MethodPost,
+		"/api/v1/workspaces/"+f.wsID+"/runtime/sessions/"+session.Key+"/initial-message",
+		map[string]any{"target_key": "t3code", "message": "start with the failing test"}, nil)
+	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	rows, err := f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
+	require.NoError(t, err)
+	assert.Empty(t, rows)
+	assert.NoFileExists(t, f.sendRecord)
+}
+
 // Not parallel: it counts goroutines waiting on a launch across the whole test
 // binary, so another test's launch must not run at the same time.
 func TestT3CodeOverlappingLaunchesShareOneThread(t *testing.T) { //nolint:paralleltest // reads every goroutine's stack
@@ -492,21 +510,42 @@ func TestT3CodeStopWaitsForT3CodeToRun(t *testing.T) {
 	t.Parallel()
 	f := newT3Fixture(t)
 	session := f.launch(t)
+	targets := f.handler.runtime.LaunchTargets()
+	targets = append(targets, localruntime.LaunchTarget{
+		Key: "shell", Label: "Shell", Kind: localruntime.LaunchTargetShell, Command: []string{"sleep", "60"}, Available: true,
+	})
+	f.handler.runtime.UpdateTargets(targets)
+	shell, err := f.handler.runtime.Launch(t.Context(), f.wsID, f.worktree, "shell")
+	require.NoError(t, err)
+	shellRunning := func() bool {
+		for _, info := range f.handler.runtime.ListSessions(f.wsID) {
+			if info.Key == shell.Key && info.Status == localruntime.SessionStatusRunning {
+				return true
+			}
+		}
+		return false
+	}
 	f.serverDown.Store(true)
 
 	rec := f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID+"/runtime/sessions/"+session.Key, nil, nil)
 	require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
 	rec = f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID, nil, nil)
-	require.NotEqual(t, http.StatusNoContent, rec.Code, "an unforced deletion keeps a thread T3 Code may resume")
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code, "an unforced deletion keeps a thread T3 Code may resume")
+	assert.True(t, shellRunning(), "a refused deletion leaves the workspace's other sessions running")
+	ws, err := f.database.GetWorkspace(t.Context(), f.wsID)
+	require.NoError(t, err)
+	require.NotNil(t, ws)
+	assert.Equal(t, "ready", ws.Status, "a refused deletion never started")
 	rows, err := f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
 	require.NoError(t, err)
-	assert.Len(t, rows, 1)
+	assert.Len(t, rows, 1, "Forge keeps tracking the T3 Code thread")
 	unlinked, err := f.database.IsT3CodeThreadUnlinked(t.Context(), session.T3CodeThreadID)
 	require.NoError(t, err)
 	assert.False(t, unlinked)
 
 	rec = f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID+"?force=true", nil, nil)
 	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	assert.False(t, shellRunning())
 	unlinked, err = f.database.IsT3CodeThreadUnlinked(t.Context(), session.T3CodeThreadID)
 	require.NoError(t, err)
 	assert.True(t, unlinked)

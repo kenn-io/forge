@@ -3476,6 +3476,9 @@ func (s *Handler) DeleteWorkspace(
 		if errors.Is(err, workspace.ErrWorkspaceNotFound) {
 			return nil, httpapi.NotFound(httpapi.CodeWorkspaceNotFound, err.Error(), nil)
 		}
+		if errors.Is(err, t3code.ErrServerUnavailable) {
+			return nil, httpapi.ServiceUnavailable(err.Error())
+		}
 		return nil, httpapi.Internal("delete workspace: " + err.Error())
 	}
 

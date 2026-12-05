@@ -139,6 +139,12 @@ func (s *Handler) runWorkspaceDeletion(
 	dirty, err := s.workspaces.Delete(
 		ctx, id, force,
 		func(stopCtx context.Context) error {
+			// Refuse before anything is stopped or marked as deleting.
+			if !force {
+				if err := s.requireT3CodeToStopThreads(stopCtx, id); err != nil {
+					return err
+				}
+			}
 			if admit != nil {
 				if err := admit(stopCtx); err != nil {
 					return err
@@ -158,17 +164,18 @@ func (s *Handler) runWorkspaceDeletion(
 					}
 				}
 			}
-			sessions := s.runtime.ListSessions(id)
-			s.runtime.StopWorkspace(stopCtx, id)
 			// T3 Code threads run outside the runtime manager. Wait for
 			// launches still starting, then stop every recorded thread
-			// before the worktree is removed.
+			// before the worktree is removed. This goes first because it can
+			// refuse the deletion, which must not stop the other sessions.
 			if err := s.runtime.WaitLaunches(stopCtx, id); err != nil {
 				return err
 			}
 			if err := s.stopWorkspaceT3CodeThreads(stopCtx, id, force); err != nil {
 				return err
 			}
+			sessions := s.runtime.ListSessions(id)
+			s.runtime.StopWorkspace(stopCtx, id)
 			removed := make(map[string]struct{}, len(sessions))
 			for _, session := range sessions {
 				s.removeAgentActivityRuntimeSession(session.Key)

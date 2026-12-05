@@ -559,10 +559,13 @@ func TestLaunchDoesNotJoinAnEnclosingRepositorysProject(t *testing.T) {
 	outer := gitfixture.ScratchDir(t)
 	gitfixture.Run(t, outer, "init", "-q")
 	gitfixture.Run(t, outer, "remote", "add", "origin", "git@github.com:acme/outer.git")
+	// Fixtures are made outside every repository, then moved into place.
+	made := gitfixture.ScratchDir(t)
+	gitfixture.Run(t, made, "init", "-q")
+	gitfixture.Run(t, made, "remote", "add", "origin", "git@github.com:acme/inner.git")
 	inner := filepath.Join(outer, "vendor", "inner")
-	require.NoError(t, os.MkdirAll(inner, 0o755))
-	gitfixture.Run(t, inner, "init", "-q")
-	gitfixture.Run(t, inner, "remote", "add", "origin", "git@github.com:acme/inner.git")
+	require.NoError(t, os.MkdirAll(filepath.Dir(inner), 0o755))
+	require.NoError(t, os.Rename(made, inner))
 	fake := newFakeT3(t)
 	fake.projects = []map[string]any{{"id": "outer", "title": "outer", "workspaceRoot": outer}}
 	var pid, pairCalls atomic.Int32
@@ -716,6 +719,18 @@ func TestLaunchUsesTheModelT3CodeWouldPick(t *testing.T) {
 			"providerModelPreferences": map[string]any{"codex": map[string]any{"hiddenModels": []string{"mine"}}},
 			"providerInstances":        map[string]any{"codex": map[string]any{"config": map[string]any{"customModels": []any{map[string]any{"slug": "mine"}}}}},
 		}, "mine"},
+		"a machine config that disables the default's provider falls through to the scan": {plainProject, map[string]any{
+			"defaultModelSelection": model("codex", "global"),
+			"providerInstances":     map[string]any{"codex": map[string]any{"driver": "codex", "config": map[string]any{"enabled": false}}},
+		}, "claude-default"},
+		"a project can enable a provider the machine disabled": {plainProject, map[string]any{
+			"defaultModelSelection":    model("codex", "global"),
+			"providerInstances":        map[string]any{"codex": map[string]any{"driver": "codex", "enabled": false}},
+			"projectSettingsOverrides": override(map[string]any{"providerInstances": map[string]any{"codex": map[string]any{"enabled": true}}}),
+		}, "global"},
+		"an unconfigured instance of an opt-in driver is off": {plainProject, map[string]any{
+			"defaultModelSelection": model("cursor", "global"),
+		}, "gpt-default"},
 		"the provider scan skips a disabled provider and prefers a built-in model": {plainProject, map[string]any{
 			"projectSettingsOverrides": override(map[string]any{
 				"providerInstances": map[string]any{"codex": map[string]any{"enabled": false}},

@@ -891,7 +891,12 @@ func (s *t3Settings) projectDefaultModel(project *t3Project) *ModelSelection {
 	if hasOverride && (selection == nil || (s.providerEnabled(project.ID, selection.InstanceID) && !s.modelHidden(selection))) {
 		return selection
 	}
-	return s.DefaultModelSelection
+	// T3 Code would offer a user default on a disabled provider and then
+	// refuse to run it; Forge passes it over for one that can run.
+	if d := s.DefaultModelSelection; d != nil && s.providerEnabled(project.ID, d.InstanceID) {
+		return d
+	}
+	return nil
 }
 
 // newThreadDefaults returns the model and runtime mode T3 Code's composer
@@ -993,13 +998,14 @@ func (c *Client) resolveOrCreateProject(
 	// repository identity names another repository.
 	var best *t3Project
 	for _, proj := range live {
+		root := canonicalPath(proj.WorkspaceRoot)
+		if root == "" || !pathContains(root, targetReal) || (best != nil && len(root) <= len(canonicalPath(best.WorkspaceRoot))) {
+			continue
+		}
 		if targetRemote != "" && projectNamesOtherRepository(ctx, proj, targetRemote) {
 			continue
 		}
-		root := canonicalPath(proj.WorkspaceRoot)
-		if root != "" && pathContains(root, targetReal) && (best == nil || len(root) > len(canonicalPath(best.WorkspaceRoot))) {
-			best = proj
-		}
+		best = proj
 	}
 	if best != nil {
 		return best, nil

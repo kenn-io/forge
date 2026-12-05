@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/forge/internal/providerplane"
 	"go.kenn.io/forge/internal/ptyowner"
 	"go.kenn.io/forge/internal/server/httpapi"
+	"go.kenn.io/forge/internal/t3code"
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/internal/workspace"
 	"go.kenn.io/forge/internal/workspace/localruntime"
@@ -3134,6 +3135,9 @@ func (s *Handler) stopWorkspaceRuntimeSession(
 	}
 	if t3Row != nil {
 		if err := s.stopT3CodeThread(ctx, t3Row.T3CodeThreadID); err != nil {
+			if errors.Is(err, t3code.ErrServerUnavailable) {
+				return nil, httpapi.ServiceUnavailable(err.Error())
+			}
 			return nil, httpapi.Internal("stop T3 Code thread: " + err.Error())
 		}
 	}

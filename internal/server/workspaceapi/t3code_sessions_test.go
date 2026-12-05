@@ -47,6 +47,8 @@ type t3Fixture struct {
 	launchOutcome atomic.Value
 	failSettle    atomic.Bool
 	settingsRead  atomic.Bool
+	// serverDown reports T3 Code's server as not running.
+	serverDown atomic.Bool
 
 	mu        sync.Mutex
 	rpcs      []fakeRPCCall
@@ -93,6 +95,9 @@ func newT3Fixture(t *testing.T) *t3Fixture {
 		filepath.Join(t.TempDir(), "t3code-session.json"),
 		t3code.WithT3Home(home),
 		t3code.WithRuntimeStateReader(func(string) (*t3code.RuntimeState, error) {
+			if f.serverDown.Load() {
+				return nil, t3code.ErrServerUnavailable
+			}
 			return &t3code.RuntimeState{Version: 1, PID: os.Getpid(), Port: 3774, Origin: server.URL, ServerVersion: "0.1.13"}, nil
 		}),
 		t3code.WithPairTokenFunc(func(context.Context, string, *t3code.RuntimeState) (string, error) {
@@ -479,6 +484,32 @@ func TestT3CodeStopKeepsTheSessionWhenTheAgentDoesNotStop(t *testing.T) {
 	unlinked, err := f.database.IsT3CodeThreadUnlinked(t.Context(), session.T3CodeThreadID)
 	require.NoError(t, err)
 	assert.False(t, unlinked)
+}
+
+// T3 Code continues a cut-short turn when it starts again, so Forge keeps
+// tracking a thread it could not stop while T3 Code was down.
+func TestT3CodeStopWaitsForT3CodeToRun(t *testing.T) {
+	t.Parallel()
+	f := newT3Fixture(t)
+	session := f.launch(t)
+	f.serverDown.Store(true)
+
+	rec := f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID+"/runtime/sessions/"+session.Key, nil, nil)
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+	rec = f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID, nil, nil)
+	require.NotEqual(t, http.StatusNoContent, rec.Code, "an unforced deletion keeps a thread T3 Code may resume")
+	rows, err := f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
+	require.NoError(t, err)
+	assert.Len(t, rows, 1)
+	unlinked, err := f.database.IsT3CodeThreadUnlinked(t.Context(), session.T3CodeThreadID)
+	require.NoError(t, err)
+	assert.False(t, unlinked)
+
+	rec = f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID+"?force=true", nil, nil)
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	unlinked, err = f.database.IsT3CodeThreadUnlinked(t.Context(), session.T3CodeThreadID)
+	require.NoError(t, err)
+	assert.True(t, unlinked)
 }
 
 func TestT3CodeLaunchRecordsTheThreadForgeNamed(t *testing.T) {

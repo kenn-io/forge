@@ -195,15 +195,15 @@ func t3LaunchError(err error) error {
 
 // stopT3CodeThread stops the agent in a Forge-launched T3 Code thread, settles
 // the thread, and unlinks it so its later hooks are not adopted as a new
-// external session. The thread and its history stay in T3 Code. With no T3
-// Code server running, or no such thread, nothing is left to stop; a server
-// that runs but cannot be told to stop may still run the agent, so that is an
-// error.
+// external session. The thread and its history stay in T3 Code. T3 Code
+// continues a cut-short turn when it starts again, so a thread cannot be
+// stopped while T3 Code is down.
 func (s *Handler) stopT3CodeThread(ctx context.Context, threadID string) error {
-	if s.t3Code != nil && !s.t3Code.ServerAbsent() {
-		if err := s.stopRunningT3CodeThread(ctx, threadID); err != nil {
-			return err
-		}
+	if s.t3Code == nil || s.t3Code.ServerAbsent() {
+		return fmt.Errorf("%w: start T3 Code to stop its thread", t3code.ErrServerUnavailable)
+	}
+	if err := s.stopRunningT3CodeThread(ctx, threadID); err != nil {
+		return err
 	}
 	return s.unlinkT3CodeThread(ctx, threadID)
 }

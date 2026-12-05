@@ -886,6 +886,11 @@ func (s *Handler) deliverToT3CodeThread(ctx context.Context, thread string, comm
 		return errT3CodeStop
 	}
 	settled, err := checkT3CodeThreadSettled(ctx, s.t3CLI(), thread)
+	// A thread deleted in T3 Code can never take a prompt; end it like a
+	// settled one.
+	if errors.Is(err, errT3CodeThreadMissing) {
+		settled, err = true, nil
+	}
 	if err != nil {
 		if errors.Is(err, exec.ErrNotFound) {
 			return t3PromptNotSentError{errT3CLINotFound}

@@ -222,8 +222,28 @@ func (h *Handlers) serveHTTPRequest(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.WriteHeader(resp.StatusCode)
-	if r.Method != http.MethodHead {
+	if r.Method == http.MethodHead {
+		return
+	}
+	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
 		_, _ = io.Copy(w, resp.Body)
+		return
+	}
+	// Event streams send small events that must not wait in the response
+	// buffer.
+	flusher := http.NewResponseController(w)
+	buf := make([]byte, 32<<10)
+	for {
+		n, readErr := resp.Body.Read(buf)
+		if n > 0 {
+			if _, err := w.Write(buf[:n]); err != nil {
+				return
+			}
+			_ = flusher.Flush()
+		}
+		if readErr != nil {
+			return
+		}
 	}
 }
 
@@ -242,6 +262,9 @@ func (h *Handlers) doUpstreamHTTP(r *http.Request, session *t3code.Session) (*ht
 	if err != nil {
 		return nil, err
 	}
+	// Without the length, the body goes upstream chunked and T3 Code cannot
+	// check an upload's size before reading it.
+	req.ContentLength = r.ContentLength
 	copyRequestHeaders(req.Header, r.Header)
 	// Request uncompressed bodies over loopback so HTML/CSS rewriting works
 	// directly without gzip/br decoding overhead.
@@ -636,6 +659,32 @@ if (typeof OrigWorker === "function") {
   window.Worker = PatchedWorker;
 }
 
+// Attachment uploads use XMLHttpRequest.
+if (typeof XMLHttpRequest === "function") {
+  const origOpen = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function(method, url, ...rest) {
+    return origOpen.call(this, method, rewriteUrl(String(url)), ...rest);
+  };
+}
+
+// Microphone capture loads an audio worklet from a root-relative asset path.
+if (typeof Worklet === "function") {
+  const origAddModule = Worklet.prototype.addModule;
+  Worklet.prototype.addModule = function(url, options) {
+    return origAddModule.call(this, rewriteUrl(String(url)), options);
+  };
+}
+
+// Anchors are mostly router links that must keep T3 Code's own paths, so only
+// links to T3 Code's API, such as attachment downloads, are rewritten.
+const rewriteApiUrl = (raw) => {
+  try {
+    const u = new URL(String(raw), ORIGIN);
+    if (u.origin === ORIGIN && u.pathname.startsWith("/api/")) return rewriteUrl(String(raw));
+  } catch {}
+  return raw;
+};
+
 const origSetAttr = Element.prototype.setAttribute;
 const urlTags = new Set(["LINK", "SCRIPT", "IMG", "SOURCE", "VIDEO", "AUDIO", "IFRAME", "EMBED"]);
 Element.prototype.setAttribute = function(name, value) {
@@ -643,10 +692,13 @@ Element.prototype.setAttribute = function(name, value) {
   if ((lower === "href" || lower === "src") && urlTags.has(this.tagName)) {
     return origSetAttr.call(this, name, rewriteUrl(String(value)));
   }
+  if (lower === "href" && this.tagName === "A") {
+    return origSetAttr.call(this, name, rewriteApiUrl(value));
+  }
   return origSetAttr.call(this, name, value);
 };
 
-const patchProp = (ctor, prop) => {
+const patchProp = (ctor, prop, rewrite = rewriteUrl) => {
   if (!ctor || !ctor.prototype) return;
   const desc = Object.getOwnPropertyDescriptor(ctor.prototype, prop);
   if (!desc || !desc.set) return;
@@ -654,9 +706,10 @@ const patchProp = (ctor, prop) => {
     configurable: true,
     enumerable: desc.enumerable,
     get: desc.get,
-    set(val) { return desc.set.call(this, rewriteUrl(String(val))); },
+    set(val) { return desc.set.call(this, rewrite(String(val))); },
   });
 };
+patchProp(window.HTMLAnchorElement, "href", rewriteApiUrl);
 patchProp(window.HTMLLinkElement, "href");
 patchProp(window.HTMLScriptElement, "src");
 patchProp(window.HTMLImageElement, "src");

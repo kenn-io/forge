@@ -95,10 +95,13 @@
       if (win) {
         const relay = () => relayFrameFocus();
         // Keys typed in the chat stay in its window. The palette chord opens
-        // Forge's palette from there too, as it does from a terminal.
+        // Forge's palette from there too, as it does from a terminal. T3 Code
+        // handles some chords in the capture phase and stops them there, so
+        // this listens in the capture phase too.
         const forwardPalette = (event: KeyboardEvent) => {
           if (!isTerminalPaletteShortcut(event)) return;
           event.preventDefault();
+          event.stopImmediatePropagation();
           window.dispatchEvent(
             new KeyboardEvent("keydown", {
               key: event.key,
@@ -113,7 +116,7 @@
         };
         win.addEventListener("focus", relay);
         win.addEventListener("blur", relay);
-        win.addEventListener("keydown", forwardPalette);
+        win.addEventListener("keydown", forwardPalette, true);
         removeFrameFocusListeners = () => {
           // After the frame navigates to another origin its window denies
           // access. The old document's window is gone then, and its
@@ -121,7 +124,7 @@
           try {
             win.removeEventListener("focus", relay);
             win.removeEventListener("blur", relay);
-            win.removeEventListener("keydown", forwardPalette);
+            win.removeEventListener("keydown", forwardPalette, true);
           } catch {}
         };
       }

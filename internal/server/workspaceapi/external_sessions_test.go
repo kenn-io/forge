@@ -1543,39 +1543,44 @@ func TestSettlingT3CodeThreadBreaksLinkAndUnsettlingDoesNotRenew(t *testing.T) {
 	}
 }
 
-// Sending a prompt right after a thread is settled (before the periodic pass
-// polls T3 Code) breaks the link immediately and never calls `t3 thread send`.
-func TestPromptRefusedAndLinkBrokenWhenT3CodeThreadSettledBeforePass(t *testing.T) {
-	assert := assert.New(t)
-	f := newExternalSessionFixture(t)
-	settledFile := filepath.Join(t.TempDir(), "settled")
-	sendRecord := filepath.Join(t.TempDir(), "sends")
-	require.NoError(t, os.WriteFile(settledFile, []byte("false"), 0o600))
-	t.Setenv("PATH", writeFakeT3CLI(t, settledFile, sendRecord)+string(os.PathListSeparator)+os.Getenv("PATH"))
+// Sending a prompt right after a thread is settled or deleted in T3 Code
+// (before the periodic pass polls T3 Code) breaks the link immediately and
+// never calls `t3 thread send`.
+func TestPromptRefusedAndLinkBrokenWhenT3CodeThreadEndsBeforePass(t *testing.T) {
+	for name, state := range map[string]string{"settled": "true", "deleted": "missing"} {
+		t.Run(name, func(t *testing.T) {
+			assert := assert.New(t)
+			f := newExternalSessionFixture(t)
+			settledFile := filepath.Join(t.TempDir(), "settled")
+			sendRecord := filepath.Join(t.TempDir(), "sends")
+			require.NoError(t, os.WriteFile(settledFile, []byte("false"), 0o600))
+			t.Setenv("PATH", writeFakeT3CLI(t, settledFile, sendRecord)+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-	f.openPull(t, "feature/login", f.head)
-	f.hook(t, "claude", "session-1", "UserPromptSubmit", t3CodeHeaders())
-	f.pass(t)
-	ws, rows := f.adopted(t)
-	key := rows[0].SessionKey
+			f.openPull(t, "feature/login", f.head)
+			f.hook(t, "claude", "session-1", "UserPromptSubmit", t3CodeHeaders())
+			f.pass(t)
+			ws, rows := f.adopted(t)
+			key := rows[0].SessionKey
 
-	// Settle without running f.pass(t).
-	require.NoError(t, os.WriteFile(settledFile, []byte("true"), 0o600))
+			// End the thread without running f.pass(t).
+			require.NoError(t, os.WriteFile(settledFile, []byte(state), 0o600))
 
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
-		"/api/v1/workspaces/"+ws.ID+"/runtime/sessions/"+key+"/chat/commands",
-		strings.NewReader(`{"type":"prompt","text":"too late","id":"p1"}`))
-	req.Header.Set("Content-Type", "application/json")
-	recorder := httptest.NewRecorder()
-	f.mux.ServeHTTP(recorder, req)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
+				"/api/v1/workspaces/"+ws.ID+"/runtime/sessions/"+key+"/chat/commands",
+				strings.NewReader(`{"type":"prompt","text":"too late","id":"p1"}`))
+			req.Header.Set("Content-Type", "application/json")
+			recorder := httptest.NewRecorder()
+			f.mux.ServeHTTP(recorder, req)
 
-	assert.Equal(http.StatusConflict, recorder.Code, recorder.Body.String())
-	assert.Contains(recorder.Body.String(), `"reason":"external_agent"`)
-	assert.NoFileExists(sendRecord, "t3 thread send must not run on a settled thread")
+			assert.Equal(http.StatusConflict, recorder.Code, recorder.Body.String())
+			assert.Contains(recorder.Body.String(), `"reason":"external_agent"`)
+			assert.NoFileExists(sendRecord, "t3 thread send must not run on an ended thread")
 
-	unlinked, err := f.database.IsT3CodeThreadUnlinked(t.Context(), t3CodeHeaders()["X-Kenn-Forge-T3code-Thread"])
-	require.NoError(t, err)
-	assert.True(unlinked)
+			unlinked, err := f.database.IsT3CodeThreadUnlinked(t.Context(), t3CodeHeaders()["X-Kenn-Forge-T3code-Thread"])
+			require.NoError(t, err)
+			assert.True(unlinked)
+		})
+	}
 }
 
 // Resuming an unlinked T3 Code session outside T3 Code (for example in a Herdr

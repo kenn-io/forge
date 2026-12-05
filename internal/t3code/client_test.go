@@ -74,7 +74,11 @@ type fakeT3 struct {
 	launchReplies atomic.Int32
 	// echoThread, when set, is the thread id T3 answers instead of the
 	// requested one.
-	echoThread     atomic.Value
+	echoThread atomic.Value
+	// forceStopOutcome is the outcome T3 answers a force-stop with.
+	forceStopOutcome atomic.Value
+	// providers is what server.getConfig lists.
+	providers      []map[string]any
 	mu             sync.Mutex
 	rpcs           []fakeRPC
 	createdProject map[string]any
@@ -91,6 +95,11 @@ func newFakeT3(t *testing.T) *fakeT3 {
 	f.sessionStatus.Store(http.StatusOK)
 	f.firstLaunch.Store("")
 	f.echoThread.Store("")
+	f.forceStopOutcome.Store("killed")
+	f.providers = []map[string]any{{
+		"instanceId": "codex", "enabled": true, "status": "ready",
+		"models": []map[string]any{{"slug": "gpt-default", "isDefault": true}},
+	}}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.srv.Close)
 	return f
@@ -201,10 +210,11 @@ func (f *fakeT3) serveRPC(w http.ResponseWriter, r *http.Request) {
 		value = f.settings
 		f.mu.Unlock()
 	case "server.getConfig":
-		value = map[string]any{"providers": []map[string]any{{
-			"instanceId": "codex", "enabled": true, "status": "ready",
-			"models": []map[string]any{{"slug": "gpt-default", "isDefault": true}},
-		}}}
+		f.mu.Lock()
+		value = map[string]any{"providers": f.providers}
+		f.mu.Unlock()
+	case "orchestration.forceStopThread":
+		value = map[string]any{"outcome": f.forceStopOutcome.Load(), "sharedWithThreadIds": []string{}}
 	}
 	reply, _ := json.Marshal(map[string]any{
 		"_tag": "Exit", "requestId": req.ID,
@@ -377,6 +387,56 @@ func TestLaunchThreadMatchesProjectOnTheSameGitHost(t *testing.T) {
 	assert.Equal(t, worktreeDir, created["workspaceRoot"])
 }
 
+// T3 Code v0.1.13 keys a repository by host and path without a port, and
+// keeps the configured remote URL in its locator.
+func TestLaunchMatchesProjectByT3RepositoryIdentity(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	identity := func(key, remote string) map[string]any {
+		return map[string]any{"canonicalKey": key, "locator": map[string]any{"source": "git-remote", "remoteName": "origin", "remoteUrl": remote}}
+	}
+	for name, tc := range map[string]struct {
+		origin   string
+		identity map[string]any
+		match    bool
+	}{
+		"portless key matches a ported remote": {
+			"https://git.example.com:3000/acme/widgets.git", identity("git.example.com/acme/widgets", "git@git.example.com:acme/widgets.git"), true,
+		},
+		"same port matches": {
+			"https://git.example.com:3000/acme/widgets.git", identity("git.example.com/acme/widgets", "https://git.example.com:3000/acme/widgets.git"), true,
+		},
+		"a locator on another port is another server": {
+			"https://git.example.com:3000/acme/widgets.git", identity("git.example.com/acme/widgets", "https://git.example.com:4000/acme/widgets.git"), false,
+		},
+		"key resolves an SSH host alias": {
+			"git@github.com:acme/widgets.git", identity("github.com/acme/widgets", "git@github-work:acme/widgets.git"), true,
+		},
+		"bracketed IPv6 key": {
+			"ssh://git@[fd00::1]:2222/acme/widgets.git", identity("[fd00::1]/acme/widgets", "ssh://git@[fd00::1]:2222/acme/widgets.git"), true,
+		},
+		"another host": {
+			"https://git.example.com/acme/widgets.git", identity("gitlab.example.com/acme/widgets", "https://gitlab.example.com/acme/widgets.git"), false,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			worktreeDir := gitfixture.ScratchDir(t)
+			gitfixture.Run(t, worktreeDir, "init", "-q")
+			gitfixture.Run(t, worktreeDir, "remote", "add", "origin", tc.origin)
+			fake := newFakeT3(t)
+			fake.projects = []map[string]any{{
+				"id": "repo-project", "title": "widgets", "workspaceRoot": t.TempDir(), "repositoryIdentity": tc.identity,
+			}}
+			var pid, pairCalls atomic.Int32
+			pid.Store(100)
+			res, err := launch(ctx, fake.client(t, &pid, &pairCalls), "thread-1", LaunchThreadRequest{WorktreePath: worktreeDir})
+			require.NoError(t, err)
+			assert.Equal(t, tc.match, res.ProjectID == "repo-project", "project %s", res.ProjectID)
+		})
+	}
+}
+
 func TestForceStopAndSettleThread(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -395,6 +455,11 @@ func TestForceStopAndSettleThread(t *testing.T) {
 	require.Len(t, commands, 1)
 	assert.Equal(t, "thread.settle", commands[0]["type"])
 	assert.Equal(t, "thread-42", commands[0]["threadId"])
+
+	// T3 Code answers "releasing" when teardown outlasts its wait, so the
+	// agent may still run.
+	fake.forceStopOutcome.Store("releasing")
+	require.Error(t, client.ForceStopThread(ctx, "thread-42"))
 }
 
 func TestInvalidatedSessionIsNotReloadedFromDisk(t *testing.T) {
@@ -439,34 +504,78 @@ func TestServerAbsentReadsTheRuntimeFile(t *testing.T) {
 	assert.False(t, client.ServerAbsent(), "a live process with malformed metadata may still run the agent")
 }
 
+// The cases follow T3 Code v0.1.13's resolveProjectSettings and its
+// composer's provider fallback.
 func TestLaunchUsesTheModelT3CodeWouldPick(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	worktreeDir := t.TempDir()
-	project := map[string]any{
+	legacyProject := map[string]any{
 		"id": "proj-1", "title": "demo", "workspaceRoot": worktreeDir,
-		"defaultModelSelection": map[string]any{"instanceId": "legacy", "model": "legacy-model"},
+		"defaultModelSelection": map[string]any{"instanceId": "codex", "model": "legacy"},
 	}
-	model := func(name string) map[string]any { return map[string]any{"instanceId": "codex", "model": name} }
+	plainProject := map[string]any{"id": "proj-1", "title": "demo", "workspaceRoot": worktreeDir}
+	model := func(instance, name string) map[string]any {
+		return map[string]any{"instanceId": instance, "model": name}
+	}
+	override := func(fields map[string]any) map[string]any {
+		return map[string]any{"proj-1": fields}
+	}
 	for name, tc := range map[string]struct {
+		project  map[string]any
 		settings map[string]any
 		want     string
 	}{
-		"project setting": {map[string]any{
-			"defaultRuntimeMode":       "full-access",
-			"defaultModelSelection":    model("global"),
-			"projectSettingsOverrides": map[string]any{"proj-1": map[string]any{"defaultModelSelection": model("project")}},
+		"project override beats legacy and user default": {legacyProject, map[string]any{
+			"defaultModelSelection":    model("codex", "global"),
+			"projectSettingsOverrides": override(map[string]any{"defaultModelSelection": model("codex", "project")}),
 		}, "project"},
-		"user default": {map[string]any{
-			"defaultRuntimeMode": "full-access", "defaultModelSelection": model("global"), "fallbackModelSelection": model("fallback"),
+		"legacy project model beats user default until folded": {legacyProject, map[string]any{
+			"defaultModelSelection": model("codex", "global"),
+		}, "legacy"},
+		"folded settings ignore the legacy model": {legacyProject, map[string]any{
+			"defaultModelSelection": model("codex", "global"), "projectSettingsFolded": true,
 		}, "global"},
-		"fallback model": {map[string]any{"defaultRuntimeMode": "full-access", "fallbackModelSelection": model("fallback")}, "fallback"},
-		"legacy project": {map[string]any{"defaultRuntimeMode": "full-access"}, "legacy-model"},
+		"fallback model is only for exhausted limits": {plainProject, map[string]any{
+			"fallbackModelSelection": model("codex", "fallback"),
+		}, "gpt-default"},
+		"a stored null override clears the project's default": {legacyProject, map[string]any{
+			"defaultModelSelection":    model("codex", "global"),
+			"projectSettingsOverrides": override(map[string]any{"defaultModelSelection": nil}),
+		}, "gpt-default"},
+		"an override for a provider the project disabled is skipped": {plainProject, map[string]any{
+			"defaultModelSelection": model("codex", "global"),
+			"projectSettingsOverrides": override(map[string]any{
+				"defaultModelSelection": model("claude", "project"),
+				"providerInstances":     map[string]any{"claude": map[string]any{"enabled": false}},
+			}),
+		}, "global"},
+		"a hidden override model is skipped": {plainProject, map[string]any{
+			"defaultModelSelection":    model("codex", "global"),
+			"projectSettingsOverrides": override(map[string]any{"defaultModelSelection": model("codex", "hidden")}),
+			"providerModelPreferences": map[string]any{"codex": map[string]any{"hiddenModels": []string{"hidden"}}},
+		}, "global"},
+		"a hidden custom model still counts": {plainProject, map[string]any{
+			"defaultModelSelection":    model("codex", "global"),
+			"projectSettingsOverrides": override(map[string]any{"defaultModelSelection": model("codex", "mine")}),
+			"providerModelPreferences": map[string]any{"codex": map[string]any{"hiddenModels": []string{"mine"}}},
+			"providerInstances":        map[string]any{"codex": map[string]any{"config": map[string]any{"customModels": []any{map[string]any{"slug": "mine"}}}}},
+		}, "mine"},
+		"the provider scan skips a provider the project disabled": {plainProject, map[string]any{
+			"projectSettingsOverrides": override(map[string]any{
+				"providerInstances": map[string]any{"codex": map[string]any{"enabled": false}},
+			}),
+		}, "claude-default"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			fake := newFakeT3(t)
-			fake.projects = []map[string]any{project}
+			fake.projects = []map[string]any{tc.project}
+			fake.providers = append(fake.providers, map[string]any{
+				"instanceId": "claude", "enabled": true, "status": "ready",
+				"models": []map[string]any{{"slug": "claude-default", "isDefault": true}},
+			})
+			tc.settings["defaultRuntimeMode"] = "full-access"
 			fake.settings = tc.settings
 			var pid, pairCalls atomic.Int32
 			pid.Store(100)

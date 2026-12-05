@@ -420,6 +420,12 @@ describe("T3CodeFrameHost in a terminal split", () => {
     const seen: KeyboardEvent[] = [];
     const listener = (event: KeyboardEvent) => seen.push(event);
     window.addEventListener("keydown", listener);
+    // T3 Code handles chords like this one in the capture phase and stops
+    // them there.
+    const t3Shortcut = (event: KeyboardEvent) => {
+      if (event.ctrlKey && event.shiftKey) event.stopPropagation();
+    };
+    frame.contentWindow!.addEventListener("keydown", t3Shortcut, true);
     try {
       const chord = new KeyboardEvent("keydown", {
         key: "K",
@@ -429,14 +435,15 @@ describe("T3CodeFrameHost in a terminal split", () => {
         bubbles: true,
         cancelable: true,
       });
-      frame.contentWindow!.dispatchEvent(chord);
+      frame.contentDocument!.body.dispatchEvent(chord);
       const plain = new KeyboardEvent("keydown", { key: "k", bubbles: true, cancelable: true });
-      frame.contentWindow!.dispatchEvent(plain);
+      frame.contentDocument!.body.dispatchEvent(plain);
 
       expect(chord.defaultPrevented).toBe(true);
       expect(seen.map((event) => [event.key, event.ctrlKey, event.shiftKey])).toEqual([["K", true, true]]);
     } finally {
       window.removeEventListener("keydown", listener);
+      frame.contentWindow!.removeEventListener("keydown", t3Shortcut, true);
     }
   });
 

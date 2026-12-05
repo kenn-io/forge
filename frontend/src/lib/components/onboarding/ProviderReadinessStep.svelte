@@ -88,8 +88,10 @@
               {#if restartRequired}<p>Restart Forge to use this token.</p>{/if}
               {#if retryError}<p role="alert">{retryError}</p>{/if}
               <div class="readiness-actions"><Button disabled={busy || retrying} onclick={() => { refreshAccounts(); onCheckAgain(); }}>Check again</Button>{#if hub}<HubAccountsLink {hub} />{/if}</div>
-            {:else if canConnect || !ready || provider.id === "github"}
+            {:else if canConnect}
               <Button disabled={busy} onclick={() => { expanded = provider.id; }}>{hasCredential && ready ? "Add host" : "Connect"}</Button>
+            {:else if !ready || hub || (provider.id === "github" && enterpriseHost)}
+              <Button disabled={busy} onclick={() => { expanded = provider.id; }}>Details</Button>
             {/if}
           </div>
         </div>

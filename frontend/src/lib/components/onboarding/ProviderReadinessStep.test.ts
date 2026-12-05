@@ -34,6 +34,15 @@ describe("ProviderReadinessStep", () => {
     vi.resetAllMocks();
     vi.mocked(listAccounts).mockResolvedValue({ accounts: [], githubSignIn: false });
   });
+  it("does not offer a dead connection action when GitHub CLI is ready", async () => {
+    renderStep({
+      ...callbacks,
+      tooling: { ...tooling, gh: { available: true, authenticated: true, host: "github.com", user: "user" } },
+    });
+    const row = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
+    expect(within(row).getByRole("button", { name: "Continue with GitHub" })).toBeTruthy();
+    expect(within(row).queryByRole("button", { name: /^(Connect|Add host)$/ })).toBeNull();
+  });
   it("links a spoke to its hub instead of offering Connect", async () => {
     vi.mocked(listAccounts).mockResolvedValueOnce({
       accounts: [{ kind: "forgejo", host: "code.example.org", ready: false, credential: false }],
@@ -43,7 +52,7 @@ describe("ProviderReadinessStep", () => {
     await fireEvent.click(
       within(screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!).getByRole(
         "button",
-        { name: "Connect" },
+        { name: "Details" },
       ),
     );
     expect(await screen.findByRole("link", { name: "Connect on hub" })).toBeTruthy();
@@ -51,7 +60,7 @@ describe("ProviderReadinessStep", () => {
     expect(
       within(screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!).queryByRole(
         "button",
-        { name: "Connect" },
+        { name: "Details" },
       ),
     ).toBeNull();
   });
@@ -119,7 +128,7 @@ describe("ProviderReadinessStep", () => {
     });
     await waitFor(() => expect(listAccounts).toHaveBeenCalled());
     const row = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
-    await fireEvent.click(within(row).getByRole("button", { name: /Connect|Add host/ }));
+    await fireEvent.click(within(row).getByRole("button", { name: /Connect|Add host|Details/ }));
     if (accounts.some((account) => account.ready)) await screen.findByRole("button", { name: "Choose repositories" });
     if (hint)
       expect(screen.getByText(/For ghe.example.org/).textContent).toContain("gh auth login --hostname ghe.example.org");
@@ -139,7 +148,7 @@ describe("ProviderReadinessStep", () => {
     await fireEvent.click(
       within(screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!).getByRole(
         "button",
-        { name: "Connect" },
+        { name: "Details" },
       ),
     );
     expect(screen.getByText(/configured.*token/i).textContent).toMatch(/connectivity/i);

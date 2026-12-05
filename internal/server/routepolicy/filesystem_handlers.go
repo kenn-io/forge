@@ -184,6 +184,10 @@ func (s *Handlers) ValidateFilesystemRepo(
 ) (*filesystemValidateRepoOutput, error) {
 	path := filepath.Clean(input.Path)
 	out := &filesystemValidateRepoOutput{}
+	if !filepath.IsAbs(input.Path) {
+		out.Body.Message = "Enter an absolute repository path."
+		return out, nil
+	}
 
 	info, err := os.Stat(path)
 	if err != nil {

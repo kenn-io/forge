@@ -193,3 +193,52 @@ func TestFilesystemRepositories(t *testing.T) {
 	}
 	assert.ElementsMatch(t, []string{"alpha", "beta", "bare", "custom"}, names)
 }
+
+func TestFilesystemValidationRejectsRelativePath(t *testing.T) {
+	srv, database := servertest.SetupTestServer(t)
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+	resp := serverfake.HttpDo(t, ts, http.MethodGet, "/api/v1/filesystem/validate-repo?path=.", nil)
+	defer resp.Body.Close()
+	var body struct {
+		IsValid bool `json:"is_valid"`
+	}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+	assert.False(t, body.IsValid)
+	post := serverfake.HttpDo(t, ts, http.MethodPost, "/api/v1/projects", []byte(`{"local_path":"."}`))
+	defer post.Body.Close()
+	assert.Equal(t, http.StatusBadRequest, post.StatusCode)
+	projects, err := database.ListProjects(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, projects)
+}
+
+func TestRestoredProjectReconciledOnRegistration(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	path := filepath.Join(home, "code", "restored")
+	require.NoError(t, os.MkdirAll(path, 0o755))
+	gitfixture.Run(t, path, "init", "--initial-branch=main")
+	srv, database := servertest.SetupTestServer(t)
+	project, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "restored", LocalPath: path})
+	require.NoError(t, err)
+	require.NoError(t, database.MarkProjectStale(t.Context(), project.ID, time.Now()))
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+	payload, err := json.Marshal(map[string]string{"local_path": path})
+	require.NoError(t, err)
+	resp := serverfake.HttpDo(t, ts, http.MethodPost, "/api/v1/projects", payload)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusConflict, resp.StatusCode)
+	resp = serverfake.HttpDo(t, ts, http.MethodGet, "/api/v1/filesystem/repositories", nil)
+	defer resp.Body.Close()
+	var body struct {
+		Repositories []struct {
+			Added bool `json:"added"`
+		} `json:"repositories"`
+	}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+	require.Len(t, body.Repositories, 1)
+	assert.True(t, body.Repositories[0].Added)
+}

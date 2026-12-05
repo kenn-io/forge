@@ -2,6 +2,7 @@ import { Effect } from "effect";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { GeneratedApi } from "../api/generated-api.js";
 import { InvalidProjectIntake } from "../api/project-intake.js";
+import { ApiProblemError } from "../api/effect-errors.js";
 import { ProjectMutationWorkflow } from "../components/terminal/project-mutation-workflow.js";
 import { LocalRepositories } from "./local-repositories.svelte.js";
 
@@ -71,5 +72,59 @@ describe("local repositories", () => {
     expect(local.rows[1]?.error).toBe("invalid");
     expect(await run()).toBe(true);
     expect(paths).toEqual(["/code/a", "/code/b", "/code/b"]);
+  });
+
+  it("submits a pending path and retains validation errors", async () => {
+    const local = new LocalRepositories();
+    local.draft = "~/missing";
+    const workflow = { acceptRegisterExisting: vi.fn(), acceptClone: vi.fn(), forgetProject: () => Effect.void };
+    expect(await Effect.runPromise(local.commit().pipe(Effect.provideService(ProjectMutationWorkflow, workflow)))).toBe(
+      false,
+    );
+    expect(local.rows[0]?.error).toBe("Enter an absolute repository path.");
+    expect(workflow.acceptRegisterExisting).not.toHaveBeenCalled();
+  });
+
+  it("treats a path registered since scanning as added", async () => {
+    const local = new LocalRepositories();
+    local.draft = "/code/saved";
+    const workflow = {
+      acceptRegisterExisting: () =>
+        Effect.succeed(
+          Effect.fail(
+            new ApiProblemError({ operation: "register project", httpStatus: 409, problem: { code: "conflict" } }),
+          ),
+        ),
+      acceptClone: () => Effect.die("unused"),
+      forgetProject: () => Effect.void,
+    };
+    expect(await Effect.runPromise(local.commit().pipe(Effect.provideService(ProjectMutationWorkflow, workflow)))).toBe(
+      true,
+    );
+    expect(local.rows[0]?.added).toBe(true);
+  });
+
+  it("keeps the submission fixed while registration runs", async () => {
+    const local = new LocalRepositories();
+    local.add("/code/a");
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const paths: string[] = [];
+    const workflow = {
+      acceptRegisterExisting: ({ path }: { path: string }) => {
+        paths.push(path);
+        return Effect.succeed(Effect.promise(() => pending).pipe(Effect.as({} as never)));
+      },
+      acceptClone: () => Effect.die("unused"),
+      forgetProject: () => Effect.void,
+    };
+    const result = Effect.runPromise(local.commit().pipe(Effect.provideService(ProjectMutationWorkflow, workflow)));
+    await vi.waitFor(() => expect(local.busy).toBe(true));
+    local.add("/code/b");
+    finish();
+    expect(await result).toBe(true);
+    expect(paths).toEqual(["/code/a"]);
   });
 });

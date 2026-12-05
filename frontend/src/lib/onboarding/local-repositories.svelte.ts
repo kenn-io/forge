@@ -19,6 +19,7 @@ export class LocalRepositories {
   loading = $state(true);
   busy = $state(false);
   error = $state<string | null>(null);
+  draft = $state("");
 
   scan() {
     return listLocalRepositories().pipe(
@@ -60,6 +61,13 @@ export class LocalRepositories {
     return Effect.gen({ self: this }, function* () {
       if (this.busy) return false;
       this.busy = true;
+      const draft = this.draft.trim();
+      if (draft && !this.rows.some((row) => row.path === draft)) {
+        this.rows.push({ path: draft, checked: true, added: false });
+      } else if (draft) {
+        this.rows.find((row) => row.path === draft)!.checked = true;
+      }
+      this.draft = "";
       const paths = this.rows.filter((row) => row.checked && !row.added).map((row) => row.path);
       let ok = true;
       try {
@@ -67,11 +75,19 @@ export class LocalRepositories {
         for (const path of paths) {
           const row = this.rows.find((item) => item.path === path)!;
           delete row.error;
+          if (path.startsWith("~")) {
+            row.error = "Enter an absolute repository path.";
+            ok = false;
+            continue;
+          }
           const key = projectMutationKey("register", undefined, [path]);
           const acknowledgement = yield* workflow.acceptRegisterExisting({ key, path });
           const result = yield* Effect.result(acknowledgement);
           yield* workflow.forgetProject(key);
-          if (result._tag === "Failure") {
+          if (
+            result._tag === "Failure" &&
+            !(result.failure._tag === "ApiProblemError" && result.failure.httpStatus === 409)
+          ) {
             row.error = projectMutationFailureMessage(result.failure);
             ok = false;
           } else row.added = true;

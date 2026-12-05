@@ -428,60 +428,16 @@ describe("OnboardingFlow", () => {
     expect(mocks.navigate).toHaveBeenCalledWith("/workspaces");
   });
 
-  it("saves local selections before opening a host and locks them while saving", async () => {
+  it("does not register selected repositories when opening a host", async () => {
     mocks.listLocalRepositories.mockReturnValue(
       Effect.succeed({ repositories: [{ name: "alpha", local_path: "/code/alpha", added: false }] }),
     );
-    let finish!: () => void;
-    const pending = new Promise<void>((resolve) => {
-      finish = resolve;
-    });
-    const fallback = globalThis.fetch;
-    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request = input instanceof Request ? input : new Request(input, init);
-      const url = new URL(request.url);
-      if (url.pathname === "/api/v1/filesystem/validate-repo")
-        return Response.json({ is_valid: true, root_path: "/code/alpha" });
-      if (url.pathname === "/api/v1/projects" && request.method === "POST") {
-        await pending;
-        return Response.json({
-          id: "a",
-          display_name: "alpha",
-          local_path: "/code/alpha",
-          created_at: "",
-          updated_at: "",
-        });
-      }
-      return fallback(input, init);
-    });
     renderFlow(storeFixture().stores);
-    const checkbox = (await screen.findByRole("checkbox", { name: /alpha/ })) as HTMLInputElement;
-    await fireEvent.click(checkbox);
-    await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
-    await waitFor(() => expect(checkbox.disabled).toBe(true));
-    expect(screen.queryByRole("dialog", { name: "Add repositories" })).toBeNull();
-    finish();
-    expect(await screen.findByRole("dialog", { name: "Add repositories" })).toBeTruthy();
-  });
-
-  it.each(["Continue with GitHub", "Connect"])("does not register unchecked discoveries on %s", async (action) => {
-    mocks.listLocalRepositories.mockReturnValue(
-      Effect.succeed({ repositories: [{ name: "alpha", local_path: "/code/alpha", added: false }] }),
-    );
-    const fallback = globalThis.fetch;
-    const requests: string[] = [];
-    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request = input instanceof Request ? input : new Request(input, init);
-      if (new URL(request.url).pathname === "/api/v1/projects" && request.method === "POST") requests.push(request.url);
-      return fallback(input, init);
-    });
-    renderFlow(storeFixture().stores);
-    const checkbox = (await screen.findByRole("checkbox", { name: /alpha/ })) as HTMLInputElement;
-    expect(checkbox.checked).toBe(false);
-    await fireEvent.click(screen.getByRole("button", { name: action }));
-    if (action === "Connect") expect(await screen.findByRole("dialog", { name: "Add repositories" })).toBeTruthy();
-    else expect(await screen.findByRole("heading", { name: "Choose the repositories you maintain" })).toBeTruthy();
-    expect(requests).toEqual([]);
+    await fireEvent.click(await screen.findByRole("checkbox", { name: /alpha/ }));
+    const row = screen.getByText("GitLab, Forgejo, or Gitea").closest<HTMLElement>('[role="listitem"]')!;
+    await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
+    expect(screen.getByText("Forgejo", { selector: "strong" })).toBeTruthy();
+    expect((screen.getByRole("checkbox", { name: /alpha/ }) as HTMLInputElement).checked).toBe(true);
   });
 
   it("finishes with an already registered repository after resuming setup", async () => {
@@ -513,7 +469,12 @@ describe("OnboardingFlow", () => {
       return fetch(input, init);
     });
     renderFlow(storeFixture().stores);
-    await fireEvent.click(screen.getByRole("button", { name: "Sign in with GitHub" }));
+    await fireEvent.click(
+      within(screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!).getByRole(
+        "button",
+        { name: "Connect" },
+      ),
+    );
     await fireEvent.click(screen.getByRole("button", { name: "Check again" }));
     await waitFor(() =>
       expect(mocks.listUserRepositories).toHaveBeenCalledExactlyOnceWith({
@@ -574,7 +535,12 @@ describe("OnboardingFlow", () => {
       return fetch(input, init);
     });
     renderFlow(storeFixture().stores);
-    await fireEvent.click(screen.getByRole("button", { name: /Sign in with GitHub|GitHub details/ }));
+    await fireEvent.click(
+      within(screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!).getByRole(
+        "button",
+        { name: "Connect" },
+      ),
+    );
     expect(await screen.findByRole("link", { name: "Connect on hub" })).toBeTruthy();
     await fireEvent.click(await screen.findByRole("button", { name: "Choose repositories" }));
     const modal = within(screen.getByRole("dialog", { name: "Add repositories" }));

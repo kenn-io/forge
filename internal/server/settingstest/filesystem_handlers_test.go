@@ -157,6 +157,10 @@ func TestFilesystemRepositories(t *testing.T) {
 	srv, database := servertest.SetupTestServer(t)
 	_, err = database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "alpha", LocalPath: filepath.Join(code, "alpha")})
 	require.NoError(t, err)
+	custom := filepath.Join(home, "custom")
+	require.NoError(t, os.MkdirAll(custom, 0o755))
+	_, err = database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "custom", LocalPath: custom})
+	require.NoError(t, err)
 	ts := httptest.NewServer(srv)
 	defer ts.Close()
 	resp := serverfake.HttpDo(t, ts, http.MethodGet, "/api/v1/filesystem/repositories", nil)
@@ -170,12 +174,18 @@ func TestFilesystemRepositories(t *testing.T) {
 		} `json:"repositories"`
 	}
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
-	require.Len(t, body.Repositories, 3)
+	require.Len(t, body.Repositories, 4)
 	var names []string
 	for _, repo := range body.Repositories {
 		names = append(names, repo.Name)
-		assert.Equal(t, filepath.Join(physical, repo.Name), repo.LocalPath)
-		assert.Equal(t, repo.Name == "alpha", repo.Added)
+		if repo.Name == "alpha" {
+			assert.Equal(t, filepath.Join(code, "alpha"), repo.LocalPath)
+		} else if repo.Name == "custom" {
+			assert.Equal(t, custom, repo.LocalPath)
+		} else {
+			assert.Equal(t, filepath.Join(physical, repo.Name), repo.LocalPath)
+		}
+		assert.Equal(t, repo.Name == "alpha" || repo.Name == "custom", repo.Added)
 	}
-	assert.ElementsMatch(t, []string{"alpha", "beta", "bare"}, names)
+	assert.ElementsMatch(t, []string{"alpha", "beta", "bare", "custom"}, names)
 }

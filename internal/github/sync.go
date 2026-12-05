@@ -107,6 +107,7 @@ type Syncer struct {
 	// complete notification pass per user identity; guarded by
 	// notificationSyncMu.
 	notificationValidators map[string]string
+	notificationScans      map[string]*notificationScan
 	stopOnce               sync.Once
 	wg                     sync.WaitGroup
 	// lifecycleMu serializes TriggerRun registration with Stop so

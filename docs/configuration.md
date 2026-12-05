@@ -616,8 +616,9 @@ repository.
 Stopping the session or deleting the workspace stops the thread's agent and
 settles the thread. A queued follow-up keeps the thread from settling; it stays
 held in T3 Code for you to resume or remove. Forge never deletes a T3 Code
-thread, so its history stays in T3 Code. While T3 Code is not running, Stop and
-deletion refuse until it is, unless you force the deletion.
+thread, so its history stays in T3 Code. While T3 Code is not running, or does
+not report the thread (for example, one you deleted in T3 Code), Stop and
+deletion refuse, unless you force the deletion.
 
 A custom agent can use T3 Code with `protocol = "t3code"`. Such an agent runs
 T3 Code's own command and environment, so Forge rejects `command`, `env`, and

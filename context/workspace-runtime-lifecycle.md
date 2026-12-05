@@ -108,7 +108,8 @@ daemon; coding-agent hooks relay via `kenn-forge agent-hook`).
   admission (`BeginLaunch`/`EndLaunch`). Deletion waits for admitted launches
   (`WaitLaunches`), then stops every recorded thread (T3 Code's Stop, then
   force-stop, then a best-effort settle). Stop and delete never delete a T3
-  Code thread, and refuse while T3 Code is down unless forced.
+  Code thread, and refuse while T3 Code is down or does not report the thread
+  (a lost launch reply may still start it) unless forced.
 - Queued/auto-merge workspace deletions persist durably and execute on the
   owning daemon when merged (`resolveMergeWorkspaceCleanups`).
 - **Shutdown order (`internal/server/server.go::Server.Shutdown`):** close pull

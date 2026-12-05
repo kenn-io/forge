@@ -23,6 +23,7 @@ type Server struct {
 	mu          sync.Mutex
 	inputs      []string
 	model       string
+	inputType   string
 	reject      string
 	refuseModel string
 }
@@ -63,6 +64,13 @@ func (s *Server) LastModel() string {
 	return s.model
 }
 
+// LastInputType is the input_type of the most recent request.
+func (s *Server) LastInputType() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.inputType
+}
+
 // RejectInputsContaining answers 400 "input too long" for any request that
 // includes text containing marker. An empty marker rejects nothing.
 func (s *Server) RejectInputsContaining(marker string) {
@@ -81,8 +89,9 @@ func (s *Server) RefuseModel(model string) {
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Model string   `json:"model"`
-		Input []string `json:"input"`
+		Model     string   `json:"model"`
+		Input     []string `json:"input"`
+		InputType string   `json:"input_type"`
 	}
 	if err := json.UnmarshalRead(r.Body, &req); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -91,6 +100,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.inputs = append(s.inputs, req.Input...)
 	s.model = req.Model
+	s.inputType = req.InputType
 	reject, refused := s.reject, s.refuseModel != "" && s.refuseModel == req.Model
 	s.mu.Unlock()
 	if refused {

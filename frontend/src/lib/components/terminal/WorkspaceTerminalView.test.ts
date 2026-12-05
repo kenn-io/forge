@@ -7021,7 +7021,7 @@ describe("WorkspaceTerminalView", () => {
       const strip = screen.getAllByRole("tablist", { name: "Workflow group tabs" })[0]!;
       await fireEvent.click(within(strip).getByRole("button", { name: "Quick actions" }));
       await fireEvent.click(
-        within(screen.getByRole("dialog", { name: "Quick actions" })).getByRole("button", { name: "Review" }),
+        within(screen.getByRole("dialog", { name: "Quick actions" })).getByRole("button", { name: "Review Helper" }),
       );
       await waitFor(() => expect(handoffBodies).toEqual([{ target_key: "helper", message: "Review this change" }]));
       await waitFor(() =>
@@ -7151,7 +7151,7 @@ describe("WorkspaceTerminalView", () => {
         const strip = screen.getAllByRole("tablist", { name: "Workflow group tabs" })[0]!;
         await fireEvent.click(within(strip).getByRole("button", { name: "Quick actions" }));
         const menu = screen.getByRole("dialog", { name: "Quick actions" });
-        expect(within(menu).getByRole("button", { name: "Review" })).toBeTruthy();
+        expect(within(menu).getByRole("button", { name: "Review Helper" })).toBeTruthy();
         expect(within(menu).queryByRole("button", { name: /^Send Review to/ })).toBeNull();
       },
     );
@@ -7247,7 +7247,7 @@ describe("WorkspaceTerminalView", () => {
       const strip = helper.closest<HTMLElement>('[role="tablist"]')!;
       await fireEvent.click(within(strip).getByRole("button", { name: "Quick actions" }));
       const review = within(screen.getByRole("dialog", { name: "Quick actions" })).getByRole("button", {
-        name: "Review",
+        name: "Review Helper",
       });
       expect(review.hasAttribute("disabled")).toBe(false);
       await fireEvent.click(review);
@@ -7303,7 +7303,7 @@ describe("WorkspaceTerminalView", () => {
           within(reviewer.closest<HTMLElement>('[role="tablist"]')!).getByRole("button", { name: "Quick actions" }),
         );
         const dialog = screen.getByRole("dialog", { name: "Quick actions" });
-        await fireEvent.click(within(dialog).getByRole("button", { name: "Review" }));
+        await fireEvent.click(within(dialog).getByRole("button", { name: "Review Helper" }));
         const execution = runCommand.mock.results.at(-1)!.value;
         const discovered = { ...initial, sessions: [runningSession, reviewerSession, duplicateAgentSession] };
         mocks.getWorkspaceRuntime.mockResolvedValue(discovered);
@@ -7364,7 +7364,7 @@ describe("WorkspaceTerminalView", () => {
       const strips = screen.getAllByRole("tablist", { name: "Workflow group tabs" });
       await fireEvent.click(within(strips[1]!).getByRole("button", { name: "Quick actions" }));
       const review = within(screen.getByRole("dialog", { name: "Quick actions" })).getByRole("button", {
-        name: "Review",
+        name: "Review Helper",
       });
       expect(review.hasAttribute("disabled")).toBe(false);
       await fireEvent.click(review);
@@ -7445,7 +7445,9 @@ describe("WorkspaceTerminalView", () => {
         const dialog = screen.getByRole("dialog", {
           name: surface === "detail" ? "Launch a session" : "Quick actions",
         });
-        const review = within(dialog).getByRole("button", { name: "Review" });
+        const review = within(dialog).getByRole("button", {
+          name: surface === "detail" ? "Review" : "Review Helper",
+        });
         expect(review.hasAttribute("disabled")).toBe(false);
         await fireEvent.click(review);
         const handoffCommandIndex = runCommand.mock.calls.findIndex(
@@ -7515,7 +7517,7 @@ describe("WorkspaceTerminalView", () => {
           within(reviewer.closest<HTMLElement>('[role="tablist"]')!).getByRole("button", { name: "Quick actions" }),
         );
         const review = within(screen.getByRole("dialog", { name: "Quick actions" })).getByRole("button", {
-          name: "Review",
+          name: "Review Helper",
         });
         expect(review.hasAttribute("disabled")).toBe(false);
         await fireEvent.click(review);

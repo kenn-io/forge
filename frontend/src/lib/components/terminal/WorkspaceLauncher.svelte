@@ -22,7 +22,12 @@
   import ZapIcon from "@lucide/svelte/icons/zap";
   import LaunchTargetName from "./LaunchTargetName.svelte";
   import { visibleLaunchTargets } from "./launchTargets";
-  import { sortQuickActionsByLabel } from "../../stores/workspace-quick-actions.js";
+  import {
+    quickActionAgentLabel,
+    quickActionKey,
+    sharedQuickActionLabels,
+    sortQuickActionsByLabel,
+  } from "../../stores/workspace-quick-actions.js";
 
   interface WorkspaceLauncherProps {
     launchTargets: LaunchTarget[];
@@ -63,7 +68,8 @@
   // ACP agents open a chat, not a terminal, so they get their own section.
   const terminalTargets = $derived(visibleTargets.filter((target) => target.kind !== "acp"));
   const acpTargets = $derived(visibleTargets.filter((target) => target.kind === "acp"));
-  const sortedQuickActions = $derived(sortQuickActionsByLabel(quickActions));
+  const sortedQuickActions = $derived(sortQuickActionsByLabel(quickActions, launchTargets));
+  const sharedLabels = $derived(sharedQuickActionLabels(sortedQuickActions));
   const showQuickActions = $derived(quickActions.length > 0 && onQuickAction !== undefined);
   const launchingTarget = $derived(visibleTargets.find((target) => target.key === launchingKey));
   const resumeTarget = $derived(acpTargets.find((target) => target.key === acpResume?.targetKey));
@@ -216,14 +222,16 @@
         <span class="section-count">{quickActions.length}</span>
       </div>
       <div class="launch-grid">
-        {#each sortedQuickActions as action, index (`${index}:${action.label}`)}
+        {#each sortedQuickActions as action (quickActionKey(action))}
           {@const target = quickActionTarget(action)}
           {@const disabledReason = quickActionDisabledReason(action)}
+          {@const agentLabel = quickActionAgentLabel(action, launchTargets)}
+          {@const shared = sharedLabels.has(action.label.trim().toLowerCase())}
           <button
             class="launch-card quick-card"
             disabled={readonly || quickActionBusy || disabledReason !== ""}
             title={disabledReason || action.prompt}
-            aria-label={action.label}
+            aria-label={shared ? `${action.label} ${agentLabel}` : action.label}
             onclick={() => onQuickAction?.(action)}
           >
             <span class="quick-label">{action.label}</span>

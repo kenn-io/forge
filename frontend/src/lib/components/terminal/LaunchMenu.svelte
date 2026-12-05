@@ -7,7 +7,13 @@
   import SendIcon from "@lucide/svelte/icons/send";
   import LaunchTargetName from "./LaunchTargetName.svelte";
   import { visibleLaunchTargets } from "./launchTargets";
-  import { sortQuickActionsByLabel } from "../../stores/workspace-quick-actions.js";
+  import {
+    quickActionAgentLabel,
+    quickActionKey,
+    quickActionTarget,
+    sharedQuickActionLabels,
+    sortQuickActionsByLabel,
+  } from "../../stores/workspace-quick-actions.js";
 
   interface LaunchMenuProps {
     launchTargets: LaunchTarget[];
@@ -46,7 +52,8 @@
   let panelEl = $state<HTMLDivElement | null>(null);
 
   const visibleTargets = $derived(visibleLaunchTargets(launchTargets));
-  const sortedQuickActions = $derived(sortQuickActionsByLabel(quickActions));
+  const sortedQuickActions = $derived(sortQuickActionsByLabel(quickActions, launchTargets));
+  const sharedLabels = $derived(sharedQuickActionLabels(sortedQuickActions));
   const canSendToSession = $derived(currentSession !== null && onQuickActionInSession !== undefined);
 
   $effect(() => {
@@ -144,8 +151,10 @@
     >
       <div class="popover-heading">{open === "quick" ? "Quick actions" : "Run configurations"}</div>
       {#if open === "quick"}
-        {#each sortedQuickActions as action (action.label)}
-          {@const target = launchTargets.find((candidate) => candidate.key === action.agent && (candidate.kind === "agent" || candidate.kind === "acp" || candidate.kind === "t3code"))}
+        {#each sortedQuickActions as action (quickActionKey(action))}
+          {@const target = quickActionTarget(action, launchTargets)}
+          {@const agentLabel = quickActionAgentLabel(action, launchTargets)}
+          {@const shared = sharedLabels.has(action.label.trim().toLowerCase())}
           <div class="quick-action-row">
             <button
               class="launch-option"
@@ -154,6 +163,7 @@
               onclick={() => { open = null; onQuickAction?.(action); }}
             >
               <LaunchTargetName target={{ kind: "agent", key: action.agent }} label={action.label} iconSize={13} fallbackIcon />
+              <span class="quick-action-agent">{agentLabel}</span>
             </button>
             {#if canSendToSession && currentSession && onQuickActionInSession}
               <!-- The session is already running, so the action's own agent
@@ -162,7 +172,9 @@
                 class="send-to-session"
                 type="button"
                 disabled={disabled}
-                aria-label={`Send ${action.label} to ${currentSession.label}`}
+                aria-label={shared
+                  ? `Send ${action.label} (${agentLabel}) to ${currentSession.label}`
+                  : `Send ${action.label} to ${currentSession.label}`}
                 title={`Send to ${currentSession.label}, open in this pane`}
                 onclick={() => { open = null; onQuickActionInSession(action); }}
               >
@@ -243,6 +255,7 @@
     position: fixed;
     z-index: calc(var(--z-overlay) - 1);
     min-width: 220px;
+    max-width: calc(100vw - 16px);
     padding: 4px;
     border: 1px solid var(--border-default);
     border-radius: 4px;
@@ -289,6 +302,18 @@
      runs the full width behind it. */
   .quick-action-row {
     position: relative;
+  }
+
+  .quick-action-row .launch-option {
+    justify-content: space-between;
+    gap: var(--space-4);
+  }
+
+  .quick-action-agent {
+    flex: 0 0 auto;
+    color: var(--text-muted);
+    font-size: var(--font-size-xs);
+    white-space: nowrap;
   }
 
   .quick-action-row:has(.send-to-session) .launch-option {

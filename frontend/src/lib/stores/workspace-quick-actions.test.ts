@@ -9,12 +9,15 @@ import { makeAppRuntime, type OwnedAppRuntime } from "../app/runtime.js";
 import type { RuntimeSession } from "../api/types.js";
 import { makeGeneratedClient } from "../testing/generated-client.js";
 import {
+  quickActionKey,
   quickActionLaunches,
   quickActionWorkspaces,
   quickActionWorkspaceKey,
   runQuickActionInSession,
   runReturnedWorkspaceQuickAction,
   runWorkspaceQuickAction,
+  sharedQuickActionLabels,
+  sortQuickActionsByLabel,
 } from "./workspace-quick-actions.js";
 
 const session: RuntimeSession = {
@@ -366,5 +369,35 @@ describe("quick-action launch serialization", () => {
         ]),
       );
     });
+  });
+});
+
+describe("quick-action ordering and identity helpers", () => {
+  it("breaks label ties by agent display label and distinguishes same-label actions by key", () => {
+    const actions = [
+      { label: "triage-pr", agent: "claude-acp", prompt: "/triage-pr" },
+      { label: "triage-pr", agent: "antigravity-acp", prompt: "/triage-pr" },
+      { label: "Review", agent: "codex", prompt: "review" },
+    ];
+    const targets = [
+      { key: "claude-acp", label: "Claude (ACP)", kind: "acp" as const, source: "builtin" as const, available: true },
+      {
+        key: "antigravity-acp",
+        label: "Antigravity (ACP)",
+        kind: "acp" as const,
+        source: "builtin" as const,
+        available: true,
+      },
+      { key: "codex", label: "Codex", kind: "agent" as const, source: "builtin" as const, available: true },
+    ];
+
+    expect(sortQuickActionsByLabel(actions, targets).map((item) => [item.label, item.agent])).toEqual([
+      ["Review", "codex"],
+      ["triage-pr", "antigravity-acp"],
+      ["triage-pr", "claude-acp"],
+    ]);
+    expect(quickActionKey(actions[0]!)).not.toBe(quickActionKey(actions[1]!));
+    expect(quickActionKey({ label: " Triage-PR ", agent: "Claude-ACP" })).toBe(quickActionKey(actions[0]!));
+    expect([...sharedQuickActionLabels(actions)]).toEqual(["triage-pr"]);
   });
 });

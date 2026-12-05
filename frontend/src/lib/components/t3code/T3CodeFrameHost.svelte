@@ -262,12 +262,13 @@
 
 <!-- A drag that starts in Forge, such as a session or tab, goes to the pane's
      drop zones under the chat. A file dragged in from outside starts no drag
-     here, so it still reaches the chat. -->
+     here, so it still reaches the chat. The end is heard in the capture
+     phase, because a pane's drop handler stops the drop there. -->
 <svelte:document
   onfocusin={dropFocusTakenElsewhere}
   ondragstart={() => (forgeDragging = true)}
-  ondragend={() => (forgeDragging = false)}
-  ondrop={() => (forgeDragging = false)}
+  ondragendcapture={() => (forgeDragging = false)}
+  ondropcapture={() => (forgeDragging = false)}
 />
 
 {#if sessions.length > 0}

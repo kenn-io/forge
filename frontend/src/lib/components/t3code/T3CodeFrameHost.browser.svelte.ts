@@ -424,6 +424,20 @@ describe("T3CodeFrameHost in a terminal split", () => {
 
     document.body.dispatchEvent(new DragEvent("dragend", { bubbles: true }));
     await vi.waitFor(() => expect(getComputedStyle(frame).pointerEvents).not.toBe("none"), WAIT);
+
+    // A pane that takes the drop stops it from bubbling, and the source may
+    // be gone before dragend; the chat still takes clicks afterwards.
+    const pane = document.createElement("div");
+    pane.addEventListener("drop", (event) => event.stopPropagation());
+    document.body.append(pane);
+    try {
+      pane.dispatchEvent(new DragEvent("dragstart", { bubbles: true }));
+      await vi.waitFor(() => expect(getComputedStyle(frame).pointerEvents).toBe("none"), WAIT);
+      pane.dispatchEvent(new DragEvent("drop", { bubbles: true }));
+      await vi.waitFor(() => expect(getComputedStyle(frame).pointerEvents).not.toBe("none"), WAIT);
+    } finally {
+      pane.remove();
+    }
   });
 
   it("opens Forge's palette from inside the chat", async () => {

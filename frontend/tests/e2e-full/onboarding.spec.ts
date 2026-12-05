@@ -155,7 +155,7 @@ for (const recovery of [false, true])
         await expect(dialog.getByRole("button", { name: /Filter repositories:.*alpha/ })).toBeVisible();
         await dialog.getByRole("button", { name: "Create workspace", exact: true }).click();
         await expect(page).toHaveURL(/\/terminal\//);
-        await expect(page.getByText(`alpha · ${projectPath}`, { exact: true }).first()).toBeVisible();
+        await expect(page.getByText(`alpha · ${realpathSync(projectPath)}`, { exact: true }).first()).toBeVisible();
         await expect(page.getByRole("button", { name: /^Workspace ready / })).toBeVisible({ timeout: 30_000 });
       }
       const response = await page.request.get(`${server.info.base_url}/api/v1/projects`);

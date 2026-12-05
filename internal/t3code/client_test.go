@@ -228,8 +228,14 @@ func (f *fakeT3) serveRPC(w http.ResponseWriter, r *http.Request) {
 
 func (f *fakeT3) client(t *testing.T, pid *atomic.Int32, pairCalls *atomic.Int32) *Client {
 	t.Helper()
+	return f.clientAt(filepath.Join(t.TempDir(), "t3code-session.json"), pid, pairCalls)
+}
+
+// clientAt is a client that keeps its session at sessionPath, as a new Forge
+// process would.
+func (f *fakeT3) clientAt(sessionPath string, pid *atomic.Int32, pairCalls *atomic.Int32) *Client {
 	return NewClient(
-		filepath.Join(t.TempDir(), "t3code-session.json"),
+		sessionPath,
 		WithRuntimeStateReader(func(string) (*RuntimeState, error) {
 			return &RuntimeState{Version: 1, PID: int(pid.Load()), Port: 3774, Origin: f.srv.URL}, nil
 		}),
@@ -269,7 +275,8 @@ func TestClientLaunchThreadPairsAndUsesExistingWorktree(t *testing.T) {
 	}
 	var pid, pairCalls atomic.Int32
 	pid.Store(int32(os.Getpid()))
-	client := fake.client(t, &pid, &pairCalls)
+	sessionPath := filepath.Join(t.TempDir(), "t3code-session.json")
+	client := fake.clientAt(sessionPath, &pid, &pairCalls)
 
 	res, err := launch(ctx, client, "thread-42", LaunchThreadRequest{
 		WorktreePath:   worktreeDir,
@@ -295,8 +302,9 @@ func TestClientLaunchThreadPairsAndUsesExistingWorktree(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "    indented code\nkeep trailing space ", initialMsg["text"])
 
-	// A second launch reuses the persisted cookie without pairing again.
-	_, err = launch(ctx, client, "thread-43", LaunchThreadRequest{WorktreePath: worktreeDir, Title: "Blank launch"})
+	// A restarted Forge reuses the saved cookie without pairing again.
+	restarted := fake.clientAt(sessionPath, &pid, &pairCalls)
+	_, err = launch(ctx, restarted, "thread-43", LaunchThreadRequest{WorktreePath: worktreeDir, Title: "Blank launch"})
 	require.NoError(t, err)
 	assert.Equal(t, int32(1), pairCalls.Load())
 	launches = fake.calls("orchestration.launchThread")

@@ -63,7 +63,7 @@
   export function focus(): boolean {
     if (!usesFrame) return false;
     claim();
-    return focusT3CodeFrame();
+    return focusT3CodeFrame(hostKey);
   }
 </script>
 

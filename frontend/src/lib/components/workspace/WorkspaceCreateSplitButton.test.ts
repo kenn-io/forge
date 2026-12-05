@@ -299,6 +299,40 @@ describe("WorkspaceCreateSplitButton quick actions", () => {
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
+  it.each([false, true])("offers T3 Code only for a workspace on this machine (remote: %s)", async (remoteHost) => {
+    const t3code: LaunchTarget = {
+      key: "t3code",
+      label: "T3 Code",
+      kind: "t3code",
+      source: "builtin",
+      available: true,
+    };
+    render(WorkspaceCreateSplitButton, {
+      props: {
+        label: "Create Workspace",
+        launchTargets: [...targets, t3code],
+        onCreate: vi.fn(),
+        onQuickAction: vi.fn(),
+        quickActions: [...quickActions, { label: "Chat", agent: "t3code", prompt: "summarize this change" }],
+        remoteHost,
+      },
+    });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Create Workspace options" }));
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent?.trim())).toEqual(
+      remoteHost ? ["Claude", "Codex"] : ["Claude", "Codex", "T3 Code"],
+    );
+    await fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menuitem")).toBeNull());
+
+    await fireEvent.click(screen.getByRole("button", { name: "Quick actions" }));
+    const chat = screen.getByRole("menuitem", { name: /Chat/ }) as HTMLButtonElement;
+    expect(chat.disabled).toBe(remoteHost);
+    expect(chat.textContent).toContain(remoteHost ? "T3 Code is not available on other machines" : "T3 Code");
+    // Another machine checks its own agents, so an agent this Forge lacks stays offered there.
+    expect((screen.getByRole("menuitem", { name: /Ghost/ }) as HTMLButtonElement).disabled).toBe(!remoteHost);
+  });
+
   it("lists quick actions by title, ignoring case", async () => {
     render(WorkspaceCreateSplitButton, {
       props: {

@@ -31,6 +31,7 @@ import {
   pendingWorkspaceLaunch,
 } from "../../stores/workspace-create-pending.svelte.js";
 import type { TabbedPanelSplitEdge } from "../shared/tabbed-panel-layout.js";
+import { launchTargetWorksOnRemoteHost } from "./launchTargets.js";
 import type { WorkflowPreset } from "./workflow-presets.js";
 import { decodeWorkspaceDetail, type WorkspaceDetail } from "./workspace-detail.js";
 
@@ -1404,12 +1405,7 @@ export const WorkspaceRuntimePortLive = Effect.gen(function* () {
             ),
       );
       const remote = normalizeWorkspaceRuntime(yield* decodeFleetWorkspaceRuntime(data));
-      // The T3 Code panel embeds the viewing host's own T3 Code server, which
-      // cannot show a thread that runs on another host.
-      return {
-        ...remote,
-        launch_targets: remote.launch_targets.filter((launchTarget) => launchTarget.kind !== "t3code"),
-      };
+      return { ...remote, launch_targets: remote.launch_targets.filter(launchTargetWorksOnRemoteHost) };
     }
     const runtime = yield* api.execute("load workspace runtime", (signal) =>
       api.client.WorkspacesService.getWorkspaceRuntime({ id: workspaceId }, viewing === true ? { viewing } : {}, {

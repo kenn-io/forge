@@ -12,6 +12,7 @@ import {
   type GeneratedApi,
 } from "../api/generated-api.js";
 import { ProblemCodes } from "../api/problems.js";
+import { launchTargetWorksOnRemoteHost } from "../components/terminal/launchTargets.js";
 import { showFlash } from "./flash.svelte.js";
 
 /** Quick actions ordered by label, ignoring case; ties keep their settings order. */
@@ -32,15 +33,18 @@ export function quickActionTarget(
 
 /**
  * Why a quick action cannot run right now, or "" when it can. launchTargets
- * describe this Forge, so a remote execution host validates its own agents.
+ * describe this Forge, so a remote execution host validates its own agents,
+ * except for those no remote host can use.
  */
 export function quickActionDisabledReason(
   action: QuickAction,
   launchTargets: readonly LaunchTarget[],
   remoteHost = false,
 ): string {
-  if (remoteHost) return "";
   const target = quickActionTarget(action, launchTargets);
+  if (remoteHost) {
+    return target && !launchTargetWorksOnRemoteHost(target) ? `${target.label} is not available on other machines` : "";
+  }
   if (!target) return `Agent "${action.agent}" is not configured`;
   if (!target.available) return target.disabled_reason || `Agent "${action.agent}" is not available`;
   return "";

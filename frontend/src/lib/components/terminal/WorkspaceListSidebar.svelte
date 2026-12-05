@@ -2161,8 +2161,9 @@
     <MenuSeparator />
     {#each quickActions as action (action.label)}
       {@const localReason = quickActionDisabledReason(action, launchTargets)}
-      {@const eligible = localReason ? targets.filter(onOtherFleetMember) : targets}
-      {@const reason = eligible.length === 0 ? localReason || "Not available in these workspaces" : ""}
+      {@const remoteReason = quickActionDisabledReason(action, launchTargets, true)}
+      {@const eligible = targets.filter((ws) => !(isRemoteWorkspace(ws) && remoteReason) && (!localReason || onOtherFleetMember(ws)))}
+      {@const reason = eligible.length === 0 ? localReason || remoteReason || "Not available in these workspaces" : ""}
       <MenuItem disabled={reason !== ""} textValue={action.label} onselect={() => chooseQuickAction(action, eligible)}>
         {#snippet icon()}<ZapIcon size={14} />{/snippet}
         {#snippet trailing()}{reason || quickActionAgentLabel(action)}{/snippet}

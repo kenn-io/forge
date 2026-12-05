@@ -8,6 +8,7 @@
     isSessionSlotVisible,
     mountedSessions,
     type MountedSession,
+    type SessionHostKey,
   } from "../../stores/session-host.svelte.ts";
   import {
     registerT3CodeFrame,
@@ -37,6 +38,8 @@
   let iframeEl = $state<HTMLIFrameElement | null>(null);
   let rect = $state<DOMRectReadOnly | null>(null);
   let reloadNonce = $state(0);
+  // A session that asked for focus before the frame could take it.
+  let pendingFocus = $state<SessionHostKey | null>(null);
   // Set after one reset from an escaped frame so a frame that keeps escaping
   // falls through to the error state instead of looping.
   let escapeReset = false;
@@ -102,9 +105,17 @@
   const frameAttachment: Attachment<HTMLIFrameElement> = (node) => {
     setT3CodeFrameStatus("loading");
     const unregister = registerT3CodeFrame({
-      focus: () => {
-        node.focus();
-        return document.activeElement === node;
+      focus: (key) => {
+        if (shown && owner?.hostKey === key && !owner.disabled) {
+          node.focus();
+          if (document.activeElement === node) {
+            pendingFocus = null;
+            relayFrameFocus();
+            return true;
+          }
+        }
+        pendingFocus = key;
+        return false;
       },
       retry: () => {
         escapeReset = false;
@@ -118,8 +129,9 @@
     };
   };
 
-  // Follow the owning slot. A pane resize or a viewport change resizes the
-  // slot or the document; a move to another pane changes the slot itself.
+  // Follow the owning slot. A move to another pane changes the slot itself. A
+  // split resize can move the slot without resizing it, but it resizes one of
+  // the slot's ancestors, so they are observed too.
   $effect(() => {
     const el = slot;
     if (el === null) {
@@ -131,13 +143,60 @@
     };
     measure();
     const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    observer.observe(document.documentElement);
+    for (let node: Element | null = el; node !== null; node = node.parentElement) observer.observe(node);
     window.addEventListener("resize", measure);
     return () => {
       observer.disconnect();
       window.removeEventListener("resize", measure);
     };
+  });
+
+  // Deliver focus asked for before the frame showed: on a cold launch, or a
+  // Focus Terminal while T3 Code loads. Until then the session's wrapper
+  // holds it, so focus anywhere outside the slot means the user moved on.
+  $effect(() => {
+    const key = pendingFocus;
+    if (key === null) return;
+    if (status === "error" || owner?.hostKey !== key || owner.disabled) {
+      pendingFocus = null;
+      return;
+    }
+    const frame = iframeEl;
+    const el = slot;
+    if (!shown || frame === null || el === null) return;
+    pendingFocus = null;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body && !el.contains(active)) return;
+    frame.focus();
+    relayFrameFocus();
+  });
+
+  function dropFocusTakenElsewhere(event: FocusEvent): void {
+    if (pendingFocus === null) return;
+    const el = getSessionSlotElement(pendingFocus);
+    if (!(event.target instanceof Node && el?.contains(event.target))) pendingFocus = null;
+  }
+
+  // The panes around a slot select its session and remember the focused pane
+  // from focusin and focusout. Focus in the frame reaches none of them: the
+  // frame sits outside their DOM, and focus inside a cross-document frame
+  // fires no focusin in this document. So the owning session's wrapper
+  // reports it as a focused terminal's would.
+  let relayedTo: Element | null = null;
+
+  function relayFrameFocus(owningSlot: HTMLElement | null = slot): void {
+    const next = iframeEl !== null && document.activeElement === iframeEl ? (owningSlot?.firstElementChild ?? null) : null;
+    if (next === relayedTo) return;
+    const previous = relayedTo;
+    relayedTo = next;
+    previous?.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: next ?? document.activeElement }));
+    next?.dispatchEvent(new FocusEvent("focusin", { bubbles: true, relatedTarget: previous }));
+  }
+
+  // A focused frame that moves to another session moves its focus report too.
+  $effect(() => {
+    const el = slot;
+    untrack(() => relayFrameFocus(el));
   });
 
   $effect(() => {
@@ -152,6 +211,11 @@
     untrack(() => post({ type: "forge:t3-theme", mode }));
   });
 </script>
+
+<!-- Focus entering the frame blurs this window; focus leaving it lands on an
+     element here. -->
+<svelte:window onblur={() => relayFrameFocus()} onfocusincapture={() => relayFrameFocus()} />
+<svelte:document onfocusin={dropFocusTakenElsewhere} />
 
 {#if sessions.length > 0}
   {#key reloadNonce}

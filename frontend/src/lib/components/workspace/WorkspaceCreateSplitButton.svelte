@@ -14,6 +14,7 @@
   import PackagePlusIcon from "@lucide/svelte/icons/package-plus";
   import ZapIcon from "@lucide/svelte/icons/zap";
   import { launchTargetHarness } from "../terminal/agentHarness";
+  import { launchTargetWorksOnRemoteHost } from "../terminal/launchTargets";
   import LaunchTargetName from "../terminal/LaunchTargetName.svelte";
   import { Effect } from "effect";
   import { tick, type Snippet } from "svelte";
@@ -51,7 +52,7 @@
     primary?: Snippet;
     /** A session launch is starting: the launch menu waits for it, quick actions do not. */
     launchBusy?: boolean;
-    /** Quick actions run on another machine, which checks its own agents. */
+    /** The workspace runs on another machine, which checks its own agents. */
     remoteHost?: boolean;
   }
 
@@ -84,7 +85,12 @@
   let openExecution: AppExecution<void, never> | null = null;
   const agentTargets = $derived(
     launchTargets
-      .filter((target) => (target.kind === "agent" || target.kind === "acp" || target.kind === "t3code") && target.available)
+      .filter(
+        (target) =>
+          (target.kind === "agent" || target.kind === "acp" || target.kind === "t3code") &&
+          target.available &&
+          (!remoteHost || launchTargetWorksOnRemoteHost(target)),
+      )
       .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: "accent" })),
   );
   const blocked = $derived(disabled || busy);

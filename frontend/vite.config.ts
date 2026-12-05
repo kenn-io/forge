@@ -269,14 +269,24 @@ const browserTestProject = defineProject(async () => {
           server.middlewares.use("/__browser-test/never-responds", () => {});
           // A stand-in for the T3 Code proxy: a page carrying the embed script
           // marker that records the messages Forge posts to it
-          // (T3CodeFrameHost.browser.svelte.ts).
-          server.middlewares.use("/__browser-test/t3code/api/t3code/", (_req, res) => {
-            res.setHeader("Content-Type", "text/html");
-            res.end(
-              '<!doctype html><script data-forge-t3-embed="1">window.forgeMessages = [];' +
-                'addEventListener("message", (e) => { if (e.source === parent && e.origin === location.origin) forgeMessages.push(e.data); });' +
-                "</script>",
-            );
+          // (T3CodeFrameHost.browser.svelte.ts). A thread named "held-..."
+          // loads only once the page requests the release path.
+          const heldT3CodePages: (() => void)[] = [];
+          server.middlewares.use("/__browser-test/t3code-release", (_req, res) => {
+            for (const send of heldT3CodePages.splice(0)) send();
+            res.end();
+          });
+          server.middlewares.use("/__browser-test/t3code/api/t3code/", (req, res) => {
+            const send = () => {
+              res.setHeader("Content-Type", "text/html");
+              res.end(
+                '<!doctype html><script data-forge-t3-embed="1">window.forgeMessages = [];' +
+                  'addEventListener("message", (e) => { if (e.source === parent && e.origin === location.origin) forgeMessages.push(e.data); });' +
+                  "</script>",
+              );
+            };
+            if (req.url?.includes("/held-")) heldT3CodePages.push(send);
+            else send();
           });
         },
       },

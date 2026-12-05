@@ -29,7 +29,8 @@ const subscribeWorkspaceEvents = vi.fn();
 let workspaceEventsSubscriber: ((event: unknown) => void) | undefined;
 let detailStore: Pick<ReturnType<typeof createDetailStore>, "isPullMerging">;
 let quickActions: { label: string; agent: string; prompt: string }[] = [];
-const launchTargets = [{ key: "helper", label: "Helper", kind: "agent", source: "config", available: true }];
+const helperTargets = [{ key: "helper", label: "Helper", kind: "agent", source: "config", available: true }];
+let launchTargets = helperTargets;
 
 vi.mock("../../context.js", () => ({
   getStores: () => ({
@@ -244,6 +245,7 @@ describe("WorkspaceListSidebar", () => {
   beforeEach(() => {
     detailStore = { isPullMerging: () => false };
     quickActions = [];
+    launchTargets = helperTargets;
     mockGet.mockReset();
     mockPost.mockReset();
     mockDelete.mockReset();
@@ -3792,6 +3794,62 @@ describe("WorkspaceListSidebar", () => {
         ],
       ]),
     );
+  });
+
+  describe("with a T3 Code quick action", () => {
+    function renderLocalAndRemote() {
+      launchTargets = [
+        ...helperTargets,
+        { key: "t3code", label: "T3 Code", kind: "t3code", source: "builtin", available: true },
+      ];
+      quickActions = [{ label: "Chat", agent: "t3code", prompt: "Summarize this change" }];
+      const [local] = sortFixtures();
+      const remote = { ...local!, id: "ws-remote", mr_title: "Remote workspace", fleet_host_key: "peer-a" };
+      mockGet.mockResolvedValue({
+        data: {
+          workspaces: [local, remote],
+          hosts: [
+            {
+              configKey: "peer-a",
+              kind: "remote",
+              name: "peer-a",
+              operationAvailability: { workspaceWrite: { available: true } },
+            },
+          ],
+        },
+      });
+      mockPost.mockResolvedValue({
+        data: {
+          session: { key: "runtime-1", target_key: "t3code" },
+          initial_message: { state: "delivered", target_key: "t3code", message_bytes: 21 },
+        },
+      });
+      render(WorkspaceListSidebar, { props: { selectedId: "" } });
+      return local!;
+    }
+
+    it("refuses it in a workspace on another fleet member", async () => {
+      renderLocalAndRemote();
+      await fireEvent.contextMenu((await screen.findByText("Remote workspace")).closest<HTMLElement>(".ws-row")!);
+      const chat = screen.getByRole("menuitem", { name: /^Chat/ });
+      expect(chat.getAttribute("aria-disabled")).toBe("true");
+      expect(chat.textContent).toContain("T3 Code is not available on other machines");
+    });
+
+    it("runs it on the rows of a mixed selection that are on this machine", async () => {
+      const local = renderLocalAndRemote();
+      await fireEvent.click((await screen.findByText("Newest created")).closest<HTMLElement>(".ws-row")!, {
+        shiftKey: true,
+      });
+      await fireEvent.click(screen.getByText("Remote workspace").closest<HTMLElement>(".ws-row")!, { shiftKey: true });
+      await fireEvent.contextMenu(screen.getByText("Remote workspace").closest<HTMLElement>(".ws-row")!);
+      await fireEvent.click(screen.getByRole("menuitem", { name: /Chat in 1 of 2 workspaces\.\.\./ }));
+      await waitFor(() =>
+        expect(mockPost.mock.calls.filter(([path]) => String(path).endsWith("/runtime/agent-handoffs"))).toEqual([
+          ["/workspaces/{id}/runtime/agent-handoffs", expect.objectContaining({ params: { path: { id: local.id } } })],
+        ]),
+      );
+    });
   });
 
   it("pulls every selected workspace and reports up-to-date and skipped ones", async () => {

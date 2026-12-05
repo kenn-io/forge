@@ -17,7 +17,7 @@ let status = $state<T3CodeFrameStatus>("loading");
 let claims = $state<readonly SessionHostKey[]>([]);
 
 interface T3CodeFrameController {
-  focus: () => boolean;
+  focus: (key: SessionHostKey) => boolean;
   retry: () => void;
 }
 let controller: T3CodeFrameController | null = null;
@@ -52,9 +52,12 @@ export function registerT3CodeFrame(next: T3CodeFrameController): () => void {
   };
 }
 
-/** Focus the frame; false when there is no frame to focus. */
-export function focusT3CodeFrame(): boolean {
-  return controller?.focus() ?? false;
+/**
+ * Focus the frame for this session. False when it cannot take focus yet; the
+ * frame then takes it once it shows, unless focus has moved elsewhere by then.
+ */
+export function focusT3CodeFrame(key: SessionHostKey): boolean {
+  return controller?.focus(key) ?? false;
 }
 
 export function retryT3CodeFrame(): void {

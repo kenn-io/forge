@@ -115,12 +115,13 @@
     return workspace?.id ? workspace.hostKey !== undefined : defaultTarget.hostKey !== undefined;
   }
 
-  // An agent this Forge cannot run still runs on the items that go elsewhere.
+  // An agent this Forge cannot run still runs on the items that go elsewhere,
+  // and one no other machine can run stays on the items that stay here.
   function quickActionPlan(action: QuickAction) {
     const localReason = quickActionDisabledReason(action, launchTargets);
-    if (!localReason) return { items: targets, reason: "" };
-    const items = targets.filter(runsOnAnotherMachine);
-    return { items, reason: items.length === 0 ? localReason : "" };
+    const remoteReason = quickActionDisabledReason(action, launchTargets, true);
+    const items = targets.filter((target) => (runsOnAnotherMachine(target) ? !remoteReason : !localReason));
+    return { items, reason: items.length === 0 ? localReason || remoteReason : "" };
   }
 
   // Choosing closes the menu, which drops the resolved default, so a choice

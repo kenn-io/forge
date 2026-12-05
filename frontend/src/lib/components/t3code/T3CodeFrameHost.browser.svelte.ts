@@ -1,7 +1,9 @@
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 import { DEFAULT_TERMINAL_SETTINGS } from "../../api/types.js";
 import {
+  getSessionSlotElement,
   noteSessionDiscarded,
   noteSessionMounted,
   registerSessionSlot,
@@ -10,8 +12,9 @@ import {
   sessionHostKey,
   setSessionSlotVisible,
 } from "../../stores/session-host.svelte.ts";
-import { resetT3CodeFrameForTest } from "../../stores/t3code-frame.svelte.ts";
+import { claimT3CodeFrame, resetT3CodeFrameForTest } from "../../stores/t3code-frame.svelte.ts";
 import SessionTerminalPool from "../terminal/SessionTerminalPoolRuntimeHarness.svelte";
+import T3CodeSplitTreeHarness from "./T3CodeSplitTreeHarness.svelte";
 
 const WAIT = 10_000;
 
@@ -197,6 +200,70 @@ describe("T3CodeFrameHost", () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(frame), WAIT);
   });
 
+  it("puts a Focus Terminal made while T3 Code loads in the frame once it loads", async () => {
+    mountT3Session(threadA, "held-focus");
+    mountPool();
+    show(threadA, slotA);
+
+    requestSessionFocus(threadA);
+    flushSync();
+    // The session's own wrapper holds the keyboard while the frame loads.
+    await vi.waitFor(() => expect(slotA.contains(document.activeElement)).toBe(true), WAIT);
+    expect(getComputedStyle(onlyFrame()).visibility).toBe("hidden");
+
+    await fetch("/__browser-test/t3code-release");
+    const frame = await waitForShownFrame(slotA);
+    await vi.waitFor(() => expect(document.activeElement).toBe(frame), WAIT);
+  });
+
+  it("leaves focus where the user put it while T3 Code was loading", async () => {
+    mountT3Session(threadA, "held-moved-on");
+    mountPool();
+    show(threadA, slotA);
+    requestSessionFocus(threadA);
+    flushSync();
+    await vi.waitFor(() => expect(slotA.contains(document.activeElement)).toBe(true), WAIT);
+
+    const field = document.createElement("input");
+    document.body.append(field);
+    field.focus();
+    await fetch("/__browser-test/t3code-release");
+    await waitForShownFrame(slotA);
+    // A frame load and a few frames after it.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(document.activeElement).toBe(field);
+    field.remove();
+  });
+
+  it("follows a slot that moves without changing size", async () => {
+    const pane = document.createElement("div");
+    pane.style.cssText = "position: absolute; left: 20px; top: 10px; width: 400px; height: 600px; overflow: hidden;";
+    const column = document.createElement("div");
+    column.style.cssText = "display: flex; flex-direction: column;";
+    const above = document.createElement("div");
+    above.style.cssText = "flex: none; height: 0;";
+    const slot = document.createElement("div");
+    slot.style.cssText = "flex: none; width: 400px; height: 200px; display: flex;";
+    column.append(above, slot);
+    pane.append(column);
+    document.body.append(pane);
+    try {
+      mountT3Session(threadA, "thread-a");
+      mountPool();
+      show(threadA, slot);
+      const frame = await waitForShownFrame(slot);
+      expect(frame.getBoundingClientRect().top).toBe(10);
+
+      // A neighbour above grows, as a split resize does, moving the slot down
+      // without resizing it.
+      above.style.height = "120px";
+      await vi.waitFor(() => expect(frame.getBoundingClientRect().top).toBe(130), WAIT);
+      expectOver(frame, slot);
+    } finally {
+      pane.remove();
+    }
+  });
+
   it("hides the frame without unloading it while no T3 Code slot is on screen", async () => {
     mountT3Session(threadA, "thread-a");
     mountPool();
@@ -244,5 +311,105 @@ describe("T3CodeFrameHost", () => {
 
     await vi.waitFor(() => expect(slotA.textContent).toContain("opens on the host that runs this workspace"), WAIT);
     expect(frames()).toEqual([]);
+  });
+});
+
+describe("T3CodeFrameHost in a terminal split", () => {
+  const created = "2026-04-29T00:00:00Z";
+  const runtimeSession = (key: string) => ({
+    key,
+    workspace_id: "ws-1",
+    target_key: "t3code",
+    label: key === "chat-a" ? "Chat A" : "Chat B",
+    kind: "t3code" as const,
+    status: "running" as const,
+    display_region: "panel",
+    created_at: created,
+  });
+  const sessions = [runtimeSession("chat-a"), runtimeSession("chat-b")];
+  const keyA = sessionHostKey("ws-1", undefined, "chat-a", created);
+  const keyB = sessionHostKey("ws-1", undefined, "chat-b", created);
+  let instance: object | null = null;
+  let target: HTMLElement;
+  let onSelect: ReturnType<typeof vi.fn<(sessionKey: string) => void>>;
+
+  beforeEach(() => {
+    resetSessionHostForTest();
+    resetT3CodeFrameForTest();
+    (window as Window & { __BASE_PATH__?: string }).__BASE_PATH__ = BASE_PATH;
+    target = document.createElement("div");
+    document.body.append(target);
+    onSelect = vi.fn<(sessionKey: string) => void>();
+    mountT3Session(keyA, "thread-a");
+    mountT3Session(keyB, "thread-b");
+    // Chat B is the selected one, so the toolbar's quick actions target it.
+    instance = mount(T3CodeSplitTreeHarness, {
+      target,
+      props: {
+        settings: settingsStore,
+        node: {
+          type: "split",
+          id: "split-1",
+          direction: "horizontal",
+          ratio: 0.5,
+          first: { type: "leaf", id: "leaf-a", sessionKey: "chat-a" },
+          second: { type: "leaf", id: "leaf-b", sessionKey: "chat-b" },
+        },
+        sessions,
+        initialSelected: "chat-b",
+        onSelect,
+      },
+    });
+    flushSync();
+  });
+
+  afterEach(() => {
+    if (instance) flushSync(() => unmount(instance as never));
+    instance = null;
+    target.remove();
+    delete (window as Window & { __BASE_PATH__?: string }).__BASE_PATH__;
+    resetSessionHostForTest();
+    resetT3CodeFrameForTest();
+  });
+
+  function slotOf(key: string): HTMLElement {
+    const slot = getSessionSlotElement(key);
+    expect(slot).not.toBeNull();
+    return slot!;
+  }
+
+  async function frameOver(key: string): Promise<HTMLIFrameElement> {
+    let frame: HTMLIFrameElement | null = null;
+    await vi.waitFor(() => {
+      frame = onlyFrame();
+      expect(getComputedStyle(frame).visibility).toBe("visible");
+      expectOver(frame, slotOf(key));
+    }, WAIT);
+    return frame!;
+  }
+
+  it("selects the chat whose placeholder is clicked", async () => {
+    // Both chats claim the frame as they attach; chat B, attached last, holds it.
+    const frame = await frameOver(keyB);
+
+    await page.elementLocator(slotOf(keyA).querySelector(".t3code-workspace")!).click();
+
+    expect(onSelect).toHaveBeenLastCalledWith("chat-a");
+    expect(await frameOver(keyA)).toBe(frame);
+  });
+
+  it("selects the chat whose frame takes the keyboard", async () => {
+    // Both chats claim the frame as they attach; chat B, attached last, holds it.
+    await frameOver(keyB);
+    // Chat A shows the frame while chat B is still the selected one.
+    claimT3CodeFrame(keyA);
+    flushSync();
+    const frame = await frameOver(keyA);
+    expect(onSelect).not.toHaveBeenCalled();
+
+    await page.elementLocator(frame).click();
+
+    await vi.waitFor(() => expect(document.activeElement).toBe(frame), WAIT);
+    await vi.waitFor(() => expect(onSelect).toHaveBeenLastCalledWith("chat-a"), WAIT);
   });
 });

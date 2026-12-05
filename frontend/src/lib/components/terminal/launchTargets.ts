@@ -6,6 +6,15 @@ function isVisibleLaunchTarget(target: LaunchTarget): boolean {
   return target.available || target.source !== "config";
 }
 
+/**
+ * Whether a workspace on another host can use this target. The T3 Code chat
+ * embeds this host's own T3 Code server, which cannot show a thread that runs
+ * elsewhere.
+ */
+export function launchTargetWorksOnRemoteHost(target: Pick<LaunchTarget, "kind">): boolean {
+  return target.kind !== "t3code";
+}
+
 function isAgentLaunchTarget(target: LaunchTarget): boolean {
   return target.kind === "agent" || target.kind === "acp" || target.kind === "t3code";
 }

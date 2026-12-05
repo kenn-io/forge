@@ -196,15 +196,17 @@
       const binary = draft.binary.trim();
       const args = parseArgs(draft.args);
       const label = (draft.label.trim() || builtin?.label || key);
-      // T3 Code always runs the host's own install, so it never carries a command.
+      // T3 Code runs the agent inside the host's own T3 Code server, so it
+      // never carries a command, environment, or Forge tools setting.
       const t3code = draft.protocol === "t3code";
       const command = t3code || binary === "" ? [] : [binary, ...args];
-      const env = envRecord(draft.env);
+      const env = t3code ? {} : envRecord(draft.env);
+      const disableForgeTools = !t3code && draft.disableForgeTools;
 
       if (draft.builtin && builtin) {
         const defaultProtocol = builtin.protocol ?? "terminal";
         const isDefault =
-          draft.protocol === defaultProtocol && !draft.disableForgeTools && enabled &&
+          draft.protocol === defaultProtocol && !disableForgeTools && enabled &&
           Object.keys(env).length === 0 &&
           label === builtin.label &&
           (t3code || (binary === builtin.binary && args.length === 0));
@@ -213,7 +215,7 @@
 
       agentsToSave.push({
         ...(draft.protocol === "acp" || draft.protocol === "t3code" ? { protocol: draft.protocol } : {}),
-        ...(draft.disableForgeTools ? { disable_forge_tools: true } : {}),
+        ...(disableForgeTools ? { disable_forge_tools: true } : {}),
         ...(Object.keys(env).length > 0 ? { env } : {}),
         key,
         label,
@@ -230,7 +232,7 @@
       draft.enabled && draft.protocol !== "t3code" && draft.binary.trim() === "" ? "binary" : null,
     ].filter((field) => field !== null);
     if (missing.length > 0) return `${agentName(draft)} needs a ${missing.join(" and a ")}.`;
-    const envError = envProblem(draft.env);
+    const envError = draft.protocol === "t3code" ? null : envProblem(draft.env);
     if (envError !== null) return `${agentName(draft)} ${envError}.`;
     return null;
   }
@@ -593,43 +595,43 @@
                   />
                 </label>
               </div>
+              <div class="env-group">
+                <span class="env-heading">Environment</span>
+                {#each draft.env as row, index (row.id)}
+                  <div class="env-row">
+                    <input
+                      type="text"
+                      bind:value={row.name}
+                      aria-label={`${agentName(draft)} environment variable ${index + 1} name`}
+                      disabled={saving}
+                      placeholder="NAME"
+                      spellcheck="false"
+                    />
+                    <input
+                      type="text"
+                      bind:value={row.value}
+                      aria-label={`${agentName(draft)} environment variable ${index + 1} value`}
+                      disabled={saving}
+                      placeholder="value"
+                      spellcheck="false"
+                    />
+                    <IconButton
+                      size="sm"
+                      title="Remove variable"
+                      ariaLabel={`Remove ${agentName(draft)} environment variable ${index + 1}`}
+                      disabled={saving}
+                      onclick={() => removeEnvRow(draft, row.id)}
+                    >
+                      <TrashIcon size="13" strokeWidth="2" aria-hidden="true" />
+                    </IconButton>
+                  </div>
+                {/each}
+                <button class="add-btn env-add" type="button" disabled={saving} onclick={() => addEnvRow(draft)}>
+                  <PlusIcon size="13" strokeWidth="2" aria-hidden="true" />
+                  <span>Add variable</span>
+                </button>
+              </div>
             {/if}
-            <div class="env-group">
-              <span class="env-heading">Environment</span>
-              {#each draft.env as row, index (row.id)}
-                <div class="env-row">
-                  <input
-                    type="text"
-                    bind:value={row.name}
-                    aria-label={`${agentName(draft)} environment variable ${index + 1} name`}
-                    disabled={saving}
-                    placeholder="NAME"
-                    spellcheck="false"
-                  />
-                  <input
-                    type="text"
-                    bind:value={row.value}
-                    aria-label={`${agentName(draft)} environment variable ${index + 1} value`}
-                    disabled={saving}
-                    placeholder="value"
-                    spellcheck="false"
-                  />
-                  <IconButton
-                    size="sm"
-                    title="Remove variable"
-                    ariaLabel={`Remove ${agentName(draft)} environment variable ${index + 1}`}
-                    disabled={saving}
-                    onclick={() => removeEnvRow(draft, row.id)}
-                  >
-                    <TrashIcon size="13" strokeWidth="2" aria-hidden="true" />
-                  </IconButton>
-                </div>
-              {/each}
-              <button class="add-btn env-add" type="button" disabled={saving} onclick={() => addEnvRow(draft)}>
-                <PlusIcon size="13" strokeWidth="2" aria-hidden="true" />
-                <span>Add variable</span>
-              </button>
-            </div>
             {#if draft.protocol === "acp"}
               <div class="acp-check">
                 <Button disabled={saving || testing || !draft.binary.trim()} onclick={() => testAgent(draft)}>

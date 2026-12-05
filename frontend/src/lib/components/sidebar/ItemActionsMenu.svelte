@@ -121,7 +121,9 @@
     const localReason = quickActionDisabledReason(action, launchTargets);
     const remoteReason = quickActionDisabledReason(action, launchTargets, true);
     const items = targets.filter((target) => (runsOnAnotherMachine(target) ? !remoteReason : !localReason));
-    return { items, reason: items.length === 0 ? localReason || remoteReason : "" };
+    if (items.length > 0) return { items, reason: "" };
+    const reason = targets.every(runsOnAnotherMachine) ? remoteReason || localReason : localReason || remoteReason;
+    return { items, reason };
   }
 
   // Choosing closes the menu, which drops the resolved default, so a choice

@@ -3797,10 +3797,10 @@ describe("WorkspaceListSidebar", () => {
   });
 
   describe("with a T3 Code quick action", () => {
-    function renderLocalAndRemote() {
+    function renderLocalAndRemote(t3code: { available: boolean; disabled_reason?: string } = { available: true }) {
       launchTargets = [
         ...helperTargets,
-        { key: "t3code", label: "T3 Code", kind: "t3code", source: "builtin", available: true },
+        { key: "t3code", label: "T3 Code", kind: "t3code", source: "builtin", ...t3code },
       ];
       quickActions = [{ label: "Chat", agent: "t3code", prompt: "Summarize this change" }];
       const [local] = sortFixtures();
@@ -3834,6 +3834,15 @@ describe("WorkspaceListSidebar", () => {
       const chat = screen.getByRole("menuitem", { name: /^Chat/ });
       expect(chat.getAttribute("aria-disabled")).toBe("true");
       expect(chat.textContent).toContain("T3 Code is not available on other machines");
+    });
+
+    it("gives the other-machine reason when this machine's T3 Code is also down", async () => {
+      renderLocalAndRemote({ available: false, disabled_reason: "T3 Code server is not running" });
+      await fireEvent.contextMenu((await screen.findByText("Remote workspace")).closest<HTMLElement>(".ws-row")!);
+      const chat = screen.getByRole("menuitem", { name: /^Chat/ });
+      expect(chat.getAttribute("aria-disabled")).toBe("true");
+      expect(chat.textContent).toContain("T3 Code is not available on other machines");
+      expect(chat.textContent).not.toContain("server is not running");
     });
 
     it("runs it on the rows of a mixed selection that are on this machine", async () => {

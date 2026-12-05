@@ -702,6 +702,40 @@ describe("AgentSettings", () => {
     await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledWith({ agents: [] }));
   });
 
+  it("drops environment and Forge tools settings from an agent switched to T3 Code", async () => {
+    const saved = { key: "review", label: "Review", protocol: "t3code" as const, command: [], enabled: true };
+    mockPersistSettings.mockResolvedValue({ agents: [saved] });
+    renderAgentSettings({
+      agents: [
+        {
+          key: "review",
+          label: "Review",
+          command: ["review-agent"],
+          enabled: true,
+          disable_forge_tools: true,
+          env: { MODE: "full" },
+        },
+      ],
+      onUpdate: vi.fn(),
+    });
+
+    await expandAgent("Review");
+    await fireEvent.click(screen.getByRole("button", { name: "Add variable" }));
+    await fireEvent.input(screen.getByLabelText("Review environment variable 2 name"), { target: { value: "1BAD" } });
+    await fireEvent.click(screen.getByTitle("Review experience"));
+    await fireEvent.click(screen.getByRole("option", { name: "T3 Code" }));
+
+    expect(screen.queryByLabelText("Review environment variable 1 name")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add variable" })).toBeNull();
+
+    const save = screen.getByRole("button", { name: "Save workspace agents" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(false);
+    await fireEvent.click(save);
+
+    await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledWith({ agents: [saved] }));
+    expect(mockTestACP).not.toHaveBeenCalled();
+  });
+
   it("keeps the T3 Code built-in saved as Terminal through an unrelated save", async () => {
     mockPersistSettings.mockResolvedValue({ agents: [] });
     renderAgentSettings({

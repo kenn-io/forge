@@ -1,6 +1,6 @@
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { DEFAULT_TERMINAL_SETTINGS } from "../../api/types.js";
 import {
   getSessionSlotElement,
@@ -396,6 +396,23 @@ describe("T3CodeFrameHost in a terminal split", () => {
 
     expect(onSelect).toHaveBeenLastCalledWith("chat-a");
     expect(await frameOver(keyA)).toBe(frame);
+  });
+
+  it("moves the chat to the pane without it from that pane's button", async () => {
+    const frame = await frameOver(keyB);
+    const showHere = (key: string) =>
+      page.elementLocator(slotOf(key)).getByRole("button", { name: "Show chat here" }).query();
+    expect(showHere(keyB)).toBeNull();
+    const button = showHere(keyA);
+    expect(button).not.toBeNull();
+
+    (button as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+
+    expect(await frameOver(keyA)).toBe(frame);
+    await vi.waitFor(() => expect(document.activeElement).toBe(frame), WAIT);
+    expect(onSelect).toHaveBeenLastCalledWith("chat-a");
+    await vi.waitFor(() => expect(showHere(keyB)).not.toBeNull(), WAIT);
   });
 
   it("selects the chat whose frame takes the keyboard", async () => {

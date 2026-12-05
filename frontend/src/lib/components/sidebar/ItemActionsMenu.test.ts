@@ -427,6 +427,26 @@ describe("ItemActionsMenu quick actions with a default machine", () => {
       expect(chat().getAttribute("aria-disabled")).toBe("true");
     });
 
+    it("gives the other-machine reason, not this machine's, when every item goes to another machine", async () => {
+      renderWithDefault(withoutWorkspace(pullOnGitHub), "remote", (settings) => {
+        settings.setLaunchTargets([
+          {
+            key: "t3code",
+            label: "T3 Code",
+            kind: "t3code",
+            source: "builtin",
+            available: false,
+            disabled_reason: "T3 Code server is not running",
+          },
+        ]);
+        settings.setQuickActions([{ label: "Chat", agent: "t3code", prompt: "Summarize this change" }]);
+      });
+      await waitFor(() => expect(getSnapshot).toHaveBeenCalled());
+      await waitFor(() => expect(chat().textContent).toContain("T3 Code is not available on other machines"));
+      expect(chat().textContent).not.toContain("server is not running");
+      expect(chat().getAttribute("aria-disabled")).toBe("true");
+    });
+
     it("runs it only on the selected items whose workspace is on this machine", async () => {
       createFleetWorkspace.mockReset();
       launchFleetWorkspaceAgentHandoff.mockReset();

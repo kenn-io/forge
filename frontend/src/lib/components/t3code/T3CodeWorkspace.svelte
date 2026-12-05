@@ -7,6 +7,7 @@
     focusT3CodeFrame,
     releaseT3CodeFrame,
     retryT3CodeFrame,
+    t3CodeFrameOwner,
     t3CodeFrameStatus,
   } from "../../stores/t3code-frame.svelte.ts";
 
@@ -40,6 +41,7 @@
   const hasThread = $derived(environmentId.trim() !== "" && threadId.trim() !== "");
   const usesFrame = $derived(!remote && hasThread);
   const status = $derived(t3CodeFrameStatus());
+  const ownsFrame = $derived(t3CodeFrameOwner() === hostKey);
 
   function claim(): void {
     if (usesFrame) claimT3CodeFrame(hostKey);
@@ -68,8 +70,7 @@
 </script>
 
 <!-- With two T3 Code panes on screen, the frame shows in the latest one; a
-     click on the other moves it there. Keyboard users get there through
-     focus(). -->
+     click on the other, or its button, moves it there. -->
 <div
   class={["t3code-workspace", disabled && "disabled", !active && "inactive"]}
   role="presentation"
@@ -93,6 +94,10 @@
     <div class="t3code-loading" role="status">
       <Spinner size={18} label="" />
       <span>Connecting to T3 Code…</span>
+    </div>
+  {:else if !ownsFrame}
+    <div class="t3code-empty">
+      <Button onclick={() => focus()}>Show chat here</Button>
     </div>
   {/if}
 </div>

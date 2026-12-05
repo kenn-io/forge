@@ -452,6 +452,74 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
     }),
   );
 
+  // What the form sends for the Rex socket, and what the server answers with.
+  for (const socket of [
+    { name: "an empty socket the server leaves out", sent: "", stored: undefined },
+    {
+      name: "a socket path the server returns as a URL",
+      sent: "/run/user/1000/my rex/server.sock",
+      stored: "unix:///run/user/1000/my%20rex/server.sock",
+    },
+  ]) {
+    it.effect(`confirms a terminal save with ${socket.name} after its response is lost`, () =>
+      Effect.gen(function* () {
+        const original = makeSettings();
+        const { rex_endpoint: _, ...terminal } = original.terminal;
+        const saved = {
+          ...original,
+          terminal: {
+            ...terminal,
+            backend: "rex" as const,
+            font_size: 14,
+            ...(socket.stored ? { rex_endpoint: socket.stored } : {}),
+          },
+        };
+        let committed = false;
+        vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+          const request = input instanceof Request ? input : new Request(input, init);
+          if (request.method === "PUT") {
+            committed = true;
+            return Promise.reject(new TypeError("response lost after commit"));
+          }
+          return Promise.resolve(Response.json(committed ? saved : original));
+        });
+        const workflow = yield* SettingsWorkflow;
+        const result = yield* workflow.persist(() => ({
+          terminal: { ...original.terminal, backend: "rex" as const, rex_endpoint: socket.sent, font_size: 14 },
+        }));
+        assert.strictEqual(result.terminal.font_size, 14);
+        assert.strictEqual(result.terminal.backend, "rex");
+      }),
+    );
+  }
+
+  it.effect("rejects terminal recovery when the host kept another Rex socket", () =>
+    Effect.gen(function* () {
+      const original = makeSettings();
+      const held = {
+        ...original,
+        terminal: {
+          ...original.terminal,
+          backend: "rex" as const,
+          rex_endpoint: "unix:///run/user/1000/rex/server.sock",
+        },
+      };
+      vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        return request.method === "PUT"
+          ? Promise.reject(new TypeError("response lost before commit"))
+          : Promise.resolve(Response.json(held));
+      });
+      const workflow = yield* SettingsWorkflow;
+      const failure = yield* Effect.flip(
+        workflow.persist(() => ({
+          terminal: { ...original.terminal, backend: "rex" as const, rex_endpoint: "/run/user/1000/other/server.sock" },
+        })),
+      );
+      assert.strictEqual(failure._tag, "TransientTransportError");
+    }),
+  );
+
   it.effect("serializes fleet updates behind shared settings writes", () =>
     Effect.gen(function* () {
       let releaseFirstResponse = () => {};

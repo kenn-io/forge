@@ -15,6 +15,7 @@ import (
 	"time"
 
 	shellquote "github.com/kballard/go-shellquote"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/agentactivity"
 	"go.kenn.io/forge/internal/db"
@@ -766,9 +767,36 @@ func TestAgentFinishedUnwatchedHonorsTermination(t *testing.T) {
 	handler := New(Deps{Runtime: runtime})
 	session := db.WorkspaceRuntimeSession{TmuxSession: "forge-agent", ConversationID: "conversation"}
 
-	require.True(t, handler.agentFinishedUnwatched(session))
+	require.True(t, handler.agentFinishedUnwatched(session, localruntime.ErrSessionNotFound))
 	session.ConversationEndReason = "other"
-	require.False(t, handler.agentFinishedUnwatched(session), "a handled termination is not a finish")
+	require.False(t, handler.agentFinishedUnwatched(session, localruntime.ErrSessionNotFound), "a handled termination is not a finish")
+}
+
+// Rex keeps the terminal of an agent that ended while Forge was down. A normal
+// exit there is a finished conversation; a signal or a handled termination is
+// a lost agent, which recovery resumes.
+func TestAgentFinishedUnwatchedReadsTheExitRexKept(t *testing.T) {
+	t.Parallel()
+	runtime := localruntime.NewManager(localruntime.Options{})
+	t.Cleanup(runtime.Shutdown)
+	handler := New(Deps{Runtime: runtime})
+	session := db.WorkspaceRuntimeSession{RexBlockID: "block:a", ConversationID: "conversation"}
+	ended := func(exit localruntime.AgentExit) error {
+		return &localruntime.AgentEndedError{SessionKey: "agent", Exit: exit}
+	}
+
+	assert.True(t, handler.agentFinishedUnwatched(session, ended(localruntime.AgentExit{Recorded: true, Status: 0})))
+	assert.True(t, handler.agentFinishedUnwatched(session, ended(localruntime.AgentExit{Recorded: true, Status: 1})),
+		"an agent that exits with an error still ended by itself")
+	assert.False(t, handler.agentFinishedUnwatched(session, ended(localruntime.AgentExit{Status: -1})),
+		"an agent a signal ended did not finish")
+	assert.False(t, handler.agentFinishedUnwatched(session, ended(localruntime.AgentExit{Recorded: true, Status: 143})),
+		"a launcher script reports its agent's SIGTERM as a normal exit with status 143")
+	assert.False(t, handler.agentFinishedUnwatched(session, localruntime.ErrSessionNotFound),
+		"a terminal that is gone without a status is a lost agent")
+	session.ConversationEndReason = "other"
+	assert.False(t, handler.agentFinishedUnwatched(session, ended(localruntime.AgentExit{Recorded: true, Status: 0})),
+		"a handled termination is not a finish")
 }
 
 const runtimeStartHelperArg = "record-runtime-start"

@@ -1265,6 +1265,12 @@ func (m *Manager) rollbackLaunchLocked(ctx context.Context, info SessionInfo) er
 	if info.TmuxSession == "" {
 		stopErr := m.Stop(ctx, info.WorkspaceID, info.Key)
 		if errors.Is(stopErr, ErrSessionNotFound) {
+			if info.RexBlockID != "" {
+				// The program already exited, and Rex may have kept its
+				// terminal for the exit. No row names this launch, so nothing
+				// needs that exit.
+				return CloseRexBlock(ctx, info.RexEndpoint, info.RexSessionID, info.RexBlockID)
+			}
 			return nil
 		}
 		return stopErr

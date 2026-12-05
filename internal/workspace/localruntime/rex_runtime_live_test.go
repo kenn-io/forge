@@ -2,6 +2,7 @@ package localruntime
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -168,11 +169,40 @@ done
 	case <-time.After(10 * time.Second):
 		require.Fail(t, "agent exit was not reported")
 	}
-	// Its terminal is gone, so the next daemon to restore it learns it ended.
+	// Rex keeps the agent's terminal for its exit status until the exit handler
+	// has forgotten the agent, so a daemon that restores it before then learns
+	// how it ended.
+	_, err = control.Terminal(ctx, info.RexBlockID)
+	require.NoError(t, err)
 	later := newManager()
 	t.Cleanup(later.Shutdown)
 	err = later.RestoreRuntimeSessions(ctx, []RestoredRuntimeSession{restored})
-	require.ErrorIs(t, err, ErrSessionNotFound)
+	ended, ok := errors.AsType[*AgentEndedError](err)
+	require.True(t, ok, "restore must report the kept exit, got %v", err)
+	assert.Equal(t, AgentExit{Recorded: true, Status: 7}, ended.Exit)
+	require.NoError(t, ended.Close(ctx))
+	_, err = control.Terminal(ctx, info.RexBlockID)
+	require.ErrorIs(t, err, rex.ErrTerminalNotFound)
+
+	// A launch that could not be recorded is rolled back, even when its agent
+	// already exited and Rex kept the terminal for that exit.
+	unrecorded, err := restarted.Launch(ctx, "ws-1", workDir, "agent")
+	require.NoError(t, err)
+	tab, err := restarted.AttachSession("ws-1", unrecorded.Key)
+	require.NoError(t, err)
+	defer tab.Close()
+	require.NoError(t, tab.Write([]byte("quit\r")))
+	select {
+	case exited := <-exits:
+		require.Equal(t, unrecorded.Key, exited.Key)
+	case <-time.After(10 * time.Second):
+		require.Fail(t, "agent exit was not reported")
+	}
+	_, err = control.Terminal(ctx, unrecorded.RexBlockID)
+	require.NoError(t, err)
+	require.NoError(t, restarted.RollbackLaunch(ctx, unrecorded))
+	_, err = control.Terminal(ctx, unrecorded.RexBlockID)
+	require.ErrorIs(t, err, rex.ErrTerminalNotFound)
 
 	// Stopping a session ends its program in Rex.
 	second, err := restarted.Launch(ctx, "ws-1", workDir, "agent")

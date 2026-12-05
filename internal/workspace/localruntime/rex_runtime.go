@@ -142,6 +142,9 @@ func (p *rexPTY) run(terminal rexTerminal) {
 	if err != nil {
 		return
 	}
+	// A terminal Rex kept for an agent's exit stays open here. The exit
+	// handler closes it once the agent's stored row is gone, so a failed
+	// delete or a crash still leaves the next start a record of the exit.
 	p.mu.Lock()
 	p.exitCode = exitCode
 	p.mu.Unlock()
@@ -265,6 +268,9 @@ func (m *Manager) startRexSession(
 		Label:     info.Label,
 		Cwd:       cwd,
 		Command:   handoff,
+		// An agent that finishes while Forge is down must not look lost, or
+		// the next start would resume its finished conversation.
+		KeepAfterExit: info.Kind == LaunchTargetAgent,
 	})
 	if err != nil {
 		cleanupHandoff()
@@ -288,9 +294,18 @@ func attachRestoredRexSession(ctx context.Context, info SessionInfo) (*session, 
 	if info.RexEndpoint == "" || info.RexSessionID == "" {
 		return nil, fmt.Errorf("%w: the workspace of %q has no Rex session", ErrSessionNotFound, info.Key)
 	}
-	running, err := RexBlockRunning(ctx, info.RexEndpoint, info.RexSessionID, info.RexBlockID)
+	running, exit, err := rexBlockProgram(ctx, info.RexEndpoint, info.RexSessionID, info.RexBlockID)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %q: %w", ErrSessionUnavailable, info.Key, err)
+	}
+	if exit != nil {
+		// Rex kept the terminal only to report this exit. It stays until the
+		// caller has acted on the exit, so a failed cleanup still shows the
+		// next start how the agent ended.
+		return nil, &AgentEndedError{
+			SessionKey: info.Key, Exit: *exit,
+			rexEndpoint: info.RexEndpoint, rexSessionID: info.RexSessionID, rexBlockID: info.RexBlockID,
+		}
 	}
 	if !running {
 		return nil, fmt.Errorf("%w: Rex terminal for %q has ended", ErrSessionNotFound, info.Key)

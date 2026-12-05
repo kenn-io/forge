@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -23,6 +24,7 @@ import (
 	"go.kenn.io/forge/internal/agentactivity"
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/federationauth"
 	"go.kenn.io/forge/internal/t3code"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
@@ -374,6 +376,10 @@ func TestT3CodeWorkspaceSessionLifecycleAndHookRouting(t *testing.T) {
 	reports := f.activity.LiveReportsForWorkspace(f.worktree, []string{launched.Key})
 	require.Len(reports, 1)
 	assert.Equal(launched.Key, reports[0].RuntimeSessionKey)
+	// A Forge chat agent cannot list or resume the conversation T3 Code runs.
+	chats, err := f.handler.heldWorkspaceChats(ctx, f.wsID, f.worktree)
+	require.NoError(err)
+	assert.Equal("T3 Code", chats.External["claude-sub-1"])
 
 	// 4. Stopping the session stops and settles the thread, and its later
 	// hooks are never adopted as a new workspace.
@@ -852,6 +858,21 @@ func TestT3CodeStopUnlinksTheThreadWhenTheRequestIsCanceled(t *testing.T) {
 	unlinked, err := f.database.IsT3CodeThreadUnlinked(t.Context(), session.T3CodeThreadID)
 	require.NoError(t, err)
 	assert.True(t, unlinked)
+}
+
+// Another fleet member cannot start a T3 Code thread here, because its
+// browser cannot show this host's T3 Code chat.
+func TestT3CodeLaunchFromAFleetPeerIsRefused(t *testing.T) {
+	t.Parallel()
+	f := newT3Fixture(t)
+	ctx := federationauth.WithPrincipal(t.Context(), federationauth.Principal{NodeID: "peer-node"})
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/workspaces/"+f.wsID+"/runtime/sessions",
+		strings.NewReader(`{"target_key":"t3code"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	f.mux.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	assert.Empty(t, f.calls("orchestration.launchThread"))
 }
 
 func TestT3CodeLaunchRejectsAnACPSessionToResume(t *testing.T) {

@@ -13,6 +13,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/federationauth"
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/t3code"
 	"go.kenn.io/forge/internal/workspace/localruntime"
@@ -39,6 +40,12 @@ func (s *Handler) launchT3CodeWorkspaceSession(
 ) (localruntime.SessionInfo, error) {
 	if s.t3Code == nil {
 		return localruntime.SessionInfo{}, httpapi.ServiceUnavailable("T3 Code integration is not configured")
+	}
+	// The chat embeds this host's T3 Code server, which only a browser on
+	// this host's Forge can show, so another fleet member cannot start one.
+	if _, peer := federationauth.PrincipalFromContext(ctx); peer {
+		return localruntime.SessionInfo{}, httpapi.Conflict(httpapi.CodeConflict,
+			"T3 Code is not available on other machines; start it from this host's Forge", nil)
 	}
 	key := strings.Join([]string{summary.ID, target.Key, displayRegion, initialMessage}, "\x00")
 	launch := s.t3Launches.DoChan(key, func() (any, error) {

@@ -41,7 +41,7 @@ describe("ProviderReadinessStep", () => {
     });
     const row = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
     expect(within(row).getByRole("button", { name: "Continue with GitHub" })).toBeTruthy();
-    expect(within(row).queryByRole("button", { name: /^(Connect|Add host)$/ })).toBeNull();
+    expect(within(row).queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
   });
   it("links a spoke to its hub instead of offering Connect", async () => {
     vi.mocked(listAccounts).mockResolvedValueOnce({

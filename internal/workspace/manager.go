@@ -2464,6 +2464,10 @@ func (m *Manager) workspaceSetupGitDir(
 		if err != nil {
 			return workspaceGitDir{}, err
 		}
+		ws.ProjectStartRef, err = projectWorkspaceStartRef(ctx, project)
+		if err != nil {
+			return workspaceGitDir{}, err
+		}
 		return workspaceGitDir{path: project.LocalPath, localBase: true}, nil
 	}
 	repo, err := m.workspaceRepositoryRef(ctx, ws)
@@ -3495,6 +3499,29 @@ func (m *Manager) addPreferredWorktree(
 	// an empty managed branch so rollback, retry, and delete cleanup remove only
 	// the worktree and never delete the user's pre-existing local branch.
 	return "", nil
+}
+
+func projectWorkspaceStartRef(ctx context.Context, project *db.Project) (string, error) {
+	branch := strings.TrimSpace(project.DefaultBranch)
+	if branch == "" {
+		return "HEAD", nil
+	}
+	candidates := []string{"refs/heads/" + branch, "refs/remotes/origin/" + branch}
+	if strings.HasPrefix(branch, "refs/heads/") || strings.HasPrefix(branch, "refs/remotes/") {
+		candidates = []string{branch}
+	} else if strings.HasPrefix(branch, "origin/") {
+		candidates = append(candidates, "refs/remotes/"+branch)
+	}
+	for _, ref := range candidates {
+		_, exists, err := gitRefSHA(ctx, project.LocalPath, ref)
+		if err != nil {
+			return "", fmt.Errorf("inspect project default branch: %w", err)
+		}
+		if exists {
+			return ref, nil
+		}
+	}
+	return "", fmt.Errorf("project default branch %q not found", branch)
 }
 
 func workspaceStartRef(ws *Workspace, remote string) string {

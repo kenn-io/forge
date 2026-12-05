@@ -73698,6 +73698,7 @@ type RawWorkspace struct {
 	MrReviewDecision       *string            `json:"mrReviewDecision,omitempty"`
 	MrState                *string            `json:"mrState,omitempty"`
 	MrTitle                *string            `json:"mrTitle,omitempty"`
+	ProjectID              *string            `json:"projectID,omitempty"`
 	RepoPrivate            *bool              `json:"repoPrivate,omitempty"`
 	Repository             RepositoryIdentity `json:"repository"`
 	SessionBackend         *string            `json:"sessionBackend,omitempty"`
@@ -75803,6 +75804,7 @@ type WorkspaceSummary struct {
 	MrState                *string                    `json:"mr_state,omitempty"`
 	MrTitle                *string                    `json:"mr_title,omitempty"`
 	PlatformHost           string                     `json:"platform_host"`
+	ProjectID              *string                    `json:"project_id,omitempty"`
 	Repo                   WorkspaceRepositorySummary `json:"repo"`
 	RepoName               string                     `json:"repo_name"`
 	RepoOwner              string                     `json:"repo_owner"`

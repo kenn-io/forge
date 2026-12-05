@@ -194,3 +194,14 @@ func TestWorkspaceLaunchSpecRoundTripsCanonicalUTCTimestamps(t *testing.T) {
 	require.NoError(err)
 	assert.Equal(spec.Repository.Key, got.Repository.Key)
 }
+
+func TestGetWorkspaceByLaunchSpecIdentity(t *testing.T) {
+	require := require.New(t)
+	database := openTestDB(t)
+	workspace, spec := workspaceLaunchFixture(t, database, "ws-launch-lookup")
+	require.NoError(database.CreateWorkspaceWithLaunchSpec(t.Context(), workspace, spec))
+	got, err := database.GetWorkspaceByLaunchSpecIdentity(t.Context(), spec.Repository, spec.ItemType, spec.ItemKey)
+	require.NoError(err)
+	require.NotNil(got)
+	require.Equal(workspace.ID, got.ID)
+}

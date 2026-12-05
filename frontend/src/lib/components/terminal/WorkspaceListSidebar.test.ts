@@ -1613,6 +1613,22 @@ describe("WorkspaceListSidebar", () => {
     expect(container.querySelectorAll(".ws-row")).toHaveLength(6);
   });
 
+  it("keeps local projects with the same name in separate groups", async () => {
+    const base = { provider: "", platformHost: "", owner: "", name: "example", number: 0, itemType: "adhoc" as const };
+    mockGet.mockResolvedValue({
+      data: {
+        workspaces: [
+          { ...workspaceFixture({ ...base, id: "first", branch: "first" }), project_id: "project-first" },
+          { ...workspaceFixture({ ...base, id: "second", branch: "second" }), project_id: "project-second" },
+        ],
+      },
+    });
+    const { container } = render(WorkspaceListSidebar, { props: { selectedId: "first" } });
+    await screen.findAllByText("first");
+    expect(container.querySelectorAll(".sidebar-group-header")).toHaveLength(2);
+    expect(screen.getAllByText("example")).toHaveLength(2);
+  });
+
   it("sorts flat by creation time and drops group headers", async () => {
     mockGet.mockResolvedValue({
       data: { workspaces: sortFixtures() },

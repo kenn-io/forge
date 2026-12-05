@@ -41,6 +41,7 @@ export interface WorkspaceSummary {
   mr_state?: string;
   mr_title?: string;
   platform_host: string;
+  project_id?: string;
   repo: WorkspaceRepositorySummary;
   repo_name: string;
   repo_owner: string;

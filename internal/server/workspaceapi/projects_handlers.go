@@ -583,6 +583,13 @@ func (s *Handler) deleteProject(
 		}
 		return nil, httpapi.Internal("list project worktrees: " + err.Error())
 	}
+	hasWorkspaces, err := s.db.ProjectHasWorkspaces(ctx, input.ProjectID)
+	if err != nil {
+		return nil, httpapi.Internal("check project workspaces: " + err.Error())
+	}
+	if hasWorkspaces {
+		return nil, httpapi.Conflict(httpapi.CodeConflict, "project has managed workspaces", nil)
+	}
 	for _, worktree := range worktrees {
 		release, err := s.stopWorktreeRuntimeState(ctx, worktree.ID)
 		defer release()

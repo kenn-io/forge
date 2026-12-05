@@ -184,6 +184,26 @@ done
 	_, err = control.Terminal(ctx, info.RexBlockID)
 	require.ErrorIs(t, err, rex.ErrTerminalNotFound)
 
+	// A launch that could not be recorded is rolled back, even when its agent
+	// already exited and Rex kept the terminal for that exit.
+	unrecorded, err := restarted.Launch(ctx, "ws-1", workDir, "agent")
+	require.NoError(t, err)
+	tab, err := restarted.AttachSession("ws-1", unrecorded.Key)
+	require.NoError(t, err)
+	defer tab.Close()
+	require.NoError(t, tab.Write([]byte("quit\r")))
+	select {
+	case exited := <-exits:
+		require.Equal(t, unrecorded.Key, exited.Key)
+	case <-time.After(10 * time.Second):
+		require.Fail(t, "agent exit was not reported")
+	}
+	_, err = control.Terminal(ctx, unrecorded.RexBlockID)
+	require.NoError(t, err)
+	require.NoError(t, restarted.RollbackLaunch(ctx, unrecorded))
+	_, err = control.Terminal(ctx, unrecorded.RexBlockID)
+	require.ErrorIs(t, err, rex.ErrTerminalNotFound)
+
 	// Stopping a session ends its program in Rex.
 	second, err := restarted.Launch(ctx, "ws-1", workDir, "agent")
 	require.NoError(t, err)

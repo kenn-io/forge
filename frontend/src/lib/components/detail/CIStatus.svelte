@@ -13,10 +13,11 @@
   import HelpCircleIcon from "@lucide/svelte/icons/circle-help";
   import type { CICheck } from "../../api/types.js";
   import { Chip, overlayScrollbars } from "@kenn-io/kit-ui";
-  import CITokenCluster, { composeAriaLabel } from "../shared/CITokenCluster.svelte";
+  import CITokenCluster from "../shared/CITokenCluster.svelte";
   import {
     parseCIChecks,
     bucketCIChecks,
+    composeAriaLabel,
     safeDiagnosticText,
     type CIBucket,
   } from "../../utils/ci-buckets.js";

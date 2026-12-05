@@ -75,6 +75,7 @@
     shouldDeferMergeForCI,
     type MergeActionState,
     type MergeDialogContent,
+    type MergeWarningEntry,
   } from "./merge-policy.js";
   import { AdaptiveActionGrid, FitStages, copyToClipboard, formatRelativeTime } from "@kenn-io/kit-ui";
   import EventTimeline from "./EventTimeline.svelte";
@@ -149,7 +150,7 @@
   import { hasProviderReviews } from "../roborev/pr-review-timeline.js";
   import { createPRRoborevTimeline } from "../../stores/roborev/pr-timeline.svelte.js";
   import StackStatus from "./StackStatus.svelte";
-  import MergeWarningsChip, { type MergeWarningEntry } from "./MergeWarningsChip.svelte";
+  import MergeWarningsChip from "./MergeWarningsChip.svelte";
   import { providerDisplayLabel } from "../../api/provider-labels.js";
   import DiffSummaryChip from "./DiffSummaryChip.svelte";
   import PRSizeSparkline from "../shared/PRSizeSparkline.svelte";
@@ -627,10 +628,11 @@
   // A restored snapshot stays readable, but cannot authorize actions until revalidated.
   const stalePR = $derived(detailMismatch || detailStore.isDetailFromCache());
   // URLs may omit the repository ID; the matching detail supplies its verified identity.
-  const mutationRef = $derived({
-    ...routeRef,
-    repositoryKey: repositoryKey ?? (detailMismatch ? undefined : repositoryKeyFromWire(detailStore.getDetail()?.repo)),
-  });
+  // Derive the key separately so refreshing the same PR keeps its mutation ref stable.
+  const mutationRepositoryKey = $derived(
+    repositoryKey ?? (detailMismatch ? undefined : repositoryKeyFromWire(detailStore.getDetail()?.repo)),
+  );
+  const mutationRef = $derived({ ...routeRef, repositoryKey: mutationRepositoryKey });
 
   // Same comparison shape as PRListView's detailMatchesSelected, but
   // against the inline workspace identity rather than a route ref: the

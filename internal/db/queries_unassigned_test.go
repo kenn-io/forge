@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 func TestUnassignedFiltersPullsIssuesAndActivityBeforeLimit(t *testing.T) {
@@ -115,7 +117,7 @@ func TestUnassignedFiltersPullsIssuesAndActivityBeforeLimit(t *testing.T) {
 	assert.Equal(4, newestAssigned[0].ItemNumber, "the filter applies before the limit")
 }
 
-func TestListUnassignedWorkspaceSubjectKeysSupportsLargeSetsAndHidesRemovedItems(t *testing.T) {
+func TestListUnassignedWorkspaceSubjectKeysUsesSingleBindVariableAndHidesRemovedItems(t *testing.T) {
 	t.Parallel()
 
 	require := require.New(t)
@@ -140,15 +142,24 @@ func TestListUnassignedWorkspaceSubjectKeysSupportsLargeSetsAndHidesRemovedItems
 	)
 	require.NoError(err)
 
-	candidates := make([]WorkspaceSubjectKey, 0, 11_001)
-	for i := range 11_000 {
-		candidates = append(candidates, WorkspaceSubjectKey{
-			RepoID: repoID, ItemType: WorkspaceItemTypePullRequest, ItemNumber: i + 1,
-		})
+	// Cap the single pooled read connection to one SQL bind variable so any
+	// rewrite from json_each(?) to per-row placeholders fails immediately.
+	d.ReadDB().SetMaxOpenConns(1)
+	d.ReadDB().SetMaxIdleConns(1)
+	conn, err := d.ReadDB().Conn(ctx)
+	require.NoError(err)
+	_, err = sqlite.Limit(conn, sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 1)
+	require.NoError(err)
+	require.NoError(conn.Close())
+
+	var first, second int
+	require.Error(d.ReadDB().QueryRowContext(ctx, `SELECT ?, ?`, 1, 2).Scan(&first, &second))
+
+	candidates := []WorkspaceSubjectKey{
+		{RepoID: repoID, ItemType: WorkspaceItemTypePullRequest, ItemNumber: 1},
+		{RepoID: repoID, ItemType: WorkspaceItemTypeIssue, ItemNumber: 2},
+		{RepoID: repoID, ItemType: WorkspaceItemTypePullRequest, ItemNumber: 3},
 	}
-	candidates = append(candidates, WorkspaceSubjectKey{
-		RepoID: repoID, ItemType: WorkspaceItemTypeIssue, ItemNumber: 2,
-	})
 
 	got, err := d.ListUnassignedWorkspaceSubjectKeys(ctx, candidates)
 	require.NoError(err)

@@ -1,6 +1,12 @@
 import type { StackContextResponse } from "../../api/generated/models/stackContextResponse.js";
 import { nativeStackMembersBelow } from "./stack-merge.js";
 
+/** One reason a pull request cannot merge yet, as the merge warnings chip lists it. */
+export type MergeWarningEntry = {
+  kind: "conflict" | "blocked" | "behind" | "required-checks" | "server";
+  text: string;
+};
+
 export function ciChecksHavePending(checksJSON: string): boolean {
   if (!checksJSON) return false;
   try {

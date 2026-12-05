@@ -15,8 +15,9 @@ vi.mock("./DiffView.svelte", async () => ({
 }));
 
 import DiffFilesLayout from "./DiffFilesLayoutRuntimeHarness.svelte";
+import { providerCapabilities, repoOperations } from "../../testing/api-fixtures.js";
 
-const capabilities: ProviderCapabilities = {
+const capabilities: ProviderCapabilities = providerCapabilities({
   read_repositories: true,
   read_merge_requests: true,
   read_issues: true,
@@ -44,7 +45,7 @@ const capabilities: ProviderCapabilities = {
   read_review_threads: true,
   native_multiline_ranges: false,
   supported_review_actions: ["COMMENT"],
-};
+});
 
 function operation(available: boolean, reason = "") {
   return {
@@ -54,7 +55,7 @@ function operation(available: boolean, reason = "") {
 }
 
 function operations(overrides: Partial<RepoOperations>): RepoOperations {
-  return {
+  return repoOperations({
     merge_pr: operation(false),
     close_pr: operation(true),
     reopen_pr: operation(true),
@@ -76,7 +77,7 @@ function operations(overrides: Partial<RepoOperations>): RepoOperations {
     resolve_review_thread: operation(true),
     apply_review_suggestion: operation(true),
     ...overrides,
-  };
+  });
 }
 
 function renderLayout(

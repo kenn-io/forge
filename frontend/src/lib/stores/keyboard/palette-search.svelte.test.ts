@@ -143,6 +143,18 @@ describe("groupResults", () => {
     expect(out.issues.map((i) => i.Number)).toEqual([11]);
   });
 
+  it("matches pull titles with Unicode case folding", () => {
+    const input = {
+      commands: [],
+      pulls: [pull(1, "Straße repair"), pull(2, "ΟΔΟΣΑ repair")],
+      issues: [],
+    };
+    const street = groupResults({ ...input, parsed: { scope: "all", query: "strasse" } });
+    expect(street.pulls.map((p) => p.Number)).toEqual([1]);
+    const greek = groupResults({ ...input, parsed: { scope: "pr", query: "ΟΔΟΣ" } });
+    expect(greek.pulls.map((p) => p.Number)).toEqual([2]);
+  });
+
   it("scope=reserved returns three empty arrays regardless of inputs", () => {
     const out = groupResults({
       commands,

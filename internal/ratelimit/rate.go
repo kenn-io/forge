@@ -52,6 +52,7 @@ type RateTracker struct {
 	onWindowReset func()
 	localBackoff  *backoff.ExponentialBackOff
 	localRetryAt  time.Time
+	pausedUntil   time.Time
 
 	// dirty marks state the database has not seen yet. flushMu orders writes
 	// so an older snapshot never lands after a newer one.
@@ -244,26 +245,32 @@ func (rt *RateTracker) advanceLocalCooldown(now time.Time) {
 // quota exhaustion uses a bounded 1/2/4/5-minute cooldown; known quota without a
 // reset retains its existing 60-second retry policy.
 func (rt *RateTracker) ShouldBackoff() (bool, time.Duration) {
+	backoff, wait, _ := rt.BackoffWithProviderReset()
+	return backoff, wait
+}
+
+// BackoffWithProviderReset also reports whether the wait has a provider reset.
+func (rt *RateTracker) BackoffWithProviderReset() (bool, time.Duration, bool) {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	if !rt.localRetryAt.IsZero() {
 		wait := time.Until(rt.localRetryAt)
 		if wait <= 0 {
-			return false, 0
+			return false, 0, false
 		}
-		return true, wait
+		return true, wait, false
 	}
 	if rt.remaining != 0 {
-		return false, 0
+		return false, 0, false
 	}
 	if rt.resetAt == nil {
-		return true, 60 * time.Second
+		return true, 60 * time.Second, false
 	}
 	wait := time.Until(*rt.resetAt)
 	if wait <= 0 {
-		return false, 0
+		return false, 0, false
 	}
-	return true, wait
+	return true, wait, true
 }
 
 // ThrottleFactor returns a multiplier (1, 2, 4, or 8) based on
@@ -356,6 +363,25 @@ func (rt *RateTracker) RetryAt() *time.Time {
 		return nil
 	}
 	return new(*rt.resetAt)
+}
+
+// Pause holds background work until the latest observed deadline, in memory only.
+func (rt *RateTracker) Pause(until time.Time) {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	if until.After(rt.pausedUntil) {
+		rt.pausedUntil = until
+	}
+}
+
+// PausedUntil returns the active in-memory pause deadline.
+func (rt *RateTracker) PausedUntil() time.Time {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	if time.Now().Before(rt.pausedUntil) {
+		return rt.pausedUntil
+	}
+	return time.Time{}
 }
 
 // SetResetAtForTesting overrides the reset time for tests that need to exercise

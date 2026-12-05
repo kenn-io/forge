@@ -266,7 +266,9 @@ func (r *Registry) currentUpstreamPushTarget(ctx context.Context, root, branch s
 }
 
 func (r *Registry) readPorcelain(ctx context.Context, root string) ([]PorcelainRecord, error) {
+	// --no-optional-locks: see runGitStatus.
 	out, err := r.runGit(ctx, root, nil,
+		"--no-optional-locks",
 		"-c", "color.status=false",
 		"status", "--porcelain=v1", "-z",
 		"--untracked-files=all",

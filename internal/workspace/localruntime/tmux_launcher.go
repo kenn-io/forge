@@ -439,6 +439,14 @@ func NewTmuxPaneHandoff(
 }
 
 func paneHandoffCommand(dir string, pane tmuxPaneEnvironment) (string, func(), error) {
+	argv, cleanup, err := paneHandoffArgv(dir, pane)
+	if err != nil {
+		return "", nil, err
+	}
+	return shellCommand(argv), cleanup, nil
+}
+
+func paneHandoffArgv(dir string, pane tmuxPaneEnvironment) ([]string, func(), error) {
 	if dir == "" {
 		dir = os.Getenv("KENN_FORGE_TMUX_ENV_DIR")
 	}
@@ -446,11 +454,11 @@ func paneHandoffCommand(dir string, pane tmuxPaneEnvironment) (string, func(), e
 		dir = filepath.Join(config.DefaultDataDir(), "tmux-env")
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", nil, fmt.Errorf("create tmux handoff directory: %w", err)
+		return nil, nil, fmt.Errorf("create tmux handoff directory: %w", err)
 	}
 	path, err := writeTmuxPaneEnvironment(dir, pane.commandEnv, pane.keys)
 	if err != nil {
-		return "", nil, fmt.Errorf("write tmux pane environment: %w", err)
+		return nil, nil, fmt.Errorf("write tmux pane environment: %w", err)
 	}
 	// tmux parses shell-command with its default shell, which may not be
 	// POSIX-compatible. Keep the POSIX handoff in a script run by /bin/sh.
@@ -459,13 +467,13 @@ func paneHandoffCommand(dir string, pane tmuxPaneEnvironment) (string, func(), e
 	)
 	if err != nil {
 		_ = os.Remove(path)
-		return "", nil, fmt.Errorf("write tmux pane script: %w", err)
+		return nil, nil, fmt.Errorf("write tmux pane script: %w", err)
 	}
 	cleanup := func() {
 		_ = os.Remove(path)
 		_ = os.Remove(scriptPath)
 	}
-	return shellCommand([]string{"/bin/sh", scriptPath}), cleanup, nil
+	return []string{"/bin/sh", scriptPath}, cleanup, nil
 }
 
 func writeTmuxPaneScript(

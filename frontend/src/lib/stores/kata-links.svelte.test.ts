@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import type { KataEffectiveLink, KataEffectiveLinksResponse } from "../api/generated/models/index.js";
+import type {
+  KataEffectiveLink,
+  KataEffectiveLinksResponse,
+  KataIssueDetailResponse,
+} from "../api/generated/models/index.js";
 import type { GeneratedClient } from "../api/generated-api.js";
 import { GeneratedProblemResponse } from "../api/runtime.js";
 import { makeGeneratedClient } from "../testing/generated-client.js";
@@ -35,7 +39,7 @@ function envelope(links: EffectiveLinks["links"]): EffectiveLinks {
   return { state: "complete", diagnostics: [], links };
 }
 
-function detail(uid: string) {
+function detail(uid: string): KataIssueDetailResponse {
   return {
     api_schema_version: "0.10.0",
     daemon_health: "ok",
@@ -51,8 +55,23 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function clientWith(get: ReturnType<typeof vi.fn>): GeneratedClient {
-  const data = async (path: string, options: Record<string, unknown>) => {
+type KataRead = {
+  data?: EffectiveLinks | KataIssueDetailResponse;
+  error?: { title?: string; detail?: string };
+  response?: Response;
+};
+type KataGet = (path: string, options: Record<string, unknown>) => Promise<KataRead>;
+
+const isLinks = (data: KataRead["data"]): data is EffectiveLinks => data !== undefined && "links" in data;
+const isIssueDetail = (data: KataRead["data"]): data is KataIssueDetailResponse =>
+  data !== undefined && "detail" in data;
+
+function clientWith(get: KataGet): GeneratedClient {
+  const read = async <T extends NonNullable<KataRead["data"]>>(
+    path: string,
+    options: Record<string, unknown>,
+    accepts: (data: KataRead["data"]) => data is T,
+  ): Promise<T> => {
     const result = await get(path, options);
     if (result.error !== undefined) {
       const status = result.response?.status ?? 500;
@@ -61,39 +80,52 @@ function clientWith(get: ReturnType<typeof vi.fn>): GeneratedClient {
           type: "about:blank",
           title: result.error.title ?? "Request failed",
           status,
-          detail: result.error.detail,
+          ...(result.error.detail === undefined ? {} : { detail: result.error.detail }),
           code: "internalError",
         },
         result.response ?? new Response(null, { status }),
       );
     }
+    if (!accepts(result.data)) throw new Error(`mocked ${path} returned an unexpected body`);
     return result.data;
   };
   return makeGeneratedClient({
     KataService: {
       listWorkspaceKataLinks: (params, options) =>
-        data("/workspaces/{id}/kata-links", {
-          params: { path: { id: params.id } },
-          ...(options?.signal === undefined ? {} : { signal: options.signal }),
-        }),
-      listIssueKataLinksOnHost: (params, options) =>
-        data("/host/{platform_host}/issues/{provider}/{owner}/{name}/{number}/kata-links", {
-          params: {
-            path: {
-              platform_host: params.platformHost,
-              provider: params.provider,
-              owner: params.owner,
-              name: params.name,
-              number: params.number,
-            },
+        read(
+          "/workspaces/{id}/kata-links",
+          {
+            params: { path: { id: params.id } },
+            ...(options?.signal === undefined ? {} : { signal: options.signal }),
           },
-          ...(options?.signal === undefined ? {} : { signal: options.signal }),
-        }),
+          isLinks,
+        ),
+      listIssueKataLinksOnHost: (params, options) =>
+        read(
+          "/host/{platform_host}/issues/{provider}/{owner}/{name}/{number}/kata-links",
+          {
+            params: {
+              path: {
+                platform_host: params.platformHost,
+                provider: params.provider,
+                owner: params.owner,
+                name: params.name,
+                number: params.number,
+              },
+            },
+            ...(options?.signal === undefined ? {} : { signal: options.signal }),
+          },
+          isLinks,
+        ),
       getKataIssueDetail: (params, options) =>
-        data("/kata/daemons/{daemon_id}/issues/{issue_uid}", {
-          params: { path: { daemon_id: params.daemonId, issue_uid: params.issueUid } },
-          ...(options?.signal === undefined ? {} : { signal: options.signal }),
-        }),
+        read(
+          "/kata/daemons/{daemon_id}/issues/{issue_uid}",
+          {
+            params: { path: { daemon_id: params.daemonId, issue_uid: params.issueUid } },
+            ...(options?.signal === undefined ? {} : { signal: options.signal }),
+          },
+          isIssueDetail,
+        ),
     },
   });
 }
@@ -106,7 +138,7 @@ describe("createKataLinksStore", () => {
 
   it("loads the subject links and selected detail", async () => {
     const get = vi
-      .fn()
+      .fn<KataGet>()
       .mockResolvedValueOnce({ data: envelope([link("one")]) })
       .mockResolvedValueOnce({ data: detail("one") });
     const store = createKataLinksStore({ client: clientWith(get), subject: workspaceSubject });
@@ -127,9 +159,9 @@ describe("createKataLinksStore", () => {
   });
 
   it("resets on a subject change and rejects responses from the prior subject", async () => {
-    const oldLoad = deferred<{ data: EffectiveLinks }>();
+    const oldLoad = deferred<KataRead>();
     const get = vi
-      .fn()
+      .fn<KataGet>()
       .mockReturnValueOnce(oldLoad.promise)
       .mockResolvedValueOnce({ data: envelope([link("new")]) })
       .mockResolvedValueOnce({ data: detail("new") });
@@ -164,7 +196,7 @@ describe("createKataLinksStore", () => {
 
   it("preserves selection when refreshed links still contain it", async () => {
     const get = vi
-      .fn()
+      .fn<KataGet>()
       .mockResolvedValueOnce({ data: envelope([link("one"), link("two")]) })
       .mockResolvedValueOnce({ data: detail("one") })
       .mockResolvedValueOnce({ data: detail("two") })
@@ -181,9 +213,9 @@ describe("createKataLinksStore", () => {
   });
 
   it("clears prior detail before fetching a replacement selected by association refresh", async () => {
-    const replacementDetail = deferred<{ data: ReturnType<typeof detail> }>();
+    const replacementDetail = deferred<KataRead>();
     const get = vi
-      .fn()
+      .fn<KataGet>()
       .mockResolvedValueOnce({ data: envelope([link("one")]) })
       .mockResolvedValueOnce({ data: detail("one") })
       .mockResolvedValueOnce({ data: envelope([link("two")]) })
@@ -201,9 +233,9 @@ describe("createKataLinksStore", () => {
   });
 
   it("fences a stale detail response after a newer selection", async () => {
-    const oldDetail = deferred<{ data: ReturnType<typeof detail> }>();
+    const oldDetail = deferred<KataRead>();
     const get = vi
-      .fn()
+      .fn<KataGet>()
       .mockResolvedValueOnce({ data: envelope([link("one"), link("two")]) })
       .mockReturnValueOnce(oldDetail.promise)
       .mockResolvedValueOnce({ data: detail("two") });
@@ -221,7 +253,7 @@ describe("createKataLinksStore", () => {
 
   it("manual refresh reloads associations and selected detail", async () => {
     const get = vi
-      .fn()
+      .fn<KataGet>()
       .mockResolvedValueOnce({ data: envelope([link("one")]) })
       .mockResolvedValueOnce({ data: detail("one") })
       .mockResolvedValueOnce({ data: envelope([link("one")]) })
@@ -236,7 +268,7 @@ describe("createKataLinksStore", () => {
 
   it("refreshes stale associations on activation and focus but not before 15 seconds", async () => {
     vi.useFakeTimers();
-    const get = vi.fn().mockImplementation((path: string) =>
+    const get = vi.fn<KataGet>().mockImplementation((path: string) =>
       Promise.resolve({
         data: path.includes("/issues/{issue_uid}") ? detail("one") : envelope([link("one")]),
       }),
@@ -272,7 +304,7 @@ describe("createKataLinksStore", () => {
 
   it.each(["focus", "activation"] as const)("retries an initial association failure after %s", async (trigger) => {
     const get = vi
-      .fn()
+      .fn<KataGet>()
       .mockResolvedValueOnce({ error: { detail: "daemon unavailable" } })
       .mockResolvedValueOnce({ data: envelope([link("one")]) })
       .mockResolvedValueOnce({ data: detail("one") });
@@ -293,7 +325,7 @@ describe("createKataLinksStore", () => {
 
   it("polls only selected detail every 30 seconds while active and visible", async () => {
     vi.useFakeTimers();
-    const get = vi.fn().mockImplementation((path: string) =>
+    const get = vi.fn<KataGet>().mockImplementation((path: string) =>
       Promise.resolve({
         data: path.includes("/issues/{issue_uid}") ? detail("one") : envelope([link("one")]),
       }),
@@ -311,7 +343,7 @@ describe("createKataLinksStore", () => {
 
   it("does not refresh an inactive store when a hidden view becomes visible", async () => {
     vi.useFakeTimers();
-    const get = vi.fn().mockImplementation((path: string) =>
+    const get = vi.fn<KataGet>().mockImplementation((path: string) =>
       Promise.resolve({
         data: path.includes("/issues/{issue_uid}") ? detail("one") : envelope([link("one")]),
       }),
@@ -332,7 +364,7 @@ describe("createKataLinksStore", () => {
 
   it("cancels polling immediately when inactive, hidden, or destroyed", async () => {
     vi.useFakeTimers();
-    const get = vi.fn().mockImplementation((path: string) =>
+    const get = vi.fn<KataGet>().mockImplementation((path: string) =>
       Promise.resolve({
         data: path.includes("/issues/{issue_uid}") ? detail("one") : envelope([link("one")]),
       }),

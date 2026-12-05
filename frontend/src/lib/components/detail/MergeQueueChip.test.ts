@@ -2,12 +2,12 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { Effect } from "effect";
 import type { ComponentProps } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import type { GeneratedClient } from "../../api/generated-api.js";
 import type { PullRequest } from "../../api/types.js";
 import type { OwnedAppRuntime } from "../../app/runtime.js";
 import { NAVIGATE_KEY, STORES_KEY } from "../../context.js";
+import { providerCapabilities } from "../../testing/api-fixtures.js";
 import { makeTestAppRuntime } from "../../testing/effect-layers.js";
-import { makeGeneratedClientFromRouteMocks } from "../../testing/test/route-mock-client.js";
+import { makeGeneratedClientFromRouteMocks, type RouteMethod } from "../../testing/test/route-mock-client.js";
 import MergeQueueChip from "./MergeQueueChip.svelte";
 import MergeQueueChipTestHarness from "./MergeQueueChipTestHarness.svelte";
 
@@ -50,7 +50,7 @@ function mkPR(number: number, overrides: Partial<PullRequest> = {}): PullRequest
 function renderChip(
   chipProps: ComponentProps<typeof MergeQueueChip>,
   options: {
-    readonly get?: ReturnType<typeof vi.fn>;
+    readonly get?: RouteMethod;
     readonly navigate?: ReturnType<typeof vi.fn>;
     readonly eventSubscribers?: Set<(event: { type: string }) => void>;
     readonly syncSubscribers?: Set<() => void>;
@@ -58,9 +58,7 @@ function renderChip(
 ) {
   const get = options.get ?? vi.fn(async () => ({ data: [] }));
   const navigate = options.navigate ?? vi.fn();
-  const client = makeGeneratedClientFromRouteMocks({
-    GET: (...args: unknown[]) => get(...args),
-  }) as unknown as GeneratedClient;
+  const client = makeGeneratedClientFromRouteMocks({ GET: get });
   const runtime = makeTestAppRuntime(client);
   runtimes.add(runtime);
 
@@ -478,7 +476,7 @@ describe("MergeQueueChip", () => {
 
   it("shows an error with retry when loading fails and recovers on retry", async () => {
     const get = vi
-      .fn()
+      .fn<RouteMethod>()
       .mockResolvedValueOnce({
         error: { status: 500, detail: "Queue query failed" },
         response: new Response(null, { status: 500 }),
@@ -522,7 +520,7 @@ describe("MergeQueueChip", () => {
   it("refreshes the open panel on data_changed events and skips fetches while collapsed", async () => {
     const eventSubscribers = new Set<(event: { type: string }) => void>();
     const get = vi
-      .fn()
+      .fn<RouteMethod>()
       .mockResolvedValueOnce({
         data: [
           mkPR(12, {
@@ -582,7 +580,7 @@ describe("MergeQueueChip", () => {
     const first = Promise.withResolvers<{ data: PullRequest[] }>();
     const signals: AbortSignal[] = [];
     const get = vi
-      .fn()
+      .fn<RouteMethod>()
       .mockImplementationOnce((_path: string, opts?: { signal?: AbortSignal }) => {
         if (opts?.signal) signals.push(opts.signal);
         return first.promise;
@@ -665,7 +663,7 @@ describe("MergeQueueChip", () => {
   it("aborts the previous repository read when switching to another repository while expanded", async () => {
     const signals: AbortSignal[] = [];
     const get = vi
-      .fn()
+      .fn<RouteMethod>()
       .mockImplementationOnce((_path: string, opts?: { signal?: AbortSignal }) => {
         if (opts?.signal) signals.push(opts.signal);
         return new Promise(() => undefined);
@@ -685,6 +683,7 @@ describe("MergeQueueChip", () => {
                 owner: "acme",
                 name: "gadgets",
                 repo_path: "acme/gadgets",
+                capabilities: providerCapabilities(),
               },
               merge_queue: {
                 branch: "main",

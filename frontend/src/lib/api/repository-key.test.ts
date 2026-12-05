@@ -9,13 +9,14 @@ import {
   repositoryKeyToStored,
   repositoryKeyToWire,
   sameRepositoryKey,
+  type RepositoryKeyWire,
 } from "./repository-key.js";
 
 const cloudUUID = "0f5d2a4e-3b1c-4d7e-9a8b-1c2d3e4f5a6b";
 
 describe("repository keys", () => {
   it("round-trips an integer repository ID through the wire encoding", () => {
-    const key = repositoryKeyFromWire({ platform_repo_id: 42 });
+    const key = repositoryKeyFromWire<RepositoryKeyWire>({ platform_repo_id: 42 });
     expect(key).toEqual({ kind: "id", id: 42 });
     expect(repositoryKeyToWire(key)).toEqual({ platform_repo_id: 42 });
     expect(repositoryKeyFromWire(repositoryKeyToWire(key))).toEqual(key);
@@ -30,7 +31,9 @@ describe("repository keys", () => {
   });
 
   it("canonicalizes braced and uppercase UUIDs", () => {
-    const braced = repositoryKeyFromWire({ bitbucket_repository_uuid: `{${cloudUUID.toUpperCase()}}` });
+    const braced = repositoryKeyFromWire<RepositoryKeyWire>({
+      bitbucket_repository_uuid: `{${cloudUUID.toUpperCase()}}`,
+    });
     expect(braced).toEqual({ kind: "uuid", uuid: cloudUUID });
     expect(
       sameRepositoryKey(braced, repositoryKeyFromCatalog({ PlatformRepoID: 0, BitbucketRepositoryUUID: cloudUUID })),
@@ -38,9 +41,9 @@ describe("repository keys", () => {
   });
 
   it("rejects missing or contradictory identities", () => {
-    expect(repositoryKeyFromWire({})).toBeUndefined();
+    expect(repositoryKeyFromWire<RepositoryKeyWire>({})).toBeUndefined();
     expect(repositoryKeyFromWire({ platform_repo_id: 0, bitbucket_repository_uuid: "" })).toBeUndefined();
-    expect(repositoryKeyFromWire({ platform_repo_id: -3 })).toBeUndefined();
+    expect(repositoryKeyFromWire<RepositoryKeyWire>({ platform_repo_id: -3 })).toBeUndefined();
     expect(repositoryKeyFromWire({ platform_repo_id: 7, bitbucket_repository_uuid: cloudUUID })).toBeUndefined();
     expect(repositoryKeyToWire(undefined)).toEqual({});
   });
@@ -69,8 +72,10 @@ describe("repository keys", () => {
   });
 
   it("decodes an unchanged identity to the same key value", () => {
-    expect(repositoryKeyFromWire({ platform_repo_id: 42 })).toBe(repositoryKeyFromWire({ platform_repo_id: 42 }));
-    expect(repositoryKeyFromWire({ bitbucket_repository_uuid: cloudUUID })).toBe(
+    expect(repositoryKeyFromWire<RepositoryKeyWire>({ platform_repo_id: 42 })).toBe(
+      repositoryKeyFromWire<RepositoryKeyWire>({ platform_repo_id: 42 }),
+    );
+    expect(repositoryKeyFromWire<RepositoryKeyWire>({ bitbucket_repository_uuid: cloudUUID })).toBe(
       repositoryKeyFromCatalog({ BitbucketRepositoryUUID: `{${cloudUUID}}` }),
     );
   });

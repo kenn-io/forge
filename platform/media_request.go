@@ -13,15 +13,21 @@ import (
 // reading, so a whole-request timeout would cut long videos off. Closing the
 // returned body cancels the request.
 func DoMediaRequest(client *http.Client, req *http.Request, headerTimeout time.Duration) (*http.Response, error) {
+	return DoWithHeaderTimeout(client.Do, req, headerTimeout, "media")
+}
+
+// DoWithHeaderTimeout bounds the wait for headers while allowing the body to stream.
+// Closing the response body cancels the request.
+func DoWithHeaderTimeout(send func(*http.Request) (*http.Response, error), req *http.Request, headerTimeout time.Duration, subject string) (*http.Response, error) {
 	ctx, cancel := context.WithCancel(req.Context())
 	headerWait := time.AfterFunc(headerTimeout, cancel)
-	resp, err := client.Do(req.WithContext(ctx))
+	resp, err := send(req.WithContext(ctx))
 	if !headerWait.Stop() {
 		if err == nil {
 			_ = resp.Body.Close()
 		}
 		cancel()
-		return nil, fmt.Errorf("no media response headers within %s: %w", headerTimeout, context.DeadlineExceeded)
+		return nil, fmt.Errorf("no %s response headers within %s: %w", subject, headerTimeout, context.DeadlineExceeded)
 	}
 	if err != nil {
 		cancel()

@@ -12,10 +12,10 @@ function session(key: string): RuntimeSession {
     label: key === "agent" ? "Codex" : "Shell",
     target_key: key,
     kind: key === "agent" ? "agent" : "plain_shell",
-    region: "workflow",
+    display_region: "workflow",
     status: "running",
     created_at: `2026-08-11T12:00:0${key.length}Z`,
-    tmux_session: `tmux-${key}`,
+    workspace_id: "workspace-1",
   };
 }
 

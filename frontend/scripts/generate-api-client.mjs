@@ -81,6 +81,19 @@ export async function generateClient(frontendDir = frontendRoot) {
     const document = parse(readFileSync(specPath, "utf8"));
     writeFileSync(join(stagingDir, "schema-constraints.ts"), renderModule(schemaConstraints(document)));
     run(process.execPath, [vpPath, "fmt", stagingDir, "--write"], frontendDir);
+    // Orval's writable request helper skips optional nested objects because
+    // their type includes undefined. Remove readonly fields inside them too.
+    for (const file of listFiles(stagingDir)) {
+      if (!file.endsWith(".ts")) continue;
+      const path = join(stagingDir, file);
+      const source = readFileSync(path, "utf8");
+      const corrected = source.replaceAll(
+        "T[P] extends object ? NonReadonly<NonNullable<T[P]>>",
+        "NonNullable<T[P]> extends readonly unknown[] ? T[P] : string extends keyof NonNullable<T[P]> ? T[P] : NonNullable<T[P]> extends object ? NonReadonly<NonNullable<T[P]>>",
+      );
+      if (corrected !== source) writeFileSync(path, corrected);
+    }
+    run(process.execPath, [vpPath, "fmt", stagingDir, "--write"], frontendDir);
     installGeneratedDir(stagingDir, generatedDir);
   } finally {
     rmSync(stagingDir, { recursive: true, force: true });

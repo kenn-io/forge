@@ -50,21 +50,8 @@ type PushedHeadUpdate struct {
 	ObservedAt   time.Time
 }
 
-type WorkspacePRAssociation struct {
-	WorkspaceID  string
-	Provider     platform.Kind
-	PlatformHost string
-	RepoPath     string
-	Owner        string
-	Name         string
-	IssueNumber  int
-	PRNumber     int
-	AssociatedAt time.Time
-}
-
 type PushedHeadPassResult struct {
-	Associations []WorkspacePRAssociation
-	HeadChanges  []PushedHeadUpdate
+	HeadChanges []PushedHeadUpdate
 	// HeadRefFetches are merge-request head ref fetches the pass reserved.
 	// Run each with FetchHeadRef outside the pass.
 	HeadRefFetches []HeadRefFetch
@@ -212,14 +199,14 @@ func (o *PushedHeadObserver) RunOnce(ctx context.Context) (PushedHeadPassResult,
 		if !pushedHeadWorkspaceEligible(&ws) {
 			continue
 		}
+		if o.monitor.missing.skip(&ws) {
+			continue
+		}
 
-		assoc, repo, mr, ok, err := o.resolveWorkspacePR(ctx, &ws)
+		repo, mr, ok, err := o.resolveWorkspacePR(ctx, &ws)
 		if err != nil {
 			o.recordFailure(ws.ID, err)
 			continue
-		}
-		if assoc != nil {
-			result.Associations = append(result.Associations, *assoc)
 		}
 		if !ok || repo == nil || mr == nil {
 			continue
@@ -249,79 +236,37 @@ func pushedHeadWorkspaceEligible(ws *Workspace) bool {
 		return false
 	}
 	return ws.ItemType == db.WorkspaceItemTypePullRequest ||
-		ws.ItemType == db.WorkspaceItemTypeIssue ||
-		ws.ItemType == db.WorkspaceItemTypeKataTask ||
-		ws.ItemType == db.WorkspaceItemTypeAdHoc
+		(ws.AssociatedPRNumber != nil && (ws.ItemType == db.WorkspaceItemTypeIssue ||
+			ws.ItemType == db.WorkspaceItemTypeKataTask || ws.ItemType == db.WorkspaceItemTypeAdHoc))
 }
 
 func (o *PushedHeadObserver) resolveWorkspacePR(
 	ctx context.Context, ws *Workspace,
-) (*WorkspacePRAssociation, *db.Repo, *db.MergeRequest, bool, error) {
+) (*db.Repo, *db.MergeRequest, bool, error) {
 	var launchSpec *WorkspaceLaunchSpec
 	if o.monitor.launchSpecs != nil && providerBackedWorkspace(ws) {
 		var err error
 		launchSpec, err = o.monitor.launchSpecs.RequireWorkspaceLaunchSpec(ctx, ws)
 		if err != nil {
-			return nil, nil, nil, false, err
+			return nil, nil, false, err
 		}
 	}
 	repo, err := o.workspaceRepository(ctx, ws, launchSpec)
-	if err != nil {
-		return nil, nil, nil, false, err
+	if err != nil || repo == nil {
+		return nil, nil, false, err
 	}
-	if repo == nil {
-		return nil, nil, nil, false, nil
-	}
-
-	var prNumber int
-	var assoc *WorkspacePRAssociation
-	switch ws.ItemType {
-	case db.WorkspaceItemTypePullRequest:
-		prNumber = ws.ItemNumber
-	case db.WorkspaceItemTypeIssue, db.WorkspaceItemTypeKataTask, db.WorkspaceItemTypeAdHoc:
-		if ws.AssociatedPRNumber != nil {
-			prNumber = *ws.AssociatedPRNumber
-		} else if ws.ItemType == db.WorkspaceItemTypeKataTask {
-			return nil, repo, nil, false, nil
-		} else {
-			detected, ok, err := o.monitor.detectAssociatedPR(ctx, ws)
-			if err != nil {
-				return nil, repo, nil, false, err
-			}
-			if !ok {
-				return nil, repo, nil, false, nil
-			}
-			changed, err := o.db.SetWorkspaceAssociatedPRNumberIfNull(ctx, ws.ID, detected)
-			if err != nil {
-				return nil, repo, nil, false, fmt.Errorf("set associated PR: %w", err)
-			}
-			prNumber = detected
-			if changed {
-				assoc = &WorkspacePRAssociation{
-					WorkspaceID:  ws.ID,
-					Provider:     workspaceProviderKind(ws),
-					PlatformHost: repoProviderHost(*repo),
-					RepoPath:     repo.RepoPath,
-					Owner:        repo.Owner,
-					Name:         repo.Name,
-					IssueNumber:  ws.ItemNumber,
-					PRNumber:     detected,
-					AssociatedAt: o.now().UTC(),
-				}
-			}
-		}
-	default:
-		return nil, repo, nil, false, nil
+	prNumber := ws.ItemNumber
+	if ws.ItemType != db.WorkspaceItemTypePullRequest {
+		prNumber = *ws.AssociatedPRNumber
 	}
 	if prNumber == 0 {
-		return assoc, repo, nil, false, nil
+		return repo, nil, false, nil
 	}
-
 	mr, err := o.monitor.openPullCandidate(ctx, ws, repo.ID, prNumber)
 	if err != nil {
-		return assoc, repo, nil, false, fmt.Errorf("get open pull candidate: %w", err)
+		return repo, nil, false, fmt.Errorf("get open pull candidate: %w", err)
 	}
-	return assoc, repo, mr, mr != nil, nil
+	return repo, mr, mr != nil, nil
 }
 
 func (o *PushedHeadObserver) workspaceRepository(

@@ -131,8 +131,9 @@ This command installs lifecycle hooks for each client it finds and registers
 [Forge MCP](../kenn-forge-mcp.md) when the daemon is running with MCP on. Run
 `kenn-forge agent setup --check` to see what is connected, and add
 `--agent NAME` to set up a single agent. After upgrading Forge, rerun setup so
-existing hooks pick up changes, then review the updated Codex hooks in
-`/hooks`.
+existing hooks pick up changes. In a terminal, setup lists new or changed Codex
+hooks and asks whether to trust them; the default is no. If you decline, or
+setup doesn't ask, review new or changed hooks in Codex's `/hooks`.
 
 With hooks installed, the sidebar can show when an agent is working, waiting
 for approval, waiting for input, or done. Without fresh hook reports, Forge falls

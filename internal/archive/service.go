@@ -11,9 +11,10 @@ import (
 	"sync"
 	"time"
 
-	"go.kenn.io/forge/internal/platformdb"
-
+	"go.kenn.io/forge/internal/archive/report"
+	"go.kenn.io/forge/internal/archive/snapshot"
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/platformdb"
 	"go.kenn.io/forge/platform"
 )
 
@@ -83,6 +84,24 @@ type Admission interface {
 	Admit(context.Context, platform.RepoRef, db.ArchiveItemType, int) (AdmissionResult, error)
 }
 
+// pauseReporter is implemented by admissions that hold a repository back with
+// an in-memory pause, which the stored archive state never records.
+type pauseReporter interface {
+	ArchivePausedUntil(platform.RepoRef) time.Time
+}
+
+// pausedProgress overlays ref's in-memory pause on progress derived from state.
+func (s *Service) pausedProgress(
+	ref platform.RepoRef, state db.ArchiveRepoState, progress db.ArchiveRepoProgress,
+) db.ArchiveRepoProgress {
+	if pauses, ok := s.admission.(pauseReporter); ok {
+		if until := pauses.ArchivePausedUntil(ref); !until.IsZero() {
+			return db.ArchiveProgressDuringPause(state, progress, until.UTC(), s.now())
+		}
+	}
+	return progress
+}
+
 type RetryDecision struct {
 	Code    db.ArchiveErrorCode
 	RetryAt *time.Time
@@ -114,6 +133,39 @@ type Service struct {
 	// shared with interactive reads, so unbounded exports could take every
 	// connection and stall short reads behind them.
 	snapshotSlots chan struct{}
+
+	// Optional test overrides; non-positive values use package defaults.
+	maxDetailedRecords int
+	maxSnapshotRecords int
+	maxSnapshotBytes   int
+}
+
+// SetSnapshotLimitsForTesting overrides the snapshot record and byte caps on
+// this Service instance. Non-positive values keep the default caps.
+func (s *Service) SetSnapshotLimitsForTesting(maxRecords, maxBytes int) {
+	s.maxSnapshotRecords = maxRecords
+	s.maxSnapshotBytes = maxBytes
+}
+
+func (s *Service) detailedRecordLimit() int {
+	if s.maxDetailedRecords > 0 {
+		return s.maxDetailedRecords
+	}
+	return report.MaxDetailedRecords
+}
+
+func (s *Service) snapshotRecordLimit() int {
+	if s.maxSnapshotRecords > 0 {
+		return s.maxSnapshotRecords
+	}
+	return snapshot.MaxRecords
+}
+
+func (s *Service) snapshotByteLimit() int {
+	if s.maxSnapshotBytes > 0 {
+		return s.maxSnapshotBytes
+	}
+	return snapshot.MaxBytes
 }
 
 // maxConcurrentSnapshots leaves most of the read pool free for interactive
@@ -443,14 +495,15 @@ func (s *Service) statusAll(ctx context.Context) ([]Status, error) {
 		if repo == nil {
 			continue
 		}
+		ref := platform.RepoRef{
+			Platform: platform.Kind(repo.Platform), Host: repo.PlatformHost,
+			Owner: repo.Owner, Name: repo.Name, RepoPath: repo.RepoPath,
+			Key: repo.Key, WebURL: repo.WebURL,
+			CloneURL: repo.CloneURL, DefaultBranch: repo.DefaultBranch,
+		}
 		statuses = append(statuses, Status{
-			Repo: platform.RepoRef{
-				Platform: platform.Kind(repo.Platform), Host: repo.PlatformHost,
-				Owner: repo.Owner, Name: repo.Name, RepoPath: repo.RepoPath,
-				Key: repo.Key, WebURL: repo.WebURL,
-				CloneURL: repo.CloneURL, DefaultBranch: repo.DefaultBranch,
-			},
-			RepoID: state.RepoID, State: state, Progress: byID[state.RepoID],
+			Repo: ref, RepoID: state.RepoID, State: state,
+			Progress: s.pausedProgress(ref, state, byID[state.RepoID]),
 		})
 	}
 	sort.Slice(statuses, func(i, j int) bool {
@@ -483,7 +536,8 @@ func (s *Service) statusResolved(ctx context.Context, repos []resolvedRepository
 			return nil, &db.ArchiveRepoStateNotFoundError{RepoIDs: []int64{repo.ID}}
 		}
 		statuses = append(statuses, Status{
-			Repo: repo.Ref, RepoID: repo.ID, State: stateByID[repo.ID], Progress: item,
+			Repo: repo.Ref, RepoID: repo.ID, State: stateByID[repo.ID],
+			Progress: s.pausedProgress(repo.Ref, stateByID[repo.ID], item),
 		})
 	}
 	return statuses, nil
@@ -681,6 +735,8 @@ func (defaultRetryClassifier) Classify(err error, attempt int, now time.Time) Re
 
 func defaultArchiveRetryDecision(err error, attempt int, now time.Time) RetryDecision {
 	switch {
+	case errors.Is(err, platform.ErrBackgroundPaused):
+		return RetryDecision{Code: db.ArchiveErrorCodeBudgetExhausted}
 	case errors.Is(err, platform.ErrArchiveAttemptBudget), errors.Is(err, platform.ErrSyncBudgetExhausted):
 		// Local capacity refusals are scheduling deferrals. Check before
 		// provider contract errors, which may wrap the transport refusal.

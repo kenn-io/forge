@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { Effect } from "effect";
+import type { ComponentProps } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { resetToolingStatusForTest } from "../../stores/tooling-status.svelte.js";
@@ -67,9 +68,9 @@ function setupTooling({ ghAuthed, ghAvailable = true }: SetupArgs): void {
   );
 }
 
-async function renderPanel(options?: Parameters<typeof render<typeof WorkspaceFirstRunPanel>>[1]) {
-  const view = render(WorkspaceFirstRunPanel, options);
-  if (!options?.props?.hostKey) await screen.findByLabelText("git available");
+async function renderPanel(props: ComponentProps<typeof WorkspaceFirstRunPanel> = {}) {
+  const view = render(WorkspaceFirstRunPanel, { props });
+  if (!props.hostKey) await screen.findByLabelText("git available");
   return view;
 }
 
@@ -189,9 +190,7 @@ describe("WorkspaceFirstRunPanel", () => {
       ]),
     );
     setupTooling({ ghAuthed: true });
-    await renderPanel({
-      props: { firstRun: false, hostKey: "epyc" },
-    });
+    await renderPanel({ firstRun: false, hostKey: "epyc" });
 
     expect(screen.getByText("Add a project.")).toBeTruthy();
     expect(await screen.findByText("Host: EPYC")).toBeTruthy();
@@ -225,9 +224,7 @@ describe("WorkspaceFirstRunPanel", () => {
         Effect.promise(() => pendingRegistration).pipe(Effect.tap(() => Effect.sync(registrationCompleted))),
       );
       setupTooling({ ghAuthed: true });
-      const view = await renderPanel({
-        props: { firstRun: false },
-      });
+      const view = await renderPanel({ firstRun: false });
       await fireEvent.click(
         screen.getByRole("button", {
           name: /Add an existing local repository/i,
@@ -262,9 +259,7 @@ describe("WorkspaceFirstRunPanel", () => {
 
   it("disables GitHub repository picking on scoped hosts", async () => {
     setupTooling({ ghAuthed: true });
-    await renderPanel({
-      props: { firstRun: false, hostKey: "epyc" },
-    });
+    await renderPanel({ firstRun: false, hostKey: "epyc" });
 
     const button = screen.getByRole("button", {
       name: /Connect a GitHub repository/i,
@@ -287,7 +282,7 @@ describe("WorkspaceFirstRunPanel", () => {
       ]),
     );
     setupTooling({ ghAuthed: true });
-    const view = await renderPanel({ props: { firstRun: false } });
+    const view = await renderPanel({ firstRun: false });
     await fireEvent.click(screen.getByRole("button", { name: /Connect a GitHub repository/i }));
     await screen.findByRole("combobox", { name: /GitHub repository/ });
 

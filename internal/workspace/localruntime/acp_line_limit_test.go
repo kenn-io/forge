@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -245,9 +244,7 @@ func scanACPRouting(message string) acpOversizedMessage {
 	return scanner.message
 }
 
-// The payload's own structure costs the scanner nothing: a deeply nested
-// output with long keys must not grow what it keeps.
-func TestACPRoutingScannerKeepsNothingOfANestedPayload(t *testing.T) {
+func acpNestedPayloadTestMessage() []byte {
 	key := strings.Repeat("k", 1000)
 	const depth = 2000
 	var payload strings.Builder
@@ -256,17 +253,33 @@ func TestACPRoutingScannerKeepsNothingOfANestedPayload(t *testing.T) {
 	}
 	payload.WriteString(`"x \" } ] { [ \\"`)
 	payload.WriteString(strings.Repeat("}", depth))
-	message := []byte(`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"rawOutput":` + payload.String() + `,"toolCallId":"call-5","status":"completed","sessionUpdate":"tool_call_update"},"sessionId":"s"}}`)
+	return []byte(`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"rawOutput":` + payload.String() + `,"toolCallId":"call-5","status":"completed","sessionUpdate":"tool_call_update"},"sessionId":"s"}}`)
+}
 
-	var before, after runtime.MemStats
-	runtime.GC()
-	runtime.ReadMemStats(&before)
+// The payload's own structure costs the scanner nothing: a deeply nested
+// output with long keys must not grow what it keeps.
+func TestACPRoutingScannerKeepsNothingOfANestedPayload(t *testing.T) {
+	t.Parallel()
+	message := acpNestedPayloadTestMessage()
+
 	var scanner acpRoutingScanner
 	scanner.write(message)
-	runtime.ReadMemStats(&after)
 
-	assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(1<<20), "scanning a %d-byte payload allocates", payload.Len())
+	assert.Less(t, cap(scanner.raw), 1000, "scanner buffer must stay bounded to routing tokens, not payload keys")
 	assert.Equal(t, acpOversizedMessage{Method: "session/update", SessionID: "s", SessionUpdate: "tool_call_update", ToolCallID: "call-5", Status: "completed"}, scanner.message)
+}
+
+func BenchmarkACPRoutingScannerNestedPayload(b *testing.B) {
+	message := acpNestedPayloadTestMessage()
+	b.SetBytes(int64(len(message)))
+	b.ReportAllocs()
+	for b.Loop() {
+		var scanner acpRoutingScanner
+		scanner.write(message)
+		if scanner.message.ToolCallID != "call-5" {
+			require.FailNow(b, "routing scanner lost tool call id")
+		}
+	}
 }
 
 // Routing fields are matched by their place in the message, not by a name

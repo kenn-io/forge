@@ -8,6 +8,7 @@ import {
   getIssueReferencedByPR,
   getIssueSearch,
   getIssueUnassigned,
+  getIssueWorkspace,
   getPullInvolvesMe,
   getPullSearch,
   getPullUnassigned,
@@ -16,6 +17,7 @@ import {
   setIssueReferencedByPR,
   setIssueSearch,
   setIssueUnassigned,
+  setIssueWorkspace,
   setPullInvolvesMe,
   setPullSearch,
   setPullUnassigned,
@@ -34,10 +36,17 @@ const setIssuesInvolvesMe = vi.hoisted(() => vi.fn());
 const setPullsUnassigned = vi.hoisted(() => vi.fn());
 const setIssuesUnassigned = vi.hoisted(() => vi.fn());
 const setIssuesReferencedByPR = vi.hoisted(() => vi.fn());
+const setIssuesWorkspace = vi.hoisted(() => vi.fn());
 const unsubscribeSync = vi.hoisted(() => vi.fn());
 const subscribeSyncComplete = vi.hoisted(() => vi.fn(() => unsubscribeSync));
 const pullListCapped = vi.hoisted(() => ({ state: undefined as SvelteMap<string, boolean> | undefined }));
 const issueListCapped = vi.hoisted(() => ({ state: undefined as SvelteMap<string, boolean> | undefined }));
+const listStatus = vi.hoisted(() => ({
+  pullError: null as string | null,
+  issueError: null as string | null,
+  hasPulls: false,
+  hasIssues: false,
+}));
 vi.mock("../context.js", () => ({
   getActions: () => ({ importItem: vi.fn() }),
   getNavigate: () => vi.fn(),
@@ -55,11 +64,12 @@ vi.mock("../context.js", () => ({
       getInvolvesMe: getIssueInvolvesMe,
       getUnassigned: getIssueUnassigned,
       getReferencedByPR: getIssueReferencedByPR,
+      getWorkspace: getIssueWorkspace,
       canFilterReferencedByPR: () => true,
       getIssueSearchQuery: getIssueSearch,
       getHideBots: () => false,
       getIssueFilterState: () => "open",
-      getIssues: () => [],
+      getIssues: () => (listStatus.hasIssues ? [{ ID: 1 }] : []),
       getFilteredIssues: () => [],
       issuesByRepo: () => new Map(),
       getLabelFilters: () => new Map(),
@@ -67,7 +77,8 @@ vi.mock("../context.js", () => ({
       cycleLabelFilter: vi.fn(),
       getIssueFilterStarred: () => false,
       setIssueFilterStarred: vi.fn(),
-      getIssuesError: () => null,
+      getIssuesError: () => listStatus.issueError,
+      getRefreshRevision: () => 0,
       isIssuesLoading: () => false,
       isIssueListCapped: () => issueListCapped.state?.get("capped") ?? false,
       loadIssues,
@@ -86,6 +97,10 @@ vi.mock("../context.js", () => ({
         setIssuesReferencedByPR(value);
         setIssueReferencedByPR(value);
       },
+      setWorkspace: (value: TriFilter) => {
+        setIssuesWorkspace(value);
+        setIssueWorkspace(value);
+      },
       setIssueFilterState: vi.fn(),
       setIssueSearchQuery: (value: string | undefined) => {
         issueSearch(value);
@@ -96,9 +111,10 @@ vi.mock("../context.js", () => ({
       getInvolvesMe: getPullInvolvesMe,
       getUnassigned: getPullUnassigned,
       getSearchQuery: getPullSearch,
-      getError: () => null,
+      getError: () => listStatus.pullError,
+      getRefreshRevision: () => 0,
       getFilterState: () => "open",
-      getPulls: () => [],
+      getPulls: () => (listStatus.hasPulls ? [{ ID: 1 }] : []),
       getFilteredPulls: () => [],
       pullsByRepo: () => new Map(),
       getSidebarRows: () => [],
@@ -181,11 +197,16 @@ describe("FocusListView search", () => {
     setPullsUnassigned.mockClear();
     setIssuesUnassigned.mockClear();
     setIssuesReferencedByPR.mockClear();
+    setIssuesWorkspace.mockClear();
     unsubscribeSync.mockClear();
     subscribeSyncComplete.mockClear();
     resetFocusListViewState();
     pullListCapped.state = new SvelteMap([["capped", false]]);
     issueListCapped.state = new SvelteMap([["capped", false]]);
+    listStatus.pullError = null;
+    listStatus.issueError = null;
+    listStatus.hasPulls = false;
+    listStatus.hasIssues = false;
     setGlobalRepo(undefined);
   });
 
@@ -451,4 +472,38 @@ describe("FocusListView search", () => {
     expect(setIssuesReferencedByPR).toHaveBeenLastCalledWith("exclude");
     expect(loadIssues).toHaveBeenCalledTimes(2);
   });
+
+  it("filters issues by workspace", async () => {
+    render(FocusListView, { props: { listType: "issues", repo: "acme/one", phonePresentation: true } });
+    await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    loadIssues.mockClear();
+
+    await fireEvent.click(screen.getByRole("combobox", { name: /Has workspace/ }));
+    await fireEvent.click(screen.getByRole("option", { name: "Yes" }));
+    expect(setIssuesWorkspace).toHaveBeenLastCalledWith("require");
+    expect(loadIssues).toHaveBeenCalledTimes(1);
+
+    await fireEvent.click(screen.getByRole("combobox", { name: /Has workspace/ }));
+    await fireEvent.click(screen.getByRole("option", { name: "No" }));
+    expect(setIssuesWorkspace).toHaveBeenLastCalledWith("exclude");
+    expect(loadIssues).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["mrs", "issues"] as const)(
+    "shows pinned load error alert on %s when rows are already loaded",
+    (listType) => {
+      if (listType === "mrs") {
+        listStatus.hasPulls = true;
+        listStatus.pullError = "GitHub denied access to org teams";
+      } else {
+        listStatus.hasIssues = true;
+        listStatus.issueError = "GitHub denied access to org teams";
+      }
+      render(FocusListView, { props: { listType, repo: "acme/one", phonePresentation: true } });
+
+      const alert = screen.getByRole("alert");
+      expect(alert.textContent).toContain("Couldn't update the list: GitHub denied access to org teams");
+      expect(alert.textContent).toContain("The items below may be out of date or not match your search.");
+    },
+  );
 });

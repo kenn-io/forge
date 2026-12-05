@@ -29,6 +29,43 @@ func TestParseSearchQuery(t *testing.T) {
 		{search: "fix NOT", want: SearchQuery{Include: []string{"fix"}}},
 		{search: "fix !", want: SearchQuery{Include: []string{"fix"}}},
 		{search: "can't", want: SearchQuery{Include: []string{"can't"}}},
+		// GitHub team mentions parse separately from free text and normalize case.
+		{
+			search: "@Acme/Payments fix",
+			want: SearchQuery{
+				Include:      []string{"fix"},
+				IncludeTeams: []SearchTeam{{Org: "acme", Slug: "payments"}},
+			},
+		},
+		{
+			search: "!@acme/bots NOT @acme/contractors",
+			want: SearchQuery{
+				ExcludeTeams: []SearchTeam{
+					{Org: "acme", Slug: "bots"},
+					{Org: "acme", Slug: "contractors"},
+				},
+			},
+		},
+		{
+			search: "@acme/backend @acme/oncall",
+			want: SearchQuery{
+				IncludeTeams: []SearchTeam{
+					{Org: "acme", Slug: "backend"},
+					{Org: "acme", Slug: "oncall"},
+				},
+			},
+		},
+		// Bare @handle mentions parse as org/user handles (empty slug); quoted and malformed handles stay literal.
+		{
+			search: "@Acme !@alice @dependabot[bot] !@Renovate[bot]",
+			want: SearchQuery{
+				IncludeTeams: []SearchTeam{{Org: "acme"}, {Org: "dependabot[bot]"}},
+				ExcludeTeams: []SearchTeam{{Org: "alice"}, {Org: "renovate[bot]"}},
+			},
+		},
+		{search: `"@acme/payments" "@acme" "@dependabot[bot]"`, want: SearchQuery{Include: []string{"@acme/payments", "@acme", "@dependabot[bot]"}}},
+		{search: `!"@acme/payments"`, want: SearchQuery{Exclude: []string{"@acme/payments"}}},
+		{search: "@acme/ @/team @acme/a/b @acme/bot[bot]", want: SearchQuery{Include: []string{"@acme/", "@/team", "@acme/a/b", "@acme/bot[bot]"}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.search, func(t *testing.T) {

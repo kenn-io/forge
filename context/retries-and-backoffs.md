@@ -12,6 +12,10 @@ kenn-forge has three distinct wait patterns. Keep them separate:
 Only transient retry is consolidated in a shared package; rate-limit gates and
 cadence loops are intentionally separate.
 
+Background sync passes, archive work, and relay refreshes wait up to two minutes for response headers or body data; GitHub and GitLab pages that keep arriving can stream longer.
+
+GitLab 429 responses pause background requests and repository discovery, never user refreshes, for the server's Retry-After, else its RateLimit-Reset, else one minute (also for a time already past). `Retry-After: 0` fails the request without a pause. A background 429 is never retried in place. The pause and its deadline stay in memory, clear on restart, and show as archive budget waits.
+
 ## Transient retry
 
 - Transient retry goes through `internal/retry`, only for idempotent operations,
@@ -35,10 +39,16 @@ cadence loops are intentionally separate.
 
 - Rate-limit gates wait for quota resets or an observed-throttling cooldown; they
   never retry mutations automatically.
+- Sync workers skip a known rate-limit deadline more than five seconds away;
+  shorter waits and the resetless fallback still hold the worker.
 - GitHub GraphQL `Retry-After` pauses budgeted background reads on that credential;
   manual syncs and unmarked reads retain their timing (`internal/github/quota.go::quotaTransport.RoundTrip`).
 - Never wrap rate-limit paths in `backoff.Retry`, `RetryAfterError`, or a new retry
   abstraction unless a separate design changes rate-limit policy.
+- Forgejo and Gitea GET/HEAD requests that get a 429 wait out a Retry-After of up to
+  a minute, within the request deadline, and retry at most three times in the
+  transport. Nothing is stored
+  (`platform/gitealike/retry_after.go::RetryAfterTransport`).
 - Unknown-quota exhaustion uses one capped local cooldown shared by sync and action
   availability, reset by success and kept separate from provider reset data
   (`internal/ratelimit/rate.go::RetryAt`).
@@ -51,6 +61,13 @@ cadence loops are intentionally separate.
 - Archive budget refusals are scheduling waits: they add no failure attempts and
   preserve prior failures until a successful collection
   (`internal/db/queries_dataset_progress.go::DB.FailArchiveItemSync`).
+- GitLab retries 5xx a bounded number of times in the client, then maps temporary failures
+  (5xx, dropped connections, HTTP/2 stream resets) to `transient`, which the archive
+  schedules for a later retry instead of blocking the repository; TLS and certificate
+  failures stay permanent (`platform/errors.go::Unreachable`,
+  `platform/gitlab/client.go::mapGitLabErrorForHost`). A rate-limited or budget-refused
+  metadata confirmation keeps that deferral rather than the unconfirmed original error
+  (`platform/gitlab/feature_disabled.go::lookupDeferred`).
 - Budget-wait status comes only from pending items with future retry times, not from
   failed items awaiting their own retry (`internal/db/queries_archive.go::deriveArchiveProgress`).
 

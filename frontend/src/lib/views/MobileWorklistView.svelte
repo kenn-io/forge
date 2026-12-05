@@ -27,10 +27,12 @@
   import ListChecksIcon from "@lucide/svelte/icons/list-checks";
   import type { WorklistItem } from "../api/worklists.js";
   import { getAppRuntime } from "../app/runtime-context.js";
+  import { getCachedGitHubTeamMembers, syncSearchTeamMembers } from "../stores/github-team-members.svelte.js";
   import MobileNavMenu from "../components/mobile/MobileNavMenu.svelte";
   import FilterSectionsPanel from "../components/shared/FilterSectionsPanel.svelte";
   import LabelFilterMenu from "../components/shared/LabelFilterMenu.svelte";
   import QuerySearchInput from "../components/shared/QuerySearchInput.svelte";
+  import SearchTeamStatus from "../components/shared/SearchTeamStatus.svelte";
   import GroupedSidebarSection from "../components/shared/GroupedSidebarSection.svelte";
   import WorklistCaveatIcon from "../components/worklists/WorklistCaveatIcon.svelte";
   import WorklistRow from "../components/worklists/WorklistRow.svelte";
@@ -54,7 +56,7 @@
   import { getNavigate, getStores } from "../context.js";
   import { cycleLabelFilter, labelFilterChoices } from "../utils/label-filter.js";
   import { createRepoLabelFormatter } from "../utils/repo-label.js";
-  import { isEmptySearchQuery, parseSearchQuery } from "../utils/search-query.js";
+  import { isEmptySearchQuery, parseSearchQuery, searchQueryTeams } from "../utils/search-query.js";
   import { buildMobileWorklistRoute, buildRoutedItemRoute } from "../routes.js";
   import {
     mobileListOriginState,
@@ -91,10 +93,15 @@
   let stateFilter = $state<WorklistStateFilter>(readWorklistStateFilter());
   const order = readWorklistOrder();
 
-  const searching = $derived(!isEmptySearchQuery(parseSearchQuery(filters.search)));
+  const parsedSearch = $derived(parseSearchQuery(filters.search));
+  const searchTeams = $derived(searchQueryTeams(parsedSearch));
+  const searching = $derived(!isEmptySearchQuery(parsedSearch));
+  $effect(() => syncSearchTeamMembers(runtime, searchTeams, { refreshTrigger: loadedWorklist }));
   let filtersExpanded = $state(false);
   let filterPanel = $state<HTMLElement | null>(null);
-  const shownItems = $derived(worklist ? worklistItemsMatching(worklist.items, stateFilter, filters) : []);
+  const shownItems = $derived(
+    worklist ? worklistItemsMatching(worklist.items, stateFilter, filters, getCachedGitHubTeamMembers) : [],
+  );
 
   const filterMenu = $derived(worklistFilterMenu(filters, grouping, labelFilterMenu));
   const labelChoices = $derived(
@@ -310,6 +317,7 @@
             placeholder="Filter items..."
             ariaLabel="Filter worklist items"
           />
+          <SearchTeamStatus teams={searchTeams} excludedTeams={parsedSearch.excludeTeams} />
         </div>
         <IconButton
           size="md"

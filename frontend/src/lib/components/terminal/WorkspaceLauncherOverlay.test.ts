@@ -1,9 +1,9 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { resetModalStack, getStackDepth } from "../../stores/keyboard/modal-stack.svelte.js";
 
 import WorkspaceLauncherOverlay from "./WorkspaceLauncherOverlay.svelte";
-import AppRuntimeHarness from "../../../test/AppRuntimeHarness.svelte";
+import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
 
 const launchTargets = [
   { key: "codex", label: "Codex", kind: "agent", source: "builtin", available: true },
@@ -11,17 +11,14 @@ const launchTargets = [
 ];
 
 function renderOverlay(props: Record<string, unknown> = {}) {
-  return render(AppRuntimeHarness, {
-    props: {
-      component: WorkspaceLauncherOverlay,
-      open: true,
-      launchTargets,
-      sessions: [],
-      onClose: vi.fn(),
-      onLaunch: vi.fn(),
-      onOpenSession: vi.fn(),
-      ...props,
-    },
+  return renderWithAppRuntime(WorkspaceLauncherOverlay, {
+    open: true,
+    launchTargets,
+    sessions: [],
+    onClose: vi.fn(),
+    onLaunch: vi.fn(),
+    onOpenSession: vi.fn(),
+    ...props,
   });
 }
 

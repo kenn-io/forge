@@ -18,11 +18,7 @@ func TestItemListsAllowedRepoIDs(t *testing.T) {
 		insertTestIssue(t, database, repoID, 41+i, "Example issue", activity)
 	}
 	// More IDs than SQLite allows bound variables in one statement.
-	large := make([]int64, 0, 40_000)
-	for id := range int64(40_000) {
-		large = append(large, retained+1+id)
-	}
-	large = append(large, tracked)
+	large := idsBeyondSQLiteVariableLimit(retained+1, tracked)
 	for _, test := range []struct {
 		name    string
 		allowed []int64

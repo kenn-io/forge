@@ -1,6 +1,6 @@
 import { Effect } from "effect";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import type { GeneratedClient } from "../api/generated-api.js";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vite-plus/test";
+import type { RouteMethod, RouteMockClient } from "../testing/test/route-mock-client.js";
 import type { OwnedAppRuntime } from "../app/runtime.js";
 import { makeTestAppRuntime } from "../testing/effect-layers.js";
 
@@ -22,20 +22,12 @@ vi.stubGlobal("localStorage", {
 import { createDiffStore } from "./diff.svelte.js";
 import type { DiffScope } from "./diff.svelte.js";
 
-type TestClient = GeneratedClient;
-
-interface TestGetOptions {
-  params?: {
-    query?: Record<string, string | number | boolean | undefined>;
-  };
-}
-
-let mockGet: ReturnType<typeof vi.fn>;
+let mockGet: Mock<RouteMethod>;
 let store: ReturnType<typeof createDiffStore>;
 let runtime: OwnedAppRuntime;
-const client = {
-  GET: (path: string, options?: TestGetOptions) => mockGet(path, options),
-} as unknown as TestClient;
+const client: RouteMockClient = {
+  GET: (path, options) => mockGet(path, options),
+};
 
 function makeDiffResponse() {
   return {
@@ -70,7 +62,7 @@ function makeCommitsResponse(n: number = 3) {
 }
 
 function installClient(commitCount = 3): void {
-  mockGet = vi.fn(async (path: string) => {
+  mockGet = vi.fn<RouteMethod>(async (path: string) => {
     if (path.includes("/commits")) {
       return {
         data: makeCommitsResponse(commitCount),
@@ -114,7 +106,7 @@ async function loadCommits(): Promise<void> {
 
 function lastDiffQuery(): URLSearchParams {
   const call = mockGet.mock.calls.findLast(([path]) => String(path).includes("/diff"));
-  const options = call?.[1] as TestGetOptions | undefined;
+  const options = call?.[1];
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(options?.params?.query ?? {})) {
     if (value !== undefined) query.set(key, String(value));

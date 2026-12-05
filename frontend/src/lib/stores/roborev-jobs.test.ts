@@ -19,7 +19,7 @@ const storeRuntimes = new WeakMap<JobsStore, OwnedAppRuntime>();
 let ownerSequence = 0;
 
 function fetchSignal(input: RequestInfo | URL, init?: RequestInit): AbortSignal | undefined {
-  return input instanceof Request ? input.signal : init?.signal;
+  return input instanceof Request ? input.signal : (init?.signal ?? undefined);
 }
 
 function createJobsStore(

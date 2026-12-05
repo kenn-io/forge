@@ -2,12 +2,14 @@ package configreload
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/configwatch"
@@ -49,6 +51,7 @@ type StartupConfigSnapshot struct {
 	Relay                           config.Relay
 	SyncInterval                    string
 	NotificationSyncInterval        string
+	NotificationPollingEnabled      bool
 	NotificationPropagationInterval string
 	NotificationBatchSize           int
 	DefaultPlatformHost             string
@@ -120,6 +123,7 @@ func SnapshotStartupConfig(cfg *config.Config) StartupConfigSnapshot {
 		Relay:                           cfg.Relay,
 		SyncInterval:                    cfg.SyncInterval,
 		NotificationSyncInterval:        cfg.Notifications.SyncInterval,
+		NotificationPollingEnabled:      cfg.NotificationPollingEnabled(),
 		NotificationPropagationInterval: cfg.Notifications.PropagationInterval,
 		NotificationBatchSize:           cfg.Notifications.BatchSize,
 		DefaultPlatformHost:             cfg.DefaultPlatformHost,
@@ -361,7 +365,7 @@ func githubAppSplitHosts(cfg *config.Config) []string {
 	return hosts
 }
 
-func (s StartupConfigSnapshot) RestartRequiredFor(cfg *config.Config) bool {
+func (s *StartupConfigSnapshot) RestartRequiredFor(cfg *config.Config) bool {
 	if cfg == nil {
 		return true
 	}
@@ -369,12 +373,13 @@ func (s StartupConfigSnapshot) RestartRequiredFor(cfg *config.Config) bool {
 	// TokenEnvNames is the boot baseline for runtime strip-env
 	// accumulation, not a startup binding: token env changes hot-reload
 	// through the token sources, so they must not flag a restart.
-	s.TokenEnvNames = nil
+	current := *s
+	current.TokenEnvNames = nil
 	candidate.TokenEnvNames = nil
 	// Reflect-deep-equal handles slice and pointer comparison correctly
 	// here; the snapshot owns its own slices so external mutation cannot
 	// blur the comparison.
-	return !reflect.DeepEqual(s, candidate)
+	return !reflect.DeepEqual(current, candidate)
 }
 
 // providerHostBinding is the part of the snapshot that wires one provider
@@ -387,7 +392,7 @@ type providerHostBinding struct {
 	AppSplit         bool
 }
 
-func (s StartupConfigSnapshot) providerHostBinding(platformName, host string) providerHostBinding {
+func (s *StartupConfigSnapshot) providerHostBinding(platformName, host string) providerHostBinding {
 	matches := func(key tokenauth.Key) bool {
 		return key.Platform == platformName && strings.EqualFold(key.Host, host)
 	}
@@ -421,11 +426,55 @@ func (s StartupConfigSnapshot) providerHostBinding(platformName, host string) pr
 // ProviderHostRestartRequired reports whether cfg changed a setting that
 // wires the provider host at startup. Reloads keep such a change from taking
 // effect until restart, so a host that starts late must not apply it either.
-func (s StartupConfigSnapshot) ProviderHostRestartRequired(cfg *config.Config, platformName, host string) bool {
+func (s *StartupConfigSnapshot) ProviderHostRestartRequired(cfg *config.Config, platformName, host string) bool {
+	candidate := SnapshotStartupConfig(cfg)
 	return !reflect.DeepEqual(
 		s.providerHostBinding(platformName, host),
-		SnapshotStartupConfig(cfg).providerHostBinding(platformName, host),
+		candidate.providerHostBinding(platformName, host),
 	)
+}
+
+// AdoptProviderHost updates the startup binding for a host started at runtime.
+// A change to GitHub App topology still requires a restart.
+func (s *StartupConfigSnapshot) AdoptProviderHost(cfg *config.Config, platformName, host string) bool {
+	next := SnapshotStartupConfig(cfg)
+	oldBinding := s.providerHostBinding(platformName, host)
+	newBinding := next.providerHostBinding(platformName, host)
+	if oldBinding.AppSplit != newBinding.AppSplit {
+		return false
+	}
+	matches := func(key tokenauth.Key) bool {
+		return key.Platform == platformName && strings.EqualFold(key.Host, host)
+	}
+	s.ProviderHosts = append(slices.DeleteFunc(slices.Clone(s.ProviderHosts), matches), newBinding.Hosts...)
+	slices.SortFunc(s.ProviderHosts, func(a, b tokenauth.Key) int {
+		if c := strings.Compare(a.Platform, b.Platform); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Host, b.Host)
+	})
+	s.PlatformTransports = append(slices.DeleteFunc(slices.Clone(s.PlatformTransports), func(t startupPlatformTransport) bool {
+		return t.Platform == platformName && strings.EqualFold(t.Host, host)
+	}), newBinding.Transports...)
+	slices.SortFunc(s.PlatformTransports, func(a, b startupPlatformTransport) int {
+		if c := strings.Compare(a.Platform, b.Platform); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Host, b.Host)
+	})
+	mergeRoutes := func(current, replacement []tokenauth.Descriptor) []tokenauth.Descriptor {
+		current = append(slices.DeleteFunc(slices.Clone(current), func(d tokenauth.Descriptor) bool { return matches(d.Key) }), replacement...)
+		slices.SortFunc(current, func(a, b tokenauth.Descriptor) int {
+			if c := strings.Compare(a.Key.Host, b.Key.Host); c != 0 {
+				return c
+			}
+			return strings.Compare(a.Key.Scope, b.Key.Scope)
+		})
+		return current
+	}
+	s.GitHubCredentialRoutes = mergeRoutes(s.GitHubCredentialRoutes, newBinding.CredentialRoutes)
+	s.GitHubArchiveCredentialRoutes = mergeRoutes(s.GitHubArchiveCredentialRoutes, newBinding.ArchiveRoutes)
+	return true
 }
 
 // startConfigWatcher initializes the fsnotify-based watcher. It is a noop
@@ -464,10 +513,15 @@ func (s *Handlers) StartConfigWatcher() {
 func (s *Handlers) HandleConfigFileChanged() {
 	s.ConfigReloadMu.Lock()
 	defer s.ConfigReloadMu.Unlock()
+	s.HandleConfigFileChangedLocked()
+}
+
+// HandleConfigFileChangedLocked applies a saved config while the caller holds ConfigReloadMu.
+func (s *Handlers) HandleConfigFileChangedLocked() ConfigChangedEvent {
 	// Checked under the reload lock: cfgPath is settled at construction,
 	// but tests swap it to exercise persistence failures.
 	if (*s.CfgPath) == "" {
-		return
+		return ConfigChangedEvent{}
 	}
 
 	event := s.ApplyConfigChange(s.BgCtx)
@@ -480,6 +534,7 @@ func (s *Handlers) HandleConfigFileChanged() {
 	if event.Valid && s.ReconcileDeclaredSpokes != nil {
 		s.RunBackground(s.ReconcileDeclaredSpokes)
 	}
+	return event
 }
 
 // applyConfigChange reloads the config file, copies hot-reloadable fields
@@ -558,8 +613,11 @@ func (s *Handlers) ApplyConfigChange(ctx context.Context) ConfigChangedEvent {
 	s.CfgMu.Unlock()
 
 	s.UpdateTokenSourcesForReload(newCfg)
+	startNeedsRestart := s.startCredentialedHosts(ctx, newCfg)
+	s.CfgMu.Lock()
 	restartRequired := s.BootCfgSnapshot.RestartRequiredFor(newCfg)
-	if s.reloadCredentialNeedsClientRebuild(ctx, newCfg) {
+	s.CfgMu.Unlock()
+	if startNeedsRestart {
 		restartRequired = true
 	}
 	docsapi.WarnDaemonBindings(newCfg.DocFolders)
@@ -582,7 +640,9 @@ func (s *Handlers) ApplyConfigChange(ctx context.Context) ConfigChangedEvent {
 	if (*s.Syncer) != nil {
 		previous = (*s.Syncer).TrackedRepos()
 	}
-	resolved, skipped := s.resolveReposForReload(ctx, newCfg, previous)
+	discoverCtx := ghclient.WithBackgroundDiscovery(ctx)
+	var pauseUntil time.Time
+	resolved, skipped := s.resolveReposForReload(discoverCtx, newCfg, previous, &pauseUntil)
 	if len(skipped) > 0 {
 		slog.Info(
 			"config reload: skipping repos for unknown platform hosts",
@@ -593,7 +653,7 @@ func (s *Handlers) ApplyConfigChange(ctx context.Context) ConfigChangedEvent {
 	}
 	if (*s.Syncer) != nil {
 		(*s.Syncer).SetAirplaneMode(newCfg.AirplaneMode)
-		if err := (*s.Syncer).SetReposWithContext(ctx, resolved, true); err != nil {
+		if err := (*s.Syncer).SetReposWithContext(discoverCtx, resolved, true); err != nil {
 			(*s.Syncer).SetAirplaneMode(previousAirplaneMode)
 			return ConfigChangedEvent{
 				Valid: false,
@@ -631,6 +691,7 @@ func (s *Handlers) ApplyConfigChange(ctx context.Context) ConfigChangedEvent {
 	s.ApplyPullConfigLocked()
 	s.ApplyIssueConfigLocked()
 	s.CfgMu.Unlock()
+	s.scheduleReloadPauseRetry(pauseUntil)
 	if tmuxGraphicsChanged {
 		s.ApplyTmuxGraphics(ctx)
 	}
@@ -653,6 +714,9 @@ func (s *Handlers) ApplyConfigChange(ctx context.Context) ConfigChangedEvent {
 	s.ReconcileGitHubNativeStackProjection(
 		nativeStacksPrevious, newCfg.PullRequests.GitHubNativeStacksEnabled(),
 	)
+	if s.PruneGitHubTeamCache != nil {
+		s.PruneGitHubTeamCache(ctx)
+	}
 
 	// Removing an exact entry from the TOML file must release its
 	// hidden-from-UI preference just like the DELETE handler; otherwise a
@@ -674,38 +738,48 @@ func (s *Handlers) ApplyConfigChange(ctx context.Context) ConfigChangedEvent {
 	return ConfigChangedEvent{Valid: true, RestartRequired: restartRequired}
 }
 
-// reloadCredentialNeedsClientRebuild reports whether the reloaded config
-// resolves a token for a configured platform host that has no live provider
-// client. Clients are constructed at startup from the sources that resolved
-// then, so a credential added for a host that booted credential-less cannot
-// serve sync, settings, or import requests until restart — surface that
-// instead of reporting a clean hot reload. Hosts whose token still does not
-// resolve are skipped: restarting would not make them usable either.
-func (s *Handlers) reloadCredentialNeedsClientRebuild(
-	ctx context.Context,
-	cfg *config.Config,
-) bool {
-	if (*s.Syncer) == nil || (*s.TokenSources) == nil || cfg == nil {
+// startCredentialedHosts adopts host bindings only after their clients start.
+func (s *Handlers) startCredentialedHosts(ctx context.Context, cfg *config.Config) bool {
+	if (*s.Syncer) == nil || cfg == nil {
 		return false
 	}
+	needsRestart := false
 	for _, pc := range cfg.Platforms {
-		if _, err := (*s.Syncer).RepositoryReader(
-			platform.Kind(pc.Type), pc.Host,
-		); err == nil {
+		if _, err := (*s.Syncer).Registry().Provider(platform.Kind(pc.Type), pc.Host); err == nil {
 			continue
 		}
-		src, ok := (*s.TokenSources).Get(tokenauth.Key{
-			Platform: pc.Type,
-			Host:     pc.Host,
-		})
-		if !ok || src == nil {
+		if s.StartProviderHost == nil {
+			if (*s.TokenSources) != nil {
+				if src, ok := (*s.TokenSources).Get(tokenauth.Key{Platform: pc.Type, Host: pc.Host}); ok && src != nil {
+					if _, err := src.Token(ctx); err == nil {
+						needsRestart = true
+					}
+				}
+			}
 			continue
 		}
-		if _, err := src.Token(ctx); err == nil {
-			return true
+		s.CfgMu.Lock()
+		next := *s.BootCfgSnapshot
+		adopted := next.AdoptProviderHost(cfg, pc.Type, pc.Host)
+		s.CfgMu.Unlock()
+		if !adopted {
+			needsRestart = true
+			continue
 		}
+		if err := s.StartProviderHost(ctx, cfg, pc.Type, pc.Host); err != nil {
+			if !errors.Is(err, tokenauth.ErrMissingToken) {
+				needsRestart = true
+			}
+			continue
+		}
+		if s.Clones != nil {
+			s.Clones.SetAllowInsecureHTTP(pc.Type, pc.Host, pc.AllowInsecure)
+		}
+		s.CfgMu.Lock()
+		s.BootCfgSnapshot.AdoptProviderHost(cfg, pc.Type, pc.Host)
+		s.CfgMu.Unlock()
 	}
-	return false
+	return needsRestart
 }
 
 func (s *Handlers) UpdateTokenSourcesForReload(cfg *config.Config) {
@@ -891,6 +965,7 @@ func (s *Handlers) resolveReposForReload(
 	ctx context.Context,
 	cfg *config.Config,
 	previous []ghclient.RepoRef,
+	pauseUntil *time.Time,
 ) ([]ghclient.RepoRef, []string) {
 	if (*s.Syncer) == nil {
 		return nil, nil
@@ -902,7 +977,9 @@ func (s *Handlers) resolveReposForReload(
 		host := raw.PlatformHostOrDefault()
 		kind := platform.Kind(raw.PlatformOrDefault())
 		if _, err := (*s.Syncer).RepositoryReader(kind, host); err != nil {
-			for _, repo := range ghclient.FallbackConfiguredRepoRefs(previous, raw) {
+			expanded := ghclient.FallbackConfiguredRepoRefs(previous, raw)
+			ghclient.RegisterConfiguredRepoCredentialAliases((*s.Syncer).GitHubRouters(), raw, expanded)
+			for _, repo := range expanded {
 				if !repo.Key.IsZero() || slices.Contains(previous, repo) {
 					set.Add(repo, false)
 				}
@@ -914,7 +991,9 @@ func (s *Handlers) resolveReposForReload(
 			continue
 		}
 		if cfg.AirplaneMode {
-			for _, repo := range ghclient.FallbackConfiguredRepoRefs(previous, raw) {
+			expanded := ghclient.FallbackConfiguredRepoRefs(previous, raw)
+			ghclient.RegisterConfiguredRepoCredentialAliases((*s.Syncer).GitHubRouters(), raw, expanded)
+			for _, repo := range expanded {
 				set.Add(repo, false)
 			}
 			continue
@@ -928,6 +1007,7 @@ func (s *Handlers) resolveReposForReload(
 			resolveCtx, (*s.Syncer).SyncRegistry(), raw,
 		)
 		if err != nil {
+			ghclient.EarlierBackgroundPause(pauseUntil, err)
 			// Preserve cached references when resolution fails. Only
 			// unpinned entries may fall back to an unverified route.
 			slog.Warn(
@@ -938,11 +1018,55 @@ func (s *Handlers) resolveReposForReload(
 			)
 			expanded = ghclient.FallbackConfiguredRepoRefs(previous, raw)
 		}
+		ghclient.RegisterConfiguredRepoCredentialAliases((*s.Syncer).GitHubRouters(), raw, expanded)
 		for _, repo := range expanded {
 			set.Add(repo, err == nil)
 		}
 	}
 	return set.Refs(), skipped
+}
+
+func (s *Handlers) scheduleReloadPauseRetry(until time.Time) {
+	if until.IsZero() {
+		return
+	}
+	s.retryMu.Lock()
+	defer s.retryMu.Unlock()
+	if !s.retryAt.IsZero() {
+		if until.Before(s.retryAt) {
+			s.retryAt = until
+			s.retryTimer.Reset(time.Until(until))
+		}
+		return
+	}
+	s.retryAt = until
+	s.retryTimer = time.NewTimer(time.Until(until))
+	s.RunBackground(s.retryReposAfterPause)
+}
+
+func (s *Handlers) retryReposAfterPause(ctx context.Context) {
+	s.retryMu.Lock()
+	timer := s.retryTimer
+	s.retryMu.Unlock()
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return
+	case <-timer.C:
+	}
+	s.retryMu.Lock()
+	s.retryAt = time.Time{}
+	s.retryMu.Unlock()
+	var next time.Time
+	err := s.InitializeProviderRepositories(ctx, func(ctx context.Context, cfg *config.Config) []ghclient.RepoRef {
+		repos, _ := s.resolveReposForReload(ctx, cfg, (*s.Syncer).TrackedRepos(), &next)
+		return repos
+	})
+	if err != nil {
+		slog.Warn("retry config reload repositories", "err", err)
+		return
+	}
+	s.scheduleReloadPauseRetry(next)
 }
 
 // sanitizeConfigError trims internal path prefixes from the error so the
@@ -978,6 +1102,7 @@ func (s *Handlers) InitializeProviderRepositories(
 	ctx context.Context,
 	resolve func(context.Context, *config.Config) []ghclient.RepoRef,
 ) error {
+	ctx = ghclient.WithBackgroundDiscovery(ctx)
 	s.ConfigReloadMu.Lock()
 	defer s.ConfigReloadMu.Unlock()
 	if err := ctx.Err(); err != nil {

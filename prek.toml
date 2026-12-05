@@ -69,12 +69,8 @@ hooks = [
   # way PR CI does. It reads origin/main, which changes without any pushed file
   # changing, hence always_run. Stacked branches override the base ref.
   { id = "migration-history-check-push", name = "migration numbers stay unique against origin/main", language = "system", entry = "./scripts/run-hook-go.sh sh -c 'KENN_FORGE_MIGRATION_PR_BASE_REF=\"${KENN_FORGE_MIGRATION_PR_BASE_REF:-origin/main}\" exec make migration-history-check'", stages = ["pre-push"], always_run = true, pass_filenames = false, priority = 20 },
-  { id = "nilaway", name = "nilaway", language = "system", entry = "./scripts/run-hook-go.sh make nilaway", stages = [
+  { id = "nilaway", name = "nilaway", language = "system", entry = "./scripts/run-hook-go.sh make nilaway", files = "(\\.go|(^|/)go\\.(mod|sum)|^\\.golangci\\.nilaway\\.yml|^\\.custom-gcl\\.yml)$", stages = [
     "pre-push",
-  ], types_or = [
-    "go",
-    "go-mod",
-    "go-sum",
   ], pass_filenames = false, priority = 20 },
 ]
 

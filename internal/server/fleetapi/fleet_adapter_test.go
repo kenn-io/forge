@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/fleet"
 	"go.kenn.io/forge/internal/server/workspaceapi"
@@ -424,6 +425,34 @@ func TestBuildLocalRawReconcilesLiveTmuxInventory(t *testing.T) {
 	require.False(personal.Managed)
 	require.Equal(2, personal.WindowCount)
 	require.Empty(personal.Windows)
+}
+
+func TestBuildLocalRawKeepsRexShellAfterTmuxDrift(t *testing.T) {
+	require := require.New(t)
+	database := dbtest.Open(t)
+	ctx := t.Context()
+	created := time.Now().UTC()
+	require.NoError(database.InsertWorkspace(ctx, &db.Workspace{
+		ID: "ws-rex", Platform: "github", PlatformHost: "github.com", RepoOwner: "o", RepoName: "app",
+		ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: 1, GitHeadRef: "feature",
+		WorktreePath: t.TempDir(), Status: "ready", TerminalBackend: workspace.TerminalBackendRex, TmuxSession: "base", CreatedAt: created,
+	}))
+	require.NoError(database.UpsertWorkspaceRuntimeSession(ctx, &db.WorkspaceRuntimeSession{
+		WorkspaceID: "ws-rex", SessionKey: "ws-rex_agent", TargetKey: "agent", Kind: "agent",
+		Scope: "session", TmuxSession: "agent-tmux", CreatedAt: created,
+	}))
+	srv := newTestHandler(t, database, config.Fleet{})
+	monitor := newFleetTmuxMonitor([]string{"tmux"}, false, nil, nil)
+	srv.fleetTmuxMonitor = monitor
+	for _, elapsed := range []time.Duration{time.Minute, 2 * time.Minute} {
+		monitor.recordInventorySample(fleetTmuxInventorySample{PolledAt: created.Add(elapsed), Succeeded: true})
+	}
+	raw, err := srv.buildLocalRaw(ctx)
+	require.NoError(err)
+	base := requireRawSession(t, raw.Sessions, "session:ws-rex:main")
+	require.Equal("running", base.Status)
+	require.Equal("rex", base.RuntimeKind)
+	require.Equal("exited", requireRawSession(t, raw.Sessions, "session:ws-rex_agent").Status)
 }
 
 // A supervised chat whose agent exited keeps its stored record so its

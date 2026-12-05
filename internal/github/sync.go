@@ -69,6 +69,7 @@ type Syncer struct {
 	reposMu                  sync.Mutex
 	mergedActorCursorMu      sync.Mutex
 	mergedActorCursors       map[int64]mergedActorSweepState
+	mergedActorUnnamed       sync.Map // merge request row ID -> struct{}
 	interval                 time.Duration
 	watchInterval            time.Duration
 	watchedMRs               []WatchedMR
@@ -88,6 +89,7 @@ type Syncer struct {
 	branchActivityMaxCommits int
 	preferGitHubNativeStacks atomic.Bool
 	syncDisabled             atomic.Bool
+	notificationSyncDisabled atomic.Bool
 	airplaneMode             atomic.Bool
 	parallelism              atomic.Int32
 	runMu                    sync.Mutex
@@ -105,6 +107,7 @@ type Syncer struct {
 	// complete notification pass per user identity; guarded by
 	// notificationSyncMu.
 	notificationValidators map[string]string
+	notificationScans      map[string]*notificationScan
 	stopOnce               sync.Once
 	wg                     sync.WaitGroup
 	// lifecycleMu serializes TriggerRun registration with Stop so
@@ -228,6 +231,14 @@ func (s *Syncer) DisableSync() {
 	if s != nil {
 		s.syncDisabled.Store(true)
 	}
+}
+
+func (s *Syncer) DisableNotificationSync() {
+	s.notificationSyncDisabled.Store(true)
+}
+
+func (s *Syncer) NotificationSyncEnabled() bool {
+	return s != nil && !s.notificationSyncDisabled.Load()
 }
 
 func (s *Syncer) SyncEnabled() bool {

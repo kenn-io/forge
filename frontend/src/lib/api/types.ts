@@ -72,6 +72,8 @@ import type {
   SyncSettingsResponse,
   SyncStatus as GeneratedSyncStatus,
   Terminal,
+  TerminalBackend,
+  RexStatus,
   UpdateFleetSettingsInputBody,
   WorkspaceActivitySubjectResponse,
   WorkspaceKataMetadata as GeneratedWorkspaceKataMetadata,
@@ -156,6 +158,8 @@ export type ModeVisibility = GeneratedModeVisibility;
 export const DEFAULT_ACP_SETTINGS: ACPSettings = { font_family: "", font_size: 13 };
 
 export const DEFAULT_TERMINAL_SETTINGS: TerminalSettings = {
+  backend: "tmux",
+  rex_endpoint: "",
   font_family: "",
   font_size: 12,
   scrollback: 1000,
@@ -204,6 +208,7 @@ export type FleetSettings = FleetSettingsResponse;
 export type FleetSettingsUpdate = UpdateFleetSettingsInputBody;
 export type MCPSettings = McpSettingsResponse;
 export type MCPSettingsUpdate = McpSettingsUpdate;
+export type { RexStatus, TerminalBackend };
 
 export type FilePreview = FilePreviewResponse;
 export type DiffResponseWire = DiffResponse;

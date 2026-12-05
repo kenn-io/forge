@@ -1,12 +1,13 @@
 <script lang="ts">
   import { SearchInput } from "@kenn-io/kit-ui";
-  import { searchQueryOperators } from "../../utils/search-query.js";
+  import { searchQueryHighlights, type SearchQueryHighlight } from "../../utils/search-query.js";
 
-  // Search field for list queries that understand negation. A native input
-  // cannot color part of its text, so while the query contains an operator
-  // ("!", uppercase "NOT") a layer redraws the whole query over the input with
-  // operators in the accent color, and the input's own text turns transparent
-  // while it keeps the caret, selection, and all interaction.
+  // Search field for list queries that understand negation and @org/team filters.
+  // A native input cannot color part of its text, so while the query contains an
+  // operator ("!", uppercase "NOT") or team mention ("@org/team") a layer redraws
+  // the whole query over the input with tokens in the accent color, and the
+  // input's own text turns transparent while keeping the caret, selection, and
+  // all interaction.
 
   interface Props {
     value?: string;
@@ -32,24 +33,24 @@
   let geometry = $state({ left: 0, top: 0, width: 0, height: 0 });
   let scrollLeft = $state(0);
 
-  type Segment = { start: number; text: string; operator: boolean };
+  type Segment = { start: number; text: string; kind: SearchQueryHighlight["kind"] | null };
 
   const segments = $derived.by((): Segment[] => {
     const result: Segment[] = [];
     let cursor = 0;
-    for (const range of searchQueryOperators(value)) {
+    for (const range of searchQueryHighlights(value)) {
       if (range.start > cursor) {
-        result.push({ start: cursor, text: value.slice(cursor, range.start), operator: false });
+        result.push({ start: cursor, text: value.slice(cursor, range.start), kind: null });
       }
-      result.push({ start: range.start, text: value.slice(range.start, range.end), operator: true });
+      result.push({ start: range.start, text: value.slice(range.start, range.end), kind: range.kind });
       cursor = range.end;
     }
     if (cursor < value.length) {
-      result.push({ start: cursor, text: value.slice(cursor), operator: false });
+      result.push({ start: cursor, text: value.slice(cursor), kind: null });
     }
     return result;
   });
-  const hasOperators = $derived(segments.some((segment) => segment.operator));
+  const hasHighlights = $derived(segments.some((segment) => segment.kind !== null));
 
   // Moves the layer into the kit field wrapper, directly behind the input, and
   // keeps its box and horizontal scroll aligned with the input's text area.
@@ -94,7 +95,7 @@
   onkeydown={(event) => {
     if (event.key === "Enter" && !event.isComposing && !event.repeat) onsubmit?.(value);
   }}
-  class={hasOperators ? "query-field query-field--operators" : "query-field"}
+  class={hasHighlights ? "query-field query-field--operators" : "query-field"}
 />
 <!-- The #if keeps a comment anchor in this component's DOM range, so moving
      the layer into the kit field cannot confuse Svelte's sibling teardown. -->
@@ -102,7 +103,7 @@
   <div
     class="query-field__layer"
     aria-hidden="true"
-    hidden={!hasOperators}
+    hidden={!hasHighlights}
     style:left="{geometry.left}px"
     style:top="{geometry.top}px"
     style:width="{geometry.width}px"
@@ -110,8 +111,10 @@
     {@attach trackInput}
   >
     <span class="query-field__text" style:transform="translateX({-scrollLeft}px)"
-      >{#each segments as segment (segment.start)}{#if segment.operator}<span
+      >{#each segments as segment (segment.start)}{#if segment.kind === "operator"}<span
             class="query-field__operator">{segment.text}</span
+          >{:else if segment.kind === "team"}<span
+            class="query-field__team">{segment.text}</span
           >{:else}{segment.text}{/if}{/each}</span
     >
   </div>
@@ -149,7 +152,8 @@
     text-rendering: auto;
   }
 
-  .query-field__operator {
+  .query-field__operator,
+  .query-field__team {
     color: var(--accent-blue);
   }
 </style>

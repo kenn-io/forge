@@ -194,6 +194,7 @@ components:
             - hubUnavailable
             - internalError
             - issueNotFound
+            - missingCredential
             - mutationOutcomeUnknown
             - notFound
             - payloadTooLarge
@@ -203,6 +204,7 @@ components:
             - rateLimited
             - repoNotFound
             - resyncRequired
+            - rexUnavailable
             - serviceUnavailable
             - settingsUnavailable
             - spokePreparationInProgress

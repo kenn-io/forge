@@ -2,9 +2,11 @@
   import RotateCcwIcon from "@lucide/svelte/icons/rotate-ccw";
   import { Button, Checkbox, CodeBlock, NumberInput } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
+  import { untrack } from "svelte";
   import type {
     MCPSettings as MCPSettingsType,
     MCPSettingsUpdate,
+    Settings,
   } from "../../api/types.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { showFlash } from "../../stores/flash.svelte.js";
@@ -12,13 +14,16 @@
     SettingsWorkflow,
     settingsErrorMessage,
   } from "../../stores/settings-workflow.js";
+  import RestartSetting from "./RestartSetting.svelte";
 
   interface Props {
     mcp: MCPSettingsType;
     onUpdate: (mcp: MCPSettingsType) => void;
+    onRestarted: (settings: Settings) => void;
+    restarting?: boolean;
   }
 
-  let { mcp, onUpdate }: Props = $props();
+  let { mcp, onUpdate, onRestarted, restarting = $bindable(false) }: Props = $props();
   const runtime = getAppRuntime();
   // svelte-ignore state_referenced_locally
   let currentMCP = $state(mcp);
@@ -31,6 +36,16 @@
   // svelte-ignore state_referenced_locally
   let diffCacheDraft = $state<number | null>(mcp.diff_cache_mb || null);
   let diffCacheValid = $state(true);
+
+  $effect(() => {
+    const updated = mcp;
+    untrack(() => {
+      if (enabledDraft === currentMCP.enabled) enabledDraft = updated.enabled;
+      if (portValid && (portDraft ?? 0) === (currentMCP.port ?? 0)) portDraft = updated.port || null;
+      if (diffCacheValid && (diffCacheDraft ?? 0) === (currentMCP.diff_cache_mb ?? 0)) diffCacheDraft = updated.diff_cache_mb || null;
+      currentMCP = updated;
+    });
+  });
 
   const parsedPort = $derived(portDraft ?? 0);
   const parsedDiffCache = $derived(diffCacheDraft ?? 0);
@@ -45,7 +60,7 @@
       parsedDiffCache !== (currentMCP.diff_cache_mb ?? 0),
   );
   const canSave = $derived(
-    !saving && isDirty && portValid && diffCacheValid,
+    !saving && !restarting && isDirty && portValid && diffCacheValid,
   );
   const clientConfiguration = $derived.by(() => {
     if (!currentMCP.active_url) return "";
@@ -102,13 +117,14 @@
       },
     );
   }
+
 </script>
 
 <div class="mcp-settings">
   <Checkbox
     class="toggle-row"
     bind:checked={enabledDraft}
-    disabled={saving}
+    disabled={saving || restarting}
     ariaLabel="Enable MCP companion"
   >
     <span>
@@ -131,7 +147,7 @@
         }}
         bind:value={portDraft}
         placeholder="Same as Forge"
-        disabled={saving}
+        disabled={saving || restarting}
         invalid={!portValid}
         ariaLabel="Port"
       />
@@ -152,7 +168,7 @@
         }}
         bind:value={diffCacheDraft}
         placeholder="128"
-        disabled={saving}
+        disabled={saving || restarting}
         invalid={!diffCacheValid}
         ariaLabel="Diff cache"
       >
@@ -167,7 +183,7 @@
       size="sm"
       type="button"
       onclick={resetDraft}
-      disabled={!isDirty || saving}
+      disabled={!isDirty || saving || restarting}
     >
       <RotateCcwIcon size="14" strokeWidth="2.2" aria-hidden="true" />
       Reset
@@ -184,16 +200,18 @@
   </div>
 
   {#if currentMCP.restart_required}
-    <div class="restart-banner" role="status">
+    <RestartSetting bind:restarting disabled={saving || isDirty} {onRestarted}>
       <strong>Restart required.</strong>
-      {#if currentMCP.enabled && !currentMCP.active_url}
-        The MCP companion will start after the Forge daemon restarts.
+      {#if isDirty}
+        Save or reset your changes to restart.
+      {:else if currentMCP.enabled && !currentMCP.active_url}
+        The MCP companion will start after Forge restarts.
       {:else if !currentMCP.enabled && currentMCP.active_url}
-        The active companion will stop after the Forge daemon restarts.
+        The active companion will stop after Forge restarts.
       {:else}
-        Restart the Forge daemon to apply these settings.
+        Restart Forge to apply these settings.
       {/if}
-    </div>
+    </RestartSetting>
   {/if}
 
   {#if currentMCP.active_url}
@@ -293,16 +311,6 @@
     display: flex;
     justify-content: flex-end;
     gap: var(--space-2);
-  }
-
-  .restart-banner {
-    padding: 9px 11px;
-    border: 1px solid var(--diff-stale-border);
-    border-radius: var(--radius-sm);
-    background: var(--diff-stale-bg);
-    color: var(--diff-stale-text);
-    font-size: var(--font-size-sm);
-    line-height: 1.45;
   }
 
   .connection {

@@ -40,6 +40,8 @@ schema migrations in `internal/db/migrations/` (`NNNNNN_description.{up,down}.sq
 
 ## Rules
 
+- Keep each migration in golang-migrate’s transaction: do not use `NoTxWrap` or `COMMIT` in SQL. The clean marker commits with the migration, and startup rolls a dirty version back.
+
 - Keep `.down.sql` honest: if data cleanup is one-way, say so and undo only reversible schema artifacts.
 - Retiring manual kanban states authorizes discarding their values and metadata for
   PRs and issues; it does not authorize changing provider lifecycle, automerge,

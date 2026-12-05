@@ -1,3 +1,4 @@
+export * as AccountsService from "./accounts/accounts.ts";
 export * as ActivityService from "./activity/activity.ts";
 export * as ArchiveService from "./archive/archive.ts";
 export * as DefaultService from "./default/default.ts";

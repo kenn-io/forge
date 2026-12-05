@@ -2,11 +2,15 @@ package github
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"sync/atomic"
 	"time"
 
+	"go.kenn.io/forge/githubapp"
 	"go.kenn.io/forge/platform"
 )
 
@@ -15,7 +19,15 @@ type (
 	archiveSyncBudgetKey                 struct{}
 	archiveAttemptAllowanceKey           struct{}
 	archiveProviderAttemptReservationKey struct{}
+	backgroundResponseTimeoutKey         struct{}
+	repoResponseTimeoutKey               struct{}
 )
+
+var backgroundResponseTimeout = 2 * time.Minute
+
+func withBackgroundResponseTimeout(ctx context.Context) context.Context {
+	return context.WithValue(ctx, backgroundResponseTimeoutKey{}, true)
+}
 
 // archiveAttemptAllowance is a shared, mutable counter of the provider capacity
 // an admitted archive request is still allowed to consume. Headerless providers
@@ -187,6 +199,14 @@ func WithSyncBudget(ctx context.Context) context.Context {
 	return context.WithValue(ctx, syncBudgetKey{}, true)
 }
 
+type backgroundDiscoveryKey struct{}
+
+// WithBackgroundDiscovery marks repository discovery that nobody is waiting on,
+// so a GitLab pause holds it without charging it to the sync budget.
+func WithBackgroundDiscovery(ctx context.Context) context.Context {
+	return context.WithValue(ctx, backgroundDiscoveryKey{}, true)
+}
+
 type userRefreshKey struct{}
 
 // WithUserRefresh marks refresh work requested by the UI while retaining its sync budget.
@@ -241,8 +261,9 @@ func IsArchiveSyncBudgetContext(ctx context.Context) bool {
 // Transparent retries inside net/http.Transport are not visible
 // to RoundTripper wrappers and are not counted.
 type budgetTransport struct {
-	base   http.RoundTripper
-	budget *SyncBudget
+	base    http.RoundTripper
+	budget  *SyncBudget
+	tracker *RateTracker
 }
 
 type syncBudgetExhaustedError struct {
@@ -262,10 +283,12 @@ func (e *syncBudgetExhaustedError) Unwrap() error {
 }
 
 func WrapSyncBudgetTransport(base http.RoundTripper, budget *SyncBudget) http.RoundTripper {
-	if budget == nil {
-		return base
-	}
 	return &budgetTransport{base: base, budget: budget}
+}
+
+// WrapGitLabSyncBudgetTransport also pauses background work after a GitLab 429.
+func WrapGitLabSyncBudgetTransport(base http.RoundTripper, budget *SyncBudget, tracker *RateTracker) http.RoundTripper {
+	return &budgetTransport{base: base, budget: budget, tracker: tracker}
 }
 
 // archiveAttemptProviderReserved reports whether the attempt in ctx is
@@ -285,10 +308,22 @@ func archiveAttemptProviderReserved(ctx context.Context) bool {
 func (t *budgetTransport) RoundTrip(
 	req *http.Request,
 ) (*http.Response, error) {
+	background := t.tracker != nil && req.Context().Value(userRefreshKey{}) == nil &&
+		(IsSyncBudgetContext(req.Context()) || req.Context().Value(backgroundDiscoveryKey{}) != nil)
+	if background {
+		if until := t.tracker.PausedUntil(); !until.IsZero() {
+			return nil, t.rateLimitedError(until)
+		}
+	}
+	if first, ok := req.Context().Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error]); ok {
+		if err := first.Load(); err != nil {
+			return nil, fmt.Errorf("skipped after earlier timeout: %w", *err)
+		}
+	}
 	if !ConsumeArchiveAttemptAllowance(req.Context()) {
 		return nil, platform.ErrArchiveAttemptBudget
 	}
-	counted := IsSyncBudgetContext(req.Context())
+	counted := t.budget != nil && IsSyncBudgetContext(req.Context())
 	archive := IsArchiveSyncBudgetContext(req.Context())
 	if archive && archiveAttemptProviderReserved(req.Context()) {
 		counted = false
@@ -309,9 +344,132 @@ func (t *budgetTransport) RoundTrip(
 			return nil, newSyncBudgetExhaustedError(resetAt)
 		}
 	}
-	resp, err := t.base.RoundTrip(req)
+	resp, err := roundTripWithBackgroundTimeout(t.base, req)
+	if t.tracker != nil && resp != nil && resp.StatusCode == http.StatusTooManyRequests {
+		until := gitlabRateLimitDeadline(resp, time.Now())
+		t.tracker.Pause(until)
+		if background {
+			// Given the response, the GitLab client would hold this worker until
+			// its own wait ends and then send the request again.
+			_ = resp.Body.Close()
+			return nil, t.rateLimitedError(until)
+		}
+	}
 	if counted && resp != nil && resp.StatusCode == http.StatusNotModified {
 		t.budget.refundKind(window, 1, kind)
 	}
 	return resp, err
+}
+
+// gitlabRateLimitDeadline picks the end of a 429 wait. GitLab's own reset
+// header stands in when Retry-After gives no future time, and a minute when
+// neither does. Retry-After: 0 gives no pause.
+func gitlabRateLimitDeadline(resp *http.Response, now time.Time) time.Time {
+	status := githubapp.StatusError{StatusCode: resp.StatusCode, Header: http.Header{
+		"Retry-After":       {resp.Header.Get("Retry-After")},
+		"X-Ratelimit-Reset": {resp.Header.Get("RateLimit-Reset")},
+	}}
+	until := status.RetryDeadline(now)
+	if !until.Before(now) {
+		return until
+	}
+	status.Header.Del("Retry-After")
+	if until = status.RetryDeadline(now); until.After(now) {
+		return until
+	}
+	return now.Add(time.Minute)
+}
+
+// rateLimitedError reports a 429 wait as a duration: error text is saved, and
+// the pause deadline must not outlive the process.
+func (t *budgetTransport) rateLimitedError(until time.Time) error {
+	limited := &platform.Error{
+		Code: platform.ErrCodeRateLimited, Provider: platform.KindGitLab, PlatformHost: t.tracker.PlatformHost(),
+		Err: errors.New("HTTP 429"),
+	}
+	if wait := time.Until(until); wait > 0 {
+		limited.ResetAt = &until
+		limited.Err = fmt.Errorf("HTTP 429, wait %s: %w", wait.Round(time.Second), platform.ErrBackgroundPaused)
+	}
+	return limited
+}
+
+// backgroundCredentialSource bounds token lookup independently of each wire attempt.
+type backgroundCredentialSource struct{ platform.CredentialSource }
+
+func (s backgroundCredentialSource) Token(ctx context.Context) (string, error) {
+	if ctx.Value(backgroundResponseTimeoutKey{}) == nil {
+		return s.CredentialSource.Token(ctx)
+	}
+	if first, ok := ctx.Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error]); ok {
+		if err := first.Load(); err != nil {
+			return "", fmt.Errorf("skipped after earlier timeout: %w", *err)
+		}
+	}
+	bounded, cancel := context.WithTimeout(ctx, backgroundResponseTimeout)
+	defer cancel()
+	token, err := s.CredentialSource.Token(bounded)
+	if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+		recordRepoResponseTimeout(ctx, err)
+	}
+	return token, err
+}
+
+func boundedCredentialSource(source platform.CredentialSource) platform.CredentialSource {
+	if source == nil {
+		return nil
+	}
+	return backgroundCredentialSource{source}
+}
+
+func roundTripWithBackgroundTimeout(base http.RoundTripper, req *http.Request) (*http.Response, error) {
+	if req.Context().Value(backgroundResponseTimeoutKey{}) == nil {
+		return base.RoundTrip(req)
+	}
+	ctx, cancel := context.WithCancel(req.Context())
+	resp, err := platform.DoWithHeaderTimeout(base.RoundTrip, req.WithContext(ctx), backgroundResponseTimeout, "provider")
+	if err != nil {
+		cancel()
+		if req.Context().Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+			recordRepoResponseTimeout(req.Context(), err)
+		}
+		return nil, err
+	}
+	resp.Body = &backgroundResponseBody{ReadCloser: resp.Body, cancel: cancel, timeout: backgroundResponseTimeout, ctx: req.Context()}
+	return resp, nil
+}
+
+// backgroundResponseBody bounds each wait for body bytes, not the time spent
+// processing them, so a page that continues to arrive can take any length.
+type backgroundResponseBody struct {
+	io.ReadCloser
+	cancel   context.CancelFunc
+	timeout  time.Duration
+	ctx      context.Context
+	timedOut atomic.Bool
+}
+
+func (b *backgroundResponseBody) Read(p []byte) (int, error) {
+	wait := time.AfterFunc(b.timeout, func() {
+		b.timedOut.Store(true)
+		b.cancel()
+	})
+	n, err := b.ReadCloser.Read(p)
+	wait.Stop()
+	if b.timedOut.Load() && err != nil && !errors.Is(err, io.EOF) {
+		err = fmt.Errorf("no provider response body data within %s: %w", b.timeout, context.DeadlineExceeded)
+		recordRepoResponseTimeout(b.ctx, err)
+	}
+	return n, err
+}
+
+func recordRepoResponseTimeout(ctx context.Context, err error) {
+	if first, ok := ctx.Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error]); ok {
+		first.CompareAndSwap(nil, &err)
+	}
+}
+
+func (b *backgroundResponseBody) Close() error {
+	b.cancel()
+	return b.ReadCloser.Close()
 }

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import type { Assignment, Connection, Discovery } from "../../api/generated/models/index.js";
 import { createMockApiFetch, mockSettings } from "../../../test/mockApiFetch.js";
@@ -13,7 +13,7 @@ vi.mock("../../context.js", async (importOriginal) => ({
 }));
 
 import DevboxSettings from "./DevboxSettings.svelte";
-import SettingsRuntimeHarness from "./SettingsRuntimeHarness.svelte";
+import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
 
 const assignment: Assignment = {
   host_id: "build-a",
@@ -101,10 +101,11 @@ it("lists machines once, shows live status, and selects the default in place", a
         connections = [];
         return new Response(null, { status: 204 });
       }
+      return null;
     },
   ]);
   vi.stubGlobal("fetch", api.fetch);
-  render(SettingsRuntimeHarness, { component: DevboxSettings, componentProps: {} });
+  renderWithAppRuntime(DevboxSettings, {});
 
   const list = screen.getByRole("list", { name: "Workspace machines" });
   const local = screen.getByRole("radio", { name: "Run new workspaces on this Forge machine" });
@@ -150,10 +151,11 @@ it("offers Reconnect for an unreachable devbox", async () => {
       if (url.pathname === "/api/v1/devboxes/discovery") return Response.json({ ...discovery, devboxes: [] });
       if (url.pathname === "/api/v1/snapshot")
         return Response.json({ hosts: [selfHost, devboxHost(false)], workspaces: [] });
+      return null;
     },
   ]);
   vi.stubGlobal("fetch", api.fetch);
-  render(SettingsRuntimeHarness, { component: DevboxSettings, componentProps: {} });
+  renderWithAppRuntime(DevboxSettings, {});
   await screen.findByText("Offline");
   expect(screen.getByText(/connection refused/)).toBeTruthy();
   expect(screen.getByRole("button", { name: "Reconnect Build A" })).toBeTruthy();
@@ -180,10 +182,11 @@ it("lets saved machines and local preference save while registry discovery is pe
           }
           return Response.json(saved);
         }
+        return null;
       },
     ]).fetch,
   );
-  render(SettingsRuntimeHarness, { component: DevboxSettings, componentProps: {} });
+  renderWithAppRuntime(DevboxSettings, {});
   const remote = (await screen.findByRole("radio", { name: "Run new workspaces on Build A" })) as HTMLInputElement;
   const local = screen.getByRole("radio", { name: "Run new workspaces on this Forge machine" }) as HTMLInputElement;
   expect(remote.disabled).toBe(false);
@@ -218,10 +221,11 @@ it("keeps saved machines visible when discovery fails, then explains an empty as
               { status: 403, headers: { "Content-Type": "application/problem+json" } },
             )
           : Response.json({ ...discovery, devboxes: [] });
+      return null;
     },
   ]);
   vi.stubGlobal("fetch", api.fetch);
-  const mounted = render(SettingsRuntimeHarness, { component: DevboxSettings, componentProps: {} });
+  const mounted = renderWithAppRuntime(DevboxSettings, {});
   await screen.findByText(/Account is not enrolled/);
   expect(screen.getByRole("button", { name: "Manage Build A" })).toBeTruthy();
   expect(screen.getByLabelText("Registry address")).toBeTruthy();
@@ -233,10 +237,67 @@ it("keeps saved machines visible when discovery fails, then explains an empty as
       ({ url }) => {
         if (url.pathname === "/api/v1/devboxes") return Response.json([]);
         if (url.pathname === "/api/v1/devboxes/discovery") return Response.json({ ...discovery, devboxes: [] });
+        return null;
       },
     ]).fetch,
   );
-  render(SettingsRuntimeHarness, { component: DevboxSettings, componentProps: {} });
+  renderWithAppRuntime(DevboxSettings, {});
   await screen.findByText(/No devboxes are assigned to you yet/);
   expect(screen.queryByLabelText("Registry address")).toBeNull();
+});
+
+it("shows which machines run new workspaces in Rex and whether Rex is up", async () => {
+  const capabilities = (terminalBackend: string, rex: boolean) => ({
+    dependencies: { git: true, tmux: true, rex },
+    features: { rexVersion: rex ? "1.0.1" : undefined, terminalBackend },
+  });
+  const api = createMockApiFetch([
+    ({ url }) => {
+      if (url.pathname === "/api/v1/devboxes") return Response.json([connection]);
+      if (url.pathname === "/api/v1/devboxes/discovery") return Response.json(discovery);
+      if (url.pathname === "/api/v1/snapshot")
+        return Response.json({
+          hosts: [
+            { ...selfHost, capabilities: capabilities("rex", true) },
+            { ...devboxHost(true), capabilities: capabilities("rex", false) },
+          ],
+          workspaces: [],
+        });
+      return null;
+    },
+  ]);
+  vi.stubGlobal("fetch", api.fetch);
+  renderWithAppRuntime(DevboxSettings, {});
+
+  expect(await screen.findByText("Rex 1.0.1")).toBeTruthy();
+  expect(await screen.findByText("Rex unavailable")).toBeTruthy();
+});
+
+it("does not mention Rex for a machine that uses tmux", async () => {
+  const api = createMockApiFetch([
+    ({ url }) => {
+      if (url.pathname === "/api/v1/devboxes") return Response.json([connection]);
+      if (url.pathname === "/api/v1/devboxes/discovery") return Response.json(discovery);
+      if (url.pathname === "/api/v1/snapshot")
+        return Response.json({
+          hosts: [
+            {
+              ...selfHost,
+              capabilities: {
+                dependencies: { git: true, tmux: true, rex: true },
+                features: { rexVersion: "1.0.1", terminalBackend: "tmux" },
+              },
+            },
+          ],
+          workspaces: [],
+        });
+      return null;
+    },
+  ]);
+  vi.stubGlobal("fetch", api.fetch);
+  renderWithAppRuntime(DevboxSettings, {});
+
+  // The host name shows only once the snapshot has loaded.
+  await screen.findByText("Studio");
+  expect(screen.queryByText(/Rex/)).toBeNull();
 });

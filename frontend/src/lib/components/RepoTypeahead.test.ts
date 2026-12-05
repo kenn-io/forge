@@ -1,20 +1,30 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { Repo, RepoPreset } from "../api/types.js";
 import { createSettingsStore } from "../stores/settings.svelte.js";
+import { repoResponse } from "../testing/api-fixtures.js";
 import { getGlobalRepo, setGlobalRepoPresetSelection } from "../stores/filter.svelte.js";
 import { dismissFlash, getFlash, getFlashes } from "../stores/flash.svelte.js";
 import { setWorkspaceRepoCatalog } from "../stores/workspace-repo-catalog.svelte.js";
 import RepoTypeahead from "./RepoTypeaheadRuntimeHarness.svelte";
 
 let settingsStore: ReturnType<typeof createSettingsStore>;
+type MockApiResult = {
+  data?: unknown;
+  error?:
+    | { type?: string; status?: number; code?: string; detail?: string | undefined; title?: string | undefined }
+    | undefined;
+  response?: Response | undefined;
+};
+type MockApiOptions = { signal?: AbortSignal | undefined; [option: string]: unknown };
+type MockApiMethod = (path: string, options?: MockApiOptions) => Promise<MockApiResult>;
 const apiMocks = vi.hoisted(() => ({
   client: {
-    GET: vi.fn(() => Promise.resolve({ data: [], error: undefined })),
-    POST: vi.fn(),
-    PUT: vi.fn(),
-    DELETE: vi.fn(),
+    GET: vi.fn<MockApiMethod>(() => Promise.resolve({ data: [], error: undefined })),
+    POST: vi.fn<MockApiMethod>(),
+    PUT: vi.fn<MockApiMethod>(),
+    DELETE: vi.fn<MockApiMethod>(),
   },
 }));
 
@@ -41,6 +51,12 @@ vi.mock("../api/generated/index.js", async (importOriginal) => {
       ...actual.RepositoriesService,
       listRepos: async (options?: { signal?: AbortSignal }) =>
         unwrapMockResult(await apiMocks.client.GET("/repos", options)),
+      listGithubTeams: async (query: unknown, options?: { signal?: AbortSignal }) =>
+        unwrapMockResult(await apiMocks.client.GET("/repos/github-teams", { query, ...options })),
+      listGithubTeamRepositories: async (path: unknown, query: unknown, options?: { signal?: AbortSignal }) =>
+        unwrapMockResult(
+          await apiMocks.client.GET("/repos/github-teams/{slug}/repositories", { path, query, ...options }),
+        ),
     },
     SettingsService: {
       ...actual.SettingsService,
@@ -57,9 +73,7 @@ vi.mock("../api/generated/index.js", async (importOriginal) => {
   };
 });
 
-async function unwrapMockResult(result: unknown): Promise<unknown> {
-  if (typeof result !== "object" || result === null) return result;
-  const response = result as { data?: unknown; error?: { detail?: string; title?: string }; response?: Response };
+async function unwrapMockResult(response: MockApiResult): Promise<unknown> {
   if (response.error !== undefined) {
     const { GeneratedProblemResponse } = await import("../api/runtime.js");
     const status = response.response?.status ?? 500;
@@ -68,7 +82,7 @@ async function unwrapMockResult(result: unknown): Promise<unknown> {
         type: "about:blank",
         title: response.error.title ?? "Request failed",
         status,
-        detail: response.error.detail,
+        ...(response.error.detail === undefined ? {} : { detail: response.error.detail }),
         code: "internalError",
       },
       response.response ?? new Response(null, { status }),
@@ -77,9 +91,7 @@ async function unwrapMockResult(result: unknown): Promise<unknown> {
   return response.data;
 }
 
-const getRepos = apiMocks.client.GET as Mock<
-  (path: string, options?: { signal?: AbortSignal }) => Promise<{ data: Repo[]; error: undefined }>
->;
+const getRepos = apiMocks.client.GET;
 const putSettings = apiMocks.client.PUT;
 const postSettings = apiMocks.client.POST;
 const deleteSettings = apiMocks.client.DELETE;
@@ -133,6 +145,7 @@ describe("RepoTypeahead", () => {
   it("renders a selected repository as owner/name with its full identity available", () => {
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "example-labs",
@@ -175,6 +188,7 @@ describe("RepoTypeahead", () => {
 
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "import-lab",
@@ -202,6 +216,7 @@ describe("RepoTypeahead", () => {
       is_glob: false,
       matched_repo_count: 1,
       hidden_from_ui: false,
+      issue_pr_references: false,
       ...(reported === undefined ? {} : { private: reported }),
     });
     settingsStore.setConfiguredRepos([
@@ -241,6 +256,7 @@ describe("RepoTypeahead", () => {
   it("shows each repository's open pull request count beside it", async () => {
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         platform_repo_id: 1,
@@ -252,16 +268,17 @@ describe("RepoTypeahead", () => {
         hidden_from_ui: false,
       },
     ]);
-    const catalogRepo = (id: number, name: string, openPRCount: number) =>
-      ({
+    const catalogRepo = (id: number, name: string, openPRCount: number) => ({
+      ...repoResponse({
         ID: id,
         Platform: "github",
         PlatformHost: "github.com",
         PlatformRepoID: id,
         Owner: "import-lab",
         Name: name,
-        OpenPRCount: openPRCount,
-      }) as Repo;
+      }),
+      OpenPRCount: openPRCount,
+    });
     getRepos.mockResolvedValue({
       data: [catalogRepo(1, "busy", 3), catalogRepo(2, "quiet", 0)],
       error: undefined,
@@ -308,6 +325,7 @@ describe("RepoTypeahead", () => {
 
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "acme",
@@ -319,6 +337,7 @@ describe("RepoTypeahead", () => {
         hidden_from_ui: false,
       },
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "acme",
@@ -340,6 +359,7 @@ describe("RepoTypeahead", () => {
   it("omits hidden repositories returned by every catalog source", async () => {
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "acme",
@@ -366,6 +386,7 @@ describe("RepoTypeahead", () => {
     setWorkspaceRepoCatalog(
       [
         {
+          source_item_visible: true,
           id: "archive-workspace",
           created_at: "2026-08-13T00:00:00Z",
           git_head_ref: "main",
@@ -426,6 +447,7 @@ describe("RepoTypeahead", () => {
     getRepos.mockImplementationOnce(() => first).mockResolvedValueOnce({ data: replacement, error: undefined });
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "acme",
@@ -441,6 +463,7 @@ describe("RepoTypeahead", () => {
 
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "acme",
@@ -485,6 +508,7 @@ describe("RepoTypeahead", () => {
 
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "roborev-dev",
@@ -515,6 +539,7 @@ describe("RepoTypeahead", () => {
     const onchange = vi.fn();
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "import-lab",
@@ -525,6 +550,7 @@ describe("RepoTypeahead", () => {
         hidden_from_ui: false,
       },
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "import-lab",
@@ -567,6 +593,7 @@ describe("RepoTypeahead", () => {
     const onchange = vi.fn();
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "import-lab",
@@ -577,6 +604,7 @@ describe("RepoTypeahead", () => {
         hidden_from_ui: false,
       },
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "import-lab",
@@ -602,6 +630,7 @@ describe("RepoTypeahead", () => {
   it("filters to matching leaves while keeping their owner visible", async () => {
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "import-lab",
@@ -612,6 +641,7 @@ describe("RepoTypeahead", () => {
         hidden_from_ui: false,
       },
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "import-lab",
@@ -652,6 +682,7 @@ describe("RepoTypeahead", () => {
     // single-repo owner auto-flattens to one leaf and has no caret to toggle.
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "import-lab",
@@ -662,6 +693,7 @@ describe("RepoTypeahead", () => {
         hidden_from_ui: false,
       },
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "import-lab",
@@ -695,6 +727,7 @@ describe("RepoTypeahead", () => {
     const onchange = vi.fn();
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "import-lab",
@@ -705,6 +738,7 @@ describe("RepoTypeahead", () => {
         hidden_from_ui: false,
       },
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "import-lab",
@@ -748,6 +782,7 @@ describe("RepoTypeahead", () => {
 
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "roborev-dev",
@@ -793,6 +828,7 @@ describe("RepoTypeahead", () => {
     // single-repo owner auto-flattens to one leaf and has no caret to toggle.
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "import-lab",
@@ -803,6 +839,7 @@ describe("RepoTypeahead", () => {
         hidden_from_ui: false,
       },
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "import-lab",
@@ -852,6 +889,7 @@ describe("RepoTypeahead", () => {
     // should jump focus up to the owner row, per the keyboard contract.
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "import-lab",
@@ -862,6 +900,7 @@ describe("RepoTypeahead", () => {
         hidden_from_ui: false,
       },
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "import-lab",
@@ -905,6 +944,7 @@ describe("RepoTypeahead", () => {
     const onchange = vi.fn();
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "import-lab",
@@ -915,6 +955,7 @@ describe("RepoTypeahead", () => {
         hidden_from_ui: false,
       },
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "import-lab",
@@ -942,6 +983,7 @@ describe("RepoTypeahead", () => {
     const onchange = vi.fn();
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "acme",
@@ -952,6 +994,7 @@ describe("RepoTypeahead", () => {
         hidden_from_ui: false,
       },
       {
+        issue_pr_references: false,
         provider: "gitea",
         platform_host: "github.com",
         owner: "acme",
@@ -987,6 +1030,7 @@ describe("RepoTypeahead", () => {
     const onchange = vi.fn();
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "acme",
@@ -997,6 +1041,7 @@ describe("RepoTypeahead", () => {
         hidden_from_ui: false,
       },
       {
+        issue_pr_references: false,
         provider: "gitea",
         platform_host: "github.com",
         owner: "acme",
@@ -1025,6 +1070,7 @@ describe("RepoTypeahead", () => {
     const onchange = vi.fn();
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "acme",
@@ -1052,6 +1098,7 @@ describe("RepoTypeahead", () => {
     const selected = "github|github.com/acme/api";
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "acme",
@@ -1086,6 +1133,7 @@ describe("RepoTypeahead", () => {
     const selected = "github|github.com/acme/api";
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "acme",
@@ -1111,6 +1159,7 @@ describe("RepoTypeahead", () => {
     const onchange = vi.fn();
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "acme",
@@ -1139,6 +1188,7 @@ describe("RepoTypeahead", () => {
     const onchange = vi.fn();
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "acme",
@@ -1180,6 +1230,7 @@ describe("RepoTypeahead", () => {
     const onchange = vi.fn();
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "acme",
@@ -1191,7 +1242,7 @@ describe("RepoTypeahead", () => {
         hidden_from_ui: false,
       },
     ]);
-    settingsStore.setRepoPresets([{ name: "Missing", repos: [presetRepo("acme/missing", "R_missing")] }]);
+    settingsStore.setRepoPresets([{ name: "Missing", repos: [presetRepo("acme/missing", 1999)] }]);
     render(RepoTypeahead, { props: { selected: "github|github.com/acme/api", onchange } });
 
     await fireEvent.click(screen.getByRole("button", { name: /acme\/api/i }));
@@ -1208,6 +1259,7 @@ describe("RepoTypeahead", () => {
     const web = "github|github.com/acme/web";
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "acme",
@@ -1219,6 +1271,7 @@ describe("RepoTypeahead", () => {
         hidden_from_ui: false,
       },
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "acme",
@@ -1247,6 +1300,7 @@ describe("RepoTypeahead", () => {
     const selected = "github|github.com/acme/api";
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "acme",
@@ -1287,6 +1341,7 @@ describe("RepoTypeahead", () => {
     const selected = "github|github.com/acme/api";
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "acme",
@@ -1327,6 +1382,7 @@ describe("RepoTypeahead", () => {
     const onchange = vi.fn();
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "acme",
@@ -1361,6 +1417,7 @@ describe("RepoTypeahead", () => {
     const selected = "github|github.com/acme/api";
     settingsStore.setConfiguredRepos([
       {
+        issue_pr_references: false,
         provider: "github",
         platform_host: "github.com",
         owner: "acme",
@@ -1394,5 +1451,228 @@ describe("RepoTypeahead", () => {
     });
     expect(screen.getByRole("dialog", { name: "Delete repository preset?" })).toBeTruthy();
     expect(settingsStore.getRepoPresets()).toHaveLength(1);
+  });
+
+  it("disables team selection when no GitHub repository is configured", async () => {
+    settingsStore.setConfiguredRepos([
+      {
+        provider: "gitlab",
+        platform_host: "gitlab.com",
+        owner: "group",
+        name: "project",
+        repo_path: "group/project",
+        platform_repo_id: 42,
+        is_glob: false,
+        matched_repo_count: 1,
+        hidden_from_ui: false,
+        issue_pr_references: false,
+      },
+    ]);
+    render(RepoTypeahead, { props: { selected: undefined, onchange: vi.fn() } });
+
+    await fireEvent.click(screen.getByRole("button", { name: /Select repository/i }));
+    const button = screen.getByRole("button", { name: "Select from GitHub team…" }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(button.title).toBe("GitHub only");
+  });
+
+  it("waits for the catalog and retries a failed refresh before offering a team selection", async () => {
+    settingsStore.setConfiguredRepos([
+      {
+        provider: "github",
+        platform_host: "github.com",
+        owner: "acme",
+        name: "api",
+        repo_path: "acme/api",
+        platform_repo_id: 1101,
+        is_glob: false,
+        matched_repo_count: 1,
+        hidden_from_ui: false,
+        issue_pr_references: false,
+      },
+      {
+        provider: "github",
+        platform_host: "github.com",
+        owner: "acme",
+        name: "*",
+        repo_path: "acme/*",
+        is_glob: true,
+        matched_repo_count: 2,
+        hidden_from_ui: false,
+        issue_pr_references: false,
+      },
+    ]);
+    let resolveCatalog!: (value: unknown) => void;
+    let catalogPending = true;
+    getRepos.mockImplementation(async (path: string) => {
+      if (path === "/repos/github-teams") {
+        return { data: [{ slug: "payments", name: "Payments" }], error: undefined } as never;
+      }
+      if (path === "/repos/github-teams/{slug}/repositories") {
+        return {
+          data: [
+            { platform_repo_id: 1101, repo_path: "acme/api" },
+            { platform_repo_id: 1106, repo_path: "acme/web" },
+          ],
+          error: undefined,
+        } as never;
+      }
+      if (catalogPending) {
+        catalogPending = false;
+        return new Promise((resolve) => (resolveCatalog = resolve)) as never;
+      }
+      return {
+        data: [
+          { Platform: "github", PlatformHost: "github.com", Owner: "acme", Name: "api", PlatformRepoID: 1101 },
+          { Platform: "github", PlatformHost: "github.com", Owner: "acme", Name: "web", PlatformRepoID: 1106 },
+        ],
+        error: undefined,
+      } as never;
+    });
+    const onchange = vi.fn();
+    render(RepoTypeahead, { props: { selected: undefined, onchange } });
+
+    await fireEvent.click(screen.getByRole("button", { name: /Select repository/i }));
+    await fireEvent.click(screen.getByRole("button", { name: "Select from GitHub team…" }));
+    const teamTrigger = await screen.findByRole("button", { name: /^Filter teams:/ });
+    await waitFor(() => expect((teamTrigger as HTMLButtonElement).disabled).toBe(false));
+    await fireEvent.click(teamTrigger);
+    await fireEvent.mouseDown(await screen.findByRole("option", { name: "Payments" }));
+
+    // The team reply is in, but the glob's repositories are not: no partial offer.
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("Loading configured repositories…"));
+    const use = screen.getByRole("button", { name: "Use selection" }) as HTMLButtonElement;
+    expect(use.disabled).toBe(true);
+
+    resolveCatalog({ data: undefined, error: { title: "catalog unavailable", status: 503 } });
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("couldn't load all of Payments's configured repositories");
+    expect(use.disabled).toBe(true);
+
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("2 configured repositories"));
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
+  it("offers a complete team selection on workspaces while the workspace catalog is still pending", async () => {
+    settingsStore.setConfiguredRepos([
+      {
+        provider: "github",
+        platform_host: "github.com",
+        owner: "acme",
+        name: "*",
+        repo_path: "acme/*",
+        is_glob: true,
+        matched_repo_count: 2,
+        hidden_from_ui: false,
+        issue_pr_references: false,
+      },
+    ]);
+    getRepos.mockImplementation(async (path: string) => {
+      if (path === "/repos/github-teams") {
+        return { data: [{ slug: "payments", name: "Payments" }], error: undefined } as never;
+      }
+      if (path === "/repos/github-teams/{slug}/repositories") {
+        return {
+          data: [
+            { platform_repo_id: 1101, repo_path: "acme/api" },
+            { platform_repo_id: 1106, repo_path: "acme/web" },
+          ],
+          error: undefined,
+        } as never;
+      }
+      return {
+        data: [
+          { Platform: "github", PlatformHost: "github.com", Owner: "acme", Name: "api", PlatformRepoID: 1101 },
+          { Platform: "github", PlatformHost: "github.com", Owner: "acme", Name: "web", PlatformRepoID: 1106 },
+        ],
+        error: undefined,
+      } as never;
+    });
+    const previousPath = window.location.pathname;
+    window.history.replaceState(null, "", "/workspaces");
+    try {
+      // The workspace list never settles: its catalog stays not ready.
+      setWorkspaceRepoCatalog(undefined, false);
+      const onchange = vi.fn();
+      render(RepoTypeahead, { props: { selected: "github.com/acme/legacy", onchange } });
+
+      await fireEvent.click(screen.getByRole("button", { name: /Select repository/i }));
+      await fireEvent.click(screen.getByRole("button", { name: "Select from GitHub team…" }));
+      const teamTrigger = await screen.findByRole("button", { name: /^Filter teams:/ });
+      await waitFor(() => expect((teamTrigger as HTMLButtonElement).disabled).toBe(false));
+      await fireEvent.click(teamTrigger);
+      await fireEvent.mouseDown(await screen.findByRole("option", { name: "Payments" }));
+
+      await waitFor(() => expect(screen.getByRole("status").textContent).toContain("2 configured repositories"));
+      // Pruning still waits for the workspace catalog.
+      expect(onchange).not.toHaveBeenCalled();
+    } finally {
+      window.history.replaceState(null, "", previousPath);
+    }
+  });
+
+  it("applies a team's repositories as an unsaved selection that saves as a new preset", async () => {
+    const api = "github|github.com/acme/api";
+    const web = "github|github.com/acme/web";
+    settingsStore.setConfiguredRepos([
+      {
+        provider: "github",
+        platform_host: "github.com",
+        owner: "acme",
+        name: "api",
+        repo_path: "acme/api",
+        platform_repo_id: 1101,
+        is_glob: false,
+        matched_repo_count: 1,
+        hidden_from_ui: false,
+        issue_pr_references: false,
+      },
+      {
+        provider: "github",
+        platform_host: "github.com",
+        owner: "acme",
+        name: "web",
+        repo_path: "acme/web",
+        platform_repo_id: 1106,
+        is_glob: false,
+        matched_repo_count: 1,
+        hidden_from_ui: false,
+        issue_pr_references: false,
+      },
+    ]);
+    settingsStore.setRepoPresets([{ name: "Backend", repos: [presetRepo("acme/api", 1101)] }]);
+    setGlobalRepoPresetSelection("Backend", api);
+    getRepos.mockImplementation(async (path: string) => {
+      if (path === "/repos/github-teams") {
+        return { data: [{ slug: "payments", name: "Payments" }], error: undefined } as never;
+      }
+      if (path === "/repos/github-teams/{slug}/repositories") {
+        return {
+          data: [
+            { platform_repo_id: 1101, repo_path: "acme/api" },
+            { platform_repo_id: 1106, repo_path: "acme/web" },
+          ],
+          error: undefined,
+        } as never;
+      }
+      return { data: [], error: undefined };
+    });
+    const onchange = vi.fn();
+    const view = render(RepoTypeahead, { props: { selected: api, onchange } });
+
+    await fireEvent.click(screen.getByRole("button", { name: /Select repository/i }));
+    await fireEvent.click(screen.getByRole("button", { name: "Select from GitHub team…" }));
+    const teamTrigger = await screen.findByRole("button", { name: /^Filter teams:/ });
+    await waitFor(() => expect((teamTrigger as HTMLButtonElement).disabled).toBe(false));
+    await fireEvent.click(teamTrigger);
+    await fireEvent.mouseDown(await screen.findByRole("option", { name: "Payments" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Use selection" }));
+
+    expect(onchange).toHaveBeenLastCalledWith(`${api},${web}`);
+    expect(screen.queryByRole("dialog", { name: "Select repositories from a GitHub team" })).toBeNull();
+    await view.rerender({ selected: `${api},${web}`, onchange });
+    await fireEvent.click(screen.getByRole("button", { name: "Save preset" }));
+    expect((screen.getByRole("radio", { name: "Create new preset" }) as HTMLInputElement).checked).toBe(true);
   });
 });

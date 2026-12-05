@@ -93,7 +93,7 @@ const postReceipt: BrowserTelemetryOptions["post"] = async (route, event, visitO
     }
     return {
       status: response.status,
-      json: async () => {
+      json: async (): Promise<unknown> => {
         try {
           return await response.json();
         } finally {

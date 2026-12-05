@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -18,8 +21,144 @@ import (
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/testutil/reposeed"
+	"go.kenn.io/forge/internal/testutil/tokenauthtest"
 	"go.kenn.io/forge/platform"
+	gitlabprovider "go.kenn.io/forge/platform/gitlab"
 )
+
+func TestArchiveGitLabTemporaryFailureRetries(t *testing.T) {
+	for _, failure := range []string{"server error", "dropped connection"} {
+		t.Run(failure, func(t *testing.T) {
+			require := require.New(t)
+			var healthy atomic.Bool
+			var firstPageCalls atomic.Int32
+			var secondPageCalls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Get("cursor") == "page-two" {
+					secondPageCalls.Add(1)
+					if !healthy.Load() {
+						if failure == "dropped connection" {
+							conn, _, err := w.(http.Hijacker).Hijack()
+							if err == nil {
+								_ = conn.Close()
+							}
+							return
+						}
+						http.Error(w, "unavailable", http.StatusServiceUnavailable)
+						return
+					}
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = fmt.Fprint(w, `[{"id":102,"iid":2,"title":"second","state":"closed","created_at":"2025-01-02T00:00:00Z","updated_at":"2025-01-02T00:00:00Z"}]`)
+					return
+				}
+				firstPageCalls.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("Link", `<https://gitlab.example.com/api/v4/projects/42/issues?cursor=page-two>; rel="next"`)
+				_, _ = fmt.Fprint(w, `[{"id":101,"iid":1,"title":"first","state":"closed","created_at":"2025-01-01T00:00:00Z","updated_at":"2025-01-01T00:00:00Z"}]`)
+			}))
+			defer server.Close()
+			database := dbtest.Open(t)
+			now := archiveTestTime()
+			ref := archiveServiceRef(platform.KindGitLab, "gitlab.example.com", "repo")
+			repoID := archiveServiceSeedRepo(t, database, ref)
+			client, err := gitlabprovider.NewClient(ref.Host, tokenauthtest.Source("token"), gitlabprovider.WithTransport(http.DefaultTransport), gitlabprovider.WithBaseURLForTesting(server.URL+"/api/v4"))
+			require.NoError(err)
+			registry, err := platform.NewRegistry(client)
+			require.NoError(err)
+			service := newArchiveTestService(t, database, registry, []platform.RepoRef{ref}, &archiveTestAdmission{}, now)
+			requireEnsureConfigured(t, service, []platform.RepoRef{ref})
+			_, err = service.Start(t.Context(), []platform.RepoRef{ref})
+			require.NoError(err)
+			require.NoError(service.RunEligible(t.Context()))
+			states, err := database.ListArchiveRepoStates(t.Context(), []int64{repoID})
+			require.NoError(err)
+			require.NotNil(states[0].IssueInventory.NextCursor)
+			savedCursor := *states[0].IssueInventory.NextCursor
+			for range 5 {
+				err = service.RunEligible(t.Context())
+				if err != nil {
+					break
+				}
+			}
+			require.Error(err)
+			statuses, err := service.Status(t.Context(), []platform.RepoRef{ref})
+			require.NoError(err)
+			require.Len(statuses, 1)
+			require.NotEqual(db.ArchiveStatusBlocked, statuses[0].Progress.Status)
+			require.NotNil(statuses[0].State.NextRetryAt)
+			require.Equal(now.Add(time.Minute), *statuses[0].State.NextRetryAt)
+			require.NotNil(statuses[0].State.LastErrorCode)
+			require.Equal(string(db.ArchiveErrorCodeTransient), *statuses[0].State.LastErrorCode)
+			require.NotNil(statuses[0].State.IssueInventory.NextCursor)
+			require.Equal(savedCursor, *statuses[0].State.IssueInventory.NextCursor)
+			var count int
+			require.NoError(database.ReadDB().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM forge_archive_items WHERE repo_id = ?`, repoID).Scan(&count))
+			require.Equal(1, count)
+			healthy.Store(true)
+			before := secondPageCalls.Load()
+			require.NoError(service.RunEligible(t.Context()))
+			require.Equal(before, secondPageCalls.Load())
+			service.clock = fixedClock{value: now.Add(time.Minute)}
+			require.NoError(service.RunEligible(t.Context()))
+			states, err = database.ListArchiveRepoStates(t.Context(), []int64{repoID})
+			require.NoError(err)
+			require.True(states[0].IssueInventory.Complete())
+			require.Nil(states[0].LastErrorCode)
+			require.NoError(database.ReadDB().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM forge_archive_items WHERE repo_id = ?`, repoID).Scan(&count))
+			require.Equal(2, count)
+			require.Equal(int32(1), firstPageCalls.Load())
+			require.Greater(secondPageCalls.Load(), int32(1))
+		})
+	}
+}
+
+func TestArchiveGitLabMalformedNextLinkBlocksOnlyIssueScan(t *testing.T) {
+	ref := archiveServiceRef(platform.KindGitLab, "gitlab.example.com", "repo")
+	otherRef := archiveServiceRef(platform.KindGitLab, "gitlab.example.com", "other")
+	issuePath := fmt.Sprintf("/api/v4/projects/%d/issues", reposeed.SyntheticID(platformdb.DBRepoIdentity(ref)))
+	otherIssuePath := fmt.Sprintf("/api/v4/projects/%d/issues", reposeed.SyntheticID(platformdb.DBRepoIdentity(otherRef)))
+	var issueCalls, otherIssueCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case issuePath:
+			issueCalls.Add(1)
+			w.Header().Set("Link", `<https://gitlab.example.com/api/v4/projects/42/issues?cursor=%zz>; rel="next"`)
+		case otherIssuePath:
+			otherIssueCalls.Add(1)
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = fmt.Fprint(w, `[]`)
+	}))
+	defer server.Close()
+	database := dbtest.Open(t)
+	repoID := archiveServiceSeedRepo(t, database, ref)
+	otherRepoID := archiveServiceSeedRepo(t, database, otherRef)
+	client, err := gitlabprovider.NewClient(ref.Host, tokenauthtest.Source("token"), gitlabprovider.WithTransport(http.DefaultTransport), gitlabprovider.WithBaseURLForTesting(server.URL+"/api/v4"))
+	require.NoError(t, err)
+	registry, err := platform.NewRegistry(client)
+	require.NoError(t, err)
+	refs := []platform.RepoRef{ref, otherRef}
+	service := newArchiveTestService(t, database, registry, refs, nil, archiveTestTime())
+	requireEnsureConfigured(t, service, refs)
+	_, err = service.Start(t.Context(), refs)
+	require.NoError(t, err)
+	for range 4 {
+		require.NoError(t, service.RunEligible(t.Context()))
+	}
+	states, err := database.ListArchiveRepoStates(t.Context(), []int64{repoID})
+	require.NoError(t, err)
+	require.True(t, states[0].IssueInventory.Blocked())
+	require.NotNil(t, states[0].IssueInventory.LastErrorCode)
+	require.Equal(t, "invalid_cursor", *states[0].IssueInventory.LastErrorCode)
+	require.Equal(t, int32(1), issueCalls.Load())
+	otherStates, err := database.ListArchiveRepoStates(t.Context(), []int64{otherRepoID})
+	require.NoError(t, err)
+	require.True(t, otherStates[0].IssueInventory.Complete())
+	require.Positive(t, otherIssueCalls.Load())
+}
 
 func TestArchiveRetryClassifierTreatsAttemptBudgetRefusalAsDeferral(t *testing.T) {
 	t.Parallel()
@@ -46,6 +185,13 @@ func TestArchiveRetryClassifierTreatsAttemptBudgetRefusalAsDeferral(t *testing.T
 			assert.NotNil(decision.RetryAt)
 		})
 	}
+	t.Run("background pause", func(t *testing.T) {
+		until := now.Add(2 * time.Hour)
+		err := &platform.Error{Code: platform.ErrCodeRateLimited, ResetAt: &until, Err: platform.ErrBackgroundPaused}
+		decision := defaultArchiveRetryDecision(err, 0, now)
+		assert.Equal(t, db.ArchiveErrorCodeBudgetExhausted, decision.Code)
+		assert.Nil(t, decision.RetryAt)
+	})
 }
 
 func TestArchiveTerminalSyncOutcomeRetriesGenericPermissionDenied(t *testing.T) {
@@ -884,7 +1030,7 @@ func TestDefaultArchiveRetryClassifierDistinguishesTerminalProviderErrors(t *tes
 	}
 }
 
-func TestArchiveBudgetDeferralDoesNotIncrementAttempts(t *testing.T) {
+func TestArchiveBudgetDeferralAndPauseStatus(t *testing.T) {
 	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
@@ -909,6 +1055,20 @@ func TestArchiveBudgetDeferralDoesNotIncrementAttempts(t *testing.T) {
 	require.NotNil(status[0].Progress.BudgetWaitUntil)
 	assert.Equal(retryAt, *status[0].Progress.BudgetWaitUntil)
 	assert.Empty(provider.calls)
+
+	admission.pauseUntil = now.Add(2 * time.Hour)
+	for _, refs := range [][]platform.RepoRef{nil, {ref}} {
+		status, err := service.Status(t.Context(), refs)
+		require.NoError(err)
+		require.Len(status, 1)
+		assert.Equal(db.ArchiveStatusWaitingForBudget, status[0].Progress.Status)
+		require.NotNil(status[0].Progress.BudgetWaitUntil)
+		assert.Equal(admission.pauseUntil, *status[0].Progress.BudgetWaitUntil)
+	}
+	admission.pauseUntil = time.Time{}
+	status, err = service.Status(t.Context(), nil)
+	require.NoError(err)
+	assert.Equal(retryAt, *status[0].Progress.BudgetWaitUntil)
 }
 
 func TestArchiveInventoryAdmissionReservesGitHubMergeRequestConfirmationAttempts(t *testing.T) {
@@ -1062,6 +1222,59 @@ func TestArchiveHydrationBudgetDeferralKeepsWorkPending(t *testing.T) {
 	assert.Equal(db.ArchiveDatasetProgressComplete, progress.Status)
 	assert.Nil(progress.NextRetryAt)
 	assert.Zero(progress.AttemptCount)
+}
+
+func TestArchivePauseStartRechecksAuthentication(t *testing.T) {
+	t.Parallel()
+
+	for name, restored := range map[string]bool{"access restored": true, "still refused": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			database := dbtest.Open(t)
+			ref := archiveServiceRef(platform.KindGitHub, "github.test", "repo")
+			repoID := archiveServiceSeedRepo(t, database, ref)
+			provider := newArchiveServiceProvider(ref.Platform, ref.Host)
+			provider.historicalIssuePages = map[string]platform.Page[platform.Issue]{"": {Exhausted: true}}
+			registry, err := platform.NewRegistry(provider)
+			require.NoError(t, err)
+			source := &archiveFailingItemSource{archiveTestSource{refs: []platform.RepoRef{ref}}, platform.ErrPermissionDenied}
+			service, err := NewService(database, registry, nil, source, nil, fixedClock{value: archiveTestTime()})
+			require.NoError(t, err)
+			requireEnsureConfigured(t, service, []platform.RepoRef{ref})
+			_, err = service.Start(t.Context(), []platform.RepoRef{ref})
+			require.NoError(t, err)
+			for range 2 {
+				require.NoError(t, service.RunEligible(t.Context()))
+			}
+			require.ErrorIs(t, service.RunEligible(t.Context()), platform.ErrPermissionDenied)
+			states, err := database.ListArchiveRepoStates(t.Context(), []int64{repoID})
+			require.NoError(t, err)
+			require.Len(t, states, 1)
+			require.NotNil(t, states[0].LastErrorCode)
+			assert.Equal(t, string(db.ArchiveErrorCodeAuthentication), *states[0].LastErrorCode)
+			if restored {
+				source.cause = nil
+			}
+			_, err = service.Pause(t.Context(), []platform.RepoRef{ref})
+			require.NoError(t, err)
+			_, err = service.Start(t.Context(), []platform.RepoRef{ref})
+			require.NoError(t, err)
+			if restored {
+				require.NoError(t, service.RunEligible(t.Context()))
+			} else {
+				require.ErrorIs(t, service.RunEligible(t.Context()), platform.ErrPermissionDenied)
+			}
+			if restored {
+				progress, err := database.GetDatasetProgress(t.Context(), repoID, db.ArchiveItemTypeMergeRequest, 2, db.ArchiveDatasetLookup)
+				require.NoError(t, err)
+				states, err = database.ListArchiveRepoStates(t.Context(), []int64{repoID})
+				require.NoError(t, err)
+				require.Len(t, states, 1)
+				assert.Equal(t, db.ArchiveDatasetProgressComplete, progress.Status)
+				assert.Nil(t, states[0].LastErrorCode)
+			}
+		})
+	}
 }
 
 func TestArchiveHydrationRunsDueItemsTogether(t *testing.T) {
@@ -1287,6 +1500,17 @@ type archiveTestAdmission struct {
 	retryAt              time.Time
 	costs                []int
 	deferCompletedErrors bool
+	pauseUntil           time.Time
+}
+
+type pausedTestAdmission struct{}
+
+func (pausedTestAdmission) Admit(context.Context, platform.RepoRef, db.ArchiveItemType, int) (AdmissionResult, error) {
+	return AdmissionResult{}, platform.ErrBackgroundPaused
+}
+
+func (a *archiveTestAdmission) ArchivePausedUntil(platform.RepoRef) time.Time {
+	return a.pauseUntil
 }
 
 type archiveTestRetryClassifier struct{}
@@ -1428,10 +1652,10 @@ func (p *archiveServiceProvider) ListMergeRequestsPage(_ context.Context, ref pl
 	return platform.Page[platform.MergeRequest]{Items: []platform.MergeRequest{archiveTestMergeRequest(ref)}, Exhausted: true}, nil
 }
 
-func newArchiveTestService(t *testing.T, database *db.DB, registry *platform.Registry, refs []platform.RepoRef, admission Admission, now time.Time) *Service {
-	t.Helper()
+func newArchiveTestService(tb testing.TB, database *db.DB, registry *platform.Registry, refs []platform.RepoRef, admission Admission, now time.Time) *Service {
+	tb.Helper()
 	service, err := NewService(database, registry, admission, archiveTestSource{refs: refs}, nil, fixedClock{value: now})
-	require.NoError(t, err)
+	require.NoError(tb, err)
 	return service
 }
 
@@ -1444,10 +1668,10 @@ func archiveServiceRef(kind platform.Kind, host, name string) platform.RepoRef {
 	return ref
 }
 
-func archiveServiceSeedRepo(t *testing.T, database *db.DB, ref platform.RepoRef) int64 {
-	t.Helper()
-	id, err := reposeed.Seed(t.Context(), database, platformdb.DBRepoIdentity(ref))
-	require.NoError(t, err)
+func archiveServiceSeedRepo(tb testing.TB, database *db.DB, ref platform.RepoRef) int64 {
+	tb.Helper()
+	id, err := reposeed.Seed(tb.Context(), database, platformdb.DBRepoIdentity(ref))
+	require.NoError(tb, err)
 	return id
 }
 

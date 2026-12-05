@@ -427,6 +427,9 @@ a separate machine credential in each direction, and Forge stores inbound
 credentials as digests while keeping credential files private to the daemon
 account.
 
+Connect provider accounts on the hub; a spoke's **Settings → Accounts** links
+there.
+
 A spoke needs its own Git credential even though it does not sync provider
 data. Preparation checks the exact Git credential route before storing a
 workspace launch specification.

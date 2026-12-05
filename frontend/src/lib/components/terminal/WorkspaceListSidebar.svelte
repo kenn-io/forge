@@ -3,6 +3,7 @@
   import AuthorFilterMenu from "../shared/AuthorFilterMenu.svelte";
   import { workspaceAuthorOptions, workspaceMatchesAuthor } from "./workspace-author-filter.js";
   import QuerySearchInput from "../shared/QuerySearchInput.svelte";
+  import SearchTeamStatus from "../shared/SearchTeamStatus.svelte";
   import { buildCanonicalProviderItemURL } from "../../utils/item-reference.js";
   import {
     copyToClipboard,
@@ -48,12 +49,14 @@
     executeOpaqueGeneratedApiRequest,
   } from "../../api/generated-api.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
+  import { getCachedGitHubTeamMembers, syncSearchTeamMembers } from "../../stores/github-team-members.svelte.js";
   import { getStores } from "../../context.js";
   import { showFlash } from "../../stores/flash.svelte.js";
   import type { QuickAction } from "../../api/types.js";
   import { runQuickActionOnWorkspaces } from "../../stores/bulk-quick-action.js";
   import {
     quickActionDisabledReason,
+    quickActionKey,
     quickActionTarget,
     sortQuickActionsByLabel,
   } from "../../stores/workspace-quick-actions.js";
@@ -109,6 +112,7 @@
     isEmptySearchQuery,
     matchesSearchQuery,
     parseSearchQuery,
+    searchQueryTeams,
     type SearchQuery,
   } from "../../utils/search-query.js";
   import {
@@ -183,8 +187,8 @@
 
   const runtime = getAppRuntime();
   const { events: eventsStore, detail, settings } = getStores();
-  const quickActions = $derived(sortQuickActionsByLabel(settings.getQuickActions()));
   const launchTargets = $derived(settings.getLaunchTargets());
+  const quickActions = $derived(sortQuickActionsByLabel(settings.getQuickActions(), launchTargets));
 
   const doneAcknowledgementsStorageKey =
     "kenn-forge:workspace-agent-done-acknowledgements/v1";
@@ -279,7 +283,9 @@
   const workspaceDragType = "application/x-kenn-forge-workspace";
 
   const parsedSearchQuery = $derived(parseSearchQuery(searchQuery));
+  const searchTeams = $derived(searchQueryTeams(parsedSearchQuery));
   const hasSearchQuery = $derived(!isEmptySearchQuery(parsedSearchQuery));
+  $effect(() => syncSearchTeamMembers(runtime, searchTeams, { refreshTrigger: workspaces }));
   const selectedRepoValues = $derived(new Set(parseRepoFilterValue(selectedRepos)));
 
   const scopedWorkspaces = $derived.by(() => {
@@ -825,7 +831,14 @@
       );
     }
 
-    return matchesSearchQuery(query, haystack);
+    return matchesSearchQuery(query, haystack, {
+      target: {
+        provider: ws.repo?.provider,
+        platformHost: ws.platform_host,
+        author: ws.item_author,
+      },
+      membersFor: getCachedGitHubTeamMembers,
+    });
   }
 
   function workspaceStatus(ws: Workspace): StatusDotStatus {
@@ -1790,6 +1803,7 @@
       ariaLabel="Filter workspaces"
       oninput={updateSearch}
     />
+    <SearchTeamStatus teams={searchTeams} excludedTeams={parsedSearchQuery.excludeTeams} />
   </div>
   {#if fleetDegraded}
     <section class="fleet-status" aria-label="Fleet hosts">
@@ -2146,13 +2160,14 @@
 {#snippet quickActionItems(targets: Workspace[], selectedCount: number)}
   {#if quickActions.length > 0}
     <MenuSeparator />
-    {#each quickActions as action (action.label)}
+    {#each quickActions as action (quickActionKey(action))}
       {@const localReason = quickActionDisabledReason(action, launchTargets)}
       {@const eligible = localReason ? targets.filter(onOtherFleetMember) : targets}
       {@const reason = eligible.length === 0 ? localReason || "Not available in these workspaces" : ""}
-      <MenuItem disabled={reason !== ""} textValue={action.label} onselect={() => chooseQuickAction(action, eligible)}>
+      {@const agent = quickActionAgentLabel(action)}
+      <MenuItem disabled={reason !== ""} textValue={`${action.label} ${agent}`} onselect={() => chooseQuickAction(action, eligible)}>
         {#snippet icon()}<ZapIcon size={14} />{/snippet}
-        {#snippet trailing()}{reason || quickActionAgentLabel(action)}{/snippet}
+        {#snippet trailing()}{reason || agent}{/snippet}
         {selectedCount === 1
           ? action.label
           : eligible.length === selectedCount

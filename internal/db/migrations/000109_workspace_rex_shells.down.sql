@@ -1,0 +1,2 @@
+ALTER TABLE forge_workspace_runtime_sessions DROP COLUMN rex_block_id;
+DROP TABLE forge_workspace_rex_shells;

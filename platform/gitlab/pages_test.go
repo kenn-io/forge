@@ -69,11 +69,12 @@ func TestGitLabInventoryUsesAllStatesOldestFirstAndBoundedPages(t *testing.T) {
 }
 
 // TestGitLabUpdatedInventoryBindsCursorToQueryShape proves a maintenance cursor
-// only resumes the exact enumeration that produced it: watermark, repository,
-// and host all participate in the binding.
+// resumes with the same watermark and host, including after a rename.
 func TestGitLabUpdatedInventoryBindsCursorToQueryShape(t *testing.T) {
 	require := require.New(t)
+	var cursors []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cursors = append(cursors, r.URL.Query().Get("cursor"))
 		w.Header().Set("Link", `<https://gitlab.example.com/api/v4/projects/42/issues?pagination=keyset&cursor=tie-break-1>; rel="next"`)
 		writeJSON(w, `[{"id":101,"iid":1,"title":"issue","state":"opened","created_at":"2025-01-01T00:00:00Z","updated_at":"2026-07-01T02:03:04Z"}]`)
 	}))
@@ -97,9 +98,9 @@ func TestGitLabUpdatedInventoryBindsCursorToQueryShape(t *testing.T) {
 	otherRepo := ref
 	otherRepo.Name = "other"
 	otherRepo.RepoPath = "group/other"
-	otherRepo.Key = platform.RepositoryIDKey(43)
 	_, err = client.ListIssuesPage(t.Context(), otherRepo, query(watermark, issues.NextCursor))
-	require.ErrorIs(err, platform.ErrProviderContract)
+	require.NoError(err)
+	require.Equal("tie-break-1", cursors[len(cursors)-1])
 	// Ref hydration pins every read to the client's own host, so cross-host
 	// replay is guarded by the minting client's identity: a client for a
 	// different GitLab instance must refuse the cursor.
@@ -272,6 +273,9 @@ func TestGitLabIssueKeysetCursorReplaysOnlyContinuationToken(t *testing.T) {
 	resumed.Cursor = legacy
 	_, err = client.ListIssuesPage(t.Context(), ref, resumed)
 	require.ErrorIs(err, platform.ErrProviderContract)
+	var platformErr *platform.Error
+	require.ErrorAs(err, &platformErr)
+	assert.Equal("archive_page_cursor", platformErr.Field)
 }
 
 // TestGitLabIssueKeysetUnsupportedServerReturnsTypedError proves a server

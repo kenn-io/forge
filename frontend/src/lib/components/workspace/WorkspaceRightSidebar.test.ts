@@ -32,7 +32,7 @@ function makeStores(): Pick<StoreInstances, "diff"> & Partial<StoreInstances> {
     diff: createDiffStore({ runtime }),
     roborevDaemon: {
       isAvailable: () => false,
-    } as StoreInstances["roborevDaemon"],
+    } as NonNullable<StoreInstances["roborevDaemon"]>,
   };
 }
 
@@ -54,6 +54,7 @@ function renderSidebar(refreshToken = 0, gitState: WorkspaceDiffGitState = {}) {
     branch: "feature/widgets",
     roborevBaseUrl: "http://localhost/api/roborev",
     refreshToken,
+    diffRefreshToken: 0,
   };
   const rendered = render(WorkspaceRightSidebarTestHarness, {
     props: {
@@ -451,7 +452,7 @@ describe("WorkspaceRightSidebar", () => {
         worktreePath: "/tmp/worktrees/ws-a",
         provider: "github",
         platformHost: "github.com",
-        repositoryKey: { kind: "id", id: 1001 },
+        repositoryKey: { kind: "id" as const, id: 1001 },
         repoOwner: "acme",
         repoName: "widgets",
         repoPath: "acme/widgets",

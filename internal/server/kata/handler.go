@@ -2,6 +2,7 @@
 package kata
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"sync"
@@ -35,6 +36,9 @@ type Deps struct {
 	NewHTTPTransport       func() http.RoundTripper
 	SamePlatformHost       func(string, string) bool
 	ConfigRepoPath         func(config.Repo) string
+	// Stop ends when server shutdown starts. Shared daemon health probes
+	// run under it so they stop with the server, not with one request.
+	Stop context.Context
 }
 
 // Handler owns Kata routes, daemon caches, and their lifecycle.
@@ -53,6 +57,7 @@ type Handler struct {
 	newHTTPTransport       func() http.RoundTripper
 	samePlatformHost       func(string, string) bool
 	configRepoPath         func(config.Repo) string
+	stop                   context.Context
 
 	kataHealthMu       sync.Mutex
 	kataHealthCache    map[string]kataDaemonHealthCacheEntry
@@ -94,6 +99,10 @@ func New(deps Deps) *Handler {
 	if discoverLocalDaemonURL == nil {
 		discoverLocalDaemonURL = katacatalog.DiscoverLocalDaemonURL
 	}
+	stop := deps.Stop
+	if stop == nil {
+		stop = context.Background()
+	}
 	newHTTPTransport := deps.NewHTTPTransport
 	if newHTTPTransport == nil {
 		newHTTPTransport = newDefaultKataDaemonTransport
@@ -110,6 +119,7 @@ func New(deps Deps) *Handler {
 		newHTTPTransport:       newHTTPTransport,
 		samePlatformHost:       deps.SamePlatformHost,
 		configRepoPath:         deps.ConfigRepoPath,
+		stop:                   stop,
 		kataLinkHydrationGlobalSlots: make(
 			chan struct{}, kataLinkHydrationGlobalConcurrency,
 		),

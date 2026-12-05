@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cenkalti/backoff/v7"
@@ -131,6 +132,10 @@ func (s *Syncer) Admit(
 	}
 	key := RateBucketKey(string(repoPlatform(keyRepo)), identity.Host, identity.Principal)
 	tracker := s.hosts().rateTrackers[key]
+	if tracker != nil && !tracker.PausedUntil().IsZero() {
+		probe.abandon()
+		return archive.AdmissionResult{}, platform.ErrBackgroundPaused
+	}
 	var providerResetAt *time.Time
 	var providerPacingWindow *QuotaPacingWindow
 	var providerResources []QuotaResource
@@ -189,7 +194,7 @@ func (s *Syncer) Admit(
 		}
 		return archive.AdmissionResult{RetryAt: &retryAt, Detail: "archive surplus budget unavailable"}, nil
 	}
-	requestCtx := WithArchiveSyncBudget(ctx)
+	requestCtx := withBackgroundResponseTimeout(WithArchiveSyncBudget(ctx))
 	completeGitealikeMR := itemType == db.ArchiveItemTypeMergeRequest &&
 		(ref.Platform == platform.KindGitea || ref.Platform == platform.KindForgejo)
 	if !completeGitealikeMR {
@@ -230,6 +235,17 @@ func (s *Syncer) Admit(
 		Context:  requestCtx,
 		Complete: complete,
 	}, nil
+}
+
+// ArchivePausedUntil reports the in-memory pause that makes Admit refuse ref.
+func (s *Syncer) ArchivePausedUntil(ref platform.RepoRef) time.Time {
+	tracker, ok := s.RateTrackerForRepo(RepoRef{
+		Platform: ref.Platform, PlatformHost: ref.Host, Owner: ref.Owner, Name: ref.Name,
+	}, "rest")
+	if !ok || tracker == nil {
+		return time.Time{}
+	}
+	return tracker.PausedUntil()
 }
 
 func archiveBudgetResetAt(tracker *RateTracker) *time.Time {
@@ -318,8 +334,23 @@ func (s *Syncer) ArchiveItemSyncCost(kind platform.Kind, itemType db.ArchiveItem
 
 // SyncArchiveItem runs archive hydration through the canonical live item
 // sync. The caller has already acquired archive admission, and the archive
-// budget context it returned meters every request the sync makes.
+// budget context it returned meters every request the sync makes. A provider
+// response timeout that optional reads swallow is returned so the item retries.
 func (s *Syncer) SyncArchiveItem(
+	ctx context.Context,
+	ref platform.RepoRef,
+	itemType db.ArchiveItemType,
+	number int,
+) (archive.ItemSyncResult, error) {
+	first := &atomic.Pointer[error]{}
+	result, err := s.syncArchiveItem(context.WithValue(ctx, repoResponseTimeoutKey{}, first), ref, itemType, number)
+	if timeout := first.Load(); timeout != nil && err == nil {
+		err = *timeout
+	}
+	return result, err
+}
+
+func (s *Syncer) syncArchiveItem(
 	ctx context.Context,
 	ref platform.RepoRef,
 	itemType db.ArchiveItemType,

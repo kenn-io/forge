@@ -21,6 +21,7 @@ func (s *Handler) listIssues(ctx context.Context, input *listIssuesInput) (*list
 		InvolvesMe: input.InvolvesMe, Unassigned: input.Unassigned, ReferencedByPR: input.ReferencedByPR,
 		NotInvolvesMe: input.NotInvolvesMe, Assigned: input.Assigned, NotReferencedByPR: input.NotReferencedByPR,
 		Labels: input.Labels, ExcludeLabels: input.ExcludeLabels, HideBots: input.HideBots,
+		HasWorkspace: input.HasWorkspace, NoWorkspace: input.NoWorkspace,
 		Text: input.Q, Semantic: input.Semantic, Assignee: input.Assignee, Limit: input.Limit, Offset: input.Offset,
 	}
 	var rows []IssueResponse
@@ -91,7 +92,12 @@ func (s *Handler) listIssuesRouteCore(
 		Labels:            httpapi.LabelNames(input.Labels),
 		ExcludeLabels:     httpapi.LabelNames(input.ExcludeLabels),
 		HideBots:          input.HideBots,
+		HasWorkspace:      input.HasWorkspace && !input.NoWorkspace,
+		NoWorkspace:       input.NoWorkspace && !input.HasWorkspace,
 		Items:             items,
+	}
+	if opts.HasWorkspace || opts.NoWorkspace {
+		opts.WorkspaceItems = snapshot.IssueItems()
 	}
 	if input.InvolvesMe != input.NotInvolvesMe {
 		opts.ViewerUninvolved = input.NotInvolvesMe
@@ -100,6 +106,11 @@ func (s *Handler) listIssuesRouteCore(
 		}
 		opts.ViewerLogins, err = s.viewerLogins(ctx, opts.RepoFilters)
 		if err != nil {
+			return nil, err
+		}
+	}
+	if input.Q != "" && s.resolveSearchTeams != nil {
+		if err := s.resolveSearchTeams(ctx, input.Q); err != nil {
 			return nil, err
 		}
 	}

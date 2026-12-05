@@ -49,7 +49,8 @@ for backend runtime rules.
 - Condition filters (`Involves me`, `Unassigned`, `Draft`, `Approved`, `Merge
   conflicts`, `Merge queued`, `Has workspace`, `From fork`, `Roborev findings`,
   `Bots`) are three-state (off/required/excluded) via `tri-filter.ts` (pick-one
-  sections like CI stay two-state). `Labels` is a three-state flyout whose
+  sections like CI stay two-state). `Has workspace` is a shared PR and issue
+  filter, so Activity applies it to both. `Labels` is a three-state flyout whose
   choices stay anchored to the pre-label list scope. PR list filters (state,
   starred, attributes, labels, `Involves me`, and `Unassigned`) persist
   browser-locally (`pulls.svelte.ts::PULL_FILTERS_STORAGE_KEY`).
@@ -57,6 +58,10 @@ for backend runtime rules.
   server-authoritative `hidden_from_ui`, resolve selections by stable identity
   (never silently falling back to another repo on rename/missing), and preserve
   selections on refresh failures.
+- A GitHub team selection replaces the current selection and is offered only once settings and the
+  fetched repository catalog have settled and the options hold every distinct repository ID the server
+  returned. A shortfall, as after a failed refresh, offers Retry instead
+  (`frontend/src/lib/components/RepoTeamPicker.svelte`).
 - Manual kanban states are retired; local triage uses worklists.
 - Merge confirmations and delete confirmations close on submission; app-owned
   pending merge state (`stores/pull-merges.svelte.ts`) and per-row action locks
@@ -106,6 +111,7 @@ for backend runtime rules.
 
 ## Keyboard, Focus, And Hosted Panes
 
+- Pull list `j`/`k` load missing rows before moving, including across repository group boundaries.
 - **Keyboard precedence:** focused terminals own every key (including modifiers)
   and outrank modals; only `Ctrl/Cmd-Shift-K` (command palette) crosses.
   Otherwise modals/drawers/popovers outrank page shortcuts (kit `MediaViewer`

@@ -32,18 +32,27 @@ const probeCommandTimeout = 5 * time.Second
 // config.DefaultTmuxCommand, so a server with a custom tmux.command is
 // not misreported as lacking tmux and does not have its session
 // operations disabled in the snapshot.
-func Probe(ctx context.Context, tmuxCmd []string) Capabilities {
+//
+// terminalBackend is the multiplexer the host gives new workspaces, and
+// rexEndpoint its Rex socket override. Rex is probed either way, so a hub can
+// show which hosts are ready before one switches.
+func Probe(ctx context.Context, tmuxCmd []string, terminalBackend, rexEndpoint string) Capabilities {
 	tmuxCmd = tmuxCommandOrDefault(tmuxCmd)
-	// The three probes are independent, so run them together: snapshot
+	// The four probes are independent, so run them together: snapshot
 	// latency is then the slowest probe rather than their sum.
 	var (
 		tmuxVersion string
+		rexStatus   localruntime.RexStatus
 		deps        DependencyCapabilities
 		wg          sync.WaitGroup
 	)
 	wg.Go(func() { tmuxVersion, deps.Tmux = probeTmux(ctx, tmuxCmd) })
 	wg.Go(func() { deps.Git = commandSucceeds(ctx, "git", "--version") })
 	wg.Go(func() { deps.Gh = commandSucceeds(ctx, "gh", "--version") })
+	wg.Go(func() {
+		rexStatus = localruntime.ProbeRex(ctx, rexEndpoint)
+		deps.Rex = rexStatus.State == localruntime.RexStateReady
+	})
 	wg.Wait()
 
 	return Capabilities{
@@ -55,6 +64,8 @@ func Probe(ctx context.Context, tmuxCmd []string) Capabilities {
 			TeardownHook:    false,
 			MoshAttach:      false,
 			TmuxVersion:     tmuxVersion,
+			RexVersion:      rexStatus.Version,
+			TerminalBackend: terminalBackend,
 		},
 	}
 }

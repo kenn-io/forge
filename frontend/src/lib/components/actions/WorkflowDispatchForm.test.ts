@@ -175,7 +175,7 @@ describe("WorkflowDispatchForm", () => {
   it.each([
     [{ id: "release.yml" }, "identity"],
     [{ definition_sha: "definition-2" }, "definition"],
-  ])("derives new inputs when only workflow %s changes at the same ref", async (replacement) => {
+  ])("derives new inputs when only workflow %s changes at the same ref", async (replacement, _change) => {
     const original = workflow([{ name: "version", type: "string", required: false, has_default: true, default: "v1" }]);
     const view = render(WorkflowDispatchForm, {
       workflow: original,
@@ -504,25 +504,25 @@ describe("WorkflowDispatchForm", () => {
     expect(screen.getByRole("status").textContent).toContain("Locating run…");
     expect(screen.queryByRole("button", { name: "Running workflow…" })).toBeNull();
 
+    const acceptedRun = {
+      actor: "maintainer",
+      conclusion: "",
+      event: "workflow_dispatch",
+      head_sha: "0123456789abcdef",
+      id: "run-42",
+      name: "Deploy",
+      ref: "trunk",
+      run_number: 42,
+      status: "queued",
+      web_url: "https://github.com/acme/app/actions/runs/42",
+      workflow_id: "deploy.yml",
+    };
     await view.rerender({
       ...props,
-      state: {
-        kind,
-        ...(kind === "timed_out" && { message: "Forge stopped tracking this run after 30 minutes." }),
-        run: {
-          actor: "maintainer",
-          conclusion: "",
-          event: "workflow_dispatch",
-          head_sha: "0123456789abcdef",
-          id: "run-42",
-          name: "Deploy",
-          ref: "trunk",
-          run_number: 42,
-          status: "queued",
-          web_url: "https://github.com/acme/app/actions/runs/42",
-          workflow_id: "deploy.yml",
-        },
-      } as const,
+      state:
+        kind === "timed_out"
+          ? { kind, message: "Forge stopped tracking this run after 30 minutes.", run: acceptedRun }
+          : { kind, run: acceptedRun },
     });
     if (kind === "timed_out") {
       expect(screen.getByRole("alert").textContent).toContain("stopped tracking");

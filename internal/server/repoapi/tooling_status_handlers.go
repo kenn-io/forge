@@ -75,6 +75,13 @@ type ToolingStatusCache struct {
 	probedA time.Time
 }
 
+// Invalidate causes the next request to probe the current credentials.
+func (c *ToolingStatusCache) Invalidate() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.body = nil
+}
+
 func (s *Handlers) GetToolingStatus(
 	ctx context.Context, _ *struct{},
 ) (*toolingStatusOutput, error) {
@@ -180,7 +187,7 @@ func (s *Handlers) githubHostToken(ctx context.Context, host string) (*toolingTo
 		return nil, nil, ""
 	}
 	live, ok := (*s.TokenSources).Get(tokenauth.Key{Platform: "github", Host: host})
-	if !ok {
+	if !ok || live == nil {
 		return nil, nil, ""
 	}
 	desc := live.Descriptor()

@@ -18,15 +18,17 @@
   import LinkIcon from "@lucide/svelte/icons/link";
   import type { Worklist, WorklistItem, WorklistSummary } from "../../api/worklists.js";
   import { getSidebar, getStores } from "../../context.js";
+  import { getCachedGitHubTeamMembers } from "../../stores/github-team-members.svelte.js";
   import type { ListItemTarget } from "../../stores/item-actions.js";
   import { registerScopedActions } from "../../stores/keyboard/registry.svelte.js";
   import { cycleLabelFilter, labelFilterChoices } from "../../utils/label-filter.js";
   import { createRangeSelection, isSelectAllShortcut } from "../../utils/range-selection.svelte.js";
   import { createRepoLabelFormatter } from "../../utils/repo-label.js";
-  import { isEmptySearchQuery, parseSearchQuery } from "../../utils/search-query.js";
+  import { isEmptySearchQuery, parseSearchQuery, searchQueryTeams } from "../../utils/search-query.js";
   import GroupedSidebarSection from "../shared/GroupedSidebarSection.svelte";
   import LabelFilterMenu from "../shared/LabelFilterMenu.svelte";
   import QuerySearchInput from "../shared/QuerySearchInput.svelte";
+  import SearchTeamStatus from "../shared/SearchTeamStatus.svelte";
   import ItemActionsMenu from "../sidebar/ItemActionsMenu.svelte";
   import WorklistRow from "./WorklistRow.svelte";
   import {
@@ -99,8 +101,12 @@
   const collapsedSections = new SvelteSet<string>();
 
   const closedCount = $derived(worklist.items.filter(worklistItemClosed).length);
-  const searching = $derived(!isEmptySearchQuery(parseSearchQuery(filters.search)));
-  const shownItems = $derived(worklistItemsMatching(worklist.items, stateFilter, filters));
+  const parsedSearch = $derived(parseSearchQuery(filters.search));
+  const searchTeams = $derived(searchQueryTeams(parsedSearch));
+  const searching = $derived(!isEmptySearchQuery(parsedSearch));
+  const shownItems = $derived(
+    worklistItemsMatching(worklist.items, stateFilter, filters, getCachedGitHubTeamMembers),
+  );
   const changedCount = $derived(shownItems.filter(worklistItemNotFresh).length);
   const changedFilterActive = $derived(worklistChangedFilterActive(worklist.items, filters));
   const filteredItems = $derived(changedFilterActive ? shownItems.filter(worklistItemNotFresh) : shownItems);
@@ -336,6 +342,7 @@
         />
       </span>
     </div>
+    <SearchTeamStatus teams={searchTeams} excludedTeams={parsedSearch.excludeTeams} />
     <div class="worklist-meta">
       <span>Written by {authorLabel} {formatRelativeTime(worklist.updated_at)}</span>
       {#if changedCount > 0 || changedFilterActive}

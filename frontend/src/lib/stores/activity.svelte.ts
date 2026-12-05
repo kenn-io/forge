@@ -46,9 +46,7 @@ const ACTIVITY_SAFETY_CAP = 5000; // Matches itemapi.ActivitySafetyCap.
 const ACTIVITY_ITEM_TYPES_PARAM = "item_types";
 const ACTIVITY_EVENT_TYPES_PARAM = "event_types";
 
-// Default-branch force pushes and PR force pushes share a filter. Commits are
-// intentionally different: the Commits filter controls only top-level branch
-// activity, while commits inside PR timelines are always part of the PR.
+// Each event filter covers both its default-branch and its pull request events.
 const BRANCH_TYPE_FOR_EVENT: Partial<Record<string, string>> = {
   commit: "default_branch_commit",
   force_push: "default_branch_force_push",
@@ -77,8 +75,7 @@ export function buildActivityFilterTypes(
   // summaries are projected separately, so opening rows follow only the
   // timeline events that can occur on that item kind: an issue timeline has
   // comments alone, so Reviews or Force pushes must not toggle issue opening
-  // rows. The Commits toggle controls top-level default-branch commits only,
-  // so it does not opt into PR or issue opening rows either.
+  // rows. Commits do not opt into PR opening rows either.
   if (enabledItemTypes.has("pr") && PR_TIMELINE_EVENT_TYPES.some((eventType) => enabledEvents.has(eventType))) {
     types.push("new_pr");
   }
@@ -92,11 +89,8 @@ export function buildActivityFilterTypes(
     }
   }
   for (const evt of DEFAULT_EVENT_TYPES) {
-    if (evt === "commit") {
-      if (enabledItemTypes.has("pr")) types.push(evt);
-    } else if (enabledEvents.has(evt)) {
-      types.push(evt);
-    }
+    // Only pull requests have commits.
+    if (enabledEvents.has(evt) && (evt !== "commit" || enabledItemTypes.has("pr"))) types.push(evt);
   }
   if (showNotifications) types.push("notification");
   return types.length > 0 ? types : [NO_ACTIVITY_FILTER_TYPE];
@@ -312,7 +306,8 @@ export function createActivityStore(opts: ActivityStoreOptions) {
   const onlyBots = $derived(onlyBotsChoice && !hideBots);
   let onlyDraftsChoice = $state(false);
   const onlyDrafts = $derived(onlyDraftsChoice && !hideDrafts);
-  // The pull request list's other conditions. They apply only to pull request activity and are not saved.
+  // The pull request list's other conditions, not saved. They apply only to pull request activity,
+  // except Has workspace, which applies to issue activity too.
   let pullAttributeFilters = $state<PullAttributeFilter[]>([]);
   const serverPullAttributes = $derived([...(onlyDrafts ? ["draft"] : []), ...pullAttributeFilters]);
   // A thread's parent already passed the feed's workspace check. A spoke forwards thread requests

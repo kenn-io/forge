@@ -74,6 +74,11 @@ export interface ListFilterTarget {
   starred: Value<boolean>;
   involvesMe: Value<TriFilter>;
   unassigned: Value<TriFilter>;
+  /**
+   * Has workspace. Its setter also reloads the list: the PR list and Activity keep it with their
+   * PR attributes, whose setters already reload.
+   */
+  workspace: Value<TriFilter>;
   labels: { filters: LabelFilters; clear: () => void; menu: Snippet };
   /** Reloads the list after a filter the server applies changes. */
   reload: () => void;
@@ -183,7 +188,7 @@ export function hideOrgNameChoice(grouping: GroupingStore): FilterChoice {
   });
 }
 
-/** Labels, Starred, Involves me, and Unassigned: the filters every list offers. */
+/** Labels, Starred, Involves me, Unassigned, and Has workspace: the filters every list offers. */
 function commonSection(target: ListFilterTarget): FilterSection {
   const labels = target.labels.filters;
   return {
@@ -201,6 +206,7 @@ function commonSection(target: ListFilterTarget): FilterSection {
       toggleChoice("starred", "Starred", target.starred, target.reload),
       triChoice("involves-me", "Involves me", target.involvesMe, target.reload),
       triChoice("unassigned", "Unassigned", target.unassigned, target.reload),
+      triChoice("has-workspace", "Has workspace", target.workspace),
     ],
   };
 }
@@ -212,7 +218,6 @@ const PULL_CONDITIONS: { value: PullAttributeFilter; opposite: PullAttributeFilt
   { value: "approved", opposite: "not_approved", label: "Approved" },
   { value: "merge_conflicts", opposite: "no_merge_conflicts", label: "Merge conflicts" },
   { value: "merge_queued", opposite: "not_merge_queued", label: "Merge queued" },
-  { value: "has_workspace", opposite: "no_workspace", label: "Has workspace" },
   { value: "fork", opposite: "not_fork", label: "From fork" },
   // Excluded means the head's review found nothing; a head with no review matches neither.
   { value: "roborev_findings", opposite: "roborev_clean", label: "Roborev findings" },
@@ -228,11 +233,26 @@ const PULL_PICK_ONE: { title: string; options: { value: PullAttributeFilter; lab
   },
 ];
 
-/** Every attribute filter the PR list menu can display and clear. */
+/** Every attribute filter the PR list menu can display and clear. Has workspace sits with the shared filters. */
 export const PULL_MENU_ATTRIBUTES: readonly PullAttributeFilter[] = [
+  "has_workspace",
+  "no_workspace",
   ...PULL_CONDITIONS.flatMap((condition) => [condition.value, condition.opposite]),
   ...PULL_PICK_ONE.flatMap((section) => section.options.map((option) => option.value)),
 ];
+
+/** Replaces the Has workspace choice in a PR attribute selection. */
+export function withWorkspaceFilter(
+  selection: readonly PullAttributeFilter[],
+  value: TriFilter,
+): PullAttributeFilter[] {
+  const others = selection.filter((filter) => filter !== "has_workspace" && filter !== "no_workspace");
+  return value === "require"
+    ? [...others, "has_workspace"]
+    : value === "exclude"
+      ? [...others, "no_workspace"]
+      : others;
+}
 
 /** The PR filters. The PR list and Activity both show exactly these. */
 export function pullFilterSections(target: PullFilterTarget): FilterSection[] {
@@ -251,7 +271,7 @@ export function pullFilterSections(target: PullFilterTarget): FilterSection[] {
           attributes.set([...others, ...chosen], condition.value);
         };
         return {
-          id: condition.value === "has_workspace" ? "has-workspace" : `pr-${condition.value}`,
+          id: `pr-${condition.value}`,
           label: condition.label,
           ...triFilterRow(value),
           tri: { value, set },
@@ -369,6 +389,10 @@ export function pullListFilterMenu({
     starred: { get: pulls.getFilterStarred, set: pulls.setFilterStarred },
     involvesMe: { get: pulls.getInvolvesMe, set: pulls.setInvolvesMe },
     unassigned: { get: pulls.getUnassigned, set: pulls.setUnassigned },
+    workspace: {
+      get: () => triFilterInSelection(pulls.getAttributeFilters(), "has_workspace", "no_workspace"),
+      set: (value) => pulls.setAttributeFilters(withWorkspaceFilter(pulls.getAttributeFilters(), value)),
+    },
     labels: { filters: pulls.getLabelFilters(), clear: pulls.clearLabelFilters, menu: labelMenu },
     attributes: {
       get: pulls.getAttributeFilters,
@@ -410,6 +434,13 @@ export function issueListFilterMenu({
     starred: { get: issues.getIssueFilterStarred, set: issues.setIssueFilterStarred },
     involvesMe: { get: issues.getInvolvesMe, set: issues.setInvolvesMe },
     unassigned: { get: issues.getUnassigned, set: issues.setUnassigned },
+    workspace: {
+      get: issues.getWorkspace,
+      set: (value) => {
+        issues.setWorkspace(value);
+        reload();
+      },
+    },
     labels: { filters: issues.getLabelFilters(), clear: issues.clearLabelFilters, menu: labelMenu },
     referencedByPR: issues.canFilterReferencedByPR()
       ? { get: issues.getReferencedByPR, set: issues.setReferencedByPR }

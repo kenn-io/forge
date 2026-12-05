@@ -37,10 +37,10 @@ func TestClaimArchiveItemQueryPlan(t *testing.T) {
 			now := archiveTestTime()
 			require.NoError(t, d.EnsureDiscoveryArchives(ctx, []int64{repoID}, now))
 			require.NoError(t, d.StartFullArchives(ctx, []int64{repoID}, now))
-			for number := 1; number <= 1000; number++ {
+			for number := 1; number <= 200; number++ {
 				insertArchiveItemForTest(t, d, repoID, ArchiveItemTypeIssue, number, now.Add(time.Duration(number)*time.Second))
 				status := ArchiveDatasetProgressPending
-				if state == "complete" || state == "newest_pending" && number <= 900 {
+				if state == "complete" || state == "newest_pending" && number <= 180 {
 					status = ArchiveDatasetProgressComplete
 				}
 				insertArchiveProgressForTest(t, d, repoID, ArchiveItemTypeIssue, number, ArchiveDatasetLookup, status)
@@ -532,12 +532,18 @@ func TestArchiveStartFullPromotesDiscoveryAndPreservesResumedProgress(t *testing
 	ctx := t.Context()
 	now := archiveTestTime()
 	repoID := insertTestRepo(t, d, "acme", "widget")
-	require.NoError(d.EnsureDiscoveryArchives(ctx, []int64{repoID}, now))
+	transientRepoID := insertTestRepo(t, d, "acme", "transient")
+	require.NoError(d.EnsureDiscoveryArchives(ctx, []int64{repoID, transientRepoID}, now))
 	_, err := d.WriteDB().ExecContext(ctx, `
 		UPDATE forge_archive_repos
 		SET maintenance_watermark = ?,
-			last_error_code = 'transient', last_error_detail = 'retry me', next_retry_at = ?
-		WHERE repo_id = ?`, now.Add(-time.Hour), now.Add(time.Hour), repoID)
+			last_error_code = 'repository_blocked', last_error_detail = 'retry me', next_retry_at = NULL
+		WHERE repo_id = ?`, now.Add(-time.Hour), repoID)
+	require.NoError(err)
+	_, err = d.WriteDB().ExecContext(ctx, `
+		UPDATE forge_archive_repos
+		SET last_error_code = 'transient', last_error_detail = 'retry me', next_retry_at = ?
+		WHERE repo_id = ?`, now.Add(time.Hour), transientRepoID)
 	require.NoError(err)
 	_, err = d.WriteDB().ExecContext(ctx, `
 		UPDATE forge_archive_repo_scans
@@ -554,7 +560,13 @@ func TestArchiveStartFullPromotesDiscoveryAndPreservesResumedProgress(t *testing
 	insertArchiveProgressForTest(t, d, repoID, ArchiveItemTypeIssue, 7, ArchiveDatasetLookup, ArchiveDatasetProgressComplete)
 	insertArchiveProgressForTest(t, d, repoID, ArchiveItemTypeMergeRequest, 8, ArchiveDatasetLookup, ArchiveDatasetProgressFailed)
 
-	require.NoError(d.StartFullArchives(ctx, []int64{repoID}, now.Add(2*time.Hour)))
+	require.NoError(d.StartFullArchives(ctx, []int64{repoID, transientRepoID}, now.Add(2*time.Hour)))
+	transientStates, err := d.ListArchiveRepoStates(ctx, []int64{transientRepoID})
+	require.NoError(err)
+	require.Len(transientStates, 1)
+	assert.Nil(transientStates[0].LastErrorCode)
+	assert.Nil(transientStates[0].LastErrorDetail)
+	assert.Nil(transientStates[0].NextRetryAt)
 	states, err := d.ListArchiveRepoStates(ctx, []int64{repoID})
 	require.NoError(err)
 	require.Len(states, 1)
@@ -575,7 +587,8 @@ func TestArchiveStartFullPromotesDiscoveryAndPreservesResumedProgress(t *testing
 
 	_, err = d.WriteDB().ExecContext(ctx, `
 		UPDATE forge_archive_repos
-		SET operator_state = 'paused', maintenance_succeeded_at = ?
+		SET operator_state = 'paused', maintenance_succeeded_at = ?,
+			last_error_code = 'repository_blocked', last_error_detail = 'detail', next_retry_at = NULL
 		WHERE repo_id = ?`, now.Add(3*time.Hour), repoID)
 	require.NoError(err)
 	_, err = d.WriteDB().ExecContext(ctx, `
@@ -598,24 +611,154 @@ func TestArchiveStartFullPromotesDiscoveryAndPreservesResumedProgress(t *testing
 	assert.Equal(ArchiveDatasetProgressComplete,
 		archiveProgressStatusForTest(t, d, repoID, ArchiveItemTypeIssue, 7, ArchiveDatasetLookup),
 		"a resumed full archive must not requeue satisfied items")
+}
 
+func TestArchiveStartFencesOldAuthenticationFailure(t *testing.T) {
+	t.Parallel()
+
+	assert := assert.New(t)
+	require := require.New(t)
+	d := openTestDB(t)
+	ctx := t.Context()
+	now := archiveTestTime()
+	repoID := insertTestRepo(t, d, "acme", "selected")
+	otherID := insertTestRepo(t, d, "acme", "other")
+	require.NoError(d.EnsureDiscoveryArchives(ctx, []int64{repoID, otherID}, now))
+	require.NoError(d.StartFullArchives(ctx, []int64{repoID, otherID}, now))
+	for _, id := range []int64{repoID, otherID} {
+		for n := 1; n <= 2; n++ {
+			insertArchiveItemForTest(t, d, id, ArchiveItemTypeIssue, n, now)
+			insertArchiveProgressForTest(t, d, id, ArchiveItemTypeIssue, n, ArchiveDatasetLookup, ArchiveDatasetProgressPending)
+		}
+	}
+	claims, err := d.ClaimArchiveItems(ctx, ClaimArchiveItemOpts{RepoIDs: []int64{repoID}, Now: now}, 2)
+	require.NoError(err)
+	require.Len(claims, 2)
+	fail := func(work ArchiveItemWork, detail string) {
+		require.NoError(d.FailArchiveItemSync(ctx, ArchiveItemSyncCommit{
+			RepoID: work.RepoID, ItemType: work.ItemType, ItemNumber: work.ItemNumber,
+			ScanGeneration: work.ScanGeneration, ErrorDetail: detail, Now: now,
+		}, ArchiveErrorCodeAuthentication, nil, true))
+	}
+	fail(claims[0], "first refusal")
+	otherClaims, err := d.ClaimArchiveItems(ctx, ClaimArchiveItemOpts{RepoIDs: []int64{otherID}, Now: now}, 2)
+	require.NoError(err)
+	require.Len(otherClaims, 2)
+	fail(otherClaims[0], "other refusal")
+	_, err = d.WriteDB().ExecContext(ctx, `UPDATE forge_archive_dataset_progress
+		SET attempt_count = 3,
+		    last_error_code = 'transient', last_error_detail = 'earlier failure'
+		WHERE repo_id = ? AND item_type = ? AND item_number = ? AND dataset = 'lookup'`,
+		repoID, claims[1].ItemType, claims[1].ItemNumber)
+	require.NoError(err)
+	require.NoError(d.PauseArchives(ctx, []int64{otherID}, now))
+	before, err := d.GetDatasetProgress(ctx, repoID, claims[1].ItemType, claims[1].ItemNumber, ArchiveDatasetLookup)
+	require.NoError(err)
+	otherBefore, err := d.GetDatasetProgress(ctx, otherID, otherClaims[1].ItemType, otherClaims[1].ItemNumber, ArchiveDatasetLookup)
+	require.NoError(err)
+	require.NoError(d.PauseArchives(ctx, []int64{repoID}, now))
+	require.NoError(d.StartFullArchives(ctx, []int64{repoID}, now.Add(time.Minute)))
+	fail(claims[1], "late refusal")
+	states, err := d.ListArchiveRepoStates(ctx, []int64{repoID, otherID})
+	require.NoError(err)
+	require.Len(states, 2)
+	assert.Nil(states[0].LastErrorCode)
+	assert.Nil(states[0].LastErrorDetail)
+	assert.Nil(states[0].NextRetryAt)
+	require.NotNil(states[1].LastErrorCode)
+	assert.Equal(string(ArchiveErrorCodeAuthentication), *states[1].LastErrorCode)
+	require.NotNil(states[1].LastErrorDetail)
+	assert.Equal("other refusal", *states[1].LastErrorDetail)
+	progress, err := d.GetDatasetProgress(ctx, repoID, claims[1].ItemType, claims[1].ItemNumber, ArchiveDatasetLookup)
+	require.NoError(err)
+	assert.Greater(progress.ScanGeneration, before.ScanGeneration)
+	before.ScanGeneration = progress.ScanGeneration
+	before.UpdatedAt = progress.UpdatedAt
+	assert.Equal(before, progress)
+	otherAfter, err := d.GetDatasetProgress(ctx, otherID, otherClaims[1].ItemType, otherClaims[1].ItemNumber, ArchiveDatasetLookup)
+	require.NoError(err)
+	assert.Equal(otherBefore, otherAfter)
+	fresh, err := d.ClaimArchiveItem(ctx, ClaimArchiveItemOpts{RepoIDs: []int64{repoID}, Now: now.Add(time.Minute)})
+	require.NoError(err)
+	require.NotNil(fresh)
+	fail(*fresh, "fresh refusal")
+	states, err = d.ListArchiveRepoStates(ctx, []int64{repoID})
+	require.NoError(err)
+	require.NotNil(states[0].LastErrorCode)
+	assert.Equal(string(ArchiveErrorCodeAuthentication), *states[0].LastErrorCode)
+	assert.Equal("fresh refusal", *states[0].LastErrorDetail)
+	assert.Nil(states[0].NextRetryAt)
+}
+
+func TestArchiveStartClearsBlocksAndRetainsBudgetFailure(t *testing.T) {
+	t.Parallel()
+
+	now := archiveTestTime()
 	activeUpdatedAt := now.Add(6 * time.Hour)
-	activeRetryAt := now.Add(7 * time.Hour)
-	_, err = d.WriteDB().ExecContext(ctx, `
-		UPDATE forge_archive_repos
-		SET last_error_code = ?, last_error_detail = ?, next_retry_at = ?, updated_at = ?
-		WHERE repo_id = ?`,
-		ArchiveErrorCodeAuthentication, "credentials rejected", activeRetryAt, activeUpdatedAt, repoID)
-	require.NoError(err)
-	require.NoError(d.StartFullArchives(ctx, []int64{repoID}, now.Add(8*time.Hour)))
-	unchanged, err := d.ListArchiveRepoStates(ctx, []int64{repoID})
-	require.NoError(err)
-	require.Len(unchanged, 1)
-	assert.Equal(ArchiveOperatorStateActive, unchanged[0].OperatorState)
-	assert.Equal(string(ArchiveErrorCodeAuthentication), *unchanged[0].LastErrorCode)
-	assert.Equal("credentials rejected", *unchanged[0].LastErrorDetail)
-	assert.Equal(activeRetryAt, *unchanged[0].NextRetryAt)
-	assert.Equal(activeUpdatedAt, unchanged[0].UpdatedAt)
+	retryAt := now.Add(7 * time.Hour)
+	for _, tt := range []struct {
+		name    string
+		code    ArchiveErrorCode
+		detail  string
+		retryAt *time.Time
+		clears  bool
+	}{
+		{name: "authentication", code: ArchiveErrorCodeAuthentication, detail: "credentials rejected", retryAt: &retryAt, clears: true},
+		{name: "repository", code: ArchiveErrorCodeRepoBlocked, detail: "provider contract", retryAt: &retryAt, clears: true},
+		{name: "budget", code: ArchiveErrorCodeBudgetExhausted, detail: "budget exhausted", retryAt: &retryAt},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			require := require.New(t)
+			assert := assert.New(t)
+			d := openTestDB(t)
+			ctx := t.Context()
+			repoID := insertTestRepo(t, d, "acme", tt.name)
+			require.NoError(d.EnsureDiscoveryArchives(ctx, []int64{repoID}, now))
+			insertArchiveItemForTest(t, d, repoID, ArchiveItemTypeIssue, 1, now)
+			insertArchiveProgressForTest(t, d, repoID, ArchiveItemTypeIssue, 1, ArchiveDatasetLookup, ArchiveDatasetProgressPending)
+			require.NoError(d.StartFullArchives(ctx, []int64{repoID}, now))
+			_, err := d.WriteDB().ExecContext(ctx, `
+				UPDATE forge_archive_repos
+				SET last_error_code = ?, last_error_detail = ?, next_retry_at = ?, updated_at = ?
+				WHERE repo_id = ?`, tt.code, tt.detail, tt.retryAt, activeUpdatedAt, repoID)
+			require.NoError(err)
+			before, err := d.GetDatasetProgress(ctx, repoID, ArchiveItemTypeIssue, 1, ArchiveDatasetLookup)
+			require.NoError(err)
+
+			require.NoError(d.StartFullArchives(ctx, []int64{repoID}, now.Add(8*time.Hour)))
+			active, err := d.ListArchiveRepoStates(ctx, []int64{repoID})
+			require.NoError(err)
+			require.Len(active, 1)
+			require.NotNil(active[0].LastErrorCode)
+			require.NotNil(active[0].LastErrorDetail)
+			assert.Equal(string(tt.code), *active[0].LastErrorCode)
+			assert.Equal(tt.detail, *active[0].LastErrorDetail)
+			assert.Equal(tt.retryAt, active[0].NextRetryAt)
+			assert.Equal(activeUpdatedAt, active[0].UpdatedAt)
+			activeProgress, err := d.GetDatasetProgress(ctx, repoID, ArchiveItemTypeIssue, 1, ArchiveDatasetLookup)
+			require.NoError(err)
+			assert.Equal(before.ScanGeneration, activeProgress.ScanGeneration)
+
+			require.NoError(d.PauseArchives(ctx, []int64{repoID}, now.Add(9*time.Hour)))
+			require.NoError(d.StartFullArchives(ctx, []int64{repoID}, now.Add(10*time.Hour)))
+			restarted, err := d.ListArchiveRepoStates(ctx, []int64{repoID})
+			require.NoError(err)
+			require.Len(restarted, 1)
+			assert.Equal(ArchiveOperatorStateActive, restarted[0].OperatorState)
+			if tt.clears {
+				assert.Nil(restarted[0].LastErrorCode)
+				assert.Nil(restarted[0].LastErrorDetail)
+				assert.Nil(restarted[0].NextRetryAt)
+				return
+			}
+			require.NotNil(restarted[0].LastErrorCode)
+			assert.Equal(string(tt.code), *restarted[0].LastErrorCode)
+			require.NotNil(restarted[0].LastErrorDetail)
+			assert.Equal(tt.detail, *restarted[0].LastErrorDetail)
+			assert.Equal(tt.retryAt, restarted[0].NextRetryAt)
+		})
+	}
 }
 
 func TestArchiveStartAndPauseAreAtomicAndIdempotent(t *testing.T) {
@@ -1804,6 +1947,65 @@ func TestClaimArchiveItemCarriesAttemptCount(t *testing.T) {
 	assert.Equal("boom", *deferred.LastErrorDetail)
 	require.NotNil(deferred.NextRetryAt)
 	assert.Equal(retryAt, *deferred.NextRetryAt)
+}
+
+func TestArchiveStartFencesOldScanAuthenticationFailure(t *testing.T) {
+	t.Parallel()
+	for _, discovery := range []bool{false, true} {
+		name := "paused full"
+		if discovery {
+			name = "discovery"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			require := require.New(t)
+			assert := assert.New(t)
+			d := openTestDB(t)
+			ctx := t.Context()
+			now := archiveTestTime()
+			repoID := insertTestRepo(t, d, "acme", "selected")
+			require.NoError(d.EnsureDiscoveryArchives(ctx, []int64{repoID}, now))
+			if !discovery {
+				require.NoError(d.StartFullArchives(ctx, []int64{repoID}, now))
+			} else {
+				insertArchiveItemForTest(t, d, repoID, ArchiveItemTypeIssue, 1, now)
+				insertArchiveProgressForTest(t, d, repoID, ArchiveItemTypeIssue, 1, ArchiveDatasetLookup, ArchiveDatasetProgressPending)
+			}
+			_, err := d.WriteDB().ExecContext(ctx, `UPDATE forge_archive_repo_scans
+				SET scan_generation = 6, status = 'running', next_cursor = 'saved', page_count = 2
+				WHERE repo_id = ? AND scan = 'issue_inventory'`, repoID)
+			require.NoError(err)
+			applied, err := d.RecordArchiveRepositoryFailureForScan(ctx, repoID, ArchiveScanIssueInventory, 6, ArchiveErrorCodeAuthentication, "first refusal", nil, now)
+			require.NoError(err)
+			require.True(applied)
+			require.NoError(d.PauseArchives(ctx, []int64{repoID}, now))
+			require.NoError(d.StartFullArchives(ctx, []int64{repoID}, now.Add(time.Minute)))
+			if discovery {
+				progress, err := d.GetDatasetProgress(ctx, repoID, ArchiveItemTypeIssue, 1, ArchiveDatasetLookup)
+				require.NoError(err)
+				assert.Equal(int64(1), progress.ScanGeneration)
+			}
+			applied, err = d.RecordArchiveRepositoryFailureForScan(ctx, repoID, ArchiveScanIssueInventory, 6, ArchiveErrorCodeAuthentication, "late refusal", nil, now)
+			require.NoError(err)
+			assert.False(applied)
+			states, err := d.ListArchiveRepoStates(ctx, []int64{repoID})
+			require.NoError(err)
+			require.Len(states, 1)
+			assert.Nil(states[0].LastErrorCode)
+			assert.Nil(states[0].LastErrorDetail)
+			assert.Nil(states[0].NextRetryAt)
+			assert.Equal("saved", *states[0].IssueInventory.NextCursor)
+			assert.Equal(2, states[0].IssueInventory.PageCount)
+			assert.Greater(states[0].IssueInventory.Generation, int64(6))
+			applied, err = d.RecordArchiveRepositoryFailureForScan(ctx, repoID, ArchiveScanIssueInventory, states[0].IssueInventory.Generation, ArchiveErrorCodeAuthentication, "fresh refusal", nil, now)
+			require.NoError(err)
+			assert.True(applied)
+			states, err = d.ListArchiveRepoStates(ctx, []int64{repoID})
+			require.NoError(err)
+			require.NotNil(states[0].LastErrorCode)
+			assert.Equal(string(ArchiveErrorCodeAuthentication), *states[0].LastErrorCode)
+		})
+	}
 }
 
 func TestScanScopedRepositoryFailureIsClaimFenced(t *testing.T) {

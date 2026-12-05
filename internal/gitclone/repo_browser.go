@@ -130,6 +130,19 @@ type RepoBrowserCommit struct {
 	AuthoredAt  time.Time `json:"authored_at"`
 }
 
+// SetRepoBrowserRefLimitForTesting overrides RepoBrowserRefLimit on this
+// Manager instance. Non-positive values keep the package default.
+func (m *Manager) SetRepoBrowserRefLimitForTesting(limit int) {
+	m.repoBrowserRefLimit = limit
+}
+
+func (m *Manager) repoBrowserRefCap() int {
+	if m.repoBrowserRefLimit > 0 {
+		return m.repoBrowserRefLimit
+	}
+	return RepoBrowserRefLimit
+}
+
 func (m *Manager) ListRepoBrowserRefs(
 	ctx context.Context,
 	repo RepoBrowserRepoRef,
@@ -139,11 +152,12 @@ func (m *Manager) ListRepoBrowserRefs(
 	if err != nil {
 		return nil, RepoBrowserRef{}, false, err
 	}
-	// List branches before browser tags so repositories with >= RepoBrowserRefLimit
+	refLimit := m.repoBrowserRefCap()
+	// List branches before browser tags so repositories with >= refLimit
 	// tags never crowd out branches under the shared response cap.
 	branchOut, err := m.git(ctx, dir,
 		"for-each-ref",
-		"--count="+strconv.Itoa(RepoBrowserRefLimit+1),
+		"--count="+strconv.Itoa(refLimit+1),
 		"--exclude=refs/remotes/origin/HEAD",
 		"--sort=refname",
 		"--format=%(refname)%00%(objectname)%00%(*objectname)",
@@ -152,9 +166,9 @@ func (m *Manager) ListRepoBrowserRefs(
 	if err != nil {
 		return nil, RepoBrowserRef{}, false, fmt.Errorf("list repo browser branches: %w", err)
 	}
-	refs, truncated := capRepoBrowserRefs(parseRepoBrowserRefs(branchOut))
+	refs, truncated := capRepoBrowserRefs(parseRepoBrowserRefs(branchOut), refLimit)
 	if !truncated {
-		remaining := RepoBrowserRefLimit - len(refs)
+		remaining := refLimit - len(refs)
 		tagOut, err := m.git(ctx, dir,
 			"for-each-ref",
 			"--count="+strconv.Itoa(remaining+1),
@@ -217,11 +231,11 @@ func parseRepoBrowserRefs(out []byte) []RepoBrowserRef {
 	return refs
 }
 
-func capRepoBrowserRefs(refs []RepoBrowserRef) ([]RepoBrowserRef, bool) {
-	if len(refs) <= RepoBrowserRefLimit {
+func capRepoBrowserRefs(refs []RepoBrowserRef, limit int) ([]RepoBrowserRef, bool) {
+	if len(refs) <= limit {
 		return refs, false
 	}
-	return refs[:RepoBrowserRefLimit], true
+	return refs[:limit], true
 }
 
 func (m *Manager) ListRepoBrowserTree(
@@ -263,7 +277,7 @@ func (m *Manager) listRepoBrowserTreeEntries(
 		return nil, false, fmt.Errorf("list repo browser tree start: %w", err)
 	}
 
-	entries, truncated, readErr := readRepoBrowserTreeEntries(stdout, cancel)
+	entries, truncated, readErr := readRepoBrowserTreeEntries(stdout, RepoBrowserTreeEntryLimit, cancel)
 	waitErr := cmd.Wait()
 	if readErr != nil {
 		return nil, false, fmt.Errorf("list repo browser tree read: %w", readErr)
@@ -277,16 +291,17 @@ func (m *Manager) listRepoBrowserTreeEntries(
 
 func readRepoBrowserTreeEntries(
 	r io.Reader,
+	limit int,
 	cancel context.CancelFunc,
 ) ([]RepoBrowserTreeEntry, bool, error) {
 	reader := bufio.NewReader(r)
-	entries := make([]RepoBrowserTreeEntry, 0, RepoBrowserTreeEntryLimit)
+	entries := make([]RepoBrowserTreeEntry, 0, limit)
 	for {
 		record, err := reader.ReadBytes(0)
 		if len(record) > 0 {
 			record = bytes.TrimSuffix(record, []byte{0})
 			if entry, ok := parseRepoBrowserTreeRecord(record); ok {
-				if len(entries) == RepoBrowserTreeEntryLimit {
+				if len(entries) == limit {
 					cancel()
 					return entries, true, nil
 				}
@@ -1468,7 +1483,7 @@ func (m *Manager) fetchRepoBrowserBranches(
 	}
 	args = append(args, "origin", remoteTrackingRefspec)
 	_, err := retryTransient(ctx, "git fetch repo browser branches", func() ([]byte, error) {
-		return withCloneWorktreeLock(ctx, clonePath, func() ([]byte, error) {
+		return withFetchLock(ctx, clonePath, func(ctx context.Context) ([]byte, error) {
 			return m.gitNetworked(
 				ctx, m.readSourceForRepo(repo.Provider, repo.Host, repo.Owner, repo.Name),
 				repo.Provider, repo.Host, clonePath, nil, args...,
@@ -1518,7 +1533,7 @@ func (m *Manager) fetchRepoBrowserTags(
 	// workspace tags under refs/tags/*, and general clone refreshes deliberately
 	// fetch with --no-tags so sync/diff hot paths stay decoupled from tags.
 	_, err := retryTransient(ctx, "git fetch repo browser tags", func() ([]byte, error) {
-		return withCloneWorktreeLock(ctx, clonePath, func() ([]byte, error) {
+		return withFetchLock(ctx, clonePath, func(ctx context.Context) ([]byte, error) {
 			return m.gitNetworked(
 				ctx, m.readSourceForRepo(platform, host, owner, name), platform, host, clonePath, nil,
 				"fetch", "--no-tags", "origin", repoBrowserTagRefspec,

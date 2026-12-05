@@ -12,6 +12,7 @@
   import { SettingsWorkflow, settingsErrorMessage } from "../../stores/settings-workflow.js";
   import { getRoute, navigate } from "../../stores/router.svelte.js";
   import RepoSettings from "./RepoSettings.svelte";
+  import AccountsSettings from "./AccountsSettings.svelte";
   import ActivitySettings from "./ActivitySettings.svelte";
   import TerminalSettings from "./TerminalSettings.svelte";
   import AppearanceSettings from "./AppearanceSettings.svelte";
@@ -26,6 +27,7 @@
   import PullRequestSettings from "./PullRequestSettings.svelte";
   import DetailSettings from "./DetailSettings.svelte";
   import SyncBudgetSettings from "./SyncBudgetSettings.svelte";
+  import SyncCadenceSettings from "./SyncCadenceSettings.svelte";
   import WorkspaceSettings from "./WorkspaceSettings.svelte";
   import {
     beginTerminalSettingsHydration,
@@ -63,6 +65,7 @@
   };
   let settings = $state.raw<Settings | null>(null);
   let loading = $state(true);
+  let restarting = $state(false);
   let error = $state<string | null>(null);
   let providerReady = $state(true);
   let providerError = $state<string | null>(null);
@@ -82,7 +85,9 @@
   const providerOwner: SettingsOwner = $derived(
     settings?.fleet.role === "spoke" ? "hub" : "local",
   );
+  const hub = $derived(settings?.fleet.role === "spoke" ? settings.fleet.hub : undefined);
   const providerPanels = new Set([
+    "settings-accounts",
     "settings-repositories",
     "settings-activity",
     "settings-pull-requests",
@@ -216,6 +221,18 @@
     );
   }
 
+  // A restart reloads this Forge's startup settings. On a spoke, Sync and
+  // Notifications belong to the hub, which this restart does not touch.
+  function applyRestarted(snapshot: Settings): void {
+    if (!settings) return;
+    settings = {
+      ...settings,
+      mcp: snapshot.mcp,
+      fleet: snapshot.fleet,
+      ...(providerOwner === "local" ? { sync: snapshot.sync, notifications: snapshot.notifications } : {}),
+    };
+  }
+
   function backToApp(): void {
     // Always route to an in-app destination rather than window.history.back():
     // on a direct or bookmarked /settings visit the previous history entry can
@@ -268,7 +285,21 @@
             <SettingsSection title={meta.title} description={meta.description}>
               {#if providerOwner === "hub" && !providerReady && providerPanels.has(meta.id)}
                 <p class="state-msg">{providerError ?? "Loading settings from the hub..."}</p>
+              {:else if meta.id === "settings-accounts"}
+            <AccountsSettings {hub} />
               {:else if meta.id === "settings-sync"}
+            {#if providerOwner === "local" || providerReady}
+              <SyncCadenceSettings
+                sync={loaded.sync}
+                branch_retention_days={loaded.activity.default_branch_retention_days}
+                owner={providerOwner}
+                onUpdate={({ sync, branch_retention_days }) => {
+                  settings = { ...settings!, sync, activity: { ...settings!.activity, default_branch_retention_days: branch_retention_days } };
+                }}
+                onRestarted={applyRestarted}
+                bind:restarting
+              />
+            {/if}
             <Toggle label="Airplane mode" bind:checked={airplaneMode} disabled={savingAirplaneMode} onchange={toggleAirplaneMode} />
             <p class="sync-description">Pause automatic background sync on this Forge instance. Relay updates, opening an item, and manual Sync remain available. This setting is remembered after restart.</p>
             <p class="sync-description">An update already running will finish. On a spoke, this pauses local background refresh; the hub keeps its own sync setting.</p>
@@ -288,6 +319,7 @@
             <RepoSettings
               repos={loaded.repos}
               owner={providerOwner}
+              {hub}
               onUpdate={(repos) => {
                 settings = { ...settings!, repos };
                 settingsStore.setConfiguredRepos(repos);
@@ -296,6 +328,12 @@
           {:else if meta.id === "settings-activity"}
             <ActivitySettings
               activity={loaded.activity}
+              notifications={loaded.notifications}
+              onNotificationsUpdate={(notifications) => {
+                settings = { ...settings!, notifications };
+              }}
+              onRestarted={applyRestarted}
+              bind:restarting
               owner={providerOwner}
               onUpdate={(activity) => {
                 settings = { ...settings!, activity };
@@ -413,6 +451,8 @@
               onUpdate={(fleet) => {
                 settings = { ...settings!, fleet };
               }}
+              onRestarted={applyRestarted}
+              bind:restarting
             />
           {:else if meta.id === "settings-mcp"}
             <MCPSettings
@@ -420,6 +460,8 @@
               onUpdate={(mcp) => {
                 settings = { ...settings!, mcp };
               }}
+              onRestarted={applyRestarted}
+              bind:restarting
             />
               {/if}
             </SettingsSection>

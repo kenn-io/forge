@@ -302,8 +302,9 @@ func TestSnapshotOpenIssueScopeKeepsExportLimit(t *testing.T) {
 	registry, err := platform.NewRegistry(newArchiveServiceProvider(ref.Platform, ref.Host))
 	require.NoError(err)
 	service := newArchiveTestService(t, database, registry, []platform.RepoRef{ref}, nil, now)
+	service.SetSnapshotLimitsForTesting(4, 0)
 	_, err = database.WriteDB().ExecContext(t.Context(), `
- WITH RECURSIVE sequence(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM sequence WHERE n<10001)
+ WITH RECURSIVE sequence(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM sequence WHERE n<5)
  INSERT INTO forge_issues(repo_id,platform_id,number,title,state,created_at,updated_at,last_activity_at)
  SELECT ?, n, n, 'Old open issue', 'open', ?, ?, ? FROM sequence`, repoID, now.Add(-30*24*time.Hour), now, now)
 	require.NoError(err)
@@ -447,19 +448,20 @@ func TestSnapshotPreflightsReviewVolume(t *testing.T) {
 	registry, err := platform.NewRegistry(newArchiveServiceProvider(ref.Platform, ref.Host))
 	require.NoError(err)
 	service := newArchiveTestService(t, database, registry, []platform.RepoRef{ref, small}, nil, now)
+	service.SetSnapshotLimitsForTesting(10, 16384)
 	_, err = database.UpsertMergeRequest(t.Context(), &db.MergeRequest{RepoID: smallID, Number: 2, Title: "Small repository", State: db.MergeRequestStateOpen, CreatedAt: now, UpdatedAt: now})
 	require.NoError(err)
 	mrID, err := database.UpsertMergeRequest(t.Context(), &db.MergeRequest{RepoID: repoID, Number: 1, Title: "Long review history", State: db.MergeRequestStateOpen, CreatedAt: now, UpdatedAt: now})
 	require.NoError(err)
 	_, err = database.WriteDB().ExecContext(t.Context(), `
-		WITH RECURSIVE sequence(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM sequence WHERE n<9998)
+		WITH RECURSIVE sequence(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM sequence WHERE n<8)
 		INSERT INTO forge_mr_events (merge_request_id,event_type,dedupe_key,created_at)
 		SELECT ?, 'review', 'review-' || n, ? FROM sequence`, mrID, now)
 	require.NoError(err)
 	boundary, err := service.Snapshot(t.Context(), SnapshotOptions{Start: now.Add(-time.Hour), End: now})
-	require.NoError(err, "two PRs plus 9,998 reviews fit the 10,000-record limit")
+	require.NoError(err, "two PRs plus 8 reviews fit the 10-record limit")
 	require.Len(boundary.PullRequests, 2)
-	assert.Equal(9998, len(boundary.PullRequests[0].Reviews)+len(boundary.PullRequests[1].Reviews))
+	assert.Equal(8, len(boundary.PullRequests[0].Reviews)+len(boundary.PullRequests[1].Reviews))
 	require.NoError(database.UpsertMREvents(t.Context(), []db.MREvent{{MergeRequestID: mrID, EventType: "review", DedupeKey: "one-over", CreatedAt: now}}))
 	_, err = service.Snapshot(t.Context(), SnapshotOptions{Start: now.Add(-time.Hour), End: now})
 	require.ErrorIs(err, snapshot.ErrTooLarge)
@@ -602,15 +604,15 @@ func TestSnapshotReferenceFromRecentSourceKeepsRootWindow(t *testing.T) {
 	assert.Equal(t, strings.TrimSuffix(result.PullRequests[0].ID, ":2")+":1", result.Relations[0].TargetID)
 }
 
-func newPullScopeSnapshotFixture(t *testing.T) (*db.DB, *Service, int64, time.Time) {
-	t.Helper()
+func newPullScopeSnapshotFixture(tb testing.TB) (*db.DB, *Service, int64, time.Time) {
+	tb.Helper()
 	now := archiveTestTime()
-	database := dbtest.Open(t)
+	database := dbtest.Open(tb)
 	ref := archiveServiceRef(platform.KindGitHub, "github.test", "project")
-	repoID := archiveServiceSeedRepo(t, database, ref)
+	repoID := archiveServiceSeedRepo(tb, database, ref)
 	registry, err := platform.NewRegistry(newArchiveServiceProvider(ref.Platform, ref.Host))
-	require.NoError(t, err)
-	return database, newArchiveTestService(t, database, registry, []platform.RepoRef{ref}, nil, now), repoID, now
+	require.NoError(tb, err)
+	return database, newArchiveTestService(tb, database, registry, []platform.RepoRef{ref}, nil, now), repoID, now
 }
 
 func TestSnapshotContributorBodyClassification(t *testing.T) {
@@ -768,7 +770,35 @@ func TestSnapshotPushRoleEvidence(t *testing.T) {
 }
 
 func TestDefaultSnapshotWithOpenAndClosedPullComments(t *testing.T) {
+	t.Parallel()
 	database, service, repoID, now := newPullScopeSnapshotFixture(t)
+	// The three open pulls fit this cap; their 18 comments would not, so the
+	// default scope must leave comments out of the preflight count.
+	service.SetSnapshotLimitsForTesting(5, 0)
+	var events []db.MREvent
+	closedAt := now.Add(-time.Minute)
+	for i := range 6 {
+		state := db.MergeRequestStateOpen
+		var closed *time.Time
+		if i >= 3 {
+			state = db.MergeRequestStateClosed
+			closed = &closedAt
+		}
+		id, err := database.UpsertMergeRequest(t.Context(), &db.MergeRequest{RepoID: repoID, PlatformID: int64(i + 1), Number: i + 1, Author: "author", State: state, ClosedAt: closed, CreatedAt: now.Add(-time.Hour), UpdatedAt: now})
+		require.NoError(t, err)
+		for j := range 3 {
+			events = append(events, db.MREvent{MergeRequestID: id, EventType: "issue_comment", Author: "maintainer", AuthorAssociation: new("MEMBER"), MetadataJSON: `{"actor_account_type":"user"}`, DedupeKey: fmt.Sprintf("comment-%d", j), CreatedAt: now})
+		}
+	}
+	require.NoError(t, database.UpsertMREvents(t.Context(), events))
+
+	result, err := service.Snapshot(t.Context(), SnapshotOptions{Start: now.Add(-time.Hour), End: now})
+	require.NoError(t, err)
+	assert.Len(t, result.PullRequests, 3)
+}
+
+func BenchmarkDefaultSnapshotWithOpenAndClosedPullComments(b *testing.B) {
+	database, service, repoID, now := newPullScopeSnapshotFixture(b)
 	events := make([]db.MREvent, 0, 31000)
 	closedAt := now.Add(-time.Minute)
 	for i := range 1500 {
@@ -778,8 +808,8 @@ func TestDefaultSnapshotWithOpenAndClosedPullComments(t *testing.T) {
 			state = db.MergeRequestStateClosed
 			closed = &closedAt
 		}
-		id, err := database.UpsertMergeRequest(t.Context(), &db.MergeRequest{RepoID: repoID, PlatformID: int64(i + 1), Number: i + 1, Author: "author", State: state, ClosedAt: closed, CreatedAt: now.Add(-time.Hour), UpdatedAt: now})
-		require.NoError(t, err)
+		id, err := database.UpsertMergeRequest(b.Context(), &db.MergeRequest{RepoID: repoID, PlatformID: int64(i + 1), Number: i + 1, Author: "author", State: state, ClosedAt: closed, CreatedAt: now.Add(-time.Hour), UpdatedAt: now})
+		require.NoError(b, err)
 		count := 20
 		if i < 1000 {
 			count++
@@ -788,15 +818,14 @@ func TestDefaultSnapshotWithOpenAndClosedPullComments(t *testing.T) {
 			events = append(events, db.MREvent{MergeRequestID: id, EventType: "issue_comment", Author: "maintainer", AuthorAssociation: new("MEMBER"), MetadataJSON: `{"actor_account_type":"user"}`, DedupeKey: fmt.Sprintf("comment-%d", j), CreatedAt: now})
 		}
 	}
-	require.NoError(t, database.UpsertMREvents(t.Context(), events))
+	require.NoError(b, database.UpsertMREvents(b.Context(), events))
 
-	// Race instrumentation and shared CI load can push this fixture past one
-	// second. Keep the test runner's deadline while checking snapshot contents.
-	started := time.Now()
-	result, err := service.Snapshot(t.Context(), SnapshotOptions{Start: now.Add(-time.Hour), End: now})
-	t.Logf("default snapshot duration: %s", time.Since(started))
-	require.NoError(t, err)
-	assert.Len(t, result.PullRequests, 750)
+	opts := SnapshotOptions{Start: now.Add(-time.Hour), End: now}
+	for b.Loop() {
+		result, err := service.Snapshot(b.Context(), opts)
+		require.NoError(b, err)
+		require.Len(b, result.PullRequests, 750)
+	}
 }
 
 func TestSnapshotIncludesCachedMemberClosingCommentWithoutAccountType(t *testing.T) {

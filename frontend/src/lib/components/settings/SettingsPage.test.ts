@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/svelte";
 import { Effect, Layer } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { DEFAULT_TERMINAL_SETTINGS, type Settings } from "../../api/types.js";
@@ -9,6 +9,7 @@ const {
   loadLocalSettings,
   setAirplaneMode,
   persistSettings,
+  restartSettings,
   setDetailSettings,
   setLaunchTargets,
   setQuickActions,
@@ -18,6 +19,7 @@ const {
   loadLocalSettings: vi.fn(),
   setAirplaneMode: vi.fn(),
   persistSettings: vi.fn(),
+  restartSettings: vi.fn(),
   setDetailSettings: vi.fn(),
   setLaunchTargets: vi.fn(),
   setQuickActions: vi.fn(),
@@ -27,6 +29,7 @@ const {
 vi.mock("../../context.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../context.js")>()),
   getStores: () => ({
+    activity: { hydrateDefaults: vi.fn() },
     settings: {
       getACPSettings: () => ({ font_family: "", font_size: 13 }),
       setACPSettings: vi.fn(),
@@ -72,15 +75,22 @@ vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
     SettingsWorkflowLive: Layer.mock(actual.SettingsWorkflow)({
       readLocal: Effect.suspend(() => loadLocalSettings()),
       persist: (request) => persistSettings(request),
+      restart: Effect.suspend(() => restartSettings()),
     }),
   };
 });
 
 vi.mock("./RepoSettings.svelte", async () => ({
-  default: (await import("../../testing/AppViewStub.svelte")).default,
+  default: (await import("./RepoSettingsHubProbe.svelte")).default,
 }));
-vi.mock("./ActivitySettings.svelte", async () => ({
-  default: (await import("../../testing/AppViewStub.svelte")).default,
+vi.mock("../../api/generated/accounts/accounts.js", () => ({
+  listAccounts: vi.fn().mockResolvedValue({
+    accounts: [{ kind: "forgejo", host: "code.example.org", ready: false, credential: false }],
+    githubSignIn: false,
+  }),
+  connectAccount: vi.fn(),
+  exchangeGithubDevice: vi.fn(),
+  startGithubDevice: vi.fn(),
 }));
 vi.mock("./TerminalSettings.svelte", async () => ({
   default: (await import("../../testing/AppViewStub.svelte")).default,
@@ -89,12 +99,6 @@ vi.mock("./ModeVisibilitySettings.svelte", async () => ({
   default: (await import("../../testing/AppViewStub.svelte")).default,
 }));
 vi.mock("./AgentSettings.svelte", async () => ({
-  default: (await import("../../testing/AppViewStub.svelte")).default,
-}));
-vi.mock("./FleetSettings.svelte", async () => ({
-  default: (await import("../../testing/AppViewStub.svelte")).default,
-}));
-vi.mock("./MCPSettings.svelte", async () => ({
   default: (await import("../../testing/AppViewStub.svelte")).default,
 }));
 vi.mock("./KataProjectMappingsSettings.svelte", async () => ({
@@ -111,7 +115,7 @@ vi.mock("./WorkspaceSettings.svelte", async () => ({
 }));
 
 import SettingsPage from "./SettingsPage.svelte";
-import SettingsRuntimeHarness from "./SettingsRuntimeHarness.svelte";
+import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
 
 type LaunchTargets = NonNullable<Settings["launch_targets"]>;
 
@@ -149,6 +153,7 @@ describe("SettingsPage", () => {
     loadLocalSettings.mockReset();
     setAirplaneMode.mockReset();
     persistSettings.mockReset();
+    restartSettings.mockReset();
     setLaunchTargets.mockReset();
     setQuickActions.mockReset();
     setDetailSettings.mockReset();
@@ -159,7 +164,7 @@ describe("SettingsPage", () => {
     const settings = makeSettings();
     loadSettings.mockReturnValue(Effect.succeed(settings));
     persistSettings.mockReturnValue(Effect.succeed({ ...settings, airplane_mode: true }));
-    render(SettingsRuntimeHarness, { props: { component: SettingsPage, componentProps: {} } });
+    renderWithAppRuntime(SettingsPage, {});
     await screen.findByText("Providers");
     await fireEvent.click(screen.getByRole("button", { name: /^Sync/ }));
     await fireEvent.click(screen.getByRole("switch", { name: "Airplane mode" }));
@@ -171,12 +176,12 @@ describe("SettingsPage", () => {
   it("keeps hub-owned spoke settings when an airplane mode save omits them", async () => {
     const local = { ...makeSettings(), provider_settings_loaded: false };
     local.fleet.role = "spoke";
-    const hub = { ...local, sync: { budget_per_hour: 2400 }, provider_settings_loaded: true };
+    const hub = { ...local, sync: { ...local.sync, budget_per_hour: 2400 }, provider_settings_loaded: true };
     loadLocalSettings.mockReturnValue(Effect.succeed(local));
     loadSettings.mockReturnValue(Effect.succeed(hub));
     persistSettings.mockReturnValue(Effect.succeed({ ...local, airplane_mode: true }));
 
-    render(SettingsRuntimeHarness, { props: { component: SettingsPage, componentProps: {} } });
+    renderWithAppRuntime(SettingsPage, {});
     await fireEvent.click(await screen.findByRole("button", { name: /^Sync/ }));
     const budget = await screen.findByLabelText("Hourly sync budget");
     await waitFor(() => expect((budget as HTMLInputElement).value).toBe("2400"));
@@ -187,13 +192,118 @@ describe("SettingsPage", () => {
     expect((screen.getByLabelText("Hourly sync budget") as HTMLInputElement).value).toBe("2400");
   });
 
+  it("refreshes Fleet after an MCP restart while retaining hub settings", async () => {
+    const local = makeSettings();
+    local.fleet.role = "spoke";
+    local.fleet.restart_required = true;
+    local.mcp = { ...local.mcp, enabled: true, restart_required: true, port: 9093 };
+    const hub = { ...local, sync: { ...local.sync, budget_per_hour: 2400 } };
+    const restarted = {
+      ...local,
+      fleet: { ...local.fleet, restart_required: false },
+      mcp: { ...local.mcp, restart_required: false, active_url: "http://127.0.0.1:9093/mcp" },
+    };
+    loadLocalSettings.mockReturnValue(Effect.succeed(local));
+    loadSettings.mockReturnValue(Effect.succeed(hub));
+    restartSettings.mockReturnValue(Effect.succeed(restarted));
+
+    renderWithAppRuntime(SettingsPage, {});
+    await fireEvent.click(await screen.findByRole("button", { name: /^MCP companion/ }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Restart now" }));
+    await screen.findByText("http://127.0.0.1:9093/mcp");
+    await fireEvent.click(screen.getByRole("button", { name: /^Fleet federation/ }));
+    expect(screen.queryByText("Restart required")).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: /^Sync/ }));
+    expect(((await screen.findByLabelText("Hourly sync budget")) as HTMLInputElement).value).toBe("2400");
+  });
+
+  it.each(["Sync", "Fleet federation"])("refreshes settings after a local restart from %s", async (panel) => {
+    const settings = makeSettings();
+    settings.sync = { ...settings.sync, interval: "15m", restart_required: true };
+    settings.notifications = { mode: "off", restart_required: true };
+    settings.fleet = { ...settings.fleet, enabled: true, restart_required: true };
+    const restarted = {
+      ...settings,
+      sync: { ...settings.sync, restart_required: false },
+      notifications: { ...settings.notifications, restart_required: false },
+      fleet: { ...settings.fleet, restart_required: false },
+    };
+    loadSettings.mockReturnValue(Effect.succeed(settings));
+    let finishRestart!: () => void;
+    restartSettings.mockReturnValue(
+      Effect.callback<Settings>((resume) => {
+        finishRestart = () => resume(Effect.succeed(restarted));
+      }),
+    );
+
+    renderWithAppRuntime(SettingsPage, {});
+    await fireEvent.click(await screen.findByRole("button", { name: /^Activity/ }));
+    expect(screen.getAllByText("Applies after a restart.")).toHaveLength(2);
+    await fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${panel}`) }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Restart now" }));
+
+    expect(
+      (await screen.findAllByText("Waiting for Forge to restart. This page reconnects by itself.")).length,
+    ).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "Restarting…" })).toHaveProperty("disabled", true);
+    await fireEvent.click(screen.getByRole("button", { name: /^Sync/ }));
+    expect(screen.getByRole("combobox", { name: "Sync every: 15 minutes" })).toHaveProperty("disabled", true);
+    expect(screen.getByRole("combobox", { name: /Branch history kept/ })).toHaveProperty("disabled", false);
+    await fireEvent.click(screen.getByRole("button", { name: /^Activity/ }));
+    expect(screen.getByRole("radio", { name: "On" })).toHaveProperty("disabled", true);
+    expect(screen.getByRole("button", { name: "Toggle hide bots" })).toHaveProperty("disabled", false);
+    finishRestart();
+
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Restarting…" })).toBeNull());
+    expect(screen.queryByText("Applies after a restart.")).toBeNull();
+    expect(restartSettings).toHaveBeenCalledOnce();
+    expect(screen.queryByText("Restart required")).toBeNull();
+  });
+
+  it("keeps an Activity edit made while a Sync save is pending", async () => {
+    const settings = makeSettings();
+    let releaseSync!: (value: Settings) => void;
+    const syncSave = new Promise<Settings>((resolve) => {
+      releaseSync = resolve;
+    });
+    loadSettings.mockReturnValue(Effect.succeed(settings));
+    let releaseActivity!: () => void;
+    const activitySave = new Promise<void>((resolve) => {
+      releaseActivity = resolve;
+    });
+    persistSettings.mockImplementation((request: () => { sync?: unknown; activity?: Settings["activity"] }) => {
+      const update = request();
+      return update.sync
+        ? Effect.promise(() => syncSave)
+        : Effect.promise(async () => {
+            await activitySave;
+            return { ...settings, activity: { ...settings.activity, ...update.activity } };
+          });
+    });
+    renderWithAppRuntime(SettingsPage, {});
+    await fireEvent.click(await screen.findByRole("button", { name: /^Sync/ }));
+    await fireEvent.click(screen.getByRole("combobox", { name: "Sync every: 5 minutes" }));
+    await fireEvent.click(screen.getByRole("option", { name: "15 minutes" }));
+    await fireEvent.click(screen.getByRole("button", { name: /^Activity/ }));
+    const toggle = screen.getByRole("button", { name: "Toggle collapse threads by default" });
+    const initial = toggle.getAttribute("aria-pressed");
+    await fireEvent.click(toggle);
+    await waitFor(() => expect(toggle.getAttribute("aria-pressed")).not.toBe(initial));
+    releaseSync({ ...settings, sync: { ...settings.sync, interval: "15m" } });
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "Sync every: 15 minutes", hidden: true })).toBeTruthy(),
+    );
+    expect(toggle.getAttribute("aria-pressed")).not.toBe(initial);
+    releaseActivity();
+  });
+
   it("keeps hub-owned panels unavailable when a spoke's settings lack the hub's values", async () => {
     const local = { ...makeSettings(), provider_settings_loaded: false };
     local.fleet.role = "spoke";
     loadLocalSettings.mockReturnValue(Effect.succeed(local));
     loadSettings.mockReturnValue(Effect.succeed(local));
 
-    render(SettingsRuntimeHarness, { props: { component: SettingsPage, componentProps: {} } });
+    renderWithAppRuntime(SettingsPage, {});
     await fireEvent.click(await screen.findByRole("button", { name: /^Sync/ }));
 
     await waitFor(() =>
@@ -214,7 +324,7 @@ describe("SettingsPage", () => {
         cause: new Error("offline"),
       }),
     );
-    render(SettingsRuntimeHarness, { props: { component: SettingsPage, componentProps: {} } });
+    renderWithAppRuntime(SettingsPage, {});
     await screen.findByText("Providers");
     await fireEvent.click(screen.getByRole("button", { name: /^Sync/ }));
     await fireEvent.click(screen.getByRole("switch", { name: "Airplane mode" }));
@@ -227,9 +337,7 @@ describe("SettingsPage", () => {
     const settings = makeSettings();
     loadSettings.mockReturnValue(Effect.succeed(settings));
 
-    render(SettingsRuntimeHarness, {
-      props: { component: SettingsPage, componentProps: {} },
-    });
+    renderWithAppRuntime(SettingsPage, {});
 
     await waitFor(() => {
       expect(setLaunchTargets).toHaveBeenCalledWith(settings.launch_targets);
@@ -243,9 +351,7 @@ describe("SettingsPage", () => {
     const settings = makeSettings();
     loadSettings.mockReturnValue(Effect.succeed(settings));
 
-    render(SettingsRuntimeHarness, {
-      props: { component: SettingsPage, componentProps: {} },
-    });
+    renderWithAppRuntime(SettingsPage, {});
 
     await waitFor(() => {
       expect(setQuickActions).toHaveBeenCalledWith(settings.quick_actions);
@@ -256,9 +362,7 @@ describe("SettingsPage", () => {
     const settings = makeSettings();
     loadSettings.mockReturnValue(Effect.succeed(settings));
 
-    render(SettingsRuntimeHarness, {
-      props: { component: SettingsPage, componentProps: {} },
-    });
+    renderWithAppRuntime(SettingsPage, {});
 
     await waitFor(() => {
       expect(setRepoPresets).toHaveBeenCalledWith(settings.repo_presets);
@@ -269,9 +373,7 @@ describe("SettingsPage", () => {
     const settings = makeSettings();
     loadSettings.mockReturnValue(Effect.succeed(settings));
 
-    render(SettingsRuntimeHarness, {
-      props: { component: SettingsPage, componentProps: {} },
-    });
+    renderWithAppRuntime(SettingsPage, {});
 
     await waitFor(() => {
       expect(setDetailSettings).toHaveBeenCalledWith(settings.detail);
@@ -287,16 +389,31 @@ describe("SettingsPage", () => {
     };
     loadSettings.mockReturnValue(Effect.succeed(settings));
 
-    render(SettingsRuntimeHarness, {
-      props: { component: SettingsPage, componentProps: {} },
-    });
+    renderWithAppRuntime(SettingsPage, {});
 
     expect(await screen.findByText("Providers")).toBeTruthy();
     expect(screen.getByText("Workflow")).toBeTruthy();
     expect(screen.getByText("Workspace")).toBeTruthy();
     expect(screen.getByText("General")).toBeTruthy();
-    expect(screen.getByText("System", { selector: ".kit-settings__group-title" })).toBeTruthy();
+    expect(screen.getByText("Advanced", { selector: ".kit-settings__group-title" })).toBeTruthy();
     expect(screen.queryByText("Hub policy")).toBeNull();
+  });
+
+  it("sends a spoke's account and repository panels to its hub", async () => {
+    const local = { ...makeSettings(), provider_settings_loaded: false };
+    local.fleet.role = "spoke";
+    local.fleet.hub = { node_id: "hub-node", base_url: "https://hub.example" };
+    loadLocalSettings.mockReturnValue(Effect.succeed(local));
+    loadSettings.mockReturnValue(
+      Effect.succeed({ ...local, fleet: { ...local.fleet, hub: undefined }, provider_settings_loaded: true }),
+    );
+
+    renderWithAppRuntime(SettingsPage, {});
+    await fireEvent.click(await screen.findByRole("button", { name: /^Accounts/ }));
+
+    expect(await screen.findByText("code.example.org")).toBeTruthy();
+    expect(await screen.findByRole("link", { name: "Connect on hub" })).toBeTruthy();
+    expect(screen.getByTestId("repo-settings-hub").textContent).toBe("https://hub.example");
   });
 
   it("shows local spoke settings while hub settings are unavailable", async () => {
@@ -311,7 +428,7 @@ describe("SettingsPage", () => {
       }),
     );
 
-    render(SettingsRuntimeHarness, { props: { component: SettingsPage, componentProps: {} } });
+    renderWithAppRuntime(SettingsPage, {});
 
     await screen.findByText("Providers");
     await fireEvent.click(screen.getByRole("button", { name: /^Sync/ }));

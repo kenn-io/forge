@@ -2,9 +2,11 @@
   import { Button, Card, Checkbox, EmptyState, Table } from "@kenn-io/kit-ui";
   import RotateCcwIcon from "@lucide/svelte/icons/rotate-ccw";
   import { Effect } from "effect";
+  import { untrack } from "svelte";
   import type {
     FleetSettings as FleetSettingsType,
     FleetSettingsUpdate,
+    Settings,
   } from "../../api/types.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { showFlash } from "../../stores/flash.svelte.js";
@@ -12,13 +14,16 @@
     SettingsWorkflow,
     settingsErrorMessage,
   } from "../../stores/settings-workflow.js";
+  import RestartSetting from "./RestartSetting.svelte";
 
   interface Props {
     fleet: FleetSettingsType;
     onUpdate: (fleet: FleetSettingsType) => void;
+    onRestarted: (settings: Settings) => void;
+    restarting?: boolean;
   }
 
-  let { fleet, onUpdate }: Props = $props();
+  let { fleet, onUpdate, onRestarted, restarting = $bindable(false) }: Props = $props();
 
   const runtime = getAppRuntime();
   // svelte-ignore state_referenced_locally
@@ -38,8 +43,20 @@
   const isDirty = $derived(
     JSON.stringify(pendingFleet) !== JSON.stringify(savedFleet),
   );
-  const canSave = $derived(!saving && isDirty);
+  const canSave = $derived(!saving && !restarting && isDirty);
   const isHub = $derived(currentFleet.role === "hub");
+
+  $effect(() => {
+    const updated = fleet;
+    untrack(() => {
+      if (enabledDraft === currentFleet.enabled) enabledDraft = updated.enabled;
+      if (peerTimeoutDraft === (currentFleet.peer_timeout ?? "")) peerTimeoutDraft = updated.peer_timeout ?? "";
+      if (includeUnmanagedDetailsDraft === (currentFleet.sessions.include_unmanaged_details ?? false)) {
+        includeUnmanagedDetailsDraft = updated.sessions.include_unmanaged_details ?? false;
+      }
+      currentFleet = updated;
+    });
+  });
 
   function buildPendingFleet(): FleetSettingsUpdate {
     return {
@@ -125,7 +142,7 @@
   <Checkbox
     class="toggle-row"
     bind:checked={enabledDraft}
-    disabled={saving}
+    disabled={saving || restarting}
     ariaLabel="Enable fleet federation"
   >
     <span>
@@ -139,7 +156,9 @@
   </Checkbox>
 
   {#if currentFleet.restart_required}
-    <p class="restart-banner">Restart required</p>
+    <RestartSetting bind:restarting wrap disabled={saving || isDirty} {onRestarted}>
+      {isDirty ? "Save or reset your changes to restart." : "Restart required"}
+    </RestartSetting>
   {/if}
 
   <div class="settings-grid">
@@ -153,7 +172,7 @@
             : "";
         }}
         placeholder="2s"
-        disabled={saving}
+        disabled={saving || restarting}
         aria-label="Member request timeout"
       />
       <span class="field-help">How long Forge waits for status and health responses from another Forge.</span>
@@ -163,7 +182,7 @@
   <Checkbox
     class="check-row"
     bind:checked={includeUnmanagedDetailsDraft}
-    disabled={saving}
+    disabled={saving || restarting}
     ariaLabel="Include unmanaged tmux details"
   >
     <span>
@@ -271,7 +290,7 @@
       size="sm"
       type="button"
       onclick={resetDraft}
-      disabled={!isDirty || saving}
+      disabled={!isDirty || saving || restarting}
     >
       <RotateCcwIcon size="14" strokeWidth="2.2" aria-hidden="true" />
       Reset
@@ -394,16 +413,6 @@
   .field input:disabled {
     color: var(--text-muted);
     background: var(--bg-inset);
-  }
-
-  .restart-banner {
-    margin: 0;
-    padding: 8px 10px;
-    border: 1px solid var(--diff-stale-border);
-    border-radius: var(--radius-sm);
-    color: var(--diff-stale-text);
-    background: var(--diff-stale-bg);
-    font-size: var(--font-size-sm);
   }
 
   .membership-section {

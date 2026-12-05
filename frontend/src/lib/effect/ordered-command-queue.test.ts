@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import { Cause, Deferred, Effect, Exit, Fiber, Option, Ref } from "effect";
 import { makeOrderedCommandQueue } from "./ordered-command-queue.js";
+import { itemAt } from "../testing/arrays.js";
 
 it.effect("runs commands in submission order", () =>
   Effect.scoped(
@@ -39,9 +40,9 @@ it.effect("acknowledges one command failure without stopping later commands", ()
         concurrency: "unbounded",
       });
 
-      assert.isTrue(Exit.isSuccess(exits[0]));
-      assert.isTrue(Exit.isFailure(exits[1]));
-      assert.isTrue(Exit.isSuccess(exits[2]));
+      assert.isTrue(Exit.isSuccess(itemAt(exits, 0)));
+      assert.isTrue(Exit.isFailure(itemAt(exits, 1)));
+      assert.isTrue(Exit.isSuccess(itemAt(exits, 2)));
       assert.deepStrictEqual(yield* Ref.get(observed), [1, 2, 3]);
     }),
   ),

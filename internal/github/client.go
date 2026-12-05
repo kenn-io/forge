@@ -268,7 +268,7 @@ func NewClient(
 		options.readIdentity,
 	)
 	authRT := platform.AuthTransport{
-		Source:              source,
+		Source:              boundedCredentialSource(source),
 		Base:                readBase,
 		SetHeader:           platform.BearerAuthHeader,
 		RetryOnUnauthorized: true,
@@ -445,4 +445,12 @@ func restAPIOriginForHost(platformHost string) string {
 		return "https://api.github.com"
 	}
 	return "https://" + platformHost
+}
+
+// TeamReader reads GitHub teams and organization members using the routed user identity.
+type TeamReader interface {
+	ListOrgTeams(ctx context.Context, org string) ([]*gh.Team, error)
+	ListOrgMembers(ctx context.Context, org string) ([]*gh.User, error)
+	ListTeamRepositories(ctx context.Context, org, slug string) ([]*gh.Repository, error)
+	ListTeamMembers(ctx context.Context, org, slug string) ([]*gh.User, error)
 }

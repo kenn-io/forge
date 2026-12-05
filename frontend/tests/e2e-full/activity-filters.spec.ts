@@ -80,7 +80,7 @@ test.describe("activity feed filters", () => {
     });
   });
 
-  test("URLs with no top-level event types retain PR commits and the default item scope", async ({ page }) => {
+  test("URLs with no event types show only notifications and keep the default item scope", async ({ page }) => {
     const notificationResponse = page.waitForResponse((response) => {
       const url = new URL(response.url());
       const types = (url.searchParams.get("types") ?? "").split(",");
@@ -93,15 +93,16 @@ test.describe("activity feed filters", () => {
     const snapshot = (await response.json()) as { items: Array<{ activity_type: string }> };
 
     expect(requestURL.searchParams.getAll("item_types")).toEqual([]);
-    expect(new Set(snapshot.items.map((item) => item.activity_type))).toEqual(new Set(["commit", "notification"]));
+    expect(new Set(snapshot.items.map((item) => item.activity_type))).toEqual(new Set(["notification"]));
     expect(new URL(page.url()).searchParams.get("event_types")).toBe("none");
     await expect(page.getByRole("switch", { name: "PRs" })).toBeChecked();
     await expect(page.getByRole("switch", { name: "Issues", exact: true })).toBeChecked();
     await expect(page.locator(".activity-row .evt-label.evt-notification").first()).toBeVisible();
-    await expect(page.locator(".activity-row .evt-label.evt-commit").first()).toBeVisible();
-    await expect(page.locator(".activity-row .evt-label.evt-comment, .activity-row .evt-label.evt-review")).toHaveCount(
-      0,
-    );
+    await expect(
+      page.locator(
+        ".activity-row .evt-label.evt-commit, .activity-row .evt-label.evt-comment, .activity-row .evt-label.evt-review",
+      ),
+    ).toHaveCount(0);
   });
 
   test("Threaded item toggles hide the complete matching threads", async ({ page }) => {

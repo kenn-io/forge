@@ -18,12 +18,14 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gofrs/flock"
 	managed "go.kenn.io/kit/git/managed"
 	"go.kenn.io/kwt/worktree"
 
+	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/testutil/gitsafe"
 	"go.kenn.io/forge/internal/testutil/reposeed"
 
@@ -3574,9 +3576,9 @@ func TestAddAndRefreshPRWorktreeFastForwardLocalBaseBranch(t *testing.T) {
 	assert.Equal(secondBaseSHA, localBaseSHA)
 }
 
-func TestAddAndRefreshPRWorktreeRecoverForcePushedBaseBranch(t *testing.T) {
-	assert := assert.New(t)
+func TestAddAndRefreshPRWorktreeRecoversForcePushedBaseAndFetchLocks(t *testing.T) {
 	require := require.New(t)
+	assert := assert.New(t)
 	const branch = "feature/base-sync"
 	localRepo, remote, platformHost := setupHTTPWorktreeBaseForWorkspaceGitTest(t, branch)
 	remoteURL := strings.TrimSpace(string(runWorkspaceTestGit(t, localRepo, "remote", "get-url", "origin")))
@@ -3598,6 +3600,9 @@ func TestAddAndRefreshPRWorktreeRecoverForcePushedBaseBranch(t *testing.T) {
 	repoID := seedRepo(t, d, platformHost, "acme", "widget")
 	seedMR(t, d, repoID, 42, branch)
 	mgr := newTestManager(t, d, t.TempDir())
+	clones := gitclone.New(t.TempDir(), nil)
+	t.Cleanup(clones.Wait)
+	mgr.SetClones(clones)
 	ws, err := mgr.Create(t.Context(), "github", platformHost, "acme", "widget", 42)
 	require.NoError(err)
 	launchSpec, err := mgr.RequireWorkspaceLaunchSpec(t.Context(), ws)
@@ -3619,10 +3624,15 @@ func TestAddAndRefreshPRWorktreeRecoverForcePushedBaseBranch(t *testing.T) {
 	runWorkspaceTestGit(t, cloneDir, "update-ref", "refs/heads/main", localSHA)
 	runWorkspaceTestGit(t, remote, "update-ref", "refs/heads/main", originalSHA)
 	runWorkspaceTestGit(t, remote, "update-server-info")
+	lock := filepath.Join(cloneDir, "refs", "remotes", "origin", "main.lock")
+	old := time.Now().Add(-time.Minute)
+	require.NoError(os.WriteFile(lock, nil, 0o644))
+	require.NoError(os.Chtimes(lock, old, old))
 	localFile := filepath.Join(ws.WorktreePath, "local.txt")
 	require.NoError(os.WriteFile(localFile, []byte("uncommitted work\n"), 0o600))
 	_, err = refreshTestWorktree(mgr, t.Context(), cloneDir, originRemoteName, ws, launchSpec, true)
 	require.NoError(err)
+	assert.NoFileExists(lock)
 	assert.Equal(originalSHA, strings.TrimSpace(string(runWorkspaceTestGit(t, cloneDir, "rev-parse", "main"))))
 	assert.Equal(localSHA, strings.TrimSpace(string(runWorkspaceTestGit(
 		t, cloneDir, "rev-parse", "refs/kenn-forge/base-backups/"+localSHA,
@@ -3631,6 +3641,18 @@ func TestAddAndRefreshPRWorktreeRecoverForcePushedBaseBranch(t *testing.T) {
 	contents, err := os.ReadFile(localFile)
 	require.NoError(err)
 	assert.Equal("uncommitted work\n", string(contents))
+
+	runWorkspaceTestGit(t, remote, "update-ref", "refs/pull/42/head", rewrittenSHA)
+	runWorkspaceTestGit(t, remote, "update-server-info")
+	headLock := filepath.Join(cloneDir, "refs", "pull", "42", "head.lock")
+	require.NoError(os.MkdirAll(filepath.Dir(headLock), 0o755))
+	require.NoError(os.WriteFile(headLock, nil, 0o644))
+	require.NoError(os.Chtimes(headLock, old, old))
+	fetched, err := refreshTestWorktree(mgr, t.Context(), cloneDir, originRemoteName, ws, launchSpec, true)
+	require.NoError(err)
+	assert.True(fetched)
+	assert.NoFileExists(headLock)
+	assert.Equal(rewrittenSHA, strings.TrimSpace(string(runWorkspaceTestGit(t, cloneDir, "rev-parse", "refs/pull/42/head"))))
 }
 
 func TestFetchWorkspaceBaseConstrainsNegotiationTips(t *testing.T) {
@@ -4257,8 +4279,7 @@ func TestCleanupSkipsReplacedWorktreeFromWrongRepo(t *testing.T) {
 }
 
 func TestFailSetupUsesSinglePersistenceBudget(t *testing.T) {
-	assert := assert.New(t)
-	require := require.New(t)
+	t.Parallel()
 	d := openTestDB(t)
 	wtDir := t.TempDir()
 
@@ -4271,36 +4292,32 @@ func TestFailSetupUsesSinglePersistenceBudget(t *testing.T) {
 	ws, err := mgr.Create(
 		t.Context(), "github", "github.com", "acme", "widget", 42,
 	)
-	require.NoError(err)
-	require.NotNil(ws)
-
-	origTimeout := workspacePersistTimeout
-	workspacePersistTimeout = 200 * time.Millisecond
-	t.Cleanup(func() { workspacePersistTimeout = origTimeout })
+	require.NoError(t, err)
+	require.NotNil(t, ws)
 
 	tx, err := d.WriteDB().BeginTx(t.Context(), nil)
-	require.NoError(err)
+	require.NoError(t, err)
 	t.Cleanup(func() { _ = tx.Rollback() })
 
-	start := time.Now()
-	err = mgr.failSetup(
-		t.Context(),
-		ws.ID, workspaceSetupStageClone,
-		errors.New("forced persistence timeout"),
-	)
-	elapsed := time.Since(start)
+	synctest.Test(t, func(t *testing.T) {
+		assert := assert.New(t)
+		require := require.New(t)
+		start := time.Now()
+		err = mgr.failSetup(
+			t.Context(),
+			ws.ID, workspaceSetupStageClone,
+			errors.New("forced persistence timeout"),
+		)
+		elapsed := time.Since(start)
 
-	require.Error(err)
-	assert.Contains(err.Error(), "forced persistence timeout")
-	assert.Less(
-		elapsed,
-		workspacePersistTimeout+(workspacePersistTimeout/2),
-	)
+		require.Error(err)
+		assert.Contains(err.Error(), "forced persistence timeout")
+		assert.Equal(workspacePersistTimeout, elapsed)
+	})
 }
 
 func TestFailSetupRespectsParentDeadline(t *testing.T) {
-	assert := assert.New(t)
-	require := require.New(t)
+	t.Parallel()
 	d := openTestDB(t)
 	wtDir := t.TempDir()
 
@@ -4313,33 +4330,33 @@ func TestFailSetupRespectsParentDeadline(t *testing.T) {
 	ws, err := mgr.Create(
 		t.Context(), "github", "github.com", "acme", "widget", 42,
 	)
-	require.NoError(err)
-	require.NotNil(ws)
-
-	origTimeout := workspacePersistTimeout
-	workspacePersistTimeout = time.Second
-	t.Cleanup(func() { workspacePersistTimeout = origTimeout })
+	require.NoError(t, err)
+	require.NotNil(t, ws)
 
 	tx, err := d.WriteDB().BeginTx(t.Context(), nil)
-	require.NoError(err)
+	require.NoError(t, err)
 	t.Cleanup(func() { _ = tx.Rollback() })
 
-	parent, cancel := context.WithTimeout( //nolint:kennlint // deadlinetest: the deadline is the expected result; the held write transaction blocks persistence until it fires
-		t.Context(), 100*time.Millisecond,
-	)
-	defer cancel()
+	synctest.Test(t, func(t *testing.T) {
+		assert := assert.New(t)
+		require := require.New(t)
+		parentBudget := time.Second
+		require.Less(parentBudget, workspacePersistTimeout)
+		parent, cancel := context.WithTimeout(t.Context(), parentBudget)
+		defer cancel()
 
-	start := time.Now()
-	err = mgr.failSetup(
-		parent,
-		ws.ID, workspaceSetupStageClone,
-		errors.New("forced persistence timeout"),
-	)
-	elapsed := time.Since(start)
+		start := time.Now()
+		err = mgr.failSetup(
+			parent,
+			ws.ID, workspaceSetupStageClone,
+			errors.New("forced persistence timeout"),
+		)
+		elapsed := time.Since(start)
 
-	require.Error(err)
-	assert.Contains(err.Error(), "forced persistence timeout")
-	assert.Less(elapsed, 300*time.Millisecond)
+		require.Error(err)
+		assert.Contains(err.Error(), "forced persistence timeout")
+		assert.Equal(parentBudget, elapsed)
+	})
 }
 
 func TestAddPreferredWorktreeRejectsUnsafeBranchName(t *testing.T) {
@@ -5676,7 +5693,7 @@ func setupHTTPWorktreeBaseForWorkspaceGitTest(
 	t *testing.T, branch string,
 ) (repo, remote, platformHost string) {
 	t.Helper()
-	root := t.TempDir()
+	root := gitfixture.ScratchDir(t)
 	remote = filepath.Join(root, "acme", "widget.git")
 	repo = filepath.Join(root, "repo")
 	require.NoError(t, os.MkdirAll(filepath.Dir(remote), 0o755))

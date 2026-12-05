@@ -75,7 +75,10 @@ func TestProbeHonorsConfiguredTmuxCommand(t *testing.T) {
 		0o755,
 	))
 
-	caps := Probe(t.Context(), []string{"/bin/sh", script, calls})
+	offlineRex := filepath.Join(dir, "rex.sock")
+	caps := Probe(t.Context(), []string{"/bin/sh", script, calls}, "rex", offlineRex)
+	assert.Equal("rex", caps.Features.TerminalBackend, "the host's chosen multiplexer is advertised")
+	assert.False(caps.Dependencies.Rex, "a Rex socket that does not answer is not ready")
 	assert.True(caps.Dependencies.Tmux, "configured tmux command must drive availability")
 	assert.Equal("9.9", caps.Features.TmuxVersion, "version must come from the configured command")
 	assert.True(caps.Commands.SessionEnsure, "tmux-gated commands follow the configured command")

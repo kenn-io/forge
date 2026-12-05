@@ -790,7 +790,7 @@
 
 </script>
 
-<ScrollBox label="Threaded activity" bind:viewport>
+<ScrollBox label="Threaded activity" class="threaded-scrollbox" bind:viewport>
 <div
   class="threaded-view"
   class:threaded-view--compact={compact}
@@ -798,6 +798,7 @@
   style:grid-template-columns={itemTableColumns({
     leading: ["var(--threaded-col-caret)", "fit-content(120px)"],
     repo: !grouping.getGroupByRepo(),
+    titleMin: "min(9rem, 40%)",
   })}
   aria-label="Activity items"
 >
@@ -1129,6 +1130,10 @@
   .event-author {
     font-size: var(--font-size-xs);
     color: var(--text-secondary);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .event-summary {
@@ -1166,6 +1171,10 @@
   }
 
 
+  :global(.threaded-scrollbox) {
+    container-type: inline-size;
+  }
+
   .threaded-view--compact {
     padding: 0;
   }
@@ -1180,6 +1189,93 @@
 
   .threaded-view--compact .event-row {
     margin-left: 10px;
-    padding-left: 18px;
+    padding: 3px 10px 3px 18px;
+  }
+
+  /* Below 480px a seven-column row leaves too little room for the title, so each
+     row splits into two lines: caret, title, and time on line 1; type, repository,
+     author, and external link under it. Keeping the same DOM preserves focus and
+     scroll position when resizing across the threshold. */
+  @container (max-width: 479px) {
+    .threaded-view {
+      display: block;
+      padding: 0;
+    }
+
+    .threaded-view > :global(.item-table-headers) {
+      display: none;
+    }
+
+    .repo-section {
+      display: block;
+    }
+
+    /* No sticky column headers above the section heading when stacked. */
+    .repo-header {
+      top: 0;
+      padding: 6px 10px 4px;
+    }
+
+    .item-row {
+      grid-template-columns:
+        20px
+        auto
+        fit-content(var(--item-table-repo-max, 140px))
+        minmax(min(4rem, 30%), 1fr)
+        auto;
+      column-gap: 6px;
+      row-gap: var(--space-1);
+      padding: 7px 10px;
+    }
+
+    .threaded-view--grouped .item-row {
+      grid-template-columns:
+        20px
+        auto
+        minmax(0, 1fr)
+        auto;
+    }
+
+    .item-row > .cell--caret {
+      grid-row: 1;
+      grid-column: 1;
+    }
+
+    .item-row > :global(.cell--title) {
+      grid-row: 1;
+      grid-column: 2 / -2;
+    }
+
+    .item-row > :global(.cell--time) {
+      grid-row: 1;
+      grid-column: -2 / -1;
+      justify-self: end;
+    }
+
+    .item-row > .cell--type {
+      grid-row: 2;
+      grid-column: 2;
+    }
+
+    .item-row > :global(.cell--repo) {
+      grid-row: 2;
+      grid-column: 3;
+    }
+
+    .item-row > :global(.cell--author) {
+      grid-row: 2;
+      grid-column: -3 / -2;
+    }
+
+    .item-row > :global(.cell--link) {
+      grid-row: 2;
+      grid-column: -2 / -1;
+      justify-self: end;
+    }
+
+    .event-row {
+      margin-left: 10px;
+      padding: 3px 10px 3px 18px;
+    }
   }
 </style>

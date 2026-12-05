@@ -245,6 +245,7 @@ type Tag struct {
 }
 
 type NotificationListOptions struct {
+	Before        *time.Time
 	Since         *time.Time
 	All           bool
 	Participating bool

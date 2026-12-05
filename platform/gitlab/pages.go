@@ -17,11 +17,12 @@ import (
 )
 
 // gitLabPageCursor binds an opaque resumable cursor to the enumeration that
-// produced it: the query mode, the repository identity, the item number for
-// detail datasets, and the maintenance watermark. Reusing a cursor with a
-// different shape is a provider-contract violation. Exactly one continuation
-// form is populated per traversal kind: Page for offset traversals and Link
-// for keyset traversals.
+// produced it: the query mode, the repository route, the item number for
+// detail datasets, and the maintenance watermark. The route is recorded but
+// not compared, so a listing can continue after a rename. Reusing a cursor with
+// a different shape is a provider-contract violation. Exactly one continuation
+// form is populated per traversal kind: Page for offset traversals and
+// KeysetCursor for keyset traversals.
 type gitLabPageCursor struct {
 	Mode     string `json:"mode"`
 	Host     string `json:"host"`
@@ -244,9 +245,13 @@ func (c *Client) keysetContinuationToken(resp *gitlab.Response) (string, error) 
 	}
 	nextURL, err := url.Parse(resp.NextLink)
 	if err != nil {
-		return "", platform.ProviderContract(platform.KindGitLab, c.host, "keyset_next_link", err)
+		return "", c.pageCursorError(err)
 	}
-	token := nextURL.Query().Get("cursor")
+	query, err := url.ParseQuery(nextURL.RawQuery)
+	if err != nil {
+		return "", c.pageCursorError(err)
+	}
+	token := query.Get("cursor")
 	if token == "" {
 		return "", c.keysetUnsupportedError()
 	}
@@ -422,7 +427,7 @@ func (c *Client) decodePageCursor(
 	if err := json.Unmarshal(raw, &cursor); err != nil {
 		return gitLabPageCursor{}, c.pageCursorError(err)
 	}
-	if cursor.Mode != mode || cursor.Host != ref.Host || cursor.RepoPath != repoPath || cursor.Number != number ||
+	if cursor.Mode != mode || cursor.Host != ref.Host || cursor.Number != number ||
 		cursor.Since != expectedSince {
 		return gitLabPageCursor{}, c.pageCursorError(errors.New("cursor does not match page enumeration"))
 	}
@@ -450,7 +455,7 @@ func validateGitLabCursorShape(cursor gitLabPageCursor, shape gitLabCursorShape)
 }
 
 func (c *Client) pageCursorError(err error) error {
-	return platform.ProviderContract(platform.KindGitLab, c.host, "archive_cursor", err)
+	return platform.ProviderContract(platform.KindGitLab, c.host, "archive_page_cursor", err)
 }
 
 func encodeGitLabPageCursor(cursor gitLabPageCursor) (string, error) {

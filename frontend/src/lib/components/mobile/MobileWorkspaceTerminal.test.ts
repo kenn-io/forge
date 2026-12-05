@@ -39,6 +39,8 @@ vi.mock("../../context.js", async (importOriginal) => {
       settings: {
         getQuickActions: () => mocks.quickActions,
         getTerminalSettings: () => ({
+          backend: "tmux",
+          rex_endpoint: "",
           font_family: "",
           font_size: 14,
           scrollback: 1000,
@@ -171,7 +173,10 @@ describe("MobileWorkspaceTerminal", () => {
 
   it("reports a hidden failed open when shown and counts a failed retry", async () => {
     mocks.runtimeClient.getWorkspace.mockRejectedValue(
-      new GeneratedProblemResponse({ title: "Read denied", status: 403 }, new Response(null, { status: 403 })),
+      new GeneratedProblemResponse(
+        { code: "forbidden", title: "Read denied", status: 403 },
+        new Response(null, { status: 403 }),
+      ),
     );
     render(MobileWorkspaceTerminalTestHarness, { props: { ...props, initialVisible: false } });
     await screen.findByText("Read denied");
@@ -183,14 +188,17 @@ describe("MobileWorkspaceTerminal", () => {
         {},
       ),
     );
-    await fireEvent.click(screen.getByRole("button", { name: "Retry", exact: true }));
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await screen.findByText("Read denied");
     await waitFor(() => expect(coreActions).toHaveBeenCalledTimes(2));
   });
 
   it("reports runtime reads that block a queued launch, including reconnect failures", async () => {
     mocks.runtimeClient.getWorkspaceRuntime.mockRejectedValue(
-      new GeneratedProblemResponse({ title: "Runtime denied", status: 403 }, new Response(null, { status: 403 })),
+      new GeneratedProblemResponse(
+        { code: "forbidden", title: "Runtime denied", status: 403 },
+        new Response(null, { status: 403 }),
+      ),
     );
     queueWorkspaceLaunch("ws-a", "helper", undefined);
     render(MobileWorkspaceTerminal, { props });
@@ -211,7 +219,10 @@ describe("MobileWorkspaceTerminal", () => {
       coreActions.mock.calls.filter(([event]) => (event as { event: string }).event === "error_shown"),
     ).toHaveLength(1);
     retry.reject(
-      new GeneratedProblemResponse({ title: "Runtime denied", status: 403 }, new Response(null, { status: 403 })),
+      new GeneratedProblemResponse(
+        { code: "forbidden", title: "Runtime denied", status: 403 },
+        new Response(null, { status: 403 }),
+      ),
     );
     await screen.findByText("Runtime denied");
     await waitFor(() =>
@@ -236,7 +247,7 @@ describe("MobileWorkspaceTerminal", () => {
         coreActions.mock.calls.filter(([event]) => (event as { event: string }).event === "error_shown"),
       ).toHaveLength(1),
     );
-    await fireEvent.click(screen.getByRole("button", { name: "Retry", exact: true }));
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     if (status === "creating") {
       await screen.findByText("Setting up workspace…");
       notify?.({ type: "workspace_status", payload: { id: "ws-a", status: "error" } });
@@ -254,7 +265,10 @@ describe("MobileWorkspaceTerminal", () => {
       mocks.runtimeClient.getWorkspaceRuntime.mockResolvedValue({ ...runtime, launch_targets: [] });
     } else {
       mocks.runtimeClient.launchWorkspaceRuntimeSession.mockRejectedValue(
-        new GeneratedProblemResponse({ title: "Launch refused", status: 400 }, new Response(null, { status: 400 })),
+        new GeneratedProblemResponse(
+          { code: "badRequest", title: "Launch refused", status: 400 },
+          new Response(null, { status: 400 }),
+        ),
       );
     }
     queueWorkspaceLaunch("ws-a", "helper", undefined);
@@ -437,7 +451,7 @@ describe("MobileWorkspaceTerminal", () => {
     const loadsBefore = mocks.runtimeClient.getWorkspace.mock.calls.length;
     mocks.runtimeClient.getWorkspace.mockRejectedValue(
       new GeneratedProblemResponse(
-        { type: "about:blank", title: "Bad gateway", status: 502 },
+        { type: "about:blank", code: "upstreamError", title: "Bad gateway", status: 502 },
         new Response(null, { status: 502 }),
       ),
     );
@@ -549,7 +563,7 @@ describe("MobileWorkspaceTerminal", () => {
       if (state === "rejected") {
         initialRead.reject(
           new GeneratedProblemResponse(
-            { type: "about:blank", title: "Runtime unavailable", status: 500 },
+            { type: "about:blank", code: "internalError", title: "Runtime unavailable", status: 500 },
             new Response(null, { status: 500 }),
           ),
         );
@@ -1236,6 +1250,60 @@ describe("MobileWorkspaceTerminal", () => {
         expect(mocks.runtimeClient.launchWorkspaceAgentHandoff).toHaveBeenCalledExactlyOnceWith(
           { id: "ws-a" },
           { target_key: "helper", message: "Review this change" },
+          expect.anything(),
+        ),
+      );
+    });
+
+    it("lists same-label quick actions separately by agent on the base shell", async () => {
+      mocks.quickActions = [
+        { label: "triage-pr", agent: "claude-acp", prompt: "/triage-pr claude" },
+        { label: "triage-pr", agent: "antigravity-acp", prompt: "/triage-pr agy" },
+      ];
+      mocks.runtimeClient.getWorkspaceRuntime.mockResolvedValue({
+        ...runtime,
+        launch_targets: [
+          ...runtime.launch_targets,
+          {
+            key: "claude-acp",
+            label: "Claude (ACP)",
+            kind: "acp",
+            source: "builtin",
+            command: ["claude"],
+            available: true,
+          },
+          {
+            key: "antigravity-acp",
+            label: "Antigravity (ACP)",
+            kind: "acp",
+            source: "builtin",
+            command: ["agy"],
+            available: true,
+          },
+        ],
+      });
+      mocks.runtimeClient.launchWorkspaceAgentHandoff.mockResolvedValue({
+        session: acpSession,
+        initial_message: { state: "delivered", target_key: "claude-acp", message_bytes: 17 },
+      });
+      render(MobileWorkspaceTerminal, { props });
+
+      await fireEvent.click(await screen.findByRole("button", { name: "Terminal options" }));
+      await fireEvent.click(
+        within(await screen.findByRole("dialog", { name: "Terminal options" })).getByRole("button", {
+          name: /Quick actions/,
+        }),
+      );
+      const sheet = within(await screen.findByRole("dialog", { name: "Quick actions" }));
+      expect(
+        sheet.getAllByRole("button", { name: /^triage-pr/ }).map((button) => button.getAttribute("aria-label")),
+      ).toEqual(["triage-pr Antigravity (ACP)", "triage-pr Claude (ACP)"]);
+
+      await fireEvent.click(sheet.getByRole("button", { name: "triage-pr Claude (ACP)" }));
+      await waitFor(() =>
+        expect(mocks.runtimeClient.launchWorkspaceAgentHandoff).toHaveBeenCalledExactlyOnceWith(
+          { id: "ws-a" },
+          { target_key: "claude-acp", message: "/triage-pr claude" },
           expect.anything(),
         ),
       );

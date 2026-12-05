@@ -5,7 +5,9 @@
 export interface FeatureCapabilities {
   moshAttach: boolean;
   resourceMetrics: boolean;
+  rexVersion?: string;
   setupHook: boolean;
   teardownHook: boolean;
+  terminalBackend?: string;
   tmuxVersion?: string;
 }

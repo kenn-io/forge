@@ -183,6 +183,8 @@ func TestListNotificationPageUsesUserScopedConditionalRequest(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Last-Modified", lastModified)
+		w.Header().Set("Date", "Fri, 01 May 2026 10:05:00 GMT")
+		w.Header().Set("Link", `<https://example.com/notifications?page=2>; rel="next", <https://example.com/notifications?page=4>; rel="last"`)
 		_, _ = w.Write([]byte(`[{"id":"1","unread":true,"reason":"mention",
 			"repository":{"name":"project-a","owner":{"login":"team-a"}},
 			"subject":{"title":"Review","type":"PullRequest",
@@ -196,14 +198,17 @@ func TestListNotificationPageUsesUserScopedConditionalRequest(t *testing.T) {
 	})
 	require.NoError(err)
 	since := time.Date(2026, 5, 1, 9, 0, 0, 0, time.UTC)
+	before := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
 
 	page, err := client.ListNotificationPage(t.Context(), platform.NotificationListOptions{
-		All: true, Participating: true, Since: &since, Page: 1,
+		All: true, Participating: true, Since: &since, Before: &before, Page: 1,
 		RepoOwner: "team-a", RepoName: "project-a",
 	}, "")
 	require.NoError(err)
 	assert.False(page.NotModified)
 	assert.Equal(lastModified, page.LastModified)
+	assert.Equal(4, page.LastPage)
+	assert.Equal(time.Date(2026, 5, 1, 10, 5, 0, 0, time.UTC), page.ServerTime)
 	require.Len(page.Threads, 1)
 	assert.Equal("project-a", page.Threads[0].RepoName)
 
@@ -219,6 +224,33 @@ func TestListNotificationPageUsesUserScopedConditionalRequest(t *testing.T) {
 		"the listing is host-wide even when a repository is supplied")
 	assert.Equal("true", requests[0].URL.Query().Get("participating"))
 	assert.Equal("2026-05-01T09:00:00Z", requests[0].URL.Query().Get("since"))
+	assert.Equal("2026-05-01T10:00:00Z", requests[0].URL.Query().Get("before"))
 	assert.Empty(requests[0].Header.Get("If-Modified-Since"))
 	assert.Equal(lastModified, requests[1].Header.Get("If-Modified-Since"))
+}
+
+func TestListNotificationsUsesBefore(t *testing.T) {
+	var paths []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		assert.Equal(t, "2026-05-01T10:00:00Z", r.URL.Query().Get("before"))
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	defer server.Close()
+	httpClient := server.Client()
+	client, err := github.NewClient(github.ClientConfig{
+		Read: httpClient, Write: httpClient, Notifications: httpClient, Clock: time.Now,
+		APIBase: server.URL + "/api/v3/", UploadBase: server.URL + "/api/uploads/",
+	})
+	require.NoError(t, err)
+	before, err := time.Parse(time.RFC3339, "2026-05-01T12:00:00+02:00")
+	require.NoError(t, err)
+	for _, opts := range []platform.NotificationListOptions{
+		{Before: &before},
+		{Before: &before, RepoOwner: "team-a", RepoName: "project-a"},
+	} {
+		_, _, err = client.ListNotifications(t.Context(), opts)
+		require.NoError(t, err)
+	}
+	assert.Equal(t, []string{"/api/v3/notifications", "/api/v3/repos/team-a/project-a/notifications"}, paths)
 }

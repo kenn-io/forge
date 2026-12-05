@@ -312,6 +312,31 @@ type PlatformConfig struct {
 	TokenFile     string `toml:"token_file,omitempty" json:"token_file,omitempty"`
 }
 
+// AccountConnectable reports whether the window can connect this provider host.
+func AccountConnectable(kind, host string) bool {
+	switch kind {
+	case "github":
+		return strings.EqualFold(host, "github.com")
+	case "gitlab", "forgejo", "gitea":
+		return host != ""
+	default:
+		return false
+	}
+}
+
+// SetPlatformTokenFile records the credential source for a provider host.
+func (c *Config) SetPlatformTokenFile(kind, host, path string) {
+	for i := range c.Platforms {
+		p := &c.Platforms[i]
+		if p.Type == kind && strings.EqualFold(p.Host, host) {
+			p.TokenEnv = ""
+			p.TokenFile = path
+			return
+		}
+	}
+	c.Platforms = append(c.Platforms, PlatformConfig{Type: kind, Host: host, TokenFile: path})
+}
+
 // GitHubOwnerTokenConfig maps one exact GitHub resource owner to a PAT
 // source. The host defaults to github.com during validation.
 type GitHubOwnerTokenConfig struct {
@@ -799,7 +824,7 @@ type Activity struct {
 	HideDefaultBranch              bool     `toml:"hide_default_branch" json:"hide_default_branch"`
 	RollUpCommits                  bool     `toml:"roll_up_commits" json:"roll_up_commits"`
 	UseWorkspaceActivityForRecency bool     `toml:"use_workspace_activity_for_recency" json:"use_workspace_activity_for_recency"`
-	DefaultBranchRetentionDays     int      `toml:"default_branch_retention_days" json:"default_branch_retention_days"`
+	DefaultBranchRetentionDays     int      `toml:"default_branch_retention_days" json:"default_branch_retention_days" readOnly:"true"`
 	DefaultBranchMaxCommits        int      `toml:"default_branch_max_commits" json:"default_branch_max_commits"`
 }
 
@@ -851,10 +876,10 @@ type Workspaces struct {
 	DetailSessionPlacement string `toml:"detail_session_placement,omitempty" json:"detail_session_placement" enum:"bottom,right,left,top,tab"`
 	// IdleRuntimeStopHours stops a pty-owner workspace's idle agents and
 	// shells after this many hours with no viewer; zero disables it.
-	IdleRuntimeStopHours int `toml:"idle_runtime_stop_hours,omitempty" json:"-"`
+	IdleRuntimeStopHours int `toml:"idle_runtime_stop_hours,omitempty" json:"idle_runtime_stop_hours"`
 	// AdoptExternalAgents gives an agent started outside Forge a workspace once
 	// its worktree holds an open pull request's head.
-	AdoptExternalAgents bool `toml:"adopt_external_agents,omitempty" json:"-"`
+	AdoptExternalAgents bool `toml:"adopt_external_agents,omitempty" json:"adopt_external_agents"`
 }
 
 func (w Workspaces) withDefaults() Workspaces {
@@ -873,6 +898,10 @@ type Issues struct {
 }
 
 const (
+	TerminalBackendTmux = "tmux"
+	TerminalBackendRex  = "rex"
+
+	DefaultTerminalBackend          = TerminalBackendTmux
 	DefaultTerminalFontSize         = 12
 	DefaultTerminalScrollback       = 1000
 	DefaultTerminalLineHeight       = 1.0
@@ -891,6 +920,13 @@ type ACP struct {
 }
 
 type Terminal struct {
+	// Backend is the multiplexer new workspaces use. Workspaces keep the one
+	// they were created with. A settings update that leaves it out keeps the
+	// host's current choice.
+	Backend string `toml:"backend,omitempty" json:"backend,omitempty" enum:"tmux,rex"`
+	// RexEndpoint overrides the Rex server's socket. Empty finds the
+	// account's own server.
+	RexEndpoint      string  `toml:"rex_endpoint,omitempty" json:"rex_endpoint,omitempty"`
 	FontFamily       string  `toml:"font_family,omitempty" json:"font_family"`
 	FontSize         int     `toml:"font_size,omitempty" json:"font_size"`
 	Scrollback       int     `toml:"scrollback,omitempty" json:"scrollback"`
@@ -1072,7 +1108,9 @@ func (f *Fleet) PeerTimeoutOrDefault() time.Duration {
 }
 
 type Notifications struct {
+	PollingDisabled     bool   `toml:"polling_disabled,omitempty" json:"-"`
 	SyncInterval        string `toml:"sync_interval" json:"sync_interval"`
+	OnSyncInterval      string `toml:"on_sync_interval,omitempty" json:"-"`
 	PropagationInterval string `toml:"propagation_interval" json:"propagation_interval"`
 	BatchSize           int    `toml:"batch_size" json:"batch_size"`
 }
@@ -1417,6 +1455,15 @@ func EnsureDefault(path string) error {
 		return nil
 	}
 	return fmt.Errorf("writing default config: %w", err)
+}
+
+// Default returns a validated Config populated with default values.
+func Default() (*Config, error) {
+	cfg, err := decodeConfig("", nil, Overrides{})
+	if err != nil {
+		return nil, err
+	}
+	return cfg, cfg.validate()
 }
 
 func Load(path string) (*Config, error) {
@@ -1948,6 +1995,16 @@ func (c *Config) validate() error {
 	if c.ACP.FontSize < 8 || c.ACP.FontSize > 32 {
 		return fmt.Errorf("config: invalid acp.font_size %d: must be between 8 and 32", c.ACP.FontSize)
 	}
+	backend, err := NormalizeTerminalBackend(c.Terminal.Backend)
+	if err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	c.Terminal.Backend = backend
+	rexEndpoint, err := NormalizeRexEndpoint(c.Terminal.RexEndpoint)
+	if err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	c.Terminal.RexEndpoint = rexEndpoint
 	c.Terminal.FontFamily = strings.TrimSpace(c.Terminal.FontFamily)
 	if c.Terminal.FontSize == 0 {
 		c.Terminal.FontSize = DefaultTerminalFontSize
@@ -2638,7 +2695,11 @@ func (c *Config) validateAgents() error {
 }
 
 func (c *Config) validateQuickActions() error {
-	seen := make(map[string]struct{}, len(c.QuickActions))
+	type quickActionKey struct {
+		label string
+		agent string
+	}
+	seen := make(map[quickActionKey]struct{}, len(c.QuickActions))
 	for i := range c.QuickActions {
 		action := &c.QuickActions[i]
 		action.Label = strings.TrimSpace(action.Label)
@@ -2659,11 +2720,11 @@ func (c *Config) validateQuickActions() error {
 			return fmt.Errorf("config: quick_actions[%d]: acp_options: %w", i, err)
 		}
 		action.ACPOptions = options
-		labelKey := strings.ToLower(action.Label)
-		if _, ok := seen[labelKey]; ok {
-			return fmt.Errorf("config: duplicate quick action %q", action.Label)
+		key := quickActionKey{label: strings.ToLower(action.Label), agent: action.Agent}
+		if _, ok := seen[key]; ok {
+			return fmt.Errorf("config: duplicate quick action %q for agent %q", action.Label, action.Agent)
 		}
-		seen[labelKey] = struct{}{}
+		seen[key] = struct{}{}
 	}
 	return nil
 }
@@ -2859,12 +2920,51 @@ func (c *Config) BranchActivityRetention() time.Duration {
 	return time.Duration(c.Activity.DefaultBranchRetentionDays) * 24 * time.Hour
 }
 
-// NotificationsEnabled reports whether notification sync and the
-// notification API are active. Notifications are a built-in capability with
-// no enable/disable setting; the only "off" state is the absence of any
-// loaded config (nil), which the callers use for nil-safety.
+// NotificationsEnabled reports whether notification APIs are available.
+// Polling is controlled separately by NotificationPollingEnabled.
 func (c *Config) NotificationsEnabled() bool {
 	return c != nil
+}
+
+func (c *Config) NotificationPollingEnabled() bool {
+	return c != nil && !c.Notifications.PollingDisabled
+}
+
+func (n *Notifications) Mode() string {
+	if n.PollingDisabled {
+		return "off"
+	}
+	if d, err := time.ParseDuration(n.SyncInterval); err == nil && d == 6*time.Hour {
+		return "slower"
+	}
+	return "on"
+}
+
+func (n *Notifications) SetMode(mode string) {
+	n.PollingDisabled = mode == "off"
+	switch mode {
+	case "slower":
+		n.setSlower()
+	case "on":
+		n.setOn()
+	}
+}
+
+func (n *Notifications) setSlower() {
+	if n.Mode() == "on" {
+		n.OnSyncInterval = n.SyncInterval
+	}
+	n.SyncInterval = "6h"
+}
+
+func (n *Notifications) setOn() {
+	if n.Mode() == "slower" {
+		n.SyncInterval = "1h"
+		if n.OnSyncInterval != "" {
+			n.SyncInterval = n.OnSyncInterval
+		}
+	}
+	n.OnSyncInterval = ""
 }
 
 func (c *Config) NotificationSyncDuration() time.Duration {
@@ -3939,6 +4039,59 @@ func (c *Config) ShellCommand() []string {
 		return nil
 	}
 	return slices.Clone(c.Shell.Command)
+}
+
+// TerminalBackend returns the multiplexer new workspaces use: "tmux" unless
+// the host opted in to "rex".
+func (c *Config) TerminalBackend() string {
+	if c == nil || c.Terminal.Backend == "" {
+		return DefaultTerminalBackend
+	}
+	return c.Terminal.Backend
+}
+
+// TerminalRexEndpoint returns the Rex endpoint override as unix://PATH, or
+// empty when Forge should find the account's own Rex server.
+func (c *Config) TerminalRexEndpoint() string {
+	if c == nil {
+		return ""
+	}
+	return c.Terminal.RexEndpoint
+}
+
+// NormalizeTerminalBackend trims and validates a terminal.backend value.
+// Empty defaults to "tmux".
+func NormalizeTerminalBackend(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", TerminalBackendTmux:
+		return TerminalBackendTmux, nil
+	case TerminalBackendRex:
+		return TerminalBackendRex, nil
+	default:
+		return "", fmt.Errorf("terminal.backend must be %q or %q", TerminalBackendTmux, TerminalBackendRex)
+	}
+}
+
+// NormalizeRexEndpoint canonicalizes a terminal.rex_endpoint override to
+// unix://PATH. It accepts an absolute socket path with or without the unix://
+// prefix. Empty means Forge finds the account's own Rex server.
+func NormalizeRexEndpoint(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	socket := trimmed
+	if rest, ok := strings.CutPrefix(trimmed, "unix://"); ok {
+		unescaped, err := url.PathUnescape(rest)
+		if err != nil {
+			return "", errors.New("terminal.rex_endpoint must be an absolute socket path")
+		}
+		socket = unescaped
+	}
+	if !filepath.IsAbs(socket) {
+		return "", errors.New("terminal.rex_endpoint must be an absolute socket path")
+	}
+	return (&url.URL{Scheme: "unix", Path: socket}).String(), nil
 }
 
 // TerminalTmuxMouseEnabled reports whether Forge-managed tmux sessions should

@@ -66,6 +66,27 @@ func TestArchiveServiceReportBuildsOfflineCountsCoverageAndDetails(t *testing.T)
 	})
 }
 
+func TestArchiveServiceReportIncludesPause(t *testing.T) {
+	t.Parallel()
+	database := dbtest.Open(t)
+	now := archiveTestTime()
+	ref := archiveServiceRef(platform.KindGitLab, "gitlab.test", "repo")
+	archiveServiceSeedRepo(t, database, ref)
+	registry, err := platform.NewRegistry(newArchiveServiceProvider(ref.Platform, ref.Host))
+	require.NoError(t, err)
+	admission := &archiveTestAdmission{pauseUntil: now.Add(time.Hour)}
+	service := newArchiveTestService(t, database, registry, []platform.RepoRef{ref}, admission, now)
+	requireEnsureConfigured(t, service, []platform.RepoRef{ref})
+	_, err = service.Start(t.Context(), []platform.RepoRef{ref})
+	require.NoError(t, err)
+	model, err := service.Report(t.Context(), ReportOptions{Start: now.Add(-time.Hour), End: now})
+	require.NoError(t, err)
+	require.Len(t, model.Repositories, 1)
+	assert.Equal(t, string(db.ArchiveStatusWaitingForBudget), model.Repositories[0].Coverage.Status)
+	require.NotNil(t, model.Repositories[0].Coverage.BudgetWaitUntil)
+	assert.Equal(t, admission.pauseUntil, *model.Repositories[0].Coverage.BudgetWaitUntil)
+}
+
 func TestArchiveServiceReportFiltersFullRepositoryIdentityAndRejectsEmptyScope(t *testing.T) {
 	t.Parallel()
 	assert := assert.New(t)
@@ -222,10 +243,11 @@ func TestArchiveServiceDetailedReportLimitDoesNotLimitSummary(t *testing.T) {
 	registry, err := platform.NewRegistry(provider)
 	require.NoError(err)
 	service := newArchiveTestService(t, database, registry, []platform.RepoRef{ref}, nil, now)
+	service.maxDetailedRecords = 4
 	requireEnsureConfigured(t, service, []platform.RepoRef{ref})
 	_, err = database.WriteDB().ExecContext(t.Context(), `
 		WITH RECURSIVE sequence(n) AS (
-			VALUES(1) UNION ALL SELECT n + 1 FROM sequence WHERE n < 10001
+			VALUES(1) UNION ALL SELECT n + 1 FROM sequence WHERE n < 5
 		)
 		INSERT INTO forge_issues (
 			repo_id, platform_id, platform_external_id, number, title, state,
@@ -236,7 +258,7 @@ func TestArchiveServiceDetailedReportLimitDoesNotLimitSummary(t *testing.T) {
 
 	summary, err := service.Report(t.Context(), ReportOptions{Start: now.Add(-time.Hour), End: now.Add(time.Hour)})
 	require.NoError(err)
-	assert.Equal(10_001, summary.Totals.IssuesOpened)
+	assert.Equal(5, summary.Totals.IssuesOpened)
 	assert.Empty(summary.Activity)
 
 	_, err = service.Report(t.Context(), ReportOptions{
@@ -244,8 +266,8 @@ func TestArchiveServiceDetailedReportLimitDoesNotLimitSummary(t *testing.T) {
 	})
 	var limit *report.LimitError
 	require.ErrorAs(err, &limit)
-	assert.Equal(10_001, limit.ObservedRecords)
-	assert.Equal(report.MaxDetailedRecords, limit.MaxRecords)
+	assert.Equal(5, limit.ObservedRecords)
+	assert.Equal(4, limit.MaxRecords)
 }
 
 func TestBuildArchiveReportKeepsContributorIdentityProviderScoped(t *testing.T) {

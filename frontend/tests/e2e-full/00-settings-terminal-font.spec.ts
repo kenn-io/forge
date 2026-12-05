@@ -119,6 +119,7 @@ test("settings saves and reloads workspace terminal options", async ({ page }) =
       const response = await api.get("/api/v1/settings");
       const settings = (await response.json()) as {
         terminal: {
+          backend: string;
           font_family: string;
           font_size: number;
           scrollback: number;
@@ -135,6 +136,7 @@ test("settings saves and reloads workspace terminal options", async ({ page }) =
       return settings.terminal;
     })
     .toEqual({
+      backend: "tmux",
       font_family: '"Iosevka Term", monospace',
       font_size: 18,
       scrollback: 5000,

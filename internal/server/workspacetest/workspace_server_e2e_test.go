@@ -283,15 +283,18 @@ exit 0
 func TestWorkspaceDiffCacheHitReturnsWhileGitCapacityIsHeldE2E(t *testing.T) { //nolint:paralleltest // swaps the procutil default limiter
 	require := require.New(t)
 	assert := assert.New(t)
-	restoreLimiter := procutil.SetDefaultLimiterForTest(
-		procutil.NewLimiterWithAcquireTimeout(1, time.Second),
-	)
-	t.Cleanup(restoreLimiter)
-
 	fixture := setupWorkspaceServerFixture(t, nil)
 	ws := createReadyWorkspace(t, t.Context(), fixture.client)
 	initial := requestWorkspaceDiff(t, fixture.server, ws.ID, "head")
 	assert.False(initial.Stale)
+
+	// Zero acquire timeout prevents the limiter from ever unblocking on its own;
+	// only a cache hit whose head probe bounds its own context can finish while
+	// the single subprocess slot stays held.
+	restoreLimiter := procutil.SetDefaultLimiterForTest(
+		procutil.NewLimiterWithAcquireTimeout(1, 0),
+	)
+	t.Cleanup(restoreLimiter)
 
 	releaseHeld, err := procutil.TryAcquire(
 		t.Context(), "test-held workspace diff capacity",
@@ -299,11 +302,9 @@ func TestWorkspaceDiffCacheHitReturnsWhileGitCapacityIsHeldE2E(t *testing.T) { /
 	require.NoError(err)
 	defer releaseHeld()
 
-	started := time.Now()
 	cached := requestWorkspaceDiff(t, fixture.server, ws.ID, "head")
-	elapsed := time.Since(started)
 	releaseHeld()
 
 	assert.False(cached.Stale)
-	assert.Less(elapsed, 200*time.Millisecond)
+	assert.Equal(initial.Files, cached.Files)
 }

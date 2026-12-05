@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import type { GeneratedClient } from "../api/generated-api.js";
+import { anyInstanceOf } from "../testing/matchers.js";
+import { routePathNumber, type RouteMockClient, type RouteRequest } from "../testing/test/route-mock-client.js";
 import type { ProblemBody } from "../api/problems.js";
 import { getFlash } from "./flash.svelte.js";
 import type { MutationCallbacks } from "./ordered-mutations.js";
@@ -39,7 +40,7 @@ export interface CommentMutationContractAdapter {
     | "/pulls/{provider}/{owner}/{name}/{number}/sync"
     | "/issues/{provider}/{owner}/{name}/{number}/sync";
   makeDetail(events?: ContractCommentEvent[], number?: number): unknown;
-  create(client: GeneratedClient): CommentMutationStoreAdapter;
+  create(client: RouteMockClient): CommentMutationStoreAdapter;
 }
 
 function deletionSucceeded() {
@@ -78,7 +79,7 @@ export function runCommentMutationContract(adapter: CommentMutationContractAdapt
         POST: vi.fn(async () => ({ data: { ID: 42 }, response: new Response(null, { status: 201 }) })),
         PUT: vi.fn(),
         DELETE: vi.fn(),
-      } as unknown as GeneratedClient);
+      });
       await store.load(1, false);
       const onSuccess = vi.fn();
       const onFailure = vi.fn();
@@ -115,7 +116,7 @@ export function runCommentMutationContract(adapter: CommentMutationContractAdapt
         POST: post,
         PUT: vi.fn(),
         DELETE: vi.fn(),
-      } as unknown as GeneratedClient);
+      });
       await store.load(1, false);
       const settled = Promise.withResolvers<void>();
       store.submit(1, "hello", { onSettled: settled.resolve });
@@ -140,7 +141,7 @@ export function runCommentMutationContract(adapter: CommentMutationContractAdapt
         PUT: vi.fn(),
         PATCH: vi.fn(() => patch.promise),
         DELETE: vi.fn(),
-      } as unknown as GeneratedClient);
+      });
       const settled = Promise.withResolvers<void>();
       await store.load(1, false);
 
@@ -163,7 +164,7 @@ export function runCommentMutationContract(adapter: CommentMutationContractAdapt
         PUT: vi.fn(),
         PATCH: vi.fn(() => edit.promise),
         DELETE: vi.fn(() => deletion.promise),
-      } as unknown as GeneratedClient);
+      });
       const editSettled = Promise.withResolvers<void>();
       const deletionSettled = Promise.withResolvers<void>();
       await store.load(1, false);
@@ -189,7 +190,7 @@ export function runCommentMutationContract(adapter: CommentMutationContractAdapt
         POST: vi.fn(async () => ({ data: undefined })),
         PUT: vi.fn(),
         DELETE: vi.fn(() => pendingDelete.promise),
-      } as unknown as GeneratedClient);
+      });
       await store.load(1, false);
       get.mockClear();
 
@@ -259,7 +260,7 @@ export function runCommentMutationContract(adapter: CommentMutationContractAdapt
         POST: post,
         PUT: vi.fn(),
         DELETE: del,
-      } as unknown as GeneratedClient);
+      });
       await store.load(1, true);
       await vi.waitFor(() => expect(post).toHaveBeenCalled());
       await vi.waitFor(() => expect(store.isSyncing()).toBe(false));
@@ -273,13 +274,13 @@ export function runCommentMutationContract(adapter: CommentMutationContractAdapt
         params: {
           path: { provider: "github", owner: "octo", name: "repo", number: 1, comment_id: 44 },
         },
-        signal: expect.any(AbortSignal),
+        signal: anyInstanceOf(AbortSignal),
       });
       expect(store.snapshot()?.events).toEqual([]);
       await vi.waitFor(() =>
         expect(post).toHaveBeenCalledWith(adapter.syncPath, {
           params: { path: { provider: "github", owner: "octo", name: "repo", number: 1 } },
-          signal: expect.any(AbortSignal),
+          signal: anyInstanceOf(AbortSignal),
         }),
       );
       expect(get).not.toHaveBeenCalled();
@@ -287,19 +288,19 @@ export function runCommentMutationContract(adapter: CommentMutationContractAdapt
 
     it("does not expose a failed deletion after selection changes", async () => {
       const pendingDelete = Promise.withResolvers<ReturnType<typeof deletionFailed>>();
-      const get = vi.fn(async (_path: string, request: { params: { path: { number: number } } }) => ({
-        data: adapter.makeDetail(
-          request.params.path.number === 1 ? [{ EventType: "issue_comment", PlatformID: 44 }] : [],
-          request.params.path.number,
-        ),
-      }));
+      const get = vi.fn(async (_path: string, request?: RouteRequest) => {
+        const number = routePathNumber(request, "number");
+        return {
+          data: adapter.makeDetail(number === 1 ? [{ EventType: "issue_comment", PlatformID: 44 }] : [], number),
+        };
+      });
       const del = vi.fn(() => pendingDelete.promise);
       const store = adapter.create({
         GET: get,
         POST: vi.fn(async () => ({ data: undefined })),
         PUT: vi.fn(),
         DELETE: del,
-      } as unknown as GeneratedClient);
+      });
       await store.load(1, false);
 
       const result = mutationResult((callbacks) => store.delete(1, 44, callbacks));
@@ -323,7 +324,7 @@ export function runCommentMutationContract(adapter: CommentMutationContractAdapt
         POST: vi.fn(),
         PUT: vi.fn(),
         DELETE: del,
-      } as unknown as GeneratedClient);
+      });
       await store.load(1, false);
 
       const result = mutationResult((callbacks) => store.delete(1, 44, callbacks));
@@ -337,19 +338,22 @@ export function runCommentMutationContract(adapter: CommentMutationContractAdapt
 
     it("does not apply an acknowledged deletion over a newer selection", async () => {
       const pendingDelete = Promise.withResolvers<ReturnType<typeof deletionSucceeded>>();
-      const get = vi.fn(async (_path: string, request: { params: { path: { number: number } } }) => ({
-        data: adapter.makeDetail(
-          request.params.path.number === 1 ? [{ EventType: "issue_comment", PlatformID: 44 }] : [{ PlatformID: 99 }],
-          request.params.path.number,
-        ),
-      }));
+      const get = vi.fn(async (_path: string, request?: RouteRequest) => {
+        const number = routePathNumber(request, "number");
+        return {
+          data: adapter.makeDetail(
+            number === 1 ? [{ EventType: "issue_comment", PlatformID: 44 }] : [{ PlatformID: 99 }],
+            number,
+          ),
+        };
+      });
       const del = vi.fn(() => pendingDelete.promise);
       const store = adapter.create({
         GET: get,
         POST: vi.fn(async () => ({ data: undefined })),
         PUT: vi.fn(),
         DELETE: del,
-      } as unknown as GeneratedClient);
+      });
       await store.load(1, false);
 
       const result = mutationResult((callbacks) => store.delete(1, 44, callbacks));
@@ -381,7 +385,7 @@ export function runCommentMutationContract(adapter: CommentMutationContractAdapt
         }),
         PUT: vi.fn(),
         DELETE: vi.fn(),
-      } as unknown as GeneratedClient);
+      });
       await store.load(1, false);
 
       const submitted = mutationResult((callbacks) => store.submit(1, "hi", callbacks));
@@ -419,7 +423,7 @@ export function runCommentMutationContract(adapter: CommentMutationContractAdapt
         }),
         PUT: vi.fn(),
         DELETE: vi.fn(),
-      } as unknown as GeneratedClient);
+      });
 
       await store.load(1, true);
       await mutationResult((callbacks) => store.submit(1, "hello", callbacks));

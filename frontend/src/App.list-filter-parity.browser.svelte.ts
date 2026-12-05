@@ -49,7 +49,7 @@ function label(name: string) {
 }
 
 function pullFixtures(): PullRequest[] {
-  const base = mockPullFixture(42) as unknown as PullRequest;
+  const base = mockPullFixture(42);
   const gadgets = { ...base.repo, name: "gadgets", repo_path: "acme/gadgets" };
   const pull = (number: number, overrides: Partial<PullRequest>): PullRequest => ({
     ...base,
@@ -83,7 +83,7 @@ function pullFixtures(): PullRequest[] {
 }
 
 function issueFixtures(): Issue[] {
-  const base = mockIssueFixture(7) as unknown as Issue;
+  const base = mockIssueFixture(7);
   const gadgets = { ...base.repo, name: "gadgets", repo_path: "acme/gadgets" };
   const issue = (number: number, overrides: Partial<Issue>): Issue => ({
     ...base,

@@ -26,11 +26,13 @@ function mkPR(repoPath: string, number: number, overrides: Partial<PullRequest> 
 }
 
 function entry(position: number, enqueuedAt: string): Pick<PullRequest, "merge_queue"> {
-  return { merge_queue: { position, state: "queued", enqueued_at: enqueuedAt, observed_at: enqueuedAt } };
+  return {
+    merge_queue: { position, state: "queued", enqueued_at: enqueuedAt, branch: "main", observed_at: enqueuedAt },
+  };
 }
 
 function removal(removedAt: string): Pick<PullRequest, "merge_queue_removal"> {
-  return { merge_queue_removal: { reason: "failed_checks", removed_at: removedAt } };
+  return { merge_queue_removal: { reason: "failed_checks", removed_at: removedAt, branch: "main" } };
 }
 
 const numbers = (pulls: readonly PullRequest[]) => pulls.map((pr) => pr.Number);
@@ -117,12 +119,12 @@ describe("filterMergeQueuePulls", () => {
 
   it("keeps pull requests with every required label and none of the excluded ones", () => {
     const labeled = [
-      { ...pulls[0]!, labels: [{ name: "Ready", color: "0e8a16" }] },
+      { ...pulls[0]!, labels: [{ name: "Ready", color: "0e8a16", is_default: false }] },
       {
         ...pulls[1]!,
         labels: [
-          { name: "ready", color: "0e8a16" },
-          { name: "hotfix", color: "d73a4a" },
+          { name: "ready", color: "0e8a16", is_default: false },
+          { name: "hotfix", color: "d73a4a", is_default: false },
         ],
       },
       pulls[2]!,

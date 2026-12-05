@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"go.kenn.io/forge/internal/db"
@@ -53,6 +54,9 @@ func (s *Syncer) drainDetailQueue(
 	for _, qi := range queue {
 		repo, ok := s.trackedRepoByIdentity(qi.Platform, qi.RepoOwner, qi.RepoName, qi.PlatformHost)
 		if !ok || repo.Archived {
+			continue
+		}
+		if first, ok := withDrainRepoTimeout(ctx, repo).Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error]); ok && first.Load() != nil {
 			continue
 		}
 		bucket, err := s.bucketKeyForRepo(repo, false)
@@ -127,7 +131,6 @@ func (s *Syncer) drainDetailQueue(
 			Owner: qi.RepoOwner, Name: qi.RepoName,
 			Platform: qi.Platform, PlatformHost: qi.PlatformHost,
 		}
-		ctx := withUserRefreshForRepo(ctx, repo)
 		host := repoHost(repo)
 		if tracked, ok := s.trackedRepoByIdentity(qi.Platform, qi.RepoOwner, qi.RepoName, host); ok {
 			repo = tracked
@@ -135,6 +138,7 @@ func (s *Syncer) drainDetailQueue(
 			repo.Name = qi.RepoName
 			repo.PlatformHost = host
 		}
+		ctx := withDrainRepoTimeout(withUserRefreshForRepo(ctx, repo), repo)
 		// The queue was built before the pass ran, so it can hold items
 		// for a repository the pass just published as archived. Detail
 		// work is live syncing; archived repos hydrate through the
@@ -177,10 +181,13 @@ func (s *Syncer) drainDetailQueue(
 		// Admit full reads before identity verification spends their headroom.
 		// Re-read the provider reserve per item because a long drain can
 		// reach it after starting with headroom.
-		if exhausted[bucket] || s.backgroundReserveExhausted(repo, QuotaResourceREST, false) ||
-			(!probeMatches && !budget.CanSpend(qi.WorstCaseCost())) {
+		if exhausted[bucket] || s.backgroundReserveExhausted(repo, QuotaResourceREST, false) {
 			probe.abandon()
 			exhausted[bucket] = true
+			continue
+		}
+		if !probeMatches && !budget.CanSpend(qi.WorstCaseCost()) {
+			probe.abandon()
 			continue
 		}
 		resolution, fresh := repoResolutions.resolve(ctx, s, repo)
@@ -227,10 +234,9 @@ func (s *Syncer) drainDetailQueue(
 			}
 			// A failed freshness mark falls back to a full read, which still
 			// needs admission even though the matching probe did not.
-			if !budget.CanSpend(qi.WorstCaseCost()) ||
-				s.backgroundReserveExhausted(repo, QuotaResourceREST, false) {
+			if reserve := s.backgroundReserveExhausted(repo, QuotaResourceREST, false); reserve || !budget.CanSpend(qi.WorstCaseCost()) {
 				probe.abandon()
-				exhausted[bucket] = true
+				exhausted[bucket] = reserve
 				continue
 			}
 		}

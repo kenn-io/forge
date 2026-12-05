@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"go.kenn.io/forge/internal/archive"
+	"go.kenn.io/forge/internal/browserlogin"
 	"go.kenn.io/forge/internal/cli/ghcli"
 	"go.kenn.io/forge/internal/cli/serve"
 	"go.kenn.io/forge/internal/config"
@@ -163,6 +164,8 @@ type versionOutput struct {
 func main() {
 	os.Exit(runMain())
 }
+
+var errRestartRequested = errors.New("restart requested")
 
 func runMain() int {
 	closeLog, err := configureLogging(os.Stderr)
@@ -379,13 +382,38 @@ func detachRuntimeSessionsForRestart(executionWorker bool) bool {
 	return executionWorker || cmp.Or(os.Getenv("KENN_FORGE_DEV_RESTART"), "1") == "1"
 }
 
-func run(opts serve.Options) error {
-	return runWithTelemetry(context.Background(), opts, func(opts telemetry.Options) telemetry.Client {
-		return telemetry.NewReporterOrDisabled(opts)
-	})
+// restartShutdownResult stops a restart whose shutdown did not finish. Services
+// and sessions may still be running against a closed database, so the process
+// must exit rather than start a second Forge beside them.
+func restartShutdownResult(result error, shutdownErrs []mainShutdownError) error {
+	if !errors.Is(result, errRestartRequested) || len(shutdownErrs) == 0 {
+		return result
+	}
+	errs := make([]error, 0, len(shutdownErrs))
+	for _, shutdownErr := range shutdownErrs {
+		if !shutdownErr.nonBlockingRestart {
+			errs = append(errs, fmt.Errorf("%s: %w", shutdownErr.message, shutdownErr.err))
+		}
+	}
+	if len(errs) == 0 {
+		return result
+	}
+	return fmt.Errorf("restart aborted, shutdown incomplete: %w", errors.Join(errs...))
 }
 
-func runWithTelemetry(parent context.Context, opts serve.Options, newReporter func(telemetry.Options) telemetry.Client) error {
+func run(opts serve.Options) error {
+	browserSessions := browserlogin.NewSessionStore(time.Now)
+	for {
+		err := runWithTelemetry(context.Background(), opts, func(opts telemetry.Options) telemetry.Client {
+			return telemetry.NewReporterOrDisabled(opts)
+		}, browserSessions)
+		if !errors.Is(err, errRestartRequested) {
+			return err
+		}
+	}
+}
+
+func runWithTelemetry(parent context.Context, opts serve.Options, newReporter func(telemetry.Options) telemetry.Client, browserSessions *browserlogin.Store) (runErr error) {
 	configPath := opts.ConfigPath
 	cfg, err := config.LoadOrCreateWithOverrides(configPath, opts.ConfigOverrides)
 	if err != nil {
@@ -437,6 +465,8 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 		syscall.SIGINT,
 		syscall.SIGTERM,
 	)
+	ctx, cancelRestart := context.WithCancelCause(ctx)
+	defer cancelRestart(nil)
 	stopSignalsOnce := sync.OnceFunc(stopSignals)
 	defer stopSignalsOnce()
 
@@ -474,6 +504,10 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 	ln, mcpLn, err := bindDaemonListeners(cfg)
 	if err != nil {
 		return err
+	}
+	ownedAddrs := []string{ln.Addr().String()}
+	if mcpLn != nil {
+		ownedAddrs = append(ownedAddrs, mcpLn.Addr().String())
 	}
 	mcpListenAddr := cfg.MCPListenAddr()
 	mcpURL := cfg.MCPURL()
@@ -543,6 +577,7 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 		// responses are long-lived by design.
 		IdleTimeout: 60 * time.Second,
 	}
+	hostapi.CloseUnusedConnsOnShutdown(httpSrv)
 
 	var mcpHTTPSrv *http.Server
 	var mcpSwitcher *hostapi.SwitchHandler
@@ -577,6 +612,7 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 			// long-running MCP requests once the grace period expires.
 			BaseContext: func(net.Listener) context.Context { return mcpRequestsCtx },
 		}
+		hostapi.CloseUnusedConnsOnShutdown(mcpHTTPSrv)
 	}
 
 	readyCount := 2
@@ -631,7 +667,7 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 		if err := waitForRuntimeShutdownDelay(); err != nil {
 			slog.Warn("test shutdown delay", "err", err)
 		}
-		for _, shutdownErr := range runMainShutdown(
+		shutdownErrs := runMainShutdown(
 			context.Background(),
 			mainShutdownCallbacks{
 				StopSignals: stopSignalsOnce,
@@ -708,9 +744,11 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 					return errors.Join(err, database.Close())
 				},
 			},
-		) {
+		)
+		for _, shutdownErr := range shutdownErrs {
 			slog.Warn(shutdownErr.message, "err", shutdownErr.err)
 		}
+		runErr = restartShutdownResult(runErr, shutdownErrs)
 	}()
 
 	for range readyCount {
@@ -745,6 +783,9 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 
 	if ctx.Err() != nil {
 		slog.Info("shutting down")
+		if errors.Is(context.Cause(ctx), errRestartRequested) {
+			return errRestartRequested
+		}
 		return nil
 	}
 
@@ -831,17 +872,18 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 
 	var archiveService *archive.Service
 	var repos []ghclient.RepoRef
-	var startupRouters map[string]*ghclient.HostRouter
 	var hostRecoveryLoops []func(context.Context)
 	if controlPlanes.Provider != nil {
 		controlPlane := controlPlanes.Provider
 		providerPlane = controlPlane
-		startupRouters = controlPlane.githubRouters
 		syncer = ghclient.NewSyncerWithRegistry(
 			controlPlane.registry, database, cloneMgr, nil,
 			cfg.SyncDuration(), controlPlane.rateTrackers, controlPlane.budgets,
 		)
 		syncer.SetAirplaneMode(cfg.AirplaneMode)
+		if !cfg.NotificationPollingEnabled() {
+			syncer.DisableNotificationSync()
+		}
 		if opts.DisableSync {
 			syncer.DisableSync()
 		}
@@ -874,17 +916,15 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 		if err := syncer.SetReposWithContext(ctx, repos, false); err != nil {
 			return fmt.Errorf("prepare archive repositories: %w", err)
 		}
-		if len(controlPlanes.HostFailures) > 0 {
-			hostRecovery = &providerHostRecovery{
-				database: database, set: tokenSources,
-				factories: defaultProviderFactories(), resolver: identityResolver,
-				syncer: syncer, quota: controlPlane.quotaRegistry,
-				git: controlPlanes.GitRoutes, now: time.Now, wait: waitUntil,
-			}
-			for key, err := range controlPlanes.HostFailures {
-				if loop := hostRecovery.begin(key, err); loop != nil {
-					hostRecoveryLoops = append(hostRecoveryLoops, loop)
-				}
+		hostRecovery = &providerHostRecovery{
+			database: database, set: tokenSources,
+			factories: defaultProviderFactories(), resolver: identityResolver,
+			syncer: syncer, quota: controlPlane.quotaRegistry,
+			git: controlPlanes.GitRoutes, now: time.Now, wait: waitUntil,
+		}
+		for key, err := range controlPlanes.HostFailures {
+			if loop := hostRecovery.begin(key, err); loop != nil {
+				hostRecoveryLoops = append(hostRecoveryLoops, loop)
 			}
 		}
 	}
@@ -930,6 +970,9 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 		database, syncer, cloneMgr, assets,
 		cfg, configPath, server.ServerOptions{
 			ExecutionWorker:                  cfg.ExecutionWorker.Enabled,
+			Restart:                          func() { cancelRestart(errRestartRequested) },
+			BrowserSessions:                  browserSessions,
+			OwnedAddrs:                       ownedAddrs,
 			Devboxes:                         devboxConnections,
 			DaemonAccess:                     daemonAccess,
 			FederationCredentials:            federationCredentials,
@@ -1024,34 +1067,40 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 	} else if mcpListenAddr != "" {
 		srv.SetLocalMCPHandler(mainMCPGate.Wrap(mcpSrv.HTTPHandler()), mcpGuard)
 	}
+	if hostRecovery != nil {
+		hostRecovery.withConfig = srv.WithConfig
+		hostRecovery.restartRequired = func(current *config.Config, kind platform.Kind, host string) bool {
+			return srv.ProviderHostRestartRequired(current, string(kind), host)
+		}
+		hostRecovery.onStarted = func(runCtx context.Context, kind platform.Kind, host string) {
+			resolveStartedProviderHost(runCtx, srv, syncer, database, kind, host)
+		}
+		srv.SetProviderAccountConnector(hostRecovery.validateAccount, func(runCtx context.Context, current *config.Config, kind, host string) error {
+			return hostRecovery.publish(runCtx, current, providerHostKey(kind, host))
+		})
+	}
 	switcher.Swap(srv)
 
 	if syncer != nil && !opts.DisableSync {
 		backgroundLoops.start(func(runCtx context.Context) {
-			if err := srv.InitializeProviderRepositories(runCtx, func(resolveCtx context.Context, current *config.Config) []ghclient.RepoRef {
-				return resolveProviderRepos(resolveCtx, current, syncer.SyncRegistry(), database, startupRouters)
-			}); err != nil {
+			pauseUntil, err := initializeProviderRepositories(runCtx, srv, syncer, database)
+			if err != nil {
 				slog.Warn("initialize provider repositories", "err", err)
 			}
 			syncer.Start(runCtx)
+			retryProviderRepositories(runCtx, srv, syncer, database, pauseUntil)
 		})
-		if hostRecovery != nil {
-			hostRecovery.withConfig = srv.WithConfig
-			hostRecovery.restartRequired = func(current *config.Config, kind platform.Kind, host string) bool {
-				return srv.ProviderHostRestartRequired(current, string(kind), host)
-			}
-			hostRecovery.onStarted = func(runCtx context.Context, kind platform.Kind, host string) {
-				resolveStartedProviderHost(runCtx, srv, syncer, database, kind, host)
-			}
-			for _, loop := range hostRecoveryLoops {
-				backgroundLoops.start(loop)
-			}
+		for _, loop := range hostRecoveryLoops {
+			backgroundLoops.start(loop)
 		}
 	}
 
 	select {
 	case <-ctx.Done():
 		slog.Info("shutting down")
+		if errors.Is(context.Cause(ctx), errRestartRequested) {
+			return errRestartRequested
+		}
 		return nil
 	case err := <-profilerSrvDone(profilerSrv):
 		return fmt.Errorf("profiler: %w", err)
@@ -1072,10 +1121,29 @@ func resolveStartedProviderHost(
 	kind platform.Kind,
 	host string,
 ) {
-	if err := srv.InitializeProviderRepositories(ctx, func(resolveCtx context.Context, current *config.Config) []ghclient.RepoRef {
-		return resolveProviderRepos(resolveCtx, current, syncer.SyncRegistry(), database, syncer.GitHubRouters())
-	}); err != nil {
+	pauseUntil, err := initializeProviderRepositories(ctx, srv, syncer, database)
+	if err != nil {
 		slog.Warn("resolve repositories of started provider host", "platform", kind, "host", host, "err", err)
+	}
+	retryProviderRepositories(ctx, srv, syncer, database, pauseUntil)
+}
+
+func initializeProviderRepositories(ctx context.Context, srv *server.Server, syncer *ghclient.Syncer, database *db.DB) (time.Time, error) {
+	var pauseUntil time.Time
+	err := srv.InitializeProviderRepositories(ctx, func(resolveCtx context.Context, current *config.Config) []ghclient.RepoRef {
+		return resolveProviderRepos(resolveCtx, current, syncer.SyncRegistry(), database, syncer.GitHubRouters(), &pauseUntil)
+	})
+	return pauseUntil, err
+}
+
+func retryProviderRepositories(ctx context.Context, srv *server.Server, syncer *ghclient.Syncer, database *db.DB, pauseUntil time.Time) {
+	for !pauseUntil.IsZero() && waitUntil(ctx, pauseUntil) {
+		var err error
+		pauseUntil, err = initializeProviderRepositories(ctx, srv, syncer, database)
+		if err != nil {
+			slog.Warn("retry provider repositories", "err", err)
+			return
+		}
 	}
 }
 
@@ -1117,8 +1185,9 @@ type mainShutdownCallbacks struct {
 }
 
 type mainShutdownError struct {
-	message string
-	err     error
+	message            string
+	err                error
+	nonBlockingRestart bool
 }
 
 func runMainShutdown(
@@ -1178,8 +1247,9 @@ func runMainShutdown(
 			ctx, shutdownbudget.TelemetryReporter, callbacks.CloseTelemetry,
 		); err != nil {
 			errs = append(errs, mainShutdownError{
-				message: "close telemetry",
-				err:     err,
+				message:            "close telemetry",
+				err:                err,
+				nonBlockingRestart: true,
 			})
 		}
 	}
@@ -1298,6 +1368,7 @@ func resolveProviderRepos(
 	registry *platform.Registry,
 	database *db.DB,
 	githubRouters map[string]*ghclient.HostRouter,
+	pauseUntil *time.Time,
 ) []ghclient.RepoRef {
 	set := ghclient.NewExpandedRepoSet()
 	for _, raw := range cfg.Repos {
@@ -1318,6 +1389,7 @@ func resolveProviderRepos(
 		}
 		if cfg.AirplaneMode || err != nil {
 			if err != nil {
+				ghclient.EarlierBackgroundPause(pauseUntil, err)
 				slog.Warn("resolve configured repo", "err", err)
 			}
 			if raw.HasNameGlob() {

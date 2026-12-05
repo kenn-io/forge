@@ -85,7 +85,7 @@ func TestAPIListIssuesFiltersPullRequestReferences(t *testing.T) {
 }
 
 // Label and Hide bots filters reach the issue query and apply before the limit.
-func TestAPIListIssuesLabelAndBotFilters(t *testing.T) {
+func TestAPIListIssuesLabelBotAndWorkspaceFilters(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)
 	ctx := t.Context()
@@ -123,6 +123,23 @@ func TestAPIListIssuesLabelAndBotFilters(t *testing.T) {
 	assert.Equal(t, []int{3, 2, 1}, list("labels=bUg"))
 	assert.Equal(t, []int{3, 1}, list("hide_bots=true"))
 	assert.Equal(t, []int{1}, list("labels=bug&exclude_labels=WONTFIX&hide_bots=true&limit=1"))
+
+	// Issue 1 has its own workspace. Pull request 2's workspace must not count for issue 2.
+	serverfake.SeedPR(t, database, "acme", "widget", 2)
+	for _, workspace := range []struct {
+		id       string
+		itemType string
+		number   int
+	}{{"ws-issue-1", db.WorkspaceItemTypeIssue, 1}, {"ws-pull-2", db.WorkspaceItemTypePullRequest, 2}} {
+		require.NoError(database.InsertWorkspace(ctx, &db.Workspace{
+			ID: workspace.id, Platform: "github", PlatformHost: "github.com",
+			RepoOwner: "acme", RepoName: "widget", ItemType: workspace.itemType,
+			ItemNumber: workspace.number, WorktreePath: t.TempDir(), Status: "ready",
+		}))
+	}
+	assert.Equal(t, []int{1}, list("has_workspace=true&limit=1"), "the filter applies before the limit")
+	assert.Equal(t, []int{3, 2}, list("no_workspace=true"))
+	assert.Equal(t, []int{3, 2, 1}, list("has_workspace=true&no_workspace=true"), "both choices cancel out")
 }
 
 func TestAPICreateIssue(t *testing.T) {

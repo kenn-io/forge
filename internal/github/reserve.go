@@ -215,6 +215,7 @@ func (s *Syncer) reserveTracker(
 func (s *Syncer) repoEligibility(
 	repos []RepoRef,
 	nextAfter map[string]time.Time,
+	bypassPause bool,
 ) map[string]bool {
 	now := time.Now().UTC()
 	eligible := make(map[string]bool, len(repos))
@@ -241,7 +242,7 @@ func (s *Syncer) repoEligibility(
 			continue
 		}
 		tracker := s.hosts().rateTrackers[key]
-		eligible[key] = tracker == nil || !tracker.IsPaused()
+		eligible[key] = tracker == nil || (!tracker.IsPaused() && (bypassPause || tracker.PausedUntil().IsZero()))
 	}
 	return eligible
 }

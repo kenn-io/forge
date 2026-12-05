@@ -84,9 +84,23 @@ func listSearchCondition(alias, search string) (string, []any) {
 	if labelCondition != "" {
 		argsPerTerm++
 	}
-	return query.sqlCondition(termCondition, argsPerTerm, func(term string) string {
+	var conds []string
+	var args []any
+	textQuery := SearchQuery{Include: query.Include, Exclude: query.Exclude}
+	if textCond, textArgs := textQuery.sqlCondition(termCondition, argsPerTerm, func(term string) string {
 		return "%" + term + "%"
-	})
+	}); textCond != "" {
+		conds = append(conds, textCond)
+		args = append(args, textArgs...)
+	}
+	if teamCond, teamArgs := query.teamAuthorCondition("r.platform", "r.platform_host", alias+".author"); teamCond != "" {
+		conds = append(conds, teamCond)
+		args = append(args, teamArgs...)
+	}
+	if len(conds) == 0 {
+		return "", nil
+	}
+	return "(" + strings.Join(conds, " AND ") + ")", args
 }
 
 func appendLimitOffset(query string, args *[]any, limit, offset int) string {
@@ -1013,6 +1027,19 @@ func (d *DB) ListWorkspaceSubjectsMatchingFilters(
 		opts.PullAttributes, false, false, false, opts.DeferredMergeItems, opts.WorkspaceItems, &args,
 	); cond != "" {
 		clauses = append(clauses, cond)
+	}
+	searchQuery := ParseSearchQuery(opts.Search)
+	if teamPR, teamPRArgs := searchQuery.teamAuthorCondition("r.platform", "r.platform_host", "p.author"); teamPR != "" {
+		teamIssue, teamIssueArgs := searchQuery.teamAuthorCondition("r.platform", "r.platform_host", "i.author")
+		clauses = append(clauses,
+			"((item_type = 'pr' AND (repo_id, item_number) IN ("+
+				"SELECT p.repo_id, p.number FROM forge_merge_requests p "+
+				"JOIN forge_repos r ON r.id = p.repo_id WHERE "+teamPR+")) "+
+				"OR (item_type = 'issue' AND (repo_id, item_number) IN ("+
+				"SELECT i.repo_id, i.number FROM forge_issues i "+
+				"JOIN forge_repos r ON r.id = i.repo_id WHERE "+teamIssue+")))")
+		args = append(args, teamPRArgs...)
+		args = append(args, teamIssueArgs...)
 	}
 	if len(clauses) == 0 {
 		for _, key := range keys {
@@ -2133,6 +2160,10 @@ func (d *DB) listMergeRequests(ctx context.Context, q queryer, opts ListMergeReq
 		conds = []string{exactItemKeysCondition("forge_merge_requests", "p", conds)}
 	}
 	filterCondStart, filterArgStart := len(conds), len(args)
+	if opts.TitleContains != "" {
+		conds = append(conds, "instr("+casefoldSQLFunction+"(p.title), "+casefoldSQLFunction+"(?)) > 0")
+		args = append(args, opts.TitleContains)
+	}
 	if opts.Label != "" {
 		conds = append(conds, `EXISTS (
 			SELECT 1 FROM forge_merge_request_labels mrl
@@ -2410,7 +2441,23 @@ func upsertMREventsTx(ctx context.Context, tx *sql.Tx, events []MREvent) error {
 			    resolvable = CASE WHEN excluded.thread_id IS NULL
 			        THEN resolvable ELSE excluded.resolvable END,
 			    resolved = CASE WHEN excluded.thread_id IS NULL
-			        THEN resolved ELSE excluded.resolved END`)
+			        THEN resolved ELSE excluded.resolved END
+			-- Keep this guard in sync with every effective SET expression above.
+			WHERE platform_id IS NOT excluded.platform_id
+			OR platform_external_id IS NOT excluded.platform_external_id
+			OR event_type IS NOT excluded.event_type
+			OR author IS NOT CASE WHEN forge_mr_events.event_type = 'merged' AND excluded.event_type = 'merged' AND TRIM(excluded.author) = '' THEN forge_mr_events.author ELSE excluded.author END
+			OR author_association IS NOT CASE WHEN forge_mr_events.author = excluded.author THEN COALESCE(excluded.author_association, forge_mr_events.author_association) ELSE excluded.author_association END
+			OR summary IS NOT excluded.summary
+			OR body IS NOT excluded.body
+			OR metadata_json IS NOT excluded.metadata_json
+			OR commit_author IS NOT excluded.commit_author
+			OR created_at IS NOT excluded.created_at
+			OR direct_url IS NOT COALESCE(NULLIF(excluded.direct_url, ''), direct_url)
+			OR thread_id IS NOT COALESCE(excluded.thread_id, thread_id)
+			OR position_json IS NOT CASE WHEN excluded.thread_id IS NULL THEN position_json ELSE excluded.position_json END
+			OR resolvable IS NOT CASE WHEN excluded.thread_id IS NULL THEN resolvable ELSE excluded.resolvable END
+			OR resolved IS NOT CASE WHEN excluded.thread_id IS NULL THEN resolved ELSE excluded.resolved END`)
 	if err != nil {
 		return fmt.Errorf("prepare upsert mr events: %w", err)
 	}
@@ -2664,9 +2711,12 @@ func replaceMRCommentEventsTx(
 			UPDATE forge_merge_requests
 			SET comment_count = (
 				SELECT COUNT(*) FROM forge_mr_events
-				WHERE merge_request_id = ? AND event_type = 'issue_comment'
+				WHERE merge_request_id = ?1 AND event_type = 'issue_comment'
 			)
-			WHERE id = ?`, mrID, mrID); err != nil {
+			WHERE id = ?1 AND comment_count IS NOT (
+				SELECT COUNT(*) FROM forge_mr_events
+				WHERE merge_request_id = ?1 AND event_type = 'issue_comment'
+			)`, mrID); err != nil {
 		return fmt.Errorf("update mr derived fields: %w", err)
 	}
 	return nil
@@ -3495,7 +3545,7 @@ func (d *DB) listIssues(ctx context.Context, q queryer, opts ListIssuesOpts) ([]
 
 	pageAll := len(opts.AllowedRepoIDs) > 0 && state != "open" && len(opts.RepoFilters) == 0 &&
 		opts.Items == nil && opts.Numbers == nil && !opts.Starred && opts.Assignee == "" && !opts.ReferencedByPR && !opts.NotReferencedByPR && len(opts.Labels) == 0 && opts.ViewerLogins == nil &&
-		len(opts.WorkspaceActivity) == 0
+		!opts.HasWorkspace && !opts.NoWorkspace && len(opts.WorkspaceActivity) == 0
 	allowedRepoCondIndex := len(conds)
 	if cond := repoIDCondition("i.repo_id", opts.AllowedRepoIDs, &args); cond != "" {
 		conds = append(conds, cond)
@@ -3576,6 +3626,17 @@ func (d *DB) listIssues(ctx context.Context, q queryer, opts ListIssuesOpts) ([]
 	}
 	if opts.NotReferencedByPR {
 		conds = append(conds, "NOT "+referencedByPRCondition("i"))
+	}
+	if opts.HasWorkspace || opts.NoWorkspace {
+		items := opts.WorkspaceItems
+		if items == nil {
+			items = []RepoItemNumber{}
+		}
+		if opts.HasWorkspace {
+			conds = append(conds, repoItemCondition("i", items, &args))
+		} else {
+			conds = append(conds, notCondition(repoItemCondition("i", items, &args)))
+		}
 	}
 	conds = append(conds, labelFilterConditions(ItemTypeIssue, "i.id", opts.Labels, opts.ExcludeLabels, &args)...)
 	if opts.HideBots {
@@ -4106,7 +4167,18 @@ func upsertIssueEventsTx(ctx context.Context, tx *sql.Tx, events []IssueEvent) e
 			    metadata_json  = excluded.metadata_json,
 			    created_at     = excluded.created_at,
 			    direct_url     = COALESCE(NULLIF(excluded.direct_url, ''), direct_url),
-			    thread_id  = COALESCE(excluded.thread_id, thread_id)`)
+			    thread_id  = COALESCE(excluded.thread_id, thread_id)
+			-- Keep this guard in sync with every non-key SET expression above.
+			WHERE platform_id IS NOT excluded.platform_id
+			OR platform_external_id IS NOT excluded.platform_external_id
+			OR event_type IS NOT excluded.event_type
+			OR author IS NOT excluded.author
+			OR summary IS NOT excluded.summary
+			OR body IS NOT excluded.body
+			OR metadata_json IS NOT excluded.metadata_json
+			OR created_at IS NOT excluded.created_at
+			OR direct_url IS NOT COALESCE(NULLIF(excluded.direct_url, ''), direct_url)
+			OR thread_id IS NOT COALESCE(excluded.thread_id, thread_id)`)
 	if err != nil {
 		return fmt.Errorf("prepare upsert issue events: %w", err)
 	}
@@ -4252,9 +4324,12 @@ func replaceIssueCommentEventsTx(
 			UPDATE forge_issues
 			SET comment_count = (
 				SELECT COUNT(*) FROM forge_issue_events
-				WHERE issue_id = ? AND event_type = 'issue_comment'
-			), last_activity_at = COALESCE(?, last_activity_at)
-			WHERE id = ?`, issueID, lastActivityAt, issueID); err != nil {
+				WHERE issue_id = ?1 AND event_type = 'issue_comment'
+			), last_activity_at = COALESCE(?2, last_activity_at)
+			WHERE id = ?1 AND (comment_count IS NOT (
+				SELECT COUNT(*) FROM forge_issue_events
+				WHERE issue_id = ?1 AND event_type = 'issue_comment'
+			) OR last_activity_at IS NOT COALESCE(?2, last_activity_at))`, issueID, lastActivityAt); err != nil {
 		return fmt.Errorf("update issue derived fields: %w", err)
 	}
 	return nil
@@ -5821,7 +5896,7 @@ func (d *DB) ListWorkspaceRuntimeSessions(
 ) ([]WorkspaceRuntimeSession, error) {
 	rows, err := d.roQueryContext(ctx, `
 		SELECT workspace_id, session_key, target_key, label, kind, display_region, scope,
-		       tmux_session, created_at, conversation_agent, conversation_id,
+		       tmux_session, rex_block_id, created_at, conversation_agent, conversation_id,
 		       conversation_end_reason
 		FROM forge_workspace_runtime_sessions
 		WHERE workspace_id = ?
@@ -5842,7 +5917,7 @@ func (d *DB) ListAllWorkspaceRuntimeSessions(
 ) ([]WorkspaceRuntimeSession, error) {
 	rows, err := d.roQueryContext(ctx, `
 		SELECT workspace_id, session_key, target_key, label, kind, display_region, scope,
-		       tmux_session, created_at, conversation_agent, conversation_id,
+		       tmux_session, rex_block_id, created_at, conversation_agent, conversation_id,
 		       conversation_end_reason
 		FROM forge_workspace_runtime_sessions
 		ORDER BY workspace_id, created_at, session_key`,
@@ -5863,7 +5938,7 @@ func (d *DB) ListWorkspaceRuntimeTmuxSessions(
 ) ([]WorkspaceRuntimeSession, error) {
 	rows, err := d.roQueryContext(ctx, `
 		SELECT workspace_id, session_key, target_key, label, kind, display_region, scope,
-		       tmux_session, created_at, conversation_agent, conversation_id,
+		       tmux_session, rex_block_id, created_at, conversation_agent, conversation_id,
 		       conversation_end_reason
 		FROM forge_workspace_runtime_sessions
 		WHERE workspace_id = ? AND tmux_session != ''
@@ -5884,7 +5959,7 @@ func (d *DB) ListAllWorkspaceRuntimeTmuxSessions(
 ) ([]WorkspaceRuntimeSession, error) {
 	rows, err := d.roQueryContext(ctx, `
 		SELECT workspace_id, session_key, target_key, label, kind, display_region, scope,
-		       tmux_session, created_at, conversation_agent, conversation_id,
+		       tmux_session, rex_block_id, created_at, conversation_agent, conversation_id,
 		       conversation_end_reason
 		FROM forge_workspace_runtime_sessions
 		WHERE tmux_session != ''
@@ -6036,7 +6111,7 @@ func scanWorkspaceRuntimeSessions(
 		if err := rows.Scan(
 			&session.WorkspaceID, &session.SessionKey,
 			&session.TargetKey, &session.Label, &session.Kind,
-			&session.DisplayRegion, &session.Scope, &session.TmuxSession,
+			&session.DisplayRegion, &session.Scope, &session.TmuxSession, &session.RexBlockID,
 			&session.CreatedAt, &session.ConversationAgent, &session.ConversationID,
 			&session.ConversationEndReason,
 		); err != nil {

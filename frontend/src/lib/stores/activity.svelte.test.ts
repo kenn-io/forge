@@ -4,7 +4,9 @@ import type { GeneratedClient } from "../api/generated-api.js";
 import type { OwnedAppRuntime } from "../app/runtime.js";
 import type { ActivityItem, ActivitySettings, ActivitySubject, WorkspaceActivitySubject } from "../api/types.js";
 import { makeTestAppRuntime } from "../testing/effect-layers.js";
+import { itemAt } from "../testing/arrays.js";
 import { makeGeneratedClient } from "../testing/generated-client.js";
+import type { RouteMethod, RouteMockClient } from "../testing/test/route-mock-client.js";
 import {
   buildActivityItemTypeFilter,
   buildActivityFilterTypes,
@@ -32,7 +34,9 @@ const fakeClient = {
   }),
 } as unknown as GeneratedClient;
 
-type TestActivityStoreOptions = Omit<ActivityStoreOptions, "runtime"> & { readonly client: GeneratedClient };
+type TestActivityStoreOptions = Omit<ActivityStoreOptions, "runtime"> & {
+  readonly client: GeneratedClient | RouteMockClient;
+};
 
 function createActivityStore(options: TestActivityStoreOptions) {
   const { client, ...storeOptions } = options;
@@ -181,7 +185,13 @@ function workspaceActivity(itemNumber: number): WorkspaceActivitySubject {
     item_type: "pr",
     item_url: `https://github.com/acme/widgets/pull/${itemNumber}`,
     platform_host: "github.com",
-    repo: { host: "github.com", owner: "acme", name: "widgets" },
+    repo: {
+      provider: "github",
+      platform_host: "github.com",
+      owner: "acme",
+      name: "widgets",
+      repo_path: "acme/widgets",
+    },
     repo_name: "widgets",
     repo_owner: "acme",
     workspace: { id: `workspace-${itemNumber}`, status: "ready" },
@@ -190,6 +200,7 @@ function workspaceActivity(itemNumber: number): WorkspaceActivitySubject {
 
 function itemActivity(itemNumber: number): ActivitySubject {
   return {
+    event_ledger_revision: "",
     activity_at: `2026-08-09T12:00:0${itemNumber}Z`,
     item_number: itemNumber,
     item_state: "open",
@@ -197,7 +208,13 @@ function itemActivity(itemNumber: number): ActivitySubject {
     item_type: "pr",
     item_url: `https://github.com/acme/widgets/pull/${itemNumber}`,
     platform_host: "github.com",
-    repo: { host: "github.com", owner: "acme", name: "widgets" },
+    repo: {
+      provider: "github",
+      platform_host: "github.com",
+      owner: "acme",
+      name: "widgets",
+      repo_path: "acme/widgets",
+    },
     repo_name: "widgets",
     repo_owner: "acme",
   };
@@ -1215,7 +1232,7 @@ describe("flat activity paging", () => {
       if (path === "/activity/authors") return { data: { authors: [] }, error: null };
       if (options?.params?.query?.projection === "events") {
         return {
-          data: { items: [], capped: false, event_cursor: initial[0].cursor },
+          data: { items: [], capped: false, event_cursor: itemAt(initial, 0).cursor },
           error: null,
         };
       }
@@ -1225,7 +1242,7 @@ describe("flat activity paging", () => {
           items: snapshots === 1 ? initial : replacement,
           item_activity: [{ ...itemActivity(7), repo, activity_at: pageItem.created_at }],
           capped: source !== "empty provider" || snapshots === 1,
-          ...(source !== "empty provider" || snapshots === 1 ? { event_cursor: initial[0].cursor } : {}),
+          ...(source !== "empty provider" || snapshots === 1 ? { event_cursor: itemAt(initial, 0).cursor } : {}),
         },
         error: null,
       };
@@ -1245,7 +1262,7 @@ describe("flat activity paging", () => {
     }
     expect(snapshots).toBe(2);
     expect(store.getActivityItems().map((item) => item.id)).toEqual(replacement.map((item) => item.id));
-    expect(store.getActivityEventCursor()).toBe(initial[0].cursor);
+    expect(store.getActivityEventCursor()).toBe(itemAt(initial, 0).cursor);
   });
 
   it("keeps live events within the loaded page and exposes overflow", async () => {
@@ -1261,14 +1278,17 @@ describe("flat activity paging", () => {
       if (path === "/activity/authors") return { data: { authors: [] }, error: null };
       if (options?.params?.query?.after) {
         polled = true;
-        return { data: { items: recent.slice(0, 300), capped: false, event_cursor: recent[0].cursor }, error: null };
+        return {
+          data: { items: recent.slice(0, 300), capped: false, event_cursor: itemAt(recent, 0).cursor },
+          error: null,
+        };
       }
       const limit = options?.params?.query?.limit ?? 5000;
       return {
         data: {
           items: polled ? recent.slice(0, limit) : initial,
           capped: polled && recent.length > limit,
-          event_cursor: polled ? recent[0].cursor : initial[0].cursor,
+          event_cursor: polled ? itemAt(recent, 0).cursor : itemAt(initial, 0).cursor,
         },
         error: null,
       };
@@ -2055,7 +2075,6 @@ describe("activity store collapse state", () => {
         repo_path: "acme/widgets",
         owner: "acme",
         name: "widgets",
-        host: "github.com",
       },
     } satisfies ActivitySubject;
     const threadQueries: Array<Record<string, unknown>> = [];
@@ -2161,7 +2180,6 @@ describe("activity store collapse state", () => {
         repo_path: "acme/widgets",
         owner: "acme",
         name: "widgets",
-        host: "github.com",
       },
     } satisfies ActivitySubject;
     const threadQueries: Array<Record<string, unknown>> = [];
@@ -2253,7 +2271,6 @@ describe("activity store collapse state", () => {
         repo_path: "team/cloud-app",
         owner: "team",
         name: "cloud-app",
-        host: "bitbucket.org",
       },
     } satisfies ActivitySubject;
     const threadQueries: Array<Record<string, unknown>> = [];
@@ -2298,7 +2315,6 @@ describe("activity store collapse state", () => {
         repo_path: "acme/widgets",
         owner: "acme",
         name: "widgets",
-        host: "github.com",
       },
     } satisfies ActivitySubject;
     const queries: Array<{ path: string; query: Record<string, unknown> }> = [];
@@ -2454,7 +2470,7 @@ describe("activity store collapse state", () => {
           capped: false as const,
           event_cursor: `activity-snapshot-${activityReads}`,
         },
-        error: null as const,
+        error: null,
       });
     });
     const store = createActivityStore({ client: { GET: get } as unknown as GeneratedClient });
@@ -2502,7 +2518,6 @@ describe("activity store collapse state", () => {
         repo_path: "acme/widgets",
         owner: "acme",
         name: "widgets",
-        host: "github.com",
       },
     } satisfies ActivitySubject;
     let threadQuery: Record<string, unknown> | undefined;
@@ -2511,7 +2526,15 @@ describe("activity store collapse state", () => {
         ActivityService: {
           listActivityThreadEvents: async (params) => {
             threadQuery = params;
-            return { items: [], capped: false, event_cursor: "snapshot" };
+            return {
+              items: [],
+              capped: false,
+              event_cursor: "snapshot",
+              item_activity: [],
+              item_activity_capped: false,
+              workspace_activity: [],
+              use_workspace_activity_for_recency: false,
+            };
           },
           listActivity: async () => ({
             items: [],
@@ -3084,7 +3107,6 @@ describe("activity store collapse state", () => {
         repo_path: "acme/widgets",
         owner: "acme",
         name: "widgets",
-        host: "github.com",
       },
     } satisfies ActivitySubject;
     const staleEditedEvent = {
@@ -3171,7 +3193,6 @@ describe("activity store collapse state", () => {
         repo_path: "acme/widgets",
         owner: "acme",
         name: "widgets",
-        host: "github.com",
       },
     } satisfies ActivitySubject;
     const staleEvent = {
@@ -3728,7 +3749,7 @@ describe("buildActivityFilterTypes", () => {
     expect(buildActivityFilterTypes(allItemTypes, allEvents, false)).toEqual([]);
   });
 
-  it("drops default-branch commits but keeps PR commits when Commits is deselected", () => {
+  it("drops default-branch and PR commits when Commits is deselected", () => {
     const enabled = new Set(["comment", "review", "force_push"]);
     expect(buildActivityFilterTypes(allItemTypes, enabled, false)).toEqual([
       "new_pr",
@@ -3736,7 +3757,6 @@ describe("buildActivityFilterTypes", () => {
       "default_branch_force_push",
       "comment",
       "review",
-      "commit",
       "force_push",
       "notification",
     ]);
@@ -3797,26 +3817,20 @@ describe("buildActivityFilterTypes", () => {
   });
 
   it("gates issue opening rows on comments, the only issue timeline event", () => {
-    expect(buildActivityFilterTypes(allItemTypes, new Set(["review"]), true, false)).toEqual([
-      "new_pr",
-      "review",
-      "commit",
-    ]);
+    expect(buildActivityFilterTypes(allItemTypes, new Set(["review"]), true, false)).toEqual(["new_pr", "review"]);
     expect(buildActivityFilterTypes(allItemTypes, new Set(["force_push"]), true, false)).toEqual([
       "new_pr",
-      "commit",
       "force_push",
     ]);
     expect(buildActivityFilterTypes(allItemTypes, new Set(["comment"]), true, false)).toEqual([
       "new_pr",
       "new_issue",
       "comment",
-      "commit",
     ]);
   });
 
-  it("keeps PR commits when every top-level event filter is deselected", () => {
-    expect(buildActivityFilterTypes(allItemTypes, new Set(), false, true)).toEqual(["commit", "notification"]);
+  it("keeps only notifications when every event filter is deselected", () => {
+    expect(buildActivityFilterTypes(allItemTypes, new Set(), false, true)).toEqual(["notification"]);
   });
 
   it("does not include opening events when only default-branch commits are selected", () => {
@@ -3832,13 +3846,13 @@ describe("buildActivityFilterTypes", () => {
       name: "notifications off",
       itemTypes: allItemTypes,
       showNotifications: false,
-      expected: ["commit"],
+      expected: ["none"],
     },
     {
       name: "pull requests only",
       itemTypes: new Set<"pr" | "issue">(["pr"]),
       showNotifications: true,
-      expected: ["commit", "notification"],
+      expected: ["notification"],
     },
     {
       name: "issues only with notifications",
@@ -3900,7 +3914,7 @@ describe("activity store URL hydration", () => {
     expect(new URLSearchParams(window.location.search).has("author")).toBe(false);
   });
 
-  it("restores mandatory PR commits without re-enabling default-branch commits", () => {
+  it("restores deselected Commits without re-enabling default-branch or PR commits", () => {
     window.history.replaceState(null, "", "/?event_types=comment,review,force_push");
     const s = makeStore();
     s.initializeFromMount();
@@ -3910,7 +3924,6 @@ describe("activity store URL hydration", () => {
       "default_branch_force_push",
       "comment",
       "review",
-      "commit",
       "force_push",
       "notification",
     ]);
@@ -3999,7 +4012,7 @@ describe("activity store URL hydration", () => {
       itemTypes: "pr",
       eventTypes: "comment",
       expected: ["pr"],
-      filterTypes: ["new_pr", "comment", "commit", "notification"],
+      filterTypes: ["new_pr", "comment", "notification"],
     },
     {
       name: "issues only",
@@ -4035,7 +4048,7 @@ describe("activity store URL hydration", () => {
 
     expect([...first.getEnabledItemTypes()]).toEqual(DEFAULT_ACTIVITY_ITEM_TYPES);
     expect([...first.getEnabledEvents()]).toEqual([]);
-    expect(first.getActivityFilterTypes()).toEqual(["commit", "notification"]);
+    expect(first.getActivityFilterTypes()).toEqual(["notification"]);
     const normalized = new URLSearchParams(window.location.search);
     expect(normalized.has("item_types")).toBe(false);
     expect(normalized.get("event_types")).toBe("none");
@@ -4045,7 +4058,7 @@ describe("activity store URL hydration", () => {
     fresh.initializeFromMount();
     expect([...fresh.getEnabledItemTypes()]).toEqual(DEFAULT_ACTIVITY_ITEM_TYPES);
     expect([...fresh.getEnabledEvents()]).toEqual([]);
-    expect(fresh.getActivityFilterTypes()).toEqual(["commit", "notification"]);
+    expect(fresh.getActivityFilterTypes()).toEqual(["notification"]);
   });
 
   it("round trips item scope independently from the default-branch commit toggle", () => {
@@ -4173,7 +4186,7 @@ describe("activity store author candidates", () => {
 
   it("preserves the selected spelling when a candidate differs only by case", async () => {
     window.history.replaceState(null, "", "/?author=Alice");
-    const get = vi.fn(async (path: string) => {
+    const get = vi.fn<RouteMethod>(async (path) => {
       if (path === "/activity/authors") {
         return { data: { authors: ["ALICE", "Bob"] }, error: null };
       }
@@ -4191,7 +4204,7 @@ describe("activity store author candidates", () => {
   });
 
   it("filters the feed by author while candidate requests only use repo and time range", async () => {
-    const get = vi.fn(async (path: string) => {
+    const get = vi.fn<RouteMethod>(async (path) => {
       if (path === "/activity/authors") return { data: { authors: ["Alice"] }, error: null };
       return { data: { items: [], capped: false }, error: null };
     });
@@ -5043,7 +5056,7 @@ describe("activity polling recovery", () => {
 
   it("clears a foreground error when a replacement poll succeeds afterward", async () => {
     const pendingPoll = Promise.withResolvers<{
-      data: { items: ActivityItem[]; capped: boolean };
+      data: { items: ActivityItem[]; capped: boolean; event_cursor?: string };
       error: null;
     }>();
     const initial = notificationItem("ntf:initial", "unread");
@@ -5100,15 +5113,14 @@ describe("activity polling recovery", () => {
     let feedReads = 0;
     const row = { ...notificationItem("ntf:1", "unread"), item_author: "Alice", created_at: new Date().toISOString() };
     const fresh = { ...notificationItem("ntf:2", "unread"), item_author: "Bob", created_at: new Date().toISOString() };
-    const client = {
-      GET: vi.fn(async (path: string) => {
-        if (path === "/activity/authors") return { data: { authors: ["Alice"] }, error: null };
-        feedReads += 1;
-        const items = feedReads === 1 ? [row] : [fresh, row];
-        return { data: { items, capped: false, event_cursor: fresh.cursor }, error: null };
-      }),
-    } as unknown as GeneratedClient;
-    const authorReads = () => vi.mocked(client.GET).mock.calls.filter(([path]) => path === "/activity/authors").length;
+    const get = vi.fn<RouteMethod>(async (path) => {
+      if (path === "/activity/authors") return { data: { authors: ["Alice"] }, error: null };
+      feedReads += 1;
+      const items = feedReads === 1 ? [row] : [fresh, row];
+      return { data: { items, capped: false, event_cursor: fresh.cursor }, error: null };
+    });
+    const client = { GET: get };
+    const authorReads = () => get.mock.calls.filter(([path]) => path === "/activity/authors").length;
     const store = createActivityStore({ client });
     store.loadActivity();
     await vi.waitFor(() => expect(store.getActivityAuthors()).toEqual(["Alice"]));
@@ -5123,7 +5135,7 @@ describe("activity polling recovery", () => {
 
   it("does not project a poll started before a newer foreground search", async () => {
     const pendingPoll = Promise.withResolvers<{
-      data: { items: ActivityItem[]; capped: boolean };
+      data: { items: ActivityItem[]; capped: boolean; event_cursor?: string };
       error: null;
     }>();
     const pollReturned = Promise.withResolvers<void>();

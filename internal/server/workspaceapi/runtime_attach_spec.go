@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/procutil"
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/workspace/localruntime"
@@ -61,6 +62,38 @@ func RuntimeAttachSpec(
 	tmuxSession string,
 ) (RuntimeAttachSpecResponse, error) {
 	return runtimeAttachSpec(ctx, tmuxCommand, sessionKey, targetKey, tmuxSession)
+}
+
+// rexRuntimeAttachSpec describes how a terminal program on this host attaches
+// to a runtime that Rex runs.
+func (s *Handler) rexRuntimeAttachSpec(ctx context.Context, row db.WorkspaceRuntimeSession) (runtimeAttachSpecResponse, error) {
+	notFound := httpapi.NotFound(httpapi.CodeNotFound, "runtime Rex terminal not found", nil)
+	shell, err := s.db.WorkspaceRexShell(ctx, row.WorkspaceID)
+	if err != nil {
+		return runtimeAttachSpecResponse{}, httpapi.Internal("read workspace Rex session: " + err.Error())
+	}
+	if shell == nil || shell.SessionID == "" {
+		return runtimeAttachSpecResponse{}, notFound
+	}
+	running, err := localruntime.RexBlockRunning(ctx, shell.Endpoint, shell.SessionID, row.RexBlockID)
+	if err != nil {
+		return runtimeAttachSpecResponse{}, httpapi.ServiceUnavailable("check Rex terminal: " + err.Error())
+	}
+	if !running {
+		return runtimeAttachSpecResponse{}, notFound
+	}
+	return runtimeAttachSpecResponse{
+		Version:      1,
+		Kind:         "rex",
+		SessionKey:   row.SessionKey,
+		TargetKey:    row.TargetKey,
+		RexEndpoint:  shell.Endpoint,
+		RexSessionID: shell.SessionID,
+		RexBlockID:   row.RexBlockID,
+		// kwt finds the account's own server unless told which one to use.
+		Command:           []string{"env", "REX_SERVER=" + shell.Endpoint, "kwt", "rex", "attach", row.RexBlockID},
+		RequiresLocalHost: true,
+	}, nil
 }
 
 // RuntimeAttachSpecOutput is the shared Huma response envelope.

@@ -45,6 +45,9 @@ type workspaceResponse struct {
 	GitHeadRef            string                    `json:"git_head_ref"`
 	WorktreePath          string                    `json:"worktree_path"`
 	TmuxSession           string                    `json:"tmux_session"`
+	TerminalBackend       string                    `json:"terminal_backend,omitempty"`
+	RexSessionID          string                    `json:"rex_session_id,omitempty"`
+	RexSessionLabel       string                    `json:"rex_session_label,omitempty"`
 	TmuxPaneTitle         *string                   `json:"tmux_pane_title,omitempty"`
 	TmuxWorking           bool                      `json:"tmux_working"`
 	TmuxActivitySource    string                    `json:"tmux_activity_source"`
@@ -92,7 +95,10 @@ type runtimeAttachSpecResponse struct {
 	Kind              string   `json:"kind"`
 	SessionKey        string   `json:"session_key"`
 	TargetKey         string   `json:"target_key"`
-	TmuxSession       string   `json:"tmux_session"`
+	TmuxSession       string   `json:"tmux_session,omitempty"`
+	RexEndpoint       string   `json:"rex_endpoint,omitempty"`
+	RexSessionID      string   `json:"rex_session_id,omitempty"`
+	RexBlockID        string   `json:"rex_block_id,omitempty"`
 	Command           []string `json:"command"`
 	RequiresLocalHost bool     `json:"requires_local_host"`
 }

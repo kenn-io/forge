@@ -34,6 +34,9 @@ export function createSettingsStore() {
   let launchTargets = $state.raw<LaunchTarget[]>([]);
   let quickActions = $state.raw<QuickAction[]>([]);
   let workspaceSettings = $state.raw<Settings["workspaces"]>({
+    idle_runtime_stop_hours: 0,
+    adopt_external_agents: false,
+    issue_branch_style: "slug",
     auto_assign_on_create: false,
     default_sidebar_view: "diff",
     detail_session_placement: "bottom",
@@ -134,6 +137,9 @@ export function createSettingsStore() {
 
   function setWorkspaceSettings(value: Settings["workspaces"] | null | undefined): void {
     workspaceSettings = {
+      idle_runtime_stop_hours: value?.idle_runtime_stop_hours ?? 0,
+      adopt_external_agents: value?.adopt_external_agents ?? false,
+      issue_branch_style: value?.issue_branch_style ?? "slug",
       auto_assign_on_create: value?.auto_assign_on_create ?? false,
       default_sidebar_view: value?.default_sidebar_view ?? "diff",
       detail_session_placement: value?.detail_session_placement ?? "bottom",

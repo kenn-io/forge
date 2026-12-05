@@ -1,8 +1,12 @@
 package db
 
 import (
+	"fmt"
+	"strconv"
 	"testing"
 	"time"
+
+	platformgithub "go.kenn.io/forge/platform/github"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -144,6 +148,12 @@ func TestSnapshotBoundUpdatesRejectAdvancedRevision(t *testing.T) {
 	applied, err = database.ClearIssueDetailFetchedSnapshot(ctx, issueID, staleIssueRevision)
 	require.NoError(err)
 	assert.False(applied)
+	applied, err = database.ClearIssueDetailFetchedSnapshot(ctx, issueID, currentIssueRevision)
+	require.NoError(err)
+	require.True(applied)
+	applied, err = database.MarkExistingIssueDetailFetchedSnapshot(ctx, issueID, currentIssueRevision)
+	require.NoError(err)
+	assert.False(applied)
 }
 
 func TestMergeRequestChildSnapshotCommitsProviderActivityAndEventAtomically(t *testing.T) {
@@ -215,4 +225,241 @@ func TestMergeRequestChildSnapshotCommitsProviderActivityAndEventAtomically(t *t
 	require.NoError(err)
 	require.Len(events, 1)
 	assert.Equal("provider reply", events[0].Body)
+}
+
+func TestUpsertMREventsUpdatesChangedFields(t *testing.T) {
+	id := int64(42)
+	association, thread := "MEMBER", "thread"
+	for _, tc := range []struct {
+		name   string
+		change func(*MREvent)
+	}{
+		{"platform ID", func(e *MREvent) { e.PlatformID = &id }},
+		{"external ID", func(e *MREvent) { e.PlatformExternalID = "external" }},
+		{"author", func(e *MREvent) { e.Author = "other" }},
+		{"association", func(e *MREvent) { e.AuthorAssociation = &association }},
+		{"URL", func(e *MREvent) { e.DirectURL = "https://example.com" }},
+		{"resolvable", func(e *MREvent) { e.Resolvable = true }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require := require.New(t)
+			ctx := t.Context()
+			database := openTestDB(t)
+			repoID := insertTestRepo(t, database, "example", "events")
+			mrID := insertTestMR(t, database, repoID, 1, "PR", baseTime())
+			event := MREvent{MergeRequestID: mrID, EventType: "issue_comment", Author: "author", DedupeKey: "key", CreatedAt: baseTime(), ThreadID: &thread}
+			if tc.name == "resolvable" {
+				event.EventType = "review_comment"
+			}
+			require.NoError(database.UpsertMREvents(ctx, []MREvent{event}))
+			_, err := database.WriteDB().ExecContext(ctx, `CREATE TABLE event_audit (id INTEGER); CREATE TRIGGER audit_event AFTER UPDATE ON forge_mr_events BEGIN INSERT INTO event_audit VALUES (NEW.id); END`)
+			require.NoError(err)
+			tc.change(&event)
+			require.NoError(database.UpsertMREvents(ctx, []MREvent{event}))
+			var count int
+			require.NoError(database.WriteDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM event_audit`).Scan(&count))
+			require.Equal(1, count)
+			stored, err := database.ListMREvents(ctx, mrID)
+			require.NoError(err)
+			require.Len(stored, 1)
+			event.ID = stored[0].ID
+			if tc.name == "association" {
+				event.AuthorAssociation = nil // A replay without the association keeps it and writes nothing; ListMREvents does not return it.
+				require.NoError(database.UpsertMREvents(ctx, []MREvent{event}))
+				require.NoError(database.WriteDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM event_audit`).Scan(&count))
+				require.Equal(1, count)
+				var got string
+				require.NoError(database.WriteDB().QueryRowContext(ctx, `SELECT author_association FROM forge_mr_events WHERE id = ?`, event.ID).Scan(&got))
+				require.Equal(association, got)
+			}
+			require.Equal(event, stored[0])
+		})
+	}
+}
+
+func TestUpsertIssueEventsUpdatesChangedFields(t *testing.T) {
+	id := int64(42)
+	for _, tc := range []struct {
+		name   string
+		change func(*IssueEvent)
+	}{
+		{"platform ID", func(e *IssueEvent) { e.PlatformID = &id }},
+		{"external ID", func(e *IssueEvent) { e.PlatformExternalID = "external" }},
+		{"type", func(e *IssueEvent) { e.EventType = "other" }},
+		{"author", func(e *IssueEvent) { e.Author = "author" }},
+		{"summary", func(e *IssueEvent) { e.Summary = "summary" }},
+		{"metadata", func(e *IssueEvent) { e.MetadataJSON = `{"value":true}` }},
+		{"created", func(e *IssueEvent) { e.CreatedAt = e.CreatedAt.Add(time.Hour) }},
+		{"URL", func(e *IssueEvent) { e.DirectURL = "https://example.com" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require := require.New(t)
+			ctx := t.Context()
+			d := openTestDB(t)
+			repoID := insertTestRepo(t, d, "example", "issue-fields")
+			issueID := insertTestIssue(t, d, repoID, 1, "issue", baseTime())
+			event := IssueEvent{IssueID: issueID, EventType: "issue_comment", DedupeKey: "key", CreatedAt: baseTime()}
+			require.NoError(d.UpsertIssueEvents(ctx, []IssueEvent{event}))
+			_, err := d.WriteDB().ExecContext(ctx, `CREATE TABLE issue_field_audit (id INTEGER); CREATE TRIGGER audit_issue_field AFTER UPDATE ON forge_issue_events BEGIN INSERT INTO issue_field_audit VALUES (NEW.id); END`)
+			require.NoError(err)
+			tc.change(&event)
+			require.NoError(d.UpsertIssueEvents(ctx, []IssueEvent{event}))
+			var count int
+			require.NoError(d.ReadDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM issue_field_audit`).Scan(&count))
+			require.Equal(1, count)
+			stored, err := d.ListIssueEvents(ctx, issueID)
+			require.NoError(err)
+			require.Len(stored, 1)
+			event.ID = stored[0].ID
+			require.Equal(event, stored[0])
+			require.NoError(d.UpsertIssueEvents(ctx, []IssueEvent{event}))
+			require.NoError(d.ReadDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM issue_field_audit`).Scan(&count))
+			require.Equal(1, count)
+			again, err := d.ListIssueEvents(ctx, issueID)
+			require.NoError(err)
+			require.Equal(stored, again)
+		})
+	}
+}
+
+func TestCommentSnapshotSkipsUnchangedWrites(t *testing.T) {
+	for _, issue := range []bool{false, true} {
+		name := "pull request"
+		if issue {
+			name = "issue"
+		}
+		t.Run(name, func(t *testing.T) {
+			require := require.New(t)
+			ctx := t.Context()
+			d := openTestDB(t)
+			repoID := insertTestRepo(t, d, "example", "comments")
+			var parentID, revision int64
+			var accepted bool
+			var err error
+			parentTable, eventTable, parentColumn := "forge_merge_requests", "forge_mr_events", "merge_request_id"
+			if issue {
+				parentTable, eventTable, parentColumn = "forge_issues", "forge_issue_events", "issue_id"
+				parentID, revision, accepted, err = d.UpsertIssueSnapshotWithLabels(ctx, &Issue{RepoID: repoID, PlatformID: 1, Number: 1, Title: "issue", State: "open", CreatedAt: baseTime(), UpdatedAt: baseTime(), LastActivityAt: baseTime()})
+			} else {
+				parentID, revision, accepted, err = d.UpsertMergeRequestSnapshotWithLabels(ctx, &MergeRequest{RepoID: repoID, PlatformID: 1, Number: 1, Title: "PR", State: MergeRequestStateOpen, CreatedAt: baseTime(), UpdatedAt: baseTime(), LastActivityAt: baseTime()})
+			}
+			require.NoError(err)
+			require.True(accepted)
+			mrEvents := make([]MREvent, 2001)
+			issueEvents := make([]IssueEvent, 2001)
+			updates := make([]CommentMetadataUpdate, 2001)
+			for i := range updates {
+				id := int64(i + 1)
+				visibility := platformgithub.NormalizeCommentVisibilityMetadata(platformgithub.CommentVisibility{Hidden: i%2 == 0, Reason: "reason"})
+				metadata := platformgithub.WithActorAccountType(visibility, []string{"User", "Bot", ""}[i%3])
+				mrEvents[i] = MREvent{MergeRequestID: parentID, PlatformID: &id, EventType: "issue_comment", DedupeKey: strconv.FormatInt(id, 10), Body: "body", CreatedAt: baseTime(), MetadataJSON: metadata}
+				issueEvents[i] = IssueEvent{IssueID: parentID, PlatformID: &id, EventType: "issue_comment", DedupeKey: strconv.FormatInt(id, 10), Body: "body", CreatedAt: baseTime(), MetadataJSON: metadata}
+				updates[i] = CommentMetadataUpdate{PlatformID: id, MetadataJSON: visibility}
+			}
+			var activity *time.Time
+			save := func() {
+				var applied bool
+				var err error
+				if issue {
+					snapshot := IssueChildSnapshot{IssueID: parentID, ExpectedRevision: revision, Comments: issueEvents}
+					if activity != nil {
+						snapshot.DerivedFields = &IssueDerivedFields{LastActivityAt: *activity}
+					}
+					applied, err = d.CommitIssueChildSnapshot(ctx, snapshot)
+				} else {
+					applied, err = d.CommitMergeRequestChildSnapshot(ctx, MergeRequestChildSnapshot{MergeRequestID: parentID, ExpectedRevision: revision, CommentsComplete: true, Comments: mrEvents})
+				}
+				require.NoError(err)
+				require.True(applied)
+			}
+			refresh := func(values []CommentMetadataUpdate) {
+				var applied bool
+				var err error
+				if issue {
+					applied, err = d.UpdateIssueCommentMetadataSnapshot(ctx, parentID, revision, values)
+				} else {
+					applied, err = d.UpdateMergeRequestCommentMetadataSnapshot(ctx, parentID, revision, values)
+				}
+				require.NoError(err)
+				require.True(applied)
+			}
+			save()
+			rows := func() map[string]int64 {
+				result, err := d.ReadDB().QueryContext(ctx, fmt.Sprintf(`SELECT dedupe_key, id FROM %s WHERE %s = ?`, eventTable, parentColumn), parentID)
+				require.NoError(err)
+				defer result.Close()
+				ids := map[string]int64{}
+				for result.Next() {
+					var key string
+					var id int64
+					require.NoError(result.Scan(&key, &id))
+					ids[key] = id
+				}
+				require.NoError(result.Err())
+				return ids
+			}
+			original := rows()
+			require.Len(original, 2001)
+			_, err = d.WriteDB().ExecContext(ctx, fmt.Sprintf(`CREATE TABLE comment_audit (kind TEXT); CREATE TRIGGER audit_event AFTER UPDATE ON %s BEGIN INSERT INTO comment_audit VALUES ('event'); END; CREATE TRIGGER audit_count AFTER UPDATE OF comment_count ON %s BEGIN INSERT INTO comment_audit VALUES ('count'); END`, eventTable, parentTable))
+			require.NoError(err)
+			check := func(events, counts int) {
+				var got int
+				require.NoError(d.ReadDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM comment_audit WHERE kind = 'event'`).Scan(&got))
+				require.Equal(events, got)
+				require.NoError(d.ReadDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM comment_audit WHERE kind = 'count'`).Scan(&got))
+				require.Equal(counts, got)
+				_, err := d.WriteDB().ExecContext(ctx, `DELETE FROM comment_audit`)
+				require.NoError(err)
+			}
+			save()
+			refresh(updates)
+			check(0, 0)
+			require.Equal(original, rows())
+			mrEvents[0].Body, issueEvents[0].Body = "edited", "edited"
+			save()
+			check(1, 0)
+			for _, visibility := range []platformgithub.CommentVisibility{{Hidden: true, Reason: "changed"}, {}, {Hidden: true, Reason: "reason"}} {
+				metadata := platformgithub.NormalizeCommentVisibilityMetadata(visibility)
+				refresh([]CommentMetadataUpdate{{PlatformID: 1, MetadataJSON: metadata}})
+				check(1, 0)
+				merged := platformgithub.WithActorAccountType(metadata, "User")
+				mrEvents[0].MetadataJSON, issueEvents[0].MetadataJSON = merged, merged
+				var got string
+				require.NoError(d.ReadDB().QueryRowContext(ctx, fmt.Sprintf(`SELECT metadata_json FROM %s WHERE %s = ? AND platform_id = 1`, eventTable, parentColumn), parentID).Scan(&got))
+				require.Equal(merged, got)
+				save()
+				refresh([]CommentMetadataUpdate{{PlatformID: 1, MetadataJSON: metadata}})
+				check(0, 0)
+			}
+			mrEvents, issueEvents = mrEvents[:2000], issueEvents[:2000]
+			save()
+			check(0, 1)
+			deleted := rows()
+			require.Len(deleted, 2000)
+			require.NotContains(deleted, "2001")
+			mrEvents, issueEvents = mrEvents[:2001], issueEvents[:2001]
+			mrEvents[2000] = MREvent{MergeRequestID: parentID, EventType: "issue_comment", DedupeKey: "new", CreatedAt: baseTime()}
+			issueEvents[2000] = IssueEvent{IssueID: parentID, EventType: "issue_comment", DedupeKey: "new", CreatedAt: baseTime()}
+			save()
+			check(0, 1)
+			final := rows()
+			require.Len(final, 2001)
+			require.Contains(final, "new")
+			var count int
+			require.NoError(d.ReadDB().QueryRowContext(ctx, fmt.Sprintf(`SELECT comment_count FROM %s WHERE id = ?`, parentTable), parentID).Scan(&count))
+			require.Equal(2001, count)
+			if issue {
+				equalTime, changedTime := baseTime(), baseTime().Add(time.Hour)
+				activity = &equalTime
+				save()
+				check(0, 0)
+				activity = &changedTime
+				save()
+				check(0, 1)
+				stored, err := d.GetIssueByRepoIDAndNumber(ctx, repoID, 1)
+				require.NoError(err)
+				require.Equal(changedTime, stored.LastActivityAt)
+			}
+		})
+	}
 }

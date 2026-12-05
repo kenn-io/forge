@@ -342,7 +342,7 @@ describe("WorkspaceLauncher", () => {
     expect(onQuickAction).toHaveBeenCalledWith(review);
     await rerender({ quickActionBusy: true });
     expect(reviewButton.disabled).toBe(true);
-    expect(screen.getByRole("button", { name: "Codex", exact: true }).hasAttribute("disabled")).toBe(false);
+    expect(screen.getByRole("button", { name: "Codex" }).hasAttribute("disabled")).toBe(false);
     await rerender({ quickActionBusy: false });
     expect(reviewButton.disabled).toBe(false);
   });
@@ -364,6 +364,28 @@ describe("WorkspaceLauncher", () => {
 
     const labels = Array.from(document.querySelectorAll(".quick-card"), (card) => card.getAttribute("aria-label"));
     expect(labels).toEqual(["apply fixes", "Deep review", "rebase"]);
+  });
+
+  it("renders same-label quick actions ordered by agent with distinct accessible names", async () => {
+    const onQuickAction = vi.fn();
+    const antigravity = { label: "triage-pr", agent: "antigravity-acp", prompt: "/triage-pr" };
+    const claude = { label: "triage-pr", agent: "claude-acp", prompt: "/triage-pr" };
+    render(WorkspaceLauncher, {
+      props: {
+        launchTargets: [
+          { key: "claude-acp", label: "Claude (ACP)", kind: "acp", source: "builtin", available: true },
+          { key: "antigravity-acp", label: "Antigravity (ACP)", kind: "acp", source: "builtin", available: true },
+        ],
+        sessions: [],
+        quickActions: [claude, antigravity],
+        onQuickAction,
+      },
+    });
+
+    const labels = Array.from(document.querySelectorAll(".quick-card"), (card) => card.getAttribute("aria-label"));
+    expect(labels).toEqual(["triage-pr Antigravity (ACP)", "triage-pr Claude (ACP)"]);
+    await fireEvent.click(screen.getByRole("button", { name: "triage-pr Claude (ACP)" }));
+    expect(onQuickAction).toHaveBeenCalledExactlyOnceWith(claude);
   });
 
   it("omits the quick actions section when none are configured", () => {

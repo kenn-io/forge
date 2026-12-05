@@ -42,6 +42,7 @@ import (
 	"go.kenn.io/forge/internal/ptyowner"
 	ptyownerruntime "go.kenn.io/forge/internal/ptyowner/runtime"
 	"go.kenn.io/forge/internal/semantic"
+	"go.kenn.io/forge/internal/server/accountsapi"
 	"go.kenn.io/forge/internal/server/activityapi"
 	"go.kenn.io/forge/internal/server/archiveapi"
 	"go.kenn.io/forge/internal/server/authapi"
@@ -97,6 +98,9 @@ type (
 )
 
 type ServerOptions struct {
+	Restart                            func()
+	BrowserSessions                    *browserlogin.Store
+	OwnedAddrs                         []string // listener addresses held by this daemon
 	Devboxes                           *devbox.Connections
 	ExecutionWorker                    bool
 	DaemonAccess                       authapi.DaemonAccessOptions
@@ -165,6 +169,9 @@ type Server struct {
 	tokenSources   *tokenauth.SourceSet
 	cfgMu          sync.Mutex
 	configReloadMu sync.Mutex
+
+	providerAccountValidate func(context.Context, *config.Config, string, string, string) (string, error)
+	accountsAPI             *accountsapi.Handler
 	// repoVisibilityMu serializes hidden-from-UI mutations with the orphan
 	// sweep so a visibility write cannot interleave with a concurrent
 	// exact-entry removal and recreate an orphaned preference.
@@ -278,8 +285,11 @@ type Server struct {
 	// (*conn).serve finishes before tests tear down dependencies.
 	connWG sync.WaitGroup
 
-	// streamCtx ends markdown media streams when shutdown starts; a video
-	// can play for far longer than any shutdown deadline.
+	// streamCtx ends when shutdown starts. It ends work that must not hold
+	// shutdown: markdown media streams, which can play far longer than any
+	// shutdown deadline; the reads that ServeHTTP binds to it; the hub's
+	// launch-spec refresh; and shared credential and Kata probes that no
+	// single request may cancel.
 	streamCtx    context.Context
 	streamCancel context.CancelFunc
 
@@ -505,6 +515,10 @@ func newServer(
 
 	bgBaseCtx, bgCancel := context.WithCancel(context.Background())
 	streamCtx, streamCancel := context.WithCancel(context.Background())
+	// Every request now registers on streamCtx. Make its channel here: a
+	// context creates it on first use, and a channel first made inside a
+	// synctest bubble cannot be used outside that bubble.
+	_ = streamCtx.Done()
 	bgDeadline := &streamapi.ShutdownDeadline{}
 	hostOpts := streamapi.ResolveHostCheckOptions(
 		cfg,
@@ -582,7 +596,10 @@ func newServer(
 		contextSources = cfg.ExternalContext
 	}
 	s.externalContext = externalcontext.New(contextSources)
-	s.browserSessions = browserlogin.NewSessionStore(func() time.Time { return s.now() })
+	s.browserSessions = options.BrowserSessions
+	if s.browserSessions == nil {
+		s.browserSessions = browserlogin.NewSessionStore(func() time.Time { return s.now() })
+	}
 	s.providerWriteGate = options.ProviderWriteGate
 	if s.providerWriteGate == nil {
 		restoreDurableState := false
@@ -848,6 +865,9 @@ func newServer(
 		}
 		s.workspaces.SetRequireProviderCredential(s.providerRouteSpoke || options.ExecutionWorker)
 		s.workspaces.SetTmuxCommand(tmuxCmd)
+		if cfg != nil {
+			s.workspaces.SetRexConfig(cfg.TerminalBackend(), cfg.TerminalRexEndpoint())
+		}
 		s.workspaces.UpdateTmuxStripEnvVars(s.runtimeStripEnvVars)
 		s.workspaces.SetHideTmuxStatus(hideTmuxStatus)
 		s.workspaces.SetTmuxGraphics(terminalGraphics)
@@ -938,6 +958,7 @@ func newServer(
 			ShellCommand:                   cfg.ShellCommand(),
 			OnSessionExit:                  s.streamapi.HandleRuntimeSessionExit,
 			PtyOwnerRuntime:                runtimePtyOwner,
+			RexSessions:                    s.workspaces,
 			KnownPtyOwnerSessionKeys:       s.workspaces.RuntimeSessionKeysForWorkspace,
 			DetachSessionsForServerRestart: options.DetachRuntimeSessionsForRestart,
 		})
@@ -999,6 +1020,7 @@ func newServer(
 			SamePlatformHost:       spokeapi.SamePlatformHost,
 			ConfigRepoPath:         settingsapi.ConfigRepoPath,
 			OnCatalogTokenEnvNames: s.streamapi.UpdateCatalogStripEnvVars,
+			Stop:                   s.streamCtx,
 		})
 		s.workspaceAPI.SetKataTargets(s.kataAPI)
 		// Kata catalogs load lazily per request; feed their token env names
@@ -1044,6 +1066,7 @@ func newServer(
 			},
 			WorkspaceSubjects:             s.workspaceAPI.WorkspaceSubjectSnapshot,
 			ViewerLogins:                  s.authapi.ResolveAuthenticatedViewerLogins,
+			ResolveSearchTeams:            s.repoapi.EnsureSearchTeamsCached,
 			ProviderSource:                pullProviderSource,
 			ProviderWriteGate:             s.providerWriteGate,
 			FleetSelfKey:                  s.fleetAPI.SelfKey,
@@ -1066,6 +1089,7 @@ func newServer(
 			Config:                            streamapi.IssueConfigSnapshot(cfg),
 			WorkspaceSubjects:                 s.workspaceAPI.WorkspaceSubjectSnapshot,
 			ViewerLogins:                      s.authapi.ResolveAuthenticatedViewerLogins,
+			ResolveSearchTeams:                s.repoapi.EnsureSearchTeamsCached,
 			ProviderSource:                    issueProviderSource,
 			FilterRepos:                       s.filterTrackedRepos,
 			RepoOperations:                    s.operationapi.RepoOperations,
@@ -1137,6 +1161,7 @@ func newServer(
 		}
 	}
 	recoveryCtx, cancelRecovery := context.WithTimeout(s.workspaceLifecycleCtx, 30*time.Second)
+	s.repoapi.PruneUnconfiguredGitHubTeamCache(recoveryCtx)
 	if err := s.workspaceAPI.RestoreRuntimeSessions(recoveryCtx); err != nil {
 		slog.Warn("restore runtime tmux sessions", "err", err)
 	}
@@ -1304,6 +1329,8 @@ func (s *Server) bootstrapScript() string {
 // ProviderHostRestartRequired reports whether cfg changed a setting that wires
 // the provider host at startup.
 func (s *Server) ProviderHostRestartRequired(cfg *config.Config, platformName, host string) bool {
+	s.cfgMu.Lock()
+	defer s.cfgMu.Unlock()
 	return s.bootCfgSnapshot.ProviderHostRestartRequired(cfg, platformName, host)
 }
 
@@ -1370,6 +1397,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			slog.Debug("http request completed", args...)
 		}
 	}()
+	// Reads are safe to repeat, so they end when shutdown starts:
+	// http.Server.Shutdown waits for every active handler, and a slow
+	// provider read would otherwise hold the restart for seconds. Upgrade
+	// requests are left alone: once hijacked they no longer hold the drain,
+	// and their handlers decide what a shutdown means for their session.
+	if (r.Method == http.MethodGet || r.Method == http.MethodHead) && r.Header.Get("Upgrade") == "" {
+		ctx, release := httpapi.StreamContext(r.Context(), s.streamCtx)
+		defer release()
+		r = r.WithContext(ctx)
+		w = &stoppingResponseWriter{ResponseWriter: w, stop: s.streamCtx}
+	}
 	hostOpts := *s.hostOpts.Load()
 	admission := s.daemonRequests.Admit(
 		w, r, hostOpts, s.authapi.IsGatedAPIRequest(r),
@@ -1507,6 +1545,7 @@ func (s *Server) Serve(ln net.Listener) error {
 		IdleTimeout: 60 * time.Second,
 		ConnState:   s.streamapi.TrackHTTPConn,
 	}
+	hostapi.CloseUnusedConnsOnShutdown(srv)
 
 	s.bgMu.Lock()
 	if s.shuttingDown {

@@ -370,6 +370,32 @@ describe("PullDetail provider workflow actions", () => {
     wrapper.remove();
   });
 
+  it("keeps a requested-changes draft on refresh and clears it for a replacement repository", async () => {
+    const { state, wrapper } = await renderWorkflowDetail();
+    state.detail.repo.capabilities.supported_review_actions = ["request_changes"];
+    state.detail.merge_request.CIStatus = "pending";
+    await tick();
+
+    const options = page.getByRole("button", { name: "Review options" });
+    const requestChanges = page.getByRole("menuitem", { name: "Request changes" });
+    const draft = page.getByRole("textbox", { name: "Requested changes" });
+    await options.click();
+    await requestChanges.click();
+    await draft.fill("Please add a test.");
+
+    state.detail = { ...state.detail, merge_request: { ...state.detail.merge_request, CIStatus: "success" } };
+    await tick();
+    await expect.element(draft).toHaveValue("Please add a test.");
+
+    state.detail = { ...state.detail, repo: { ...state.detail.repo, platform_repo_id: 1002 } };
+    await tick();
+    await expect.element(draft).not.toBeInTheDocument();
+    await options.click();
+    await requestChanges.click();
+    await expect.element(draft).toHaveValue("");
+    wrapper.remove();
+  });
+
   it("keeps review menus usable across compact and phone layouts", async () => {
     const { state, detailProps, wrapper } = await renderWorkflowDetail();
     state.detail.repo.capabilities.supported_review_actions = ["comment", "request_changes"];

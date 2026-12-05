@@ -37,7 +37,7 @@ func (m *Manager) FetchBitbucketMergeRequestHead(
 	}
 	if host != platform.DefaultBitbucketHost {
 		ref := "refs/pull-requests/" + strconv.Itoa(number) + "/from"
-		_, err = withCloneWorktreeLock(ctx, dir, func() ([]byte, error) {
+		_, err = withFetchLock(ctx, dir, func(ctx context.Context) ([]byte, error) {
 			return m.RunGitForRepo(ctx, "bitbucket", host, owner, name, dir, "fetch", "--no-tags", "--recurse-submodules=no", "origin", "+"+ref+":"+destination)
 		})
 		if err == nil && verify() == nil {
@@ -56,11 +56,11 @@ func (m *Manager) FetchBitbucketMergeRequestHead(
 	}
 	args := []string{"fetch", "--no-tags", "--recurse-submodules=no"}
 	if sourceURL == "" {
-		_, err = withCloneWorktreeLock(ctx, dir, func() ([]byte, error) {
+		_, err = withFetchLock(ctx, dir, func(ctx context.Context) ([]byte, error) {
 			return m.RunGitForRepo(ctx, "bitbucket", host, owner, name, dir, append(args, "origin", "+"+ref+":"+destination)...)
 		})
 	} else {
-		_, err = withCloneWorktreeLock(ctx, dir, func() ([]byte, error) {
+		_, err = withFetchLock(ctx, dir, func(ctx context.Context) ([]byte, error) {
 			return m.RunGitForRemote(ctx, "bitbucket", host, sourceURL, dir, append(args, sourceURL, "+"+ref+":"+destination)...)
 		})
 	}

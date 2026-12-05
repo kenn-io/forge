@@ -89,7 +89,7 @@ func insertPushedHeadWorkspace(
 		AssociatedPRNumber: associatedPRNumber,
 		GitHeadRef:         "feature/remote-head",
 		WorkspaceBranch:    "feature/remote-head",
-		WorktreePath:       "/tmp/worktree",
+		WorktreePath:       t.TempDir(),
 		TmuxSession:        "kenn-forge-" + id,
 		Status:             "ready",
 	}))
@@ -157,7 +157,6 @@ func TestPushedHeadObserverSkipsWorkspaceForInactiveRepository(t *testing.T) {
 
 	result, err := observer.RunOnce(t.Context())
 	require.NoError(err)
-	require.Empty(result.Associations)
 	require.Empty(result.HeadChanges)
 	require.Zero(reader.branchCalls)
 }
@@ -184,7 +183,6 @@ func TestPushedHeadObserverFirstObservationSkipsWhenProviderHeadMatches(t *testi
 
 	result, err := observer.RunOnce(t.Context())
 	require.NoError(err)
-	assert.Empty(result.Associations)
 	assert.Empty(result.HeadChanges)
 	assert.Equal(1, reader.trackingCalls)
 }
@@ -519,40 +517,58 @@ func TestPushedHeadObserverDetectsSubsequentTrackingRefMove(t *testing.T) {
 	assert.Equal("2222222", second.HeadChanges[0].NewSHA)
 }
 
-func TestPushedHeadObserverAssociatesIssueWorkspaceAndObservesHead(t *testing.T) {
-	assert := assert.New(t)
-	require := require.New(t)
-	d := openTestDB(t)
-	repoID := seedRepo(t, d, "github.com", "acme", "widget")
-	seedIssue(t, d, repoID, 7, "Track pushed branch")
-	seedMRWithHeadRepo(
-		t, d, repoID, 42,
-		"feature/remote-head", "https://github.com/acme/widget.git",
-	)
-	worktreePath := setupMonitorRepo(t)
-	runWorkspaceTestGit(t, worktreePath, "checkout", "-b", "feature/remote-head")
-	runWorkspaceTestGit(t, worktreePath, "push", "-u", "origin", "feature/remote-head")
-	runWorkspaceTestGit(t, worktreePath, "remote", "set-url", "origin", "git@github.com:acme/widget.git")
-	insertMonitorWorkspace(t, d, worktreePath, nil)
-
-	observer := NewPushedHeadObserver(d, newWorkspaceTestManager(t, d, t.TempDir()))
-	observer.setNowForTest(func() time.Time {
-		return time.Date(2026, 5, 20, 14, 15, 0, 0, time.UTC)
-	})
-	result, err := observer.RunOnce(t.Context())
-	require.NoError(err)
-	require.Len(result.Associations, 1)
-	assert.Equal("ws-issue", result.Associations[0].WorkspaceID)
-	assert.Equal(7, result.Associations[0].IssueNumber)
-	assert.Equal(42, result.Associations[0].PRNumber)
-	assert.Equal("acme/widget", result.Associations[0].RepoPath)
-	assert.Empty(result.HeadChanges)
-
-	ws, err := d.GetWorkspace(t.Context(), "ws-issue")
-	require.NoError(err)
-	require.NotNil(ws)
-	require.NotNil(ws.AssociatedPRNumber)
-	assert.Equal(42, *ws.AssociatedPRNumber)
+func TestWaitingWorkspacePRDiscoveryUsesMonitor(t *testing.T) {
+	for _, itemType := range []string{db.WorkspaceItemTypeIssue, db.WorkspaceItemTypeAdHoc} {
+		t.Run(itemType, func(t *testing.T) {
+			require := require.New(t)
+			assert := assert.New(t)
+			d := openTestDB(t)
+			seedRepo(t, d, "github.com", "acme", "widget")
+			worktreePath := setupMonitorRepo(t)
+			runWorkspaceTestGit(t, worktreePath, "checkout", "-b", "feature/remote-head")
+			runWorkspaceTestGit(t, worktreePath, "push", "-u", "origin", "feature/remote-head")
+			runWorkspaceTestGit(t, worktreePath, "remote", "set-url", "origin", "git@github.com:acme/widget.git")
+			ws := &db.Workspace{ID: "ws-waiting", Platform: "github", PlatformHost: "github.com", RepoOwner: "acme", RepoName: "widget", ItemType: itemType, ItemNumber: 7, WorktreePath: worktreePath, Status: "ready"}
+			if itemType == db.WorkspaceItemTypeAdHoc {
+				ws.ItemNumber = 0
+				ws.ItemKey = db.AdHocWorkspaceItemKey("feature/remote-head")
+			}
+			require.NoError(d.InsertWorkspace(t.Context(), ws))
+			source := &staticPullCandidateSource{}
+			options := PRMonitorOptions{PullCandidates: source}
+			monitor := NewPRMonitor(d, options)
+			observer := NewPushedHeadObserver(d, newWorkspaceTestManager(t, d, t.TempDir()), options)
+			for range 10 {
+				for range 12 {
+					_, err := observer.RunOnce(t.Context())
+					require.NoError(err)
+				}
+				updates, err := monitor.RunOnce(t.Context())
+				require.NoError(err)
+				assert.Empty(updates)
+			}
+			assert.Equal(10, source.calls)
+			source.candidates = []db.MergeRequest{{Number: 42, HeadBranch: "feature/remote-head", HeadRepoCloneURL: "https://github.com/acme/widget.git"}}
+			_, err := observer.RunOnce(t.Context())
+			require.NoError(err)
+			waiting, err := d.GetWorkspace(t.Context(), ws.ID)
+			require.NoError(err)
+			assert.Nil(waiting.AssociatedPRNumber)
+			updates, err := monitor.RunOnce(t.Context())
+			require.NoError(err)
+			require.Len(updates, 1)
+			assert.Equal(ws.ID, updates[0].WorkspaceID)
+			assert.Equal(42, updates[0].PRNumber)
+			waiting, err = d.GetWorkspace(t.Context(), ws.ID)
+			require.NoError(err)
+			require.NotNil(waiting.AssociatedPRNumber)
+			assert.Equal(42, *waiting.AssociatedPRNumber)
+			_, err = observer.RunOnce(t.Context())
+			require.NoError(err)
+			assert.Equal(11, source.calls)
+			assert.Equal(1, source.getCalls)
+		})
+	}
 }
 
 func TestPushedHeadObserverRunOnceHealsAssociatedKataWorkspace(t *testing.T) {
@@ -600,7 +616,6 @@ func TestPushedHeadObserverRunOnceHealsAssociatedKataWorkspace(t *testing.T) {
 	observer := NewPushedHeadObserver(d, newWorkspaceTestManager(t, d, t.TempDir()))
 	result, err := observer.RunOnce(ctx)
 	require.NoError(err)
-	assert.Empty(result.Associations)
 	assert.Empty(result.HeadChanges)
 
 	after, err := gitUpstreamState(ctx, worktreePath, "feature/kata-task")
@@ -725,6 +740,7 @@ func TestPushedHeadObserverUpstreamHeal(t *testing.T) {
 				t, d, repoID, 42, "feature/remote-head", "2222222",
 				tc.headRepoCloneURL,
 			)
+			worktreePath := t.TempDir()
 			require.NoError(d.InsertWorkspace(t.Context(), &db.Workspace{
 				ID:              "ws-pr",
 				Platform:        "github",
@@ -736,7 +752,7 @@ func TestPushedHeadObserverUpstreamHeal(t *testing.T) {
 				GitHeadRef:      "feature/remote-head",
 				MRHeadRepo:      tc.mrHeadRepo,
 				WorkspaceBranch: tc.branch,
-				WorktreePath:    "/tmp/worktree",
+				WorktreePath:    worktreePath,
 				TmuxSession:     "kenn-forge-ws-pr",
 				Status:          "ready",
 			}))
@@ -763,7 +779,7 @@ func TestPushedHeadObserverUpstreamHeal(t *testing.T) {
 			require.Len(reader.setUpstreamCalls, 1,
 				"missing upstream must be configured")
 			call := reader.setUpstreamCalls[0]
-			assert.Equal("/tmp/worktree", call.dir)
+			assert.Equal(worktreePath, call.dir)
 			assert.Equal(tc.branch, call.branch)
 			assert.Equal("origin", call.remote)
 			assert.Equal("refs/heads/feature/remote-head", call.mergeRef)
@@ -1017,7 +1033,7 @@ func TestPushedHeadObserverLeavesAnExternalWorktreeUnchanged(t *testing.T) {
 	require.NoError(d.InsertWorkspace(t.Context(), &db.Workspace{
 		ID: "ws-external", Platform: "github", PlatformHost: "github.com", RepoOwner: "acme", RepoName: "widget",
 		ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: 42, GitHeadRef: "feature/remote-head",
-		WorkspaceBranch: "feature/remote-head", WorktreePath: "/tmp/worktree", Status: "ready", ExternalWorktree: true,
+		WorkspaceBranch: "feature/remote-head", WorktreePath: t.TempDir(), Status: "ready", ExternalWorktree: true,
 	}))
 	reader := &fakeRemoteHeadReader{
 		branch: "feature/remote-head", refs: map[string]string{"refs/pull/42/head": "1111111"},

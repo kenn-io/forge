@@ -1,6 +1,7 @@
 package gitlab
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -126,10 +127,7 @@ func NewClient(host string, source platform.CredentialSource, options ...ClientO
 	}
 	baseTransport := opts.transport
 	if opts.rateTracker != nil {
-		baseTransport = &rateTrackingTransport{
-			base:        baseTransport,
-			rateTracker: opts.rateTracker,
-		}
+		baseTransport = TrackRates(baseTransport, opts.rateTracker)
 	}
 	authRT := platform.AuthTransport{
 		Source:              source,
@@ -157,6 +155,13 @@ func NewClient(host string, source platform.CredentialSource, options ...ClientO
 		projectCloneURLs:  make(map[int64]string),
 		optionalContext:   opts.optionalContext,
 	}, nil
+}
+
+// TrackRates reports each response's rate-limit headers to rateTracker. Callers
+// whose transport withholds responses wrap its base with this instead of using
+// WithRateTracker.
+func TrackRates(base http.RoundTripper, rateTracker platform.RateObserver) http.RoundTripper {
+	return &rateTrackingTransport{base: base, rateTracker: rateTracker}
 }
 
 type rateTrackingTransport struct {
@@ -303,7 +308,7 @@ func (c *Client) GetRepository(ctx context.Context, ref platform.RepoRef) (platf
 	}
 	project, _, err := c.api.Projects.GetProject(pid, nil, gitlab.WithContext(ctx))
 	if err != nil {
-		return platform.Repository{}, mapGitLabError("get_repository", err)
+		return platform.Repository{}, c.mapGitLabError("get_repository", err)
 	}
 	return NormalizeProject(c.host, project)
 }
@@ -757,12 +762,7 @@ func (c *Client) previewGroup(
 	for {
 		projects, resp, err := c.api.Groups.ListGroupProjects(namespace, opt, gitlab.WithContext(ctx))
 		if err != nil {
-			if len(result.Repositories) > 0 {
-				result.Truncated = true
-				result.PartialErrors = append(result.PartialErrors, partialError(namespace, opt.Page, err))
-				return result, nil
-			}
-			return result, err
+			return previewPageError(result, namespace, opt.Page, err)
 		}
 		result = appendPreviewProjects(result, c.host, namespace, projects, includeArchived)
 		if result.ReturnedCount >= result.Limit {
@@ -794,12 +794,7 @@ func (c *Client) previewUser(
 	for {
 		projects, resp, err := c.api.Projects.ListUserProjects(namespace, opt, gitlab.WithContext(ctx))
 		if err != nil {
-			if len(result.Repositories) > 0 {
-				result.Truncated = true
-				result.PartialErrors = append(result.PartialErrors, partialError(namespace, opt.Page, err))
-				return result, nil
-			}
-			return result, err
+			return previewPageError(result, namespace, opt.Page, err)
 		}
 		result = appendPreviewProjects(result, c.host, namespace, projects, includeArchived)
 		if result.ReturnedCount >= result.Limit {
@@ -812,6 +807,16 @@ func (c *Client) previewUser(
 		opt.Page = resp.NextPage
 		opt.PerPage = pageSizeForRemaining(result.Limit - result.ReturnedCount)
 	}
+}
+
+// previewPageError keeps earlier pages as a partial result, except on background rate limits.
+func previewPageError(result PreviewResult, namespace string, page int64, err error) (PreviewResult, error) {
+	if len(result.Repositories) == 0 || errors.Is(err, platform.ErrRateLimited) {
+		return result, err
+	}
+	result.Truncated = true
+	result.PartialErrors = append(result.PartialErrors, partialError(namespace, page, err))
+	return result, nil
 }
 
 func appendPreviewProjects(
@@ -967,8 +972,15 @@ func mapGitLabErrorForHost(platformHost, capability string, err error) error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
+	if limited, ok := errors.AsType[*platform.Error](err); ok && limited.Code == platform.ErrCodeRateLimited {
+		withCapability := *limited
+		withCapability.Capability = cmp.Or(limited.Capability, capability)
+		return &withCapability
+	}
 	code := platform.ErrCodeProviderContract
-	if errors.Is(err, gitlab.ErrNotFound) {
+	if isTemporaryFailure(err) {
+		code = platform.ErrCodeTransient
+	} else if errors.Is(err, gitlab.ErrNotFound) {
 		code = platform.ErrCodeNotFound
 	} else if gitlabErr, ok := errors.AsType[*gitlab.ErrorResponse](err); ok {
 		switch {
@@ -989,6 +1001,10 @@ func mapGitLabErrorForHost(platformHost, capability string, err error) error {
 		Capability:   capability,
 		Err:          err,
 	}
+}
+
+func isTemporaryFailure(err error) bool {
+	return gitlab.StatusCode(err) >= http.StatusInternalServerError || platform.Unreachable(err)
 }
 
 func mapSourceProjectLookupError(err error) error {
@@ -1047,7 +1063,7 @@ func partialError(namespace string, page int64, err error) PartialError {
 	code := "upstream_error"
 	if platformErr, ok := errors.AsType[*platform.Error](mapGitLabError("preview_page", err)); ok {
 		code = string(platformErr.Code)
-		if code == string(platform.ErrCodeProviderContract) {
+		if code == string(platform.ErrCodeProviderContract) || code == string(platform.ErrCodeTransient) {
 			code = "upstream_error"
 		}
 	}

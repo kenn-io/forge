@@ -331,6 +331,25 @@ components:
         force:
           type: boolean
       type: object
+    Account:
+      additionalProperties: false
+      properties:
+        credential:
+          type: boolean
+        host:
+          type: string
+        kind:
+          type: string
+        ready:
+          type: boolean
+        reason:
+          type: string
+      required:
+        - kind
+        - host
+        - ready
+        - credential
+      type: object
     ActionStatusBody:
       additionalProperties: false
       properties:
@@ -382,6 +401,7 @@ components:
           type: integer
         default_branch_retention_days:
           format: int64
+          readOnly: true
           type: integer
         event_types:
           items:
@@ -1972,6 +1992,56 @@ components:
         - registry
         - host_id
       type: object
+    ConnectInputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - /api/v1/schemas/ConnectInputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        host:
+          type: string
+        kind:
+          type: string
+        token:
+          type: string
+      required:
+        - kind
+        - host
+        - token
+      type: object
+    ConnectOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - /api/v1/schemas/ConnectOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        host:
+          type: string
+        kind:
+          type: string
+        login:
+          type: string
+        ready:
+          type: boolean
+        reason:
+          type: string
+        restartRequired:
+          type: boolean
+      required:
+        - kind
+        - host
+        - login
+        - ready
+        - restartRequired
+      type: object
     Connection:
       additionalProperties: false
       properties:
@@ -2433,12 +2503,15 @@ components:
           type: boolean
         git:
           type: boolean
+        rex:
+          type: boolean
         tmux:
           type: boolean
       required:
         - git
         - gh
         - tmux
+        - rex
       type: object
     Detail:
       additionalProperties: false
@@ -2456,6 +2529,90 @@ components:
         - initial_timeline_entry_limit
         - collapse_single_line_breaks
         - render_commit_messages_as_markdown
+      type: object
+    DeviceExchangeInputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - /api/v1/schemas/DeviceExchangeInputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        device_code:
+          type: string
+        expires_in:
+          format: int64
+          type: integer
+        interval:
+          format: int64
+          type: integer
+      required:
+        - device_code
+        - interval
+        - expires_in
+      type: object
+    DeviceExchangeOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - /api/v1/schemas/DeviceExchangeOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        host:
+          type: string
+        kind:
+          type: string
+        login:
+          type: string
+        ready:
+          type: boolean
+        reason:
+          type: string
+        restartRequired:
+          type: boolean
+        state:
+          type: string
+      required:
+        - state
+        - kind
+        - host
+        - login
+        - ready
+        - restartRequired
+      type: object
+    DeviceStartOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - /api/v1/schemas/DeviceStartOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        device_code:
+          type: string
+        expires_in:
+          format: int64
+          type: integer
+        interval:
+          format: int64
+          type: integer
+        user_code:
+          type: string
+        verification_uri:
+          type: string
+      required:
+        - user_code
+        - verification_uri
+        - device_code
+        - interval
+        - expires_in
       type: object
     DiffDescriptor:
       additionalProperties: false
@@ -3418,10 +3575,14 @@ components:
           type: boolean
         resourceMetrics:
           type: boolean
+        rexVersion:
+          type: string
         setupHook:
           type: boolean
         teardownHook:
           type: boolean
+        terminalBackend:
+          type: string
         tmuxVersion:
           type: string
       required:
@@ -4122,6 +4283,61 @@ components:
           type: string
       required:
         - state
+      type: object
+    GithubTeam:
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+        slug:
+          type: string
+      required:
+        - slug
+        - name
+      type: object
+    GithubTeamMember:
+      additionalProperties: false
+      properties:
+        login:
+          type: string
+        platform_host:
+          type: string
+      required:
+        - platform_host
+        - login
+      type: object
+    GithubTeamMembersResponse:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - /api/v1/schemas/GithubTeamMembersResponse.json
+          format: uri
+          readOnly: true
+          type: string
+        error:
+          type: string
+        incomplete:
+          type: boolean
+        members:
+          items:
+            $ref: "#/components/schemas/GithubTeamMember"
+          type: array
+      required:
+        - members
+      type: object
+    GithubTeamRepo:
+      additionalProperties: false
+      properties:
+        platform_repo_id:
+          format: int64
+          type: integer
+        repo_path:
+          type: string
+      required:
+        - platform_repo_id
+        - repo_path
       type: object
     Hit:
       additionalProperties: false
@@ -5453,6 +5669,26 @@ components:
           type: array
       required:
         - launch_targets
+      type: object
+    ListOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - /api/v1/schemas/ListOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        accounts:
+          items:
+            $ref: "#/components/schemas/Account"
+          type: array
+        githubSignIn:
+          type: boolean
+      required:
+        - accounts
+        - githubSignIn
       type: object
     ListProjectBranchesOutputBody:
       additionalProperties: false
@@ -6861,10 +7097,27 @@ components:
     NotificationsSettingsResponse:
       additionalProperties: false
       properties:
-        enabled:
+        mode:
+          enum:
+            - "on"
+            - slower
+            - "off"
+          type: string
+        restart_required:
           type: boolean
       required:
-        - enabled
+        - mode
+        - restart_required
+      type: object
+    NotificationsSettingsUpdate:
+      additionalProperties: false
+      properties:
+        mode:
+          enum:
+            - "on"
+            - slower
+            - "off"
+          type: string
       type: object
     OperationAvailability:
       additionalProperties: false
@@ -7049,6 +7302,7 @@ components:
             - hubUnavailable
             - internalError
             - issueNotFound
+            - missingCredential
             - mutationOutcomeUnknown
             - notFound
             - payloadTooLarge
@@ -7058,6 +7312,7 @@ components:
             - rateLimited
             - repoNotFound
             - resyncRequired
+            - rexUnavailable
             - serviceUnavailable
             - settingsUnavailable
             - spokePreparationInProgress
@@ -7468,6 +7723,8 @@ components:
           $ref: "#/components/schemas/Detail"
         issues:
           $ref: "#/components/schemas/Issues"
+        notifications:
+          $ref: "#/components/schemas/NotificationsSettingsUpdate"
         pull_requests:
           $ref: "#/components/schemas/PullRequests"
         sync:
@@ -9820,6 +10077,36 @@ components:
         - accounts
         - candidate_error
       type: object
+    RexStatus:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - /api/v1/schemas/RexStatus.json
+          format: uri
+          readOnly: true
+          type: string
+        api_revision:
+          format: int64
+          type: integer
+        detail:
+          type: string
+        endpoint:
+          type: string
+        state:
+          enum:
+            - ready
+            - not_installed
+            - not_running
+            - unsupported_version
+            - unreachable
+          type: string
+        version:
+          type: string
+      required:
+        - state
+      type: object
     RoborevConfiguredRepositoriesResponse:
       additionalProperties: false
       properties:
@@ -9928,6 +10215,12 @@ components:
           type: string
         requires_local_host:
           type: boolean
+        rex_block_id:
+          type: string
+        rex_endpoint:
+          type: string
+        rex_session_id:
+          type: string
         session_key:
           type: string
         target_key:
@@ -9942,7 +10235,6 @@ components:
         - kind
         - session_key
         - target_key
-        - tmux_session
         - command
         - requires_local_host
       type: object
@@ -10282,7 +10574,7 @@ components:
         terminal:
           $ref: "#/components/schemas/Terminal"
         workspaces:
-          $ref: "#/components/schemas/Workspaces"
+          $ref: "#/components/schemas/WorkspaceSettingsResponse"
       required:
         - airplane_mode
         - repos
@@ -11193,17 +11485,39 @@ components:
           maximum: 15000
           minimum: 50
           type: integer
+        interval:
+          type: string
+        restart_required:
+          type: boolean
       required:
+        - interval
+        - restart_required
         - budget_per_hour
       type: object
     SyncSettingsUpdate:
       additionalProperties: false
       properties:
+        branch_retention_days:
+          enum:
+            - 30
+            - 90
+            - 180
+            - 365
+          format: int64
+          type: integer
         budget_per_hour:
           format: int64
           maximum: 15000
           minimum: 50
           type: integer
+        interval:
+          enum:
+            - 1m
+            - 5m
+            - 15m
+            - 30m
+            - 1h
+          type: string
       type: object
     SyncStatus:
       additionalProperties: false
@@ -11289,6 +11603,11 @@ components:
     Terminal:
       additionalProperties: false
       properties:
+        backend:
+          enum:
+            - tmux
+            - rex
+          type: string
         cursor_blink:
           type: boolean
         font_family:
@@ -11313,6 +11632,8 @@ components:
           maximum: 100
           minimum: 0
           type: integer
+        rex_endpoint:
+          type: string
         scrollback:
           format: int64
           type: integer
@@ -11710,6 +12031,8 @@ components:
           $ref: "#/components/schemas/McpSettingsUpdate"
         modes:
           $ref: "#/components/schemas/ModeVisibility"
+        notifications:
+          $ref: "#/components/schemas/NotificationsSettingsUpdate"
         pull_requests:
           $ref: "#/components/schemas/PullRequests"
         quick_actions:
@@ -13454,7 +13777,13 @@ components:
           type: string
         repo_owner:
           type: string
+        rex_session_id:
+          type: string
+        rex_session_label:
+          type: string
         status:
+          type: string
+        terminal_backend:
           type: string
         tmux_activity_source:
           type: string
@@ -13514,9 +13843,11 @@ components:
         - launch_targets
         - sessions
       type: object
-    WorkspaceSettingsUpdate:
+    WorkspaceSettingsResponse:
       additionalProperties: false
       properties:
+        adopt_external_agents:
+          type: boolean
         auto_assign_on_create:
           type: boolean
         default_execution_target:
@@ -13533,6 +13864,57 @@ components:
             - left
             - top
             - tab
+          type: string
+        idle_runtime_stop_hours:
+          format: int64
+          type: integer
+        issue_branch_style:
+          enum:
+            - slug
+            - bare
+          type: string
+        show_agent_status_in_lists:
+          type: boolean
+      required:
+        - issue_branch_style
+        - show_agent_status_in_lists
+        - auto_assign_on_create
+        - default_sidebar_view
+        - detail_session_placement
+        - idle_runtime_stop_hours
+        - adopt_external_agents
+      type: object
+    WorkspaceSettingsUpdate:
+      additionalProperties: false
+      properties:
+        adopt_external_agents:
+          type: boolean
+        auto_assign_on_create:
+          type: boolean
+        default_execution_target:
+          type: string
+        default_sidebar_view:
+          enum:
+            - diff
+            - item
+          type: string
+        detail_session_placement:
+          enum:
+            - bottom
+            - right
+            - left
+            - top
+            - tab
+          type: string
+        idle_runtime_stop_hours:
+          format: int64
+          maximum: 720
+          minimum: 0
+          type: integer
+        issue_branch_style:
+          enum:
+            - slug
+            - bare
           type: string
         show_agent_status_in_lists:
           type: boolean
@@ -13776,34 +14158,6 @@ components:
       required:
         - active_tab
       type: object
-    Workspaces:
-      additionalProperties: false
-      properties:
-        auto_assign_on_create:
-          type: boolean
-        default_execution_target:
-          type: string
-        default_sidebar_view:
-          enum:
-            - diff
-            - item
-          type: string
-        detail_session_placement:
-          enum:
-            - bottom
-            - right
-            - left
-            - top
-            - tab
-          type: string
-        show_agent_status_in_lists:
-          type: boolean
-      required:
-        - show_agent_status_in_lists
-        - auto_assign_on_create
-        - default_sidebar_view
-        - detail_session_placement
-      type: object
     WorktreeFromMergeRequestResponse:
       additionalProperties: false
       properties:
@@ -14007,6 +14361,93 @@ info:
   version: 0.1.0
 openapi: 3.1.0
 paths:
+  /accounts:
+    get:
+      operationId: list-accounts
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      summary: List provider accounts
+      tags:
+        - Accounts
+    post:
+      operationId: connect-account
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConnectInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConnectOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      summary: Connect a provider account
+      tags:
+        - Accounts
+  /accounts/github/device:
+    post:
+      operationId: start-github-device
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeviceStartOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      summary: Start GitHub sign in
+      tags:
+        - Accounts
+  /accounts/github/device/token:
+    post:
+      operationId: exchange-github-device
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DeviceExchangeInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeviceExchangeOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      summary: Exchange GitHub device code
+      tags:
+        - Accounts
   /actions/{provider}/{owner}/{name}/runs:
     get:
       operationId: list-workflow-runs
@@ -14348,12 +14789,12 @@ paths:
           schema:
             description: Keep only activity for open pull requests in a merge queue or set to merge after CI. Wins over hide_merge_queued.
             type: boolean
-        - description: "Comma-separated pull request filters, as on the pull request list: draft, not_draft, approved, not_approved, merge_conflicts, no_merge_conflicts, failed_ci, passed_ci, has_workspace, no_workspace, fork, not_fork, roborev_findings, roborev_clean. They decide only which pull request activity shows; issue and repository activity always passes. draft wins over hide_drafts."
+        - description: "Comma-separated pull request filters, as on the pull request list: draft, not_draft, approved, not_approved, merge_conflicts, no_merge_conflicts, failed_ci, passed_ci, has_workspace, no_workspace, fork, not_fork, roborev_findings, roborev_clean. They decide only which pull request activity shows, except has_workspace and no_workspace, which also keep issue activity on issues with or without their own workspace on this server. Repository activity always passes. draft wins over hide_drafts."
           explode: false
           in: query
           name: attributes
           schema:
-            description: "Comma-separated pull request filters, as on the pull request list: draft, not_draft, approved, not_approved, merge_conflicts, no_merge_conflicts, failed_ci, passed_ci, has_workspace, no_workspace, fork, not_fork, roborev_findings, roborev_clean. They decide only which pull request activity shows; issue and repository activity always passes. draft wins over hide_drafts."
+            description: "Comma-separated pull request filters, as on the pull request list: draft, not_draft, approved, not_approved, merge_conflicts, no_merge_conflicts, failed_ci, passed_ci, has_workspace, no_workspace, fork, not_fork, roborev_findings, roborev_clean. They decide only which pull request activity shows, except has_workspace and no_workspace, which also keep issue activity on issues with or without their own workspace on this server. Repository activity always passes. draft wins over hide_drafts."
             type: string
         - explode: false
           in: query
@@ -24209,6 +24650,20 @@ paths:
           schema:
             description: "Drop issues a bot account opened: a -bot login suffix on any provider, [bot] on GitHub, and project or group access token users on GitLab."
             type: boolean
+        - description: Only include issues with their own workspace on this server. With no_workspace, neither filter applies.
+          explode: false
+          in: query
+          name: has_workspace
+          schema:
+            description: Only include issues with their own workspace on this server. With no_workspace, neither filter applies.
+            type: boolean
+        - description: Only include issues without their own workspace on this server. With has_workspace, neither filter applies.
+          explode: false
+          in: query
+          name: no_workspace
+          schema:
+            description: Only include issues without their own workspace on this server. With has_workspace, neither filter applies.
+            type: boolean
       responses:
         "200":
           content:
@@ -26221,6 +26676,13 @@ paths:
           in: query
           name: q
           schema:
+            type: string
+        - description: Only include pull requests whose titles contain this text, ignoring case.
+          explode: false
+          in: query
+          name: title_contains
+          schema:
+            description: Only include pull requests whose titles contain this text, ignoring case.
             type: string
         - description: Rank titles, descriptions, and comments by meaning. Requires q and semantic search on the Forge that syncs providers.
           explode: false
@@ -29681,6 +30143,150 @@ paths:
       summary: Bulk add repositories
       tags:
         - Repositories
+  /repos/github-org-members:
+    get:
+      operationId: list-github-org-members
+      parameters:
+        - description: Optional GitHub host. When omitted, resolves across every configured GitHub host containing the organization.
+          explode: false
+          in: query
+          name: platform_host
+          schema:
+            description: Optional GitHub host. When omitted, resolves across every configured GitHub host containing the organization.
+            type: string
+        - explode: false
+          in: query
+          name: org
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GithubTeamMembersResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      summary: List GitHub organization members
+      tags:
+        - Repositories
+  /repos/github-teams:
+    get:
+      operationId: list-github-teams
+      parameters:
+        - explode: false
+          in: query
+          name: platform_host
+          required: true
+          schema:
+            type: string
+        - explode: false
+          in: query
+          name: org
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: "#/components/schemas/GithubTeam"
+                type: array
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      summary: List GitHub teams
+      tags:
+        - Repositories
+  /repos/github-teams/{slug}/members:
+    get:
+      operationId: list-github-team-members
+      parameters:
+        - description: Optional GitHub host. When omitted, resolves across every configured GitHub host containing the organization.
+          explode: false
+          in: query
+          name: platform_host
+          schema:
+            description: Optional GitHub host. When omitted, resolves across every configured GitHub host containing the organization.
+            type: string
+        - explode: false
+          in: query
+          name: org
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: slug
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GithubTeamMembersResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      summary: List GitHub team members
+      tags:
+        - Repositories
+  /repos/github-teams/{slug}/repositories:
+    get:
+      operationId: list-github-team-repositories
+      parameters:
+        - explode: false
+          in: query
+          name: platform_host
+          required: true
+          schema:
+            type: string
+        - explode: false
+          in: query
+          name: org
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: slug
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: "#/components/schemas/GithubTeamRepo"
+                type: array
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      summary: List configured GitHub team repositories
+      tags:
+        - Repositories
   /repos/preview:
     post:
       operationId: preview-repos
@@ -30128,6 +30734,48 @@ paths:
                 $ref: "#/components/schemas/ProblemError"
           description: Error
       summary: Update repository preset
+      tags:
+        - Settings
+  /settings/restart:
+    post:
+      operationId: restart-server
+      responses:
+        "202":
+          description: Accepted
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      summary: Restart Forge
+      tags:
+        - Settings
+  /settings/terminal/rex:
+    get:
+      operationId: get-terminal-rex-status
+      parameters:
+        - description: Rex socket to check instead of the saved setting, so a new value can be tried before it is saved.
+          explode: false
+          in: query
+          name: endpoint
+          schema:
+            description: Rex socket to check instead of the saved setting, so a new value can be tried before it is saved.
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RexStatus"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      summary: Check Rex terminal server readiness on this host
       tags:
         - Settings
   /snapshot:

@@ -3,13 +3,14 @@
   import { onDestroy, untrack } from "svelte";
   import { setAppRuntime } from "../../app/runtime-context.js";
   import type { GeneratedClient } from "../../api/generated-api.js";
+  import type { RouteMockClient } from "../../testing/test/route-mock-client.js";
   import { createRepoBrowserStore } from "../../stores/repo-browser.svelte.js";
   import type { RepoBrowserRouteRef, RepoBrowserViewMode } from "../../routes.js";
   import { makeTestAppRuntime } from "../../testing/effect-layers.js";
   import RepoBrowserFeature from "./RepoBrowserFeature.svelte";
 
   interface Props {
-    client: GeneratedClient;
+    client: GeneratedClient | RouteMockClient;
     route: {
       page: "repo-browser";
       provider: string;

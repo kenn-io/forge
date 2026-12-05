@@ -227,14 +227,14 @@ func (d *DB) updateCommentMetadataSnapshot(
 		if err != nil || !current {
 			return err
 		}
+		value := `CASE WHEN json_valid(metadata_json) AND json_type(metadata_json,'$.actor_account_type')='text'
+                THEN json_patch(json_object('actor_account_type', json_extract(metadata_json,'$.actor_account_type')), CASE WHEN json_valid(?1) THEN ?1 ELSE '{}' END)
+                ELSE ?1 END`
 		query := fmt.Sprintf(`
-			UPDATE %s
-			SET metadata_json = CASE WHEN json_valid(metadata_json) AND json_type(metadata_json,'$.actor_account_type')='text'
-                THEN json_set(CASE WHEN json_valid(?1) THEN ?1 ELSE '{}' END,'$.actor_account_type',json_extract(metadata_json,'$.actor_account_type'))
-                ELSE ?1 END
-			WHERE %s = ?2 AND event_type = 'issue_comment' AND platform_id = ?3`,
-			eventTable, parentColumn,
-		)
+			UPDATE %s SET metadata_json = %s
+			WHERE %s = ?2 AND event_type = 'issue_comment' AND platform_id = ?3
+			  AND metadata_json IS NOT %s`, eventTable, value, parentColumn, value)
+
 		for _, update := range updates {
 			if _, err := tx.ExecContext(
 				ctx, query, update.MetadataJSON, parentID, update.PlatformID,
@@ -408,4 +408,11 @@ func (d *DB) MarkIssueDetailFetchedSnapshot(
 		UPDATE forge_issues
 		SET detail_fetched_at = datetime('now')
 		WHERE id = ? AND snapshot_revision = ?`, issueID, expectedRevision)
+}
+
+func (d *DB) MarkExistingIssueDetailFetchedSnapshot(ctx context.Context, issueID, expectedRevision int64) (bool, error) {
+	return d.updateApplied(ctx, "mark existing issue detail fetched", `
+		UPDATE forge_issues
+		SET detail_fetched_at = datetime('now')
+		WHERE id = ? AND snapshot_revision = ? AND detail_fetched_at IS NOT NULL`, issueID, expectedRevision)
 }

@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/sve
 import { Effect } from "effect";
 import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { ApiProblemError } from "../../api/effect-errors.js";
 import type { PullRequest, SyncStatus } from "../../api/types.js";
 import { makeAppRuntime, type OwnedAppRuntime } from "../../app/runtime.js";
 import { createSettingsStore } from "../../stores/settings.svelte.js";
@@ -80,6 +81,8 @@ function configuredRepo() {
     name: "forge",
     repo_path: "acme/forge",
     is_glob: false,
+    hidden_from_ui: false,
+    issue_pr_references: false,
     matched_repo_count: 1,
   };
 }
@@ -181,6 +184,10 @@ function realSyncStore(fixture: ReturnType<typeof storeFixture>, initial?: SyncS
   if (initial) sync.setSyncStatus(initial);
   fixture.stores.sync = sync;
   return sync;
+}
+
+function loadFailure(detail: string): ApiProblemError {
+  return new ApiProblemError({ operation: "load pull requests", problem: { code: "internalError", detail } });
 }
 
 describe("OnboardingFlow", () => {
@@ -385,54 +392,89 @@ describe("OnboardingFlow", () => {
     expect(observedWorkspaceRequests).toEqual([]);
   });
 
-  it("verifies a newly authenticated gh session through repository discovery", async () => {
+  it("refreshes tooling and discovers repositories", async () => {
     mocks.tooling.value = {
       git: { available: true, version: "2.50" },
       gh: { available: true, authenticated: false, host: "github.com" },
       glab: { available: false, authenticated: false },
     };
+    const fetch = globalThis.fetch;
+    let refreshes = 0;
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      if (new URL(request.url).pathname === "/api/v1/tooling-status") {
+        refreshes++;
+        return respond(mocks.tooling.value);
+      }
+      return fetch(input, init);
+    });
     renderFlow(storeFixture().stores);
-
-    expect(screen.getByRole("heading", { name: "Connect a code forge" })).toBeTruthy();
-    expect(screen.getByText("gh auth login")).toBeTruthy();
-    expect(mocks.listUserRepositories).not.toHaveBeenCalled();
-
     await fireEvent.click(screen.getByRole("button", { name: "Check again" }));
     await waitFor(() =>
-      expect(screen.getByRole("heading", { name: "Choose the repositories you maintain" })).toBeTruthy(),
+      expect(mocks.listUserRepositories).toHaveBeenCalledExactlyOnceWith({
+        provider: "github",
+        platformHost: "github.com",
+      }),
     );
-    expect(mocks.listUserRepositories).toHaveBeenCalledOnce();
+    expect(refreshes).toBe(1);
+    expect(await screen.findByRole("heading", { name: "Choose the repositories you maintain" })).toBeTruthy();
   });
 
-  it("keeps enterprise GitHub recovery on the detected host", () => {
-    mocks.tooling.value = {
-      git: { available: true, version: "2.50" },
-      gh: { available: true, authenticated: false, host: "ghe.example.com" },
-      glab: { available: false, authenticated: false },
-    };
+  it("opens repository import for the selected provider and host", async () => {
+    const fetch = globalThis.fetch;
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      if (new URL(request.url).pathname === "/api/v1/accounts") {
+        return respond({
+          accounts: [{ kind: "forgejo", host: "code.example.org", ready: true, credential: true }],
+          githubSignIn: false,
+        });
+      }
+      return fetch(input, init);
+    });
     renderFlow(storeFixture().stores);
-
-    expect(screen.getByText("ghe.example.com")).toBeTruthy();
-    expect(screen.getByText("gh auth login --hostname ghe.example.com")).toBeTruthy();
+    await fireEvent.click(await screen.findByRole("button", { name: "Choose repositories" }));
+    const modal = within(screen.getByRole("dialog", { name: "Add repositories" }));
+    expect(modal.getByText("Forgejo")).toBeTruthy();
+    expect((modal.getByLabelText("Host") as HTMLInputElement).value).toBe("code.example.org");
   });
 
-  it("opens repository settings for GitHub and other providers", async () => {
-    mocks.tooling.value = {
-      git: { available: true, version: "2.50" },
-      gh: { available: false, authenticated: false, host: "github.com" },
-      glab: { available: true, authenticated: true, host: "gitlab.example.com", user: "maintainer" },
-    };
-    const callbacks = renderFlow(storeFixture().stores);
-
-    await fireEvent.click(screen.getByRole("button", { name: "Configure GitHub" }));
-    expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith("/settings?section=settings-repositories");
-    mocks.navigate.mockClear();
-
-    await fireEvent.click(screen.getByRole("button", { name: "Configure Forgejo" }));
-
-    expect(callbacks.onDismiss).not.toHaveBeenCalled();
-    expect(callbacks.onComplete).not.toHaveBeenCalled();
-    expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith("/settings?section=settings-repositories");
+  it("links a spoke's readiness step and repository import to its hub", async () => {
+    const fetch = globalThis.fetch;
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      const path = new URL(request.url).pathname;
+      if (path === "/api/v1/settings/local") {
+        return respond({ fleet: { role: "spoke", hub: { node_id: "hub-node", base_url: "https://hub.example" } } });
+      }
+      if (path === "/api/v1/accounts") {
+        return respond({
+          accounts: [{ kind: "forgejo", host: "code.example.org", ready: true, credential: true }],
+          githubSignIn: false,
+        });
+      }
+      if (path.endsWith("/repos/preview")) {
+        return respond(
+          {
+            code: "missingCredential",
+            status: 400,
+            title: "missingCredential",
+            detail: "No credential",
+            type: "about:blank",
+            details: { provider: "forgejo", platformHost: "code.example.org" },
+          },
+          400,
+        );
+      }
+      return fetch(input, init);
+    });
+    renderFlow(storeFixture().stores);
+    expect(await screen.findByRole("link", { name: "Connect on hub" })).toBeTruthy();
+    await fireEvent.click(await screen.findByRole("button", { name: "Choose repositories" }));
+    const modal = within(screen.getByRole("dialog", { name: "Add repositories" }));
+    await fireEvent.input(modal.getByLabelText("Repository pattern"), { target: { value: "example/*" } });
+    await fireEvent.click(modal.getByRole("button", { name: "Preview" }));
+    expect(await modal.findByRole("link", { name: "Connect on hub" })).toBeTruthy();
   });
 
   it("discovers repositories with a verified token when gh is missing", async () => {
@@ -537,7 +579,7 @@ describe("OnboardingFlow", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Continue with PR #42" })).toBeTruthy(), {
       timeout: 5000,
     });
-    load.mockImplementationOnce(() => Effect.promise(() => pending.promise));
+    load.mockImplementationOnce(() => Effect.promise(() => pending.promise).pipe(Effect.as([])));
     sync.setSyncStatus({ running: true, last_run_at: "2026-08-02T12:01:00Z" });
     sync.setSyncStatus({ running: false, last_run_at: "2026-08-02T12:02:00Z" });
     await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
@@ -546,7 +588,7 @@ describe("OnboardingFlow", () => {
     pending.resolve();
     await waitFor(() => expect(screen.getByText("Deferred repository pull")).toBeTruthy());
     expect(screen.getByRole("button", { name: "Continue with PR #42" })).toBeTruthy();
-    load.mockImplementationOnce(() => Effect.fail(new Error("load failed")));
+    load.mockImplementationOnce(() => Effect.fail(loadFailure("load failed")));
     sync.setSyncStatus({ running: false, last_run_at: "2026-08-02T12:02:00.500Z" });
     await waitFor(() => expect(load).toHaveBeenCalledTimes(3));
     expect(screen.getByText("Deferred repository pull")).toBeTruthy();
@@ -563,7 +605,7 @@ describe("OnboardingFlow", () => {
     sync.setSyncStatus({ running: false, last_run_at: "2026-08-02T12:01:00Z" });
     vi.spyOn(sync, "triggerOnboardingSyncEffect").mockReturnValue(Effect.void);
     const load = vi.spyOn(fixture.stores.pulls, "loadPullsEffect");
-    load.mockImplementationOnce(() => Effect.fail(new Error("Could not load pull requests")));
+    load.mockImplementationOnce(() => Effect.fail(loadFailure("Could not load pull requests")));
     renderFlow(fixture.stores);
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Could not load pull requests"));
     sync.setSyncStatus({ running: true, last_run_at: "2026-08-02T12:01:00Z" });
@@ -585,7 +627,7 @@ describe("OnboardingFlow", () => {
     const load = vi.spyOn(fixture.stores.pulls, "loadPullsEffect");
     renderFlow(fixture.stores);
     await waitFor(() => expect(screen.getByRole("button", { name: "Continue with PR #42" })).toBeTruthy());
-    load.mockImplementationOnce(() => Effect.promise(() => pending.promise));
+    load.mockImplementationOnce(() => Effect.promise(() => pending.promise).pipe(Effect.as([])));
     sync.setSyncStatus({ running: true, last_run_at: "2026-08-02T12:01:00Z" });
     sync.setSyncStatus({ running: false, last_run_at: "2026-08-02T12:02:00Z" });
     await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
@@ -606,10 +648,11 @@ describe("OnboardingFlow", () => {
     let pulls = [pullRequest()];
     vi.spyOn(fixture.stores.pulls, "getPulls").mockImplementation(() => pulls);
     const load = vi.spyOn(fixture.stores.pulls, "loadPullsEffect");
-    load.mockImplementationOnce(() => Effect.promise(() => pending.promise));
+    load.mockImplementationOnce(() => Effect.promise(() => pending.promise).pipe(Effect.as([])));
     load.mockImplementation(() =>
       Effect.sync(() => {
         pulls = [{ ...pullRequest(), ID: 10, Number: 43, Title: "New pull" }];
+        return pulls;
       }),
     );
     renderFlow(fixture.stores);

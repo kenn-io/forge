@@ -22,6 +22,7 @@
   import { getAppRuntime } from "../../app/runtime-context.js";
   import {
     quickActionDisabledReason as quickActionUnavailableReason,
+    quickActionKey,
     quickActionTarget as findQuickActionTarget,
     sortQuickActionsByLabel,
   } from "../../stores/workspace-quick-actions.js";
@@ -89,7 +90,7 @@
   );
   const blocked = $derived(disabled || busy);
   const showQuickActions = $derived(quickActions.length > 0 && onQuickAction !== undefined);
-  const sortedQuickActions = $derived(sortQuickActionsByLabel(quickActions));
+  const sortedQuickActions = $derived(sortQuickActionsByLabel(quickActions, launchTargets));
   const quickActionsTitle = $derived(
     primary ? "Launch an agent and send a preset prompt" : "Create, launch an agent, and send a preset prompt",
   );
@@ -324,7 +325,7 @@
       style={menuStyle}
       {@attach portalMenu}
     >
-      {#each sortedQuickActions as action (action.label)}
+      {#each sortedQuickActions as action (quickActionKey(action))}
         {@const reason = quickActionDisabledReason(action)}
         <li role="none">
           <button

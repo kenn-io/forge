@@ -12,11 +12,12 @@ import (
 )
 
 type ProviderSettingsUpdate struct {
-	Activity     *config.Activity             `json:"activity,omitempty"`
-	Detail       *config.Detail               `json:"detail,omitempty"`
-	PullRequests *config.PullRequests         `json:"pull_requests,omitempty"`
-	Issues       *config.Issues               `json:"issues,omitempty"`
-	Sync         *spokeapi.SyncSettingsUpdate `json:"sync,omitempty"`
+	Notifications *spokeapi.NotificationsSettingsUpdate `json:"notifications,omitempty"`
+	Activity      *config.Activity                      `json:"activity,omitempty"`
+	Detail        *config.Detail                        `json:"detail,omitempty"`
+	PullRequests  *config.PullRequests                  `json:"pull_requests,omitempty"`
+	Issues        *config.Issues                        `json:"issues,omitempty"`
+	Sync          *spokeapi.SyncSettingsUpdate          `json:"sync,omitempty"`
 }
 
 type FederationProviderSettingsOutput = httpapi.BodyOutput[spokeapi.ProviderSettingsResponse]
@@ -85,6 +86,6 @@ func (update ProviderSettingsUpdate) SettingsUpdate() spokeapi.UpdateSettingsReq
 	return spokeapi.UpdateSettingsRequest{
 		Activity: update.Activity, Detail: update.Detail,
 		PullRequests: update.PullRequests, Issues: update.Issues,
-		Sync: update.Sync,
+		Sync: update.Sync, Notifications: update.Notifications,
 	}
 }

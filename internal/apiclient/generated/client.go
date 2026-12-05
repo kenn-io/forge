@@ -17,6 +17,56 @@ import (
 	"go.kenn.io/forge/internal/apiclient/paramcodec"
 )
 
+// ConnectAccountRequestOptions is the options needed to make a request to ConnectAccount.
+type ConnectAccountRequestOptions struct {
+	Body *ConnectAccountBody
+}
+
+// GetPathParams returns the path params as a map.
+func (o *ConnectAccountRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *ConnectAccountRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *ConnectAccountRequestOptions) GetBody() any {
+	return o.Body
+}
+
+// GetHeader returns the headers as a map.
+func (o *ConnectAccountRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
+// ExchangeGithubDeviceRequestOptions is the options needed to make a request to ExchangeGithubDevice.
+type ExchangeGithubDeviceRequestOptions struct {
+	Body *ExchangeGithubDeviceBody
+}
+
+// GetPathParams returns the path params as a map.
+func (o *ExchangeGithubDeviceRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *ExchangeGithubDeviceRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *ExchangeGithubDeviceRequestOptions) GetBody() any {
+	return o.Body
+}
+
+// GetHeader returns the headers as a map.
+func (o *ExchangeGithubDeviceRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // ListWorkflowRunsRequestOptions is the options needed to make a request to ListWorkflowRuns.
 type ListWorkflowRunsRequestOptions struct {
 	PathParams *ListWorkflowRunsPath
@@ -11319,6 +11369,122 @@ func (o *BulkAddReposRequestOptions) GetHeader() (map[string]string, error) {
 	return nil, nil
 }
 
+// ListGithubOrgMembersRequestOptions is the options needed to make a request to ListGithubOrgMembers.
+type ListGithubOrgMembersRequestOptions struct {
+	Query *ListGithubOrgMembersQuery
+}
+
+// GetPathParams returns the path params as a map.
+func (o *ListGithubOrgMembersRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *ListGithubOrgMembersRequestOptions) GetQuery() (map[string]any, error) {
+	return paramcodec.Map(o.Query)
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *ListGithubOrgMembersRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *ListGithubOrgMembersRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
+// ListGithubTeamsRequestOptions is the options needed to make a request to ListGithubTeams.
+type ListGithubTeamsRequestOptions struct {
+	Query *ListGithubTeamsQuery
+}
+
+// GetPathParams returns the path params as a map.
+func (o *ListGithubTeamsRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *ListGithubTeamsRequestOptions) GetQuery() (map[string]any, error) {
+	return paramcodec.Map(o.Query)
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *ListGithubTeamsRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *ListGithubTeamsRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
+// ListGithubTeamMembersRequestOptions is the options needed to make a request to ListGithubTeamMembers.
+type ListGithubTeamMembersRequestOptions struct {
+	PathParams *ListGithubTeamMembersPath
+	Query      *ListGithubTeamMembersQuery
+}
+
+// GetPathParams returns the path params as a map.
+func (o *ListGithubTeamMembersRequestOptions) GetPathParams() (map[string]any, error) {
+	params, err := paramcodec.Map(o.PathParams)
+	if err != nil {
+		return nil, err
+	}
+	for key, value := range params {
+		params[key] = url.PathEscape(fmt.Sprint(value))
+	}
+	return params, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *ListGithubTeamMembersRequestOptions) GetQuery() (map[string]any, error) {
+	return paramcodec.Map(o.Query)
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *ListGithubTeamMembersRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *ListGithubTeamMembersRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
+// ListGithubTeamRepositoriesRequestOptions is the options needed to make a request to ListGithubTeamRepositories.
+type ListGithubTeamRepositoriesRequestOptions struct {
+	PathParams *ListGithubTeamRepositoriesPath
+	Query      *ListGithubTeamRepositoriesQuery
+}
+
+// GetPathParams returns the path params as a map.
+func (o *ListGithubTeamRepositoriesRequestOptions) GetPathParams() (map[string]any, error) {
+	params, err := paramcodec.Map(o.PathParams)
+	if err != nil {
+		return nil, err
+	}
+	for key, value := range params {
+		params[key] = url.PathEscape(fmt.Sprint(value))
+	}
+	return params, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *ListGithubTeamRepositoriesRequestOptions) GetQuery() (map[string]any, error) {
+	return paramcodec.Map(o.Query)
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *ListGithubTeamRepositoriesRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *ListGithubTeamRepositoriesRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // PreviewReposRequestOptions is the options needed to make a request to PreviewRepos.
 type PreviewReposRequestOptions struct {
 	Body *PreviewReposBody
@@ -11645,6 +11811,31 @@ func (o *UpdateRepoPresetRequestOptions) GetBody() any {
 
 // GetHeader returns the headers as a map.
 func (o *UpdateRepoPresetRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
+// GetTerminalRexStatusRequestOptions is the options needed to make a request to GetTerminalRexStatus.
+type GetTerminalRexStatusRequestOptions struct {
+	Query *GetTerminalRexStatusQuery
+}
+
+// GetPathParams returns the path params as a map.
+func (o *GetTerminalRexStatusRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *GetTerminalRexStatusRequestOptions) GetQuery() (map[string]any, error) {
+	return paramcodec.Map(o.Query)
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *GetTerminalRexStatusRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *GetTerminalRexStatusRequestOptions) GetHeader() (map[string]string, error) {
 	return nil, nil
 }
 
@@ -13499,6 +13690,10 @@ func NewDefaultClient(baseURL string, opts ...runtime.APIClientOption) (*Client,
 // ClientInterface is the interface for the API client. With
 // envelope-only generation it lists the WithResponse methods.
 type ClientInterface interface {
+	ListAccountsWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListAccountsResp, error)
+	ConnectAccountWithResponse(ctx context.Context, options *ConnectAccountRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ConnectAccountResp, error)
+	StartGithubDeviceWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*StartGithubDeviceResp, error)
+	ExchangeGithubDeviceWithResponse(ctx context.Context, options *ExchangeGithubDeviceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ExchangeGithubDeviceResp, error)
 	ListWorkflowRunsWithResponse(ctx context.Context, options *ListWorkflowRunsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListWorkflowRunsResp, error)
 	ListWorkflowRunJobsWithResponse(ctx context.Context, options *ListWorkflowRunJobsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListWorkflowRunJobsResp, error)
 	ListWorkflowsWithResponse(ctx context.Context, options *ListWorkflowsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListWorkflowsResp, error)
@@ -13873,6 +14068,10 @@ type ClientInterface interface {
 	ListReposWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListReposResp, error)
 	AddRepoWithResponse(ctx context.Context, options *AddRepoRequestOptions, reqEditors ...runtime.RequestEditorFn) (*AddRepoResp, error)
 	BulkAddReposWithResponse(ctx context.Context, options *BulkAddReposRequestOptions, reqEditors ...runtime.RequestEditorFn) (*BulkAddReposResp, error)
+	ListGithubOrgMembersWithResponse(ctx context.Context, options *ListGithubOrgMembersRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListGithubOrgMembersResp, error)
+	ListGithubTeamsWithResponse(ctx context.Context, options *ListGithubTeamsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListGithubTeamsResp, error)
+	ListGithubTeamMembersWithResponse(ctx context.Context, options *ListGithubTeamMembersRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListGithubTeamMembersResp, error)
+	ListGithubTeamRepositoriesWithResponse(ctx context.Context, options *ListGithubTeamRepositoriesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListGithubTeamRepositoriesResp, error)
 	PreviewReposWithResponse(ctx context.Context, options *PreviewReposRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PreviewReposResp, error)
 	ListRepoSummariesWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListRepoSummariesResp, error)
 	ListUntrackedRepoOpensWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListUntrackedRepoOpensResp, error)
@@ -13893,6 +14092,8 @@ type ClientInterface interface {
 	CreateRepoPresetWithResponse(ctx context.Context, options *CreateRepoPresetRequestOptions, reqEditors ...runtime.RequestEditorFn) (*CreateRepoPresetResp, error)
 	DeleteRepoPresetWithResponse(ctx context.Context, options *DeleteRepoPresetRequestOptions, reqEditors ...runtime.RequestEditorFn) (*DeleteRepoPresetResp, error)
 	UpdateRepoPresetWithResponse(ctx context.Context, options *UpdateRepoPresetRequestOptions, reqEditors ...runtime.RequestEditorFn) (*UpdateRepoPresetResp, error)
+	RestartServerWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*RestartServerResp, error)
+	GetTerminalRexStatusWithResponse(ctx context.Context, options *GetTerminalRexStatusRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetTerminalRexStatusResp, error)
 	GetSnapshotWithResponse(ctx context.Context, options *GetSnapshotRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetSnapshotResp, error)
 	GetSnapshotAggregateWithResponse(ctx context.Context, options *GetSnapshotAggregateRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetSnapshotAggregateResp, error)
 	GetSnapshotRawWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetSnapshotRawResp, error)
@@ -13957,6 +14158,278 @@ type ClientInterface interface {
 	GetWorkspaceViewStateWithResponse(ctx context.Context, options *GetWorkspaceViewStateRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetWorkspaceViewStateResp, error)
 	UpdateWorkspaceViewStateWithResponse(ctx context.Context, options *UpdateWorkspaceViewStateRequestOptions, reqEditors ...runtime.RequestEditorFn) (*UpdateWorkspaceViewStateResp, error)
 	RemoveStaleWorktreeWithResponse(ctx context.Context, options *RemoveStaleWorktreeRequestOptions, reqEditors ...runtime.RequestEditorFn) (*RemoveStaleWorktreeResp, error)
+}
+
+// ListAccounts List provider accounts
+func (c *Client) ListAccountsWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListAccountsResp, error) {
+	var err error
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/accounts",
+		Method:     "GET",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/accounts")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &ListAccountsResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
+		problem := new(ListAccountsErrorResponse)
+		if err := json.Unmarshal(resp.Content, problem); err != nil {
+			return out, fmt.Errorf("decode API error response: %w", err)
+		}
+		out.Error = problem
+	}
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(ListAccountsResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "ListAccountsResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(ListAccountsErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "ListAccountsErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// ConnectAccount Connect a provider account
+func (c *Client) ConnectAccountWithResponse(ctx context.Context, options *ConnectAccountRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ConnectAccountResp, error) {
+	var err error
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/accounts",
+		Method:      "POST",
+		Options:     options,
+		ContentType: "application/json",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/accounts")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &ConnectAccountResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
+		problem := new(ConnectAccountErrorResponse)
+		if err := json.Unmarshal(resp.Content, problem); err != nil {
+			return out, fmt.Errorf("decode API error response: %w", err)
+		}
+		out.Error = problem
+	}
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(ConnectAccountResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "ConnectAccountResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(ConnectAccountErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "ConnectAccountErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// StartGithubDevice Start GitHub sign in
+func (c *Client) StartGithubDeviceWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*StartGithubDeviceResp, error) {
+	var err error
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/accounts/github/device",
+		Method:     "POST",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/accounts/github/device")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &StartGithubDeviceResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
+		problem := new(StartGithubDeviceErrorResponse)
+		if err := json.Unmarshal(resp.Content, problem); err != nil {
+			return out, fmt.Errorf("decode API error response: %w", err)
+		}
+		out.Error = problem
+	}
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(StartGithubDeviceResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "StartGithubDeviceResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(StartGithubDeviceErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "StartGithubDeviceErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// ExchangeGithubDevice Exchange GitHub device code
+func (c *Client) ExchangeGithubDeviceWithResponse(ctx context.Context, options *ExchangeGithubDeviceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ExchangeGithubDeviceResp, error) {
+	var err error
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/accounts/github/device/token",
+		Method:      "POST",
+		Options:     options,
+		ContentType: "application/json",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/accounts/github/device/token")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &ExchangeGithubDeviceResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
+		problem := new(ExchangeGithubDeviceErrorResponse)
+		if err := json.Unmarshal(resp.Content, problem); err != nil {
+			return out, fmt.Errorf("decode API error response: %w", err)
+		}
+		out.Error = problem
+	}
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(ExchangeGithubDeviceResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "ExchangeGithubDeviceResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(ExchangeGithubDeviceErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "ExchangeGithubDeviceErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
 }
 
 // ListWorkflowRuns List workflow runs
@@ -29423,9 +29896,11 @@ func (c *Client) ListIssuesWithResponse(ctx context.Context, options *ListIssues
 	queryEncoding := map[string]runtime.QueryEncoding{
 		"assigned":             {Style: "form", Explode: &[]bool{false}[0]},
 		"assignee":             {Style: "form", Explode: &[]bool{false}[0]},
+		"has_workspace":        {Style: "form", Explode: &[]bool{false}[0]},
 		"hide_bots":            {Style: "form", Explode: &[]bool{false}[0]},
 		"involves_me":          {Style: "form", Explode: &[]bool{false}[0]},
 		"limit":                {Style: "form", Explode: &[]bool{false}[0]},
+		"no_workspace":         {Style: "form", Explode: &[]bool{false}[0]},
 		"not_involves_me":      {Style: "form", Explode: &[]bool{false}[0]},
 		"not_referenced_by_pr": {Style: "form", Explode: &[]bool{false}[0]},
 		"numbers":              {Style: "form", Explode: &[]bool{false}[0]},
@@ -33192,6 +33667,7 @@ func (c *Client) ListPullsWithResponse(ctx context.Context, options *ListPullsRe
 		"semantic":        {Style: "form", Explode: &[]bool{false}[0]},
 		"starred":         {Style: "form", Explode: &[]bool{false}[0]},
 		"state":           {Style: "form", Explode: &[]bool{false}[0]},
+		"title_contains":  {Style: "form", Explode: &[]bool{false}[0]},
 		"unassigned":      {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
@@ -38149,6 +38625,298 @@ func (c *Client) BulkAddReposWithResponse(ctx context.Context, options *BulkAddR
 	}
 }
 
+// ListGithubOrgMembers List GitHub organization members
+func (c *Client) ListGithubOrgMembersWithResponse(ctx context.Context, options *ListGithubOrgMembersRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListGithubOrgMembersResp, error) {
+	var err error
+
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"org":           {Style: "form", Explode: &[]bool{false}[0]},
+		"platform_host": {Style: "form", Explode: &[]bool{false}[0]},
+	}
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:    c.apiClient.GetBaseURL() + "/repos/github-org-members",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/repos/github-org-members")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &ListGithubOrgMembersResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
+		problem := new(ListGithubOrgMembersErrorResponse)
+		if err := json.Unmarshal(resp.Content, problem); err != nil {
+			return out, fmt.Errorf("decode API error response: %w", err)
+		}
+		out.Error = problem
+	}
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(ListGithubOrgMembersResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "ListGithubOrgMembersResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(ListGithubOrgMembersErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "ListGithubOrgMembersErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// ListGithubTeams List GitHub teams
+func (c *Client) ListGithubTeamsWithResponse(ctx context.Context, options *ListGithubTeamsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListGithubTeamsResp, error) {
+	var err error
+
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"org":           {Style: "form", Explode: &[]bool{false}[0]},
+		"platform_host": {Style: "form", Explode: &[]bool{false}[0]},
+	}
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:    c.apiClient.GetBaseURL() + "/repos/github-teams",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/repos/github-teams")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &ListGithubTeamsResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
+		problem := new(ListGithubTeamsErrorResponse)
+		if err := json.Unmarshal(resp.Content, problem); err != nil {
+			return out, fmt.Errorf("decode API error response: %w", err)
+		}
+		out.Error = problem
+	}
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(ListGithubTeamsResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "ListGithubTeamsResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(ListGithubTeamsErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "ListGithubTeamsErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// ListGithubTeamMembers List GitHub team members
+func (c *Client) ListGithubTeamMembersWithResponse(ctx context.Context, options *ListGithubTeamMembersRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListGithubTeamMembersResp, error) {
+	var err error
+
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"org":           {Style: "form", Explode: &[]bool{false}[0]},
+		"platform_host": {Style: "form", Explode: &[]bool{false}[0]},
+	}
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:    c.apiClient.GetBaseURL() + "/repos/github-teams/{slug}/members",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/repos/github-teams/{slug}/members")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &ListGithubTeamMembersResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
+		problem := new(ListGithubTeamMembersErrorResponse)
+		if err := json.Unmarshal(resp.Content, problem); err != nil {
+			return out, fmt.Errorf("decode API error response: %w", err)
+		}
+		out.Error = problem
+	}
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(ListGithubTeamMembersResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "ListGithubTeamMembersResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(ListGithubTeamMembersErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "ListGithubTeamMembersErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// ListGithubTeamRepositories List configured GitHub team repositories
+func (c *Client) ListGithubTeamRepositoriesWithResponse(ctx context.Context, options *ListGithubTeamRepositoriesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListGithubTeamRepositoriesResp, error) {
+	var err error
+
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"org":           {Style: "form", Explode: &[]bool{false}[0]},
+		"platform_host": {Style: "form", Explode: &[]bool{false}[0]},
+	}
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:    c.apiClient.GetBaseURL() + "/repos/github-teams/{slug}/repositories",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/repos/github-teams/{slug}/repositories")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &ListGithubTeamRepositoriesResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
+		problem := new(ListGithubTeamRepositoriesErrorResponse)
+		if err := json.Unmarshal(resp.Content, problem); err != nil {
+			return out, fmt.Errorf("decode API error response: %w", err)
+		}
+		out.Error = problem
+	}
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(ListGithubTeamRepositoriesResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "ListGithubTeamRepositoriesResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(ListGithubTeamRepositoriesErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "ListGithubTeamRepositoriesErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
 // PreviewRepos Preview repositories
 func (c *Client) PreviewReposWithResponse(ctx context.Context, options *PreviewReposRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PreviewReposResp, error) {
 	var err error
@@ -39473,6 +40241,131 @@ func (c *Client) UpdateRepoPresetWithResponse(ctx context.Context, options *Upda
 					ContentType:   resp.Headers.Get("Content-Type"),
 					ContentLength: len(bodyBytes),
 					TargetType:    "UpdateRepoPresetErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// RestartServer Restart Forge
+func (c *Client) RestartServerWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*RestartServerResp, error) {
+	var err error
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/settings/restart",
+		Method:     "POST",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/settings/restart")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &RestartServerResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
+		problem := new(RestartServerErrorResponse)
+		if err := json.Unmarshal(resp.Content, problem); err != nil {
+			return out, fmt.Errorf("decode API error response: %w", err)
+		}
+		out.Error = problem
+	}
+	switch resp.StatusCode {
+	case 202:
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(RestartServerErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "RestartServerErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// GetTerminalRexStatus Check Rex terminal server readiness on this host
+func (c *Client) GetTerminalRexStatusWithResponse(ctx context.Context, options *GetTerminalRexStatusRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetTerminalRexStatusResp, error) {
+	var err error
+
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"endpoint": {Style: "form", Explode: &[]bool{false}[0]},
+	}
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:    c.apiClient.GetBaseURL() + "/settings/terminal/rex",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/settings/terminal/rex")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &GetTerminalRexStatusResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
+		problem := new(GetTerminalRexStatusErrorResponse)
+		if err := json.Unmarshal(resp.Content, problem); err != nil {
+			return out, fmt.Errorf("decode API error response: %w", err)
+		}
+		out.Error = problem
+	}
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(GetTerminalRexStatusResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetTerminalRexStatusResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(GetTerminalRexStatusErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetTerminalRexStatusErrorResponse",
 					Body:          bodyBytes,
 					Err:           err,
 				}
@@ -43764,6 +44657,66 @@ func (c *Client) RemoveStaleWorktreeWithResponse(ctx context.Context, options *R
 
 var _ ClientInterface = (*Client)(nil)
 
+// ListAccountsRaw returns an unread response. The caller must close its body.
+func (c *Client) ListAccountsRaw(ctx context.Context, httpClient *http.Client, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/accounts",
+		Method:     "GET",
+	}
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return httpClient.Do(req)
+}
+
+// ConnectAccountRaw returns an unread response. The caller must close its body.
+func (c *Client) ConnectAccountRaw(ctx context.Context, httpClient *http.Client, options *ConnectAccountRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/accounts",
+		Method:      "POST",
+		Options:     options,
+		ContentType: "application/json",
+	}
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return httpClient.Do(req)
+}
+
+// StartGithubDeviceRaw returns an unread response. The caller must close its body.
+func (c *Client) StartGithubDeviceRaw(ctx context.Context, httpClient *http.Client, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/accounts/github/device",
+		Method:     "POST",
+	}
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return httpClient.Do(req)
+}
+
+// ExchangeGithubDeviceRaw returns an unread response. The caller must close its body.
+func (c *Client) ExchangeGithubDeviceRaw(ctx context.Context, httpClient *http.Client, options *ExchangeGithubDeviceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/accounts/github/device/token",
+		Method:      "POST",
+		Options:     options,
+		ContentType: "application/json",
+	}
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return httpClient.Do(req)
+}
+
 // ListWorkflowRunsRaw returns an unread response. The caller must close its body.
 func (c *Client) ListWorkflowRunsRaw(ctx context.Context, httpClient *http.Client, options *ListWorkflowRunsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
@@ -47791,9 +48744,11 @@ func (c *Client) ListIssuesRaw(ctx context.Context, httpClient *http.Client, opt
 	queryEncoding := map[string]runtime.QueryEncoding{
 		"assigned":             {Style: "form", Explode: &[]bool{false}[0]},
 		"assignee":             {Style: "form", Explode: &[]bool{false}[0]},
+		"has_workspace":        {Style: "form", Explode: &[]bool{false}[0]},
 		"hide_bots":            {Style: "form", Explode: &[]bool{false}[0]},
 		"involves_me":          {Style: "form", Explode: &[]bool{false}[0]},
 		"limit":                {Style: "form", Explode: &[]bool{false}[0]},
+		"no_workspace":         {Style: "form", Explode: &[]bool{false}[0]},
 		"not_involves_me":      {Style: "form", Explode: &[]bool{false}[0]},
 		"not_referenced_by_pr": {Style: "form", Explode: &[]bool{false}[0]},
 		"numbers":              {Style: "form", Explode: &[]bool{false}[0]},
@@ -48715,6 +49670,7 @@ func (c *Client) ListPullsRaw(ctx context.Context, httpClient *http.Client, opti
 		"semantic":        {Style: "form", Explode: &[]bool{false}[0]},
 		"starred":         {Style: "form", Explode: &[]bool{false}[0]},
 		"state":           {Style: "form", Explode: &[]bool{false}[0]},
+		"title_contains":  {Style: "form", Explode: &[]bool{false}[0]},
 		"unassigned":      {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
@@ -49953,6 +50909,86 @@ func (c *Client) BulkAddReposRaw(ctx context.Context, httpClient *http.Client, o
 	return httpClient.Do(req)
 }
 
+// ListGithubOrgMembersRaw returns an unread response. The caller must close its body.
+func (c *Client) ListGithubOrgMembersRaw(ctx context.Context, httpClient *http.Client, options *ListGithubOrgMembersRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
+
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"org":           {Style: "form", Explode: &[]bool{false}[0]},
+		"platform_host": {Style: "form", Explode: &[]bool{false}[0]},
+	}
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:    c.apiClient.GetBaseURL() + "/repos/github-org-members",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
+	}
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return httpClient.Do(req)
+}
+
+// ListGithubTeamsRaw returns an unread response. The caller must close its body.
+func (c *Client) ListGithubTeamsRaw(ctx context.Context, httpClient *http.Client, options *ListGithubTeamsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
+
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"org":           {Style: "form", Explode: &[]bool{false}[0]},
+		"platform_host": {Style: "form", Explode: &[]bool{false}[0]},
+	}
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:    c.apiClient.GetBaseURL() + "/repos/github-teams",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
+	}
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return httpClient.Do(req)
+}
+
+// ListGithubTeamMembersRaw returns an unread response. The caller must close its body.
+func (c *Client) ListGithubTeamMembersRaw(ctx context.Context, httpClient *http.Client, options *ListGithubTeamMembersRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
+
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"org":           {Style: "form", Explode: &[]bool{false}[0]},
+		"platform_host": {Style: "form", Explode: &[]bool{false}[0]},
+	}
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:    c.apiClient.GetBaseURL() + "/repos/github-teams/{slug}/members",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
+	}
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return httpClient.Do(req)
+}
+
+// ListGithubTeamRepositoriesRaw returns an unread response. The caller must close its body.
+func (c *Client) ListGithubTeamRepositoriesRaw(ctx context.Context, httpClient *http.Client, options *ListGithubTeamRepositoriesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
+
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"org":           {Style: "form", Explode: &[]bool{false}[0]},
+		"platform_host": {Style: "form", Explode: &[]bool{false}[0]},
+	}
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:    c.apiClient.GetBaseURL() + "/repos/github-teams/{slug}/repositories",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
+	}
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return httpClient.Do(req)
+}
+
 // PreviewReposRaw returns an unread response. The caller must close its body.
 func (c *Client) PreviewReposRaw(ctx context.Context, httpClient *http.Client, options *PreviewReposRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
@@ -50246,6 +51282,39 @@ func (c *Client) UpdateRepoPresetRaw(ctx context.Context, httpClient *http.Clien
 		Method:      "PUT",
 		Options:     options,
 		ContentType: "application/json",
+	}
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return httpClient.Do(req)
+}
+
+// RestartServerRaw returns an unread response. The caller must close its body.
+func (c *Client) RestartServerRaw(ctx context.Context, httpClient *http.Client, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/settings/restart",
+		Method:     "POST",
+	}
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return httpClient.Do(req)
+}
+
+// GetTerminalRexStatusRaw returns an unread response. The caller must close its body.
+func (c *Client) GetTerminalRexStatusRaw(ctx context.Context, httpClient *http.Client, options *GetTerminalRexStatusRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
+
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"endpoint": {Style: "form", Explode: &[]bool{false}[0]},
+	}
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:    c.apiClient.GetBaseURL() + "/settings/terminal/rex",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
 	}
 	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 	if err != nil {
@@ -51309,6 +52378,70 @@ func (c *Client) RemoveStaleWorktreeRaw(ctx context.Context, httpClient *http.Cl
 		return nil, err
 	}
 	return httpClient.Do(req)
+}
+
+// NewListAccountsRequest constructs a typed request for a caller-owned transport.
+func NewListAccountsRequest(ctx context.Context, baseURL string, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
+	apiClient, err := runtime.NewAPIClient(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	c := NewClient(apiClient)
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/accounts",
+		Method:     "GET",
+	}
+	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+}
+
+// NewConnectAccountRequest constructs a typed request for a caller-owned transport.
+func NewConnectAccountRequest(ctx context.Context, baseURL string, options *ConnectAccountRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
+	apiClient, err := runtime.NewAPIClient(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	c := NewClient(apiClient)
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/accounts",
+		Method:      "POST",
+		Options:     options,
+		ContentType: "application/json",
+	}
+	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+}
+
+// NewStartGithubDeviceRequest constructs a typed request for a caller-owned transport.
+func NewStartGithubDeviceRequest(ctx context.Context, baseURL string, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
+	apiClient, err := runtime.NewAPIClient(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	c := NewClient(apiClient)
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/accounts/github/device",
+		Method:     "POST",
+	}
+	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+}
+
+// NewExchangeGithubDeviceRequest constructs a typed request for a caller-owned transport.
+func NewExchangeGithubDeviceRequest(ctx context.Context, baseURL string, options *ExchangeGithubDeviceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
+	apiClient, err := runtime.NewAPIClient(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	c := NewClient(apiClient)
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/accounts/github/device/token",
+		Method:      "POST",
+		Options:     options,
+		ContentType: "application/json",
+	}
+	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 }
 
 // NewListWorkflowRunsRequest constructs a typed request for a caller-owned transport.
@@ -55585,9 +56718,11 @@ func NewListIssuesRequest(ctx context.Context, baseURL string, options *ListIssu
 	queryEncoding := map[string]runtime.QueryEncoding{
 		"assigned":             {Style: "form", Explode: &[]bool{false}[0]},
 		"assignee":             {Style: "form", Explode: &[]bool{false}[0]},
+		"has_workspace":        {Style: "form", Explode: &[]bool{false}[0]},
 		"hide_bots":            {Style: "form", Explode: &[]bool{false}[0]},
 		"involves_me":          {Style: "form", Explode: &[]bool{false}[0]},
 		"limit":                {Style: "form", Explode: &[]bool{false}[0]},
+		"no_workspace":         {Style: "form", Explode: &[]bool{false}[0]},
 		"not_involves_me":      {Style: "form", Explode: &[]bool{false}[0]},
 		"not_referenced_by_pr": {Style: "form", Explode: &[]bool{false}[0]},
 		"numbers":              {Style: "form", Explode: &[]bool{false}[0]},
@@ -56565,6 +57700,7 @@ func NewListPullsRequest(ctx context.Context, baseURL string, options *ListPulls
 		"semantic":        {Style: "form", Explode: &[]bool{false}[0]},
 		"starred":         {Style: "form", Explode: &[]bool{false}[0]},
 		"state":           {Style: "form", Explode: &[]bool{false}[0]},
+		"title_contains":  {Style: "form", Explode: &[]bool{false}[0]},
 		"unassigned":      {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
@@ -57872,6 +59008,90 @@ func NewBulkAddReposRequest(ctx context.Context, baseURL string, options *BulkAd
 	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 }
 
+// NewListGithubOrgMembersRequest constructs a typed request for a caller-owned transport.
+func NewListGithubOrgMembersRequest(ctx context.Context, baseURL string, options *ListGithubOrgMembersRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
+	apiClient, err := runtime.NewAPIClient(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	c := NewClient(apiClient)
+
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"org":           {Style: "form", Explode: &[]bool{false}[0]},
+		"platform_host": {Style: "form", Explode: &[]bool{false}[0]},
+	}
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:    c.apiClient.GetBaseURL() + "/repos/github-org-members",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
+	}
+	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+}
+
+// NewListGithubTeamsRequest constructs a typed request for a caller-owned transport.
+func NewListGithubTeamsRequest(ctx context.Context, baseURL string, options *ListGithubTeamsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
+	apiClient, err := runtime.NewAPIClient(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	c := NewClient(apiClient)
+
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"org":           {Style: "form", Explode: &[]bool{false}[0]},
+		"platform_host": {Style: "form", Explode: &[]bool{false}[0]},
+	}
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:    c.apiClient.GetBaseURL() + "/repos/github-teams",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
+	}
+	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+}
+
+// NewListGithubTeamMembersRequest constructs a typed request for a caller-owned transport.
+func NewListGithubTeamMembersRequest(ctx context.Context, baseURL string, options *ListGithubTeamMembersRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
+	apiClient, err := runtime.NewAPIClient(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	c := NewClient(apiClient)
+
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"org":           {Style: "form", Explode: &[]bool{false}[0]},
+		"platform_host": {Style: "form", Explode: &[]bool{false}[0]},
+	}
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:    c.apiClient.GetBaseURL() + "/repos/github-teams/{slug}/members",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
+	}
+	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+}
+
+// NewListGithubTeamRepositoriesRequest constructs a typed request for a caller-owned transport.
+func NewListGithubTeamRepositoriesRequest(ctx context.Context, baseURL string, options *ListGithubTeamRepositoriesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
+	apiClient, err := runtime.NewAPIClient(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	c := NewClient(apiClient)
+
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"org":           {Style: "form", Explode: &[]bool{false}[0]},
+		"platform_host": {Style: "form", Explode: &[]bool{false}[0]},
+	}
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:    c.apiClient.GetBaseURL() + "/repos/github-teams/{slug}/repositories",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
+	}
+	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+}
+
 // NewPreviewReposRequest constructs a typed request for a caller-owned transport.
 func NewPreviewReposRequest(ctx context.Context, baseURL string, options *PreviewReposRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
 	apiClient, err := runtime.NewAPIClient(baseURL)
@@ -58189,6 +59409,41 @@ func NewUpdateRepoPresetRequest(ctx context.Context, baseURL string, options *Up
 		Method:      "PUT",
 		Options:     options,
 		ContentType: "application/json",
+	}
+	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+}
+
+// NewRestartServerRequest constructs a typed request for a caller-owned transport.
+func NewRestartServerRequest(ctx context.Context, baseURL string, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
+	apiClient, err := runtime.NewAPIClient(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	c := NewClient(apiClient)
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/settings/restart",
+		Method:     "POST",
+	}
+	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+}
+
+// NewGetTerminalRexStatusRequest constructs a typed request for a caller-owned transport.
+func NewGetTerminalRexStatusRequest(ctx context.Context, baseURL string, options *GetTerminalRexStatusRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
+	apiClient, err := runtime.NewAPIClient(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	c := NewClient(apiClient)
+
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"endpoint": {Style: "form", Explode: &[]bool{false}[0]},
+	}
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:    c.apiClient.GetBaseURL() + "/settings/terminal/rex",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
 	}
 	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 }
@@ -59652,6 +60907,22 @@ const (
 	MergeRequestResponseRoborevVerdictFindings MergeRequestResponseRoborevVerdict = "findings"
 )
 
+type NotificationsSettingsResponseMode string
+
+const (
+	NotificationsSettingsResponseModeOff    NotificationsSettingsResponseMode = "off"
+	NotificationsSettingsResponseModeOn     NotificationsSettingsResponseMode = "on"
+	NotificationsSettingsResponseModeSlower NotificationsSettingsResponseMode = "slower"
+)
+
+type NotificationsSettingsUpdateMode string
+
+const (
+	NotificationsSettingsUpdateModeOff    NotificationsSettingsUpdateMode = "off"
+	NotificationsSettingsUpdateModeOn     NotificationsSettingsUpdateMode = "on"
+	NotificationsSettingsUpdateModeSlower NotificationsSettingsUpdateMode = "slower"
+)
+
 // ProblemErrorCode Machine-readable error code. Stable across occurrences.
 type ProblemErrorCode string
 
@@ -59669,6 +60940,7 @@ const (
 	ProblemErrorCodeHubUnavailable                ProblemErrorCode = "hubUnavailable"
 	ProblemErrorCodeInternalError                 ProblemErrorCode = "internalError"
 	ProblemErrorCodeIssueNotFound                 ProblemErrorCode = "issueNotFound"
+	ProblemErrorCodeMissingCredential             ProblemErrorCode = "missingCredential"
 	ProblemErrorCodeMutationOutcomeUnknown        ProblemErrorCode = "mutationOutcomeUnknown"
 	ProblemErrorCodeNotFound                      ProblemErrorCode = "notFound"
 	ProblemErrorCodePayloadTooLarge               ProblemErrorCode = "payloadTooLarge"
@@ -59678,6 +60950,7 @@ const (
 	ProblemErrorCodeRateLimited                   ProblemErrorCode = "rateLimited"
 	ProblemErrorCodeRepoNotFound                  ProblemErrorCode = "repoNotFound"
 	ProblemErrorCodeResyncRequired                ProblemErrorCode = "resyncRequired"
+	ProblemErrorCodeRexUnavailable                ProblemErrorCode = "rexUnavailable"
 	ProblemErrorCodeServiceUnavailable            ProblemErrorCode = "serviceUnavailable"
 	ProblemErrorCodeSettingsUnavailable           ProblemErrorCode = "settingsUnavailable"
 	ProblemErrorCodeSpokePreparationInProgress    ProblemErrorCode = "spokePreparationInProgress"
@@ -59708,10 +60981,46 @@ const (
 	RelayActivityTargetWorkflowRuns      RelayActivityTarget = "workflow_runs"
 )
 
+type RexStatusState string
+
+const (
+	RexStatusStateNotInstalled       RexStatusState = "not_installed"
+	RexStatusStateNotRunning         RexStatusState = "not_running"
+	RexStatusStateReady              RexStatusState = "ready"
+	RexStatusStateUnreachable        RexStatusState = "unreachable"
+	RexStatusStateUnsupportedVersion RexStatusState = "unsupported_version"
+)
+
+type SyncSettingsUpdateBranchRetentionDays int64
+
+const (
+	SyncSettingsUpdateBranchRetentionDaysN180 SyncSettingsUpdateBranchRetentionDays = 180
+	SyncSettingsUpdateBranchRetentionDaysN30  SyncSettingsUpdateBranchRetentionDays = 30
+	SyncSettingsUpdateBranchRetentionDaysN365 SyncSettingsUpdateBranchRetentionDays = 365
+	SyncSettingsUpdateBranchRetentionDaysN90  SyncSettingsUpdateBranchRetentionDays = 90
+)
+
+type SyncSettingsUpdateInterval string
+
+const (
+	SyncSettingsUpdateIntervalN15M SyncSettingsUpdateInterval = "15m"
+	SyncSettingsUpdateIntervalN1H  SyncSettingsUpdateInterval = "1h"
+	SyncSettingsUpdateIntervalN1M  SyncSettingsUpdateInterval = "1m"
+	SyncSettingsUpdateIntervalN30M SyncSettingsUpdateInterval = "30m"
+	SyncSettingsUpdateIntervalN5M  SyncSettingsUpdateInterval = "5m"
+)
+
 type SyncStatusLastErrorCode string
 
 const (
 	SyncStatusLastErrorCodeLocalSyncCeilingExhausted SyncStatusLastErrorCode = "localSyncCeilingExhausted"
+)
+
+type TerminalBackend string
+
+const (
+	TerminalBackendRex  TerminalBackend = "rex"
+	TerminalBackendTmux TerminalBackend = "tmux"
 )
 
 type WorkerWorkspaceTargetRequestType string
@@ -59850,6 +61159,30 @@ const (
 	WorkspaceResponseMrHeadRepoKindUnknown  WorkspaceResponseMrHeadRepoKind = "unknown"
 )
 
+type WorkspaceSettingsResponseDefaultSidebarView string
+
+const (
+	WorkspaceSettingsResponseDefaultSidebarViewDiff WorkspaceSettingsResponseDefaultSidebarView = "diff"
+	WorkspaceSettingsResponseDefaultSidebarViewItem WorkspaceSettingsResponseDefaultSidebarView = "item"
+)
+
+type WorkspaceSettingsResponseDetailSessionPlacement string
+
+const (
+	WorkspaceSettingsResponseDetailSessionPlacementBottom WorkspaceSettingsResponseDetailSessionPlacement = "bottom"
+	WorkspaceSettingsResponseDetailSessionPlacementLeft   WorkspaceSettingsResponseDetailSessionPlacement = "left"
+	WorkspaceSettingsResponseDetailSessionPlacementRight  WorkspaceSettingsResponseDetailSessionPlacement = "right"
+	WorkspaceSettingsResponseDetailSessionPlacementTab    WorkspaceSettingsResponseDetailSessionPlacement = "tab"
+	WorkspaceSettingsResponseDetailSessionPlacementTop    WorkspaceSettingsResponseDetailSessionPlacement = "top"
+)
+
+type WorkspaceSettingsResponseIssueBranchStyle string
+
+const (
+	WorkspaceSettingsResponseIssueBranchStyleBare WorkspaceSettingsResponseIssueBranchStyle = "bare"
+	WorkspaceSettingsResponseIssueBranchStyleSlug WorkspaceSettingsResponseIssueBranchStyle = "slug"
+)
+
 type WorkspaceSettingsUpdateDefaultSidebarView string
 
 const (
@@ -59865,6 +61198,13 @@ const (
 	WorkspaceSettingsUpdateDetailSessionPlacementRight  WorkspaceSettingsUpdateDetailSessionPlacement = "right"
 	WorkspaceSettingsUpdateDetailSessionPlacementTab    WorkspaceSettingsUpdateDetailSessionPlacement = "tab"
 	WorkspaceSettingsUpdateDetailSessionPlacementTop    WorkspaceSettingsUpdateDetailSessionPlacement = "top"
+)
+
+type WorkspaceSettingsUpdateIssueBranchStyle string
+
+const (
+	WorkspaceSettingsUpdateIssueBranchStyleBare WorkspaceSettingsUpdateIssueBranchStyle = "bare"
+	WorkspaceSettingsUpdateIssueBranchStyleSlug WorkspaceSettingsUpdateIssueBranchStyle = "slug"
 )
 
 type WorkspaceTargetSource string
@@ -59889,23 +61229,6 @@ type WorkspaceTargetSelectionType string
 const (
 	WorkspaceTargetSelectionTypeIssue WorkspaceTargetSelectionType = "issue"
 	WorkspaceTargetSelectionTypePr    WorkspaceTargetSelectionType = "pr"
-)
-
-type WorkspacesDefaultSidebarView string
-
-const (
-	WorkspacesDefaultSidebarViewDiff WorkspacesDefaultSidebarView = "diff"
-	WorkspacesDefaultSidebarViewItem WorkspacesDefaultSidebarView = "item"
-)
-
-type WorkspacesDetailSessionPlacement string
-
-const (
-	WorkspacesDetailSessionPlacementBottom WorkspacesDetailSessionPlacement = "bottom"
-	WorkspacesDetailSessionPlacementLeft   WorkspacesDetailSessionPlacement = "left"
-	WorkspacesDetailSessionPlacementRight  WorkspacesDetailSessionPlacement = "right"
-	WorkspacesDetailSessionPlacementTab    WorkspacesDetailSessionPlacement = "tab"
-	WorkspacesDetailSessionPlacementTop    WorkspacesDetailSessionPlacement = "top"
 )
 
 type ListActivityQueryProjection string
@@ -62048,6 +63371,14 @@ type UpdateRepoWorktreeBasePath struct {
 	Name     string `json:"name"`
 }
 
+type ListGithubTeamMembersPath struct {
+	Slug string `json:"slug"`
+}
+
+type ListGithubTeamRepositoriesPath struct {
+	Slug string `json:"slug"`
+}
+
 type StopHostRuntimeSessionPath struct {
 	SessionKey string `json:"session_key"`
 }
@@ -62233,6 +63564,10 @@ type UpdateWorkspaceViewStatePath struct {
 	ID string `json:"id"`
 }
 
+type ConnectAccountBody = ConnectInputBody
+
+type ExchangeGithubDeviceBody = DeviceExchangeInputBody
+
 type DispatchWorkflowBody = WorkflowDispatchBody
 
 type ReceiveAgentHookBody = HookEvent
@@ -62289,7 +63624,16 @@ type FederationGetPullsBody = GetPullsInputBody
 
 type FederationGetRepositoryDescriptorBody = RepositoryDescriptorRequest
 
-type FederationUpdateProviderSettingsBody = ProviderSettingsUpdate
+type FederationUpdateProviderSettingsBody struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema        *string                      `json:"$schema,omitempty"`
+	Activity      *Activity                    `json:"activity,omitempty"`
+	Detail        *Detail                      `json:"detail,omitempty"`
+	Issues        *Issues                      `json:"issues,omitempty"`
+	Notifications *NotificationsSettingsUpdate `json:"notifications,omitempty"`
+	PullRequests  *PullRequests                `json:"pull_requests,omitempty"`
+	Sync          *SyncSettingsUpdate          `json:"sync,omitempty"`
+}
 
 type FederationPutWorklistBody = FederationWorklistPut
 
@@ -62545,7 +63889,26 @@ type RecordUntrackedRepoOpenBody = UntrackedOpenInputBody
 
 type LaunchHostRuntimeSessionBody = LaunchHostRuntimeSessionInputBody
 
-type UpdateSettingsBody = UpdateSettingsRequest
+type UpdateSettingsBody struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema        *string                      `json:"$schema,omitempty"`
+	Acp           *ACPSettingsUpdate           `json:"acp,omitempty"`
+	Activity      *Activity                    `json:"activity,omitempty"`
+	Agents        []Agent                      `json:"agents,omitempty"`
+	AirplaneMode  *bool                        `json:"airplane_mode,omitempty"`
+	Detail        *Detail                      `json:"detail,omitempty"`
+	Issues        *Issues                      `json:"issues,omitempty"`
+	KataProjects  []KataProjectRepoMapping     `json:"kata_projects,omitempty"`
+	Mcp           *McpSettingsUpdate           `json:"mcp,omitempty"`
+	Modes         *ModeVisibility              `json:"modes,omitempty"`
+	Notifications *NotificationsSettingsUpdate `json:"notifications,omitempty"`
+	PullRequests  *PullRequests                `json:"pull_requests,omitempty"`
+	QuickActions  []QuickAction                `json:"quick_actions,omitempty"`
+	Roborev       *RoborevSettingsUpdate       `json:"roborev,omitempty"`
+	Sync          *SyncSettingsUpdate          `json:"sync,omitempty"`
+	Terminal      *Terminal                    `json:"terminal,omitempty"`
+	Workspaces    *WorkspaceSettingsUpdate     `json:"workspaces,omitempty"`
+}
 
 type ProbeAcpOptionsBody = ProbeACPOptionsInputBody
 
@@ -62651,7 +64014,7 @@ type ListActivityQuery struct {
 	// MergeQueued Keep only activity for open pull requests in a merge queue or set to merge after CI. Wins over hide_merge_queued.
 	MergeQueued *bool `json:"merge_queued,omitempty"`
 
-	// Attributes Comma-separated pull request filters, as on the pull request list: draft, not_draft, approved, not_approved, merge_conflicts, no_merge_conflicts, failed_ci, passed_ci, has_workspace, no_workspace, fork, not_fork, roborev_findings, roborev_clean. They decide only which pull request activity shows; issue and repository activity always passes. draft wins over hide_drafts.
+	// Attributes Comma-separated pull request filters, as on the pull request list: draft, not_draft, approved, not_approved, merge_conflicts, no_merge_conflicts, failed_ci, passed_ci, has_workspace, no_workspace, fork, not_fork, roborev_findings, roborev_clean. They decide only which pull request activity shows, except has_workspace and no_workspace, which also keep issue activity on issues with or without their own workspace on this server. Repository activity always passes. draft wins over hide_drafts.
 	Attributes        *string `json:"attributes,omitempty"`
 	HideDefaultBranch *bool   `json:"hide_default_branch,omitempty"`
 
@@ -63180,6 +64543,12 @@ type ListIssuesQuery struct {
 
 	// HideBots Drop issues a bot account opened: a -bot login suffix on any provider, [bot] on GitHub, and project or group access token users on GitLab.
 	HideBots *bool `json:"hide_bots,omitempty"`
+
+	// HasWorkspace Only include issues with their own workspace on this server. With no_workspace, neither filter applies.
+	HasWorkspace *bool `json:"has_workspace,omitempty"`
+
+	// NoWorkspace Only include issues without their own workspace on this server. With has_workspace, neither filter applies.
+	NoWorkspace *bool `json:"no_workspace,omitempty"`
 }
 
 type SyncIssueQuery struct {
@@ -63245,6 +64614,9 @@ type ListPullsQuery struct {
 	// Unassigned Only include pull requests with no assignees.
 	Unassigned *bool   `json:"unassigned,omitempty"`
 	Q          *string `json:"q,omitempty"`
+
+	// TitleContains Only include pull requests whose titles contain this text, ignoring case.
+	TitleContains *string `json:"title_contains,omitempty"`
 
 	// Semantic Rank titles, descriptions, and comments by meaning. Requires q and semantic search on the Forge that syncs providers.
 	Semantic *bool  `json:"semantic,omitempty"`
@@ -63380,6 +64752,33 @@ type GetRepoWebURLQuery struct {
 	BitbucketRepositoryUUID *string `json:"bitbucket_repository_uuid,omitempty"`
 }
 
+type ListGithubOrgMembersQuery struct {
+	// PlatformHost Optional GitHub host. When omitted, resolves across every configured GitHub host containing the organization.
+	PlatformHost *string `json:"platform_host,omitempty"`
+	Org          string  `json:"org"`
+}
+
+type ListGithubTeamsQuery struct {
+	PlatformHost string `json:"platform_host"`
+	Org          string `json:"org"`
+}
+
+type ListGithubTeamMembersQuery struct {
+	// PlatformHost Optional GitHub host. When omitted, resolves across every configured GitHub host containing the organization.
+	PlatformHost *string `json:"platform_host,omitempty"`
+	Org          string  `json:"org"`
+}
+
+type ListGithubTeamRepositoriesQuery struct {
+	PlatformHost string `json:"platform_host"`
+	Org          string `json:"org"`
+}
+
+type GetTerminalRexStatusQuery struct {
+	// Endpoint Rex socket to check instead of the saved setting, so a new value can be tried before it is saved.
+	Endpoint *string `json:"endpoint,omitempty"`
+}
+
 type GetSnapshotQuery struct {
 	// IncludePeers Include the federation aggregate projected for this spoke.
 	IncludePeers *bool `json:"include_peers,omitempty"`
@@ -63513,6 +64912,22 @@ type GetWorkspaceChatQuery struct {
 	// Limit Most messages to return.
 	Limit *int64 `json:"limit,omitempty"`
 }
+
+type ListAccountsResponse = ListOutputBody
+
+type ListAccountsErrorResponse = ProblemError
+
+type ConnectAccountResponse = ConnectOutputBody
+
+type ConnectAccountErrorResponse = ProblemError
+
+type StartGithubDeviceResponse = DeviceStartOutputBody
+
+type StartGithubDeviceErrorResponse = ProblemError
+
+type ExchangeGithubDeviceResponse = DeviceExchangeOutputBody
+
+type ExchangeGithubDeviceErrorResponse = ProblemError
 
 type ListWorkflowRunsResponse = WorkflowRunsResponse
 
@@ -64836,6 +66251,22 @@ type BulkAddReposResponse = SettingsResponse
 
 type BulkAddReposErrorResponse = ProblemError
 
+type ListGithubOrgMembersResponse = GithubTeamMembersResponse
+
+type ListGithubOrgMembersErrorResponse = ProblemError
+
+type ListGithubTeamsResponse []GithubTeam
+
+type ListGithubTeamsErrorResponse = ProblemError
+
+type ListGithubTeamMembersResponse = GithubTeamMembersResponse
+
+type ListGithubTeamMembersErrorResponse = ProblemError
+
+type ListGithubTeamRepositoriesResponse []GithubTeamRepo
+
+type ListGithubTeamRepositoriesErrorResponse = ProblemError
+
 type PreviewReposResponse = RepoPreviewResponse
 
 type PreviewReposErrorResponse = ProblemError
@@ -64911,6 +66342,12 @@ type DeleteRepoPresetErrorResponse = ProblemError
 type UpdateRepoPresetResponse = SettingsResponse
 
 type UpdateRepoPresetErrorResponse = ProblemError
+
+type RestartServerErrorResponse = ProblemError
+
+type GetTerminalRexStatusResponse = RexStatus
+
+type GetTerminalRexStatusErrorResponse = ProblemError
 
 type GetSnapshotResponse = Snapshot
 
@@ -65143,6 +66580,42 @@ type UpdateWorkspaceViewStateErrorResponse = ProblemError
 type RemoveStaleWorktreeResponse = RemoveStaleWorktreeOutputBody
 
 type RemoveStaleWorktreeErrorResponse = ProblemError
+
+type ListAccountsResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	Error                             *ListAccountsErrorResponse
+	JSON200                           *ListAccountsResponse
+	ApplicationProblemPlusJSONDefault *ListAccountsErrorResponse
+}
+
+type ConnectAccountResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	Error                             *ConnectAccountErrorResponse
+	JSON200                           *ConnectAccountResponse
+	ApplicationProblemPlusJSONDefault *ConnectAccountErrorResponse
+}
+
+type StartGithubDeviceResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	Error                             *StartGithubDeviceErrorResponse
+	JSON200                           *StartGithubDeviceResponse
+	ApplicationProblemPlusJSONDefault *StartGithubDeviceErrorResponse
+}
+
+type ExchangeGithubDeviceResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	Error                             *ExchangeGithubDeviceErrorResponse
+	JSON200                           *ExchangeGithubDeviceResponse
+	ApplicationProblemPlusJSONDefault *ExchangeGithubDeviceErrorResponse
+}
 
 type ListWorkflowRunsResp struct {
 	HTTPResponse                      *http.Response
@@ -68387,6 +69860,42 @@ type BulkAddReposResp struct {
 	ApplicationProblemPlusJSONDefault *BulkAddReposErrorResponse
 }
 
+type ListGithubOrgMembersResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	Error                             *ListGithubOrgMembersErrorResponse
+	JSON200                           *ListGithubOrgMembersResponse
+	ApplicationProblemPlusJSONDefault *ListGithubOrgMembersErrorResponse
+}
+
+type ListGithubTeamsResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	Error                             *ListGithubTeamsErrorResponse
+	JSON200                           *ListGithubTeamsResponse
+	ApplicationProblemPlusJSONDefault *ListGithubTeamsErrorResponse
+}
+
+type ListGithubTeamMembersResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	Error                             *ListGithubTeamMembersErrorResponse
+	JSON200                           *ListGithubTeamMembersResponse
+	ApplicationProblemPlusJSONDefault *ListGithubTeamMembersErrorResponse
+}
+
+type ListGithubTeamRepositoriesResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	Error                             *ListGithubTeamRepositoriesErrorResponse
+	JSON200                           *ListGithubTeamRepositoriesResponse
+	ApplicationProblemPlusJSONDefault *ListGithubTeamRepositoriesErrorResponse
+}
+
 type PreviewReposResp struct {
 	HTTPResponse                      *http.Response
 	Body                              []byte
@@ -68563,6 +70072,23 @@ type UpdateRepoPresetResp struct {
 	Error                             *UpdateRepoPresetErrorResponse
 	JSON200                           *UpdateRepoPresetResponse
 	ApplicationProblemPlusJSONDefault *UpdateRepoPresetErrorResponse
+}
+
+type RestartServerResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	Error                             *RestartServerErrorResponse
+	ApplicationProblemPlusJSONDefault *RestartServerErrorResponse
+}
+
+type GetTerminalRexStatusResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	Error                             *GetTerminalRexStatusErrorResponse
+	JSON200                           *GetTerminalRexStatusResponse
+	ApplicationProblemPlusJSONDefault *GetTerminalRexStatusErrorResponse
 }
 
 type GetSnapshotResp struct {
@@ -69269,6 +70795,14 @@ type AbortFederationSpokeInputBody struct {
 	Force  *bool   `json:"force,omitempty"`
 }
 
+type Account struct {
+	Credential bool    `json:"credential"`
+	Host       string  `json:"host"`
+	Kind       string  `json:"kind"`
+	Ready      bool    `json:"ready"`
+	Reason     *string `json:"reason,omitempty"`
+}
+
 type ActionStatusBody struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema        *string `json:"$schema,omitempty"`
@@ -69287,7 +70821,7 @@ type ActivateEnrollmentInputBody struct {
 type Activity struct {
 	CollapseThreads                bool              `json:"collapse_threads"`
 	DefaultBranchMaxCommits        int64             `json:"default_branch_max_commits"`
-	DefaultBranchRetentionDays     int64             `json:"default_branch_retention_days"`
+	DefaultBranchRetentionDays     *int64            `json:"default_branch_retention_days,omitempty"`
 	EventTypes                     []string          `json:"event_types"`
 	HideBots                       bool              `json:"hide_bots"`
 	HideClosed                     bool              `json:"hide_closed"`
@@ -69864,6 +71398,25 @@ type ConnectDevboxRequest struct {
 	Registry string  `json:"registry"`
 }
 
+type ConnectInputBody struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema *string `json:"$schema,omitempty"`
+	Host   string  `json:"host"`
+	Kind   string  `json:"kind"`
+	Token  string  `json:"token"`
+}
+
+type ConnectOutputBody struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema          *string `json:"$schema,omitempty"`
+	Host            string  `json:"host"`
+	Kind            string  `json:"kind"`
+	Login           string  `json:"login"`
+	Ready           bool    `json:"ready"`
+	Reason          *string `json:"reason,omitempty"`
+	RestartRequired bool    `json:"restartRequired"`
+}
+
 type Connection struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema             *string `json:"$schema,omitempty"`
@@ -70060,6 +71613,7 @@ type DeferMergePRBody struct {
 type DependencyCapabilities struct {
 	Gh   bool `json:"gh"`
 	Git  bool `json:"git"`
+	Rex  bool `json:"rex"`
 	Tmux bool `json:"tmux"`
 }
 
@@ -70067,6 +71621,36 @@ type Detail struct {
 	CollapseSingleLineBreaks       bool  `json:"collapse_single_line_breaks"`
 	InitialTimelineEntryLimit      int64 `json:"initial_timeline_entry_limit"`
 	RenderCommitMessagesAsMarkdown bool  `json:"render_commit_messages_as_markdown"`
+}
+
+type DeviceExchangeInputBody struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema     *string `json:"$schema,omitempty"`
+	DeviceCode string  `json:"device_code"`
+	ExpiresIn  int64   `json:"expires_in"`
+	Interval   int64   `json:"interval"`
+}
+
+type DeviceExchangeOutputBody struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema          *string `json:"$schema,omitempty"`
+	Host            string  `json:"host"`
+	Kind            string  `json:"kind"`
+	Login           string  `json:"login"`
+	Ready           bool    `json:"ready"`
+	Reason          *string `json:"reason,omitempty"`
+	RestartRequired bool    `json:"restartRequired"`
+	State           string  `json:"state"`
+}
+
+type DeviceStartOutputBody struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema          *string `json:"$schema,omitempty"`
+	DeviceCode      string  `json:"device_code"`
+	ExpiresIn       int64   `json:"expires_in"`
+	Interval        int64   `json:"interval"`
+	UserCode        string  `json:"user_code"`
+	VerificationURI string  `json:"verification_uri"`
 }
 
 type DiffDescriptor struct {
@@ -70444,8 +72028,10 @@ type ExternalContextSourcesResponse struct {
 type FeatureCapabilities struct {
 	MoshAttach      bool    `json:"moshAttach"`
 	ResourceMetrics bool    `json:"resourceMetrics"`
+	RexVersion      *string `json:"rexVersion,omitempty"`
 	SetupHook       bool    `json:"setupHook"`
 	TeardownHook    bool    `json:"teardownHook"`
+	TerminalBackend *string `json:"terminalBackend,omitempty"`
 	TmuxVersion     *string `json:"tmuxVersion,omitempty"`
 }
 
@@ -70707,6 +72293,29 @@ type GithubStateOutputBody struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema *string `json:"$schema,omitempty"`
 	State  string  `json:"state"`
+}
+
+type GithubTeam struct {
+	Name string `json:"name"`
+	Slug string `json:"slug"`
+}
+
+type GithubTeamMember struct {
+	Login        string `json:"login"`
+	PlatformHost string `json:"platform_host"`
+}
+
+type GithubTeamMembersResponse struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema     *string            `json:"$schema,omitempty"`
+	ErrorData  *string            `json:"error,omitempty"`
+	Incomplete *bool              `json:"incomplete,omitempty"`
+	Members    []GithubTeamMember `json:"members"`
+}
+
+type GithubTeamRepo struct {
+	PlatformRepoID int64  `json:"platform_repo_id"`
+	RepoPath       string `json:"repo_path"`
 }
 
 type Hit struct {
@@ -71399,6 +73008,13 @@ type ListLaunchTargetsOutputBody struct {
 	LaunchTargets []LaunchTarget `json:"launch_targets"`
 }
 
+type ListOutputBody struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema       *string   `json:"$schema,omitempty"`
+	Accounts     []Account `json:"accounts"`
+	GithubSignIn bool      `json:"githubSignIn"`
+}
+
 type ListProjectBranchesOutputBody struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema   *string  `json:"$schema,omitempty"`
@@ -71895,7 +73511,12 @@ type NotificationsResponse struct {
 }
 
 type NotificationsSettingsResponse struct {
-	Enabled bool `json:"enabled"`
+	Mode            NotificationsSettingsResponseMode `json:"mode"`
+	RestartRequired bool                              `json:"restart_required"`
+}
+
+type NotificationsSettingsUpdate struct {
+	Mode *NotificationsSettingsUpdateMode `json:"mode,omitempty"`
 }
 
 type OperationAvailability struct {
@@ -72113,12 +73734,13 @@ type ProviderSettingsResponse struct {
 
 type ProviderSettingsUpdate struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema       *string             `json:"$schema,omitempty"`
-	Activity     *Activity           `json:"activity,omitempty"`
-	Detail       *Detail             `json:"detail,omitempty"`
-	Issues       *Issues             `json:"issues,omitempty"`
-	PullRequests *PullRequests       `json:"pull_requests,omitempty"`
-	Sync         *SyncSettingsUpdate `json:"sync,omitempty"`
+	Schema        *string                      `json:"$schema,omitempty"`
+	Activity      *Activity                    `json:"activity,omitempty"`
+	Detail        *Detail                      `json:"detail,omitempty"`
+	Issues        *Issues                      `json:"issues,omitempty"`
+	Notifications *NotificationsSettingsUpdate `json:"notifications,omitempty"`
+	PullRequests  *PullRequests                `json:"pull_requests,omitempty"`
+	Sync          *SyncSettingsUpdate          `json:"sync,omitempty"`
 }
 
 type ProviderStateConflict struct {
@@ -73017,6 +74639,16 @@ type ReviewerAccounts struct {
 	CandidateError string            `json:"candidate_error"`
 }
 
+type RexStatus struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema      *string        `json:"$schema,omitempty"`
+	APIRevision *int64         `json:"api_revision,omitempty"`
+	Detail      *string        `json:"detail,omitempty"`
+	Endpoint    *string        `json:"endpoint,omitempty"`
+	State       RexStatusState `json:"state"`
+	Version     *string        `json:"version,omitempty"`
+}
+
 type RoborevConfiguredRepositoriesResponse struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema       *string                               `json:"$schema,omitempty"`
@@ -73060,9 +74692,12 @@ type RuntimeAttachSpecResponse struct {
 	Command           []string `json:"command"`
 	Kind              string   `json:"kind"`
 	RequiresLocalHost bool     `json:"requires_local_host"`
+	RexBlockID        *string  `json:"rex_block_id,omitempty"`
+	RexEndpoint       *string  `json:"rex_endpoint,omitempty"`
+	RexSessionID      *string  `json:"rex_session_id,omitempty"`
 	SessionKey        string   `json:"session_key"`
 	TargetKey         string   `json:"target_key"`
-	TmuxSession       string   `json:"tmux_session"`
+	TmuxSession       *string  `json:"tmux_session,omitempty"`
 	Version           int64    `json:"version"`
 }
 
@@ -73184,15 +74819,15 @@ type SettingsResponse struct {
 	Notifications NotificationsSettingsResponse `json:"notifications"`
 
 	// ProviderSettingsLoaded Whether hub-owned fields (repositories, presets, activity, detail, sync, pull requests, issues, notifications) hold the effective values. False on a spoke when the hub's settings were not loaded; those fields cannot be edited until they are.
-	ProviderSettingsLoaded bool                    `json:"provider_settings_loaded"`
-	PullRequests           PullRequests            `json:"pull_requests"`
-	QuickActions           []QuickAction           `json:"quick_actions"`
-	RepoPresets            []RepoPreset            `json:"repo_presets"`
-	Repos                  []ConfiguredRepoStatus  `json:"repos"`
-	Roborev                RoborevSettingsResponse `json:"roborev"`
-	Sync                   SyncSettingsResponse    `json:"sync"`
-	Terminal               Terminal                `json:"terminal"`
-	Workspaces             Workspaces              `json:"workspaces"`
+	ProviderSettingsLoaded bool                      `json:"provider_settings_loaded"`
+	PullRequests           PullRequests              `json:"pull_requests"`
+	QuickActions           []QuickAction             `json:"quick_actions"`
+	RepoPresets            []RepoPreset              `json:"repo_presets"`
+	Repos                  []ConfiguredRepoStatus    `json:"repos"`
+	Roborev                RoborevSettingsResponse   `json:"roborev"`
+	Sync                   SyncSettingsResponse      `json:"sync"`
+	Terminal               Terminal                  `json:"terminal"`
+	Workspaces             WorkspaceSettingsResponse `json:"workspaces"`
 }
 
 type SiblingBrowserLoginTicketBody struct {
@@ -73505,11 +75140,15 @@ type SubmitInitialMessageInputBody struct {
 }
 
 type SyncSettingsResponse struct {
-	BudgetPerHour int64 `json:"budget_per_hour"`
+	BudgetPerHour   int64  `json:"budget_per_hour"`
+	Interval        string `json:"interval"`
+	RestartRequired bool   `json:"restart_required"`
 }
 
 type SyncSettingsUpdate struct {
-	BudgetPerHour *int64 `json:"budget_per_hour,omitempty"`
+	BranchRetentionDays *SyncSettingsUpdateBranchRetentionDays `json:"branch_retention_days,omitempty"`
+	BudgetPerHour       *int64                                 `json:"budget_per_hour,omitempty"`
+	Interval            *SyncSettingsUpdateInterval            `json:"interval,omitempty"`
 }
 
 type SyncStatus struct {
@@ -73544,17 +75183,19 @@ type TelemetryEventResponse struct {
 }
 
 type Terminal struct {
-	CursorBlink      bool    `json:"cursor_blink"`
-	FontFamily       string  `json:"font_family"`
-	FontLigatures    bool    `json:"font_ligatures"`
-	FontSize         int64   `json:"font_size"`
-	Graphics         bool    `json:"graphics"`
-	HideTmuxStatus   bool    `json:"hide_tmux_status"`
-	LetterSpacing    int64   `json:"letter_spacing"`
-	LineHeight       float64 `json:"line_height"`
-	RetainedSessions int64   `json:"retained_sessions"`
-	Scrollback       int64   `json:"scrollback"`
-	TmuxMouse        bool    `json:"tmux_mouse"`
+	Backend          *TerminalBackend `json:"backend,omitempty"`
+	CursorBlink      bool             `json:"cursor_blink"`
+	FontFamily       string           `json:"font_family"`
+	FontLigatures    bool             `json:"font_ligatures"`
+	FontSize         int64            `json:"font_size"`
+	Graphics         bool             `json:"graphics"`
+	HideTmuxStatus   bool             `json:"hide_tmux_status"`
+	LetterSpacing    int64            `json:"letter_spacing"`
+	LineHeight       float64          `json:"line_height"`
+	RetainedSessions int64            `json:"retained_sessions"`
+	RexEndpoint      *string          `json:"rex_endpoint,omitempty"`
+	Scrollback       int64            `json:"scrollback"`
+	TmuxMouse        bool             `json:"tmux_mouse"`
 }
 
 type TerminalClipboardInputBody struct {
@@ -73699,22 +75340,23 @@ type UpdateRepoPresetInputBody struct {
 
 type UpdateSettingsRequest struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema       *string                  `json:"$schema,omitempty"`
-	Acp          *ACPSettingsUpdate       `json:"acp,omitempty"`
-	Activity     *Activity                `json:"activity,omitempty"`
-	Agents       []Agent                  `json:"agents,omitempty"`
-	AirplaneMode *bool                    `json:"airplane_mode,omitempty"`
-	Detail       *Detail                  `json:"detail,omitempty"`
-	Issues       *Issues                  `json:"issues,omitempty"`
-	KataProjects []KataProjectRepoMapping `json:"kata_projects,omitempty"`
-	Mcp          *McpSettingsUpdate       `json:"mcp,omitempty"`
-	Modes        *ModeVisibility          `json:"modes,omitempty"`
-	PullRequests *PullRequests            `json:"pull_requests,omitempty"`
-	QuickActions []QuickAction            `json:"quick_actions,omitempty"`
-	Roborev      *RoborevSettingsUpdate   `json:"roborev,omitempty"`
-	Sync         *SyncSettingsUpdate      `json:"sync,omitempty"`
-	Terminal     *Terminal                `json:"terminal,omitempty"`
-	Workspaces   *WorkspaceSettingsUpdate `json:"workspaces,omitempty"`
+	Schema        *string                      `json:"$schema,omitempty"`
+	Acp           *ACPSettingsUpdate           `json:"acp,omitempty"`
+	Activity      *Activity                    `json:"activity,omitempty"`
+	Agents        []Agent                      `json:"agents,omitempty"`
+	AirplaneMode  *bool                        `json:"airplane_mode,omitempty"`
+	Detail        *Detail                      `json:"detail,omitempty"`
+	Issues        *Issues                      `json:"issues,omitempty"`
+	KataProjects  []KataProjectRepoMapping     `json:"kata_projects,omitempty"`
+	Mcp           *McpSettingsUpdate           `json:"mcp,omitempty"`
+	Modes         *ModeVisibility              `json:"modes,omitempty"`
+	Notifications *NotificationsSettingsUpdate `json:"notifications,omitempty"`
+	PullRequests  *PullRequests                `json:"pull_requests,omitempty"`
+	QuickActions  []QuickAction                `json:"quick_actions,omitempty"`
+	Roborev       *RoborevSettingsUpdate       `json:"roborev,omitempty"`
+	Sync          *SyncSettingsUpdate          `json:"sync,omitempty"`
+	Terminal      *Terminal                    `json:"terminal,omitempty"`
+	Workspaces    *WorkspaceSettingsUpdate     `json:"workspaces,omitempty"`
 }
 
 type UserRepository struct {
@@ -74384,7 +76026,10 @@ type WorkspaceResponse struct {
 	Repo               RepoRefResponse                  `json:"repo"`
 	RepoName           string                           `json:"repo_name"`
 	RepoOwner          string                           `json:"repo_owner"`
+	RexSessionID       *string                          `json:"rex_session_id,omitempty"`
+	RexSessionLabel    *string                          `json:"rex_session_label,omitempty"`
 	Status             string                           `json:"status"`
+	TerminalBackend    *string                          `json:"terminal_backend,omitempty"`
 	TmuxActivitySource string                           `json:"tmux_activity_source"`
 	TmuxLastOutputAt   *string                          `json:"tmux_last_output_at"`
 	TmuxPaneTitle      *string                          `json:"tmux_pane_title,omitempty"`
@@ -74403,11 +76048,25 @@ type WorkspaceRuntimeResponse struct {
 	Sessions      []SessionInfo  `json:"sessions"`
 }
 
+type WorkspaceSettingsResponse struct {
+	AdoptExternalAgents    bool                                            `json:"adopt_external_agents"`
+	AutoAssignOnCreate     bool                                            `json:"auto_assign_on_create"`
+	DefaultExecutionTarget *string                                         `json:"default_execution_target,omitempty"`
+	DefaultSidebarView     WorkspaceSettingsResponseDefaultSidebarView     `json:"default_sidebar_view"`
+	DetailSessionPlacement WorkspaceSettingsResponseDetailSessionPlacement `json:"detail_session_placement"`
+	IdleRuntimeStopHours   int64                                           `json:"idle_runtime_stop_hours"`
+	IssueBranchStyle       WorkspaceSettingsResponseIssueBranchStyle       `json:"issue_branch_style"`
+	ShowAgentStatusInLists bool                                            `json:"show_agent_status_in_lists"`
+}
+
 type WorkspaceSettingsUpdate struct {
+	AdoptExternalAgents    *bool                                          `json:"adopt_external_agents,omitempty"`
 	AutoAssignOnCreate     *bool                                          `json:"auto_assign_on_create,omitempty"`
 	DefaultExecutionTarget *string                                        `json:"default_execution_target,omitempty"`
 	DefaultSidebarView     *WorkspaceSettingsUpdateDefaultSidebarView     `json:"default_sidebar_view,omitempty"`
 	DetailSessionPlacement *WorkspaceSettingsUpdateDetailSessionPlacement `json:"detail_session_placement,omitempty"`
+	IdleRuntimeStopHours   *int64                                         `json:"idle_runtime_stop_hours,omitempty"`
+	IssueBranchStyle       *WorkspaceSettingsUpdateIssueBranchStyle       `json:"issue_branch_style,omitempty"`
 	ShowAgentStatusInLists *bool                                          `json:"show_agent_status_in_lists,omitempty"`
 }
 
@@ -74500,14 +76159,6 @@ type WorkspaceViewState struct {
 
 	// ActiveTab Selected workflow tab: home, terminal, or session:<key>; empty when unset
 	ActiveTab string `json:"active_tab"`
-}
-
-type Workspaces struct {
-	AutoAssignOnCreate     bool                             `json:"auto_assign_on_create"`
-	DefaultExecutionTarget *string                          `json:"default_execution_target,omitempty"`
-	DefaultSidebarView     WorkspacesDefaultSidebarView     `json:"default_sidebar_view"`
-	DetailSessionPlacement WorkspacesDetailSessionPlacement `json:"detail_session_placement"`
-	ShowAgentStatusInLists bool                             `json:"show_agent_status_in_lists"`
 }
 
 type WorktreeFromMergeRequestResponse struct {

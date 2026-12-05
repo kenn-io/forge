@@ -1,12 +1,15 @@
-<script lang="ts">
+<script lang="ts" generics="ChildProps extends object">
   import { Effect } from "effect";
   import { onDestroy, untrack, type Component } from "svelte";
   import { makeAppRuntime } from "../lib/app/runtime.js";
   import { setAppRuntime } from "../lib/app/runtime-context.js";
 
-  type Props = { component: Component } & Record<string, unknown>;
+  interface Props {
+    component: Component<ChildProps>;
+    componentProps: ChildProps;
+  }
 
-  let { component: Child, ...childProps }: Props = $props();
+  let { component: Child, componentProps }: Props = $props();
   const runtime = makeAppRuntime();
   setAppRuntime(untrack(() => runtime));
   onDestroy(() => {
@@ -14,4 +17,4 @@
   });
 </script>
 
-<Child {...childProps} />
+<Child {...componentProps} />

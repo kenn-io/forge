@@ -34,6 +34,25 @@ export interface CIBucketedChecks {
   longestCompletedDurationSeconds: number | undefined;
 }
 
+type LabeledBucket = { key: CIBucket; singular: string; plural: string };
+const ARIA_ORDER: LabeledBucket[] = [
+  { key: "failed", singular: "failed check", plural: "failed checks" },
+  { key: "pending", singular: "pending check", plural: "pending checks" },
+  { key: "unknown", singular: "unknown check", plural: "unknown checks" },
+  { key: "passed", singular: "passed check", plural: "passed checks" },
+  { key: "skipped", singular: "skipped check", plural: "skipped checks" },
+];
+
+/** Screen-reader summary of bucketed checks, most urgent bucket first. */
+export function composeAriaLabel(bucketed: CIBucketedChecks): string {
+  const parts = ARIA_ORDER.map(({ key, singular, plural }) => {
+    const n = bucketed[key].length;
+    if (n === 0) return null;
+    return `${n} ${n === 1 ? singular : plural}`;
+  }).filter((p): p is string => p !== null);
+  return parts.length === 0 ? "CI: no checks" : `CI: ${parts.join(", ")}`;
+}
+
 export function bucketCIChecks(checks: CICheck[]): CIBucketedChecks {
   const result: CIBucketedChecks = {
     failed: [],

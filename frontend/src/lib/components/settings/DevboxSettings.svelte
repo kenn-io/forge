@@ -49,6 +49,15 @@
   );
   const selfHost = $derived(hosts?.find((host) => host.kind === "self") ?? null);
 
+  // Names the multiplexer a host gives new workspaces when it is Rex, so a
+  // host whose Rex server is down stands out before a workspace fails there.
+  function rexLabel(host: HostSummary | undefined | null): string | null {
+    const capabilities = host?.capabilities;
+    if (capabilities?.features.terminalBackend !== "rex") return null;
+    if (!capabilities.dependencies.rex) return "Rex unavailable";
+    return `Rex ${capabilities.features.rexVersion ?? ""}`.trim();
+  }
+
   function memberStatus(host: HostSummary): { label: string; detail: string; offline: boolean } {
     if (checkingHosts) return { label: "Checking…", detail: "", offline: false };
     const write = host.operationAvailability.workspaceWrite;
@@ -193,7 +202,11 @@
       <input type="radio" name="workspace-machine" value="" bind:group={choice} disabled={mutating} aria-label="Run new workspaces on this Forge machine" onchange={() => select("")} />
       <MonitorIcon size={18} aria-hidden="true" />
       <div class="copy machine">
-        <div class="machine-heading"><strong>This Forge machine</strong>{#if selfHost?.name.trim()}<span class="state">{selfHost.name.trim()}</span>{/if}</div>
+        <div class="machine-heading">
+          <strong>This Forge machine</strong>
+          {#if selfHost?.name.trim()}<span class="state">{selfHost.name.trim()}</span>{/if}
+          {#if rexLabel(selfHost)}<span class="state">{rexLabel(selfHost)}</span>{/if}
+        </div>
         <p>Files, agents and tests run where Forge is running.</p>
       </div>
     </li>
@@ -207,6 +220,7 @@
           <div class="machine-heading">
             <strong>{host.name.trim() || host.hostname?.trim() || host.baseURL}</strong>
             <span class={["state", current.offline && "offline", current.label === "Online" && "online"]}>{current.label}</span>
+            {#if !current.offline && rexLabel(host)}<span class="state">{rexLabel(host)}</span>{/if}
           </div>
           <p>Fleet {host.federationRole === "hub" ? "hub" : "spoke"} · {host.baseURL}{current.detail ? ` · ${current.detail}` : ""}</p>
         </div>
@@ -214,6 +228,7 @@
     {/each}
     {#each connections as connection (connection.id)}
       {@const current = status(connection)}
+      {@const devboxHost = hosts?.find((item) => item.configKey === `devbox:${connection.id}`)}
       <li class="machine-row">
         <!-- kit-ui-check-ignore: a machine row shows an icon, status, and actions, which RadioGroup cannot -->
         <input type="radio" name="workspace-machine" value={`devbox:${connection.id}`} bind:group={choice} disabled={mutating || connection.maintenance} aria-label={`Run new workspaces on ${connection.name}`} onchange={() => select(`devbox:${connection.id}`)} />
@@ -222,6 +237,7 @@
           <div class="machine-heading">
             <strong>{connection.name}</strong>
             <span class={["state", current.offline && "offline", current.label === "Online" && "online"]}>{current.label}</span>
+            {#if !current.offline && rexLabel(devboxHost)}<span class="state">{rexLabel(devboxHost)}</span>{/if}
           </div>
           <p>Devbox · Account {connection.account}{current.detail ? ` · ${current.detail}` : ""}</p>
         </div>

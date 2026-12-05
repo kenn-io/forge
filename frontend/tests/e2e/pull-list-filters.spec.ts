@@ -60,7 +60,8 @@ async function mockPulls(page: Page) {
     // The server applies label filters before its limit, ignoring case; the mock does the same.
     const required = url.searchParams.getAll("labels").map((name) => name.toLowerCase());
     const excluded = url.searchParams.getAll("exclude_labels").map((name) => name.toLowerCase());
-    const names = (row: { labels?: { name: string }[] }) => (row.labels ?? []).map((label) => label.name.toLowerCase());
+    const names = (row: { Number: number; labels?: { name: string }[] }) =>
+      (row.labels ?? []).map((label) => label.name.toLowerCase());
     const rows = [
       pull(10, "Approved review queue", {
         labels: [{ name: "bug", color: "d73a4a", is_default: true }],
@@ -132,8 +133,9 @@ test("PR filters all apply and each pair of opposites is pick-one", async ({ pag
     await filterPanel.locator(".kit-filter-dropdown__section-title, .kit-filter-dropdown__item").allTextContents()
   )
     .map((text) => text.trim())
-    .filter((text) => ["Pull requests", "Has workspace", "View"].includes(text));
-  expect(workspaceGrouping).toEqual(["Pull requests", "Has workspace", "View"]);
+    .filter((text) => ["Filters", "Has workspace", "Pull requests"].includes(text));
+  // Has workspace is a filter the PR and issue lists share, not a PR-only condition.
+  expect(workspaceGrouping).toEqual(["Filters", "Has workspace", "Pull requests"]);
 
   await filterPanel.getByRole("button", { name: "Has workspace" }).click();
   await expect(rows).toHaveText([/Approved review queue/, /Ready failed workflow/]);

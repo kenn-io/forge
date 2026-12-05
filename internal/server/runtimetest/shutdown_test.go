@@ -82,11 +82,13 @@ func TestServerShutdownClosesSSESubscribers(t *testing.T) {
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
 
-	// Open an SSE connection and pull the first line so we know
-	// the handler is actively streaming.
-	respReq, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addr+"/api/v1/events", nil)
+	// Open an SSE connection without a client-side timeout so only server
+	// shutdown can close the stream.
+	clientCtx, cancelClient := context.WithCancel(t.Context())
+	t.Cleanup(cancelClient)
+	respReq, err := http.NewRequestWithContext(clientCtx, http.MethodGet, "http://"+addr+"/api/v1/events", nil)
 	require.NoError(err)
-	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(respReq)
+	resp, err := (&http.Client{}).Do(respReq)
 	require.NoError(err)
 	t.Cleanup(func() {
 		if resp != nil && resp.Body != nil {
@@ -103,26 +105,22 @@ func TestServerShutdownClosesSSESubscribers(t *testing.T) {
 		close(readDone)
 	}()
 
-	// Shutdown must complete well within ctx — if the hub is not
-	// closed, http.Server.Shutdown would hang on the SSE handler
-	// until the 2 s deadline.
-	start := time.Now()
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	// If the SSE hub is not closed, http.Server.Shutdown hangs on the open SSE
+	// handler until ctx expires and returns context.DeadlineExceeded.
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	require.NoError(srv.Shutdown(ctx))
-	require.Less(time.Since(start), time.Second,
-		"Shutdown took too long; SSE hub likely not closed")
 
 	select {
 	case <-readDone:
-	case <-time.After(time.Second):
+	case <-time.After(5 * time.Second):
 		require.FailNow("SSE connection did not close after Shutdown")
 	}
 
 	select {
 	case e := <-serveErr:
 		require.ErrorIs(e, http.ErrServerClosed)
-	case <-time.After(time.Second):
+	case <-time.After(5 * time.Second):
 		require.FailNow("Serve did not return after Shutdown")
 	}
 }

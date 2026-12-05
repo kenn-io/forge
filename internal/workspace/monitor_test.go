@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/platform"
 
@@ -48,7 +49,7 @@ func (s *staticPullCandidateSource) ListOpenPullCandidates(
 
 func setupMonitorRepo(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
+	dir := gitfixture.ScratchDir(t)
 	remote := filepath.Join(dir, "remote.git")
 	work := filepath.Join(dir, "work")
 
@@ -379,7 +380,12 @@ func TestPRMonitorRefreshWorkspaceAssociationAssociatesKataTask(t *testing.T) {
 	update, changed, err := monitor.RefreshWorkspaceAssociation(ctx, "ws-kata")
 	require.NoError(err)
 	assert.True(changed)
-	assert.Equal(PRAssociationUpdate{WorkspaceID: "ws-kata", PRNumber: 42}, update)
+	assert.False(update.AssociatedAt.IsZero())
+	assert.Equal(WorkspacePRAssociation{
+		WorkspaceID: "ws-kata", Provider: platform.Kind("github"), PlatformHost: "github.com",
+		RepoPath: "acme/widget", Owner: "acme", Name: "widget", PRNumber: 42,
+		AssociatedAt: update.AssociatedAt,
+	}, update)
 
 	ws, err := d.GetWorkspace(ctx, "ws-kata")
 	require.NoError(err)
@@ -783,7 +789,7 @@ func TestPRMonitorRefreshWorkspaceAssociationReturnsInspectionError(t *testing.T
 	require.Error(err)
 	require.ErrorContains(err, "detect associated PR")
 	assert.False(changed)
-	assert.Equal(PRAssociationUpdate{}, update)
+	assert.Equal(WorkspacePRAssociation{}, update)
 
 	updates, err := monitor.RunOnce(ctx)
 	require.NoError(err)

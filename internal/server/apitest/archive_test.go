@@ -485,6 +485,7 @@ func (archiveStatusController) Status(context.Context, []platform.RepoRef) ([]ar
 func setupArchiveTestServer(
 	t *testing.T,
 	controller archive.Controller,
+	configure ...func(*archive.Service),
 ) (*server.Server, *db.DB, *archiveAPITestProvider, *atomic.Int32, platform.RepoRef) {
 	t.Helper()
 	database := dbtest.Open(t)
@@ -505,6 +506,9 @@ func setupArchiveTestServer(
 		)
 		require.NoError(t, serviceErr)
 		service.SetWake(func() { wakeCount.Add(1) })
+		for _, fn := range configure {
+			fn(service)
+		}
 		requireEnsureConfigured(t, service, []platform.RepoRef{ref})
 		controller = service
 	}
@@ -713,7 +717,9 @@ func TestAPIArchiveSnapshotReadsCache(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	assert := assert.New(t)
 	require := require.New(t)
-	srv, database, provider, _, ref := setupArchiveTestServer(t, nil)
+	srv, database, provider, _, ref := setupArchiveTestServer(t, nil, func(s *archive.Service) {
+		s.SetSnapshotLimitsForTesting(4, 0)
+	})
 	client := setupTestClient(t, srv)
 	repo, err := database.GetRepoByIdentity(t.Context(), platformdb.DBRepoIdentity(ref))
 	require.NoError(err)
@@ -758,7 +764,7 @@ func TestAPIArchiveSnapshotReadsCache(t *testing.T) {
 	assert.Equal(generated.ProblemErrorCodeValidationError, rejected.Error.Code)
 
 	_, err = database.WriteDB().ExecContext(t.Context(), `
- WITH RECURSIVE sequence(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM sequence WHERE n<10001)
+ WITH RECURSIVE sequence(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM sequence WHERE n<5)
  INSERT INTO forge_mr_events (merge_request_id,event_type,dedupe_key,created_at)
  SELECT ?, 'review', 'review-' || n, ? FROM sequence`, mrID, now)
 	require.NoError(err)

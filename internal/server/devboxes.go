@@ -129,6 +129,12 @@ func (s *Server) registerDevboxAPI(api huma.API) {
 	}
 }
 
+func (s *Server) issueWorkspaceBranchSlugEnabled() bool {
+	s.cfgMu.Lock()
+	defer s.cfgMu.Unlock()
+	return s.cfg.IssueWorkspaceBranchSlugEnabled()
+}
+
 func (s *Server) createDevboxWorkspace(ctx context.Context, input *devboxapi.CreateDevboxWorkspaceInput) (*httpapi.BodyOutput[workspaceapi.WorkspaceResponse], error) {
 	connections, err := s.devboxController()
 	if err != nil {
@@ -174,7 +180,7 @@ func (s *Server) createDevboxWorkspace(ctx context.Context, input *devboxapi.Cre
 			Repository:  providerplane.RepositoryRoute{Provider: repo.Platform, PlatformHost: repo.PlatformHost, Owner: repo.Owner, Name: repo.Name},
 			RepoKey:     repo.Key,
 			ForCreation: true,
-			ItemType:    kind, ItemNumber: number, GitHeadRef: body.Branch,
+			ItemType:    kind, ItemNumber: number, GitHeadRef: body.Branch, IssueBranchSlug: s.issueWorkspaceBranchSlugEnabled(),
 		})
 		if err != nil {
 			return nil, err

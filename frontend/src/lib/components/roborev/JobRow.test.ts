@@ -20,7 +20,7 @@ function makeJob(tokenUsage?: string): ReviewJob {
     retry_count: 0,
     started_at: "2026-04-10T12:03:00Z",
     status: "done",
-    token_usage: tokenUsage,
+    ...(tokenUsage === undefined ? {} : { token_usage: tokenUsage }),
   };
 }
 

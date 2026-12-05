@@ -90,10 +90,12 @@ func TestRepoBrowserRefsReportsTruncationForLargeRefSets(t *testing.T) {
 	acquireRepoBrowserTestSlot(t)
 	require := require.New(t)
 	assert := assert.New(t)
-	srv, work := setupRepoBrowserServer(t, "github", "github.com", "acme/widgets")
+	const refLimit = 5
+	srv, work, clones := setupRepoBrowserServerWithClones(t, "github", "github.com", "acme/widgets")
+	clones.SetRepoBrowserRefLimitForTesting(refLimit)
 	remote := filepath.Join(filepath.Dir(work), "remote.git")
 	mainSHA := testGitSHA(t, work, "main")
-	for i := range gitclone.RepoBrowserRefLimit + 1 {
+	for i := range refLimit + 1 {
 		serverRepoBrowserGit(t, remote, "update-ref", fmt.Sprintf("refs/heads/branch-%04d", i), mainSHA)
 	}
 
@@ -105,7 +107,7 @@ func TestRepoBrowserRefsReportsTruncationForLargeRefSets(t *testing.T) {
 	var body repobrowserapi.RepoBrowserRefsResponse
 	require.NoError(json.Unmarshal(rr.Body.Bytes(), &body))
 	assert.True(body.Truncated)
-	assert.Len(body.Refs, gitclone.RepoBrowserRefLimit)
+	assert.Len(body.Refs, refLimit)
 	assert.Equal("main", body.DefaultRef.Name)
 	assert.Equal(mainSHA, body.DefaultRef.SHA)
 }

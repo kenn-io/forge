@@ -105,14 +105,14 @@ it.layer(StartupTestLayer)("startup timeout", (it) => {
   it.effect("keeps waiting for backend readiness beyond the settings request timeout", () =>
     Effect.gen(function* () {
       let ready = false;
-      const settingsResponse = { delayed: true };
+      const settings = makeStartupSnapshot();
       vi.stubGlobal("fetch", ((input: RequestInfo | URL) => {
         const request = input instanceof Request ? input : new Request(input);
         const pathname = new URL(request.url).pathname;
         if (pathname.endsWith("/healthz")) {
           return Promise.resolve(Response.json({}, { status: ready ? 200 : 503 }));
         }
-        return Promise.resolve(Response.json(settingsResponse));
+        return Promise.resolve(Response.json(settings));
       }) satisfies typeof fetch);
 
       const startup = yield* StartupWorkflow;
@@ -124,7 +124,7 @@ it.layer(StartupTestLayer)("startup timeout", (it) => {
       ready = true;
       yield* TestClock.adjust("1500 millis");
       yield* Effect.yieldNow;
-      assert.deepStrictEqual(yield* Fiber.join(fiber), settingsResponse);
+      assert.deepStrictEqual(yield* Fiber.join(fiber), settings);
     }),
   );
 });

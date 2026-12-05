@@ -98,7 +98,8 @@ func (s *Syncer) RunRelay(ctx context.Context, options RelayOptions) {
 	for ctx.Err() == nil {
 		stream, err := activityrelay.Open(ctx, options.Client, options.URL)
 		accepted := err == nil
-		if accepted {
+		// Test err itself: NilAway cannot see through accepted that stream is set.
+		if err == nil {
 			if warned && !announced {
 				slog.Info("relay subscription reconnected")
 				announced = true
@@ -184,13 +185,31 @@ type relayQueue struct {
 	order   []activityrelay.Hint
 	pending map[activityrelay.Hint]struct{}
 	signal  chan struct{}
+
+	// Optional test overrides; non-positive values use the package defaults.
+	limit           int
+	workflowReserve int
+}
+
+func (q *relayQueue) queueLimit() int {
+	if q.limit > 0 {
+		return q.limit
+	}
+	return relayQueueLimit
+}
+
+func (q *relayQueue) workflowReserveLimit() int {
+	if q.workflowReserve > 0 {
+		return q.workflowReserve
+	}
+	return relayWorkflowReserve
 }
 
 func (q *relayQueue) push(hint activityrelay.Hint) {
 	q.mu.Lock()
-	limit := relayQueueLimit
+	limit := q.queueLimit()
 	if hint.Target == activityrelay.WorkflowRuns {
-		limit += relayWorkflowReserve
+		limit += q.workflowReserveLimit()
 	}
 	if _, waiting := q.pending[hint]; !waiting && len(q.order) < limit {
 		if q.pending == nil {
@@ -232,7 +251,7 @@ func (s *Syncer) drainRelayQueue(ctx context.Context, queue *relayQueue) {
 			if !s.SyncEnabled() {
 				continue
 			}
-			err := s.refreshRelayHint(WithSyncBudget(ctx), hint)
+			err := s.refreshRelayHint(WithSyncBudget(withBackgroundResponseTimeout(ctx)), hint)
 			if err != nil && ctx.Err() == nil && !isReportedGitAccessFailure(err) {
 				slog.Warn("relay refresh failed", "repository_id", hint.RepositoryID, "target", hint.Target, "number", hint.Number, "err", err)
 			}
@@ -324,7 +343,7 @@ func (s *Syncer) refreshRelayHint(ctx context.Context, hint activityrelay.Hint) 
 		if budget := s.hosts().budgets[bucket]; budget != nil && !budget.CanSpend(cost) {
 			return nil
 		}
-		err = s.syncRepo(ctx, repo)
+		err = s.syncRepo(withDrainRepoTimeout(withDrainTimeouts(ctx), repo), repo)
 	case activityrelay.RepositoryRefs:
 		if budget := s.hosts().budgets[bucket]; budget != nil && !budget.CanSpend(cost) {
 			return nil

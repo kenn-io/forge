@@ -1,9 +1,14 @@
 import { assert, it } from "@effect/vitest";
-import { Deferred, Effect, Fiber, Ref } from "effect";
+import { Deferred, Effect, Fiber, Layer, Ref } from "effect";
 import { TestClock } from "effect/testing";
+import { makeGeneratedApiLayer } from "../api/generated-api.js";
 import type { DiffResponseWire, FilePreview, FilesResponseWire } from "../api/types.js";
+import { makeGeneratedClient } from "../testing/generated-client.js";
 import { DiffWorkflow, DiffWorkflowLive, type ProviderDiffRead } from "./diff-workflow.js";
 import { FilePreviewUnavailable, FilePreviewWorkflow, FilePreviewWorkflowLive } from "./diff-preview-workflow.js";
+
+// Each test hands the workflow its own read effect, so the API client stays unmocked.
+const GeneratedApiTest = makeGeneratedApiLayer(makeGeneratedClient());
 
 function diff(path: string): ProviderDiffRead {
   return {
@@ -12,7 +17,7 @@ function diff(path: string): ProviderDiffRead {
   };
 }
 
-it.layer(DiffWorkflowLive)("selected diff reads", (it) => {
+it.layer(Layer.provide(DiffWorkflowLive, GeneratedApiTest))("selected diff reads", (it) => {
   it.effect("interrupts the old request when the diff scope changes", () =>
     Effect.gen(function* () {
       const workflow = yield* DiffWorkflow;
@@ -40,7 +45,7 @@ it.layer(DiffWorkflowLive)("selected diff reads", (it) => {
   );
 });
 
-it.layer(DiffWorkflowLive)("shared diff reads", (it) => {
+it.layer(Layer.provide(DiffWorkflowLive, GeneratedApiTest))("shared diff reads", (it) => {
   it.effect("shares one request between concurrent demand for the same diff", () =>
     Effect.gen(function* () {
       const workflow = yield* DiffWorkflow;
@@ -67,7 +72,7 @@ it.layer(DiffWorkflowLive)("shared diff reads", (it) => {
   );
 });
 
-it.layer(FilePreviewWorkflowLive)("retained file previews", (it) => {
+it.layer(Layer.provide(FilePreviewWorkflowLive, GeneratedApiTest))("retained file previews", (it) => {
   it.effect("retains immutable content across navigation and expires it after five minutes", () =>
     Effect.gen(function* () {
       const workflow = yield* FilePreviewWorkflow;

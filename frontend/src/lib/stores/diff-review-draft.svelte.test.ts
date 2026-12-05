@@ -1,10 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vite-plus/test";
 import { Effect } from "effect";
 
 import type { OwnedAppRuntime } from "../app/runtime.js";
 import { TransientTransportError } from "../api/effect-errors.js";
-import type { GeneratedClient } from "../api/generated-api.js";
+import { itemAt } from "../testing/arrays.js";
 import { makeTestAppRuntime } from "../testing/effect-layers.js";
+import type { RouteMethod, RouteMockClient } from "../testing/test/route-mock-client.js";
 import type { ProviderRouteRef } from "../api/provider-routes.js";
 import { createDiffReviewDraftStore, type DiffReviewDraftStoreOptions } from "./diff-review-draft.svelte.js";
 import type { MutationCallbacks } from "./ordered-mutations.js";
@@ -91,19 +92,19 @@ function draftComment(overrides: Record<string, unknown> = {}) {
 }
 
 function mockGet(result: MockDraftLoad | Promise<MockDraftLoad> = draftLoad()) {
-  return vi.fn(() => Promise.resolve(result));
+  return vi.fn<RouteMethod>(() => Promise.resolve(result));
 }
 
 function mockPost(result: MockMutation | Promise<MockMutation> = mutation()) {
-  return vi.fn(() => Promise.resolve(result));
+  return vi.fn<RouteMethod>(() => Promise.resolve(result));
 }
 
 function mockPatch(result: MockMutation | Promise<MockMutation> = mutation()) {
-  return vi.fn(() => Promise.resolve(result));
+  return vi.fn<RouteMethod>(() => Promise.resolve(result));
 }
 
 function mockDelete(result: MockMutation | Promise<MockMutation> = mutation()) {
-  return vi.fn(() => Promise.resolve(result));
+  return vi.fn<RouteMethod>(() => Promise.resolve(result));
 }
 
 function mockClient({
@@ -112,12 +113,12 @@ function mockClient({
   PATCH = mockPatch(),
   DELETE = mockDelete(),
 }: {
-  GET?: ReturnType<typeof vi.fn>;
-  POST?: ReturnType<typeof vi.fn>;
-  PATCH?: ReturnType<typeof vi.fn>;
-  DELETE?: ReturnType<typeof vi.fn>;
-} = {}): GeneratedClient {
-  return { GET, POST, PATCH, DELETE } as unknown as GeneratedClient;
+  GET?: Mock<RouteMethod>;
+  POST?: Mock<RouteMethod>;
+  PATCH?: Mock<RouteMethod>;
+  DELETE?: Mock<RouteMethod>;
+} = {}) {
+  return { GET, POST, PATCH, DELETE };
 }
 
 function deferred<T>() {
@@ -132,7 +133,7 @@ function deferred<T>() {
 
 let runtime: OwnedAppRuntime | undefined;
 
-type TestStoreOptions = Omit<DiffReviewDraftStoreOptions, "runtime"> & { readonly client: GeneratedClient };
+type TestStoreOptions = Omit<DiffReviewDraftStoreOptions, "runtime"> & { readonly client: RouteMockClient };
 
 function createStore(options: TestStoreOptions) {
   const { client, ...storeOptions } = options;
@@ -404,7 +405,7 @@ describe("createDiffReviewDraftStore", () => {
 
     store.setContext(ref, 42, true);
     await vi.waitFor(() => expect(store.getComments()).toEqual([original]));
-    const comment = store.getComments()[0];
+    const comment = itemAt(store.getComments(), 0);
     const settled = Promise.withResolvers<void>();
 
     const result = store.editComment(comment, "after", { onSettled: settled.resolve });

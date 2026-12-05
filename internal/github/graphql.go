@@ -548,7 +548,7 @@ func NewGraphQLFetcher(
 		}
 	}
 	authRT := platform.AuthTransport{
-		Source:              source,
+		Source:              boundedCredentialSource(source),
 		Base:                readBase,
 		SetHeader:           platform.BearerAuthHeader,
 		RetryOnUnauthorized: true,

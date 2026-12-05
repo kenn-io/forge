@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -772,6 +773,7 @@ func TestPreviewNamespaceTruncatesAtLimitAndCapsAtHardLimit(t *testing.T) {
 }
 
 func TestPreviewNamespaceReturnsPartialMetadataAfterLaterPageFailure(t *testing.T) {
+	newRequire := require.New
 	assert := assert.New(t)
 	require := require.New(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -797,6 +799,30 @@ func TestPreviewNamespaceReturnsPartialMetadataAfterLaterPageFailure(t *testing.
 	assert.Equal("kenn-forge", preview.PartialErrors[0].Namespace)
 	assert.Equal(int64(2), preview.PartialErrors[0].Page)
 	assert.Equal("upstream_error", preview.PartialErrors[0].Code)
+
+	for _, user := range []bool{false, true} {
+		t.Run(fmt.Sprintf("user=%t", user), func(t *testing.T) {
+			require := newRequire(t)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if user && strings.Contains(r.URL.Path, "/groups/") {
+					http.NotFound(w, r)
+					return
+				}
+				w.Header().Set("X-Next-Page", "2")
+				writeJSON(w, `[{"id":1,"path":"one","path_with_namespace":"group/one"}]`)
+			}))
+			defer server.Close()
+			transport := platform.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Query().Get("page") == "2" {
+					return nil, &platform.Error{Code: platform.ErrCodeRateLimited}
+				}
+				return http.DefaultTransport.RoundTrip(req)
+			})
+			client := newTestClient(t, server.URL, WithTransport(transport))
+			_, err := client.PreviewNamespace(t.Context(), "group", PreviewOptions{Limit: 10})
+			require.ErrorIs(err, platform.ErrRateLimited)
+		})
+	}
 }
 
 func TestReadClientFetchesMergeRequestsIssuesEventsReleasesTagsAndPipelines(t *testing.T) {
@@ -1029,14 +1055,26 @@ func TestMapGitLabError(t *testing.T) {
 	require.ErrorAs(t, err, &platformErr)
 	assert.Equal(t, platform.ErrCodeProviderContract, platformErr.Code)
 	assert.Equal(t, "get_repository", platformErr.Capability)
+
+	until := time.Now().Add(time.Minute)
+	limited := &platform.Error{Code: platform.ErrCodeRateLimited, Provider: platform.KindGitLab, PlatformHost: "gitlab.example.com", ResetAt: &until, Err: fmt.Errorf("HTTP 429, wait 2m0s: %w", platform.ErrBackgroundPaused)}
+	err = mapGitLabError("get_repository", fmt.Errorf("request: %w", limited))
+	require.ErrorAs(t, err, &platformErr)
+	assert.Equal(t, platform.ErrCodeRateLimited, platformErr.Code)
+	assert.Equal(t, &until, platformErr.ResetAt)
+	require.ErrorIs(t, err, platform.ErrRateLimited)
+	require.ErrorIs(t, err, platform.ErrBackgroundPaused)
+	assert.Contains(t, err.Error(), "gitlab/gitlab.example.com")
+	assert.Contains(t, err.Error(), "get_repository")
+	assert.Contains(t, err.Error(), "HTTP 429, wait 2m0s")
 }
 
-func TestMapGitLabServerErrorDoesNotProveMutationRejection(t *testing.T) {
+func TestMapGitLabServerErrorIsTransient(t *testing.T) {
 	err := mapGitLabError("create_issue", gitlabStatusError("gitlab.example.com", http.StatusBadGateway))
 
 	var platformErr *platform.Error
 	require.ErrorAs(t, err, &platformErr)
-	assert.Equal(t, platform.ErrCodeProviderContract, platformErr.Code)
+	assert.Equal(t, platform.ErrCodeTransient, platformErr.Code)
 }
 
 func TestProjectPathRejectsEscapedSlashVariants(t *testing.T) {

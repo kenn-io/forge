@@ -13,6 +13,7 @@ function makeFile(path: string): DiffFile {
     old_path: path,
     status: "modified",
     is_binary: false,
+    is_generated: false,
     is_whitespace_only: false,
     additions: 1,
     deletions: 0,

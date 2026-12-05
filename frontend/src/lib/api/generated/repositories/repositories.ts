@@ -49,6 +49,15 @@ import type {
   GetRepoWebUrlOnHostPathParameters,
   GetRepoWebUrlParams,
   GetRepoWebUrlPathParameters,
+  GithubTeam,
+  GithubTeamMembersResponse,
+  GithubTeamRepo,
+  ListGithubOrgMembersParams,
+  ListGithubTeamMembersParams,
+  ListGithubTeamMembersPathParameters,
+  ListGithubTeamRepositoriesParams,
+  ListGithubTeamRepositoriesPathParameters,
+  ListGithubTeamsParams,
   ListRepoBrowserRefsOnHostParams,
   ListRepoBrowserRefsOnHostPathParameters,
   ListRepoBrowserRefsParams,
@@ -100,7 +109,13 @@ type DistributeReadOnlyOverUnions<T> = T extends any ? NonReadonly<T> : never;
 type Writable<T> = Pick<T, WritableKeys<T>>;
 type NonReadonly<T> = [T] extends [UnionToIntersection<T>]
   ? {
-      [P in keyof Writable<T>]: T[P] extends object ? NonReadonly<NonNullable<T[P]>> : T[P];
+      [P in keyof Writable<T>]: NonNullable<T[P]> extends readonly unknown[]
+        ? T[P]
+        : string extends keyof NonNullable<T[P]>
+          ? T[P]
+          : NonNullable<T[P]> extends object
+            ? NonReadonly<NonNullable<T[P]>>
+            : T[P];
     }
   : DistributeReadOnlyOverUnions<T>;
 
@@ -1203,6 +1218,126 @@ export const bulkAddRepos = async (
     method: "POST",
     headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
     body: JSON.stringify(bulkAddReposRequest),
+  });
+};
+
+export const getListGithubOrgMembersUrl = (params: ListGithubOrgMembersParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/repos/github-org-members?${stringifiedParams}` : `/repos/github-org-members`;
+};
+
+/**
+ * @summary List GitHub organization members
+ */
+export const listGithubOrgMembers = async (
+  params: ListGithubOrgMembersParams,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<GithubTeamMembersResponse> => {
+  return orvalFetch<GithubTeamMembersResponse>(getListGithubOrgMembersUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getListGithubTeamsUrl = (params: ListGithubTeamsParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/repos/github-teams?${stringifiedParams}` : `/repos/github-teams`;
+};
+
+/**
+ * @summary List GitHub teams
+ */
+export const listGithubTeams = async (
+  params: ListGithubTeamsParams,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<GithubTeam[]> => {
+  return orvalFetch<GithubTeam[]>(getListGithubTeamsUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getListGithubTeamMembersUrl = (
+  { slug }: ListGithubTeamMembersPathParameters,
+  params: ListGithubTeamMembersParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/repos/github-teams/${encodeURIComponent(String(slug))}/members?${stringifiedParams}`
+    : `/repos/github-teams/${encodeURIComponent(String(slug))}/members`;
+};
+
+/**
+ * @summary List GitHub team members
+ */
+export const listGithubTeamMembers = async (
+  { slug }: ListGithubTeamMembersPathParameters,
+  params: ListGithubTeamMembersParams,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<GithubTeamMembersResponse> => {
+  return orvalFetch<GithubTeamMembersResponse>(getListGithubTeamMembersUrl({ slug }, params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getListGithubTeamRepositoriesUrl = (
+  { slug }: ListGithubTeamRepositoriesPathParameters,
+  params: ListGithubTeamRepositoriesParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/repos/github-teams/${encodeURIComponent(String(slug))}/repositories?${stringifiedParams}`
+    : `/repos/github-teams/${encodeURIComponent(String(slug))}/repositories`;
+};
+
+/**
+ * @summary List configured GitHub team repositories
+ */
+export const listGithubTeamRepositories = async (
+  { slug }: ListGithubTeamRepositoriesPathParameters,
+  params: ListGithubTeamRepositoriesParams,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<GithubTeamRepo[]> => {
+  return orvalFetch<GithubTeamRepo[]>(getListGithubTeamRepositoriesUrl({ slug }, params), {
+    ...options,
+    method: "GET",
   });
 };
 

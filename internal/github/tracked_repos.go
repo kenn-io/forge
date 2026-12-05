@@ -169,7 +169,7 @@ func (s *Syncer) HostForRepo(owner, name string) string {
 
 // SetRepos atomically replaces the list of repositories to sync.
 func (s *Syncer) SetRepos(repos []RepoRef) {
-	if err := s.SetReposWithContext(context.Background(), repos, false); err != nil {
+	if err := s.SetReposWithContext(WithBackgroundDiscovery(context.Background()), repos, false); err != nil {
 		slog.Warn("update archive repositories", "err", err)
 		s.reposMu.Lock()
 		s.repos = slices.Clone(repos)

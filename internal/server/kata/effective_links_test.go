@@ -8,7 +8,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -297,17 +299,17 @@ url = "`+down.URL+`"
 }
 
 func TestKataEffectiveLinkHydrationKeepsExistingWorkspaceAfterDaemonTimeout(t *testing.T) {
-	assert := assert.New(t)
-	require := require.New(t)
-	requestStarted := make(chan struct{})
-	daemon := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		close(requestStarted)
-		<-r.Context().Done()
-	}))
-	t.Cleanup(daemon.Close)
-	configureKataLinkTestDaemon(t, daemon.URL)
+	var requestStarted atomic.Bool
+	configureKataLinkTestDaemon(t, "http://127.0.0.1:41234")
 	srv, database := setupTestServer(t)
-	require.NoError(database.InsertWorkspace(t.Context(), &db.Workspace{
+	srv.newHTTPTransport = func() http.RoundTripper {
+		return platform.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			requestStarted.Store(true)
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		})
+	}
+	require.NoError(t, database.InsertWorkspace(t.Context(), &db.Workspace{
 		ID: "workspace-timeout", Platform: "github", PlatformHost: "github.com",
 		RepoOwner: "acme", RepoName: "widget", ItemType: db.WorkspaceItemTypeKataTask,
 		ItemKey: db.KataWorkspaceItemKey(db.WorkspaceKataMetadata{
@@ -322,20 +324,21 @@ func TestKataEffectiveLinkHydrationKeepsExistingWorkspaceAfterDaemonTimeout(t *t
 	candidates := make(map[string]*kataLinkCandidate)
 	mergeKataLinkCandidate(candidates, "primary", "project-a", "issue-timeout", kataLinkDirect)
 
-	startedAt := time.Now()
-	response := srv.hydrateKataLinkCandidates(t.Context(), candidates)
+	synctest.Test(t, func(t *testing.T) {
+		assert := assert.New(t)
+		require := require.New(t)
+		startedAt := time.Now()
+		response := srv.hydrateKataLinkCandidates(t.Context(), candidates)
+		elapsed := time.Since(startedAt)
 
-	select {
-	case <-requestStarted:
-	default:
-		require.Fail("daemon request did not start")
-	}
-	assert.GreaterOrEqual(time.Since(startedAt), kataLinkHydrationTimeout)
-	assert.Equal("unavailable", response.State)
-	require.Len(response.Links, 1)
-	require.NotNil(response.Links[0].Workspace)
-	require.NotNil(response.Links[0].Workspace.ExistingWorkspace)
-	assert.Equal("workspace-timeout", response.Links[0].Workspace.ExistingWorkspace.ID)
+		assert.True(requestStarted.Load(), "daemon request did not start")
+		assert.Equal(kataLinkHydrationTimeout, elapsed)
+		assert.Equal("unavailable", response.State)
+		require.Len(response.Links, 1)
+		require.NotNil(response.Links[0].Workspace)
+		require.NotNil(response.Links[0].Workspace.ExistingWorkspace)
+		assert.Equal("workspace-timeout", response.Links[0].Workspace.ExistingWorkspace.ID)
+	})
 }
 
 func TestKataEffectiveLinkHydrationReportsWorkspaceResolutionFailure(t *testing.T) {

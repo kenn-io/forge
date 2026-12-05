@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -217,15 +218,21 @@ func TestEventRetryDelayIsJitteredAndBounded(t *testing.T) {
 	assert := assert.New(t)
 	t.Parallel()
 
-	for range 1_000 {
-		first := jitteredEventRetryDelay(1)
-		assert.GreaterOrEqual(first, 800*time.Millisecond)
-		assert.LessOrEqual(first, 1200*time.Millisecond)
+	minDraw := func(int64) int64 { return 0 }
+	maxDraw := func(n int64) int64 { return n - 1 }
 
-		ceiling := jitteredEventRetryDelay(99)
-		assert.GreaterOrEqual(ceiling, 3200*time.Millisecond)
-		assert.LessOrEqual(ceiling, maxEventRetryDelay)
-	}
+	assert.Equal(800*time.Millisecond, eventRetryDelayWithJitter(1, minDraw))
+	assert.Equal(1200*time.Millisecond, eventRetryDelayWithJitter(1, maxDraw))
+	assert.Equal(3200*time.Millisecond, eventRetryDelayWithJitter(99, minDraw))
+	assert.Equal(maxEventRetryDelay, eventRetryDelayWithJitter(99, maxDraw))
+
+	first := jitteredEventRetryDelay(1)
+	assert.GreaterOrEqual(first, 800*time.Millisecond)
+	assert.LessOrEqual(first, 1200*time.Millisecond)
+
+	ceiling := jitteredEventRetryDelay(99)
+	assert.GreaterOrEqual(ceiling, 3200*time.Millisecond)
+	assert.LessOrEqual(ceiling, maxEventRetryDelay)
 }
 
 func TestEventClientShutdownInterruptsReconnectWait(t *testing.T) {
@@ -388,4 +395,171 @@ func eventResponse(status int, contentType, body string) *http.Response {
 		Header:     http.Header{"Content-Type": []string{contentType}},
 		Body:       io.NopCloser(strings.NewReader(body)),
 	}
+}
+
+// fakeTimers stands in for time.AfterFunc: advance moves a fake clock and
+// fires every timer whose deadline it reaches.
+type fakeTimers struct {
+	now    time.Duration
+	timers []*fakeTimer
+}
+
+type fakeTimer struct {
+	deadline time.Duration
+	fire     func()
+	stopped  bool
+}
+
+func (f *fakeTimers) afterFunc(delay time.Duration, fire func()) func() bool {
+	timer := &fakeTimer{deadline: f.now + delay, fire: fire}
+	f.timers = append(f.timers, timer)
+	return func() bool {
+		wasPending := !timer.stopped
+		timer.stopped = true
+		return wasPending
+	}
+}
+
+func (f *fakeTimers) advance(delay time.Duration) {
+	f.now += delay
+	for _, timer := range f.timers {
+		if !timer.stopped && timer.deadline <= f.now {
+			timer.stopped = true
+			timer.fire()
+		}
+	}
+}
+
+func recordConnections(ctx context.Context, steps *[]string) func(bool) {
+	return func(connected bool) {
+		if ctx.Err() == nil {
+			*steps = append(*steps, "connected="+strconv.FormatBool(connected))
+		}
+	}
+}
+
+func readyStream() *http.Response {
+	return eventResponse(
+		http.StatusOK, "text/event-stream", ": "+FederationReplayCompleteComment+"\n\n",
+	)
+}
+
+// runHubSequence answers one connection attempt per entry, true for a
+// stream that reaches the replay marker and false for a hub that is down,
+// advancing fake time by each retry delay. It returns the connection
+// changes the spoke reported before shutdown.
+func runHubSequence(t *testing.T, hubUp []bool, retryDelay time.Duration) []string {
+	t.Helper()
+	var calls atomic.Int64
+	client := stubClient(func(
+		_ context.Context, _ federationauth.Scope, _ *http.Request,
+	) (*http.Response, error) {
+		if hubUp[calls.Add(1)-1] {
+			return readyStream(), nil
+		}
+		return eventResponse(http.StatusBadGateway, "text/plain", ""), nil
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	timers := &fakeTimers{}
+	var steps []string
+	eventClient, err := NewEventClient(EventClientOptions{
+		Client:              client,
+		OnConnectionChanged: recordConnections(ctx, &steps),
+		RetryDelay:          func(int) time.Duration { return retryDelay },
+		Wait: func(context.Context, time.Duration) error {
+			if int(calls.Load()) == len(hubUp) {
+				cancel()
+				return context.Canceled
+			}
+			timers.advance(retryDelay)
+			return nil
+		},
+	})
+	require.NoError(t, err)
+	eventClient.afterFunc = timers.afterFunc
+
+	eventClient.Run(ctx)
+
+	return steps
+}
+
+func TestEventClientKeepsConnectionThroughBriefHubRestart(t *testing.T) {
+	t.Parallel()
+
+	steps := runHubSequence(t, []bool{true, false, false, true}, 2*time.Second)
+
+	// The reconnect reports connected again, with no outage in between, so a
+	// tab whose read failed during the restart clears its banner.
+	assert.Equal(t, []string{"connected=true", "connected=true"}, steps)
+}
+
+func TestEventClientReportsOutageThatOutlastsGrace(t *testing.T) {
+	t.Parallel()
+
+	hubUp := []bool{true}
+	for range int(hubOutageGrace/(4*time.Second)) + 2 {
+		hubUp = append(hubUp, false)
+	}
+	hubUp = append(hubUp, true)
+
+	steps := runHubSequence(t, hubUp, 4*time.Second)
+
+	assert.Equal(t, []string{"connected=true", "connected=false", "connected=true"}, steps)
+}
+
+func TestEventClientReportsOutageWhileReconnectStalls(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	timers := &fakeTimers{}
+	var steps []string
+	var calls atomic.Int64
+	client := stubClient(func(
+		_ context.Context, _ federationauth.Scope, _ *http.Request,
+	) (*http.Response, error) {
+		if calls.Add(1) == 1 {
+			return readyStream(), nil
+		}
+		// The reconnect hangs past the grace period, then shutdown ends it.
+		timers.advance(hubOutageGrace)
+		cancel()
+		return nil, context.Canceled
+	})
+	eventClient, err := NewEventClient(EventClientOptions{
+		Client:              client,
+		OnConnectionChanged: recordConnections(ctx, &steps),
+		Wait:                func(context.Context, time.Duration) error { return nil },
+	})
+	require.NoError(t, err)
+	eventClient.afterFunc = timers.afterFunc
+
+	eventClient.Run(ctx)
+
+	assert.Equal(t, []string{"connected=true", "connected=false"}, steps)
+}
+
+func TestEventClientResyncOnHealthyStreamReportsNoChange(t *testing.T) {
+	t.Parallel()
+
+	client := stubClient(func(
+		_ context.Context, _ federationauth.Scope, _ *http.Request,
+	) (*http.Response, error) {
+		return eventResponse(
+			http.StatusOK, "text/event-stream",
+			": "+FederationReplayCompleteComment+"\n\n"+
+				"id: 7\nevent: reconnect.stale\ndata: {}\n\n",
+		), nil
+	})
+	var steps []string
+	eventClient, err := NewEventClient(EventClientOptions{
+		Client:              client,
+		OnConnectionChanged: recordConnections(t.Context(), &steps),
+	})
+	require.NoError(t, err)
+	cursor := uint64(0)
+
+	_, err = eventClient.runOnce(t.Context(), &cursor)
+
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	assert.Equal(t, []string{"connected=true"}, steps)
 }

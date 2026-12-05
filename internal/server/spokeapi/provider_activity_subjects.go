@@ -4,7 +4,9 @@ import (
 	"context"
 	"strconv"
 
+	"go.kenn.io/forge/internal/apiclient/generated"
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/federationauth"
 	"go.kenn.io/forge/internal/fleet"
 	"go.kenn.io/forge/internal/providerplane"
 	"go.kenn.io/forge/internal/server/workspaceapi"
@@ -170,4 +172,39 @@ func (s *HubProviderSource) ApplyHubActivitySubjectState(
 		snapshot.Subjects[keys[index]] = activity
 	}
 	return nil
+}
+
+// ListGitHubTeamMembers asks the hub for the cached member roster of a GitHub team.
+func (s *HubProviderSource) ListGitHubTeamMembers(
+	ctx context.Context, org, slug string,
+) ([]generated.GithubTeamMember, error) {
+	httpRequest, err := generated.NewListGithubTeamMembersRequest(ctx, "/api/v1", &generated.ListGithubTeamMembersRequestOptions{
+		PathParams: &generated.ListGithubTeamMembersPath{Slug: slug},
+		Query:      &generated.ListGithubTeamMembersQuery{Org: org},
+	})
+	if err != nil {
+		return nil, err
+	}
+	var resp generated.GithubTeamMembersResponse
+	if err := s.exchange(ctx, federationauth.ScopeProviderRead, httpRequest, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Members, nil
+}
+
+// ListGitHubOrgMembers asks the hub for the cached member roster of a GitHub organization.
+func (s *HubProviderSource) ListGitHubOrgMembers(
+	ctx context.Context, org string,
+) ([]generated.GithubTeamMember, error) {
+	httpRequest, err := generated.NewListGithubOrgMembersRequest(ctx, "/api/v1", &generated.ListGithubOrgMembersRequestOptions{
+		Query: &generated.ListGithubOrgMembersQuery{Org: org},
+	})
+	if err != nil {
+		return nil, err
+	}
+	var resp generated.GithubTeamMembersResponse
+	if err := s.exchange(ctx, federationauth.ScopeProviderRead, httpRequest, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Members, nil
 }

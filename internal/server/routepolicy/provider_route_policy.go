@@ -30,6 +30,10 @@ type ProviderRouteRule struct {
 // This table is intentionally exhaustive. A newly registered operation must
 // make an explicit ownership decision before the coverage gate passes.
 var ProviderRouteDeclarations = []ProviderRouteRule{
+	{OperationID: "list-accounts", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderRead},
+	{OperationID: "connect-account", Owner: NodeLocal},
+	{OperationID: "start-github-device", Owner: NodeLocal},
+	{OperationID: "exchange-github-device", Owner: NodeLocal},
 	{OperationID: "list-workspace-targets", Owner: NodeLocal},
 	{OperationID: "update-workspace-target", Owner: NodeLocal},
 	{OperationID: "update-fleet-workspace-target", Owner: NodeLocal},
@@ -228,6 +232,7 @@ var ProviderRouteDeclarations = []ProviderRouteRule{
 	{OperationID: "get-kata-launch-target", Owner: NodeLocal},
 	{OperationID: "get-kata-project-mappings", Owner: NodeLocal},
 	{OperationID: "get-local-settings", Owner: NodeLocal},
+	{OperationID: "restart-server", Owner: NodeLocal},
 	{OperationID: "get-markdown-image", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderRead},
 	{OperationID: "get-markdown-image-on-host", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderRead},
 	{OperationID: "get-markdown-media", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderRead, Streaming: true},
@@ -276,6 +281,7 @@ var ProviderRouteDeclarations = []ProviderRouteRule{
 	{OperationID: "get-snapshot-aggregate", Owner: NodeLocal},
 	{OperationID: "get-snapshot-raw", Owner: NodeLocal},
 	{OperationID: "get-sync-status", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderRead},
+	{OperationID: "get-terminal-rex-status", Owner: NodeLocal},
 	{OperationID: "get-tooling-status", Owner: NodeLocal},
 	{OperationID: "get-version", Owner: NodeLocal},
 	{OperationID: "get-workspace", Owner: NodeLocal},
@@ -369,6 +375,10 @@ var ProviderRouteDeclarations = []ProviderRouteRule{
 	{OperationID: "post-pr-comment", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderWrite},
 	{OperationID: "post-pr-comment-on-host", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderWrite},
 	{OperationID: "prepare-federation-spoke", Owner: NodeLocal},
+	{OperationID: "list-github-teams", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderRead},
+	{OperationID: "list-github-team-repositories", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderRead},
+	{OperationID: "list-github-team-members", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderRead},
+	{OperationID: "list-github-org-members", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderRead},
 	{OperationID: "preview-repos", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderRead},
 	{OperationID: "publish-docs-git", Owner: NodeLocal},
 	{OperationID: "publish-pr-review-draft", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderWrite},

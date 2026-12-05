@@ -47,11 +47,14 @@
     type WorkspaceLaunchClaim,
   } from "../../stores/workspace-create-pending.svelte.js";
   import {
+    quickActionAgentLabel,
+    quickActionKey,
     quickActionLaunches,
     quickActionTarget,
     quickActionWorkspaceKey,
     runQuickActionInSession,
     runWorkspaceQuickAction,
+    sharedQuickActionLabels,
     sortQuickActionsByLabel,
   } from "../../stores/workspace-quick-actions.js";
   import { showFlash } from "../../stores/flash.svelte.js";
@@ -185,7 +188,7 @@
   const quickActionLaunch = $derived(quickActionLaunches.get(quickActionWorkspaceKey(workspaceId, hostKey)));
   const quickActionBusy = $derived(quickActionLaunches.has(quickActionWorkspaceKey(workspaceId, hostKey)));
   const supportsHandoff = $derived(hostKey === undefined || hostKey.startsWith("devbox:"));
-  const sortedQuickActions = $derived(sortQuickActionsByLabel(settingsStore.getQuickActions()));
+  const sortedQuickActions = $derived(sortQuickActionsByLabel(settingsStore.getQuickActions(), launchTargets));
   const startingTargetKey = $derived(pendingLaunch?.targetKey ?? quickActionLaunch?.targetKey ?? launchingTarget);
   const startingTargetLabel = $derived(launchTargets.find((target) => target.key === startingTargetKey)?.label ?? startingTargetKey);
   let sessionSelectionExplicit = $state(false);
@@ -254,6 +257,7 @@
         ? sortedQuickActions.filter((action) => quickActionTarget(action, launchTargets)?.available === true)
         : [],
   );
+  const sharedLabels = $derived(sharedQuickActionLabels(visibleQuickActions));
 
   function quickActionPromptPreview(prompt: string): string {
     return prompt.split(/\r?\n|\r/).map((line) => line.trim()).find((line) => line !== "") ?? "";
@@ -1397,15 +1401,21 @@
         <small class="mobile-terminal-sheet__branch">{workspace?.git_head_ref ?? workspaceId}</small>
       {/if}
       <div class="mobile-terminal-sheet__targets">
-        {#each visibleQuickActions as action (action.label)}
+        {#each visibleQuickActions as action (quickActionKey(action))}
           {@const target = quickActionTarget(action, launchTargets)}
+          {@const agentLabel = quickActionAgentLabel(action, launchTargets)}
+          {@const shared = sharedLabels.has(action.label.trim().toLowerCase())}
           {@const preview = quickActionPromptPreview(action.prompt)}
           {#if quickActionTargetSession}
+            {@const showLaunch = supportsHandoff && target?.available}
+            {@const showAgentHint = shared && !showLaunch}
             <div class="mobile-terminal-sheet__quick-row">
               <button
                 type="button"
                 class="mobile-terminal-sheet__quick-send"
-                aria-label={`Send ${action.label} to ${quickActionTargetSession.label}`}
+                aria-label={shared
+                  ? `Send ${action.label} (${agentLabel}) to ${quickActionTargetSession.label}`
+                  : `Send ${action.label} to ${quickActionTargetSession.label}`}
                 disabled={!usableWorkspace}
                 onclick={() => sendQuickActionToCurrentSession(action)}
               >
@@ -1413,9 +1423,11 @@
                   <SendIcon size="15" strokeWidth="2" aria-hidden="true" />
                   <span>{action.label}</span>
                 </strong>
-                {#if preview}<small>{preview}</small>{/if}
+                {#if showAgentHint || preview}
+                  <small>{showAgentHint ? (preview ? `${agentLabel} · ${preview}` : agentLabel) : preview}</small>
+                {/if}
               </button>
-              {#if supportsHandoff && target?.available}
+              {#if showLaunch && target}
                 <button
                   type="button"
                   class="mobile-terminal-sheet__quick-launch"
@@ -1432,7 +1444,7 @@
           {:else if target}
             <button
               type="button"
-              aria-label={action.label}
+              aria-label={shared ? `${action.label} ${target.label}` : action.label}
               disabled={!usableWorkspace || quickActionBusy || launchingTarget !== null || stoppingSession !== null || pendingLaunch !== null}
               onclick={() => launchQuickAction(action)}
             >

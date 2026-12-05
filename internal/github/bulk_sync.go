@@ -323,7 +323,7 @@ func (s *Syncer) syncOpenIssueFromBulk(
 		if err := s.refreshIssueTimeline(
 			ctx, repo, issueID, revision, bulk.Issue, bulk.CommentVisibility,
 		); err != nil {
-			if errors.Is(err, errParentSnapshotAdvanced) {
+			if errors.Is(err, errParentSnapshotAdvanced) || errors.Is(err, errIssueTimelineUnavailable) {
 				return nil
 			}
 			return fmt.Errorf(

@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vite-
 import Palette from "./PaletteRuntimeHarness.svelte";
 import { dispatchKeydown as dispatchKeydownWithRuntime } from "../../stores/keyboard/dispatch.svelte.js";
 import { makeAppRuntime } from "../../app/runtime.js";
+import { STORES_KEY } from "../../context.js";
 import { closePalette, openPalette, resetPaletteState } from "../../stores/keyboard/palette-state.svelte.js";
 import { registerScopedActions, resetRegistry } from "../../stores/keyboard/registry.svelte.js";
 import { RECENTS_KEY } from "../../stores/keyboard/recents.svelte.js";
@@ -13,6 +14,7 @@ import type { Action, Context } from "../../stores/keyboard/types.js";
 import { resetModalStack } from "../../stores/keyboard/modal-stack.svelte.js";
 import { SEARCH_MODE_KEY } from "../../stores/keyboard/palette-semantic.js";
 import { GeneratedProblemResponse } from "../../api/runtime.js";
+import { ApiProblemError, TransientTransportError } from "../../api/effect-errors.js";
 import type { Issue, PullRequest } from "../../api/types.js";
 import { makeGeneratedClient } from "../../testing/generated-client.js";
 import { mockIssueFixture, mockPullFixture } from "../../../test/mockApiFetch.js";
@@ -372,9 +374,9 @@ describe("Palette", () => {
   });
 
   it("Meaning mode lists the server's ranking of pull requests and issues", async () => {
-    const lowRanked = { ...mockPullFixture(42), Title: "Speed up cache warmup" } as unknown as PullRequest;
-    const topRanked = { ...mockPullFixture(84), Title: "Fix login redirect" } as unknown as PullRequest;
-    const issue = { ...mockIssueFixture(7), Title: "CI keeps timing out" } as unknown as Issue;
+    const lowRanked = { ...mockPullFixture(42), Title: "Speed up cache warmup" };
+    const topRanked = { ...mockPullFixture(84), Title: "Fix login redirect" };
+    const issue = { ...mockIssueFixture(7), Title: "CI keeps timing out" };
     const listPulls = vi.fn(async () => [topRanked, lowRanked]);
     const listIssues = vi.fn(async () => [issue]);
     const client = makeGeneratedClient({
@@ -409,7 +411,7 @@ describe("Palette", () => {
 
   it("Meaning mode lists same-numbered items from different hosts", async () => {
     localStorage.setItem(SEARCH_MODE_KEY, "meaning");
-    const onGitHub = { ...mockPullFixture(42), Title: "Retry budget on github.com" } as unknown as PullRequest;
+    const onGitHub = { ...mockPullFixture(42), Title: "Retry budget on github.com" };
     const onMirror = {
       ...onGitHub,
       Title: "Retry budget on the mirror",
@@ -436,8 +438,8 @@ describe("Palette", () => {
   it("Meaning mode aborts a superseded search and stops when the mode changes", async () => {
     localStorage.setItem(SEARCH_MODE_KEY, "meaning");
     const signals = new Map<string, AbortSignal>();
-    const listPulls = vi.fn((params: { q?: string }, options?: { signal?: AbortSignal | null }) => {
-      if (options?.signal) signals.set(params.q ?? "", options.signal);
+    const listPulls = vi.fn((params?: { q?: string }, options?: { signal?: AbortSignal | null }) => {
+      if (options?.signal) signals.set(params?.q ?? "", options.signal);
       return new Promise<PullRequest[]>(() => {});
     });
     const client = makeGeneratedClient({
@@ -465,8 +467,8 @@ describe("Palette", () => {
   it("switching search modes highlights the first result again", async () => {
     localStorage.setItem(SEARCH_MODE_KEY, "meaning");
     registerScopedActions("test", [action("test.flaky-one", "Flaky one"), action("test.flaky-two", "Flaky two")]);
-    const topRanked = { ...mockPullFixture(84), Title: "Fix login redirect" } as unknown as PullRequest;
-    const lowRanked = { ...mockPullFixture(42), Title: "Speed up cache warmup" } as unknown as PullRequest;
+    const topRanked = { ...mockPullFixture(84), Title: "Fix login redirect" };
+    const lowRanked = { ...mockPullFixture(42), Title: "Speed up cache warmup" };
     const client = makeGeneratedClient({
       PullRequestsService: { listPulls: vi.fn(async () => [topRanked, lowRanked]) },
       IssuesService: { listIssues: vi.fn(async () => []) },
@@ -496,9 +498,9 @@ describe("Palette", () => {
     localStorage.setItem(SEARCH_MODE_KEY, "meaning");
     const pending = new Map<string, { resolve: (rows: PullRequest[]) => void; signal: AbortSignal }>();
     const listPulls = vi.fn(
-      (params: { q?: string }, options?: { signal?: AbortSignal | null }) =>
+      (params?: { q?: string }, options?: { signal?: AbortSignal | null }) =>
         new Promise<PullRequest[]>((resolve) => {
-          pending.set(params.q ?? "", { resolve, signal: options!.signal! });
+          pending.set(params?.q ?? "", { resolve, signal: options!.signal! });
         }),
     );
     const client = makeGeneratedClient({
@@ -518,9 +520,9 @@ describe("Palette", () => {
 
     await fireEvent.input(input, { target: { value: "flaky ci" } });
     await waitFor(() => expect(pending.has("flaky ci")).toBe(true));
-    pending.get("flaky ci")!.resolve([{ ...mockPullFixture(84), Title: "Current result" } as unknown as PullRequest]);
+    pending.get("flaky ci")!.resolve([{ ...mockPullFixture(84), Title: "Current result" }]);
     await waitFor(() => expect(within(list).getByText("Current result")).toBeTruthy());
-    pending.get("flaky")!.resolve([{ ...mockPullFixture(42), Title: "Superseded result" } as unknown as PullRequest]);
+    pending.get("flaky")!.resolve([{ ...mockPullFixture(42), Title: "Superseded result" }]);
     await new Promise((resolve) => setTimeout(resolve, 0));
     await tick();
     expect(within(list).queryByText("Superseded result")).toBeNull();
@@ -550,6 +552,133 @@ describe("Palette", () => {
     await fireEvent.input(input, { target: { value: "flaky ci" } });
 
     await waitFor(() => expect(screen.getByText(detail)).toBeTruthy());
+  });
+
+  it("searches unloaded titles for short Meaning queries", async () => {
+    localStorage.setItem(SEARCH_MODE_KEY, "meaning");
+    const pull = { ...mockPullFixture(42), Title: "UI repair" } as unknown as PullRequest;
+    const search = vi.fn(() => Effect.succeed([pull]));
+    const stores = {
+      pulls: {
+        getPulls: () => [],
+        getSelectedPR: () => null,
+        needsTitleSearch: () => true,
+        searchTitlesEffect: search,
+      },
+      issues: { getIssues: () => [], getSelectedIssue: () => null },
+    };
+    const { rerender } = render(Palette, { props: {}, context: new Map([[STORES_KEY, stores]]) });
+    openPalette();
+    await rerender({});
+    await fireEvent.input(screen.getByRole("textbox", { name: "Search command palette" }), { target: { value: "ui" } });
+    await waitFor(() => expect(search).toHaveBeenCalledWith("ui"));
+    expect((await screen.findAllByText("UI repair")).length).toBeGreaterThan(0);
+  });
+
+  it("Title mode keeps loaded matches until the server answers", async () => {
+    const titled = (number: number, title: string) =>
+      ({ ...mockPullFixture(42), ID: number, Number: number, Title: title }) as unknown as PullRequest;
+    const loaded = [titled(1, "Cache warmup"), titled(2, "Login redirect")];
+    const pending = new Map<string, { resolve: (rows: PullRequest[]) => void; reject: (error: Error) => void }>();
+    const stores = {
+      pulls: {
+        getPulls: () => loaded,
+        getSelectedPR: () => null,
+        needsTitleSearch: () => true,
+        searchTitlesEffect: (title: string) =>
+          Effect.tryPromise({
+            try: () => new Promise<PullRequest[]>((resolve, reject) => pending.set(title, { resolve, reject })),
+            catch: (cause) => cause,
+          }),
+      },
+      issues: { getIssues: () => [], getSelectedIssue: () => null },
+    };
+    const { rerender } = render(Palette, { props: {}, context: new Map([[STORES_KEY, stores]]) });
+    openPalette();
+    await rerender({});
+    const dialog = screen.getByRole("dialog", { name: "Command palette" });
+    const input = screen.getByRole("textbox", { name: "Search command palette" });
+    const pullRows = () =>
+      [...dialog.querySelectorAll(".palette-group")]
+        .filter((group) => group.querySelector(".palette-group-header")?.textContent === "Pull requests")
+        .map((group) =>
+          [...group.querySelectorAll(".palette-row-disabled, .palette-row-label")].map((row) => row.textContent),
+        );
+
+    await fireEvent.input(input, { target: { value: "cache" } });
+    await waitFor(() => expect(pending.has("cache")).toBe(true));
+    expect(pullRows()).toEqual([["Searching pull requests...", "Cache warmup"]]);
+
+    pending.get("cache")!.resolve([titled(3, "Older cache repair")]);
+    await waitFor(() => expect(pullRows()).toEqual([["Older cache repair"]]));
+
+    await fireEvent.input(input, { target: { value: "cache w" } });
+    expect(pullRows()).toEqual([["Searching pull requests...", "Cache warmup"]]);
+    await waitFor(() => expect(pending.has("cache w")).toBe(true));
+    pending
+      .get("cache w")!
+      .reject(new ApiProblemError({ operation: "list pulls", problem: { code: "serviceUnavailable" } }));
+    await waitFor(() => expect(pullRows()).toEqual([["Title search failed", "Cache warmup"]]));
+  });
+
+  it.each([
+    {
+      name: "opens the first found pull when the default highlight was untouched",
+      loaded: [],
+      down: 0,
+      rows: [3],
+      opens: ["pr", 3],
+    },
+    { name: "keeps the highlighted pull when the response moves it", down: 1, rows: [3, 1, 2], opens: ["pr", 2] },
+    { name: "keeps the first pull after moving down and back up", down: 1, up: 1, rows: [3, 1, 2], opens: ["pr", 1] },
+    {
+      name: "falls back to the first result when the highlighted pull is gone",
+      down: 1,
+      rows: [3, 4],
+      opens: ["pr", 3],
+    },
+    {
+      name: "keeps a highlighted issue when the response adds pulls",
+      down: 2,
+      rows: [3, 4, 1, 2],
+      opens: ["issue", 9],
+    },
+    { name: "keeps a highlighted issue when the search fails", down: 2, rows: null, opens: ["issue", 9] },
+  ])("Title mode $name", async ({ loaded: loadedNumbers = [1, 2], down, up, rows, opens }) => {
+    // Fresh objects per call, as a server response never shares the loaded rows.
+    const pull = (number: number) =>
+      ({ ...mockPullFixture(42), ID: number, Number: number, Title: `Cache ${number}` }) as unknown as PullRequest;
+    const issues = [9, 10].map(
+      (number) => ({ ...mockIssueFixture(7), ID: number, Number: number, Title: "Cache issue" }) as unknown as Issue,
+    );
+    const loaded = loadedNumbers.map(pull);
+    const response = Promise.withResolvers<PullRequest[]>();
+    const request = vi.fn(() => response.promise);
+    const stores = {
+      pulls: {
+        getPulls: () => loaded,
+        getSelectedPR: () => null,
+        needsTitleSearch: () => true,
+        searchTitlesEffect: () => Effect.tryPromise({ try: request, catch: (cause) => cause }),
+      },
+      issues: { getIssues: () => issues, getSelectedIssue: () => null },
+    };
+    const { rerender } = render(Palette, { props: {}, context: new Map([[STORES_KEY, stores]]) });
+    openPalette();
+    await rerender({});
+    const input = screen.getByRole("textbox", { name: "Search command palette" });
+    await fireEvent.input(input, { target: { value: "cache" } });
+    for (let i = 0; i < down; i++) await fireEvent.keyDown(input, { key: "ArrowDown" });
+    for (let i = 0; i < (up ?? 0); i++) await fireEvent.keyDown(input, { key: "ArrowUp" });
+    await waitFor(() => expect(request).toHaveBeenCalled());
+
+    if (rows) response.resolve(rows.map(pull));
+    else response.reject(TransientTransportError.make({ operation: "list pulls", cause: new Error("offline") }));
+    await waitFor(() => expect(screen.queryByText("Searching pull requests...")).toBeNull());
+    await fireEvent.keyDown(input, { key: "Enter" });
+
+    const [recent] = JSON.parse(localStorage.getItem(RECENTS_KEY)!).items;
+    expect([recent.kind, recent.ref.number]).toEqual(opens);
   });
 
   it("renders Docs search results without a global Kata section", async () => {

@@ -7,6 +7,7 @@ let issueInvolvesMe = $state<TriFilter>(undefined);
 let pullUnassigned = $state<TriFilter>(undefined);
 let issueUnassigned = $state<TriFilter>(undefined);
 let issueReferencedByPR = $state<TriFilter>(undefined);
+let issueWorkspace = $state<TriFilter>(undefined);
 
 export function getPullSearch(): string | undefined {
   return pullSearch;
@@ -64,6 +65,14 @@ export function setIssueReferencedByPR(value: TriFilter): void {
   issueReferencedByPR = value;
 }
 
+export function getIssueWorkspace(): TriFilter {
+  return issueWorkspace;
+}
+
+export function setIssueWorkspace(value: TriFilter): void {
+  issueWorkspace = value;
+}
+
 export function resetFocusListViewState(): void {
   pullSearch = undefined;
   issueSearch = undefined;
@@ -72,4 +81,5 @@ export function resetFocusListViewState(): void {
   pullUnassigned = undefined;
   issueUnassigned = undefined;
   issueReferencedByPR = undefined;
+  issueWorkspace = undefined;
 }

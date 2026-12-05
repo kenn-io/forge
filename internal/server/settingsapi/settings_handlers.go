@@ -684,6 +684,7 @@ func SplitSettingsUpdate(
 	provider.Activity = update.Activity
 	provider.Detail = update.Detail
 	provider.Sync = update.Sync
+	provider.Notifications = update.Notifications
 	provider.PullRequests = update.PullRequests
 	provider.Issues = update.Issues
 	local.AirplaneMode = update.AirplaneMode
@@ -701,7 +702,7 @@ func SplitSettingsUpdate(
 
 func HasSettingsUpdate(update spokeapi.UpdateSettingsRequest) bool {
 	return update.AirplaneMode != nil || update.Activity != nil || update.Detail != nil ||
-		update.Sync != nil ||
+		update.Sync != nil || update.Notifications != nil ||
 		update.PullRequests != nil || update.Workspaces != nil ||
 		update.Issues != nil || update.Terminal != nil || update.ACP != nil ||
 		update.Modes != nil || update.Agents != nil ||
@@ -729,6 +730,7 @@ func (s *Handlers) RefreshRuntimeTargetsLocked() {
 		(*s.Workspaces).SetHideTmuxStatus((*s.Cfg).Terminal.HideTmuxStatus)
 		(*s.Workspaces).SetTmuxGraphics((*s.Cfg).TerminalGraphicsEnabled())
 		(*s.Workspaces).SetTmuxMouse((*s.Cfg).TerminalTmuxMouseEnabled())
+		(*s.Workspaces).SetRexConfig((*s.Cfg).TerminalBackend(), (*s.Cfg).TerminalRexEndpoint())
 	}
 	if (*s.Runtime) == nil {
 		return

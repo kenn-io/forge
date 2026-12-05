@@ -54,7 +54,7 @@
   // in typing.
   const SEMANTIC_SEARCH_DEBOUNCE_MS = 300;
   const SEARCH_MODE_OPTIONS = [
-    { value: "text", label: "Title", title: "Match loaded titles" },
+    { value: "text", label: "Title" },
     { value: "meaning", label: "Meaning", title: "Rank titles, descriptions, and comments by meaning" },
   ];
 
@@ -70,6 +70,10 @@
 
   type SemanticSearchResult =
     | ({ ok: true } & SemanticMatches)
+    | { ok: false; error: string };
+
+  type TitleSearchResult =
+    | { ok: true; pulls: PullRequest[] }
     | { ok: false; error: string };
 
   type DocsSearchResult =
@@ -98,17 +102,31 @@
   let paletteEl: HTMLDivElement | undefined = $state();
   let query = $state("");
   let highlightIndex = $state(0);
+  let highlightMoved = false;
   let recents = $state<RecentsState>({ version: 1, items: [] });
   let docsResult = $state<DocsSearchResult | null>(null);
   let modeLoading = $state(false);
   let searchMode = $state<PaletteSearchMode>(readSearchMode());
   let semanticResult = $state<SemanticSearchResult | null>(null);
   let semanticLoading = $state(false);
+  let titleResult = $state<TitleSearchResult | null>(null);
+  let titleLoading = $state(false);
   let inputEl = $state<HTMLInputElement | undefined>();
   const runtime = getAppRuntime();
 
   const parsed = $derived(parsePaletteQuery(query));
   const semanticQuery = $derived(semanticQueryFor(searchMode, parsed));
+  // Limited lists can omit title matches, including after workspace filtering.
+  const titleQuery = $derived(
+    stores &&
+      isPaletteOpen() &&
+      semanticQuery === null &&
+      (parsed.scope === "all" || parsed.scope === "pr") &&
+      parsed.query !== "" &&
+      stores.pulls.needsTitleSearch()
+      ? parsed.query
+      : null,
+  );
 
   // Hydrate the recents snapshot once per palette open: prune stale entries
   // (>30 days) first, then capture the post-prune state. We deliberately don't
@@ -147,12 +165,18 @@
   const modeFeedbackCount = $derived(
     (modeLoading ? 1 : 0) +
       (docsResult?.ok === false ? 1 : 0) +
-      (semanticLoading || semanticResult?.ok === false ? 1 : 0),
+      (semanticLoading || semanticResult?.ok === false ? 1 : 0) +
+      (titleLoading || titleResult?.ok === false ? 1 : 0),
   );
   // Meaning mode replaces the title matches with the server's ranking, best
-  // first; commands and docs keep matching locally.
+  // first; commands and docs keep matching locally. A title search keeps the
+  // loaded matches until a successful server response arrives.
   const shownPulls = $derived<PullRequest[]>(
-    semanticQuery === null ? grouped.pulls : semanticResult?.ok ? semanticResult.pulls : [],
+    semanticQuery !== null
+      ? semanticResult?.ok ? semanticResult.pulls : []
+      : titleQuery !== null && titleResult?.ok
+        ? titleResult.pulls
+        : grouped.pulls,
   );
   const shownIssues = $derived<Issue[]>(
     semanticQuery === null ? grouped.issues : semanticResult?.ok ? semanticResult.issues : [],
@@ -190,6 +214,41 @@
         safeContext: { queryLength: semantic.query.length, scope: semantic.scope },
         onFailure: (failure) => {
           semanticResult = { ok: false, error: semanticFailureMessage(failure) };
+        },
+      },
+    ));
+    return execution.interrupt;
+  });
+
+  $effect(() => {
+    const title = titleQuery;
+    const pullStore = stores?.pulls;
+    if (title === null || !pullStore) {
+      titleResult = null;
+      titleLoading = false;
+      return;
+    }
+
+    titleResult = null;
+    titleLoading = true;
+    const execution = untrack(() => runtime.runCommand(
+      Effect.sleep(`${MODE_SEARCH_DEBOUNCE_MS} millis`).pipe(
+        Effect.andThen(pullStore.searchTitlesEffect(title)),
+        Effect.tap((pulls) => Effect.sync(() => {
+          showTitleResult({ ok: true, pulls });
+        })),
+        Effect.ensuring(Effect.sync(() => {
+          titleLoading = false;
+        })),
+      ),
+      {
+        operation: "search pull request titles",
+        safeContext: { queryLength: title.length },
+        onFailure: (failure) => {
+          showTitleResult({
+            ok: false,
+            error: semanticFailureMessage(failure, "Title search failed"),
+          });
         },
       },
     ));
@@ -300,14 +359,13 @@
     ...modeDocRows.map<FlatResult>((item) => ({ kind: "doc", item })),
   ]);
 
-  // Reset the highlight to the top whenever the query or search mode changes.
+  // Reset the highlight when the palette, query, or search mode changes.
   // The first match is the assumed pick, and keeping a stale offset across
   // keystrokes makes the preview jump around as the result list rebuilds.
   $effect(() => {
-    void query;
-    void searchMode;
+    void [query, searchMode, isPaletteOpen()];
     untrack(() => {
-      highlightIndex = 0;
+      [highlightIndex, highlightMoved] = [0, false];
     });
   });
 
@@ -331,6 +389,22 @@
     flatResults[highlightIndex] ?? null,
   );
 
+  function isSameResult(a: FlatResult, b: FlatResult): boolean {
+    if (a.kind === "pull" && b.kind === "pull") return pullKey(a.item) === pullKey(b.item);
+    return "item" in a && "item" in b && a.item === b.item;
+  }
+
+  // The server's rows replace the loaded matches, so the same index can name a
+  // different item. Follow the highlighted item, or go back to the first result
+  // when it is gone.
+  function showTitleResult(result: TitleSearchResult): void {
+    const previous = highlightMoved ? highlighted : null;
+    titleResult = result;
+    highlightIndex = previous === null
+      ? 0
+      : Math.max(0, flatResults.findIndex((row) => isSameResult(row, previous)));
+  }
+
   // Scroll the highlighted row into view when arrow keys move past the
   // visible window. Without this, the highlight class moves but the
   // .palette-list scroll position doesn't follow, leaving the user staring
@@ -349,6 +423,10 @@
   // mode searches every repository, so row keys name the provider and host.
   function itemKey(provider: string, platformHost: string | undefined, repoPath: string, num: number): string {
     return `${provider}|${platformHost ?? ""}|${repoPath}#${num}`;
+  }
+
+  function pullKey(pr: PullRequest): string {
+    return itemKey(pr.repo.provider, pr.repo.platform_host, pr.repo.repo_path, pr.Number);
   }
 
   function refMatchesPull(ref: RoutedItemRef, pr: PullRequest): boolean {
@@ -501,14 +579,13 @@
   }
 
   function onPaletteKeyDown(e: KeyboardEvent): void {
-    if (e.key === "ArrowDown") {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       const last = flatResults.length - 1;
       if (last < 0) return;
-      highlightIndex = Math.min(last, highlightIndex + 1);
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      highlightIndex = Math.max(0, highlightIndex - 1);
+      const next = Math.max(0, Math.min(last, highlightIndex + (e.key === "ArrowDown" ? 1 : -1)));
+      highlightMoved ||= next !== highlightIndex;
+      highlightIndex = next;
     } else if (e.key === "Enter") {
       e.preventDefault();
       runHighlighted();
@@ -629,10 +706,15 @@
               <div class="palette-row palette-row-disabled palette-row-wrap">{semanticResult.error}</div>
             </div>
           {/if}
-          {#if shownPulls.length > 0}
+          {#if shownPulls.length > 0 || titleLoading || titleResult?.ok === false}
             <div class="palette-group">
               <div class="palette-group-header">Pull requests</div>
-              {#each shownPulls as pr, pi (itemKey(pr.repo.provider, pr.repo.platform_host, pr.repo.repo_path, pr.Number))}
+              {#if titleLoading}
+                <div class="palette-row palette-row-disabled">Searching pull requests...</div>
+              {:else if titleResult?.ok === false}
+                <div class="palette-row palette-row-disabled palette-row-wrap">{titleResult.error}</div>
+              {/if}
+              {#each shownPulls as pr, pi (pullKey(pr))}
                 {@const flatIdx =
                   recentResults.length + grouped.commands.length + pi}
                 <button

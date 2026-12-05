@@ -3,11 +3,19 @@
  */
 import type { WorkspaceSettingsUpdateDefaultSidebarView } from "./workspaceSettingsUpdateDefaultSidebarView.ts";
 import type { WorkspaceSettingsUpdateDetailSessionPlacement } from "./workspaceSettingsUpdateDetailSessionPlacement.ts";
+import type { WorkspaceSettingsUpdateIssueBranchStyle } from "./workspaceSettingsUpdateIssueBranchStyle.ts";
 
 export interface WorkspaceSettingsUpdate {
+  adopt_external_agents?: boolean;
   auto_assign_on_create?: boolean;
   default_execution_target?: string;
   default_sidebar_view?: WorkspaceSettingsUpdateDefaultSidebarView;
   detail_session_placement?: WorkspaceSettingsUpdateDetailSessionPlacement;
+  /**
+   * @minimum 0
+   * @maximum 720
+   */
+  idle_runtime_stop_hours?: number;
+  issue_branch_style?: WorkspaceSettingsUpdateIssueBranchStyle;
   show_agent_status_in_lists?: boolean;
 }

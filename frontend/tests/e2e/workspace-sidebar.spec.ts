@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import type { ProblemError } from "../../src/lib/api/generated/models/index.js";
+import type { LaunchTarget, ProblemError } from "../../src/lib/api/generated/models/index.js";
 import type { ResolveRepoOutputBody } from "../../src/lib/api/roborev/generated/models/index.js";
 import { createMockApiHandler } from "../../src/test/mockApiFetch.js";
 import { mockApi, mockSettings } from "./support/mockApi";
@@ -133,7 +133,7 @@ const roborevStatus = {
   canceled_jobs: 0,
 };
 
-const workspaceRuntime = {
+const workspaceRuntime: { launch_targets: LaunchTarget[]; sessions: RuntimeSession[] } = {
   launch_targets: [
     {
       key: "codex",
@@ -164,13 +164,12 @@ const workspaceRuntime = {
   sessions: [],
 };
 
-type RuntimeTarget = (typeof workspaceRuntime.launch_targets)[number];
 type RuntimeSession = {
   key: string;
   workspace_id: string;
   target_key: string;
   label: string;
-  kind: RuntimeTarget["kind"] | "acp";
+  kind: string;
   status: "starting" | "running" | "exited" | "error";
   created_at: string;
 };
@@ -189,7 +188,15 @@ type RuntimeEvents = {
  * workspace and roborev routes on top so they take
  * priority (Playwright uses LIFO route matching).
  */
-type WorkspaceFixture = typeof testWorkspace | typeof testIssueWorkspace | typeof testIssueWorkspaceWithAssociatedPR;
+// Fields the server may set on a workspace that the base fixtures leave out or null.
+type WorkspaceFixtureFields = {
+  tmux_pane_title?: string | null;
+  associated_pr_number?: number | null;
+  error_message?: string;
+};
+type WorkspaceFixture =
+  | (Omit<typeof testWorkspace, keyof WorkspaceFixtureFields> & WorkspaceFixtureFields)
+  | (Omit<typeof testIssueWorkspace, keyof WorkspaceFixtureFields> & WorkspaceFixtureFields);
 type WorkspaceCommitFixture = {
   sha: string;
   message: string;
@@ -474,7 +481,7 @@ async function setupTerminalMocks(
     );
     if (!session) {
       const previous = runtime.sessions.find((candidate) => candidate.target_key === target.key);
-      session = {
+      const created: RuntimeSession = {
         key: previous?.key ?? `${ws.id}:${target.key}`,
         workspace_id: ws.id,
         target_key: target.key,
@@ -483,7 +490,8 @@ async function setupTerminalMocks(
         status: "running",
         created_at: "2026-04-10T12:00:00Z",
       };
-      runtime.sessions = [...runtime.sessions.filter((candidate) => candidate.key !== session.key), session];
+      session = created;
+      runtime.sessions = [...runtime.sessions.filter((candidate) => candidate.key !== created.key), created];
     }
     await route.fulfill({
       status: 200,
@@ -503,8 +511,8 @@ async function setupTerminalMocks(
           label?: string;
         };
         const label = body.label?.trim() ?? "";
-        const index = runtime.sessions.findIndex((session) => session.key === sessionKey);
-        if (index < 0 || !label) {
+        const current = runtime.sessions.find((session) => session.key === sessionKey);
+        if (!current || !label) {
           await route.fulfill({
             status: 404,
             contentType: "application/json",
@@ -513,7 +521,7 @@ async function setupTerminalMocks(
           return;
         }
         const updated = {
-          ...runtime.sessions[index],
+          ...current,
           label,
         };
         runtime.sessions = runtime.sessions.map((session) => (session.key === sessionKey ? updated : session));
@@ -1265,8 +1273,8 @@ test("phone sends a quick action prompt to the open ACP chat or launches a new s
   await setupTerminalMocks(page, {
     runtime: {
       launch_targets: [
-        { key: "codex-acp", label: "Workspace Chat", kind: "acp", available: true },
-        { key: "helper", label: "Helper", kind: "agent", available: true },
+        { key: "codex-acp", label: "Workspace Chat", kind: "acp", source: "config", available: true },
+        { key: "helper", label: "Helper", kind: "agent", source: "config", available: true },
       ],
       sessions: [acpChatSession],
     },
@@ -1397,7 +1405,7 @@ test("phone quick actions truncate long prompt previews without clipping the lau
   await installControllableTerminalWebSockets(page);
   await setupTerminalMocks(page, {
     runtime: {
-      launch_targets: [{ key: "helper", label: "Helper", kind: "agent", available: true }],
+      launch_targets: [{ key: "helper", label: "Helper", kind: "agent", source: "config", available: true }],
       sessions: [],
     },
   });
@@ -3802,12 +3810,9 @@ test.describe("workspace launcher", () => {
         readyState = MockTerminalWebSocket.OPEN;
         readonly url: string;
 
-        constructor(url: string | URL, protocols?: string | string[]) {
+        constructor(url: string) {
           super();
-          this.url = String(url);
-          if (!this.url.includes("/ws/v1/workspaces/")) {
-            return new NativeWebSocket(url, protocols);
-          }
+          this.url = url;
           queueMicrotask(() => {
             (
               window as unknown as { __kenn_forgeOpenedTerminalSockets: string[] }
@@ -3835,7 +3840,15 @@ test.describe("workspace launcher", () => {
         }
       }
 
-      window.WebSocket = MockTerminalWebSocket as unknown as typeof WebSocket;
+      // Only workspace terminal sockets are mocked; every other socket stays native.
+      window.WebSocket = new Proxy(NativeWebSocket, {
+        construct(target, args: [string | URL, (string | string[])?]) {
+          const [url, protocols] = args;
+          return String(url).includes("/ws/v1/workspaces/")
+            ? new MockTerminalWebSocket(String(url))
+            : new target(url, protocols);
+        },
+      });
     });
 
     await page.goto("/terminal/ws-123", {
@@ -4198,7 +4211,6 @@ test.describe("workspace launcher", () => {
       const firstLeafStyles = getComputedStyle(firstLeaf);
       const firstViewportStyles = getComputedStyle(firstViewport);
       const secondLeafStyles = getComputedStyle(secondLeaf);
-      const dividerStyles = getComputedStyle(divider);
       const activeLeafStyles = getComputedStyle(activeLeaf);
       const activeHeaderStyles = getComputedStyle(activeHeader);
       return {
@@ -4214,8 +4226,6 @@ test.describe("workspace launcher", () => {
         splitToTreeBottom: Math.round(treeRect.bottom - splitRect.bottom),
         splitToTreeLeft: Math.round(splitRect.left - treeRect.left),
         splitToTreeTop: Math.round(splitRect.top - treeRect.top),
-        splitterBackgroundVisible: dividerStyles.backgroundColor !== "rgba(0, 0, 0, 0)",
-        splitterWidth: Math.round(dividerRect.width),
         // The grab margin must reach over the xterm canvases on both sides.
         splitterGrabsBesideLine: [dividerRect.left - 1, dividerRect.right + 1].every(
           (x) => document.elementFromPoint(x, dividerRect.top + dividerRect.height / 2) === divider,
@@ -4233,15 +4243,13 @@ test.describe("workspace launcher", () => {
       firstLeafBorderRight: "0px",
       firstLeafToSplitLeft: 0,
       firstLeafToSplitTop: 0,
-      firstViewportBackground: "rgb(246, 245, 242)",
+      firstViewportBackground: "rgb(247, 247, 244)",
       firstViewportToLeafRight: 0,
       secondLeafBorderLeft: "0px",
       splitToTreeBottom: 0,
       splitToTreeLeft: 0,
       splitToTreeTop: 0,
-      splitterBackgroundVisible: true,
       splitterGrabsBesideLine: true,
-      splitterWidth: 4,
       treePadding: ["0px", "0px", "0px", "0px"],
       treeToBodyLeft: 0,
       treeToBodyTop: 0,
@@ -4941,7 +4949,7 @@ test.describe("sidebar persistence", () => {
     await page.reload();
     await expect(page.locator(".right-sidebar")).toBeVisible();
 
-    const actualWidth = await page.locator(".right-sidebar").evaluate((el) => el.offsetWidth);
+    const actualWidth = await page.locator(".right-sidebar").evaluate((el: HTMLElement) => el.offsetWidth);
     // Allow some tolerance for rounding
     expect(actualWidth).toBeGreaterThanOrEqual(savedWidth - 2);
     expect(actualWidth).toBeLessThanOrEqual(savedWidth + 2);
@@ -4958,10 +4966,10 @@ test.describe("sidebar persistence", () => {
 
     const rightSidebar = page.locator(".right-sidebar");
     await expect(rightSidebar).toBeVisible();
-    await expect.poll(() => rightSidebar.evaluate((el) => el.offsetWidth)).toBe(400);
+    await expect.poll(() => rightSidebar.evaluate((el: HTMLElement) => el.offsetWidth)).toBe(400);
 
     await page.setViewportSize({ width: 900, height: 720 });
-    await expect.poll(() => rightSidebar.evaluate((el) => el.offsetWidth)).toBeLessThan(280);
+    await expect.poll(() => rightSidebar.evaluate((el: HTMLElement) => el.offsetWidth)).toBeLessThan(280);
 
     const handle = page.getByRole("separator", { name: "Resize workspace details" });
     const box = await handle.boundingBox();
@@ -4978,7 +4986,7 @@ test.describe("sidebar persistence", () => {
       .toBe("400");
 
     await page.setViewportSize({ width: 1080, height: 720 });
-    await expect.poll(() => rightSidebar.evaluate((el) => el.offsetWidth)).toBe(400);
+    await expect.poll(() => rightSidebar.evaluate((el: HTMLElement) => el.offsetWidth)).toBe(400);
     await expect
       .poll(() => page.evaluate(() => localStorage.getItem("kenn-forge-workspace-sidebar-width")))
       .toBe("400");

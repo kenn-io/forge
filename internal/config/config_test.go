@@ -1,11 +1,13 @@
 package config
 
 import (
+	"context"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -559,21 +561,41 @@ name = "repo"
 	assert.True(cfg.NotificationsEnabled())
 }
 
-func TestNotificationsAlwaysEnabled(t *testing.T) {
-	// Notifications are a built-in capability with no enable/disable
-	// setting. A legacy config that still carries the removed
-	// [notifications] enabled key must load without error (the key is
-	// ignored) and keep notifications on.
-	cfg, err := Load(writeConfig(t, `
-[[repos]]
-owner = "test"
-name = "repo"
-
-[notifications]
-enabled = false
-`))
+func TestNotificationPollingSettings(t *testing.T) {
+	cfg, err := Load(writeConfig(t, "[notifications]\nenabled = false\n"))
 	require.NoError(t, err)
+	assert.True(t, cfg.NotificationPollingEnabled())
 	assert.True(t, cfg.NotificationsEnabled())
+
+	_, saved := roundTripConfigString(t, "[notifications]\npolling_disabled = true\nsync_interval = \"30m\"\n")
+	assert.False(t, saved.NotificationPollingEnabled())
+	assert.True(t, saved.NotificationsEnabled())
+	assert.Equal(t, "off", saved.Notifications.Mode())
+	saved.Notifications.SetMode("on")
+	assert.True(t, saved.NotificationPollingEnabled())
+	assert.Equal(t, "30m", saved.Notifications.SyncInterval)
+	assert.Equal(t, "on", saved.Notifications.Mode())
+	path := writeConfig(t, "[notifications]\nsync_interval = \"30m\"\n")
+	cfg, err = Load(path)
+	require.NoError(t, err)
+	cfg.Notifications.SetMode("slower")
+	require.Equal(t, 6*time.Hour, cfg.NotificationSyncDuration())
+	require.NoError(t, cfg.Save(path))
+	cfg, err = Load(path)
+	require.NoError(t, err)
+	cfg.Notifications.SetMode("off")
+	assert.Equal(t, "6h", cfg.Notifications.SyncInterval)
+	cfg.Notifications.SetMode("on")
+	assert.Equal(t, 30*time.Minute, cfg.NotificationSyncDuration())
+	assert.Equal(t, "on", cfg.Notifications.Mode())
+	custom := Notifications{SyncInterval: "12h"}
+	custom.SetMode("off")
+	custom.SetMode("on")
+	assert.Equal(t, "12h", custom.SyncInterval)
+	custom.SetMode("slower")
+	assert.Equal(t, "6h", custom.SyncInterval)
+	custom.SetMode("on")
+	assert.Equal(t, "12h", custom.SyncInterval)
 }
 
 func TestLoadDocFoldersRoundTrips(t *testing.T) {
@@ -1813,6 +1835,20 @@ func TestSaveRoundTripTokenFile(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal("/tokens/gitlab", loaded.Platforms[0].TokenFile)
 	assert.Equal("/tokens/repo", loaded.Repos[0].TokenFile)
+}
+
+func TestSetPlatformTokenFile(t *testing.T) {
+	cfg := &Config{
+		SyncInterval: defaultSyncInterval, GitHubTokenEnv: defaultGitHubTokenEnv,
+		DefaultPlatformHost: defaultPlatformHost, Host: defaultHost, Port: defaultPort,
+		Platforms: []PlatformConfig{{Type: "gitea", Host: "git.example.org", BaseURL: "https://git.example.org", TokenEnv: "GITEA_TOKEN"}},
+	}
+	cfg.SetPlatformTokenFile("gitea", "git.example.org", "/tokens/gitea")
+	cfg.SetPlatformTokenFile("forgejo", "code.example.org", "/tokens/forgejo")
+	require.Equal(t, []PlatformConfig{
+		{Type: "gitea", Host: "git.example.org", BaseURL: "https://git.example.org", TokenFile: "/tokens/gitea"},
+		{Type: "forgejo", Host: "code.example.org", TokenFile: "/tokens/forgejo"},
+	}, cfg.Platforms)
 }
 
 func TestLoadPlatformConfigGitLabToken(t *testing.T) {
@@ -4303,24 +4339,38 @@ func TestGhAuthTokenForHostReturnsEmptyWhenBinaryMissing(t *testing.T) {
 }
 
 func TestGitHubCLITokenForHostTimesOutWithoutCallerDeadline(t *testing.T) {
-	// Fake gh sleeps longer than the timeout, so the helper must
-	// return "" once the context expires.
+	// Fake gh sleeps longer than ghAuthExecTimeout; wrapping execCommand lets
+	// the test verify the derived deadline and context expiration directly.
 	setFakeGHCLIScript(t, fakeGHCLIOptions{
 		Stdout:       "never-reached",
 		SleepSeconds: 10,
 	})
 	setGHAuthExecTimeout(t, time.Second)
 
-	start := time.Now()
+	var (
+		ctxErr      func() error
+		hasDeadline bool
+		remaining   time.Duration
+	)
+	previousExec := execCommand
+	execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		ctxErr = ctx.Err
+		if deadline, ok := ctx.Deadline(); ok {
+			hasDeadline = true
+			remaining = time.Until(deadline)
+		}
+		return previousExec(ctx, name, args...)
+	}
+	t.Cleanup(func() { execCommand = previousExec })
+
 	got, err := GitHubCLITokenForHost(t.Context(), "github.com")
-	elapsed := time.Since(start)
 
 	require.NoError(t, err)
 	assert.Empty(t, got)
-	assert.Less(
-		t, elapsed, ghAuthExecTimeout+2*time.Second,
-		"helper should return shortly after timeout, took %s", elapsed,
-	)
+	require.NotNil(t, ctxErr)
+	require.True(t, hasDeadline, "gh invocation must carry a default timeout deadline")
+	assert.LessOrEqual(t, remaining, ghAuthExecTimeout)
+	require.ErrorIs(t, ctxErr(), context.DeadlineExceeded)
 }
 
 func TestTokenForPlatformHostUsesGHWithHostnameForGHE(t *testing.T) {
@@ -4870,16 +4920,23 @@ prompt = "/triage-pr\nquestion all assumptions"
 [quick_actions.acp_options]
 model = " deep "
 effort = "high"
+
+[[quick_actions]]
+label = "triage"
+agent = "claude-acp"
+prompt = "/triage-pr"
 `)
 	cfg, err := Load(path)
 	require.NoError(err)
-	require.Len(cfg.QuickActions, 2)
+	require.Len(cfg.QuickActions, 3)
 	assert.Equal("Rebase", cfg.QuickActions[0].Label)
 	assert.Equal("codex", cfg.QuickActions[0].Agent)
 	assert.Equal("rebase this pull request onto main", cfg.QuickActions[0].Prompt)
 	assert.Equal("/triage-pr\nquestion all assumptions", cfg.QuickActions[1].Prompt)
 	assert.Nil(cfg.QuickActions[0].ACPOptions)
 	assert.Equal(map[string]string{"model": "deep", "effort": "high"}, cfg.QuickActions[1].ACPOptions)
+	assert.Equal("triage", cfg.QuickActions[2].Label)
+	assert.Equal("claude-acp", cfg.QuickActions[2].Agent)
 
 	savePath := filepath.Join(t.TempDir(), "saved.toml")
 	require.NoError(cfg.Save(savePath))
@@ -4931,10 +4988,10 @@ func TestLoadQuickActionsRejectsInvalidEntries(t *testing.T) {
 			want: "quick_actions[0]: prompt is required",
 		},
 		{
-			name: "duplicate label",
-			body: "[[quick_actions]]\nlabel = \"Go\"\nagent = \"codex\"\nprompt = \"one\"\n\n" +
-				"[[quick_actions]]\nlabel = \"go\"\nagent = \"claude\"\nprompt = \"two\"\n",
-			want: "duplicate quick action \"go\"",
+			name: "duplicate label for same agent",
+			body: "[[quick_actions]]\nlabel = \"Go\"\nagent = \"Codex\"\nprompt = \"one\"\n\n" +
+				"[[quick_actions]]\nlabel = \"go\"\nagent = \"codex\"\nprompt = \"two\"\n",
+			want: `duplicate quick action "go" for agent "codex"`,
 		},
 		{
 			name: "blank ACP option value",
@@ -5155,4 +5212,50 @@ func TestLocalEmbeddingsConfig(t *testing.T) {
 	require.ErrorContains(t, err, "model")
 	_, err = Load(writeConfig(t, "local_embeddings = \"invalid\"\n"))
 	require.ErrorContains(t, err, "must be auto or builtin")
+}
+
+func TestAccountConnectable(t *testing.T) {
+	for _, tc := range []struct {
+		kind, host string
+		want       bool
+	}{
+		{"github", "github.com", true},
+		{"github", "ghe.example.org", false},
+		{"gitlab", "gitlab.com", true},
+		{"forgejo", "code.example.org", true},
+		{"gitea", "git.example.org", true},
+		{"bitbucket", "bitbucket.org", false},
+		{"gitlab", "", false},
+	} {
+		t.Run(tc.kind+"/"+tc.host, func(t *testing.T) { require.Equal(t, tc.want, AccountConnectable(tc.kind, tc.host)) })
+	}
+}
+
+func TestTerminalRexConfigRoundTrip(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "rex.sock")
+	cfg, saved := roundTripConfigString(t, "[terminal]\nbackend = \"rex\"\nrex_endpoint = "+strconv.Quote(socket)+"\n")
+	wantEndpoint := "unix://" + socket
+	require.Equal(t, TerminalBackendRex, cfg.TerminalBackend())
+	require.Equal(t, wantEndpoint, cfg.TerminalRexEndpoint())
+	require.Equal(t, TerminalBackendRex, saved.TerminalBackend())
+	require.Equal(t, wantEndpoint, saved.TerminalRexEndpoint())
+
+	cfgURL, savedURL := roundTripConfigString(t, "[terminal]\nbackend = \"rex\"\nrex_endpoint = "+strconv.Quote(wantEndpoint)+"\n")
+	require.Equal(t, wantEndpoint, cfgURL.TerminalRexEndpoint())
+	require.Equal(t, wantEndpoint, savedURL.TerminalRexEndpoint())
+
+	cfgDefault, savedDefault := roundTripConfigString(t, "")
+	require.Equal(t, TerminalBackendTmux, cfgDefault.TerminalBackend())
+	require.Empty(t, cfgDefault.TerminalRexEndpoint())
+	require.Equal(t, TerminalBackendTmux, savedDefault.TerminalBackend())
+
+	for _, bad := range []string{"auto", "screen", "pty"} {
+		_, err := Load(writeConfig(t, "[terminal]\nbackend = "+strconv.Quote(bad)+"\n"))
+		require.ErrorContains(t, err, "terminal.backend")
+	}
+	// A Rex server on another machine cannot run a checkout that lives here.
+	for _, bad := range []string{"relative.sock", "~/rex.sock", "unix://relative.sock", "https://rex.example.test:8443"} {
+		_, err := Load(writeConfig(t, "[terminal]\nrex_endpoint = "+strconv.Quote(bad)+"\n"))
+		require.ErrorContains(t, err, "terminal.rex_endpoint")
+	}
 }

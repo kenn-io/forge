@@ -10,6 +10,7 @@ import { createDiffReviewDraftStore } from "../../stores/diff-review-draft.svelt
 import { makeTestAppRuntime } from "../../testing/effect-layers.js";
 import DiffReviewDraftInlineComment from "./DiffReviewDraftInlineCommentRuntimeHarness.svelte";
 import DiffReviewDraftTray from "./DiffReviewDraftTrayRuntimeHarness.svelte";
+import { itemAt } from "../../testing/arrays.js";
 
 const runtimes = new Set<OwnedAppRuntime>();
 
@@ -39,9 +40,9 @@ function draftComment() {
 }
 
 async function renderTray(publishResult: boolean) {
-  const publish = vi.fn(() => Promise.resolve(publishResult));
+  const publish = vi.fn((_action?: string, _body?: string) => Promise.resolve(publishResult));
   const discard = vi.fn(() => Promise.resolve(true));
-  const editComment = vi.fn(() => Promise.resolve(true));
+  const editComment = vi.fn((_comment: unknown, _body?: string) => Promise.resolve(true));
   const comment = draftComment();
   const client = {
     GET: vi.fn(() =>
@@ -170,7 +171,7 @@ describe("DiffReviewDraftTray", () => {
   it("keeps publish and discard unavailable while an inline draft comment edit is open", async () => {
     const { context, diffReviewDraft, discard, publish } = await renderTray(true);
     render(DiffReviewDraftInlineComment, {
-      props: { comment: diffReviewDraft.getComments()[0] },
+      props: { comment: itemAt(diffReviewDraft.getComments(), 0) },
       context,
     });
     const inlineComment = document.querySelector("[data-draft-comment-id='1']");

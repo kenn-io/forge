@@ -1,6 +1,9 @@
 <script lang="ts">
   import RepoPrivateIcon from "./shared/RepoPrivateIcon.svelte";
   import QuerySearchInput from "./shared/QuerySearchInput.svelte";
+  import SearchTeamStatus from "./shared/SearchTeamStatus.svelte";
+  import { syncSearchTeamMembers } from "../stores/github-team-members.svelte.js";
+  import { parseSearchQuery } from "../utils/search-query.js";
   import {
     EmptyState,
     Spinner,
@@ -249,6 +252,8 @@
   }
 
   const displayItems = $derived(activity.getActivityItems().filter((item) => activityItemVisible(activity, item)));
+  const includedSearchTeams = $derived(parseSearchQuery(activity.getActivitySearch() ?? "").includeTeams);
+  $effect(() => syncSearchTeamMembers(runtime, includedSearchTeams, { refreshTrigger: activity.getActivityItems() }));
 
   const labelIndex = $derived(activityLabelIndex(activity));
 
@@ -509,6 +514,8 @@
 
   {#if activity.getActivityError()}
     <div class="error-banner">{activity.getActivityError()}</div>
+  {:else if includedSearchTeams.length > 0}
+    <SearchTeamStatus teams={includedSearchTeams} banner />
   {/if}
   {#if activity.getThreadLoadError()}
     <div class="error-banner error-banner--action" role="alert">
@@ -911,9 +918,17 @@
     display: none;
   }
 
-  /* The trigger truncates its label inside the space the bar gives it. */
+  /* The trigger truncates its label inside the space the bar gives it and
+     keeps its view summary on one line so narrow panes never double its height. */
   .filters-wrap :global(.kit-filter-dropdown__btn) {
     max-width: 100%;
+  }
+
+  .filters-wrap :global(.kit-filter-dropdown__trigger-detail) {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .activity-feed--compact .filters-wrap {
@@ -931,6 +946,27 @@
   @container (max-width: 480px) {
     .activity-feed--compact .filters-wrap {
       flex: 1 1 0;
+    }
+  }
+
+  /* Below 420px the view/time summary ("Threaded · 90d") crowds the Filters
+     label alongside the PRs/Issues toggles and collapse button, so drop it
+     first; below 330px collapse to icon + badge so the trigger stays inside
+     the 280px rail minimum without colliding with the collapse button. */
+  @container (max-width: 420px) {
+    .activity-feed--compact .filters-wrap :global(.kit-filter-dropdown__trigger-detail) {
+      display: none;
+    }
+  }
+
+  @container (max-width: 329px) {
+    .activity-feed--compact .filters-wrap :global(.kit-filter-dropdown__btn) {
+      --kit-filter-dropdown-px: 8px;
+      justify-content: center;
+    }
+
+    .activity-feed--compact .filters-wrap :global(.kit-filter-dropdown__trigger-label) {
+      display: none;
     }
   }
 

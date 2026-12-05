@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"go.kenn.io/forge/internal/platformdb"
@@ -132,6 +133,11 @@ func (s *Syncer) syncRepoResolving(ctx context.Context, repo RepoRef, resolved *
 	s.syncRepoSecurity(ctx, repo, repoID)
 
 	syncErr := s.indexSyncRepo(ctx, repo, repoID, cloneFetchOK)
+	if first, ok := ctx.Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error]); ok {
+		if timeout := first.Load(); timeout != nil && !errors.Is(syncErr, *timeout) {
+			syncErr = errors.Join(syncErr, *timeout)
+		}
+	}
 	if err := s.markClosedLinkedNotificationsDone(ctx); err != nil {
 		markErr := err
 		if syncErr == nil {

@@ -423,14 +423,21 @@ func TestMapPlatformError(t *testing.T) {
 			wantCode:   CodeBadRequest,
 		},
 		{
-			name:       "MissingToken",
-			input:      &platform.Error{Code: platform.ErrCodeMissingToken},
+			name:       "RuntimeMissingToken",
+			input:      fmt.Errorf("clone token unavailable: %w", tokenauth.ErrMissingToken),
 			wantStatus: http.StatusBadRequest,
 			wantCode:   CodeBadRequest,
 		},
 		{
-			name:       "RuntimeMissingToken",
-			input:      fmt.Errorf("clone token unavailable: %w", tokenauth.ErrMissingToken),
+			name:        "MissingTokenOnHost",
+			input:       &platform.Error{Code: platform.ErrCodeMissingToken, Provider: "forgejo", PlatformHost: "code.example.org"},
+			wantStatus:  http.StatusBadRequest,
+			wantCode:    CodeMissingCredential,
+			wantDetails: map[string]any{"provider": "forgejo", "platformHost": "code.example.org"},
+		},
+		{
+			name:       "MissingTokenOnUnsupportedHost",
+			input:      &platform.Error{Code: platform.ErrCodeMissingToken, Provider: "github", PlatformHost: "ghe.example.org"},
 			wantStatus: http.StatusBadRequest,
 			wantCode:   CodeBadRequest,
 		},
@@ -534,7 +541,8 @@ func TestProviderCallProblemMapsRuntimeMissingToken(t *testing.T) {
 	pe, ok := got.(*ProblemError)
 	require.True(ok, "want *ProblemError, got %T", got)
 	assert.Equal(http.StatusBadRequest, pe.Status)
-	assert.Equal(CodeBadRequest, pe.Code)
+	assert.Equal(CodeMissingCredential, pe.Code)
+	assert.Equal(map[string]any{"provider": "github", "platformHost": "github.com"}, pe.Details)
 }
 
 func TestProviderCallProblemDoesNotReturnNilForContextWrappedPlatformError(t *testing.T) {

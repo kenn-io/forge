@@ -11,6 +11,7 @@ import (
 
 const (
 	TerminalBackendTmux     = "tmux"
+	TerminalBackendRex      = "rex"
 	TerminalBackendPtyOwner = "pty_owner"
 )
 
@@ -44,6 +45,9 @@ func (m *Manager) UsesPtyOwnerForWorkspace(ws *db.Workspace) bool {
 }
 
 func (m *Manager) PreferredTerminalBackend() string {
+	if m.rexBackendSelected() {
+		return TerminalBackendRex
+	}
 	if m.preferPtyOwner {
 		return TerminalBackendPtyOwner
 	}
@@ -54,6 +58,10 @@ func (m *Manager) EnsureTerminal(
 	ctx context.Context,
 	ws *db.Workspace,
 ) error {
+	if ws.TerminalBackend == TerminalBackendRex {
+		_, err := m.RexShell(ctx, ws)
+		return err
+	}
 	if m.usesPtyOwnerForWorkspace(ws) {
 		if m.ptyOwner == nil {
 			return errors.New("pty owner backend unavailable")
@@ -86,6 +94,10 @@ func (m *Manager) newTerminalSession(
 	ctx context.Context,
 	ws *db.Workspace,
 ) error {
+	if ws.TerminalBackend == TerminalBackendRex {
+		_, err := m.RexShell(ctx, ws)
+		return err
+	}
 	if m.usesPtyOwnerForWorkspace(ws) {
 		if m.ptyOwner == nil {
 			return errors.New("pty owner backend unavailable")

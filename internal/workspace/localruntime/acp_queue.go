@@ -7,7 +7,9 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"log/slog"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -511,21 +513,29 @@ func (a *ACP) steer() {
 			}
 			a.mu.Unlock()
 		}
-		raw, err := a.client.CallExtension(context.Background(), acpSteeringMethod, map[string]any{
-			"sessionId": a.sessionID,
-			"prompt":    acpPromptContent(prompt.Text, prompt.Images),
-			// An agent whose turn already ended asks for an ordinary prompt
-			// instead of silently starting one Forge cannot track.
-			"_meta": map[string]any{
-				"steering":   map[string]any{"idleBehavior": "promptRequired"},
-				acpForgeMeta: acpPromptMeta(prompt),
-			},
-		})
 		var result struct {
 			Outcome string `json:"outcome"`
 		}
-		if err == nil {
-			err = json.Unmarshal(raw, &result)
+		var err error
+		var completed <-chan acpTurnResult
+		if a.promptSteering {
+			completed, err = a.sendSteerPrompt(prompt)
+			result.Outcome = "startedNewTurn"
+		} else {
+			var raw jsontext.Value
+			raw, err = a.client.CallExtension(context.Background(), acpSteeringMethod, map[string]any{
+				"sessionId": a.sessionID,
+				"prompt":    acpPromptContent(prompt.Text, prompt.Images),
+				// An agent whose turn already ended asks for an ordinary prompt
+				// instead of silently starting one Forge cannot track.
+				"_meta": map[string]any{
+					"steering":   map[string]any{"idleBehavior": "promptRequired"},
+					acpForgeMeta: acpPromptMeta(prompt),
+				},
+			})
+			if err == nil {
+				err = json.Unmarshal(raw, &result)
+			}
 		}
 		// A turn the agent starts here begins under turnMu, as every turn does.
 		a.turnMu.Lock()
@@ -560,7 +570,7 @@ func (a *ACP) steer() {
 			// thread status confirms it, the turn only waits for one: an agent
 			// that never reports status ends it with the prompt rather than
 			// leaving the chat busy for good.
-			if a.reportsThreadStatus {
+			if a.reportsThreadStatus || a.promptSteering {
 				if a.takeoverPending {
 					a.beginExternalTurnLocked(ACPQueuedPrompt{Sender: ACPSender{Kind: ACPSenderUser}}, a.lastTurnLocked())
 				} else {
@@ -571,6 +581,10 @@ func (a *ACP) steer() {
 					a.external.result = original
 				}
 				a.reconcileExternalTurnLocked(a.threadStatus)
+				if completed != nil {
+					// A steer prompt's response is its turn's idle status.
+					a.goLocked(func() { a.finishSteerPrompt(prompt.ID, completed) })
+				}
 			} else if !a.takeoverPending {
 				a.takeoverPending = true
 				a.state.Messages[index].Turn = &ACPTurn{}
@@ -601,6 +615,88 @@ func (a *ACP) steer() {
 		if done {
 			return
 		}
+	}
+}
+
+// acpPromptSteeringRelease is the first Antigravity release whose ACP server
+// takes a session/prompt sent during a turn as a steer. Earlier releases
+// queue it behind the turn.
+var acpPromptSteeringRelease = []int{1, 5, 0}
+
+// acpAntigravityVersion matches the versions Antigravity reports, such as
+// 1.5.20, v1.5.20, and agy_acp_server_1.5.20.
+var acpAntigravityVersion = regexp.MustCompile(`^(?:v|agy_acp_server_)?(\d+)\.(\d+)\.(\d+)`)
+
+// acpSteersWithPrompt reports an agent that steers its running turn with the
+// next session/prompt. An unknown version keeps prompts queued.
+func acpSteersWithPrompt(info *acpsdk.Implementation) bool {
+	if info == nil || info.Name != "Antigravity ACP Server" {
+		return false
+	}
+	match := acpAntigravityVersion.FindStringSubmatch(strings.TrimSpace(info.Version))
+	if match == nil {
+		return false
+	}
+	version := make([]int, 3)
+	for i, part := range match[1:] {
+		number, err := strconv.Atoi(part)
+		if err != nil {
+			return false
+		}
+		version[i] = number
+	}
+	return slices.Compare(version, acpPromptSteeringRelease) >= 0
+}
+
+// sendSteerPrompt hands a steer to an agent that steers with session/prompt.
+// The agent answers the running prompt end_turn as soon as it takes the steer
+// and carries the turn on under the steer, so the turn becomes one the agent
+// owns until finishSteerPrompt. It never cancels: that would stop the agent's
+// tools and subagents. A failed write means the agent's pipe closed, and
+// wait() ends the turn.
+func (a *ACP) sendSteerPrompt(prompt ACPQueuedPrompt) (<-chan acpTurnResult, error) {
+	written := make(chan error, 1)
+	a.mu.Lock()
+	// Set before the write: the response to the prompt this steer replaces
+	// can arrive before the write returns.
+	if a.external == nil {
+		a.external = &acpExternalTurn{promptDone: !a.state.Busy}
+	}
+	a.promptSteer = prompt.ID
+	a.threadStatus = "active"
+	a.promptWritten = written
+	a.mu.Unlock()
+	completed, err := a.writePrompt(prompt, written)
+	if err != nil {
+		a.mu.Lock()
+		a.promptWritten = nil
+		a.mu.Unlock()
+	}
+	return completed, err
+}
+
+// finishSteerPrompt ends the turn a steer prompt carried on when its response
+// arrives. The agent answers each earlier prompt end_turn once it takes the
+// next steer, so only the newest steer's response ends the turn.
+func (a *ACP) finishSteerPrompt(id string, completed <-chan acpTurnResult) {
+	result := <-completed
+	a.mu.Lock()
+	if a.external == nil || id != a.promptSteer {
+		a.mu.Unlock()
+		return
+	}
+	if result.err != nil {
+		a.setErrorLocked(result.err)
+	}
+	if result.err != nil || result.stopReason != acpsdk.StopReasonEndTurn {
+		a.state.QueuePaused = true
+	}
+	a.external.result = result
+	a.threadStatus = "idle"
+	ended := a.reconcileExternalTurnLocked(a.threadStatus)
+	a.mu.Unlock()
+	if ended {
+		_ = a.persist()
 	}
 }
 

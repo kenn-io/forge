@@ -87,6 +87,7 @@ func (s *Server) registerAPI(api huma.API) {
 	s.registerExternalContextAPI(api)
 	s.issueAPI.Register(api)
 	s.providerapi.RegisterProviderRepoAPI(api)
+	s.accountsAPI.Register(api)
 	s.workflowAPI.Register(api)
 	s.worklistAPI.Register(api)
 	s.repoBrowserAPI.Register(api)
@@ -124,6 +125,14 @@ func (s *Server) registerAPI(api huma.API) {
 		httpapi.DocumentOperation("record-untracked-repo-open", "Record an untracked repository open", "Repositories"))
 	huma.Get(api, "/repos", s.activityapi.ListRepos,
 		httpapi.DocumentOperation("list-repos", "List repositories", "Repositories"))
+	huma.Get(api, "/repos/github-teams", s.repoapi.ListGitHubTeams,
+		httpapi.DocumentOperation("list-github-teams", "List GitHub teams", "Repositories"))
+	huma.Get(api, "/repos/github-teams/{slug}/repositories", s.repoapi.ListGitHubTeamRepositories,
+		httpapi.DocumentOperation("list-github-team-repositories", "List configured GitHub team repositories", "Repositories"))
+	huma.Get(api, "/repos/github-teams/{slug}/members", s.repoapi.ListGitHubTeamMembers,
+		httpapi.DocumentOperation("list-github-team-members", "List GitHub team members", "Repositories"))
+	huma.Get(api, "/repos/github-org-members", s.repoapi.ListGitHubOrgMembers,
+		httpapi.DocumentOperation("list-github-org-members", "List GitHub organization members", "Repositories"))
 	huma.Register(api, huma.Operation{
 		OperationID:   "preview-repos",
 		Method:        http.MethodPost,

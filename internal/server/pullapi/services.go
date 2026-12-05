@@ -37,6 +37,7 @@ type ListQuery struct {
 	InvolvesMe    bool
 	Unassigned    bool
 	Text          string
+	TitleContains string
 	Semantic      bool
 	Limit         int
 	Offset        int
@@ -94,10 +95,68 @@ func (s *Handler) ListService(ctx context.Context, req ListQuery) ([]MergeReques
 	var rows []MergeRequestResponse
 	var err error
 	if s.providerSource != nil {
-		// The hub cannot see this server's workspaces, so has_workspace and no_workspace
-		// apply to its rows here, after its limit.
+		// The hub cannot see this server's workspaces, so apply workspace filters locally.
 		var workspaceAttributes []string
 		req.Attributes, workspaceAttributes = SplitWorkspaceAttributes(req.Attributes)
+		matchesWorkspace := func(row MergeRequestResponse) bool {
+			attribute := "no_workspace"
+			if row.Workspace != nil {
+				attribute = "has_workspace"
+			}
+			return slices.Contains(workspaceAttributes, attribute)
+		}
+		if len(workspaceAttributes) > 0 && req.Limit > 0 && req.TitleContains != "" {
+			if slices.Contains(workspaceAttributes, "has_workspace") && !slices.Contains(workspaceAttributes, "no_workspace") {
+				snapshot, err := subjects()
+				if err != nil {
+					return nil, httpapi.Internal("load workspace activity failed")
+				}
+				numbers := make(map[int64]struct{})
+				for identity := range pullWorkspaceOverlays(snapshot) {
+					number := int64(identity.ItemNumber)
+					if len(req.Numbers) == 0 || slices.Contains(req.Numbers, number) {
+						numbers[number] = struct{}{}
+					}
+				}
+				if len(numbers) == 0 {
+					return []MergeRequestResponse{}, nil
+				}
+				req.Numbers = make([]int64, 0, len(numbers))
+				for number := range numbers {
+					req.Numbers = append(req.Numbers, number)
+				}
+			}
+			limit, skip := req.Limit, max(req.Offset, 0)
+			req.Limit, req.Offset = 200, 0
+			matches := []MergeRequestResponse{}
+			for {
+				page, err := s.providerSource.ListPulls(ctx, req)
+				if err != nil {
+					return nil, err
+				}
+				rows, err := s.overlayLocalWorkspaces(page, subjects)
+				if err != nil {
+					return nil, err
+				}
+				for _, row := range rows {
+					if !matchesWorkspace(row) {
+						continue
+					}
+					if skip > 0 {
+						skip--
+						continue
+					}
+					matches = append(matches, row)
+					if len(matches) == limit {
+						return matches, nil
+					}
+				}
+				if len(page) < req.Limit {
+					return matches, nil
+				}
+				req.Offset += len(page)
+			}
+		}
 		rows, err = s.providerSource.ListPulls(ctx, req)
 		if err != nil {
 			return nil, err
@@ -107,11 +166,7 @@ func (s *Handler) ListService(ctx context.Context, req ListQuery) ([]MergeReques
 			return rows, err
 		}
 		return slices.DeleteFunc(rows, func(row MergeRequestResponse) bool {
-			matches := "no_workspace"
-			if row.Workspace != nil {
-				matches = "has_workspace"
-			}
-			return !slices.Contains(workspaceAttributes, matches)
+			return !matchesWorkspace(row)
 		}), nil
 	}
 	rows, err = s.ListProviderService(ctx, req)
@@ -147,7 +202,7 @@ func (s *Handler) ListProviderService(
 		Repo: req.Repo, State: req.State,
 		Starred: req.Starred, InvolvesMe: req.InvolvesMe, Unassigned: req.Unassigned,
 		NotInvolvesMe: req.NotInvolvesMe, Assigned: req.Assigned,
-		Numbers: req.Numbers, Q: req.Text, Semantic: req.Semantic, Label: req.Label, Labels: req.Labels, ExcludeLabels: req.ExcludeLabels,
+		Numbers: req.Numbers, Q: req.Text, TitleContains: req.TitleContains, Semantic: req.Semantic, Label: req.Label, Labels: req.Labels, ExcludeLabels: req.ExcludeLabels,
 		Attributes: req.Attributes, Limit: req.Limit, Offset: req.Offset,
 	}, nil)
 	if err != nil {

@@ -31,7 +31,7 @@ function requestURL(input: RequestInfo | URL): string {
 }
 
 function requestSignal(input: RequestInfo | URL, init?: RequestInit): AbortSignal | undefined {
-  return input instanceof Request ? input.signal : init?.signal;
+  return input instanceof Request ? input.signal : (init?.signal ?? undefined);
 }
 
 function ndjsonResponse(lines: unknown[]): Response {
@@ -201,8 +201,10 @@ describe("createLogStore", () => {
   });
 
   it("claims the newest public log lease before scheduled work begins", () => {
+    const pending = () => ({ interrupt: () => {}, await: Effect.never, exit: new Promise<never>(() => {}) });
     const scheduledRuntime = {
-      runCommand: () => ({ interrupt: () => {}, await: Effect.never, exit: new Promise(() => {}) }),
+      runCommand: pending,
+      runMicrotask: pending,
     } satisfies AppRuntime;
     const store = createRuntimeLogStore({ baseUrl: "http://roborev.test", runtime: scheduledRuntime });
 
@@ -227,6 +229,7 @@ describe("createLogStore", () => {
         }
         return liveRuntime.runCommand(program, options);
       },
+      runMicrotask: liveRuntime.runMicrotask,
     };
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(ndjsonResponse([]));
     const store = createRuntimeLogStore({ baseUrl: "http://roborev.test", runtime: delayedRuntime });

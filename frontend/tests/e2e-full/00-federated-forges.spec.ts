@@ -130,7 +130,9 @@ test("keeps local execution visible through a strict hub outage and recovers", a
 
   const offline = await request.post(`${fixture.control_url}/hub/offline`);
   expect(offline.status(), await offline.text()).toBe(200);
-  await expect(page.getByRole("heading", { name: "Hub unavailable" })).toBeVisible();
+  // The spoke reports the hub unavailable only after its event stream has
+  // stayed down for the 15-second outage grace.
+  await expect(page.getByRole("heading", { name: "Hub unavailable" })).toBeVisible({ timeout: 30_000 });
   await expect(pullRow(page, "Add widget caching layer")).toBeVisible();
   await page.reload();
   await expect(page.getByRole("heading", { name: "Hub unavailable" })).toBeVisible();

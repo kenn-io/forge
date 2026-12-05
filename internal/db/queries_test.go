@@ -2171,6 +2171,31 @@ func TestPullRequestRepoScopedQueriesCanonicalizeOwnerName(t *testing.T) {
 	assert.Equal("head", shas.DiffHeadSHA)
 }
 
+func TestListPullRequestsTitleContainsCasefolds(t *testing.T) { //nolint:tparallel // subtests share the seeded database.
+	t.Parallel()
+	d := openTestDB(t)
+	repoID := insertTestRepo(t, d, "owner", "repo")
+	insertTestMR(t, d, repoID, 1, "Straße repair", baseTime())
+	insertTestMR(t, d, repoID, 5, "ΟΔΟΣΑ repair", baseTime())
+	for _, tc := range []struct {
+		query string
+		want  []int
+	}{
+		{"strasse", []int{1}},
+		{"ΟΔΟΣ", []int{5}},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			rows, err := d.ListMergeRequests(t.Context(), ListMergeRequestsOpts{TitleContains: tc.query})
+			require.NoError(t, err)
+			var numbers []int
+			for _, row := range rows {
+				numbers = append(numbers, row.Number)
+			}
+			assert.ElementsMatch(t, tc.want, numbers)
+		})
+	}
+}
+
 func TestListPullRequestsFilterBySearch(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
@@ -2478,11 +2503,7 @@ func TestListMergeRequests_AttachesLabels(t *testing.T) {
 	require.True(mrs[0].Labels[0].IsDefault)
 	require.True(mrs[0].Labels[0].UpdatedAt.Equal(now))
 
-	large := make([]int64, 0, 70_000)
-	for id := int64(1_000_000); id < 1_070_000; id++ {
-		large = append(large, id)
-	}
-	large = append(large, mrID)
+	large := idsBeyondSQLiteVariableLimit(1_000_000, mrID)
 	labels, err := d.loadLabelsForMergeRequests(ctx, large)
 	require.NoError(err)
 	require.Len(labels, 1)
@@ -2823,7 +2844,8 @@ func TestReplaceCommentEventsRollsBackWhenDerivedUpdateFails(t *testing.T) {
 		_, err := database.WriteDB().ExecContext(t.Context(), `CREATE TRIGGER reject_mr_comment_count BEFORE UPDATE OF comment_count ON forge_merge_requests BEGIN SELECT RAISE(ABORT, 'reject count'); END`)
 		require.NoError(err)
 
-		err = database.ReplaceMRCommentEvents(t.Context(), mrID, []MREvent{{MergeRequestID: mrID, EventType: "issue_comment", CreatedAt: baseTime(), DedupeKey: "new"}})
+		// Two distinct comments change the count, causing the trigger to reject the update.
+		err = database.ReplaceMRCommentEvents(t.Context(), mrID, []MREvent{{MergeRequestID: mrID, EventType: "issue_comment", CreatedAt: baseTime(), DedupeKey: "new"}, {MergeRequestID: mrID, EventType: "issue_comment", CreatedAt: baseTime(), DedupeKey: "new2"}})
 		require.Error(err)
 		events, err := database.ListMREvents(t.Context(), mrID)
 		require.NoError(err)
@@ -2846,7 +2868,8 @@ func TestReplaceCommentEventsRollsBackWhenDerivedUpdateFails(t *testing.T) {
 		_, err := database.WriteDB().ExecContext(t.Context(), `CREATE TRIGGER reject_issue_comment_count BEFORE UPDATE OF comment_count ON forge_issues BEGIN SELECT RAISE(ABORT, 'reject count'); END`)
 		require.NoError(err)
 
-		err = database.ReplaceIssueCommentEvents(t.Context(), issueID, []IssueEvent{{IssueID: issueID, EventType: "issue_comment", CreatedAt: baseTime(), DedupeKey: "new"}}, nil)
+		// Two distinct comments change the count, causing the trigger to reject the update.
+		err = database.ReplaceIssueCommentEvents(t.Context(), issueID, []IssueEvent{{IssueID: issueID, EventType: "issue_comment", CreatedAt: baseTime(), DedupeKey: "new"}, {IssueID: issueID, EventType: "issue_comment", CreatedAt: baseTime(), DedupeKey: "new2"}}, nil)
 		require.Error(err)
 		events, err := database.ListIssueEvents(t.Context(), issueID)
 		require.NoError(err)
@@ -3442,11 +3465,7 @@ func TestListIssues_AttachesLabels(t *testing.T) {
 	require.True(issues[0].Labels[0].IsDefault)
 	require.True(issues[0].Labels[0].UpdatedAt.Equal(now))
 
-	large := make([]int64, 0, 70_000)
-	for id := int64(1_000_000); id < 1_070_000; id++ {
-		large = append(large, id)
-	}
-	large = append(large, issueID)
+	large := idsBeyondSQLiteVariableLimit(1_000_000, issueID)
 	labels, err := d.loadLabelsForIssues(ctx, large)
 	require.NoError(err)
 	require.Len(labels, 1)
@@ -3467,11 +3486,7 @@ func TestLoadLabelsForIssues_BeyondVariableLimit(t *testing.T) {
 		UpdatedAt:  baseTime(),
 	}}))
 
-	large := make([]int64, 0, 70_000)
-	for id := int64(1_000_000); id < 1_070_000; id++ {
-		large = append(large, id)
-	}
-	large = append(large, issueID)
+	large := idsBeyondSQLiteVariableLimit(1_000_000, issueID)
 	labels, err := d.loadLabelsForIssues(ctx, large)
 	require.NoError(err)
 	require.Len(labels, 1)

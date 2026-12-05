@@ -75,7 +75,7 @@ func issueActivityAtExpr(issue string) string {
 
 // activityWindowCondition seeks a raise-only superset; callers retain exact recency.
 func activityWindowCondition(alias string, since time.Time, args *[]any) string {
-	*args = append(*args, since)
+	*args = append(*args, since.UTC())
 	return alias + ".activity_signal_at >= ?"
 }
 
@@ -191,11 +191,12 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 	}
 
 	searchQuery := ParseSearchQuery(opts.Search)
+	searchText := SearchQuery{Include: searchQuery.Include, Exclude: searchQuery.Exclude}
 	searchIdentityCondition := ""
 	searchNamedColumn, searchEmptyColumn := "", ""
 	searchPRColumn, searchBranchColumn := "", ""
 	searchArgsPerTerm := 13
-	if !searchQuery.Empty() {
+	if !searchText.Empty() {
 		searchIdentityCondition = " OR LOWER(search_commit_author) LIKE ?"
 		searchNamedColumn, searchEmptyColumn = ", '' AS search_commit_author", ", ''"
 		searchPRColumn = ", CASE WHEN r.platform = 'github' AND e.event_type = 'commit' THEN " +
@@ -203,7 +204,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 		searchBranchColumn = ", CASE WHEN r.platform = 'github' THEN " + activityBranchCommitIdentitySQL("bc.repo_id", "bc.commit_sha", "CASE WHEN bc.author_name != '' THEN NULLIF(ce.author, '') END", "''") + " ELSE '' END"
 		searchArgsPerTerm++
 	}
-	if cond, condArgs := searchQuery.sqlCondition(
+	if cond, condArgs := searchText.sqlCondition(
 		"(item_type IN ('pr', 'issue') AND LOWER('#' || item_number || ' ' || item_title) LIKE ?) OR "+
 			"LOWER(item_title) LIKE ? OR LOWER(body_preview) LIKE ? OR LOWER(branch_name) LIKE ? OR "+
 			"LOWER(commit_sha) LIKE ? OR LOWER(before_sha) LIKE ? OR LOWER(after_sha) LIKE ? OR "+
@@ -214,6 +215,10 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 	); cond != "" {
 		whereClauses = append(whereClauses, cond)
 		args = append(args, condArgs...)
+	}
+	if teamCond, teamArgs := searchQuery.teamAuthorCondition("unified.platform", "unified.platform_host", "unified.item_author"); teamCond != "" {
+		whereClauses = append(whereClauses, teamCond)
+		args = append(args, teamArgs...)
 	}
 
 	if opts.Author != "" {
@@ -285,7 +290,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 	// Time window filter.
 	if opts.Since != nil {
 		whereClauses = append(whereClauses, "created_at >= ?")
-		args = append(args, *opts.Since)
+		args = append(args, opts.Since.UTC())
 	}
 	if opts.createdBefore != nil {
 		whereClauses = append(whereClauses, "created_at < ?")
@@ -766,7 +771,7 @@ func (d *DB) ListActivitySubjects(
 }
 
 // Rereads the whole window rather than joining two reads, which a sync between them could make disagree.
-// Search measured slower when split; SQL compares a non-UTC Since as text.
+// Search measured slower when split.
 func listActivitySubjectsWithQueryer(
 	ctx context.Context, queryer queryer, opts ListActivitySubjectsOpts,
 ) ([]ActivitySubject, error) {
@@ -779,7 +784,7 @@ func listActivitySubjectsWithQueryer(
 		hi = before
 	}
 	cut := hi.Add(-24 * time.Hour)
-	if opts.Search != "" || opts.Since == nil || !opts.Since.Before(cut) || opts.Since.Location() != time.UTC {
+	if opts.Search != "" || opts.Since == nil || !opts.Since.Before(cut) {
 		return queryActivitySubjects(ctx, queryer, opts)
 	}
 	recent := opts
@@ -875,7 +880,7 @@ func queryActivitySubjects(
 	}
 	if opts.Since != nil {
 		whereClauses = append(whereClauses, "activity_at >= ?")
-		args = append(args, *opts.Since)
+		args = append(args, opts.Since.UTC())
 	}
 	if opts.Before != nil {
 		whereClauses = append(whereClauses, "(activity_at, repo_id, item_type, item_number) < (?, ?, ?, ?)")
@@ -1015,6 +1020,10 @@ func activitySubjectSearchClauses(opts ListActivitySubjectsOpts, args *[]any) ([
 		clauses = append(clauses, excludeCond)
 		*args = append(*args, excludeArgs...)
 	}
+	if teamCond, teamArgs := searchQuery.teamAuthorCondition("unified.platform", "unified.platform_host", "unified.item_author"); teamCond != "" {
+		clauses = append(clauses, teamCond)
+		*args = append(*args, teamArgs...)
+	}
 	return clauses, nil
 }
 
@@ -1056,7 +1065,7 @@ func listActivityAuthorsWithQueryer(ctx context.Context, queryer queryer, opts L
 	}
 	if opts.Since != nil {
 		whereClauses = append(whereClauses, "created_at >= ?")
-		args = append(args, *opts.Since)
+		args = append(args, opts.Since.UTC())
 	}
 	whereClauses = append(whereClauses, "TRIM(author) != ''")
 

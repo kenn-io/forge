@@ -59,7 +59,7 @@ test("grouped rails share labeled overlay scroll regions", async ({ page }) => {
 });
 
 for (const theme of ["dark", "light"] as const) {
-  test(`${theme} grouped rows keep selected between the surface and hover`, async ({ page }) => {
+  test(`${theme} grouped rows lift selected above the surface and hover`, async ({ page }) => {
     await page.addInitScript((name) => localStorage.setItem("kenn-forge-theme", name), theme);
     await page.goto("/pulls");
 
@@ -86,8 +86,9 @@ for (const theme of ["dark", "light"] as const) {
     });
 
     const [surface, selected, hover] = lightness as [number, number, number];
-    expect(selected).toBeGreaterThan(Math.min(surface, hover));
-    expect(selected).toBeLessThan(Math.max(surface, hover));
+    expect(selected).toBeGreaterThan(surface);
+    expect(selected).toBeGreaterThan(hover);
+    expect(surface).not.toBe(hover);
   });
 }
 

@@ -27,6 +27,9 @@ enrollment and peer bearers         internal/federation, internal/federationauth
   provider reads, mutations, enrichment (keyed by stable repo ID, never local
   numeric IDs), and launch specs. Spokes proxy other members through the hub
   (peers never forward requests from another peer).
+- The tmux monitor reconciles tmux-owned sessions. A Rex workspace publishes its
+  base shell independently, and its runtimes never reach the monitor. Snapshots
+  advertise each host's `terminalBackend` and Rex readiness.
 - Raw snapshots carry producer-local facts only (never aggregates) and never do
   foreground Git/tmux I/O (three demand-gated Fleet monitors keep them fresh).
   Degraded members degrade only themselves. Fleet consumes detached

@@ -29,14 +29,19 @@ You can filter the queue by:
 - Event type, author, labels, or text
 - Open or closed state
 - Human or bot activity
+- Whether the pull request or issue has a workspace
 - The pull request conditions from the **PRs** filter menu: draft, approved,
-  merge conflicts, merge queued, CI, has a workspace, from a fork, and
+  merge conflicts, merge queued, CI, from a fork, and
   [Roborev findings](../integrations.md#filter-by-roborev-findings)
 
-The Activity filter menu uses the same names and order as the **PRs** filter
-menu, and each condition cycles through off, required, and excluded. Pull
-request conditions apply only to pull request activity; issue activity stays in
-the queue.
+The Activity filter menu combines the **PRs** and **Issues** filter menus, with
+the same names and order, and each condition cycles through off, required, and
+excluded. **Has workspace** is in both lists, so in Activity it applies to pull
+requests and issues alike. The other pull request conditions apply only to pull
+request activity, and issue conditions only to issue activity.
+
+Each event type covers the whole feed. Turning off **Commits** hides commits on
+pull requests as well as default-branch commits.
 
 On GitHub, each pull request commit row shows its original author.
 Default-branch rows use the author from the most recently synced pull request
@@ -45,10 +50,17 @@ names. Other providers keep their existing author names.
 
 Text search matches every word you type. Put `!` or `NOT` before a word to
 exclude it. For example, `fix NOT alice` finds items matching "fix" and hides
-anything matching "alice", including items alice opened. Quote a phrase to keep
-its words together, as in `!"needs review"`. The search box highlights `!` and
-`NOT` when they act as operators. The **PRs**, **Issues**, and **Workspaces**
-search boxes parse queries the same way.
+anything matching "alice", including items alice opened. Type `@org/team`,
+`@org`, or `@user` (including bot logins such as `@dependabot[bot]`) to filter
+by author, or prefix with `!` or `NOT` to exclude those authors. On GitHub,
+`@org/team` and `@org` match cached members across tracked repositories on the
+same GitHub host using your organization user credential (refreshed every 15
+minutes); if your credential is not a member of the organization, GitHub
+returns only its public members. Quote a phrase or literal `@` text to keep it
+as plain text, as in `!"needs review"` or `"@types/node"`. The search box
+highlights `!`, `NOT`, and author mentions when they act as filters. The
+**PRs**, **Issues**, **Workspaces**, and **Worklists** search boxes parse
+queries the same way.
 
 To set your defaults, open **Settings → Activity** and choose a starting time
 range, item and event types, visibility filters, and commit rollup. Forge saves
@@ -89,3 +101,26 @@ it without scheduling a full sync of every configured repository.
 
 The global repository selector also controls Activity scope. A named repository
 set is handy for keeping a team, service group, or release train together.
+
+To start a set from a GitHub team, open the selector, choose **Select from
+GitHub team…**, then pick one of your configured GitHub organizations and a
+team. Forge replaces the current selection with every configured repository
+the team can access, read-only access included. Adjust the selection if you
+like, then choose **Save preset**. The preset is a snapshot: it does not change
+when the team gains or loses repositories later. If Forge can't load every
+configured repository the team returned, it applies nothing and offers
+**Retry** instead of a partial selection.
+
+The organizations are the owners of your configured repositories. A
+repository transferred to another organization stays under its configured
+owner until you update its entry in Settings.
+
+Team lookup uses the GitHub user credential configured for the organization,
+or the host's default: a personal access token or a login from
+`gh auth login`. A token set for a single repository is not used. Forge does not read teams through a
+GitHub App installation, so an App-only configuration cannot use the picker.
+GitHub returns only the teams and repositories that credential can see, so a
+repository synced through another credential may be missing from the result.
+A classic token needs the `read:org` scope; a fine-grained token needs
+organization **Members** read access. An organization with no visible teams
+may simply have none.

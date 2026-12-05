@@ -1,6 +1,12 @@
+import type { ProblemBody } from "../api/problems.js";
 import { GeneratedProblemResponse } from "../api/runtime.js";
 import { makeGeneratedClient } from "../testing/generated-client.js";
-import { makeGeneratedClientFromRouteMocks } from "../testing/test/route-mock-client.js";
+import {
+  makeGeneratedClientFromRouteMocks,
+  routeBodyString,
+  type RouteMethod,
+  type RouteMockClient,
+} from "../testing/test/route-mock-client.js";
 import { startTestTelemetry } from "../testing/telemetry.js";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -323,7 +329,7 @@ function issueDetail(): IssueDetail {
   } as unknown as IssueDetail;
 }
 
-function mockClient(overrides: Partial<GeneratedClient> = {}): GeneratedClient {
+function mockClient(overrides: RouteMockClient = {}): GeneratedClient {
   const client = {
     GET: vi.fn(),
     POST: vi.fn(),
@@ -370,7 +376,7 @@ describe("createIssuesStore", () => {
 
   it("records a visit even when the detail read fails", async () => {
     const record = vi.fn(async () => undefined);
-    const problem = { code: "repoNotFound", status: 404, title: "Not found" };
+    const problem: ProblemBody = { code: "repoNotFound", status: 404, title: "Not found" };
     const get = vi
       .fn()
       .mockRejectedValue(new GeneratedProblemResponse(problem, Response.json(problem, { status: 404 })));
@@ -385,7 +391,7 @@ describe("createIssuesStore", () => {
   });
 
   it("names the untracked repository when the issue read reports it missing", async () => {
-    const problem = { code: "repoNotFound", status: 404, title: "Not found", detail: "repo not found" };
+    const problem: ProblemBody = { code: "repoNotFound", status: 404, title: "Not found", detail: "repo not found" };
     const get = vi
       .fn()
       .mockRejectedValue(new GeneratedProblemResponse(problem, Response.json(problem, { status: 404 })));
@@ -512,7 +518,7 @@ describe("createIssuesStore", () => {
       owner: "acme",
       name: "widget",
       repoPath: "acme/widget",
-      repositoryKey: { kind: "id", id: 1001 },
+      repositoryKey: { kind: "id" as const, id: 1001 },
     };
     await loadIssueDetail(store, "acme", "widget", 7, { ...ref, sync: false });
     store.setLocalIssueBody("github", "github.com", "acme", "widget", 7, "local edit");
@@ -617,7 +623,7 @@ describe("createIssuesStore", () => {
   it("preserves the bounded list request after changing issue state", async () => {
     const listed = issue(7, "alice");
     const detail = issueDetail();
-    const get = vi.fn(async (path: string) =>
+    const get = vi.fn<RouteMethod>(async (path) =>
       path === "/issues" ? { data: [listed], error: undefined } : { data: detail, error: undefined },
     );
     const store = createIssuesStore({
@@ -709,6 +715,7 @@ describe("createIssuesStore", () => {
     store.setInvolvesMe("exclude");
     store.setUnassigned("exclude");
     store.setReferencedByPR("exclude");
+    store.setWorkspace("exclude");
     store.loadIssues();
     await vi.waitFor(() => expect(store.isIssuesLoading()).toBe(false));
 
@@ -717,15 +724,38 @@ describe("createIssuesStore", () => {
     expect(localStorage.getItem(issuePRReferenceFilterStorageKey())).toBe("0");
     const query = (get.mock.calls.at(-1) as unknown as [string, { params: { query: Record<string, unknown> } }])[1]
       .params.query;
-    expect(query).toMatchObject({ not_involves_me: true, assigned: true, not_referenced_by_pr: true });
+    expect(query).toMatchObject({
+      not_involves_me: true,
+      assigned: true,
+      not_referenced_by_pr: true,
+      no_workspace: true,
+    });
     expect(query).not.toHaveProperty("involves_me");
     expect(query).not.toHaveProperty("unassigned");
     expect(query).not.toHaveProperty("referenced_by_pr");
+    expect(query).not.toHaveProperty("has_workspace");
 
     const reloaded = createIssuesStore(options);
     expect(reloaded.getInvolvesMe()).toBe("exclude");
     expect(reloaded.getUnassigned()).toBe("exclude");
     expect(reloaded.getReferencedByPR()).toBe("exclude");
+    expect(reloaded.getWorkspace()).toBe("exclude");
+  });
+
+  it("persists and sends the Has workspace filter", async () => {
+    const get = vi.fn(async () => ({ data: [], error: undefined }));
+    const options = { client: { GET: get } as unknown as GeneratedClient };
+    const store = createIssuesStore(options);
+
+    store.setWorkspace("require");
+    store.loadIssues();
+    await vi.waitFor(() => expect(store.isIssuesLoading()).toBe(false));
+
+    const query = (get.mock.calls.at(-1) as unknown as [string, { params: { query: Record<string, unknown> } }])[1]
+      .params.query;
+    expect(query).toMatchObject({ has_workspace: true });
+    expect(query).not.toHaveProperty("no_workspace");
+    expect(createIssuesStore(options).getWorkspace()).toBe("require");
   });
 
   it("keeps the preference dormant in an unsupported provider scope", async () => {
@@ -1118,8 +1148,8 @@ describe("createIssuesStore", () => {
     fresh.issue.Title = "Fresh issue detail";
     const pollResponse = Promise.withResolvers<{ data: IssueDetail; error: undefined }>();
     const syncResponse = Promise.withResolvers<{ data: IssueDetail; error: undefined }>();
-    const post = vi.fn((_path: string, options: { params: { query?: { if_changed?: boolean } } }) =>
-      options.params.query?.if_changed ? pollResponse.promise : syncResponse.promise,
+    const post = vi.fn<RouteMethod>((_path, options) =>
+      options?.params?.query?.if_changed ? pollResponse.promise : syncResponse.promise,
     );
     const store = createIssuesStore({
       client: mockClient({
@@ -1329,15 +1359,13 @@ describe("createIssuesStore", () => {
     const initial = issueDetail();
     initial.issue.Body = "initial";
     const firstResponse = Promise.withResolvers<{ data: IssueDetail; error: undefined }>();
-    const patch = vi.fn(
-      (_path: string, options: { body?: { body?: string } }): Promise<{ data: IssueDetail; error: undefined }> => {
-        const response = issueDetail();
-        response.issue.Body = options.body?.body ?? "";
-        return options.body?.body === "first"
-          ? firstResponse.promise
-          : Promise.resolve({ data: response, error: undefined });
-      },
-    );
+    const patch = vi.fn<RouteMethod>((_path, options): Promise<{ data: IssueDetail; error: undefined }> => {
+      const response = issueDetail();
+      response.issue.Body = routeBodyString(options, "body") ?? "";
+      return routeBodyString(options, "body") === "first"
+        ? firstResponse.promise
+        : Promise.resolve({ data: response, error: undefined });
+    });
     const store = createIssuesStore({
       client: mockClient({ GET: vi.fn().mockResolvedValue({ data: initial }), PATCH: patch }),
     });
@@ -1365,7 +1393,7 @@ describe("createIssuesStore", () => {
     firstResponse.resolve({ data: confirmedFirst, error: undefined });
     await vi.waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
     await vi.waitFor(() => expect(store.hasUnsavedLocalBody()).toBe(false));
-    expect(patch.mock.calls.map(([, options]) => options.body?.body)).toEqual(["first", "third"]);
+    expect(patch.mock.calls.map(([, options]) => routeBodyString(options, "body"))).toEqual(["first", "third"]);
     expect(store.getIssueDetail()?.issue.Body).toBe("third");
   });
 

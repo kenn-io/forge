@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/svelte";
 import { Effect, Layer } from "effect";
 import type { ComponentProps } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -22,7 +22,7 @@ vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
 });
 
 import QuickActionSettings from "./QuickActionSettings.svelte";
-import SettingsRuntimeHarness from "./SettingsRuntimeHarness.svelte";
+import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
 
 const launchTargets: LaunchTarget[] = [
   {
@@ -55,9 +55,7 @@ const launchTargets: LaunchTarget[] = [
 ];
 
 function renderQuickActionSettings(componentProps: ComponentProps<typeof QuickActionSettings>) {
-  return render(SettingsRuntimeHarness, {
-    props: { component: QuickActionSettings, componentProps },
-  });
+  return renderWithAppRuntime(QuickActionSettings, componentProps);
 }
 
 function saveButton(): HTMLButtonElement {
@@ -170,7 +168,12 @@ describe("QuickActionSettings", () => {
     });
   });
 
-  it("refuses to save duplicate labels or blank prompts", async () => {
+  it("refuses duplicate label-and-agent pairs, allows the same label for another agent, and refuses blank prompts", async () => {
+    const saved = [
+      { label: "Rebase", agent: "codex", prompt: "rebase" },
+      { label: "rebase", agent: "opencode", prompt: "again" },
+    ];
+    mockPersistSettings.mockResolvedValue({ quick_actions: saved });
     renderQuickActionSettings({
       quickActions: [{ label: "Rebase", agent: "codex", prompt: "rebase" }],
       launchTargets,
@@ -184,16 +187,28 @@ describe("QuickActionSettings", () => {
     await fireEvent.input(labels[1]!, { target: { value: "rebase" } });
     await fireEvent.input(prompts[1]!, { target: { value: "again" } });
 
-    expect(screen.getAllByText("Labels must be unique.")).toHaveLength(2);
+    expect(screen.getAllByText("Label and agent must be unique.")).toHaveLength(2);
     expect(saveButton().disabled).toBe(true);
 
-    await fireEvent.input(labels[1]!, { target: { value: "Triage" } });
-    await fireEvent.input(prompts[1]!, { target: { value: "   " } });
+    // Switching the second action to a different agent clears the collision.
+    const agentTriggers = screen.getAllByRole("button", { name: "Search agents...: Codex" });
+    await fireEvent.click(agentTriggers[1]!);
+    await fireEvent.input(screen.getByRole("combobox"), { target: { value: "opencode" } });
+    await fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
 
-    expect(screen.queryByText("Labels must be unique.")).toBeNull();
+    expect(screen.queryByText("Label and agent must be unique.")).toBeNull();
+    expect(saveButton().disabled).toBe(false);
+
+    await fireEvent.input(prompts[1]!, { target: { value: "   " } });
     expect(screen.getByText("A prompt is required.")).toBeTruthy();
     expect(saveButton().disabled).toBe(true);
     expect(mockPersistSettings).not.toHaveBeenCalled();
+
+    await fireEvent.input(prompts[1]!, { target: { value: "again" } });
+    await fireEvent.click(saveButton());
+    await waitFor(() => {
+      expect(mockPersistSettings).toHaveBeenCalledWith({ quick_actions: saved });
+    });
   });
 
   it("says which required field keeps a new action from saving", async () => {
@@ -405,7 +420,12 @@ describe("QuickActionSettings", () => {
           Effect.fail(
             new ApiProblemError({
               operation: "probe ACP options",
-              problem: { status: 502, title: "Bad Gateway", detail: "read ACP options: agent exited" },
+              problem: {
+                code: "upstreamError",
+                status: 502,
+                title: "Bad Gateway",
+                detail: "read ACP options: agent exited",
+              },
             }),
           ),
         )

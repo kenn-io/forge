@@ -1,11 +1,5 @@
-<script module lang="ts">
-  export type MergeWarningEntry = {
-    kind: "conflict" | "blocked" | "behind" | "required-checks" | "server";
-    text: string;
-  };
-</script>
-
 <script lang="ts">
+  import type { MergeWarningEntry } from "./merge-policy.js";
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import ExternalLinkIcon from "@lucide/svelte/icons/external-link";
   import GitMergeIcon from "@lucide/svelte/icons/git-merge";

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"reflect"
 	"slices"
@@ -15,6 +16,7 @@ import (
 	"go.kenn.io/forge/internal/server/repoapi"
 	"go.kenn.io/forge/internal/server/settingsapi"
 	"go.kenn.io/forge/internal/server/spokeapi"
+	"go.kenn.io/forge/internal/server/workspaceapi"
 	"go.kenn.io/forge/internal/workspace"
 	"go.kenn.io/forge/internal/workspace/localruntime"
 	"go.kenn.io/forge/platform"
@@ -35,11 +37,12 @@ func (s *Server) buildLocalSettingsResponse(
 	}
 	activity := s.cfg.Activity
 	detail := s.cfg.Detail
-	syncSettings := spokeapi.SyncSettingsResponse{BudgetPerHour: s.cfg.BudgetPerHour()}
+	syncSettings := spokeapi.SyncSettingsResponse{BudgetPerHour: s.cfg.BudgetPerHour(), Interval: s.cfg.SyncInterval, RestartRequired: s.cfg.SyncInterval != s.bootCfgSnapshot.SyncInterval}
 	pullRequests := s.cfg.PullRequests
-	workspaces := s.cfg.Workspaces
+	workspaces := spokeapi.WorkspaceSettingsResponse{Workspaces: s.cfg.Workspaces, IssueBranchStyle: s.cfg.IssueWorkspaceBranchStyle}
 	issues := s.cfg.Issues
 	terminal := s.cfg.Terminal
+	terminal.Backend = s.cfg.TerminalBackend()
 	acp := s.cfg.ACP
 	modes := spokeapi.CloneModeVisibility(s.cfg.Modes).WithDefaults()
 	agents := spokeapi.CloneConfigAgents(s.cfg.Agents)
@@ -56,6 +59,7 @@ func (s *Server) buildLocalSettingsResponse(
 		kataProjects = []config.KataProjectRepoMapping{}
 	}
 	tmuxCommand := s.cfg.TmuxCommand()
+	notificationSettings := spokeapi.NotificationsSettingsResponse{Mode: s.cfg.Notifications.Mode(), RestartRequired: s.cfg.NotificationPollingEnabled() != s.bootCfgSnapshot.NotificationPollingEnabled || s.cfg.Notifications.SyncInterval != s.bootCfgSnapshot.NotificationSyncInterval}
 	fleetSettings := s.settingsapi.BuildFleetSettingsResponseLocked()
 	s.cfgMu.Unlock()
 	launchTargets := localruntime.ResolveLaunchTargets(agents, tmuxCommand, nil)
@@ -105,18 +109,16 @@ func (s *Server) buildLocalSettingsResponse(
 		}
 	}
 	return spokeapi.SettingsResponse{
-		AirplaneMode: airplaneMode,
-		Repos:        configured,
-		RepoPresets:  repoPresets,
-		Activity:     activity,
-		Detail:       detail,
-		Sync:         syncSettings,
-		PullRequests: pullRequests,
-		Workspaces:   workspaces,
-		Issues:       issues,
-		// Notifications are a built-in capability with no enable/disable
-		// setting; report them as always available.
-		Notifications: spokeapi.NotificationsSettingsResponse{Enabled: true},
+		AirplaneMode:  airplaneMode,
+		Repos:         configured,
+		RepoPresets:   repoPresets,
+		Activity:      activity,
+		Detail:        detail,
+		Sync:          syncSettings,
+		PullRequests:  pullRequests,
+		Workspaces:    workspaces,
+		Issues:        issues,
+		Notifications: notificationSettings,
 		Terminal:      terminal,
 		ACP:           acp,
 		Modes:         modes,
@@ -189,6 +191,68 @@ func (s *Server) mutateRepoPresets(
 	s.cfg.RepoPresets = spokeapi.CloneRepoPresets(candidate.RepoPresets)
 	s.cfgMu.Unlock()
 	return s.settingsOutputResponse(ctx)
+}
+
+// SetProviderAccountConnector supplies validation and late host startup.
+func (s *Server) SetProviderAccountConnector(validate func(context.Context, *config.Config, string, string, string) (string, error), start func(context.Context, *config.Config, string, string) error) {
+	s.providerAccountValidate = validate
+	s.configreload.StartProviderHost = start
+}
+
+func (s *Server) validateProviderAccount(ctx context.Context, kind, host, token string) (string, error) {
+	if s.providerAccountValidate == nil {
+		return "", httpapi.ServiceUnavailable("provider connection is unavailable")
+	}
+	s.cfgMu.Lock()
+	cfg := configreload.CloneReloadedConfig(s.cfg)
+	s.cfgMu.Unlock()
+	return s.providerAccountValidate(ctx, &cfg, kind, host, token)
+}
+
+func (s *Server) connectProviderAccount(ctx context.Context, kind, host, tokenPath string) (bool, error) {
+	if s.cfgPath == "" || s.configreload.StartProviderHost == nil {
+		return false, httpapi.NotFound(httpapi.CodeSettingsUnavailable, "settings not available", nil)
+	}
+	s.cfgMu.Lock()
+	previous := configreload.CloneReloadedConfig(s.cfg)
+	candidate := configreload.CloneReloadedConfig(s.cfg)
+	candidate.SetPlatformTokenFile(kind, host, tokenPath)
+	err := candidate.Validate()
+	if err == nil {
+		err = candidate.Save(s.cfgPath)
+	}
+	s.cfgMu.Unlock()
+	if err != nil {
+		return false, httpapi.Internal("save provider settings")
+	}
+	event := s.configreload.HandleConfigFileChangedLocked()
+	if !event.Valid {
+		if err := previous.Save(s.cfgPath); err != nil {
+			return false, httpapi.Internal("restore provider settings")
+		}
+		return false, httpapi.BadRequest(httpapi.CodeBadRequest, event.Error, nil)
+	}
+	s.toolingStatus.Invalidate()
+	s.authapi.InvalidateAuthenticatedViewerLogins(platform.Kind(kind), host)
+	// Other pending restarts (event.RestartRequired) do not stop this host's
+	// token from taking effect, so scope the answer to the host's own wiring.
+	restartRequired := s.ProviderHostRestartRequired(&candidate, kind, host)
+	if s.syncer == nil {
+		return restartRequired, nil
+	}
+	if kind == string(platform.KindGitHub) {
+		ref := ghclient.RepoRef{Platform: platform.KindGitHub, PlatformHost: host}
+		if !s.syncer.HasGitHubRouter(ref) {
+			return true, nil
+		}
+		_, bound := s.syncer.WriteIdentityForRepo(ref)
+		return restartRequired || !bound, nil
+	}
+	if s.syncer.Registry() != nil {
+		_, startErr := s.syncer.Registry().Provider(platform.Kind(kind), host)
+		restartRequired = restartRequired || startErr != nil
+	}
+	return restartRequired, nil
 }
 
 func (s *Server) createRepoPreset(
@@ -329,13 +393,24 @@ func (s *Server) commitLocalSettings(
 		workspaces.DefaultExecutionTarget = &target
 	}
 
+	if err := s.checkRexBeforeSwitch(ctx, input.Body.Terminal); err != nil {
+		return err
+	}
+
 	s.configReloadMu.Lock()
 	defer s.configReloadMu.Unlock()
 	s.cfgMu.Lock()
+	if activity := input.Body.Activity; activity != nil && activity.DefaultBranchRetentionDays != 0 && activity.DefaultBranchRetentionDays != s.cfg.Activity.DefaultBranchRetentionDays {
+		s.cfgMu.Unlock()
+		return httpapi.BadRequest(httpapi.CodeBadRequest, "change retention through sync.branch_retention_days", nil)
+	}
 	prevAirplaneMode := s.cfg.AirplaneMode
 	prevActivity := s.cfg.Activity
 	prevDetail := s.cfg.Detail
 	prevSyncBudgetPerHour := s.cfg.SyncBudgetPerHour
+	prevSyncInterval := s.cfg.SyncInterval
+	prevNotifications := s.cfg.Notifications
+	prevIssueBranchStyle := s.cfg.IssueWorkspaceBranchStyle
 	prevPullRequests := s.cfg.PullRequests
 	prevWorkspaces := s.cfg.Workspaces
 	prevIssues := s.cfg.Issues
@@ -351,14 +426,7 @@ func (s *Server) commitLocalSettings(
 		s.cfg.AirplaneMode = *input.Body.AirplaneMode
 	}
 	if input.Body.Activity != nil {
-		candidate := *input.Body.Activity
-		if candidate.ViewMode == "" {
-			candidate.ViewMode = "threaded"
-		}
-		if candidate.TimeRange == "" {
-			candidate.TimeRange = "7d"
-		}
-		s.cfg.Activity = candidate
+		s.cfg.Activity = activitySettings(*input.Body.Activity, s.cfg.Activity.DefaultBranchRetentionDays)
 	}
 	if input.Body.Detail != nil {
 		s.cfg.Detail = *input.Body.Detail
@@ -366,10 +434,30 @@ func (s *Server) commitLocalSettings(
 	if input.Body.Sync != nil && input.Body.Sync.BudgetPerHour != nil {
 		s.cfg.SyncBudgetPerHour = *input.Body.Sync.BudgetPerHour
 	}
+	if input.Body.Sync != nil {
+		if input.Body.Sync.BranchRetentionDays != nil {
+			s.cfg.Activity.DefaultBranchRetentionDays = *input.Body.Sync.BranchRetentionDays
+		}
+		if input.Body.Sync.Interval != nil {
+			s.cfg.SyncInterval = *input.Body.Sync.Interval
+		}
+	}
+	if input.Body.Notifications != nil && input.Body.Notifications.Mode != nil {
+		s.cfg.Notifications.SetMode(*input.Body.Notifications.Mode)
+	}
 	if input.Body.PullRequests != nil {
 		s.cfg.PullRequests = *input.Body.PullRequests
 	}
 	if input.Body.Workspaces != nil {
+		if input.Body.Workspaces.IdleRuntimeStopHours != nil {
+			s.cfg.Workspaces.IdleRuntimeStopHours = *input.Body.Workspaces.IdleRuntimeStopHours
+		}
+		if input.Body.Workspaces.AdoptExternalAgents != nil {
+			s.cfg.Workspaces.AdoptExternalAgents = *input.Body.Workspaces.AdoptExternalAgents
+		}
+		if input.Body.Workspaces.IssueBranchStyle != nil {
+			s.cfg.IssueWorkspaceBranchStyle = *input.Body.Workspaces.IssueBranchStyle
+		}
 		if input.Body.Workspaces.DefaultExecutionTarget != nil {
 			s.cfg.Workspaces.DefaultExecutionTarget = *input.Body.Workspaces.DefaultExecutionTarget
 		}
@@ -390,7 +478,12 @@ func (s *Server) commitLocalSettings(
 		s.cfg.Issues = *input.Body.Issues
 	}
 	if input.Body.Terminal != nil {
-		s.cfg.Terminal = *input.Body.Terminal
+		terminal := *input.Body.Terminal
+		if terminal.Backend == "" {
+			// A client that does not name the multiplexer keeps the host's choice.
+			terminal.Backend, terminal.RexEndpoint = s.cfg.Terminal.Backend, s.cfg.Terminal.RexEndpoint
+		}
+		s.cfg.Terminal = terminal
 	}
 	if input.Body.ACP != nil {
 		if input.Body.ACP.FontFamily != nil {
@@ -433,6 +526,9 @@ func (s *Server) commitLocalSettings(
 		s.cfg.Activity = prevActivity
 		s.cfg.Detail = prevDetail
 		s.cfg.SyncBudgetPerHour = prevSyncBudgetPerHour
+		s.cfg.SyncInterval = prevSyncInterval
+		s.cfg.Notifications = prevNotifications
+		s.cfg.IssueWorkspaceBranchStyle = prevIssueBranchStyle
 		s.cfg.PullRequests = prevPullRequests
 		s.cfg.Workspaces = prevWorkspaces
 		s.cfg.Issues = prevIssues
@@ -452,6 +548,9 @@ func (s *Server) commitLocalSettings(
 		s.cfg.Activity = prevActivity
 		s.cfg.Detail = prevDetail
 		s.cfg.SyncBudgetPerHour = prevSyncBudgetPerHour
+		s.cfg.SyncInterval = prevSyncInterval
+		s.cfg.Notifications = prevNotifications
+		s.cfg.IssueWorkspaceBranchStyle = prevIssueBranchStyle
 		s.cfg.PullRequests = prevPullRequests
 		s.cfg.Workspaces = prevWorkspaces
 		s.cfg.Issues = prevIssues
@@ -479,6 +578,7 @@ func (s *Server) commitLocalSettings(
 	nativeStacksPrevious := s.syncevents.SwapGitHubNativeStackPreferenceLocked(nativeStacksEnabled)
 	s.settingsapi.RefreshRuntimeTargetsLocked()
 	s.streamapi.ApplyWorkspaceConfigLocked()
+	s.streamapi.ApplyFleetConfigLocked()
 	s.streamapi.ApplyPullConfigLocked()
 	s.streamapi.ApplyIssueConfigLocked()
 	tmuxGraphicsChanged := (prevTerminal.Graphics == nil || *prevTerminal.Graphics) !=
@@ -496,6 +596,64 @@ func (s *Server) commitLocalSettings(
 	}
 
 	return nil
+}
+
+// checkRexBeforeSwitch refuses to point new workspaces at a Rex server that
+// cannot run them, so a switch never leaves workspace creation failing.
+// Saving other terminal settings on a host already using Rex needs no check.
+func (s *Server) checkRexBeforeSwitch(ctx context.Context, terminal *config.Terminal) error {
+	if terminal == nil || terminal.Backend != config.TerminalBackendRex {
+		return nil
+	}
+	endpoint, err := config.NormalizeRexEndpoint(terminal.RexEndpoint)
+	if err != nil {
+		return httpapi.BadRequest(httpapi.CodeBadRequest, err.Error(), nil)
+	}
+	s.cfgMu.Lock()
+	unchanged := s.cfg.TerminalBackend() == config.TerminalBackendRex && s.cfg.TerminalRexEndpoint() == endpoint
+	s.cfgMu.Unlock()
+	if unchanged {
+		return nil
+	}
+	_, err = localruntime.ResolveRexEndpoint(ctx, endpoint)
+	if unavailable, ok := errors.AsType[*localruntime.RexUnavailableError](err); ok {
+		return workspaceapi.RexUnavailableProblem(unavailable)
+	}
+	return err
+}
+
+type getTerminalRexStatusInput struct {
+	Endpoint string `query:"endpoint" doc:"Rex socket to check instead of the saved setting, so a new value can be tried before it is saved."`
+}
+
+type getTerminalRexStatusOutput struct {
+	Body localruntime.RexStatus
+}
+
+// getTerminalRexStatus reports whether Rex can back new workspaces on this
+// host, and what to fix when it cannot.
+func (s *Server) getTerminalRexStatus(
+	ctx context.Context,
+	input *getTerminalRexStatusInput,
+) (*getTerminalRexStatusOutput, error) {
+	endpoint := input.Endpoint
+	if strings.TrimSpace(endpoint) == "" {
+		s.cfgMu.Lock()
+		endpoint = s.cfg.TerminalRexEndpoint()
+		s.cfgMu.Unlock()
+	}
+	return &getTerminalRexStatusOutput{Body: localruntime.ProbeRex(ctx, endpoint)}, nil
+}
+
+func activitySettings(activity config.Activity, retention int) config.Activity {
+	activity.DefaultBranchRetentionDays = retention
+	if activity.ViewMode == "" {
+		activity.ViewMode = "threaded"
+	}
+	if activity.TimeRange == "" {
+		activity.TimeRange = "7d"
+	}
+	return activity
 }
 
 func (s *Server) addConfiguredRepo(

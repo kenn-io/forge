@@ -26,6 +26,8 @@ type ConfigSnapshot struct {
 	PlatformAuthConfig  config.Config
 	PlatformAuthEnabled bool
 	TmuxCommand         []string
+	TerminalBackend     string
+	RexEndpoint         string
 }
 
 // Event is Fleet's event-hub-neutral broadcast payload.

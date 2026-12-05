@@ -4,11 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"net"
 	"net/http"
-	"net/url"
 	"sync"
 	"time"
 
@@ -18,6 +15,7 @@ import (
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/github"
+	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
 	"go.kenn.io/forge/platform/gitealike"
@@ -88,7 +86,7 @@ func classifyProviderStartFailure(err error, now time.Time) providerStartFailure
 		}
 		return failure
 	}
-	if providerUnreachable(err) {
+	if platform.Unreachable(err) {
 		return providerStartFailure{transient: true, reason: "the provider could not be reached"}
 	}
 	return providerStartFailure{reason: "it failed to start"}
@@ -107,24 +105,6 @@ func classifyProviderStatus(status int) providerStartFailure {
 	default:
 		return providerStartFailure{reason: "it failed to start"}
 	}
-}
-
-// providerUnreachable reports network failures that can clear on their own,
-// including an upstream closing the connection before it responds (io.EOF).
-// TLS verification failures are left out: they need a configuration change.
-func providerUnreachable(err error) bool {
-	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) ||
-		errors.Is(err, io.ErrUnexpectedEOF) {
-		return true
-	}
-	if _, ok := errors.AsType[*net.OpError](err); ok {
-		return true
-	}
-	if _, ok := errors.AsType[*net.DNSError](err); ok {
-		return true
-	}
-	urlErr, ok := errors.AsType[*url.Error](err)
-	return ok && urlErr.Timeout()
 }
 
 // nextProviderStartAttempt is when to try a transient failure again: the
@@ -175,6 +155,49 @@ type providerHostRecovery struct {
 	mu sync.Mutex
 	// rateTrackers are the trackers of started hosts, flushed at shutdown.
 	rateTrackers []*github.RateTracker
+}
+
+func (r *providerHostRecovery) validateAccount(ctx context.Context, cfg *config.Config, kind, host, token string) (string, error) {
+	if kind == "github" {
+		return r.validateGitHubAccount(ctx, host, token)
+	}
+	factory := r.factories[kind]
+	if factory == nil {
+		return "", fmt.Errorf("unsupported provider %q", kind)
+	}
+	input := providerFactoryInput{host: host, tokenSource: github.StaticTokenSource(token)}
+	for _, p := range cfg.Platforms {
+		if p.Type == kind && p.Host == host {
+			input.baseURL, input.allowInsecure = p.BaseURL, p.AllowInsecure
+			break
+		}
+	}
+	client, err := factory(ctx, input)
+	if err != nil {
+		return "", err
+	}
+	resolver, ok := client.provider.(platform.AuthenticatedUserResolver)
+	if !ok {
+		return "", errors.New("provider does not support account lookup")
+	}
+	return resolver.AuthenticatedUser(ctx, platform.RepoRef{})
+}
+
+func (r *providerHostRecovery) validateGitHubAccount(ctx context.Context, host, token string) (string, error) {
+	resolver := r.resolver
+	if resolver == nil {
+		resolver = github.HTTPIdentityResolver{}
+	}
+	identity, _, err := resolver.ResolvePAT(ctx, host, github.StaticTokenSource(token))
+	if err == nil && r.git != nil {
+		r.git.routesMu.RLock()
+		route := r.git.githubRoutes[tokenauth.Key{Platform: "github", Host: host}]
+		r.git.routesMu.RUnlock()
+		if route.identityBound && route.writeIdentity.Principal != "" && route.writeIdentity != identity.Key {
+			return "", httpapi.Conflict(httpapi.CodeConflict, "This token belongs to a different GitHub account, so Forge did not save it. To switch accounts, update the GitHub credential Forge uses at startup before restarting.", nil)
+		}
+	}
+	return identity.Login, err
 }
 
 // begin records host's start failure on the syncer. When the failure can
@@ -253,6 +276,10 @@ func (r *providerHostRecovery) start(ctx context.Context, key string) error {
 }
 
 func (r *providerHostRecovery) publish(ctx context.Context, cfg *config.Config, key string) error {
+	kind, host := splitProviderHostKey(key)
+	if _, err := r.syncer.Registry().Provider(platform.Kind(kind), host); err == nil {
+		return nil
+	}
 	// Degraded resolution matches startup: broken archive credentials leave
 	// the ordinary host usable.
 	sources, failures, err := providerTokenSources(ctx, cfg, r.set, true, true, key)
@@ -271,7 +298,8 @@ func (r *providerHostRecovery) publish(ctx context.Context, cfg *config.Config, 
 	if err != nil {
 		return err
 	}
-	kind, host := splitProviderHostKey(key)
+	r.git.ApplyProviderConfig(cfg, r.set, kind, host)
+	r.git.ApplyProviderControlPlane(&control)
 	if err := r.syncer.AddProviderHost(platform.Kind(kind), host, github.ProviderHostWiring{
 		Providers:            control.registry.Providers(),
 		RateTrackers:         control.rateTrackers,
@@ -287,7 +315,6 @@ func (r *providerHostRecovery) publish(ctx context.Context, cfg *config.Config, 
 	r.mu.Lock()
 	r.rateTrackers = append(r.rateTrackers, control.allRateTrackers...)
 	r.mu.Unlock()
-	r.git.ApplyProviderControlPlane(&control)
 	return nil
 }
 

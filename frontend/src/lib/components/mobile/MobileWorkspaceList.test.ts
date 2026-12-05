@@ -163,7 +163,7 @@ describe("MobileWorkspaceList", () => {
     const ref = {
       provider: "github",
       platformHost: "github.com",
-      repositoryKey: { kind: "id", id: 7101 },
+      repositoryKey: { kind: "id" as const, id: 7101 },
       owner: "acme",
       name: "renamed-widgets",
       repoPath: "acme/renamed-widgets",

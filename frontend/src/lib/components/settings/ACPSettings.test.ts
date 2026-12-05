@@ -1,11 +1,11 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/svelte";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { STORES_KEY } from "../../context.js";
 import { createSettingsStore } from "../../stores/settings.svelte.js";
 import { beginACPSettingsHydration, hydrateACPSettings } from "../../stores/acp-settings-persistence.js";
 import ACPSettings from "./ACPSettings.svelte";
-import SettingsRuntimeHarness from "./SettingsRuntimeHarness.svelte";
+import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
 
 const persist = vi.hoisted(() => vi.fn());
 vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
@@ -22,10 +22,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 function mount() {
-  render(SettingsRuntimeHarness, {
-    props: { component: ACPSettings, componentProps: {} },
-    context: new Map([[STORES_KEY, { settings }]]),
-  });
+  renderWithAppRuntime(ACPSettings, {}, { context: new Map([[STORES_KEY, { settings }]]) });
 }
 
 describe("ACP appearance", () => {

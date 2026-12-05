@@ -55,6 +55,7 @@ type freshnessGraphQLServer struct {
 	probes       atomic.Int64
 	probedPRs    atomic.Int64
 	probeQueries []string
+	probeNames   []string
 	// onProbe runs while a probe request is in flight.
 	onProbe func()
 	// onVisibility runs after a full comment visibility request.
@@ -117,6 +118,11 @@ func (s *freshnessGraphQLServer) handler(t *testing.T) http.Handler {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.probeQueries = append(s.probeQueries, req.Query)
+		for name, value := range req.Variables {
+			if strings.HasPrefix(name, "n") {
+				s.probeNames = append(s.probeNames, value.(string))
+			}
+		}
 		data := map[string]any{}
 		for name, value := range req.Variables {
 			if !strings.HasPrefix(name, "p") {
@@ -675,6 +681,109 @@ func (h *drainFreshnessHarness) drain(t *testing.T) {
 	h.syncer.drainDetailQueue(WithSyncBudget(t.Context()), map[string]bool{h.bucket: true}, h.syncer.TrackedRepos())
 }
 
+// meter replaces the fake client with a real one whose requests spend budget.
+// Check-run reads fail, so a matching PR probe cannot mark the PR fresh.
+func (h *drainFreshnessHarness) meter(t *testing.T, remaining int) (checkReads, prReads *atomic.Int64) {
+	t.Helper()
+	budget := NewSyncBudget(100)
+	now := budget.windowStart.Add(59 * time.Minute)
+	budget.now = func() time.Time { return now }
+	budget.Spend(100 - remaining)
+	h.syncer.hosts().budgets[h.bucket] = budget
+	checkReads, prReads = new(atomic.Int64), new(atomic.Int64)
+	gql := h.gql.handler(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/graphql" {
+			gql.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		path := strings.TrimPrefix(r.URL.Path, "/api/v3")
+		switch {
+		case strings.Contains(path, "/check-runs"):
+			checkReads.Add(1)
+			http.Error(w, `{"message":"unavailable"}`, http.StatusBadRequest)
+		case path == "/repos/acme/app/commits/head/status":
+			fmt.Fprint(w, `{"state":"success","statuses":[]}`)
+		case strings.Contains(path, "/pulls/"):
+			prReads.Add(1)
+			fmt.Fprint(w, `[]`)
+		case strings.HasPrefix(path, "/repositories/") || path == "/repos/acme/app":
+			fmt.Fprintf(w, `{"id":%d,"name":"app","owner":{"login":"acme"}}`, testRepoID("acme", "app"))
+		case path == "/repos/acme/app/issues/8":
+			fmt.Fprintf(w, `{"id":8,"number":8,"state":"open","created_at":"2024-01-01T00:00:00Z","updated_at":%q}`, time.Now().UTC().Format(time.RFC3339))
+		default:
+			fmt.Fprint(w, `[]`)
+		}
+	}))
+	t.Cleanup(server.Close)
+	client, err := NewClient(testTokenSource("token"), "github.com", nil, budget, WithBaseURLForTesting(server.URL))
+	require.NoError(t, err)
+	h.syncer.clients = registryFromGitHubClients(map[string]Client{"github.com": client})
+	h.syncer.SetFetchers(map[string]*GraphQLFetcher{
+		"github.com": NewGraphQLFetcher(testTokenSource("token"), "github.com", nil, budget, WithGraphQLEndpointForTesting(server.URL+"/api/graphql")),
+	})
+	return checkReads, prReads
+}
+
+func TestDetailDrainMixedQueueWithMeteredRequests(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		remaining  int
+		failedMark bool
+	}{
+		{name: "remaining=20", remaining: 20},
+		{name: "failed freshness mark", remaining: 26, failedMark: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			h := newDrainFreshnessHarness(t)
+			if test.failedMark {
+				_, err := h.syncer.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_merge_requests SET platform_head_sha = 'head'")
+				require.NoError(t, err)
+				h.drain(t)
+			}
+			checkReads, prReads := h.meter(t, test.remaining)
+			if test.failedMark {
+				h.gql.set(func(g *freshnessGraphQLServer) { g.issueMinimized = true })
+			}
+			beforeDrain := time.Now().UTC()
+			h.drain(t)
+			issue, err := h.syncer.db.GetIssueByRepoIDAndNumber(t.Context(), h.repoID, 8)
+			require.NoError(t, err)
+			require.NotNil(t, issue.DetailFetchedAt)
+			assert.WithinDuration(t, time.Now(), *issue.DetailFetchedAt, 5*time.Second)
+			if test.failedMark {
+				assert.Positive(t, checkReads.Load())
+				mr, err := h.syncer.db.GetMergeRequestByRepoIDAndNumber(t.Context(), h.repoID, 7)
+				require.NoError(t, err)
+				require.NotNil(t, mr.DetailFetchedAt)
+				assert.True(t, mr.DetailFetchedAt.Before(beforeDrain.Add(-30*time.Minute)), "the PR must stay due")
+			}
+			assert.Zero(t, prReads.Load())
+		})
+	}
+}
+
+func TestDetailDrainSkipsFreshnessProbeAfterRepoTimeout(t *testing.T) {
+	h := newDrainFreshnessHarness(t)
+	ctx := withDrainTimeouts(WithSyncBudget(t.Context()))
+	timedOut := h.syncer.TrackedRepos()[0]
+	healthy := RepoRef{Owner: "acme", Name: "healthy", Platform: platform.KindGitHub, PlatformHost: "github.com"}
+	repoID, err := reposeed.Seed(ctx, h.syncer.db, verifiedGitHubRepoIdentity("github.com", healthy.Owner, healthy.Name))
+	require.NoError(t, err)
+	updated := time.Now().UTC().Add(-6 * time.Hour)
+	fetched := time.Now().UTC().Add(-31 * time.Minute)
+	_, err = h.syncer.db.UpsertMergeRequest(ctx, &db.MergeRequest{
+		RepoID: repoID, PlatformID: 9, Number: 9, State: "open", MergeableState: "clean",
+		CreatedAt: updated, UpdatedAt: updated, LastActivityAt: updated, DetailFetchedAt: &fetched,
+	})
+	require.NoError(t, err)
+	h.syncer.repos = append(h.syncer.repos, healthy)
+	recordRepoResponseTimeout(withDrainRepoTimeout(ctx, timedOut), context.DeadlineExceeded)
+	h.syncer.drainDetailQueue(ctx, map[string]bool{h.bucket: true}, []RepoRef{timedOut, healthy})
+	require.Equal(t, []string{"healthy"}, h.gql.probeNames)
+}
+
 func TestDetailDrainSkipsChildReadsForUnchangedActiveItems(t *testing.T) {
 	for _, nearCeiling := range []bool{false, true} {
 		name := "ample budget"
@@ -755,6 +864,7 @@ func TestDetailDrainMatchingProbeHonorsRESTReserve(t *testing.T) {
 				return &gh.Repository{ID: &id, Name: new("app"), Owner: &gh.User{Login: &owner}}, nil
 			}
 
+			beforeDrain := time.Now().UTC()
 			h.drain(t)
 			assert.Equal(t, int64(2), h.gql.probes.Load(), "a matching probe ran before REST quota fell")
 			assert.Zero(t, identityReads.Load(), "the reserve must gate repository verification")
@@ -762,7 +872,7 @@ func TestDetailDrainMatchingProbeHonorsRESTReserve(t *testing.T) {
 			mr, err := h.syncer.db.GetMergeRequestByRepoIDAndNumber(t.Context(), h.repoID, 7)
 			require.NoError(t, err)
 			require.NotNil(t, mr.DetailFetchedAt)
-			assert.Greater(t, time.Since(*mr.DetailFetchedAt), 30*time.Minute, "the PR must stay due")
+			assert.True(t, mr.DetailFetchedAt.Before(beforeDrain.Add(-30*time.Minute)), "the PR must stay due")
 		})
 	}
 }

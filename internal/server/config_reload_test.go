@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -40,16 +41,85 @@ import (
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/internal/workspace/localruntime"
 	"go.kenn.io/forge/platform"
+	"go.kenn.io/forge/platform/gitlab"
 )
 
+func TestInitializeProviderRepositoriesArchiveHonorsGitLabPause(t *testing.T) {
+	srv, database, _, syncer := setupTestServerWithConfigContent(t, validReloadConfig, &serverfake.MockGH{})
+	recorder := &reloadArchiveLifecycleRecorder{}
+	syncer.SetArchiveService(recorder)
+	repos := []ghclient.RepoRef{
+		{Platform: platform.KindGitLab, PlatformHost: "gitlab.example.com", Owner: "acme", Name: "one"},
+		{Platform: platform.KindGitLab, PlatformHost: "gitlab.example.com", Owner: "acme", Name: "two"},
+	}
+	require.NoError(t, srv.InitializeProviderRepositories(t.Context(), func(context.Context, *config.Config) []ghclient.RepoRef { return repos }))
+	require.NotNil(t, recorder.ensuredCtx)
+	tracker := ghclient.NewPlatformRateTracker(database, "gitlab", "gitlab.example.com", "host", "rest")
+	tracker.Pause(time.Now().Add(time.Hour))
+	transport := ghclient.WrapGitLabSyncBudgetTransport(platform.RoundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+	}), nil, tracker)
+	req, err := http.NewRequestWithContext(recorder.ensuredCtx, http.MethodGet, "https://gitlab.example.com", nil)
+	require.NoError(t, err)
+	resp, err := transport.RoundTrip(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	require.ErrorIs(t, err, platform.ErrBackgroundPaused)
+}
+
+func TestConfigReloadRetriesLatestPausedPinnedRepo(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	var contextsMu sync.Mutex
+	var recovered []string
+	srv, database, cfgPath, syncer := setupTestServerWithConfigContent(t, validReloadConfig, &serverfake.MockGH{})
+	tracker := ghclient.NewPlatformRateTracker(database, "gitlab", "gitlab.example.com", "host", "rest")
+	transport := ghclient.WrapGitLabSyncBudgetTransport(platform.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		contextsMu.Lock()
+		defer contextsMu.Unlock()
+		recovered = append(recovered, req.URL.Path)
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"id":1002,"path":"second","path_with_namespace":"acme/second","name":"second"}`)), Request: req}, nil
+	}), nil, tracker)
+	client, err := gitlab.NewClient("gitlab.example.com", serverfake.StaticTestTokenSource("token"), gitlab.WithTransport(transport), gitlab.WithoutRetriesForTesting())
+	require.NoError(t, err)
+	require.NoError(t, syncer.Registry().Register(client))
+	waitForConfigWatcher(t, srv, 2*time.Second)
+	stream := streamConfigEvents(t, srv)
+	defer stream.Close()
+	tracker.Pause(time.Now().Add(10 * time.Second))
+	const provider = `
+[[platforms]]
+type = "gitlab"
+host = "gitlab.example.com"
+token_env = "TEST_GITLAB_TOKEN"
+`
+
+	for _, entry := range []struct{ name, id string }{{"first", "1001"}, {"second", "1002"}} {
+		writeConfigToml(t, cfgPath, validReloadConfig+provider+"\n[[repos]]\nplatform = \"gitlab\"\nplatform_host = \"gitlab.example.com\"\nowner = \"acme\"\nname = \""+entry.name+"\"\nplatform_repo_id = "+entry.id+"\n")
+		event := waitForConfigEvent(t, stream, 2*time.Second)
+		require.True(t, event.Valid, event.Error)
+		require.False(t, slices.ContainsFunc(syncer.TrackedRepos(), func(repo ghclient.RepoRef) bool { return repo.Name == entry.name }))
+	}
+
+	require.Eventually(t, func() bool {
+		return slices.ContainsFunc(syncer.TrackedRepos(), func(repo ghclient.RepoRef) bool { return repo.Name == "second" })
+	}, 15*time.Second, 20*time.Millisecond)
+	assert.False(t, slices.ContainsFunc(syncer.TrackedRepos(), func(repo ghclient.RepoRef) bool { return repo.Name == "first" }))
+	contextsMu.Lock()
+	defer contextsMu.Unlock()
+	assert.Equal(t, []string{"/api/v4/projects/acme/second"}, recovered)
+}
+
 type reloadArchiveLifecycleRecorder struct {
-	ensured []platform.RepoRef
-	retried []platform.RepoRef
+	ensuredCtx context.Context
+	ensured    []platform.RepoRef
+	retried    []platform.RepoRef
 }
 
 func (*reloadArchiveLifecycleRecorder) RunPass(context.Context) (bool, error) { return false, nil }
 
-func (r *reloadArchiveLifecycleRecorder) EnsureConfigured(_ context.Context, refs []platform.RepoRef) ([]platform.RepoRef, error) {
+func (r *reloadArchiveLifecycleRecorder) EnsureConfigured(ctx context.Context, refs []platform.RepoRef) ([]platform.RepoRef, error) {
+	r.ensuredCtx = ctx
 	r.ensured = append([]platform.RepoRef(nil), refs...)
 	return refs, nil
 }

@@ -112,6 +112,13 @@ func (g *GraphQLFetcher) FetchPullRequestFreshness(
 func (g *GraphQLFetcher) fetchFreshness(
 	ctx context.Context, refs []PullRequestFreshnessRef, fields string, complete bool,
 ) (map[PullRequestFreshnessRef]PullRequestFreshness, error) {
+	return g.fetchFreshnessBatches(ctx, refs, fields, complete, nil)
+}
+
+func (g *GraphQLFetcher) fetchFreshnessBatches(
+	ctx context.Context, refs []PullRequestFreshnessRef, fields string, complete bool,
+	runBatch func(context.Context, []PullRequestFreshnessRef, func(context.Context) error) error,
+) (map[PullRequestFreshnessRef]PullRequestFreshness, error) {
 	if g == nil || g.httpClient == nil {
 		return nil, errors.ErrUnsupported
 	}
@@ -129,7 +136,17 @@ func (g *GraphQLFetcher) fetchFreshness(
 			end++
 		}
 		ownerCtx := tokenauth.WithGitHubOwner(ctx, owner)
-		if err := g.fetchPullRequestFreshnessBatch(ownerCtx, sorted[start:end], out, fields, complete); err != nil {
+		batch := sorted[start:end]
+		fetch := func(ctx context.Context) error {
+			return g.fetchPullRequestFreshnessBatch(ctx, batch, out, fields, complete)
+		}
+		var err error
+		if runBatch != nil {
+			err = runBatch(ownerCtx, batch, fetch)
+		} else {
+			err = fetch(ownerCtx)
+		}
+		if err != nil {
 			return out, err
 		}
 		start = end

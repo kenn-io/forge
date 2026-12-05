@@ -1,12 +1,12 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
+import { cleanup, fireEvent, screen } from "@testing-library/svelte";
 import { clearActiveTabbedPanelDrag, readTabbedPanelTabDrag } from "../shared/tabbed-panel-drag.js";
 import { sessionPaneKey } from "../../stores/session-pane-key.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { tick, type ComponentProps } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
-import AppRuntimeHarness from "../../../test/AppRuntimeHarness.svelte";
+import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
 import TerminalSplitTree from "./TerminalSplitTree.svelte";
-import type { PaneNode } from "./terminal-layout";
+import type { PaneNode, PaneSplit } from "./terminal-layout";
 import { clearActiveTerminalDrag, readRuntimeSessionDrag } from "./terminal-drag";
 import { currentTerminalGeometryIntent, hasTerminalGeometryIntent } from "./terminalGeometryIntent.js";
 import { isSessionSlotVisible, resetSessionHostForTest, sessionHostKey } from "../../stores/session-host.svelte.ts";
@@ -52,7 +52,7 @@ function leaf(id: string, sessionKey: string): PaneNode {
   return { type: "leaf", id, sessionKey };
 }
 
-function split(direction: "horizontal" | "vertical" = "horizontal"): PaneNode {
+function split(direction: "horizontal" | "vertical" = "horizontal"): PaneSplit {
   return {
     type: "split",
     id: "split-1",
@@ -64,7 +64,7 @@ function split(direction: "horizontal" | "vertical" = "horizontal"): PaneNode {
 }
 
 function renderTerminalSplitTree(props: ComponentProps<typeof TerminalSplitTree>) {
-  return render(AppRuntimeHarness, { props: { component: TerminalSplitTree, ...props } });
+  return renderWithAppRuntime(TerminalSplitTree, props);
 }
 
 function mockRect(width = 1000, height = 600): void {
@@ -129,17 +129,14 @@ describe("TerminalSplitTree", () => {
   it("releases the old slot when navigation removes its session", async () => {
     const session = sessions[0]!;
     const currentSessions = new SvelteMap([["current", sessions]]);
-    render(AppRuntimeHarness, {
-      props: {
-        component: TerminalSplitTree,
-        workspaceId: "ws-1",
-        node: split(),
-        get sessions() {
-          return currentSessions.get("current") ?? [];
-        },
-        displayLabels: {},
-        activeSessionKey: session.key,
+    renderWithAppRuntime(TerminalSplitTree, {
+      workspaceId: "ws-1",
+      node: split(),
+      get sessions() {
+        return currentSessions.get("current") ?? [];
       },
+      displayLabels: {},
+      activeSessionKey: session.key,
     });
     const hostKey = sessionHostKey("ws-1", undefined, session.key, session.created_at);
     expect(isSessionSlotVisible(hostKey)).toBe(true);

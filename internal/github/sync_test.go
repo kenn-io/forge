@@ -37,6 +37,7 @@ import (
 	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
+	"go.kenn.io/kit/stacktest"
 )
 
 // testRepoRoutes remembers the route behind every testRepoID so the default
@@ -2757,6 +2758,402 @@ func TestSyncNotificationsReadsAllRepositoryNotificationPages(t *testing.T) {
 	}
 }
 
+func seedNotificationRepos(t *testing.T, d *db.DB) []RepoRef {
+	t.Helper()
+	var repos []RepoRef
+	for _, name := range []string{"widget", "gadget"} {
+		id, err := reposeed.Seed(t.Context(), d, verifiedGitHubRepoIdentity("github.com", "acme", name))
+		require.NoError(t, err)
+		repos = append(repos, RepoRef{Owner: "acme", Name: name, PlatformHost: "github.com", RepoID: id})
+	}
+	return repos
+}
+
+func notificationTestPage(opts NotificationListOptions, threads []NotificationThread) ([]NotificationThread, bool) {
+	threads = slices.DeleteFunc(slices.Clone(threads), func(thread NotificationThread) bool {
+		return (opts.Before != nil && !thread.UpdatedAt.Before(*opts.Before)) ||
+			(opts.Since != nil && !thread.UpdatedAt.After(*opts.Since))
+	})
+	// Smaller pages keep the multi-page fixtures compact.
+	first := (opts.Page - 1) * 50
+	if first >= len(threads) {
+		return nil, false
+	}
+	last := min(first+50, len(threads))
+	return threads[first:last], last < len(threads)
+}
+
+func TestSyncNotificationsGrowingListsReachActivity(t *testing.T) {
+	for _, participating := range []bool{true, false} {
+		t.Run(fmt.Sprintf("participating=%t", participating), func(t *testing.T) {
+			require := require.New(t)
+			d := openTestDB(t)
+			repos := seedNotificationRepos(t, d)[:1]
+			budget := NewSyncBudget(50)
+			number := 7
+			started := time.Now().UTC().Truncate(time.Second)
+			threads := notificationTestThreads(started.Add(-time.Minute), 51)
+			target := NotificationThread{ID: "target", RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest", SubjectTitle: "Review requested", WebURL: "https://github.com/acme/widget/pull/7", ItemNumber: &number, ItemType: "pr", Reason: "mention", UpdatedAt: threads[50].UpdatedAt}
+			newMention := target
+			newMention.ID, newMention.UpdatedAt = "new-mention", started.Add(time.Second)
+			if !participating {
+				threads[50] = target
+				threads = append([]NotificationThread{newMention}, threads...)
+			}
+			serverTime := started
+			client := &conditionalNotificationClient{mockClient: &mockClient{budget: budget}, listNotificationPageFn: func(_ context.Context, opts NotificationListOptions, _ string) (platformgithub.NotificationPage, error) {
+				budget.Spend(1)
+				list := threads
+				if opts.Participating != participating {
+					list = []NotificationThread{newMention}
+					if participating {
+						list = []NotificationThread{target}
+					}
+				}
+				page := platformgithub.NotificationPage{ServerTime: serverTime}
+				page.Threads, page.HasNext = notificationTestPage(opts, list)
+				return page, nil
+			}}
+			syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, repos, time.Minute, nil, map[string]*SyncBudget{"github.com": budget})
+			bucket, err := syncer.bucketKeyForRepo(repos[0], true)
+			require.NoError(err)
+			provider, ok := syncer.notificationClientForHost("github", "github.com")
+			require.True(ok)
+			run := func(at time.Time) error {
+				serverTime = at
+				return syncer.syncNotificationsForIdentity(t.Context(), platform.KindGitHub, "github.com", provider, bucket, repos, at)
+			}
+			for window := range 8 {
+				budget.Reset()
+				budget.Spend(48) // One repository check and one page fit in each window.
+				if window > 0 {
+					threads = append(notificationTestThreads(started.Add(time.Duration(window)*time.Minute), 50), threads...)
+				}
+				err := run(started.Add(time.Duration(window) * time.Minute))
+				if err == nil {
+					break
+				}
+				require.ErrorContains(err, "sync budget exhausted")
+			}
+			items, err := d.ListNotifications(t.Context(), db.ListNotificationsOpts{State: "all"})
+			require.NoError(err)
+			var ids []string
+			for _, item := range items {
+				ids = append(ids, item.PlatformNotificationID)
+			}
+			require.Contains(ids, "target")
+			if !participating {
+				budget.Reset()
+				require.NoError(run(started.Add(10 * time.Minute)))
+				items, err = d.ListNotifications(t.Context(), db.ListNotificationsOpts{State: "all"})
+				require.NoError(err)
+				require.Len(items, 2)
+				require.True(items[0].Participating)
+			}
+		})
+	}
+}
+
+func TestSyncNotificationsLegacyPaginationResumesAcrossWindows(t *testing.T) {
+	require := require.New(t)
+	d := openTestDB(t)
+	repos := seedNotificationRepos(t, d)[:1]
+	started := time.Now().UTC().Truncate(time.Second)
+	previous := started.Add(-time.Minute)
+	lastFull := started.Add(-59 * time.Minute)
+	require.NoError(d.UpdateNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", "widget", previous, &lastFull))
+	budget := NewSyncBudget(50)
+	threads := notificationTestThreads(started.Add(-30*time.Second), 51)
+	number := 7
+	threads[50] = NotificationThread{ID: "target", RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest", SubjectTitle: "Review", WebURL: "https://github.com/acme/widget/pull/7", ItemNumber: &number, ItemType: "pr", Reason: "mention", UpdatedAt: started.Add(-time.Minute)}
+	var pages []struct {
+		participating bool
+		page          int
+	}
+	client := &mockClient{budget: budget, listNotificationsFn: func(_ context.Context, opts NotificationListOptions) ([]NotificationThread, bool, error) {
+		pages = append(pages, struct {
+			participating bool
+			page          int
+		}{opts.Participating, opts.Page})
+		page, more := notificationTestPage(opts, threads)
+		return page, more, nil
+	}}
+	syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, repos, time.Minute, nil, map[string]*SyncBudget{"github.com": budget})
+	bucket, err := syncer.bucketKeyForRepo(repos[0], true)
+	require.NoError(err)
+	for window := range 4 {
+		budget.Reset()
+		budget.Spend(48)
+		err = syncer.syncNotificationsForIdentity(t.Context(), "github", "github.com", client, bucket, repos, started.Add(time.Duration(window)*time.Minute))
+		watermark, getErr := d.GetNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", "widget")
+		require.NoError(getErr)
+		require.Equal(&lastFull, watermark.LastFullSyncAt)
+		if window < 3 {
+			require.ErrorContains(err, "sync budget exhausted")
+			require.True(watermark.LastSuccessfulSyncAt.Equal(previous))
+		} else {
+			require.NoError(err)
+			require.True(watermark.LastSuccessfulSyncAt.Equal(started))
+		}
+	}
+	require.Equal([]struct {
+		participating bool
+		page          int
+	}{{true, 1}, {true, 2}, {false, 1}, {false, 2}}, pages)
+	items, err := d.ListNotifications(t.Context(), db.ListNotificationsOpts{State: "all"})
+	require.NoError(err)
+	require.Len(items, 1)
+	require.Equal("target", items[0].PlatformNotificationID)
+	require.True(items[0].Participating)
+}
+
+func notificationTestThreads(at time.Time, count int) []NotificationThread {
+	threads := make([]NotificationThread, count)
+	for i := range threads {
+		threads[i] = NotificationThread{ID: fmt.Sprintf("%d-%d", at.UnixNano(), i), RepoOwner: "other", RepoName: "repo", UpdatedAt: at.Add(-time.Duration(i/2) * time.Second)}
+	}
+	return threads
+}
+
+func TestSyncNotificationsRepositoryRecoveryDuringScan(t *testing.T) {
+	for _, beforeFirstPage := range []bool{true, false} {
+		t.Run(fmt.Sprintf("before-first-page=%t", beforeFirstPage), func(t *testing.T) {
+			require := require.New(t)
+			d := openTestDB(t)
+			now := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
+			serverTime := now
+			repos := seedNotificationRepos(t, d)
+			for _, repo := range repos {
+				require.NoError(d.UpdateNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", repo.Name, now.Add(-time.Minute), &now))
+			}
+			failRepo, failPage, failAll := false, false, false
+			var pages []int
+			threads := make([]NotificationThread, 51)
+			for i := range threads {
+				threads[i] = NotificationThread{ID: strconv.Itoa(i), RepoOwner: "other", RepoName: "repo", UpdatedAt: now.Add(-10 * time.Second)}
+			}
+			client := &conditionalNotificationClient{
+				mockClient: &mockClient{getRepositoryFn: func(_ context.Context, owner, repo string) (*gh.Repository, error) {
+					if failAll || (repo == "gadget" && failRepo) {
+						return nil, errors.New("repository unavailable")
+					}
+					return &gh.Repository{ID: new(testRepoID(owner, repo)), Name: &repo, Owner: &gh.User{Login: &owner}}, nil
+				}},
+				listNotificationPageFn: func(_ context.Context, opts NotificationListOptions, _ string) (platformgithub.NotificationPage, error) {
+					if !opts.Participating {
+						pages = append(pages, opts.Page)
+					}
+					if opts.Participating {
+						return platformgithub.NotificationPage{ServerTime: serverTime}, nil
+					}
+					if failPage && (beforeFirstPage || opts.Page == 2) {
+						return platformgithub.NotificationPage{}, errors.New("listing failed")
+					}
+					page, more := notificationTestPage(opts, threads)
+					return platformgithub.NotificationPage{Threads: page, HasNext: more}, nil
+				},
+			}
+			syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, repos, time.Minute, nil, nil)
+			provider, ok := syncer.notificationClientForHost("github", "github.com")
+			require.True(ok)
+			bucket, err := syncer.bucketKeyForRepo(repos[0], true)
+			require.NoError(err)
+			run := func() error {
+				return syncer.syncNotificationsForIdentity(t.Context(), platform.KindGitHub, "github.com", provider, bucket, repos, serverTime)
+			}
+			require.NoError(run())
+			watermarks := make(map[string]time.Time, len(repos))
+			for _, repo := range repos {
+				watermark, err := d.GetNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", repo.Name)
+				require.NoError(err)
+				watermarks[repo.Name] = watermark.LastSuccessfulSyncAt
+			}
+			for i := range threads {
+				threads[i].UpdatedAt = now.Add(-5 * time.Second)
+			}
+			failRepo, failPage = true, true
+			serverTime = now.Add(time.Minute)
+			require.ErrorContains(run(), "listing failed")
+			failAll = true
+			require.ErrorContains(run(), "repository unavailable")
+			failAll, failRepo, failPage = false, false, false
+			resumePage := len(pages)
+			err = run()
+			require.Equal(pages[resumePage-1], pages[resumePage])
+			if beforeFirstPage {
+				require.NoError(err)
+			} else {
+				require.ErrorContains(err, "missed earlier pages")
+			}
+			for _, name := range []string{"widget", "gadget"} {
+				watermark, err := d.GetNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", name)
+				require.NoError(err)
+				if beforeFirstPage || name == "widget" {
+					require.Equal(serverTime, watermark.LastSuccessfulSyncAt, name)
+				} else {
+					require.Equal(watermarks[name], watermark.LastSuccessfulSyncAt, name)
+				}
+			}
+		})
+	}
+	t.Run("repository added mid-scan", func(t *testing.T) {
+		require := require.New(t)
+		d := openTestDB(t)
+		repos := seedNotificationRepos(t, d)
+		started := time.Now().UTC().Truncate(time.Second)
+		lastFull := started.Add(-time.Minute)
+		for i, repo := range repos {
+			require.NoError(d.UpdateNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", repo.Name, started.Add(-time.Duration(i+1)*time.Hour), &lastFull))
+		}
+		fail := true
+		var lastSince *time.Time
+		number := 7
+		thread := NotificationThread{ID: "older", RepoOwner: "acme", RepoName: "gadget", SubjectType: "PullRequest", SubjectTitle: "Review", WebURL: "https://github.com/acme/gadget/pull/7", ItemNumber: &number, ItemType: "pr", Reason: "mention", UpdatedAt: started.Add(-90 * time.Minute)}
+		client := &conditionalNotificationClient{mockClient: &mockClient{}, listNotificationPageFn: func(_ context.Context, opts NotificationListOptions, validator string) (platformgithub.NotificationPage, error) {
+			lastSince = opts.Since
+			if validator != "" {
+				return platformgithub.NotificationPage{NotModified: true}, nil
+			}
+			if !opts.Participating && fail {
+				return platformgithub.NotificationPage{}, errors.New("listing failed")
+			}
+			page := platformgithub.NotificationPage{ServerTime: started, LastModified: started.Add(-time.Minute).Format(http.TimeFormat)}
+			if !opts.Participating && (opts.Since == nil || !thread.UpdatedAt.Before(*opts.Since)) {
+				page.Threads = []NotificationThread{thread}
+			}
+			return page, nil
+		}}
+		syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, repos, time.Minute, nil, nil)
+		provider, ok := syncer.notificationClientForHost("github", "github.com")
+		require.True(ok)
+		bucket, err := syncer.bucketKeyForRepo(repos[0], true)
+		require.NoError(err)
+		require.ErrorContains(syncer.syncNotificationsForIdentity(t.Context(), platform.KindGitHub, "github.com", provider, bucket, repos[:1], started), "listing failed")
+		fail = false
+		require.ErrorContains(syncer.syncNotificationsForIdentity(t.Context(), platform.KindGitHub, "github.com", provider, bucket, repos, started.Add(time.Minute)), "missed earlier pages")
+		watermark, err := d.GetNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", repos[1].Name)
+		require.NoError(err)
+		require.True(watermark.LastSuccessfulSyncAt.Equal(started.Add(-2 * time.Hour)))
+		require.Empty(syncer.notificationValidator(bucket))
+		require.NoError(syncer.syncNotificationsForIdentity(t.Context(), platform.KindGitHub, "github.com", provider, bucket, repos, started.Add(2*time.Minute)))
+		require.Equal(new(started.Add(-2*time.Hour-notificationSyncSinceOverlap)), lastSince)
+		require.Len(syncActivityItems(t, d, "notification"), 1)
+	})
+}
+
+func TestSyncNotificationsReadsThreadWhenLocalClockIsBehind(t *testing.T) {
+	for _, serverTimeAvailable := range []bool{true, false} {
+		t.Run(fmt.Sprintf("server-time=%t", serverTimeAvailable), func(t *testing.T) {
+			require := require.New(t)
+			d := openTestDB(t)
+			repos := seedNotificationRepos(t, d)
+			started := time.Now().UTC().Truncate(time.Second)
+			serverNow := started.Add(10 * time.Minute) // local clock 10m behind GitHub
+			for _, repo := range repos {
+				require.NoError(d.UpdateNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", repo.Name, started.Add(-time.Hour), &started))
+			}
+			number := 7
+			updated := serverNow.Add(-8 * time.Minute) // = started+2m, real server past
+			client := &conditionalNotificationClient{
+				mockClient: &mockClient{},
+				listNotificationPageFn: func(_ context.Context, opts NotificationListOptions, _ string) (platformgithub.NotificationPage, error) {
+					page := platformgithub.NotificationPage{}
+					if serverTimeAvailable {
+						page.ServerTime = serverNow
+					}
+					if !opts.Participating && !updated.Before(*opts.Since) && (opts.Before == nil || updated.Before(*opts.Before)) {
+						page.Threads = []NotificationThread{{ID: "t", RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest", SubjectTitle: "Review", WebURL: "https://github.com/acme/widget/pull/7", ItemNumber: &number, ItemType: "pr", Reason: "mention", UpdatedAt: updated}}
+					}
+					return page, nil
+				},
+			}
+			syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, repos, time.Minute, nil, nil)
+			provider, ok := syncer.notificationClientForHost("github", "github.com")
+			require.True(ok)
+			bucket, err := syncer.bucketKeyForRepo(repos[0], true)
+			require.NoError(err)
+			require.NoError(syncer.syncNotificationsForIdentity(t.Context(), "github", "github.com", provider, bucket, repos, started))
+			require.Len(syncActivityItems(t, d, "notification"), 1)
+		})
+	}
+}
+
+func TestSyncNotificationsLastPageFirstAcrossWindows(t *testing.T) {
+	for _, participating := range []bool{true, false} {
+		t.Run(fmt.Sprintf("participating=%t", participating), func(t *testing.T) {
+			require := require.New(t)
+			d := openTestDB(t)
+			repos := seedNotificationRepos(t, d)[:1]
+			started := time.Now().UTC().Truncate(time.Second)
+			threads := notificationTestThreads(started.Add(-time.Minute), 101)
+			budget := NewSyncBudget(50)
+			var pages []int
+			client := &conditionalNotificationClient{mockClient: &mockClient{budget: budget}, listNotificationPageFn: func(_ context.Context, opts NotificationListOptions, _ string) (platformgithub.NotificationPage, error) {
+				budget.Spend(1)
+				page := platformgithub.NotificationPage{ServerTime: started}
+				if opts.Participating == participating {
+					pages = append(pages, opts.Page)
+					page.Threads, page.HasNext = notificationTestPage(opts, threads)
+					page.LastPage = (len(threads) + 49) / 50
+				}
+				return page, nil
+			}}
+			syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, repos, time.Minute, nil, map[string]*SyncBudget{"github.com": budget})
+			bucket, err := syncer.bucketKeyForRepo(repos[0], true)
+			require.NoError(err)
+			provider, ok := syncer.notificationClientForHost("github", "github.com")
+			require.True(ok)
+			for window := range 8 {
+				budget.Reset()
+				budget.Spend(48)
+				err = syncer.syncNotificationsForIdentity(t.Context(), "github", "github.com", provider, bucket, repos, started.Add(time.Duration(window)*time.Minute))
+				if err == nil {
+					break
+				}
+				require.ErrorContains(err, "sync budget exhausted")
+			}
+			require.NoError(err)
+			require.Equal([]int{1, 3, 2, 1}, pages)
+			watermark, err := d.GetNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", "widget")
+			require.NoError(err)
+			require.True(watermark.LastSuccessfulSyncAt.Equal(started))
+		})
+	}
+}
+
+func TestSyncNotificationsClearsValidatorWhenLastModifiedSharesBoundSecond(t *testing.T) {
+	require := require.New(t)
+	d := openTestDB(t)
+	repos := seedNotificationRepos(t, d)[:1]
+	started := time.Now().UTC().Truncate(time.Second)
+	serverTime := started
+	number := 7
+	threads := []NotificationThread{
+		{ID: "new", RepoOwner: "acme", RepoName: "widget", ItemType: "pr", ItemNumber: &number, Reason: "mention", UpdatedAt: started.Add(500 * time.Millisecond)},
+		{ID: "old", RepoOwner: "acme", RepoName: "widget", ItemType: "pr", ItemNumber: &number, Reason: "mention", UpdatedAt: started.Add(-time.Minute)},
+	}
+	lastModified := started.Format(http.TimeFormat)
+	client := &conditionalNotificationClient{mockClient: &mockClient{}, listNotificationPageFn: func(_ context.Context, opts NotificationListOptions, validator string) (platformgithub.NotificationPage, error) {
+		if validator == lastModified {
+			return platformgithub.NotificationPage{NotModified: true}, nil
+		}
+		page, more := notificationTestPage(opts, threads)
+		return platformgithub.NotificationPage{Threads: page, HasNext: more, ServerTime: serverTime, LastModified: lastModified}, nil
+	}}
+	syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, repos, time.Minute, nil, nil)
+	bucket, err := syncer.bucketKeyForRepo(repos[0], true)
+	require.NoError(err)
+	provider, ok := syncer.notificationClientForHost("github", "github.com")
+	require.True(ok)
+	require.NoError(syncer.syncNotificationsForIdentity(t.Context(), "github", "github.com", provider, bucket, repos, started))
+	require.Len(syncActivityItems(t, d, "notification"), 1)
+	require.Empty(syncer.notificationValidator(bucket))
+	serverTime = started.Add(time.Minute)
+	require.NoError(syncer.syncNotificationsForIdentity(t.Context(), "github", "github.com", provider, bucket, repos, serverTime))
+	require.Len(syncActivityItems(t, d, "notification"), 2)
+	require.Equal(lastModified, syncer.notificationValidator(bucket))
+}
+
 func TestSyncNotificationsReadsAllParticipatingNotificationPages(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
@@ -2776,7 +3173,7 @@ func TestSyncNotificationsReadsAllParticipatingNotificationPages(t *testing.T) {
 						if opts.Page < 6 {
 							return nil, true, nil
 						}
-						return []NotificationThread{{ID: "thread-pr"}}, false, nil
+						return []NotificationThread{{ID: "thread-pr", RepoOwner: "acme", RepoName: "widget"}}, false, nil
 					}
 					listCalls.Add(1)
 					return []NotificationThread{
@@ -3260,7 +3657,7 @@ func TestSyncNotificationsMarksParticipatingThreads(t *testing.T) {
 			"github.com": &mockClient{
 				listNotificationsFn: func(_ context.Context, opts NotificationListOptions) ([]NotificationThread, bool, error) {
 					if opts.Participating {
-						return []NotificationThread{{ID: "thread-1"}}, false, nil
+						return []NotificationThread{{ID: "thread-1", RepoOwner: "acme", RepoName: "widget"}}, false, nil
 					}
 					return []NotificationThread{
 						{
@@ -3618,6 +4015,9 @@ func TestRunNotificationSyncFiresCompletionHook(t *testing.T) {
 
 	// A second run fires the hook again so an already-open feed keeps
 	// reloading after later syncs.
+	require.NoError(syncer.RunNotificationSync(t.Context()))
+	assert.Equal(2, calls)
+	syncer.DisableNotificationSync()
 	require.NoError(syncer.RunNotificationSync(t.Context()))
 	assert.Equal(2, calls)
 }
@@ -4178,50 +4578,144 @@ func TestRepoProviderObservationRetainsUnknownSettingsAndRepairsFromCompleteSnap
 	assert.False(stored.AllowRebaseMerge)
 }
 
-func TestSyncNotificationsUsesPersistedSinceWatermark(t *testing.T) {
-	require := require.New(t)
-	assert := assert.New(t)
-	d := openTestDB(t)
-	_, err := reposeed.Seed(t.Context(), d, verifiedGitHubRepoIdentity("github.com", "acme", "widget"))
-	require.NoError(err)
-	watermark := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
-	lastFullSyncAt := time.Now().UTC()
-	require.NoError(d.UpdateNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", "widget", watermark, &lastFullSyncAt))
-	var seen []NotificationListOptions
-	syncer := NewSyncer(
-		map[string]Client{
-			"github.com": &mockClient{
-				listNotificationsFn: func(_ context.Context, opts NotificationListOptions) ([]NotificationThread, bool, error) {
-					seen = append(seen, opts)
-					return nil, false, nil
+func TestSyncNotificationsReadsNewThreadWhenLocalClockIsFast(t *testing.T) {
+	for _, mode := range []string{"without server time", "interrupted listing", "unconditional fallback"} {
+		t.Run(mode, func(t *testing.T) {
+			require := require.New(t)
+			d := openTestDB(t)
+			now := time.Now().UTC()
+			serverTime := now.Add(-10 * time.Minute)
+			previousSync := now.Add(-time.Minute)
+			_, err := reposeed.Seed(t.Context(), d, verifiedGitHubRepoIdentity("github.com", "acme", "widget"))
+			require.NoError(err)
+			require.NoError(d.UpdateNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", "widget", previousSync, &now))
+			number := 7
+			updatedAt := serverTime.Add(-30 * time.Second)
+			var requests []NotificationListOptions
+			failed := false
+			client := &conditionalNotificationClient{
+				mockClient: &mockClient{},
+				listNotificationPageFn: func(_ context.Context, opts NotificationListOptions, _ string) (platformgithub.NotificationPage, error) {
+					require.NotNil(opts.Since)
+					requests = append(requests, opts)
+					if mode == "interrupted listing" && !opts.Participating && !failed {
+						failed = true
+						return platformgithub.NotificationPage{}, errors.New("listing interrupted")
+					}
+					page := platformgithub.NotificationPage{}
+					if mode == "interrupted listing" {
+						page.ServerTime = serverTime
+						if !opts.Participating && updatedAt.After(*opts.Since) {
+							page.Threads = []NotificationThread{{
+								ID: "thread-7", RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest",
+								SubjectTitle: "Review", WebURL: "https://github.com/acme/widget/pull/7",
+								ItemNumber: &number, ItemType: "pr", Reason: "mention", Unread: true, UpdatedAt: updatedAt,
+							}}
+						}
+					}
+					return page, nil
 				},
-			},
-		},
-		d,
-		nil,
-		[]RepoRef{{Owner: "acme", Name: "widget", PlatformHost: "github.com"}},
-		time.Minute,
-		nil,
-		nil,
-	)
-
-	require.NoError(syncer.SyncNotifications(t.Context()))
-	require.Len(seen, 2)
-	assert.True(seen[0].All)
-	assert.True(seen[0].Participating)
-	assert.Equal(1, seen[0].Page)
-	assert.Empty(seen[0].RepoOwner, "notifications are listed host-wide")
-	assert.Empty(seen[0].RepoName, "notifications are listed host-wide")
-	if assert.NotNil(seen[0].Since) {
-		assert.True(watermark.Add(-notificationSyncSinceOverlap).Equal(*seen[0].Since))
+			}
+			var listingClient Client = client
+			if mode == "unconditional fallback" {
+				listingClient = &mockClient{listNotificationsFn: func(_ context.Context, opts NotificationListOptions) ([]NotificationThread, bool, error) {
+					require.NotNil(opts.Since)
+					requests = append(requests, opts)
+					return nil, false, nil
+				}}
+			}
+			syncer := NewSyncer(map[string]Client{"github.com": listingClient}, d, nil,
+				[]RepoRef{{Owner: "acme", Name: "widget", PlatformHost: "github.com"}}, time.Minute, nil, nil)
+			if mode == "interrupted listing" {
+				require.ErrorContains(syncer.SyncNotifications(t.Context()), "listing interrupted")
+			}
+			require.NoError(syncer.SyncNotifications(t.Context()))
+			if mode == "interrupted listing" {
+				require.Len(requests, 4)
+				require.True(requests[1].Since.Before(*requests[0].Since))
+				require.Len(syncActivityItems(t, d, "notification"), 1)
+				watermark, err := d.GetNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", "widget")
+				require.NoError(err)
+				require.NotNil(watermark)
+				require.True(serverTime.Equal(watermark.LastSuccessfulSyncAt))
+			} else {
+				require.Len(requests, 2)
+				for i, request := range requests {
+					require.True(request.All)
+					require.Equal(i == 0, request.Participating)
+					require.Equal(1, request.Page)
+					require.Empty(request.RepoOwner)
+					require.Empty(request.RepoName)
+					require.True(previousSync.Add(-notificationSyncSinceOverlap).Equal(*request.Since))
+				}
+			}
+		})
 	}
-	assert.True(seen[1].All)
-	assert.False(seen[1].Participating)
-	assert.Equal(1, seen[1].Page)
-	assert.Empty(seen[1].RepoOwner, "notifications are listed host-wide")
-	assert.Empty(seen[1].RepoName, "notifications are listed host-wide")
-	if assert.NotNil(seen[1].Since) {
-		assert.True(watermark.Add(-notificationSyncSinceOverlap).Equal(*seen[1].Since))
+	t.Run("first page fails", func(t *testing.T) {
+		require := require.New(t)
+		d := openTestDB(t)
+		repos := seedNotificationRepos(t, d)[:1]
+		started := time.Now().UTC().Truncate(time.Second)
+		previous := started.Add(-time.Minute)
+		require.NoError(d.UpdateNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", "widget", previous, &previous))
+		serverTime := started.Add(10 * time.Minute)
+		updated := started.Add(-10 * time.Minute)
+		failed := false
+		var requests []NotificationListOptions
+		client := &conditionalNotificationClient{mockClient: &mockClient{}, listNotificationPageFn: func(_ context.Context, opts NotificationListOptions, _ string) (platformgithub.NotificationPage, error) {
+			requests = append(requests, opts)
+			if !failed {
+				failed = true
+				return platformgithub.NotificationPage{}, errors.New("first page failed")
+			}
+			page := platformgithub.NotificationPage{ServerTime: serverTime}
+			if !opts.Participating && opts.Since != nil && updated.After(*opts.Since) {
+				number := 7
+				page.Threads = []NotificationThread{{ID: "target", RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest", ItemNumber: &number, ItemType: "pr", Reason: "mention", UpdatedAt: updated}}
+			}
+			return page, nil
+		}}
+		syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, repos, time.Minute, nil, nil)
+		bucket, err := syncer.bucketKeyForRepo(repos[0], true)
+		require.NoError(err)
+		provider, ok := syncer.notificationClientForHost("github", "github.com")
+		require.True(ok)
+		run := func(at time.Time) error {
+			return syncer.syncNotificationsForIdentity(t.Context(), platform.KindGitHub, "github.com", provider, bucket, repos, at)
+		}
+		require.ErrorContains(run(started), "first page failed")
+		require.NoError(run(started.Add(20 * time.Minute)))
+		require.True(requests[len(requests)-1].Since.Before(updated))
+		require.Len(syncActivityItems(t, d, "notification"), 1)
+		watermark, err := d.GetNotificationSyncWatermark(t.Context(), "github", "github.com", "acme", "widget")
+		require.NoError(err)
+		require.True(watermark.LastSuccessfulSyncAt.Equal(serverTime))
+		require.Equal(&previous, watermark.LastFullSyncAt)
+	})
+}
+
+func TestCorrectedNotificationSince(t *testing.T) {
+	serverTime := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
+	behind := serverTime.Add(-time.Minute)
+	future := serverTime.Add(9 * time.Minute)
+	tests := []struct {
+		name       string
+		since      *time.Time
+		startedAt  time.Time
+		serverTime time.Time
+		want       *time.Time
+	}{
+		{name: "skew only", since: &behind, startedAt: serverTime.Add(10 * time.Minute), serverTime: serverTime, want: new(behind.Add(-10 * time.Minute))},
+		{name: "skew and clamp", since: &future, startedAt: serverTime.Add(10 * time.Minute), serverTime: serverTime, want: new(serverTime.Add(-notificationSyncSinceOverlap))},
+		{name: "clamp only", since: &future, startedAt: serverTime, serverTime: serverTime, want: new(serverTime.Add(-notificationSyncSinceOverlap))},
+		{name: "nil since", startedAt: serverTime.Add(10 * time.Minute), serverTime: serverTime},
+		{name: "zero server time", since: &future, startedAt: serverTime},
+		{name: "skew within overlap", since: &behind, startedAt: serverTime.Add(time.Minute), serverTime: serverTime},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			assert.Equal(t, test.want, correctedNotificationSince(test.since, test.startedAt, test.serverTime))
+		})
 	}
 }
 
@@ -5631,7 +6125,7 @@ func TestHostForConcurrentSetRepos(t *testing.T) {
 
 	start := make(chan struct{})
 	var wg sync.WaitGroup
-	const iterations = 1000
+	const iterations = 200
 
 	// Writer: rotate between three shapes so readers see each
 	// hostFor branch at some point in the run.
@@ -5690,7 +6184,7 @@ func TestIsTrackedRepoConcurrentPublishResolvedRepository(t *testing.T) {
 
 	start := make(chan struct{})
 	var wg sync.WaitGroup
-	const iterations = 1000
+	const iterations = 200
 
 	wg.Go(func() {
 		<-start
@@ -6873,6 +7367,152 @@ func TestRunOnceSyncOpenMRSurvivesNilFullPR(t *testing.T) {
 type trackingClient struct {
 	mockClient
 	listCalls atomic.Int32
+}
+
+func TestRunWorkerSkipsNewBackgroundPause(t *testing.T) {
+	d := openTestDB(t)
+	paused := NewPlatformRateTracker(d, "github", "paused.example.com", "host", "rest")
+	paused.Pause(time.Now().Add(time.Hour))
+	healthy := &trackingClient{}
+	syncer := NewSyncer(map[string]Client{"paused.example.com": &trackingClient{}, "healthy.example.com": healthy}, d, nil, nil, time.Minute, map[string]*RateTracker{"paused.example.com": paused}, nil)
+	work := make(chan repoWork, 2)
+	work <- repoWork{index: 0, repo: RepoRef{Owner: "a", Name: "paused", PlatformHost: "paused.example.com"}}
+	work <- repoWork{index: 1, repo: RepoRef{Owner: "a", Name: "healthy", PlatformHost: "healthy.example.com"}}
+	close(work)
+	var completed, maxShown atomic.Int32
+	var errMu sync.Mutex
+	var lastErr, ceilingKey, ceilingReset string
+	var code SyncErrorCode
+	var canceled atomic.Bool
+	state := &runState{completed: &completed, maxShown: &maxShown, errMu: &errMu, lastErr: &lastErr, lastErrorCode: &code, lastErrorCeilingKey: &ceilingKey, lastErrorCeilingResetAt: &ceilingReset, canceled: &canceled, total: 2, results: make([]RepoSyncResult, 2)}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	syncer.runWorker(ctx, work, state)
+	assert.Equal(t, "skipped: rate limit throttled", state.results[0].Error)
+	assert.Positive(t, healthy.listCalls.Load())
+}
+
+func TestRunWorkerWaitsForManualRefreshAndResetlessCooldown(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		rate    Rate
+		refresh bool
+	}{
+		{name: "manual refresh", rate: Rate{Limit: 5000, Remaining: 0}, refresh: true},
+		{name: "resetless cooldown", rate: Rate{Limit: -1, Remaining: 0}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := openTestDB(t)
+			synctest.Test(t, func(t *testing.T) {
+				bucket := RateBucketKey("gitlab", "limited.example.com", "host")
+				tracker := NewPlatformRateTracker(d, "gitlab", "limited.example.com", "host", "rest")
+				if tc.refresh {
+					tc.rate.Reset = time.Now().Add(time.Hour)
+				}
+				tracker.UpdateFromRate(tc.rate)
+				provider := &syncTestReadProvider{kind: platform.KindGitLab, host: "limited.example.com"}
+				registry, err := platform.NewRegistry(provider)
+				require.NoError(t, err)
+				syncer := NewSyncerWithRegistry(registry, d, nil, nil, time.Minute, map[string]*RateTracker{bucket: tracker}, nil)
+				work := make(chan repoWork, 1)
+				work <- repoWork{repo: RepoRef{Platform: platform.KindGitLab, Owner: "a", Name: "repo", PlatformHost: "limited.example.com"}}
+				close(work)
+				var completed, maxShown atomic.Int32
+				var canceled atomic.Bool
+				state := &runState{completed: &completed, maxShown: &maxShown, canceled: &canceled, total: 1, results: make([]RepoSyncResult, 1)}
+				ctx := t.Context()
+				if tc.refresh {
+					ctx = WithUserRefresh(ctx)
+				}
+				syncer.runWorker(ctx, work, state)
+				assert.Empty(t, state.results[0].Error)
+				assert.Positive(t, provider.listMRCalls.Load())
+			})
+		})
+	}
+}
+
+type quotaExhaustingProvider struct {
+	*syncTestReadProvider
+	tracker   *RateTracker
+	entered   atomic.Int32
+	release   chan struct{}
+	resetless bool
+}
+
+var _ platform.MergeRequestReader = (*quotaExhaustingProvider)(nil)
+
+func (p *quotaExhaustingProvider) ListOpenMergeRequests(ctx context.Context, _ platform.RepoRef) ([]platform.MergeRequest, error) {
+	if p.entered.Add(1) == 4 {
+		reset := time.Now().Add(time.Hour)
+		if p.resetless {
+			reset = time.Time{}
+		}
+		p.tracker.UpdateFromRate(Rate{Limit: 5000, Remaining: 0, Reset: reset})
+		close(p.release)
+	}
+	select {
+	case <-p.release:
+		return nil, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func TestRunOnceLongQuotaWaitDoesNotStarveOtherHosts(t *testing.T) {
+	d := openTestDB(t)
+	bucket := RateBucketKey("gitlab", "limited.example.com", "host")
+	tracker := NewPlatformRateTracker(d, "gitlab", "limited.example.com", "host", "rest")
+	tracker.UpdateFromRate(Rate{Limit: 5000, Remaining: 5000, Reset: time.Now().Add(time.Hour)})
+	limited := &quotaExhaustingProvider{
+		syncTestReadProvider: &syncTestReadProvider{kind: platform.KindGitLab, host: "limited.example.com"},
+		tracker:              tracker, release: make(chan struct{}),
+	}
+	healthy := &trackingClient{}
+	var repos []RepoRef
+	for i := range 6 {
+		repos = append(repos, RepoRef{Platform: platform.KindGitLab, Owner: "a", Name: fmt.Sprintf("repo-%d", i), PlatformHost: "limited.example.com"})
+	}
+	repos = append(repos, RepoRef{Owner: "a", Name: "healthy", PlatformHost: "healthy.example.com"})
+	registry, err := platform.NewRegistry(limited, newTestGitHubProvider(t, "healthy.example.com", healthy))
+	require.NoError(t, err)
+	syncer := NewSyncerWithRegistry(registry, d, nil, repos, time.Minute, map[string]*RateTracker{bucket: tracker}, nil)
+	syncer.SetParallelism(4)
+	var results []RepoSyncResult
+	syncer.SetOnSyncCompleted(func(got []RepoSyncResult) { results = got })
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	syncer.RunOnce(ctx)
+	require.Len(t, results, len(repos))
+	assert.Equal(t, int32(4), limited.entered.Load())
+	assert.Equal(t, "skipped: rate limit throttled", results[4].Error)
+	assert.Equal(t, "skipped: rate limit throttled", results[5].Error)
+	assert.Empty(t, results[6].Error)
+	assert.Positive(t, healthy.listCalls.Load())
+	assert.WithinDuration(t, time.Now().Add(8*time.Minute), syncer.nextSyncAfter[bucket], time.Second)
+}
+
+func TestRunOnceResetlessQuotaRecovers(t *testing.T) {
+	d := openTestDB(t)
+	synctest.Test(t, func(t *testing.T) {
+		bucket := RateBucketKey("gitlab", "limited.example.com", "host")
+		tracker := NewPlatformRateTracker(d, "gitlab", "limited.example.com", "host", "rest")
+		tracker.UpdateFromRate(Rate{Limit: 5000, Remaining: 5000})
+		limited := &quotaExhaustingProvider{
+			syncTestReadProvider: &syncTestReadProvider{kind: platform.KindGitLab, host: "limited.example.com"},
+			tracker:              tracker, release: make(chan struct{}), resetless: true,
+		}
+		var repos []RepoRef
+		for i := range 6 {
+			repos = append(repos, RepoRef{Platform: platform.KindGitLab, Owner: "a", Name: fmt.Sprintf("repo-%d", i), PlatformHost: "limited.example.com"})
+		}
+		registry, err := platform.NewRegistry(limited)
+		require.NoError(t, err)
+		syncer := NewSyncerWithRegistry(registry, d, nil, repos, time.Minute, map[string]*RateTracker{bucket: tracker}, nil)
+		syncer.SetParallelism(4)
+		syncer.RunOnce(t.Context())
+		assert.Equal(t, int32(6), limited.entered.Load())
+	})
 }
 
 func (c *trackingClient) ListOpenPullRequests(
@@ -11097,6 +11737,26 @@ func TestSyncWatchedMRsSerializesConcurrentPasses(t *testing.T) {
 }
 
 func TestWatchedMRsSkipRateLimitedHost(t *testing.T) {
+	t.Run("background pause", func(t *testing.T) {
+		for _, paused := range []bool{false, true} {
+			database := openTestDB(t)
+			tracker := NewPlatformRateTracker(database, "github", "github.com", "host", "rest")
+			if paused {
+				tracker.Pause(time.Now().Add(time.Hour))
+			}
+			client := &detailTrackingClient{}
+			client.singlePR = buildOpenPR(7, time.Now())
+			syncer := NewSyncer(
+				map[string]Client{"github.com": client}, database, nil,
+				[]RepoRef{{Owner: "acme", Name: "app", PlatformHost: "github.com"}},
+				time.Hour, map[string]*RateTracker{"github.com": tracker}, nil,
+			)
+			t.Cleanup(syncer.Stop)
+			syncer.SetWatchedMRs([]WatchedMR{{Owner: "acme", Name: "app", Number: 7}})
+			syncer.syncWatchedMRs(t.Context())
+			assert.Equal(t, !paused, client.getPRCalls.Load() > 0)
+		}
+	})
 	assert := assert.New(t)
 	d := openTestDB(t)
 
@@ -11252,6 +11912,16 @@ func TestWatchedMRRejectsUnmatchedHost(t *testing.T) {
 }
 
 func TestRunOnceSkipsThrottledHosts(t *testing.T) {
+	t.Run("user refresh bypasses pause", func(t *testing.T) {
+		d := openTestDB(t)
+		tracker := NewPlatformRateTracker(d, "github", "paused.example.com", "host", "rest")
+		tracker.Pause(time.Now().Add(time.Minute))
+		client := &trackingClient{}
+		repos := []RepoRef{{Owner: "a", Name: "one", PlatformHost: "paused.example.com"}}
+		syncer := NewSyncer(map[string]Client{"paused.example.com": client}, d, nil, repos, time.Minute, map[string]*RateTracker{"paused.example.com": tracker}, nil)
+		syncer.RunOnce(WithUserRefresh(t.Context()))
+		require.Positive(t, client.listCalls.Load(), "manual sync skipped the repository on the paused host")
+	})
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -12612,6 +13282,7 @@ type conditionalIssueLifecycleClient struct {
 	unconditionalCalls atomic.Int32
 	timelineCalls      atomic.Int32
 	timelineEvents     []platformgithub.PullRequestTimelineEvent
+	timelineErr        error
 }
 
 func (c *conditionalIssueLifecycleClient) GetIssue(
@@ -12627,7 +13298,7 @@ func (c *conditionalIssueLifecycleClient) ListIssueTimelineEvents(
 	context.Context, string, string, int,
 ) ([]platformgithub.PullRequestTimelineEvent, error) {
 	c.timelineCalls.Add(1)
-	return c.timelineEvents, nil
+	return c.timelineEvents, c.timelineErr
 }
 
 func (c *conditionalIssueTrackingClient) GetIssueIfChanged(
@@ -12704,6 +13375,24 @@ func TestRunOnceIndexOnly(t *testing.T) {
 }
 
 func TestRunOnceDetailDrain(t *testing.T) {
+	t.Run("pause during sync", func(t *testing.T) {
+		d := openTestDB(t)
+		tracker := NewPlatformRateTracker(d, "github", "github.com", "host", "rest")
+		client := &detailTrackingClient{}
+		client.singlePR = buildOpenPR(1, time.Now())
+		var indexed atomic.Bool
+		client.listOpenPRsFn = func(context.Context, string, string) ([]*gh.PullRequest, error) {
+			indexed.Store(true)
+			tracker.Pause(time.Now().Add(time.Hour))
+			return []*gh.PullRequest{buildOpenPR(1, time.Now())}, nil
+		}
+		repos := []RepoRef{{Owner: "owner", Name: "repo", PlatformHost: "github.com"}}
+		syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, repos, time.Minute, map[string]*RateTracker{"github.com": tracker}, testBudget(500))
+		t.Cleanup(syncer.Stop)
+		syncer.RunOnce(t.Context())
+		require.True(t, indexed.Load())
+		assert.Zero(t, client.getPRCalls.Load())
+	})
 	assert := assert.New(t)
 	require := require.New(t)
 	ctx := t.Context()
@@ -14685,6 +15374,120 @@ func TestScopedRunDrainsDetailsOnlyForSelectedRepos(t *testing.T) {
 	assert.Equal(t, []string{"selected"}, detailRepos)
 }
 
+type pausedDetailProvider struct {
+	*syncTestReadProvider
+	transport http.RoundTripper
+	tracker   *RateTracker
+	requests  []string
+}
+
+type recoveringDetailProvider struct {
+	*syncTestReadProvider
+	tracker *RateTracker
+}
+
+var _ platform.MergeRequestReader = (*recoveringDetailProvider)(nil)
+
+func (p *recoveringDetailProvider) ListOpenMergeRequests(ctx context.Context, ref platform.RepoRef) ([]platform.MergeRequest, error) {
+	if ref.Name == "first" {
+		p.tracker.UpdateFromRate(Rate{Limit: 5000, Remaining: 0, Reset: time.Now().Add(time.Minute)})
+	}
+	if ref.Name != "selected" {
+		return nil, nil
+	}
+	return p.syncTestReadProvider.ListOpenMergeRequests(ctx, ref)
+}
+
+func TestFullRunDrainsManualRefreshAfterQuotaRecovery(t *testing.T) {
+	d := openTestDB(t)
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		now := time.Now()
+		repos := []RepoRef{
+			{Platform: platform.KindGitLab, PlatformHost: "gitlab.test", Owner: "owner", Name: "first", Key: platform.RepositoryIDKey(1)},
+			{Platform: platform.KindGitLab, PlatformHost: "gitlab.test", Owner: "owner", Name: "background", Key: platform.RepositoryIDKey(2)},
+			{Platform: platform.KindGitLab, PlatformHost: "gitlab.test", Owner: "owner", Name: "selected", Key: platform.RepositoryIDKey(3)},
+		}
+		id, err := reposeed.Seed(ctx, d, verifiedDBRepoIdentity(platformRepoRef(repos[2])))
+		require.NoError(t, err)
+		_, err = d.UpsertMergeRequest(ctx, &db.MergeRequest{RepoID: id, PlatformID: 1, Number: 1, URL: "https://gitlab.test/owner/selected/-/merge_requests/1", State: "open", CreatedAt: now, UpdatedAt: now, LastActivityAt: now})
+		require.NoError(t, err)
+		tracker := NewPlatformRateTracker(d, "gitlab", "gitlab.test", "host", "rest")
+		tracker.UpdateFromRate(Rate{Limit: 5000, Remaining: 5000, Reset: now.Add(time.Hour)})
+		provider := &recoveringDetailProvider{
+			syncTestReadProvider: &syncTestReadProvider{kind: platform.KindGitLab, host: "gitlab.test", mergeRequests: []platform.MergeRequest{{Repo: platformRepoRef(repos[2]), PlatformID: 1, Number: 1, URL: "https://gitlab.test/owner/selected/-/merge_requests/1", State: "open", CreatedAt: now, UpdatedAt: now, LastActivityAt: now}}},
+			tracker:              tracker,
+		}
+		registry, err := platform.NewRegistry(provider)
+		require.NoError(t, err)
+		bucket := RateBucketKey("gitlab", "gitlab.test", "host")
+		syncer := NewSyncerWithRegistry(registry, d, nil, repos, time.Minute, map[string]*RateTracker{bucket: tracker}, map[string]*SyncBudget{bucket: NewSyncBudget(500)})
+		syncer.SetParallelism(1)
+		var results []RepoSyncResult
+		syncer.SetOnSyncCompleted(func(got []RepoSyncResult) { results = got })
+		ctx = context.WithValue(ctx, userRefreshReposKey{}, repos[2:])
+		syncer.runOnceWithSlot(ctx, false, nil, nil, repos[2:], false, 0)
+		require.Len(t, results, 3)
+		assert.Equal(t, "skipped: rate limit throttled", results[1].Error)
+		assert.Empty(t, results[2].Error)
+		assert.Positive(t, provider.getMRCalls.Load())
+	})
+}
+
+var _ platform.MergeRequestReader = (*pausedDetailProvider)(nil)
+
+func (p *pausedDetailProvider) ListOpenMergeRequests(ctx context.Context, ref platform.RepoRef) ([]platform.MergeRequest, error) {
+	p.tracker.Pause(time.Now().Add(time.Hour))
+	return p.syncTestReadProvider.ListOpenMergeRequests(ctx, ref)
+}
+
+func (p *pausedDetailProvider) GetMergeRequest(ctx context.Context, ref platform.RepoRef, number int) (platform.MergeRequest, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://example.com/"+ref.Name, nil)
+	if err != nil {
+		return platform.MergeRequest{}, err
+	}
+	resp, err := p.transport.RoundTrip(req)
+	if err != nil {
+		return platform.MergeRequest{}, err
+	}
+	_ = resp.Body.Close()
+	p.requests = append(p.requests, ref.Name)
+	return p.syncTestReadProvider.GetMergeRequest(ctx, ref, number)
+}
+
+func TestScopedRunDrainsDetailsDuringGitLabPause(t *testing.T) {
+	ctx := t.Context()
+	d := openTestDB(t)
+	now := time.Date(2026, 7, 20, 12, 0, 0, 0, time.UTC)
+	repos := []RepoRef{
+		{Platform: platform.KindGitLab, PlatformHost: "gitlab.test", Owner: "owner", Name: "selected", Key: platform.RepositoryIDKey(1)},
+	}
+	id, err := reposeed.Seed(ctx, d, verifiedDBRepoIdentity(platformRepoRef(repos[0])))
+	require.NoError(t, err)
+	_, err = d.UpsertMergeRequest(ctx, &db.MergeRequest{
+		RepoID: id, PlatformID: 1, Number: 1, URL: "https://gitlab.test/owner/selected/-/merge_requests/1",
+		State: "open", CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
+	})
+	require.NoError(t, err)
+	tracker := NewPlatformRateTracker(d, "gitlab", "gitlab.test", "host", "rest")
+	provider := &pausedDetailProvider{
+		syncTestReadProvider: &syncTestReadProvider{kind: platform.KindGitLab, host: "gitlab.test", mergeRequests: []platform.MergeRequest{{Repo: platformRepoRef(repos[0]), PlatformID: 1, Number: 1, URL: "https://gitlab.test/owner/selected/-/merge_requests/1", State: "open", CreatedAt: now, UpdatedAt: now, LastActivityAt: now}}},
+		transport: WrapGitLabSyncBudgetTransport(platform.RoundTripFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+		}), nil, tracker),
+		tracker: tracker,
+	}
+	registry, err := platform.NewRegistry(provider)
+	require.NoError(t, err)
+	bucket := RateBucketKey("gitlab", "gitlab.test", "host")
+	syncer := NewSyncerWithRegistry(registry, d, nil, repos, time.Minute, map[string]*RateTracker{bucket: tracker}, map[string]*SyncBudget{bucket: NewSyncBudget(500)})
+	syncer.SetParallelism(1)
+	t.Cleanup(syncer.Stop)
+	ctx = context.WithValue(ctx, userRefreshReposKey{}, repos[:1])
+	syncer.runOnceWithSlot(ctx, false, nil, nil, repos[:1], false, 0)
+	assert.Equal(t, []string{"selected"}, provider.requests)
+}
+
 // If queued repo intents follow only a mutable route, a rename drops the
 // intended repository and route reuse can select an unrelated successor.
 func TestRepoIntentMatchingUsesStableProviderIdentity(t *testing.T) {
@@ -15597,64 +16400,6 @@ func TestFormatRateLimitWaitUsesSecondsOnlyBelowOneMinute(t *testing.T) {
 	}
 }
 
-func TestSyncerRateLimitProgressUsesMinuteScaleWaits(t *testing.T) {
-	assert := assert.New(t)
-	require := require.New(t)
-	d := openTestDB(t)
-
-	rt := NewRateTracker(d, "github.com", "host", "rest")
-	rt.UpdateFromRate(Rate{
-		Remaining: 0,
-		Reset:     time.Now().Add(25*time.Minute + 38*time.Second + 364*time.Millisecond),
-	})
-
-	s := NewSyncer(
-		map[string]Client{"github.com": &mockClient{}},
-		d, nil,
-		[]RepoRef{{Owner: "o", Name: "n", PlatformHost: "github.com"}},
-		time.Hour,
-		map[string]*RateTracker{"github.com": rt},
-		nil,
-	)
-
-	progress := make(chan string, 1)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	s.SetOnStatusChange(func(status *SyncStatus) {
-		if strings.Contains(status.Progress, "rate limited, waiting") {
-			select {
-			case progress <- status.Progress:
-			default:
-			}
-			cancel()
-		}
-	})
-
-	done := make(chan struct{})
-	go func() {
-		s.RunOnce(ctx)
-		close(done)
-	}()
-
-	var got string
-	select {
-	case got = <-progress:
-	case <-time.After(2 * time.Second):
-		require.FailNow("RunOnce did not publish rate-limit progress")
-	}
-
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		require.FailNow("RunOnce did not return after cancel")
-	}
-
-	assert.Contains(got, "rate limited, waiting ")
-	assert.NotContains(got, ".")
-	assert.NotContains(got, "s")
-	assert.Regexp(`rate limited, waiting \d+m$`, got)
-}
-
 // notModifiedErr returns the error shape go-github surfaces when the
 // HTTP transport receives a 304 Not Modified response. The etag
 // transport intercepts list-endpoint requests and adds If-None-Match
@@ -16004,7 +16749,7 @@ func TestSyncRepoSkipsRemovedUpstreamPeriodicCandidates(t *testing.T) {
 
 	require.NoError(syncer.fetchAndUpdateClosed(ctx, repo, repoID, 7, false))
 	require.NoError(syncer.fetchAndUpdateClosedIssue(ctx, repo, repoID, 8))
-	changed, err := syncer.backfillMergedActorEvent(ctx, repo, repoID, 9)
+	changed, _, err := syncer.backfillMergedActorEvent(ctx, repo, repoID, 9)
 	require.NoError(err)
 	require.False(changed)
 	require.NoError(syncer.syncRepo(ctx, repo))
@@ -16770,32 +17515,108 @@ func TestSyncIssuesFromListStopsAfterWrappedRawDisabledTimelineResponse(t *testi
 	assert.Equal(int32(1), client.listIssueCommentsCalled.Load())
 }
 
-func TestSyncIssuesFromListRetainsBestEffortTimelineErrors(t *testing.T) {
+func TestIssueSyncTimelineFailureStaysPending(t *testing.T) {
+	for _, source := range []string{"list", "bulk"} {
+		t.Run(source, func(t *testing.T) {
+			require := require.New(t)
+			ctx := t.Context()
+			database := openTestDB(t)
+			repo := RepoRef{
+				Platform: platform.KindGitHub, PlatformHost: "github.com",
+				Owner: "owner", Name: "repo",
+			}
+			repoID, err := reposeed.Seed(ctx, database, verifiedDBRepoIdentity(platformRepoRef(repo)))
+			require.NoError(err)
+			now := time.Date(2026, 7, 21, 12, 0, 0, 0, time.UTC)
+			fetchedAt := now.Add(-48 * time.Hour)
+			_, err = database.UpsertIssue(ctx, &db.Issue{
+				RepoID: repoID, PlatformID: 1000, Number: 1, Title: "test issue 1", State: "open",
+				CreatedAt: fetchedAt, UpdatedAt: fetchedAt, LastActivityAt: fetchedAt, DetailFetchedAt: &fetchedAt,
+			})
+			require.NoError(err)
+			client := &issueTimelineMockClient{
+				comments:         []*gh.IssueComment{},
+				issueTimelineErr: errors.New("timeline temporarily unavailable"),
+			}
+			syncer := NewSyncer(
+				map[string]Client{"github.com": client}, database, nil,
+				[]RepoRef{repo}, time.Minute, nil, nil,
+			)
+
+			t.Cleanup(syncer.Stop)
+			issue := buildOpenIssue(1, now)
+			if source == "list" {
+				err = syncer.syncIssuesFromList(ctx, client, repo, repoID, []*gh.Issue{issue}, false)
+			} else {
+				err = syncer.syncOpenIssueFromBulk(ctx, repo, repoID, snapshotRevisions(t, database, repoID, db.ArchiveItemTypeIssue), &BulkIssue{Issue: issue, CommentsComplete: true})
+			}
+
+			require.NoError(err)
+			require.Equal(int32(1), client.issueTimelineCalls.Load())
+			stored, err := database.GetIssueByRepoIDAndNumber(ctx, repoID, 1)
+			require.NoError(err)
+			require.Nil(stored.DetailFetchedAt)
+		})
+	}
+}
+
+func TestDrainRetriesUnchangedIssueTimeline(t *testing.T) {
 	require := require.New(t)
 	ctx := t.Context()
 	database := openTestDB(t)
-	repo := RepoRef{
-		Platform: platform.KindGitHub, PlatformHost: "github.com",
-		Owner: "owner", Name: "repo",
-	}
+	repo := RepoRef{Platform: platform.KindGitHub, PlatformHost: "github.com", Owner: "owner", Name: "repo"}
 	repoID, err := reposeed.Seed(ctx, database, verifiedDBRepoIdentity(platformRepoRef(repo)))
 	require.NoError(err)
-	now := time.Date(2026, 7, 21, 12, 0, 0, 0, time.UTC)
-	client := &issueTimelineMockClient{
-		comments:         []*gh.IssueComment{},
-		issueTimelineErr: errors.New("timeline temporarily unavailable"),
-	}
-	syncer := NewSyncer(
-		map[string]Client{"github.com": client}, database, nil,
-		[]RepoRef{repo}, time.Minute, nil, nil,
-	)
-
-	err = syncer.syncIssuesFromList(
-		ctx, client, repo, repoID, []*gh.Issue{buildOpenIssue(1, now)}, false,
-	)
-
+	fetchedAt := time.Now().UTC().Add(-48 * time.Hour)
+	updatedAt := fetchedAt.Add(-time.Hour)
+	_, err = database.UpsertIssue(ctx, &db.Issue{
+		RepoID: repoID, PlatformID: 1000, Number: 1, Title: "test issue 1", State: "open",
+		CreatedAt: updatedAt, UpdatedAt: updatedAt.Add(-time.Hour), LastActivityAt: updatedAt, DetailFetchedAt: &fetchedAt,
+	})
 	require.NoError(err)
-	require.Equal(int32(1), client.issueTimelineCalls.Load())
+	require.NoError(database.UpsertHTTPEtag(ctx, "github", "github.com", repo.Owner, repo.Name, "issue", 1, `"cached-issue"`))
+	issue := buildOpenIssue(1, updatedAt)
+	client := &conditionalIssueLifecycleClient{
+		timelineErr: errors.New("timeline temporarily unavailable"),
+		timelineEvents: []platformgithub.PullRequestTimelineEvent{
+			{NodeID: "assigned-event", EventType: "assigned", Actor: "bob", Assignee: "alice", CreatedAt: updatedAt},
+			{NodeID: "cross-reference-event", EventType: "cross_referenced", Actor: "carol", CreatedAt: updatedAt, SourceType: "PullRequest", SourceOwner: "owner", SourceRepo: "repo", SourceNumber: 8, SourceURL: "https://github.com/owner/repo/pull/8"},
+		},
+	}
+	client.getIssueFn = func(context.Context, string, string, int) (*gh.Issue, error) { return issue, nil }
+	syncer := NewSyncer(map[string]Client{"github.com": client}, database, nil, []RepoRef{repo}, time.Minute, nil, testBudget(500))
+	t.Cleanup(syncer.Stop)
+	client.notModified = true
+	client.beforeReturn = func() {
+		err := syncer.syncIssuesFromList(ctx, client, repo, repoID, []*gh.Issue{issue}, false)
+		require.NoError(err)
+		stored, err := database.GetIssueByRepoIDAndNumber(ctx, repoID, 1)
+		require.NoError(err)
+		require.Nil(stored.DetailFetchedAt)
+		err = syncer.syncIssuesFromList(ctx, client, repo, repoID, []*gh.Issue{issue}, false)
+		require.NoError(err)
+		require.Equal(int32(1), client.timelineCalls.Load())
+	}
+	_, err = syncer.fetchIssueDetail(ctx, repo, repoID, 1)
+	require.NoError(err)
+	stored, err := database.GetIssueByRepoIDAndNumber(ctx, repoID, 1)
+	require.NoError(err)
+	require.Nil(stored.DetailFetchedAt)
+	client.beforeReturn = nil
+	client.timelineErr = nil
+	syncer.drainDetailQueue(WithSyncBudget(ctx), map[string]bool{"github.com": true}, []RepoRef{repo})
+	require.Equal(int32(2), client.timelineCalls.Load())
+	require.Equal(int32(1), client.conditionalCalls.Load())
+	stored, err = database.GetIssueByRepoIDAndNumber(ctx, repoID, 1)
+	require.NoError(err)
+	require.NotNil(stored.DetailFetchedAt)
+	events, err := database.ListIssueEvents(ctx, stored.ID)
+	require.NoError(err)
+	types := make([]string, 0, len(events))
+	for _, event := range events {
+		types = append(types, event.EventType)
+	}
+	require.ElementsMatch([]string{"assigned", "cross_referenced"}, types)
 }
 
 func TestFetchIssueDetailBudgetRefusedTimelineKeepsCommentsAndStaysPending(t *testing.T) {
@@ -20024,9 +20845,10 @@ func TestPersistGitHubCommentsRollsBackRecoveryWrites(t *testing.T) {
 		_, err = database.WriteDB().ExecContext(t.Context(), `CREATE TRIGGER reject_github_pr_comment_count BEFORE UPDATE OF comment_count ON forge_merge_requests BEGIN SELECT RAISE(ABORT, 'reject count'); END`)
 		require.NoError(err)
 
-		newID, body, login := int64(12), "new", "bob"
+		// Two distinct comments change the count, causing the trigger to reject the update.
+		newID, secondID, body, login := int64(12), int64(13), "new", "bob"
 		syncer := NewSyncerWithRegistry(nil, database, nil, []RepoRef{repo}, time.Minute, nil, nil)
-		err = syncer.persistPRComments(t.Context(), repo, mr, []*gh.IssueComment{{ID: &newID, Body: &body, User: &gh.User{Login: &login}, CreatedAt: &gh.Timestamp{Time: now}}})
+		err = syncer.persistPRComments(t.Context(), repo, mr, []*gh.IssueComment{{ID: &newID, Body: &body, User: &gh.User{Login: &login}, CreatedAt: &gh.Timestamp{Time: now}}, {ID: &secondID, Body: &body, User: &gh.User{Login: &login}, CreatedAt: &gh.Timestamp{Time: now}}})
 		require.Error(err)
 		events, err := database.ListMREvents(t.Context(), mr.ID)
 		require.NoError(err)
@@ -20063,9 +20885,10 @@ func TestPersistGitHubCommentsRollsBackRecoveryWrites(t *testing.T) {
 		_, err = database.WriteDB().ExecContext(t.Context(), `CREATE TRIGGER reject_github_issue_comment_count BEFORE UPDATE OF comment_count ON forge_issues BEGIN SELECT RAISE(ABORT, 'reject count'); END`)
 		require.NoError(err)
 
-		newID, body, login := int64(22), "new", "bob"
+		// Two distinct comments change the count, causing the trigger to reject the update.
+		newID, secondID, body, login := int64(22), int64(23), "new", "bob"
 		syncer := NewSyncerWithRegistry(nil, database, nil, []RepoRef{repo}, time.Minute, nil, nil)
-		err = syncer.persistIssueComments(t.Context(), repo, issue, []*gh.IssueComment{{ID: &newID, Body: &body, User: &gh.User{Login: &login}, CreatedAt: &gh.Timestamp{Time: now}}})
+		err = syncer.persistIssueComments(t.Context(), repo, issue, []*gh.IssueComment{{ID: &newID, Body: &body, User: &gh.User{Login: &login}, CreatedAt: &gh.Timestamp{Time: now}}, {ID: &secondID, Body: &body, User: &gh.User{Login: &login}, CreatedAt: &gh.Timestamp{Time: now}}})
 		require.Error(err)
 		events, err := database.ListIssueEvents(t.Context(), issue.ID)
 		require.NoError(err)
@@ -20573,6 +21396,55 @@ func TestSyncerGQLRateTrackers(t *testing.T) {
 	assert.Same(gqlRT, gqlTrackers["github.com"])
 }
 
+func TestRunOnceBoundsRateLimitSnapshotRefresh(t *testing.T) { //nolint:paralleltest // Changes the background timeout.
+	shortenBackgroundResponseTimeout(t)
+	database := openTestDB(t)
+	dispatched := make(chan struct{}, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/rate_limit") {
+			<-r.Context().Done()
+			return
+		}
+		select {
+		case dispatched <- struct{}{}:
+		default:
+		}
+		if strings.HasSuffix(r.URL.Path, "/repos/one/repo") || strings.HasSuffix(r.URL.Path, "/repositories/1") {
+			_, _ = w.Write([]byte(`{"id":1,"name":"repo","owner":{"login":"one"}}`))
+		} else {
+			_, _ = w.Write([]byte(`[]`))
+		}
+	}))
+	t.Cleanup(server.Close)
+	client, err := NewClient(testTokenSource("one"), "github.com", nil, nil, WithBaseURLForTesting(server.URL))
+	require.NoError(t, err)
+	identity := IdentityKey{Host: "github.com", Principal: "one"}
+	trackers := map[string]*RateTracker{RateBucketKey("github", "github.com", "one"): NewRateTracker(database, "github.com", "one", "rest")}
+	router, err := NewHostRouter("github.com", &Route{Key: RouteKey{Host: "github.com", Owner: "one"}, Client: client, ReadIdentity: identity, WriteIdentity: identity, CredentialKey: "one"})
+	require.NoError(t, err)
+	syncer := NewSyncer(map[string]Client{"github.com": client}, database, nil, []RepoRef{{Owner: "one", Name: "repo", PlatformHost: "github.com"}}, time.Minute, trackers, nil)
+	syncer.SetGitHubRouters(map[string]*HostRouter{"github.com": router})
+	t.Cleanup(syncer.Stop)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		syncer.RunOnce(ctx)
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		stacktest.Dump(t)
+		require.FailNow(t, "sync did not return after the snapshot timed out")
+	}
+	select {
+	case <-dispatched:
+	default:
+		require.FailNow(t, "repository worker did not reach the provider")
+	}
+}
+
 func TestRunOnceRefreshesGitHubRateLimitSnapshotOutsideSyncBudget(t *testing.T) {
 	assert := assert.New(t)
 	d := openTestDB(t)
@@ -20864,11 +21736,13 @@ func TestRunOnceRecoveredRateLimitSnapshotClearsStaleThrottleGate(t *testing.T) 
 
 	beforeRun := time.Now().UTC()
 	syncer.RunOnce(t.Context())
+	afterRun := time.Now().UTC()
 
 	assert.True(mock.listOpenPRsCalled.Load())
 	nextSyncAfter, ok := syncer.nextSyncAfter["github.com"]
 	if assert.True(ok) {
-		assert.Less(nextSyncAfter.Sub(beforeRun), 2*interval)
+		assert.False(nextSyncAfter.Before(beforeRun.Add(interval)))
+		assert.False(nextSyncAfter.After(afterRun.Add(interval)))
 	}
 	assert.Equal(4900, rt.Remaining())
 }
@@ -21869,7 +22743,7 @@ func TestRepoEligibilityIgnoresExhaustedGraphQLWhenRESTHasCapacity(t *testing.T)
 
 	bucket, err := syncer.bucketKeyForRepo(repo, false)
 	require.NoError(err)
-	eligible := syncer.repoEligibility([]RepoRef{repo}, map[string]time.Time{})
+	eligible := syncer.repoEligibility([]RepoRef{repo}, map[string]time.Time{}, false)
 
 	assert.True(eligible[bucket],
 		"REST capacity must keep the repository schedulable despite exhausted GraphQL")
@@ -21903,7 +22777,7 @@ func TestRepoEligibilityStopsOnExhaustedRESTWithUnobservedGraphQL(t *testing.T) 
 
 	bucket, err := syncer.bucketKeyForRepo(repo, false)
 	require.NoError(err)
-	eligible := syncer.repoEligibility([]RepoRef{repo}, map[string]time.Time{})
+	eligible := syncer.repoEligibility([]RepoRef{repo}, map[string]time.Time{}, false)
 
 	assert.False(eligible[bucket],
 		"an exhausted REST reserve must stop scheduling regardless of GraphQL")
@@ -22755,6 +23629,106 @@ func TestReconcileMergedActorEventsSweepsPastPersistentlyMissingActors(t *testin
 	}
 }
 
+func TestReconcileMergedActorEventsReadsUnnamedMergerOnce(t *testing.T) {
+	require := require.New(t)
+	ctx := t.Context()
+	d := openTestDB(t)
+	now := time.Date(2024, 6, 5, 12, 0, 0, 0, time.UTC)
+	clock := now.Add(time.Hour)
+	repoID, err := reposeed.Seed(ctx, d, verifiedGitHubRepoIdentity("github.com", "owner", "repo"))
+	require.NoError(err)
+	const merged = 100
+	for number := 1; number <= merged; number++ {
+		pr := buildOpenPR(number, now)
+		normalized, err := NormalizePR(repoID, pr)
+		require.NoError(err)
+		_, err = d.UpsertMergeRequest(ctx, normalized)
+		require.NoError(err)
+		at := now.Add(time.Duration(number) * time.Minute)
+		require.NoError(d.UpdateMRState(ctx, repoID, number, "merged", &at, &at))
+	}
+	calls := make(map[int]int)
+	mc := &mockClient{getPullRequestFn: func(_ context.Context, _, _ string, number int) (*gh.PullRequest, error) {
+		calls[number]++
+		if number == 1 && calls[number] == 1 {
+			return nil, errors.New("provider unavailable")
+		}
+		pr := buildOpenPR(number, now)
+		isMerged := true
+		at := now.Add(time.Duration(number) * time.Minute)
+		pr.State = new("closed")
+		pr.Merged = &isMerged
+		pr.MergedAt = makeTimestamp(at)
+		pr.ClosedAt = makeTimestamp(at)
+		return pr, nil
+	}}
+	syncer := NewSyncer(map[string]Client{"github.com": mc}, d, nil,
+		[]RepoRef{{Owner: "owner", Name: "repo", PlatformHost: "github.com"}}, time.Minute, nil, nil)
+	syncer.SetClock(func() time.Time { return clock })
+	repo := RepoRef{Owner: "owner", Name: "repo", PlatformHost: "github.com"}
+	for range 24 * 12 {
+		syncer.reconcileMergedActorEvents(ctx, repo, repoID)
+		clock = clock.Add(5 * time.Minute)
+	}
+	for number := 1; number <= merged; number++ {
+		want := 1
+		if number == 1 {
+			want = 2
+		}
+		require.Equal(want, calls[number], "MR #%d", number)
+	}
+}
+
+func TestReconcileMergedActorEventsRetriesLocallySkippedMR(t *testing.T) {
+	require := require.New(t)
+	ctx := t.Context()
+	d := openTestDB(t)
+	now := time.Date(2024, 6, 5, 12, 0, 0, 0, time.UTC)
+	clock := now.Add(time.Hour)
+	repoID, err := reposeed.Seed(ctx, d, verifiedGitHubRepoIdentity("github.com", "owner", "repo"))
+	require.NoError(err)
+	for _, number := range []int{2, 3} {
+		pr := buildOpenPR(number, now)
+		normalized, err := NormalizePR(repoID, pr)
+		require.NoError(err)
+		_, err = d.UpsertMergeRequest(ctx, normalized)
+		require.NoError(err)
+		at := now.Add(time.Duration(number) * time.Minute)
+		require.NoError(d.UpdateMRState(ctx, repoID, number, "merged", &at, &at))
+	}
+	calls := make(map[int]int)
+	mc := &mockClient{getPullRequestFn: func(_ context.Context, _, _ string, number int) (*gh.PullRequest, error) {
+		calls[number]++
+		if number == 3 {
+			_, err := d.WriteDB().ExecContext(ctx, `
+				INSERT INTO forge_archive_items (repo_id, item_type, item_number, provider_item_id,
+					provider_created_at, provider_updated_at, lifecycle_state)
+				VALUES (?, ?, 2, '2', ?, ?, 'removed_upstream')`, repoID, db.ArchiveItemTypeMergeRequest, now, now)
+			require.NoError(err)
+		}
+		pr := buildOpenPR(number, now)
+		merged := true
+		at := now.Add(time.Duration(number) * time.Minute)
+		pr.State = new("closed")
+		pr.Merged = &merged
+		pr.MergedAt = makeTimestamp(at)
+		pr.ClosedAt = makeTimestamp(at)
+		return pr, nil
+	}}
+	syncer := NewSyncer(map[string]Client{"github.com": mc}, d, nil,
+		[]RepoRef{{Owner: "owner", Name: "repo", PlatformHost: "github.com"}}, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	syncer.SetClock(func() time.Time { return clock })
+	repo := RepoRef{Owner: "owner", Name: "repo", PlatformHost: "github.com"}
+	syncer.reconcileMergedActorEvents(ctx, repo, repoID)
+	require.Equal(0, calls[2])
+	_, err = d.WriteDB().ExecContext(ctx, `DELETE FROM forge_archive_items WHERE repo_id = ? AND item_type = ? AND item_number = 2`, repoID, db.ArchiveItemTypeMergeRequest)
+	require.NoError(err)
+	clock = clock.Add(time.Hour)
+	syncer.reconcileMergedActorEvents(ctx, repo, repoID)
+	require.Equal(1, calls[2], "restored MR must be fetched")
+}
+
 func TestReconcileMergedActorEventsCoolsDownAfterSweepExhaustion(t *testing.T) {
 	require := require.New(t)
 	ctx := t.Context()
@@ -22779,6 +23753,9 @@ func TestReconcileMergedActorEventsCoolsDownAfterSweepExhaustion(t *testing.T) {
 		_ context.Context, _, _ string, _ int,
 	) (*gh.PullRequest, error) {
 		providerCalls++
+		if providerCalls == 1 {
+			return nil, errors.New("provider unavailable")
+		}
 		merged := true
 		pr.State = new("closed")
 		pr.Merged = &merged

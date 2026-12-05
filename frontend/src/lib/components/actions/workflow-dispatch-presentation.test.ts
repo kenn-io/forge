@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { ApiProblemError, TransientTransportError } from "../../api/effect-errors.js";
 import type {
   WorkflowActionsError,
   WorkflowActionsSnapshot,
@@ -29,8 +30,7 @@ const run = {
   workflow_id: "deploy.yml",
 } as const;
 
-const rejected = {
-  _tag: "ApiProblemError",
+const rejected: WorkflowActionsError = new ApiProblemError({
   operation: "POST workflow dispatch",
   problem: {
     code: "validationError",
@@ -39,10 +39,9 @@ const rejected = {
     title: "Bad Request",
     type: "about:blank",
   },
-} as WorkflowActionsError;
+});
 
-const conflict = {
-  _tag: "ApiProblemError",
+const conflict: WorkflowActionsError = new ApiProblemError({
   operation: "POST workflow dispatch",
   problem: {
     code: "conflict",
@@ -52,13 +51,12 @@ const conflict = {
     title: "Conflict",
     type: "about:blank",
   },
-} as WorkflowActionsError;
+});
 
-const reloadFailure = {
-  _tag: "TransientTransportError",
+const reloadFailure: WorkflowActionsError = TransientTransportError.make({
   operation: "GET workflow catalog",
   cause: new Error("Catalog transport failed."),
-} as WorkflowActionsError;
+});
 
 function snapshot(dispatch?: WorkflowDispatchState): WorkflowActionsSnapshot {
   return {
@@ -66,7 +64,7 @@ function snapshot(dispatch?: WorkflowDispatchState): WorkflowActionsSnapshot {
     catalog: null,
     selectedWorkflow: null,
     runs: [],
-    runsPage: { nextCursor: null, exhausted: true, loadingMore: false },
+    runsPage: { nextCursor: null, exhausted: true, loadingMore: false, problem: null },
     jobs: {},
     jobErrors: {},
     loading: { catalog: false, runs: false, jobs: [] },

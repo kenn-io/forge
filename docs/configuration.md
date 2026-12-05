@@ -441,7 +441,29 @@ These filter defaults apply when you open Activity, and explicit filters in the
 URL take precedence. An empty `item_types` or `event_types` list selects none.
 The `commit` event filter controls default-branch commits, while PR commits
 stay part of their PR timeline. The retention limits control how much
-default-branch history Forge stores locally.
+default-branch history Forge stores locally. **Settings → Sync → Branch history
+kept** sets `default_branch_retention_days` without a restart; raising it does
+not bring back commits already removed.
+
+### Notifications
+
+Forge checks your provider for notification threads hourly by default and shows them
+in Activity. **Settings → Activity → Notifications** chooses On, Slower (every
+6 hours), or Off, and writes the `[notifications]` section. Switching from Slower
+to On restores the previous On interval, or uses one hour if none was saved:
+Custom intervals appear as On, except six hours, which appears as Slower. Switching
+Off and back On preserves them; choosing Slower sets the interval to six hours.
+
+```toml
+[notifications]
+polling_disabled = true
+sync_interval = "1h"
+```
+
+Omitting `polling_disabled` means on. With it set, Forge makes no notification
+requests of its own; notifications already saved stay in Activity, and marking
+one read or done still reaches the provider. Both keys apply after a restart.
+The older `enabled` key is ignored.
 
 ## App modes
 
@@ -528,6 +550,17 @@ local to Forge, and a saved built-in configuration enables Forge without
 recording shared consent. Forge has no setting or command to clear the shared
 choice.
 
+The shared choice can also name an embedding server and the apps allowed to
+send text there. When it lists `kenn-forge` and Forge has no embeddings
+configuration, the Forge that syncs providers embeds through that server at its
+next launch, ahead of the built-in server, and rebuilds its index when the
+model changes. Forge sends `input_type` (`document` or `query`) with each
+request, so the server must accept that field. `kenn-forge embeddings local`
+asks before replacing a listed shared server and rebuilding the index.
+If a new server uses different weights under the same model name and
+dimensions, Forge keeps the existing index; stop Forge, remove `semantic.db`
+from its data directory, and restart Forge to rebuild it.
+
 To configure an endpoint yourself, for example Ollama:
 
 ```toml
@@ -599,6 +632,10 @@ Without `--process-per-session`, `agy acp` does not advertise HTTP MCP support
 during ACP initialization, so Forge drops its companion MCP server and its
 tools stay unavailable in Antigravity chats.
 
+With `agy` 1.5.0 or later, a message you send while Antigravity is working
+steers the running reply, and its commands keep running. Earlier versions
+queue the message until the reply ends.
+
 For command approvals, choose between sandboxed `Auto` mode and unrestricted
 execution:
 
@@ -654,11 +691,11 @@ question all assumptions
 """
 ```
 
-`agent` references a workspace agent key, and labels must be unique regardless
-of case. Prompts can contain printable text and line breaks up to 64 KiB,
-matching the rules for a terminal agent's first message. If a quick action's
-agent is missing or unavailable, the action stays visible but disabled until
-you fix the agent.
+`agent` references a workspace agent key, and each label and agent pair must be
+unique regardless of case. Prompts can contain printable text and line breaks up
+to 64 KiB, matching the rules for a terminal agent's first message. If a quick
+action's agent is missing or unavailable, the action stays visible but disabled
+until you fix the agent.
 
 For an ACP chat agent with `protocol = "acp"`, a quick action can also pick the
 chat's model, mode, effort, or any other option the agent offers. Under
@@ -704,6 +741,7 @@ machines that are available. See
 By default, Forge tracks only workspaces you create inside Forge. To have Forge
 adopt an agent you started in an external terminal (including Herdr panes and
 T3 Code threads) once its Git worktree holds the head of an open pull request,
+turn on **Settings → Workspaces → Adopt agents started outside Forge**, or
 enable `adopt_external_agents`:
 
 ```toml
@@ -750,12 +788,63 @@ Sessions started by older versions that used the default tmux server keep
 running there after an upgrade, though Forge no longer sees them. Reattach or
 clean them up with plain `tmux ls` and `tmux kill-session`.
 
+### Rex workspaces
+
+On a host with a running [Rex](https://www.superlogical.com/rex/docs) 1.0.1 or
+later server, new workspaces can run their terminals in Rex. Each workspace gets
+one Rex session, named after its repository and pull request, issue, or branch.
+The workspace shell, each shell tab, and each terminal agent is a named window
+in that session, so the Rex apps show the same tabs as Forge.
+
+Choose **Settings → Workspaces → Terminal multiplexer → Rex**, or run:
+
+```sh
+kenn-forge terminal use rex
+```
+
+Forge finds your account's Rex server and switches only when that server can
+run workspaces. If it cannot, Forge says what to fix, such as starting the
+server with `rex server start`. `kenn-forge terminal status` reports the same
+check. Add `--json` to either command for scripts and agents.
+
+The switch applies to new workspaces without a restart. A workspace keeps the
+multiplexer it was created with. A remote workspace uses the setting on the
+machine that runs it. **Settings → Workspaces → Workspace machines** marks each
+machine that uses Rex, and flags one whose Rex server is down.
+
+To use a Rex server other than your account's own, enter its socket under
+**Rex socket**, pass `--rex-endpoint`, or set it in `config.toml`:
+
+```toml
+[terminal]
+backend = "rex"
+rex_endpoint = "/run/user/1000/rex/server.sock"
+```
+
+The Rex server must run on the same machine as the workspace.
+
+Browser tabs and Rex apps share each terminal. Shells and terminal agents keep
+running in Rex while Forge restarts, and their tabs reconnect afterwards. If
+the connection to Rex drops, Forge reconnects and leaves the program running.
+Rex accepts UTF-8 input. Programs using legacy byte-encoded mouse coordinates
+can misread clicks in larger terminals.
+
+Deleting a workspace closes its whole Rex session, including windows added in
+a Rex app. If Forge cannot reach or identify the session, deletion keeps the
+workspace so you can retry. Force deletion removes the workspace and leaves any
+remaining session for you to close in Rex.
+
+Run `kenn-forge terminal use tmux` to return new workspaces to tmux. Keep Rex
+running for workspaces that already use it. Restarting Rex can end their
+programs.
+
 ### Stopping idle workspaces
 
 Without tmux, such as on Windows, each workspace's agents and shells keep
-running until you delete the workspace, holding their consoles. To stop them in
-workspaces nobody has looked at for a set number of hours, configure an idle
-timeout:
+running until you delete the workspace, holding their consoles. Sessions that
+run in tmux or Rex are never stopped this way. To stop them in
+workspaces nobody has looked at for a set number of hours, choose **Settings →
+Workspaces → Stop idle sessions after**, or configure an idle timeout:
 
 ```toml
 [workspaces]
@@ -841,7 +930,8 @@ port = 8091
 base_path = "/"
 ```
 
-- `sync_interval` sets how often Forge refreshes providers.
+- `sync_interval` sets how often Forge refreshes providers. **Settings → Sync
+  → Sync every** writes it; restart Forge to apply it.
 - After a restart, accounts with rate tracking resume their schedule from their
   oldest healthy live repository's successful sync plus `sync_interval`, while
   overdue accounts and failed or never-synced repositories refresh at startup.

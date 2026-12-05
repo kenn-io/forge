@@ -1,9 +1,11 @@
-import { Context, Data, Effect, Layer, Option, Ref } from "effect";
+import { Context, Data, Deferred, Effect, Equal, Layer, Option, Ref, Schedule, Stream } from "effect";
 import type {
   AddRepoInputBody,
   Agent,
   BulkAddRepoRequest,
   FleetSettingsResponse,
+  GithubTeam as GeneratedGithubTeam,
+  GithubTeamRepo as GeneratedGithubTeamRepo,
   ProbeACPOptionsResult,
   RepoPreset as GeneratedRepoPreset,
   RepoPresetRepository as GeneratedRepoPresetRepository,
@@ -12,9 +14,10 @@ import type {
   SettingsResponse,
   TestACPAgentResult,
   UpdateFleetSettingsInputBody,
-  UpdateSettingsRequest as GeneratedUpdateSettingsRequest,
 } from "../api/generated/models/index.js";
+import type { updateSettings } from "../api/generated/settings/settings.js";
 import { GeneratedApi } from "../api/generated-api.js";
+import { ProblemCodes } from "../api/problems.js";
 import type { ApiProblemError, TransientTransportError } from "../api/effect-errors.js";
 import {
   canonicalProvider,
@@ -27,7 +30,7 @@ import { retryIdempotentRead } from "../api/retry-policy.js";
 import { StartupWorkflow } from "../app/startup-workflow.js";
 import { CommandQueueClosed, makeOrderedCommandQueue } from "../effect/ordered-command-queue.js";
 
-export type UpdateSettingsRequest = GeneratedUpdateSettingsRequest;
+export type UpdateSettingsRequest = Parameters<typeof updateSettings>[0];
 export type SettingsSnapshot = SettingsResponse;
 export type FleetSettingsUpdate = UpdateFleetSettingsInputBody;
 export type FleetSettingsSnapshot = FleetSettingsResponse;
@@ -36,10 +39,13 @@ export type RepoInput = BulkAddRepoRequest;
 export type RepoPromotionInput = RepoInput & Required<Pick<RepoInput, "owner" | "name">>;
 export type RepoPreviewResponse = GeneratedRepoPreviewResponse;
 export type RepoPreviewRow = GeneratedRepoPreviewRow;
+export type GitHubTeam = GeneratedGithubTeam;
+export type GitHubTeamRepository = GeneratedGithubTeamRepo;
 export type RepoPreset = GeneratedRepoPreset;
 export type RepoPresetRepository = GeneratedRepoPresetRepository;
 type SettingsCommand =
   | { readonly _tag: "AwaitWrites" }
+  | { readonly _tag: "Restart"; readonly cancelled: Deferred.Deferred<void> }
   | { readonly _tag: "Partial"; readonly request: () => UpdateSettingsRequest }
   | { readonly _tag: "Fleet"; readonly request: FleetSettingsUpdate }
   | { readonly _tag: "CreateRepoPreset"; readonly preset: RepoPreset }
@@ -111,7 +117,12 @@ export class SettingsMutationStateUncertainError extends Data.TaggedError("Setti
   readonly reconciliationFailure: SettingsTransportError;
 }> {}
 
+export class SettingsRestartTimeout extends Data.TaggedError("SettingsRestartTimeout")<{}> {}
+export class SettingsRestartSignInRequired extends Data.TaggedError("SettingsRestartSignInRequired")<{}> {}
+
 export type SettingsError =
+  | SettingsRestartTimeout
+  | SettingsRestartSignInRequired
   | SettingsTransportError
   | CommandQueueClosed
   | RepoPromotionRollbackError
@@ -128,6 +139,7 @@ export class SettingsWorkflow extends Context.Service<
   SettingsWorkflow,
   {
     readonly readLocal: Effect.Effect<SettingsSnapshot, SettingsError>;
+    readonly restart: Effect.Effect<SettingsSnapshot, SettingsError>;
     readonly testACP: (
       command: string[],
       disableForgeTools: boolean,
@@ -178,6 +190,15 @@ export class SettingsWorkflow extends Context.Service<
       pattern: string,
       options: RepoRequestOptions,
     ) => Effect.Effect<RepoPreviewResponse, SettingsReadError>;
+    readonly listGitHubTeams: (
+      platformHost: string,
+      org: string,
+    ) => Effect.Effect<readonly GitHubTeam[], SettingsReadError>;
+    readonly listGitHubTeamRepositories: (
+      platformHost: string,
+      org: string,
+      slug: string,
+    ) => Effect.Effect<readonly GitHubTeamRepository[], SettingsReadError>;
     readonly bulkAddRepos: (repos: readonly RepoInput[]) => Effect.Effect<SettingsSnapshot, SettingsError>;
     readonly promoteRepo: (
       repo: RepoPromotionInput,
@@ -227,7 +248,7 @@ function containsRepoInput(settings: SettingsSnapshot, input: RepoInput): boolea
 }
 
 function sameValue(left: unknown, right: unknown): boolean {
-  return JSON.stringify(left) === JSON.stringify(right);
+  return Equal.equals(JSON.parse(JSON.stringify({ value: left })), JSON.parse(JSON.stringify({ value: right })));
 }
 
 function normalizedAgents(agents: Agent[]): Agent[] {
@@ -247,11 +268,19 @@ function settingsMatchRequest(settings: SettingsSnapshot, request: UpdateSetting
     (request.acp === undefined ||
       Object.entries(request.acp).every(([key, value]) => settings.acp[key as keyof typeof settings.acp] === value)) &&
     (request.airplane_mode === undefined || settings.airplane_mode === request.airplane_mode) &&
-    (request.activity === undefined || sameValue(settings.activity, request.activity)) &&
+    (request.activity === undefined ||
+      sameValue(
+        { ...settings.activity, default_branch_retention_days: 0 },
+        { ...request.activity, default_branch_retention_days: 0 },
+      )) &&
     (request.agents === undefined || sameValue(normalizedAgents(settings.agents), normalizedAgents(request.agents))) &&
     (request.detail === undefined || sameValue(settings.detail, request.detail)) &&
     (request.issues === undefined || sameValue(settings.issues, request.issues)) &&
     (request.kata_projects === undefined || sameValue(settings.kata_projects, request.kata_projects)) &&
+    (request.notifications === undefined ||
+      Object.entries(request.notifications).every(
+        ([key, value]) => settings.notifications[key as keyof typeof settings.notifications] === value,
+      )) &&
     (request.modes === undefined || sameValue(settings.modes, request.modes)) &&
     (request.pull_requests === undefined || sameValue(settings.pull_requests, request.pull_requests)) &&
     (request.quick_actions === undefined || sameValue(settings.quick_actions, request.quick_actions)) &&
@@ -260,8 +289,10 @@ function settingsMatchRequest(settings: SettingsSnapshot, request: UpdateSetting
         ([key, value]) => settings.roborev[key as keyof typeof settings.roborev] === value,
       )) &&
     (request.sync === undefined ||
-      Object.entries(request.sync).every(
-        ([key, value]) => settings.sync[key as keyof typeof settings.sync] === value,
+      Object.entries(request.sync).every(([key, value]) =>
+        key === "branch_retention_days"
+          ? settings.activity.default_branch_retention_days === value
+          : settings.sync[key as keyof typeof settings.sync] === value,
       )) &&
     (request.terminal === undefined || sameValue(settings.terminal, request.terminal)) &&
     (request.workspaces === undefined ||
@@ -436,6 +467,20 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
       }
       return yield* Effect.gen(function* () {
         switch (command._tag) {
+          case "Restart": {
+            if (yield* Deferred.isDone(command.cancelled)) return { _tag: "WritesFinished" } as const;
+            yield* api
+              .execute("POST /settings/restart", (signal) => api.client.SettingsService.restartServer({ signal }))
+              .pipe(
+                // A reply that never arrives must not hold the queue; the
+                // reconnect checks decide whether the restart happened.
+                Effect.timeoutOption("10 seconds"),
+                Effect.asVoid,
+                Effect.catchTag("TransientTransportError", () => Effect.void),
+                Effect.raceFirst(Deferred.await(command.cancelled)),
+              );
+            return { _tag: "WritesFinished" } as const;
+          }
           case "Partial": {
             const request = yield* Effect.sync(command.request);
             const settings = yield* runRecoverableSettingsMutation(
@@ -721,7 +766,46 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
               : Effect.die(new Error(`Settings command ${command._tag} returned ${result._tag}`)),
           ),
         );
+    const restart = Effect.gen(function* () {
+      const cancelled = yield* Deferred.make<void>();
+      return yield* queue.submit({ _tag: "Restart", cancelled }).pipe(
+        Effect.onInterrupt(() => Deferred.succeed(cancelled, undefined)),
+        Effect.andThen(
+          Stream.fromEffectSchedule(
+            readLocal.pipe(
+              Effect.map(Option.some),
+              Effect.catch((failure) =>
+                // Waiting longer cannot restore an expired browser session.
+                failure._tag === "ApiProblemError" && failure.problem.code === ProblemCodes.unauthorized
+                  ? Effect.fail(new SettingsRestartSignInRequired())
+                  : Effect.succeed(Option.none<SettingsSnapshot>()),
+              ),
+            ),
+            Schedule.spaced("750 millis"),
+          ).pipe(
+            Stream.filter(Option.isSome),
+            Stream.map((snapshot) => snapshot.value),
+            Stream.filter(
+              (snapshot) =>
+                !snapshot.mcp.restart_required &&
+                !snapshot.fleet.restart_required &&
+                !snapshot.sync.restart_required &&
+                !snapshot.notifications.restart_required,
+            ),
+            Stream.runHead,
+          ),
+        ),
+        // One deadline covers the request and the reconnect checks.
+        Effect.timeoutOption("4 minutes"),
+        Effect.flatMap((result) =>
+          Option.isNone(result) || Option.isNone(result.value)
+            ? Effect.fail(new SettingsRestartTimeout())
+            : Effect.succeed(result.value.value),
+        ),
+      );
+    });
     return {
+      restart,
       // Order after accepted saves, but let page teardown cancel the network read.
       readLocal: queue.submit({ _tag: "AwaitWrites" }).pipe(Effect.andThen(readLocal)),
       testACP: (command, disableForgeTools, env) =>
@@ -772,6 +856,18 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
         api.execute("POST /repos/preview", (signal) =>
           api.client.RepositoriesService.previewRepos({ ...options, owner, pattern }, { signal }),
         ),
+      listGitHubTeams: (platformHost, org) =>
+        api.execute("GET /repos/github-teams", (signal) =>
+          api.client.RepositoriesService.listGithubTeams({ platform_host: platformHost, org }, { signal }),
+        ),
+      listGitHubTeamRepositories: (platformHost, org, slug) =>
+        api.execute("GET /repos/github-teams/{slug}/repositories", (signal) =>
+          api.client.RepositoriesService.listGithubTeamRepositories(
+            { slug },
+            { platform_host: platformHost, org },
+            { signal },
+          ),
+        ),
       bulkAddRepos: (repos) => submitSettings({ _tag: "BulkAddRepos", repos }),
       promoteRepo: (repo, worktreeBasePath, exactRepoAlreadyAdded) =>
         submitSettings({ _tag: "PromoteRepo", repo, worktreeBasePath, exactRepoAlreadyAdded }),
@@ -781,6 +877,10 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
 
 export function settingsErrorMessage(failure: SettingsError): string {
   switch (failure._tag) {
+    case "SettingsRestartTimeout":
+      return "Couldn't confirm Forge restarted. Check its log or try again.";
+    case "SettingsRestartSignInRequired":
+      return "Sign in again through the Fleet switcher to check the saved settings.";
     case "ApiProblemError":
       return failure.problem.detail ?? failure.problem.title ?? "Failed to save settings";
     case "CommandQueueClosed":

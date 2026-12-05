@@ -325,11 +325,11 @@ describe("WorkspaceCreateSplitButton quick actions", () => {
     await fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("menuitem")).toBeNull());
 
+    // With only this Forge's agents to go on, another machine checks its own,
+    // including refusing T3 Code, so its quick actions stay offered there.
     await fireEvent.click(screen.getByRole("button", { name: "Quick actions" }));
     const chat = screen.getByRole("menuitem", { name: /Chat/ }) as HTMLButtonElement;
-    expect(chat.disabled).toBe(remoteHost);
-    expect(chat.textContent).toContain(remoteHost ? "T3 Code is not available on other machines" : "T3 Code");
-    // Another machine checks its own agents, so an agent this Forge lacks stays offered there.
+    expect(chat.disabled).toBe(false);
     expect((screen.getByRole("menuitem", { name: /Ghost/ }) as HTMLButtonElement).disabled).toBe(!remoteHost);
   });
 

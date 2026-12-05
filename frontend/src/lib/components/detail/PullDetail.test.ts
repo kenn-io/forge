@@ -4816,9 +4816,10 @@ describe("PullDetail inline workspace handoff", () => {
     ]);
 
     await fireEvent.click(await screen.findByRole("button", { name: "Quick actions" }));
+    // The other machine's own agents decide, and they have no T3 Code.
     const chat = screen.getByRole("menuitem", { name: /Chat/ }) as HTMLButtonElement;
     expect(chat.disabled).toBe(true);
-    expect(chat.textContent).toContain("T3 Code is not available on other machines");
+    expect(chat.textContent).toContain('Agent "t3code" is not configured');
     // An agent only the other machine has stays offered there.
     expect((screen.getByRole("menuitem", { name: /Review/ }) as HTMLButtonElement).disabled).toBe(false);
     await fireEvent.click(chat);

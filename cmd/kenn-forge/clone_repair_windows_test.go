@@ -20,7 +20,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func TestDaemonLifecycleLeavesMovedInCloneWindowsE2E(t *testing.T) {
+func TestDaemonStartDefersCloneRepairUntilPublicationWindowsE2E(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "with spaces")
 	require.NoError(t, os.Mkdir(root, 0o700))
 	gatePath := filepath.Join(root, "publish-gate")
@@ -127,8 +127,7 @@ func TestDaemonLifecycleLeavesMovedInCloneWindowsE2E(t *testing.T) {
 	}, 15*time.Second, 50*time.Millisecond)
 	require.Equal(t, pid, published.PID)
 	require.Equal(t, "v-clone-repair", published.Version)
-	// Kit skips deep repair once the runtime directory and record pass.
-	require.Equal(t, before, cloneFileDACL(t, cloneFile))
+	require.NotEqual(t, before, cloneFileDACL(t, cloneFile))
 	fresh := filepath.Join(source, "fresh")
 	require.NoError(t, os.WriteFile(fresh, nil, 0o600))
 	cloneFile = filepath.Join(cloneDir, "fresh")

@@ -553,10 +553,9 @@ choice.
 The shared choice can also name an embedding server and the apps allowed to
 send text there. When it lists `kenn-forge` and Forge has no embeddings
 configuration, the Forge that syncs providers embeds through that server at its
-next launch, ahead of the built-in server, and rebuilds its index whenever the
-server or its model changes. Forge sends `input_type` (`document` or `query`) with each
-request, so the server must accept that field. If Forge can't read the server
-choice, it leaves search by meaning off and keeps its index.
+next launch, ahead of the built-in server, and rebuilds its index when the
+model changes. Forge sends `input_type` (`document` or `query`) with each
+request, so the server must accept that field.
 
 To configure an endpoint yourself, for example Ollama:
 

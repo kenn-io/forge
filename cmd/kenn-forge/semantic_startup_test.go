@@ -75,15 +75,22 @@ func TestSemanticStartup(t *testing.T) {
 		assert.Equal(t, "org-model", named.LastModel())
 		assert.Equal(t, "document", named.LastInputType())
 
-		// Another server under the same model name may serve other vectors.
-		next := embedfake.New(t, "cache")
-		recipe = next.Embedder("org-model")
+		named.ResetInputs()
+		recipe = named.Embedder("new-model")
 		require.NoError(t, embedlocal.RecordServer(embedlocal.Server{URL: recipe.BaseURL, Model: recipe.Model, Dimensions: recipe.Dims, Apps: []string{"kenn-forge"}}))
+		indexer, err = openSemanticSearch(t.Context(), &config.Config{DataDir: dataDir, SyncInterval: "1h"}, database, localEmbeddingDeps{})
+		require.NoError(t, err)
+		require.NoError(t, indexer.Refresh(t.Context()))
+		assert.Contains(t, named.Inputs(), "Cache is slow")
+		assert.Equal(t, "new-model", named.LastModel())
+		require.NoError(t, indexer.Close())
+
+		named.ResetInputs()
 		indexer, err = openSemanticSearch(t.Context(), &config.Config{DataDir: dataDir, SyncInterval: "1h"}, database, localEmbeddingDeps{})
 		require.NoError(t, err)
 		defer func() { assert.NoError(t, indexer.Close()) }()
 		require.NoError(t, indexer.Refresh(t.Context()))
-		assert.Contains(t, next.Inputs(), "Cache is slow")
+		assert.Empty(t, named.Inputs())
 	})
 	t.Run("unreadable named server", func(t *testing.T) {
 		home := t.TempDir()

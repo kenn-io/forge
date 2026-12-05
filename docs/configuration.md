@@ -603,6 +603,37 @@ mode without Forge first asking Codex which mode its settings allow.
 You can also edit agents, including their environment, under
 **Settings → Workspace agents**.
 
+### T3 Code
+
+The built-in **T3 Code** agent starts a thread in T3 Code, the local
+coding-agent app, inside the workspace's existing worktree, and shows T3 Code's
+chat in the workspace tab. It needs T3 Code running on the same host as Forge,
+and appears in a workspace's launch menu only while it is. Forge uses
+the host's default T3 Code install, picks the model and runtime mode T3 Code
+would for a new thread, and files the thread under T3 Code's project for the
+repository.
+
+Stopping the session or deleting the workspace stops the thread's agent and
+settles the thread. A queued follow-up keeps the thread from settling; it stays
+held in T3 Code for you to resume or remove. Forge never deletes a T3 Code
+thread, so its history stays in T3 Code. While T3 Code is not running, Stop
+and deletion refuse; start T3 Code and try again. When T3 Code runs but does
+not report the thread (for example, one you deleted in T3 Code), the deletion
+fails and Forge offers to force it.
+
+A custom agent can use T3 Code with `protocol = "t3code"`. Such an agent runs
+T3 Code's own command and environment, so Forge rejects `command`, `env`, and
+`disable_forge_tools` on it:
+
+```toml
+[[agents]]
+key = "t3-review"
+label = "T3 Code review"
+protocol = "t3code"
+```
+
+T3 Code is not offered for workspaces on another fleet host.
+
 ### Antigravity (ACP)
 
 To run Google Antigravity (`agy`) as an ACP chat agent with Forge's companion

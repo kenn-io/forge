@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/forge/internal/providerplane"
 	"go.kenn.io/forge/internal/ptyowner"
 	"go.kenn.io/forge/internal/server/httpapi"
+	"go.kenn.io/forge/internal/t3code"
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/internal/workspace"
 	"go.kenn.io/forge/internal/workspace/localruntime"
@@ -3134,8 +3135,16 @@ func (s *Handler) stopWorkspaceRuntimeSession(
 	}
 	if t3Row != nil {
 		if err := s.stopT3CodeThread(ctx, t3Row.T3CodeThreadID); err != nil {
+			if errors.Is(err, t3code.ErrServerUnavailable) || errors.Is(err, t3code.ErrStillStopping) ||
+				errors.Is(err, errT3CodeThreadNotFound) {
+				return nil, httpapi.ServiceUnavailable(err.Error())
+			}
 			return nil, httpapi.Internal("stop T3 Code thread: " + err.Error())
 		}
+		// The thread has stopped, so its session ends even if the request is
+		// canceled now; the runtime manager never ran it.
+		s.endT3CodeSession(ctx, summary.ID, input.SessionKey)
+		return nil, nil
 	}
 	if err := s.runtime.Stop(
 		ctx, summary.ID, input.SessionKey,
@@ -3471,6 +3480,10 @@ func (s *Handler) DeleteWorkspace(
 		}
 		if errors.Is(err, workspace.ErrWorkspaceNotFound) {
 			return nil, httpapi.NotFound(httpapi.CodeWorkspaceNotFound, err.Error(), nil)
+		}
+		if errors.Is(err, t3code.ErrServerUnavailable) || errors.Is(err, t3code.ErrStillStopping) ||
+			errors.Is(err, errT3CodeThreadNotFound) {
+			return nil, httpapi.ServiceUnavailable(err.Error())
 		}
 		return nil, httpapi.Internal("delete workspace: " + err.Error())
 	}

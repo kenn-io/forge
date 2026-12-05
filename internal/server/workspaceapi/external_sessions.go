@@ -252,6 +252,9 @@ func (s *Handler) recordExternalAgentHook(ctx context.Context, agent string, inp
 			if s.agentActivity != nil {
 				if ws, wsErr := s.db.GetWorkspace(ctx, owned.WorkspaceID); wsErr == nil && ws != nil {
 					hook.CWD = ws.WorktreePath
+					// The row keeps the conversation after its activity
+					// report ends, so it stays held against resume.
+					s.recordAgentConversation(ctx, agent, hook, owned.SessionKey)
 					if err := s.agentActivity.HandleEvent(ctx, agent, &hook, owned.SessionKey); err != nil {
 						slog.Warn("record forge t3code agent activity", "session_key", owned.SessionKey, "err", err)
 						if hook.HookEventName == "SessionEnd" {
@@ -886,6 +889,13 @@ func (s *Handler) deliverToT3CodeThread(ctx context.Context, thread string, comm
 		return errT3CodeStop
 	}
 	settled, err := checkT3CodeThreadSettled(ctx, s.t3CLI(), thread)
+	// T3 Code reports a thread it has not committed yet as missing, as it
+	// does one deleted from T3 Code, so a missing thread is not ended: a
+	// prompt can read it while a launch is in flight, or after a launch
+	// whose reply was lost, before T3 Code commits it.
+	if errors.Is(err, errT3CodeThreadMissing) {
+		return t3PromptNotSentError{errors.New("T3 Code has no such thread yet, or it was deleted in T3 Code, so Forge didn't send this prompt")}
+	}
 	if err != nil {
 		if errors.Is(err, exec.ErrNotFound) {
 			return t3PromptNotSentError{errT3CLINotFound}

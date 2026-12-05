@@ -7733,6 +7733,9 @@ describe("WorkspaceTerminalView", () => {
       const layout = JSON.parse(localStorage.getItem(storageKey)!);
       expect(layout.customSessionLabels[runningSession.key]).toBe("My agent");
       expect(layout.sessionRegions[runningSession.key]).toBe("workflow");
+      // The handoff's session alone does not tell the detail header which
+      // agents the workspace has.
+      expect(getInlineWorkspaceController("prs").launchTargets()).toBeNull();
 
       runtimeRefresh.resolve({ ...runtimeWithLaunchTargetsOnly(), sessions: [session] });
       await waitFor(() => {
@@ -7740,6 +7743,11 @@ describe("WorkspaceTerminalView", () => {
         expect(authoritativeLayout.customSessionLabels[runningSession.key]).toBeUndefined();
         expect(authoritativeLayout.sessionRegions[runningSession.key]).toBeUndefined();
       });
+      await waitFor(() =>
+        expect(getInlineWorkspaceController("prs").launchTargets()).toEqual(
+          runtimeWithLaunchTargetsOnly().launch_targets,
+        ),
+      );
     });
 
     it("runs a configured quick action from the launcher and closes it", async () => {

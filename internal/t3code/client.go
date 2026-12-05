@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -52,6 +54,9 @@ var (
 	// Code can fail after it has already started the thread, so the thread
 	// may exist.
 	ErrLaunchFailed = errors.New("T3 Code reported a launch failure")
+	// ErrStillStopping reports a force-stop T3 Code is still carrying out,
+	// so the agent may still run. Trying again later can succeed.
+	ErrStillStopping = errors.New("T3 Code is still stopping the thread's agent; try again shortly")
 	// errRPCNotSent reports an RPC whose WebSocket never opened, so T3 Code
 	// never received it.
 	errRPCNotSent = errors.New("T3 Code RPC was not sent")
@@ -118,7 +123,6 @@ type LaunchThreadRequest struct {
 	ThreadID       string
 	CommandID      string
 	WorktreePath   string
-	Branch         string
 	Title          string
 	PlatformHost   string
 	RepoOwner      string
@@ -248,8 +252,8 @@ func (c *Client) ResolveBinary() string {
 
 // EnsureSession returns an authenticated session for the host's T3 Code
 // server. A session cached for the same running server is returned without
-// network calls, so concurrent proxy requests never wait on each other's T3
-// round trips. Callers that see T3 reject the session invalidate it and call
+// network calls, so proxy requests do not wait on each other; they wait only
+// while the client lock is held to revalidate or pair. Callers that see T3 reject the session invalidate it and call
 // again with forceRePair. Pairing and revalidation run under the client lock so
 // only one pairing happens at a time.
 func (c *Client) EnsureSession(ctx context.Context, forceRePair bool) (*Session, error) {
@@ -464,7 +468,9 @@ func (c *Client) validateSession(ctx context.Context, origin, cookieHeader strin
 		return false, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+	// T3 Code answers {"authenticated":false} for a cookie it does not know.
+	// A 403 is a refusal, not a sign that pairing again would help.
+	if resp.StatusCode == http.StatusUnauthorized {
 		return false, nil
 	}
 	if resp.StatusCode != http.StatusOK {
@@ -611,6 +617,12 @@ type t3ProjectRepositoryIdentity struct {
 	Locator      *struct {
 		RemoteURL string `json:"remoteUrl,omitempty"`
 	} `json:"locator,omitempty"`
+	// Origin is the project's origin remote when it differs from the remote
+	// T3 Code keys the project by, as in a fork with an upstream remote.
+	Origin *struct {
+		CanonicalKey string `json:"canonicalKey,omitempty"`
+		RemoteURL    string `json:"remoteUrl,omitempty"`
+	} `json:"origin,omitempty"`
 }
 
 type t3Project struct {
@@ -618,15 +630,21 @@ type t3Project struct {
 	Title                 string                       `json:"title"`
 	WorkspaceRoot         string                       `json:"workspaceRoot"`
 	DeletedAt             *string                      `json:"deletedAt,omitempty"`
+	ArchivedAt            *string                      `json:"archivedAt,omitempty"`
 	RepositoryIdentity    *t3ProjectRepositoryIdentity `json:"repositoryIdentity,omitempty"`
 	DefaultModelSelection *ModelSelection              `json:"defaultModelSelection,omitempty"`
 }
 
-// LaunchThread creates a T3 Code thread bound to req.WorktreePath using
-// T3 Code's existing_worktree launch strategy so the thread works directly
-// inside Forge's managed worktree without creating a duplicate checkout.
+// t3TemporaryBranch matches the branch names T3 Code v0.1.13 makes for its
+// own worktrees (isTemporaryWorktreeBranch in packages/shared/src/git.ts).
+var t3TemporaryBranch = regexp.MustCompile(
+	`^(?:t3[-/][0-9a-f]{8}|t3code(?:[-/][0-9a-f]{8}|/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}))$`,
+)
+
 // PreparedLaunch is a launch ready to send: T3 Code's session, project,
-// model, and runtime mode are resolved.
+// model, and runtime mode are resolved. The thread uses T3 Code's
+// existing_worktree strategy, so it works in Forge's worktree instead of a
+// new checkout.
 type PreparedLaunch struct {
 	EnvironmentID string
 	ProjectID     string
@@ -667,7 +685,13 @@ func (c *Client) PrepareLaunch(ctx context.Context, req LaunchThreadRequest) (*P
 		"type":         "existing_worktree",
 		"worktreePath": worktreePath,
 	}
-	if branch := strings.TrimSpace(req.Branch); branch != "" {
+	// T3 Code records the branch and looks up its pull request by it, so it
+	// is the branch checked out now, or none when HEAD is detached. T3 Code
+	// renames a branch it takes for its own temporary one when the launch
+	// carries a prompt, so such a name is left out then.
+	branch := gitCurrentBranch(ctx, worktreePath)
+	wouldRename := strings.TrimSpace(req.InitialMessage) != "" && t3TemporaryBranch.MatchString(strings.ToLower(branch))
+	if branch != "" && !wouldRename {
 		strategy["branch"] = branch
 	}
 	commandID := req.CommandID
@@ -742,14 +766,21 @@ func (c *Client) StopThread(ctx context.Context, threadID string) error {
 }
 
 // ForceStopThread kills the thread's agent processes when its agent ignores
-// Stop, keeping the thread's history.
+// Stop, keeping the thread's history. It fails while T3 Code is still tearing
+// the agent down, because the agent may still be running.
 func (c *Client) ForceStopThread(ctx context.Context, threadID string) error {
 	session, err := c.revalidateOrPair(ctx, false)
 	if err != nil {
 		return err
 	}
-	if err := c.callWSRPC(ctx, session, "orchestration.forceStopThread", map[string]any{"threadId": threadID}, nil); err != nil {
+	var result struct {
+		Outcome string `json:"outcome"`
+	}
+	if err := c.callWSRPC(ctx, session, "orchestration.forceStopThread", map[string]any{"threadId": threadID}, &result); err != nil {
 		return fmt.Errorf("force-stop T3 Code thread: %w", err)
+	}
+	if result.Outcome == "releasing" {
+		return ErrStillStopping
 	}
 	return nil
 }
@@ -775,42 +806,157 @@ func (c *Client) dispatch(ctx context.Context, command map[string]any, action st
 	return nil
 }
 
-// newThreadDefaults returns the model and runtime mode T3 Code gives a new
-// thread in project: the project's settings, then the user's defaults, then
-// T3 Code's fallback model, so Forge's threads match threads started in
-// T3 Code.
+// t3ProjectOverride is one project's entry in T3 Code's settings. The model
+// stays raw because a stored null is an override, unlike an absent key.
+type t3ProjectOverride struct {
+	DefaultModelSelection jsontext.Value              `json:"defaultModelSelection"`
+	DefaultRuntimeMode    string                      `json:"defaultRuntimeMode"`
+	ProviderInstances     map[string]t3ProviderToggle `json:"providerInstances"`
+}
+
+type t3ProviderToggle struct {
+	Enabled *bool `json:"enabled"`
+}
+
+type t3Settings struct {
+	DefaultModelSelection    *ModelSelection              `json:"defaultModelSelection"`
+	DefaultRuntimeMode       string                       `json:"defaultRuntimeMode"`
+	ProjectSettingsFolded    bool                         `json:"projectSettingsFolded"`
+	ProjectSettingsOverrides map[string]t3ProjectOverride `json:"projectSettingsOverrides"`
+	ProviderInstances        map[string]struct {
+		Driver  string           `json:"driver"`
+		Enabled *bool            `json:"enabled"`
+		Config  t3InstanceConfig `json:"config"`
+	} `json:"providerInstances"`
+	ProviderModelPreferences map[string]struct {
+		HiddenModels []string `json:"hiddenModels"`
+	} `json:"providerModelPreferences"`
+}
+
+// t3InstanceConfig is the part of a provider instance's driver config Forge
+// reads. T3 Code stores the config as any JSON value and ignores fields of
+// the wrong type, so this does too instead of failing the whole settings
+// read.
+type t3InstanceConfig struct {
+	Enabled      *bool
+	CustomModels []jsontext.Value
+}
+
+func (c *t3InstanceConfig) UnmarshalJSON(data []byte) error {
+	// A config that is not an object has none of these fields.
+	var fields map[string]jsontext.Value
+	_ = json.Unmarshal(data, &fields)
+	// A null "enabled" leaves the setting unspecified, as in T3 Code.
+	if raw, ok := fields["enabled"]; ok {
+		var enabled *bool
+		if json.Unmarshal(raw, &enabled) == nil {
+			c.Enabled = enabled
+		}
+	}
+	if raw, ok := fields["customModels"]; ok {
+		_ = json.Unmarshal(raw, &c.CustomModels)
+	}
+	return nil
+}
+
+// t3DefaultDisabledDrivers and t3DefaultEnabledInstances are T3 Code
+// v0.1.13's defaults for provider instances the user has not configured
+// (packages/contracts/src/settings.ts).
+var (
+	t3DefaultDisabledDrivers  = []string{"cursor", "grok", "fx", "kiro", "muse", "pi", "opencode", "antigravity"}
+	t3DefaultEnabledInstances = []string{"codex", "claudeAgent"}
+)
+
+// providerEnabled reports whether projectID may use a provider instance, as
+// T3 Code's resolveProjectProviderInstanceEnabled does: the project's
+// setting, then the machine's configuration of the instance, then T3 Code's
+// default for an instance nobody configured.
+func (s *t3Settings) providerEnabled(projectID, instanceID string) bool {
+	if enabled := s.ProjectSettingsOverrides[projectID].ProviderInstances[instanceID].Enabled; enabled != nil {
+		return *enabled
+	}
+	instance, ok := s.ProviderInstances[instanceID]
+	if !ok {
+		return slices.Contains(t3DefaultEnabledInstances, instanceID)
+	}
+	switch {
+	case instance.Enabled != nil && !*instance.Enabled, instance.Config.Enabled != nil && !*instance.Config.Enabled:
+		return false
+	case instance.Enabled != nil || instance.Config.Enabled != nil:
+		return true
+	}
+	return !slices.Contains(t3DefaultDisabledDrivers, instance.Driver)
+}
+
+// modelHidden reports whether the user hid model in T3 Code's model picker.
+// Custom models stay visible.
+func (s *t3Settings) modelHidden(selection *ModelSelection) bool {
+	if !slices.Contains(s.ProviderModelPreferences[selection.InstanceID].HiddenModels, selection.Model) {
+		return false
+	}
+	for _, raw := range s.ProviderInstances[selection.InstanceID].Config.CustomModels {
+		var slug string
+		if json.Unmarshal(raw, &slug) != nil {
+			var entry struct {
+				Slug string `json:"slug"`
+			}
+			_ = json.Unmarshal(raw, &entry)
+			slug = entry.Slug
+		}
+		if strings.TrimSpace(slug) == selection.Model {
+			return false
+		}
+	}
+	return true
+}
+
+// projectDefaultModel returns the model T3 Code's resolveProjectSettings gives
+// project: a stored project override, including a stored null, wins, then
+// the project's legacy model until T3 Code folds it into the overrides, then
+// the user's default. An override for a disabled provider or a hidden model
+// is skipped.
+func (s *t3Settings) projectDefaultModel(project *t3Project) *ModelSelection {
+	override, hasOverride := s.ProjectSettingsOverrides[project.ID].DefaultModelSelection, false
+	var selection *ModelSelection
+	if len(override) > 0 {
+		hasOverride = json.Unmarshal(override, &selection) == nil
+	}
+	if !hasOverride && !s.ProjectSettingsFolded && project.DefaultModelSelection != nil {
+		selection, hasOverride = project.DefaultModelSelection, true
+	}
+	if hasOverride && (selection == nil || (s.providerEnabled(project.ID, selection.InstanceID) && !s.modelHidden(selection))) {
+		return selection
+	}
+	// T3 Code would offer a user default on a disabled provider and then
+	// refuse to run it; Forge passes it over for one that can run.
+	if d := s.DefaultModelSelection; d != nil && s.providerEnabled(project.ID, d.InstanceID) {
+		return d
+	}
+	return nil
+}
+
+// newThreadDefaults returns the model and runtime mode T3 Code's composer
+// gives a new thread in project: the project's default model, else the first
+// provider the project may use. T3 Code's fallback model applies only when
+// the default's usage limit runs out, which Forge does not track.
 func (c *Client) newThreadDefaults(ctx context.Context, session *Session, project *t3Project) (*ModelSelection, string, error) {
-	type defaults struct {
-		DefaultModelSelection *ModelSelection `json:"defaultModelSelection"`
-		DefaultRuntimeMode    string          `json:"defaultRuntimeMode"`
-	}
-	var settings struct {
-		defaults
-		FallbackModelSelection   *ModelSelection     `json:"fallbackModelSelection"`
-		ProjectSettingsOverrides map[string]defaults `json:"projectSettingsOverrides"`
-	}
+	var settings t3Settings
 	if err := c.callWSRPC(ctx, session, "server.getSettings", map[string]any{}, &settings); err != nil {
 		return nil, "", fmt.Errorf("read T3 Code settings: %w", err)
 	}
-	override := settings.ProjectSettingsOverrides[project.ID]
-	runtimeMode := strings.TrimSpace(override.DefaultRuntimeMode)
+	runtimeMode := strings.TrimSpace(settings.ProjectSettingsOverrides[project.ID].DefaultRuntimeMode)
 	if runtimeMode == "" {
 		runtimeMode = strings.TrimSpace(settings.DefaultRuntimeMode)
 	}
 	if runtimeMode == "" {
 		return nil, "", errors.New("T3 Code settings have no default runtime mode")
 	}
-	for _, candidate := range []*ModelSelection{
-		override.DefaultModelSelection,
-		settings.DefaultModelSelection,
-		settings.FallbackModelSelection,
-		project.DefaultModelSelection,
-	} {
-		if candidate != nil && strings.TrimSpace(candidate.InstanceID) != "" && strings.TrimSpace(candidate.Model) != "" {
-			return candidate, runtimeMode, nil
-		}
+	if model := settings.projectDefaultModel(project); model != nil && strings.TrimSpace(model.InstanceID) != "" && strings.TrimSpace(model.Model) != "" {
+		return model, runtimeMode, nil
 	}
-	model, err := c.defaultModelSelection(ctx, session)
+	model, err := c.defaultModelSelection(ctx, session, func(instanceID string) bool {
+		return settings.providerEnabled(project.ID, instanceID)
+	})
 	if err != nil {
 		return nil, "", err
 	}
@@ -858,48 +1004,28 @@ func (c *Client) resolveOrCreateProject(
 		return nil, err
 	}
 	targetReal := canonicalPath(req.WorktreePath)
-	live := make([]*t3Project, 0, len(projects))
+	// T3 Code prefers an active project to an archived one, so archived
+	// projects are tried only when no active project fits.
+	var active, archived []*t3Project
 	for i := range projects {
-		if projects[i].DeletedAt == nil {
-			live = append(live, &projects[i])
+		switch proj := &projects[i]; {
+		case proj.DeletedAt != nil:
+		case proj.ArchivedAt == nil:
+			active = append(active, proj)
+		default:
+			archived = append(archived, proj)
 		}
 	}
-	// 1. A project rooted at this worktree.
-	for _, proj := range live {
-		if root := canonicalPath(proj.WorkspaceRoot); root != "" && root == targetReal {
-			return proj, nil
-		}
-	}
-	// 2. A project for the same repository on the same host, so threads for
-	// Forge worktrees appear under the user's repository project instead of
-	// one new project per worktree.
 	targetRemote := normalizeGitRemote(gitOriginURL(ctx, req.WorktreePath))
 	if targetRemote == "" && req.PlatformHost != "" && req.RepoOwner != "" && req.RepoName != "" {
 		targetRemote = strings.ToLower(req.PlatformHost + "/" + req.RepoOwner + "/" + req.RepoName)
 	}
-	if targetRemote != "" {
-		for _, proj := range live {
-			if projectMatchesRemote(ctx, proj, targetRemote) {
-				return proj, nil
-			}
+	for _, group := range [][]*t3Project{active, archived} {
+		if proj := matchProject(ctx, group, targetReal, targetRemote); proj != nil {
+			return c.unarchiveProject(ctx, session, proj)
 		}
 	}
-	// 3. The deepest project whose root contains this worktree, unless its
-	// repository identity names another repository.
-	var best *t3Project
-	for _, proj := range live {
-		if known := projectRemote(proj); targetRemote != "" && known != "" && known != targetRemote {
-			continue
-		}
-		root := canonicalPath(proj.WorkspaceRoot)
-		if root != "" && pathContains(root, targetReal) && (best == nil || len(root) > len(canonicalPath(best.WorkspaceRoot))) {
-			best = proj
-		}
-	}
-	if best != nil {
-		return best, nil
-	}
-	// 4. Register this worktree so launching never dead-ends when the
+	// Register this worktree so launching never dead-ends when the
 	// repository has never been added to T3 Code.
 	title := strings.TrimSpace(req.RepoName)
 	if title == "" {
@@ -911,43 +1037,129 @@ func (c *Client) resolveOrCreateProject(
 	return c.createProject(ctx, session, title, req.WorktreePath)
 }
 
-// projectRemote returns the host-qualified repository a project's identity
-// names, or "" when T3 Code does not know it.
-func projectRemote(proj *t3Project) string {
+// t3SSHHostAliases are the SSH hosts T3 Code v0.1.13 keys under their
+// forge's web host: GitLab's SSH over port 443 and Bitbucket Cloud's SSH
+// hosts.
+var t3SSHHostAliases = map[string]string{
+	"altssh.gitlab.com":    "gitlab.com",
+	"ssh.bitbucket.org":    "bitbucket.org",
+	"altssh.bitbucket.org": "bitbucket.org",
+}
+
+// identityMatches reports whether a project's repository identity names
+// targetRemote, and whether it names any repository at all. Forge uses
+// T3 Code's own identity: its canonical key, which has no port and resolves
+// SSH host aliases, so remotes T3 Code treats as one repository share a
+// project. The project's configured remote also matches as written.
+func identityMatches(proj *t3Project, targetRemote string) (match, known bool) {
 	id := proj.RepositoryIdentity
 	if id == nil {
-		return ""
+		return false, false
 	}
-	if key := normalizeGitRemote(id.CanonicalKey); strings.Count(key, "/") >= 2 {
-		return key
-	}
+	// Forge names a worktree's repository by its origin remote, so compare
+	// it with the project's origin. T3 Code records that separately only
+	// when it differs from the remote the project is keyed by.
+	remote, key := "", id.CanonicalKey
 	if id.Locator != nil {
-		return normalizeGitRemote(id.Locator.RemoteURL)
+		remote = id.Locator.RemoteURL
 	}
-	return ""
+	if id.Origin != nil {
+		remote, key = id.Origin.RemoteURL, id.Origin.CanonicalKey
+	}
+	// The same configured remote matches even when it is an SSH host alias
+	// that Forge, unlike T3 Code, does not resolve.
+	if remote := normalizeGitRemote(remote); remote != "" {
+		if remote == targetRemote {
+			return true, true
+		}
+		known = true
+	}
+	if key := normalizeGitRemote(key); strings.Contains(key, "/") {
+		host, path := splitRemote(targetRemote)
+		if alias, ok := t3SSHHostAliases[host]; ok {
+			host = alias
+		}
+		return host != "" && key == host+"/"+path, true
+	}
+	return false, known
 }
 
 // projectMatchesRemote compares host-qualified repository identities.
 // Owner and name alone never match, because the same owner/name can exist on
 // another host.
 func projectMatchesRemote(ctx context.Context, proj *t3Project, targetRemote string) bool {
-	if id := proj.RepositoryIdentity; id != nil {
-		if key := normalizeGitRemote(id.CanonicalKey); key != "" && key == targetRemote {
-			return true
-		}
-		if id.Locator != nil {
-			if remote := normalizeGitRemote(id.Locator.RemoteURL); remote != "" {
-				return remote == targetRemote
-			}
-		}
-		if id.CanonicalKey != "" {
-			return false
-		}
+	if match, known := identityMatches(proj, targetRemote); known {
+		return match
 	}
 	if proj.WorkspaceRoot == "" {
 		return false
 	}
 	return normalizeGitRemote(gitOriginURL(ctx, proj.WorkspaceRoot)) == targetRemote
+}
+
+// matchProject picks the project a worktree belongs to: one rooted at the
+// worktree, then one for the same repository on the same host, so threads
+// for Forge worktrees appear under the user's repository project instead of
+// one new project per worktree, then the deepest project whose root
+// contains the worktree, unless it names another repository.
+func matchProject(ctx context.Context, projects []*t3Project, targetReal, targetRemote string) *t3Project {
+	for _, proj := range projects {
+		if root := canonicalPath(proj.WorkspaceRoot); root != "" && root == targetReal {
+			return proj
+		}
+	}
+	if targetRemote != "" {
+		for _, proj := range projects {
+			if projectMatchesRemote(ctx, proj, targetRemote) {
+				return proj
+			}
+		}
+	}
+	var best *t3Project
+	for _, proj := range projects {
+		root := canonicalPath(proj.WorkspaceRoot)
+		if root == "" || !pathContains(root, targetReal) || (best != nil && len(root) <= len(canonicalPath(best.WorkspaceRoot))) {
+			continue
+		}
+		if targetRemote != "" && projectNamesOtherRepository(ctx, proj, targetRemote) {
+			continue
+		}
+		best = proj
+	}
+	return best
+}
+
+// projectNamesOtherRepository reports whether a project is known to be for
+// a repository other than targetRemote: by T3 Code's identity, or, when T3
+// Code has none yet, by the git origin of the project's folder.
+func projectNamesOtherRepository(ctx context.Context, proj *t3Project, targetRemote string) bool {
+	if match, known := identityMatches(proj, targetRemote); known {
+		return !match
+	}
+	if proj.WorkspaceRoot == "" {
+		return false
+	}
+	origin := normalizeGitRemote(gitOriginURL(ctx, proj.WorkspaceRoot))
+	return origin != "" && origin != targetRemote
+}
+
+// splitRemote splits a normalizeGitRemote result into its host, without a
+// port, and its path.
+func splitRemote(remote string) (host, path string) {
+	authority, path, ok := strings.Cut(remote, "/")
+	if !ok || path == "" {
+		return "", ""
+	}
+	if strings.HasPrefix(authority, "[") {
+		// A bracketed IPv6 host holds colons, so the port follows "]".
+		end := strings.IndexByte(authority, ']')
+		if end < 0 {
+			return "", ""
+		}
+		return authority[:end+1], path
+	}
+	host, _, _ = strings.Cut(authority, ":")
+	return host, path
 }
 
 func (c *Client) createProject(
@@ -956,13 +1168,47 @@ func (c *Client) createProject(
 	title string,
 	workspaceRoot string,
 ) (*t3Project, error) {
-	payload, err := json.Marshal(map[string]any{
+	body, err := c.mutateProject(ctx, session, map[string]any{
 		"type":          "project.create",
 		"commandId":     uuid.NewV4().String(),
 		"projectId":     uuid.NewV4().String(),
 		"title":         title,
 		"workspaceRoot": workspaceRoot,
 	})
+	if err != nil {
+		return nil, fmt.Errorf("create T3 Code project: %w", err)
+	}
+	var created t3Project
+	if err := json.Unmarshal(body, &created); err != nil {
+		return nil, fmt.Errorf("decode created T3 Code project: %w", err)
+	}
+	if strings.TrimSpace(created.ID) == "" {
+		return nil, errors.New("T3 Code did not return the created project's id")
+	}
+	return &created, nil
+}
+
+// unarchiveProject brings back an archived project a new thread goes into,
+// as T3 Code does when a folder is opened again, so the thread does not
+// land out of sight. A failure leaves the project archived but still usable.
+func (c *Client) unarchiveProject(ctx context.Context, session *Session, proj *t3Project) (*t3Project, error) {
+	if proj.ArchivedAt == nil {
+		return proj, nil
+	}
+	if _, err := c.mutateProject(ctx, session, map[string]any{
+		"type":      "project.update",
+		"commandId": uuid.NewV4().String(),
+		"projectId": proj.ID,
+		"archived":  false,
+	}); err != nil {
+		slog.Warn("unarchive T3 Code project", "project_id", proj.ID, "err", err)
+	}
+	return proj, nil
+}
+
+// mutateProject sends one project command to T3 Code and returns its reply.
+func (c *Client) mutateProject(ctx context.Context, session *Session, command map[string]any) ([]byte, error) {
+	payload, err := json.Marshal(command)
 	if err != nil {
 		return nil, err
 	}
@@ -978,7 +1224,7 @@ func (c *Client) createProject(
 	req.Header.Set("Cookie", session.CookieHeader())
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("create T3 Code project: %w", err)
+		return nil, err
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -986,63 +1232,125 @@ func (c *Client) createProject(
 		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("create T3 Code project returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return nil, fmt.Errorf("T3 Code returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
-	var created t3Project
-	if err := json.Unmarshal(body, &created); err != nil {
-		return nil, fmt.Errorf("decode created T3 Code project: %w", err)
-	}
-	if strings.TrimSpace(created.ID) == "" {
-		return nil, errors.New("T3 Code did not return the created project's id")
-	}
-	return &created, nil
+	return body, nil
 }
 
 type t3ProviderModel struct {
-	Slug      string `json:"slug"`
-	IsDefault bool   `json:"isDefault"`
+	Slug        string `json:"slug"`
+	IsDefault   bool   `json:"isDefault"`
+	IsCustom    bool   `json:"isCustom"`
+	SubProvider string `json:"subProvider"`
 }
 
-func (c *Client) defaultModelSelection(ctx context.Context, session *Session) (*ModelSelection, error) {
+// defaultModelSelection picks the model T3 Code's composer gives a project
+// with no default model (resolveProjectDefaultProviderModelSelection): the
+// first provider group, then all providers, each taking a ready provider
+// before any other usable one. enabled reports whether the project may use
+// a provider instance; the provider list's own flag also counts instances
+// another project enabled.
+func (c *Client) defaultModelSelection(ctx context.Context, session *Session, enabled func(string) bool) (*ModelSelection, error) {
+	type provider struct {
+		InstanceID   string            `json:"instanceId"`
+		Driver       string            `json:"driver"`
+		Enabled      bool              `json:"enabled"`
+		Status       string            `json:"status"`
+		Availability string            `json:"availability"`
+		Models       []t3ProviderModel `json:"models"`
+		SubProviders []struct {
+			Name              string  `json:"name"`
+			UnavailableReason *string `json:"unavailableReason"`
+		} `json:"subProviders"`
+	}
 	var cfg struct {
-		Providers []struct {
-			InstanceID string            `json:"instanceId"`
-			Enabled    bool              `json:"enabled"`
-			Status     string            `json:"status"`
-			Models     []t3ProviderModel `json:"models"`
-		} `json:"providers"`
+		Providers []provider `json:"providers"`
 	}
 	if err := c.callWSRPC(ctx, session, "server.getConfig", map[string]any{}, &cfg); err != nil {
 		return nil, fmt.Errorf("read T3 Code providers: %w", err)
 	}
-	pickModel := func(models []t3ProviderModel) string {
-		for _, m := range models {
-			if m.IsDefault && strings.TrimSpace(m.Slug) != "" {
-				return m.Slug
+	// Picker order: providers grouped by driver in the order T3 Code lists
+	// them, each driver's default instance (named after the driver) first.
+	var order []string
+	groups := map[string][]provider{}
+	for _, p := range cfg.Providers {
+		if strings.TrimSpace(p.InstanceID) == "" {
+			continue
+		}
+		p.Enabled = enabled(p.InstanceID)
+		if _, ok := groups[p.Driver]; !ok {
+			order = append(order, p.Driver)
+		}
+		if p.InstanceID == p.Driver {
+			groups[p.Driver] = append([]provider{p}, groups[p.Driver]...)
+		} else {
+			groups[p.Driver] = append(groups[p.Driver], p)
+		}
+	}
+	var entries []provider
+	for _, driver := range order {
+		entries = append(entries, groups[driver]...)
+	}
+	usable := func(p provider) bool { return p.Enabled && p.Availability != "unavailable" }
+	// isProviderInstanceHealthy: ready, or a warning that still offers a
+	// model from a sub-provider with no problem of its own.
+	healthy := func(p provider) bool {
+		if p.Status == "ready" {
+			return true
+		}
+		if p.Status != "warning" {
+			return false
+		}
+		for _, sub := range p.SubProviders {
+			if sub.UnavailableReason != nil {
+				continue
+			}
+			for _, m := range p.Models {
+				if m.SubProvider != "" && m.SubProvider == sub.Name {
+					return true
+				}
 			}
 		}
-		for _, m := range models {
-			if strings.TrimSpace(m.Slug) != "" {
-				return m.Slug
+		return false
+	}
+	// getDefaultProviderInstanceModel: the built-in default, then the first
+	// built-in model, then the first model of any kind. T3 Code falls back
+	// to a built-in model name for a provider that lists none; Forge has no
+	// copy of those names, so it skips such a provider instead.
+	pickModel := func(p provider) string {
+		for _, want := range []func(t3ProviderModel) bool{
+			func(m t3ProviderModel) bool { return m.IsDefault && !m.IsCustom },
+			func(m t3ProviderModel) bool { return !m.IsCustom },
+			func(t3ProviderModel) bool { return true },
+		} {
+			for _, m := range p.Models {
+				if want(m) && strings.TrimSpace(m.Slug) != "" {
+					return m.Slug
+				}
 			}
 		}
 		return ""
 	}
-	// Prefer an enabled, ready provider first; fall back to any enabled provider with models.
-	for _, readyOnly := range []bool{true, false} {
-		for _, p := range cfg.Providers {
-			if !p.Enabled || strings.TrimSpace(p.InstanceID) == "" {
-				continue
-			}
-			if readyOnly && p.Status != "ready" {
-				continue
-			}
-			if slug := pickModel(p.Models); slug != "" {
-				return &ModelSelection{InstanceID: p.InstanceID, Model: slug}, nil
+	choose := func(candidates []provider) *ModelSelection {
+		for _, first := range []bool{true, false} {
+			for _, p := range candidates {
+				eligible := usable(p) && (healthy(p) || (!first && p.Status != "error"))
+				if model := pickModel(p); eligible && model != "" {
+					return &ModelSelection{InstanceID: p.InstanceID, Model: model}
+				}
 			}
 		}
+		return nil
 	}
-	return nil, errors.New("T3 Code has no enabled provider with an available model")
+	if len(entries) > 0 {
+		if selection := choose(groups[entries[0].Driver]); selection != nil {
+			return selection, nil
+		}
+	}
+	if selection := choose(entries); selection != nil {
+		return selection, nil
+	}
+	return nil, errors.New("T3 Code has no enabled provider with a model to start a thread with")
 }
 
 // WebSocketURL builds ws(s)://<origin>/ws?orchestrationProtocol=2 for a loopback origin.
@@ -1170,18 +1478,46 @@ func pathContains(root, candidate string) bool {
 	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel))
 }
 
+func gitCurrentBranch(ctx context.Context, dir string) string {
+	gitCtx, cancel := context.WithTimeout(ctx, gitTimeout)
+	defer cancel()
+	out, err := procutil.CommandContext(gitCtx, "git", "-C", dir, "branch", "--show-current").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
 func gitOriginURL(ctx context.Context, dir string) string {
 	if strings.TrimSpace(dir) == "" {
 		return ""
 	}
 	gitCtx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	cmd := procutil.CommandContext(gitCtx, "git", "-C", dir, "config", "--get", "remote.origin.url")
-	out, err := cmd.Output()
+	// Git fetches from the first URL of a remote with several, and so does
+	// T3 Code; --get would return the last.
+	out, err := procutil.CommandContext(gitCtx, "git", "-C", dir, "config", "--get-all", "remote.origin.url").Output()
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(string(out))
+	configured, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+	configured = strings.TrimSpace(configured)
+	// As T3 Code does, a configured URL that names a host wins over a
+	// url.*.insteadOf rewrite, but a shorthand such as gh:owner/repo means
+	// something only once git expands it.
+	host, _ := splitRemote(normalizeGitRemote(configured))
+	namesHost := strings.Contains(configured, "@") || strings.Contains(host, ".")
+	if u, err := url.Parse(configured); err == nil && u.Scheme != "" && strings.Contains(configured, "://") {
+		namesHost = u.Host != ""
+	}
+	if namesHost {
+		return configured
+	}
+	expanded, err := procutil.CommandContext(gitCtx, "git", "-C", dir, "remote", "get-url", "origin").Output()
+	if err != nil {
+		return configured
+	}
+	return strings.TrimSpace(string(expanded))
 }
 
 func normalizeGitRemote(raw string) string {
@@ -1189,9 +1525,14 @@ func normalizeGitRemote(raw string) string {
 	if raw == "" {
 		return ""
 	}
-	raw = strings.TrimSuffix(raw, ".git")
-	raw = strings.TrimSuffix(raw, "/")
-	// A port names a different server, so it stays part of the identity.
+	// As T3 Code's lowerCaseRemote: trailing slashes, then a ".git" in any
+	// case.
+	raw = strings.TrimRight(raw, "/")
+	if strings.HasSuffix(strings.ToLower(raw), ".git") {
+		raw = raw[:len(raw)-len(".git")]
+	}
+	// The port stays so configured remotes compare as written. T3 Code's
+	// repository key has none; see identityMatches.
 	if strings.Contains(raw, "://") {
 		if u, err := url.Parse(raw); err == nil {
 			host := strings.ToLower(u.Host)

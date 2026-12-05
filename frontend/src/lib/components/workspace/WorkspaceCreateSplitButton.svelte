@@ -32,12 +32,12 @@
     busyLabel?: string;
     launchTargets: LaunchTarget[];
     /**
-     * This Forge's launch targets, which decide what quick actions can run.
-     * Defaults to launchTargets; pass them when launchTargets come from a
-     * workspace on another machine, whose list omits agents no other machine
-     * can use.
+     * This Forge's launch targets, which decide what quick actions can run
+     * here. Defaults to launchTargets. For a workspace on another machine,
+     * pass them once launchTargets hold that machine's own list, which then
+     * decides; leave them out while it is unknown.
      */
-    quickActionTargets?: LaunchTarget[];
+    quickActionTargets?: LaunchTarget[] | undefined;
     busy?: boolean;
     disabled?: boolean;
     disabledReason?: string;
@@ -122,8 +122,15 @@
     return findQuickActionTarget(action, quickActionTargetsFor(action));
   }
 
+  // For a workspace on another machine, launchTargets are that machine's own
+  // when quickActionTargets come along, and they decide, including T3 Code it
+  // marks unavailable there. Without them, this Forge's agents say nothing
+  // about the other machine's, which may give a key another agent, so that
+  // machine checks its own.
   function quickActionDisabledReason(action: QuickAction): string {
-    return quickActionUnavailableReason(action, quickActionTargetsFor(action), remoteHost);
+    if (!remoteHost) return quickActionUnavailableReason(action, quickActionTargetsFor(action));
+    if (quickActionTargets === undefined) return "";
+    return quickActionUnavailableReason(action, launchTargets);
   }
 
   function enabledItems(): HTMLButtonElement[] {

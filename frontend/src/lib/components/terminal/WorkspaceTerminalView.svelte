@@ -1191,8 +1191,10 @@
   });
 
   // The detail header launches into this workspace, so it offers this machine's agents.
+  // Until a runtime read loads its list it is unknown, not empty, so none is
+  // published; a session a handoff added alone does not carry the list.
   $effect(() => {
-    if (!embeddedWorkspace) return;
+    if (!embeddedWorkspace || !runtimeLive || !runtimeSnapshotAuthoritative) return;
     const key = { workspaceId, hostKey: workspaceHostKey };
     const targets = launchTargets;
     untrack(() => publishHostedLaunchTargets(key, targets));

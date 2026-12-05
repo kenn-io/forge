@@ -436,11 +436,49 @@ describe("T3CodeFrameHost in a terminal split", () => {
     await vi.waitFor(() => expect(showHere(keyB)).not.toBeNull(), WAIT);
   });
 
+  it("lets a drag that starts in Forge reach the pane under the chat", async () => {
+    const frame = await frameOver(keyB);
+    expect(getComputedStyle(frame).pointerEvents).not.toBe("none");
+
+    document.body.dispatchEvent(new DragEvent("dragstart", { bubbles: true }));
+    await vi.waitFor(() => expect(getComputedStyle(frame).pointerEvents).toBe("none"), WAIT);
+
+    document.body.dispatchEvent(new DragEvent("dragend", { bubbles: true }));
+    await vi.waitFor(() => expect(getComputedStyle(frame).pointerEvents).not.toBe("none"), WAIT);
+
+    // A pane that takes the drop stops it from bubbling, and the source may
+    // be gone before dragend; the chat still takes clicks afterwards.
+    const pane = document.createElement("div");
+    pane.addEventListener("drop", (event) => event.stopPropagation());
+    document.body.append(pane);
+    try {
+      pane.dispatchEvent(new DragEvent("dragstart", { bubbles: true }));
+      await vi.waitFor(() => expect(getComputedStyle(frame).pointerEvents).toBe("none"), WAIT);
+      pane.dispatchEvent(new DragEvent("drop", { bubbles: true }));
+      await vi.waitFor(() => expect(getComputedStyle(frame).pointerEvents).not.toBe("none"), WAIT);
+    } finally {
+      pane.remove();
+    }
+
+    // A source removed mid-drag sends no dragend here; the next pointer
+    // move after the drag still frees the chat.
+    document.body.dispatchEvent(new DragEvent("dragstart", { bubbles: true }));
+    await vi.waitFor(() => expect(getComputedStyle(frame).pointerEvents).toBe("none"), WAIT);
+    document.body.dispatchEvent(new PointerEvent("pointermove", { bubbles: true }));
+    await vi.waitFor(() => expect(getComputedStyle(frame).pointerEvents).not.toBe("none"), WAIT);
+  });
+
   it("opens Forge's palette from inside the chat", async () => {
     const frame = await frameOver(keyB);
     const seen: KeyboardEvent[] = [];
     const listener = (event: KeyboardEvent) => seen.push(event);
     window.addEventListener("keydown", listener);
+    // T3 Code handles chords like this one in the capture phase and stops
+    // them there.
+    const t3Shortcut = (event: KeyboardEvent) => {
+      if (event.ctrlKey && event.shiftKey) event.stopPropagation();
+    };
+    frame.contentWindow!.addEventListener("keydown", t3Shortcut, true);
     try {
       const chord = new KeyboardEvent("keydown", {
         key: "K",
@@ -450,14 +488,15 @@ describe("T3CodeFrameHost in a terminal split", () => {
         bubbles: true,
         cancelable: true,
       });
-      frame.contentWindow!.dispatchEvent(chord);
+      frame.contentDocument!.body.dispatchEvent(chord);
       const plain = new KeyboardEvent("keydown", { key: "k", bubbles: true, cancelable: true });
-      frame.contentWindow!.dispatchEvent(plain);
+      frame.contentDocument!.body.dispatchEvent(plain);
 
       expect(chord.defaultPrevented).toBe(true);
       expect(seen.map((event) => [event.key, event.ctrlKey, event.shiftKey])).toEqual([["K", true, true]]);
     } finally {
       window.removeEventListener("keydown", listener);
+      frame.contentWindow!.removeEventListener("keydown", t3Shortcut, true);
     }
   });
 

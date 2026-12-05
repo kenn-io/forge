@@ -117,6 +117,19 @@
     return [draft.label, draft.key, draft.binary].some((value) => value.toLowerCase().includes(needle));
   }
 
+  // A built-in agent such as Claude names a program T3 Code does not run, so
+  // only the T3 Code built-in and custom agents offer T3 Code.
+  function experienceOptions(draft: AgentDraft) {
+    const options = [
+      { value: "terminal", label: "Terminal" },
+      { value: "acp", label: "ACP chat" },
+    ];
+    if (!draft.builtin || draft.key === "t3code" || draft.protocol === "t3code") {
+      options.push({ value: "t3code", label: "T3 Code" });
+    }
+    return options;
+  }
+
   function draftFromAgent(
     builtin: BuiltinAgent | null,
     agent: AgentSettingsType | undefined,
@@ -565,7 +578,7 @@
                 <SelectDropdown
                   title={`${agentName(draft)} experience`}
                   value={draft.protocol}
-                  options={[{value: "terminal", label: "Terminal"}, {value: "acp", label: "ACP chat"}, {value: "t3code", label: "T3 Code"}]}
+                  options={experienceOptions(draft)}
                   disabled={saving}
                   onchange={(value) => { draft.protocol = value === "acp" ? "acp" : value === "t3code" ? "t3code" : "terminal"; }}
                 />

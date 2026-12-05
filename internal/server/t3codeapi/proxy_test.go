@@ -1,6 +1,7 @@
 package t3codeapi
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/coder/websocket"
 	"github.com/stretchr/testify/assert"
@@ -42,7 +44,9 @@ func TestProxyHTTPAndWebSocket(t *testing.T) {
 	t.Parallel()
 	var seenCookie, seenTailscale string
 	var seenForgeCookie bool
-	var wsDials atomic.Int32
+	var wsDials, uploadLength atomic.Int32
+	releaseEvents := make(chan struct{})
+	t.Cleanup(func() { close(releaseEvents) })
 
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -50,6 +54,10 @@ func TestProxyHTTPAndWebSocket(t *testing.T) {
 			_, _ = w.Write([]byte(`{"environmentId":"env-1","orchestrationProtocolVersion":2}`))
 		case "/api/auth/session":
 			if r.Header.Get("Cookie") == "t3_session=upstream-tok" {
+				if r.URL.Query().Has("large") {
+					_, _ = w.Write([]byte(`{"authenticated":true,"pad":"` + strings.Repeat("x", 100<<10) + `"}`))
+					return
+				}
 				_, _ = w.Write([]byte(`{"authenticated":true}`))
 				return
 			}
@@ -61,6 +69,16 @@ func TestProxyHTTPAndWebSocket(t *testing.T) {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 			_, _ = w.Write([]byte(`<html><head></head><body>agent output</body></html>`))
+		case "/api/upload":
+			uploadLength.Store(int32(r.ContentLength))
+		case "/api/events":
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte("data: first\n\n"))
+			w.(http.Flusher).Flush()
+			select {
+			case <-releaseEvents:
+			case <-r.Context().Done():
+			}
 		case "/old":
 			seenTailscale = r.Header.Get("Tailscale-User-Login")
 			http.Redirect(w, r, "/env-1/thread-9?from=old", http.StatusFound)
@@ -166,6 +184,34 @@ func TestProxyHTTPAndWebSocket(t *testing.T) {
 	assert.Empty(t, notModifiedBody)
 	assert.Equal(t, "frame-ancestors 'self'", notModifiedHeader.Get("Content-Security-Policy"))
 	assert.Equal(t, "SAMEORIGIN", notModifiedHeader.Get("X-Frame-Options"))
+
+	// A session check larger than Forge reads to inspect it still arrives
+	// whole.
+	sessionStatus, _, sessionBody := get("/api/t3code/api/auth/session?large=1", nil)
+	assert.Equal(t, http.StatusOK, sessionStatus)
+	assert.Len(t, sessionBody, len(`{"authenticated":true,"pad":""}`)+100<<10)
+
+	// An upload reaches T3 Code with its length, so T3 Code can check its
+	// size before reading it.
+	uploadReq, err := http.NewRequestWithContext(t.Context(), http.MethodPost, proxySrv.URL+"/api/t3code/api/upload", strings.NewReader("12345"))
+	require.NoError(t, err)
+	uploadReq.Header.Set("Origin", proxySrv.URL)
+	uploadResp, err := http.DefaultClient.Do(uploadReq)
+	require.NoError(t, err)
+	_ = uploadResp.Body.Close()
+	assert.Equal(t, int32(5), uploadLength.Load())
+
+	// An event arrives while its stream stays open.
+	eventsCtx, cancelEvents := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancelEvents()
+	eventsReq, err := http.NewRequestWithContext(eventsCtx, http.MethodGet, proxySrv.URL+"/api/t3code/api/events", nil)
+	require.NoError(t, err)
+	eventsResp, err := http.DefaultClient.Do(eventsReq)
+	require.NoError(t, err)
+	defer eventsResp.Body.Close()
+	event, err := bufio.NewReader(eventsResp.Body).ReadString('\n')
+	require.NoError(t, err, "the event stayed buffered in the proxy")
+	assert.Equal(t, "data: first\n", event)
 
 	wsURL := strings.Replace(proxySrv.URL, "http://", "ws://", 1) + "/api/t3code/ws?orchestrationProtocol=2"
 

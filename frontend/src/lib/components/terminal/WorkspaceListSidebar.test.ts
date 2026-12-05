@@ -3828,36 +3828,14 @@ describe("WorkspaceListSidebar", () => {
       return local!;
     }
 
-    it("refuses it in a workspace on another fleet member", async () => {
-      renderLocalAndRemote();
-      await fireEvent.contextMenu((await screen.findByText("Remote workspace")).closest<HTMLElement>(".ws-row")!);
-      const chat = screen.getByRole("menuitem", { name: /^Chat/ });
-      expect(chat.getAttribute("aria-disabled")).toBe("true");
-      expect(chat.textContent).toContain("T3 Code is not available on other machines");
-    });
-
-    it("gives the other-machine reason when this machine's T3 Code is also down", async () => {
+    it("leaves a workspace on another fleet member to that member", async () => {
+      // This machine's T3 Code is down, but the other member checks its own
+      // agents and refuses T3 Code itself.
       renderLocalAndRemote({ available: false, disabled_reason: "T3 Code server is not running" });
       await fireEvent.contextMenu((await screen.findByText("Remote workspace")).closest<HTMLElement>(".ws-row")!);
       const chat = screen.getByRole("menuitem", { name: /^Chat/ });
-      expect(chat.getAttribute("aria-disabled")).toBe("true");
-      expect(chat.textContent).toContain("T3 Code is not available on other machines");
+      expect(chat.getAttribute("aria-disabled")).not.toBe("true");
       expect(chat.textContent).not.toContain("server is not running");
-    });
-
-    it("runs it on the rows of a mixed selection that are on this machine", async () => {
-      const local = renderLocalAndRemote();
-      await fireEvent.click((await screen.findByText("Newest created")).closest<HTMLElement>(".ws-row")!, {
-        shiftKey: true,
-      });
-      await fireEvent.click(screen.getByText("Remote workspace").closest<HTMLElement>(".ws-row")!, { shiftKey: true });
-      await fireEvent.contextMenu(screen.getByText("Remote workspace").closest<HTMLElement>(".ws-row")!);
-      await fireEvent.click(screen.getByRole("menuitem", { name: /Chat in 1 of 2 workspaces\.\.\./ }));
-      await waitFor(() =>
-        expect(mockPost.mock.calls.filter(([path]) => String(path).endsWith("/runtime/agent-handoffs"))).toEqual([
-          ["/workspaces/{id}/runtime/agent-handoffs", expect.objectContaining({ params: { path: { id: local.id } } })],
-        ]),
-      );
     });
   });
 

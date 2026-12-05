@@ -205,6 +205,9 @@ func (s *Handler) SubmitInitialMessageService(
 	}
 	if t3Row != nil {
 		err = s.deliverToT3CodeThread(ctx, t3Row.T3CodeThreadID, localruntime.ACPCommand{Type: "prompt", Text: message})
+		if errors.Is(err, errT3CodeUnlinked) {
+			s.endT3CodeSession(ctx, req.WorkspaceID, req.RuntimeSessionKey)
+		}
 	} else {
 		err = s.runtime.SubmitInitialMessage(ctx, req.WorkspaceID, req.RuntimeSessionKey, message, messageSender(req.FromAgent))
 	}

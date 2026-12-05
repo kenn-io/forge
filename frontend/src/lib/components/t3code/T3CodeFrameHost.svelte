@@ -36,6 +36,7 @@
   const status = $derived(t3CodeFrameStatus());
   const proxyPrefix = $derived(configuredT3CodeBasePath());
 
+  let forgeDragging = $state(false);
   let iframeEl = $state<HTMLIFrameElement | null>(null);
   let rect = $state<DOMRectReadOnly | null>(null);
   let reloadNonce = $state(0);
@@ -95,10 +96,13 @@
       if (win) {
         const relay = () => relayFrameFocus();
         // Keys typed in the chat stay in its window. The palette chord opens
-        // Forge's palette from there too, as it does from a terminal.
+        // Forge's palette from there too, as it does from a terminal. T3 Code
+        // handles some chords in the capture phase and stops them there, so
+        // this listens in the capture phase too.
         const forwardPalette = (event: KeyboardEvent) => {
           if (!isTerminalPaletteShortcut(event)) return;
           event.preventDefault();
+          event.stopImmediatePropagation();
           window.dispatchEvent(
             new KeyboardEvent("keydown", {
               key: event.key,
@@ -113,7 +117,7 @@
         };
         win.addEventListener("focus", relay);
         win.addEventListener("blur", relay);
-        win.addEventListener("keydown", forwardPalette);
+        win.addEventListener("keydown", forwardPalette, true);
         removeFrameFocusListeners = () => {
           // After the frame navigates to another origin its window denies
           // access. The old document's window is gone then, and its
@@ -121,7 +125,7 @@
           try {
             win.removeEventListener("focus", relay);
             win.removeEventListener("blur", relay);
-            win.removeEventListener("keydown", forwardPalette);
+            win.removeEventListener("keydown", forwardPalette, true);
           } catch {}
         };
       }
@@ -266,14 +270,26 @@
   });
 </script>
 
-<svelte:document onfocusin={dropFocusTakenElsewhere} />
+<!-- A drag that starts in Forge, such as a session or tab, goes to the pane's
+     drop zones under the chat. A file dragged in from outside starts no drag
+     here, so it still reaches the chat. The end is heard in the capture
+     phase, because a pane's drop handler stops the drop there. A source
+     removed mid-drag never sends dragend here, but the browser sends no
+     pointer events during a drag, so the next one means it is over. -->
+<svelte:document
+  onfocusin={dropFocusTakenElsewhere}
+  ondragstart={() => (forgeDragging = true)}
+  ondragendcapture={() => (forgeDragging = false)}
+  ondropcapture={() => (forgeDragging = false)}
+  onpointermovecapture={() => (forgeDragging = false)}
+/>
 
 {#if sessions.length > 0}
   {#key reloadNonce}
     <iframe
       bind:this={iframeEl}
       {@attach frameAttachment}
-      class={["t3code-shared-frame", shown && "shown", owner?.disabled && "disabled"]}
+      class={["t3code-shared-frame", shown && "shown", owner?.disabled && "disabled", forgeDragging && "forge-dragging"]}
       style:left={rect ? `${rect.left}px` : undefined}
       style:top={rect ? `${rect.top}px` : undefined}
       style:width={rect ? `${rect.width}px` : undefined}
@@ -301,6 +317,10 @@
     display: block;
     background: transparent;
     visibility: hidden;
+  }
+
+  .t3code-shared-frame.forge-dragging {
+    pointer-events: none;
   }
 
   .t3code-shared-frame.shown {

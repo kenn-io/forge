@@ -688,6 +688,22 @@ describe("AgentSettings", () => {
     expect(mockTestACP).not.toHaveBeenCalled();
   });
 
+  it("offers T3 Code only for its built-in and custom agents", async () => {
+    renderAgentSettings({
+      agents: [{ key: "review", label: "Review", command: ["review"], enabled: true }],
+      onUpdate: vi.fn(),
+    });
+
+    await expandAgent("Claude");
+    await fireEvent.click(screen.getByTitle("Claude experience"));
+    expect(screen.queryByRole("option", { name: "T3 Code" })).toBeNull();
+    await fireEvent.click(screen.getByRole("option", { name: "Terminal" }));
+
+    await expandAgent("Review");
+    await fireEvent.click(screen.getByTitle("Review experience"));
+    expect(screen.getByRole("option", { name: "T3 Code" })).not.toBeNull();
+  });
+
   it("drops a stale command from a saved T3 Code agent and hides the command fields", async () => {
     mockPersistSettings.mockResolvedValue({ agents: [] });
     renderAgentSettings({

@@ -37,7 +37,10 @@ func TestNormalizeGitRemote(t *testing.T) {
 	assert.Equal(t, "github.com/org/repo", normalizeGitRemote("https://github.com/Org/Repo.git"))
 	assert.Equal(t, "github.com/org/repo", normalizeGitRemote("git@github.com:org/repo.git"))
 	assert.Equal(t, "github.com/org/repo", normalizeGitRemote("ssh://git@github.com/org/repo"))
-	// A port is part of the server's identity in every form.
+	// As in T3 Code, trailing slashes and ".git" in any case go.
+	assert.Equal(t, "github.com/org/repo", normalizeGitRemote("https://github.com/org/repo.git/"))
+	assert.Equal(t, "github.com/org/repo", normalizeGitRemote("https://github.com/org/repo.GIT"))
+	// The configured remote keeps its port in every form.
 	for _, form := range []string{
 		"https://git.example.com:8443/Org/Repo.git",
 		"ssh://git@git.example.com:8443/org/repo",
@@ -74,7 +77,11 @@ type fakeT3 struct {
 	launchReplies atomic.Int32
 	// echoThread, when set, is the thread id T3 answers instead of the
 	// requested one.
-	echoThread     atomic.Value
+	echoThread atomic.Value
+	// forceStopOutcome is the outcome T3 answers a force-stop with.
+	forceStopOutcome atomic.Value
+	// providers is what server.getConfig lists.
+	providers      []map[string]any
 	mu             sync.Mutex
 	rpcs           []fakeRPC
 	createdProject map[string]any
@@ -91,6 +98,11 @@ func newFakeT3(t *testing.T) *fakeT3 {
 	f.sessionStatus.Store(http.StatusOK)
 	f.firstLaunch.Store("")
 	f.echoThread.Store("")
+	f.forceStopOutcome.Store("killed")
+	f.providers = []map[string]any{{
+		"instanceId": "codex", "driver": "codex", "enabled": true, "status": "ready",
+		"models": []map[string]any{{"slug": "gpt-default", "isDefault": true}},
+	}}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.srv.Close)
 	return f
@@ -201,10 +213,11 @@ func (f *fakeT3) serveRPC(w http.ResponseWriter, r *http.Request) {
 		value = f.settings
 		f.mu.Unlock()
 	case "server.getConfig":
-		value = map[string]any{"providers": []map[string]any{{
-			"instanceId": "codex", "enabled": true, "status": "ready",
-			"models": []map[string]any{{"slug": "gpt-default", "isDefault": true}},
-		}}}
+		f.mu.Lock()
+		value = map[string]any{"providers": f.providers}
+		f.mu.Unlock()
+	case "orchestration.forceStopThread":
+		value = map[string]any{"outcome": f.forceStopOutcome.Load(), "sharedWithThreadIds": []string{}}
 	}
 	reply, _ := json.Marshal(map[string]any{
 		"_tag": "Exit", "requestId": req.ID,
@@ -215,8 +228,14 @@ func (f *fakeT3) serveRPC(w http.ResponseWriter, r *http.Request) {
 
 func (f *fakeT3) client(t *testing.T, pid *atomic.Int32, pairCalls *atomic.Int32) *Client {
 	t.Helper()
+	return f.clientAt(filepath.Join(t.TempDir(), "t3code-session.json"), pid, pairCalls)
+}
+
+// clientAt is a client that keeps its session at sessionPath, as a new Forge
+// process would.
+func (f *fakeT3) clientAt(sessionPath string, pid *atomic.Int32, pairCalls *atomic.Int32) *Client {
 	return NewClient(
-		filepath.Join(t.TempDir(), "t3code-session.json"),
+		sessionPath,
 		WithRuntimeStateReader(func(string) (*RuntimeState, error) {
 			return &RuntimeState{Version: 1, PID: int(pid.Load()), Port: 3774, Origin: f.srv.URL}, nil
 		}),
@@ -240,11 +259,13 @@ func launch(ctx context.Context, client *Client, threadID string, req LaunchThre
 func TestClientLaunchThreadPairsAndUsesExistingWorktree(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	worktreeDir := t.TempDir()
+	worktreeDir := gitfixture.ScratchDir(t)
+	gitfixture.Run(t, worktreeDir, "init", "-q")
+	gitfixture.Run(t, worktreeDir, "checkout", "-q", "-b", "feat/demo")
 	fake := newFakeT3(t)
 	fake.projects = []map[string]any{{
 		"id": "proj-1", "title": "demo", "workspaceRoot": worktreeDir,
-		"defaultModelSelection": map[string]any{"instanceId": "claude:default", "model": "claude-sonnet-4-6"},
+		"defaultModelSelection": map[string]any{"instanceId": "claudeAgent", "model": "claude-sonnet-4-6"},
 	}}
 	fake.settings = map[string]any{
 		"defaultRuntimeMode": "full-access",
@@ -254,11 +275,11 @@ func TestClientLaunchThreadPairsAndUsesExistingWorktree(t *testing.T) {
 	}
 	var pid, pairCalls atomic.Int32
 	pid.Store(int32(os.Getpid()))
-	client := fake.client(t, &pid, &pairCalls)
+	sessionPath := filepath.Join(t.TempDir(), "t3code-session.json")
+	client := fake.clientAt(sessionPath, &pid, &pairCalls)
 
 	res, err := launch(ctx, client, "thread-42", LaunchThreadRequest{
 		WorktreePath:   worktreeDir,
-		Branch:         "feat/demo",
 		Title:          "PR #42",
 		InitialMessage: "    indented code\nkeep trailing space ",
 	})
@@ -281,8 +302,9 @@ func TestClientLaunchThreadPairsAndUsesExistingWorktree(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "    indented code\nkeep trailing space ", initialMsg["text"])
 
-	// A second launch reuses the persisted cookie without pairing again.
-	_, err = launch(ctx, client, "thread-43", LaunchThreadRequest{WorktreePath: worktreeDir, Title: "Blank launch"})
+	// A restarted Forge reuses the saved cookie without pairing again.
+	restarted := fake.clientAt(sessionPath, &pid, &pairCalls)
+	_, err = launch(ctx, restarted, "thread-43", LaunchThreadRequest{WorktreePath: worktreeDir, Title: "Blank launch"})
 	require.NoError(t, err)
 	assert.Equal(t, int32(1), pairCalls.Load())
 	launches = fake.calls("orchestration.launchThread")
@@ -377,6 +399,374 @@ func TestLaunchThreadMatchesProjectOnTheSameGitHost(t *testing.T) {
 	assert.Equal(t, worktreeDir, created["workspaceRoot"])
 }
 
+// With no default model, T3 Code v0.1.13's composer takes the first provider
+// group before any other, and never a provider in error.
+func TestLaunchWithoutADefaultModelPicksTheProviderT3CodeWould(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	worktreeDir := t.TempDir()
+	provider := func(id, status string) map[string]any {
+		return map[string]any{
+			"instanceId": id, "driver": id, "enabled": true, "status": status,
+			"models": []map[string]any{{"slug": id + "-model", "isDefault": true}},
+		}
+	}
+	// instances configures provider instances in the machine's settings.
+	instances := func(ids ...string) map[string]any {
+		out := map[string]any{}
+		for _, id := range ids {
+			out[id] = map[string]any{"driver": "opencode", "enabled": true}
+		}
+		return map[string]any{"providerInstances": out}
+	}
+	for name, tc := range map[string]struct {
+		providers []map[string]any
+		settings  map[string]any
+		want      string
+	}{
+		"a first group with a warning beats a later ready provider": {
+			[]map[string]any{provider("codex", "warning"), provider("claudeAgent", "ready")}, nil, "codex-model",
+		},
+		"a warning with a working sub-provider counts as ready": {
+			[]map[string]any{
+				{
+					"instanceId": "opencode", "driver": "opencode", "enabled": true, "status": "warning",
+					"subProviders": []map[string]any{{"name": "broken", "unavailableReason": "signed out"}, {"name": "works"}},
+					"models":       []map[string]any{{"slug": "works-model", "subProvider": "works"}},
+				},
+				func() map[string]any {
+					p := provider("opencode-2", "ready")
+					p["driver"] = "opencode"
+					return p
+				}(),
+			}, instances("opencode", "opencode-2"), "works-model",
+		},
+		"a provider listing no models is passed over": {
+			[]map[string]any{func() map[string]any {
+				p := provider("codex", "ready")
+				p["models"] = []map[string]any{}
+				return p
+			}(), provider("claudeAgent", "ready")}, nil, "claudeAgent-model",
+		},
+		"a provider the machine disabled is never picked": {
+			// T3 Code lists an instance as enabled when any project enables
+			// it, but the machine's setting decides for this project.
+			[]map[string]any{provider("codex", "error"), provider("claudeAgent", "ready")},
+			map[string]any{"providerInstances": map[string]any{"claudeAgent": map[string]any{"driver": "claudeAgent", "enabled": false}}},
+			"",
+		},
+		"a provider in error is never picked": {
+			[]map[string]any{provider("codex", "error")}, nil, "",
+		},
+		"an unavailable first group falls through to the next": {
+			[]map[string]any{func() map[string]any {
+				p := provider("codex", "ready")
+				p["availability"] = "unavailable"
+				return p
+			}(), provider("claudeAgent", "warning")}, nil, "claudeAgent-model",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fake := newFakeT3(t)
+			fake.projects = []map[string]any{{"id": "proj-1", "title": "demo", "workspaceRoot": worktreeDir}}
+			fake.providers = tc.providers
+			if tc.settings != nil {
+				tc.settings["defaultRuntimeMode"] = "full-access"
+				fake.settings = tc.settings
+			}
+			var pid, pairCalls atomic.Int32
+			pid.Store(100)
+			_, err := launch(ctx, fake.client(t, &pid, &pairCalls), "thread-1", LaunchThreadRequest{WorktreePath: worktreeDir})
+			if tc.want == "" {
+				require.Error(t, err)
+				assert.Empty(t, fake.calls("orchestration.launchThread"))
+				return
+			}
+			require.NoError(t, err)
+			launches := fake.calls("orchestration.launchThread")
+			require.Len(t, launches, 1)
+			selection, _ := launches[0]["modelSelection"].(map[string]any)
+			assert.Equal(t, tc.want, selection["model"])
+		})
+	}
+}
+
+// T3 Code v0.1.13 keys a repository by host and path without a port
+// (parseGitRemoteRepository), so Forge joins the project T3 Code itself
+// would give the worktree.
+func TestLaunchMatchesProjectByT3RepositoryIdentity(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	identity := func(key, remote string) map[string]any {
+		return map[string]any{"canonicalKey": key, "locator": map[string]any{"source": "git-remote", "remoteName": "origin", "remoteUrl": remote}}
+	}
+	// T3 Code keys a fork by its upstream remote and records its origin.
+	forkIdentity := identity("github.com/acme/widgets", "git@github.com:acme/widgets.git")
+	forkIdentity["origin"] = map[string]any{"canonicalKey": "github.com/someone/widgets", "remoteUrl": "git@github.com:someone/widgets.git"}
+	for name, tc := range map[string]struct {
+		origin   string
+		identity map[string]any
+		match    bool
+	}{
+		"portless key matches a ported remote": {
+			"https://git.example.com:3000/acme/widgets.git", identity("git.example.com/acme/widgets", "git@git.example.com:acme/widgets.git"), true,
+		},
+		"same port matches": {
+			"https://git.example.com:3000/acme/widgets.git", identity("git.example.com/acme/widgets", "https://git.example.com:3000/acme/widgets.git"), true,
+		},
+		"T3 Code's key names one repository on every port": {
+			"https://git.example.com:3000/acme/widgets.git", identity("git.example.com/acme/widgets", "https://git.example.com/acme/widgets.git"), true,
+		},
+		"key resolves an SSH host alias": {
+			"git@github.com:acme/widgets.git", identity("github.com/acme/widgets", "git@github-work:acme/widgets.git"), true,
+		},
+		"the same SSH host alias": {
+			"git@github-work:acme/widgets.git", identity("github.com/acme/widgets", "git@github-work:acme/widgets.git"), true,
+		},
+		"GitLab's SSH over port 443": {
+			"ssh://git@altssh.gitlab.com:443/group/project.git", identity("gitlab.com/group/project", "https://gitlab.com/group/project.git"), true,
+		},
+		"Bitbucket Cloud's SSH host": {
+			"git@altssh.bitbucket.org:acme/widgets.git", identity("bitbucket.org/acme/widgets", "https://bitbucket.org/acme/widgets.git"), true,
+		},
+		"bracketed IPv6 key": {
+			"ssh://git@[fd00::1]:2222/acme/widgets.git", identity("[fd00::1]/acme/widgets", "ssh://git@[fd00::1]:2222/acme/widgets.git"), true,
+		},
+		"another host": {
+			"https://git.example.com/acme/widgets.git", identity("gitlab.example.com/acme/widgets", "https://gitlab.example.com/acme/widgets.git"), false,
+		},
+		"a fork's origin, not its upstream, names the project": {
+			"git@github.com:someone/widgets.git", forkIdentity, true,
+		},
+		"the upstream does not claim a fork's project": {
+			"git@github.com:acme/widgets.git", forkIdentity, false,
+		},
+		"a locator without a key must match exactly": {
+			"https://git.example.com:3000/acme/widgets.git",
+			map[string]any{"locator": map[string]any{"source": "git-remote", "remoteName": "origin", "remoteUrl": "https://git.example.com/acme/widgets.git"}},
+			false,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			worktreeDir := gitfixture.ScratchDir(t)
+			gitfixture.Run(t, worktreeDir, "init", "-q")
+			gitfixture.Run(t, worktreeDir, "remote", "add", "origin", tc.origin)
+			fake := newFakeT3(t)
+			fake.projects = []map[string]any{{
+				"id": "repo-project", "title": "widgets", "workspaceRoot": t.TempDir(), "repositoryIdentity": tc.identity,
+			}}
+			var pid, pairCalls atomic.Int32
+			pid.Store(100)
+			res, err := launch(ctx, fake.client(t, &pid, &pairCalls), "thread-1", LaunchThreadRequest{WorktreePath: worktreeDir})
+			require.NoError(t, err)
+			assert.Equal(t, tc.match, res.ProjectID == "repo-project", "project %s", res.ProjectID)
+		})
+	}
+}
+
+// A repository inside another's folder never joins the outer repository's
+// project, even before T3 Code has worked out that project's identity.
+func TestLaunchDoesNotJoinAnEnclosingRepositorysProject(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	outer := gitfixture.ScratchDir(t)
+	gitfixture.Run(t, outer, "init", "-q")
+	gitfixture.Run(t, outer, "remote", "add", "origin", "git@github.com:acme/outer.git")
+	// Fixtures are made outside every repository, then moved into place.
+	made := gitfixture.ScratchDir(t)
+	gitfixture.Run(t, made, "init", "-q")
+	gitfixture.Run(t, made, "remote", "add", "origin", "git@github.com:acme/inner.git")
+	inner := filepath.Join(outer, "vendor", "inner")
+	require.NoError(t, os.MkdirAll(filepath.Dir(inner), 0o755))
+	require.NoError(t, os.Rename(made, inner))
+	fake := newFakeT3(t)
+	fake.projects = []map[string]any{{"id": "outer", "title": "outer", "workspaceRoot": outer}}
+	var pid, pairCalls atomic.Int32
+	pid.Store(100)
+	res, err := launch(ctx, fake.client(t, &pid, &pairCalls), "thread-1", LaunchThreadRequest{WorktreePath: inner})
+	require.NoError(t, err)
+	assert.NotEqual(t, "outer", res.ProjectID)
+}
+
+// Git and T3 Code name a remote with several URLs by its first.
+func TestLaunchUsesTheFirstOriginURL(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	worktreeDir := gitfixture.ScratchDir(t)
+	gitfixture.Run(t, worktreeDir, "init", "-q")
+	gitfixture.Run(t, worktreeDir, "remote", "add", "origin", "git@github.com:acme/first.git")
+	gitfixture.Run(t, worktreeDir, "config", "--add", "remote.origin.url", "git@github.com:acme/second.git")
+	fake := newFakeT3(t)
+	fake.projects = []map[string]any{
+		{"id": "second", "title": "second", "workspaceRoot": t.TempDir(), "repositoryIdentity": map[string]any{"canonicalKey": "github.com/acme/second"}},
+		{"id": "first", "title": "first", "workspaceRoot": t.TempDir(), "repositoryIdentity": map[string]any{"canonicalKey": "github.com/acme/first"}},
+	}
+	var pid, pairCalls atomic.Int32
+	pid.Store(100)
+	res, err := launch(ctx, fake.client(t, &pid, &pairCalls), "thread-1", LaunchThreadRequest{WorktreePath: worktreeDir})
+	require.NoError(t, err)
+	assert.Equal(t, "first", res.ProjectID)
+}
+
+// A shorthand remote names a repository only once git expands it, as in
+// T3 Code's own resolver test.
+func TestLaunchExpandsAShorthandOrigin(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	worktreeDir := gitfixture.ScratchDir(t)
+	gitfixture.Run(t, worktreeDir, "init", "-q")
+	gitfixture.Run(t, worktreeDir, "remote", "add", "origin", "gh:acme/widgets.git")
+	gitfixture.Run(t, worktreeDir, "config", "url.https://github.com/.insteadOf", "gh:")
+	fake := newFakeT3(t)
+	fake.projects = []map[string]any{{
+		"id": "widgets", "title": "widgets", "workspaceRoot": t.TempDir(),
+		"repositoryIdentity": map[string]any{"canonicalKey": "github.com/acme/widgets"},
+	}}
+	var pid, pairCalls atomic.Int32
+	pid.Store(100)
+	res, err := launch(ctx, fake.client(t, &pid, &pairCalls), "thread-1", LaunchThreadRequest{WorktreePath: worktreeDir})
+	require.NoError(t, err)
+	assert.Equal(t, "widgets", res.ProjectID)
+}
+
+// T3 Code prefers an active project, and brings back an archived one it
+// opens again.
+func TestLaunchPrefersAnActiveProjectAndUnarchivesAReusedOne(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	worktreeDir := gitfixture.ScratchDir(t)
+	gitfixture.Run(t, worktreeDir, "init", "-q")
+	gitfixture.Run(t, worktreeDir, "remote", "add", "origin", "git@github.com:acme/widgets.git")
+	identity := map[string]any{"canonicalKey": "github.com/acme/widgets"}
+	archived := map[string]any{
+		"id": "archived", "title": "widgets", "workspaceRoot": t.TempDir(),
+		"repositoryIdentity": identity, "archivedAt": "2026-01-01T00:00:00Z",
+	}
+	active := map[string]any{"id": "active", "title": "widgets", "workspaceRoot": t.TempDir(), "repositoryIdentity": identity}
+
+	fake := newFakeT3(t)
+	fake.projects = []map[string]any{archived, active}
+	var pid, pairCalls atomic.Int32
+	pid.Store(100)
+	client := fake.client(t, &pid, &pairCalls)
+	res, err := launch(ctx, client, "thread-1", LaunchThreadRequest{WorktreePath: worktreeDir})
+	require.NoError(t, err)
+	assert.Equal(t, "active", res.ProjectID)
+
+	// An active project for the repository beats an archived one rooted at
+	// the worktree itself.
+	rootedArchive := map[string]any{"id": "rooted", "title": "widgets", "workspaceRoot": worktreeDir, "archivedAt": "2026-01-01T00:00:00Z"}
+	fake.mu.Lock()
+	fake.projects = []map[string]any{rootedArchive, active}
+	fake.mu.Unlock()
+	res, err = launch(ctx, client, "thread-3", LaunchThreadRequest{WorktreePath: worktreeDir})
+	require.NoError(t, err)
+	assert.Equal(t, "active", res.ProjectID)
+
+	fake.mu.Lock()
+	fake.projects = []map[string]any{archived}
+	assert.Nil(t, fake.createdProject, "an active project needs no change")
+	fake.mu.Unlock()
+	res, err = launch(ctx, client, "thread-2", LaunchThreadRequest{WorktreePath: worktreeDir})
+	require.NoError(t, err)
+	assert.Equal(t, "archived", res.ProjectID)
+	fake.mu.Lock()
+	update := fake.createdProject
+	fake.mu.Unlock()
+	require.NotNil(t, update)
+	assert.Equal(t, "project.update", update["type"])
+	assert.Equal(t, "archived", update["projectId"])
+	assert.Equal(t, false, update["archived"])
+}
+
+// A configured URL that names a host wins over a url.*.insteadOf rewrite,
+// even when the host has no dot.
+func TestLaunchKeepsAnExplicitOriginHost(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	worktreeDir := gitfixture.ScratchDir(t)
+	gitfixture.Run(t, worktreeDir, "init", "-q")
+	gitfixture.Run(t, worktreeDir, "remote", "add", "origin", "https://gitlab/acme/widgets.git")
+	gitfixture.Run(t, worktreeDir, "config", "url.https://mirror.example.com/.insteadOf", "https://gitlab/")
+	fake := newFakeT3(t)
+	fake.projects = []map[string]any{{
+		"id": "widgets", "title": "widgets", "workspaceRoot": t.TempDir(),
+		"repositoryIdentity": map[string]any{"canonicalKey": "gitlab/acme/widgets"},
+	}}
+	var pid, pairCalls atomic.Int32
+	pid.Store(100)
+	res, err := launch(ctx, fake.client(t, &pid, &pairCalls), "thread-1", LaunchThreadRequest{WorktreePath: worktreeDir})
+	require.NoError(t, err)
+	assert.Equal(t, "widgets", res.ProjectID)
+}
+
+// A URL with a scheme but no host, such as file:///..., is expanded by git.
+func TestLaunchExpandsAHostlessOriginURL(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	worktreeDir := gitfixture.ScratchDir(t)
+	gitfixture.Run(t, worktreeDir, "init", "-q")
+	gitfixture.Run(t, worktreeDir, "remote", "add", "origin", "file:///repos/widgets.git")
+	gitfixture.Run(t, worktreeDir, "config", "url.https://github.com/acme/.insteadOf", "file:///repos/")
+	fake := newFakeT3(t)
+	fake.projects = []map[string]any{{
+		"id": "widgets", "title": "widgets", "workspaceRoot": t.TempDir(),
+		"repositoryIdentity": map[string]any{"canonicalKey": "github.com/acme/widgets"},
+	}}
+	var pid, pairCalls atomic.Int32
+	pid.Store(100)
+	res, err := launch(ctx, fake.client(t, &pid, &pairCalls), "thread-1", LaunchThreadRequest{WorktreePath: worktreeDir})
+	require.NoError(t, err)
+	assert.Equal(t, "widgets", res.ProjectID)
+}
+
+// T3 Code renames a branch it takes for its own temporary one when a launch
+// carries a prompt, so Forge leaves such a name out then.
+func TestLaunchKeepsATemporaryLookingBranchFromBeingRenamed(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	worktreeDir := gitfixture.ScratchDir(t)
+	gitfixture.Run(t, worktreeDir, "init", "-q")
+	gitfixture.Run(t, worktreeDir, "checkout", "-q", "-b", "t3/1234abcd")
+	fake := newFakeT3(t)
+	fake.projects = []map[string]any{{"id": "proj-1", "title": "demo", "workspaceRoot": worktreeDir}}
+	var pid, pairCalls atomic.Int32
+	pid.Store(100)
+	client := fake.client(t, &pid, &pairCalls)
+	_, err := launch(ctx, client, "thread-1", LaunchThreadRequest{WorktreePath: worktreeDir, InitialMessage: "fix the bug"})
+	require.NoError(t, err)
+	_, err = launch(ctx, client, "thread-2", LaunchThreadRequest{WorktreePath: worktreeDir})
+	require.NoError(t, err)
+	launches := fake.calls("orchestration.launchThread")
+	require.Len(t, launches, 2)
+	prompted, _ := launches[0]["workspaceStrategy"].(map[string]any)
+	assert.NotContains(t, prompted, "branch", "a prompted launch would let T3 Code rename the branch")
+	bare, _ := launches[1]["workspaceStrategy"].(map[string]any)
+	assert.Equal(t, "t3/1234abcd", bare["branch"])
+}
+
+// A detached HEAD has no branch for T3 Code to record.
+func TestLaunchSendsNoBranchForADetachedHead(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	repo := gitfixture.NewRepository(t, false)
+	worktreeDir := repo.Dir
+	gitfixture.Run(t, worktreeDir, "checkout", "-q", "--detach")
+	fake := newFakeT3(t)
+	fake.projects = []map[string]any{{"id": "proj-1", "title": "demo", "workspaceRoot": worktreeDir}}
+	var pid, pairCalls atomic.Int32
+	pid.Store(100)
+	_, err := launch(ctx, fake.client(t, &pid, &pairCalls), "thread-1", LaunchThreadRequest{WorktreePath: worktreeDir})
+	require.NoError(t, err)
+	launches := fake.calls("orchestration.launchThread")
+	require.Len(t, launches, 1)
+	strategy, _ := launches[0]["workspaceStrategy"].(map[string]any)
+	assert.Equal(t, worktreeDir, strategy["worktreePath"])
+	assert.NotContains(t, strategy, "branch")
+}
+
 func TestForceStopAndSettleThread(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -395,6 +785,11 @@ func TestForceStopAndSettleThread(t *testing.T) {
 	require.Len(t, commands, 1)
 	assert.Equal(t, "thread.settle", commands[0]["type"])
 	assert.Equal(t, "thread-42", commands[0]["threadId"])
+
+	// T3 Code answers "releasing" when teardown outlasts its wait, so the
+	// agent may still run.
+	fake.forceStopOutcome.Store("releasing")
+	require.Error(t, client.ForceStopThread(ctx, "thread-42"))
 }
 
 func TestInvalidatedSessionIsNotReloadedFromDisk(t *testing.T) {
@@ -439,34 +834,102 @@ func TestServerAbsentReadsTheRuntimeFile(t *testing.T) {
 	assert.False(t, client.ServerAbsent(), "a live process with malformed metadata may still run the agent")
 }
 
+// The cases follow T3 Code v0.1.13's resolveProjectSettings and its
+// composer's provider fallback.
 func TestLaunchUsesTheModelT3CodeWouldPick(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	worktreeDir := t.TempDir()
-	project := map[string]any{
+	legacyProject := map[string]any{
 		"id": "proj-1", "title": "demo", "workspaceRoot": worktreeDir,
-		"defaultModelSelection": map[string]any{"instanceId": "legacy", "model": "legacy-model"},
+		"defaultModelSelection": map[string]any{"instanceId": "codex", "model": "legacy"},
 	}
-	model := func(name string) map[string]any { return map[string]any{"instanceId": "codex", "model": name} }
+	plainProject := map[string]any{"id": "proj-1", "title": "demo", "workspaceRoot": worktreeDir}
+	model := func(instance, name string) map[string]any {
+		return map[string]any{"instanceId": instance, "model": name}
+	}
+	override := func(fields map[string]any) map[string]any {
+		return map[string]any{"proj-1": fields}
+	}
 	for name, tc := range map[string]struct {
+		project  map[string]any
 		settings map[string]any
 		want     string
 	}{
-		"project setting": {map[string]any{
-			"defaultRuntimeMode":       "full-access",
-			"defaultModelSelection":    model("global"),
-			"projectSettingsOverrides": map[string]any{"proj-1": map[string]any{"defaultModelSelection": model("project")}},
+		"project override beats legacy and user default": {legacyProject, map[string]any{
+			"defaultModelSelection":    model("codex", "global"),
+			"projectSettingsOverrides": override(map[string]any{"defaultModelSelection": model("codex", "project")}),
 		}, "project"},
-		"user default": {map[string]any{
-			"defaultRuntimeMode": "full-access", "defaultModelSelection": model("global"), "fallbackModelSelection": model("fallback"),
+		"legacy project model beats user default until folded": {legacyProject, map[string]any{
+			"defaultModelSelection": model("codex", "global"),
+		}, "legacy"},
+		"folded settings ignore the legacy model": {legacyProject, map[string]any{
+			"defaultModelSelection": model("codex", "global"), "projectSettingsFolded": true,
 		}, "global"},
-		"fallback model": {map[string]any{"defaultRuntimeMode": "full-access", "fallbackModelSelection": model("fallback")}, "fallback"},
-		"legacy project": {map[string]any{"defaultRuntimeMode": "full-access"}, "legacy-model"},
+		"fallback model is only for exhausted limits": {plainProject, map[string]any{
+			"fallbackModelSelection": model("codex", "fallback"),
+		}, "gpt-default"},
+		"a stored null override clears the project's default": {legacyProject, map[string]any{
+			"defaultModelSelection":    model("codex", "global"),
+			"projectSettingsOverrides": override(map[string]any{"defaultModelSelection": nil}),
+		}, "gpt-default"},
+		"an override for a provider the project disabled is skipped": {plainProject, map[string]any{
+			"defaultModelSelection": model("codex", "global"),
+			"projectSettingsOverrides": override(map[string]any{
+				"defaultModelSelection": model("claudeAgent", "project"),
+				"providerInstances":     map[string]any{"claudeAgent": map[string]any{"enabled": false}},
+			}),
+		}, "global"},
+		"a hidden override model is skipped": {plainProject, map[string]any{
+			"defaultModelSelection":    model("codex", "global"),
+			"projectSettingsOverrides": override(map[string]any{"defaultModelSelection": model("codex", "hidden")}),
+			"providerModelPreferences": map[string]any{"codex": map[string]any{"hiddenModels": []string{"hidden"}}},
+		}, "global"},
+		"a hidden custom model still counts": {plainProject, map[string]any{
+			"defaultModelSelection":    model("codex", "global"),
+			"projectSettingsOverrides": override(map[string]any{"defaultModelSelection": model("codex", "mine")}),
+			"providerModelPreferences": map[string]any{"codex": map[string]any{"hiddenModels": []string{"mine"}}},
+			"providerInstances":        map[string]any{"codex": map[string]any{"config": map[string]any{"customModels": []any{map[string]any{"slug": "mine"}}}}},
+		}, "mine"},
+		"a machine config that disables the default's provider falls through to the scan": {plainProject, map[string]any{
+			"defaultModelSelection": model("codex", "global"),
+			"providerInstances":     map[string]any{"codex": map[string]any{"driver": "codex", "config": map[string]any{"enabled": false}}},
+		}, "claude-default"},
+		"a driver config of an unexpected shape is ignored, as T3 Code does": {plainProject, map[string]any{
+			"defaultModelSelection": model("codex", "global"),
+			"providerInstances": map[string]any{
+				"codex":       map[string]any{"driver": "codex", "config": map[string]any{"enabled": nil}},
+				"cursor":      map[string]any{"driver": "cursor", "config": "set by hand"},
+				"claudeAgent": map[string]any{"driver": "claudeAgent", "config": map[string]any{"enabled": "yes", "customModels": 3}},
+			},
+		}, "global"},
+		"a project can enable a provider the machine disabled": {plainProject, map[string]any{
+			"defaultModelSelection":    model("codex", "global"),
+			"providerInstances":        map[string]any{"codex": map[string]any{"driver": "codex", "enabled": false}},
+			"projectSettingsOverrides": override(map[string]any{"providerInstances": map[string]any{"codex": map[string]any{"enabled": true}}}),
+		}, "global"},
+		"an unconfigured instance of an opt-in driver is off": {plainProject, map[string]any{
+			"defaultModelSelection": model("cursor", "global"),
+		}, "gpt-default"},
+		"the provider scan skips a disabled provider and prefers a built-in model": {plainProject, map[string]any{
+			"projectSettingsOverrides": override(map[string]any{
+				"providerInstances": map[string]any{"codex": map[string]any{"enabled": false}},
+			}),
+		}, "claude-default"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			fake := newFakeT3(t)
-			fake.projects = []map[string]any{project}
+			fake.projects = []map[string]any{tc.project}
+			fake.providers = append(fake.providers, map[string]any{
+				"instanceId": "claudeAgent", "driver": "claudeAgent", "enabled": true, "status": "ready",
+				// T3 Code picks a built-in model over a custom default.
+				"models": []map[string]any{
+					{"slug": "claude-custom", "isDefault": true, "isCustom": true},
+					{"slug": "claude-default"},
+				},
+			})
+			tc.settings["defaultRuntimeMode"] = "full-access"
 			fake.settings = tc.settings
 			var pid, pairCalls atomic.Int32
 			pid.Store(100)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os/exec"
 	"strings"
 	"time"
 	"uuid"
@@ -12,6 +13,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/federationauth"
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/t3code"
 	"go.kenn.io/forge/internal/workspace/localruntime"
@@ -38,6 +40,12 @@ func (s *Handler) launchT3CodeWorkspaceSession(
 ) (localruntime.SessionInfo, error) {
 	if s.t3Code == nil {
 		return localruntime.SessionInfo{}, httpapi.ServiceUnavailable("T3 Code integration is not configured")
+	}
+	// The chat embeds this host's T3 Code server, which only a browser on
+	// this host's Forge can show, so another fleet member cannot start one.
+	if _, peer := federationauth.PrincipalFromContext(ctx); peer {
+		return localruntime.SessionInfo{}, httpapi.Conflict(httpapi.CodeConflict,
+			"T3 Code is not available on other machines; start it from this host's Forge", nil)
 	}
 	key := strings.Join([]string{summary.ID, target.Key, displayRegion, initialMessage}, "\x00")
 	launch := s.t3Launches.DoChan(key, func() (any, error) {
@@ -84,7 +92,6 @@ func (s *Handler) launchT3CodeThread(
 		ThreadID:       threadID,
 		CommandID:      uuid.NewV4().String(),
 		WorktreePath:   summary.WorktreePath,
-		Branch:         summary.WorkspaceBranch,
 		Title:          workspaceT3ThreadTitle(summary),
 		PlatformHost:   summary.PlatformHost,
 		RepoOwner:      summary.RepoOwner,
@@ -195,25 +202,50 @@ func t3LaunchError(err error) error {
 
 // stopT3CodeThread stops the agent in a Forge-launched T3 Code thread, settles
 // the thread, and unlinks it so its later hooks are not adopted as a new
-// external session. The thread and its history stay in T3 Code. With no T3
-// Code server running, or no such thread, nothing is left to stop; a server
-// that runs but cannot be told to stop may still run the agent, so that is an
-// error.
+// external session. The thread and its history stay in T3 Code. T3 Code
+// continues a cut-short turn when it starts again, so a thread cannot be
+// stopped while T3 Code is down.
 func (s *Handler) stopT3CodeThread(ctx context.Context, threadID string) error {
-	if s.t3Code != nil && !s.t3Code.ServerAbsent() {
-		if err := s.stopRunningT3CodeThread(ctx, threadID); err != nil {
-			return err
-		}
+	if s.t3Code == nil || s.t3Code.ServerAbsent() {
+		return fmt.Errorf("%w: start T3 Code to stop its thread", t3code.ErrServerUnavailable)
 	}
-	return s.unlinkT3CodeThread(ctx, threadID)
+	if err := s.stopRunningT3CodeThread(ctx, threadID); err != nil {
+		return err
+	}
+	// The thread is stopped, so a canceled request must not skip unlinking it.
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), t3CleanupTimeout)
+	defer cancel()
+	return s.unlinkT3CodeThread(cleanupCtx, threadID)
 }
+
+// t3CodeServerDown reports a `t3 thread show` failure that says no T3 Code
+// server is running or reachable (ThreadServerNotRunningError and
+// ThreadServerUnreachableError in T3 Code v0.1.13's CLI).
+func t3CodeServerDown(err error) bool {
+	checkErr, ok := errors.AsType[*t3ThreadCheckError](err)
+	return ok && (strings.Contains(checkErr.stderr, "No running T3 Code server uses") ||
+		strings.Contains(checkErr.stderr, "Could not reach the T3 Code server"))
+}
+
+// errT3CodeThreadNotFound refuses to stop a thread T3 Code does not report:
+// it may be one a lost launch reply has yet to start, or one deleted in
+// T3 Code.
+var errT3CodeThreadNotFound = errors.New("T3 Code does not have this thread yet, or it was deleted in T3 Code; try again shortly, or force the workspace deletion")
 
 func (s *Handler) stopRunningT3CodeThread(ctx context.Context, threadID string) error {
 	state, err := readT3CodeThreadState(ctx, s.t3CLI(), threadID)
 	switch {
 	case errors.Is(err, errT3CodeThreadMissing):
-		// A launch T3 Code never started has nothing to stop.
-		return nil
+		// T3 Code reports a thread it has not committed yet as missing. A
+		// launch whose reply was lost releases the workspace lock, so Stop
+		// can read the thread before T3 Code commits it; Forge keeps
+		// tracking it. A forced deletion lets it go.
+		return errT3CodeThreadNotFound
+	case err != nil && ctx.Err() == nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, exec.ErrNotFound) ||
+		t3CodeServerDown(err)):
+		// T3 Code's CLI did not answer, is gone, or found no server it could
+		// reach, so trying again later can work.
+		return fmt.Errorf("%w: read T3 Code thread: %w", t3code.ErrServerUnavailable, err)
 	case err != nil:
 		return fmt.Errorf("read T3 Code thread: %w", err)
 	case state.Settled:
@@ -232,6 +264,24 @@ func (s *Handler) stopRunningT3CodeThread(ctx context.Context, threadID string) 
 	// queued message, which stays for the user to resume or remove in T3 Code.
 	if err := s.t3Code.SettleThread(ctx, threadID); err != nil {
 		slog.Info("T3 Code thread stopped but not settled", "thread_id", threadID, "err", err)
+	}
+	return nil
+}
+
+// requireT3CodeToStopThreads fails when the workspace has T3 Code threads
+// and T3 Code is down, so they cannot be stopped.
+func (s *Handler) requireT3CodeToStopThreads(ctx context.Context, workspaceID string) error {
+	if s.t3Code != nil && !s.t3Code.ServerAbsent() {
+		return nil
+	}
+	stored, err := s.workspaces.RuntimeSessionsForWorkspace(ctx, workspaceID)
+	if err != nil {
+		return err
+	}
+	for _, item := range stored {
+		if item.Kind == string(localruntime.LaunchTargetT3Code) && item.T3CodeThreadID != "" {
+			return fmt.Errorf("%w: start T3 Code to stop its thread", t3code.ErrServerUnavailable)
+		}
 	}
 	return nil
 }
@@ -259,6 +309,10 @@ func (s *Handler) stopWorkspaceT3CodeThreads(ctx context.Context, workspaceID st
 			}
 		case err != nil:
 			return fmt.Errorf("stop T3 Code thread %s: %w", item.T3CodeThreadID, err)
+		default:
+			// The thread is settled and unlinked, so its session has ended
+			// even if a later step refuses the deletion.
+			s.endT3CodeSession(ctx, workspaceID, item.SessionKey)
 		}
 	}
 	return nil
@@ -312,6 +366,20 @@ func (s *Handler) storedT3CodeSession(
 	return nil, nil
 }
 
+// endT3CodeSession forgets a session whose thread was settled or deleted in
+// T3 Code, because the thread can never run again.
+func (s *Handler) endT3CodeSession(ctx context.Context, workspaceID, sessionKey string) {
+	// The thread has already ended, so a canceled request must not keep its
+	// session listed.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), t3CleanupTimeout)
+	defer cancel()
+	if err := s.workspaces.ForgetRuntimeSession(ctx, workspaceID, sessionKey); err != nil {
+		slog.Warn("forget ended T3 Code session", "session_key", sessionKey, "err", err)
+	}
+	s.removeAgentActivityRuntimeSession(sessionKey)
+	s.invalidateWorkspaceEnrichment(workspaceID)
+}
+
 func (s *Handler) submitT3CodeAgentMessage(
 	ctx context.Context,
 	row *db.WorkspaceRuntimeSession,
@@ -327,14 +395,14 @@ func (s *Handler) submitT3CodeAgentMessage(
 			"err", err,
 		)
 		if errors.Is(err, errT3CodeUnlinked) {
-			// The thread was settled in T3 Code, so the session has ended.
-			if forgetErr := s.workspaces.ForgetRuntimeSession(ctx, row.WorkspaceID, row.SessionKey); forgetErr != nil {
-				slog.Warn("forget settled T3 Code session", "session_key", row.SessionKey, "err", forgetErr)
-			}
-			s.invalidateWorkspaceEnrichment(row.WorkspaceID)
+			s.endT3CodeSession(ctx, row.WorkspaceID, row.SessionKey)
 		}
 		if refusal, ok := errors.AsType[localruntime.ACPMirrorRefusalError](err); ok {
 			return AgentMessageResult{}, httpapi.Conflict(httpapi.CodeConflict, string(refusal), nil)
+		}
+		// Nothing reached T3 Code, so sending again later can work.
+		if _, ok := errors.AsType[t3PromptNotSentError](err); ok {
+			return AgentMessageResult{}, httpapi.ServiceUnavailable(err.Error())
 		}
 		return AgentMessageResult{}, httpapi.Internal(err.Error())
 	}

@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -23,8 +25,11 @@ import (
 	"go.kenn.io/forge/internal/agentactivity"
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/federationauth"
+	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/t3code"
 	"go.kenn.io/forge/internal/testutil/dbtest"
+	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/testutil/workspacetest"
 	"go.kenn.io/forge/internal/workspace/localruntime"
 )
@@ -47,6 +52,16 @@ type t3Fixture struct {
 	launchOutcome atomic.Value
 	failSettle    atomic.Bool
 	settingsRead  atomic.Bool
+	// serverDown reports T3 Code's server as not running.
+	serverDown atomic.Bool
+	// failStopThread names one thread whose force-stop fails.
+	failStopThread atomic.Value
+	// stillStopping makes force-stop answer "releasing".
+	stillStopping atomic.Bool
+	// home is the T3 Code home holding the fake CLI.
+	home string
+	// onSettle runs when T3 Code receives a settle, before it answers.
+	onSettle func()
 
 	mu        sync.Mutex
 	rpcs      []fakeRPCCall
@@ -65,7 +80,7 @@ type fakeRPCCall struct {
 func newT3Fixture(t *testing.T) *t3Fixture {
 	t.Helper()
 	ctx := t.Context()
-	f := &t3Fixture{database: dbtest.Open(t), worktree: t.TempDir(), wsID: "ws-t3code"}
+	f := &t3Fixture{database: dbtest.Open(t), worktree: gitfixture.ScratchDir(t), wsID: "ws-t3code"}
 	require.NoError(t, f.database.InsertWorkspace(ctx, &db.Workspace{
 		ID: f.wsID, Platform: "github", PlatformHost: "github.com", RepoOwner: "acme", RepoName: "widget",
 		ItemType: db.WorkspaceItemTypePullRequest, ItemKey: "pr:42", ItemNumber: 42,
@@ -80,6 +95,7 @@ func newT3Fixture(t *testing.T) *t3Fixture {
 
 	// Forge runs the t3 CLI from the running server's version directory.
 	home := t.TempDir()
+	f.home = home
 	f.settled = filepath.Join(t.TempDir(), "settled")
 	require.NoError(t, os.WriteFile(f.settled, []byte("false"), 0o600))
 	f.sendRecord = filepath.Join(t.TempDir(), "sends")
@@ -93,6 +109,9 @@ func newT3Fixture(t *testing.T) *t3Fixture {
 		filepath.Join(t.TempDir(), "t3code-session.json"),
 		t3code.WithT3Home(home),
 		t3code.WithRuntimeStateReader(func(string) (*t3code.RuntimeState, error) {
+			if f.serverDown.Load() {
+				return nil, t3code.ErrServerUnavailable
+			}
 			return &t3code.RuntimeState{Version: 1, PID: os.Getpid(), Port: 3774, Origin: server.URL, ServerVersion: "0.1.13"}, nil
 		}),
 		t3code.WithPairTokenFunc(func(context.Context, string, *t3code.RuntimeState) (string, error) {
@@ -110,6 +129,7 @@ func newT3Fixture(t *testing.T) *t3Fixture {
 			ACPSessionsDir:  t.TempDir(),
 			Targets:         localruntime.ResolveLaunchTargets(agents, nil, nil),
 			T3CodeAvailable: client.CheckAvailable,
+			PtyOwnerRuntime: newInitialMessagePTYOwner(),
 		}),
 		AgentActivity:      f.activity,
 		T3Code:             client,
@@ -124,6 +144,26 @@ func newT3Fixture(t *testing.T) *t3Fixture {
 	f.mux = http.NewServeMux()
 	f.handler.Register(humago.NewWithPrefix(f.mux, "/api/v1", huma.DefaultConfig("workspace test", "1")))
 	return f
+}
+
+// launchShell starts a shell session in the workspace and returns whether it
+// still runs.
+func (f *t3Fixture) launchShell(t *testing.T) func() bool {
+	t.Helper()
+	targets := append(f.handler.runtime.LaunchTargets(), localruntime.LaunchTarget{
+		Key: "shell", Label: "Shell", Kind: localruntime.LaunchTargetShell, Command: []string{"sleep", "60"}, Available: true,
+	})
+	f.handler.runtime.UpdateTargets(targets)
+	shell, err := f.handler.runtime.Launch(t.Context(), f.wsID, f.worktree, "shell")
+	require.NoError(t, err)
+	return func() bool {
+		for _, info := range f.handler.runtime.ListSessions(f.wsID) {
+			if info.Key == shell.Key && info.Status == localruntime.SessionStatusRunning {
+				return true
+			}
+		}
+		return false
+	}
 }
 
 func (f *t3Fixture) serveT3(w http.ResponseWriter, r *http.Request) {
@@ -141,7 +181,7 @@ func (f *t3Fixture) serveT3(w http.ResponseWriter, r *http.Request) {
 	case "/api/projects":
 		body, _ := json.Marshal(map[string]any{"projects": []map[string]any{{
 			"id": "proj-test", "title": "widget", "workspaceRoot": f.worktree,
-			"defaultModelSelection": map[string]any{"instanceId": "claude:default", "model": "claude-sonnet-4-6"},
+			"defaultModelSelection": map[string]any{"instanceId": "claudeAgent", "model": "claude-sonnet-4-6"},
 		}}})
 		_, _ = w.Write(body)
 	case "/ws":
@@ -193,6 +233,14 @@ func (f *t3Fixture) serveRPC(w http.ResponseWriter, r *http.Request) {
 			threadID = fmt.Sprintf("thread-%d", n)
 		}
 		value = map[string]any{"threadId": threadID}
+	case "orchestration.dispatchCommand":
+		if req.Payload["type"] == "thread.settle" && f.onSettle != nil {
+			f.onSettle()
+		}
+	case "orchestration.forceStopThread":
+		if f.stillStopping.Load() {
+			value = map[string]any{"outcome": "releasing", "sharedWithThreadIds": []string{}}
+		}
 	case "server.getSettings":
 		if settingsGate != nil {
 			<-settingsGate
@@ -204,7 +252,7 @@ func (f *t3Fixture) serveRPC(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case req.Tag == "orchestration.dispatchCommand" && req.Payload["type"] == "thread.settle" && f.failSettle.Load():
 		exit = map[string]any{"_tag": "Failure", "cause": "Thread has a queued message. Send it or remove it from the queue before settling."}
-	case req.Tag == "orchestration.forceStopThread" && f.failStop.Load():
+	case req.Tag == "orchestration.forceStopThread" && (f.failStop.Load() || f.failStopThread.Load() == req.Payload["threadId"]):
 		exit = map[string]any{"_tag": "Failure", "cause": "agent did not stop"}
 	case req.Tag == "orchestration.launchThread" && f.launchOutcome.Load() == "refuse":
 		exit = map[string]any{"_tag": "Failure", "cause": "provider instance disabled"}
@@ -280,6 +328,9 @@ func TestT3CodeWorkspaceSessionLifecycleAndHookRouting(t *testing.T) {
 	assert := assert.New(t)
 	f := newT3Fixture(t)
 	ctx := t.Context()
+	// T3 Code gets the branch checked out in the worktree.
+	gitfixture.Run(t, f.worktree, "init", "-q")
+	gitfixture.Run(t, f.worktree, "checkout", "-q", "-b", "feat/demo")
 
 	// 1. A handoff launches a thread with the opening prompt.
 	handoffRec := f.do(t, http.MethodPost, "/api/v1/workspaces/"+f.wsID+"/runtime/agent-handoffs", map[string]any{
@@ -327,6 +378,26 @@ func TestT3CodeWorkspaceSessionLifecycleAndHookRouting(t *testing.T) {
 	reports := f.activity.LiveReportsForWorkspace(f.worktree, []string{launched.Key})
 	require.Len(reports, 1)
 	assert.Equal(launched.Key, reports[0].RuntimeSessionKey)
+	// A Forge chat agent cannot list or resume the conversation T3 Code runs,
+	// even after its agent goes idle and its activity report ends.
+	// An agent the thread's agent starts in the same worktree reports under
+	// the same thread, and its conversation is held too.
+	childRec := f.do(t, http.MethodPost, "/api/v1/agent-hooks/claude", map[string]any{
+		"session_id": "claude-child", "cwd": f.worktree, "hook_event_name": "UserPromptSubmit",
+	}, hookHeaders)
+	require.Equal(http.StatusOK, childRec.Code, childRec.Body.String())
+	chats, err := f.handler.heldWorkspaceChats(ctx, f.wsID, f.worktree)
+	require.NoError(err)
+	assert.Equal("T3 Code", chats.External["claude-sub-1"])
+	assert.Equal("T3 Code", chats.External["claude-child"])
+	endRec := f.do(t, http.MethodPost, "/api/v1/agent-hooks/claude", map[string]any{
+		"session_id": "claude-sub-1", "cwd": f.worktree, "hook_event_name": "SessionEnd",
+	}, hookHeaders)
+	require.Equal(http.StatusOK, endRec.Code, endRec.Body.String())
+	chats, err = f.handler.heldWorkspaceChats(ctx, f.wsID, f.worktree)
+	require.NoError(err)
+	assert.Equal("T3 Code", chats.External["claude-sub-1"])
+	assert.Equal("T3 Code", chats.External["claude-child"])
 
 	// 4. Stopping the session stops and settles the thread, and its later
 	// hooks are never adopted as a new workspace.
@@ -385,6 +456,70 @@ func TestT3CodeLiveSessionTakesAHandoffNamingIt(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "thread\nsend\n--\n"+session.T3CodeThreadID+"\n-\nstdin=review this change\n", string(sent))
 	assert.Len(t, f.calls("orchestration.launchThread"), 1, "the handoff launched no second thread")
+}
+
+// A follow-up to a thread T3 Code does not report yet is refused as
+// retryable, and the session stays tracked.
+func TestT3CodeAgentMessageToAMissingThreadAnswers503(t *testing.T) {
+	t.Parallel()
+	f := newT3Fixture(t)
+	session := f.launch(t)
+	require.NoError(t, os.WriteFile(f.settled, []byte("missing"), 0o600))
+
+	_, err := f.handler.SubmitAgentMessageService(t.Context(), f.wsID, session.Key, "next step")
+	problem, ok := errors.AsType[*httpapi.ProblemError](err)
+	require.True(t, ok, "got %v", err)
+	assert.Equal(t, http.StatusServiceUnavailable, problem.Status)
+	rows, err := f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
+	require.NoError(t, err)
+	assert.Len(t, rows, 1)
+	assert.NoFileExists(t, f.sendRecord)
+}
+
+// A thread settled in T3 Code before its opening prompt ends the session,
+// along with its activity.
+func TestT3CodeInitialMessageToASettledThreadEndsTheSession(t *testing.T) {
+	t.Parallel()
+	f := newT3Fixture(t)
+	session := f.launch(t)
+	hookRec := f.do(t, http.MethodPost, "/api/v1/agent-hooks/claude", map[string]any{
+		"session_id": "claude-sub-1", "cwd": f.worktree, "hook_event_name": "UserPromptSubmit",
+	}, map[string]string{"X-Kenn-Forge-T3code-Thread": session.T3CodeThreadID})
+	require.Equal(t, http.StatusOK, hookRec.Code, hookRec.Body.String())
+	require.Len(t, f.activity.LiveReportsForWorkspace(f.worktree, []string{session.Key}), 1)
+	require.NoError(t, os.WriteFile(f.settled, []byte("true"), 0o600))
+
+	rec := f.do(t, http.MethodPost,
+		"/api/v1/workspaces/"+f.wsID+"/runtime/sessions/"+session.Key+"/initial-message",
+		map[string]any{"target_key": "t3code", "message": "start with the failing test"}, nil)
+	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	rows, err := f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
+	require.NoError(t, err)
+	assert.Empty(t, rows)
+	assert.Empty(t, f.activity.LiveReportsForWorkspace(f.worktree, []string{session.Key}), "an ended session keeps no activity")
+	assert.NoFileExists(t, f.sendRecord)
+}
+
+// T3 Code reports a thread it has not committed yet as missing, so an
+// opening prompt to a missing thread is refused and the session stays
+// tracked: a launch whose reply was lost can still commit the thread.
+func TestT3CodeInitialMessageToAMissingThreadKeepsTheSession(t *testing.T) {
+	t.Parallel()
+	f := newT3Fixture(t)
+	session := f.launch(t)
+	require.NoError(t, os.WriteFile(f.settled, []byte("missing"), 0o600))
+
+	rec := f.do(t, http.MethodPost,
+		"/api/v1/workspaces/"+f.wsID+"/runtime/sessions/"+session.Key+"/initial-message",
+		map[string]any{"target_key": "t3code", "message": "start with the failing test"}, nil)
+	require.GreaterOrEqual(t, rec.Code, 400, rec.Body.String())
+	rows, err := f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
+	require.NoError(t, err)
+	assert.Len(t, rows, 1)
+	assert.NoFileExists(t, f.sendRecord)
+	unlinked, err := f.database.IsT3CodeThreadUnlinked(t.Context(), session.T3CodeThreadID)
+	require.NoError(t, err)
+	assert.False(t, unlinked)
 }
 
 // Not parallel: it counts goroutines waiting on a launch across the whole test
@@ -502,6 +637,39 @@ func TestT3CodeStopKeepsTheSessionWhenTheAgentDoesNotStop(t *testing.T) {
 	assert.False(t, unlinked)
 }
 
+// T3 Code continues a cut-short turn when it starts again, so Forge keeps
+// tracking a thread it could not stop while T3 Code was down.
+func TestT3CodeStopWaitsForT3CodeToRun(t *testing.T) {
+	t.Parallel()
+	f := newT3Fixture(t)
+	session := f.launch(t)
+	shellRunning := f.launchShell(t)
+	f.serverDown.Store(true)
+
+	rec := f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID+"/runtime/sessions/"+session.Key, nil, nil)
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+	rec = f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID, nil, nil)
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code, "an unforced deletion keeps a thread T3 Code may resume")
+	assert.True(t, shellRunning(), "a refused deletion leaves the workspace's other sessions running")
+	ws, err := f.database.GetWorkspace(t.Context(), f.wsID)
+	require.NoError(t, err)
+	require.NotNil(t, ws)
+	assert.Equal(t, "ready", ws.Status, "a refused deletion never started")
+	rows, err := f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
+	require.NoError(t, err)
+	assert.Len(t, rows, 1, "Forge keeps tracking the T3 Code thread")
+	unlinked, err := f.database.IsT3CodeThreadUnlinked(t.Context(), session.T3CodeThreadID)
+	require.NoError(t, err)
+	assert.False(t, unlinked)
+
+	rec = f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID+"?force=true", nil, nil)
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	assert.False(t, shellRunning())
+	unlinked, err = f.database.IsT3CodeThreadUnlinked(t.Context(), session.T3CodeThreadID)
+	require.NoError(t, err)
+	assert.True(t, unlinked)
+}
+
 func TestT3CodeLaunchRecordsTheThreadForgeNamed(t *testing.T) {
 	t.Parallel()
 	f := newT3Fixture(t)
@@ -532,7 +700,7 @@ func TestT3CodeRefusedLaunchLeavesNoSession(t *testing.T) {
 	assert.False(t, counted, "a launch T3 Code refused is not counted as agent usage")
 }
 
-func TestT3CodeUncertainLaunchStaysStoppable(t *testing.T) {
+func TestT3CodeUncertainLaunchStaysTracked(t *testing.T) {
 	t.Parallel()
 	f := newT3Fixture(t)
 	f.launchOutcome.Store("drop")
@@ -544,13 +712,30 @@ func TestT3CodeUncertainLaunchStaysStoppable(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 
-	// T3 Code never started it: stopping finds nothing to stop.
+	// T3 Code does not report the thread yet, but it may still start it, so
+	// Stop keeps tracking it and answers 503.
 	require.NoError(t, os.WriteFile(f.settled, []byte("missing"), 0o600))
 	stop := f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID+"/runtime/sessions/"+rows[0].SessionKey, nil, nil)
-	require.Equal(t, http.StatusNoContent, stop.Code, stop.Body.String())
+	require.Equal(t, http.StatusServiceUnavailable, stop.Code, stop.Body.String())
 	rows, err = f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
 	require.NoError(t, err)
-	assert.Empty(t, rows)
+	require.Len(t, rows, 1)
+	unlinked, err := f.database.IsT3CodeThreadUnlinked(t.Context(), rows[0].T3CodeThreadID)
+	require.NoError(t, err)
+	assert.False(t, unlinked)
+
+	// A deletion refuses too, keeping the workspace and the thread's
+	// session, and a forced deletion lets it go.
+	refused := f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID, nil, nil)
+	require.Equal(t, http.StatusServiceUnavailable, refused.Code, refused.Body.String())
+	rows, err = f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	unlinked, err = f.database.IsT3CodeThreadUnlinked(t.Context(), rows[0].T3CodeThreadID)
+	require.NoError(t, err)
+	assert.False(t, unlinked)
+	deleted := f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID+"?force=true", nil, nil)
+	require.Equal(t, http.StatusNoContent, deleted.Code, deleted.Body.String())
 }
 
 func TestT3CodeUncertainLaunchNeverResendsItsPrompt(t *testing.T) {
@@ -684,15 +869,145 @@ func TestForcedDeletionProceedsWhenT3CodeCannotStopTheThread(t *testing.T) {
 	t.Parallel()
 	f := newT3Fixture(t)
 	session := f.launch(t)
+	shellRunning := f.launchShell(t)
 	f.failStop.Store(true)
 
 	rec := f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID, nil, nil)
 	require.NotEqual(t, http.StatusNoContent, rec.Code, "an unforced deletion keeps a thread Forge could not stop")
+	assert.True(t, shellRunning(), "a refused deletion leaves the workspace's other sessions running")
 	rec = f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID+"?force=true", nil, nil)
 	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
 	unlinked, err := f.database.IsT3CodeThreadUnlinked(t.Context(), session.T3CodeThreadID)
 	require.NoError(t, err)
 	assert.True(t, unlinked)
+}
+
+// A deletion refused partway still ends the sessions of the threads it
+// already stopped, because those threads are settled.
+func TestRefusedDeletionEndsTheT3CodeSessionsItStopped(t *testing.T) {
+	t.Parallel()
+	f := newT3Fixture(t)
+	first := f.launch(t)
+	second := f.launch(t)
+	rows, err := f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	// Deletion stops the threads in the order the rows are stored.
+	stoppedFirst, failing := first, second
+	if rows[0].SessionKey == second.Key {
+		stoppedFirst, failing = second, first
+	}
+	f.failStopThread.Store(failing.T3CodeThreadID)
+
+	rec := f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID, nil, nil)
+	require.NotEqual(t, http.StatusNoContent, rec.Code)
+	rows, err = f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, failing.Key, rows[0].SessionKey)
+	assert.NotEqual(t, stoppedFirst.Key, rows[0].SessionKey)
+}
+
+// T3 Code answers a force-stop it is still carrying out with "releasing";
+// Stop and deletion refuse with 503 so the user tries again.
+func TestT3CodeStillStoppingAnswers503(t *testing.T) {
+	t.Parallel()
+	f := newT3Fixture(t)
+	session := f.launch(t)
+	f.stillStopping.Store(true)
+
+	rec := f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID+"/runtime/sessions/"+session.Key, nil, nil)
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+	rec = f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID, nil, nil)
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+	rows, err := f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
+	require.NoError(t, err)
+	assert.Len(t, rows, 1, "Forge keeps tracking an agent T3 Code may still run")
+}
+
+// A missing t3 CLI is retryable once T3 Code is reinstalled, so Stop answers
+// 503 and keeps the session.
+func TestT3CodeStopWithoutTheCLIAnswers503(t *testing.T) { //nolint:paralleltest // empties PATH
+	f := newT3Fixture(t)
+	session := f.launch(t)
+	require.NoError(t, os.RemoveAll(filepath.Join(f.home, "runtime", "versions")))
+	t.Setenv("PATH", t.TempDir())
+
+	rec := f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID+"/runtime/sessions/"+session.Key, nil, nil)
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+	rows, err := f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
+	require.NoError(t, err)
+	assert.Len(t, rows, 1)
+}
+
+// A request canceled after T3 Code stopped the thread still unlinks it, so
+// its later hooks are never adopted as a new workspace.
+func TestT3CodeStopUnlinksTheThreadWhenTheRequestIsCanceled(t *testing.T) {
+	t.Parallel()
+	f := newT3Fixture(t)
+	session := f.launch(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	f.onSettle = cancel
+
+	require.NoError(t, f.handler.stopT3CodeThread(ctx, session.T3CodeThreadID))
+	require.Error(t, ctx.Err(), "the request was canceled during the stop")
+	unlinked, err := f.database.IsT3CodeThreadUnlinked(t.Context(), session.T3CodeThreadID)
+	require.NoError(t, err)
+	assert.True(t, unlinked)
+}
+
+// Another fleet member cannot start a T3 Code thread here, because its
+// browser cannot show this host's T3 Code chat.
+func TestT3CodeLaunchFromAFleetPeerIsRefused(t *testing.T) {
+	t.Parallel()
+	f := newT3Fixture(t)
+	ctx := federationauth.WithPrincipal(t.Context(), federationauth.Principal{NodeID: "peer-node"})
+	// Both a launch and a quick action's handoff, which runs past the request.
+	for path, body := range map[string]string{
+		"/runtime/sessions":       `{"target_key":"t3code"}`,
+		"/runtime/agent-handoffs": `{"target_key":"t3code","message":"Summarize this change"}`,
+	} {
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/workspaces/"+f.wsID+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		f.mux.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusConflict, rec.Code, "%s: %s", path, rec.Body.String())
+	}
+	assert.Empty(t, f.calls("orchestration.launchThread"))
+}
+
+// A Stop request canceled after T3 Code stopped the thread still ends the
+// session, so it is not left listed as running.
+func TestT3CodeStopRequestCanceledAfterTheStopEndsTheSession(t *testing.T) {
+	t.Parallel()
+	f := newT3Fixture(t)
+	session := f.launch(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	f.onSettle = cancel
+
+	req := httptest.NewRequestWithContext(ctx, http.MethodDelete, "/api/v1/workspaces/"+f.wsID+"/runtime/sessions/"+session.Key, nil)
+	f.mux.ServeHTTP(httptest.NewRecorder(), req)
+	require.Error(t, ctx.Err(), "the request was canceled during the stop")
+	rows, err := f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
+	require.NoError(t, err)
+	assert.Empty(t, rows)
+}
+
+// T3 Code's CLI reports a server it cannot reach, so Stop answers 503 and
+// keeps the session for a retry.
+func TestT3CodeStopWithAnUnreachableServerAnswers503(t *testing.T) {
+	t.Parallel()
+	f := newT3Fixture(t)
+	session := f.launch(t)
+	require.NoError(t, os.WriteFile(f.settled, []byte("unreachable"), 0o600))
+
+	rec := f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID+"/runtime/sessions/"+session.Key, nil, nil)
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+	rows, err := f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
+	require.NoError(t, err)
+	assert.Len(t, rows, 1)
 }
 
 func TestT3CodeLaunchRejectsAnACPSessionToResume(t *testing.T) {

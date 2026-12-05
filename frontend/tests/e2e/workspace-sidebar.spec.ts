@@ -4211,7 +4211,6 @@ test.describe("workspace launcher", () => {
       const firstLeafStyles = getComputedStyle(firstLeaf);
       const firstViewportStyles = getComputedStyle(firstViewport);
       const secondLeafStyles = getComputedStyle(secondLeaf);
-      const dividerStyles = getComputedStyle(divider);
       const activeLeafStyles = getComputedStyle(activeLeaf);
       const activeHeaderStyles = getComputedStyle(activeHeader);
       return {
@@ -4227,7 +4226,8 @@ test.describe("workspace launcher", () => {
         splitToTreeBottom: Math.round(treeRect.bottom - splitRect.bottom),
         splitToTreeLeft: Math.round(splitRect.left - treeRect.left),
         splitToTreeTop: Math.round(splitRect.top - treeRect.top),
-        splitterBackgroundVisible: dividerStyles.backgroundColor !== "rgba(0, 0, 0, 0)",
+        // kit-ui paints the divider line with ::before inside a transparent slot.
+        splitterLineVisible: getComputedStyle(divider, "::before").backgroundColor !== "rgba(0, 0, 0, 0)",
         splitterWidth: Math.round(dividerRect.width),
         // The grab margin must reach over the xterm canvases on both sides.
         splitterGrabsBesideLine: [dividerRect.left - 1, dividerRect.right + 1].every(
@@ -4252,7 +4252,7 @@ test.describe("workspace launcher", () => {
       splitToTreeBottom: 0,
       splitToTreeLeft: 0,
       splitToTreeTop: 0,
-      splitterBackgroundVisible: true,
+      splitterLineVisible: true,
       splitterGrabsBesideLine: true,
       splitterWidth: 4,
       treePadding: ["0px", "0px", "0px", "0px"],

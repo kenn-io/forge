@@ -75,7 +75,7 @@ export class LocalRepositories {
         for (const path of paths) {
           const row = this.rows.find((item) => item.path === path)!;
           delete row.error;
-          if (path.startsWith("~")) {
+          if (!/^(?:\/|[a-zA-Z]:[\\/]|\\\\[^\\]+\\[^\\]+)/.test(path)) {
             row.error = "Enter an absolute repository path.";
             ok = false;
             continue;

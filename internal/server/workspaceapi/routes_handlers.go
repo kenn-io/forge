@@ -3135,7 +3135,7 @@ func (s *Handler) stopWorkspaceRuntimeSession(
 	}
 	if t3Row != nil {
 		if err := s.stopT3CodeThread(ctx, t3Row.T3CodeThreadID); err != nil {
-			if errors.Is(err, t3code.ErrServerUnavailable) {
+			if errors.Is(err, t3code.ErrServerUnavailable) || errors.Is(err, t3code.ErrStillStopping) {
 				return nil, httpapi.ServiceUnavailable(err.Error())
 			}
 			return nil, httpapi.Internal("stop T3 Code thread: " + err.Error())
@@ -3476,7 +3476,7 @@ func (s *Handler) DeleteWorkspace(
 		if errors.Is(err, workspace.ErrWorkspaceNotFound) {
 			return nil, httpapi.NotFound(httpapi.CodeWorkspaceNotFound, err.Error(), nil)
 		}
-		if errors.Is(err, t3code.ErrServerUnavailable) {
+		if errors.Is(err, t3code.ErrServerUnavailable) || errors.Is(err, t3code.ErrStillStopping) {
 			return nil, httpapi.ServiceUnavailable(err.Error())
 		}
 		return nil, httpapi.Internal("delete workspace: " + err.Error())

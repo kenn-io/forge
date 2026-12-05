@@ -263,6 +263,7 @@ func (s *Handler) stopWorkspaceT3CodeThreads(ctx context.Context, workspaceID st
 	if err != nil {
 		return err
 	}
+	var stopped []string
 	for _, item := range stored {
 		if item.Kind != string(localruntime.LaunchTargetT3Code) || item.T3CodeThreadID == "" {
 			continue
@@ -276,7 +277,14 @@ func (s *Handler) stopWorkspaceT3CodeThreads(ctx context.Context, workspaceID st
 				return unlinkErr
 			}
 		case err != nil:
+			// The deletion is refused, but the threads already stopped are
+			// settled and unlinked, so their sessions have ended.
+			for _, key := range stopped {
+				s.endT3CodeSession(ctx, workspaceID, key)
+			}
 			return fmt.Errorf("stop T3 Code thread %s: %w", item.T3CodeThreadID, err)
+		default:
+			stopped = append(stopped, item.SessionKey)
 		}
 	}
 	return nil

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os/exec"
 	"strings"
 	"time"
 	"uuid"
@@ -124,14 +123,19 @@ func (s *Handler) launchT3CodeThread(
 		InitialMessageProvided: strings.TrimSpace(initialMessage) != "",
 	}
 	session.DisplayRegion = normalizeRuntimeDisplayRegion(displayRegion, session)
-	if err := s.recordRuntimeSession(ctx, summary.ID, session, "session"); err != nil {
-		return localruntime.SessionInfo{}, err
-	}
-	// The opening prompt travels with the launch. Reserving it first keeps a
-	// launch with an unknown outcome from having its prompt sent again.
+	// The opening prompt travels with the launch. It is reserved before the
+	// session is recorded, and so visible, so an initial-message request for
+	// the session cannot send it a second time, and so a launch with an
+	// unknown outcome does not have it sent again.
 	attempt := initialMessageAttempt{TargetKey: target.Key, Message: initialMessage}
 	if session.InitialMessageProvided {
 		s.reserveInitialMessageAttempt(summary.ID, session.Key, attempt)
+	}
+	if err := s.recordRuntimeSession(ctx, summary.ID, session, "session"); err != nil {
+		if session.InitialMessageProvided {
+			s.releaseInitialMessageAttempt(summary.ID, session.Key, attempt)
+		}
+		return localruntime.SessionInfo{}, err
 	}
 	err = s.t3Code.SendLaunch(ctx, prepared)
 	s.invalidateWorkspaceEnrichment(summary.ID)
@@ -241,7 +245,7 @@ func (s *Handler) stopRunningT3CodeThread(ctx context.Context, threadID string) 
 		// can read the thread before T3 Code commits it; Forge keeps
 		// tracking it. A forced deletion lets it go.
 		return errT3CodeThreadNotFound
-	case err != nil && ctx.Err() == nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, exec.ErrNotFound) ||
+	case err != nil && ctx.Err() == nil && (errors.Is(err, context.DeadlineExceeded) || t3CLIMissing(err) ||
 		t3CodeServerDown(err)):
 		// T3 Code's CLI did not answer, is gone, or found no server it could
 		// reach, so trying again later can work.

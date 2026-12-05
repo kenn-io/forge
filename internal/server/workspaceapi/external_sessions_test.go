@@ -1387,6 +1387,16 @@ func TestDeletingAnAdoptedWorkspaceKeepsTheWorktreeAndStaysDeleted(t *testing.T)
 	assert.Empty(workspaces, "the session came back after its workspace was deleted")
 }
 
+// A t3 that disappeared after the thread check never received the prompt, so
+// the send reports it as not sent, which frees the prompt to be sent again.
+func TestSendToT3CodeThreadWithoutTheCLIReportsNotSent(t *testing.T) {
+	t.Parallel()
+	err := sendToT3CodeThread(t.Context(), filepath.Join(t.TempDir(), "t3"), "thread-1", "hello")
+	_, notSent := errors.AsType[t3PromptNotSentError](err)
+	assert.True(t, notSent, "got %v", err)
+	assert.ErrorIs(t, err, errT3CLINotFound)
+}
+
 // writeFakeT3CLI writes a fake `t3` binary that reads `true`/`false` from
 // settledFile for `t3 thread show` and records every `t3 thread send` call.
 func writeFakeT3CLI(t *testing.T, settledFile, sendRecord string) string {

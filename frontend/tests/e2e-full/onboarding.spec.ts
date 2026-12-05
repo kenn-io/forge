@@ -108,7 +108,7 @@ async function configureWidgetRepository(page: Page, baseURL: string): Promise<v
   await expect(page.getByRole("heading", { name: "Open a pull request" })).toBeVisible({ timeout: 30_000 });
 }
 
-test("registers a discovered local repository", async ({ page }) => {
+for (const recovery of [false, true]) test(`registers a discovered local repository${recovery ? " after GitHub recovery" : ""}`, async ({ page }) => {
   const home = mkdtempSync(path.join(os.tmpdir(), "forge-onboarding-home-"));
   const previousHome = process.env.HOME;
   let server: IsolatedE2EServer | null = null;
@@ -130,11 +130,21 @@ test("registers a discovered local repository", async ({ page }) => {
       }),
     );
     await page.route("**/api/v1/accounts", (route) => route.fulfill({ json: { accounts: [], githubSignIn: false } }));
+    if (recovery) {
+      await page.route("**/api/v1/platform/user-repositories**", (route) => route.fulfill({ json: { repositories: [] } }));
+    }
     await page.goto(`${server.info.base_url}/`);
     await expect(page.getByRole("heading", { name: "Which repositories do you work on?" })).toBeVisible();
     await page.getByRole("checkbox", { name: /alpha/ }).check();
-    await page.getByRole("button", { name: "Continue with 1 repository" }).click();
-    await expect(page).toHaveURL(/\/workspaces$/);
+    if (recovery) {
+      const github = page.getByRole("listitem").filter({ has: page.getByText("GitHub", { exact: true }) });
+      await github.getByRole("button", { name: "Connect" }).click();
+      await github.getByRole("button", { name: "Check again" }).click();
+      await expect(page.getByRole("heading", { name: "Choose the repositories you maintain" })).toBeVisible();
+    } else {
+      await page.getByRole("button", { name: "Continue with 1 repository" }).click();
+      await expect(page).toHaveURL(/\/workspaces$/);
+    }
     const response = await page.request.get(`${server.info.base_url}/api/v1/projects`);
     const body = (await response.json()) as { projects: { local_path: string }[] };
     expect(body.projects).toHaveLength(1);
@@ -408,11 +418,13 @@ test("Forgejo setup imports and syncs the complete provider identity", async ({ 
 
     await page.goto(`${server.info.base_url}/`);
     await expect(page.getByRole("heading", { name: "Which repositories do you work on?" })).toBeVisible();
-    await page.getByRole("button", { name: "Connect" }).click();
+    const hostGroup = page.getByRole("listitem").filter({ hasText: "GitLab, Forgejo, or Gitea" });
+    const expand = hostGroup.getByRole("button", { name: "Connect" });
+    if (await expand.isVisible()) await expand.click();
+    const forgejo = page.getByRole("listitem").filter({ has: page.getByText("Forgejo", { exact: true }) });
+    await forgejo.getByRole("button", { name: "Choose repositories" }).click();
 
     const dialog = page.getByRole("dialog", { name: "Add repositories" });
-    await dialog.getByRole("combobox", { name: /Provider/ }).click();
-    await dialog.getByRole("option", { name: "Forgejo" }).click();
     await expect(dialog.getByLabel("Host")).toHaveValue("codeberg.org");
     await dialog.getByLabel("Repository pattern").fill("forge-lab/*");
     await dialog.getByRole("button", { name: "Preview" }).click();

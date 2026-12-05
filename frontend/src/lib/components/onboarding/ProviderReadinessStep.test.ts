@@ -85,6 +85,17 @@ describe("ProviderReadinessStep", () => {
     expect(await screen.findByText("Restart Forge to use this token.")).toBeTruthy();
     expect(onCheckAgain).not.toHaveBeenCalled();
     expect(within(row).queryByRole("button", { name: "Add host" })).toBeNull();
+    const other = screen.getByText("GitLab, Forgejo, or Gitea").closest<HTMLElement>('[role="listitem"]')!;
+    await fireEvent.click(within(other).getByRole("button", { name: "Connect" }));
+    const forgejo = screen.getByText("Forgejo", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
+    await fireEvent.click(within(forgejo).getByRole("button", { name: "Connect" }));
+    expect(screen.getByText("Restart Forge to use this token.")).toBeTruthy();
+    vi.mocked(connectAccount).mockResolvedValueOnce({ kind: "forgejo", host: "code.example.org", login: "user", ready: true, restartRequired: false });
+    await fireEvent.input(within(forgejo).getByLabelText("Host"), { target: { value: "code.example.org" } });
+    await fireEvent.input(within(forgejo).getByLabelText("Token"), { target: { value: "example-token" } });
+    await fireEvent.click(within(forgejo).getByRole("button", { name: "Connect" }));
+    await within(forgejo).findByRole("button", { name: "Choose repositories" });
+    expect(screen.getByText("Restart Forge to use this token.")).toBeTruthy();
     if (!ready) {
       expect(within(row).queryByRole("button", { name: "Choose repositories" })).toBeNull();
       return;
@@ -161,13 +172,10 @@ describe("ProviderReadinessStep", () => {
       githubSignIn: false,
     });
     renderStep({ ...callbacks, tooling: { ...tooling, github_token: { source: "EXAMPLE_TOKEN", ready: false } } });
-    await waitFor(() => expect(listAccounts).toHaveBeenCalled());
-    await fireEvent.click(
-      within(screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!).getByRole(
-        "button",
-        { name: "Connect" },
-      ),
-    );
+    const row = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
+    await within(row).findByRole("button", { name: "Choose repositories" });
+    expect(within(row).queryByText("Ready")).toBeNull();
+    await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
     expect(screen.getByText(/configured.*token/i).textContent).toMatch(/connectivity/i);
     expect(screen.queryByText("Signed in")).toBeNull();
   });

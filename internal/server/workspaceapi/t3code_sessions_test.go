@@ -936,6 +936,24 @@ func TestT3CodeLaunchFromAFleetPeerIsRefused(t *testing.T) {
 	assert.Empty(t, f.calls("orchestration.launchThread"))
 }
 
+// A Stop request canceled after T3 Code stopped the thread still ends the
+// session, so it is not left listed as running.
+func TestT3CodeStopRequestCanceledAfterTheStopEndsTheSession(t *testing.T) {
+	t.Parallel()
+	f := newT3Fixture(t)
+	session := f.launch(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	f.onSettle = cancel
+
+	req := httptest.NewRequestWithContext(ctx, http.MethodDelete, "/api/v1/workspaces/"+f.wsID+"/runtime/sessions/"+session.Key, nil)
+	f.mux.ServeHTTP(httptest.NewRecorder(), req)
+	require.Error(t, ctx.Err(), "the request was canceled during the stop")
+	rows, err := f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
+	require.NoError(t, err)
+	assert.Empty(t, rows)
+}
+
 func TestT3CodeLaunchRejectsAnACPSessionToResume(t *testing.T) {
 	t.Parallel()
 	f := newT3Fixture(t)

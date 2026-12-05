@@ -3141,6 +3141,10 @@ func (s *Handler) stopWorkspaceRuntimeSession(
 			}
 			return nil, httpapi.Internal("stop T3 Code thread: " + err.Error())
 		}
+		// The thread has stopped, so its session ends even if the request is
+		// canceled now; the runtime manager never ran it.
+		s.endT3CodeSession(ctx, summary.ID, input.SessionKey)
+		return nil, nil
 	}
 	if err := s.runtime.Stop(
 		ctx, summary.ID, input.SessionKey,

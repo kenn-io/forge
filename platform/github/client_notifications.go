@@ -23,6 +23,9 @@ func (c *Client) ListNotifications(ctx context.Context, opts platform.Notificati
 	if opts.Since != nil {
 		ghOpts.Since = opts.Since.UTC()
 	}
+	if opts.Before != nil {
+		ghOpts.Before = opts.Before.UTC()
+	}
 	var notifications []*gh.Notification
 	var resp *gh.Response
 	var err error
@@ -48,6 +51,7 @@ func (c *Client) ListNotifications(ctx context.Context, opts platform.Notificati
 type NotificationPage struct {
 	Threads      []platform.NotificationThread
 	HasNext      bool
+	LastPage     int
 	LastModified string
 	ServerTime   time.Time
 	NotModified  bool
@@ -74,6 +78,9 @@ func (c *Client) ListNotificationPage(
 	if opts.Since != nil {
 		query.Set("since", opts.Since.UTC().Format(time.RFC3339))
 	}
+	if opts.Before != nil {
+		query.Set("before", opts.Before.UTC().Format(time.RFC3339))
+	}
 	query.Set("page", strconv.Itoa(max(opts.Page, 1)))
 	query.Set("per_page", "100")
 	req, err := c.notificationGH().NewRequest(
@@ -95,8 +102,9 @@ func (c *Client) ListNotificationPage(
 		return NotificationPage{}, err
 	}
 	page := NotificationPage{
-		Threads: make([]platform.NotificationThread, 0, len(notifications)),
-		HasNext: resp.NextPage != 0,
+		Threads:  make([]platform.NotificationThread, 0, len(notifications)),
+		HasNext:  resp.NextPage != 0,
+		LastPage: resp.LastPage,
 	}
 	if resp.Response != nil {
 		page.LastModified = resp.Header.Get("Last-Modified")

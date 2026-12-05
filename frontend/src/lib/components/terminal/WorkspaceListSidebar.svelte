@@ -56,6 +56,7 @@
   import { runQuickActionOnWorkspaces } from "../../stores/bulk-quick-action.js";
   import {
     quickActionDisabledReason,
+    quickActionKey,
     quickActionTarget,
     sortQuickActionsByLabel,
   } from "../../stores/workspace-quick-actions.js";
@@ -186,8 +187,8 @@
 
   const runtime = getAppRuntime();
   const { events: eventsStore, detail, settings } = getStores();
-  const quickActions = $derived(sortQuickActionsByLabel(settings.getQuickActions()));
   const launchTargets = $derived(settings.getLaunchTargets());
+  const quickActions = $derived(sortQuickActionsByLabel(settings.getQuickActions(), launchTargets));
 
   const doneAcknowledgementsStorageKey =
     "kenn-forge:workspace-agent-done-acknowledgements/v1";
@@ -2159,15 +2160,16 @@
 {#snippet quickActionItems(targets: Workspace[], selectedCount: number)}
   {#if quickActions.length > 0}
     <MenuSeparator />
-    {#each quickActions as action (action.label)}
+    {#each quickActions as action (quickActionKey(action))}
       <!-- A workspace on another fleet member is left to that member, which
            checks its own agents; this Forge's may give the key another agent. -->
       {@const localReason = quickActionDisabledReason(action, launchTargets)}
       {@const eligible = targets.filter((ws) => !localReason || onOtherFleetMember(ws))}
       {@const reason = eligible.length === 0 ? localReason || "Not available in these workspaces" : ""}
-      <MenuItem disabled={reason !== ""} textValue={action.label} onselect={() => chooseQuickAction(action, eligible)}>
+      {@const agent = quickActionAgentLabel(action)}
+      <MenuItem disabled={reason !== ""} textValue={`${action.label} ${agent}`} onselect={() => chooseQuickAction(action, eligible)}>
         {#snippet icon()}<ZapIcon size={14} />{/snippet}
-        {#snippet trailing()}{reason || quickActionAgentLabel(action)}{/snippet}
+        {#snippet trailing()}{reason || agent}{/snippet}
         {selectedCount === 1
           ? action.label
           : eligible.length === selectedCount

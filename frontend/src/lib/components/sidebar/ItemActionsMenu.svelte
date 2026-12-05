@@ -49,6 +49,7 @@
   } from "../../stores/repo-operations.svelte.js";
   import {
     quickActionDisabledReason,
+    quickActionKey,
     quickActionTarget,
     sortQuickActionsByLabel,
   } from "../../stores/workspace-quick-actions.js";
@@ -97,8 +98,8 @@
   const noun = (count: number) => listTargetsNoun(targets, count);
   const count = $derived(targets.length);
   const multi = $derived(count > 1);
-  const quickActions = $derived(sortQuickActionsByLabel(settings.getQuickActions()));
   const launchTargets = $derived(settings.getLaunchTargets());
+  const quickActions = $derived(sortQuickActionsByLabel(settings.getQuickActions(), launchTargets));
   const defaultExecutionTarget = $derived(settings.getWorkspaceSettings().default_execution_target ?? "");
   // Resolve the default only while the menu is open; it may name this Forge.
   const defaultTarget = createDefaultWorkspaceTarget(
@@ -129,7 +130,7 @@
   let shownQuickActionItems = new Map<string, readonly ListItemTarget[]>();
   $effect(() => {
     if (!open) return;
-    shownQuickActionItems = new Map(quickActions.map((action) => [action.label, quickActionPlan(action).items]));
+    shownQuickActionItems = new Map(quickActions.map((action) => [quickActionKey(action), quickActionPlan(action).items]));
   });
 
   let running = $state(false);
@@ -273,7 +274,7 @@
   // Quick actions
 
   function chooseQuickAction(action: QuickAction): void {
-    const items = shownQuickActionItems.get(action.label) ?? [];
+    const items = shownQuickActionItems.get(quickActionKey(action)) ?? [];
     if (items.length === 1) runQuick(action, items);
     else confirmQuickAction = { action, targets: items };
   }
@@ -604,11 +605,12 @@
 
     {#if quickActions.length > 0}
       <MenuSeparator />
-      {#each quickActions as action (action.label)}
+      {#each quickActions as action (quickActionKey(action))}
         {@const { items, reason } = quickActionPlan(action)}
-        <MenuItem disabled={reason !== "" || running} textValue={action.label} onselect={() => chooseQuickAction(action)}>
+        {@const agent = agentLabel(action)}
+        <MenuItem disabled={reason !== "" || running} textValue={`${action.label} ${agent}`} onselect={() => chooseQuickAction(action)}>
           {#snippet icon()}<ZapIcon size={14} />{/snippet}
-          {#snippet trailing()}{reason || agentLabel(action)}{/snippet}
+          {#snippet trailing()}{reason || agent}{/snippet}
           {multi ? `${countLabel(action.label + " on", items.length)}...` : action.label}
         </MenuItem>
       {/each}

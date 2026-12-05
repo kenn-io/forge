@@ -12,6 +12,7 @@
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { showFlash } from "../../stores/flash.svelte.js";
   import { SettingsWorkflow, settingsErrorMessage } from "../../stores/settings-workflow.js";
+  import { quickActionKey } from "../../stores/workspace-quick-actions.js";
 
   interface Props {
     quickActions?: QuickAction[] | undefined;
@@ -60,9 +61,10 @@
   const savedActions = $derived(normalizeActions(quickActions ?? []));
   const serializedActions = $derived(serializeDrafts(drafts));
   const hasInvalidDraft = $derived(drafts.some((draft) => !isDraftValid(draft)));
-  const hasDuplicateLabel = $derived(duplicateLabels(drafts).size > 0);
+  const duplicateActions = $derived(duplicateActionKeys(drafts));
+  const hasDuplicateAction = $derived(duplicateActions.size > 0);
   const isDirty = $derived(JSON.stringify(serializedActions) !== JSON.stringify(savedActions));
-  const canSave = $derived(!saving && isDirty && !hasInvalidDraft && !hasDuplicateLabel);
+  const canSave = $derived(!saving && isDirty && !hasInvalidDraft && !hasDuplicateAction);
 
   function initialDrafts(configured: QuickAction[]): ActionDraft[] {
     return normalizeActions(configured).map((action) => ({
@@ -135,11 +137,16 @@
     ];
   }
 
-  function duplicateLabels(rows: ActionDraft[]): Set<string> {
+  function draftActionKey(draft: ActionDraft): string {
+    if (draft.label.trim() === "" || draft.agent.trim() === "") return "";
+    return quickActionKey(draft);
+  }
+
+  function duplicateActionKeys(rows: ActionDraft[]): Set<string> {
     const seen = new Set<string>();
     const duplicates = new Set<string>();
     for (const draft of rows) {
-      const key = draft.label.trim().toLowerCase();
+      const key = draftActionKey(draft);
       if (key === "") continue;
       if (seen.has(key)) duplicates.add(key);
       seen.add(key);
@@ -344,7 +351,7 @@
   {:else}
     <ul class="action-list">
       {#each drafts as draft (draft.id)}
-        {@const duplicate = duplicateLabels(drafts).has(draft.label.trim().toLowerCase())}
+        {@const duplicate = duplicateActions.has(draftActionKey(draft))}
         {@const oversized = promptTooLong(draft)}
         {@const unprintable = promptHasControlCharacters(draft)}
         {@const missing = missingFields(draft)}
@@ -461,7 +468,7 @@
                     <span class="field-error">A prompt is required.</span>
                   {/if}
                   {#if duplicate}
-                    <span class="field-error">Labels must be unique.</span>
+                    <span class="field-error">Label and agent must be unique.</span>
                   {/if}
                   {#if oversized}
                     <span class="field-error">Prompts must not exceed 64 KiB.</span>

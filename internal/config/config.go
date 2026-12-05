@@ -2711,7 +2711,11 @@ func (c *Config) validateAgents() error {
 }
 
 func (c *Config) validateQuickActions() error {
-	seen := make(map[string]struct{}, len(c.QuickActions))
+	type quickActionKey struct {
+		label string
+		agent string
+	}
+	seen := make(map[quickActionKey]struct{}, len(c.QuickActions))
 	for i := range c.QuickActions {
 		action := &c.QuickActions[i]
 		action.Label = strings.TrimSpace(action.Label)
@@ -2732,11 +2736,11 @@ func (c *Config) validateQuickActions() error {
 			return fmt.Errorf("config: quick_actions[%d]: acp_options: %w", i, err)
 		}
 		action.ACPOptions = options
-		labelKey := strings.ToLower(action.Label)
-		if _, ok := seen[labelKey]; ok {
-			return fmt.Errorf("config: duplicate quick action %q", action.Label)
+		key := quickActionKey{label: strings.ToLower(action.Label), agent: action.Agent}
+		if _, ok := seen[key]; ok {
+			return fmt.Errorf("config: duplicate quick action %q for agent %q", action.Label, action.Agent)
 		}
-		seen[labelKey] = struct{}{}
+		seen[key] = struct{}{}
 	}
 	return nil
 }

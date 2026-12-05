@@ -704,14 +704,18 @@ describe("AgentSettings", () => {
     expect(screen.getByRole("option", { name: "T3 Code" })).not.toBeNull();
   });
 
-  it("drops a stale command from a saved T3 Code agent and hides the command fields", async () => {
+  it("drops the command of the T3 Code built-in switched from Terminal to T3 Code, and hides the command fields", async () => {
     mockPersistSettings.mockResolvedValue({ agents: [] });
+    // Config rejects a command on a t3code agent, so only a Terminal agent can
+    // carry one into the switch.
     renderAgentSettings({
-      agents: [{ key: "t3code", label: "T3 Code", protocol: "t3code", command: ["/opt/t3"], enabled: true }],
+      agents: [{ key: "t3code", label: "T3 Code", command: ["/opt/t3"], enabled: true }],
       onUpdate: vi.fn(),
     });
 
     await expandAgent("T3 Code");
+    await fireEvent.click(screen.getByTitle("T3 Code experience"));
+    await fireEvent.click(screen.getByRole("option", { name: "T3 Code" }));
     expect(screen.queryByLabelText("T3 Code binary")).toBeNull();
 
     await fireEvent.click(screen.getByRole("button", { name: "Save workspace agents" }));

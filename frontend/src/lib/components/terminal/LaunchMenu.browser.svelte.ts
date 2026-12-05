@@ -57,13 +57,13 @@ it.runIf(canHover)("shows a row's send button only while that row is hovered or 
   // resting state.
   expect([opacity("Send review to Helper"), opacity("Send triage to Helper")]).toEqual(["0", "0"]);
 
-  await userEvent.hover(page.getByRole("button", { name: "review", exact: true }));
+  await userEvent.hover(page.getByRole("button", { name: "review Codex", exact: true }));
   await expect.poll(() => [opacity("Send review to Helper"), opacity("Send triage to Helper")]).toEqual(["1", "0"]);
 
   await userEvent.hover(page.getByRole("button", { name: "Quick actions" }));
   await expect.poll(() => opacity("Send review to Helper")).toBe("0");
 
-  page.getByRole("button", { name: "review", exact: true }).element().focus();
+  page.getByRole("button", { name: "review Codex", exact: true }).element().focus();
   await userEvent.tab();
   expect(document.activeElement?.getAttribute("aria-label")).toBe("Send review to Helper");
   await expect.poll(() => [opacity("Send review to Helper"), opacity("Send triage to Helper")]).toEqual(["1", "0"]);
@@ -77,15 +77,15 @@ it.runIf(!canHover)("keeps every send button visible when the pointer cannot hov
 it.runIf(canHover)("puts a draft button beside the send button, inside the row and clear of its label", async () => {
   const drafted: string[] = [];
   await openMenu({ onQuickActionDraftInSession: (action: { label: string }) => drafted.push(action.label) });
-  await userEvent.hover(page.getByRole("button", { name: "review", exact: true }));
+  await userEvent.hover(page.getByRole("button", { name: "review Codex", exact: true }));
   await expect.poll(() => [opacity("Edit review in Helper"), opacity("Send review to Helper")]).toEqual(["1", "1"]);
 
   const rect = (name: string) => page.getByRole("button", { name, exact: true }).element().getBoundingClientRect();
-  const row = rect("review");
+  const row = rect("review Codex");
   const edit = rect("Edit review in Helper");
   const send = rect("Send review to Helper");
   const label = page
-    .getByRole("button", { name: "review", exact: true })
+    .getByRole("button", { name: "review Codex", exact: true })
     .element()
     .querySelector(".launch-target-label")!;
   expect(edit.right).toBeLessThanOrEqual(send.left);

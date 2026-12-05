@@ -550,6 +550,17 @@ local to Forge, and a saved built-in configuration enables Forge without
 recording shared consent. Forge has no setting or command to clear the shared
 choice.
 
+The shared choice can also name an embedding server and the apps allowed to
+send text there. When it lists `kenn-forge` and Forge has no embeddings
+configuration, the Forge that syncs providers embeds through that server at its
+next launch, ahead of the built-in server, and rebuilds its index when the
+model changes. Forge sends `input_type` (`document` or `query`) with each
+request, so the server must accept that field. `kenn-forge embeddings local`
+asks before replacing a listed shared server and rebuilding the index.
+If a new server uses different weights under the same model name and
+dimensions, Forge keeps the existing index; stop Forge, remove `semantic.db`
+from its data directory, and restart Forge to rebuild it.
+
 To configure an endpoint yourself, for example Ollama:
 
 ```toml
@@ -711,11 +722,11 @@ question all assumptions
 """
 ```
 
-`agent` references a workspace agent key, and labels must be unique regardless
-of case. Prompts can contain printable text and line breaks up to 64 KiB,
-matching the rules for a terminal agent's first message. If a quick action's
-agent is missing or unavailable, the action stays visible but disabled until
-you fix the agent.
+`agent` references a workspace agent key, and each label and agent pair must be
+unique regardless of case. Prompts can contain printable text and line breaks up
+to 64 KiB, matching the rules for a terminal agent's first message. If a quick
+action's agent is missing or unavailable, the action stays visible but disabled
+until you fix the agent.
 
 For an ACP chat agent with `protocol = "acp"`, a quick action can also pick the
 chat's model, mode, effort, or any other option the agent offers. Under

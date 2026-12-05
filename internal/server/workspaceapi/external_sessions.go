@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -859,6 +860,12 @@ const errT3CodeUnlinked = localruntime.ACPMirrorRefusalError("this chat is disco
 
 var errT3CLINotFound = errors.New("t3 isn't on the Forge daemon's PATH, so Forge can't send this prompt to the agent's T3 Code thread")
 
+// t3CLIMissing reports a t3 that could not be run because it is gone: not
+// on PATH, or removed from the path Forge resolved.
+func t3CLIMissing(err error) bool {
+	return errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist)
+}
+
 type t3ThreadCheckError struct {
 	stderr string
 	err    error
@@ -897,7 +904,7 @@ func (s *Handler) deliverToT3CodeThread(ctx context.Context, thread string, comm
 		return t3PromptNotSentError{errors.New("T3 Code has no such thread yet, or it was deleted in T3 Code, so Forge didn't send this prompt")}
 	}
 	if err != nil {
-		if errors.Is(err, exec.ErrNotFound) {
+		if t3CLIMissing(err) {
 			return t3PromptNotSentError{errT3CLINotFound}
 		}
 		if errors.Is(err, context.DeadlineExceeded) {
@@ -1003,8 +1010,9 @@ func sendToT3CodeThread(ctx context.Context, bin, thread, text string) error {
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, exec.ErrNotFound) {
-		return errT3CLINotFound
+	// A t3 that disappeared after the thread check never received the prompt.
+	if t3CLIMissing(err) {
+		return t3PromptNotSentError{errT3CLINotFound}
 	}
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return errors.New("T3 Code didn't confirm it got this prompt in time. Check the T3 Code thread, including its queued messages, before you send it again")

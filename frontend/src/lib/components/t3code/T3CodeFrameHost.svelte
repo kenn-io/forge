@@ -43,6 +43,8 @@
   // Set after one reset from an escaped frame so a frame that keeps escaping
   // falls through to the error state instead of looping.
   let escapeReset = false;
+  // Removes the focus listeners on the frame's current document.
+  let removeFrameFocusListeners: (() => void) | null = null;
 
   const shown = $derived(slot !== null && rect !== null && rect.width > 0 && rect.height > 0 && status === "loaded");
 
@@ -81,8 +83,23 @@
   function handleLoad(): void {
     // contentDocument is null for a cross-origin document, which is not T3 Code.
     const doc = iframeEl?.contentDocument ?? null;
+    removeFrameFocusListeners?.();
+    removeFrameFocusListeners = null;
     if (doc?.querySelector('script[data-forge-t3-embed="1"]')) {
       escapeReset = false;
+      // The frame's own window sees focus enter and leave it every way,
+      // including from or to another frame and out to content here that
+      // takes no focus, none of which fires an event in this window.
+      const win = doc.defaultView;
+      if (win) {
+        const relay = () => relayFrameFocus();
+        win.addEventListener("focus", relay);
+        win.addEventListener("blur", relay);
+        removeFrameFocusListeners = () => {
+          win.removeEventListener("focus", relay);
+          win.removeEventListener("blur", relay);
+        };
+      }
       setT3CodeFrameStatus("loaded");
       return;
     }
@@ -124,6 +141,8 @@
       },
     });
     return () => {
+      removeFrameFocusListeners?.();
+      removeFrameFocusListeners = null;
       unregister();
       setT3CodeFrameStatus("loading");
     };
@@ -212,9 +231,6 @@
   });
 </script>
 
-<!-- Focus entering the frame blurs this window; focus leaving it lands on an
-     element here. -->
-<svelte:window onblur={() => relayFrameFocus()} onfocusincapture={() => relayFrameFocus()} />
 <svelte:document onfocusin={dropFocusTakenElsewhere} />
 
 {#if sessions.length > 0}

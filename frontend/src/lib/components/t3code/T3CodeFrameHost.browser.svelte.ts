@@ -412,4 +412,83 @@ describe("T3CodeFrameHost in a terminal split", () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(frame), WAIT);
     await vi.waitFor(() => expect(onSelect).toHaveBeenLastCalledWith("chat-a"), WAIT);
   });
+
+  // Another frame on the page, such as an MCP widget, with something to type in.
+  function otherFrame(): HTMLIFrameElement {
+    const other = document.createElement("iframe");
+    other.title = "Other frame";
+    other.srcdoc = "<!doctype html><input aria-label='Other field'>";
+    other.style.cssText = "position: absolute; left: 0; top: 450px; width: 200px; height: 60px;";
+    document.body.append(other);
+    return other;
+  }
+
+  function focusoutsOn(el: HTMLElement): EventTarget[] {
+    const seen: EventTarget[] = [];
+    el.addEventListener("focusout", (event) => seen.push(event.target!));
+    return seen;
+  }
+
+  it("selects the chat whose frame takes the keyboard from another frame", async () => {
+    await frameOver(keyB);
+    claimT3CodeFrame(keyA);
+    flushSync();
+    const frame = await frameOver(keyA);
+    const other = otherFrame();
+    try {
+      await vi.waitFor(() => expect(other.contentDocument?.querySelector("input")).not.toBeNull(), WAIT);
+      await page.elementLocator(other).click();
+      await vi.waitFor(() => expect(document.activeElement).toBe(other), WAIT);
+
+      await page.elementLocator(frame).click();
+
+      await vi.waitFor(() => expect(document.activeElement).toBe(frame), WAIT);
+      await vi.waitFor(() => expect(onSelect).toHaveBeenLastCalledWith("chat-a"), WAIT);
+    } finally {
+      other.remove();
+    }
+  });
+
+  it("reports the chat losing the keyboard to another frame", async () => {
+    await frameOver(keyB);
+    claimT3CodeFrame(keyA);
+    flushSync();
+    const frame = await frameOver(keyA);
+    const other = otherFrame();
+    try {
+      await page.elementLocator(frame).click();
+      await vi.waitFor(() => expect(onSelect).toHaveBeenLastCalledWith("chat-a"), WAIT);
+      const focusouts = focusoutsOn(slotOf(keyA));
+
+      await page.elementLocator(other).click();
+
+      await vi.waitFor(() => expect(document.activeElement).toBe(other), WAIT);
+      await vi.waitFor(() => expect(focusouts).toEqual([slotOf(keyA).firstElementChild]), WAIT);
+    } finally {
+      other.remove();
+    }
+  });
+
+  it("reports the chat losing the keyboard to a click on content that takes no focus", async () => {
+    await frameOver(keyB);
+    claimT3CodeFrame(keyA);
+    flushSync();
+    const frame = await frameOver(keyA);
+    const plain = document.createElement("div");
+    plain.textContent = "Plain text";
+    plain.style.cssText = "position: absolute; left: 0; top: 450px; width: 200px; height: 60px;";
+    document.body.append(plain);
+    try {
+      await page.elementLocator(frame).click();
+      await vi.waitFor(() => expect(onSelect).toHaveBeenLastCalledWith("chat-a"), WAIT);
+      const focusouts = focusoutsOn(slotOf(keyA));
+
+      await page.elementLocator(plain).click();
+
+      await vi.waitFor(() => expect(document.activeElement).toBe(document.body), WAIT);
+      await vi.waitFor(() => expect(focusouts).toEqual([slotOf(keyA).firstElementChild]), WAIT);
+    } finally {
+      plain.remove();
+    }
+  });
 });

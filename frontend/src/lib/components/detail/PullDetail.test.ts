@@ -4793,6 +4793,38 @@ describe("PullDetail inline workspace handoff", () => {
     expect(controller.launchSession).toHaveBeenCalledWith("devbox-agent");
   });
 
+  it("keeps T3 Code quick actions off a linked remote workspace whose own agents omit it", async () => {
+    const controller = {
+      ...createTestController("split"),
+      effectiveWorkspaceRef: () => ({ id: "ws-remote", status: "ready", hostKey: "devbox:compute-a" }),
+      // The remote runtime read has already dropped T3 Code.
+      launchTargets: () => [
+        { key: "devbox-agent", label: "Devbox Agent", kind: "agent" as const, source: "builtin", available: true },
+      ],
+    };
+    const apiClient = { GET: vi.fn().mockResolvedValue({ data: { hosts: [] } }), POST: vi.fn() };
+    const { settings } = renderPullDetail(pullDetail(), undefined, apiClient, {
+      hideWorkspaceAction: false,
+      inlineWorkspace: controller,
+    });
+    settings.setLaunchTargets([
+      { source: "builtin", key: "t3code", label: "T3 Code", kind: "t3code", available: true },
+    ]);
+    settings.setQuickActions([
+      { label: "Chat", agent: "t3code", prompt: "summarize this change" },
+      { label: "Review", agent: "devbox-agent", prompt: "Review this change" },
+    ]);
+
+    await fireEvent.click(await screen.findByRole("button", { name: "Quick actions" }));
+    const chat = screen.getByRole("menuitem", { name: /Chat/ }) as HTMLButtonElement;
+    expect(chat.disabled).toBe(true);
+    expect(chat.textContent).toContain("T3 Code is not available on other machines");
+    // An agent only the other machine has stays offered there.
+    expect((screen.getByRole("menuitem", { name: /Review/ }) as HTMLButtonElement).disabled).toBe(false);
+    await fireEvent.click(chat);
+    expect(apiClient.POST).not.toHaveBeenCalled();
+  });
+
   it("names an unavailable default and creates on a machine the user picks instead", async () => {
     const apiClient = {
       GET: vi.fn().mockResolvedValue({

@@ -1566,6 +1566,7 @@
               launchTargets={workspace.hostKey === undefined
                 ? settings.getLaunchTargets()
                 : (inlineWorkspace.launchTargets() ?? [])}
+              quickActionTargets={settings.getLaunchTargets()}
               disabled={staleIssue || workspaceDeletionLifecycle}
               launchBusy={inlineWorkspace.sessionLaunching()}
               onCreate={(targetKey) => {

@@ -31,6 +31,13 @@
     label: string;
     busyLabel?: string;
     launchTargets: LaunchTarget[];
+    /**
+     * This Forge's launch targets, which decide what quick actions can run.
+     * Defaults to launchTargets; pass them when launchTargets come from a
+     * workspace on another machine, whose list omits agents no other machine
+     * can use.
+     */
+    quickActionTargets?: LaunchTarget[];
     busy?: boolean;
     disabled?: boolean;
     disabledReason?: string;
@@ -60,6 +67,7 @@
     label,
     busyLabel = "Creating…",
     launchTargets,
+    quickActionTargets,
     busy = false,
     disabled = false,
     disabledReason = "",
@@ -103,11 +111,11 @@
   const launchMenuTitle = $derived(primary ? "Launch an agent" : "Create and launch an agent");
 
   function quickActionTarget(action: QuickAction): LaunchTarget | undefined {
-    return findQuickActionTarget(action, launchTargets);
+    return findQuickActionTarget(action, quickActionTargets ?? launchTargets);
   }
 
   function quickActionDisabledReason(action: QuickAction): string {
-    return quickActionUnavailableReason(action, launchTargets, remoteHost);
+    return quickActionUnavailableReason(action, quickActionTargets ?? launchTargets, remoteHost);
   }
 
   function enabledItems(): HTMLButtonElement[] {

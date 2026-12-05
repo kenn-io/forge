@@ -74,6 +74,18 @@ func (d *DB) RecordWorkspaceRuntimeSession(
 	})
 }
 
+// ForgetWorkspaceAgentLaunch removes the launch recorded for sessionKey, for
+// a session recorded before its agent was started that never started.
+func (d *DB) ForgetWorkspaceAgentLaunch(ctx context.Context, sessionKey string) error {
+	if _, err := d.execContext(ctx, `
+		DELETE FROM forge_workspace_agent_launches WHERE session_key = ?`,
+		sessionKey,
+	); err != nil {
+		return fmt.Errorf("forget workspace agent launch: %w", err)
+	}
+	return nil
+}
+
 // PreferredWorkspaceAgentTarget returns the most frequently launched allowed
 // agent target since the supplied time. Recency and target key break ties.
 func (d *DB) PreferredWorkspaceAgentTarget(

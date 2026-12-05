@@ -492,6 +492,9 @@ func TestT3CodeRefusedLaunchLeavesNoSession(t *testing.T) {
 	rows, err := f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
 	require.NoError(t, err)
 	assert.Empty(t, rows)
+	_, counted, err := f.database.PreferredWorkspaceAgentTarget(t.Context(), time.Time{}, []string{"t3code"})
+	require.NoError(t, err)
+	assert.False(t, counted, "a launch T3 Code refused is not counted as agent usage")
 }
 
 func TestT3CodeUncertainLaunchStaysStoppable(t *testing.T) {
@@ -509,6 +512,75 @@ func TestT3CodeUncertainLaunchStaysStoppable(t *testing.T) {
 	stop := f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID+"/runtime/sessions/"+rows[0].SessionKey, nil, nil)
 	require.Equal(t, http.StatusNoContent, stop.Code, stop.Body.String())
 	rows, err = f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
+	require.NoError(t, err)
+	assert.Empty(t, rows)
+}
+
+func TestT3CodeUncertainLaunchNeverResendsItsPrompt(t *testing.T) {
+	t.Parallel()
+	f := newT3Fixture(t)
+	f.launchOutcome.Store("drop")
+	rec := f.do(t, http.MethodPost, "/api/v1/workspaces/"+f.wsID+"/runtime/agent-handoffs",
+		map[string]any{"target_key": "t3code", "message": "fix the bug"}, nil)
+	require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+	rows, err := f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+
+	// T3 Code may already be working on the prompt, so Forge reports the
+	// delivery as uncertain and does not send it again.
+	retry := f.do(t, http.MethodPost,
+		"/api/v1/workspaces/"+f.wsID+"/runtime/sessions/"+rows[0].SessionKey+"/initial-message",
+		map[string]any{"target_key": "t3code", "message": "fix the bug"}, nil)
+	var status agentInitialMessageStatusResponse
+	require.NoError(t, json.Unmarshal(retry.Body.Bytes(), &status), retry.Body.String())
+	assert.Equal(t, initialMessageUncertain, status.State)
+	_, err = os.Stat(f.sendRecord)
+	assert.ErrorIs(t, err, os.ErrNotExist, "the prompt is not sent a second time")
+}
+
+// Not parallel: it reads every goroutine's stack to see Stop waiting.
+func TestT3CodeStopWaitsForItsLaunch(t *testing.T) { //nolint:paralleltest // reads every goroutine's stack
+	f := newT3Fixture(t)
+	gate := make(chan struct{})
+	var release sync.Once
+	t.Cleanup(func() { release.Do(func() { close(gate) }) })
+	f.mu.Lock()
+	f.launchGap = gate
+	f.mu.Unlock()
+
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		f.do(t, http.MethodPost, "/api/v1/workspaces/"+f.wsID+"/runtime/sessions", map[string]any{"target_key": "t3code"}, nil)
+	})
+	// The session is listed while T3 Code holds the launch.
+	var key string
+	require.Eventually(t, func() bool {
+		rows, err := f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
+		if err != nil || len(rows) != 1 || f.launches.Load() != 1 {
+			return false
+		}
+		key = rows[0].SessionKey
+		return true
+	}, 10*time.Second, 5*time.Millisecond)
+
+	wg.Go(func() {
+		rec := f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID+"/runtime/sessions/"+key, nil, nil)
+		assert.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	})
+	require.Eventually(t, func() bool {
+		stacks := make([]byte, 1<<22)
+		stacks = stacks[:runtime.Stack(stacks, true)]
+		return bytes.Contains(stacks, []byte("stopWorkspaceRuntimeSession(")) &&
+			bytes.Contains(stacks, []byte("(*KeyedLocks).Lock("))
+	}, 10*time.Second, 5*time.Millisecond, "Stop waits for the launch")
+	assert.Empty(t, f.calls("orchestration.forceStopThread"))
+
+	release.Do(func() { close(gate) })
+	wg.Wait()
+	stops := f.calls("orchestration.forceStopThread")
+	require.Len(t, stops, 1, "Stop ends the thread the launch started")
+	rows, err := f.database.ListWorkspaceRuntimeSessions(t.Context(), f.wsID)
 	require.NoError(t, err)
 	assert.Empty(t, rows)
 }

@@ -3122,8 +3122,9 @@ func (s *Handler) stopWorkspaceRuntimeSession(
 		return nil, err
 	}
 	// Recovery reads the row again under this lock, so a stopped runtime
-	// stays stopped.
-	defer s.workspaceRuntimeLocks.Lock(summary.ID)()
+	// stays stopped, and a T3 Code launch holds it until its outcome is known.
+	unlock := s.workspaceRuntimeLocks.Lock(summary.ID)
+	defer unlock()
 	t3Row, err := s.storedT3CodeSession(ctx, summary.ID, input.SessionKey)
 	if err != nil {
 		return nil, httpapi.Internal("read T3 Code session: " + err.Error())

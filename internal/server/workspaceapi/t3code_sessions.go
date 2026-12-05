@@ -75,6 +75,10 @@ func (s *Handler) launchT3CodeThread(
 		return localruntime.SessionInfo{}, httpapi.Conflict(httpapi.CodeConflict, "workspace is being stopped", nil)
 	}
 	defer s.runtime.EndLaunch(summary.ID)
+	// Stop takes this lock too, so it waits for the launch's outcome instead
+	// of forgetting the session before T3 Code starts its thread.
+	unlock := s.workspaceRuntimeLocks.Lock(summary.ID)
+	defer unlock()
 	key, err := localruntime.NewSessionKey(summary.ID)
 	if err != nil {
 		return localruntime.SessionInfo{}, httpapi.Internal("allocate T3 Code session key: " + err.Error())
@@ -105,6 +109,12 @@ func (s *Handler) launchT3CodeThread(
 	if err := s.recordRuntimeSession(ctx, summary.ID, session, "session"); err != nil {
 		return localruntime.SessionInfo{}, err
 	}
+	// The opening prompt travels with the launch. Reserving it first keeps a
+	// launch with an unknown outcome from having its prompt sent again.
+	attempt := initialMessageAttempt{TargetKey: target.Key, Message: initialMessage}
+	if session.InitialMessageProvided {
+		s.reserveInitialMessageAttempt(summary.ID, session.Key, attempt)
+	}
 	_, err = s.t3Code.LaunchThread(ctx, t3code.LaunchThreadRequest{
 		ThreadID:       session.T3CodeThreadID,
 		CommandID:      uuid.NewV4().String(),
@@ -116,29 +126,35 @@ func (s *Handler) launchT3CodeThread(
 		RepoName:       summary.RepoName,
 		InitialMessage: initialMessage,
 	})
-	if err != nil {
-		if errors.Is(err, t3code.ErrLaunchNotSent) || errors.Is(err, t3code.ErrLaunchRefused) {
-			// T3 Code has no such thread, so the session is gone too.
-			forgetCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), t3CleanupTimeout)
-			defer cancel()
-			if forgetErr := s.workspaces.ForgetRuntimeSession(forgetCtx, summary.ID, session.Key); forgetErr != nil {
-				slog.Warn("forget T3 Code session that never launched",
-					"workspace_id", summary.ID, "session_key", session.Key, "err", forgetErr)
-			}
-		}
-		// Otherwise T3 Code may have started the thread: the session stays,
-		// so Stop or deletion can still stop it.
-		s.invalidateWorkspaceEnrichment(summary.ID)
-		return localruntime.SessionInfo{}, t3LaunchError(err)
-	}
 	s.invalidateWorkspaceEnrichment(summary.ID)
-	if session.InitialMessageProvided {
-		s.reserveInitialMessageAttempt(summary.ID, session.Key, initialMessageAttempt{
-			TargetKey: target.Key, Message: initialMessage,
-		})
-		s.finishInitialMessageAttempt(summary.ID, session.Key, initialMessageDelivered)
+	if err == nil {
+		if session.InitialMessageProvided {
+			s.finishInitialMessageAttempt(summary.ID, session.Key, initialMessageDelivered)
+		}
+		return session, nil
 	}
-	return session, nil
+	if errors.Is(err, t3code.ErrLaunchNotSent) || errors.Is(err, t3code.ErrLaunchRefused) {
+		// T3 Code has no such thread, so the session is gone too.
+		if session.InitialMessageProvided {
+			s.releaseInitialMessageAttempt(summary.ID, session.Key, attempt)
+		}
+		forgetCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), t3CleanupTimeout)
+		defer cancel()
+		if forgetErr := s.workspaces.ForgetRuntimeSession(forgetCtx, summary.ID, session.Key); forgetErr != nil {
+			slog.Warn("forget T3 Code session that never launched",
+				"workspace_id", summary.ID, "session_key", session.Key, "err", forgetErr)
+		}
+		// It never ran, so it does not count toward the agent Forge prefers.
+		if forgetErr := s.db.ForgetWorkspaceAgentLaunch(forgetCtx, session.Key); forgetErr != nil {
+			slog.Warn("forget usage of T3 Code session that never launched",
+				"workspace_id", summary.ID, "session_key", session.Key, "err", forgetErr)
+		}
+	} else if session.InitialMessageProvided {
+		// T3 Code may have started the thread with its prompt: the session
+		// stays, so Stop or deletion can still stop it.
+		s.finishInitialMessageAttempt(summary.ID, session.Key, initialMessageUncertain)
+	}
+	return localruntime.SessionInfo{}, t3LaunchError(err)
 }
 
 func t3LaunchError(err error) error {

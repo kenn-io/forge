@@ -328,6 +328,7 @@ import {
   resetWorkspaceHostForTest,
 } from "../../stores/workspace-host.svelte.ts";
 import { navigate } from "../../stores/router.svelte.ts";
+import { registerT3CodeFrame } from "../../stores/t3code-frame.svelte.ts";
 
 const runningSession = {
   key: "ws-1:helper",
@@ -7171,6 +7172,89 @@ describe("WorkspaceTerminalView", () => {
       await fireEvent.click(within(strip).getByRole("button", { name: "Quick actions" }));
       const menu = screen.getByRole("dialog", { name: "Quick actions" });
       expect(within(menu).queryAllByRole("button", { name: "Send Review to Helper" })).toHaveLength(offered ? 1 : 0);
+    });
+
+    it("sends a quick action to a running T3 Code chat, or hands it to the chat as a draft", async () => {
+      const t3Session = {
+        ...runningSession,
+        key: "ws-1:t3",
+        target_key: "t3code",
+        label: "T3 Chat",
+        kind: "t3code",
+        t3code_environment_id: "env-local",
+        t3code_thread_id: "thread-1",
+      } satisfies RuntimeSession;
+      mocks.getWorkspaceRuntime.mockResolvedValue({ ...runtimeWithStaleSession(), sessions: [t3Session] });
+      const handoffBodies: unknown[] = [];
+      const originalFetch = globalThis.fetch;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: Request | URL | string, init?: RequestInit) => {
+          const request = input instanceof Request ? input : new Request(String(input), init);
+          if (!request.url.includes("/workspaces/ws-1/runtime/agent-handoffs")) return originalFetch(input, init);
+          handoffBodies.push(await request.json());
+          return Response.json({
+            session: t3Session,
+            initial_message: { state: "delivered", target_key: "t3code", message_bytes: 18 },
+          });
+        }),
+      );
+      const drafts: [string, string][] = [];
+      let frameShowing = true;
+      mocks.quickActions = [{ label: "Review", agent: "helper", prompt: "Review this change" }];
+      render(WorkspaceTerminalView, { props: { workspaceId: "ws-1" } });
+      await screen.findByRole("tab", { name: /T3 Chat/ });
+      const strip = screen.getAllByRole("tablist", { name: "Workflow group tabs" })[0]!;
+      const menuButton = async (name: string) => {
+        await fireEvent.click(within(strip).getByRole("button", { name: "Quick actions" }));
+        await fireEvent.click(
+          within(screen.getByRole("dialog", { name: "Quick actions" })).getByRole("button", { name }),
+        );
+      };
+
+      await menuButton("Send Review to T3 Chat");
+      await waitFor(() =>
+        expect(handoffBodies).toEqual([{ session_key: t3Session.key, message: "Review this change" }]),
+      );
+      expect(drafts).toEqual([]);
+
+      // Stands in for the shared T3 Code frame, which T3CodeFrameHost tests
+      // cover. Registered last, so it replaces the one the view mounted.
+      onTestFinished(
+        registerT3CodeFrame({
+          focus: () => false,
+          draft: (key, prompt) => {
+            if (!frameShowing) return false;
+            drafts.push([key, prompt]);
+            return true;
+          },
+          retry: () => {},
+        }),
+      );
+      await menuButton("Edit Review in T3 Chat");
+      expect(drafts).toEqual([
+        [sessionHostKey("ws-1", undefined, t3Session.key, t3Session.created_at), "Review this change"],
+      ]);
+      expect(handoffBodies).toHaveLength(1);
+      expect(mocks.showFlash).not.toHaveBeenCalled();
+
+      frameShowing = false;
+      await menuButton("Edit Review in T3 Chat");
+      expect(mocks.showFlash).toHaveBeenCalledWith('"Review" was not put in T3 Chat: its chat is not showing.', {
+        tone: "danger",
+      });
+      expect(mocks.launchWorkspaceSession).not.toHaveBeenCalled();
+    });
+
+    it("offers no draft to a terminal agent", async () => {
+      mocks.quickActions = [{ label: "Review", agent: "helper", prompt: "Review this change" }];
+      render(WorkspaceTerminalView, { props: { workspaceId: "ws-1" } });
+      await screen.findByRole("tab", { name: /Helper/ });
+      const strip = screen.getAllByRole("tablist", { name: "Workflow group tabs" })[0]!;
+      await fireEvent.click(within(strip).getByRole("button", { name: "Quick actions" }));
+      const menu = screen.getByRole("dialog", { name: "Quick actions" });
+      expect(within(menu).getByRole("button", { name: "Send Review to Helper" })).toBeTruthy();
+      expect(within(menu).queryByRole("button", { name: /^Edit Review in/ })).toBeNull();
     });
 
     it("keeps an explicitly opened launcher dismissed when its workspace becomes visible", async () => {

@@ -80,6 +80,42 @@ describe("LaunchMenu", () => {
     expect(onQuickAction).toHaveBeenCalledExactlyOnceWith(claude);
   });
 
+  it("names each same-label quick action's agent on its draft button and drafts the picked one", async () => {
+    const onQuickAction = vi.fn();
+    const onQuickActionInSession = vi.fn();
+    const onQuickActionDraftInSession = vi.fn();
+    const antigravity = { label: "triage-pr", agent: "antigravity-acp", prompt: "/triage-pr" };
+    const claude = { label: "triage-pr", agent: "claude-acp", prompt: "/triage-pr" };
+    render(LaunchMenu, {
+      props: {
+        launchTargets: [
+          { key: "claude-acp", label: "Claude (ACP)", kind: "acp", source: "builtin", available: true },
+          { key: "antigravity-acp", label: "Antigravity (ACP)", kind: "acp", source: "builtin", available: true },
+        ],
+        quickActions: [claude, antigravity],
+        onQuickAction,
+        onQuickActionInSession,
+        onQuickActionDraftInSession,
+        currentSession: { label: "Chat" },
+      },
+    });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Quick actions" }));
+    const menu = screen.getByRole("dialog", { name: "Quick actions" });
+    await fireEvent.click(within(menu).getByRole("button", { name: "Edit triage-pr (Claude (ACP)) in Chat" }));
+    expect(onQuickActionDraftInSession).toHaveBeenCalledExactlyOnceWith(claude);
+
+    await fireEvent.click(screen.getByRole("button", { name: "Quick actions" }));
+    await fireEvent.click(
+      within(screen.getByRole("dialog", { name: "Quick actions" })).getByRole("button", {
+        name: "Edit triage-pr (Antigravity (ACP)) in Chat",
+      }),
+    );
+    expect(onQuickActionDraftInSession).toHaveBeenLastCalledWith(antigravity);
+    expect(onQuickActionInSession).not.toHaveBeenCalled();
+    expect(onQuickAction).not.toHaveBeenCalled();
+  });
+
   it("sends a quick action to the session open beside it without launching", async () => {
     const onQuickAction = vi.fn();
     const onQuickActionInSession = vi.fn();

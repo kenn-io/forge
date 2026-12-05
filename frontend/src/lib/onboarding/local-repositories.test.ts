@@ -14,7 +14,10 @@ vi.mock("../api/project-intake.js", async (original) => ({
 
 describe("local repositories", () => {
   it("keeps a typed path when a scan finishes later", async () => {
-    let finish!: (value: { home_dir: string; repositories: { name: string; local_path: string; added: boolean }[] }) => void;
+    let finish!: (value: {
+      home_dir: string;
+      repositories: { name: string; local_path: string; added: boolean }[];
+    }) => void;
     mocks.scan.mockReturnValue(
       Effect.promise(
         () =>

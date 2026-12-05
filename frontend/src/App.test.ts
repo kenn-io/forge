@@ -241,10 +241,10 @@ describe("App feature routes", () => {
   it("keeps completed setup closed when local projects cannot be read", async () => {
     localStorage.setItem("kenn-forge:first-run-onboarding", "complete");
     startup.emptyConfiguredRepos = true;
-    const listProjects = vi.fn(async () => {
+    const listFilesystemRepositories = vi.fn(async () => {
       throw new Error("unavailable");
     });
-    const runtime = makeTestAppRuntime(makeGeneratedClient({ ProjectsService: { listProjects } }));
+    const runtime = makeTestAppRuntime(makeGeneratedClient({ SystemService: { listFilesystemRepositories } }));
     let projectRead: Promise<unknown> | undefined;
     const runCommand: OwnedAppRuntime["runCommand"] = (program, options) => {
       const execution = runtime.runCommand(program, options);
@@ -254,10 +254,33 @@ describe("App feature routes", () => {
     const { default: App } = await import("./App.svelte");
     try {
       render(App, { target: createAppTarget(), props: { runtime: { ...runtime, runCommand } } });
-      await waitFor(() => expect(listProjects).toHaveBeenCalled());
+      await waitFor(() => expect(listFilesystemRepositories).toHaveBeenCalled());
       await projectRead;
       await tick();
       expect(screen.queryByRole("region", { name: "Kenn Forge first-run setup" })).toBeNull();
+    } finally {
+      cleanup();
+      await Effect.runPromise(runtime.disposeEffect);
+    }
+  });
+
+  it.each([
+    { added: false, opens: true },
+    { added: true, opens: false },
+  ])("reopens completed setup only without available registered projects", async ({ added, opens }) => {
+    localStorage.setItem("kenn-forge:first-run-onboarding", "complete");
+    startup.emptyConfiguredRepos = true;
+    const listFilesystemRepositories = vi.fn(async () => ({
+      repositories: [{ name: "repo", local_path: "/code/repo", added }],
+    }));
+    const runtime = makeTestAppRuntime(makeGeneratedClient({ SystemService: { listFilesystemRepositories } }));
+    const { default: App } = await import("./App.svelte");
+    try {
+      render(App, { target: createAppTarget(), props: { runtime } });
+      await waitFor(() => expect(listFilesystemRepositories).toHaveBeenCalled());
+      await waitFor(() =>
+        expect(Boolean(screen.queryByRole("region", { name: "Kenn Forge first-run setup" }))).toBe(opens),
+      );
     } finally {
       cleanup();
       await Effect.runPromise(runtime.disposeEffect);

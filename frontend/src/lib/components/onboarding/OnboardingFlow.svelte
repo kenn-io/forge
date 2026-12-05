@@ -30,7 +30,6 @@
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { buildProviderPullRequestRoute } from "../../routes.js";
   import { navigate } from "../../stores/router.svelte.ts";
-  import { showFlash } from "../../stores/flash.svelte.js";
   import { readErrorMessage } from "../../stores/sync.svelte.js";
   import { githubAccount, refreshToolingStatus, resolveToolingStatus } from "../../stores/tooling-status.svelte.ts";
   import { recordWorkspaceCreated } from "../../stores/workspace-create-pending.svelte.js";
@@ -79,6 +78,7 @@
   let repositoryError = $state<string | null>(null);
   let providerConfirmed = $state(false);
   let importOpen = $state(false);
+  let localRecovery = $state(false);
   let importProvider = $state("github");
   let importHost = $state("github.com");
   let hub = $state.raw<FleetHub | undefined>();
@@ -128,7 +128,7 @@
     return github.user ? `${host} · @${github.user}` : host;
   });
   const activeStep = $derived<StepId>(
-    hasConfiguredRepos || providerConfirmed ? phase : "auth",
+    !localRecovery && (hasConfiguredRepos || providerConfirmed) ? phase : "auth",
   );
   const syncState = $derived(stores.sync.getSyncState());
   const visibleRepositories = $derived.by(() => {
@@ -564,6 +564,7 @@
 
   $effect(() => {
     const configured = hasConfiguredRepos;
+    if (localRecovery) return;
     const becameConfigured = configured && !hadConfiguredRepos;
     hadConfiguredRepos = configured;
     if (!becameConfigured || phase !== "repos") return;
@@ -684,7 +685,7 @@
         <LocalRepositoriesStep {local} />
         <ProviderReadinessStep
           {tooling}
-          busy={local.busy || local.loading}
+          busy={local.busy || local.loading || localRecovery}
           retrying={toolingRetrying}
           retryError={toolingRetryError}
           onCheckAgain={() => void retryTooling()}
@@ -693,9 +694,9 @@
           {hub}
         />
         <div class="step-actions step-actions--end">
-          <Button tone="info" surface="solid" disabled={local.busy || local.loading || localCount === 0} onclick={() => commitLocal(() => { onComplete(); navigate("/workspaces"); })}>
+          <Button tone="info" surface="solid" disabled={local.busy || local.loading || (!localRecovery && localCount === 0)} onclick={() => commitLocal(() => { if (localRecovery) localRecovery = false; else { onComplete(); navigate("/workspaces"); } })}>
             {#if local.busy}<Spinner size={13} />{/if}
-            {#if localCount === 0}Choose a repository{:else}Continue with {localCount} {localCount === 1 ? "repository" : "repositories"}{/if}
+            {#if localRecovery}Continue{:else if localCount === 0}Choose a repository{:else}Continue with {localCount} {localCount === 1 ? "repository" : "repositories"}{/if}
           </Button>
         </div>
       {:else if phase === "repos"}
@@ -924,7 +925,7 @@
   </div>
 </section>
 
-<RepoImportModal open={importOpen} initialProvider={importProvider} initialHost={importHost} {hub} onClose={() => { importOpen = false; }} onImported={(settings) => { runtime.runCommand(local.commit().pipe(Effect.tap((ok) => Effect.sync(() => { if (!ok) showFlash("Some local repositories could not be added.", { tone: "danger" }); stores.settings.setConfiguredRepos(settings.repos); stores.sync.refreshSyncStatus(); })), Effect.asVoid), { operation: "register onboarding repositories", safeContext: {}, onFailure: () => {} }); }} />
+<RepoImportModal open={importOpen} initialProvider={importProvider} initialHost={importHost} {hub} onClose={() => { importOpen = false; }} onImported={(settings) => { runtime.runCommand(local.commit().pipe(Effect.tap((ok) => Effect.sync(() => { if (!ok) localRecovery = true; stores.settings.setConfiguredRepos(settings.repos); stores.sync.refreshSyncStatus(); })), Effect.asVoid), { operation: "register onboarding repositories", safeContext: {}, onFailure: () => {} }); }} />
 
 <style>
   .onboarding {

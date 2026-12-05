@@ -13654,6 +13654,7 @@ type ClientInterface interface {
 	FederationQueryWorkspaceProviderStateWithResponse(ctx context.Context, options *FederationQueryWorkspaceProviderStateRequestOptions, reqEditors ...runtime.RequestEditorFn) (*FederationQueryWorkspaceProviderStateResp, error)
 	QueueFederationWorkspaceCleanupWithResponse(ctx context.Context, options *QueueFederationWorkspaceCleanupRequestOptions, reqEditors ...runtime.RequestEditorFn) (*QueueFederationWorkspaceCleanupResp, error)
 	CompleteFilesystemPathWithResponse(ctx context.Context, options *CompleteFilesystemPathRequestOptions, reqEditors ...runtime.RequestEditorFn) (*CompleteFilesystemPathResp, error)
+	ListFilesystemRepositoriesWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListFilesystemRepositoriesResp, error)
 	ValidateFilesystemRepoWithResponse(ctx context.Context, options *ValidateFilesystemRepoRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ValidateFilesystemRepoResp, error)
 	CreateFleetEnrollmentTokenWithResponse(ctx context.Context, options *CreateFleetEnrollmentTokenRequestOptions, reqEditors ...runtime.RequestEditorFn) (*CreateFleetEnrollmentTokenResp, error)
 	RevokeFederationEnrollmentWithResponse(ctx context.Context, options *RevokeFederationEnrollmentRequestOptions, reqEditors ...runtime.RequestEditorFn) (*RevokeFederationEnrollmentResp, error)
@@ -20438,6 +20439,73 @@ func (c *Client) CompleteFilesystemPathWithResponse(ctx context.Context, options
 					ContentType:   resp.Headers.Get("Content-Type"),
 					ContentLength: len(bodyBytes),
 					TargetType:    "CompleteFilesystemPathErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// ListFilesystemRepositories List local repositories
+func (c *Client) ListFilesystemRepositoriesWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListFilesystemRepositoriesResp, error) {
+	var err error
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/filesystem/repositories",
+		Method:     "GET",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/filesystem/repositories")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &ListFilesystemRepositoriesResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
+		problem := new(ListFilesystemRepositoriesErrorResponse)
+		if err := json.Unmarshal(resp.Content, problem); err != nil {
+			return out, fmt.Errorf("decode API error response: %w", err)
+		}
+		out.Error = problem
+	}
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(ListFilesystemRepositoriesResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "ListFilesystemRepositoriesResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(ListFilesystemRepositoriesErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "ListFilesystemRepositoriesErrorResponse",
 					Body:          bodyBytes,
 					Err:           err,
 				}
@@ -45920,6 +45988,20 @@ func (c *Client) CompleteFilesystemPathRaw(ctx context.Context, httpClient *http
 	return httpClient.Do(req)
 }
 
+// ListFilesystemRepositoriesRaw returns an unread response. The caller must close its body.
+func (c *Client) ListFilesystemRepositoriesRaw(ctx context.Context, httpClient *http.Client, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/filesystem/repositories",
+		Method:     "GET",
+	}
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return httpClient.Do(req)
+}
+
 // ValidateFilesystemRepoRaw returns an unread response. The caller must close its body.
 func (c *Client) ValidateFilesystemRepoRaw(ctx context.Context, httpClient *http.Client, options *ValidateFilesystemRepoRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
@@ -53669,6 +53751,21 @@ func NewCompleteFilesystemPathRequest(ctx context.Context, baseURL string, optio
 		Method:        "GET",
 		Options:       options,
 		QueryEncoding: queryEncoding,
+	}
+	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+}
+
+// NewListFilesystemRepositoriesRequest constructs a typed request for a caller-owned transport.
+func NewListFilesystemRepositoriesRequest(ctx context.Context, baseURL string, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
+	apiClient, err := runtime.NewAPIClient(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	c := NewClient(apiClient)
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/filesystem/repositories",
+		Method:     "GET",
 	}
 	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 }
@@ -64723,6 +64820,10 @@ type CompleteFilesystemPathResponse = FilesystemCompleteOutputBody
 
 type CompleteFilesystemPathErrorResponse = ProblemError
 
+type ListFilesystemRepositoriesResponse = FilesystemRepositoriesOutputBody
+
+type ListFilesystemRepositoriesErrorResponse = ProblemError
+
 type ValidateFilesystemRepoResponse = FilesystemValidateRepoOutputBody
 
 type ValidateFilesystemRepoErrorResponse = ProblemError
@@ -66871,6 +66972,15 @@ type CompleteFilesystemPathResp struct {
 	Error                             *CompleteFilesystemPathErrorResponse
 	JSON200                           *CompleteFilesystemPathResponse
 	ApplicationProblemPlusJSONDefault *CompleteFilesystemPathErrorResponse
+}
+
+type ListFilesystemRepositoriesResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	Error                             *ListFilesystemRepositoriesErrorResponse
+	JSON200                           *ListFilesystemRepositoriesResponse
+	ApplicationProblemPlusJSONDefault *ListFilesystemRepositoriesErrorResponse
 }
 
 type ValidateFilesystemRepoResp struct {
@@ -71583,6 +71693,13 @@ type FilesystemCompleteOutputBody struct {
 	Completions []string `json:"completions"`
 }
 
+type FilesystemRepositoriesOutputBody struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema       *string           `json:"$schema,omitempty"`
+	HomeDir      string            `json:"home_dir"`
+	Repositories []LocalRepository `json:"repositories"`
+}
+
 type FilesystemValidateRepoOutputBody struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema   *string `json:"$schema,omitempty"`
@@ -72508,6 +72625,12 @@ type LocalPreparationSeal struct {
 	PreparationDigest string `json:"preparation_digest"`
 	PreparationSeal   string `json:"preparation_seal"`
 	ProtocolVersion   int64  `json:"protocol_version"`
+}
+
+type LocalRepository struct {
+	Added     bool   `json:"added"`
+	LocalPath string `json:"local_path"`
+	Name      string `json:"name"`
 }
 
 type LocalSyncCeilingStatus struct {

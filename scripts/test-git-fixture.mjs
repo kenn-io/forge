@@ -28,6 +28,15 @@ export function createGitTestRepository(t, options = {}) {
     GIT_TERMINAL_PROMPT: "0",
   };
 
+  const enclosingRepo = spawnSync("git", ["-C", scratch, "rev-parse", "--absolute-git-dir"], {
+    encoding: "utf8",
+    env: gitEnv,
+  });
+  if (enclosingRepo.error) throw enclosingRepo.error;
+  if (enclosingRepo.status === 0) {
+    throw new Error(`fixture directory ${scratch} is inside a Git repository or worktree`);
+  }
+
   function git(...args) {
     const result = spawnSync("git", ["-C", root, ...args], {
       encoding: "utf8",

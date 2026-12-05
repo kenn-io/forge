@@ -4,6 +4,7 @@
 import type {
   CompleteFilesystemPathParams,
   FilesystemCompleteOutputBody,
+  FilesystemRepositoriesOutputBody,
   FilesystemValidateRepoOutputBody,
   ListUserRepositoriesOutputBody,
   ListUserRepositoriesParams,
@@ -92,6 +93,22 @@ export const completeFilesystemPath = async (
   options?: Parameters<typeof orvalFetch>[1],
 ): Promise<FilesystemCompleteOutputBody> => {
   return orvalFetch<FilesystemCompleteOutputBody>(getCompleteFilesystemPathUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getListFilesystemRepositoriesUrl = () => {
+  return `/filesystem/repositories`;
+};
+
+/**
+ * @summary List local repositories
+ */
+export const listFilesystemRepositories = async (
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<FilesystemRepositoriesOutputBody> => {
+  return orvalFetch<FilesystemRepositoriesOutputBody>(getListFilesystemRepositoriesUrl(), {
     ...options,
     method: "GET",
   });

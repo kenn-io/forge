@@ -419,6 +419,22 @@ func (s *Handler) registerProjectAtPath(
 	})
 	if err != nil {
 		if errors.Is(err, db.ErrProjectPathTaken) {
+			project, lookupErr := s.db.GetProjectByLocalPath(ctx, abs)
+			if lookupErr != nil {
+				return nil, httpapi.Internal("look up registered project: " + lookupErr.Error())
+			}
+			if project.IsStale {
+				if s.refreshProjectInventory == nil {
+					return nil, httpapi.Internal("cannot refresh registered project")
+				}
+				if refreshErr := s.refreshProjectInventory(ctx, project.ID); refreshErr != nil {
+					return nil, httpapi.Internal("refresh registered project: " + refreshErr.Error())
+				}
+				project, lookupErr = s.db.GetProjectByID(ctx, project.ID)
+				if lookupErr != nil || project.IsStale {
+					return nil, httpapi.Internal("could not refresh registered project")
+				}
+			}
 			return nil, httpapi.Conflict(
 				httpapi.CodeConflict,
 				"a project is already registered at "+abs,

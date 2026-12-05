@@ -9,10 +9,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
 	serverfake "go.kenn.io/forge/internal/testutil/serverfake"
 	servertest "go.kenn.io/forge/internal/testutil/servertest"
@@ -85,7 +87,7 @@ func TestFilesystemValidateRepo(t *testing.T) {
 	ts := httptest.NewServer(srv)
 	defer ts.Close()
 
-	repo := filepath.Join(t.TempDir(), "repo")
+	repo := filepath.Join(gitfixture.ScratchDir(t), "repo")
 	require.NoError(os.MkdirAll(repo, 0o755))
 	gitfixture.Run(t, repo, "init", "--initial-branch=main")
 	gitfixture.Run(t, repo, "config", "user.email", "test@example.com")
@@ -122,11 +124,80 @@ func TestFilesystemValidateRepo(t *testing.T) {
 	assert.True(valid)
 	assert.Equal(filepath.Base(repo), filepath.Base(rootPath))
 
-	valid, _, message := decode(t.TempDir())
+	valid, _, message := decode(gitfixture.ScratchDir(t))
 	assert.False(valid)
 	assert.Equal("Not a git repository", message)
 
 	valid, _, message = decode(filepath.Join(t.TempDir(), "missing"))
 	assert.False(valid)
 	assert.Equal("Directory not found", message)
+}
+
+func TestFilesystemRepositories(t *testing.T) {
+	home := gitfixture.ScratchDir(t)
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	physical, err := filepath.EvalSymlinks(gitfixture.ScratchDir(t))
+	require.NoError(t, err)
+	code := filepath.Join(home, "code")
+	require.NoError(t, os.Symlink(physical, code))
+	for _, name := range []string{"alpha", "beta", "bare"} {
+		path := filepath.Join(code, name)
+		require.NoError(t, os.MkdirAll(path, 0o755))
+		if name == "bare" {
+			gitfixture.Run(t, path, "init", "--bare")
+		} else {
+			gitfixture.Run(t, path, "init", "--initial-branch=main")
+		}
+	}
+	developerRepo := filepath.Join(home, "Developer", "gamma")
+	require.NoError(t, os.MkdirAll(developerRepo, 0o755))
+	gitfixture.Run(t, developerRepo, "init", "--initial-branch=main")
+	developerRepo, err = filepath.EvalSymlinks(developerRepo)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Join(code, "plain"), 0o755))
+	srv, database := servertest.SetupTestServer(t)
+	_, err = database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "alpha", LocalPath: filepath.Join(code, "alpha")})
+	require.NoError(t, err)
+	custom := filepath.Join(home, "custom")
+	require.NoError(t, os.MkdirAll(custom, 0o755))
+	_, err = database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "custom", LocalPath: custom})
+	require.NoError(t, err)
+	stale, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "stale", LocalPath: filepath.Join(home, "missing")})
+	require.NoError(t, err)
+	require.NoError(t, database.MarkProjectStale(t.Context(), stale.ID, time.Now()))
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+	resp := serverfake.HttpDo(t, ts, http.MethodGet, "/api/v1/filesystem/repositories", nil)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var body struct {
+		HomeDir      string `json:"home_dir"`
+		Repositories []struct {
+			Name      string `json:"name"`
+			LocalPath string `json:"local_path"`
+			Added     bool   `json:"added"`
+		} `json:"repositories"`
+	}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+	assert.Equal(t, home, body.HomeDir)
+	expected := map[string]struct {
+		path  string
+		added bool
+	}{
+		"alpha":  {filepath.Join(code, "alpha"), true},
+		"beta":   {filepath.Join(physical, "beta"), false},
+		"bare":   {filepath.Join(physical, "bare"), false},
+		"custom": {custom, true},
+		"gamma":  {developerRepo, false},
+	}
+	require.Len(t, body.Repositories, len(expected))
+	for _, repo := range body.Repositories {
+		want, ok := expected[repo.Name]
+		require.True(t, ok, "unexpected repository %q", repo.Name)
+		assert.Equal(t, want.path, repo.LocalPath)
+		assert.Equal(t, want.added, repo.Added)
+		delete(expected, repo.Name)
+	}
+	assert.Empty(t, expected)
 }

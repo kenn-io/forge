@@ -87,29 +87,24 @@ Open `http://127.0.0.1:8091` in your browser. Forge creates
 
 ## Complete first-run setup
 
-The setup flow takes you to a synced pull request and, on a host with Git and
-tmux, a working local workspace.
+Setup can add local repositories and open Workspaces. Connect a code host to
+sync pull requests and start a workspace from one.
 
 <figure class="workflow-shot">
-  <img class="workflow-shot__image workflow-shot__image--light" src="assets/generated/first-run-light.svg" alt="Forge code forge readiness step in light mode">
-  <img class="workflow-shot__image workflow-shot__image--dark" src="assets/generated/first-run-dark.svg" alt="Forge code forge readiness step in dark mode">
-  <figcaption>First run connects a provider account from the window.</figcaption>
+  <img class="workflow-shot__image workflow-shot__image--light" src="assets/generated/first-run-light.svg" alt="Forge local repository setup in light mode">
+  <img class="workflow-shot__image workflow-shot__image--dark" src="assets/generated/first-run-dark.svg" alt="Forge local repository setup in dark mode">
+  <figcaption>First run starts with repositories on this computer.</figcaption>
 </figure>
 
-1. **Connect a code forge.** Choose a provider and enter its host and token.
-   When GitHub browser sign-in is available, you can use it instead.
-2. **Choose repositories.** Select repositories from the connected host.
-3. **Run the first sync.** Forge loads pull requests, issues, and activity for
-   your configured repositories.
-4. **Open a pull request.** Pick an open item from the synced list.
-5. **Start a workspace.** Create a local worktree and open its working session.
+1. **Choose local repositories.** Select the checkouts Forge finds, or add another path. Finish here to open Workspaces without connecting an account.
+2. **Connect a code host.** Choose GitHub, GitLab, Forgejo, or Gitea to add pull requests and reviews.
+3. **Choose host repositories.** Select the repositories to sync.
+4. **Run the first sync.** Forge loads pull requests, issues, and activity.
+5. **Open a pull request and start a workspace.** Create a local worktree and open its working session.
 
-You can leave setup at any time and come back later. Forge resumes unfinished
-setup after you return to a provider view.
+You can leave setup at any time and come back later. Forge resumes unfinished setup when you return to a provider view.
 
-If GitHub discovery misses a repository you want, open **Settings →
-Repositories**. For another provider, select its host and repository pattern
-there once its credential is available to the daemon.
+If GitHub discovery misses a repository, open **Settings → Repositories**.
 
 The Windows release supports the dashboard and provider actions. Local
 workspace sessions require Git and tmux on a Unix-like host. Use WSL or a

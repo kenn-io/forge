@@ -37,6 +37,8 @@
   import { SettingsWorkflow, settingsErrorMessage } from "../../stores/settings-workflow.js";
   import type { StoreInstances } from "../../types.js";
   import ProviderReadinessStep from "./ProviderReadinessStep.svelte";
+  import LocalRepositoriesStep from "./LocalRepositoriesStep.svelte";
+  import { LocalRepositories } from "../../onboarding/local-repositories.svelte.js";
   import RepoImportModal from "../settings/RepoImportModal.svelte";
 
   type Phase = "repos" | "sync" | "pulls" | "workspace";
@@ -51,7 +53,7 @@
   }
 
   const steps: Array<{ id: StepId; label: string }> = [
-    { id: "auth", label: "Code forge" },
+    { id: "auth", label: "Repositories" },
     { id: "repos", label: "Choose repos" },
     { id: "sync", label: "First sync" },
     { id: "pulls", label: "Open a PR" },
@@ -65,6 +67,9 @@
   );
   let hadConfiguredRepos = untrack(() => stores.settings.hasConfiguredRepos());
   let headingEl = $state<HTMLHeadingElement>();
+  const local = new LocalRepositories();
+  const localCount = $derived(local.rows.filter((row) => row.checked).length + (local.draft.trim() && !local.rows.some((row) => row.path === local.draft.trim() && row.checked) ? 1 : 0));
+  let localExecution: AppExecution<void, never> | undefined;
 
   let repositories = $state.raw<DiscoveredUserRepository[]>([]);
   let repositoryFilter = $state("");
@@ -73,6 +78,7 @@
   let repositoryError = $state<string | null>(null);
   let providerConfirmed = $state(false);
   let importOpen = $state(false);
+  let localRecovery = $state(false);
   let importProvider = $state("github");
   let importHost = $state("github.com");
   let hub = $state.raw<FleetHub | undefined>();
@@ -122,7 +128,7 @@
     return github.user ? `${host} · @${github.user}` : host;
   });
   const activeStep = $derived<StepId>(
-    hasConfiguredRepos || providerConfirmed ? phase : "auth",
+    !localRecovery && (hasConfiguredRepos || providerConfirmed) ? phase : "auth",
   );
   const syncState = $derived(stores.sync.getSyncState());
   const visibleRepositories = $derived.by(() => {
@@ -137,6 +143,14 @@
       selectedRepositories.includes(repository.name_with_owner),
     ),
   );
+
+  function commitLocal(next: () => void): void {
+    if (local.busy) return;
+    runtime.runCommand(local.commit().pipe(
+      Effect.tap((ok) => Effect.sync(() => { if (ok && !componentDestroyed) next(); })),
+      Effect.asVoid,
+    ), { operation: "register onboarding repositories", safeContext: {}, onFailure: () => {} });
+  }
 
   function errorMessage(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
@@ -206,10 +220,12 @@
               const available = new Set(result.map((repository) => repository.name_with_owner));
               selectedRepositories = selectedRepositories.filter((name) => available.has(name));
               if (verifyTooling) {
-                providerConfirmed = true;
-                runtime.runMicrotask(() => headingEl?.focus(), {
-                  operation: "focus onboarding repository step",
-                  safeContext: {},
+                commitLocal(() => {
+                  providerConfirmed = true;
+                  runtime.runMicrotask(() => headingEl?.focus(), {
+                    operation: "focus onboarding repository step",
+                    safeContext: {},
+                  });
                 });
               }
             }),
@@ -550,6 +566,7 @@
 
   $effect(() => {
     const configured = hasConfiguredRepos;
+    if (localRecovery) return;
     const becameConfigured = configured && !hadConfiguredRepos;
     hadConfiguredRepos = configured;
     if (!becameConfigured || phase !== "repos") return;
@@ -566,6 +583,7 @@
 
   onMount(() => {
     onStart();
+    localExecution = runtime.runCommand(local.scan(), { operation: "scan local repositories", safeContext: {}, onFailure: () => {} });
     hubExecution = runtime.runCommand(
       Effect.gen(function* () {
         const local = yield* (yield* SettingsWorkflow).readLocal;
@@ -591,6 +609,7 @@
 
   onDestroy(() => {
     componentDestroyed = true;
+    localExecution?.interrupt();
     unsubscribeSync?.();
     hubExecution?.interrupt();
     repositoryExecution?.interrupt();
@@ -607,7 +626,7 @@
       <img src={iconSrc} alt="" aria-hidden="true" />
       <span>kenn-forge</span>
     </div>
-    <button type="button" class="quiet-action" onclick={onDismiss}>
+    <button type="button" class="quiet-action" disabled={local.busy} onclick={onDismiss}>
       I’ll do this later
     </button>
   </header>
@@ -661,24 +680,27 @@
     <main class="onboarding-main" {@attach overlayScrollbars({ axis: "both" })}>
       {#if activeStep === "auth"}
         <div class="step-heading">
-          <PageHeader
-            title="Connect a code forge"
-            description="Choose how Kenn Forge should reach the repositories you maintain. Credentials stay on this host."
-            focusable
-            bind:titleElement={headingEl}
-          >
+          <PageHeader title="Which repositories do you work on?" description="Start with the ones on this computer. Connect a code host later to see pull requests." focusable bind:titleElement={headingEl}>
             {#snippet before()}<p class="step-number">STEP 1 OF 5</p>{/snippet}
           </PageHeader>
         </div>
+        <LocalRepositoriesStep {local} />
         <ProviderReadinessStep
           {tooling}
+          busy={local.busy || local.loading || localRecovery}
           retrying={toolingRetrying}
           retryError={toolingRetryError}
-          onContinueGitHub={() => void continueWithGitHub()}
           onCheckAgain={() => void retryTooling()}
           onChooseRepositories={(provider, host) => { importProvider = provider; importHost = host; importOpen = true; }}
+          onContinueGitHub={() => commitLocal(continueWithGitHub)}
           {hub}
         />
+        <div class="step-actions">
+          <Button tone="info" surface="solid" disabled={local.busy || local.loading || (!localRecovery && localCount === 0)} onclick={() => commitLocal(() => { if (localRecovery) localRecovery = false; else { onComplete(); navigate("/workspaces"); } })}>
+            {#if local.busy}<Spinner size={13} />{/if}
+            {#if localRecovery}Continue{:else if localCount === 0}Choose a repository{:else}Continue with {localCount} {localCount === 1 ? "repository" : "repositories"}{/if}
+          </Button>
+        </div>
       {:else if phase === "repos"}
         <div class="step-heading">
           <PageHeader
@@ -905,7 +927,7 @@
   </div>
 </section>
 
-<RepoImportModal open={importOpen} initialProvider={importProvider} initialHost={importHost} {hub} onClose={() => { importOpen = false; }} onImported={(settings) => { stores.settings.setConfiguredRepos(settings.repos); stores.sync.refreshSyncStatus(); }} />
+<RepoImportModal open={importOpen} initialProvider={importProvider} initialHost={importHost} {hub} onClose={() => { importOpen = false; }} onImported={(settings) => { runtime.runCommand(local.commit().pipe(Effect.tap((ok) => Effect.sync(() => { if (!ok) localRecovery = true; stores.settings.setConfiguredRepos(settings.repos); stores.sync.refreshSyncStatus(); })), Effect.asVoid), { operation: "register onboarding repositories", safeContext: {}, onFailure: () => {} }); }} />
 
 <style>
   .onboarding {

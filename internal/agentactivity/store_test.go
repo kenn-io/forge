@@ -200,7 +200,7 @@ func TestHandleEventRecordsWorkingState(t *testing.T) {
 	store := NewStore(t.TempDir())
 	worktree := t.TempDir()
 
-	require.NoError(t, store.HandleEvent("codex", HookEvent{
+	require.NoError(t, store.HandleEvent(t.Context(), "codex", &HookEvent{
 		SessionID:     "agent-1",
 		CWD:           worktree,
 		HookEventName: "UserPromptSubmit",
@@ -233,7 +233,7 @@ func TestStoreKeysReportsByAgentAndCodingSession(t *testing.T) {
 						require.NoError(store.Record(agent, "shared-session", key, workspace, StateDone))
 						return
 					}
-					require.NoError(store.HandleEvent(agent, HookEvent{
+					require.NoError(store.HandleEvent(t.Context(), agent, &HookEvent{
 						SessionID: "shared-session", CWD: workspace, HookEventName: "Stop",
 					}, key))
 				}
@@ -412,7 +412,7 @@ func TestStoreSessionEndWithInvalidLegacyReport(t *testing.T) {
 			legacy := store.legacyReportPath("claude", "chat")
 			require.NoError(t, os.WriteFile(legacy, []byte(content), 0o600))
 			require.NoError(t, store.Record("claude", "chat", "runtime", cwd, StateDone))
-			assert.NoError(store.HandleEvent("claude", HookEvent{SessionID: "chat", HookEventName: "SessionEnd"}, "runtime"))
+			assert.NoError(store.HandleEvent(t.Context(), "claude", &HookEvent{SessionID: "chat", HookEventName: "SessionEnd"}, "runtime"))
 			assert.NoFileExists(store.reportPath("claude", "chat", "runtime"))
 			if content == "" {
 				assert.NoFileExists(legacy)
@@ -441,7 +441,7 @@ func reportAgentHook(
 	t.Helper()
 	data, err := json.Marshal(input)
 	require.NoError(t, err)
-	require.NoError(t, store.HandleHook(agent, strings.NewReader(string(data)), runtimeKey))
+	require.NoError(t, store.HandleHook(t.Context(), agent, strings.NewReader(string(data)), runtimeKey))
 }
 
 func TestStoreTreatsIdlePromptAsDone(t *testing.T) {
@@ -571,7 +571,6 @@ func TestStoreIdlePromptDoesNotFinishAnUnpromptedSession(t *testing.T) {
 }
 
 func TestStoreConcurrentEventCannotOverwriteStopPendingWork(t *testing.T) {
-	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		store := NewStore(t.TempDir())
 		workspace := t.TempDir()
@@ -591,7 +590,7 @@ func TestStoreConcurrentEventCannotOverwriteStopPendingWork(t *testing.T) {
 		}
 		notified := make(chan error, 1)
 		go func() {
-			notified <- store.HandleEvent("codex", HookEvent{
+			notified <- store.HandleEvent(t.Context(), "codex", &HookEvent{
 				SessionID: "agent-a", CWD: workspace,
 				HookEventName: "Notification", NotificationType: "permission_prompt",
 			}, "runtime-a")
@@ -599,7 +598,7 @@ func TestStoreConcurrentEventCannotOverwriteStopPendingWork(t *testing.T) {
 		synctest.Wait()
 		stopped := make(chan error, 1)
 		go func() {
-			stopped <- store.HandleEvent("codex", HookEvent{
+			stopped <- store.HandleEvent(t.Context(), "codex", &HookEvent{
 				SessionID: "agent-a", CWD: workspace, HookEventName: "Stop",
 				BackgroundTasks: []any{map[string]any{"id": "task-1"}},
 			}, "runtime-a")
@@ -673,7 +672,7 @@ func TestSessionStartSourceMarksContinuedConversation(t *testing.T) {
 	for source, continued := range map[string]bool{"resume": true, "fork": true, "compact": false, "startup": false, "clear": false, "": false} {
 		store := NewStore(t.TempDir())
 		worktree := t.TempDir()
-		require.NoError(t, store.HandleEvent("claude", HookEvent{SessionID: "agent-1", CWD: worktree, HookEventName: "SessionStart", Source: source}, "runtime-1"))
+		require.NoError(t, store.HandleEvent(t.Context(), "claude", &HookEvent{SessionID: "agent-1", CWD: worktree, HookEventName: "SessionStart", Source: source}, "runtime-1"))
 		reports := store.LiveReportsForWorkspace(worktree, []string{"runtime-1"})
 		require.Len(t, reports, 1)
 		assert.Equal(t, continued, reports[0].Continued, "source %q", source)

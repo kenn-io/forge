@@ -511,3 +511,28 @@ test("serves llms.txt and markdown twins for machine readers", async ({ page }) 
   expect(changelog.ok()).toBe(true);
   expect(await changelog.text()).toContain("v0.10.0");
 });
+
+test("exposes Open Graph and Twitter social card metadata and serves the 1200x630 image", async ({ page }) => {
+  for (const route of ["/", "/guide/"]) {
+    await page.goto(route);
+    await expect(page.locator('meta[property="og:image"]')).toHaveAttribute("content", "https://forge.kenn.io/og.png");
+    await expect(page.locator('meta[property="og:image:width"]')).toHaveAttribute("content", "1200");
+    await expect(page.locator('meta[property="og:image:height"]')).toHaveAttribute("content", "630");
+    const alt = await page.locator('meta[property="og:image:alt"]').getAttribute("content");
+    expect(alt).toContain("Kenn Forge");
+    await expect(page.locator('meta[name="twitter:card"]')).toHaveAttribute("content", "summary_large_image");
+    await expect(page.locator('meta[name="twitter:image"]')).toHaveAttribute("content", "https://forge.kenn.io/og.png");
+  }
+
+  const response = await page.request.get("/og.png");
+  expect(response.ok()).toBe(true);
+  expect(response.headers()["content-type"]).toMatch(/^image\/png\b/);
+
+  const dimensions = await page.evaluate(async () => {
+    const img = new Image();
+    img.src = "/og.png";
+    await img.decode();
+    return { width: img.naturalWidth, height: img.naturalHeight };
+  });
+  expect(dimensions).toEqual({ width: 1200, height: 630 });
+});

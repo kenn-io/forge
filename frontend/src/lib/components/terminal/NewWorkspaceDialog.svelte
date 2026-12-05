@@ -278,7 +278,7 @@
           reposError = failure instanceof ApiProblemError
             ? apiErrorMessage(failure.problem, "Could not load repositories")
             : failure ? "Could not load repositories" : null;
-          selectedKey = cachedSelection !== undefined && selectedKey === cachedSelection ? defaultRepoSelection() : previous
+          selectedKey = cachedSelection === "" && selectedKey === cachedSelection ? defaultRepoSelection() : previous
             ? repos.find((repo) => previous.projectId ? repo.projectId === previous.projectId : repo.repositoryKey && repoIdentityKey(repo) === repoIdentityKey(previous))?.key ?? ""
             : defaultRepoSelection();
         });

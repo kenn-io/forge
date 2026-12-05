@@ -690,7 +690,8 @@ func (c *Client) PrepareLaunch(ctx context.Context, req LaunchThreadRequest) (*P
 	// renames a branch it takes for its own temporary one when the launch
 	// carries a prompt, so such a name is left out then.
 	branch := gitCurrentBranch(ctx, worktreePath)
-	if branch != "" && !(strings.TrimSpace(req.InitialMessage) != "" && t3TemporaryBranch.MatchString(strings.ToLower(branch))) {
+	wouldRename := strings.TrimSpace(req.InitialMessage) != "" && t3TemporaryBranch.MatchString(strings.ToLower(branch))
+	if branch != "" && !wouldRename {
 		strategy["branch"] = branch
 	}
 	commandID := req.CommandID

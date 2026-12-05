@@ -153,6 +153,16 @@ func (s *Handler) runWorkspaceDeletion(
 			if s.runtime == nil {
 				return nil
 			}
+			// T3 Code threads run outside the runtime manager. Wait for
+			// launches still starting, then stop every recorded thread
+			// before the worktree is removed. This goes first because it can
+			// refuse the deletion, which must not stop the other sessions.
+			if err := s.runtime.WaitLaunches(stopCtx, id); err != nil {
+				return err
+			}
+			if err := s.stopWorkspaceT3CodeThreads(stopCtx, id, force); err != nil {
+				return err
+			}
 			stored, err := s.workspaces.RuntimeSessionsForWorkspace(stopCtx, id)
 			if err != nil {
 				return err
@@ -163,16 +173,6 @@ func (s *Handler) runWorkspaceDeletion(
 						return err
 					}
 				}
-			}
-			// T3 Code threads run outside the runtime manager. Wait for
-			// launches still starting, then stop every recorded thread
-			// before the worktree is removed. This goes first because it can
-			// refuse the deletion, which must not stop the other sessions.
-			if err := s.runtime.WaitLaunches(stopCtx, id); err != nil {
-				return err
-			}
-			if err := s.stopWorkspaceT3CodeThreads(stopCtx, id, force); err != nil {
-				return err
 			}
 			sessions := s.runtime.ListSessions(id)
 			s.runtime.StopWorkspace(stopCtx, id)

@@ -132,6 +132,26 @@ func newT3Fixture(t *testing.T) *t3Fixture {
 	return f
 }
 
+// launchShell starts a shell session in the workspace and returns whether it
+// still runs.
+func (f *t3Fixture) launchShell(t *testing.T) func() bool {
+	t.Helper()
+	targets := append(f.handler.runtime.LaunchTargets(), localruntime.LaunchTarget{
+		Key: "shell", Label: "Shell", Kind: localruntime.LaunchTargetShell, Command: []string{"sleep", "60"}, Available: true,
+	})
+	f.handler.runtime.UpdateTargets(targets)
+	shell, err := f.handler.runtime.Launch(t.Context(), f.wsID, f.worktree, "shell")
+	require.NoError(t, err)
+	return func() bool {
+		for _, info := range f.handler.runtime.ListSessions(f.wsID) {
+			if info.Key == shell.Key && info.Status == localruntime.SessionStatusRunning {
+				return true
+			}
+		}
+		return false
+	}
+}
+
 func (f *t3Fixture) serveT3(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/.well-known/t3/environment":
@@ -510,21 +530,7 @@ func TestT3CodeStopWaitsForT3CodeToRun(t *testing.T) {
 	t.Parallel()
 	f := newT3Fixture(t)
 	session := f.launch(t)
-	targets := f.handler.runtime.LaunchTargets()
-	targets = append(targets, localruntime.LaunchTarget{
-		Key: "shell", Label: "Shell", Kind: localruntime.LaunchTargetShell, Command: []string{"sleep", "60"}, Available: true,
-	})
-	f.handler.runtime.UpdateTargets(targets)
-	shell, err := f.handler.runtime.Launch(t.Context(), f.wsID, f.worktree, "shell")
-	require.NoError(t, err)
-	shellRunning := func() bool {
-		for _, info := range f.handler.runtime.ListSessions(f.wsID) {
-			if info.Key == shell.Key && info.Status == localruntime.SessionStatusRunning {
-				return true
-			}
-		}
-		return false
-	}
+	shellRunning := f.launchShell(t)
 	f.serverDown.Store(true)
 
 	rec := f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID+"/runtime/sessions/"+session.Key, nil, nil)
@@ -733,10 +739,12 @@ func TestForcedDeletionProceedsWhenT3CodeCannotStopTheThread(t *testing.T) {
 	t.Parallel()
 	f := newT3Fixture(t)
 	session := f.launch(t)
+	shellRunning := f.launchShell(t)
 	f.failStop.Store(true)
 
 	rec := f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID, nil, nil)
 	require.NotEqual(t, http.StatusNoContent, rec.Code, "an unforced deletion keeps a thread Forge could not stop")
+	assert.True(t, shellRunning(), "a refused deletion leaves the workspace's other sessions running")
 	rec = f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID+"?force=true", nil, nil)
 	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
 	unlinked, err := f.database.IsT3CodeThreadUnlinked(t.Context(), session.T3CodeThreadID)

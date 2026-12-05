@@ -1420,6 +1420,8 @@ func kataWorkspaceItemKeyPart(value string) string {
 // Workspace represents a kenn-forge-managed git worktree linked to a
 // pull request, provider issue, or external Kata task.
 type Workspace struct {
+	ProjectID          string
+	ProjectStartRef    string `json:"-"`
 	ID                 string
 	Platform           string
 	PlatformHost       string

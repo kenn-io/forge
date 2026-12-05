@@ -8464,6 +8464,39 @@ func (o *ListLaunchTargetsRequestOptions) GetHeader() (map[string]string, error)
 	return nil, nil
 }
 
+// CreateProjectWorkspaceRequestOptions is the options needed to make a request to CreateProjectWorkspace.
+type CreateProjectWorkspaceRequestOptions struct {
+	PathParams *CreateProjectWorkspacePath
+	Body       *CreateProjectWorkspaceBody
+}
+
+// GetPathParams returns the path params as a map.
+func (o *CreateProjectWorkspaceRequestOptions) GetPathParams() (map[string]any, error) {
+	params, err := paramcodec.Map(o.PathParams)
+	if err != nil {
+		return nil, err
+	}
+	for key, value := range params {
+		params[key] = url.PathEscape(fmt.Sprint(value))
+	}
+	return params, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *CreateProjectWorkspaceRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *CreateProjectWorkspaceRequestOptions) GetBody() any {
+	return o.Body
+}
+
+// GetHeader returns the headers as a map.
+func (o *CreateProjectWorkspaceRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // ListWorktreesRequestOptions is the options needed to make a request to ListWorktrees.
 type ListWorktreesRequestOptions struct {
 	PathParams *ListWorktreesPath
@@ -13845,6 +13878,7 @@ type ClientInterface interface {
 	GetProjectWithResponse(ctx context.Context, options *GetProjectRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetProjectResp, error)
 	ListProjectBranchesWithResponse(ctx context.Context, options *ListProjectBranchesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListProjectBranchesResp, error)
 	ListLaunchTargetsWithResponse(ctx context.Context, options *ListLaunchTargetsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListLaunchTargetsResp, error)
+	CreateProjectWorkspaceWithResponse(ctx context.Context, options *CreateProjectWorkspaceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*CreateProjectWorkspaceResp, error)
 	ListWorktreesWithResponse(ctx context.Context, options *ListWorktreesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListWorktreesResp, error)
 	RegisterWorktreeWithResponse(ctx context.Context, options *RegisterWorktreeRequestOptions, reqEditors ...runtime.RequestEditorFn) (*RegisterWorktreeResp, error)
 	CreateWorktreeFromMergeRequestWithResponse(ctx context.Context, options *CreateWorktreeFromMergeRequestRequestOptions, reqEditors ...runtime.RequestEditorFn) (*CreateWorktreeFromMergeRequestResp, error)
@@ -32431,6 +32465,75 @@ func (c *Client) ListLaunchTargetsWithResponse(ctx context.Context, options *Lis
 	}
 }
 
+// CreateProjectWorkspace Create project workspace
+func (c *Client) CreateProjectWorkspaceWithResponse(ctx context.Context, options *CreateProjectWorkspaceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*CreateProjectWorkspaceResp, error) {
+	var err error
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/projects/{project_id}/workspaces",
+		Method:      "POST",
+		Options:     options,
+		ContentType: "application/json",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/projects/{project_id}/workspaces")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &CreateProjectWorkspaceResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
+		problem := new(CreateProjectWorkspaceErrorResponse)
+		if err := json.Unmarshal(resp.Content, problem); err != nil {
+			return out, fmt.Errorf("decode API error response: %w", err)
+		}
+		out.Error = problem
+	}
+	switch resp.StatusCode {
+	case 202:
+		out.JSON202 = new(CreateProjectWorkspaceResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON202); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "CreateProjectWorkspaceResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(CreateProjectWorkspaceErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "CreateProjectWorkspaceErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
 // ListWorktrees List worktrees
 func (c *Client) ListWorktreesWithResponse(ctx context.Context, options *ListWorktreesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListWorktreesResp, error) {
 	var err error
@@ -49099,6 +49202,22 @@ func (c *Client) ListLaunchTargetsRaw(ctx context.Context, httpClient *http.Clie
 	return httpClient.Do(req)
 }
 
+// CreateProjectWorkspaceRaw returns an unread response. The caller must close its body.
+func (c *Client) CreateProjectWorkspaceRaw(ctx context.Context, httpClient *http.Client, options *CreateProjectWorkspaceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/projects/{project_id}/workspaces",
+		Method:      "POST",
+		Options:     options,
+		ContentType: "application/json",
+	}
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return httpClient.Do(req)
+}
+
 // ListWorktreesRaw returns an unread response. The caller must close its body.
 func (c *Client) ListWorktreesRaw(ctx context.Context, httpClient *http.Client, options *ListWorktreesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
@@ -57057,6 +57176,23 @@ func NewListLaunchTargetsRequest(ctx context.Context, baseURL string, options *L
 	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 }
 
+// NewCreateProjectWorkspaceRequest constructs a typed request for a caller-owned transport.
+func NewCreateProjectWorkspaceRequest(ctx context.Context, baseURL string, options *CreateProjectWorkspaceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
+	apiClient, err := runtime.NewAPIClient(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	c := NewClient(apiClient)
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/projects/{project_id}/workspaces",
+		Method:      "POST",
+		Options:     options,
+		ContentType: "application/json",
+	}
+	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+}
+
 // NewListWorktreesRequest constructs a typed request for a caller-owned transport.
 func NewListWorktreesRequest(ctx context.Context, baseURL string, options *ListWorktreesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
 	apiClient, err := runtime.NewAPIClient(baseURL)
@@ -62398,6 +62534,10 @@ type ListLaunchTargetsPath struct {
 	ProjectID string `json:"project_id"`
 }
 
+type CreateProjectWorkspacePath struct {
+	ProjectID string `json:"project_id"`
+}
+
 type ListWorktreesPath struct {
 	ProjectID string `json:"project_id"`
 }
@@ -63367,6 +63507,8 @@ type MarkNotificationsUndoneBody = NotificationBulkInputBody
 type RegisterProjectBody = RegisterProjectInputBody
 
 type CloneProjectBody = CloneProjectInputBody
+
+type CreateProjectWorkspaceBody = CreateProjectWorkspaceInputBody
 
 type RegisterWorktreeBody = RegisterWorktreeInputBody
 
@@ -65475,6 +65617,10 @@ type ListProjectBranchesErrorResponse = ProblemError
 type ListLaunchTargetsResponse = ListLaunchTargetsOutputBody
 
 type ListLaunchTargetsErrorResponse = ProblemError
+
+type CreateProjectWorkspaceResponse = WorkspaceResponse
+
+type CreateProjectWorkspaceErrorResponse = ProblemError
 
 type ListWorktreesResponse = ListWorktreesOutputBody
 
@@ -68597,6 +68743,15 @@ type ListLaunchTargetsResp struct {
 	ApplicationProblemPlusJSONDefault *ListLaunchTargetsErrorResponse
 }
 
+type CreateProjectWorkspaceResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	Error                             *CreateProjectWorkspaceErrorResponse
+	JSON202                           *CreateProjectWorkspaceResponse
+	ApplicationProblemPlusJSONDefault *CreateProjectWorkspaceErrorResponse
+}
+
 type ListWorktreesResp struct {
 	HTTPResponse                      *http.Response
 	Body                              []byte
@@ -71086,6 +71241,12 @@ type CreateIssueWorkspaceInputBody struct {
 	ReuseExistingBranch     *bool      `json:"reuse_existing_branch,omitempty"`
 	ReuseExistingDirectory  *bool      `json:"reuse_existing_directory,omitempty"`
 	SuppressAutoAssign      *bool      `json:"suppress_auto_assign,omitempty"`
+}
+
+type CreateProjectWorkspaceInputBody struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema *string `json:"$schema,omitempty"`
+	Branch *string `json:"branch,omitempty"`
 }
 
 type CreateWorkspaceInputBody struct {
@@ -75234,6 +75395,7 @@ type Workspace struct {
 	MRHeadRepo         *string               `json:"MRHeadRepo"`
 	Platform           string                `json:"Platform"`
 	PlatformHost       string                `json:"PlatformHost"`
+	ProjectID          string                `json:"ProjectID"`
 	RepoID             int64                 `json:"RepoID"`
 	RepoName           string                `json:"RepoName"`
 	RepoOwner          string                `json:"RepoOwner"`

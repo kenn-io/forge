@@ -13,6 +13,21 @@ export const listLocalRepositories = Effect.fn("ProjectIntake.listLocalRepositor
     client.SystemService.listFilesystemRepositories({ signal }),
   );
 });
+export const listProjects = Effect.fn("ProjectIntake.listProjects")(function* () {
+  return yield* executeGeneratedApiRequest("list projects", (client, signal) =>
+    client.ProjectsService.listProjects({ signal }),
+  );
+});
+
+export const createProjectWorkspace = Effect.fn("ProjectIntake.createWorkspace")(function* (
+  projectId: string,
+  branch?: string,
+) {
+  return yield* executeGeneratedApiRequest("create project workspace", (client, signal) =>
+    client.ProjectsService.createProjectWorkspace({ projectId }, branch ? { branch } : {}, { signal }),
+  );
+});
+
 export type UserRepository = GeneratedUserRepository;
 export interface DiscoveredUserRepository extends UserRepository {
   provider: "github";

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { createGitTestRepository } from "../../../scripts/test-git-fixture.mjs";
 import os from "node:os";
 import path from "node:path";
@@ -117,7 +117,10 @@ for (const recovery of [false, true])
     try {
       mkdirSync(path.join(home, "code"), { recursive: true });
       const repo = createGitTestRepository({ after: (cleanup: () => void) => cleanups.push(cleanup) });
-      symlinkSync(repo.root, path.join(home, "code", "alpha"), "dir");
+      repo.git("commit", "--allow-empty", "-m", "Initial commit");
+      const projectPath = path.join(repo.scratch, "alpha");
+      renameSync(repo.root, projectPath);
+      symlinkSync(projectPath, path.join(home, "code", "alpha"), "dir");
       process.env.HOME = home;
       server = await startIsolatedE2EServerWithOptions({ freshProcess: true });
       await removeConfiguredRepositories(page, server.info.base_url);
@@ -147,11 +150,17 @@ for (const recovery of [false, true])
       } else {
         await page.getByRole("button", { name: "Continue with 1 repository" }).click();
         await expect(page).toHaveURL(/\/workspaces$/);
+        await page.getByRole("button", { name: "New workspace" }).click();
+        const dialog = page.getByRole("dialog", { name: "New workspace" });
+        await expect(dialog.getByRole("button", { name: /Filter repositories:.*alpha/ })).toBeVisible();
+        await dialog.getByRole("button", { name: "Create workspace", exact: true }).click();
+        await expect(page).toHaveURL(/\/terminal\//);
+        await expect(page.getByText("alpha", { exact: true }).first()).toBeVisible();
       }
       const response = await page.request.get(`${server.info.base_url}/api/v1/projects`);
       const body = (await response.json()) as { projects: { local_path: string }[] };
       expect(body.projects).toHaveLength(1);
-      expect(body.projects[0]?.local_path).toBe(realpathSync(repo.root));
+      expect(body.projects[0]?.local_path).toBe(realpathSync(projectPath));
     } finally {
       await server?.stop();
       if (previousHome === undefined) delete process.env.HOME;

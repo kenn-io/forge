@@ -76,6 +76,8 @@ type ProjectWorktreeTmuxSession struct {
 // ErrProjectNotFound is returned by GetProject* when no record matches.
 var ErrProjectNotFound = errors.New("project not found")
 
+var ErrProjectHasWorkspaces = errors.New("project has managed workspaces")
+
 // ErrProjectPathTaken is returned by CreateProject when local_path is already
 // registered.
 var ErrProjectPathTaken = errors.New("project local_path already registered")
@@ -193,6 +195,10 @@ func (d *DB) DeleteProject(ctx context.Context, id string) error {
 		`DELETE FROM forge_projects WHERE id = ?`, id,
 	)
 	if err != nil {
+		var count int
+		if lookupErr := d.roQueryRowContext(ctx, `SELECT COUNT(*) FROM forge_workspaces WHERE project_id = ?`, id).Scan(&count); lookupErr == nil && count > 0 {
+			return ErrProjectHasWorkspaces
+		}
 		return fmt.Errorf("delete project: %w", err)
 	}
 	affected, err := res.RowsAffected()

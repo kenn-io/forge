@@ -149,6 +149,88 @@ describe("NewWorkspaceDialog", () => {
     runtimeCapture.current = undefined;
   });
 
+  it("keeps local projects on this machine and restores the last choice", async () => {
+    preferredTarget = "build-node";
+    localStorage.setItem("kenn-forge:workspace:new_repo", "project:local-id");
+    mockGet.mockImplementation((path: string) => {
+      if (path === "/projects")
+        return Promise.resolve({
+          data: {
+            projects: [
+              { id: "local-id", display_name: "example", local_path: "/example", created_at: "", updated_at: "" },
+            ],
+          },
+        });
+      if (path === "/repos") return Promise.resolve({ data: [repoFixture("acme", "widget", 1001)] });
+      if (path === "/snapshot")
+        return Promise.resolve({
+          data: {
+            hosts: [
+              {
+                configKey: "self",
+                federationRole: "hub",
+                kind: "self",
+                name: "Local",
+                operationAvailability: { workspaceWrite: { available: true } },
+              },
+              {
+                configKey: "build-node",
+                federationRole: "spoke",
+                kind: "remote",
+                name: "Build",
+                operationAvailability: { workspaceWrite: { available: true } },
+              },
+            ],
+          },
+        });
+      throw new Error(`unexpected GET ${path}`);
+    });
+    await renderDialog();
+    await waitFor(() => expect(repoPicker().textContent).toContain("example"));
+    expect(await screen.findByText("This repository is only on this computer.")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(true);
+    await fireEvent.click(await screen.findByRole("combobox", { name: /Workspace machine:/ }));
+    expect((screen.getByRole("option", { name: /^Build/ }) as HTMLButtonElement).disabled).toBe(true);
+    await fireEvent.click(screen.getByRole("option", { name: "Local (this machine)" }));
+    expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("creates a workspace from a local project", async () => {
+    mockGet.mockImplementation((path: string) => {
+      if (path === "/projects")
+        return Promise.resolve({
+          data: {
+            projects: [
+              { id: "local-id", display_name: "example", local_path: "/example", created_at: "", updated_at: "" },
+              {
+                id: "linked-id",
+                display_name: "linked",
+                local_path: "/linked",
+                created_at: "",
+                updated_at: "",
+                platform_identity: { platform: "github", platform_host: "github.com", owner: "acme", name: "widget" },
+              },
+            ],
+          },
+        });
+      if (path === "/repos") return Promise.resolve({ data: [] });
+      return Promise.resolve({ data: { hosts: [] } });
+    });
+    await renderDialog();
+    await waitFor(() => expect(repoPicker().textContent).toContain("example"));
+    await fireEvent.click(repoPicker());
+    expect(screen.getByRole("option", { name: /example.*This computer/ })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: /linked/ })).toBeNull();
+    await fireEvent.mouseDown(screen.getByRole("option", { name: /example/ }));
+    await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
+    await waitFor(() =>
+      expect(mockPost).toHaveBeenCalledWith(
+        "/projects/{project_id}/workspaces",
+        expect.objectContaining({ params: { path: { project_id: "local-id" } }, body: {} }),
+      ),
+    );
+  });
+
   it("creates a workspace for the selected repo with no branch when the field is empty", async () => {
     const onClose = vi.fn();
     await renderDialog({ onClose });

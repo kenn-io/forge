@@ -1,6 +1,6 @@
 <script lang="ts">
   import ErrorShown from "../shared/ErrorShown.svelte";
-  import { Effect } from "effect";
+  import { Effect, Result } from "effect";
   import { untrack } from "svelte";
   import { getStores } from "../../context.js";
   import WorkspaceCreateSplitButton from "../workspace/WorkspaceCreateSplitButton.svelte";
@@ -23,6 +23,7 @@
     type TransientTransportError,
   } from "../../api/effect-errors.js";
   import { executeGeneratedApiRequest } from "../../api/generated-api.js";
+  import { listProjects, createProjectWorkspace } from "../../api/project-intake.js";
   import { RepositoryReads } from "../../api/repository-reads.js";
   import { isTransientPickerReadFailure, retryIdempotentRead } from "../../api/retry-policy.js";
   import { repositoryKeyFromCatalog, repositoryKeyToWire, type RepositoryKey } from "../../api/repository-key.js";
@@ -90,6 +91,7 @@
 
   type RepoOption = {
     key: string;
+    projectId?: string;
     provider: string;
     platformHost: string;
     repositoryKey: RepositoryKey | undefined;
@@ -105,6 +107,7 @@
 
   let repos = $state.raw<RepoOption[]>([]);
   let reposLoading = $state(false);
+  let firstRepoKey = "";
   let reposError = $state<string | null>(null);
   let selectedKey = $state("");
   let branch = $state("");
@@ -235,9 +238,9 @@
     }
     const lastUsed = getLastUsedNewWorkspaceRepoKey();
     if (lastUsed) {
-      return repos.find((repo) => repo.repositoryKey && repoIdentityKey(repo) === lastUsed)?.key ?? "";
+      return repos.find((repo) => repo.projectId ? repo.key === lastUsed : repo.repositoryKey && repoIdentityKey(repo) === lastUsed)?.key ?? "";
     }
-    return repos[0]?.key ?? "";
+    return firstRepoKey || repos[0]?.key || "";
   }
 
   function loadRepositories(session: object): void {
@@ -249,32 +252,42 @@
         yield* Effect.sync(() => {
           if (activeSession !== session || reads.snapshot === undefined || repos.length > 0) return;
           repos = reads.snapshot.map(repoOption);
+          firstRepoKey = repos[0]?.key ?? "";
           selectedKey = defaultRepoSelection();
           if (repos.length > 0) reposLoading = false;
         });
-        const loaded = yield* retryIdempotentRead(reads.refresh, isTransientPickerReadFailure);
+        const [catalog, projects] = yield* Effect.all([
+          Effect.result(retryIdempotentRead(reads.refresh, isTransientPickerReadFailure)),
+          Effect.result(listProjects()),
+        ], { concurrency: 2 });
         yield* Effect.sync(() => {
           if (activeSession !== session) return;
           reposLoading = false;
           const previous = repos.find((repo) => repo.key === selectedKey);
-          repos = loaded.map(repoOption);
-          // Follow the selected identity across renames. A replacement at its
-          // old route must never become the selection.
+          const catalogRows = Result.isSuccess(catalog) ? catalog.success : reads.snapshot ?? [];
+          const projectRows = Result.isSuccess(projects) ? projects.success.projects ?? [] : [];
+          firstRepoKey = catalogRows.length ? repoOption(catalogRows[0]!).key : "";
+          repos = [
+            ...catalogRows.map(repoOption),
+            ...projectRows.filter((project) => !project.platform_identity).map((project) => ({
+              key: `project:${project.id}`, projectId: project.id, provider: "", platformHost: "This computer",
+              repositoryKey: undefined, owner: "", name: project.display_name, label: project.display_name,
+            })),
+          ].sort((a, b) => a.label.localeCompare(b.label));
+          const failure = Result.isFailure(catalog) ? catalog.failure : Result.isFailure(projects) ? projects.failure : null;
+          reposError = failure instanceof ApiProblemError
+            ? apiErrorMessage(failure.problem, "Could not load repositories")
+            : failure ? "Could not load repositories" : null;
           selectedKey = previous
-            ? repos.find((repo) => repo.repositoryKey && repoIdentityKey(repo) === repoIdentityKey(previous))?.key ?? ""
+            ? repos.find((repo) => previous.projectId ? repo.projectId === previous.projectId : repo.repositoryKey && repoIdentityKey(repo) === repoIdentityKey(previous))?.key ?? ""
             : defaultRepoSelection();
         });
       }),
       {
         operation: "load repositories for a new workspace",
         safeContext: {},
-        onFailure: (failure) => {
-          if (activeSession !== session) return;
-          reposLoading = false;
-          reposError = failure instanceof ApiProblemError
-            ? apiErrorMessage(failure.problem, "Could not load repositories")
-            : "Could not load repositories";
-        },
+        onFailure: () => {},
+
       },
     ));
   }
@@ -307,6 +320,7 @@
     workspaceHostChosen = false;
     submitting = false;
     repos = [];
+    firstRepoKey = "";
     selectedKey = "";
     reposError = null;
     reposLoading = requestedSource === "repository";
@@ -350,6 +364,7 @@
     error = null;
     suggestedBranch = null;
     repos = [];
+    firstRepoKey = "";
     selectedKey = "";
     reposError = null;
     const session = {};
@@ -381,6 +396,7 @@
   );
   const workspaceTargetReason = $derived.by(() => {
     if (!selected) return "";
+    if (selected.projectId && selectedWorkspaceHostKey) return "This repository is only on this computer.";
     if (selectedWorkspaceHostKey.startsWith("devbox:")) {
       const reason = devboxRepositoryUnavailableReason(selected);
       if (reason) return reason;
@@ -467,7 +483,7 @@
 
   const canSubmit = $derived(
     source === "repository"
-      ? !!selected?.repositoryKey && workspaceTargetReason === ""
+      ? !!(selected?.projectId || selected?.repositoryKey) && workspaceTargetReason === ""
       : selectedKataReference !== null && selectedDaemonUsable,
   );
 
@@ -537,7 +553,7 @@
       error = workspaceTargetReason;
       return;
     }
-    if (requestedSource === "repository" && !repo?.repositoryKey) {
+    if (requestedSource === "repository" && !repo?.repositoryKey && !repo?.projectId) {
       error = "Pick a repository.";
       return;
     }
@@ -571,6 +587,7 @@
     submitting = true;
     const createProgram = requestedSource === "repository" && repo
       ? (() => {
+          if (repo.projectId) return createProjectWorkspace(repo.projectId, requested || undefined).pipe(Effect.map(normalizeCreatedWorkspace));
           const ref = {
             provider: repo.provider,
             platformHost: repo.platformHost,
@@ -647,7 +664,7 @@
           if (launchTargetKey) queueWorkspaceLaunch(workspaceId, launchTargetKey, remoteWorkspaceHostKey);
           // The workspace exists either way, so it stays the last-used repo; only
           // the navigation is abandoned when the user moved on.
-          if (requestedSource === "repository" && repo) rememberNewWorkspaceRepoKey(repoIdentityKey(repo));
+          if (requestedSource === "repository" && repo) rememberNewWorkspaceRepoKey(repo.projectId ? repo.key : repoIdentityKey(repo));
         }),
       ),
       Effect.tap((workspaceId) =>

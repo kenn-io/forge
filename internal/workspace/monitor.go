@@ -180,7 +180,7 @@ func (m *PRMonitor) refreshWorkspaceAssociation(
 }
 
 func workspacePRMonitorEligible(ws *Workspace) bool {
-	return ws != nil &&
+	return ws != nil && ws.ProjectID == "" &&
 		(ws.ItemType == db.WorkspaceItemTypeIssue ||
 			ws.ItemType == db.WorkspaceItemTypeKataTask ||
 			ws.ItemType == db.WorkspaceItemTypeAdHoc) &&

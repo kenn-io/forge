@@ -3,6 +3,8 @@
  */
 import type {
   CloneProjectInputBody,
+  CreateProjectWorkspaceInputBody,
+  CreateProjectWorkspacePathParameters,
   CreateWorktreeFromMergeRequestInputBody,
   CreateWorktreeFromMergeRequestPathParameters,
   DeleteProjectPathParameters,
@@ -41,6 +43,7 @@ import type {
   SetWorktreeSessionBackendInputBody,
   SetWorktreeSessionBackendPathParameters,
   StopProjectWorktreeRuntimeSessionPathParameters,
+  WorkspaceResponse,
   WorktreeFromMergeRequestResponse,
   WorktreeResponse,
 } from "../models";
@@ -215,6 +218,40 @@ export const listLaunchTargets = async (
   return orvalFetch<ListLaunchTargetsOutputBody>(getListLaunchTargetsUrl({ projectId }), {
     ...options,
     method: "GET",
+  });
+};
+
+export const getCreateProjectWorkspaceUrl = ({ projectId }: CreateProjectWorkspacePathParameters) => {
+  return `/projects/${encodeURIComponent(String(projectId))}/workspaces`;
+};
+
+/**
+ * @summary Create project workspace
+ */
+export const createProjectWorkspace = async (
+  { projectId }: CreateProjectWorkspacePathParameters,
+  createProjectWorkspaceInputBody: NonReadonly<CreateProjectWorkspaceInputBody>,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<WorkspaceResponse> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return orvalFetch<WorkspaceResponse>(getCreateProjectWorkspaceUrl({ projectId }), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(createProjectWorkspaceInputBody),
   });
 };
 

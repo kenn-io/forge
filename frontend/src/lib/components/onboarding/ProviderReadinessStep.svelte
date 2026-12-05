@@ -10,6 +10,7 @@
   import HubAccountsLink from "../accounts/HubAccountsLink.svelte";
   import ProviderConnect from "../accounts/ProviderConnect.svelte";
   import { repoImportProviders } from "../settings/repoImportProviders.js";
+  import AgentSetupHelp from "./AgentSetupHelp.svelte";
 
   interface Props {
     tooling: ToolingStatusValue | undefined;
@@ -36,6 +37,14 @@
   const enterpriseHost = $derived(tooling?.gh?.host && tooling.gh.host.toLowerCase() !== "github.com" ? tooling.gh.host : "");
   const providers = repoImportProviders.filter((provider) => provider.id !== "bitbucket");
   const otherReady = $derived(Object.values(connected).some((account) => account.kind !== "github" && account.ready));
+  // A selected GitHub token decides readiness, so gh state says nothing then.
+  function cliStatus(provider: string): string {
+    const cli = provider === "github" ? (tooling?.github_token?.source ? undefined : tooling?.gh) : provider === "gitlab" ? tooling?.glab : undefined;
+    if (!cli) return "";
+    const name = provider === "github" ? "GitHub CLI (gh)" : "GitLab CLI (glab)";
+    if (!cli.available) return `${name} not installed`;
+    return cli.authenticated ? "" : `${name} not signed in${cli.host ? ` to ${cli.host}` : ""}`;
+  }
   function refreshAccounts(): void {
     const version = ++accountsVersion;
     void listAccounts().then(({ accounts, githubSignIn: enabled }) => {
@@ -70,6 +79,7 @@
           <div class="provider-copy">
             <div class="provider-title"><strong>{provider.label}</strong>{#if ready}<span class="provider-status provider-status--ready">Ready</span>{/if}</div>
             {#if provider.id === "github"}<span>Adds pull requests and reviews for these repositories</span>{/if}
+            {#if !ready && cliStatus(provider.id)}<span>{cliStatus(provider.id)}</span>{/if}
             {#if provider.id === "github" && ghReady}<Button disabled={busy} onclick={onContinueGitHub}>Continue with GitHub</Button>{/if}
             {#each accounts.filter((account) => account.ready) as account (account.host)}
               <div class="account-actions"><span>{account.host}{account.login ? ` · @${account.login}` : ""}</span><Button disabled={busy} onclick={() => onChooseRepositories(provider.id, account.host)}>Choose repositories</Button></div>
@@ -98,6 +108,7 @@
     {/each}
   </div>
   {#if restartRequired}<p>Restart Forge to use this token.</p>{/if}
+  {#if tooling && !hub && !githubReady && !otherReady}<AgentSetupHelp />{/if}
 </div>
 
 <style>

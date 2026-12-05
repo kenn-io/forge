@@ -328,4 +328,67 @@ describe("ProviderReadinessStep", () => {
     await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
     expect(await screen.findByText(/code\.example\.org is unavailable: connection refused/)).toBeTruthy();
   });
+
+  it.each([
+    { name: "missing", gh: { available: false, authenticated: false }, status: /not installed/ },
+    {
+      name: "signed out",
+      gh: { available: true, authenticated: false, host: "github.com" },
+      status: /not signed in to github\.com/,
+    },
+  ])("reports a $name GitHub CLI on the GitHub row", ({ gh, status }) => {
+    renderStep({ ...callbacks, tooling: { ...tooling, gh } });
+    const row = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
+    expect(within(row).getByText(/GitHub CLI/).textContent).toMatch(status);
+  });
+
+  it("leaves gh out of GitHub status when a configured token decides readiness", () => {
+    renderStep({ ...callbacks, tooling: { ...tooling, github_token: { source: "EXAMPLE_TOKEN", ready: false } } });
+    const row = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
+    expect(within(row).queryByText(/GitHub CLI/)).toBeNull();
+  });
+
+  it("reports a signed-out GitLab CLI on the GitLab row", async () => {
+    renderStep({
+      ...callbacks,
+      tooling: { ...tooling, glab: { available: true, authenticated: false, host: "gitlab.example.org" } },
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "GitLab, Forgejo, or Gitea" }));
+    const row = screen.getByText("GitLab", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
+    expect(within(row).getByText(/GitLab CLI/).textContent).toMatch(/not signed in to gitlab\.example\.org/);
+  });
+
+  it("offers the coding-agent prompt until a code host is ready", async () => {
+    vi.mocked(listAccounts)
+      .mockResolvedValueOnce({ accounts: [], githubSignIn: false })
+      .mockResolvedValueOnce({
+        accounts: [{ kind: "forgejo", host: "code.example.org", ready: true, credential: true }],
+        githubSignIn: false,
+      });
+    renderStep({ ...callbacks, tooling });
+    await waitFor(() => expect(listAccounts).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("button", { name: "Copy prompt" })).toBeTruthy();
+    expect(screen.getByRole("navigation", { name: "Forge documentation" })).toBeTruthy();
+    const github = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
+    await fireEvent.click(within(github).getByRole("button", { name: "Sign in with GitHub" }));
+    await fireEvent.click(within(github).getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Copy prompt" })).toBeNull());
+  });
+
+  it.each([
+    {
+      name: "GitHub CLI is signed in",
+      gh: { available: true, authenticated: true, host: "github.com" },
+      hub: undefined,
+    },
+    {
+      name: "a hub owns provider accounts",
+      gh: tooling.gh,
+      hub: { node_id: "hub-node", base_url: "https://hub.example" },
+    },
+  ])("leaves out the coding-agent prompt when $name", async ({ gh, hub }) => {
+    renderStep({ ...callbacks, tooling: { ...tooling, gh }, hub });
+    await waitFor(() => expect(listAccounts).toHaveBeenCalled());
+    expect(screen.queryByRole("button", { name: "Copy prompt" })).toBeNull();
+  });
 });

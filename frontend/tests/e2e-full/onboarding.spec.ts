@@ -156,6 +156,7 @@ for (const recovery of [false, true])
         await dialog.getByRole("button", { name: "Create workspace", exact: true }).click();
         await expect(page).toHaveURL(/\/terminal\//);
         await expect(page.getByText("alpha", { exact: true }).first()).toBeVisible();
+        await expect(page.getByRole("button", { name: /^Workspace ready / })).toBeVisible({ timeout: 30_000 });
       }
       const response = await page.request.get(`${server.info.base_url}/api/v1/projects`);
       const body = (await response.json()) as { projects: { local_path: string }[] };

@@ -368,6 +368,50 @@ describe("WorkspaceCreateSplitButton quick actions", () => {
     expect(document.activeElement).toBe(quickTrigger);
   });
 
+  it("lists same-label quick actions ordered by agent name and picks the chosen agent", async () => {
+    const onQuickAction = vi.fn();
+    const antigravity = { label: "triage-pr", agent: "antigravity-acp", prompt: "/triage-pr" };
+    const claude = { label: "triage-pr", agent: "claude-acp", prompt: "/triage-pr" };
+    render(WorkspaceCreateSplitButton, {
+      props: {
+        label: "Create Workspace",
+        launchTargets: [
+          {
+            key: "claude-acp",
+            label: "Claude (ACP)",
+            kind: "acp",
+            source: "builtin",
+            command: ["claude"],
+            available: true,
+            disabled_reason: "",
+          },
+          {
+            key: "antigravity-acp",
+            label: "Antigravity (ACP)",
+            kind: "acp",
+            source: "builtin",
+            command: ["agy"],
+            available: true,
+            disabled_reason: "",
+          },
+        ],
+        onCreate: vi.fn(),
+        onQuickAction,
+        quickActions: [claude, antigravity],
+      },
+    });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Quick actions" }));
+
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent?.replace(/\s+/g, " ").trim())).toEqual([
+      "triage-pr Antigravity (ACP)",
+      "triage-pr Claude (ACP)",
+    ]);
+
+    await fireEvent.click(screen.getByRole("menuitem", { name: "triage-pr Claude (ACP)" }));
+    expect(onQuickAction).toHaveBeenCalledExactlyOnceWith(claude);
+  });
+
   it("blocks the quick-actions segment while busy or disabled", () => {
     render(WorkspaceCreateSplitButton, {
       props: {

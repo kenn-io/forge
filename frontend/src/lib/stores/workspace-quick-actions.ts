@@ -14,19 +14,54 @@ import {
 import { ProblemCodes } from "../api/problems.js";
 import { showFlash } from "./flash.svelte.js";
 
-/** Quick actions ordered by label, ignoring case; ties keep their settings order. */
-export function sortQuickActionsByLabel(actions: readonly QuickAction[]): QuickAction[] {
-  return actions.toSorted((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: "base" }));
+/** Unique key for a configured quick action (case-insensitive label + normalized agent). */
+export function quickActionKey(action: Pick<QuickAction, "label" | "agent">): string {
+  return `${action.label.trim().toLowerCase()}\0${action.agent.trim().toLowerCase()}`;
+}
+
+/** Labels shared by more than one quick action (lowercased, trimmed). */
+export function sharedQuickActionLabels(actions: readonly Pick<QuickAction, "label">[]): Set<string> {
+  const seen = new Set<string>();
+  const shared = new Set<string>();
+  for (const action of actions) {
+    const label = action.label.trim().toLowerCase();
+    if (label === "") continue;
+    if (seen.has(label)) shared.add(label);
+    seen.add(label);
+  }
+  return shared;
 }
 
 /** The agent target a quick action launches, when it is configured. */
 export function quickActionTarget(
-  action: QuickAction,
+  action: Pick<QuickAction, "agent">,
   launchTargets: readonly LaunchTarget[],
 ): LaunchTarget | undefined {
   return launchTargets.find(
     (target) => target.key === action.agent && (target.kind === "agent" || target.kind === "acp"),
   );
+}
+
+/** Display name for a quick action's agent, falling back to its configured key. */
+export function quickActionAgentLabel(
+  action: Pick<QuickAction, "agent">,
+  launchTargets: readonly LaunchTarget[],
+): string {
+  return quickActionTarget(action, launchTargets)?.label ?? action.agent;
+}
+
+/** Quick actions ordered by label, then by agent label, ignoring case. */
+export function sortQuickActionsByLabel(
+  actions: readonly QuickAction[],
+  launchTargets: readonly LaunchTarget[] = [],
+): QuickAction[] {
+  return actions.toSorted((a, b) => {
+    const byLabel = a.label.localeCompare(b.label, undefined, { sensitivity: "base" });
+    if (byLabel !== 0) return byLabel;
+    return quickActionAgentLabel(a, launchTargets).localeCompare(quickActionAgentLabel(b, launchTargets), undefined, {
+      sensitivity: "base",
+    });
+  });
 }
 
 /**

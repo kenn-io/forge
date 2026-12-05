@@ -4920,16 +4920,23 @@ prompt = "/triage-pr\nquestion all assumptions"
 [quick_actions.acp_options]
 model = " deep "
 effort = "high"
+
+[[quick_actions]]
+label = "triage"
+agent = "claude-acp"
+prompt = "/triage-pr"
 `)
 	cfg, err := Load(path)
 	require.NoError(err)
-	require.Len(cfg.QuickActions, 2)
+	require.Len(cfg.QuickActions, 3)
 	assert.Equal("Rebase", cfg.QuickActions[0].Label)
 	assert.Equal("codex", cfg.QuickActions[0].Agent)
 	assert.Equal("rebase this pull request onto main", cfg.QuickActions[0].Prompt)
 	assert.Equal("/triage-pr\nquestion all assumptions", cfg.QuickActions[1].Prompt)
 	assert.Nil(cfg.QuickActions[0].ACPOptions)
 	assert.Equal(map[string]string{"model": "deep", "effort": "high"}, cfg.QuickActions[1].ACPOptions)
+	assert.Equal("triage", cfg.QuickActions[2].Label)
+	assert.Equal("claude-acp", cfg.QuickActions[2].Agent)
 
 	savePath := filepath.Join(t.TempDir(), "saved.toml")
 	require.NoError(cfg.Save(savePath))
@@ -4981,10 +4988,10 @@ func TestLoadQuickActionsRejectsInvalidEntries(t *testing.T) {
 			want: "quick_actions[0]: prompt is required",
 		},
 		{
-			name: "duplicate label",
-			body: "[[quick_actions]]\nlabel = \"Go\"\nagent = \"codex\"\nprompt = \"one\"\n\n" +
-				"[[quick_actions]]\nlabel = \"go\"\nagent = \"claude\"\nprompt = \"two\"\n",
-			want: "duplicate quick action \"go\"",
+			name: "duplicate label for same agent",
+			body: "[[quick_actions]]\nlabel = \"Go\"\nagent = \"Codex\"\nprompt = \"one\"\n\n" +
+				"[[quick_actions]]\nlabel = \"go\"\nagent = \"codex\"\nprompt = \"two\"\n",
+			want: `duplicate quick action "go" for agent "codex"`,
 		},
 		{
 			name: "blank ACP option value",

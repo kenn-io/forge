@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { deflateRawSync } from "node:zlib";
 
 import {
+  ensureE2EServerBinary,
   startIsolatedE2EServerWithOptions,
   startIsolatedWorkspaceE2EServer,
 } from "../../frontend/tests/e2e-full/support/e2eServer";
@@ -1352,23 +1353,41 @@ test.describe("docs workflow screenshots", () => {
 
 test.describe("docs first-run screenshots", () => {
   let server: Awaited<ReturnType<typeof startIsolatedE2EServerWithOptions>> | null = null;
+  let captureHome: string | null = null;
 
   test.beforeAll(async () => {
     if (!outputDir) {
       throw new Error("KENN_FORGE_DOCS_SCREENSHOT_DIR must point to the staged docs asset directory");
     }
-    server = await startIsolatedE2EServerWithOptions();
+    await ensureE2EServerBinary();
+    captureHome = await mkdtemp(path.join(os.tmpdir(), "kenn-forge-first-run-home-"));
+    const previousHome = process.env.HOME;
+    const previousUserProfile = process.env.USERPROFILE;
+    try {
+      process.env.HOME = captureHome;
+      process.env.USERPROFILE = captureHome;
+      server = await startIsolatedE2EServerWithOptions({ freshProcess: true });
+    } finally {
+      if (previousHome === undefined) delete process.env.HOME;
+      else process.env.HOME = previousHome;
+      if (previousUserProfile === undefined) delete process.env.USERPROFILE;
+      else process.env.USERPROFILE = previousUserProfile;
+    }
     await mkdir(outputDir, { recursive: true });
   });
 
   test.afterAll(async () => {
     await server?.stop();
+    if (captureHome) await rm(captureHome, { recursive: true, force: true });
   });
 
   for (const capture of firstRunCases) {
     test(`${capture.name} ${capture.theme}`, async ({ page }) => {
       if (!server) throw new Error("e2e server was not started");
       await prepareFirstRunPage(page, server.info.base_url);
+      const repositories = await page.request.get(`${server.info.base_url}/api/v1/filesystem/repositories`);
+      expect(repositories.ok()).toBe(true);
+      expect((await repositories.json()).repositories).toEqual([]);
       await captureCase(page, server.info.base_url, capture);
     });
   }

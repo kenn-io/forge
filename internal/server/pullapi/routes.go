@@ -1119,16 +1119,16 @@ func (s *Handler) postComment(ctx context.Context, input *postCommentInput) (*po
 }
 
 func (s *Handler) reactComment(ctx context.Context, input *reactCommentInput) (*reactCommentOutput, error) {
-	repo, err := s.requireRepoRouteCapability(ctx, input.Provider, input.PlatformHost, input.Owner, input.Name, "comment_reaction")
+	repo, err := s.requireRepoRouteCapability(ctx, input.Provider, input.PlatformHost, input.Owner, input.Name, capabilityCommentReaction)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.requireSyncerCapability(repo.Repo, "comment_reaction"); err != nil {
+	if err := s.requireSyncerCapability(repo.Repo, capabilityCommentReaction); err != nil {
 		return nil, err
 	}
 	reactor, err := s.syncer.CommentReactor(repoProviderKind(repo.Repo), repoProviderHost(repo.Repo))
 	if err != nil {
-		return nil, unsupportedCapabilityProblem(repo.Repo, "comment_reaction")
+		return nil, unsupportedCapabilityProblem(repo.Repo, capabilityCommentReaction)
 	}
 	ref := repoNumberPathRef{repoID: repo.ID, owner: repo.Owner, name: repo.Name, number: input.Number, platformHost: repo.PlatformHost}
 	mrID, err := s.lookupMRID(ctx, ref)

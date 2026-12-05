@@ -14,6 +14,7 @@ import (
 
 const (
 	capabilityCommentMutation             = "comment_mutation"
+	capabilityCommentReaction             = "comment_reaction"
 	capabilityStateMutation               = "state_mutation"
 	capabilityMergeMutation               = "merge_mutation"
 	capabilityMergeQueueMutation          = "merge_queue_mutation"

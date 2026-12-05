@@ -17,6 +17,8 @@ import { makeTestAppRuntime } from "../../testing/effect-layers.js";
 import { makeGeneratedClient } from "../../testing/generated-client.js";
 import { GeneratedProblemResponse } from "../../api/runtime.js";
 import { getStackDepth, resetModalStack } from "../../stores/keyboard/modal-stack.svelte.js";
+import type { MutationCallbacks } from "../../stores/ordered-mutations.js";
+import type { CommentReactionContent } from "./comment-reactions.js";
 
 vi.mock("@kenn-io/kit-ui", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@kenn-io/kit-ui")>()),
@@ -44,6 +46,11 @@ type DeleteComment = (
     readonly onFailure: (message: string) => void;
     readonly onSettled: () => void;
   },
+) => void;
+type ReactToComment = (
+  event: PREvent | IssueEvent,
+  content: CommentReactionContent,
+  callbacks: MutationCallbacks,
 ) => void;
 
 function renderTimeline(options: { props: EventTimelineTestProps; context?: Map<symbol, unknown> }) {
@@ -3303,7 +3310,7 @@ describe("EventTimeline", () => {
   });
 
   it("adds a reaction from a conversation comment's action menu and stays busy until it settles", async () => {
-    const onReactToComment = vi.fn();
+    const onReactToComment = vi.fn<ReactToComment>();
     renderTimeline({
       props: {
         events: [
@@ -3314,7 +3321,9 @@ describe("EventTimeline", () => {
       },
     });
 
-    const [trigger, otherTrigger] = screen.getAllByRole("button", { name: "Add reaction" });
+    const triggers = screen.getAllByRole("button", { name: "Add reaction" });
+    const trigger = triggers[0]!;
+    const otherTrigger = triggers[1]!;
     await fireEvent.click(trigger);
     const menu = screen.getByRole("menu", { name: "Reactions" });
     const names = ["Thumbs up", "Thumbs down", "Laugh", "Hooray", "Confused", "Heart", "Rocket", "Eyes"];
@@ -3329,7 +3338,7 @@ describe("EventTimeline", () => {
     expect(content).toBe("rocket");
     expect(screen.queryByRole("menu", { name: "Reactions" })).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(trigger));
-    await fireEvent.click(otherTrigger!);
+    await fireEvent.click(otherTrigger);
     await fireEvent.click(
       within(screen.getByRole("menu", { name: "Reactions" })).getByRole("menuitem", { name: "Eyes" }),
     );
@@ -3339,11 +3348,11 @@ describe("EventTimeline", () => {
     await fireEvent.click(trigger);
     expect(screen.queryByRole("menu", { name: "Reactions" })).toBeNull();
 
-    callbacks.onSettled();
+    callbacks.onSettled?.();
     await waitFor(() => expect(trigger.getAttribute("aria-disabled")).not.toBe("true"));
-    expect(otherTrigger!.getAttribute("aria-disabled")).toBe("true");
-    otherCallbacks.onSettled();
-    await waitFor(() => expect(otherTrigger!.getAttribute("aria-disabled")).not.toBe("true"));
+    expect(otherTrigger.getAttribute("aria-disabled")).toBe("true");
+    otherCallbacks.onSettled?.();
+    await waitFor(() => expect(otherTrigger.getAttribute("aria-disabled")).not.toBe("true"));
   });
 
   it("offers reactions in compact rows but not for review comments or without a handler", () => {

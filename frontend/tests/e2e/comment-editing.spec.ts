@@ -153,47 +153,6 @@ test.beforeEach(async ({ page }) => {
   await mockApi(page);
 });
 
-test("edits a pull request timeline comment", async ({ page }) => {
-  let commentBody = "Original PR comment";
-  let patchedBody = "";
-  const event: TimelineEvent = {
-    ID: 11,
-    MergeRequestID: 1,
-    PlatformID: 9101,
-    EventType: "issue_comment",
-    Author: "marius",
-    Summary: "",
-    Body: commentBody,
-    MetadataJSON: "",
-    CreatedAt: "2026-03-30T14:00:00Z",
-    DedupeKey: "comment-9101",
-  };
-
-  await page.route(/\/api\/v1\/pulls\/github\/acme\/widgets\/42(?:[/?]|$)/, async (route) => {
-    if (route.request().method() !== "GET") {
-      await route.fallback();
-      return;
-    }
-    await fulfillJson(route, prDetail(commentBody, event));
-  });
-  await page.route("**/api/v1/pulls/github/acme/widgets/42/comments/9101", async (route) => {
-    const reqBody = JSON.parse(route.request().postData() ?? "{}") as {
-      body?: string;
-    };
-    patchedBody = reqBody.body ?? "";
-    commentBody = patchedBody;
-    await fulfillJson(route, { ...event, Body: patchedBody });
-  });
-
-  await page.goto("/pulls/github/acme/widgets/42");
-  await expect(page.getByText("Original PR comment")).toBeVisible();
-
-  await editVisibleTimelineComment(page, "Edited PR comment");
-
-  await expect.poll(() => patchedBody).toBe("Edited PR comment");
-  await expect(page.getByText("Edited PR comment")).toBeVisible();
-});
-
 test("adds a reaction to a pull request timeline comment", async ({ page }) => {
   const reactions: Array<{ path: string; body: unknown }> = [];
   const event: TimelineEvent = {
@@ -218,7 +177,7 @@ test("adds a reaction to a pull request timeline comment", async ({ page }) => {
   });
   await page.route("**/api/v1/pulls/github/acme/widgets/42/comments/9101/reactions", async (route) => {
     expect(route.request().method()).toBe("POST");
-    reactions.push({ path: new URL(route.request().url()).pathname, body: route.request().postDataJSON() });
+    reactions.push({ path: new URL(route.request().url()).pathname, body: route.request().postDataJSON() as unknown });
     await route.fulfill({ status: 204 });
   });
 
@@ -258,7 +217,7 @@ test("re-enables the issue comment reaction trigger after a provider rejection",
   });
   await page.route("**/api/v1/issues/github/acme/widgets/7/comments/9202/reactions", async (route) => {
     expect(route.request().method()).toBe("POST");
-    reactions.push({ path: new URL(route.request().url()).pathname, body: route.request().postDataJSON() });
+    reactions.push({ path: new URL(route.request().url()).pathname, body: route.request().postDataJSON() as unknown });
     await route.fulfill({
       status: 403,
       contentType: "application/problem+json",

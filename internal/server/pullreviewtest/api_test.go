@@ -4196,7 +4196,11 @@ func TestAPIReactPRCommentTargetsParentAndPreservesTimeline(t *testing.T) {
 	mrID := serverfake.SeedPR(t, database, "acme", "widget", 7)
 	serverfake.SeedPR(t, database, "acme", "widget", 8)
 	commentID := int64(9876)
-	require.NoError(database.UpsertMREvents(t.Context(), []db.MREvent{{MergeRequestID: mrID, PlatformID: &commentID, EventType: "issue_comment", Body: "original", CreatedAt: time.Now().UTC(), DedupeKey: "reaction-comment"}}))
+	reviewCommentID := int64(9877)
+	require.NoError(database.UpsertMREvents(t.Context(), []db.MREvent{
+		{MergeRequestID: mrID, PlatformID: &commentID, EventType: "issue_comment", Body: "original", CreatedAt: time.Now().UTC(), DedupeKey: "reaction-comment"},
+		{MergeRequestID: mrID, PlatformID: &reviewCommentID, EventType: "review_comment", Body: "inline review note", CreatedAt: time.Now().UTC(), DedupeKey: "reaction-review-comment"},
+	}))
 	before, err := database.ListMREvents(t.Context(), mrID)
 	require.NoError(err)
 	for _, tc := range []struct {
@@ -4204,6 +4208,7 @@ func TestAPIReactPRCommentTargetsParentAndPreservesTimeline(t *testing.T) {
 		status     int
 	}{
 		{"/api/v1/pulls/gh/acme/widget/8/comments/9876/reactions", `{"content":"heart"}`, http.StatusNotFound},
+		{"/api/v1/pulls/gh/acme/widget/7/comments/9877/reactions", `{"content":"heart"}`, http.StatusNotFound},
 		{"/api/v1/pulls/gh/acme/widget/7/comments/9876/reactions", `{"content":"bad"}`, http.StatusUnprocessableEntity},
 		{"/api/v1/pulls/gh/acme/widget/7/comments/9876/reactions", `{"content":"heart"}`, http.StatusNoContent},
 	} {

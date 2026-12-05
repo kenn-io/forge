@@ -213,7 +213,7 @@ export function runCommentMutationContract(adapter: CommentMutationContractAdapt
         POST: post,
         PUT: vi.fn(),
         DELETE: vi.fn(),
-      } as unknown as GeneratedClient);
+      });
       await store.load(1, false);
       get.mockClear();
 
@@ -238,7 +238,7 @@ export function runCommentMutationContract(adapter: CommentMutationContractAdapt
         POST: vi.fn(async () => deletionFailed("provider denied reaction")),
         PUT: vi.fn(),
         DELETE: vi.fn(),
-      } as unknown as GeneratedClient);
+      });
       await store.load(1, false);
 
       const onSettled = vi.fn();

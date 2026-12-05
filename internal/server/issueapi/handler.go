@@ -23,6 +23,7 @@ type ConfigSnapshot struct {
 const (
 	capabilityAssigneeMutation = "assignee_mutation"
 	capabilityCommentMutation  = "comment_mutation"
+	capabilityCommentReaction  = "comment_reaction"
 	capabilityIssueMutation    = "issue_mutation"
 	capabilityLabelMutation    = "label_mutation"
 	capabilityReadLabels       = "read_labels"

@@ -52,11 +52,11 @@ func (s *Handler) postIssueComment(ctx context.Context, input *postIssueCommentI
 }
 
 func (s *Handler) reactComment(ctx context.Context, input *reactCommentInput) (*reactCommentOutput, error) {
-	repo, err := s.resolver.RequireRouteCapability(ctx, input.Provider, input.PlatformHost, input.Owner, input.Name, "comment_reaction")
+	repo, err := s.resolver.RequireRouteCapability(ctx, input.Provider, input.PlatformHost, input.Owner, input.Name, capabilityCommentReaction)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.requireSyncerCapability(repo.Repo, "comment_reaction"); err != nil {
+	if err := s.requireSyncerCapability(repo.Repo, capabilityCommentReaction); err != nil {
 		return nil, err
 	}
 	issueID, err := s.lookupIssueID(ctx, repo.Row(), input.Number)
@@ -65,7 +65,7 @@ func (s *Handler) reactComment(ctx context.Context, input *reactCommentInput) (*
 	}
 	reactor, err := s.syncer.CommentReactor(httpapi.ProviderKind(repo.Repo), httpapi.ProviderHost(repo.Repo))
 	if err != nil {
-		return nil, httpapi.UnsupportedCapability(repo.Repo, "comment_reaction")
+		return nil, httpapi.UnsupportedCapability(repo.Repo, capabilityCommentReaction)
 	}
 	exists, err := s.db.IssueCommentEventExists(ctx, issueID, input.CommentID)
 	if err != nil {

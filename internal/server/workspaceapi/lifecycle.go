@@ -500,29 +500,51 @@ func (h *Handler) HandleRuntimeSessionExit(info localruntime.SessionInfo) {
 		h.setRuntimeRecoveryPending(info.Key, true)
 		return
 	}
-	forget := func(ctx context.Context) {
-		forgotten, err := h.workspaces.ForgetRuntimeSessionAfterExit(
-			ctx, info.WorkspaceID, info.Key, info.CreatedAt, info.TmuxSession,
-		)
-		if err != nil {
-			slog.Warn("forget exited runtime session",
-				"workspace_id", info.WorkspaceID,
-				"session_key", info.Key,
-				"err", err)
-			return
-		}
-		if forgotten && h.runtime != nil {
-			h.runtime.ForgetAgentExit(info.TmuxSession)
-		}
-	}
 	if info.TmuxSession == "" {
-		// A runtime without tmux leaves no exit record, so its deleted row is
-		// the only sign it finished. Deleting it needs no tmux check, so it
-		// runs now rather than in the background, which shutdown can skip.
-		forget(context.WithoutCancel(h.lifecycleCtx))
+		// A runtime without tmux has no pane wrapper to record its exit, so
+		// its deleted row, or the terminal Rex kept, is the only sign it
+		// finished. Deleting it needs no tmux check, so it runs now rather
+		// than in the background, which shutdown can skip.
+		h.forgetExitedRuntime(context.WithoutCancel(h.lifecycleCtx), info)
 		return
 	}
-	h.runBackground(forget)
+	h.runBackground(func(ctx context.Context) { h.forgetExitedRuntime(ctx, info) })
+}
+
+// forgetExitedRuntime deletes the stored row of a runtime that exited by
+// itself, then discards what recorded its exit. The record goes last: if the
+// delete fails or Forge stops first, the next start still finds the exit and
+// forgets the agent instead of resuming its finished conversation.
+func (h *Handler) forgetExitedRuntime(ctx context.Context, info localruntime.SessionInfo) {
+	forgotten, forgetErr := h.workspaces.ForgetRuntimeSessionAfterExit(
+		ctx, info.WorkspaceID, info.Key, info.CreatedAt, info.TmuxSession,
+	)
+	if forgetErr != nil {
+		slog.Warn("forget exited runtime session",
+			"workspace_id", info.WorkspaceID,
+			"session_key", info.Key,
+			"err", forgetErr)
+		return
+	}
+	if forgotten && h.runtime != nil {
+		h.runtime.ForgetAgentExit(info.TmuxSession)
+	}
+	closeExitedRexTerminal(ctx, info)
+}
+
+// closeExitedRexTerminal closes the terminal Rex kept to report how an agent
+// ended. Only agent terminals are kept; a shell's is gone when its program
+// exits.
+func closeExitedRexTerminal(ctx context.Context, info localruntime.SessionInfo) {
+	if info.Kind != localruntime.LaunchTargetAgent || info.RexBlockID == "" {
+		return
+	}
+	if err := localruntime.CloseRexBlock(ctx, info.RexEndpoint, info.RexSessionID, info.RexBlockID); err != nil {
+		slog.Warn("close exited Rex terminal",
+			"workspace_id", info.WorkspaceID,
+			"session_key", info.Key,
+			"err", err)
+	}
 }
 
 // keepsExitedChat reports whether an exited session is a chat a coordinator

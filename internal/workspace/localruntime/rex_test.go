@@ -83,7 +83,6 @@ func TestRexPTYReattachesUntilRexReportsTheProgramEnded(t *testing.T) {
 	// The second liveness check fails as it would while Rex restarts.
 	probes := []error{nil, errors.New("cannot reach the Rex server")}
 	var sizes []rex.Size
-	closed := 0
 	pty := attachRexPTY(rexTerminal{
 		attach: func(_ context.Context, opts rex.AttachOptions) (*int, error) {
 			next := attaches[0]
@@ -97,10 +96,6 @@ func TestRexPTYReattachesUntilRexReportsTheProgramEnded(t *testing.T) {
 			probes = probes[1:]
 			return err == nil, err
 		},
-		close: func(context.Context) error {
-			closed++
-			return nil
-		},
 	})
 	require.NoError(t, pty.Resize(ptysize.Geometry{Cols: 90, Rows: 33}))
 
@@ -112,7 +107,6 @@ func TestRexPTYReattachesUntilRexReportsTheProgramEnded(t *testing.T) {
 
 	assert.Equal(t, 3, painted, "each reconnect repaints the terminal")
 	assert.Equal(t, 3, pty.ExitCode())
-	assert.Equal(t, 1, closed, "the terminal Rex kept for the exit status is closed once Forge has it")
 	assert.Empty(t, attaches)
 	assert.Empty(t, probes)
 	assert.Equal(t, rex.Size{Columns: 90, Rows: 33}, sizes[len(sizes)-1], "a reconnect starts at the size last requested")
@@ -127,7 +121,6 @@ func TestRexPTYEndsWhenRexConfirmsTheTerminalIsGone(t *testing.T) {
 			return nil, rex.ErrDisconnected
 		},
 		running: func(context.Context) (bool, error) { return false, nil },
-		close:   func(context.Context) error { return nil },
 	})
 
 	<-pty.Done()
@@ -140,7 +133,7 @@ func TestRexPTYEndsWhenRexConfirmsTheTerminalIsGone(t *testing.T) {
 func TestRexPTYDetachStopsReattachingWithoutEndingTheProgram(t *testing.T) {
 	fastRexReattach(t)
 	attached := make(chan struct{})
-	probed, closed := false, false
+	probed := false
 	pty := attachRexPTY(rexTerminal{
 		attach: func(ctx context.Context, _ rex.AttachOptions) (*int, error) {
 			close(attached)
@@ -151,10 +144,6 @@ func TestRexPTYDetachStopsReattachingWithoutEndingTheProgram(t *testing.T) {
 			probed = true
 			return true, nil
 		},
-		close: func(context.Context) error {
-			closed = true
-			return nil
-		},
 	})
 	<-attached
 
@@ -162,7 +151,6 @@ func TestRexPTYDetachStopsReattachingWithoutEndingTheProgram(t *testing.T) {
 	<-pty.Done()
 
 	assert.False(t, probed)
-	assert.False(t, closed, "detaching must leave the terminal and its program in Rex")
 	assert.Equal(t, -1, pty.ExitCode())
 }
 
@@ -188,7 +176,6 @@ func rexSessionOnSocket(t *testing.T, m *Manager, socket string) (*rexPTY, chan<
 			}
 		},
 		running: func(context.Context) (bool, error) { return true, nil },
-		close:   func(context.Context) error { return nil },
 	})
 	t.Cleanup(pty.Close)
 	info := SessionInfo{

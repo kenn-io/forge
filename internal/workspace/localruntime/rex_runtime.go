@@ -78,9 +78,6 @@ type rexTerminal struct {
 	attach func(ctx context.Context, opts rex.AttachOptions) (*int, error)
 	// running reports whether the terminal's program still runs.
 	running func(ctx context.Context) (bool, error)
-	// close removes the terminal once its program has ended. Rex keeps an
-	// agent's terminal until then, so its exit status outlasts a Forge restart.
-	close func(ctx context.Context) error
 }
 
 var newRexReattachBackOff = func() backoff.BackOff { return internalretry.DefaultBackOff() }
@@ -93,9 +90,6 @@ func startRexPTY(endpoint, sessionID, blockID string) *rexPTY {
 		},
 		running: func(ctx context.Context) (bool, error) {
 			return RexBlockRunning(ctx, endpoint, sessionID, blockID)
-		},
-		close: func(ctx context.Context) error {
-			return CloseRexBlock(ctx, endpoint, sessionID, blockID)
 		},
 	})
 }
@@ -148,14 +142,12 @@ func (p *rexPTY) run(terminal rexTerminal) {
 	if err != nil {
 		return
 	}
+	// A terminal Rex kept for an agent's exit stays open here. The exit
+	// handler closes it once the agent's stored row is gone, so a failed
+	// delete or a crash still leaves the next start a record of the exit.
 	p.mu.Lock()
 	p.exitCode = exitCode
 	p.mu.Unlock()
-	// Forge has the exit now. Close before reporting it, so a terminal Rex
-	// kept is gone by the time anything acts on the exit.
-	if err := terminal.close(context.WithoutCancel(p.ctx)); err != nil {
-		slog.Warn("close ended Rex terminal", "err", err)
-	}
 }
 
 type rexPTYWriter struct{ pty *rexPTY }

@@ -2,6 +2,7 @@ package localruntime
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -168,14 +169,20 @@ done
 	case <-time.After(10 * time.Second):
 		require.Fail(t, "agent exit was not reported")
 	}
-	// Rex kept the agent's terminal for its exit status. Forge has that status
-	// now, so the terminal is closed, and the next daemon learns it is gone.
+	// Rex keeps the agent's terminal for its exit status until the exit handler
+	// has forgotten the agent, so a daemon that restores it before then learns
+	// how it ended.
 	_, err = control.Terminal(ctx, info.RexBlockID)
-	require.ErrorIs(t, err, rex.ErrTerminalNotFound)
+	require.NoError(t, err)
 	later := newManager()
 	t.Cleanup(later.Shutdown)
 	err = later.RestoreRuntimeSessions(ctx, []RestoredRuntimeSession{restored})
-	require.ErrorIs(t, err, ErrSessionNotFound)
+	ended, ok := errors.AsType[*AgentEndedError](err)
+	require.True(t, ok, "restore must report the kept exit, got %v", err)
+	assert.Equal(t, AgentExit{Recorded: true, Status: 7}, ended.Exit)
+	require.NoError(t, ended.Close(ctx))
+	_, err = control.Terminal(ctx, info.RexBlockID)
+	require.ErrorIs(t, err, rex.ErrTerminalNotFound)
 
 	// Stopping a session ends its program in Rex.
 	second, err := restarted.Launch(ctx, "ws-1", workDir, "agent")

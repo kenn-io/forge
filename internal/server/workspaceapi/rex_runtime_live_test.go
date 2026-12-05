@@ -255,3 +255,114 @@ esac
 		})
 	}
 }
+
+// An agent that finishes while Forge watches it is forgotten, and its kept
+// terminal is closed only after its record is gone. If the delete fails, the
+// terminal keeps the exit, and the next start forgets the agent rather than
+// resuming its finished conversation.
+func TestLiveRexAgentThatFinishesWhileForgeWatches(t *testing.T) {
+	socket := os.Getenv("KENN_FORGE_LIVE_REX_SOCKET")
+	if socket == "" {
+		t.Skip("requires a disposable Rex server sharing the test filesystem")
+	}
+	agent := filepath.Join(t.TempDir(), "agent")
+	require.NoError(t, os.WriteFile(agent, []byte("#!/bin/sh\nprintf 'agent-ready\\n'\nIFS= read -r line\nexit 0\n"), 0o700))
+	for i, rejectForget := range []bool{false, true} {
+		t.Run(map[bool]string{false: "forgotten at once", true: "forgotten next start after a failed delete"}[rejectForget], func(t *testing.T) {
+			ctx := t.Context()
+			require := require.New(t)
+			database := dbtest.Open(t)
+			worktree := t.TempDir()
+			ws := &db.Workspace{
+				ID: "ws-rex-watched-" + string(rune('a'+i)), Platform: "github", PlatformHost: "github.com",
+				RepoOwner: "acme", RepoName: "widgets",
+				ItemType: db.WorkspaceItemTypeAdHoc, ItemKey: db.AdHocWorkspaceItemKey("work/rex"), GitHeadRef: "work/rex",
+				WorkspaceBranch: "work/rex", WorktreePath: worktree, Status: "ready", TmuxSession: "forge-rex-watched",
+				TerminalBackend: workspace.TerminalBackendRex, ExternalWorktree: true,
+			}
+			require.NoError(database.InsertWorkspace(ctx, ws))
+			workspaces := workspacetest.NewManager(t, database, t.TempDir())
+			workspaces.SetRexConfig(workspace.TerminalBackendRex, workspace.RexEndpoint(socket))
+			t.Cleanup(func() { _, _ = workspaces.Delete(context.WithoutCancel(ctx), ws.ID, true, nil) })
+			handled := make(chan struct{}, 1)
+			var handler *Handler
+			daemon := func() (*localruntime.Manager, *Handler) {
+				return newIdleRuntimeDaemon(t, ws.ID, Deps{DB: database, Workspaces: workspaces}, localruntime.Options{
+					Targets: []localruntime.LaunchTarget{
+						{Key: "agent", Label: "Agent", Kind: localruntime.LaunchTargetAgent, Available: true, Command: []string{agent}},
+					},
+					TmuxEnvironmentDir:             t.TempDir(),
+					RexSessions:                    workspaces,
+					DetachSessionsForServerRestart: true,
+					OnSessionExit: func(info localruntime.SessionInfo) {
+						handler.HandleRuntimeSessionExit(info)
+						handled <- struct{}{}
+					},
+				})
+			}
+
+			var runtime *localruntime.Manager
+			runtime, handler = daemon()
+			launched, err := runtime.Launch(ctx, ws.ID, worktree, "agent")
+			require.NoError(err)
+			require.NoError(handler.recordRuntimeSession(ctx, ws.ID, launched, "session"))
+			_, err = database.RecordWorkspaceRuntimeConversation(ctx, launched.Key, "claude", "conversation-1")
+			require.NoError(err)
+			tab, err := runtime.AttachSession(ws.ID, launched.Key)
+			require.NoError(err)
+			defer tab.Close()
+			var seen strings.Builder
+			require.Eventually(func() bool {
+				select {
+				case chunk := <-tab.Output:
+					seen.Write(chunk)
+				default:
+				}
+				return strings.Contains(seen.String(), "agent-ready")
+			}, 10*time.Second, 10*time.Millisecond)
+			shell, err := database.WorkspaceRexShell(ctx, ws.ID)
+			require.NoError(err)
+			control, err := rex.Dial(ctx, shell.Endpoint)
+			require.NoError(err)
+			defer control.Close()
+			require.NoError(control.Call(ctx, "session.attach", map[string]string{"session_id": shell.SessionID}, nil))
+
+			if rejectForget {
+				_, err = database.WriteDB().ExecContext(ctx, `CREATE TRIGGER reject_runtime_forget
+					BEFORE DELETE ON forge_workspace_runtime_sessions
+					BEGIN SELECT RAISE(ABORT, 'reject forget'); END`)
+				require.NoError(err)
+			}
+			// The agent finishes while Forge is attached.
+			require.NoError(tab.Write([]byte("done\r")))
+			select {
+			case <-handled:
+			case <-time.After(10 * time.Second):
+				require.Fail("the agent's exit was not handled")
+			}
+			rows, err := database.ListWorkspaceRuntimeSessions(ctx, ws.ID)
+			require.NoError(err)
+			_, termErr := control.Terminal(ctx, launched.RexBlockID)
+			if !rejectForget {
+				require.Empty(rows)
+				require.ErrorIs(termErr, rex.ErrTerminalNotFound, "the kept terminal is closed once the record is gone")
+				return
+			}
+			require.Len(rows, 1)
+			require.NoError(termErr, "the kept terminal outlives a record Forge could not forget")
+
+			// Forge restarts. The terminal still shows a normal exit, so the
+			// finished agent is forgotten, not resumed.
+			runtime.Shutdown()
+			_, err = database.WriteDB().ExecContext(ctx, `DROP TRIGGER reject_runtime_forget`)
+			require.NoError(err)
+			_, handler = daemon()
+			require.NoError(handler.RestoreRuntimeSessions(ctx))
+			rows, err = database.ListWorkspaceRuntimeSessions(ctx, ws.ID)
+			require.NoError(err)
+			require.Empty(rows)
+			_, err = control.Terminal(ctx, launched.RexBlockID)
+			require.ErrorIs(err, rex.ErrTerminalNotFound)
+		})
+	}
+}

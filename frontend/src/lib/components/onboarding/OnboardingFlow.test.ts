@@ -17,6 +17,7 @@ import type { StoreInstances } from "../../types.js";
 
 const mocks = vi.hoisted(() => ({
   listUserRepositories: vi.fn(),
+  listLocalRepositories: vi.fn(),
   navigate: vi.fn(),
   tooling: {
     value: {
@@ -32,8 +33,10 @@ let observedWorkspaceRequests: { path: string; body: unknown }[] = [];
 let workspaceResponse: () => Promise<Response>;
 let snapshotHosts: unknown[] = [];
 
-vi.mock("../../api/project-intake.ts", () => ({
+vi.mock("../../api/project-intake.ts", async (original) => ({
+  ...(await original<typeof import("../../api/project-intake.ts")>()),
   listUserRepositories: mocks.listUserRepositories,
+  listLocalRepositories: mocks.listLocalRepositories,
   projectIntakeFailureMessage: (failure: Error) => failure.message,
 }));
 vi.mock("../../stores/router.svelte.ts", () => ({
@@ -220,6 +223,7 @@ describe("OnboardingFlow", () => {
       return Response.json({});
     });
     vi.clearAllMocks();
+    mocks.listLocalRepositories.mockReturnValue(Effect.succeed({ repositories: [] }));
     mocks.tooling.value = {
       git: { available: true, version: "2.50" },
       gh: { available: true, authenticated: true, host: "github.com", user: "maintainer" },
@@ -259,7 +263,7 @@ describe("OnboardingFlow", () => {
     const callbacks = renderFlow(fixture.stores);
 
     expect(callbacks.onStart).toHaveBeenCalledOnce();
-    expect(screen.getByRole("heading", { name: "Connect a code forge" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Which repositories do you work on?" })).toBeTruthy();
     expect(mocks.listUserRepositories).not.toHaveBeenCalled();
     await fireEvent.click(screen.getByRole("button", { name: "Continue with GitHub" }));
     await waitFor(() =>
@@ -392,6 +396,73 @@ describe("OnboardingFlow", () => {
     expect(observedWorkspaceRequests).toEqual([]);
   });
 
+  it("finishes with local repositories when GitHub is ready", async () => {
+    mocks.listLocalRepositories.mockReturnValue(
+      Effect.succeed({ repositories: [{ name: "alpha", local_path: "/code/alpha" }] }),
+    );
+    const registered: string[] = [];
+    const fallback = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      const url = new URL(request.url);
+      if (url.pathname === "/api/v1/filesystem/validate-repo")
+        return Response.json({ is_valid: true, root_path: "/code/alpha" });
+      if (url.pathname === "/api/v1/projects" && request.method === "POST") {
+        const body = (await request.json()) as { local_path: string };
+        registered.push(body.local_path);
+        return Response.json({
+          id: "a",
+          display_name: "alpha",
+          local_path: body.local_path,
+          created_at: "",
+          updated_at: "",
+        });
+      }
+      return fallback(input, init);
+    });
+    const callbacks = renderFlow(storeFixture().stores);
+    await screen.findByText("alpha");
+    await fireEvent.click(screen.getByRole("button", { name: "Continue with 1 repository" }));
+    await waitFor(() => expect(callbacks.onComplete).toHaveBeenCalledOnce());
+    expect(registered).toEqual(["/code/alpha"]);
+    expect(mocks.navigate).toHaveBeenCalledWith("/workspaces");
+  });
+
+  it("saves local selections before opening a host and locks them while saving", async () => {
+    mocks.listLocalRepositories.mockReturnValue(
+      Effect.succeed({ repositories: [{ name: "alpha", local_path: "/code/alpha" }] }),
+    );
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const fallback = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      const url = new URL(request.url);
+      if (url.pathname === "/api/v1/filesystem/validate-repo")
+        return Response.json({ is_valid: true, root_path: "/code/alpha" });
+      if (url.pathname === "/api/v1/projects" && request.method === "POST") {
+        await pending;
+        return Response.json({
+          id: "a",
+          display_name: "alpha",
+          local_path: "/code/alpha",
+          created_at: "",
+          updated_at: "",
+        });
+      }
+      return fallback(input, init);
+    });
+    renderFlow(storeFixture().stores);
+    const checkbox = (await screen.findByRole("checkbox", { name: /alpha/ })) as HTMLInputElement;
+    await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    await waitFor(() => expect(checkbox.disabled).toBe(true));
+    expect(screen.queryByRole("dialog", { name: "Add repositories" })).toBeNull();
+    finish();
+    expect(await screen.findByRole("dialog", { name: "Add repositories" })).toBeTruthy();
+  });
+
   it("refreshes tooling and discovers repositories", async () => {
     mocks.tooling.value = {
       git: { available: true, version: "2.50" },
@@ -409,6 +480,7 @@ describe("OnboardingFlow", () => {
       return fetch(input, init);
     });
     renderFlow(storeFixture().stores);
+    await fireEvent.click(screen.getByRole("button", { name: "Sign in with GitHub" }));
     await fireEvent.click(screen.getByRole("button", { name: "Check again" }));
     await waitFor(() =>
       expect(mocks.listUserRepositories).toHaveBeenCalledExactlyOnceWith({
@@ -469,6 +541,7 @@ describe("OnboardingFlow", () => {
       return fetch(input, init);
     });
     renderFlow(storeFixture().stores);
+    await fireEvent.click(screen.getByRole("button", { name: /Sign in with GitHub|GitHub details/ }));
     expect(await screen.findByRole("link", { name: "Connect on hub" })).toBeTruthy();
     await fireEvent.click(await screen.findByRole("button", { name: "Choose repositories" }));
     const modal = within(screen.getByRole("dialog", { name: "Add repositories" }));
@@ -497,7 +570,7 @@ describe("OnboardingFlow", () => {
     renderFlow(fixture.stores);
 
     await waitFor(() => expect(fixture.triggerSync).toHaveBeenCalledOnce());
-    expect(screen.queryByRole("heading", { name: "Connect a code forge" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Which repositories do you work on?" })).toBeNull();
     expect(mocks.listUserRepositories).not.toHaveBeenCalled();
   });
 
@@ -1018,7 +1091,7 @@ describe("OnboardingFlow", () => {
     renderFlow(storeFixture().stores);
 
     const sidebar = within(screen.getByRole("complementary", { name: "Setup progress" }));
-    expect(sidebar.getByRole("listitem", { name: "Code forge: current" })).toBeTruthy();
+    expect(sidebar.getByRole("listitem", { name: "Repositories: current" })).toBeTruthy();
     expect(sidebar.queryByText("Code forge setup needed")).toBeNull();
     expect(sidebar.queryByText("Choose a provider to continue")).toBeNull();
   });
@@ -1112,9 +1185,9 @@ describe("OnboardingFlow", () => {
   it("gives every setup milestone an accessible state label", async () => {
     renderFlow(storeFixture().stores);
 
-    expect(screen.getByRole("listitem", { name: "Code forge: current" })).toBeTruthy();
+    expect(screen.getByRole("listitem", { name: "Repositories: current" })).toBeTruthy();
     await fireEvent.click(screen.getByRole("button", { name: "Continue with GitHub" }));
-    expect(screen.getByRole("listitem", { name: "Code forge: complete" })).toBeTruthy();
+    expect(await screen.findByRole("listitem", { name: "Repositories: complete" })).toBeTruthy();
     expect(screen.getByRole("listitem", { name: "Choose repos: current" })).toBeTruthy();
     expect(screen.getByRole("listitem", { name: "First sync: upcoming" })).toBeTruthy();
   });

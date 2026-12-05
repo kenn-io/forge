@@ -225,6 +225,13 @@ func (s *Server) registerAPI(api huma.API) {
 		Tags:        []string{"System"},
 	}, s.routepolicy.CompleteFilesystemPath)
 	huma.Register(api, huma.Operation{
+		OperationID: "list-filesystem-repositories",
+		Method:      http.MethodGet,
+		Path:        "/filesystem/repositories",
+		Summary:     "List local repositories",
+		Tags:        []string{"System"},
+	}, s.routepolicy.ListFilesystemRepositories)
+	huma.Register(api, huma.Operation{
 		OperationID: "validate-filesystem-repo",
 		Method:      http.MethodGet,
 		Path:        "/filesystem/validate-repo",

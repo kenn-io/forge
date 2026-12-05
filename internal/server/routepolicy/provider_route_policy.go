@@ -108,6 +108,7 @@ var ProviderRouteDeclarations = []ProviderRouteRule{
 	{OperationID: "clone-fleet-project", Owner: NodeLocal},
 	{OperationID: "clone-project", Owner: NodeLocal},
 	{OperationID: "complete-filesystem-path", Owner: NodeLocal},
+	{OperationID: "list-filesystem-repositories", Owner: NodeLocal},
 	{OperationID: "complete-fleet-filesystem-path", Owner: NodeLocal},
 	{OperationID: "create-docs-file", Owner: NodeLocal},
 	{OperationID: "create-docs-folder", Owner: NodeLocal},

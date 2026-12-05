@@ -823,7 +823,7 @@ const firstRunCases: CaptureCase[] = [
     theme: "light",
     path: "/",
     readySelector: ".onboarding",
-    readyText: "Connect a code forge",
+    readyText: "Which repositories do you work on?",
     requiredSelector: ".provider-readiness",
     requiredButtonName: "Continue with GitHub",
     description:
@@ -834,7 +834,7 @@ const firstRunCases: CaptureCase[] = [
     theme: "dark",
     path: "/",
     readySelector: ".onboarding",
-    readyText: "Connect a code forge",
+    readyText: "Which repositories do you work on?",
     requiredSelector: ".provider-readiness",
     requiredButtonName: "Continue with GitHub",
     description:

@@ -4,7 +4,7 @@ Date: 2026-08-02
 
 ## Status
 
-Accepted
+Superseded by the local-repository first-run flow
 
 ## Context
 
@@ -42,3 +42,7 @@ when GitHub is already ready. GitHub remains the shortest path because the
 existing user-repository endpoint supports authenticated `gh` discovery.
 Provider credential policy stays centralized in Repositories settings, and
 onboarding does not become a second settings implementation.
+
+## Superseding decision
+
+Setup starts with local repositories and can finish without a code host. A person can connect a host and choose its repositories to continue through sync. A completed setup stays complete while a local project or configured host repository exists; if both are empty, setup starts again. Dismissal and active setup retain their existing behavior.

@@ -60,14 +60,9 @@ export class LocalRepositories {
   commit() {
     return Effect.gen({ self: this }, function* () {
       if (this.busy) return false;
-      this.busy = true;
-      const draft = this.draft.trim();
-      if (draft && !this.rows.some((row) => row.path === draft)) {
-        this.rows.push({ path: draft, checked: true, added: false });
-      } else if (draft) {
-        this.rows.find((row) => row.path === draft)!.checked = true;
-      }
+      this.add(this.draft);
       this.draft = "";
+      this.busy = true;
       const paths = this.rows.filter((row) => row.checked && !row.added).map((row) => row.path);
       let ok = true;
       try {

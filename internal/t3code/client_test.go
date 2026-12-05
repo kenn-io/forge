@@ -409,6 +409,20 @@ func TestLaunchWithoutADefaultModelPicksTheProviderT3CodeWould(t *testing.T) {
 		"a first group with a warning beats a later ready provider": {
 			[]map[string]any{provider("codex", "warning"), provider("claudeAgent", "ready")}, "codex-model",
 		},
+		"a warning with a working sub-provider counts as ready": {
+			[]map[string]any{
+				{
+					"instanceId": "opencode", "driver": "opencode", "enabled": true, "status": "warning",
+					"subProviders": []map[string]any{{"name": "broken", "unavailableReason": "signed out"}, {"name": "works"}},
+					"models":       []map[string]any{{"slug": "works-model", "subProvider": "works"}},
+				},
+				func() map[string]any {
+					p := provider("opencode-2", "ready")
+					p["driver"] = "opencode"
+					return p
+				}(),
+			}, "works-model",
+		},
 		"a provider in error is never picked": {
 			[]map[string]any{provider("codex", "error")}, "",
 		},

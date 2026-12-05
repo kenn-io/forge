@@ -1114,9 +1114,10 @@ func (c *Client) createProject(
 }
 
 type t3ProviderModel struct {
-	Slug      string `json:"slug"`
-	IsDefault bool   `json:"isDefault"`
-	IsCustom  bool   `json:"isCustom"`
+	Slug        string `json:"slug"`
+	IsDefault   bool   `json:"isDefault"`
+	IsCustom    bool   `json:"isCustom"`
+	SubProvider string `json:"subProvider"`
 }
 
 // defaultModelSelection picks the model T3 Code's composer gives a project
@@ -1132,6 +1133,10 @@ func (c *Client) defaultModelSelection(ctx context.Context, session *Session, pr
 		Status       string            `json:"status"`
 		Availability string            `json:"availability"`
 		Models       []t3ProviderModel `json:"models"`
+		SubProviders []struct {
+			Name              string  `json:"name"`
+			UnavailableReason *string `json:"unavailableReason"`
+		} `json:"subProviders"`
 	}
 	var cfg struct {
 		Providers []provider `json:"providers"`
@@ -1164,12 +1169,31 @@ func (c *Client) defaultModelSelection(ctx context.Context, session *Session, pr
 		entries = append(entries, groups[driver]...)
 	}
 	usable := func(p provider) bool { return p.Enabled && p.Availability != "unavailable" }
-	// T3 Code also counts a warning provider with a working sub-provider as
-	// ready; Forge reaches it in the second pass instead.
+	// isProviderInstanceHealthy: ready, or a warning that still offers a
+	// model from a sub-provider with no problem of its own.
+	healthy := func(p provider) bool {
+		if p.Status == "ready" {
+			return true
+		}
+		if p.Status != "warning" {
+			return false
+		}
+		for _, sub := range p.SubProviders {
+			if sub.UnavailableReason != nil {
+				continue
+			}
+			for _, m := range p.Models {
+				if m.SubProvider != "" && m.SubProvider == sub.Name {
+					return true
+				}
+			}
+		}
+		return false
+	}
 	choose := func(candidates []provider) *provider {
-		for _, ready := range []bool{true, false} {
+		for _, first := range []bool{true, false} {
 			for i, p := range candidates {
-				if usable(p) && (p.Status == "ready" || (!ready && p.Status != "error")) {
+				if usable(p) && (healthy(p) || (!first && p.Status != "error")) {
 					return &candidates[i]
 				}
 			}

@@ -154,6 +154,11 @@ func TestFilesystemRepositories(t *testing.T) {
 			gitfixture.Run(t, path, "init", "--initial-branch=main")
 		}
 	}
+	developerRepo := filepath.Join(home, "Developer", "gamma")
+	require.NoError(t, os.MkdirAll(developerRepo, 0o755))
+	gitfixture.Run(t, developerRepo, "init", "--initial-branch=main")
+	developerRepo, err = filepath.EvalSymlinks(developerRepo)
+	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(filepath.Join(code, "plain"), 0o755))
 	srv, database := servertest.SetupTestServer(t)
 	_, err = database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "alpha", LocalPath: filepath.Join(code, "alpha")})
@@ -178,7 +183,7 @@ func TestFilesystemRepositories(t *testing.T) {
 		} `json:"repositories"`
 	}
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
-	require.Len(t, body.Repositories, 4)
+	require.Len(t, body.Repositories, 5)
 	var names []string
 	for _, repo := range body.Repositories {
 		names = append(names, repo.Name)
@@ -186,12 +191,14 @@ func TestFilesystemRepositories(t *testing.T) {
 			assert.Equal(t, filepath.Join(code, "alpha"), repo.LocalPath)
 		} else if repo.Name == "custom" {
 			assert.Equal(t, custom, repo.LocalPath)
+		} else if repo.Name == "gamma" {
+			assert.Equal(t, developerRepo, repo.LocalPath)
 		} else {
 			assert.Equal(t, filepath.Join(physical, repo.Name), repo.LocalPath)
 		}
 		assert.Equal(t, repo.Name == "alpha" || repo.Name == "custom", repo.Added)
 	}
-	assert.ElementsMatch(t, []string{"alpha", "beta", "bare", "custom"}, names)
+	assert.ElementsMatch(t, []string{"alpha", "beta", "bare", "custom", "gamma"}, names)
 }
 
 func TestFilesystemValidationRejectsRelativePath(t *testing.T) {

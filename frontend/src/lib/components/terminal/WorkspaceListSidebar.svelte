@@ -1888,6 +1888,8 @@
     {/snippet}
 
     {#snippet workspaceRow(ws: Workspace, showRepo: boolean, reorderGroup: string | null)}
+          {@const localGrouped = !showRepo && isLocalWorkspace(ws) && ws.item_type === "adhoc"}
+          {@const rowName = localGrouped ? shortBranch(ws.git_head_ref) : displayName(ws)}
           {@const adds = ws.mr_additions}
           {@const dels = ws.mr_deletions}
           {@const ahead = ws.commits_ahead ?? 0}
@@ -1959,7 +1961,7 @@
                   label={workspaceStatusLabel(ws)}
                   size={6}
                 />
-                <span class="ws-name">{displayName(ws)}</span>
+                <span class="ws-name">{rowName}</span>
                 {#if showWorkspaceHostBadges}
                   <span
                     class="workspace-host-badge"
@@ -1994,7 +1996,7 @@
                 {/if}
               </div>
               <div class="ws-row-meta">
-                {#if showRepo}
+                {#if showRepo && !(isLocalWorkspace(ws) && ws.item_type === "adhoc")}
                   <span
                     class="repo-context"
                     title={ws.platform_host ? `${ws.platform_host}/${ws.repo_owner}/${ws.repo_name}` : ws.repo_name}
@@ -2010,7 +2012,7 @@
                     <RepoPrivateIcon isPrivate={ws.repo?.private} />
                   </span>
                 {/if}
-                <span class="branch-chip" title={ws.git_head_ref}>
+                {#if !localGrouped}<span class="branch-chip" title={ws.git_head_ref}>
                   <GitBranchIcon
                     class="branch-icon"
                     size="10"
@@ -2020,7 +2022,7 @@
                   <span class="branch-name">
                     {shortBranch(ws.git_head_ref)}
                   </span>
-                </span>
+                </span>{/if}
                 {#if ws.worktree_dirty}
                   <!-- The dirty pencil follows the branch chip, not the aside
                        column: there it would either stack as a third line under
@@ -2120,9 +2122,9 @@
           </div>
           <SidebarTitlePopover
             target={rowEls[workspaceRowKey(ws)] ?? undefined}
-            title={displayName(ws)}
+            title={rowName}
             repository={repoLabel(ws)}
-            branch={shortBranch(ws.git_head_ref)}
+            branch={localGrouped ? undefined : shortBranch(ws.git_head_ref)}
             truncationSelector=".ws-name"
             details={hoverDetails}
           />

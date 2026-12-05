@@ -3174,8 +3174,13 @@ describe("WorkspaceListSidebar", () => {
     });
     const { container } = render(WorkspaceListSidebar, { props: { selectedId: "local" } });
     await screen.findByText("kenn-forge/work-1234");
-    expect(screen.getAllByText("example")).toHaveLength(2);
+    expect(screen.getAllByText("example")).toHaveLength(1);
+    expect(screen.getAllByText("kenn-forge/work-1234")).toHaveLength(1);
     expect(container.querySelector(".push-state")).toBeNull();
+    await fireEvent.click(screen.getByTitle("Filter workspaces"));
+    await fireEvent.click(screen.getByRole("button", { name: "Created" }));
+    expect(screen.getAllByText("example")).toHaveLength(1);
+    expect(screen.getAllByText("kenn-forge/work-1234")).toHaveLength(1);
     await fireEvent.contextMenu(container.querySelector(".ws-row")!);
     expect(screen.queryByRole("menuitem", { name: /Push branch/ })).toBeNull();
   });

@@ -3,6 +3,7 @@ package workspace
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -262,6 +263,9 @@ func TestLinkedWorktreeRoot(t *testing.T) {
 	broken := filepath.Join(gitfixture.ScratchDir(t), "broken")
 	require.NoError(t, os.MkdirAll(broken, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(broken, ".git"), []byte("gitdir: "+filepath.Join(broken, "missing")+"\n"), 0o644))
+	require.NoError(t, os.MkdirAll(filepath.Join(broken, "sub"), 0o755))
+	brokenLink := filepath.Join(gitfixture.ScratchDir(t), "sub-link")
+	require.NoError(t, os.Symlink(filepath.Join(broken, "sub"), brokenLink))
 
 	for name, test := range map[string]struct {
 		dir     string
@@ -273,7 +277,8 @@ func TestLinkedWorktreeRoot(t *testing.T) {
 		"a folder in no checkout":           {dir: gitfixture.ScratchDir(t)},
 		"a folder that is gone":             {dir: filepath.Join(gitfixture.ScratchDir(t), "gone")},
 		// Git refuses it, so it says so rather than passing for no checkout.
-		"a checkout git cannot read": {dir: broken, wantErr: true},
+		"a checkout git cannot read":                {dir: broken, wantErr: true},
+		"a symlink into a checkout git cannot read": {dir: brokenLink, wantErr: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root, err := LinkedWorktreeRoot(t.Context(), test.dir)
@@ -285,4 +290,18 @@ func TestLinkedWorktreeRoot(t *testing.T) {
 			assert.Equal(t, test.root, root)
 		})
 	}
+}
+
+func TestLinkedWorktreeRootReportsAFolderItCannotOpen(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs Unix folder permissions that bind the test user")
+	}
+	locked := filepath.Join(gitfixture.ScratchDir(t), "locked")
+	inner := filepath.Join(locked, "inner")
+	require.NoError(t, os.MkdirAll(inner, 0o755))
+	require.NoError(t, os.Chmod(locked, 0))
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+
+	_, err := LinkedWorktreeRoot(t.Context(), inner)
+	require.Error(t, err)
 }

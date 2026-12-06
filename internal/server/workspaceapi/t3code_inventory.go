@@ -25,13 +25,22 @@ const t3CodeInventoryInterval = 30 * time.Second
 type t3CodeInventoryPacer struct {
 	mu     sync.Mutex
 	lastAt time.Time
+	// readAt is when the last inventory that read T3 Code's threads started.
+	readAt time.Time
 }
 
-// ranAfter reports whether an inventory started after at.
+// ranAfter reports whether an inventory that started after at read T3 Code's
+// threads. One that failed to read them decided nothing.
 func (p *t3CodeInventoryPacer) ranAfter(at time.Time) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.lastAt.After(at)
+	return p.readAt.After(at)
+}
+
+func (p *t3CodeInventoryPacer) read(startedAt time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.readAt = startedAt
 }
 
 func (p *t3CodeInventoryPacer) start(now time.Time) bool {
@@ -52,7 +61,8 @@ func (s *Handler) runT3CodeThreadInventory(ctx context.Context) {
 		return
 	}
 	target, ok := s.availableT3CodeTarget()
-	if !ok || s.t3Code.ServerAbsent() || !s.t3Inventory.start(s.now()) {
+	startedAt := s.now()
+	if !ok || s.t3Code.ServerAbsent() || !s.t3Inventory.start(startedAt) {
 		return
 	}
 	shells, err := s.t3Code.ListThreadShells(ctx)
@@ -62,6 +72,9 @@ func (s *Handler) runT3CodeThreadInventory(ctx context.Context) {
 		}
 		return
 	}
+	// Hook adoption waits for this pass, so it is marked read only once every
+	// thread below has been given its workspace.
+	defer s.t3Inventory.read(startedAt)
 	now := s.now()
 	for i := range shells {
 		thread := &shells[i]
@@ -199,6 +212,9 @@ func (s *Handler) recordAdoptedT3CodeThread(
 	if label == "" {
 		label = target.Key
 	}
+	// The thread's hooks wait while it is recorded and its earlier hooks are
+	// replayed, so a replayed hook never lands after a newer one.
+	defer s.workspaceRuntimeLocks.Lock(t3CodeThreadLockKey(threadID))()
 	// Forge did not launch the thread, so it is no launch that should sway
 	// which agent Forge picks by default.
 	if err := s.db.UpsertWorkspaceRuntimeSession(ctx, &db.WorkspaceRuntimeSession{
@@ -218,6 +234,12 @@ func (s *Handler) recordAdoptedT3CodeThread(
 	s.invalidateWorkspaceEnrichment(workspaceID)
 	s.broadcastWorkspaceStatus(workspaceID)
 	return nil
+}
+
+// t3CodeThreadLockKey is the workspaceRuntimeLocks key that orders a T3 Code
+// thread's hooks with Forge mapping the thread to a workspace.
+func t3CodeThreadLockKey(threadID string) string {
+	return "t3code-thread:" + threadID
 }
 
 // replayEarlyT3CodeHooks gives the new session the latest hook each of the

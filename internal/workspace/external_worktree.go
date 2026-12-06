@@ -144,11 +144,16 @@ func LinkedWorktreeRoot(ctx context.Context, dir string) (string, error) {
 }
 
 // hasGitEntryAbove reports whether dir or a folder above it holds a .git
-// directory or file.
+// directory or file. A folder Forge cannot look into may hold one, so it
+// counts.
 func hasGitEntryAbove(dir string) bool {
 	current := filepath.Clean(dir)
+	// A symlinked folder sits in its target's checkout.
+	if resolved, err := filepath.EvalSymlinks(current); err == nil {
+		current = resolved
+	}
 	for {
-		if _, err := os.Lstat(filepath.Join(current, ".git")); err == nil {
+		if _, err := os.Lstat(filepath.Join(current, ".git")); !errors.Is(err, os.ErrNotExist) {
 			return true
 		}
 		parent := filepath.Dir(current)

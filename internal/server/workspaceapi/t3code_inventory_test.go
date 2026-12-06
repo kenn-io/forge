@@ -3,6 +3,7 @@ package workspaceapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -51,6 +52,8 @@ type t3InventoryFixture struct {
 	clock    time.Time
 	// settled is what the fake t3 CLI answers for the thread's settled state.
 	settled string
+	// shellFails makes T3 Code fail to list its threads.
+	shellFails bool
 }
 
 func newT3InventoryFixture(t *testing.T) *t3InventoryFixture {
@@ -161,6 +164,9 @@ func (f *t3InventoryFixture) serveT3(w http.ResponseWriter, r *http.Request) {
 		}
 		f.mu.Lock()
 		body, err := json.Marshal(map[string]any{"threads": f.threads, "archivedThreads": []any{}, "projects": f.projects})
+		if f.shellFails {
+			err = errors.New("snapshot unavailable")
+		}
 		f.mu.Unlock()
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -478,6 +484,34 @@ func TestT3CodeThreadThatHooksBetweenReadsWaitsForTheInventory(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, workspaces, "hook adoption waits for the inventory")
 
+	f.pass(t)
+	sessions := f.sessions(t)
+	require.Len(t, sessions, 1)
+	for _, rows := range sessions {
+		require.Len(t, rows, 1)
+		assert.Equal(t, string(localruntime.LaunchTargetT3Code), rows[0].Kind)
+	}
+}
+
+func TestT3CodeThreadWaitsOutAFailedInventoryRead(t *testing.T) {
+	f := newT3InventoryFixture(t)
+	f.mu.Lock()
+	f.clock = time.Now().Add(-time.Second)
+	f.shellFails = true
+	f.mu.Unlock()
+	f.openPull(t, "feature/login", f.head)
+	f.setThread(f.worktree, nil)
+	f.hook(t, t3CodeHeaders())
+
+	f.pass(t)
+	f.pass(t)
+	workspaces, err := f.database.ListWorkspaces(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, workspaces, "a failed read gives hook adoption no go-ahead")
+
+	f.mu.Lock()
+	f.shellFails = false
+	f.mu.Unlock()
 	f.pass(t)
 	sessions := f.sessions(t)
 	require.Len(t, sessions, 1)

@@ -246,6 +246,7 @@ func (s *Handler) recordExternalAgentHook(ctx context.Context, agent string, inp
 	// runtime session, route its hook activity directly to that session and
 	// skip external adoption so Forge never creates a duplicate mirrored chat.
 	if t3Thread := strings.TrimSpace(input.T3CodeThread); t3Thread != "" {
+		defer s.workspaceRuntimeLocks.Lock(t3CodeThreadLockKey(t3Thread))()
 		owned, ownedErr := s.db.GetWorkspaceRuntimeSessionByT3CodeThread(ctx, t3Thread)
 		if ownedErr != nil {
 			slog.Warn("lookup forge t3code runtime session", "thread_id", t3Thread, "err", ownedErr)

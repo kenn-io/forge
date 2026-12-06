@@ -2657,7 +2657,7 @@ func TestAPIPublishReviewDraftPreservesDraftWhenPartialStatusIsUnknown(t *testin
 	}
 	srv, database, provider, _ := setupGitLabCapabilityServerWithProvider(t, &caps)
 	ctx := t.Context()
-	provider.PublishReviewErr = &platform.DiffReviewPublishPartialError{Err: &platform.Error{Code: platform.ErrCodePermissionDenied, Err: errors.New("approval failed")}}
+	provider.PublishReviewErr = &platform.DiffReviewPublishPartialError{Err: errors.New("approval failed")}
 	provider.ReviewThreadsErr = errors.New("transient review thread refresh failure")
 
 	repo, err := database.GetRepoByIdentity(ctx, db.RepoIdentity{
@@ -2819,6 +2819,85 @@ func TestAPIPublishReviewDraftSyncsAfterUncertainPartialPublish(t *testing.T) {
 				return err == nil && synced != nil && synced.PlatformHeadSHA == "fresh-head"
 			}, 10*time.Second, 10*time.Millisecond)
 		})
+	}
+}
+
+func TestAPIPublishReviewDraftDefiniteGitLabRejectionIsNotUnknownOutcome(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	caps := platform.Capabilities{
+		ReadRepositories:       true,
+		ReadMergeRequests:      true,
+		ReadIssues:             true,
+		ReadComments:           true,
+		ReviewDraftMutation:    true,
+		SupportedReviewActions: []platform.ReviewAction{platform.ReviewActionComment},
+	}
+	srv, database, provider, _ := setupGitLabCapabilityServerWithProvider(t, &caps)
+	ctx := t.Context()
+
+	repo, err := database.GetRepoByIdentity(ctx, db.RepoIdentity{
+		Platform:     "gitlab",
+		PlatformHost: "gitlab.example.com",
+		RepoPath:     "group/project",
+	})
+	require.NoError(err)
+	require.NotNil(repo)
+	mr, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repo.ID, 7)
+	require.NoError(err)
+	require.NotNil(mr)
+	require.NoError(database.UpdateDiffSHAs(ctx, repo.ID, 7, "gitlab-head", "gitlab-base", "gitlab-merge-base"))
+
+	basePath := "/api/v1/host/gitlab.example.com/pulls/gl/group/project/7/review-draft"
+	createRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/comments", map[string]any{
+		"body": "Please tighten this line.",
+		"range": map[string]any{
+			"path":          "internal/server/api_test.go",
+			"side":          "right",
+			"line":          42,
+			"new_line":      42,
+			"line_type":     "add",
+			"diff_head_sha": "gitlab-head",
+			"commit_sha":    "gitlab-head",
+		},
+	})
+	require.Equal(http.StatusCreated, createRR.Code, createRR.Body.String())
+
+	provider.PublishReviewErr = &platform.Error{
+		Code:         platform.ErrCodeProviderContract,
+		Provider:     platform.KindGitLab,
+		PlatformHost: "gitlab.example.com",
+		Capability:   "create_draft_note",
+		Err:          errors.New("422 Unprocessable Entity"),
+	}
+	provider.MrFetchStarted = make(chan struct{}, 1)
+
+	publishRR := testutil.DoJSON(
+		t,
+		srv,
+		http.MethodPost,
+		basePath+"/publish",
+		map[string]string{"action": "comment", "body": "Review summary"},
+	)
+
+	require.Equal(http.StatusBadGateway, publishRR.Code, publishRR.Body.String())
+	var problem serverfake.RawProblemDetail
+	require.NoError(json.NewDecoder(publishRR.Body).Decode(&problem))
+	require.Equal("upstreamError", problem.Code)
+	require.Contains(problem.Detail, "422 Unprocessable Entity")
+	require.Equal("gitlab", problem.Details["provider"])
+	require.Equal("gitlab.example.com", problem.Details["platformHost"])
+
+	draft, err := database.GetMRReviewDraft(ctx, mr.ID)
+	require.NoError(err)
+	require.NotNil(draft)
+	comments, err := database.ListMRReviewDraftComments(ctx, draft.ID)
+	require.NoError(err)
+	require.Len(comments, 1)
+	select {
+	case <-provider.MrFetchStarted:
+		require.Fail("definite GitLab 4xx rejection must not schedule a background refresh")
+	default:
 	}
 }
 

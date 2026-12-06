@@ -578,6 +578,33 @@ func TestClientDoesNotRetryPostAfterAmbiguousFailure(t *testing.T) {
 	}
 }
 
+func TestClientDoesNotRetryNXDOMAIN(t *testing.T) {
+	var attempts atomic.Int32
+	transport := platform.RoundTripFunc(func(*http.Request) (*http.Response, error) {
+		attempts.Add(1)
+		return nil, &net.OpError{
+			Op:  "dial",
+			Net: "tcp",
+			Err: &net.DNSError{
+				Err:        "no such host",
+				Name:       "missing.example",
+				IsNotFound: true,
+			},
+		}
+	})
+	client, err := NewClient(
+		"gitlab.example.com",
+		testTokenSource("token"),
+		WithBaseURLForTesting("https://missing.example/api/v4"),
+		WithTransport(transport),
+	)
+	require.NoError(t, err)
+
+	_, err = client.GetRepository(t.Context(), projectRef())
+	require.Error(t, err)
+	require.EqualValues(t, 1, attempts.Load())
+}
+
 func TestClientReadsTokenSourceForEachRequest(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

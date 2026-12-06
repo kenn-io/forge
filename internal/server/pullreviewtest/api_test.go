@@ -2925,10 +2925,10 @@ func TestAPIGitLabPublishReviewDraftSurfacesCleanupFailureAsPartial(t *testing.T
 		"action": "comment",
 	})
 
-	require.Equal(http.StatusBadGateway, publishRR.Code, publishRR.Body.String())
-	var problem serverfake.RawProblemDetail
-	require.NoError(json.NewDecoder(publishRR.Body).Decode(&problem))
-	assert.Equal("mutationOutcomeUnknown", problem.Code)
+	require.Equal(http.StatusOK, publishRR.Code, publishRR.Body.String())
+	var publishStatus pullapi.ActionStatusBody
+	require.NoError(json.NewDecoder(publishRR.Body).Decode(&publishStatus))
+	assert.Equal("partially_published", publishStatus.Status)
 	assert.Equal(int32(2), createAttempts.Load())
 	assert.Equal(int32(2), publishAttempts.Load())
 	assert.Equal(int32(1), deleteAttempts.Load())

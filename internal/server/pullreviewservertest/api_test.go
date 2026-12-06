@@ -35,6 +35,7 @@ import (
 	"go.kenn.io/forge/internal/server/authapi"
 	"go.kenn.io/forge/internal/server/itemapi"
 	"go.kenn.io/forge/internal/server/operationapi"
+	"go.kenn.io/forge/internal/server/pullapi"
 	"go.kenn.io/forge/internal/stacks"
 	"go.kenn.io/forge/internal/testutil"
 	"go.kenn.io/forge/internal/testutil/dbtest"
@@ -1379,6 +1380,87 @@ func TestAPIGitHubPublishReviewDraftRejectsSelfApprovalBeforeProvider(t *testing
 	assert.NotNil(storedDraft, "rejected self-approval must leave the local draft intact")
 }
 
+func TestAPIGitHubPublishReviewDraftPreservesRejectionProblem(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		status  int
+		message string
+	}{
+		{name: "unprocessable entity", status: http.StatusUnprocessableEntity, message: "Path could not be resolved"},
+		{name: "forbidden", status: http.StatusForbidden, message: "Resource not accessible by integration"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			serverfake.RunParallelServerTest(t)
+			require := require.New(t)
+			assert := assert.New(t)
+			ctx := t.Context()
+
+			var prReads atomic.Int32
+			mock := &serverfake.MockGH{
+				CreateReviewWithCommentsFn: func(
+					context.Context,
+					string, string,
+					int,
+					string, string, string,
+					[]*gh.DraftReviewComment,
+				) (*gh.PullRequestReview, error) {
+					return nil, fmt.Errorf("creating review on acme/widget#42: %w", &gh.ErrorResponse{
+						Response: &http.Response{StatusCode: tc.status},
+						Message:  tc.message,
+					})
+				},
+				GetPullRequestFn: func(context.Context, string, string, int) (*gh.PullRequest, error) {
+					prReads.Add(1)
+					return nil, errors.New("unexpected background refresh")
+				},
+			}
+			srv, database, _ := setupTestServerWithMock(t, mock)
+			serverfake.SeedPR(t, database, "acme", "widget", 42)
+			mr, err := database.GetMergeRequest(ctx, "github", "github.com", "acme", "widget", 42)
+			require.NoError(err)
+			require.NotNil(mr)
+			require.NoError(database.UpdateDiffSHAs(ctx, mr.RepoID, 42, "github-head", "base", "merge-base"))
+
+			basePath := "/api/v1/pulls/gh/acme/widget/42/review-draft"
+			createRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/comments", map[string]any{
+				"body": "Please tighten this line.",
+				"range": map[string]any{
+					"path":          "src/main.go",
+					"side":          "right",
+					"line":          42,
+					"new_line":      42,
+					"line_type":     "add",
+					"diff_head_sha": "github-head",
+					"commit_sha":    "github-head",
+				},
+			})
+			require.Equal(http.StatusCreated, createRR.Code, createRR.Body.String())
+
+			publishRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/publish", map[string]string{
+				"action": "comment",
+				"body":   "review summary",
+			})
+
+			require.Equal(http.StatusBadGateway, publishRR.Code, publishRR.Body.String())
+			var problem serverfake.RawProblemDetail
+			require.NoError(json.NewDecoder(publishRR.Body).Decode(&problem))
+			assert.Equal("upstreamError", problem.Code)
+			assert.Equal("publish review draft on provider failed", problem.Detail)
+			require.NotNil(problem.Details)
+			assert.Equal("github", problem.Details["provider"])
+			assert.Equal("github.com", problem.Details["platformHost"])
+			assert.Zero(prReads.Load(), "definite GitHub rejection must not schedule a background refresh")
+
+			storedDraft, err := database.GetMRReviewDraft(ctx, mr.ID)
+			require.NoError(err)
+			require.NotNil(storedDraft, "definite GitHub rejection must keep the local draft intact")
+			comments, err := database.ListMRReviewDraftComments(ctx, storedDraft.ID)
+			require.NoError(err)
+			require.Len(comments, 1)
+		})
+	}
+}
+
 func TestAPIGitHubApprovePullRejectsSelfApprovalBeforeProvider(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)
@@ -1513,11 +1595,11 @@ func TestAPIGitLabPublishReviewDraftSendsSummaryThroughServer(t *testing.T) {
 		"body":   " review summary from ui ",
 	})
 
-	require.Equal(http.StatusBadGateway, publishRR.Code, publishRR.Body.String())
-	var problem serverfake.RawProblemDetail
-	require.NoError(json.NewDecoder(publishRR.Body).Decode(&problem))
-	assert.Equal("mutationOutcomeUnknown", problem.Code)
-	assert.Equal([]string{"create-draft", "summary-note", "publish-draft", "approve"}, order)
+	require.Equal(http.StatusOK, publishRR.Code, publishRR.Body.String())
+	var publishStatus pullapi.ActionStatusBody
+	require.NoError(json.NewDecoder(publishRR.Body).Decode(&publishStatus))
+	assert.Equal("partially_published", publishStatus.Status)
+	assert.Equal([]string{"create-draft", "publish-draft", "summary-note", "approve"}, order)
 
 	mr, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
 	require.NoError(err)

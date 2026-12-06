@@ -605,6 +605,9 @@ func (s *Handler) publishDiffReviewDraft(
 		HeadSHA:  reviewHeadSHA,
 		Comments: comments,
 	}); err != nil {
+		providerKind := repoProviderKind(repo.Repo)
+		provider := string(providerKind)
+		host := repoProviderHost(repo.Repo)
 		if partialErr, ok := errors.AsType[*platform.DiffReviewPublishPartialError](err); ok {
 			if len(partialErr.PublishedCommentIDs) > 0 {
 				if discardErr := s.deletePublishedReviewDraftComments(ctx, draft.ID, mr.ID, partialErr.PublishedCommentIDs); discardErr != nil {
@@ -612,29 +615,39 @@ func (s *Handler) publishDiffReviewDraft(
 				}
 			}
 			ingestErr := s.tryIngestPublishedReviewThreads(ctx, repo.Repo, *mr)
-			mapped := httpapi.ProviderMutationProblem(partialErr.Err, string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo))
-			problem, unknown := mapped.(*httpapi.ProblemError)
-			unknown = unknown && problem.Code == httpapi.CodeMutationOutcomeUnknown
+			unknown := isOutcomeUnknown(partialErr.Err)
 			if errors.Is(partialErr, platform.ErrStaleState) || unknown || ingestErr != nil {
 				s.syncAfterReviewDraftPublish(repo.Repo, input.Number)
 			}
 			if unknown {
-				return nil, httpapi.MutationOutcomeUnknown("The review was partially posted, and the last write may have succeeded. Check the review before retrying. Keep posted comments on the provider; remove their remaining copies from the draft and clear any summary already posted.", string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo))
+				return nil, httpapi.MutationOutcomeUnknown(
+					"The review was partially posted, and the last write may have succeeded. Check the review before retrying. Keep posted comments on the provider; remove their remaining copies from the draft and clear any summary already posted.",
+					provider,
+					host,
+				)
 			}
 			if mapped := diffReviewPartialPublishProblem(partialErr, repo.Repo); mapped != nil {
 				return nil, mapped
 			}
 			return &actionStatusOutput{Body: ActionStatusBody{Status: "partially_published"}}, nil
 		}
-		mapped := httpapi.ProviderMutationProblem(err, string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo))
-		problem, unknown := mapped.(*httpapi.ProblemError)
-		if errors.Is(err, platform.ErrStaleState) || unknown && problem.Code == httpapi.CodeMutationOutcomeUnknown {
+		unknown := isOutcomeUnknown(err)
+		if errors.Is(err, platform.ErrStaleState) || unknown {
 			s.syncAfterReviewDraftPublish(repo.Repo, input.Number)
 		}
-		if unknown && problem.Code == httpapi.CodeMutationOutcomeUnknown {
-			return nil, httpapi.MutationOutcomeUnknown("The provider may have saved part of this review. Check the review before retrying.", string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo))
+		if unknown {
+			detail := "The provider may have saved this review. Check the review before retrying."
+			if providerKind == platform.KindGitLab {
+				detail = "The provider may have saved part of this review. Check the review before retrying."
+			}
+			return nil, httpapi.MutationOutcomeUnknown(detail, provider, host)
 		}
-		return nil, mapped
+		return nil, httpapi.ProviderCallProblemWithDetail(
+			err,
+			provider,
+			host,
+			"publish review draft on provider failed",
+		)
 	}
 	if err := s.db.DeleteMRReviewDraft(ctx, mr.ID); err != nil {
 		return nil, huma.Error500InternalServerError("discard published review draft failed")
@@ -672,6 +685,21 @@ func (s *Handler) syncAfterReviewDraftPublish(repo db.Repo, number int) {
 			slog.Warn("background sync after review draft publish", "err", syncErr)
 		}
 	})
+}
+
+// isOutcomeUnknown reports whether a review-publish error left the upstream
+// write outcome unconfirmed. Definite provider rejections (including GitLab 4xx
+// contract errors and wrapped GitHub/Forgejo HTTP errors) return false so they
+// preserve their normal error mapping instead of claiming the review may have
+// been saved.
+func isOutcomeUnknown(err error) bool {
+	if err == nil {
+		return false
+	}
+	if pe, ok := errors.AsType[*platform.Error](err); ok {
+		return pe.Code == platform.ErrCodeTransient
+	}
+	return platform.Unreachable(err)
 }
 
 func diffReviewPartialPublishProblem(

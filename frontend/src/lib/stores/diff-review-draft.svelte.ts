@@ -2,6 +2,7 @@ import { Effect } from "effect";
 import type { AppExecution, AppRuntime } from "../app/runtime.js";
 import { ApiProblemError, TransientTransportError } from "../api/effect-errors.js";
 import { executeGeneratedApiRequest, type GeneratedApi } from "../api/generated-api.js";
+import { ProblemCodes } from "../api/problems.js";
 import type {
   DiffReviewDraftComment as GeneratedDiffReviewDraftComment,
   DiffReviewDraftResponse,
@@ -553,7 +554,7 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
         })
         .pipe(
           Effect.tapError((failure) => {
-            if (providerMutationProblem(failure)?.code !== "mutationOutcomeUnknown") return Effect.void;
+            if (providerMutationProblem(failure)?.code !== ProblemCodes.mutationOutcomeUnknown) return Effect.void;
             const detailRefresh =
               opts.onStalePublish?.(publishedRef, publishedNumber).pipe(Effect.catch(() => Effect.void)) ?? Effect.void;
             const draftRefresh = readDraft(publishedRef, publishedNumber).pipe(
@@ -626,7 +627,7 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
         const message = providerMutationFailureMessage(failure, "failed to publish review draft");
         if (
           isCurrent() ||
-          (providerMutationProblem(failure)?.code === "mutationOutcomeUnknown" &&
+          (providerMutationProblem(failure)?.code === ProblemCodes.mutationOutcomeUnknown &&
             enabled &&
             ref !== null &&
             mutationKey(ref, number) === mutationKey(publishedRef, publishedNumber))

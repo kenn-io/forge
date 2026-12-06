@@ -150,18 +150,32 @@ type RexCommandWindow struct {
 	KeepAfterExit bool
 }
 
+// RexWindow is a window NewRexCommandWindow added.
+type RexWindow struct {
+	rex.Created
+	// InstanceID names the Rex server process that started the command. It is
+	// empty when the server does not report one.
+	InstanceID string
+}
+
 // NewRexCommandWindow adds a background window running command to a session.
-func NewRexCommandWindow(ctx context.Context, endpoint string, window RexCommandWindow) (rex.Created, error) {
+func NewRexCommandWindow(ctx context.Context, endpoint string, window RexCommandWindow) (RexWindow, error) {
 	ctx, cancel := context.WithTimeout(ctx, rexCallTimeout)
 	defer cancel()
 	client, err := rex.Dial(ctx, endpoint)
 	if err != nil {
-		return rex.Created{}, err
+		return RexWindow{}, err
 	}
 	defer client.Close()
+	// One connection reaches one server process, so the instance read here
+	// is the one that starts the command.
+	instance, err := rexServerInstance(ctx, client)
+	if err != nil {
+		return RexWindow{}, err
+	}
 	// Rex changes a session only for a connection attached to it.
 	if err := attachRexSession(ctx, client, window.SessionID); err != nil {
-		return rex.Created{}, err
+		return RexWindow{}, err
 	}
 	label := SanitizeRexLabel(window.Label)
 	options := map[string]any{
@@ -187,12 +201,27 @@ func NewRexCommandWindow(ctx context.Context, endpoint string, window RexCommand
 		BlockIDs []string `json:"block_ids"`
 	}
 	if err := client.Call(ctx, "session.new_window", request, &reply); err != nil {
-		return rex.Created{}, err
+		return RexWindow{}, err
 	}
 	if len(reply.BlockIDs) != 1 {
-		return rex.Created{}, errors.New("session.new_window did not report the new terminal")
+		return RexWindow{}, errors.New("session.new_window did not report the new terminal")
 	}
-	return rex.Created{SessionID: window.SessionID, WindowID: reply.WindowID, BlockID: reply.BlockIDs[0]}, nil
+	return RexWindow{
+		SessionID: window.SessionID, WindowID: reply.WindowID, BlockID: reply.BlockIDs[0],
+		InstanceID: instance,
+	}, nil
+}
+
+// rexServerInstance reads which server process answers on client. A restarted
+// server reports a new instance. A server that reports none gives "".
+func rexServerInstance(ctx context.Context, client *rex.Client) (string, error) {
+	var status struct {
+		InstanceID string `json:"instance_id"`
+	}
+	if err := client.Call(ctx, "server.status", map[string]any{}, &status); err != nil {
+		return "", err
+	}
+	return status.InstanceID, nil
 }
 
 // LabelRexTerminal names a terminal and its window, as Rex's apps and CLI
@@ -243,20 +272,35 @@ func CloseRexBlock(ctx context.Context, endpoint, sessionID, blockID string) err
 // It is false with a nil error only when Rex confirms the terminal is gone or
 // its program has exited.
 func RexBlockRunning(ctx context.Context, endpoint, sessionID, blockID string) (bool, error) {
-	running, _, err := rexBlockProgram(ctx, endpoint, sessionID, blockID)
-	return running, err
+	block, err := rexBlockProgram(ctx, endpoint, sessionID, blockID)
+	return block.running, err
+}
+
+// rexBlock is what Rex reports about one terminal's program.
+type rexBlock struct {
+	running bool
+	// exit is how the program ended, when Rex kept its terminal.
+	exit *AgentExit
+	// instance names the server process that answered. A program started
+	// under another instance is gone, whatever the terminal runs now.
+	instance string
 }
 
 // rexBlockProgram reports whether a terminal's program still runs and, when
 // Rex kept the terminal of a program that ended, how it ended.
-func rexBlockProgram(ctx context.Context, endpoint, sessionID, blockID string) (bool, *AgentExit, error) {
+func rexBlockProgram(ctx context.Context, endpoint, sessionID, blockID string) (rexBlock, error) {
 	ctx, cancel := context.WithTimeout(ctx, rexCallTimeout)
 	defer cancel()
 	client, err := rex.Dial(ctx, endpoint)
 	if err != nil {
-		return false, nil, err
+		return rexBlock{}, err
 	}
 	defer client.Close()
+	instance, err := rexServerInstance(ctx, client)
+	if err != nil {
+		return rexBlock{}, err
+	}
+	block := rexBlock{instance: instance}
 	var process struct {
 		LastExit *struct {
 			// ExitCode is negative when a signal ended the program.
@@ -269,15 +313,17 @@ func rexBlockProgram(ctx context.Context, endpoint, sessionID, blockID string) (
 		err = client.BlockCall(ctx, sessionID, blockID, "process", map[string]any{}, &process)
 	}
 	if RexTargetGone(err) {
-		return false, nil, nil
+		return block, nil
 	}
 	if err != nil {
-		return false, nil, err
+		return rexBlock{}, err
 	}
 	if process.LastExit == nil || process.Child != nil {
-		return true, nil, nil
+		block.running = true
+		return block, nil
 	}
-	return false, &AgentExit{Recorded: process.LastExit.ExitCode >= 0, Status: process.LastExit.ExitCode}, nil
+	block.exit = &AgentExit{Recorded: process.LastExit.ExitCode >= 0, Status: process.LastExit.ExitCode}
+	return block, nil
 }
 
 func attachRexSession(ctx context.Context, client *rex.Client, sessionID string) error {

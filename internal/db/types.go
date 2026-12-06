@@ -1727,6 +1727,10 @@ type WorkspaceRuntimeSession struct {
 	// RexBlockID names the terminal in the workspace's Rex session that runs
 	// the runtime. It is empty unless Rex runs it.
 	RexBlockID string
+	// RexInstanceID names the Rex server process that started the runtime's
+	// program. A restarted server restores the terminal with a shell in its
+	// place. It is empty unless Rex runs the runtime.
+	RexInstanceID string
 	// T3CodeEnvironmentID and T3CodeThreadID identify the thread on the host's
 	// T3 Code server when this runtime session is an embedded T3 Code thread.
 	T3CodeEnvironmentID string

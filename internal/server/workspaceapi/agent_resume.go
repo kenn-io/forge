@@ -63,7 +63,8 @@ func (h *Handler) recordRestartedRuntime(ctx context.Context, stored db.Workspac
 func restoredRuntime(stored db.WorkspaceRuntimeSession, cwd string) localruntime.RestoredRuntimeSession {
 	return localruntime.RestoredRuntimeSession{
 		WorkspaceID: stored.WorkspaceID, SessionKey: stored.SessionKey, TargetKey: stored.TargetKey, Label: stored.Label,
-		Kind: localruntime.LaunchTargetKind(stored.Kind), TmuxSession: stored.TmuxSession, RexBlockID: stored.RexBlockID,
+		Kind: localruntime.LaunchTargetKind(stored.Kind), TmuxSession: stored.TmuxSession,
+		RexBlockID: stored.RexBlockID, RexInstanceID: stored.RexInstanceID,
 		CWD: cwd, CreatedAt: stored.CreatedAt,
 	}
 }

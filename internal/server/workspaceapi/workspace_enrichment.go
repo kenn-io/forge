@@ -733,7 +733,7 @@ func (s *Handler) retainMissingRuntime(stored db.WorkspaceRuntimeSession) bool {
 	if exited.Kind == localruntime.LaunchTargetACP {
 		return s.keepsExitedChat(exited)
 	}
-	return s.keepAgentAfterTmuxServerLoss(exited)
+	return s.keepAgentAfterServerLoss(exited)
 }
 
 func (s *Handler) runWorkspaceTmuxPrune(ctx context.Context) {

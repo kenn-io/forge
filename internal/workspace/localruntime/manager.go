@@ -84,6 +84,11 @@ type SessionInfo struct {
 	RexEndpoint  string `json:"-"`
 	RexSessionID string `json:"-"`
 	RexBlockID   string `json:"-"`
+	// RexInstanceID names the Rex server process that started the program.
+	RexInstanceID string `json:"-"`
+	// RexRestarted reports that an exited agent's program ended because its
+	// Rex server restarted. The agent was lost, not finished.
+	RexRestarted bool `json:"-"`
 	// T3CodeEnvironmentID and T3CodeThreadID locate the thread when T3 Code
 	// runs the session in an embedded chat view.
 	T3CodeEnvironmentID string `json:"t3code_environment_id,omitempty"`
@@ -123,8 +128,11 @@ type RestoredRuntimeSession struct {
 	Rex RexSession
 	// RexBlockID is empty unless Rex runs the session.
 	RexBlockID string
-	CWD        string
-	CreatedAt  time.Time
+	// RexInstanceID names the Rex server process that started the session's
+	// program, when known.
+	RexInstanceID string
+	CWD           string
+	CreatedAt     time.Time
 	// AttachOnly attaches an ACP chat's running, compatible owner and starts,
 	// replaces, or reloads nothing. A chat with no such owner, or one another
 	// caller is starting, returns ErrACPNotRunning.
@@ -932,6 +940,7 @@ func (m *Manager) startRestoredSession(
 		started, err = m.restoreACP(ctx, info, restored.CWD, restored.AttachOnly)
 	} else if restored.RexBlockID != "" {
 		info.RexEndpoint, info.RexSessionID, info.RexBlockID = restored.Rex.Endpoint, restored.Rex.SessionID, restored.RexBlockID
+		info.RexInstanceID = restored.RexInstanceID
 		started, err = attachRestoredRexSession(ctx, info)
 	} else if tmuxSession == "" {
 		started, err = attachPtyOwnerSession(ctx, m.ptyOwnerRuntime, info)
@@ -2622,6 +2631,9 @@ func (s *session) watchPtyOwner() SessionInfo {
 	s.info.Status = SessionStatusExited
 	s.info.ExitedAt = &now
 	s.info.ExitCode = &exitCode
+	if rex, ok := s.pty.(*rexPTY); ok && rex.Restarted() {
+		s.info.RexRestarted = true
+	}
 	info := s.info
 	info.TmuxSession = s.tmuxSession
 	s.mu.Unlock()

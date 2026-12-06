@@ -2,6 +2,7 @@ package workspaceapi
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -605,7 +606,7 @@ func TestRuntimeExitKeepsAgentWhenTmuxServerIsReplaced(t *testing.T) {
 			// Post-launch cleanup can ask about the same exit; it gets the same answer.
 			exited, ok := runtime.ExitedSession(session.Key)
 			require.True(ok)
-			require.True(handler.keepAgentAfterTmuxServerLoss(exited))
+			require.True(handler.keepAgentAfterServerLoss(exited))
 		})
 	}
 }
@@ -990,4 +991,56 @@ func TestDeletedWorkspaceEndsItsOutstandingTerminalRestore(t *testing.T) {
 	require.NoError(handler.restoreRuntimeSessions(ctx, true))
 
 	require.False(handler.restoringBaseTerminals(), "the deleted workspace's terminal is no longer outstanding")
+}
+
+// A restarted Rex server restores an agent's terminal with a shell in its
+// place. The agent was lost, not finished, so its record stays for recovery
+// to resume. A Rex agent that ends any other way while watched is forgotten.
+func TestRuntimeExitKeepsRexAgentAfterItsServerRestarted(t *testing.T) {
+	t.Parallel()
+	for _, restarted := range []bool{true, false} {
+		t.Run(fmt.Sprintf("restarted=%t", restarted), func(t *testing.T) {
+			t.Parallel()
+			require := require.New(t)
+			ctx := t.Context()
+			cwd := t.TempDir()
+			database := dbtest.Open(t)
+			require.NoError(database.InsertWorkspace(ctx, &db.Workspace{
+				ID: "workspace", Platform: "github", PlatformHost: "github.com",
+				RepoOwner: "acme", RepoName: "widget", ItemType: db.WorkspaceItemTypeAdHoc,
+				ItemKey: db.AdHocWorkspaceItemKey("work/rex"), GitHeadRef: "work/rex",
+				WorkspaceBranch: "work/rex", WorktreePath: cwd, Status: "ready",
+			}))
+			require.NoError(database.UpsertWorkspaceRuntimeSession(ctx, &db.WorkspaceRuntimeSession{
+				WorkspaceID: "workspace", SessionKey: "rex-agent", TargetKey: "custom-worker",
+				Label: "Worker", Kind: "agent", Scope: "session",
+				RexBlockID: "block:a", RexInstanceID: "instance-a",
+			}))
+			rows, err := database.ListAllWorkspaceRuntimeSessions(ctx)
+			require.NoError(err)
+			require.Len(rows, 1)
+			require.Equal("instance-a", rows[0].RexInstanceID)
+			workspaces := workspacetest.NewManager(t, database, t.TempDir())
+			handler := New(Deps{DB: database, Workspaces: workspaces, AgentActivity: agentactivity.NewStore(t.TempDir())})
+
+			exitCode := -1
+			handler.HandleRuntimeSessionExit(localruntime.SessionInfo{
+				Key: "rex-agent", WorkspaceID: "workspace", TargetKey: "custom-worker",
+				Kind: localruntime.LaunchTargetAgent, RexBlockID: "block:a", RexInstanceID: "instance-a",
+				RexRestarted: restarted, CreatedAt: rows[0].CreatedAt, ExitCode: &exitCode,
+			})
+
+			handler.runtimeRecoveryMu.Lock()
+			pending := handler.runtimeRecoveryPending["rex-agent"]
+			handler.runtimeRecoveryMu.Unlock()
+			rows, err = database.ListAllWorkspaceRuntimeSessions(ctx)
+			require.NoError(err)
+			require.Equal(restarted, pending)
+			if restarted {
+				require.Len(rows, 1, "the lost agent is kept for recovery")
+				return
+			}
+			require.Empty(rows)
+		})
+	}
 }

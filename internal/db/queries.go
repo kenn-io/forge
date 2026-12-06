@@ -5890,7 +5890,7 @@ func (d *DB) ListWorkspaceRuntimeSessions(
 ) ([]WorkspaceRuntimeSession, error) {
 	rows, err := d.roQueryContext(ctx, `
 		SELECT workspace_id, session_key, target_key, label, kind, display_region, scope,
-		       tmux_session, rex_block_id, t3code_environment_id, t3code_thread_id,
+		       tmux_session, rex_block_id, rex_instance_id, t3code_environment_id, t3code_thread_id,
 		       created_at, conversation_agent, conversation_id,
 		       conversation_end_reason
 		FROM forge_workspace_runtime_sessions
@@ -5912,7 +5912,7 @@ func (d *DB) ListAllWorkspaceRuntimeSessions(
 ) ([]WorkspaceRuntimeSession, error) {
 	rows, err := d.roQueryContext(ctx, `
 		SELECT workspace_id, session_key, target_key, label, kind, display_region, scope,
-		       tmux_session, rex_block_id, t3code_environment_id, t3code_thread_id,
+		       tmux_session, rex_block_id, rex_instance_id, t3code_environment_id, t3code_thread_id,
 		       created_at, conversation_agent, conversation_id,
 		       conversation_end_reason
 		FROM forge_workspace_runtime_sessions
@@ -5934,7 +5934,7 @@ func (d *DB) ListWorkspaceRuntimeTmuxSessions(
 ) ([]WorkspaceRuntimeSession, error) {
 	rows, err := d.roQueryContext(ctx, `
 		SELECT workspace_id, session_key, target_key, label, kind, display_region, scope,
-		       tmux_session, rex_block_id, t3code_environment_id, t3code_thread_id,
+		       tmux_session, rex_block_id, rex_instance_id, t3code_environment_id, t3code_thread_id,
 		       created_at, conversation_agent, conversation_id,
 		       conversation_end_reason
 		FROM forge_workspace_runtime_sessions
@@ -5956,7 +5956,7 @@ func (d *DB) ListAllWorkspaceRuntimeTmuxSessions(
 ) ([]WorkspaceRuntimeSession, error) {
 	rows, err := d.roQueryContext(ctx, `
 		SELECT workspace_id, session_key, target_key, label, kind, display_region, scope,
-		       tmux_session, rex_block_id, t3code_environment_id, t3code_thread_id,
+		       tmux_session, rex_block_id, rex_instance_id, t3code_environment_id, t3code_thread_id,
 		       created_at, conversation_agent, conversation_id,
 		       conversation_end_reason
 		FROM forge_workspace_runtime_sessions
@@ -6109,7 +6109,7 @@ func scanWorkspaceRuntimeSessions(
 		if err := rows.Scan(
 			&session.WorkspaceID, &session.SessionKey,
 			&session.TargetKey, &session.Label, &session.Kind,
-			&session.DisplayRegion, &session.Scope, &session.TmuxSession, &session.RexBlockID,
+			&session.DisplayRegion, &session.Scope, &session.TmuxSession, &session.RexBlockID, &session.RexInstanceID,
 			&session.T3CodeEnvironmentID, &session.T3CodeThreadID,
 			&session.CreatedAt, &session.ConversationAgent, &session.ConversationID,
 			&session.ConversationEndReason,
@@ -6133,7 +6133,7 @@ func (d *DB) GetWorkspaceRuntimeSessionByT3CodeThread(
 	}
 	rows, err := d.roQueryContext(ctx, `
 		SELECT workspace_id, session_key, target_key, label, kind, display_region, scope,
-		       tmux_session, rex_block_id, t3code_environment_id, t3code_thread_id,
+		       tmux_session, rex_block_id, rex_instance_id, t3code_environment_id, t3code_thread_id,
 		       created_at, conversation_agent, conversation_id,
 		       conversation_end_reason
 		FROM forge_workspace_runtime_sessions

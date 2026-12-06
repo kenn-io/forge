@@ -219,9 +219,9 @@ function testClient(): TestClient {
 
 let runtime: OwnedAppRuntime | undefined;
 
-function createTestRepoBrowserStore(client: TestClient, options?: Parameters<typeof createRepoBrowserStore>[0]) {
+function createTestRepoBrowserStore(client: TestClient) {
   runtime = makeTestAppRuntime(client);
-  return createRepoBrowserStore(options).mount();
+  return createRepoBrowserStore().mount();
 }
 
 async function runStoreEffect<A, E>(program: Effect.Effect<A, E, AppServices>): Promise<A> {
@@ -267,8 +267,9 @@ describe("createRepoBrowserStore", () => {
   });
 
   it("loads last-changed metadata only for requested visible paths, batching and skipping loaded paths", async () => {
-    const entries = Array.from({ length: 6 }, (_, index) => ({
-      path: `src/file-${index}.ts`,
+    const filePath = (index: number) => `src/file-${index.toString().padStart(3, "0")}.ts`;
+    const entries = Array.from({ length: 253 }, (_, index) => ({
+      path: filePath(index),
       type: "blob",
       size: 10,
     }));
@@ -306,41 +307,42 @@ describe("createRepoBrowserStore", () => {
         }
         if (
           url ===
-          "/repo/github/acme/widgets/browser/blob?repo_path=acme%2Fwidgets&ref_type=commit&ref_sha=main-sha&path=src%2Ffile-5.ts"
+          "/repo/github/acme/widgets/browser/blob?repo_path=acme%2Fwidgets&ref_type=commit&ref_sha=main-sha&path=src%2Ffile-252.ts"
         ) {
-          return Promise.resolve(blobResponse("src/file-5.ts", "export const selected = true;\n"));
+          return Promise.resolve(blobResponse("src/file-252.ts", "export const selected = true;\n"));
         }
         if (
           url ===
-          "/repo/github/acme/widgets/browser/history?repo_path=acme%2Fwidgets&ref_type=commit&ref_sha=main-sha&path=src%2Ffile-5.ts"
+          "/repo/github/acme/widgets/browser/history?repo_path=acme%2Fwidgets&ref_type=commit&ref_sha=main-sha&path=src%2Ffile-252.ts"
         ) {
-          return Promise.resolve(historyResponse("src/file-5.ts", "changed src/file-5.ts"));
+          return Promise.resolve(historyResponse("src/file-252.ts", "changed src/file-252.ts"));
         }
         return base.GET(path, options);
       }),
     };
-    const store = createTestRepoBrowserStore(client, { lastChangedBatchSize: 2 });
+    const store = createTestRepoBrowserStore(client);
 
-    await runStoreEffect(store.loadRepo(repo, { path: "src/file-5.ts" }));
+    await runStoreEffect(store.loadRepo(repo, { path: "src/file-252.ts" }));
 
-    expect(store.getBlob()?.path).toBe("src/file-5.ts");
+    expect(store.getBlob()?.path).toBe("src/file-252.ts");
     expect(lastChangedBatches).toEqual([]);
 
-    await runStoreEffect(store.loadLastChanged(["src/file-0.ts", "src/file-1.ts", "src/file-2.ts", "missing.ts"]));
+    const firstScreen = Array.from({ length: 251 }, (_, index) => filePath(index));
+    await runStoreEffect(store.loadLastChanged([...firstScreen, "missing.ts"]));
 
     await vi.waitFor(() => {
-      expect(lastChangedBatches).toEqual([["src/file-0.ts", "src/file-1.ts"], ["src/file-2.ts"]]);
-      expect(store.getLastChanged()["src/file-0.ts"]?.subject).toBe("changed src/file-0.ts");
-      expect(store.getLastChanged()["src/file-2.ts"]?.subject).toBe("changed src/file-2.ts");
+      expect(lastChangedBatches).toEqual([firstScreen.slice(0, 250), [filePath(250)]]);
+      expect(store.getLastChanged()[filePath(0)]?.subject).toBe(`changed ${filePath(0)}`);
+      expect(store.getLastChanged()[filePath(250)]?.subject).toBe(`changed ${filePath(250)}`);
     });
-    expect(store.getLastChanged()["src/file-3.ts"]).toBeUndefined();
-    expect(store.getLastChanged()["src/file-5.ts"]).toBeUndefined();
+    expect(store.getLastChanged()[filePath(251)]).toBeUndefined();
+    expect(store.getLastChanged()[filePath(252)]).toBeUndefined();
 
     // Subsequent visible-row updates skip already-loaded paths and only fetch new ones.
-    await runStoreEffect(store.loadLastChanged(["src/file-1.ts", "src/file-2.ts", "src/file-3.ts"]));
+    await runStoreEffect(store.loadLastChanged([filePath(249), filePath(250), filePath(251)]));
     await vi.waitFor(() => {
-      expect(lastChangedBatches).toEqual([["src/file-0.ts", "src/file-1.ts"], ["src/file-2.ts"], ["src/file-3.ts"]]);
-      expect(store.getLastChanged()["src/file-3.ts"]?.subject).toBe("changed src/file-3.ts");
+      expect(lastChangedBatches).toEqual([firstScreen.slice(0, 250), [filePath(250)], [filePath(251)]]);
+      expect(store.getLastChanged()[filePath(251)]?.subject).toBe(`changed ${filePath(251)}`);
     });
   });
 

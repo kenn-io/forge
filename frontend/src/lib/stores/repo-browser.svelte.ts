@@ -49,12 +49,8 @@ type RepoBrowserPathSnapshot = {
 };
 
 const viewModeStorageKey = "repo-browser-view-mode";
-const defaultLastChangedBatchSize = 250;
+const lastChangedBatchSize = 250;
 const validViewModes: RepoBrowserViewMode[] = ["source", "preview"];
-
-export interface RepoBrowserStoreOptions {
-  lastChangedBatchSize?: number | undefined;
-}
 let nextRepoBrowserOwner = 0;
 
 function createRepoBrowserOwner(): RepoBrowserOwner {
@@ -98,11 +94,7 @@ function normalizeRepoBrowserTreePath(path: string): string {
   return path.replace(/^\/+|\/+$/g, "");
 }
 
-export function createRepoBrowserStore(options: RepoBrowserStoreOptions = {}) {
-  const lastChangedBatchSize = Math.max(
-    1,
-    Math.min(defaultLastChangedBatchSize, options.lastChangedBatchSize ?? defaultLastChangedBatchSize),
-  );
+export function createRepoBrowserStore() {
   let activeOwner = createRepoBrowserOwner();
   let repo = $state<ProviderRouteRef | null>(null);
   let refs = $state.raw<RepoBrowserRef[]>([]);

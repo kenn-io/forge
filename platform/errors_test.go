@@ -1,7 +1,6 @@
 package platform
 
 import (
-	"context"
 	"crypto/tls"
 	"io"
 	"net"
@@ -14,23 +13,76 @@ import (
 )
 
 func TestUnreachableRecognizesHTTP2GoAway(t *testing.T) {
-	type connKey struct{}
-	server := httptest.NewUnstartedServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		conn := r.Context().Value(connKey{}).(net.Conn)
-		_ = http2.NewFramer(conn, conn).WriteGoAway(1, http2.ErrCodeInternal, nil)
-		_ = conn.Close()
-	}))
-	server.Config.ConnContext = func(ctx context.Context, conn net.Conn) context.Context {
-		return context.WithValue(ctx, connKey{}, conn)
-	}
-	server.EnableHTTP2 = true
-	server.StartTLS()
-	defer server.Close()
-	resp, err := server.Client().Get(server.URL)
+	rawListener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp4", "127.0.0.1:0")
+	require.NoError(t, err)
+	listener, ok := rawListener.(*net.TCPListener)
+	require.True(t, ok)
+	defer listener.Close()
+
+	// Serve HTTP/2 directly on one goroutine so the initial SETTINGS frame is
+	// always written before GOAWAY, and half-close the write side before
+	// draining so the client reads GOAWAY + EOF instead of an early TCP reset.
+	serverErr := make(chan error, 1)
+	go func() {
+		conn, acceptErr := listener.AcceptTCP()
+		if acceptErr != nil {
+			serverErr <- acceptErr
+			return
+		}
+		defer conn.Close()
+
+		framer := http2.NewFramer(conn, conn)
+		if err := framer.WriteSettings(); err != nil {
+			serverErr <- err
+			return
+		}
+		preface := make([]byte, len(http2.ClientPreface))
+		if _, err := io.ReadFull(conn, preface); err != nil {
+			serverErr <- err
+			return
+		}
+		var streamID uint32
+		for streamID == 0 {
+			frame, err := framer.ReadFrame()
+			if err != nil {
+				serverErr <- err
+				return
+			}
+			if headers, ok := frame.(*http2.HeadersFrame); ok {
+				streamID = headers.StreamID
+			}
+		}
+		if err := framer.WriteGoAway(streamID, http2.ErrCodeInternal, nil); err != nil {
+			serverErr <- err
+			return
+		}
+		if err := conn.CloseWrite(); err != nil {
+			serverErr <- err
+			return
+		}
+		_, _ = io.Copy(io.Discard, conn)
+		serverErr <- nil
+	}()
+
+	var protocols http.Protocols
+	protocols.SetUnencryptedHTTP2(true)
+	transport := &http.Transport{Protocols: &protocols}
+	defer transport.CloseIdleConnections()
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+listener.Addr().String(), nil)
+	require.NoError(t, err)
+
+	client := &http.Client{Transport: transport}
+	resp, err := client.Do(req)
 	if resp != nil {
-		defer resp.Body.Close()
+		_ = resp.Body.Close()
 	}
+	transport.CloseIdleConnections()
+	_ = listener.Close()
+
+	require.NoError(t, <-serverErr)
 	require.Error(t, err)
+	require.ErrorContains(t, err, "server sent GOAWAY")
 	require.True(t, Unreachable(err), "HTTP/2 GOAWAY error: %T: %v", err, err)
 }
 

@@ -846,6 +846,9 @@ func TestServerAbsentReadsTheRuntimeFile(t *testing.T) {
 // The T3 Code desktop app runs its server inside the app and puts the CLI in
 // <home>/bin, which is not on the PATH of a daemon started outside a shell.
 func TestResolveBinaryFindsTheDesktopAppLauncher(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the Windows launcher is a batch file Forge does not run")
+	}
 	t.Setenv("PATH", t.TempDir())
 	home := t.TempDir()
 	client := NewClient("", WithT3Home(home), WithRuntimeStateReader(func(string) (*RuntimeState, error) {
@@ -853,11 +856,7 @@ func TestResolveBinaryFindsTheDesktopAppLauncher(t *testing.T) {
 	}))
 	assert.Empty(t, client.ResolveBinary())
 
-	name := "t3"
-	if runtime.GOOS == "windows" {
-		name = "t3.cmd"
-	}
-	launcher := filepath.Join(home, "bin", name)
+	launcher := filepath.Join(home, "bin", "t3")
 	require.NoError(t, os.MkdirAll(filepath.Dir(launcher), 0o755))
 	require.NoError(t, os.WriteFile(launcher, []byte("#!/bin/sh\n"), 0o755))
 	assert.Equal(t, launcher, client.ResolveBinary())

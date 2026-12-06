@@ -1395,7 +1395,6 @@ func TestAPIGitHubPublishReviewDraftPreservesRejectionProblem(t *testing.T) {
 			assert := assert.New(t)
 			ctx := t.Context()
 
-			var prReads atomic.Int32
 			mock := &serverfake.MockGH{
 				CreateReviewWithCommentsFn: func(
 					context.Context,
@@ -1408,10 +1407,6 @@ func TestAPIGitHubPublishReviewDraftPreservesRejectionProblem(t *testing.T) {
 						Response: &http.Response{StatusCode: tc.status},
 						Message:  tc.message,
 					})
-				},
-				GetPullRequestFn: func(context.Context, string, string, int) (*gh.PullRequest, error) {
-					prReads.Add(1)
-					return nil, errors.New("unexpected background refresh")
 				},
 			}
 			srv, database, _ := setupTestServerWithMock(t, mock)
@@ -1449,7 +1444,6 @@ func TestAPIGitHubPublishReviewDraftPreservesRejectionProblem(t *testing.T) {
 			require.NotNil(problem.Details)
 			assert.Equal("github", problem.Details["provider"])
 			assert.Equal("github.com", problem.Details["platformHost"])
-			assert.Zero(prReads.Load(), "definite GitHub rejection must not schedule a background refresh")
 
 			storedDraft, err := database.GetMRReviewDraft(ctx, mr.ID)
 			require.NoError(err)

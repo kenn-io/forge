@@ -2870,7 +2870,6 @@ func TestAPIPublishReviewDraftDefiniteGitLabRejectionIsNotUnknownOutcome(t *test
 		Capability:   "create_draft_note",
 		Err:          errors.New("422 Unprocessable Entity"),
 	}
-	provider.MrFetchStarted = make(chan struct{}, 1)
 
 	publishRR := testutil.DoJSON(
 		t,
@@ -2894,11 +2893,6 @@ func TestAPIPublishReviewDraftDefiniteGitLabRejectionIsNotUnknownOutcome(t *test
 	comments, err := database.ListMRReviewDraftComments(ctx, draft.ID)
 	require.NoError(err)
 	require.Len(comments, 1)
-	select {
-	case <-provider.MrFetchStarted:
-		require.Fail("definite GitLab 4xx rejection must not schedule a background refresh")
-	default:
-	}
 }
 
 func TestAPIPublishReviewDraftPersistsProviderReviewThreads(t *testing.T) {

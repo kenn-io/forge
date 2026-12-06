@@ -261,6 +261,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
   let selectionGeneration = 0;
   let detailRequestSequence = 0;
   const latestSuccessfulDetailRequestSequenceBySelection = new Map<string, number>();
+  const inFlightDetailRefreshSequencesBySelection = new Map<string, Set<number>>();
   let activeSelectionKey: string | null = null;
   let detailVisitKey: string | null = null;
   // Tracks the PR (if any) whose local body has been edited since
@@ -1507,6 +1508,12 @@ export function createDetailStore(opts: DetailStoreOptions) {
       const { ref, key } = refreshRequest(owner, name, number, identity);
       const requestSequence = ++detailRequestSequence;
       const envelopeTick = nextWorkspaceLifecycleTick();
+      let activeSequences = inFlightDetailRefreshSequencesBySelection.get(key);
+      if (activeSequences === undefined) {
+        activeSequences = new Set();
+        inFlightDetailRefreshSequencesBySelection.set(key, activeSequences);
+      }
+      activeSequences.add(requestSequence);
       const ownership = (): "current" | "irrelevant" | "superseded" => {
         if (activeSelectionKey !== key) return "irrelevant";
         if (
@@ -1574,6 +1581,14 @@ export function createDetailStore(opts: DetailStoreOptions) {
               };
             }),
         }),
+        Effect.ensuring(
+          Effect.sync(() => {
+            const current = inFlightDetailRefreshSequencesBySelection.get(key);
+            if (current === undefined) return;
+            current.delete(requestSequence);
+            if (current.size === 0) inFlightDetailRefreshSequencesBySelection.delete(key);
+          }),
+        ),
       );
     });
   }
@@ -1592,7 +1607,17 @@ export function createDetailStore(opts: DetailStoreOptions) {
   function detailMissingSyncedState(next: PullDetail): boolean {
     if (detail === null) return true;
     if (Boolean(next.detail_loaded) && (!detailLoaded || !discussionLoaded)) return true;
-    return isNewerFetchedAt(next.detail_fetched_at, detail.detail_fetched_at);
+    if (isNewerFetchedAt(next.detail_fetched_at, detail.detail_fetched_at)) return true;
+    return JSON.stringify(detail.events) !== JSON.stringify(withHiddenDeletedComments(next).events);
+  }
+
+  function hasOverlappingInFlightDetailRead(key: string, startedReadSequence: number): boolean {
+    const active = inFlightDetailRefreshSequencesBySelection.get(key);
+    if (active === undefined) return false;
+    for (const seq of active) {
+      if (seq > startedReadSequence) return true;
+    }
+    return false;
   }
 
   function syncDetailEffect(
@@ -1604,6 +1629,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
     return Effect.suspend(() => {
       const { ref, key } = refreshRequest(owner, name, number, identity);
       const expectedGeneration = syncGeneration;
+      const startedReadSequence = detailRequestSequence;
       const envelopeTick = nextWorkspaceLifecycleTick();
       const isCurrent = () => expectedGeneration === syncGeneration && activeSelectionKey === key;
       if (isCurrent()) syncing = true;
@@ -1635,10 +1661,15 @@ export function createDetailStore(opts: DetailStoreOptions) {
             });
             // A read started while POST /sync was in flight carries a newer
             // envelope tick and can hold pre-sync SQLite state (such as
-            // detail_loaded=false). Preserve that envelope's workspace tick,
-            // then re-read SQLite after the sync committed so loaded discussion
-            // and newer detail state are never dropped.
-            if (!applied && rejectedByNewerEnvelope && isCurrent() && detailMissingSyncedState(next)) {
+            // detail_loaded=false or missing posted comments). Re-read SQLite
+            // after the sync commits both when that read already rejected this
+            // envelope and when it is still pending so it is superseded without
+            // clobbering any workspace created during the sync.
+            const needsPostSyncRead =
+              isCurrent() &&
+              ((!applied && rejectedByNewerEnvelope && detailMissingSyncedState(next)) ||
+                hasOverlappingInFlightDetailRead(key, startedReadSequence));
+            if (needsPostSyncRead) {
               const followUp = yield* Effect.result(
                 refreshDetailOnlyEffect(owner, name, number, ref, expectedGeneration, true),
               );

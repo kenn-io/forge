@@ -612,23 +612,29 @@ func (s *Handler) publishDiffReviewDraft(
 				}
 			}
 			ingestErr := s.tryIngestPublishedReviewThreads(ctx, repo.Repo, *mr)
-			if errors.Is(partialErr, platform.ErrStaleState) || ingestErr != nil {
+			mapped := httpapi.ProviderMutationProblem(partialErr.Err, string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo))
+			problem, unknown := mapped.(*httpapi.ProblemError)
+			unknown = unknown && problem.Code == httpapi.CodeMutationOutcomeUnknown
+			if errors.Is(partialErr, platform.ErrStaleState) || unknown || ingestErr != nil {
 				s.syncAfterReviewDraftPublish(repo.Repo, input.Number)
+			}
+			if unknown {
+				return nil, httpapi.MutationOutcomeUnknown("The review was partially posted, and the last write may have succeeded. Check the review before retrying. Keep posted comments on the provider; remove their remaining copies from the draft and clear any summary already posted.", string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo))
 			}
 			if mapped := diffReviewPartialPublishProblem(partialErr, repo.Repo); mapped != nil {
 				return nil, mapped
 			}
 			return &actionStatusOutput{Body: ActionStatusBody{Status: "partially_published"}}, nil
 		}
-		if errors.Is(err, platform.ErrStaleState) {
+		mapped := httpapi.ProviderMutationProblem(err, string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo))
+		problem, unknown := mapped.(*httpapi.ProblemError)
+		if errors.Is(err, platform.ErrStaleState) || unknown && problem.Code == httpapi.CodeMutationOutcomeUnknown {
 			s.syncAfterReviewDraftPublish(repo.Repo, input.Number)
 		}
-		return nil, httpapi.ProviderCallProblemWithDetail(
-			err,
-			string(repoProviderKind(repo.Repo)),
-			repoProviderHost(repo.Repo),
-			"publish review draft on provider failed",
-		)
+		if unknown && problem.Code == httpapi.CodeMutationOutcomeUnknown {
+			return nil, httpapi.MutationOutcomeUnknown("The provider may have saved part of this review. Check the review before retrying.", string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo))
+		}
+		return nil, mapped
 	}
 	if err := s.db.DeleteMRReviewDraft(ctx, mr.ID); err != nil {
 		return nil, huma.Error500InternalServerError("discard published review draft failed")

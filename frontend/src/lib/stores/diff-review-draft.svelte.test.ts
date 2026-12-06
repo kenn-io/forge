@@ -286,6 +286,63 @@ describe("createDiffReviewDraftStore", () => {
     expect(getFlash()).toMatchObject({ message: "failed", tone: "danger" });
   });
 
+  it("re-reads the draft after an uncertain publish", async () => {
+    const detail = "The review was partially posted.";
+    const client = mockClient({
+      GET: vi
+        .fn()
+        .mockResolvedValueOnce(
+          draftLoad({
+            comments: [
+              { id: "posted", body: "already posted" },
+              { id: "kept", body: "still local" },
+            ],
+          }),
+        )
+        .mockResolvedValueOnce(draftLoad({ comments: [{ id: "kept", body: "still local" }] })),
+      POST: mockPost(
+        mutation({ error: { code: "mutationOutcomeUnknown", detail }, response: { status: 502, ok: false } }),
+      ),
+    });
+    const store = createStore({ client });
+    const settled = Promise.withResolvers<void>();
+    store.setContext(providerRef({ provider: "gitlab", platformHost: "gitlab.example.com" }), 7, true);
+    await vi.waitFor(() => expect(store.getComments()).toHaveLength(2));
+    store.publish("comment", "summary", { onSettled: settled.resolve });
+    await settled.promise;
+    await vi.waitFor(() => expect(store.getComments()).toEqual([{ id: "kept", body: "still local" }]));
+    expect(client.POST).toHaveBeenCalledOnce();
+    expect(getFlash()).toMatchObject({ message: detail, tone: "danger" });
+  });
+
+  it("keeps an uncertain publish warning when the diff head changes during refresh", async () => {
+    const oldRefresh = deferred<MockDraftLoad>();
+    const detail = "The review was partially posted.";
+    const client = mockClient({
+      GET: vi
+        .fn()
+        .mockResolvedValueOnce(draftLoad({ comments: [{ id: "original", body: "original" }] }))
+        .mockReturnValueOnce(oldRefresh.promise)
+        .mockResolvedValueOnce(draftLoad({ comments: [{ id: "fresh", body: "fresh" }] })),
+      POST: mockPost(
+        mutation({ error: { code: "mutationOutcomeUnknown", detail }, response: { status: 502, ok: false } }),
+      ),
+    });
+    const store = createStore({ client });
+    const ref = providerRef();
+    const settled = Promise.withResolvers<void>();
+    store.setContext(ref, 42, true, "old-head");
+    await vi.waitFor(() => expect(store.getComments()).toHaveLength(1));
+    store.publish("comment", "summary", { onSettled: settled.resolve });
+    await vi.waitFor(() => expect(client.GET).toHaveBeenCalledTimes(2));
+    store.setContext(ref, 42, true, "new-head");
+    await vi.waitFor(() => expect(store.getComments()).toEqual([{ id: "fresh", body: "fresh" }]));
+    oldRefresh.resolve(draftLoad({ comments: [{ id: "old", body: "old" }] }));
+    await settled.promise;
+    await vi.waitFor(() => expect(getFlash()).toMatchObject({ message: detail, tone: "danger" }));
+    expect(store.getComments()).toEqual([{ id: "fresh", body: "fresh" }]);
+  });
+
   it("reloads detail and draft after a stale publish conflict", async () => {
     const client = mockClient({
       GET: vi

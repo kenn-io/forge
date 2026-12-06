@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -539,6 +541,41 @@ func TestClientArchiveAttemptAllowanceCapsProviderRetries(t *testing.T) {
 	defer mu.Unlock()
 	assert.Equal(2, requests, "SDK retries must not exceed the admitted allowance")
 	assert.Equal(2, budget.ArchiveSpent())
+}
+
+func TestClientDoesNotRetryPostAfterAmbiguousFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		lostReply bool
+	}{
+		{name: "server error"},
+		{name: "lost reply", lostReply: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var posts atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if posts.Add(1) == 1 && !tc.lostReply {
+					http.Error(w, "bad gateway", http.StatusBadGateway)
+					return
+				}
+				writeJSON(w, `{"id": 1, "body": "hello"}`)
+			}))
+			defer server.Close()
+			transport := platform.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				resp, err := http.DefaultTransport.RoundTrip(r)
+				if err != nil || !tc.lostReply {
+					return resp, err
+				}
+				_ = resp.Body.Close()
+				return nil, &net.OpError{Op: "read", Net: "tcp", Err: syscall.EAGAIN}
+			})
+			client, err := NewClient("gitlab.example.com", testTokenSource("token"), WithBaseURLForTesting(server.URL+"/api/v4"), WithTransport(transport))
+			require.NoError(t, err)
+			_, err = client.CreateMergeRequestComment(t.Context(), projectRef(), 7, "hello")
+			require.Error(t, err)
+			require.EqualValues(t, 1, posts.Load())
+		})
+	}
 }
 
 func TestClientReadsTokenSourceForEachRequest(t *testing.T) {

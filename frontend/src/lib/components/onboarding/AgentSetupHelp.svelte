@@ -18,23 +18,29 @@
     { label: "MCP companion", href: "https://forge.kenn.io/docs/kenn-forge-mcp/" },
   ];
 
-  let copied = $state(false);
+  let copyResult = $state<"" | "Copied" | "Copy failed">("");
   let resetTimer: ReturnType<typeof setTimeout> | undefined;
-  onDestroy(() => clearTimeout(resetTimer));
+  let active = true;
+  onDestroy(() => {
+    active = false;
+    clearTimeout(resetTimer);
+  });
 
   async function copyPrompt(): Promise<void> {
-    if (!(await copyToClipboard(prompt))) return;
-    copied = true;
+    const ok = await copyToClipboard(prompt);
+    if (!active) return;
+    copyResult = ok ? "Copied" : "Copy failed";
     clearTimeout(resetTimer);
-    resetTimer = setTimeout(() => { copied = false; }, 1500);
+    if (ok) resetTimer = setTimeout(() => { copyResult = ""; }, 1500);
   }
 </script>
 
 <Card class="agent-setup" title="Set up with your coding agent">
   <p>{#each parts as part, index (index)}{#if "code" in part}<code>{part.code}</code>{:else}{part.text}{/if}{/each}</p>
   <Button onclick={() => void copyPrompt()}>
-    {#if copied}<CheckIcon size={14} aria-hidden="true" />Copied{:else}<CopyIcon size={14} aria-hidden="true" />Copy prompt{/if}
+    {#if copyResult === "Copied"}<CheckIcon size={14} aria-hidden="true" />{:else}<CopyIcon size={14} aria-hidden="true" />{/if}{copyResult || "Copy prompt"}
   </Button>
+  <span class="kit-sr-only" role="status">{copyResult}</span>
 </Card>
 <nav aria-label="Forge documentation">
   <span>Docs</span>

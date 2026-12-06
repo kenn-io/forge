@@ -82,6 +82,7 @@
   let importProvider = $state("github");
   let importHost = $state("github.com");
   let hub = $state.raw<FleetHub | undefined>();
+  let hubResolved = $state(false);
   let hubExecution: AppExecution<void, never> | undefined;
   let toolingRetrying = $state(false);
   let toolingRetryError = $state<string | null>(null);
@@ -588,7 +589,7 @@
       Effect.gen(function* () {
         const local = yield* (yield* SettingsWorkflow).readLocal;
         yield* Effect.sync(() => { hub = local.fleet.role === "spoke" ? local.fleet.hub : undefined; });
-      }).pipe(Effect.catch(() => Effect.void)),
+      }).pipe(Effect.catch(() => Effect.void), Effect.ensuring(Effect.sync(() => { hubResolved = true; }))),
       { operation: "read onboarding fleet hub", safeContext: {}, onFailure: () => {} },
     );
     unsubscribeSync = stores.sync.subscribeSyncComplete(() => {
@@ -694,6 +695,7 @@
           onChooseRepositories={(provider, host) => { importProvider = provider; importHost = host; importOpen = true; }}
           onContinueGitHub={() => commitLocal(continueWithGitHub)}
           {hub}
+          {hubResolved}
         >
           <div class="step-actions step-actions--in-step">
             <Button tone="info" surface="solid" disabled={local.busy || local.loading || (!localRecovery && localCount === 0)} onclick={() => commitLocal(() => { if (localRecovery) localRecovery = false; else { onComplete(); navigate("/workspaces"); } })}>

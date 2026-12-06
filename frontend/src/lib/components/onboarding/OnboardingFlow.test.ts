@@ -647,6 +647,37 @@ describe("OnboardingFlow", () => {
     expect(await modal.findByRole("link", { name: "Connect on hub" })).toBeTruthy();
   });
 
+  it("offers the coding-agent prompt only after learning this node is not a spoke", async () => {
+    mocks.tooling.value = {
+      git: { available: true, version: "2.50" },
+      gh: { available: true, authenticated: false, host: "github.com" },
+      glab: { available: false, authenticated: false },
+    };
+    let releaseLocal!: () => void;
+    const localSettings = new Promise<Response>((resolve) => {
+      releaseLocal = () => resolve(Response.json({ fleet: { role: "standalone" } }));
+    });
+    const fetch = globalThis.fetch;
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      const path = new URL(request.url).pathname;
+      if (path === "/api/v1/settings/local") return localSettings;
+      if (path === "/api/v1/accounts") {
+        return respond({
+          accounts: [{ kind: "github", host: "github.com", ready: false, credential: true }],
+          githubSignIn: false,
+        });
+      }
+      return fetch(input, init);
+    });
+    renderFlow(storeFixture().stores);
+    // A stored GitHub credential swaps Sign in for Details, which shows the accounts have loaded.
+    await screen.findByRole("button", { name: "Details" });
+    expect(screen.queryByRole("button", { name: "Copy prompt" })).toBeNull();
+    releaseLocal();
+    expect(await screen.findByRole("button", { name: "Copy prompt" })).toBeTruthy();
+  });
+
   it("discovers repositories with a verified token when gh is missing", async () => {
     mocks.tooling.value = {
       git: { available: true, version: "2.50" },

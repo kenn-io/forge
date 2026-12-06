@@ -82,6 +82,7 @@
   let importProvider = $state("github");
   let importHost = $state("github.com");
   let hub = $state.raw<FleetHub | undefined>();
+  let hubResolved = $state(false);
   let hubExecution: AppExecution<void, never> | undefined;
   let toolingRetrying = $state(false);
   let toolingRetryError = $state<string | null>(null);
@@ -588,7 +589,7 @@
       Effect.gen(function* () {
         const local = yield* (yield* SettingsWorkflow).readLocal;
         yield* Effect.sync(() => { hub = local.fleet.role === "spoke" ? local.fleet.hub : undefined; });
-      }).pipe(Effect.catch(() => Effect.void)),
+      }).pipe(Effect.catch(() => Effect.void), Effect.ensuring(Effect.sync(() => { hubResolved = true; }))),
       { operation: "read onboarding fleet hub", safeContext: {}, onFailure: () => {} },
     );
     unsubscribeSync = stores.sync.subscribeSyncComplete(() => {
@@ -694,13 +695,15 @@
           onChooseRepositories={(provider, host) => { importProvider = provider; importHost = host; importOpen = true; }}
           onContinueGitHub={() => commitLocal(continueWithGitHub)}
           {hub}
-        />
-        <div class="step-actions">
-          <Button tone="info" surface="solid" disabled={local.busy || local.loading || (!localRecovery && localCount === 0)} onclick={() => commitLocal(() => { if (localRecovery) localRecovery = false; else { onComplete(); navigate("/workspaces"); } })}>
-            {#if local.busy}<Spinner size={13} />{/if}
-            {#if localRecovery}Continue{:else if localCount === 0}Choose a repository{:else}Continue with {localCount} {localCount === 1 ? "repository" : "repositories"}{/if}
-          </Button>
-        </div>
+          {hubResolved}
+        >
+          <div class="step-actions step-actions--in-step">
+            <Button tone="info" surface="solid" disabled={local.busy || local.loading || (!localRecovery && localCount === 0)} onclick={() => commitLocal(() => { if (localRecovery) localRecovery = false; else { onComplete(); navigate("/workspaces"); } })}>
+              {#if local.busy}<Spinner size={13} />{/if}
+              {#if localRecovery}Continue{:else if localCount === 0}Choose a repository{:else}Continue with {localCount} {localCount === 1 ? "repository" : "repositories"}{/if}
+            </Button>
+          </div>
+        </ProviderReadinessStep>
       {:else if phase === "repos"}
         <div class="step-heading">
           <PageHeader
@@ -1250,6 +1253,10 @@
 
   .step-actions--end {
     justify-content: flex-end;
+  }
+
+  .step-actions--in-step {
+    margin-top: 0;
   }
 
   .repo-actions {

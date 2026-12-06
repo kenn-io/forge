@@ -1,6 +1,6 @@
-import { tick, type ComponentProps } from "svelte";
+import { createRawSnippet, tick, type ComponentProps } from "svelte";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { connectAccount, listAccounts } from "../../api/generated/accounts/accounts.js";
 import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
 import ProviderReadinessStep from "./ProviderReadinessStep.svelte";
@@ -12,6 +12,7 @@ vi.mock("../../api/generated/accounts/accounts.js", () => ({
 
 const callbacks = {
   busy: false,
+  hubResolved: true,
   retrying: false,
   retryError: null,
   onCheckAgain: vi.fn(),
@@ -25,6 +26,19 @@ const tooling = {
   glab: { available: false, authenticated: false },
 };
 
+// jsdom has no inert attribute reflection, so read the property Svelte sets.
+function insideInert(element: HTMLElement): boolean {
+  for (let node: HTMLElement | null = element; node; node = node.parentElement) {
+    if ((node as HTMLElement & { inert?: boolean }).inert === true) return true;
+  }
+  return false;
+}
+
+// jsdom has no Clipboard API; copyToClipboard reports failure without one.
+function stubClipboard(writeText: (text: string) => Promise<void>): void {
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+}
+
 function renderStep(componentProps: ComponentProps<typeof ProviderReadinessStep>): void {
   renderWithAppRuntime(ProviderReadinessStep, componentProps);
 }
@@ -33,6 +47,9 @@ describe("ProviderReadinessStep", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     vi.mocked(listAccounts).mockResolvedValue({ accounts: [], githubSignIn: false });
+  });
+  afterEach(() => {
+    Reflect.deleteProperty(navigator, "clipboard");
   });
   it("does not offer a dead connection action when GitHub CLI is ready", async () => {
     renderStep({
@@ -49,6 +66,7 @@ describe("ProviderReadinessStep", () => {
       githubSignIn: false,
     });
     renderStep({ ...callbacks, tooling, hub: { node_id: "hub-node", base_url: "https://hub.example" } });
+    expect(screen.queryByText(/GitHub CLI/)).toBeNull();
     await fireEvent.click(
       within(screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!).getByRole(
         "button",
@@ -327,5 +345,139 @@ describe("ProviderReadinessStep", () => {
     const row = screen.getByText("Forgejo", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
     await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
     expect(await screen.findByText(/code\.example\.org is unavailable: connection refused/)).toBeTruthy();
+  });
+
+  it.each([
+    { name: "missing", gh: { available: false, authenticated: false }, status: /not installed/ },
+    {
+      name: "signed out",
+      gh: { available: true, authenticated: false, host: "github.com" },
+      status: /not signed in to github\.com/,
+    },
+  ])("reports a $name GitHub CLI on the GitHub row", ({ gh, status }) => {
+    renderStep({ ...callbacks, tooling: { ...tooling, gh } });
+    const row = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
+    expect(within(row).getByText(/GitHub CLI/).textContent).toMatch(status);
+  });
+
+  it("leaves gh out of GitHub status when a configured token decides readiness", () => {
+    renderStep({ ...callbacks, tooling: { ...tooling, github_token: { source: "EXAMPLE_TOKEN", ready: false } } });
+    const row = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
+    expect(within(row).queryByText(/GitHub CLI/)).toBeNull();
+  });
+
+  it("reports a signed-out GitLab CLI on the GitLab row", async () => {
+    renderStep({
+      ...callbacks,
+      tooling: { ...tooling, glab: { available: true, authenticated: false, host: "gitlab.example.org" } },
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "GitLab, Forgejo, or Gitea" }));
+    const row = screen.getByText("GitLab", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
+    expect(within(row).getByText(/GitLab CLI/).textContent).toMatch(/not signed in to gitlab\.example\.org/);
+  });
+
+  it("offers the coding-agent prompt until a code host is ready", async () => {
+    vi.mocked(listAccounts)
+      .mockResolvedValueOnce({ accounts: [], githubSignIn: false })
+      .mockResolvedValueOnce({
+        accounts: [{ kind: "forgejo", host: "code.example.org", ready: true, credential: true }],
+        githubSignIn: false,
+      });
+    renderStep({ ...callbacks, tooling });
+    await waitFor(() => expect(listAccounts).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("button", { name: "Copy prompt" })).toBeTruthy();
+    expect(screen.getByRole("navigation", { name: "Forge documentation" })).toBeTruthy();
+    const github = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
+    await fireEvent.click(within(github).getByRole("button", { name: "Sign in with GitHub" }));
+    await fireEvent.click(within(github).getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Copy prompt" })).toBeNull());
+  });
+
+  it("copies the coding-agent prompt", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    stubClipboard(writeText);
+    renderStep({ ...callbacks, tooling });
+    await fireEvent.click(await screen.findByRole("button", { name: "Copy prompt" }));
+    expect(await screen.findByRole("button", { name: "Copied" })).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("Copied");
+    const copied = String(writeText.mock.calls[0]?.[0]);
+    expect(copied).toContain("https://forge.kenn.io/llms.txt");
+    expect(copied).toContain("`kenn-forge agent setup`");
+  });
+
+  it("says when the coding-agent prompt could not be copied", async () => {
+    stubClipboard(vi.fn().mockRejectedValue(new Error("denied")));
+    renderStep({ ...callbacks, tooling });
+    await fireEvent.click(await screen.findByRole("button", { name: "Copy prompt" }));
+    expect(await screen.findByRole("button", { name: "Copy failed" })).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("Copy failed");
+  });
+
+  it("waits for accounts before offering the coding-agent prompt", async () => {
+    let resolveAccounts!: (value: Awaited<ReturnType<typeof listAccounts>>) => void;
+    vi.mocked(listAccounts).mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveAccounts = resolve;
+      }),
+    );
+    renderStep({ ...callbacks, tooling });
+    await tick();
+    expect(screen.queryByRole("button", { name: "Copy prompt" })).toBeNull();
+    resolveAccounts({ accounts: [], githubSignIn: false });
+    expect(await screen.findByRole("button", { name: "Copy prompt" })).toBeTruthy();
+  });
+
+  it("waits for the fleet role before offering the coding-agent prompt", async () => {
+    const { rerender } = renderWithAppRuntime(ProviderReadinessStep, { ...callbacks, tooling, hubResolved: false });
+    await waitFor(() => expect(listAccounts).toHaveBeenCalled());
+    await tick();
+    expect(screen.queryByRole("button", { name: "Copy prompt" })).toBeNull();
+    await rerender({ componentProps: { ...callbacks, tooling, hubResolved: true } });
+    expect(await screen.findByRole("button", { name: "Copy prompt" })).toBeTruthy();
+  });
+
+  it("offers the coding-agent prompt when accounts fail to load", async () => {
+    vi.mocked(listAccounts).mockRejectedValueOnce(new Error("offline"));
+    renderStep({ ...callbacks, tooling });
+    expect(await screen.findByRole("button", { name: "Copy prompt" })).toBeTruthy();
+  });
+
+  it("drops CLI status once a provider account is ready", async () => {
+    vi.mocked(listAccounts).mockResolvedValueOnce({
+      accounts: [{ kind: "github", host: "github.com", ready: true, credential: true }],
+      githubSignIn: false,
+    });
+    renderStep({ ...callbacks, tooling });
+    const row = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
+    expect(within(row).getByText(/GitHub CLI/)).toBeTruthy();
+    await waitFor(() => expect(within(row).queryByText(/GitHub CLI/)).toBeNull());
+  });
+
+  it("keeps the step's own action usable while provider rows are busy", () => {
+    renderStep({
+      ...callbacks,
+      busy: true,
+      tooling,
+      children: createRawSnippet(() => ({ render: () => '<button type="button">Continue</button>' })),
+    });
+    expect(insideInert(screen.getByRole("button", { name: "Continue" }))).toBe(false);
+    expect(insideInert(screen.getByRole("button", { name: "Sign in with GitHub" }))).toBe(true);
+  });
+
+  it.each([
+    {
+      name: "GitHub CLI is signed in",
+      gh: { available: true, authenticated: true, host: "github.com" },
+      hub: undefined,
+    },
+    {
+      name: "a hub owns provider accounts",
+      gh: tooling.gh,
+      hub: { node_id: "hub-node", base_url: "https://hub.example" },
+    },
+  ])("leaves out the coding-agent prompt when $name", async ({ gh, hub }) => {
+    renderStep({ ...callbacks, tooling: { ...tooling, gh }, hub });
+    await waitFor(() => expect(listAccounts).toHaveBeenCalled());
+    expect(screen.queryByRole("button", { name: "Copy prompt" })).toBeNull();
   });
 });

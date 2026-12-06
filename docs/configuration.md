@@ -781,10 +781,11 @@ adopt_external_agents = true
 ```
 
 Deleting an adopted workspace removes only the Forge record and leaves the
-worktree, branch, and running agent intact. T3 Code threads are the exception:
-Forge finds them by reading T3 Code's threads, not by hooks, and deleting the
-workspace stops and settles the thread as it does for a thread started from
-Forge. See
+worktree, branch, and running agent intact. The exception is a T3 Code thread
+that Forge found by reading T3 Code's threads, whose workspace shows T3 Code's
+own chat: deleting that workspace stops and settles the thread, as it does for
+a thread started from Forge. A T3 Code thread with a mirrored chat keeps
+running. See
 [Continue an agent you started elsewhere](workflows/workspaces.md#continue-an-agent-you-started-elsewhere)
 for supported clients, `PATH` requirements, and session continuation rules.
 

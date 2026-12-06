@@ -1578,6 +1578,23 @@ export function createDetailStore(opts: DetailStoreOptions) {
     });
   }
 
+  function isNewerFetchedAt(candidate: string | undefined, current: string | undefined): boolean {
+    if (!candidate) return false;
+    if (!current) return true;
+    const candidateMs = Date.parse(candidate);
+    const currentMs = Date.parse(current);
+    if (Number.isFinite(candidateMs) && Number.isFinite(currentMs)) {
+      return candidateMs > currentMs;
+    }
+    return candidate !== current;
+  }
+
+  function detailMissingSyncedState(next: PullDetail): boolean {
+    if (detail === null) return true;
+    if (Boolean(next.detail_loaded) && (!detailLoaded || !discussionLoaded)) return true;
+    return isNewerFetchedAt(next.detail_fetched_at, detail.detail_fetched_at);
+  }
+
   function syncDetailEffect(
     owner: string,
     name: string,
@@ -1602,19 +1619,38 @@ export function createDetailStore(opts: DetailStoreOptions) {
         Effect.tap(() => Effect.sync(reconcileListsAfterDetailSync)),
         Effect.flatMap((next) =>
           Effect.gen(function* () {
-            const applied = yield* rebasePullMutations(ref, next, envelopeTick, () => {
+            let rejectedByNewerEnvelope = false;
+            let applied = yield* rebasePullMutations(ref, next, envelopeTick, () => {
               if (!isCurrent()) return false;
               storeError = null;
               const didApply = applyEnvelopeAt(envelopeTick, () => {
                 applyRefreshedDetail(withPreservedLocalBody(next));
               });
-              if (didApply) noteObservedFetchedAt(next.detail_fetched_at);
+              if (didApply) {
+                noteObservedFetchedAt(next.detail_fetched_at);
+              } else {
+                rejectedByNewerEnvelope = true;
+              }
               return didApply;
             });
+            // A read started while POST /sync was in flight carries a newer
+            // envelope tick and can hold pre-sync SQLite state (such as
+            // detail_loaded=false). Preserve that envelope's workspace tick,
+            // then re-read SQLite after the sync committed so loaded discussion
+            // and newer detail state are never dropped.
+            if (!applied && rejectedByNewerEnvelope && isCurrent() && detailMissingSyncedState(next)) {
+              const followUp = yield* Effect.result(
+                refreshDetailOnlyEffect(owner, name, number, ref, expectedGeneration, true),
+              );
+              if (Result.isSuccess(followUp) && followUp.success.applied) {
+                applied = true;
+              }
+            }
             // An overlapping read may already carry this synchronized action context.
             return (
               applied ||
               (isCurrent() &&
+                !detailMissingSyncedState(next) &&
                 detail?.merge_request.State === next.merge_request.State &&
                 detail?.reviewed_head_sha === next.reviewed_head_sha &&
                 detail?.platform_head_sha === next.platform_head_sha &&
@@ -2491,7 +2527,9 @@ export function createDetailStore(opts: DetailStoreOptions) {
       yield* invokeMutationCallback(callbacks.onSuccess);
       yield* invokeMutationCallback(callbacks.onSettled);
       if (gen === undefined) return;
-      yield* refreshDetailOnlyEffect(owner, name, number, ref);
+      // An overlapping same-generation SSE refresh may supersede this pre-sync
+      // read; do not abort before syncDetailEffect runs.
+      yield* refreshDetailOnlyEffect(owner, name, number, ref, gen, true);
       if (gen === syncGeneration) {
         yield* syncDetailEffect(owner, name, number, ref);
       }

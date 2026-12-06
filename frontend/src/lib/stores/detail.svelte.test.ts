@@ -879,6 +879,69 @@ describe("createDetailStore", () => {
     },
   );
 
+  it("reconciles loaded discussion when a newer pre-sync read ran while POST /sync was in flight", async () => {
+    const routeRef = { provider: "github", platformHost: "github.com", repoPath: "acme/widget" };
+    const initial: PullDetail = { ...pullDetail("head"), detail_loaded: false, events: [] };
+    const preSyncReadWithWorkspace: PullDetail = {
+      ...pullDetail("head"),
+      detail_loaded: false,
+      workspace: { id: "ws-1", status: "ready" },
+      events: [],
+    };
+    const postedEvent: PullDetail["events"][number] = {
+      ID: 42,
+      MergeRequestID: 7,
+      PlatformID: 4200,
+      PlatformExternalID: "",
+      EventType: "issue_comment",
+      Author: "alice",
+      Summary: "",
+      Body: "posted comment",
+      MetadataJSON: "",
+      CreatedAt: "2026-01-01T00:00:05Z",
+      DedupeKey: "comment:4200",
+      DirectURL: "https://github.com/acme/widget/pull/7#issuecomment-4200",
+      ThreadID: null,
+      Resolvable: false,
+      Resolved: false,
+    };
+    const syncedWithoutWorkspace: PullDetail = {
+      ...pullDetail("head"),
+      detail_loaded: true,
+      detail_fetched_at: "2026-01-01T00:00:05Z",
+      events: [postedEvent],
+    };
+    const postSyncReadWithWorkspace: PullDetail = {
+      ...syncedWithoutWorkspace,
+      workspace: { id: "ws-1", status: "ready" },
+    };
+    const syncPost = deferred<{ data: PullDetail }>();
+    const get = vi
+      .fn()
+      .mockResolvedValueOnce({ data: initial })
+      .mockResolvedValueOnce({ data: preSyncReadWithWorkspace })
+      .mockResolvedValueOnce({ data: postSyncReadWithWorkspace });
+    const post = vi.fn().mockReturnValueOnce(syncPost.promise);
+    const store = createDetailStore({ client: mockClient({ GET: get, POST: post }) });
+
+    await loadDetail(store, "acme", "widget", 7, { ...routeRef, sync: false });
+    expect(store.getDiscussionLoaded()).toBe(false);
+
+    const syncing = syncDetail(store, "acme", "widget", 7, routeRef);
+    await refreshDetail(store, "acme", "widget", 7, routeRef);
+    expect(store.getDetail()?.workspace?.id).toBe("ws-1");
+    expect(store.getDiscussionLoaded()).toBe(false);
+
+    syncPost.resolve({ data: syncedWithoutWorkspace });
+    await expect(syncing).resolves.toBe(true);
+
+    expect(get).toHaveBeenCalledTimes(3);
+    expect(store.getDetailLoaded()).toBe(true);
+    expect(store.getDiscussionLoaded()).toBe(true);
+    expect(store.getDetail()?.events).toEqual([postedEvent]);
+    expect(store.getDetail()?.workspace?.id).toBe("ws-1");
+  });
+
   it("applies a pending initial load when a newer refresh fails for the same selection", async () => {
     const initialLoad = deferred<{ data?: PullDetail; error?: ProblemBody }>();
     const newerRefresh = deferred<{ data?: PullDetail; error?: ProblemBody }>();

@@ -431,9 +431,6 @@ test("Forgejo setup imports and syncs the complete provider identity", async ({ 
 
     await page.goto(`${server.info.base_url}/`);
     await expect(page.getByRole("heading", { name: "Which repositories do you work on?" })).toBeVisible();
-    const hostGroup = page.getByRole("listitem").filter({ hasText: "GitLab, Forgejo, or Gitea" });
-    const expand = hostGroup.getByRole("button", { name: "Connect" });
-    if (await expand.isVisible()) await expand.click();
     const forgejo = page.getByRole("listitem").filter({ has: page.getByText("Forgejo", { exact: true }) });
     await forgejo.getByRole("button", { name: "Choose repositories" }).click();
 

@@ -14,30 +14,29 @@ func TestListThreadShellsKeepsOnlyMappableThreadsMappable(t *testing.T) {
 	f := newFakeT3(t)
 	// Rows carry fields Forge does not read, as T3 Code's shell rows do.
 	f.shell = `{
-	  "schemaVersion": 1, "snapshotSequence": 7, "projects": [], "archivedThreads": [],
+	  "schemaVersion": 1, "snapshotSequence": 7, "archivedThreads": [],
+	  "projects": [{"id": "p1", "title": "demo", "workspaceRoot": "/work/root"}],
 	  "threads": [
 	    {"id": "open", "projectId": "p1", "title": "Open work", "status": "completed",
 	     "branch": "feat/demo", "worktreePath": "/work/demo", "modelSelection": {"model": "m"},
 	     "lineage": {"parentThreadId": null, "relationshipToParent": null, "rootThreadId": "open"},
-	     "settledOverride": null, "settledAt": null, "snoozedUntil": null,
+	     "settledOverride": null, "settledAt": null, "snoozedUntil": null, "delegatedFrom": null,
 	     "archivedAt": null, "deletedAt": null, "updatedAt": "2026-01-02T03:04:05Z"},
-	    {"id": "reopened", "branch": "feat/b", "worktreePath": "/work/b",
-	     "lineage": {"relationshipToParent": null}, "settledOverride": "active",
-	     "snoozedUntil": "2026-01-01T00:00:00Z", "archivedAt": null, "deletedAt": null,
-	     "updatedAt": "2026-01-02T03:04:05Z"},
-	    {"id": "settled", "branch": "feat/c", "worktreePath": "/work/c",
-	     "lineage": {"relationshipToParent": null}, "settledOverride": "settled",
-	     "archivedAt": null, "deletedAt": null, "updatedAt": "2026-01-02T03:04:05Z"},
-	    {"id": "snoozed", "branch": "feat/d", "worktreePath": "/work/d",
-	     "lineage": {"relationshipToParent": null}, "settledOverride": null,
-	     "snoozedUntil": "2026-02-01T00:00:00Z", "archivedAt": null, "deletedAt": null,
-	     "updatedAt": "2026-01-02T03:04:05Z"},
-	    {"id": "subagent", "branch": "feat/e", "worktreePath": "/work/e",
-	     "lineage": {"relationshipToParent": "subagent"}, "settledOverride": null,
-	     "archivedAt": null, "deletedAt": null, "updatedAt": "2026-01-02T03:04:05Z"},
-	    {"id": "project-root", "branch": "main", "worktreePath": null,
-	     "lineage": {"relationshipToParent": null}, "settledOverride": null,
-	     "archivedAt": null, "deletedAt": null, "updatedAt": "2026-01-02T03:04:05Z"}
+	    {"id": "reopened", "worktreePath": "/work/b", "lineage": {"relationshipToParent": null},
+	     "settledOverride": "active", "snoozedUntil": "2026-01-01T00:00:00Z"},
+	    {"id": "fork", "worktreePath": "/work/f", "lineage": {"relationshipToParent": "fork"}},
+	    {"id": "project-root", "projectId": "p1", "worktreePath": null, "lineage": {"relationshipToParent": null}},
+	    {"id": "settled", "worktreePath": "/work/c", "lineage": {"relationshipToParent": null}, "settledOverride": "settled"},
+	    {"id": "snoozed", "worktreePath": "/work/d", "lineage": {"relationshipToParent": null}, "snoozedUntil": "2026-02-01T00:00:00Z"},
+	    {"id": "archived", "worktreePath": "/work/g", "lineage": {"relationshipToParent": null}, "archivedAt": "2026-01-02T03:04:05Z"},
+	    {"id": "subagent", "worktreePath": "/work/e", "lineage": {"relationshipToParent": "subagent"}},
+	    {"id": "side-chat", "worktreePath": "/work/demo", "lineage": {"relationshipToParent": "fork", "sideChat": true}},
+	    {"id": "workflow-step", "worktreePath": "/work/demo", "lineage": {"relationshipToParent": null, "workflowStep": true}},
+	    {"id": "delegated", "worktreePath": "/work/h", "lineage": {"relationshipToParent": null},
+	     "delegatedFrom": {"environmentId": "env-2", "threadId": "t-2"}},
+	    {"id": "departed", "worktreePath": "/work/i", "lineage": {"relationshipToParent": null},
+	     "handoff": {"state": "departed", "handoffId": "h1", "environmentId": "env-2", "label": "laptop", "threadId": "t-3"}},
+	    {"id": "no-project", "projectId": "gone", "worktreePath": null, "lineage": {"relationshipToParent": null}}
 	  ]
 	}`
 	var pid, pairs atomic.Int32
@@ -46,23 +45,21 @@ func TestListThreadShellsKeepsOnlyMappableThreadsMappable(t *testing.T) {
 
 	shells, err := client.ListThreadShells(t.Context())
 	require.NoError(t, err)
-	require.Len(t, shells, 6)
-	open := shells[0]
-	assert.Equal(t, "open", open.ID)
-	require.NotNil(t, open.Branch)
-	require.NotNil(t, open.WorktreePath)
-	assert.Equal(t, "feat/demo", *open.Branch)
-	assert.Equal(t, "/work/demo", *open.WorktreePath)
-
+	dirs := make(map[string]string, len(shells))
 	now := time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC)
 	var mappable []string
 	for i := range shells {
+		dirs[shells[i].ID] = shells[i].Dir
 		if shells[i].Mappable(now) {
 			mappable = append(mappable, shells[i].ID)
 		}
 	}
-	// A thread the user unsettled, whose snooze has run out, maps again.
-	assert.Equal(t, []string{"open", "reopened"}, mappable)
+	// A thread with no worktree runs in its project's root, as T3 Code runs it.
+	assert.Equal(t, "/work/demo", dirs["open"])
+	assert.Equal(t, "/work/root", dirs["project-root"])
+	// A thread the user unsettled, whose snooze has run out, maps again, and a
+	// fork the user made is a thread of its own.
+	assert.Equal(t, []string{"open", "reopened", "fork", "project-root"}, mappable)
 }
 
 // The cases follow isSnoozed in T3 Code's ThreadSettlementService.
@@ -89,6 +86,8 @@ func TestSnoozedMatchesT3CodeWakeRules(t *testing.T) {
 		{"failure after the snooze", ThreadShell{SnoozedUntil: &until, SnoozedAt: &snoozedAt, Status: "failed", LatestRunCompletedAt: &after}, false},
 		{"failure before the snooze", ThreadShell{SnoozedUntil: &until, SnoozedAt: &snoozedAt, Status: "failed", LatestRunCompletedAt: &before}, true},
 		{"failure with no snooze time", ThreadShell{SnoozedUntil: &until, Status: "failed"}, false},
+		{"failure with no finished run", ThreadShell{SnoozedUntil: &until, SnoozedAt: &snoozedAt, Status: "failed"}, true},
+		{"question with no snooze time", ThreadShell{SnoozedUntil: &until, PendingRuntimeRequest: request("user_input", before)}, false},
 	}
 	for _, tc := range cases {
 		assert.Equal(t, tc.snoozed, tc.thread.Snoozed(now), tc.name)

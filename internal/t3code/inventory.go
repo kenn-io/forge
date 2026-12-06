@@ -22,13 +22,21 @@ const shellSnapshotLimit = 64 << 20
 type ThreadShell struct {
 	ID           string  `json:"id"`
 	ProjectID    string  `json:"projectId"`
-	Title        string  `json:"title"`
 	Status       string  `json:"status"`
-	Branch       *string `json:"branch"`
 	WorktreePath *string `json:"worktreePath"`
-	Lineage      struct {
+	// Dir is the folder the thread runs in: its worktree, or its project's
+	// root when it has none, as T3 Code resolves it. ListThreadShells sets it.
+	Dir     string `json:"-"`
+	Lineage struct {
 		RelationshipToParent *string `json:"relationshipToParent"`
+		SideChat             bool    `json:"sideChat,omitempty"`
+		WorkflowStep         bool    `json:"workflowStep,omitempty"`
 	} `json:"lineage"`
+	// DelegatedFrom names the linked environment that delegated the thread.
+	DelegatedFrom *struct{} `json:"delegatedFrom,omitempty"`
+	Handoff       *struct {
+		State string `json:"state"`
+	} `json:"handoff,omitempty"`
 	SettledOverride          *string                `json:"settledOverride"`
 	SnoozedUntil             *time.Time             `json:"snoozedUntil,omitempty"`
 	SnoozedAt                *time.Time             `json:"snoozedAt,omitempty"`
@@ -37,7 +45,6 @@ type ThreadShell struct {
 	PendingGuestMessageCount int                    `json:"pendingGuestMessageCount,omitempty"`
 	ArchivedAt               *time.Time             `json:"archivedAt"`
 	DeletedAt                *time.Time             `json:"deletedAt"`
-	UpdatedAt                time.Time              `json:"updatedAt"`
 }
 
 // RuntimeRequestSummary is a request the thread's agent is waiting on, such as
@@ -73,16 +80,25 @@ func (t *ThreadShell) Snoozed(now time.Time) bool {
 	return !wokeOnError
 }
 
-// Mappable reports whether Forge may map the thread to a workspace: a live,
-// top-level thread that is neither settled nor snoozed and runs in a worktree.
+// Mappable reports whether Forge may map the thread to a workspace: a live
+// thread T3 Code lists on its own, that the user drives here, that is neither
+// settled nor snoozed, and that runs in a known folder.
 func (t *ThreadShell) Mappable(now time.Time) bool {
 	if t.DeletedAt != nil || t.ArchivedAt != nil || t.Settled() || t.Snoozed(now) {
 		return false
 	}
-	if rel := t.Lineage.RelationshipToParent; rel != nil && *rel == "subagent" {
+	// T3 Code lists subagents, side chats, and workflow steps under another
+	// thread (isListedThreadLineage), and another agent drives a delegated
+	// thread (isDelegatedAppThread).
+	if rel := t.Lineage.RelationshipToParent; (rel != nil && *rel == "subagent") ||
+		t.Lineage.SideChat || t.Lineage.WorkflowStep || t.DelegatedFrom != nil {
 		return false
 	}
-	return t.WorktreePath != nil && strings.TrimSpace(*t.WorktreePath) != ""
+	// A thread handed off to another machine no longer runs here.
+	if t.Handoff != nil && (t.Handoff.State == "departing" || t.Handoff.State == "departed") {
+		return false
+	}
+	return strings.TrimSpace(t.Dir) != ""
 }
 
 // ListThreadShells returns the active (non-archived) thread shells on the
@@ -123,10 +139,26 @@ func (c *Client) ListThreadShells(ctx context.Context) ([]ThreadShell, error) {
 		return nil, fmt.Errorf("T3 Code shell snapshot exceeds %d bytes", shellSnapshotLimit)
 	}
 	var snapshot struct {
-		Threads []ThreadShell `json:"threads"`
+		Threads  []ThreadShell `json:"threads"`
+		Projects []struct {
+			ID            string `json:"id"`
+			WorkspaceRoot string `json:"workspaceRoot"`
+		} `json:"projects"`
 	}
 	if err := json.Unmarshal(body, &snapshot); err != nil {
 		return nil, fmt.Errorf("decode T3 Code shell snapshot: %w", err)
+	}
+	roots := make(map[string]string, len(snapshot.Projects))
+	for _, project := range snapshot.Projects {
+		roots[project.ID] = project.WorkspaceRoot
+	}
+	for i := range snapshot.Threads {
+		thread := &snapshot.Threads[i]
+		if thread.WorktreePath != nil && strings.TrimSpace(*thread.WorktreePath) != "" {
+			thread.Dir = *thread.WorktreePath
+		} else {
+			thread.Dir = roots[thread.ProjectID]
+		}
 	}
 	return snapshot.Threads, nil
 }

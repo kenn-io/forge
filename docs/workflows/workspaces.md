@@ -172,7 +172,9 @@ follow an agent keep following it.
 - A T3 Code thread does not need hooks or a running agent. Every 30 seconds
   Forge reads T3 Code's threads on the same host and gives a thread a
   workspace when its worktree holds the head of exactly one open pull request,
-  or joins it to the workspace already on that worktree. The workspace shows
+  or joins it to the workspace already on that worktree. Side chats, workflow
+  steps, threads delegated from another machine, and threads handed off to
+  another machine stay with their own thread or machine. The workspace shows
   T3 Code's own chat for the thread, as if you had started it from Forge.
   Forge skips settled, archived, and snoozed threads (a thread T3 Code wakes
   early from a snooze counts as active), threads on a branch with no open pull
@@ -203,7 +205,9 @@ follow an agent keep following it.
   checkout whose only remote is a fork gets no workspace.
 
 Tool approvals stay in the agent's terminal while it runs. Deleting the workspace
-keeps the worktree and branch and leaves the agent running.
+keeps the worktree and branch and leaves the agent running, except for a
+T3 Code thread whose workspace shows T3 Code's own chat, which Forge stops and
+settles.
 
 ## Attach outside the browser
 

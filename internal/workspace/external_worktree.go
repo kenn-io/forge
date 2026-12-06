@@ -111,19 +111,27 @@ func (m *PRMonitor) externalWorktreePR(ctx context.Context, ws *Workspace, branc
 	return found, nil
 }
 
-// IsLinkedWorktree reports whether dir is in a linked worktree (one made by
-// `git worktree add`) rather than a repository's main checkout, which moves
-// between branches as its owner works.
-func IsLinkedWorktree(ctx context.Context, dir string) (bool, error) {
-	out, err := gitOutput(ctx, dir, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
+// LinkedWorktreeRoot returns the resolved root of the linked worktree (one
+// made by `git worktree add`) that holds dir. It returns empty when dir is in
+// no checkout, or in a repository's main checkout, which moves between
+// branches as its owner works.
+func LinkedWorktreeRoot(ctx context.Context, dir string) (string, error) {
+	root, err := externalWorktreeRoot(ctx, dir)
+	if err != nil || root == "" {
+		return "", err
+	}
+	out, err := gitOutput(ctx, root, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
 	if err != nil {
-		return false, fmt.Errorf("read git dirs: %w", err)
+		return "", fmt.Errorf("read git dirs: %w", err)
 	}
 	gitDir, commonDir, ok := strings.Cut(strings.TrimSpace(out), "\n")
 	if !ok {
-		return false, fmt.Errorf("read git dirs: unexpected output %q", out)
+		return "", fmt.Errorf("read git dirs: unexpected output %q", out)
 	}
-	return filepath.Clean(strings.TrimSpace(gitDir)) != filepath.Clean(strings.TrimSpace(commonDir)), nil
+	if filepath.Clean(strings.TrimSpace(gitDir)) == filepath.Clean(strings.TrimSpace(commonDir)) {
+		return "", nil
+	}
+	return root, nil
 }
 
 // externalWorktreeRoot returns the resolved root of the checkout holding cwd, or

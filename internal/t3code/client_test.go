@@ -163,6 +163,11 @@ func (f *fakeT3) serve(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
+		// Without these, T3 Code also sends every older settled thread.
+		if q := r.URL.Query(); q.Get("omitOlderSettled") != "1" || q.Get("omitIdleSubagents") != "1" {
+			http.Error(w, "full snapshot", http.StatusBadRequest)
+			return
+		}
 		_, _ = w.Write([]byte(f.shell))
 	case "/ws":
 		if !authed {

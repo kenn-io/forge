@@ -45,9 +45,12 @@ type t3InventoryFixture struct {
 	head       string
 	transcript string
 
-	mu      sync.Mutex
-	threads []map[string]any
-	clock   time.Time
+	mu       sync.Mutex
+	threads  []map[string]any
+	projects []map[string]any
+	clock    time.Time
+	// settled is what the fake t3 CLI answers for the thread's settled state.
+	settled string
 }
 
 func newT3InventoryFixture(t *testing.T) *t3InventoryFixture {
@@ -82,7 +85,9 @@ func newT3InventoryFixture(t *testing.T) *t3InventoryFixture {
 	home := t.TempDir()
 	versionDir := filepath.Join(home, "runtime", "versions", "0.1.13")
 	require.NoError(t, os.MkdirAll(versionDir, 0o755))
-	cli, err := os.ReadFile(filepath.Join(writeFakeT3CLI(t, filepath.Join(t.TempDir(), "settled"), filepath.Join(t.TempDir(), "sends")), "t3"))
+	f.settled = filepath.Join(t.TempDir(), "settled")
+	require.NoError(t, os.WriteFile(f.settled, []byte("false"), 0o600))
+	cli, err := os.ReadFile(filepath.Join(writeFakeT3CLI(t, f.settled, filepath.Join(t.TempDir(), "sends")), "t3"))
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(versionDir, "t3"), cli, 0o755))
 	client := t3code.NewClient(
@@ -155,7 +160,7 @@ func (f *t3InventoryFixture) serveT3(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.mu.Lock()
-		body, err := json.Marshal(map[string]any{"threads": f.threads, "archivedThreads": []any{}, "projects": []any{}})
+		body, err := json.Marshal(map[string]any{"threads": f.threads, "archivedThreads": []any{}, "projects": f.projects})
 		f.mu.Unlock()
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -307,22 +312,89 @@ func TestSnoozedT3CodeThreadThatT3CodeWokeGetsAWorkspace(t *testing.T) {
 }
 
 // A thread in a worktree Forge made joins that worktree's workspace, which
-// already belongs to its pull request or task.
+// already belongs to its pull request or task, even from a folder inside the
+// worktree. A workspace that failed or is being deleted takes no thread.
 func TestT3CodeThreadJoinsTheWorkspaceOnItsWorktree(t *testing.T) {
+	for status, joins := range map[string]bool{"ready": true, "deletion_failed": false, "error": false} {
+		t.Run(status, func(t *testing.T) {
+			f := newT3InventoryFixture(t)
+			require.NoError(t, f.database.InsertWorkspace(t.Context(), &db.Workspace{
+				ID: "ws-forge", Platform: "github", PlatformHost: "github.com", RepoOwner: "acme", RepoName: "widget",
+				ItemType: db.WorkspaceItemTypePullRequest, ItemKey: "pr:7", ItemNumber: 7,
+				GitHeadRef: "feature/login", WorkspaceBranch: "feature/login", WorktreePath: f.worktree, Status: status,
+			}))
+			frontend := filepath.Join(f.worktree, "frontend")
+			require.NoError(t, os.MkdirAll(frontend, 0o755))
+			f.setThread(frontend, nil)
+			f.pass(t)
+
+			rows, err := f.database.ListWorkspaceRuntimeSessions(t.Context(), "ws-forge")
+			require.NoError(t, err)
+			if !joins {
+				assert.Empty(t, rows)
+				return
+			}
+			require.Len(t, rows, 1)
+			assert.Equal(t, inventoryThreadID, rows[0].T3CodeThreadID)
+		})
+	}
+}
+
+// T3 Code runs a thread with no worktree in its project's root, and Forge can
+// file a project under a linked worktree, so such a thread maps too.
+func TestT3CodeThreadInAProjectRootWorktreeGetsAWorkspace(t *testing.T) {
 	f := newT3InventoryFixture(t)
+	f.openPull(t, "feature/login", f.head)
+	f.projects = []map[string]any{{"id": "proj-test", "title": "widget", "workspaceRoot": f.worktree}}
+	f.setThread(f.worktree, map[string]any{"worktreePath": nil})
+	f.pass(t)
+	assert.Len(t, f.sessions(t), 1)
+}
+
+// A thread a hook already gave a mirrored chat keeps that chat alone.
+func TestT3CodeThreadWithAMirroredChatGetsNoSecondChat(t *testing.T) {
+	f := newT3InventoryFixture(t)
+	f.openPull(t, "feature/login", f.head)
 	require.NoError(t, f.database.InsertWorkspace(t.Context(), &db.Workspace{
-		ID: "ws-forge", Platform: "github", PlatformHost: "github.com", RepoOwner: "acme", RepoName: "widget",
-		ItemType: db.WorkspaceItemTypePullRequest, ItemKey: "pr:7", ItemNumber: 7,
-		GitHeadRef: "feature/login", WorkspaceBranch: "feature/login", WorktreePath: f.worktree, Status: "ready",
+		ID: "ws-mirrored", Platform: "github", PlatformHost: "github.com", RepoOwner: "acme", RepoName: "widget",
+		ItemType: db.WorkspaceItemTypePullRequest, ItemKey: "pr:42", ItemNumber: 42, GitHeadRef: "feature/login",
+		WorkspaceBranch: "feature/login", WorktreePath: f.worktree, Status: "ready", ExternalWorktree: true,
 	}))
+	require.NoError(t, f.database.RecordExternalAgentSession(t.Context(), db.ExternalAgentSession{
+		Agent: "claude", SessionID: "session-1", CWD: f.worktree, T3CodeThreadID: inventoryThreadID, Prompted: true,
+	}))
+	require.NoError(t, f.database.AdoptExternalAgentSession(t.Context(), "claude", "session-1", "ws-mirrored", "mirror-key"))
 	f.setThread(f.worktree, nil)
 	f.pass(t)
 
+	rows, err := f.database.ListWorkspaceRuntimeSessions(t.Context(), "ws-mirrored")
+	require.NoError(t, err)
+	assert.Empty(t, rows)
+}
+
+// Deleting the workspace stops the thread and unlinks it, so a later pass
+// never gives it a workspace again.
+func TestDeletedT3CodeThreadWorkspaceStaysDeleted(t *testing.T) {
+	f := newT3InventoryFixture(t)
+	f.openPull(t, "feature/login", f.head)
+	f.setThread(f.worktree, nil)
+	f.pass(t)
 	sessions := f.sessions(t)
 	require.Len(t, sessions, 1)
-	rows := sessions["ws-forge"]
-	require.Len(t, rows, 1)
-	assert.Equal(t, inventoryThreadID, rows[0].T3CodeThreadID)
+
+	// The thread is already settled, so stopping it asks T3 Code nothing more.
+	require.NoError(t, os.WriteFile(f.settled, []byte("true"), 0o600))
+	for id := range sessions {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/api/v1/workspaces/"+id, nil)
+		recorder := httptest.NewRecorder()
+		f.mux.ServeHTTP(recorder, req)
+		require.Equal(t, http.StatusNoContent, recorder.Code, recorder.Body.String())
+	}
+	f.pass(t)
+
+	workspaces, err := f.database.ListWorkspaces(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, workspaces)
 }
 
 // A hook from the thread's agent reached Forge before the thread was mapped.
@@ -352,5 +424,8 @@ func TestT3CodeThreadWithAnEarlierHookGetsOneSession(t *testing.T) {
 	for _, rows := range sessions {
 		require.Len(t, rows, 1)
 		assert.Equal(t, string(localruntime.LaunchTargetT3Code), rows[0].Kind)
+		// The hook from before the mapping shows on the new session.
+		_, reported := f.handler.agentActivity.ReportUpdatedAt("claude", "session-1", rows[0].SessionKey)
+		assert.True(t, reported, "the earlier hook's activity moved to the T3 Code session")
 	}
 }

@@ -85,15 +85,15 @@ func (s *Handler) adoptT3CodeThread(ctx context.Context, thread *t3code.ThreadSh
 	if skip, err := s.t3CodeThreadHasHome(ctx, thread.ID); err != nil || skip {
 		return err
 	}
-	worktree := *thread.WorktreePath
-	linked, err := workspace.IsLinkedWorktree(ctx, worktree)
-	if err != nil || !linked {
-		// A thread in a repository's main checkout follows whatever branch
-		// that checkout moves to, so it has no stable workspace.
-		return nil
+	// A thread in a repository's main checkout follows whatever branch that
+	// checkout moves to, so it has no stable workspace. A thread may run in a
+	// folder inside its worktree, so the worktree's root names the workspace.
+	worktree, err := workspace.LinkedWorktreeRoot(ctx, thread.Dir)
+	if err != nil || worktree == "" {
+		return err
 	}
 	ws, created, err := s.t3CodeThreadWorkspace(ctx, worktree)
-	if err != nil || ws == nil {
+	if err != nil || ws == nil || !workspaceTakesT3CodeThreads(ws) {
 		return err
 	}
 	if created {
@@ -104,7 +104,18 @@ func (s *Handler) adoptT3CodeThread(ctx context.Context, thread *t3code.ThreadSh
 			s.runWorkspaceSetup(ws)
 		}()
 	}
-	return s.recordAdoptedT3CodeThread(ctx, ws.ID, thread.ID, target)
+	return s.recordAdoptedT3CodeThread(ctx, ws, thread.ID, target)
+}
+
+// workspaceTakesT3CodeThreads reports whether a thread may join the workspace.
+// One that failed setup or is being deleted would stop the thread when the
+// user retries the deletion.
+func workspaceTakesT3CodeThreads(ws *workspace.Workspace) bool {
+	switch ws.Status {
+	case "error", "deleting", "deletion_failed":
+		return false
+	}
+	return true
 }
 
 // t3CodeThreadHasHome reports whether Forge already follows the thread, or was
@@ -159,8 +170,9 @@ func (s *Handler) t3CodeThreadWorkspace(ctx context.Context, worktree string) (*
 // session, as if Forge had launched it, so the workspace shows its chat and
 // stopping or deleting the workspace stops it.
 func (s *Handler) recordAdoptedT3CodeThread(
-	ctx context.Context, workspaceID, threadID string, target localruntime.LaunchTarget,
+	ctx context.Context, ws *workspace.Workspace, threadID string, target localruntime.LaunchTarget,
 ) error {
+	workspaceID := ws.ID
 	if err := s.runtime.BeginLaunch(workspaceID); err != nil {
 		// The workspace is being stopped or deleted.
 		return nil
@@ -176,10 +188,6 @@ func (s *Handler) recordAdoptedT3CodeThread(
 	}
 	unlock := s.workspaceRuntimeLocks.Lock(workspaceID)
 	defer unlock()
-	// The pass and a hook can race, so check again under the workspace lock.
-	if owned, err := s.db.GetWorkspaceRuntimeSessionByT3CodeThread(ctx, threadID); err != nil || owned != nil {
-		return err
-	}
 	label := target.Label
 	if label == "" {
 		label = target.Key
@@ -197,7 +205,36 @@ func (s *Handler) recordAdoptedT3CodeThread(
 	}, "session"); err != nil {
 		return err
 	}
+	s.replayEarlyT3CodeHooks(ctx, ws, threadID, key)
 	s.invalidateWorkspaceEnrichment(workspaceID)
 	s.broadcastWorkspaceStatus(workspaceID)
 	return nil
+}
+
+// replayEarlyT3CodeHooks gives the new session the latest hook each of the
+// thread's agents reported before Forge mapped the thread, as hook adoption
+// does, so the workspace shows an agent mid-turn or waiting on an approval
+// without waiting for its next hook.
+func (s *Handler) replayEarlyT3CodeHooks(ctx context.Context, ws *workspace.Workspace, threadID, sessionKey string) {
+	sessions, err := s.db.ListExternalAgentSessionsByT3CodeThread(ctx, threadID)
+	if err != nil {
+		slog.Warn("list early hooks of T3 Code thread", "thread_id", threadID, "err", err)
+		return
+	}
+	for _, session := range sessions {
+		id := externalSessionID{session.Agent, session.SessionID}
+		hook, ok := s.externalSessions.lastHook(id)
+		s.externalSessions.forget(id)
+		if !ok {
+			continue
+		}
+		hook.CWD = ws.WorktreePath
+		s.recordAgentConversation(ctx, session.Agent, hook, sessionKey)
+		if s.agentActivity == nil {
+			continue
+		}
+		if err := s.agentActivity.HandleEvent(ctx, session.Agent, &hook, sessionKey); err != nil {
+			slog.Warn("record early T3 Code agent activity", "session_key", sessionKey, "err", err)
+		}
+	}
 }

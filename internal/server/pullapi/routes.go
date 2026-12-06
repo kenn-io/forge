@@ -694,6 +694,7 @@ func (s *Handler) buildPullDetailResponse(
 		Warnings:             s.diffWarnings(mr),
 		DetailLoaded:         mr.DetailFetchedAt != nil,
 		DeferredMergePending: s.DeferredMergeInFlight(*repo, mr.Number) || providerAutoMergePending(mr),
+		AutoMergeEnabled:     providerAutoMergePending(mr),
 	}
 	if mr.DetailFetchedAt != nil {
 		resp.DetailFetchedAt = formatUTCRFC3339(*mr.DetailFetchedAt)

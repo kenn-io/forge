@@ -73533,6 +73533,7 @@ type MergeRequest struct {
 type MergeRequestDetailResponse struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema               *string                                `json:"$schema,omitempty"`
+	AutoMergeEnabled     *bool                                  `json:"auto_merge_enabled,omitempty"`
 	Checks               []CICheck                              `json:"checks,omitempty"`
 	DeferredMergePending bool                                   `json:"deferred_merge_pending"`
 	DetailFetchedAt      *string                                `json:"detail_fetched_at,omitempty"`

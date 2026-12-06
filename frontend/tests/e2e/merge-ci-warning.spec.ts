@@ -70,3 +70,33 @@ test("the queued merge button cancels auto-merge while branch rules block mergin
   await expect(button).toHaveText("Merging after CI");
   expect(cancellations).toEqual(["DELETE", "POST"]);
 });
+
+test("provider auto-merge shows Auto-merge enabled instead of Merging after CI once CI has passed", async ({
+  page,
+}) => {
+  await mockApi(page);
+  const api = createMockApiHandler();
+  let autoMerge = true;
+  await page.route("**/api/v1/pulls/github/acme/widgets/42", async (route) => {
+    const response = api.handle({ method: "GET", url: new URL(route.request().url()), bodyText: "" });
+    const detail = (await response.json()) as PullDetail;
+    detail.deferred_merge_pending = autoMerge;
+    detail.auto_merge_enabled = autoMerge;
+    detail.merge_request.CIStatus = "success";
+    detail.merge_request.CIChecksJSON = JSON.stringify([
+      { name: "build", status: "completed", conclusion: "success", url: "", app: "GitHub Actions" },
+    ]);
+    await route.fulfill({ json: detail });
+  });
+  await page.route("**/api/v1/pulls/github/acme/widgets/42/merge/deferred", async (route) => {
+    autoMerge = false;
+    await route.fulfill({ json: { status: "cancelled" } });
+  });
+
+  await page.goto("/pulls/github/acme/widgets/42");
+  const button = page.locator(".btn--merge").first();
+  await expect(button).toHaveText("Auto-merge enabled");
+  await expect(page.getByText(/Auto-merge is enabled on GitHub; CI has passed/)).toBeVisible();
+  await button.click();
+  await expect(button).toHaveText("Merge");
+});

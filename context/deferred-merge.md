@@ -139,8 +139,9 @@ Immediate merge, not a queue target
 - Auto-merge waits on every requirement GitHub enforces, reviews included, and survives new pushes
   by writers; the worker's target-unchanged and CI-only rules do not apply to it.
 - Sync stores the provider's auto-merge state as `auto_merge_enabled`; an open pull request with it
-  set reports `deferred_merge_pending`. Forge sets it on acceptance so the next detail read shows it
-  before sync confirms.
+  set reports both `deferred_merge_pending` and `auto_merge_enabled` on detail responses so the UI
+  shows "Auto-merge enabled" with a status notice once CI is no longer pending instead of "Merging
+  after CI". Forge sets it on acceptance so the next detail read shows it before sync confirms.
 - A workspace deletion requested with it is the user's durable choice, kept like a merge-queue
   enqueue's: it stands until sync records the pull request merged (the workspace is deleted) or
   closed (the write that stores the close drops it, so a reopen cannot revive it), or a later merge
@@ -164,6 +165,9 @@ State machine (`internal/server/pullapi/deferred_merge.go::deferredMergeNextStep
 - **WaitingForCI**
   - CI fails: Failed("a current CI check failed").
   - CI passes: go to Recheck.
+  - Captured pending checks that vanish while aggregate CI passed and no current check is pending
+    fail closed after 5 consecutive polls (`deferredMergeMaxMissingCheckPolls`) rather than waiting
+    24 hours; an empty `App` at queue time matches a unique refreshed check by `Name`.
 - **Recheck.** Keep the target-unchanged, closed, merged-elsewhere, and superseded checks.
   Then read `rules` as the merge credential.
   - `queue`: enqueue.
@@ -171,8 +175,8 @@ State machine (`internal/server/pullapi/deferred_merge.go::deferredMergeNextStep
   - Blocked (either kind) with `consent`: Merge. This is the only path that merges over the rules.
   - Blocked (either kind) without `consent`: Failed("merge needs a bypass of branch protection or
     repository rules; it was not performed"). Do not keep waiting.
-  - `unknown`: retry on the next tick within the existing wait budget. When the budget runs out,
-    fail with a message saying Forge could not confirm the merge state.
+  - `unknown`: retry on the next tick up to 10 consecutive polls (`deferredMergeMaxRulesRetries`) or
+    the existing wait budget, then fail with a message saying Forge could not confirm the merge state.
 - **Merge:** succeeds as Merged, or reports the provider's refusal as Failed.
 
 - Recheck reads `rules` fresh as the merge credential and never trusts the sync credential's read

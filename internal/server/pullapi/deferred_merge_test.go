@@ -181,6 +181,95 @@ func TestDeferredMergeCheckStateRequiresCapturedChecksToPass(t *testing.T) {
 	}
 }
 
+func TestDeferredMergeCheckStateDetailEmptyAppFallbackAndMissingCapturedFlag(t *testing.T) {
+	require := require.New(t)
+
+	// GraphQL check runs can omit checkSuite.app while REST populates it;
+	// an empty App at queue time matches a unique refreshed check by Name.
+	state, missingOnly, err := deferredMergeCheckStateDetail(
+		"success",
+		[]deferredMergeCheckKey{{App: "", Name: "unit"}},
+		mustDeferredMergeChecksJSON(t, []db.CICheck{
+			{App: "GitHub Actions", Name: "unit", Status: "completed", Conclusion: "success"},
+		}),
+	)
+	require.NoError(err)
+	require.Equal("passed", state)
+	require.False(missingOnly)
+
+	// When two checks share the name, an empty App does not guess between them.
+	state, missingOnly, err = deferredMergeCheckStateDetail(
+		"success",
+		[]deferredMergeCheckKey{{App: "", Name: "unit"}},
+		mustDeferredMergeChecksJSON(t, []db.CICheck{
+			{App: "GitHub Actions", Name: "unit", Status: "completed", Conclusion: "success"},
+			{App: "Buildkite", Name: "unit", Status: "completed", Conclusion: "success"},
+		}),
+	)
+	require.NoError(err)
+	require.Equal("pending", state)
+	require.True(missingOnly)
+
+	// One refreshed check cannot satisfy two captured checks: when the
+	// captured name also has an app-identified check, the empty-App capture
+	// does not fall back to the refreshed check that the other one matches.
+	state, missingOnly, err = deferredMergeCheckStateDetail(
+		"success",
+		[]deferredMergeCheckKey{
+			{App: "", Name: "unit"},
+			{App: "GitHub Actions", Name: "unit"},
+		},
+		mustDeferredMergeChecksJSON(t, []db.CICheck{
+			{App: "GitHub Actions", Name: "unit", Status: "completed", Conclusion: "success"},
+		}),
+	)
+	require.NoError(err)
+	require.Equal("pending", state)
+	require.True(missingOnly)
+
+	// A refreshed check missing App must never satisfy checks captured with a
+	// non-empty App (otherwise one empty-App pass could satisfy same-named
+	// checks from different apps).
+	state, missingOnly, err = deferredMergeCheckStateDetail(
+		"success",
+		[]deferredMergeCheckKey{
+			{App: "GitHub Actions", Name: "unit"},
+			{App: "Buildkite", Name: "unit"},
+		},
+		mustDeferredMergeChecksJSON(t, []db.CICheck{
+			{App: "", Name: "unit", Status: "completed", Conclusion: "success"},
+		}),
+	)
+	require.NoError(err)
+	require.Equal("pending", state)
+	require.True(missingOnly)
+
+	// A captured check that vanished while aggregate CI is passed and no
+	// current check is pending reports missingCapturedOnly=true.
+	state, missingOnly, err = deferredMergeCheckStateDetail(
+		"success",
+		[]deferredMergeCheckKey{{App: "GitHub Actions", Name: "replaced-matrix"}},
+		mustDeferredMergeChecksJSON(t, []db.CICheck{
+			{App: "GitHub Actions", Name: "unit", Status: "completed", Conclusion: "success"},
+		}),
+	)
+	require.NoError(err)
+	require.Equal("pending", state)
+	require.True(missingOnly)
+
+	// While another check is still actively running, missingCapturedOnly stays false.
+	state, missingOnly, err = deferredMergeCheckStateDetail(
+		"pending",
+		[]deferredMergeCheckKey{{App: "GitHub Actions", Name: "replaced-matrix"}},
+		mustDeferredMergeChecksJSON(t, []db.CICheck{
+			{App: "GitHub Actions", Name: "unit", Status: "in_progress"},
+		}),
+	)
+	require.NoError(err)
+	require.Equal("pending", state)
+	require.False(missingOnly)
+}
+
 func TestClearDeferredMergeInFlightKeepsNewerHandle(t *testing.T) {
 	require := require.New(t)
 	handler := New(Deps{})

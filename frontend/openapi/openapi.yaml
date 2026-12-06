@@ -6367,6 +6367,8 @@ components:
           format: uri
           readOnly: true
           type: string
+        auto_merge_enabled:
+          type: boolean
         checks:
           items:
             $ref: "#/components/schemas/CICheck"

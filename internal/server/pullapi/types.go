@@ -150,10 +150,14 @@ type MergeRequestDetailResponse struct {
 	// worker in this server process, or the provider's own auto-merge, is
 	// waiting on this pull request, so the UI can show the queued state
 	// instead of a merge action.
-	DeferredMergePending bool                       `json:"deferred_merge_pending"`
-	DetailFetchedAt      string                     `json:"detail_fetched_at,omitempty"`
-	Workspace            *workspaceapi.WorkspaceRef `json:"workspace,omitempty"`
-	Stack                *stackContextResponse      `json:"stack,omitempty"`
+	DeferredMergePending bool `json:"deferred_merge_pending"`
+	// AutoMergeEnabled reports that the provider's own auto-merge (such as
+	// GitHub auto-merge) is enabled on this open pull request, as distinct from
+	// Forge's in-process CI-wait worker.
+	AutoMergeEnabled bool                       `json:"auto_merge_enabled,omitempty"`
+	DetailFetchedAt  string                     `json:"detail_fetched_at,omitempty"`
+	Workspace        *workspaceapi.WorkspaceRef `json:"workspace,omitempty"`
+	Stack            *stackContextResponse      `json:"stack,omitempty"`
 	// MergeQueue is present only while the open pull request is queued in
 	// its provider merge queue.
 	MergeQueue *MergeQueueEntryResponse `json:"merge_queue,omitempty"`

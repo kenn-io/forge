@@ -37,6 +37,7 @@ type freshnessGraphQLServer struct {
 	mu                  sync.Mutex
 	commentEdit         string
 	mergeState          string
+	autoMergeEnabledAt  string
 	headSHA             string
 	baseSHA             string
 	ciState             string
@@ -189,6 +190,13 @@ func (s *freshnessGraphQLServer) handler(t *testing.T) http.Handler {
 			if strings.Contains(req.Query, "baseRefOid") {
 				pr["baseRefOid"] = s.baseSHA
 			}
+			if strings.Contains(req.Query, "autoMergeRequest") {
+				if s.autoMergeEnabledAt != "" {
+					pr["autoMergeRequest"] = map[string]any{"enabledAt": s.autoMergeEnabledAt}
+				} else {
+					pr["autoMergeRequest"] = nil
+				}
+			}
 			if s.ciState != "" {
 				pr["commits"] = map[string]any{"nodes": []any{map[string]any{"commit": map[string]any{
 					"statusCheckRollup": map[string]any{"state": s.ciState},
@@ -284,6 +292,16 @@ func TestWatchedPassSkipsPullRequestsWhoseProbeMatchesTheLastFullRead(t *testing
 	syncer.syncWatchedMRs(ctx)
 	assert.Equal(int64(2), fullReads.Load())
 
+	// An external auto-merge toggle changes the fingerprint and forces a full read.
+	gql.set(func(s *freshnessGraphQLServer) { s.autoMergeEnabledAt = "2024-06-01T12:45:00Z" })
+	now = now.Add(time.Minute)
+	syncer.syncWatchedMRs(ctx)
+	assert.Equal(int64(3), fullReads.Load(), "enabling auto-merge must change the freshness fingerprint")
+	gql.set(func(s *freshnessGraphQLServer) { s.autoMergeEnabledAt = "" })
+	now = now.Add(time.Minute)
+	syncer.syncWatchedMRs(ctx)
+	assert.Equal(int64(4), fullReads.Load(), "disabling auto-merge must change the freshness fingerprint")
+
 	// Mergeability GitHub is still computing never vouches, even when the
 	// probe answers the same on consecutive passes.
 	gql.mu.Lock()
@@ -291,10 +309,10 @@ func TestWatchedPassSkipsPullRequestsWhoseProbeMatchesTheLastFullRead(t *testing
 	gql.mu.Unlock()
 	now = now.Add(time.Minute)
 	syncer.syncWatchedMRs(ctx)
-	assert.Equal(int64(3), fullReads.Load())
+	assert.Equal(int64(5), fullReads.Load())
 	now = now.Add(time.Minute)
 	syncer.syncWatchedMRs(ctx)
-	assert.Equal(int64(4), fullReads.Load(), "an unchanged UNKNOWN probe still reads in full")
+	assert.Equal(int64(6), fullReads.Load(), "an unchanged UNKNOWN probe still reads in full")
 
 	// A matching probe cannot stand in for a full read forever.
 	gql.mu.Lock()
@@ -302,10 +320,10 @@ func TestWatchedPassSkipsPullRequestsWhoseProbeMatchesTheLastFullRead(t *testing
 	gql.mu.Unlock()
 	now = now.Add(time.Minute)
 	syncer.syncWatchedMRs(ctx) // records a new baseline
-	assert.Equal(int64(5), fullReads.Load())
+	assert.Equal(int64(7), fullReads.Load())
 	now = now.Add(prFreshnessFullReadInterval)
 	syncer.syncWatchedMRs(ctx)
-	assert.Equal(int64(6), fullReads.Load())
+	assert.Equal(int64(8), fullReads.Load())
 }
 
 func TestFreshnessProbeKeepsManualScopeDuringWait(t *testing.T) {

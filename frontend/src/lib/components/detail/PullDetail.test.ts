@@ -3644,6 +3644,86 @@ describe("PullDetail approvals", () => {
       expect(detailStore.cancelDeferredMerge).toHaveBeenCalledTimes(1);
     });
 
+    it("labels provider auto-merge as Auto-merge enabled with a status notice once CI has passed", async () => {
+      const detail = pullDetail();
+      detail.repo.capabilities.merge_mutation = true;
+      detail.deferred_merge_pending = true;
+      detail.auto_merge_enabled = true;
+      detail.merge_request.CIStatus = "success";
+      detail.merge_request.CIChecksJSON = JSON.stringify([
+        {
+          name: "build",
+          status: "completed",
+          conclusion: "success",
+          url: "https://example.com/build",
+          app: "GitHub Actions",
+        },
+      ]);
+      detail.merge_request.URL = "https://github.com/acme/widgets/pull/1";
+
+      const { detailStore } = renderPullDetail(detail, squashOnly);
+
+      const button = await screen.findByRole<HTMLButtonElement>("button", { name: "Auto-merge enabled" });
+      expect(button.disabled).toBe(false);
+      expect(button.title).toBe("Cancel auto-merge");
+      expect(screen.queryByRole("button", { name: "Merging after CI" })).toBeNull();
+      const notice = await screen.findByText(/Auto-merge is enabled on GitHub; CI has passed/);
+      const link = within(notice).getByRole<HTMLAnchorElement>("link", { name: "View on GitHub" });
+      expect(link.href).toBe("https://github.com/acme/widgets/pull/1");
+
+      await fireEvent.click(button);
+      expect(detailStore.cancelDeferredMerge).toHaveBeenCalledTimes(1);
+    });
+
+    it("uses neutral auto-merge wording when no CI status or checks are reported", async () => {
+      const detail = pullDetail();
+      detail.repo.capabilities.merge_mutation = true;
+      detail.deferred_merge_pending = true;
+      detail.auto_merge_enabled = true;
+      detail.merge_request.CIStatus = "";
+      detail.merge_request.CIChecksJSON = "";
+      detail.merge_request.URL = "https://github.com/acme/widgets/pull/1";
+
+      const { detailStore } = renderPullDetail(detail, squashOnly);
+
+      const button = await screen.findByRole<HTMLButtonElement>("button", { name: "Auto-merge enabled" });
+      expect(button.disabled).toBe(false);
+      const notice = await screen.findByText(/Auto-merge is enabled on GitHub and waiting on its merge requirements/);
+      expect(notice.textContent).not.toContain("CI has passed");
+      const link = within(notice).getByRole<HTMLAnchorElement>("link", { name: "View on GitHub" });
+      expect(link.href).toBe("https://github.com/acme/widgets/pull/1");
+
+      await fireEvent.click(button);
+      expect(detailStore.cancelDeferredMerge).toHaveBeenCalledTimes(1);
+    });
+
+    it("names blocking rules when provider auto-merge waits after CI passed and rules block the merge", async () => {
+      const detail = blockedDetail();
+      detail.deferred_merge_pending = true;
+      detail.auto_merge_enabled = true;
+      detail.merge_request.CIStatus = "success";
+      detail.merge_request.CIChecksJSON = JSON.stringify([
+        {
+          name: "build",
+          status: "completed",
+          conclusion: "success",
+          url: "https://example.com/build",
+          app: "GitHub Actions",
+        },
+      ]);
+      detail.merge_request.URL = "https://github.com/acme/widgets/pull/1";
+
+      renderPullDetail(detail, squashOnly);
+
+      const button = await screen.findByRole<HTMLButtonElement>("button", { name: "Auto-merge enabled" });
+      expect(button.disabled).toBe(false);
+      const notice = await screen.findByText(
+        /Auto-merge is enabled, but branch protection or repository rules block merging/,
+      );
+      const link = within(notice).getByRole<HTMLAnchorElement>("link", { name: "GitHub's merge box names the rule" });
+      expect(link.href).toBe("https://github.com/acme/widgets/pull/1");
+    });
+
     it("merges without a bypass when the merge credential sees the rules clear", async () => {
       // Split auth: the sync App sees the pull request blocked, the user who
       // merges does not.

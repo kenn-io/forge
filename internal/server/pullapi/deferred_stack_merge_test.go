@@ -58,8 +58,13 @@ func (p *stagedCIProvider) ListCIChecks(
 			}
 		}
 	}
-	if sha == "bottom-head" && p.later != nil && p.bottomReads.Add(1) > 1 {
-		return slices.Clone(p.later), nil
+	if sha == "bottom-head" {
+		p.mu.Lock()
+		later := p.later
+		p.mu.Unlock()
+		if later != nil && p.bottomReads.Add(1) > 1 {
+			return slices.Clone(later), nil
+		}
 	}
 	return p.autoMergeTestProvider.ListCIChecks(ctx, ref, sha)
 }
@@ -405,9 +410,43 @@ func TestDeferMergeInNativeStackWaitsForACheckBelowThatARefreshDrops(t *testing.
 
 	completed := f.completion(t)
 	assert.Equal(t, "failed", completed.Status)
-	assert.Contains(t, completed.Error, "timed out waiting for pending CI checks")
+	assert.Contains(t, completed.Error, "no longer reported")
 	assert.Greater(t, f.staged.bottomReads.Load(), int32(2), "the worker read CI below more than once")
 	f.assertNoMerge(t)
+}
+
+// Active CI running on a stack member below suppresses the vanished-check cap
+// on the target so a check that temporarily disappeared can reappear and pass.
+func TestDeferMergeInNativeStackDoesNotCancelOnMissingTargetCheckWhileCIBelowRuns(t *testing.T) {
+	f := newNativeStackDeferFixture(t, nativeStackDeferOptions{
+		bottomChecks: []platform.CICheck{{App: "GitLab", Name: "pipeline", Status: "in_progress"}},
+		// Keep #6 actively pending on subsequent reads until we release it.
+		bottomChecksLater: []platform.CICheck{{App: "GitLab", Name: "pipeline", Status: "in_progress"}},
+		// #7's captured "pipeline" check is absent while another check passed.
+		targetChecks: []platform.CICheck{{App: "GitLab", Name: "other", Status: "completed", Conclusion: "success"}},
+	})
+
+	f.deferTargetPolling(t, time.Hour)
+
+	require.Eventually(t, func() bool {
+		return f.staged.bottomReads.Load() >= int32(deferredMergeMaxMissingCheckPolls+3)
+	}, 2*time.Second, 5*time.Millisecond, "worker must keep polling past the missing-check cap while CI below is still running")
+
+	// Both checks reappear and pass: the stack merge should proceed.
+	f.provider.mu.Lock()
+	f.provider.ciChecks["head-sha"] = passedChecks
+	f.provider.ciChecks["bottom-head"] = passedChecks
+	f.staged.later = nil
+	f.provider.mu.Unlock()
+
+	completed := f.completion(t)
+	assert.Equal(t, "merged", completed.Status, completed.Error)
+	select {
+	case call := <-f.provider.mergeCh:
+		assert.Equal(t, 7, call.Number)
+	default:
+		require.FailNow(t, "the worker did not merge the stack")
+	}
 }
 
 // A member below that was ready when the merge was queued is checked again

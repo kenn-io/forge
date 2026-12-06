@@ -142,7 +142,9 @@ hooks and asks whether to trust them; the default is no. If you decline, or
 setup doesn't ask, review new or changed hooks in Codex's `/hooks`.
 
 With hooks installed, the sidebar can show when an agent is working, waiting
-for approval, waiting for input, or done. Without fresh hook reports, Forge falls
+for approval, waiting for input, or done. An agent that ends its turn while its
+background tasks or scheduled wakeups still run shows as waiting, and the Agent
+status sort lists it right after working agents. Without fresh hook reports, Forge falls
 back to tmux activity. To manage hooks without MCP, run
 `kenn-forge agent-hook status` to inspect registration state, or
 `kenn-forge agent-hook install` (add `--dry-run` to preview changes without

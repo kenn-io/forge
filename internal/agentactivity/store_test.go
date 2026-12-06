@@ -51,11 +51,12 @@ func TestStoreTracksHookLifecycleByRuntimeSession(t *testing.T) {
 		background []any
 		crons      []any
 		pending    bool
+		state      State
 	}{
-		{name: "background task", background: []any{map[string]any{"id": "task-1", "type": "shell", "status": "running"}}, pending: true},
-		{name: "scheduled wakeup", crons: []any{map[string]any{"id": "cron-1", "schedule": "* * * * *", "recurring": true}}, pending: true},
-		{name: "empty arrays", background: []any{}, crons: []any{}},
-		{name: "absent arrays"},
+		{name: "background task", background: []any{map[string]any{"id": "task-1", "type": "shell", "status": "running"}}, pending: true, state: StateWaiting},
+		{name: "scheduled wakeup", crons: []any{map[string]any{"id": "cron-1", "schedule": "* * * * *", "recurring": true}}, pending: true, state: StateWaiting},
+		{name: "empty arrays", background: []any{}, crons: []any{}, state: StateDone},
+		{name: "absent arrays", state: StateDone},
 	} {
 		hook := map[string]any{"session_id": "agent-a", "cwd": workspace, "hook_event_name": "Stop"}
 		if tc.background != nil {
@@ -67,7 +68,7 @@ func TestStoreTracksHookLifecycleByRuntimeSession(t *testing.T) {
 		reportHook(t, store, "runtime-a", hook)
 		snapshot, ok = store.SnapshotForWorkspace(workspace, []string{"runtime-a"})
 		require.True(ok)
-		assert.Equal(StateDone, snapshot.State, tc.name)
+		assert.Equal(tc.state, snapshot.State, tc.name)
 		reports := store.LiveReportsForWorkspace(workspace, []string{"runtime-a"})
 		require.Len(reports, 1)
 		assert.Equal(tc.pending, reports[0].PendingWork, tc.name)
@@ -77,6 +78,7 @@ func TestStoreTracksHookLifecycleByRuntimeSession(t *testing.T) {
 		})
 		reports = store.LiveReportsForWorkspace(workspace, []string{"runtime-a"})
 		require.Len(reports, 1)
+		assert.Equal(tc.state, reports[0].State, tc.name+" after idle prompt")
 		assert.Equal(tc.pending, reports[0].PendingWork, tc.name+" after idle prompt")
 		reportHook(t, store, "runtime-a", map[string]any{
 			"session_id": "agent-a", "cwd": workspace,
@@ -570,6 +572,29 @@ func TestStoreIdlePromptDoesNotFinishAnUnpromptedSession(t *testing.T) {
 	assert.False(t, reports[0].Continued)
 }
 
+func TestSnapshotRanksWaitingBetweenWorkingAndDone(t *testing.T) {
+	store := NewStore(t.TempDir())
+	workspace := t.TempDir()
+	stop := func(runtime string, background []any) {
+		reportHook(t, store, runtime, map[string]any{
+			"session_id": "agent-" + runtime, "cwd": workspace,
+			"hook_event_name": "Stop", "background_tasks": background,
+		})
+	}
+	stop("waiting", []any{map[string]any{"id": "task-1"}})
+	stop("done", nil)
+	snapshot, ok := store.SnapshotForWorkspace(workspace, []string{"waiting", "done"})
+	require.True(t, ok)
+	assert.Equal(t, StateWaiting, snapshot.State, "a session still waiting on its own work outranks a finished one")
+
+	reportHook(t, store, "working", map[string]any{
+		"session_id": "agent-working", "cwd": workspace, "hook_event_name": "UserPromptSubmit",
+	})
+	snapshot, ok = store.SnapshotForWorkspace(workspace, []string{"waiting", "done", "working"})
+	require.True(t, ok)
+	assert.Equal(t, StateWorking, snapshot.State, "a running turn outranks a session waiting on background work")
+}
+
 func TestStoreConcurrentEventCannotOverwriteStopPendingWork(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		store := NewStore(t.TempDir())
@@ -611,7 +636,7 @@ func TestStoreConcurrentEventCannotOverwriteStopPendingWork(t *testing.T) {
 
 		reports := store.LiveReportsForWorkspace(workspace, []string{"runtime-a"})
 		require.Len(t, reports, 1)
-		assert.Equal(t, StateDone, reports[0].State)
+		assert.Equal(t, StateWaiting, reports[0].State)
 		assert.True(t, reports[0].PendingWork, "Stop's pending work must survive a concurrent notification")
 	})
 }

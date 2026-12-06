@@ -10,6 +10,7 @@
     if (!settings.getWorkspaceSettings().show_agent_status_in_lists) return null;
     switch (state) {
       case "working": return { label: "Working", status: "working", tone: "working" };
+      case "waiting": return { label: "Waiting", status: "working", tone: "waiting" };
       case "approval": return { label: "Approval", status: "waiting", tone: "approval" };
       case "input": return { label: "Input", status: "waiting", tone: "input" };
       case "done": return { label: "Done", status: "idle", tone: "done" };

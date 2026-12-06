@@ -68,7 +68,7 @@ func acpTerminalExit(t *testing.T, agent *ACP, id string) {
 	}})
 }
 
-func TestACPWorksWhileABackgroundCommandRunsAndTheTurnItStarts(t *testing.T) {
+func TestACPWaitsWhileABackgroundCommandRunsAndWorksInTheTurnItStarts(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		recordPath := filepath.Join(t.TempDir(), "chat.json")
 		agent, peer := newScriptedACP(t)
@@ -88,7 +88,7 @@ func TestACPWorksWhileABackgroundCommandRunsAndTheTurnItStarts(t *testing.T) {
 		state := publishedACPState(t, agent)
 		assert.False(t, state.Busy, "the prompt turn ended")
 		assert.True(t, state.Background, "the command still runs")
-		assert.Equal(t, agentactivity.StateWorking, acpActivity(agent))
+		assert.Equal(t, agentactivity.StateWaiting, acpActivity(agent))
 		assert.False(t, acpParkable(agent), "parking would stop the command")
 
 		acpTerminalExit(t, agent, "bg")
@@ -129,7 +129,7 @@ func acpCodexCommandExit(t *testing.T, agent *ACP, id string) {
 	}})
 }
 
-func TestACPWorksWhileACodexCommandOutlivesItsTurn(t *testing.T) {
+func TestACPWaitsWhileACodexCommandOutlivesItsTurn(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		recordPath := filepath.Join(t.TempDir(), "chat.json")
 		agent, peer := newScriptedACP(t)
@@ -149,7 +149,7 @@ func TestACPWorksWhileACodexCommandOutlivesItsTurn(t *testing.T) {
 		state := publishedACPState(t, agent)
 		assert.False(t, state.Busy, "the prompt turn ended")
 		assert.True(t, state.Background, "the push still runs")
-		assert.Equal(t, agentactivity.StateWorking, acpActivity(agent))
+		assert.Equal(t, agentactivity.StateWaiting, acpActivity(agent))
 		assert.False(t, acpParkable(agent), "parking would stop the push")
 
 		acpCodexCommandExit(t, agent, "push")

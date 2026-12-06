@@ -11,6 +11,7 @@ export type WorkspaceResponseAgentState =
 export const WorkspaceResponseAgentState = {
   idle: "idle",
   working: "working",
+  waiting: "waiting",
   input: "input",
   approval: "approval",
   done: "done",

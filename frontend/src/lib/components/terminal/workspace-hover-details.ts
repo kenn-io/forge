@@ -34,6 +34,7 @@ const itemStates: Record<string, { label: string; tone: WorkspaceStatusTone }> =
 
 const agentStates: Record<string, { label: string; tone: WorkspaceStatusTone }> = {
   working: { label: "Working", tone: "success" },
+  waiting: { label: "Waiting", tone: "success" },
   approval: { label: "Approval", tone: "warning" },
   input: { label: "Input", tone: "waiting" },
   done: { label: "Done", tone: "success" },

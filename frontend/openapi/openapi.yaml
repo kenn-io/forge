@@ -13687,6 +13687,7 @@ components:
           enum:
             - idle
             - working
+            - waiting
             - input
             - approval
             - done
@@ -13742,6 +13743,7 @@ components:
           enum:
             - idle
             - working
+            - waiting
             - input
             - approval
             - done

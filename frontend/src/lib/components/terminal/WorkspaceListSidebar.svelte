@@ -895,13 +895,15 @@
   }
 
   function agentStatePresentation(ws: Workspace): {
-    label: "Working" | "Approval" | "Input" | "Done" | "Idle";
+    label: "Working" | "Waiting" | "Approval" | "Input" | "Done" | "Idle";
     status: StatusDotStatus;
-    tone: "working" | "approval" | "input" | "done" | "idle";
+    tone: "working" | "waiting" | "approval" | "input" | "done" | "idle";
   } | null {
     switch (ws.agent_state) {
       case "working":
         return { label: "Working", status: "working", tone: "working" };
+      case "waiting":
+        return { label: "Waiting", status: "working", tone: "waiting" };
       case "approval":
         return { label: "Approval", status: "waiting", tone: "approval" };
       case "input":
@@ -2668,7 +2670,8 @@
     line-height: 1;
   }
 
-  .agent-state--working {
+  .agent-state--working,
+  .agent-state--waiting {
     color: var(--accent-green);
   }
 

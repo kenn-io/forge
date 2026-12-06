@@ -61359,6 +61359,7 @@ const (
 	WorkspaceRefAgentStateDone     WorkspaceRefAgentState = "done"
 	WorkspaceRefAgentStateIdle     WorkspaceRefAgentState = "idle"
 	WorkspaceRefAgentStateInput    WorkspaceRefAgentState = "input"
+	WorkspaceRefAgentStateWaiting  WorkspaceRefAgentState = "waiting"
 	WorkspaceRefAgentStateWorking  WorkspaceRefAgentState = "working"
 )
 
@@ -61370,6 +61371,7 @@ const (
 	WorkspaceResponseAgentStateDone     WorkspaceResponseAgentState = "done"
 	WorkspaceResponseAgentStateIdle     WorkspaceResponseAgentState = "idle"
 	WorkspaceResponseAgentStateInput    WorkspaceResponseAgentState = "input"
+	WorkspaceResponseAgentStateWaiting  WorkspaceResponseAgentState = "waiting"
 	WorkspaceResponseAgentStateWorking  WorkspaceResponseAgentState = "working"
 )
 

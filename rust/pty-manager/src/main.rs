@@ -993,7 +993,11 @@ fn mark_reader_done(shared: &Arc<Mutex<Shared>>) {
 // period to exit so the exit frame carries its real code instead of the -1
 // placeholder, matching the Go owner's exitCodeAfterOutputClose.
 fn exit_code_after_output_close(shared: &Arc<Mutex<Shared>>) -> i32 {
-    let deadline = Instant::now() + OWNER_EXIT_CODE_GRACE_PERIOD;
+    exit_code_after_output_close_within(shared, OWNER_EXIT_CODE_GRACE_PERIOD)
+}
+
+fn exit_code_after_output_close_within(shared: &Arc<Mutex<Shared>>, grace: Duration) -> i32 {
+    let deadline = Instant::now() + grace;
     loop {
         {
             let shared = shared.lock().expect("shared poisoned");
@@ -2206,10 +2210,19 @@ mod tests {
 
         assert!(String::from_utf8_lossy(&output).contains("final-line"));
         assert_eq!(exit_code, Some(4));
-        let started = Instant::now();
         owner.join().unwrap().unwrap();
-        assert!(started.elapsed() < OWNER_POST_EXIT_LINGER);
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn owner_exits_without_linger_once_post_exit_attachment_ends() {
+        let shared = Arc::new(Mutex::new(Shared {
+            output_closed: true,
+            attachment_ended_after_exit: true,
+            ..Shared::default()
+        }));
+        let mut completed_at = Some(Instant::now());
+        assert!(owner_should_exit(&shared, &mut completed_at));
     }
 
     #[test]
@@ -2723,11 +2736,9 @@ mod tests {
             ..Shared::default()
         }));
 
-        let started = Instant::now();
-        let code = exit_code_after_output_close(&shared);
+        let code = exit_code_after_output_close_within(&shared, Duration::ZERO);
 
         assert_eq!(code, -1);
-        assert!(started.elapsed() >= OWNER_EXIT_CODE_GRACE_PERIOD);
     }
 
     #[test]

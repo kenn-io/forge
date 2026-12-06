@@ -199,6 +199,12 @@ test.describe("phone routes", () => {
     expect(filterBounds).not.toBeNull();
     expect(Math.abs(searchBounds!.y - filterBounds!.y)).toBeLessThan(2);
     expect(filterBounds!.height).toBeGreaterThanOrEqual(40);
+    // Cards load their event previews via IntersectionObserver when they enter
+    // the scrollbox viewport. Wait for the first card's preview before
+    // expanding the filter panel pushes the card list below the fold.
+    await expect(page.locator(".threaded-view")).toHaveCount(0);
+    await expect(page.locator(".mobile-activity-card").first()).toBeVisible();
+    await expect(page.locator(".mobile-activity-event__body strong").first()).toBeVisible();
     await filters.locator("svg").click();
     await expect(filters).toHaveAttribute("aria-expanded", "true");
     await expect(activityFilters).toBeVisible();
@@ -213,9 +219,6 @@ test.describe("phone routes", () => {
     await expect(page.getByRole("combobox", { name: /State/ })).toBeVisible();
     await expect(page.getByRole("combobox", { name: /^Time range/ })).toBeVisible();
     await expect(page.getByRole("button", { name: /^Select repository:/ })).toBeVisible();
-    await expect(page.locator(".threaded-view")).toHaveCount(0);
-    await expect(page.locator(".mobile-activity-card").first()).toBeVisible();
-    await expect(page.locator(".mobile-activity-event__body strong").first()).toBeVisible();
 
     const metrics = await page.evaluate(() => {
       const firstCard = document.querySelector(".mobile-activity-card");

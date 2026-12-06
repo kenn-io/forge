@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -840,6 +841,28 @@ func TestServerAbsentReadsTheRuntimeFile(t *testing.T) {
 	runtimeFile := filepath.Join(home, "userdata", "server-runtime.json")
 	require.NoError(t, os.WriteFile(runtimeFile, []byte(`{"pid":`+strconv.Itoa(os.Getpid())+`}`), 0o600))
 	assert.False(t, client.ServerAbsent(), "a live process with malformed metadata may still run the agent")
+}
+
+// The T3 Code desktop app runs its server inside the app and puts the CLI in
+// <home>/bin, which is not on the PATH of a daemon started outside a shell.
+func TestResolveBinaryFindsTheDesktopAppLauncher(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	home := t.TempDir()
+	client := NewClient("", WithT3Home(home), WithRuntimeStateReader(func(string) (*RuntimeState, error) {
+		return &RuntimeState{Version: 1, PID: os.Getpid(), Port: 3773, Origin: "http://127.0.0.1:3773", ServerVersion: "0.1.14"}, nil
+	}))
+	assert.Empty(t, client.ResolveBinary())
+
+	name := "t3"
+	if runtime.GOOS == "windows" {
+		name = "t3.cmd"
+	}
+	launcher := filepath.Join(home, "bin", name)
+	require.NoError(t, os.MkdirAll(filepath.Dir(launcher), 0o755))
+	require.NoError(t, os.WriteFile(launcher, []byte("#!/bin/sh\n"), 0o755))
+	assert.Equal(t, launcher, client.ResolveBinary())
+	available, reason := client.CheckAvailable()
+	assert.True(t, available, reason)
 }
 
 // The cases follow T3 Code v0.1.13's resolveProjectSettings and its

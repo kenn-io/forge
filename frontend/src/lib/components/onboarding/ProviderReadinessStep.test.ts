@@ -1,4 +1,4 @@
-import { tick, type ComponentProps } from "svelte";
+import { createRawSnippet, tick, type ComponentProps } from "svelte";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { connectAccount, listAccounts } from "../../api/generated/accounts/accounts.js";
@@ -24,6 +24,14 @@ const tooling = {
   gh: { available: false, authenticated: false },
   glab: { available: false, authenticated: false },
 };
+
+// jsdom has no inert attribute reflection, so read the property Svelte sets.
+function insideInert(element: HTMLElement): boolean {
+  for (let node: HTMLElement | null = element; node; node = node.parentElement) {
+    if ((node as HTMLElement & { inert?: boolean }).inert === true) return true;
+  }
+  return false;
+}
 
 function renderStep(componentProps: ComponentProps<typeof ProviderReadinessStep>): void {
   renderWithAppRuntime(ProviderReadinessStep, componentProps);
@@ -373,6 +381,32 @@ describe("ProviderReadinessStep", () => {
     await fireEvent.click(within(github).getByRole("button", { name: "Sign in with GitHub" }));
     await fireEvent.click(within(github).getByRole("button", { name: "Check again" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Copy prompt" })).toBeNull());
+  });
+
+  it("copies the coding-agent prompt", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    try {
+      renderStep({ ...callbacks, tooling });
+      await fireEvent.click(screen.getByRole("button", { name: "Copy prompt" }));
+      expect(await screen.findByRole("button", { name: "Copied" })).toBeTruthy();
+      const copied = String(writeText.mock.calls[0]?.[0]);
+      expect(copied).toContain("https://forge.kenn.io/llms.txt");
+      expect(copied).toContain("`kenn-forge agent setup`");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps the step's own action usable while provider rows are busy", () => {
+    renderStep({
+      ...callbacks,
+      busy: true,
+      tooling,
+      children: createRawSnippet(() => ({ render: () => '<button type="button">Continue</button>' })),
+    });
+    expect(insideInert(screen.getByRole("button", { name: "Continue" }))).toBe(false);
+    expect(insideInert(screen.getByRole("button", { name: "Sign in with GitHub" }))).toBe(true);
   });
 
   it.each([

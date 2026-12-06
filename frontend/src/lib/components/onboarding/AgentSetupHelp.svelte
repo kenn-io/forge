@@ -1,31 +1,49 @@
 <script lang="ts">
-  import { CodeBlock } from "@kenn-io/kit-ui";
+  import { Button, Card, copyToClipboard } from "@kenn-io/kit-ui";
+  import CheckIcon from "@lucide/svelte/icons/check";
+  import CopyIcon from "@lucide/svelte/icons/copy";
+  import { onDestroy } from "svelte";
 
-  // Every command, path, and URL here must exist in the published docs.
-  const prompt = [
-    "Help me set up Kenn Forge on this computer. Start by reading https://forge.kenn.io/llms.txt.",
-    "Check whether the GitHub CLI (gh) or GitLab CLI (glab) is installed and signed in, and help me sign in to the host I use.",
-    "Add the repositories I work on to ~/.kenn/forge/config.toml.",
-    "Then run `kenn-forge agent setup` to install agent hooks and the Forge MCP server, and confirm with `kenn-forge agent setup --check`.",
-  ].join(" ");
+  // The quick start linked from llms.txt holds the setup steps; keep the prompt to the outcome.
+  const parts = [
+    { text: "Help me set up Kenn Forge. Read https://forge.kenn.io/llms.txt, connect the code host and repositories I work on, then run " },
+    { code: "kenn-forge agent setup" },
+    { text: " to connect my coding agents." },
+  ];
+  const prompt = parts.map((part) => ("code" in part ? `\`${part.code}\`` : part.text)).join("");
 
   const docs = [
     { label: "Quick start", href: "https://forge.kenn.io/docs/quickstart/" },
     { label: "Configuration", href: "https://forge.kenn.io/docs/configuration/" },
     { label: "MCP companion", href: "https://forge.kenn.io/docs/kenn-forge-mcp/" },
   ];
+
+  let copied = $state(false);
+  let resetTimer: ReturnType<typeof setTimeout> | undefined;
+  onDestroy(() => clearTimeout(resetTimer));
+
+  async function copyPrompt(): Promise<void> {
+    if (!(await copyToClipboard(prompt))) return;
+    copied = true;
+    clearTimeout(resetTimer);
+    resetTimer = setTimeout(() => { copied = false; }, 1500);
+  }
 </script>
 
-<div class="agent-setup">
-  <CodeBlock code={prompt} title="Ask your coding agent to set up Forge" wrap wrapToggle={false} copyLabel="Copy prompt" />
-  <nav aria-label="Forge documentation">
-    <span>Docs</span>
-    {#each docs as doc (doc.href)}<a href={doc.href} target="_blank" rel="noopener noreferrer">{doc.label}</a>{/each}
-  </nav>
-</div>
+<Card class="agent-setup" title="Set up with your coding agent">
+  <p>{#each parts as part, index (index)}{#if "code" in part}<code>{part.code}</code>{:else}{part.text}{/if}{/each}</p>
+  <Button onclick={() => void copyPrompt()}>
+    {#if copied}<CheckIcon size={14} aria-hidden="true" />Copied{:else}<CopyIcon size={14} aria-hidden="true" />Copy prompt{/if}
+  </Button>
+</Card>
+<nav aria-label="Forge documentation">
+  <span>Docs</span>
+  {#each docs as doc (doc.href)}<a href={doc.href} target="_blank" rel="noopener noreferrer">{doc.label}</a>{/each}
+</nav>
 
 <style>
-  .agent-setup { display: grid; gap: var(--space-3); min-width: 0; }
+  p { margin: 0 0 var(--space-4); color: var(--text-secondary); line-height: 1.5; overflow-wrap: anywhere; }
+  code { font-family: var(--font-mono); font-size: var(--font-size-sm); white-space: nowrap; }
   nav { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-4); font-size: var(--font-size-sm); }
   nav span { color: var(--text-muted); }
 </style>

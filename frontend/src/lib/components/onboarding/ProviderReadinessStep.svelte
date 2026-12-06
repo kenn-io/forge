@@ -2,7 +2,7 @@
   import { Button } from "@kenn-io/kit-ui";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import GlobeIcon from "@lucide/svelte/icons/globe";
-  import { onMount } from "svelte";
+  import { onMount, type Snippet } from "svelte";
   import { listAccounts } from "../../api/generated/accounts/accounts.js";
   import { githubAccount, type ToolingStatusValue } from "../../stores/tooling-status.svelte.ts";
   import ProviderIcon from "../provider/ProviderIcon.svelte";
@@ -21,8 +21,10 @@
     onChooseRepositories: (provider: string, host: string) => void;
     busy: boolean;
     hub?: FleetHub | undefined;
+    /** The step's own next action, placed before the coding-agent prompt. */
+    children?: Snippet;
   }
-  let { tooling, retrying, retryError, onCheckAgain, onContinueGitHub, onChooseRepositories, hub, busy }: Props = $props();
+  let { tooling, retrying, retryError, onCheckAgain, onContinueGitHub, onChooseRepositories, hub, busy, children }: Props = $props();
   let expanded = $state("");
   let showOther = $state<boolean | null>(null);
   let githubSignIn = $state(false);
@@ -59,8 +61,8 @@
   onMount(refreshAccounts);
 </script>
 
-<div class="provider-readiness" inert={busy}>
-  <div class="provider-statuses" role="list" aria-label="Code forge readiness">
+<div class="provider-readiness">
+  <div class="provider-statuses" role="list" aria-label="Code forge readiness" inert={busy}>
     {#each providers as provider (provider.id)}
       {#if provider.id === "gitlab"}
         <div role="listitem">
@@ -108,6 +110,7 @@
     {/each}
   </div>
   {#if restartRequired}<p>Restart Forge to use this token.</p>{/if}
+  {@render children?.()}
   {#if tooling && !hub && !githubReady && !otherReady}<AgentSetupHelp />{/if}
 </div>
 

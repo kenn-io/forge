@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -59,9 +60,11 @@ func TestHotWorktreeLifecycleWarmsClaimsRefillsAndStops(t *testing.T) {
 			}, nil, nil))
 
 			clones := gitclone.New(filepath.Join(root, "clones"), nil)
+			t.Cleanup(clones.Wait)
+			tmuxCmd := noopTmuxCommand()
 			manager := workspacetest.NewManager(t, database, filepath.Join(root, "worktrees"))
 			manager.SetClones(clones)
-			manager.SetTmuxCommand([]string{os.Args[0], "-test.run=^$", "--"})
+			manager.SetTmuxCommand(tmuxCmd)
 			first, err := manager.CreateAdHoc(
 				t.Context(), "github", serverURL.Host, "acme", "widget",
 				workspace.CreateAdHocOptions{BranchName: "first"},
@@ -112,7 +115,7 @@ func TestHotWorktreeLifecycleWarmsClaimsRefillsAndStops(t *testing.T) {
 			// even when no warming pass ran before deletion.
 			manager = workspacetest.NewManager(t, database, filepath.Join(root, "worktrees"))
 			manager.SetClones(clones)
-			manager.SetTmuxCommand([]string{os.Args[0], "-test.run=^$", "--"})
+			manager.SetTmuxCommand(tmuxCmd)
 
 			var hotPath string
 			findHotWorktree := func() string {
@@ -225,4 +228,15 @@ func TestHotWorktreeLifecycleWarmsClaimsRefillsAndStops(t *testing.T) {
 			require.NoError(handler.Shutdown(shutdownCtx))
 		})
 	}
+}
+
+// noopTmuxCommand returns a lightweight tmux stub that exits 0 without output.
+// Re-executing os.Args[0] with -test.run=^$ runs TestMain (testtmux.New, its
+// root lock and reaper child, plus gitsafe's `go env` probe) on every tmux
+// call, which pushes workspace setup past the test deadline under -race.
+func noopTmuxCommand() []string {
+	if runtime.GOOS == "windows" {
+		return []string{os.Args[0], "-test.run=^$", "--"}
+	}
+	return []string{"/bin/sh", "-c", "exit 0"}
 }

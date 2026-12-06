@@ -620,6 +620,11 @@ func TestIdleRuntimeStopParksACPChatAndResumesOnCommand(t *testing.T) {
 
 	assert.Equal(localruntime.SessionStatusRunning, read(true))
 	require.Equal(int32(1), peer.bindings.Load())
+	require.NoError(activity.Record(localruntime.ACPActivityAgent, "saved", key, cwd, agentactivity.StateWaiting))
+	stopIdle()
+	assert.Zero(peer.parks.Load(), "parking would stop the chat's background command")
+	assert.Equal(localruntime.SessionStatusRunning, read(false))
+	require.NoError(activity.Record(localruntime.ACPActivityAgent, "saved", key, cwd, agentactivity.StateIdle))
 	stopIdle()
 	assert.Equal(int32(1), peer.parks.Load(), "an idle reloadable chat parks its owner despite a stale working hook report")
 	assert.Equal(localruntime.SessionStatusParked, read(false))

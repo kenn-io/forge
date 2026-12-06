@@ -55,6 +55,7 @@ describe("mobile workspace list model", () => {
     const hookStates: WorkspaceListItem[] = [
       { ...items[0]!, id: "idle", agent_state: "idle" },
       { ...items[0]!, id: "done", agent_state: "done" },
+      { ...items[0]!, id: "waiting", agent_state: "waiting" },
       { ...items[0]!, id: "working", agent_state: "working" },
       {
         ...items[0]!,
@@ -74,6 +75,7 @@ describe("mobile workspace list model", () => {
       "done-newer-hook",
       "done",
       "working",
+      "waiting",
       "idle",
       "unreported",
     ]);

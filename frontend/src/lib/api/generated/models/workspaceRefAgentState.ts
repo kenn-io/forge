@@ -10,6 +10,7 @@ export type WorkspaceRefAgentState = (typeof WorkspaceRefAgentState)[keyof typeo
 export const WorkspaceRefAgentState = {
   idle: "idle",
   working: "working",
+  waiting: "waiting",
   input: "input",
   approval: "approval",
   done: "done",

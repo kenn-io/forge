@@ -55,16 +55,19 @@ const orderStorageKey = "kenn-forge:workspaceOrder";
 const validSorts = new Set<WorkspaceListSort>(workspaceListSortOptions.map((option) => option.value));
 
 // Workspaces waiting on the user come first, then finished ones ready for
-// review, then agents still running.
+// review, then agents still running, then agents waiting on their own
+// background work.
 export function workspaceAgentStatePriority(state: WorkspaceListItem["agent_state"]): number {
   switch (state) {
     case "approval":
-      return 5;
+      return 6;
     case "input":
-      return 4;
+      return 5;
     case "done":
-      return 3;
+      return 4;
     case "working":
+      return 3;
+    case "waiting":
       return 2;
     case "idle":
       return 1;

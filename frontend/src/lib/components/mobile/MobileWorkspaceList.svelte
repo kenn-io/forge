@@ -231,7 +231,12 @@
   function status(workspace: WorkspaceListItem): StatusDotStatus {
     if (busyActions.get(rowKey(workspace)) === "delete") return "working";
     if (workspaceMerging(workspace)) return "working";
-    if (workspace.agent_state === "working" || workspace.tmux_working || workspace.status === "creating") {
+    if (
+      workspace.agent_state === "working" ||
+      workspace.agent_state === "waiting" ||
+      workspace.tmux_working ||
+      workspace.status === "creating"
+    ) {
       return "working";
     }
     if (workspace.agent_state === "approval" || workspace.agent_state === "input") return "waiting";
@@ -245,6 +250,7 @@
     if (workspaceMerging(workspace)) return "Merging";
     if (workspace.agent_state === "approval") return "Agent waiting for approval";
     if (workspace.agent_state === "input") return "Agent waiting for input";
+    if (workspace.agent_state === "waiting") return "Agent waiting on background work";
     if (workspace.agent_state === "working" || workspace.tmux_working) return "Workspace active";
     if (workspace.status === "ready") return "Workspace ready";
     if (workspace.status === "creating") return "Creating workspace";
@@ -266,13 +272,21 @@
   }
 
   function agentStatePresentation(workspace: WorkspaceListItem): {
-    label: "Working" | "Approval" | "Input" | "Done" | "Idle";
-    tone: "working" | "approval" | "input" | "done" | "idle";
-    announcement: "working" | "waiting for approval" | "waiting for input" | "done" | "idle";
+    label: "Working" | "Waiting" | "Approval" | "Input" | "Done" | "Idle";
+    tone: "working" | "waiting" | "approval" | "input" | "done" | "idle";
+    announcement:
+      | "working"
+      | "waiting on background work"
+      | "waiting for approval"
+      | "waiting for input"
+      | "done"
+      | "idle";
   } | null {
     switch (workspace.agent_state) {
       case "working":
         return { label: "Working", tone: "working", announcement: "working" };
+      case "waiting":
+        return { label: "Waiting", tone: "waiting", announcement: "waiting on background work" };
       case "approval":
         return { label: "Approval", tone: "approval", announcement: "waiting for approval" };
       case "input":
@@ -764,7 +778,7 @@
   .mobile-workspace-row__title strong { min-width: 0; flex: 1; overflow: hidden; color: var(--text-primary); font-size: var(--font-size-md); font-weight: 650; line-height: 1.25; text-overflow: ellipsis; white-space: nowrap; }
   .mobile-workspace-row__agent-state, .mobile-workspace-row__merge-state { flex-shrink: 0; padding: 0.1875rem 0.375rem; border: thin solid currentColor; border-radius: 999px; background: var(--bg-inset); font-size: var(--font-size-xs); font-weight: 700; line-height: 1; }
   .mobile-workspace-row__merge-state { color: var(--accent-blue); }
-  .mobile-workspace-row__agent-state--working, .mobile-workspace-row__agent-state--done { color: var(--accent-green); }
+  .mobile-workspace-row__agent-state--working, .mobile-workspace-row__agent-state--waiting, .mobile-workspace-row__agent-state--done { color: var(--accent-green); }
   .mobile-workspace-row__agent-state--approval { color: var(--accent-amber); }
   .mobile-workspace-row__agent-state--input { color: var(--accent-purple); }
   .mobile-workspace-row__agent-state--idle { color: var(--text-muted); }

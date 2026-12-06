@@ -18,8 +18,10 @@ func (a *ACP) activityLocked() agentactivity.State {
 		return agentactivity.StateApproval
 	case len(a.state.Elicitations) > 0:
 		return agentactivity.StateInput
-	case a.state.Busy || a.backgroundLocked():
+	case a.state.Busy || a.agentTurn:
 		return agentactivity.StateWorking
+	case a.backgroundLocked():
+		return agentactivity.StateWaiting
 	case a.turnCompleted:
 		return agentactivity.StateDone
 	default:

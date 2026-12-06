@@ -97,7 +97,9 @@ const Check = Schema.Struct({
 });
 
 const Workspace = Schema.Struct({
-  agent_state: Schema.optionalKey(Schema.NullOr(Schema.Literals(["idle", "working", "input", "approval", "done"]))),
+  agent_state: Schema.optionalKey(
+    Schema.NullOr(Schema.Literals(["idle", "working", "waiting", "input", "approval", "done"])),
+  ),
   agent_state_updated_at: Schema.optionalKey(Schema.NullOr(Schema.String)),
   associated_pr_number: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   branch_upstream_missing: Schema.optionalKey(Schema.Boolean),

@@ -35,6 +35,7 @@ it("updates existing list indicators when the display preference changes", async
 
 it.each([
   ["working", "Working"],
+  ["waiting", "Waiting"],
   ["approval", "Approval"],
   ["input", "Input"],
   ["done", "Done"],

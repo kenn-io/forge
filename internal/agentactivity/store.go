@@ -22,8 +22,11 @@ import (
 type State string
 
 const (
-	StateIdle     State = "idle"
-	StateWorking  State = "working"
+	StateIdle    State = "idle"
+	StateWorking State = "working"
+	// StateWaiting is a session whose turn ended while its background tasks
+	// or scheduled wakeups still run, so it will resume without a person.
+	StateWaiting  State = "waiting"
 	StateInput    State = "input"
 	StateApproval State = "approval"
 	StateDone     State = "done"
@@ -162,6 +165,10 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 	if err == nil {
 		backgroundTasks, _ := hook.BackgroundTasks.([]any)
 		sessionCrons, _ := hook.SessionCrons.([]any)
+		pendingWork := hook.HookEventName == "Stop" && (len(backgroundTasks) > 0 || len(sessionCrons) > 0)
+		if pendingWork {
+			state = StateWaiting
+		}
 		report := Report{
 			Agent:             agent,
 			SessionID:         hook.SessionID,
@@ -169,7 +176,7 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 			CWD:               cwd,
 			State:             state,
 			Continued:         state == StateIdle && (hook.Source == "resume" || hook.Source == "fork"),
-			PendingWork:       hook.HookEventName == "Stop" && (len(backgroundTasks) > 0 || len(sessionCrons) > 0),
+			PendingWork:       pendingWork,
 		}
 		previous, ok := s.previousReport(agent, hook.SessionID, runtimeSessionKey)
 		if IsIdlePrompt(*hook) && (!ok || previous.State != StateWorking && previous.State != StateDone) {
@@ -590,10 +597,12 @@ func isUserInputTool(tool string) bool {
 func statePriority(state State) int {
 	switch state {
 	case StateApproval:
-		return 5
+		return 6
 	case StateInput:
-		return 4
+		return 5
 	case StateWorking:
+		return 4
+	case StateWaiting:
 		return 3
 	case StateDone:
 		return 2

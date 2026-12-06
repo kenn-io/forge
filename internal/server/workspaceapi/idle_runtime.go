@@ -421,8 +421,9 @@ func (i *idleRuntimes) stopWorkspace(ctx context.Context, ws *db.Workspace) erro
 }
 
 // stoppable reports whether a running runtime may stop. A plain shell may; it
-// comes back fresh. An agent may once no conversation in it is working and it
-// can resume; a pending question or approval is lost. A hook agent that is
+// comes back fresh. An agent may once no conversation in it is working or
+// waiting on background work and it can resume; a pending question or
+// approval is lost. A hook agent that is
 // idle has nothing to resume unless its session continued an earlier
 // conversation (Report.Continued). Tmux, Rex, command and other sessions
 // never stop.
@@ -444,7 +445,7 @@ func (i *idleRuntimes) stoppable(ctx context.Context, ws *db.Workspace, row db.W
 		return !ok
 	})
 	if len(reports) == 0 || slices.ContainsFunc(reports, func(report agentactivity.Report) bool {
-		return report.State == agentactivity.StateWorking || report.PendingWork
+		return report.State == agentactivity.StateWorking || report.State == agentactivity.StateWaiting || report.PendingWork
 	}) {
 		return false
 	}

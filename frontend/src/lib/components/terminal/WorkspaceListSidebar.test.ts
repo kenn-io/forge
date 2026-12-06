@@ -94,7 +94,7 @@ interface WorkspaceFixtureOptions {
   tmuxWorking?: boolean;
   tmuxPaneTitle?: string | null;
   tmuxActivitySource?: string;
-  agentState?: "idle" | "working" | "input" | "approval" | "done" | null;
+  agentState?: "idle" | "working" | "waiting" | "input" | "approval" | "done" | null;
   agentStateUpdatedAt?: string | null;
   status?: string;
   errorMessage?: string | null;
@@ -1978,6 +1978,7 @@ describe("WorkspaceListSidebar", () => {
     const states: Exclude<WorkspaceFixtureOptions["agentState"], undefined>[] = [
       "idle",
       "done",
+      "waiting",
       "working",
       "input",
       "approval",
@@ -2033,6 +2034,7 @@ describe("WorkspaceListSidebar", () => {
       "done-newer-hook",
       "done",
       "working",
+      "waiting",
       "idle",
       "unreported",
     ]);
@@ -2058,6 +2060,7 @@ describe("WorkspaceListSidebar", () => {
       "done-newer-hook",
       "done",
       "working",
+      "waiting",
       "idle",
       "unreported",
     ]);

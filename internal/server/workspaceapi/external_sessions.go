@@ -794,7 +794,7 @@ func (s *Handler) mirrorStatus(
 			status.Busy = true
 		case agentactivity.StateApproval, agentactivity.StateInput:
 			status.Busy, status.AwaitingInput = true, true
-		case agentactivity.StateIdle, agentactivity.StateDone:
+		case agentactivity.StateIdle, agentactivity.StateWaiting, agentactivity.StateDone:
 		}
 	}
 	return status

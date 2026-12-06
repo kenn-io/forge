@@ -1,6 +1,7 @@
 package localruntime
 
 import (
+	"context"
 	"encoding/json/v2"
 	"io"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -150,4 +152,60 @@ func TestACPMCPProxyExplainsUnreachableDaemon(t *testing.T) {
 	assert.Equal(t, http.StatusBadGateway, response.StatusCode)
 	assert.Contains(t, string(body), "lost its connection to the Forge daemon (EOF)")
 	assert.Contains(t, string(body), "check whether it already took effect")
+}
+
+func TestACPMCPProxyStreamsResponseWhileRequestBodyOpen(t *testing.T) {
+	require := require.New(t)
+	// Reproduce the HTTP/1.1 ReverseProxy race deterministically: upstream
+	// begins an SSE response before the client finishes sending the request
+	// body. Without EnableFullDuplex on the proxy, Go's HTTP/1.1 WriteHeader
+	// closes/drains the incoming request body before writing headers, aborting
+	// or stalling the response while Transport's writeLoop still reads it.
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rc := http.NewResponseController(w)
+		if err := rc.EnableFullDuplex(); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "event: message\n")
+		if err := rc.Flush(); err != nil {
+			return
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			return
+		}
+		_, _ = io.WriteString(w, "data: "+string(body)+"\n\n")
+	}))
+	t.Cleanup(upstream.Close)
+	proxy, err := newACPMCPProxy(ACPMCPBinding{URL: upstream.URL + "/mcp", Token: "daemon-token"}, "workspace", false)
+	require.NoError(err)
+	t.Cleanup(proxy.Close)
+
+	pr, pw := io.Pipe()
+	t.Cleanup(func() { _ = pw.Close() })
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	stopPipe := context.AfterFunc(ctx, func() { _ = pw.CloseWithError(ctx.Err()) })
+	defer stopPipe()
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, proxy.URL(), pr)
+	require.NoError(err)
+	request.Header.Set("Authorization", "Bearer "+proxy.token)
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Accept", "application/json, text/event-stream")
+
+	response, err := http.DefaultClient.Do(request)
+	require.NoError(err)
+	t.Cleanup(func() { _ = response.Body.Close() })
+	require.Equal(http.StatusOK, response.StatusCode)
+
+	_, err = io.WriteString(pw, `{"ok":true}`)
+	require.NoError(err)
+	require.NoError(pw.Close())
+
+	body, err := io.ReadAll(response.Body)
+	require.NoError(err)
+	assert.Equal(t, "event: message\ndata: {\"ok\":true}\n\n", string(body))
 }

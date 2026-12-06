@@ -2,6 +2,7 @@ import { Effect } from "effect";
 import type { AppExecution, AppRuntime } from "../app/runtime.js";
 import { ApiProblemError, TransientTransportError } from "../api/effect-errors.js";
 import { executeGeneratedApiRequest, type GeneratedApi } from "../api/generated-api.js";
+import { ProblemCodes } from "../api/problems.js";
 import type {
   DiffReviewDraftComment as GeneratedDiffReviewDraftComment,
   DiffReviewDraftResponse,
@@ -20,6 +21,7 @@ import {
   invokeMutationFailure,
   ProviderMutations,
   providerMutationFailureMessage,
+  providerMutationProblem,
   type MutationCallbacks,
   type ProviderMutationError,
 } from "./ordered-mutations.js";
@@ -541,14 +543,31 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
           if (requestKey() === key) draft = refreshed;
         });
       }).pipe(Effect.provideService(ProviderMutations, mutations));
-      yield* mutations.submit({
-        key: mutationKey(publishedRef, publishedNumber),
-        baseline: undefined,
-        optimistic: undefined,
-        apply: () => Effect.void,
-        commit,
-        refreshOnStale,
-      });
+      yield* mutations
+        .submit({
+          key: mutationKey(publishedRef, publishedNumber),
+          baseline: undefined,
+          optimistic: undefined,
+          apply: () => Effect.void,
+          commit,
+          refreshOnStale,
+        })
+        .pipe(
+          Effect.tapError((failure) => {
+            if (providerMutationProblem(failure)?.code !== ProblemCodes.mutationOutcomeUnknown) return Effect.void;
+            const detailRefresh =
+              opts.onStalePublish?.(publishedRef, publishedNumber).pipe(Effect.catch(() => Effect.void)) ?? Effect.void;
+            const draftRefresh = readDraft(publishedRef, publishedNumber).pipe(
+              Effect.tap((refreshed) =>
+                Effect.sync(() => {
+                  if (isCurrent()) draft = refreshed;
+                }),
+              ),
+              Effect.catch(() => Effect.void),
+            );
+            return Effect.all([detailRefresh, draftRefresh], { concurrency: "unbounded", discard: true });
+          }),
+        );
       yield* Effect.sync(() => {
         mutationAcknowledged = true;
         finishSubmit(submitToken);
@@ -606,7 +625,13 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
           return;
         }
         const message = providerMutationFailureMessage(failure, "failed to publish review draft");
-        if (isCurrent()) {
+        if (
+          isCurrent() ||
+          (providerMutationProblem(failure)?.code === ProblemCodes.mutationOutcomeUnknown &&
+            enabled &&
+            ref !== null &&
+            mutationKey(ref, number) === mutationKey(publishedRef, publishedNumber))
+        ) {
           if (failure._tag === "MutationNeedsReview") {
             storeError = failure.problem.detail ?? failure.problem.title ?? message;
           } else if (callbacks.onFailure === undefined) {

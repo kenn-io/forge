@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -38,6 +39,7 @@ type Client struct {
 	api               *gitlab.Client
 	httpClient        *http.Client
 	foregroundTimeout time.Duration
+	disableRetries    bool
 
 	// userIDMu guards userIDs, a username -> user ID cache for
 	// assignee/reviewer mutations. GitLab addresses users by numeric ID
@@ -124,6 +126,8 @@ func NewClient(host string, source platform.CredentialSource, options ...ClientO
 	clientOptions := []gitlab.ClientOptionFunc{gitlab.WithBaseURL(opts.baseURL)}
 	if opts.disableRetries {
 		clientOptions = append(clientOptions, gitlab.WithoutRetries())
+	} else {
+		clientOptions = append(clientOptions, gitlab.WithCustomRetry(retryGitLabRequest))
 	}
 	baseTransport := opts.transport
 	if opts.rateTracker != nil {
@@ -151,10 +155,47 @@ func NewClient(host string, source platform.CredentialSource, options ...ClientO
 		api:               api,
 		httpClient:        httpClient,
 		foregroundTimeout: opts.foregroundTimeout,
+		disableRetries:    opts.disableRetries,
 		userIDs:           make(map[string]int64),
 		projectCloneURLs:  make(map[int64]string),
 		optionalContext:   opts.optionalContext,
 	}, nil
+}
+
+// retryGitLabRequest replaces client-go's WithOnlyIdempotentRetries(), whose
+// network-error branch still retries netOpErr.Temporary() (such as EAGAIN on a
+// read after a POST was written) on non-idempotent requests.
+func retryGitLabRequest(ctx context.Context, resp *http.Response, err error) (bool, error) {
+	return retryGitLab(ctx, resp, err, true)
+}
+
+func retryNonIdempotentGitLabRequest(ctx context.Context, resp *http.Response, err error) (bool, error) {
+	return retryGitLab(ctx, resp, err, false)
+}
+
+func retryGitLab(ctx context.Context, resp *http.Response, err error, retryIdempotent5xx bool) (bool, error) {
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	if err != nil {
+		if dnsErr, ok := errors.AsType[*net.DNSError](err); ok && dnsErr.IsNotFound {
+			return false, nil
+		}
+		opErr, ok := errors.AsType[*net.OpError](err)
+		return ok && opErr.Op == "dial", nil
+	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return true, nil
+	}
+	if !retryIdempotent5xx || resp.StatusCode < 500 || resp.StatusCode == http.StatusNotImplemented || resp.Request == nil {
+		return false, nil
+	}
+	switch resp.Request.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodPut, http.MethodDelete:
+		return true, nil
+	default:
+		return false, nil
+	}
 }
 
 // TrackRates reports each response's rate-limit headers to rateTracker. Callers

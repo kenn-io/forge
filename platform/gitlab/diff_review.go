@@ -47,8 +47,14 @@ func (c *Client) PublishDiffReviewDraft(
 		}
 	}
 	publishedAnyDraft := false
+	publishOpts := []gitlab.RequestOptionFunc{gitlab.WithContext(ctx)}
+	if !c.disableRetries {
+		// GitLab consumes the draft note when publishing it, so retrying a 5xx
+		// after a lost reply can turn a published note into a 404.
+		publishOpts = append(publishOpts, gitlab.WithRequestRetry(retryNonIdempotentGitLabRequest))
+	}
 	for i, draftID := range createdDraftIDs {
-		if _, err := c.api.DraftNotes.PublishDraftNote(pid, int64(number), draftID, gitlab.WithContext(ctx)); err != nil {
+		if _, err := c.api.DraftNotes.PublishDraftNote(pid, int64(number), draftID, publishOpts...); err != nil {
 			if publishedAnyDraft {
 				mappedErr := c.mapGitLabError("publish_draft_note", err)
 				if cleanupErr := c.deleteDraftNotes(ctx, pid, int64(number), createdDraftIDs[i:]); cleanupErr != nil {

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,6 +13,91 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/platform"
 )
+
+func TestGitLabPublishDraftNoteDoesNotRetryServerError(t *testing.T) {
+	var publishAttempts, deleteAttempts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v4/projects/42/merge_requests/7/draft_notes":
+			writeJSON(w, `{"id":55}`)
+		case r.Method == http.MethodPut && r.URL.Path == "/api/v4/projects/42/merge_requests/7/draft_notes/55/publish":
+			if publishAttempts.Add(1) == 1 {
+				http.Error(w, "bad gateway", http.StatusBadGateway)
+				return
+			}
+			// If retried after GitLab consumed the draft, a second PUT returns 404.
+			http.NotFound(w, r)
+		case r.Method == http.MethodDelete && r.URL.Path == "/api/v4/projects/42/merge_requests/7/draft_notes/55":
+			deleteAttempts.Add(1)
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	// Do not pass WithoutRetriesForTesting so the client's real retry policy runs.
+	client, err := NewClient(
+		"gitlab.example.com",
+		testTokenSource("token"),
+		WithBaseURLForTesting(server.URL+"/api/v4"),
+		WithTransport(http.DefaultTransport),
+	)
+	require.NoError(t, err)
+
+	result, err := client.PublishDiffReviewDraft(t.Context(), projectRef(), 7, platform.PublishDiffReviewDraftInput{
+		Comments: []platform.LocalDiffReviewDraftComment{{ID: 123, Body: "comment"}},
+	})
+	require.Error(t, err)
+	assert.Nil(t, result)
+	var platformErr *platform.Error
+	require.ErrorAs(t, err, &platformErr)
+	assert.Equal(t, platform.ErrCodeTransient, platformErr.Code)
+	assert.EqualValues(t, 1, publishAttempts.Load())
+	assert.EqualValues(t, 1, deleteAttempts.Load())
+}
+
+func TestGitLabPublishReviewSummaryServerErrorReturnsPartialTransient(t *testing.T) {
+	var published, summaryAttempts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v4/projects/42/merge_requests/7/draft_notes":
+			writeJSON(w, `{"id":55}`)
+		case r.Method == http.MethodPut && r.URL.Path == "/api/v4/projects/42/merge_requests/7/draft_notes/55/publish":
+			published.Add(1)
+			writeJSON(w, `{}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v4/projects/42/merge_requests/7/notes":
+			summaryAttempts.Add(1)
+			http.Error(w, "bad gateway", http.StatusBadGateway)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	client, err := NewClient(
+		"gitlab.example.com",
+		testTokenSource("token"),
+		WithBaseURLForTesting(server.URL+"/api/v4"),
+		WithTransport(http.DefaultTransport),
+	)
+	require.NoError(t, err)
+
+	result, err := client.PublishDiffReviewDraft(t.Context(), projectRef(), 7, platform.PublishDiffReviewDraftInput{
+		Body:     "summary",
+		Comments: []platform.LocalDiffReviewDraftComment{{ID: 123, Body: "comment"}},
+	})
+	require.Error(t, err)
+	require.NotNil(t, result)
+	var partialErr *platform.DiffReviewPublishPartialError
+	require.ErrorAs(t, err, &partialErr)
+	assert.Equal(t, []int64{123}, partialErr.PublishedCommentIDs)
+	var platformErr *platform.Error
+	require.ErrorAs(t, partialErr.Err, &platformErr)
+	assert.Equal(t, platform.ErrCodeTransient, platformErr.Code)
+	assert.EqualValues(t, 1, published.Load())
+	assert.EqualValues(t, 1, summaryAttempts.Load())
+}
 
 func TestGitLabPublishDiffReviewDraftCreatesDraftNotesAndApproves(t *testing.T) {
 	assert := assert.New(t)

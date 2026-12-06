@@ -20,6 +20,12 @@ GitLab 429 responses pause background requests and repository discovery, never u
 
 - Transient retry goes through `internal/retry`, only for idempotent operations,
   and only for errors the caller's classifier marks transient (`internal/retry/retry.go`).
+- GitLab retries dial errors (except NXDOMAIN) and 429s, and retries 5xx (other than 501)
+  only for idempotent methods (`GET`, `HEAD`, `OPTIONS`, `PUT`, `DELETE`); `POST` requests,
+  `PublishDraftNote` `PUT`s (which consume the draft note), and post-dial transport errors
+  never retry (`platform/gitlab/client.go::retryGitLabRequest`). If creating or publishing
+  a draft note ends unconfirmed, GitLab may hold an unpublished draft Forge cannot identify;
+  remove it in GitLab before retrying.
 - Never stack transient retry on paths that already retry, such as the
   `internal/github` REST client.
 - Frontend idempotent reads use `retryIdempotentRead`; never add custom retry loops.
@@ -61,7 +67,7 @@ GitLab 429 responses pause background requests and repository discovery, never u
 - Archive budget refusals are scheduling waits: they add no failure attempts and
   preserve prior failures until a successful collection
   (`internal/db/queries_dataset_progress.go::DB.FailArchiveItemSync`).
-- GitLab retries 5xx a bounded number of times in the client, then maps temporary failures
+- GitLab retries idempotent 5xx responses a bounded number of times in the client, then maps temporary failures
   (5xx, dropped connections, HTTP/2 stream resets) to `transient`, which the archive
   schedules for a later retry instead of blocking the repository; TLS and certificate
   failures stay permanent (`platform/errors.go::Unreachable`,

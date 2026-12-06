@@ -85,6 +85,8 @@ type fakeT3 struct {
 	mu             sync.Mutex
 	rpcs           []fakeRPC
 	createdProject map[string]any
+	// shell is the body GET /api/orchestration/shell answers.
+	shell string
 }
 
 type fakeRPC struct {
@@ -155,6 +157,12 @@ func (f *fakeT3) serve(w http.ResponseWriter, r *http.Request) {
 		f.mu.Unlock()
 		resp, _ := json.Marshal(map[string]any{"id": body["projectId"], "title": body["title"], "workspaceRoot": body["workspaceRoot"]})
 		_, _ = w.Write(resp)
+	case "/api/orchestration/shell":
+		if !authed || r.Header.Get("X-T3-Orchestration-Protocol") != "2" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(f.shell))
 	case "/ws":
 		if !authed {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)

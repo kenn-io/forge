@@ -74,6 +74,12 @@ func newACPMCPProxy(binding ACPMCPBinding, workspaceID string, disabled bool) (*
 			slog.Warn("ACP Forge MCP proxy lost the daemon connection", "workspace_id", workspaceID, "err", err)
 			http.Error(w, "Forge MCP proxy lost its connection to the Forge daemon ("+err.Error()+"). The daemon may be restarting; wait a few seconds and retry. If the call changes state, check whether it already took effect before you repeat it.", http.StatusBadGateway)
 		}}
+		// Allow the proxy to write upstream SSE response headers while
+		// Transport's writeLoop is still finishing the incoming HTTP/1.1
+		// request body's trailing EOF check; otherwise Go's HTTP/1.1
+		// WriteHeader closes r.Body early and writeLoop aborts the upstream
+		// connection mid-response.
+		_ = http.NewResponseController(w).EnableFullDuplex()
 		proxy.ServeHTTP(w, r)
 	})}
 	go func() { _ = p.server.Serve(listener) }()

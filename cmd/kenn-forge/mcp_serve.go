@@ -35,6 +35,9 @@ const (
 	mcpServeMaxResponseBytes = 64 << 20
 	mcpServeMaxErrorBytes    = 64 << 10
 	mcpProtocolVersionHeader = "MCP-Protocol-Version"
+	mcpMethodHeader          = "MCP-Method"
+	mcpNameHeader            = "MCP-Name"
+	mcpStandardHeadersMinVer = "2026-07-28"
 )
 
 type mcpRelayTarget struct {
@@ -265,7 +268,7 @@ func (r *mcpStdioRelay) forward(
 	if err != nil {
 		return err
 	}
-	resp, connected, err := r.doPost(ctx, target, payload, protocolVersion)
+	resp, connected, err := r.doPost(ctx, target, payload, protocolVersion, req)
 	if cached && ctx.Err() == nil {
 		switch {
 		case err != nil && !connected && isDialError(err):
@@ -276,7 +279,7 @@ func (r *mcpStdioRelay) forward(
 				return rediscoverErr
 			}
 			target = fresh
-			resp, connected, err = r.doPost(ctx, target, payload, protocolVersion)
+			resp, connected, err = r.doPost(ctx, target, payload, protocolVersion, req)
 		case err != nil:
 			// The connection may already have delivered the request before failing;
 			// do not replay it. The error path below discards the cached target.
@@ -293,7 +296,7 @@ func (r *mcpStdioRelay) forward(
 				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, mcpServeMaxErrorBytes))
 				_ = resp.Body.Close()
 				target = fresh
-				resp, connected, err = r.doPost(ctx, target, payload, protocolVersion)
+				resp, connected, err = r.doPost(ctx, target, payload, protocolVersion, req)
 			}
 		}
 	}
@@ -345,6 +348,7 @@ func (r *mcpStdioRelay) doPost(
 	target mcpRelayTarget,
 	payload []byte,
 	protocolVersion string,
+	req *jsonrpc.Request,
 ) (*http.Response, bool, error) {
 	var gotConn atomic.Bool
 	reqCtx := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
@@ -358,6 +362,12 @@ func (r *mcpStdioRelay) doPost(
 	httpReq.Header.Set("Accept", "application/json, text/event-stream")
 	if protocolVersion != "" {
 		httpReq.Header.Set(mcpProtocolVersionHeader, protocolVersion)
+		if protocolVersion >= mcpStandardHeadersMinVer && req != nil {
+			httpReq.Header.Set(mcpMethodHeader, req.Method)
+			if name := requestStandardHeaderName(req.Method, req.Params); name != "" {
+				httpReq.Header.Set(mcpNameHeader, name)
+			}
+		}
 	}
 	reqOrigin := httpReq.URL.Scheme + "://" + httpReq.URL.Host
 	if target.requireAuth && target.token != "" && strings.EqualFold(reqOrigin, target.origin) {
@@ -553,12 +563,34 @@ func requestMetaProtocolVersion(params []byte) string {
 		return ""
 	}
 	var envelope struct {
-		Meta struct {
-			ProtocolVersion string `json:"protocolVersion"`
-		} `json:"_meta"`
+		Meta map[string]any `json:"_meta"`
 	}
 	if err := json.Unmarshal(params, &envelope); err != nil {
 		return ""
 	}
-	return envelope.Meta.ProtocolVersion
+	version, _ := envelope.Meta[mcp.MetaKeyProtocolVersion].(string)
+	return version
+}
+
+func requestStandardHeaderName(method string, params []byte) string {
+	if len(params) == 0 {
+		return ""
+	}
+	switch method {
+	case "tools/call", "prompts/get":
+		var p struct {
+			Name string `json:"name"`
+		}
+		if err := json.Unmarshal(params, &p); err == nil {
+			return p.Name
+		}
+	case "resources/read":
+		var p struct {
+			URI string `json:"uri"`
+		}
+		if err := json.Unmarshal(params, &p); err == nil {
+			return p.URI
+		}
+	}
+	return ""
 }

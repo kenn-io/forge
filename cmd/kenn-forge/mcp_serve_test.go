@@ -33,7 +33,11 @@ func startGuardedStatelessMCPServer(t *testing.T, token string, requireAuth bool
 	var calls atomic.Int32
 	srv := mcp.NewServer(
 		&mcp.Implementation{Name: "kenn-forge", Version: "test"},
-		&mcp.ServerOptions{Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}}},
+		&mcp.ServerOptions{Capabilities: &mcp.ServerCapabilities{
+			Tools:     &mcp.ToolCapabilities{},
+			Prompts:   &mcp.PromptCapabilities{},
+			Resources: &mcp.ResourceCapabilities{},
+		}},
 	)
 	type echoInput struct {
 		Query string `json:"query"`
@@ -44,6 +48,26 @@ func startGuardedStatelessMCPServer(t *testing.T, token string, requireAuth bool
 			return &mcp.CallToolResult{
 				Content: []mcp.Content{&mcp.TextContent{Text: toolReply + ":" + in.Query}},
 			}, nil, nil
+		},
+	)
+	srv.AddPrompt(&mcp.Prompt{Name: "kenn_forge_demo_prompt", Description: "Demo prompt"},
+		func(_ context.Context, _ *mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
+			return &mcp.GetPromptResult{
+				Messages: []*mcp.PromptMessage{{
+					Role:    "user",
+					Content: &mcp.TextContent{Text: toolReply + ":prompt"},
+				}},
+			}, nil
+		},
+	)
+	srv.AddResource(&mcp.Resource{URI: "kenn-forge://mcp/demo", Name: "demo"},
+		func(_ context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+			return &mcp.ReadResourceResult{
+				Contents: []*mcp.ResourceContents{{
+					URI:  req.Params.URI,
+					Text: toolReply + ":resource",
+				}},
+			}, nil
 		},
 	)
 	stream := mcp.NewStreamableHTTPHandler(
@@ -115,6 +139,7 @@ func TestMCPServeRelaysEndToEndWithAuthGuard(t *testing.T) {
 		Writer: clientToRelayW,
 	}, nil)
 	require.NoError(err)
+	assert.Equal("2026-07-28", session.InitializeResult().ProtocolVersion)
 
 	tools, err := session.ListTools(t.Context(), nil)
 	require.NoError(err)
@@ -132,6 +157,22 @@ func TestMCPServeRelaysEndToEndWithAuthGuard(t *testing.T) {
 	require.True(ok)
 	assert.Equal("ok:hello", text.Text)
 	assert.Equal(int32(1), calls.Load())
+
+	promptRes, err := session.GetPrompt(t.Context(), &mcp.GetPromptParams{
+		Name: "kenn_forge_demo_prompt",
+	})
+	require.NoError(err)
+	require.Len(promptRes.Messages, 1)
+	promptText, ok := promptRes.Messages[0].Content.(*mcp.TextContent)
+	require.True(ok)
+	assert.Equal("ok:prompt", promptText.Text)
+
+	resourceRes, err := session.ReadResource(t.Context(), &mcp.ReadResourceParams{
+		URI: "kenn-forge://mcp/demo",
+	})
+	require.NoError(err)
+	require.Len(resourceRes.Contents, 1)
+	assert.Equal("ok:resource", resourceRes.Contents[0].Text)
 
 	require.NoError(session.Close())
 	require.NoError(<-relayDone)
@@ -183,6 +224,7 @@ func TestMCPServeRecoversAfterDaemonRestartWithNewPortAndToken(t *testing.T) {
 		Writer: clientToRelayW,
 	}, nil)
 	require.NoError(err)
+	assert.Equal("2026-07-28", session.InitializeResult().ProtocolVersion)
 
 	res1, err := session.CallTool(t.Context(), &mcp.CallToolParams{
 		Name:      "kenn_forge_echo",

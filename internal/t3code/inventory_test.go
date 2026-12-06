@@ -64,3 +64,33 @@ func TestListThreadShellsKeepsOnlyMappableThreadsMappable(t *testing.T) {
 	// A thread the user unsettled, whose snooze has run out, maps again.
 	assert.Equal(t, []string{"open", "reopened"}, mappable)
 }
+
+// The cases follow isSnoozed in T3 Code's ThreadSettlementService.
+func TestSnoozedMatchesT3CodeWakeRules(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC)
+	until := now.Add(24 * time.Hour)
+	snoozedAt := now.Add(-time.Hour)
+	before, after := snoozedAt.Add(-time.Minute), snoozedAt.Add(time.Minute)
+	request := func(kind string, at time.Time) *RuntimeRequestSummary {
+		return &RuntimeRequestSummary{Kind: kind, CreatedAt: at}
+	}
+	cases := []struct {
+		name    string
+		thread  ThreadShell
+		snoozed bool
+	}{
+		{"running snooze", ThreadShell{SnoozedUntil: &until, SnoozedAt: &snoozedAt}, true},
+		{"snooze ran out", ThreadShell{SnoozedUntil: &now, SnoozedAt: &snoozedAt}, false},
+		{"guest message waits", ThreadShell{SnoozedUntil: &until, SnoozedAt: &snoozedAt, PendingGuestMessageCount: 1}, false},
+		{"question from before the snooze", ThreadShell{SnoozedUntil: &until, SnoozedAt: &snoozedAt, PendingRuntimeRequest: request("user_input", before)}, true},
+		{"question after the snooze", ThreadShell{SnoozedUntil: &until, SnoozedAt: &snoozedAt, PendingRuntimeRequest: request("user_input", after)}, false},
+		{"approval request", ThreadShell{SnoozedUntil: &until, SnoozedAt: &snoozedAt, PendingRuntimeRequest: request("command_approval", before)}, false},
+		{"failure after the snooze", ThreadShell{SnoozedUntil: &until, SnoozedAt: &snoozedAt, Status: "failed", LatestRunCompletedAt: &after}, false},
+		{"failure before the snooze", ThreadShell{SnoozedUntil: &until, SnoozedAt: &snoozedAt, Status: "failed", LatestRunCompletedAt: &before}, true},
+		{"failure with no snooze time", ThreadShell{SnoozedUntil: &until, Status: "failed"}, false},
+	}
+	for _, tc := range cases {
+		assert.Equal(t, tc.snoozed, tc.thread.Snoozed(now), tc.name)
+	}
+}

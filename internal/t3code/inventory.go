@@ -13,7 +13,8 @@ import (
 )
 
 // shellSnapshotLimit bounds the shell snapshot body. T3 Code sends every
-// thread shell, including settled ones, so a long-lived install is large.
+// thread shell, including recently settled ones, so a long-lived install is
+// large.
 const shellSnapshotLimit = 64 << 20
 
 // ThreadShell is the part of T3 Code's OrchestrationV2ThreadShell that Forge
@@ -28,11 +29,22 @@ type ThreadShell struct {
 	Lineage      struct {
 		RelationshipToParent *string `json:"relationshipToParent"`
 	} `json:"lineage"`
-	SettledOverride *string    `json:"settledOverride"`
-	SnoozedUntil    *time.Time `json:"snoozedUntil,omitempty"`
-	ArchivedAt      *time.Time `json:"archivedAt"`
-	DeletedAt       *time.Time `json:"deletedAt"`
-	UpdatedAt       time.Time  `json:"updatedAt"`
+	SettledOverride          *string                `json:"settledOverride"`
+	SnoozedUntil             *time.Time             `json:"snoozedUntil,omitempty"`
+	SnoozedAt                *time.Time             `json:"snoozedAt,omitempty"`
+	LatestRunCompletedAt     *time.Time             `json:"latestRunCompletedAt,omitempty"`
+	PendingRuntimeRequest    *RuntimeRequestSummary `json:"pendingRuntimeRequest"`
+	PendingGuestMessageCount int                    `json:"pendingGuestMessageCount,omitempty"`
+	ArchivedAt               *time.Time             `json:"archivedAt"`
+	DeletedAt                *time.Time             `json:"deletedAt"`
+	UpdatedAt                time.Time              `json:"updatedAt"`
+}
+
+// RuntimeRequestSummary is a request the thread's agent is waiting on, such as
+// a question for the user or an approval.
+type RuntimeRequestSummary struct {
+	Kind      string    `json:"kind"`
+	CreatedAt time.Time `json:"createdAt"`
 }
 
 // Settled reports whether the user or T3 Code settled the thread. T3 Code's
@@ -41,12 +53,24 @@ func (t *ThreadShell) Settled() bool {
 	return t.SettledOverride != nil && *t.SettledOverride == "settled"
 }
 
-// Snoozed reports whether the thread has a snooze that has not run out. T3
-// Code also wakes a snoozed thread early for a guest message, a new request,
-// or a failure; Forge ignores those, so a woken thread stays out of mapping
-// until its snooze runs out or the user clears it.
+// Snoozed reports whether the thread is snoozed as T3 Code's sidebar shows it
+// (isSnoozed in T3 Code's ThreadSettlementService). A snooze that has not run
+// out still ends early for a waiting guest message, for a request other than
+// a question the user had before snoozing, and for a failure after it.
 func (t *ThreadShell) Snoozed(now time.Time) bool {
-	return t.SnoozedUntil != nil && t.SnoozedUntil.After(now)
+	if t.SnoozedUntil == nil || !t.SnoozedUntil.After(now) {
+		return false
+	}
+	if t.PendingGuestMessageCount > 0 {
+		return false
+	}
+	if req := t.PendingRuntimeRequest; req != nil &&
+		(req.Kind != "user_input" || t.SnoozedAt == nil || req.CreatedAt.After(*t.SnoozedAt)) {
+		return false
+	}
+	wokeOnError := t.Status == "failed" &&
+		(t.SnoozedAt == nil || (t.LatestRunCompletedAt != nil && t.LatestRunCompletedAt.After(*t.SnoozedAt)))
+	return !wokeOnError
 }
 
 // Mappable reports whether Forge may map the thread to a workspace: a live,
@@ -61,8 +85,9 @@ func (t *ThreadShell) Mappable(now time.Time) bool {
 	return t.WorktreePath != nil && strings.TrimSpace(*t.WorktreePath) != ""
 }
 
-// ListThreadShells returns every active (non-archived) thread shell on the
-// host's T3 Code server, from its HTTP shell snapshot.
+// ListThreadShells returns the active (non-archived) thread shells on the
+// host's T3 Code server, from its HTTP shell snapshot. The snapshot leaves out
+// idle subagents and older settled threads, which Forge never maps.
 func (c *Client) ListThreadShells(ctx context.Context) ([]ThreadShell, error) {
 	session, err := c.EnsureSession(ctx, false)
 	if err != nil {
@@ -72,6 +97,7 @@ func (c *Client) ListThreadShells(ctx context.Context) ([]ThreadShell, error) {
 	if err != nil {
 		return nil, err
 	}
+	endpoint += "?" + url.Values{"omitIdleSubagents": {"1"}, "omitOlderSettled": {"1"}}.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err

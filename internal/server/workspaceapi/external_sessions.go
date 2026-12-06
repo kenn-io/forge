@@ -392,6 +392,9 @@ func (s *Handler) runExternalAgentSessionPass(ctx context.Context) {
 	// agent keeps its chat even while T3 Code's idle agent process is stopped.
 	sessions = append(sessions, ended...)
 	s.checkLinkedT3CodeThreads(ctx, sessions)
+	// Threads mapped here get T3 Code sessions, which the adoption below then
+	// leaves alone, so they never also get a mirrored chat.
+	s.runT3CodeThreadInventory(ctx)
 	adopt := s.configSnapshot().AdoptExternalAgents
 	for i := range sessions {
 		session := &sessions[i]
@@ -547,6 +550,13 @@ func (s *Handler) adoptExternalSession(
 ) error {
 	if isT3CodeSubagentThread(session.T3CodeThreadID) {
 		return nil
+	}
+	// A thread Forge already follows as a T3 Code session gets no mirrored
+	// chat; its hooks report to that session.
+	if session.T3CodeThreadID != "" {
+		if owned, err := s.db.GetWorkspaceRuntimeSessionByT3CodeThread(ctx, session.T3CodeThreadID); err != nil || owned != nil {
+			return err
+		}
 	}
 	match, err := s.workspacePRMonitor.FindExternalWorktreePR(ctx, session.CWD, func(remote string) *db.PlatformIdentity {
 		return projects.ParseRemoteURLWithKnownPlatforms(remote, s.knownProjectPlatformHosts())

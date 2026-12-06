@@ -169,15 +169,30 @@ follow an agent keep following it.
 
 - In a Herdr pane, you can type in either
   place and the other shows it. `herdr` must be on the Forge daemon's `PATH`.
-- In a T3 Code thread, a prompt you send from the chat becomes the thread's next
-  turn, and both T3 Code and the chat show the whole conversation. A prompt you
-  send while the agent replies waits in T3 Code and shows in the chat once
-  T3 Code runs it. The agent stays in T3 Code, and Forge never runs it. Stop a
-  reply in T3 Code; the chat has no Stop button there. `t3` must be on the
-  Forge daemon's `PATH`. An archived thread takes no prompts until you
-  unarchive it. Deleting the Forge workspace or settling the thread in T3 Code
-  permanently breaks the link: a settled thread's chat stays in Forge as
-  read-only history, and unsettling the thread does not reconnect it.
+- A T3 Code thread does not need hooks or a running agent. Every 30 seconds
+  Forge reads T3 Code's threads on the same host and gives a thread a
+  workspace when its worktree holds the head of exactly one open pull request,
+  or joins it to the workspace already on that worktree. The workspace shows
+  T3 Code's own chat for the thread, as if you had started it from Forge.
+  Forge skips settled, archived, and snoozed threads (a thread T3 Code wakes
+  early from a snooze counts as active), threads on a branch with no open pull
+  request, and threads in a repository's main checkout rather than a linked
+  worktree. The T3 Code agent must be turned on in Settings. Deleting such a
+  workspace stops and settles the thread, as it does for a thread started from
+  Forge; the thread and its history stay in T3 Code.
+- Otherwise, a T3 Code thread whose agent sends hooks gets a mirrored chat. A
+  prompt you send from the chat becomes the thread's next turn, and both
+  T3 Code and the chat show the whole conversation. A prompt you send while
+  the agent replies waits in T3 Code and shows in the chat once T3 Code runs
+  it. The agent stays in T3 Code, and Forge never runs it. Stop a reply in
+  T3 Code; the chat has no Stop button there. An archived thread takes no
+  prompts until you unarchive it. Deleting the Forge workspace or settling the
+  thread in T3 Code permanently breaks the link: a settled thread's chat stays
+  in Forge as read-only history, and unsettling the thread does not reconnect
+  it.
+- Forge finds `t3` in T3 Code's data folder (`~/.t3`, or `$T3CODE_HOME`), so
+  the desktop app's command works without being on the daemon's `PATH`. On
+  Windows, `t3` must be on the daemon's `PATH`.
 - In any other terminal, the chat is read-only until the agent exits.
 - Claude and Codex conversations show while the agent runs. Other agents' chats
   stay empty until the agent exits and Forge loads the session.

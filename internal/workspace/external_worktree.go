@@ -111,6 +111,21 @@ func (m *PRMonitor) externalWorktreePR(ctx context.Context, ws *Workspace, branc
 	return found, nil
 }
 
+// IsLinkedWorktree reports whether dir is in a linked worktree (one made by
+// `git worktree add`) rather than a repository's main checkout, which moves
+// between branches as its owner works.
+func IsLinkedWorktree(ctx context.Context, dir string) (bool, error) {
+	out, err := gitOutput(ctx, dir, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
+	if err != nil {
+		return false, fmt.Errorf("read git dirs: %w", err)
+	}
+	gitDir, commonDir, ok := strings.Cut(strings.TrimSpace(out), "\n")
+	if !ok {
+		return false, fmt.Errorf("read git dirs: unexpected output %q", out)
+	}
+	return filepath.Clean(strings.TrimSpace(gitDir)) != filepath.Clean(strings.TrimSpace(commonDir)), nil
+}
+
 // externalWorktreeRoot returns the resolved root of the checkout holding cwd, or
 // empty when cwd is in no checkout.
 func externalWorktreeRoot(ctx context.Context, cwd string) (string, error) {

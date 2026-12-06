@@ -1283,11 +1283,18 @@ func TestE2EServerMainIgnoresCallerGitSettings(t *testing.T) {
 	require.NoError(err, string(output))
 
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
-	defer cancel()
+	t.Cleanup(cancel)
 	infoFile := filepath.Join(root, "server-info.json")
 	tempRoot := filepath.Join(root, "tmp")
 	require.NoError(os.Mkdir(tempRoot, 0o700))
 	cmd := procutil.CommandContext(ctx, binary, "-server-info-file", infoFile)
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		return cmd.Process.Signal(syscall.SIGTERM)
+	}
+	cmd.WaitDelay = 15 * time.Second
 	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL="+config, "TEST_GIT_HOOK_MARKER="+marker, "HOME="+home, "XDG_CONFIG_HOME="+xdg, "TMPDIR="+tempRoot)
 	cmd.Stderr = os.Stderr
 	require.NoError(cmd.Start())
@@ -1296,13 +1303,32 @@ func TestE2EServerMainIgnoresCallerGitSettings(t *testing.T) {
 		done <- cmd.Wait()
 		close(done)
 	}()
+	stopped := false
+	stopServer := func() (error, bool) {
+		if stopped {
+			return nil, true
+		}
+		stopped = true
+		_ = cmd.Process.Signal(syscall.SIGTERM)
+		select {
+		case runErr := <-done:
+			return runErr, true
+		case <-time.After(15 * time.Second):
+			_ = cmd.Process.Kill()
+			return <-done, false
+		}
+	}
+	// Shut down gracefully before t.TempDir cleanup so background monitors
+	// (such as gh auth token writing under HOME) exit before root is removed.
 	t.Cleanup(func() {
-		_ = cmd.Process.Kill()
-		<-done
+		_, _ = stopServer()
 	})
 	waitForServerInfo(t, infoFile, done)
 	_, err = os.Stat(marker)
 	require.ErrorIs(err, os.ErrNotExist)
+	runErr, graceful := stopServer()
+	require.True(graceful, "e2e-server did not exit within 15s of SIGTERM")
+	require.NoError(runErr)
 }
 
 func TestE2EServerBlocksRemoteGitClonesAndHydratesToolsPR2(t *testing.T) {

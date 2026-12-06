@@ -3630,6 +3630,7 @@ test.describe("workspace launcher", () => {
     test.setTimeout(60_000);
     await page.addInitScript(() => {
       type RecordedSocket = {
+        isListening: () => boolean;
         receiveReplayReady: () => void;
         sent: unknown[];
         url: string;
@@ -3655,6 +3656,7 @@ test.describe("workspace launcher", () => {
         protocol = "";
         readyState = MockTerminalWebSocket.OPEN;
         readonly url: string;
+        private readonly messageListeners?: Set<EventListenerOrEventListenerObject>;
         private readonly record?: RecordedSocket;
 
         constructor(url: string | URL, protocols?: string | string[]) {
@@ -3663,7 +3665,11 @@ test.describe("workspace launcher", () => {
           if (!this.url.includes("/ws/v1/workspaces/")) {
             return new NativeWebSocket(url, protocols);
           }
+          const messageListeners = new Set<EventListenerOrEventListenerObject>();
+          this.messageListeners = messageListeners;
           this.record = {
+            isListening: () =>
+              this.readyState === MockTerminalWebSocket.OPEN && (messageListeners.size > 0 || this.onmessage !== null),
             receiveReplayReady: () => {
               const replayReady = new MessageEvent("message", {
                 data: JSON.stringify({ type: "replay_ready" }),
@@ -3680,6 +3686,28 @@ test.describe("workspace launcher", () => {
             this.dispatchEvent(event);
             this.onopen?.(event);
           });
+        }
+
+        override addEventListener(
+          type: string,
+          listener: EventListenerOrEventListenerObject | null,
+          options?: boolean | AddEventListenerOptions,
+        ): void {
+          super.addEventListener(type, listener, options);
+          if (type === "message" && listener !== null) {
+            this.messageListeners?.add(listener);
+          }
+        }
+
+        override removeEventListener(
+          type: string,
+          listener: EventListenerOrEventListenerObject | null,
+          options?: boolean | EventListenerOptions,
+        ): void {
+          super.removeEventListener(type, listener, options);
+          if (type === "message" && listener !== null) {
+            this.messageListeners?.delete(listener);
+          }
         }
 
         close(): void {
@@ -3710,16 +3738,38 @@ test.describe("workspace launcher", () => {
     await launchTarget.click();
 
     await expect(page.locator('[data-pane-key="session:ws-123:codex"] .terminal-container .xterm')).toBeVisible();
+    // Xterm opens synchronously while the Effect terminal session forks
+    // asynchronously; wait until the socket exists and has attached its
+    // message listener before delivering replay_ready.
+    await expect
+      .poll(async () =>
+        page.evaluate(() =>
+          (
+            window as unknown as {
+              __kenn_forgeRecordedTerminalSockets: Array<{
+                isListening: () => boolean;
+                url: string;
+              }>;
+            }
+          ).__kenn_forgeRecordedTerminalSockets.some(
+            (socket) => socket.url.includes("/runtime/sessions/ws-123%3Acodex/terminal") && socket.isListening(),
+          ),
+        ),
+      )
+      .toBe(true);
     await page.evaluate(() => {
       for (const socket of (
         window as unknown as {
           __kenn_forgeRecordedTerminalSockets: Array<{
+            isListening: () => boolean;
             receiveReplayReady: () => void;
-            sent: unknown[];
+            url: string;
           }>;
         }
       ).__kenn_forgeRecordedTerminalSockets) {
-        socket.receiveReplayReady();
+        if (socket.url.includes("/runtime/sessions/ws-123%3Acodex/terminal") && socket.isListening()) {
+          socket.receiveReplayReady();
+        }
       }
     });
     await expect

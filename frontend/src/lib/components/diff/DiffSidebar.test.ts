@@ -100,6 +100,45 @@ describe("DiffSidebar", () => {
     expect(consoleError).not.toHaveBeenCalledWith(expect.stringContaining("effect_update_depth_exceeded"));
   });
 
+  it("updates changed and removed statuses for unchanged paths without resetting the tree", async () => {
+    const { rerender } = render(PierreFileTree, {
+      props: {
+        files: null,
+        entries: [
+          { path: "docs/guide.md", status: "added" },
+          { path: "src/app.ts", status: "modified" },
+          { path: "src/new.ts", status: "added" },
+        ],
+        selectedPath: "src/app.ts",
+      },
+    });
+
+    await findTreeItem("docs/guide.md");
+    const docsFolder = treeRoot()?.querySelector<HTMLElement>("[data-item-type='folder'][data-item-path^='docs']");
+    expect(docsFolder).toBeTruthy();
+    await fireEvent.click(docsFolder!);
+    await waitFor(() => {
+      expect(treeRoot()?.querySelector('[data-item-path="docs/guide.md"]')).toBeNull();
+    });
+
+    await rerender({
+      files: null,
+      entries: [
+        { path: "docs/guide.md", status: "added" },
+        { path: "src/app.ts", status: "deleted" },
+        { path: "src/new.ts" },
+      ],
+      selectedPath: "src/app.ts",
+    });
+
+    await waitFor(async () => {
+      expect((await findTreeItem("src/app.ts")).getAttribute("data-item-git-status")).toBe("deleted");
+      expect((await findTreeItem("src/new.ts")).hasAttribute("data-item-git-status")).toBe(false);
+    });
+    expect((await findTreeItem("src/app.ts")).getAttribute("aria-selected")).toBe("true");
+    expect(treeRoot()?.querySelector('[data-item-path="docs/guide.md"]')).toBeNull();
+  });
+
   it("preserves diff file order without folding case", async () => {
     const files = [makeFile("src/B.ts"), makeFile("src/C.ts"), makeFile("src/a.ts")];
     renderSidebar(makeDiffStore(files));

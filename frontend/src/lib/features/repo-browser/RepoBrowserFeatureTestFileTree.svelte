@@ -1,14 +1,32 @@
 <script lang="ts">
-  import type { FileTreeEntry } from "../../components/diff/file-tree-entry.js";
+  import type { FileTreeEntry, FileTreeRowTextDecoration } from "../../components/diff/file-tree-entry.js";
 
   interface Props {
     entries: FileTreeEntry[];
+    decorationKey?: unknown;
+    getRowDecoration?: ((path: string) => FileTreeRowTextDecoration | null) | undefined;
     onSelect?: ((path: string) => void) | undefined;
+    onVisiblePathsChange?: ((paths: readonly string[]) => void) | undefined;
   }
 
-  let { entries, onSelect }: Props = $props();
+  let { entries, decorationKey, getRowDecoration, onSelect, onVisiblePathsChange }: Props = $props();
+
+  $effect(() => {
+    onVisiblePathsChange?.(entries.map((entry) => entry.path));
+  });
+
+  function decorationFor(path: string): FileTreeRowTextDecoration | null {
+    void decorationKey;
+    return getRowDecoration?.(path) ?? null;
+  }
 </script>
 
 {#each entries as entry (entry.path)}
-  <button type="button" onclick={() => onSelect?.(entry.path)}>{entry.path}</button>
+  {@const decoration = decorationFor(entry.path)}
+  <button type="button" onclick={() => onSelect?.(entry.path)}>
+    <span>{entry.path}</span>
+    {#if decoration}
+      <span data-testid="tree-decoration" title={decoration.title}>{decoration.text}</span>
+    {/if}
+  </button>
 {/each}

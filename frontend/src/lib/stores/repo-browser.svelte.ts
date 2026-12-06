@@ -103,6 +103,10 @@ export function createRepoBrowserStore() {
   let tree = $state.raw<RepoBrowserTreeEntry[]>([]);
   let treeTruncated = $state(false);
   let lastChanged = $state.raw<Record<string, RepoBrowserCommit>>({});
+  let treePathSet = new Set<string>();
+  let loadedLastChangedPaths = new Set<string>();
+  let inFlightLastChangedPaths = new Set<string>();
+  let lastChangedTreeVersion = 0;
   let selectedPath = $state<string | null>(null);
   let blob = $state<RepoBrowserBlob | null>(null);
   let fileHistory = $state.raw<RepoBrowserCommit[]>([]);
@@ -116,7 +120,7 @@ export function createRepoBrowserStore() {
   let blobLoading = $state(false);
   let error = $state<string | null>(null);
 
-  const fileEntries = $derived(buildSourceBrowserFileEntries(tree, lastChanged));
+  const fileEntries = $derived(buildSourceBrowserFileEntries(tree));
   const visibleFileEntries = $derived(filterSourceBrowserFileEntriesByCategory(fileEntries, fileCategoryFilter));
   const fileCategoryCounts = $derived(countSourceBrowserFileEntriesByCategory(fileEntries));
 
@@ -146,11 +150,13 @@ export function createRepoBrowserStore() {
     };
   }
 
-  function prioritizePath(paths: string[], priorityPath: string | undefined): string[] {
-    if (!priorityPath) return paths;
-    const index = paths.indexOf(priorityPath);
-    if (index <= 0) return paths;
-    return [priorityPath, ...paths.slice(0, index), ...paths.slice(index + 1)];
+  function setTreeEntries(entries: RepoBrowserTreeEntry[]): void {
+    tree = entries;
+    treePathSet = new Set(entries.map((entry) => entry.path));
+    loadedLastChangedPaths = new Set();
+    inFlightLastChangedPaths = new Set();
+    lastChangedTreeVersion += 1;
+    lastChanged = {};
   }
 
   function loadRepo(
@@ -344,9 +350,8 @@ export function createRepoBrowserStore() {
           Effect.flatMap((payload: RepoBrowserTreeResponse) =>
             Effect.sync(() => {
               selectedRef = payload.ref ?? requestedRef;
-              tree = payload.entries ?? [];
+              setTreeEntries(payload.entries ?? []);
               treeTruncated = payload.truncated;
-              lastChanged = {};
               const requestedPathKind = requestedPath ? repoBrowserPathKind(requestedPath) : "missing";
               const requestedPathExists = requestedPathKind === "file" || requestedPathKind === "directory";
               return requestedPathExists || !requestedPath || missingPathBehavior === "fallback"
@@ -383,9 +388,6 @@ export function createRepoBrowserStore() {
               rememberUsablePathState();
             });
           }),
-          Effect.tap(() =>
-            workflow.startMetadata(owner, loadLastChanged(owner, selectedPath ?? requestedPath ?? undefined)),
-          ),
         );
       }),
     );
@@ -393,53 +395,90 @@ export function createRepoBrowserStore() {
 
   function loadLastChanged(
     owner: RepoBrowserOwner,
-    priorityPath?: string,
-  ): Effect.Effect<void, ApiProblemError | TransientTransportError, GeneratedApi> {
-    return Effect.suspend(() => {
+    requestedPaths: readonly string[],
+  ): Effect.Effect<void, never, RepoBrowserWorkflow> {
+    return Effect.gen(function* () {
+      const workflow = yield* RepoBrowserWorkflow;
+      yield* active(owner);
       const ref = repo;
       const requestedRef = treeContentQueryRef();
-      if (!ref || !requestedRef) return Effect.void;
-      const paths = prioritizePath(
-        tree.map((entry) => entry.path),
-        priorityPath,
-      );
-      if (paths.length === 0) return Effect.sync(() => (lastChanged = {}));
-      const commits: Record<string, RepoBrowserCommit> = {};
-      return Effect.forEach(
-        Array.from({ length: Math.ceil(paths.length / lastChangedBatchSize) }, (_, index) => index),
-        (index) => {
-          const batch = paths.slice(index * lastChangedBatchSize, (index + 1) * lastChangedBatchSize);
-          return executeGeneratedApiRequest("GET repository last-changed metadata", (client, signal) =>
-            providerUsesHostRoute(ref)
-              ? client.RepositoriesService.getRepoBrowserLastChangedOnHost(
-                  { ...providerHostRouteParams(ref) },
-                  {
-                    ...queryFor(ref, requestedRef),
-                    path: batch,
-                  },
-                  { signal },
-                )
-              : client.RepositoriesService.getRepoBrowserLastChanged(
-                  { ...providerRouteParams(ref) },
-                  {
-                    ...queryFor(ref, requestedRef),
-                    path: batch,
-                  },
-                  { signal },
+      if (!ref || !requestedRef || tree.length === 0) return;
+
+      const missing: string[] = [];
+      const seen = new Set<string>();
+      for (const path of requestedPaths) {
+        if (!path || seen.has(path)) continue;
+        seen.add(path);
+        if (!treePathSet.has(path) || loadedLastChangedPaths.has(path)) continue;
+        missing.push(path);
+      }
+      if (missing.length === 0) return;
+      if (missing.every((path) => inFlightLastChangedPaths.has(path))) return;
+
+      const treeVersion = lastChangedTreeVersion;
+      const batchSet = new Set(missing);
+      const batches: string[][] = [];
+      for (let offset = 0; offset < missing.length; offset += lastChangedBatchSize) {
+        batches.push(missing.slice(offset, offset + lastChangedBatchSize));
+      }
+
+      yield* Effect.uninterruptible(
+        Effect.sync(() => {
+          inFlightLastChangedPaths = batchSet;
+        }).pipe(
+          Effect.andThen(
+            workflow.startMetadata(
+              owner,
+              Effect.forEach(
+                batches,
+                (batch) =>
+                  executeGeneratedApiRequest("GET repository last-changed metadata", (client, signal) =>
+                    providerUsesHostRoute(ref)
+                      ? client.RepositoriesService.getRepoBrowserLastChangedOnHost(
+                          { ...providerHostRouteParams(ref) },
+                          {
+                            ...queryFor(ref, requestedRef),
+                            path: batch,
+                          },
+                          { signal },
+                        )
+                      : client.RepositoriesService.getRepoBrowserLastChanged(
+                          { ...providerRouteParams(ref) },
+                          {
+                            ...queryFor(ref, requestedRef),
+                            path: batch,
+                          },
+                          { signal },
+                        ),
+                  ).pipe(
+                    retryIdempotentRead,
+                    Effect.tap(() => active(owner)),
+                    Effect.tap((response: RepoBrowserLastChangedResponse) =>
+                      Effect.sync(() => {
+                        if (!selectedRef || lastChangedTreeVersion !== treeVersion) return;
+                        for (const path of batch) {
+                          loadedLastChangedPaths.add(path);
+                        }
+                        const incoming = response.commits ?? {};
+                        if (Object.keys(incoming).length > 0) {
+                          lastChanged = { ...lastChanged, ...incoming };
+                        }
+                      }),
+                    ),
+                  ),
+                { concurrency: 1, discard: true },
+              ).pipe(
+                Effect.ensuring(
+                  Effect.sync(() => {
+                    if (inFlightLastChangedPaths === batchSet) {
+                      inFlightLastChangedPaths = new Set();
+                    }
+                  }),
                 ),
-          ).pipe(
-            retryIdempotentRead,
-            Effect.tap(() => active(owner)),
-            Effect.tap((response: RepoBrowserLastChangedResponse) =>
-              Effect.sync(() => {
-                if (!selectedRef) return;
-                Object.assign(commits, response.commits ?? {});
-                lastChanged = { ...commits };
-              }),
+              ),
             ),
-          );
-        },
-        { concurrency: 1, discard: true },
+          ),
+        ),
       );
     });
   }
@@ -456,6 +495,8 @@ export function createRepoBrowserStore() {
               tree,
               treeTruncated,
               lastChanged,
+              treePathSet: new Set(treePathSet),
+              loadedLastChangedPaths: new Set(loadedLastChangedPaths),
               error,
               ...previousPathState,
             };
@@ -474,12 +515,16 @@ export function createRepoBrowserStore() {
                         tree,
                         treeTruncated,
                         lastChanged,
+                        treePathSet,
+                        loadedLastChangedPaths,
                         error,
                         selectedPath,
                         blob,
                         fileHistory,
                         selectedCommit,
                       } = previousState);
+                      inFlightLastChangedPaths = new Set();
+                      lastChangedTreeVersion += 1;
                       blobLoading = false;
                       rememberUsablePathState();
                       return false;
@@ -679,9 +724,8 @@ export function createRepoBrowserStore() {
   }
 
   function clearTreeData(): void {
-    tree = [];
+    setTreeEntries([]);
     treeTruncated = false;
-    lastChanged = {};
     selectedPath = null;
     blob = null;
     fileHistory = [];
@@ -731,6 +775,7 @@ export function createRepoBrowserStore() {
       ...view,
       loadRepo: (nextRepo: ProviderRouteRef, initial?: { ref?: RepoBrowserRef; path?: string | null }) =>
         loadRepo(owner, nextRepo, initial),
+      loadLastChanged: (paths: readonly string[]) => loadLastChanged(owner, paths),
       selectRef: (ref: RepoBrowserRef) => selectRef(owner, ref),
       selectPath: (path: string) => selectPath(owner, path),
       selectCommit: (sha: string) => selectCommit(owner, sha),
@@ -744,6 +789,7 @@ export function createRepoBrowserStore() {
       yield* workflow.stop(owner);
       if (owner !== activeOwner) return;
       yield* Effect.sync(() => {
+        inFlightLastChangedPaths = new Set();
         loading = false;
         refsLoading = false;
         blobLoading = false;

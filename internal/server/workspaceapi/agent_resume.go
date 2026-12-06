@@ -39,9 +39,33 @@ func (h *Handler) resumeWorkspaceAgent(ctx context.Context, stored db.WorkspaceR
 		return err
 	}
 	h.setRuntimeRecoveryPending(session.Key, false)
+	h.invalidateWorkspaceEnrichment(session.WorkspaceID)
+	h.broadcastWorkspaceStatus(session.WorkspaceID)
 	h.forgetRecordedRuntimeSessionIfExited(ctx, session)
 	slog.Info("resumed workspace agent", "workspace_id", session.WorkspaceID, "target_key", session.TargetKey)
 	return nil
+}
+
+// recoverRestartedRexAgent closes the shell Rex restored in place of an agent
+// and resumes its conversation right after Forge sees the restart. It runs as
+// one recovery pass, so agents lost to the same restart recover one after
+// another. Setup or deletion that owns the workspace leaves the agent pending
+// for the periodic pass.
+func (h *Handler) recoverRestartedRexAgent(ctx context.Context, info localruntime.SessionInfo) {
+	h.runtimeRecoveryPassMu.Lock()
+	defer h.runtimeRecoveryPassMu.Unlock()
+	done, start := h.beginWorkspaceSetup(info.WorkspaceID)
+	if !start {
+		return
+	}
+	defer h.finishWorkspaceSetup(info.WorkspaceID, done)
+	recoveryCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	listed := db.WorkspaceRuntimeSession{WorkspaceID: info.WorkspaceID, SessionKey: info.Key, CreatedAt: info.CreatedAt}
+	if err := h.restoreStoredRuntimeSession(recoveryCtx, listed, true); err != nil {
+		slog.Warn("recover workspace agent after its Rex server restarted",
+			"workspace_id", info.WorkspaceID, "session_key", info.Key, "err", err)
+	}
 }
 
 // recordRestartedRuntime records a runtime restarted under a stored row's key,

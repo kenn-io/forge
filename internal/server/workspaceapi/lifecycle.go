@@ -217,9 +217,12 @@ func (h *Handler) restoreRuntimeSessions(ctx context.Context, pendingOnly bool) 
 				session.Kind == string(localruntime.LaunchTargetT3Code) {
 				continue
 			}
-			// A runtime refuses to restore a key it saw exit, so an agent
-			// kept after a tmux server loss waits for the next start.
-			if h.runtime.Exited(session.SessionKey) {
+			// A runtime refuses to restore a key it saw exit, except a Rex
+			// agent lost to a Rex server restart, which recovers while Forge
+			// keeps running. An agent kept after a tmux server loss waits for
+			// the next start.
+			if exited, ok := h.runtime.ExitedSession(session.SessionKey); ok &&
+				(!exited.RexRestarted || !exited.CreatedAt.Equal(session.CreatedAt)) {
 				keptAfterLoss[session.WorkspaceID] = true
 				continue
 			}
@@ -368,6 +371,8 @@ func (h *Handler) restoreStoredRuntimeSession(ctx context.Context, listed db.Wor
 		h.removeAgentActivityRuntimeSession(session.SessionKey)
 		h.runtime.ForgetAgentExit(session.TmuxSession)
 		h.setRuntimeRecoveryPending(session.SessionKey, false)
+		h.invalidateWorkspaceEnrichment(session.WorkspaceID)
+		h.broadcastWorkspaceStatus(session.WorkspaceID)
 		closeEndedRexTerminal(ctx, session, err)
 		return nil
 	}
@@ -396,6 +401,8 @@ func (h *Handler) restoreStoredRuntimeSession(ctx context.Context, listed db.Wor
 		// own, so the forgotten runtime takes its report with it.
 		h.removeAgentActivityRuntimeSession(session.SessionKey)
 		h.setRuntimeRecoveryPending(session.SessionKey, false)
+		h.invalidateWorkspaceEnrichment(session.WorkspaceID)
+		h.broadcastWorkspaceStatus(session.WorkspaceID)
 		closeEndedRexTerminal(ctx, session, err)
 		return nil
 	}
@@ -490,6 +497,9 @@ func (h *Handler) HandleRuntimeSessionExit(info localruntime.SessionInfo) {
 	}
 	if h.keepAgentAfterServerLoss(info) {
 		h.invalidateWorkspaceEnrichment(info.WorkspaceID)
+		if info.RexRestarted {
+			h.runBackground(func(ctx context.Context) { h.recoverRestartedRexAgent(ctx, info) })
+		}
 		return
 	}
 	h.runtimeRecoveryMu.Lock()
@@ -609,8 +619,9 @@ func (h *Handler) keepAgentAfterServerLoss(info localruntime.SessionInfo) bool {
 		h.exitDecisions = make(map[string]exitDecision)
 	}
 	if info.RexRestarted {
-		// Rex restored the agent's terminal with a shell in its place. The
-		// next start closes that shell and resumes the conversation.
+		// Rex restored the agent's terminal with a shell in its place. Live
+		// recovery closes that shell and resumes the conversation right away,
+		// and periodic passes retry if that attempt fails.
 		h.exitDecisions[info.Key] = exitDecision{createdAt: info.CreatedAt, keep: true}
 		h.setRuntimeRecoveryPending(info.Key, true)
 		slog.Info("keep workspace agent for recovery after its Rex server restarted",

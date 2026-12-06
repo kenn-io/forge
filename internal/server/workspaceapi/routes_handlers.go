@@ -3008,7 +3008,7 @@ func (s *Handler) forgetRecordedRuntimeSessionIfExited(
 	if pending {
 		return
 	}
-	if exited, ok := s.runtime.ExitedSession(session.Key); ok && s.keepAgentAfterTmuxServerLoss(exited) {
+	if exited, ok := s.runtime.ExitedSession(session.Key); ok && s.keepAgentAfterServerLoss(exited) {
 		s.invalidateWorkspaceEnrichment(session.WorkspaceID)
 		return
 	}
@@ -3059,6 +3059,7 @@ func (s *Handler) recordRuntimeSession(
 			Scope:               scope,
 			TmuxSession:         session.TmuxSession,
 			RexBlockID:          session.RexBlockID,
+			RexInstanceID:       session.RexInstanceID,
 			T3CodeEnvironmentID: session.T3CodeEnvironmentID,
 			T3CodeThreadID:      session.T3CodeThreadID,
 			CreatedAt:           session.CreatedAt,

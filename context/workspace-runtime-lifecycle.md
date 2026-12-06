@@ -36,6 +36,13 @@ tmux/ptyowner persistence, idle stop, and terminal transport. See
     a failed cleanup or a crash keeps the exit
     (`workspaceapi/lifecycle.go::forgetExitedRuntime`). Activity
     sampling reads Rex tabs and agents by block ID.
+  - A restarted Rex server restores every terminal under its block ID with a
+    shell, or a program its own resume rules start, in place of the program.
+    Runtime rows save the server instance that started the program; an agent
+    under another instance is lost, never reattached. Forge closes the
+    restored terminal before it resumes the conversation, so two programs
+    never run one conversation, and keeps an agent lost while it watched for
+    the next start (`localruntime/rex_runtime.go::attachRestoredRexSession`).
     Agent environments reach Rex through the tmux handoff script because Rex
     saves block options to disk.
   - Rex runtimes follow tmux policy: never idle-stopped, and tmux prune and

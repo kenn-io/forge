@@ -25,6 +25,7 @@ Pick the narrowest lane that exercises the behavior's real owner:
 - **Live opt-in tests:**
   - Workspace Rex lifecycle and terminal changes use a disposable Rex 1.0.1 server sharing the test's temporary filesystem:
     `KENN_FORGE_LIVE_REX_SOCKET=/path/to/server.sock go test ./internal/workspace/... ./internal/terminal ./internal/server/... ./cmd/kenn-forge -run TestLive -shuffle=on`.
+    Tests that restart Rex run a private server from `KENN_FORGE_LIVE_REX_BINARY=/path/to/rex`.
     Never fake the Rex protocol in tests; default CI covers Rex only through an unreachable socket.
   - GraphQL query shape changes require
     `KENN_FORGE_LIVE_GITHUB_TESTS=1 go test ./internal/github ./platform/github -run 'TestLive.*GraphQLQueriesValidateAgainstGitHub' -shuffle=on`.

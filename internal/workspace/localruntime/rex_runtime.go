@@ -53,7 +53,9 @@ func (l rexSessionLifecycle) Stop(ctx context.Context) error {
 // rexPTY keeps one attachment to a Rex terminal for as long as its program
 // runs. Rex owns the program, so a lost connection is not an exit: the
 // attachment reconnects until Rex reports the program's exit status or
-// confirms the terminal is gone.
+// confirms the terminal is gone. When it knows the server instance that
+// started the program, a reconnect to another instance ends it too: a
+// restarted Rex restores the terminal with a shell in the program's place.
 type rexPTY struct {
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -62,9 +64,15 @@ type rexPTY struct {
 	input  chan []byte
 	sizes  chan rex.Size
 
+	// instance names the server process that started the program, or is
+	// empty when any instance may run it.
+	instance string
+
 	mu       sync.Mutex
 	size     rex.Size
 	exitCode int
+	// restarted reports that the program ended because its server restarted.
+	restarted bool
 }
 
 // rexInputWait bounds how long typed input waits for a reconnecting terminal.
@@ -76,25 +84,37 @@ var errRexTerminalClosed = errors.New("the Rex terminal is closed")
 type rexTerminal struct {
 	// attach shows the terminal until its program exits or the attachment ends.
 	attach func(ctx context.Context, opts rex.AttachOptions) (*int, error)
-	// running reports whether the terminal's program still runs.
-	running func(ctx context.Context) (bool, error)
+	// probe reports the terminal's program and the server instance.
+	probe func(ctx context.Context) (rexBlock, error)
 }
 
 var newRexReattachBackOff = func() backoff.BackOff { return internalretry.DefaultBackOff() }
 
-func startRexPTY(endpoint, sessionID, blockID string) *rexPTY {
-	return attachRexPTY(rexTerminal{
+func startRexPTY(info SessionInfo) *rexPTY {
+	endpoint, sessionID, blockID := info.RexEndpoint, info.RexSessionID, info.RexBlockID
+	terminal := rexTerminal{
 		attach: func(ctx context.Context, opts rex.AttachOptions) (*int, error) {
 			opts.SessionID, opts.BlockID = sessionID, blockID
 			return rex.Attach(ctx, endpoint, opts)
 		},
-		running: func(ctx context.Context) (bool, error) {
-			return RexBlockRunning(ctx, endpoint, sessionID, blockID)
+		probe: func(ctx context.Context) (rexBlock, error) {
+			return rexBlockProgram(ctx, endpoint, sessionID, blockID)
 		},
-	})
+	}
+	return attachRexPTY(terminal, rexPTYInstance(info))
 }
 
-func attachRexPTY(terminal rexTerminal) *rexPTY {
+// rexPTYInstance is the server instance a session's attachment must stay on.
+// A shell that Rex restores is still a shell, so only an agent is lost when
+// its server restarts.
+func rexPTYInstance(info SessionInfo) string {
+	if info.Kind != LaunchTargetAgent {
+		return ""
+	}
+	return info.RexInstanceID
+}
+
+func attachRexPTY(terminal rexTerminal, instance string) *rexPTY {
 	ctx, cancel := context.WithCancel(context.Background())
 	p := &rexPTY{
 		ctx:      ctx,
@@ -105,6 +125,7 @@ func attachRexPTY(terminal rexTerminal) *rexPTY {
 		sizes:    make(chan rex.Size, 1),
 		size:     rex.Size{Columns: 120, Rows: 30},
 		exitCode: -1,
+		instance: instance,
 	}
 	go p.run(terminal)
 	return p
@@ -113,7 +134,26 @@ func attachRexPTY(terminal rexTerminal) *rexPTY {
 func (p *rexPTY) run(terminal rexTerminal) {
 	defer close(p.done)
 	defer close(p.output)
+	lost := false
 	exitCode, err := backoff.Retry(p.ctx, func() (int, error) {
+		if lost {
+			// Check the terminal before reattaching: attaching to a restored
+			// terminal would show its shell as the program.
+			block, err := terminal.probe(p.ctx)
+			if err != nil {
+				return -1, fmt.Errorf("check the Rex terminal before reattaching: %w", err)
+			}
+			if p.instance != "" && block.instance != "" && block.instance != p.instance {
+				p.mu.Lock()
+				p.restarted = true
+				p.mu.Unlock()
+				return -1, nil
+			}
+			if !block.running {
+				// The program ended while nothing was attached to see its status.
+				return -1, nil
+			}
+		}
 		p.mu.Lock()
 		size := p.size
 		p.mu.Unlock()
@@ -126,12 +166,8 @@ func (p *rexPTY) run(terminal rexTerminal) {
 		if p.ctx.Err() != nil {
 			return -1, backoff.Permanent(p.ctx.Err())
 		}
-		running, probeErr := terminal.running(p.ctx)
-		if probeErr == nil && !running {
-			// The program ended while nothing was attached to see its status.
-			return -1, nil
-		}
-		return -1, errors.Join(errors.New("lost the Rex terminal attachment"), err, probeErr)
+		lost = true
+		return -1, errors.Join(errors.New("lost the Rex terminal attachment"), err)
 	},
 		backoff.WithBackOff(newRexReattachBackOff()),
 		backoff.WithMaxElapsedTime(0),
@@ -209,6 +245,13 @@ func (p *rexPTY) ExitCode() int {
 	return p.exitCode
 }
 
+// Restarted reports that the program ended because its Rex server restarted.
+func (p *rexPTY) Restarted() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.restarted
+}
+
 // Close detaches. The program keeps running in Rex.
 func (p *rexPTY) Close() { p.cancel() }
 
@@ -277,6 +320,7 @@ func (m *Manager) startRexSession(
 		return nil, fmt.Errorf("start Rex terminal: %w", err)
 	}
 	info.RexEndpoint, info.RexSessionID, info.RexBlockID = rexSession.Endpoint, created.SessionID, created.BlockID
+	info.RexInstanceID = created.InstanceID
 	slog.Debug(
 		"runtime session rex window started",
 		"workspace_id", info.WorkspaceID,
@@ -285,7 +329,7 @@ func (m *Manager) startRexSession(
 		"rex_session_id", info.RexSessionID,
 		"rex_block_id", info.RexBlockID,
 	)
-	return newRexSession(info, startRexPTY(info.RexEndpoint, info.RexSessionID, info.RexBlockID)), nil
+	return newRexSession(info, startRexPTY(info)), nil
 }
 
 // attachRestoredRexSession reconnects to a terminal that kept running in Rex
@@ -294,11 +338,22 @@ func attachRestoredRexSession(ctx context.Context, info SessionInfo) (*session, 
 	if info.RexEndpoint == "" || info.RexSessionID == "" {
 		return nil, fmt.Errorf("%w: the workspace of %q has no Rex session", ErrSessionNotFound, info.Key)
 	}
-	running, exit, err := rexBlockProgram(ctx, info.RexEndpoint, info.RexSessionID, info.RexBlockID)
+	block, err := rexBlockProgram(ctx, info.RexEndpoint, info.RexSessionID, info.RexBlockID)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %q: %w", ErrSessionUnavailable, info.Key, err)
 	}
-	if exit != nil {
+	if info.Kind == LaunchTargetAgent && info.RexInstanceID != "" && block.instance != "" &&
+		block.instance != info.RexInstanceID {
+		// Rex restarted since it started the agent and restored its terminal
+		// with a shell, or with a program Rex's own resume rules started, in
+		// the agent's place. Close it before recovery resumes the
+		// conversation, so two programs never run it at once.
+		if err := CloseRexBlock(ctx, info.RexEndpoint, info.RexSessionID, info.RexBlockID); err != nil {
+			return nil, fmt.Errorf("%w: close the terminal Rex restored for %q: %w", ErrSessionUnavailable, info.Key, err)
+		}
+		return nil, fmt.Errorf("%w: Rex restarted after it started the agent of %q", ErrSessionNotFound, info.Key)
+	}
+	if exit := block.exit; exit != nil {
 		// Rex kept the terminal only to report this exit. It stays until the
 		// caller has acted on the exit, so a failed cleanup still shows the
 		// next start how the agent ended.
@@ -307,10 +362,10 @@ func attachRestoredRexSession(ctx context.Context, info SessionInfo) (*session, 
 			rexEndpoint: info.RexEndpoint, rexSessionID: info.RexSessionID, rexBlockID: info.RexBlockID,
 		}
 	}
-	if !running {
+	if !block.running {
 		return nil, fmt.Errorf("%w: Rex terminal for %q has ended", ErrSessionNotFound, info.Key)
 	}
-	return newRexSession(info, startRexPTY(info.RexEndpoint, info.RexSessionID, info.RexBlockID)), nil
+	return newRexSession(info, startRexPTY(info)), nil
 }
 
 func newRexSession(info SessionInfo, pty *rexPTY) *session {

@@ -488,7 +488,7 @@ func (h *Handler) HandleRuntimeSessionExit(info localruntime.SessionInfo) {
 	if pending {
 		return
 	}
-	if h.keepAgentAfterTmuxServerLoss(info) {
+	if h.keepAgentAfterServerLoss(info) {
 		h.invalidateWorkspaceEnrichment(info.WorkspaceID)
 		return
 	}
@@ -576,13 +576,13 @@ func (h *Handler) keepsExitedChat(info localruntime.SessionInfo) bool {
 	return supervised
 }
 
-// keepAgentAfterTmuxServerLoss retains an agent whose tmux server or tmux
-// client was killed, as on a host shutdown, so recovery resumes its
-// conversation. A tmux client exits 0 whenever its session ends, even when
-// tmux exits after its last session. A non-zero exit therefore means the
-// client or server was lost, unless tmux reports the session gone while the
-// server it ran on still runs, as when a launch fails before its client
-// attaches. A replacement server, started by another terminal or by recovery
+// keepAgentAfterServerLoss retains an agent whose tmux server or tmux client
+// was killed, as on a host shutdown, or whose Rex server restarted, so
+// recovery resumes its conversation. A tmux client exits 0 whenever its
+// session ends, even when tmux exits after its last session. A non-zero exit
+// therefore means the client or server was lost, unless tmux reports the
+// session gone while the server it ran on still runs, as when a launch fails
+// before its client attaches. A replacement server, started by another terminal or by recovery
 // before this exit was handled, does not make the session ended. If tmux
 // cannot be checked, the agent is kept: a finished agent never reaches this
 // check.
@@ -593,15 +593,31 @@ func (h *Handler) keepsExitedChat(info localruntime.SessionInfo) bool {
 // A clean client exit means the session ended. The pane wrapper's record says
 // whether the agent finished or was killed with its wrapper, or by HUP, KILL,
 // or TERM, as when a shutdown signals every process before tmux and Forge.
-func (h *Handler) keepAgentAfterTmuxServerLoss(info localruntime.SessionInfo) bool {
-	if h.workspaces == nil || info.Kind != localruntime.LaunchTargetAgent ||
-		info.TmuxSession == "" || info.ExitCode == nil {
+func (h *Handler) keepAgentAfterServerLoss(info localruntime.SessionInfo) bool {
+	if h.workspaces == nil || info.Kind != localruntime.LaunchTargetAgent || info.ExitCode == nil {
+		return false
+	}
+	if !info.RexRestarted && info.TmuxSession == "" {
 		return false
 	}
 	h.exitDecisionMu.Lock()
 	defer h.exitDecisionMu.Unlock()
 	if decision, ok := h.exitDecisions[info.Key]; ok && decision.createdAt.Equal(info.CreatedAt) {
 		return decision.keep
+	}
+	if h.exitDecisions == nil {
+		h.exitDecisions = make(map[string]exitDecision)
+	}
+	if info.RexRestarted {
+		// Rex restored the agent's terminal with a shell in its place. The
+		// next start closes that shell and resumes the conversation.
+		h.exitDecisions[info.Key] = exitDecision{createdAt: info.CreatedAt, keep: true}
+		h.setRuntimeRecoveryPending(info.Key, true)
+		slog.Info("keep workspace agent for recovery after its Rex server restarted",
+			"workspace_id", info.WorkspaceID,
+			"session_key", info.Key,
+			"target_key", info.TargetKey)
+		return true
 	}
 	// One read of the record serves the decision and its cleanup, so a status
 	// written in between is never lost. The record stays until the agent's row
@@ -614,9 +630,6 @@ func (h *Handler) keepAgentAfterTmuxServerLoss(info localruntime.SessionInfo) bo
 		exit, recorded = h.runtime.AgentExit(info.TmuxSession)
 	}
 	keep, err := h.classifyAgentExit(info, exit, recorded)
-	if h.exitDecisions == nil {
-		h.exitDecisions = make(map[string]exitDecision)
-	}
 	h.exitDecisions[info.Key] = exitDecision{createdAt: info.CreatedAt, keep: keep}
 	if !keep {
 		return false

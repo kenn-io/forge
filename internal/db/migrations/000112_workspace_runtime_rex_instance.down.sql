@@ -1,0 +1,1 @@
+ALTER TABLE forge_workspace_runtime_sessions DROP COLUMN rex_instance_id;

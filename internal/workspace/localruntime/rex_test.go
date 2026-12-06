@@ -80,8 +80,9 @@ func TestRexPTYReattachesUntilRexReportsTheProgramEnded(t *testing.T) {
 		{err: errors.New("cannot reach the Rex server")},
 		{exit: &exitStatus},
 	}
-	// The second liveness check fails as it would while Rex restarts.
-	probes := []error{nil, errors.New("cannot reach the Rex server")}
+	// Each reattach first checks the terminal. One check fails, as it would
+	// while the Rex server is briefly unreachable.
+	probes := []error{nil, errors.New("cannot reach the Rex server"), nil}
 	var sizes []rex.Size
 	pty := attachRexPTY(rexTerminal{
 		attach: func(_ context.Context, opts rex.AttachOptions) (*int, error) {
@@ -91,12 +92,12 @@ func TestRexPTYReattachesUntilRexReportsTheProgramEnded(t *testing.T) {
 			_, _ = opts.Out.Write([]byte("painted\n"))
 			return next.exit, next.err
 		},
-		running: func(context.Context) (bool, error) {
+		probe: func(context.Context) (rexBlock, error) {
 			err := probes[0]
 			probes = probes[1:]
-			return err == nil, err
+			return rexBlock{running: err == nil, instance: "instance-a"}, err
 		},
-	})
+	}, "instance-a")
 	require.NoError(t, pty.Resize(ptysize.Geometry{Cols: 90, Rows: 33}))
 
 	var painted int
@@ -120,8 +121,8 @@ func TestRexPTYEndsWhenRexConfirmsTheTerminalIsGone(t *testing.T) {
 			attached++
 			return nil, rex.ErrDisconnected
 		},
-		running: func(context.Context) (bool, error) { return false, nil },
-	})
+		probe: func(context.Context) (rexBlock, error) { return rexBlock{}, nil },
+	}, "")
 
 	<-pty.Done()
 
@@ -140,11 +141,11 @@ func TestRexPTYDetachStopsReattachingWithoutEndingTheProgram(t *testing.T) {
 			<-ctx.Done()
 			return nil, nil
 		},
-		running: func(context.Context) (bool, error) {
+		probe: func(context.Context) (rexBlock, error) {
 			probed = true
-			return true, nil
+			return rexBlock{running: true}, nil
 		},
-	})
+	}, "")
 	<-attached
 
 	pty.Close()
@@ -152,6 +153,72 @@ func TestRexPTYDetachStopsReattachingWithoutEndingTheProgram(t *testing.T) {
 
 	assert.False(t, probed)
 	assert.Equal(t, -1, pty.ExitCode())
+}
+
+// A restarted Rex restores an agent's terminal with a shell in its place.
+// Reattaching would show that shell as the agent, so the program has ended,
+// lost with its server, and its session reports why.
+func TestRexAgentEndsWhenItsServerRestarted(t *testing.T) {
+	fastRexReattach(t)
+	exits := make(chan SessionInfo, 1)
+	m := NewManager(Options{OnSessionExit: func(info SessionInfo) { exits <- info }})
+	t.Cleanup(m.Shutdown)
+	attached := 0
+	pty := attachRexPTY(rexTerminal{
+		attach: func(context.Context, rex.AttachOptions) (*int, error) {
+			attached++
+			return nil, rex.ErrDisconnected
+		},
+		probe: func(context.Context) (rexBlock, error) {
+			return rexBlock{running: true, instance: "instance-b"}, nil
+		},
+	}, "instance-a")
+	info := SessionInfo{
+		Key: "ws-1_agent", WorkspaceID: "ws-1", TargetKey: "agent", Kind: LaunchTargetAgent,
+		RexSessionID: "session:a", RexBlockID: "block:a", RexInstanceID: "instance-a",
+	}
+	session := newRexSession(info, pty)
+	m.mu.Lock()
+	m.storeSessionLocked(info.Key, session)
+	m.mu.Unlock()
+	go m.watchSession(session)
+
+	exited := <-exits
+
+	assert.Equal(t, 1, attached, "the restored shell is never attached")
+	assert.True(t, exited.RexRestarted)
+	require.NotNil(t, exited.ExitCode)
+	assert.Equal(t, -1, *exited.ExitCode)
+}
+
+// A shell tab has nothing to lose to a restart: Rex restores it as a shell.
+func TestRexShellReattachesAfterItsServerRestarted(t *testing.T) {
+	fastRexReattach(t)
+	exitStatus := 0
+	attaches := []*int{nil, &exitStatus}
+	m := NewManager(Options{})
+	t.Cleanup(m.Shutdown)
+	terminal := rexTerminal{
+		attach: func(context.Context, rex.AttachOptions) (*int, error) {
+			next := attaches[0]
+			attaches = attaches[1:]
+			if next == nil {
+				return nil, rex.ErrDisconnected
+			}
+			return next, nil
+		},
+		probe: func(context.Context) (rexBlock, error) {
+			return rexBlock{running: true, instance: "instance-b"}, nil
+		},
+	}
+	info := SessionInfo{Kind: LaunchTargetPlainShell, RexInstanceID: "instance-a"}
+	pty := attachRexPTY(terminal, rexPTYInstance(info))
+
+	<-pty.Done()
+
+	assert.Empty(t, attaches, "the shell is reattached until it exits")
+	assert.Equal(t, 0, pty.ExitCode())
+	assert.False(t, pty.Restarted())
 }
 
 // rexSessionDuringOutage stores a running Rex session whose server cannot be
@@ -175,8 +242,8 @@ func rexSessionOnSocket(t *testing.T, m *Manager, socket string) (*rexPTY, chan<
 				return nil, nil
 			}
 		},
-		running: func(context.Context) (bool, error) { return true, nil },
-	})
+		probe: func(context.Context) (rexBlock, error) { return rexBlock{running: true}, nil },
+	}, "")
 	t.Cleanup(pty.Close)
 	info := SessionInfo{
 		Key: "ws-1_tab", WorkspaceID: "ws-1", TargetKey: "agent", Kind: LaunchTargetAgent,

@@ -1318,13 +1318,23 @@ func deferredMergeCheckStateDetail(aggregateStatus string, keys []deferredMergeC
 	if aggregateState == "unknown" {
 		return "unknown", false, nil
 	}
+	captured := make(map[deferredMergeCheckKey]struct{}, len(keys))
+	capturedNameCount := make(map[string]int, len(keys))
+	for _, key := range keys {
+		if _, seen := captured[key]; !seen {
+			captured[key] = struct{}{}
+			capturedNameCount[key.Name]++
+		}
+	}
 	pending := false
 	missingCaptured := false
 	for _, key := range keys {
 		check, ok := byKey[key]
-		if !ok && key.App == "" && nameCount[key.Name] == 1 {
+		if !ok && key.App == "" && nameCount[key.Name] == 1 && capturedNameCount[key.Name] == 1 {
 			// GraphQL check runs can omit checkSuite.app while REST populates
-			// it; match by unique check name when App was empty at queue time.
+			// it; match by check name when App was empty at queue time and the
+			// name is unique on both sides, so one refreshed check cannot
+			// satisfy two captured checks.
 			check, ok = byName[key.Name]
 		}
 		if !ok {

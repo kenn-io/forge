@@ -210,6 +210,23 @@ func TestDeferredMergeCheckStateDetailEmptyAppFallbackAndMissingCapturedFlag(t *
 	require.Equal("pending", state)
 	require.True(missingOnly)
 
+	// One refreshed check cannot satisfy two captured checks: when the
+	// captured name also has an app-identified check, the empty-App capture
+	// does not fall back to the refreshed check that the other one matches.
+	state, missingOnly, err = deferredMergeCheckStateDetail(
+		"success",
+		[]deferredMergeCheckKey{
+			{App: "", Name: "unit"},
+			{App: "GitHub Actions", Name: "unit"},
+		},
+		mustDeferredMergeChecksJSON(t, []db.CICheck{
+			{App: "GitHub Actions", Name: "unit", Status: "completed", Conclusion: "success"},
+		}),
+	)
+	require.NoError(err)
+	require.Equal("pending", state)
+	require.True(missingOnly)
+
 	// A refreshed check missing App must never satisfy checks captured with a
 	// non-empty App (otherwise one empty-App pass could satisfy same-named
 	// checks from different apps).

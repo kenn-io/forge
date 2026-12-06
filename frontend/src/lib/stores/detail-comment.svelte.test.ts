@@ -352,4 +352,58 @@ describe("createDetailStore submitComment", () => {
     await vi.waitFor(() => expect(postCalls.some((p) => p.includes("/sync"))).toBe(true));
     await vi.waitFor(() => expect(loadPulls).toHaveBeenCalled());
   });
+
+  it("still synchronizes discussion when an overlapping refresh supersedes the pre-sync read after posting a comment", async () => {
+    const initial = { ...makeDetail([], 1), detail_loaded: false };
+    const postedEvent = { ID: 42, EventType: "issue_comment", Body: "posted comment" };
+    const synced = {
+      ...makeDetail([postedEvent], 1),
+      detail_loaded: true,
+      detail_fetched_at: "2026-01-01T00:00:05Z",
+    };
+    const postCommentRead = Promise.withResolvers<{ data: typeof initial }>();
+    let getCount = 0;
+    const postCalls: string[] = [];
+
+    const client = {
+      GET: vi.fn(async () => {
+        getCount++;
+        if (getCount === 1) return { data: initial };
+        if (getCount === 2) return await postCommentRead.promise;
+        return { data: initial };
+      }),
+      POST: vi.fn(async (path: string) => {
+        postCalls.push(path);
+        if (path.includes("/comments")) return { data: { ID: 42 } };
+        if (path.includes("/sync")) return { data: synced };
+        return { data: undefined };
+      }),
+      PUT: vi.fn(),
+      DELETE: vi.fn(),
+    };
+
+    const store = createDetailStore({ client });
+    await loadDetail(store, "octo", "repo", 1, { ...pullRef, sync: false });
+    expect(store.getDiscussionLoaded()).toBe(false);
+
+    const submitted = submitComment(store, "octo", "repo", 1, "posted comment");
+    await submitted;
+    await vi.waitFor(() => expect(getCount).toBe(2));
+
+    // An overlapping SSE-triggered refresh completes before submitComment's
+    // pre-sync GET returns, superseding it with detail_loaded still false.
+    await Effect.runPromise(
+      testRuntime().runCommand(store.refreshDetailOnlyEffect("octo", "repo", 1, pullRef), {
+        operation: "reconcile overlapping provider event",
+        safeContext: {},
+        onFailure: () => {},
+      }).await,
+    );
+    postCommentRead.resolve({ data: initial });
+
+    await vi.waitFor(() => expect(postCalls.some((p) => p.includes("/sync"))).toBe(true));
+    await vi.waitFor(() => expect(store.getDiscussionLoaded()).toBe(true));
+    expect(store.getDetail()?.events).toEqual([postedEvent]);
+    expect(getFlashes()).toEqual([]);
+  });
 });

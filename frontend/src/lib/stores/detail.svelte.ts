@@ -261,6 +261,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
   let selectionGeneration = 0;
   let detailRequestSequence = 0;
   const latestSuccessfulDetailRequestSequenceBySelection = new Map<string, number>();
+  const inFlightDetailRefreshSequencesBySelection = new Map<string, Set<number>>();
   let activeSelectionKey: string | null = null;
   let detailVisitKey: string | null = null;
   // Tracks the PR (if any) whose local body has been edited since
@@ -1507,6 +1508,12 @@ export function createDetailStore(opts: DetailStoreOptions) {
       const { ref, key } = refreshRequest(owner, name, number, identity);
       const requestSequence = ++detailRequestSequence;
       const envelopeTick = nextWorkspaceLifecycleTick();
+      let activeSequences = inFlightDetailRefreshSequencesBySelection.get(key);
+      if (activeSequences === undefined) {
+        activeSequences = new Set();
+        inFlightDetailRefreshSequencesBySelection.set(key, activeSequences);
+      }
+      activeSequences.add(requestSequence);
       const ownership = (): "current" | "irrelevant" | "superseded" => {
         if (activeSelectionKey !== key) return "irrelevant";
         if (
@@ -1574,8 +1581,43 @@ export function createDetailStore(opts: DetailStoreOptions) {
               };
             }),
         }),
+        Effect.ensuring(
+          Effect.sync(() => {
+            const current = inFlightDetailRefreshSequencesBySelection.get(key);
+            if (current === undefined) return;
+            current.delete(requestSequence);
+            if (current.size === 0) inFlightDetailRefreshSequencesBySelection.delete(key);
+          }),
+        ),
       );
     });
+  }
+
+  function isNewerFetchedAt(candidate: string | undefined, current: string | undefined): boolean {
+    if (!candidate) return false;
+    if (!current) return true;
+    const candidateMs = Date.parse(candidate);
+    const currentMs = Date.parse(current);
+    if (Number.isFinite(candidateMs) && Number.isFinite(currentMs)) {
+      return candidateMs > currentMs;
+    }
+    return candidate !== current;
+  }
+
+  function detailMissingSyncedState(next: PullDetail): boolean {
+    if (detail === null) return true;
+    if (Boolean(next.detail_loaded) && (!detailLoaded || !discussionLoaded)) return true;
+    if (isNewerFetchedAt(next.detail_fetched_at, detail.detail_fetched_at)) return true;
+    return JSON.stringify(detail.events) !== JSON.stringify(withHiddenDeletedComments(next).events);
+  }
+
+  function hasOverlappingInFlightDetailRead(key: string, startedReadSequence: number): boolean {
+    const active = inFlightDetailRefreshSequencesBySelection.get(key);
+    if (active === undefined) return false;
+    for (const seq of active) {
+      if (seq > startedReadSequence) return true;
+    }
+    return false;
   }
 
   function syncDetailEffect(
@@ -1587,6 +1629,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
     return Effect.suspend(() => {
       const { ref, key } = refreshRequest(owner, name, number, identity);
       const expectedGeneration = syncGeneration;
+      const startedReadSequence = detailRequestSequence;
       const envelopeTick = nextWorkspaceLifecycleTick();
       const isCurrent = () => expectedGeneration === syncGeneration && activeSelectionKey === key;
       if (isCurrent()) syncing = true;
@@ -1602,19 +1645,43 @@ export function createDetailStore(opts: DetailStoreOptions) {
         Effect.tap(() => Effect.sync(reconcileListsAfterDetailSync)),
         Effect.flatMap((next) =>
           Effect.gen(function* () {
-            const applied = yield* rebasePullMutations(ref, next, envelopeTick, () => {
+            let rejectedByNewerEnvelope = false;
+            let applied = yield* rebasePullMutations(ref, next, envelopeTick, () => {
               if (!isCurrent()) return false;
               storeError = null;
               const didApply = applyEnvelopeAt(envelopeTick, () => {
                 applyRefreshedDetail(withPreservedLocalBody(next));
               });
-              if (didApply) noteObservedFetchedAt(next.detail_fetched_at);
+              if (didApply) {
+                noteObservedFetchedAt(next.detail_fetched_at);
+              } else {
+                rejectedByNewerEnvelope = true;
+              }
               return didApply;
             });
+            // A read started while POST /sync was in flight carries a newer
+            // envelope tick and can hold pre-sync SQLite state (such as
+            // detail_loaded=false or missing posted comments). Re-read SQLite
+            // after the sync commits both when that read already rejected this
+            // envelope and when it is still pending so it is superseded without
+            // clobbering any workspace created during the sync.
+            const needsPostSyncRead =
+              isCurrent() &&
+              ((!applied && rejectedByNewerEnvelope && detailMissingSyncedState(next)) ||
+                hasOverlappingInFlightDetailRead(key, startedReadSequence));
+            if (needsPostSyncRead) {
+              const followUp = yield* Effect.result(
+                refreshDetailOnlyEffect(owner, name, number, ref, expectedGeneration, true),
+              );
+              if (Result.isSuccess(followUp) && followUp.success.applied) {
+                applied = true;
+              }
+            }
             // An overlapping read may already carry this synchronized action context.
             return (
               applied ||
               (isCurrent() &&
+                !detailMissingSyncedState(next) &&
                 detail?.merge_request.State === next.merge_request.State &&
                 detail?.reviewed_head_sha === next.reviewed_head_sha &&
                 detail?.platform_head_sha === next.platform_head_sha &&
@@ -2491,7 +2558,9 @@ export function createDetailStore(opts: DetailStoreOptions) {
       yield* invokeMutationCallback(callbacks.onSuccess);
       yield* invokeMutationCallback(callbacks.onSettled);
       if (gen === undefined) return;
-      yield* refreshDetailOnlyEffect(owner, name, number, ref);
+      // An overlapping same-generation SSE refresh may supersede this pre-sync
+      // read; do not abort before syncDetailEffect runs.
+      yield* refreshDetailOnlyEffect(owner, name, number, ref, gen, true);
       if (gen === syncGeneration) {
         yield* syncDetailEffect(owner, name, number, ref);
       }

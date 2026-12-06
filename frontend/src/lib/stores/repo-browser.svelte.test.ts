@@ -219,9 +219,9 @@ function testClient(): TestClient {
 
 let runtime: OwnedAppRuntime | undefined;
 
-function createTestRepoBrowserStore(client: TestClient) {
+function createTestRepoBrowserStore(client: TestClient, options?: Parameters<typeof createRepoBrowserStore>[0]) {
   runtime = makeTestAppRuntime(client);
-  return createRepoBrowserStore().mount();
+  return createRepoBrowserStore(options).mount();
 }
 
 async function runStoreEffect<A, E>(program: Effect.Effect<A, E, AppServices>): Promise<A> {
@@ -242,8 +242,9 @@ afterEach(async () => {
 });
 
 describe("createRepoBrowserStore", () => {
-  it("loads refs, tree metadata, first blob, and file history for a repo", async () => {
-    const store = createTestRepoBrowserStore(testClient());
+  it("loads refs, tree metadata, first blob, and file history without eagerly fetching last-changed", async () => {
+    const client = testClient();
+    const store = createTestRepoBrowserStore(client);
 
     await runStoreEffect(store.loadRepo(repo));
 
@@ -251,17 +252,23 @@ describe("createRepoBrowserStore", () => {
     expect(store.getSelectedPath()).toBe("README.md");
     expect(store.getBlob()?.content).toBe("# Widgets\n");
     expect(store.getFileHistory().map((item) => item.subject)).toEqual(["readme changed"]);
+    expect(requestedURLs(client).some((url) => url.includes("/browser/last-changed"))).toBe(false);
+    expect(store.getLastChanged()).toEqual({});
+
+    const entriesBefore = store.getFileEntries();
+    await runStoreEffect(store.loadLastChanged(["README.md", "src/app.ts"]));
+
     await vi.waitFor(() => {
-      expect(store.getFileEntries().map((entry) => [entry.path, entry.lastChanged?.subject])).toEqual([
-        ["README.md", "readme changed"],
-        ["src/app.ts", "app changed"],
-      ]);
+      expect(store.getLastChanged()["README.md"]?.subject).toBe("readme changed");
+      expect(store.getLastChanged()["src/app.ts"]?.subject).toBe("app changed");
     });
+    // Updating last-changed metadata must not rebuild file entries.
+    expect(store.getFileEntries()).toBe(entriesBefore);
   });
 
-  it("loads last-changed metadata for file trees larger than one backend batch", async () => {
-    const entries = Array.from({ length: 251 }, (_, index) => ({
-      path: `src/file-${index.toString().padStart(3, "0")}.ts`,
+  it("loads last-changed metadata only for requested visible paths, batching and skipping loaded paths", async () => {
+    const entries = Array.from({ length: 6 }, (_, index) => ({
+      path: `src/file-${index}.ts`,
       type: "blob",
       size: 10,
     }));
@@ -299,29 +306,112 @@ describe("createRepoBrowserStore", () => {
         }
         if (
           url ===
-          "/repo/github/acme/widgets/browser/blob?repo_path=acme%2Fwidgets&ref_type=commit&ref_sha=main-sha&path=src%2Ffile-250.ts"
+          "/repo/github/acme/widgets/browser/blob?repo_path=acme%2Fwidgets&ref_type=commit&ref_sha=main-sha&path=src%2Ffile-5.ts"
         ) {
-          return Promise.resolve(blobResponse("src/file-250.ts", "export const selected = true;\n"));
+          return Promise.resolve(blobResponse("src/file-5.ts", "export const selected = true;\n"));
         }
         if (
           url ===
-          "/repo/github/acme/widgets/browser/history?repo_path=acme%2Fwidgets&ref_type=commit&ref_sha=main-sha&path=src%2Ffile-250.ts"
+          "/repo/github/acme/widgets/browser/history?repo_path=acme%2Fwidgets&ref_type=commit&ref_sha=main-sha&path=src%2Ffile-5.ts"
         ) {
-          return Promise.resolve(historyResponse("src/file-250.ts", "changed src/file-250.ts"));
+          return Promise.resolve(historyResponse("src/file-5.ts", "changed src/file-5.ts"));
+        }
+        return base.GET(path, options);
+      }),
+    };
+    const store = createTestRepoBrowserStore(client, { lastChangedBatchSize: 2 });
+
+    await runStoreEffect(store.loadRepo(repo, { path: "src/file-5.ts" }));
+
+    expect(store.getBlob()?.path).toBe("src/file-5.ts");
+    expect(lastChangedBatches).toEqual([]);
+
+    await runStoreEffect(store.loadLastChanged(["src/file-0.ts", "src/file-1.ts", "src/file-2.ts", "missing.ts"]));
+
+    await vi.waitFor(() => {
+      expect(lastChangedBatches).toEqual([["src/file-0.ts", "src/file-1.ts"], ["src/file-2.ts"]]);
+      expect(store.getLastChanged()["src/file-0.ts"]?.subject).toBe("changed src/file-0.ts");
+      expect(store.getLastChanged()["src/file-2.ts"]?.subject).toBe("changed src/file-2.ts");
+    });
+    expect(store.getLastChanged()["src/file-3.ts"]).toBeUndefined();
+    expect(store.getLastChanged()["src/file-5.ts"]).toBeUndefined();
+
+    // Subsequent visible-row updates skip already-loaded paths and only fetch new ones.
+    await runStoreEffect(store.loadLastChanged(["src/file-1.ts", "src/file-2.ts", "src/file-3.ts"]));
+    await vi.waitFor(() => {
+      expect(lastChangedBatches).toEqual([["src/file-0.ts", "src/file-1.ts"], ["src/file-2.ts"], ["src/file-3.ts"]]);
+      expect(store.getLastChanged()["src/file-3.ts"]?.subject).toBe("changed src/file-3.ts");
+    });
+  });
+
+  it("keeps covered in-flight last-changed requests alive and aborts stale ones when visible rows move", async () => {
+    const entries = [
+      { path: "README.md", type: "blob", size: 12 },
+      { path: "src/app.ts", type: "blob", size: 30 },
+      { path: "docs/guide.md", type: "blob", size: 20 },
+    ];
+    const base = testClient();
+    const signals: AbortSignal[] = [];
+    const requests: string[][] = [];
+    const client = {
+      GET: vi.fn<RouteMethod>((path, options) => {
+        const url = testURL(path, options);
+        if (
+          url ===
+          "/repo/github/acme/widgets/browser/tree?repo_path=acme%2Fwidgets&ref_type=branch&ref_name=main&ref_sha=main-sha"
+        ) {
+          return Promise.resolve({
+            data: {
+              repo,
+              ref: { type: "branch", name: "main", sha: "main-sha", stale: false },
+              entries,
+              truncated: false,
+            },
+            response: new Response(null, { status: 200 }),
+          });
+        }
+        if (url.startsWith("/repo/github/acme/widgets/browser/last-changed?")) {
+          const params = new URL(`http://forge.test${url}`).searchParams;
+          const paths = params.getAll("path");
+          requests.push(paths);
+          const signal = options?.signal;
+          if (signal) signals.push(signal);
+          if (paths.includes("README.md")) {
+            return new Promise((_resolve, reject) => {
+              signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), {
+                once: true,
+              });
+            });
+          }
+          return Promise.resolve({
+            data: {
+              repo,
+              ref: { type: "branch", name: "main", sha: "main-sha", stale: false },
+              commits: Object.fromEntries(paths.map((filePath) => [filePath, commit(`changed ${filePath}`)])),
+            },
+            response: new Response(null, { status: 200 }),
+          });
         }
         return base.GET(path, options);
       }),
     };
     const store = createTestRepoBrowserStore(client);
+    await runStoreEffect(store.loadRepo(repo));
 
-    await runStoreEffect(store.loadRepo(repo, { path: "src/file-250.ts" }));
+    await runStoreEffect(store.loadLastChanged(["README.md", "src/app.ts"]));
+    await vi.waitFor(() => expect(requests).toEqual([["README.md", "src/app.ts"]]));
 
-    expect(store.getBlob()?.path).toBe("src/file-250.ts");
+    // A subset of already in-flight paths must not restart or abort the request.
+    await runStoreEffect(store.loadLastChanged(["README.md"]));
+    expect(signals[0]?.aborted).toBe(false);
+    expect(requests).toEqual([["README.md", "src/app.ts"]]);
+
+    // Scrolling to new unloaded rows aborts the stale request and fetches the new rows.
+    await runStoreEffect(store.loadLastChanged(["docs/guide.md"]));
     await vi.waitFor(() => {
-      expect(lastChangedBatches.map((batch) => batch.length)).toEqual([250, 1]);
-      expect(lastChangedBatches[0]?.[0]).toBe("src/file-250.ts");
-      expect(store.getFileEntries()[0]?.lastChanged?.subject).toBe("changed src/file-000.ts");
-      expect(store.getFileEntries()[250]?.lastChanged?.subject).toBe("changed src/file-250.ts");
+      expect(signals[0]?.aborted).toBe(true);
+      expect(requests).toEqual([["README.md", "src/app.ts"], ["docs/guide.md"]]);
+      expect(store.getLastChanged()["docs/guide.md"]?.subject).toBe("changed docs/guide.md");
     });
   });
 
@@ -333,7 +423,7 @@ describe("createRepoBrowserStore", () => {
         const url = testURL(path, options);
         if (
           url ===
-          "/repo/github/acme/widgets/browser/last-changed?repo_path=acme%2Fwidgets&ref_type=commit&ref_sha=main-sha&path=src%2Fapp.ts&path=README.md"
+          "/repo/github/acme/widgets/browser/last-changed?repo_path=acme%2Fwidgets&ref_type=commit&ref_sha=main-sha&path=README.md&path=src%2Fapp.ts"
         ) {
           return lastChanged.promise;
         }
@@ -343,11 +433,12 @@ describe("createRepoBrowserStore", () => {
     const store = createTestRepoBrowserStore(client);
 
     await runStoreEffect(store.loadRepo(repo, { path: "src/app.ts" }));
+    await runStoreEffect(store.loadLastChanged(["README.md", "src/app.ts"]));
 
     expect(store.getSelectedPath()).toBe("src/app.ts");
     expect(store.getBlob()?.path).toBe("src/app.ts");
     expect(store.getFileHistory().map((item) => item.subject)).toEqual(["app changed"]);
-    expect(store.getFileEntries().map((entry) => entry.lastChanged)).toEqual([undefined, undefined]);
+    expect(store.getLastChanged()).toEqual({});
 
     lastChanged.resolve({
       data: {
@@ -361,10 +452,8 @@ describe("createRepoBrowserStore", () => {
       response: new Response(null, { status: 200 }),
     });
     await vi.waitFor(() => {
-      expect(store.getFileEntries().map((entry) => entry.lastChanged?.subject)).toEqual([
-        "readme changed",
-        "app changed",
-      ]);
+      expect(store.getLastChanged()["README.md"]?.subject).toBe("readme changed");
+      expect(store.getLastChanged()["src/app.ts"]?.subject).toBe("app changed");
     });
   });
 
@@ -710,6 +799,7 @@ describe("createRepoBrowserStore", () => {
     await vi.waitFor(() => {
       expect(store.getTree().map((entry) => entry.path)).toEqual(["README.md", "src/app.ts"]);
     });
+    const metadataLoad = runStoreEffect(store.loadLastChanged(["README.md", "src/app.ts"]));
     const selectedPath = runStoreEffect(store.selectPath("src/app.ts"));
     lastChanged.resolve({
       data: {
@@ -723,16 +813,17 @@ describe("createRepoBrowserStore", () => {
       response: new Response(null, { status: 200 }),
     });
 
-    await Promise.all([load, selectedPath]);
+    await Promise.all([load, metadataLoad, selectedPath]);
 
     expect(store.getSelectedPath()).toBe("src/app.ts");
     expect(store.getBlob()?.path).toBe("src/app.ts");
     expect(store.getFileHistory().map((item) => item.subject)).toEqual(["app changed"]);
   });
 
-  it("keeps a user path selection when last-changed metadata fails after tree load", async () => {
+  it("keeps a user path selection when last-changed metadata fails and allows retry", async () => {
     const base = testClient();
     const lastChanged = deferredResponse();
+    let failFirstLastChanged = true;
     const client = {
       GET: vi.fn<RouteMethod>((path, options) => {
         const url = testURL(path, options);
@@ -740,7 +831,11 @@ describe("createRepoBrowserStore", () => {
           url ===
           "/repo/github/acme/widgets/browser/last-changed?repo_path=acme%2Fwidgets&ref_type=commit&ref_sha=main-sha&path=README.md&path=src%2Fapp.ts"
         ) {
-          return lastChanged.promise;
+          if (failFirstLastChanged) {
+            failFirstLastChanged = false;
+            return lastChanged.promise;
+          }
+          return base.GET(path, options);
         }
         return base.GET(path, options);
       }),
@@ -751,19 +846,26 @@ describe("createRepoBrowserStore", () => {
     await vi.waitFor(() => {
       expect(store.getTree().map((entry) => entry.path)).toEqual(["README.md", "src/app.ts"]);
     });
+    const metadataLoad = runStoreEffect(store.loadLastChanged(["README.md", "src/app.ts"]));
     const selectedPath = runStoreEffect(store.selectPath("src/app.ts"));
     lastChanged.resolve({
       error: { detail: "last changed failed" },
       response: new Response(null, { status: 500 }),
     });
 
-    await Promise.all([load, selectedPath]);
+    await Promise.all([load, metadataLoad, selectedPath]);
 
     expect(store.getTree().map((entry) => entry.path)).toEqual(["README.md", "src/app.ts"]);
     expect(store.getSelectedPath()).toBe("src/app.ts");
     expect(store.getBlob()?.path).toBe("src/app.ts");
     expect(store.getFileHistory().map((item) => item.subject)).toEqual(["app changed"]);
     expect(store.getError()).toBeNull();
+
+    // Failed paths were not marked loaded, so a later request can populate them.
+    await runStoreEffect(store.loadLastChanged(["README.md", "src/app.ts"]));
+    await vi.waitFor(() => {
+      expect(store.getLastChanged()["src/app.ts"]?.subject).toBe("app changed");
+    });
   });
 
   it("clears path-dependent data while a new path is loading", async () => {

@@ -1,15 +1,20 @@
 <script lang="ts">
   import { FileTree, preparePresortedFileTreeInput } from "@pierre/trees";
   import type { FileTreeOptions } from "@pierre/trees";
-  import { Effect } from "effect";
+  import { Effect, FiberHandle } from "effect";
   import { onMount, untrack } from "svelte";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { makeAnimationFrameScheduler } from "../../browser/animation-frame.js";
+  import { observeResize } from "../../browser/observers.js";
   import type { DiffFile } from "../../api/types.js";
-  import type { FileTreeEntry } from "./file-tree-entry.js";
+  import type { FileTreeEntry, FileTreeRowTextDecoration } from "./file-tree-entry.js";
 
   type TreeGitStatus = NonNullable<FileTreeOptions["gitStatus"]>[number];
   type TreeRowDecoration = NonNullable<FileTreeOptions["renderRowDecoration"]>;
+
+  const VIRTUALIZED_INITIAL_VISIBLE_ROWS = 40;
+  const VIRTUALIZED_OVERSCAN = 12;
+  const SCROLL_SETTLE_DELAY_MS = 100;
 
   interface Props {
     files: readonly DiffFile[] | null | undefined;
@@ -17,7 +22,11 @@
     selectedPath?: string | null;
     selectedPathRevealKey?: number;
     ariaLabel?: string;
+    virtualized?: boolean;
+    decorationKey?: unknown;
+    getRowDecoration?: ((path: string) => FileTreeRowTextDecoration | null) | undefined;
     onSelect?: (path: string) => void;
+    onVisiblePathsChange?: ((paths: readonly string[]) => void) | undefined;
   }
 
   const {
@@ -26,18 +35,27 @@
     selectedPath = null,
     selectedPathRevealKey = 0,
     ariaLabel = "Changed files",
+    virtualized = false,
+    decorationKey = undefined,
+    getRowDecoration = undefined,
     onSelect,
+    onVisiblePathsChange = undefined,
   }: Props = $props();
   const runtime = getAppRuntime();
 
   let host: HTMLElement | undefined = $state();
   let tree: FileTree | undefined;
-  let renderedTreeKey = "";
+  let renderedStructureKey = "";
+  let renderedGitStatusKey = "";
   let syncingSelection = false;
   let selectedPathForFrame: string | undefined;
   let cancelSelectedPathFrame = (): void => {};
   let requestSelectedPathFrame = (): boolean => false;
   let lastSelectedPathRevealKey: number | null = null;
+  let lastEmittedVisiblePathsKey = "";
+  let currentEntryDecorations = new Map<string, FileTreeRowTextDecoration>();
+  let currentGetRowDecoration: ((path: string) => FileTreeRowTextDecoration | null) | undefined;
+  let currentOnVisiblePathsChange: ((paths: readonly string[]) => void) | undefined;
 
   const safeEntries = $derived.by<FileTreeEntry[]>(() => {
     if (entries) return [...entries];
@@ -47,38 +65,33 @@
     }));
   });
   const treePaths = $derived(safeEntries.map((file) => file.path));
-  const preparedTreeInput = $derived(preparePresortedFileTreeInput(treePaths));
+  const treeStructureKey = $derived(`${virtualized ? "v" : "f"}\0${treePaths.join("\0")}`);
   const treeGitStatus = $derived(
-    safeEntries.flatMap((file): TreeGitStatus[] => file.status ? [{
-      path: file.path,
-      status: file.status,
-    }] : []),
+    safeEntries.flatMap((file): TreeGitStatus[] =>
+      file.status
+        ? [
+            {
+              path: file.path,
+              status: file.status,
+            },
+          ]
+        : [],
+    ),
   );
-  const treeDecorations = $derived(new Map(safeEntries.map((file) => [file.path, file])));
-  const treeKey = $derived(
-    `${treePaths.join("\0")}\n${treeGitStatus.map((item) => `${item.path}:${item.status}`).join("\0")}\n${safeEntries.map((item) => `${item.path}:${item.decoration ?? ""}`).join("\0")}`,
-  );
-  const renderRowDecoration = $derived.by<TreeRowDecoration>(() => (context) => {
-    if (context.row.kind !== "file") return null;
-    const entry = treeDecorations.get(context.item.path);
-    if (!entry?.decoration) return null;
-    return {
-      text: entry.decoration,
-      ...(entry.decorationTitle && { title: entry.decorationTitle }),
-    };
+  const treeGitStatusKey = $derived(treeGitStatus.map((item) => `${item.path}:${item.status}`).join("\0"));
+  const entryDecorations = $derived.by(() => {
+    const map = new Map<string, FileTreeRowTextDecoration>();
+    for (const file of safeEntries) {
+      if (!file.decoration) continue;
+      map.set(file.path, {
+        text: file.decoration,
+        ...(file.decorationTitle ? { title: file.decorationTitle } : {}),
+      });
+    }
+    return map;
   });
-  const treeOptions = $derived<FileTreeOptions>({
-    preparedInput: preparedTreeInput,
-    initialExpansion: "open",
-    initialVisibleRowCount: Math.max(100, treePaths.length * 4),
-    overscan: Math.max(100, treePaths.length * 4),
-    flattenEmptyDirectories: true,
-    density: "compact",
-    icons: { set: "complete", colored: false },
-    gitStatus: treeGitStatus,
-    renderRowDecoration,
-    onSelectionChange: handleTreeSelection,
-    unsafeCSS: `
+
+  const treeUnsafeCSS = `
       [data-type='item'] {
         box-sizing: border-box;
         max-width: calc(100% - var(--trees-item-margin-x) * 2);
@@ -121,8 +134,23 @@
         text-decoration: line-through;
         opacity: 0.7;
       }
-    `,
-  });
+    `;
+
+  function resolveRowDecoration(path: string): FileTreeRowTextDecoration | null {
+    const external = currentGetRowDecoration?.(path);
+    if (external?.text) return external;
+    return currentEntryDecorations.get(path) ?? null;
+  }
+
+  const lookupRowDecoration: TreeRowDecoration = (context) => {
+    if (context.row.kind !== "file") return null;
+    const decoration = resolveRowDecoration(context.item.path);
+    if (!decoration?.text) return null;
+    return {
+      text: decoration.text,
+      ...(decoration.title && { title: decoration.title }),
+    };
+  };
 
   onMount(() => {
     const execution = runtime.runCommand(
@@ -149,27 +177,198 @@
     return () => {
       execution.interrupt();
       cancelSelectedPathFrame();
-      tree?.cleanUp();
-      tree = undefined;
     };
   });
 
   $effect(() => {
-    if (!host) return;
-    if (tree && renderedTreeKey === treeKey) {
-      untrack(syncSelectedPath);
-      return;
+    currentOnVisiblePathsChange = onVisiblePathsChange;
+  });
+
+  $effect(() => {
+    const activeHost = host;
+    const nextStructureKey = treeStructureKey;
+    if (!activeHost) return;
+
+    const paths = untrack(() => treePaths);
+    const gitStatus = untrack(() => treeGitStatus);
+    const gitStatusKey = untrack(() => treeGitStatusKey);
+    const isVirtualized = untrack(() => virtualized);
+    currentEntryDecorations = untrack(() => entryDecorations);
+    currentGetRowDecoration = untrack(() => getRowDecoration);
+    currentOnVisiblePathsChange = untrack(() => onVisiblePathsChange);
+
+    const preparedTreeInput = preparePresortedFileTreeInput(paths);
+    const nextTree = new FileTree({
+      preparedInput: preparedTreeInput,
+      initialExpansion: "open",
+      initialVisibleRowCount: isVirtualized ? VIRTUALIZED_INITIAL_VISIBLE_ROWS : Math.max(100, paths.length * 4),
+      overscan: isVirtualized ? VIRTUALIZED_OVERSCAN : Math.max(100, paths.length * 4),
+      flattenEmptyDirectories: true,
+      density: "compact",
+      icons: { set: "complete", colored: false },
+      gitStatus,
+      renderRowDecoration: lookupRowDecoration,
+      onSelectionChange: handleTreeSelection,
+      unsafeCSS: treeUnsafeCSS,
+    });
+    tree = nextTree;
+    renderedStructureKey = nextStructureKey;
+    renderedGitStatusKey = gitStatusKey;
+    lastEmittedVisiblePathsKey = "";
+    untrack(() => {
+      nextTree.render({ fileTreeContainer: activeHost });
+      syncSelectedPath();
+    });
+
+    let observerExecution: ReturnType<typeof runtime.runCommand> | undefined;
+    if (currentOnVisiblePathsChange) {
+      untrack(() => {
+        emitVisiblePaths(nextTree, activeHost, isVirtualized);
+      });
+      observerExecution = untrack(() =>
+        runtime.runCommand(
+          Effect.scoped(observeVisiblePaths(nextTree, activeHost, isVirtualized)),
+          {
+            operation: "observe visible file tree rows",
+            safeContext: {},
+            onFailure: () => {},
+          },
+        ),
+      );
     }
-    tree?.cleanUp();
-    tree = new FileTree(treeOptions);
-    tree.render({ fileTreeContainer: host });
-    renderedTreeKey = treeKey;
-    untrack(syncSelectedPath);
+
+    return () => {
+      observerExecution?.interrupt();
+      nextTree.cleanUp();
+      if (tree === nextTree) {
+        tree = undefined;
+        renderedStructureKey = "";
+        renderedGitStatusKey = "";
+      }
+    };
+  });
+
+  $effect(() => {
+    const nextGitStatusKey = treeGitStatusKey;
+    const nextGitStatus = treeGitStatus;
+    if (!tree || renderedGitStatusKey === nextGitStatusKey) return;
+    if (untrack(() => renderedStructureKey !== treeStructureKey)) return;
+    tree.setGitStatus(nextGitStatus);
+    renderedGitStatusKey = nextGitStatusKey;
+  });
+
+  $effect(() => {
+    void decorationKey;
+    const nextGetRowDecoration = getRowDecoration;
+    const nextEntryDecorations = entryDecorations;
+    currentGetRowDecoration = nextGetRowDecoration;
+    currentEntryDecorations = nextEntryDecorations;
+    if (!host || !tree) return;
+    if (untrack(() => renderedStructureKey !== treeStructureKey)) return;
+    const activeHost = host;
+    const activeTree = tree;
+    untrack(() => {
+      if (!hasMountedDecorationChange(activeHost)) return;
+      activeTree.render({ fileTreeContainer: activeHost });
+    });
   });
 
   $effect(() => {
     syncSelectedPath();
   });
+
+  function observeVisiblePaths(activeTree: FileTree, activeHost: HTMLElement, isVirtualized: boolean) {
+    return Effect.gen(function* () {
+      const frameScheduler = yield* makeAnimationFrameScheduler(
+        Effect.sync(() => emitVisiblePaths(activeTree, activeHost, isVirtualized)),
+      );
+      const runScrollSettle = yield* FiberHandle.makeRuntime<never, never, void>();
+
+      yield* Effect.acquireRelease(
+        Effect.sync(() => activeTree.subscribe(() => frameScheduler.schedule())),
+        (unsubscribe) => Effect.sync(() => unsubscribe()),
+      );
+
+      const scrollEl = activeHost.shadowRoot?.querySelector<HTMLElement>("[data-file-tree-virtualized-scroll='true']");
+      if (scrollEl) {
+        const onScroll = () => {
+          runScrollSettle(
+            Effect.sleep(`${SCROLL_SETTLE_DELAY_MS} millis`).pipe(
+              Effect.andThen(Effect.sync(() => emitVisiblePaths(activeTree, activeHost, isVirtualized))),
+            ),
+          );
+        };
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            scrollEl.addEventListener("scroll", onScroll, { passive: true });
+          }),
+          () =>
+            Effect.sync(() => {
+              scrollEl.removeEventListener("scroll", onScroll);
+            }),
+        );
+        if (typeof ResizeObserver !== "undefined") {
+          yield* observeResize(scrollEl, () => {
+            frameScheduler.schedule();
+          });
+        }
+      }
+
+      return yield* Effect.never;
+    });
+  }
+
+  function computeVisibleFilePaths(activeTree: FileTree, activeHost: HTMLElement, isVirtualized: boolean): string[] {
+    const totalRows = activeTree.getVisibleCount();
+    if (totalRows <= 0) return [];
+    const itemHeight = Math.max(1, activeTree.getItemHeight());
+    const scrollEl = activeHost.shadowRoot?.querySelector<HTMLElement>("[data-file-tree-virtualized-scroll='true']");
+    const scrollTop = scrollEl?.scrollTop ?? 0;
+    const measuredHeight = scrollEl ? scrollEl.getBoundingClientRect().height || scrollEl.clientHeight : 0;
+    const fallbackHeight = (isVirtualized ? VIRTUALIZED_INITIAL_VISIBLE_ROWS : totalRows) * itemHeight;
+    const viewportHeight = measuredHeight > 0 ? measuredHeight : fallbackHeight;
+    const buffer = isVirtualized ? VIRTUALIZED_OVERSCAN : 0;
+    const startIndex = Math.max(0, Math.floor(scrollTop / itemHeight) - buffer);
+    const endIndex = Math.min(totalRows - 1, Math.ceil((scrollTop + viewportHeight) / itemHeight) - 1 + buffer);
+    if (endIndex < startIndex) return [];
+    const rows = activeTree.getVisibleRows(startIndex, endIndex);
+    const paths: string[] = [];
+    for (const row of rows) {
+      if (row.kind === "file") {
+        paths.push(row.path);
+      }
+    }
+    return paths;
+  }
+
+  function emitVisiblePaths(activeTree: FileTree, activeHost: HTMLElement, isVirtualized: boolean): void {
+    const callback = currentOnVisiblePathsChange;
+    if (!callback) return;
+    const paths = computeVisibleFilePaths(activeTree, activeHost, isVirtualized);
+    const key = paths.join("\0");
+    if (key === lastEmittedVisiblePathsKey) return;
+    lastEmittedVisiblePathsKey = key;
+    callback(paths);
+  }
+
+  function hasMountedDecorationChange(activeHost: HTMLElement): boolean {
+    const root = activeHost.shadowRoot;
+    if (!root) return false;
+    for (const rowEl of root.querySelectorAll<HTMLElement>("[data-item-type='file'][data-item-path]")) {
+      const path = rowEl.dataset.itemPath;
+      if (!path) continue;
+      const next = resolveRowDecoration(path);
+      const span = rowEl.querySelector<HTMLElement>("[data-item-section='decoration'] > span");
+      const currentText = span?.textContent ?? "";
+      const currentTitle = span?.getAttribute("title") ?? "";
+      const nextText = next?.text ?? "";
+      const nextTitle = next?.title ?? "";
+      if (currentText !== nextText || currentTitle !== nextTitle) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   function handleTreeSelection(paths: readonly string[]): void {
     if (syncingSelection) return;
@@ -202,6 +401,9 @@
     if (selectedPathRevealKey === 0) return;
     if (!path || !canRevealPath) return;
     tree?.focusNearestPath(path);
+    if (virtualized) {
+      tree?.scrollToPath(path, { offset: "nearest", focus: false });
+    }
     scheduleSelectedPathIntoView(path);
   }
 

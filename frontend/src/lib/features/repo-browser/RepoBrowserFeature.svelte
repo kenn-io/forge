@@ -8,7 +8,7 @@
   import { diffFileCategoryOptions, type DiffFileCategoryFilter } from "../../utils/diff-categories.js";
   import PierreFileTree from "../../components/diff/PierreFileTree.svelte";
   import { SplitResizeHandle, type SplitResizeEvent } from "@kenn-io/kit-ui";
-  import type { FileTreeEntry } from "../../components/diff/file-tree-entry.js";
+  import type { FileTreeEntry, FileTreeRowTextDecoration } from "../../components/diff/file-tree-entry.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import type { SourceBrowserFileEntry } from "../../utils/source-browser-files.js";
   import type { RepoBrowserCommit, RepoBrowserRef } from "../../api/types.js";
@@ -90,9 +90,12 @@
   let historyWidth = $state(DEFAULT_HISTORY_WIDTH);
   let historyResizeStartWidth = DEFAULT_HISTORY_WIDTH;
   let historyRailVisible = $state(true);
+  let visibleTreePaths = $state.raw<readonly string[]>([]);
+  const commitDecorationCache = new WeakMap<RepoBrowserCommit, FileTreeRowTextDecoration>();
 
   const selectedPath = $derived(store.getSelectedPath());
   const selectedRef = $derived(store.getSelectedRef());
+  const lastChanged = $derived(store.getLastChanged());
   const selectedBlob = $derived(store.getBlob());
   const selectedCommitDetail = $derived(store.getSelectedCommit());
   const selectedFile = $derived(findSelectedFile(store.getFileEntries(), selectedPath));
@@ -105,7 +108,7 @@
     if (!query) return files;
     return files.filter((entry) => entry.path.toLowerCase().includes(query));
   });
-  const treeEntries = $derived(shownFiles.map(toTreeEntry));
+  const treeEntries = $derived(shownFiles.map((file): FileTreeEntry => ({ path: file.path })));
   const categoryCounts = $derived(store.getFileCategoryCounts());
   const visibleCategoryOptions = $derived(
     diffFileCategoryOptions.filter((option) => option.value === "all" || categoryCounts[option.value] > 0),
@@ -194,6 +197,23 @@
     if (nextMode !== currentMode) {
       store.setViewMode(nextMode);
     }
+  });
+
+  $effect(() => {
+    const currentTree = store.getTree();
+    const ref = selectedRef;
+    const paths = visibleTreePaths;
+    if (currentTree.length === 0 || !ref || paths.length === 0) return;
+    void ref.type;
+    void ref.name;
+    void ref.sha;
+    untrack(() => {
+      runtime.runCommand(mounted.loadLastChanged(paths), {
+        operation: "load visible repository last-changed metadata",
+        safeContext: { count: paths.length },
+        onFailure: () => {},
+      });
+    });
   });
 
   function routeKey(value: RepoBrowserFeatureRoute): string {
@@ -490,15 +510,22 @@
     historyWidth = clampHistoryWidth(historyResizeStartWidth - event.delta);
   }
 
-  function toTreeEntry(file: SourceBrowserFileEntry): FileTreeEntry {
-    const lastChanged = file.lastChanged;
-    return {
-      path: file.path,
-      ...(lastChanged ? {
-        decoration: formatRepoBrowserCommitAge(lastChanged.authored_at),
-        decorationTitle: `${formatRepoBrowserCommitDate(lastChanged.authored_at)} · ${lastChanged.subject} (${lastChanged.sha.slice(0, 12)})`,
-      } : {}),
-    };
+  function rowDecorationForPath(path: string): FileTreeRowTextDecoration | null {
+    const commit = store.getLastChanged()[path];
+    if (!commit) return null;
+    let cached = commitDecorationCache.get(commit);
+    if (!cached) {
+      cached = {
+        text: formatRepoBrowserCommitAge(commit.authored_at),
+        title: `${formatRepoBrowserCommitDate(commit.authored_at)} · ${commit.subject} (${commit.sha.slice(0, 12)})`,
+      };
+      commitDecorationCache.set(commit, cached);
+    }
+    return cached;
+  }
+
+  function handleVisibleTreePathsChange(paths: readonly string[]): void {
+    visibleTreePaths = paths;
   }
 
   function findSelectedFile(
@@ -716,8 +743,12 @@
           entries={treeEntries}
           selectedPath={selectedPath}
           {selectedPathRevealKey}
+          virtualized
+          decorationKey={lastChanged}
+          getRowDecoration={rowDecorationForPath}
           ariaLabel="Repository files"
           onSelect={selectPath}
+          onVisiblePathsChange={handleVisibleTreePathsChange}
         />
       </div>
     </aside>
@@ -989,8 +1020,11 @@
   }
 
   .repo-browser__tree {
+    display: flex;
     flex: 1 1 auto;
+    flex-direction: column;
     min-height: 0;
+    overflow: hidden;
     padding: 0 4px 8px;
   }
 

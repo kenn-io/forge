@@ -17,15 +17,17 @@ export function formatRepoBrowserFileSize(bytes: number): string {
   return `${formatDecimal(kib / 1024)} MB`;
 }
 
+const commitDateFormatter = new Intl.DateTimeFormat(undefined, {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+});
+
 export function formatRepoBrowserCommitDate(value: string | null | undefined): string {
   if (!value) return "";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
-  return new Intl.DateTimeFormat(undefined, {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  }).format(date);
+  return commitDateFormatter.format(date);
 }
 
 export function formatRepoBrowserCommitAge(value: string | null | undefined, now: Date = new Date()): string {

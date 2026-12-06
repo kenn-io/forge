@@ -1,4 +1,4 @@
-import type { RepoBrowserCommit, RepoBrowserTreeEntry } from "../api/types.js";
+import type { RepoBrowserTreeEntry } from "../api/types.js";
 import {
   categorizeDiffFile,
   type DiffFileCategory,
@@ -11,19 +11,16 @@ export interface SourceBrowserFileEntry {
   type: string;
   size: number;
   category: DiffFileCategory;
-  lastChanged?: RepoBrowserCommit | undefined;
 }
 
 export function buildSourceBrowserFileEntries(
   entries: readonly RepoBrowserTreeEntry[] | null | undefined,
-  lastChanged?: Record<string, RepoBrowserCommit> | null | undefined,
 ): SourceBrowserFileEntry[] {
   return (entries ?? []).map((entry) => ({
     path: entry.path,
     type: entry.type,
     size: entry.size,
     category: categorizeDiffFile(entry.path),
-    lastChanged: lastChanged?.[entry.path],
   }));
 }
 

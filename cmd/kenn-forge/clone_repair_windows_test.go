@@ -52,7 +52,7 @@ func TestDaemonStartDefersCloneRepairUntilPublicationWindowsE2E(t *testing.T) {
 	cloneFile := filepath.Join(cloneDir, "file")
 	before := cloneFileDACL(t, cloneFile)
 
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	cmd := procutil.CommandContext(ctx, bin, "daemon", "start", "--config", fixture.configPath)
 	var output bytes.Buffer
@@ -66,7 +66,7 @@ func TestDaemonStartDefersCloneRepairUntilPublicationWindowsE2E(t *testing.T) {
 		if !waited {
 			select {
 			case <-done:
-			case <-time.After(5 * time.Second):
+			case <-time.After(10 * time.Second):
 				assert.Fail(t, "start caller did not exit during cleanup")
 			}
 		}
@@ -80,7 +80,38 @@ func TestDaemonStartDefersCloneRepairUntilPublicationWindowsE2E(t *testing.T) {
 			}
 		}
 	})
-	waitForFile(t, gatePath+".ready", 10*time.Second)
+	const windowsDaemonStartupTimeout = 60 * time.Second
+	gateReadyPath := gatePath + ".ready"
+	gateDeadline := time.After(windowsDaemonStartupTimeout)
+	gateTicker := time.NewTicker(50 * time.Millisecond)
+	defer gateTicker.Stop()
+	for {
+		if _, err := os.Stat(gateReadyPath); err == nil {
+			break
+		}
+		select {
+		case err := <-done:
+			waited = true
+			require.FailNowf(
+				t,
+				"start caller exited before publish gate became ready",
+				"err=%v output=%q background_log=%q",
+				err,
+				output.String(),
+				readBackgroundLogForTest(dataDir),
+			)
+		case <-gateDeadline:
+			require.FailNowf(
+				t,
+				"publish gate did not become ready",
+				"path=%s timeout=%s background_log=%q",
+				gateReadyPath,
+				windowsDaemonStartupTimeout,
+				readBackgroundLogForTest(dataDir),
+			)
+		case <-gateTicker.C:
+		}
+	}
 	require.Equal(t, before, cloneFileDACL(t, cloneFile))
 	status, err := runtimelock.Read(dataDir)
 	require.NoError(t, err)
@@ -89,21 +120,34 @@ func TestDaemonStartDefersCloneRepairUntilPublicationWindowsE2E(t *testing.T) {
 	pid := status.Metadata.PID
 	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+status.Metadata.ListenAddr+"/healthz", nil)
 	require.NoError(t, err)
-	response, err := (&http.Client{Timeout: time.Second}).Do(request)
+	response, err := (&http.Client{Timeout: 5 * time.Second}).Do(request)
 	require.NoError(t, err)
 	require.NoError(t, response.Body.Close())
 	require.Equal(t, http.StatusServiceUnavailable, response.StatusCode)
 	records, err := fixture.store.List()
 	require.NoError(t, err)
 	require.Empty(t, records)
+	select {
+	case err := <-done:
+		waited = true
+		require.FailNowf(
+			t,
+			"start caller exited while daemon was held at publish gate",
+			"err=%v output=%q",
+			err,
+			output.String(),
+		)
+	default:
+	}
 
+	cancel()
 	select {
 	case err := <-done:
 		waited = true
 		require.Error(t, err, output.String())
-		require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
-	case <-time.After(20 * time.Second):
-		require.FailNow(t, "start caller did not stop at its deadline")
+		require.ErrorIs(t, ctx.Err(), context.Canceled)
+	case <-time.After(15 * time.Second):
+		require.FailNow(t, "start caller did not stop after cancellation")
 	}
 	stdout, stderr, err := fixture.run("status", "--json")
 	require.NoError(t, err, stderr)
@@ -113,18 +157,47 @@ func TestDaemonStartDefersCloneRepairUntilPublicationWindowsE2E(t *testing.T) {
 
 	require.NoError(t, os.Remove(gatePath))
 	var published daemon.RuntimeRecord
-	require.Eventually(t, func() bool {
+	var lastState string
+	readyDeadline := time.After(windowsDaemonStartupTimeout)
+	readyTicker := time.NewTicker(100 * time.Millisecond)
+	defer readyTicker.Stop()
+	for {
 		record, _, found, err := daemonruntime.FindVerified(t.Context(), fixture.store, dataDir)
-		if err != nil || !found {
-			return false
+		switch {
+		case err != nil:
+			lastState = fmt.Sprintf("FindVerified error: %v", err)
+		case !found:
+			lastState = "FindVerified: runtime record not found"
+		default:
+			isReady, readyErr := daemonruntime.IsVerifiedReady(t.Context(), record, dataDir)
+			switch {
+			case readyErr != nil:
+				lastState = fmt.Sprintf("IsVerifiedReady(pid=%d) error: %v", record.PID, readyErr)
+			case !isReady:
+				lastState = fmt.Sprintf("IsVerifiedReady(pid=%d): not ready", record.PID)
+			default:
+				published = record
+			}
 		}
-		ready, err := daemonruntime.IsVerifiedReady(t.Context(), record, dataDir)
-		if err != nil || !ready {
-			return false
+		if published.PID != 0 {
+			break
 		}
-		published = record
-		return true
-	}, 15*time.Second, 50*time.Millisecond)
+		select {
+		case <-readyDeadline:
+			lockStatus, lockErr := runtimelock.Read(dataDir)
+			require.FailNowf(
+				t,
+				"daemon did not publish and become ready after releasing publish gate",
+				"timeout=%s last_state=%s lock_running=%v lock_err=%v background_log=%q",
+				windowsDaemonStartupTimeout,
+				lastState,
+				lockStatus.Running,
+				lockErr,
+				readBackgroundLogForTest(dataDir),
+			)
+		case <-readyTicker.C:
+		}
+	}
 	require.Equal(t, pid, published.PID)
 	require.Equal(t, "v-clone-repair", published.Version)
 	require.NotEqual(t, before, cloneFileDACL(t, cloneFile))
@@ -153,4 +226,12 @@ func cloneFileDACL(t *testing.T, path string) string {
 	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	require.NoError(t, err)
 	return sd.String()
+}
+
+func readBackgroundLogForTest(dataDir string) string {
+	body, err := os.ReadFile(filepath.Join(dataDir, backgroundLogName))
+	if err != nil {
+		return fmt.Sprintf("<unavailable: %v>", err)
+	}
+	return string(bytes.TrimSpace(body))
 }

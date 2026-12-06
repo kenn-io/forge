@@ -210,8 +210,13 @@ func (f *t3InventoryFixture) openPull(t *testing.T, branch, head string) {
 // agent's process and thread.
 func (f *t3InventoryFixture) hook(t *testing.T, headers map[string]string) {
 	t.Helper()
+	f.hookEvent(t, "UserPromptSubmit", headers)
+}
+
+func (f *t3InventoryFixture) hookEvent(t *testing.T, event string, headers map[string]string) {
+	t.Helper()
 	body, err := json.Marshal(map[string]any{
-		"session_id": "session-1", "cwd": f.worktree, "hook_event_name": "UserPromptSubmit", "transcript_path": f.transcript,
+		"session_id": "session-1", "cwd": f.worktree, "hook_event_name": event, "transcript_path": f.transcript,
 	})
 	require.NoError(t, err)
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/agent-hooks/claude", strings.NewReader(string(body)))
@@ -465,26 +470,17 @@ func TestT3CodeThreadWithAnEarlierHookGetsOneSession(t *testing.T) {
 	}
 }
 
-// A thread whose agent hooks between two inventory reads waits for the next
-// read rather than taking a mirrored chat, so it gets T3 Code's own chat
-// however its timing falls.
-func TestT3CodeThreadThatHooksBetweenReadsWaitsForTheInventory(t *testing.T) {
+// A thread whose agent hooks between two inventory reads gets T3 Code's own
+// chat, not a mirrored one, however its timing falls.
+func TestT3CodeThreadThatHooksBetweenReadsGetsItsOwnChat(t *testing.T) {
 	f := newT3InventoryFixture(t)
-	f.mu.Lock()
-	f.clock = time.Now().Add(-time.Second)
-	f.mu.Unlock()
 	f.openPull(t, "feature/login", f.head)
 	f.handler.runExternalAgentSessionPass(t.Context())
 
 	f.setThread(f.worktree, nil)
 	f.hook(t, t3CodeHeaders())
-	// The inventory is not due yet, so this pass runs hook adoption alone.
+	// The inventory is not due yet, so hook adoption finds the thread first.
 	f.handler.runExternalAgentSessionPass(t.Context())
-	workspaces, err := f.database.ListWorkspaces(t.Context())
-	require.NoError(t, err)
-	assert.Empty(t, workspaces, "hook adoption waits for the inventory")
-
-	f.pass(t)
 	sessions := f.sessions(t)
 	require.Len(t, sessions, 1)
 	for _, rows := range sessions {
@@ -496,7 +492,6 @@ func TestT3CodeThreadThatHooksBetweenReadsWaitsForTheInventory(t *testing.T) {
 func TestT3CodeThreadWaitsOutAFailedInventoryRead(t *testing.T) {
 	f := newT3InventoryFixture(t)
 	f.mu.Lock()
-	f.clock = time.Now().Add(-time.Second)
 	f.shellFails = true
 	f.mu.Unlock()
 	f.openPull(t, "feature/login", f.head)
@@ -519,4 +514,47 @@ func TestT3CodeThreadWaitsOutAFailedInventoryRead(t *testing.T) {
 		require.Len(t, rows, 1)
 		assert.Equal(t, string(localruntime.LaunchTargetT3Code), rows[0].Kind)
 	}
+}
+
+func TestT3CodeThreadWhosePullRequestOpensMidTurnGetsItsOwnChat(t *testing.T) {
+	f := newT3InventoryFixture(t)
+	f.setThread(f.worktree, nil)
+	f.hook(t, t3CodeHeaders())
+	f.pass(t)
+	workspaces, err := f.database.ListWorkspaces(t.Context())
+	require.NoError(t, err)
+	require.Empty(t, workspaces, "no pull request yet")
+
+	// The agent opens its pull request and reports again before the next
+	// inventory is due.
+	f.openPull(t, "feature/login", f.head)
+	f.hook(t, t3CodeHeaders())
+	f.handler.runExternalAgentSessionPass(t.Context())
+	sessions := f.sessions(t)
+	require.Len(t, sessions, 1)
+	for _, rows := range sessions {
+		require.Len(t, rows, 1)
+		assert.Equal(t, string(localruntime.LaunchTargetT3Code), rows[0].Kind)
+	}
+}
+
+func TestAdoptedT3CodeThreadEndsOnASessionEndWithoutItsThread(t *testing.T) {
+	f := newT3InventoryFixture(t)
+	f.openPull(t, "feature/login", f.head)
+	f.setThread(f.worktree, nil)
+	f.hook(t, t3CodeHeaders())
+	f.pass(t)
+	sessions := f.sessions(t)
+	require.Len(t, sessions, 1)
+	var key string
+	for _, rows := range sessions {
+		require.Len(t, rows, 1)
+		key = rows[0].SessionKey
+	}
+	_, reported := f.handler.agentActivity.ReportUpdatedAt("claude", "session-1", key)
+	require.True(t, reported)
+
+	f.hookEvent(t, "SessionEnd", runningAgentHeaders())
+	_, reported = f.handler.agentActivity.ReportUpdatedAt("claude", "session-1", key)
+	assert.False(t, reported, "the ended agent no longer shows as working")
 }

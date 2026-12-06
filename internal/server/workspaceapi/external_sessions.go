@@ -245,7 +245,15 @@ func (s *Handler) recordExternalAgentHook(ctx context.Context, agent string, inp
 	// If this T3 Code thread was launched by Forge as a first-class t3code
 	// runtime session, route its hook activity directly to that session and
 	// skip external adoption so Forge never creates a duplicate mirrored chat.
-	if t3Thread := strings.TrimSpace(input.T3CodeThread); t3Thread != "" {
+	t3Thread := strings.TrimSpace(input.T3CodeThread)
+	if t3Thread == "" && hook.HookEventName == "SessionEnd" {
+		// A SessionEnd can come without the thread header; it still ends
+		// the agent of the thread it ran in.
+		if saved, err := s.db.GetExternalAgentSession(ctx, agent, sessionID); err == nil && saved != nil {
+			t3Thread = saved.T3CodeThreadID
+		}
+	}
+	if t3Thread != "" {
 		defer s.workspaceRuntimeLocks.Lock(t3CodeThreadLockKey(t3Thread))()
 		owned, ownedErr := s.db.GetWorkspaceRuntimeSessionByT3CodeThread(ctx, t3Thread)
 		if ownedErr != nil {
@@ -558,11 +566,6 @@ func (s *Handler) adoptExternalSession(
 		if owned, err := s.db.GetWorkspaceRuntimeSessionByT3CodeThread(ctx, session.T3CodeThreadID); err != nil || owned != nil {
 			return err
 		}
-		// The inventory gives a thread T3 Code's own chat, so it gets the
-		// first look; a thread it leaves unmapped gets a mirrored chat after.
-		if _, ok := s.availableT3CodeTarget(); ok && !s.t3Inventory.ranAfter(session.FirstSeenAt) {
-			return nil
-		}
 	}
 	match, err := s.workspacePRMonitor.FindExternalWorktreePR(ctx, session.CWD, func(remote string) *db.PlatformIdentity {
 		return projects.ParseRemoteURLWithKnownPlatforms(remote, s.knownProjectPlatformHosts())
@@ -592,6 +595,12 @@ func (s *Handler) adoptExternalSession(
 		} else if unlinked {
 			markSessionsUnlinked(running, session.T3CodeThreadID)
 			return nil
+		}
+		// The inventory gives a thread T3 Code's own chat, so it gets the
+		// first look; a thread it leaves unmapped, such as a snoozed one,
+		// gets a mirrored chat.
+		if kept, err := s.t3CodeInventoryKeeps(ctx, session.T3CodeThreadID); err != nil || kept {
+			return err
 		}
 	}
 	ws, created, err := s.externalWorkspace(ctx, match)

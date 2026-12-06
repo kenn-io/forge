@@ -120,7 +120,7 @@ func LinkedWorktreeRoot(ctx context.Context, dir string) (string, error) {
 	if err != nil {
 		// Git also fails on a checkout it refuses to read, such as one with
 		// dubious ownership. Only a folder with no .git above it is no checkout.
-		if errors.Is(err, os.ErrNotExist) || !hasGitEntryAbove(dir) {
+		if _, exited := errors.AsType[*exec.ExitError](err); errors.Is(err, os.ErrNotExist) || (exited && !hasGitEntryAbove(dir)) {
 			return "", nil
 		}
 		return "", fmt.Errorf("find checkout root: %w", err)

@@ -25,22 +25,6 @@ const t3CodeInventoryInterval = 30 * time.Second
 type t3CodeInventoryPacer struct {
 	mu     sync.Mutex
 	lastAt time.Time
-	// readAt is when the last inventory that read T3 Code's threads started.
-	readAt time.Time
-}
-
-// ranAfter reports whether an inventory that started after at read T3 Code's
-// threads. One that failed to read them decided nothing.
-func (p *t3CodeInventoryPacer) ranAfter(at time.Time) bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.readAt.After(at)
-}
-
-func (p *t3CodeInventoryPacer) read(startedAt time.Time) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.readAt = startedAt
 }
 
 func (p *t3CodeInventoryPacer) start(now time.Time) bool {
@@ -61,20 +45,21 @@ func (s *Handler) runT3CodeThreadInventory(ctx context.Context) {
 		return
 	}
 	target, ok := s.availableT3CodeTarget()
-	startedAt := s.now()
-	if !ok || s.t3Code.ServerAbsent() || !s.t3Inventory.start(startedAt) {
+	if !ok || s.t3Code.ServerAbsent() || !s.t3Inventory.start(s.now()) {
 		return
 	}
+	if err := s.mapT3CodeThreads(ctx, target); err != nil && !t3CodeServerGone(err) && ctx.Err() == nil {
+		slog.Warn("list T3 Code threads", "err", err)
+	}
+}
+
+// mapT3CodeThreads reads T3 Code's threads and gives each mappable one a
+// workspace. It fails only when it cannot read the threads.
+func (s *Handler) mapT3CodeThreads(ctx context.Context, target localruntime.LaunchTarget) error {
 	shells, err := s.t3Code.ListThreadShells(ctx)
 	if err != nil {
-		if !errors.Is(err, t3code.ErrServerUnavailable) && !errors.Is(err, t3code.ErrCLIUnavailable) && ctx.Err() == nil {
-			slog.Warn("list T3 Code threads", "err", err)
-		}
-		return
+		return err
 	}
-	// Hook adoption waits for this pass, so it is marked read only once every
-	// thread below has been given its workspace.
-	defer s.t3Inventory.read(startedAt)
 	now := s.now()
 	for i := range shells {
 		thread := &shells[i]
@@ -85,6 +70,33 @@ func (s *Handler) runT3CodeThreadInventory(ctx context.Context) {
 			slog.Warn("give T3 Code thread a workspace", "thread_id", thread.ID, "err", err)
 		}
 	}
+	return nil
+}
+
+// t3CodeInventoryKeeps runs the inventory before hook adoption mirrors a
+// thread whose worktree holds a pull request, since the pull request may have
+// opened after the last inventory. It reports whether the thread stays with
+// the inventory: it now has a T3 Code session, or T3 Code's threads could not
+// be read, so a mirror would be a guess. The thread's next hook tries again.
+func (s *Handler) t3CodeInventoryKeeps(ctx context.Context, threadID string) (bool, error) {
+	target, ok := s.availableT3CodeTarget()
+	if !ok || s.t3Code == nil {
+		return false, nil
+	}
+	if err := s.mapT3CodeThreads(ctx, target); err != nil {
+		if t3CodeServerGone(err) {
+			return true, nil
+		}
+		return true, fmt.Errorf("list T3 Code threads: %w", err)
+	}
+	owned, err := s.db.GetWorkspaceRuntimeSessionByT3CodeThread(ctx, threadID)
+	return owned != nil, err
+}
+
+// t3CodeServerGone reports whether err means T3 Code is not running or not
+// installed, which needs no warning.
+func t3CodeServerGone(err error) bool {
+	return errors.Is(err, t3code.ErrServerUnavailable) || errors.Is(err, t3code.ErrCLIUnavailable)
 }
 
 // availableT3CodeTarget returns the T3 Code launch target when the user has it

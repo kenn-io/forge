@@ -39,6 +39,45 @@ test.afterEach(async () => {
   }
 });
 
+test.describe("repository import on narrow screens", () => {
+  test.use({ hasTouch: true });
+
+  for (const width of [320, 390]) {
+    test(`keeps footer content inside the dialog at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 700 });
+      await page.goto(`${isolatedServer!.info.base_url}/settings?section=settings-repositories`);
+      await page.getByRole("button", { name: "Add repositories…" }).click();
+
+      const dialog = page.getByRole("dialog", { name: "Add repositories" });
+      await dialog.getByLabel("Repository pattern").fill("import-lab/*");
+      await dialog.getByRole("button", { name: "Preview" }).click();
+      await expect(dialog.getByText("import-lab/api")).toBeVisible();
+
+      const footer = dialog.locator(".kit-modal-footer");
+      const status = dialog.getByText(/Selected \d+ of \d+/);
+      const cancel = dialog.getByRole("button", { name: "Cancel" });
+      const add = dialog.getByRole("button", { name: "Add selected repositories" });
+      const footerBox = (await footer.boundingBox())!;
+      const padding = await footer.evaluate((el) => {
+        const style = getComputedStyle(el);
+        return { left: parseFloat(style.paddingLeft), right: parseFloat(style.paddingRight) };
+      });
+      const statusBox = (await status.boundingBox())!;
+      const cancelBox = (await cancel.boundingBox())!;
+      const addBox = (await add.boundingBox())!;
+
+      for (const box of [statusBox, cancelBox, addBox]) {
+        expect(box.x).toBeGreaterThanOrEqual(footerBox.x + padding.left);
+        expect(box.x + box.width).toBeLessThanOrEqual(footerBox.x + footerBox.width - padding.right);
+      }
+      expect(cancelBox.y).toBeGreaterThan(statusBox.y);
+      expect(addBox.y).toBeGreaterThan(statusBox.y);
+      expect(addBox.y > cancelBox.y || addBox.x > cancelBox.x).toBe(true);
+      expect(await footer.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    });
+  }
+});
+
 test("settings shows glob match counts and refresh updates tracked repos", async ({ page }) => {
   await page.goto(`${isolatedServer!.info.base_url}/settings?section=settings-repositories`);
 

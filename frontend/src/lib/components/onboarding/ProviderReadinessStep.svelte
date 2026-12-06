@@ -2,7 +2,7 @@
   import { Button } from "@kenn-io/kit-ui";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import GlobeIcon from "@lucide/svelte/icons/globe";
-  import { onMount } from "svelte";
+  import { onMount, type Snippet } from "svelte";
   import { listAccounts } from "../../api/generated/accounts/accounts.js";
   import { githubAccount, type ToolingStatusValue } from "../../stores/tooling-status.svelte.ts";
   import ProviderIcon from "../provider/ProviderIcon.svelte";
@@ -10,6 +10,7 @@
   import HubAccountsLink from "../accounts/HubAccountsLink.svelte";
   import ProviderConnect from "../accounts/ProviderConnect.svelte";
   import { repoImportProviders } from "../settings/repoImportProviders.js";
+  import AgentSetupHelp from "./AgentSetupHelp.svelte";
 
   interface Props {
     tooling: ToolingStatusValue | undefined;
@@ -20,11 +21,16 @@
     onChooseRepositories: (provider: string, host: string) => void;
     busy: boolean;
     hub?: FleetHub | undefined;
+    /** False while Forge is still finding out whether this node is a fleet spoke. */
+    hubResolved: boolean;
+    /** The step's own next action, placed before the coding-agent prompt. */
+    children?: Snippet;
   }
-  let { tooling, retrying, retryError, onCheckAgain, onContinueGitHub, onChooseRepositories, hub, busy }: Props = $props();
+  let { tooling, retrying, retryError, onCheckAgain, onContinueGitHub, onChooseRepositories, hub, hubResolved, busy, children }: Props = $props();
   let expanded = $state("");
   let showOther = $state<boolean | null>(null);
   let githubSignIn = $state(false);
+  let accountsLoaded = $state(false);
   let connected = $state<Record<string, { kind: string; host: string; login: string; ready: boolean; credential: boolean; reason?: string }>>({});
   let restartRequired = $state(false);
   let accountsVersion = 0;
@@ -36,6 +42,16 @@
   const enterpriseHost = $derived(tooling?.gh?.host && tooling.gh.host.toLowerCase() !== "github.com" ? tooling.gh.host : "");
   const providers = repoImportProviders.filter((provider) => provider.id !== "bitbucket");
   const otherReady = $derived(Object.values(connected).some((account) => account.kind !== "github" && account.ready));
+  // A selected GitHub token decides readiness, so gh state says nothing then.
+  // A spoke's hub owns its accounts, so this node's CLIs cannot connect them.
+  function cliStatus(provider: string): string {
+    if (hub) return "";
+    const cli = provider === "github" ? (tooling?.github_token?.source ? undefined : tooling?.gh) : provider === "gitlab" ? tooling?.glab : undefined;
+    if (!cli) return "";
+    const name = provider === "github" ? "GitHub CLI (gh)" : "GitLab CLI (glab)";
+    if (!cli.available) return `${name} not installed`;
+    return cli.authenticated ? "" : `${name} not signed in${cli.host ? ` to ${cli.host}` : ""}`;
+  }
   function refreshAccounts(): void {
     const version = ++accountsVersion;
     void listAccounts().then(({ accounts, githubSignIn: enabled }) => {
@@ -45,13 +61,13 @@
         const key = `${account.kind}/${account.host}`;
         connected[key] = { ...account, login: connected[key]?.login || "" };
       }
-    }).catch(() => {});
+    }).catch(() => {}).finally(() => { accountsLoaded = true; });
   }
   onMount(refreshAccounts);
 </script>
 
-<div class="provider-readiness" inert={busy}>
-  <div class="provider-statuses" role="list" aria-label="Code forge readiness">
+<div class="provider-readiness">
+  <div class="provider-statuses" role="list" aria-label="Code forge readiness" inert={busy}>
     {#each providers as provider (provider.id)}
       {#if provider.id === "gitlab"}
         <div role="listitem">
@@ -68,8 +84,11 @@
         <div class="provider-row" role="listitem">
           <ProviderIcon provider={provider.id} size={20} />
           <div class="provider-copy">
-            <div class="provider-title"><strong>{provider.label}</strong>{#if ready}<span class="provider-status provider-status--ready">Ready</span>{/if}</div>
-            {#if provider.id === "github"}<span>Adds pull requests and reviews for these repositories</span>{/if}
+            <div class="provider-text">
+              <div class="provider-title"><strong>{provider.label}</strong>{#if ready}<span class="provider-status provider-status--ready">Ready</span>{/if}</div>
+              {#if provider.id === "github"}<span>Adds pull requests and reviews for these repositories</span>{/if}
+              {#if !ready && cliStatus(provider.id)}<span>{cliStatus(provider.id)}</span>{/if}
+            </div>
             {#if provider.id === "github" && ghReady}<Button disabled={busy} onclick={onContinueGitHub}>Continue with GitHub</Button>{/if}
             {#each accounts.filter((account) => account.ready) as account (account.host)}
               <div class="account-actions"><span>{account.host}{account.login ? ` · @${account.login}` : ""}</span><Button disabled={busy} onclick={() => onChooseRepositories(provider.id, account.host)}>Choose repositories</Button></div>
@@ -98,6 +117,8 @@
     {/each}
   </div>
   {#if restartRequired}<p>Restart Forge to use this token.</p>{/if}
+  {@render children?.()}
+  {#if tooling && accountsLoaded && hubResolved && !hub && !githubReady && !otherReady}<AgentSetupHelp />{/if}
 </div>
 
 <style>
@@ -142,9 +163,17 @@
   }
   .provider-copy > span { color: var(--text-muted); font-size: var(--font-size-sm); }
 
-  .provider-row:has(.connect-action) .provider-copy { grid-template-columns: minmax(0, 1fr) auto; }
-  .provider-row:has(.connect-action) .provider-title { grid-column: 1; }
-  .provider-row:has(.connect-action) .connect-action { grid-column: 2; grid-row: 1 / 3; align-self: center; }
+  .provider-text {
+    min-width: 0;
+    width: 100%;
+    display: grid;
+    gap: var(--space-2);
+  }
+  .provider-text > span { color: var(--text-muted); font-size: var(--font-size-sm); }
+
+  .provider-copy:has(> .connect-action) { grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-4); }
+  .provider-copy:has(> .connect-action) > * { grid-column: 1; }
+  .provider-copy > .connect-action { grid-column: 2; grid-row: 1; align-self: center; }
 
   .provider-title {
     min-width: 0;
@@ -211,5 +240,8 @@
       align-items: stretch;
       flex-direction: column;
     }
+
+    .provider-copy:has(> .connect-action) { grid-template-columns: minmax(0, 1fr); }
+    .provider-copy > .connect-action { grid-column: 1; grid-row: auto; }
   }
 </style>

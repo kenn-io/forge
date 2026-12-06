@@ -27,6 +27,13 @@ type t3CodeInventoryPacer struct {
 	lastAt time.Time
 }
 
+// ranAfter reports whether an inventory started after at.
+func (p *t3CodeInventoryPacer) ranAfter(at time.Time) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.lastAt.After(at)
+}
+
 func (p *t3CodeInventoryPacer) start(now time.Time) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -192,18 +199,20 @@ func (s *Handler) recordAdoptedT3CodeThread(
 	if label == "" {
 		label = target.Key
 	}
-	if err := s.recordRuntimeSession(ctx, workspaceID, localruntime.SessionInfo{
-		Key:                 key,
+	// Forge did not launch the thread, so it is no launch that should sway
+	// which agent Forge picks by default.
+	if err := s.db.UpsertWorkspaceRuntimeSession(ctx, &db.WorkspaceRuntimeSession{
 		WorkspaceID:         workspaceID,
+		SessionKey:          key,
 		TargetKey:           target.Key,
 		Label:               label,
-		Kind:                localruntime.LaunchTargetT3Code,
-		Status:              localruntime.SessionStatusRunning,
-		CreatedAt:           s.now().UTC(),
+		Kind:                string(localruntime.LaunchTargetT3Code),
+		Scope:               "session",
 		T3CodeEnvironmentID: session.EnvironmentID,
 		T3CodeThreadID:      threadID,
-	}, "session"); err != nil {
-		return err
+		CreatedAt:           s.now().UTC(),
+	}); err != nil {
+		return fmt.Errorf("record T3 Code session: %w", err)
 	}
 	s.replayEarlyT3CodeHooks(ctx, ws, threadID, key)
 	s.invalidateWorkspaceEnrichment(workspaceID)
@@ -228,9 +237,18 @@ func (s *Handler) replayEarlyT3CodeHooks(ctx context.Context, ws *workspace.Work
 		if !ok {
 			continue
 		}
+		// T3 Code owns the conversation even after it ends an idle agent, so
+		// the row holds it against resume either way.
 		hook.CWD = ws.WorktreePath
 		s.recordAgentConversation(ctx, session.Agent, hook, sessionKey)
-		if s.agentActivity == nil {
+		// An agent that ended, or died without saying so, is not mid-turn, and
+		// nothing would clear a report replayed for it.
+		if s.agentActivity == nil || session.EndedAt != nil || externalProcessGone(session) {
+			continue
+		}
+		// Hooks reach the session as soon as it is recorded, so a report there
+		// is newer than the cached hook.
+		if _, reported := s.agentActivity.ReportUpdatedAt(session.Agent, session.SessionID, sessionKey); reported {
 			continue
 		}
 		if err := s.agentActivity.HandleEvent(ctx, session.Agent, &hook, sessionKey); err != nil {

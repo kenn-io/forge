@@ -17,7 +17,7 @@ func TestListThreadShellsKeepsOnlyMappableThreadsMappable(t *testing.T) {
 	  "schemaVersion": 1, "snapshotSequence": 7, "archivedThreads": [],
 	  "projects": [{"id": "p1", "title": "demo", "workspaceRoot": "/work/root"}],
 	  "threads": [
-	    {"id": "open", "projectId": "p1", "title": "Open work", "status": "completed",
+	    {"id": "open", "projectId": "p1", "title": "Open work \ud83d", "status": "completed",
 	     "branch": "feat/demo", "worktreePath": "/work/demo", "modelSelection": {"model": "m"},
 	     "lineage": {"parentThreadId": null, "relationshipToParent": null, "rootThreadId": "open"},
 	     "settledOverride": null, "settledAt": null, "snoozedUntil": null, "delegatedFrom": null,
@@ -36,6 +36,10 @@ func TestListThreadShellsKeepsOnlyMappableThreadsMappable(t *testing.T) {
 	     "delegatedFrom": {"environmentId": "env-2", "threadId": "t-2"}},
 	    {"id": "departed", "worktreePath": "/work/i", "lineage": {"relationshipToParent": null},
 	     "handoff": {"state": "departed", "handoffId": "h1", "environmentId": "env-2", "label": "laptop", "threadId": "t-3"}},
+	    {"id": "handing-off", "worktreePath": "/work/j", "lineage": {"relationshipToParent": null},
+	     "handoff": {"state": "pending", "handoffId": "h2", "environmentId": "env-2", "label": "laptop", "acceptedAt": "2026-01-02T03:04:05Z"}},
+	    {"id": "failed-handoff", "worktreePath": "/work/k", "lineage": {"relationshipToParent": null},
+	     "handoff": {"state": "failed", "handoffId": "h3", "environmentId": "env-2", "label": "laptop", "lastError": "offline"}},
 	    {"id": "no-project", "projectId": "gone", "worktreePath": null, "lineage": {"relationshipToParent": null}}
 	  ]
 	}`
@@ -57,9 +61,10 @@ func TestListThreadShellsKeepsOnlyMappableThreadsMappable(t *testing.T) {
 	// A thread with no worktree runs in its project's root, as T3 Code runs it.
 	assert.Equal(t, "/work/demo", dirs["open"])
 	assert.Equal(t, "/work/root", dirs["project-root"])
-	// A thread the user unsettled, whose snooze has run out, maps again, and a
-	// fork the user made is a thread of its own.
-	assert.Equal(t, []string{"open", "reopened", "fork", "project-root"}, mappable)
+	// A thread the user unsettled, whose snooze has run out, maps again, a
+	// fork the user made is a thread of its own, and a failed handoff left the
+	// thread here.
+	assert.Equal(t, []string{"open", "reopened", "fork", "project-root", "failed-handoff"}, mappable)
 }
 
 // The cases follow isSnoozed in T3 Code's ThreadSettlementService.

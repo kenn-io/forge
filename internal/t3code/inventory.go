@@ -2,6 +2,7 @@ package t3code
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"io"
@@ -94,8 +95,9 @@ func (t *ThreadShell) Mappable(now time.Time) bool {
 		t.Lineage.SideChat || t.Lineage.WorkflowStep || t.DelegatedFrom != nil {
 		return false
 	}
-	// A thread handed off to another machine no longer runs here.
-	if t.Handoff != nil && (t.Handoff.State == "departing" || t.Handoff.State == "departed") {
+	// A thread handed off to another machine no longer runs here, or leaves
+	// once its turn ends ("pending" means the user accepted the handoff).
+	if t.Handoff != nil && (t.Handoff.State == "pending" || t.Handoff.State == "departing" || t.Handoff.State == "departed") {
 		return false
 	}
 	return strings.TrimSpace(t.Dir) != ""
@@ -145,7 +147,9 @@ func (c *Client) ListThreadShells(ctx context.Context) ([]ThreadShell, error) {
 			WorkspaceRoot string `json:"workspaceRoot"`
 		} `json:"projects"`
 	}
-	if err := json.Unmarshal(body, &snapshot); err != nil {
+	// One bad string in a field Forge does not read, such as a lone surrogate
+	// in a title, must not hide every thread.
+	if err := json.Unmarshal(body, &snapshot, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return nil, fmt.Errorf("decode T3 Code shell snapshot: %w", err)
 	}
 	roots := make(map[string]string, len(snapshot.Projects))

@@ -116,22 +116,47 @@ func (m *PRMonitor) externalWorktreePR(ctx context.Context, ws *Workspace, branc
 // no checkout, or in a repository's main checkout, which moves between
 // branches as its owner works.
 func LinkedWorktreeRoot(ctx context.Context, dir string) (string, error) {
-	root, err := externalWorktreeRoot(ctx, dir)
-	if err != nil || root == "" {
-		return "", err
+	out, err := gitOutput(ctx, dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		// Git also fails on a checkout it refuses to read, such as one with
+		// dubious ownership. Only a folder with no .git above it is no checkout.
+		if errors.Is(err, os.ErrNotExist) || !hasGitEntryAbove(dir) {
+			return "", nil
+		}
+		return "", fmt.Errorf("find checkout root: %w", err)
 	}
-	out, err := gitOutput(ctx, root, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
+	root, err := filepath.EvalSymlinks(strings.TrimSpace(out))
+	if err != nil {
+		return "", fmt.Errorf("resolve checkout root: %w", err)
+	}
+	dirs, err := gitOutput(ctx, root, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
 	if err != nil {
 		return "", fmt.Errorf("read git dirs: %w", err)
 	}
-	gitDir, commonDir, ok := strings.Cut(strings.TrimSpace(out), "\n")
+	gitDir, commonDir, ok := strings.Cut(strings.TrimSpace(dirs), "\n")
 	if !ok {
-		return "", fmt.Errorf("read git dirs: unexpected output %q", out)
+		return "", fmt.Errorf("read git dirs: unexpected output %q", dirs)
 	}
 	if filepath.Clean(strings.TrimSpace(gitDir)) == filepath.Clean(strings.TrimSpace(commonDir)) {
 		return "", nil
 	}
 	return root, nil
+}
+
+// hasGitEntryAbove reports whether dir or a folder above it holds a .git
+// directory or file.
+func hasGitEntryAbove(dir string) bool {
+	current := filepath.Clean(dir)
+	for {
+		if _, err := os.Lstat(filepath.Join(current, ".git")); err == nil {
+			return true
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return false
+		}
+		current = parent
+	}
 }
 
 // externalWorktreeRoot returns the resolved root of the checkout holding cwd, or

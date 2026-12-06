@@ -178,10 +178,12 @@ follow an agent keep following it.
   T3 Code's own chat for the thread, as if you had started it from Forge.
   Forge skips settled, archived, and snoozed threads (a thread T3 Code wakes
   early from a snooze counts as active), threads on a branch with no open pull
-  request, and threads in a repository's main checkout rather than a linked
-  worktree. The T3 Code agent must be turned on in Settings. Deleting such a
+  request unless Forge made their worktree, and threads in a repository's main
+  checkout rather than a linked worktree. The T3 Code agent must be turned on in Settings. Deleting such a
   workspace stops and settles the thread, as it does for a thread started from
-  Forge; the thread and its history stay in T3 Code.
+  Forge; the thread and its history stay in T3 Code. A workspace Forge created
+  removes its worktree when deleted, as usual; one on a worktree you made keeps
+  it.
 - Otherwise, a T3 Code thread whose agent sends hooks gets a mirrored chat. A
   prompt you send from the chat becomes the thread's next turn, and both
   T3 Code and the chat show the whole conversation. A prompt you send while

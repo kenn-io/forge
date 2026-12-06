@@ -557,6 +557,11 @@ func (s *Handler) adoptExternalSession(
 		if owned, err := s.db.GetWorkspaceRuntimeSessionByT3CodeThread(ctx, session.T3CodeThreadID); err != nil || owned != nil {
 			return err
 		}
+		// The inventory gives a thread T3 Code's own chat, so it gets the
+		// first look; a thread it leaves unmapped gets a mirrored chat after.
+		if _, ok := s.availableT3CodeTarget(); ok && !s.t3Inventory.ranAfter(session.FirstSeenAt) {
+			return nil
+		}
 	}
 	match, err := s.workspacePRMonitor.FindExternalWorktreePR(ctx, session.CWD, func(remote string) *db.PlatformIdentity {
 		return projects.ParseRemoteURLWithKnownPlatforms(remote, s.knownProjectPlatformHosts())

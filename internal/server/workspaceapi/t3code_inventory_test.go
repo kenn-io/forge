@@ -200,6 +200,24 @@ func (f *t3InventoryFixture) openPull(t *testing.T, branch, head string) {
 	require.NoError(t, err)
 }
 
+// hook posts a prompt hook from the thread's agent, with headers naming the
+// agent's process and thread.
+func (f *t3InventoryFixture) hook(t *testing.T, headers map[string]string) {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{
+		"session_id": "session-1", "cwd": f.worktree, "hook_event_name": "UserPromptSubmit", "transcript_path": f.transcript,
+	})
+	require.NoError(t, err)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/agent-hooks/claude", strings.NewReader(string(body)))
+	req.Header.Set("Content-Type", "application/json")
+	for name, value := range headers {
+		req.Header.Set(name, value)
+	}
+	recorder := httptest.NewRecorder()
+	f.mux.ServeHTTP(recorder, req)
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+}
+
 // pass runs one external session pass once the inventory is due again.
 func (f *t3InventoryFixture) pass(t *testing.T) {
 	t.Helper()
@@ -253,6 +271,10 @@ func TestT3CodeThreadWithAnOpenPullRequestGetsAWorkspace(t *testing.T) {
 	assert.Equal(t, "t3code", rows[0].TargetKey)
 	assert.Equal(t, inventoryThreadID, rows[0].T3CodeThreadID)
 	assert.Equal(t, "env-test", rows[0].T3CodeEnvironmentID)
+	// Forge did not launch the thread, so it does not count as a launch.
+	_, counted, err := f.database.PreferredWorkspaceAgentTarget(t.Context(), time.Time{}, []string{"t3code"})
+	require.NoError(t, err)
+	assert.False(t, counted)
 }
 
 func TestT3CodeThreadsForgeLeavesUnmapped(t *testing.T) {
@@ -315,7 +337,7 @@ func TestSnoozedT3CodeThreadThatT3CodeWokeGetsAWorkspace(t *testing.T) {
 // already belongs to its pull request or task, even from a folder inside the
 // worktree. A workspace that failed or is being deleted takes no thread.
 func TestT3CodeThreadJoinsTheWorkspaceOnItsWorktree(t *testing.T) {
-	for status, joins := range map[string]bool{"ready": true, "deletion_failed": false, "error": false} {
+	for status, joins := range map[string]bool{"ready": true, "deleting": false, "deletion_failed": false, "error": false} {
 		t.Run(status, func(t *testing.T) {
 			f := newT3InventoryFixture(t)
 			require.NoError(t, f.database.InsertWorkspace(t.Context(), &db.Workspace{
@@ -398,34 +420,69 @@ func TestDeletedT3CodeThreadWorkspaceStaysDeleted(t *testing.T) {
 }
 
 // A hook from the thread's agent reached Forge before the thread was mapped.
-// The thread gets its T3 Code session and no mirrored chat besides.
+// The thread gets its T3 Code session and no mirrored chat besides, and the
+// session shows the hook's activity unless the agent has since died.
 func TestT3CodeThreadWithAnEarlierHookGetsOneSession(t *testing.T) {
-	f := newT3InventoryFixture(t)
-	f.openPull(t, "feature/login", f.head)
-	f.setThread(f.worktree, nil)
-	body, err := json.Marshal(map[string]any{
-		"session_id": "session-1", "cwd": f.worktree, "hook_event_name": "UserPromptSubmit", "transcript_path": f.transcript,
-	})
-	require.NoError(t, err)
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/agent-hooks/claude", strings.NewReader(string(body)))
-	req.Header.Set("Content-Type", "application/json")
-	for name, value := range t3CodeHeaders() {
-		req.Header.Set(name, value)
+	dead := t3CodeHeaders()
+	// This process with another start time is a process that is gone.
+	dead["X-Kenn-Forge-Agent-Start"] = "1.000000"
+	for name, test := range map[string]struct {
+		headers  map[string]string
+		reported bool
+	}{
+		"running agent": {headers: t3CodeHeaders(), reported: true},
+		"dead agent":    {headers: dead},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newT3InventoryFixture(t)
+			f.openPull(t, "feature/login", f.head)
+			f.setThread(f.worktree, nil)
+			f.hook(t, test.headers)
+
+			f.pass(t)
+			f.pass(t)
+
+			sessions := f.sessions(t)
+			require.Len(t, sessions, 1)
+			for _, rows := range sessions {
+				require.Len(t, rows, 1)
+				assert.Equal(t, string(localruntime.LaunchTargetT3Code), rows[0].Kind)
+				_, reported := f.handler.agentActivity.ReportUpdatedAt("claude", "session-1", rows[0].SessionKey)
+				assert.Equal(t, test.reported, reported, "activity of the hook from before the mapping")
+				// T3 Code still owns the conversation, so the row holds it.
+				conversation, ok, err := f.database.RuntimeSessionConversation(t.Context(), rows[0].SessionKey)
+				require.NoError(t, err)
+				require.True(t, ok)
+				assert.Equal(t, "session-1", conversation.ID)
+			}
+		})
 	}
-	recorder := httptest.NewRecorder()
-	f.mux.ServeHTTP(recorder, req)
-	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+}
+
+// A thread whose agent hooks between two inventory reads waits for the next
+// read rather than taking a mirrored chat, so it gets T3 Code's own chat
+// however its timing falls.
+func TestT3CodeThreadThatHooksBetweenReadsWaitsForTheInventory(t *testing.T) {
+	f := newT3InventoryFixture(t)
+	f.mu.Lock()
+	f.clock = time.Now().Add(-time.Second)
+	f.mu.Unlock()
+	f.openPull(t, "feature/login", f.head)
+	f.handler.runExternalAgentSessionPass(t.Context())
+
+	f.setThread(f.worktree, nil)
+	f.hook(t, t3CodeHeaders())
+	// The inventory is not due yet, so this pass runs hook adoption alone.
+	f.handler.runExternalAgentSessionPass(t.Context())
+	workspaces, err := f.database.ListWorkspaces(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, workspaces, "hook adoption waits for the inventory")
 
 	f.pass(t)
-	f.pass(t)
-
 	sessions := f.sessions(t)
 	require.Len(t, sessions, 1)
 	for _, rows := range sessions {
 		require.Len(t, rows, 1)
 		assert.Equal(t, string(localruntime.LaunchTargetT3Code), rows[0].Kind)
-		// The hook from before the mapping shows on the new session.
-		_, reported := f.handler.agentActivity.ReportUpdatedAt("claude", "session-1", rows[0].SessionKey)
-		assert.True(t, reported, "the earlier hook's activity moved to the T3 Code session")
 	}
 }

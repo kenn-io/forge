@@ -90,6 +90,7 @@
   {#if showBrowser}
     {#if code}
       <div>Enter this code at github.com/login/device</div>
+      <!-- kit-ui-check-ignore: device code keeps its existing copy action -->
       <div class="code"><code>{code}</code><Button onclick={() => void copyToClipboard(code)}>Copy</Button><a href={url} target="_blank" rel="noopener noreferrer">Open GitHub</a></div>
       <span><Spinner size={13} /> Waiting for approval</span>
     {:else}

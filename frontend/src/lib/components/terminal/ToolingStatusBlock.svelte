@@ -1,10 +1,9 @@
 <script lang="ts">
   import {
-    copyToClipboard,
+    CopyCommand,
     StatusDot,
     type StatusDotStatus,
   } from "@kenn-io/kit-ui";
-  import { onDestroy } from "svelte";
   // ToolingStatusBlock renders the daemon's view of git and
   // provider CLI availability/authentication. It is consumed by the
   // First Run Panel (gates provider-dependent actions) and the New
@@ -12,9 +11,6 @@
   // is informational - it never blocks a flow, it just tells the user
   // what is missing and how to recover.
 
-  import type { AppExecution } from "../../app/runtime.js";
-  import { getAppRuntime } from "../../app/runtime-context.js";
-  import { transientClipboardFeedback } from "../../browser/clipboard-feedback.js";
   import type { ToolingStatusValue } from "../../stores/tooling-status.svelte.ts";
 
   interface Props {
@@ -28,12 +24,6 @@
   }
 
   let { tooling, provider, hideWhenUnknown = false }: Props = $props();
-
-  const runtime = getAppRuntime();
-
-  let copied = $state<string | null>(null);
-  let copyExecution: AppExecution<void, never> | null = null;
-  let active = true;
 
   type ToolStatus = "ok" | "missing" | "unauthed" | "unknown";
   type ProviderToolName = "gh" | "glab";
@@ -118,33 +108,6 @@
         return `${providerToolName} status unavailable`;
     }
   }
-
-  function copyCommand(command: string): void {
-    copyExecution?.interrupt();
-    copyExecution = runtime.runCommand(
-      transientClipboardFeedback({
-        text: command,
-        write: copyToClipboard,
-        isActive: () => active,
-        onCopied: () => {
-          copied = command;
-        },
-        onExpired: () => {
-          if (copied === command) copied = null;
-        },
-      }),
-      {
-        operation: "copy tooling recovery command",
-        safeContext: { command: providerToolName },
-        onFailure: () => {},
-      },
-    );
-  }
-
-  onDestroy(() => {
-    active = false;
-    copyExecution?.interrupt();
-  });
 </script>
 
 {#if showBlock}
@@ -182,36 +145,16 @@
           <span class="tooling-row__detail">{providerCliDetail}</span>
         </div>
         {#if providerCliStatus === "missing"}
-          <p class="tooling-row__recovery">
+          <div class="tooling-row__recovery">
             Install with:
-            <code>{installCommand}</code>
-            <button
-              type="button"
-              class="tooling-row__copy"
-              onclick={() => copyCommand(installCommand)}
-              aria-label={providerToolName === "gh"
-                ? "Copy install command"
-                : `Copy ${providerToolName} install command`}
-            >
-              {copied === installCommand ? "Copied" : "Copy"}
-            </button>
-          </p>
+            <CopyCommand command={installCommand} label={`${providerToolName} install command`} />
+          </div>
         {/if}
         {#if providerCliStatus === "unauthed"}
-          <p class="tooling-row__recovery">
+          <div class="tooling-row__recovery">
             Authenticate with:
-            <code>{authCommand}</code>
-            <button
-              type="button"
-              class="tooling-row__copy"
-              onclick={() => copyCommand(authCommand)}
-              aria-label={providerToolName === "gh"
-                ? "Copy auth command"
-                : `Copy ${providerToolName} auth command`}
-            >
-              {copied === authCommand ? "Copied" : "Copy"}
-            </button>
-          </p>
+            <CopyCommand command={authCommand} label={`${providerToolName} auth command`} />
+          </div>
         {/if}
       </li>
     </ul>
@@ -287,14 +230,6 @@
     background: var(--bg-inset);
     color: var(--text-primary);
     font-family: var(--font-mono, monospace);
-    font-size: var(--font-size-xs);
-  }
-
-  .tooling-row__copy {
-    padding: 2px 6px;
-    border: 1px solid var(--border-muted);
-    border-radius: 4px;
-    color: var(--text-secondary);
     font-size: var(--font-size-xs);
   }
 </style>

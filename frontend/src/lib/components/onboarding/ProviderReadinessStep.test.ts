@@ -170,6 +170,18 @@ describe("ProviderReadinessStep", () => {
     else expect(screen.queryByText(/For ghe.example.org/)).toBeNull();
   });
 
+  it("copies the Enterprise sign-in command", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    stubClipboard(writeText);
+    renderStep({
+      ...callbacks,
+      tooling: { ...tooling, gh: { available: true, authenticated: false, host: "ghe.example.org" } },
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    await fireEvent.click(screen.getByRole("button", { name: /Copy GitHub CLI sign-in command/ }));
+    expect(writeText).toHaveBeenCalledWith("gh auth login --hostname ghe.example.org");
+  });
+
   it("explains how to retry an unverified configured token", async () => {
     renderStep({
       ...callbacks,

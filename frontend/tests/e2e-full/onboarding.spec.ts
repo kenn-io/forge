@@ -171,6 +171,47 @@ for (const recovery of [false, true])
     }
   });
 
+test("copies the Enterprise sign-in command", async ({ page }) => {
+  let server: IsolatedE2EServer | null = null;
+  try {
+    server = await startIsolatedE2EServerWithOptions();
+    await removeConfiguredRepositories(page, server.info.base_url);
+    await page.route("**/api/v1/tooling-status", (route) =>
+      route.fulfill({
+        json: {
+          git: { available: true },
+          gh: { available: true, authenticated: false, host: "ghe.example.org" },
+          glab: { available: false, authenticated: false },
+        },
+      }),
+    );
+    await page.route("**/api/v1/accounts", (route) => route.fulfill({ json: { accounts: [], githubSignIn: false } }));
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        value: {
+          writeText: (text: string) => {
+            sessionStorage.setItem("copied-command", text);
+            return Promise.resolve();
+          },
+        },
+      });
+    });
+    await page.setViewportSize({ width: 640, height: 900 });
+    await page.goto(`${server.info.base_url}/`);
+    const github = page.getByRole("listitem").filter({ has: page.getByText("GitHub", { exact: true }) });
+    await github.getByRole("button", { name: "Details" }).click();
+    await github.getByRole("button", { name: /Copy GitHub CLI sign-in command/ }).click();
+    await expect
+      .poll(() => page.evaluate(() => sessionStorage.getItem("copied-command")))
+      .toBe("gh auth login --hostname ghe.example.org");
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth),
+    ).toBe(true);
+  } finally {
+    await server?.stop();
+  }
+});
+
 test("shows the empty pull list when repository sync is deferred", async ({ page }) => {
   let server: IsolatedE2EServer | null = null;
   try {

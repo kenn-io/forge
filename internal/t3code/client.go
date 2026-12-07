@@ -835,12 +835,14 @@ func (c *Client) ManagedWorktreePath(ctx context.Context, projectID, fromPath, b
 		return "", err
 	}
 	// Named like T3 Code's own worktrees: a short branch prefix and a hash.
+	// The prefix flattens and cuts the branch, so the hash takes the whole
+	// branch: two branches that share a prefix must not share a folder.
 	prefix := strings.ReplaceAll(branch, "/", "-")
 	for len(prefix) > 23 {
 		_, size := utf8.DecodeLastRuneInString(prefix)
 		prefix = prefix[:len(prefix)-size]
 	}
-	sum := sha256.Sum256([]byte(filepath.Clean(fromPath)))
+	sum := sha256.Sum256([]byte(filepath.Clean(fromPath) + "\x00" + branch))
 	base := filepath.Join(home, "worktrees", filepath.Base(root), prefix+"-"+hex.EncodeToString(sum[:8]))
 	target := base
 	for n := 2; ; n++ {

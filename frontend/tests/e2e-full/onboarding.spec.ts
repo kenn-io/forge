@@ -221,7 +221,7 @@ test("copies the Enterprise sign-in command", async ({ page }) => {
         lines: range.getClientRects().length,
       };
     });
-    expect(failureBounds.labelLeft).toBeGreaterThan(failureBounds.textRight);
+    expect(failureBounds.labelLeft - failureBounds.textRight).toBeGreaterThanOrEqual(8);
     expect(failureBounds.lines).toBe(1);
     await page.evaluate(() => sessionStorage.removeItem("copy-fails"));
     missing = false;
@@ -248,6 +248,7 @@ test("copies the Enterprise sign-in command", async ({ page }) => {
           commandTop: commandRect.top,
           commandBottom: commandRect.bottom,
           cardRight: cardRect.right,
+          commaLeft: commaRect.left,
           commaTop: commaRect.top,
           commaBottom: commaRect.bottom,
           tailTop: tail.top,
@@ -255,6 +256,7 @@ test("copies the Enterprise sign-in command", async ({ page }) => {
       });
     const resting = await geometry();
     expect(resting.commandRight).toBeLessThanOrEqual(resting.cardRight);
+    expect(resting.commaLeft - resting.commandRight).toBeGreaterThanOrEqual(4);
     expect(resting.commaTop).toBeLessThan(resting.commandBottom);
     expect(resting.commaBottom).toBeGreaterThan(resting.commandTop);
     await command.hover();
@@ -299,6 +301,11 @@ test("copies the Enterprise sign-in command", async ({ page }) => {
       label.selectNodeContents(element.querySelector(".kit-copy-value__feedback")!);
       return label.getBoundingClientRect().left - icon.right;
     });
+    const copiedColors = await command.evaluate((element) => ({
+      icon: getComputedStyle(element.querySelector(".kit-copy-value__icon.ok")!).color,
+      label: getComputedStyle(element.querySelector(".kit-copy-value__feedback")!).color,
+    }));
+    expect(copiedColors.label).toBe(copiedColors.icon);
     expect(checkGap).toBeGreaterThanOrEqual(0);
     expect(checkGap).toBeLessThanOrEqual(8);
   } finally {

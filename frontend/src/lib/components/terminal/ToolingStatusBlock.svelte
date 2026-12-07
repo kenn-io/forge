@@ -226,6 +226,7 @@
 
   .tooling-row__recovery :global(.kit-copy-command__status.active:not(:has(svg))) {
     width: max-content;
+    padding-left: var(--space-1);
     white-space: nowrap;
   }
 

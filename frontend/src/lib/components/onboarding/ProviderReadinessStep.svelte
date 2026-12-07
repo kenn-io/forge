@@ -203,7 +203,7 @@
   .enterprise-command {
     display: inline-flex;
     max-width: 100%;
-    gap: var(--space-1);
+    gap: var(--space-2);
     vertical-align: baseline;
   }
 
@@ -263,6 +263,10 @@
     right: var(--space-2);
     padding-left: var(--space-2);
     background: var(--bg-surface-hover);
+  }
+
+  .enterprise-command :global(.kit-copy-value:has(.kit-copy-value__icon.ok) .kit-copy-value__feedback) {
+    color: var(--accent-green);
   }
 
   .account-actions span {

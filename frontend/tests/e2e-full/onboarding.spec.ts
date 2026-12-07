@@ -221,7 +221,7 @@ test("copies the Enterprise sign-in command", async ({ page }) => {
         lines: range.getClientRects().length,
       };
     });
-    expect(failureBounds.labelLeft - failureBounds.textRight).toBeGreaterThanOrEqual(8);
+    expect(failureBounds.labelLeft - failureBounds.textRight).toBeGreaterThanOrEqual(10);
     expect(failureBounds.lines).toBe(1);
     await page.evaluate(() => sessionStorage.removeItem("copy-fails"));
     missing = false;
@@ -256,7 +256,8 @@ test("copies the Enterprise sign-in command", async ({ page }) => {
       });
     const resting = await geometry();
     expect(resting.commandRight).toBeLessThanOrEqual(resting.cardRight);
-    expect(resting.commaLeft - resting.commandRight).toBeGreaterThanOrEqual(4);
+    expect(resting.commaLeft - resting.commandRight).toBeGreaterThanOrEqual(2);
+    expect(resting.commaLeft - resting.commandRight).toBeLessThanOrEqual(3);
     expect(resting.commaTop).toBeLessThan(resting.commandBottom);
     expect(resting.commaBottom).toBeGreaterThan(resting.commandTop);
     await command.hover();

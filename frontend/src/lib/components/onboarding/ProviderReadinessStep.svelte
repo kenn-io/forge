@@ -203,7 +203,8 @@
   .enterprise-command {
     display: inline-flex;
     max-width: 100%;
-    gap: var(--space-2);
+    gap: var(--space-1);
+    align-items: baseline;
     vertical-align: baseline;
   }
 

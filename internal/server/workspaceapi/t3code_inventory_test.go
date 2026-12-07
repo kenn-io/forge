@@ -215,9 +215,18 @@ func (f *t3InventoryFixture) hook(t *testing.T, headers map[string]string) {
 
 func (f *t3InventoryFixture) hookEvent(t *testing.T, event string, headers map[string]string) {
 	t.Helper()
-	body, err := json.Marshal(map[string]any{
+	f.hookEventWith(t, event, nil, headers)
+}
+
+func (f *t3InventoryFixture) hookEventWith(t *testing.T, event string, fields, headers map[string]string) {
+	t.Helper()
+	payload := map[string]any{
 		"session_id": "session-1", "cwd": f.worktree, "hook_event_name": event, "transcript_path": f.transcript,
-	})
+	}
+	for name, value := range fields {
+		payload[name] = value
+	}
+	body, err := json.Marshal(payload)
 	require.NoError(t, err)
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/agent-hooks/claude", strings.NewReader(string(body)))
 	req.Header.Set("Content-Type", "application/json")
@@ -507,6 +516,30 @@ func TestMappedT3CodeThreadShowsTheRequestItWaitsOn(t *testing.T) {
 		})
 		f.pass(t)
 		assert.Empty(t, state(t, f, key))
+	})
+	t.Run("until the thread leaves the snapshot", func(t *testing.T) {
+		f, key := newFixture(t)
+		// T3 Code's snapshot leaves out an archived thread.
+		f.mu.Lock()
+		f.threads = nil
+		f.mu.Unlock()
+		f.pass(t)
+		assert.Empty(t, state(t, f, key))
+	})
+	t.Run("with adoption turned off", func(t *testing.T) {
+		f, key := newFixture(t)
+		config := f.handler.configSnapshot()
+		config.AdoptExternalAgents = false
+		f.handler.ApplyConfig(config)
+		f.setThread(f.worktree, nil)
+		f.pass(t)
+		assert.Empty(t, state(t, f, key))
+	})
+	t.Run("through an idle notice", func(t *testing.T) {
+		f, key := newFixture(t)
+		// Claude's idle notice says the agent still waits, not what for.
+		f.hookEventWith(t, "Notification", map[string]string{"notification_type": "idle_prompt"}, t3CodeHeaders())
+		assert.Equal(t, agentactivity.StateApproval, state(t, f, key))
 	})
 	t.Run("until a hook takes over", func(t *testing.T) {
 		f, key := newFixture(t)

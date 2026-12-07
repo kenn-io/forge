@@ -39,14 +39,21 @@ func (p *t3CodeInventoryPacer) start(now time.Time) bool {
 
 // runT3CodeThreadInventory gives each mappable T3 Code thread a workspace: the
 // workspace already on its worktree, or a new one on the worktree when it holds
-// exactly one open pull request. Settled and snoozed threads stay out.
+// exactly one open pull request. Settled and snoozed threads stay out. It also
+// keeps the requests of threads Forge holds current, even with adoption off.
 func (s *Handler) runT3CodeThreadInventory(ctx context.Context) {
-	if s.t3Code == nil || s.db == nil || !s.configSnapshot().AdoptExternalAgents {
+	if s.t3Code == nil || s.db == nil {
 		return
 	}
+	adopt := s.configSnapshot().AdoptExternalAgents
 	target, ok := s.availableT3CodeTarget()
 	if !ok || s.t3Code.ServerAbsent() || !s.t3Inventory.start(s.now()) {
 		return
+	}
+	if !adopt {
+		if held, err := s.t3CodeThreadSessions(ctx); err != nil || len(held) == 0 {
+			return
+		}
 	}
 	shells, err := s.t3Code.ListThreadShells(ctx)
 	if err != nil {
@@ -56,58 +63,82 @@ func (s *Handler) runT3CodeThreadInventory(ctx context.Context) {
 		return
 	}
 	now := s.now()
+	threads := make(map[string]*t3code.ThreadShell, len(shells))
 	for i := range shells {
 		thread := &shells[i]
-		if isT3CodeSubagentThread(thread.ID) {
+		threads[thread.ID] = thread
+		if !adopt || !thread.Mappable(now) || isT3CodeSubagentThread(thread.ID) {
 			continue
 		}
-		mappable := thread.Mappable(now)
-		if mappable {
-			if err := s.adoptT3CodeThread(ctx, thread, target); err != nil && ctx.Err() == nil {
-				slog.Warn("give T3 Code thread a workspace", "thread_id", thread.ID, "err", err)
-			}
+		if err := s.adoptT3CodeThread(ctx, thread, target); err != nil && ctx.Err() == nil {
+			slog.Warn("give T3 Code thread a workspace", "thread_id", thread.ID, "err", err)
 		}
-		if err := s.reportT3CodeThreadRequest(ctx, thread, mappable); err != nil && ctx.Err() == nil {
-			slog.Warn("report T3 Code thread request", "thread_id", thread.ID, "err", err)
+	}
+	held, err := s.t3CodeThreadSessions(ctx)
+	if err != nil {
+		slog.Warn("list T3 Code sessions", "err", err)
+		return
+	}
+	for i := range held {
+		if err := s.reportT3CodeThreadRequest(ctx, &held[i], threads[held[i].T3CodeThreadID], now); err != nil && ctx.Err() == nil {
+			slog.Warn("report T3 Code thread request", "thread_id", held[i].T3CodeThreadID, "err", err)
 		}
 	}
 }
 
-// reportT3CodeThreadRequest shows the request a thread's agent waits on, as
-// T3 Code reports it, on the thread's T3 Code session. The agent's hooks
-// report it too, but Forge sees only hooks sent after it maps the thread, and
-// an agent waiting on a person sends none. A hook newer than the request
-// takes over, and the report goes once T3 Code no longer shows the request.
-func (s *Handler) reportT3CodeThreadRequest(ctx context.Context, thread *t3code.ThreadShell, mappable bool) error {
+// t3CodeThreadSessions returns the T3 Code sessions Forge holds, whether Forge
+// launched their thread or the inventory mapped it.
+func (s *Handler) t3CodeThreadSessions(ctx context.Context) ([]db.WorkspaceRuntimeSession, error) {
+	all, err := s.db.ListAllWorkspaceRuntimeSessions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	held := all[:0]
+	for _, session := range all {
+		if session.Kind == string(localruntime.LaunchTargetT3Code) && session.T3CodeThreadID != "" {
+			held = append(held, session)
+		}
+	}
+	return held, nil
+}
+
+// reportT3CodeThreadRequest shows the request a held thread's agent waits on,
+// as T3 Code's snapshot reports it, on the thread's T3 Code session. The
+// agent's hooks report it too, but Forge sees only hooks sent after it maps
+// the thread, and an agent waiting on a person sends none. A hook newer than
+// the request takes over. The report goes once the snapshot no longer shows
+// the request or the thread, such as after the thread is archived.
+func (s *Handler) reportT3CodeThreadRequest(
+	ctx context.Context, session *db.WorkspaceRuntimeSession, thread *t3code.ThreadShell, now time.Time,
+) error {
 	if s.agentActivity == nil {
 		return nil
 	}
-	owned, err := s.db.GetWorkspaceRuntimeSessionByT3CodeThread(ctx, thread.ID)
-	if err != nil || owned == nil {
-		return err
+	agent := string(localruntime.LaunchTargetT3Code)
+	var state agentactivity.State
+	if thread != nil && thread.Mappable(now) {
+		state = agentactivity.State(thread.WaitsFor())
 	}
-	ws, err := s.db.GetWorkspace(ctx, owned.WorkspaceID)
+	if state == "" {
+		return s.agentActivity.Remove(agent, session.T3CodeThreadID, session.SessionKey)
+	}
+	ws, err := s.db.GetWorkspace(ctx, session.WorkspaceID)
 	if err != nil || ws == nil {
 		return err
 	}
-	agent := string(localruntime.LaunchTargetT3Code)
-	state := agentactivity.State(thread.WaitsFor())
 	reported := false
-	for _, report := range s.agentActivity.LiveReportsForWorkspace(ws.WorktreePath, []string{owned.SessionKey}) {
+	for _, report := range s.agentActivity.LiveReportsForWorkspace(ws.WorktreePath, []string{session.SessionKey}) {
 		if report.Agent == agent && report.SessionID == thread.ID {
 			reported = report.State == state
-		} else if state != "" && !report.UpdatedAt.Before(thread.PendingRuntimeRequest.CreatedAt) {
+		} else if !report.UpdatedAt.Before(thread.PendingRuntimeRequest.CreatedAt) {
 			// A hook since the request says where the agent is now.
-			state = ""
+			return s.agentActivity.Remove(agent, thread.ID, session.SessionKey)
 		}
 	}
-	switch {
-	case !mappable || state == "":
-		return s.agentActivity.Remove(agent, thread.ID, owned.SessionKey)
-	case reported:
+	if reported {
 		return nil
 	}
-	return s.agentActivity.Record(agent, thread.ID, owned.SessionKey, ws.WorktreePath, state)
+	return s.agentActivity.Record(agent, thread.ID, session.SessionKey, ws.WorktreePath, state)
 }
 
 // t3CodeServerGone reports whether err means T3 Code is not running or not

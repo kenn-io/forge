@@ -45,6 +45,9 @@ func TestDeferredMergePersistenceAndCompareDelete(t *testing.T) {
 	require.NoError(err)
 	require.Len(listed, 1)
 	assert.Equal(first, listed[0])
+	count, err := d.CountDeferredMerges(ctx)
+	require.NoError(err)
+	assert.Equal(1, count)
 
 	// Replacing the same PR updates the token and payload.
 	second := first
@@ -73,6 +76,9 @@ func TestDeferredMergePersistenceAndCompareDelete(t *testing.T) {
 	listed, err = d.ListDeferredMerges(ctx)
 	require.NoError(err)
 	assert.Empty(listed)
+	count, err = d.CountDeferredMerges(ctx)
+	require.NoError(err)
+	assert.Zero(count)
 }
 
 func TestAutoMergeEnabledByPersistence(t *testing.T) {

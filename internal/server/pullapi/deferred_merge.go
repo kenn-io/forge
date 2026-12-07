@@ -1555,9 +1555,9 @@ func (s *Handler) supersedeDeferredMerge(key string) bool {
 	}
 	handle.supersede()
 	delete(s.deferredMergeInFlight, key)
-	handle.finish()
 	s.deferredMergeMu.Unlock()
 	s.deletePersistedDeferredMerge(context.Background(), handle)
+	handle.finish()
 	return true
 }
 

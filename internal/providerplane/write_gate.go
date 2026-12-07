@@ -95,7 +95,8 @@ func (g *ProviderWriteGate) BeginDeferredMerge(ctx context.Context) (func(), err
 	if g.phase != db.SpokePreparationOpen {
 		return nil, ErrSpokePreparationInProgress
 	}
-	return g.trackDeferredMerge(), nil
+	release := g.trackDeferredMerge()
+	return release, nil
 }
 
 // ResumeDeferredMerge re-registers an already-persisted deferred merge on
@@ -116,7 +117,8 @@ func (g *ProviderWriteGate) ResumeDeferredMerge(ctx context.Context) (func(), er
 	if g.phase != db.SpokePreparationOpen && g.phase != db.SpokePreparationQuiescing {
 		return nil, ErrSpokePreparationInProgress
 	}
-	return g.trackDeferredMerge(), nil
+	release := g.trackDeferredMerge()
+	return release, nil
 }
 
 func (g *ProviderWriteGate) trackDeferredMerge() func() {
@@ -197,8 +199,13 @@ func (g *ProviderWriteGate) Status(
 		return ProviderWriteStatus{}, err
 	}
 	g.phase = state.Phase
+	persistedDeferred, err := g.database.CountDeferredMerges(ctx)
+	if err != nil {
+		return ProviderWriteStatus{}, err
+	}
+	activeDeferred := max(g.deferredMerges, persistedDeferred)
 	if state.Phase == db.SpokePreparationQuiescing &&
-		g.inFlight == 0 && g.deferredMerges == 0 &&
+		g.inFlight == 0 && activeDeferred == 0 &&
 		state.DrainAckGeneration == nil {
 		if _, err := g.database.FreezeSpokePreparationAckGeneration(ctx); err != nil {
 			return ProviderWriteStatus{}, err
@@ -214,7 +221,7 @@ func (g *ProviderWriteGate) Status(
 	}
 	return ProviderWriteStatus{
 		Phase: state.Phase, InFlightProviderWrites: g.inFlight,
-		ActiveDeferredMerges: g.deferredMerges, UndrainedAcks: undrained,
+		ActiveDeferredMerges: activeDeferred, UndrainedAcks: undrained,
 		DrainAckGeneration: state.DrainAckGeneration,
 	}, nil
 }

@@ -116,6 +116,15 @@ func (d *DB) ListDeferredMerges(ctx context.Context) ([]DeferredMerge, error) {
 	return items, nil
 }
 
+// CountDeferredMerges returns the number of persisted deferred merge requests.
+func (d *DB) CountDeferredMerges(ctx context.Context) (int, error) {
+	var count int
+	if err := d.roQueryRowContext(ctx, `SELECT COUNT(*) FROM forge_deferred_merges`).Scan(&count); err != nil {
+		return 0, fmt.Errorf("count deferred merges: %w", err)
+	}
+	return count, nil
+}
+
 // DeleteDeferredMerge deletes one persisted deferred merge only when its token
 // still matches, so a stale worker never removes a newer deferral for the same
 // pull request.

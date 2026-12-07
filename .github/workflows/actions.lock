@@ -12,7 +12,7 @@ workflows:
         - 'actions/upload-artifact@v7.0.2'
         - 'astral-sh/setup-uv@v10.3.3'
         - 'dorny/test-reporter@v3.2.0'
-        - 'eclipse-score/apt-install@main'
+        - 'eclipse-score/apt-install@v1'
         - 'jdx/mise-action@v5.2.7'
         - 'kenn-io/actions@main'
         - 'kenn-io/kit@v0.61.0'
@@ -100,9 +100,9 @@ dependencies:
         commit: 'sha1-d1b5dff021aa968b288b02285a8bf47471c5928a'
         owner_id: 1588572
         repo_id: 300422142
-    'eclipse-score/apt-install@main':
-        ref: 'main'
-        commit: 'sha1-d545215b973c4151236fcb3f75480dffcb914835'
+    'eclipse-score/apt-install@v1':
+        ref: 'v1'
+        commit: 'sha1-d038e0311bfb45eef977ce9d8e6d01558fb130fc'
         owner_id: 187654495
         repo_id: 1004312884
         uses:

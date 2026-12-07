@@ -174,6 +174,7 @@ for (const recovery of [false, true])
 test("copies the Enterprise sign-in command", async ({ page }) => {
   let server: IsolatedE2EServer | null = null;
   let missing = true;
+  let hostname = "github-enterprise-super-long-hostname-for-example.organization.example.org";
   try {
     server = await startIsolatedE2EServerWithOptions();
     await page.route("**/api/v1/tooling-status", (route) =>
@@ -183,7 +184,7 @@ test("copies the Enterprise sign-in command", async ({ page }) => {
           gh: {
             available: !missing,
             authenticated: false,
-            host: "github-enterprise-super-long-hostname-for-example.organization.example.org",
+            host: hostname,
           },
           glab: { available: false, authenticated: false },
         },
@@ -273,6 +274,33 @@ test("copies the Enterprise sign-in command", async ({ page }) => {
     const failed = await geometry();
     expect(failed.width).toBe(resting.width);
     expect(failed.tailTop).toBe(resting.tailTop);
+
+    hostname = "ghe.example.org";
+    await page.evaluate(() => sessionStorage.removeItem("copy-fails"));
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.reload();
+    await github.getByRole("button", { name: "Details" }).click();
+    const desktopResting = await geometry();
+    await command.hover();
+    const hoverGap = await command.evaluate((element) => {
+      const value = element.querySelector(".kit-copy-value__value")!.getBoundingClientRect();
+      const icon = element.querySelector(".kit-copy-value__icon")!.getBoundingClientRect();
+      return icon.left - value.right;
+    });
+    expect(hoverGap).toBeGreaterThanOrEqual(4);
+    await command.click();
+    await expect(github.getByRole("status")).toHaveText("Copied");
+    const desktopCopied = await geometry();
+    expect(desktopCopied.width).toBe(desktopResting.width);
+    expect(desktopCopied.tailTop).toBe(desktopResting.tailTop);
+    const checkGap = await command.evaluate((element) => {
+      const icon = element.querySelector(".kit-copy-value__icon.ok")!.getBoundingClientRect();
+      const label = document.createRange();
+      label.selectNodeContents(element.querySelector(".kit-copy-value__feedback")!);
+      return label.getBoundingClientRect().left - icon.right;
+    });
+    expect(checkGap).toBeGreaterThanOrEqual(0);
+    expect(checkGap).toBeLessThanOrEqual(8);
   } finally {
     await server?.stop();
   }

@@ -100,13 +100,15 @@ func TestRexPTYReattachesUntilRexReportsTheProgramEnded(t *testing.T) {
 	}, "instance-a")
 	require.NoError(t, pty.Resize(ptysize.Geometry{Cols: 90, Rows: 33}))
 
-	var painted int
+	var painted, notices int
 	for chunk := range pty.Output() {
 		painted += strings.Count(string(chunk), "painted")
+		notices += strings.Count(string(chunk), "Lost the connection to Rex")
 	}
 	<-pty.Done()
 
 	assert.Equal(t, 3, painted, "each reconnect repaints the terminal")
+	assert.Equal(t, 2, notices, "each lost attachment says so once, however long Rex stays unreachable")
 	assert.Equal(t, 3, pty.ExitCode())
 	assert.Empty(t, attaches)
 	assert.Empty(t, probes)

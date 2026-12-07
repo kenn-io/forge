@@ -171,6 +171,50 @@ for (const recovery of [false, true])
     }
   });
 
+test("clears the tooling copied check when a retry fails", async ({ page }) => {
+  let server: IsolatedE2EServer | null = null;
+  try {
+    server = await startIsolatedE2EServerWithOptions();
+    await page.route("**/api/v1/tooling-status", (route) =>
+      route.fulfill({
+        json: {
+          git: { available: true },
+          gh: { available: false, authenticated: false },
+          glab: { available: false, authenticated: false },
+        },
+      }),
+    );
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        value: {
+          writeText: (text: string) => {
+            if (sessionStorage.getItem("copy-fails") === "1") return Promise.reject(new Error("clipboard unavailable"));
+            sessionStorage.setItem("copied-command", text);
+            return Promise.resolve();
+          },
+        },
+      });
+      document.execCommand = () => false;
+    });
+    await page.goto(`${server.info.base_url}/project-intake`);
+    const tooling = page.getByRole("region", { name: "Tooling status" });
+    const command = tooling.getByRole("button", { name: "Copy gh install command: brew install gh" });
+    await command.click();
+    await expect.poll(() => page.evaluate(() => sessionStorage.getItem("copied-command"))).toBe("brew install gh");
+    await expect(tooling.getByRole("status")).toHaveText("Copied");
+    await expect(command.locator(".kit-copy-command__status-content")).toHaveText("");
+    await expect(command.locator("svg.lucide-check")).toBeVisible();
+    await page.evaluate(() => sessionStorage.setItem("copy-fails", "1"));
+    await command.click();
+    await expect(tooling.getByRole("status")).toHaveText("Couldn't copy");
+    await expect(command.locator("svg.lucide-check")).toHaveCount(0);
+    await expect(command.locator(".kit-copy-command__status-content")).toHaveText("Couldn't copy");
+    expect(await page.evaluate(() => window.getSelection()?.toString())).toBe("brew install gh");
+  } finally {
+    await server?.stop();
+  }
+});
+
 test("copies the Enterprise sign-in command", async ({ page }) => {
   let server: IsolatedE2EServer | null = null;
   let missing = true;

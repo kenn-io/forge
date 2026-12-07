@@ -76074,7 +76074,6 @@ type WorkspaceChat struct {
 	Exited                bool                   `json:"exited"`
 	ExternalAwaitingInput *bool                  `json:"externalAwaitingInput,omitempty"`
 	ExternalReadOnly      *bool                  `json:"externalReadOnly,omitempty"`
-	ExternalUnlinked      *bool                  `json:"externalUnlinked,omitempty"`
 	LastMessageID         *string                `json:"lastMessageId,omitempty"`
 	MessageCount          *int64                 `json:"messageCount,omitempty"`
 	MessageCursor         *int64                 `json:"messageCursor,omitempty"`
@@ -76091,7 +76090,6 @@ type WorkspaceChat struct {
 	Steering              *bool                  `json:"steering,omitempty"`
 	SteeringSupported     *bool                  `json:"steeringSupported,omitempty"`
 	Steers                []ACPQueuedPrompt      `json:"steers,omitempty"`
-	StopElsewhere         *bool                  `json:"stopElsewhere,omitempty"`
 	Stopping              *bool                  `json:"stopping,omitempty"`
 	Supervision           *ACPSupervision        `json:"supervision,omitempty"`
 	Turns                 []ACPTurnRecord        `json:"turns,omitempty"`

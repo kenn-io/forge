@@ -30,7 +30,6 @@ export interface WorkspaceChat {
   exited: boolean;
   externalAwaitingInput?: boolean;
   externalReadOnly?: boolean;
-  externalUnlinked?: boolean;
   lastMessageId?: string;
   messageCount?: number;
   /** @minimum 0 */
@@ -48,7 +47,6 @@ export interface WorkspaceChat {
   steering?: boolean;
   steeringSupported?: boolean;
   steers?: ACPQueuedPrompt[];
-  stopElsewhere?: boolean;
   stopping?: boolean;
   supervision?: ACPSupervision;
   turns?: ACPTurnRecord[];

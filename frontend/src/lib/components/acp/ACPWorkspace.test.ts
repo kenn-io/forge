@@ -1314,60 +1314,6 @@ describe("ACPWorkspace chat status and transcript", () => {
     expect(screen.queryByRole("button", { name: "Stop reply" })).toBeNull();
   });
 
-  it("shows read-only history when a mirrored T3 Code thread settled", async () => {
-    await openChat(
-      {
-        connected: false,
-        dormant: true,
-        externalReadOnly: true,
-        externalUnlinked: true,
-        busy: false,
-        messages: [{ role: "assistant", text: "Final reply" }],
-      },
-      { status: "parked" },
-    );
-    expect(screen.getByText("Final reply")).toBeTruthy();
-    const composer = screen.getByRole("textbox", { name: "Message agent" }) as HTMLTextAreaElement;
-    expect(composer.disabled).toBe(true);
-    expect(composer.placeholder).toBe("Disconnected from T3 Code. Start a new chat to continue");
-    const status = screen.getByText("Disconnected from T3 Code. Start a new chat to continue");
-    expect(status.getAttribute("role")).toBe("status");
-    expect(status.classList.contains("kit-sr-only")).toBe(false);
-    expect(screen.queryByRole("button", { name: "Stop reply" })).toBeNull();
-  });
-
-  it("keeps an unsent draft and shows the disconnection status when a mirrored thread settles", async () => {
-    await openChat(
-      {
-        connected: false,
-        dormant: true,
-        externalReadOnly: false,
-        externalUnlinked: false,
-        busy: false,
-        messages: [{ role: "assistant", text: "In progress" }],
-      },
-      { status: "parked" },
-    );
-    const composer = screen.getByRole("textbox", { name: "Message agent" }) as HTMLTextAreaElement;
-    await fireEvent.input(composer, { target: { value: "Half written follow-up" } });
-    expect(composer.value).toBe("Half written follow-up");
-
-    await push({
-      connected: false,
-      dormant: true,
-      externalReadOnly: true,
-      externalUnlinked: true,
-      busy: false,
-      messages: [{ role: "assistant", text: "In progress" }],
-    });
-
-    expect(composer.disabled).toBe(true);
-    expect(composer.value).toBe("Half written follow-up");
-    const status = screen.getByText("Disconnected from T3 Code. Start a new chat to continue");
-    expect(status.getAttribute("role")).toBe("status");
-    expect(status.classList.contains("kit-sr-only")).toBe(false);
-  });
-
   it("says when an agent running outside Forge waits for an answer in its terminal", async () => {
     await openChat(
       {
@@ -1381,23 +1327,6 @@ describe("ACPWorkspace chat status and transcript", () => {
     );
     expect(screen.getByText("Needs your answer in the terminal")).toBeTruthy();
     expect(screen.queryByText("Replying…")).toBeNull();
-  });
-
-  it("offers no stop for a replying agent whose app must stop it", async () => {
-    await openChat(
-      {
-        connected: false,
-        dormant: true,
-        busy: true,
-        stopElsewhere: true,
-        messages: [{ role: "assistant", text: "Working on it" }],
-      },
-      { status: "parked" },
-    );
-    expect(screen.getByText("Working on it")).toBeTruthy();
-    const composer = screen.getByRole("textbox", { name: "Message agent" }) as HTMLTextAreaElement;
-    expect(composer.disabled).toBe(false);
-    expect(screen.queryByRole("button", { name: "Stop reply" })).toBeNull();
   });
 
   it("sends input and stops a replying agent mirrored from a Herdr pane", async () => {

@@ -384,27 +384,6 @@ func TestT3CodeThreadInAProjectRootWorktreeGetsAWorkspace(t *testing.T) {
 	assert.Len(t, f.sessions(t), 1)
 }
 
-// A thread a hook already gave a mirrored chat keeps that chat alone.
-func TestT3CodeThreadWithAMirroredChatGetsNoSecondChat(t *testing.T) {
-	f := newT3InventoryFixture(t)
-	f.openPull(t, "feature/login", f.head)
-	require.NoError(t, f.database.InsertWorkspace(t.Context(), &db.Workspace{
-		ID: "ws-mirrored", Platform: "github", PlatformHost: "github.com", RepoOwner: "acme", RepoName: "widget",
-		ItemType: db.WorkspaceItemTypePullRequest, ItemKey: "pr:42", ItemNumber: 42, GitHeadRef: "feature/login",
-		WorkspaceBranch: "feature/login", WorktreePath: f.worktree, Status: "ready", ExternalWorktree: true,
-	}))
-	require.NoError(t, f.database.RecordExternalAgentSession(t.Context(), db.ExternalAgentSession{
-		Agent: "claude", SessionID: "session-1", CWD: f.worktree, T3CodeThreadID: inventoryThreadID, Prompted: true,
-	}))
-	require.NoError(t, f.database.AdoptExternalAgentSession(t.Context(), "claude", "session-1", "ws-mirrored", "mirror-key"))
-	f.setThread(f.worktree, nil)
-	f.pass(t)
-
-	rows, err := f.database.ListWorkspaceRuntimeSessions(t.Context(), "ws-mirrored")
-	require.NoError(t, err)
-	assert.Empty(t, rows)
-}
-
 // Deleting the workspace stops the thread and unlinks it, so a later pass
 // never gives it a workspace again.
 func TestDeletedT3CodeThreadWorkspaceStaysDeleted(t *testing.T) {
@@ -430,115 +409,35 @@ func TestDeletedT3CodeThreadWorkspaceStaysDeleted(t *testing.T) {
 	assert.Empty(t, workspaces)
 }
 
-// A hook from the thread's agent reached Forge before the thread was mapped.
-// The thread gets its T3 Code session and no mirrored chat besides, and the
-// session shows the hook's activity unless the agent has since died.
-func TestT3CodeThreadWithAnEarlierHookGetsOneSession(t *testing.T) {
-	dead := t3CodeHeaders()
-	// This process with another start time is a process that is gone.
-	dead["X-Kenn-Forge-Agent-Start"] = "1.000000"
-	for name, test := range map[string]struct {
-		headers  map[string]string
-		reported bool
-	}{
-		"running agent": {headers: t3CodeHeaders(), reported: true},
-		"dead agent":    {headers: dead},
+// Only the inventory gives a T3 Code thread a workspace. A thread it leaves
+// unmapped gets none from its agent's hooks, even in a pull request's worktree.
+func TestT3CodeThreadHooksGiveItNoWorkspace(t *testing.T) {
+	for name, setup := range map[string]func(f *t3InventoryFixture){
+		"snoozed thread": func(f *t3InventoryFixture) {
+			f.setThread(f.worktree, map[string]any{"snoozedUntil": "2026-02-01T00:00:00Z", "snoozedAt": "2026-01-15T10:00:00Z"})
+		},
+		"unreadable threads": func(f *t3InventoryFixture) {
+			f.setThread(f.worktree, nil)
+			f.mu.Lock()
+			f.shellFails = true
+			f.mu.Unlock()
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newT3InventoryFixture(t)
 			f.openPull(t, "feature/login", f.head)
-			f.setThread(f.worktree, nil)
-			f.hook(t, test.headers)
-
+			setup(f)
+			f.hook(t, t3CodeHeaders())
 			f.pass(t)
 			f.pass(t)
-
-			sessions := f.sessions(t)
-			require.Len(t, sessions, 1)
-			for _, rows := range sessions {
-				require.Len(t, rows, 1)
-				assert.Equal(t, string(localruntime.LaunchTargetT3Code), rows[0].Kind)
-				_, reported := f.handler.agentActivity.ReportUpdatedAt("claude", "session-1", rows[0].SessionKey)
-				assert.Equal(t, test.reported, reported, "activity of the hook from before the mapping")
-				// T3 Code still owns the conversation, so the row holds it.
-				conversation, ok, err := f.database.RuntimeSessionConversation(t.Context(), rows[0].SessionKey)
-				require.NoError(t, err)
-				require.True(t, ok)
-				assert.Equal(t, "session-1", conversation.ID)
-			}
+			assert.Empty(t, f.sessions(t))
 		})
 	}
 }
 
-// A thread whose agent hooks between two inventory reads gets T3 Code's own
-// chat, not a mirrored one, however its timing falls.
-func TestT3CodeThreadThatHooksBetweenReadsGetsItsOwnChat(t *testing.T) {
-	f := newT3InventoryFixture(t)
-	f.openPull(t, "feature/login", f.head)
-	f.handler.runExternalAgentSessionPass(t.Context())
-
-	f.setThread(f.worktree, nil)
-	f.hook(t, t3CodeHeaders())
-	// The inventory is not due yet, so hook adoption finds the thread first.
-	f.handler.runExternalAgentSessionPass(t.Context())
-	sessions := f.sessions(t)
-	require.Len(t, sessions, 1)
-	for _, rows := range sessions {
-		require.Len(t, rows, 1)
-		assert.Equal(t, string(localruntime.LaunchTargetT3Code), rows[0].Kind)
-	}
-}
-
-func TestT3CodeThreadWaitsOutAFailedInventoryRead(t *testing.T) {
-	f := newT3InventoryFixture(t)
-	f.mu.Lock()
-	f.shellFails = true
-	f.mu.Unlock()
-	f.openPull(t, "feature/login", f.head)
-	f.setThread(f.worktree, nil)
-	f.hook(t, t3CodeHeaders())
-
-	f.pass(t)
-	f.pass(t)
-	workspaces, err := f.database.ListWorkspaces(t.Context())
-	require.NoError(t, err)
-	assert.Empty(t, workspaces, "a failed read gives hook adoption no go-ahead")
-
-	f.mu.Lock()
-	f.shellFails = false
-	f.mu.Unlock()
-	f.pass(t)
-	sessions := f.sessions(t)
-	require.Len(t, sessions, 1)
-	for _, rows := range sessions {
-		require.Len(t, rows, 1)
-		assert.Equal(t, string(localruntime.LaunchTargetT3Code), rows[0].Kind)
-	}
-}
-
-func TestT3CodeThreadWhosePullRequestOpensMidTurnGetsItsOwnChat(t *testing.T) {
-	f := newT3InventoryFixture(t)
-	f.setThread(f.worktree, nil)
-	f.hook(t, t3CodeHeaders())
-	f.pass(t)
-	workspaces, err := f.database.ListWorkspaces(t.Context())
-	require.NoError(t, err)
-	require.Empty(t, workspaces, "no pull request yet")
-
-	// The agent opens its pull request and reports again before the next
-	// inventory is due.
-	f.openPull(t, "feature/login", f.head)
-	f.hook(t, t3CodeHeaders())
-	f.handler.runExternalAgentSessionPass(t.Context())
-	sessions := f.sessions(t)
-	require.Len(t, sessions, 1)
-	for _, rows := range sessions {
-		require.Len(t, rows, 1)
-		assert.Equal(t, string(localruntime.LaunchTargetT3Code), rows[0].Kind)
-	}
-}
-
-func TestAdoptedT3CodeThreadEndsOnASessionEndWithoutItsThread(t *testing.T) {
+// Once the inventory maps a thread, its agent's hooks report to the thread's
+// T3 Code session, and its SessionEnd clears that report.
+func TestMappedT3CodeThreadReportsActivityFromItsHooks(t *testing.T) {
 	f := newT3InventoryFixture(t)
 	f.openPull(t, "feature/login", f.head)
 	f.setThread(f.worktree, nil)
@@ -549,12 +448,14 @@ func TestAdoptedT3CodeThreadEndsOnASessionEndWithoutItsThread(t *testing.T) {
 	var key string
 	for _, rows := range sessions {
 		require.Len(t, rows, 1)
+		assert.Equal(t, string(localruntime.LaunchTargetT3Code), rows[0].Kind)
 		key = rows[0].SessionKey
 	}
+
+	f.hook(t, t3CodeHeaders())
 	_, reported := f.handler.agentActivity.ReportUpdatedAt("claude", "session-1", key)
 	require.True(t, reported)
-
-	f.hookEvent(t, "SessionEnd", runningAgentHeaders())
+	f.hookEvent(t, "SessionEnd", t3CodeHeaders())
 	_, reported = f.handler.agentActivity.ReportUpdatedAt("claude", "session-1", key)
 	assert.False(t, reported, "the ended agent no longer shows as working")
 }

@@ -13241,8 +13241,6 @@ components:
           type: boolean
         externalReadOnly:
           type: boolean
-        externalUnlinked:
-          type: boolean
         lastMessageId:
           type: string
         messageCount:
@@ -13291,8 +13289,6 @@ components:
           items:
             $ref: "#/components/schemas/ACPQueuedPrompt"
           type: array
-        stopElsewhere:
-          type: boolean
         stopping:
           type: boolean
         supervision:

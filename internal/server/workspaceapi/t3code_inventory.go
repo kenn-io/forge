@@ -48,17 +48,12 @@ func (s *Handler) runT3CodeThreadInventory(ctx context.Context) {
 	if !ok || s.t3Code.ServerAbsent() || !s.t3Inventory.start(s.now()) {
 		return
 	}
-	if err := s.mapT3CodeThreads(ctx, target); err != nil && !t3CodeServerGone(err) && ctx.Err() == nil {
-		slog.Warn("list T3 Code threads", "err", err)
-	}
-}
-
-// mapT3CodeThreads reads T3 Code's threads and gives each mappable one a
-// workspace. It fails only when it cannot read the threads.
-func (s *Handler) mapT3CodeThreads(ctx context.Context, target localruntime.LaunchTarget) error {
 	shells, err := s.t3Code.ListThreadShells(ctx)
 	if err != nil {
-		return err
+		if !t3CodeServerGone(err) && ctx.Err() == nil {
+			slog.Warn("list T3 Code threads", "err", err)
+		}
+		return
 	}
 	now := s.now()
 	for i := range shells {
@@ -70,27 +65,6 @@ func (s *Handler) mapT3CodeThreads(ctx context.Context, target localruntime.Laun
 			slog.Warn("give T3 Code thread a workspace", "thread_id", thread.ID, "err", err)
 		}
 	}
-	return nil
-}
-
-// t3CodeInventoryKeeps runs the inventory before hook adoption mirrors a
-// thread whose worktree holds a pull request, since the pull request may have
-// opened after the last inventory. It reports whether the thread stays with
-// the inventory: it now has a T3 Code session, or T3 Code's threads could not
-// be read, so a mirror would be a guess. The thread's next hook tries again.
-func (s *Handler) t3CodeInventoryKeeps(ctx context.Context, threadID string) (bool, error) {
-	target, ok := s.availableT3CodeTarget()
-	if !ok || s.t3Code == nil {
-		return false, nil
-	}
-	if err := s.mapT3CodeThreads(ctx, target); err != nil {
-		if t3CodeServerGone(err) {
-			return true, nil
-		}
-		return true, fmt.Errorf("list T3 Code threads: %w", err)
-	}
-	owned, err := s.db.GetWorkspaceRuntimeSessionByT3CodeThread(ctx, threadID)
-	return owned != nil, err
 }
 
 // t3CodeServerGone reports whether err means T3 Code is not running or not
@@ -157,20 +131,7 @@ func (s *Handler) t3CodeThreadHasHome(ctx context.Context, threadID string) (boo
 	if err != nil || owned != nil {
 		return true, err
 	}
-	if unlinked, err := s.db.IsT3CodeThreadUnlinked(ctx, threadID); err != nil || unlinked {
-		return true, err
-	}
-	// A hook from the thread's agent may already have given it a mirrored chat.
-	mirrored, err := s.db.ListExternalAgentSessionsByT3CodeThread(ctx, threadID)
-	if err != nil {
-		return true, err
-	}
-	for _, session := range mirrored {
-		if session.WorkspaceID != "" && !session.T3CodeUnlinked && session.HandedOffAt == nil {
-			return true, nil
-		}
-	}
-	return false, nil
+	return s.db.IsT3CodeThreadUnlinked(ctx, threadID)
 }
 
 // t3CodeThreadWorkspace returns the workspace for a thread's worktree: the
@@ -224,9 +185,6 @@ func (s *Handler) recordAdoptedT3CodeThread(
 	if label == "" {
 		label = target.Key
 	}
-	// The thread's hooks wait while it is recorded and its earlier hooks are
-	// replayed, so a replayed hook never lands after a newer one.
-	defer s.workspaceRuntimeLocks.Lock(t3CodeThreadLockKey(threadID))()
 	// Forge did not launch the thread, so it is no launch that should sway
 	// which agent Forge picks by default.
 	if err := s.db.UpsertWorkspaceRuntimeSession(ctx, &db.WorkspaceRuntimeSession{
@@ -242,51 +200,7 @@ func (s *Handler) recordAdoptedT3CodeThread(
 	}); err != nil {
 		return fmt.Errorf("record T3 Code session: %w", err)
 	}
-	s.replayEarlyT3CodeHooks(ctx, ws, threadID, key)
 	s.invalidateWorkspaceEnrichment(workspaceID)
 	s.broadcastWorkspaceStatus(workspaceID)
 	return nil
-}
-
-// t3CodeThreadLockKey is the workspaceRuntimeLocks key that orders a T3 Code
-// thread's hooks with Forge mapping the thread to a workspace.
-func t3CodeThreadLockKey(threadID string) string {
-	return "t3code-thread:" + threadID
-}
-
-// replayEarlyT3CodeHooks gives the new session the latest hook each of the
-// thread's agents reported before Forge mapped the thread, as hook adoption
-// does, so the workspace shows an agent mid-turn or waiting on an approval
-// without waiting for its next hook.
-func (s *Handler) replayEarlyT3CodeHooks(ctx context.Context, ws *workspace.Workspace, threadID, sessionKey string) {
-	sessions, err := s.db.ListExternalAgentSessionsByT3CodeThread(ctx, threadID)
-	if err != nil {
-		slog.Warn("list early hooks of T3 Code thread", "thread_id", threadID, "err", err)
-		return
-	}
-	for _, session := range sessions {
-		id := externalSessionID{session.Agent, session.SessionID}
-		hook, ok := s.externalSessions.lastHook(id)
-		s.externalSessions.forget(id)
-		if !ok {
-			continue
-		}
-		// T3 Code owns the conversation even after it ends an idle agent, so
-		// the row holds it against resume either way.
-		hook.CWD = ws.WorktreePath
-		s.recordAgentConversation(ctx, session.Agent, hook, sessionKey)
-		// An agent that ended, or died without saying so, is not mid-turn, and
-		// nothing would clear a report replayed for it.
-		if s.agentActivity == nil || session.EndedAt != nil || externalProcessGone(session) {
-			continue
-		}
-		// Hooks reach the session as soon as it is recorded, so a report there
-		// is newer than the cached hook.
-		if _, reported := s.agentActivity.ReportUpdatedAt(session.Agent, session.SessionID, sessionKey); reported {
-			continue
-		}
-		if err := s.agentActivity.HandleEvent(ctx, session.Agent, &hook, sessionKey); err != nil {
-			slog.Warn("record early T3 Code agent activity", "session_key", sessionKey, "err", err)
-		}
-	}
 }

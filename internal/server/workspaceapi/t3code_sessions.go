@@ -204,11 +204,10 @@ func t3LaunchError(err error) error {
 	return httpapi.Internal("launch T3 Code thread: " + err.Error())
 }
 
-// stopT3CodeThread stops the agent in a Forge-launched T3 Code thread, settles
-// the thread, and unlinks it so its later hooks are not adopted as a new
-// external session. The thread and its history stay in T3 Code. T3 Code
-// continues a cut-short turn when it starts again, so a thread cannot be
-// stopped while T3 Code is down.
+// stopT3CodeThread stops the agent in a workspace's T3 Code thread, settles
+// the thread, and unlinks it so the inventory never maps it again. The thread
+// and its history stay in T3 Code. T3 Code continues a cut-short turn when it
+// starts again, so a thread cannot be stopped while T3 Code is down.
 func (s *Handler) stopT3CodeThread(ctx context.Context, threadID string) error {
 	if s.t3Code == nil || s.t3Code.ServerAbsent() {
 		return fmt.Errorf("%w: start T3 Code to stop its thread", t3code.ErrServerUnavailable)
@@ -390,8 +389,7 @@ func (s *Handler) submitT3CodeAgentMessage(
 	message string,
 	messageBytes int,
 ) (AgentMessageResult, error) {
-	command := localruntime.ACPCommand{Type: "prompt", Text: message}
-	if err := s.deliverToT3CodeThread(ctx, row.T3CodeThreadID, command); err != nil {
+	if err := s.deliverToT3CodeThread(ctx, row.T3CodeThreadID, message); err != nil {
 		slog.Warn("deliver prompt to T3 Code runtime session",
 			"workspace_id", row.WorkspaceID,
 			"session_key", row.SessionKey,

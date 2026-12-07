@@ -269,10 +269,13 @@ func TestAgentHookInstallDefaultsToEveryKitProfile(t *testing.T) {
 	}, &output))
 
 	for _, profile := range agenthook.Profiles() {
-		plan, err := agenthook.PlanUninstall(profile.Agent, "", agentHookMarker)
+		plan, err := agenthook.PlanUninstall(profile.Agent, agenthook.InstallOptions{Marker: agentHookMarker})
 		require.NoError(err)
 		assert.True(plan.Changed, "%s hooks should carry the kenn-forge marker", profile.Agent)
-		plan, err = agenthook.PlanUninstall(profile.Agent, "", "--agent "+string(profile.Agent))
+		plan, err = agenthook.PlanUninstall(profile.Agent, agenthook.InstallOptions{
+			Marker:         "--agent " + string(profile.Agent),
+			ReplaceForeign: true,
+		})
 		require.NoError(err)
 		assert.True(plan.Changed, "%s hooks should route to their own agent", profile.Agent)
 		assert.Contains(output.String(), "Installed kenn-forge "+profile.DisplayName+" hooks")

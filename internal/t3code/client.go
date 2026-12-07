@@ -5,6 +5,8 @@ package t3code
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -23,6 +25,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 	"uuid"
 
 	"github.com/coder/websocket"
@@ -801,6 +804,63 @@ func (c *Client) SettleThread(ctx context.Context, threadID string) error {
 		"commandId": uuid.NewV4().String(),
 		"threadId":  threadID,
 	}, "settle T3 Code thread")
+}
+
+// MoveThreadToManagedWorktree points a thread whose worktree, fromPath, is
+// gone at a folder in T3 Code's own worktrees folder. The folder is not
+// created: T3 Code checks out the thread's branch there when the thread's
+// next turn starts, as it does for worktrees it removed itself
+// (restoreMissingWorktree in T3 Code). T3 Code does that only for
+// <home>/worktrees/<repo>/<name> paths and runs `git worktree add` from the
+// thread's project folder, so a project inside fromPath is refused. Threads
+// of one worktree get the same folder, because Git checks a branch out in only
+// one worktree. The move applies only while the thread still uses fromPath
+// and branch.
+func (c *Client) MoveThreadToManagedWorktree(ctx context.Context, threadID, projectID, fromPath, branch string) error {
+	session, err := c.revalidateOrPair(ctx, false)
+	if err != nil {
+		return err
+	}
+	projects, err := c.listProjects(ctx, session)
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(projects, func(p t3Project) bool { return p.ID == projectID && p.DeletedAt == nil })
+	if i < 0 {
+		return fmt.Errorf("T3 Code has no project %q", projectID)
+	}
+	root := canonicalPath(projects[i].WorkspaceRoot)
+	if root == "" || pathContains(canonicalPath(fromPath), root) {
+		return fmt.Errorf("T3 Code project folder %q went with the worktree", projects[i].WorkspaceRoot)
+	}
+	home, err := filepath.Abs(c.Home())
+	if err != nil {
+		return err
+	}
+	// Named like T3 Code's own worktrees: a short branch prefix and a hash.
+	prefix := strings.ReplaceAll(branch, "/", "-")
+	for len(prefix) > 23 {
+		_, size := utf8.DecodeLastRuneInString(prefix)
+		prefix = prefix[:len(prefix)-size]
+	}
+	sum := sha256.Sum256([]byte(filepath.Clean(fromPath)))
+	base := filepath.Join(home, "worktrees", filepath.Base(root), prefix+"-"+hex.EncodeToString(sum[:8]))
+	target := base
+	for n := 2; ; n++ {
+		if _, err := os.Lstat(target); errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		target = fmt.Sprintf("%s-%d", base, n)
+	}
+	return c.dispatch(ctx, map[string]any{
+		"type":                 "thread.metadata.update",
+		"commandId":            uuid.NewV4().String(),
+		"threadId":             threadID,
+		"worktreePath":         target,
+		"branch":               branch,
+		"expectedWorktreePath": fromPath,
+		"expectedBranch":       branch,
+	}, "move T3 Code thread to a T3 Code worktree")
 }
 
 func (c *Client) dispatch(ctx context.Context, command map[string]any, action string) error {

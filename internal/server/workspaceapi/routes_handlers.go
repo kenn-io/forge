@@ -3173,7 +3173,7 @@ func (s *Handler) stopWorkspaceRuntimeSession(
 		return nil, httpapi.Internal("read T3 Code session: " + err.Error())
 	}
 	if t3Row != nil {
-		if err := s.stopT3CodeThread(ctx, t3Row.T3CodeThreadID); err != nil {
+		if _, err := s.stopT3CodeThread(ctx, t3Row.T3CodeThreadID); err != nil {
 			if errors.Is(err, t3code.ErrServerUnavailable) || errors.Is(err, t3code.ErrStillStopping) ||
 				errors.Is(err, errT3CodeThreadNotFound) {
 				return nil, httpapi.ServiceUnavailable(err.Error())

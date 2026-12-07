@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 	"time"
 	"uuid"
@@ -207,18 +208,20 @@ func t3LaunchError(err error) error {
 // stopT3CodeThread stops the agent in a workspace's T3 Code thread, settles
 // the thread, and unlinks it so the inventory never maps it again. The thread
 // and its history stay in T3 Code. T3 Code continues a cut-short turn when it
-// starts again, so a thread cannot be stopped while T3 Code is down.
-func (s *Handler) stopT3CodeThread(ctx context.Context, threadID string) error {
+// starts again, so a thread cannot be stopped while T3 Code is down. It
+// returns the thread's state as read before stopping it.
+func (s *Handler) stopT3CodeThread(ctx context.Context, threadID string) (t3CodeThreadState, error) {
 	if s.t3Code == nil || s.t3Code.ServerAbsent() {
-		return fmt.Errorf("%w: start T3 Code to stop its thread", t3code.ErrServerUnavailable)
+		return t3CodeThreadState{}, fmt.Errorf("%w: start T3 Code to stop its thread", t3code.ErrServerUnavailable)
 	}
-	if err := s.stopRunningT3CodeThread(ctx, threadID); err != nil {
-		return err
+	state, err := s.stopRunningT3CodeThread(ctx, threadID)
+	if err != nil {
+		return t3CodeThreadState{}, err
 	}
 	// The thread is stopped, so a canceled request must not skip unlinking it.
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), t3CleanupTimeout)
 	defer cancel()
-	return s.unlinkT3CodeThread(cleanupCtx, threadID)
+	return state, s.unlinkT3CodeThread(cleanupCtx, threadID)
 }
 
 // t3CodeServerDown reports a `t3 thread show` failure that says no T3 Code
@@ -235,7 +238,7 @@ func t3CodeServerDown(err error) bool {
 // T3 Code.
 var errT3CodeThreadNotFound = errors.New("T3 Code does not have this thread yet, or it was deleted in T3 Code; try again shortly, or force the workspace deletion")
 
-func (s *Handler) stopRunningT3CodeThread(ctx context.Context, threadID string) error {
+func (s *Handler) stopRunningT3CodeThread(ctx context.Context, threadID string) (t3CodeThreadState, error) {
 	state, err := readT3CodeThreadState(ctx, s.t3CLI(), threadID)
 	switch {
 	case errors.Is(err, errT3CodeThreadMissing):
@@ -243,32 +246,32 @@ func (s *Handler) stopRunningT3CodeThread(ctx context.Context, threadID string) 
 		// launch whose reply was lost releases the workspace lock, so Stop
 		// can read the thread before T3 Code commits it; Forge keeps
 		// tracking it. A forced deletion lets it go.
-		return errT3CodeThreadNotFound
+		return state, errT3CodeThreadNotFound
 	case err != nil && ctx.Err() == nil && (errors.Is(err, context.DeadlineExceeded) || t3CLIMissing(err) ||
 		t3CodeServerDown(err)):
 		// T3 Code's CLI did not answer, is gone, or found no server it could
 		// reach, so trying again later can work.
-		return fmt.Errorf("%w: read T3 Code thread: %w", t3code.ErrServerUnavailable, err)
+		return state, fmt.Errorf("%w: read T3 Code thread: %w", t3code.ErrServerUnavailable, err)
 	case err != nil:
-		return fmt.Errorf("read T3 Code thread: %w", err)
+		return state, fmt.Errorf("read T3 Code thread: %w", err)
 	case state.Settled:
-		return nil
+		return state, nil
 	}
 	// Stop holds the thread's queue, so a queued follow-up does not start in
 	// place of the stopped turn. Force stop then ends an agent that ignored
 	// Stop.
 	if err := s.t3Code.StopThread(ctx, threadID); err != nil {
-		return err
+		return state, err
 	}
 	if err := s.t3Code.ForceStopThread(ctx, threadID); err != nil {
-		return err
+		return state, err
 	}
 	// Nothing runs now. T3 Code refuses to settle a thread with a held
 	// queued message, which stays for the user to resume or remove in T3 Code.
 	if err := s.t3Code.SettleThread(ctx, threadID); err != nil {
 		slog.Info("T3 Code thread stopped but not settled", "thread_id", threadID, "err", err)
 	}
-	return nil
+	return state, nil
 }
 
 // requireT3CodeToStopThreads fails when the workspace has T3 Code threads
@@ -289,36 +292,76 @@ func (s *Handler) requireT3CodeToStopThreads(ctx context.Context, workspaceID st
 	return nil
 }
 
+// stoppedT3CodeThread is a thread a workspace deletion stopped, with its state
+// from before the stop.
+type stoppedT3CodeThread struct {
+	id    string
+	state t3CodeThreadState
+}
+
 // stopWorkspaceT3CodeThreads stops every T3 Code thread recorded for the
-// workspace. Callers hold BeginStopping and have waited for admitted launches,
-// so no thread is recorded after this reads the rows. A forced deletion goes
-// ahead even when T3 Code cannot be told to stop a thread.
-func (s *Handler) stopWorkspaceT3CodeThreads(ctx context.Context, workspaceID string, force bool) error {
+// workspace and returns the threads it stopped. Callers hold BeginStopping and
+// have waited for admitted launches, so no thread is recorded after this reads
+// the rows. A forced deletion goes ahead even when T3 Code cannot be told to
+// stop a thread.
+func (s *Handler) stopWorkspaceT3CodeThreads(
+	ctx context.Context, workspaceID string, force bool,
+) ([]stoppedT3CodeThread, error) {
 	stored, err := s.workspaces.RuntimeSessionsForWorkspace(ctx, workspaceID)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var stopped []stoppedT3CodeThread
 	for _, item := range stored {
 		if item.Kind != string(localruntime.LaunchTargetT3Code) || item.T3CodeThreadID == "" {
 			continue
 		}
-		err := s.stopT3CodeThread(ctx, item.T3CodeThreadID)
+		state, err := s.stopT3CodeThread(ctx, item.T3CodeThreadID)
 		switch {
 		case err != nil && force:
 			slog.Warn("force-deleting a workspace whose T3 Code thread could not be stopped",
 				"workspace_id", workspaceID, "thread_id", item.T3CodeThreadID, "err", err)
 			if unlinkErr := s.unlinkT3CodeThread(ctx, item.T3CodeThreadID); unlinkErr != nil {
-				return unlinkErr
+				return stopped, unlinkErr
 			}
 		case err != nil:
-			return fmt.Errorf("stop T3 Code thread %s: %w", item.T3CodeThreadID, err)
+			return stopped, fmt.Errorf("stop T3 Code thread %s: %w", item.T3CodeThreadID, err)
 		default:
 			// The thread is settled and unlinked, so its session has ended
 			// even if a later step refuses the deletion.
 			s.endT3CodeSession(ctx, workspaceID, item.SessionKey)
+			stopped = append(stopped, stoppedT3CodeThread{id: item.T3CodeThreadID, state: state})
 		}
 	}
-	return nil
+	return stopped, nil
+}
+
+// moveT3CodeThreadsOffRemovedWorktrees hands each stopped thread whose
+// worktree the deletion removed to T3 Code's own worktrees folder, so
+// unsettling it in T3 Code checks its branch out again instead of failing on
+// a missing folder. A thread without a branch, or whose folder is still
+// there, keeps its folder.
+func (s *Handler) moveT3CodeThreadsOffRemovedWorktrees(ctx context.Context, threads []stoppedT3CodeThread) {
+	if s.t3Code == nil || len(threads) == 0 {
+		return
+	}
+	// The worktree is already gone, so a canceled request must not skip this.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), t3CleanupTimeout)
+	defer cancel()
+	for _, thread := range threads {
+		state := thread.state
+		if state.Branch == "" || state.WorktreePath == "" || state.ProjectID == "" {
+			continue
+		}
+		if _, err := os.Lstat(state.WorktreePath); !errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err := s.t3Code.MoveThreadToManagedWorktree(
+			ctx, thread.id, state.ProjectID, state.WorktreePath, state.Branch,
+		); err != nil {
+			slog.Warn("move T3 Code thread off its removed worktree", "thread_id", thread.id, "err", err)
+		}
+	}
 }
 
 func workspaceT3ThreadTitle(summary *db.WorkspaceSummary) string {

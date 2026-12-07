@@ -89,6 +89,9 @@ for hub launch specs.
   Each pass also reports the request a mapped thread waits on from the snapshot,
   since a waiting agent sends no hooks, and clears any approval or input
   report on that session, hook ones included, that the snapshot does not show.
+  A deletion that removes the worktree moves each stopped thread (with a
+  branch) to an uncreated `<t3 home>/worktrees/<repo>/<name>` path, so
+  T3 Code's own missing-worktree restore checks the branch out on unsettle.
   Agents launched by Roborev
   (`ROBOREV_AGENT_HOOK_SUPPRESS` or `CLAUDE_CODE_ENTRYPOINT=roborev`, plus
   Roborev-tagged Claude/Codex transcripts) stay quiet in `agent-hook` and are

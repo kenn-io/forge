@@ -775,7 +775,10 @@ var errT3CodeThreadMissing = errors.New("T3 Code has no such thread")
 
 // t3CodeThreadState is what `t3 thread show` reports about a thread.
 type t3CodeThreadState struct {
-	Settled bool `json:"settled"`
+	Settled      bool   `json:"settled"`
+	ProjectID    string `json:"projectId"`
+	Branch       string `json:"branch"`
+	WorktreePath string `json:"worktreePath"`
 }
 
 // readT3CodeThreadState asks T3 Code's CLI, bin, for thread's state.

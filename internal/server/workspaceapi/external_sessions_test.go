@@ -1124,7 +1124,10 @@ if [ "$1" = "thread" ] && [ "$2" = "show" ]; then
     printf 'Could not reach the T3 Code server at http://127.0.0.1:3774.\n' >&2
     exit 1
   fi
-  printf '{"thread":{"settled":%s}}\n' "$settled"
+  # A "<settled file>.thread" file adds JSON fields to the thread.
+  extra=""
+  if [ -f ` + settledFile + `.thread ]; then extra=$(cat ` + settledFile + `.thread); fi
+  printf '{"thread":{"settled":%s%s}}\n' "$settled" "$extra"
   exit 0
 fi
 { for arg; do printf '%s\n' "$arg"; done; printf 'stdin=%s\n' "$(cat)"; } >> ` + sendRecord + "\n"

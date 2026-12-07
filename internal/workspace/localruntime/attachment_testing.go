@@ -57,3 +57,12 @@ func NewAttachmentForTesting(opts AttachmentForTestingOptions) *Attachment {
 		recoverableDetach:   recoverableDetach,
 	}
 }
+
+// RecordExitedSessionForTesting records an exited session entry directly so
+// cross-package workspaceapi tests can exercise exit reconciliation races
+// deterministically without launching a live backend server.
+func (m *Manager) RecordExitedSessionForTesting(info SessionInfo) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.exited[info.Key] = info
+}

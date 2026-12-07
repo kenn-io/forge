@@ -2937,7 +2937,9 @@ func (s *Handler) launchWorkspaceRuntimeService(
 		return localruntime.SessionInfo{}, workspaceRuntimeLaunchError(err)
 	}
 	session.DisplayRegion = normalizeRuntimeDisplayRegion(displayRegion, session)
+	unlock := s.workspaceRuntimeLocks.Lock(summary.ID)
 	if err := s.recordRuntimeSession(ctx, summary.ID, session, "session"); err != nil {
+		unlock()
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		if cleanupErr := s.runtime.RollbackLaunch(cleanupCtx, session); cleanupErr != nil {
@@ -2951,6 +2953,7 @@ func (s *Handler) launchWorkspaceRuntimeService(
 	}
 	s.invalidateWorkspaceEnrichment(summary.ID)
 	s.forgetRecordedRuntimeSessionIfExited(ctx, session)
+	unlock()
 	if session.InitialMessageProvided {
 		s.reserveInitialMessageAttempt(summary.ID, session.Key, initialMessageAttempt{
 			TargetKey: targetKey, Message: initialMessage,
@@ -3008,7 +3011,13 @@ func (s *Handler) forgetRecordedRuntimeSessionIfExited(
 	if pending {
 		return
 	}
-	if exited, ok := s.runtime.ExitedSession(session.Key); ok && s.keepAgentAfterServerLoss(exited) {
+	if exited, ok := s.runtime.ExitedSession(session.Key); ok &&
+		exited.CreatedAt.Equal(session.CreatedAt) &&
+		s.keepAgentAfterServerLoss(exited) {
+		if exited.RexRestarted && s.hasStoredRuntimeSession(ctx, session.WorkspaceID, session.Key, session.CreatedAt) {
+			s.setRuntimeRecoveryPending(session.Key, true)
+			s.runBackground(func(ctx context.Context) { s.recoverRestartedRexAgent(ctx, exited) })
+		}
 		s.invalidateWorkspaceEnrichment(session.WorkspaceID)
 		return
 	}
@@ -3036,6 +3045,27 @@ func (s *Handler) forgetRecordedRuntimeSessionIfExited(
 		}
 	}
 	s.invalidateWorkspaceEnrichment(session.WorkspaceID)
+}
+
+func (s *Handler) hasStoredRuntimeSession(
+	ctx context.Context,
+	workspaceID string,
+	sessionKey string,
+	createdAt time.Time,
+) bool {
+	rows, err := s.workspaces.RuntimeSessionsForWorkspace(context.WithoutCancel(ctx), workspaceID)
+	if err != nil {
+		slog.Warn(
+			"check stored runtime session after exit",
+			"workspace_id", workspaceID,
+			"session_key", sessionKey,
+			"err", err,
+		)
+		return true
+	}
+	return slices.ContainsFunc(rows, func(row db.WorkspaceRuntimeSession) bool {
+		return row.SessionKey == sessionKey && row.CreatedAt.Equal(createdAt)
+	})
 }
 
 func (s *Handler) recordRuntimeSession(

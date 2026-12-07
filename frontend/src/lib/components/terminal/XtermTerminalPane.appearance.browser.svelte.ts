@@ -7,6 +7,7 @@ import { cleanupTheme, initTheme, setAppearanceMode, type AppearanceMode } from 
 import { STORES_KEY } from "../../context.js";
 import XtermTerminalPaneTestHarness from "./XtermTerminalPaneTestHarness.svelte";
 import "../../../app.css";
+import { setHighContrast } from "@kenn-io/kit-ui";
 
 class IdleWebSocket extends EventTarget {
   static readonly CONNECTING = 0;
@@ -37,6 +38,7 @@ describe("XtermTerminalPane appearance", () => {
   });
 
   afterEach(async () => {
+    setHighContrast(false);
     target.remove();
     localStorage.removeItem("kenn-forge-theme");
     localStorage.removeItem("kenn-forge-theme-name");
@@ -127,6 +129,30 @@ describe("XtermTerminalPane appearance", () => {
       await vi.waitFor(async () => expect(await viewportBackground()).toBe("rgb(248, 245, 237)"));
     } finally {
       unmount(component);
+    }
+  });
+
+  it("updates mounted terminals when host contrast changes", async () => {
+    vi.stubGlobal("__KIT_UI_HOST_THEME__", "manila");
+    initTheme();
+    const first = mountPane();
+    const second = mountPane();
+    try {
+      await vi.waitFor(() => expect(first.appearanceOptions()?.foreground).toBe("#1c1a17"));
+      await vi.waitFor(() => expect(second.appearanceOptions()?.foreground).toBe("#1c1a17"));
+      expect(first.appearanceOptions()?.minimumContrastRatio).toBe(4.5);
+      setHighContrast(true);
+      flushSync();
+      await vi.waitFor(() => expect(first.appearanceOptions()?.foreground).toBe("#000000"));
+      await vi.waitFor(() => expect(second.appearanceOptions()?.foreground).toBe("#000000"));
+      expect(first.appearanceOptions()?.minimumContrastRatio).toBe(4.5);
+      setHighContrast(false);
+      flushSync();
+      await vi.waitFor(() => expect(first.appearanceOptions()?.foreground).toBe("#1c1a17"));
+      await vi.waitFor(() => expect(second.appearanceOptions()?.foreground).toBe("#1c1a17"));
+    } finally {
+      unmount(first);
+      unmount(second);
     }
   });
 

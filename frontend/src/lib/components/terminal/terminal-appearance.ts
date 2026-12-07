@@ -55,8 +55,21 @@ export function terminalAppearance(mode: TerminalAppearanceMode): TerminalAppear
     case "e-reader-color":
       return { theme: E_READER_THEME, minimumContrastRatio: 7 };
     case "light":
-      return { theme: LIGHT_THEME, minimumContrastRatio: 4.5 };
     case "dark":
-      return { theme: DARK_THEME, minimumContrastRatio: 4.5 };
+      break;
   }
+  const theme = mode === "light" ? LIGHT_THEME : DARK_THEME;
+  if (document.documentElement.dataset.kitTheme === "quiet") return { theme, minimumContrastRatio: 4.5 };
+  const styles = getComputedStyle(document.documentElement);
+  const background = styles.getPropertyValue("--terminal-bg").trim();
+  return {
+    theme: {
+      ...theme,
+      background,
+      foreground: styles.getPropertyValue("--text-primary").trim(),
+      cursor: styles.getPropertyValue("--accent-blue").trim(),
+      cursorAccent: background,
+    },
+    minimumContrastRatio: 4.5,
+  };
 }

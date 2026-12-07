@@ -13,6 +13,7 @@ import { WORKLIST_FILTER_SECTIONS, type WorklistFilters, type WorklistItemFilter
 // an Items row cycles through off, required, and its opposite.
 const ITEM_CONDITIONS: { value: WorklistItemFilter; opposite: WorklistItemFilter; label: string }[] = [
   { value: "involves_me", opposite: "not_involves_me", label: "Involves me" },
+  { value: "unassigned", opposite: "assigned", label: "Unassigned" },
   { value: "approved", opposite: "not_approved", label: "Approved" },
   { value: "has_workspace", opposite: "no_workspace", label: "Has workspace" },
   // Excluded means the head's review found nothing; a head with no review matches neither.

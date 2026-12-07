@@ -184,6 +184,21 @@ describe("worklistItemMatchesFilters", () => {
     expect(matching(items, ["involves_me", "no_workspace"])).toEqual([]);
   });
 
+  it("matches pull requests and issues by assignment, counting never-synced assignees as assigned", () => {
+    const items = [
+      pull(1, { assignees: [] }),
+      pull(2, { assignees: ["user-a"] }),
+      pull(3, {}),
+      issue(4, { assignees: [] }),
+      issue(5, { assignees: ["user-a"] }),
+      worklistItem({ position: 6, item_type: "issue", number: 6, live: null }),
+    ];
+
+    expect(matching(items, ["unassigned"])).toEqual([1, 4]);
+    expect(matching(items, ["assigned"])).toEqual([2, 3, 5]);
+    expect(matching(items, ["assigned", "draft"])).toEqual([]);
+  });
+
   it("matches either roborev verdict when both are selected, and neither for an unreviewed head", () => {
     const items = [
       pull(1, { roborev_verdict: "findings" }),

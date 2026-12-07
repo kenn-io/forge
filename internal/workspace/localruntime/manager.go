@@ -2636,6 +2636,9 @@ func (s *session) watchPtyOwner() SessionInfo {
 	s.info.ExitCode = &exitCode
 	if rex, ok := s.pty.(*rexPTY); ok && rex.Restarted() {
 		s.info.RexRestarted = true
+		// Live recovery replaces the agent under the same session key, so
+		// attached panes reconnect instead of closing on an exit frame.
+		s.recoverableDetach = true
 	}
 	info := s.info
 	info.TmuxSession = s.tmuxSession
@@ -2683,6 +2686,9 @@ func (s *session) drainOutput() {
 				s.info.ExitCode = &exitCode
 			}
 			s.mu.Unlock()
+		}
+		if rex, ok := s.pty.(*rexPTY); ok && rex.Restarted() {
+			s.markRecoverableDetach()
 		}
 		s.closeSubscribers()
 		return

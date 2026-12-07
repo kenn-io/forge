@@ -4614,6 +4614,16 @@
                     stopPolling();
                     startRuntimePolling();
                     if (pendingWorkspaceLaunch(id, hostKey)?.phase !== "queued") requestRuntime({ force: true });
+                  } else if (
+                    hostKey === undefined &&
+                    isCurrentWorkspace(id, hostKey) &&
+                    workspaceLive &&
+                    workspace?.status === "ready" &&
+                    !actionsBlocked &&
+                    !isWorkspaceIdDeleted(id) &&
+                    pendingWorkspaceLaunch(id, hostKey)?.phase !== "queued"
+                  ) {
+                    requestRuntime();
                   }
                 }).pipe(Effect.andThen(fetchWorkspaceProgram(id, hostKey)), Effect.asVoid);
               case "Associated":

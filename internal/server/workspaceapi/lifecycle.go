@@ -313,10 +313,13 @@ func (h *Handler) restoreStoredRuntimeSession(ctx context.Context, listed db.Wor
 		return err
 	}
 	i := slices.IndexFunc(rows, func(row db.WorkspaceRuntimeSession) bool {
-		return row.SessionKey == listed.SessionKey && row.CreatedAt.Equal(listed.CreatedAt)
+		return row.SessionKey == listed.SessionKey
 	})
 	if i < 0 {
 		h.setRuntimeRecoveryPending(listed.SessionKey, false)
+		return nil
+	}
+	if !rows[i].CreatedAt.Equal(listed.CreatedAt) {
 		return nil
 	}
 	session := rows[i]

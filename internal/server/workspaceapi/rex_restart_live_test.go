@@ -148,11 +148,21 @@ exec sleep 600
 			require.NoError(err)
 			before := stored()
 			require.NotEmpty(before.RexInstanceID)
+			var beforeTab *localruntime.Attachment
 			if !tt.forgeWatching {
 				runtime.Shutdown()
+			} else {
+				beforeTab, err = runtime.AttachSession(ws.ID, launched.Key)
+				require.NoError(err)
+				defer beforeTab.Close()
 			}
 
 			server.restart(t)
+			if beforeTab != nil {
+				<-beforeTab.Done
+				require.True(beforeTab.RecoverableDetach(),
+					"an attachment open across a Rex restart detaches reconnectably instead of sending an exit")
+			}
 			if !tt.forgeWatching {
 				// Rex restored the terminal with a shell where the agent was.
 				running, err := localruntime.RexBlockRunning(ctx, server.endpoint(), launched.RexSessionID, launched.RexBlockID)

@@ -9272,4 +9272,103 @@ describe("WorkspaceTerminalView", () => {
     expect(screen.getByRole("tab", { name: /Helper/ }).closest('[role="tablist"]')).toBe(helperStrip);
     expect(helperStrip).not.toBe(reviewerStrip);
   });
+
+  it("keeps split pane placement and selection across a reconnectable agent restart", async () => {
+    const eventSources = installEventSourceRecorder();
+    localStorage.setItem("kenn-forge-workspace-active-tab:ws-1", "session:ws-1:helper");
+    localStorage.setItem(
+      "kenn-forge-workspace-terminal-layout:ws-1",
+      persistedTwoSessionWorkflowLayout("ws-1:reviewer", "ws-1:helper"),
+    );
+    mocks.getWorkspaceRuntime.mockResolvedValue(runtimeWithTwoWorkflowSessions());
+
+    render(WorkspaceTerminalView, {
+      props: {
+        workspaceId: "ws-1",
+      },
+    });
+
+    const reviewerTab = await screen.findByRole("tab", { name: /Reviewer/ });
+    const helperTab = await screen.findByRole("tab", { name: /Helper/ });
+    const reviewerStrip = reviewerTab.closest('[role="tablist"]');
+    const helperStrip = helperTab.closest('[role="tablist"]');
+    expect(helperStrip).not.toBe(reviewerStrip);
+    expect(helperTab.getAttribute("aria-selected")).toBe("true");
+
+    await waitFor(() =>
+      expect(runtimeSockets().filter((socket) => socket.url.includes("/runtime/sessions/ws-1:helper/"))).toHaveLength(
+        1,
+      ),
+    );
+    const helperSocket = runtimeSockets().find((socket) => socket.url.includes("/runtime/sessions/ws-1:helper/"))!;
+    helperSocket.onopen();
+    // A Rex restart marks the detach recoverable so the bridge closes the
+    // WebSocket without sending an "exited" control frame.
+    helperSocket.onclose(new CloseEvent("close"));
+
+    expect(screen.getByRole("tab", { name: /Helper/ }).closest('[role="tablist"]')).toBe(helperStrip);
+    expect(screen.getByRole("tab", { name: /Helper/ }).getAttribute("aria-selected")).toBe("true");
+
+    const resumedHelper = {
+      ...runningSession,
+      created_at: "2026-04-29T00:05:00Z",
+    } satisfies RuntimeSession;
+    mocks.getWorkspaceRuntime.mockResolvedValue({
+      ...runtimeWithTwoWorkflowSessions(),
+      sessions: [reviewerSession, resumedHelper],
+    });
+    await waitFor(() => expect(latestWorkspaceEventListeners(eventSources).workspace_status).toBeTypeOf("function"));
+    latestWorkspaceEventListeners(eventSources).workspace_status?.(
+      new MessageEvent("workspace_status", { data: JSON.stringify({ id: "ws-1" }) }),
+    );
+
+    await waitFor(() =>
+      expect(runtimeSockets().filter((socket) => socket.url.includes("/runtime/sessions/ws-1:helper/"))).toHaveLength(
+        2,
+      ),
+    );
+    const resumedHelperTab = screen.getByRole("tab", { name: /Helper/ });
+    expect(resumedHelperTab.closest('[role="tablist"]')).not.toBe(
+      screen.getByRole("tab", { name: /Reviewer/ }).closest('[role="tablist"]'),
+    );
+    expect(resumedHelperTab.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("removes a reconnectably detached agent when workspace status forgets it", async () => {
+    const eventSources = installEventSourceRecorder();
+    localStorage.setItem("kenn-forge-workspace-active-tab:ws-1", "session:ws-1:helper");
+    localStorage.setItem(
+      "kenn-forge-workspace-terminal-layout:ws-1",
+      persistedTwoSessionWorkflowLayout("ws-1:reviewer", "ws-1:helper"),
+    );
+    mocks.getWorkspaceRuntime.mockResolvedValue(runtimeWithTwoWorkflowSessions());
+
+    render(WorkspaceTerminalView, {
+      props: {
+        workspaceId: "ws-1",
+      },
+    });
+
+    await screen.findByRole("tab", { name: /Helper/ });
+    await waitFor(() =>
+      expect(runtimeSockets().filter((socket) => socket.url.includes("/runtime/sessions/ws-1:helper/"))).toHaveLength(
+        1,
+      ),
+    );
+    const helperSocket = runtimeSockets().find((socket) => socket.url.includes("/runtime/sessions/ws-1:helper/"))!;
+    helperSocket.onopen();
+    helperSocket.onclose(new CloseEvent("close"));
+
+    mocks.getWorkspaceRuntime.mockResolvedValue({
+      ...runtimeWithTwoWorkflowSessions(),
+      sessions: [reviewerSession],
+    });
+    await waitFor(() => expect(latestWorkspaceEventListeners(eventSources).workspace_status).toBeTypeOf("function"));
+    latestWorkspaceEventListeners(eventSources).workspace_status?.(
+      new MessageEvent("workspace_status", { data: JSON.stringify({ id: "ws-1" }) }),
+    );
+
+    await waitFor(() => expect(screen.queryByRole("tab", { name: /Helper/ })).toBeNull());
+    expect(screen.getByRole("tab", { name: /Reviewer/ })).toBeTruthy();
+  });
 });

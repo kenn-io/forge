@@ -157,38 +157,79 @@ func TestRexPTYDetachStopsReattachingWithoutEndingTheProgram(t *testing.T) {
 
 // A restarted Rex restores an agent's terminal with a shell in its place.
 // Reattaching would show that shell as the agent, so the program has ended,
-// lost with its server, and its session reports why.
+// lost with its server, and its session reports why. Existing attachments mark
+// the detach recoverable so open panes stay put while live recovery resumes the
+// conversation; a normal agent exit still ends attachments normally.
 func TestRexAgentEndsWhenItsServerRestarted(t *testing.T) {
 	fastRexReattach(t)
-	exits := make(chan SessionInfo, 1)
-	m := NewManager(Options{OnSessionExit: func(info SessionInfo) { exits <- info }})
-	t.Cleanup(m.Shutdown)
-	attached := 0
-	pty := attachRexPTY(rexTerminal{
-		attach: func(context.Context, rex.AttachOptions) (*int, error) {
-			attached++
-			return nil, rex.ErrDisconnected
+	tests := []struct {
+		name              string
+		restarted         bool
+		wantExitCode      int
+		wantRecoverDetach bool
+	}{
+		{
+			name:              "Rex server restart detaches attachments reconnectably",
+			restarted:         true,
+			wantExitCode:      -1,
+			wantRecoverDetach: true,
 		},
-		probe: func(context.Context) (rexBlock, error) {
-			return rexBlock{running: true, instance: "instance-b"}, nil
+		{
+			name:              "normal agent exit closes attachments as exited",
+			restarted:         false,
+			wantExitCode:      0,
+			wantRecoverDetach: false,
 		},
-	}, "instance-a")
-	info := SessionInfo{
-		Key: "ws-1_agent", WorkspaceID: "ws-1", TargetKey: "agent", Kind: LaunchTargetAgent,
-		RexSessionID: "session:a", RexBlockID: "block:a", RexInstanceID: "instance-a",
 	}
-	session := newRexSession(info, pty)
-	m.mu.Lock()
-	m.storeSessionLocked(info.Key, session)
-	m.mu.Unlock()
-	go m.watchSession(session)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			exits := make(chan SessionInfo, 1)
+			m := NewManager(Options{OnSessionExit: func(info SessionInfo) { exits <- info }})
+			t.Cleanup(m.Shutdown)
+			release := make(chan struct{})
+			attached := 0
+			exitZero := 0
+			pty := attachRexPTY(rexTerminal{
+				attach: func(context.Context, rex.AttachOptions) (*int, error) {
+					attached++
+					<-release
+					if tt.restarted {
+						return nil, rex.ErrDisconnected
+					}
+					return &exitZero, nil
+				},
+				probe: func(context.Context) (rexBlock, error) {
+					return rexBlock{running: true, instance: "instance-b"}, nil
+				},
+			}, "instance-a")
+			info := SessionInfo{
+				Key: "ws-1_agent", WorkspaceID: "ws-1", TargetKey: "agent", Kind: LaunchTargetAgent,
+				RexSessionID: "session:a", RexBlockID: "block:a", RexInstanceID: "instance-a",
+			}
+			session := newRexSession(info, pty)
+			m.mu.Lock()
+			m.storeSessionLocked(info.Key, session)
+			m.mu.Unlock()
+			attachment, err := m.AttachSession("ws-1", info.Key)
+			require.NoError(t, err)
+			defer attachment.Close()
+			go m.watchSession(session)
 
-	exited := <-exits
+			close(release)
+			for range attachment.Output {
+			}
+			assert.Equal(t, tt.wantRecoverDetach, attachment.RecoverableDetach(),
+				"output EOF must already reflect whether the detach is recoverable")
+			<-attachment.Done
+			assert.Equal(t, tt.wantRecoverDetach, attachment.RecoverableDetach())
+			exited := <-exits
 
-	assert.Equal(t, 1, attached, "the restored shell is never attached")
-	assert.True(t, exited.RexRestarted)
-	require.NotNil(t, exited.ExitCode)
-	assert.Equal(t, -1, *exited.ExitCode)
+			assert.Equal(t, 1, attached, "the restored shell is never attached")
+			assert.Equal(t, tt.restarted, exited.RexRestarted)
+			require.NotNil(t, exited.ExitCode)
+			assert.Equal(t, tt.wantExitCode, *exited.ExitCode)
+		})
+	}
 }
 
 // A shell tab has nothing to lose to a restart: Rex restores it as a shell.

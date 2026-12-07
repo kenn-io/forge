@@ -1051,3 +1051,221 @@ func TestRuntimeExitKeepsRexAgentAfterItsServerRestarted(t *testing.T) {
 		})
 	}
 }
+
+// When Rex restarts before a newly launched agent's row is saved, the initial
+// live recovery sees no row and clears runtimeRecoveryPending, while the cached
+// exit decision retains the row once it lands. Reconciliation must restore the
+// pending flag so the tab stays visible and recovery runs, without resurrecting
+// an explicitly stopped agent.
+func TestRexRestartBeforeRecordRestoresPendingWithoutResurrectingStoppedAgent(t *testing.T) {
+	t.Parallel()
+
+	t.Run("restarted before record restores pending and keeps session visible", func(t *testing.T) {
+		t.Parallel()
+		require := require.New(t)
+		ctx := t.Context()
+		cwd := t.TempDir()
+		database := dbtest.Open(t)
+		require.NoError(database.InsertWorkspace(ctx, &db.Workspace{
+			ID: "workspace", Platform: "github", PlatformHost: "github.com",
+			RepoOwner: "acme", RepoName: "widget", ItemType: db.WorkspaceItemTypeAdHoc,
+			ItemKey: db.AdHocWorkspaceItemKey("work/rex-race"), GitHeadRef: "work/rex-race",
+			WorkspaceBranch: "work/rex-race", WorktreePath: cwd, Status: "ready",
+			TerminalBackend: workspace.TerminalBackendRex, ExternalWorktree: true,
+		}))
+		offline := "unix://" + filepath.Join(t.TempDir(), "offline.sock")
+		shell, err := database.ReserveRexShell(ctx, "workspace", offline, "forge-rex-race")
+		require.NoError(err)
+		shell.SessionID, shell.BlockID = "sess:a", "block:base"
+		require.NoError(database.SaveRexShell(ctx, "workspace", *shell))
+		workspaces := workspacetest.NewManager(t, database, t.TempDir())
+		runtime := localruntime.NewManager(localruntime.Options{})
+		t.Cleanup(runtime.Shutdown)
+		handler := New(Deps{
+			DB: database, Workspaces: workspaces, Runtime: runtime,
+			AgentActivity: agentactivity.NewStore(t.TempDir()),
+		})
+		t.Cleanup(func() { _ = handler.Shutdown(context.WithoutCancel(ctx)) })
+
+		createdAt := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+		exitCode := -1
+		exited := localruntime.SessionInfo{
+			Key: "rex-agent", WorkspaceID: "workspace", TargetKey: "custom-worker", Label: "Worker",
+			Kind: localruntime.LaunchTargetAgent, RexEndpoint: offline, RexSessionID: "sess:a",
+			RexBlockID: "block:a", RexInstanceID: "instance-a",
+			RexRestarted: true, CreatedAt: createdAt, ExitCode: &exitCode,
+		}
+		runtime.RecordExitedSessionForTesting(exited)
+
+		// Exit handling caches keep=true and sets pending=true before the row
+		// is saved; the early recovery attempt finds no row and clears pending.
+		require.True(handler.keepAgentAfterServerLoss(exited))
+		handler.recoverRestartedRexAgent(ctx, exited)
+		handler.runtimeRecoveryMu.Lock()
+		pendingBeforeRecord := handler.runtimeRecoveryPending[exited.Key]
+		handler.runtimeRecoveryMu.Unlock()
+		require.False(pendingBeforeRecord, "early recovery cleared pending before the row landed")
+
+		// Now the launch records the row and runs post-record reconciliation.
+		require.NoError(handler.recordRuntimeSession(ctx, "workspace", exited, "session"))
+		handler.forgetRecordedRuntimeSessionIfExited(ctx, exited)
+
+		handler.runtimeRecoveryMu.Lock()
+		pendingAfterRecord := handler.runtimeRecoveryPending[exited.Key]
+		handler.runtimeRecoveryMu.Unlock()
+		require.True(pendingAfterRecord, "reconciliation must restore pending so the agent stays recoverable")
+
+		rows, err := database.ListWorkspaceRuntimeSessions(ctx, "workspace")
+		require.NoError(err)
+		require.Len(rows, 1)
+
+		sessions, err := handler.workspaceRuntimeSessions(ctx, "workspace")
+		require.NoError(err)
+		require.Len(sessions, 1, "restarted agent stays visible in runtime sessions")
+		require.Equal(exited.Key, sessions[0].Key)
+	})
+
+	t.Run("restarted before record reschedules live recovery", func(t *testing.T) {
+		t.Parallel()
+		require := require.New(t)
+		ctx := t.Context()
+		cwd := t.TempDir()
+		database := dbtest.Open(t)
+		require.NoError(database.InsertWorkspace(ctx, &db.Workspace{
+			ID: "workspace", Platform: "github", PlatformHost: "github.com",
+			RepoOwner: "acme", RepoName: "widget", ItemType: db.WorkspaceItemTypeAdHoc,
+			ItemKey: db.AdHocWorkspaceItemKey("work/rex-reschedule"), GitHeadRef: "work/rex-reschedule",
+			WorkspaceBranch: "work/rex-reschedule", WorktreePath: cwd, Status: "ready",
+			TerminalBackend: workspace.TerminalBackendRex, ExternalWorktree: true,
+		}))
+		workspaces := workspacetest.NewManager(t, database, t.TempDir())
+		runtime := localruntime.NewManager(localruntime.Options{})
+		t.Cleanup(runtime.Shutdown)
+		broadcasted := make(chan Event, 4)
+		handler := New(Deps{
+			DB: database, Workspaces: workspaces, Runtime: runtime,
+			AgentActivity: agentactivity.NewStore(t.TempDir()),
+			Broadcast: func(event Event) uint64 {
+				broadcasted <- event
+				return 1
+			},
+		})
+		t.Cleanup(func() { _ = handler.Shutdown(context.WithoutCancel(ctx)) })
+
+		createdAt := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+		exitCode := -1
+		exited := localruntime.SessionInfo{
+			Key: "rex-agent-reschedule", WorkspaceID: "workspace", TargetKey: "custom-worker", Label: "Worker",
+			Kind: localruntime.LaunchTargetAgent, RexBlockID: "block:a", RexInstanceID: "instance-a",
+			RexRestarted: true, CreatedAt: createdAt, ExitCode: &exitCode,
+		}
+		runtime.RecordExitedSessionForTesting(exited)
+		require.True(handler.keepAgentAfterServerLoss(exited))
+		handler.recoverRestartedRexAgent(ctx, exited)
+
+		// Recording the row after the early recovery pass triggers a fresh
+		// recovery pass that resolves the agent (forgetting it since it has no
+		// saved conversation or Rex session) and broadcasts workspace_status.
+		require.NoError(handler.recordRuntimeSession(ctx, "workspace", exited, "session"))
+		handler.forgetRecordedRuntimeSessionIfExited(ctx, exited)
+
+		event := <-broadcasted
+		require.Equal("workspace_status", event.Type)
+		rows, err := database.ListWorkspaceRuntimeSessions(ctx, "workspace")
+		require.NoError(err)
+		require.Empty(rows)
+	})
+
+	t.Run("explicitly stopped agent stays deleted and not pending", func(t *testing.T) {
+		t.Parallel()
+		require := require.New(t)
+		ctx := t.Context()
+		cwd := t.TempDir()
+		database := dbtest.Open(t)
+		require.NoError(database.InsertWorkspace(ctx, &db.Workspace{
+			ID: "workspace", Platform: "github", PlatformHost: "github.com",
+			RepoOwner: "acme", RepoName: "widget", ItemType: db.WorkspaceItemTypeAdHoc,
+			ItemKey: db.AdHocWorkspaceItemKey("work/rex-stop"), GitHeadRef: "work/rex-stop",
+			WorkspaceBranch: "work/rex-stop", WorktreePath: cwd, Status: "ready",
+			TerminalBackend: workspace.TerminalBackendRex, ExternalWorktree: true,
+		}))
+		workspaces := workspacetest.NewManager(t, database, t.TempDir())
+		runtime := localruntime.NewManager(localruntime.Options{})
+		t.Cleanup(runtime.Shutdown)
+		handler := New(Deps{
+			DB: database, Workspaces: workspaces, Runtime: runtime,
+			AgentActivity: agentactivity.NewStore(t.TempDir()),
+		})
+		t.Cleanup(func() { _ = handler.Shutdown(context.WithoutCancel(ctx)) })
+
+		createdAt := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+		exitCode := -1
+		restarted := localruntime.SessionInfo{
+			Key: "rex-agent-stopped", WorkspaceID: "workspace", TargetKey: "custom-worker", Label: "Worker",
+			Kind: localruntime.LaunchTargetAgent, RexBlockID: "block:a", RexInstanceID: "instance-a",
+			RexRestarted: true, CreatedAt: createdAt, ExitCode: &exitCode,
+		}
+		runtime.RecordExitedSessionForTesting(restarted)
+		require.True(handler.keepAgentAfterServerLoss(restarted))
+		// Explicit stop deleted the row and cleared pending before reconciliation.
+		handler.setRuntimeRecoveryPending(restarted.Key, false)
+
+		handler.forgetRecordedRuntimeSessionIfExited(ctx, restarted)
+		require.NoError(handler.Shutdown(ctx))
+
+		handler.runtimeRecoveryMu.Lock()
+		pending := handler.runtimeRecoveryPending[restarted.Key]
+		handler.runtimeRecoveryMu.Unlock()
+		require.False(pending, "explicitly stopped agent must not become pending again")
+		rows, err := database.ListWorkspaceRuntimeSessions(ctx, "workspace")
+		require.NoError(err)
+		require.Empty(rows)
+
+		// An agent stopped before its row was recorded has no ExitedSession
+		// entry; post-record reconciliation must delete its row.
+		stoppedBeforeRecord := localruntime.SessionInfo{
+			Key: "rex-agent-stop-before-record", WorkspaceID: "workspace", TargetKey: "custom-worker",
+			Label: "Worker", Kind: localruntime.LaunchTargetAgent,
+			RexBlockID: "block:b", RexInstanceID: "instance-a", CreatedAt: createdAt,
+		}
+		require.NoError(handler.recordRuntimeSession(ctx, "workspace", stoppedBeforeRecord, "session"))
+		handler.forgetRecordedRuntimeSessionIfExited(ctx, stoppedBeforeRecord)
+		rows, err = database.ListWorkspaceRuntimeSessions(ctx, "workspace")
+		require.NoError(err)
+		require.Empty(rows, "explicitly stopped agent recorded late must be forgotten")
+	})
+
+	t.Run("stale recovery for an older generation keeps newer generation pending", func(t *testing.T) {
+		t.Parallel()
+		require := require.New(t)
+		ctx := t.Context()
+		cwd := t.TempDir()
+		database := dbtest.Open(t)
+		require.NoError(database.InsertWorkspace(ctx, &db.Workspace{
+			ID: "workspace", Platform: "github", PlatformHost: "github.com",
+			RepoOwner: "acme", RepoName: "widget", ItemType: db.WorkspaceItemTypeAdHoc,
+			ItemKey: db.AdHocWorkspaceItemKey("work/rex-gen"), GitHeadRef: "work/rex-gen",
+			WorkspaceBranch: "work/rex-gen", WorktreePath: cwd, Status: "ready",
+			TerminalBackend: workspace.TerminalBackendRex, ExternalWorktree: true,
+		}))
+		t1 := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+		t2 := t1.Add(time.Second)
+		require.NoError(database.UpsertWorkspaceRuntimeSession(ctx, &db.WorkspaceRuntimeSession{
+			WorkspaceID: "workspace", SessionKey: "rex-agent", TargetKey: "custom-worker",
+			Label: "Worker", Kind: "agent", Scope: "session",
+			RexBlockID: "block:b", RexInstanceID: "instance-b", CreatedAt: t2,
+		}))
+		workspaces := workspacetest.NewManager(t, database, t.TempDir())
+		handler := New(Deps{DB: database, Workspaces: workspaces, AgentActivity: agentactivity.NewStore(t.TempDir())})
+		handler.setRuntimeRecoveryPending("rex-agent", true)
+
+		require.NoError(handler.restoreStoredRuntimeSession(ctx, db.WorkspaceRuntimeSession{
+			WorkspaceID: "workspace", SessionKey: "rex-agent", CreatedAt: t1,
+		}, true))
+
+		handler.runtimeRecoveryMu.Lock()
+		pending := handler.runtimeRecoveryPending["rex-agent"]
+		handler.runtimeRecoveryMu.Unlock()
+		require.True(pending, "stale recovery for an older generation must not clear pending for the newer generation")
+	})
+}

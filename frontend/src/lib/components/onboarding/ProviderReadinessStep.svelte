@@ -95,7 +95,7 @@
             {/each}
             {#if expanded === provider.id}
               {#if provider.id === "github" && tokenFailed}<span class="enterprise-hint">The configured GitHub token could not be verified. Check connectivity and try again. If GitHub rejects the token, correct or remove it and restart Forge.</span>
-              {:else if provider.id === "github" && enterpriseHost && !tooling?.gh?.authenticated && !accounts.some((account) => account.ready && account.host.toLowerCase() === enterpriseHost.toLowerCase())}<span class="enterprise-hint">For {enterpriseHost}, {tooling?.gh?.available ? "run" : "install GitHub CLI, then run"} <span class="enterprise-command"><CopyValue value={`gh auth login --hostname ${enterpriseHost}`} label="GitHub CLI sign-in command" wrap /><span class="enterprise-command-comma">,</span></span> <span class="enterprise-command-tail">then check again.</span></span>{/if}
+              {:else if provider.id === "github" && enterpriseHost && !tooling?.gh?.authenticated && !accounts.some((account) => account.ready && account.host.toLowerCase() === enterpriseHost.toLowerCase())}<span class="enterprise-hint">For {enterpriseHost}, {tooling?.gh?.available ? "run" : "install GitHub CLI, then run"} <CopyValue value={`gh auth login --hostname ${enterpriseHost}`} label="GitHub CLI sign-in command" wrap />, then check again.</span>{/if}
               {#each accounts.filter((account) => !account.ready && (account.reason || account.credential)) as account (account.host)}<span class="enterprise-hint">{account.host} is unavailable{account.reason ? `: ${account.reason}` : ""}.</span>{/each}
               {#if canConnect}<ProviderConnect provider={provider.id} {...(hasCredential ? { initialHost: "" } : {})} existingHosts={accounts.map((account) => account.host)} {githubSignIn} onCancel={() => { expanded = ""; }} onConnected={(host, login, restart) => {
                 accountsVersion++;
@@ -161,7 +161,7 @@
     justify-items: start;
     gap: var(--space-2);
   }
-  .provider-copy > span { min-width: 0; max-width: 100%; color: var(--text-muted); font-size: var(--font-size-sm); }
+  .provider-copy > span { color: var(--text-muted); font-size: var(--font-size-sm); }
 
   .provider-text {
     min-width: 0;
@@ -169,7 +169,7 @@
     display: grid;
     gap: var(--space-2);
   }
-  .provider-text > span { min-width: 0; overflow-wrap: anywhere; color: var(--text-muted); font-size: var(--font-size-sm); }
+  .provider-text > span { color: var(--text-muted); font-size: var(--font-size-sm); }
 
   .provider-copy:has(> .connect-action) { grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-4); }
   .provider-copy:has(> .connect-action) > * { grid-column: 1; }
@@ -198,81 +198,6 @@
 
   .enterprise-hint {
     overflow-wrap: anywhere;
-  }
-
-  .enterprise-command {
-    display: inline-flex;
-    max-width: 100%;
-    gap: var(--space-1);
-    align-items: baseline;
-    vertical-align: baseline;
-  }
-
-  .enterprise-command-comma {
-    align-self: end;
-    padding-bottom: 3px;
-  }
-
-  .enterprise-command :global(.kit-copy-value-wrap) {
-    min-width: 0;
-    flex: 0 1 auto;
-  }
-
-  .enterprise-command :global(.kit-copy-value__value) {
-    font-variant-ligatures: none;
-  }
-
-  .enterprise-command :global(.kit-copy-value) {
-    position: relative;
-  }
-
-  .enterprise-command :global(.kit-copy-value__icon) {
-    display: inline-flex;
-    visibility: hidden;
-  }
-
-  .enterprise-command :global(.kit-copy-value__icon:not(.visible)) {
-    transform: translateX(2px);
-  }
-
-  .enterprise-command :global(.kit-copy-value:hover .kit-copy-value__icon),
-  .enterprise-command :global(.kit-copy-value:focus-visible .kit-copy-value__icon),
-  .enterprise-command :global(.kit-copy-value__icon.visible) {
-    visibility: visible;
-  }
-
-  @media (hover: none), (pointer: coarse) {
-    .enterprise-command :global(.kit-copy-value__icon) {
-      visibility: visible;
-    }
-  }
-
-  .enterprise-command :global(.kit-copy-value:has(.kit-copy-value__feedback:not(.kit-sr-only)) .kit-copy-value__value) {
-    mask-image: linear-gradient(to right, black calc(100% - 9rem), transparent calc(100% - 7rem));
-  }
-
-  .enterprise-command :global(.kit-copy-value:has(.kit-copy-value__icon.visible.ok))::after {
-    content: "";
-    flex: 0 0 13px;
-    height: 13px;
-  }
-
-  .enterprise-command :global(.kit-copy-value__icon.visible.ok) {
-    position: absolute;
-    right: calc(var(--space-2) + 2.9rem);
-    transform: none;
-    z-index: 1;
-  }
-
-  .enterprise-command :global(.kit-copy-value__feedback:not(.kit-sr-only)) {
-    position: absolute;
-    right: var(--space-2);
-    padding-left: var(--space-2);
-    background: var(--bg-surface-hover);
-  }
-
-  .enterprise-command :global(.kit-copy-value:has(.kit-copy-value__icon.ok) .kit-copy-value__feedback) {
-    color: var(--accent-green);
   }
 
   .account-actions span {

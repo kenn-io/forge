@@ -1,5 +1,5 @@
 import type { ITheme } from "@xterm/xterm";
-import { getHostThemeName } from "@kenn-io/kit-ui";
+import { hasHostTheme } from "../../stores/theme.svelte.js";
 
 export type TerminalAppearanceMode = "dark" | "light" | "e-reader" | "e-reader-color";
 
@@ -60,7 +60,7 @@ export function terminalAppearance(mode: TerminalAppearanceMode): TerminalAppear
       break;
   }
   const theme = mode === "light" ? LIGHT_THEME : DARK_THEME;
-  if (!getHostThemeName()) return { theme, minimumContrastRatio: 4.5 };
+  if (!hasHostTheme()) return { theme, minimumContrastRatio: 4.5 };
   const styles = getComputedStyle(document.documentElement);
   const background = styles.getPropertyValue("--terminal-bg").trim();
   const accent = styles.getPropertyValue("--accent-blue").trim();

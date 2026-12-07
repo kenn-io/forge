@@ -118,7 +118,7 @@ describe("XtermTerminalPane appearance", () => {
 
   it.each([
     ["manila", "rgb(248, 245, 237)", "rgb(42, 39, 34)"],
-    ["quiet", "rgb(255, 255, 255)", "rgb(28, 29, 32)"],
+    ["quiet", "rgb(255, 255, 255)", "rgb(20, 21, 26)"],
   ])("follows the host %s palette when switching modes", async (name, light, dark) => {
     vi.stubGlobal("__KIT_UI_HOST_THEME__", name);
     document.documentElement.setAttribute("data-host-theme", "");

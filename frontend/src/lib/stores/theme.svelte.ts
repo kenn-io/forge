@@ -1,5 +1,5 @@
 import {
-  cleanupTheme,
+  cleanupTheme as kitCleanupTheme,
   getHostThemeName,
   getThemeMode,
   getThemeName,
@@ -10,7 +10,7 @@ import {
   type ThemeMode,
 } from "@kenn-io/kit-ui";
 
-export { cleanupTheme, isDark };
+export { isDark };
 
 export const FORGE_THEME_NAME = "quiet";
 export type EReaderMode = "e-reader" | "e-reader-color";
@@ -20,8 +20,17 @@ function isEReaderMode(value: string | null): value is EReaderMode {
   return value === "e-reader" || value === "e-reader-color";
 }
 
+/** True when an embedding host supplies either a fallback theme name or a live
+ * theme subscription. */
+export function hasHostTheme(): boolean {
+  if (getHostThemeName()) return true;
+  const choice = (globalThis as { __KIT_UI_HOST_THEME_CHOICE__?: { subscribe?: unknown } })
+    .__KIT_UI_HOST_THEME_CHOICE__;
+  return typeof choice?.subscribe === "function";
+}
+
 function ordinaryThemeName(): string | null {
-  return getHostThemeName() ? null : FORGE_THEME_NAME;
+  return hasHostTheme() ? null : FORGE_THEME_NAME;
 }
 
 /** True for both e-reader modes: always-light white pages with black text. */
@@ -45,9 +54,19 @@ export function setAppearanceMode(mode: AppearanceMode): void {
 }
 
 export function initTheme(): void {
+  if (typeof document !== "undefined") {
+    document.documentElement.toggleAttribute("data-host-theme", hasHostTheme());
+  }
   kitInitTheme({ storageKey: "kenn-forge-theme" });
   if (isEReader()) setThemeMode("light");
   else setThemeName(ordinaryThemeName());
+}
+
+export function cleanupTheme(): void {
+  kitCleanupTheme();
+  if (typeof document !== "undefined") {
+    document.documentElement.removeAttribute("data-host-theme");
+  }
 }
 
 export function toggleTheme(): void {

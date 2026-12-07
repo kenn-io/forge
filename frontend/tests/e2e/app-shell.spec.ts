@@ -81,6 +81,135 @@ test("dark canvas and sidebar use the approved color", async ({ page }) => {
   );
 });
 
+for (const [label, hostTheme, expectedSurface, expectedInset, expectedTerminal] of [
+  ["standalone quiet", "", "rgb(12, 13, 16)", "rgb(20, 21, 26)", "rgb(8, 9, 12)"],
+  ["host quiet", "quiet", "rgb(12, 13, 16)", "rgb(20, 21, 26)", "rgb(8, 9, 12)"],
+  ["host slate", "slate", "rgb(29, 34, 43)", "rgb(38, 44, 55)", "rgb(23, 27, 34)"],
+  ["host manila", "manila", "rgb(33, 30, 26)", "rgb(42, 39, 34)", "rgb(26, 24, 21)"],
+  ["host evergreen", "evergreen", "rgb(21, 28, 24)", "rgb(30, 40, 34)", "rgb(16, 22, 18)"],
+] as const) {
+  test(`dark relief lifts above the surface in ${label}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: "dark" });
+    if (hostTheme) {
+      await page.addInitScript((name) => {
+        (globalThis as { __KIT_UI_HOST_THEME__?: string }).__KIT_UI_HOST_THEME__ = name;
+      }, hostTheme);
+    }
+    await page.goto("/pulls/github/acme/widgets/55");
+    await expect(page.getByText("Add browser regression coverage").first()).toBeVisible();
+
+    const resolved = await page.evaluate(() => {
+      const resolveColor = (token: string): string => {
+        const probe = document.createElement("div");
+        probe.style.backgroundColor = `var(${token})`;
+        document.body.append(probe);
+        const value = getComputedStyle(probe).backgroundColor;
+        probe.remove();
+        return value;
+      };
+      const luminance = (rgb: string): number => {
+        const match = rgb.match(/\d+/g);
+        if (!match || match.length < 3) return -1;
+        return Number(match[0]) * 0.2126 + Number(match[1]) * 0.7152 + Number(match[2]) * 0.0722;
+      };
+      const surface = resolveColor("--bg-surface");
+      const inset = resolveColor("--bg-inset");
+      const terminal = resolveColor("--terminal-bg");
+      return {
+        surface,
+        inset,
+        terminal,
+        surfaceLum: luminance(surface),
+        insetLum: luminance(inset),
+        terminalLum: luminance(terminal),
+      };
+    });
+
+    expect(resolved.surface).toBe(expectedSurface);
+    expect(resolved.inset).toBe(expectedInset);
+    expect(resolved.terminal).toBe(expectedTerminal);
+    expect(resolved.insetLum).toBeGreaterThan(resolved.surfaceLum);
+    expect(resolved.terminalLum).toBeLessThan(resolved.surfaceLum);
+  });
+}
+
+for (const [label, hostTheme] of [
+  ["standalone dark quiet", ""],
+  ["host dark quiet", "quiet"],
+] as const) {
+  test(`high contrast in ${label} keeps lifted relief and kit-ui high-contrast ink, borders, and accent`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.addInitScript((name) => {
+      localStorage.setItem("kenn-forge-theme-high-contrast", "true");
+      if (name) {
+        (globalThis as { __KIT_UI_HOST_THEME__?: string }).__KIT_UI_HOST_THEME__ = name;
+      }
+    }, hostTheme);
+    await page.goto("/pulls/github/acme/widgets/55");
+    await expect(page.getByText("Add browser regression coverage").first()).toBeVisible();
+    await expect(page.locator("html")).toHaveClass(/high-contrast/);
+    await expect(page.locator("html")).toHaveClass(/dark/);
+
+    const resolved = await page.evaluate(() => {
+      const resolveColor = (token: string): string => {
+        const probe = document.createElement("div");
+        probe.style.backgroundColor = `var(${token})`;
+        document.body.append(probe);
+        const value = getComputedStyle(probe).backgroundColor;
+        probe.remove();
+        return value;
+      };
+      const luminance = (rgb: string): number => {
+        const match = rgb.match(/\d+/g);
+        if (!match || match.length < 3) return -1;
+        return Number(match[0]) * 0.2126 + Number(match[1]) * 0.7152 + Number(match[2]) * 0.0722;
+      };
+      const panelEl = document.querySelector<HTMLElement>(".pull-item");
+      const headerEl = document.querySelector<HTMLElement>(".tabbed-panel-tabs");
+      const panelBg = panelEl ? getComputedStyle(panelEl).backgroundColor : "";
+      const headerBg = headerEl ? getComputedStyle(headerEl).backgroundColor : "";
+      const surface = resolveColor("--bg-surface");
+      const inset = resolveColor("--bg-inset");
+      const terminal = resolveColor("--terminal-bg");
+      return {
+        panelBg,
+        headerBg,
+        panelLum: luminance(panelBg),
+        headerLum: luminance(headerBg),
+        surface,
+        inset,
+        terminal,
+        surfaceLum: luminance(surface),
+        insetLum: luminance(inset),
+        terminalLum: luminance(terminal),
+        textPrimary: resolveColor("--text-primary"),
+        textSecondary: resolveColor("--text-secondary"),
+        textMuted: resolveColor("--text-muted"),
+        borderDefault: resolveColor("--border-default"),
+        borderMuted: resolveColor("--border-muted"),
+        accentBlue: resolveColor("--accent-blue"),
+      };
+    });
+
+    expect(resolved.panelBg).toBe("rgb(12, 13, 16)");
+    expect(resolved.headerBg).toBe("rgb(20, 21, 26)");
+    expect(resolved.headerLum).toBeGreaterThan(resolved.panelLum);
+    expect(resolved.surface).toBe("rgb(12, 13, 16)");
+    expect(resolved.inset).toBe("rgb(20, 21, 26)");
+    expect(resolved.terminal).toBe("rgb(8, 9, 12)");
+    expect(resolved.insetLum).toBeGreaterThan(resolved.surfaceLum);
+    expect(resolved.terminalLum).toBeLessThan(resolved.surfaceLum);
+    expect(resolved.textPrimary).toBe("rgb(255, 255, 255)");
+    expect(resolved.textSecondary).toBe("rgb(212, 216, 224)");
+    expect(resolved.textMuted).toBe("rgb(184, 189, 201)");
+    expect(resolved.borderDefault).toBe("rgb(138, 143, 158)");
+    expect(resolved.borderMuted).toBe("rgb(110, 114, 130)");
+    expect(resolved.accentBlue).toBe("rgb(138, 184, 255)");
+  });
+}
+
 // The root canvas shows wherever the body has not painted yet (resizes,
 // view switches, repaints). If index.html's pre-paint color outranks or
 // drifts from the theme canvas, those moments flash a second shade.

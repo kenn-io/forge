@@ -64,7 +64,13 @@ describe("theme cascade layers (browser)", () => {
     expect(token("--accent-blue")).toBe("#0a47c2");
 
     setAppearanceMode("dark");
+    expect(token("--bg-primary")).toBe("#0c0d10");
+    expect(token("--bg-surface")).toBe("#0c0d10");
+    expect(token("--bg-inset")).toBe("#14151a");
+    expect(token("--terminal-bg")).toBe("#08090c");
     expect(token("--text-primary")).toBe("#ffffff");
+    expect(token("--border-default")).toBe("#8a8f9e");
+    expect(token("--border-muted")).toBe("#6e7282");
     expect(token("--accent-blue")).toBe("#8ab8ff");
   });
 
@@ -122,11 +128,14 @@ describe("theme cascade layers (browser)", () => {
     expect(token("--accent-blue")).toBe("#8ab8ff");
     expect(token("--bg-primary")).toBe("#1a2128");
 
-    // Switching the live host choice to built-in "quiet" uses kit-ui's shared quiet palette.
+    // Switching the live host choice to built-in "quiet" keeps Forge's lifted dark
+    // elevation ladder in dark mode and uses kit-ui's light quiet palette in light mode.
     setHighContrast(false);
     publish("quiet");
     expect(document.documentElement.dataset["kitTheme"]).toBe("quiet");
-    expect(token("--bg-surface")).toBe("#14151a");
+    expect(token("--bg-surface")).toBe("#0c0d10");
+    expect(token("--bg-inset")).toBe("#14151a");
+    expect(token("--terminal-bg")).toBe("#08090c");
     setAppearanceMode("light");
     expect(token("--bg-primary")).toBe("#f7f8fa");
     expect(token("--bg-surface")).toBe("#ffffff");

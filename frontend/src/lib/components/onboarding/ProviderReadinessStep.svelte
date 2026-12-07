@@ -161,7 +161,7 @@
     justify-items: start;
     gap: var(--space-2);
   }
-  .provider-copy > span { color: var(--text-muted); font-size: var(--font-size-sm); }
+  .provider-copy > span { min-width: 0; max-width: 100%; color: var(--text-muted); font-size: var(--font-size-sm); }
 
   .provider-text {
     min-width: 0;
@@ -169,7 +169,7 @@
     display: grid;
     gap: var(--space-2);
   }
-  .provider-text > span { color: var(--text-muted); font-size: var(--font-size-sm); }
+  .provider-text > span { min-width: 0; overflow-wrap: anywhere; color: var(--text-muted); font-size: var(--font-size-sm); }
 
   .provider-copy:has(> .connect-action) { grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-4); }
   .provider-copy:has(> .connect-action) > * { grid-column: 1; }

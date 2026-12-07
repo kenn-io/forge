@@ -180,7 +180,11 @@ test("copies the Enterprise sign-in command", async ({ page }) => {
       route.fulfill({
         json: {
           git: { available: true },
-          gh: { available: true, authenticated: false, host: "ghe.example.org" },
+          gh: {
+            available: true,
+            authenticated: false,
+            host: "github-enterprise-super-long-hostname-for-example.organization.example.org",
+          },
           glab: { available: false, authenticated: false },
         },
       }),
@@ -203,10 +207,14 @@ test("copies the Enterprise sign-in command", async ({ page }) => {
     await github.getByRole("button", { name: /Copy GitHub CLI sign-in command/ }).click();
     await expect
       .poll(() => page.evaluate(() => sessionStorage.getItem("copied-command")))
-      .toBe("gh auth login --hostname ghe.example.org");
-    expect(
-      await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth),
-    ).toBe(true);
+      .toBe("gh auth login --hostname github-enterprise-super-long-hostname-for-example.organization.example.org");
+    const command = github.getByRole("button", { name: /Copy GitHub CLI sign-in command/ });
+    const bounds = await command.evaluate((element) => {
+      const commandRect = element.getBoundingClientRect();
+      const cardRect = element.closest(".provider-row")!.getBoundingClientRect();
+      return { commandRight: commandRect.right, cardRight: cardRect.right };
+    });
+    expect(bounds.commandRight).toBeLessThanOrEqual(bounds.cardRight);
   } finally {
     await server?.stop();
   }

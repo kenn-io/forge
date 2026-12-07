@@ -63,13 +63,15 @@ export function terminalAppearance(mode: TerminalAppearanceMode): TerminalAppear
   if (!getHostThemeName()) return { theme, minimumContrastRatio: 4.5 };
   const styles = getComputedStyle(document.documentElement);
   const background = styles.getPropertyValue("--terminal-bg").trim();
+  const accent = styles.getPropertyValue("--accent-blue").trim();
   return {
     theme: {
       ...theme,
       background,
       foreground: styles.getPropertyValue("--text-primary").trim(),
-      cursor: styles.getPropertyValue("--accent-blue").trim(),
+      cursor: accent,
       cursorAccent: background,
+      selectionBackground: accent,
     },
     minimumContrastRatio: 4.5,
   };

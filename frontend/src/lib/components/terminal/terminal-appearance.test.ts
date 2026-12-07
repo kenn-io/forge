@@ -20,6 +20,7 @@ describe("terminal appearance", () => {
       foreground: "#1c1a17",
       cursor: "#22508f",
       cursorAccent: "#f8f5ed",
+      selectionBackground: "#22508f",
     });
     expect(appearance.theme.red).toBe("#9b2c1f");
     expect(appearance.minimumContrastRatio).toBe(4.5);

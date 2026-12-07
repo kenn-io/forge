@@ -98,69 +98,75 @@
   padding: 0;
 }
 
-/* App-specific tokens — light theme */
-:root {
-  --chrome-border-width: 1px;
-  --chrome-active-accent-width: 2px;
-  --z-flash: 1050;
-  --budget-green: var(--accent-green);
-  --budget-yellow: var(--accent-amber);
-  --budget-red: var(--accent-red);
-  --budget-blue: var(--accent-blue);
-  --budget-bar-bg: var(--border-muted);
-  --sidebar-list-bg: var(--bg-surface);
-  --sidebar-list-border: var(--border-default);
-  --sidebar-list-border-muted: var(--border-muted);
-  --sidebar-group-header-bg: var(--bg-inset);
-  --sidebar-group-header-padding: 6px 12px 4px;
-  --sidebar-row-bg: var(--bg-surface);
-  --sidebar-row-hover-bg: var(--bg-surface-hover);
-  --sidebar-row-padding: 10px 12px;
-  --bg-row-selected: var(--bg-inset);
+@layer kit.app {
+  /* App-specific tokens */
+  :root {
+    --chrome-border-width: 1px;
+    --chrome-active-accent-width: 2px;
+    --z-flash: 1050;
+    --budget-green: var(--accent-green);
+    --budget-yellow: var(--accent-amber);
+    --budget-red: var(--accent-red);
+    --budget-blue: var(--accent-blue);
+    --budget-bar-bg: var(--border-muted);
+    --sidebar-list-bg: var(--bg-surface);
+    --sidebar-list-border: var(--border-default);
+    --sidebar-list-border-muted: var(--border-muted);
+    --sidebar-group-header-bg: var(--bg-inset);
+    --sidebar-group-header-padding: 6px 12px 4px;
+    --sidebar-row-bg: var(--bg-surface);
+    --sidebar-row-hover-bg: var(--bg-surface-hover);
+    --sidebar-row-padding: 10px 12px;
+    --bg-row-selected: var(--bg-inset);
 
-  /* Review status colors */
-  --review-queued: var(--accent-amber);
-  --review-running: var(--accent-blue);
-  --review-done: var(--accent-green);
-  --review-failed: var(--accent-red);
-  --review-canceled: var(--text-muted);
+    /* Review status colors */
+    --review-queued: var(--accent-amber);
+    --review-running: var(--accent-blue);
+    --review-done: var(--accent-green);
+    --review-failed: var(--accent-red);
+    --review-canceled: var(--text-muted);
 
-  /* Verdict colors */
-  --verdict-pass: var(--accent-green);
-  --verdict-fail: var(--accent-red);
+    /* Verdict colors */
+    --verdict-pass: var(--accent-green);
+    --verdict-fail: var(--accent-red);
 
-  /* Diff view follows the shared theme palette. */
-  --diff-bg: var(--bg-surface);
-  --diff-header-bg: var(--bg-primary);
-  --diff-border: var(--border-default);
-  --diff-text: var(--text-primary);
-  --diff-line-num: var(--text-muted);
-  --diff-add-bg: color-mix(in srgb, var(--accent-green) 16%, var(--bg-surface));
-  --diff-add-text: var(--accent-green);
-  --diff-del-bg: color-mix(in srgb, var(--accent-red) 14%, var(--bg-surface));
-  --diff-del-text: var(--accent-red);
-  --diff-sidebar-bg: var(--bg-primary);
-  --diff-sidebar-active: color-mix(in srgb, var(--accent-blue) 14%, var(--bg-surface));
-  --diff-sidebar-accent: var(--accent-blue);
-  --diff-toolbar-bg: var(--bg-primary);
-  --diff-stale-bg: color-mix(in srgb, var(--accent-amber) 14%, var(--bg-surface));
-  --diff-stale-text: #9a6700; /* kit-ui-check-ignore: darker warning ink for AA contrast on the light stale surface */
-  --diff-stale-border: color-mix(in srgb, var(--accent-amber) 55%, var(--border-default));
+    /* Diff view follows the shared theme palette. */
+    --diff-bg: var(--bg-surface);
+    --diff-header-bg: var(--bg-primary);
+    --diff-border: var(--border-default);
+    --diff-text: var(--text-primary);
+    --diff-line-num: var(--text-muted);
+    --diff-add-bg: color-mix(in srgb, var(--accent-green) 16%, var(--bg-surface));
+    --diff-add-text: var(--accent-green);
+    --diff-del-bg: color-mix(in srgb, var(--accent-red) 14%, var(--bg-surface));
+    --diff-del-text: var(--accent-red);
+    --diff-sidebar-bg: var(--bg-primary);
+    --diff-sidebar-active: color-mix(in srgb, var(--accent-blue) 14%, var(--bg-surface));
+    --diff-sidebar-accent: var(--accent-blue);
+    --diff-toolbar-bg: var(--bg-primary);
+    --diff-stale-bg: color-mix(in srgb, var(--accent-amber) 14%, var(--bg-surface));
+    --diff-stale-border: color-mix(in srgb, var(--accent-amber) 55%, var(--border-default));
 
-  --text-on-accent: var(--bg-surface);
-  --terminal-bg: var(--bg-surface);
-  --bubble-ink: #0a0d14; /* kit-ui-check-ignore: dark ink for light accent bubble fills in both themes */
+    --text-on-accent: var(--bg-surface);
+    --terminal-bg: var(--bg-surface);
+    --bubble-ink: #0a0d14; /* kit-ui-check-ignore: dark ink for light accent bubble fills in both themes */
+  }
+
+  /* App-specific tokens — light theme */
+  :root:not(.dark) {
+    --diff-stale-text: #9a6700; /* kit-ui-check-ignore: darker warning ink for AA contrast on the light stale surface */
+  }
+
+  /* App-specific tokens — dark theme */
+  :root.dark {
+    --budget-bar-bg: var(--border-muted);
+    --diff-stale-text: var(--accent-amber);
+    --sidebar-row-hover-bg: color-mix(in srgb, var(--bg-surface-hover) 82%, var(--text-muted) 18%);
+    --bg-row-selected: color-mix(in srgb, var(--sidebar-row-hover-bg) 65%, var(--bg-surface));
+  }
 }
 
-/* App-specific tokens — dark theme */
-:root.dark {
-  --budget-bar-bg: var(--border-muted);
-  --diff-stale-text: var(--accent-amber);
-  --sidebar-row-hover-bg: color-mix(in srgb, var(--bg-surface-hover) 82%, var(--text-muted) 18%);
-  --bg-row-selected: color-mix(in srgb, var(--sidebar-row-hover-bg) 65%, var(--bg-surface));
-}
-
-:root[data-kit-theme="quiet"]:not([data-host-theme]) {
+:root[data-kit-theme="quiet"]:not([data-host-theme]):not(.dark) {
   --terminal-bg: #f7f7f4; /* kit-ui-check-ignore: matches the light xterm theme */
 }
 
@@ -257,15 +263,28 @@ body {
 /* Phone type scale. kit-ui's touch scale (16px body, 20px titles) costs
    too many rows on triage screens, so phones get a denser scale here:
    15px body, 13px metadata, 17px titles. Text fields stay at 1rem because
-   iOS zooms the page when a focused field renders below 16px. */
-:root {
-  --font-size-touch-field: 1rem;
-  --font-size-phone-prose: 0.875rem;
-  --mobile-chrome-hit-target: 2.5rem;
-}
-
-@media (hover: none) and (pointer: coarse) {
+   iOS zooms the page when a focused field renders below 16px. Base-token
+   retuning sits in kit.app so a host theme in kit.host can override it. */
+@layer kit.app {
   :root {
+    --font-size-touch-field: 1rem;
+    --font-size-phone-prose: 0.875rem;
+    --mobile-chrome-hit-target: 2.5rem;
+  }
+
+  @media (hover: none) and (pointer: coarse) {
+    :root {
+      --font-size-2xs: 0.6875rem;
+      --font-size-xs: 0.75rem;
+      --font-size-sm: 0.8125rem;
+      --font-size-md: 0.9375rem;
+      --font-size-lg: 1rem;
+      --font-size-xl: 1.0625rem;
+      --font-size-2xl: 1.375rem;
+    }
+  }
+
+  :root.kit-type-touch {
     --font-size-2xs: 0.6875rem;
     --font-size-xs: 0.75rem;
     --font-size-sm: 0.8125rem;
@@ -274,20 +293,14 @@ body {
     --font-size-xl: 1.0625rem;
     --font-size-2xl: 1.375rem;
   }
+}
+
+@media (hover: none) and (pointer: coarse) {
   #app :is(input:not([type="checkbox"], [type="radio"], [type="range"]), textarea, select) {
     font-size: max(var(--font-size-touch-field), var(--font-size-acp, var(--font-size-touch-field)));
   }
 }
 
-:root.kit-type-touch {
-  --font-size-2xs: 0.6875rem;
-  --font-size-xs: 0.75rem;
-  --font-size-sm: 0.8125rem;
-  --font-size-md: 0.9375rem;
-  --font-size-lg: 1rem;
-  --font-size-xl: 1.0625rem;
-  --font-size-2xl: 1.375rem;
-}
 .kit-type-touch #app :is(input:not([type="checkbox"], [type="radio"], [type="range"]), textarea, select) {
   font-size: max(var(--font-size-touch-field), var(--font-size-acp, var(--font-size-touch-field)));
 }

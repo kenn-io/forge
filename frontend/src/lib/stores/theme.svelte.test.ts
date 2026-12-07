@@ -4,6 +4,7 @@ import {
   isDark,
   toggleTheme,
   cleanupTheme,
+  hasHostTheme,
   setAppearanceMode,
   getAppearanceMode,
   isColorEReader,
@@ -33,9 +34,11 @@ beforeEach(() => {
 
 afterEach(() => {
   delete (globalThis as { __KIT_UI_HOST_THEME__?: string }).__KIT_UI_HOST_THEME__;
+  delete (globalThis as { __KIT_UI_HOST_THEME_CHOICE__?: unknown }).__KIT_UI_HOST_THEME_CHOICE__;
   document.documentElement.classList.remove("dark", "high-contrast");
   document.documentElement.style.cssText = "";
   document.documentElement.removeAttribute("data-kit-theme");
+  document.documentElement.removeAttribute("data-host-theme");
   try {
     localStorage.removeItem("kenn-forge-theme");
     localStorage.removeItem("kenn-forge-theme-name");
@@ -76,6 +79,19 @@ describe("inside a host page", () => {
     toggleTheme();
     expect(document.documentElement.dataset["kitTheme"]).toBe("manila");
     expect(isDark()).toBe(true);
+  });
+
+  it("recognizes a live host theme subscription without a fallback theme name", () => {
+    (globalThis as { __KIT_UI_HOST_THEME_CHOICE__?: unknown }).__KIT_UI_HOST_THEME_CHOICE__ = {
+      subscribe(run: (value: unknown) => void) {
+        run(null);
+        return () => {};
+      },
+    };
+    initTheme();
+    expect(hasHostTheme()).toBe(true);
+    expect(document.documentElement.hasAttribute("data-host-theme")).toBe(true);
+    expect(document.documentElement.hasAttribute("data-kit-theme")).toBe(false);
   });
 });
 

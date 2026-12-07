@@ -15,7 +15,7 @@ test.beforeEach(async ({ page }) => {
 
 for (const [label, host, saved, expected, dark, background, lightBackground] of [
   ["host theme", "manila", "quiet", "manila", true, "rgb(33, 30, 26)", null],
-  ["host quiet", "quiet", "quiet", "quiet", true, "rgb(21, 22, 24)", "rgb(247, 248, 250)"],
+  ["host quiet", "quiet", "quiet", "quiet", true, "rgb(12, 13, 16)", "rgb(247, 248, 250)"],
   ["e-reader", "manila", "e-reader", "e-reader", false, "rgb(255, 255, 255)", null],
   ["standalone", "", "quiet", "quiet", true, "rgb(12, 13, 16)", "rgb(232, 232, 228)"],
 ] as const) {

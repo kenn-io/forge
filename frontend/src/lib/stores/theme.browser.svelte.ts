@@ -1,0 +1,134 @@
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { setHighContrast, type KitHostTheme } from "@kenn-io/kit-ui";
+import "../../app.css";
+import { cleanupTheme, initTheme, setAppearanceMode } from "./theme.svelte.js";
+
+type HostChoiceValue = string | KitHostTheme | null;
+
+function installHostChoice(initial: HostChoiceValue): (next: HostChoiceValue) => void {
+  let listener: ((value: HostChoiceValue) => void) | null = null;
+  (globalThis as { __KIT_UI_HOST_THEME_CHOICE__?: unknown }).__KIT_UI_HOST_THEME_CHOICE__ = {
+    subscribe(run: (value: HostChoiceValue) => void) {
+      listener = run;
+      run(initial);
+      return () => {
+        listener = null;
+      };
+    },
+  };
+  return (next: HostChoiceValue) => {
+    listener?.(next);
+  };
+}
+
+function token(name: string): string {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+
+describe("theme cascade layers (browser)", () => {
+  beforeEach(() => {
+    localStorage.setItem("kenn-forge-theme", "light");
+    initTheme();
+  });
+
+  afterEach(() => {
+    setHighContrast(false);
+    cleanupTheme();
+    delete (globalThis as { __KIT_UI_HOST_THEME__?: string }).__KIT_UI_HOST_THEME__;
+    delete (globalThis as { __KIT_UI_HOST_THEME_CHOICE__?: unknown }).__KIT_UI_HOST_THEME_CHOICE__;
+    // kit-ui-check-ignore: test harness resets root theme classes between cases
+    document.documentElement.classList.remove("dark", "high-contrast", "kit-type-touch");
+    document.documentElement.removeAttribute("data-kit-theme");
+    document.documentElement.removeAttribute("data-host-theme");
+    localStorage.removeItem("kenn-forge-theme");
+    localStorage.removeItem("kenn-forge-theme-name");
+    localStorage.removeItem("kenn-forge-theme-high-contrast");
+  });
+
+  it("keeps light-only app tokens out of dark mode and applies dark tokens cleanly", () => {
+    expect(token("--bg-primary")).toBe("#e8e8e4");
+    expect(token("--bg-surface")).toBe("#f7f7f4");
+    expect(token("--terminal-bg")).toBe("#f7f7f4");
+
+    setAppearanceMode("dark");
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+    expect(token("--bg-primary")).toBe("#0c0d10");
+    expect(token("--bg-surface")).toBe("#0c0d10");
+    expect(token("--terminal-bg")).toBe("#08090c");
+    expect(token("--diff-stale-text")).toBe("#f5b547");
+  });
+
+  it("preserves kit-ui high-contrast overrides over standalone quiet in light and dark", () => {
+    setHighContrast(true);
+    expect(token("--text-primary")).toBe("#000000");
+    expect(token("--accent-blue")).toBe("#0a47c2");
+
+    setAppearanceMode("dark");
+    expect(token("--text-primary")).toBe("#ffffff");
+    expect(token("--accent-blue")).toBe("#8ab8ff");
+  });
+
+  it("applies Forge's denser phone font scale on kit-type-touch over kit.tokens", () => {
+    expect(token("--font-size-md")).toBe("0.8125rem");
+    document.documentElement.classList.add("kit-type-touch");
+    expect(token("--font-size-md")).toBe("0.9375rem");
+    expect(token("--font-size-xl")).toBe("1.0625rem");
+  });
+
+  it("lets a KitHostTheme in kit.host override kit.tokens and kit.app while high contrast still wins", () => {
+    const publish = installHostChoice({
+      name: "harbor",
+      tokens: {
+        light: {
+          "--bg-primary": "#e9eef2",
+          "--bg-surface": "#f5f8fa",
+          "--text-primary": "#102030",
+          "--accent-blue": "#1248a0",
+          "--terminal-bg": "#f0f4f8",
+          "--font-size-md": "0.875rem",
+        },
+        dark: {
+          "--bg-primary": "#1a2128",
+          "--bg-surface": "#222b34",
+          "--text-primary": "#eef1f4",
+          "--accent-blue": "#72b6ff",
+          "--terminal-bg": "#151b22",
+          "--font-size-md": "0.875rem",
+        },
+      },
+    });
+    initTheme();
+
+    expect(document.documentElement.dataset["kitTheme"]).toBe("harbor");
+    expect(document.documentElement.hasAttribute("data-host-theme")).toBe(true);
+    expect(token("--bg-primary")).toBe("#e9eef2");
+    expect(token("--bg-surface")).toBe("#f5f8fa");
+    expect(token("--terminal-bg")).toBe("#f0f4f8");
+    expect(token("--font-size-md")).toBe("0.875rem");
+
+    // Touch scale in kit.app yields to host font scale in kit.host.
+    document.documentElement.classList.add("kit-type-touch");
+    expect(token("--font-size-md")).toBe("0.875rem");
+
+    setAppearanceMode("dark");
+    expect(token("--bg-primary")).toBe("#1a2128");
+    expect(token("--bg-surface")).toBe("#222b34");
+    expect(token("--terminal-bg")).toBe("#151b22");
+    expect(token("--text-primary")).toBe("#eef1f4");
+
+    // Unlayered high-contrast still beats @layer kit.host.
+    setHighContrast(true);
+    expect(token("--text-primary")).toBe("#ffffff");
+    expect(token("--accent-blue")).toBe("#8ab8ff");
+    expect(token("--bg-primary")).toBe("#1a2128");
+
+    // Switching the live host choice to built-in "quiet" uses kit-ui's shared quiet palette.
+    setHighContrast(false);
+    publish("quiet");
+    expect(document.documentElement.dataset["kitTheme"]).toBe("quiet");
+    expect(token("--bg-surface")).toBe("#14151a");
+    setAppearanceMode("light");
+    expect(token("--bg-primary")).toBe("#f7f8fa");
+    expect(token("--bg-surface")).toBe("#ffffff");
+  });
+});

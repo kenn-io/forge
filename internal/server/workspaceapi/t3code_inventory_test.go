@@ -470,8 +470,8 @@ func TestMappedT3CodeThreadReportsActivityFromItsHooks(t *testing.T) {
 }
 
 // An agent waiting on a person sends no more hooks, so a request it made
-// before Forge mapped its thread shows from T3 Code's snapshot until a hook
-// takes over or T3 Code no longer shows it.
+// before Forge mapped its thread shows from T3 Code's snapshot until T3 Code
+// no longer shows it.
 func TestMappedT3CodeThreadShowsTheRequestItWaitsOn(t *testing.T) {
 	approval := map[string]any{"pendingRuntimeRequest": map[string]any{
 		"id": "request-1", "kind": "command_approval", "createdAt": "2026-01-15T11:30:00Z",
@@ -535,18 +535,24 @@ func TestMappedT3CodeThreadShowsTheRequestItWaitsOn(t *testing.T) {
 		f.pass(t)
 		assert.Empty(t, state(t, f, key))
 	})
-	t.Run("through an idle notice", func(t *testing.T) {
+	t.Run("with the T3 Code agent turned off", func(t *testing.T) {
 		f, key := newFixture(t)
-		// Claude's idle notice says the agent still waits, not what for.
-		f.hookEventWith(t, "Notification", map[string]string{"notification_type": "idle_prompt"}, t3CodeHeaders())
-		assert.Equal(t, agentactivity.StateApproval, state(t, f, key))
-	})
-	t.Run("until a hook takes over", func(t *testing.T) {
-		f, key := newFixture(t)
-		f.hookEvent(t, "PreToolUse", t3CodeHeaders())
-		assert.Equal(t, agentactivity.StateWorking, state(t, f, key))
-		// T3 Code may still show the request it already answered.
+		f.handler.runtime.UpdateTargets(nil)
+		f.setThread(f.worktree, nil)
 		f.pass(t)
-		assert.Equal(t, agentactivity.StateWorking, state(t, f, key))
+		assert.Empty(t, state(t, f, key))
+	})
+	t.Run("through hooks from before the request", func(t *testing.T) {
+		f, key := newFixture(t)
+		// Hooks Forge sees may be older than the request, and Claude's idle
+		// notice says the agent waits, not what for.
+		f.hookEvent(t, "PreToolUse", t3CodeHeaders())
+		f.hookEventWith(t, "Notification", map[string]string{"notification_type": "idle_prompt"}, t3CodeHeaders())
+		f.pass(t)
+		assert.Equal(t, agentactivity.StateApproval, state(t, f, key))
+		// Once T3 Code no longer shows the request, the hooks report the agent.
+		f.setThread(f.worktree, nil)
+		f.pass(t)
+		assert.Equal(t, agentactivity.StateDone, state(t, f, key))
 	})
 }

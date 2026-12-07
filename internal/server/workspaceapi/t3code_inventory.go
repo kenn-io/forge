@@ -40,16 +40,14 @@ func (p *t3CodeInventoryPacer) start(now time.Time) bool {
 // runT3CodeThreadInventory gives each mappable T3 Code thread a workspace: the
 // workspace already on its worktree, or a new one on the worktree when it holds
 // exactly one open pull request. Settled and snoozed threads stay out. It also
-// keeps the requests of threads Forge holds current, even with adoption off.
+// keeps the requests of threads Forge holds current, even with adoption or the
+// T3 Code agent turned off.
 func (s *Handler) runT3CodeThreadInventory(ctx context.Context) {
-	if s.t3Code == nil || s.db == nil {
+	if s.t3Code == nil || s.db == nil || s.t3Code.ServerAbsent() || !s.t3Inventory.start(s.now()) {
 		return
 	}
-	adopt := s.configSnapshot().AdoptExternalAgents
-	target, ok := s.availableT3CodeTarget()
-	if !ok || s.t3Code.ServerAbsent() || !s.t3Inventory.start(s.now()) {
-		return
-	}
+	target, adopt := s.availableT3CodeTarget()
+	adopt = adopt && s.configSnapshot().AdoptExternalAgents
 	if !adopt {
 		if held, err := s.t3CodeThreadSessions(ctx); err != nil || len(held) == 0 {
 			return
@@ -105,9 +103,9 @@ func (s *Handler) t3CodeThreadSessions(ctx context.Context) ([]db.WorkspaceRunti
 // reportT3CodeThreadRequest shows the request a held thread's agent waits on,
 // as T3 Code's snapshot reports it, on the thread's T3 Code session. The
 // agent's hooks report it too, but Forge sees only hooks sent after it maps
-// the thread, and an agent waiting on a person sends none. A hook newer than
-// the request takes over. The report goes once the snapshot no longer shows
-// the request or the thread, such as after the thread is archived.
+// the thread, and an agent waiting on a person sends none. T3 Code knows
+// whether the request is still open, so the report stays until the snapshot
+// no longer shows the request or the thread, such as after it is archived.
 func (s *Handler) reportT3CodeThreadRequest(
 	ctx context.Context, session *db.WorkspaceRuntimeSession, thread *t3code.ThreadShell, now time.Time,
 ) error {
@@ -123,17 +121,10 @@ func (s *Handler) reportT3CodeThreadRequest(
 	if err != nil || ws == nil {
 		return err
 	}
-	reported := false
 	for _, report := range s.agentActivity.LiveReportsForWorkspace(ws.WorktreePath, []string{session.SessionKey}) {
-		if report.Agent == agent && report.SessionID == thread.ID {
-			reported = report.State == state
-		} else if !report.UpdatedAt.Before(thread.PendingRuntimeRequest.CreatedAt) {
-			// A hook since the request says where the agent is now.
-			return s.agentActivity.Remove(agent, thread.ID, session.SessionKey)
+		if report.Agent == agent && report.SessionID == thread.ID && report.State == state {
+			return nil
 		}
-	}
-	if reported {
-		return nil
 	}
 	return s.agentActivity.Record(agent, thread.ID, session.SessionKey, ws.WorktreePath, state)
 }

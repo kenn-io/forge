@@ -20,6 +20,7 @@
     reviewDecision?: string | null | undefined;
     merging?: boolean;
     mergeAfterCI?: boolean;
+    mergeAfterCILabel?: string | undefined;
     mergeQueueLabel?: string | undefined;
     mergeQueueRemoved?: boolean;
     stack?: { position: number; size: number } | undefined;
@@ -34,6 +35,7 @@
     reviewDecision = "",
     merging = false,
     mergeAfterCI = false,
+    mergeAfterCILabel = "Merges after CI",
     mergeQueueLabel = undefined,
     mergeQueueRemoved = false,
     stack = undefined,
@@ -81,7 +83,7 @@
   </span>
 {/if}
 {#if mergeAfterCI}
-  <span class="merge-after-ci-indicator" aria-label="Merges after CI" title="Merges after CI">
+  <span class="merge-after-ci-indicator" aria-label={mergeAfterCILabel} title={mergeAfterCILabel}>
     <ClockIcon size={13} strokeWidth={2.2} aria-hidden="true" />
   </span>
 {/if}

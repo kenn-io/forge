@@ -138,10 +138,11 @@ Immediate merge, not a queue target
   method, title, and message, as `gh pr merge --auto` does.
 - Auto-merge waits on every requirement GitHub enforces, reviews included, and survives new pushes
   by writers; the worker's target-unchanged and CI-only rules do not apply to it.
-- Sync stores the provider's auto-merge state as `auto_merge_enabled`; an open pull request with it
-  set reports both `deferred_merge_pending` and `auto_merge_enabled` on detail responses so the UI
-  shows "Auto-merge enabled" with a status notice once CI is no longer pending instead of "Merging
-  after CI". Forge sets it on acceptance so the next detail read shows it before sync confirms.
+- Sync stores the provider's auto-merge state as `auto_merge_enabled` and `auto_merge_enabled_by`;
+  an open pull request with it set reports `deferred_merge_pending`, `auto_merge_enabled`, and
+  `auto_merge_enabled_by` so badges, tooltips, and notices show who enabled auto-merge and why the
+  provider is holding the pull request (conflicts, failed CI, or rules) instead of "Merging after CI".
+  Forge sets both on acceptance so the next detail read shows them before sync confirms.
 - A workspace deletion requested with it is the user's durable choice, kept like a merge-queue
   enqueue's: it stands until sync records the pull request merged (the workspace is deleted) or
   closed (the write that stores the close drops it, so a reopen cannot revive it), or a later merge
@@ -182,8 +183,12 @@ State machine (`internal/server/pullapi/deferred_merge.go::deferredMergeNextStep
 - Recheck reads `rules` fresh as the merge credential and never trusts the sync credential's read
   alone, which under split auth reports BLOCKED forever. A host that can never answer keeps the
   provider's state (`internal/server/pullapi/deferred_merge.go::Handler.deferredMergeRules`).
-- Queued deferred merges live only in the server process; a restart drops them. Detail
-  responses expose the state as `deferred_merge_pending`.
+- Queued deferred-merge worker requests persist in `forge_deferred_merges` with their merge inputs,
+  target snapshot, captured pending checks, stack waits, and expiry; daemon shutdown keeps rows
+  intact, terminal outcomes and supersession compare-and-delete by token, and startup restores
+  active workers with their remaining wait budget
+  (`internal/server/pullapi/deferred_merge.go::Handler.RestoreDeferredMerges`). Detail and list
+  responses expose pending state as `deferred_merge_pending`.
 - Queueing a second worker returns 409 `already_pending`, so the UI must not offer
   deferred actions while `deferred_merge_pending` is true.
 - Merge and close controls follow GitHub's semantics on every provider: Close stays enabled

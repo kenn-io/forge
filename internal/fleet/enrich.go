@@ -211,6 +211,8 @@ func copyProviderWorkspaceFields(target *RawWorkspace, source RawWorkspace) {
 	target.MRAdditions = source.MRAdditions
 	target.MRDeletions = source.MRDeletions
 	target.MRDeferredMergePending = source.MRDeferredMergePending
+	target.MRAutoMergeEnabled = source.MRAutoMergeEnabled
+	target.MRAutoMergeEnabledBy = source.MRAutoMergeEnabledBy
 	target.MRMergeableState = source.MRMergeableState
 	target.MRCommentCount = source.MRCommentCount
 	target.MRChecks = source.MRChecks
@@ -473,6 +475,8 @@ func buildWorkspaceSummaries(
 			MRAdditions:      workspace.MRAdditions, MRDeletions: workspace.MRDeletions,
 			MRMergeQueued:          workspace.MRMergeQueued,
 			MRDeferredMergePending: workspace.MRDeferredMergePending,
+			MRAutoMergeEnabled:     workspace.MRAutoMergeEnabled,
+			MRAutoMergeEnabledBy:   workspace.MRAutoMergeEnabledBy,
 			MRMergeableState:       lowerPtr(workspace.MRMergeableState),
 			MRCommentCount:         workspace.MRCommentCount,
 			MRChecks:               lowerChecks(workspace.MRChecks),

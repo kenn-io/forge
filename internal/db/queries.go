@@ -1608,6 +1608,10 @@ func upsertMergeRequestSnapshot(
 	executor mergeRequestSnapshotExecutor,
 	mr *MergeRequest,
 ) (int64, int64, bool, error) {
+	autoMergeEnabledBy := ""
+	if mr.AutoMergeEnabled {
+		autoMergeEnabledBy = strings.TrimSpace(mr.AutoMergeEnabledBy)
+	}
 	result, err := executor.ExecContext(ctx, `
 		INSERT INTO forge_merge_requests
 		    (repo_id, platform_id, platform_external_id, number, url, title, author, author_account_type, author_association, author_display_name,
@@ -1619,9 +1623,9 @@ func upsertMergeRequestSnapshot(
 		     detail_fetched_at, ci_had_pending,
 		     created_at, updated_at,
 		     last_activity_at, merged_at, closed_at, mergeable_state, mergeable_state_observed_at,
-		     assignees_json, reviewers_json, auto_merge_enabled, head_repo_identity_stale,
+		     assignees_json, reviewers_json, auto_merge_enabled, auto_merge_enabled_by, head_repo_identity_stale,
 		     snapshot_revision)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1)
 		ON CONFLICT(repo_id, number) DO UPDATE SET
 		    platform_id          = excluded.platform_id,
 		    platform_external_id = COALESCE(NULLIF(excluded.platform_external_id, ''), forge_merge_requests.platform_external_id),
@@ -1671,6 +1675,11 @@ func upsertMergeRequestSnapshot(
 		    mergeable_state      = excluded.mergeable_state,
 		    mergeable_state_observed_at = excluded.mergeable_state_observed_at,
 		    auto_merge_enabled   = excluded.auto_merge_enabled,
+		    auto_merge_enabled_by = CASE
+		                                WHEN excluded.auto_merge_enabled = 0 THEN ''
+		                                WHEN excluded.auto_merge_enabled_by != '' THEN excluded.auto_merge_enabled_by
+		                                ELSE forge_merge_requests.auto_merge_enabled_by
+		                            END,
 		    assignees_json       = CASE WHEN excluded.assignees_json = ''
 		                                THEN forge_merge_requests.assignees_json
 		                                ELSE excluded.assignees_json END,
@@ -1689,7 +1698,7 @@ func upsertMergeRequestSnapshot(
 		mr.DetailFetchedAt, mr.CIHadPending,
 		mr.CreatedAt, mr.UpdatedAt,
 		mr.LastActivityAt, mr.MergedAt, mr.ClosedAt, mr.MergeableState, mr.MergeableStateObservedAt,
-		mr.AssigneesJSON, mr.ReviewersJSON, mr.AutoMergeEnabled,
+		mr.AssigneesJSON, mr.ReviewersJSON, mr.AutoMergeEnabled, autoMergeEnabledBy,
 		mr.HeadRepoCloneURLUnknown,
 		mr.HeadRepoCloneURLUnknown,
 		mr.AdditionsKnown, mr.DeletionsKnown,
@@ -1721,6 +1730,16 @@ func upsertMergeRequestSnapshot(
 				mr.RepoID, mr.Number,
 			); err != nil {
 				return 0, 0, false, fmt.Errorf("drop workspace cleanup of closed mr: %w", err)
+			}
+		}
+		// Any terminal state ends a persisted deferred merge in the same write,
+		// so a close and reopen before restart cannot revive it.
+		if mr.State != MergeRequestStateOpen {
+			if _, err := executor.ExecContext(ctx,
+				`DELETE FROM forge_deferred_merges WHERE repo_id = ? AND number = ?`,
+				mr.RepoID, mr.Number,
+			); err != nil {
+				return 0, 0, false, fmt.Errorf("drop deferred merge of terminal mr: %w", err)
 			}
 		}
 	}
@@ -1798,7 +1817,7 @@ func (d *DB) GetMergeRequest(
 		       p.detail_fetched_at, p.ci_had_pending,
 		       p.workflow_approval_checked_at, p.workflow_approval_head_sha,
 		       p.workflow_approval_required, p.workflow_approval_count,
-		       p.merge_rules, p.auto_merge_enabled,
+		       p.merge_rules, p.auto_merge_enabled, p.auto_merge_enabled_by,
 		       p.assignees_json, p.reviewers_json,
 		       (s.number IS NOT NULL) AS starred
 		FROM forge_merge_requests p
@@ -1832,7 +1851,7 @@ func (d *DB) GetMergeRequest(
 		&mr.DetailFetchedAt, &mr.CIHadPending,
 		&mr.WorkflowApprovalCheckedAt, &mr.WorkflowApprovalHeadSHA,
 		&mr.WorkflowApprovalRequired, &mr.WorkflowApprovalCount,
-		&mr.MergeRules, &mr.AutoMergeEnabled,
+		&mr.MergeRules, &mr.AutoMergeEnabled, &mr.AutoMergeEnabledBy,
 		&mr.AssigneesJSON, &mr.ReviewersJSON,
 		&mr.Starred,
 	)
@@ -1894,7 +1913,7 @@ func (d *DB) getMergeRequestByRepoIDAndNumber(
 		       p.detail_fetched_at, p.ci_had_pending,
 		       p.workflow_approval_checked_at, p.workflow_approval_head_sha,
 		       p.workflow_approval_required, p.workflow_approval_count,
-		       p.merge_rules, p.auto_merge_enabled,
+		       p.merge_rules, p.auto_merge_enabled, p.auto_merge_enabled_by,
 		       p.assignees_json, p.reviewers_json,
 		       (s.number IS NOT NULL) AS starred
 		FROM forge_merge_requests p
@@ -1917,7 +1936,7 @@ func (d *DB) getMergeRequestByRepoIDAndNumber(
 		&mr.DetailFetchedAt, &mr.CIHadPending,
 		&mr.WorkflowApprovalCheckedAt, &mr.WorkflowApprovalHeadSHA,
 		&mr.WorkflowApprovalRequired, &mr.WorkflowApprovalCount,
-		&mr.MergeRules, &mr.AutoMergeEnabled,
+		&mr.MergeRules, &mr.AutoMergeEnabled, &mr.AutoMergeEnabledBy,
 		&mr.AssigneesJSON, &mr.ReviewersJSON,
 		&mr.Starred,
 	)
@@ -2273,7 +2292,7 @@ func (d *DB) listMergeRequests(ctx context.Context, q queryer, opts ListMergeReq
 		       p.detail_fetched_at, p.ci_had_pending,
 		       p.workflow_approval_checked_at, p.workflow_approval_head_sha,
 		       p.workflow_approval_required, p.workflow_approval_count,
-		       p.merge_rules, p.auto_merge_enabled,
+		       p.merge_rules, p.auto_merge_enabled, p.auto_merge_enabled_by,
 		       p.assignees_json, p.reviewers_json,
 		       (s.number IS NOT NULL) AS starred
 		%s
@@ -2307,7 +2326,7 @@ func (d *DB) listMergeRequests(ctx context.Context, q queryer, opts ListMergeReq
 			&mr.DetailFetchedAt, &mr.CIHadPending,
 			&mr.WorkflowApprovalCheckedAt, &mr.WorkflowApprovalHeadSHA,
 			&mr.WorkflowApprovalRequired, &mr.WorkflowApprovalCount,
-			&mr.MergeRules, &mr.AutoMergeEnabled,
+			&mr.MergeRules, &mr.AutoMergeEnabled, &mr.AutoMergeEnabledBy,
 			&mr.AssigneesJSON, &mr.ReviewersJSON,
 			&mr.Starred,
 		); err != nil {
@@ -4084,13 +4103,22 @@ func (d *DB) UpdateMergeRequestMergeRules(
 // SetMergeRequestAutoMergeEnabled records the accepted provider auto-merge
 // state until the next sync reads it.
 func (d *DB) SetMergeRequestAutoMergeEnabled(
-	ctx context.Context, repoID int64, number int, enabled bool,
+	ctx context.Context, repoID int64, number int, enabled bool, enabledBy string,
 ) error {
+	enabledBy = strings.TrimSpace(enabledBy)
+	if !enabled {
+		enabledBy = ""
+	}
 	_, err := d.execContext(ctx, `
 		UPDATE forge_merge_requests
-		SET auto_merge_enabled = ?
+		SET auto_merge_enabled = ?,
+		    auto_merge_enabled_by = CASE
+		        WHEN ? = 0 THEN ''
+		        WHEN ? != '' THEN ?
+		        ELSE auto_merge_enabled_by
+		    END
 		WHERE repo_id = ? AND number = ?`,
-		enabled, repoID, number,
+		enabled, enabled, enabledBy, enabledBy, repoID, number,
 	)
 	if err != nil {
 		return fmt.Errorf("set mr auto-merge enabled: %w", err)

@@ -47,10 +47,11 @@ func newAutoMergeTestClient(t *testing.T, mutationResponse string) (*Client, *[]
 func TestEnablePullRequestAutoMergeSendsMergeChoices(t *testing.T) {
 	require := require.New(t)
 	c, requests := newAutoMergeTestClient(t,
-		`{"data":{"enablePullRequestAutoMerge":{"pullRequest":{"autoMergeRequest":{"enabledAt":"2026-11-04T12:00:00Z"}}}}}`)
+		`{"data":{"enablePullRequestAutoMerge":{"pullRequest":{"autoMergeRequest":{"enabledAt":"2026-11-04T12:00:00Z","enabledBy":{"login":"octocat"}}}}}}`)
 
-	err := c.EnablePullRequestAutoMerge(t.Context(), "acme", "widget", 7, "Title", "Body", "squash", "head-sha")
+	enabledBy, err := c.EnablePullRequestAutoMerge(t.Context(), "acme", "widget", 7, "Title", "Body", "squash", "head-sha")
 	require.NoError(err)
+	assert.Equal(t, "octocat", enabledBy)
 
 	require.Len(*requests, 2)
 	assert.Equal(t, map[string]any{
@@ -67,7 +68,7 @@ func TestEnablePullRequestAutoMergeOmitsDefaultMessage(t *testing.T) {
 	c, requests := newAutoMergeTestClient(t,
 		`{"data":{"enablePullRequestAutoMerge":{"pullRequest":{"autoMergeRequest":{"enabledAt":"2026-11-04T12:00:00Z"}}}}}`)
 
-	err := c.EnablePullRequestAutoMerge(t.Context(), "acme", "widget", 7, "", "", "merge", "")
+	_, err := c.EnablePullRequestAutoMerge(t.Context(), "acme", "widget", 7, "", "", "merge", "")
 	require.NoError(err)
 
 	require.Len(*requests, 2)
@@ -83,7 +84,7 @@ func TestEnablePullRequestAutoMergeReportsRefusalAsConflict(t *testing.T) {
 	c, _ := newAutoMergeTestClient(t,
 		`{"data":{"enablePullRequestAutoMerge":null},"errors":[{"type":"UNPROCESSABLE","path":["enablePullRequestAutoMerge"],"message":"Pull request Pull request is already merged"}]}`)
 
-	err := c.EnablePullRequestAutoMerge(t.Context(), "acme", "widget", 7, "", "", "merge", "head-sha")
+	_, err := c.EnablePullRequestAutoMerge(t.Context(), "acme", "widget", 7, "", "", "merge", "head-sha")
 	require.ErrorContains(t, err, "Pull request is already merged")
 	require.ErrorIs(t, err, &platform.Error{Code: platform.ErrCodeConflict}, "GitHub's refusal reaches the user as a conflict")
 }
@@ -94,7 +95,7 @@ func TestEnablePullRequestAutoMergeExecutionErrorLeavesOutcomeUnknown(t *testing
 	c, _ := newAutoMergeTestClient(t,
 		`{"data":{"enablePullRequestAutoMerge":null},"errors":[{"path":["enablePullRequestAutoMerge","pullRequest"],"message":"Something went wrong while executing your query."}]}`)
 
-	err := c.EnablePullRequestAutoMerge(t.Context(), "acme", "widget", 7, "", "", "merge", "head-sha")
+	_, err := c.EnablePullRequestAutoMerge(t.Context(), "acme", "widget", 7, "", "", "merge", "head-sha")
 	require.Error(t, err)
 	require.NotErrorIs(t, err, &platform.Error{Code: platform.ErrCodeConflict},
 		"an execution error does not prove GitHub left auto-merge off")
@@ -105,7 +106,7 @@ func TestEnablePullRequestAutoMergeAcceptsAutoMergeAlreadyOn(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requests++
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"data":{"repository":{"pullRequest":{"id":"PR_node","autoMergeRequest":{"enabledAt":"2026-11-04T12:00:00Z"}}}}}`))
+		_, _ = w.Write([]byte(`{"data":{"repository":{"pullRequest":{"id":"PR_node","autoMergeRequest":{"enabledAt":"2026-11-04T12:00:00Z","enabledBy":{"login":"maintainer"}}}}}}`))
 	}))
 	t.Cleanup(srv.Close)
 	c := &Client{
@@ -115,8 +116,9 @@ func TestEnablePullRequestAutoMergeAcceptsAutoMergeAlreadyOn(t *testing.T) {
 		graphQLEndpoint: srv.URL,
 	}
 
-	err := c.EnablePullRequestAutoMerge(t.Context(), "acme", "widget", 7, "", "", "merge", "head-sha")
+	enabledBy, err := c.EnablePullRequestAutoMerge(t.Context(), "acme", "widget", 7, "", "", "merge", "head-sha")
 	require.NoError(t, err)
+	assert.Equal(t, "maintainer", enabledBy)
 	assert.Equal(t, 1, requests, "a retry after a lost answer finds auto-merge on and sends no second mutation")
 }
 
@@ -124,7 +126,7 @@ func TestEnablePullRequestAutoMergeTrustsAcceptanceBesideErrors(t *testing.T) {
 	c, _ := newAutoMergeTestClient(t,
 		`{"data":{"enablePullRequestAutoMerge":{"pullRequest":{"autoMergeRequest":{"enabledAt":"2026-11-04T12:00:00Z"}}}},"errors":[{"type":"FORBIDDEN","message":"Resource not accessible"}]}`)
 
-	err := c.EnablePullRequestAutoMerge(t.Context(), "acme", "widget", 7, "", "", "merge", "head-sha")
+	_, err := c.EnablePullRequestAutoMerge(t.Context(), "acme", "widget", 7, "", "", "merge", "head-sha")
 	require.NoError(t, err)
 }
 
@@ -140,7 +142,7 @@ func TestEnablePullRequestAutoMergeFailedReadIsNotARefusal(t *testing.T) {
 		graphQLEndpoint: srv.URL,
 	}
 
-	err := c.EnablePullRequestAutoMerge(t.Context(), "acme", "widget", 7, "", "", "merge", "head-sha")
+	_, err := c.EnablePullRequestAutoMerge(t.Context(), "acme", "widget", 7, "", "", "merge", "head-sha")
 	require.Error(t, err)
 	require.NotErrorIs(t, err, &platform.Error{Code: platform.ErrCodeConflict},
 		"a failed read says nothing about an auto-merge an earlier attempt may have enabled")
@@ -165,7 +167,7 @@ func TestEnablePullRequestAutoMergeLostAnswerIsNotARefusal(t *testing.T) {
 		graphQLEndpoint: srv.URL,
 	}
 
-	err := c.EnablePullRequestAutoMerge(t.Context(), "acme", "widget", 7, "", "", "merge", "head-sha")
+	_, err := c.EnablePullRequestAutoMerge(t.Context(), "acme", "widget", 7, "", "", "merge", "head-sha")
 	require.Error(t, err)
 	require.NotErrorIs(t, err, &platform.Error{Code: platform.ErrCodeConflict},
 		"GitHub may have enabled auto-merge before the response was lost")
@@ -274,7 +276,7 @@ func TestEnablePullRequestAutoMergeFailsForADeniedMergeCredential(t *testing.T) 
 		_, _ = io.WriteString(w, `{"errors":[{"type":"FORBIDDEN","message":"Resource not accessible by integration"}],"data":{"repository":null}}`)
 	})
 
-	err := c.EnablePullRequestAutoMerge(t.Context(), "acme", "widget", 7, "", "", "merge", "head-sha")
+	_, err := c.EnablePullRequestAutoMerge(t.Context(), "acme", "widget", 7, "", "", "merge", "head-sha")
 	require.ErrorContains(t, err, "Resource not accessible by integration")
 }
 
@@ -283,13 +285,23 @@ func TestAdaptPRCarriesAutoMergeRequest(t *testing.T) {
 	off, err := NormalizePullRequest(platform.RepoRef{}, AdaptPR(&GraphQLPR{Number: 7, State: "OPEN"}))
 	require.NoError(t, err)
 	assert.False(t, off.AutoMergeEnabled)
+	assert.Empty(t, off.AutoMergeEnabledBy)
 
 	on, err := NormalizePullRequest(platform.RepoRef{}, AdaptPR(&GraphQLPR{
 		Number: 7, State: "OPEN",
-		AutoMergeRequest: &struct{ EnabledAt *time.Time }{EnabledAt: &enabledAt},
+		AutoMergeRequest: &struct {
+			EnabledAt *time.Time
+			EnabledBy *struct {
+				Login string
+			}
+		}{
+			EnabledAt: &enabledAt,
+			EnabledBy: &struct{ Login string }{Login: "octocat"},
+		},
 	}))
 	require.NoError(t, err)
 	assert.True(t, on.AutoMergeEnabled)
+	assert.Equal(t, "octocat", on.AutoMergeEnabledBy)
 }
 
 func TestDisablePullRequestAutoMerge(t *testing.T) {

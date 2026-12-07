@@ -26,6 +26,7 @@ import (
 	"go.kenn.io/forge/internal/server/authapi"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/testutil/federationtest"
+	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/internal/testutil/servertest"
 )
 
@@ -1156,6 +1157,45 @@ func TestOfflineSpokeUsesItsNewSecretInTheStartThatLearnsOfItsRemoval(t *testing
 	writeDeclaredSecret(t, hubSecretPath, rotatedSecret)
 	writeDeclaredSecret(t, spokeSecretPath, rotatedSecret)
 
+	startup, err = spoke.boot(t, hub)
+	require.NoError(err)
+	assert.Equal(federationStartupActive, startup.State, startup.Reason)
+}
+
+func TestDeclaredSpokeWithPersistedDeferredMergeBlocksActivation(t *testing.T) {
+	assert := assert.New(t)
+	require := require.New(t)
+	spokeListener, spokeHandler := startTLSListener(t)
+	secretPath := newDeclaredSecretFile(t, declaredSecret)
+	hub := startDeclaredHub(t, []config.FleetDeclaredSpoke{{
+		Name: declaredSpokeName, BaseURL: spokeListener.URL, EnrollmentSecretFile: secretPath,
+	}}, nil, nil)
+	spoke := newDeclaredSpokeNode(t, hub, declaredSpokeID, spokeListener.URL, spokeHandler, secretPath)
+
+	repoID, err := reposeed.Seed(t.Context(), spoke.database, db.RepoIdentity{
+		Platform:     "github",
+		PlatformHost: "github.com",
+		Owner:        "acme",
+		Name:         "widget",
+	})
+	require.NoError(err)
+	now := time.Now().UTC()
+	require.NoError(spoke.database.SaveDeferredMerge(t.Context(), db.DeferredMerge{
+		RepoID: repoID, Number: 42, ID: "dm-declared-1",
+		Method: "squash", HeadSHA: "head-42", BaseBranch: "main", BaseSHA: "base-42",
+		QueuedAt: now, ExpiresAt: now.Add(time.Hour),
+	}))
+
+	startup, err := spoke.boot(t, hub)
+	require.NoError(err)
+	assert.Equal(federationStartupActionRequired, startup.State)
+	assert.Contains(startup.Reason, "1 provider writes in flight")
+	assert.Contains(startup.Reason, "deferred merges")
+	assert.Contains(startup.Reason, "fleet prepare-spoke")
+
+	// Once the persisted deferred merge completes or is cancelled under standalone
+	// ownership, declared spoke startup seals and activates cleanly.
+	require.NoError(spoke.database.DeleteDeferredMergeByItem(t.Context(), repoID, 42))
 	startup, err = spoke.boot(t, hub)
 	require.NoError(err)
 	assert.Equal(federationStartupActive, startup.State, startup.Reason)

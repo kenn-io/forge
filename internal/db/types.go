@@ -752,6 +752,9 @@ type MergeRequest struct {
 	// AutoMergeEnabled reports that the provider will merge the pull request
 	// itself once its requirements pass (GitHub auto-merge).
 	AutoMergeEnabled bool `json:"-"`
+	// AutoMergeEnabledBy is the login of the user who enabled provider
+	// auto-merge, when the provider reports it.
+	AutoMergeEnabledBy string `json:"-"`
 	// WorkflowApprovalCheckedAt is when kenn-forge last reconciled the
 	// workflow-approval state for this merge request. Nil means never
 	// checked; the GET path treats persisted state as authoritative

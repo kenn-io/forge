@@ -49,14 +49,16 @@ func (p *autoMergeTestProvider) AutoMergeState(
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return platform.AutoMergeState{
-		RepositoryAllows: p.allowed, MergeableNow: p.mergeableNow, Enabled: p.mergeRequests[0].AutoMergeEnabled,
+		RepositoryAllows: p.allowed, MergeableNow: p.mergeableNow,
+		Enabled:   p.mergeRequests[0].AutoMergeEnabled,
+		EnabledBy: p.mergeRequests[0].AutoMergeEnabledBy,
 	}, nil
 }
 
 func (p *autoMergeTestProvider) EnableAutoMerge(
 	_ context.Context, _ platform.RepoRef, number int,
 	commitTitle, commitMessage, method, expectedHeadSHA string,
-) error {
+) (string, error) {
 	p.enableCh <- deferredMergeTestMergeCall{
 		Number: number, CommitTitle: commitTitle, CommitMessage: commitMessage,
 		Method: method, ExpectedHeadSHA: expectedHeadSHA,
@@ -65,10 +67,10 @@ func (p *autoMergeTestProvider) EnableAutoMerge(
 		<-p.enableRelease
 	}
 	if p.enableErr != nil {
-		return p.enableErr
+		return "", p.enableErr
 	}
 	p.setAutoMerge(true)
-	return nil
+	return p.mergeRequests[0].AutoMergeEnabledBy, nil
 }
 
 func (p *autoMergeTestProvider) setAutoMerge(enabled bool) {
@@ -76,6 +78,11 @@ func (p *autoMergeTestProvider) setAutoMerge(enabled bool) {
 	defer p.mu.Unlock()
 	mr := &p.mergeRequests[0]
 	mr.AutoMergeEnabled = enabled
+	if enabled && mr.AutoMergeEnabledBy == "" {
+		mr.AutoMergeEnabledBy = "maintainer"
+	} else if !enabled {
+		mr.AutoMergeEnabledBy = ""
+	}
 	mr.UpdatedAt = mr.UpdatedAt.Add(time.Minute)
 	mr.LastActivityAt = mr.UpdatedAt
 }
@@ -210,10 +217,12 @@ func TestDeferMergeHandsOffToProviderAutoMerge(t *testing.T) {
 	require.Equal(deferredMergeTestMergeCall{
 		Number: 7, CommitTitle: title, CommitMessage: message, Method: "squash", ExpectedHeadSHA: head,
 	}, f.enableCall(t))
-	assert.False(t, f.workerQueued(t), "the provider merges; Forge runs no worker")
+	assert := assert.New(t)
+	assert.False(f.workerQueued(t), "the provider merges; Forge runs no worker")
 	detail := f.detail(t)
-	assert.True(t, detail.DeferredMergePending)
-	assert.Equal(t, new(true), detail.AutoMergeEnabled)
+	assert.True(detail.DeferredMergePending)
+	assert.Equal(new(true), detail.AutoMergeEnabled)
+	assert.Equal(new("maintainer"), detail.AutoMergeEnabledBy)
 
 	// The provider cancels auto-merge (a push without write access, or a
 	// user on the provider), and the next sync reads it off.
@@ -222,8 +231,9 @@ func TestDeferMergeHandsOffToProviderAutoMerge(t *testing.T) {
 		t.Context(), f.ref.Platform, f.ref.Host, f.ref.Owner, f.ref.Name, 7,
 	))
 	detail = f.detail(t)
-	assert.False(t, detail.DeferredMergePending)
-	assert.False(t, detail.AutoMergeEnabled != nil && *detail.AutoMergeEnabled)
+	assert.False(detail.DeferredMergePending)
+	assert.False(detail.AutoMergeEnabled != nil && *detail.AutoMergeEnabled)
+	assert.Nil(detail.AutoMergeEnabledBy)
 }
 
 func TestDeferMergeRetryFindsAutoMergeOnAndKeepsWorkspaceDeletion(t *testing.T) {

@@ -132,9 +132,17 @@ func EnrichProviderState(
 			return NeutralSnapshot{}, err
 		}
 		workspace.MRMergeQueued = new(queue != nil && queue.Queued)
+		providerAutoMerge := pull.State == db.MergeRequestStateOpen && pull.AutoMergeEnabled
 		workspace.MRDeferredMergePending = new(pull.State == db.MergeRequestStateOpen &&
 			(pull.AutoMergeEnabled || deferredMergeInFlight != nil &&
 				deferredMergeInFlight(repository.Repository, pull.Number)))
+		if providerAutoMerge {
+			workspace.MRAutoMergeEnabled = new(true)
+			workspace.MRAutoMergeEnabledBy = pointerIfNotEmpty(pull.AutoMergeEnabledBy)
+		} else {
+			workspace.MRAutoMergeEnabled = nil
+			workspace.MRAutoMergeEnabledBy = nil
+		}
 		if pull.State == db.MergeRequestStateOpen {
 			openPulls[pull.ID] = append(openPulls[pull.ID], index)
 		}
@@ -230,6 +238,8 @@ func clearWorkspaceProviderState(workspace *RawWorkspace) {
 	workspace.MRAdditions = nil
 	workspace.MRDeletions = nil
 	workspace.MRDeferredMergePending = nil
+	workspace.MRAutoMergeEnabled = nil
+	workspace.MRAutoMergeEnabledBy = nil
 	workspace.MRMergeableState = nil
 	workspace.MRCommentCount = nil
 	workspace.MRChecks = nil

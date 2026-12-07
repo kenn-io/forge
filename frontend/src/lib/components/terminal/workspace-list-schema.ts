@@ -40,8 +40,11 @@ export type WorkspaceListItem = Pick<
     readonly item_last_activity_at?: string | null;
     readonly mr_additions?: number | null;
     readonly mr_checks?: readonly Readonly<NonNullable<GeneratedWorkspace["mr_checks"]>[number]>[];
+    readonly mr_ci_status?: string | null;
     readonly mr_comment_count?: number | null;
     readonly mr_deferred_merge_pending?: boolean;
+    readonly mr_auto_merge_enabled?: boolean;
+    readonly mr_auto_merge_enabled_by?: string | null;
     readonly mr_deletions?: number | null;
     readonly mr_is_draft?: boolean | null;
     readonly mr_merge_queued?: boolean;
@@ -120,8 +123,11 @@ const Workspace = Schema.Struct({
   kata: Schema.optionalKey(Kata),
   mr_additions: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   mr_checks: Schema.optionalKey(Schema.Array(Check)),
+  mr_ci_status: Schema.optionalKey(Schema.NullOr(Schema.String)),
   mr_comment_count: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   mr_deferred_merge_pending: Schema.optionalKey(Schema.Boolean),
+  mr_auto_merge_enabled: Schema.optionalKey(Schema.Boolean),
+  mr_auto_merge_enabled_by: Schema.optionalKey(Schema.NullOr(Schema.String)),
   mr_deletions: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   mr_is_draft: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
   mr_merge_queued: Schema.optionalKey(Schema.Boolean),

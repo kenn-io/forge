@@ -8,6 +8,8 @@ export interface FederationWorkspaceProviderState {
   item_author?: string;
   item_last_activity_at?: string;
   mr_additions?: number;
+  mr_auto_merge_enabled?: boolean;
+  mr_auto_merge_enabled_by?: string;
   mr_checks?: CheckDetail[];
   mr_ci_status?: string;
   mr_comment_count?: number;

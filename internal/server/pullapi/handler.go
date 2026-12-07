@@ -31,19 +31,20 @@ type ConfigSnapshot struct {
 }
 
 type Deps struct {
-	DB                     *db.DB
-	Resolver               *httpapi.RepositoryResolver
-	Syncer                 *ghclient.Syncer
-	Clones                 *gitclone.Manager
-	Config                 ConfigSnapshot
-	Now                    func() time.Time
-	DeferredMergeMaxWait   time.Duration
-	QueueWorkspaceDeletion func(context.Context, string, string) error
-	WorkspaceSubjects      func(context.Context) (workspaceapi.WorkspaceSubjectSnapshot, error)
-	ViewerLogins           func(context.Context, []db.RepoFilter) ([]db.RepoViewerLogin, error)
-	ResolveSearchTeams     func(context.Context, string) error
-	ProviderSource         ProviderSource
-	ProviderWriteGate      *providerplane.ProviderWriteGate
+	DB                        *db.DB
+	Resolver                  *httpapi.RepositoryResolver
+	Syncer                    *ghclient.Syncer
+	Clones                    *gitclone.Manager
+	Config                    ConfigSnapshot
+	Now                       func() time.Time
+	DeferredMergePollInterval time.Duration
+	DeferredMergeMaxWait      time.Duration
+	QueueWorkspaceDeletion    func(context.Context, string, string) error
+	WorkspaceSubjects         func(context.Context) (workspaceapi.WorkspaceSubjectSnapshot, error)
+	ViewerLogins              func(context.Context, []db.RepoFilter) ([]db.RepoViewerLogin, error)
+	ResolveSearchTeams        func(context.Context, string) error
+	ProviderSource            ProviderSource
+	ProviderWriteGate         *providerplane.ProviderWriteGate
 	// Semantic is the provider owner's embedding index; nil disables
 	// semantic list ranking on this node.
 	Semantic *semantic.Indexer
@@ -99,10 +100,11 @@ type Handler struct {
 	stopping     bool
 	shutdownDone chan struct{}
 
-	deferredMergeMu       sync.Mutex
-	deferredMergeInFlight map[string]*deferredMergeHandle
-	mergeLocks            httpapi.KeyedLocks
-	deferredMergeMaxWait  time.Duration
+	deferredMergeMu           sync.Mutex
+	deferredMergeInFlight     map[string]*deferredMergeHandle
+	mergeLocks                httpapi.KeyedLocks
+	deferredMergePollInterval time.Duration
+	deferredMergeMaxWait      time.Duration
 
 	mergeWorkspaceCleanupWake chan struct{}
 
@@ -117,6 +119,10 @@ func New(deps Deps) *Handler {
 		now = time.Now
 	}
 	bgCtx, bgCancel := context.WithCancel(context.Background())
+	pollInterval := deps.DeferredMergePollInterval
+	if pollInterval <= 0 {
+		pollInterval = deferredMergePollInterval
+	}
 	maxWait := deps.DeferredMergeMaxWait
 	if maxWait <= 0 {
 		maxWait = defaultDeferredMergeMaxWait
@@ -148,6 +154,7 @@ func New(deps Deps) *Handler {
 		shutdownDone:                  make(chan struct{}),
 		mergeWorkspaceCleanupWake:     make(chan struct{}, 1),
 		deferredMergeInFlight:         make(map[string]*deferredMergeHandle),
+		deferredMergePollInterval:     pollInterval,
 		deferredMergeMaxWait:          maxWait,
 	}
 }

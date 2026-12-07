@@ -2081,6 +2081,7 @@
                     <PullStatusTokens
                       reviewDecision={pullStatus.reviewDecision}
                       mergeAfterCI={pullStatus.mergeAfterCI}
+                      mergeAfterCILabel={pullStatus.mergeAfterCILabel}
                       mergeQueueLabel={pullStatus.mergeQueued ? "In merge queue" : undefined}
                       bucketed={pullStatus.checks}
                       conflict={pullStatus.conflict}

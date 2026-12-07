@@ -46,11 +46,13 @@ func TestSpokePullsWorkspaceProviderStateFromHub(t *testing.T) {
 		pull.Author = "alice"
 		pull.State = db.MergeRequestStateMerged
 		pull.AutoMergeEnabled = true
+		pull.AutoMergeEnabledBy = "maintainer"
 	})
 	serverfake.SeedPR(t, database, "acme", "widget", 2, func(pull *db.MergeRequest) {
 		pull.Title = "Linked change"
 		pull.Author = "bob"
 		pull.AutoMergeEnabled = true
+		pull.AutoMergeEnabledBy = "maintainer"
 		pull.MergeableState = "dirty"
 		pull.CommentCount = 3
 		pull.CIChecksJSON = `[{"name":"lint","status":"completed","conclusion":"FAILURE"},{"name":"build","status":"IN_PROGRESS"}]`
@@ -95,7 +97,11 @@ func TestSpokePullsWorkspaceProviderStateFromHub(t *testing.T) {
 	assert.Equal("Linked change", *got[1].MRTitle)
 	assert.Equal(new("bob"), got[1].ItemAuthor)
 	assert.Equal(new(true), got[1].MRDeferredMergePending, "provider auto-merge on an open pull request waits for CI")
+	assert.Equal(new(true), got[1].MRAutoMergeEnabled)
+	assert.Equal(new("maintainer"), got[1].MRAutoMergeEnabledBy)
 	assert.Equal(new(false), got[0].MRDeferredMergePending, "a merged pull request has nothing left to merge")
+	assert.Nil(got[0].MRAutoMergeEnabled)
+	assert.Nil(got[0].MRAutoMergeEnabledBy)
 	assert.Equal(new("dirty"), got[1].MRMergeableState)
 	assert.Equal(new(3), got[1].MRCommentCount)
 	assert.Equal([]fleet.CheckDetail{

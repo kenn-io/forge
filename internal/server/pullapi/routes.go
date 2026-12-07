@@ -600,7 +600,12 @@ func (s *Handler) listPullsRouteCore(
 			resp.Stack = &StackPlacementResponse{StackID: placement.StackID, Position: placement.Position, Size: placement.Size}
 		}
 		resp.MergeQueue, resp.MergeQueueRemoval = queueEntry, queueRemoval
-		resp.DeferredMergePending = s.DeferredMergeInFlight(rp, mr.Number) || providerAutoMergePending(&mr)
+		autoMergePending := providerAutoMergePending(&mr)
+		resp.DeferredMergePending = s.DeferredMergeInFlight(rp, mr.Number) || autoMergePending
+		resp.AutoMergeEnabled = autoMergePending
+		if autoMergePending {
+			resp.AutoMergeEnabledBy = mr.AutoMergeEnabledBy
+		}
 		out = append(out, resp)
 	}
 
@@ -695,6 +700,7 @@ func (s *Handler) buildPullDetailResponse(
 		DetailLoaded:         mr.DetailFetchedAt != nil,
 		DeferredMergePending: s.DeferredMergeInFlight(*repo, mr.Number) || providerAutoMergePending(mr),
 		AutoMergeEnabled:     providerAutoMergePending(mr),
+		AutoMergeEnabledBy:   providerAutoMergeEnabledBy(mr),
 	}
 	if mr.DetailFetchedAt != nil {
 		resp.DetailFetchedAt = formatUTCRFC3339(*mr.DetailFetchedAt)
@@ -2025,6 +2031,9 @@ func (s *Handler) mergePRWithBodyAdmitted(
 		// (A deferred worker completing through this same path supersedes its
 		// own handle, which is a no-op by the time it broadcasts completion.)
 		s.supersedeDeferredMerge(deferredMergeKey(repo.Repo, number))
+		if err := s.db.DeleteDeferredMergeByItem(context.WithoutCancel(ctx), repo.ID, number); err != nil {
+			slog.Warn("delete deferred merge after merge failed", "repo_id", repo.ID, "number", number, "err", err)
+		}
 		workspaceCleanup = s.queueMergedWorkspaceCleanup(
 			ctx, body.workspaceHostKey, body.DeleteWorkspaceID,
 		)
@@ -2034,6 +2043,9 @@ func (s *Handler) mergePRWithBodyAdmitted(
 		// The queue now owns this merge, so a waiting "merge after CI"
 		// worker must not later enqueue again or report a failure.
 		s.supersedeDeferredMerge(deferredMergeKey(repo.Repo, number))
+		if err := s.db.DeleteDeferredMergeByItem(context.WithoutCancel(ctx), repo.ID, number); err != nil {
+			slog.Warn("delete deferred merge after merge failed", "repo_id", repo.ID, "number", number, "err", err)
+		}
 		// The workspace outlives the enqueue: it is deleted once sync records
 		// the queue's merge. The provider already accepted the enqueue, so
 		// keep the request even if the call that made it was cancelled.

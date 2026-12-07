@@ -59,7 +59,10 @@ func (s *Handler) dequeuePR(ctx context.Context, input *repoNumberInput) (*actio
 	// The provider refresh below keeps the request context: it runs under
 	// the merge lock, and a stalled read must not hold the lock forever.
 	persist := context.WithoutCancel(ctx)
-	if err := s.db.SetMergeRequestAutoMergeEnabled(persist, repo.ID, input.Number, false); err != nil {
+	if err := s.db.DeleteDeferredMergeByItem(persist, repo.ID, input.Number); err != nil {
+		slog.Warn("delete deferred merge after dequeue failed", "repo_id", repo.ID, "number", input.Number, "err", err)
+	}
+	if err := s.db.SetMergeRequestAutoMergeEnabled(persist, repo.ID, input.Number, false, ""); err != nil {
 		slog.Warn("record auto-merge off after dequeue failed", "repo_id", repo.ID, "number", input.Number, "err", err)
 	}
 	// The provider confirmed the removal, so the stored entry is wrong now.

@@ -254,6 +254,8 @@ type AutoMergeState struct {
 	MergeableNow bool
 	// Enabled reports that auto-merge is on for the merge request.
 	Enabled bool
+	// EnabledBy is the login of the user who enabled auto-merge, when reported.
+	EnabledBy string
 }
 
 // AutoMergeMutator asks the provider to merge a merge request itself once its
@@ -261,8 +263,9 @@ type AutoMergeState struct {
 // reports it on the merge request as AutoMergeEnabled.
 type AutoMergeMutator interface {
 	AutoMergeState(ctx context.Context, ref RepoRef, number int) (AutoMergeState, error)
-	// EnableAutoMerge turns auto-merge on. expectedHeadSHA binds the request
-	// like MergeMergeRequest.
+	// EnableAutoMerge turns auto-merge on and returns the login that enabled it
+	// when the provider reports one. expectedHeadSHA binds the request like
+	// MergeMergeRequest.
 	EnableAutoMerge(
 		ctx context.Context,
 		ref RepoRef,
@@ -271,7 +274,7 @@ type AutoMergeMutator interface {
 		commitMessage string,
 		method string,
 		expectedHeadSHA string,
-	) error
+	) (string, error)
 	DisableAutoMerge(ctx context.Context, ref RepoRef, number int) error
 }
 

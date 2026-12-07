@@ -3724,6 +3724,56 @@ describe("PullDetail approvals", () => {
       expect(link.href).toBe("https://github.com/acme/widgets/pull/1");
     });
 
+    it("names who enabled auto-merge and explains merge conflicts or failed CI holding it", async () => {
+      const detail = pullDetail();
+      detail.repo.capabilities.merge_mutation = true;
+      detail.deferred_merge_pending = true;
+      detail.auto_merge_enabled = true;
+      detail.auto_merge_enabled_by = "alice";
+      detail.merge_request.MergeableState = "dirty";
+      detail.merge_request.CIStatus = "failure";
+      detail.merge_request.CIChecksJSON = JSON.stringify([
+        {
+          name: "build",
+          status: "completed",
+          conclusion: "failure",
+          url: "https://example.com/build",
+          app: "GitHub Actions",
+        },
+      ]);
+      detail.merge_request.URL = "https://github.com/acme/widgets/pull/1";
+
+      renderPullDetail(detail, squashOnly);
+
+      const button = await screen.findByRole<HTMLButtonElement>("button", { name: "Auto-merge enabled" });
+      expect(button.disabled).toBe(false);
+      expect(button.title).toBe("Cancel auto-merge (enabled by @alice)");
+      const notice = await screen.findByText(
+        /Auto-merge is enabled by @alice, but merge conflicts block merging; CI checks are also failing/,
+      );
+      const link = within(notice).getByRole<HTMLAnchorElement>("link", { name: "View on GitHub" });
+      expect(link.href).toBe("https://github.com/acme/widgets/pull/1");
+    });
+
+    it("shows who enabled auto-merge while CI is still pending", async () => {
+      const detail = pullDetail();
+      detail.repo.capabilities.merge_mutation = true;
+      detail.deferred_merge_pending = true;
+      detail.auto_merge_enabled = true;
+      detail.auto_merge_enabled_by = "bob";
+      detail.merge_request.CIStatus = "pending";
+      detail.merge_request.CIChecksJSON = JSON.stringify([
+        { name: "build", status: "in_progress", conclusion: "", url: "", app: "GitHub Actions" },
+      ]);
+      detail.merge_request.URL = "https://github.com/acme/widgets/pull/1";
+
+      renderPullDetail(detail, squashOnly);
+
+      const button = await screen.findByRole<HTMLButtonElement>("button", { name: "Merging after CI" });
+      expect(button.title).toBe("Cancel auto-merge (enabled by @bob)");
+      await screen.findByText(/Auto-merge is enabled by @bob on GitHub; waiting for CI checks/);
+    });
+
     it("merges without a bypass when the merge credential sees the rules clear", async () => {
       // Split auth: the sync App sees the pull request blocked, the user who
       // merges does not.

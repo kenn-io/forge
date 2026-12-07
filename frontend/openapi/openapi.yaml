@@ -3812,6 +3812,10 @@ components:
         mr_additions:
           format: int64
           type: integer
+        mr_auto_merge_enabled:
+          type: boolean
+        mr_auto_merge_enabled_by:
+          type: string
         mr_checks:
           items:
             $ref: "#/components/schemas/CheckDetail"
@@ -6369,6 +6373,8 @@ components:
           type: string
         auto_merge_enabled:
           type: boolean
+        auto_merge_enabled_by:
+          type: string
         checks:
           items:
             $ref: "#/components/schemas/CICheck"
@@ -6608,6 +6614,10 @@ components:
           items:
             type: string
           type: array
+        auto_merge_enabled:
+          type: boolean
+        auto_merge_enabled_by:
+          type: string
         ci_observed_at:
           format: date-time
           type:
@@ -8426,6 +8436,10 @@ components:
         mrAdditions:
           format: int64
           type: integer
+        mrAutoMergeEnabled:
+          type: boolean
+        mrAutoMergeEnabledBy:
+          type: string
         mrCIStatus:
           type: string
         mrChecks:
@@ -14038,6 +14052,10 @@ components:
         mr_additions:
           format: int64
           type: integer
+        mr_auto_merge_enabled:
+          type: boolean
+        mr_auto_merge_enabled_by:
+          type: string
         mr_checks:
           items:
             $ref: "#/components/schemas/CheckDetail"

@@ -18,6 +18,7 @@ export interface MergeRequestDetailResponse {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
   auto_merge_enabled?: boolean;
+  auto_merge_enabled_by?: string;
   checks?: CICheck[];
   deferred_merge_pending: boolean;
   detail_fetched_at?: string;

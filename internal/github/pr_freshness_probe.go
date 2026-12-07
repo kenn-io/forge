@@ -40,7 +40,7 @@ const prCommonFreshnessFields = `
   headRefOid
   baseRefOid
   mergeStateStatus
-  autoMergeRequest { enabledAt }` + conversationCommentFreshnessFields + `
+  autoMergeRequest { enabledAt enabledBy { login } }` + conversationCommentFreshnessFields + `
   reviews(last: 50) { totalCount nodes { updatedAt state } }
   commits(last: 1) {
     nodes {

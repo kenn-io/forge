@@ -203,6 +203,7 @@
   .enterprise-command {
     display: inline-flex;
     max-width: 100%;
+    gap: var(--space-1);
     vertical-align: baseline;
   }
 
@@ -237,7 +238,13 @@
   }
 
   .enterprise-command :global(.kit-copy-value:has(.kit-copy-value__feedback:not(.kit-sr-only)) .kit-copy-value__value) {
-    mask-image: linear-gradient(to right, black calc(100% - 7rem), transparent calc(100% - 6rem));
+    mask-image: linear-gradient(to right, black calc(100% - 9rem), transparent calc(100% - 7rem));
+  }
+
+  .enterprise-command :global(.kit-copy-value__icon.visible.ok) {
+    position: absolute;
+    right: calc(var(--space-2) + 3.5rem);
+    z-index: 1;
   }
 
   .enterprise-command :global(.kit-copy-value__feedback:not(.kit-sr-only)) {

@@ -173,15 +173,15 @@ for (const recovery of [false, true])
 
 test("copies the Enterprise sign-in command", async ({ page }) => {
   let server: IsolatedE2EServer | null = null;
+  let missing = true;
   try {
     server = await startIsolatedE2EServerWithOptions();
-    await removeConfiguredRepositories(page, server.info.base_url);
     await page.route("**/api/v1/tooling-status", (route) =>
       route.fulfill({
         json: {
           git: { available: true },
           gh: {
-            available: true,
+            available: !missing,
             authenticated: false,
             host: "github-enterprise-super-long-hostname-for-example.organization.example.org",
           },
@@ -203,6 +203,28 @@ test("copies the Enterprise sign-in command", async ({ page }) => {
       document.execCommand = () => false;
     });
     await page.setViewportSize({ width: 375, height: 900 });
+    await page.goto(`${server.info.base_url}/project-intake`);
+    await page.evaluate(() => sessionStorage.setItem("copy-fails", "1"));
+    const toolingCommand = page.getByRole("button", { name: /Copy gh install command/ });
+    await toolingCommand.click();
+    const status = toolingCommand.locator(".kit-copy-command__status-content");
+    await expect(status).toHaveText("Couldn't copy");
+    const failureBounds = await toolingCommand.evaluate((element) => {
+      const text = element.querySelector("code")!.getBoundingClientRect();
+      const label = element.querySelector(".kit-copy-command__status-content")!;
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      return {
+        textRight: text.right,
+        labelLeft: label.getBoundingClientRect().left,
+        lines: range.getClientRects().length,
+      };
+    });
+    expect(failureBounds.labelLeft).toBeGreaterThan(failureBounds.textRight);
+    expect(failureBounds.lines).toBe(1);
+    await page.evaluate(() => sessionStorage.removeItem("copy-fails"));
+    missing = false;
+    await removeConfiguredRepositories(page, server.info.base_url);
     await page.goto(`${server.info.base_url}/`);
     const github = page.getByRole("listitem").filter({ has: page.getByText("GitHub", { exact: true }) });
     await github.getByRole("button", { name: "Details" }).click();

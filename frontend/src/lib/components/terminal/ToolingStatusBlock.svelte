@@ -224,6 +224,11 @@
     flex-wrap: wrap;
   }
 
+  .tooling-row__recovery :global(.kit-copy-command__status.active:not(:has(svg))) {
+    width: max-content;
+    white-space: nowrap;
+  }
+
   .tooling-row__recovery code {
     padding: 2px 5px;
     border-radius: 4px;

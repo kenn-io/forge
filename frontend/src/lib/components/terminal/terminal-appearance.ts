@@ -71,7 +71,7 @@ export function terminalAppearance(mode: TerminalAppearanceMode): TerminalAppear
       foreground: styles.getPropertyValue("--text-primary").trim(),
       cursor: accent,
       cursorAccent: background,
-      selectionBackground: accent,
+      selectionBackground: `${accent}30`,
     },
     minimumContrastRatio: 4.5,
   };

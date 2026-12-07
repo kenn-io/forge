@@ -518,7 +518,7 @@ func TestClientStopTreatsStaleOwnerStateAsAbsent(t *testing.T) {
 }
 
 func TestClientReportsDeadOwnerAsGone(t *testing.T) {
-	for _, name := range []string{"state missing", "socket refuses", "socket missing", "socket directory missing"} {
+	for _, name := range []string{"state missing", "socket refuses", "socket missing", "socket directory missing", "closed during handshake"} {
 		t.Run(name, func(t *testing.T) {
 			require := require.New(t)
 			root := t.TempDir()
@@ -538,6 +538,24 @@ func TestClientReportsDeadOwnerAsGone(t *testing.T) {
 				require.NoError(listener.Close())
 			case "socket directory missing":
 				socket = filepath.Join(filepath.Dir(paths.Socket), "gone", "s")
+			case "closed during handshake":
+				listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+				require.NoError(err)
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					for {
+						conn, acceptErr := listener.Accept()
+						if acceptErr != nil {
+							return
+						}
+						_ = conn.Close()
+					}
+				}()
+				t.Cleanup(func() {
+					_ = listener.Close()
+					<-done
+				})
 			}
 			if name != "state missing" {
 				require.NoError(writeState(paths, ownerState{

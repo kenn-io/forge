@@ -181,7 +181,13 @@ func (o *acpOwnerRPC) Command(command ACPCommand, reply *ACPCommandReply) error 
 	return err
 }
 
-func (o *acpOwnerRPC) Bind(binding ACPMCPBinding, _ *struct{}) error { return o.proxy.Bind(binding) }
+func (o *acpOwnerRPC) Bind(binding ACPMCPBinding, _ *struct{}) error {
+	if err := o.proxy.Bind(binding); err != nil {
+		return err
+	}
+	o.agent.markUsed()
+	return nil
+}
 
 func (o *acpOwnerRPC) Stop(_ struct{}, _ *struct{}) error {
 	return o.shutdown(false)

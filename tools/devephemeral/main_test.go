@@ -71,6 +71,42 @@ func TestPrepareEphemeralConfigOverridesPortAndDataDir(t *testing.T) {
 	assert.Equal(sourceDataDir, source.DataDir)
 }
 
+func TestPrepareEphemeralConfigDataDirDoesNotDependOnWorkingDirectory(t *testing.T) {
+	require := require.New(t)
+	dir := t.TempDir()
+	sourcePath := filepath.Join(dir, "source.toml")
+	source := config.Config{
+		SyncInterval:   "5m",
+		GitHubTokenEnv: "KENN_FORGE_GITHUB_TOKEN",
+		Host:           "127.0.0.1",
+		Port:           8091,
+		DataDir:        filepath.Join(dir, "source-data"),
+		Activity:       config.Activity{ViewMode: "threaded", TimeRange: "7d"},
+	}
+	require.NoError(source.Save(sourcePath))
+
+	t.Chdir(dir)
+	prepared, err := prepareEphemeralConfig(ephemeralOptions{
+		sourceConfigPath: sourcePath,
+		workDir:          "run",
+		backendPort:      39101,
+		frontendPort:     39102,
+	})
+	require.NoError(err)
+	configPath, err := filepath.Abs(prepared.configPath)
+	require.NoError(err)
+
+	// An agent hook loads the config from its own directory.
+	t.Chdir(t.TempDir())
+	reloaded, err := config.Load(configPath)
+	require.NoError(err)
+	expectedDataDir, err := filepath.EvalSymlinks(filepath.Join(dir, "run", "data"))
+	require.NoError(err)
+	actualDataDir, err := filepath.EvalSymlinks(reloaded.DataDir)
+	require.NoError(err)
+	assert.Equal(t, expectedDataDir, actualDataDir)
+}
+
 func TestPrepareEphemeralConfigSharesDefaultMCPListener(t *testing.T) {
 	for _, tc := range []struct {
 		name          string

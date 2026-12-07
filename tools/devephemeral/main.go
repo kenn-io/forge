@@ -303,7 +303,13 @@ func prepareEphemeralConfig(opts ephemeralOptions) (ephemeralRun, error) {
 	}
 	sourceDBPath := cfg.DBPath()
 
-	dataDir := filepath.Join(opts.workDir, "data")
+	// The generated config is used from other directories, such as by agent
+	// hooks, so its data directory must not depend on the launcher's cwd.
+	absWorkDir, err := filepath.Abs(opts.workDir)
+	if err != nil {
+		return ephemeralRun{}, fmt.Errorf("resolve work directory: %w", err)
+	}
+	dataDir := filepath.Join(absWorkDir, "data")
 	logDir := filepath.Join(opts.workDir, "logs")
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return ephemeralRun{}, fmt.Errorf("create data directory: %w", err)

@@ -39,6 +39,7 @@ describe("XtermTerminalPane appearance", () => {
 
   afterEach(async () => {
     setHighContrast(false);
+    document.documentElement.removeAttribute("data-host-theme");
     target.remove();
     localStorage.removeItem("kenn-forge-theme");
     localStorage.removeItem("kenn-forge-theme-name");
@@ -127,6 +128,22 @@ describe("XtermTerminalPane appearance", () => {
       await vi.waitFor(async () => expect(await viewportBackground()).toBe("rgb(255, 255, 255)"));
       switchTo("light");
       await vi.waitFor(async () => expect(await viewportBackground()).toBe("rgb(248, 245, 237)"));
+    } finally {
+      unmount(component);
+    }
+  });
+
+  it("uses the host quiet surface for the terminal", async () => {
+    vi.stubGlobal("__KIT_UI_HOST_THEME__", "quiet");
+    document.documentElement.setAttribute("data-host-theme", "");
+    initTheme();
+    const component = mountPane();
+    try {
+      expect(await viewportBackground()).toBe("rgb(255, 255, 255)");
+      switchTo("dark");
+      await vi.waitFor(async () => expect(await viewportBackground()).toBe("rgb(28, 29, 32)"));
+      switchTo("light");
+      await vi.waitFor(async () => expect(await viewportBackground()).toBe("rgb(255, 255, 255)"));
     } finally {
       unmount(component);
     }

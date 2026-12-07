@@ -160,11 +160,11 @@
   --bg-row-selected: color-mix(in srgb, var(--sidebar-row-hover-bg) 65%, var(--bg-surface));
 }
 
-:root[data-kit-theme="quiet"] {
+:root[data-kit-theme="quiet"]:not([data-host-theme]) {
   --terminal-bg: #f7f7f4; /* kit-ui-check-ignore: matches the light xterm theme */
 }
 
-:root.dark[data-kit-theme="quiet"] {
+:root.dark[data-kit-theme="quiet"]:not([data-host-theme]) {
   --terminal-bg: #08090c; /* kit-ui-check-ignore: matches the dark xterm theme */
 }
 
@@ -176,7 +176,7 @@
    text also sits on its own color-mix tint (up to 16%), so each accent stays
    AA on that tint over every step. Keep kit's high-contrast palette
    authoritative when enabled. */
-:root[data-kit-theme="quiet"]:not(.dark):not(.high-contrast) {
+:root[data-kit-theme="quiet"]:not([data-host-theme]):not(.dark):not(.high-contrast) {
   --bg-primary: #e8e8e4; /* kit-ui-check-ignore: soft warm-neutral chrome canvas */
   --bg-surface: #f7f7f4; /* kit-ui-check-ignore: glare-free off-white reading surface */
   --bg-inset: #eeede9; /* kit-ui-check-ignore: one step below the surface */
@@ -204,7 +204,7 @@
 /* Dark palette: shared canvas and sidebar, crisp reading sheets, and clean
    elevation steps for wells and hovers. Muted text and 16%-tinted accents
    clear AA on every step. Keep kit's high-contrast palette authoritative when enabled. */
-:root.dark[data-kit-theme="quiet"]:not(.high-contrast) {
+:root.dark[data-kit-theme="quiet"]:not([data-host-theme]):not(.high-contrast) {
   --bg-primary: #0c0d10; /* kit-ui-check-ignore: dark canvas */
   --bg-surface: #0c0d10; /* kit-ui-check-ignore: dark lifted reading surface */
   --bg-inset: #14151a; /* kit-ui-check-ignore: one step above the surface */

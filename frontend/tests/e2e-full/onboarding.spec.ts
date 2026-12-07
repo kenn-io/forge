@@ -254,12 +254,20 @@ test("copies the Enterprise sign-in command", async ({ page }) => {
           tailTop: tail.top,
         };
       });
+    const valueBounds = await command.locator(".kit-copy-value__value").evaluate((element) => {
+      const text = document.createRange();
+      text.selectNodeContents(element);
+      return { width: element.clientWidth, scrollWidth: element.scrollWidth, lines: text.getClientRects().length };
+    });
+    expect(valueBounds.scrollWidth).toBeLessThanOrEqual(valueBounds.width);
+    expect(valueBounds.lines).toBeGreaterThan(1);
     const resting = await geometry();
     expect(resting.commandRight).toBeLessThanOrEqual(resting.cardRight);
     expect(resting.commaLeft - resting.commandRight).toBeGreaterThanOrEqual(2);
     expect(resting.commaLeft - resting.commandRight).toBeLessThanOrEqual(3);
     expect(resting.commaTop).toBeLessThan(resting.commandBottom);
     expect(resting.commaBottom).toBeGreaterThan(resting.commandTop);
+    expect(resting.commandBottom - resting.commaBottom).toBeLessThan(10);
     await command.hover();
     const hovered = await geometry();
     expect(hovered.width).toBe(resting.width);

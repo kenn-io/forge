@@ -95,7 +95,7 @@
             {/each}
             {#if expanded === provider.id}
               {#if provider.id === "github" && tokenFailed}<span class="enterprise-hint">The configured GitHub token could not be verified. Check connectivity and try again. If GitHub rejects the token, correct or remove it and restart Forge.</span>
-              {:else if provider.id === "github" && enterpriseHost && !tooling?.gh?.authenticated && !accounts.some((account) => account.ready && account.host.toLowerCase() === enterpriseHost.toLowerCase())}<span class="enterprise-hint">For {enterpriseHost}, {tooling?.gh?.available ? "run" : "install GitHub CLI, then run"} <span class="enterprise-command"><CopyValue value={`gh auth login --hostname ${enterpriseHost}`} label="GitHub CLI sign-in command" />,</span> <span class="enterprise-command-tail">then check again.</span></span>{/if}
+              {:else if provider.id === "github" && enterpriseHost && !tooling?.gh?.authenticated && !accounts.some((account) => account.ready && account.host.toLowerCase() === enterpriseHost.toLowerCase())}<span class="enterprise-hint">For {enterpriseHost}, {tooling?.gh?.available ? "run" : "install GitHub CLI, then run"} <span class="enterprise-command"><CopyValue value={`gh auth login --hostname ${enterpriseHost}`} label="GitHub CLI sign-in command" wrap /><span class="enterprise-command-comma">,</span></span> <span class="enterprise-command-tail">then check again.</span></span>{/if}
               {#each accounts.filter((account) => !account.ready && (account.reason || account.credential)) as account (account.host)}<span class="enterprise-hint">{account.host} is unavailable{account.reason ? `: ${account.reason}` : ""}.</span>{/each}
               {#if canConnect}<ProviderConnect provider={provider.id} {...(hasCredential ? { initialHost: "" } : {})} existingHosts={accounts.map((account) => account.host)} {githubSignIn} onCancel={() => { expanded = ""; }} onConnected={(host, login, restart) => {
                 accountsVersion++;
@@ -206,6 +206,11 @@
     gap: var(--space-1);
     align-items: baseline;
     vertical-align: baseline;
+  }
+
+  .enterprise-command-comma {
+    align-self: end;
+    padding-bottom: 3px;
   }
 
   .enterprise-command :global(.kit-copy-value-wrap) {

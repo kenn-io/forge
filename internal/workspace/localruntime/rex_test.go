@@ -336,3 +336,74 @@ func TestStopWorkspaceLetsGoOfRexSessionsItCannotStop(t *testing.T) {
 	require.ErrorIs(t, pty.ctx.Err(), context.Canceled)
 	assert.Empty(t, m.ListSessions("ws-1"))
 }
+
+func TestRestoreAllowsOnlyMatchingRexRestartedGeneration(t *testing.T) {
+	createdAt := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	offline := "unix://" + filepath.Join(t.TempDir(), "offline.sock")
+	tests := []struct {
+		name      string
+		exited    SessionInfo
+		restored  RestoredRuntimeSession
+		wantBlock bool
+	}{
+		{
+			name: "matching restarted Rex agent proceeds to probe Rex",
+			exited: SessionInfo{
+				Key: "ws-1_a", WorkspaceID: "ws-1", TargetKey: "agent",
+				Kind: LaunchTargetAgent, RexBlockID: "block:a", RexInstanceID: "inst-a",
+				RexRestarted: true, CreatedAt: createdAt,
+			},
+			restored: RestoredRuntimeSession{
+				WorkspaceID: "ws-1", SessionKey: "ws-1_a", TargetKey: "agent",
+				Kind: LaunchTargetAgent, Rex: RexSession{Endpoint: offline, SessionID: "sess:a"},
+				RexBlockID: "block:a", RexInstanceID: "inst-a", CreatedAt: createdAt,
+			},
+		},
+		{
+			name: "different generation is still refused",
+			exited: SessionInfo{
+				Key: "ws-1_a", WorkspaceID: "ws-1", TargetKey: "agent",
+				Kind: LaunchTargetAgent, RexBlockID: "block:a", RexInstanceID: "inst-a",
+				RexRestarted: true, CreatedAt: createdAt,
+			},
+			restored: RestoredRuntimeSession{
+				WorkspaceID: "ws-1", SessionKey: "ws-1_a", TargetKey: "agent",
+				Kind: LaunchTargetAgent, Rex: RexSession{Endpoint: offline, SessionID: "sess:a"},
+				RexBlockID: "block:a", RexInstanceID: "inst-a", CreatedAt: createdAt.Add(time.Second),
+			},
+			wantBlock: true,
+		},
+		{
+			name: "ordinary Rex agent exit is still refused",
+			exited: SessionInfo{
+				Key: "ws-1_a", WorkspaceID: "ws-1", TargetKey: "agent",
+				Kind: LaunchTargetAgent, RexBlockID: "block:a", RexInstanceID: "inst-a",
+				RexRestarted: false, CreatedAt: createdAt,
+			},
+			restored: RestoredRuntimeSession{
+				WorkspaceID: "ws-1", SessionKey: "ws-1_a", TargetKey: "agent",
+				Kind: LaunchTargetAgent, Rex: RexSession{Endpoint: offline, SessionID: "sess:a"},
+				RexBlockID: "block:a", RexInstanceID: "inst-a", CreatedAt: createdAt,
+			},
+			wantBlock: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := NewManager(Options{})
+			t.Cleanup(m.Shutdown)
+			m.mu.Lock()
+			m.exited[tt.exited.Key] = tt.exited
+			m.mu.Unlock()
+
+			err := m.RestoreRuntimeSessions(t.Context(), []RestoredRuntimeSession{tt.restored})
+			require.ErrorIs(t, err, ErrSessionUnavailable)
+			if tt.wantBlock {
+				assert.ErrorContains(t, err, "already exited")
+			} else {
+				assert.NotContains(t, err.Error(), "already exited")
+				assert.ErrorContains(t, err, "offline.sock")
+			}
+		})
+	}
+}

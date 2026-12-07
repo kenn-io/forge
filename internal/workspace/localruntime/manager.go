@@ -842,7 +842,10 @@ func (m *Manager) restoreRuntimeSession(
 		)
 		return nil
 	}
-	if m.Exited(key) {
+	// An agent lost to a Rex server restart recovers while Forge runs: its
+	// restore closes the shell Rex left in its place and resumes it.
+	if exited, ok := m.ExitedSession(key); ok &&
+		(!exited.RexRestarted || !exited.CreatedAt.Equal(restored.CreatedAt)) {
 		return fmt.Errorf("%w: %q already exited", ErrSessionUnavailable, key)
 	}
 	restored.WorkspaceID = workspaceID

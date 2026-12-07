@@ -13,31 +13,14 @@ test.beforeEach(async ({ page }) => {
   await mockApi(page);
 });
 
-test("selects the host quiet canvas before the app loads", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByTitle("Toggle theme")).toBeVisible();
-  await page.addInitScript(() => {
-    (globalThis as { __KIT_UI_HOST_THEME__?: string }).__KIT_UI_HOST_THEME__ = "quiet";
-  });
-  await page.route(/\/assets\/.*\.js(?:\?.*)?$/, (route) => route.abort());
-  for (const [mode, background] of [
-    ["light", "rgb(247, 248, 250)"],
-    ["dark", "rgb(21, 22, 24)"],
-  ] as const) {
-    await page.emulateMedia({ colorScheme: mode });
-    await page.reload();
-    await expect(page.locator("html")).toHaveAttribute("data-host-theme", "");
-    await expect(page.locator("html")).toHaveCSS("background-color", background);
-  }
-});
-
-for (const scenario of [
-  { label: "host theme", host: "manila", saved: "quiet", expected: "manila", dark: true },
-  { label: "e-reader", host: "manila", saved: "e-reader", expected: "e-reader", dark: false },
-  { label: "color e-reader", host: "manila", saved: "e-reader-color", expected: "e-reader-color", dark: false },
-  { label: "standalone", host: "", saved: "quiet", expected: "quiet", dark: true },
+for (const [label, host, saved, expected, dark, background] of [
+  ["host theme", "manila", "quiet", "manila", true, "rgb(33, 30, 26)"],
+  ["host quiet", "quiet", "quiet", "quiet", true, "rgb(21, 22, 24)"],
+  ["e-reader", "manila", "e-reader", "e-reader", false, "rgb(255, 255, 255)"],
+  ["color e-reader", "manila", "e-reader-color", "e-reader-color", false, "rgb(255, 255, 255)"],
+  ["standalone", "", "quiet", "quiet", true, "rgb(12, 13, 16)"],
 ] as const) {
-  test(`selects ${scenario.label} before the app loads`, async ({ page }) => {
+  test(`selects ${label} before the app loads`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: "dark" });
     await page.goto("/");
     await expect(page.getByTitle("Toggle theme")).toBeVisible();
@@ -45,24 +28,24 @@ for (const scenario of [
       const key = Object.keys(localStorage).find((item) => item.endsWith("-theme-name"));
       if (!key) throw new Error("Theme name was not saved");
       localStorage.setItem(key, saved);
-    }, scenario.saved);
+    }, saved);
     await page.addInitScript((host) => {
       (globalThis as { __KIT_UI_HOST_THEME__?: string }).__KIT_UI_HOST_THEME__ = host;
-    }, scenario.host);
+    }, host);
     await page.route(/\/assets\/.*\.js(?:\?.*)?$/, (route) => route.abort());
     await page.reload();
     const root = page.locator("html");
-    await expect(root).toHaveAttribute("data-kit-theme", scenario.expected);
-    if (scenario.host) await expect(root).toHaveAttribute("data-host-theme", "");
-    if (scenario.dark) await expect(root).toHaveClass(/dark/);
+    await expect(root).toHaveAttribute("data-kit-theme", expected);
+    if (host) await expect(root).toHaveAttribute("data-host-theme", "");
+    if (dark) await expect(root).toHaveClass(/dark/);
     else await expect(root).not.toHaveClass(/dark/);
-    if (scenario.label === "host theme") await expect(root).toHaveCSS("background-color", "rgb(33, 30, 26)");
-    if (scenario.label === "standalone") {
-      await expect(root).not.toHaveAttribute("data-host-theme");
-      await expect(root).toHaveCSS("background-color", "rgb(12, 13, 16)");
+    await expect(root).toHaveCSS("background-color", background);
+    if (!host) await expect(root).not.toHaveAttribute("data-host-theme");
+    if (label === "host quiet" || label === "standalone") {
       await page.emulateMedia({ colorScheme: "light" });
       await page.reload();
-      await expect(root).toHaveCSS("background-color", "rgb(232, 232, 228)");
+      const lightBackground = label === "host quiet" ? "rgb(247, 248, 250)" : "rgb(232, 232, 228)";
+      await expect(root).toHaveCSS("background-color", lightBackground);
     }
   });
 }

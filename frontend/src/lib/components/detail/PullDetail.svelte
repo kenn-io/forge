@@ -59,6 +59,7 @@
   import type { ApplySuggestionRequest } from "../../utils/markdown-suggestions.js";
   import { displayedCapabilities, firstUnavailableGate, operationGate } from "./operation-gates.js";
   import { bucketForCheck, parseCIChecks } from "../../utils/ci-buckets.js";
+  import { autoMergeCancelTitle, autoMergeDetailNotice } from "../../utils/auto-merge.js";
   import {
     ciChecksHavePending,
     behindBlocksMerge,
@@ -1092,6 +1093,9 @@
   );
   const autoMergeEnabled = $derived(
     detailStore.getDetail()?.auto_merge_enabled ?? false,
+  );
+  const autoMergeEnabledBy = $derived(
+    (detailStore.getDetail()?.auto_merge_enabled_by ?? "").trim(),
   );
   // Provider auto-merge waits on every requirement the provider enforces (not
   // only CI). Once CI is no longer pending, calling it "Merging after CI"
@@ -3128,11 +3132,9 @@
             : stateConflict && !deferredMergePending
               ? "Refresh and re-review the pull request before merging"
               : mergeBlockedReason(pr)
-                ?? (autoMergeWaitingBeyondCI
-                  ? "Cancel auto-merge"
-                  : deferredMergePending
-                    ? "Cancel queued merge"
-                    : "")}
+                ?? (deferredMergePending
+                  ? autoMergeCancelTitle(autoMergeEnabled, autoMergeEnabledBy)
+                  : "")}
           <Button
             class={mergeQueueEntry
               ? "btn--merge btn--merge-in-queue"
@@ -3774,27 +3776,31 @@
                   <a href={pr.URL} target="_blank" rel="noopener noreferrer">GitHub's merge box names the rule</a>
                 {/if}
               </p>
-            {:else if canMergeAction && !mergePending && !mergeQueueEntry && !stateConflict && autoMergeEnabled && mergeCI(pr) === "passed" && !branchBehindBlocksMerge && !reviewBlocksMerge(pr, mergeState)}
+            {:else if canMergeAction && !mergePending && !mergeQueueEntry && !stateConflict && autoMergeEnabled}
+              {@const providerKind = canonicalProvider(detail.repo?.provider ?? provider)}
               {@const providerName = providerDisplayLabel(detail.repo?.provider ?? provider)}
               {@const ciConfirmedPassed = ["success", "passed"].includes(pr.CIStatus.trim().toLowerCase())}
-              <p class="merge-blocked-notice" role="status">
-                {#if mergeState?.disabledReason !== undefined}
-                  Auto-merge is enabled, but branch protection or repository rules block merging.
-                  {#if canonicalProvider(detail.repo?.provider ?? provider) === "github" && pr.URL}
+              {@const notice = autoMergeDetailNotice({
+                providerName,
+                providerKind,
+                autoMergeEnabledBy,
+                hasConflicts: hasMergeConflicts(pr),
+                ciState: mergeCI(pr),
+                ciConfirmedPassed,
+                blockedByRules: mergeState?.disabledReason !== undefined,
+                branchBehind: branchBehindBlocksMerge,
+                reviewBlocked: reviewBlocksMerge(pr, mergeState),
+              })}
+              {#if notice}
+                <p class="merge-blocked-notice" role="status">
+                  {notice.message}
+                  {#if notice.linkKind === "github_rules" && pr.URL}
                     <a href={pr.URL} target="_blank" rel="noopener noreferrer">GitHub's merge box names the rule</a>
-                  {/if}
-                {:else if ciConfirmedPassed}
-                  Auto-merge is enabled on {providerName}; CI has passed, so it is waiting on other merge requirements.
-                  {#if pr.URL}
+                  {:else if notice.linkKind === "provider" && pr.URL}
                     <a href={pr.URL} target="_blank" rel="noopener noreferrer">View on {providerName}</a>
                   {/if}
-                {:else}
-                  Auto-merge is enabled on {providerName} and waiting on its merge requirements.
-                  {#if pr.URL}
-                    <a href={pr.URL} target="_blank" rel="noopener noreferrer">View on {providerName}</a>
-                  {/if}
-                {/if}
-              </p>
+                </p>
+              {/if}
             {/if}
             {#if branchBehindBlocksMerge}
               <div class="merge-block-notice" role="status">

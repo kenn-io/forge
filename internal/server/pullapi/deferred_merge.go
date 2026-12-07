@@ -2,6 +2,7 @@ package pullapi
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -29,8 +30,14 @@ const (
 )
 
 type deferredMergeCheckKey struct {
-	App  string
-	Name string
+	App  string `json:"app"`
+	Name string `json:"name"`
+}
+
+type persistedNativeStackWait struct {
+	Number int                     `json:"number"`
+	Keys   []deferredMergeCheckKey `json:"keys"`
+	NoCI   bool                    `json:"no_ci,omitempty"`
 }
 
 // deferredMergeHandle tracks one queued background merge. A successful
@@ -40,6 +47,7 @@ type deferredMergeCheckKey struct {
 type deferredMergeHandle struct {
 	// item is the pull request the worker holds, so list filters can match it.
 	item        db.RepoItemNumber
+	id          string
 	superseded  chan struct{}
 	once        sync.Once
 	release     func()
@@ -103,7 +111,7 @@ func (s *Handler) deferMergePR(
 	ctx context.Context,
 	input *deferMergePRInput,
 ) (*deferMergePROutput, error) {
-	body, err := s.enqueueDeferredMerge(ctx, input.Provider, input.PlatformHost, input.Owner, input.Name, input.Number, input.Body, deferredMergePollInterval, s.deferredMergeMaxWait)
+	body, err := s.enqueueDeferredMerge(ctx, input.Provider, input.PlatformHost, input.Owner, input.Name, input.Number, input.Body, s.deferredMergePollInterval, s.deferredMergeMaxWait)
 	if err != nil {
 		return nil, err
 	}
@@ -219,7 +227,7 @@ func (s *Handler) enqueueDeferredMerge(
 		}
 		// A retry after a lost answer finds auto-merge on whatever CI did
 		// since, and keeps the workspace deletion it asks for.
-		if err := s.recordProviderAutoMerge(ctx, repo.Repo, number, body); err != nil {
+		if err := s.recordProviderAutoMerge(ctx, repo.Repo, number, body, autoMerge.state.EnabledBy); err != nil {
 			return deferMergePRBody{}, err
 		}
 		return deferMergePRBody{Status: "queued", PendingChecks: len(pendingKeys)}, nil
@@ -265,7 +273,7 @@ func (s *Handler) enqueueDeferredMerge(
 	// branch-inferred stack counts: with the native stack preview off, Forge
 	// records a GitHub native stack as one.
 	if stack == nil && autoMerge != nil && useProviderAutoMerge(autoMerge, body.BypassRules) {
-		err := autoMerge.mutator.EnableAutoMerge(
+		enabledBy, err := autoMerge.mutator.EnableAutoMerge(
 			ctx, platformRepoRefFromDB(repo.Repo), number,
 			body.CommitTitle, body.CommitMessage, body.Method, expectedHeadSHA,
 		)
@@ -276,7 +284,7 @@ func (s *Handler) enqueueDeferredMerge(
 				err, string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo),
 			)
 		}
-		if err := s.recordProviderAutoMerge(ctx, repo.Repo, number, body); err != nil {
+		if err := s.recordProviderAutoMerge(ctx, repo.Repo, number, body, enabledBy); err != nil {
 			return deferMergePRBody{}, err
 		}
 		return deferMergePRBody{Status: "queued", PendingChecks: len(pendingKeys)}, nil
@@ -295,6 +303,34 @@ func (s *Handler) enqueueDeferredMerge(
 			return deferMergePRBody{}, httpapi.Internal("admit deferred merge: " + err.Error())
 		}
 	}
+	pendingKeysJSON, belowJSON, err := encodeDeferredMergeWaits(pendingKeys, below)
+	if err != nil {
+		if releaseDeferred != nil {
+			releaseDeferred()
+		}
+		return deferMergePRBody{}, httpapi.Internal("encode deferred merge checks failed")
+	}
+	queuedAt := s.now().UTC()
+	persisted := db.DeferredMerge{
+		RepoID:            repo.ID,
+		Number:            number,
+		ID:                rand.Text(),
+		CommitTitle:       body.CommitTitle,
+		CommitMessage:     body.CommitMessage,
+		Method:            body.Method,
+		ExpectedHeadSHA:   body.ExpectedHeadSHA,
+		DeleteWorkspaceID: body.DeleteWorkspaceID,
+		WorkspaceHostKey:  body.workspaceHostKey,
+		BypassRules:       body.BypassRules,
+		HeadSHA:           queuedTarget.HeadSHA,
+		BaseBranch:        queuedTarget.BaseBranch,
+		BaseSHA:           queuedTarget.BaseSHA,
+		TargetNoCI:        targetNoCI,
+		PendingKeysJSON:   pendingKeysJSON,
+		BelowJSON:         belowJSON,
+		QueuedAt:          queuedAt,
+		ExpiresAt:         queuedAt.Add(maxWait),
+	}
 	handle, marked := s.markDeferredMergeInFlight(key, db.RepoItemNumber{RepoID: repo.ID, Number: number}, releaseDeferred)
 	if !marked {
 		if releaseDeferred != nil {
@@ -306,11 +342,18 @@ func (s *Handler) enqueueDeferredMerge(
 			map[string]any{"reason": "already_pending"},
 		)
 	}
+	handle.id = persisted.ID
+	if err := s.db.SaveDeferredMerge(ctx, persisted); err != nil {
+		s.clearDeferredMergeInFlight(key, handle)
+		slog.Error("persist deferred merge failed", "repo_id", repo.ID, "number", number, "err", err)
+		return deferMergePRBody{}, httpapi.Internal("saving the deferred merge failed; retry")
+	}
 	// The worker carries this deferral's own deletion choice and acts on it
 	// when it merges, so it replaces a request kept by an earlier one. Drop
 	// it only once the worker is admitted, so a rejected deferral keeps it,
 	// and start the worker only once it is dropped.
 	if err := s.db.CancelMergeWorkspaceCleanup(ctx, repo.ID, number); err != nil {
+		s.deletePersistedDeferredMerge(context.WithoutCancel(ctx), handle)
 		s.clearDeferredMergeInFlight(key, handle)
 		slog.Error("drop earlier merge workspace cleanup failed", "repo_id", repo.ID, "number", number, "err", err)
 		return deferMergePRBody{}, httpapi.Internal("dropping the earlier workspace deletion failed; retry")
@@ -320,6 +363,7 @@ func (s *Handler) enqueueDeferredMerge(
 		s.runDeferredMerge(bgCtx, repo.Repo, number, body, pendingKeys, below, targetNoCI, queuedTarget, pollInterval, maxWait, handle)
 	})
 	if !started {
+		s.deletePersistedDeferredMerge(context.WithoutCancel(ctx), handle)
 		s.clearDeferredMergeInFlight(key, handle)
 		return deferMergePRBody{}, httpapi.ServiceUnavailable("server is shutting down")
 	}
@@ -378,10 +422,10 @@ func useProviderAutoMerge(autoMerge *providerAutoMerge, bypassRules bool) bool {
 // requested workspace deletion until sync records the provider's merge. It
 // runs even if the call that turned auto-merge on was cancelled.
 func (s *Handler) recordProviderAutoMerge(
-	ctx context.Context, repo db.Repo, number int, body mergePRInputBody,
+	ctx context.Context, repo db.Repo, number int, body mergePRInputBody, enabledBy string,
 ) error {
 	ctx = context.WithoutCancel(ctx)
-	if err := s.db.SetMergeRequestAutoMergeEnabled(ctx, repo.ID, number, true); err != nil {
+	if err := s.db.SetMergeRequestAutoMergeEnabled(ctx, repo.ID, number, true, enabledBy); err != nil {
 		slog.Warn("record provider auto-merge failed", "repo_id", repo.ID, "number", number, "err", err)
 	}
 	s.publish(Event{Type: "data_changed", Data: struct{}{}})
@@ -411,6 +455,15 @@ func (s *Handler) recordProviderAutoMerge(
 // pull request itself once its requirements pass.
 func providerAutoMergePending(mr *db.MergeRequest) bool {
 	return mr.AutoMergeEnabled && mr.State == db.MergeRequestStateOpen
+}
+
+// providerAutoMergeEnabledBy returns the login that enabled provider
+// auto-merge on an open pull request, or "" when inactive or unknown.
+func providerAutoMergeEnabledBy(mr *db.MergeRequest) string {
+	if !providerAutoMergePending(mr) {
+		return ""
+	}
+	return mr.AutoMergeEnabledBy
 }
 
 func (s *Handler) cancelDeferredMergePR(ctx context.Context, input *repoNumberInput) (*actionStatusOutput, error) {
@@ -462,7 +515,10 @@ func (s *Handler) cancelDeferredMergePR(ctx context.Context, input *repoNumberIn
 	}
 	s.supersedeDeferredMerge(deferredMergeKey(repo.Repo, input.Number))
 	ctx = context.WithoutCancel(ctx)
-	if err := s.db.SetMergeRequestAutoMergeEnabled(ctx, repo.ID, input.Number, false); err != nil {
+	if err := s.db.DeleteDeferredMergeByItem(ctx, repo.ID, input.Number); err != nil {
+		slog.Warn("delete persisted deferred merge on cancel failed", "repo_id", repo.ID, "number", input.Number, "err", err)
+	}
+	if err := s.db.SetMergeRequestAutoMergeEnabled(ctx, repo.ID, input.Number, false, ""); err != nil {
 		return nil, httpapi.Internal("merge cancelled, but recording its state failed")
 	}
 	// A kept workspace deletion is the user's durable choice and stays: the
@@ -524,7 +580,11 @@ func (s *Handler) runDeferredMerge(
 	for {
 		ci, missingCapturedOnly, err := s.refreshDeferredMergeCI(ctx, repo, number, pendingKeys, queuedTarget)
 		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
 			if errors.Is(err, errDeferredMergeTargetMerged) {
+				s.deletePersistedDeferredMerge(context.WithoutCancel(ctx), handle)
 				return
 			}
 			s.broadcastDeferredMergeFailure(repo, number, deferredMergeHeadSHA(body, queuedTarget.HeadSHA), err.Error(), handle)
@@ -539,6 +599,9 @@ func (s *Handler) runDeferredMerge(
 			// wait as one on the target does.
 			stackCI, stackMissingOnly, err := s.nativeStackMembersCI(ctx, repo, below)
 			if err != nil {
+				if ctx.Err() != nil {
+					return
+				}
 				s.broadcastDeferredMergeFailure(repo, number, deferredMergeHeadSHA(body, queuedTarget.HeadSHA), err.Error(), handle)
 				return
 			}
@@ -555,12 +618,20 @@ func (s *Handler) runDeferredMerge(
 		if ci == "passed" {
 			current, err := s.ensureDeferredMergeTargetUnchanged(ctx, repo, number, queuedTarget)
 			if err != nil {
-				if !errors.Is(err, errDeferredMergeTargetMerged) {
-					s.broadcastDeferredMergeFailure(repo, number, deferredMergeHeadSHA(body, queuedTarget.HeadSHA), err.Error(), handle)
+				if ctx.Err() != nil {
+					return
 				}
+				if errors.Is(err, errDeferredMergeTargetMerged) {
+					s.deletePersistedDeferredMerge(context.WithoutCancel(ctx), handle)
+					return
+				}
+				s.broadcastDeferredMergeFailure(repo, number, deferredMergeHeadSHA(body, queuedTarget.HeadSHA), err.Error(), handle)
 				return
 			}
 			rules, queue = s.deferredMergeRules(ctx, repo, current)
+			if ctx.Err() != nil {
+				return
+			}
 		}
 		failure := ""
 		switch deferredMergeNextStep(ci, rules, queue, body.BypassRules) {
@@ -946,6 +1017,9 @@ func (s *Handler) completeDeferredMerge(
 		return
 	}
 	if err != nil {
+		if ctx.Err() != nil {
+			return
+		}
 		s.broadcastDeferredMergeFailure(repo, number, deferredMergeHeadSHA(body, queuedTarget.HeadSHA), err.Error(), handle)
 		return
 	}
@@ -954,6 +1028,7 @@ func (s *Handler) completeDeferredMerge(
 		// expected and must not suppress its completion.
 		// The target branch's merge queue now owns the merge; it reports
 		// its own outcome through the pull request's queue state.
+		s.deletePersistedDeferredMerge(context.WithoutCancel(ctx), handle)
 		s.clearDeferredMergeInFlight(deferredMergeKey(repo, number), handle)
 		s.publish(Event{Type: "data_changed", Data: struct{}{}})
 		s.publish(Event{
@@ -984,6 +1059,7 @@ func (s *Handler) completeDeferredMerge(
 	// Clear pending before announcing completion: clients refresh detail the
 	// moment they see deferred_merge_completed, and that refresh must not
 	// read a stale deferred_merge_pending=true.
+	s.deletePersistedDeferredMerge(context.WithoutCancel(ctx), handle)
 	s.clearDeferredMergeInFlight(deferredMergeKey(repo, number), handle)
 	s.publish(Event{Type: "data_changed", Data: struct{}{}})
 	s.publish(Event{
@@ -1216,6 +1292,7 @@ func (s *Handler) broadcastDeferredMergeFailure(repo db.Repo, number int, headSH
 	}
 	// Clear pending before announcing the failure, for the same
 	// refresh-on-event ordering reason as the success path.
+	s.deletePersistedDeferredMerge(context.Background(), handle)
 	s.clearDeferredMergeInFlight(deferredMergeKey(repo, number), handle)
 	s.publishDeferredMergeFailure(repo, number, headSHA, message)
 }
@@ -1447,15 +1524,194 @@ func (s *Handler) clearDeferredMergeInFlight(key string, handle *deferredMergeHa
 // It reports whether a queued merge was stood down.
 func (s *Handler) supersedeDeferredMerge(key string) bool {
 	s.deferredMergeMu.Lock()
-	defer s.deferredMergeMu.Unlock()
 	handle, ok := s.deferredMergeInFlight[key]
 	if !ok {
+		s.deferredMergeMu.Unlock()
 		return false
 	}
 	handle.supersede()
 	delete(s.deferredMergeInFlight, key)
 	handle.finish()
+	s.deferredMergeMu.Unlock()
+	s.deletePersistedDeferredMerge(context.Background(), handle)
 	return true
+}
+
+func (s *Handler) deletePersistedDeferredMerge(ctx context.Context, handle *deferredMergeHandle) {
+	if s.db == nil || handle == nil || handle.id == "" {
+		return
+	}
+	if err := s.db.DeleteDeferredMerge(ctx, handle.item.RepoID, handle.item.Number, handle.id); err != nil {
+		slog.Warn("delete persisted deferred merge failed",
+			"repo_id", handle.item.RepoID, "number", handle.item.Number, "err", err)
+	}
+}
+
+func encodeDeferredMergeWaits(
+	pendingKeys []deferredMergeCheckKey, below []nativeStackWait,
+) (string, string, error) {
+	if pendingKeys == nil {
+		pendingKeys = []deferredMergeCheckKey{}
+	}
+	keysBytes, err := json.Marshal(pendingKeys)
+	if err != nil {
+		return "", "", err
+	}
+	persistedBelow := make([]persistedNativeStackWait, 0, len(below))
+	for _, wait := range below {
+		keys := wait.keys
+		if keys == nil {
+			keys = []deferredMergeCheckKey{}
+		}
+		persistedBelow = append(persistedBelow, persistedNativeStackWait{
+			Number: wait.number,
+			Keys:   keys,
+			NoCI:   wait.noCI,
+		})
+	}
+	belowBytes, err := json.Marshal(persistedBelow)
+	if err != nil {
+		return "", "", err
+	}
+	return string(keysBytes), string(belowBytes), nil
+}
+
+func decodeDeferredMergeWaits(
+	pendingKeysJSON, belowJSON string,
+) ([]deferredMergeCheckKey, []nativeStackWait, error) {
+	var pendingKeys []deferredMergeCheckKey
+	if strings.TrimSpace(pendingKeysJSON) != "" {
+		if err := json.Unmarshal([]byte(pendingKeysJSON), &pendingKeys); err != nil {
+			return nil, nil, fmt.Errorf("decode pending check keys: %w", err)
+		}
+	}
+	var persistedBelow []persistedNativeStackWait
+	if strings.TrimSpace(belowJSON) != "" {
+		if err := json.Unmarshal([]byte(belowJSON), &persistedBelow); err != nil {
+			return nil, nil, fmt.Errorf("decode stack waits: %w", err)
+		}
+	}
+	below := make([]nativeStackWait, 0, len(persistedBelow))
+	for _, wait := range persistedBelow {
+		below = append(below, nativeStackWait{
+			number: wait.Number,
+			keys:   wait.Keys,
+			noCI:   wait.NoCI,
+		})
+	}
+	return pendingKeys, below, nil
+}
+
+// RestoreDeferredMerges restarts persisted "merge after CI" workers that were
+// waiting when the server stopped. Terminal or expired rows are resolved and
+// removed; active rows resume immediately with their remaining wait budget.
+func (s *Handler) RestoreDeferredMerges(ctx context.Context) {
+	if s.db == nil || s.syncer == nil {
+		return
+	}
+	rows, err := s.db.ListDeferredMerges(ctx)
+	if err != nil {
+		slog.Error("list persisted deferred merges failed", "err", err)
+		return
+	}
+	for _, row := range rows {
+		if ctx.Err() != nil {
+			return
+		}
+		s.restoreDeferredMergeRow(ctx, row)
+	}
+}
+
+func (s *Handler) restoreDeferredMergeRow(ctx context.Context, row db.DeferredMerge) {
+	deleteRow := func() {
+		if err := s.db.DeleteDeferredMerge(context.WithoutCancel(ctx), row.RepoID, row.Number, row.ID); err != nil {
+			slog.Warn("delete restored deferred merge failed",
+				"repo_id", row.RepoID, "number", row.Number, "err", err)
+		}
+	}
+	repo, err := s.db.GetRepoByID(ctx, row.RepoID)
+	if err != nil {
+		slog.Warn("restore deferred merge: get repo failed", "repo_id", row.RepoID, "number", row.Number, "err", err)
+		return
+	}
+	if repo == nil || (s.filterRepos != nil && len(s.filterRepos([]db.Repo{*repo})) == 0) {
+		deleteRow()
+		return
+	}
+	mr, err := s.visibleMergeRequest(ctx, row.RepoID, row.Number)
+	if err != nil {
+		slog.Warn("restore deferred merge: get pull request failed", "repo_id", row.RepoID, "number", row.Number, "err", err)
+		return
+	}
+	if mr == nil || mr.State == db.MergeRequestStateMerged {
+		deleteRow()
+		return
+	}
+	body := mergePRInputBody{
+		CommitTitle:       row.CommitTitle,
+		CommitMessage:     row.CommitMessage,
+		Method:            row.Method,
+		ExpectedHeadSHA:   row.ExpectedHeadSHA,
+		DeleteWorkspaceID: row.DeleteWorkspaceID,
+		BypassRules:       row.BypassRules,
+		workspaceHostKey:  row.WorkspaceHostKey,
+	}
+	queuedTarget := deferredMergeTargetSnapshot{
+		HeadSHA:    row.HeadSHA,
+		BaseBranch: row.BaseBranch,
+		BaseSHA:    row.BaseSHA,
+	}
+	if mr.State != db.MergeRequestStateOpen {
+		deleteRow()
+		s.publishDeferredMergeFailure(*repo, row.Number, deferredMergeHeadSHA(body, queuedTarget.HeadSHA), errDeferredMergeTargetClosed.Error())
+		return
+	}
+	remaining := row.ExpiresAt.Sub(s.now().UTC())
+	if remaining <= 0 {
+		deleteRow()
+		s.publishDeferredMergeFailure(*repo, row.Number, deferredMergeHeadSHA(body, queuedTarget.HeadSHA), "timed out waiting for pending CI checks to finish; merge was not performed")
+		return
+	}
+	pendingKeys, below, err := decodeDeferredMergeWaits(row.PendingKeysJSON, row.BelowJSON)
+	if err != nil {
+		slog.Warn("restore deferred merge: decode persisted checks failed", "repo_id", row.RepoID, "number", row.Number, "err", err)
+		deleteRow()
+		return
+	}
+	key := deferredMergeKey(*repo, row.Number)
+	releaseLock := s.mergeLocks.Lock(key)
+	defer releaseLock()
+	var releaseDeferred func()
+	if s.providerWriteGate != nil {
+		releaseDeferred, err = s.providerWriteGate.BeginDeferredMerge(ctx)
+		if err != nil {
+			slog.Warn("restore deferred merge: write gate refused admission",
+				"repo_id", row.RepoID, "number", row.Number, "err", err)
+			return
+		}
+	}
+	handle, marked := s.markDeferredMergeInFlight(key, db.RepoItemNumber{RepoID: repo.ID, Number: row.Number}, releaseDeferred)
+	if !marked {
+		if releaseDeferred != nil {
+			releaseDeferred()
+		}
+		return
+	}
+	handle.id = row.ID
+	started := s.runBackground(func(bgCtx context.Context) {
+		defer s.clearDeferredMergeInFlight(key, handle)
+		s.runDeferredMerge(bgCtx, *repo, row.Number, body, pendingKeys, below, row.TargetNoCI, queuedTarget, s.deferredMergePollInterval, remaining, handle)
+	})
+	if !started {
+		s.clearDeferredMergeInFlight(key, handle)
+		return
+	}
+	slog.Info("restored deferred merge worker",
+		"provider", repoProviderKind(*repo),
+		"platform_host", repoProviderHost(*repo),
+		"repo_path", repo.RepoPath,
+		"number", row.Number,
+	)
 }
 
 // StopDeferredMergeForTerminalPull ends a queued deferred merge as soon as an

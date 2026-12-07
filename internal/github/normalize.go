@@ -76,6 +76,7 @@ func NormalizePR(repoID int64, ghPR *gh.PullRequest) (*db.MergeRequest, error) {
 		MergedAt:           platformMR.MergedAt,
 		ClosedAt:           platformMR.ClosedAt,
 		AutoMergeEnabled:   platformMR.AutoMergeEnabled,
+		AutoMergeEnabledBy: platformMR.AutoMergeEnabledBy,
 	}
 
 	if pullRequestWasMerged(ghPR) {

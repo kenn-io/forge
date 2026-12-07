@@ -98,4 +98,26 @@ describe("workspacePullStatusLines", () => {
     expect(status.hasIcons).toBe(false);
     expect(workspacePullStatusLines(status)).toEqual([{ label: "Review", value: "Review required", tone: "neutral" }]);
   });
+
+  it("distinguishes provider auto-merge with its enabler and blockers from Forge's CI-wait worker", () => {
+    const status = workspacePullStatus({
+      item_type: "pull_request",
+      mr_deferred_merge_pending: true,
+      mr_auto_merge_enabled: true,
+      mr_auto_merge_enabled_by: "alice",
+      mr_mergeable_state: "dirty",
+      mr_checks: [{ name: "build", status: "completed", conclusion: "failure" }],
+    })!;
+
+    expect(status.mergeAfterCILabel).toBe("Auto-merge enabled by @alice — blocked by merge conflicts and failed CI");
+    expect(workspacePullStatusLines(status)).toEqual([
+      {
+        label: "CI",
+        value: "1 failed",
+        tone: "danger",
+        notes: [{ text: "build", tone: "danger" }],
+      },
+      { label: "Merge", value: "Conflicts, Auto-merge (@alice)", tone: "warning" },
+    ]);
+  });
 });

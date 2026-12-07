@@ -20,6 +20,9 @@ query($owner: String!, $repo: String!, $number: Int!) {
       mergeStateStatus
       autoMergeRequest {
         enabledAt
+        enabledBy {
+          login
+        }
       }
     }
   }
@@ -31,6 +34,9 @@ mutation($pullRequestId: ID!, $mergeMethod: PullRequestMergeMethod, $commitHeadl
     pullRequest {
       autoMergeRequest {
         enabledAt
+        enabledBy {
+          login
+        }
       }
     }
   }
@@ -42,6 +48,9 @@ mutation($pullRequestId: ID!) {
     pullRequest {
       autoMergeRequest {
         enabledAt
+        enabledBy {
+          login
+        }
       }
     }
   }
@@ -53,12 +62,22 @@ type AutoMergeAPI interface {
 	EnablePullRequestAutoMerge(
 		ctx context.Context, owner, repo string, number int,
 		commitTitle, commitMessage, method, expectedHeadSHA string,
-	) error
+	) (string, error)
 	DisablePullRequestAutoMerge(ctx context.Context, owner, repo string, number int) error
 }
 
 type graphQLAutoMergeRequest struct {
 	EnabledAt string `json:"enabledAt"`
+	EnabledBy *struct {
+		Login string `json:"login"`
+	} `json:"enabledBy"`
+}
+
+func (r *graphQLAutoMergeRequest) enabledByLogin() string {
+	if r == nil || r.EnabledBy == nil {
+		return ""
+	}
+	return strings.TrimSpace(r.EnabledBy.Login)
 }
 
 type pullRequestAutoMergeStateResponse struct {
@@ -118,6 +137,7 @@ func (c *Client) PullRequestAutoMergeState(
 		RepositoryAllows: state.Data.Repository.AutoMergeAllowed,
 		MergeableNow:     mergeableNow(pr.MergeStateStatus),
 		Enabled:          pr.AutoMergeRequest != nil,
+		EnabledBy:        pr.AutoMergeRequest.enabledByLogin(),
 	}, nil
 }
 
@@ -140,13 +160,13 @@ func mergeableNow(mergeStateStatus string) bool {
 func (c *Client) EnablePullRequestAutoMerge(
 	ctx context.Context, owner, repo string, number int,
 	commitTitle, commitMessage, method, expectedHeadSHA string,
-) error {
+) (string, error) {
 	state, err := c.readPullRequestAutoMergeState(ctx, owner, repo, number)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if state.Data.Repository.PullRequest.AutoMergeRequest != nil {
-		return nil
+		return state.Data.Repository.PullRequest.AutoMergeRequest.enabledByLogin(), nil
 	}
 
 	variables := map[string]any{
@@ -179,11 +199,11 @@ func (c *Client) EnablePullRequestAutoMerge(
 		Query:     enablePullRequestAutoMergeMutation,
 		Variables: variables,
 	}, &result); err != nil {
-		return fmt.Errorf("enabling auto-merge on %s/%s#%d: %w", owner, repo, number, err)
+		return "", fmt.Errorf("enabling auto-merge on %s/%s#%d: %w", owner, repo, number, err)
 	}
 	enabled := result.Data.EnablePullRequestAutoMerge
 	if enabled != nil && enabled.PullRequest != nil && enabled.PullRequest.AutoMergeRequest != nil {
-		return nil
+		return enabled.PullRequest.AutoMergeRequest.enabledByLogin(), nil
 	}
 	if len(result.Errors) > 0 {
 		err := fmt.Errorf(
@@ -191,9 +211,9 @@ func (c *Client) EnablePullRequestAutoMerge(
 			owner, repo, number, joinGraphQLErrorMessages(result.Errors),
 		)
 		if !graphQLRefusal(result.Errors) {
-			return err
+			return "", err
 		}
-		return &platform.Error{
+		return "", &platform.Error{
 			Code:         platform.ErrCodeConflict,
 			Provider:     platform.KindGitHub,
 			PlatformHost: c.platformHost,
@@ -201,7 +221,7 @@ func (c *Client) EnablePullRequestAutoMerge(
 			Err:          err,
 		}
 	}
-	return fmt.Errorf("enabling auto-merge on %s/%s#%d: GitHub's answer shows no auto-merge request", owner, repo, number)
+	return "", fmt.Errorf("enabling auto-merge on %s/%s#%d: GitHub's answer shows no auto-merge request", owner, repo, number)
 }
 
 // graphQLRefusal reports that every error is one GitHub returns when it
@@ -312,10 +332,10 @@ func (p *Provider) EnableAutoMerge(
 	commitMessage string,
 	method string,
 	expectedHeadSHA string,
-) error {
+) (string, error) {
 	client, ok := p.client.(AutoMergeAPI)
 	if !ok {
-		return platform.UnsupportedCapability(platform.KindGitHub, p.host, "auto_merge_mutation")
+		return "", platform.UnsupportedCapability(platform.KindGitHub, p.host, "auto_merge_mutation")
 	}
 	return client.EnablePullRequestAutoMerge(
 		ctx, ref.Owner, ref.Name, number, commitTitle, commitMessage, method, expectedHeadSHA,

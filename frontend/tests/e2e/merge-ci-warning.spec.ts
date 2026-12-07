@@ -100,3 +100,29 @@ test("provider auto-merge shows Auto-merge enabled instead of Merging after CI o
   await button.click();
   await expect(button).toHaveText("Merge");
 });
+
+test("provider auto-merge names who enabled it and why GitHub is holding the PR", async ({ page }) => {
+  await mockApi(page);
+  const api = createMockApiHandler();
+  await page.route("**/api/v1/pulls/github/acme/widgets/42", async (route) => {
+    const response = api.handle({ method: "GET", url: new URL(route.request().url()), bodyText: "" });
+    const detail = (await response.json()) as PullDetail;
+    detail.deferred_merge_pending = true;
+    detail.auto_merge_enabled = true;
+    detail.auto_merge_enabled_by = "alice";
+    detail.merge_request.MergeableState = "dirty";
+    detail.merge_request.CIStatus = "failure";
+    detail.merge_request.CIChecksJSON = JSON.stringify([
+      { name: "build", status: "completed", conclusion: "failure", url: "", app: "GitHub Actions" },
+    ]);
+    await route.fulfill({ json: detail });
+  });
+
+  await page.goto("/pulls/github/acme/widgets/42");
+  const button = page.locator(".btn--merge").first();
+  await expect(button).toHaveText("Auto-merge enabled");
+  await expect(button).toHaveAttribute("title", "Cancel auto-merge (enabled by @alice)");
+  await expect(
+    page.getByText(/Auto-merge is enabled by @alice, but merge conflicts and failing CI checks block merging/),
+  ).toBeVisible();
+});

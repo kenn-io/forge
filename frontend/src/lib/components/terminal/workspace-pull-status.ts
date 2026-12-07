@@ -1,9 +1,13 @@
 import { bucketCIChecks, type CIBucketedChecks } from "../../utils/ci-buckets.js";
+import { autoMergeMergeLineLabel, deferredMergeIndicatorLabel } from "../../utils/auto-merge.js";
 import type { WorkspaceListItem } from "./workspace-list-schema.js";
 
 export interface WorkspacePullStatus {
   readonly reviewDecision: string;
   readonly mergeAfterCI: boolean;
+  readonly mergeAfterCILabel: string;
+  readonly autoMergeEnabled: boolean;
+  readonly autoMergeEnabledBy: string;
   readonly mergeQueued: boolean;
   readonly conflict: boolean;
   readonly commentCount: number;
@@ -16,7 +20,10 @@ type PullStatusFields = Pick<
   WorkspaceListItem,
   | "associated_pr_number"
   | "item_type"
+  | "mr_auto_merge_enabled"
+  | "mr_auto_merge_enabled_by"
   | "mr_checks"
+  | "mr_ci_status"
   | "mr_comment_count"
   | "mr_deferred_merge_pending"
   | "mr_merge_queued"
@@ -29,6 +36,8 @@ export function workspacePullStatus(workspace: PullStatusFields): WorkspacePullS
   if (workspace.item_type !== "pull_request" && workspace.associated_pr_number == null) return null;
   const reviewDecision = (workspace.mr_review_decision ?? "").trim().toUpperCase();
   const mergeAfterCI = workspace.mr_deferred_merge_pending === true;
+  const autoMergeEnabled = workspace.mr_auto_merge_enabled === true;
+  const autoMergeEnabledBy = (workspace.mr_auto_merge_enabled_by ?? "").trim();
   const mergeQueued = workspace.mr_merge_queued === true;
   const conflict = workspace.mr_mergeable_state === "dirty";
   const commentCount = workspace.mr_comment_count ?? 0;
@@ -41,9 +50,24 @@ export function workspacePullStatus(workspace: PullStatusFields): WorkspacePullS
       url: check.url ?? "",
     })),
   );
+  const ciStatus = (workspace.mr_ci_status ?? "").trim().toLowerCase();
+  const ciFailed =
+    checks.failed.length > 0 || ["failure", "failed", "error", "cancelled", "canceled", "timed_out"].includes(ciStatus);
+  const ciPending =
+    checks.pending.length > 0 || ["pending", "in_progress", "queued", "running", "waiting"].includes(ciStatus);
+  const mergeAfterCILabel = deferredMergeIndicatorLabel({
+    autoMergeEnabled,
+    autoMergeEnabledBy,
+    conflict,
+    ciFailed,
+    ciPending,
+  });
   return {
     reviewDecision,
     mergeAfterCI,
+    mergeAfterCILabel,
+    autoMergeEnabled,
+    autoMergeEnabledBy,
     mergeQueued,
     conflict,
     commentCount,
@@ -114,7 +138,9 @@ function mergeLine(status: WorkspacePullStatus): WorkspacePullStatusLine | null 
   const states: string[] = [];
   if (status.conflict) states.push("Conflicts");
   if (status.mergeQueued) states.push("In merge queue");
-  if (status.mergeAfterCI) states.push("After CI");
+  if (status.mergeAfterCI) {
+    states.push(autoMergeMergeLineLabel(status.autoMergeEnabled, status.autoMergeEnabledBy));
+  }
   if (states.length === 0) return null;
   return {
     label: "Merge",

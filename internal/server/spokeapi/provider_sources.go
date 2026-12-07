@@ -744,6 +744,8 @@ type workspaceProviderState struct {
 	MRAdditions            *int                `json:"mr_additions,omitempty"`
 	MRDeletions            *int                `json:"mr_deletions,omitempty"`
 	MRDeferredMergePending *bool               `json:"mr_deferred_merge_pending,omitempty"`
+	MRAutoMergeEnabled     *bool               `json:"mr_auto_merge_enabled,omitempty"`
+	MRAutoMergeEnabledBy   *string             `json:"mr_auto_merge_enabled_by,omitempty"`
 	MRMergeableState       *string             `json:"mr_mergeable_state,omitempty"`
 	MRCommentCount         *int                `json:"mr_comment_count,omitempty"`
 	MRChecks               []fleet.CheckDetail `json:"mr_checks,omitempty"`
@@ -809,6 +811,8 @@ func (s *HubProviderSource) WorkspaceProviderState(
 		workspace.MRReviewDecision = state.MRReviewDecision
 		workspace.MRAdditions, workspace.MRDeletions = state.MRAdditions, state.MRDeletions
 		workspace.MRDeferredMergePending = state.MRDeferredMergePending
+		workspace.MRAutoMergeEnabled = state.MRAutoMergeEnabled
+		workspace.MRAutoMergeEnabledBy = state.MRAutoMergeEnabledBy
 		workspace.MRMergeableState = state.MRMergeableState
 		workspace.MRCommentCount = state.MRCommentCount
 		workspace.MRChecks = state.MRChecks

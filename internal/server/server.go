@@ -1216,6 +1216,11 @@ func newServer(
 			s.syncevents.RestoreBranchDerivedStackProjections()
 		}
 	}
+	if syncer != nil && s.pullAPI != nil {
+		restoreCtx, cancelRestore := context.WithTimeout(s.workspaceLifecycleCtx, 30*time.Second)
+		s.pullAPI.RestoreDeferredMerges(restoreCtx)
+		cancelRestore()
+	}
 
 	// Watch the config file so an external edit (vim, dotfiles deploy,
 	// sd -i, etc.) is picked up without a restart. Watcher init failures

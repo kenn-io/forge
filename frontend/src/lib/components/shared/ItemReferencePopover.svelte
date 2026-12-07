@@ -41,6 +41,7 @@
     resolveAnchorItemReference,
   } from "../../utils/itemRefHandler.js";
   import { summarizeMarkdownBody } from "../../utils/markdown-excerpt.js";
+  import { deferredMergeIndicatorLabel } from "../../utils/auto-merge.js";
   import { localDateTimeLabel } from "../../utils/time.js";
   import { hasMergeQueuePosition, mergeQueueIndicatorLabel } from "../detail/merge-queue.js";
   import ItemStateChip from "./ItemStateChip.svelte";
@@ -740,6 +741,21 @@
               reviewDecision=""
               merging={pullMerging}
               mergeAfterCI={loadedPull.deferred_merge_pending === true}
+              mergeAfterCILabel={deferredMergeIndicatorLabel({
+                autoMergeEnabled: loadedPull.auto_merge_enabled === true,
+                autoMergeEnabledBy: loadedPull.auto_merge_enabled_by,
+                conflict: loadedPull.MergeableState === "dirty",
+                ciFailed:
+                  bucketedCI.failed.length > 0 ||
+                  ["failure", "failed", "error", "cancelled", "canceled", "timed_out"].includes(
+                    loadedPull.CIStatus.trim().toLowerCase(),
+                  ),
+                ciPending:
+                  bucketedCI.pending.length > 0 ||
+                  ["pending", "in_progress", "queued", "running", "waiting"].includes(
+                    loadedPull.CIStatus.trim().toLowerCase(),
+                  ),
+              })}
               mergeQueueLabel={loadedPull.State === "open" ? undefined : mergeQueueLabel}
               mergeQueueRemoved={!loadedPull.merge_queue}
               stack={loadedPull.stack}

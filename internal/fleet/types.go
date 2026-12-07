@@ -241,6 +241,8 @@ type RawWorkspace struct {
 	// MRDeferredMergePending reports a merge or enqueue that waits for CI,
 	// through provider auto-merge or this hub's deferred merge worker.
 	MRDeferredMergePending *bool         `json:"mrDeferredMergePending,omitempty"`
+	MRAutoMergeEnabled     *bool         `json:"mrAutoMergeEnabled,omitempty"`
+	MRAutoMergeEnabledBy   *string       `json:"mrAutoMergeEnabledBy,omitempty"`
 	MRMergeableState       *string       `json:"mrMergeableState,omitempty"`
 	MRCommentCount         *int          `json:"mrCommentCount,omitempty"`
 	MRChecks               []CheckDetail `json:"mrChecks,omitempty"`
@@ -537,6 +539,8 @@ type WorkspaceSummary struct {
 	MRMergeQueued       *bool                      `json:"mr_merge_queued,omitempty"`
 	// MRDeferredMergePending reports a merge or enqueue that waits for CI.
 	MRDeferredMergePending *bool                 `json:"mr_deferred_merge_pending,omitempty"`
+	MRAutoMergeEnabled     *bool                 `json:"mr_auto_merge_enabled,omitempty"`
+	MRAutoMergeEnabledBy   *string               `json:"mr_auto_merge_enabled_by,omitempty"`
 	MRMergeableState       *string               `json:"mr_mergeable_state,omitempty"`
 	MRCommentCount         *int                  `json:"mr_comment_count,omitempty"`
 	MRChecks               []CheckDetail         `json:"mr_checks,omitempty"`

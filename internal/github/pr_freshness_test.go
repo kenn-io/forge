@@ -38,6 +38,7 @@ type freshnessGraphQLServer struct {
 	commentEdit         string
 	mergeState          string
 	autoMergeEnabledAt  string
+	autoMergeEnabledBy  string
 	headSHA             string
 	baseSHA             string
 	ciState             string
@@ -192,7 +193,11 @@ func (s *freshnessGraphQLServer) handler(t *testing.T) http.Handler {
 			}
 			if strings.Contains(req.Query, "autoMergeRequest") {
 				if s.autoMergeEnabledAt != "" {
-					pr["autoMergeRequest"] = map[string]any{"enabledAt": s.autoMergeEnabledAt}
+					am := map[string]any{"enabledAt": s.autoMergeEnabledAt}
+					if strings.Contains(req.Query, "enabledBy") && s.autoMergeEnabledBy != "" {
+						am["enabledBy"] = map[string]any{"login": s.autoMergeEnabledBy}
+					}
+					pr["autoMergeRequest"] = am
 				} else {
 					pr["autoMergeRequest"] = nil
 				}
@@ -293,14 +298,24 @@ func TestWatchedPassSkipsPullRequestsWhoseProbeMatchesTheLastFullRead(t *testing
 	assert.Equal(int64(2), fullReads.Load())
 
 	// An external auto-merge toggle changes the fingerprint and forces a full read.
-	gql.set(func(s *freshnessGraphQLServer) { s.autoMergeEnabledAt = "2024-06-01T12:45:00Z" })
+	gql.set(func(s *freshnessGraphQLServer) {
+		s.autoMergeEnabledAt = "2024-06-01T12:45:00Z"
+		s.autoMergeEnabledBy = "alice"
+	})
 	now = now.Add(time.Minute)
 	syncer.syncWatchedMRs(ctx)
 	assert.Equal(int64(3), fullReads.Load(), "enabling auto-merge must change the freshness fingerprint")
-	gql.set(func(s *freshnessGraphQLServer) { s.autoMergeEnabledAt = "" })
+	gql.set(func(s *freshnessGraphQLServer) { s.autoMergeEnabledBy = "bob" })
 	now = now.Add(time.Minute)
 	syncer.syncWatchedMRs(ctx)
-	assert.Equal(int64(4), fullReads.Load(), "disabling auto-merge must change the freshness fingerprint")
+	assert.Equal(int64(4), fullReads.Load(), "changing who enabled auto-merge must change the freshness fingerprint")
+	gql.set(func(s *freshnessGraphQLServer) {
+		s.autoMergeEnabledAt = ""
+		s.autoMergeEnabledBy = ""
+	})
+	now = now.Add(time.Minute)
+	syncer.syncWatchedMRs(ctx)
+	assert.Equal(int64(5), fullReads.Load(), "disabling auto-merge must change the freshness fingerprint")
 
 	// Mergeability GitHub is still computing never vouches, even when the
 	// probe answers the same on consecutive passes.

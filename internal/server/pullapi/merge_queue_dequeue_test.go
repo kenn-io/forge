@@ -21,7 +21,7 @@ func queuedFixture(t *testing.T) *autoMergeFixture {
 	f.provider.mergeQueue = true
 	f.provider.dequeueCh = make(chan int, 1)
 	f.provider.setAutoMerge(true)
-	require.NoError(t, f.database.SetMergeRequestAutoMergeEnabled(t.Context(), f.repoID, 7, true))
+	require.NoError(t, f.database.SetMergeRequestAutoMergeEnabled(t.Context(), f.repoID, 7, true, "maintainer"))
 	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
 	_, err := f.database.UpsertMergeQueueState(t.Context(), f.repoID, db.MergeQueueState{
 		Number: 7, BaseBranch: "main", Enabled: true, Queued: true, Position: 2,

@@ -39,6 +39,9 @@ type GraphQLPR struct {
 	// AutoMergeRequest is set while GitHub auto-merge is enabled.
 	AutoMergeRequest *struct {
 		EnabledAt *time.Time
+		EnabledBy *struct {
+			Login string
+		}
 	}
 	Labels struct {
 		Nodes []GraphQLLabel
@@ -475,7 +478,11 @@ func AdaptPR(gql *GraphQLPR) *gh.PullRequest {
 		pr.ClosedAt = &t
 	}
 	if gql.AutoMergeRequest != nil {
-		pr.AutoMerge = &gh.PullRequestAutoMerge{}
+		am := &gh.PullRequestAutoMerge{}
+		if gql.AutoMergeRequest.EnabledBy != nil && strings.TrimSpace(gql.AutoMergeRequest.EnabledBy.Login) != "" {
+			am.EnabledBy = &gh.User{Login: new(strings.TrimSpace(gql.AutoMergeRequest.EnabledBy.Login))}
+		}
+		pr.AutoMerge = am
 	}
 	pr.Labels = AdaptLabels(gql.Labels.Nodes)
 	pr.Assignees = AdaptAssignees(gql.Assignees.Nodes)

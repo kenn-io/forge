@@ -28,6 +28,8 @@ export interface RawWorkspace {
   itemType: string;
   kata?: RawWorkspaceKata;
   mrAdditions?: number;
+  mrAutoMergeEnabled?: boolean;
+  mrAutoMergeEnabledBy?: string;
   mrCIStatus?: string;
   mrChecks?: CheckDetail[];
   mrCommentCount?: number;

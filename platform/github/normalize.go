@@ -51,6 +51,7 @@ func NormalizePullRequest(repo platform.RepoRef, ghPR *gh.PullRequest) (platform
 		CommentCount:       ghPR.GetComments(),
 		MergeableState:     ghPR.GetMergeableState(),
 		AutoMergeEnabled:   ghPR.AutoMerge != nil,
+		AutoMergeEnabledBy: loginOrEmpty(ghPR.AutoMerge.GetEnabledBy()),
 	}
 	if ghPR.GetMerged() {
 		mr.State = "merged"

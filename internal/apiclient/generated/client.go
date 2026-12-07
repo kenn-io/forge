@@ -72384,6 +72384,8 @@ type FederationWorkspaceProviderState struct {
 	ItemAuthor             *string       `json:"item_author,omitempty"`
 	ItemLastActivityAt     *string       `json:"item_last_activity_at,omitempty"`
 	MrAdditions            *int64        `json:"mr_additions,omitempty"`
+	MrAutoMergeEnabled     *bool         `json:"mr_auto_merge_enabled,omitempty"`
+	MrAutoMergeEnabledBy   *string       `json:"mr_auto_merge_enabled_by,omitempty"`
 	MrChecks               []CheckDetail `json:"mr_checks,omitempty"`
 	MrCiStatus             *string       `json:"mr_ci_status,omitempty"`
 	MrCommentCount         *int64        `json:"mr_comment_count,omitempty"`
@@ -73536,6 +73538,7 @@ type MergeRequestDetailResponse struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema               *string                                `json:"$schema,omitempty"`
 	AutoMergeEnabled     *bool                                  `json:"auto_merge_enabled,omitempty"`
+	AutoMergeEnabledBy   *string                                `json:"auto_merge_enabled_by,omitempty"`
 	Checks               []CICheck                              `json:"checks,omitempty"`
 	DeferredMergePending bool                                   `json:"deferred_merge_pending"`
 	DetailFetchedAt      *string                                `json:"detail_fetched_at,omitempty"`
@@ -73617,6 +73620,8 @@ type MergeRequestResponse struct {
 	URL                      string                           `json:"URL"`
 	UpdatedAt                time.Time                        `json:"UpdatedAt"`
 	Assignees                []string                         `json:"assignees,omitempty"`
+	AutoMergeEnabled         *bool                            `json:"auto_merge_enabled,omitempty"`
+	AutoMergeEnabledBy       *string                          `json:"auto_merge_enabled_by,omitempty"`
 	CiObservedAt             *time.Time                       `json:"ci_observed_at,omitempty"`
 	DeferredMergePending     *bool                            `json:"deferred_merge_pending,omitempty"`
 	DetailFetchedAt          *string                          `json:"detail_fetched_at,omitempty"`
@@ -74281,6 +74286,8 @@ type RawWorkspace struct {
 	ItemType               string             `json:"itemType"`
 	Kata                   *RawWorkspaceKata  `json:"kata,omitempty"`
 	MrAdditions            *int64             `json:"mrAdditions,omitempty"`
+	MrAutoMergeEnabled     *bool              `json:"mrAutoMergeEnabled,omitempty"`
+	MrAutoMergeEnabledBy   *string            `json:"mrAutoMergeEnabledBy,omitempty"`
 	MrCIStatus             *string            `json:"mrCIStatus,omitempty"`
 	MrChecks               []CheckDetail      `json:"mrChecks,omitempty"`
 	MrCommentCount         *int64             `json:"mrCommentCount,omitempty"`
@@ -76390,6 +76397,8 @@ type WorkspaceSummary struct {
 	ItemType               string                     `json:"item_type"`
 	Kata                   *WorkspaceKataSummary      `json:"kata,omitempty"`
 	MrAdditions            *int64                     `json:"mr_additions,omitempty"`
+	MrAutoMergeEnabled     *bool                      `json:"mr_auto_merge_enabled,omitempty"`
+	MrAutoMergeEnabledBy   *string                    `json:"mr_auto_merge_enabled_by,omitempty"`
 	MrChecks               []CheckDetail              `json:"mr_checks,omitempty"`
 	MrCiStatus             *string                    `json:"mr_ci_status,omitempty"`
 	MrCommentCount         *int64                     `json:"mr_comment_count,omitempty"`

@@ -1,4 +1,5 @@
 import type { ITheme } from "@xterm/xterm";
+import { getHostThemeName } from "@kenn-io/kit-ui";
 
 export type TerminalAppearanceMode = "dark" | "light" | "e-reader" | "e-reader-color";
 
@@ -55,8 +56,23 @@ export function terminalAppearance(mode: TerminalAppearanceMode): TerminalAppear
     case "e-reader-color":
       return { theme: E_READER_THEME, minimumContrastRatio: 7 };
     case "light":
-      return { theme: LIGHT_THEME, minimumContrastRatio: 4.5 };
     case "dark":
-      return { theme: DARK_THEME, minimumContrastRatio: 4.5 };
+      break;
   }
+  const theme = mode === "light" ? LIGHT_THEME : DARK_THEME;
+  if (!getHostThemeName()) return { theme, minimumContrastRatio: 4.5 };
+  const styles = getComputedStyle(document.documentElement);
+  const background = styles.getPropertyValue("--terminal-bg").trim();
+  const accent = styles.getPropertyValue("--accent-blue").trim();
+  return {
+    theme: {
+      ...theme,
+      background,
+      foreground: styles.getPropertyValue("--text-primary").trim(),
+      cursor: accent,
+      cursorAccent: background,
+      selectionBackground: `${accent}30`,
+    },
+    minimumContrastRatio: 4.5,
+  };
 }

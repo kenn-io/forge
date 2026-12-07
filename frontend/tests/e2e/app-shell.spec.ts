@@ -13,6 +13,42 @@ test.beforeEach(async ({ page }) => {
   await mockApi(page);
 });
 
+for (const [label, host, saved, expected, dark, background, lightBackground] of [
+  ["host theme", "manila", "quiet", "manila", true, "rgb(33, 30, 26)", null],
+  ["host quiet", "quiet", "quiet", "quiet", true, "rgb(21, 22, 24)", "rgb(247, 248, 250)"],
+  ["e-reader", "manila", "e-reader", "e-reader", false, "rgb(255, 255, 255)", null],
+  ["standalone", "", "quiet", "quiet", true, "rgb(12, 13, 16)", "rgb(232, 232, 228)"],
+] as const) {
+  test(`selects ${label} before the app loads`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.goto("/");
+    await expect(page.getByTitle("Toggle theme")).toBeVisible();
+    await page.addInitScript(
+      ({ host, saved }) => {
+        const key = Object.keys(localStorage).find((item) => item.endsWith("-theme-name"));
+        if (!key) throw new Error("Theme name was not saved");
+        localStorage.setItem(key, saved);
+        (globalThis as { __KIT_UI_HOST_THEME__?: string }).__KIT_UI_HOST_THEME__ = host;
+      },
+      { host, saved },
+    );
+    await page.route(/\/assets\/.*\.js(?:\?.*)?$/, (route) => route.abort());
+    await page.reload();
+    const root = page.locator("html");
+    await expect(root).toHaveAttribute("data-kit-theme", expected);
+    if (host) await expect(root).toHaveAttribute("data-host-theme", "");
+    if (dark) await expect(root).toHaveClass(/dark/);
+    else await expect(root).not.toHaveClass(/dark/);
+    await expect(root).toHaveCSS("background-color", background);
+    if (!host) await expect(root).not.toHaveAttribute("data-host-theme");
+    if (lightBackground) {
+      await page.emulateMedia({ colorScheme: "light" });
+      await page.reload();
+      await expect(root).toHaveCSS("background-color", lightBackground);
+    }
+  });
+}
+
 test("header theme toggle flips dark mode in the live shell", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light" });
   await page.goto("/");

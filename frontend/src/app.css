@@ -148,17 +148,24 @@
   --diff-stale-border: color-mix(in srgb, var(--accent-amber) 55%, var(--border-default));
 
   --text-on-accent: var(--bg-surface);
-  --terminal-bg: #f7f7f4; /* kit-ui-check-ignore: matches the light xterm theme */
+  --terminal-bg: var(--bg-surface);
   --bubble-ink: #0a0d14; /* kit-ui-check-ignore: dark ink for light accent bubble fills in both themes */
 }
 
 /* App-specific tokens — dark theme */
 :root.dark {
-  --terminal-bg: #08090c; /* kit-ui-check-ignore: matches the dark xterm theme */
   --budget-bar-bg: var(--border-muted);
   --diff-stale-text: var(--accent-amber);
   --sidebar-row-hover-bg: color-mix(in srgb, var(--bg-surface-hover) 82%, var(--text-muted) 18%);
   --bg-row-selected: color-mix(in srgb, var(--sidebar-row-hover-bg) 65%, var(--bg-surface));
+}
+
+:root[data-kit-theme="quiet"]:not([data-host-theme]) {
+  --terminal-bg: #f7f7f4; /* kit-ui-check-ignore: matches the light xterm theme */
+}
+
+:root.dark[data-kit-theme="quiet"]:not([data-host-theme]) {
+  --terminal-bg: #08090c; /* kit-ui-check-ignore: matches the dark xterm theme */
 }
 
 /* Quiet light palette: a glare-free warm off-white reading surface (never
@@ -169,7 +176,7 @@
    text also sits on its own color-mix tint (up to 16%), so each accent stays
    AA on that tint over every step. Keep kit's high-contrast palette
    authoritative when enabled. */
-:root[data-kit-theme="quiet"]:not(.dark):not(.high-contrast) {
+:root[data-kit-theme="quiet"]:not([data-host-theme]):not(.dark):not(.high-contrast) {
   --bg-primary: #e8e8e4; /* kit-ui-check-ignore: soft warm-neutral chrome canvas */
   --bg-surface: #f7f7f4; /* kit-ui-check-ignore: glare-free off-white reading surface */
   --bg-inset: #eeede9; /* kit-ui-check-ignore: one step below the surface */
@@ -197,7 +204,7 @@
 /* Dark palette: shared canvas and sidebar, crisp reading sheets, and clean
    elevation steps for wells and hovers. Muted text and 16%-tinted accents
    clear AA on every step. Keep kit's high-contrast palette authoritative when enabled. */
-:root.dark[data-kit-theme="quiet"]:not(.high-contrast) {
+:root.dark[data-kit-theme="quiet"]:not([data-host-theme]):not(.high-contrast) {
   --bg-primary: #0c0d10; /* kit-ui-check-ignore: dark canvas */
   --bg-surface: #0c0d10; /* kit-ui-check-ignore: dark lifted reading surface */
   --bg-inset: #14151a; /* kit-ui-check-ignore: one step above the surface */

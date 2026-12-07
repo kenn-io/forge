@@ -36,7 +36,10 @@
           var v = null;
         }
         var dark = v === "dark" || v === "light" ? v === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+        var hostTheme = globalThis.__KIT_UI_HOST_THEME__;
+        if (typeof hostTheme === "string" && hostTheme) document.documentElement.setAttribute("data-host-theme", "");
         if (reader) document.documentElement.dataset.kitTheme = reader;
+        else if (typeof hostTheme === "string" && hostTheme) document.documentElement.dataset.kitTheme = hostTheme;
         if (dark && !reader) document.documentElement.classList.add("dark");
         if (contrast) document.documentElement.classList.add("high-contrast");
       })();

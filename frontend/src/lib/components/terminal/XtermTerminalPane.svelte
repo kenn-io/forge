@@ -8,6 +8,7 @@
   import { showFlash } from "../../stores/flash.svelte.js";
   import { isColorEReader, isDark, isEReader } from "../../stores/theme.svelte.js";
   import { terminalAppearance } from "./terminal-appearance.js";
+  import { getHighContrast } from "@kenn-io/kit-ui";
   import { Terminal } from "@xterm/xterm";
   import type { ILinkHandler } from "@xterm/xterm";
   import { FitAddon } from "@xterm/addon-fit";
@@ -101,11 +102,11 @@
 
   let containerEl: HTMLElement;
   let terminal: Terminal | null = $state(null);
-  const appearance = $derived(
-    terminalAppearance(
-      isColorEReader() ? "e-reader-color" : isEReader() ? "e-reader" : isDark() ? "dark" : "light",
-    ),
-  );
+  const appearance = $derived.by(() => {
+    const mode = isColorEReader() ? "e-reader-color" : isEReader() ? "e-reader" : isDark() ? "dark" : "light";
+    getHighContrast();
+    return terminalAppearance(mode);
+  });
   let hoveredTerminalLink: string | null = $state(null);
   let fitAddon: FitAddon | null = null;
   let imageAddon: ImageAddon | null = null;
@@ -168,10 +169,11 @@
   }
 
   /** The live xterm appearance; contrast is not observable through WebGL output. */
-  export function appearanceOptions(): { background: string | undefined; minimumContrastRatio: number } | null {
+  export function appearanceOptions(): { background: string | undefined; foreground: string | undefined; minimumContrastRatio: number } | null {
     if (!terminal) return null;
     return {
       background: terminal.options.theme?.background,
+      foreground: terminal.options.theme?.foreground,
       minimumContrastRatio: terminal.options.minimumContrastRatio ?? 1,
     };
   }

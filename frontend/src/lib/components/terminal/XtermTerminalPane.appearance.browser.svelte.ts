@@ -6,6 +6,8 @@ import { createSettingsStore } from "../../stores/settings.svelte.js";
 import { cleanupTheme, initTheme, setAppearanceMode, type AppearanceMode } from "../../stores/theme.svelte.js";
 import { STORES_KEY } from "../../context.js";
 import XtermTerminalPaneTestHarness from "./XtermTerminalPaneTestHarness.svelte";
+import "../../../app.css";
+import { setHighContrast } from "@kenn-io/kit-ui";
 
 class IdleWebSocket extends EventTarget {
   static readonly CONNECTING = 0;
@@ -36,6 +38,8 @@ describe("XtermTerminalPane appearance", () => {
   });
 
   afterEach(async () => {
+    setHighContrast(false);
+    document.documentElement.removeAttribute("data-host-theme");
     target.remove();
     localStorage.removeItem("kenn-forge-theme");
     localStorage.removeItem("kenn-forge-theme-name");
@@ -107,6 +111,43 @@ describe("XtermTerminalPane appearance", () => {
       await vi.waitFor(async () => expect(await viewportBackground()).toBe("rgb(247, 247, 244)"));
       expect(component.appearanceOptions()?.minimumContrastRatio).toBe(4.5);
       expect(target.querySelector(".xterm")).toBe(xterm);
+    } finally {
+      unmount(component);
+    }
+  });
+
+  it.each([
+    ["manila", "rgb(248, 245, 237)", "rgb(42, 39, 34)"],
+    ["quiet", "rgb(255, 255, 255)", "rgb(28, 29, 32)"],
+  ])("follows the host %s palette when switching modes", async (name, light, dark) => {
+    vi.stubGlobal("__KIT_UI_HOST_THEME__", name);
+    document.documentElement.setAttribute("data-host-theme", "");
+    initTheme();
+    const component = mountPane();
+    try {
+      expect(await viewportBackground()).toBe(light);
+      switchTo("dark");
+      await vi.waitFor(async () => expect(await viewportBackground()).toBe(dark));
+      switchTo("light");
+      await vi.waitFor(async () => expect(await viewportBackground()).toBe(light));
+    } finally {
+      unmount(component);
+    }
+  });
+
+  it("updates mounted terminals when host contrast changes", async () => {
+    vi.stubGlobal("__KIT_UI_HOST_THEME__", "manila");
+    document.documentElement.setAttribute("data-host-theme", "");
+    initTheme();
+    const component = mountPane();
+    try {
+      await vi.waitFor(() => expect(component.appearanceOptions()?.foreground).toBe("#1c1a17"));
+      setHighContrast(true);
+      flushSync();
+      await vi.waitFor(() => expect(component.appearanceOptions()?.foreground).toBe("#000000"));
+      setHighContrast(false);
+      flushSync();
+      await vi.waitFor(() => expect(component.appearanceOptions()?.foreground).toBe("#1c1a17"));
     } finally {
       unmount(component);
     }

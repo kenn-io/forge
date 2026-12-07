@@ -32,6 +32,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  delete (globalThis as { __KIT_UI_HOST_THEME__?: string }).__KIT_UI_HOST_THEME__;
   document.documentElement.classList.remove("dark", "high-contrast");
   document.documentElement.style.cssText = "";
   document.documentElement.removeAttribute("data-kit-theme");
@@ -43,6 +44,39 @@ afterEach(() => {
     /* storage blocked */
   }
   cleanupTheme();
+});
+
+describe("inside a host page", () => {
+  function setHostTheme(): void {
+    (globalThis as { __KIT_UI_HOST_THEME__?: string }).__KIT_UI_HOST_THEME__ = "manila";
+  }
+
+  it("replaces a saved quiet theme with the host theme", () => {
+    initTheme();
+    cleanupTheme();
+    setHostTheme();
+    initTheme();
+    expect(document.documentElement.dataset["kitTheme"]).toBe("manila");
+  });
+
+  it("keeps the host theme when changing appearance", () => {
+    setHostTheme();
+    initTheme();
+    setAppearanceMode("dark");
+    expect(document.documentElement.dataset["kitTheme"]).toBe("manila");
+  });
+
+  it("returns from e-reader to the host theme", () => {
+    initTheme();
+    setAppearanceMode("e-reader");
+    cleanupTheme();
+    setHostTheme();
+    mockMatchMedia(true);
+    initTheme();
+    toggleTheme();
+    expect(document.documentElement.dataset["kitTheme"]).toBe("manila");
+    expect(isDark()).toBe(true);
+  });
 });
 
 describe("standalone mode (no config)", () => {

@@ -1732,6 +1732,16 @@ func upsertMergeRequestSnapshot(
 				return 0, 0, false, fmt.Errorf("drop workspace cleanup of closed mr: %w", err)
 			}
 		}
+		// Any terminal state ends a persisted deferred merge in the same write,
+		// so a close and reopen before restart cannot revive it.
+		if mr.State != MergeRequestStateOpen {
+			if _, err := executor.ExecContext(ctx,
+				`DELETE FROM forge_deferred_merges WHERE repo_id = ? AND number = ?`,
+				mr.RepoID, mr.Number,
+			); err != nil {
+				return 0, 0, false, fmt.Errorf("drop deferred merge of terminal mr: %w", err)
+			}
+		}
 	}
 	return id, revision, rowsAffected > 0, nil
 }

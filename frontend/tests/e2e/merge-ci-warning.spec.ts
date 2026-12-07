@@ -123,6 +123,6 @@ test("provider auto-merge names who enabled it and why GitHub is holding the PR"
   await expect(button).toHaveText("Auto-merge enabled");
   await expect(button).toHaveAttribute("title", "Cancel auto-merge (enabled by @alice)");
   await expect(
-    page.getByText(/Auto-merge is enabled by @alice, but merge conflicts and failing CI checks block merging/),
+    page.getByText(/Auto-merge is enabled by @alice, but merge conflicts block merging; CI checks are also failing/),
   ).toBeVisible();
 });

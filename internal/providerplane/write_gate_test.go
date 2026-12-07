@@ -75,3 +75,38 @@ func TestAbortPreparationRecoversUnreadableDurableState(t *testing.T) {
 	require.NoError(err)
 	release()
 }
+
+func TestResumeDeferredMergeHoldsQuiescingDrainUntilReleased(t *testing.T) {
+	assert := assert.New(t)
+	require := require.New(t)
+	path := filepath.Join(t.TempDir(), "resume-gate.db")
+	database := dbtest.OpenAt(t, path)
+	gate := NewProviderWriteGate(database, true)
+
+	_, err := gate.BeginQuiesce(t.Context(), db.SpokePreparationBinding{
+		EnrollmentID: "enrollment-1", HubNodeID: "hub-1",
+		LocalNodeID: "spoke-1", ProtocolVersion: 3,
+	})
+	require.NoError(err)
+	require.NoError(database.Close())
+
+	// Simulate restart during quiescing: new deferred merges are rejected,
+	// while resumed work is counted and blocks freezing until it finishes.
+	database = dbtest.OpenPreparedAt(t, path)
+	restarted := NewProviderWriteGate(database, true)
+	_, err = restarted.BeginDeferredMerge(t.Context())
+	require.ErrorIs(err, ErrSpokePreparationInProgress)
+
+	release, err := restarted.ResumeDeferredMerge(t.Context())
+	require.NoError(err)
+	status, err := restarted.Status(t.Context())
+	require.NoError(err)
+	assert.Equal(1, status.ActiveDeferredMerges)
+	assert.Nil(status.DrainAckGeneration, "quiescing must not freeze while resumed deferred merges are active")
+
+	release()
+	status, err = restarted.Status(t.Context())
+	require.NoError(err)
+	assert.Equal(0, status.ActiveDeferredMerges)
+	assert.NotNil(status.DrainAckGeneration)
+}

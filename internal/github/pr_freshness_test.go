@@ -324,10 +324,10 @@ func TestWatchedPassSkipsPullRequestsWhoseProbeMatchesTheLastFullRead(t *testing
 	gql.mu.Unlock()
 	now = now.Add(time.Minute)
 	syncer.syncWatchedMRs(ctx)
-	assert.Equal(int64(5), fullReads.Load())
+	assert.Equal(int64(6), fullReads.Load())
 	now = now.Add(time.Minute)
 	syncer.syncWatchedMRs(ctx)
-	assert.Equal(int64(6), fullReads.Load(), "an unchanged UNKNOWN probe still reads in full")
+	assert.Equal(int64(7), fullReads.Load(), "an unchanged UNKNOWN probe still reads in full")
 
 	// A matching probe cannot stand in for a full read forever.
 	gql.mu.Lock()
@@ -335,10 +335,10 @@ func TestWatchedPassSkipsPullRequestsWhoseProbeMatchesTheLastFullRead(t *testing
 	gql.mu.Unlock()
 	now = now.Add(time.Minute)
 	syncer.syncWatchedMRs(ctx) // records a new baseline
-	assert.Equal(int64(7), fullReads.Load())
+	assert.Equal(int64(8), fullReads.Load())
 	now = now.Add(prFreshnessFullReadInterval)
 	syncer.syncWatchedMRs(ctx)
-	assert.Equal(int64(8), fullReads.Load())
+	assert.Equal(int64(9), fullReads.Load())
 }
 
 func TestFreshnessProbeKeepsManualScopeDuringWait(t *testing.T) {

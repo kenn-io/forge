@@ -109,7 +109,7 @@ describe("workspacePullStatusLines", () => {
       mr_checks: [{ name: "build", status: "completed", conclusion: "failure" }],
     })!;
 
-    expect(status.mergeAfterCILabel).toBe("Auto-merge enabled by @alice — blocked by merge conflicts and failed CI");
+    expect(status.mergeAfterCILabel).toBe("Auto-merge enabled by @alice — blocked by merge conflicts; CI failing");
     expect(workspacePullStatusLines(status)).toEqual([
       {
         label: "CI",

@@ -96,9 +96,6 @@ func TestAutoMergeEnabledByPersistence(t *testing.T) {
 	assert.True(got.AutoMergeEnabled)
 	assert.Equal("alice", got.AutoMergeEnabledBy)
 
-	snapBefore, err := d.DetailChangeSnapshot(ctx, repoID, 7)
-	require.NoError(err)
-
 	// A later sync with auto-merge still on and blank enabledBy keeps the known user.
 	mr.UpdatedAt = mr.UpdatedAt.Add(time.Minute)
 	mr.AutoMergeEnabledBy = ""
@@ -107,6 +104,10 @@ func TestAutoMergeEnabledByPersistence(t *testing.T) {
 	got, err = d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
 	require.NoError(err)
 	assert.Equal("alice", got.AutoMergeEnabledBy)
+
+	// Capture the snapshot immediately before changing only auto_merge_enabled_by.
+	snapBefore, err := d.DetailChangeSnapshot(ctx, repoID, 7)
+	require.NoError(err)
 
 	// Changing enabledBy updates the row and DetailChangeSnapshot.
 	require.NoError(d.SetMergeRequestAutoMergeEnabled(ctx, repoID, 7, true, "bob"))

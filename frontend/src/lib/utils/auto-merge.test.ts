@@ -13,7 +13,7 @@ describe("deferredMergeIndicatorLabel", () => {
     );
   });
 
-  it("names who enabled provider auto-merge and why it is held", () => {
+  it("names who enabled provider auto-merge and reports confirmed blockers and CI state", () => {
     expect(
       deferredMergeIndicatorLabel({
         autoMergeEnabled: true,
@@ -21,7 +21,7 @@ describe("deferredMergeIndicatorLabel", () => {
         conflict: true,
         ciFailed: true,
       }),
-    ).toBe("Auto-merge enabled by @alice — blocked by merge conflicts and failed CI");
+    ).toBe("Auto-merge enabled by @alice — blocked by merge conflicts; CI failing");
 
     expect(
       deferredMergeIndicatorLabel({
@@ -37,7 +37,7 @@ describe("deferredMergeIndicatorLabel", () => {
         autoMergeEnabledBy: "alice",
         ciFailed: true,
       }),
-    ).toBe("Auto-merge enabled by @alice — blocked by failed CI");
+    ).toBe("Auto-merge enabled by @alice — CI failing");
 
     expect(
       deferredMergeIndicatorLabel({
@@ -47,11 +47,7 @@ describe("deferredMergeIndicatorLabel", () => {
       }),
     ).toBe("Auto-merge enabled by @bob — waiting for CI");
 
-    expect(
-      deferredMergeIndicatorLabel({
-        autoMergeEnabled: true,
-      }),
-    ).toBe("Auto-merge enabled");
+    expect(deferredMergeIndicatorLabel({ autoMergeEnabled: true })).toBe("Auto-merge enabled");
   });
 });
 
@@ -79,7 +75,7 @@ describe("autoMergeDetailNotice", () => {
     reviewBlocked: false,
   };
 
-  it("explains conflicts and failed CI with who enabled auto-merge", () => {
+  it("reports confirmed conflicts and failing CI without claiming optional CI blocks merging", () => {
     expect(
       autoMergeDetailNotice({
         ...base,
@@ -89,7 +85,7 @@ describe("autoMergeDetailNotice", () => {
         ciConfirmedPassed: false,
       }),
     ).toEqual({
-      message: "Auto-merge is enabled by @alice, but merge conflicts and failing CI checks block merging.",
+      message: "Auto-merge is enabled by @alice, but merge conflicts block merging; CI checks are also failing.",
       linkKind: "provider",
     });
 
@@ -110,10 +106,25 @@ describe("autoMergeDetailNotice", () => {
         autoMergeEnabledBy: "alice",
         ciState: "failed",
         ciConfirmedPassed: false,
+        reviewBlocked: true,
       }),
     ).toEqual({
-      message: "Auto-merge is enabled by @alice, but failing CI checks block merging.",
+      message: "Auto-merge is enabled by @alice on GitHub; CI checks are failing.",
       linkKind: "provider",
+    });
+
+    expect(
+      autoMergeDetailNotice({
+        ...base,
+        autoMergeEnabledBy: "alice",
+        ciState: "failed",
+        ciConfirmedPassed: false,
+        blockedByRules: true,
+      }),
+    ).toEqual({
+      message:
+        "Auto-merge is enabled by @alice, but branch protection or repository rules block merging; CI checks are also failing.",
+      linkKind: "github_rules",
     });
   });
 

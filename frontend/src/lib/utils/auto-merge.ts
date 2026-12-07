@@ -16,14 +16,12 @@ export function deferredMergeIndicatorLabel(input: DeferredMergeIndicatorInput):
   }
   const by = (input.autoMergeEnabledBy ?? "").trim();
   const base = by ? `Auto-merge enabled by @${by}` : "Auto-merge enabled";
-  const blockers: string[] = [];
-  if (input.conflict) blockers.push("merge conflicts");
-  if (input.ciFailed) blockers.push("failed CI");
-  if (blockers.length > 0) {
-    return `${base} — blocked by ${blockers.join(" and ")}`;
-  }
-  if (input.ciPending) {
-    return `${base} — waiting for CI`;
+  const notes: string[] = [];
+  if (input.conflict) notes.push("blocked by merge conflicts");
+  if (input.ciFailed) notes.push("CI failing");
+  else if (input.ciPending) notes.push("waiting for CI");
+  if (notes.length > 0) {
+    return `${base} — ${notes.join("; ")}`;
   }
   return base;
 }
@@ -65,28 +63,30 @@ export interface AutoMergeDetailNotice {
 
 /**
  * Status notice explaining who enabled provider auto-merge and why the provider
- * has not merged the pull request yet (conflicts, failing CI, rules, or other
- * requirements).
+ * has not merged the pull request yet. Confirmed blockers (merge conflicts and
+ * blocking rules) are stated as blocking; failing CI is reported as a fact
+ * without claiming optional checks block merging.
  */
 export function autoMergeDetailNotice(input: AutoMergeDetailNoticeInput): AutoMergeDetailNotice | null {
   const by = (input.autoMergeEnabledBy ?? "").trim();
   const subject = by ? `Auto-merge is enabled by @${by}` : "Auto-merge is enabled";
 
-  if (input.hasConflicts && input.ciState === "failed") {
-    return {
-      message: `${subject}, but merge conflicts and failing CI checks block merging.`,
-      linkKind: "provider",
-    };
-  }
   if (input.hasConflicts) {
+    const suffix = input.ciState === "failed" ? "; CI checks are also failing." : ".";
     return {
-      message: `${subject}, but merge conflicts block merging.`,
+      message: `${subject}, but merge conflicts block merging${suffix}`,
       linkKind: "provider",
     };
   }
   if (input.ciState === "failed") {
+    if (input.blockedByRules && !input.branchBehind && !input.reviewBlocked) {
+      return {
+        message: `${subject}, but branch protection or repository rules block merging; CI checks are also failing.`,
+        linkKind: input.providerKind === "github" ? "github_rules" : "provider",
+      };
+    }
     return {
-      message: `${subject}, but failing CI checks block merging.`,
+      message: `${subject} on ${input.providerName}; CI checks are failing.`,
       linkKind: "provider",
     };
   }

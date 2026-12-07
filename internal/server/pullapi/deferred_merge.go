@@ -331,7 +331,9 @@ func (s *Handler) enqueueDeferredMerge(
 		QueuedAt:          queuedAt,
 		ExpiresAt:         queuedAt.Add(maxWait),
 	}
-	handle, marked := s.markDeferredMergeInFlight(key, db.RepoItemNumber{RepoID: repo.ID, Number: number}, releaseDeferred)
+	handle, marked := s.markDeferredMergeInFlightWithID(
+		key, db.RepoItemNumber{RepoID: repo.ID, Number: number}, persisted.ID, releaseDeferred,
+	)
 	if !marked {
 		if releaseDeferred != nil {
 			releaseDeferred()
@@ -342,11 +344,23 @@ func (s *Handler) enqueueDeferredMerge(
 			map[string]any{"reason": "already_pending"},
 		)
 	}
-	handle.id = persisted.ID
 	if err := s.db.SaveDeferredMerge(ctx, persisted); err != nil {
 		s.clearDeferredMergeInFlight(key, handle)
 		slog.Error("persist deferred merge failed", "repo_id", repo.ID, "number", number, "err", err)
 		return deferMergePRBody{}, httpapi.Internal("saving the deferred merge failed; retry")
+	}
+	// If a concurrent close or merge superseded this handle or made the pull
+	// request terminal while SaveDeferredMerge ran, drop the persisted row so
+	// a later reopen and restart cannot resurrect it.
+	currentMR, currentErr := s.visibleMergeRequest(ctx, repo.ID, number)
+	if handle.isSuperseded() || (currentErr == nil && (currentMR == nil || currentMR.State != db.MergeRequestStateOpen)) {
+		s.deletePersistedDeferredMerge(context.WithoutCancel(ctx), handle)
+		s.clearDeferredMergeInFlight(key, handle)
+		return deferMergePRBody{}, httpapi.Conflict(
+			httpapi.CodeConflict,
+			"pull request is not open",
+			map[string]any{"reason": "not_open"},
+		)
 	}
 	// The worker carries this deferral's own deletion choice and acts on it
 	// when it merges, so it replaces a request kept by an earlier one. Drop
@@ -1465,6 +1479,15 @@ func (s *Handler) markDeferredMergeInFlight(
 	item db.RepoItemNumber,
 	releases ...func(),
 ) (*deferredMergeHandle, bool) {
+	return s.markDeferredMergeInFlightWithID(key, item, "", releases...)
+}
+
+func (s *Handler) markDeferredMergeInFlightWithID(
+	key string,
+	item db.RepoItemNumber,
+	id string,
+	releases ...func(),
+) (*deferredMergeHandle, bool) {
 	s.deferredMergeMu.Lock()
 	defer s.deferredMergeMu.Unlock()
 	if s.deferredMergeInFlight == nil {
@@ -1475,6 +1498,7 @@ func (s *Handler) markDeferredMergeInFlight(
 	}
 	handle := newDeferredMergeHandle()
 	handle.item = item
+	handle.id = id
 	if len(releases) > 0 {
 		handle.release = releases[0]
 	}
@@ -1683,21 +1707,22 @@ func (s *Handler) restoreDeferredMergeRow(ctx context.Context, row db.DeferredMe
 	defer releaseLock()
 	var releaseDeferred func()
 	if s.providerWriteGate != nil {
-		releaseDeferred, err = s.providerWriteGate.BeginDeferredMerge(ctx)
+		releaseDeferred, err = s.providerWriteGate.ResumeDeferredMerge(ctx)
 		if err != nil {
 			slog.Warn("restore deferred merge: write gate refused admission",
 				"repo_id", row.RepoID, "number", row.Number, "err", err)
 			return
 		}
 	}
-	handle, marked := s.markDeferredMergeInFlight(key, db.RepoItemNumber{RepoID: repo.ID, Number: row.Number}, releaseDeferred)
+	handle, marked := s.markDeferredMergeInFlightWithID(
+		key, db.RepoItemNumber{RepoID: repo.ID, Number: row.Number}, row.ID, releaseDeferred,
+	)
 	if !marked {
 		if releaseDeferred != nil {
 			releaseDeferred()
 		}
 		return
 	}
-	handle.id = row.ID
 	started := s.runBackground(func(bgCtx context.Context) {
 		defer s.clearDeferredMergeInFlight(key, handle)
 		s.runDeferredMerge(bgCtx, *repo, row.Number, body, pendingKeys, below, row.TargetNoCI, queuedTarget, s.deferredMergePollInterval, remaining, handle)

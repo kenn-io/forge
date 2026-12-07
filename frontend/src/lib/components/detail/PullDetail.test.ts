@@ -3749,7 +3749,7 @@ describe("PullDetail approvals", () => {
       expect(button.disabled).toBe(false);
       expect(button.title).toBe("Cancel auto-merge (enabled by @alice)");
       const notice = await screen.findByText(
-        /Auto-merge is enabled by @alice, but merge conflicts and failing CI checks block merging/,
+        /Auto-merge is enabled by @alice, but merge conflicts block merging; CI checks are also failing/,
       );
       const link = within(notice).getByRole<HTMLAnchorElement>("link", { name: "View on GitHub" });
       expect(link.href).toBe("https://github.com/acme/widgets/pull/1");

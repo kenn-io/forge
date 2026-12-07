@@ -95,6 +95,31 @@ func (g *ProviderWriteGate) BeginDeferredMerge(ctx context.Context) (func(), err
 	if g.phase != db.SpokePreparationOpen {
 		return nil, ErrSpokePreparationInProgress
 	}
+	return g.trackDeferredMerge(), nil
+}
+
+// ResumeDeferredMerge re-registers an already-persisted deferred merge on
+// daemon startup. Unlike BeginDeferredMerge, it also succeeds during quiescing
+// so spoke preparation waits for previously admitted work before freezing.
+func (g *ProviderWriteGate) ResumeDeferredMerge(ctx context.Context) (func(), error) {
+	if g == nil {
+		return nil, errors.New("provider write gate is unavailable")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.loadErr != nil {
+		return nil, fmt.Errorf("load durable spoke preparation state: %w", g.loadErr)
+	}
+	if g.phase != db.SpokePreparationOpen && g.phase != db.SpokePreparationQuiescing {
+		return nil, ErrSpokePreparationInProgress
+	}
+	return g.trackDeferredMerge(), nil
+}
+
+func (g *ProviderWriteGate) trackDeferredMerge() func() {
 	g.deferredMerges++
 	var once sync.Once
 	return func() {
@@ -103,7 +128,7 @@ func (g *ProviderWriteGate) BeginDeferredMerge(ctx context.Context) (func(), err
 			g.deferredMerges--
 			g.mu.Unlock()
 		})
-	}, nil
+	}
 }
 
 func (g *ProviderWriteGate) BeginQuiesce(

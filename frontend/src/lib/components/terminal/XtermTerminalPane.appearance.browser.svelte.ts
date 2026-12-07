@@ -6,6 +6,7 @@ import { createSettingsStore } from "../../stores/settings.svelte.js";
 import { cleanupTheme, initTheme, setAppearanceMode, type AppearanceMode } from "../../stores/theme.svelte.js";
 import { STORES_KEY } from "../../context.js";
 import XtermTerminalPaneTestHarness from "./XtermTerminalPaneTestHarness.svelte";
+import "../../../app.css";
 
 class IdleWebSocket extends EventTarget {
   static readonly CONNECTING = 0;
@@ -107,6 +108,23 @@ describe("XtermTerminalPane appearance", () => {
       await vi.waitFor(async () => expect(await viewportBackground()).toBe("rgb(247, 247, 244)"));
       expect(component.appearanceOptions()?.minimumContrastRatio).toBe(4.5);
       expect(target.querySelector(".xterm")).toBe(xterm);
+    } finally {
+      unmount(component);
+    }
+  });
+
+  it("follows the host palette when switching modes", async () => {
+    vi.stubGlobal("__KIT_UI_HOST_THEME__", "manila");
+    initTheme();
+    const component = mountPane();
+    try {
+      expect(await viewportBackground()).toBe("rgb(248, 245, 237)");
+      switchTo("dark");
+      await vi.waitFor(async () => expect(await viewportBackground()).toBe("rgb(42, 39, 34)"));
+      switchTo("e-reader");
+      await vi.waitFor(async () => expect(await viewportBackground()).toBe("rgb(255, 255, 255)"));
+      switchTo("light");
+      await vi.waitFor(async () => expect(await viewportBackground()).toBe("rgb(248, 245, 237)"));
     } finally {
       unmount(component);
     }

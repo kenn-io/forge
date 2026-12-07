@@ -148,17 +148,24 @@
   --diff-stale-border: color-mix(in srgb, var(--accent-amber) 55%, var(--border-default));
 
   --text-on-accent: var(--bg-surface);
-  --terminal-bg: #f7f7f4; /* kit-ui-check-ignore: matches the light xterm theme */
+  --terminal-bg: var(--bg-surface);
   --bubble-ink: #0a0d14; /* kit-ui-check-ignore: dark ink for light accent bubble fills in both themes */
 }
 
 /* App-specific tokens — dark theme */
 :root.dark {
-  --terminal-bg: #08090c; /* kit-ui-check-ignore: matches the dark xterm theme */
   --budget-bar-bg: var(--border-muted);
   --diff-stale-text: var(--accent-amber);
   --sidebar-row-hover-bg: color-mix(in srgb, var(--bg-surface-hover) 82%, var(--text-muted) 18%);
   --bg-row-selected: color-mix(in srgb, var(--sidebar-row-hover-bg) 65%, var(--bg-surface));
+}
+
+:root[data-kit-theme="quiet"] {
+  --terminal-bg: #f7f7f4; /* kit-ui-check-ignore: matches the light xterm theme */
+}
+
+:root.dark[data-kit-theme="quiet"] {
+  --terminal-bg: #08090c; /* kit-ui-check-ignore: matches the dark xterm theme */
 }
 
 /* Quiet light palette: a glare-free warm off-white reading surface (never

@@ -13,6 +13,34 @@ test.beforeEach(async ({ page }) => {
   await mockApi(page);
 });
 
+for (const scenario of [
+  { label: "host theme", host: "manila", saved: "quiet", expected: "manila", dark: true },
+  { label: "e-reader", host: "manila", saved: "e-reader", expected: "e-reader", dark: false },
+  { label: "color e-reader", host: "manila", saved: "e-reader-color", expected: "e-reader-color", dark: false },
+  { label: "standalone", host: "", saved: "quiet", expected: "quiet", dark: true },
+] as const) {
+  test(`selects ${scenario.label} before the app loads`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.goto("/");
+    await expect(page.getByTitle("Toggle theme")).toBeVisible();
+    await page.evaluate((saved) => {
+      const key = Object.keys(localStorage).find((item) => item.endsWith("-theme-name"));
+      if (!key) throw new Error("Theme name was not saved");
+      localStorage.setItem(key, saved);
+    }, scenario.saved);
+    await page.addInitScript((host) => {
+      (globalThis as { __KIT_UI_HOST_THEME__?: string }).__KIT_UI_HOST_THEME__ = host;
+    }, scenario.host);
+    await page.route(/\/assets\/.*\.js(?:\?.*)?$/, (route) => route.abort());
+    await page.reload();
+    const root = page.locator("html");
+    await expect(root).toHaveAttribute("data-kit-theme", scenario.expected);
+    if (scenario.dark) await expect(root).toHaveClass(/dark/);
+    else await expect(root).not.toHaveClass(/dark/);
+    if (scenario.label === "host theme") await expect(root).toHaveCSS("background-color", "rgb(33, 30, 26)");
+  });
+}
+
 test("header theme toggle flips dark mode in the live shell", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light" });
   await page.goto("/");

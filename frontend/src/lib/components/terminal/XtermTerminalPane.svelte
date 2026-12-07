@@ -8,6 +8,7 @@
   import { showFlash } from "../../stores/flash.svelte.js";
   import { isColorEReader, isDark, isEReader } from "../../stores/theme.svelte.js";
   import { terminalAppearance } from "./terminal-appearance.js";
+  import { getHostThemeName } from "@kenn-io/kit-ui";
   import { Terminal } from "@xterm/xterm";
   import type { ILinkHandler } from "@xterm/xterm";
   import { FitAddon } from "@xterm/addon-fit";
@@ -101,11 +102,16 @@
 
   let containerEl: HTMLElement;
   let terminal: Terminal | null = $state(null);
-  const appearance = $derived(
-    terminalAppearance(
-      isColorEReader() ? "e-reader-color" : isEReader() ? "e-reader" : isDark() ? "dark" : "light",
-    ),
-  );
+  const appearance = $derived.by(() => {
+    const mode = isColorEReader() ? "e-reader-color" : isEReader() ? "e-reader" : isDark() ? "dark" : "light";
+    const result = terminalAppearance(mode);
+    if (getHostThemeName() && document.documentElement.dataset.kitTheme !== "quiet" && !isEReader()) {
+      const styles = getComputedStyle(document.documentElement);
+      const background = styles.getPropertyValue("--terminal-bg").trim();
+      result.theme = { ...result.theme, background, foreground: styles.getPropertyValue("--text-primary").trim(), cursor: styles.getPropertyValue("--accent-blue").trim(), cursorAccent: background };
+    }
+    return result;
+  });
   let hoveredTerminalLink: string | null = $state(null);
   let fitAddon: FitAddon | null = null;
   let imageAddon: ImageAddon | null = null;

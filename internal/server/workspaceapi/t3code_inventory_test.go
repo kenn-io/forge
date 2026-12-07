@@ -503,12 +503,16 @@ func TestMappedT3CodeThreadShowsTheRequestItWaitsOn(t *testing.T) {
 
 	t.Run("until T3 Code no longer shows it", func(t *testing.T) {
 		f, key := newFixture(t)
+		// The agent asks again once mapped, and the person answers while
+		// Forge is stopped, so no hook says so.
+		f.hookEvent(t, "PermissionRequest", t3CodeHeaders())
 		f.setThread(f.worktree, nil)
 		f.pass(t)
 		assert.Empty(t, state(t, f, key))
 	})
 	t.Run("until T3 Code snoozes the thread", func(t *testing.T) {
 		f, key := newFixture(t)
+		f.hookEvent(t, "PermissionRequest", t3CodeHeaders())
 		// A question asked before the snooze leaves the thread snoozed.
 		f.setThread(f.worktree, map[string]any{
 			"snoozedUntil": "2026-02-01T00:00:00Z", "snoozedAt": "2026-01-15T11:45:00Z",
@@ -547,7 +551,9 @@ func TestMappedT3CodeThreadShowsTheRequestItWaitsOn(t *testing.T) {
 		// Hooks Forge sees may be older than the request, and Claude's idle
 		// notice says the agent waits, not what for.
 		f.hookEvent(t, "PreToolUse", t3CodeHeaders())
+		assert.Equal(t, agentactivity.StateApproval, state(t, f, key))
 		f.hookEventWith(t, "Notification", map[string]string{"notification_type": "idle_prompt"}, t3CodeHeaders())
+		assert.Equal(t, agentactivity.StateApproval, state(t, f, key))
 		f.pass(t)
 		assert.Equal(t, agentactivity.StateApproval, state(t, f, key))
 		// Once T3 Code no longer shows the request, the hooks report the agent.

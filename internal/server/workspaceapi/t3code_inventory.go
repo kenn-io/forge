@@ -100,33 +100,41 @@ func (s *Handler) t3CodeThreadSessions(ctx context.Context) ([]db.WorkspaceRunti
 	return held, nil
 }
 
-// reportT3CodeThreadRequest shows the request a held thread's agent waits on,
-// as T3 Code's snapshot reports it, on the thread's T3 Code session. The
-// agent's hooks report it too, but Forge sees only hooks sent after it maps
-// the thread, and an agent waiting on a person sends none. T3 Code knows
-// whether the request is still open, so the report stays until the snapshot
-// no longer shows the request or the thread, such as after it is archived.
+// reportT3CodeThreadRequest makes a held thread's T3 Code session show the
+// request T3 Code's snapshot says the thread waits on, and no other. Hooks
+// report a request as soon as the agent makes it, but Forge sees only hooks
+// sent after it maps the thread, and none say a request was answered while
+// Forge was stopped or snoozed in T3 Code. A waiting state the snapshot does
+// not show is stale, whichever report holds it; other activity stays.
 func (s *Handler) reportT3CodeThreadRequest(
 	ctx context.Context, session *db.WorkspaceRuntimeSession, thread *t3code.ThreadShell, now time.Time,
 ) error {
 	if s.agentActivity == nil {
 		return nil
 	}
-	agent := string(localruntime.LaunchTargetT3Code)
-	if thread == nil || !thread.Mappable(now) || thread.WaitsFor() == "" {
-		return s.agentActivity.Remove(agent, session.T3CodeThreadID, session.SessionKey)
-	}
-	state := agentactivity.State(thread.WaitsFor())
 	ws, err := s.db.GetWorkspace(ctx, session.WorkspaceID)
 	if err != nil || ws == nil {
 		return err
 	}
+	agent := string(localruntime.LaunchTargetT3Code)
+	var state agentactivity.State
+	if thread != nil && thread.Mappable(now) {
+		state = agentactivity.State(thread.WaitsFor())
+	}
+	var errs []error
+	reported := false
 	for _, report := range s.agentActivity.LiveReportsForWorkspace(ws.WorktreePath, []string{session.SessionKey}) {
-		if report.Agent == agent && report.SessionID == thread.ID && report.State == state {
-			return nil
+		switch {
+		case report.State == state:
+			reported = reported || report.Agent == agent
+		case report.Agent == agent || report.State == agentactivity.StateApproval || report.State == agentactivity.StateInput:
+			errs = append(errs, s.agentActivity.Remove(report.Agent, report.SessionID, session.SessionKey))
 		}
 	}
-	return s.agentActivity.Record(agent, thread.ID, session.SessionKey, ws.WorktreePath, state)
+	if state != "" && !reported {
+		errs = append(errs, s.agentActivity.Record(agent, session.T3CodeThreadID, session.SessionKey, ws.WorktreePath, state))
+	}
+	return errors.Join(errs...)
 }
 
 // t3CodeServerGone reports whether err means T3 Code is not running or not

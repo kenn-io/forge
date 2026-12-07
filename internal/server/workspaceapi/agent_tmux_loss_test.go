@@ -1024,11 +1024,18 @@ func TestRuntimeExitKeepsRexAgentAfterItsServerRestarted(t *testing.T) {
 			handler := New(Deps{DB: database, Workspaces: workspaces, AgentActivity: agentactivity.NewStore(t.TempDir())})
 
 			exitCode := -1
-			handler.HandleRuntimeSessionExit(localruntime.SessionInfo{
+			info := localruntime.SessionInfo{
 				Key: "rex-agent", WorkspaceID: "workspace", TargetKey: "custom-worker",
 				Kind: localruntime.LaunchTargetAgent, RexBlockID: "block:a", RexInstanceID: "instance-a",
 				RexRestarted: restarted, CreatedAt: rows[0].CreatedAt, ExitCode: &exitCode,
-			})
+			}
+			if restarted {
+				// The exit handler would also start the live recovery, which
+				// the live Rex tests cover against a real server.
+				require.True(handler.keepAgentAfterServerLoss(info))
+			} else {
+				handler.HandleRuntimeSessionExit(info)
+			}
 
 			handler.runtimeRecoveryMu.Lock()
 			pending := handler.runtimeRecoveryPending["rex-agent"]

@@ -9371,4 +9371,70 @@ describe("WorkspaceTerminalView", () => {
     await waitFor(() => expect(screen.queryByRole("tab", { name: /Helper/ })).toBeNull());
     expect(screen.getByRole("tab", { name: /Reviewer/ })).toBeTruthy();
   });
+
+  it("forces a fresh runtime read on workspace status while a pre-recovery poll is still in flight", async () => {
+    const eventSources = installEventSourceRecorder();
+    const intervalCallbacks: Array<{ callback: () => void; delay: number | undefined }> = [];
+    capturePollingIntervals(intervalCallbacks);
+    localStorage.setItem("kenn-forge-workspace-active-tab:ws-1", "session:ws-1:helper");
+    localStorage.setItem(
+      "kenn-forge-workspace-terminal-layout:ws-1",
+      persistedTwoSessionWorkflowLayout("ws-1:reviewer", "ws-1:helper"),
+    );
+
+    const preRecoveryPoll = deferred<ReturnType<typeof runtimeWithTwoWorkflowSessions>>();
+    const resumedHelper = {
+      ...runningSession,
+      created_at: "2026-04-29T00:05:00Z",
+    } satisfies RuntimeSession;
+    mocks.getWorkspaceRuntime
+      .mockResolvedValueOnce(runtimeWithTwoWorkflowSessions())
+      .mockReturnValueOnce(preRecoveryPoll.promise)
+      .mockResolvedValueOnce({
+        ...runtimeWithTwoWorkflowSessions(),
+        sessions: [reviewerSession, resumedHelper],
+      });
+
+    render(WorkspaceTerminalView, {
+      props: {
+        workspaceId: "ws-1",
+      },
+    });
+
+    await screen.findByRole("tab", { name: /Helper/ });
+    await waitFor(() =>
+      expect(runtimeSockets().filter((socket) => socket.url.includes("/runtime/sessions/ws-1:helper/"))).toHaveLength(
+        1,
+      ),
+    );
+    const helperSocket = runtimeSockets().find((socket) => socket.url.includes("/runtime/sessions/ws-1:helper/"))!;
+    helperSocket.onopen();
+    helperSocket.onclose(new CloseEvent("close"));
+
+    // Start an ordinary poll that overlaps recovery and stays unfinished.
+    const runtimePoll = intervalCallbacks.find((interval) => interval.delay === 3000);
+    expect(runtimePoll).toBeTruthy();
+    runtimePoll!.callback();
+    await waitFor(() => expect(mocks.getWorkspaceRuntime).toHaveBeenCalledTimes(2));
+
+    // workspace_status arrives before the in-flight poll finishes and must not
+    // reuse the stale request or wait for the next polling interval.
+    await waitFor(() => expect(latestWorkspaceEventListeners(eventSources).workspace_status).toBeTypeOf("function"));
+    latestWorkspaceEventListeners(eventSources).workspace_status?.(
+      new MessageEvent("workspace_status", { data: JSON.stringify({ id: "ws-1" }) }),
+    );
+
+    await waitFor(() => expect(mocks.getWorkspaceRuntime).toHaveBeenCalledTimes(3));
+    await waitFor(() =>
+      expect(runtimeSockets().filter((socket) => socket.url.includes("/runtime/sessions/ws-1:helper/"))).toHaveLength(
+        2,
+      ),
+    );
+
+    // Late resolution of the superseded pre-recovery poll must not revert the resumed pane.
+    preRecoveryPoll.resolve(runtimeWithTwoWorkflowSessions());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(runtimeSockets().filter((socket) => socket.url.includes("/runtime/sessions/ws-1:helper/"))).toHaveLength(2);
+    expect(screen.getByRole("tab", { name: /Helper/ }).getAttribute("aria-selected")).toBe("true");
+  });
 });

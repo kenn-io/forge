@@ -4623,7 +4623,7 @@
                     !isWorkspaceIdDeleted(id) &&
                     pendingWorkspaceLaunch(id, hostKey)?.phase !== "queued"
                   ) {
-                    requestRuntime();
+                    requestRuntime({ force: true });
                   }
                 }).pipe(Effect.andThen(fetchWorkspaceProgram(id, hostKey)), Effect.asVoid);
               case "Associated":

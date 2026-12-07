@@ -115,13 +115,10 @@ func (s *Handler) reportT3CodeThreadRequest(
 		return nil
 	}
 	agent := string(localruntime.LaunchTargetT3Code)
-	var state agentactivity.State
-	if thread != nil && thread.Mappable(now) {
-		state = agentactivity.State(thread.WaitsFor())
-	}
-	if state == "" {
+	if thread == nil || !thread.Mappable(now) || thread.WaitsFor() == "" {
 		return s.agentActivity.Remove(agent, session.T3CodeThreadID, session.SessionKey)
 	}
+	state := agentactivity.State(thread.WaitsFor())
 	ws, err := s.db.GetWorkspace(ctx, session.WorkspaceID)
 	if err != nil || ws == nil {
 		return err

@@ -265,12 +265,13 @@ export function worklistItemsInState(items: readonly WorklistItem[], filter: Wor
   return items.filter((item) => worklistItemClosed(item) === closed);
 }
 
-/** A rail filter: the PR list's Involves me, its opposite, or a pull request attribute. */
-export type WorklistItemFilter = "involves_me" | "not_involves_me" | PullAttributeFilter;
+/** A rail filter: the PR list's Involves me or Unassigned, their opposites, or a pull request attribute. */
+export type WorklistItemFilter = "involves_me" | "not_involves_me" | "unassigned" | "assigned" | PullAttributeFilter;
 
 /** The rail's mutually exclusive filter sections, combined as in the PR list. */
 export const WORKLIST_FILTER_SECTIONS: readonly (readonly WorklistItemFilter[])[] = [
   ["involves_me", "not_involves_me"],
+  ["unassigned", "assigned"],
   ["draft", "ready"],
   ["approved", "not_approved"],
   ["passed_ci", "failed_ci"],
@@ -288,7 +289,11 @@ export function worklistItemMatchesFilters(item: WorklistItem, filters: readonly
   return matchesFilterSections(WORKLIST_FILTER_SECTIONS, filters, (filter) => {
     if (filter === "involves_me") return item.involves_viewer;
     if (filter === "not_involves_me") return !item.involves_viewer;
-    const hasWorkspace = (item.pull ?? item.issue)?.workspace !== undefined;
+    const row = item.pull ?? item.issue;
+    // As in the PR and issue lists, an item whose assignees never synced counts as assigned.
+    if (filter === "unassigned") return row?.assignees?.length === 0;
+    if (filter === "assigned") return row !== null && row.assignees?.length !== 0;
+    const hasWorkspace = row?.workspace !== undefined;
     if (filter === "has_workspace") return hasWorkspace;
     if (filter === "no_workspace") return !hasWorkspace;
     if (item.pull === null) return false;

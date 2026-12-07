@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -45,8 +46,11 @@ const (
 // a plain-text body, as from a proxy in front of a daemon that is down or
 // refuses the request.
 type lateHandler struct {
-	server atomic.Pointer[server.Server]
-	fault  atomic.Pointer[httpFault]
+	server        atomic.Pointer[server.Server]
+	fault         atomic.Pointer[httpFault]
+	tunnelsMu     sync.Mutex
+	activeTunnels map[string]int
+	tunnelsNotify chan struct{}
 }
 
 type httpFault struct {
@@ -58,6 +62,50 @@ func (h *lateHandler) failRequests(suffix string, status int) {
 	h.fault.Store(&httpFault{suffix: suffix, status: status})
 }
 
+func (h *lateHandler) tunnelStarted(nodeID string) {
+	h.tunnelsMu.Lock()
+	defer h.tunnelsMu.Unlock()
+	if h.activeTunnels == nil {
+		h.activeTunnels = make(map[string]int)
+	}
+	h.activeTunnels[nodeID]++
+}
+
+func (h *lateHandler) tunnelStopped(nodeID string) {
+	h.tunnelsMu.Lock()
+	h.activeTunnels[nodeID]--
+	if h.activeTunnels[nodeID] <= 0 {
+		delete(h.activeTunnels, nodeID)
+	}
+	if h.tunnelsNotify != nil {
+		close(h.tunnelsNotify)
+		h.tunnelsNotify = nil
+	}
+	h.tunnelsMu.Unlock()
+}
+
+func (h *lateHandler) waitNoActiveTunnel(t *testing.T, nodeID string) {
+	t.Helper()
+	for {
+		h.tunnelsMu.Lock()
+		if h.activeTunnels[nodeID] == 0 {
+			h.tunnelsMu.Unlock()
+			return
+		}
+		notify := h.tunnelsNotify
+		if notify == nil {
+			notify = make(chan struct{})
+			h.tunnelsNotify = notify
+		}
+		h.tunnelsMu.Unlock()
+		select {
+		case <-notify:
+		case <-t.Context().Done():
+			require.FailNow(t, "timed out waiting for hub tunnel to close", "node_id=%s", nodeID)
+		}
+	}
+}
+
 func (h *lateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if fault := h.fault.Load(); fault != nil && strings.HasSuffix(r.URL.Path, fault.suffix) {
 		http.Error(w, "request refused", fault.status)
@@ -67,6 +115,12 @@ func (h *lateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if srv == nil {
 		http.Error(w, "daemon not started", http.StatusServiceUnavailable)
 		return
+	}
+	if strings.HasSuffix(r.URL.Path, "/federation/tunnel") {
+		if nodeID := r.Header.Get(federationauth.NodeIDHeader); nodeID != "" {
+			h.tunnelStarted(nodeID)
+			defer h.tunnelStopped(nodeID)
+		}
 	}
 	srv.ServeHTTP(w, r)
 }
@@ -91,6 +145,7 @@ type declaredSpokeNode struct {
 	credentials *federationauth.Store
 	enrollments *federation.Store
 	handler     *lateHandler
+	server      *server.Server
 }
 
 func writeDeclaredSecret(t *testing.T, path, secret string) {
@@ -194,10 +249,26 @@ func newDeclaredSpokeNode(
 	}
 }
 
+// shutdown stops this spoke's running daemon and waits for the hub to finish
+// tearing down its tunnel session, matching a real restart where one daemon
+// exits before its replacement starts.
+func (s *declaredSpokeNode) shutdown(t *testing.T, hub *declaredHub) {
+	t.Helper()
+	if s.server == nil {
+		return
+	}
+	srv := s.server
+	s.server = nil
+	s.handler.server.CompareAndSwap(srv, nil)
+	require.NoError(t, srv.Shutdown(t.Context()))
+	hub.handler.waitNoActiveTunnel(t, s.nodeID)
+}
+
 // boot runs kenn-forge serve's federation startup and, when the spoke
 // activates, serves its daemon on the spoke listener.
 func (s *declaredSpokeNode) boot(t *testing.T, hub *declaredHub) (federationSpokeStartup, error) {
 	t.Helper()
+	s.shutdown(t, hub)
 	startup, err := startFederationSpoke(t.Context(), declaredSpokeStartup{
 		database: s.database, cfg: s.cfg, configPath: s.configPath, nodeID: s.nodeID,
 		enrollments: s.enrollments, credentials: s.credentials, httpClient: s.client,
@@ -214,14 +285,18 @@ func (s *declaredSpokeNode) boot(t *testing.T, hub *declaredHub) (federationSpok
 // serve starts the spoke daemon on the spoke listener.
 func (s *declaredSpokeNode) serve(t *testing.T, hub *declaredHub) {
 	t.Helper()
-	s.handler.server.Store(servertest.NewWithConfig(t, s.database, nil, nil, nil, s.cfg, s.configPath, server.ServerOptions{
+	if previous := s.handler.server.Swap(nil); previous != nil {
+		require.NoError(t, previous.Shutdown(t.Context()))
+	}
+	s.server = servertest.NewWithConfig(t, s.database, nil, nil, nil, s.cfg, s.configPath, server.ServerOptions{
 		DaemonAccess:          authapi.DaemonAccessOptions{Token: "spoke-local", RequireAPIAuth: true},
 		FederationCredentials: s.credentials, FederationEnrollments: s.enrollments,
 		FederationSpokeID: s.nodeID, FederationSpokeActive: true,
 		FederationHTTPClient: hub.client,
 		WorktreeDir:          t.TempDir(), DisableWorkspaceBackgroundMonitors: true,
 		HostCheckAllowLoopbackAnyPort: true,
-	}))
+	})
+	s.handler.server.Store(s.server)
 }
 
 func outboundToken(t *testing.T, credentials *federationauth.Store, peerNodeID string) string {
@@ -231,21 +306,36 @@ func outboundToken(t *testing.T, credentials *federationauth.Store, peerNodeID s
 	return credential.Token
 }
 
+// fetchIdentityStatus calls a peer's federation identity route with a bearer.
+func fetchIdentityStatus(
+	ctx context.Context, client *http.Client, baseURL, localNodeID, token string,
+) (int, error) {
+	request, err := http.NewRequestWithContext(
+		ctx, http.MethodGet, baseURL+"/api/v1/federation/identity", http.NoBody,
+	)
+	if err != nil {
+		return 0, err
+	}
+	request.Header.Set("Authorization", "Bearer "+token)
+	request.Header.Set(federationauth.NodeIDHeader, localNodeID)
+	response, err := client.Do(request)
+	if err != nil {
+		return 0, err
+	}
+	if err := response.Body.Close(); err != nil {
+		return 0, err
+	}
+	return response.StatusCode, nil
+}
+
 // identityStatus calls a peer's federation identity route with a bearer.
 func identityStatus(
 	t *testing.T, client *http.Client, baseURL, localNodeID, token string,
 ) int {
 	t.Helper()
-	request, err := http.NewRequestWithContext(
-		t.Context(), http.MethodGet, baseURL+"/api/v1/federation/identity", http.NoBody,
-	)
+	status, err := fetchIdentityStatus(t.Context(), client, baseURL, localNodeID, token)
 	require.NoError(t, err)
-	request.Header.Set("Authorization", "Bearer "+token)
-	request.Header.Set(federationauth.NodeIDHeader, localNodeID)
-	response, err := client.Do(request)
-	require.NoError(t, err)
-	require.NoError(t, response.Body.Close())
-	return response.StatusCode
+	return status
 }
 
 func undeclareAllSpokes(t *testing.T, hub *declaredHub) {
@@ -305,8 +395,8 @@ func TestDeclaredSpokeJoinsHubAndLosesAccessWhenUndeclared(t *testing.T) {
 	spokeToHub := outboundToken(t, spoke.credentials, declaredHubID)
 	undeclareAllSpokes(t, hub)
 	require.Eventually(func() bool {
-		return identityStatus(t, hub.client, hub.url, declaredSpokeID, spokeToHub) ==
-			http.StatusUnauthorized
+		status, err := fetchIdentityStatus(t.Context(), hub.client, hub.url, declaredSpokeID, spokeToHub)
+		return err == nil && status == http.StatusUnauthorized
 	}, 10*time.Second, 50*time.Millisecond)
 	local, ok := spoke.enrollments.Local()
 	require.True(ok)
@@ -587,7 +677,7 @@ func removeOfflineDeclaredSpoke(t *testing.T) (*declaredHub, *declaredSpokeNode,
 	require.NoError(err)
 	require.Equal(federationStartupActive, startup.State, startup.Reason)
 
-	require.NoError(spokeHandler.server.Swap(nil).Shutdown(t.Context()))
+	spoke.shutdown(t, hub)
 	undeclareAllSpokes(t, hub)
 	require.Eventually(func() bool {
 		return len(liveEnrollmentsAt(hub.enrollments, spoke.url)) == 0
@@ -1143,7 +1233,7 @@ func TestOfflineSpokeUsesItsNewSecretInTheStartThatLearnsOfItsRemoval(t *testing
 	startup, err := spoke.boot(t, hub)
 	require.NoError(err)
 	require.Equal(federationStartupActive, startup.State, startup.Reason)
-	require.NoError(spokeHandler.server.Swap(nil).Shutdown(t.Context()))
+	spoke.shutdown(t, hub)
 
 	// The hub removes the spoke while it is offline, as the hub leaves it when
 	// it cannot tell the spoke, then declares it again with a new secret.

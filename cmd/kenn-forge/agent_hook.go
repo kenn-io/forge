@@ -263,12 +263,17 @@ func installAgentHooks(action, configPath, rawAgent, binary string, dryRun bool,
 		return err
 	}
 	if action == "uninstall" {
+		target, targetErr := resolveAgentHookTarget(configPath, binary)
 		for _, agent := range agents {
+			opts := agenthook.InstallOptions{Marker: agentHookMarker}
+			if targetErr == nil {
+				opts = target.options(agent)
+			}
 			operation := agenthook.Uninstall
 			if dryRun {
 				operation = agenthook.PlanUninstall
 			}
-			result, err := operation(agent, "", agentHookMarker)
+			result, err := operation(agent, opts)
 			if err != nil {
 				return err
 			}

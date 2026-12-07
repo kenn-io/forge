@@ -173,6 +173,7 @@ func DBMergeRequest(repoID int64, mr platform.MergeRequest) *db.MergeRequest {
 		CIStatus:                mr.CIStatus,
 		MergeableState:          mr.MergeableState,
 		AutoMergeEnabled:        mr.AutoMergeEnabled,
+		AutoMergeEnabledBy:      mr.AutoMergeEnabledBy,
 		CreatedAt:               mr.CreatedAt,
 		UpdatedAt:               mr.UpdatedAt,
 		LastActivityAt:          mr.LastActivityAt,

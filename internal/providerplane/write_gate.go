@@ -95,6 +95,33 @@ func (g *ProviderWriteGate) BeginDeferredMerge(ctx context.Context) (func(), err
 	if g.phase != db.SpokePreparationOpen {
 		return nil, ErrSpokePreparationInProgress
 	}
+	release := g.trackDeferredMerge()
+	return release, nil
+}
+
+// ResumeDeferredMerge re-registers an already-persisted deferred merge on
+// daemon startup. Unlike BeginDeferredMerge, it also succeeds during quiescing
+// so spoke preparation waits for previously admitted work before freezing.
+func (g *ProviderWriteGate) ResumeDeferredMerge(ctx context.Context) (func(), error) {
+	if g == nil {
+		return nil, errors.New("provider write gate is unavailable")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.loadErr != nil {
+		return nil, fmt.Errorf("load durable spoke preparation state: %w", g.loadErr)
+	}
+	if g.phase != db.SpokePreparationOpen && g.phase != db.SpokePreparationQuiescing {
+		return nil, ErrSpokePreparationInProgress
+	}
+	release := g.trackDeferredMerge()
+	return release, nil
+}
+
+func (g *ProviderWriteGate) trackDeferredMerge() func() {
 	g.deferredMerges++
 	var once sync.Once
 	return func() {
@@ -103,7 +130,7 @@ func (g *ProviderWriteGate) BeginDeferredMerge(ctx context.Context) (func(), err
 			g.deferredMerges--
 			g.mu.Unlock()
 		})
-	}, nil
+	}
 }
 
 func (g *ProviderWriteGate) BeginQuiesce(
@@ -172,8 +199,13 @@ func (g *ProviderWriteGate) Status(
 		return ProviderWriteStatus{}, err
 	}
 	g.phase = state.Phase
+	persistedDeferred, err := g.database.CountDeferredMerges(ctx)
+	if err != nil {
+		return ProviderWriteStatus{}, err
+	}
+	activeDeferred := max(g.deferredMerges, persistedDeferred)
 	if state.Phase == db.SpokePreparationQuiescing &&
-		g.inFlight == 0 && g.deferredMerges == 0 &&
+		g.inFlight == 0 && activeDeferred == 0 &&
 		state.DrainAckGeneration == nil {
 		if _, err := g.database.FreezeSpokePreparationAckGeneration(ctx); err != nil {
 			return ProviderWriteStatus{}, err
@@ -189,7 +221,7 @@ func (g *ProviderWriteGate) Status(
 	}
 	return ProviderWriteStatus{
 		Phase: state.Phase, InFlightProviderWrites: g.inFlight,
-		ActiveDeferredMerges: g.deferredMerges, UndrainedAcks: undrained,
+		ActiveDeferredMerges: activeDeferred, UndrainedAcks: undrained,
 		DrainAckGeneration: state.DrainAckGeneration,
 	}, nil
 }

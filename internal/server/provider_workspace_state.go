@@ -47,6 +47,8 @@ type federationWorkspaceProviderState struct {
 	MRAdditions            *int                `json:"mr_additions,omitempty"`
 	MRDeletions            *int                `json:"mr_deletions,omitempty"`
 	MRDeferredMergePending *bool               `json:"mr_deferred_merge_pending,omitempty"`
+	MRAutoMergeEnabled     *bool               `json:"mr_auto_merge_enabled,omitempty"`
+	MRAutoMergeEnabledBy   *string             `json:"mr_auto_merge_enabled_by,omitempty"`
 	MRMergeableState       *string             `json:"mr_mergeable_state,omitempty"`
 	MRCommentCount         *int                `json:"mr_comment_count,omitempty"`
 	MRChecks               []fleet.CheckDetail `json:"mr_checks,omitempty"`
@@ -106,6 +108,8 @@ func (s *Server) federationQueryWorkspaceProviderState(
 			MRReviewDecision: workspace.MRReviewDecision,
 			MRAdditions:      workspace.MRAdditions, MRDeletions: workspace.MRDeletions,
 			MRDeferredMergePending: workspace.MRDeferredMergePending,
+			MRAutoMergeEnabled:     workspace.MRAutoMergeEnabled,
+			MRAutoMergeEnabledBy:   workspace.MRAutoMergeEnabledBy,
 			MRMergeableState:       workspace.MRMergeableState,
 			MRCommentCount:         workspace.MRCommentCount,
 			MRChecks:               workspace.MRChecks,

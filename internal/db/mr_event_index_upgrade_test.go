@@ -17,7 +17,8 @@ func TestMREventIndexUpgradeWithInvalidMetadata(t *testing.T) {
 
 	previous, err := OpenPreparedForTest(path)
 	require.NoError(t, err)
-	_, mrID, _ := seedMetadataTestMR(t, previous)
+	repoID := insertTestRepo(t, previous, "acme", "widget")
+	mrID := insertTestMRBeforeAuthorType(t, previous, testMR(repoID, 7))
 	commentID := int64(42)
 	require.NoError(t, previous.UpsertMREvents(ctx, []MREvent{{
 		MergeRequestID: mrID, PlatformID: &commentID, EventType: "issue_comment",

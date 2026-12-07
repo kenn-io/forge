@@ -27,4 +27,21 @@ describe("terminal appearance", () => {
     vi.unstubAllGlobals();
     expect(terminalAppearance("dark").theme.background).toBe("#08090c");
   });
+
+  it("reads active tokens when a host supplies __KIT_UI_HOST_THEME_CHOICE__", () => {
+    vi.stubGlobal("__KIT_UI_HOST_THEME_CHOICE__", {
+      subscribe: () => () => {},
+    });
+    const root = document.documentElement;
+    root.style.setProperty("--terminal-bg", "#222b34");
+    root.style.setProperty("--text-primary", "#eef1f4");
+    root.style.setProperty("--accent-blue", "#72b6ff");
+    expect(terminalAppearance("dark").theme).toMatchObject({
+      background: "#222b34",
+      foreground: "#eef1f4",
+      cursor: "#72b6ff",
+      cursorAccent: "#222b34",
+      selectionBackground: "#72b6ff30",
+    });
+  });
 });

@@ -59,8 +59,12 @@ func TestManualWorkflowRemovalPreservesUnrelatedData(t *testing.T) {
 	)
 	require.NoError(err)
 
-	beforePull, err := previous.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
-	require.NoError(err)
+	var beforeTitle, beforeState string
+	var beforeAutoMerge bool
+	require.NoError(previous.ReadDB().QueryRowContext(ctx,
+		`SELECT title, state, auto_merge_enabled FROM forge_merge_requests WHERE repo_id = ? AND number = ?`,
+		repoID, 7,
+	).Scan(&beforeTitle, &beforeState, &beforeAutoMerge))
 	beforeIssue, err := previous.GetIssueByRepoIDAndNumber(ctx, repoID, 9)
 	require.NoError(err)
 	beforeQueue, err := previous.GetMergeQueueState(ctx, repoID, 7)
@@ -79,7 +83,11 @@ func TestManualWorkflowRemovalPreservesUnrelatedData(t *testing.T) {
 	t.Cleanup(func() { database.Close() })
 	afterPull, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
 	require.NoError(err)
-	assert.Equal(beforePull, afterPull)
+	require.NotNil(afterPull)
+	assert.Equal(beforeTitle, afterPull.Title)
+	assert.Equal(MergeRequestState(beforeState), afterPull.State)
+	assert.Equal(beforeAutoMerge, afterPull.AutoMergeEnabled)
+	assert.Empty(afterPull.AutoMergeEnabledBy)
 	afterIssue, err := database.GetIssueByRepoIDAndNumber(ctx, repoID, 9)
 	require.NoError(err)
 	assert.Equal(beforeIssue, afterIssue)

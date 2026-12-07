@@ -48,6 +48,12 @@ type MergeRequestResponse struct {
 	// worker, or the provider's own auto-merge, is waiting on the open pull
 	// request, as on the detail response. Omitted while nothing waits.
 	DeferredMergePending bool `json:"deferred_merge_pending,omitempty"`
+	// AutoMergeEnabled reports that the provider's own auto-merge is enabled
+	// on this open pull request, as distinct from Forge's CI-wait worker.
+	AutoMergeEnabled bool `json:"auto_merge_enabled,omitempty"`
+	// AutoMergeEnabledBy is the login of the user who enabled provider
+	// auto-merge on this open pull request, when known.
+	AutoMergeEnabledBy string `json:"auto_merge_enabled_by,omitempty"`
 	// WorkflowApproval is the synced workflow-approval snapshot for the
 	// current head, omitted while it is unchecked, so list rows can offer
 	// approving pending workflow runs.
@@ -154,10 +160,13 @@ type MergeRequestDetailResponse struct {
 	// AutoMergeEnabled reports that the provider's own auto-merge (such as
 	// GitHub auto-merge) is enabled on this open pull request, as distinct from
 	// Forge's in-process CI-wait worker.
-	AutoMergeEnabled bool                       `json:"auto_merge_enabled,omitempty"`
-	DetailFetchedAt  string                     `json:"detail_fetched_at,omitempty"`
-	Workspace        *workspaceapi.WorkspaceRef `json:"workspace,omitempty"`
-	Stack            *stackContextResponse      `json:"stack,omitempty"`
+	AutoMergeEnabled bool `json:"auto_merge_enabled,omitempty"`
+	// AutoMergeEnabledBy is the login of the user who enabled provider
+	// auto-merge on this open pull request, when known.
+	AutoMergeEnabledBy string                     `json:"auto_merge_enabled_by,omitempty"`
+	DetailFetchedAt    string                     `json:"detail_fetched_at,omitempty"`
+	Workspace          *workspaceapi.WorkspaceRef `json:"workspace,omitempty"`
+	Stack              *stackContextResponse      `json:"stack,omitempty"`
 	// MergeQueue is present only while the open pull request is queued in
 	// its provider merge queue.
 	MergeQueue *MergeQueueEntryResponse `json:"merge_queue,omitempty"`

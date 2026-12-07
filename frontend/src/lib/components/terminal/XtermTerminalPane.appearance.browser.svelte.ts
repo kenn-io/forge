@@ -7,7 +7,7 @@ import { cleanupTheme, initTheme, setAppearanceMode, type AppearanceMode } from 
 import { STORES_KEY } from "../../context.js";
 import XtermTerminalPaneTestHarness from "./XtermTerminalPaneTestHarness.svelte";
 import "../../../app.css";
-import { setHighContrast } from "@kenn-io/kit-ui";
+import { setHighContrast, type KitHostTheme } from "@kenn-io/kit-ui";
 
 class IdleWebSocket extends EventTarget {
   static readonly CONNECTING = 0;
@@ -40,6 +40,7 @@ describe("XtermTerminalPane appearance", () => {
   afterEach(async () => {
     setHighContrast(false);
     document.documentElement.removeAttribute("data-host-theme");
+    delete (globalThis as { __KIT_UI_HOST_THEME_CHOICE__?: unknown }).__KIT_UI_HOST_THEME_CHOICE__;
     target.remove();
     localStorage.removeItem("kenn-forge-theme");
     localStorage.removeItem("kenn-forge-theme-name");
@@ -118,7 +119,7 @@ describe("XtermTerminalPane appearance", () => {
 
   it.each([
     ["manila", "rgb(248, 245, 237)", "rgb(42, 39, 34)"],
-    ["quiet", "rgb(255, 255, 255)", "rgb(28, 29, 32)"],
+    ["quiet", "rgb(255, 255, 255)", "rgb(20, 21, 26)"],
   ])("follows the host %s palette when switching modes", async (name, light, dark) => {
     vi.stubGlobal("__KIT_UI_HOST_THEME__", name);
     document.documentElement.setAttribute("data-host-theme", "");
@@ -148,6 +149,78 @@ describe("XtermTerminalPane appearance", () => {
       setHighContrast(false);
       flushSync();
       await vi.waitFor(() => expect(component.appearanceOptions()?.foreground).toBe("#1c1a17"));
+    } finally {
+      unmount(component);
+    }
+  });
+
+  it("repaints a mounted terminal without remounting when the host publishes new theme colors", async () => {
+    type HostChoiceValue = string | KitHostTheme | null;
+    let listener: ((value: HostChoiceValue) => void) | null = null;
+    const publish = (value: HostChoiceValue): void => {
+      listener?.(value);
+    };
+    vi.stubGlobal("__KIT_UI_HOST_THEME_CHOICE__", {
+      subscribe(run: (value: HostChoiceValue) => void) {
+        listener = run;
+        run({
+          name: "harbor",
+          tokens: {
+            light: {
+              "--bg-surface": "#f5f8fa",
+              "--text-primary": "#102030",
+              "--accent-blue": "#1248a0",
+            },
+            dark: {
+              "--bg-surface": "#1a2128",
+              "--text-primary": "#eef1f4",
+              "--accent-blue": "#72b6ff",
+            },
+          },
+        });
+        return () => {
+          listener = null;
+        };
+      },
+    });
+    initTheme();
+    const component = mountPane();
+    try {
+      expect(await viewportBackground()).toBe("rgb(245, 248, 250)");
+      expect(component.appearanceOptions()?.foreground).toBe("#102030");
+      const xterm = target.querySelector(".xterm");
+
+      // Publish updated tokens under the same theme name while keeping light mode unchanged.
+      publish({
+        name: "harbor",
+        tokens: {
+          light: {
+            "--bg-surface": "#eef4e8",
+            "--text-primary": "#1b2e19",
+            "--accent-blue": "#1f6a3b",
+          },
+          dark: {
+            "--bg-surface": "#162019",
+            "--text-primary": "#e8f2e8",
+            "--accent-blue": "#7bd896",
+          },
+        },
+      });
+      flushSync();
+      await vi.waitFor(async () => {
+        expect(await viewportBackground()).toBe("rgb(238, 244, 232)");
+        expect(component.appearanceOptions()?.foreground).toBe("#1b2e19");
+      });
+      expect(target.querySelector(".xterm")).toBe(xterm);
+
+      // Publish a built-in named theme while keeping light mode unchanged.
+      publish("manila");
+      flushSync();
+      await vi.waitFor(async () => {
+        expect(await viewportBackground()).toBe("rgb(248, 245, 237)");
+        expect(component.appearanceOptions()?.foreground).toBe("#1c1a17");
+      });
+      expect(target.querySelector(".xterm")).toBe(xterm);
     } finally {
       unmount(component);
     }

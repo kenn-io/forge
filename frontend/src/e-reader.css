@@ -43,6 +43,7 @@
 }
 
 :root[data-kit-theme="e-reader"] {
+  --kit-theme-name: e-reader;
   --text-on-accent: #000; /* kit-ui-check-ignore: e-reader palette */
   --accent-blue: #dbeafe; /* kit-ui-check-ignore: pale fills; ink overridden below */
   --accent-teal: #dbeafe; /* kit-ui-check-ignore: e-reader palette */
@@ -64,6 +65,7 @@
 /* Saturated mid-tone accents: color e-ink washes out pale tints, and these
    keep at least 4.5:1 against the white page. */
 :root[data-kit-theme="e-reader-color"] {
+  --kit-theme-name: e-reader-color;
   --text-on-accent: #fff; /* kit-ui-check-ignore: white ink on saturated accents */
   --accent-blue: #0050b3; /* kit-ui-check-ignore: color e-reader palette */
   --accent-teal: #0b6378; /* kit-ui-check-ignore: color e-reader palette */

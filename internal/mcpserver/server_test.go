@@ -14,6 +14,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/mcptoolschema"
 )
 
 // The Kata-enabled catalog measured 39,833 bytes on the base. Add 10%, rounded
@@ -103,6 +104,14 @@ func TestRegisteredToolsResourcesAndPromptsAreCurated(t *testing.T) {
 	content, ok := prompt.Messages[0].Content.(*mcp.TextContent)
 	require.True(ok)
 	assert.Contains(content.Text, "kenn_forge_get_item_diff")
+}
+
+func TestToolSchemasAreValid(t *testing.T) {
+	s := newMCPTestServer(t, &fakeBackend{
+		kataTargetsAvailableFn: func() bool { return true },
+	})
+	require.True(t, s.kataToolEnabled)
+	require.NoError(t, mcptoolschema.Check(t.Context(), s.mcp))
 }
 
 func TestToolCatalogBudgetFailsOneByteOver(t *testing.T) {

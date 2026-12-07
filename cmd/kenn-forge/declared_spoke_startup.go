@@ -182,10 +182,23 @@ func enrollDeclaredFederationSpoke(
 	}
 	if !report.ReadyToActivate {
 		reason := "fleet spoke preparation is incomplete: " + preparationBlockers(report)
-		if report.UndrainedAcks != 0 {
+		switch {
+		case report.UndrainedAcks != 0 && report.ActiveDeferredMerges != 0:
+			// A spoke never sends read marks or runs local deferred-merge workers,
+			// so only a standalone daemon finishes or cancels them before draining.
+			reason += ". To send the read marks and finish or cancel deferred merges, " +
+				"start Forge without fleet.role and fleet.hub.enrollment_secret_file, " +
+				"run kenn-forge fleet prepare-spoke, then restore the declared config and restart"
+		case report.UndrainedAcks != 0:
 			// A spoke never sends read marks to the provider, so only a
 			// standalone daemon running fleet prepare-spoke drains them.
 			reason += ". To send the read marks, start Forge without fleet.role and " +
+				"fleet.hub.enrollment_secret_file, run kenn-forge fleet prepare-spoke, " +
+				"then restore the declared config and restart"
+		case report.ActiveDeferredMerges != 0:
+			// A spoke never runs local deferred-merge workers, so only a
+			// standalone daemon finishes or cancels persisted deferred merges.
+			reason += ". To finish or cancel deferred merges, start Forge without fleet.role and " +
 				"fleet.hub.enrollment_secret_file, run kenn-forge fleet prepare-spoke, " +
 				"then restore the declared config and restart"
 		}

@@ -6,7 +6,7 @@
   import { observeResize } from "../../browser/observers.js";
   import { getStores } from "../../context.js";
   import { showFlash } from "../../stores/flash.svelte.js";
-  import { isColorEReader, isDark, isEReader } from "../../stores/theme.svelte.js";
+  import { getHostThemeVersion, isColorEReader, isDark, isEReader } from "../../stores/theme.svelte.js";
   import { terminalAppearance } from "./terminal-appearance.js";
   import { getHighContrast } from "@kenn-io/kit-ui";
   import { Terminal } from "@xterm/xterm";
@@ -105,6 +105,7 @@
   const appearance = $derived.by(() => {
     const mode = isColorEReader() ? "e-reader-color" : isEReader() ? "e-reader" : isDark() ? "dark" : "light";
     getHighContrast();
+    getHostThemeVersion();
     return terminalAppearance(mode);
   });
   let hoveredTerminalLink: string | null = $state(null);

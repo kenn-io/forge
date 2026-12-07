@@ -52,6 +52,8 @@ export interface MergeRequestResponse {
   URL: string;
   UpdatedAt: string;
   assignees?: string[];
+  auto_merge_enabled?: boolean;
+  auto_merge_enabled_by?: string;
   /** @nullable */
   ci_observed_at?: string | null;
   deferred_merge_pending?: boolean;

@@ -37,9 +37,14 @@
         }
         var dark = v === "dark" || v === "light" ? v === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
         var hostTheme = globalThis.__KIT_UI_HOST_THEME__;
-        if (typeof hostTheme === "string" && hostTheme) document.documentElement.setAttribute("data-host-theme", "");
+        var hostChoice = globalThis.__KIT_UI_HOST_THEME_CHOICE__;
+        var hasHost =
+          (typeof hostTheme === "string" && hostTheme !== "") ||
+          (hostChoice && typeof hostChoice.subscribe === "function");
+        if (hasHost) document.documentElement.setAttribute("data-host-theme", "");
         if (reader) document.documentElement.dataset.kitTheme = reader;
         else if (typeof hostTheme === "string" && hostTheme) document.documentElement.dataset.kitTheme = hostTheme;
+        else if (hasHost) document.documentElement.removeAttribute("data-kit-theme");
         if (dark && !reader) document.documentElement.classList.add("dark");
         if (contrast) document.documentElement.classList.add("high-contrast");
       })();

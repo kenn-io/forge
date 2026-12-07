@@ -175,7 +175,8 @@ follow an agent keep following it.
   or joins it to the workspace already on that worktree. Side chats, workflow
   steps, threads delegated from another machine, and threads handed off to
   another machine stay with their own thread or machine. The workspace shows
-  T3 Code's own chat for the thread, as if you had started it from Forge.
+  T3 Code's own chat for the thread, as if you had started it from Forge, and
+  marks the workspace when the thread waits for your answer or approval.
   Forge skips settled, archived, and snoozed threads (a thread T3 Code wakes
   early from a snooze counts as active), threads on a branch with no open pull
   request unless Forge made their worktree, and threads in a repository's main

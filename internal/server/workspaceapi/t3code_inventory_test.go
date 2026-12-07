@@ -459,3 +459,61 @@ func TestMappedT3CodeThreadReportsActivityFromItsHooks(t *testing.T) {
 	_, reported = f.handler.agentActivity.ReportUpdatedAt("claude", "session-1", key)
 	assert.False(t, reported, "the ended agent no longer shows as working")
 }
+
+// An agent waiting on a person sends no more hooks, so a request it made
+// before Forge mapped its thread shows from T3 Code's snapshot until a hook
+// takes over or T3 Code no longer shows it.
+func TestMappedT3CodeThreadShowsTheRequestItWaitsOn(t *testing.T) {
+	approval := map[string]any{"pendingRuntimeRequest": map[string]any{
+		"id": "request-1", "kind": "command_approval", "createdAt": "2026-01-15T11:30:00Z",
+	}}
+	state := func(t *testing.T, f *t3InventoryFixture, key string) agentactivity.State {
+		t.Helper()
+		snapshot, ok := f.handler.agentActivity.SnapshotForWorkspace(f.worktree, []string{key})
+		if !ok {
+			return ""
+		}
+		return snapshot.State
+	}
+	newFixture := func(t *testing.T) (*t3InventoryFixture, string) {
+		t.Helper()
+		f := newT3InventoryFixture(t)
+		f.openPull(t, "feature/login", f.head)
+		f.setThread(f.worktree, approval)
+		// The agent's approval hook came before Forge mapped the thread.
+		f.hookEvent(t, "PermissionRequest", t3CodeHeaders())
+		f.pass(t)
+		var key string
+		for _, rows := range f.sessions(t) {
+			require.Len(t, rows, 1)
+			key = rows[0].SessionKey
+		}
+		require.Equal(t, agentactivity.StateApproval, state(t, f, key))
+		return f, key
+	}
+
+	t.Run("until T3 Code no longer shows it", func(t *testing.T) {
+		f, key := newFixture(t)
+		f.setThread(f.worktree, nil)
+		f.pass(t)
+		assert.Empty(t, state(t, f, key))
+	})
+	t.Run("until T3 Code snoozes the thread", func(t *testing.T) {
+		f, key := newFixture(t)
+		// A question asked before the snooze leaves the thread snoozed.
+		f.setThread(f.worktree, map[string]any{
+			"snoozedUntil": "2026-02-01T00:00:00Z", "snoozedAt": "2026-01-15T11:45:00Z",
+			"pendingRuntimeRequest": map[string]any{"id": "request-2", "kind": "user_input", "createdAt": "2026-01-15T11:40:00Z"},
+		})
+		f.pass(t)
+		assert.Empty(t, state(t, f, key))
+	})
+	t.Run("until a hook takes over", func(t *testing.T) {
+		f, key := newFixture(t)
+		f.hookEvent(t, "PreToolUse", t3CodeHeaders())
+		assert.Equal(t, agentactivity.StateWorking, state(t, f, key))
+		// T3 Code may still show the request it already answered.
+		f.pass(t)
+		assert.Equal(t, agentactivity.StateWorking, state(t, f, key))
+	})
+}

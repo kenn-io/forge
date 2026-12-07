@@ -234,6 +234,11 @@ func (s *Handler) recordExternalAgentHook(ctx context.Context, agent string, inp
 							return fmt.Errorf("record forge t3code agent activity: %w", err)
 						}
 					}
+					// The hook is newer than the request the inventory read
+					// from T3 Code, so it reports the agent from here on.
+					if err := s.agentActivity.Remove(string(localruntime.LaunchTargetT3Code), t3Thread, owned.SessionKey); err != nil {
+						slog.Warn("clear T3 Code thread request", "session_key", owned.SessionKey, "err", err)
+					}
 				}
 			}
 			return nil

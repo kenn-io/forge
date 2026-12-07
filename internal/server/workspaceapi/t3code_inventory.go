@@ -58,13 +58,56 @@ func (s *Handler) runT3CodeThreadInventory(ctx context.Context) {
 	now := s.now()
 	for i := range shells {
 		thread := &shells[i]
-		if !thread.Mappable(now) || isT3CodeSubagentThread(thread.ID) {
+		if isT3CodeSubagentThread(thread.ID) {
 			continue
 		}
-		if err := s.adoptT3CodeThread(ctx, thread, target); err != nil && ctx.Err() == nil {
-			slog.Warn("give T3 Code thread a workspace", "thread_id", thread.ID, "err", err)
+		mappable := thread.Mappable(now)
+		if mappable {
+			if err := s.adoptT3CodeThread(ctx, thread, target); err != nil && ctx.Err() == nil {
+				slog.Warn("give T3 Code thread a workspace", "thread_id", thread.ID, "err", err)
+			}
+		}
+		if err := s.reportT3CodeThreadRequest(ctx, thread, mappable); err != nil && ctx.Err() == nil {
+			slog.Warn("report T3 Code thread request", "thread_id", thread.ID, "err", err)
 		}
 	}
+}
+
+// reportT3CodeThreadRequest shows the request a thread's agent waits on, as
+// T3 Code reports it, on the thread's T3 Code session. The agent's hooks
+// report it too, but Forge sees only hooks sent after it maps the thread, and
+// an agent waiting on a person sends none. A hook newer than the request
+// takes over, and the report goes once T3 Code no longer shows the request.
+func (s *Handler) reportT3CodeThreadRequest(ctx context.Context, thread *t3code.ThreadShell, mappable bool) error {
+	if s.agentActivity == nil {
+		return nil
+	}
+	owned, err := s.db.GetWorkspaceRuntimeSessionByT3CodeThread(ctx, thread.ID)
+	if err != nil || owned == nil {
+		return err
+	}
+	ws, err := s.db.GetWorkspace(ctx, owned.WorkspaceID)
+	if err != nil || ws == nil {
+		return err
+	}
+	agent := string(localruntime.LaunchTargetT3Code)
+	state := agentactivity.State(thread.WaitsFor())
+	reported := false
+	for _, report := range s.agentActivity.LiveReportsForWorkspace(ws.WorktreePath, []string{owned.SessionKey}) {
+		if report.Agent == agent && report.SessionID == thread.ID {
+			reported = report.State == state
+		} else if state != "" && !report.UpdatedAt.Before(thread.PendingRuntimeRequest.CreatedAt) {
+			// A hook since the request says where the agent is now.
+			state = ""
+		}
+	}
+	switch {
+	case !mappable || state == "":
+		return s.agentActivity.Remove(agent, thread.ID, owned.SessionKey)
+	case reported:
+		return nil
+	}
+	return s.agentActivity.Record(agent, thread.ID, owned.SessionKey, ws.WorktreePath, state)
 }
 
 // t3CodeServerGone reports whether err means T3 Code is not running or not

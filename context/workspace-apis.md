@@ -86,6 +86,8 @@ for hub launch specs.
   (`t3code_inventory.go`, which reads T3 Code's thread snapshot) gives a
   T3 Code thread a workspace, as a T3 Code runtime session. Their hooks report
   activity to that session once it exists, and they stay held against resume.
+  Each pass also reports the request a mapped thread waits on from the snapshot,
+  since a waiting agent sends no hooks; the thread's next hook replaces it.
   Agents launched by Roborev
   (`ROBOREV_AGENT_HOOK_SUPPRESS` or `CLAUDE_CODE_ENTRYPOINT=roborev`, plus
   Roborev-tagged Claude/Codex transcripts) stay quiet in `agent-hook` and are

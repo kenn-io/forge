@@ -55,6 +55,21 @@ type RuntimeRequestSummary struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 
+// WaitsFor reports what the thread's agent waits on, as T3 Code's own
+// awareness shows it (resolveThreadAwarenessPhaseV2): "input" for a question,
+// "approval" for any other request except an auth refresh, and empty when it
+// waits on nothing.
+func (t *ThreadShell) WaitsFor() string {
+	switch req := t.PendingRuntimeRequest; {
+	case req == nil || req.Kind == "auth_refresh":
+		return ""
+	case req.Kind == "user_input":
+		return "input"
+	default:
+		return "approval"
+	}
+}
+
 // Settled reports whether the user or T3 Code settled the thread. T3 Code's
 // own list treats only settledOverride "settled" as settled.
 func (t *ThreadShell) Settled() bool {

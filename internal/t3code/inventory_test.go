@@ -98,3 +98,17 @@ func TestSnoozedMatchesT3CodeWakeRules(t *testing.T) {
 		assert.Equal(t, tc.snoozed, tc.thread.Snoozed(now), tc.name)
 	}
 }
+
+// The cases follow resolveThreadAwarenessPhaseV2 in T3 Code's agent awareness.
+func TestWaitsForMatchesT3CodeAwareness(t *testing.T) {
+	t.Parallel()
+	request := func(kind string) *RuntimeRequestSummary { return &RuntimeRequestSummary{Kind: kind} }
+	for want, thread := range map[string]ThreadShell{
+		"":         {},
+		"input":    {PendingRuntimeRequest: request("user_input")},
+		"approval": {PendingRuntimeRequest: request("command_approval")},
+	} {
+		assert.Equal(t, want, thread.WaitsFor(), want)
+	}
+	assert.Empty(t, (&ThreadShell{PendingRuntimeRequest: request("auth_refresh")}).WaitsFor())
+}

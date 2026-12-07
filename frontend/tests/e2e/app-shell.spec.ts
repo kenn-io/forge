@@ -83,6 +83,7 @@ test("dark canvas and sidebar use the approved color", async ({ page }) => {
 
 for (const [label, hostTheme, expectedSurface, expectedInset, expectedTerminal] of [
   ["standalone quiet", "", "rgb(12, 13, 16)", "rgb(20, 21, 26)", "rgb(8, 9, 12)"],
+  ["host quiet", "quiet", null, null, "rgb(8, 9, 12)"],
   ["host slate", "slate", "rgb(29, 34, 43)", "rgb(38, 44, 55)", "rgb(23, 27, 34)"],
   ["host manila", "manila", "rgb(33, 30, 26)", "rgb(42, 39, 34)", "rgb(26, 24, 21)"],
   ["host evergreen", "evergreen", "rgb(21, 28, 24)", "rgb(30, 40, 34)", "rgb(16, 22, 18)"],
@@ -124,15 +125,18 @@ for (const [label, hostTheme, expectedSurface, expectedInset, expectedTerminal] 
       };
     });
 
-    expect(resolved.surface).toBe(expectedSurface);
-    expect(resolved.inset).toBe(expectedInset);
+    if (expectedSurface) expect(resolved.surface).toBe(expectedSurface);
+    if (expectedInset) expect(resolved.inset).toBe(expectedInset);
     expect(resolved.terminal).toBe(expectedTerminal);
     expect(resolved.insetLum).toBeGreaterThan(resolved.surfaceLum);
     expect(resolved.terminalLum).toBeLessThan(resolved.surfaceLum);
   });
 }
 
-for (const [label, hostTheme] of [["standalone dark quiet", ""]] as const) {
+for (const [label, hostTheme] of [
+  ["standalone dark quiet", ""],
+  ["host dark quiet", "quiet"],
+] as const) {
   test(`high contrast in ${label} keeps lifted relief and kit-ui high-contrast ink, borders, and accent`, async ({
     page,
   }) => {
@@ -189,11 +193,13 @@ for (const [label, hostTheme] of [["standalone dark quiet", ""]] as const) {
       };
     });
 
-    expect(resolved.panelBg).toBe("rgb(12, 13, 16)");
-    expect(resolved.headerBg).toBe("rgb(20, 21, 26)");
+    expect(resolved.panelBg).toBe(resolved.surface);
+    expect(resolved.headerBg).toBe(resolved.inset);
+    if (!hostTheme) {
+      expect(resolved.surface).toBe("rgb(12, 13, 16)");
+      expect(resolved.inset).toBe("rgb(20, 21, 26)");
+    }
     expect(resolved.headerLum).toBeGreaterThan(resolved.panelLum);
-    expect(resolved.surface).toBe("rgb(12, 13, 16)");
-    expect(resolved.inset).toBe("rgb(20, 21, 26)");
     expect(resolved.terminal).toBe("rgb(8, 9, 12)");
     expect(resolved.insetLum).toBeGreaterThan(resolved.surfaceLum);
     expect(resolved.terminalLum).toBeLessThan(resolved.surfaceLum);

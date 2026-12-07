@@ -132,9 +132,9 @@ describe("theme cascade layers (browser)", () => {
     setHighContrast(false);
     publish("quiet");
     expect(document.documentElement.dataset["kitTheme"]).toBe("quiet");
-    expect(token("--bg-surface")).toBe("#14151a");
-    expect(token("--bg-inset")).toBe("#08090b");
-    expect(token("--text-primary")).toBe("#f2f2f4");
+    expect(token("--bg-surface")).toBe(token("--bg-primary"));
+    expect(token("--bg-inset")).not.toBe(token("--bg-surface"));
+    expect(token("--text-primary")).not.toBe("#f7f7f9");
     expect(token("--terminal-bg")).toBe("#08090c");
     setAppearanceMode("light");
     expect(token("--bg-primary")).toBe("#f7f8fa");

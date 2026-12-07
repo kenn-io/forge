@@ -228,9 +228,8 @@
 }
 
 /* Standalone Quiet dark ink, borders, and semantic accents. Host Quiet uses
-   kit-ui's palette. Muted text and 16%-tinted
-   accents clear AA on every step. Keep kit's high-contrast palette
-   authoritative when enabled. */
+   kit-ui's palette. Muted text and 16%-tinted accents clear AA on every step.
+   Keep kit's high-contrast palette authoritative when enabled. */
 :root.dark[data-kit-theme="quiet"]:not([data-host-theme]):not(.high-contrast) {
   --border-default: #282a32; /* kit-ui-check-ignore: crisp control edges on the dark surface */
   --border-muted: #1b1d24; /* kit-ui-check-ignore: quiet dividers on the dark surface */
@@ -246,7 +245,13 @@
   --status-waiting: #d1b370; /* kit-ui-check-ignore: AA on its 16% tint */
 }
 
-/* Kenn uses the host canvas for panes and the host surface for relief. */
+/* Host Quiet uses kit-ui's canvas for panes and its surface for relief. */
+:root.dark[data-kit-theme="quiet"][data-host-theme] {
+  --bg-surface: var(--bg-primary);
+  --bg-inset: #14151a; /* kit-ui-check-ignore: kit-ui quiet dark surface at the current pin */
+}
+
+/* Kenn uses the host's dark --bg-primary for panes and --bg-surface for relief. */
 :root.dark[data-kit-theme="kenn"][data-host-theme] {
   --bg-surface: #0c0d10; /* kit-ui-check-ignore: kenn dark host canvas */
   --bg-inset: #14151a; /* kit-ui-check-ignore: kenn dark host surface */

@@ -194,27 +194,63 @@ test("copies the Enterprise sign-in command", async ({ page }) => {
       Object.defineProperty(navigator, "clipboard", {
         value: {
           writeText: (text: string) => {
+            if (sessionStorage.getItem("copy-fails") === "1") return Promise.reject(new Error("clipboard unavailable"));
             sessionStorage.setItem("copied-command", text);
             return Promise.resolve();
           },
         },
       });
+      document.execCommand = () => false;
     });
-    await page.setViewportSize({ width: 640, height: 900 });
+    await page.setViewportSize({ width: 375, height: 900 });
     await page.goto(`${server.info.base_url}/`);
     const github = page.getByRole("listitem").filter({ has: page.getByText("GitHub", { exact: true }) });
     await github.getByRole("button", { name: "Details" }).click();
-    await github.getByRole("button", { name: /Copy GitHub CLI sign-in command/ }).click();
+    const command = github.getByRole("button", { name: /Copy GitHub CLI sign-in command/ });
+    const geometry = async () =>
+      command.evaluate((element) => {
+        const commandRect = element.getBoundingClientRect();
+        const cardRect = element.closest(".provider-row")!.getBoundingClientRect();
+        const wrapper = element.closest(".enterprise-command")!;
+        const comma = document.createRange();
+        comma.selectNodeContents(wrapper.lastChild!);
+        const commaRect = comma.getBoundingClientRect();
+        const tail = element
+          .closest(".enterprise-hint")!
+          .querySelector(".enterprise-command-tail")!
+          .getBoundingClientRect();
+        return {
+          width: commandRect.width,
+          commandRight: commandRect.right,
+          commandTop: commandRect.top,
+          commandBottom: commandRect.bottom,
+          cardRight: cardRect.right,
+          commaTop: commaRect.top,
+          commaBottom: commaRect.bottom,
+          tailTop: tail.top,
+        };
+      });
+    const resting = await geometry();
+    expect(resting.commandRight).toBeLessThanOrEqual(resting.cardRight);
+    expect(resting.commaTop).toBeLessThan(resting.commandBottom);
+    expect(resting.commaBottom).toBeGreaterThan(resting.commandTop);
+    await command.hover();
+    const hovered = await geometry();
+    expect(hovered.width).toBe(resting.width);
+    expect(hovered.tailTop).toBe(resting.tailTop);
+    await command.click();
     await expect
       .poll(() => page.evaluate(() => sessionStorage.getItem("copied-command")))
       .toBe("gh auth login --hostname github-enterprise-super-long-hostname-for-example.organization.example.org");
-    const command = github.getByRole("button", { name: /Copy GitHub CLI sign-in command/ });
-    const bounds = await command.evaluate((element) => {
-      const commandRect = element.getBoundingClientRect();
-      const cardRect = element.closest(".provider-row")!.getBoundingClientRect();
-      return { commandRight: commandRect.right, cardRight: cardRect.right };
-    });
-    expect(bounds.commandRight).toBeLessThanOrEqual(bounds.cardRight);
+    const copied = await geometry();
+    expect(copied.width).toBe(resting.width);
+    expect(copied.tailTop).toBe(resting.tailTop);
+    await page.evaluate(() => sessionStorage.setItem("copy-fails", "1"));
+    await command.click();
+    await expect(github.getByRole("status")).toHaveText("Couldn't copy");
+    const failed = await geometry();
+    expect(failed.width).toBe(resting.width);
+    expect(failed.tailTop).toBe(resting.tailTop);
   } finally {
     await server?.stop();
   }

@@ -205,10 +205,9 @@
 
 /* Quiet dark elevation: shared obsidian canvas and workbench surfaces with
    lifted relief (--bg-inset above --bg-surface), raised controls, and a deeper
-   terminal canvas. Applies to both standalone and host-selected quiet dark (and
-   keeps the surface ladder intact under high contrast while kit-ui owns high-
-   contrast ink, borders, and accents). */
-:root.dark[data-kit-theme="quiet"] {
+   terminal canvas. Standalone only; host Quiet uses kit-ui's palette. High
+   contrast keeps the ladder while kit-ui owns ink, borders, and accents. */
+:root.dark[data-kit-theme="quiet"]:not([data-host-theme]) {
   --bg-primary: #0c0d10; /* kit-ui-check-ignore: dark canvas */
   --bg-surface: #0c0d10; /* kit-ui-check-ignore: dark lifted reading surface */
   --bg-inset: #14151a; /* kit-ui-check-ignore: one step above the surface */
@@ -221,13 +220,18 @@
   --sidebar-group-header-bg: #0b0c0f; /* kit-ui-check-ignore: dark sidebar group band */
   --sidebar-row-hover-bg: #171920; /* kit-ui-check-ignore: dark sidebar row hover */
   --bg-row-selected: #1d1f28; /* kit-ui-check-ignore: lifted selected row on the dark rail */
+}
+
+/* Keep the dark Quiet terminal canvas for standalone and host themes. */
+:root.dark[data-kit-theme="quiet"] {
   --terminal-bg: #08090c; /* kit-ui-check-ignore: matches the dark xterm theme */
 }
 
-/* Quiet dark ink, borders, and semantic accents. Muted text and 16%-tinted
+/* Standalone Quiet dark ink, borders, and semantic accents. Host Quiet uses
+   kit-ui's palette. Muted text and 16%-tinted
    accents clear AA on every step. Keep kit's high-contrast palette
    authoritative when enabled. */
-:root.dark[data-kit-theme="quiet"]:not(.high-contrast) {
+:root.dark[data-kit-theme="quiet"]:not([data-host-theme]):not(.high-contrast) {
   --border-default: #282a32; /* kit-ui-check-ignore: crisp control edges on the dark surface */
   --border-muted: #1b1d24; /* kit-ui-check-ignore: quiet dividers on the dark surface */
   --text-primary: #f7f7f9; /* kit-ui-check-ignore: crisp primary ink, 18:1 on surface */
@@ -240,6 +244,12 @@
   --accent-red: #f87171; /* kit-ui-check-ignore: AA on its 16% tint */
   --accent-teal: #38d9d0; /* kit-ui-check-ignore: AA on its 16% tint */
   --status-waiting: #d1b370; /* kit-ui-check-ignore: AA on its 16% tint */
+}
+
+/* Kenn uses the host canvas for panes and the host surface for relief. */
+:root.dark[data-kit-theme="kenn"][data-host-theme] {
+  --bg-surface: #0c0d10; /* kit-ui-check-ignore: kenn dark host canvas */
+  --bg-inset: #14151a; /* kit-ui-check-ignore: kenn dark host surface */
 }
 
 /* Workspace host themes (Slate, Manila, Evergreen) in dark mode: kit-ui layers

@@ -128,16 +128,48 @@ describe("theme cascade layers (browser)", () => {
     expect(token("--accent-blue")).toBe("#8ab8ff");
     expect(token("--bg-primary")).toBe("#1a2128");
 
-    // Switching the live host choice to built-in "quiet" keeps Forge's lifted dark
-    // elevation ladder in dark mode and uses kit-ui's light quiet palette in light mode.
+    // Switching to host quiet uses kit-ui's palette in both modes.
     setHighContrast(false);
     publish("quiet");
     expect(document.documentElement.dataset["kitTheme"]).toBe("quiet");
-    expect(token("--bg-surface")).toBe("#0c0d10");
-    expect(token("--bg-inset")).toBe("#14151a");
+    expect(token("--bg-surface")).toBe("#14151a");
+    expect(token("--bg-inset")).toBe("#08090b");
+    expect(token("--text-primary")).toBe("#f2f2f4");
     expect(token("--terminal-bg")).toBe("#08090c");
     setAppearanceMode("light");
     expect(token("--bg-primary")).toBe("#f7f8fa");
     expect(token("--bg-surface")).toBe("#ffffff");
+  });
+
+  it("applies Forge's relief order to a host kenn theme in dark only", () => {
+    installHostChoice({
+      name: "kenn",
+      tokens: {
+        light: { "--bg-surface": "#fafafa", "--bg-inset": "#eeeeee" },
+        dark: {
+          "--bg-primary": "#0c0d10",
+          "--bg-surface": "#14151a",
+          "--bg-inset": "#08090b",
+          "--text-primary": "#f2f2f4",
+          "--accent-blue": "#8ec0c5",
+          "--border-default": "#2a2c35",
+          "--bg-raised": "#1d1f26",
+          "--shadow-sm": "0 1px 2px #000000",
+        },
+      },
+    });
+    initTheme();
+    expect(token("--bg-surface")).toBe("#fafafa");
+    expect(token("--bg-inset")).toBe("#eeeeee");
+
+    setAppearanceMode("dark");
+    expect(token("--bg-surface")).toBe("#0c0d10");
+    expect(token("--bg-inset")).toBe("#14151a");
+    expect(token("--terminal-bg")).toBe("#0c0d10");
+    expect(token("--text-primary")).toBe("#f2f2f4");
+    expect(token("--accent-blue")).toBe("#8ec0c5");
+    expect(token("--border-default")).toBe("#2a2c35");
+    expect(token("--bg-raised")).toBe("#1d1f26");
+    expect(token("--shadow-sm")).toBe("0 1px 2px #000000");
   });
 });

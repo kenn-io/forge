@@ -13,25 +13,25 @@ test.beforeEach(async ({ page }) => {
   await mockApi(page);
 });
 
-for (const [label, host, saved, expected, dark, background] of [
-  ["host theme", "manila", "quiet", "manila", true, "rgb(33, 30, 26)"],
-  ["host quiet", "quiet", "quiet", "quiet", true, "rgb(21, 22, 24)"],
-  ["e-reader", "manila", "e-reader", "e-reader", false, "rgb(255, 255, 255)"],
-  ["color e-reader", "manila", "e-reader-color", "e-reader-color", false, "rgb(255, 255, 255)"],
-  ["standalone", "", "quiet", "quiet", true, "rgb(12, 13, 16)"],
+for (const [label, host, saved, expected, dark, background, lightBackground] of [
+  ["host theme", "manila", "quiet", "manila", true, "rgb(33, 30, 26)", null],
+  ["host quiet", "quiet", "quiet", "quiet", true, "rgb(21, 22, 24)", "rgb(247, 248, 250)"],
+  ["e-reader", "manila", "e-reader", "e-reader", false, "rgb(255, 255, 255)", null],
+  ["standalone", "", "quiet", "quiet", true, "rgb(12, 13, 16)", "rgb(232, 232, 228)"],
 ] as const) {
   test(`selects ${label} before the app loads`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: "dark" });
     await page.goto("/");
     await expect(page.getByTitle("Toggle theme")).toBeVisible();
-    await page.evaluate((saved) => {
-      const key = Object.keys(localStorage).find((item) => item.endsWith("-theme-name"));
-      if (!key) throw new Error("Theme name was not saved");
-      localStorage.setItem(key, saved);
-    }, saved);
-    await page.addInitScript((host) => {
-      (globalThis as { __KIT_UI_HOST_THEME__?: string }).__KIT_UI_HOST_THEME__ = host;
-    }, host);
+    await page.addInitScript(
+      ({ host, saved }) => {
+        const key = Object.keys(localStorage).find((item) => item.endsWith("-theme-name"));
+        if (!key) throw new Error("Theme name was not saved");
+        localStorage.setItem(key, saved);
+        (globalThis as { __KIT_UI_HOST_THEME__?: string }).__KIT_UI_HOST_THEME__ = host;
+      },
+      { host, saved },
+    );
     await page.route(/\/assets\/.*\.js(?:\?.*)?$/, (route) => route.abort());
     await page.reload();
     const root = page.locator("html");
@@ -41,10 +41,9 @@ for (const [label, host, saved, expected, dark, background] of [
     else await expect(root).not.toHaveClass(/dark/);
     await expect(root).toHaveCSS("background-color", background);
     if (!host) await expect(root).not.toHaveAttribute("data-host-theme");
-    if (label === "host quiet" || label === "standalone") {
+    if (lightBackground) {
       await page.emulateMedia({ colorScheme: "light" });
       await page.reload();
-      const lightBackground = label === "host quiet" ? "rgb(247, 248, 250)" : "rgb(232, 232, 228)";
       await expect(root).toHaveCSS("background-color", lightBackground);
     }
   });

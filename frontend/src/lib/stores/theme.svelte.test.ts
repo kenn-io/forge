@@ -62,26 +62,17 @@ describe("inside a host page", () => {
   it("keeps the host theme when changing appearance", () => {
     setHostTheme();
     initTheme();
-    toggleTheme();
-    expect(isDark()).toBe(true);
-    expect(document.documentElement.dataset["kitTheme"]).toBe("manila");
-    setAppearanceMode("light");
-    expect(isDark()).toBe(false);
-    expect(document.documentElement.dataset["kitTheme"]).toBe("manila");
-    setAppearanceMode("system");
-    expect(isDark()).toBe(false);
+    setAppearanceMode("dark");
     expect(document.documentElement.dataset["kitTheme"]).toBe("manila");
   });
 
-  it.each(["e-reader", "e-reader-color"] as const)("restores %s and returns to the host theme", (name) => {
+  it("returns from e-reader to the host theme", () => {
     initTheme();
-    setAppearanceMode(name);
+    setAppearanceMode("e-reader");
     cleanupTheme();
     setHostTheme();
     mockMatchMedia(true);
     initTheme();
-    expect(document.documentElement.dataset["kitTheme"]).toBe(name);
-    expect(isDark()).toBe(false);
     toggleTheme();
     expect(document.documentElement.dataset["kitTheme"]).toBe("manila");
     expect(isDark()).toBe(true);

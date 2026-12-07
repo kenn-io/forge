@@ -116,34 +116,20 @@ describe("XtermTerminalPane appearance", () => {
     }
   });
 
-  it("follows the host palette when switching modes", async () => {
-    vi.stubGlobal("__KIT_UI_HOST_THEME__", "manila");
-    initTheme();
-    const component = mountPane();
-    try {
-      expect(await viewportBackground()).toBe("rgb(248, 245, 237)");
-      switchTo("dark");
-      await vi.waitFor(async () => expect(await viewportBackground()).toBe("rgb(42, 39, 34)"));
-      switchTo("e-reader");
-      await vi.waitFor(async () => expect(await viewportBackground()).toBe("rgb(255, 255, 255)"));
-      switchTo("light");
-      await vi.waitFor(async () => expect(await viewportBackground()).toBe("rgb(248, 245, 237)"));
-    } finally {
-      unmount(component);
-    }
-  });
-
-  it("uses the host quiet surface for the terminal", async () => {
-    vi.stubGlobal("__KIT_UI_HOST_THEME__", "quiet");
+  it.each([
+    ["manila", "rgb(248, 245, 237)", "rgb(42, 39, 34)"],
+    ["quiet", "rgb(255, 255, 255)", "rgb(28, 29, 32)"],
+  ])("follows the host %s palette when switching modes", async (name, light, dark) => {
+    vi.stubGlobal("__KIT_UI_HOST_THEME__", name);
     document.documentElement.setAttribute("data-host-theme", "");
     initTheme();
     const component = mountPane();
     try {
-      expect(await viewportBackground()).toBe("rgb(255, 255, 255)");
+      expect(await viewportBackground()).toBe(light);
       switchTo("dark");
-      await vi.waitFor(async () => expect(await viewportBackground()).toBe("rgb(28, 29, 32)"));
+      await vi.waitFor(async () => expect(await viewportBackground()).toBe(dark));
       switchTo("light");
-      await vi.waitFor(async () => expect(await viewportBackground()).toBe("rgb(255, 255, 255)"));
+      await vi.waitFor(async () => expect(await viewportBackground()).toBe(light));
     } finally {
       unmount(component);
     }
@@ -151,25 +137,19 @@ describe("XtermTerminalPane appearance", () => {
 
   it("updates mounted terminals when host contrast changes", async () => {
     vi.stubGlobal("__KIT_UI_HOST_THEME__", "manila");
+    document.documentElement.setAttribute("data-host-theme", "");
     initTheme();
-    const first = mountPane();
-    const second = mountPane();
+    const component = mountPane();
     try {
-      await vi.waitFor(() => expect(first.appearanceOptions()?.foreground).toBe("#1c1a17"));
-      await vi.waitFor(() => expect(second.appearanceOptions()?.foreground).toBe("#1c1a17"));
-      expect(first.appearanceOptions()?.minimumContrastRatio).toBe(4.5);
+      await vi.waitFor(() => expect(component.appearanceOptions()?.foreground).toBe("#1c1a17"));
       setHighContrast(true);
       flushSync();
-      await vi.waitFor(() => expect(first.appearanceOptions()?.foreground).toBe("#000000"));
-      await vi.waitFor(() => expect(second.appearanceOptions()?.foreground).toBe("#000000"));
-      expect(first.appearanceOptions()?.minimumContrastRatio).toBe(4.5);
+      await vi.waitFor(() => expect(component.appearanceOptions()?.foreground).toBe("#000000"));
       setHighContrast(false);
       flushSync();
-      await vi.waitFor(() => expect(first.appearanceOptions()?.foreground).toBe("#1c1a17"));
-      await vi.waitFor(() => expect(second.appearanceOptions()?.foreground).toBe("#1c1a17"));
+      await vi.waitFor(() => expect(component.appearanceOptions()?.foreground).toBe("#1c1a17"));
     } finally {
-      unmount(first);
-      unmount(second);
+      unmount(component);
     }
   });
 

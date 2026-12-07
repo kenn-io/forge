@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, CopyValue } from "@kenn-io/kit-ui";
+  import { Button, CopyCommand } from "@kenn-io/kit-ui";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import GlobeIcon from "@lucide/svelte/icons/globe";
   import { onMount, type Snippet } from "svelte";
@@ -95,7 +95,10 @@
             {/each}
             {#if expanded === provider.id}
               {#if provider.id === "github" && tokenFailed}<span class="enterprise-hint">The configured GitHub token could not be verified. Check connectivity and try again. If GitHub rejects the token, correct or remove it and restart Forge.</span>
-              {:else if provider.id === "github" && enterpriseHost && !tooling?.gh?.authenticated && !accounts.some((account) => account.ready && account.host.toLowerCase() === enterpriseHost.toLowerCase())}<span class="enterprise-hint">For {enterpriseHost}, {tooling?.gh?.available ? "run" : "install GitHub CLI, then run"} <CopyValue value={`gh auth login --hostname ${enterpriseHost}`} label="GitHub CLI sign-in command" wrap />, then check again.</span>{/if}
+              {:else if provider.id === "github" && enterpriseHost && !tooling?.gh?.authenticated && !accounts.some((account) => account.ready && account.host.toLowerCase() === enterpriseHost.toLowerCase())}
+                <span class="enterprise-hint">For {enterpriseHost}, {tooling?.gh?.available ? "run this command, then check again" : "install GitHub CLI, run this command, then check again"}:</span>
+                <CopyCommand command={`gh auth login --hostname ${enterpriseHost}`} label="GitHub CLI sign-in command" />
+              {/if}
               {#each accounts.filter((account) => !account.ready && (account.reason || account.credential)) as account (account.host)}<span class="enterprise-hint">{account.host} is unavailable{account.reason ? `: ${account.reason}` : ""}.</span>{/each}
               {#if canConnect}<ProviderConnect provider={provider.id} {...(hasCredential ? { initialHost: "" } : {})} existingHosts={accounts.map((account) => account.host)} {githubSignIn} onCancel={() => { expanded = ""; }} onConnected={(host, login, restart) => {
                 accountsVersion++;

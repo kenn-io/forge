@@ -239,6 +239,7 @@ test("copies the Enterprise sign-in command", async ({ page }) => {
         },
       });
     });
+    await page.setViewportSize({ width: 375, height: 900 });
     await page.goto(`${server.info.base_url}/`);
     const github = page.getByRole("listitem").filter({ has: page.getByText("GitHub", { exact: true }) });
     await github.getByRole("button", { name: "Details" }).click();

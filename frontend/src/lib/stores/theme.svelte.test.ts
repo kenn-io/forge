@@ -32,6 +32,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  delete (globalThis as { __KIT_UI_HOST_THEME__?: string }).__KIT_UI_HOST_THEME__;
   document.documentElement.classList.remove("dark", "high-contrast");
   document.documentElement.style.cssText = "";
   document.documentElement.removeAttribute("data-kit-theme");
@@ -43,6 +44,48 @@ afterEach(() => {
     /* storage blocked */
   }
   cleanupTheme();
+});
+
+describe("inside a host page", () => {
+  function setHostTheme(): void {
+    (globalThis as { __KIT_UI_HOST_THEME__?: string }).__KIT_UI_HOST_THEME__ = "manila";
+  }
+
+  it("replaces a saved quiet theme with the host theme", () => {
+    initTheme();
+    cleanupTheme();
+    setHostTheme();
+    initTheme();
+    expect(document.documentElement.dataset["kitTheme"]).toBe("manila");
+  });
+
+  it("keeps the host theme when changing appearance", () => {
+    setHostTheme();
+    initTheme();
+    toggleTheme();
+    expect(isDark()).toBe(true);
+    expect(document.documentElement.dataset["kitTheme"]).toBe("manila");
+    setAppearanceMode("light");
+    expect(isDark()).toBe(false);
+    expect(document.documentElement.dataset["kitTheme"]).toBe("manila");
+    setAppearanceMode("system");
+    expect(isDark()).toBe(false);
+    expect(document.documentElement.dataset["kitTheme"]).toBe("manila");
+  });
+
+  it.each(["e-reader", "e-reader-color"] as const)("restores %s and returns to the host theme", (name) => {
+    initTheme();
+    setAppearanceMode(name);
+    cleanupTheme();
+    setHostTheme();
+    mockMatchMedia(true);
+    initTheme();
+    expect(document.documentElement.dataset["kitTheme"]).toBe(name);
+    expect(isDark()).toBe(false);
+    toggleTheme();
+    expect(document.documentElement.dataset["kitTheme"]).toBe("manila");
+    expect(isDark()).toBe(true);
+  });
 });
 
 describe("standalone mode (no config)", () => {

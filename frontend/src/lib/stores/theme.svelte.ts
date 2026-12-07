@@ -1,5 +1,6 @@
 import {
   cleanupTheme,
+  getHostThemeName,
   getThemeMode,
   getThemeName,
   initTheme as kitInitTheme,
@@ -19,6 +20,10 @@ function isEReaderMode(value: string | null): value is EReaderMode {
   return value === "e-reader" || value === "e-reader-color";
 }
 
+function ordinaryThemeName(): string | null {
+  return getHostThemeName() ? null : FORGE_THEME_NAME;
+}
+
 /** True for both e-reader modes: always-light white pages with black text. */
 export function isEReader(): boolean {
   return isEReaderMode(getThemeName());
@@ -35,14 +40,14 @@ export function getAppearanceMode(): AppearanceMode {
 }
 
 export function setAppearanceMode(mode: AppearanceMode): void {
-  setThemeName(isEReaderMode(mode) ? mode : FORGE_THEME_NAME);
+  setThemeName(isEReaderMode(mode) ? mode : ordinaryThemeName());
   setThemeMode(isEReaderMode(mode) ? "light" : mode);
 }
 
 export function initTheme(): void {
   kitInitTheme({ storageKey: "kenn-forge-theme" });
   if (isEReader()) setThemeMode("light");
-  else setThemeName(FORGE_THEME_NAME);
+  else setThemeName(ordinaryThemeName());
 }
 
 export function toggleTheme(): void {

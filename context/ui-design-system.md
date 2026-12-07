@@ -18,7 +18,9 @@ not oversized controls or decorative chrome.
   `frontend/src/lib/routes.ts`. Follow `skills/svelte-core-bestpractices` and
   `skills/svelte-code-writer` when editing Svelte.
 - **Themes:** quiet (default) and e-reader modes (always light, pure white/black,
-  strong edges, `frontend/src/e-reader.css`). Muted and accent text must pass AA
+  strong edges, `frontend/src/e-reader.css`). When a host page names a theme,
+  Forge leaves its theme name unset so kit-ui draws the host's, unless an
+  e-reader mode is selected. Muted and accent text must pass AA
   on every surface step (and on accent `color-mix` tints up to 16%). Diff text
   uses `--text-primary`; terminals follow `--terminal-bg` with light-mode ANSI
   contrast floor (`terminal-appearance.ts`).

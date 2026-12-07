@@ -30,6 +30,9 @@ async function renderSearch(value: string, block: boolean) {
     block,
     ariaLabel: "Search",
   });
+  // app.css loads Inter with font-display: swap; wait for webfont metrics
+  // before measuring glyph positions or scrolling to input.scrollWidth.
+  await document.fonts.ready;
   await nextFrame();
   await nextFrame();
   const input = container.querySelector<HTMLInputElement>("input")!;

@@ -170,10 +170,6 @@
   --terminal-bg: #f7f7f4; /* kit-ui-check-ignore: matches the light xterm theme */
 }
 
-:root.dark[data-kit-theme="quiet"]:not([data-host-theme]) {
-  --terminal-bg: #08090c; /* kit-ui-check-ignore: matches the dark xterm theme */
-}
-
 /* Quiet light palette: a glare-free warm off-white reading surface (never
    pure white) on a soft warm-neutral chrome canvas with a recessed sidebar
    rail, so panes and selected rows separate cleanly without harsh contrast.
@@ -207,15 +203,31 @@
   --diff-stale-text: var(--accent-amber);
 }
 
-/* Dark palette: shared canvas and sidebar, crisp reading sheets, and clean
-   elevation steps for wells and hovers. Muted text and 16%-tinted accents
-   clear AA on every step. Keep kit's high-contrast palette authoritative when enabled. */
-:root.dark[data-kit-theme="quiet"]:not([data-host-theme]):not(.high-contrast) {
+/* Quiet dark elevation: shared obsidian canvas and workbench surfaces with
+   lifted relief (--bg-inset above --bg-surface), raised controls, and a deeper
+   terminal canvas. Applies to both standalone and host-selected quiet dark (and
+   keeps the surface ladder intact under high contrast while kit-ui owns high-
+   contrast ink, borders, and accents). */
+:root.dark[data-kit-theme="quiet"] {
   --bg-primary: #0c0d10; /* kit-ui-check-ignore: dark canvas */
   --bg-surface: #0c0d10; /* kit-ui-check-ignore: dark lifted reading surface */
   --bg-inset: #14151a; /* kit-ui-check-ignore: one step above the surface */
   --bg-surface-hover: #1d1f26; /* kit-ui-check-ignore: two steps above the surface */
   --bg-raised: #191b22; /* kit-ui-check-ignore: raised control surface */
+  --edge-highlight: rgba(255, 255, 255, 0.08); /* kit-ui-check-ignore: dark top-edge sheen token */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.55); /* kit-ui-check-ignore: obsidian dark small shadow */
+  --shadow-md: 0 2px 8px rgba(0, 0, 0, 0.6); /* kit-ui-check-ignore: obsidian dark medium shadow */
+  --shadow-lg: 0 10px 28px rgba(0, 0, 0, 0.72); /* kit-ui-check-ignore: obsidian dark popover shadow */
+  --sidebar-group-header-bg: #0b0c0f; /* kit-ui-check-ignore: dark sidebar group band */
+  --sidebar-row-hover-bg: #171920; /* kit-ui-check-ignore: dark sidebar row hover */
+  --bg-row-selected: #1d1f28; /* kit-ui-check-ignore: lifted selected row on the dark rail */
+  --terminal-bg: #08090c; /* kit-ui-check-ignore: matches the dark xterm theme */
+}
+
+/* Quiet dark ink, borders, and semantic accents. Muted text and 16%-tinted
+   accents clear AA on every step. Keep kit's high-contrast palette
+   authoritative when enabled. */
+:root.dark[data-kit-theme="quiet"]:not(.high-contrast) {
   --border-default: #282a32; /* kit-ui-check-ignore: crisp control edges on the dark surface */
   --border-muted: #1b1d24; /* kit-ui-check-ignore: quiet dividers on the dark surface */
   --text-primary: #f7f7f9; /* kit-ui-check-ignore: crisp primary ink, 18:1 on surface */
@@ -228,13 +240,39 @@
   --accent-red: #f87171; /* kit-ui-check-ignore: AA on its 16% tint */
   --accent-teal: #38d9d0; /* kit-ui-check-ignore: AA on its 16% tint */
   --status-waiting: #d1b370; /* kit-ui-check-ignore: AA on its 16% tint */
-  --edge-highlight: rgba(255, 255, 255, 0.08); /* kit-ui-check-ignore: dark top-edge sheen token */
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.55); /* kit-ui-check-ignore: obsidian dark small shadow */
-  --shadow-md: 0 2px 8px rgba(0, 0, 0, 0.6); /* kit-ui-check-ignore: obsidian dark medium shadow */
-  --shadow-lg: 0 10px 28px rgba(0, 0, 0, 0.72); /* kit-ui-check-ignore: obsidian dark popover shadow */
-  --sidebar-group-header-bg: #0b0c0f; /* kit-ui-check-ignore: dark sidebar group band */
-  --sidebar-row-hover-bg: #171920; /* kit-ui-check-ignore: dark sidebar row hover */
-  --bg-row-selected: #1d1f28; /* kit-ui-check-ignore: lifted selected row on the dark rail */
+}
+
+/* Workspace host themes (Slate, Manila, Evergreen) in dark mode: kit-ui layers
+   inset < primary < surface for card-on-canvas apps, which puts Forge's
+   full-bleed panes on the lighter surface and punches darker cutouts for relief
+   (pane headers, inset cards, inline code, nav track). Keep each theme's dark
+   canvas as the workbench surface, lift relief (--bg-inset) one step above it,
+   and keep terminals on the theme's deepest shade. */
+:root.dark[data-kit-theme="slate"] {
+  --bg-surface: #1d222b; /* kit-ui-check-ignore: slate dark workbench surface matching host canvas */
+  --bg-inset: #262c37; /* kit-ui-check-ignore: slate dark lifted relief one step above surface */
+  --sidebar-group-header-bg: #1a1f27; /* kit-ui-check-ignore: slate dark sidebar group band */
+  --sidebar-row-hover-bg: #262c37; /* kit-ui-check-ignore: slate dark sidebar row hover */
+  --bg-row-selected: #2d3442; /* kit-ui-check-ignore: slate dark selected sidebar row */
+  --terminal-bg: #171b22; /* kit-ui-check-ignore: slate dark terminal canvas */
+}
+
+:root.dark[data-kit-theme="manila"] {
+  --bg-surface: #211e1a; /* kit-ui-check-ignore: manila dark workbench surface matching host canvas */
+  --bg-inset: #2a2722; /* kit-ui-check-ignore: manila dark lifted relief one step above surface */
+  --sidebar-group-header-bg: #1e1b17; /* kit-ui-check-ignore: manila dark sidebar group band */
+  --sidebar-row-hover-bg: #2a2722; /* kit-ui-check-ignore: manila dark sidebar row hover */
+  --bg-row-selected: #322e28; /* kit-ui-check-ignore: manila dark selected sidebar row */
+  --terminal-bg: #1a1815; /* kit-ui-check-ignore: manila dark terminal canvas */
+}
+
+:root.dark[data-kit-theme="evergreen"] {
+  --bg-surface: #151c18; /* kit-ui-check-ignore: evergreen dark workbench surface matching host canvas */
+  --bg-inset: #1e2822; /* kit-ui-check-ignore: evergreen dark lifted relief one step above surface */
+  --sidebar-group-header-bg: #121815; /* kit-ui-check-ignore: evergreen dark sidebar group band */
+  --sidebar-row-hover-bg: #1e2822; /* kit-ui-check-ignore: evergreen dark sidebar row hover */
+  --bg-row-selected: #243029; /* kit-ui-check-ignore: evergreen dark selected sidebar row */
+  --terminal-bg: #101612; /* kit-ui-check-ignore: evergreen dark terminal canvas */
 }
 
 /* Base. The root stays at the browser default (no html font-size) so the

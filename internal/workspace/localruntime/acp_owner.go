@@ -739,6 +739,7 @@ func RunACPOwner(ctx context.Context, configPath string) (err error) {
 	if idleTimeout <= 0 {
 		idleTimeout = acpOwnerIdleTimeout
 	}
+	agent.markUsed()
 	go reapACPOwner(ctx, agent, service, paths.Dir, paths.Socket, idleTimeout)
 	var clients sync.WaitGroup
 	var connections sync.Map
@@ -761,12 +762,13 @@ func RunACPOwner(ctx context.Context, configPath string) (err error) {
 		naturalExit = true
 	case <-service.stop:
 	}
-	// ctx may have ended the owner; stopping the agent must still finish.
-	err = agent.Stop(context.WithoutCancel(ctx))
-	// Close the listener, which removes the socket, before acknowledging a
-	// stop, so a caller that sees the reply finds no socket left to dial.
+	// Close the listener, which removes the socket, before stopping the agent
+	// or acknowledging a stop, so a caller that sees the exit or park finds no
+	// socket left to dial.
 	_ = listener.Close()
 	<-accepted
+	// ctx may have ended the owner; stopping the agent must still finish.
+	err = agent.Stop(context.WithoutCancel(ctx))
 	drained := make(chan struct{})
 	go func() { clients.Wait(); close(drained) }()
 	if naturalExit {

@@ -65,6 +65,9 @@ type t3Fixture struct {
 	projectRoot string
 	// onSettle runs when T3 Code receives a settle, before it answers.
 	onSettle func()
+	// onMove runs when T3 Code receives a thread worktree move, before it
+	// answers.
+	onMove func(payload map[string]any)
 
 	mu        sync.Mutex
 	rpcs      []fakeRPCCall
@@ -245,6 +248,9 @@ func (f *t3Fixture) serveRPC(w http.ResponseWriter, r *http.Request) {
 	case "orchestration.dispatchCommand":
 		if req.Payload["type"] == "thread.settle" && f.onSettle != nil {
 			f.onSettle()
+		}
+		if req.Payload["type"] == "thread.metadata.update" && f.onMove != nil {
+			f.onMove(req.Payload)
 		}
 	case "orchestration.forceStopThread":
 		if f.stillStopping.Load() {
@@ -646,6 +652,12 @@ func TestDeletingWorkspaceMovesT3CodeThreadsOffTheRemovedWorktree(t *testing.T) 
 	projectRoot := f.moveProject(t)
 	// Forge removes the files of a worktree it made, unlike an external one.
 	f.ownWorktree(t)
+	// The first thread is resumed at once, so T3 Code checks its branch out
+	// before Forge moves the second thread.
+	f.onMove = func(payload map[string]any) {
+		path, _ := payload["worktreePath"].(string)
+		_ = os.MkdirAll(path, 0o755)
+	}
 
 	rec := f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID+"?force=true", nil, nil)
 	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
@@ -659,7 +671,6 @@ func TestDeletingWorkspaceMovesT3CodeThreadsOffTheRemovedWorktree(t *testing.T) 
 	assert.Equal(t, target, moves[1]["worktreePath"], "Git checks a branch out in one worktree, so the threads share it")
 	assert.Equal(t, filepath.Join(f.home, "worktrees", filepath.Base(projectRoot)), filepath.Dir(target))
 	assert.Regexp(t, `^feat-demo-[0-9a-f]{16}$`, filepath.Base(target))
-	assert.NoDirExists(t, target, "T3 Code checks the branch out when the thread runs again")
 	for _, move := range moves {
 		assert.Equal(t, "feat/demo", move["branch"])
 		assert.Equal(t, f.worktree, move["expectedWorktreePath"])
@@ -694,6 +705,24 @@ func TestDeletingWorkspaceKeepsT3CodeThreadsWhoseProjectWentWithTheWorktree(t *t
 	rec := f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID+"?force=true", nil, nil)
 	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
 	require.NoDirExists(t, f.worktree)
+	assert.Empty(t, f.worktreeMoves())
+}
+
+// A T3 Code worktrees folder Forge cannot read leaves the thread where it
+// was, and the deletion still finishes.
+func TestDeletingWorkspaceFinishesWhenT3CodeWorktreesFolderIsUnusable(t *testing.T) {
+	t.Parallel()
+	f := newT3Fixture(t)
+	f.reportThreadWorktree(t)
+	f.launch(t)
+	f.moveProject(t)
+	f.ownWorktree(t)
+	// A file where the worktrees folder belongs makes every candidate path
+	// fail with "not a directory".
+	require.NoError(t, os.WriteFile(filepath.Join(f.home, "worktrees"), nil, 0o600))
+
+	rec := f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID+"?force=true", nil, nil)
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
 	assert.Empty(t, f.worktreeMoves())
 }
 

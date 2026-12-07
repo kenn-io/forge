@@ -348,6 +348,10 @@ func (s *Handler) moveT3CodeThreadsOffRemovedWorktrees(ctx context.Context, thre
 	// The worktree is already gone, so a canceled request must not skip this.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), t3CleanupTimeout)
 	defer cancel()
+	// Git checks a branch out in only one worktree, so the threads of one
+	// worktree share a folder. It is chosen once: a thread resumed before the
+	// next move creates it, and a second check would pick another folder.
+	targets := make(map[[3]string]string)
 	for _, thread := range threads {
 		state := thread.state
 		if state.Branch == "" || state.WorktreePath == "" || state.ProjectID == "" {
@@ -356,9 +360,18 @@ func (s *Handler) moveT3CodeThreadsOffRemovedWorktrees(ctx context.Context, thre
 		if _, err := os.Lstat(state.WorktreePath); !errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		if err := s.t3Code.MoveThreadToManagedWorktree(
-			ctx, thread.id, state.ProjectID, state.WorktreePath, state.Branch,
-		); err != nil {
+		key := [3]string{state.ProjectID, state.WorktreePath, state.Branch}
+		target, ok := targets[key]
+		if !ok {
+			var err error
+			target, err = s.t3Code.ManagedWorktreePath(ctx, state.ProjectID, state.WorktreePath, state.Branch)
+			if err != nil {
+				slog.Warn("choose a T3 Code worktree for a removed worktree", "thread_id", thread.id, "err", err)
+				continue
+			}
+			targets[key] = target
+		}
+		if err := s.t3Code.MoveThreadWorktree(ctx, thread.id, state.WorktreePath, target, state.Branch); err != nil {
 			slog.Warn("move T3 Code thread off its removed worktree", "thread_id", thread.id, "err", err)
 		}
 	}

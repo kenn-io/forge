@@ -557,6 +557,14 @@ func resolveT3Binary(home string, state *RuntimeState) string {
 			}
 		}
 	}
+	// The T3 Code desktop app runs its server inside the app, not as a t3
+	// binary, and writes a launcher for its bundled CLI to <home>/bin. On
+	// Windows that launcher is a batch file, which Forge does not run.
+	if runtime.GOOS != "windows" {
+		if candidate := filepath.Join(home, "bin", "t3"); isExecutable(candidate) {
+			return candidate
+		}
+	}
 	if resolved, err := exec.LookPath("t3"); err == nil {
 		return resolved
 	}

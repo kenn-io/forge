@@ -104,7 +104,7 @@ func (d *DormantACP) Command(command ACPCommand) error {
 		if running := d.attachRunning(); running != nil {
 			return running.Command(command)
 		}
-		if status := d.mirror.source.Status(); status.Running || status.UnlinkedError != nil {
+		if status := d.mirror.source.Status(); status.Running {
 			return d.mirror.command(command, status)
 		}
 	}

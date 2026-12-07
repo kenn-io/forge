@@ -770,8 +770,8 @@ machines that are available. See
 ### Adopting external agents
 
 By default, Forge tracks only workspaces you create inside Forge. To have Forge
-adopt an agent you started in an external terminal (including Herdr panes and
-T3 Code threads) once its Git worktree holds the head of an open pull request,
+adopt an agent you started in an external terminal (including Herdr panes) or a
+T3 Code thread once its Git worktree holds the head of an open pull request,
 turn on **Settings → Workspaces → Adopt agents started outside Forge**, or
 enable `adopt_external_agents`:
 
@@ -781,7 +781,9 @@ adopt_external_agents = true
 ```
 
 Deleting an adopted workspace removes only the Forge record and leaves the
-worktree, branch, and running agent intact. See
+worktree, branch, and running agent intact. The exception is a T3 Code thread:
+deleting its workspace stops and settles the thread, as it does for a thread
+started from Forge. See
 [Continue an agent you started elsewhere](workflows/workspaces.md#continue-an-agent-you-started-elsewhere)
 for supported clients, `PATH` requirements, and session continuation rules.
 

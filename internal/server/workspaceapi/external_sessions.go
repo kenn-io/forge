@@ -32,9 +32,6 @@ const (
 	// pull request to be noticed; a hook event makes it due at once. It keeps a
 	// session from costing Git processes on every pass.
 	externalSessionRecheckInterval = 30 * time.Second
-	// t3CodeThreadRecheckInterval bounds how often Forge polls T3 Code to check
-	// whether a linked thread was settled.
-	t3CodeThreadRecheckInterval = 30 * time.Second
 	// t3CodeThreadCheckTimeout bounds one read-only `t3 thread show` status check.
 	t3CodeThreadCheckTimeout = 10 * time.Second
 	// externalDeliverTimeout bounds one Herdr or T3 Code CLI call.
@@ -58,9 +55,8 @@ type externalSessionCheck struct {
 }
 
 type externalSessionTracker struct {
-	mu              sync.Mutex
-	checks          map[externalSessionID]externalSessionCheck
-	t3CodeCheckedAt map[string]time.Time
+	mu     sync.Mutex
+	checks map[externalSessionID]externalSessionCheck
 }
 
 func (t *externalSessionTracker) markDue(id externalSessionID, hook agentactivity.HookEvent) {
@@ -94,29 +90,6 @@ func (t *externalSessionTracker) forget(id externalSessionID) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	delete(t.checks, id)
-}
-
-func (t *externalSessionTracker) startT3CodeCheck(threadID string) bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.t3CodeCheckedAt == nil {
-		t.t3CodeCheckedAt = make(map[string]time.Time)
-	}
-	if checkedAt, ok := t.t3CodeCheckedAt[threadID]; ok && time.Since(checkedAt) < t3CodeThreadRecheckInterval {
-		return false
-	}
-	t.t3CodeCheckedAt[threadID] = time.Now()
-	return true
-}
-
-func (t *externalSessionTracker) retainT3CodeThreads(keep map[string]struct{}) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	for threadID := range t.t3CodeCheckedAt {
-		if _, ok := keep[threadID]; !ok {
-			delete(t.t3CodeCheckedAt, threadID)
-		}
-	}
 }
 
 // startCheck reports whether an adoption check is due and, if so, starts its
@@ -242,9 +215,8 @@ func (s *Handler) recordExternalAgentHook(ctx context.Context, agent string, inp
 		sessionID == "" || strings.TrimSpace(hook.CWD) == "" {
 		return nil
 	}
-	// If this T3 Code thread was launched by Forge as a first-class t3code
-	// runtime session, route its hook activity directly to that session and
-	// skip external adoption so Forge never creates a duplicate mirrored chat.
+	// A T3 Code thread Forge launched or the inventory mapped has a T3 Code
+	// runtime session, which takes the thread's hook activity.
 	if t3Thread := strings.TrimSpace(input.T3CodeThread); t3Thread != "" {
 		owned, ownedErr := s.db.GetWorkspaceRuntimeSessionByT3CodeThread(ctx, t3Thread)
 		if ownedErr != nil {
@@ -272,7 +244,7 @@ func (s *Handler) recordExternalAgentHook(ctx context.Context, agent string, inp
 		slog.Warn("read external agent session", "agent", agent, "err", err)
 		return nil
 	}
-	if saved != nil && (saved.HandedOffAt != nil || saved.T3CodeUnlinked) {
+	if saved != nil && saved.HandedOffAt != nil {
 		s.externalSessions.forget(externalSessionID{agent, sessionID})
 		return nil
 	}
@@ -290,14 +262,6 @@ func (s *Handler) recordExternalAgentHook(ctx context.Context, agent string, inp
 	if hook.HookEventName == "SessionEnd" && t3CodeThread == "" && saved != nil && saved.T3CodeThreadID != "" {
 		t3CodeThread = saved.T3CodeThreadID
 	}
-	unlinked := false
-	if t3CodeThread != "" {
-		if ok, err := s.db.IsT3CodeThreadUnlinked(ctx, t3CodeThread); err != nil {
-			slog.Warn("check unlinked t3code thread", "err", err)
-		} else {
-			unlinked = ok
-		}
-	}
 	processID, _ := strconv.Atoi(input.AgentPID)
 	if err := s.db.RecordExternalAgentSession(ctx, db.ExternalAgentSession{
 		Agent: agent, SessionID: sessionID, CWD: hook.CWD, TranscriptPath: hook.TranscriptPath,
@@ -314,12 +278,13 @@ func (s *Handler) recordExternalAgentHook(ctx context.Context, agent string, inp
 			return nil
 		}
 		s.externalSessions.forget(id)
-	} else if unlinked || isT3CodeSubagentThread(t3CodeThread) {
+	} else if t3CodeThread != "" {
+		// Only the T3 Code inventory gives a T3 Code thread a workspace.
 		s.externalSessions.forget(id)
 	} else {
 		s.externalSessions.markDue(id, hook)
 	}
-	if unlinked || saved == nil || saved.RuntimeSessionKey == "" || s.agentActivity == nil {
+	if saved == nil || saved.RuntimeSessionKey == "" || s.agentActivity == nil {
 		return nil
 	}
 	ws, err := s.db.GetWorkspace(ctx, saved.WorkspaceID)
@@ -388,10 +353,8 @@ func (s *Handler) runExternalAgentSessionPass(ctx context.Context) {
 		slog.Warn("list ended external agent sessions", "err", err)
 		return
 	}
-	// Running and T3 Code-owned sessions come first, so a worktree's active
-	// agent keeps its chat even while T3 Code's idle agent process is stopped.
 	sessions = append(sessions, ended...)
-	s.checkLinkedT3CodeThreads(ctx, sessions)
+	s.runT3CodeThreadInventory(ctx)
 	adopt := s.configSnapshot().AdoptExternalAgents
 	for i := range sessions {
 		session := &sessions[i]
@@ -400,7 +363,9 @@ func (s *Handler) runExternalAgentSessionPass(ctx context.Context) {
 			s.endExternalSession(ctx, id, *session)
 			continue
 		}
-		if !adopt || session.WorkspaceID != "" || session.T3CodeUnlinked || isT3CodeSubagentThread(session.T3CodeThreadID) ||
+		// T3 Code threads get workspaces from the T3 Code inventory, which
+		// reads T3 Code's own state, not from their hooks.
+		if !adopt || session.WorkspaceID != "" || session.T3CodeThreadID != "" ||
 			(session.EndedAt != nil && session.EndedAt.Before(adoptableSince)) ||
 			!s.externalSessions.startCheck(id) ||
 			localruntime.MirroredTranscriptIsRoborev(session.Agent, session.TranscriptPath) ||
@@ -416,95 +381,13 @@ func (s *Handler) runExternalAgentSessionPass(ctx context.Context) {
 	}
 }
 
-// checkLinkedT3CodeThreads checks whether any adopted T3 Code thread has been
-// settled in T3 Code and permanently breaks its bridge link when so.
-func (s *Handler) checkLinkedT3CodeThreads(ctx context.Context, sessions []db.ExternalAgentSession) {
-	linked := make(map[string]struct{})
-	for i := range sessions {
-		session := &sessions[i]
-		if session.T3CodeThreadID == "" || session.T3CodeUnlinked || isT3CodeSubagentThread(session.T3CodeThreadID) || session.WorkspaceID == "" {
-			continue
-		}
-		linked[session.T3CodeThreadID] = struct{}{}
-	}
-	s.externalSessions.retainT3CodeThreads(linked)
-	for threadID := range linked {
-		if !s.externalSessions.startT3CodeCheck(threadID) {
-			continue
-		}
-		settled, err := checkT3CodeThreadSettled(ctx, s.t3CLI(), threadID)
-		if err != nil {
-			if !errors.Is(err, exec.ErrNotFound) && ctx.Err() == nil {
-				slog.Warn("check t3code thread settled state", "thread_id", threadID, "err", err)
-			}
-			continue
-		}
-		if settled {
-			if err := s.unlinkT3CodeThread(ctx, threadID); err != nil {
-				slog.Warn("unlink settled t3code thread", "thread_id", threadID, "err", err)
-				continue
-			}
-			markSessionsUnlinked(sessions, threadID)
-		}
-	}
-}
-
-func markSessionsUnlinked(sessions []db.ExternalAgentSession, threadID string) {
-	for i := range sessions {
-		if sessions[i].T3CodeThreadID == threadID {
-			sessions[i].T3CodeUnlinked = true
-		}
-	}
-}
-
-// unlinkT3CodeThread permanently breaks Forge's bridge link for a T3 Code
-// thread: captures each session's current transcript byte size so read-only
-// history stays frozen, records the thread as unlinked, clears live agent
-// activity, and notifies open workspace views.
+// unlinkT3CodeThread records that Forge stopped following a T3 Code thread, so
+// the inventory never maps it again and Forge sends it no more prompts.
 func (s *Handler) unlinkT3CodeThread(ctx context.Context, threadID string) error {
 	if s.db == nil || threadID == "" {
 		return nil
 	}
-	sessions, err := s.db.ListExternalAgentSessionsByT3CodeThread(ctx, threadID)
-	if err != nil {
-		return fmt.Errorf("list sessions for t3code thread: %w", err)
-	}
-	limits := make([]db.ExternalAgentTranscriptLimit, 0, len(sessions))
-	for _, session := range sessions {
-		if session.UnlinkedTranscriptBytes != nil {
-			continue
-		}
-		var size int64
-		if session.TranscriptPath != "" {
-			if info, statErr := os.Stat(session.TranscriptPath); statErr == nil && info.Mode().IsRegular() {
-				size = info.Size()
-			}
-		}
-		limits = append(limits, db.ExternalAgentTranscriptLimit{
-			Agent:     session.Agent,
-			SessionID: session.SessionID,
-			Bytes:     size,
-		})
-	}
-	if err := s.db.UnlinkT3CodeThread(ctx, threadID, time.Now(), limits...); err != nil {
-		return err
-	}
-	broadcast := make(map[string]struct{})
-	for _, session := range sessions {
-		s.externalSessions.forget(externalSessionID{session.Agent, session.SessionID})
-		if session.RuntimeSessionKey != "" && s.agentActivity != nil {
-			if err := s.agentActivity.Remove(session.Agent, session.SessionID, session.RuntimeSessionKey); err != nil {
-				slog.Warn("clear unlinked agent activity", "session_key", session.RuntimeSessionKey, "err", err)
-			}
-		}
-		if session.WorkspaceID != "" {
-			broadcast[session.WorkspaceID] = struct{}{}
-		}
-	}
-	for workspaceID := range broadcast {
-		s.broadcastWorkspaceStatus(workspaceID)
-	}
-	return nil
+	return s.db.UnlinkT3CodeThread(ctx, threadID, time.Now())
 }
 
 func externalProcessGone(session db.ExternalAgentSession) bool {
@@ -545,38 +428,11 @@ func (s *Handler) endExternalSession(ctx context.Context, id externalSessionID, 
 func (s *Handler) adoptExternalSession(
 	ctx context.Context, session *db.ExternalAgentSession, running []db.ExternalAgentSession,
 ) error {
-	if isT3CodeSubagentThread(session.T3CodeThreadID) {
-		return nil
-	}
 	match, err := s.workspacePRMonitor.FindExternalWorktreePR(ctx, session.CWD, func(remote string) *db.PlatformIdentity {
 		return projects.ParseRemoteURLWithKnownPlatforms(remote, s.knownProjectPlatformHosts())
 	})
 	if err != nil || match == nil {
 		return err
-	}
-	if session.T3CodeThreadID != "" {
-		if unlinked, err := s.db.IsT3CodeThreadUnlinked(ctx, session.T3CodeThreadID); err != nil {
-			return err
-		} else if unlinked {
-			return nil
-		}
-		if settled, err := checkT3CodeThreadSettled(ctx, s.t3CLI(), session.T3CodeThreadID); err == nil && settled {
-			if err := s.unlinkT3CodeThread(ctx, session.T3CodeThreadID); err != nil {
-				return err
-			}
-			markSessionsUnlinked(running, session.T3CodeThreadID)
-			return nil
-		} else if err != nil && !errors.Is(err, exec.ErrNotFound) && ctx.Err() == nil {
-			slog.Warn("check t3code thread settled state before adoption", "thread_id", session.T3CodeThreadID, "err", err)
-		}
-		// Deleting the workspace while `t3 thread show` runs unlinks the thread;
-		// recheck before adopting into or recreating a workspace.
-		if unlinked, err := s.db.IsT3CodeThreadUnlinked(ctx, session.T3CodeThreadID); err != nil {
-			return err
-		} else if unlinked {
-			markSessionsUnlinked(running, session.T3CodeThreadID)
-			return nil
-		}
 	}
 	ws, created, err := s.externalWorkspace(ctx, match)
 	if err != nil || ws == nil {
@@ -584,24 +440,15 @@ func (s *Handler) adoptExternalSession(
 	}
 	if !created {
 		for _, other := range running {
-			// An idle T3 Code session only holds the workspace while its chat
-			// is open. Disconnected sessions never hold the workspace.
-			if other.WorkspaceID == ws.ID && !other.T3CodeUnlinked && (other.EndedAt == nil || other.T3CodeThreadID == "") {
+			if other.WorkspaceID == ws.ID {
 				return nil
 			}
 		}
 		// A chat may have resumed the session from the picker while it waited,
 		// and two chats would drive the one conversation over each other.
-		chats, mirrored, err := s.workspaceChatsWithMirrored(ctx, ws.ID)
+		chats, err := s.workspaceChats(ctx, ws.ID)
 		if err != nil {
 			return err
-		}
-		// T3 Code ends an idle thread's agent process and resumes the session
-		// on the next turn, so its open chat still holds the workspace while linked.
-		for _, other := range mirrored {
-			if other.HandedOffAt == nil && other.T3CodeThreadID != "" && !other.T3CodeUnlinked {
-				return nil
-			}
 		}
 		if held, err := s.runtime.ACPSessionHeld(ws.ID, session.SessionID, chats); err != nil || held {
 			return err
@@ -767,25 +614,11 @@ func (s *Handler) mirrorStatus(
 	if err != nil || current == nil {
 		return localruntime.ACPMirrorStatus{Running: true}
 	}
-	if current.T3CodeUnlinked {
-		return localruntime.ACPMirrorStatus{
-			Running:             true,
-			Writable:            false,
-			UnlinkedError:       errT3CodeUnlinked,
-			TranscriptPath:      current.TranscriptPath,
-			TranscriptEndOffset: current.UnlinkedTranscriptBytes,
-			Prompted:            current.Prompted,
-		}
-	}
-	// T3 Code ends an idle thread's agent process and resumes the session for
-	// the thread's next turn, so an exit there never hands the session to Forge.
-	t3Code := current.T3CodeThreadID != ""
-	t3Subagent := isT3CodeSubagentThread(current.T3CodeThreadID)
-	if !t3Code && (current.EndedAt != nil || externalProcessGone(*current)) {
+	if current.EndedAt != nil || externalProcessGone(*current) {
 		return localruntime.ACPMirrorStatus{TranscriptPath: current.TranscriptPath, Prompted: current.Prompted}
 	}
 	status := localruntime.ACPMirrorStatus{
-		Running: true, Writable: !t3Subagent && (current.HerdrPaneID != "" || t3Code), StopElsewhere: t3Code,
+		Running: true, Writable: current.HerdrPaneID != "",
 		TranscriptPath: current.TranscriptPath, Prompted: current.Prompted,
 	}
 	for _, report := range s.agentActivity.LiveReportsForWorkspace(ws.WorktreePath, []string{item.SessionKey}) {
@@ -800,23 +633,15 @@ func (s *Handler) mirrorStatus(
 	return status
 }
 
-// deliverToExternalAgent sends a person's prompt to the T3 Code thread the agent
-// runs in, or types a prompt or stop into its Herdr pane. The agent's transcript
-// then shows it, the same as if it had been typed there.
+// deliverToExternalAgent types a person's prompt or stop into the agent's Herdr
+// pane. The agent's transcript then shows it, the same as if it had been typed
+// there.
 func (s *Handler) deliverToExternalAgent(
 	ctx context.Context, session db.ExternalAgentSession, command localruntime.ACPCommand,
 ) error {
 	current, err := s.db.GetExternalAgentSession(ctx, session.Agent, session.SessionID)
 	if err != nil {
 		return err
-	}
-	if current != nil && current.T3CodeUnlinked {
-		return errT3CodeUnlinked
-	}
-	// A T3 Code server started in a Herdr pane passes that pane to its agents,
-	// so the thread goes first.
-	if current != nil && current.T3CodeThreadID != "" {
-		return s.deliverToT3CodeThread(ctx, current.T3CodeThreadID, command)
 	}
 	if current == nil || current.HerdrPaneID == "" {
 		return localruntime.ErrACPMirrorReadOnly
@@ -847,15 +672,10 @@ func (s *Handler) deliverToExternalAgent(
 	return fmt.Errorf("herdr: %w: %s", err, strings.TrimSpace(string(output)))
 }
 
-// errT3CodeStop refuses a stop for an agent T3 Code runs: its CLI only queues
-// messages.
-const errT3CodeStop = localruntime.ACPMirrorRefusalError("this agent runs in a T3 Code thread; stop its reply in T3 Code")
-
-// errT3CodeSubagent refuses sending prompts to a T3 Code child/subagent thread:
 // sending to a finished child thread starts a new subagent task on its parent.
-const errT3CodeSubagent = localruntime.ACPMirrorRefusalError("this agent ran as a T3 Code subagent; continue in its parent thread in T3 Code")
 
-// errT3CodeUnlinked refuses input once a T3 Code thread's bridge link broke.
+// errT3CodeUnlinked refuses a prompt to a T3 Code thread that was settled or
+// that Forge stopped following.
 const errT3CodeUnlinked = localruntime.ACPMirrorRefusalError("this chat is disconnected from T3 Code; start a new chat in Forge to continue")
 
 var errT3CLINotFound = errors.New("t3 isn't on the Forge daemon's PATH, so Forge can't send this prompt to the agent's T3 Code thread")
@@ -885,16 +705,10 @@ func isT3CodeSubagentThread(threadID string) bool {
 		strings.HasPrefix(threadID, "thread:subagent:")
 }
 
-// deliverToT3CodeThread verifies thread is still unsettled, then sends command
+// deliverToT3CodeThread verifies thread is still unsettled, then sends prompt
 // through T3 Code's CLI. Any status-check failure fails closed so a settled
 // thread is never reopened.
-func (s *Handler) deliverToT3CodeThread(ctx context.Context, thread string, command localruntime.ACPCommand) error {
-	if isT3CodeSubagentThread(thread) {
-		return errT3CodeSubagent
-	}
-	if command.Type != "prompt" {
-		return errT3CodeStop
-	}
+func (s *Handler) deliverToT3CodeThread(ctx context.Context, thread, prompt string) error {
 	settled, err := checkT3CodeThreadSettled(ctx, s.t3CLI(), thread)
 	// T3 Code reports a thread it has not committed yet as missing, as it
 	// does one deleted from T3 Code, so a missing thread is not ended: a
@@ -929,7 +743,7 @@ func (s *Handler) deliverToT3CodeThread(ctx context.Context, thread string, comm
 	} else if unlinked {
 		return errT3CodeUnlinked
 	}
-	return sendToT3CodeThread(ctx, s.t3CLI(), thread, command.Text)
+	return sendToT3CodeThread(ctx, s.t3CLI(), thread, prompt)
 }
 
 // t3PromptNotSentError is a delivery failure before Forge handed the prompt to
@@ -1032,10 +846,7 @@ func (s *Handler) startMirroredChat(
 	if err != nil {
 		return nil, fmt.Errorf("read external agent session: %w", err)
 	}
-	if current != nil && current.T3CodeUnlinked {
-		return nil, errT3CodeUnlinked
-	}
-	if current == nil || current.T3CodeThreadID != "" || (current.EndedAt == nil && !externalProcessGone(*current)) {
+	if current == nil || (current.EndedAt == nil && !externalProcessGone(*current)) {
 		return nil, localruntime.ErrACPMirrorStillRunning
 	}
 	target, ok := s.externalChatTarget(session.Agent)

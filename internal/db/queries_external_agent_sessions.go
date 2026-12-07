@@ -39,35 +39,21 @@ type ExternalAgentSession struct {
 	RuntimeSessionKey string
 	// HandedOffAt is when the session moved into a Forge-run agent in its chat.
 	HandedOffAt *time.Time
-	// T3CodeUnlinked is true when the session's T3 Code thread link was broken
-	// (by deleting its Forge workspace or settling the thread in T3 Code).
-	T3CodeUnlinked bool
-	// UnlinkedTranscriptBytes caps how much of TranscriptPath the read-only
-	// chat reads after its T3 Code thread link broke, keeping its history
-	// frozen even if the thread is later unsettled and appends more turns.
-	UnlinkedTranscriptBytes *int64
 }
 
 const externalAgentSessionSelect = `
 	SELECT s.agent, s.session_id, s.cwd, s.transcript_path, s.process_id, s.process_start,
 	       s.herdr_pane_id, s.herdr_socket_path, s.t3code_thread_id, s.prompted, s.first_seen_at,
-	       s.ended_at, s.workspace_id, s.runtime_session_key, s.handed_off_at,
-	       s.unlinked_transcript_bytes,
-	       CASE WHEN u.t3code_thread_id IS NOT NULL OR s.unlinked_transcript_bytes IS NOT NULL THEN 1 ELSE 0 END
-	FROM forge_external_agent_sessions s
-	LEFT JOIN forge_unlinked_t3code_threads u
-	  ON s.t3code_thread_id != '' AND u.t3code_thread_id = s.t3code_thread_id`
+	       s.ended_at, s.workspace_id, s.runtime_session_key, s.handed_off_at
+	FROM forge_external_agent_sessions s`
 
 func scanExternalAgentSession(scanner interface{ Scan(...any) error }) (ExternalAgentSession, error) {
 	var session ExternalAgentSession
 	var ended, handedOff sql.NullTime
-	var unlinkedBytes sql.NullInt64
-	var unlinked int
 	err := scanner.Scan(
 		&session.Agent, &session.SessionID, &session.CWD, &session.TranscriptPath,
 		&session.ProcessID, &session.ProcessStart, &session.HerdrPaneID, &session.HerdrSocketPath,
 		&session.T3CodeThreadID, &session.Prompted, &session.FirstSeenAt, &ended, &session.WorkspaceID, &session.RuntimeSessionKey, &handedOff,
-		&unlinkedBytes, &unlinked,
 	)
 	if err != nil {
 		return ExternalAgentSession{}, err
@@ -81,11 +67,6 @@ func scanExternalAgentSession(scanner interface{ Scan(...any) error }) (External
 		at := handedOff.Time.UTC()
 		session.HandedOffAt = &at
 	}
-	if unlinkedBytes.Valid {
-		size := unlinkedBytes.Int64
-		session.UnlinkedTranscriptBytes = &size
-	}
-	session.T3CodeUnlinked = unlinked != 0
 	return session, nil
 }
 
@@ -109,13 +90,7 @@ func (d *DB) RecordExternalAgentSession(ctx context.Context, session ExternalAge
 		    herdr_socket_path = excluded.herdr_socket_path,
 		    t3code_thread_id = excluded.t3code_thread_id,
 		    ended_at = NULL
-		WHERE handed_off_at IS NULL
-		  AND unlinked_transcript_bytes IS NULL
-		  AND NOT EXISTS (
-		      SELECT 1 FROM forge_unlinked_t3code_threads u
-		      WHERE forge_external_agent_sessions.t3code_thread_id != ''
-		        AND u.t3code_thread_id = forge_external_agent_sessions.t3code_thread_id
-		  )`,
+		WHERE handed_off_at IS NULL`,
 		session.Agent, session.SessionID, session.CWD, session.TranscriptPath,
 		session.ProcessID, session.ProcessStart, session.HerdrPaneID, session.HerdrSocketPath, session.T3CodeThreadID, session.Prompted,
 	)
@@ -180,12 +155,6 @@ func (d *DB) ListActiveExternalAgentSessions(ctx context.Context) ([]ExternalAge
 // ListActiveExternalAgentSessions.
 func (d *DB) ListEndedUnadoptedExternalAgentSessions(ctx context.Context, since time.Time) ([]ExternalAgentSession, error) {
 	return d.listExternalAgentSessions(ctx, `s.ended_at >= ? AND s.workspace_id = '' AND s.t3code_thread_id = '' AND s.handed_off_at IS NULL`, since.UTC())
-}
-
-// ListExternalAgentSessionsByT3CodeThread returns every recorded session
-// associated with the given T3 Code thread, oldest first.
-func (d *DB) ListExternalAgentSessionsByT3CodeThread(ctx context.Context, threadID string) ([]ExternalAgentSession, error) {
-	return d.listExternalAgentSessions(ctx, `s.t3code_thread_id = ?`, threadID)
 }
 
 func (d *DB) listExternalAgentSessions(ctx context.Context, where string, args ...any) ([]ExternalAgentSession, error) {
@@ -275,53 +244,23 @@ func (d *DB) DeleteEndedUnadoptedExternalAgentSessions(ctx context.Context, ende
 	return nil
 }
 
-// ExternalAgentTranscriptLimit pairs an external agent session with the byte
-// length to freeze when its T3 Code thread unlinks.
-type ExternalAgentTranscriptLimit struct {
-	Agent     string
-	SessionID string
-	Bytes     int64
-}
-
-// UnlinkT3CodeThread permanently marks a T3 Code thread's Forge bridge link as
-// broken and freezes each provided session's transcript byte limit in one
-// transaction. Repeated calls preserve the original unlinked_at and byte limit.
-func (d *DB) UnlinkT3CodeThread(
-	ctx context.Context, threadID string, at time.Time, limits ...ExternalAgentTranscriptLimit,
-) error {
+// UnlinkT3CodeThread records that Forge stopped following a T3 Code thread.
+// Repeated calls keep the first unlinked_at.
+func (d *DB) UnlinkT3CodeThread(ctx context.Context, threadID string, at time.Time) error {
 	if threadID == "" {
 		return nil
 	}
-	tx, err := d.rw.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin unlink t3code thread: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	for _, limit := range limits {
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE forge_external_agent_sessions
-			SET unlinked_transcript_bytes = ?
-			WHERE agent = ? AND session_id = ? AND unlinked_transcript_bytes IS NULL`,
-			limit.Bytes, limit.Agent, limit.SessionID,
-		); err != nil {
-			return fmt.Errorf("freeze unlinked session transcript: %w", err)
-		}
-	}
-	if _, err := tx.ExecContext(ctx, `
+	if _, err := d.rwExecContext(ctx, `
 		INSERT OR IGNORE INTO forge_unlinked_t3code_threads (t3code_thread_id, unlinked_at)
 		VALUES (?, ?)`,
 		threadID, at.UTC(),
 	); err != nil {
 		return fmt.Errorf("unlink t3code thread: %w", err)
 	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit unlink t3code thread: %w", err)
-	}
 	return nil
 }
 
-// IsT3CodeThreadUnlinked reports whether threadID's Forge bridge link has been
-// permanently broken.
+// IsT3CodeThreadUnlinked reports whether Forge stopped following threadID.
 func (d *DB) IsT3CodeThreadUnlinked(ctx context.Context, threadID string) (bool, error) {
 	if threadID == "" {
 		return false, nil

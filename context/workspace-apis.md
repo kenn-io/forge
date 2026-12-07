@@ -82,13 +82,14 @@ for hub launch specs.
   reporting hooks get an adopted workspace once their worktree matches an open
   PR head (sessions exiting without a workspace stay adoptable 1 hour). Forge
   never mutates that checkout or stops its agent on delete. Sessions with
-  `T3CODE_THREAD_ID` stay T3 Code-owned (route prompts via `t3 thread send`,
-  hide Stop, never hand off to Forge); T3 Code subagent threads
-  (`thread:delegated-task:`, `thread:subagent:`) stay held against resume but
-  are never adopted or messaged. Deleting an adopted workspace or settling a
-  T3 Code thread permanently breaks its link (`forge_unlinked_t3code_threads`),
-  leaving settled chats as frozen read-only history; unsettling never renews
-  the link. Agents launched by Roborev
+  `T3CODE_THREAD_ID` are never adopted: only the T3 Code inventory
+  (`t3code_inventory.go`, which reads T3 Code's thread snapshot) gives a
+  T3 Code thread a workspace, as a T3 Code runtime session. Their hooks report
+  activity to that session once it exists, and they stay held against resume.
+  Each pass also reports the request a mapped thread waits on from the snapshot,
+  since a waiting agent sends no hooks, and clears any approval or input
+  report on that session, hook ones included, that the snapshot does not show.
+  Agents launched by Roborev
   (`ROBOREV_AGENT_HOOK_SUPPRESS` or `CLAUDE_CODE_ENTRYPOINT=roborev`, plus
   Roborev-tagged Claude/Codex transcripts) stay quiet in `agent-hook` and are
   never adopted.

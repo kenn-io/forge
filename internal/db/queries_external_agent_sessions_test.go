@@ -163,94 +163,22 @@ func TestListActiveExternalAgentSessionsIncludesIdleT3CodeThreads(t *testing.T) 
 	assert.Nil(t, ended)
 }
 
-func TestUnlinkT3CodeThreadAndDeleteWorkspaceBreakLink(t *testing.T) {
+func TestUnlinkT3CodeThread(t *testing.T) {
 	ctx := t.Context()
-	assert := assert.New(t)
 	require := require.New(t)
 	database := openTestDB(t)
 
 	const threadA = "mcp:5f0c1e2a-0b7d-4c1e-9a43-2d6f8e1b7c90"
 	const threadB = "mcp:6a1d2f3b-1c8e-5d2f-0b54-3e7a9f2c8d01"
-
-	require.NoError(database.RecordExternalAgentSession(ctx, ExternalAgentSession{
-		Agent: "claude", SessionID: "s1", CWD: "/work/a", T3CodeThreadID: threadA,
-	}))
-	require.NoError(database.RecordExternalAgentSession(ctx, ExternalAgentSession{
-		Agent: "claude", SessionID: "s2", CWD: "/work/b", T3CodeThreadID: threadB,
-	}))
+	require.NoError(database.UnlinkT3CodeThread(ctx, threadA, time.Now()))
+	require.NoError(database.UnlinkT3CodeThread(ctx, threadA, time.Now()))
 
 	unlinked, err := database.IsT3CodeThreadUnlinked(ctx, threadA)
 	require.NoError(err)
-	assert.False(unlinked)
-
-	// Unlinking threadA freezes its transcript limit and marks both existing
-	// and later sessions on threadA unlinked without affecting threadB.
-	require.NoError(database.UnlinkT3CodeThread(ctx, threadA, time.Now(), ExternalAgentTranscriptLimit{
-		Agent: "claude", SessionID: "s1", Bytes: 128,
-	}))
-	// A second call must keep the original frozen byte limit.
-	require.NoError(database.UnlinkT3CodeThread(ctx, threadA, time.Now(), ExternalAgentTranscriptLimit{
-		Agent: "claude", SessionID: "s1", Bytes: 512,
-	}))
-
-	require.NoError(database.RecordExternalAgentSession(ctx, ExternalAgentSession{
-		Agent: "claude", SessionID: "s1-later", CWD: "/work/a", T3CodeThreadID: threadA,
-	}))
-
-	s1, err := database.GetExternalAgentSession(ctx, "claude", "s1")
+	assert.True(t, unlinked)
+	unlinked, err = database.IsT3CodeThreadUnlinked(ctx, threadB)
 	require.NoError(err)
-	require.NotNil(s1)
-	assert.True(s1.T3CodeUnlinked)
-	require.NotNil(s1.UnlinkedTranscriptBytes)
-	assert.Equal(int64(128), *s1.UnlinkedTranscriptBytes)
-
-	// Resuming an unlinked session outside T3 Code must keep its saved thread
-	// identity, frozen transcript limit, and unlinked status intact.
-	require.NoError(database.RecordExternalAgentSession(ctx, ExternalAgentSession{
-		Agent: "claude", SessionID: "s1", CWD: "/work/a", HerdrPaneID: "w9:p1", HerdrSocketPath: "/run/herdr.sock",
-	}))
-	s1AfterResume, err := database.GetExternalAgentSession(ctx, "claude", "s1")
-	require.NoError(err)
-	require.NotNil(s1AfterResume)
-	assert.True(s1AfterResume.T3CodeUnlinked)
-	assert.Equal(threadA, s1AfterResume.T3CodeThreadID)
-	assert.Empty(s1AfterResume.HerdrPaneID)
-	require.NotNil(s1AfterResume.UnlinkedTranscriptBytes)
-	assert.Equal(int64(128), *s1AfterResume.UnlinkedTranscriptBytes)
-
-	s1Later, err := database.GetExternalAgentSession(ctx, "claude", "s1-later")
-	require.NoError(err)
-	require.NotNil(s1Later)
-	assert.True(s1Later.T3CodeUnlinked)
-
-	s2, err := database.GetExternalAgentSession(ctx, "claude", "s2")
-	require.NoError(err)
-	require.NotNil(s2)
-	assert.False(s2.T3CodeUnlinked)
-
-	byThread, err := database.ListExternalAgentSessionsByT3CodeThread(ctx, threadA)
-	require.NoError(err)
-	require.Len(byThread, 2)
-
-	// Deleting a workspace permanently unlinks every T3 Code thread adopted
-	// into it, including sessions recorded on that thread afterwards.
-	require.NoError(database.InsertWorkspace(ctx, &Workspace{
-		ID: "ws-b", Platform: "github", PlatformHost: "github.com", RepoOwner: "acme", RepoName: "widget",
-		ItemType: WorkspaceItemTypePullRequest, ItemNumber: 42, GitHeadRef: "feature/b",
-		WorkspaceBranch: "feature/b", WorktreePath: "/work/b", TmuxSession: "forge-ws-b", Status: "ready",
-		ExternalWorktree: true,
-	}))
-	require.NoError(database.AdoptExternalAgentSession(ctx, "claude", "s2", "ws-b", "key-b"))
-	require.NoError(database.DeleteWorkspace(ctx, "ws-b"))
-
-	unlinkedB, err := database.IsT3CodeThreadUnlinked(ctx, threadB)
-	require.NoError(err)
-	assert.True(unlinkedB)
-
-	s2After, err := database.GetExternalAgentSession(ctx, "claude", "s2")
-	require.NoError(err)
-	require.NotNil(s2After)
-	assert.True(s2After.T3CodeUnlinked)
+	assert.False(t, unlinked)
 }
 
 func TestUnlinkedT3CodeThreadsMigrationBackfillsDeletedWorkspaces(t *testing.T) {

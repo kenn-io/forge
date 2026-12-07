@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/workspace/localruntime"
 )
@@ -74,19 +73,13 @@ func (s *Handler) listWorkspaceACPSessions(
 // decide which agent sessions the workspace holds: a chat forgotten after its
 // agent exited no longer holds one.
 func (s *Handler) workspaceChats(ctx context.Context, workspaceID string) (localruntime.ACPWorkspaceChats, error) {
-	chats, _, err := s.workspaceChatsWithMirrored(ctx, workspaceID)
-	return chats, err
-}
-
-func (s *Handler) workspaceChatsWithMirrored(ctx context.Context, workspaceID string) (localruntime.ACPWorkspaceChats, []db.ExternalAgentSession, error) {
 	var chats localruntime.ACPWorkspaceChats
-	var mirroredSessions []db.ExternalAgentSession
 	if s.db == nil {
-		return chats, nil, nil
+		return chats, nil
 	}
 	rows, err := s.db.ListWorkspaceRuntimeSessions(ctx, workspaceID)
 	if err != nil {
-		return chats, nil, httpapi.Internal("list workspace chats: " + err.Error())
+		return chats, httpapi.Internal("list workspace chats: " + err.Error())
 	}
 	for _, row := range rows {
 		if localruntime.LaunchTargetKind(strings.TrimSpace(row.Kind)) != localruntime.LaunchTargetACP {
@@ -95,14 +88,13 @@ func (s *Handler) workspaceChatsWithMirrored(ctx context.Context, workspaceID st
 		chats.Keys = append(chats.Keys, row.SessionKey)
 		mirrored, err := s.db.GetExternalAgentSessionByRuntimeKey(ctx, row.SessionKey)
 		if err != nil {
-			return chats, nil, httpapi.Internal("read mirrored chat: " + err.Error())
+			return chats, httpapi.Internal("read mirrored chat: " + err.Error())
 		}
 		if mirrored != nil {
 			chats.Mirrored = append(chats.Mirrored, mirrored.SessionID)
-			mirroredSessions = append(mirroredSessions, *mirrored)
 		}
 	}
-	return chats, mirroredSessions, nil
+	return chats, nil
 }
 
 // heldWorkspaceChats returns the workspace's stored chats plus active external

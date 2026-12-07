@@ -201,6 +201,8 @@ type Handler struct {
 	workspaceRuntimeLocks httpapi.KeyedLocks
 	// t3Launches joins overlapping identical T3 Code launches into one thread.
 	t3Launches singleflight.Group
+	// t3Inventory paces reads of T3 Code's threads for workspace mapping.
+	t3Inventory t3CodeInventoryPacer
 	// runtimeRecoveryPassMu serializes recovery passes with each other. It
 	// guards runtimeRecoveryCursor and keeps the base-terminal bookkeeping a
 	// pass reads and rewrites around its I/O from interleaving.

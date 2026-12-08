@@ -36,7 +36,7 @@
 </script>
 
 <Card class="agent-setup" title="Set up with your coding agent">
-  <p>{#each parts as part, index (index)}{#if "code" in part}<code>{part.code}</code>{:else}{part.text}{/if}{/each}</p>
+  <blockquote>{#each parts as part, index (index)}{#if "code" in part}<code>{part.code}</code>{:else}{part.text}{/if}{/each}</blockquote>
   <Button onclick={() => void copyPrompt()}>
     {#if copyResult === "Copied"}<CheckIcon size={14} aria-hidden="true" />{:else}<CopyIcon size={14} aria-hidden="true" />{/if}{copyResult || "Copy prompt"}
   </Button>
@@ -48,7 +48,14 @@
 </nav>
 
 <style>
-  p { margin: 0 0 var(--space-4); color: var(--text-secondary); line-height: 1.5; overflow-wrap: anywhere; }
+  blockquote {
+    margin: 0 0 var(--space-4);
+    padding-left: var(--space-5);
+    border-left: 1px solid var(--border-muted);
+    color: color-mix(in srgb, var(--text-primary) 50%, var(--text-secondary));
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
   code { font-family: var(--font-mono); font-size: var(--font-size-sm); white-space: nowrap; }
   nav { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-4); font-size: var(--font-size-sm); }
   nav span { color: var(--text-muted); }

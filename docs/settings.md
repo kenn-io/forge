@@ -16,15 +16,17 @@ category.
 | --- | --- |
 | Appearance | Choose the color theme and contrast, and show the desktop PR sidebar as two-line rows or as the table Activity uses, with Repo, Author, Item, and When columns and each pull request's status at the end of its Item cell. Sidebars 560px or narrower hide When and shorten Repo and Author to leave room for titles. Narrower sidebars, focus lists, and phone lists use two-line rows. Switches under **Shown in the PR table** hide the repository, author, labels, CI counts, review state, stack position, star, or time from the table. These choices apply only to the browser you set them in. |
 | Visible modes | Choose which pages appear in the app header. |
+| Accounts | Connect GitHub, GitLab, Forgejo, and Gitea accounts with a token, inspect account readiness, or replace a saved token. On a fleet spoke, this panel links to the hub's Accounts page. |
 | Repositories | Import repositories, review untracked repositories you opened by link with one-click Add, refresh tracking globs, choose local clones, and hide repositories from the app. |
 | Sync | Choose how often Forge syncs and how much default-branch history it keeps, pause automatic background sync with airplane mode, and adjust the hourly sync budget. |
 | Pull requests | Choose whether Forge may merge a pull request from the middle of a detected stack. |
 | Detail views and Activity | Set the initial timeline size, the defaults used when Activity opens, and whether Forge checks your provider for notifications. |
-| Workspaces | Choose the default workspace machine (local, fleet member, or devbox), issue branch names, when idle sessions stop, whether to adopt agents started outside Forge, optional Roborev initialization for managed clones, the default right sidebar, ACP fonts, and terminal appearance and retention. |
+| Workspaces | Choose the default workspace machine (local, fleet member, or devbox), issue branch names, when idle sessions stop, whether to adopt agents started outside Forge, the terminal multiplexer (`tmux` or `Rex`), optional Roborev initialization for managed clones, the default right sidebar, ACP fonts, and terminal appearance and retention. |
 | Kata mappings | Override the repository matched to a Kata project. |
 | Workspace agents | Enable agents and edit the command, arguments, and environment used to launch each one. |
-| Quick actions | Create one-click agent launches with preset prompts and optional ACP model, mode, or effort choices. |
+| Quick actions | Create one-click agent launches with preset prompts and optional ACP model, mode, or effort choices. Multiple quick actions can share a label when each targets a different agent. |
 | Fleet federation | Connect remote Forge hosts and control which sessions they share. |
+| MCP companion | Enable or disable the local MCP companion, configure its listener port and diff cache size, and inspect its endpoint. |
 
 Each form saves from its own panel, and you can switch between categories
 without losing unfinished edits. Repository actions such as add, refresh, and
@@ -44,10 +46,13 @@ configuration-file option, see [Airplane mode](configuration.md#airplane-mode).
 
 ## Settings that apply after a restart
 
-**Sync → Sync every** and **Activity → Notifications** take effect when Forge
-restarts. After you change one, its row shows **Restart now**; Settings
-reconnects once Forge is back. On a fleet spoke these settings belong to the
-hub, so the row says they apply after the hub restarts.
+**Sync → Sync every**, **Activity → Notifications**, **MCP companion**, and
+**Fleet federation** take effect when Forge restarts. After you save a change
+that needs a restart, the panel shows **Restart now**; Settings reconnects once
+Forge is back. If the saved settings fail to load or a configured port is
+already in use, Forge reports the error and keeps running. On a fleet spoke,
+Sync and Notifications belong to the hub, so the row says they apply after the
+hub restarts.
 
 Notifications **Off** stops Forge from checking your provider for new
 notifications. Notifications already saved stay in Activity, and marking one
@@ -76,7 +81,10 @@ font_size = 16
 
 ## When to edit the configuration file
 
-Settings does not store provider credentials. For credentials and for options
-without an app control, such as the Roborev endpoint, tmux command, and Docs
-folders, edit the configuration file as described in
+**Settings → Accounts** connects GitHub, GitLab, Forgejo, and Gitea accounts
+by writing validated tokens into private token files in Forge's data directory
+rather than into `config.toml`. For Bitbucket credentials, scoped GitHub owner
+tokens (`[[github_owner_tokens]]`), GitHub Apps, environment-variable
+credentials, and options without an app control such as the Roborev endpoint,
+tmux command, and Docs folders, edit the configuration file as described in
 [Configuration](configuration.md).

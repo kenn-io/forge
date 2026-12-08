@@ -4,6 +4,175 @@ Notable changes across Kenn Forge releases. Full release archives, checksums,
 and release notes are published on
 [GitHub Releases](https://github.com/kenn-io/forge/releases).
 
+## Unreleased
+
+### Breaking changes and upgrade notes
+
+- **T3 Code thread adoption moved from hooks to T3 Code's thread inventory.**
+  Forge no longer creates a workspace or mirrored chat from hooks sent by a T3
+  Code thread. Instead, every 30 seconds it reads T3 Code's own thread snapshot
+  on the same host and attaches active, non-snoozed threads in linked worktrees
+  as full T3 Code sessions. Any T3 Code chat that v0.10.0 mirrored from hooks
+  becomes an ordinary mirrored chat and no longer sends prompts to its thread;
+  delete the old mirrored chat if the workspace also gains T3 Code's own chat.
+  Deleting the workspace of a T3 Code thread now stops and settles the thread
+  in T3 Code, matching threads launched from Forge.
+- **Notification polling configuration.** Under `[notifications]`,
+  `polling_disabled` and `sync_interval` replace the older `enabled` key, which
+  is now ignored. Use **Settings → Activity → Notifications** to switch between
+  **On**, **Slower**, and **Off**.
+
+### New features
+
+- **T3 Code agent with embedded chat.** Launch a built-in **T3 Code** agent
+  (`protocol = "t3code"`) inside a workspace's existing worktree and work in
+  T3 Code's own chat directly inside the workspace tab while T3 Code is running
+  on the same host. Quick action rows on a local T3 Code thread also include a
+  pencil button to drop the prompt into T3 Code's message box as an editable
+  draft instead of sending it immediately. Forge discovers the `t3` launcher in
+  `~/.t3` (`$T3CODE_HOME`) as well as on `PATH`, and when deleting a
+  Forge-managed worktree, moves settled threads to T3 Code's worktrees path so
+  unsettling a thread later lets T3 Code recreate the checkout. See
+  [T3 Code](configuration.md#t3-code) and
+  [Continue an agent you started elsewhere](workflows/workspaces.md#continue-an-agent-you-started-elsewhere).
+- **Rex terminal multiplexer.** Run new workspaces in
+  [Rex](https://www.superlogical.com/rex/docs) 1.0.1 or later instead of tmux
+  by choosing **Settings → Workspaces → Terminal multiplexer → Rex** or running
+  `kenn-forge terminal use rex` (inspect readiness with
+  `kenn-forge terminal status --json`). Each workspace keeps the multiplexer it
+  was created with. When the Rex server stops, open tabs show an unreachable
+  notice instead of a stale terminal; when Rex restarts, Forge detects the
+  restart, closes restored shells, and resumes saved agent conversations right
+  away while keeping open panes in place. See
+  [Rex workspaces](configuration.md#rex-workspaces).
+- **Start and create workspaces from local repositories.** First-run setup now
+  starts with local Git repositories on your computer so you can open
+  **Workspaces** without connecting a code host first. Local repositories added
+  during setup appear in **New workspace** and branch from their current `HEAD`.
+  First-run setup also shows when `gh` or `glab` is missing or not signed in,
+  offers a copyable coding-agent setup prompt while no code host is ready, and
+  adds inline copy buttons to setup commands. See
+  [Quick start](quickstart.md#complete-first-run-setup).
+- **Connect provider accounts and restart Forge from Settings.** Connect
+  GitHub, GitLab, Forgejo, and Gitea accounts with a token in first-run setup
+  or **Settings → Accounts** (with **Connect** actions on credential errors
+  during repository import, and hub links on fleet spokes). Forge validates
+  tokens before saving them to private token files in its data directory.
+  Settings now also puts **General** (**Appearance** and **Visible modes**)
+  first, adds controls for sync interval, default-branch history retention,
+  notification polling (**On**, **Slower**, **Off**), issue branch names, idle
+  session stop, and outside-agent adoption, and adds a **Restart now** button
+  for settings that need a restart (Sync, Notifications, MCP companion, and
+  Fleet federation). See [Change settings in the app](settings.md).
+- **Filter lists by GitHub `@org/team`, `@org`, and `@user` mentions.** Type
+  `@org/team`, `@org`, or `@user` in the Activity, PRs, Issues, Workspaces, or
+  Worklists search box to filter by author, or prefix with `!` or `NOT` to
+  exclude matching authors. Quote literal `@` text such as `"@types/node"`.
+  GitHub team and organization membership is cached for 15 minutes using your
+  organization user credential. See
+  [Follow activity across repositories](workflows/activity.md#choose-the-right-view).
+- **Start a repository preset from a GitHub team.** Choose **Select from GitHub
+  team…** in the repository selector to snapshot a team's configured
+  repositories into a preset. See
+  [Refresh one repository](workflows/activity.md#refresh-one-repository).
+- **React to GitHub comments with emoji.** Select **Add reaction** in the
+  action row of a GitHub pull request or issue comment to add a GitHub emoji
+  reaction without leaving Forge.
+- **Filter worklists by assignment and issues by workspace.** The Worklists
+  **Filters** menu adds **Unassigned** under **Items** (cycling through off,
+  unassigned only, and assigned only for both pull requests and issues). The
+  **Issues** list adds **Has workspace**, and **Activity** now applies **Has
+  workspace** to issues as well as pull requests. Turning off **Commits** in
+  Activity now hides pull request commits alongside default-branch commits.
+- **Waiting agent state for background work.** Claude and Codex hook sessions
+  and ACP chats that finish a turn while background commands or scheduled
+  wakeups are still running now show as **Waiting** instead of **Done**, sort
+  right after **Working**, and are skipped by idle runtime stop.
+- **Antigravity ACP steering, plans, and subagent markers.** Follow-up messages
+  sent while an Antigravity (`agy` 1.5.0+) chat is running now steer the active
+  turn instead of queueing, checklists render as chat plans, and native
+  subagent and swarm launches display subagent markers.
+- **Reuse quick action labels across agents.** Configure multiple quick actions
+  with the same label when each targets a different agent. Quick action menus
+  show the agent name beside each label and sort matching labels by agent name.
+- **Shared embedding server support.** When a shared embedding choice names an
+  embedding server and lists `kenn-forge`, Forge embeds through that server
+  automatically when it has no local `[embeddings]` configuration and rebuilds
+  its index if the model changes. `kenn-forge embeddings local` warns before
+  replacing a shared server. See
+  [Semantic search](configuration.md#semantic-search).
+
+### Improvements
+
+- **Paged open pull requests and search beyond loaded rows.** The **Open** pull
+  request list now loads in pages of 200 with scroll-to-load. Command palette
+  **Title** mode searches pull request titles beyond the loaded page under the
+  active list filters, and `j` / `k` navigation loads missing rows across
+  direct links, search results, and repository-group boundaries.
+- **Faster repository source browser.** The source browser reuses each
+  repository's managed bare clone instead of maintaining a separate clone,
+  skips `refs/pull/*` and unchanged advertised refs, loads commit-pinned files
+  in parallel with refs, virtualizes the file tree so last-changed commits load
+  only for visible rows, and cleans up old source-browser clones on startup.
+- **Persistent deferred merges and clearer auto-merge notices.** Forge's
+  deferred **Merge after CI** queue now persists in SQLite across daemon
+  restarts. Provider auto-merge notices and status tooltips name who enabled
+  auto-merge and explain remaining blockers (merge conflicts, repository rules,
+  failing CI) once CI finishes. Merge-queue branches in repositories that
+  disallow GitHub auto-merge now fall back to Forge's deferred-merge worker.
+- **Higher-contrast quiet theme and host-theme support.** Refined light and
+  dark quiet-theme palettes improve surface contrast and pane separation, and
+  embedded Forge instances now follow their host page's theme.
+- **Inline local Markdown media in ACP chats.** Local images, videos, and audio
+  referenced in assistant Markdown render inline in chat messages while leaving
+  copied Markdown paths unchanged.
+- **Resilient historical archives.** Archiving continues from saved progress
+  after a repository is renamed or moved, and `kenn-forge archive pause`
+  followed by `kenn-forge archive start` now retries repository-level and
+  authentication blocks.
+- **Resilient background sync and rate-limit handling.** Background sync,
+  archive, and relay reads now time out after two minutes without response data
+  so a silent GitHub or GitLab host cannot stall other repositories. GitHub
+  GraphQL, GitLab, and Forgejo/Gitea honor `Retry-After` without stalling
+  healthy hosts, affordable issues refresh behind unaffordable pull requests,
+  GitHub notification scans resume across budget windows using GitHub's `Date`
+  watermark, failed issue timelines reload on a later pass, and unchanged
+  oversized pull requests keep their detail fetch timestamp.
+- **Resilient database upgrades and managed clones.** Interrupted database
+  migrations finish on the next start instead of blocking startup, and managed
+  Git clones recover automatically from abandoned fetch lock files when no
+  older Git process is active in that repository.
+
+### Bug fixes
+
+- Devbox credential brokers now refuse contributor fork credentials and
+  credential erase requests for service accounts, while developer accounts keep
+  their Git fork access.
+- Forge suppresses its agent hooks inside Roborev review agents and skips
+  Roborev-tagged transcripts during external-session adoption so automated
+  reviews do not create workspaces.
+- Agents working inside a workspace subfolder stay visible in the workspace
+  list, and `/clear` ends the prior conversation and records the new one.
+- `kenn-forge mcp serve` now forwards MCP `2026-07-28` request headers so
+  clients negotiate `2026-07-28` without falling back to `2025-11-25`, the ACP
+  MCP proxy enables full-duplex HTTP/1.1 to avoid truncated SSE replies under
+  load, and newly restored ACP chat owners no longer park mid-attach.
+- GitLab comment, reply, issue, and inline review publish requests are no
+  longer retried automatically on 5xx responses, preventing duplicate posts and
+  reporting uncertain outcomes clearly.
+- Activity API and MCP `since` timestamps with non-UTC offsets now normalize to
+  UTC so callers in any time zone receive the same activity.
+- Fleet spokes now tolerate hours of clock skew against the hub without
+  dropping out, and brief hub restarts no longer flash the hub-offline banner.
+- Background pull request refreshes no longer close the **Request changes**
+  review form or discard its draft, and posting a comment on a newly opened
+  pull request reconciles synced discussion cleanly.
+- Opening a link to an untracked repository now names the missing repository,
+  the quota popover keeps rows in a stable order, and narrow screens keep the
+  repository import dialog footer visible and threaded Activity rails readable.
+
+---
+
 ## [v0.10.0](https://github.com/kenn-io/forge/releases/tag/v0.10.0) (2026-12-01)
 
 ### New features

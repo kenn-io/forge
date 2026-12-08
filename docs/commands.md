@@ -13,9 +13,9 @@ kenn-forge embeddings local
 kenn-forge embeddings local --yes --config /path/to/config.toml
 ```
 
-Setup asks for confirmation before downloading files and before switching to
-the built-in server. After it finishes, restart Forge to apply the new
-settings.
+Setup asks for confirmation before downloading files, before replacing a shared
+embedding server that lists Forge, and before switching to the built-in server.
+After it finishes, restart Forge to apply the new settings.
 
 ## Manage the daemon
 
@@ -244,6 +244,27 @@ only config files. To check hook and MCP readiness, run
 `status` exits with `1` when it can't inspect an agent's hook config. That
 agent's row shows `unknown` with the error, and the other agents are still
 listed.
+
+## Choose a workspace terminal multiplexer
+
+Inspect or switch the terminal multiplexer that new workspaces use on this
+host:
+
+```sh
+kenn-forge terminal status
+kenn-forge terminal status --json
+kenn-forge terminal use rex
+kenn-forge terminal use rex --rex-endpoint /run/user/1000/rex/server.sock
+kenn-forge terminal use tmux
+```
+
+Switching applies to new workspaces without restarting Forge, while existing
+workspaces keep the multiplexer they were created with. `terminal use rex`
+verifies that a local Rex 1.0.1 or later server can run workspaces before
+writing the change; pass `--rex-endpoint` to target a socket other than your
+account's default, or pass an empty value to clear a saved override. Both
+subcommands accept `--config` and `--json`. See
+[Rex workspaces](configuration.md#rex-workspaces).
 
 ## Stand in for the GitHub CLI
 

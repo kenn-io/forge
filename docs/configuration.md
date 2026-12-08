@@ -97,7 +97,14 @@ applies to exact repositories, not glob patterns.
 
 ## Credentials
 
-Forge scopes credentials by provider and host:
+For GitHub, GitLab, Forgejo, and Gitea, the quickest way to connect a host is
+first-run setup or **Settings → Accounts**, which validates your token and
+stores it in a private token file under `provider-tokens/` in Forge's data
+directory instead of writing it into `config.toml`. On a fleet spoke,
+**Settings → Accounts** links to the hub.
+
+For environment variables, custom token file paths, Bitbucket, or scoped GitHub
+owner routes, configure credentials in TOML by provider and host:
 
 ```toml
 github_token_env = "KENN_FORGE_GITHUB_TOKEN"
@@ -439,8 +446,8 @@ default_branch_max_commits = 5000
 
 These filter defaults apply when you open Activity, and explicit filters in the
 URL take precedence. An empty `item_types` or `event_types` list selects none.
-The `commit` event filter controls default-branch commits, while PR commits
-stay part of their PR timeline. The retention limits control how much
+The `commit` event filter controls both default-branch commits and commits on
+pull requests. The retention limits control how much
 default-branch history Forge stores locally. **Settings → Sync → Branch history
 kept** sets `default_branch_retention_days` without a restart; raising it does
 not bring back commits already removed.
@@ -858,9 +865,15 @@ The Rex server must run on the same machine as the workspace.
 
 Browser tabs and Rex apps share each terminal. Shells and terminal agents keep
 running in Rex while Forge restarts, and their tabs reconnect afterwards. If
-the connection to Rex drops, Forge reconnects and leaves the program running.
-Rex accepts UTF-8 input. Programs using legacy byte-encoded mouse coordinates
-can misread clicks in larger terminals.
+the connection to Rex drops or the Rex server stops, open tabs show an
+unreachable or reconnecting notice instead of a stale terminal, and Forge
+reconnects automatically when Rex returns. When the Rex server itself restarts
+(for example during a Rex upgrade), Forge detects the restart, closes the
+restored shell, and resumes saved agent conversations right away without
+restarting Forge while keeping open panes in place; agents without a saved
+conversation are cleared, and shell tabs reattach. Rex accepts UTF-8 input.
+Programs using legacy byte-encoded mouse coordinates can misread clicks in
+larger terminals.
 
 Deleting a workspace closes its whole Rex session, including windows added in
 a Rex app. If Forge cannot reach or identify the session, deletion keeps the
@@ -868,8 +881,7 @@ workspace so you can retry. Force deletion removes the workspace and leaves any
 remaining session for you to close in Rex.
 
 Run `kenn-forge terminal use tmux` to return new workspaces to tmux. Keep Rex
-running for workspaces that already use it. Restarting Rex can end their
-programs.
+running for workspaces that already use it.
 
 ### Stopping idle workspaces
 

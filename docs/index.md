@@ -5,10 +5,10 @@ title: Overview
 # Kenn Forge
 
 Kenn Forge is an integrated agent workspace with local-first code forge sync. It
-pairs isolated Git worktrees for coding agents (native ACP chats and durable
-tmux terminals) with a local SQLite mirror of pull requests, issues, diffs,
-merge queues, security alerts, and activity across GitHub, GitLab, Forgejo,
-Gitea, and Bitbucket, served from a single binary.
+pairs isolated Git worktrees for coding agents (native ACP chats, embedded T3
+Code threads, and durable tmux or Rex terminals) with a local SQLite mirror of
+pull requests, issues, diffs, merge queues, security alerts, and activity across
+GitHub, GitLab, Forgejo, Gitea, and Bitbucket, served from a single binary.
 
 For a short visual tour, start with the [Guide to Forge](/guide/). To see what
 changed in the latest release, read the [Changelog](changelog.md).
@@ -63,9 +63,9 @@ item details without losing your place.
 queues, provider actions, and workspace creation in one view. Actions that a
 provider does not support remain visible but unavailable.
 
-**Workspaces** opens isolated Git worktrees with native ACP agent chats and
-durable tmux terminals, and **Worklists** lets MCP-connected agents hand you
-ranked queues with freshness tracking. **Repos** tracks open security
+**Workspaces** opens isolated Git worktrees with native ACP agent chats,
+embedded T3 Code threads, and durable tmux or Rex terminals, and **Worklists**
+lets MCP-connected agents hand you ranked queues with freshness tracking. **Repos** tracks open security
 vulnerabilities alongside the source browser for branches, tags, files,
 previews, and file history. When you open **Reviews** in a pull request
 workspace or click the **Roborev** chip on a pull request, Forge connects to

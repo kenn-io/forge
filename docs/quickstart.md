@@ -97,7 +97,7 @@ sync pull requests and start a workspace from one.
 </figure>
 
 1. **Choose local repositories.** Select the checkouts Forge finds, or add another path. Finish here to open Workspaces without connecting an account.
-2. **Connect a code host.** Choose GitHub, GitLab, Forgejo, or Gitea to add pull requests and reviews.
+2. **Connect a code host.** Choose GitHub, GitLab, Forgejo, or Gitea to add pull requests and reviews. The GitHub and GitLab rows show when `gh` or `glab` is not installed or not signed in, and while no code host is ready, setup offers a copyable prompt to hand setup to a coding agent.
 3. **Choose host repositories.** Select the repositories to sync.
 4. **Run the first sync.** Forge loads pull requests, issues, and activity.
 5. **Open a pull request and start a workspace.** Create a local worktree and open its working session.
@@ -107,8 +107,8 @@ You can leave setup at any time and come back later. Forge resumes unfinished se
 If GitHub discovery misses a repository, open **Settings → Repositories**.
 
 The Windows release supports the dashboard and provider actions. Local
-workspace sessions require Git and tmux on a Unix-like host. Use WSL or a
-remote Unix-like Forge host for that step.
+workspace sessions require Git and tmux (or [Rex](configuration.md#rex-workspaces))
+on a Unix-like host. Use WSL or a remote Unix-like Forge host for that step.
 
 ## Use the main views
 
@@ -116,7 +116,7 @@ remote Unix-like Forge host for that step.
 - [**PRs**](workflows/code-reviewer.md) and **Queues**. Review discussion, diffs, CI, merge queues, and merge state.
 - [**Issues**](workflows/issue-triager.md). Triage, comment, change state, or create a workspace.
 - [**Repos**](workflows/repositories.md). Track security vulnerabilities and browse configured source, refs, and file history.
-- [**Workspaces**](workflows/workspaces.md). Run ACP agent chats, durable tmux terminals, and one-click quick actions.
+- [**Workspaces**](workflows/workspaces.md). Run ACP agent chats, T3 Code threads, durable tmux or Rex terminals, and one-click quick actions.
 - [**Worklists**](workflows/worklists.md). Work through agent-ranked pull requests and issues.
 - [**Docs**](workflows/docs.md). Read and edit registered Markdown folders.
 - [**Settings**](settings.md). Manage repositories, agents, quick actions, modes, and app preferences.

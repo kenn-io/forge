@@ -17,15 +17,18 @@ when they add noise.
 For a focused list, open **Issues** and select an issue to read its title,
 body, labels, assignees, comments, and state.
 
-Search by text or issue number, and narrow the list by repository, state,
-whether you are involved, stars, or bot authorship. Stars are private to Forge
-and work well as a short personal follow-up list.
+Search by text, issue number, or `@org/team`, `@org`, and `@user` author
+mentions (prefix with `!` or `NOT` to exclude), and narrow the list by
+repository, state, labels, whether you are involved, unassigned state,
+**Has workspace**, stars, or bot authorship. Stars are private to Forge and
+work well as a short personal follow-up list.
 
 ## Decide the next action
 
 - Read the newest activity first.
 - Check labels and assignees, and update them when the provider supports it.
-- Comment when you need more information.
+- Comment when you need more information, or select **Add reaction** on a
+  GitHub issue comment to react with an emoji.
 - Close or reopen the issue when the provider and your credential allow it.
 - Star work that needs another pass.
 

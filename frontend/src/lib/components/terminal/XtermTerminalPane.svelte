@@ -116,6 +116,8 @@
   let rendererParked = false;
   let terminalSession: TerminalSessionController | null = null;
   let connectionGeneration = 0;
+  // The reason last shown for a server that could not attach, until output arrives.
+  let unavailableNotice: string | null = null;
   let imagePasteQueue = Promise.resolve();
   let imagePasteQueueGeneration = -1;
   let unregisterTextureAtlasParticipant: (() => void) | null = null;
@@ -1153,7 +1155,16 @@
           scheduleTerminalRefresh();
         }
       },
-      onMessage: handleTerminalMessage,
+      onMessage: (data) => {
+        unavailableNotice = null;
+        return handleTerminalMessage(data);
+      },
+      onUnavailable: (reason) => {
+        // Say it once per outage, not on every retry.
+        if (disposed || !terminal || reason === unavailableNotice) return;
+        unavailableNotice = reason;
+        terminal.write(`\r\n\x1b[90m[${reason} — retrying...]\x1b[0m\r\n`);
+      },
       onDisconnected: () => {
         onConnectionChange?.(false);
         cancelPendingTerminalSequence();

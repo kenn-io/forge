@@ -80,6 +80,9 @@ const rexInputWait = 5 * time.Second
 
 var errRexTerminalClosed = errors.New("the Rex terminal is closed")
 
+// rexReconnectingNotice is shown in the terminal when its Rex attachment is lost.
+const rexReconnectingNotice = "\r\n\x1b[90m[Lost the connection to Rex — reconnecting...]\x1b[0m\r\n"
+
 // rexTerminal is the part of Rex one attachment uses. Tests replace it.
 type rexTerminal struct {
 	// attach shows the terminal until its program exits or the attachment ends.
@@ -167,6 +170,9 @@ func (p *rexPTY) run(terminal rexTerminal) {
 			return -1, backoff.Permanent(p.ctx.Err())
 		}
 		lost = true
+		// Without this the tab keeps the last frame and looks alive while
+		// Rex is unreachable. The reattach repaints over it.
+		_, _ = rexPTYWriter{p}.Write([]byte(rexReconnectingNotice))
 		return -1, errors.Join(errors.New("lost the Rex terminal attachment"), err)
 	},
 		backoff.WithBackOff(newRexReattachBackOff()),

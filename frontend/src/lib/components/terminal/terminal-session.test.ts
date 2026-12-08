@@ -44,9 +44,9 @@ class ControlledWebSocket extends EventTarget implements WebSocket {
     this.dispatchEvent(new MessageEvent("message", { data }));
   }
 
-  peerClose(code = 1006): void {
+  peerClose(code = 1006, reason = ""): void {
     this.readyState = this.CLOSED;
-    this.dispatchEvent(new CloseEvent("close", { code }));
+    this.dispatchEvent(new CloseEvent("close", { code, reason }));
   }
 }
 
@@ -121,6 +121,55 @@ it.layer(makeTerminalSocketTest())("terminal socket reconnect", (it) => {
       yield* Effect.yieldNow;
       assert.lengthOf(probe.sockets, 2);
       assert.strictEqual(probe.sockets[0]?.closeCount, 1);
+
+      yield* Fiber.interrupt(fiber);
+    }),
+  );
+
+  it.effect("reports why the server could not attach and backs off while it cannot", () =>
+    Effect.gen(function* () {
+      const probe = yield* TerminalSocketProbe;
+      probe.sockets.length = 0;
+      const reasons: Array<string> = [];
+      const controller = makeTerminalSessionController({
+        url: () => "wss://example.invalid/terminal",
+        onMessage: () => "continue",
+        onUnavailable: (reason) => {
+          reasons.push(reason);
+        },
+      });
+      const fiber = yield* Effect.forkChild(Effect.scoped(controller.program));
+      const refuse = (index: number) =>
+        Effect.gen(function* () {
+          yield* Effect.repeat(Effect.yieldNow, { times: 5 });
+          probe.sockets[index]?.open();
+          yield* Effect.yieldNow;
+          probe.sockets[index]?.peerClose(1011, "Rex workspace shell unavailable");
+          yield* Effect.repeat(Effect.yieldNow, { times: 5 });
+        });
+
+      yield* refuse(0);
+      assert.deepStrictEqual(reasons, ["Rex workspace shell unavailable"]);
+      yield* TestClock.adjust("1 second");
+      yield* refuse(1);
+      assert.lengthOf(reasons, 2);
+      yield* TestClock.adjust("1999 millis");
+      assert.lengthOf(probe.sockets, 2, "the second refusal waits longer than the first");
+      yield* TestClock.adjust("1 millis");
+      yield* Effect.repeat(Effect.yieldNow, { times: 5 });
+      assert.lengthOf(probe.sockets, 3);
+
+      // A terminal that was streaming and then fails reconnects as before.
+      probe.sockets[2]?.open();
+      yield* Effect.yieldNow;
+      probe.sockets[2]?.message("output");
+      yield* Effect.repeat(Effect.yieldNow, { times: 5 });
+      probe.sockets[2]?.peerClose(1011, "Rex terminal unavailable");
+      yield* Effect.repeat(Effect.yieldNow, { times: 5 });
+      assert.lengthOf(reasons, 2);
+      yield* TestClock.adjust("1 second");
+      yield* Effect.repeat(Effect.yieldNow, { times: 5 });
+      assert.lengthOf(probe.sockets, 4);
 
       yield* Fiber.interrupt(fiber);
     }),

@@ -176,6 +176,12 @@ daemon; coding-agent hooks relay via `kenn-forge agent-hook`).
   modes from session-wide PTY state on reconnect (matching xterm.js 6) and
   deliver initial prompts via observed bracketed paste + delayed Enter (pass
   Claude prompts as CLI args).
+- A terminal socket the server accepts but cannot attach closes with 1011 and
+  a short reason; Fleet relays pass a host's close code and reason on
+  (`fleetapi/fleet_proxy.go::forwardWebSocketClose`). The pane shows that
+  reason once and retries with backoff
+  (`terminal/terminal-session.ts::serverUnavailableReason`). A lost Rex
+  attachment writes a reconnecting notice into the terminal's output.
 - Own text/image paste at the terminal container (works on plain HTTP). Accept
   bounded write-only OSC 52 only after a recent trusted DOM gesture (revoked
   immediately on focus loss/external click); loopback clipboard fallback

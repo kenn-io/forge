@@ -229,11 +229,19 @@ When you omit `--agent`, each command acts on every supported
 integration. The installed hooks report lifecycle activity to the running
 daemon. Codex prompts you once through `/hooks` to review the installed
 commands. On Windows, Claude hooks need Claude Code 2.1.139 or later. After
-upgrading Forge, rerun `kenn-forge agent-hook install` so it rewrites existing
-Claude hooks.
+upgrading Forge, rerun `kenn-forge agent-hook install` to update the Claude
+hooks it wrote.
 
 `--dry-run` reports the files `install` or `uninstall` would change without
 writing them.
+
+`install` and `uninstall` leave in place a hook that runs Forge's command but
+that Forge has no record of writing, unless it matches the hook Forge writes
+today and names no other manager. They print a line naming each such hook and
+any manager it declares, and continue with the other agents. This includes
+hooks an older Forge wrote before it kept ownership records. To take such hooks
+over or remove them, pass `--replace` to `agent-hook install`,
+`agent-hook uninstall`, or `agent setup`.
 
 `status` reports whether each agent's hook registration is current or needs
 install. If you installed with `--config` or `--binary`, pass the same values

@@ -189,7 +189,7 @@ func newAgentHookCommand(stdin io.Reader, stdout io.Writer) *cobra.Command {
 
 	for _, action := range []string{"install", "uninstall", "status"} {
 		var actionConfigPath, actionAgent, binary string
-		var dryRun bool
+		var dryRun, replace bool
 		leaf := &cobra.Command{
 			Use:   action,
 			Short: action + " kenn-forge agent lifecycle hooks",
@@ -198,7 +198,7 @@ func newAgentHookCommand(stdin io.Reader, stdout io.Writer) *cobra.Command {
 				if action == "status" {
 					return agentHookStatus(actionConfigPath, actionAgent, binary, stdout)
 				}
-				return installAgentHooks(action, actionConfigPath, actionAgent, binary, dryRun, stdout)
+				return installAgentHooks(action, actionConfigPath, actionAgent, binary, dryRun, replace, stdout)
 			},
 		}
 		leaf.Flags().StringVar(&actionConfigPath, "config", config.DefaultConfigPath(), "kenn-forge config path")
@@ -206,6 +206,7 @@ func newAgentHookCommand(stdin io.Reader, stdout io.Writer) *cobra.Command {
 		leaf.Flags().StringVar(&binary, "binary", "", "kenn-forge binary path used by installed hooks")
 		if action != "status" {
 			leaf.Flags().BoolVar(&dryRun, "dry-run", false, "preview changes without writing")
+			leaf.Flags().BoolVar(&replace, "replace", false, "also change hooks that run kenn-forge but that it has no record of writing")
 		} else {
 			leaf.Short = "Inspect agent hook registration"
 		}

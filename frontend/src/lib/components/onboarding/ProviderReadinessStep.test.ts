@@ -400,6 +400,15 @@ describe("ProviderReadinessStep", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "Copy prompt" })).toBeNull());
   });
 
+  it("presents the coding-agent prompt as a quote before the copy button", async () => {
+    renderStep({ ...callbacks, tooling });
+    const button = await screen.findByRole("button", { name: "Copy prompt" });
+    const quote = screen.getByText(/Help me set up Kenn Forge/, { selector: "blockquote" });
+    expect(quote.textContent).toContain("to connect my coding agents.");
+    expect(within(quote).getByText("kenn-forge agent setup", { selector: "code" })).toBeTruthy();
+    expect(quote.nextElementSibling).toBe(button);
+  });
+
   it("copies the coding-agent prompt", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     stubClipboard(writeText);

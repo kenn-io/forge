@@ -71,14 +71,14 @@
         {#if workspace.rex_session_label}
           <dt>Rex session</dt>
           <dd class="worktree-path">
-            <!-- kit-ui-check-ignore: session name keeps its existing copy action -->
+            <!-- kit-ui-check-ignore: preserves the existing inline copy action outside this command-copy change -->
             <code>{workspace.rex_session_label}</code>
             <CopyButton text={workspace.rex_session_label} ariaLabel="Copy Rex session name" title="Copy Rex session name" />
           </dd>
         {/if}
         <dt>Worktree</dt>
         <dd class="worktree-path">
-          <!-- kit-ui-check-ignore: worktree path keeps its existing copy action -->
+          <!-- kit-ui-check-ignore: preserves the existing inline copy action outside this command-copy change -->
           <code>{workspace.worktree_path}</code>
           <CopyButton text={workspace.worktree_path} ariaLabel="Copy worktree path" title="Copy worktree path" />
         </dd>

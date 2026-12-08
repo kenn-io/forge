@@ -94,7 +94,7 @@ test("dark canvas and sidebar use the approved color", async ({ page }) => {
 
 for (const [label, hostTheme, expectedSurface, expectedInset, expectedTerminal] of [
   ["standalone quiet", "", "rgb(12, 13, 16)", "rgb(20, 21, 26)", "rgb(8, 9, 12)"],
-  ["host quiet", "quiet", null, null, "rgb(8, 9, 12)"],
+  ["host quiet", "quiet", "rgb(21, 22, 24)", "rgb(28, 29, 32)", "rgb(8, 9, 12)"],
   ["host slate", "slate", "rgb(29, 34, 43)", "rgb(38, 44, 55)", "rgb(23, 27, 34)"],
   ["host manila", "manila", "rgb(33, 30, 26)", "rgb(42, 39, 34)", "rgb(26, 24, 21)"],
   ["host evergreen", "evergreen", "rgb(21, 28, 24)", "rgb(30, 40, 34)", "rgb(16, 22, 18)"],

@@ -248,7 +248,7 @@
 /* Host Quiet uses kit-ui's canvas for panes and its surface for relief. */
 :root.dark[data-kit-theme="quiet"][data-host-theme] {
   --bg-surface: var(--bg-primary);
-  --bg-inset: #14151a; /* kit-ui-check-ignore: kit-ui quiet dark surface at the current pin */
+  --bg-inset: #1c1d20; /* kit-ui-check-ignore: kit-ui quiet dark --bg-surface at the current pin */
 }
 
 /* Kenn uses the host's dark --bg-primary for panes and --bg-surface for relief. */

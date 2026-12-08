@@ -8,6 +8,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "vitest-browser-svelte";
 
 import "../../../app.css";
+import { setHostedDarkKenn } from "../../../test/hostTheme.js";
 
 import { makeAppRuntime, type OwnedAppRuntime } from "../../app/runtime.js";
 import type { TerminalSessionOptions } from "../terminal/terminal-session.js";
@@ -101,6 +102,44 @@ afterEach(async () => {
   document.body.replaceChildren();
   if (runtimeCapture.current) await Effect.runPromise(runtimeCapture.current.disposeEffect);
   runtimeCapture.current = undefined;
+});
+
+describe("ACPWorkspace request cards under host themes (browser)", () => {
+  it("lifts question and permission cards above the hosted pane", async () => {
+    const restoreTheme = setHostedDarkKenn();
+    const root = document.documentElement;
+    try {
+      const { host } = await renderChat(900);
+      socket.options!.onMessage(
+        encodeFixture({
+          messages: gutterMessages,
+          messageOffset: 0,
+          messageCount: gutterMessages.length,
+          connected: true,
+          configOptions: [],
+          configuring: false,
+          busy: false,
+          error: "",
+          elicitations: [{ id: "question", message: "Choose a name", schema: { properties: {} } }],
+          permissions: [{ id: "permission", title: "Edit file", options: [] }],
+        }),
+      );
+      await expect.poll(() => host.querySelectorAll(".request").length).toBe(2);
+      const cards = [...host.querySelectorAll<HTMLElement>(".request")];
+      const pane = getComputedStyle(document.body).getPropertyValue("--bg-surface").trim();
+      const relief = getComputedStyle(root).getPropertyValue("--bg-inset").trim();
+      const probe = document.createElement("div");
+      probe.style.backgroundColor = relief;
+      document.body.append(probe);
+      const expected = getComputedStyle(probe).backgroundColor;
+      probe.style.backgroundColor = pane;
+      expect(getComputedStyle(probe).backgroundColor).not.toBe(expected);
+      for (const card of cards) expect(getComputedStyle(card).backgroundColor).toBe(expected);
+      probe.remove();
+    } finally {
+      restoreTheme();
+    }
+  });
 });
 
 describe("ACPWorkspace message gutter (browser)", () => {

@@ -21,12 +21,14 @@ not oversized controls or decorative chrome.
   strong edges, `frontend/src/e-reader.css`). When a host page names a theme,
   Forge leaves its theme name unset so kit-ui draws the host's, unless an
   e-reader mode is selected. Forge's warm light quiet palette applies outside a
-  host page; in dark mode, Forge keeps its `#0c0d10` quiet surface/relief ladder
-  for both standalone and host-selected quiet and lifts `--bg-inset` above
+  host page; Forge's dark quiet ladder also applies outside a host page, while
+  host quiet uses kit-ui's palette. Dark host quiet and kenn use the theme
+  canvas for panes and the theme surface for relief. Forge lifts `--bg-inset` above
   `--bg-surface` (with `--terminal-bg` deepest) across dark workspace themes
   (`quiet`, `slate`, `manila`, `evergreen`) so relief surfaces never render as
-  darker cutouts. Muted and accent text must pass AA
-  on every surface step (and on accent `color-mix` tints up to 16%). Diff text
+  darker cutouts. Host kenn uses its surface color for `--terminal-bg`. Muted
+  and accent text must pass AA on every surface step (and on accent `color-mix`
+  tints up to 16%). Diff text
   uses `--text-primary`; terminals follow `--terminal-bg` with light-mode ANSI
   contrast floor (`terminal-appearance.ts`).
 - **Fonts:** bundled Inter (`--font-sans`) and MesloLGS NF (`--font-mono`, core

@@ -13,9 +13,28 @@ test.beforeEach(async ({ page }) => {
   await mockApi(page);
 });
 
+function installHostTheme(name: string) {
+  if (name === "kenn") {
+    (globalThis as { __KIT_UI_HOST_THEME_CHOICE__?: unknown }).__KIT_UI_HOST_THEME_CHOICE__ = {
+      subscribe(run: (value: unknown) => void) {
+        run({
+          name: "kenn",
+          tokens: {
+            light: { "--bg-primary": "#f7f8fa", "--bg-surface": "#ffffff" },
+            dark: { "--bg-primary": "#0c0d10", "--bg-surface": "#14151a" },
+          },
+        });
+        return () => {};
+      },
+    };
+  } else if (name) {
+    (globalThis as { __KIT_UI_HOST_THEME__?: string }).__KIT_UI_HOST_THEME__ = name;
+  }
+}
+
 for (const [label, host, saved, expected, dark, background, lightBackground] of [
   ["host theme", "manila", "quiet", "manila", true, "rgb(33, 30, 26)", null],
-  ["host quiet", "quiet", "quiet", "quiet", true, "rgb(12, 13, 16)", "rgb(247, 248, 250)"],
+  ["host quiet", "quiet", "quiet", "quiet", true, "rgb(21, 22, 24)", "rgb(247, 248, 250)"],
   ["e-reader", "manila", "e-reader", "e-reader", false, "rgb(255, 255, 255)", null],
   ["standalone", "", "quiet", "quiet", true, "rgb(12, 13, 16)", "rgb(232, 232, 228)"],
 ] as const) {
@@ -83,7 +102,7 @@ test("dark canvas and sidebar use the approved color", async ({ page }) => {
 
 for (const [label, hostTheme, expectedSurface, expectedInset, expectedTerminal] of [
   ["standalone quiet", "", "rgb(12, 13, 16)", "rgb(20, 21, 26)", "rgb(8, 9, 12)"],
-  ["host quiet", "quiet", "rgb(12, 13, 16)", "rgb(20, 21, 26)", "rgb(8, 9, 12)"],
+  ["host quiet", "quiet", "rgb(21, 22, 24)", "rgb(28, 29, 32)", "rgb(8, 9, 12)"],
   ["host slate", "slate", "rgb(29, 34, 43)", "rgb(38, 44, 55)", "rgb(23, 27, 34)"],
   ["host manila", "manila", "rgb(33, 30, 26)", "rgb(42, 39, 34)", "rgb(26, 24, 21)"],
   ["host evergreen", "evergreen", "rgb(21, 28, 24)", "rgb(30, 40, 34)", "rgb(16, 22, 18)"],
@@ -91,9 +110,7 @@ for (const [label, hostTheme, expectedSurface, expectedInset, expectedTerminal] 
   test(`dark relief lifts above the surface in ${label}`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: "dark" });
     if (hostTheme) {
-      await page.addInitScript((name) => {
-        (globalThis as { __KIT_UI_HOST_THEME__?: string }).__KIT_UI_HOST_THEME__ = name;
-      }, hostTheme);
+      await page.addInitScript(installHostTheme, hostTheme);
     }
     await page.goto("/pulls/github/acme/widgets/55");
     await expect(page.getByText("Add browser regression coverage").first()).toBeVisible();
@@ -119,6 +136,7 @@ for (const [label, hostTheme, expectedSurface, expectedInset, expectedTerminal] 
         surface,
         inset,
         terminal,
+        diff: resolveColor("--diff-bg"),
         surfaceLum: luminance(surface),
         insetLum: luminance(inset),
         terminalLum: luminance(terminal),
@@ -127,11 +145,34 @@ for (const [label, hostTheme, expectedSurface, expectedInset, expectedTerminal] 
 
     expect(resolved.surface).toBe(expectedSurface);
     expect(resolved.inset).toBe(expectedInset);
+    expect(resolved.diff).toBe(resolved.surface);
+    if (hostTheme === "quiet") {
+      await expect(page.locator(".kit-top-bar")).toHaveCSS("background-color", expectedInset);
+      await expect(page.locator(".kit-top-bar__tabs")).toHaveCSS("background-color", expectedSurface);
+      await page.addInitScript(() => {
+        (globalThis as { __KENN_FORGE_FORCE_MOBILE_ROUTES__?: boolean }).__KENN_FORGE_FORCE_MOBILE_ROUTES__ = true;
+      });
+      await page.goto("/pulls/github/acme/widgets/42");
+      await expect(page.locator(".mobile-detail-header")).toHaveCSS("background-color", expectedInset);
+    }
     expect(resolved.terminal).toBe(expectedTerminal);
     expect(resolved.insetLum).toBeGreaterThan(resolved.surfaceLum);
     expect(resolved.terminalLum).toBeLessThan(resolved.surfaceLum);
   });
 }
+
+test("host kenn paints desktop and phone headers with its surface", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.addInitScript(installHostTheme, "kenn");
+  await page.goto("/pulls/github/acme/widgets/55");
+  await expect(page.locator(".kit-top-bar")).toHaveCSS("background-color", "rgb(20, 21, 26)");
+  await expect(page.locator(".kit-top-bar__tabs")).toHaveCSS("background-color", "rgb(12, 13, 16)");
+  await page.addInitScript(() => {
+    (globalThis as { __KENN_FORGE_FORCE_MOBILE_ROUTES__?: boolean }).__KENN_FORGE_FORCE_MOBILE_ROUTES__ = true;
+  });
+  await page.goto("/pulls/github/acme/widgets/42");
+  await expect(page.locator(".mobile-detail-header")).toHaveCSS("background-color", "rgb(20, 21, 26)");
+});
 
 for (const [label, hostTheme] of [
   ["standalone dark quiet", ""],
@@ -193,11 +234,13 @@ for (const [label, hostTheme] of [
       };
     });
 
-    expect(resolved.panelBg).toBe("rgb(12, 13, 16)");
-    expect(resolved.headerBg).toBe("rgb(20, 21, 26)");
+    expect(resolved.panelBg).toBe(resolved.surface);
+    expect(resolved.headerBg).toBe(resolved.inset);
+    if (!hostTheme) {
+      expect(resolved.surface).toBe("rgb(12, 13, 16)");
+      expect(resolved.inset).toBe("rgb(20, 21, 26)");
+    }
     expect(resolved.headerLum).toBeGreaterThan(resolved.panelLum);
-    expect(resolved.surface).toBe("rgb(12, 13, 16)");
-    expect(resolved.inset).toBe("rgb(20, 21, 26)");
     expect(resolved.terminal).toBe("rgb(8, 9, 12)");
     expect(resolved.insetLum).toBeGreaterThan(resolved.surfaceLum);
     expect(resolved.terminalLum).toBeLessThan(resolved.surfaceLum);

@@ -25,6 +25,10 @@ function token(name: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
 
+function bodyToken(name: string): string {
+  return getComputedStyle(document.body).getPropertyValue(name).trim();
+}
+
 describe("theme cascade layers (browser)", () => {
   beforeEach(() => {
     localStorage.setItem("kenn-forge-theme", "light");
@@ -56,6 +60,12 @@ describe("theme cascade layers (browser)", () => {
     expect(token("--bg-surface")).toBe("#0c0d10");
     expect(token("--terminal-bg")).toBe("#08090c");
     expect(token("--diff-stale-text")).toBe("#f5b547");
+    expect(token("--bg-table-header")).toBe("#181a20");
+    expect(token("--bg-card-raised")).toBe("#181a20");
+    expect(token("--selected-list-bg")).toBe("#1d1f28");
+    expect(token("--bg-sidebar")).toBe("#0c0d10");
+    expect(token("--shadow-sidebar")).toBe("none");
+    expect(token("--selected-nav-ring")).toBe("1px");
   });
 
   it("preserves kit-ui high-contrast overrides over standalone quiet in light and dark", () => {
@@ -128,16 +138,58 @@ describe("theme cascade layers (browser)", () => {
     expect(token("--accent-blue")).toBe("#8ab8ff");
     expect(token("--bg-primary")).toBe("#1a2128");
 
-    // Switching the live host choice to built-in "quiet" keeps Forge's lifted dark
-    // elevation ladder in dark mode and uses kit-ui's light quiet palette in light mode.
+    // Switching to host quiet uses kit-ui's palette in both modes.
     setHighContrast(false);
     publish("quiet");
     expect(document.documentElement.dataset["kitTheme"]).toBe("quiet");
-    expect(token("--bg-surface")).toBe("#0c0d10");
-    expect(token("--bg-inset")).toBe("#14151a");
+    expect(bodyToken("--bg-surface")).toBe(token("--bg-primary"));
+    expect(token("--bg-inset")).toBe(token("--bg-surface"));
+    expect(token("--text-primary")).toBe("#ececee");
     expect(token("--terminal-bg")).toBe("#08090c");
     setAppearanceMode("light");
     expect(token("--bg-primary")).toBe("#f7f8fa");
     expect(token("--bg-surface")).toBe("#ffffff");
+  });
+
+  it("applies Forge's relief order to a host kenn theme in dark only", () => {
+    const hostTheme: KitHostTheme = {
+      name: "kenn",
+      tokens: {
+        light: { "--bg-surface": "#fafafa", "--bg-inset": "#eeeeee" },
+        dark: {
+          "--bg-primary": "#0c0d10",
+          "--bg-surface": "#14151a",
+          "--bg-inset": "#08090b",
+          "--text-primary": "#f2f2f4",
+          "--accent-blue": "#8ec0c5",
+          "--border-default": "#2a2c35",
+          "--bg-raised": "#1d1f26",
+          "--shadow-sm": "0 1px 2px #000000",
+        },
+      },
+    };
+    const publish = installHostChoice(hostTheme);
+    initTheme();
+    expect(token("--bg-surface")).toBe("#fafafa");
+    expect(token("--bg-inset")).toBe("#eeeeee");
+
+    setAppearanceMode("dark");
+    expect(bodyToken("--bg-surface")).toBe("#0c0d10");
+    expect(token("--bg-inset")).toBe("#14151a");
+
+    publish({
+      ...hostTheme,
+      tokens: {
+        ...hostTheme.tokens,
+        dark: {
+          ...hostTheme.tokens.dark,
+          "--bg-primary": "#202124",
+          "--bg-surface": "#303134",
+        },
+      },
+    });
+    expect(bodyToken("--bg-surface")).toBe("#202124");
+    expect(token("--bg-inset")).toBe("#303134");
+    expect(bodyToken("--diff-bg")).toBe("#202124");
   });
 });

@@ -1,8 +1,9 @@
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { cleanup, render } from "vitest-browser-svelte";
 import { Effect } from "effect";
 
 import "../../../app.css";
+import { setHostedDarkKenn } from "../../../test/hostTheme.js";
 import type { PREvent } from "../../api/types.js";
 import { makeAppRuntime, type OwnedAppRuntime } from "../../app/runtime.js";
 import EventTimelineTestHarness from "./EventTimelineTestHarness.svelte";
@@ -46,6 +47,54 @@ afterEach(async () => {
 });
 
 describe("EventTimeline timestamp layout", () => {
+  it("keeps compact events transparent under hosted dark kenn", async () => {
+    const restoreTheme = setHostedDarkKenn();
+    try {
+      runtime = makeAppRuntime();
+      const wrapper = document.createElement("div");
+      document.body.appendChild(wrapper);
+      await render(EventTimelineTestHarness, {
+        target: wrapper,
+        props: { runtime, timelineProps: { events: [commitEvent(2, "feat: add cache store")] } },
+      });
+      const card = wrapper.querySelector<HTMLElement>(".event-card--commit");
+      expect(card).not.toBeNull();
+      expect(getComputedStyle(card!).backgroundColor).toBe("rgba(0, 0, 0, 0)");
+      wrapper.remove();
+    } finally {
+      restoreTheme();
+    }
+  });
+
+  it("distinguishes inline code from its hosted comment card", async () => {
+    const restoreTheme = setHostedDarkKenn();
+    try {
+      runtime = makeAppRuntime();
+      const wrapper = document.createElement("div");
+      document.body.appendChild(wrapper);
+      const comment = {
+        ...forcePushEvent,
+        EventType: "issue_comment",
+        Body: "Use `cache` here.",
+        MetadataJSON: "",
+      } as PREvent;
+      await render(EventTimelineTestHarness, {
+        target: wrapper,
+        props: { runtime, timelineProps: { events: [comment] } },
+      });
+      await vi.waitFor(() => expect(wrapper.querySelector(".markdown-body code")).not.toBeNull());
+      const code = wrapper.querySelector<HTMLElement>(".markdown-body code");
+      expect(code).not.toBeNull();
+      const card = code!.closest<HTMLElement>(".kit-card");
+      expect(card).not.toBeNull();
+      expect(getComputedStyle(card!).backgroundColor).toBe("rgb(20, 21, 26)");
+      expect(getComputedStyle(code!).backgroundColor).toBe("rgb(12, 13, 16)");
+      wrapper.remove();
+    } finally {
+      restoreTheme();
+    }
+  });
+
   it("keeps a force-push timestamp in the card's trailing metadata slot", async () => {
     runtime = makeAppRuntime();
     const wrapper = document.createElement("div");

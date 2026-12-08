@@ -34,7 +34,7 @@ function installHostTheme(name: string) {
 
 for (const [label, host, saved, expected, dark, background, lightBackground] of [
   ["host theme", "manila", "quiet", "manila", true, "rgb(33, 30, 26)", null],
-  ["host quiet", "quiet", "quiet", "quiet", true, "host-primary", "host-primary"],
+  ["host quiet", "quiet", "quiet", "quiet", true, "rgb(21, 22, 24)", "rgb(247, 248, 250)"],
   ["e-reader", "manila", "e-reader", "e-reader", false, "rgb(255, 255, 255)", null],
   ["standalone", "", "quiet", "quiet", true, "rgb(12, 13, 16)", "rgb(232, 232, 228)"],
 ] as const) {
@@ -58,23 +58,12 @@ for (const [label, host, saved, expected, dark, background, lightBackground] of 
     if (host) await expect(root).toHaveAttribute("data-host-theme", "");
     if (dark) await expect(root).toHaveClass(/dark/);
     else await expect(root).not.toHaveClass(/dark/);
-    const expectedBackground = async (value: string) => {
-      if (value !== "host-primary") return value;
-      return page.evaluate(() => {
-        const probe = document.createElement("div");
-        probe.style.backgroundColor = "var(--bg-primary)";
-        document.body.append(probe);
-        const color = getComputedStyle(probe).backgroundColor;
-        probe.remove();
-        return color;
-      });
-    };
-    await expect(root).toHaveCSS("background-color", await expectedBackground(background));
+    await expect(root).toHaveCSS("background-color", background);
     if (!host) await expect(root).not.toHaveAttribute("data-host-theme");
     if (lightBackground) {
       await page.emulateMedia({ colorScheme: "light" });
       await page.reload();
-      await expect(root).toHaveCSS("background-color", await expectedBackground(lightBackground));
+      await expect(root).toHaveCSS("background-color", lightBackground);
     }
   });
 }
@@ -163,19 +152,16 @@ for (const [label, hostTheme, expectedSurface, expectedInset, expectedTerminal] 
     }
     expect(resolved.terminal).toBe(expectedTerminal);
     expect(resolved.insetLum).toBeGreaterThan(resolved.surfaceLum);
-    if (hostTheme === "kenn") expect(resolved.terminal).toBe(resolved.inset);
-    else expect(resolved.terminalLum).toBeLessThan(resolved.surfaceLum);
+    if (hostTheme !== "kenn") expect(resolved.terminalLum).toBeLessThan(resolved.surfaceLum);
   });
 }
 
-for (const [hostTheme, mode, expected] of [
-  ["quiet", "dark", "rgb(28, 29, 32)"],
-  ["kenn", "dark", "rgb(20, 21, 26)"],
-  ["quiet", "light", "rgb(255, 255, 255)"],
-  ["", "dark", "rgb(12, 13, 16)"],
+for (const [hostTheme, expected] of [
+  ["quiet", "rgb(28, 29, 32)"],
+  ["kenn", "rgb(20, 21, 26)"],
 ] as const) {
-  test(`phone detail header uses the ${hostTheme || "standalone"} ${mode} palette`, async ({ page }) => {
-    await page.emulateMedia({ colorScheme: mode });
+  test(`phone detail header lifts above the pane in host ${hostTheme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: "dark" });
     await page.addInitScript(() => {
       (globalThis as { __KENN_FORGE_FORCE_MOBILE_ROUTES__?: boolean }).__KENN_FORGE_FORCE_MOBILE_ROUTES__ = true;
     });

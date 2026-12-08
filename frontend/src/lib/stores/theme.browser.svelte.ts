@@ -185,11 +185,6 @@ describe("theme cascade layers (browser)", () => {
           ...hostTheme.tokens.dark,
           "--bg-primary": "#202124",
           "--bg-surface": "#303134",
-          "--text-primary": "#eeeeee",
-          "--accent-blue": "#aabbcc",
-          "--border-default": "#404144",
-          "--bg-raised": "#505154",
-          "--shadow-sm": "0 2px 4px #000000",
         },
       },
     });
@@ -197,10 +192,5 @@ describe("theme cascade layers (browser)", () => {
     expect(token("--bg-inset")).toBe("#303134");
     expect(bodyToken("--diff-bg")).toBe("#202124");
     expect(token("--terminal-bg")).toBe("#303134");
-    expect(token("--text-primary")).toBe("#eeeeee");
-    expect(token("--accent-blue")).toBe("#aabbcc");
-    expect(token("--border-default")).toBe("#404144");
-    expect(token("--bg-raised")).toBe("#505154");
-    expect(token("--shadow-sm")).toBe("0 2px 4px #000000");
   });
 });

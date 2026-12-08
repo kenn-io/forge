@@ -156,10 +156,45 @@ for (const [label, hostTheme, expectedSurface, expectedInset, expectedTerminal] 
     expect(resolved.surface).toBe(expectedSurface);
     expect(resolved.inset).toBe(expectedInset);
     expect(resolved.diff).toBe(resolved.surface);
+    if (hostTheme === "quiet" || hostTheme === "kenn") {
+      await expect(page.locator(".kit-top-bar")).toHaveCSS("background-color", expectedInset);
+    }
     expect(resolved.terminal).toBe(expectedTerminal);
     expect(resolved.insetLum).toBeGreaterThan(resolved.surfaceLum);
     if (hostTheme === "kenn") expect(resolved.terminal).toBe(resolved.inset);
     else expect(resolved.terminalLum).toBeLessThan(resolved.surfaceLum);
+  });
+}
+
+for (const [hostTheme, mode, expected] of [
+  ["quiet", "dark", "rgb(28, 29, 32)"],
+  ["kenn", "dark", "rgb(20, 21, 26)"],
+  ["quiet", "light", "rgb(255, 255, 255)"],
+  ["", "dark", "rgb(12, 13, 16)"],
+] as const) {
+  test(`phone detail header uses the ${hostTheme || "standalone"} ${mode} palette`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: mode });
+    await page.addInitScript((name) => {
+      (globalThis as { __KENN_FORGE_FORCE_MOBILE_ROUTES__?: boolean }).__KENN_FORGE_FORCE_MOBILE_ROUTES__ = true;
+      if (name === "kenn") {
+        (globalThis as { __KIT_UI_HOST_THEME_CHOICE__?: unknown }).__KIT_UI_HOST_THEME_CHOICE__ = {
+          subscribe(run: (value: unknown) => void) {
+            run({
+              name: "kenn",
+              tokens: {
+                light: { "--bg-primary": "#f7f8fa", "--bg-surface": "#ffffff" },
+                dark: { "--bg-primary": "#0c0d10", "--bg-surface": "#14151a" },
+              },
+            });
+            return () => {};
+          },
+        };
+      } else if (name) {
+        (globalThis as { __KIT_UI_HOST_THEME__?: string }).__KIT_UI_HOST_THEME__ = name;
+      }
+    }, hostTheme);
+    await page.goto("/pulls/github/acme/widgets/42");
+    await expect(page.locator(".mobile-detail-header")).toHaveCSS("background-color", expected);
   });
 }
 

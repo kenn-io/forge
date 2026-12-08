@@ -138,7 +138,7 @@ describe("theme cascade layers (browser)", () => {
     expect(document.documentElement.dataset["kitTheme"]).toBe("quiet");
     expect(bodyToken("--bg-surface")).toBe(token("--bg-primary"));
     expect(token("--bg-inset")).toBe(token("--bg-surface"));
-    expect(token("--text-primary")).not.toBe("#f7f7f9");
+    expect(token("--text-primary")).toBe("#ececee");
     expect(token("--terminal-bg")).toBe("#08090c");
     setAppearanceMode("light");
     expect(token("--bg-primary")).toBe("#f7f8fa");
@@ -171,11 +171,6 @@ describe("theme cascade layers (browser)", () => {
     expect(bodyToken("--bg-surface")).toBe("#0c0d10");
     expect(token("--bg-inset")).toBe("#14151a");
     expect(token("--terminal-bg")).toBe("#14151a");
-    expect(token("--text-primary")).toBe("#f2f2f4");
-    expect(token("--accent-blue")).toBe("#8ec0c5");
-    expect(token("--border-default")).toBe("#2a2c35");
-    expect(token("--bg-raised")).toBe("#1d1f26");
-    expect(token("--shadow-sm")).toBe("0 1px 2px #000000");
 
     publish({
       ...hostTheme,

@@ -2591,7 +2591,11 @@ func ValidateWorktreeBasePath(
 	ctx context.Context, path, provider, platformHost, owner, name string,
 	allowInsecureHTTP bool,
 ) (WorktreeBase, error) {
-	abs, err := filepath.Abs(strings.TrimSpace(path))
+	expanded, err := config.ExpandTilde(strings.TrimSpace(path))
+	if err != nil {
+		return WorktreeBase{}, fmt.Errorf("resolve path: %w", err)
+	}
+	abs, err := filepath.Abs(expanded)
 	if err != nil {
 		return WorktreeBase{}, fmt.Errorf("resolve path: %w", err)
 	}

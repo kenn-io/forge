@@ -2,7 +2,7 @@
   import RepoPrivateIcon from "../shared/RepoPrivateIcon.svelte";
   import { Effect } from "effect";
   import { tick } from "svelte";
-  import { Button, Disclosure, formatRelativeTime, IconButton, TextInput } from "@kenn-io/kit-ui";
+  import { Button, Disclosure, formatRelativeTime, IconButton, SearchInput, TextInput } from "@kenn-io/kit-ui";
   import { executeGeneratedApiRequest } from "../../api/generated-api.js";
   import type { UntrackedRepoOpen } from "../../api/generated/index.js";
   import { getStores } from "../../context.js";
@@ -46,6 +46,7 @@
   let promoteRepo = $state<ConfigRepo | null>(null);
   let suggestions = $state<UntrackedRepoOpen[]>([]);
   let addingSuggestion = $state<string | null>(null);
+  let repoFilter = $state("");
 
   // The server drops every repository the tracked list covers, globs
   // included, so a change to `repos` refetches instead of filtering here.
@@ -89,6 +90,15 @@
     const label = repoLabel(repo);
     return repo.is_glob ? `${label} (${repo.matched_repo_count})` : label;
   }
+
+  const filteredRepos = $derived.by(() => {
+    const query = repoFilter.trim().toLowerCase();
+    if (!query) return repos;
+    return repos.filter((repo) =>
+      [repoLabel(repo), repo.provider, repo.platform_host]
+        .some((field) => field.toLowerCase().includes(query)),
+    );
+  });
 
   function suggestionKey(repo: UntrackedRepoOpen): string {
     return `${repo.provider}/${repo.host}/${repo.owner}/${repo.name}`.toLowerCase();
@@ -377,8 +387,20 @@
   </div>
 {/if}
 
+{#if repos.length > 0}
+  <div class="repo-filter">
+    <SearchInput
+      bind:value={repoFilter}
+      size="sm"
+      block
+      placeholder="Filter tracked repositories"
+      ariaLabel="Filter tracked repositories"
+    />
+  </div>
+{/if}
+
 <div class="repo-list">
-  {#each repos as repo (repoKey(repo))}
+  {#each filteredRepos as repo (repoKey(repo))}
     {@const key = repoKey(repo)}
     <div class="repo-row">
       <div class="repo-line">
@@ -450,7 +472,7 @@
               id={`worktree-base-${key}`}
               class="worktree-base-input"
               block
-              placeholder="/path/to/existing/clone"
+              placeholder="~/path/to/existing/clone"
               ariaLabel={`Local clone path for ${repoDisplayLabel(repo)}`}
               value={worktreeBaseValue(repo, key)}
               disabled={Boolean(savingWorktreeBaseByKey[key])}
@@ -484,6 +506,10 @@
         </div>
       {/if}
     </div>
+  {:else}
+    {#if repos.length > 0}
+      <p class="repo-filter-empty">No tracked repositories match "{repoFilter.trim()}".</p>
+    {/if}
   {/each}
 </div>
 
@@ -524,6 +550,8 @@
   .suggestion-meta { color: var(--text-muted); font-size: var(--font-size-sm); }
   .advanced-add { padding-top: 8px; }
   .advanced-body { display: flex; flex-direction: column; gap: 6px; }
+  .repo-filter { padding-top: 12px; }
+  .repo-filter-empty { margin: 0; padding: 8px 0; color: var(--text-muted); font-size: var(--font-size-sm); }
   .repo-list { display: flex; flex-direction: column; }
   .repo-row {
     display: flex; flex-direction: column; gap: 6px;

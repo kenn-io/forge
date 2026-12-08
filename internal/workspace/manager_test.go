@@ -2601,6 +2601,24 @@ func TestValidateWorktreeBasePathResolvesCanonicalRemoteByIdentity(t *testing.T)
 	assert.Equal("upstream", base.Remote)
 }
 
+func TestValidateWorktreeBasePathExpandsHomeDirectory(t *testing.T) {
+	assert := assert.New(t)
+	require := require.New(t)
+	localRepo, _, platformHost := setupForkStyleHTTPWorktreeBaseForWorkspaceGitTest(
+		t, "feature/thing",
+	)
+	t.Setenv("HOME", filepath.Dir(localRepo))
+
+	base, err := ValidateWorktreeBasePath(
+		t.Context(), "~/"+filepath.Base(localRepo), "github", platformHost, "acme", "widget", false,
+	)
+
+	require.NoError(err)
+	canonicalLocalRepo, err := filepath.EvalSymlinks(localRepo)
+	require.NoError(err)
+	assert.Equal(canonicalLocalRepo, base.Path)
+}
+
 func TestValidateWorktreeBasePathRejectsAmbiguousCanonicalRemotes(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

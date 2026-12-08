@@ -168,6 +168,27 @@ describe("RepoSettings", () => {
     expect(screen.getByRole("button", { name: "Refresh" })).toBeTruthy();
   });
 
+  it("filters tracked repositories by name", async () => {
+    renderRepoSettings({
+      repos: [exactRepo("acme", "widget"), exactRepo("acme", "gadget"), exactRepo("other", "widget-docs")],
+      onUpdate: vi.fn(),
+    });
+
+    await fireEvent.input(screen.getByRole("searchbox", { name: "Filter tracked repositories" }), {
+      target: { value: "WIDGET" },
+    });
+
+    const names = screen.getAllByText(/./, { selector: ".repo-list .repo-name" }).map((node) => node.textContent);
+    expect(names).toEqual(["acme/widget", "other/widget-docs"]);
+
+    await fireEvent.input(screen.getByRole("searchbox", { name: "Filter tracked repositories" }), {
+      target: { value: "nothing" },
+    });
+
+    expect(screen.queryAllByText(/./, { selector: ".repo-list .repo-name" })).toEqual([]);
+    expect(screen.getByText('No tracked repositories match "nothing".')).toBeTruthy();
+  });
+
   it("shows provider icons when configured repos use multiple providers", () => {
     renderRepoSettings({
       repos: [
@@ -334,11 +355,11 @@ describe("RepoSettings", () => {
       onUpdate,
     });
 
-    expect(screen.queryByPlaceholderText("/path/to/existing/clone")).toBeNull();
+    expect(screen.queryByPlaceholderText("~/path/to/existing/clone")).toBeNull();
     await fireEvent.click(screen.getByRole("button", { name: "Configure acme/api" }));
     await fireEvent.click(screen.getByRole("menuitem", { name: "Edit local clone path…" }));
 
-    await fireEvent.input(screen.getByPlaceholderText("/path/to/existing/clone"), {
+    await fireEvent.input(screen.getByPlaceholderText("~/path/to/existing/clone"), {
       target: { value: "/Users/acme/api" },
     });
     await fireEvent.click(screen.getByRole("button", { name: "Save local clone path for acme/api" }));

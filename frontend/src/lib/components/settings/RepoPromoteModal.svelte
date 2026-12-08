@@ -282,7 +282,7 @@
           <span>Local clone path for {selectedRow.repo_path}</span>
           <TextInput
             block
-            placeholder="/path/to/existing/clone"
+            placeholder="~/path/to/existing/clone"
             ariaLabel={`Local clone path for ${selectedRow.repo_path}`}
             value={selectedKey ? (pathDrafts[selectedKey] ?? "") : ""}
             disabled={submitting || selectedRow.already_configured}

@@ -2373,7 +2373,7 @@ func (c *Config) canonicalizeDocFolders() error {
 		if folder.Path == "" {
 			return fmt.Errorf("config: doc_folders[%q]: path is required", folder.ID)
 		}
-		expanded, err := expandTilde(folder.Path)
+		expanded, err := ExpandTilde(folder.Path)
 		if err != nil {
 			return fmt.Errorf("config: doc_folders[%q]: %w", folder.ID, err)
 		}
@@ -2392,7 +2392,9 @@ func (c *Config) canonicalizeDocFolders() error {
 	return nil
 }
 
-func expandTilde(path string) (string, error) {
+// ExpandTilde resolves a leading "~" or "~/" against the user's home
+// directory and returns any other path unchanged.
+func ExpandTilde(path string) (string, error) {
 	if path == "~" || strings.HasPrefix(path, "~/") {
 		home := homeDir()
 		if home == "" {

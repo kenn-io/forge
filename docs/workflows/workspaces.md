@@ -1,11 +1,12 @@
 # Work in local sessions
 
-A Kenn Forge workspace ties a tracked repository and Git worktree to the shell
-and coding-agent sessions doing the work. Each workspace supports both native
-**ACP agent chats** (structured conversation, tool output, model/mode selectors,
-and prompt history) and durable **tmux terminals** (shells or interactive CLI
-agents). Create a workspace from a pull request, provider issue, linked Kata
-issue, or **New workspace**.
+A Kenn Forge workspace ties a tracked or local repository and Git worktree to
+the shell and coding-agent sessions doing the work. Each workspace supports
+native **ACP agent chats** (structured conversation, tool output, model/mode
+selectors, and prompt history), embedded **T3 Code** threads when T3 Code runs
+on the same host, and durable **tmux** or **Rex** terminals (shells or
+interactive CLI agents). Create a workspace from a pull request, provider
+issue, linked Kata issue, or **New workspace**.
 
 <figure class="workflow-shot">
   <img class="workflow-shot__image workflow-shot__image--light" src="../assets/generated/workspace-codex-session-light.svg" alt="Forge Workspaces with a pull request worktree and running Codex session in light mode">
@@ -21,8 +22,11 @@ that host while you supervise them from your usual Forge.
 
 From a pull request, Forge checks out the pull request branch. From an issue,
 it starts from the repository's default branch and creates an issue branch. An
-ad-hoc workspace starts from any tracked repository and uses the branch name
-you choose.
+ad-hoc workspace starts from any tracked repository (branching from its default
+branch) or any local repository added during setup (branching from its current
+`HEAD`) and uses the branch name you choose. When multiple local repositories
+share a name, the picker and workspace list show their paths. Local-only
+repositories stay on this computer and do not offer provider **Push** actions.
 
 The **New workspace** dialog also searches a selected Kata daemon. A Kata task
 needs a repository mapping before Forge can create its worktree.
@@ -34,8 +38,10 @@ workspace instead of making a duplicate.
 The lightning icon beside the create menu lists your configured quick actions.
 A quick action creates the workspace, launches its agent, and sends a preset
 prompt once the agent is ready, so a routine task such as "rebase this pull
-request" takes one click. Configure quick actions under **Settings → Quick
-actions** (see [Configuration](../configuration.md#quick-actions)).
+request" takes one click. You can reuse the same quick action label across
+different agents, and each menu lists the agent name beside the label.
+Configure quick actions under **Settings → Quick actions** (see
+[Configuration](../configuration.md#quick-actions)).
 
 Inside a workspace, the same lightning icon appears in each pane's tab strip.
 When a pane shows a running agent or chat, point at a quick action and click
@@ -93,9 +99,11 @@ The right-hand panel has buttons for:
 - **Reviews.** Roborev jobs for local pull request workspaces only. In a remote
   fleet workspace, the panel states that local reviews are unavailable.
 
-You can launch another shell or agent from the workspace header. Sessions keep
-running under tmux when you leave the page, reload the browser, or attach from
-another terminal.
+You can launch another shell, ACP chat, T3 Code thread (when T3 Code is running
+on the same host; see [T3 Code](../configuration.md#t3-code)), or terminal
+agent from the workspace header. Terminal sessions keep running under tmux or
+[Rex](../configuration.md#rex-workspaces) when you leave the page, reload the
+browser, or attach from another terminal.
 
 To continue an earlier conversation with an ACP agent, click the history button
 on the agent's card in the launcher. The list shows the sessions the agent keeps
@@ -156,7 +164,8 @@ Forge can't clear it, the SessionEnd hook fails and names the file.
 
 ## Continue an agent you started elsewhere
 
-This is off by default. To turn it on, add this to your config:
+This is off by default. To turn it on, enable **Settings → Workspaces → Adopt
+agents started outside Forge**, or add this to your config:
 
 ```toml
 [workspaces]
@@ -186,8 +195,13 @@ follow an agent keep following it.
   give it a workspace. The T3 Code agent must be turned on in Settings.
   Deleting such a workspace stops and settles the thread, as it does for a
   thread started from Forge; the thread and its history stay in T3 Code. A
-  workspace Forge created removes its worktree when deleted, as usual; one on a
-  worktree you made keeps it.
+  workspace Forge created removes its worktree when deleted, as usual, and
+  moves the settled thread to a path inside T3 Code's worktrees folder so
+  unsettling it later lets T3 Code recreate the checkout; a workspace on a
+  worktree you made keeps that worktree.
+- Forge suppresses its hooks inside Roborev review agents and skips
+  Roborev-tagged transcripts during adoption, so automated Roborev runs do not
+  create Forge workspaces.
 - Forge finds `t3` in T3 Code's data folder (`~/.t3`, or `$T3CODE_HOME`), so
   the desktop app's command works without being on the daemon's `PATH`. On
   Windows, `t3` must be on the daemon's `PATH`.

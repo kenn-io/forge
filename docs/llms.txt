@@ -5,7 +5,8 @@
 > security alerts, and activity from GitHub, GitLab, Forgejo, Gitea, and
 > Bitbucket. One binary runs a local daemon that syncs provider data into
 > SQLite, serves the desktop and phone UI, and manages worktree-backed
-> workspaces with native ACP agent chats and durable tmux terminals.
+> workspaces with native ACP agent chats, embedded T3 Code threads, and durable
+> tmux or Rex terminals.
 
 The Guide is a short visual product tour; the Docs links below are
 comprehensive task-oriented references. Markdown versions are canonical for
@@ -35,7 +36,7 @@ raw markdown at /docs/<page>.md, and the docs index at /docs/index.md.
 - [MCP companion](https://forge.kenn.io/docs/kenn-forge-mcp.md): Model Context Protocol server for agent access to the console
 - [GitHub CLI shim](https://forge.kenn.io/docs/gh-shim.md): Answer repeated agent gh pr list and view queries from synced Forge data
 - [Archive](https://forge.kenn.io/docs/archive.md): Historical activity archives beyond the live sync window
-- [Changelog](https://forge.kenn.io/docs/changelog.md): Release history and highlights including v0.10.0
+- [Changelog](https://forge.kenn.io/docs/changelog.md): Release history, upcoming changes, and highlights from v0.10.0 and earlier
 - [Troubleshooting](https://forge.kenn.io/docs/troubleshooting.md): Startup, authentication, and sync problems
 
 ## Other

@@ -16,10 +16,11 @@
 
 **An integrated agent workspace with local-first code forge sync.**
 
-kenn-forge pairs isolated Git worktrees for coding agents (native ACP chats and
-durable tmux terminals) with a local SQLite mirror of your pull requests,
-issues, diffs, merge queues, security alerts, and activity across GitHub,
-GitLab, Forgejo, Gitea, and Bitbucket, served from one binary.
+kenn-forge pairs isolated Git worktrees for coding agents (native ACP chats,
+embedded T3 Code threads, and durable tmux or Rex terminals) with a local SQLite
+mirror of your pull requests, issues, diffs, merge queues, security alerts, and
+activity across GitHub, GitLab, Forgejo, Gitea, and Bitbucket, served from one
+binary.
 
 Start with the [Guide to Forge](https://forge.kenn.io/guide/) or the
 [user documentation](docs/index.md) for setup and workflows.
@@ -47,7 +48,7 @@ Start with the [Guide to Forge](https://forge.kenn.io/guide/) or the
 
 - Triage activity, pull requests, issues, and merge queues across repositories and provider hosts (GitHub, GitLab, Forgejo, Gitea, and Bitbucket).
 - Review pull requests and merge requests with discussion, inline diffs, hover link previews, CI context, stacked-PR awareness, and bulk actions.
-- Run coding agents (Claude Code, Codex, Antigravity, Pi, or custom CLIs) in worktree-backed workspaces with ACP chats, durable tmux sessions, one-click quick actions, and external-agent adoption.
+- Run coding agents (Claude Code, Codex, Antigravity, Pi, T3 Code, or custom CLIs) in worktree-backed workspaces with ACP or embedded T3 Code chats, durable tmux or Rex sessions, one-click quick actions, and external-agent adoption.
 - Connect agents to synced backlog data and workspace handoff over HTTP MCP or the `kenn-forge mcp serve` stdio relay, and step through agent-built Worklists.
 - Track repository Dependabot vulnerabilities and CVEs alongside the repository source browser.
 - Read and respond to local and `roborev-ci` Roborev reviews, link Kata tasks, and edit registered local Markdown folders.
@@ -97,22 +98,25 @@ gh auth login
 kenn-forge daemon start
 ```
 
-Open `http://127.0.0.1:8091`. First-run setup connects a code forge, adds
-repositories, runs the first sync, and opens a pull request.
+Open `http://127.0.0.1:8091`. First-run setup lets you start with local
+repositories right away or connect a code forge, add repositories, run the
+first sync, and open a pull request.
 
 Use `kenn-forge serve` when you want the server attached to the foreground for
 development or diagnosis.
 
-The Repositories panel selects provider hosts and repository patterns. GitLab,
-Forgejo, and Gitea hosts reuse an authenticated `glab` or `fj` session the same
-way. Configure explicit credentials through environment variables or
+Connect GitHub, GitLab, Forgejo, or Gitea accounts from first-run setup or
+**Settings → Accounts**, and select repositories in **Settings → Repositories**.
+GitLab, Forgejo, and Gitea hosts also reuse an authenticated `glab` or `fj`
+session. Configure explicit credentials through environment variables or
 `~/.kenn/forge/config.toml`; see [Configuration](docs/configuration.md).
 
 For Docker or Umbrel, use the [local image and startup settings](docs/configuration.md#container-startup).
 
-Local workspaces require Git and tmux on a Unix-like host. The Windows release
-supports the dashboard and provider actions. Use WSL or a remote Unix-like
-kenn-forge host when you need workspace sessions.
+Local workspaces require Git and tmux (or [Rex](docs/configuration.md#rex-workspaces))
+on a Unix-like host. The Windows release supports the dashboard and provider
+actions. Use WSL or a remote Unix-like kenn-forge host when you need workspace
+sessions.
 
 ## GitHub CLI shim
 

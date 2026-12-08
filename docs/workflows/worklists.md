@@ -36,8 +36,12 @@ for a pull request, changed files.
 - Press `d` to mark the open item handled and move to the next one. A handled
   row stays in place, dimmed, with a check.
 - Use **Mark handled** in the item's context strip to toggle the mark.
-- Filter rows by title, `owner/name#number`, author, label, section, note, or
-  caveat. The search box uses the same syntax as the pull request list.
+- Filter rows by title, `owner/name#number`, author (including `@org/team`,
+  `@org`, and `@user` mentions), label, section, note, or caveat. The search
+  box uses the same syntax as the pull request list.
+- Open **Filters** to narrow rows by labels, **Involves me**, **Unassigned**
+  (cycling through off, unassigned only, and assigned only for both pull
+  requests and issues), review state, CI, and conflicts.
 - Switch between **Open**, **Closed**, and **All**. Merged and closed items
   stay hidden until you pick **Closed** or **All**.
 - Switch between **Agent order**, which groups rows by section in the agent's
@@ -55,8 +59,9 @@ selection.
 
 Forge remembers the list and item you had open, and reopening **Worklists**
 returns you there. On a phone, open `/m/worklists` to search items and apply
-the same **Filters** menu as desktop (including labels, Involves me, review
-state, CI, and conflicts) from the funnel button beside search.
+the same **Filters** menu as desktop (including labels, Involves me,
+Unassigned, review state, CI, and conflicts) from the funnel button beside
+search.
 
 ## See what changed since the agent wrote the list
 

@@ -62,9 +62,12 @@ GitLab, Forgejo, Gitea, and Bitbucket. PR list filters for state, Starred,
 labels, and PR condition and CI checks persist across reloads and new tabs in
 the same browser, while free-text search stays session-only.
 
-You can comment, approve, mark ready, convert to draft, close, reopen, or merge
-when the provider and your credential allow it. Actions a provider does not
-support remain visible but unavailable.
+You can comment, react to GitHub comments with emoji, approve, mark ready,
+convert to draft, close, reopen, or merge when the provider and your credential
+allow it. Actions a provider does not support remain visible but unavailable.
+Queued **Merge after CI** requests handled by Forge survive daemon restarts,
+and provider auto-merge notices show who enabled auto-merge and any remaining
+blockers once CI finishes.
 
 To merge several pull requests at once, Shift- or Cmd/Ctrl-click them in the
 list, right-click, and choose **Merge**. Ready pull requests merge right away,
@@ -160,16 +163,18 @@ Create a workspace from a pull request, issue, Kata task, or **New workspace**.
 Each workspace creates a Git worktree. To create a workspace and launch an
 agent in one step, pick the agent from the create menu.
 
-New workspaces can start from any tracked repository. Pick a branch name or let
-Forge create one from the default branch.
+New workspaces can start from any tracked repository or any local repository
+added during setup. Pick a branch name or let Forge create one from the
+repository's default branch (or current `HEAD` for a local repository).
 
-Workspaces support both native ACP agent chats and tmux-backed terminal
-sessions for durable attachment. You can launch more shells, terminal agents,
-or chats from the workspace header, or trigger a configured quick action from
-the lightning icon. Promote a session into the detail layout when you want it
-beside discussion or files. Even when your default execution machine is a fleet
-member or a devbox, pull request and issue workspace actions open the workspace
-beside the item on desktop.
+Workspaces support native ACP agent chats, embedded T3 Code threads (when T3
+Code runs on the same host), and tmux- or Rex-backed terminal sessions for
+durable attachment. You can launch more shells, terminal agents, or chats from
+the workspace header, or trigger a configured quick action from the lightning
+icon. Promote a session into the detail layout when you want it beside
+discussion or files. Even when your default execution machine is a fleet member
+or a devbox, pull request and issue workspace actions open the workspace beside
+the item on desktop.
 
 To show agent activity in workspace rows and register Forge's MCP server for
 Claude Code and Codex in one step, run:

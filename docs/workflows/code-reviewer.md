@@ -42,8 +42,16 @@ show.
   Forgejo, Gitea, and Bitbucket.
 - Read the description and latest discussion, and inspect the diff and file tree.
 - Comment, approve, mark ready, convert to draft, close, reopen, or merge when
-  supported. The state badge is a plain status label; use **Convert to draft**
-  below it when moving a pull request back to draft.
+  supported. On GitHub pull requests, select **Add reaction** in a comment's
+  action row to add an emoji reaction without leaving Forge. The state badge is
+  a plain status label; use **Convert to draft** below it when moving a pull
+  request back to draft.
+- When you queue **Merge after CI** through Forge (for stacked pull requests,
+  rule-bypass merges, or repositories that disallow GitHub auto-merge), the
+  queued merge survives daemon restarts. For pull requests using provider
+  auto-merge, detail notices and status tooltips name who enabled auto-merge
+  and explain remaining blockers such as merge conflicts, repository rules, or
+  failing CI once checks finish.
 
 Actions that a provider does not support remain visible but unavailable.
 

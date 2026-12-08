@@ -36,13 +36,13 @@ revision.
 
 ## Refresh source
 
-The source browser reads from its own local clone rather than a workspace
-worktree, so uncommitted workspace changes do not appear here.
+The source browser reads from the repository's managed bare clone rather than a
+workspace worktree, so uncommitted workspace changes do not appear here.
 
-Forge creates the clone on first use and refreshes it automatically on the
-configured sync interval, separately from repository sync. If a newly pushed
-branch or tag has not appeared yet, wait for the next source refresh and reopen
-the ref picker.
+Forge creates or reuses that bare clone on first use and refreshes branches and
+tags automatically on the configured sync interval, separately from repository
+sync. If a newly pushed branch or tag has not appeared yet, wait for the next
+source refresh and reopen the ref picker.
 
 ## Triage security vulnerabilities
 

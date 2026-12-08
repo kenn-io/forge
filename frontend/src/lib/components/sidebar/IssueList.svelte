@@ -305,7 +305,6 @@
       <FilterDropdown
         label="Filters"
         title="Filters"
-        icon="more"
         active={filterMenu.changed}
         showBadge={false}
         sections={filterMenu.sections}

@@ -718,7 +718,7 @@ func TestAgentHookForeignOwnership(t *testing.T) {
 	require.NoError(t, os.WriteFile(settings, fixture, 0o600))
 	require.ErrorIs(t, run("status", "--agent", "claude"), agentsetup.ErrNotReady)
 	assert.Contains(out.String(), "present but not owned")
-	assert.Contains(out.String(), "run kenn-forge agent-hook install --replace")
+	assert.Contains(out.String(), "install --replace with the same options takes it over")
 	for _, extra := range [][]string{{"--agent", "claude"}, {"--agent", "claude", "--dry-run"}} {
 		require.ErrorIs(t, run("uninstall", extra...), agenthook.ErrForeignHook)
 		assert.Contains(out.String(), `managed by "skillshare"`)

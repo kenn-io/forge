@@ -413,7 +413,7 @@ func agentHookStatus(configPath, rawAgent, binary string, stdout io.Writer) erro
 			return writeErr
 		}
 		if errors.Is(err, agenthook.ErrForeignHook) {
-			if err := printForeignHooks(stdout, profile.DisplayName, "run kenn-forge agent-hook install --replace to take it over", result); err != nil {
+			if err := printForeignHooks(stdout, profile.DisplayName, "install --replace with the same options takes it over", result); err != nil {
 				return err
 			}
 		}

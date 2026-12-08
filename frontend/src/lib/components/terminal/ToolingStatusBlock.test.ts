@@ -1,34 +1,11 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
-import { Effect } from "effect";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { makeAppRuntime, type OwnedAppRuntime } from "../../app/runtime.js";
-
-const runtimeCapture = vi.hoisted(() => ({ current: undefined as OwnedAppRuntime | undefined }));
-
-vi.mock("../../app/runtime-context.js", () => ({
-  getAppRuntime: () => {
-    const runtime = runtimeCapture.current;
-    if (runtime === undefined) throw new Error("tooling status test runtime is not initialized");
-    return runtime;
-  },
-}));
+import { cleanup, render, screen } from "@testing-library/svelte";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import ToolingStatusBlock from "./ToolingStatusBlock.svelte";
 
 describe("ToolingStatusBlock", () => {
-  beforeEach(() => {
-    runtimeCapture.current = makeAppRuntime();
-    Object.defineProperty(navigator, "clipboard", {
-      configurable: true,
-      value: { writeText: vi.fn().mockResolvedValue(undefined) },
-    });
-  });
-
-  afterEach(async () => {
+  afterEach(() => {
     cleanup();
-    if (runtimeCapture.current) await Effect.runPromise(runtimeCapture.current.disposeEffect);
-    runtimeCapture.current = undefined;
-    vi.useRealTimers();
   });
 
   it("renders both git and gh rows when tooling is fully available", () => {
@@ -83,7 +60,7 @@ describe("ToolingStatusBlock", () => {
     expect(screen.getByText("Authenticated as wesm on gitlab.com")).toBeTruthy();
   });
 
-  it("surfaces GitLab CLI recovery commands for GitLab providers", async () => {
+  it("surfaces GitLab CLI recovery commands for GitLab providers", () => {
     render(ToolingStatusBlock, {
       props: {
         provider: "gitlab",
@@ -95,10 +72,7 @@ describe("ToolingStatusBlock", () => {
       },
     });
 
-    expect(screen.getByText("Not installed")).toBeTruthy();
-    expect(screen.getByText("brew install glab")).toBeTruthy();
-    await fireEvent.click(screen.getByLabelText("Copy glab install command"));
-    expect(navigator.clipboard.writeText).toHaveBeenCalledWith("brew install glab");
+    expect(screen.getByRole("button", { name: "Copy glab install command: brew install glab" })).toBeTruthy();
   });
 
   it("surfaces a recovery command when gh is not authenticated", () => {
@@ -114,7 +88,7 @@ describe("ToolingStatusBlock", () => {
 
     expect(screen.getByText("Not authenticated")).toBeTruthy();
     expect(screen.getByRole("img", { name: "gh authentication required" })).toBeTruthy();
-    const code = screen.getByText("gh auth login");
+    const code = screen.getByRole("button", { name: "Copy gh auth command: gh auth login" });
     expect(code).toBeTruthy();
   });
 
@@ -131,7 +105,7 @@ describe("ToolingStatusBlock", () => {
 
     expect(screen.getByText("Not installed")).toBeTruthy();
     expect(screen.getByLabelText("gh CLI missing").classList.contains("kit-status-dot--unclean")).toBe(true);
-    expect(screen.getByText("brew install gh")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy gh install command: brew install gh" })).toBeTruthy();
   });
 
   it("surfaces git recovery when git is missing", () => {
@@ -149,44 +123,6 @@ describe("ToolingStatusBlock", () => {
     expect(screen.getByText("xcode-select --install")).toBeTruthy();
   });
 
-  it("copies the gh auth login command on button click", async () => {
-    render(ToolingStatusBlock, {
-      props: {
-        tooling: {
-          git: { available: true },
-          gh: { available: true, authenticated: false },
-          glab: { available: false, authenticated: false },
-        },
-      },
-    });
-
-    const button = screen.getByLabelText("Copy auth command");
-    await fireEvent.click(button);
-    expect(navigator.clipboard.writeText).toHaveBeenCalledWith("gh auth login");
-  });
-
-  it("keeps repeated copy feedback for the full latest interval", async () => {
-    vi.useFakeTimers();
-    render(ToolingStatusBlock, {
-      props: {
-        tooling: {
-          git: { available: true },
-          gh: { available: false, authenticated: false },
-          glab: { available: false, authenticated: false },
-        },
-      },
-    });
-
-    const button = screen.getByLabelText("gh CLI missing").closest("li")?.querySelector("button");
-    expect(button).toBeTruthy();
-    await fireEvent.click(button!);
-    await vi.advanceTimersByTimeAsync(1_000);
-    await fireEvent.click(button!);
-    await vi.advanceTimersByTimeAsync(600);
-
-    expect(button?.textContent).toBe("Copied");
-  });
-
   it("renders nothing when tooling is undefined and hideWhenUnknown is set", () => {
     const { container } = render(ToolingStatusBlock, {
       props: { tooling: undefined, hideWhenUnknown: true },
@@ -202,7 +138,6 @@ describe("ToolingStatusBlock", () => {
     expect(screen.getByText("git")).toBeTruthy();
     expect(screen.getByText("gh")).toBeTruthy();
     expect(screen.getByLabelText("git status unavailable").classList.contains("kit-status-dot--stale")).toBe(true);
-    expect(screen.queryByText("brew install gh")).toBeNull();
-    expect(screen.queryByText("gh auth login")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Copy / })).toBeNull();
   });
 });

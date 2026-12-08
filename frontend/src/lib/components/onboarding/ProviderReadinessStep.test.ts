@@ -165,9 +165,16 @@ describe("ProviderReadinessStep", () => {
     const row = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
     await fireEvent.click(within(row).getByRole("button", { name: /Sign in with GitHub|Add host|Details/ }));
     if (accounts.some((account) => account.ready)) await screen.findByRole("button", { name: "Choose repositories" });
-    if (hint)
-      expect(screen.getByText(/For ghe.example.org/).textContent).toContain("gh auth login --hostname ghe.example.org");
-    else expect(screen.queryByText(/For ghe.example.org/)).toBeNull();
+    if (hint) {
+      expect(screen.getByText(/For ghe.example.org/).textContent).toContain(
+        available ? "run this command" : "install GitHub CLI",
+      );
+      expect(
+        screen.getByRole("button", {
+          name: "Copy GitHub CLI sign-in command: gh auth login --hostname ghe.example.org",
+        }),
+      ).toBeTruthy();
+    } else expect(screen.queryByText(/For ghe.example.org/)).toBeNull();
   });
 
   it("explains how to retry an unverified configured token", async () => {

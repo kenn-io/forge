@@ -171,6 +171,46 @@ for (const recovery of [false, true])
     }
   });
 
+test("shows the Enterprise sign-in command on its own row", async ({ page }) => {
+  let server: IsolatedE2EServer | null = null;
+  try {
+    server = await startIsolatedE2EServerWithOptions();
+    await removeConfiguredRepositories(page, server.info.base_url);
+    await page.route("**/api/v1/tooling-status", (route) =>
+      route.fulfill({
+        json: {
+          git: { available: true },
+          gh: {
+            available: true,
+            authenticated: false,
+            host: "github-enterprise-super-long-hostname-for-example.organization.example.org",
+          },
+          glab: { available: false, authenticated: false },
+        },
+      }),
+    );
+    await page.route("**/api/v1/accounts", (route) => route.fulfill({ json: { accounts: [], githubSignIn: false } }));
+    await page.setViewportSize({ width: 375, height: 900 });
+    await page.goto(`${server.info.base_url}/`);
+    const github = page.getByRole("listitem").filter({ has: page.getByText("GitHub", { exact: true }) });
+    await github.getByRole("button", { name: "Details" }).click();
+    const intro = github.getByText(/For github-enterprise-super-long-hostname-for-example/);
+    const command = github.getByRole("button", { name: /Copy GitHub CLI sign-in command/ });
+    await expect(intro).toHaveText(/check again:$/);
+    await expect(command).toBeVisible();
+    const introBox = await intro.boundingBox();
+    const commandBox = await command.boundingBox();
+    expect(introBox).not.toBeNull();
+    expect(commandBox).not.toBeNull();
+    expect(commandBox!.y).toBeGreaterThanOrEqual(introBox!.y + introBox!.height);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth),
+    ).toBe(true);
+  } finally {
+    await server?.stop();
+  }
+});
+
 test("shows the empty pull list when repository sync is deferred", async ({ page }) => {
   let server: IsolatedE2EServer | null = null;
   try {

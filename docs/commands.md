@@ -235,6 +235,16 @@ Claude hooks.
 `--dry-run` reports the files `install` or `uninstall` would change without
 writing them.
 
+`install` and `uninstall` leave alone a hook running Forge's command that Forge
+has no record of writing, unless the config has no Forge record and the hook
+matches today's and names no manager. They print a line naming each such hook
+and any manager it declares, and continue with the other agents. This includes
+hooks an older Forge wrote before it kept ownership records. To take such hooks
+over or remove them, pass `--replace` to `agent-hook install`,
+`agent-hook uninstall`, or `agent setup`. Pi, OpenCode, and omp load hooks
+from a generated module that `install` and `uninstall` rewrite or remove as a
+whole, so their hooks get no such check.
+
 `status` reports whether each agent's hook registration is current or needs
 install. If you installed with `--config` or `--binary`, pass the same values
 to `status`. Readiness stays `unknown` because `status` works offline and reads

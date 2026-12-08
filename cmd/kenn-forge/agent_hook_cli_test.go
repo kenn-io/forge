@@ -476,7 +476,7 @@ func TestSetupHookKeepsSelectedHome(t *testing.T) {
 			require.NoError(t, err)
 			wrapper := filepath.Join(home, "hook-wrapper")
 			require.NoError(t, os.WriteFile(wrapper, fmt.Appendf(nil, "#!/bin/sh\nGO_WANT_HELPER_PROCESS=1 exec %q -test.run=^TestSetupHookHelper$ -- \"$@\"\n", exe), 0o700))
-			require.NoError(t, installAgentHooks("install", configPath, "claude", wrapper, false, io.Discard))
+			require.NoError(t, installAgentHooks("install", configPath, "claude", wrapper, false, false, io.Discard))
 			if tc.missingConfig {
 				require.NoError(t, os.WriteFile(configPath, []byte(""), 0o600))
 			}
@@ -514,12 +514,12 @@ func TestSetupHookStableAfterConfigCreation(t *testing.T) {
 	t.Setenv("KENN_FORGE_HOME", alias)
 	require.NoError(t, os.Unsetenv("KENN_FORGE_DATA_DIR"))
 	configPath := config.DefaultConfigPath()
-	require.NoError(t, installAgentHooks("install", configPath, "codex", "/usr/bin/kenn-forge", false, io.Discard))
+	require.NoError(t, installAgentHooks("install", configPath, "codex", "/usr/bin/kenn-forge", false, false, io.Discard))
 	hooksPath := filepath.Join(home, "codex", "hooks.json")
 	before, err := os.ReadFile(hooksPath)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(configPath, []byte(""), 0o600))
-	require.NoError(t, installAgentHooks("install", configPath, "codex", "/usr/bin/kenn-forge", false, io.Discard))
+	require.NoError(t, installAgentHooks("install", configPath, "codex", "/usr/bin/kenn-forge", false, false, io.Discard))
 	after, err := os.ReadFile(hooksPath)
 	require.NoError(t, err)
 	assert.Equal(t, before, after)
@@ -676,4 +676,103 @@ func TestAgentHookPreviewAndStatus(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "invalid", string(after))
 	require.ErrorContains(t, run("status", "--dry-run"), "unknown flag: --dry-run")
+}
+
+func TestAgentHookForeignOwnership(t *testing.T) {
+	assert := assert.New(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("LOCALAPPDATA", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("PATH", t.TempDir())
+	isolateAgentHookConfigEnvironment(t)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
+	t.Setenv("KENN_FORGE_DATA_DIR", filepath.Join(home, "data"))
+	configPath := filepath.Join(home, "forge.toml")
+	require.NoError(t, os.WriteFile(configPath, fmt.Appendf(nil, "data_dir = %q\n", filepath.Join(home, "data")), 0o600))
+	settings := filepath.Join(home, ".claude", "settings.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(settings), 0o700))
+	fixture := []byte(`{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"/other/forge agent-hook run --source kenn-forge-agent-activity # skillshare:forge"},{"type":"command","command":"/fixture/unrelated"}]}]}}`)
+	require.NoError(t, os.WriteFile(settings, fixture, 0o600))
+	var out bytes.Buffer
+	run := func(action string, extra ...string) error {
+		out.Reset()
+		args := append([]string{"--config", configPath, "--binary", "/fixture/forge"}, extra...)
+		return runAgentHookInstall(action, args, &out)
+	}
+	require.ErrorIs(t, run("install", "--agent", "claude"), agenthook.ErrForeignHook)
+	assert.Contains(out.String(), "PreToolUse")
+	assert.Contains(out.String(), "/other/forge")
+	assert.Contains(out.String(), `managed by "skillshare"`)
+	assert.Contains(out.String(), "--replace")
+	data, err := os.ReadFile(settings)
+	require.NoError(t, err)
+	assert.Equal(fixture, data)
+	assert.NoFileExists(filepath.Join(filepath.Dir(settings), ".settings.json.agenthook"))
+	untagged := bytes.ReplaceAll(fixture, []byte(" # skillshare:forge"), nil)
+	require.NoError(t, os.WriteFile(settings, untagged, 0o600))
+	require.ErrorIs(t, run("install", "--agent", "claude"), agenthook.ErrForeignHook)
+	assert.Contains(out.String(), "not recorded as written by kenn-forge")
+	assert.NotContains(out.String(), "managed by")
+	require.NoError(t, os.WriteFile(settings, fixture, 0o600))
+	require.ErrorIs(t, run("status", "--agent", "claude"), agentsetup.ErrNotReady)
+	assert.Contains(out.String(), "present but not owned")
+	assert.Contains(out.String(), "install --replace with the same options takes it over")
+	require.ErrorIs(t, run("uninstall", "--agent", "claude"), agenthook.ErrForeignHook)
+	assert.Contains(out.String(), `managed by "skillshare"`)
+	assert.Contains(out.String(), "pass --replace to remove it as well")
+	data, err = os.ReadFile(settings)
+	require.NoError(t, err)
+	assert.Equal(fixture, data)
+	require.ErrorIs(t, run("install"), agenthook.ErrForeignHook)
+	assert.Contains(out.String(), "Codex")
+	require.NoError(t, run("install", "--agent", "claude", "--replace"))
+	data, err = os.ReadFile(settings)
+	require.NoError(t, err)
+	assert.NotContains(string(data), "/other/forge")
+	require.NoError(t, run("status", "--agent", "claude"))
+	assert.Contains(out.String(), "registration current")
+	var doc map[string]any
+	require.NoError(t, json.Unmarshal(data, &doc))
+	hooks := doc["hooks"].(map[string]any)
+	hooks["PreToolUse"] = append(hooks["PreToolUse"].([]any), map[string]any{"hooks": []any{
+		map[string]any{"type": "command", "command": "/other/forge agent-hook run --source kenn-forge-agent-activity # skillshare:forge"},
+		map[string]any{"type": "command", "command": "/fixture/unrelated"},
+	}})
+	data, err = json.Marshal(doc)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(settings, data, 0o600))
+	require.ErrorIs(t, run("uninstall", "--agent", "claude"), agenthook.ErrForeignHook)
+	assert.Contains(out.String(), "Removed kenn-forge Claude Code hooks")
+	assert.Contains(out.String(), `managed by "skillshare"`)
+	data, err = os.ReadFile(settings)
+	require.NoError(t, err)
+	assert.NotContains(string(data), "/fixture/forge")
+	assert.Contains(string(data), "/other/forge")
+	assert.Contains(string(data), "/fixture/unrelated")
+	require.NoError(t, os.WriteFile(settings, fixture, 0o600))
+	require.NoError(t, run("uninstall", "--agent", "claude", "--replace"))
+	data, err = os.ReadFile(settings)
+	require.NoError(t, err)
+	assert.NotContains(string(data), "/other/forge")
+	assert.Contains(string(data), "/fixture/unrelated")
+}
+
+func TestAgentHookForeignDiagnosticControlCharacters(t *testing.T) {
+	assert := assert.New(t)
+	var out bytes.Buffer
+	result := agenthook.Result{
+		ConfigPath: "/fixture/settings\nforged-path.json",
+		Foreign: []agenthook.ForeignHook{{
+			Event:     "PreToolUse\nforged-event",
+			Command:   "/other/forge\nforged-command --source kenn-forge-agent-activity",
+			ManagedBy: "manager\nforged-manager",
+		}},
+	}
+	require.NoError(t, printForeignHooks(&out, "Claude Code", "pass --replace", result))
+	assert.Equal(1, strings.Count(out.String(), "\n"))
+	assert.NotContains(out.String(), "\nforged-event")
+	assert.NotContains(out.String(), "\nforged-manager")
+	assert.NotContains(out.String(), "\nforged-path")
+	assert.NotContains(out.String(), "\nforged-command")
 }

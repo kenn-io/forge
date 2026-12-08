@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/kit/agenthook"
 	"go.kenn.io/kit/agentsetup"
+	"go.kenn.io/kit/atomicfile"
 )
 
 const (
@@ -257,11 +258,12 @@ func selectedAgentHookProfiles(raw string) ([]agenthook.Agent, error) {
 	return agents, nil
 }
 
-func installAgentHooks(action, configPath, rawAgent, binary string, dryRun bool, stdout io.Writer) error {
+func installAgentHooks(action, configPath, rawAgent, binary string, dryRun, replace bool, stdout io.Writer) error {
 	agents, err := selectedAgentHookProfiles(rawAgent)
 	if err != nil {
 		return err
 	}
+	foreign := false
 	if action == "uninstall" {
 		target, targetErr := resolveAgentHookTarget(configPath, binary)
 		for _, agent := range agents {
@@ -269,15 +271,24 @@ func installAgentHooks(action, configPath, rawAgent, binary string, dryRun bool,
 			if targetErr == nil {
 				opts = target.options(agent)
 			}
+			opts.ReplaceForeign = replace
 			operation := agenthook.Uninstall
 			if dryRun {
 				operation = agenthook.PlanUninstall
 			}
 			result, err := operation(agent, opts)
-			if err != nil {
+			refused := errors.Is(err, agenthook.ErrForeignHook)
+			if err != nil && (!refused || errors.Is(err, atomicfile.ErrPublished)) {
 				return err
 			}
 			profile, _ := agenthook.LookupProfile(agent)
+			if refused && !result.Changed {
+				foreign = true
+				if err := printForeignHooks(stdout, profile.DisplayName, "pass --replace to remove it as well", result); err != nil {
+					return err
+				}
+				continue
+			}
 			message := "Removed kenn-forge %s hooks from %s\n"
 			if dryRun {
 				message = "Would remove kenn-forge %s hooks from %s\n"
@@ -293,6 +304,15 @@ func installAgentHooks(action, configPath, rawAgent, binary string, dryRun bool,
 			); err != nil {
 				return err
 			}
+			if refused {
+				foreign = true
+				if err := printForeignHooks(stdout, profile.DisplayName, "pass --replace to remove it as well", result); err != nil {
+					return err
+				}
+			}
+		}
+		if foreign {
+			return fmt.Errorf("agent hook uninstall: %w", agenthook.ErrForeignHook)
 		}
 		return nil
 	}
@@ -307,9 +327,19 @@ func installAgentHooks(action, configPath, rawAgent, binary string, dryRun bool,
 		if dryRun {
 			operation = agenthook.PlanInstall
 		}
-		result, err := operation(agent, target.options(agent))
-		if err != nil {
+		opts := target.options(agent)
+		opts.ReplaceForeign = replace
+		result, err := operation(agent, opts)
+		refused := errors.Is(err, agenthook.ErrForeignHook)
+		if err != nil && !refused {
 			return err
+		}
+		if refused {
+			foreign = true
+			if err := printForeignHooks(stdout, profile.DisplayName, "pass --replace to take it over", result); err != nil {
+				return err
+			}
+			continue
 		}
 		message := "Installed kenn-forge %s hooks in %s\n"
 		if dryRun {
@@ -335,6 +365,22 @@ func installAgentHooks(action, configPath, rawAgent, binary string, dryRun bool,
 			}
 		}
 	}
+	if foreign {
+		return fmt.Errorf("agent hook install: %w", agenthook.ErrForeignHook)
+	}
+	return nil
+}
+
+func printForeignHooks(stdout io.Writer, name, hint string, result agenthook.Result) error {
+	for _, hook := range result.Foreign {
+		manager := ""
+		if hook.ManagedBy != "" {
+			manager = fmt.Sprintf(" (managed by %q)", hook.ManagedBy)
+		}
+		if _, err := fmt.Fprintf(stdout, "%s: %q hook %q in %q is not recorded as written by kenn-forge%s; %s\n", name, hook.Event, hook.Command, result.ConfigPath, manager, hint); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -352,7 +398,10 @@ func agentHookStatus(configPath, rawAgent, binary string, stdout io.Writer) erro
 		profile, _ := agenthook.LookupProfile(agent)
 		result, err := agenthook.PlanInstall(agent, target.options(agent))
 		var line string
-		if err != nil {
+		if errors.Is(err, agenthook.ErrForeignHook) {
+			line = fmt.Sprintf("%s: registration present but not owned by kenn-forge (%s)", profile.DisplayName, result.ConfigPath)
+			failed = true
+		} else if err != nil {
 			line = fmt.Sprintf("%s: unknown: %v", profile.DisplayName, err)
 			failed = true
 		} else if result.Changed {
@@ -360,8 +409,13 @@ func agentHookStatus(configPath, rawAgent, binary string, stdout io.Writer) erro
 		} else {
 			line = fmt.Sprintf("%s: registration current (%s)", profile.DisplayName, result.ConfigPath)
 		}
-		if _, err := fmt.Fprintf(stdout, "%s\n  readiness: unknown (hook loading, trust and execution are not inspected)\n", line); err != nil {
-			return err
+		if _, writeErr := fmt.Fprintf(stdout, "%s\n  readiness: unknown (hook loading, trust and execution are not inspected)\n", line); writeErr != nil {
+			return writeErr
+		}
+		if errors.Is(err, agenthook.ErrForeignHook) {
+			if err := printForeignHooks(stdout, profile.DisplayName, "install --replace with the same options takes it over", result); err != nil {
+				return err
+			}
 		}
 	}
 	if failed {

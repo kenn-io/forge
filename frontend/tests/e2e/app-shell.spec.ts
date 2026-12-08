@@ -13,6 +13,25 @@ test.beforeEach(async ({ page }) => {
   await mockApi(page);
 });
 
+function installHostTheme(name: string) {
+  if (name === "kenn") {
+    (globalThis as { __KIT_UI_HOST_THEME_CHOICE__?: unknown }).__KIT_UI_HOST_THEME_CHOICE__ = {
+      subscribe(run: (value: unknown) => void) {
+        run({
+          name: "kenn",
+          tokens: {
+            light: { "--bg-primary": "#f7f8fa", "--bg-surface": "#ffffff" },
+            dark: { "--bg-primary": "#0c0d10", "--bg-surface": "#14151a" },
+          },
+        });
+        return () => {};
+      },
+    };
+  } else if (name) {
+    (globalThis as { __KIT_UI_HOST_THEME__?: string }).__KIT_UI_HOST_THEME__ = name;
+  }
+}
+
 for (const [label, host, saved, expected, dark, background, lightBackground] of [
   ["host theme", "manila", "quiet", "manila", true, "rgb(33, 30, 26)", null],
   ["host quiet", "quiet", "quiet", "quiet", true, "host-primary", "host-primary"],
@@ -103,24 +122,7 @@ for (const [label, hostTheme, expectedSurface, expectedInset, expectedTerminal] 
   test(`dark relief lifts above the surface in ${label}`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: "dark" });
     if (hostTheme) {
-      await page.addInitScript((name) => {
-        if (name === "kenn") {
-          (globalThis as { __KIT_UI_HOST_THEME_CHOICE__?: unknown }).__KIT_UI_HOST_THEME_CHOICE__ = {
-            subscribe(run: (value: unknown) => void) {
-              run({
-                name: "kenn",
-                tokens: {
-                  light: { "--bg-primary": "#f7f8fa", "--bg-surface": "#ffffff" },
-                  dark: { "--bg-primary": "#0c0d10", "--bg-surface": "#14151a" },
-                },
-              });
-              return () => {};
-            },
-          };
-        } else {
-          (globalThis as { __KIT_UI_HOST_THEME__?: string }).__KIT_UI_HOST_THEME__ = name;
-        }
-      }, hostTheme);
+      await page.addInitScript(installHostTheme, hostTheme);
     }
     await page.goto("/pulls/github/acme/widgets/55");
     await expect(page.getByText("Add browser regression coverage").first()).toBeVisible();
@@ -174,25 +176,10 @@ for (const [hostTheme, mode, expected] of [
 ] as const) {
   test(`phone detail header uses the ${hostTheme || "standalone"} ${mode} palette`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: mode });
-    await page.addInitScript((name) => {
+    await page.addInitScript(() => {
       (globalThis as { __KENN_FORGE_FORCE_MOBILE_ROUTES__?: boolean }).__KENN_FORGE_FORCE_MOBILE_ROUTES__ = true;
-      if (name === "kenn") {
-        (globalThis as { __KIT_UI_HOST_THEME_CHOICE__?: unknown }).__KIT_UI_HOST_THEME_CHOICE__ = {
-          subscribe(run: (value: unknown) => void) {
-            run({
-              name: "kenn",
-              tokens: {
-                light: { "--bg-primary": "#f7f8fa", "--bg-surface": "#ffffff" },
-                dark: { "--bg-primary": "#0c0d10", "--bg-surface": "#14151a" },
-              },
-            });
-            return () => {};
-          },
-        };
-      } else if (name) {
-        (globalThis as { __KIT_UI_HOST_THEME__?: string }).__KIT_UI_HOST_THEME__ = name;
-      }
-    }, hostTheme);
+    });
+    await page.addInitScript(installHostTheme, hostTheme);
     await page.goto("/pulls/github/acme/widgets/42");
     await expect(page.locator(".mobile-detail-header")).toHaveCSS("background-color", expected);
   });

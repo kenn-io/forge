@@ -261,7 +261,8 @@
   --diff-stale-bg: color-mix(in srgb, var(--accent-amber) 14%, var(--bg-surface));
 }
 
-:root.dark[data-host-theme]:is([data-kit-theme="quiet"], [data-kit-theme="kenn"]) .kit-card--default {
+:root.dark[data-host-theme]:is([data-kit-theme="quiet"], [data-kit-theme="kenn"])
+  .kit-card--default:not(.event-card--compact) {
   --kit-card-bg: var(--bg-inset);
 }
 

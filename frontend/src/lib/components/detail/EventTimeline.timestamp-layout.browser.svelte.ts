@@ -46,6 +46,41 @@ afterEach(async () => {
 });
 
 describe("EventTimeline timestamp layout", () => {
+  for (const theme of ["quiet", "kenn"]) {
+    it(`keeps compact events transparent under hosted dark ${theme}`, async () => {
+      const root = document.documentElement;
+      const oldClass = root.getAttribute("class");
+      const oldTheme = root.getAttribute("data-kit-theme");
+      const oldHost = root.getAttribute("data-host-theme");
+      try {
+        // kit-ui-check-ignore: test harness selects the host theme
+        root.classList.add("dark");
+        root.setAttribute("data-kit-theme", theme);
+        root.setAttribute("data-host-theme", "");
+        runtime = makeAppRuntime();
+        const wrapper = document.createElement("div");
+        document.body.appendChild(wrapper);
+        await render(EventTimelineTestHarness, {
+          target: wrapper,
+          props: { runtime, timelineProps: { events: [commitEvent(2, "feat: add cache store")] } },
+        });
+        const card = wrapper.querySelector<HTMLElement>(".event-card--commit");
+        expect(card).not.toBeNull();
+        expect(getComputedStyle(card!).backgroundColor).toBe("rgba(0, 0, 0, 0)");
+        wrapper.remove();
+      } finally {
+        for (const [attribute, value] of [
+          ["class", oldClass],
+          ["data-kit-theme", oldTheme],
+          ["data-host-theme", oldHost],
+        ] as const) {
+          if (value === null) root.removeAttribute(attribute);
+          else root.setAttribute(attribute, value);
+        }
+      }
+    });
+  }
+
   it("keeps a force-push timestamp in the card's trailing metadata slot", async () => {
     runtime = makeAppRuntime();
     const wrapper = document.createElement("div");

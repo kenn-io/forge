@@ -136,6 +136,7 @@ func (s *Handler) runWorkspaceDeletion(
 	if err := waitForWorkspaceSetup(ctx, setupDone); err != nil {
 		return fmt.Errorf("wait for workspace setup: %w", err)
 	}
+	var stoppedT3 []stoppedT3CodeThread
 	dirty, err := s.workspaces.Delete(
 		ctx, id, force,
 		func(stopCtx context.Context) error {
@@ -160,8 +161,9 @@ func (s *Handler) runWorkspaceDeletion(
 			if err := s.runtime.WaitLaunches(stopCtx, id); err != nil {
 				return err
 			}
-			if err := s.stopWorkspaceT3CodeThreads(stopCtx, id, force); err != nil {
-				return err
+			var stopErr error
+			if stoppedT3, stopErr = s.stopWorkspaceT3CodeThreads(stopCtx, id, force); stopErr != nil {
+				return stopErr
 			}
 			stored, err := s.workspaces.RuntimeSessionsForWorkspace(stopCtx, id)
 			if err != nil {
@@ -199,6 +201,7 @@ func (s *Handler) runWorkspaceDeletion(
 	if len(dirty) > 0 {
 		return &workspaceDirtyDeletionError{files: dirty}
 	}
+	s.moveT3CodeThreadsOffRemovedWorktrees(ctx, stoppedT3)
 	return nil
 }
 

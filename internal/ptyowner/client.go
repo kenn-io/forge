@@ -392,10 +392,16 @@ func (c *Client) Snapshot(ctx context.Context, session string) (Status, error) {
 	enc := jsontext.NewEncoder(conn)
 	dec := jsontext.NewDecoder(conn)
 	if err := json.MarshalEncode(enc, Request{Type: RequestStatus, Token: state.Token}); err != nil {
+		if isAbsentOwner(err) {
+			return Status{}, fmt.Errorf("%w: %w", ErrOwnerGone, err)
+		}
 		return Status{}, err
 	}
 	var resp Response
 	if err := json.UnmarshalDecode(dec, &resp); err != nil {
+		if isAbsentOwner(err) {
+			return Status{}, fmt.Errorf("%w: %w", ErrOwnerGone, err)
+		}
 		return Status{}, err
 	}
 	if !resp.OK {
@@ -429,12 +435,18 @@ func (c *Client) Attach(
 	}); err != nil {
 		clearDeadline()
 		conn.Close()
+		if isAbsentOwner(err) {
+			return nil, fmt.Errorf("%w: %w", ErrOwnerGone, err)
+		}
 		return nil, err
 	}
 	var initial Response
 	if err := json.UnmarshalDecode(dec, &initial); err != nil {
 		clearDeadline()
 		conn.Close()
+		if isAbsentOwner(err) {
+			return nil, fmt.Errorf("%w: %w", ErrOwnerGone, err)
+		}
 		return nil, err
 	}
 	if !initial.OK {

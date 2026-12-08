@@ -44,6 +44,14 @@ func (a *ACP) viewing() func() {
 	}
 }
 
+// markUsed records activity on the chat without changing its transcript or
+// revision, such as when its owner starts listening or a daemon attaches.
+func (a *ACP) markUsed() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.usedAt = time.Now()
+}
+
 // markParked records that the owner stops the agent to park the chat, not to
 // end it.
 func (a *ACP) markParked() {

@@ -95,8 +95,11 @@ func TestACPOwnerParksIdleUnviewedChat(t *testing.T) {
 	require.Len(t, reports, 1, "a parked chat keeps its activity report")
 	assert.Equal(agentactivity.StateDone, reports[0].State)
 
-	// Restoring waits until the parked owner's backend is gone.
-	require.Eventually(t, func() bool { return restoreACPChat(manager, info, dir) == nil }, 10*time.Second, 50*time.Millisecond)
+	// Restoring waits until the parked owner's backend is gone. The restore
+	// checks reloading a parked chat, not re-parking it under the short test
+	// timeout while unviewed.
+	manager.acpIdleTimeout = 0
+	require.NoError(t, restoreACPChat(manager, info, dir))
 	resumed, err := manager.ACP("workspace", info.Key)
 	require.NoError(t, err)
 	_, recorded = manager.ParkedSession(info.Key)
@@ -166,4 +169,27 @@ func TestACPParkRefusesLaterPrompts(t *testing.T) {
 	require.True(t, agent.parkIfIdle(now, time.Minute))
 	assert.FileExists(t, record, "parking saves the session first")
 	assert.ErrorIs(t, agent.Command(ACPCommand{Type: "prompt", Text: "late", ID: "late"}), ErrACPAgentUnavailable)
+}
+
+// Attaching a daemon to a running owner resets its idle clock so startup I/O
+// or a slow restore cannot park the chat mid-attach.
+func TestACPBindRefreshesIdleClock(t *testing.T) {
+	stale := time.Now().Add(-2 * time.Minute)
+	newAgent := func() (*ACP, *acpOwnerRPC) {
+		agent := &ACP{
+			state:       ACPState{Connected: true},
+			loadSession: true,
+			recordPath:  filepath.Join(t.TempDir(), "session.json"),
+			usedAt:      stale,
+			subscribers: make(map[chan struct{}]struct{}),
+		}
+		return agent, &acpOwnerRPC{agent: agent, proxy: &acpMCPProxy{}}
+	}
+	agent, service := newAgent()
+	require.NoError(t, service.Bind(ACPMCPBinding{}, &struct{}{}))
+	assert.False(t, agent.parkIfIdle(time.Now(), time.Minute), "binding a daemon must postpone idle parking")
+
+	rejected, rejectedService := newAgent()
+	require.Error(t, rejectedService.Bind(ACPMCPBinding{URL: "not-a-url"}, &struct{}{}))
+	assert.True(t, rejected.parkIfIdle(time.Now(), time.Minute), "a failed bind must not postpone idle parking")
 }

@@ -60,8 +60,14 @@ type t3Fixture struct {
 	stillStopping atomic.Bool
 	// home is the T3 Code home holding the fake CLI.
 	home string
+	// projectRoot is the T3 Code project's folder; empty means the worktree.
+	// Guarded by mu.
+	projectRoot string
 	// onSettle runs when T3 Code receives a settle, before it answers.
 	onSettle func()
+	// onMove runs when T3 Code receives a thread worktree move, before it
+	// answers.
+	onMove func(payload map[string]any)
 
 	mu        sync.Mutex
 	rpcs      []fakeRPCCall
@@ -179,8 +185,14 @@ func (f *t3Fixture) serveT3(w http.ResponseWriter, r *http.Request) {
 	case "/api/auth/browser-session":
 		http.SetCookie(w, &http.Cookie{Name: "t3_session", Value: "cookie-1", Path: "/"})
 	case "/api/projects":
+		f.mu.Lock()
+		root := f.projectRoot
+		f.mu.Unlock()
+		if root == "" {
+			root = f.worktree
+		}
 		body, _ := json.Marshal(map[string]any{"projects": []map[string]any{{
-			"id": "proj-test", "title": "widget", "workspaceRoot": f.worktree,
+			"id": "proj-test", "title": "widget", "workspaceRoot": root,
 			"defaultModelSelection": map[string]any{"instanceId": "claudeAgent", "model": "claude-sonnet-4-6"},
 		}}})
 		_, _ = w.Write(body)
@@ -236,6 +248,9 @@ func (f *t3Fixture) serveRPC(w http.ResponseWriter, r *http.Request) {
 	case "orchestration.dispatchCommand":
 		if req.Payload["type"] == "thread.settle" && f.onSettle != nil {
 			f.onSettle()
+		}
+		if req.Payload["type"] == "thread.metadata.update" && f.onMove != nil {
+			f.onMove(req.Payload)
 		}
 	case "orchestration.forceStopThread":
 		if f.stillStopping.Load() {
@@ -585,6 +600,130 @@ func TestDeletingWorkspaceStopsAndSettlesItsT3CodeThreads(t *testing.T) {
 	ws, err := f.database.GetWorkspace(t.Context(), f.wsID)
 	require.NoError(t, err)
 	assert.Nil(t, ws)
+}
+
+// reportThreadWorktree makes T3 Code report every thread in the fixture's
+// project, on branch feat/demo in the workspace's worktree.
+func (f *t3Fixture) reportThreadWorktree(t *testing.T) {
+	t.Helper()
+	extra := fmt.Sprintf(`,"projectId":"proj-test","branch":"feat/demo","worktreePath":%q`, f.worktree)
+	require.NoError(t, os.WriteFile(f.settled+".thread", []byte(extra), 0o600))
+}
+
+// moveProject puts the T3 Code project in its own folder, outside the
+// workspace's worktree, and returns that folder.
+func (f *t3Fixture) moveProject(t *testing.T) string {
+	t.Helper()
+	root := gitfixture.ScratchDir(t)
+	f.mu.Lock()
+	f.projectRoot = root
+	f.mu.Unlock()
+	return root
+}
+
+// ownWorktree makes the workspace's worktree one Forge made, whose files a
+// deletion removes.
+func (f *t3Fixture) ownWorktree(t *testing.T) {
+	t.Helper()
+	_, err := f.database.WriteDB().ExecContext(t.Context(),
+		`UPDATE forge_workspaces SET external_worktree = 0 WHERE id = ?`, f.wsID)
+	require.NoError(t, err)
+}
+
+func (f *t3Fixture) worktreeMoves() []map[string]any {
+	var moves []map[string]any
+	for _, command := range f.calls("orchestration.dispatchCommand") {
+		if command["type"] == "thread.metadata.update" {
+			moves = append(moves, command)
+		}
+	}
+	return moves
+}
+
+// A deletion that removes the worktree hands its T3 Code threads to a folder
+// in T3 Code's own worktrees folder, where T3 Code checks the branch out again
+// when the thread is unsettled.
+func TestDeletingWorkspaceMovesT3CodeThreadsOffTheRemovedWorktree(t *testing.T) {
+	t.Parallel()
+	f := newT3Fixture(t)
+	f.reportThreadWorktree(t)
+	first := f.launch(t)
+	second := f.launch(t)
+	projectRoot := f.moveProject(t)
+	// Forge removes the files of a worktree it made, unlike an external one.
+	f.ownWorktree(t)
+	// The first thread is resumed at once, so T3 Code checks its branch out
+	// before Forge moves the second thread.
+	f.onMove = func(payload map[string]any) {
+		path, _ := payload["worktreePath"].(string)
+		_ = os.MkdirAll(path, 0o755)
+	}
+
+	rec := f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID+"?force=true", nil, nil)
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	require.NoDirExists(t, f.worktree)
+
+	moves := f.worktreeMoves()
+	require.Len(t, moves, 2)
+	assert.ElementsMatch(t, []any{first.T3CodeThreadID, second.T3CodeThreadID},
+		[]any{moves[0]["threadId"], moves[1]["threadId"]})
+	target, _ := moves[0]["worktreePath"].(string)
+	assert.Equal(t, target, moves[1]["worktreePath"], "Git checks a branch out in one worktree, so the threads share it")
+	assert.Equal(t, filepath.Join(f.home, "worktrees", filepath.Base(projectRoot)), filepath.Dir(target))
+	assert.Regexp(t, `^feat-demo-[0-9a-f]{16}$`, filepath.Base(target))
+	for _, move := range moves {
+		assert.Equal(t, "feat/demo", move["branch"])
+		assert.Equal(t, f.worktree, move["expectedWorktreePath"])
+		assert.Equal(t, "feat/demo", move["expectedBranch"])
+	}
+}
+
+// Deleting a workspace on an external worktree leaves its files, so its
+// T3 Code threads keep their folder.
+func TestDeletingWorkspaceKeepsT3CodeThreadsInAWorktreeThatStays(t *testing.T) {
+	t.Parallel()
+	f := newT3Fixture(t)
+	f.reportThreadWorktree(t)
+	f.launch(t)
+	f.moveProject(t)
+
+	rec := f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID, nil, nil)
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	require.DirExists(t, f.worktree)
+	assert.Empty(t, f.worktreeMoves())
+}
+
+// T3 Code checks a missing worktree out from the project's folder, so a
+// project inside the removed worktree leaves the thread where it was.
+func TestDeletingWorkspaceKeepsT3CodeThreadsWhoseProjectWentWithTheWorktree(t *testing.T) {
+	t.Parallel()
+	f := newT3Fixture(t)
+	f.reportThreadWorktree(t)
+	f.launch(t)
+	f.ownWorktree(t)
+
+	rec := f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID+"?force=true", nil, nil)
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	require.NoDirExists(t, f.worktree)
+	assert.Empty(t, f.worktreeMoves())
+}
+
+// A T3 Code worktrees folder Forge cannot read leaves the thread where it
+// was, and the deletion still finishes.
+func TestDeletingWorkspaceFinishesWhenT3CodeWorktreesFolderIsUnusable(t *testing.T) {
+	t.Parallel()
+	f := newT3Fixture(t)
+	f.reportThreadWorktree(t)
+	f.launch(t)
+	f.moveProject(t)
+	f.ownWorktree(t)
+	// A file where the worktrees folder belongs makes every candidate path
+	// fail with "not a directory".
+	require.NoError(t, os.WriteFile(filepath.Join(f.home, "worktrees"), nil, 0o600))
+
+	rec := f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID+"?force=true", nil, nil)
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	assert.Empty(t, f.worktreeMoves())
 }
 
 func TestT3CodeTargetsLaunchOnlyInAWorkspace(t *testing.T) {
@@ -950,7 +1089,8 @@ func TestT3CodeStopUnlinksTheThreadWhenTheRequestIsCanceled(t *testing.T) {
 	defer cancel()
 	f.onSettle = cancel
 
-	require.NoError(t, f.handler.stopT3CodeThread(ctx, session.T3CodeThreadID))
+	_, stopErr := f.handler.stopT3CodeThread(ctx, session.T3CodeThreadID)
+	require.NoError(t, stopErr)
 	require.Error(t, ctx.Err(), "the request was canceled during the stop")
 	unlinked, err := f.database.IsT3CodeThreadUnlinked(t.Context(), session.T3CodeThreadID)
 	require.NoError(t, err)

@@ -604,6 +604,32 @@ func TestLaunchDoesNotJoinAnEnclosingRepositorysProject(t *testing.T) {
 	assert.NotEqual(t, "outer", res.ProjectID)
 }
 
+// Git checks a branch out in one worktree, so threads of one removed worktree
+// share a folder only when they share a branch, even when the folder names
+// flatten or cut two branches to the same prefix.
+func TestManagedWorktreePathKeepsBranchesApart(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	fake := newFakeT3(t)
+	fake.projects = []map[string]any{{"id": "proj", "title": "widgets", "workspaceRoot": t.TempDir()}}
+	var pid, pairCalls atomic.Int32
+	pid.Store(100)
+	client := fake.client(t, &pid, &pairCalls)
+	client.t3Home = t.TempDir()
+	removed := filepath.Join(t.TempDir(), "removed")
+
+	path := func(branch string) string {
+		t.Helper()
+		target, err := client.ManagedWorktreePath(ctx, "proj", removed, branch)
+		require.NoError(t, err)
+		return target
+	}
+	target := path("feat/a-b")
+	assert.Equal(t, target, path("feat/a-b"))
+	assert.NotEqual(t, target, path("feat-a/b"))
+	assert.NotEqual(t, path("feature/long-branch-name-one"), path("feature/long-branch-name-two"))
+}
+
 // Git and T3 Code name a remote with several URLs by its first.
 func TestLaunchUsesTheFirstOriginURL(t *testing.T) {
 	t.Parallel()

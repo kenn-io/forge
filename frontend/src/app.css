@@ -261,6 +261,10 @@
   --diff-stale-bg: color-mix(in srgb, var(--accent-amber) 14%, var(--bg-surface));
 }
 
+:root.dark[data-host-theme]:is([data-kit-theme="quiet"], [data-kit-theme="kenn"]) .kit-card--default {
+  --kit-card-bg: var(--bg-inset);
+}
+
 /* Workspace host themes (Slate, Manila, Evergreen) in dark mode: kit-ui layers
    inset < primary < surface for card-on-canvas apps, which puts Forge's
    full-bleed panes on the lighter surface and punches darker cutouts for relief

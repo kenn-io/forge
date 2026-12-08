@@ -103,6 +103,65 @@ afterEach(async () => {
   runtimeCapture.current = undefined;
 });
 
+describe("ACPWorkspace request cards under host themes (browser)", () => {
+  for (const theme of ["quiet", "kenn"] as const) {
+    it(`lifts question and permission cards above the ${theme} pane`, async () => {
+      const root = document.documentElement;
+      const oldClass = root.getAttribute("class");
+      const oldTheme = root.getAttribute("data-kit-theme");
+      const oldHost = root.getAttribute("data-host-theme");
+      const oldStyle = root.getAttribute("style");
+      try {
+        // kit-ui-check-ignore: test harness selects the host theme for computed colors
+        root.classList.add("dark");
+        root.setAttribute("data-kit-theme", theme);
+        root.setAttribute("data-host-theme", "");
+        if (theme === "kenn") {
+          root.style.setProperty("--bg-primary", "#0c0d10");
+          root.style.setProperty("--bg-surface", "#14151a");
+        }
+        const { host } = await renderChat(900);
+        socket.options!.onMessage(
+          encodeFixture({
+            messages: gutterMessages,
+            messageOffset: 0,
+            messageCount: gutterMessages.length,
+            connected: true,
+            configOptions: [],
+            configuring: false,
+            busy: false,
+            error: "",
+            elicitations: [{ id: "question", message: "Choose a name", schema: { properties: {} } }],
+            permissions: [{ id: "permission", title: "Edit file", options: [] }],
+          }),
+        );
+        await expect.poll(() => host.querySelectorAll(".request").length).toBe(2);
+        const cards = [...host.querySelectorAll<HTMLElement>(".request")];
+        const pane = getComputedStyle(document.body).getPropertyValue("--bg-surface").trim();
+        const relief = getComputedStyle(root).getPropertyValue("--bg-inset").trim();
+        const probe = document.createElement("div");
+        probe.style.backgroundColor = relief;
+        document.body.append(probe);
+        const expected = getComputedStyle(probe).backgroundColor;
+        probe.style.backgroundColor = pane;
+        expect(getComputedStyle(probe).backgroundColor).not.toBe(expected);
+        for (const card of cards) expect(getComputedStyle(card).backgroundColor).toBe(expected);
+        probe.remove();
+      } finally {
+        for (const [attribute, value] of [
+          ["class", oldClass],
+          ["data-kit-theme", oldTheme],
+          ["data-host-theme", oldHost],
+          ["style", oldStyle],
+        ] as const) {
+          if (value === null) root.removeAttribute(attribute);
+          else root.setAttribute(attribute, value);
+        }
+      }
+    });
+  }
+});
+
 describe("ACPWorkspace message gutter (browser)", () => {
   it("reveals time and copy left of the message on hover and focus without reflow", async () => {
     const { host, article, cell, gutter } = await renderChat(900);

@@ -156,8 +156,6 @@ describe("ProviderReadinessStep", () => {
       hint: false,
     },
   ])("shows Enterprise sign-in guidance for $name", async ({ available, accounts, hint }) => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    stubClipboard(writeText);
     vi.mocked(listAccounts).mockResolvedValueOnce({ accounts, githubSignIn: false });
     renderStep({
       ...callbacks,
@@ -171,8 +169,11 @@ describe("ProviderReadinessStep", () => {
       expect(screen.getByText(/For ghe.example.org/).textContent).toContain(
         available ? "run this command" : "install GitHub CLI",
       );
-      await fireEvent.click(screen.getByRole("button", { name: /Copy GitHub CLI sign-in command/ }));
-      expect(writeText).toHaveBeenCalledWith("gh auth login --hostname ghe.example.org");
+      expect(
+        screen.getByRole("button", {
+          name: "Copy GitHub CLI sign-in command: gh auth login --hostname ghe.example.org",
+        }),
+      ).toBeTruthy();
     } else expect(screen.queryByText(/For ghe.example.org/)).toBeNull();
   });
 

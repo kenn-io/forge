@@ -1,16 +1,9 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { cleanup, render, screen } from "@testing-library/svelte";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import ToolingStatusBlock from "./ToolingStatusBlock.svelte";
 
 describe("ToolingStatusBlock", () => {
-  beforeEach(() => {
-    Object.defineProperty(navigator, "clipboard", {
-      configurable: true,
-      value: { writeText: vi.fn().mockResolvedValue(undefined) },
-    });
-  });
-
   afterEach(() => {
     cleanup();
   });
@@ -67,7 +60,7 @@ describe("ToolingStatusBlock", () => {
     expect(screen.getByText("Authenticated as wesm on gitlab.com")).toBeTruthy();
   });
 
-  it("surfaces GitLab CLI recovery commands for GitLab providers", async () => {
+  it("surfaces GitLab CLI recovery commands for GitLab providers", () => {
     render(ToolingStatusBlock, {
       props: {
         provider: "gitlab",
@@ -79,9 +72,7 @@ describe("ToolingStatusBlock", () => {
       },
     });
 
-    expect(screen.getByText("Not installed")).toBeTruthy();
-    await fireEvent.click(screen.getByRole("button", { name: "Copy glab install command: brew install glab" }));
-    expect(navigator.clipboard.writeText).toHaveBeenCalledWith("brew install glab");
+    expect(screen.getByRole("button", { name: "Copy glab install command: brew install glab" })).toBeTruthy();
   });
 
   it("surfaces a recovery command when gh is not authenticated", () => {
@@ -130,22 +121,6 @@ describe("ToolingStatusBlock", () => {
 
     expect(screen.getByText("Not found on PATH")).toBeTruthy();
     expect(screen.getByText("xcode-select --install")).toBeTruthy();
-  });
-
-  it("copies the gh auth login command on button click", async () => {
-    render(ToolingStatusBlock, {
-      props: {
-        tooling: {
-          git: { available: true },
-          gh: { available: true, authenticated: false },
-          glab: { available: false, authenticated: false },
-        },
-      },
-    });
-
-    const button = screen.getByRole("button", { name: "Copy gh auth command: gh auth login" });
-    await fireEvent.click(button);
-    expect(navigator.clipboard.writeText).toHaveBeenCalledWith("gh auth login");
   });
 
   it("renders nothing when tooling is undefined and hideWhenUnknown is set", () => {

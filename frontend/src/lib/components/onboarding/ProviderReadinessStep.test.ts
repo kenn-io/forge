@@ -166,7 +166,9 @@ describe("ProviderReadinessStep", () => {
     await fireEvent.click(within(row).getByRole("button", { name: /Sign in with GitHub|Add host|Details/ }));
     if (accounts.some((account) => account.ready)) await screen.findByRole("button", { name: "Choose repositories" });
     if (hint) {
-      expect(screen.getByText(/For ghe.example.org/).textContent).toContain(available ? "run this command" : "install GitHub CLI");
+      expect(screen.getByText(/For ghe.example.org/).textContent).toContain(
+        available ? "run this command" : "install GitHub CLI",
+      );
       expect(screen.getByRole("button", { name: /Copy GitHub CLI sign-in command/ })).toBeTruthy();
     } else expect(screen.queryByText(/For ghe.example.org/)).toBeNull();
   });

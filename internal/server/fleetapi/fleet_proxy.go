@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -1093,12 +1094,26 @@ func proxyWebSocketMessages(
 	for {
 		typ, data, err := from.Read(ctx)
 		if err != nil {
+			forwardWebSocketClose(to, err)
 			return
 		}
 		if err := to.Write(ctx, typ, data); err != nil {
 			return
 		}
 	}
+}
+
+// forwardWebSocketClose passes a close frame on to the other leg, so a
+// browser sees why a remote host closed its terminal, such as a 1011 when the
+// host cannot attach it. Codes that never travel in a close frame are left
+// to the bridge's own close.
+func forwardWebSocketClose(to *websocket.Conn, readErr error) {
+	closed, ok := errors.AsType[websocket.CloseError](readErr)
+	if !ok || closed.Code == websocket.StatusNoStatusRcvd ||
+		closed.Code == websocket.StatusAbnormalClosure || closed.Code == websocket.StatusTLSHandshake {
+		return
+	}
+	_ = to.Close(closed.Code, closed.Reason)
 }
 
 // fleetSelfHostAlias always addresses the local host without exposing callers

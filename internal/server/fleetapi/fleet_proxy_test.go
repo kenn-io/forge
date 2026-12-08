@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -122,6 +123,46 @@ func TestFleetTerminalPasteImageProxyStreamsBinaryBody(t *testing.T) {
 	body, err := io.ReadAll(resp.Body)
 	require.NoError(err)
 	assert.JSONEq(`{"path":"/var/lib/forge/paste-image.png"}`, string(body))
+}
+
+func TestFleetWebSocketProxyTellsTheBrowserWhyTheHostClosed(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	const reason = "Rex workspace shell unavailable"
+	peer := httptest.NewTLSServer(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+			if err != nil {
+				return
+			}
+			_ = conn.Close(websocket.StatusInternalError, reason)
+		},
+	))
+	t.Cleanup(peer.Close)
+
+	srv, _ := setupTestServer(t)
+	configureTestMembers(t, srv, testTLSClient(t, peer), config.FleetMember{
+		NodeID: testMemberNodeID, BaseURL: peer.URL,
+	})
+	hub := httptest.NewServer(srv.localHandler())
+	t.Cleanup(hub.Close)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	wsURL := "ws" + strings.TrimPrefix(hub.URL, "http") +
+		"/ws/v1/fleet/hosts/" + testMemberNodeID + "/workspaces/ws_1/terminal"
+	conn, resp, err := websocket.Dial(ctx, wsURL, nil)
+	if resp != nil && resp.Body != nil {
+		t.Cleanup(func() { _ = resp.Body.Close() })
+	}
+	require.NoError(err)
+	defer conn.CloseNow()
+
+	_, _, err = conn.Read(ctx)
+	closed, ok := errors.AsType[websocket.CloseError](err)
+	require.True(ok, "read error %v is not a close frame", err)
+	assert.Equal(websocket.StatusInternalError, closed.Code)
+	assert.Equal(reason, closed.Reason)
 }
 
 func TestFleetWebSocketProxyNegotiatesContextTakeoverOnBothLegs(t *testing.T) {

@@ -627,10 +627,14 @@ gitlab.com/gitlab-org/api/client-go/v3 v3.40.2 h1:Eu9GmOXoBBWJbGS4ceYDZNwqlpr/i/
 gitlab.com/gitlab-org/api/client-go/v3 v3.40.2/go.mod h1:jBFhGkTHLKkgeHEdS/A8yA0tQ6UHq96QVsS5muu6flM=
 go.kenn.io/kata v0.24.0 h1:tWLZeGWFRtOCg5dUlffT68kbSD60YBE25WO/WTPSRKU=
 go.kenn.io/kata v0.24.0/go.mod h1:nHuuNQ5S+JF0TJCvJaaT2YTt67khDfHFNrBaGXHUudA=
+go.kenn.io/kata v0.25.0 h1:fEkvsTNiK6dhzvGtESIc5LrUA7MuLgflvGSL4xekSSo=
+go.kenn.io/kata v0.25.0/go.mod h1:u6iXdIN2DIylNj7g/3kXwLzcK6CCVA2NlzdhY5C+Y8k=
 go.kenn.io/kit v0.66.0 h1:QPEtZWDQtZh3FXWP9JKoX1ddMZHWvFprbUZCNuvpfNA=
 go.kenn.io/kit v0.66.0/go.mod h1:waRL8saJaaP26jtXIxR7r8thdC19x7Sku3pPuZqiAn8=
 go.kenn.io/kwt v0.10.1-0.20261204010705-1ff9465f565f h1:uufJrru6oMpJp99eCTHM+puUvPeCAttMHb8aSeDd/YY=
 go.kenn.io/kwt v0.10.1-0.20261204010705-1ff9465f565f/go.mod h1:HfduSGX/TuQrb5oOgUhHs2sP2vZSJ0aXEtnK631N2x0=
+go.kenn.io/kwt v0.11.0 h1:YQx0KXF8+qPvzFowCGSCGuzzdKavwRxAYpK0+cxZrVU=
+go.kenn.io/kwt v0.11.0/go.mod h1:TYi+9Sr+scULqCkMUPkU+d/Dm37x/Kh0ORgSfxvahB0=
 go.opencensus.io v0.24.0 h1:y73uSU6J157QMP2kn2r30vwW1A2W2WFwSCGnAVxeaD0=
 go.opencensus.io v0.24.0/go.mod h1:vNK8G9p7aAivkbmorf4v+7Hgx+Zs0yY+0fOtgBfjQKo=
 go.opentelemetry.io/auto/sdk v1.2.1 h1:jXsnJ4Lmnqd11kwkBV2LgLoFMZKizbCi5fNZ/ipaZ64=

@@ -26,8 +26,9 @@ not oversized controls or decorative chrome.
   canvas for panes and the theme surface for relief. Forge lifts `--bg-inset` above
   `--bg-surface` (with `--terminal-bg` deepest) across dark workspace themes
   (`quiet`, `slate`, `manila`, `evergreen`) so relief surfaces never render as
-  darker cutouts. Muted and accent text must pass AA
-  on every surface step (and on accent `color-mix` tints up to 16%). Diff text
+  darker cutouts. Host kenn uses its surface color for `--terminal-bg`. Muted
+  and accent text must pass AA on every surface step (and on accent `color-mix`
+  tints up to 16%). Diff text
   uses `--text-primary`; terminals follow `--terminal-bg` with light-mode ANSI
   contrast floor (`terminal-appearance.ts`).
 - **Fonts:** bundled Inter (`--font-sans`) and MesloLGS NF (`--font-mono`, core

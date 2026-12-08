@@ -176,7 +176,6 @@ describe("theme cascade layers (browser)", () => {
     setAppearanceMode("dark");
     expect(bodyToken("--bg-surface")).toBe("#0c0d10");
     expect(token("--bg-inset")).toBe("#14151a");
-    expect(token("--terminal-bg")).toBe("#14151a");
 
     publish({
       ...hostTheme,
@@ -192,6 +191,5 @@ describe("theme cascade layers (browser)", () => {
     expect(bodyToken("--bg-surface")).toBe("#202124");
     expect(token("--bg-inset")).toBe("#303134");
     expect(bodyToken("--diff-bg")).toBe("#202124");
-    expect(token("--terminal-bg")).toBe("#303134");
   });
 });

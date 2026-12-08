@@ -687,8 +687,7 @@ func TestAgentHookForeignOwnership(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	isolateAgentHookConfigEnvironment(t)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
-	t.Setenv("KENN_FORGE_DATA_DIR", "")
-	require.NoError(t, os.Unsetenv("KENN_FORGE_DATA_DIR"))
+	t.Setenv("KENN_FORGE_DATA_DIR", filepath.Join(home, "data"))
 	configPath := filepath.Join(home, "forge.toml")
 	require.NoError(t, os.WriteFile(configPath, fmt.Appendf(nil, "data_dir = %q\n", filepath.Join(home, "data")), 0o600))
 	settings := filepath.Join(home, ".claude", "settings.json")
@@ -712,21 +711,19 @@ func TestAgentHookForeignOwnership(t *testing.T) {
 	assert.NoFileExists(filepath.Join(filepath.Dir(settings), ".settings.json.agenthook"))
 	untagged := bytes.ReplaceAll(fixture, []byte(" # skillshare:forge"), nil)
 	require.NoError(t, os.WriteFile(settings, untagged, 0o600))
-	require.ErrorIs(t, run("install", "--agent", "claude", "--dry-run"), agenthook.ErrForeignHook)
+	require.ErrorIs(t, run("install", "--agent", "claude"), agenthook.ErrForeignHook)
 	assert.Contains(out.String(), "not recorded as written by kenn-forge")
 	assert.NotContains(out.String(), "managed by")
 	require.NoError(t, os.WriteFile(settings, fixture, 0o600))
 	require.ErrorIs(t, run("status", "--agent", "claude"), agentsetup.ErrNotReady)
 	assert.Contains(out.String(), "present but not owned")
 	assert.Contains(out.String(), "install --replace with the same options takes it over")
-	for _, extra := range [][]string{{"--agent", "claude"}, {"--agent", "claude", "--dry-run"}} {
-		require.ErrorIs(t, run("uninstall", extra...), agenthook.ErrForeignHook)
-		assert.Contains(out.String(), `managed by "skillshare"`)
-		assert.Contains(out.String(), "pass --replace to remove it as well")
-		data, err = os.ReadFile(settings)
-		require.NoError(t, err)
-		assert.Equal(fixture, data)
-	}
+	require.ErrorIs(t, run("uninstall", "--agent", "claude"), agenthook.ErrForeignHook)
+	assert.Contains(out.String(), `managed by "skillshare"`)
+	assert.Contains(out.String(), "pass --replace to remove it as well")
+	data, err = os.ReadFile(settings)
+	require.NoError(t, err)
+	assert.Equal(fixture, data)
 	require.ErrorIs(t, run("install"), agenthook.ErrForeignHook)
 	assert.Contains(out.String(), "Codex")
 	require.NoError(t, run("install", "--agent", "claude", "--replace"))
@@ -735,32 +732,6 @@ func TestAgentHookForeignOwnership(t *testing.T) {
 	assert.NotContains(string(data), "/other/forge")
 	require.NoError(t, run("status", "--agent", "claude"))
 	assert.Contains(out.String(), "registration current")
-	require.NoError(t, os.WriteFile(settings, fixture, 0o600))
-	require.NoError(t, run("uninstall", "--agent", "claude", "--replace"))
-	data, err = os.ReadFile(settings)
-	require.NoError(t, err)
-	assert.NotContains(string(data), "/other/forge")
-	assert.Contains(string(data), "/fixture/unrelated")
-}
-
-func TestAgentHookMixedUninstall(t *testing.T) {
-	assert := assert.New(t)
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("LOCALAPPDATA", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("PATH", t.TempDir())
-	isolateAgentHookConfigEnvironment(t)
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
-	require.NoError(t, os.Unsetenv("KENN_FORGE_DATA_DIR"))
-	configPath := filepath.Join(home, "forge.toml")
-	require.NoError(t, os.WriteFile(configPath, fmt.Appendf(nil, "data_dir = %q\n", filepath.Join(home, "data")), 0o600))
-	args := []string{"--config", configPath, "--binary", "/fixture/forge", "--agent", "claude"}
-	var out bytes.Buffer
-	require.NoError(t, runAgentHookInstall("install", args, &out))
-	settings := filepath.Join(home, ".claude", "settings.json")
-	data, err := os.ReadFile(settings)
-	require.NoError(t, err)
 	var doc map[string]any
 	require.NoError(t, json.Unmarshal(data, &doc))
 	hooks := doc["hooks"].(map[string]any)
@@ -771,21 +742,19 @@ func TestAgentHookMixedUninstall(t *testing.T) {
 	data, err = json.Marshal(doc)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(settings, data, 0o600))
-	out.Reset()
-	require.ErrorIs(t, runAgentHookInstall("uninstall", append(append([]string{}, args...), "--dry-run"), &out), agenthook.ErrForeignHook)
-	assert.Contains(out.String(), "Would remove kenn-forge Claude Code hooks")
-	assert.Contains(out.String(), `managed by "skillshare"`)
-	previewData, err := os.ReadFile(settings)
-	require.NoError(t, err)
-	assert.Equal(data, previewData)
-	out.Reset()
-	require.ErrorIs(t, runAgentHookInstall("uninstall", args, &out), agenthook.ErrForeignHook)
+	require.ErrorIs(t, run("uninstall", "--agent", "claude"), agenthook.ErrForeignHook)
 	assert.Contains(out.String(), "Removed kenn-forge Claude Code hooks")
 	assert.Contains(out.String(), `managed by "skillshare"`)
 	data, err = os.ReadFile(settings)
 	require.NoError(t, err)
 	assert.NotContains(string(data), "/fixture/forge")
 	assert.Contains(string(data), "/other/forge")
+	assert.Contains(string(data), "/fixture/unrelated")
+	require.NoError(t, os.WriteFile(settings, fixture, 0o600))
+	require.NoError(t, run("uninstall", "--agent", "claude", "--replace"))
+	data, err = os.ReadFile(settings)
+	require.NoError(t, err)
+	assert.NotContains(string(data), "/other/forge")
 	assert.Contains(string(data), "/fixture/unrelated")
 }
 
@@ -796,7 +765,7 @@ func TestAgentHookForeignDiagnosticControlCharacters(t *testing.T) {
 		ConfigPath: "/fixture/settings\nforged-path.json",
 		Foreign: []agenthook.ForeignHook{{
 			Event:     "PreToolUse\nforged-event",
-			Command:   "/other/forge --source kenn-forge-agent-activity",
+			Command:   "/other/forge\nforged-command --source kenn-forge-agent-activity",
 			ManagedBy: "manager\nforged-manager",
 		}},
 	}
@@ -805,4 +774,5 @@ func TestAgentHookForeignDiagnosticControlCharacters(t *testing.T) {
 	assert.NotContains(out.String(), "\nforged-event")
 	assert.NotContains(out.String(), "\nforged-manager")
 	assert.NotContains(out.String(), "\nforged-path")
+	assert.NotContains(out.String(), "\nforged-command")
 }

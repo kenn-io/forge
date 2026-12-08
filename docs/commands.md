@@ -229,8 +229,8 @@ When you omit `--agent`, each command acts on every supported
 integration. The installed hooks report lifecycle activity to the running
 daemon. Codex prompts you once through `/hooks` to review the installed
 commands. On Windows, Claude hooks need Claude Code 2.1.139 or later. After
-upgrading Forge, rerun `kenn-forge agent-hook install` to update the Claude
-hooks it wrote.
+upgrading Forge, rerun `kenn-forge agent-hook install` so it rewrites existing
+Claude hooks.
 
 `--dry-run` reports the files `install` or `uninstall` would change without
 writing them.

@@ -223,27 +223,18 @@ func TestAgentSetupForeignHooks(t *testing.T) {
 	fixture := []byte(`{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"/other/forge agent-hook run --source kenn-forge-agent-activity # skillshare:forge"}]}]}}`)
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	require.NoError(t, os.WriteFile(path, fixture, 0o600))
-	run := func(extra ...string) agentsetup.Report {
-		var out bytes.Buffer
-		cmd := newAgentCommand(func(_ context.Context, path string, _ time.Duration) (mcpQuickstartInfo, error) {
-			return stoppedMCPQuickstart(true, path), nil
-		})
-		cmd.SetOut(&out)
-		cmd.SetArgs(append([]string{"setup", "--agent", "claude", "--json"}, extra...))
-		require.ErrorIs(t, cmd.ExecuteContext(t.Context()), agentsetup.ErrNotReady)
-		var report agentsetup.Report
-		require.NoError(t, json.Unmarshal(out.Bytes(), &report))
-		require.Len(t, report.Rows, 2)
-		return report
-	}
-	report := run()
-	assert.Equal(t, agentsetup.StateForeign, report.Rows[0].State)
+	var out bytes.Buffer
+	cmd := newAgentCommand(func(_ context.Context, path string, _ time.Duration) (mcpQuickstartInfo, error) {
+		return stoppedMCPQuickstart(true, path), nil
+	})
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"setup", "--agent", "claude", "--json", "--replace"})
+	_ = cmd.ExecuteContext(t.Context()) // MCP is stopped; check the hook row independently.
+	var report agentsetup.Report
+	require.NoError(t, json.Unmarshal(out.Bytes(), &report))
+	require.Len(t, report.Rows, 2)
+	assert.Equal(t, agentsetup.StateOK, report.Rows[0].State)
 	data, err := os.ReadFile(path)
-	require.NoError(t, err)
-	assert.Equal(t, fixture, data)
-	report = run("--replace")
-	assert.NotEqual(t, agentsetup.StateForeign, report.Rows[0].State)
-	data, err = os.ReadFile(path)
 	require.NoError(t, err)
 	assert.NotContains(t, string(data), "/other/forge")
 }

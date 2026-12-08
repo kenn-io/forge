@@ -13,7 +13,6 @@ describe("ToolingStatusBlock", () => {
 
   afterEach(() => {
     cleanup();
-    vi.useRealTimers();
   });
 
   it("renders both git and gh rows when tooling is fully available", () => {

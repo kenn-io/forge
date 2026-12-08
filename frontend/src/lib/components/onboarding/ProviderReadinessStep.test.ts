@@ -156,6 +156,8 @@ describe("ProviderReadinessStep", () => {
       hint: false,
     },
   ])("shows Enterprise sign-in guidance for $name", async ({ available, accounts, hint }) => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    stubClipboard(writeText);
     vi.mocked(listAccounts).mockResolvedValueOnce({ accounts, githubSignIn: false });
     renderStep({
       ...callbacks,
@@ -169,20 +171,9 @@ describe("ProviderReadinessStep", () => {
       expect(screen.getByText(/For ghe.example.org/).textContent).toContain(
         available ? "run this command" : "install GitHub CLI",
       );
-      expect(screen.getByRole("button", { name: /Copy GitHub CLI sign-in command/ })).toBeTruthy();
+      await fireEvent.click(screen.getByRole("button", { name: /Copy GitHub CLI sign-in command/ }));
+      expect(writeText).toHaveBeenCalledWith("gh auth login --hostname ghe.example.org");
     } else expect(screen.queryByText(/For ghe.example.org/)).toBeNull();
-  });
-
-  it("copies the Enterprise sign-in command", async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    stubClipboard(writeText);
-    renderStep({
-      ...callbacks,
-      tooling: { ...tooling, gh: { available: true, authenticated: false, host: "ghe.example.org" } },
-    });
-    await fireEvent.click(screen.getByRole("button", { name: "Details" }));
-    await fireEvent.click(screen.getByRole("button", { name: /Copy GitHub CLI sign-in command/ }));
-    expect(writeText).toHaveBeenCalledWith("gh auth login --hostname ghe.example.org");
   });
 
   it("explains how to retry an unverified configured token", async () => {

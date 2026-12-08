@@ -25,6 +25,10 @@ function token(name: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
 
+function bodyToken(name: string): string {
+  return getComputedStyle(document.body).getPropertyValue(name).trim();
+}
+
 describe("theme cascade layers (browser)", () => {
   beforeEach(() => {
     localStorage.setItem("kenn-forge-theme", "light");
@@ -132,8 +136,8 @@ describe("theme cascade layers (browser)", () => {
     setHighContrast(false);
     publish("quiet");
     expect(document.documentElement.dataset["kitTheme"]).toBe("quiet");
-    expect(token("--bg-surface")).toBe(token("--bg-primary"));
-    expect(token("--bg-inset")).not.toBe(token("--bg-surface"));
+    expect(bodyToken("--bg-surface")).toBe(token("--bg-primary"));
+    expect(token("--bg-inset")).toBe(token("--bg-surface"));
     expect(token("--text-primary")).not.toBe("#f7f7f9");
     expect(token("--terminal-bg")).toBe("#08090c");
     setAppearanceMode("light");
@@ -142,7 +146,7 @@ describe("theme cascade layers (browser)", () => {
   });
 
   it("applies Forge's relief order to a host kenn theme in dark only", () => {
-    installHostChoice({
+    const hostTheme: KitHostTheme = {
       name: "kenn",
       tokens: {
         light: { "--bg-surface": "#fafafa", "--bg-inset": "#eeeeee" },
@@ -157,19 +161,46 @@ describe("theme cascade layers (browser)", () => {
           "--shadow-sm": "0 1px 2px #000000",
         },
       },
-    });
+    };
+    const publish = installHostChoice(hostTheme);
     initTheme();
     expect(token("--bg-surface")).toBe("#fafafa");
     expect(token("--bg-inset")).toBe("#eeeeee");
 
     setAppearanceMode("dark");
-    expect(token("--bg-surface")).toBe("#0c0d10");
+    expect(bodyToken("--bg-surface")).toBe("#0c0d10");
     expect(token("--bg-inset")).toBe("#14151a");
-    expect(token("--terminal-bg")).toBe("#0c0d10");
+    expect(token("--terminal-bg")).toBe("#14151a");
     expect(token("--text-primary")).toBe("#f2f2f4");
     expect(token("--accent-blue")).toBe("#8ec0c5");
     expect(token("--border-default")).toBe("#2a2c35");
     expect(token("--bg-raised")).toBe("#1d1f26");
     expect(token("--shadow-sm")).toBe("0 1px 2px #000000");
+
+    publish({
+      ...hostTheme,
+      tokens: {
+        ...hostTheme.tokens,
+        dark: {
+          ...hostTheme.tokens.dark,
+          "--bg-primary": "#202124",
+          "--bg-surface": "#303134",
+          "--text-primary": "#eeeeee",
+          "--accent-blue": "#aabbcc",
+          "--border-default": "#404144",
+          "--bg-raised": "#505154",
+          "--shadow-sm": "0 2px 4px #000000",
+        },
+      },
+    });
+    expect(bodyToken("--bg-surface")).toBe("#202124");
+    expect(token("--bg-inset")).toBe("#303134");
+    expect(bodyToken("--diff-bg")).toBe("#202124");
+    expect(token("--terminal-bg")).toBe("#303134");
+    expect(token("--text-primary")).toBe("#eeeeee");
+    expect(token("--accent-blue")).toBe("#aabbcc");
+    expect(token("--border-default")).toBe("#404144");
+    expect(token("--bg-raised")).toBe("#505154");
+    expect(token("--shadow-sm")).toBe("0 2px 4px #000000");
   });
 });

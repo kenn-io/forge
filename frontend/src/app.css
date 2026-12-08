@@ -245,16 +245,20 @@
   --status-waiting: #d1b370; /* kit-ui-check-ignore: AA on its 16% tint */
 }
 
-/* Host Quiet uses kit-ui's canvas for panes and its surface for relief. */
-:root.dark[data-kit-theme="quiet"][data-host-theme] {
-  --bg-surface: var(--bg-primary);
-  --bg-inset: #1c1d20; /* kit-ui-check-ignore: kit-ui quiet dark --bg-surface at the current pin */
+/* Root keeps the host surface as relief; body takes the canvas as its surface. */
+:root.dark[data-host-theme]:is([data-kit-theme="quiet"], [data-kit-theme="kenn"]) {
+  --bg-inset: var(--bg-surface);
 }
 
-/* Kenn uses the host's dark --bg-primary for panes and --bg-surface for relief. */
-:root.dark[data-kit-theme="kenn"][data-host-theme] {
-  --bg-surface: #0c0d10; /* kit-ui-check-ignore: kenn dark host canvas */
-  --bg-inset: #14151a; /* kit-ui-check-ignore: kenn dark host surface */
+:root.dark[data-host-theme]:is([data-kit-theme="quiet"], [data-kit-theme="kenn"]) body {
+  --bg-surface: var(--bg-primary);
+  --sidebar-list-bg: var(--bg-surface);
+  --sidebar-row-bg: var(--bg-surface);
+  --diff-bg: var(--bg-surface);
+  --diff-add-bg: color-mix(in srgb, var(--accent-green) 16%, var(--bg-surface));
+  --diff-del-bg: color-mix(in srgb, var(--accent-red) 14%, var(--bg-surface));
+  --diff-sidebar-active: color-mix(in srgb, var(--accent-blue) 14%, var(--bg-surface));
+  --diff-stale-bg: color-mix(in srgb, var(--accent-amber) 14%, var(--bg-surface));
 }
 
 /* Workspace host themes (Slate, Manila, Evergreen) in dark mode: kit-ui layers

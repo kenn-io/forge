@@ -241,7 +241,9 @@ today and names no other manager. They print a line naming each such hook and
 any manager it declares, and continue with the other agents. This includes
 hooks an older Forge wrote before it kept ownership records. To take such hooks
 over or remove them, pass `--replace` to `agent-hook install`,
-`agent-hook uninstall`, or `agent setup`.
+`agent-hook uninstall`, or `agent setup`. Pi, OpenCode, and omp load hooks
+from a generated module that `install` and `uninstall` rewrite or remove as a
+whole, so their hooks get no such check.
 
 `status` reports whether each agent's hook registration is current or needs
 install. If you installed with `--config` or `--binary`, pass the same values

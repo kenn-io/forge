@@ -55,6 +55,7 @@ import (
 	"go.kenn.io/forge/platform"
 	"go.kenn.io/kit/agenthook"
 	"go.kenn.io/kit/agentsetup"
+	"go.kenn.io/kit/atomicfile"
 	"go.kenn.io/kit/daemon"
 )
 
@@ -181,7 +182,7 @@ func runMain() int {
 	}()
 
 	if err := runCLI(cliArgs(os.Args), os.Stdout); err != nil {
-		if errors.Is(err, agentsetup.ErrNotReady) || errors.Is(err, agenthook.ErrForeignHook) {
+		if errors.Is(err, agentsetup.ErrNotReady) || (errors.Is(err, agenthook.ErrForeignHook) && !errors.Is(err, atomicfile.ErrPublished)) {
 			return 1
 		}
 		if exit, ok := errors.AsType[*ghcli.ExitError](err); ok {

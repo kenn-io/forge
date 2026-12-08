@@ -487,6 +487,7 @@ func TestWorkspaceChatPagesTheTranscriptAfterACursor(t *testing.T) {
 	status, data := f.do(http.MethodGet, chatKey+"/chat?after=2&limit=2", "")
 	require.Equal(t, http.StatusOK, status, string(data))
 	chat := decodeChat[WorkspaceChat](t, data)
+	assert.Contains(decodeChat[map[string]any](t, data), "$schema", "the body links its JSON schema")
 	assert.False(chat.Exited)
 	require.NotNil(t, chat.WorkspaceChatState)
 	assert.Equal(5, chat.MessageCount)

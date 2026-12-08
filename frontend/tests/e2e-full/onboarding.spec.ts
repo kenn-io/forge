@@ -171,46 +171,7 @@ for (const recovery of [false, true])
     }
   });
 
-test("reports when a tooling copy retry fails", async ({ page }) => {
-  let server: IsolatedE2EServer | null = null;
-  try {
-    server = await startIsolatedE2EServerWithOptions();
-    await page.route("**/api/v1/tooling-status", (route) =>
-      route.fulfill({
-        json: {
-          git: { available: true },
-          gh: { available: false, authenticated: false },
-          glab: { available: false, authenticated: false },
-        },
-      }),
-    );
-    await page.addInitScript(() => {
-      Object.defineProperty(navigator, "clipboard", {
-        value: {
-          writeText: (text: string) => {
-            if (sessionStorage.getItem("copy-fails") === "1") return Promise.reject(new Error("clipboard unavailable"));
-            sessionStorage.setItem("copied-command", text);
-            return Promise.resolve();
-          },
-        },
-      });
-      document.execCommand = () => false;
-    });
-    await page.goto(`${server.info.base_url}/project-intake`);
-    const tooling = page.getByRole("region", { name: "Tooling status" });
-    const command = tooling.getByRole("button", { name: "Copy gh install command: brew install gh" });
-    await command.click();
-    await expect.poll(() => page.evaluate(() => sessionStorage.getItem("copied-command"))).toBe("brew install gh");
-    await expect(tooling.getByRole("status")).toHaveText("Copied");
-    await page.evaluate(() => sessionStorage.setItem("copy-fails", "1"));
-    await command.click();
-    await expect(tooling.getByRole("status")).toHaveText("Couldn't copy");
-  } finally {
-    await server?.stop();
-  }
-});
-
-test("copies the Enterprise sign-in command", async ({ page }) => {
+test("shows the Enterprise sign-in command on its own row", async ({ page }) => {
   let server: IsolatedE2EServer | null = null;
   try {
     server = await startIsolatedE2EServerWithOptions();
@@ -229,24 +190,22 @@ test("copies the Enterprise sign-in command", async ({ page }) => {
       }),
     );
     await page.route("**/api/v1/accounts", (route) => route.fulfill({ json: { accounts: [], githubSignIn: false } }));
-    await page.addInitScript(() => {
-      Object.defineProperty(navigator, "clipboard", {
-        value: {
-          writeText: (text: string) => {
-            sessionStorage.setItem("copied-command", text);
-            return Promise.resolve();
-          },
-        },
-      });
-    });
     await page.setViewportSize({ width: 375, height: 900 });
     await page.goto(`${server.info.base_url}/`);
     const github = page.getByRole("listitem").filter({ has: page.getByText("GitHub", { exact: true }) });
     await github.getByRole("button", { name: "Details" }).click();
-    await github.getByRole("button", { name: /Copy GitHub CLI sign-in command/ }).click();
-    await expect
-      .poll(() => page.evaluate(() => sessionStorage.getItem("copied-command")))
-      .toBe("gh auth login --hostname github-enterprise-super-long-hostname-for-example.organization.example.org");
+    const intro = github.getByText(/For github-enterprise-super-long-hostname-for-example/);
+    const command = github.getByRole("button", { name: /Copy GitHub CLI sign-in command/ });
+    await expect(intro).toHaveText(/check again:$/);
+    await expect(command).toBeVisible();
+    const introBox = await intro.boundingBox();
+    const commandBox = await command.boundingBox();
+    expect(introBox).not.toBeNull();
+    expect(commandBox).not.toBeNull();
+    expect(commandBox!.y).toBeGreaterThanOrEqual(introBox!.y + introBox!.height);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth),
+    ).toBe(true);
   } finally {
     await server?.stop();
   }

@@ -148,6 +148,7 @@ for (const [label, hostTheme, expectedSurface, expectedInset, expectedTerminal] 
     expect(resolved.diff).toBe(resolved.surface);
     if (hostTheme === "quiet") {
       await expect(page.locator(".kit-top-bar")).toHaveCSS("background-color", expectedInset);
+      await expect(page.locator(".kit-top-bar__tabs")).toHaveCSS("background-color", expectedSurface);
       await page.addInitScript(() => {
         (globalThis as { __KENN_FORGE_FORCE_MOBILE_ROUTES__?: boolean }).__KENN_FORGE_FORCE_MOBILE_ROUTES__ = true;
       });
@@ -165,6 +166,7 @@ test("host kenn paints desktop and phone headers with its surface", async ({ pag
   await page.addInitScript(installHostTheme, "kenn");
   await page.goto("/pulls/github/acme/widgets/55");
   await expect(page.locator(".kit-top-bar")).toHaveCSS("background-color", "rgb(20, 21, 26)");
+  await expect(page.locator(".kit-top-bar__tabs")).toHaveCSS("background-color", "rgb(12, 13, 16)");
   await page.addInitScript(() => {
     (globalThis as { __KENN_FORGE_FORCE_MOBILE_ROUTES__?: boolean }).__KENN_FORGE_FORCE_MOBILE_ROUTES__ = true;
   });

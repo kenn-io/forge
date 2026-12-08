@@ -213,6 +213,12 @@
   --bg-inset: #14151a; /* kit-ui-check-ignore: one step above the surface */
   --bg-surface-hover: #1d1f26; /* kit-ui-check-ignore: two steps above the surface */
   --bg-raised: #191b22; /* kit-ui-check-ignore: raised control surface */
+  --bg-table-header: #181a20; /* kit-ui-check-ignore: standalone quiet dark table header */
+  --bg-card-raised: var(--bg-table-header);
+  --selected-list-bg: #1d1f28; /* kit-ui-check-ignore: standalone quiet selected list */
+  --bg-sidebar: var(--bg-primary);
+  --shadow-sidebar: none;
+  --selected-nav-ring: 1px;
   --edge-highlight: rgba(255, 255, 255, 0.08); /* kit-ui-check-ignore: dark top-edge sheen token */
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.55); /* kit-ui-check-ignore: obsidian dark small shadow */
   --shadow-md: 0 2px 8px rgba(0, 0, 0, 0.6); /* kit-ui-check-ignore: obsidian dark medium shadow */
@@ -269,6 +275,12 @@
 :root.dark[data-host-theme]:is([data-kit-theme="quiet"], [data-kit-theme="kenn"])
   :is(.kit-top-bar, .mobile-detail-header) {
   background: var(--bg-inset);
+}
+
+:root.dark[data-host-theme]:is([data-kit-theme="quiet"], [data-kit-theme="kenn"])
+  :is(.kit-top-bar, .mobile-detail-header, .kit-card--default:not(.event-card--compact))
+  > * {
+  --bg-inset: var(--bg-primary);
 }
 
 /* Workspace host themes (Slate, Manila, Evergreen) in dark mode: kit-ui layers

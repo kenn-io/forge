@@ -60,6 +60,12 @@ describe("theme cascade layers (browser)", () => {
     expect(token("--bg-surface")).toBe("#0c0d10");
     expect(token("--terminal-bg")).toBe("#08090c");
     expect(token("--diff-stale-text")).toBe("#f5b547");
+    expect(token("--bg-table-header")).toBe("#181a20");
+    expect(token("--bg-card-raised")).toBe("#181a20");
+    expect(token("--selected-list-bg")).toBe("#1d1f28");
+    expect(token("--bg-sidebar")).toBe("#0c0d10");
+    expect(token("--shadow-sidebar")).toBe("none");
+    expect(token("--selected-nav-ring")).toBe("1px");
   });
 
   it("preserves kit-ui high-contrast overrides over standalone quiet in light and dark", () => {

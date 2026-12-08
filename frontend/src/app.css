@@ -80,6 +80,11 @@
   --font-mono: "MesloLGS NF", "SF Mono", Menlo, Consolas, monospace;
 }
 
+/* kit's CopyCommand names generic monospace; keep Forge's bundled face. */
+:root[data-kit-theme] .kit-copy-command {
+  font-family: var(--font-mono);
+}
+
 /* kit's SplitResizeHandle sits at z-index 1, below xterm's canvas and
    scrollbar layers (up to 11), which would swallow the handle's grab margin
    beside a terminal. Lift it above them and below kit popovers. :root and

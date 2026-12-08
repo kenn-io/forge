@@ -165,6 +165,7 @@
     gap: var(--space-2);
   }
   .provider-copy > span { color: var(--text-muted); font-size: var(--font-size-sm); }
+  .provider-copy > :global(.kit-copy-command) { font-size: var(--font-size-sm); }
 
   .provider-text {
     min-width: 0;

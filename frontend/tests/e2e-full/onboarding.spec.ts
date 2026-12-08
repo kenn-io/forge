@@ -198,6 +198,9 @@ test("shows the Enterprise sign-in command on its own row", async ({ page }) => 
     const command = github.getByRole("button", { name: /Copy GitHub CLI sign-in command/ });
     await expect(intro).toHaveText(/check again:$/);
     await expect(command).toBeVisible();
+    const introFontSize = await intro.evaluate((element) => getComputedStyle(element).fontSize);
+    await expect(command).toHaveCSS("font-size", introFontSize);
+    await expect(command).toHaveCSS("font-family", /MesloLGS NF/);
     const introBox = await intro.boundingBox();
     const commandBox = await command.boundingBox();
     expect(introBox).not.toBeNull();

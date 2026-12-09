@@ -200,7 +200,7 @@ describe("MergeModal native stack target", () => {
     await chooseTarget(/#11 Change 11/);
     expect(screen.getByText("Only this pull request merges.")).toBeTruthy();
     expect(screen.queryByRole("checkbox", { name: "Delete workspace after merge" })).toBeNull();
-    await fireEvent.click(screen.getByText("Squash and merge", { selector: ".kit-modal-footer button" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Squash and merge" }));
 
     expect(mockMergePull.mock.calls[0]?.[1]).toBe(11);
     // The merge starts from #12's detail, which the store checks is shown.
@@ -226,7 +226,7 @@ describe("MergeModal native stack target", () => {
 
     await chooseTarget(/#13 Change 13/);
     expect(screen.queryByRole("checkbox", { name: "Delete workspace after merge" })).toBeNull();
-    await fireEvent.click(screen.getByText(/Squash and merge/, { selector: ".kit-modal-footer button" }));
+    await fireEvent.click(screen.getByRole("button", { name: /Squash and merge/ }));
 
     expect(mockMergePull.mock.calls[0]?.[1]).toBe(13);
     expect(mockMergePull.mock.calls[0]?.[2]).not.toHaveProperty("delete_workspace_id");
@@ -248,7 +248,7 @@ describe("MergeModal native stack target", () => {
       nativeStack: nativeStack([{ number: 11, reviewed_head_sha: "head-11-new" }, { number: 12 }]),
     });
     expect(screen.queryByRole("button", { name: "Merge after CI" })).toBeNull();
-    await fireEvent.click(screen.getByText("Squash and merge", { selector: ".kit-modal-footer button" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Squash and merge" }));
 
     expect(mockMergePull.mock.calls[0]?.[1]).toBe(11);
     expect(mockMergePull.mock.calls[0]?.[3]).toBe(false);
@@ -353,7 +353,7 @@ describe("MergeModal acknowledged merge commands", () => {
   }
 
   async function confirmMerge(): Promise<void> {
-    await fireEvent.click(screen.getByText("Squash and merge", { selector: ".kit-modal-footer button" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Squash and merge" }));
   }
 
   it("submits the stable repository identity and reviewed head", async () => {

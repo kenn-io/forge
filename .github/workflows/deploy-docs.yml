@@ -51,6 +51,7 @@ jobs:
   build:
     needs: validate-release
     runs-on: ubuntu-latest
+    environment: docs-publish
     timeout-minutes: 10
     outputs:
       deployment-id: ${{ steps.deploy.outputs.id }}
@@ -79,6 +80,7 @@ jobs:
   promote:
     needs: [validate-release, build]
     runs-on: ubuntu-latest
+    environment: docs-publish
     timeout-minutes: 10
     permissions:
       actions: write

@@ -1241,6 +1241,7 @@
     const anySession = runtimeSessions.length > 0;
     const openState = launcherState;
     const autoOpened = launcherShownFor.includes(workspaceKey);
+    const baseTerminal = baseTerminalHostKey !== null;
     const deletionPending = deletingSelectedWorkspace || forceDeleting;
     const autoLaunchBlocked = automaticLauncherBlocked;
     const createOrLaunchIsPending = createOrLaunchPending();
@@ -1254,6 +1255,9 @@
         // sessions for a moment, and an auto-opened launcher left over that gap
         // would then cover the terminal it was standing in for.
         if (openState?.workspaceKey === workspaceKey && openState.auto) closeLauncher();
+        // Past arrival, the Workspace shell is what remains when the last session
+        // goes away, not an empty pane, so the arrival launcher is spent.
+        if (baseTerminal && anySession && !autoOpened) launcherShownFor = [...launcherShownFor, workspaceKey];
         return;
       }
       // Deletion tears down the runtime before the inline host disappears. That
@@ -3046,7 +3050,9 @@
               runtimeSessions,
               layoutWithTerminalGroups(terminalLayout, groups, terminalLayout.activeTerminalGroupID),
             );
-            if (runtimeSessions.length === 0) {
+            // The standalone view's Workspace shell is still on screen, so only a
+            // view without one is left with nothing to show.
+            if (runtimeSessions.length === 0 && baseTerminalHostKey === null) {
               openLauncher();
             } else if (activeTabKey === `session:${state.request.sessionKey}`) {
               selectFallbackTab();

@@ -3647,6 +3647,46 @@ describe("WorkspaceTerminalView", () => {
     expect(screen.queryByRole("dialog", { name: "Launch a session" })).toBeNull();
   });
 
+  it("keeps the Workspace shell in view when the last docked shell exits", async () => {
+    localStorage.setItem("kenn-forge-workspace-active-tab:ws-1", "home");
+    mocks.getWorkspaceRuntime.mockResolvedValue({ launch_targets: [], sessions: [runningShellSession] });
+
+    render(WorkspaceTerminalView, { props: { workspaceId: "ws-1" } });
+
+    await screen.findByRole("tab", { name: "Workspace" });
+    await fireEvent.click(await screen.findByRole("button", { name: "Open terminal panel" }));
+    await waitFor(() => expect(runtimeSockets()).toHaveLength(1));
+    mocks.getWorkspaceRuntime.mockResolvedValue({ launch_targets: [], sessions: [] });
+    runtimeSockets()[0]!.onmessage?.(
+      new MessageEvent("message", { data: JSON.stringify({ type: "exited", code: 0 }) }),
+    );
+
+    await screen.findByRole("button", { name: "Open terminal panel" });
+    await waitFor(() => expect(mocks.getWorkspaceRuntime.mock.results.length).toBeGreaterThan(1));
+    await tick();
+    expect(screen.getByRole("tab", { name: "Workspace" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.queryByRole("dialog", { name: "Launch a session" })).toBeNull();
+  });
+
+  it("selects the Workspace shell instead of the launcher after closing the last session tab", async () => {
+    mocks.getWorkspaceRuntime.mockResolvedValue(runtimeWithStaleSession());
+    mocks.stopWorkspaceSession.mockResolvedValue(undefined);
+
+    render(WorkspaceTerminalView, { props: { workspaceId: "ws-1" } });
+
+    await fireEvent.click(await screen.findByRole("tab", { name: /Helper/ }));
+    mocks.getWorkspaceRuntime.mockResolvedValue(runtimeWithLaunchTargetsOnly());
+    await fireEvent.click(screen.getByRole("button", { name: "Close Helper" }));
+    const confirmation = await screen.findByRole("dialog", { name: "Stop Helper?" });
+    await fireEvent.click(within(confirmation).getByRole("button", { name: "Stop session" }));
+
+    await waitFor(() => expect(screen.queryByRole("tab", { name: /Helper/ })).toBeNull());
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: "Workspace" }).getAttribute("aria-selected")).toBe("true"),
+    );
+    expect(screen.queryByRole("dialog", { name: "Launch a session" })).toBeNull();
+  });
+
   it("uses an in-app modal when renaming a tab", async () => {
     const prompt = vi.fn();
     vi.stubGlobal("prompt", prompt);
@@ -6994,7 +7034,8 @@ describe("WorkspaceTerminalView", () => {
   describe("launcher overlay", () => {
     it("reopens the launcher after closing the last session tab", async () => {
       mocks.getWorkspaceRuntime.mockResolvedValue(runtimeWithLaunchTargetsOnly());
-      render(WorkspaceTerminalView, { props: { workspaceId: "ws-1" } });
+      // A fleet host's workspace has no Workspace shell to fall back on.
+      render(WorkspaceTerminalView, { props: { workspaceId: "ws-1", workspaceHostKey: "member" } });
 
       const launcher = await screen.findByRole("dialog", { name: "Launch a session" });
       mocks.launchWorkspaceSession.mockResolvedValue(runningSession);

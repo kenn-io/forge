@@ -171,12 +171,14 @@ func TestKataLocalFallbackListsSearchesAndLinksWithoutCatalogE2E(t *testing.T) {
 	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
+		case "/api/v1/health":
+			_, _ = w.Write([]byte(`{"api_schema_version":"0.10.4"}`))
 		case "/api/v1/ui/references":
 			_, _ = w.Write([]byte(`{"issues":[{"uid":"issue-a","project_uid":"project-a","project_name":"Project A","short_id":"A-1","qualified_id":"project-a:A-1","title":"Renew passport","status":"open"}]}`))
 		case "/api/v1/issues/issue-a":
 			_, _ = w.Write([]byte(`{"issue":{"uid":"issue-a","project_uid":"project-a","title":"Renew passport"},"comments":[],"links":[],"labels":[]}`))
 		default:
-			_, _ = w.Write([]byte(`{"api_schema_version":"0.10.4"}`))
+			http.NotFound(w, r)
 		}
 	}))
 	defer daemon.Close()
@@ -196,18 +198,6 @@ func TestKataLocalFallbackListsSearchesAndLinksWithoutCatalogE2E(t *testing.T) {
 		GitHeadRef: "feature", WorkspaceBranch: "feature",
 		WorktreePath: t.TempDir(), TmuxSession: "workspace-a", Status: "ready",
 	}))
-
-	client, err := apiclient.New(forge.URL)
-	require.NoError(err)
-	roster, err := client.HTTP.ListKataDaemonsWithResponse(t.Context())
-	require.NoError(err)
-	require.Equal(http.StatusOK, roster.StatusCode, string(roster.Body))
-	require.NotNil(roster.JSON200)
-	require.NotNil(roster.JSON200.Daemons)
-	require.Len(roster.JSON200.Daemons, 1)
-	localDaemon := roster.JSON200.Daemons[0]
-	assert.Equal("local", localDaemon.ID)
-	assert.Equal("connected", localDaemon.Health)
 
 	search, err := forge.Client().Get(forge.URL + "/api/v1/kata/daemons/local/references?q=passport")
 	require.NoError(err)

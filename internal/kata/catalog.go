@@ -114,7 +114,7 @@ func LoadCatalog() (Catalog, error) {
 }
 
 // localFallbackCatalog stands in for a missing or empty catalog with one
-// local entry, matching Kata's own fallback so a fresh install is usable.
+// local entry that Forge synthesizes so a fresh install is usable.
 func localFallbackCatalog() Catalog {
 	return Catalog{
 		Daemons: []Daemon{{ID: "local", Local: true}},

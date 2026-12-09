@@ -58,7 +58,9 @@ in [`ui-interaction-contracts.md`](./ui-interaction-contracts.md).
   Local entries resolve dynamically from Kata runtime records, so daemon
   restarts and socket rotation do not require a Forge restart.
 - A missing or empty catalog stands for one `local = true` entry named `local`
-  (`internal/kata/catalog.go::localFallbackCatalog`).
+  (`internal/kata/catalog.go::localFallbackCatalog`). It finds a running Kata on
+  its default storage; custom storage (`KATA_DSN` or `[storage].dsn`) is not
+  covered.
 - Local runtime records may resolve only to loopback HTTP or local Unix
   sockets; process discovery does not make a non-local address trusted.
 - Roster responses and errors redact URL credentials and token material.

@@ -318,9 +318,12 @@ test("first run reaches a ready PR workspace", async ({ page }) => {
   test.skip(!hasCommand("git") || !hasCommand("tmux", ["-V"]), "git and tmux are required for workspace setup");
   test.setTimeout(120_000);
 
+  const home = mkdtempSync(path.join(os.tmpdir(), "forge-onboarding-home-"));
+  const previousHome = process.env.HOME;
   let server: IsolatedE2EServer | null = null;
   try {
-    server = await startIsolatedE2EServerWithOptions();
+    process.env.HOME = home;
+    server = await startIsolatedE2EServerWithOptions({ freshProcess: true });
     await removeConfiguredRepositories(page, server.info.base_url);
     await prepareGitHubOnboarding(page, defaultPlatformHost);
     await configureWidgetRepository(page, server.info.base_url);
@@ -375,6 +378,9 @@ test("first run reaches a ready PR workspace", async ({ page }) => {
       .toBe(true);
   } finally {
     await server?.stop();
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+    rmSync(home, { recursive: true, force: true });
   }
 });
 

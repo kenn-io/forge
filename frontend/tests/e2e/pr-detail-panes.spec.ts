@@ -221,7 +221,7 @@ test("splits the PR detail panes apart and remembers the dragged ratio", async (
   await expect(page.locator(".files-layout")).toBeVisible();
   await expect(page.getByText("src/split-view.ts")).toBeVisible();
 
-  // Every divider is the 4px handle alone: no pane beside a handle adds a border.
+  // Every divider is the 1px handle alone: no pane beside a handle adds a border.
   const dividers = await page.evaluate(() =>
     [...document.querySelectorAll<HTMLElement>(".kit-split-resize-handle--horizontal")].map((handle) => {
       const rect = handle.getBoundingClientRect();
@@ -246,7 +246,7 @@ test("splits the PR detail panes apart and remembers the dragged ratio", async (
   expect(dividers).toEqual(
     ["Resize sidebar", "Resize file tree", "Resize detail panes"].map((label) => ({
       label,
-      width: 4,
+      width: 1,
       before: "0px",
       after: "0px",
     })),

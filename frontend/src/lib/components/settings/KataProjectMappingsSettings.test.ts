@@ -104,7 +104,9 @@ describe("KataProjectMappingsSettings", () => {
 
     expect((screen.getByLabelText("Kata project project-kata daemon ID") as HTMLInputElement).value).toBe("work");
     expect((screen.getByLabelText("Kata project project-kata UID") as HTMLInputElement).value).toBe("project-kata");
-    expect(screen.getByRole("button", { name: /project-kata repository target/ }).textContent).toContain("Kenn Forge");
+    expect(screen.getByRole("button", { name: /project-kata repository target/ }).getAttribute("aria-label")).toContain(
+      "Kenn Forge",
+    );
   });
 
   it("saves a Kata mapping to a selected known Kenn Forge project", async () => {
@@ -363,9 +365,9 @@ describe("KataProjectMappingsSettings", () => {
     render(KataProjectMappingsSettings, { props: { mappings: [], onUpdate: vi.fn() } });
     await fireEvent.click(await screen.findByRole("button", { name: "Add override" }));
 
-    expect(screen.getByRole("button", { name: /project-unmapped repository target/ }).textContent).toContain(
-      "Select a repository",
-    );
+    expect(
+      screen.getByRole("button", { name: /project-unmapped repository target/ }).getAttribute("aria-label"),
+    ).toContain("Select a repository");
     expect((screen.getByRole("button", { name: "Save Kata mappings" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
@@ -384,7 +386,7 @@ describe("KataProjectMappingsSettings", () => {
       },
     });
 
-    expect(screen.getByText("acme/old · unavailable")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /project-old repository target: acme\/old · unavailable/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Remove Kata project mapping project-old" })).toBeTruthy();
   });
 });

@@ -186,7 +186,7 @@ describe("NewWorkspaceDialog", () => {
       throw new Error(`unexpected GET ${path}`);
     });
     await renderDialog();
-    await waitFor(() => expect(repoPicker().textContent).toContain("example"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("example"));
     expect(await screen.findByText("This repository is only on this computer.")).toBeTruthy();
     expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(true);
     await fireEvent.click(await screen.findByRole("combobox", { name: /Workspace machine:/ }));
@@ -225,7 +225,7 @@ describe("NewWorkspaceDialog", () => {
       return Promise.resolve({ data: { hosts: [] } });
     });
     await renderDialog();
-    await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("acme/widget"));
     await fireEvent.click(repoPicker());
     const labels = screen.getAllByRole("option").map((option) => option.textContent ?? "");
     expect(labels.findIndex((label) => label.includes("acme/widget"))).toBeLessThan(
@@ -235,7 +235,7 @@ describe("NewWorkspaceDialog", () => {
     expect(screen.getByRole("option", { name: /linked.*This computer/ })).toBeTruthy();
     expect(screen.queryByRole("option", { name: /gone/ })).toBeNull();
     await fireEvent.mouseDown(screen.getByRole("option", { name: /linked/ }));
-    expect(repoPicker().textContent).toContain("linked · This computer");
+    expect(repoPicker().getAttribute("aria-label")).toContain("linked · This computer");
     expect(screen.getByText("Branches from the current checkout in a new worktree.")).toBeTruthy();
     await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
     await waitFor(() =>
@@ -269,12 +269,12 @@ describe("NewWorkspaceDialog", () => {
       }),
     );
     await renderDialog();
-    await waitFor(() => expect(repoPicker().textContent).toContain("site"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("site"));
     await fireEvent.click(repoPicker());
     expect(screen.getByRole("option", { name: /site.*\/work\/site/ })).toBeTruthy();
     expect(screen.getByRole("option", { name: /site.*\/personal\/site/ })).toBeTruthy();
     await fireEvent.mouseDown(screen.getByRole("option", { name: /site.*\/personal\/site/ }));
-    expect(repoPicker().textContent).toContain("/personal/site");
+    expect(repoPicker().getAttribute("aria-label")).toContain("/personal/site");
     await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
     await waitFor(() =>
       expect(mockPost).toHaveBeenCalledWith(
@@ -291,7 +291,7 @@ describe("NewWorkspaceDialog", () => {
       return Promise.resolve({ data: { hosts: [] } });
     });
     const first = await renderDialog();
-    await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("acme/widget"));
     first.unmount();
     localStorage.setItem("kenn-forge:workspace:new_repo", "project:local-id");
     const projects = Promise.withResolvers<unknown>();
@@ -315,14 +315,14 @@ describe("NewWorkspaceDialog", () => {
         ],
       },
     });
-    await waitFor(() => expect(repoPicker().textContent).toContain("example"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("example"));
   });
 
   it("creates a workspace for the selected repo with no branch when the field is empty", async () => {
     const onClose = vi.fn();
     await renderDialog({ onClose });
 
-    await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("acme/widget"));
     await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
 
     await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
@@ -339,7 +339,7 @@ describe("NewWorkspaceDialog", () => {
 
   it("keeps a native submit control so Enter submits the form", async () => {
     await renderDialog();
-    await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("acme/widget"));
 
     const primary = screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement;
     expect(primary.type).toBe("submit");
@@ -353,7 +353,7 @@ describe("NewWorkspaceDialog", () => {
 
   it("creates only from the primary action", async () => {
     await renderDialog();
-    await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("acme/widget"));
     await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
     await waitFor(() => expect(mockPost).toHaveBeenCalled());
     expect(discardWorkspaceLaunch("ws-new", undefined)).toBeNull();
@@ -366,7 +366,7 @@ describe("NewWorkspaceDialog", () => {
       mockPost.mockResolvedValue({ data: { id: "ws-new", status: "creating" } });
       const onCreated = mobile ? vi.fn() : undefined;
       await renderDialog({ onCreated });
-      await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
+      await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("acme/widget"));
       await fireEvent.click(screen.getByRole("button", { name: "Create workspace options" }));
       await fireEvent.click(screen.getByRole("menuitem", { name: "Chat agent" }));
       if (onCreated) {
@@ -431,7 +431,7 @@ describe("NewWorkspaceDialog", () => {
 
   it("sends the typed branch name", async () => {
     await renderDialog();
-    await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("acme/widget"));
 
     await fireEvent.input(screen.getByLabelText("Branch name"), {
       target: { value: "  spike/rate-limits  " },
@@ -446,7 +446,7 @@ describe("NewWorkspaceDialog", () => {
   it("creates against the repo the user picks from the list", async () => {
     await renderDialog();
 
-    await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("acme/widget"));
     await pickRepo("acme/gadget");
     await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
 
@@ -457,14 +457,14 @@ describe("NewWorkspaceDialog", () => {
 
   it("defaults to the repo work was last started in", async () => {
     await renderDialog();
-    await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("acme/widget"));
     await pickRepo("acme/gadget");
     await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
     await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
     cleanup();
 
     await renderDialog();
-    await waitFor(() => expect(repoPicker().textContent).toContain("acme/gadget"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("acme/gadget"));
   });
 
   it("restores the last-used repository after a rename and browser reload", async () => {
@@ -480,7 +480,7 @@ describe("NewWorkspaceDialog", () => {
     });
 
     await renderDialog();
-    await waitFor(() => expect(repoPicker().textContent).toContain("acme/gadget-next"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("acme/gadget-next"));
     await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
     await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(2));
     expect(mockPost).toHaveBeenLastCalledWith(
@@ -505,10 +505,10 @@ describe("NewWorkspaceDialog", () => {
     });
 
     await renderDialog();
-    await waitFor(() => expect(repoPicker().textContent).not.toContain("Loading repositories"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).not.toContain("Loading repositories"));
     expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(true);
-    expect(repoPicker().textContent).not.toContain("acme/gadget");
-    expect(repoPicker().textContent).not.toContain("acme/widget");
+    expect(repoPicker().getAttribute("aria-label")).not.toContain("acme/gadget");
+    expect(repoPicker().getAttribute("aria-label")).not.toContain("acme/widget");
     await fireEvent.submit(screen.getByLabelText("Branch name").closest("form")!);
     expect(mockPost).toHaveBeenCalledTimes(1);
 
@@ -523,7 +523,7 @@ describe("NewWorkspaceDialog", () => {
 
   it("prefers the seeded repo over the last used one", async () => {
     await renderDialog();
-    await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("acme/widget"));
     await pickRepo("acme/gadget");
     await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
     await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
@@ -538,14 +538,14 @@ describe("NewWorkspaceDialog", () => {
         name: "widget",
       },
     });
-    await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("acme/widget"));
   });
 
   it("restores a last-used repository saved with the integer identity format", async () => {
     localStorage.setItem("kenn-forge:workspace:new_repo", "github|github.com|id|1002");
     await renderDialog();
 
-    await waitFor(() => expect(repoPicker().textContent).toContain("acme/gadget"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("acme/gadget"));
   });
 
   it("creates a Bitbucket Cloud workspace by repository UUID", async () => {
@@ -582,7 +582,7 @@ describe("NewWorkspaceDialog", () => {
     });
 
     await renderDialog();
-    await waitFor(() => expect(repoPicker().textContent).toContain("team/cloud-app-next"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("team/cloud-app-next"));
     cleanup();
 
     localStorage.clear();
@@ -595,7 +595,7 @@ describe("NewWorkspaceDialog", () => {
         name: "cloud-app",
       },
     });
-    await waitFor(() => expect(repoPicker().textContent).toContain("team/cloud-app-next"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("team/cloud-app-next"));
     await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
     await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(2));
     expect(mockPost).toHaveBeenLastCalledWith(
@@ -608,9 +608,9 @@ describe("NewWorkspaceDialog", () => {
     localStorage.setItem("kenn-forge:workspace:new_repo", "github/github.com/acme/widget");
     await renderDialog();
 
-    await waitFor(() => expect(repoPicker().textContent).not.toContain("Loading repositories"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).not.toContain("Loading repositories"));
     expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(true);
-    expect(repoPicker().textContent).not.toContain("acme/widget");
+    expect(repoPicker().getAttribute("aria-label")).not.toContain("acme/widget");
     await pickRepo("acme/widget");
     await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
     await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
@@ -627,7 +627,7 @@ describe("NewWorkspaceDialog", () => {
       },
     });
 
-    await waitFor(() => expect(repoPicker().textContent).toContain("acme/gadget"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("acme/gadget"));
   });
 
   it("preselects a renamed seeded repo and creates using its current route", async () => {
@@ -644,7 +644,7 @@ describe("NewWorkspaceDialog", () => {
       },
     });
 
-    await waitFor(() => expect(repoPicker().textContent).toContain("team/gadget-next"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("team/gadget-next"));
     await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
     await waitFor(() =>
       expect(mockPost).toHaveBeenCalledWith(
@@ -675,8 +675,8 @@ describe("NewWorkspaceDialog", () => {
     await waitFor(() =>
       expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(true),
     );
-    expect(repoPicker().textContent).not.toContain("acme/widget");
-    expect(repoPicker().textContent).not.toContain("acme/gadget");
+    expect(repoPicker().getAttribute("aria-label")).not.toContain("acme/widget");
+    expect(repoPicker().getAttribute("aria-label")).not.toContain("acme/gadget");
   });
 
   it("does not preselect a replacement for the repository of the current workspace", async () => {
@@ -689,9 +689,9 @@ describe("NewWorkspaceDialog", () => {
         name: "widget",
       },
     });
-    await waitFor(() => expect(repoPicker().textContent).not.toContain("Loading repositories"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).not.toContain("Loading repositories"));
     expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(true);
-    expect(repoPicker().textContent).not.toContain("acme/widget");
+    expect(repoPicker().getAttribute("aria-label")).not.toContain("acme/widget");
   });
 
   it.each(["", "github|github.com|id|1002"])(
@@ -707,11 +707,11 @@ describe("NewWorkspaceDialog", () => {
         seedRepo: { provider: "github", platformHost: "github.com", owner: "acme", name: "widget" },
       });
 
-      await waitFor(() => expect(repoPicker().textContent).not.toContain("Loading repositories"));
+      await waitFor(() => expect(repoPicker().getAttribute("aria-label")).not.toContain("Loading repositories"));
       expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(true);
-      expect(repoPicker().textContent).toContain("Select a repository");
-      expect(repoPicker().textContent).not.toContain("acme/widget");
-      expect(repoPicker().textContent).not.toContain("acme/gadget");
+      expect(repoPicker().getAttribute("aria-label")).toContain("Select a repository");
+      expect(repoPicker().getAttribute("aria-label")).not.toContain("acme/widget");
+      expect(repoPicker().getAttribute("aria-label")).not.toContain("acme/gadget");
       await fireEvent.submit(screen.getByLabelText("Branch name").closest("form")!);
       expect(mockPost).not.toHaveBeenCalled();
 
@@ -757,8 +757,8 @@ describe("NewWorkspaceDialog", () => {
       const trigger =
         screen.queryByRole("button", { name: /^Filter repositories: / }) ??
         screen.getByRole("combobox", { name: "Filter repositories" });
-      expect(trigger.textContent).not.toContain("Loading repositories");
-      expect(trigger.textContent).not.toContain("acme/gadget");
+      expect(trigger.getAttribute("aria-label")).not.toContain("Loading repositories");
+      expect(trigger.getAttribute("aria-label")).not.toContain("acme/gadget");
       expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(true);
     });
   });
@@ -795,7 +795,7 @@ describe("NewWorkspaceDialog", () => {
     mockGet.mockResolvedValue({ data: [repoFixture("acme", "widget", 1001, "git.example.test", "forgejo")] });
     await renderDialog();
 
-    await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("acme/widget"));
     await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
 
     await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
@@ -1038,7 +1038,7 @@ describe("NewWorkspaceDialog", () => {
     mockPost.mockReturnValue(created.promise);
     const onCreated = vi.fn();
     const view = await renderDialog({ onCreated });
-    await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("acme/widget"));
     expect(screen.getByRole("combobox", { name: /Workspace machine:.*checking/i })).toBeTruthy();
     expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(false);
     await fireEvent.click(screen.getByRole("button", { name: "Create workspace options" }));
@@ -1074,7 +1074,7 @@ describe("NewWorkspaceDialog", () => {
       path === "/snapshot" ? snapshot.promise : Promise.resolve({ data: [repoFixture("acme", "widget", 1001)] }),
     );
     await renderDialog();
-    await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("acme/widget"));
     await fireEvent.click(screen.getByRole("combobox", { name: /Workspace machine:/ }));
     await fireEvent.click(screen.getByRole("option", { name: "This Forge machine" }));
     expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(false);
@@ -1193,7 +1193,7 @@ describe("NewWorkspaceDialog", () => {
         : Promise.resolve({ data: [repoFixture("acme", "widget", 1001)] }),
     );
     const view = await renderDialog();
-    await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("acme/widget"));
     view.unmount();
     preferredTarget = "devbox:added";
     refreshing = true;
@@ -1259,7 +1259,7 @@ describe("NewWorkspaceDialog", () => {
   it("does not create locally when the preferred devbox is unavailable", async () => {
     preferredTarget = "devbox:missing";
     await renderDialog();
-    await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("acme/widget"));
     expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText(/Your selected machine is unavailable/)).toBeTruthy();
     expect(mockPost).not.toHaveBeenCalled();
@@ -1274,7 +1274,7 @@ describe("NewWorkspaceDialog", () => {
       },
     });
     await renderDialog();
-    await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("acme/widget"));
 
     await fireEvent.input(screen.getByLabelText("Branch name"), {
       target: { value: "spike/thing" },
@@ -1298,7 +1298,7 @@ describe("NewWorkspaceDialog", () => {
     const onClose = vi.fn();
     mockPost.mockResolvedValue({ error: { detail: "repository not tracked" } });
     await renderDialog({ onClose });
-    await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("acme/widget"));
 
     await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
 
@@ -1316,7 +1316,7 @@ describe("NewWorkspaceDialog", () => {
         }),
     );
     const { rerender } = await renderDialog();
-    await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("acme/widget"));
     await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
     await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
 
@@ -1339,14 +1339,14 @@ describe("NewWorkspaceDialog", () => {
     );
     const onCreated = vi.fn();
     const { rerender } = await renderDialog({ onCreated });
-    await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("acme/widget"));
     await fireEvent.click(screen.getByRole("button", { name: "Create workspace options" }));
     await fireEvent.click(screen.getByRole("menuitem", { name: "Codex" }));
     await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
 
     await rerender({ open: false, onCreated });
     await rerender({ open: true, onCreated });
-    await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("acme/widget"));
 
     resolveStale({ data: { id: "ws-stale" } });
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -1369,7 +1369,7 @@ describe("NewWorkspaceDialog", () => {
         }),
     );
     const { rerender } = await renderDialog();
-    await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("acme/widget"));
     await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
     await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
 
@@ -1377,7 +1377,7 @@ describe("NewWorkspaceDialog", () => {
     // is still outstanding.
     await rerender({ open: false });
     await rerender({ open: true });
-    await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("acme/widget"));
     await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
     await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(2));
 
@@ -1395,7 +1395,7 @@ describe("NewWorkspaceDialog", () => {
 
   it("restores repository choices on reopen and preserves a new selection during refresh", async () => {
     const { rerender } = await renderDialog();
-    await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("acme/widget"));
     await rerender({ open: false });
 
     const response = Promise.withResolvers<unknown>();
@@ -1404,27 +1404,27 @@ describe("NewWorkspaceDialog", () => {
     );
     await rerender({ open: true });
 
-    await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("acme/widget"));
     await pickRepo("acme/gadget");
 
     response.resolve({ data: [repoFixture("acme", "new-repo", 1003), repoFixture("acme", "gadget", 1002)] });
     await fireEvent.click(repoPicker());
     await screen.findByRole("option", { name: /acme\/new-repo/ });
     await fireEvent.keyDown(screen.getByRole("combobox", { name: "Filter repositories" }), { key: "Escape" });
-    expect(repoPicker().textContent).toContain("acme/gadget");
+    expect(repoPicker().getAttribute("aria-label")).toContain("acme/gadget");
     expect(mockPost).not.toHaveBeenCalled();
   });
 
   it("preserves a cached repository choice through a rename during refresh", async () => {
     const { rerender } = await renderDialog();
-    await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("acme/widget"));
     await rerender({ open: false });
     const response = Promise.withResolvers<unknown>();
     mockGet.mockImplementation((path: string) =>
       path === "/repos" ? response.promise : Promise.resolve({ data: { hosts: [] } }),
     );
     await rerender({ open: true });
-    await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("acme/widget"));
     await pickRepo("acme/gadget");
 
     response.resolve({
@@ -1434,7 +1434,7 @@ describe("NewWorkspaceDialog", () => {
         repoFixture("moved", "gadget-next", 1002),
       ],
     });
-    await waitFor(() => expect(repoPicker().textContent).toContain("moved/gadget-next"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("moved/gadget-next"));
     expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(false);
     await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
     await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
@@ -1449,20 +1449,20 @@ describe("NewWorkspaceDialog", () => {
 
   it("clears a cached selection when the same route belongs to a different repository", async () => {
     const { rerender } = await renderDialog();
-    await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("acme/widget"));
     await rerender({ open: false });
     const response = Promise.withResolvers<unknown>();
     mockGet.mockImplementation((path: string) =>
       path === "/repos" ? response.promise : Promise.resolve({ data: { hosts: [] } }),
     );
     await rerender({ open: true });
-    await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("acme/widget"));
 
     response.resolve({ data: [repoFixture("acme", "widget", 1999)] });
     await waitFor(() =>
       expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(true),
     );
-    expect(repoPicker().textContent).not.toContain("acme/widget");
+    expect(repoPicker().getAttribute("aria-label")).not.toContain("acme/widget");
     expect(mockPost).not.toHaveBeenCalled();
 
     await pickRepo("acme/widget");
@@ -1477,13 +1477,13 @@ describe("NewWorkspaceDialog", () => {
 
   it("submits the cached repository ID while catalog refresh is pending", async () => {
     const { rerender } = await renderDialog();
-    await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("acme/widget"));
     await rerender({ open: false });
     mockGet.mockImplementation((path: string) =>
       path === "/repos" ? new Promise(() => {}) : Promise.resolve({ data: { hosts: [] } }),
     );
     await rerender({ open: true });
-    await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("acme/widget"));
     await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
     await waitFor(() =>
       expect(mockPost).toHaveBeenCalledWith(
@@ -1512,7 +1512,7 @@ describe("NewWorkspaceDialog", () => {
 
   it("keeps cached repositories selectable when a background refresh fails", async () => {
     const { rerender } = await renderDialog();
-    await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("acme/widget"));
     await rerender({ open: false });
     mockGet.mockRejectedValue(new Error("network down"));
     await rerender({ open: true });
@@ -1521,14 +1521,14 @@ describe("NewWorkspaceDialog", () => {
     await screen.findByRole("alert", {}, { timeout: 5000 });
     expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
     await fireEvent.mouseDown(screen.getByRole("option", { name: /acme\/gadget/ }));
-    expect(repoPicker().textContent).toContain("acme/gadget");
+    expect(repoPicker().getAttribute("aria-label")).toContain("acme/gadget");
     expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("reports a rejected create instead of failing silently", async () => {
     mockPost.mockRejectedValue(new Error("network down"));
     await renderDialog();
-    await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("acme/widget"));
 
     await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
 
@@ -1541,7 +1541,7 @@ describe("NewWorkspaceDialog", () => {
     const onClose = vi.fn();
     const { rerender } = await renderDialog({ onClose });
 
-    await waitFor(() => expect(repoPicker().textContent).toContain("No tracked repositories yet"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("No tracked repositories yet"));
     expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(true);
     await fireEvent.click(await screen.findByRole("button", { name: "Open Settings" }));
     expect(onClose).toHaveBeenCalledOnce();
@@ -1551,7 +1551,7 @@ describe("NewWorkspaceDialog", () => {
       path === "/repos" ? new Promise(() => {}) : Promise.resolve({ data: { hosts: [] } }),
     );
     await rerender({ open: true });
-    await waitFor(() => expect(repoPicker().textContent).toContain("Loading repositories"));
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("Loading repositories"));
     expect(screen.queryByRole("button", { name: "Open Settings" })).toBeNull();
   });
 
@@ -1566,7 +1566,7 @@ describe("NewWorkspaceDialog", () => {
       else mockGet.mockRejectedValue(new Error("network down"));
       await renderDialog();
       const retry = await screen.findByRole("button", { name: "Retry" }, { timeout: 5000 });
-      expect(repoPicker().textContent).toContain("Could not load repositories");
+      expect(repoPicker().getAttribute("aria-label")).toContain("Could not load repositories");
       expect(mockGet.mock.calls.filter(([path]) => path === "/repos")).toHaveLength(failure === "problem" ? 1 : 3);
       if (failure === "problem") {
         await fireEvent.click(repoPicker());
@@ -1578,7 +1578,7 @@ describe("NewWorkspaceDialog", () => {
       await fireEvent.input(screen.getByRole("textbox", { name: "Branch name" }), { target: { value: "my-branch" } });
       mockGet.mockResolvedValue({ data: [repoFixture("acme", "widget", 1001)] });
       await fireEvent.click(retry);
-      await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
+      await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("acme/widget"));
       expect((screen.getByRole("textbox", { name: "Branch name" }) as HTMLInputElement).value).toBe("my-branch");
     },
   );
@@ -1592,7 +1592,7 @@ describe("NewWorkspaceDialog", () => {
         : Promise.resolve({ data: [repoFixture("acme", "widget", 1001)] });
     });
     await renderDialog();
-    await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"), { timeout: 5000 });
+    await waitFor(() => expect(repoPicker().getAttribute("aria-label")).toContain("acme/widget"), { timeout: 5000 });
     expect(mockGet.mock.calls.filter(([path]) => path === "/repos")).toHaveLength(2);
   });
 });

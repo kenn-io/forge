@@ -1,4 +1,5 @@
 [tools]
+air = "1.67.4"
 bun = "latest"
 "github:F1bonacc1/process-compose" = "latest"
 glab = "1.128.0"

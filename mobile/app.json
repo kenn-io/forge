@@ -19,14 +19,7 @@
     },
     "android": {
       "package": "io.kenn.forge.mobile",
-      "softwareKeyboardLayoutMode": "resize",
-      "intentFilters": [
-        {
-          "action": "VIEW",
-          "data": [{ "scheme": "kenn", "host": "kenn-forge" }],
-          "category": ["BROWSABLE", "DEFAULT"]
-        }
-      ]
+      "softwareKeyboardLayoutMode": "resize"
     },
     "plugins": ["expo-secure-store", ["expo-build-properties", { "android": { "usesCleartextTraffic": true } }]]
   }

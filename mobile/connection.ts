@@ -116,6 +116,38 @@ function queryKeys(search: string): string[] | null {
   }
 }
 
+const kennConnectPath = /^\/connect\/?$/;
+
+// A connect link (kenn://kenn-forge/connect?server=<url>[&token=<token>]),
+// usually from the QR code in Forge's Settings, prefills the connection form.
+// The caller must still ask before connecting: anyone can make such a link.
+// Returns null for any other link.
+export function kennConnectLink(link: string): { server: string; token: string } | { error: string } | null {
+  const match = /^kenn:/i.test(link) ? kennForgeLink.exec("kenn:" + link.slice(5)) : null;
+  if (!match || !kennConnectPath.test(match[1]!)) return null;
+  const invalid = { error: "This connection link is not valid. Scan the code in Forge's Settings again." };
+  if (unsafeCharacter.test(link) || match[3]) return invalid;
+  const values = new Map<string, string>();
+  for (const pair of (match[2] ?? "").slice(1).split("&").filter(Boolean)) {
+    const at = pair.includes("=") ? pair.indexOf("=") : pair.length;
+    const decode = (part: string) => decodeURIComponent(part.replaceAll("+", " "));
+    let key: string, value: string;
+    try {
+      key = decode(pair.slice(0, at));
+      value = decode(pair.slice(at + 1));
+    } catch {
+      return invalid;
+    }
+    if (!["server", "token"].includes(key) || values.has(key)) return invalid;
+    values.set(key, value);
+  }
+  try {
+    return { server: serverURL(values.get("server") ?? ""), token: (values.get("token") ?? "").trim() };
+  } catch {
+    return invalid;
+  }
+}
+
 export function kennLinkPage(link: string): { page: string } | { error: string } {
   const match = /^kenn:/i.test(link) ? kennForgeLink.exec("kenn:" + link.slice(5)) : null;
   if (!match || unsafeCharacter.test(link) || dotSegment.test(match[1]!)) return { error: notRecognized };

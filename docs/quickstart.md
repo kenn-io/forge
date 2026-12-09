@@ -125,7 +125,8 @@ Press `?` to see keyboard shortcuts for the current view.
 
 On a phone (or in the Android app), open `/m` for Activity, PRs, Issues,
 Worklists, and Workspaces in a touch-first layout. Docs and Kata-linked task
-detail remain desktop-first.
+detail remain desktop-first. To connect the Android app, scan the QR code in
+**Settings → Mobile app** with the phone's camera.
 
 ## Connect your coding agents
 

@@ -5,8 +5,10 @@ provides APIs, event streams, and WebSockets. Phones open the mobile workspace U
 including ACP conversations and the terminal. Tablets start in the same mobile
 view and offer **Use desktop layout** on the connection screen.
 
-Enter your server's full URL, including its base path if configured, and an
-optional Forge auth token. Leave the token blank when the server does not require
+To skip typing, open **Settings → Mobile app** in Forge on your computer and
+scan the QR code with the phone's camera. The app fills in the connection form
+and waits for you to tap **Connect**. Or enter your server's full URL,
+including its base path if configured, and an optional Forge auth token. Leave the token blank when the server does not require
 one or authenticates you through Tailscale Serve. Connect the device to your
 network or tailnet before opening Forge. Both HTTP and HTTPS servers work;
 HTTPS must have a certificate trusted by the device.
@@ -17,8 +19,8 @@ share the WebView session. Connected pages use Forge's own header. On Android,
 Back navigates through page history, then returns to connection settings.
 Use **Menu → Connection settings** on mobile, or **Connection settings** in the
 desktop Settings page, to change servers or credentials on either platform.
-Starting the app again opens the saved connection. If it fails to load, retry
-or choose **Edit connection**.
+Starting the app again opens the saved connection, unless a scanned QR code
+started it. If it fails to load, retry or choose **Edit connection**.
 **Forget connection** removes the saved URL and token. WebView cookies and
 browser storage follow the platform WebView’s private-browsing behavior. Links outside the server URL, including other paths on the same host, open in the browser.
 

@@ -20,7 +20,15 @@ import * as SecureStore from "expo-secure-store";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
-import { isForgePageURL, isServerURL, kennLinkPage, readConnection, serverURL, type Connection } from "./connection";
+import {
+  isForgePageURL,
+  isServerURL,
+  kennConnectLink,
+  kennLinkPage,
+  readConnection,
+  serverURL,
+  type Connection,
+} from "./connection";
 import { embeddedPage } from "./embedded-page";
 
 const storageKey = "forge.connection";
@@ -70,6 +78,9 @@ function ForgeApp() {
   const [error, setError] = useState("");
   const [pageError, setPageError] = useState("");
   const [canGoBack, setCanGoBack] = useState(false);
+  // Counts connect links. Startup, Connect, and Forget compare it across their
+  // awaits so they never replace a form a newer link filled in.
+  const connectLinks = useRef(0);
   const webview = useRef<WebView>(null);
   // A kenn:// page that arrived while no Forge page was showing. Connect and
   // Retry open it until the connection closes, so a failed load keeps it.
@@ -85,10 +96,15 @@ function ForgeApp() {
         Linking.getInitialURL(),
       ]);
       if (!mounted) return;
-      if (link.status === "fulfilled" && link.value && !pendingPage.current) openKennLink(link.value);
+      if (link.status === "fulfilled" && link.value && !pendingPage.current && !connectLinks.current) {
+        openKennLink(link.value);
+      }
       try {
         if (saved.status === "rejected") throw saved.reason;
-        if (saved.value) openConnection(readConnection(saved.value));
+        const restored = saved.value ? readConnection(saved.value) : null;
+        // A connect link waits for the user; it keeps its server and token.
+        if (restored && connectLinks.current) setDraft((current) => ({ ...current, desktop: restored.desktop }));
+        else if (restored) openConnection(restored);
       } catch {
         setError("Could not read the saved connection. Enter your server again.");
       } finally {
@@ -129,8 +145,9 @@ function ForgeApp() {
     setSaving(true);
     try {
       const next = { ...draft, server: serverURL(draft.server), token: draft.token.trim() };
+      const links = connectLinks.current;
       await SecureStore.setItemAsync(storageKey, JSON.stringify(next));
-      openConnection(next);
+      if (connectLinks.current === links) openConnection(next);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not save the connection. Try again.");
     } finally {
@@ -148,7 +165,9 @@ function ForgeApp() {
 
   async function forget() {
     try {
+      const links = connectLinks.current;
       await SecureStore.deleteItemAsync(storageKey);
+      if (connectLinks.current !== links) return;
       setDraft(emptyConnection);
       setError("");
     } catch {
@@ -166,6 +185,20 @@ function ForgeApp() {
   }
 
   function openKennLink(link: string) {
+    const offer = kennConnectLink(link);
+    if (offer) {
+      if ("error" in offer) {
+        Alert.alert("Could not open link", offer.error);
+        return;
+      }
+      // Never connect from a link. The token always comes from the link, so a
+      // saved token is never sent to the linked server.
+      connectLinks.current += 1;
+      disconnect();
+      setDraft((current) => ({ ...current, server: offer.server, token: offer.token }));
+      setError("");
+      return;
+    }
     const result = kennLinkPage(link);
     if ("error" in result) {
       Alert.alert("Could not open link", result.error);

@@ -367,7 +367,7 @@ test.describe("workspace create-and-launch full stack", () => {
       await expect(options).toBeVisible();
       await expect(options).toBeInViewport();
       await expect(create.locator("..")).toHaveCSS("max-width", "100%");
-      await expect(create.locator(".kit-button__label-text")).toHaveCSS("text-overflow", "ellipsis");
+      await expect(create.locator(".kit-button__label-text")).toHaveText("Create Workspace");
       await expect(options).toHaveCSS("flex-shrink", "0");
       await page.setViewportSize({ width: 1280, height: 800 });
       await page.reload();

@@ -15,7 +15,7 @@ With `DOCS_SCREENSHOTS_OUTPUT` set, `make docs-screenshots` runs the same
 generator inside `docs/screenshots/Dockerfile` and writes the complete set to
 `$DOCS_SCREENSHOTS_OUTPUT/assets`. Generated screenshots are published on the
 orphan `docs-assets` branch and are not tracked on `main`; `make docs-build`
-syncs the pinned commit recorded in `scripts/docs-assets.ref`.
+syncs the tip of `origin/docs-assets`.
 
 Each capture prints the stabilized Chromium page to a one-page vector PDF.
 Poppler's `pdftocairo` converts that page into native SVG paths, clips,

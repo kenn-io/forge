@@ -54,10 +54,12 @@ screenshots, or the Zensical site.
 
 - Generate workflow screenshots only with `make docs-screenshots`, against the
   real seeded e2e backend, never mocks or a developer daemon. Keep captures
-  untracked on `main`; docs builds sync only a complete pinned set.
-- Publish each complete screenshot set at the root of the orphan `docs-assets`
-  branch as a fast-forward child of its tip, and pin its full SHA in
-  `scripts/docs-assets.ref`. Never force-push: released docs pin earlier SHAs.
+  untracked on `main`; docs builds sync the complete set at the
+  `origin/docs-assets` tip and reject incomplete or unsafe sets.
+- Publish screenshots only by accepting a reviewed set on the managed capture
+  worker, which writes exactly that set to the orphan `docs-assets` branch.
+  The next deploy uses that tip; there is no pin on `main`. Released docs also
+  build from the tip, so keep every screenshot a supported release references.
 - Generated workflow screenshots use native SVG geometry, not XHTML in
   `foreignObject`, because WebKit clips responsive `foreignObject` images.
 - Static Codex terminal overlays reproduce a one-off real Codex TUI capture;

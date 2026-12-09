@@ -66,13 +66,20 @@ With `DOCS_SCREENSHOTS_OUTPUT` set, `make docs-screenshots` runs the same
 generator inside `docs/screenshots/Dockerfile` and writes the complete set to
 `$DOCS_SCREENSHOTS_OUTPUT/assets`; the host then needs only Bash and Docker.
 
-Set `OUTPUT_DIR=/tmp/kenn-forge-docs-assets` to write elsewhere. Review the
-complete set, then replace the root contents of the orphan `docs-assets` branch
-and push that branch. Record the resulting full commit SHA in
-`scripts/docs-assets.ref` and land that change through normal review. Builds
-only use that pinned commit and reject incomplete or unsafe SVG sets. Pushing
-`docs-assets` alone does not change or deploy the site; run the normal preview
-or production deployment command after the pin lands.
+Set `OUTPUT_DIR=/tmp/kenn-forge-docs-assets` to write elsewhere.
+
+To publish screenshots, capture the set on the managed capture worker, review
+it there, and accept it. Accepting publishes exactly the reviewed set to the
+orphan `docs-assets` branch, so acceptance is the review gate. Then deploy
+the site with the preview or production command below; the next deployment
+uses the accepted screenshots without a pull request on `main`.
+
+Docs builds force-fetch `origin/docs-assets` and use its tip, so a stale local
+ref is never used. Builds without a Git checkout, such as Vercel's remote
+build, download the same tip as one archive. Either way the build rejects an
+incomplete or unsafe SVG set and keeps the previously synced set. To test an
+unpublished local `docs-assets` branch, build with
+`DOCS_ASSETS_USE_LOCAL_BRANCH=1 make docs-build`.
 
 For a manual deployment, link a checkout to the project once from the
 repository root:
@@ -96,6 +103,10 @@ make docs-deploy
 These targets send the current repository source to Vercel and use the same
 install and build commands as release deployments. Run production deployments
 from a tagged checkout so the site continues to describe the latest release.
+Release and manual deployments take docs text from the checkout and
+screenshots from the `docs-assets` tip. The release workflow builds with its
+own asset sync script, so rerunning it from `main` also takes an older
+release's screenshots from the tip.
 
 If an automatic build or promotion fails after the GitHub release is
 published, rerun the `Deploy documentation` workflow. The manual production

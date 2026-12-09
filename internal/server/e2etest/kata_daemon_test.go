@@ -174,6 +174,15 @@ func TestKataLocalFallbackListsSearchesAndLinksWithoutCatalogE2E(t *testing.T) {
 		case "/api/v1/health":
 			_, _ = w.Write([]byte(`{"api_schema_version":"0.10.4"}`))
 		case "/api/v1/ui/references":
+			q := r.URL.Query()
+			if uid := q.Get("issue_uid"); uid != "" && uid != "01ARZ3NDEKTSV4RRFFQ69G5FAV" {
+				_, _ = w.Write([]byte(`{"issues":[]}`))
+				return
+			}
+			if text := q.Get("q"); text != "" && !strings.Contains("renew passport", strings.ToLower(text)) {
+				_, _ = w.Write([]byte(`{"issues":[]}`))
+				return
+			}
 			_, _ = w.Write([]byte(`{"issues":[{"uid":"01ARZ3NDEKTSV4RRFFQ69G5FAV","project_uid":"project-a","project_name":"Project A","short_id":"A-1","qualified_id":"project-a:A-1","title":"Renew passport","status":"open"}]}`))
 		case "/api/v1/issues/01ARZ3NDEKTSV4RRFFQ69G5FAV":
 			_, _ = w.Write([]byte(`{"issue":{"uid":"01ARZ3NDEKTSV4RRFFQ69G5FAV","project_uid":"project-a","title":"Renew passport"},"comments":[],"links":[],"labels":[]}`))
@@ -206,6 +215,22 @@ func TestKataLocalFallbackListsSearchesAndLinksWithoutCatalogE2E(t *testing.T) {
 	require.NoError(err)
 	require.Equal(http.StatusOK, search.StatusCode, string(body))
 	assert.Contains(string(body), "Renew passport")
+
+	unrelated, err := forge.Client().Get(forge.URL + "/api/v1/kata/daemons/local/references?q=zebra")
+	require.NoError(err)
+	defer unrelated.Body.Close()
+	body, err = io.ReadAll(unrelated.Body)
+	require.NoError(err)
+	require.Equal(http.StatusOK, unrelated.StatusCode, string(body))
+	assert.NotContains(string(body), "Renew passport")
+
+	other, err := forge.Client().Post(
+		forge.URL+"/api/v1/workspaces/workspace-a/kata-links", "application/json",
+		strings.NewReader(`{"daemon_id":"local","project_uid":"project-a","issue_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAW"}`),
+	)
+	require.NoError(err)
+	defer other.Body.Close()
+	assert.NotEqual(http.StatusOK, other.StatusCode)
 
 	type linksBody struct {
 		Links []struct {

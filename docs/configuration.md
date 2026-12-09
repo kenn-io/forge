@@ -948,7 +948,8 @@ Forge reads Kata daemon definitions from `$KATA_HOME/config.toml`, or from
 stay in Kata's catalog rather than in Forge configuration. Without a catalog
 file, or with one that lists no daemons, Forge uses the Kata running on this
 computer on its default storage, named `local`. A Kata with custom storage
-(`KATA_DSN` or `[storage].dsn`) needs a catalog entry.
+(`KATA_DSN` or `[storage].dsn`) needs a catalog entry with an explicit URL; a
+`local = true` entry still uses the default runtime directory.
 
 To see which repository each Kata project uses for workspace creation, open
 **Settings → Kata mappings**. When automatic matching does not pick the right

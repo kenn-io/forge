@@ -289,6 +289,10 @@ type ACPConfigOption struct {
 	CurrentValue string            `json:"currentValue"`
 	Options      []ACPConfigChoice `json:"options"`
 }
+
+// ACPState is a chat's published state. It has no methods: the HTTP API
+// embeds it in a response body, and huma cannot add that body's $schema link
+// when an embedded field has methods (reflect.StructOf, Go issue 15924).
 type ACPState struct {
 	ConfigOptions []ACPConfigOption `json:"configOptions"`
 	Commands      []ACPCommandInfo  `json:"commands"`
@@ -615,7 +619,7 @@ func (a *ACP) connect(ctx context.Context, cwd string, mcpServers []acpsdk.McpSe
 			// nothing. A session chosen to resume, or a mirrored agent's that
 			// was prompted, must not quietly become a new one.
 			if requestErr, ok := errors.AsType[*acpsdk.RequestError](err); ok && requestErr.Code == acpResourceNotFound &&
-				!saved.State.prompted() && !saved.AgentPrompted && (!imported || saved.Mirrored) {
+				!statePrompted(saved.State) && !saved.AgentPrompted && (!imported || saved.Mirrored) {
 				load, err = false, nil
 				// The new session's updates may arrive before its ID does.
 				a.mu.Lock()
@@ -679,9 +683,9 @@ func (a *ACP) connect(ctx context.Context, cwd string, mcpServers []acpsdk.McpSe
 // such as a session the agent has no record of.
 const acpResourceNotFound = -32002
 
-// prompted reports whether the agent may have received a prompt in this
+// statePrompted reports whether the agent may have received a prompt in this
 // session: the transcript records one, or one was being written.
-func (s ACPState) prompted() bool {
+func statePrompted(s ACPState) bool {
 	return s.Sending != nil || slices.ContainsFunc(s.Messages, func(m ACPMessage) bool { return m.Role == "user" })
 }
 

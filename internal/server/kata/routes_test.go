@@ -33,28 +33,6 @@ type kataDaemonRosterWire struct {
 	Source  string           `json:"source,omitempty"`
 }
 
-func TestKataDaemonsEndpointListsLocalFallbackWhenCatalogAbsent(t *testing.T) {
-	assert := assert.New(t)
-	require := require.New(t)
-
-	t.Setenv("KATA_HOME", t.TempDir())
-	t.Setenv("KATA_AUTH_TOKEN", "")
-	t.Setenv("KATA_DB", "")
-	srv, _ := setupTestServer(t)
-
-	rr := doJSON(t, srv, http.MethodGet, "/api/v1/kata/daemons", nil)
-	require.Equal(http.StatusOK, rr.Code, rr.Body.String())
-
-	var body kataDaemonRosterWire
-	require.NoError(json.NewDecoder(rr.Body).Decode(&body))
-	assert.Equal("kata runtime dir", body.Source)
-	require.Len(body.Daemons, 1)
-	assert.Equal("local", body.Daemons[0].ID)
-	assert.True(body.Daemons[0].Default)
-	assert.Equal("down", body.Daemons[0].Health)
-	assert.Contains(body.Daemons[0].Hint, "kata daemon start")
-}
-
 func TestKataDaemonsEndpointIgnoresForgeConfigAndLegacyEnvCatalogSources(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
@@ -92,8 +70,12 @@ url = "`+upstream.URL+`"
 	raw := rr.Body.String()
 	var body kataDaemonRosterWire
 	require.NoError(json.NewDecoder(bytes.NewReader([]byte(raw))).Decode(&body))
+	assert.Equal("kata runtime dir", body.Source)
 	require.Len(body.Daemons, 1)
 	assert.Equal("local", body.Daemons[0].ID)
+	assert.True(body.Daemons[0].Default)
+	assert.Equal("down", body.Daemons[0].Health)
+	assert.Contains(body.Daemons[0].Hint, "kata daemon start")
 	assert.Zero(probes.Load())
 	assert.NotContains(raw, "kenn-forge-owned")
 	assert.NotContains(raw, "legacy-secret")

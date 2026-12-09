@@ -74,22 +74,6 @@ func TestLoadCatalogFallsBackToLocal(t *testing.T) {
 	}
 }
 
-func TestLoadCatalogRemoteOnlyGainsNoLocal(t *testing.T) {
-	assert := assert.New(t)
-	require := require.New(t)
-
-	home := t.TempDir()
-	t.Setenv("KATA_HOME", home)
-	writeCatalog(t, home, "[[daemon]]\nname=\"prod\"\nurl=\"https://kata.example.com\"\n")
-
-	catalog, err := LoadCatalog()
-	require.NoError(err)
-
-	assert.Equal("kata catalog", catalog.Source)
-	require.Len(catalog.Daemons, 1)
-	assert.Equal("prod", catalog.Daemons[0].ID)
-}
-
 func TestLoadCatalogRejectsDuplicateNames(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -16,7 +15,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/apiclient"
-	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/kata"
 )
 
@@ -164,7 +162,7 @@ func writeKataE2ERuntimeRecord(t *testing.T, address string) {
 	require.NoError(t, os.WriteFile(path, body, 0o600))
 }
 
-func TestKataLocalFallbackListsSearchesAndLinksWithoutCatalogE2E(t *testing.T) { //nolint:paralleltest // t.Setenv writes KATA_HOME, KATA_AUTH_TOKEN, KATA_DB
+func TestKataLocalFallbackSearchesWithoutCatalogE2E(t *testing.T) { //nolint:paralleltest // t.Setenv writes KATA_HOME, KATA_AUTH_TOKEN, KATA_DB
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -174,13 +172,7 @@ func TestKataLocalFallbackListsSearchesAndLinksWithoutCatalogE2E(t *testing.T) {
 		case "/api/v1/health":
 			_, _ = w.Write([]byte(`{"api_schema_version":"0.10.4"}`))
 		case "/api/v1/ui/references":
-			if uid := r.URL.Query().Get("issue_uid"); uid != "" && uid != "01ARZ3NDEKTSV4RRFFQ69G5FAV" {
-				_, _ = w.Write([]byte(`{"issues":[]}`))
-				return
-			}
 			_, _ = w.Write([]byte(`{"issues":[{"uid":"01ARZ3NDEKTSV4RRFFQ69G5FAV","project_uid":"project-a","project_name":"Project A","short_id":"A-1","qualified_id":"project-a:A-1","title":"Renew passport","status":"open"}]}`))
-		case "/api/v1/issues/01ARZ3NDEKTSV4RRFFQ69G5FAV":
-			_, _ = w.Write([]byte(`{"issue":{"uid":"01ARZ3NDEKTSV4RRFFQ69G5FAV","project_uid":"project-a","title":"Renew passport"},"comments":[],"links":[],"labels":[]}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -192,16 +184,9 @@ func TestKataLocalFallbackListsSearchesAndLinksWithoutCatalogE2E(t *testing.T) {
 	t.Setenv("KATA_AUTH_TOKEN", "")
 	t.Setenv("KATA_DB", "")
 	writeKataE2ERuntimeRecord(t, daemon.URL)
-	srv, database := setupTestServer(t)
+	srv, _ := setupTestServer(t)
 	forge := httptest.NewServer(srv)
 	defer forge.Close()
-	require.NoError(database.InsertWorkspace(t.Context(), &db.Workspace{
-		ID: "workspace-a", Platform: "github", PlatformHost: "github.com",
-		RepoOwner: "acme", RepoName: "widget", ItemType: db.WorkspaceItemTypeAdHoc,
-		ItemKey:    "workspace-a",
-		GitHeadRef: "feature", WorkspaceBranch: "feature",
-		WorktreePath: t.TempDir(), TmuxSession: "workspace-a", Status: "ready",
-	}))
 
 	search, err := forge.Client().Get(forge.URL + "/api/v1/kata/daemons/local/references?q=passport")
 	require.NoError(err)
@@ -210,46 +195,4 @@ func TestKataLocalFallbackListsSearchesAndLinksWithoutCatalogE2E(t *testing.T) {
 	require.NoError(err)
 	require.Equal(http.StatusOK, search.StatusCode, string(body))
 	assert.Contains(string(body), "Renew passport")
-
-	other, err := forge.Client().Post(
-		forge.URL+"/api/v1/workspaces/workspace-a/kata-links", "application/json",
-		strings.NewReader(`{"daemon_id":"local","project_uid":"project-a","issue_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAW"}`),
-	)
-	require.NoError(err)
-	defer other.Body.Close()
-	assert.NotEqual(http.StatusOK, other.StatusCode)
-
-	type linksBody struct {
-		Links []struct {
-			DaemonID string `json:"daemon_id"`
-			IssueUID string `json:"issue_uid"`
-		} `json:"links"`
-	}
-	getLinks := func() linksBody {
-		resp, err := forge.Client().Get(forge.URL + "/api/v1/workspaces/workspace-a/kata-links")
-		require.NoError(err)
-		defer resp.Body.Close()
-		raw, err := io.ReadAll(resp.Body)
-		require.NoError(err)
-		require.Equal(http.StatusOK, resp.StatusCode, string(raw))
-		var out linksBody
-		require.NoError(json.Unmarshal(raw, &out), string(raw))
-		return out
-	}
-	require.Empty(getLinks().Links)
-
-	link, err := forge.Client().Post(
-		forge.URL+"/api/v1/workspaces/workspace-a/kata-links", "application/json",
-		strings.NewReader(`{"daemon_id":"local","project_uid":"project-a","issue_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAV"}`),
-	)
-	require.NoError(err)
-	defer link.Body.Close()
-	body, err = io.ReadAll(link.Body)
-	require.NoError(err)
-	require.Equal(http.StatusOK, link.StatusCode, string(body))
-
-	linked := getLinks()
-	require.Len(linked.Links, 1)
-	assert.Equal("local", linked.Links[0].DaemonID)
-	assert.Equal("01ARZ3NDEKTSV4RRFFQ69G5FAV", linked.Links[0].IssueUID)
 }

@@ -191,16 +191,10 @@ func TestKataLocalFallbackListsSearchesAndLinksWithoutCatalogE2E(t *testing.T) {
 	defer forge.Close()
 	require.NoError(database.InsertWorkspace(t.Context(), &db.Workspace{
 		ID: "workspace-a", Platform: "github", PlatformHost: "github.com",
-		RepoOwner: "acme", RepoName: "widget", ItemType: db.WorkspaceItemTypeKataTask,
-		ItemKey: db.KataWorkspaceItemKey(db.WorkspaceKataMetadata{
-			DaemonID: "local", ProjectUID: "project-a", IssueUID: "issue-a",
-		}),
+		RepoOwner: "acme", RepoName: "widget", ItemType: db.WorkspaceItemTypeAdHoc,
+		ItemKey:    "workspace-a",
 		GitHeadRef: "feature", WorkspaceBranch: "feature",
 		WorktreePath: t.TempDir(), TmuxSession: "workspace-a", Status: "ready",
-		KataMetadata: &db.WorkspaceKataMetadata{
-			DaemonID: "local", ProjectUID: "project-a", ProjectName: "Project A",
-			IssueUID: "issue-a", ShortID: "A-1", QualifiedID: "project-a:A-1", Title: "Renew passport",
-		},
 	}))
 
 	client, err := apiclient.New(forge.URL)
@@ -223,6 +217,27 @@ func TestKataLocalFallbackListsSearchesAndLinksWithoutCatalogE2E(t *testing.T) {
 	require.Equal(http.StatusOK, search.StatusCode, string(body))
 	assert.Contains(string(body), "Renew passport")
 
+	type linksBody struct {
+		Links []struct {
+			DaemonID     string `json:"daemon_id"`
+			ProjectUID   string `json:"project_uid"`
+			IssueUID     string `json:"issue_uid"`
+			DirectLinkID *int64 `json:"direct_link_id"`
+		} `json:"links"`
+	}
+	getLinks := func() linksBody {
+		resp, err := forge.Client().Get(forge.URL + "/api/v1/workspaces/workspace-a/kata-links")
+		require.NoError(err)
+		defer resp.Body.Close()
+		raw, err := io.ReadAll(resp.Body)
+		require.NoError(err)
+		require.Equal(http.StatusOK, resp.StatusCode, string(raw))
+		var out linksBody
+		require.NoError(json.Unmarshal(raw, &out), string(raw))
+		return out
+	}
+	require.Empty(getLinks().Links)
+
 	link, err := forge.Client().Post(
 		forge.URL+"/api/v1/workspaces/workspace-a/kata-links", "application/json",
 		strings.NewReader(`{"daemon_id":"local","project_uid":"project-a","issue_uid":"issue-a"}`),
@@ -231,5 +246,13 @@ func TestKataLocalFallbackListsSearchesAndLinksWithoutCatalogE2E(t *testing.T) {
 	defer link.Body.Close()
 	body, err = io.ReadAll(link.Body)
 	require.NoError(err)
-	assert.Equal(http.StatusOK, link.StatusCode, string(body))
+	require.Equal(http.StatusOK, link.StatusCode, string(body))
+
+	linked := getLinks()
+	require.Len(linked.Links, 1)
+	assert.Equal("local", linked.Links[0].DaemonID)
+	assert.Equal("project-a", linked.Links[0].ProjectUID)
+	assert.Equal("issue-a", linked.Links[0].IssueUID)
+	require.NotNil(linked.Links[0].DirectLinkID)
+	assert.Positive(*linked.Links[0].DirectLinkID)
 }

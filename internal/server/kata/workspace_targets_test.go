@@ -1,6 +1,8 @@
 package kata
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -33,6 +35,22 @@ func TestWorkspaceKataTargetAvailability(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWorkspaceKataTargetsAvailableWithImplicitLocalCatalog(t *testing.T) {
+	t.Setenv("KATA_HOME", t.TempDir())
+	t.Setenv("KATA_DB", "")
+	h := &Handler{
+		loadCatalog:            katacatalog.LoadCatalog,
+		resolveDaemon:          func(d katacatalog.Daemon) (katacatalog.Daemon, error) { return d, nil },
+		discoverLocalDaemonURL: katacatalog.DiscoverLocalDaemonURL,
+	}
+	require.False(t, h.WorkspaceKataTargetsAvailable())
+
+	daemon := httptest.NewServer(http.NotFoundHandler())
+	defer daemon.Close()
+	writeKataProxyRuntimeRecord(t, daemon.URL)
+	assert.True(t, h.WorkspaceKataTargetsAvailable())
 }
 
 func TestWorkspaceKataTargetsReuseTaskLinks(t *testing.T) {

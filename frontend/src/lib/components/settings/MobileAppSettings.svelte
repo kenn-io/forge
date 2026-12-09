@@ -87,7 +87,7 @@
         <span class="field-label">Auth token</span>
         <TextInput block type="password" bind:value={token} ariaLabel="Auth token" autocomplete="off" />
         <span class="field-help">
-          Copy it from the <code>auth_token</code> file in Forge's data directory. Anyone who sees this code can use the token.
+          Copy it from the <code>auth_token</code> file in Forge's data directory.
         </span>
       </label>
     {/if}

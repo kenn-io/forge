@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isForgePageURL, isServerURL, kennLinkPage, launchURL, readConnection, serverURL } from "./connection.ts";
+import {
+  isForgePageURL,
+  isServerURL,
+  kennConnectLink,
+  kennLinkPage,
+  launchURL,
+  readConnection,
+  serverURL,
+} from "./connection.ts";
 
 test("phones always launch the mobile workspace route, including with a server base path", () => {
   assert.equal(
@@ -139,5 +147,36 @@ test("kenn:// links that act on load, name another computer, or fall outside the
     "https://kenn-forge/pulls",
   ]) {
     assert.deepEqual(kennLinkPage(link), unknown, link);
+  }
+});
+
+test("connect links name a server and an optional token", () => {
+  assert.deepEqual(kennConnectLink("kenn://kenn-forge/connect?server=https%3A%2F%2Fforge.example.test%2Fforge%2F"), {
+    server: "https://forge.example.test/forge",
+    token: "",
+  });
+  assert.deepEqual(
+    kennConnectLink("KENN://kenn-forge/connect/?server=http%3A%2F%2F192.0.2.10%3A8091&token=a%26b%3Dc"),
+    { server: "http://192.0.2.10:8091", token: "a&b=c" },
+  );
+  for (const link of ["kenn://kenn-forge/pulls", "kenn://kenn-forge/connect/extra?server=x", "https://kenn-forge/connect"]) {
+    assert.equal(kennConnectLink(link), null, link);
+  }
+});
+
+test("malformed connect links are refused", () => {
+  const invalid = { error: "This connection link is not valid. Scan the code in Forge's Settings again." };
+  for (const link of [
+    "kenn://kenn-forge/connect",
+    "kenn://kenn-forge/connect?server=forge.example.test",
+    "kenn://kenn-forge/connect?server=ftp%3A%2F%2Fforge.example.test",
+    "kenn://kenn-forge/connect?server=https%3A%2F%2Fforge.example.test%3Fauth_token%3Dx",
+    "kenn://kenn-forge/connect?server=https%3A%2F%2Fa.example.test&server=https%3A%2F%2Fb.example.test",
+    "kenn://kenn-forge/connect?server=https%3A%2F%2Fforge.example.test&desktop=1",
+    "kenn://kenn-forge/connect?server=https%3A%2F%2Fforge.example.test#x",
+    "kenn://kenn-forge/connect?server=%E0%A4%A",
+    "kenn://kenn-forge/connect?server=https://forge.example.test /x",
+  ]) {
+    assert.deepEqual(kennConnectLink(link), invalid, link);
   }
 });

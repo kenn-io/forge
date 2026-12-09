@@ -330,6 +330,71 @@ describe("native connection flow", () => {
       );
     });
 
+    describe("connect links", () => {
+      const connect = "kenn://kenn-forge/connect?server=https%3A%2F%2Fother.example.test&token=link-token";
+      const field = (label: string) => app.root.findByProps({ accessibilityLabel: label }).props.value;
+
+      it("leaves the connected page and fills the form without connecting", async () => {
+        vi.mocked(SecureStore.getItemAsync).mockResolvedValue(
+          JSON.stringify({ server: "https://forge.example.test/forge", token: "saved-token", desktop: true }),
+        );
+        await mount();
+        expect(app.root.findAllByType(WebView)).toHaveLength(1);
+
+        await act(async () => native.openLink(connect));
+
+        expect(app.root.findAllByType(WebView)).toHaveLength(0);
+        expect(field("Server URL")).toBe("https://other.example.test");
+        expect(field("Auth token (optional)")).toBe("link-token");
+        expect(app.root.findByProps({ accessibilityLabel: "Use desktop layout" }).props.value).toBe(true);
+        expect(app.root.findByProps({ accessibilityRole: "alert" }).props.children).toContain("Connect only if you trust it");
+        expect(SecureStore.setItemAsync).not.toHaveBeenCalled();
+
+        await press("Connect");
+        expect((webProps().source as { baseUrl: string }).baseUrl).toBe("https://other.example.test/workspaces?desktop=1");
+        expect(app.root.findAllByProps({ accessibilityRole: "alert" })).toHaveLength(0);
+      });
+
+      it("never carries a saved token to a server from a link", async () => {
+        vi.mocked(SecureStore.getItemAsync).mockResolvedValue(
+          JSON.stringify({ server: "https://forge.example.test/forge", token: "saved-token", desktop: false }),
+        );
+        await mount();
+        await act(async () => native.openLink("kenn://kenn-forge/connect?server=https%3A%2F%2Fother.example.test"));
+        expect(field("Server URL")).toBe("https://other.example.test");
+        expect(field("Auth token (optional)")).toBe("");
+      });
+
+      it.each([
+        ["started the app", true],
+        ["arrived while the saved connection loaded", false],
+      ])("does not auto-connect when a connect link %s", async (_, startLink) => {
+        if (startLink) native.initialLink = connect;
+        let restore!: (saved: string) => void;
+        vi.mocked(SecureStore.getItemAsync).mockReturnValue(new Promise((resolve) => (restore = resolve)));
+        await mount();
+        if (!startLink) await act(async () => native.openLink(connect));
+        await act(async () =>
+          restore(JSON.stringify({ server: "https://forge.example.test/forge", token: "saved-token", desktop: true })),
+        );
+        expect(app.root.findAllByType(WebView)).toHaveLength(0);
+        expect(field("Server URL")).toBe("https://other.example.test");
+        expect(field("Auth token (optional)")).toBe("link-token");
+        expect(app.root.findByProps({ accessibilityLabel: "Use desktop layout" }).props.value).toBe(true);
+        expect(app.root.findByProps({ accessibilityRole: "alert" }).props.children).toContain("Connect only if you trust it");
+      });
+
+      it("refuses a malformed connect link and stays on the page", async () => {
+        await mount();
+        await act(async () => native.openLink("kenn://kenn-forge/connect?server=forge.example.test"));
+        expect(app.root.findAllByType(WebView)).toHaveLength(1);
+        expect(Alert.alert).toHaveBeenCalledWith(
+          "Could not open link",
+          "This connection link is not valid. Scan the code in Forge's Settings again.",
+        );
+      });
+    });
+
     it("refuses a kenn:// page that acts on load", async () => {
       await mount();
       await act(async () => native.openLink("kenn://kenn-forge/settings"));

@@ -73,9 +73,10 @@ node node_modules/expo/bin/cli start --localhost
 
 Rebuild the web UI with `node scripts/build-web.mjs` after changing the
 frontend. It writes the files the APK packages to `assets/android/forge-web`.
-Rebuild the native app after changing dependencies or `app.json`. If your
-`android/` project predates this layout, delete it so the next build
-regenerates it with the web UI assets.
+Rebuild the native app after changing dependencies, `app.json`,
+`app.config.ts`, or the Kotlin sources in `native/`. The build commands reuse an
+existing `android/` project, so delete it first; the next build regenerates it
+with the web UI assets and the current native sources.
 
 For a standalone release APK with the current Forge web UI bundled, run:
 

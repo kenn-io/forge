@@ -84,7 +84,7 @@
   --font-mono: "MesloLGS NF", "SF Mono", Menlo, Consolas, monospace;
 }
 
-:root:is([data-kit-theme], [data-host-theme]) .kit-copy-command {
+:root div.kit-copy-command {
   font-family: var(--font-mono);
 }
 

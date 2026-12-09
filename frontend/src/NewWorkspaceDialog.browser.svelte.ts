@@ -15,7 +15,7 @@ afterEach(() => {
   localStorage.removeItem("kenn-forge:workspace:new_repo");
 });
 
-it("selects a repository by typing after tabbing into the closed picker", async () => {
+it("selects a repository by typing after tabbing and matches the filter height to its picker", async () => {
   const api = createMockApiFetch([
     ({ method, url }) =>
       method === "GET" && url.pathname === "/api/v1/repos"
@@ -55,6 +55,7 @@ it("selects a repository by typing after tabbing into the closed picker", async 
 
   const picker = page.getByRole("button", { name: "Filter repositories: acme/widget" });
   await expect.element(picker).toBeVisible();
+  const trigger = picker.element();
   page.getByRole("button", { name: "Kata issue", exact: true }).element().focus();
   await userEvent.keyboard("{Tab}");
   await expect.element(picker).toHaveFocus();
@@ -62,6 +63,9 @@ it("selects a repository by typing after tabbing into the closed picker", async 
 
   const search = page.getByRole("combobox", { name: "Filter repositories" });
   await expect.element(search).toHaveFocus();
+  const searchBox = search.element().getBoundingClientRect();
+  const pickerBox = trigger.getBoundingClientRect();
+  expect(searchBox.height).toBeCloseTo(pickerBox.height, 0);
   await expect.element(search).toHaveValue("gadget");
   await expect.element(page.getByRole("option", { name: /^acme\/gadget\b/ })).toBeVisible();
   await expect.element(page.getByRole("option", { name: /^acme\/widget\b/ })).not.toBeInTheDocument();

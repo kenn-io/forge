@@ -980,8 +980,10 @@
     margin-top: 4px;
   }
 
+  /* The static panel makes the typeahead taller than its trigger, so size
+     the overlay input with the trigger's height chain, not kit's 100%. */
   .repo-field :global(.kit-typeahead__input--over-trigger) {
-    height: var(--typeahead-control-height, 26px);
+    height: var(--typeahead-control-height, var(--kit-control-height, var(--control-height)));
     bottom: auto;
   }
 

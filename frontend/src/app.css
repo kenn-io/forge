@@ -75,9 +75,17 @@
 }
 
 /* Every theme, e-reader included, uses the bundled monospace face. kit's
-   brand.css default names JetBrains Mono, which Forge does not ship. */
-:root[data-kit-theme] {
+   brand.css default names JetBrains Mono, which Forge does not ship. kit's
+   CopyCommand names generic monospace, so its root takes the face too, even
+   when a host theme subscription leaves data-kit-theme unset. The :root div
+   selector outranks kit's scoped rule. */
+:root[data-kit-theme],
+:root .kit-copy-command {
   --font-mono: "MesloLGS NF", "SF Mono", Menlo, Consolas, monospace;
+}
+
+:root div.kit-copy-command {
+  font-family: var(--font-mono);
 }
 
 /* kit's SplitResizeHandle sits at z-index 1, below xterm's canvas and

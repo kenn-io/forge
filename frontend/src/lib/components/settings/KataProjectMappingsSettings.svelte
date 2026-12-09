@@ -522,6 +522,7 @@
           <tr>
             <td>
               <input
+                class="kit-row-control"
                 bind:value={draft.daemonID}
                 placeholder="Any daemon"
                 disabled={saving}
@@ -530,6 +531,7 @@
             </td>
             <td>
               <input
+                class="kit-row-control"
                 bind:value={draft.projectUID}
                 disabled={saving}
                 aria-label={`Kata project ${label} UID`}

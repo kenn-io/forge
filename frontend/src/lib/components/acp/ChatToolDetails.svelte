@@ -20,11 +20,14 @@
   const diffLine = (path: string | null | undefined) => message.locations?.find((location) => location.path === path)?.line;
 
   // Agents report absolute paths; the last segments identify the file and the
-  // full path stays available on hover.
+  // full path stays available on hover. Windows agents use backslashes.
   function shortPath(path: string | null | undefined): string {
     if (!path) return "file";
-    const parts = path.split("/").filter(Boolean);
-    return parts.length > 3 ? `…/${parts.slice(-3).join("/")}` : path;
+    // A backslash is a legal filename character on POSIX, so only drive-letter and UNC paths are Windows paths.
+    const windows = /^([a-zA-Z]:[\\/]|\\\\)/.test(path);
+    const separator = windows ? "\\" : "/";
+    const parts = path.split(windows ? /[\\/]/ : "/").filter(Boolean);
+    return parts.length > 3 ? `…${separator}${parts.slice(-3).join(separator)}` : path;
   }
 </script>
 

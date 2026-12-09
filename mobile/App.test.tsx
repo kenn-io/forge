@@ -11,7 +11,7 @@ const native = vi.hoisted(() => ({
   back: (): boolean | undefined => false,
   goBack: vi.fn(),
   injectJavaScript: vi.fn(),
-  initialLink: null as string | null,
+  initialLink: null as string | null | Promise<string | null>,
   openLink: (_url: string) => {},
 }));
 
@@ -123,13 +123,22 @@ describe("native connection flow", () => {
     expect(app.root.findAllByType(WebView)).toHaveLength(1);
   });
 
-  it("restores the form and uses hardware Back for history before returning to settings", async () => {
+  it("shows the form on first run and connects from it", async () => {
+    vi.mocked(SecureStore.getItemAsync).mockResolvedValue(null);
     await mount();
-    expect(app.root.findByProps({ accessibilityLabel: "Server URL" }).props.value).toBe(
-      "https://forge.example.test/forge",
-    );
+    expect(app.root.findAllByType(WebView)).toHaveLength(0);
     expect(native.back()).toBe(false);
+    await act(async () =>
+      app.root.findByProps({ accessibilityLabel: "Server URL" }).props.onChangeText("https://forge.example.test"),
+    );
     await press("Connect");
+    expect((webProps().source as { baseUrl: string }).baseUrl).toBe("https://forge.example.test/m/workspaces");
+    expect(SecureStore.setItemAsync).toHaveBeenCalledOnce();
+  });
+
+  it("opens the saved connection and uses hardware Back for history before returning to settings", async () => {
+    await mount();
+    expect((webProps().source as { baseUrl: string }).baseUrl).toBe("https://forge.example.test/forge/m/workspaces");
     await act(async () =>
       webProps().onNavigationStateChange?.({
         url: "https://forge.example.test/forge/m/workspaces/local/workspace-a",
@@ -163,7 +172,6 @@ describe("native connection flow", () => {
 
   it("keeps the WebView and its history for a same-server full-page link", async () => {
     await mount();
-    await press("Connect");
     const view = app.root.findByType(WebView);
     const source = webProps().source as { baseUrl: string };
     const destination = "https://forge.example.test/forge/m/pulls";
@@ -193,7 +201,6 @@ describe("native connection flow", () => {
 
   it("opens same-host pages outside the server's base path in the browser", async () => {
     await mount();
-    await press("Connect");
     expect(await followLink("https://forge.example.test/reports")).toBe(false);
     expect(Linking.openURL).toHaveBeenCalledWith("https://forge.example.test/reports");
     expect(native.injectJavaScript).not.toHaveBeenCalled();
@@ -202,7 +209,6 @@ describe("native connection flow", () => {
 
   it("opens connection settings on a bridge message and ignores unknown messages", async () => {
     await mount();
-    await press("Connect");
     for (const data of ["invalid JSON", '{"type":"unrelated"}']) {
       await act(async () => app.root.findByType(WebView).props.onMessage({ nativeEvent: { data } }));
       expect(app.root.findAllByType(WebView)).toHaveLength(1);
@@ -217,7 +223,6 @@ describe("native connection flow", () => {
 
   it("shows a connection error, retries the bundle, and returns to settings on Back", async () => {
     await mount();
-    await press("Connect");
     await act(async () =>
       app.root.findByType(WebView).props.onMessage({
         nativeEvent: {
@@ -241,17 +246,36 @@ describe("native connection flow", () => {
     const link = "kenn://kenn-forge/worklists/import#v1.abc";
     const target = "https://forge.example.test/forge/worklists/import#v1.abc";
 
-    it("opens the link that started the app once the maintainer connects", async () => {
+    it.each(["link", "saved connection"])(
+      "opens the link that started the app on the saved connection when the %s loads first",
+      async (first) => {
+        let resolveLink!: (value: string) => void;
+        let resolveSaved!: (value: string) => void;
+        native.initialLink = new Promise((resolve) => (resolveLink = resolve));
+        vi.mocked(SecureStore.getItemAsync).mockReturnValue(new Promise((resolve) => (resolveSaved = resolve)));
+        await mount();
+        const saved = JSON.stringify({ server: "https://forge.example.test/forge", token: "", desktop: false });
+        await act(async () => (first === "link" ? resolveLink(link) : resolveSaved(saved)));
+        expect(app.root.findAllByType(WebView)).toHaveLength(0);
+        await act(async () => (first === "link" ? resolveSaved(saved) : resolveLink(link)));
+        expect((webProps().source as { baseUrl: string }).baseUrl).toBe(target);
+      },
+    );
+
+    it("opens the link that started the app once the maintainer connects on first run", async () => {
       native.initialLink = link;
+      vi.mocked(SecureStore.getItemAsync).mockResolvedValue(null);
       await mount();
       expect(app.root.findAllByType(WebView)).toHaveLength(0);
+      await act(async () =>
+        app.root.findByProps({ accessibilityLabel: "Server URL" }).props.onChangeText("https://forge.example.test/forge"),
+      );
       await press("Connect");
       expect((webProps().source as { baseUrl: string }).baseUrl).toBe(target);
     });
 
     it("opens links from other apps and from the page in the connected WebView", async () => {
       await mount();
-      await press("Connect");
       await act(async () => native.openLink(link));
       expect(await followLink(link)).toBe(false);
       expect(native.injectJavaScript).toHaveBeenCalledTimes(2);
@@ -270,7 +294,6 @@ describe("native connection flow", () => {
     it("keeps the link when its first load fails, so Retry opens it again", async () => {
       native.initialLink = link;
       await mount();
-      await press("Connect");
       const failLoad = () =>
         act(async () =>
           webProps().onMessage?.({
@@ -287,7 +310,6 @@ describe("native connection flow", () => {
 
     it("opens a pull request link in place", async () => {
       await mount();
-      await press("Connect");
       await act(async () => native.openLink("kenn://kenn-forge/pulls/github/acme/api/42"));
       expect(native.injectJavaScript).toHaveBeenCalledWith(
         expect.stringContaining('"https://forge.example.test/forge/pulls/github/acme/api/42"'),
@@ -296,7 +318,6 @@ describe("native connection flow", () => {
 
     it("refuses a kenn:// page that acts on load", async () => {
       await mount();
-      await press("Connect");
       await act(async () => native.openLink("kenn://kenn-forge/settings"));
       expect(native.injectJavaScript).not.toHaveBeenCalled();
       expect(Alert.alert).toHaveBeenCalledWith(

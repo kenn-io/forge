@@ -94,6 +94,15 @@ function repoSummaryFixture({
   };
 }
 
+const localProject = {
+  id: "p1",
+  display_name: "website",
+  local_path: "/home/user/code/website",
+  is_stale: false,
+  created_at: "",
+  updated_at: "",
+};
+
 describe("RepoSummaryPage", () => {
   beforeEach(() => {
     runtimeCapture.current = makeAppRuntime();
@@ -1673,7 +1682,7 @@ describe("RepoSummaryPage", () => {
 
   it("points a local-only user to Workspaces", async () => {
     configuredRepos.value = false;
-    mockProjects([{ id: "p1", display_name: "website", local_path: "/home/user/code/website", is_stale: false }]);
+    mockProjects([localProject]);
 
     render(RepoSummaryPage);
 
@@ -1686,7 +1695,10 @@ describe("RepoSummaryPage", () => {
 
   it.each<[string, unknown[]]>([
     ["no projects", []],
-    ["only a stale project", [{ id: "p1", display_name: "old", local_path: "/gone", is_stale: true }]],
+    [
+      "only a stale project",
+      [{ id: "p1", display_name: "old", local_path: "/gone", is_stale: true, created_at: "", updated_at: "" }],
+    ],
   ])("keeps the Settings prompt with %s", async (_name, projects) => {
     configuredRepos.value = false;
     mockProjects(projects);
@@ -1705,17 +1717,23 @@ describe("RepoSummaryPage", () => {
     render(RepoSummaryPage);
 
     expect(await screen.findByText("Couldn’t load repositories")).toBeTruthy();
-    mockProjects([{ id: "p1", display_name: "website", local_path: "/home/user/code/website", is_stale: false }]);
+    mockProjects([localProject]);
     await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("No code-host repositories tracked")).toBeTruthy();
   });
 
   it("skips the project read when repositories are tracked", async () => {
-    mockProjects([]);
+    const widgets = repoSummaryFixture({
+      provider: "github",
+      platformHost: "github.com",
+      owner: "acme",
+      name: "widgets",
+    });
+    mockGet.mockResolvedValue({ data: [widgets], error: undefined });
 
     render(RepoSummaryPage);
 
-    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+    await screen.findByRole("button", { name: /acme\s*\/\s*widgets/ });
     expect(mockGet.mock.calls.some(([path]) => path === "/projects")).toBe(false);
   });
 });

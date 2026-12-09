@@ -70,6 +70,7 @@
   let loading = $state(true);
   let loadError = $state<string | null>(null);
   let hasLocalProjects = $state<boolean | null>(null);
+  let localProjectsError = $state(false);
   let composerSummary = $state<RepoSummaryCardData | null>(null);
   let securityModalSummary = $state<RepoSummaryCardData | null>(null);
   let issueTitleByRepo = $state<Record<string, string>>({});
@@ -643,14 +644,17 @@
     );
   }
 
-  $effect(() => {
-    if (!stores.settings.isSettingsLoaded() || stores.settings.hasConfiguredRepos()) return;
+  let localProjectsExecution: AppExecution<void, never> | null = null;
+
+  function loadLocalProjects(): void {
+    localProjectsExecution?.interrupt();
     hasLocalProjects = null;
-    const execution = untrack(() => appRuntime.runCommand(
+    localProjectsError = false;
+    localProjectsExecution = appRuntime.runCommand(
       listProjects().pipe(
         Effect.match({
-          onSuccess: (result) => { hasLocalProjects = (result.projects ?? []).some((project) => !project.is_stale); },
-          onFailure: () => { hasLocalProjects = false; },
+          onSuccess: (result) => { hasLocalProjects = result.projects.some((project) => !project.is_stale); },
+          onFailure: () => { localProjectsError = true; },
         }),
       ),
       {
@@ -658,8 +662,13 @@
         safeContext: { surface: "repositories" },
         onFailure: () => undefined,
       },
-    ));
-    return () => execution.interrupt();
+    );
+  }
+
+  $effect(() => {
+    if (!stores.settings.isSettingsLoaded() || stores.settings.hasConfiguredRepos()) return;
+    untrack(loadLocalProjects);
+    return () => localProjectsExecution?.interrupt();
   });
 
   onMount(() => {
@@ -705,10 +714,18 @@
   </div>
 
   {#if stores.settings.isSettingsLoaded() && !stores.settings.hasConfiguredRepos()}
-    {#if hasLocalProjects === null}
+    {#if localProjectsError}
+      <RepoPageState
+        title="Couldn’t load repositories"
+        message="Couldn’t check for local repositories."
+        tone="error"
+        actionLabel="Retry"
+        onaction={loadLocalProjects}
+      />
+    {:else if hasLocalProjects === null}
       <RepoPageState
         title="Loading repositories"
-        message="Fetching the latest cached repo summaries."
+        message="Checking for local repositories."
       />
     {:else if hasLocalProjects}
       <RepoPageState

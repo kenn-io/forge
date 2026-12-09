@@ -415,7 +415,17 @@ func run(opts serve.Options) error {
 	}
 }
 
-func runWithTelemetry(parent context.Context, opts serve.Options, newReporter func(telemetry.Options) telemetry.Client, browserSessions *browserlogin.Store) (runErr error) {
+type serveRuntimeDeps struct {
+	newReporter     func(telemetry.Options) telemetry.Client
+	bindListeners   func(*config.Config) (net.Listener, net.Listener, error)
+	onProfilerReady func(appAddr, profilerAddr string)
+}
+
+func runWithTelemetry(parent context.Context, opts serve.Options, newReporter func(telemetry.Options) telemetry.Client, browserSessions *browserlogin.Store) error {
+	return runServe(parent, opts, serveRuntimeDeps{newReporter: newReporter}, browserSessions)
+}
+
+func runServe(parent context.Context, opts serve.Options, deps serveRuntimeDeps, browserSessions *browserlogin.Store) (runErr error) {
 	configPath := opts.ConfigPath
 	cfg, err := config.LoadOrCreateWithOverrides(configPath, opts.ConfigOverrides)
 	if err != nil {
@@ -503,7 +513,11 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 			return err
 		}
 	}
-	ln, mcpLn, err := bindDaemonListeners(cfg)
+	bindListeners := deps.bindListeners
+	if bindListeners == nil {
+		bindListeners = bindDaemonListeners
+	}
+	ln, mcpLn, err := bindListeners(cfg)
 	if err != nil {
 		return err
 	}
@@ -663,6 +677,7 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 	var telemetryReporter telemetry.Client
 	var setup *setupFinished
 	var profilerSrv *profiler.Server
+	var profilerAddr string
 	var backgroundLoops *backgroundLoopHandle
 	var semanticIndexer *semantic.Indexer
 	defer func() {
@@ -796,7 +811,6 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 		return err
 	}
 	if profilerSrv != nil {
-		profilerAddr := ""
 		if addr := profilerSrv.Addr(); addr != nil {
 			profilerAddr = addr.String()
 		}
@@ -804,6 +818,16 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 			"starting profiler listener",
 			"addr", profilerAddr,
 		)
+	}
+	if deps.onProfilerReady != nil {
+		deps.onProfilerReady(ln.Addr().String(), profilerAddr)
+	}
+	if ctx.Err() != nil {
+		slog.Info("shutting down")
+		if errors.Is(context.Cause(ctx), errRestartRequested) {
+			return errRestartRequested
+		}
+		return nil
 	}
 
 	database, err = db.Open(cfg.DBPath())
@@ -931,7 +955,7 @@ func runWithTelemetry(parent context.Context, opts serve.Options, newReporter fu
 		}
 	}
 
-	telemetryReporter = newReporter(telemetry.Options{
+	telemetryReporter = deps.newReporter(telemetry.Options{
 		Database:        database,
 		DailyClaimsPath: filepath.Join(cfg.DataDir, "telemetry-daily.json"),
 		Version:         version,

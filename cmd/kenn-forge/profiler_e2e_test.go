@@ -1,86 +1,118 @@
 package main
 
 import (
-	"bytes"
-	"fmt"
+	"context"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
-	"syscall"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/forge/internal/procutil"
+	"go.kenn.io/forge/internal/cli/serve"
+	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/runtimelock"
+	"go.kenn.io/forge/internal/telemetry"
 )
-
-const profilerE2EStartupTimeout = 30 * time.Second
 
 func TestServeStartsProfilerListenerE2E(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 
-	bin := buildForge(t)
 	root := t.TempDir()
+	homeDir := filepath.Join(root, "home")
 	dataDir := filepath.Join(root, "data")
+	require.NoError(os.MkdirAll(homeDir, 0o700))
 	require.NoError(os.MkdirAll(dataDir, 0o700))
+	t.Setenv("KENN_FORGE_HOME", homeDir)
+
 	cfgPath := filepath.Join(root, "config.toml")
+	// Config validation requires a non-zero port; bindListeners binds an
+	// ephemeral loopback listener directly so the test never races on a
+	// pre-reserved port.
+	writeMinimalConfig(t, cfgPath, dataDir, 8091)
 
-	appPort := reserveFreePort(t)
-	profilerPort := reserveFreePort(t)
-	writeMinimalConfig(t, cfgPath, dataDir, appPort)
+	type readyAddrs struct {
+		app      string
+		profiler string
+	}
+	readyCh := make(chan readyAddrs, 1)
+	runCtx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 
-	cmd := procutil.Command(
-		bin,
+	rootCmd := newRootCommand(cliOptions{
+		RunServer: func(opts serve.Options) error {
+			return runServe(runCtx, opts, serveRuntimeDeps{
+				newReporter: func(telemetry.Options) telemetry.Client {
+					return telemetry.DisabledReporter()
+				},
+				bindListeners: func(*config.Config) (net.Listener, net.Listener, error) {
+					ln, err := (&net.ListenConfig{}).Listen(runCtx, "tcp", "127.0.0.1:0")
+					if err != nil {
+						return nil, nil, err
+					}
+					return ln, nil, nil
+				},
+				onProfilerReady: func(appAddr, profilerAddr string) {
+					readyCh <- readyAddrs{app: appAddr, profiler: profilerAddr}
+					<-runCtx.Done()
+				},
+			}, nil)
+		},
+	})
+	rootCmd.SetArgs([]string{
 		"serve",
 		"--config", cfgPath,
-		"--pprof-addr", "127.0.0.1:"+strconv.Itoa(profilerPort),
-	)
-	var stderr bytes.Buffer
-	cmd.Stdout = os.Stderr
-	cmd.Stderr = &stderr
-	cmd.Env = append(os.Environ(),
-		"KENN_FORGE_LOG_LEVEL=warn",
-		"KENN_FORGE_GITHUB_TOKEN_UNSET_FOR_LOCK_E2E=",
-	)
-	require.NoError(cmd.Start())
-	stopped := false
-	t.Cleanup(func() {
-		if !stopped && cmd.Process != nil {
-			_ = cmd.Process.Signal(syscall.SIGKILL)
-			_ = cmd.Wait()
-		}
+		"--pprof-addr", "127.0.0.1:0",
 	})
 
-	waitForFile(t, runtimelock.MetadataPath(dataDir), profilerE2EStartupTimeout)
-	healthBody := waitForHTTPBody(
-		t,
-		fmt.Sprintf("http://127.0.0.1:%d/healthz", appPort),
-		profilerE2EStartupTimeout,
-	)
-	profilerBody := waitForHTTPBody(
-		t,
-		fmt.Sprintf(
-			"http://127.0.0.1:%d/debug/pprof/",
-			profilerPort,
-		),
-		profilerE2EStartupTimeout,
-	)
+	var runErr error
+	doneCh := make(chan struct{})
+	go func() {
+		defer close(doneCh)
+		runErr = rootCmd.Execute()
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-doneCh
+	})
+
+	var addrs readyAddrs
+	select {
+	case addrs = <-readyCh:
+	case <-doneCh:
+		require.NoError(runErr, "serve exited before listeners became ready")
+		require.FailNow("serve exited before signaling readiness")
+	case <-t.Context().Done():
+		require.FailNow("context canceled while waiting for serve readiness")
+	}
+
+	require.FileExists(runtimelock.MetadataPath(dataDir))
+	require.NotEmpty(addrs.profiler)
+
+	client := &http.Client{}
+	t.Cleanup(client.CloseIdleConnections)
+
+	healthBody := getHTTPBody(t, client, "http://"+addrs.app+"/livez")
+	profilerURL := "http://" + addrs.profiler
+	profilerBody := getHTTPBody(t, client, profilerURL+"/debug/pprof/")
 
 	assert.Contains(healthBody, `"status":"ok"`)
 	assert.Contains(profilerBody, "Types of profiles available")
-	profilerURL := fmt.Sprintf("http://127.0.0.1:%d", profilerPort)
+
+	_, profilerPort, err := net.SplitHostPort(addrs.profiler)
+	require.NoError(err)
+
 	assert.Equal(
 		http.StatusForbidden,
 		profilerStatus(
 			t,
+			client,
 			profilerURL+"/debug/pprof/",
-			"localhost:"+strconv.Itoa(profilerPort),
+			"localhost:"+profilerPort,
 			nil,
 		),
 	)
@@ -88,6 +120,7 @@ func TestServeStartsProfilerListenerE2E(t *testing.T) {
 		http.StatusForbidden,
 		profilerStatus(
 			t,
+			client,
 			profilerURL+"/debug/pprof/",
 			"",
 			map[string]string{"Sec-Fetch-Site": "cross-site"},
@@ -97,6 +130,7 @@ func TestServeStartsProfilerListenerE2E(t *testing.T) {
 		http.StatusForbidden,
 		profilerStatus(
 			t,
+			client,
 			profilerURL+"/debug/pprof/",
 			"",
 			map[string]string{"Origin": "http://example.com"},
@@ -106,6 +140,7 @@ func TestServeStartsProfilerListenerE2E(t *testing.T) {
 		http.StatusForbidden,
 		profilerStatus(
 			t,
+			client,
 			profilerURL+"/debug/pprof/",
 			"",
 			map[string]string{
@@ -117,6 +152,7 @@ func TestServeStartsProfilerListenerE2E(t *testing.T) {
 		http.StatusBadRequest,
 		profilerStatus(
 			t,
+			client,
 			profilerURL+"/debug/pprof/profile?seconds=31",
 			"",
 			nil,
@@ -126,19 +162,22 @@ func TestServeStartsProfilerListenerE2E(t *testing.T) {
 		http.StatusBadRequest,
 		profilerStatus(
 			t,
+			client,
 			profilerURL+"/debug/pprof/heap?seconds=31",
 			"",
 			nil,
 		),
 	)
 
-	require.NoError(cmd.Process.Signal(syscall.SIGTERM))
-	require.NoError(cmd.Wait(), stderr.String())
-	stopped = true
+	cancel()
+	<-doneCh
+	require.NoError(runErr)
+	assert.NoFileExists(runtimelock.MetadataPath(dataDir))
 }
 
 func profilerStatus(
 	t *testing.T,
+	client *http.Client,
 	url string,
 	host string,
 	headers map[string]string,
@@ -153,7 +192,7 @@ func profilerStatus(
 		req.Header.Set(key, value)
 	}
 
-	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+	resp, err := client.Do(req)
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	_, err = io.Copy(io.Discard, resp.Body)
@@ -161,48 +200,20 @@ func profilerStatus(
 	return resp.StatusCode
 }
 
-func waitForHTTPBody(
+func getHTTPBody(
 	t *testing.T,
+	client *http.Client,
 	url string,
-	timeout time.Duration,
 ) string {
 	t.Helper()
-	deadline := time.After(timeout)
-	ticker := time.NewTicker(50 * time.Millisecond)
-	defer ticker.Stop()
-	client := &http.Client{Timeout: 5 * time.Second}
-	var lastErr error
-	for {
-		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
-		if err != nil {
-			lastErr = err
-		} else {
-			resp, err := client.Do(req)
-			if err != nil {
-				lastErr = err
-			} else {
-				body, readErr := io.ReadAll(resp.Body)
-				closeErr := resp.Body.Close()
-				if readErr != nil {
-					lastErr = readErr
-				} else if closeErr != nil {
-					lastErr = closeErr
-				} else if resp.StatusCode == http.StatusOK {
-					return string(body)
-				} else {
-					lastErr = fmt.Errorf(
-						"GET %s returned %d: %s",
-						url, resp.StatusCode, body,
-					)
-				}
-			}
-		}
-		select {
-		case <-deadline:
-			require.NoError(t, lastErr, "timed out waiting for %s", url)
-			require.FailNowf(t, "timed out waiting for HTTP", "url=%s", url)
-			return ""
-		case <-ticker.C:
-		}
-	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+	require.NoError(t, err)
+
+	resp, err := client.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode, "GET %s: %s", url, body)
+	return string(body)
 }

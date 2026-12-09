@@ -27,6 +27,14 @@ the repository browser, and shared worklists (`kenn://kenn-forge/worklists/impor
 Links to terminals, workspaces, settings, or another fleet computer do not open.
 A link that starts the app opens once you connect.
 
+Android only lets an app open links in its own profile, so a `kenn://` link in a
+work-profile app such as Slack needs Forge installed in the work profile too.
+That copy hands each link to Forge in your personal profile, where your saved
+connection is, when Android lets Forge connect across profiles. Your work
+profile admin must allow Forge, and you must turn it on in Android's **Connected
+work & personal apps** setting. Without both, the link opens in the work-profile
+copy, which needs its own connection.
+
 ## Run on Android
 
 Install Node 24+, Bun, JDK 21, and Android Studio with the Android SDK and an

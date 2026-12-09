@@ -229,6 +229,7 @@
     settings = {
       ...settings,
       mcp: snapshot.mcp,
+      mobile: snapshot.mobile,
       fleet: snapshot.fleet,
       ...(providerOwner === "local" ? { sync: snapshot.sync, notifications: snapshot.notifications } : {}),
     };

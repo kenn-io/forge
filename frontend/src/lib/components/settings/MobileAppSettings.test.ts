@@ -69,6 +69,22 @@ describe("MobileAppSettings", () => {
     expectQRFor("kenn://kenn-forge/connect?server=https%3A%2F%2Fforge.example.ts.net%3A8443");
   });
 
+  it("explains a link too long for a QR code and recovers once shortened", async () => {
+    render(MobileAppSettings, { mobile: mobile({ require_auth: true }) });
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Include an auth token" }));
+    const token = screen.getByLabelText("Auth token");
+
+    await fireEvent.input(token, { target: { value: "x".repeat(4000) } });
+    expect(screen.getByRole("alert").textContent).toBe(
+      "This address and token are too long for a QR code. Shorten them.",
+    );
+    expect(screen.queryByRole("img")).toBeNull();
+
+    await fireEvent.input(token, { target: { value: "short-token" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expectQRFor("kenn://kenn-forge/connect?server=https%3A%2F%2Fforge.example.ts.net%3A8443&token=short-token");
+  });
+
   it("explains an address the phone cannot use instead of showing a code", async () => {
     render(MobileAppSettings, { mobile: mobile({ server_urls: [] }) });
     expect((screen.getByLabelText("Server URL") as HTMLInputElement).value).toBe("");

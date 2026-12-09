@@ -12,11 +12,14 @@ describe("mobileServerSuggestions", () => {
     ).toEqual(["https://forge.example.ts.net:8443/forge", "http://forge.lan:8091/forge"]);
   });
 
-  it.each(["localhost", "127.0.0.1", "[::1]"])("skips a %s browser address the phone cannot reach", (hostname) => {
-    expect(
-      mobileServerSuggestions({ origin: `http://${hostname}:8091`, hostname }, "/", ["https://forge.example.ts.net"]),
-    ).toEqual(["https://forge.example.ts.net"]);
-  });
+  it.each(["localhost", "localhost.", "127.0.0.1", "[::1]"])(
+    "skips a %s browser address the phone cannot reach",
+    (hostname) => {
+      expect(
+        mobileServerSuggestions({ origin: `http://${hostname}:8091`, hostname }, "/", ["https://forge.example.ts.net"]),
+      ).toEqual(["https://forge.example.ts.net"]);
+    },
+  );
 });
 
 describe("mobileServerURLProblem", () => {
@@ -37,6 +40,7 @@ describe("mobileServerURLProblem", () => {
       "Enter the server URL without credentials, query parameters, or a fragment.",
     ],
     ["http://127.0.0.1:8091", "A phone cannot reach this computer's loopback address."],
+    ["http://localhost.:8091", "A phone cannot reach this computer's loopback address."],
   ])("rejects %s", (input, problem) => {
     expect(mobileServerURLProblem(input)).toBe(problem);
   });

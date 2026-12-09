@@ -81,7 +81,7 @@ type MobileConnectionResponse struct {
 // guess first: the fleet base URL, then each non-loopback allowed host, then a
 // specific non-loopback bind address. An allowed host on a loopback-bound
 // server is reached through a proxy such as Tailscale Serve, so it is
-// offered as HTTPS; otherwise it is served directly over HTTP on the bind port.
+// offered as HTTPS; otherwise it is offered as HTTP.
 func MobileServerURLs(
 	bindHost string, port int, basePath string, allowedHosts []config.HostKey, fleetBaseURL string,
 ) []string {
@@ -105,14 +105,12 @@ func MobileServerURLs(
 		if loopback(key.Host) {
 			continue
 		}
+		// Host validation matches the configured authority exactly, so keep it.
 		if proxied {
 			add("https://" + key.String())
-			continue
+		} else {
+			add("http://" + key.String())
 		}
-		if key.Port == "" {
-			key.Port = bindPort
-		}
-		add("http://" + key.String())
 	}
 	if ip := net.ParseIP(bindHost); !proxied && bindHost != "" && (ip == nil || !ip.IsUnspecified()) {
 		add("http://" + net.JoinHostPort(bindHost, bindPort))

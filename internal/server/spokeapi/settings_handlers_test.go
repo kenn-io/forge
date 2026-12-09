@@ -43,17 +43,17 @@ func TestMobileServerURLs(t *testing.T) {
 			want:     []string{"https://proxy.example.test/forge"},
 		},
 		{
-			name:     "directly served hosts use HTTP on the bind port",
+			name:     "directly served hosts keep their configured authority over HTTP",
 			bindHost: "0.0.0.0",
 			basePath: "/",
-			allowed:  hosts("forge.lan", "forge.lan:9000"),
-			want:     []string{"http://forge.lan:8091", "http://forge.lan:9000"},
+			allowed:  hosts("forge.lan", "forge.lan:8091"),
+			want:     []string{"http://forge.lan", "http://forge.lan:8091"},
 		},
 		{
 			name:     "a specific bind address is offered last",
 			bindHost: "192.0.2.10",
 			basePath: "/",
-			allowed:  hosts("forge.lan"),
+			allowed:  hosts("forge.lan:8091"),
 			want:     []string{"http://forge.lan:8091", "http://192.0.2.10:8091"},
 		},
 		{

@@ -25,7 +25,15 @@
   );
   const qr = $derived.by(() => {
     if (!link) return null;
-    const { data, size } = encode(link, { ecc: "M", border: 4 });
+    let encoded: ReturnType<typeof encode>;
+    try {
+      encoded = encode(link, { ecc: "M", border: 4 });
+    } catch (error) {
+      // uqr throws RangeError when the text does not fit in any QR version.
+      if (error instanceof RangeError) return { tooLong: true as const };
+      throw error;
+    }
+    const { data, size } = encoded;
     let path = "";
     data.forEach((row, y) => row.forEach((dark, x) => {
       if (dark) path += `M${x} ${y}h1v1h-1z`;
@@ -85,7 +93,9 @@
     {/if}
   {/if}
 
-  {#if qr}
+  {#if qr && "tooLong" in qr}
+    <p class="field-error" role="alert">This address and token are too long for a QR code. Shorten them.</p>
+  {:else if qr}
     <figure class="qr">
       <svg
         role="img"

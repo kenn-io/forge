@@ -192,7 +192,7 @@ describe("SettingsPage", () => {
     expect((screen.getByLabelText("Hourly sync budget") as HTMLInputElement).value).toBe("2400");
   });
 
-  it("refreshes Fleet after an MCP restart while retaining hub settings", async () => {
+  it("refreshes Fleet and Mobile app after an MCP restart while retaining hub settings", async () => {
     const local = makeSettings();
     local.fleet.role = "spoke";
     local.fleet.restart_required = true;
@@ -202,6 +202,7 @@ describe("SettingsPage", () => {
       ...local,
       fleet: { ...local.fleet, restart_required: false },
       mcp: { ...local.mcp, restart_required: false, active_url: "http://127.0.0.1:9093/mcp" },
+      mobile: { ...local.mobile, server_urls: ["https://forge.example.ts.net:8443"] },
     };
     loadLocalSettings.mockReturnValue(Effect.succeed(local));
     loadSettings.mockReturnValue(Effect.succeed(hub));
@@ -215,6 +216,8 @@ describe("SettingsPage", () => {
     expect(screen.queryByText("Restart required")).toBeNull();
     await fireEvent.click(screen.getByRole("button", { name: /^Sync/ }));
     expect(((await screen.findByLabelText("Hourly sync budget")) as HTMLInputElement).value).toBe("2400");
+    await fireEvent.click(screen.getByRole("button", { name: /^Mobile app/ }));
+    expect((screen.getByLabelText("Server URL") as HTMLInputElement).value).toBe("https://forge.example.ts.net:8443");
   });
 
   it.each(["Sync", "Fleet federation"])("refreshes settings after a local restart from %s", async (panel) => {

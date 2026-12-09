@@ -2021,7 +2021,10 @@ describe("ACPWorkspace rich content", () => {
           status: "completed",
           kind: "edit",
           // The location path differs from the diff path because locations drop a path a diff already names.
-          locations: [{ path: read, line: 4 }, { path: posix, line: 2 }],
+          locations: [
+            { path: read, line: 4 },
+            { path: posix, line: 2 },
+          ],
           toolContent: [{ type: "diff", path: edited, oldText: "a", newText: "b" }],
         },
       ],

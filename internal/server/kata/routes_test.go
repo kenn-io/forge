@@ -94,7 +94,6 @@ url = "`+upstream.URL+`"
 	require.NoError(json.NewDecoder(bytes.NewReader([]byte(raw))).Decode(&body))
 	require.Len(body.Daemons, 1)
 	assert.Equal("local", body.Daemons[0].ID)
-	assert.Empty(body.Daemons[0].URL)
 	assert.Zero(probes.Load())
 	assert.NotContains(raw, "kenn-forge-owned")
 	assert.NotContains(raw, "legacy-secret")

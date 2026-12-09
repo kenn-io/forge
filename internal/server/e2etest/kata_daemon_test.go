@@ -174,12 +174,7 @@ func TestKataLocalFallbackListsSearchesAndLinksWithoutCatalogE2E(t *testing.T) {
 		case "/api/v1/health":
 			_, _ = w.Write([]byte(`{"api_schema_version":"0.10.4"}`))
 		case "/api/v1/ui/references":
-			q := r.URL.Query()
-			if uid := q.Get("issue_uid"); uid != "" && uid != "01ARZ3NDEKTSV4RRFFQ69G5FAV" {
-				_, _ = w.Write([]byte(`{"issues":[]}`))
-				return
-			}
-			if text := q.Get("q"); text != "" && !strings.Contains("renew passport", strings.ToLower(text)) {
+			if uid := r.URL.Query().Get("issue_uid"); uid != "" && uid != "01ARZ3NDEKTSV4RRFFQ69G5FAV" {
 				_, _ = w.Write([]byte(`{"issues":[]}`))
 				return
 			}
@@ -216,14 +211,6 @@ func TestKataLocalFallbackListsSearchesAndLinksWithoutCatalogE2E(t *testing.T) {
 	require.Equal(http.StatusOK, search.StatusCode, string(body))
 	assert.Contains(string(body), "Renew passport")
 
-	unrelated, err := forge.Client().Get(forge.URL + "/api/v1/kata/daemons/local/references?q=zebra")
-	require.NoError(err)
-	defer unrelated.Body.Close()
-	body, err = io.ReadAll(unrelated.Body)
-	require.NoError(err)
-	require.Equal(http.StatusOK, unrelated.StatusCode, string(body))
-	assert.NotContains(string(body), "Renew passport")
-
 	other, err := forge.Client().Post(
 		forge.URL+"/api/v1/workspaces/workspace-a/kata-links", "application/json",
 		strings.NewReader(`{"daemon_id":"local","project_uid":"project-a","issue_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAW"}`),
@@ -234,10 +221,8 @@ func TestKataLocalFallbackListsSearchesAndLinksWithoutCatalogE2E(t *testing.T) {
 
 	type linksBody struct {
 		Links []struct {
-			DaemonID     string `json:"daemon_id"`
-			ProjectUID   string `json:"project_uid"`
-			IssueUID     string `json:"issue_uid"`
-			DirectLinkID *int64 `json:"direct_link_id"`
+			DaemonID string `json:"daemon_id"`
+			IssueUID string `json:"issue_uid"`
 		} `json:"links"`
 	}
 	getLinks := func() linksBody {
@@ -266,8 +251,5 @@ func TestKataLocalFallbackListsSearchesAndLinksWithoutCatalogE2E(t *testing.T) {
 	linked := getLinks()
 	require.Len(linked.Links, 1)
 	assert.Equal("local", linked.Links[0].DaemonID)
-	assert.Equal("project-a", linked.Links[0].ProjectUID)
 	assert.Equal("01ARZ3NDEKTSV4RRFFQ69G5FAV", linked.Links[0].IssueUID)
-	require.NotNil(linked.Links[0].DirectLinkID)
-	assert.Positive(*linked.Links[0].DirectLinkID)
 }

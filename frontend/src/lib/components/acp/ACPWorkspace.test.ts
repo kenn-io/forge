@@ -2008,6 +2008,36 @@ describe("ACPWorkspace rich content", () => {
     expect(within(details).getByText("Raw output").closest("details")?.hasAttribute("open")).toBe(false);
   });
 
+  it("shortens Windows tool paths to their last segments and keeps the full path on hover", async () => {
+    const edited = "C:\\Users\\dev\\shop\\src\\cart\\total.ts";
+    const read = "C:\\Users\\dev\\shop\\src\\cart\\tax.ts";
+    await openChat({
+      messages: [
+        {
+          role: "tool",
+          text: "Edit total.ts",
+          toolCallId: "t1",
+          status: "completed",
+          kind: "edit",
+          locations: [{ path: read, line: 4 }],
+          toolContent: [{ type: "diff", path: edited, oldText: "a", newText: "b" }],
+        },
+      ],
+    });
+    await fireEvent.click(screen.getByRole("button", { name: /^1 tool/ }));
+    const row = screen.getByRole("button", { name: /Edit total\.ts/ });
+    await fireEvent.click(row);
+    const details = document.getElementById(row.getAttribute("aria-controls")!)!;
+
+    const location = within(within(details).getByRole("list", { name: "Locations" })).getByText(
+      "…\\src\\cart\\tax.ts:4",
+    );
+    expect(location.getAttribute("title")).toBe(read);
+    const caption = details.querySelector("figcaption code");
+    expect(caption?.textContent).toBe("…\\src\\cart\\total.ts");
+    expect(caption?.getAttribute("title")).toBe(edited);
+  });
+
   it("summarizes the plan and hides it when empty", async () => {
     await openChat({
       plan: [

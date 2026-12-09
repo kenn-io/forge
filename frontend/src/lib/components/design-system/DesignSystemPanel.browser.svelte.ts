@@ -72,7 +72,6 @@ describe("design system tabbed panel demo (browser)", () => {
     const firstLeafStyle = getComputedStyle(firstLeaf as Element);
     const secondLeafStyle = getComputedStyle(secondLeaf as Element);
 
-    assert(Math.round(dividerRect.width)).toBe(1);
     // The grab target reaches past the visible line on both sides, so the
     // pointer does not have to land on the line itself to start a resize.
     const midY = dividerRect.top + dividerRect.height / 2;

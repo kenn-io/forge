@@ -229,7 +229,7 @@ test("splits the PR detail panes apart and remembers the dragged ratio", async (
       // Walk up from just past the handle's 2px grab reach and report any
       // border drawn on the edge that meets the handle.
       const borderBeside = (side: "before" | "after") => {
-        const x = side === "before" ? rect.left - 4 : rect.right + 4;
+        const x = side === "before" ? rect.left - 3 : rect.right + 3;
         for (let el = document.elementFromPoint(x, y); el && el !== document.body; el = el.parentElement) {
           const box = el.getBoundingClientRect();
           const style = getComputedStyle(el);

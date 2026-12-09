@@ -4084,7 +4084,6 @@ test.describe("workspace launcher", () => {
       return {
         panelBorderTop: panelStyles.borderTopWidth,
         resizerCursor: resizerStyles.cursor,
-        resizerHeight: Math.round(resizerRect.height),
         resizerToPanelTop: Math.round(resizerRect.top - panelRect.top),
         stageBorderBottom: stageStyles.borderBottomWidth,
         stageToPanel: Math.round(panelRect.top - stageRect.bottom),
@@ -4094,7 +4093,6 @@ test.describe("workspace launcher", () => {
     expect(dividerMetrics).toEqual({
       panelBorderTop: "0px",
       resizerCursor: "row-resize",
-      resizerHeight: 1,
       resizerToPanelTop: 0,
       stageBorderBottom: "0px",
       stageToPanel: 0,

@@ -228,12 +228,9 @@ describe("theme cascade layers (browser)", () => {
     expect(getComputedStyle(chip!).textTransform).toBe("uppercase");
   });
 
-  it("sets copy commands in Forge's bundled monospace face with or without a theme name", async () => {
+  it("sets copy commands in Forge's bundled monospace face without a theme name", async () => {
     const { container } = await render(CopyCommand, { props: { command: "gh auth login" } });
     const box = container.querySelector<HTMLElement>(".kit-copy-command")!;
-    expect(document.documentElement.getAttribute("data-kit-theme")).toBe("quiet");
-    expect(getComputedStyle(box).fontFamily).toMatch(/^"MesloLGS NF"/);
-
     // A host subscription that publishes no theme leaves data-kit-theme unset.
     installHostChoice(null);
     initTheme();

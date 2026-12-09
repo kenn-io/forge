@@ -15,7 +15,7 @@ afterEach(() => {
   localStorage.removeItem("kenn-forge:workspace:new_repo");
 });
 
-it("selects a repository by typing after tabbing into the closed picker", async () => {
+it("selects a repository by typing after tabbing and matches the filter height to its picker", async () => {
   const api = createMockApiFetch([
     ({ method, url }) =>
       method === "GET" && url.pathname === "/api/v1/repos"

@@ -61,6 +61,23 @@ jobs:
           persist-credentials: false
           ref: ${{ needs.validate-release.outputs.release-sha }}
 
+      # Docs text comes from the release, but screenshots come from the
+      # docs-assets branch tip. Older releases carry a sync script that reads
+      # a pinned commit instead, so build with this workflow's sync script.
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.workflow_sha }}
+          path: .docs-tooling
+          sparse-checkout: scripts/sync-docs-assets.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Use the current docs asset sync script
+        run: |
+          set -euo pipefail
+          cp .docs-tooling/scripts/sync-docs-assets.sh scripts/sync-docs-assets.sh
+          rm -rf .docs-tooling
+
       - uses: step-security/setup-bun@v2.1.3
         with:
           bun-version: "1.4.4"

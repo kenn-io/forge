@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { SPLIT_HANDLE_SIZE } from "../../utils/split-handle.js";
   import { mobileWorkspaceDisplayName } from "../mobile/mobile-workspace-list.js";
   import type { WorkspaceTab } from "../../app/tab-title.svelte.js";
   import ErrorShown from "../shared/ErrorShown.svelte";
@@ -651,7 +652,7 @@
   const MIN_SIDEBAR_WIDTH = 280;
   const MIN_TERMINAL_WIDTH = 300;
   const DEFAULT_SIDEBAR_WIDTH = 640;
-  const RIGHT_SIDEBAR_RESIZE_HANDLE_WIDTH = 4;
+  const RIGHT_SIDEBAR_RESIZE_HANDLE_WIDTH = SPLIT_HANDLE_SIZE;
 
   function loadSidebarWidth(): number {
     const v = parseInt(

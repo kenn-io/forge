@@ -679,6 +679,7 @@ export * from "./mergeRequestResponseRoborevVerdict.ts";
 export * from "./mergeRequestResponseState.ts";
 export * from "./mergeRequestState.ts";
 export * from "./mergeRequestSummary.ts";
+export * from "./mobileConnectionResponse.ts";
 export * from "./modeVisibility.ts";
 export * from "./mrImportMetadataResponse.ts";
 export * from "./neutralHost.ts";

@@ -43,6 +43,7 @@ export function makeStartupSnapshot(overrides: Partial<StartupSnapshot> = {}): S
       restart_required: false,
       active_requires_auth: false,
     },
+    mobile: { server_urls: [], require_auth: false, tailscale_serve: false },
     issues: { hide_bots: true },
     kata_projects: [],
     launch_targets: [],

@@ -1,6 +1,6 @@
 type RuntimeWindow = Window & { __BASE_PATH__?: string };
 
-function runtimeBasePath(): string {
+export function runtimeBasePath(): string {
   return typeof window === "undefined" ? "/" : ((window as RuntimeWindow).__BASE_PATH__ ?? "/");
 }
 

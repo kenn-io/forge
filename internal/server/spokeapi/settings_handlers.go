@@ -2,7 +2,10 @@ package spokeapi
 
 import (
 	"maps"
+	"net"
+	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	"go.kenn.io/forge/internal/config"
@@ -31,6 +34,7 @@ type SettingsResponse struct {
 	LaunchTargets []localruntime.LaunchTarget     `json:"launch_targets,omitempty"`
 	Fleet         FleetSettingsResponse           `json:"fleet"`
 	MCP           McpSettingsResponse             `json:"mcp"`
+	Mobile        MobileConnectionResponse        `json:"mobile"`
 	Roborev       RoborevSettingsResponse         `json:"roborev"`
 	// ProviderSettingsLoaded is false on a spoke whose response lacks the hub's
 	// settings; its hub-owned fields then hold spoke-local values.
@@ -63,6 +67,57 @@ type McpSettingsResponse struct {
 	RestartRequired    bool   `json:"restart_required"`
 	ActiveURL          string `json:"active_url,omitempty"`
 	ActiveRequiresAuth bool   `json:"active_requires_auth"`
+}
+
+// MobileConnectionResponse tells the Settings page what to offer the Android
+// app's connect QR code. It never carries the API token.
+type MobileConnectionResponse struct {
+	ServerURLs     []string `json:"server_urls" nullable:"false" doc:"Non-loopback URLs, including the base path, that a phone may use to reach this server, best guess first. Derived from the fleet base URL, allowed_hosts, and the bind address; the user can correct them."`
+	RequireAuth    bool     `json:"require_auth" doc:"Whether the running server requires an API token or another credential."`
+	TailscaleServe bool     `json:"tailscale_serve" doc:"Whether Tailscale Serve users are authorized without a token."`
+}
+
+// MobileServerURLs lists the URLs a phone may use to reach this server, best
+// guess first: the fleet base URL, then each non-loopback allowed host, then a
+// specific non-loopback bind address. An allowed host on a loopback-bound
+// server is reached through a proxy such as Tailscale Serve, so it is
+// offered as HTTPS; otherwise it is served directly over HTTP on the bind port.
+func MobileServerURLs(
+	bindHost string, port int, basePath string, allowedHosts []config.HostKey, fleetBaseURL string,
+) []string {
+	suffix := strings.TrimSuffix(basePath, "/")
+	urls := []string{}
+	add := func(origin string) {
+		if full := origin + suffix; !slices.Contains(urls, full) {
+			urls = append(urls, full)
+		}
+	}
+	loopback := func(host string) bool {
+		return config.IsLoopbackHostname(strings.Trim(host, "[]"))
+	}
+	if parsed, err := url.Parse(fleetBaseURL); err == nil &&
+		(parsed.Scheme == "https" || parsed.Scheme == "http") && parsed.Host != "" && !loopback(parsed.Hostname()) {
+		add(parsed.Scheme + "://" + parsed.Host)
+	}
+	bindPort := strconv.Itoa(port)
+	proxied := loopback(bindHost)
+	for _, key := range allowedHosts {
+		if loopback(key.Host) {
+			continue
+		}
+		if proxied {
+			add("https://" + key.String())
+			continue
+		}
+		if key.Port == "" {
+			key.Port = bindPort
+		}
+		add("http://" + key.String())
+	}
+	if ip := net.ParseIP(bindHost); !proxied && bindHost != "" && (ip == nil || !ip.IsUnspecified()) {
+		add("http://" + net.JoinHostPort(bindHost, bindPort))
+	}
+	return urls
 }
 
 type RoborevSettingsResponse struct {

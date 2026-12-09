@@ -11,6 +11,7 @@ import type { Issues } from "./issues.ts";
 import type { KataProjectRepoMapping } from "./kataProjectRepoMapping.ts";
 import type { LaunchTarget } from "./launchTarget.ts";
 import type { McpSettingsResponse } from "./mcpSettingsResponse.ts";
+import type { MobileConnectionResponse } from "./mobileConnectionResponse.ts";
 import type { ModeVisibility } from "./modeVisibility.ts";
 import type { NotificationsSettingsResponse } from "./notificationsSettingsResponse.ts";
 import type { PullRequests } from "./pullRequests.ts";
@@ -34,6 +35,7 @@ export interface SettingsResponse {
   kata_projects: KataProjectRepoMapping[];
   launch_targets?: LaunchTarget[];
   mcp: McpSettingsResponse;
+  mobile: MobileConnectionResponse;
   modes?: ModeVisibility;
   notifications: NotificationsSettingsResponse;
   /** Whether hub-owned fields (repositories, presets, activity, detail, sync, pull requests, issues, notifications) hold the effective values. False on a spoke when the hub's settings were not loaded; those fields cannot be edited until they are. */

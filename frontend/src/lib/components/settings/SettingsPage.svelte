@@ -23,6 +23,7 @@
   import QuickActionSettings from "./QuickActionSettings.svelte";
   import FleetSettings from "./FleetSettings.svelte";
   import MCPSettings from "./MCPSettings.svelte";
+  import MobileAppSettings from "./MobileAppSettings.svelte";
   import KataProjectMappingsSettings from "./KataProjectMappingsSettings.svelte";
   import PullRequestSettings from "./PullRequestSettings.svelte";
   import DetailSettings from "./DetailSettings.svelte";
@@ -454,6 +455,8 @@
               onRestarted={applyRestarted}
               bind:restarting
             />
+          {:else if meta.id === "settings-mobile"}
+            <MobileAppSettings mobile={loaded.mobile} />
           {:else if meta.id === "settings-mcp"}
             <MCPSettings
               mcp={loaded.mcp}

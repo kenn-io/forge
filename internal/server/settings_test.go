@@ -221,6 +221,31 @@ diff_cache_mb = 256
 	assert.True(resp.MCP.ActiveRequiresAuth)
 }
 
+func TestHandleGetSettingsReportsMobileConnection(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	assert := assert.New(t)
+	srv, _, _, _ := setupTestServerWithConfigContentAndOptions(t, `
+sync_interval = "5m"
+github_token_env = "KENN_FORGE_GITHUB_TOKEN"
+host = "127.0.0.1"
+port = 8091
+base_path = "/forge/"
+allowed_hosts = ["forge.example.ts.net:8443"]
+`, &serverfake.MockGH{}, ServerOptions{HostCheckAllowLoopbackAnyPort: true})
+	srv.bootCfgSnapshot.RequireAuth = true
+	srv.bootCfgSnapshot.TailscaleServe.Enabled = true
+
+	rr := testutil.DoJSON(t, srv, http.MethodGet, "/forge/api/v1/settings", nil)
+	require.Equal(http.StatusOK, rr.Code, rr.Body.String())
+
+	var resp spokeapi.SettingsResponse
+	require.NoError(json.NewDecoder(rr.Body).Decode(&resp))
+	assert.Equal([]string{"https://forge.example.ts.net:8443/forge"}, resp.Mobile.ServerURLs)
+	assert.True(resp.Mobile.RequireAuth)
+	assert.True(resp.Mobile.TailscaleServe)
+}
+
 func TestHandleGetSettingsMCPRestartRequiredAfterEndpointReload(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	for _, tt := range []struct {

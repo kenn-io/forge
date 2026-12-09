@@ -319,9 +319,9 @@
         title="Refresh Kata issue"
         disabled={store.loading() || disabled}
         onclick={() => void store.loadLinks()}
+        label="Refresh"
       >
         <RefreshCwIcon size="14" strokeWidth="2" aria-hidden="true" />
-        Refresh
       </Button>
       <Button size="sm" tone="info" disabled={disabled} onclick={() => (linkDialogOpen = true)}>
         Link Kata issue

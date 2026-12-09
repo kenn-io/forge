@@ -274,9 +274,9 @@
         surface="outline"
         ariaLabel={`View repository source for ${summary.owner} ${summary.name} on ${summary.platform_host}`}
         onclick={onviewrepo}
+        label="View repo"
       >
         <FolderTreeIcon size="14" strokeWidth="2" aria-hidden="true" />
-        View repo
       </Button>
       {#if summary.repo.capabilities.issue_mutation}
         {@const createIssueGate = operationGate(summary.operations?.create_issue)}

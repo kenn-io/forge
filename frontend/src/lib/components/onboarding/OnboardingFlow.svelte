@@ -698,9 +698,8 @@
           {hubResolved}
         >
           <div class="step-actions step-actions--in-step">
-            <Button tone="info" surface="solid" disabled={local.busy || local.loading || (!localRecovery && localCount === 0)} onclick={() => commitLocal(() => { if (localRecovery) localRecovery = false; else { onComplete(); navigate("/workspaces"); } })}>
+            <Button tone="info" surface="solid" disabled={local.busy || local.loading || (!localRecovery && localCount === 0)} onclick={() => commitLocal(() => { if (localRecovery) localRecovery = false; else { onComplete(); navigate("/workspaces"); } })} label={localRecovery ? "Continue" : localCount === 0 ? "Choose a repository" : `Continue with ${localCount} ${localCount === 1 ? "repository" : "repositories"}`}>
               {#if local.busy}<Spinner size={13} />{/if}
-              {#if localRecovery}Continue{:else if localCount === 0}Choose a repository{:else}Continue with {localCount} {localCount === 1 ? "repository" : "repositories"}{/if}
             </Button>
           </div>
         </ProviderReadinessStep>
@@ -773,9 +772,9 @@
               surface="solid"
               disabled={selectedRepositories.length === 0 || configureBusy}
               onclick={() => void configureRepositories()}
+              label={`Configure ${selectedCountLabel()}`}
             >
               {#if configureBusy}<Spinner size={13} />{/if}
-              Configure {selectedCountLabel()}
             </Button>
           </div>
         </div>
@@ -917,9 +916,9 @@
                 surface="solid"
                 disabled={workspaceBusy || !!workspaceTarget.reason}
                 onclick={() => void startWorkspace()}
+                label={selectedPull.workspace?.id ? "Open workspace" : "Create workspace"}
               >
                 {#if workspaceBusy}<Spinner size={13} />{:else}<TerminalIcon size={14} aria-hidden="true" />{/if}
-                {selectedPull.workspace?.id ? "Open workspace" : "Create workspace"}
               </Button>
               <Button onclick={openSelectedPullView}>Open PR first</Button>
             </div>

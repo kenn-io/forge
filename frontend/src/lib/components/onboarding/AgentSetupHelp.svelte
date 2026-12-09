@@ -52,10 +52,11 @@
     margin: 0 0 var(--space-4);
     padding-left: var(--space-5);
     border-left: 1px solid var(--border-muted);
-    color: color-mix(in srgb, var(--text-primary) 50%, var(--text-secondary));
+    color: color-mix(in srgb, var(--text-secondary) 50%, var(--text-muted));
     line-height: 1.5;
     overflow-wrap: anywhere;
   }
+  :global(:root.dark) blockquote { color: color-mix(in srgb, var(--text-secondary) 75%, var(--text-primary)); }
   code { font-family: var(--font-mono); font-size: var(--font-size-sm); white-space: nowrap; }
   nav { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-4); font-size: var(--font-size-sm); }
   nav span { color: var(--text-muted); }

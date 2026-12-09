@@ -105,7 +105,7 @@
         <label>Host <TextInput block bind:value={host} disabled={busy || provider === "github"} placeholder={hostHint} /></label>
       {/if}
       <label>Token <TextInput block type="password" bind:value={token} disabled={busy} /></label>
-      <Button disabled={busy || !host || !token} onclick={connect}>{#if busy}<Spinner size={13} />{/if} {submitLabel}</Button>
+      <Button disabled={busy || !host || !token} onclick={connect} label={submitLabel}>{#if busy}<Spinner size={13} />{/if}</Button>
       {#if onCancel}<Button onclick={cancel}>Cancel</Button>{/if}
     </div>
   {/if}

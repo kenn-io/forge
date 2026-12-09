@@ -546,9 +546,9 @@
                   ariaLabel={`Remove ${actionName(draft)}`}
                   disabled={saving}
                   onclick={() => removeAction(draft.id)}
+                  label="Remove"
                 >
                   <TrashIcon size="12" strokeWidth="2" aria-hidden="true" />
-                  Remove
                 </Button>
               </div>
             </div>
@@ -559,9 +559,8 @@
   {/if}
 
   <div class="settings-actions">
-    <Button size="sm" disabled={saving} onclick={addAction}>
+    <Button size="sm" disabled={saving} onclick={addAction} label="Add quick action">
       <PlusIcon size="13" strokeWidth="2" aria-hidden="true" />
-      Add quick action
     </Button>
     <Button
       class="save-button"

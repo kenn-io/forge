@@ -112,9 +112,9 @@
         title={pendingCommentEdits ? "Save or cancel draft comment edits before publishing" : undefined}
         onclick={publish}
         disabled={draftActionDisabled || supportedActions.length === 0}
+        label={submitting ? "Publishing..." : "Publish review"}
       >
         <SendIcon size={14} />
-        {submitting ? "Publishing..." : "Publish review"}
       </Button>
     </div>
   </section>

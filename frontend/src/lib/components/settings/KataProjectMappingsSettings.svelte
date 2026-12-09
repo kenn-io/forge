@@ -491,9 +491,9 @@
         type="button"
         onclick={addMapping}
         disabled={saving || repoOptions.length === 0}
+        label="Add mapping"
       >
         <PlusIcon size="14" strokeWidth="2.2" aria-hidden="true" />
-        Add mapping
       </Button>
     </div>
 
@@ -576,9 +576,9 @@
       type="button"
       onclick={resetDraft}
       disabled={!isDirty || saving}
+      label="Reset"
     >
       <RotateCcwIcon size="14" strokeWidth="2.2" aria-hidden="true" />
-      Reset
     </Button>
     <Button
       tone="info"

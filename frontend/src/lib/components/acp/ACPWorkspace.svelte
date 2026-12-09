@@ -607,8 +607,8 @@
     <div class="messages" role="log" aria-label="Conversation" aria-live="off" aria-busy={chatState?.busy ?? false}>
       {#if firstLoaded > 0}
         <div class="earlier">
-          <Button size="sm" surface="soft" disabled={historyLoading || !connected} onclick={loadEarlier}>
-            {#if historyLoading}<Spinner size={12} label="" />Loading earlier messages…{:else}Load earlier messages{/if}
+          <Button size="sm" surface="soft" disabled={historyLoading || !connected} onclick={loadEarlier} label={historyLoading ? "Loading earlier messages…" : "Load earlier messages"}>
+            {#if historyLoading}<Spinner size={12} label="" />{/if}
           </Button>
         </div>
       {/if}

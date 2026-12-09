@@ -235,9 +235,9 @@
             size="sm"
             onclick={cancelReply}
             disabled={submitting}
+            label="Cancel"
           >
             <XIcon size={14} />
-            Cancel
           </Button>
           <Button
             class="review-thread-btn review-thread-btn--primary"
@@ -246,9 +246,9 @@
             size="sm"
             onclick={() => void submitReply()}
             disabled={submitting || replyBody.trim() === ""}
+            label={submitting ? "Replying..." : "Reply"}
           >
             <SendIcon size={14} />
-            {submitting ? "Replying..." : "Reply"}
           </Button>
         </div>
       </div>
@@ -260,9 +260,9 @@
           surface="soft"
           tone="neutral"
           onclick={startReply}
+          label="Reply"
         >
           <MessageSquareReplyIcon size={14} />
-          Reply
         </Button>
       </div>
     {/if}

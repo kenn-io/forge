@@ -278,9 +278,9 @@
     onclick={() => {
       if (primaryType === "button") onCreate?.(undefined);
     }}
+    label={busy ? busyLabel : label}
   >
     <PackagePlusIcon size="14" strokeWidth="2.2" aria-hidden="true" />
-    <span class="create-primary-label">{busy ? busyLabel : label}</span>
   </Button>
   {/if}
   {#if showQuickActions}
@@ -409,12 +409,6 @@
   /* A caller's control with no menu segment beside it keeps all its corners. */
   .workspace-create-split :global(.create-primary:last-child) {
     border-radius: var(--kit-control-radius, var(--radius-sm));
-  }
-
-  .create-primary-label {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   /* Sized by its button: phone hit-target rules widen the button beyond the

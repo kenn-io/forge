@@ -37,8 +37,8 @@
 
 <Card class="agent-setup" title="Set up with your coding agent">
   <blockquote>{#each parts as part, index (index)}{#if "code" in part}<code>{part.code}</code>{:else}{part.text}{/if}{/each}</blockquote>
-  <Button onclick={() => void copyPrompt()}>
-    {#if copyResult === "Copied"}<CheckIcon size={14} aria-hidden="true" />{:else}<CopyIcon size={14} aria-hidden="true" />{/if}{copyResult || "Copy prompt"}
+  <Button onclick={() => void copyPrompt()} label={copyResult || "Copy prompt"}>
+    {#if copyResult === "Copied"}<CheckIcon size={14} aria-hidden="true" />{:else}<CopyIcon size={14} aria-hidden="true" />{/if}
   </Button>
   <span class="kit-sr-only" role="status">{copyResult}</span>
 </Card>

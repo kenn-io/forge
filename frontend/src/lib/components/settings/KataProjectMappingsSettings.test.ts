@@ -384,7 +384,8 @@ describe("KataProjectMappingsSettings", () => {
       },
     });
 
-    expect(screen.getByText("acme/old · unavailable")).toBeTruthy();
+    // The select also holds hidden sizing copies of its labels; check the visible one.
+    expect(document.querySelector(".kit-typeahead__value-label")?.textContent).toBe("acme/old · unavailable");
     expect(screen.getByRole("button", { name: "Remove Kata project mapping project-old" })).toBeTruthy();
   });
 });

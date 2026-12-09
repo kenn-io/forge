@@ -701,7 +701,7 @@ describe("WorklistView", () => {
     renderView("/worklists/5", server);
     await waitFor(() => expect(rowTitles()).toHaveLength(3));
     const trigger = screen.getByRole("button", { name: "Worklist: Review queue" });
-    expect(trigger.textContent?.trim()).toBe("Review queue");
+    expect(trigger.querySelector(".kit-typeahead__value-label")?.textContent).toBe("Review queue");
 
     await fireEvent.click(trigger);
 

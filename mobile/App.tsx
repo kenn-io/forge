@@ -78,10 +78,9 @@ function ForgeApp() {
   const [error, setError] = useState("");
   const [pageError, setPageError] = useState("");
   const [canGoBack, setCanGoBack] = useState(false);
-  // The form holds a server from a connect link, which the user has not
-  // confirmed. Startup reads the ref, which a link may set while it waits.
-  const [linked, setLinked] = useState(false);
-  const linkOffer = useRef(false);
+  // Counts connect links. Startup, Connect, and Forget compare it across their
+  // awaits so they never replace a form a newer link filled in.
+  const connectLinks = useRef(0);
   const webview = useRef<WebView>(null);
   // A kenn:// page that arrived while no Forge page was showing. Connect and
   // Retry open it until the connection closes, so a failed load keeps it.
@@ -97,12 +96,14 @@ function ForgeApp() {
         Linking.getInitialURL(),
       ]);
       if (!mounted) return;
-      if (link.status === "fulfilled" && link.value && !pendingPage.current) openKennLink(link.value);
+      if (link.status === "fulfilled" && link.value && !pendingPage.current && !connectLinks.current) {
+        openKennLink(link.value);
+      }
       try {
         if (saved.status === "rejected") throw saved.reason;
         const restored = saved.value ? readConnection(saved.value) : null;
         // A connect link waits for the user; it keeps its server and token.
-        if (restored && linkOffer.current) setDraft((current) => ({ ...current, desktop: restored.desktop }));
+        if (restored && connectLinks.current) setDraft((current) => ({ ...current, desktop: restored.desktop }));
         else if (restored) openConnection(restored);
       } catch {
         setError("Could not read the saved connection. Enter your server again.");
@@ -131,11 +132,6 @@ function ForgeApp() {
     return () => subscription.remove();
   }, [connection, canGoBack, pageError]);
 
-  function offerLink(offered: boolean) {
-    linkOffer.current = offered;
-    setLinked(offered);
-  }
-
   function disconnect() {
     pendingPage.current = null;
     setConnection(null);
@@ -149,8 +145,9 @@ function ForgeApp() {
     setSaving(true);
     try {
       const next = { ...draft, server: serverURL(draft.server), token: draft.token.trim() };
+      const links = connectLinks.current;
       await SecureStore.setItemAsync(storageKey, JSON.stringify(next));
-      openConnection(next);
+      if (connectLinks.current === links) openConnection(next);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not save the connection. Try again.");
     } finally {
@@ -159,7 +156,6 @@ function ForgeApp() {
   }
 
   function openConnection(next: Connection) {
-    offerLink(false);
     setDraft(next);
     setPageError("");
     setCanGoBack(false);
@@ -169,10 +165,11 @@ function ForgeApp() {
 
   async function forget() {
     try {
+      const links = connectLinks.current;
       await SecureStore.deleteItemAsync(storageKey);
+      if (connectLinks.current !== links) return;
       setDraft(emptyConnection);
       setError("");
-      offerLink(false);
     } catch {
       setError("Could not remove the saved connection. Try again.");
     }
@@ -196,10 +193,10 @@ function ForgeApp() {
       }
       // Never connect from a link. The token always comes from the link, so a
       // saved token is never sent to the linked server.
+      connectLinks.current += 1;
       disconnect();
       setDraft((current) => ({ ...current, server: offer.server, token: offer.token }));
       setError("");
-      offerLink(true);
       return;
     }
     const result = kennLinkPage(link);
@@ -332,11 +329,6 @@ function ForgeApp() {
                 Connect to Forge
               </Text>
               <Text style={[styles.body, { color: colors.muted }]}>Your workspaces and agents, on your server.</Text>
-              {linked && (
-                <Text accessibilityRole="alert" style={[styles.body, { color: colors.text }]}>
-                  A link filled in this server. Connect only if you trust it.
-                </Text>
-              )}
               <View style={styles.field}>
                 <Text style={[styles.label, { color: colors.text }]}>Server URL</Text>
                 <TextInput

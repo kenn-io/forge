@@ -347,12 +347,10 @@ describe("native connection flow", () => {
         expect(field("Server URL")).toBe("https://other.example.test");
         expect(field("Auth token (optional)")).toBe("link-token");
         expect(app.root.findByProps({ accessibilityLabel: "Use desktop layout" }).props.value).toBe(true);
-        expect(app.root.findByProps({ accessibilityRole: "alert" }).props.children).toContain("Connect only if you trust it");
         expect(SecureStore.setItemAsync).not.toHaveBeenCalled();
 
         await press("Connect");
         expect((webProps().source as { baseUrl: string }).baseUrl).toBe("https://other.example.test/workspaces?desktop=1");
-        expect(app.root.findAllByProps({ accessibilityRole: "alert" })).toHaveLength(0);
       });
 
       it("never carries a saved token to a server from a link", async () => {
@@ -381,7 +379,43 @@ describe("native connection flow", () => {
         expect(field("Server URL")).toBe("https://other.example.test");
         expect(field("Auth token (optional)")).toBe("link-token");
         expect(app.root.findByProps({ accessibilityLabel: "Use desktop layout" }).props.value).toBe(true);
-        expect(app.root.findByProps({ accessibilityRole: "alert" }).props.children).toContain("Connect only if you trust it");
+      });
+
+      it.each([
+        ["a connect link", connect],
+        ["a page link", "kenn://kenn-forge/pulls"],
+      ])("keeps a newer connect link over %s that started the app", async (_, launch) => {
+        native.initialLink = launch;
+        let restore!: (saved: string) => void;
+        vi.mocked(SecureStore.getItemAsync).mockReturnValue(new Promise((resolve) => (restore = resolve)));
+        await mount();
+        await act(async () => native.openLink("kenn://kenn-forge/connect?server=https%3A%2F%2Fnewer.example.test"));
+        await act(async () =>
+          restore(JSON.stringify({ server: "https://forge.example.test/forge", token: "saved-token", desktop: false })),
+        );
+        expect(field("Server URL")).toBe("https://newer.example.test");
+        expect(field("Auth token (optional)")).toBe("");
+
+        await press("Connect");
+        expect((webProps().source as { baseUrl: string }).baseUrl).toBe("https://newer.example.test/m/workspaces");
+      });
+
+      it.each(["Connect", "Forget connection"])("keeps a connect link that arrives while %s is saving", async (action) => {
+        vi.mocked(SecureStore.getItemAsync).mockResolvedValue("invalid JSON");
+        await mount();
+        await act(async () =>
+          app.root.findByProps({ accessibilityLabel: "Server URL" }).props.onChangeText("https://forge.example.test"),
+        );
+        let finish!: () => void;
+        const pending = new Promise<void>((resolve) => (finish = resolve));
+        vi.mocked(action === "Connect" ? SecureStore.setItemAsync : SecureStore.deleteItemAsync).mockReturnValue(pending);
+        await press(action);
+        await act(async () => native.openLink(connect));
+        await act(async () => finish());
+
+        expect(app.root.findAllByType(WebView)).toHaveLength(0);
+        expect(field("Server URL")).toBe("https://other.example.test");
+        expect(field("Auth token (optional)")).toBe("link-token");
       });
 
       it("refuses a malformed connect link and stays on the page", async () => {

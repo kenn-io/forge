@@ -105,9 +105,9 @@
       size="sm"
       onclick={onclose}
       disabled={submitting}
-      label="Cancel"
     >
       <XIcon size={14} />
+      Cancel
     </Button>
     <Button
       class="composer-btn composer-btn--primary"
@@ -116,9 +116,9 @@
       size="sm"
       onclick={submit}
       disabled={submitting || body.trim() === ""}
-      label={submitting ? "Saving..." : "Add comment"}
     >
       <SendIcon size={14} />
+      {submitting ? "Saving..." : "Add comment"}
     </Button>
   </div>
 </div>

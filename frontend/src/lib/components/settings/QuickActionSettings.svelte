@@ -546,9 +546,9 @@
                   ariaLabel={`Remove ${actionName(draft)}`}
                   disabled={saving}
                   onclick={() => removeAction(draft.id)}
-                  label="Remove"
                 >
                   <TrashIcon size="12" strokeWidth="2" aria-hidden="true" />
+                  Remove
                 </Button>
               </div>
             </div>

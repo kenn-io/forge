@@ -187,8 +187,9 @@
       <h3>Workspace machines</h3>
       <p>Select where new workspaces run. Existing workspaces stay on the machine that created them.</p>
     </div>
-    <Button size="sm" disabled={busy} onclick={() => discover()} ariaLabel="Refresh devboxes" label={discovering ? "Searching…" : "Refresh"}>
+    <Button size="sm" disabled={busy} onclick={() => discover()} ariaLabel="Refresh devboxes">
       <RefreshCwIcon size={14} aria-hidden="true" />
+      {discovering ? "Searching…" : "Refresh"}
     </Button>
   </div>
   {#if preferredMissing && !busy}

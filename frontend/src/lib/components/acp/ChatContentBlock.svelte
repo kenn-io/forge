@@ -119,7 +119,7 @@
         <span class="title">{label || "Embedded resource"}</span>
         {#if meta}<span class="meta">{meta}</span>{/if}
       </div>
-      <Button size="sm" onclick={download} label="Download"><Download size={14} aria-hidden="true" /></Button>
+      <Button size="sm" onclick={download}><Download size={14} aria-hidden="true" />Download</Button>
     </div>
   {/if}
 {:else}

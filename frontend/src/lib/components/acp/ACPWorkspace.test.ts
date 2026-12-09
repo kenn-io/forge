@@ -2008,9 +2008,10 @@ describe("ACPWorkspace rich content", () => {
     expect(within(details).getByText("Raw output").closest("details")?.hasAttribute("open")).toBe(false);
   });
 
-  it("shortens Windows tool paths to their last segments and keeps the full path on hover", async () => {
+  it("shortens Windows paths, and POSIX paths with a backslash in the filename, keeping the full path on hover", async () => {
     const edited = "C:\\Users\\dev\\shop\\src\\cart\\total.ts";
     const read = "C:\\Users\\dev\\shop\\src\\cart\\tax.ts";
+    const posix = "/home/dev/shop/src/cart/odd\\name.ts";
     await openChat({
       messages: [
         {
@@ -2019,7 +2020,8 @@ describe("ACPWorkspace rich content", () => {
           toolCallId: "t1",
           status: "completed",
           kind: "edit",
-          locations: [{ path: read, line: 4 }],
+          // The location path differs from the diff path because locations drop a path a diff already names.
+          locations: [{ path: read, line: 4 }, { path: posix, line: 2 }],
           toolContent: [{ type: "diff", path: edited, oldText: "a", newText: "b" }],
         },
       ],
@@ -2033,34 +2035,13 @@ describe("ACPWorkspace rich content", () => {
       "…\\src\\cart\\tax.ts:4",
     );
     expect(location.getAttribute("title")).toBe(read);
+    const posixLocation = within(within(details).getByRole("list", { name: "Locations" })).getByText(
+      "…/src/cart/odd\\name.ts:2",
+    );
+    expect(posixLocation.getAttribute("title")).toBe(posix);
     const caption = details.querySelector("figcaption code");
     expect(caption?.textContent).toBe("…\\src\\cart\\total.ts");
     expect(caption?.getAttribute("title")).toBe(edited);
-  });
-
-  it("keeps a backslash in a POSIX filename instead of treating the path as Windows", async () => {
-    const path = "/home/dev/shop/src/cart/odd\\name.ts";
-    await openChat({
-      messages: [
-        {
-          role: "tool",
-          text: "Read odd",
-          toolCallId: "t1",
-          status: "completed",
-          kind: "read",
-          locations: [{ path, line: 2 }],
-        },
-      ],
-    });
-    await fireEvent.click(screen.getByRole("button", { name: /^1 tool/ }));
-    const row = screen.getByRole("button", { name: /Read odd/ });
-    await fireEvent.click(row);
-    const details = document.getElementById(row.getAttribute("aria-controls")!)!;
-
-    const location = within(within(details).getByRole("list", { name: "Locations" })).getByText(
-      "…/src/cart/odd\\name.ts:2",
-    );
-    expect(location.getAttribute("title")).toBe(path);
   });
 
   it("summarizes the plan and hides it when empty", async () => {

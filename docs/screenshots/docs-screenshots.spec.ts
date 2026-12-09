@@ -7,7 +7,6 @@ import { promisify } from "node:util";
 import { deflateRawSync } from "node:zlib";
 
 import {
-  ensureE2EServerBinary,
   startIsolatedE2EServerWithOptions,
   startIsolatedWorkspaceE2EServer,
 } from "../../frontend/tests/e2e-full/support/e2eServer";
@@ -1359,7 +1358,6 @@ test.describe("docs first-run screenshots", () => {
     if (!outputDir) {
       throw new Error("KENN_FORGE_DOCS_SCREENSHOT_DIR must point to the staged docs asset directory");
     }
-    await ensureE2EServerBinary();
     captureHome = await mkdtemp(path.join(os.tmpdir(), "kenn-forge-first-run-home-"));
     const previousHome = process.env.HOME;
     const previousUserProfile = process.env.USERPROFILE;

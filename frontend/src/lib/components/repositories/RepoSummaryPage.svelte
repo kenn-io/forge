@@ -730,7 +730,7 @@
     {:else if hasLocalProjects}
       <RepoPageState
         title="No code-host repositories tracked"
-        message="Repos summarizes repositories tracked on a code host such as GitHub or GitLab. Start a workspace from a local repository with New workspace in Workspaces."
+        message="Repos summarizes repositories tracked on a code host such as GitHub. Start a workspace from a local repository with New workspace in Workspaces."
         actionLabel="Open Workspaces"
         onaction={() => navigate("/workspaces")}
       />

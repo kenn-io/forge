@@ -73663,6 +73663,17 @@ type MergeRequestSummary struct {
 	URL     *string `json:"url,omitempty"`
 }
 
+type MobileConnectionResponse struct {
+	// RequireAuth Whether the running server requires an API token or another credential.
+	RequireAuth bool `json:"require_auth"`
+
+	// ServerUrls Non-loopback URLs, including the base path, that a phone may use to reach this server, best guess first. Derived from the fleet base URL, allowed_hosts, and the bind address; the user can correct them.
+	ServerUrls []string `json:"server_urls"`
+
+	// TailscaleServe Whether Tailscale Serve users are authorized without a token.
+	TailscaleServe bool `json:"tailscale_serve"`
+}
+
 type ModeVisibility struct {
 	Actions    bool `json:"actions"`
 	Activity   bool `json:"activity"`
@@ -75115,6 +75126,7 @@ type SettingsResponse struct {
 	KataProjects  []KataProjectRepoMapping      `json:"kata_projects"`
 	LaunchTargets []LaunchTarget                `json:"launch_targets,omitempty"`
 	Mcp           McpSettingsResponse           `json:"mcp"`
+	Mobile        MobileConnectionResponse      `json:"mobile"`
 	Modes         *ModeVisibility               `json:"modes,omitempty"`
 	Notifications NotificationsSettingsResponse `json:"notifications"`
 

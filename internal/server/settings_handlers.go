@@ -136,6 +136,15 @@ func (s *Server) buildLocalSettingsResponse(
 			ActiveURL:          s.options.MCPURL,
 			ActiveRequiresAuth: s.bootCfgSnapshot.RequireAuth,
 		},
+		// The running server's listener, host allowlist, and auth are startup-bound.
+		Mobile: spokeapi.MobileConnectionResponse{
+			ServerURLs: spokeapi.MobileServerURLs(
+				s.bootCfgSnapshot.Host, s.bootCfgSnapshot.Port, s.bootCfgSnapshot.BasePath,
+				s.bootCfgSnapshot.AllowedHosts, s.bootCfgSnapshot.FleetBaseURL,
+			),
+			RequireAuth:    s.bootCfgSnapshot.RequireAuth,
+			TailscaleServe: s.bootCfgSnapshot.TailscaleServe.Enabled,
+		},
 		Roborev: spokeapi.RoborevSettingsResponse{
 			InitManagedClones: roborev.InitManagedClones,
 		},

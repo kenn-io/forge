@@ -23,6 +23,7 @@
   import QuickActionSettings from "./QuickActionSettings.svelte";
   import FleetSettings from "./FleetSettings.svelte";
   import MCPSettings from "./MCPSettings.svelte";
+  import MobileAppSettings from "./MobileAppSettings.svelte";
   import KataProjectMappingsSettings from "./KataProjectMappingsSettings.svelte";
   import PullRequestSettings from "./PullRequestSettings.svelte";
   import DetailSettings from "./DetailSettings.svelte";
@@ -228,6 +229,7 @@
     settings = {
       ...settings,
       mcp: snapshot.mcp,
+      mobile: snapshot.mobile,
       fleet: snapshot.fleet,
       ...(providerOwner === "local" ? { sync: snapshot.sync, notifications: snapshot.notifications } : {}),
     };
@@ -454,6 +456,8 @@
               onRestarted={applyRestarted}
               bind:restarting
             />
+          {:else if meta.id === "settings-mobile"}
+            <MobileAppSettings mobile={loaded.mobile} />
           {:else if meta.id === "settings-mcp"}
             <MCPSettings
               mcp={loaded.mcp}

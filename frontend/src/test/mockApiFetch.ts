@@ -428,6 +428,7 @@ export const mockSettings: SettingsResponse = {
     restart_required: false,
     active_requires_auth: false,
   },
+  mobile: { server_urls: [], require_auth: false, tailscale_serve: false },
   roborev: {
     init_managed_clones: false,
   },

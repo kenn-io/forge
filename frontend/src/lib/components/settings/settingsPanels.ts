@@ -27,6 +27,14 @@ export const SETTINGS_PANELS: SettingsPanelMeta[] = [
     keywords: "visible modes navigation tabs prs issues docs kata actions github workflows release dispatch",
   },
   {
+    id: "settings-mobile",
+    label: "Mobile app",
+    title: "Mobile app",
+    group: "General",
+    description: "Connect the Android app by scanning a QR code",
+    keywords: "android phone mobile app qr code scan connect server url address auth token tailscale",
+  },
+  {
     id: "settings-accounts",
     label: "Accounts",
     title: "Accounts",

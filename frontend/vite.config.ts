@@ -382,6 +382,7 @@ const config = {
       "prosemirror-state",
       "shiki",
       "svelte-tiptap",
+      "uqr",
       // kit-ui-owned transitive deps, reached through its excluded barrel
       // (the markdown pipeline peers plus its own icon set — the icon paths
       // below are shared with the frontend list where they overlap).

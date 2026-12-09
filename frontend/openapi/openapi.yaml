@@ -6760,6 +6760,25 @@ components:
       required:
         - number
       type: object
+    MobileConnectionResponse:
+      additionalProperties: false
+      properties:
+        require_auth:
+          description: Whether the running server requires an API token or another credential.
+          type: boolean
+        server_urls:
+          description: Non-loopback URLs, including the base path, that a phone may use to reach this server, best guess first. Derived from the fleet base URL, allowed_hosts, and the bind address; the user can correct them.
+          items:
+            type: string
+          type: array
+        tailscale_serve:
+          description: Whether Tailscale Serve users are authorized without a token.
+          type: boolean
+      required:
+        - server_urls
+        - require_auth
+        - tailscale_serve
+      type: object
     ModeVisibility:
       additionalProperties: false
       properties:
@@ -10620,6 +10639,8 @@ components:
           type: array
         mcp:
           $ref: "#/components/schemas/McpSettingsResponse"
+        mobile:
+          $ref: "#/components/schemas/MobileConnectionResponse"
         modes:
           $ref: "#/components/schemas/ModeVisibility"
         notifications:
@@ -10667,6 +10688,7 @@ components:
         - kata_projects
         - fleet
         - mcp
+        - mobile
         - roborev
         - provider_settings_loaded
       type: object

@@ -77,3 +77,45 @@ it("selects a repository by typing after tabbing into the closed picker", async 
   await userEvent.keyboard("{Tab}");
   await expect.element(page.getByRole("textbox", { name: "Branch name" })).toHaveFocus();
 });
+
+it("covers the repository picker with its filter input when open", async () => {
+  const api = createMockApiFetch([
+    ({ method, url }) =>
+      method === "GET" && url.pathname === "/api/v1/repos"
+        ? jsonResponse([
+            {
+              ID: 1,
+              Owner: "acme",
+              Name: "widget",
+              Platform: "github",
+              PlatformHost: "github.com",
+              PlatformRepoID: 1001,
+            },
+          ])
+        : undefined,
+  ]);
+  globalThis.fetch = api.fetch;
+
+  await render(NewWorkspaceDialogRuntimeHarness, {
+    props: { open: true, onClose: vi.fn(), onCreated: vi.fn() },
+    context: new Map([
+      [
+        STORES_KEY,
+        { settings: { getLaunchTargets: () => [], getWorkspaceSettings: () => ({ default_execution_target: "" }) } },
+      ],
+    ]),
+  });
+
+  const picker = page.getByRole("button", { name: "Filter repositories: acme/widget" });
+  await expect.element(picker).toBeVisible();
+  const trigger = picker.element();
+  await userEvent.click(picker);
+
+  const search = page.getByRole("combobox", { name: "Filter repositories" });
+  await expect.element(search).toHaveFocus();
+  const searchBox = search.element().getBoundingClientRect();
+  // The dialog recenters as the list opens, so measure the trigger again.
+  const pickerBox = trigger.getBoundingClientRect();
+  expect(searchBox.top).toBeCloseTo(pickerBox.top, 0);
+  expect(searchBox.height).toBeCloseTo(pickerBox.height, 0);
+});

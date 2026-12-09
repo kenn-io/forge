@@ -75,13 +75,16 @@
 }
 
 /* Every theme, e-reader included, uses the bundled monospace face. kit's
-   brand.css default names JetBrains Mono, which Forge does not ship. */
-:root[data-kit-theme] {
+   brand.css default names JetBrains Mono, which Forge does not ship. kit's
+   CopyCommand names generic monospace, so its root takes the face too, even
+   when a host theme subscription leaves data-kit-theme unset. The root's
+   attribute outranks kit's scoped rule. */
+:root[data-kit-theme],
+:root .kit-copy-command {
   --font-mono: "MesloLGS NF", "SF Mono", Menlo, Consolas, monospace;
 }
 
-/* kit's CopyCommand names generic monospace; keep Forge's bundled face. */
-:root[data-kit-theme] .kit-copy-command {
+:root:is([data-kit-theme], [data-host-theme]) .kit-copy-command {
   font-family: var(--font-mono);
 }
 

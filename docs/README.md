@@ -70,9 +70,9 @@ Set `OUTPUT_DIR=/tmp/kenn-forge-docs-assets` to write elsewhere.
 
 To publish screenshots, capture the set on the managed capture worker, review
 it there, and accept it. Accepting publishes exactly the reviewed set to the
-orphan `docs-assets` branch, so acceptance is the review gate. Then deploy
-the site with the preview or production command below; the next deployment
-uses the accepted screenshots without a pull request on `main`.
+orphan `docs-assets` branch, so acceptance is the review gate. Then run the
+`Deploy documentation` workflow from `main`; it redeploys the latest release
+with the accepted screenshots, without a pull request on `main`.
 
 Docs builds force-fetch `origin/docs-assets` and use its tip, so a stale local
 ref is never used. Builds without a Git checkout, such as Vercel's remote
@@ -103,10 +103,12 @@ make docs-deploy
 These targets send the current repository source to Vercel and use the same
 install and build commands as release deployments. Run production deployments
 from a tagged checkout so the site continues to describe the latest release.
-Release and manual deployments take docs text from the checkout and
-screenshots from the `docs-assets` tip. The release workflow builds with its
-own asset sync script, so rerunning it from `main` also takes an older
-release's screenshots from the tip.
+These targets take docs text from the checkout and screenshots from the
+`docs-assets` tip only when the checkout's `scripts/sync-docs-assets.sh` reads
+the tip. Release tags older than that script still read a pinned commit. The
+`Deploy documentation` workflow builds every release with the sync script
+from its own commit, so run it from `main` to deploy the latest release's text
+with the current screenshots.
 
 If an automatic build or promotion fails after the GitHub release is
 published, rerun the `Deploy documentation` workflow. The manual production

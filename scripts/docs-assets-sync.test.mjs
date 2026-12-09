@@ -149,6 +149,21 @@ test("asset sync downloads the branch archive when the build has no Git checkout
   assert.equal((await syncedAsset(destination, ".docs-assets.ref")).trim(), tip);
 });
 
+test("asset sync leaves the current generation intact when the branch archive is incomplete", async (t) => {
+  const repository = await createDocsAssetsRepository(t);
+  await commitGeneration(repository, { [assets[0]]: svg(assets[0]) });
+  const archive = path.join(repository.scratch, "docs-assets.tar.gz");
+  repository.git("archive", "--format=tar.gz", "--prefix=forge-docs-assets/", "-o", archive, "docs-assets");
+  const upload = path.join(repository.scratch, "upload");
+  await mkdir(upload);
+  const destination = await writeCurrentGeneration(upload);
+
+  const result = sync({ ...repository, root: upload }, { DOCS_ASSETS_ARCHIVE_URL: `file://${archive}` });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /archive is incomplete; missing second-workflow\.svg/);
+  assert.equal(await syncedAsset(destination, "current.svg"), "current generation\n");
+});
+
 test("asset sync rejects an unsafe SVG at the branch tip without replacing the current generation", async (t) => {
   const repository = await createDocsAssetsRepository(t);
 

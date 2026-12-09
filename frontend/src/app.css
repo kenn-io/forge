@@ -101,6 +101,12 @@
 @layer kit.app {
   /* App-specific tokens */
   :root {
+    /* Quiet's sentence-case labels are Forge's base. A host theme pushed as
+       tokens (kit.host) keeps them unless it sets these itself; named
+       themes set their own. */
+    --label-transform: none;
+    --letter-spacing-label: normal;
+
     --chrome-border-width: 1px;
     --chrome-active-accent-width: 2px;
     --z-flash: 1050;

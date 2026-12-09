@@ -34,9 +34,16 @@ function withWebAssets(config: ExpoConfig): ExpoConfig {
 // from a work-profile copy of the app to the personal copy when Android allows
 // it, and otherwise opens them in MainActivity.
 const linkActivity = "KennLinkActivity";
+// The release build's lint check then fails on a call that needs a newer
+// Android than minSdk without a version check, instead of a crash on older phones.
+const newApiLint = 'android.lint.fatal.add("NewApi")';
 
 function withKennLinks(config: ExpoConfig): ExpoConfig {
-  const withActivity = withAndroidManifest(config, (manifest) => {
+  const withLint = withAppBuildGradle(config, (gradle) => {
+    if (!gradle.modResults.contents.includes(newApiLint)) gradle.modResults.contents += `\n${newApiLint}\n`;
+    return gradle;
+  });
+  const withActivity = withAndroidManifest(withLint, (manifest) => {
     AndroidConfig.Permissions.ensurePermission(manifest.modResults, "android.permission.INTERACT_ACROSS_PROFILES");
     const application = AndroidConfig.Manifest.getMainApplicationOrThrow(manifest.modResults);
     const activities = (application.activity ?? []).filter((activity) => activity.$["android:name"] !== `.${linkActivity}`);

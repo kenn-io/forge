@@ -30,7 +30,15 @@ class KennLinkActivity : Activity() {
     if (!getSystemService(UserManager::class.java).isManagedProfile) return false
     val apps = getSystemService(CrossProfileApps::class.java)
     if (!apps.canInteractAcrossProfiles()) return false
-    val personal = apps.targetUserProfiles.firstOrNull { !apps.isManagedProfile(it) } ?: return false
+    // The personal profile is the profile group's parent. Android 15 can name
+    // it; before that, forward only when it is the one other profile with Forge.
+    val targets = apps.targetUserProfiles
+    val personal =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+        targets.firstOrNull { !apps.isProfile(it) }
+      } else {
+        targets.singleOrNull()
+      } ?: return false
     apps.startActivity(link, personal, this)
     return true
   }

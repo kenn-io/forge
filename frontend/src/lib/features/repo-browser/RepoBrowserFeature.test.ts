@@ -14,6 +14,7 @@ vi.mock("../../components/diff/PierreFileTree.svelte", async () => ({
 }));
 
 import RepoBrowserFeature from "./RepoBrowserFeatureTestHarness.svelte";
+import { SPLIT_HANDLE_SIZE } from "../../utils/split-handle.js";
 
 const repo = {
   provider: "github",
@@ -716,7 +717,7 @@ describe("RepoBrowserFeature", () => {
     expect(sidebar!.getAttribute("style")).toContain("width: 440px");
 
     await fireEvent.pointerMove(filesHandle, { clientX: 700, pointerId: 1 });
-    expect(sidebar!.getAttribute("style")).toContain("width: 512px");
+    expect(sidebar!.getAttribute("style")).toContain(`width: ${520 - 2 * SPLIT_HANDLE_SIZE}px`);
 
     await fireEvent.pointerMove(filesHandle, { clientX: -100, pointerId: 1 });
     expect(sidebar!.getAttribute("style")).toContain("width: 260px");
@@ -734,7 +735,7 @@ describe("RepoBrowserFeature", () => {
     expect(history.getAttribute("style")).toContain("width: 420px");
 
     await fireEvent.pointerMove(historyHandle, { clientX: 350, pointerId: 2 });
-    expect(history.getAttribute("style")).toContain("width: 548px");
+    expect(history.getAttribute("style")).toContain(`width: ${556 - 2 * SPLIT_HANDLE_SIZE}px`);
 
     await fireEvent.pointerMove(historyHandle, { clientX: 1200, pointerId: 2 });
     expect(history.getAttribute("style")).toContain("width: 260px");

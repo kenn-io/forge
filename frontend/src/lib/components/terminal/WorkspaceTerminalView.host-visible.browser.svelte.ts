@@ -17,6 +17,7 @@ import { STORES_KEY } from "../../context.js";
 import { createMockApiFetch, jsonResponse, type MockRouteOverride } from "../../../test/mockApiFetch.js";
 import WorkspaceTerminalView from "./WorkspaceTerminalViewTestHarness.svelte";
 import { defaultTerminalLayout } from "./terminal-layout.js";
+import { SPLIT_HANDLE_SIZE } from "../../utils/split-handle.js";
 
 const WAIT = 10_000;
 const eventsStore = {
@@ -770,7 +771,7 @@ describe("WorkspaceTerminalView hostVisible", () => {
 
       target.style.width = "404px";
       resizeWindow();
-      await vi.waitFor(() => expect(sidebar!.style.width).toBe("100px"), WAIT);
+      await vi.waitFor(() => expect(sidebar!.style.width).toBe(`${104 - SPLIT_HANDLE_SIZE}px`), WAIT);
       expect(localStorage.getItem("kenn-forge-workspace-sidebar-width")).toBe("400");
 
       target.style.width = "804px";

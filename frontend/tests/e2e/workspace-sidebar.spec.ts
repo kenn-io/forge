@@ -4499,7 +4499,7 @@ test.describe("sidebar toggle behavior", () => {
       };
     });
     expect(workflowPanelMetrics).toEqual({
-      handleWidth: 4,
+      handleWidth: 1,
       launcherToStageRight: 0,
       launcherToSplitter: 0,
       stageOverflowY: "hidden",

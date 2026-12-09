@@ -215,7 +215,17 @@ func startDeclaredHub(
 		HostCheckAllowLoopbackAnyPort: true,
 	})
 	handler.server.Store(hub.server)
+	require.NoError(t, hub.server.WaitConfigWatcherReady(t.Context()))
 	return hub
+}
+
+func (h *declaredHub) configMatches(ctx context.Context, match func(*config.Config) bool) bool {
+	var matched bool
+	err := h.server.WithConfig(ctx, func(cfg *config.Config) error {
+		matched = match(cfg)
+		return nil
+	})
+	return err == nil && matched
 }
 
 // newDeclaredSpokeNode writes a spoke config that declares its hub and opens
@@ -680,8 +690,28 @@ func removeOfflineDeclaredSpoke(t *testing.T) (*declaredHub, *declaredSpokeNode,
 
 	spoke.shutdown(t, hub)
 	undeclareAllSpokes(t, hub)
+	spokeToHub := outboundToken(t, spoke.credentials, declaredHubID)
+	// Wait for the hub's background revocation to finish its full sequence
+	// (enrollment tombstone, credential restriction/revocation, and member
+	// removal from config) so a subsequent config edit cannot race with
+	// RemoveFleetMember saving the pre-edit config back to disk.
 	require.Eventually(func() bool {
-		return len(liveEnrollmentsAt(hub.enrollments, spoke.url)) == 0
+		if len(liveEnrollmentsAt(hub.enrollments, spoke.url)) != 0 {
+			return false
+		}
+		kept, ok := hub.credentials.Authenticate(spokeToHub)
+		if !ok {
+			return false
+		}
+		if _, provider := kept.Scopes[federationauth.ScopeProviderRead]; provider {
+			return false
+		}
+		if _, hasOutbound := hub.credentials.Outbound(declaredSpokeID); hasOutbound {
+			return false
+		}
+		return hub.configMatches(t.Context(), func(cfg *config.Config) bool {
+			return len(cfg.Fleet.DeclaredSpokes) == 0 && len(cfg.Fleet.Members) == 0
+		})
 	}, 10*time.Second, 50*time.Millisecond)
 	local, ok := spoke.enrollments.Local()
 	require.True(ok)
@@ -743,19 +773,28 @@ func TestRemovedOfflineSpokeLearnsAtStartAndRejoinsWithRotatedSecret(t *testing.
 	require.Equal(federation.EnrollmentRevoked, local.State)
 
 	hubSecretPath := newDeclaredSecretFile(t, rotatedSecret)
+	writeDeclaredSecret(t, spokeSecretPath, rotatedSecret)
+	// Before the hub declares the spoke again, it rejects the rotated secret
+	// without consuming it.
+	startup, err = spoke.boot(t, hub)
+	require.NoError(err)
+	assert.Equal(federationStartupActionRequired, startup.State)
+
 	hubConfig, err := config.Load(hub.configPath)
 	require.NoError(err)
 	hubConfig.Fleet.DeclaredSpokes = []config.FleetDeclaredSpoke{{
 		Name: declaredSpokeName, BaseURL: spoke.url, EnrollmentSecretFile: hubSecretPath,
 	}}
 	require.NoError(hubConfig.Save(hub.configPath))
-	writeDeclaredSecret(t, spokeSecretPath, rotatedSecret)
-	// The hub reads the new declaration when it reloads its config; until
-	// then it rejects the secret without consuming it.
 	require.Eventually(func() bool {
-		startup, err = spoke.boot(t, hub)
-		return err == nil && startup.Active()
-	}, 10*time.Second, 100*time.Millisecond)
+		return hub.configMatches(t.Context(), func(cfg *config.Config) bool {
+			declared, ok := cfg.Fleet.DeclaredSpokeForOrigin(spoke.url)
+			return ok && declared.EnrollmentSecretFile == hubSecretPath
+		})
+	}, 10*time.Second, 50*time.Millisecond)
+	startup, err = spoke.boot(t, hub)
+	require.NoError(err)
+	require.Equal(federationStartupActive, startup.State, startup.Reason)
 	assert.Equal(http.StatusUnauthorized, identityStatus(t, hub.client, hub.url, declaredSpokeID, oldSpokeToHub),
 		"rejoining drops the credential the hub kept to report the revocation")
 }
@@ -1096,7 +1135,12 @@ func TestDeclaredSpokeRemovedBeforeSealLearnsAtPreparationAndRejoins(t *testing.
 	require.Eventually(func() bool {
 		kept, ok := hub.credentials.Authenticate(spokeToHub)
 		_, provider := kept.Scopes[federationauth.ScopeProviderRead]
-		return ok && !provider && len(liveEnrollmentsAt(hub.enrollments, spoke.url)) == 0
+		_, hasOutbound := hub.credentials.Outbound(declaredSpokeID)
+		return ok && !provider && !hasOutbound &&
+			len(liveEnrollmentsAt(hub.enrollments, spoke.url)) == 0 &&
+			hub.configMatches(t.Context(), func(cfg *config.Config) bool {
+				return len(cfg.Fleet.DeclaredSpokes) == 0
+			})
 	}, 10*time.Second, 50*time.Millisecond)
 	hub.handler.fault.Store(nil)
 
@@ -1115,9 +1159,14 @@ func TestDeclaredSpokeRemovedBeforeSealLearnsAtPreparationAndRejoins(t *testing.
 	hubConfig.Fleet.DeclaredSpokes = declared
 	require.NoError(hubConfig.Save(hub.configPath))
 	require.Eventually(func() bool {
-		startup, err := spoke.boot(t, hub)
-		return err == nil && startup.Active()
-	}, 10*time.Second, 100*time.Millisecond, "a rotated secret enrolls the spoke again")
+		return hub.configMatches(t.Context(), func(cfg *config.Config) bool {
+			reloaded, ok := cfg.Fleet.DeclaredSpokeForOrigin(spoke.url)
+			return ok && reloaded.EnrollmentSecretFile == hubSecretPath
+		})
+	}, 10*time.Second, 50*time.Millisecond)
+	startup, err = spoke.boot(t, hub)
+	require.NoError(err)
+	require.Equal(federationStartupActive, startup.State, "a rotated secret enrolls the spoke again: %s", startup.Reason)
 }
 
 func TestRemovedDeclaredSpokeKeepsItsRevocationWhenItsSecretIsRefusedOrGone(t *testing.T) {

@@ -47,11 +47,27 @@ func (s *Handlers) ResetPreparedSpokeBinding(ctx context.Context) error {
 }
 
 func (s *Handlers) RemoveFleetMember(ctx context.Context, nodeID string) error {
-	return s.mutatePersistedFleet(ctx, func(fleet *config.Fleet) {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if (*s.CfgPath) == "" || (*s.Cfg) == nil {
+		return errors.New("fleet settings persistence is unavailable")
+	}
+	s.ConfigReloadMu.Lock()
+	defer s.ConfigReloadMu.Unlock()
+	s.CfgMu.Lock()
+	defer s.CfgMu.Unlock()
+	if !slices.ContainsFunc((*s.Cfg).Fleet.Members, func(member config.FleetMember) bool {
+		return member.NodeID == nodeID
+	}) {
+		return nil
+	}
+	return s.mutatePersistedFleetCandidateLocked(false, func(fleet *config.Fleet) error {
 		fleet.Members = slices.DeleteFunc(
 			fleet.Members,
 			func(member config.FleetMember) bool { return member.NodeID == nodeID },
 		)
+		return nil
 	})
 }
 
@@ -91,6 +107,13 @@ func (s *Handlers) mutatePersistedFleetCandidateChecked(
 	defer s.ConfigReloadMu.Unlock()
 	s.CfgMu.Lock()
 	defer s.CfgMu.Unlock()
+	return s.mutatePersistedFleetCandidateLocked(keepEnrollmentHub, mutate)
+}
+
+func (s *Handlers) mutatePersistedFleetCandidateLocked(
+	keepEnrollmentHub bool,
+	mutate func(*config.Fleet) error,
+) error {
 	candidate := configreload.CloneReloadedConfig((*s.Cfg))
 	active := s.ActiveFleetConfigSnapshotLocked().Fleet
 	candidate.Fleet.Role = active.Role

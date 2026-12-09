@@ -1363,6 +1363,15 @@ func (s *Server) WithConfig(ctx context.Context, fn func(*config.Config) error) 
 	return s.configreload.WithConfig(ctx, fn)
 }
 
+// WaitConfigWatcherReady blocks until the config file watcher has registered
+// its filesystem watch or failed to start.
+func (s *Server) WaitConfigWatcherReady(ctx context.Context) error {
+	if s.configWatcher == nil {
+		return nil
+	}
+	return s.configWatcher.WaitReady(ctx)
+}
+
 // InitializeProviderRepositories discovers configured repositories after HTTP
 // readiness. The reload lock keeps startup from restoring an older repo set
 // over a mutation that landed while discovery was in flight.

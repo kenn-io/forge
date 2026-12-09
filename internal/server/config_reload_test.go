@@ -2346,6 +2346,40 @@ base_url = "https://replacement-hub.example"
 	require.Equal(member.Name, persisted.Fleet.Members[0].Name)
 }
 
+func TestRemoveFleetMemberSkipsSaveWhenMemberIsAbsent(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	const initialConfig = `# sentinel comment preserved when no save occurs
+host = "127.0.0.1"
+port = 8091
+
+[api]
+require_auth = true
+
+[fleet]
+enabled = true
+role = "hub"
+base_url = "https://hub.example"
+`
+	srv, _, cfgPath, _ := setupTestServerWithConfigContent(t, initialConfig, &serverfake.MockGH{})
+
+	require.NoError(srv.settingsapi.RemoveFleetMember(t.Context(), "22222222222222222222222222222222"))
+	raw, err := os.ReadFile(cfgPath)
+	require.NoError(err)
+	require.Contains(string(raw), "# sentinel comment preserved when no save occurs")
+
+	member := config.FleetMember{
+		NodeID:  "22222222222222222222222222222222",
+		BaseURL: "https://spoke-a.example",
+		State:   "active",
+	}
+	require.NoError(srv.settingsapi.PersistFleetMember(t.Context(), member))
+	require.NoError(srv.settingsapi.RemoveFleetMember(t.Context(), member.NodeID))
+	persisted, err := config.Load(cfgPath)
+	require.NoError(err)
+	require.Empty(persisted.Fleet.Members)
+}
+
 const validReloadConfigAuthGate = `
 sync_interval = "5m"
 github_token_env = "KENN_FORGE_GITHUB_TOKEN"

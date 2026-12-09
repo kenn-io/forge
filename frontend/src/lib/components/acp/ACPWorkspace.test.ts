@@ -2038,6 +2038,31 @@ describe("ACPWorkspace rich content", () => {
     expect(caption?.getAttribute("title")).toBe(edited);
   });
 
+  it("keeps a backslash in a POSIX filename instead of treating the path as Windows", async () => {
+    const path = "/home/dev/shop/src/cart/odd\\name.ts";
+    await openChat({
+      messages: [
+        {
+          role: "tool",
+          text: "Read odd",
+          toolCallId: "t1",
+          status: "completed",
+          kind: "read",
+          locations: [{ path, line: 2 }],
+        },
+      ],
+    });
+    await fireEvent.click(screen.getByRole("button", { name: /^1 tool/ }));
+    const row = screen.getByRole("button", { name: /Read odd/ });
+    await fireEvent.click(row);
+    const details = document.getElementById(row.getAttribute("aria-controls")!)!;
+
+    const location = within(within(details).getByRole("list", { name: "Locations" })).getByText(
+      "…/src/cart/odd\\name.ts:2",
+    );
+    expect(location.getAttribute("title")).toBe(path);
+  });
+
   it("summarizes the plan and hides it when empty", async () => {
     await openChat({
       plan: [

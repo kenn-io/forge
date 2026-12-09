@@ -23,8 +23,10 @@
   // full path stays available on hover. Windows agents use backslashes.
   function shortPath(path: string | null | undefined): string {
     if (!path) return "file";
-    const separator = path.includes("\\") ? "\\" : "/";
-    const parts = path.split(/[\\/]/).filter(Boolean);
+    // A backslash is a legal filename character on POSIX, so only drive-letter and UNC paths are Windows paths.
+    const windows = /^([a-zA-Z]:[\\/]|\\\\)/.test(path);
+    const separator = windows ? "\\" : "/";
+    const parts = path.split(windows ? /[\\/]/ : "/").filter(Boolean);
     return parts.length > 3 ? `…${separator}${parts.slice(-3).join(separator)}` : path;
   }
 </script>

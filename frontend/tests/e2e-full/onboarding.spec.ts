@@ -10,6 +10,20 @@ import { startIsolatedE2EServerWithOptions, type IsolatedE2EServer } from "./sup
 const defaultPlatformHost = "github.com";
 const enterprisePlatformHost = "ghe.example.com";
 
+function isolatedHome(): { home: string; restore: () => void } {
+  const home = mkdtempSync(path.join(os.tmpdir(), "forge-onboarding-home-"));
+  const previousHome = process.env.HOME;
+  process.env.HOME = home;
+  return {
+    home,
+    restore: () => {
+      if (previousHome === undefined) delete process.env.HOME;
+      else process.env.HOME = previousHome;
+      rmSync(home, { recursive: true, force: true });
+    },
+  };
+}
+
 type ConfiguredRepo = {
   provider: string;
   platform_host: string;
@@ -110,8 +124,7 @@ async function configureWidgetRepository(page: Page, baseURL: string): Promise<v
 
 for (const recovery of [false, true])
   test(`registers a discovered local repository${recovery ? " after GitHub recovery" : ""}`, async ({ page }) => {
-    const home = mkdtempSync(path.join(os.tmpdir(), "forge-onboarding-home-"));
-    const previousHome = process.env.HOME;
+    const { home, restore } = isolatedHome();
     let server: IsolatedE2EServer | null = null;
     const cleanups: Array<() => void> = [];
     try {
@@ -121,7 +134,6 @@ for (const recovery of [false, true])
       const projectPath = path.join(repo.scratch, "alpha");
       renameSync(repo.root, projectPath);
       symlinkSync(projectPath, path.join(home, "code", "alpha"), "dir");
-      process.env.HOME = home;
       server = await startIsolatedE2EServerWithOptions({ freshProcess: true });
       await removeConfiguredRepositories(page, server.info.base_url);
       await page.route("**/api/v1/tooling-status", (route) =>
@@ -164,10 +176,8 @@ for (const recovery of [false, true])
       expect(body.projects[0]?.local_path).toBe(realpathSync(projectPath));
     } finally {
       await server?.stop();
-      if (previousHome === undefined) delete process.env.HOME;
-      else process.env.HOME = previousHome;
+      restore();
       for (const cleanup of cleanups) cleanup();
-      rmSync(home, { recursive: true, force: true });
     }
   });
 
@@ -318,11 +328,9 @@ test("first run reaches a ready PR workspace", async ({ page }) => {
   test.skip(!hasCommand("git") || !hasCommand("tmux", ["-V"]), "git and tmux are required for workspace setup");
   test.setTimeout(120_000);
 
-  const home = mkdtempSync(path.join(os.tmpdir(), "forge-onboarding-home-"));
-  const previousHome = process.env.HOME;
+  const { restore } = isolatedHome();
   let server: IsolatedE2EServer | null = null;
   try {
-    process.env.HOME = home;
     server = await startIsolatedE2EServerWithOptions({ freshProcess: true });
     await removeConfiguredRepositories(page, server.info.base_url);
     await prepareGitHubOnboarding(page, defaultPlatformHost);
@@ -378,9 +386,7 @@ test("first run reaches a ready PR workspace", async ({ page }) => {
       .toBe(true);
   } finally {
     await server?.stop();
-    if (previousHome === undefined) delete process.env.HOME;
-    else process.env.HOME = previousHome;
-    rmSync(home, { recursive: true, force: true });
+    restore();
   }
 });
 

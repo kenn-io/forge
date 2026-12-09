@@ -400,11 +400,16 @@ describe("ProviderReadinessStep", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "Copy prompt" })).toBeNull());
   });
 
-  it("copies the coding-agent prompt", async () => {
+  it("quotes and copies the coding-agent prompt", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     stubClipboard(writeText);
     renderStep({ ...callbacks, tooling });
-    await fireEvent.click(await screen.findByRole("button", { name: "Copy prompt" }));
+    const button = await screen.findByRole("button", { name: "Copy prompt" });
+    const quote = screen.getByText(/Help me set up Kenn Forge/, { selector: "blockquote" });
+    expect(quote.textContent).toContain("to connect my coding agents.");
+    expect(within(quote).getByText("kenn-forge agent setup", { selector: "code" })).toBeTruthy();
+    expect(quote.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await fireEvent.click(button);
     expect(await screen.findByRole("button", { name: "Copied" })).toBeTruthy();
     expect(screen.getByRole("status").textContent).toBe("Copied");
     const copied = String(writeText.mock.calls[0]?.[0]);

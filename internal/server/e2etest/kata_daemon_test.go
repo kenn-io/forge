@@ -174,9 +174,9 @@ func TestKataLocalFallbackListsSearchesAndLinksWithoutCatalogE2E(t *testing.T) {
 		case "/api/v1/health":
 			_, _ = w.Write([]byte(`{"api_schema_version":"0.10.4"}`))
 		case "/api/v1/ui/references":
-			_, _ = w.Write([]byte(`{"issues":[{"uid":"issue-a","project_uid":"project-a","project_name":"Project A","short_id":"A-1","qualified_id":"project-a:A-1","title":"Renew passport","status":"open"}]}`))
-		case "/api/v1/issues/issue-a":
-			_, _ = w.Write([]byte(`{"issue":{"uid":"issue-a","project_uid":"project-a","title":"Renew passport"},"comments":[],"links":[],"labels":[]}`))
+			_, _ = w.Write([]byte(`{"issues":[{"uid":"01ARZ3NDEKTSV4RRFFQ69G5FAV","project_uid":"project-a","project_name":"Project A","short_id":"A-1","qualified_id":"project-a:A-1","title":"Renew passport","status":"open"}]}`))
+		case "/api/v1/issues/01ARZ3NDEKTSV4RRFFQ69G5FAV":
+			_, _ = w.Write([]byte(`{"issue":{"uid":"01ARZ3NDEKTSV4RRFFQ69G5FAV","project_uid":"project-a","title":"Renew passport"},"comments":[],"links":[],"labels":[]}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -230,7 +230,7 @@ func TestKataLocalFallbackListsSearchesAndLinksWithoutCatalogE2E(t *testing.T) {
 
 	link, err := forge.Client().Post(
 		forge.URL+"/api/v1/workspaces/workspace-a/kata-links", "application/json",
-		strings.NewReader(`{"daemon_id":"local","project_uid":"project-a","issue_uid":"issue-a"}`),
+		strings.NewReader(`{"daemon_id":"local","project_uid":"project-a","issue_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAV"}`),
 	)
 	require.NoError(err)
 	defer link.Body.Close()
@@ -242,7 +242,7 @@ func TestKataLocalFallbackListsSearchesAndLinksWithoutCatalogE2E(t *testing.T) {
 	require.Len(linked.Links, 1)
 	assert.Equal("local", linked.Links[0].DaemonID)
 	assert.Equal("project-a", linked.Links[0].ProjectUID)
-	assert.Equal("issue-a", linked.Links[0].IssueUID)
+	assert.Equal("01ARZ3NDEKTSV4RRFFQ69G5FAV", linked.Links[0].IssueUID)
 	require.NotNil(linked.Links[0].DirectLinkID)
 	assert.Positive(*linked.Links[0].DirectLinkID)
 }

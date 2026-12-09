@@ -8,6 +8,7 @@ const mockGet = vi.fn();
 const mockPost = vi.fn();
 const mockNavigate = vi.fn();
 const mockSetGlobalRepo = vi.fn();
+const configuredRepos = vi.hoisted(() => ({ value: true }));
 const runtimeCapture = vi.hoisted(() => ({ current: undefined as OwnedAppRuntime | undefined }));
 
 vi.mock("../../app/runtime.js", async (importOriginal) => {
@@ -49,7 +50,7 @@ vi.mock("../../context.js", async (importOriginal) => {
       },
       settings: {
         isSettingsLoaded: () => true,
-        hasConfiguredRepos: () => true,
+        hasConfiguredRepos: () => configuredRepos.value,
       },
     }),
   };
@@ -93,9 +94,19 @@ function repoSummaryFixture({
   };
 }
 
+const localProject = {
+  id: "p1",
+  display_name: "website",
+  local_path: "/home/user/code/website",
+  is_stale: false,
+  created_at: "",
+  updated_at: "",
+};
+
 describe("RepoSummaryPage", () => {
   beforeEach(() => {
     runtimeCapture.current = makeAppRuntime();
+    configuredRepos.value = true;
     mockGet.mockReset();
     mockPost.mockReset();
     mockNavigate.mockReset();
@@ -1654,5 +1665,75 @@ describe("RepoSummaryPage", () => {
     expect(alertRows).toHaveLength(2);
     expect(alertRows[0]?.textContent).toContain("GitHub Dependabot");
     expect(alertRows[1]?.textContent).toContain("custom_local_scanner");
+  });
+
+  function mockProjects(projects: unknown[] | "error") {
+    mockGet.mockImplementation((path: string) => {
+      if (path === "/projects") {
+        return Promise.resolve(
+          projects === "error"
+            ? { data: undefined, error: { detail: "unavailable" } }
+            : { data: { projects }, error: undefined },
+        );
+      }
+      return Promise.resolve({ data: [], error: undefined });
+    });
+  }
+
+  it("points a local-only user to Workspaces", async () => {
+    configuredRepos.value = false;
+    mockProjects([localProject]);
+
+    render(RepoSummaryPage);
+
+    expect(await screen.findByText("No code-host repositories tracked")).toBeTruthy();
+    expect(screen.getByText(/New workspace/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Open Settings" })).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Open Workspaces" }));
+    expect(mockNavigate).toHaveBeenCalledWith("/workspaces");
+  });
+
+  it.each<[string, unknown[]]>([
+    ["no projects", []],
+    [
+      "only a stale project",
+      [{ id: "p1", display_name: "old", local_path: "/gone", is_stale: true, created_at: "", updated_at: "" }],
+    ],
+  ])("keeps the Settings prompt with %s", async (_name, projects) => {
+    configuredRepos.value = false;
+    mockProjects(projects);
+
+    render(RepoSummaryPage);
+
+    await fireEvent.click(await screen.findByRole("button", { name: "Open Settings" }));
+    expect(screen.getByText("No repositories configured")).toBeTruthy();
+    expect(mockNavigate).toHaveBeenCalledWith("/settings?section=settings-repositories");
+  });
+
+  it("shows an error card on a failed project read and recovers on Retry", async () => {
+    configuredRepos.value = false;
+    mockProjects("error");
+
+    render(RepoSummaryPage);
+
+    expect(await screen.findByText("Couldn’t load repositories")).toBeTruthy();
+    mockProjects([localProject]);
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("No code-host repositories tracked")).toBeTruthy();
+  });
+
+  it("skips the project read when repositories are tracked", async () => {
+    const widgets = repoSummaryFixture({
+      provider: "github",
+      platformHost: "github.com",
+      owner: "acme",
+      name: "widgets",
+    });
+    mockGet.mockResolvedValue({ data: [widgets], error: undefined });
+
+    render(RepoSummaryPage);
+
+    await screen.findByRole("button", { name: /acme\s*\/\s*widgets/ });
+    expect(mockGet.mock.calls.some(([path]) => path === "/projects")).toBe(false);
   });
 });

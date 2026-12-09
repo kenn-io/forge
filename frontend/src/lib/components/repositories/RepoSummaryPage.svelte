@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { Effect } from "effect";
   import { pollWhileVisible } from "../../effect/poll-while-visible.js";
   import { Chip, FilterDropdown, overlayScrollbars, PageHeader } from "@kenn-io/kit-ui";
@@ -10,6 +10,7 @@
   import { getAppRuntime } from "../../app/runtime-context.js";
   import type { AppExecution } from "../../app/runtime.js";
   import { executeGeneratedApiRequest } from "../../api/generated-api.js";
+  import { listProjects } from "../../api/project-intake.js";
 
   import {
     RefreshIcon,
@@ -68,6 +69,8 @@
   let roborevConfiguredRepos = $state.raw<Set<string>>(new Set());
   let loading = $state(true);
   let loadError = $state<string | null>(null);
+  let hasLocalProjects = $state<boolean | null>(null);
+  let localProjectsError = $state(false);
   let composerSummary = $state<RepoSummaryCardData | null>(null);
   let securityModalSummary = $state<RepoSummaryCardData | null>(null);
   let issueTitleByRepo = $state<Record<string, string>>({});
@@ -641,6 +644,32 @@
     );
   }
 
+  let localProjectsExecution: AppExecution<void, never> | null = null;
+
+  function loadLocalProjects(): void {
+    hasLocalProjects = null;
+    localProjectsError = false;
+    localProjectsExecution = appRuntime.runCommand(
+      listProjects().pipe(
+        Effect.match({
+          onSuccess: (result) => { hasLocalProjects = result.projects.some((project) => !project.is_stale); },
+          onFailure: () => { localProjectsError = true; },
+        }),
+      ),
+      {
+        operation: "repositories.local-projects",
+        safeContext: { surface: "repositories" },
+        onFailure: () => undefined,
+      },
+    );
+  }
+
+  $effect(() => {
+    if (!stores.settings.isSettingsLoaded() || stores.settings.hasConfiguredRepos()) return;
+    untrack(loadLocalProjects);
+    return () => localProjectsExecution?.interrupt();
+  });
+
   onMount(() => {
     loadSummaries();
     loadRoborevConfiguredRepositories();
@@ -684,12 +713,34 @@
   </div>
 
   {#if stores.settings.isSettingsLoaded() && !stores.settings.hasConfiguredRepos()}
+    {#if localProjectsError}
+      <RepoPageState
+        title="Couldn’t load repositories"
+        message="Couldn’t check for local repositories."
+        tone="error"
+        actionLabel="Retry"
+        onaction={loadLocalProjects}
+      />
+    {:else if hasLocalProjects === null}
+      <RepoPageState
+        title="Loading repositories"
+        message="Checking for local repositories."
+      />
+    {:else if hasLocalProjects}
+      <RepoPageState
+        title="No code-host repositories tracked"
+        message="Repos summarizes repositories tracked on a code host such as GitHub. Start a workspace from a local repository with New workspace in Workspaces."
+        actionLabel="Open Workspaces"
+        onaction={() => navigate("/workspaces")}
+      />
+    {:else}
     <RepoPageState
       title="No repositories configured"
       message="Add a repository in Settings before using the repository overview."
       actionLabel="Open Settings"
       onaction={() => navigate("/settings?section=settings-repositories")}
     />
+    {/if}
   {:else if loading}
     <RepoPageState
       title="Loading repositories"

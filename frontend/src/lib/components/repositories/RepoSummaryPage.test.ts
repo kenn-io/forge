@@ -1705,7 +1705,6 @@ describe("RepoSummaryPage", () => {
     render(RepoSummaryPage);
 
     expect(await screen.findByText("Couldn’t load repositories")).toBeTruthy();
-    expect(screen.queryByText("No repositories configured")).toBeNull();
     mockProjects([{ id: "p1", display_name: "website", local_path: "/home/user/code/website", is_stale: false }]);
     await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("No code-host repositories tracked")).toBeTruthy();

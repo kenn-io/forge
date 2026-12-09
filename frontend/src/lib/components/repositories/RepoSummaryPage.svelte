@@ -647,7 +647,6 @@
   let localProjectsExecution: AppExecution<void, never> | null = null;
 
   function loadLocalProjects(): void {
-    localProjectsExecution?.interrupt();
     hasLocalProjects = null;
     localProjectsError = false;
     localProjectsExecution = appRuntime.runCommand(

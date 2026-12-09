@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
-import { setHighContrast, type KitHostTheme } from "@kenn-io/kit-ui";
+import { Chip, setHighContrast, type KitHostTheme } from "@kenn-io/kit-ui";
+import { createRawSnippet } from "svelte";
+import { cleanup, render } from "vitest-browser-svelte";
 import "../../app.css";
 import { cleanupTheme, initTheme, setAppearanceMode } from "./theme.svelte.js";
 
@@ -21,6 +23,8 @@ function installHostChoice(initial: HostChoiceValue): (next: HostChoiceValue) =>
   };
 }
 
+const chipLabel = createRawSnippet(() => ({ render: () => "<span>Roborev</span>" }));
+
 function token(name: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
@@ -36,6 +40,7 @@ describe("theme cascade layers (browser)", () => {
   });
 
   afterEach(() => {
+    cleanup();
     setHighContrast(false);
     cleanupTheme();
     delete (globalThis as { __KIT_UI_HOST_THEME__?: string }).__KIT_UI_HOST_THEME__;
@@ -191,5 +196,35 @@ describe("theme cascade layers (browser)", () => {
     expect(bodyToken("--bg-surface")).toBe("#202124");
     expect(token("--bg-inset")).toBe("#303134");
     expect(bodyToken("--diff-bg")).toBe("#202124");
+  });
+
+  it("keeps Quiet's sentence-case labels under a host token theme unless the host sets them", async () => {
+    const hostTheme: KitHostTheme = {
+      name: "kenn",
+      tokens: {
+        light: { "--bg-surface": "#fafafa" },
+        dark: { "--bg-surface": "#14151a" },
+      },
+    };
+    const publish = installHostChoice(hostTheme);
+    initTheme();
+    const { container } = await render(Chip, { props: { size: "sm", children: chipLabel } });
+    const chip = container.querySelector<HTMLElement>(".kit-chip");
+    expect(chip).not.toBeNull();
+    expect(document.documentElement.dataset["kitTheme"]).toBe("kenn");
+    expect(getComputedStyle(chip!).textTransform).toBe("none");
+    expect(token("--letter-spacing-label")).toBe("normal");
+
+    setAppearanceMode("dark");
+    expect(getComputedStyle(chip!).textTransform).toBe("none");
+
+    publish({
+      ...hostTheme,
+      tokens: {
+        light: { ...hostTheme.tokens.light, "--label-transform": "uppercase" },
+        dark: { ...hostTheme.tokens.dark, "--label-transform": "uppercase" },
+      },
+    });
+    expect(getComputedStyle(chip!).textTransform).toBe("uppercase");
   });
 });

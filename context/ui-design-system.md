@@ -26,7 +26,9 @@ not oversized controls or decorative chrome.
   canvas for panes and the theme surface for relief. Forge lifts `--bg-inset` above
   `--bg-surface` (with `--terminal-bg` deepest) across dark workspace themes
   (`quiet`, `slate`, `manila`, `evergreen`) so relief surfaces never render as
-  darker cutouts. Host kenn uses its surface color for `--terminal-bg`. Muted
+  darker cutouts. Host kenn uses its surface color for `--terminal-bg`. Labels
+  stay sentence case under every theme: `app.css` sets Quiet's label tokens in
+  `kit.app`, so a host token theme keeps them unless it sets its own. Muted
   and accent text must pass AA on every surface step (and on accent `color-mix`
   tints up to 16%). Diff text
   uses `--text-primary`; terminals follow `--terminal-bg` with light-mode ANSI

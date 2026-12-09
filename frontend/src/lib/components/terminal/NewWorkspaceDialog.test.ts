@@ -119,6 +119,12 @@ function repoPicker(): HTMLElement {
   return screen.getByRole("button", { name: /^Filter repositories: / });
 }
 
+// The trigger also holds hidden sizing copies of every option, so read the
+// label the user sees.
+function pickerLabel(): string {
+  return repoPicker().querySelector(".kit-typeahead__value-label")?.textContent ?? "";
+}
+
 // The repository picker is kit-ui's Typeahead: the trigger opens the list and
 // its option rows commit on mousedown, before focusout can dismiss the panel.
 async function pickRepo(label: string): Promise<void> {
@@ -505,10 +511,10 @@ describe("NewWorkspaceDialog", () => {
     });
 
     await renderDialog();
-    await waitFor(() => expect(repoPicker().textContent).not.toContain("Loading repositories"));
+    await waitFor(() => expect(pickerLabel()).not.toContain("Loading repositories"));
     expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(true);
-    expect(repoPicker().textContent).not.toContain("acme/gadget");
-    expect(repoPicker().textContent).not.toContain("acme/widget");
+    expect(pickerLabel()).not.toContain("acme/gadget");
+    expect(pickerLabel()).not.toContain("acme/widget");
     await fireEvent.submit(screen.getByLabelText("Branch name").closest("form")!);
     expect(mockPost).toHaveBeenCalledTimes(1);
 
@@ -608,9 +614,9 @@ describe("NewWorkspaceDialog", () => {
     localStorage.setItem("kenn-forge:workspace:new_repo", "github/github.com/acme/widget");
     await renderDialog();
 
-    await waitFor(() => expect(repoPicker().textContent).not.toContain("Loading repositories"));
+    await waitFor(() => expect(pickerLabel()).not.toContain("Loading repositories"));
     expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(true);
-    expect(repoPicker().textContent).not.toContain("acme/widget");
+    expect(pickerLabel()).not.toContain("acme/widget");
     await pickRepo("acme/widget");
     await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
     await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
@@ -675,8 +681,8 @@ describe("NewWorkspaceDialog", () => {
     await waitFor(() =>
       expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(true),
     );
-    expect(repoPicker().textContent).not.toContain("acme/widget");
-    expect(repoPicker().textContent).not.toContain("acme/gadget");
+    expect(pickerLabel()).not.toContain("acme/widget");
+    expect(pickerLabel()).not.toContain("acme/gadget");
   });
 
   it("does not preselect a replacement for the repository of the current workspace", async () => {
@@ -689,9 +695,9 @@ describe("NewWorkspaceDialog", () => {
         name: "widget",
       },
     });
-    await waitFor(() => expect(repoPicker().textContent).not.toContain("Loading repositories"));
+    await waitFor(() => expect(pickerLabel()).not.toContain("Loading repositories"));
     expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(true);
-    expect(repoPicker().textContent).not.toContain("acme/widget");
+    expect(pickerLabel()).not.toContain("acme/widget");
   });
 
   it.each(["", "github|github.com|id|1002"])(
@@ -707,11 +713,11 @@ describe("NewWorkspaceDialog", () => {
         seedRepo: { provider: "github", platformHost: "github.com", owner: "acme", name: "widget" },
       });
 
-      await waitFor(() => expect(repoPicker().textContent).not.toContain("Loading repositories"));
+      await waitFor(() => expect(pickerLabel()).not.toContain("Loading repositories"));
       expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(true);
       expect(repoPicker().textContent).toContain("Select a repository");
-      expect(repoPicker().textContent).not.toContain("acme/widget");
-      expect(repoPicker().textContent).not.toContain("acme/gadget");
+      expect(pickerLabel()).not.toContain("acme/widget");
+      expect(pickerLabel()).not.toContain("acme/gadget");
       await fireEvent.submit(screen.getByLabelText("Branch name").closest("form")!);
       expect(mockPost).not.toHaveBeenCalled();
 
@@ -757,8 +763,9 @@ describe("NewWorkspaceDialog", () => {
       const trigger =
         screen.queryByRole("button", { name: /^Filter repositories: / }) ??
         screen.getByRole("combobox", { name: "Filter repositories" });
-      expect(trigger.textContent).not.toContain("Loading repositories");
-      expect(trigger.textContent).not.toContain("acme/gadget");
+      const label = trigger.querySelector(".kit-typeahead__value-label")?.textContent ?? "";
+      expect(label).not.toContain("Loading repositories");
+      expect(label).not.toContain("acme/gadget");
       expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(true);
     });
   });
@@ -1462,7 +1469,7 @@ describe("NewWorkspaceDialog", () => {
     await waitFor(() =>
       expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(true),
     );
-    expect(repoPicker().textContent).not.toContain("acme/widget");
+    expect(pickerLabel()).not.toContain("acme/widget");
     expect(mockPost).not.toHaveBeenCalled();
 
     await pickRepo("acme/widget");

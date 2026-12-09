@@ -1,3 +1,5 @@
+import { SPLIT_HANDLE_SIZE } from "../../utils/split-handle.js";
+
 export interface ActionsPaneWidths {
   rail: number;
   catalog: number;
@@ -21,7 +23,7 @@ export const actionsPaneBounds: Record<ActionsPane, PaneBounds> = {
 };
 
 export const minRunsPaneWidth = 560;
-export const resizeHandleWidth = 4;
+export const resizeHandleWidth = SPLIT_HANDLE_SIZE;
 
 const storageKey = "kenn-forge-actions-pane-widths";
 // Under pressure the panes nearest the runs table give way first.

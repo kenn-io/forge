@@ -26,6 +26,7 @@
   import { getGetRepoBrowserAssetOnHostUrl, getGetRepoBrowserAssetUrl } from "../../api/generated/repositories/repositories.js";
   import type { FolderIndex } from "../../api/docs/folderLinks";
   import { observeResizes } from "../../browser/observers.js";
+  import { SPLIT_HANDLE_SIZE } from "../../utils/split-handle.js";
 
   type RepoBrowserFeatureRoute = {
     page: "repo-browser";
@@ -57,7 +58,7 @@
   const DEFAULT_HISTORY_WIDTH = 320;
   const MIN_RAIL_WIDTH = 260;
   const MIN_VIEWER_WIDTH = 360;
-  const RESIZE_HANDLE_WIDTH = 4;
+  const RESIZE_HANDLE_WIDTH = SPLIT_HANDLE_SIZE;
 
   let { store, route, onRouteChange }: Props = $props();
   const runtime = getAppRuntime();

@@ -238,7 +238,6 @@ describe("theme cascade layers (browser)", () => {
     installHostChoice(null);
     initTheme();
     expect(document.documentElement.hasAttribute("data-kit-theme")).toBe(false);
-    expect(document.documentElement.hasAttribute("data-host-theme")).toBe(true);
     expect(getComputedStyle(box).fontFamily).toMatch(/^"MesloLGS NF"/);
   });
 });

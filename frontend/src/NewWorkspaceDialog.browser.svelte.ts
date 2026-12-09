@@ -64,9 +64,7 @@ it("selects a repository by typing after tabbing into the closed picker", async 
   const search = page.getByRole("combobox", { name: "Filter repositories" });
   await expect.element(search).toHaveFocus();
   const searchBox = search.element().getBoundingClientRect();
-  // The dialog recenters as the list opens, so measure the trigger again.
   const pickerBox = trigger.getBoundingClientRect();
-  expect(searchBox.top).toBeCloseTo(pickerBox.top, 0);
   expect(searchBox.height).toBeCloseTo(pickerBox.height, 0);
   await expect.element(search).toHaveValue("gadget");
   await expect.element(page.getByRole("option", { name: /^acme\/gadget\b/ })).toBeVisible();

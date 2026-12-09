@@ -38,7 +38,7 @@
   import type { StoreInstances } from "../../types.js";
   import ProviderReadinessStep from "./ProviderReadinessStep.svelte";
   import LocalRepositoriesStep from "./LocalRepositoriesStep.svelte";
-  import { LocalRepositories } from "../../onboarding/local-repositories.svelte.js";
+  import { LocalRepositories, normalizeRepositoryPath } from "../../onboarding/local-repositories.svelte.js";
   import RepoImportModal from "../settings/RepoImportModal.svelte";
 
   type Phase = "repos" | "sync" | "pulls" | "workspace";
@@ -68,7 +68,7 @@
   let hadConfiguredRepos = untrack(() => stores.settings.hasConfiguredRepos());
   let headingEl = $state<HTMLHeadingElement>();
   const local = new LocalRepositories();
-  const localCount = $derived(local.rows.filter((row) => row.checked).length + (local.draft.trim() && !local.rows.some((row) => row.path === local.draft.trim() && row.checked) ? 1 : 0));
+  const localCount = $derived(local.rows.filter((row) => row.checked).length + (normalizeRepositoryPath(local.draft) && !local.rows.some((row) => row.path === normalizeRepositoryPath(local.draft) && row.checked) ? 1 : 0));
   let localExecution: AppExecution<void, never> | undefined;
 
   let repositories = $state.raw<DiscoveredUserRepository[]>([]);

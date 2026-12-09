@@ -90,23 +90,29 @@ describe("local repositories", () => {
     },
   );
 
-  it.each(["/code/repo", "C:\\code\\repo", "C:/code/repo", "\\\\server\\share\\repo"])(
-    "submits absolute path %s",
-    async (path) => {
-      const local = new LocalRepositories();
-      local.draft = path;
-      const acceptRegisterExisting = vi.fn(() => Effect.succeed(Effect.succeed({} as never)));
-      const workflow = {
-        acceptRegisterExisting,
-        acceptClone: () => Effect.die("unused"),
-        forgetProject: () => Effect.void,
-      };
-      expect(
-        await Effect.runPromise(local.commit().pipe(Effect.provideService(ProjectMutationWorkflow, workflow))),
-      ).toBe(true);
-      expect(acceptRegisterExisting).toHaveBeenCalledWith(expect.objectContaining({ path }));
-    },
-  );
+  it.each([
+    ["/code/repo", "/code/repo"],
+    ["C:\\code\\repo", "C:\\code\\repo"],
+    ["C:/code/repo", "C:/code/repo"],
+    ["\\\\server\\share\\repo", "\\\\server\\share\\repo"],
+    ['"C:\\code\\webshop"', "C:\\code\\webshop"],
+    [' "C:\\code\\webshop" ', "C:\\code\\webshop"],
+    ['"C:\\code\\web\u2028shop"', "C:\\code\\web\u2028shop"],
+  ])("submits absolute path %s", async (pasted, path) => {
+    const local = new LocalRepositories();
+    local.draft = pasted;
+    const acceptRegisterExisting = vi.fn(() => Effect.succeed(Effect.succeed({} as never)));
+    const workflow = {
+      acceptRegisterExisting,
+      acceptClone: () => Effect.die("unused"),
+      forgetProject: () => Effect.void,
+    };
+    expect(await Effect.runPromise(local.commit().pipe(Effect.provideService(ProjectMutationWorkflow, workflow)))).toBe(
+      true,
+    );
+    expect(local.rows[0]?.path).toBe(path);
+    expect(acceptRegisterExisting).toHaveBeenCalledWith(expect.objectContaining({ path }));
+  });
 
   it("treats a path registered since scanning as added", async () => {
     const local = new LocalRepositories();

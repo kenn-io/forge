@@ -2,11 +2,13 @@ package e2etest
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/apiclient"
+	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/kata"
 )
 
@@ -159,4 +162,74 @@ func writeKataE2ERuntimeRecord(t *testing.T, address string) {
 	require.NoError(t, err)
 	path := filepath.Join(runtimeDir, "daemon."+strconv.Itoa(rec.PID)+".json")
 	require.NoError(t, os.WriteFile(path, body, 0o600))
+}
+
+func TestKataLocalFallbackListsSearchesAndLinksWithoutCatalogE2E(t *testing.T) { //nolint:paralleltest // t.Setenv writes KATA_HOME, KATA_AUTH_TOKEN, KATA_DB
+	assert := assert.New(t)
+	require := require.New(t)
+
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/ui/references":
+			_, _ = w.Write([]byte(`{"issues":[{"uid":"issue-a","project_uid":"project-a","project_name":"Project A","short_id":"A-1","qualified_id":"project-a:A-1","title":"Renew passport","status":"open"}]}`))
+		case "/api/v1/issues/issue-a":
+			_, _ = w.Write([]byte(`{"issue":{"uid":"issue-a","project_uid":"project-a","title":"Renew passport"},"comments":[],"links":[],"labels":[]}`))
+		default:
+			_, _ = w.Write([]byte(`{"api_schema_version":"0.10.4"}`))
+		}
+	}))
+	defer daemon.Close()
+
+	// No config.toml: a fresh Kata install writes no catalog entry.
+	t.Setenv("KATA_HOME", t.TempDir())
+	t.Setenv("KATA_AUTH_TOKEN", "")
+	t.Setenv("KATA_DB", "")
+	writeKataE2ERuntimeRecord(t, daemon.URL)
+	srv, database := setupTestServer(t)
+	forge := httptest.NewServer(srv)
+	defer forge.Close()
+	require.NoError(database.InsertWorkspace(t.Context(), &db.Workspace{
+		ID: "workspace-a", Platform: "github", PlatformHost: "github.com",
+		RepoOwner: "acme", RepoName: "widget", ItemType: db.WorkspaceItemTypeKataTask,
+		ItemKey: db.KataWorkspaceItemKey(db.WorkspaceKataMetadata{
+			DaemonID: "local", ProjectUID: "project-a", IssueUID: "issue-a",
+		}),
+		GitHeadRef: "feature", WorkspaceBranch: "feature",
+		WorktreePath: t.TempDir(), TmuxSession: "workspace-a", Status: "ready",
+		KataMetadata: &db.WorkspaceKataMetadata{
+			DaemonID: "local", ProjectUID: "project-a", ProjectName: "Project A",
+			IssueUID: "issue-a", ShortID: "A-1", QualifiedID: "project-a:A-1", Title: "Renew passport",
+		},
+	}))
+
+	client, err := apiclient.New(forge.URL)
+	require.NoError(err)
+	roster, err := client.HTTP.ListKataDaemonsWithResponse(t.Context())
+	require.NoError(err)
+	require.Equal(http.StatusOK, roster.StatusCode, string(roster.Body))
+	require.NotNil(roster.JSON200)
+	require.NotNil(roster.JSON200.Daemons)
+	require.Len(roster.JSON200.Daemons, 1)
+	localDaemon := roster.JSON200.Daemons[0]
+	assert.Equal("local", localDaemon.ID)
+	assert.Equal("connected", localDaemon.Health)
+
+	search, err := forge.Client().Get(forge.URL + "/api/v1/kata/daemons/local/references?q=passport")
+	require.NoError(err)
+	defer search.Body.Close()
+	body, err := io.ReadAll(search.Body)
+	require.NoError(err)
+	require.Equal(http.StatusOK, search.StatusCode, string(body))
+	assert.Contains(string(body), "Renew passport")
+
+	link, err := forge.Client().Post(
+		forge.URL+"/api/v1/workspaces/workspace-a/kata-links", "application/json",
+		strings.NewReader(`{"daemon_id":"local","project_uid":"project-a","issue_uid":"issue-a"}`),
+	)
+	require.NoError(err)
+	defer link.Body.Close()
+	body, err = io.ReadAll(link.Body)
+	require.NoError(err)
+	assert.Equal(http.StatusOK, link.StatusCode, string(body))
 }

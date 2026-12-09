@@ -945,7 +945,9 @@ one Kata daemon.
 
 Forge reads Kata daemon definitions from `$KATA_HOME/config.toml`, or from
 `~/.kata/config.toml` when `KATA_HOME` is unset. Daemon credentials and URLs
-stay in Kata's catalog rather than in Forge configuration.
+stay in Kata's catalog rather than in Forge configuration. Without a catalog
+file, or with one that lists no daemons, Forge uses the Kata running on this
+computer, named `local`.
 
 To see which repository each Kata project uses for workspace creation, open
 **Settings → Kata mappings**. When automatic matching does not pick the right

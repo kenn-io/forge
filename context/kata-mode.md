@@ -57,6 +57,8 @@ in [`ui-interaction-contracts.md`](./ui-interaction-contracts.md).
 - A catalog entry is either a static remote URL or `local = true`, never both.
   Local entries resolve dynamically from Kata runtime records, so daemon
   restarts and socket rotation do not require a Forge restart.
+- A missing or empty catalog stands for one `local = true` entry named `local`
+  (`internal/kata/catalog.go::localFallbackCatalog`).
 - Local runtime records may resolve only to loopback HTTP or local Unix
   sockets; process discovery does not make a non-local address trusted.
 - Roster responses and errors redact URL credentials and token material.

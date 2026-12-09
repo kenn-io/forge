@@ -38,7 +38,7 @@ func LoadCatalog() (Catalog, error) {
 	}
 	data, err := os.ReadFile(path) //nolint:gosec // path derives from KATA_HOME, not request input.
 	if errors.Is(err, os.ErrNotExist) {
-		return Catalog{}, nil
+		return localFallbackCatalog(), nil
 	}
 	if err != nil {
 		return Catalog{}, fmt.Errorf("read kata config %s: %w", path, err)
@@ -107,7 +107,19 @@ func LoadCatalog() (Catalog, error) {
 				"kata catalog: active_daemon %q is not in the catalog", cat.ActiveDaemon)
 		}
 	}
+	if len(out) == 0 {
+		return localFallbackCatalog(), nil
+	}
 	return Catalog{Daemons: out, Source: catalogSource}, nil
+}
+
+// localFallbackCatalog stands in for a missing or empty catalog with one
+// local entry, matching Kata's own fallback so a fresh install is usable.
+func localFallbackCatalog() Catalog {
+	return Catalog{
+		Daemons: []Daemon{{ID: "local", Local: true}},
+		Source:  runtimeSource,
+	}
 }
 
 // TokenEnvNames returns the non-empty daemon token_env names in the

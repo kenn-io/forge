@@ -58,7 +58,9 @@ describe("MobileAppSettings", () => {
 
     const include = screen.getByRole("checkbox", { name: "Include an auth token" }) as HTMLInputElement;
     expect(include.checked).toBe(false);
-    expect(screen.getByText("Not needed when the phone connects through Tailscale Serve.")).toBeTruthy();
+    expect(
+      screen.getByText("Not needed when Tailscale Serve signs in a user or device this Forge allows."),
+    ).toBeTruthy();
     expectQRFor("kenn://kenn-forge/connect?server=https%3A%2F%2Fforge.example.ts.net%3A8443");
 
     await fireEvent.click(include);

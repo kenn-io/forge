@@ -77,7 +77,7 @@
         <span class="field-label">Include an auth token</span>
         <span class="field-help">
           {mobile.tailscale_serve
-            ? "Not needed when the phone connects through Tailscale Serve."
+            ? "Not needed when Tailscale Serve signs in a user or device this Forge allows."
             : "This server requires a token unless a proxy signs you in."}
         </span>
       </span>

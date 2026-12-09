@@ -78,25 +78,27 @@ function ForgeApp() {
   useEffect(() => {
     let mounted = true;
     async function restore() {
+      // Wait for both, so the link that started the app opens on the saved
+      // connection whichever arrives first. A link delivered meanwhile is newer.
+      const [saved, link] = await Promise.allSettled([
+        SecureStore.getItemAsync(storageKey),
+        Linking.getInitialURL(),
+      ]);
+      if (!mounted) return;
+      if (link.status === "fulfilled" && link.value && !pendingPage.current) openKennLink(link.value);
       try {
-        const saved = await SecureStore.getItemAsync(storageKey);
-        if (saved && mounted) setDraft(readConnection(saved));
+        if (saved.status === "rejected") throw saved.reason;
+        if (saved.value) openConnection(readConnection(saved.value));
       } catch {
-        if (mounted) setError("Could not read the saved connection. Enter your server again.");
+        setError("Could not read the saved connection. Enter your server again.");
       } finally {
-        if (mounted) setReady(true);
+        setReady(true);
       }
     }
     void restore();
     return () => {
       mounted = false;
     };
-  }, []);
-
-  useEffect(() => {
-    void Linking.getInitialURL().then((link) => {
-      if (link) openKennLink(link);
-    });
   }, []);
 
   useEffect(() => {
@@ -127,18 +129,21 @@ function ForgeApp() {
     setSaving(true);
     try {
       const next = { ...draft, server: serverURL(draft.server), token: draft.token.trim() };
-      const page = embeddedPage(next, tablet, pendingPage.current ?? undefined);
       await SecureStore.setItemAsync(storageKey, JSON.stringify(next));
-      setDraft(next);
-      setPageError("");
-      setCanGoBack(false);
-      setSource(page);
-      setConnection(next);
+      openConnection(next);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not save the connection. Try again.");
     } finally {
       setSaving(false);
     }
+  }
+
+  function openConnection(next: Connection) {
+    setDraft(next);
+    setPageError("");
+    setCanGoBack(false);
+    setSource(embeddedPage(next, tablet, pendingPage.current ?? undefined));
+    setConnection(next);
   }
 
   async function forget() {

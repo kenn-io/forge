@@ -4,7 +4,7 @@ Notable changes across Kenn Forge releases. Full release archives, checksums,
 and release notes are published on
 [GitHub Releases](https://github.com/kenn-io/forge/releases).
 
-## Unreleased
+## [v0.11.0](https://github.com/kenn-io/forge/releases/tag/v0.11.0) (2026-12-08)
 
 ### Breaking changes and upgrade notes
 

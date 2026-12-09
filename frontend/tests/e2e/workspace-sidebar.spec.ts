@@ -4090,11 +4090,11 @@ test.describe("workspace launcher", () => {
         stageToPanel: Math.round(panelRect.top - stageRect.bottom),
       };
     });
-    // The handle is the whole divider: 4px, flush with the stage, no borders beside it.
+    // The handle is the whole divider: 1px, flush with the stage, no borders beside it.
     expect(dividerMetrics).toEqual({
       panelBorderTop: "0px",
       resizerCursor: "row-resize",
-      resizerHeight: 4,
+      resizerHeight: 1,
       resizerToPanelTop: 0,
       stageBorderBottom: "0px",
       stageToPanel: 0,

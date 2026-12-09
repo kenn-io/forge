@@ -11,6 +11,7 @@
   import DiffToolbar from "./DiffToolbar.svelte";
   import DiffView from "./DiffView.svelte";
   import type { ReviewThread } from "./review-thread-context.js";
+  import { SPLIT_HANDLE_SIZE } from "../../utils/split-handle.js";
 
   interface Props {
     reportErrors?: boolean;
@@ -73,7 +74,7 @@
   const minFileTreeWidth = 200;
   const maxFileTreeWidth = 520;
   const minDiffPaneWidth = 320;
-  const resizeHandleWidth = 4;
+  const resizeHandleWidth = SPLIT_HANDLE_SIZE;
   let fileTreeResizeStartWidth = 0;
 
   function safeGetItem(key: string): string | null {

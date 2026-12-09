@@ -262,6 +262,20 @@ describe("native connection flow", () => {
       },
     );
 
+    it("opens a link delivered while the saved connection loads instead of the start link", async () => {
+      let resolveSaved!: (value: string) => void;
+      native.initialLink = link;
+      vi.mocked(SecureStore.getItemAsync).mockReturnValue(new Promise((resolve) => (resolveSaved = resolve)));
+      await mount();
+      await act(async () => native.openLink("kenn://kenn-forge/pulls/github/acme/api/42"));
+      await act(async () =>
+        resolveSaved(JSON.stringify({ server: "https://forge.example.test/forge", token: "", desktop: false })),
+      );
+      expect((webProps().source as { baseUrl: string }).baseUrl).toBe(
+        "https://forge.example.test/forge/pulls/github/acme/api/42",
+      );
+    });
+
     it("opens the link that started the app once the maintainer connects on first run", async () => {
       native.initialLink = link;
       vi.mocked(SecureStore.getItemAsync).mockResolvedValue(null);

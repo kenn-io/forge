@@ -79,13 +79,13 @@ function ForgeApp() {
     let mounted = true;
     async function restore() {
       // Wait for both, so the link that started the app opens on the saved
-      // connection whichever arrives first.
+      // connection whichever arrives first. A link delivered meanwhile is newer.
       const [saved, link] = await Promise.allSettled([
         SecureStore.getItemAsync(storageKey),
         Linking.getInitialURL(),
       ]);
       if (!mounted) return;
-      if (link.status === "fulfilled" && link.value) openKennLink(link.value);
+      if (link.status === "fulfilled" && link.value && !pendingPage.current) openKennLink(link.value);
       try {
         if (saved.status === "rejected") throw saved.reason;
         if (saved.value) openConnection(readConnection(saved.value));

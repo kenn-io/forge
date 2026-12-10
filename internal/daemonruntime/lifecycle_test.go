@@ -2,6 +2,7 @@ package daemonruntime
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -70,6 +71,77 @@ func TestStopSignalsOnlyAProvenDaemon(t *testing.T) {
 	err = Stop(t.Context(), record, dataDir, request, time.Second)
 	require.ErrorIs(err, context.DeadlineExceeded)
 	require.Equal([]int{record.PID}, requested)
+}
+
+func TestIsVerifiedReadySendsForwardedHostAndHandlesStatusCodes(t *testing.T) {
+	t.Run("sends X-Forwarded-Host matching listener for reverse-proxy configs", func(t *testing.T) {
+		require := require.New(t)
+		var gotForwardedHost string
+		record, dataDir := newReadinessRuntime(t, func(w http.ResponseWriter, r *http.Request) {
+			gotForwardedHost = r.Header.Get("X-Forwarded-Host")
+			if gotForwardedHost != r.Host {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+		})
+
+		ready, err := IsVerifiedReady(t.Context(), record, dataDir)
+		require.NoError(err)
+		assert.True(t, ready)
+		assert.Equal(t, record.Address, gotForwardedHost)
+	})
+
+	t.Run("treats 503 as still starting", func(t *testing.T) {
+		require := require.New(t)
+		record, dataDir := newReadinessRuntime(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		})
+
+		ready, err := IsVerifiedReady(t.Context(), record, dataDir)
+		require.NoError(err)
+		assert.False(t, ready)
+	})
+
+	t.Run("fails fast on 403 instead of polling until timeout", func(t *testing.T) {
+		require := require.New(t)
+		record, dataDir := newReadinessRuntime(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusForbidden)
+		})
+
+		ready, err := IsVerifiedReady(t.Context(), record, dataDir)
+		require.ErrorContains(err, "HTTP 403")
+		assert.False(t, ready)
+	})
+}
+
+func newReadinessRuntime(
+	t *testing.T,
+	healthHandler http.HandlerFunc,
+) (daemon.RuntimeRecord, string) {
+	t.Helper()
+	const token = "daemon-secret"
+	dataDir := t.TempDir()
+	require.NoError(t, os.WriteFile(
+		runtimelock.AuthTokenPath(dataDir), []byte(token+"\n"), 0o600,
+	))
+	server := httptest.NewUnstartedServer(nil)
+	identity, err := NewIdentity(server.Listener.Addr(), IdentityOptions{
+		Version: "dev", DataDir: dataDir,
+		ConfigPath: filepath.Join(dataDir, "config.toml"), RequireAuth: true,
+	})
+	require.NoError(t, err)
+	proof, err := daemon.NewProof([]byte(token))
+	require.NoError(t, err)
+	pingHandler, err := proof.NewPingHandler(identity.Record)
+	require.NoError(t, err)
+	mux := http.NewServeMux()
+	mux.Handle(ProofPingPath, pingHandler)
+	mux.HandleFunc("/healthz", healthHandler)
+	server.Config.Handler = mux
+	server.Start()
+	t.Cleanup(server.Close)
+	return identity.Record, dataDir
 }
 
 func newProofRuntime(

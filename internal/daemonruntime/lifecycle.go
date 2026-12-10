@@ -159,6 +159,9 @@ func IsVerifiedReady(
 	if err != nil {
 		return false, fmt.Errorf("build daemon readiness request: %w", err)
 	}
+	// Send the listener's own host as X-Forwarded-Host so readiness succeeds when
+	// trust_reverse_proxy is enabled; when disabled, host validation ignores it.
+	req.Header.Set("X-Forwarded-Host", req.URL.Host)
 	response, err := client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -168,6 +171,9 @@ func IsVerifiedReady(
 	}
 	if err := response.Body.Close(); err != nil {
 		return false, fmt.Errorf("close daemon readiness response: %w", err)
+	}
+	if response.StatusCode == http.StatusForbidden {
+		return false, fmt.Errorf("daemon readiness probe rejected with HTTP %d", response.StatusCode)
 	}
 	if response.StatusCode != http.StatusOK {
 		return false, nil

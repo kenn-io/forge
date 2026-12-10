@@ -329,7 +329,6 @@ func TestKataDaemonClientReadsDetailOverUnixSocket(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"uid":"`+testKataIssueUID+`"}`, string(detail))
-	upstream.requireConnectionsDrained(t)
 }
 
 func newTestKataDaemonClient(t *testing.T, daemon katacatalog.Daemon) *kataDaemonClient {

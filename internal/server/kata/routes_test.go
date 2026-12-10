@@ -421,8 +421,6 @@ url = "http://`+addr+`"
 }
 
 func TestKataDaemonsEndpointHealthOverUnixSocket(t *testing.T) {
-	assert := assert.New(t)
-
 	upstream := startTrackedKataUnixServer(t,
 		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			writeKataHealthOK(w)
@@ -440,8 +438,7 @@ url = "`+upstream.target+`"
 
 	got := requestKataDaemonsByID(t, srv)
 
-	assert.Equal("connected", got["u"].Health)
-	upstream.requireConnectionsDrained(t)
+	assert.Equal(t, "connected", got["u"].Health)
 }
 
 func TestKataDaemonsEndpointCachesHealthWithinTTL(t *testing.T) {

@@ -10,7 +10,7 @@
   import type { ProviderRouteRef } from "../../api/provider-routes.js";
   import { showFlash } from "../../stores/flash.svelte.js";
   import { runApprovePR, type PRDetailActionInput } from "./keyboard-actions.js";
-  import type { RepositoryKey } from "../../api/repository-key.js";
+  import { repositoryKeyString, type RepositoryKey } from "../../api/repository-key.js";
   import PhoneModal, { pressedInPhoneModal } from "../shared/PhoneModal.svelte";
   import { inPhoneShell } from "../mobile/mobile-nav-menu.js";
 
@@ -97,19 +97,23 @@
   // open form with PR A's body or head pin cannot submit to PR B once
   // the route transitions — owner/name/number alone can collide across
   // providers, hosts, and nested repo paths.
+  //
+  // The effect keys on a derived string, not on the props themselves: a host
+  // that rebuilds its route object on a refresh (the worklist does on every
+  // list reload) invalidates every prop read through it even when no value
+  // changed, and an effect reading the props would wipe the open form.
+  const resetKey = $derived(
+    [provider, platformHost ?? "", repositoryKey ? repositoryKeyString(repositoryKey) : "", repoPath, owner, name, number, routeGeneration].join("\n"),
+  );
   $effect(() => {
-    void provider;
-    void platformHost;
-    void repositoryKey;
-    void repoPath;
-    void owner;
-    void name;
-    void number;
-    expanded = false;
-    reviewMenuOpen = false;
-    body = "";
-    pinAtOpen = "";
-    generationAtOpen = routeGeneration;
+    void resetKey;
+    untrack(() => {
+      expanded = false;
+      reviewMenuOpen = false;
+      body = "";
+      pinAtOpen = "";
+      generationAtOpen = routeGeneration;
+    });
   });
 
   $effect(() => {

@@ -2,10 +2,8 @@ package main
 
 import (
 	"bytes"
-	"encoding/pem"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,34 +31,16 @@ func TestArchiveCommandE2E(t *testing.T) {
 	root := t.TempDir()
 	dataDir := filepath.Join(root, "data")
 	require.NoError(os.MkdirAll(dataDir, 0o700))
-	api := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		projectPath := "/api/v4/projects/owner%2Farchive"
-		if r.Method == http.MethodGet &&
-			(r.URL.EscapedPath() == projectPath || r.URL.Path == "/api/v4/projects/owner/archive") {
-			_, _ = fmt.Fprint(w, `{
-				"id":1,"path":"archive","path_with_namespace":"owner/archive",
-				"name":"archive","default_branch":"main",
-				"web_url":"https://example.invalid/owner/archive",
-				"http_url_to_repo":"https://example.invalid/owner/archive.git"
-			}`)
-			return
-		}
-		_, _ = fmt.Fprint(w, `[]`)
-	}))
-	t.Cleanup(api.Close)
-	host := api.Listener.Addr().String()
-	certPath := filepath.Join(root, "provider-cert.pem")
-	require.NoError(os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{
-		Type: "CERTIFICATE", Bytes: api.Certificate().Raw,
-	}), 0o600))
+	host := "gitlab.example"
 	cfgPath := filepath.Join(root, "config.toml")
 	port := reserveFreePort(t)
 	writeMinimalConfig(t, cfgPath, dataDir, port)
 	existing, err := os.ReadFile(cfgPath)
 	require.NoError(err)
+	// Keep background sync and archive passes off so archive state does not
+	// mutate between consecutive CLI commands in this E2E.
 	require.NoError(os.WriteFile(cfgPath, append(
-		[]byte("base_path = \"/archive-e2e\"\ntrust_reverse_proxy = true\n"),
+		[]byte("airplane_mode = true\nbase_path = \"/archive-e2e\"\ntrust_reverse_proxy = true\n"),
 		append(existing, fmt.Appendf(nil, `
 [api]
 require_auth = true
@@ -104,7 +84,6 @@ token_env = "KENN_FORGE_ARCHIVE_E2E_TOKEN"
 	daemon.Env = append(os.Environ(),
 		"KENN_FORGE_LOG_LEVEL=warn",
 		"KENN_FORGE_ARCHIVE_E2E_TOKEN=archive-e2e-token",
-		"SSL_CERT_FILE="+certPath,
 	)
 	require.NoError(daemon.Start())
 	daemonStopped := false

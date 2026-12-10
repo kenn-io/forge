@@ -10,7 +10,9 @@ import (
 
 type GraphQLPR struct {
 	AuthorAssociation *string
+	ID                string
 	DatabaseId        int64 `graphql:"databaseId"`
+	FullDatabaseId    GraphQLInt64
 	Number            int
 	Title             string
 	State             string
@@ -26,14 +28,18 @@ type GraphQLPR struct {
 	ClosedAt          *time.Time
 	Additions         int
 	Deletions         int
-	Mergeable         string
-	MergeStateStatus  string
-	ReviewDecision    string
-	HeadRefName       string
-	BaseRefName       string
-	HeadRefOid        string `graphql:"headRefOid"`
-	BaseRefOid        string `graphql:"baseRefOid"`
-	HeadRepository    *struct {
+	ChangedFiles      *int
+	MergeCommit       *struct {
+		OID string `graphql:"oid"`
+	}
+	Mergeable        string
+	MergeStateStatus string
+	ReviewDecision   string
+	HeadRefName      string
+	BaseRefName      string
+	HeadRefOid       string `graphql:"headRefOid"`
+	BaseRefOid       string `graphql:"baseRefOid"`
+	HeadRepository   *struct {
 		URL string
 	}
 	// AutoMergeRequest is set while GitHub auto-merge is enabled.
@@ -358,6 +364,7 @@ func (a GraphQLAssignee) Login() string {
 
 type GraphQLIssue struct {
 	AuthorAssociation *string
+	ID                string
 	DatabaseId        int64 `graphql:"databaseId"`
 	Number            int
 	Title             string
@@ -391,6 +398,7 @@ type GraphQLIssueAuthor struct {
 }
 
 type GraphQLLabel struct {
+	ID          string
 	Name        string
 	Color       string
 	Description string
@@ -437,7 +445,7 @@ func BotLogin(login, typename string) string {
 func AdaptPR(gql *GraphQLPR) *gh.PullRequest {
 	state := StateToREST(gql.State)
 	pr := &gh.PullRequest{
-		ID:                new(gql.DatabaseId),
+		ID:                new(FirstPositiveInt64(int64(gql.FullDatabaseId), gql.DatabaseId)),
 		Number:            new(gql.Number),
 		Title:             new(gql.Title),
 		State:             new(state),
@@ -447,6 +455,7 @@ func AdaptPR(gql *GraphQLPR) *gh.PullRequest {
 		HTMLURL:           new(gql.URL),
 		Additions:         new(gql.Additions),
 		Deletions:         new(gql.Deletions),
+		ChangedFiles:      gql.ChangedFiles,
 		User:              &gh.User{Login: new(gql.Author.Login), Type: new(gql.Author.Typename)},
 		AuthorAssociation: gql.AuthorAssociation, //nolint:staticcheck // Removed from Events payloads only; this data comes from REST detail or GraphQL.
 		Head: &gh.PullRequestBranch{
@@ -458,6 +467,12 @@ func AdaptPR(gql *GraphQLPR) *gh.PullRequest {
 			SHA: new(gql.BaseRefOid),
 		},
 		MergeableState: new(MergeStateToREST(gql.MergeStateStatus, gql.Mergeable)),
+	}
+	if gql.ID != "" {
+		pr.NodeID = new(gql.ID)
+	}
+	if gql.MergeCommit != nil && gql.MergeCommit.OID != "" {
+		pr.MergeCommitSHA = new(gql.MergeCommit.OID)
 	}
 
 	created := gh.Timestamp{Time: gql.CreatedAt}
@@ -525,12 +540,14 @@ func AdaptAssignees(nodes []GraphQLAssigneeID) []*gh.User {
 func AdaptLabels(labels []GraphQLLabel) []*gh.Label {
 	out := make([]*gh.Label, 0, len(labels))
 	for _, label := range labels {
-		out = append(out, &gh.Label{
+		item := &gh.Label{
+			NodeID:      label.ID,
 			Name:        label.Name,
 			Color:       label.Color,
 			Description: new(label.Description),
 			Default:     label.IsDefault,
-		})
+		}
+		out = append(out, item)
 	}
 	return out
 }

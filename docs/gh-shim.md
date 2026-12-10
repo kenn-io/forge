@@ -115,19 +115,26 @@ never returns partial results.
 | --------------------------------- | ------------------------------------------------------------------- |
 | `gh pr list` (or `gh pr ls`)      | `--json`, `--state`, `--head`, `--base`, `--limit`, `--repo`        |
 | `gh pr view <number>`             | `--json`, `--repo`                                                  |
+| `gh issue view <number>`          | `--json`, `--repo`                                                  |
 
-- `--json` is required. Supported fields are `number`, `title`, `state`, `url`,
-  `body`, `isDraft`, `headRefName`, `headRefOid`, `baseRefName`, `createdAt`,
-  `updatedAt`, `closedAt`, and `mergedAt`.
+- `--json` is required.
+- Supported `gh pr` fields are `additions`, `baseRefName`, `baseRefOid`,
+  `body`, `changedFiles`, `closed`, `closedAt`, `createdAt`, `deletions`,
+  `fullDatabaseId`, `headRefName`, `headRefOid`, `id`, `isCrossRepository`,
+  `isDraft`, `labels`, `mergeCommit`, `mergedAt`, `number`, `state`, `title`,
+  `updatedAt`, and `url`.
+- Supported `gh issue` fields are `body`, `closed`, `closedAt`, `createdAt`,
+  `id`, `labels`, `number`, `state`, `title`, `updatedAt`, and `url`.
 - `--state` accepts `open`, `closed`, `merged`, or `all`. `--limit` accepts 1
   to 1000 and defaults to 30, as in `gh`.
 - Output must go to a pipe or file. Terminal output, `GH_FORCE_TTY`, and
   `CLICOLOR_FORCE` go to `gh`.
 - `--jq`, `--template`, `--web`, branch names or URLs in `gh pr view`,
-  `gh pr checks`, and every other command go to `gh`.
+  `gh issue list`, `gh pr checks`, and every other command go to `gh`.
 
-The JSON matches `gh` byte for byte, with sorted keys, `null` for unset dates,
-and a trailing newline.
+The JSON matches `gh` byte for byte, with sorted top-level keys, matching
+nested object field order, `null` for unset optional dates and merge commits,
+UTC `Z` timestamps, and a trailing newline.
 
 ## Repository detection
 
@@ -155,6 +162,7 @@ its own cache. Results are as current as Forge's normal sync.
   [Archive](archive.md).
 - `gh pr view <number>` works for any pull request Forge has stored. On a spoke,
   a number the spoke has not stored is read from the hub.
+- `gh issue view <number>` works for any issue Forge has stored locally.
 
 If a requested field is missing for any pull request in the result, the whole
 call goes to `gh`.

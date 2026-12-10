@@ -123,6 +123,9 @@ func adaptIssue(gql *platformgithub.GraphQLIssue) *gh.Issue {
 		User:              &gh.User{Login: new(authorLogin)},
 		AuthorAssociation: gql.AuthorAssociation, //nolint:staticcheck // Removed from Events payloads only; this data comes from REST detail or GraphQL.
 	}
+	if gql.ID != "" {
+		issue.NodeID = new(gql.ID)
+	}
 
 	created := gh.Timestamp{Time: gql.CreatedAt}
 	updated := gh.Timestamp{Time: gql.UpdatedAt}

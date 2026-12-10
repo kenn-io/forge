@@ -111,3 +111,82 @@ func TestGHShimStoredListsRequireInventoryAndPreserveGHFiltering(t *testing.T) {
 	assert.True(result.JSON200.Handled)
 	assert.Equal("[]\n", result.JSON200.Output)
 }
+
+func TestGHShimServesExtendedPullAndIssueSchemas(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+	srv, database := setupTestServer(t)
+	now := time.Date(2026, 2, 3, 4, 5, 6, 0, time.UTC)
+	filesChanged := 3
+	seedPR(t, database, "acme", "widget", 12, func(pr *db.MergeRequest) {
+		pr.PlatformID = 9007199254740993
+		pr.PlatformExternalID = "PR_kwDO12"
+		pr.PlatformHeadSHA = "head12"
+		pr.PlatformBaseSHA = "base12"
+		pr.HeadRepoCloneURL = "https://github.com/forker/widget.git"
+		pr.Additions = 14
+		pr.Deletions = 4
+		pr.FilesChanged = &filesChanged
+		pr.MergeCommitSHA = "ignored-test-merge"
+		pr.CreatedAt = now
+		pr.UpdatedAt = now
+	})
+	repo, err := database.GetRepoByIdentity(t.Context(), verifiedGitHubRepoIdentity("github.com", "acme", "widget"))
+	require.NoError(err)
+	require.NotNil(repo)
+	storedPR, err := database.GetVisibleMergeRequestByRepoIDAndNumber(t.Context(), repo.ID, 12)
+	require.NoError(err)
+	require.NotNil(storedPR)
+	require.NoError(database.ReplaceMergeRequestLabels(t.Context(), repo.ID, storedPR.ID, []db.Label{
+		{PlatformExternalID: "LA_1", Name: "bug", Description: "Broken", Color: "d73a4a", UpdatedAt: now},
+	}))
+
+	issueID, err := database.UpsertIssue(t.Context(), &db.Issue{
+		RepoID: repo.ID, PlatformID: 55, PlatformExternalID: "I_kwDO55", Number: 55,
+		URL: "https://github.com/acme/widget/issues/55", Title: "Issue 55", Body: "details",
+		State: "open", CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
+	})
+	require.NoError(err)
+	require.NoError(database.ReplaceIssueLabels(t.Context(), repo.ID, issueID, []db.Label{
+		{PlatformExternalID: "LA_1", Name: "bug", Description: "Broken", Color: "d73a4a", UpdatedAt: now},
+	}))
+
+	client := setupTestClient(t, srv)
+	prBody := generated.QueryGhBody{
+		Command: "view", Host: "github.com", Owner: "acme", Repo: "widget",
+		Number: 12, State: "open", Limit: 30,
+		Fields: []string{"additions", "baseRefOid", "changedFiles", "closed", "deletions", "fullDatabaseId", "id", "isCrossRepository", "labels", "mergeCommit"},
+	}
+	prResp, err := client.HTTP.QueryGhWithResponse(t.Context(), &generated.QueryGhRequestOptions{Body: &prBody})
+	require.NoError(err)
+	require.NotNil(prResp.JSON200)
+	require.True(prResp.JSON200.Handled, prResp.JSON200.Reason)
+	assert.Equal(
+		`{"additions":14,"baseRefOid":"base12","changedFiles":3,"closed":false,"deletions":4,"fullDatabaseId":"9007199254740993","id":"PR_kwDO12","isCrossRepository":true,"labels":[{"id":"LA_1","name":"bug","description":"Broken","color":"d73a4a"}],"mergeCommit":null}`+"\n",
+		prResp.JSON200.Output,
+	)
+
+	issueBody := generated.QueryGhBody{
+		Command: "issue_view", Host: "github.com", Owner: "acme", Repo: "widget",
+		Number: 55, State: "open", Limit: 30,
+		Fields: []string{"body", "closed", "closedAt", "createdAt", "id", "labels", "number", "state", "title", "updatedAt", "url"},
+	}
+	issueResp, err := client.HTTP.QueryGhWithResponse(t.Context(), &generated.QueryGhRequestOptions{Body: &issueBody})
+	require.NoError(err)
+	require.NotNil(issueResp.JSON200)
+	require.True(issueResp.JSON200.Handled, issueResp.JSON200.Reason)
+	assert.Equal(
+		`{"body":"details","closed":false,"closedAt":null,"createdAt":"2026-02-03T04:05:06Z","id":"I_kwDO55","labels":[{"id":"LA_1","name":"bug","description":"Broken","color":"d73a4a"}],"number":55,"state":"OPEN","title":"Issue 55","updatedAt":"2026-02-03T04:05:06Z","url":"https://github.com/acme/widget/issues/55"}`+"\n",
+		issueResp.JSON200.Output,
+	)
+
+	// Querying a PR number through issue view delegates so gh can resolve issueOrPullRequest.
+	prAsIssue := issueBody
+	prAsIssue.Number = 12
+	missResp, err := client.HTTP.QueryGhWithResponse(t.Context(), &generated.QueryGhRequestOptions{Body: &prAsIssue})
+	require.NoError(err)
+	require.NotNil(missResp.JSON200)
+	assert.False(missResp.JSON200.Handled)
+	assert.Equal("data_unavailable", missResp.JSON200.Reason)
+}

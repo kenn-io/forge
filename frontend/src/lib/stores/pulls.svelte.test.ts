@@ -442,6 +442,60 @@ describe("pulls store display order", () => {
     expect(get.mock.calls.slice(1).every(([query]) => query?.repo !== undefined)).toBe(true);
   });
 
+  it("rereads shown repository groups four at a time after a poll", async () => {
+    const repos = ["one", "two", "three", "four", "five"];
+    // The first page holds each repository's first pull; its second is past the page.
+    const rows = [
+      ...repos.map((name, index) => pull(1001 + index, name, "2026-05-20T15:00:00Z")),
+      ...Array.from({ length: 300 }, (_, index) => pull(index + 1, "web", "2026-05-20T15:00:00Z")),
+      ...repos.map((name, index) => pull(2001 + index, name, "2026-05-20T15:00:00Z")),
+    ];
+    let holdRepoReads = false;
+    const held: (() => void)[] = [];
+    const get = vi.fn(async (query?: PullsParams) => {
+      if (query?.repo && holdRepoReads) await new Promise<void>((release) => held.push(release));
+      return rows
+        .filter(
+          (row) =>
+            (!query?.repo || query.repo.endsWith(`/${row.repo.repo_path}`)) &&
+            (!query?.numbers || query.numbers.includes(row.Number)),
+        )
+        .slice(0, query?.limit);
+    });
+    const store = createPullsStore({
+      client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }),
+      getGroupByRepo: () => true,
+    });
+    await loadPulls(store);
+    const done = vi.fn();
+    for (const [index, name] of repos.entries()) {
+      store.selectPR("acme", name, 1001 + index, "github", "github.com", `acme/${name}`);
+      store.selectNextPR(done);
+      await vi.waitFor(() => expect(done).toHaveBeenCalledTimes(index + 1));
+      expect(store.getSelectedPR()?.number).toBe(2001 + index);
+    }
+    holdRepoReads = true;
+
+    const reconcile = runtime!.runCommand(store.reconcilePullsEffect(), {
+      operation: "refresh pulls",
+      safeContext: {},
+      onFailure: () => undefined,
+    }).exit;
+    await vi.waitFor(() => expect(held).toHaveLength(4));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(held).toHaveLength(4);
+    holdRepoReads = false;
+    for (const release of held) release();
+    await reconcile;
+
+    expect(
+      get.mock.calls
+        .slice(-5)
+        .map(([query]) => query?.repo)
+        .sort(),
+    ).toEqual(repos.map((name) => `github|github.com/acme/${name}`).sort());
+  });
+
   it("moves to a loaded stack member without fetching more rows", async () => {
     const rows = Array.from({ length: 200 }, (_, index) => pull(index + 1, "api", "2026-05-20T15:00:00Z"));
     rows[1] = pull(2, "api", "2026-05-20T15:00:00Z", { stack: { stack_id: 7, position: 1, size: 2 } });

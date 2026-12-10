@@ -67,6 +67,8 @@ export interface PullsStoreOptions {
 
 /** Rows of one repository added by each read at the edge of its group. */
 const REPO_GROUP_PAGE_SIZE = 200;
+/** Repository group rereads in flight at once; matches the server's read pool. */
+const REPO_GROUP_REFRESH_CONCURRENCY = 4;
 /** Rows on each side of the opened pull request that a visible-set refresh covers. */
 const VISIBLE_REFRESH_RADIUS = 50;
 function visiblePullRef(ref: ProviderRouteRef, number: number): VisiblePullRef {
@@ -590,7 +592,10 @@ export function createPullsStore(opts: PullsStoreOptions) {
   function refreshRepoGroups() {
     return Effect.suspend(() => {
       const members = getGroupByRepo() ? [...repoReads.values()].flatMap(({ rows }) => rows.slice(0, 1)) : [];
-      return Effect.forEach(members, (member) => readRepoGroup(member, 0), { discard: true });
+      return Effect.forEach(members, (member) => readRepoGroup(member, 0), {
+        concurrency: REPO_GROUP_REFRESH_CONCURRENCY,
+        discard: true,
+      });
     });
   }
 

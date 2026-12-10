@@ -133,6 +133,9 @@ func TestListActiveExternalAgentSessionsIncludesIdleT3CodeThreads(t *testing.T) 
 		Agent: "claude", SessionID: "handed-off", CWD: "/work", T3CodeThreadID: "mcp:6a1d2f3b-1c8e-5d2f-0b54-3e7a9f2c8d01",
 	}))
 	require.NoError(database.MarkExternalAgentSessionHandedOff(ctx, "claude", "handed-off", time.Now()))
+	// Sessions first seen in the same millisecond still list in arrival order.
+	_, err := database.WriteDB().ExecContext(ctx, `UPDATE forge_external_agent_sessions SET first_seen_at = ?`, time.Now().UTC())
+	require.NoError(err)
 
 	active, err := database.ListActiveExternalAgentSessions(ctx)
 	require.NoError(err)

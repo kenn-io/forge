@@ -22,7 +22,7 @@
   let error = $state("");
   let code = $state("");
   let url = $state("");
-  let tokenForm = $state(false);
+  let tokenForm = $state(untrack(() => provider === "github" && !githubSignIn));
   let controller: AbortController | undefined;
   const defaultHost = $derived(repoImportProvider(provider).defaultHost);
   const hostHint = $derived(existingHosts.some((h) => h.toLowerCase() === defaultHost.toLowerCase()) ? "git.example.com" : defaultHost);

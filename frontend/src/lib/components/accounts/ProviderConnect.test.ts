@@ -84,6 +84,17 @@ describe("ProviderConnect", () => {
     expect(connectAccount).not.toHaveBeenCalled();
   });
 
+  it("keeps a GitHub token form open when browser sign-in support arrives after it", async () => {
+    const { rerender } = render(ProviderConnect, {
+      props: { provider: "github", githubSignIn: false, onConnected: vi.fn() },
+    });
+    expect(screen.getByLabelText("Token")).toBeTruthy();
+    await rerender({ provider: "github", githubSignIn: true, onConnected: vi.fn() });
+    expect(screen.getByLabelText("Token")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Create one on GitHub" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
+  });
+
   it.each([
     { state: "denied", message: "GitHub sign-in was denied" },
     { state: "expired", message: "GitHub sign-in expired" },

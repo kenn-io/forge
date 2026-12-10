@@ -227,6 +227,7 @@
     flex-wrap: wrap;
     gap: var(--space-3);
   }
+  .provider-copy:has(> :global(.connect)) > .readiness-actions { margin-top: var(--space-4); }
 
   @media (max-width: 640px) {
     .provider-row {

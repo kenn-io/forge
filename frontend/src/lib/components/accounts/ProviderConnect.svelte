@@ -122,7 +122,7 @@
   .host { display: flex; align-items: center; min-height: 28px; color: var(--text-muted); overflow-wrap: anywhere; }
   code { font-size: var(--font-size-lg); }
   .error { color: var(--accent-red); margin: 0; }
-  .hint { margin: 0; color: var(--text-muted); font-size: var(--font-size-sm); }
+  .hint { contain: inline-size; justify-self: stretch; margin: 0; color: var(--text-muted); font-size: var(--font-size-sm); }
   .hint code { font-size: inherit; }
   @media (max-width: 640px) { .fields { align-items: stretch; flex-direction: column; } }
 </style>

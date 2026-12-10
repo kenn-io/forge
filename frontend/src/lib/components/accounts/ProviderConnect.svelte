@@ -108,6 +108,7 @@
       <Button disabled={busy || !host || !token} onclick={connect} label={submitLabel}>{#if busy}<Spinner size={13} />{/if}</Button>
       {#if onCancel}<Button onclick={cancel}>Cancel</Button>{/if}
     </div>
+    {#if provider === "github"}<p class="hint">Use a classic token with the <code>repo</code> and <code>read:org</code> scopes. <a href="https://github.com/settings/tokens/new?scopes=repo,read:org" target="_blank" rel="noopener noreferrer">Create one on GitHub</a></p>{/if}
   {/if}
   {#if error}<p role="alert" class="error">{error}</p>{/if}
 </div>
@@ -119,7 +120,8 @@
   .code { align-items: center; }
   label, .field { display: grid; gap: var(--space-1); flex: 1; }
   .host { display: flex; align-items: center; min-height: 28px; color: var(--text-muted); overflow-wrap: anywhere; }
-  code { font-size: var(--font-size-lg); }
+  .code code { font-size: var(--font-size-lg); }
   .error { color: var(--accent-red); margin: 0; }
+  .hint { margin: 0; color: var(--text-muted); font-size: var(--font-size-sm); }
   @media (max-width: 640px) { .fields { align-items: stretch; flex-direction: column; } }
 </style>

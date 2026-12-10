@@ -43,6 +43,17 @@ describe("ProviderConnect", () => {
       { signal: expect.any(AbortSignal) as AbortSignal },
     );
     expect(token.value).toBe("");
+    expect(screen.queryByRole("link", { name: "Create one on GitHub" })).toBeNull();
+  });
+
+  it("says which scopes a GitHub token needs and links to GitHub's token page", () => {
+    render(ProviderConnect, { props: { provider: "github", onConnected: vi.fn() } });
+    const hint = screen.getByText(/Use a classic token/);
+    expect(hint.textContent).toContain("repo");
+    expect(hint.textContent).toContain("read:org");
+    expect(screen.getByRole("link", { name: "Create one on GitHub" }).getAttribute("href")).toBe(
+      "https://github.com/settings/tokens/new?scopes=repo,read:org",
+    );
   });
 
   it("connects GitHub after browser approval", async () => {
@@ -112,6 +123,7 @@ describe("ProviderConnect", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     expect(onCancel).toHaveBeenCalledTimes(cancelCalls);
     expect(screen.queryByLabelText("Token") !== null).toBe(tokenVisible);
+    expect(screen.queryByRole("link", { name: "Create one on GitHub" }) !== null).toBe(tokenVisible);
     expect(onConnected).not.toHaveBeenCalled();
   });
 });

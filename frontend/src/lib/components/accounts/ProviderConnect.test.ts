@@ -116,6 +116,7 @@ describe("ProviderConnect", () => {
     render(ProviderConnect, { props: { provider: "github", githubSignIn: true, onConnected, onCancel } });
     await fireEvent.click(screen.getByRole("button", { name: "Sign in with GitHub" }));
     await screen.findByText("ABCD-1234");
+    expect(screen.queryByRole("link", { name: "Create one on GitHub" })).toBeNull();
     expect(signal?.aborted).toBe(false);
     await fireEvent.click(screen.getByRole("button", { name }));
     expect(signal?.aborted).toBe(true);

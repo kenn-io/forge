@@ -98,33 +98,31 @@
     {/if}
     <div class="actions"><Button onclick={cancel}>Cancel</Button><Button onclick={useToken}>Use a token instead</Button></div>
   {:else}
-    <div class="token-form">
-      <div class="fields">
-        {#if fixedHost}
-          <div class="field" role="group" aria-labelledby={hostLabelId}><span id={hostLabelId}>Host</span><span class="host">{host}</span></div>
-        {:else}
-          <label>Host <TextInput block bind:value={host} disabled={busy || provider === "github"} placeholder={hostHint} /></label>
-        {/if}
-        <label>Token <TextInput block type="password" bind:value={token} disabled={busy} /></label>
-        <Button disabled={busy || !host || !token} onclick={connect} label={submitLabel}>{#if busy}<Spinner size={13} />{/if}</Button>
-        {#if onCancel}<Button onclick={cancel}>Cancel</Button>{/if}
-      </div>
-      {#if provider === "github"}<p class="hint">Use a classic token with the <code>repo</code> and <code>read:org</code> scopes. <a href="https://github.com/settings/tokens/new?scopes=repo,read:org" target="_blank" rel="noopener noreferrer">Create one on GitHub</a></p>{/if}
+    <div class="fields">
+      {#if fixedHost}
+        <div class="field" role="group" aria-labelledby={hostLabelId}><span id={hostLabelId}>Host</span><span class="host">{host}</span></div>
+      {:else}
+        <label>Host <TextInput block bind:value={host} disabled={busy || provider === "github"} placeholder={hostHint} /></label>
+      {/if}
+      <label>Token <TextInput block type="password" bind:value={token} disabled={busy} /></label>
+      <Button disabled={busy || !host || !token} onclick={connect} label={submitLabel}>{#if busy}<Spinner size={13} />{/if}</Button>
+      {#if onCancel}<Button onclick={cancel}>Cancel</Button>{/if}
     </div>
+    {#if provider === "github"}<p class="hint">Use a classic token with the <code>repo</code> and <code>read:org</code> scopes. <a href="https://github.com/settings/tokens/new?scopes=repo,read:org" target="_blank" rel="noopener noreferrer">Create one on GitHub</a></p>{/if}
   {/if}
   {#if error}<p role="alert" class="error">{error}</p>{/if}
 </div>
 
 <style>
   .connect { display: grid; justify-items: start; gap: var(--space-3); }
-  .token-form { display: grid; gap: var(--space-3); }
   .fields, .code, .actions { display: flex; gap: var(--space-3); }
   .fields { align-items: end; }
   .code { align-items: center; }
   label, .field { display: grid; gap: var(--space-1); flex: 1; }
   .host { display: flex; align-items: center; min-height: 28px; color: var(--text-muted); overflow-wrap: anywhere; }
-  .code code { font-size: var(--font-size-lg); }
+  code { font-size: var(--font-size-lg); }
   .error { color: var(--accent-red); margin: 0; }
-  .hint { contain: inline-size; margin: 0; color: var(--text-muted); font-size: var(--font-size-sm); }
+  .hint { margin: 0; color: var(--text-muted); font-size: var(--font-size-sm); }
+  .hint code { font-size: inherit; }
   @media (max-width: 640px) { .fields { align-items: stretch; flex-direction: column; } }
 </style>

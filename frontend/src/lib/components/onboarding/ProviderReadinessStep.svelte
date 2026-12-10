@@ -29,7 +29,7 @@
   let { tooling, retrying, retryError, onCheckAgain, onContinueGitHub, onChooseRepositories, hub, hubResolved, busy, children }: Props = $props();
   let expanded = $state("");
   let showOther = $state<boolean | null>(null);
-  let githubSignIn = $state(false);
+  let githubSignIn = $state<boolean | null>(null);
   let accountsLoaded = $state(false);
   let connected = $state<Record<string, { kind: string; host: string; login: string; ready: boolean; credential: boolean; reason?: string }>>({});
   let restartRequired = $state(false);
@@ -100,7 +100,7 @@
                 <CopyCommand command={`gh auth login --hostname ${enterpriseHost}`} label="GitHub CLI sign-in command" />
               {/if}
               {#each accounts.filter((account) => !account.ready && (account.reason || account.credential)) as account (account.host)}<span class="enterprise-hint">{account.host} is unavailable{account.reason ? `: ${account.reason}` : ""}.</span>{/each}
-              {#if canConnect}<ProviderConnect provider={provider.id} {...(hasCredential ? { initialHost: "" } : {})} existingHosts={accounts.map((account) => account.host)} {githubSignIn} onCancel={() => { expanded = ""; }} onConnected={(host, login, restart) => {
+              {#if canConnect}<ProviderConnect provider={provider.id} {...(hasCredential ? { initialHost: "" } : {})} existingHosts={accounts.map((account) => account.host)} githubSignIn={githubSignIn === true} onCancel={() => { expanded = ""; }} onConnected={(host, login, restart) => {
                 accountsVersion++;
                 connected[`${provider.id}/${host}`] = { kind: provider.id, host, login, ready: restart ? (connected[`${provider.id}/${host}`]?.ready ?? false) : true, credential: true };
                 restartRequired ||= restart;
@@ -110,7 +110,7 @@
               {#if retryError}<p role="alert">{retryError}</p>{/if}
               <div class="readiness-actions"><Button disabled={busy || retrying} onclick={() => { refreshAccounts(); onCheckAgain(); }}>Check again</Button>{#if hub}<HubAccountsLink {hub} />{/if}</div>
             {:else if canConnect}
-              <div class="connect-action"><Button disabled={busy || (provider.id === "github" && !accountsLoaded)} onclick={() => { expanded = provider.id; }}>{hasCredential && ready ? "Add host" : provider.id === "github" ? (githubSignIn ? "Sign in with GitHub" : "Connect with a token") : "Connect"}</Button></div>
+              <div class="connect-action"><Button disabled={busy} onclick={() => { expanded = provider.id; }}>{hasCredential && ready ? "Add host" : provider.id === "github" ? (githubSignIn === null ? "Connect" : githubSignIn ? "Sign in with GitHub" : "Connect with a token") : "Connect"}</Button></div>
             {:else if !ready || hub || (provider.id === "github" && enterpriseHost)}
               <Button disabled={busy} onclick={() => { expanded = provider.id; }}>Details</Button>
             {/if}
@@ -223,7 +223,6 @@
   }
 
   .readiness-actions {
-    margin-top: var(--space-4);
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-3);

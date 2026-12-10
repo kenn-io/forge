@@ -58,7 +58,7 @@ describe("ProviderReadinessStep", () => {
     });
     const row = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
     expect(within(row).getByRole("button", { name: "Continue with GitHub" })).toBeTruthy();
-    expect(within(row).queryByRole("button", { name: "Connect with a token" })).toBeNull();
+    expect(within(row).queryByRole("button", { name: /^Connect|Sign in with GitHub/ })).toBeNull();
   });
   it.each([
     { githubSignIn: false, label: "Connect with a token" },
@@ -69,7 +69,7 @@ describe("ProviderReadinessStep", () => {
     const row = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
     expect(await within(row).findByRole("button", { name: label })).toBeTruthy();
   });
-  it("holds GitHub's connect action until it knows which sign-in path the server offers", async () => {
+  it("offers an enabled neutral Connect for GitHub until it knows which sign-in path the server offers", async () => {
     let finishList: (value: Awaited<ReturnType<typeof listAccounts>>) => void = () => {};
     vi.mocked(listAccounts).mockReturnValueOnce(
       new Promise((resolve) => {
@@ -78,10 +78,9 @@ describe("ProviderReadinessStep", () => {
     );
     renderStep({ ...callbacks, tooling });
     const row = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
-    expect(within(row).getByRole<HTMLButtonElement>("button", { name: "Connect with a token" }).disabled).toBe(true);
+    expect(within(row).getByRole<HTMLButtonElement>("button", { name: "Connect" }).disabled).toBe(false);
     finishList({ accounts: [], githubSignIn: true });
-    const button = await within(row).findByRole<HTMLButtonElement>("button", { name: "Sign in with GitHub" });
-    expect(button.disabled).toBe(false);
+    expect(await within(row).findByRole("button", { name: "Sign in with GitHub" })).toBeTruthy();
   });
   it("links a spoke to its hub instead of offering Connect", async () => {
     vi.mocked(listAccounts).mockResolvedValueOnce({
@@ -186,7 +185,7 @@ describe("ProviderReadinessStep", () => {
     });
     await waitFor(() => expect(listAccounts).toHaveBeenCalled());
     const row = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
-    await fireEvent.click(within(row).getByRole("button", { name: /Connect with a token|Add host|Details/ }));
+    await fireEvent.click(await within(row).findByRole("button", { name: /Connect with a token|Add host|Details/ }));
     if (accounts.some((account) => account.ready)) await screen.findByRole("button", { name: "Choose repositories" });
     if (hint) {
       expect(screen.getByText(/For ghe.example.org/).textContent).toContain(
@@ -418,7 +417,7 @@ describe("ProviderReadinessStep", () => {
     expect(screen.getByRole("button", { name: "Copy prompt" })).toBeTruthy();
     expect(screen.getByRole("navigation", { name: "Forge documentation" })).toBeTruthy();
     const github = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
-    await fireEvent.click(within(github).getByRole("button", { name: "Connect with a token" }));
+    await fireEvent.click(await within(github).findByRole("button", { name: "Connect with a token" }));
     await fireEvent.click(within(github).getByRole("button", { name: "Check again" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Copy prompt" })).toBeNull());
   });
@@ -488,7 +487,7 @@ describe("ProviderReadinessStep", () => {
     await waitFor(() => expect(within(row).queryByText(/GitHub CLI/)).toBeNull());
   });
 
-  it("keeps the step's own action usable while provider rows are busy", () => {
+  it("keeps the step's own action usable while provider rows are busy", async () => {
     renderStep({
       ...callbacks,
       busy: true,
@@ -496,7 +495,7 @@ describe("ProviderReadinessStep", () => {
       children: createRawSnippet(() => ({ render: () => '<button type="button">Continue</button>' })),
     });
     expect(insideInert(screen.getByRole("button", { name: "Continue" }))).toBe(false);
-    expect(insideInert(screen.getByRole("button", { name: "Connect with a token" }))).toBe(true);
+    expect(insideInert(await screen.findByRole("button", { name: "Connect with a token" }))).toBe(true);
   });
 
   it.each([

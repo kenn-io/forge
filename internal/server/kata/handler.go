@@ -59,6 +59,9 @@ type Handler struct {
 	configRepoPath         func(config.Repo) string
 	stop                   context.Context
 
+	daemonClientsMu sync.Mutex
+	daemonClients   map[string]*http.Client
+
 	kataHealthMu       sync.Mutex
 	kataHealthCache    map[string]kataDaemonHealthCacheEntry
 	kataHealthInFlight map[string]*kataDaemonInflightProbe
@@ -120,6 +123,7 @@ func New(deps Deps) *Handler {
 		samePlatformHost:       deps.SamePlatformHost,
 		configRepoPath:         deps.ConfigRepoPath,
 		stop:                   stop,
+		daemonClients:          make(map[string]*http.Client),
 		kataLinkHydrationGlobalSlots: make(
 			chan struct{}, kataLinkHydrationGlobalConcurrency,
 		),

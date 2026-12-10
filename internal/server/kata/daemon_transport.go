@@ -23,26 +23,40 @@ type kataDaemonReadResult struct {
 	body   []byte
 }
 
+// kataDaemonHTTPClient returns the handler's shared client for d so daemon
+// reads reuse pooled connections. TCP daemons share one transport, which pools
+// per host; each Unix socket gets its own because its dialer fixes the path.
 func (h *Handler) kataDaemonHTTPClient(d katacatalog.Daemon) (*http.Client, string, error) {
 	target, transport, err := kataDaemonProxyTarget(d.URL)
 	if err != nil {
 		return nil, "", err
 	}
+	base := strings.TrimSuffix(target.String(), "/")
+	key := ""
+	if transport != nil {
+		key = d.URL
+	}
+	h.daemonClientsMu.Lock()
+	defer h.daemonClientsMu.Unlock()
+	if client, ok := h.daemonClients[key]; ok {
+		return client, base, nil
+	}
 	if transport == nil {
 		transport = h.newHTTPTransport()
 	}
-	transport = disposableKataDaemonTransport(transport)
-	base := strings.TrimSuffix(target.String(), "/")
-	return &http.Client{
+	client := &http.Client{
 		Transport: tracing.HTTPTransport(transport),
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
-	}, base, nil
+	}
+	h.daemonClients[key] = client
+	return client, base, nil
 }
 
 // DefaultDaemonHTTPClient builds a redirect-safe client using the standard
-// Kata transport, including Unix-socket targets.
+// Kata transport, including Unix-socket targets. Each call owns a new
+// transport, so it closes every connection after its response.
 func DefaultDaemonHTTPClient(d katacatalog.Daemon) (*http.Client, string, error) {
 	target, transport, err := kataDaemonProxyTarget(d.URL)
 	if err != nil {
@@ -84,6 +98,9 @@ func kataDaemonProxyTarget(target string) (*url.URL, http.RoundTripper, error) {
 				var dialer net.Dialer
 				return dialer.DialContext(ctx, "unix", socketPath)
 			},
+			// Close pooled connections to a socket nothing reads any more,
+			// such as one dropped from the catalog.
+			IdleConnTimeout: 90 * time.Second,
 		}, nil
 	default:
 		return nil, nil, errors.New("daemon url scheme must be http, https, or unix")

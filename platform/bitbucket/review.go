@@ -8,6 +8,7 @@ import (
 	"uuid"
 
 	"go.kenn.io/forge/platform"
+	"golang.org/x/sync/errgroup"
 )
 
 func (c *Client) ListMergeRequestReviewThreads(ctx context.Context, ref platform.RepoRef, number int) ([]platform.MergeRequestReviewThread, error) {
@@ -155,8 +156,33 @@ func (c *Client) ListReviewerAccounts(ctx context.Context, ref platform.RepoRef,
 	if err != nil {
 		return platform.ReviewerAccounts{}, err
 	}
-	p, err := request[pull](ctx, c, "GET", target+"/pullrequests/"+strconv.Itoa(number), nil)
-	if err != nil {
+	type membership struct {
+		User user `json:"user"`
+	}
+	var (
+		p             pull
+		members       []membership
+		membersFailed string
+	)
+	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() error {
+		var err error
+		p, err = request[pull](gctx, c, "GET", target+"/pullrequests/"+strconv.Itoa(number), nil)
+		return err
+	})
+	g.Go(func() error {
+		first, err := request[page[membership]](gctx, c, "GET", apiURL+"/workspaces/"+url.PathEscape(ref.Owner)+"/members?pagelen=100", nil)
+		if err != nil {
+			membersFailed = "Could not load workspace members. Check workspace access and the read:workspace:bitbucket token scope. Existing reviewers can still be removed."
+			return nil //nolint:nilerr // Existing reviewers remain usable when membership lookup fails.
+		}
+		members, err = collect(gctx, c, first)
+		if err != nil {
+			membersFailed = "Could not load all workspace members. Retry to choose a new reviewer. Existing reviewers can still be removed."
+		}
+		return nil //nolint:nilerr // Preserve current reviewer labels and removal after a paging failure.
+	})
+	if err := g.Wait(); err != nil {
 		return platform.ReviewerAccounts{}, err
 	}
 	result := platform.ReviewerAccounts{Accounts: []platform.ReviewerAccount{}}
@@ -177,18 +203,9 @@ func (c *Client) ListReviewerAccounts(ctx context.Context, ref platform.RepoRef,
 			return platform.ReviewerAccounts{}, err
 		}
 	}
-	type membership struct {
-		User user `json:"user"`
-	}
-	first, err := request[page[membership]](ctx, c, "GET", apiURL+"/workspaces/"+url.PathEscape(ref.Owner)+"/members?pagelen=100", nil)
-	if err != nil {
-		result.CandidateError = "Could not load workspace members. Check workspace access and the read:workspace:bitbucket token scope. Existing reviewers can still be removed."
-		return result, nil //nolint:nilerr // Existing reviewers remain usable when membership lookup fails.
-	}
-	members, err := collect(ctx, c, first)
-	if err != nil {
-		result.CandidateError = "Could not load all workspace members. Retry to choose a new reviewer. Existing reviewers can still be removed."
-		return result, nil //nolint:nilerr // Preserve current reviewer labels and removal after a paging failure.
+	if membersFailed != "" {
+		result.CandidateError = membersFailed
+		return result, nil
 	}
 	for _, m := range members {
 		if m.User.UUID != p.Author.UUID {

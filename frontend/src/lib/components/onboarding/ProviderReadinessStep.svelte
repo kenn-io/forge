@@ -110,7 +110,7 @@
               {#if retryError}<p role="alert">{retryError}</p>{/if}
               <div class="readiness-actions"><Button disabled={busy || retrying} onclick={() => { refreshAccounts(); onCheckAgain(); }}>Check again</Button>{#if hub}<HubAccountsLink {hub} />{/if}</div>
             {:else if canConnect}
-              <div class="connect-action"><Button disabled={busy} onclick={() => { expanded = provider.id; }}>{hasCredential && ready ? "Add host" : provider.id === "github" ? (githubSignIn ? "Sign in with GitHub" : "Connect with a token") : "Connect"}</Button></div>
+              <div class="connect-action"><Button disabled={busy || (provider.id === "github" && !accountsLoaded)} onclick={() => { expanded = provider.id; }}>{hasCredential && ready ? "Add host" : provider.id === "github" ? (githubSignIn ? "Sign in with GitHub" : "Connect with a token") : "Connect"}</Button></div>
             {:else if !ready || hub || (provider.id === "github" && enterpriseHost)}
               <Button disabled={busy} onclick={() => { expanded = provider.id; }}>Details</Button>
             {/if}

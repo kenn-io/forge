@@ -69,6 +69,20 @@ describe("ProviderReadinessStep", () => {
     const row = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
     expect(await within(row).findByRole("button", { name: label })).toBeTruthy();
   });
+  it("holds GitHub's connect action until it knows which sign-in path the server offers", async () => {
+    let finishList: (value: Awaited<ReturnType<typeof listAccounts>>) => void = () => {};
+    vi.mocked(listAccounts).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishList = resolve;
+      }),
+    );
+    renderStep({ ...callbacks, tooling });
+    const row = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
+    expect(within(row).getByRole<HTMLButtonElement>("button", { name: "Connect with a token" }).disabled).toBe(true);
+    finishList({ accounts: [], githubSignIn: true });
+    const button = await within(row).findByRole<HTMLButtonElement>("button", { name: "Sign in with GitHub" });
+    expect(button.disabled).toBe(false);
+  });
   it("links a spoke to its hub instead of offering Connect", async () => {
     vi.mocked(listAccounts).mockResolvedValueOnce({
       accounts: [{ kind: "forgejo", host: "code.example.org", ready: false, credential: false }],

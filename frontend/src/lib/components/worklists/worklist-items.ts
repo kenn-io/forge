@@ -373,13 +373,24 @@ export function worklistChangedFilterActive(items: readonly WorklistItem[], filt
   return filters.changedOnly && items.some(worklistItemNotFresh);
 }
 
-/** The rail's rows in the stored order, state filter, and filters, as shown with every section expanded. */
+/**
+ * The rail's rows in the stored order, state filter, filters, and header
+ * repository filter, as shown with every section expanded. The repository
+ * filter applies before grouping, since a section sits where its first shown
+ * item ranks, but the changed filter stays on while any item on the list changed.
+ */
 export function worklistStoredRows(
   items: readonly WorklistItem[],
   filters: WorklistFilters,
+  repoFilter: string | undefined,
   teamMembers?: SearchTeamRosterLookup,
 ): WorklistItem[] {
-  const matching = worklistItemsMatching(items, readWorklistStateFilter(), filters, teamMembers);
+  const matching = worklistItemsMatching(
+    worklistItemsInRepos(items, repoFilter),
+    readWorklistStateFilter(),
+    filters,
+    teamMembers,
+  );
   const shown = worklistChangedFilterActive(items, filters) ? matching.filter(worklistItemNotFresh) : matching;
   return readWorklistOrder() === "score"
     ? worklistItemsByScore(shown)

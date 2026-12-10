@@ -477,6 +477,19 @@ describe("WorklistView", () => {
     );
   });
 
+  it("opens the first row the rail shows when the repository filter reorders sections", async () => {
+    const items = reviewQueueItems();
+    items[1] = { ...items[1]!, repo: items[2]!.repo };
+    server.lists = [worklistResponse(5, "Review queue", items)];
+    setGlobalRepo("github|example.com/acme/widgets");
+    renderView("/worklists", server);
+
+    await waitFor(() =>
+      expect(currentPath()).toContain("/worklists/5?selected=issue%3A7&provider=github&platform_host=example.com"),
+    );
+    expect(rowTitles()).toEqual(["Theme toggle does not stick", "Mirror host stub PR"]);
+  });
+
   it("keeps Changed on when the selected repositories have no changed items", async () => {
     const items = reviewQueueItems();
     items[1] = { ...items[1]!, repo: { ...items[1]!.repo, name: "gadgets", repo_path: "acme/gadgets" } };

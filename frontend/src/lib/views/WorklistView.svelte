@@ -188,7 +188,7 @@
     }
     if (hasPendingGitHubTeamLookup(searchTeams)) return;
     selectFirstItemOnArrival = null;
-    const rows = untrack(() => worklistStoredRows(worklistItemsInRepos(worklist.items, getGlobalRepo()), filters, getCachedGitHubTeamMembers));
+    const rows = untrack(() => worklistItemsInRepos(worklistStoredRows(worklist.items, filters, getCachedGitHubTeamMembers), getGlobalRepo()));
     const rememberedKey = untrack(() => lastWorklistItemKey(worklist.id));
     const first = rows.find((item) => worklistItemKey(item) === rememberedKey) ?? rows[0];
     if (first) untrack(() => replaceUrl(buildWorklistRoute(worklist.id, worklistItemSelection(first))));
@@ -232,7 +232,7 @@
   function visibleKeys(list: Worklist): readonly string[] {
     const reported = isSidebarCollapsed ? undefined : visibleOrders.get(list);
     if (reported) return reported;
-    return worklistStoredRows(worklistItemsInRepos(list.items, getGlobalRepo()), filters, getCachedGitHubTeamMembers).map(worklistItemKey);
+    return worklistItemsInRepos(worklistStoredRows(list.items, filters, getCachedGitHubTeamMembers), getGlobalRepo()).map(worklistItemKey);
   }
 
   // An agent rewrite can drop the open item. Move to the item that now takes

@@ -4,6 +4,7 @@ import { Effect } from "effect";
 import { createMockApiFetch, jsonResponse, type MockRouteOverride } from "../../test/mockApiFetch.js";
 import {
   WORKLIST_HANDLED_AT,
+  reviewQueueItems,
   worklistResponse,
   worklistRoutes,
   type WorklistServer,
@@ -465,6 +466,31 @@ describe("WorklistView", () => {
 
     setGlobalRepo(undefined);
     await waitFor(() => expect(rowTitles()).toHaveLength(3));
+  });
+
+  it("opens the first item in the header's selected repositories", async () => {
+    setGlobalRepo("github|example.com/acme/widgets");
+    renderView("/worklists", server);
+
+    await waitFor(() =>
+      expect(currentPath()).toContain("/worklists/5?selected=pr%3A84&provider=github&platform_host=example.com"),
+    );
+  });
+
+  it("keeps Changed on when the selected repositories have no changed items", async () => {
+    const items = reviewQueueItems();
+    items[1] = { ...items[1]!, repo: { ...items[1]!.repo, name: "gadgets", repo_path: "acme/gadgets" } };
+    server.lists = [worklistResponse(5, "Review queue", items)];
+    renderView("/worklists/5", server);
+    await fireEvent.click(await screen.findByRole("button", { name: "2 changed since" }));
+
+    setGlobalRepo("github|github.com/acme/gadgets");
+
+    const toggle = await screen.findByRole("button", { name: "0 changed since" });
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(rowTitles()).toEqual([]);
+    await fireEvent.click(toggle);
+    expect(rowTitles()).toEqual(["Theme toggle does not stick"]);
   });
 
   it("says a review may cover an older head when the PR has new commits", async () => {

@@ -112,7 +112,7 @@
     worklistItemsMatching(repoItems, stateFilter, filters, getCachedGitHubTeamMembers),
   );
   const changedCount = $derived(shownItems.filter(worklistItemNotFresh).length);
-  const changedFilterActive = $derived(worklistChangedFilterActive(repoItems, filters));
+  const changedFilterActive = $derived(worklistChangedFilterActive(worklist.items, filters));
   const filteredItems = $derived(changedFilterActive ? shownItems.filter(worklistItemNotFresh) : shownItems);
   const sections = $derived(worklistSections(filteredItems));
   const showSectionHeaders = $derived(order === "agent" && sections.some((section) => section.section !== ""));

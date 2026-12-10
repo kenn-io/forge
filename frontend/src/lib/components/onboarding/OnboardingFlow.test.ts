@@ -437,6 +437,23 @@ describe("OnboardingFlow", () => {
     expect(mocks.navigate).toHaveBeenCalledWith("/workspaces");
   });
 
+  it("counts a quoted pasted path once and ignores empty quotes", async () => {
+    mocks.listLocalRepositories.mockReturnValue(
+      Effect.succeed({
+        home_dir: "/home/user",
+        repositories: [{ name: "alpha", local_path: "/home/user/code/alpha", added: false }],
+      }),
+    );
+    renderFlow(storeFixture().stores);
+    await screen.findByRole("checkbox", { name: /alpha/ });
+    const input = screen.getByRole("textbox", { name: "Other location" });
+    await fireEvent.input(input, { target: { value: '"/home/user/code/alpha"' } });
+    expect(screen.getByRole("button", { name: "Continue with 1 repository" })).toBeTruthy();
+    await fireEvent.input(input, { target: { value: '""' } });
+    expect((screen.getByRole("button", { name: "Add" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole("button", { name: "Continue with 1 repository" })).toBeTruthy();
+  });
+
   it("does not register selected repositories when opening a host", async () => {
     mocks.listLocalRepositories.mockReturnValue(
       Effect.succeed({

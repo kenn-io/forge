@@ -14,6 +14,8 @@ export interface LocalRow {
   error?: string;
 }
 
+export const normalizeRepositoryPath = (path: string) => path.trim().replace(/^"([\s\S]*)"$/, "$1");
+
 export class LocalRepositories {
   rows = $state<LocalRow[]>([]);
   loading = $state(true);
@@ -52,7 +54,7 @@ export class LocalRepositories {
   }
 
   add(path: string) {
-    path = path.trim();
+    path = normalizeRepositoryPath(path);
     if (!path || this.busy) return;
     const existing = this.rows.find((row) => row.path === path);
     if (existing) existing.checked = true;

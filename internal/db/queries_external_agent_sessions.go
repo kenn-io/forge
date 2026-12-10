@@ -161,7 +161,7 @@ func (d *DB) listExternalAgentSessions(ctx context.Context, where string, args .
 	rows, err := d.roQueryContext(ctx,
 		externalAgentSessionSelect+`
 		WHERE `+where+`
-		ORDER BY s.first_seen_at, s.agent, s.session_id`, args...)
+		ORDER BY s.first_seen_at, s.rowid`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list external agent sessions: %w", err)
 	}

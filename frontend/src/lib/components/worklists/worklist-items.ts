@@ -5,6 +5,7 @@ import type { ListItemTarget } from "../../stores/item-actions.js";
 import type { RoutedItemRef, WorklistItemSelection } from "../../routes.js";
 import { matchesLabelFilters, type LabelFilters } from "../../utils/label-filter.js";
 import type { RepoLabelIdentity } from "../../utils/repo-label.js";
+import { parseRepoFilterSelection, providerQualifiedRepoFilterValue } from "../../utils/repo-filter-values.js";
 import { matchesFilterSections, pullMatchesAttribute, type PullAttributeFilter } from "../../utils/pull-attributes.js";
 import {
   isEmptySearchQuery,
@@ -325,6 +326,23 @@ export function worklistRepoIdentity(item: WorklistItem): RepoLabelIdentity {
   };
 }
 
+/** Items in the header's repository filter; every item when it selects no repository. */
+export function worklistItemsInRepos(
+  items: readonly WorklistItem[],
+  repoFilter: string | undefined,
+): readonly WorklistItem[] {
+  const selected = new Set(parseRepoFilterSelection(repoFilter));
+  if (selected.size === 0) return items;
+  return items.filter((item) => {
+    const value = providerQualifiedRepoFilterValue({
+      provider: item.repo.provider,
+      platformHost: item.repo.platform_host,
+      repoPath: item.repo.repo_path,
+    });
+    return value !== null && selected.has(value);
+  });
+}
+
 export function worklistItemLabels(item: WorklistItem) {
   return (item.pull ?? item.issue)?.labels;
 }
@@ -355,13 +373,24 @@ export function worklistChangedFilterActive(items: readonly WorklistItem[], filt
   return filters.changedOnly && items.some(worklistItemNotFresh);
 }
 
-/** The rail's rows in the stored order, state filter, and filters, as shown with every section expanded. */
+/**
+ * The rail's rows in the stored order, state filter, filters, and header
+ * repository filter, as shown with every section expanded. The repository
+ * filter applies before grouping, since a section sits where its first shown
+ * item ranks, but the changed filter stays on while any item on the list changed.
+ */
 export function worklistStoredRows(
   items: readonly WorklistItem[],
   filters: WorklistFilters,
+  repoFilter: string | undefined,
   teamMembers?: SearchTeamRosterLookup,
 ): WorklistItem[] {
-  const matching = worklistItemsMatching(items, readWorklistStateFilter(), filters, teamMembers);
+  const matching = worklistItemsMatching(
+    worklistItemsInRepos(items, repoFilter),
+    readWorklistStateFilter(),
+    filters,
+    teamMembers,
+  );
   const shown = worklistChangedFilterActive(items, filters) ? matching.filter(worklistItemNotFresh) : matching;
   return readWorklistOrder() === "score"
     ? worklistItemsByScore(shown)

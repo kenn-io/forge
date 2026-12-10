@@ -42,6 +42,7 @@
     type WorklistDetailTab,
     type WorklistItemSelection,
   } from "../routes.js";
+  import { getGlobalRepo } from "../stores/filter.svelte.js";
   import { showFlash } from "../stores/flash.svelte.js";
   import { registerScopedActions } from "../stores/keyboard/registry.svelte.js";
   import { getPaneLayoutStore, type PaneTabSpec } from "../stores/paneLayout.svelte.js";
@@ -186,7 +187,7 @@
     }
     if (hasPendingGitHubTeamLookup(searchTeams)) return;
     selectFirstItemOnArrival = null;
-    const rows = untrack(() => worklistStoredRows(worklist.items, filters, getCachedGitHubTeamMembers));
+    const rows = untrack(() => worklistStoredRows(worklist.items, filters, getGlobalRepo(), getCachedGitHubTeamMembers));
     const rememberedKey = untrack(() => lastWorklistItemKey(worklist.id));
     const first = rows.find((item) => worklistItemKey(item) === rememberedKey) ?? rows[0];
     if (first) untrack(() => replaceUrl(buildWorklistRoute(worklist.id, worklistItemSelection(first))));
@@ -230,7 +231,7 @@
   function visibleKeys(list: Worklist): readonly string[] {
     const reported = isSidebarCollapsed ? undefined : visibleOrders.get(list);
     if (reported) return reported;
-    return worklistStoredRows(list.items, filters, getCachedGitHubTeamMembers).map(worklistItemKey);
+    return worklistStoredRows(list.items, filters, getGlobalRepo(), getCachedGitHubTeamMembers).map(worklistItemKey);
   }
 
   // An agent rewrite can drop the open item. Move to the item that now takes

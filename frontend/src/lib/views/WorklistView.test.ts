@@ -4,6 +4,7 @@ import { Effect } from "effect";
 import { createMockApiFetch, jsonResponse, type MockRouteOverride } from "../../test/mockApiFetch.js";
 import {
   WORKLIST_HANDLED_AT,
+  reviewQueueItems,
   worklistResponse,
   worklistRoutes,
   type WorklistServer,
@@ -14,6 +15,7 @@ import { resetModalStack } from "../stores/keyboard/modal-stack.svelte.js";
 import { resetPaneLayoutStoresForTest } from "../stores/paneLayout.svelte.js";
 import { dismissFlash, getFlashes } from "../stores/flash.svelte.js";
 import { navigate } from "../stores/router.svelte.js";
+import { setGlobalRepo } from "../stores/filter.svelte.js";
 import { createGroupingStore } from "../stores/grouping.svelte.js";
 import { createSettingsStore } from "../stores/settings.svelte.js";
 import { createWorklistsStore } from "../stores/worklists.svelte.js";
@@ -154,6 +156,7 @@ describe("WorklistView", () => {
     resetModalStack();
     resetPaneLayoutStoresForTest();
     localStorage.clear();
+    setGlobalRepo(undefined);
     for (const flash of getFlashes()) dismissFlash(flash.id);
     vi.unstubAllGlobals();
   });
@@ -449,6 +452,58 @@ describe("WorklistView", () => {
 
     expect(toggle.getAttribute("aria-pressed")).toBe("true");
     expect(rowTitles()).toEqual(["Add browser regression coverage", "Mirror host stub PR"]);
+  });
+
+  it("shows only the items in the header's selected repositories", async () => {
+    renderView("/worklists/5", server);
+    await waitFor(() => expect(rowTitles()).toHaveLength(3));
+
+    setGlobalRepo("github|example.com/acme/widgets");
+    await waitFor(() => expect(rowTitles()).toEqual(["Mirror host stub PR"]));
+
+    setGlobalRepo("github|example.com/acme/gadgets");
+    await waitFor(() => expect(screen.getByText("No items are in the selected repositories.")).toBeTruthy());
+
+    setGlobalRepo(undefined);
+    await waitFor(() => expect(rowTitles()).toHaveLength(3));
+  });
+
+  it("opens the first item in the header's selected repositories", async () => {
+    setGlobalRepo("github|example.com/acme/widgets");
+    renderView("/worklists", server);
+
+    await waitFor(() =>
+      expect(currentPath()).toContain("/worklists/5?selected=pr%3A84&provider=github&platform_host=example.com"),
+    );
+  });
+
+  it("opens the first row the rail shows when the repository filter reorders sections", async () => {
+    const items = reviewQueueItems();
+    items[1] = { ...items[1]!, repo: items[2]!.repo };
+    server.lists = [worklistResponse(5, "Review queue", items)];
+    setGlobalRepo("github|example.com/acme/widgets");
+    renderView("/worklists", server);
+
+    await waitFor(() =>
+      expect(currentPath()).toContain("/worklists/5?selected=issue%3A7&provider=github&platform_host=example.com"),
+    );
+    expect(rowTitles()).toEqual(["Theme toggle does not stick", "Mirror host stub PR"]);
+  });
+
+  it("keeps Changed on when the selected repositories have no changed items", async () => {
+    const items = reviewQueueItems();
+    items[1] = { ...items[1]!, repo: { ...items[1]!.repo, name: "gadgets", repo_path: "acme/gadgets" } };
+    server.lists = [worklistResponse(5, "Review queue", items)];
+    renderView("/worklists/5", server);
+    await fireEvent.click(await screen.findByRole("button", { name: "2 changed since" }));
+
+    setGlobalRepo("github|github.com/acme/gadgets");
+
+    const toggle = await screen.findByRole("button", { name: "0 changed since" });
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(rowTitles()).toEqual([]);
+    await fireEvent.click(toggle);
+    expect(rowTitles()).toEqual(["Theme toggle does not stick"]);
   });
 
   it("says a review may cover an older head when the PR has new commits", async () => {

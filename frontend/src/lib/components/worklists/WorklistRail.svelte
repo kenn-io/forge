@@ -18,6 +18,7 @@
   import LinkIcon from "@lucide/svelte/icons/link";
   import type { Worklist, WorklistItem, WorklistSummary } from "../../api/worklists.js";
   import { getSidebar, getStores } from "../../context.js";
+  import { getGlobalRepo } from "../../stores/filter.svelte.js";
   import { getCachedGitHubTeamMembers } from "../../stores/github-team-members.svelte.js";
   import type { ListItemTarget } from "../../stores/item-actions.js";
   import { registerScopedActions } from "../../stores/keyboard/registry.svelte.js";
@@ -41,6 +42,7 @@
     worklistItemLabels,
     worklistItemNotFresh,
     worklistItemsByScore,
+    worklistItemsInRepos,
     worklistItemsMatching,
     worklistItemTarget,
     worklistPickerOptions,
@@ -100,12 +102,14 @@
 
   const collapsedSections = new SvelteSet<string>();
 
-  const closedCount = $derived(worklist.items.filter(worklistItemClosed).length);
+  // The header's repository filter narrows the rows, as it narrows the PR and issue lists.
+  const repoItems = $derived(worklistItemsInRepos(worklist.items, getGlobalRepo()));
+  const closedCount = $derived(repoItems.filter(worklistItemClosed).length);
   const parsedSearch = $derived(parseSearchQuery(filters.search));
   const searchTeams = $derived(searchQueryTeams(parsedSearch));
   const searching = $derived(!isEmptySearchQuery(parsedSearch));
   const shownItems = $derived(
-    worklistItemsMatching(worklist.items, stateFilter, filters, getCachedGitHubTeamMembers),
+    worklistItemsMatching(repoItems, stateFilter, filters, getCachedGitHubTeamMembers),
   );
   const changedCount = $derived(shownItems.filter(worklistItemNotFresh).length);
   const changedFilterActive = $derived(worklistChangedFilterActive(worklist.items, filters));
@@ -165,12 +169,13 @@
   const emptyFilterMessage = $derived.by(() => {
     if (searching) return "No items match this search.";
     if (filters.items.length > 0 || filters.labels.size > 0) return "No items match these filters.";
+    if (repoItems.length === 0) return "No items are in the selected repositories.";
     if (changedFilterActive) return "No shown items changed since the list was written.";
     return stateFilter === "closed" ? "No items are closed." : "No open items remain. Closed items are hidden.";
   });
 
   const labelChoices = $derived(
-    labelFilterChoices(worklist.items.map((item) => ({ labels: worklistItemLabels(item) })), filters.labels),
+    labelFilterChoices(repoItems.map((item) => ({ labels: worklistItemLabels(item) })), filters.labels),
   );
 
   const filterMenu = $derived(worklistFilterMenu(filters, grouping, labelFilterMenu));

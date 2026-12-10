@@ -11,6 +11,7 @@ import {
   worklistItemMatchesSelection,
   worklistItemSelection,
   worklistItemsByScore,
+  worklistItemsInRepos,
   worklistItemsInState,
   worklistPickerOptions,
   worklistSections,
@@ -318,5 +319,39 @@ describe("worklistItemMatchesSelection", () => {
     expect([renamedAway, reusedName].filter((candidate) => worklistItemMatchesSelection(candidate, selected))).toEqual([
       reusedName,
     ]);
+  });
+});
+
+describe("worklistItemsInRepos", () => {
+  const widgets = worklistItem({ position: 0, item_type: "pr", number: 1 });
+  const gadgets = worklistItem({
+    position: 1,
+    item_type: "issue",
+    number: 2,
+    repo: { ...widgets.repo, name: "gadgets", repo_path: "acme/gadgets" },
+  });
+  const otherHost = worklistItem({
+    position: 2,
+    item_type: "pr",
+    number: 3,
+    repo: { ...widgets.repo, platform_host: "example.com" },
+  });
+  const items = [widgets, gadgets, otherHost];
+
+  it("keeps every item when no repository is selected", () => {
+    expect(worklistItemsInRepos(items, undefined)).toEqual(items);
+    expect(worklistItemsInRepos(items, "")).toEqual(items);
+  });
+
+  it("keeps items in any selected repository, matched by provider and host", () => {
+    expect(worklistItemsInRepos(items, "github|github.com/acme/widgets")).toEqual([widgets]);
+    expect(worklistItemsInRepos(items, "github|github.com/acme/gadgets, github|example.com/acme/widgets")).toEqual([
+      gadgets,
+      otherHost,
+    ]);
+  });
+
+  it("drops items whose provider differs from the selection", () => {
+    expect(worklistItemsInRepos(items, "gitlab|github.com/acme/widgets")).toEqual([]);
   });
 });

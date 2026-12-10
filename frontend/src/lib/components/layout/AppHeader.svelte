@@ -226,6 +226,7 @@
       getPage() === "queues" ||
       getPage() === "issues" ||
       getPage() === "workspaces" ||
+      getPage() === "worklists" ||
       getPage() === "terminal",
   );
   const showProviderRepoSelector = $derived(isProviderRepoSelectorPage);

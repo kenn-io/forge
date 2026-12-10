@@ -369,6 +369,15 @@ describe("AppHeader", () => {
     expect(container.querySelector(".repo-selector-placeholder")).toBeNull();
   });
 
+  it("renders the repository selector on Worklists", () => {
+    initTheme();
+    navigate("/worklists/4");
+    const { container } = render(AppHeader);
+
+    expect(screen.getByRole("button", { name: "Select repository: Global" })).toBeTruthy();
+    expect(container.querySelector(".repo-selector-placeholder")).toBeNull();
+  });
+
   it("does not show the collapsed sidebar shortcut hint on Activity", () => {
     initTheme();
     navigate("/");

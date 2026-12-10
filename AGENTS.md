@@ -108,6 +108,10 @@ Read only the smallest relevant set of topic documents before changing an area.
 - Contexts own every network connection, blocking call, subprocess
   (`procutil.CommandContext`), and goroutine wait (`ctx context.Context` first;
   `context.WithoutCancel(ctx)` for post-cancel cleanup; `t.Context()` in tests).
+- Register a worker, watcher, or server's stop with `t.Cleanup` after its temp
+  directory and database, so the stop runs first: cleanups run in reverse
+  order, and a component still running when its directory or database is
+  removed fails the test.
 - Datetimes are UTC in storage and RFC3339 on the wire; convert to local time
   only in Svelte presentation.
 - Never invoke `roborev review` or a roborev skill unless the user asks.

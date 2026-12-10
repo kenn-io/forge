@@ -43,6 +43,18 @@ function renderStep(componentProps: ComponentProps<typeof ProviderReadinessStep>
   renderWithAppRuntime(ProviderReadinessStep, componentProps);
 }
 
+function githubRow(): HTMLElement {
+  return screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
+}
+
+async function openForgejo(): Promise<HTMLElement> {
+  const other = screen.getByText("GitLab, Forgejo, or Gitea").closest<HTMLElement>('[role="listitem"]')!;
+  await fireEvent.click(within(other).getByRole("button", { name: "GitLab, Forgejo, or Gitea" }));
+  const forgejo = screen.getByText("Forgejo", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
+  await fireEvent.click(within(forgejo).getByRole("button", { name: "Connect" }));
+  return forgejo;
+}
+
 describe("ProviderReadinessStep", () => {
   beforeEach(() => {
     vi.resetAllMocks();
@@ -69,18 +81,78 @@ describe("ProviderReadinessStep", () => {
     const row = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
     expect(await within(row).findByRole("button", { name: label })).toBeTruthy();
   });
-  it("offers an enabled neutral Connect for GitHub until it knows which sign-in path the server offers", async () => {
-    let finishList: (value: Awaited<ReturnType<typeof listAccounts>>) => void = () => {};
-    vi.mocked(listAccounts).mockReturnValueOnce(
-      new Promise((resolve) => {
-        finishList = resolve;
-      }),
-    );
+  it.each([
+    { githubSignIn: false, field: "Token" },
+    { githubSignIn: true, field: "" },
+  ])("holds GitHub's action until it knows sign-in is $githubSignIn", async ({ githubSignIn, field }) => {
+    const list = Promise.withResolvers<Awaited<ReturnType<typeof listAccounts>>>();
+    vi.mocked(listAccounts).mockReturnValueOnce(list.promise);
     renderStep({ ...callbacks, tooling });
-    const row = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
-    expect(within(row).getByRole<HTMLButtonElement>("button", { name: "Connect" }).disabled).toBe(false);
-    finishList({ accounts: [], githubSignIn: true });
-    expect(await within(row).findByRole("button", { name: "Sign in with GitHub" })).toBeTruthy();
+    const row = githubRow();
+    expect(within(row).getByRole<HTMLButtonElement>("button", { name: "Connect" }).disabled).toBe(true);
+    list.resolve({ accounts: [], githubSignIn });
+    const action = await within(row).findByRole<HTMLButtonElement>("button", {
+      name: githubSignIn ? "Sign in with GitHub" : "Connect with a token",
+    });
+    expect(action.disabled).toBe(false);
+    await fireEvent.click(action);
+    if (field) {
+      expect(within(row).getByLabelText(field)).toBeTruthy();
+      expect(within(row).getByRole("link", { name: "Create one on GitHub" })).toBeTruthy();
+    } else {
+      expect(within(row).getByRole("button", { name: "Use a token instead" })).toBeTruthy();
+      expect(within(row).queryByLabelText("Token")).toBeNull();
+    }
+  });
+  it("opens the token form after a failed lookup and keeps it when a later lookup offers browser sign-in", async () => {
+    vi.mocked(listAccounts).mockRejectedValueOnce(new Error("offline"));
+    renderStep({ ...callbacks, tooling });
+    const row = githubRow();
+    await fireEvent.click(await within(row).findByRole("button", { name: "Connect with a token" }));
+    expect(within(row).getByLabelText("Token")).toBeTruthy();
+    vi.mocked(listAccounts).mockResolvedValueOnce({ accounts: [], githubSignIn: true });
+    await fireEvent.click(within(row).getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(listAccounts).toHaveBeenCalledTimes(2));
+    await tick();
+    expect(within(row).getByLabelText("Token")).toBeTruthy();
+    expect(within(row).queryByRole("button", { name: "Use a token instead" })).toBeNull();
+  });
+  it("enables GitHub's action when another host connects while the lookup is pending", async () => {
+    const list = Promise.withResolvers<Awaited<ReturnType<typeof listAccounts>>>();
+    vi.mocked(listAccounts).mockReturnValueOnce(list.promise);
+    vi.mocked(connectAccount).mockResolvedValueOnce({
+      kind: "forgejo",
+      host: "code.example.org",
+      login: "user",
+      ready: true,
+      restartRequired: false,
+    });
+    renderStep({ ...callbacks, tooling });
+    const forgejo = await openForgejo();
+    await fireEvent.input(within(forgejo).getByLabelText("Host"), { target: { value: "code.example.org" } });
+    await fireEvent.input(within(forgejo).getByLabelText("Token"), { target: { value: "example-token" } });
+    await fireEvent.click(within(forgejo).getByRole("button", { name: "Connect" }));
+    await within(forgejo).findByRole("button", { name: "Choose repositories" });
+    list.resolve({ accounts: [], githubSignIn: false });
+    const action = await within(githubRow()).findByRole<HTMLButtonElement>("button", { name: "Connect with a token" });
+    expect(action.disabled).toBe(false);
+  });
+  it("keeps the first sign-in answer when Check again runs while it is pending", async () => {
+    const first = Promise.withResolvers<Awaited<ReturnType<typeof listAccounts>>>();
+    const second = Promise.withResolvers<Awaited<ReturnType<typeof listAccounts>>>();
+    vi.mocked(listAccounts).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    renderStep({ ...callbacks, tooling });
+    const forgejo = await openForgejo();
+    await fireEvent.click(within(forgejo).getByRole("button", { name: "Check again" }));
+    first.resolve({ accounts: [], githubSignIn: false });
+    const row = githubRow();
+    const action = await within(row).findByRole<HTMLButtonElement>("button", { name: "Connect with a token" });
+    expect(action.disabled).toBe(false);
+    second.resolve({ accounts: [], githubSignIn: true });
+    await tick();
+    await tick();
+    expect(within(row).getByRole("button", { name: "Connect with a token" })).toBeTruthy();
+    expect(within(row).queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
   });
   it("links a spoke to its hub instead of offering Connect", async () => {
     vi.mocked(listAccounts).mockResolvedValueOnce({

@@ -55,13 +55,15 @@
   function refreshAccounts(): void {
     const version = ++accountsVersion;
     void listAccounts().then(({ accounts, githubSignIn: enabled }) => {
+      // Sign-in support is fixed server config, so the first answer stands even
+      // when a newer request made this one stale.
+      githubSignIn ??= enabled;
       if (version !== accountsVersion) return;
-      githubSignIn = enabled;
       for (const account of accounts) {
         const key = `${account.kind}/${account.host}`;
         connected[key] = { ...account, login: connected[key]?.login || "" };
       }
-    }).catch(() => {}).finally(() => { accountsLoaded = true; });
+    }).catch(() => { githubSignIn ??= false; }).finally(() => { accountsLoaded = true; });
   }
   onMount(refreshAccounts);
 </script>
@@ -110,7 +112,7 @@
               {#if retryError}<p role="alert">{retryError}</p>{/if}
               <div class="readiness-actions"><Button disabled={busy || retrying} onclick={() => { refreshAccounts(); onCheckAgain(); }}>Check again</Button>{#if hub}<HubAccountsLink {hub} />{/if}</div>
             {:else if canConnect}
-              <div class="connect-action"><Button disabled={busy} onclick={() => { expanded = provider.id; }}>{hasCredential && ready ? "Add host" : provider.id === "github" ? (githubSignIn === null ? "Connect" : githubSignIn ? "Sign in with GitHub" : "Connect with a token") : "Connect"}</Button></div>
+              <div class="connect-action"><Button disabled={busy || (provider.id === "github" && githubSignIn === null)} onclick={() => { expanded = provider.id; }}>{hasCredential && ready ? "Add host" : provider.id === "github" ? (githubSignIn === null ? "Connect" : githubSignIn ? "Sign in with GitHub" : "Connect with a token") : "Connect"}</Button></div>
             {:else if !ready || hub || (provider.id === "github" && enterpriseHost)}
               <Button disabled={busy} onclick={() => { expanded = provider.id; }}>Details</Button>
             {/if}

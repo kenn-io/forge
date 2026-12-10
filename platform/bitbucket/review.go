@@ -178,9 +178,10 @@ func (c *Client) ListReviewerAccounts(ctx context.Context, ref platform.RepoRef,
 		}
 		members, err = collect(gctx, c, first)
 		if err != nil {
+			// Preserve current reviewer labels and removal after a paging failure.
 			membersFailed = "Could not load all workspace members. Retry to choose a new reviewer. Existing reviewers can still be removed."
 		}
-		return nil //nolint:nilerr // Preserve current reviewer labels and removal after a paging failure.
+		return nil
 	})
 	if err := g.Wait(); err != nil {
 		return platform.ReviewerAccounts{}, err

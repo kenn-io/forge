@@ -14,6 +14,7 @@ import { resetModalStack } from "../stores/keyboard/modal-stack.svelte.js";
 import { resetPaneLayoutStoresForTest } from "../stores/paneLayout.svelte.js";
 import { dismissFlash, getFlashes } from "../stores/flash.svelte.js";
 import { navigate } from "../stores/router.svelte.js";
+import { setGlobalRepo } from "../stores/filter.svelte.js";
 import { createGroupingStore } from "../stores/grouping.svelte.js";
 import { createSettingsStore } from "../stores/settings.svelte.js";
 import { createWorklistsStore } from "../stores/worklists.svelte.js";
@@ -154,6 +155,7 @@ describe("WorklistView", () => {
     resetModalStack();
     resetPaneLayoutStoresForTest();
     localStorage.clear();
+    setGlobalRepo(undefined);
     for (const flash of getFlashes()) dismissFlash(flash.id);
     vi.unstubAllGlobals();
   });
@@ -449,6 +451,20 @@ describe("WorklistView", () => {
 
     expect(toggle.getAttribute("aria-pressed")).toBe("true");
     expect(rowTitles()).toEqual(["Add browser regression coverage", "Mirror host stub PR"]);
+  });
+
+  it("shows only the items in the header's selected repositories", async () => {
+    renderView("/worklists/5", server);
+    await waitFor(() => expect(rowTitles()).toHaveLength(3));
+
+    setGlobalRepo("github|example.com/acme/widgets");
+    await waitFor(() => expect(rowTitles()).toEqual(["Mirror host stub PR"]));
+
+    setGlobalRepo("github|example.com/acme/gadgets");
+    await waitFor(() => expect(screen.getByText("No items are in the selected repositories.")).toBeTruthy());
+
+    setGlobalRepo(undefined);
+    await waitFor(() => expect(rowTitles()).toHaveLength(3));
   });
 
   it("says a review may cover an older head when the PR has new commits", async () => {

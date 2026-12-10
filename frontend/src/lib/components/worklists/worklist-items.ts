@@ -5,6 +5,7 @@ import type { ListItemTarget } from "../../stores/item-actions.js";
 import type { RoutedItemRef, WorklistItemSelection } from "../../routes.js";
 import { matchesLabelFilters, type LabelFilters } from "../../utils/label-filter.js";
 import type { RepoLabelIdentity } from "../../utils/repo-label.js";
+import { parseRepoFilterSelection, providerQualifiedRepoFilterValue } from "../../utils/repo-filter-values.js";
 import { matchesFilterSections, pullMatchesAttribute, type PullAttributeFilter } from "../../utils/pull-attributes.js";
 import {
   isEmptySearchQuery,
@@ -323,6 +324,23 @@ export function worklistRepoIdentity(item: WorklistItem): RepoLabelIdentity {
     name: item.repo.name,
     repoPath: item.repo.repo_path,
   };
+}
+
+/** Items in the header's repository filter; every item when it selects no repository. */
+export function worklistItemsInRepos(
+  items: readonly WorklistItem[],
+  repoFilter: string | undefined,
+): readonly WorklistItem[] {
+  const selected = new Set(parseRepoFilterSelection(repoFilter));
+  if (selected.size === 0) return items;
+  return items.filter((item) => {
+    const value = providerQualifiedRepoFilterValue({
+      provider: item.repo.provider,
+      platformHost: item.repo.platform_host,
+      repoPath: item.repo.repo_path,
+    });
+    return value !== null && selected.has(value);
+  });
 }
 
 export function worklistItemLabels(item: WorklistItem) {

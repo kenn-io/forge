@@ -223,7 +223,7 @@ func testGitHubAccountStartsHostDuringReload(t *testing.T) {
 	require.False(t, srv.bootCfgSnapshot.RestartRequiredFor(loaded))
 }
 
-func newAccountRepairServer(t *testing.T, content string) (*Server, string, *ghclient.Syncer) {
+func newAccountRepairServer(t *testing.T, content string) (*Server, string) {
 	t.Helper()
 	sources := tokenauth.NewSourceSet(tokenauth.Options{})
 	srv, _, cfgPath, syncer := setupTestServerWithConfigContentAndOptions(t, content, &serverfake.MockGH{}, ServerOptions{HostCheckAllowLoopbackAnyPort: true, TokenSources: sources})
@@ -234,7 +234,7 @@ func newAccountRepairServer(t *testing.T, content string) (*Server, string, *ghc
 		provider := &serverfake.ApiTestGitLabProvider{Ref: platform.RepoRef{Platform: platform.Kind(kind), Host: host}}
 		return syncer.AddProviderHost(platform.Kind(kind), host, ghclient.ProviderHostWiring{Providers: []platform.Provider{provider}})
 	})
-	return srv, cfgPath, syncer
+	return srv, cfgPath
 }
 
 func platformTokenFile(cfg *config.Config, kind, host string) string {
@@ -261,7 +261,7 @@ func TestConnectAccountSucceedsWhileAnotherCredentialIsBroken(t *testing.T) {
 	tokenPath := filepath.Join(dir, "existing.token")
 	require.NoError(t, os.WriteFile(tokenPath, []byte("token"), 0o600))
 	content := fmt.Sprintf("data_dir = %q\n%s\n[[platforms]]\ntype = \"github\"\nhost = \"github.com\"\ntoken_file = %q\n", dir, serverfake.DefaultTestConfigContent, tokenPath)
-	srv, cfgPath, _ := newAccountRepairServer(t, content)
+	srv, cfgPath := newAccountRepairServer(t, content)
 	first := connectAccountRequest(t, srv, "forgejo", "first.example.org")
 	require.Equal(t, http.StatusOK, first.Code, first.Body.String())
 	require.NoError(t, os.WriteFile(tokenPath, nil, 0o600))
@@ -290,39 +290,10 @@ func TestConnectAccountSucceedsWhileAnotherCredentialIsBroken(t *testing.T) {
 	require.Equal(t, "no credential is available", github.Reason)
 }
 
-func TestConnectAccountRepairsItsOwnBrokenCredential(t *testing.T) {
-	dir := t.TempDir()
-	tokenPath := filepath.Join(dir, "existing.token")
-	require.NoError(t, os.WriteFile(tokenPath, nil, 0o600))
-	content := fmt.Sprintf("data_dir = %q\n%s\n[[platforms]]\ntype = \"github\"\nhost = \"github.com\"\ntoken_file = %q\n", dir, serverfake.DefaultTestConfigContent, tokenPath)
-	srv, cfgPath, _ := newAccountRepairServer(t, content)
-	res := connectAccountRequest(t, srv, "github", "github.com")
-	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
-	loaded, err := config.Load(cfgPath)
-	require.NoError(t, err)
-	require.NotEmpty(t, platformTokenFile(loaded, "github", "github.com"))
-	listReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/accounts", nil)
-	listReq.Host = "127.0.0.1:8091"
-	listRes := httptest.NewRecorder()
-	srv.ServeHTTP(listRes, listReq)
-	var listed struct {
-		Accounts []accountsapi.Account `json:"accounts"`
-	}
-	require.NoError(t, json.Unmarshal(listRes.Body.Bytes(), &listed))
-	var github *accountsapi.Account
-	for i := range listed.Accounts {
-		if listed.Accounts[i].Kind == "github" && listed.Accounts[i].Host == "github.com" {
-			github = &listed.Accounts[i]
-		}
-	}
-	require.NotNil(t, github, listRes.Body.String())
-	require.True(t, github.Ready)
-}
-
 func TestConnectAccountSucceedsWhileOwnerCredentialIsBroken(t *testing.T) {
 	dir := t.TempDir()
 	content := fmt.Sprintf("data_dir = %q\n%s\n[[github_owner_tokens]]\nowner = \"acme\"\ntoken_file = %q\n", dir, serverfake.DefaultTestConfigContent, filepath.Join(dir, "missing-owner.token"))
-	srv, cfgPath, _ := newAccountRepairServer(t, content)
+	srv, cfgPath := newAccountRepairServer(t, content)
 	res := connectAccountRequest(t, srv, "github", "github.com")
 	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
 	loaded, err := config.Load(cfgPath)

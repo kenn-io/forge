@@ -121,9 +121,7 @@
     <SettingsOwnerNotice owner="hub" subject="Search by meaning" />
     <p class="note">To turn it on, pick the hub from the machine menu next to the logo. This setting opens there.</p>
   {:else if status?.state === "unavailable" && !status.repairable}
-    <RestartSetting bind:restarting {onRestarted}>
-      <span class="failure">Search by meaning couldn't start. Restart Forge to try again, or check Forge's log.</span>
-    </RestartSetting>
+    <p class="note failure">Search by meaning couldn't start. Restart Forge to try again, or check Forge's log.</p>
   {:else if status?.state === "restart"}
     <RestartSetting bind:restarting {onRestarted}>
       Restart Forge to apply search by meaning changes.

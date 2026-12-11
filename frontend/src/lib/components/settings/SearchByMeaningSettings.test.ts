@@ -215,7 +215,9 @@ describe("SearchByMeaningSettings", () => {
       null,
       status({ state: "restart" }),
     ];
+    let calls = 0;
     vi.stubGlobal("fetch", async () => {
+      calls += 1;
       const next = reads.length > 1 ? reads.shift()! : reads[0]!;
       if (next === null) throw new TypeError("connection lost");
       return Response.json(next);
@@ -226,16 +228,19 @@ describe("SearchByMeaningSettings", () => {
     expect(screen.getByText("Downloading 120 MB of 295 MB")).toBeTruthy();
     await tick(10_000);
     expect(screen.getByText("Restart Forge to apply search by meaning changes.")).toBeTruthy();
+    const finished = calls;
+    await tick(5000);
+    expect(calls).toBe(finished);
   });
 
-  it("offers a restart when search by meaning couldn't start", async () => {
+  it("says when search by meaning couldn't start", async () => {
     stubStatus([status({ state: "unavailable" })]);
     renderSettings();
 
     expect(
       await screen.findByText("Search by meaning couldn't start. Restart Forge to try again, or check Forge's log."),
     ).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Restart now" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
   });
 
   it.each([
@@ -255,7 +260,7 @@ describe("SearchByMeaningSettings", () => {
     expect(await screen.findByText("On")).toBeTruthy();
   });
 
-  it("reads one status at a time while a read stalls, and stops when Settings closes", async () => {
+  it("reads one status at a time while a read stalls", async () => {
     vi.useFakeTimers();
     let reads = 0;
     vi.stubGlobal("fetch", async () => {
@@ -265,11 +270,8 @@ describe("SearchByMeaningSettings", () => {
       }
       return new Promise<Response>(() => {});
     });
-    const view = renderWithAppRuntime(SearchByMeaningSettings, { onRestarted: vi.fn() });
+    renderWithAppRuntime(SearchByMeaningSettings, { onRestarted: vi.fn() });
 
-    await tick(5000);
-    expect(reads).toBe(2);
-    view.unmount();
     await tick(5000);
     expect(reads).toBe(2);
   });

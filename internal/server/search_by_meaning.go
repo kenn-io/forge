@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"reflect"
 	"sync"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -207,11 +208,11 @@ func (s *Server) turnOnUnavailable() string {
 }
 
 // finishedSearchByMeaningJob is the job a finished Turn on leaves: a restart
-// for a Forge that started without the index or whose config changed, none
-// once a running index finds the model again.
-func (s *Server) finishedSearchByMeaningJob(recipeSaved bool) string {
+// for a Forge that started without the index or whose model changed since,
+// none once a running index finds the model again.
+func (s *Server) finishedSearchByMeaningJob(modelChanged bool) string {
 	index := s.options.SemanticSearch
-	if index == nil || recipeSaved {
+	if index == nil || modelChanged {
 		return "restart"
 	}
 	index.ClearModelMissing()
@@ -220,7 +221,7 @@ func (s *Server) finishedSearchByMeaningJob(recipeSaved bool) string {
 
 func (s *Server) installSearchByMeaning(ctx context.Context, shown int64) {
 	m := s.searchByMeaning
-	asked, recipeSaved := int64(0), false
+	asked, modelChanged := int64(0), false
 	confirm := func(_ context.Context, size int64) (bool, error) {
 		if size > shown {
 			asked = size
@@ -235,7 +236,7 @@ func (s *Server) installSearchByMeaning(ctx context.Context, shown int64) {
 	}
 	endpoint, err := m.options.Install(ctx, m.options.Selection.Builtin, confirm, progress)
 	if err == nil {
-		recipeSaved, err = s.saveSearchByMeaning(endpoint)
+		modelChanged, err = s.saveSearchByMeaning(endpoint)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -247,7 +248,7 @@ func (s *Server) installSearchByMeaning(ctx context.Context, shown int64) {
 		slog.Warn("turn on search by meaning", "err", err)
 		m.job, m.err = "failed", searchByMeaningFailure(err)
 	default:
-		m.job = s.finishedSearchByMeaningJob(recipeSaved)
+		m.job = s.finishedSearchByMeaningJob(modelChanged)
 	}
 }
 
@@ -262,8 +263,8 @@ func searchByMeaningFailure(err error) string {
 
 // saveSearchByMeaning saves the default local recipe, as the embeddings CLI
 // does, unless a model is already configured, and records the choice for
-// other apps that share the built-in model. It reports whether it saved the
-// recipe.
+// other apps that share the built-in model. It reports whether the saved
+// model differs from the one Forge started with.
 func (s *Server) saveSearchByMeaning(endpoint string) (bool, error) {
 	s.configReloadMu.Lock()
 	defer s.configReloadMu.Unlock()
@@ -279,13 +280,22 @@ func (s *Server) saveSearchByMeaning(endpoint string) (bool, error) {
 	return saved, nil
 }
 
+// modelChangedSinceStart reports whether cfg's model differs from the one the
+// running index started with.
+func (s *Server) modelChangedSinceStart(cfg *config.Config) bool {
+	boot := s.bootCfgSnapshot
+	return !reflect.DeepEqual(cfg.Embeddings, boot.Embeddings) ||
+		cfg.LocalEmbeddings != boot.LocalEmbeddings
+}
+
 // saveLocalRecipe adds the default local recipe to the config file as it is
 // now, unless the file already configures a model, so a hand edit Forge
-// hasn't loaded survives. It reports whether it saved. The caller holds cfgMu.
+// hasn't loaded survives. It reports whether the file's model differs from
+// the one Forge started with. The caller holds cfgMu.
 func (s *Server) saveLocalRecipe() (bool, error) {
 	candidate, err := config.LoadWithOverrides(s.cfgPath, s.cfg.RuntimeOverrides())
 	if err != nil || candidate.Embeddings.Enabled() {
-		return false, err
+		return err == nil && s.modelChangedSinceStart(candidate), err
 	}
 	candidate.Embeddings = config.DefaultLocalEmbeddingRecipe()
 	if candidate.LocalEmbeddings == "" {

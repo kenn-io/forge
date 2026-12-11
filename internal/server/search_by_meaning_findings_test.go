@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/semantic"
+	"go.kenn.io/forge/internal/server/configreload"
 	"go.kenn.io/forge/internal/testutil"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/testutil/embedfake"
@@ -50,10 +51,11 @@ func TestSearchByMeaningRepairWithRunningIndexNeedsNoRestart(t *testing.T) {
 	close(fake.release)
 	index := testSemanticIndex(t)
 	srv, cfgPath := setupSearchByMeaningServer(t, fake.options(selectedLocal), index)
-	// The recipe is already saved, so the repair changes no config.
+	// Forge started with the recipe saved, so the repair changes no config.
 	srv.cfgMu.Lock()
 	srv.cfg.Embeddings, srv.cfg.LocalEmbeddings = config.DefaultLocalEmbeddingRecipe(), "auto"
 	require.NoError(t, srv.cfg.Save(cfgPath))
+	srv.bootCfgSnapshot = configreload.SnapshotStartupConfig(srv.cfg)
 	srv.cfgMu.Unlock()
 	failMeaningSearch(t, index)
 	require.True(t, getSearchByMeaningStatus(t, srv).Repairable)

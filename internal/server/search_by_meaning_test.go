@@ -324,7 +324,8 @@ func TestSearchByMeaningFailedInstallKeepsConfig(t *testing.T) {
 }
 
 // Turn on keeps a model already in the config file, whether Forge loaded it
-// before Turn on or it was written to the file during the install.
+// before Turn on or it was written to the file during the install, and asks
+// for a restart because the running index still uses the model it started with.
 func TestSearchByMeaningKeepsConfiguredModel(t *testing.T) {
 	configured := config.DefaultLocalEmbeddingRecipe()
 	configured.BaseURL = "http://127.0.0.1:43211/v1"
@@ -339,7 +340,12 @@ func TestSearchByMeaningKeepsConfiguredModel(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := newFakeSearchByMeaning()
-			srv, cfgPath := setupSearchByMeaningServer(t, fake.options(tc.selection), nil)
+			var index *semantic.Indexer
+			if !tc.meanwhile {
+				index = testSemanticIndex(t)
+				failMeaningSearch(t, index)
+			}
+			srv, cfgPath := setupSearchByMeaningServer(t, fake.options(tc.selection), index)
 			saveConfigured := func() error {
 				// A hand edit: the file changes, the running Forge's memory doesn't.
 				file, err := config.Load(cfgPath)

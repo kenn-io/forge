@@ -6365,14 +6365,19 @@ describe("PullDetail task body saves", () => {
 });
 
 describe("PullDetail adding an untracked repository", () => {
-  function renderUntracked(repoPath: string, added: { name: string; repo_path: string }, showingDetail = false) {
+  function renderUntracked(
+    repoPath: string,
+    added: { name: string; repo_path: string },
+    showingDetail = false,
+    itemType: "pr" | "issue" = "pr",
+  ) {
     const client = makeGeneratedClient({
       RepositoriesService: {
         bulkAddRepos: (async () => ({
           repos: [],
           added: [{ provider: "github", platform_host: "github.com", owner: "acme", ...added }],
         })) as never,
-        resolveRepoItem: (async () => ({ number: 12, item_type: "pr", repo_tracked: true })) as never,
+        resolveRepoItem: (async () => ({ number: 12, item_type: itemType, repo_tracked: true })) as never,
       },
     });
     detailRuntime = makeTestAppRuntime(client);
@@ -6403,6 +6408,21 @@ describe("PullDetail adding an untracked repository", () => {
 
     await waitFor(() => expect(navigate).toHaveBeenCalledTimes(1));
     expect(navigate.mock.calls[0]![0]).toContain("acme/new-name");
+    expect(vi.mocked(store.loadDetail).mock.calls).toHaveLength(loads);
+  });
+
+  it("navigates to the issue when Add resolves a pull request link to an issue", async () => {
+    const { navigate, store } = renderUntracked(
+      "acme/widget",
+      { name: "widget", repo_path: "acme/widget" },
+      false,
+      "issue",
+    );
+    const loads = vi.mocked(store.loadDetail).mock.calls.length;
+
+    await fireEvent.click(await screen.findByRole("button", { name: "Add acme/widget" }));
+
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith("/issues/github/acme/widget/12"));
     expect(vi.mocked(store.loadDetail).mock.calls).toHaveLength(loads);
   });
 

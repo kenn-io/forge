@@ -1536,7 +1536,12 @@ describe("WorkspaceTerminalView", () => {
         const path = new URL(request.url).pathname;
         if (path === "/api/v1/workspaces/ws-1" || path === "/api/v1/workspaces/ws-2") {
           loaded.push(path.split("/").at(-1)!);
-          return Response.json({ ...workspaceResponse, id: path.split("/").at(-1), repo });
+          return Response.json({
+            ...workspaceResponse,
+            id: path.split("/").at(-1),
+            git_head_ref: path.endsWith("ws-2") ? "feature/second-workspace" : workspaceResponse.git_head_ref,
+            repo,
+          });
         }
         if (path === "/api/v1/repo/github/acme/other/resolve/7")
           return Response.json({ item_type: "issue", repo_tracked: false, number: 7 });
@@ -1578,7 +1583,9 @@ describe("WorkspaceTerminalView", () => {
         number: 7,
       });
       if (laterAction === "workspace switch") {
-        await tick();
+        await waitFor(() =>
+          expect(document.querySelector(".header-branch")?.textContent).toBe("feature/second-workspace"),
+        );
         expect(saves).toEqual([]);
         expect(screen.queryByText("Issue acme/other#7")).toBeNull();
       } else {

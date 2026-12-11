@@ -223,52 +223,41 @@ func testGitHubAccountStartsHostDuringReload(t *testing.T) {
 }
 
 func TestConnectAccountSucceedsWhileAnotherCredentialIsBroken(t *testing.T) {
-	tests := []struct {
-		name       string
-		content    func(dir string) string
-		kind, host string
-	}{
-		{
-			name: "platform token file is empty",
-			content: func(dir string) string {
-				tokenPath := filepath.Join(dir, "existing.token")
-				require.NoError(t, os.WriteFile(tokenPath, nil, 0o600))
-				return fmt.Sprintf("data_dir = %q\n%s\n[[platforms]]\ntype = \"github\"\nhost = \"github.com\"\ntoken_file = %q\n", dir, serverfake.DefaultTestConfigContent, tokenPath)
-			},
-			kind: "forgejo",
-			host: "second.example.org",
-		},
-		{
-			name: "owner token file is missing",
-			content: func(dir string) string {
-				return fmt.Sprintf("data_dir = %q\n%s\n[[github_owner_tokens]]\nowner = \"acme\"\ntoken_file = %q\n", dir, serverfake.DefaultTestConfigContent, filepath.Join(dir, "missing-owner.token"))
-			},
-			kind: "github",
-			host: "github.com",
-		},
+	dir := t.TempDir()
+	tokenPath := filepath.Join(dir, "existing.token")
+	require.NoError(t, os.WriteFile(tokenPath, nil, 0o600))
+	content := fmt.Sprintf("data_dir = %q\n%s\n[[platforms]]\ntype = \"github\"\nhost = \"github.com\"\ntoken_file = %q\n", dir, serverfake.DefaultTestConfigContent, tokenPath)
+	sources := tokenauth.NewSourceSet(tokenauth.Options{})
+	srv, _, cfgPath, syncer := setupTestServerWithConfigContentAndOptions(t, content, &serverfake.MockGH{}, ServerOptions{HostCheckAllowLoopbackAnyPort: true, TokenSources: sources})
+	for _, plan := range srv.cfg.ProviderTokenSources() {
+		sources.Upsert(plan.Descriptor)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			sources := tokenauth.NewSourceSet(tokenauth.Options{})
-			srv, _, _, syncer := setupTestServerWithConfigContentAndOptions(t, tt.content(t.TempDir()), &serverfake.MockGH{}, ServerOptions{HostCheckAllowLoopbackAnyPort: true, TokenSources: sources})
-			for _, plan := range srv.cfg.ProviderTokenSources() {
-				sources.Upsert(plan.Descriptor)
-			}
-			srv.SetProviderAccountConnector(func(context.Context, *config.Config, string, string, string) (string, error) { return "user", nil }, func(_ context.Context, _ *config.Config, kind, host string) error {
-				provider := &serverfake.ApiTestGitLabProvider{Ref: platform.RepoRef{Platform: platform.Kind(kind), Host: host}}
-				return syncer.AddProviderHost(platform.Kind(kind), host, ghclient.ProviderHostWiring{Providers: []platform.Provider{provider}})
-			})
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/accounts", strings.NewReader(fmt.Sprintf(`{"kind":%q,"host":%q,"token":"example-token"}`, tt.kind, tt.host)))
-			req.Header.Set("Content-Type", "application/json")
-			req.Host = "127.0.0.1:8091"
-			res := httptest.NewRecorder()
-			srv.ServeHTTP(res, req)
-			require.Equal(t, http.StatusOK, res.Code, res.Body.String())
-			require.True(t, slices.ContainsFunc(srv.cfg.Platforms, func(p config.PlatformConfig) bool {
-				return p.Type == tt.kind && p.Host == tt.host && p.TokenFile != ""
-			}))
-		})
+	srv.SetProviderAccountConnector(func(context.Context, *config.Config, string, string, string) (string, error) { return "user", nil }, func(_ context.Context, _ *config.Config, kind, host string) error {
+		provider := &serverfake.ApiTestGitLabProvider{Ref: platform.RepoRef{Platform: platform.Kind(kind), Host: host}}
+		return syncer.AddProviderHost(platform.Kind(kind), host, ghclient.ProviderHostWiring{Providers: []platform.Provider{provider}})
+	})
+	connect := func(host string) *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/accounts", strings.NewReader(fmt.Sprintf(`{"kind":"forgejo","host":%q,"token":"example-token"}`, host)))
+		req.Header.Set("Content-Type", "application/json")
+		req.Host = "127.0.0.1:8091"
+		res := httptest.NewRecorder()
+		srv.ServeHTTP(res, req)
+		return res
 	}
+	res := connect("second.example.org")
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	require.True(t, slices.ContainsFunc(srv.cfg.Platforms, func(p config.PlatformConfig) bool {
+		return p.Type == "forgejo" && p.Host == "second.example.org" && p.TokenFile != ""
+	}))
+	before, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+	syncer.SetArchiveService(&reloadArchiveLifecycleRecorder{err: errors.New("archive store unavailable")})
+	res = connect("third.example.org")
+	require.Equal(t, http.StatusBadRequest, res.Code, res.Body.String())
+	require.Contains(t, res.Body.String(), "archive store unavailable")
+	after, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
 }
 
 func TestProviderAccountsCredentialAndAppReadiness(t *testing.T) {

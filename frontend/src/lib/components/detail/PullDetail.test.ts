@@ -6365,11 +6365,7 @@ describe("PullDetail task body saves", () => {
 });
 
 describe("PullDetail adding an untracked repository", () => {
-  function renderUntracked(
-    repoPath: string,
-    added: { name: string; repo_path: string },
-    showingDetail = false,
-  ) {
+  function renderUntracked(repoPath: string, added: { name: string; repo_path: string }, showingDetail = false) {
     const client = makeGeneratedClient({
       RepositoriesService: {
         bulkAddRepos: (async () => ({

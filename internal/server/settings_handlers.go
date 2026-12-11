@@ -235,7 +235,7 @@ func (s *Server) connectProviderAccount(ctx context.Context, kind, host, tokenPa
 	if err != nil {
 		return false, httpapi.Internal("save provider settings")
 	}
-	event := s.configreload.HandleConfigFileChangedLocked()
+	event := s.configreload.HandleAccountSavedLocked()
 	if !event.Valid {
 		if err := previous.Save(s.cfgPath); err != nil {
 			return false, httpapi.Internal("restore provider settings")

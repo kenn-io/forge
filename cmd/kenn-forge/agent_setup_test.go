@@ -39,7 +39,7 @@ func setupAgentTest(t *testing.T, dataDir string) string {
 	return home
 }
 
-func TestAgentSetupInactiveMCP(t *testing.T) {
+func TestAgentSetupStopped(t *testing.T) {
 	setupAgentTest(t, "/tmp/forge-test-data")
 	var out bytes.Buffer
 	cmd := newAgentCommand(func(context.Context, string, time.Duration) (mcpQuickstartInfo, error) {

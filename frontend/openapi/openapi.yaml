@@ -2544,90 +2544,6 @@ components:
         - collapse_single_line_breaks
         - render_commit_messages_as_markdown
       type: object
-    DeviceExchangeInputBody:
-      additionalProperties: false
-      properties:
-        $schema:
-          description: A URL to the JSON Schema for this object.
-          examples:
-            - /api/v1/schemas/DeviceExchangeInputBody.json
-          format: uri
-          readOnly: true
-          type: string
-        device_code:
-          type: string
-        expires_in:
-          format: int64
-          type: integer
-        interval:
-          format: int64
-          type: integer
-      required:
-        - device_code
-        - interval
-        - expires_in
-      type: object
-    DeviceExchangeOutputBody:
-      additionalProperties: false
-      properties:
-        $schema:
-          description: A URL to the JSON Schema for this object.
-          examples:
-            - /api/v1/schemas/DeviceExchangeOutputBody.json
-          format: uri
-          readOnly: true
-          type: string
-        host:
-          type: string
-        kind:
-          type: string
-        login:
-          type: string
-        ready:
-          type: boolean
-        reason:
-          type: string
-        restartRequired:
-          type: boolean
-        state:
-          type: string
-      required:
-        - state
-        - kind
-        - host
-        - login
-        - ready
-        - restartRequired
-      type: object
-    DeviceStartOutputBody:
-      additionalProperties: false
-      properties:
-        $schema:
-          description: A URL to the JSON Schema for this object.
-          examples:
-            - /api/v1/schemas/DeviceStartOutputBody.json
-          format: uri
-          readOnly: true
-          type: string
-        device_code:
-          type: string
-        expires_in:
-          format: int64
-          type: integer
-        interval:
-          format: int64
-          type: integer
-        user_code:
-          type: string
-        verification_uri:
-          type: string
-      required:
-        - user_code
-        - verification_uri
-        - device_code
-        - interval
-        - expires_in
-      type: object
     DiffDescriptor:
       additionalProperties: false
       properties:
@@ -5722,11 +5638,8 @@ components:
           items:
             $ref: "#/components/schemas/Account"
           type: array
-        githubSignIn:
-          type: boolean
       required:
         - accounts
-        - githubSignIn
       type: object
     ListProjectBranchesOutputBody:
       additionalProperties: false
@@ -14511,50 +14424,6 @@ paths:
                 $ref: "#/components/schemas/ProblemError"
           description: Error
       summary: Connect a provider account
-      tags:
-        - Accounts
-  /accounts/github/device:
-    post:
-      operationId: start-github-device
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/DeviceStartOutputBody"
-          description: OK
-        default:
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ProblemError"
-          description: Error
-      summary: Start GitHub sign in
-      tags:
-        - Accounts
-  /accounts/github/device/token:
-    post:
-      operationId: exchange-github-device
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/DeviceExchangeInputBody"
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/DeviceExchangeOutputBody"
-          description: OK
-        default:
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ProblemError"
-          description: Error
-      summary: Exchange GitHub device code
       tags:
         - Accounts
   /actions/{provider}/{owner}/{name}/runs:

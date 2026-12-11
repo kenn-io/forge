@@ -24,7 +24,6 @@ import (
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	serverfake "go.kenn.io/forge/internal/testutil/serverfake"
-	"golang.org/x/oauth2"
 )
 
 func newAuthTestServer(t *testing.T, token string) *httptest.Server {
@@ -1002,7 +1001,6 @@ func TestProviderAccountCredentialChangesRequireLocalAuth(t *testing.T) {
 		DaemonAccess:          authapi.DaemonAccessOptions{Token: "local-secret", RequireAPIAuth: true},
 		FederationCredentials: credentials, FederationEnrollments: enrollments, FederationSpokeID: hubID,
 	})
-	srv.accountsAPI.Device = &oauth2.Config{}
 	srv.accountsAPI.List = func(string, string) ([]accountsapi.Account, string) { return nil, dir }
 	srv.accountsAPI.Validate = func(context.Context, string, string, string) (string, error) { return "user", nil }
 	srv.accountsAPI.Connect = func(context.Context, string, string, string) (bool, error) { return false, nil }
@@ -1024,13 +1022,7 @@ func TestProviderAccountCredentialChangesRequireLocalAuth(t *testing.T) {
 		return response.StatusCode
 	}
 	require.Equal(http.StatusOK, request(http.MethodGet, "/api/v1/accounts", token, "", true))
-	for _, device := range []struct{ path, body string }{
-		{"/api/v1/accounts/github/device", "{}"},
-		{"/api/v1/accounts/github/device/token", `{"device_code":"example-code","interval":5,"expires_in":900}`},
-	} {
-		require.Equal(http.StatusForbidden, request(http.MethodPost, device.path, token, device.body, true))
-		require.Equal(http.StatusServiceUnavailable, request(http.MethodPost, device.path, "local-secret", device.body, false))
-	}
+
 	body := `{"kind":"forgejo","host":"code.example.org","token":"example-token"}`
 	require.Equal(http.StatusForbidden, request(http.MethodPost, "/api/v1/accounts", token, body, true))
 	_, err = os.Stat(filepath.Join(dir, "provider-tokens", "forgejo-code.example.org.token"))

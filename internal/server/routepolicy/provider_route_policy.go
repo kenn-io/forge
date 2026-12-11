@@ -32,8 +32,6 @@ type ProviderRouteRule struct {
 var ProviderRouteDeclarations = []ProviderRouteRule{
 	{OperationID: "list-accounts", Owner: ProviderHubOnly, PeerScope: federationauth.ScopeProviderRead},
 	{OperationID: "connect-account", Owner: NodeLocal},
-	{OperationID: "start-github-device", Owner: NodeLocal},
-	{OperationID: "exchange-github-device", Owner: NodeLocal},
 	{OperationID: "list-workspace-targets", Owner: NodeLocal},
 	{OperationID: "update-workspace-target", Owner: NodeLocal},
 	{OperationID: "update-fleet-workspace-target", Owner: NodeLocal},

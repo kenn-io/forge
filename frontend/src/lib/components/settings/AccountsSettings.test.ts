@@ -4,9 +4,7 @@ import { tick } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   connectAccount,
-  exchangeGithubDevice,
   listAccounts,
-  startGithubDevice,
 } from "../../api/generated/accounts/accounts.js";
 import { navigateToURL } from "../../utils/pageNavigation.js";
 import AccountsSettings from "./AccountsSettings.svelte";
@@ -15,8 +13,6 @@ import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
 vi.mock("../../api/generated/accounts/accounts.js", () => ({
   listAccounts: vi.fn(),
   connectAccount: vi.fn(),
-  exchangeGithubDevice: vi.fn(),
-  startGithubDevice: vi.fn(),
 }));
 
 vi.mock("../../utils/pageNavigation.js", () => ({ navigateToURL: vi.fn() }));
@@ -44,8 +40,6 @@ describe("AccountsSettings", () => {
     vi.mocked(navigateToURL).mockReset();
     vi.mocked(connectAccount).mockReset();
     vi.mocked(listAccounts).mockReset();
-    vi.mocked(startGithubDevice).mockReset();
-    vi.mocked(exchangeGithubDevice).mockReset();
   });
 
   it("lists hub accounts on a spoke and signs in to the hub to connect", async () => {
@@ -54,7 +48,6 @@ describe("AccountsSettings", () => {
         { kind: "forgejo", host: "code.example.org", ready: false, credential: false },
         { kind: "gitlab", host: "gitlab.example.org", ready: true, credential: true },
       ],
-      githubSignIn: false,
     });
     const requests = stubBrowserLogin(() =>
       Response.json({ url: `${hubAccounts}&login_ticket=ticket-1`, expires_at: "2026-12-02T12:01:00Z" }),
@@ -79,7 +72,6 @@ describe("AccountsSettings", () => {
         { kind: "github", host: "github.com", ready: true, credential: false },
         { kind: "forgejo", host: "code.example.org", ready: true, credential: true },
       ],
-      githubSignIn: false,
     });
     vi.mocked(connectAccount)
       .mockResolvedValueOnce({ kind: "github", host: "github.com", login: "user", ready: true, restartRequired: true })
@@ -113,7 +105,6 @@ describe("AccountsSettings", () => {
         { kind: "forgejo", host: "codeberg.org", ready: true, credential: true },
         { kind: "gitlab", host: "gitlab.example.org", ready: true, credential: true },
       ],
-      githubSignIn: false,
     });
     renderAccounts();
     await fireEvent.click(await screen.findByRole("button", { name: "Add account" }));
@@ -132,17 +123,14 @@ describe("AccountsSettings", () => {
     vi.mocked(listAccounts)
       .mockResolvedValueOnce({
         accounts: [{ kind, host, ready: false, credential: false, reason: "the provider returned a server error" }],
-        githubSignIn: true,
       })
       .mockResolvedValue({
         accounts: [{ kind, host, ready: true, credential: true }],
-        githubSignIn: true,
       });
     vi.mocked(connectAccount).mockResolvedValue({ kind, host, login: "user", ready: true, restartRequired: false });
     renderAccounts();
     expect(await screen.findByText("the provider returned a server error")).toBeTruthy();
     await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
-    await fireEvent.click(screen.getByRole("button", { name: "Use a token instead" }));
     expect(screen.queryByRole("textbox", { name: "Host" })).toBeNull();
     expect(screen.getByRole("group", { name: "Host" }).textContent).toContain(host);
     await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "new-token" } });
@@ -167,7 +155,6 @@ describe("AccountsSettings", () => {
       )
       .mockResolvedValueOnce({
         accounts: [{ kind: "github", host: "github.com", ready: true, credential: true }],
-        githubSignIn: false,
       });
     vi.mocked(connectAccount).mockResolvedValueOnce({
       kind: "github",
@@ -183,7 +170,6 @@ describe("AccountsSettings", () => {
     await screen.findByRole("button", { name: "Replace token" });
     finishList({
       accounts: [{ kind: "github", host: "github.com", ready: false, credential: false }],
-      githubSignIn: false,
     });
     await tick();
     expect(screen.getByRole("button", { name: "Replace token" })).toBeTruthy();

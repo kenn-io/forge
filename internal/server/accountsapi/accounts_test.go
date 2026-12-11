@@ -19,7 +19,6 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/stacktest"
-	"golang.org/x/oauth2"
 )
 
 func accountMux(h *Handler) *http.ServeMux {
@@ -242,11 +241,4 @@ func TestConcurrentConnectRejectsDifferentGitHubIdentity(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(dir, "provider-tokens", "github-github.com.token"))
 	require.NoError(t, err)
 	require.Equal(t, "first", string(data))
-}
-
-func TestGitHubSignInUnavailableWithoutClientID(t *testing.T) {
-	h := &Handler{List: func(string, string) ([]Account, string) { return nil, t.TempDir() }, Device: &oauth2.Config{}}
-	mux := accountMux(h)
-	require.Contains(t, accountRequest(t, mux, http.MethodGet, "/accounts", "").Body.String(), `"githubSignIn":false`)
-	require.Equal(t, http.StatusServiceUnavailable, accountRequest(t, mux, http.MethodPost, "/accounts/github/device", "").Code)
 }

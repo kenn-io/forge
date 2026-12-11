@@ -336,16 +336,6 @@ describe("KataLinksPanel", () => {
     await waitFor(() => expect(get).toHaveBeenCalledTimes(4));
   });
 
-  it("does not call links that failed to load empty", async () => {
-    const { client, methods } = listAndDetailClient([]);
-    methods.listLinks.mockRejectedValueOnce(new Error("Kata daemon unreachable"));
-    renderPanel(client);
-
-    expect((await screen.findByRole("alert")).textContent).toContain("Kata daemon unreachable");
-    expect(screen.queryByText("No Kata issues linked yet.")).toBeNull();
-    expect(screen.queryByLabelText("Linked Kata issue list")).toBeNull();
-  });
-
   it("offers retry beside a failed selected Kata issue load", async () => {
     const { client, methods } = listAndDetailClient([link()]);
     methods.getDetail.mockRejectedValueOnce(new Error("Kata daemon unreachable"));

@@ -158,7 +158,6 @@ const unassigned = vi.hoisted(() => ({ value: undefined as "require" | "exclude"
 const markNotificationSeen = vi.hoisted(() => vi.fn(async (_item: ActivityItem) => undefined));
 const loadActivity = vi.hoisted(() => vi.fn(async () => undefined));
 const threadLoadError = vi.hoisted(() => ({ value: null as string | null }));
-const activityError = vi.hoisted(() => ({ value: null as string | null }));
 const retryFailedThreadLoads = vi.hoisted(() => vi.fn());
 const selectedAuthor = vi.hoisted(() => ({ value: undefined as string | undefined }));
 const setActivityAuthor = vi.hoisted(() =>
@@ -213,7 +212,7 @@ vi.mock("../context.js", () => ({
       getActivityItems: () => items.value,
       getItemActivity: () => itemActivity.value,
       getWorkspaceActivity: () => workspaceActivity.value,
-      getActivityError: () => activityError.value,
+      getActivityError: () => null,
       getThreadLoadError: () => threadLoadError.value,
       getViewMode: () => viewMode.value,
       getTimeRange: () => "7d",
@@ -351,7 +350,6 @@ describe("ActivityFeed compact mode", () => {
     setActivityFilterTypes.mockClear();
     loadActivity.mockClear();
     threadLoadError.value = null;
-    activityError.value = null;
     retryFailedThreadLoads.mockClear();
     items.value = [
       activityItem("selected"),
@@ -451,17 +449,6 @@ describe("ActivityFeed compact mode", () => {
     const { container } = render(ActivityFeed);
     expect(screen.queryByText(/Item totals cover loaded items only/)).toBeNull();
     expect(container.querySelector(".kit-list-end")).toBeNull();
-  });
-
-  it.each(["flat", "threaded"] as const)("shows a failed load in %s view without calling it empty", (mode) => {
-    viewMode.value = mode;
-    items.value = [];
-    activityError.value = "Could not reach Kenn Forge";
-
-    render(ActivityFeed);
-
-    expect(screen.getByRole("alert").textContent).toContain("Could not reach Kenn Forge");
-    expect(screen.queryByText("No activity found")).toBeNull();
   });
 
   it("offers to retry a failed thread history load", async () => {

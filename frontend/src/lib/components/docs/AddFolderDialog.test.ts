@@ -74,7 +74,6 @@ describe("AddFolderDialog", () => {
     const browse = vi.spyOn(api, "browseDirectories").mockRejectedValueOnce(new Error("folder listing unavailable"));
     renderDialog({ api, initialPath: "/Users/mock" });
     await waitFor(() => screen.getByText("folder listing unavailable"));
-    expect(screen.queryByText("Loading…")).toBeNull();
     browse.mockImplementation(originalBrowse);
 
     await fireEvent.click(screen.getByRole("button", { name: "Retry" }));

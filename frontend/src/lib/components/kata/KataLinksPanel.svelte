@@ -350,12 +350,12 @@
 
   {#if store.loading() && store.links().length === 0}
     <div class="loading"><Spinner size={14} /> Loading linked issues…</div>
-  {:else if store.links().length === 0 && !store.error()}
+  {:else if store.links().length === 0}
     <EmptyState
       title="No Kata issues linked yet."
       description="Link a task to keep its current detail alongside this Forge item."
     />
-  {:else if store.links().length > 0}
+  {:else}
     <div class="panel-grid">
       <div class="link-list" aria-label="Linked Kata issue list" {@attach overlayScrollbars({ axis: "y" })}>
         {#each store.links() as link (`${link.daemon_id}:${link.issue_uid}`)}

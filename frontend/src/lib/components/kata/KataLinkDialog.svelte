@@ -303,10 +303,6 @@
     align-items: center;
     gap: 8px;
     margin: 0;
-    padding: 6px 8px;
-    background: color-mix(in srgb, var(--accent-red) 10%, transparent);
     color: var(--accent-red);
-    border-radius: var(--radius-sm);
-    font-size: var(--font-size-xs);
   }
 </style>

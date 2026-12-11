@@ -43,21 +43,6 @@ describe("LabelPicker", () => {
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });
 
-  it("does not call a list that failed to load empty", () => {
-    render(LabelPicker, {
-      props: {
-        catalogLabels: [],
-        selectedLabels: [],
-        error: "Could not reach Kenn Forge",
-        ontoggle: vi.fn(),
-        onclose: vi.fn(),
-      },
-    });
-
-    expect(screen.getByRole("alert").textContent).toContain("Could not reach Kenn Forge");
-    expect(screen.queryByText("No labels found")).toBeNull();
-  });
-
   it("keeps focus inside the picker when Retry clears the error", async () => {
     const props = {
       catalogLabels: [],

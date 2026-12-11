@@ -83,10 +83,14 @@
     gap: var(--row-gap);
   }
 
-  /* On a phone the buttons fill each row, so a wrapped main button spans the width instead of sitting alone at the right. */
+  /* On a phone the buttons fill each row and the main button always takes its own row, so the footer keeps its shape as its label changes. */
   @media (max-width: 640px) {
     .add-repository-footer > :global(*) {
       flex: 1 1 auto;
+    }
+
+    .add-repository-footer > :global(:last-child) {
+      flex-basis: 100%;
     }
   }
 </style>

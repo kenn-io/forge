@@ -178,11 +178,16 @@
           onchange={chooseDaemon}
           title="Kata daemon"
         />
-      {:else}
-        <span class="muted">{kataDaemons.error() ?? "No Kata daemons configured."}</span>
+      {:else if !kataDaemons.error()}
+        <span class="muted">No Kata daemons configured.</span>
       {/if}
     </label>
-    {#if kataDaemons.loaded() && daemonOptions.length === 0}
+    {#if kataDaemons.loaded() && kataDaemons.error()}
+      <p class="error" role="alert">
+        {kataDaemons.error()}
+        <Button size="sm" onclick={() => void loadRoster()}>Check again</Button>
+      </p>
+    {:else if kataDaemons.loaded() && daemonOptions.length === 0}
       <div><Button size="sm" onclick={() => void loadRoster()}>Check again</Button></div>
     {/if}
 

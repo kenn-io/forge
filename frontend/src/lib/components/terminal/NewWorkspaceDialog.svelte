@@ -415,7 +415,7 @@
     if (selectedWorkspaceHostKey.startsWith("https://")) {
       return workspaceHostsLoaded
         ? `Your default machine, ${selectedWorkspaceHostKey}, is not in this fleet. Choose another machine.`
-        : workspaceHostsError || "Checking your default machine…";
+        : workspaceHostsError ? "Couldn't read your default machine's status." : "Checking your default machine…";
     }
     return workspaceHostsLoaded
       ? "Your selected machine is unavailable. Choose another machine or reconnect it in Settings → Workspaces."
@@ -839,7 +839,7 @@
             </p>
           {:else if workspaceHostsError && !selectedWorkspaceHost && !selectedWorkspaceHostKey.startsWith("https://")}
             <!-- A devbox or saved node ID accepts work without fleet status, so this recheck does not block Create. -->
-            <p class="field-hint" role="status">
+            <p class="field-message" role="status">
               Couldn't read its status. You can still create the workspace.
               <Button size="sm" onclick={() => { if (activeSession) loadWorkspaceHosts(activeSession); }}>Check again</Button>
             </p>
@@ -859,9 +859,14 @@
             title="Kata daemon"
             disabled={submitting}
           />
+        {:else if kataDaemons.error()}
+          <p class="form-error" role="alert">
+            {kataDaemons.error()}
+            <Button size="sm" onclick={() => { if (activeSession) loadKataRoster(activeSession); }}>Check again</Button>
+          </p>
         {:else}
           <span class="field-message">
-            {kataDaemons.error() ?? "No Kata daemons configured."}
+            No Kata daemons configured.
             <Button size="sm" onclick={() => { if (activeSession) loadKataRoster(activeSession); }}>Check again</Button>
           </span>
         {/if}
@@ -1079,8 +1084,8 @@
     gap: 8px;
     margin: 0;
     padding: 6px 8px;
-    background: var(--bg-error-subtle, #ffebe9);
-    color: var(--text-error, #cf222e);
+    background: color-mix(in srgb, var(--accent-red) 10%, transparent);
+    color: var(--accent-red);
     border-radius: var(--radius-sm);
     font-size: var(--font-size-xs);
   }

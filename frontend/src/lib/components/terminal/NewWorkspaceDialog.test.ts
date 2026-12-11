@@ -856,7 +856,9 @@ describe("NewWorkspaceDialog", () => {
     await renderDialog();
 
     await fireEvent.click(screen.getByRole("button", { name: "Kata issue" }));
-    await fireEvent.click(await screen.findByRole("button", { name: "Check again" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("kata unavailable");
+    await fireEvent.click(within(alert).getByRole("button", { name: "Check again" }));
 
     const search = (await screen.findByRole("searchbox", { name: "Search Kata issues" })) as HTMLInputElement;
     await waitFor(() => expect(search.disabled).toBe(false));
@@ -1045,7 +1047,9 @@ describe("NewWorkspaceDialog", () => {
     snapshot.reject(new Error("snapshot unavailable"));
     await screen.findByRole("combobox", { name: /Workspace machine:.*status unavailable/i });
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("Default machine — status unavailable");
+    // The picker already says the status is unavailable; the alert says what failed.
+    expect(alert.textContent).toContain("Couldn't read your default machine's status.");
+    expect(alert.textContent).not.toContain("status unavailable");
     expect(within(alert).getByRole("button", { name: "Check again" })).toBeTruthy();
     expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(true);
   });

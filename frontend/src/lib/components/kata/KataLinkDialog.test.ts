@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { GeneratedClient } from "../../api/generated-api.js";
@@ -115,8 +115,10 @@ describe("KataLinkDialog", () => {
       });
     renderDialog(clientWith(get));
 
-    expect(await screen.findByText("Forge unreachable")).toBeTruthy();
-    await fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Forge unreachable");
+    expect(screen.queryByText("No Kata daemons configured.")).toBeNull();
+    await fireEvent.click(within(alert).getByRole("button", { name: "Check again" }));
 
     expect(await screen.findByRole("combobox", { name: /Kata daemon: local/ })).toBeTruthy();
     expect(screen.queryByText("Forge unreachable")).toBeNull();

@@ -145,13 +145,22 @@ func LoadPending(path string) (*Config, error) {
 	}
 	body, err := pendingDefaultConfigBody(path, loadErr == nil)
 	if err != nil || body == nil {
-		return cfg, err
+		return reloadPublished(path, cfg, err)
 	}
 	cfg, err = decodeConfig(path, body, Overrides{})
 	if err != nil {
 		return cfg, err
 	}
 	return cfg, cfg.validate()
+}
+
+// reloadPublished reads path again when LoadPending found it missing and
+// another process published it before the pending body was computed.
+func reloadPublished(path string, cfg *Config, err error) (*Config, error) {
+	if cfg == nil && err == nil {
+		return Load(path)
+	}
+	return cfg, err
 }
 
 // pendingDefaultConfigBody returns the config body the first daemon start

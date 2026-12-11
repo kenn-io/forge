@@ -317,7 +317,7 @@ describe("itemRefHandler", () => {
     expect(mocks.navigate).not.toHaveBeenCalled();
   });
 
-  it("offers the worklist's add once when both handlers receive its click", async () => {
+  it("offers Add and records modified clicks once when both handlers receive them", async () => {
     const { initItemRefHandler } = await import("./itemRefHandler.js");
     const runtime = makeAppRuntime(
       makeGeneratedClient({
@@ -343,6 +343,8 @@ describe("itemRefHandler", () => {
     const event = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
     anchor.dispatchEvent(event);
     await vi.waitFor(() => expect(worklistOffer).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(worklistOffer).toHaveBeenCalledTimes(1);
     expect(event.defaultPrevented).toBe(true);
     expect(worklistOffer).toHaveBeenCalledWith(expect.objectContaining({ repoPath: "other/repo", number: 77 }));
     expect(appOffer).not.toHaveBeenCalled();
@@ -352,6 +354,8 @@ describe("itemRefHandler", () => {
     anchor.dispatchEvent(modified);
     modified.preventDefault();
     await vi.waitFor(() => expect(mocks.recordOpen).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(mocks.recordOpen).toHaveBeenCalledTimes(1);
     cleanupContainer();
     cleanupDocument();
     await Effect.runPromise(runtime.disposeEffect);

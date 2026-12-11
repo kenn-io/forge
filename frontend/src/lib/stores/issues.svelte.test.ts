@@ -390,7 +390,7 @@ describe("createIssuesStore", () => {
     await vi.waitFor(() => expect(record).toHaveBeenCalledTimes(1));
   });
 
-  it("names the untracked repository when the issue read reports it missing", async () => {
+  it("marks the issue repository as not tracked when the issue read reports it missing", async () => {
     const problem: ProblemBody = { code: "repoNotFound", status: 404, title: "Not found", detail: "repo not found" };
     const get = vi
       .fn()

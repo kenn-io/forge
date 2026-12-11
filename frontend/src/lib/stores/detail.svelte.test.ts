@@ -583,33 +583,7 @@ describe("createDetailStore", () => {
     });
   });
 
-  it("explains how to recover when the repository is unavailable", async () => {
-    const store = createDetailStore({
-      client: mockClient({
-        GET: vi.fn().mockResolvedValue({
-          error: {
-            code: ProblemCodes.repoNotFound,
-            type: "about:blank",
-            title: "Not Found",
-            detail: "repo not found",
-          },
-        }),
-      }),
-    });
-
-    await loadDetail(store, "acme", "widget", 7, {
-      provider: "github",
-      platformHost: "github.com",
-      repoPath: "acme/widget",
-      sync: "background",
-    });
-
-    expect(store.getDetail()).toBeNull();
-    expect(store.getDetailError()).toBe("acme/widget isn't in Forge yet.");
-    expect(store.isDetailNotTracked()).toBe(true);
-  });
-
-  it("clears the not-tracked error when a provider event installs the pull request", async () => {
+  it("names an untracked repository and clears the error when a provider event installs the pull request", async () => {
     const get = vi.fn().mockResolvedValue({
       error: {
         code: ProblemCodes.repoNotFound,
@@ -621,6 +595,8 @@ describe("createDetailStore", () => {
     const store = createDetailStore({ client: mockClient({ GET: get }) });
     const identity = { provider: "github", platformHost: "github.com", repoPath: "acme/widget", sync: false };
     await loadDetail(store, "acme", "widget", 7, identity);
+    expect(store.getDetail()).toBeNull();
+    expect(store.getDetailError()).toBe("acme/widget isn't in Forge yet.");
     expect(store.isDetailNotTracked()).toBe(true);
 
     get.mockReset().mockResolvedValue({ data: pullDetail("head") });

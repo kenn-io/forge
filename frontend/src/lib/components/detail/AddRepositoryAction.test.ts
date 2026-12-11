@@ -155,25 +155,6 @@ it("shows the lookup error after an add and Retry opens the item without adding 
   expect(bulkAddRepos).toHaveBeenCalledTimes(1);
 });
 
-it("labels the dialog's dismiss button Close once the repository was added but opening failed", async () => {
-  const stores = { settings: { setConfiguredRepos: vi.fn() }, sync: { refreshSyncStatus: vi.fn() } };
-  const client = makeGeneratedClient({
-    RepositoriesService: {
-      bulkAddRepos: (async () => bulkAdded) as never,
-      listRepos: (async () => []) as never,
-      resolveRepoItem: (async () => ({ number: 77, repo_tracked: false })) as never,
-    },
-  });
-  render(Harness, { props: { client, stores, offer: ref } });
-
-  expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
-  await fireEvent.click(await screen.findByRole("button", { name: "Add and open" }));
-
-  await screen.findByRole("alert");
-  expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
-});
-
 it("Retry adds again when a recovered add reported no repository, then opens the current name", async () => {
   const onResolved = vi.fn();
   const { bulkAddRepos, resolveRepoItem } = setup(
@@ -195,25 +176,4 @@ it("Retry adds again when a recovered add reported no repository, then opens the
   await waitFor(() => expect(onResolved).toHaveBeenCalledTimes(1));
   expect(bulkAddRepos).toHaveBeenCalledTimes(2);
   expect(resolveRepoItem.mock.lastCall?.[0]).toEqual(expect.objectContaining({ name: renamed.name }));
-});
-
-it("refreshes configured repositories, sync status, and the catalog when the dialog closes during a successful add", async () => {
-  let finishAdd!: (value: unknown) => void;
-  const stores = { settings: { setConfiguredRepos: vi.fn() }, sync: { refreshSyncStatus: vi.fn() } };
-  const bulkAddRepos = vi.fn(() => new Promise((resolve) => (finishAdd = resolve)));
-  const listRepos = vi.fn(async () => []);
-  const client = makeGeneratedClient({
-    RepositoriesService: { bulkAddRepos: bulkAddRepos as never, listRepos: listRepos as never },
-  });
-  render(Harness, { props: { client, stores, offer: ref } });
-
-  await fireEvent.click(await screen.findByRole("button", { name: "Add and open" }));
-  await waitFor(() => expect(bulkAddRepos).toHaveBeenCalledTimes(1));
-  expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
-  await fireEvent.click(screen.getByRole("button", { name: "Close" }));
-  finishAdd(bulkAdded);
-
-  await waitFor(() => expect(stores.settings.setConfiguredRepos).toHaveBeenCalledWith(addedRepos));
-  expect(stores.sync.refreshSyncStatus).toHaveBeenCalled();
-  expect(listRepos).toHaveBeenCalled();
 });

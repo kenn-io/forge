@@ -537,6 +537,7 @@ describe("MobileActivityView branch activity", () => {
 
       const alert = screen.getByRole("alert");
       expect(alert.textContent).toContain("Could not reach Kenn Forge");
+      expect(screen.queryByText("No activity found")).toBeNull();
       await vi.advanceTimersByTimeAsync(30_000);
       expect(screen.getByRole("alert")).toBe(alert);
 

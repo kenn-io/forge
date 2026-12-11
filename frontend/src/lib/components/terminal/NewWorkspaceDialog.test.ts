@@ -1262,7 +1262,7 @@ describe("NewWorkspaceDialog", () => {
     const snapshotReads = () => mockGet.mock.calls.filter(([path]) => path === "/snapshot").length;
     const before = snapshotReads();
     const status = screen.getByRole("status");
-    expect(status.textContent).toContain("Preferred devbox — status unavailable");
+    expect(status.textContent).toContain("Couldn't read its status");
     await fireEvent.click(within(status).getByRole("button", { name: "Check again" }));
     await waitFor(() => expect(snapshotReads()).toBeGreaterThan(before));
     await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));

@@ -704,9 +704,9 @@
       <div class="mobile-activity-empty">No repositories configured.</div>
     {:else if visibleGroups.length === 0 && activity.isActivityLoading()}
       <div class="mobile-activity-empty">Loading activity…</div>
-    {:else if visibleGroups.length === 0}
+    {:else if visibleGroups.length === 0 && !activity.getActivityError()}
       <div class="mobile-activity-empty">No activity found</div>
-    {:else}
+    {:else if visibleGroups.length > 0}
       <div class="mobile-activity-card-list">
         {#each visibleGroups as group (group.key)}
           {@const item = group.representative}
@@ -1130,6 +1130,7 @@
     display: grid;
     justify-items: start;
     gap: var(--space-2);
+    margin-bottom: var(--mobile-space-md);
     padding: var(--mobile-space-md);
     border: thin solid var(--border-default);
     border-radius: var(--radius-lg);

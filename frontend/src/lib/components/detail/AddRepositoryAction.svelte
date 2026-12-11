@@ -107,7 +107,7 @@
 </script>
 
 <div class="add-repository-action" class:centered class:banner={showButton && !centered}>
-  <p class="add-repository-message">{message}</p>
+  <p class="add-repository-message">{added ? `${added.repoPath} was added.` : message}</p>
   {#if error}
     <p class="add-repository-error" role="alert">{errorSentence}</p>
   {/if}

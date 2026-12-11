@@ -144,6 +144,8 @@ it("shows the lookup error after an add and Retry opens the item without adding 
   await fireEvent.click(screen.getByRole("button", { name: "Add other/repo" }));
 
   await screen.findByRole("alert");
+  expect(screen.getByText("other/repo was added.")).toBeTruthy();
+  expect(screen.queryByText("other/repo isn't in Forge yet.")).toBeNull();
   expect(resolveRepoItem).toHaveBeenCalledTimes(1);
   expect(onResolved).not.toHaveBeenCalled();
   resolveRepoItem.mockResolvedValue({ number: 77, item_type: "pr", repo_tracked: true });
@@ -188,7 +190,8 @@ it("refreshes configured repositories, sync status, and the catalog when the dia
 
   await fireEvent.click(await screen.findByRole("button", { name: "Add and open" }));
   await waitFor(() => expect(bulkAddRepos).toHaveBeenCalledTimes(1));
-  await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+  await fireEvent.click(screen.getByRole("button", { name: "Close" }));
   finishAdd(bulkAdded);
 
   await waitFor(() => expect(stores.settings.setConfiguredRepos).toHaveBeenCalledWith(addedRepos));

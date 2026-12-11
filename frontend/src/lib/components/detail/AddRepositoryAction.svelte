@@ -50,6 +50,10 @@
     return phase;
   }
 
+  export function wasAdded(): boolean {
+    return added !== null;
+  }
+
   export function failed(): boolean {
     return error !== null;
   }

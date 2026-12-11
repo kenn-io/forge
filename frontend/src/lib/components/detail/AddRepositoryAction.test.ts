@@ -155,6 +155,25 @@ it("shows the lookup error after an add and Retry opens the item without adding 
   expect(bulkAddRepos).toHaveBeenCalledTimes(1);
 });
 
+it("labels the dialog's dismiss button Close once the repository was added but opening failed", async () => {
+  const stores = { settings: { setConfiguredRepos: vi.fn() }, sync: { refreshSyncStatus: vi.fn() } };
+  const client = makeGeneratedClient({
+    RepositoriesService: {
+      bulkAddRepos: (async () => bulkAdded) as never,
+      listRepos: (async () => []) as never,
+      resolveRepoItem: (async () => ({ number: 77, repo_tracked: false })) as never,
+    },
+  });
+  render(Harness, { props: { client, stores, offer: ref } });
+
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+  await fireEvent.click(await screen.findByRole("button", { name: "Add and open" }));
+
+  await screen.findByRole("alert");
+  expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
+});
+
 it("Retry adds again when a recovered add reported no repository, then opens the current name", async () => {
   const onResolved = vi.fn();
   const { bulkAddRepos, resolveRepoItem } = setup(

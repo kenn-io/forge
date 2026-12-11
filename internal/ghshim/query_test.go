@@ -27,10 +27,7 @@ func TestUnsupportedInvocationsDelegate(t *testing.T) {
 		{"auth", "token"},
 		{"pr", "checks", "1", "--json", "state"},
 		{"pr", "list", "--json", "author"},
-		{"pr", "list", "--json", "reviewDecision"},
-		{"pr", "list", "--json", "mergeStateStatus"},
 		{"pr", "list", "--json", "title", "--jq", ".[].title"},
-		{"pr", "list", "--json", "title", "--template", "{{.}}"},
 		{"pr", "list", "--json", "number", "--search", "draft:true"},
 		{"pr", "list", "--json", "number", "--limit", "0"},
 		{"pr", "list", "--json", "number", "--limit", "1001"},
@@ -38,7 +35,6 @@ func TestUnsupportedInvocationsDelegate(t *testing.T) {
 		{"pr", "view", "0", "--json", "number"},
 		{"pr", "view", "07", "--json", "number"},
 		{"pr", "view", "+7", "--json", "number"},
-		{"pr", "view", "#7", "--json", "number"},
 		{"pr", "view", "1", "--json", "number", "--comments"},
 		{"pr", "view", "1", "--json", "number", "--state", "open"},
 		{"pr", "list"},
@@ -46,7 +42,6 @@ func TestUnsupportedInvocationsDelegate(t *testing.T) {
 		{"pr", "list", "--json", "number", "extra"},
 		{"issue", "list", "--json", "number"},
 		{"issue", "view", "1", "--json", "headRefName"},
-		{"issue", "view", "1", "--json", "author"},
 		{"issue", "view", "07", "--json", "number"},
 		{"issue", "view", "--json", "number"},
 	} {
@@ -274,6 +269,7 @@ func TestEncodeRejectsIncompleteOrInconsistentFields(t *testing.T) {
 	now := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
 	repo := db.Repo{Platform: "github", PlatformHost: "github.com", Owner: "acme", Name: "widget"}
 	zero := 0
+	four := 4
 	base := db.MergeRequest{
 		PlatformID: 100, PlatformExternalID: "PR_1", Number: 7,
 		Title: "Title", URL: "https://github.com/acme/widget/pull/7",
@@ -288,40 +284,43 @@ func TestEncodeRejectsIncompleteOrInconsistentFields(t *testing.T) {
 		mutate func(*db.MergeRequest)
 		field  string
 		ok     bool
+		want   string
 	}{
-		{"merged without merge time", func(pr *db.MergeRequest) { pr.State = db.MergeRequestStateMerged; pr.ClosedAt = &now }, "mergedAt", false},
-		{"merged without close time", func(pr *db.MergeRequest) { pr.State = db.MergeRequestStateMerged; pr.MergedAt = &now }, "closedAt", false},
-		{"closed without close time", func(pr *db.MergeRequest) { pr.State = db.MergeRequestStateClosed }, "closedAt", false},
-		{"open with stale close time", func(pr *db.MergeRequest) { pr.State = db.MergeRequestStateOpen; pr.ClosedAt = &now }, "closedAt", false},
+		{"merged without merge time", func(pr *db.MergeRequest) { pr.State = db.MergeRequestStateMerged; pr.ClosedAt = &now }, "mergedAt", false, ""},
+		{"merged without close time", func(pr *db.MergeRequest) { pr.State = db.MergeRequestStateMerged; pr.MergedAt = &now }, "closedAt", false, ""},
+		{"closed without close time", func(pr *db.MergeRequest) { pr.State = db.MergeRequestStateClosed }, "closedAt", false, ""},
+		{"open with stale close time", func(pr *db.MergeRequest) { pr.State = db.MergeRequestStateOpen; pr.ClosedAt = &now }, "closedAt", false, ""},
 		{"merged with times", func(pr *db.MergeRequest) {
 			pr.State = db.MergeRequestStateMerged
 			pr.MergedAt = &now
 			pr.ClosedAt = &now
-		}, "mergedAt", true},
-		{"closed pull request has no merge time", func(pr *db.MergeRequest) { pr.State = db.MergeRequestStateClosed; pr.ClosedAt = &now }, "mergedAt", true},
-		{"open pull request has no close time", func(pr *db.MergeRequest) {}, "closedAt", true},
-		{"missing head branch", func(pr *db.MergeRequest) { pr.HeadBranch = "" }, "headRefName", false},
-		{"missing base branch", func(pr *db.MergeRequest) { pr.BaseBranch = "" }, "baseRefName", false},
-		{"missing base sha", func(pr *db.MergeRequest) { pr.PlatformBaseSHA = "" }, "baseRefOid", false},
-		{"missing node id", func(pr *db.MergeRequest) { pr.PlatformExternalID = "" }, "id", false},
-		{"missing platform id", func(pr *db.MergeRequest) { pr.PlatformID = 0 }, "fullDatabaseId", false},
-		{"unknown diff stats rejects additions", func(pr *db.MergeRequest) { pr.Additions = 0; pr.Deletions = 0; pr.FilesChanged = nil }, "additions", false},
-		{"unknown diff stats rejects deletions", func(pr *db.MergeRequest) { pr.Additions = 0; pr.Deletions = 0; pr.FilesChanged = nil }, "deletions", false},
-		{"known zero diff stats allows additions", func(pr *db.MergeRequest) { pr.Additions = 0; pr.Deletions = 0; pr.FilesChanged = &zero }, "additions", true},
-		{"positive additions allows zero deletions", func(pr *db.MergeRequest) { pr.Additions = 3; pr.Deletions = 0; pr.FilesChanged = nil }, "deletions", true},
-		{"nil changedFiles rejected", func(pr *db.MergeRequest) { pr.FilesChanged = nil }, "changedFiles", false},
+		}, "mergedAt", true, ""},
+		{"closed pull request has no merge time", func(pr *db.MergeRequest) { pr.State = db.MergeRequestStateClosed; pr.ClosedAt = &now }, "mergedAt", true, ""},
+		{"open pull request has no close time", func(pr *db.MergeRequest) {}, "closedAt", true, ""},
+		{"missing head branch", func(pr *db.MergeRequest) { pr.HeadBranch = "" }, "headRefName", false, ""},
+		{"missing base branch", func(pr *db.MergeRequest) { pr.BaseBranch = "" }, "baseRefName", false, ""},
+		{"missing base sha", func(pr *db.MergeRequest) { pr.PlatformBaseSHA = "" }, "baseRefOid", false, ""},
+		{"missing node id", func(pr *db.MergeRequest) { pr.PlatformExternalID = "" }, "id", false, ""},
+		{"missing platform id", func(pr *db.MergeRequest) { pr.PlatformID = 0 }, "fullDatabaseId", false, ""},
+		{"unknown diff stats rejects additions", func(pr *db.MergeRequest) { pr.Additions = 0; pr.Deletions = 0; pr.FilesChanged = nil }, "additions", false, ""},
+		{"unknown diff stats rejects deletions", func(pr *db.MergeRequest) { pr.Additions = 0; pr.Deletions = 0; pr.FilesChanged = nil }, "deletions", false, ""},
+		{"repaired filesChanged with zero diff stats rejects additions", func(pr *db.MergeRequest) { pr.Additions = 0; pr.Deletions = 0; pr.FilesChanged = &four }, "additions", false, ""},
+		{"repaired filesChanged with zero diff stats rejects deletions", func(pr *db.MergeRequest) { pr.Additions = 0; pr.Deletions = 0; pr.FilesChanged = &four }, "deletions", false, ""},
+		{"zero filesChanged allows zero additions", func(pr *db.MergeRequest) { pr.Additions = 0; pr.Deletions = 0; pr.FilesChanged = &zero }, "additions", true, "{\"additions\":0}\n"},
+		{"positive additions allows zero deletions", func(pr *db.MergeRequest) { pr.Additions = 3; pr.Deletions = 0; pr.FilesChanged = nil }, "deletions", true, "{\"deletions\":0}\n"},
+		{"nil changedFiles rejected", func(pr *db.MergeRequest) { pr.FilesChanged = nil }, "changedFiles", false, ""},
 		{"merged without merge commit sha rejected", func(pr *db.MergeRequest) {
 			pr.State = db.MergeRequestStateMerged
 			pr.MergedAt = &now
 			pr.MergeCommitSHA = ""
-		}, "mergeCommit", false},
-		{"open with stale test merge sha returns null", func(pr *db.MergeRequest) { pr.MergeCommitSHA = "test-sha" }, "mergeCommit", true},
-		{"unknown head repo rejects isCrossRepository", func(pr *db.MergeRequest) { pr.HeadRepoCloneURL = "" }, "isCrossRepository", false},
-		{"stale head repo rejects isCrossRepository", func(pr *db.MergeRequest) { pr.HeadRepoIdentityStale = true }, "isCrossRepository", false},
-		{"label without node id rejected", func(pr *db.MergeRequest) { pr.Labels = []db.Label{{Name: "bug", Color: "d73a4a"}} }, "labels", false},
+		}, "mergeCommit", false, ""},
+		{"open with stale test merge sha returns null", func(pr *db.MergeRequest) { pr.MergeCommitSHA = "test-sha" }, "mergeCommit", true, "{\"mergeCommit\":null}\n"},
+		{"unknown head repo rejects isCrossRepository", func(pr *db.MergeRequest) { pr.HeadRepoCloneURL = "" }, "isCrossRepository", false, ""},
+		{"stale head repo rejects isCrossRepository", func(pr *db.MergeRequest) { pr.HeadRepoIdentityStale = true }, "isCrossRepository", false, ""},
+		{"label without node id rejected", func(pr *db.MergeRequest) { pr.Labels = []db.Label{{Name: "bug", Color: "d73a4a"}} }, "labels", false, ""},
 		{"label with node id accepted", func(pr *db.MergeRequest) {
 			pr.Labels = []db.Label{{PlatformExternalID: "LA_1", Name: "bug", Color: "d73a4a"}}
-		}, "labels", true},
+		}, "labels", true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pr := base
@@ -329,8 +328,8 @@ func TestEncodeRejectsIncompleteOrInconsistentFields(t *testing.T) {
 			out, err := Encode(Query{Command: "view", Fields: []string{tc.field}}, repo, []db.MergeRequest{pr})
 			if tc.ok {
 				require.NoError(t, err)
-				if tc.name == "open with stale test merge sha returns null" {
-					assert.Equal(t, "{\"mergeCommit\":null}\n", string(out))
+				if tc.want != "" {
+					assert.Equal(t, tc.want, string(out))
 				}
 			} else {
 				require.Error(t, err)

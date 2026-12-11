@@ -540,14 +540,13 @@ func AdaptAssignees(nodes []GraphQLAssigneeID) []*gh.User {
 func AdaptLabels(labels []GraphQLLabel) []*gh.Label {
 	out := make([]*gh.Label, 0, len(labels))
 	for _, label := range labels {
-		item := &gh.Label{
+		out = append(out, &gh.Label{
 			NodeID:      label.ID,
 			Name:        label.Name,
 			Color:       label.Color,
 			Description: new(label.Description),
 			Default:     label.IsDefault,
-		}
-		out = append(out, item)
+		})
 	}
 	return out
 }

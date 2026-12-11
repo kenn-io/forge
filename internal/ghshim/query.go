@@ -117,16 +117,14 @@ func (q Query) Valid() bool {
 			return false
 		}
 		allowed = allowedPRFields
-	case "view":
+	case "view", "issue_view":
 		if q.Number <= 0 || q.Head != "" || q.Base != "" {
 			return false
 		}
 		allowed = allowedPRFields
-	case "issue_view":
-		if q.Number <= 0 || q.Head != "" || q.Base != "" {
-			return false
+		if q.Command == "issue_view" {
+			allowed = allowedIssueFields
 		}
-		allowed = allowedIssueFields
 	default:
 		return false
 	}
@@ -148,9 +146,6 @@ func (q Query) Valid() bool {
 // sorted top-level keys, declaration-ordered nested structs, literal HTML
 // characters, null optional values, UTC RFC3339 timestamps, and one newline.
 func Encode(q Query, repo db.Repo, pulls []db.MergeRequest) ([]byte, error) {
-	if q.Command != "list" && q.Command != "view" {
-		return nil, errors.New("unsupported pull request command")
-	}
 	rows := make([]map[string]any, 0, len(pulls))
 	for _, pr := range pulls {
 		row := make(map[string]any, len(q.Fields))
@@ -175,9 +170,6 @@ func Encode(q Query, repo db.Repo, pulls []db.MergeRequest) ([]byte, error) {
 
 // EncodeIssue mirrors cli/cli's api.Issue.ExportData and jsonExporter.Write.
 func EncodeIssue(q Query, issue db.Issue) ([]byte, error) {
-	if q.Command != "issue_view" {
-		return nil, errors.New("unsupported issue command")
-	}
 	row := make(map[string]any, len(q.Fields))
 	for _, field := range q.Fields {
 		val, ok := issueFieldValue(issue, field)
@@ -327,7 +319,7 @@ func pullFieldValue(repo db.Repo, pr db.MergeRequest, field string) (any, bool) 
 		if pr.ClosedAt == nil || pr.ClosedAt.IsZero() {
 			return nil, false
 		}
-		return utcTimePtr(pr.ClosedAt), true
+		return new(pr.ClosedAt.UTC()), true
 	case "mergedAt":
 		if !stateOK {
 			return nil, false
@@ -336,7 +328,7 @@ func pullFieldValue(repo db.Repo, pr db.MergeRequest, field string) (any, bool) 
 			if pr.MergedAt == nil || pr.MergedAt.IsZero() {
 				return nil, false
 			}
-			return utcTimePtr(pr.MergedAt), true
+			return new(pr.MergedAt.UTC()), true
 		}
 		return (*time.Time)(nil), true
 	default:
@@ -404,7 +396,7 @@ func issueFieldValue(issue db.Issue, field string) (any, bool) {
 		if issue.ClosedAt == nil || issue.ClosedAt.IsZero() {
 			return nil, false
 		}
-		return utcTimePtr(issue.ClosedAt), true
+		return new(issue.ClosedAt.UTC()), true
 	default:
 		return nil, false
 	}
@@ -430,28 +422,12 @@ func diffStatsKnown(pr db.MergeRequest) bool {
 	if pr.Additions < 0 || pr.Deletions < 0 {
 		return false
 	}
-	return pr.FilesChanged != nil || pr.Additions > 0 || pr.Deletions > 0
-}
-
-func utcTimePtr(t *time.Time) *time.Time {
-	if t == nil {
-		return nil
-	}
-	utc := t.UTC()
-	return &utc
+	return pr.Additions > 0 || pr.Deletions > 0 || (pr.FilesChanged != nil && *pr.FilesChanged == 0)
 }
 
 func parsePositiveNumber(raw string) (int, bool) {
-	if raw == "" || raw[0] < '1' || raw[0] > '9' {
-		return 0, false
-	}
-	for i := 1; i < len(raw); i++ {
-		if raw[i] < '0' || raw[i] > '9' {
-			return 0, false
-		}
-	}
 	n, err := strconv.Atoi(raw)
-	return n, err == nil && n > 0
+	return n, err == nil && n > 0 && strconv.Itoa(n) == raw
 }
 
 // pullState treats a stored merge time as merged, as the rest of Forge does:

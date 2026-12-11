@@ -342,11 +342,21 @@ func TestAgentSetupDoesNotStartDaemon(t *testing.T) {
 			require.NoError(t, os.WriteFile(config.DefaultConfigPath(), []byte("data_dir = '"+dataDir+"'\n"+tc.config), 0o600))
 			runner := &startingDaemonRunner{onStart: func(string) error { return nil }}
 			cmd := newAgentCommand(loadMCPQuickstart, runner)
-			cmd.SetOut(&bytes.Buffer{})
+			var out bytes.Buffer
+			cmd.SetOut(&out)
 			cmd.SetErr(&bytes.Buffer{})
 			cmd.SetArgs(append([]string{"setup"}, tc.args...))
 			_ = cmd.ExecuteContext(t.Context())
 			assert.Zero(t, runner.starts)
+			if tc.config != "" {
+				// Forge Settings is only reachable once the daemon has started,
+				// and a headless user can edit the config before starting.
+				hint := out.String()
+				start := strings.Index(hint, "kenn-forge daemon start")
+				require.GreaterOrEqual(t, start, 0, hint)
+				assert.Greater(t, strings.Index(hint, "Forge Settings"), start, hint)
+				assert.Contains(t, hint, "set `[mcp].enabled = true`")
+			}
 		})
 	}
 }

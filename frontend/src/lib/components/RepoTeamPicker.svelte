@@ -186,12 +186,6 @@
     return undefined;
   });
 
-  // Some organizations accept only their own token, which Settings > Accounts adds.
-  function addOrganizationToken(org: RepoTeamOrg): void {
-    onClose();
-    navigate(accountsPath(org.owner));
-  }
-
   function apply(): void {
     if (selection === undefined) return;
     onApply(selection);
@@ -265,7 +259,7 @@
     {/if}
     {#if selectedOrg && selectedOrg.platform_host.toLowerCase() === "github.com" && (teams.status === "failed" || (teams.status === "loaded" && teams.value.length === 0) || teamRepos.status === "failed")}
       {@const org = selectedOrg}
-      <button type="button" class="team-picker-link" onclick={() => addOrganizationToken(org)}>
+      <button type="button" class="team-picker-link" onclick={() => { onClose(); navigate(accountsPath(org.owner)); }}>
         Add a token for {org.owner}
       </button>
     {/if}

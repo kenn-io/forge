@@ -87,7 +87,9 @@ describe("SearchByMeaningSettings", () => {
 
     await fireEvent.click(await screen.findByRole("button", { name: "Turn on" }));
 
-    expect(await screen.findByText("Downloads 295 MB once, shared with other apps that search by meaning")).toBeTruthy();
+    expect(
+      await screen.findByText("Downloads 295 MB once, shared with other apps that search by meaning"),
+    ).toBeTruthy();
     expect(screen.getByText(asked)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Turn on" })).toBeTruthy();
     expect(calls.filter((call) => call.method === "POST")).toEqual([{ method: "POST", body: { shown_bytes: 0 } }]);
@@ -111,7 +113,10 @@ describe("SearchByMeaningSettings", () => {
   });
 
   it("says Ollama serves it", async () => {
-    const calls = stubStatus([status({ download_bytes: 295_000_000, ollama_available: true })], status({ state: "restart" }));
+    const calls = stubStatus(
+      [status({ download_bytes: 295_000_000, ollama_available: true })],
+      status({ state: "restart" }),
+    );
     renderSettings();
 
     expect(await screen.findByText("Uses Ollama on this computer")).toBeTruthy();

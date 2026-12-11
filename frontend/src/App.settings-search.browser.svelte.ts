@@ -64,7 +64,9 @@ describe("settings sidebar search", () => {
     await page.getByRole("button", { name: "Set up" }).click();
 
     await expect.element(page.getByRole("heading", { name: "Search by meaning", exact: true })).toBeVisible();
-    await expect.element(page.getByText("Downloads 295 MB once, shared with other apps that search by meaning")).toBeVisible();
+    await expect
+      .element(page.getByText("Downloads 295 MB once, shared with other apps that search by meaning"))
+      .toBeVisible();
   });
 
   it("opens repository settings from the pull list", async () => {

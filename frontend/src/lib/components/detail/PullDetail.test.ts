@@ -3166,8 +3166,9 @@ describe("PullDetail approvals", () => {
         },
       });
 
-    // Renders against the real detail store so the reload after a sign-in
-    // fetches the PR again and the merge gate comes from that response.
+    // Renders against the real detail store. The server starts without a write
+    // credential and only grants one when the test performs the step that
+    // creates it, so the merge gate comes from the reloaded pull request.
     function renderMissingCredential(options: { connectable?: boolean } = {}) {
       const detail = pullDetail();
       detail.repo.capabilities.merge_mutation = true;
@@ -3180,6 +3181,12 @@ describe("PullDetail approvals", () => {
       };
       let active = detail;
       let fetches = 0;
+      let grantOnRestart = false;
+      const grantCredential = () => {
+        active = pullDetail();
+        active.repo.capabilities.merge_mutation = true;
+        active.repo.operations = repoOperations();
+      };
       const GET = vi.fn(async (path: string) => {
         if (path.includes("/pulls/")) {
           fetches += 1;
@@ -3188,7 +3195,15 @@ describe("PullDetail approvals", () => {
         if (path.endsWith("/settings/local")) return { data: makeStartupSnapshot() };
         return { data: { ...repoSettings, operations: active.repo.operations } };
       });
-      const client = { GET, POST: vi.fn(async () => ({ data: {} })) };
+      const POST = vi.fn<RouteMethod>(async (path) => {
+        if (path.endsWith("/settings/restart")) {
+          if (grantOnRestart) grantCredential();
+          return { data: {} };
+        }
+        if (path.endsWith("/merge")) return { data: { merged: true, sha: "merge-sha", message: "merged" } };
+        return { data: {} };
+      });
+      const client = { GET, POST };
       detailRuntime = makeTestAppRuntime(client);
       const store = createDetailStore({ runtime: detailRuntime });
       renderPullDetail(detail, repoSettings, client, {
@@ -3198,21 +3213,21 @@ describe("PullDetail approvals", () => {
       });
       return {
         fetches: () => fetches,
-        grantCredential: () => {
-          active = pullDetail();
-          active.repo.capabilities.merge_mutation = true;
-          active.repo.operations = repoOperations();
+        POST,
+        grantCredential,
+        grantOnConnect: () => grantCredential(),
+        grantOnRestart: () => {
+          grantOnRestart = true;
         },
       };
     }
 
-    async function signInWithToken(restartRequired: boolean): Promise<void> {
-      vi.mocked(connectAccount).mockResolvedValue({
-        kind: "github",
-        host: "github.com",
-        login: "user",
-        ready: true,
-        restartRequired,
+    // The token is accepted by the server, which is what creates the credential;
+    // `onAccepted` runs at that moment rather than before the sign-in starts.
+    async function signInWithToken(restartRequired: boolean, onAccepted: () => void): Promise<void> {
+      vi.mocked(connectAccount).mockImplementation(async () => {
+        onAccepted();
+        return { kind: "github", host: "github.com", login: "user", ready: !restartRequired, restartRequired };
       });
       await fireEvent.click(await screen.findByRole("button", { name: "Sign in with GitHub" }));
       await fireEvent.click(screen.getByRole("button", { name: "Use a token instead" }));
@@ -3220,26 +3235,63 @@ describe("PullDetail approvals", () => {
       await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
     }
 
+    async function submitMerge(): Promise<void> {
+      await fireEvent.click(screen.getByRole("button", { name: "Squash and merge" }));
+      await fireEvent.click(
+        within(screen.getByRole("dialog", { name: "Merge Pull Request" })).getByRole("button", {
+          name: "Squash and merge",
+        }),
+      );
+    }
+
     beforeEach(() => {
       vi.mocked(listAccounts).mockResolvedValue({ accounts: [], githubSignIn: true });
     });
 
-    it("signs in on the page and enables Merge from the reloaded pull request", async () => {
+    it("signs in with a token, reloads the pull request, and submits the merge", async () => {
       const page = renderMissingCredential();
       expect(await screen.findByText("Merging, reviewing, and commenting need your GitHub account.")).toBeTruthy();
       const merge = await screen.findByRole<HTMLButtonElement>("button", { name: "Squash and merge" });
       expect(merge.disabled).toBe(true);
       expect(screen.queryByText(/Merge unavailable/)).toBeNull();
       const fetchesBefore = page.fetches();
-      page.grantCredential();
 
-      await signInWithToken(false);
+      await signInWithToken(false, page.grantOnConnect);
 
       await waitFor(() => expect(page.fetches()).toBeGreaterThan(fetchesBefore));
       await waitFor(() =>
         expect(screen.getByRole<HTMLButtonElement>("button", { name: "Squash and merge" }).disabled).toBe(false),
       );
       expect(screen.queryByText("Merging, reviewing, and commenting need your GitHub account.")).toBeNull();
+      expect(page.POST).not.toHaveBeenCalledWith(expect.stringMatching(/\/settings\/restart$/), expect.anything());
+
+      await submitMerge();
+
+      await waitFor(() => expect(page.POST.mock.calls.some(([path]) => path.endsWith("/merge"))).toBe(true));
+      expect(page.POST.mock.calls.find(([path]) => path.endsWith("/merge"))?.[1]).toMatchObject({
+        body: { commit_title: expect.any(String) },
+      });
+    });
+
+    it("keeps Merge disabled until the restart a token needs, then submits the merge", async () => {
+      const page = renderMissingCredential();
+      await screen.findByText("Merging, reviewing, and commenting need your GitHub account.");
+      page.grantOnRestart();
+      const fetchesBefore = page.fetches();
+
+      await signInWithToken(true, () => {});
+
+      await fireEvent.click(await screen.findByRole("button", { name: "Restart now" }));
+      await waitFor(() => expect(page.POST.mock.calls.some(([path]) => path.endsWith("/settings/restart"))).toBe(true));
+      await waitFor(() => expect(page.fetches()).toBeGreaterThan(fetchesBefore));
+      await waitFor(() =>
+        expect(screen.getByRole<HTMLButtonElement>("button", { name: "Squash and merge" }).disabled).toBe(false),
+      );
+      expect(screen.queryByText("Restart Forge to use this token.")).toBeNull();
+
+      await submitMerge();
+
+      await waitFor(() => expect(page.POST.mock.calls.some(([path]) => path.endsWith("/merge"))).toBe(true));
     });
 
     it("keeps today's hover text and shows no notice when the host cannot sign in", async () => {

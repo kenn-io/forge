@@ -76,7 +76,7 @@ func TestDaemonStartRestartsOlderDaemonWhenConfirmed(t *testing.T) {
 	err := newDaemonLifecycle(deps).Start(t.Context(), configPath, &output)
 
 	require.NoError(err)
-	assert.Equal(t, []string{"lock", "start", "ask", "stop", "remove", "start", "unlock"}, *events)
+	assert.Equal(t, []string{"lock", "start", "unlock", "ask", "lock", "stop", "remove", "start", "unlock"}, *events)
 	assert.Equal(t, record.PID, stoppedPID)
 	assert.Equal(t, "kenn-forge running at http://127.0.0.1:8091 (pid 42)\n", output.String())
 }
@@ -159,7 +159,7 @@ func TestDaemonStartNamesBothDataDirectoriesWhenConfigMoved(t *testing.T) {
 	assert.Equal(t, record.PID, stoppedPID)
 }
 
-func TestDaemonStartStopsOnlyTheUnrecordedDaemonItAskedAbout(t *testing.T) {
+func TestDaemonStartKeepsUnrecordedDaemonThatChangedWhileAsking(t *testing.T) {
 	deps, _ := daemonLifecycleTestDeps(t)
 	running := daemonTestRuntime(41)
 	running.Version = "v0.10.0"
@@ -191,9 +191,9 @@ func TestDaemonStartStopsOnlyTheUnrecordedDaemonItAskedAbout(t *testing.T) {
 
 	err := newDaemonLifecycle(deps).Start(t.Context(), "/config.toml", io.Discard)
 
-	require.NoError(t, err)
+	require.ErrorIs(t, err, errRestartTargetChanged)
 	assert.True(t, asked)
-	assert.Equal(t, 41, stoppedPID)
+	assert.Zero(t, stoppedPID, "stopped a daemon other than the one asked about")
 }
 
 type failFirstWrite struct {

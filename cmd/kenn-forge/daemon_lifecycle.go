@@ -21,6 +21,10 @@ const daemonStopTimeout = shutdownbudget.Total
 
 var errNoAuthoritativeRuntime = errors.New("no authoritative match")
 
+var errRestartTargetChanged = errors.New(
+	"daemon start: the running daemon changed while waiting for an answer; run `kenn-forge daemon restart` to replace it",
+)
+
 type daemonLifecycleLock interface {
 	Release() error
 }
@@ -71,6 +75,14 @@ type preparedDaemonMutation struct {
 	store      daemon.RuntimeStore
 	locks      daemonLifecycleLocks
 	target     *daemonruntime.ConfigRuntime
+}
+
+// Release releases the mutation's current locks once, so a later reacquire
+// leaves a deferred release holding the new ones.
+func (m *preparedDaemonMutation) Release() error {
+	locks := m.locks
+	m.locks = nil
+	return locks.Release()
 }
 
 type daemonMutationOptions struct {
@@ -134,7 +146,7 @@ func (l *daemonLifecycle) Start(
 	if err != nil {
 		return err
 	}
-	defer joinLifecycleLockRelease("daemon start", mutation.locks, &resultErr)
+	defer joinLifecycleLockRelease("daemon start", mutation, &resultErr)
 	handled, err := l.reconcileStartTarget(ctx, mutation, stdout)
 	if handled || err != nil {
 		return err
@@ -283,7 +295,8 @@ func (l *daemonLifecycle) reconcileStartTarget(
 }
 
 // offerRestart asks whether to replace a running daemon from an older release
-// and, on yes, replaces it before the caller releases its locks. It reports
+// and, on yes, replaces it. The question holds no lifecycle lock; the locks
+// are retaken and the daemon revalidated before it is replaced. It reports
 // handled false when the caller should return its own restart hint.
 func (l *daemonLifecycle) offerRestart(
 	ctx context.Context,
@@ -296,21 +309,74 @@ func (l *daemonLifecycle) offerRestart(
 	if l.deps.confirm == nil || !selfupdate.IsNewer(expected, running) {
 		return false, nil
 	}
-	// A daemon started from another config has no target yet. Pin the one
-	// asked about, so a yes can't stop a different daemon started meanwhile.
-	if mutation.target == nil {
-		record, _, found, err := l.deps.findVerified(
-			ctx, mutation.store, mutation.config.DataDir,
-		)
-		if err != nil {
-			return false, fmt.Errorf("daemon start: discover daemon: %w", err)
-		}
-		if !found || record.Version != running {
-			return false, nil
-		}
-		mutation.target = &daemonruntime.ConfigRuntime{
-			Record: record, DataDir: mutation.config.DataDir,
-		}
+	pinned, err := l.pinRestartTarget(ctx, mutation, running)
+	if !pinned || err != nil {
+		return false, err
+	}
+	confirmed, err := l.askRestart(ctx, mutation, running, expected)
+	if !confirmed || err != nil {
+		return false, err
+	}
+	if err := l.reacquireRestart(ctx, mutation, running); err != nil {
+		return false, err
+	}
+	return true, l.replaceLocked(ctx, "daemon start", mutation, stdout)
+}
+
+// pinRestartTarget names the daemon a yes would stop. A daemon started from
+// another config has no target yet, so pin the one asked about; a yes then
+// can't stop a different daemon started meanwhile.
+func (l *daemonLifecycle) pinRestartTarget(
+	ctx context.Context,
+	mutation *preparedDaemonMutation,
+	running string,
+) (bool, error) {
+	if mutation.target != nil {
+		return true, nil
+	}
+	record, _, found, err := l.deps.findVerified(
+		ctx, mutation.store, mutation.config.DataDir,
+	)
+	if err != nil {
+		return false, fmt.Errorf("daemon start: discover daemon: %w", err)
+	}
+	if !found || record.Version != running {
+		return false, nil
+	}
+	mutation.target = &daemonruntime.ConfigRuntime{
+		Record: record, DataDir: mutation.config.DataDir,
+	}
+	return true, nil
+}
+
+// restartDestinationFree reports whether a replacement could start at the
+// config's data directory. When the daemon runs elsewhere, one already
+// running there would fail the replacement after the old one was stopped.
+func (l *daemonLifecycle) restartDestinationFree(
+	ctx context.Context,
+	mutation *preparedDaemonMutation,
+) (bool, error) {
+	if mutation.target.DataDir == mutation.config.DataDir {
+		return true, nil
+	}
+	_, _, found, err := l.deps.findVerified(
+		ctx, mutation.store, mutation.config.DataDir,
+	)
+	if err != nil {
+		return false, fmt.Errorf("daemon start: discover daemon: %w", err)
+	}
+	return !found, nil
+}
+
+// askRestart puts the question to the user with the lifecycle locks released.
+func (l *daemonLifecycle) askRestart(
+	ctx context.Context,
+	mutation *preparedDaemonMutation,
+	running, expected string,
+) (bool, error) {
+	free, err := l.restartDestinationFree(ctx, mutation)
+	if !free || err != nil {
+		return false, err
 	}
 	question := fmt.Sprintf("kenn-forge %s is still running; this is %s.\n", running, expected)
 	if mutation.target.DataDir != mutation.config.DataDir {
@@ -320,16 +386,68 @@ func (l *daemonLifecycle) offerRestart(
 			mutation.target.DataDir, mutation.config.DataDir,
 		)
 	}
+	if err := releaseLifecycleLock("daemon start", mutation); err != nil {
+		return false, err
+	}
 	confirmed, err := l.deps.confirm(
 		question + "Restart now? Running workspaces will be detached.",
 	)
 	if err != nil {
 		return false, fmt.Errorf("daemon start: %w", err)
 	}
-	if !confirmed {
+	return confirmed, nil
+}
+
+// reacquireRestart retakes the lifecycle locks after the question and
+// replaces mutation with the fresh state only if it still describes the same
+// config, data directory, and daemon process the user was asked about.
+func (l *daemonLifecycle) reacquireRestart(
+	ctx context.Context,
+	mutation *preparedDaemonMutation,
+	running string,
+) error {
+	fresh, err := l.prepareConfigMutation(
+		ctx, "daemon start", mutation.configPath,
+		daemonMutationOptions{requireLoopback: true},
+	)
+	if err != nil {
+		return err
+	}
+	holds, err := l.restartStillHolds(ctx, mutation, fresh, running)
+	if err == nil && !holds {
+		err = errRestartTargetChanged
+	}
+	if err != nil {
+		return errors.Join(err, releaseLifecycleLock("daemon start", fresh))
+	}
+	*mutation = *fresh
+	return nil
+}
+
+func (l *daemonLifecycle) restartStillHolds(
+	ctx context.Context,
+	asked, fresh *preparedDaemonMutation,
+	running string,
+) (bool, error) {
+	if fresh.config.DataDir != asked.config.DataDir {
 		return false, nil
 	}
-	return true, l.replaceLocked(ctx, "daemon start", mutation, stdout)
+	pinned, err := l.pinRestartTarget(ctx, fresh, running)
+	if !pinned || err != nil {
+		return false, err
+	}
+	if !sameRestartTarget(asked.target, fresh.target) {
+		return false, nil
+	}
+	return l.restartDestinationFree(ctx, fresh)
+}
+
+// sameRestartTarget matches the exact daemon process, not only its address.
+func sameRestartTarget(first, second *daemonruntime.ConfigRuntime) bool {
+	return sameConfigRuntime(first, second) && first != nil &&
+		first.Record.ProcessIdentity == second.Record.ProcessIdentity &&
+		first.Record.ProcessIdentityV2 == second.Record.ProcessIdentityV2 &&
+		first.Record.StartedAt.Equal(second.Record.StartedAt)
 }
 
 func (l *daemonLifecycle) Stop(

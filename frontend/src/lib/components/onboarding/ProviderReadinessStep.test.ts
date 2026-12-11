@@ -146,6 +146,26 @@ describe("ProviderReadinessStep", () => {
     expect(listAccounts).toHaveBeenCalledTimes(2);
   });
 
+  it("names Forgejo when restarting after a Forgejo sign-in", async () => {
+    vi.mocked(connectAccount).mockResolvedValueOnce({
+      kind: "forgejo",
+      host: "codeberg.org",
+      login: "user",
+      ready: true,
+      restartRequired: true,
+    });
+    const onCheckAgain = vi.fn();
+    renderStep({ ...callbacks, onCheckAgain, tooling });
+    const other = screen.getByText("GitLab, Forgejo, or Gitea").closest<HTMLElement>('[role="listitem"]')!;
+    await fireEvent.click(within(other).getByRole("button", { name: "GitLab, Forgejo, or Gitea" }));
+    const forgejo = screen.getByText("Forgejo", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
+    await fireEvent.click(within(forgejo).getByRole("button", { name: "Connect" }));
+    await fireEvent.input(within(forgejo).getByLabelText("Token"), { target: { value: "example-token" } });
+    await fireEvent.click(within(forgejo).getByRole("button", { name: "Connect" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Restart now" }));
+    await waitFor(() => expect(onCheckAgain).toHaveBeenCalledWith("forgejo"));
+  });
+
   it.each([true, false])("keeps readiness %s and restart guidance across hosts", async (ready) => {
     vi.mocked(listAccounts).mockResolvedValueOnce({
       accounts: [{ kind: "github", host: "github.com", ready, credential: false }],

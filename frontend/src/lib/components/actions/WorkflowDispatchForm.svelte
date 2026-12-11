@@ -62,8 +62,9 @@
     values: Object.fromEntries(inputs.map((input) => [input.name, defaultValue(input)])),
     types: Object.fromEntries(inputs.map((input) => [input.name, input.type])),
   }));
-  // A stored value stays only while its input still exists with the same type and, for a
-  // choice or environment, is still an option; otherwise the new definition's default applies.
+  // A stored draft holds only what the user edited. A stored value stays only while its input
+  // still exists with the same type and, for a choice or environment, is still an option;
+  // otherwise the new definition's default applies.
   const draft = $derived.by<Draft>(() => {
     const stored = drafts[draftKey];
     if (stored === undefined) return defaultDraft;
@@ -73,13 +74,22 @@
       values: Object.fromEntries(
         inputs.map((input) => [
           input.name,
-          stored.types[input.name] === input.type && storedValueFits(input, stored.values[input.name])
+          input.name in stored.values && stored.types[input.name] === input.type && storedValueFits(input, stored.values[input.name])
             ? stored.values[input.name]
             : defaultValue(input),
         ]),
       ),
     };
   });
+  const emptyDraft = $derived<Draft>({ ref: initialRef, values: {}, types: {} });
+  function edit(input: (typeof inputs)[number], value: unknown): void {
+    const stored = drafts[draftKey] ?? { ...emptyDraft, ref: draft.ref };
+    drafts[draftKey] = {
+      ...stored,
+      values: { ...stored.values, [input.name]: value },
+      types: { ...stored.types, [input.name]: input.type },
+    };
+  }
   const submitted = $derived(submittedKeys[dispatchKey] === true);
   const admitted = $derived(admissions[dispatchKey]?.blocked === true);
   const pending = $derived(presentation.kind === "pending");
@@ -264,7 +274,7 @@
         <input
           aria-label="Git ref"
           value={draft.ref}
-          oninput={(event) => { drafts[draftKey] = { ...draft, ref: event.currentTarget.value }; }}
+          oninput={(event) => { drafts[draftKey] = { ...(drafts[draftKey] ?? emptyDraft), ref: event.currentTarget.value }; }}
           disabled={controlsDisabled}
           required
           aria-required="true"
@@ -282,7 +292,7 @@
               checked={draft.values[input.name] === true}
               disabled={controlsDisabled}
               {...(input.required ? { ariaDescribedby: requiredDescriptionId } : {})}
-              onchange={(checked) => { drafts[draftKey] = { ...draft, values: { ...draft.values, [input.name]: checked } }; }}
+              onchange={(checked) => { edit(input, checked); }}
             >
               {input.name}{#if input.required} <span aria-hidden="true">*</span>{/if}
             </Checkbox>
@@ -308,10 +318,7 @@
                   options={dropdownOptions(input)}
                   disabled={controlsDisabled}
                   onchange={(value) => {
-                    drafts[draftKey] = {
-                      ...draft,
-                      values: { ...draft.values, [input.name]: value },
-                    };
+                    edit(input, value);
                   }}
                 />
               </div>
@@ -324,7 +331,7 @@
                 required={input.required}
                 aria-required={input.required ? "true" : undefined}
                 value={String(draft.values[input.name] ?? "")}
-                oninput={(event) => { const raw = event.currentTarget.value; drafts[draftKey] = { ...draft, values: { ...draft.values, [input.name]: input.type === "number" ? (raw === "" ? "" : Number(raw)) : raw } }; }}
+                oninput={(event) => { const raw = event.currentTarget.value; edit(input, input.type === "number" ? (raw === "" ? "" : Number(raw)) : raw); }}
                 aria-invalid={errors[input.name] ? "true" : undefined}
                 aria-describedby={errors[input.name] ? `${inputControlId(input.name, index)}-error` : undefined}
               />

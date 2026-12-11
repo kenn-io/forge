@@ -341,6 +341,13 @@ test.describe("missing write credential gates non-merge mutations", () => {
 
     await expect(page.locator(".btn--ready").first()).toBeEnabled();
     await expect(page.getByText("Merging, reviewing, and commenting need your GitHub account.")).toHaveCount(0);
+
+    const readyRequest = page.waitForRequest(
+      (request) => request.method() === "POST" && request.url().endsWith(`/pulls/github/acme/widgets/${draftPR.Number}/ready-for-review`),
+    );
+    await page.route("**/ready-for-review", (route) => route.fulfill({ status: 200, contentType: "application/json", body: "{}" }));
+    await page.locator(".btn--ready").first().click();
+    await readyRequest;
   });
 
   test("a REST rate limit on update_content disables content edits with the retry reason", async ({ page }) => {

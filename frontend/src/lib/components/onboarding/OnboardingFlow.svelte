@@ -541,11 +541,11 @@
     );
   }
 
-  function retryTooling(): void {
+  function retryTooling(provider: string): void {
     if (toolingRetrying) return;
     toolingRetrying = true;
     toolingRetryError = null;
-    runtime.runCommand(refreshToolingStatus.pipe(Effect.andThen(Effect.promise(() => tick())), Effect.andThen(Effect.sync(() => loadRepositories(true)))), {
+    runtime.runCommand(refreshToolingStatus.pipe(Effect.andThen(Effect.promise(() => tick())), Effect.andThen(Effect.sync(() => { if (provider === "github") loadRepositories(true); else toolingRetrying = false; }))), {
       operation: "refresh onboarding tooling",
       safeContext: {},
       onFailure: (failure) => {
@@ -698,7 +698,7 @@
           busy={local.busy || local.loading || localRecovery}
           retrying={toolingRetrying}
           retryError={toolingRetryError}
-          onCheckAgain={() => void retryTooling()}
+          onCheckAgain={(provider) => void retryTooling(provider)}
           onChooseRepositories={(provider, host) => { importProvider = provider; importHost = host; importOpen = true; }}
           onContinueGitHub={() => commitLocal(continueWithGitHub)}
           {hub}

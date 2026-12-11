@@ -144,7 +144,6 @@
 
   function loadWorkspaceHosts(session: object): void {
     fleetLoadExecution?.interrupt();
-    workspaceHostsLoaded = false;
     workspaceHostsError = "";
     function receiveHosts(hosts: HostSummary[]): void {
       if (activeSession !== session) return;
@@ -189,6 +188,21 @@
     }
     kataSearchController?.abort();
     kataSearchController = null;
+  }
+
+  // Keeps the chosen daemon when it is still listed, so Check again rereads it.
+  function loadKataRoster(session: object): AbortController {
+    kataRosterController?.abort();
+    const controller = new AbortController();
+    kataRosterController = controller;
+    void kataDaemons.load(controller.signal).then(() => {
+      if (activeSession !== session || controller.signal.aborted) return;
+      if (!kataDaemons.daemons().some((daemon) => daemon.id === selectedDaemonID)) {
+        selectedDaemonID = kataDaemons.defaultDaemonID();
+      }
+      if (kataRosterController === controller) kataRosterController = null;
+    });
+    return controller;
   }
 
   function resetKataSelection(): void {
@@ -329,13 +343,7 @@
     reposLoading = requestedSource === "repository";
     resetKataSelection();
     if (requestedSource === "kata_issue") {
-      const controller = new AbortController();
-      kataRosterController = controller;
-      void kataDaemons.load(controller.signal).then(() => {
-        if (activeSession !== session || controller.signal.aborted) return;
-        selectedDaemonID = kataDaemons.defaultDaemonID();
-        if (kataRosterController === controller) kataRosterController = null;
-      });
+      const controller = loadKataRoster(session);
       return () => {
         controller.abort();
         cancelKataSearch();
@@ -373,13 +381,7 @@
     activeSession = session;
     if (source === "kata_issue") {
       reposLoading = false;
-      const controller = new AbortController();
-      kataRosterController = controller;
-      void kataDaemons.load(controller.signal).then(() => {
-        if (activeSession !== session || controller.signal.aborted) return;
-        selectedDaemonID = kataDaemons.defaultDaemonID();
-        if (kataRosterController === controller) kataRosterController = null;
-      });
+      loadKataRoster(session);
       return;
     }
     loadWorkspaceHosts(session);
@@ -425,9 +427,9 @@
       && !(selected.projectId && selectedWorkspaceHostKey)
       && !(selectedWorkspaceHostKey.startsWith("devbox:") && devboxRepositoryUnavailableReason(selected)),
   );
-  // The Run on option already says the default is loading or its status failed.
+  // The Run on option already says the default is loading.
   const workspaceTargetPending = $derived(
-    !selectedWorkspaceHost && selectedWorkspaceHostKey.startsWith("https://") && !workspaceHostsLoaded,
+    !selectedWorkspaceHost && selectedWorkspaceHostKey.startsWith("https://") && !workspaceHostsLoaded && !workspaceHostsError,
   );
   const workspaceHostOptions = $derived<SelectDropdownOption[]>(
     [
@@ -851,7 +853,10 @@
             disabled={submitting}
           />
         {:else}
-          <span class="field-message">{kataDaemons.error() ?? "No Kata daemons configured."}</span>
+          <span class="field-message">
+            {kataDaemons.error() ?? "No Kata daemons configured."}
+            <Button size="sm" onclick={() => { if (activeSession) loadKataRoster(activeSession); }}>Check again</Button>
+          </span>
         {/if}
       </label>
 
@@ -868,7 +873,10 @@
       </div>
 
       {#if selectedDaemonProblem}
-        <p class="form-error" role="alert">{selectedDaemonProblem}</p>
+        <p class="form-error" role="alert">
+          {selectedDaemonProblem}
+          <Button size="sm" onclick={() => { if (activeSession) loadKataRoster(activeSession); }}>Check again</Button>
+        </p>
       {/if}
 
       {#if kataSearching}

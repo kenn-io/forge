@@ -130,25 +130,34 @@
     }
   }
 
-  $effect(() => {
+  let rosterController: AbortController | null = null;
+
+  // Keeps the chosen daemon when it is still listed, so Check again rereads it.
+  async function loadRoster(): Promise<void> {
+    rosterController?.abort();
     const controller = new AbortController();
-    void (async () => {
-      rosterLoading = true;
-      error = null;
-      try {
-        const result = await apiClient.KataService.listKataDaemons({ signal: controller.signal });
-        if (controller.signal.aborted) return;
-        daemons = result.daemons ?? [];
+    rosterController = controller;
+    rosterLoading = true;
+    error = null;
+    try {
+      const result = await apiClient.KataService.listKataDaemons({ signal: controller.signal });
+      if (controller.signal.aborted) return;
+      daemons = result.daemons ?? [];
+      if (!daemons.some((daemon) => daemon.id === selectedDaemonID)) {
         selectedDaemonID = daemons.find((daemon) => daemon.default)?.id ?? daemons[0]?.id ?? "";
-      } catch (cause) {
-        if (!controller.signal.aborted) {
-          error = cause instanceof Error ? cause.message : "Unable to load Kata daemons.";
-        }
-      } finally {
-        if (!controller.signal.aborted) rosterLoading = false;
       }
-    })();
-    return () => controller.abort();
+    } catch (cause) {
+      if (!controller.signal.aborted) {
+        error = cause instanceof Error ? cause.message : "Unable to load Kata daemons.";
+      }
+    } finally {
+      if (!controller.signal.aborted) rosterLoading = false;
+    }
+  }
+
+  $effect(() => {
+    untrack(() => void loadRoster());
+    return () => rosterController?.abort();
   });
 
   $effect(() => untrack(() => pushModalFrame("kata-link-dialog", [])));
@@ -200,7 +209,10 @@
     </div>
 
     {#if selectedDaemonProblem}
-      <p class="error" role="alert">{selectedDaemonProblem}</p>
+      <p class="error" role="alert">
+        {selectedDaemonProblem}
+        <Button size="sm" onclick={() => void loadRoster()}>Check again</Button>
+      </p>
     {/if}
 
     {#if error}

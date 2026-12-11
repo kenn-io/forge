@@ -118,8 +118,9 @@
     const workspaceHydration = beginWorkspaceSettingsHydration(settingsStore);
     const roborevHydration = beginRoborevSettingsHydration(settingsStore);
     const acpHydration = beginACPSettingsHydration(settingsStore);
-    loading = true;
+    loading = settings === null;
     error = null;
+    providerError = null;
     const execution = runtime.runCommand(
       Effect.gen(function* () {
         const settingsWorkflow = yield* SettingsWorkflow;
@@ -297,7 +298,10 @@
           <div class="settings-panel" hidden={!panelVisible || meta.id !== activeId}>
             <SettingsSection title={meta.title} description={meta.description}>
               {#if providerOwner === "hub" && !providerReady && providerPanels.has(meta.id)}
-                <p class="state-msg">{providerError ?? "Loading settings from the hub..."}</p>
+                <p class="state-msg">
+                  {providerError ?? "Loading settings from the hub..."}
+                  {#if providerError}<Button size="sm" onclick={loadSettings}>Retry</Button>{/if}
+                </p>
               {:else if meta.id === "settings-accounts"}
             <AccountsSettings {hub} />
               {:else if meta.id === "settings-sync"}
@@ -318,7 +322,10 @@
             <p class="sync-description">An update already running will finish. On a spoke, this pauses local background refresh; the hub keeps its own sync setting.</p>
             {#if airplaneModeError}<p class="state-error" role="alert">{airplaneModeError}</p>{/if}
             {#if providerOwner === "hub" && !providerReady}
-              <p class="state-msg">{providerError ?? "Loading sync settings from the hub..."}</p>
+              <p class="state-msg">
+                {providerError ?? "Loading sync settings from the hub..."}
+                {#if providerError}<Button size="sm" onclick={loadSettings}>Retry</Button>{/if}
+              </p>
             {:else}
               <SyncBudgetSettings
                 sync={loaded.sync}

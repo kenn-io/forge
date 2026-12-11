@@ -204,7 +204,7 @@
           onSuccess: (roster) =>
             Effect.sync(() => {
               daemons = [...roster];
-              const effectiveID = roster.find((daemon) => daemon.default)?.id || roster[0]?.id || "";
+              const effectiveID = (roster.find((daemon) => daemon.id === selectedDaemonID) ?? roster.find((daemon) => daemon.default) ?? roster[0])?.id ?? "";
               startDiagnostics(effectiveID, true);
             }),
         }),

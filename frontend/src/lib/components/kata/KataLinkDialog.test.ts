@@ -72,6 +72,22 @@ describe("KataLinkDialog", () => {
     expect(screen.queryByLabelText(/issue UID/i)).toBeNull();
   });
 
+  it("rechecks a stopped daemon from its hint", async () => {
+    const down = { id: "local", url: "http://local", auth: "none", default: true, api_schema_version: "0.13.0" } as const;
+    const get = vi.fn<KataService["listKataDaemons"]>()
+      .mockResolvedValueOnce({ daemons: [{ ...down, health: "unreachable", hint: "local daemon not running; run `kata daemon start`" }] })
+      .mockResolvedValueOnce({ daemons: [{ ...down, health: "connected" }] });
+    renderDialog(clientWith(get));
+
+    const alert = await screen.findByText(/local daemon not running/);
+    await fireEvent.click(alert.querySelector("button")!);
+
+    const search = screen.getByRole("searchbox", { name: "Search Kata issues" }) as HTMLInputElement;
+    await waitFor(() => expect(search.disabled).toBe(false));
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(/local daemon not running/)).toBeNull();
+  });
+
   it("debounces reference search and submits the selected canonical identity", async () => {
     const get = vi.fn<(operation: string) => void>();
     const listDaemons = vi.fn(() => {

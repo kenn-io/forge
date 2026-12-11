@@ -798,6 +798,34 @@ describe("NewWorkspaceDialog", () => {
     await waitFor(() => expect(search.disabled).toBe(false));
   });
 
+  it("rechecks a stopped Kata daemon from its hint", async () => {
+    let daemonReads = 0;
+    mockGet.mockImplementation((path: string) => {
+      if (path === "/repos") return Promise.resolve({ data: [repoFixture("acme", "widget", 1001)] });
+      if (path === "/kata/daemons") {
+        daemonReads += 1;
+        const daemon = { id: "local", url: "http://local", auth: "none", default: true, api_schema_version: "0.13.0" };
+        return Promise.resolve({
+          data: {
+            daemons: [daemonReads === 1
+              ? { ...daemon, health: "unreachable", hint: "local daemon not running; run `kata daemon start`" }
+              : { ...daemon, health: "connected" }],
+          },
+        });
+      }
+      throw new Error(`unexpected GET ${path}`);
+    });
+    await renderDialog();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Kata issue" }));
+    const alert = await screen.findByText(/local daemon not running/);
+    await fireEvent.click(within(alert).getByRole("button", { name: "Check again" }));
+
+    const search = (await screen.findByRole("searchbox", { name: "Search Kata issues" })) as HTMLInputElement;
+    await waitFor(() => expect(search.disabled).toBe(false));
+    expect(daemonReads).toBe(2);
+  });
+
   it("routes non-default hosts through the host-scoped path", async () => {
     mockGet.mockResolvedValue({ data: [repoFixture("acme", "widget", 1001, "git.example.test", "forgejo")] });
     await renderDialog();
@@ -967,7 +995,7 @@ describe("NewWorkspaceDialog", () => {
     expect(mockNavigate).toHaveBeenCalledWith("/terminal/fleet/build-b-node/ws-new");
   });
 
-  it("states an unresolved origin default once, in the machine picker, until the fleet loads", async () => {
+  it("states an unresolved origin default in the machine picker while the fleet loads, and offers Check again when it fails", async () => {
     preferredTarget = "https://build-b.example.test";
     const snapshot = Promise.withResolvers<unknown>();
     mockGet.mockImplementation((path: string) =>
@@ -979,7 +1007,9 @@ describe("NewWorkspaceDialog", () => {
     expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(true);
     snapshot.reject(new Error("snapshot unavailable"));
     await screen.findByRole("combobox", { name: /Workspace machine:.*status unavailable/i });
-    expect(screen.queryByRole("alert")).toBeNull();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Default machine — status unavailable");
+    expect(within(alert).getByRole("button", { name: "Check again" })).toBeTruthy();
     expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
@@ -997,8 +1027,20 @@ describe("NewWorkspaceDialog", () => {
     );
     const snapshotReads = () => mockGet.mock.calls.filter(([path]) => path === "/snapshot").length;
     const before = snapshotReads();
+    mockGet.mockImplementation((path: string) =>
+      path === "/snapshot"
+        ? Promise.reject(new Error("snapshot unavailable"))
+        : Promise.resolve({ data: [repoFixture("acme", "widget", 1001)] }),
+    );
     await fireEvent.click(within(alert).getByRole("button", { name: "Check again" }));
     await waitFor(() => expect(snapshotReads()).toBeGreaterThan(before));
+
+    // A failed recheck keeps the last known block and its way to retry.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const after = screen.getByRole("alert");
+    expect(after.textContent).toContain("is not in this fleet");
+    expect(within(after).getByRole("button", { name: "Check again" })).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("uses the preferred devbox and keeps its target separate from fleet peers", async () => {

@@ -41,7 +41,15 @@ describe("ProviderReadinessStep layout", () => {
 
   it("keeps Replace token's fixed Host column at its content width", async () => {
     await page.viewport(1280, 900);
-    await render(ProviderConnect, { props: { provider: "forgejo", initialHost: "codeberg.org", fixedHost: true, onConnected: () => {}, onCancel: () => {} } });
+    await render(ProviderConnect, {
+      props: {
+        provider: "forgejo",
+        initialHost: "codeberg.org",
+        fixedHost: true,
+        onConnected: () => {},
+        onCancel: () => {},
+      },
+    });
     expect(document.querySelector(".field")!.getBoundingClientRect().width).toBeLessThan(100);
   });
 
@@ -64,10 +72,14 @@ describe("ProviderReadinessStep layout", () => {
       },
     });
     await screen.getByRole("button", { name: /GitLab, Forgejo, or Gitea/ }).click();
-    const row = [...document.querySelectorAll<HTMLElement>('[role="listitem"]')].find((r) => r.querySelector("strong")?.textContent === "Forgejo")!;
+    const row = [...document.querySelectorAll<HTMLElement>('[role="listitem"]')].find(
+      (r) => r.querySelector("strong")?.textContent === "Forgejo",
+    )!;
     [...row.querySelectorAll("button")].find((b) => b.textContent!.trim() === "Connect")!.click();
     await vi.waitFor(() => expect(row.querySelector(".connect")).toBeTruthy());
     const again = [...row.querySelectorAll("button")].find((b) => b.textContent!.trim() === "Check again")!;
-    expect(again.getBoundingClientRect().top - row.querySelector(".connect")!.getBoundingClientRect().bottom).toBeLessThanOrEqual(4);
+    expect(
+      again.getBoundingClientRect().top - row.querySelector(".connect")!.getBoundingClientRect().bottom,
+    ).toBeLessThanOrEqual(4);
   });
 });

@@ -137,6 +137,41 @@ func TestDaemonStartKeepsRunningDaemonUnlessRestartConfirmed(t *testing.T) {
 	}
 }
 
+func TestDaemonStartOffersRestartForSourceBuildDescendedFromRunningRelease(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		running   string
+		expected  string
+		wantAsked bool
+	}{
+		{name: "source build descended from the running release", running: "v0.11.0", expected: "v0.11.0-5-gabcdef", wantAsked: true},
+		{name: "dirty running build of the same tag", running: "v0.11.0-dirty", expected: "v0.11.0-5-gabcdef"},
+		{name: "source builds of the same tag are unordered", running: "v0.11.0-3-g1111111", expected: "v0.11.0-5-gabcdef"},
+		{name: "dirty build of the running release", running: "v0.11.0-dirty", expected: "v0.11.0"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			deps, events := daemonLifecycleTestDeps(t)
+			configPath, _ := recordDaemonLifecycleTestRuntime(t, &deps)
+			deps.ensureBackground = func(context.Context, string, *config.Config) (daemon.RuntimeRecord, error) {
+				return daemon.RuntimeRecord{}, &daemonruntime.VersionMismatchError{
+					Running: tt.running, Expected: tt.expected,
+				}
+			}
+			asked := false
+			deps.confirm = func(string) (bool, error) {
+				asked = true
+				return false, nil
+			}
+
+			err := newDaemonLifecycle(deps).Start(t.Context(), configPath, io.Discard)
+
+			require.ErrorContains(t, err, "kenn-forge daemon restart")
+			assert.Equal(t, tt.wantAsked, asked)
+			assert.NotContains(t, *events, "stop")
+		})
+	}
+}
+
 func TestDaemonStartRestartQuestionWhenConfigMoved(t *testing.T) {
 	for _, tt := range []struct {
 		name            string

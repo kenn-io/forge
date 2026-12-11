@@ -307,7 +307,7 @@ func (l *daemonLifecycle) offerRestart(
 ) (handled bool, err error) {
 	// Offer only to replace an older version, comparing a source build by
 	// its tag: an older kenn-forge may be unable to open a newer one's data.
-	if l.deps.confirm == nil || !selfupdate.IsNewer(expected, strings.TrimSuffix(running, "-dirty")) {
+	if l.deps.confirm == nil || !restartIsUpgrade(running, expected) {
 		return false, nil
 	}
 	pinned, err := l.pinRestartTarget(ctx, mutation, running)
@@ -322,6 +322,19 @@ func (l *daemonLifecycle) offerRestart(
 		return false, err
 	}
 	return true, l.replaceLocked(ctx, "daemon start", mutation, stdout)
+}
+
+// restartIsUpgrade reports whether expected is provably newer than running:
+// a newer tag, or a git-describe build of the clean release that is running.
+// A dirty build can hold unknown changes, so it never counts as older.
+func restartIsUpgrade(running, expected string) bool {
+	if selfupdate.IsNewer(expected, strings.TrimSuffix(running, "-dirty")) {
+		return true
+	}
+	return !strings.HasSuffix(running, "-dirty") &&
+		!selfupdate.IsDevBuildVersion(running) &&
+		selfupdate.IsDevBuildVersion(expected) &&
+		strings.HasPrefix(expected, running+"-")
 }
 
 // pinRestartTarget names the daemon a yes would stop. A daemon started from
